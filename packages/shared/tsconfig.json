@@ -4,6 +4,7 @@
 		"allowImportingTsExtensions": true,
 		"tsBuildInfoFile": "../../node_modules/.tmp/tsconfig.shared.tsbuildinfo",
 		"target": "ES2023",
+		"types": ["@cloudflare/workers-types", "node"],
 		"lib": ["ES2023", "WebWorker", "WebWorker.Iterable"],
 		"module": "ESNext",
 		"moduleResolution": "bundler",

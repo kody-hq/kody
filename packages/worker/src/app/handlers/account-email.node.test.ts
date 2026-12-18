@@ -295,6 +295,7 @@ vi.mock('#worker/email/repo.ts', () => ({
 }))
 
 vi.mock('#worker/email/inbound-sender.ts', () => ({
+	preloadInboundSenders: vi.fn(async () => {}),
 	classifyInboundEmailSender: vi.fn(async () => ({
 		kind: 'unverified',
 		reason: 'From address was not authenticated.',

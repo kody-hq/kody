@@ -11,6 +11,7 @@ export type SitePerfVerdict = 'ok' | 'needs-fix'
 export type SitePerfBudget = {
 	htmlBytes: number
 	sameOriginJsBytes: number
+	homepageJsGzipBytes: number
 	lcpImageBytes: number
 }
 

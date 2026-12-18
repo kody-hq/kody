@@ -11,7 +11,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import {
 	ecpPingFrame,
+	ecpPingIntervalMs,
 	ecpPongFrame,
+	ecpPongTimeoutMs,
 	ecpRunHeader,
 	decodeEnvelopePayload,
 	ecpSignatureHeader,
@@ -656,6 +658,89 @@ test('a socket that answers pings stays connected until shutdown', async () => {
 	assert.ok(lines.includes('Connected. Waiting for runs.'))
 	assert.ok(!lines.some((line) => /ping|Frame error/.test(line)))
 	ServerSocket.answerPings = false
+})
+
+test('welcome heartbeat settings apply and out-of-range values fall back to shared defaults', async () => {
+	const scheduledIntervals: Array<number> = []
+	let abort = new AbortController()
+	const scheduledTimeouts: Array<number> = []
+	const realSetInterval = globalThis.setInterval
+	const realSetTimeout = globalThis.setTimeout
+	globalThis.setInterval = ((
+		fn: (...args: Array<unknown>) => void,
+		ms?: number,
+		...args: Array<unknown>
+	) => {
+		scheduledIntervals.push(ms ?? 0)
+		// Fire only once the signed welcome has actually re-armed the timer.
+		if (scheduledIntervals.length === 2)
+			queueMicrotask(() => {
+				fn(...args)
+				abort.abort()
+			})
+		return realSetInterval(fn, ms, ...args)
+	}) as typeof globalThis.setInterval
+	globalThis.setTimeout = ((
+		fn: (...args: Array<unknown>) => void,
+		ms?: number,
+		...args: Array<unknown>
+	) => {
+		scheduledTimeouts.push(ms ?? 0)
+		return realSetTimeout(fn, ms, ...args)
+	}) as typeof globalThis.setTimeout
+
+	try {
+		SilentSocket.instances = []
+		const invalidWelcome = {
+			...welcome,
+			body: {
+				...welcome.body,
+				pingMs: 100,
+				pongTimeoutMs: 0,
+			},
+		}
+		const { signed, serverKeys } = await serverFrames([invalidWelcome])
+		ServerSocket.frames = signed
+		ServerSocket.answerPings = false
+		const { input } = await daemonInput({
+			serverKeys,
+			signal: AbortSignal.any([abort.signal, AbortSignal.timeout(5000)]),
+			WebSocketImpl: ServerSocket as unknown as typeof WebSocket,
+		})
+		const closed = await runDaemonConnection(input)
+		assert.deepEqual(closed, { code: 1000, reason: 'shutdown' })
+		// Initial arm and welcome re-arm both fall back to ecpPingIntervalMs / ecpPongTimeoutMs.
+		assert.deepEqual(scheduledIntervals, [ecpPingIntervalMs, ecpPingIntervalMs])
+		assert.ok(scheduledTimeouts.includes(ecpPongTimeoutMs))
+
+		scheduledIntervals.length = 0
+		scheduledTimeouts.length = 0
+		SilentSocket.instances = []
+		const customWelcome = {
+			...welcome,
+			body: {
+				...welcome.body,
+				pingMs: 1_500,
+				pongTimeoutMs: 2_500,
+			},
+		}
+		const custom = await serverFrames([customWelcome])
+		ServerSocket.frames = custom.signed
+		abort = new AbortController()
+		const customInput = await daemonInput({
+			serverKeys: custom.serverKeys,
+			signal: AbortSignal.any([abort.signal, AbortSignal.timeout(5000)]),
+			WebSocketImpl: ServerSocket as unknown as typeof WebSocket,
+		})
+		const closedCustom = await runDaemonConnection(customInput.input)
+		assert.deepEqual(closedCustom, { code: 1000, reason: 'shutdown' })
+		assert.deepEqual(scheduledIntervals, [ecpPingIntervalMs, 1_500])
+		assert.ok(scheduledTimeouts.includes(2_500))
+		assert.ok(!scheduledTimeouts.includes(ecpPongTimeoutMs))
+	} finally {
+		globalThis.setInterval = realSetInterval
+		globalThis.setTimeout = realSetTimeout
+	}
 })
 
 test('a run the local deadline stops reports cancelReason deadline, not a code error', async () => {

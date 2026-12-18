@@ -10,13 +10,13 @@ import {
 	categoryForTransactionalEmailKind,
 	sendGatedTransactionalEmail,
 } from '#worker/email/transactional-send-policy.ts'
-import { accountCreditsPath } from '#universal/compute-overage.ts'
-import { orgBillingPath } from '#universal/org-pages.ts'
+import type { OrgBillingRecipient } from '#worker/billing/org-billing-emails.ts'
+import { orgBillingPath, orgCreditsPath } from '#universal/org-pages.ts'
 import { formatCents, formatMicroUsd } from '#universal/credits.ts'
 import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { kodyDiscordInviteUrl } from '#universal/community-links.ts'
 
-const userAccountEmailKvKeyPrefix = 'account-email-user:v1'
+const userAccountEmailKvKeyPrefix = 'account-email-user:v2'
 const userAccountEmailClaimTtlSeconds = 30 * 24 * 60 * 60
 
 /**
@@ -33,10 +33,11 @@ export type UserAccountEmailKind =
 
 export function userAccountEmailKvKey(input: {
 	userId: string
+	orgId: string
 	kind: UserAccountEmailKind
 	suffix?: string
 }) {
-	const base = `${userAccountEmailKvKeyPrefix}:${input.userId}:${input.kind}`
+	const base = `${userAccountEmailKvKeyPrefix}:${input.orgId}:${input.userId}:${input.kind}`
 	return input.suffix ? `${base}:${input.suffix}` : base
 }
 
@@ -46,6 +47,7 @@ async function claimAndSend(input: {
 	env: Env
 	to: string
 	userId: string
+	orgId: string
 	kind: UserAccountEmailKind
 	suffix?: string
 	emailConfig?: EmailConfig
@@ -70,6 +72,7 @@ async function claimAndSend(input: {
 
 	const key = userAccountEmailKvKey({
 		userId: input.userId,
+		orgId: input.orgId,
 		kind: input.kind,
 		suffix: input.suffix,
 	})
@@ -145,17 +148,17 @@ function orgBillingUrl(appBaseUrl: string, orgSlug: string) {
 	return new URL(orgBillingPath(orgSlug), appBaseUrl).toString()
 }
 
-export async function sendBillingSuccessEmail(input: {
-	env: Env
-	email: string
-	userId: string
-	orgSlug: string
-	planLabel: string
-}): Promise<boolean> {
+export async function sendBillingSuccessEmail(
+	input: OrgBillingRecipient & {
+		env: Env
+		planLabel: string
+	},
+): Promise<boolean> {
 	return await claimAndSend({
 		env: input.env,
 		to: input.email,
 		userId: input.userId,
+		orgId: input.orgId,
 		kind: 'billing_success',
 		suffix: input.planLabel.toLowerCase(),
 		build: (config) =>
@@ -168,17 +171,17 @@ export async function sendBillingSuccessEmail(input: {
 	})
 }
 
-export async function sendPaymentFailedEmail(input: {
-	env: Env
-	email: string
-	userId: string
-	orgSlug: string
-	day: string
-}): Promise<boolean> {
+export async function sendPaymentFailedEmail(
+	input: OrgBillingRecipient & {
+		env: Env
+		day: string
+	},
+): Promise<boolean> {
 	return await claimAndSend({
 		env: input.env,
 		to: input.email,
 		userId: input.userId,
+		orgId: input.orgId,
 		kind: 'payment_failed',
 		suffix: input.day,
 		build: (config) =>
@@ -189,17 +192,17 @@ export async function sendPaymentFailedEmail(input: {
 	})
 }
 
-export async function sendPastDueEmail(input: {
-	env: Env
-	email: string
-	userId: string
-	orgSlug: string
-	day: string
-}): Promise<boolean> {
+export async function sendPastDueEmail(
+	input: OrgBillingRecipient & {
+		env: Env
+		day: string
+	},
+): Promise<boolean> {
 	return await claimAndSend({
 		env: input.env,
 		to: input.email,
 		userId: input.userId,
+		orgId: input.orgId,
 		kind: 'past_due',
 		suffix: input.day,
 		build: (config) =>
@@ -210,67 +213,79 @@ export async function sendPastDueEmail(input: {
 	})
 }
 
-export async function sendCreditAutoRefilledEmail(input: {
-	env: Env
-	email: string
-	userId: string
-	paymentIntentId: string
-	amountCents: number
-	balanceMicroUsd: number
-}): Promise<boolean> {
+export async function sendCreditAutoRefilledEmail(
+	input: OrgBillingRecipient & {
+		env: Env
+		paymentIntentId: string
+		amountCents: number
+		balanceMicroUsd: number
+	},
+): Promise<boolean> {
 	return await claimAndSend({
 		env: input.env,
 		to: input.email,
 		userId: input.userId,
+		orgId: input.orgId,
 		kind: 'credits_auto_refilled',
 		suffix: input.paymentIntentId,
 		build: (config) =>
 			buildCreditsAutoRefilledEmail({
 				appBaseUrl: config.appBaseUrl,
-				creditsUrl: new URL(accountCreditsPath, config.appBaseUrl).toString(),
+				creditsUrl: new URL(
+					orgCreditsPath(input.orgSlug),
+					config.appBaseUrl,
+				).toString(),
 				amountLabel: formatCents(input.amountCents),
 				balanceLabel: formatMicroUsd(input.balanceMicroUsd),
 			}),
 	})
 }
 
-export async function sendCreditMonthlyCapEmail(input: {
-	env: Env
-	email: string
-	userId: string
-	month: string
-}): Promise<boolean> {
+export async function sendCreditMonthlyCapEmail(
+	input: OrgBillingRecipient & {
+		env: Env
+		month: string
+	},
+): Promise<boolean> {
 	return await claimAndSend({
 		env: input.env,
 		to: input.email,
 		userId: input.userId,
+		orgId: input.orgId,
 		kind: 'credits_monthly_cap',
 		suffix: input.month,
 		build: (config) =>
 			buildCreditsMonthlyCapEmail({
 				appBaseUrl: config.appBaseUrl,
-				creditsUrl: new URL(accountCreditsPath, config.appBaseUrl).toString(),
+				creditsUrl: new URL(
+					orgCreditsPath(input.orgSlug),
+					config.appBaseUrl,
+				).toString(),
 			}),
 	})
 }
 
-export async function sendCreditLowBalanceEmail(input: {
-	env: Env
-	email: string
-	userId: string
-	balanceMicroUsd: number
-	now: Date
-}): Promise<boolean> {
+export async function sendCreditLowBalanceEmail(
+	input: OrgBillingRecipient & {
+		env: Env
+		balanceMicroUsd: number
+		now: Date
+	},
+): Promise<boolean> {
 	return await claimAndSend({
 		env: input.env,
 		to: input.email,
 		userId: input.userId,
+		orgId: input.orgId,
 		kind: 'credits_low_balance',
 		suffix: input.now.toISOString().slice(0, 'YYYY-MM-DDTHH'.length),
 		build: (config) =>
 			buildCreditsLowBalanceEmail({
 				appBaseUrl: config.appBaseUrl,
-				creditsUrl: new URL(accountCreditsPath, config.appBaseUrl).toString(),
+				creditsUrl: new URL(
+					orgCreditsPath(input.orgSlug),
+					config.appBaseUrl,
+				).toString(),
 				balanceLabel: formatMicroUsd(input.balanceMicroUsd),
 			}),
 	})

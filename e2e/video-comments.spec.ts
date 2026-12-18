@@ -63,7 +63,7 @@ test('video comments persist and seek from the scrubber and discussion list', as
 	await page.keyboard.press('c')
 	const rail = page.getByRole('complementary', { name: 'File comments' })
 	await rail
-		.getByRole('combobox', { name: 'New comment', exact: true })
+		.getByRole('textbox', { name: 'New comment', exact: true })
 		.fill('Hold this frame a little longer.')
 	await rail.getByRole('button', { name: 'Post comment' }).click()
 	const posted = rail
@@ -71,7 +71,7 @@ test('video comments persist and seek from the scrubber and discussion list', as
 		.getByText('Hold this frame a little longer.', { exact: true })
 	await expect(posted).toBeVisible()
 	await expect(
-		rail.getByRole('combobox', { name: 'Reply to discussion' }),
+		rail.getByRole('textbox', { name: 'Reply to discussion' }),
 	).toBeFocused()
 	await posted.click()
 	await page.keyboard.press('Shift+?')

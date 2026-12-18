@@ -1,7 +1,14 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import {
+	chunkArray,
+	maxD1BoundParameters,
+} from '@kody-internal/shared/chunk.ts'
+import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import type { InboundEmailSender } from '#worker/request-context/request-context.ts'
-import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	andActiveOrgSql,
+	andLiveDeletedAtSql,
+} from '#worker/soft-delete/live-sql.ts'
 import { normalizeHeaderMailbox } from './address.ts'
 import {
 	failedSenderAuthenticationReason,
@@ -15,6 +22,8 @@ export type InboundEmailSenderClassification =
 	| { kind: 'unverified'; reason: string }
 
 type SenderAccountRow = {
+	email: string
+	role: OrgRole | null
 	stable_user_id: string
 	username: string
 	email_verified_at: string | null
@@ -58,35 +67,68 @@ export function authenticatesFromAddress(input: {
 	return envelopeDomain !== null && envelopeDomain === fromDomain
 }
 
-async function loadSenderAccount(db: D1Database, address: string) {
-	return await db
-		.prepare(
-			`SELECT stable_user_id, username, email_verified_at, suspended_at,
-			        deleting_at
-			 FROM users
-			 WHERE email = ?${andLiveDeletedAtSql()}
-			 LIMIT 1`,
-		)
-		.bind(address)
-		.first<SenderAccountRow>()
-}
-
-async function loadSenderMembership(
-	db: D1Database,
-	orgId: string,
-	address: string,
-) {
-	const account = await loadSenderAccount(db, address)
-	const binding = account
-		? await loadOrgBindingForOrg(db, account.stable_user_id, orgId)
-		: null
-	return { account, binding }
-}
-
 export type InboundSenderLookupCache = Map<
 	string,
-	ReturnType<typeof loadSenderMembership>
+	Promise<SenderAccountRow | null>
 >
+
+function cacheKey(orgId: string, address: string) {
+	return JSON.stringify([orgId, address])
+}
+
+// Only a live membership can supply a role. An outside grant has no role and
+// leaves the same sender classification as a nonmember. Use one indexed
+// membership probe per account in the statement, with no separate grant read.
+async function loadSenderAccounts(
+	db: D1Database,
+	orgId: string,
+	addresses: Array<string>,
+) {
+	const { results } = await db
+		.prepare(
+			`SELECT u.email, u.stable_user_id,u.username,u.email_verified_at,u.suspended_at,u.deleting_at,
+      (SELECT m.role FROM org_memberships m
+        INNER JOIN orgs o ON o.id=m.org_id
+        WHERE m.user_id=u.stable_user_id AND m.org_id=?
+        AND m.deleted_at IS NULL${andActiveOrgSql('o')} LIMIT 1) AS role
+      FROM users u
+      WHERE u.email IN (${addresses.map(() => '?').join(',')})${andLiveDeletedAtSql('u')}`,
+		)
+		.bind(orgId, ...addresses)
+		.all<SenderAccountRow>()
+	return new Map(results.map((account) => [account.email, account]))
+}
+
+export async function preloadInboundSenders(input: {
+	db: D1Database
+	orgId: string
+	messages: ReadonlyArray<
+		Pick<EmailMessageRecord, 'direction' | 'fromAddress' | 'authResults'>
+	>
+	lookupCache: InboundSenderLookupCache
+}) {
+	const { db, orgId, messages, lookupCache } = input
+	const addresses = new Set<string>()
+	for (const message of messages) {
+		if (
+			message.direction !== 'inbound' ||
+			!message.fromAddress ||
+			resolveInboundEmailAuthVerdict(message.authResults).suspect
+		)
+			continue
+		const address = normalizeHeaderMailbox(message.fromAddress)
+		if (address && !lookupCache.has(cacheKey(orgId, address)))
+			addresses.add(address)
+	}
+	for (const chunk of chunkArray([...addresses], maxD1BoundParameters - 1)) {
+		const accounts = await loadSenderAccounts(db, orgId, chunk)
+		for (const address of chunk)
+			lookupCache.set(
+				cacheKey(orgId, address),
+				Promise.resolve(accounts.get(address) ?? null),
+			)
+	}
+}
 
 /**
  * Decide who an inbound email to an org's inbox runs as.
@@ -127,14 +169,16 @@ export async function classifyInboundEmailSender(input: {
 	if (!fromAddress) {
 		return { kind: 'unverified', reason: 'Message has no From address.' }
 	}
-	const cacheKey = JSON.stringify([input.orgId, fromAddress])
-	let membership = input.lookupCache?.get(cacheKey)
-	if (!membership) {
-		membership = loadSenderMembership(input.db, input.orgId, fromAddress)
-		input.lookupCache?.set(cacheKey, membership)
+	const key = cacheKey(input.orgId, fromAddress)
+	let lookup = input.lookupCache?.get(key)
+	if (!lookup) {
+		lookup = loadSenderAccounts(input.db, input.orgId, [fromAddress]).then(
+			(accounts) => accounts.get(fromAddress) ?? null,
+		)
+		input.lookupCache?.set(key, lookup)
 	}
-	const { account, binding } = await membership
-	if (!account || !binding?.role) {
+	const account = await lookup
+	if (!account?.role) {
 		if (
 			!authenticatesFromAddress({
 				verdict,
@@ -182,6 +226,6 @@ export async function classifyInboundEmailSender(input: {
 			userId: personIdFromStored(account.stable_user_id),
 			username: account.username?.trim() || null,
 		},
-		role: binding.role,
+		role: account.role,
 	}
 }

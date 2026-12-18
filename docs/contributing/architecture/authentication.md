@@ -997,7 +997,11 @@ redeemed twice and no stale token is returned.
   persists.
 - Encrypted snapshots live in `BUNDLE_ARTIFACTS_KV`
   (`derived-cache:v1:mcp-oauth-refresh-family:` and `-replay:`, TTL 2 min);
-  account deletion prefix-deletes them. Writes are best-effort.
+  account deletion prefix-deletes them. Writes are best-effort. In each isolate,
+  the next access prunes expired entries. At most 512 snapshots live for the
+  reuse window. Separate capped maps retain recent consumed hashes for four
+  minutes and revocation markers for two. The fast path and locked path each
+  read the replay, snapshot and grant in parallel and make separate decisions.
 
 **OAuth helpers off the provider path.** `env.OAUTH_PROVIDER` exists only inside
 the provider's `fetch` wrapper. Token, UserInfo, logout, soft delete, purge

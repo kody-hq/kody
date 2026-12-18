@@ -46,11 +46,13 @@ version while it runs. Origin, platform, and runtime deploys do not touch the
 queue.
 
 **Stale fetch-first:** Before each Artifacts send, the queue checks command
-old-oids against the tip it last landed and that tip's immediate predecessor.
-When the client requested report-status and every command's old-oid is that
-predecessor it answers report-status `ng <ref> fetch first` and skips the
-Artifacts exchange. Clients that did not request report-status still send. Other
-report-status still passes through unchanged.
+old-oids against the preceding exchange’s confirmed changes. Hints apply only to
+pushes already in progress at confirmation. Each new exchange discards all hints
+before sending, so an uncertain result or outside rewind can recover. When the
+client requested report-status and every command's old-oid matches the
+corresponding previous tip it answers report-status `ng <ref> fetch first` and
+skips the Artifacts exchange. Clients that did not request report-status still
+send. Other report-status still passes through unchanged.
 
 **Revisit-if:** Artifacts offers a native per-repo push queue or a lock-wait
 option, or pushes need to resume across a queue instance reset (which would need

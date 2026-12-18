@@ -1,6 +1,8 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+import { gzip } from 'node:zlib'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import {
 	attributeGeneratedBytes,
@@ -21,8 +23,12 @@ export type ClientEntryBudgetResult = {
 	asset: string
 	bytes: number
 	budgetBytes: number
+	totalGzipBytes: number
+	totalGzipBudgetBytes: number
 	checkedAssets: Array<string>
 }
+
+const compress = promisify(gzip)
 
 const homepageRouteIds = ['__root__', '/'] as const
 
@@ -96,6 +102,13 @@ export async function checkClientEntryBudget(options: {
 	const budgetPath = options.budgetPath ?? defaultBudgetPath
 	const budget = await loadSitePerfBudget(budgetPath)
 	const budgetBytes = budget.sameOriginJsBytes
+	const totalGzipBudgetBytes = budget.homepageJsGzipBytes
+	if (
+		!Number.isSafeInteger(totalGzipBudgetBytes) ||
+		totalGzipBudgetBytes <= 0
+	) {
+		throw new Error(`Invalid homepageJsGzipBytes budget in ${budgetPath}`)
+	}
 	if (!Number.isInteger(budgetBytes) || budgetBytes <= 0) {
 		throw new Error(
 			`Invalid sameOriginJsBytes budget in ${budgetPath}: ${String(budgetBytes)}`,
@@ -137,7 +150,19 @@ export async function checkClientEntryBudget(options: {
 		)
 	}
 
+	// Assets are separate HTTP responses. Count each URL once, compressing
+	// them independently without opening hundreds of gzip streams at once.
+	let totalGzipBytes = 0
+	for (const chunk of sized) {
+		totalGzipBytes += (await compress(await readFile(chunk.fullPath))).length
+	}
+	if (totalGzipBytes > totalGzipBudgetBytes)
+		throw new Error(
+			`Homepage JS totals ${totalGzipBytes} bytes gzip across ${sized.length} assets, above ${totalGzipBudgetBytes}. Check shared imports and preload metadata.`,
+		)
 	return {
+		totalGzipBytes,
+		totalGzipBudgetBytes,
 		asset: largest.asset,
 		bytes: largest.bytes,
 		budgetBytes,
@@ -149,6 +174,6 @@ if (isExecutedDirectly(import.meta.url)) {
 	const buildDir = path.resolve(process.argv[2] ?? 'dist')
 	const result = await checkClientEntryBudget({ buildDir })
 	console.log(
-		`homepage client JS: ${result.bytes} / ${result.budgetBytes} bytes (${result.asset})`,
+		`homepage client JS: ${result.bytes} / ${result.budgetBytes} bytes (${result.asset}), ${result.totalGzipBytes} / ${result.totalGzipBudgetBytes} total gzip bytes`,
 	)
 }

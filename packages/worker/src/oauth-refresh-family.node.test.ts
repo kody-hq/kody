@@ -1,3 +1,4 @@
+import { RefreshWindow } from './oauth-refresh-window.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { expect, test, vi } from 'vitest'
@@ -197,11 +198,14 @@ function mintedTokens(prefix: string, rotation: number) {
 	}
 }
 
-function kvEnv(put: () => Promise<undefined> = async () => undefined): Env {
+function kvEnv(
+	put: () => Promise<undefined> = async () => undefined,
+	reads = { oauth: async () => null, artifacts: async () => null },
+): Env {
 	return {
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
-		BUNDLE_ARTIFACTS_KV: { get: async () => null, put },
-		OAUTH_KV: { get: async () => null },
+		BUNDLE_ARTIFACTS_KV: { get: reads.artifacts, put },
+		OAUTH_KV: { get: reads.oauth },
 	} as unknown as Env
 }
 
@@ -480,4 +484,45 @@ test('refresh family binds Basic-authenticated clients to their secret', async (
 		refresh_token: family.refresh_token,
 	})
 	expect(providerCalls).toBe(1)
+})
+
+test('refresh windows expire and evict in rotation order at a fixed bound', () => {
+	const window = new RefreshWindow<number>(120, 2)
+	window.set('old', 1, 1)
+	window.set('next', 2, 2)
+	window.set('old', 3, 3)
+	window.set('new', 4, 4)
+	expect(window.get('next', 4)).toBeUndefined()
+	expect(window.get('old', 123)).toBe(3)
+	expect(window.get('old', 124)).toBeUndefined()
+	expect(window.get('new', 124)).toBe(4)
+	expect(window.get('new', 125)).toBeUndefined()
+})
+test('each refresh pass starts three independent reads, and the locked pass reads again', async () => {
+	const waves = [gate(), gate()]
+	let reads = 0
+	const read = async () => {
+		const wave = waves[Math.floor(reads++ / 3)]
+		if (!wave) throw new Error('unexpected third read group')
+		await wave.opened
+		return null
+	}
+	const first = vi.fn(read)
+	const second = vi.fn(read)
+	const env = kvEnv(undefined, { oauth: first, artifacts: second })
+	const provider = vi.fn(async () => invalidGrant())
+	const pending = refresher(env, provider)('user-waves:grant-waves:rt1')
+	try {
+		for (const [index, wave] of waves.entries()) {
+			await vi.waitFor(() => expect(reads).toBe((index + 1) * 3))
+			expect(provider).not.toHaveBeenCalled()
+			wave.open()
+		}
+		expect((await pending).response.status).toBe(400)
+		expect(provider).toHaveBeenCalledTimes(1)
+		expect(first).toHaveBeenCalledTimes(2)
+		expect(second).toHaveBeenCalledTimes(4)
+	} finally {
+		for (const wave of waves) wave.open()
+	}
 })

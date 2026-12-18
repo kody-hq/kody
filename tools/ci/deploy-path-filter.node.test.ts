@@ -176,6 +176,7 @@ test('production deploy path filter selects worker scripts only when their sourc
 		],
 		[['tools/ci/deploy-path-filter.ts'], originWorkers],
 		[['tools/build-publish-builder.mjs'], originWorkers],
+		[['tools/embedded-typescript-libs.mjs'], originWorkers],
 		[['tools/vite-publish-builder.ts'], originWorkers],
 		[['packages/api-worker/src/index.ts'], deploys()],
 		[['packages/api-docs-worker/src/index.ts'], deploys()],

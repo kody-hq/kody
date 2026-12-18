@@ -14,6 +14,7 @@ import {
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type Plugin } from 'esbuild'
+import { embeddedTypescriptLibsPlugin } from './embedded-typescript-libs.mjs'
 import { isExecutedDirectly } from './node-runtime.ts'
 import {
 	kodyGeneratedEsModuleNames,
@@ -125,6 +126,7 @@ export const moduleSourceParserModuleName = 'module-source-parser.mjs'
 const moduleSourceParserModuleEntry = workerBundlerSourceEntry(
 	moduleSourceParserModuleName,
 )
+const workbookEngineEntry = workerBundlerSourceEntry('workbook-engine.mjs')
 export const packageAppWorkerSourceModuleName = 'package-app-worker-source.mjs'
 const packageAppWorkerEntry = workerBundlerSourceEntry(
 	packageAppWorkerSourceModuleName,
@@ -324,7 +326,14 @@ async function buildStampContent(
 		.update(lockfile)
 		.update(esbuildVersion)
 		.update(generatorSource)
+		.update(
+			await readFile(
+				new URL('./embedded-typescript-libs.mjs', import.meta.url),
+			),
+		)
 		.update(localExecuteRuntimeSupportSource)
+		.update(await readFile(workbookEngineEntry))
+		.update(await readWorkbookSources())
 		.update(localExecuteRewriteSource)
 		.update(localExecuteModuleSource)
 		.update(isomorphicGitModuleSource)
@@ -401,6 +410,21 @@ async function readPackageAppWorkerSources() {
 			),
 			path.join(repoRoot, 'packages/shared/src/package-app-cookie-name.ts'),
 		].map(async (file) => `${file}\n${await readFile(file, 'utf8')}`),
+	)
+	return sources.join('\n')
+}
+
+/** Include local formula dependencies in the same stamp as the pinned engine. */
+async function readWorkbookSources() {
+	const dir = path.join(repoRoot, 'packages/worker/universal')
+	const names = (await readdir(dir))
+		.filter((name) => /^(workspace-)?workbook(?:-[\w-]+)?\.ts$/.test(name))
+		.sort()
+	const sources = await Promise.all(
+		names.map(
+			async (name) =>
+				name + '\n' + (await readFile(path.join(dir, name), 'utf8')),
+		),
 	)
 	return sources.join('\n')
 }
@@ -500,15 +524,19 @@ export async function ensureWorkerBundlerModules() {
 		minify: true,
 		outdir: workerBundlerGeneratedDir,
 		outExtension: { '.js': '.mjs' },
-		plugins: [externalsPlugin],
+		plugins: [
+			externalsPlugin,
+			embeddedTypescriptLibsPlugin({ compressed: true }),
+		],
 		logLevel: 'silent',
 	})
 	await buildLocalExecuteRuntimeSupportModule()
 	await buildIsomorphicGitModule()
 	await buildPackageAppWorkerSourceModule()
-	await build({
+	const support = await build({
 		entryPoints: {
 			'postal-mime': postalMimeModuleEntry,
+			'workbook-engine': workbookEngineEntry,
 			'codemode-normalize': codemodeNormalizeModuleEntry,
 			'module-source-parser': moduleSourceParserModuleEntry,
 			'disposable-email-domains': disposableEmailDomainsModuleEntry,
@@ -521,8 +549,21 @@ export async function ensureWorkerBundlerModules() {
 		outdir: workerBundlerGeneratedDir,
 		outExtension: { '.js': '.mjs' },
 		plugins: [externalsPlugin],
+		write: false,
 		logLevel: 'silent',
 	})
+	for (const output of support.outputFiles) {
+		// esbuild's ASCII mode leaves Unicode in regexp literals. Just one
+		// character above U+00FF doubles the engine's source heap in workerd.
+		const contents =
+			path.basename(output.path) === 'workbook-engine.mjs'
+				? output.text.replace(
+						/[\u0100-\uffff]/g,
+						(char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'),
+					)
+				: output.contents
+		await writeFile(output.path, contents)
+	}
 	await copyFile(
 		path.join(bundlerPackageDir, 'dist/esbuild.wasm'),
 		path.join(workerBundlerGeneratedDir, 'esbuild.wasm'),

@@ -1,6 +1,8 @@
 import { commandTextScore } from '#universal/command-search.ts'
 import type { IconName } from '#universal/icon-names.ts'
 
+export const commandResultLimit = 40
+
 export type Command = {
 	id: string
 	title: string

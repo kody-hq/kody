@@ -12,6 +12,8 @@ import {
 	decodeEnvelopePayload,
 	ecpContextKeyId,
 	ecpPingFrame,
+	ecpPingIntervalMs,
+	ecpPongTimeoutMs,
 	ecpProtocolVersion,
 	importEd25519PublicKey,
 	ecpDefaultGrant,
@@ -695,8 +697,6 @@ const connectTicketTimeoutMs = 30_000
 export const restartWhenOfflineMs = 30 * 60_000
 /** One loop turn counts at most this much, so sleep is not time offline. */
 const offlineTurnCapMs = 2 * 60_000
-const defaultPingMs = 30_000
-const defaultPongTimeoutMs = 10_000
 /** Kody stopped answering pings: the socket is half-dead. */
 export const heartbeatTimeoutCloseCode = 4001
 /**
@@ -1105,8 +1105,8 @@ export async function runDaemonConnection(
 				applyLimits(body.grant)
 				if (input.pingMs === undefined && input.pongTimeoutMs === undefined) {
 					rearmHeartbeat?.(
-						heartbeatSetting(body.pingMs, defaultPingMs),
-						heartbeatSetting(body.pongTimeoutMs, defaultPongTimeoutMs),
+						heartbeatSetting(body.pingMs, ecpPingIntervalMs),
+						heartbeatSetting(body.pongTimeoutMs, ecpPongTimeoutMs),
 					)
 				}
 				state.grantFs = grantFsOf(body.grant)
@@ -1364,8 +1364,8 @@ export async function runDaemonConnection(
 		}
 		rearmHeartbeat = armHeartbeat
 		armHeartbeat(
-			input.pingMs ?? defaultPingMs,
-			input.pongTimeoutMs ?? defaultPongTimeoutMs,
+			input.pingMs ?? ecpPingIntervalMs,
+			input.pongTimeoutMs ?? ecpPongTimeoutMs,
 		)
 		let settled = false
 		let settleTimer: ReturnType<typeof setTimeout> | undefined

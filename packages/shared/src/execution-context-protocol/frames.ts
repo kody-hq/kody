@@ -23,7 +23,7 @@ export const ecpPingIntervalMs = 30_000
 export const ecpPongTimeoutMs = 10_000
 /** Dispatch only when the last liveness probe is newer than this. */
 export const ecpLivenessFreshMs = 45_000
-export const ecpDefaultAcceptWindowMs = 3_000
+export const ecpDefaultAcceptWindowMs = 10_000
 /** The context discards an uncommitted request this long after `acceptBy`. */
 export const ecpCommitGraceMs = 2_000
 /** Kody cancels a committed run this long after its deadline (`deadline`). */

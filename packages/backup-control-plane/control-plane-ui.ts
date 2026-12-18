@@ -1,3 +1,7 @@
+import {
+	statusRefreshControl,
+	statusRefreshScript,
+} from '@kody-internal/shared/status-refresh.ts'
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import {
 	backupEscrowSecretStoreKeyKey,
@@ -39,7 +43,7 @@ const DASHBOARD_DAY_COUNT = 14
 function layout(
 	title: string,
 	body: string,
-	options?: { danger?: boolean },
+	options?: { danger?: boolean; refresh?: boolean },
 ): string {
 	const accent = options?.danger ? '#f07178' : '#7aa2f7'
 	return `<!doctype html>
@@ -226,6 +230,7 @@ details.disclosure summary {
 <main>
 ${body}
 </main>
+${options?.refresh ? statusRefreshScript : ''}
 </body>
 </html>`
 }
@@ -626,7 +631,7 @@ export function renderSealStatusPage(input: {
 	let danger = false
 	switch (input.view.kind) {
 		case 'pending':
-			message = `Seal for ${input.day} is ${input.view.status}. This page refreshes until the workflow finishes.`
+			message = `Seal for ${input.day} is ${input.view.status}. Use Refresh to check progress.`
 			break
 		case 'sealed':
 			message = input.view.alreadySealed
@@ -650,22 +655,17 @@ export function renderSealStatusPage(input: {
 	}
 	const body = `
 <header>
-	<h1>${escapeHtml(title)}</h1>
+	<h1 data-refresh-part="heading">${escapeHtml(title)}</h1>
 </header>
-<section class="panel${danger ? ' danger' : ''}">
-	<p>${escapeHtml(message)}</p>
+<section class="panel">
+	<p data-refresh-part="state" data-refresh-summary class="${danger ? 'bad' : ''}">${escapeHtml(message)}</p>
 	${disclosure('Workflow id', `<p><code>${escapeHtml(input.instanceId)}</code></p>`)}
 	<p>
-		<a class="button" href="${escapeHtml(refreshUrl)}">Refresh</a>
+		${statusRefreshControl(refreshUrl, input.view.kind === 'pending' ? 5 : 0)}
 		<a class="button" href="/">Back to dashboard</a>
 	</p>
-	${
-		input.view.kind === 'pending'
-			? `<meta http-equiv="refresh" content="5;url=${escapeHtml(refreshUrl)}"/>`
-			: ''
-	}
 </section>`
-	return layout(title, body, { danger })
+	return layout(title, body, { danger, refresh: input.view.kind === 'pending' })
 }
 
 function drillCell(value: boolean | null): string {
@@ -710,15 +710,17 @@ export function renderPacedDrillStatusPage(
 </section>`
 		})
 		.join('')
-	const body = `<section class="panel${progress.status === 'failed' ? ' danger' : ''}">
-	<h1>Paced restore drill: ${verdict}</h1>
+	const refreshUrl =
+		'/paced-drill-status?id=' + encodeURIComponent(progress.runId)
+	const body = `<section data-refresh-part="drill" class="panel${progress.status === 'failed' ? ' danger' : ''}">
+	<h1 data-refresh-summary>Paced restore drill: ${verdict}</h1>
 	<p>Run ${escapeHtml(progress.runId)} restores the sealed paced chain ending ${escapeHtml(progress.day)} into isolated drill databases. Updated ${escapeHtml(progress.updatedAt)}.</p>
-	<p><a class="button" href="/">Dashboard</a></p>
-	${running ? `<meta http-equiv="refresh" content="5"/>` : ''}
 </section>
-${sources}`
+  <p>${statusRefreshControl(refreshUrl, running ? 5 : 0)} <a class="button" href="/">Dashboard</a></p>
+  <div data-refresh-part="sources">${sources}</div>`
 	return layout('Paced restore drill', body, {
 		danger: progress.status === 'failed',
+		refresh: running,
 	})
 }
 
@@ -777,6 +779,14 @@ export function renderRestoreStatusPage(input: {
 	status: string
 	progress?: ProductionRestoreProgress | null
 }): string {
+	const active = [
+		'queued',
+		'running',
+		'waiting',
+		'waitingForPause',
+		'paused',
+		'rollingBack',
+	].includes(input.status)
 	const notes = input.progress?.notes ?? []
 	const warnings = input.progress?.warnings ?? []
 	const details = input.progress
@@ -787,7 +797,8 @@ export function renderRestoreStatusPage(input: {
 	<h1>Production restore status</h1>
 </header>
 <section class="panel danger">
-	<div class="kv"><span>Status</span><strong>${escapeHtml(input.status)}</strong></div>
+	<div data-refresh-part="restore">
+  <div class="kv"><span>Status</span><strong data-refresh-summary>${escapeHtml(input.status)}</strong></div>
 	${
 		notes.length > 0
 			? `<div class="kv"><span>Not in this backup day</span><span>${escapeHtml(notes.join('; '))}</span></div>`
@@ -798,14 +809,17 @@ export function renderRestoreStatusPage(input: {
 			? `<div class="kv"><span>Warnings</span><span class="bad">${escapeHtml(warnings.join('; '))}</span></div>`
 			: ''
 	}
-	${disclosure('Workflow id and progress', `<p><code>${escapeHtml(input.instanceId)}</code></p><pre>${escapeHtml(details)}</pre>`)}
+	</div>
+  ${disclosure('Workflow id and progress', `<p><code>${escapeHtml(input.instanceId)}</code></p><pre data-refresh-part="progress">${escapeHtml(details)}</pre>`)}
 	<p>
-		<a class="button" href="/restore-status?id=${encodeURIComponent(input.instanceId)}">Refresh</a>
+		${statusRefreshControl('/restore-status?id=' + encodeURIComponent(input.instanceId), active ? 5 : 0)}
 		<a class="button" href="/">Dashboard</a>
 	</p>
-	<meta http-equiv="refresh" content="5;url=/restore-status?id=${encodeURIComponent(input.instanceId)}"/>
 </section>`
-	return layout('Production restore status', body, { danger: true })
+	return layout('Production restore status', body, {
+		danger: true,
+		refresh: active,
+	})
 }
 
 export function htmlResponse(html: string, status = 200): Response {

@@ -74,19 +74,19 @@
 		"typecheck-src": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "tsc -b packages/worker/tsconfig-client.json packages/worker/tsconfig-worker-typecheck.json --noEmit"
+				"command": "node tools/run-tsc.ts -b packages/worker/tsconfig-client.json packages/worker/tsconfig-worker-typecheck.json --noEmit"
 			}
 		},
 		"typecheck-worker-test": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "tsc -p packages/worker/tsconfig-worker-test.json"
+				"command": "node tools/run-tsc.ts -p packages/worker/tsconfig-worker-test.json"
 			}
 		},
 		"typecheck-client-test": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "tsc -p packages/worker/tsconfig-client-test.json"
+				"command": "node tools/run-tsc.ts -p packages/worker/tsconfig-client-test.json"
 			}
 		},
 		"test": {

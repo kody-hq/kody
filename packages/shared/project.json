@@ -1,0 +1,14 @@
+{
+	"$schema": "../../node_modules/nx/schemas/project-schema.json",
+	"name": "@kody-internal/shared",
+	"projectType": "library",
+	"sourceRoot": "packages/shared/src",
+	"targets": {
+		"typecheck": {
+			"executor": "nx:run-commands",
+			"options": {
+				"command": "node tools/run-tsc.ts -p packages/shared/tsconfig.json"
+			}
+		}
+	}
+}

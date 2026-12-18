@@ -392,11 +392,16 @@ test('maintenance drops expired updates and updates of deleted follows', async (
 		createdAt: now.toISOString(),
 	})
 	await db.prepare(`DELETE FROM follows WHERE id = 'follow-b'`).run()
+	expect(
+		await db
+			.prepare("SELECT id FROM follow_recent_updates WHERE id='orphan'")
+			.first(),
+	).toBeNull()
 	const result = await runFollowMaintenance({
 		env: { APP_DB: db } as Env,
 		now,
 	})
-	expect(result.recentUpdatesDeleted).toBe(2)
+	expect(result.recentUpdatesDeleted).toBe(1)
 	const remaining = await db
 		.prepare(`SELECT id FROM follow_recent_updates ORDER BY id`)
 		.all<{ id: string }>()

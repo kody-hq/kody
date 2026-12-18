@@ -40,7 +40,6 @@
     "@tanstack/router-core": "^1.171.34",
     "@tanstack/start-storage-context": "1.167.36",
     "@tiptap/core": "^3.33.0",
-    "@tiptap/extension-collaboration": "^3.33.0",
     "@tiptap/extension-collaboration-caret": "^3.33.0",
     "@tiptap/pm": "^3.33.0",
     "@tiptap/react": "^3.33.0",

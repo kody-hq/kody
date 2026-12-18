@@ -688,7 +688,7 @@ async function grantManages(
 	})
 }
 
-test('only an owner grants org-wide manage, which brings reads and stays when other forms save', async () => {
+test('an owner grants org-wide manage with reads that persist when other forms save', async () => {
 	const env = createEnv()
 	const subject = `user:${people.bob.personId}`
 	expect(
@@ -798,7 +798,7 @@ test('a member:write delegate edits read access for a subject holding Owner-gran
 	expect((await bobOrgPermissions()).has('app:execute')).toBe(false)
 })
 
-test('a delegate saving reads cannot revive an expired Owner-only grant', async () => {
+test('a delegate saving reads cannot revive an expired restricted grant', async () => {
 	const env = createEnv()
 	const now = '2026-01-01T00:00:00.000Z'
 	sqlite

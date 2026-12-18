@@ -15,6 +15,10 @@ declare module '*/node_modules/.kody-generated/worker-bundler-typescript.mjs' {
 	export * from '@cloudflare/worker-bundler/typescript'
 }
 
+declare module '*/node_modules/.kody-generated/workbook-engine.mjs' {
+	export * from '#worker/files/workbook-engine-module.ts'
+}
+
 declare module '*/node_modules/.kody-generated/oauth-provider.mjs' {
 	export * from '@cloudflare/workers-oauth-provider'
 }

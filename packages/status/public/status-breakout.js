@@ -2,9 +2,7 @@
    config's browser env does not apply here. */
 // Opt-in "while you wait" Breakout over the live status page: the ball
 // shatters the page's own words, status dots, and day bars. The
-// server-rendered page works without this module. Its 60s auto-refresh is an
-// inline timer whose id sits on `<html data-refresh-timer>`; starting a game
-// cancels it, because a <meta> refresh cannot be cancelled.
+// server-rendered page works without this module. Updates pause during play.
 import { createGame } from './status-breakout-game.js'
 
 const brickZoneRatio = 0.58
@@ -22,17 +20,23 @@ if (
 	document.createElement('canvas').getContext('2d')
 ) {
 	const forced = new URLSearchParams(location.search).has('play')
-	const waiting =
-		forced || document.body.dataset.overallStatus !== 'operational'
-	// Operational pages prefer the footer control; fall back to the banner
-	// when a cached older template has no footer control yet.
-	const trigger = waiting ? startButton : (footerStart ?? startButton)
-	if (trigger instanceof HTMLElement) {
-		trigger.hidden = false
+	function showTrigger() {
+		const waiting =
+			forced || document.body.dataset.overallStatus !== 'operational'
+		startButton.hidden = !waiting && !!footerStart
+		if (footerStart instanceof HTMLElement) footerStart.hidden = waiting
+	}
+	showTrigger()
+	document.addEventListener('status-updated', showTrigger)
+	for (const trigger of [startButton, footerStart]) {
+		if (!trigger) continue
 		const control = trigger.querySelector('button') ?? trigger
 		control.addEventListener(
 			'click',
-			() => void startGame(pageMain, [startButton, footerStart]),
+			() => {
+				document.removeEventListener('status-updated', showTrigger)
+				void startGame(pageMain, [startButton, footerStart])
+			},
 			{ once: true },
 		)
 	}
@@ -43,7 +47,12 @@ if (
  * @param {Array<Element | null>} triggers
  */
 async function startGame(main, triggers) {
+	document.dispatchEvent(new Event('pause-status-updates'))
+	// Older cached markup used a plain timer.
 	clearTimeout(Number(document.documentElement.dataset.refreshTimer))
+	main.querySelector('.status-controls')?.remove()
+	const reports = main.querySelector('[data-refresh-part="reports"]')
+	reports?.replaceWith(...reports.childNodes)
 	for (const trigger of triggers) trigger?.remove()
 	wrapWords(main)
 	const blocks = Array.from(main.children).filter(

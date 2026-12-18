@@ -149,13 +149,13 @@ async function readAlertCooldownActive(input: {
 }
 
 async function collectPagedJobRows(input: {
-	page: (afterId: string | null) => Promise<Array<JobRow>>
+	page: (after: JobRow | null) => Promise<Array<JobRow>>
 }): Promise<{ rows: Array<JobRow>; truncated: boolean }> {
 	const rows: Array<JobRow> = []
-	let afterId: string | null = null
+	let after: JobRow | null = null
 	while (true) {
 		const page = await runD1WithRetry(() =>
-			withDeadline(d1Deadline('scan page'), () => input.page(afterId)),
+			withDeadline(d1Deadline('scan page'), () => input.page(after)),
 		)
 		if (page.length === 0) break
 		rows.push(...page)
@@ -168,7 +168,7 @@ async function collectPagedJobRows(input: {
 				truncated: true,
 			}
 		}
-		afterId = page[page.length - 1]!.id
+		after = page[page.length - 1]!
 	}
 	return { rows, truncated: false }
 }
@@ -245,19 +245,19 @@ export async function runJobScheduleWatchdogTick(input: {
 	).toISOString()
 
 	const overduePage = await collectPagedJobRows({
-		page: (afterId) =>
+		page: (after) =>
 			listSilentlyOverdueJobRowsPage(input.env.JOBS_DB, {
 				overdueBeforeIso,
 				nowIso,
-				afterId,
+				after,
 				limit: jobScheduleWatchdogPageSize,
 			}),
 	})
 	const stuckPage = await collectPagedJobRows({
-		page: (afterId) =>
+		page: (after) =>
 			listStuckSkippedJobRowsPage(input.env.JOBS_DB, {
 				nowIso,
-				afterId,
+				afterId: after?.id ?? null,
 				limit: jobScheduleWatchdogPageSize,
 			}),
 	})

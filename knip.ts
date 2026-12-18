@@ -95,6 +95,8 @@ export default defineConfig({
 				'src/files/presentation-engine-worker.ts',
 				// Dynamic imports point to the built .mjs output, not the TS entries.
 				...Object.values(workerBundlerSourceEntries),
+				// Wrangler aliases the universal loader to this on headless workers.
+				'src/workbook-engine-load.ts',
 				// The CLI publish builder bundles this by path.
 				'src/publish-offload/builder-workerd-entry.ts',
 				// Vitest configs alias Cloudflare modules to these by path.

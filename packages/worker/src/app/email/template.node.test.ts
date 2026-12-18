@@ -363,3 +363,56 @@ test('hosted email images exist as PNGs at twice their display size', () => {
 	}
 	expect(email.html).not.toContain('.svg')
 })
+
+test('transactional email template adds inline narrow-screen wrapping while preserving exact text and links', () => {
+	const longOrg =
+		'superlongorganizationnamewithoutspacesfornarrowviewporttesting'
+	const longHost =
+		'very-long-custom-application-subdomain.engineering-platform.synthetic-organization.example.com'
+	const longUrl = `https://${longHost}/account/billing/invoices/2026-12-17/very-long-unbroken-reference-token`
+
+	const email = renderTransactionalEmail({
+		appBaseUrl: 'https://kody.codes',
+		subject: `Billing and domain update for ${longOrg}`,
+		preheader: 'Constrained viewport test',
+		heading: `Welcome to ${longOrg}`,
+		body: [
+			`${longHost} now serves ${longOrg}.`,
+			{ text: 'Inspect', link: { label: longHost, url: longUrl } },
+		],
+		action: { label: `Open_${longOrg}_billing`, url: longUrl },
+		secondaryAction: { label: `Manage_${longHost}`, url: `${longUrl}#manage` },
+		afterAction: [
+			`Direct link: ${longUrl}`,
+			{ kind: 'quote', text: `Quoted_${longHost}` },
+			{ kind: 'code', text: `Code_${longHost}` },
+		],
+		footnote: `Notice for ${longOrg} (${longHost}).`,
+		unsubscribe: {
+			label: `Unsubscribe_${longOrg}`,
+			url: `${longUrl}#unsubscribe`,
+		},
+	})
+
+	expect(email.html.match(/table-layout: fixed; width: 100%;/g)).toHaveLength(2)
+	expect(email.html).toMatch(
+		/<td class="kody-card" style="[^"]*overflow-wrap: anywhere; word-wrap: break-word; word-break: break-word;/,
+	)
+	expect(email.html).toMatch(
+		/<h1 class="kody-text" style="[^"]*overflow-wrap: anywhere; word-wrap: break-word; word-break: break-word;[^"]*">Welcome to superlongorganizationnamewithoutspacesfornarrowviewporttesting<\/h1>/,
+	)
+	expect(email.html).toMatch(
+		/<a href="https:\/\/very-long-custom-application-subdomain\.engineering-platform\.synthetic-organization\.example\.com\/account\/billing\/invoices\/2026-12-17\/very-long-unbroken-reference-token" class="kody-button" style="[^"]*max-width: 100%;[^"]*overflow-wrap: anywhere; word-wrap: break-word; word-break: break-word;[^"]*">Open_superlongorganizationnamewithoutspacesfornarrowviewporttesting_billing<\/a>/,
+	)
+	expect(email.html).toMatch(
+		/<a href="https:\/\/very-long-custom-application-subdomain\.engineering-platform\.synthetic-organization\.example\.com\/account\/billing\/invoices\/2026-12-17\/very-long-unbroken-reference-token" class="kody-link" style="[^"]*overflow-wrap: anywhere; word-wrap: break-word; word-break: break-all;[^"]*">https:\/\/very-long-custom-application-subdomain\.engineering-platform\.synthetic-organization\.example\.com\/account\/billing\/invoices\/2026-12-17\/very-long-unbroken-reference-token<\/a>/,
+	)
+	expect(email.html).toContain(`href="${longUrl}"`)
+	expect(email.html).toContain(`href="${longUrl}#manage"`)
+	expect(email.html).toContain(`href="${longUrl}#unsubscribe"`)
+	expect(email.html).toContain(`${longHost} now serves ${longOrg}.`)
+	expect(email.text).toContain(`${longHost} now serves ${longOrg}.`)
+	expect(email.text).toContain(`Open_${longOrg}_billing: ${longUrl}`)
+	expect(email.text).toContain(`Manage_${longHost}: ${longUrl}#manage`)
+	expect(email.text).toContain(`Unsubscribe_${longOrg}: ${longUrl}#unsubscribe`)
+})

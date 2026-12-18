@@ -145,8 +145,7 @@ async function applySucceededAutoRefillPaymentIntent(input: {
 			sendOne: async (recipient) => {
 				await sendCreditAutoRefilledEmail({
 					env: input.env,
-					email: recipient.email,
-					userId: recipient.userId,
+					...recipient,
 					paymentIntentId: input.intent.id,
 					amountCents: input.intent.amount,
 					balanceMicroUsd: result.balanceMicroUsd,
@@ -255,8 +254,7 @@ export async function runCreditAutoRefill(input: {
 					sendOne: async (recipient) => {
 						await sendCreditMonthlyCapEmail({
 							env: input.env,
-							email: recipient.email,
-							userId: recipient.userId,
+							...recipient,
 							month,
 						})
 					},

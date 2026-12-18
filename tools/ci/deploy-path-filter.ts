@@ -91,6 +91,7 @@ const publishBuilderFleetPaths = new Set([
 	'packages/shared/src/jobs/storage-id.ts',
 	'packages/shared/src/jobs/store.ts',
 	'tools/build-publish-builder.mjs',
+	'tools/embedded-typescript-libs.mjs',
 	'tools/vite-publish-builder.ts',
 ])
 

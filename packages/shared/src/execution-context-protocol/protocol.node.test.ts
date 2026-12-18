@@ -5,8 +5,11 @@ import {
 	EcpNonceWindow,
 	checkNextSeq,
 	classifyFrameText,
+	ecpDefaultAcceptWindowMs,
 	ecpFrameSignaturePrefix,
 	ecpKeySetSignaturePrefix,
+	ecpPingIntervalMs,
+	ecpPongTimeoutMs,
 	ed25519JwkThumbprint,
 	frameSigningKeyExpiryWarning,
 	importEd25519PrivateKey,
@@ -288,4 +291,10 @@ test('frame signing keys: first unexpired signs, expired keys skip, 60-day warni
 		kid: 'k',
 		daysLeft: 60,
 	})
+})
+
+test('shared timing defaults match the documented accept window and heartbeat values', () => {
+	expect(ecpDefaultAcceptWindowMs).toBe(10_000)
+	expect(ecpPingIntervalMs).toBe(30_000)
+	expect(ecpPongTimeoutMs).toBe(10_000)
 })

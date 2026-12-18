@@ -39,7 +39,11 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { saveSecret } from '#worker/secrets/service.ts'
 import type * as RunKodyRegistry from '#mcp/run-kody-registry.ts'
-import { classifyInboundEmailSender } from './inbound-sender.ts'
+import {
+	classifyInboundEmailSender,
+	preloadInboundSenders,
+	type InboundSenderLookupCache,
+} from './inbound-sender.ts'
 import { dispatchInboundEmailSubscriptionEvents } from './package-subscriptions.ts'
 
 const scheduledAudits = vi.hoisted(() => [] as Array<Promise<unknown>>)
@@ -699,6 +703,80 @@ test('a member who lost org access is denied at resolve time, with no fallback',
 	expect(t.runs).toEqual([])
 })
 
+test('one mailbox page batches unique accounts, including misses, and scopes membership to the receiving org', async () => {
+	const { db, orgId, beaId, ownerId } = await setup()
+	await db
+		.prepare('UPDATE users SET suspended_at=? WHERE stable_user_id=?')
+		.bind(now, ownerId)
+		.run()
+	const lookupCache: InboundSenderLookupCache = new Map()
+	const input = { db, orgId, lookupCache }
+	const inbound = (fromAddress: string) => ({
+		direction: 'inbound' as const,
+		fromAddress,
+		envelopeFrom: fromAddress,
+		authResults: dmarcPass,
+	})
+	const messages = Array.from({ length: 97 }, (_, i) =>
+		inbound('other' + i + '@acme.example'),
+	)
+	messages.push(
+		inbound('bea@acme.example'),
+		inbound('cy@acme.example'),
+		inbound('owner@acme.example'),
+	)
+	const prepare = vi.spyOn(db, 'prepare')
+	try {
+		await preloadInboundSenders({
+			...input,
+			messages: [
+				...messages,
+				inbound('BEA@acme.example'),
+				{ ...inbound('outgoing@acme.example'), direction: 'outbound' },
+			],
+		})
+		const results = await Promise.all(
+			messages.map((message) =>
+				classifyInboundEmailSender({ ...input, message }),
+			),
+		)
+		expect(lookupCache.size).toBe(100)
+		expect(results.filter((r) => r.kind === 'inbox-owner')).toHaveLength(97)
+		expect(results.slice(-3)).toMatchObject([
+			{ kind: 'member', role: 'member' },
+			{ kind: 'unverified' },
+			{ kind: 'unverified' },
+		])
+		expect(prepare).toHaveBeenCalledTimes(2)
+		await preloadInboundSenders({ ...input, messages })
+		expect(prepare).toHaveBeenCalledTimes(2)
+		const personal = { ...input, orgId: ownerIdFromStored(beaId) }
+		await preloadInboundSenders({
+			...personal,
+			messages: [inbound('bea@acme.example')],
+		})
+		await expect(
+			classifyInboundEmailSender({
+				...personal,
+				message: inbound('bea@acme.example'),
+			}),
+		).resolves.toMatchObject({ kind: 'member', role: 'owner' })
+		await expect(
+			classifyInboundEmailSender({
+				...input,
+				message: {
+					...inbound('bea@acme.example'),
+					authResults: 'mx; spf=pass; dkim=none',
+					envelopeFrom: 'bounce@another.example',
+				},
+			}),
+		).resolves.toMatchObject({ kind: 'unverified' })
+		expect(prepare).toHaveBeenCalledTimes(3)
+	} finally {
+		prepare.mockRestore()
+	}
+})
+
 test('mailbox classifications share sender lookups and still check each message', async () => {
 	const t = await setup()
 	const prepare = vi.spyOn(t.db, 'prepare')
@@ -726,7 +804,7 @@ test('mailbox classifications share sender lookups and still check each message'
 		expect(aligned).toMatchObject({ kind: 'member' })
 		expect(unaligned).toMatchObject({ kind: 'unverified' })
 		expect(
-			prepare.mock.calls.filter(([sql]) => sql.includes('WHERE email = ?')),
+			prepare.mock.calls.filter(([sql]) => sql.includes('WHERE u.email IN')),
 		).toHaveLength(1)
 	} finally {
 		prepare.mockRestore()

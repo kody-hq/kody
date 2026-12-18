@@ -8,9 +8,12 @@ import {
 import { beforeAll, expect, test } from 'vitest'
 import {
 	ecpDeadlineCancelGraceMs,
+	ecpDefaultAcceptWindowMs,
 	ecpDefaultGrant,
 	ecpHttpSignaturePrefix,
 	ecpPingFrame,
+	ecpPingIntervalMs,
+	ecpPongTimeoutMs,
 	ecpLostAfterDeadlineMs,
 	ecpRunReadyWindowMs,
 	ecpRunStartAckFeature,
@@ -257,6 +260,44 @@ function runRequest(runId: string) {
 		apiUrl: 'https://api.test',
 	}
 }
+
+test('welcome advertises shared heartbeat defaults and queued offers use ecpDefaultAcceptWindowMs', async () => {
+	const ecid = 'ec_shared_timing_defaults'
+	const context = { ...snapshot(ecid), name: 'shared-timing-defaults' }
+	await seedRunnableContext(ecid, context.name)
+	const stub = env.EXECUTION_CONTEXT_SESSION.get(
+		env.EXECUTION_CONTEXT_SESSION.idFromName(ecid),
+	)
+	await stub.enqueue({
+		request: runRequest('run_queued_timing'),
+		lease: lease(ecid, 'run_queued_timing'),
+		runRecord: null,
+		requires: [],
+		position: 1,
+		expiresAt: Date.now() + 60_000,
+	})
+
+	const beforeConnect = Date.now()
+	const { ws, welcome, next, send } = await connect(ecid, {}, context)
+	expect(welcome.body).toMatchObject({
+		pingMs: ecpPingIntervalMs,
+		pongTimeoutMs: ecpPongTimeoutMs,
+	})
+
+	const offer = await next('run.request')
+	const afterOffer = Date.now()
+	const acceptBy = offer.body.acceptBy as number
+	expect(acceptBy).toBeGreaterThanOrEqual(
+		beforeConnect + ecpDefaultAcceptWindowMs,
+	)
+	expect(acceptBy).toBeLessThanOrEqual(afterOffer + ecpDefaultAcceptWindowMs)
+
+	await send('run.reject', {
+		runId: 'run_queued_timing',
+		code: 'busy',
+	})
+	ws.close()
+})
 
 test('tickets are single use, a dispatch with no socket is offline, and nothing starts before commit', async () => {
 	const stub = env.EXECUTION_CONTEXT_SESSION.get(

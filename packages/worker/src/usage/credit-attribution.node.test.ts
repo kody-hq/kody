@@ -1,6 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -30,6 +30,7 @@ const now = new Date('2026-10-22T12:00:00.000Z')
 
 function createMigratedDb() {
 	const sqlite = new DatabaseSync(':memory:')
+	onTestFinished(() => sqlite.close())
 	applyAllMigrations(sqlite, migrationsDirectory)
 	return { sqlite, db: createD1FromSqlite(sqlite) }
 }
@@ -117,6 +118,113 @@ test('normalizeCreditAttributionAutomationSource maps empty and invalid to NULL'
 	)
 	expect(normalizeCreditAttributionAutomationSource('email')).toBe('email')
 	expect(normalizeCreditAttributionAutomationSource('event')).toBe('event')
+})
+
+test('hourly reconciliation seeks by day, pages tied keys, avoids unchanged writes and incorporates late changes', async () => {
+	const { sqlite } = createMigratedDb()
+	const queries: Array<string> = []
+	const db = createD1FromSqlite(sqlite, { queries, maxBindings: 100 })
+	const batch = vi.spyOn(db, 'batch')
+	const id = 'owner'
+	sqlite
+		.prepare(
+			`INSERT INTO orgs (id,slug,plan,created_at,updated_at) VALUES (?,?,'free',?,?)`,
+		)
+		.run(id, id, now.toISOString(), now.toISOString())
+	const env = {
+		APP_DB: db,
+		USAGE_EVENTS: {} as AnalyticsEngineDataset,
+		CLOUDFLARE_ACCOUNT_ID: 'account',
+		CLOUDFLARE_API_TOKEN: 'fixture',
+	}
+	const rows = Array.from({ length: 502 }, (_, i) => ({
+		user_id: id,
+		day: '2026-10-01',
+		package_id: 'package-' + i,
+		visitor_user_id: 'reader',
+		visitor_profile_id: 'profile',
+		billed_org_id: 'payer',
+		event_type: 'dynamic_worker_day',
+		units: 3,
+	}))
+	const run = <T extends (typeof rows)[number]>(
+		offset: number,
+		feed: Array<T>,
+	) => {
+		queryAnalyticsEngineSql
+			.mockResolvedValueOnce(feed)
+			.mockResolvedValueOnce(feed)
+		return aggregateCreditAttributionDaily(
+			env,
+			new Date(now.getTime() + offset * 3_600_000),
+		)
+	}
+	await run(0, rows)
+	const tables = [
+		'usage_attribution_daily',
+		'package_app_visitor_attribution_daily',
+	]
+	for (const table of tables) {
+		expect(sqlite.prepare('SELECT COUNT(*) AS n FROM ' + table).get()).toEqual({
+			n: 502,
+		})
+		const query = queries.find(
+			(q) => q.includes('FROM ' + table) && q.includes('ORDER BY'),
+		)!
+		const plan = sqlite
+			.prepare('EXPLAIN QUERY PLAN ' + query)
+			.all(...Array(query.match(/\?/g)!.length).fill(''))
+			.map((r) => r['detail'])
+			.join()
+		expect(plan).toContain('USING COVERING INDEX')
+		expect(plan).not.toContain('TEMP B-TREE')
+	}
+	const changes = () =>
+		sqlite.prepare('SELECT total_changes() AS n').get()?.['n']
+	const first = changes()
+	await run(1, rows)
+	expect(changes()).toBe(first)
+	await run(2, [])
+	expect(changes()).toBe(first)
+	const latest = [
+		{ ...rows[10]!, units: 7, automation_source: 'schedule' },
+		rows[350]!,
+	]
+	await run(3, latest)
+	for (const table of tables) {
+		const kept = sqlite
+			.prepare(
+				'SELECT package_id,units,updated_at FROM ' +
+					table +
+					' ORDER BY package_id',
+			)
+			.all()
+		expect(kept).toEqual([
+			{
+				package_id: 'package-10',
+				units: 7,
+				updated_at: new Date(now.getTime() + 3 * 3_600_000).toISOString(),
+			},
+			{ package_id: 'package-350', units: 3, updated_at: now.toISOString() },
+		])
+	}
+	await run(4, [{ ...latest[0]!, automation_source: 'event' }, latest[1]!])
+	expect(
+		sqlite
+			.prepare(
+				'SELECT automation_source FROM usage_attribution_daily WHERE package_id=?',
+			)
+			.get('package-10'),
+	).toEqual({ automation_source: 'event' })
+	sqlite
+		.prepare('UPDATE orgs SET deleted_at=? WHERE id=?')
+		.run(now.toISOString(), id)
+	await run(5, rows)
+	for (const table of tables)
+		expect(sqlite.prepare('SELECT COUNT(*) AS n FROM ' + table).get()).toEqual({
+			n: 0,
+		})
+	expect(Math.max(...batch.mock.calls.map(([items]) => items.length))).toBe(50)
 })
 
 test('aggregateCreditAttributionDaily writes a row when AE returns empty automation_source', async () => {

@@ -71,7 +71,7 @@ import {
 	loadWorkbookFormulaOffsetter,
 	loadWorkbookRangeMoveReferenceRewriter,
 	loadWorkbookSheetReferenceRewriter,
-} from './workbook-sheet-references.ts'
+} from '#universal/workbook-sheet-references.ts'
 import {
 	absolutePositionToRelativePosition,
 	initProseMirrorDoc,

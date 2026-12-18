@@ -1,4 +1,8 @@
 import {
+	loadWorkbookFormulas,
+	loadWorkbookNumberFormat,
+} from '#universal/workbook-engine.ts'
+import {
 	appendWorkbookLines,
 	insertWorkbookLines,
 	deleteWorkbookLines,
@@ -293,8 +297,8 @@ export async function applyWorkbookPatch(
 				(cell) => cell.format !== 'text' && cell.input.startsWith('='),
 			)
 			const computed = hasFormulas
-				? await import('#universal/workbook-formulas.ts').then(
-						({ calculateWorkbook }) => calculateWorkbook(workbook),
+				? await loadWorkbookFormulas().then(({ calculateWorkbook }) =>
+						calculateWorkbook(workbook),
 					)
 				: undefined
 			const isSpill = computed
@@ -548,14 +552,14 @@ export async function applyWorkbookPatch(
 			(cell) => cell.format !== 'text' && cell.input.startsWith('='),
 		)
 		const computed = hasFormulas
-			? await import('#universal/workbook-formulas.ts').then(
-					({ calculateWorkbook }) => calculateWorkbook(workbook),
+			? await loadWorkbookFormulas().then(({ calculateWorkbook }) =>
+					calculateWorkbook(workbook),
 				)
 			: undefined
 		const numberFormat = Object.values(source.cells).some(
 			(cell) => cell.numberFormatCode,
 		)
-			? (await import('@univerjs/core')).numfmt.format
+			? await loadWorkbookNumberFormat()
 			: undefined
 		const number = (key: string) =>
 			computed?.number(source.id, key) ?? workbookCellNumber(source.cells[key])

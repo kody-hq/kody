@@ -107,6 +107,7 @@ export type RepoPushQueueDeps = {
 }
 
 type QueueEntry = {
+	arrival: number
 	id: string
 	upstream: string
 	headers: Headers
@@ -185,12 +186,11 @@ export class RepoPushQueue {
 	#running: QueueEntry | null = null
 	#landingCount = 0
 	#reservedBytes = 0
-	/**
-	 * Tips this queue last landed (`ok <ref>` + command new-oid) plus the
-	 * immediate previous tip. In-memory only: a DO reset clears it. Known-stale
-	 * means old-oid === previous; unknown/historical old-oids fall through.
-	 * Artifacts `ng` clears the entry.
-	 */
+	// Only the most recent exchange can reject pushes that already arrived
+	// while it was running. A later caller may have fetched an outside rewind,
+	// even in the same millisecond. Never retain a growing history of refs.
+	#arrivals = 0
+	#confirmedThrough = 0
 	readonly #landedRefs = new Map<string, LandedRefState>()
 
 	constructor(deps: RepoPushQueueDeps) {
@@ -244,6 +244,7 @@ export class RepoPushQueue {
 			return this.#reject('full', { waitMs: 0 })
 		}
 
+		const arrival = ++this.#arrivals
 		const id = this.#createId()
 		this.#landingCount += 1
 		let landed: { bytes: number; chunkCount: number }
@@ -280,6 +281,7 @@ export class RepoPushQueue {
 		this.#log({ event: 'landed', entryId: id, bytes: landed.bytes, position })
 		return new Promise<Response>((resolve) => {
 			this.#waiting.push({
+				arrival,
 				id,
 				upstream,
 				headers,
@@ -417,11 +419,15 @@ export class RepoPushQueue {
 		// Only synthesize report-status when the client asked for it; otherwise
 		// fall through so a no-status client cannot mistake HTTP 200 for success.
 		if (
+			entry.arrival <= this.#confirmedThrough &&
 			parsed?.reportStatus &&
 			allReceivePackCommandsKnownStale(parsed.commands, this.#landedRefs)
 		) {
 			return this.#rejectStale(entry, parsed.commands, parsed.sideband)
 		}
+		// Once we attempt another exchange, even a missing or partial response
+		// can mean the upstream tip changed. Drop all previous hints before I/O.
+		this.#landedRefs.clear()
 		const stats: ExchangeStats = { attempts: 0, firstSendAt: null }
 		const exchange = new AbortController()
 		const exchangeTimer = setTimeout(
@@ -435,7 +441,7 @@ export class RepoPushQueue {
 				loaded,
 				exchange.signal,
 				stats,
-				parsed?.commands ?? null,
+				parsed?.reportStatus ? parsed.commands : null,
 			)
 		} catch (error) {
 			console.info('repo-push-queue-process-exchange', error)
@@ -571,6 +577,7 @@ export class RepoPushQueue {
 		// Artifacts lock is released in queue order.
 		const body = await upstream.arrayBuffer()
 		if (commands && upstream.status >= 200 && upstream.status < 300) {
+			this.#confirmedThrough = this.#arrivals
 			applyReportStatusToLandedRefs(
 				this.#landedRefs,
 				commands,

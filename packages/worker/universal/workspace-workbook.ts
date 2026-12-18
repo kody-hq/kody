@@ -3,7 +3,7 @@ import {
 	type loadWorkbookSheetReferenceRewriter,
 	type loadWorkbookLineInsertionRewriter,
 	type loadWorkbookLineReferenceRewriter,
-} from './workbook-sheet-references.ts'
+} from '#universal/workbook-sheet-references.ts'
 import { z } from 'zod'
 
 export const workspaceWorkbookMediaType = 'application/vnd.kody.workbook+json'
@@ -2481,7 +2481,7 @@ export async function appendCopiedWorkbookSheet(
 	)
 	if (name !== copy.name) {
 		const { loadWorkbookSheetReferenceRewriter } =
-			await import('./workbook-sheet-references.ts')
+			await import('#universal/workbook-sheet-references.ts')
 		renameWorkbookSheet(
 			copyWorkbook,
 			copy.id,
