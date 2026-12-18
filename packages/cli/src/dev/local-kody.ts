@@ -1015,8 +1015,9 @@ async function servesAssetsFromDiskOnly(
 	const underAssets = (path: string) => path.startsWith(`${normalized}/`)
 	if (!normalized || Object.keys(tree.files).some(underAssets)) return false
 	if (Object.keys(tree.binaryFiles).some(underAssets)) return true
-	const { hasGeneratedDevAssets } = await import('../publish-assets.js')
-	return hasGeneratedDevAssets(pkg.root)
+	const { validateDevAssets } = await import('../publish-assets.js')
+	await validateDevAssets(pkg.root, normalized)
+	return true
 }
 
 /** Default added latency for a bare `--simulate-latency`, in ms. */

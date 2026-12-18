@@ -1688,6 +1688,53 @@ test('external CI uploads only the declared output for the requested commit', as
 })
 
 test(
+	'context asset builds refuse a lockfile that cannot be materialized',
+	{ skip: process.platform !== 'darwin' },
+	async (t) => {
+		const { buildContextAssets } =
+			await import('../src/execution-context/build-assets.js')
+		const previous = process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
+		process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = 'lock-test'
+		t.after(() => {
+			if (previous === undefined)
+				delete process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
+			else process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = previous
+		})
+		const manifest = Buffer.from(
+			JSON.stringify({
+				scripts: { 'kody:build-assets': 'exit 73' },
+				kody: { app: { assets: 'dist' } },
+			}),
+		)
+		for (const path of ['package-lock.json', 'pnpm-lock.yaml']) {
+			await assert.rejects(
+				buildContextAssets({
+					packageId: 'lock-test',
+					directory: 'dist',
+					manifestSha256: createHash('sha256').update(manifest).digest('hex'),
+					tree: [
+						{ path: 'package.json', bytes: manifest },
+						// A broken pnpm lockfile must not switch the build to npm.
+						...(path === 'pnpm-lock.yaml'
+							? [{ path: 'package-lock.json', bytes: Buffer.from('{}') }]
+							: []),
+						{ path, readBytes: async () => null },
+						{
+							path: 'unrelated',
+							readBytes: async () => assert.fail('read past missing lockfile'),
+						},
+					],
+					upload: async () => assert.fail('unexpected upload'),
+				}),
+				{
+					message: `The committed ${path} must resolve to a regular file before building assets.`,
+				},
+			)
+		}
+	},
+)
+
+test(
 	'cancelling a context asset build stops the process group and clears scratch files',
 	{ skip: process.platform !== 'darwin', timeout: 15000 },
 	async (t) => {

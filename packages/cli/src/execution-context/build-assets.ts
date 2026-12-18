@@ -147,16 +147,14 @@ export async function buildContextAssets(input: {
 		assetBuildDirectory(manifest.bytes.toString()) !== input.directory
 	)
 		throw new Error('The build plan does not match package.json.')
-	const manager = input.tree.some((file) => file.path === 'pnpm-lock.yaml')
-		? 'pnpm'
-		: 'npm'
-	if (
-		manager === 'npm' &&
-		!input.tree.some((file) => file.path === 'package-lock.json')
-	)
+	const lockfile =
+		input.tree.find((file) => file.path === 'pnpm-lock.yaml') ??
+		input.tree.find((file) => file.path === 'package-lock.json')
+	if (!lockfile)
 		throw new Error(
 			'Commit pnpm-lock.yaml or package-lock.json before building assets.',
 		)
+	const manager = lockfile.path === 'pnpm-lock.yaml' ? 'pnpm' : 'npm'
 	const cwd = await realpath(await mkdtemp(join(tmpdir(), 'kody-assets-')))
 	try {
 		for (const file of input.tree) {
@@ -178,7 +176,13 @@ export async function buildContextAssets(input: {
 			// Materialize ignored build inputs one at a time after validating
 			// the destination and before letting package code run.
 			const bytes = 'bytes' in file ? file.bytes : await file.readBytes()
-			if (bytes === null) continue
+			if (bytes === null) {
+				if (file === lockfile)
+					throw new Error(
+						`The committed ${file.path} must resolve to a regular file before building assets.`,
+					)
+				continue
+			}
 			const dest = join(cwd, file.path)
 			await mkdir(dirname(dest), { recursive: true })
 			await writeFile(dest, bytes, { flag: 'wx' })

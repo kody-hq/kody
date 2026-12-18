@@ -79,7 +79,7 @@ function migrationCommands(directory: string) {
 }
 
 type Asset = { path: string; bytes: number; sha256: string }
-type AssetDiscoveryMode = 'publish' | 'dry-run' | 'check' | 'serve'
+type AssetDiscoveryMode = 'publish' | 'dry-run' | 'check'
 async function checkedPath(path: string, directory: boolean) {
 	const stat = await lstat(path)
 	if (
@@ -120,10 +120,24 @@ export async function discoverCheckAssets(
 	return (await discoverAssetDirectory(cwd, 'check', snapshotPaths))?.manifest
 }
 
-/** Local Kody serves ignored output from disk. Validate it without reading
- * and hashing every asset on each rebuild. */
-export async function hasGeneratedDevAssets(cwd: string) {
-	return Boolean(await discoverAssetDirectory(cwd, 'serve'))
+async function assetDirectoryOnDisk(cwd: string, directory: string) {
+	if (!isExternalAssetDirectory(directory))
+		throw new Error('Use a dedicated package asset directory.')
+	const root = join(await realpath(cwd), directory)
+	if (!existsSync(root)) return null
+	if ((await realpath(root)) !== root)
+		throw new Error('Asset directories cannot use symlinks.')
+	return root
+}
+
+/** The dev server serves from disk even when .kodyignore omits the entire
+ * directory. Validate the files without hashing or consulting the Git index. */
+export async function validateDevAssets(cwd: string, directory: string) {
+	const root = await assetDirectoryOnDisk(cwd, directory)
+	if (!root || !(await scanAssets(root, { mode: 'serve' })).files.length)
+		throw new Error(
+			`No publishable files under "${directory}". Build the declared app assets before starting kody dev.`,
+		)
 }
 
 /** Sizes only. The fixed-length placeholder hashes must never be uploaded. */
@@ -168,22 +182,19 @@ async function discoverAssetDirectory(
 	const raw = readPackageAppAssetsDirectoryValue(declaration)
 	if (!raw) return null
 	const directory = normalizePackageAppAssetsPath(raw)
-	if (!directory || !isExternalAssetDirectory(directory))
-		throw new Error('Use a dedicated package asset directory.')
+	if (!directory) throw new Error('Use a dedicated package asset directory.')
 	const inSource =
 		snapshotPaths &&
 		[...snapshotPaths].some((path) => path.startsWith(directory + '/'))
 	const missing = () => {
-		if (mode === 'check' || mode === 'serve')
+		if (mode === 'check')
 			throw new Error(
 				`No publishable files under "${directory}". Generate the declared app assets, or include the source files in the publish snapshot.`,
 			)
 		return null
 	}
-	const root = join(await realpath(cwd), directory)
-	if (!existsSync(root)) return missing()
-	if ((await realpath(root)) !== resolve(await realpath(cwd), directory))
-		throw new Error('Asset directories cannot use symlinks.')
+	const root = await assetDirectoryOnDisk(cwd, directory)
+	if (!root) return missing()
 	const git = (...args: Array<string>) =>
 		exec('git', args, { cwd, env: packageGitEnv(), maxBuffer: 16 * mib })
 	const inGit = await git('rev-parse', '--is-inside-work-tree').then(
@@ -193,7 +204,7 @@ async function discoverAssetDirectory(
 	if (!inGit) {
 		// A plain folder has no Git-ignored output. The source walk handles it.
 		if (mode === 'dry-run' || inSource) return null
-		if (mode === 'check' || mode === 'serve') return missing()
+		if (mode === 'check') return missing()
 		throw new Error('Publish generated assets from a Git checkout.')
 	}
 	const list =
@@ -332,7 +343,7 @@ async function scanAssets(
 		strict,
 		signal,
 	}: {
-		mode?: AssetDiscoveryMode
+		mode?: AssetDiscoveryMode | 'serve'
 		strict?: boolean
 		signal?: AbortSignal
 	},
