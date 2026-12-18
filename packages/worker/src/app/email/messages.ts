@@ -973,30 +973,34 @@ export function buildUserErrorRateEmail(input: {
 export function buildPlatformFeedbackAcknowledgementEmail(input: {
 	appBaseUrl: string
 	feedbackId: string
-	summary: string
-	details: string
+	content?: { summary: string; details: string }
 }) {
 	const feedbackId = input.feedbackId.trim()
-	const details = Array.from(input.details.trim())
-	const previewLength = 600
-	const truncated = details.length > previewLength
-	const preview = truncated
-		? details.slice(0, previewLength).join('').trimEnd() + '…'
-		: details.join('')
+	const body = [
+		'Thanks for telling us. We received your note and will take a look.',
+	]
+	if (input.content) {
+		const details = Array.from(input.content.details.trim())
+		const previewLength = 600
+		const truncated = details.length > previewLength
+		const preview = truncated
+			? details.slice(0, previewLength).join('').trimEnd() + '…'
+			: details.join('')
+		body.push(
+			`Title: ${input.content.summary.trim()}`,
+			...preview
+				.split(/\n\s*\n/)
+				.map((paragraph) => paragraph.replace(/\s+/g, ' ').trim()),
+		)
+		if (truncated) body.push('Open your feedback to read the full details.')
+	}
+	body.push('Your agent can check status anytime with metaPlatformFeedbackGet.')
 	return renderTransactionalEmail({
 		appBaseUrl: input.appBaseUrl,
 		subject: platformFeedbackAcknowledgementSubject,
 		preheader: 'Thanks. We have your note and will take a look.',
 		heading: 'We got your feedback',
-		body: [
-			'Thanks for telling us. We received your note and will take a look.',
-			`Title: ${input.summary.trim()}`,
-			...preview
-				.split(/\n\s*\n/)
-				.map((paragraph) => paragraph.replace(/\s+/g, ' ').trim()),
-			...(truncated ? ['Open your feedback to read the full details.'] : []),
-			'Your agent can check status anytime with metaPlatformFeedbackGet.',
-		],
+		body,
 		action: platformFeedbackEmailAction(input.appBaseUrl, feedbackId),
 		footnote: `You're receiving this because you sent Kody platform feedback. Reference: ${feedbackId}`,
 	})

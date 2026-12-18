@@ -12,8 +12,10 @@ test('feedback receipt links to the item, safely quotes the submission, and puts
 	const email = buildPlatformFeedbackAcknowledgementEmail({
 		appBaseUrl,
 		feedbackId,
-		summary: 'Setup & <b>navigation</b>',
-		details: 'The **first step** was confusing.\n\n<script>test</script>',
+		content: {
+			summary: 'Setup & <b>navigation</b>',
+			details: 'The **first step** was confusing.\n\n<script>test</script>',
+		},
 	})
 	expect(email.html).toContain(`href="${itemUrl}"`)
 	expect(email.text).toContain(`View your feedback: ${itemUrl}`)
@@ -39,8 +41,10 @@ test('long feedback details are capped without breaking Unicode and point to the
 	const email = buildPlatformFeedbackAcknowledgementEmail({
 		appBaseUrl,
 		feedbackId,
-		summary: 'Long feedback',
-		details: 'x'.repeat(599) + '📌' + 'Not shown',
+		content: {
+			summary: 'Long feedback',
+			details: 'x'.repeat(599) + '📌' + 'Not shown',
+		},
 	})
 	for (const body of [email.html, email.text]) {
 		expect(body).toContain('x'.repeat(599) + '📌…')

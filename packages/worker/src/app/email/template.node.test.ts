@@ -268,8 +268,10 @@ test('transactional emails escape untrusted content and put action URLs in both 
 	const acknowledgement = buildPlatformFeedbackAcknowledgementEmail({
 		appBaseUrl: 'https://kody.codes',
 		feedbackId: 'feedback-<script>1</script>',
-		summary: 'Clearer setup',
-		details: 'The first step was confusing.',
+		content: {
+			summary: 'Clearer setup',
+			details: 'The first step was confusing.',
+		},
 	})
 	expect(acknowledgement.html).toContain('metaPlatformFeedbackGet')
 	expect(acknowledgement.html).toContain(
