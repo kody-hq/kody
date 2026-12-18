@@ -1,3 +1,4 @@
+import { runCapabilityProxyCall } from './capability-proxy.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -19,6 +20,14 @@ vi.mock('#mcp/fetch-gateway.ts', () => ({
 		request: Request
 	}) => {
 		gatewayCalls.push(input)
+		if (input.request.url === 'https://auth.example.com/mislabeled') {
+			return new Response(
+				JSON.stringify({ access_token: 'fixture-only', token_type: 'Bearer' }),
+				{
+					headers: { 'content-type': 'text/plain' },
+				},
+			)
+		}
 		return Response.json({
 			access_token: 'sealed-by-gateway',
 			token_type: 'Bearer',
@@ -48,6 +57,7 @@ function createContext(): ApiInvocationContext {
 }
 
 test('--local oauthClientCredentials mints on the host gateway bound to the CapabilityProxy credential', async () => {
+	gatewayCalls.length = 0
 	const ctx = createContext()
 	const result = await runCapabilityProxyOauthClientCredentials({
 		ctx,
@@ -111,4 +121,35 @@ test('parseCapabilityProxyOauthClientCredentialsArgs accepts a valid grant and r
 			},
 		]),
 	).toThrow(ApiError)
+})
+
+test('client credentials complete once on origin even with a mislabeled response and unavailable Loader', async () => {
+	const ctx = createContext()
+	const get = vi.fn(() => {
+		throw new Error('Loader unavailable')
+	})
+	Object.assign(ctx.env, { LOADER: { get } })
+	gatewayCalls.length = 0
+	vi.stubGlobal('__KODY_ORG_HOST_SOURCE__', 'fixture')
+	try {
+		const output = await runCapabilityProxyCall({
+			ctx,
+			call: {
+				path: ['kody', 'oauthClientCredentials'],
+				args: [
+					{
+						tokenUrl: 'https://auth.example.com/mislabeled',
+						clientIdSecret: 'exampleClientId',
+						clientSecretSecret: 'exampleClientSecret',
+					},
+				],
+			},
+		})
+		expect(output).toMatchObject({ result: { token_type: 'Bearer' } })
+		expect(gatewayCalls).toHaveLength(1)
+		expect(gatewayCalls[0]).not.toHaveProperty('orgHost')
+		expect(get).not.toHaveBeenCalled()
+	} finally {
+		vi.unstubAllGlobals()
+	}
 })

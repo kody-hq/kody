@@ -238,7 +238,7 @@ export async function runCapabilityProxyAuthenticatedFetch(input: {
 	const authenticatedFetch = await createAuthenticatedFetch(
 		authority,
 		call.providerName,
-		{ fetch: gatewayFetch },
+		{ fetch: gatewayFetch, inspectSlackJson: input.orgHost?.inspectSlackJson },
 	)
 	const requestBody = decodedBodyBytes ?? call.request.body
 	const response = await authenticatedFetch(call.request.url, {
