@@ -1,0 +1,188 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { proxyOrgHost } from './loader.ts'
+
+function createLoader() {
+	const identities = new Map<string, string>()
+	const redact = vi.fn(
+		(_orgId: string, response: Response, _values: Array<string>) => ({
+			response,
+			url: response.url,
+			redirected: response.redirected,
+		}),
+	)
+	const get = vi.fn((id: string, factory: () => WorkerLoaderWorkerCode) => {
+		if (!identities.has(id)) {
+			const code = factory()
+			expect(code.tails).toBeUndefined()
+			expect(code.globalOutbound).toBeNull()
+			expect(Object.keys(code.env ?? {})).toEqual(['orgId'])
+			identities.set(id, code.env.orgId as string)
+		}
+		return {
+			getEntrypoint: () => ({
+				identity: () => identities.get(id),
+				inspectBatchQueries: (_orgId: string, queries: Array<string | null>) =>
+					queries.map((query) => (query === null ? 'invalid' : null)),
+				inspectWorkflowParams: (orgId: string, params: object) => {
+					expect(identities.get(id)).toBe(orgId)
+					return {
+						bytes: JSON.stringify(params).length,
+						needsNormalization: false,
+					}
+				},
+				selectMcpTool: () => null,
+				inspectSlackJson: (_orgId: string, response: Response) => ({
+					response,
+					authFailure: true,
+				}),
+				redact,
+				serialize: () => null,
+			}),
+		}
+	})
+	return { loader: { get } as unknown as WorkerLoader, get, identities, redact }
+}
+
+function captureAnalytics() {
+	const writeDataPoint = vi.fn<AnalyticsEngineDataset['writeDataPoint']>()
+	const expectPoints = (
+		expected: ReadonlyArray<readonly [string, string, string]>,
+	) => {
+		expect(writeDataPoint.mock.calls.map(([point]) => point?.blobs)).toEqual(
+			expected.map((fields) => ['org_host', ...fields]),
+		)
+		for (const [point] of writeDataPoint.mock.calls) {
+			expect(point?.indexes).toEqual([point?.blobs?.[1]])
+			expect(point?.doubles).toEqual([1, expect.any(Number)])
+			expect(point?.doubles?.[1]).toBeGreaterThanOrEqual(0)
+		}
+	}
+	return { analytics: { writeDataPoint }, writeDataPoint, expectPoints }
+}
+
+beforeEach(() => vi.stubGlobal('__KODY_ORG_HOST_SOURCE__', 'fixture'))
+afterEach(() => vi.unstubAllGlobals())
+
+test('attributes RPC results without recording any request or response data', async () => {
+	const { loader } = createLoader()
+	const { analytics, expectPoints, writeDataPoint } = captureAnalytics()
+	const sensitive = {
+		orgId: 'private-org',
+		userId: 'private-user',
+		packageId: 'private-package',
+		secret: 'private-credential',
+		url: 'https://private.example/path',
+		sql: 'select * from private_table',
+		body: 'private-response',
+	}
+	const host = (await proxyOrgHost(loader, sensitive.orgId, analytics))!
+	const response = Object.defineProperty(new Response(sensitive.body), 'url', {
+		value: sensitive.url,
+	})
+	expect(await host.inspectBatchQueries([sensitive.sql, null])).toEqual([
+		null,
+		'invalid',
+	])
+	expect(await host.inspectBatchQueries([])).toEqual([])
+	await host.inspectWorkflowParams(sensitive)
+	expect(await host.selectMcpTool([], sensitive.packageId, 'tool')).toBeNull()
+	expect((await host.inspectSlackJson(response)).authFailure).toBe(true)
+	const redactionInput = new Response(sensitive.body)
+	expect(await host.redact(redactionInput, [sensitive.secret])).toBe(
+		redactionInput,
+	)
+	expect(await host.serialize(response)).toBeNull()
+
+	expectPoints([
+		['identity', 'ok', 'none'],
+		['inspectBatchQueries', 'expected_control_flow', 'validation'],
+		['inspectBatchQueries', 'ok', 'none'],
+		['inspectWorkflowParams', 'ok', 'none'],
+		['selectMcpTool', 'user_error', 'not_found'],
+		['inspectSlackJson', 'expected_control_flow', 'auth_failure'],
+		['redact', 'ok', 'none'],
+		['serialize', 'expected_control_flow', 'body_too_large'],
+	])
+	const payload = JSON.stringify(writeDataPoint.mock.calls)
+	for (const value of Object.values(sensitive))
+		expect(payload).not.toContain(value)
+})
+
+test('reports Loader, RPC and identity failures without changing the error or crossing orgs', async () => {
+	const { loader, get, identities, redact } = createLoader()
+	const { analytics, expectPoints } = captureAnalytics()
+	const error = new Error('Private exception data')
+	get.mockImplementationOnce(() => {
+		throw error
+	})
+	await expect(proxyOrgHost(loader, 'org-a', analytics)).rejects.toBe(error)
+	const host = (await proxyOrgHost(loader, 'org-a', analytics))!
+	redact.mockImplementationOnce(() => {
+		throw error
+	})
+	await expect(host.redact(new Response(), [])).rejects.toBe(error)
+	identities.set(get.mock.calls[1]![0], 'wrong-org')
+	const transfer = async () => {
+		const verifiedHost = (await proxyOrgHost(loader, 'org-a', analytics))!
+		return verifiedHost.redact(new Response('must not transfer'), ['private'])
+	}
+	await expect(transfer()).rejects.toThrow('Org host identity mismatch.')
+	expect(redact).toHaveBeenCalledOnce()
+	expectPoints([
+		['identity', 'infra_error', 'loader_error'],
+		['identity', 'ok', 'none'],
+		['redact', 'infra_error', 'rpc_error'],
+		['identity', 'infra_error', 'identity_mismatch'],
+	])
+})
+
+test('is optional and ignores analytics write failures', async () => {
+	const { loader } = createLoader()
+	for (const analytics of [
+		undefined,
+		{
+			writeDataPoint: () => {
+				throw new Error('analytics unavailable')
+			},
+		},
+	]) {
+		const host = (await proxyOrgHost(loader, 'org-a', analytics))!
+		expect(await host.inspectBatchQueries([])).toEqual([])
+	}
+	vi.unstubAllGlobals()
+	expect(proxyOrgHost(loader, 'org-a')).toBeUndefined()
+})
+
+test('keeps telemetry and worker ownership separate during interleaved sync bursts', async () => {
+	const { loader, identities } = createLoader()
+	let points = 0
+	const analytics: AnalyticsEngineDataset = {
+		writeDataPoint(point) {
+			expect(point?.indexes).toEqual([point?.blobs?.[1]])
+			expect(point?.blobs).toEqual([
+				'org_host',
+				point?.indexes?.[0],
+				'ok',
+				'none',
+			])
+			points++
+		},
+	}
+	const sync = async (orgId: string) => {
+		const host = (await proxyOrgHost(loader, orgId, analytics))!
+		expect(host.orgId).toBe(orgId)
+		await host.inspectWorkflowParams({ sync: true })
+	}
+	for (let i = 0; i < 5; i++)
+		await Promise.all([
+			...Array.from({ length: 40 }, () => sync('busy-org')),
+			sync('quiet-org'),
+			...Array.from({ length: 20 }, () => sync('another-org')),
+		])
+	expect([...identities.values()].sort()).toEqual([
+		'another-org',
+		'busy-org',
+		'quiet-org',
+	])
+	expect(points).toBe(610)
+})

@@ -11,7 +11,8 @@ test('platform loader pins the authenticated org and transfers only the current 
 			contents: `
 import {proxyOrgHost} from './packages/worker/src/org-host/loader.ts'
 export default {async fetch(request,env){
- const ids = [], bindings = []
+ const ids = [], bindings = [], points = []
+ const analytics = { writeDataPoint(point) { points.push(point) } }
  let first
  const loader = {get(id, factory) {
    ids.push(id)
@@ -23,8 +24,8 @@ export default {async fetch(request,env){
    first ??= worker
    return worker
  }}
- const a = await proxyOrgHost(loader,'org-a')
- const b = await proxyOrgHost(loader,'org-b')
+ const a = await proxyOrgHost(loader,'org-a',analytics)
+ const b = await proxyOrgHost(loader,'org-b',analytics)
  const again = await proxyOrgHost(loader,'org-a')
  const [selection,missing,issues,params,special]=await Promise.all([
  a.selectMcpTool([{name:'home',tools:['one','two']}],'home','two'),
@@ -50,10 +51,10 @@ export default {async fetch(request,env){
  const three = await result(again,'charlie-secret-345')
  // Emulate an erroneous cache hit that hands B the worker loaded for A.
  let denied = false
- try {await proxyOrgHost({get(){return first}}, 'org-b')} catch(error) {
+ try {await proxyOrgHost({get(){return first}}, 'org-b',analytics)} catch(error) {
    denied = error.message.includes('Org host identity mismatch')
  }
- return Response.json({ids,bindings,one,two,three,denied})
+ return Response.json({ids,bindings,points,one,two,three,denied})
 }}
 `,
 		},
@@ -85,6 +86,7 @@ export default {async fetch(request,env){
 		const data = (await response.json()) as {
 			ids: Array<string>
 			bindings: Array<unknown>
+			points: Array<AnalyticsEngineDataPoint>
 			denied: boolean
 			one: unknown
 			two: unknown
@@ -98,6 +100,21 @@ export default {async fetch(request,env){
 			[{ orgId: 'org-b' }, null, null],
 		])
 		expect(data.denied).toBe(true)
+		expect(data.points).toContainEqual({
+			indexes: ['identity'],
+			blobs: ['org_host', 'identity', 'infra_error', 'identity_mismatch'],
+			doubles: [1, expect.any(Number)],
+		})
+		expect(data.points).toContainEqual({
+			indexes: ['inspectBatchQueries'],
+			blobs: [
+				'org_host',
+				'inspectBatchQueries',
+				'expected_control_flow',
+				'validation',
+			],
+			doubles: [1, expect.any(Number)],
+		})
 		for (const result of [data.one, data.two, data.three])
 			expect(result).toEqual({
 				status: 201,

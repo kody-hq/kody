@@ -199,7 +199,11 @@ export async function createCapabilityProxyPackageHostTools(input: {
 			entry = {
 				tools: createPackageStorageKodyTools({
 					inspectBatchQueries: async (queries) => {
-						const host = await proxyOrgHost(input.env.LOADER, authorized.userId)
+						const host = await proxyOrgHost(
+							input.env.LOADER,
+							authorized.userId,
+							input.env.PLATFORM_HOST_EVENTS,
+						)
 						return host?.inspectBatchQueries(queries)
 					},
 					env: input.env,
