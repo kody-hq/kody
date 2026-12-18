@@ -15,6 +15,10 @@ Use `npx @kodycodes/cli execute` for one-off modules and smoke tests with Node
 CapabilityProxy. Use [Open API](./open-api.md) for direct HTTPS or MCP `api`
 calls instead of hosted MCP execute when either path works.
 
+The local `execute` examples require the CLI release that makes `execute` local
+by default. Update any project-installed CLI before running them. If you stay on
+an older CLI, add `--local` to those `execute` commands.
+
 Pass `--remote` to use Kody's routing instead. With no routing flags, it uses
 your default chain, or Kody cloud if you have no chain or execution contexts are
 disabled. Local failures do not retry remotely.
@@ -56,6 +60,8 @@ Credential order is `--token`, `KODY_API_TOKEN`, then the saved CLI credential.
 Use `kody whoami` to check the resulting identity and workspace.
 
 ## Usage
+
+With the upgraded CLI:
 
 ```bash
 npx @kodycodes/cli execute --code 'import { kody } from "kody:runtime"; export default async function main() { return await kody.metaGetCurrentUser({}) }'

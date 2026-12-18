@@ -65,7 +65,7 @@ function buildStubPackageFiles(input: {
 			'commit, push, then `packagePublishExternalPush` (server-side checks;',
 			'sessions refuse unpublished HEAD).',
 			'After publish, when Node ≥22.19 + CLI are available, prefer',
-			'`npx @kodycodes/cli execute` (`kody login` or headless',
+			'`npx @kodycodes/cli@latest execute` (`kody login` or headless',
 			'`KODY_API_TOKEN`; `guide:local_execute`). MCP-only hosts (no shell)',
 			'smoke with the matching post-publish surface or a static `kody:@…`',
 			'import from `execute` when that tool is on the session.',
