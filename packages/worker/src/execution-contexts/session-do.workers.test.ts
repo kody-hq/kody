@@ -5,9 +5,10 @@ import {
 	runInDurableObject,
 	type D1Migration,
 } from 'cloudflare:test'
-import { beforeAll, expect, test } from 'vitest'
+import { beforeAll, expect, onTestFinished, test, vi } from 'vitest'
 import {
 	ecpDeadlineCancelGraceMs,
+	ecpCommitGraceMs,
 	ecpDefaultAcceptWindowMs,
 	ecpDefaultGrant,
 	ecpHttpSignaturePrefix,
@@ -29,11 +30,16 @@ import {
 	ecpHopRecordingChunkSize,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import testKeys from '@kody-internal/shared/execution-context-protocol/vectors/test-keys.json'
-import { consoleError } from '#worker/test-support/console-spies.ts'
+import {
+	consoleError,
+	consoleInfo,
+	consoleWarn,
+} from '#worker/test-support/console-spies.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	beginRunRecord,
 	clearRunRecords,
+	createRunRecordHandle,
 	getRunRecord,
 } from '#worker/run-records/service.ts'
 import {
@@ -54,6 +60,9 @@ import {
 // isolation stayed green (#4469, #4477, #4484). Stay under the workers-unit
 // 40s test budget so a slow first `run.request` is not a false flake.
 const frameWaitMs = 30_000
+// The window includes storage and signing. Only a frame sent before the
+// deadline counts as unanswered, so check receipt while the offer is live.
+const unansweredOfferWindowMs = 2_000
 
 // Queue drains look up the context row in APP_DB (#4905).
 beforeAll(async () => {
@@ -189,7 +198,7 @@ async function seedRunnableContext(ecid: string, contextName?: string) {
 		snapshot(ecid)
 	const requester = lease(ecid, 'seed').requester.userId
 	const now = new Date().toISOString()
-	await insertExecutionContext(
+	const inserted = await insertExecutionContext(
 		env.APP_DB,
 		{
 			id: ecid,
@@ -207,6 +216,18 @@ async function seedRunnableContext(ecid: string, contextName?: string) {
 		},
 		{ perOperator: 10, perOrg: 10 },
 	)
+	expect(inserted, `Seed execution context ${ecid}`).toBe(true)
+	// Tests in this suite share D1 and the same operator's quota.
+	onTestFinished(async () => {
+		await env.APP_DB.batch([
+			env.APP_DB.prepare(
+				'DELETE FROM execution_context_opt_ins WHERE context_id = ?',
+			).bind(ecid),
+			env.APP_DB.prepare('DELETE FROM execution_contexts WHERE id = ?').bind(
+				ecid,
+			),
+		])
+	})
 	await env.APP_DB.batch([
 		env.APP_DB.prepare(
 			`UPDATE execution_contexts SET all_members = 1 WHERE id = ?`,
@@ -667,11 +688,10 @@ test('an unanswered run offer reads the context offline until its next heartbeat
 			runRecord: null,
 			position: 1,
 		})
-	expect(await dispatch('run_asleep', 100)).toEqual({
-		outcome: 'timeout',
-		code: 'timeout',
-	})
-	await next('run.request')
+	const asleep = dispatch('run_asleep', unansweredOfferWindowMs)
+	const first = await next('run.request')
+	expect(first.body.acceptBy).toBeGreaterThan(Date.now())
+	expect(await asleep).toEqual({ outcome: 'timeout', code: 'timeout' })
 	expect(await dispatch('run_next', frameWaitMs)).toEqual({
 		outcome: 'offline',
 	})
@@ -695,23 +715,394 @@ test('an unanswered run offer reads the context offline until its next heartbeat
 	ws.close()
 }, 60_000)
 
-test('a run queued behind an unanswered offer is rechecked soon and redispatched once heartbeats resume', async ({
-	onTestFinished,
-}) => {
+test('ending a pending lease fences the offer before waiting for the daemon', async () => {
+	const ecid = 'ec_end_pending'
+	const runId = 'run_end_pending'
+	const { stub, next, send, ws } = await connect(ecid)
+	const dispatch = stub.dispatch({
+		request: runRequest(runId),
+		lease: lease(ecid, runId),
+		runRecord: null,
+		position: 1,
+	})
+	const offer = await next('run.request')
+	await runInDurableObject(stub, async (instance, state) => {
+		const ending = instance.endLeases({ reason: 'access_lost' })
+		expect(
+			state.storage.sql
+				.exec<{ state: string }>(
+					'SELECT state FROM runs WHERE run_id = ?',
+					runId,
+				)
+				.one().state,
+		).toBe('aborted')
+		await ending
+	})
+	// The daemon has to release this offer even if its reply never arrives.
+	expect((await next('run.abort')).body).toMatchObject({ runId })
+	await send('run.accept', { runId }, { re: offer.seq })
+	expect(await dispatch).toEqual({ outcome: 'aborted' })
+	expect((await next('run.abort')).body).toMatchObject({ runId })
+	ws.close()
+}, 60_000)
+
+test('a pause fences pending offers even if resumed before acceptance', async () => {
+	const ecid = 'ec_pause_attended'
+	const { stub, next, send, ws } = await connect(ecid)
+	const offer = (runId: string) =>
+		stub.dispatch({
+			request: runRequest(runId),
+			lease: lease(ecid, runId),
+			runRecord: null,
+			position: 1,
+		})
+	const before = offer('before')
+	const request = await next('run.request')
+	await stub.setPaused({
+		paused: { at: new Date().toISOString(), by: 'kent', reason: 'disk full' },
+		name: 'build-box',
+	})
+	await stub.setPaused({ paused: null, name: 'build-box' })
+	await send('run.accept', { runId: 'before' }, { re: request.seq })
+	expect(await before).toEqual({ outcome: 'aborted' })
+	expect((await next('run.abort')).body).toMatchObject({ runId: 'before' })
+	const after = offer('after')
+	const nextRequest = await next('run.request')
+	await send('run.accept', { runId: 'after' }, { re: nextRequest.seq })
+	expect(await after).toEqual({ outcome: 'committed' })
+	ws.close()
+}, 60_000)
+
+test('the alarm releases a pending slot even when a reset lost the waiter', async () => {
+	const ecid = 'ec_offer_reset'
+	const runId = 'run_no_waiter'
+	const { stub, next, ws } = await connect(ecid)
+	await runInDurableObject(stub, async (instance, state) => {
+		state.storage.sql.exec(
+			`INSERT INTO runs (run_id, state, lease_json, deadline, accept_by, created_at)
+			 VALUES (?, 'dispatched', ?, ?, ?, ?)`,
+			runId,
+			JSON.stringify(lease(ecid, runId)),
+			Date.now() + 60_000,
+			Date.now() - ecpCommitGraceMs - 1,
+			Date.now() - 60_000,
+		)
+		await instance.alarm()
+	})
+	expect((await next('run.abort')).body).toMatchObject({ runId })
+	ws.close()
+}, 60_000)
+
+test('lease termination stages every release before signing and an alarm replays only this socket', async () => {
+	const ecid = 'ec_recover_aborts'
+	const { stub, next, welcome, ws } = await connect(ecid)
+	await runInDurableObject(stub, async (instance, state) => {
+		const sql = state.storage.sql
+		for (const id of ['a', 'b']) {
+			sql.exec(
+				`INSERT INTO runs (run_id, state, lease_json, deadline, accept_by, created_at)
+				 VALUES (?, 'dispatched', ?, ?, ?, ?)`,
+				id,
+				JSON.stringify(lease(ecid, id)),
+				Date.now() + 60_000,
+				Date.now() + 5000,
+				Date.now(),
+			)
+		}
+		await state.storage.deleteAlarm()
+		const ending = instance.endLeases({ reason: 'access_lost' })
+		const pending = () =>
+			sql
+				.exec('SELECT run_id, sid FROM pending_aborts ORDER BY run_id')
+				.toArray()
+		const beforeSend = pending()
+		expect(beforeSend).toEqual([
+			{ run_id: 'a', sid: welcome.sid },
+			{ run_id: 'b', sid: welcome.sid },
+		])
+		await ending
+		expect(await state.storage.getAlarm()).not.toBeNull()
+		expect(pending()).toEqual([])
+		// Restore the durable state as if the instance had reset during signing.
+		// Another socket has since closed. Its abort must not reach this one.
+		sql.exec(
+			"INSERT INTO pending_aborts VALUES ('a', ?), ('b', 'other-session')",
+			welcome.sid,
+		)
+		await instance.alarm()
+		expect(pending()).toEqual([])
+	})
+	const frames = [
+		await next('run.abort'),
+		await next('run.abort'),
+		await next('run.abort'),
+	]
+	expect(
+		frames
+			.slice(0, 2)
+			.map((frame) => frame.body.runId)
+			.sort(),
+	).toEqual(['a', 'b'])
+	expect(frames[2]!.body.runId).toBe('a')
+	expect(frames.map((frame) => frame.seq)).toEqual([2, 3, 4])
+	ws.close()
+}, 60_000)
+
+test('a rejected retry alarm still releases the open socket immediately', async () => {
+	const ecid = 'ec_abort_alarm_error'
+	const runId = 'run_release_without_alarm'
+	const { stub, next, ws } = await connect(ecid)
+	consoleInfo.mockImplementation(() => {})
+	await runInDurableObject(stub, async (instance, state) => {
+		const sql = state.storage.sql
+		sql.exec(
+			`INSERT INTO runs (run_id, state, lease_json, deadline, accept_by, created_at)
+			 VALUES (?, 'dispatched', ?, ?, ?, ?)`,
+			runId,
+			JSON.stringify(lease(ecid, runId)),
+			Date.now() + 60_000,
+			Date.now() + 5000,
+			Date.now(),
+		)
+		const schedule = vi
+			.spyOn(state.storage, 'transaction')
+			.mockRejectedValueOnce(new Error('alarm unavailable'))
+		try {
+			await instance.endLeases({ reason: 'access_lost' })
+			expect(schedule).toHaveBeenCalled()
+		} finally {
+			schedule.mockRestore()
+		}
+		expect(sql.exec('SELECT run_id FROM pending_aborts').toArray()).toEqual([])
+	})
+	expect((await next('run.abort')).body).toMatchObject({ runId })
+	expect(consoleInfo).toHaveBeenCalledWith(
+		expect.stringContaining('execution-context-abort-alarm'),
+	)
+	ws.close()
+}, 60_000)
+
+test('the previous abort can exhaust the retry window without marking the daemon offline', async () => {
+	const ecid = 'ec_expired_before_retry'
+	const runId = 'run_expired_before_retry'
+	const { stub, next, welcome, ws } = await connect(ecid)
+	await runInDurableObject(stub, async (instance, state) => {
+		const sql = state.storage.sql
+		sql.exec('INSERT INTO pending_aborts VALUES (?,?)', runId, welcome.sid)
+		// Move the deadline while dispatch is waiting for the old abort.
+		const request = runRequest(runId)
+		const retry = instance.dispatch({
+			request,
+			lease: lease(ecid, runId),
+			runRecord: null,
+			position: 1,
+		})
+		request.acceptBy = Date.now() - 1
+		await expect(retry).resolves.toEqual({
+			outcome: 'timeout',
+			code: 'timeout',
+		})
+		expect(sql.exec('SELECT run_id FROM runs').toArray()).toEqual([])
+		expect(sql.exec('SELECT outcome FROM history').toArray()).toEqual([
+			{ outcome: 'timeout' },
+		])
+	})
+	expect((await next('run.abort')).body.runId).toBe(runId)
+	expect((await stub.getStatus()).online).toBe(true)
+	ws.close()
+}, 60_000)
+
+test('a retry flushes its previous abort before the next offer even if the alarm has not run', async () => {
+	const ecid = 'ec_recover_before_retry'
+	const runId = 'run_retry_recovered'
+	const { stub, next, send, welcome, ws } = await connect(ecid, {
+		capabilities: { features: [ecpRunStartAckFeature] },
+	})
+	await runInDurableObject(stub, async (_instance, state) => {
+		state.storage.sql.exec(
+			`INSERT INTO runs (run_id, state, lease_json, deadline, accept_by, created_at)
+			 VALUES (?, 'aborted', ?, ?, ?, ?)`,
+			runId,
+			JSON.stringify(lease(ecid, runId)),
+			Date.now() + 60_000,
+			Date.now() - 1,
+			Date.now() - 10_000,
+		)
+		state.storage.sql.exec(
+			'INSERT INTO pending_aborts (run_id,sid) VALUES (?,?)',
+			runId,
+			welcome.sid,
+		)
+	})
+	const retry = stub.dispatch({
+		request: runRequest(runId),
+		lease: lease(ecid, runId),
+		runRecord: null,
+		position: 1,
+	})
+	const offer = await next('run.request')
+	const abort = await next('run.abort')
+	expect(abort.body.runId).toBe(runId)
+	expect(abort.seq).toBeLessThan(offer.seq)
+	await send('run.accept', { runId }, { re: offer.seq })
+	expect(await retry).toEqual({ outcome: 'committed' })
+	const commit = await next('run.commit')
+	expect(commit.body.startAck).toBe(true)
+	await send('run.ready', { runId }, { re: commit.seq })
+	expect((await next('run.start')).seq).toBe(commit.seq + 1)
+	ws.close()
+}, 60_000)
+
+test('a replacement daemon releases the old offer before retrying the run', async () => {
+	const ecid = 'ec_replace_offer'
+	const runId = 'run_replace_offer'
+	const first = await connect(ecid)
+	const offer = () =>
+		first.stub.dispatch({
+			request: runRequest(runId),
+			lease: lease(ecid, runId),
+			runRecord: null,
+			position: 1,
+		})
+	const pending = offer()
+	await first.next('run.request')
+	const second = await connect(ecid)
+	expect(await pending).toEqual({ outcome: 'offline' })
+	const retry = offer()
+	const request = await second.next('run.request')
+	await second.send('run.accept', { runId }, { re: request.seq })
+	expect(await retry).toEqual({ outcome: 'committed' })
+	await second.next('run.commit')
+	second.ws.close()
+}, 60_000)
+
+test('a reply to the first offer cannot commit its retry, and a reset leaves an alarm for the slot', async () => {
+	const ecid = 'ec_pending_retry'
+	const runId = 'run_pending_retry'
+	const { stub, next, send, ws } = await connect(ecid)
+	const request = runRequest(runId)
+	const offer = () =>
+		stub.dispatch({
+			request,
+			lease: lease(ecid, runId),
+			runRecord: null,
+			position: 1,
+		})
+	const first = offer()
+	const original = await next('run.request')
+	await send('run.reject', { runId, code: 'busy' }, { re: original.seq })
+	expect(await first).toEqual({ outcome: 'busy' })
+	const second = offer()
+	const retry = await next('run.request')
+	await runInDurableObject(stub, async (instance, state) => {
+		const recoverBy = request.acceptBy + ecpCommitGraceMs
+		expect((await state.storage.getAlarm()) ?? Infinity).toBeLessThanOrEqual(
+			recoverBy,
+		)
+		// An earlier alarm must rearm even without any queued or committed run.
+		await state.storage.deleteAlarm()
+		await instance.alarm()
+		expect(await state.storage.getAlarm()).toBe(recoverBy)
+	})
+	await send('run.accept', { runId }, { re: original.seq })
+	await send('run.reject', { runId, code: 'busy' }, { re: retry.seq })
+	expect(await second).toEqual({ outcome: 'busy' })
+	ws.close()
+}, 60_000)
+
+test.each(['expiry', 'pause', 'late alarm'])(
+	'a queued offer cannot commit after %s',
+	async (cause) => {
+		const suffix = cause.replaceAll(' ', '-')
+		const ecid = `ec_queued_handoff_${suffix}`
+		const runId = 'run_queued_handoff'
+		const context = { ...snapshot(ecid), name: `handoff-${suffix}` }
+		await seedRunnableContext(ecid, context.name)
+		const { stub, next, send, ws } = await connect(ecid, {}, context)
+		await stub.enqueue({
+			request: runRequest(runId),
+			lease: lease(ecid, runId),
+			runRecord: null,
+			requires: [],
+			position: 1,
+			expiresAt: Date.now() + 60_000,
+		})
+		const offer = await next('run.request')
+		if (cause === 'pause') {
+			await stub.setPaused({
+				paused: {
+					at: new Date().toISOString(),
+					by: 'kent',
+					reason: 'disk full',
+				},
+				name: 'build-box',
+			})
+		} else {
+			await runInDurableObject(stub, async (instance, state) => {
+				state.storage.sql.exec(
+					'UPDATE queued SET expires_at = ?',
+					Date.now() - 1,
+				)
+				if (cause === 'expiry') await instance.alarm()
+			})
+		}
+		await send('run.accept', { runId }, { re: offer.seq })
+		expect((await next('run.abort')).body).toMatchObject({ runId })
+		await runInDurableObject(stub, async (instance, state) => {
+			expect(
+				state.storage.sql
+					.exec<{ state: string }>(
+						'SELECT state FROM runs WHERE run_id = ?',
+						runId,
+					)
+					.one().state,
+			).toBe('aborted')
+			if (cause === 'late alarm') await instance.alarm()
+		})
+		expect(await stub.listQueued()).toEqual([])
+		// The parent can arrive after the queued offer has already been dropped.
+		const owner = ownerIdFromStored('user_requester')
+		const parent = beginRunRecord({
+			env,
+			userId: owner,
+			context: { surface: 'subscription', name: 'on-event' },
+		})
+		if (!parent) throw new Error('Expected a parent run record handle.')
+		expect(
+			await stub.attachParentRunRecord({ runId, parentRunRecord: parent }),
+		).toEqual({ attached: true })
+		expect(
+			(await getRunRecord({ env, userId: owner, runId: parent.id }))?.run,
+		).toMatchObject({
+			status: 'error',
+			errorName:
+				cause === 'pause'
+					? 'ExecutionContextUnavailable'
+					: 'ExecutionContextQueueExpired',
+		})
+		ws.close()
+	},
+	60_000,
+)
+
+test('a run queued behind an unanswered offer is rechecked soon and redispatched once heartbeats resume', async () => {
 	const ecid = 'ec_unanswered_queue'
 	await seedRunnableContext(ecid)
 	const { stub, next, send, ws } = await connect(ecid, {
 		capabilities: { features: [ecpRunStartAckFeature, ecpSandboxFeature] },
 	})
-	expect(
-		await stub.dispatch({
-			request: { ...runRequest('run_asleep'), acceptBy: Date.now() + 100 },
-			lease: lease(ecid, 'run_asleep'),
-			runRecord: null,
-			position: 1,
-		}),
-	).toEqual({ outcome: 'timeout', code: 'timeout' })
-	await next('run.request')
+	const asleep = stub.dispatch({
+		request: {
+			...runRequest('run_asleep'),
+			acceptBy: Date.now() + unansweredOfferWindowMs,
+		},
+		lease: lease(ecid, 'run_asleep'),
+		runRecord: null,
+		position: 1,
+	})
+	const first = await next('run.request')
+	expect(first.body.acceptBy).toBeGreaterThan(Date.now())
+	expect(await asleep).toEqual({ outcome: 'timeout', code: 'timeout' })
 	const before = Date.now()
 	// A shared-org background run: the surface's 5-minute cloud budget, not
 	// the default grant's 90s.
@@ -2011,6 +2402,7 @@ test('a daemon that confirms it is ready starts on run.start, and a run it never
 		state: 'lost',
 		mayHaveStarted: false,
 	})
+	expect((await next('run.abort')).body).toEqual({ runId: 'run_slow' })
 	await send('run.ready', { runId: 'run_slow' })
 	expect((await next('run.abort')).body).toEqual({ runId: 'run_slow' })
 
@@ -2394,6 +2786,625 @@ test('a queued run whose earlier attempt was refused can still be cancelled', as
 		await stub.cancelRunFor({ runId: 'run_queued_retry', orgId: 'org_test' }),
 	).toEqual({ status: 'finished', state: 'rejected' })
 })
+
+test('a queued offer rechecks ownership after waiting for a previous abort', async () => {
+	const ecid = 'ec_queue_abort_recheck'
+	const stub = env.EXECUTION_CONTEXT_SESSION.get(
+		env.EXECUTION_CONTEXT_SESSION.idFromName(ecid),
+	)
+	const runId = 'run_queued_abort_recheck'
+	const entry = {
+		request: runRequest(runId),
+		lease: lease(ecid, runId),
+		runRecord: null,
+		requires: [],
+		position: 1,
+		expiresAt: Date.now() + 60_000,
+	}
+	await stub.enqueue(entry)
+	await runInDurableObject(stub, async (instance, state) => {
+		const sql = state.storage.sql
+		// Clearing a disconnected socket's pending abort yields before the
+		// offer. Pause synchronously takes the queue row during that turn.
+		sql.exec('INSERT INTO pending_aborts VALUES (?, ?)', runId, 'old-socket')
+		const handoff = instance.dispatch({ ...entry, unattended: true })
+		const paused = instance.setPaused({
+			paused: {
+				at: new Date().toISOString(),
+				by: 'kent',
+				reason: 'maintenance',
+			},
+			name: 'build-box',
+		})
+		expect(instance.listQueued()).toEqual([])
+		await expect(handoff).resolves.toEqual({ outcome: 'aborted' })
+		await paused
+		expect(sql.exec('SELECT run_id FROM history').toArray()).toEqual([])
+		expect(sql.exec('SELECT run_id FROM runs').toArray()).toEqual([])
+		// Conversely a direct retry arriving during a failure must fail even
+		// if the final write completes before the abort flush would resume.
+		sql.exec('INSERT INTO pending_aborts VALUES (?, ?)', runId, 'old-socket')
+		sql.exec(
+			'INSERT INTO queued_failures (run_id, run_record_json, message, name, reason) VALUES (?, NULL, ?, ?, ?)',
+			runId,
+			'Original cancellation',
+			'ExecutionContextRunCancelled',
+			'user_cancelled',
+		)
+		const retry = instance.dispatch(entry)
+		sql.exec('DELETE FROM queued_failures WHERE run_id = ?', runId)
+		await expect(retry).rejects.toThrow('failure is being recorded')
+		await instance.alarm()
+		expect(sql.exec('SELECT run_id FROM pending_aborts').toArray()).toEqual([])
+	})
+})
+
+test('a queued cancellation holds its run ID through record settlement', async () => {
+	const ecid = 'ec_queue_cancel_duplicate'
+	const stub = env.EXECUTION_CONTEXT_SESSION.get(
+		env.EXECUTION_CONTEXT_SESSION.idFromName(ecid),
+	)
+	const userId = ownerIdFromStored('user_requester')
+	const runRecord = beginRunRecord({
+		env,
+		userId,
+		context: { surface: 'execute', name: null },
+	})
+	if (!runRecord) throw new Error('Missing run record')
+	const runId = runRecord.id
+	const entry = {
+		request: runRequest(runId),
+		lease: lease(ecid, runId),
+		runRecord,
+		requires: [],
+		position: 1,
+		expiresAt: Date.now() + 60_000,
+	}
+	await stub.enqueue(entry)
+	await runInDurableObject(stub, async (instance, state) => {
+		// A retry before cancellation is idempotent. Only the queue can offer it.
+		await expect(instance.enqueue(entry)).resolves.toEqual({ queued: true })
+		expect(instance.listQueued()).toHaveLength(1)
+		await expect(instance.dispatch(entry)).rejects.toThrow('already queued')
+		// Start both retries in the same turn, before cancel's first await resumes.
+		const cancelling = instance.cancelRunFor({ runId, orgId: 'org_test' })
+		expect(instance.listQueued()).toEqual([])
+		const pending = () =>
+			state.storage.sql
+				.exec('SELECT run_id, reason FROM queued_failures')
+				.toArray()
+		expect(pending()).toEqual([{ run_id: runId, reason: 'user_cancelled' }])
+		await Promise.all([
+			expect(instance.enqueue(entry)).rejects.toThrow(
+				'failure is being recorded',
+			),
+			expect(instance.dispatch(entry)).rejects.toThrow(
+				'failure is being recorded',
+			),
+			expect(cancelling).resolves.toMatchObject({ status: 'cancelled' }),
+		])
+		expect(instance.listQueued()).toEqual([])
+		expect(pending()).toEqual([])
+		expect(
+			state.storage.sql.exec('SELECT run_id FROM history').toArray(),
+		).toEqual([])
+	})
+	expect((await getRunRecord({ env, userId, runId }))?.run).toMatchObject({
+		status: 'error',
+		errorName: 'ExecutionContextRunCancelled',
+	})
+})
+
+test.each(['pause', 'alarm'])(
+	'a reset with a pending parent failure and duplicate queue row preserves the original outcome on %s',
+	async (retry) => {
+		const ecid = 'ec_queue_collision_' + retry
+		const stub = env.EXECUTION_CONTEXT_SESSION.get(
+			env.EXECUTION_CONTEXT_SESSION.idFromName(ecid),
+		)
+		const userId = ownerIdFromStored('user_requester')
+		const parent = beginRunRecord({
+			env,
+			userId,
+			context: { surface: 'subscription', name: 'on-event' },
+		})
+		if (!parent) throw new Error('Missing parent run record')
+		const runId = 'run_queued_collision'
+		const entry = {
+			request: runRequest(runId),
+			lease: lease(ecid, runId),
+			runRecord: null,
+			requires: [],
+			position: 1,
+			expiresAt: Date.now() + 60_000,
+		}
+		await stub.enqueue(entry)
+		await runInDurableObject(stub, async (instance, state) => {
+			// Recreate a reset after the child write and an old duplicate enqueue.
+			// No in-memory settlement flag survives the reset.
+			const sql = state.storage.sql
+			sql.exec(
+				'INSERT INTO queued_failures (run_id, run_record_json, message, name, reason) VALUES (?, NULL, ?, ?, ?)',
+				runId,
+				'Original queue timeout',
+				'ExecutionContextQueueExpired',
+				'queue_expired',
+			)
+			sql.exec(
+				'INSERT INTO parent_run_records VALUES (?, ?)',
+				runId,
+				JSON.stringify(parent),
+			)
+			await expect(instance.enqueue(entry)).rejects.toThrow(
+				'failure is being recorded',
+			)
+			await expect(instance.dispatch(entry)).rejects.toThrow(
+				'failure is being recorded',
+			)
+			if (retry === 'pause') {
+				await instance.setPaused({
+					paused: {
+						at: new Date().toISOString(),
+						by: 'kent',
+						reason: 'disk full',
+					},
+					name: 'build-box',
+				})
+			} else {
+				await instance.alarm()
+			}
+			expect(instance.listQueued()).toEqual([])
+			expect(sql.exec('SELECT run_id FROM queued_failures').toArray()).toEqual(
+				[],
+			)
+			expect(
+				sql.exec('SELECT run_id FROM parent_run_records').toArray(),
+			).toEqual([])
+		})
+		expect(
+			(await getRunRecord({ env, userId, runId: parent.id }))?.run,
+		).toMatchObject({
+			status: 'error',
+			errorName: 'ExecutionContextQueueExpired',
+			errorMessage: 'Original queue timeout',
+		})
+	},
+)
+
+test.each([true, false])(
+	'a late parent keeps the queue failure time (offline probe: %s)',
+	async (probe) => {
+		const ecid = 'ec_offline_parent_' + probe
+		const stub = env.EXECUTION_CONTEXT_SESSION.get(
+			env.EXECUTION_CONTEXT_SESSION.idFromName(ecid),
+		)
+		const userId = ownerIdFromStored('user_requester')
+		const parent = createRunRecordHandle({
+			env,
+			userId,
+			context: { surface: 'job', jobId: 'job-paused' },
+			startedAt: new Date(Date.now() - 60_000).toISOString(),
+		})
+		if (!parent) throw new Error('Expected a parent run record handle.')
+		const runId = 'late-queue-parent-' + probe
+		const entry = {
+			request: runRequest(runId),
+			lease: lease(ecid, runId),
+			runRecord: null,
+			requires: [],
+			position: 1,
+			expiresAt: Date.now() + 60_000,
+		}
+		if (probe)
+			await expect(stub.dispatch(entry)).resolves.toMatchObject({
+				outcome: 'offline',
+			})
+		await stub.enqueue(entry)
+		await runInDurableObject(stub, async (instance, state) => {
+			const sql = state.storage.sql
+			const pausing = instance.setPaused({
+				paused: {
+					at: new Date().toISOString(),
+					by: 'kent',
+					reason: 'disk full',
+				},
+				name: 'build-box',
+			})
+			const end = sql
+				.exec<{ ended_at: number }>(
+					'SELECT ended_at FROM queued_failures WHERE run_id = ?',
+					runId,
+				)
+				.one().ended_at
+			const finishedAt = new Date(end).toISOString()
+			await pausing
+			expect(sql.exec('SELECT run_id FROM queued_failures').toArray()).toEqual(
+				[],
+			)
+			const runtime = instance as unknown as { env: Env }
+			const original = runtime.env
+			const updates: Array<unknown> = []
+			try {
+				runtime.env = {
+					...original,
+					JOBS: {
+						async recordDeferredJobTerminalStatus(input: unknown) {
+							updates.push(input)
+							return true
+						},
+					} as unknown as Env['JOBS'],
+				}
+				expect(
+					await instance.attachParentRunRecord({
+						runId,
+						parentRunRecord: parent,
+					}),
+				).toEqual({ attached: true })
+				// A lost reply must not restart delivery for the same parent.
+				expect(
+					await instance.attachParentRunRecord({
+						runId,
+						parentRunRecord: parent,
+					}),
+				).toEqual({ attached: true })
+			} finally {
+				runtime.env = original
+			}
+			expect(updates).toEqual([
+				expect.objectContaining({
+					lastRunAt: finishedAt,
+					lastRunStatus: 'error',
+				}),
+			])
+			expect(
+				(await getRunRecord({ env, userId, runId: parent.id }))?.run,
+			).toMatchObject({
+				status: 'error',
+				errorName: 'ExecutionContextUnavailable',
+				errorMessage: expect.stringContaining('build-box was paused'),
+				finishedAt,
+			})
+			await expect(instance.enqueue(entry)).rejects.toThrow('has ended')
+			await instance.purgeRequester({ userId: entry.lease.requester.userId })
+			expect(sql.exec('SELECT run_id FROM queued_outcomes').toArray()).toEqual(
+				[],
+			)
+		})
+	},
+	60_000,
+)
+
+test.each(['retry alarm', 'late attachment'])(
+	'a %s during a queued failure write leaves a durable wake for remaining work',
+	async (overlap) => {
+		const stub = env.EXECUTION_CONTEXT_SESSION.get(
+			env.EXECUTION_CONTEXT_SESSION.idFromName('ec_queued_wake_' + overlap),
+		)
+		const userId = ownerIdFromStored('user_requester')
+		const parent = (jobId: string) => {
+			const handle = createRunRecordHandle({
+				env,
+				userId,
+				context: { surface: 'job', jobId },
+			})
+			if (!handle) throw new Error('Missing parent run record')
+			return handle
+		}
+		const first = parent('job-first')
+		const target = overlap === 'retry alarm' ? first : parent('job-late')
+		if (overlap === 'retry alarm') consoleWarn.mockImplementation(() => {})
+		const runId = 'queued_failure_overlap'
+		await runInDurableObject(stub, async (instance, state) => {
+			const sql = state.storage.sql
+			const endedAt = Date.now()
+			sql.exec(
+				'INSERT INTO queued_failures (run_id, message, name, reason, ended_at) VALUES (?, ?, ?, ?, ?)',
+				runId,
+				'Queue expired',
+				'ExecutionContextQueueExpired',
+				'queue_expired',
+				endedAt,
+			)
+			const runtime = instance as unknown as { env: Env }
+			const original = runtime.env
+			const updates: Array<unknown> = []
+			try {
+				runtime.env = {
+					...original,
+					JOBS: {
+						async recordDeferredJobTerminalStatus(input: unknown) {
+							updates.push(input)
+							if (updates.length === 1) {
+								// The original wake is consumed while the job write
+								// is awaiting its response. No other work is due.
+								await state.storage.deleteAlarm()
+								if (overlap === 'retry alarm') {
+									await instance.alarm()
+									throw new Error('Temporary job write failure')
+								}
+								await instance.attachParentRunRecord({
+									runId,
+									parentRunRecord: target,
+								})
+							}
+							return true
+						},
+					} as unknown as Env['JOBS'],
+				}
+				await instance.attachParentRunRecord({ runId, parentRunRecord: first })
+				expect(updates).toHaveLength(1)
+				if (overlap === 'retry alarm') {
+					expect(consoleWarn).toHaveBeenCalledExactlyOnceWith(
+						'execution-context-parent-job-status-update-failed',
+						expect.objectContaining({
+							jobId: 'job-first',
+							runId,
+							error: 'Temporary job write failure',
+						}),
+					)
+				}
+				expect(
+					sql.exec('SELECT run_id FROM queued_failures').toArray(),
+				).toEqual([{ run_id: runId }])
+				expect(await state.storage.getAlarm()).not.toBeNull()
+				await instance.alarm()
+				expect(updates).toHaveLength(2)
+				expect(updates[1]).toMatchObject({
+					jobId: target.context.jobId,
+					lastRunAt: new Date(endedAt).toISOString(),
+					lastRunStatus: 'error',
+				})
+				expect(
+					sql.exec('SELECT run_id FROM queued_failures').toArray(),
+				).toEqual([])
+				expect(
+					sql.exec('SELECT run_id FROM parent_run_records').toArray(),
+				).toEqual([])
+			} finally {
+				runtime.env = original
+			}
+		})
+	},
+)
+
+test('a parent attaching after a reset gets the staged error even without a queue row', async () => {
+	const stub = env.EXECUTION_CONTEXT_SESSION.get(
+		env.EXECUTION_CONTEXT_SESSION.idFromName('ec_pause_late_parent'),
+	)
+	const userId = ownerIdFromStored('user_requester')
+	const parent = beginRunRecord({
+		env,
+		userId,
+		context: { surface: 'subscription', name: 'on-event' },
+	})
+	if (!parent) throw new Error('Missing parent run record')
+	const runId = 'paused_before_attachment'
+	await runInDurableObject(stub, async (instance, state) => {
+		const sql = state.storage.sql
+		sql.exec(
+			'INSERT INTO queued_failures (run_id, run_record_json, message, name, reason) VALUES (?, NULL, ?, ?, ?)',
+			runId,
+			'build-box was paused for maintenance',
+			'ExecutionContextUnavailable',
+			'paused',
+		)
+		await expect(
+			instance.attachParentRunRecord({ runId, parentRunRecord: parent }),
+		).resolves.toEqual({ attached: true })
+		expect(sql.exec('SELECT run_id FROM queued_failures').toArray()).toEqual([])
+		expect(sql.exec('SELECT run_id FROM parent_run_records').toArray()).toEqual(
+			[],
+		)
+	})
+	expect(
+		(await getRunRecord({ env, userId, runId: parent.id }))?.run,
+	).toMatchObject({
+		status: 'error',
+		errorName: 'ExecutionContextUnavailable',
+		errorMessage: 'build-box was paused for maintenance',
+	})
+})
+
+test('a failed child readback leaves only that failure pending and the next alarm can retry', async () => {
+	const stub = env.EXECUTION_CONTEXT_SESSION.get(
+		env.EXECUTION_CONTEXT_SESSION.idFromName('ec_queue_retry_read'),
+	)
+	const userId = ownerIdFromStored('user_requester')
+	const child = createRunRecordHandle({
+		env,
+		userId,
+		context: { surface: 'execute', name: null },
+	})
+	if (!child) throw new Error('Missing child run record')
+	await runInDurableObject(stub, async (instance, state) => {
+		const sql = state.storage.sql
+		for (const [id, handle] of [
+			['a', JSON.stringify(child)],
+			['b', null],
+		] as const) {
+			sql.exec(
+				'INSERT INTO queued_failures (run_id, run_record_json, message, name, reason) VALUES (?, ?, ?, ?, ?)',
+				id,
+				handle,
+				'Queue expired',
+				'ExecutionContextQueueExpired',
+				'queue_expired',
+			)
+		}
+		const runtime = instance as unknown as { env: Env }
+		const original = runtime.env
+		let readAttempts = 0
+		try {
+			runtime.env = {
+				...original,
+				RUN_LOG: {
+					idFromName: () => 'test',
+					get: () => ({
+						finishRun: async () => ({ wrote: false }),
+						getRun: async () => {
+							readAttempts++
+							throw new Error('read unavailable')
+						},
+					}),
+				} as unknown as Env['RUN_LOG'],
+			}
+			await instance.alarm()
+		} finally {
+			runtime.env = original
+		}
+		expect(readAttempts).toBe(1)
+		expect(sql.exec('SELECT run_id FROM queued_failures').toArray()).toEqual([
+			{ run_id: 'a' },
+		])
+		expect(await state.storage.getAlarm()).not.toBeNull()
+		await instance.alarm()
+		expect(sql.exec('SELECT run_id FROM queued_failures').toArray()).toEqual([])
+	})
+	expect(
+		(await getRunRecord({ env, userId, runId: child.id }))?.run.status,
+	).toBe('error')
+})
+
+test.each(['scheduled', 'manual'])(
+	'pause saves each %s job outcome before writing and survives reset',
+	async (kind) => {
+		const ecid = 'ec_pause_reset_' + kind
+		const stub = env.EXECUTION_CONTEXT_SESSION.get(
+			env.EXECUTION_CONTEXT_SESSION.idFromName(ecid),
+		)
+		const userId = ownerIdFromStored('user_requester')
+		const record = () => {
+			const handle = beginRunRecord({
+				env,
+				userId,
+				context: { surface: 'execute', name: null },
+			})
+			if (!handle) throw new Error('Missing run record')
+			return handle
+		}
+		for (const runId of ['first', 'second']) {
+			await stub.enqueue({
+				request: runRequest(runId),
+				lease: lease(ecid, runId),
+				runRecord: record(),
+				requires: [],
+				position: 1,
+				expiresAt: Date.now() + 60_000,
+			})
+		}
+		const recovered = record()
+		const parent = record()
+		if (kind === 'scheduled')
+			parent.context.idempotencyKey =
+				'scheduled-job:job-retry:2026-08-21T10:00:00.000Z'
+		const endedAt = Date.now() - 20_000
+		parent.startedAt = recovered.startedAt = new Date(
+			endedAt - 1_000,
+		).toISOString()
+		await runInDurableObject(stub, async (instance, state) => {
+			const sql = state.storage.sql
+			const pending = () =>
+				sql.exec('SELECT run_id FROM queued_failures ORDER BY run_id').toArray()
+			const paused = instance.setPaused({
+				paused: {
+					at: new Date().toISOString(),
+					by: 'kent',
+					reason: 'disk full',
+				},
+				name: 'build-box',
+			})
+			expect(pending()).toEqual([{ run_id: 'first' }, { run_id: 'second' }])
+			expect(instance.listQueued()).toEqual([])
+			const failure = sql
+				.exec<{ message: string; name: string; reason: string }>(
+					"SELECT message, name, reason FROM queued_failures WHERE run_id = 'second'",
+				)
+				.one()
+			expect(
+				sql
+					.exec('SELECT ended_at FROM queued_failures ORDER BY run_id')
+					.toArray(),
+			).toEqual([
+				{ ended_at: expect.any(Number) },
+				{ ended_at: expect.any(Number) },
+			])
+			await paused
+			expect(pending()).toEqual([])
+			await instance.setPaused({ paused: null, name: 'build-box' })
+			// Recreate the durable state at the interruption with fresh handles.
+			sql.exec(
+				'INSERT INTO queued_failures (run_id, run_record_json, message, name, reason, ended_at) VALUES (?, ?, ?, ?, ?, ?)',
+				recovered.id,
+				JSON.stringify(recovered),
+				failure.message,
+				failure.name,
+				failure.reason,
+				endedAt,
+			)
+			sql.exec(
+				'INSERT INTO parent_run_records VALUES (?, ?)',
+				recovered.id,
+				JSON.stringify(parent),
+			)
+			await instance.alarm()
+			expect(pending()).toEqual([])
+			// The first write happens late. A second reset after the parent write
+			// also cannot change the recorded terminal time, even without a key.
+			const recorded = (await getRunRecord({ env, userId, runId: parent.id }))
+				?.run
+			expect(recorded?.finishedAt).toBe(new Date(endedAt).toISOString())
+			parent.context.jobId = 'job-retry'
+			sql.exec(
+				'INSERT INTO queued_failures (run_id, run_record_json, message, name, reason) VALUES (?, NULL, ?, ?, ?)',
+				recovered.id,
+				failure.message,
+				failure.name,
+				failure.reason,
+			)
+			sql.exec(
+				'INSERT INTO parent_run_records VALUES (?, ?)',
+				recovered.id,
+				JSON.stringify(parent),
+			)
+			const runtime = instance as unknown as { env: Env }
+			const original = runtime.env
+			const updates: Array<unknown> = []
+			try {
+				runtime.env = {
+					...original,
+					JOBS: {
+						async recordDeferredJobTerminalStatus(update: unknown) {
+							updates.push(update)
+							return true
+						},
+					} as unknown as Env['JOBS'],
+				}
+				await instance.alarm()
+			} finally {
+				runtime.env = original
+			}
+			expect(updates).toEqual([
+				expect.objectContaining({
+					jobId: 'job-retry',
+					lastRunAt: recorded?.finishedAt,
+					lastRunStatus: 'error',
+				}),
+			])
+			expect(pending()).toEqual([])
+		})
+		for (const handle of [recovered, parent]) {
+			expect(
+				(await getRunRecord({ env, userId, runId: handle.id }))?.run,
+			).toMatchObject({
+				status: 'error',
+				finishedAt: new Date(endedAt).toISOString(),
+				errorName: 'ExecutionContextUnavailable',
+				errorMessage: expect.stringContaining('build-box was paused'),
+			})
+		}
+	},
+	60_000,
+)
 
 test('pausing fails queued runs, tells the connected daemon, and a reconnect welcome carries the pause', async () => {
 	const ecid = 'ec_pause'

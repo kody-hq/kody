@@ -753,9 +753,8 @@ stateDiagram-v2
 
 ## execution_context_runs.state
 
-Dispatch offers commit or abort and rejected offers can retry; committed runs
-finish once, while the existing offer-failure setter can still abort or reject
-any nonfinal row.
+Only pending offers can abort or reject. Those offers can retry, and committed
+runs finish once.
 
 Source:
 [`packages/worker/src/execution-contexts/run-dispatch-state.ts`](../../packages/worker/src/execution-contexts/run-dispatch-state.ts)
@@ -775,14 +774,8 @@ stateDiagram-v2
     committed --> failed: FAIL
     committed --> cancelled: CANCEL
     committed --> lost: LOSE
-    committed --> aborted: ABORT
-    committed --> rejected: REJECT
     rejected --> dispatched: OFFER
-    rejected --> rejected: REJECT
-    rejected --> aborted: ABORT
     aborted --> dispatched: OFFER
-    aborted --> rejected: REJECT
-    aborted --> aborted: ABORT
     succeeded --> [*]
     failed --> [*]
     cancelled --> [*]
@@ -798,14 +791,8 @@ stateDiagram-v2
 | FAIL    | committed  | failed     | —     |
 | CANCEL  | committed  | cancelled  | —     |
 | LOSE    | committed  | lost       | —     |
-| ABORT   | committed  | aborted    | —     |
-| REJECT  | committed  | rejected   | —     |
 | OFFER   | rejected   | dispatched | —     |
-| REJECT  | rejected   | rejected   | —     |
-| ABORT   | rejected   | aborted    | —     |
 | OFFER   | aborted    | dispatched | —     |
-| REJECT  | aborted    | rejected   | —     |
-| ABORT   | aborted    | aborted    | —     |
 
 ## follows.status
 

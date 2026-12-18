@@ -3417,6 +3417,7 @@ class RunLogBase extends DurableObject<Env> {
 	 */
 	private writeJobRunObservabilityOutcome(
 		input: JobRunObservabilityUpsertInput,
+		source: 'run' | 'slot' = 'run',
 	): JobRunObservabilityRecord {
 		const jobId = input.jobId.trim()
 		const ranAt = input.ranAt
@@ -3428,20 +3429,27 @@ class RunLogBase extends DurableObject<Env> {
 		const error = input.status === 'error' ? input.error?.trim() || null : null
 		const successDelta = input.status === 'success' ? 1 : 0
 		const errorDelta = input.status === 'error' ? 1 : 0
+		// Recovered runs can arrive out of order. Count every new completion,
+		// but keep the first outcome at the latest timestamp, matching deferred
+		// job status. Synthetic writes publish a specific slot for retry checks.
+		const replaceLast =
+			source === 'slot'
+				? '1'
+				: 'last_run_at IS NULL OR excluded.last_run_at > last_run_at'
 		this.sql.exec(
 			`INSERT INTO job_run_observability (
 				job_id, last_run_at, last_run_status, last_run_error, last_duration_ms,
 				run_count, success_count, error_count, updated_at
 			) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
 			ON CONFLICT(job_id) DO UPDATE SET
-				last_run_at = excluded.last_run_at,
-				last_run_status = excluded.last_run_status,
-				last_run_error = excluded.last_run_error,
-				last_duration_ms = excluded.last_duration_ms,
+				last_run_at = CASE WHEN ${replaceLast} THEN excluded.last_run_at ELSE last_run_at END,
+				last_run_status = CASE WHEN ${replaceLast} THEN excluded.last_run_status ELSE last_run_status END,
+				last_run_error = CASE WHEN ${replaceLast} THEN excluded.last_run_error ELSE last_run_error END,
+				last_duration_ms = CASE WHEN ${replaceLast} THEN excluded.last_duration_ms ELSE last_duration_ms END,
 				run_count = run_count + 1,
 				success_count = success_count + excluded.success_count,
 				error_count = error_count + excluded.error_count,
-				updated_at = excluded.updated_at`,
+				updated_at = CASE WHEN ${replaceLast} THEN excluded.updated_at ELSE updated_at END`,
 			jobId,
 			ranAt,
 			input.status,
@@ -3547,11 +3555,13 @@ class RunLogBase extends DurableObject<Env> {
 				AND error_triage IS NULL
 				AND surface = 'job'
 				AND job_id = ?
-				AND id != ?`,
+				AND id != ?
+				AND COALESCE(finished_at, updated_at) < ?`,
 			triagedAt,
-			triagedAt,
+			input.run.updatedAt,
 			jobId,
 			input.run.id,
+			triagedAt,
 		)
 	}
 
@@ -3559,27 +3569,29 @@ class RunLogBase extends DurableObject<Env> {
 		run: RunLogRowInput
 		logs: Array<RunLogEntryInput>
 		onlyIfRunning?: boolean
+		skipIfTerminal?: boolean
 	}): Promise<{ ok: true; wrote: boolean }> {
 		const previous = this.getRunStatusAndStartedAt(input.run.id)
 		if (input.onlyIfRunning && previous?.status !== 'running') {
 			return { ok: true, wrote: false }
 		}
-		const run = previous
-			? this.withRecordedExternalWrites(input.run)
-			: input.run
 		const previousStatus = previous?.status ?? null
 		const existed = previousStatus != null
 		// Scheduled ticks release their idempotency key on platform interrupt so
 		// the occurrence can be claimed again. A late finish from the stranded
 		// attempt must not restore that key or flip the visible interrupt to
-		// success (non-scheduled surfaces still allow late finishes).
+		// success. Other callers opt into that protection for replayable writes.
 		if (
-			isScheduledJobIdempotencyKey(run.idempotencyKey) &&
 			previousStatus != null &&
-			previousStatus !== 'running'
+			previousStatus !== 'running' &&
+			(input.skipIfTerminal ||
+				isScheduledJobIdempotencyKey(input.run.idempotencyKey))
 		) {
 			return { ok: true, wrote: false }
 		}
+		const run = previous
+			? this.withRecordedExternalWrites(input.run)
+			: input.run
 		// One transaction for run upsert + logs + job observability + activation
 		// so a mid-unit SQL failure cannot leave a terminal run that suppresses
 		// missing derived side effects. Alarm / async retention stay outside.
@@ -4573,7 +4585,7 @@ class RunLogBase extends DurableObject<Env> {
 	async upsertJobRunObservability(
 		input: JobRunObservabilityUpsertInput,
 	): Promise<JobRunObservabilityRecord> {
-		return this.writeJobRunObservabilityOutcome(input)
+		return this.writeJobRunObservabilityOutcome(input, 'slot')
 	}
 
 	/**
@@ -6078,6 +6090,7 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 		run: RunLogRowInput
 		logs: Array<RunLogEntryInput>
 		onlyIfRunning?: boolean
+		skipIfTerminal?: boolean
 	}) => Promise<{ ok: true; wrote: boolean }>
 	listRuns: (input: ListRunsInput) => Promise<RunRecordPage>
 	countRetainedPackageVersionRuns: (input: {

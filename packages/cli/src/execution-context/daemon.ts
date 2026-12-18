@@ -689,7 +689,7 @@ const layerLabel = {
 
 const welcomeTimeoutMs = 15_000
 export const welcomeTimeoutCloseCode = 4000
-/** How long a client-initiated close may wait for the close event. */
+/** Bounds both the close handshake and any final inbound frame verification. */
 const closeSettleMs = 5_000
 const hopRecordingDrainMs = 5_000
 const connectTicketTimeoutMs = 30_000
@@ -803,6 +803,7 @@ export async function runDaemonConnection(
 	url.searchParams.set('ticket', ticket)
 	const ws = new Socket(url.toString())
 	let welcomed = false
+	let connectionEnded = false
 	const effectiveFsNow = async () => {
 		if (!input.fs) return emptyEffectiveFs
 		try {
@@ -844,7 +845,9 @@ export async function runDaemonConnection(
 	}
 	const applyFs = async () => {
 		if (!input.fs) return
-		state.hostFs = await effectiveFsNow()
+		const next = await effectiveFsNow()
+		if (connectionEnded) return
+		state.hostFs = next
 		for (const mount of state.hostFs.mounts) {
 			input.log(
 				`Host folder ${mount.path} is available to runs (${mount.mode}).`,
@@ -950,7 +953,6 @@ export async function runDaemonConnection(
 	const reporter = async (finished: HostCommandFinished) => {
 		await send('command.finished', finished)
 	}
-	let connectionEnded = false
 	let rearmHeartbeat: ((pingMs: number, pongTimeoutMs: number) => void) | null =
 		null
 	const status = () => ({
@@ -977,7 +979,9 @@ export async function runDaemonConnection(
 	}
 
 	/** A cancelled or timed-out run stops counting against max-concurrent at once. */
-	const releaseSlot = (runId: string) => {
+	const releaseSlot = (run: HeldRun) => {
+		const { runId } = run.request
+		if (runs.get(runId) !== run) return
 		runs.delete(runId)
 		if (input.activity) input.activity.runs = runs.size
 	}
@@ -990,7 +994,7 @@ export async function runDaemonConnection(
 			() => {
 				deadlineHit = true
 				run.abort.abort()
-				releaseSlot(run.request.runId)
+				releaseSlot(run)
 			},
 			Math.max(0, run.request.deadline - Date.now()),
 		)
@@ -1070,7 +1074,7 @@ export async function runDaemonConnection(
 		if (hopStats.count > 0) {
 			input.log(hopSummaryLogLine(run.request.runId, hopStats, timing.daemonMs))
 		}
-		releaseSlot(run.request.runId)
+		releaseSlot(run)
 		state.results.set(run.request.runId, {
 			body: {
 				runId: run.request.runId,
@@ -1095,7 +1099,7 @@ export async function runDaemonConnection(
 		state.report?.(run.request.runId)
 	}
 
-	const handle = async (frame: EcpFramePayload) => {
+	const handle = async (frame: EcpFramePayload, closing: boolean) => {
 		const body = frame.body
 		const runId = typeof body.runId === 'string' ? body.runId : ''
 		switch (frame.t) {
@@ -1186,7 +1190,11 @@ export async function runDaemonConnection(
 			}
 			case 'run.request': {
 				const request = body as unknown as EcpRunRequestBody
-				if (input.drainSignal?.aborted || runs.size >= state.maxConcurrent) {
+				if (
+					input.drainSignal?.aborted ||
+					runs.size >= state.maxConcurrent ||
+					runs.has(runId)
+				) {
 					await send('run.reject', { runId, code: 'busy' }, frame.seq)
 					return
 				}
@@ -1195,11 +1203,14 @@ export async function runDaemonConnection(
 					await send('run.reject', { runId, code: refusal }, frame.seq)
 					return
 				}
-				runs.set(runId, {
+				const run: HeldRun = {
 					request,
 					abort: new AbortController(),
 					committed: false,
-				})
+				}
+				runs.set(runId, run)
+				// A valid commit can arrive after acceptBy. Only the session
+				// knows whether the offer timed out before it committed.
 				if (input.activity) input.activity.runs = runs.size
 				await send('run.accept', { runId }, frame.seq)
 				return
@@ -1211,7 +1222,7 @@ export async function runDaemonConnection(
 				// Kody asked to hear this daemon is ready before the run starts.
 				// Until `run.start` the run is uncommitted here: a drop discards it.
 				if (frame.t === 'run.commit' && body.startAck === true) {
-					await send('run.ready', { runId }, frame.seq)
+					if (!closing) await send('run.ready', { runId }, frame.seq)
 					return
 				}
 				run.committed = true
@@ -1227,9 +1238,11 @@ export async function runDaemonConnection(
 			case 'run.abort':
 			case 'run.cancel': {
 				const run = runs.get(runId) ?? state.executing.get(runId)
+				// A late offer release cannot cancel a run that already started.
+				if (frame.t === 'run.abort' && run?.committed) return
 				run?.abort.abort()
-				releaseSlot(runId)
-				if (frame.t === 'run.cancel')
+				if (run) releaseSlot(run)
+				if (frame.t === 'run.cancel' && !closing)
 					await send(
 						'run.cancel.ack',
 						{
@@ -1247,6 +1260,9 @@ export async function runDaemonConnection(
 				state.grantFs = grantFsOf(body.grant)
 				const before = JSON.stringify(capabilities())
 				const limitsChanged = applyLimits(body.grant)
+				// A queued start still needs this update, even when the socket
+				// can no longer carry capabilities, acknowledgements or status.
+				if (closing) return applyFs()
 				await refreshFs(before)
 				await send('grant.ack', { grantVersion: body.grantVersion }, frame.seq)
 				if (limitsChanged) await send('status', status())
@@ -1369,6 +1385,9 @@ export async function runDaemonConnection(
 		)
 		let settled = false
 		let settleTimer: ReturnType<typeof setTimeout> | undefined
+		let inbound = Promise.resolve()
+		let drainFinalFrames = false
+		let revoked = false
 		let recordingDrainTimer: ReturnType<typeof setTimeout> | undefined
 		let recordingDrainExpired = false
 		const finish = (code: number, reason: string) => {
@@ -1388,30 +1407,52 @@ export async function runDaemonConnection(
 			if (state.report === reportResult) state.report = null
 			// Kody ends uncommitted runs itself. Committed ones keep running for
 			// the next connection unless nothing will carry them over.
-			for (const [runId, run] of runs) {
+			for (const run of runs.values()) {
 				if (!run.committed || !carried || input.signal?.aborted) {
 					run.abort.abort()
 				}
-				if (!run.committed) runs.delete(runId)
+				if (!run.committed) releaseSlot(run)
 			}
 			if (input.activity) input.activity.runs = runs.size
 			if (input.connection?.connected) {
 				input.connection.connected = false
 				input.connection.since = Date.now()
 			}
-			resolve({ code, reason })
+			resolve(revoked ? { code: 1000, reason: 'revoked' } : { code, reason })
+		}
+		// Freeze the queue before calling close(). Only an accepted offer that
+		// can carry over a reconnect needs a chance to receive its final frame.
+		const beginClose = (code: number, reason: string) => {
+			// A verified revoke can finish behind an earlier transport close.
+			if (reason === 'revoked') revoked = true
+			if (!settleTimer) {
+				drainFinalFrames =
+					!!carried && [...runs.values()].some((run) => !run.committed)
+				settleTimer = setTimeout(
+					() => finish(code, reason),
+					input.closeSettleMs ?? closeSettleMs,
+				)
+			}
+			// A 1012 replacement ends the reconnect loop. This daemon aborts
+			// its runs on exit and has no next connection to report new work.
+			if (
+				code === frameRejectedCloseCode ||
+				reason === 'shutdown' ||
+				reason === 'revoked' ||
+				reason === 'replaced'
+			) {
+				drainFinalFrames = false
+			}
 		}
 		// Some runtimes never emit `close` for a socket closed mid-handshake.
 		const closeAndSettle = (code: number, reason: string) => {
+			if (settled) return
+			beginClose(code, reason)
 			try {
 				ws.close(code, reason)
 			} catch {
 				// Already closing.
 			}
-			settleTimer ??= setTimeout(
-				() => finish(code, reason),
-				input.closeSettleMs ?? closeSettleMs,
-			)
 		}
 		closeSocket = closeAndSettle
 		welcomeTimer = setTimeout(() => {
@@ -1473,8 +1514,8 @@ export async function runDaemonConnection(
 		}
 		// Frames are verified against the previous sequence number, so they
 		// must be handled one at a time in arrival order.
-		let inbound = Promise.resolve()
 		ws.addEventListener('message', (event) => {
+			if (settled || settleTimer || input.signal?.aborted) return
 			lastInboundAt = Date.now()
 			if (input.connection) input.connection.lastHeardAt = lastInboundAt
 			const text = typeof event.data === 'string' ? event.data : ''
@@ -1482,8 +1523,12 @@ export async function runDaemonConnection(
 				.then(() => onMessage(text))
 				.catch((error) => input.log(`Frame error: ${String(error)}`))
 		})
+		const ignoreInbound = () =>
+			settled ||
+			input.signal?.aborted ||
+			(settleTimer && (!drainFinalFrames || input.drainSignal?.aborted))
 		const onMessage = async (text: string) => {
-			if (settled || settleTimer) return
+			if (ignoreInbound()) return
 			const classified = classifyFrameText(text)
 			if (classified.kind !== 'frame') return
 			const key = serverKeys.get(classified.envelope.k)
@@ -1500,14 +1545,34 @@ export async function runDaemonConnection(
 				expect: { ec: input.ecid, sid, lastSeq: inSeq },
 				now: Date.now(),
 			})
+			if (ignoreInbound()) return
 			if (!verified.ok) {
 				rejectFrame(verified.code)
 				return
 			}
+			// A skipped notification still occupies a sequence number. Preserve
+			// releases and cancellations in order with the final commit or start.
 			inSeq = verified.frame.seq
-			await handle(verified.frame)
+			if (
+				settleTimer &&
+				verified.frame.t !== 'run.commit' &&
+				verified.frame.t !== 'run.start' &&
+				verified.frame.t !== 'run.abort' &&
+				verified.frame.t !== 'run.cancel' &&
+				verified.frame.t !== 'grant.update' &&
+				verified.frame.t !== 'revoke'
+			)
+				return
+			await handle(verified.frame, !!settleTimer)
 		}
-		ws.addEventListener('close', (event) => finish(event.code, event.reason))
+		ws.addEventListener('close', ({ code, reason }) => {
+			if (settled) return
+			beginClose(code, reason)
+			if (ignoreInbound()) return finish(code, reason)
+			// A close event can overtake asynchronous verification. The timer
+			// above still releases the offers if the queue stops making progress.
+			void inbound.then(() => finish(code, reason))
+		})
 	})
 }
 
@@ -1559,9 +1624,13 @@ async function reconnectLoop(
 	let attempt = 0
 	let offlineMs = 0
 	const maxOfflineMs = input.maxOfflineMs ?? Number.POSITIVE_INFINITY
-	// A drain still reconnects to report runs a dropped socket left behind.
+	// Keep the same update hold between sockets as on a live connection.
+	// A background command can outlive its run and the run's result ack.
 	const holding = () =>
-		state.runs.size > 0 || state.executing.size > 0 || pruneResults(state) > 0
+		state.runs.size > 0 ||
+		state.executing.size > 0 ||
+		pruneResults(state) > 0 ||
+		(input.drainSignal?.aborted && input.drainHold?.())
 	const stopping = () =>
 		input.signal?.aborted || (input.drainSignal?.aborted && !holding())
 	while (!stopping()) {

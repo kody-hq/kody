@@ -115,4 +115,55 @@ export const sessionDoMigrations: ReadonlyArray<DoMigration> = [
 			addColumnIfMissing(sql, 'history', 'error_summary', 'TEXT')
 		},
 	},
+	{
+		// An ended queue entry must survive a reset until its record writes
+		// finish, while never being eligible for dispatch again.
+		id: '0005-queued-failures',
+		up(sql) {
+			sql.exec(`CREATE TABLE IF NOT EXISTS queued_failures (
+				run_id TEXT PRIMARY KEY,
+				run_record_json TEXT,
+				message TEXT NOT NULL,
+				name TEXT NOT NULL,
+				reason TEXT
+			)`)
+		},
+	},
+	{
+		// Keep a release tied to its original socket until the frame is sent.
+		id: '0006-pending-aborts',
+		up(sql) {
+			sql.exec(`CREATE TABLE IF NOT EXISTS pending_aborts (
+				run_id TEXT PRIMARY KEY,
+				sid TEXT NOT NULL
+			)`)
+		},
+	},
+	{
+		// Preview sessions may already have queued failures from before we
+		// preserved the original outcome time across settlement retries.
+		id: '0007-queued-failure-ended-at',
+		up(sql) {
+			addColumnIfMissing(sql, 'queued_failures', 'ended_at', 'INTEGER')
+		},
+	},
+	{
+		// A parent can arrive after the queue entry and the pending
+		// notification are gone. Retain only the outcome, never the request.
+		id: '0008-queued-outcomes',
+		up(sql) {
+			sql.exec(`CREATE TABLE IF NOT EXISTS queued_outcomes (
+				run_id TEXT PRIMARY KEY,
+				requester_user_id TEXT NOT NULL,
+				message TEXT NOT NULL,
+				name TEXT NOT NULL,
+				reason TEXT,
+				ended_at INTEGER NOT NULL,
+				parent_run_id TEXT
+			)`)
+			sql.exec(
+				'CREATE INDEX IF NOT EXISTS queued_outcomes_ended ON queued_outcomes (ended_at)',
+			)
+		},
+	},
 ]

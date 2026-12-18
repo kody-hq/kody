@@ -246,6 +246,52 @@ test('system email delete tombstones the inbound pointer and refuses a matching 
 	expect(counter.count).toBe(1)
 })
 
+test('a failed window rollover cannot recover from an expired tombstone', async () => {
+	using sqlite = createDedicatedDatabase()
+	const db = createD1FromSqlite(sqlite)
+	const now = new Date('2026-10-08T00:00:00.000Z')
+	const target = delivery(now)
+	await storeThroughReceived({ db, target, now })
+	await deleteSystemEmailMessageById({
+		db,
+		blobs: { delete: async () => undefined } as unknown as R2Bucket,
+		messageId: target.messageId,
+	})
+	const rollover = new Date(target.dedupeExpiresAt)
+	const next = delivery(rollover, {
+		deliveryId: 'next-delivery',
+		messageId: 'next-message',
+		rawMimeKey: 'email-raw:v1:system:email/next-message',
+	})
+	const failure = new Error('rollover batch failed before commit')
+	const failingDb = createD1FromSqlite(sqlite)
+	failingDb.batch = async () => {
+		throw failure
+	}
+	await expect(
+		claimSystemInboundDeliveryWindow({
+			db: failingDb,
+			delivery: next,
+			now: rollover,
+		}),
+	).rejects.toBe(failure)
+
+	expect(
+		await claimSystemInboundDeliveryWindow({
+			db,
+			delivery: next,
+			now: rollover,
+		}),
+	).toMatchObject({ deliveryId: next.deliveryId, state: 'pending' })
+	expect(
+		sqlite
+			.prepare(
+				'SELECT event_type FROM system_email_delivery_events WHERE id = ?',
+			)
+			.get(systemInboundDedupePointerId(next.fingerprint)),
+	).toEqual({ event_type: 'receive_started' })
+})
+
 test('deleting an older copy does not tombstone a newer pointer for the same fingerprint', async () => {
 	using sqlite = createDedicatedDatabase()
 	const db = createD1FromSqlite(sqlite)

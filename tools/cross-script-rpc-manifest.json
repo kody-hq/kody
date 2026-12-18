@@ -1082,7 +1082,7 @@
 				"(input: { invocationId: string; claimUpdatedAt: string; status: \"completed\" | \"failed\"; responseJson: string | null; run: RunLogRowInput | null; logs: Array<RunLogEntryInput>; }): Promise<{ ledgerUpdated: boolean; record: PackageInvocationLedgerRecord | null; }> /* resolves: packages/worker/src/run-records/run-log-do.ts:PackageInvocationLedgerRecord, packages/worker/src/run-records/run-log-do.ts:RunLogRowInput, packages/worker/src/run-records/run-log-do.ts:RunLogEntryInput */"
 			],
 			"finishRun": [
-				"(input: { run: RunLogRowInput; logs: Array<RunLogEntryInput>; onlyIfRunning?: boolean; }): Promise<{ ok: true; wrote: boolean; }> /* resolves: packages/worker/src/run-records/run-log-do.ts:RunLogRowInput, packages/worker/src/run-records/run-log-do.ts:RunLogEntryInput */"
+				"(input: { run: RunLogRowInput; logs: Array<RunLogEntryInput>; onlyIfRunning?: boolean; skipIfTerminal?: boolean; }): Promise<{ ok: true; wrote: boolean; }> /* resolves: packages/worker/src/run-records/run-log-do.ts:RunLogRowInput, packages/worker/src/run-records/run-log-do.ts:RunLogEntryInput */"
 			],
 			"getAdminInsightsSnapshot": [
 				"(): Promise<RunLogAdminInsightsSnapshot> /* resolves: packages/worker/src/run-records/admin-insights-snapshot.ts:RunLogAdminInsightsSnapshot */"

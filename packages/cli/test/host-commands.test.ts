@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -225,6 +227,172 @@ test(
 		assert.equal(done.done, true)
 	},
 )
+
+test(
+	'pending starts and a command handling TERM keep their background slots',
+	posixOnly,
+	async () => {
+		const { commands, finished } = enabledCommands()
+		const { run } = runContext()
+		// Only one child. Reserve the other slots in the preparation step.
+		const { commandId } = await commands.start(
+			{
+				file: process.execPath,
+				args: [
+					'-e',
+					"process.on('SIGTERM', () => {}); console.log('ready'); setTimeout(() => {}, 30000)",
+				],
+			},
+			run,
+		)
+		const pendingRun = runContext({
+			authorize: async () => {
+				throw new Error('stopped before spawn')
+			},
+		}).run
+		try {
+			await waitFor(() =>
+				commands.output(commandId, run).stdout.includes('ready'),
+			)
+			// All start calls below reserve their slots before the first await.
+			const starts = Array.from({ length: 15 }, () =>
+				assert.rejects(
+					commands.start('true', pendingRun),
+					/stopped before spawn/,
+				),
+			)
+			commands.kill(commandId, run)
+			assert.equal(commands.runningBackground(), 16)
+			assert.equal(commands.output(commandId, run).done, false)
+			const denied = assert.rejects(
+				commands.start('true', pendingRun),
+				/already runs 16/,
+			)
+			commands.killAll('shutdown')
+			await Promise.all([...starts, denied])
+		} finally {
+			commands.killAll('shutdown')
+			await commands.idle()
+		}
+		assert.equal(commands.runningBackground(), 0)
+		assert.equal(finished.length, 1)
+		assert.equal(finished[0]?.reason, 'killed')
+		assert.equal(finished[0]?.signal, 'SIGKILL')
+	},
+)
+
+for (const stop of ['grace deadline', 'shutdown'] as const) {
+	test(
+		`a surviving command group holds its slot until ${stop} after its parent exits`,
+		posixOnly,
+		async (t) => {
+			const { commands, finished } = enabledCommands()
+			const { run } = runContext()
+			// A private socket lets the test observe and stop the descendant
+			// without sharing the command's pipes or signalling a PID itself.
+			const dir = mkdtempSync(join(tmpdir(), 'kody-group-'))
+			const path = join(dir, 'child.sock')
+			const peers: Array<Socket> = []
+			const server = createServer((peer) => peers.push(peer))
+			const descendant = `
+				process.on('SIGTERM', () => {})
+				const socket = require('node:net').connect(process.argv[1])
+				socket.on('close', () => process.exit(0))
+				setTimeout(() => process.exit(1), 20000)
+			`
+			const parent = `
+				require('node:child_process').spawn(process.execPath,
+					['-e', process.argv[1], process.argv[2]], { stdio: 'ignore' })
+			`
+			try {
+				await once(server.listen(path), 'listening')
+				const { commandId, pid } = await commands.start(
+					{ file: process.execPath, args: ['-e', parent, descendant, path] },
+					run,
+				)
+				assert.ok(pid)
+				await waitFor(() => peers.length === 1)
+				const signals = t.mock.method(process, 'kill')
+				commands.kill(commandId, run)
+				// Wait for the leader's close handler to probe for remaining
+				// group members, or for a premature completion.
+				await waitFor(
+					() =>
+						finished.length > 0 ||
+						signals.mock.calls.some(
+							({ arguments: [target, signal] }) =>
+								target === -pid && signal === 0,
+						),
+				)
+				assert.equal(commands.runningBackground(), 1)
+				assert.equal(commands.output(commandId, run).done, false)
+				assert.equal(peers[0]!.destroyed, false)
+				if (stop === 'shutdown') {
+					commands.killAll('shutdown')
+					assert.ok(
+						signals.mock.calls.some(
+							({ arguments: [target, signal] }) =>
+								target === -pid && signal === 'SIGKILL',
+						),
+						'shutdown escalated without waiting for the grace timer',
+					)
+				}
+				await waitFor(() => peers[0]!.destroyed && finished.length > 0)
+				assert.equal(commands.runningBackground(), 0)
+				assert.equal(finished.length, 1)
+				assert.equal(finished[0]?.reason, 'killed')
+			} finally {
+				commands.killAll('shutdown')
+				for (const peer of peers) peer.destroy()
+				server.close()
+				rmSync(dir, { recursive: true, force: true })
+			}
+		},
+	)
+}
+
+test(
+	'a late report failure goes to the already connected reporter',
+	posixOnly,
+	async () => {
+		const { commands } = enabledCommands()
+		const { run } = runContext()
+		let rejectReport!: (error: Error) => void
+		const sending = new Promise<void>((_, reject) => {
+			rejectReport = reject
+		})
+		const reports: Array<HostCommandFinished> = []
+		commands.setReporter(() => sending)
+		await commands.call('run', { command: 'echo done' }, run)
+		commands.setReporter((entry) => {
+			reports.push(entry)
+		})
+		rejectReport(new Error('old connection closed'))
+		await new Promise<void>((resolve) => setImmediate(resolve))
+		assert.equal(reports.length, 1)
+		assert.equal(reports[0]?.exitCode, 0)
+		commands.setReporter((entry) => {
+			reports.push(entry)
+		})
+		assert.equal(reports.length, 1)
+	},
+)
+
+test('a start awaiting a reply cannot launch after daemon shutdown', async () => {
+	const { commands, finished } = enabledCommands()
+	const { run } = runContext({
+		authorize: async () => {
+			assert.equal(commands.runningBackground(), 1)
+			commands.killAll('shutdown')
+		},
+	})
+	await assert.rejects(
+		commands.start({ file: process.execPath, args: ['-e', '0'] }, run),
+		/daemon is stopping/,
+	)
+	assert.equal(commands.runningBackground(), 0)
+	assert.deepEqual(finished, [])
+})
 
 test(
 	'a background job outlives its run, and turning commands off kills it',

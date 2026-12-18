@@ -135,7 +135,16 @@ test('job observability counters start from zero on first terminal finish', asyn
 		lastRunStatus: 'error',
 		lastRunError: 'new failure',
 	})
-	await finishRun(userId, { surface: 'job', name: 'second', jobId })
+	await finishRunRecord({
+		env,
+		handle: beginRunRecord({
+			env,
+			userId,
+			context: { surface: 'job', name: 'second', jobId },
+		}),
+		status: 'success',
+		finishedAt: new Date(Date.now() + 1).toISOString(),
+	})
 	expect(await getJobRunObservability({ env, userId, jobId })).toMatchObject({
 		runCount: 2,
 		successCount: 1,
