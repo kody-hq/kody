@@ -177,15 +177,31 @@ function latestCliTag(dryRun: boolean) {
 
 function runNpm(args: Array<string>): Promise<void> {
 	return new Promise((resolve, reject) => {
+		const capture = args[0] === 'publish'
 		const child = spawn('npm', args, {
 			cwd: repoRoot,
-			stdio: 'inherit',
+			stdio: capture ? ['inherit', 'pipe', 'pipe'] : 'inherit',
+		})
+		let stdout = ''
+		let stderr = ''
+		child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
+			stdout += chunk
+			process.stdout.write(chunk)
+		})
+		child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+			stderr += chunk
+			process.stderr.write(chunk)
 		})
 		child.on('error', reject)
 		child.on('close', (code, signal) => {
 			if (code === 0) resolve()
 			else
-				reject(new Error(`npm ${args.join(' ')} failed (${signal ?? code}).`))
+				reject(
+					new Error(
+						`npm ${args.join(' ')} failed (${signal ?? code}).`,
+						capture ? { cause: `${stdout}\n${stderr}` } : undefined,
+					),
+				)
 		})
 	})
 }
@@ -201,12 +217,24 @@ async function completePhase(work: Array<Promise<void>>) {
 
 const defaultPromoteAttempts = 3
 const defaultPromoteRetryDelayMs = 5_000
+const publishAttempts = 5
 
 function defaultSleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 type Release = { name: string; version: string }
+
+function releaseManifestPath(name: string) {
+	return name === cliPackageName ? packageJsonPath : devRuntimePackageJsonPath
+}
+
+function writePackageVersion({ name, version }: Release) {
+	const path = releaseManifestPath(name)
+	const packageJson = JSON.parse(readFileSync(path, 'utf8'))
+	packageJson.version = version
+	writeFileSync(path, `${JSON.stringify(packageJson, null, '\t')}\n`)
+}
 
 export async function releasePackages({
 	releases,
@@ -216,6 +244,7 @@ export async function releasePackages({
 	dryRun,
 	readVersion = readNpmVersion,
 	npm = runNpm,
+	writeVersion = writePackageVersion,
 	waitFor = waitForNpmPackage,
 	log = console.log,
 	sleep = defaultSleep,
@@ -229,17 +258,20 @@ export async function releasePackages({
 	dryRun: boolean
 	readVersion?: typeof readNpmVersion
 	npm?: typeof runNpm
+	writeVersion?: typeof writePackageVersion
 	waitFor?: typeof waitForNpmPackage
 	log?: (message: string) => void
 	sleep?: (ms: number) => Promise<void>
 	promoteAttempts?: number
 	promoteRetryDelayMs?: number
 }) {
-	const ordered = [...releases].sort(
-		(a, b) =>
-			Number(a.name === cliPackageName) - Number(b.name === cliPackageName),
-	)
-	const unpublished = ordered.filter(({ name, version }) => {
+	const ordered = releases
+		.map((release) => ({ ...release }))
+		.sort(
+			(a, b) =>
+				Number(a.name === cliPackageName) - Number(b.name === cliPackageName),
+		)
+	function needsPublish({ name, version }: Release) {
 		const published = readVersion(name, version)
 		if (!published) return true
 		if (published.gitHead !== gitHead) {
@@ -251,11 +283,57 @@ export async function releasePackages({
 			`Skipping publish: ${name}@${version} is already published from ${gitHead}.`,
 		)
 		return false
-	})
+	}
+	const unpublished = ordered.filter(needsPublish)
 
 	async function run(args: Array<string>) {
 		if (dryRun) log(`[dry-run] npm ${args.join(' ')}`)
 		else await npm(args)
+	}
+
+	async function publish(release: Release) {
+		const { name } = release
+		for (let attempt = 1; attempt <= publishAttempts; attempt += 1) {
+			try {
+				await run([
+					'publish',
+					'-w',
+					name,
+					'--tag',
+					'next',
+					'--provenance',
+					'--access',
+					'public',
+					...(prebuilt ? ['--ignore-scripts'] : []),
+				])
+				return
+			} catch (error) {
+				const output = error instanceof Error ? error.cause : undefined
+				if (
+					typeof output !== 'string' ||
+					!/\bE409\b/.test(output) ||
+					!output.includes('Cannot publish over previously staged version')
+				)
+					throw error
+				const { version } = release
+				if (attempt === publishAttempts) {
+					throw new Error(
+						`Could not publish ${name}@${version} after ${publishAttempts} attempts: npm reported a previously staged version.`,
+						{ cause: error },
+					)
+				}
+				const next = planNpmRelease({
+					currentVersion: version,
+					intents: [{ bump: 'patch' }],
+				})!.version
+				log(
+					`::warning::npm reports ${name}@${version} as previously staged (E409). Retrying with ${name}@${next}.`,
+				)
+				release.version = next
+				if (!needsPublish(release)) return
+				writeVersion(release)
+			}
+		}
 	}
 
 	log('Phase 1: Build and publish missing versions with the next tag.')
@@ -264,21 +342,12 @@ export async function releasePackages({
 			unpublished.map(({ name }) => run(['run', 'build', '-w', name])),
 		)
 	}
-	await completePhase(
-		unpublished.map(({ name }) =>
-			run([
-				'publish',
-				'-w',
-				name,
-				'--tag',
-				'next',
-				'--provenance',
-				'--access',
-				'public',
-				...(prebuilt ? ['--ignore-scripts'] : []),
-			]),
-		),
-	)
+	await completePhase(unpublished.map(publish))
+	if (runtimeContractVersion) {
+		runtimeContractVersion =
+			ordered.find(({ name }) => name === devRuntimePackageName)?.version ??
+			runtimeContractVersion
+	}
 	const readiness = [...ordered]
 	if (
 		runtimeContractVersion &&
@@ -343,6 +412,7 @@ export async function releasePackages({
 	for (const release of ordered) {
 		await promote(release, 'latest')
 	}
+	return ordered
 }
 
 function planReleaseVersion(
@@ -494,12 +564,12 @@ async function main() {
 	)
 	const releases = [runtime, cli].filter((release) => release !== undefined)
 	const runtimeContractVersion = runtime?.version ?? runtimeLatest?.version
+	let cliVersion: string | undefined
 	if (releases.length > 0) {
 		if (!runtimeContractVersion)
 			throw new Error('Missing a compatible dev-runtime release.')
 		const manifests = releases.map(({ name, version }) => {
-			const path =
-				name === cliPackageName ? packageJsonPath : devRuntimePackageJsonPath
+			const path = releaseManifestPath(name)
 			return { name, version, path, source: readFileSync(path, 'utf8') }
 		})
 		try {
@@ -512,13 +582,16 @@ async function main() {
 					writeFileSync(path, `${JSON.stringify(packageJson, null, '\t')}\n`)
 				}
 			}
-			await releasePackages({
+			const published = await releasePackages({
 				releases,
 				runtimeContractVersion,
 				prebuilt: true,
 				gitHead: head,
 				dryRun,
 			})
+			cliVersion = published.find(
+				({ name }) => name === cliPackageName,
+			)?.version
 		} finally {
 			if (!dryRun) {
 				for (const { path, source } of manifests) writeFileSync(path, source)
@@ -527,8 +600,7 @@ async function main() {
 	}
 
 	const version =
-		cli?.version ??
-		(cliLatest?.gitHead === head ? cliLatest.version : undefined)
+		cliVersion ?? (cliLatest?.gitHead === head ? cliLatest.version : undefined)
 	if (!version) return
 	const tag = `cli-v${version}`
 	if (tagExists(tag)) return
