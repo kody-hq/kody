@@ -2,7 +2,6 @@
 import { publicAsset } from '../public-assets.ts'
 /** @jsxRuntime automatic */
 import { identityIconMonogramLetter } from '#universal/identity-icon-leaf.ts'
-import { getLogoWellCss } from '#universal/styles/style-primitives.ts'
 import { colors } from '#universal/styles/tokens.ts'
 
 type IdentityIconMarkSize = 'card' | 'starter' | 'detail' | 'app'
@@ -15,10 +14,10 @@ type IdentityIconMarkProps = {
 }
 
 const iconWellBySize = {
-	card: { size: '2.4rem', radius: '10px', borderWidth: '1px' },
-	starter: { size: '3.2rem', radius: '12px', borderWidth: '1px' },
-	detail: { size: '3.6rem', radius: '14px', borderWidth: '1.5px' },
-	app: { size: '5rem', radius: '20px', borderWidth: '1.5px' },
+	card: { size: '2.4rem', radius: '10px' },
+	starter: { size: '3.2rem', radius: '12px' },
+	detail: { size: '3.6rem', radius: '14px' },
+	app: { size: '5rem', radius: '20px' },
 } as const
 
 /**
@@ -32,8 +31,32 @@ export function IdentityIconMark(props: IdentityIconMarkProps) {
 	return (
 		<span
 			css={{
-				...getLogoWellCss(well),
+				position: 'relative',
 				display: 'block',
+				flex: 'none',
+				boxSizing: 'border-box',
+				width: well.size,
+				height: well.size,
+				borderRadius: well.radius,
+				overflow: 'hidden',
+				backgroundColor: iconUrl ? 'transparent' : colors.surface,
+				...(iconUrl && {
+					'&::before': {
+						content: '""',
+						position: 'absolute',
+						inset: '1px',
+						borderRadius: `calc(${well.radius} - 1px)`,
+						backgroundColor: colors.logoWell,
+					},
+				}),
+				'&::after': {
+					content: '""',
+					position: 'absolute',
+					inset: 0,
+					borderRadius: 'inherit',
+					boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${colors.text} 10%, transparent), inset 0 1px 0 rgb(255 255 255 / 8%)`,
+					pointerEvents: 'none',
+				},
 			}}
 			data-testid={testId ?? `identity-icon-mark-${size}`}
 		>
@@ -46,6 +69,7 @@ export function IdentityIconMark(props: IdentityIconMarkProps) {
 					height={isDetail ? 88 : 56}
 					loading={size === 'detail' ? 'eager' : 'lazy'}
 					css={{
+						position: 'relative',
 						display: 'block',
 						width: '100%',
 						height: '100%',
