@@ -183,6 +183,13 @@ test('reports unavailable and historical auth coverage and explicit all-active f
 			new Date(Date.parse(windowStart) + 1000).toISOString(),
 		)
 		.run()
+	await env.AUDIT_DB.prepare(`INSERT INTO audit_events (category, action, result, reason, email_hash, timestamp)
+		VALUES ('auth', 'mcp_token_rejected', 'failure', 'unidentified_grant:no_org_binding', ?, ?)`)
+		.bind(
+			await sha256Hex(testStableUserIdFromEmail(adminEmail)),
+			new Date(Date.parse(windowStart) + 1000).toISOString(),
+		)
+		.run()
 	using _server = createMswWorkerServer(
 		[http.post(analytics, () => HttpResponse.json({ data: [] }))],
 		serverOptions,
@@ -194,7 +201,7 @@ test('reports unavailable and historical auth coverage and explicit all-active f
 	expect(incomplete).toMatchObject({
 		mode: 'all_active_users',
 		fallbackReason: expect.stringContaining('incomplete'),
-		countsBySource: { tokenAuthFailures: 1 },
+		countsBySource: { tokenAuthFailures: 2 },
 		coverage: { tokenAuthFailures: 'incomplete' },
 	})
 })

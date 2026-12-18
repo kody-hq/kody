@@ -3,7 +3,8 @@
  * Isolated ticks below the consecutive-failure threshold stay green.
  */
 
-import type { ComponentDayStat } from './status-types.ts'
+import type { AttachedStatusIncident } from '@kody-internal/shared/status-manual-incident.ts'
+import type { ComponentDayStat, ComponentSnapshot } from './status-types.ts'
 
 export type IncidentSpan = {
 	startedAt: number
@@ -11,6 +12,17 @@ export type IncidentSpan = {
 }
 
 export type DayBarKind = 'empty' | 'ok' | 'partial' | 'bad'
+
+export type DailyStatusRecord = {
+	date: string
+	day: ComponentDayStat | null
+	kind: DayBarKind
+	outcome: string
+	probeTotal: number
+	probeFailed: number
+	incidents: ReadonlyArray<AttachedStatusIncident>
+	incidentHref: string | null
+}
 
 export const uptimeWindowDays = 90
 
@@ -88,27 +100,65 @@ export function dayBarClassName(kind: DayBarKind): string {
 	}
 }
 
-export function dayBarTitle(day: ComponentDayStat): string {
+function dailyOutcome(day: ComponentDayStat, kind: DayBarKind): string {
 	if (day.declaredOutageMinutes) {
-		return `${day.day}: ${day.declaredOutageMinutes} min declared outage`
+		return `${day.declaredOutageMinutes} min declared outage`
 	}
-	const kind = dayBarKind(day)
 	switch (kind) {
 		case 'empty':
-			return `${day.day}: no data`
+			return 'no data'
 		case 'ok': {
-			if (day.failed === 0) return `${day.day}: 100% up`
+			if (day.failed === 0) return '100% up'
 			const noun = day.failed === 1 ? 'failure' : 'failures'
-			return `${day.day}: ${day.failed} isolated probe ${noun}, no incident`
+			return `${day.failed} isolated probe ${noun}, no incident`
 		}
 		case 'partial':
 		case 'bad': {
 			const pct = (((day.total - day.failed) / day.total) * 100).toFixed(2)
-			return `${day.day}: ${day.incidentMinutes} min incident · ${pct}% up`
+			return `${day.incidentMinutes} min incident · ${pct}% up`
 		}
 		default: {
 			kind satisfies never
 			throw new Error(`Unknown day bar kind: ${String(kind)}`)
 		}
 	}
+}
+
+export function dailyStatusRecords(
+	component: ComponentSnapshot,
+	windowDates: ReadonlyArray<string>,
+	attachments: ReadonlyArray<AttachedStatusIncident>,
+): Array<DailyStatusRecord> {
+	const daysByDate = new Map(component.days.map((day) => [day.day, day]))
+	return windowDates.map((date) => {
+		const day = daysByDate.get(date) ?? null
+		const kind = day ? dayBarKind(day) : 'empty'
+		const declared = day?.declaredOutageMinutes ?? 0
+		const start = utcDayStartMs(date)
+		const end = start + dayMs
+		const incidents = declared
+			? attachments.filter((entry) =>
+					entry.windows.some(
+						(window) =>
+							Date.parse(window.startedAt) < end &&
+							Date.parse(window.resolvedAt) > start,
+					),
+				)
+			: []
+		const first = incidents[0]
+		return {
+			date,
+			day,
+			kind,
+			outcome: day ? dailyOutcome(day, kind) : 'no data',
+			probeTotal: (day?.total ?? 0) - declared,
+			probeFailed: (day?.failed ?? 0) - declared,
+			incidents,
+			incidentHref: first
+				? incidents.length === 1
+					? `#manual-incident-${first.incident.id}`
+					: `#incident-history-${component.id}`
+				: null,
+		}
+	})
 }

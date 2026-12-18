@@ -451,15 +451,29 @@ async function callKodyPath(input: {
 		path.length === 2 && typeof name === 'string' && name !== 'mcp'
 			? name
 			: undefined
+	const mcpHost =
+		path.length === 4 && name === 'mcp' && ctx.callerContext.request
+			? await proxyOrgHost(ctx.env.LOADER, ctx.callerContext.request.org.id)
+			: undefined
 	const loadToolContext = () =>
 		pushServerTiming(ctx.serverTiming, 'tool_ctx', () =>
 			buildKodyToolContext(ctx.env, ctx.callerContext, {
 				...(localPackageStamp ? { localPackageStamp } : {}),
 				trackSecretInputValue: (value) => redactor.track(value),
 				...(singleCapabilityName ? { singleCapabilityName } : {}),
+				...(mcpHost
+					? {
+							proxyMcpTool: {
+								host: mcpHost,
+								serverName: path[2]!,
+								toolName: path[3]!,
+							},
+						}
+					: {}),
 				...(needsWorkflowPackageContext
 					? {
 							workflowTools: createWorkflowTools({
+								localExecuteHop: true,
 								env: ctx.env,
 								callerContext: ctx.callerContext,
 								packageContext: workflowPackageContext,
@@ -588,6 +602,7 @@ async function dispatchCapabilityProxyCall(input: {
 	}
 	if (root === 'workflows' && name === 'create' && call.path.length === 2) {
 		const workflowTools = createWorkflowTools({
+			localExecuteHop: true,
 			env: ctx.env,
 			callerContext: ctx.callerContext,
 			packageContext: await resolveContextRunWorkflowPackageContext(ctx),

@@ -26,6 +26,16 @@ export default {async fetch(request,env){
  const a = await proxyOrgHost(loader,'org-a')
  const b = await proxyOrgHost(loader,'org-b')
  const again = await proxyOrgHost(loader,'org-a')
+ const [selection,missing,issues,params,special]=await Promise.all([
+ a.selectMcpTool([{name:'home',tools:['one','two']}],'home','two'),
+ b.selectMcpTool([{name:'home',tools:['z','a']}],'home','two'),
+ a.inspectBatchQueries(["select ';'",'commit','select 1; delete from t']),
+ b.inspectWorkflowParams({greeting:'☀'}),
+ a.inspectWorkflowParams({n:-0})
+ ])
+ if(selection.toolIndex!==1||missing.toolIndex!==-1||missing.available.join()!=='a,z')throw Error('wrong tool')
+ if(issues[0]!==null||!issues[1]||!issues[2])throw Error('wrong SQL validation')
+ if(params.bytes!==new TextEncoder().encode(JSON.stringify({greeting:'☀'})).length||params.needsNormalization||!special.needsNormalization)throw Error('wrong params')
  const result = async (host, value) => {
    const input = new Response('binary:'+value,{status:201,headers:{'x-secret':value}})
    const response = await host.redact(input,[value])

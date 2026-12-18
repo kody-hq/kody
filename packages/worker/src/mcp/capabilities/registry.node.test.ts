@@ -1,3 +1,4 @@
+import { selectMcpTool } from '../../org-host/mcp-tools.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -16,6 +17,7 @@ import type { DomainSpec } from './types.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	getCapabilityRegistryForContext,
+	resolveProxyMcpTool,
 	getStaticRegistry,
 } from '#mcp/capabilities/registry.ts'
 import * as hubClient from '#worker/mcp-client/hub-client.ts'
@@ -97,7 +99,7 @@ test('member, role, and invite changes need a live person; site-admin tools do n
 	expect(gatedSiteAdmin).toEqual([])
 })
 
-test('getCapabilityRegistryForContext synthesizes MCP tools for the bound org, not the personal org', async () => {
+function setupTeamServer() {
 	const env = {} as Env
 	const requestedOwnerIds: Array<string> = []
 	vi.spyOn(
@@ -145,6 +147,52 @@ test('getCapabilityRegistryForContext synthesizes MCP tools for the bound org, n
 		},
 	)
 
+	return { env, requestedOwnerIds }
+}
+
+test('proxy MCP selection sends only names and rejects wrong-org and substituted tool selections', async () => {
+	const { env, requestedOwnerIds } = setupTeamServer()
+	const select = vi.fn(async (...args: Parameters<typeof selectMcpTool>) =>
+		selectMcpTool(...args),
+	)
+	const host = { orgId: teamOrgId, selectMcpTool: select }
+	const input = {
+		env,
+		host,
+		userId: teamOrgId,
+		serverName: teamServerName,
+		toolName: teamToolName,
+	}
+	await expect(
+		resolveProxyMcpTool({
+			...input,
+			userId: ownerIdFromStored('d'.repeat(64)),
+		}),
+	).rejects.toThrow('Org host identity mismatch')
+	expect(select).not.toHaveBeenCalled()
+	const { capability } = await resolveProxyMcpTool(input)
+	expect(capability?.mcpServer).toMatchObject({
+		serverId: teamServerId,
+		mcpToolName: teamToolName,
+	})
+	expect(select).toHaveBeenCalledExactlyOnceWith(
+		[{ name: teamServerName, tools: [teamToolName] }],
+		teamServerName,
+		teamToolName,
+	)
+	expect(requestedOwnerIds).toEqual([teamOrgId])
+	expect(await resolveProxyMcpTool({ ...input, toolName: 'missing' })).toEqual({
+		capability: null,
+		available: [teamToolName],
+	})
+	select.mockResolvedValueOnce({ serverIndex: 0, toolIndex: 0, available: [] })
+	await expect(
+		resolveProxyMcpTool({ ...input, toolName: 'another_tool' }),
+	).rejects.toThrow('MCP tool selection mismatch')
+})
+
+test('getCapabilityRegistryForContext synthesizes MCP tools for the bound org, not the personal org', async () => {
+	const { env, requestedOwnerIds } = setupTeamServer()
 	const teamBound = createMcpCallerContext({
 		source: { kind: 'mcp-oauth' },
 		baseUrl: 'https://kody.example',

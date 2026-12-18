@@ -205,10 +205,14 @@ reserved system sender (`kody@`, `support@`, and the other system locals). That
 event includes the recipients, subject, and sent text/HTML because outbound
 system mail is not stored on the inbound system-email graph; it is admin-only
 and omits unrelated account content. Admin-configured notification packages may
-also receive metadata-only `auth.denial.burst` or `email.delivery.burst` events
-when hourly MCP auth denials or shared-domain bounce/complaint counts cross
-their thresholds (count, threshold, window, insights URL, and `observed_at`).
-Those events omit user identities, tokens, recipients, and message content.
+also receive metadata-only `auth.denial.burst`, `auth.login_failure.burst`, or
+`email.delivery.burst` events when hourly MCP auth denials, failed password
+logins, or shared-domain bounce/complaint counts cross their thresholds. Each
+auth alert checks for 50 events in 60 minutes and has its own six-hour cooldown.
+Auth burst events include counts and hashed-source and account aggregates, not
+individual hashes. These events omit identities, client IDs, emails, tokens,
+recipients, and message content.
+
 Admin-configured notification packages may also receive a metadata-only
 `fleet.entitlement.crossed` event when a swept account first crosses 80% or 100%
 of a plan-limit resource, when a non-admin account first exceeds the monthly

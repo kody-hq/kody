@@ -21,6 +21,7 @@ import {
 import { readOrgIdFromGrantProps } from '#worker/orgs/oauth-grant.ts'
 import {
 	aliasedGuestGrantProps,
+	isGuestEmail,
 	readGuestAlias,
 } from '#worker/guest/guest-accounts.ts'
 import {
@@ -203,13 +204,18 @@ export async function buildMcpUserContextFromGrantProps(
 export async function buildMcpUserContextWithOrgBindingFromGrantProps(
 	env: Env,
 	grantProps: McpOAuthGrantProps,
-): Promise<{
-	context: McpAuthUserContext
-	orgBinding: OrgBinding | null
-} | null> {
-	if (!grantProps) return null
+): Promise<McpAuthContextWithBinding | null> {
+	const result = await readMcpUserContextWithOrgBinding(env, grantProps)
+	return 'reason' in result ? null : result
+}
+
+async function readMcpUserContextWithOrgBinding(
+	env: Env,
+	grantProps: McpOAuthGrantProps,
+): Promise<McpAuthContextResult> {
+	if (!grantProps) return { reason: 'no_props' }
 	const userId = personIdFromGrantProps(grantProps)
-	if (!userId) return null
+	if (!userId) return { reason: 'no_user_id' }
 
 	// Fail closed on transient D1 errors, same as the context-only loader.
 	try {
@@ -223,13 +229,19 @@ export async function buildMcpUserContextWithOrgBindingFromGrantProps(
 			...plan.statements,
 		])
 		const row = (userResult?.results[0] ?? null) as GrantUserRow | null
-		const context = await contextFromGrantUserRow({
-			env,
+		if (!row) return { reason: 'user_missing_or_deleted' }
+		if (row.deleting_at) return { reason: 'user_deleting' }
+		const { roles, permissions } = await getUserRolesAndPermissions(
+			env.APP_DB,
+			row.id,
+		)
+		const context = contextFromGrantUserRowAndRoles({
 			grantProps,
 			userId,
 			row,
+			roles,
+			permissions,
 		})
-		if (!context) return null
 		const orgBinding = plan.resolve(
 			bindingResults.map((result) => result.results[0] ?? null),
 		)
@@ -244,6 +256,18 @@ type McpAuthContextWithBinding = {
 	context: McpAuthUserContext
 	orgBinding: OrgBinding | null
 }
+
+export type UnidentifiedGrantCause =
+	| 'no_props'
+	| 'no_user_id'
+	| 'no_org_binding'
+	| 'user_missing_or_deleted'
+	| 'user_deleting'
+	| 'guest_alias_missing'
+
+type McpAuthContextResult =
+	| McpAuthContextWithBinding
+	| { reason: UnidentifiedGrantCause }
 
 function firstRow<T>(result: D1Result<unknown> | undefined): T | null {
 	return (result?.results[0] ?? null) as T | null
@@ -269,14 +293,31 @@ export async function buildMcpAuthContextCached(
 	env: Env,
 	input: { grantProps: McpOAuthGrantProps; accessToken: string | null },
 ): Promise<McpAuthContextWithBinding | null> {
+	const result = await buildMcpAuthContextCachedWithReason(env, input)
+	return 'reason' in result ? null : result
+}
+
+export async function buildMcpAuthContextCachedWithReason(
+	env: Env,
+	input: { grantProps: McpOAuthGrantProps; accessToken: string | null },
+): Promise<McpAuthContextResult> {
 	const direct = await buildMcpAuthContextCachedForGrant(env, input)
-	if (direct || !input.grantProps) return direct
+	if (!('reason' in direct) || !input.grantProps) return direct
 	// A guest merged into an existing account keeps its grants: they resolve
 	// to the claiming person and that person's personal org.
 	const guestPersonId = personIdFromGrantProps(input.grantProps)
-	if (!guestPersonId) return null
+	if (!guestPersonId) return direct
 	const alias = await readGuestAlias(env.APP_DB, guestPersonId)
-	if (!alias) return null
+	if (!alias) {
+		if (
+			direct.reason === 'user_missing_or_deleted' &&
+			typeof input.grantProps.email === 'string' &&
+			isGuestEmail(input.grantProps.email)
+		) {
+			return { reason: 'guest_alias_missing' }
+		}
+		return direct
+	}
 	return await buildMcpAuthContextCachedForGrant(env, {
 		accessToken: input.accessToken,
 		grantProps: aliasedGuestGrantProps(input.grantProps, alias),
@@ -286,14 +327,14 @@ export async function buildMcpAuthContextCached(
 async function buildMcpAuthContextCachedForGrant(
 	env: Env,
 	input: { grantProps: McpOAuthGrantProps; accessToken: string | null },
-): Promise<McpAuthContextWithBinding | null> {
+): Promise<McpAuthContextResult> {
 	const { grantProps, accessToken } = input
-	if (!grantProps) return null
+	if (!grantProps) return { reason: 'no_props' }
 	const userId = personIdFromGrantProps(grantProps)
-	if (!userId) return null
+	if (!userId) return { reason: 'no_user_id' }
 	const db = env.APP_DB
 	const boundOrgId = readOrgIdFromGrantProps(grantProps)
-	if (!boundOrgId) return null
+	if (!boundOrgId) return { reason: 'no_org_binding' }
 	const readEpochs = (results: Array<D1Result<unknown>>) => {
 		const personalOrg = firstRow<OrgEpochRow>(results[0])
 		const boundOrg =
@@ -315,7 +356,9 @@ async function buildMcpAuthContextCachedForGrant(
 			const row = firstRow<GrantUserRow>(userResult)
 			if (!row || row.deleting_at) {
 				evictMcpAuthCache(accessToken)
-				return null
+				return {
+					reason: row ? 'user_deleting' : 'user_missing_or_deleted',
+				}
 			}
 			const { personalOrg, boundOrg } = readEpochs(epochResults)
 			if (
@@ -353,7 +396,8 @@ async function buildMcpAuthContextCachedForGrant(
 			userRolesAndPermissionsByStableIdStatement(db, userId),
 		])
 		const row = firstRow<GrantUserRow>(userResult)
-		if (!row || row.deleting_at) return null
+		if (!row) return { reason: 'user_missing_or_deleted' }
+		if (row.deleting_at) return { reason: 'user_deleting' }
 		const epochResults = rest.slice(0, epochStatements.length)
 		const bindingResults = rest.slice(
 			epochStatements.length,
@@ -392,10 +436,7 @@ async function buildMcpAuthContextCachedForGrant(
 		if (isMissingOrgsTableError(error)) {
 			// Pre-Teams test databases have no orgs table and nothing to key a
 			// cache on; serve them the uncached read.
-			return await buildMcpUserContextWithOrgBindingFromGrantProps(
-				env,
-				grantProps,
-			)
+			return await readMcpUserContextWithOrgBinding(env, grantProps)
 		}
 		console.error('Failed to load MCP auth user context:', error)
 		throw error

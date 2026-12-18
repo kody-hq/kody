@@ -44,8 +44,30 @@ type NormalizedStatement = {
 	params: ReturnType<typeof normalizeSqlParams>
 }
 
+export function storageSqlBatchQueryIssue(query: unknown) {
+	if (
+		typeof query !== 'string' ||
+		!query.trim() ||
+		hasMultipleSqlStatements(query)
+	) {
+		return 'Expected a single non-empty SQL statement.'
+	}
+	const unquoted = maskSqlLiteralsAndComments(query).trim()
+	if (
+		/^(?:begin|commit|end|rollback|savepoint|release|attach|detach)\b/i.test(
+			unquoted,
+		) ||
+		(/^pragma\b/i.test(unquoted) && !isReadOnlyStorageSqlQuery(query))
+	) {
+		return 'Transaction control and non-transactional database commands are not allowed.'
+	}
+
+	return null
+}
+
 export function normalizeStorageSqlBatch(
 	statements: unknown,
+	queryIssues?: ReadonlyArray<ReturnType<typeof storageSqlBatchQueryIssue>>,
 ): Array<NormalizedStatement> {
 	if (!Array.isArray(statements) || statements.length === 0) {
 		throw new Error(
@@ -63,24 +85,12 @@ export function normalizeStorageSqlBatch(
 				throw new Error('Expected a statement object.')
 			}
 			const { query, params } = entry as { query?: unknown; params?: unknown }
-			if (
-				typeof query !== 'string' ||
-				!query.trim() ||
-				hasMultipleSqlStatements(query)
-			) {
-				throw new Error('Expected a single non-empty SQL statement.')
-			}
-			const unquoted = maskSqlLiteralsAndComments(query).trim()
-			if (
-				/^(?:begin|commit|end|rollback|savepoint|release|attach|detach)\b/i.test(
-					unquoted,
-				) ||
-				(/^pragma\b/i.test(unquoted) && !isReadOnlyStorageSqlQuery(query))
-			) {
-				throw new Error(
-					'Transaction control and non-transactional database commands are not allowed.',
-				)
-			}
+			const issue =
+				queryIssues?.[index] === undefined
+					? storageSqlBatchQueryIssue(query)
+					: queryIssues[index]
+			if (issue || typeof query !== 'string')
+				throw new Error(issue ?? 'Expected a single non-empty SQL statement.')
 			if (params !== undefined && !Array.isArray(params)) {
 				throw new Error('Expected params to be an array.')
 			}

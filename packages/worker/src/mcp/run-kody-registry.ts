@@ -1,3 +1,4 @@
+import { proxyOrgHost, type OrgHostClient } from '../org-host/loader.ts'
 import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
 import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
@@ -80,7 +81,8 @@ import {
 } from '#mcp/capabilities/access-control.ts'
 import {
 	getCapabilityRegistryForContext,
-	getStaticRegistry,
+	findIndexedCapability,
+	resolveProxyMcpTool,
 } from '#mcp/capabilities/registry.ts'
 import type {
 	KodyMcpServerMetadata,
@@ -436,6 +438,7 @@ function createPackageSecretTools(input: {
 }
 
 export function createWorkflowTools(input: {
+	localExecuteHop?: true
 	env: Env
 	callerContext: McpCallerContext
 	packageContext: PackageContextOptions
@@ -453,6 +456,14 @@ export function createWorkflowTools(input: {
 			// id, or when the request acts in a team org.
 			const userId = request.org.id
 			return await createDynamicCallableWorkflow({
+				...(input.localExecuteHop
+					? {
+							inspectWorkflowParams: async (params) => {
+								const host = await proxyOrgHost(input.env.LOADER, userId)
+								return host?.inspectWorkflowParams(params)
+							},
+						}
+					: {}),
 				env: input.env,
 				userId,
 				userEmail: entitlementEmailForOwner(input.callerContext, userId),
@@ -501,6 +512,7 @@ export async function buildKodyToolContext(
 		 * full registry.
 		 */
 		singleCapabilityName?: string
+		proxyMcpTool?: { host: OrgHostClient; serverName: string; toolName: string }
 		capabilityRegistry?: BuiltCapabilityRegistry
 		reportProgress?: McpReportProgress
 		waitUntil?: (promise: Promise<unknown>) => void
@@ -518,14 +530,33 @@ export async function buildKodyToolContext(
 	if (options?.skipCapabilityRegistry) {
 		capabilityMap = {}
 		mcpServers = []
-	} else if (options?.singleCapabilityName) {
-		const staticRegistry = await getStaticRegistry()
-		const target = Object.hasOwn(
-			staticRegistry.capabilityMap,
-			options.singleCapabilityName,
+	} else if (options?.proxyMcpTool) {
+		const userId = callerContext.request?.org.id
+		if (!userId) throw new Error('An authenticated org is required.')
+		const { capability, available } = await resolveProxyMcpTool({
+			env,
+			userId,
+			...options.proxyMcpTool,
+		})
+		capabilityMap =
+			capability && callerCanAccessCapability(callerContext, capability)
+				? { [capability.name]: capability }
+				: {}
+		mcpServers = await buildKodyMcpServerMetadata({
+			env,
+			callerContext,
+			capabilityMap,
+		})
+		const server = mcpServers.find(
+			(entry) => entry.name === options.proxyMcpTool?.serverName,
 		)
-			? staticRegistry.capabilityMap[options.singleCapabilityName]
-			: undefined
+		if (server && !capability)
+			server.capabilities = available.map((name) => ({
+				name,
+				dispatchName: sanitizeToolName(`mcp:${server.name}:${name}`),
+			}))
+	} else if (options?.singleCapabilityName) {
+		const target = await findIndexedCapability(options.singleCapabilityName)
 		if (target) {
 			const featureFlags = target.featureFlag
 				? await resolveCallerFeatureFlags(env, callerContext)
@@ -616,6 +647,7 @@ export async function buildKodyToolContext(
 			},
 		]),
 	) as AdditionalKodyTools
+	if (options?.proxyMcpTool) return { tools: capabilityKodyTools, mcpServers }
 	const runtimeHelperKodyToolSets = await createRuntimeHelperKodyToolSets({
 		env,
 		callerContext,

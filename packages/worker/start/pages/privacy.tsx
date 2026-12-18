@@ -234,25 +234,28 @@ export function PrivacyRoute() {
 					system mail is not stored on the inbound system-email graph; it is
 					admin-only and omits unrelated account content. Admin-configured
 					notification packages may also receive metadata-only{' '}
-					<code>auth.denial.burst</code> or <code>email.delivery.burst</code>{' '}
-					events when hourly MCP auth denials or shared-domain bounce/complaint
-					counts cross their thresholds (count, threshold, window, insights URL,
-					and <code>observed_at</code>
-					). Those events omit user identities, tokens, recipients, and message
-					content. Admin-configured notification packages may also receive a
-					metadata-only <code>fleet.entitlement.crossed</code> event when a
-					swept account first crosses 80% or 100% of a plan-limit resource, when
-					a non-admin account first exceeds the monthly runtime-duration
-					threshold, when a non-admin account first reaches a plan-aware unique
-					Dynamic Worker cost threshold, or when a non-admin account first hits
-					the execute cap on three of the last seven UTC days. Entitlement
-					events include stable user id, username, resource counts, and admin
-					dashboard URLs; runtime-duration events include stable user id,
-					username, <code>total_duration_ms</code>, <code>threshold_ms</code>,
-					and admin dashboard URLs; unique-worker-cost and repeated-execute
-					events include the counts that tripped the threshold and admin
-					dashboard URLs. These event kinds omit emails, plans, secrets, package
-					source, and unrelated account content.
+					<code>auth.denial.burst</code>, <code>auth.login_failure.burst</code>,
+					or <code>email.delivery.burst</code> events when hourly MCP auth
+					denials, failed password logins, or shared-domain bounce/complaint
+					counts cross their thresholds. Each auth alert checks for 50 events in
+					60 minutes and has its own six-hour cooldown. Auth burst events
+					include counts and hashed-source and account aggregates, not
+					individual hashes. These events omit identities, client IDs, emails,
+					tokens, recipients, and message content. Admin-configured notification
+					packages may also receive a metadata-only{' '}
+					<code>fleet.entitlement.crossed</code> event when a swept account
+					first crosses 80% or 100% of a plan-limit resource, when a non-admin
+					account first exceeds the monthly runtime-duration threshold, when a
+					non-admin account first reaches a plan-aware unique Dynamic Worker
+					cost threshold, or when a non-admin account first hits the execute cap
+					on three of the last seven UTC days. Entitlement events include stable
+					user id, username, resource counts, and admin dashboard URLs;
+					runtime-duration events include stable user id, username,{' '}
+					<code>total_duration_ms</code>, <code>threshold_ms</code>, and admin
+					dashboard URLs; unique-worker-cost and repeated-execute events include
+					the counts that tripped the threshold and admin dashboard URLs. These
+					event kinds omit emails, plans, secrets, package source, and unrelated
+					account content.
 				</p>
 			</section>
 

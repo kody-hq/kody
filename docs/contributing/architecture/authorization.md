@@ -885,14 +885,14 @@ mint a verify URL with `adminUserVerify`.
 **Admin event topics.** Every admin-only package-subscription topic
 (`platform.feedback.submitted`, `community.*`, `status.incident.*`,
 `fleet.entitlement.crossed`, `user.*`, `auth.denial.burst`,
-`email.delivery.burst`, `email.system-message.*`) follows one rule: fan-out
-selects packages whose owners hold the admin role at dispatch time, so a
-non-admin may declare the topic but never receives it and revocation applies on
-the next attempt. Payloads are metadata projections; text fields from users
-carry `_untrusted` names and a content warning. Queue-backed topics carry an
-opaque id, reload right before invocation, acknowledge deleted rows as a
-permanent cancellation, and retry infrastructure failures to the DLQ; the rest
-are best-effort. Per-topic payloads, thresholds and triggers:
+`auth.login_failure.burst`, `email.delivery.burst`, `email.system-message.*`)
+follows one rule: fan-out selects packages whose owners hold the admin role at
+dispatch time, so a non-admin may declare the topic but never receives it and
+revocation applies on the next attempt. Payloads are metadata projections; text
+fields from users carry `_untrusted` names and a content warning. Queue-backed
+topics carry an opaque id, reload right before invocation, acknowledge deleted
+rows as a permanent cancellation, and retry infrastructure failures to the DLQ;
+the rest are best-effort. Per-topic payloads, thresholds and triggers:
 [admin events guide](../../guides/admin-events.md) (for example
 [`community.listing.published`](../../guides/admin-events.md#communitylistingpublished-admins)).
 `follow.published` and `community.fork.upstream_updated` reach only the follower

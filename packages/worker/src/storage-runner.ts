@@ -1,3 +1,4 @@
+import type { OrgHostClient } from './org-host/loader.ts'
 import { getSecretAuthorityScope } from '#worker/secrets/secret-authority.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
@@ -49,6 +50,7 @@ import {
 	type StorageSqlReadResult,
 } from '@kody-internal/shared/storage-sql-read-policy.ts'
 import {
+	maxStorageSqlBatchStatements,
 	normalizeStorageSqlBatch,
 	storageSqlBatchStatementMessage,
 } from '@kody-internal/shared/storage-sql-batch.ts'
@@ -667,7 +669,11 @@ export function storageRunnerRpc(input: {
 		sqlBatchWithinLimit: async (
 			payload: StorageSqlBatchPayload,
 		): Promise<StorageWriteWithinLimitResult<Array<StorageSqlReadResult>>> => {
-			const mutating = normalizeStorageSqlBatch(payload.statements).some(
+			const statements =
+				payload instanceof NormalizedSqlBatch
+					? payload.statements
+					: normalizeStorageSqlBatch(payload.statements)
+			const mutating = statements.some(
 				({ query }) => !isReadOnlyStorageSqlQuery(query),
 			)
 			if (mutating) registerOwnedBucket()
@@ -676,7 +682,11 @@ export function storageRunnerRpc(input: {
 					label: 'runner.sql_batch_within_limit',
 					timeoutMs: outboundTimeoutMs.durableObject,
 				},
-				() => runner.sqlBatchWithinLimit(payload),
+				() =>
+					runner.sqlBatchWithinLimit({
+						statements,
+						maxDatabaseBytes: payload.maxDatabaseBytes,
+					}),
 			)
 			if ('statementError' in limited) {
 				recordRowsRead(limited.rowsRead, 'error')
@@ -1359,6 +1369,26 @@ export async function writeStorageWithinEntitlement<T>(input: {
 	)
 }
 
+// Origin-local proof of normalization. JSON and RPC inputs cannot supply
+// this prototype. Always send plain statements to the independently validating DO.
+class NormalizedSqlBatch {
+	readonly statements: ReturnType<typeof normalizeStorageSqlBatch>
+	readonly maxDatabaseBytes: number
+	constructor(
+		statements: ReturnType<typeof normalizeStorageSqlBatch>,
+		maxDatabaseBytes: number,
+	) {
+		this.statements = statements
+		this.maxDatabaseBytes = maxDatabaseBytes
+	}
+}
+
+type InspectBatchQueries = (
+	queries: Array<string | null>,
+) => Promise<
+	Awaited<ReturnType<OrgHostClient['inspectBatchQueries']>> | undefined
+>
+
 /** Run one SQL batch; apply the storage-byte entitlement if it contains metered SQL. */
 export async function writeStorageSqlBatchWithinEntitlement(
 	input: Pick<
@@ -1368,12 +1398,39 @@ export async function writeStorageSqlBatchWithinEntitlement(
 		'env' | 'userId' | 'email' | 'storageId' | 'cache'
 	> & {
 		statements: unknown
+		inspectBatchQueries?: InspectBatchQueries
 		runner: Pick<ReturnType<typeof storageRunnerRpc>, 'sqlBatchWithinLimit'>
 	},
 ) {
-	const statements = normalizeStorageSqlBatch(input.statements)
+	// Only the lexical checks move. Never accept replacement SQL, parameters,
+	// a bucket id or an entitlement decision from the host. StorageRunner
+	// independently normalizes every batch before its transaction.
+	const raw = input.statements
+	const queries =
+		input.inspectBatchQueries &&
+		Array.isArray(raw) &&
+		raw.length > 0 &&
+		raw.length <= maxStorageSqlBatchStatements
+			? raw.map((item: unknown) =>
+					item &&
+					typeof item === 'object' &&
+					'query' in item &&
+					typeof item.query === 'string'
+						? item.query
+						: null,
+				)
+			: undefined
+	const issues =
+		queries && input.inspectBatchQueries
+			? await input.inspectBatchQueries(queries)
+			: undefined
+	if (issues && issues.length !== queries?.length)
+		throw new Error('Invalid storage batch inspection.')
+	const statements = normalizeStorageSqlBatch(raw, issues)
 	const write = (maxDatabaseBytes: number) =>
-		input.runner.sqlBatchWithinLimit({ statements, maxDatabaseBytes })
+		input.runner.sqlBatchWithinLimit(
+			new NormalizedSqlBatch(statements, maxDatabaseBytes),
+		)
 	if (!statements.some(({ query }) => storageSqlNeedsWriteEntitlement(query))) {
 		const result = await write(Number.MAX_SAFE_INTEGER)
 		if (!result.withinLimit) {
@@ -1394,6 +1451,7 @@ export async function writeStorageSqlBatchWithinEntitlement(
 }
 
 export function createStorageKodyTools(input: {
+	inspectBatchQueries?: InspectBatchQueries
 	env: Env
 	userId: OwnerId
 	email?: string | null
@@ -1531,6 +1589,7 @@ export function createStorageKodyTools(input: {
 			? {
 					storageSqlBatch: async (args: unknown) =>
 						await writeStorageSqlBatchWithinEntitlement({
+							inspectBatchQueries: input.inspectBatchQueries,
 							env: input.env,
 							userId: input.userId,
 							email: input.email,
@@ -1681,6 +1740,7 @@ export function createPackageStorageAccessDeniedMessage(packageId: string) {
  * `storageRunnerDurableObjectName` keys the durable object on this run's user id.
  */
 export function createPackageStorageKodyTools(input: {
+	inspectBatchQueries?: InspectBatchQueries
 	env: Env
 	userId: OwnerId
 	email?: string | null
@@ -1712,6 +1772,7 @@ export function createPackageStorageKodyTools(input: {
 			userId: input.userId,
 			email: input.email,
 			storageId: buildPackageStorageId(packageId),
+			inspectBatchQueries: input.inspectBatchQueries,
 			writable: true,
 			entitlementCache,
 			serverTiming: input.serverTiming,

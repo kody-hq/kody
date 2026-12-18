@@ -29,7 +29,7 @@ import {
 	withAccountWriteLease,
 	withRunAccountWriteLease,
 } from '#worker/account/deletion-state.ts'
-import { getStaticCapabilityIndexRegistry } from '#mcp/capabilities/registry.ts'
+import { findIndexedCapability } from '#mcp/capabilities/registry.ts'
 import { loadBuiltinCapabilityDetail } from '#mcp/capabilities/builtin-domains.ts'
 import { isReadOnlyStorageSqlQuery } from '#worker/storage-runner.ts'
 import { redeemCliCredentialBootstrap } from '#worker/api-tokens/cli-credential-bootstrap.ts'
@@ -134,21 +134,6 @@ const nonReadOnlyCapabilityProxyFastPaths = new Set([
 	'gatewayFetch',
 	'oauthClientCredentials',
 ])
-
-async function findIndexedCapability(name: string) {
-	const nonAdminRegistry = await getStaticCapabilityIndexRegistry({
-		includeAdmin: false,
-	})
-	if (Object.hasOwn(nonAdminRegistry.capabilityMap, name)) {
-		return nonAdminRegistry.capabilityMap[name]
-	}
-	const fullRegistry = await getStaticCapabilityIndexRegistry({
-		includeAdmin: true,
-	})
-	return Object.hasOwn(fullRegistry.capabilityMap, name)
-		? fullRegistry.capabilityMap[name]
-		: undefined
-}
 
 type ResolvedHttpOperation = {
 	permission: SurfacePermission

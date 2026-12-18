@@ -1,4 +1,5 @@
 import { logAuditEvent } from '#worker/audit-log.ts'
+import type { UnidentifiedGrantCause } from '#worker/mcp-auth-user-context.ts'
 
 /**
  * Why MCP auth denials go to the audit log instead of Sentry.
@@ -21,6 +22,7 @@ import { logAuditEvent } from '#worker/audit-log.ts'
  */
 export type McpAuthDenialReason =
 	| 'unidentified_grant'
+	| `unidentified_grant:${UnidentifiedGrantCause}`
 	| 'email_unverified'
 	| 'account_suspended'
 	| 'password_changed'
@@ -36,6 +38,7 @@ export async function recordMcpAuthDenial(input: {
 	reason: McpAuthDenialReason
 	/** Hashed by the audit sink; the raw value is never stored. */
 	email?: string
+	clientId?: string
 	ip?: string | null
 	/** Capability name for a denial, request path for a token rejection. */
 	path?: string
@@ -47,6 +50,7 @@ export async function recordMcpAuthDenial(input: {
 		result: 'failure',
 		reason: input.reason,
 		email: input.email,
+		clientId: input.clientId?.slice(0, 2048),
 		ip: input.ip ?? undefined,
 		path: input.path,
 	})

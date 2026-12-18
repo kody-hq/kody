@@ -21,7 +21,7 @@ import {
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { auditDatabaseFromEnv, getRequestIp } from '#worker/audit-log.ts'
-import { buildMcpAuthContextCached } from './mcp-auth-user-context.ts'
+import { buildMcpAuthContextCachedWithReason } from './mcp-auth-user-context.ts'
 import { evictMcpAuthCache } from '#worker/mcp-auth-cache.ts'
 import {
 	type McpAuthDenialReason,
@@ -480,6 +480,7 @@ export async function handleMcpRequest({
 		env,
 		requestUrl: url,
 	})
+	let tokenSummary: TokenSummary | null = null
 	const recordRejection = async (
 		reason: McpAuthDenialReason,
 		email?: string,
@@ -489,6 +490,7 @@ export async function handleMcpRequest({
 			action: 'mcp_token_rejected',
 			reason,
 			email,
+			clientId: tokenSummary?.grant.clientId || undefined,
 			ip: getRequestIp(request),
 			path: url.pathname,
 		})
@@ -500,7 +502,6 @@ export async function handleMcpRequest({
 
 	const context = ctx as OAuthExecutionContext
 	const providerAuth = context.auth
-	let tokenSummary: TokenSummary | null = null
 	let accessToken: string | null = null
 
 	if (providerAuth) {
@@ -568,7 +569,7 @@ export async function handleMcpRequest({
 		providerHelpers && accessToken
 			? settle(providerHelpers.unwrapToken(accessToken))
 			: null
-	const authContext = await buildMcpAuthContextCached(env, {
+	const authContext = await buildMcpAuthContextCachedWithReason(env, {
 		grantProps,
 		accessToken,
 	})
@@ -577,9 +578,17 @@ export async function handleMcpRequest({
 	// account whose email is verified. Tokens without an identifiable user
 	// are rejected too, since verification cannot be established for them. The
 	// context loader reads identity, verification, and suspension in one query.
-	if (!authContext) {
+	if ('reason' in authContext) {
 		evictMcpAuthCache(accessToken)
-		await recordRejection('unidentified_grant')
+		// The audit sink stores a pseudonymous hash of the grant identity to group denials by account.
+		const grantIdentity =
+			tokenSummary.userId ||
+			(typeof grantProps?.userId === 'string' ? grantProps.userId : '') ||
+			(typeof grantProps?.email === 'string' ? grantProps.email : undefined)
+		await recordRejection(
+			`unidentified_grant:${authContext.reason}`,
+			grantIdentity,
+		)
 		return createEmailVerificationRequiredResponse(origin)
 	}
 	const { user: mcpUser } = authContext.context
