@@ -30,11 +30,9 @@ type AuthBurstEventBase<Topic extends AuthBurstTopic> = {
 	observed_at: string
 }
 
-export type AuthDenialBurstEvent = AuthBurstEventBase<
-	typeof authDenialBurstTopic
-> &
+type AuthDenialBurstEvent = AuthBurstEventBase<typeof authDenialBurstTopic> &
 	Partial<AuthDenialBurstAggregates>
-export type LoginFailureBurstEvent = AuthBurstEventBase<
+type LoginFailureBurstEvent = AuthBurstEventBase<
 	typeof loginFailureBurstTopic
 > &
 	AuthBurstSourceAggregates
