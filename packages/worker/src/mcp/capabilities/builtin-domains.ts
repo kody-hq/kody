@@ -14,34 +14,10 @@ import type { Capability, DomainSpec } from './types.ts'
 import { isolateMemo, isolateMemoByKey } from '#worker/isolate-memo.ts'
 
 /**
- * Builtin domains merged by `buildCapabilityRegistry` in `registry.ts`.
- *
- * The registry is built from sliced manifest modules under `manifest/`:
- * `index.generated.mjs` (non-admin metadata + field names),
- * `admin-index.generated.mjs` (admin metadata + field names, loaded only for
- * admin callers), and per-domain detail modules (`domain-<name>.generated.mjs`)
- * containing JSON Schemas and TypeScript type definitions loaded on demand.
- * Search, listings, docs, access filtering, and reindexing read only the
- * manifest slices they need, so they never evaluate a domain module. Each
- * manifest capability's `handler` loads its own domain module on first call, so
- * a fresh isolate pays Zod schema construction and handler module evaluation
- * only for the domains a request dispatches into.
- *
- * The manifest is a separate generated module behind `import()`: Vite origin
- * emits it as its own chunk and Wrangler sibling workers upload it through
- * the allowlisted `find_additional_modules` rule, so it adds nothing to the
- * main script V8 parses on cold start. After changing a builtin capability
- * or domain, run `npm run capabilities:manifest`; the drift test in
- * `capability-manifest.node.test.ts` fails until the manifest matches.
- *
- * Do not import a `*\/domain.ts` module (or a capability definition file)
- * statically from anything on the startup path: one static edge makes esbuild
- * evaluate that module eagerly again. Shared helper modules
- * (`{domain}/shared.ts`) are the supported static entry points.
- *
- * For optional dynamic additions later: pass
- * `[...(await loadBuiltinDomains()), ...extraDomains]` where each extra domain
- * is a real `DomainSpec` with bundled `Capability` handlers.
+ * Lazy loaders for the builtin implementation domains, in registry order.
+ * Registries use generated manifest data for definitions and call these loaders
+ * on dispatch. Import shared helpers from `{domain}/shared.ts` on the startup
+ * path to keep domain definitions and their Zod schemas out of startup.
  */
 export const builtinDomainModuleLoaders: Readonly<
 	Record<string, () => Promise<DomainSpec>>
@@ -203,7 +179,7 @@ export async function loadBuiltinCapabilityDetail(
 		: null
 }
 
-/** Loads memoized full manifest definitions; their handlers load domains on demand. */
+/** Loads all manifest slices and attaches handlers that load domains on dispatch. */
 export const loadBuiltinDomains: () => Promise<ReadonlyArray<DomainSpec>> =
 	isolateMemo(() =>
 		importCapabilityManifest().then(({ capabilityManifest }) =>

@@ -141,10 +141,11 @@ metadata. See [OAuth integrations](./integrations.md).
 - MCP capability catalog: domain modules under
   `packages/worker/src/mcp/capabilities/*/domain.ts`, merged list in
   `packages/worker/src/mcp/capabilities/builtin-domains.ts` (registry data from
-  the committed `capability-manifest.generated.mjs`, handlers loaded per domain
-  on first call), built by
-  `packages/worker/src/mcp/capabilities/build-capability-registry.ts`, memoized
-  for builtins via `getStaticRegistry()` and resolved per request via
+  the committed indexes and per-domain details under
+  `packages/worker/src/mcp/capabilities/manifest/`, handlers loaded per domain
+  on first call). `getStaticCapabilityIndexRegistry()` memoizes the builtin
+  index registry and `getStaticRegistry()` memoizes the full builtin registry.
+  The request-specific registry uses the index via
   `getCapabilityRegistryForContext()` in
   `packages/worker/src/mcp/capabilities/registry.ts` (see
   [`../adding-capabilities.md`](../adding-capabilities.md)).
