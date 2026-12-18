@@ -36,20 +36,48 @@ jobs:
       contents: read
       pull-requests: write
     steps:
+      # Keep retries inline so they work before the first checkout.
       - name: 📦 Checkout base
+        id: checkout_code
         uses: actions/checkout@v6.0.2
-        with:
-          # Trusted base branch tip only (never the PR head).
+        timeout-minutes: 1
+        continue-on-error: true
+        with: &checkout-base # Trusted base branch tip only (never the PR head).
           ref: ${{ github.event.pull_request.base.ref }}
           persist-credentials: false
 
-      - name: 📜 Checkout CLA signatures
+      - &wait-for-code-retry
+        name: Wait before retrying code checkout
+        if: steps.checkout_code.outcome == 'failure'
+        run: sleep 30
+
+      - name: 📦 Retry checkout base
+        if: steps.checkout_code.outcome == 'failure'
         uses: actions/checkout@v6.0.2
+        timeout-minutes: 1
+        with: *checkout-base
+
+      - name: 📜 Checkout CLA signatures
+        id: checkout_signatures
+        uses: actions/checkout@v6.0.2
+        timeout-minutes: 1
+        continue-on-error: true
         with:
-          # Signer records live on this branch, never on the PR head.
+          &checkout-signatures-read # Signer records live on this branch, never on the PR head.
           ref: cla-signatures
           path: cla-signatures
           persist-credentials: false
+
+      - &wait-for-signatures-retry
+        name: Wait before retrying CLA signatures checkout
+        if: steps.checkout_signatures.outcome == 'failure'
+        run: sleep 30
+
+      - name: 📜 Retry checkout CLA signatures
+        if: steps.checkout_signatures.outcome == 'failure'
+        uses: actions/checkout@v6.0.2
+        timeout-minutes: 1
+        with: *checkout-signatures-read
 
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
@@ -369,10 +397,21 @@ jobs:
       contents: write
     steps:
       - name: 📦 Checkout main
+        id: checkout_code
         uses: actions/checkout@v6.0.2
-        with:
+        timeout-minutes: 1
+        continue-on-error: true
+        with: &checkout-main
           ref: main
           persist-credentials: false
+
+      - *wait-for-code-retry
+
+      - name: 📦 Retry checkout main
+        if: steps.checkout_code.outcome == 'failure'
+        uses: actions/checkout@v6.0.2
+        timeout-minutes: 1
+        with: *checkout-main
 
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
@@ -380,12 +419,23 @@ jobs:
           node-version: 26
 
       - name: 📜 Checkout CLA signatures
+        id: checkout_signatures
         uses: actions/checkout@v6.0.2
-        with:
+        timeout-minutes: 1
+        continue-on-error: true
+        with: &checkout-signatures-write
           # Signers are committed straight to this branch; the main ruleset
           # does not cover it, so no bot PR or Validate run is needed.
           ref: cla-signatures
           path: cla-signatures
+
+      - *wait-for-signatures-retry
+
+      - name: 📜 Retry checkout CLA signatures
+        if: steps.checkout_signatures.outcome == 'failure'
+        uses: actions/checkout@v6.0.2
+        timeout-minutes: 1
+        with: *checkout-signatures-write
 
       - name: 🧾 Collect signing comments
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
