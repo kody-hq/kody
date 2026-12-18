@@ -1308,7 +1308,7 @@ test('post-approval job sync failure schedules durable alarm recovery without re
 	).fingerprint
 	await expect(
 		runWithRequestContext(new Request('https://kody.codes/approve'), () =>
-			runWithDeferredWork(null, () =>
+			runWithDeferredWork(undefined, () =>
 				approvePackageCapabilitySet({
 					env,
 					ownerUserId: ownerId,
