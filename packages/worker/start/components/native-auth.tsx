@@ -26,7 +26,8 @@ export function NativeAuth({
 	const preview = useContext(NativeAuthPreview)
 	const bridge = useSyncExternalStore(
 		subscribe,
-		() => window.kodyDesktop?.authentication,
+		() =>
+			window.kodyDesktop?.authentication ?? window.kodyMobile?.authentication,
 		() => undefined,
 	)
 	const auth = preview ?? bridge

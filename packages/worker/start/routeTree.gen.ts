@@ -107,6 +107,8 @@ import { Route as IntegrationsGmailRouteImport } from './routes/integrations_.gm
 import { Route as IntegrationsSlackRouteImport } from './routes/integrations_.slack'
 import { Route as JoinTokenRouteImport } from './routes/join.$token'
 import { Route as LoginDeviceRouteImport } from './routes/login_.device'
+import { Route as MobileWidgetRouteImport } from './routes/mobile.widget'
+import { Route as MobileWidgetTokenRouteImport } from './routes/mobile.widget-token'
 import { Route as NewsletterConfirmRouteImport } from './routes/newsletter_.confirm'
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
 import { Route as OauthCallbackRouteImport } from './routes/oauth.callback'
@@ -830,6 +832,16 @@ const JoinTokenRoute = JoinTokenRouteImport.update({
 const LoginDeviceRoute = LoginDeviceRouteImport.update({
   id: '/login_/device',
   path: '/login/device',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MobileWidgetRoute = MobileWidgetRouteImport.update({
+  id: '/mobile/widget',
+  path: '/mobile/widget',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MobileWidgetTokenRoute = MobileWidgetTokenRouteImport.update({
+  id: '/mobile/widget-token',
+  path: '/mobile/widget-token',
   getParentRoute: () => rootRouteImport,
 } as any)
 const NewsletterConfirmRoute = NewsletterConfirmRouteImport.update({
@@ -2226,6 +2238,8 @@ export interface FileRoutesByFullPath {
   '/integrations/slack': typeof IntegrationsSlackRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
+  '/mobile/widget': typeof MobileWidgetRoute
+  '/mobile/widget-token': typeof MobileWidgetTokenRoute
   '/newsletter/confirm': typeof NewsletterConfirmRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/oauth/callback': typeof OauthCallbackRoute
@@ -2551,6 +2565,8 @@ export interface FileRoutesByTo {
   '/integrations/slack': typeof IntegrationsSlackRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
+  '/mobile/widget': typeof MobileWidgetRoute
+  '/mobile/widget-token': typeof MobileWidgetTokenRoute
   '/newsletter/confirm': typeof NewsletterConfirmRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/oauth/callback': typeof OauthCallbackRoute
@@ -2879,6 +2895,8 @@ export interface FileRoutesById {
   '/integrations_/slack': typeof IntegrationsSlackRoute
   '/join/$token': typeof JoinTokenRoute
   '/login_/device': typeof LoginDeviceRoute
+  '/mobile/widget': typeof MobileWidgetRoute
+  '/mobile/widget-token': typeof MobileWidgetTokenRoute
   '/newsletter_/confirm': typeof NewsletterConfirmRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/oauth/callback': typeof OauthCallbackRoute
@@ -3207,6 +3225,8 @@ export interface FileRouteTypes {
     | '/integrations/slack'
     | '/join/$token'
     | '/login/device'
+    | '/mobile/widget'
+    | '/mobile/widget-token'
     | '/newsletter/confirm'
     | '/oauth/authorize'
     | '/oauth/callback'
@@ -3532,6 +3552,8 @@ export interface FileRouteTypes {
     | '/integrations/slack'
     | '/join/$token'
     | '/login/device'
+    | '/mobile/widget'
+    | '/mobile/widget-token'
     | '/newsletter/confirm'
     | '/oauth/authorize'
     | '/oauth/callback'
@@ -3859,6 +3881,8 @@ export interface FileRouteTypes {
     | '/integrations_/slack'
     | '/join/$token'
     | '/login_/device'
+    | '/mobile/widget'
+    | '/mobile/widget-token'
     | '/newsletter_/confirm'
     | '/oauth/authorize'
     | '/oauth/callback'
@@ -4185,6 +4209,8 @@ export interface RootRouteChildren {
   IntegrationsSlackRoute: typeof IntegrationsSlackRoute
   JoinTokenRoute: typeof JoinTokenRoute
   LoginDeviceRoute: typeof LoginDeviceRoute
+  MobileWidgetRoute: typeof MobileWidgetRoute
+  MobileWidgetTokenRoute: typeof MobileWidgetTokenRoute
   NewsletterConfirmRoute: typeof NewsletterConfirmRoute
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute
   OauthCallbackRoute: typeof OauthCallbackRoute
@@ -4933,6 +4959,20 @@ declare module '@tanstack/react-router' {
       path: '/login/device'
       fullPath: '/login/device'
       preLoaderRoute: typeof LoginDeviceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mobile/widget': {
+      id: '/mobile/widget'
+      path: '/mobile/widget'
+      fullPath: '/mobile/widget'
+      preLoaderRoute: typeof MobileWidgetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mobile/widget-token': {
+      id: '/mobile/widget-token'
+      path: '/mobile/widget-token'
+      fullPath: '/mobile/widget-token'
+      preLoaderRoute: typeof MobileWidgetTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/newsletter_/confirm': {
@@ -7085,6 +7125,8 @@ const rootRouteChildren: RootRouteChildren = {
   IntegrationsSlackRoute: IntegrationsSlackRoute,
   JoinTokenRoute: JoinTokenRoute,
   LoginDeviceRoute: LoginDeviceRoute,
+  MobileWidgetRoute: MobileWidgetRoute,
+  MobileWidgetTokenRoute: MobileWidgetTokenRoute,
   NewsletterConfirmRoute: NewsletterConfirmRoute,
   OauthAuthorizeRoute: OauthAuthorizeRoute,
   OauthCallbackRoute: OauthCallbackRoute,

@@ -116,5 +116,10 @@ declare global {
 	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface Window {
 		kodyDesktop?: DesktopShell
+		/** The Kody iOS and Android shell (packages/mobile). */
+		kodyMobile?: {
+			version: 1
+			authentication?: DesktopShell['authentication']
+		}
 	}
 }
