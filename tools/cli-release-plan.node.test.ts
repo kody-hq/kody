@@ -60,6 +60,8 @@ function releaseFixture(options?: {
 	staged?: Array<string>
 	latest?: Array<string>
 	failPublish?: string
+	phantomConflicts?: Record<string, number>
+	occupiedRuntimeVersions?: Array<string>
 	failReadiness?: string
 	failPromotion?: string
 	failPromotionTimes?: number
@@ -75,6 +77,7 @@ function releaseFixture(options?: {
 		options?.failPromotionTimes ?? Number.POSITIVE_INFINITY
 	let promotionFailures = 0
 	const latest = new Set(options?.latest)
+	const phantomConflicts = { ...options?.phantomConflicts }
 	const run = () =>
 		releasePackages({
 			releases: [
@@ -93,6 +96,12 @@ function releaseFixture(options?: {
 				if (requested === 'latest' && latest.has(name)) {
 					return { version, gitHead }
 				}
+				if (
+					name === runtime &&
+					options?.occupiedRuntimeVersions?.includes(requested)
+				) {
+					return { version: requested, gitHead: 'other-commit' }
+				}
 				if (requested === version && options?.staged?.includes(name)) {
 					return {
 						version,
@@ -106,6 +115,15 @@ function releaseFixture(options?: {
 				events.push(command)
 				if (args[0] === 'publish') {
 					await Promise.resolve()
+					const name = args[2]!
+					const remaining = phantomConflicts[name] ?? 0
+					if (remaining > 0) {
+						phantomConflicts[name] = remaining - 1
+						throw new Error('npm publish failed (1).', {
+							cause:
+								'npm error code E409\nnpm error 409 Cannot publish over previously staged version',
+						})
+					}
 					if (args[2] === options?.failPublish) {
 						throw new Error(`Publish failed: ${args[2]}`)
 					}
@@ -124,13 +142,17 @@ function releaseFixture(options?: {
 					throw new Error('Promotion failed')
 				}
 			},
+			writeVersion({ name, version }) {
+				events.push(`Rewrote manifest ${name}@${version}`)
+			},
 			async waitFor(name, requested) {
 				await Promise.resolve()
 				if (name === options?.failReadiness) throw new Error('Not ready')
 				events.push(`Ready ${name}@${requested}`)
 			},
 			log(message) {
-				if (options?.dryRun) events.push(message)
+				if (options?.dryRun || message.startsWith('::warning::'))
+					events.push(message)
 			},
 		})
 	return { events, run }
@@ -156,6 +178,96 @@ test('builds both packages, publishes to next in parallel, and waits to promote 
 test('a publish failure waits for the other publish to settle and does not promote', async () => {
 	const { events, run } = releaseFixture({ failPublish: runtime })
 	await expect(run()).rejects.toThrow(`Publish failed: ${runtime}`)
+	expect(events).toContain(`Published ${cliPackageName}`)
+	expect(events.some((event) => /^(Ready|npm dist-tag)/.test(event))).toBe(
+		false,
+	)
+})
+
+test('retries phantom-staged versions and promotes the final runtime and CLI versions', async () => {
+	const { events, run } = releaseFixture({
+		runtimeVersion: '3.81.55',
+		phantomConflicts: { [runtime]: 1, [cliPackageName]: 1 },
+	})
+	await expect(run()).resolves.toEqual([
+		{ name: runtime, version: '3.81.56' },
+		{ name: cliPackageName, version: '3.71.4' },
+	])
+	for (const [name, original, next] of [
+		[runtime, '3.81.55', '3.81.56'],
+		[cliPackageName, version, '3.71.4'],
+	]) {
+		const command = `npm publish -w ${name} --tag next --provenance --access public`
+		expect(
+			events.filter(
+				(event) =>
+					event === command ||
+					event.startsWith(`Rewrote manifest ${name}@`) ||
+					event === `Published ${name}`,
+			),
+		).toEqual([
+			command,
+			`Rewrote manifest ${name}@${next}`,
+			command,
+			`Published ${name}`,
+		])
+		expect(events).toContain(
+			`::warning::npm reports ${name}@${original} as previously staged (E409). Retrying with ${name}@${next}.`,
+		)
+	}
+	expect(events.slice(-5)).toEqual([
+		`Ready ${runtime}@3.81.56`,
+		`Ready ${cliPackageName}@3.71.4`,
+		`npm dist-tag add ${runtime}@3.81.56 cli-v1`,
+		`npm dist-tag add ${runtime}@3.81.56 latest`,
+		`npm dist-tag add ${cliPackageName}@3.71.4 latest`,
+	])
+})
+
+test('skips patches published from another commit after a phantom-staged conflict', async () => {
+	const { events, run } = releaseFixture({
+		runtimeVersion: '3.81.55',
+		phantomConflicts: { [runtime]: 1 },
+		occupiedRuntimeVersions: ['3.81.56', '3.81.57', '3.81.58'],
+	})
+	await expect(run()).resolves.toContainEqual({
+		name: runtime,
+		version: '3.81.59',
+	})
+	expect(
+		events.filter((event) => event.startsWith('Rewrote manifest ')),
+	).toEqual([`Rewrote manifest ${runtime}@3.81.59`])
+	expect(
+		events.filter((event) => event.startsWith(`npm publish -w ${runtime} `)),
+	).toHaveLength(2)
+	expect(events.slice(-5)).toEqual([
+		`Ready ${runtime}@3.81.59`,
+		`Ready ${cliPackageName}@${version}`,
+		`npm dist-tag add ${runtime}@3.81.59 cli-v1`,
+		`npm dist-tag add ${runtime}@3.81.59 latest`,
+		cliPromotion,
+	])
+})
+
+test('stops after five phantom-staged conflicts without waiting or promoting', async () => {
+	const { events, run } = releaseFixture({
+		runtimeVersion: '3.81.55',
+		phantomConflicts: { [runtime]: 6 },
+	})
+	await expect(run()).rejects.toThrow(
+		`Could not publish ${runtime}@3.81.59 after 5 attempts`,
+	)
+	expect(
+		events.filter((event) => event.startsWith(`npm publish -w ${runtime} `)),
+	).toHaveLength(5)
+	expect(
+		events.filter((event) => event.startsWith('Rewrote manifest ')),
+	).toEqual([
+		`Rewrote manifest ${runtime}@3.81.56`,
+		`Rewrote manifest ${runtime}@3.81.57`,
+		`Rewrote manifest ${runtime}@3.81.58`,
+		`Rewrote manifest ${runtime}@3.81.59`,
+	])
 	expect(events).toContain(`Published ${cliPackageName}`)
 	expect(events.some((event) => /^(Ready|npm dist-tag)/.test(event))).toBe(
 		false,
