@@ -2,17 +2,25 @@ import { spawnSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { toCrossJSONAsync } from 'seroval'
 import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
-import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+import {
+	createRequestGate,
+	expect,
+	test,
+	waitForClientHydration,
+	type Route,
+} from './playwright-utils.ts'
+import { requestHasMutationDataFields } from './server-function-requests.ts'
 
 test('a published package shows its merge review in the initial document', async ({
 	page,
 	seedE2eUser,
 	login,
 	baseURL,
-}) => {
+}, testInfo) => {
 	test.setTimeout(process.env.CI ? 120_000 : 90_000)
 	const stamp = Date.now()
 	const user = await seedE2eUser({
@@ -93,6 +101,9 @@ export default async function main(input) {
 	await expect(page.getByTestId('package-merge-requests-empty')).toBeVisible({
 		timeout: 15_000,
 	})
+	await expect(page.getByTestId('package-merge-requests-empty')).toContainText(
+		"You're all caught up!",
+	)
 	const installOrgQuery = '?org=example-team'
 	await page.goto(repoHref + installOrgQuery)
 	await expect(mergeRequestsTab).toHaveAttribute(
@@ -213,7 +224,8 @@ export default (input) => kody.packageGetGitRemote({ name: input.name, scope: 'w
 		git('fetch', remote.remote, 'HEAD')
 		git('switch', '-c', branch, 'FETCH_HEAD')
 		await writeFile(join(dir, 'README.md'), '# Proposed README\n')
-		git('add', 'README.md')
+		await writeFile(join(dir, 'review-notes.md'), '# Review notes\n')
+		git('add', 'README.md', 'review-notes.md')
 		git(
 			'-c',
 			`user.name=${remote.git_author.name}`,
@@ -290,11 +302,180 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 	await expect(
 		page.getByRole('heading', { name: `Changes from ${branch}` }),
 	).toBeVisible()
-	await page.getByRole('link', { name: 'Back to merge requests' }).click()
+	await page
+		.getByTestId('package-merge-request-detail')
+		.getByRole('link', { name: 'Back to merge requests' })
+		.click()
+	const requestLink = page.getByRole('link', { name: `Changes from ${branch}` })
+	await expect(requestLink).toBeVisible()
+	const openWorkspace = page.getByRole('region', { name: 'Open', exact: true })
 	await expect(
-		page.getByRole('link', { name: `Changes from ${branch}` }),
+		openWorkspace.getByRole('link', { name: `Changes from ${branch}` }),
 	).toBeVisible()
 	await expect(branchForm).toHaveCount(0)
+
+	const headerBack = page
+		.locator('header')
+		.getByRole('link', { name: 'Back to merge requests' })
+	await test.step('shows the review controls and reports merge progress and outcomes', async () => {
+		await requestLink.click()
+		await expect(headerBack).toBeInViewport()
+		await expect(headerBack).toHaveAttribute('href', listHref)
+		await page.screenshot({
+			path: testInfo.outputPath('merge-request-header.png'),
+		})
+		const merge = page.getByTestId('package-merge-request-merge')
+		const diff = page.getByTestId('package-publish-diff')
+		await page
+			.locator('[data-page-section="Published tree vs merge result"]')
+			.scrollIntoViewIfNeeded()
+		const files = diff.getByRole('list', { name: 'Changed files' })
+		await expect(files.getByRole('listitem')).toHaveCount(2)
+		const readme = files
+			.getByTestId('package-publish-diff-file')
+			.filter({ hasText: 'README.md' })
+		const summary = readme.locator('summary')
+		const chevron = summary.locator('[data-icon="chevron-right"]')
+		await expect(chevron).toBeVisible()
+		await expect(chevron).toHaveCSS('transform', 'none')
+		await summary.press('Enter')
+		await expect(readme.locator('pre')).toBeVisible()
+		await expect(chevron).toHaveCSS('transform', 'matrix(0, 1, -1, 0, 0, 0)')
+		await page.screenshot({
+			path: testInfo.outputPath('merge-request-diff.png'),
+		})
+		await summary.press('Enter')
+		await expect(readme.locator('pre')).toBeHidden()
+		await expect(chevron).toHaveCSS('transform', 'none')
+		const detail = page.getByTestId('package-merge-request-detail')
+		const reject = detail.getByRole('form', { name: 'Reject merge request' })
+		await expect(
+			reject.getByRole('textbox', { name: 'Optional reason' }),
+		).toBeVisible()
+		await expect(
+			reject.getByRole('button', { name: 'Reject request' }),
+		).toBeVisible()
+		await merge.scrollIntoViewIfNeeded()
+		await page.screenshot({
+			path: testInfo.outputPath('merge-request-actions.png'),
+		})
+		const status = detail
+			.getByRole('status')
+			.and(page.getByTestId('package-merge-request-status'))
+		await expect(status).toBeEmpty()
+		const initialStatus = await status.elementHandle()
+		const progress = status.filter({ hasText: 'Merging...' })
+		const result = page.getByTestId('package-merge-request-result')
+		const error = page.getByTestId('package-merge-request-message')
+		const isMergeRequest = (route: Route) =>
+			requestHasMutationDataFields(route.request(), {
+				packageId: remote.package_id,
+			}) && route.request().postData()?.includes('expectedBaseCommit')
+		const gate = createRequestGate()
+		const holdMerge = async (route: Route) => {
+			if (!isMergeRequest(route)) return route.fallback()
+			await gate.promise
+			await route.abort('failed')
+		}
+		await page.route('**/_serverFn/**', holdMerge)
+		try {
+			await merge.click()
+			await expect(merge).toHaveAccessibleName('Merging...')
+			await expect(merge).toBeDisabled()
+			await expect(merge.locator('span[aria-hidden="true"]')).toBeVisible()
+			await expect(progress).toBeVisible()
+			expect(
+				await progress.evaluate(
+					(node, initial) => node === initial,
+					initialStatus,
+				),
+			).toBe(true)
+			await expect(progress.locator('span[aria-hidden="true"]')).toBeVisible()
+			await expect(result).toBeHidden()
+			await page.screenshot({ path: testInfo.outputPath('merging.png') })
+		} finally {
+			gate.resolve()
+		}
+
+		await expect(error.and(detail.getByRole('alert'))).toBeVisible()
+		await page.unroute('**/_serverFn/**', holdMerge)
+		await expect(progress).toBeHidden()
+		await expect(status).toBeEmpty()
+		await expect(merge).toHaveAccessibleName('Merge')
+		await expect(merge).toBeEnabled()
+		await page.screenshot({ path: testInfo.outputPath('merge-error.png') })
+
+		const requestFinishPublishing = async (route: Route) => {
+			if (!isMergeRequest(route)) return route.fallback()
+			await route.fulfill({
+				headers: {
+					'content-type': 'application/json',
+					'x-tss-serialized': 'true',
+				},
+				body: JSON.stringify(
+					await toCrossJSONAsync({
+						result: {
+							status: 'finish_publishing',
+							merged_commit: 'a'.repeat(40),
+						},
+					}),
+				),
+			})
+		}
+		await page.route('**/_serverFn/**', requestFinishPublishing)
+		await merge.click()
+		const finish = detail.getByTestId('package-merge-request-finish-publishing')
+		await expect(finish).toBeEnabled()
+		await expect(result).toHaveAttribute('data-status', 'finish_publishing')
+		await page.unroute('**/_serverFn/**', requestFinishPublishing)
+
+		const finishGate = createRequestGate()
+		const interruptFinish = async (route: Route) => {
+			if (!isMergeRequest(route)) return route.fallback()
+			await finishGate.promise
+			await route.abort('failed')
+		}
+		await page.route('**/_serverFn/**', interruptFinish)
+		try {
+			await finish.click()
+			await expect(finish).toHaveAccessibleName('Merging...')
+			await expect(finish).toBeDisabled()
+			await expect(progress).toBeVisible()
+			await expect(result).toBeHidden()
+		} finally {
+			finishGate.resolve()
+		}
+		await expect(error).toBeVisible()
+		await expect(finish).toHaveCount(0)
+		await expect(merge).toBeEnabled()
+		await page.unroute('**/_serverFn/**', interruptFinish)
+
+		await merge.click()
+		await expect(error).toBeHidden()
+		await expect(
+			status.getByTestId('package-merge-request-result'),
+		).toContainText(/Merged as .+ and published\./, { timeout: 20_000 })
+		expect(
+			await status.evaluate((node, initial) => node === initial, initialStatus),
+		).toBe(true)
+		await expect(result).toHaveAttribute('data-status', 'merged')
+		await expect(progress).toBeHidden()
+		await result.scrollIntoViewIfNeeded()
+		await page.screenshot({ path: testInfo.outputPath('merge-success.png') })
+	})
+
+	await headerBack.click()
+	await expect(page).toHaveURL(listHref)
+	await page.reload()
+	await expect(openWorkspace).toContainText('There are no open merge requests.')
+	await expect(openWorkspace.locator('article')).toHaveCount(0)
+	const history = page.getByRole('region', { name: 'Recently resolved' })
+	await expect(
+		history.getByRole('link', { name: `Changes from ${branch}` }),
+	).toBeVisible()
+	await expect(history.getByText('Merged', { exact: true })).toBeVisible()
+	await page.getByTestId('package-merge-requests-list').scrollIntoViewIfNeeded()
+	await page.screenshot({ path: testInfo.outputPath('merge-request-list.png') })
 
 	const approval = await page.goto(
 		`/@${user.username}/${kodyId}/approve-publish`,
