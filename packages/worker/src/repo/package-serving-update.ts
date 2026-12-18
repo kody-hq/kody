@@ -1,10 +1,32 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { ServingAdvanceActor } from '#worker/package-capabilities/serving-commit-advance.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { repoSessionRpc } from './repo-session-rpc.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
+
+export const pendingServingJobSyncStorageKey = 'pending_serving_job_sync'
+export const servingJobSyncRetryDelaysMs = [
+	5_000, 15_000, 60_000, 300_000, 900_000,
+] as const
+
+export type PackageServingJobSyncStorage = {
+	get: <T>(key: string) => Promise<T | undefined>
+	put: (key: string, value: unknown) => Promise<void>
+	delete: (key: string) => Promise<boolean | void>
+	setAlarm: (scheduledTime: number) => Promise<void>
+}
+
+type PendingServingJobSync = {
+	sourceId: string
+	userId: OwnerId
+	commit: string
+	actor?: ServingAdvanceActor
+	attempts: number
+	scheduledAt: number
+}
 
 export type PackageServingUpdate = {
 	sourceId: string
@@ -41,13 +63,62 @@ export function updatePackageServing(env: Env, update: PackageServingUpdate) {
 /** One queue per source-named RepoSession, independent of any build session. */
 export class PackageServingUpdateQueue {
 	private tail = Promise.resolve()
+	private readonly storage?: PackageServingJobSyncStorage
+	private readonly now: () => number
+
+	constructor(
+		storage?: PackageServingJobSyncStorage,
+		now: () => number = () => Date.now(),
+	) {
+		this.storage = storage
+		this.now = now
+	}
+
+	private async schedulePendingJobSync(
+		update: Extract<PackageServingUpdate, { kind: 'advance' }>,
+	) {
+		if (!this.storage) return
+		try {
+			const scheduledAt = this.now() + servingJobSyncRetryDelaysMs[0]
+			const pending: PendingServingJobSync = {
+				sourceId: update.sourceId,
+				userId: update.userId,
+				commit: update.commit,
+				...(update.actor ? { actor: update.actor } : {}),
+				attempts: 0,
+				scheduledAt,
+			}
+			await this.storage.put(pendingServingJobSyncStorageKey, pending)
+			await this.storage.setAlarm(scheduledAt)
+		} catch (error) {
+			reportHandledError('serving-job-sync-recovery-schedule-failed', error)
+		}
+	}
+
+	private async clearPendingJobSync() {
+		if (!this.storage) return
+		try {
+			await this.storage.delete(pendingServingJobSyncStorageKey)
+		} catch (error) {
+			reportHandledError('serving-job-sync-recovery-clear-failed', error)
+		}
+	}
 
 	async run(env: Env, update: PackageServingUpdate) {
 		const next = this.tail.then(async () => {
 			if (update.kind === 'advance') {
-				const { advancePackageServingCommit } =
+				const { advancePackageServingCommit, ServingJobSyncFailedError } =
 					await import('#worker/package-capabilities/serving-commit-advance.ts')
-				return await advancePackageServingCommit({ env, ...update })
+				try {
+					const result = await advancePackageServingCommit({ env, ...update })
+					await this.clearPendingJobSync()
+					return result
+				} catch (error) {
+					if (error instanceof ServingJobSyncFailedError) {
+						await this.schedulePendingJobSync(update)
+					}
+					throw error
+				}
 			}
 			const { syncPublishedPackageJobs } =
 				await import('#worker/jobs/service.ts')
@@ -57,6 +128,7 @@ export class PackageServingUpdateQueue {
 				actorUserId: update.actor?.userId,
 				actorCredential: update.actor?.credential ?? null,
 			})
+			await this.clearPendingJobSync()
 			return { advanced: false }
 		})
 		this.tail = next.then(
@@ -65,5 +137,66 @@ export class PackageServingUpdateQueue {
 			() => {},
 		)
 		return await next
+	}
+
+	/**
+	 * Finish a post-advance job sync that failed after the serving pointer moved,
+	 * scheduled via Durable Object alarm so recovery does not depend on any UI
+	 * re-approve action.
+	 */
+	async retryPendingJobSync(env: Env): Promise<boolean> {
+		if (!this.storage) return false
+		const storage = this.storage
+		const next = this.tail.then(async () => {
+			const pending = await storage.get<PendingServingJobSync>(
+				pendingServingJobSyncStorageKey,
+			)
+			if (!pending) return null
+			const { recoverServingCommitJobSync } =
+				await import('#worker/package-capabilities/serving-commit-advance.ts')
+			try {
+				const recovered = await recoverServingCommitJobSync({
+					env,
+					sourceId: pending.sourceId,
+					userId: pending.userId,
+					commit: pending.commit,
+					actor: pending.actor,
+				})
+				await storage.delete(pendingServingJobSyncStorageKey)
+				return recovered
+			} catch (error) {
+				const nextAttempt = pending.attempts + 1
+				if (nextAttempt < servingJobSyncRetryDelaysMs.length) {
+					const delay = servingJobSyncRetryDelaysMs[nextAttempt]!
+					const scheduledAt = this.now() + delay
+					await storage.put(pendingServingJobSyncStorageKey, {
+						...pending,
+						attempts: nextAttempt,
+						scheduledAt,
+					})
+					await storage.setAlarm(scheduledAt)
+				} else {
+					await storage.delete(pendingServingJobSyncStorageKey)
+					reportHandledError('serving-job-sync-recovery-exhausted', error)
+				}
+				return null
+			}
+		})
+		this.tail = next.then(
+			() => {},
+			// The caller awaits `next` below; any retry error is already handled inside.
+			() => {},
+		)
+		const recovered = await next
+		if (recovered) {
+			const { settleServingCommitProjection } =
+				await import('#worker/package-capabilities/serving-commit-advance.ts')
+			await settleServingCommitProjection(
+				{ env, sourceId: recovered.sourceId, userId: recovered.userId },
+				recovered.packageId,
+			)
+			return true
+		}
+		return false
 	}
 }

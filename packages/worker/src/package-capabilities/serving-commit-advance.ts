@@ -24,6 +24,7 @@ import { invalidateApprovedCommit } from './approved-commit-cache.ts'
 import {
 	getLatestPackageCapabilityApproval,
 	getServedPackageCapabilityApproval,
+	isCapabilityApprovalPinStale,
 	prepareCarriedForwardPackageCapabilityApproval,
 	prepareMarkServedPackageCapabilityApprovals,
 	type PackageCapabilityApprovalRecord,
@@ -84,6 +85,15 @@ export async function advanceServingCommit(
  * source's job rows. The rows are written for a commit only once it serves,
  * so they never describe a build that was superseded or held before serving.
  */
+/** Raised when job rebinding fails after the serving pointer has already moved. */
+export class ServingJobSyncFailedError extends Error {
+	override readonly name = 'ServingJobSyncFailedError'
+
+	constructor(message: string, options?: ErrorOptions) {
+		super(message, options)
+	}
+}
+
 export async function advancePackageServingCommit(
 	input: ServingAdvanceInput,
 ): Promise<{ advanced: boolean; packageId?: string; heldPackageId?: string }> {
@@ -91,7 +101,68 @@ export async function advancePackageServingCommit(
 	// An earlier commit can serve and fail its job sync just before the commit
 	// that supersedes it is published. The rows still owe that sync.
 	if (!result.advanced) await syncJobsToServingCommit(input)
+	if (!result.advanced && !result.heldPackageId) {
+		await refreshServingApprovalPinIfStale(input)
+	}
 	return result
+}
+
+export async function recoverServingCommitJobSync(
+	input: ServingAdvanceInput,
+): Promise<{ sourceId: string; userId: OwnerId; packageId: string } | null> {
+	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
+	if (
+		!source ||
+		source.user_id !== input.userId ||
+		source.entity_kind !== 'package' ||
+		!source.serving_commit
+	) {
+		return null
+	}
+	await syncJobsToServingCommit(input)
+	return {
+		sourceId: source.id,
+		userId: input.userId,
+		packageId: source.entity_id,
+	}
+}
+
+export async function settleServingCommitProjection(
+	input: { env: Env; sourceId: string; userId: OwnerId },
+	packageId: string,
+) {
+	await settleProjection(input, packageId)
+}
+
+async function refreshServingApprovalPinIfStale(input: ServingAdvanceInput) {
+	try {
+		const source = await readEntitySourceById(input.env.APP_DB, input.sourceId)
+		if (
+			!source ||
+			source.user_id !== input.userId ||
+			source.entity_kind !== 'package' ||
+			!source.serving_commit ||
+			source.serving_commit !== input.commit
+		) {
+			return
+		}
+		const { refreshStaleCapabilityApprovalPin } =
+			await import('./capability-approval-service.ts')
+		await refreshStaleCapabilityApprovalPin({
+			env: input.env,
+			ownerUserId: input.userId,
+			packageId: source.entity_id,
+			sourceId: source.id,
+			publishedCommit: source.serving_commit,
+			requestUrl: getAppBaseUrl({ env: input.env }),
+		})
+	} catch (error) {
+		console.warn('stale-approval-pin-refresh-failed', {
+			sourceId: input.sourceId,
+			commit: input.commit,
+			error: error instanceof Error ? error.message : String(error),
+		})
+	}
 }
 
 async function decideAndAdvance(
@@ -324,12 +395,11 @@ async function syncJobs(
 		actorUserId: input.actor?.userId,
 		actorCredential: input.actor?.credential ?? null,
 	}).catch((error: unknown) => {
-		throw new Error(
-			`Failed while rebinding package jobs: ${getErrorMessage(error)}`,
-			{
-				cause: error,
-			},
-		)
+		const message = `Failed while rebinding package jobs: ${getErrorMessage(error)}`
+		if (!target.checkOnly) {
+			throw new ServingJobSyncFailedError(message, { cause: error })
+		}
+		throw new Error(message, { cause: error })
 	})
 }
 
@@ -466,13 +536,30 @@ async function decideServingAdvance(input: {
 		}
 		if (!served) return advance
 		const computed = await compute()
+		const expectedCapabilitySetJson = JSON.stringify(
+			computed.capabilitySet.entries,
+		)
+		const expectedDependencySnapshotJson = serializeDependencySnapshot({
+			...computed.dependencySnapshot,
+			reviewDeclarations: computed.declarations,
+		})
+		const latest = await latestForCommit()
+		const latestMatchesFingerprint =
+			latest?.fingerprint === computed.capabilitySet.fingerprint
 		if (
-			(await latestForCommit())?.fingerprint ===
-			computed.capabilitySet.fingerprint
+			latestMatchesFingerprint &&
+			latest &&
+			!isCapabilityApprovalPinStale(latest, {
+				capabilitySetJson: expectedCapabilitySetJson,
+				dependencySnapshotJson: expectedDependencySnapshotJson,
+			})
 		) {
 			return advance
 		}
-		if (!capabilitySetWithinApproval(computed.capabilitySet, served)) {
+		if (
+			!latestMatchesFingerprint &&
+			!capabilitySetWithinApproval(computed.capabilitySet, served)
+		) {
 			return {
 				hold: true,
 				packageId: savedPackage.id,
@@ -480,9 +567,12 @@ async function decideServingAdvance(input: {
 				fingerprint: computed.capabilitySet.fingerprint,
 			}
 		}
+		const approvedByUserId =
+			(latestMatchesFingerprint ? latest?.approvedByUserId : null) ??
+			served.approvedByUserId
 		return {
 			...advance,
-			carriedApprovedBy: served.approvedByUserId,
+			carriedApprovedBy: approvedByUserId,
 			carriedAllowedGrants: extractAllowedProfileGrants(computed.capabilitySet),
 			carryForward: prepareCarriedForwardPackageCapabilityApproval(db, {
 				id: crypto.randomUUID(),
@@ -491,12 +581,9 @@ async function decideServingAdvance(input: {
 				source_id: source.id,
 				published_commit: input.commit,
 				fingerprint: computed.capabilitySet.fingerprint,
-				capability_set_json: JSON.stringify(computed.capabilitySet.entries),
-				dependency_snapshot_json: serializeDependencySnapshot({
-					...computed.dependencySnapshot,
-					reviewDeclarations: computed.declarations,
-				}),
-				approved_by_user_id: served.approvedByUserId,
+				capability_set_json: expectedCapabilitySetJson,
+				dependency_snapshot_json: expectedDependencySnapshotJson,
+				approved_by_user_id: approvedByUserId,
 				approved_at: new Date().toISOString(),
 			}),
 		}

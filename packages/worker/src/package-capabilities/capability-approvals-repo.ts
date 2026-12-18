@@ -155,6 +155,23 @@ export function isEmptyDependencySnapshotJson(raw: string | null | undefined) {
 	return trimmed === '' || trimmed === '{}'
 }
 
+export function isCapabilityApprovalPinStale(
+	approval: Pick<
+		PackageCapabilityApprovalRecord,
+		'capabilitySetJson' | 'dependencySnapshotJson'
+	>,
+	expected: {
+		capabilitySetJson: string
+		dependencySnapshotJson: string
+	},
+): boolean {
+	return (
+		isEmptyDependencySnapshotJson(approval.dependencySnapshotJson) ||
+		approval.dependencySnapshotJson !== expected.dependencySnapshotJson ||
+		approval.capabilitySetJson !== expected.capabilitySetJson
+	)
+}
+
 export async function findPackageCapabilityApprovalByFingerprint(
 	db: D1Database,
 	input: {
@@ -268,10 +285,16 @@ export function prepareCarriedForwardPackageCapabilityApproval(
 				SELECT 1 FROM entity_sources
 				WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}
 			)
-			AND ? IS NOT (
-				SELECT fingerprint FROM package_capability_approvals
-				WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
-				ORDER BY approved_at DESC LIMIT 1
+			AND NOT EXISTS (
+				SELECT 1 FROM (
+					SELECT fingerprint, capability_set_json, dependency_snapshot_json
+					FROM package_capability_approvals
+					WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
+					ORDER BY approved_at DESC LIMIT 1
+				) AS latest
+				WHERE latest.fingerprint = ?
+					AND latest.capability_set_json = ?
+					AND latest.dependency_snapshot_json = ?
 			)`,
 		)
 		.bind(
@@ -288,10 +311,12 @@ export function prepareCarriedForwardPackageCapabilityApproval(
 			row.source_id,
 			row.owner_user_id,
 			row.published_commit,
-			row.fingerprint,
 			row.package_id,
 			row.owner_user_id,
 			row.published_commit,
+			row.fingerprint,
+			row.capability_set_json,
+			row.dependency_snapshot_json,
 		)
 }
 
