@@ -321,8 +321,9 @@ The [org host](../../../packages/worker/src/org-host/loader.ts) uses a separate
 `platform-kody-` namespace for trusted platform work. The verified request org,
 compatibility settings and bundled worker source determine reuse. Only the org
 ID lives in the cached environment. Proxy fetch responses and the values needed
-for echo redaction arrive per invocation. The org host also inspects Slack JSON
-responses for authentication failures. For local execution it selects MCP tools
+for echo redaction arrive per invocation. When an OAuth app declares a JSON
+`authFailureDetection` rule, the org host also inspects JSON responses against
+that rule for authentication failures. For local execution it selects MCP tools
 from names, checks package SQL batch syntax without bound parameters and
 measures workflow JSON parameters before reservation. Origin verifies the
 selected tool against the authorized snapshot. Resource services retain the

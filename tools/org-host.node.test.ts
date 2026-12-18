@@ -42,8 +42,9 @@ export default {async fetch(request,env){
    const response = await host.redact(input,[value])
    return (await (await host.serialize(response)).json()).result
  }
+ const jsonRule = { equals: { ok: false }, field: 'error', values: ['invalid_auth'] }
  for(const payload of ['not json',JSON.stringify({ok:false,error:'rate_limited'}),JSON.stringify({ok:true,data:'x'.repeat(1024*1024)})]){
- const inspected=await a.inspectSlackJson(new Response(payload))
+ const inspected=await a.inspectJsonAuthFailure(new Response(payload), jsonRule)
  if(inspected.authFailure || await inspected.response.text()!==payload)throw Error('response changed')
  }
  const one = await result(a,'alpha-secret-123')
@@ -150,26 +151,27 @@ export default {async fetch(request,env){
  sends++
  if(mode==='denied')throw failure
  if(req.url!=='https://allowed.example/'+org.slice(1))throw Error('wrong upstream')
- if((mode==='slack'||mode==='disconnect')&&!retry)return Response.json({ok:false,error:'invalid_auth'})
+ if((mode==='json-rule'||mode==='disconnect')&&!retry)return Response.json({ok:false,error:'invalid_auth'})
  if(await req.text()!==org)throw Error('wrong body')
  if(!retry && org==='/alpha')throw new Error('Integration "example" does not have a stored access token.')
  if(!retry)return new Response('retry',{status:401})
  return host.redact(new Response('ok '+org+' '+secret),[secret])
  }
+ const jsonRule = { equals: { ok: false }, field: 'error', values: ['invalid_auth'] }
  const provider={name:'example',authority:{readConfig:async()=>({name:'example',requiredHosts:['allowed.example']}),refresh:async()=>{if(mode==='refresh') throw failure;retry=true;return {ok:true,refreshed:true}}}}
  if(mode==='missing')provider.authority.readConfig=async()=>null
- if(mode==='slack'||mode==='disconnect')provider.authority.readConfig=async()=>({name:'slack',requiredHosts:['allowed.example']})
+ if(mode==='json-rule'||mode==='disconnect')provider.authority.readConfig=async()=>({name:'example',requiredHosts:['allowed.example'],authFailureDetection:{json:jsonRule}})
  const url=mode==='blocked'?'https://forbidden.example'+org:'https://allowed.example'+org
  try {
  let inspections=0
- const run=await createAuthenticatedFetch(provider.authority,provider.name,{fetch:send,inspectSlackJson:async(...args)=>{
- if(retry || args.length!==1 || !(args[0] instanceof Response))throw Error('unexpected host authority')
+ const run=await createAuthenticatedFetch(provider.authority,provider.name,{fetch:send,inspectJsonAuthFailure:async(...args)=>{
+ if(retry || args.length!==2 || !(args[0] instanceof Response))throw Error('unexpected host authority')
  inspections++
  if(mode==='disconnect')throw failure
- return host.inspectSlackJson(...args)
+ return host.inspectJsonAuthFailure(...args)
  }})
  const response=await run(url,{method:'POST',body:org})
- if(sends!==2||!retry||inspections!==(mode==='slack'?1:0))throw Error('unexpected retry or inspection count')
+ if(sends!==2||!retry||inspections!==(mode==='json-rule'?1:0))throw Error('unexpected retry or inspection count')
  return await host.serialize(response)
  }catch(error){
  return Response.json({retry,identical:error===failure,sends,caller:error.name==='McpCallerError',blocked:error.message.includes('does not allow requests')})
@@ -227,8 +229,10 @@ export default {async fetch(request,env){
 				blocked: mode === 'blocked',
 			})
 		}
-		const slack = await mf.dispatchFetch('https://test.local/bravo?mode=slack')
-		expect(await slack.json()).toMatchObject({
+		const jsonRuleResult = await mf.dispatchFetch(
+			'https://test.local/bravo?mode=json-rule',
+		)
+		expect(await jsonRuleResult.json()).toMatchObject({
 			result: { bodyBase64: btoa('ok /bravo [REDACTED SECRET]') },
 		})
 	} finally {

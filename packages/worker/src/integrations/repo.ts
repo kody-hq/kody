@@ -21,6 +21,7 @@ import {
 	mapPlatformOauthAppRow,
 	type PlatformOauthAppRow,
 } from './platform-apps.ts'
+import { parseAuthFailureDetectionJson } from './auth-failure-detection.ts'
 import {
 	isIntegrationRefreshPolicy,
 	type IntegrationRefreshPolicy,
@@ -95,6 +96,7 @@ const appSelectColumns = `
 	END AS has_client_secret,
 	token_url, authorize_url, device_authorization_url, api_base_url, flow,
 	use_pkce, token_exchange_style, scope_separator, extra_authorize_params_json,
+	auth_failure_detection_json,
 	logo_key, logo_content_type, logo_source, favicon_source_host, created_at,
 	updated_at
 `
@@ -121,6 +123,7 @@ const joinedSelectColumns = `
 	a.token_exchange_style AS a_token_exchange_style,
 	a.scope_separator AS a_scope_separator,
 	a.extra_authorize_params_json AS a_extra_authorize_params_json,
+	a.auth_failure_detection_json AS a_auth_failure_detection_json,
 	a.logo_key AS a_logo_key,
 	a.logo_content_type AS a_logo_content_type,
 	a.logo_source AS a_logo_source,
@@ -145,6 +148,7 @@ const joinedSelectColumns = `
 	p.allowed_scopes_json AS p_allowed_scopes_json,
 	p.default_scopes_json AS p_default_scopes_json,
 	p.required_hosts_json AS p_required_hosts_json,
+	p.auth_failure_detection_json AS p_auth_failure_detection_json,
 	p.enabled AS p_enabled,
 	p.visibility AS p_visibility,
 	p.logo_key AS p_logo_key,
@@ -346,7 +350,28 @@ export async function findOauthAppByAppTuple(input: {
 	tokenExchangeStyle: UserOauthAppRow['token_exchange_style']
 	scopeSeparator: string | null
 	extraAuthorizeParamsJson: string
+	authFailureDetectionJson?: string | null
 }): Promise<UserOauthApp | null> {
+	const matchAuthFailure = input.authFailureDetectionJson !== undefined
+	const authFailureClause = matchAuthFailure
+		? '\n\t\t\t\tAND auth_failure_detection_json IS ?'
+		: ''
+	const bindings = [
+		input.userId,
+		input.clientId,
+		input.tokenUrl,
+		input.authorizeUrl,
+		input.deviceAuthorizationUrl,
+		input.apiBaseUrl,
+		input.flow,
+		input.usePkce,
+		resolveTokenExchangeStyle({ tokenUrl: input.tokenUrl }),
+		resolveTokenExchangeStyle(input),
+		input.scopeSeparator,
+		input.extraAuthorizeParamsJson,
+		...(matchAuthFailure ? [input.authFailureDetectionJson] : []),
+		input.preferredSlug ?? null,
+	]
 	const row = await input.db
 		.prepare(
 			`SELECT ${appSelectColumns}
@@ -361,25 +386,11 @@ export async function findOauthAppByAppTuple(input: {
 				AND use_pkce IS ?
 				AND COALESCE(token_exchange_style, ?) = ?
 				AND scope_separator IS ?
-				AND extra_authorize_params_json = ?${andLiveDeletedAtSql()}
+				AND extra_authorize_params_json = ?${authFailureClause}${andLiveDeletedAtSql()}
 			ORDER BY slug IS ? DESC
 			LIMIT 1`,
 		)
-		.bind(
-			input.userId,
-			input.clientId,
-			input.tokenUrl,
-			input.authorizeUrl,
-			input.deviceAuthorizationUrl,
-			input.apiBaseUrl,
-			input.flow,
-			input.usePkce,
-			resolveTokenExchangeStyle({ tokenUrl: input.tokenUrl }),
-			resolveTokenExchangeStyle(input),
-			input.scopeSeparator,
-			input.extraAuthorizeParamsJson,
-			input.preferredSlug ?? null,
-		)
+		.bind(...bindings)
 		.first<UserOauthAppRow>()
 	return row ? mapOauthAppRow(row) : null
 }
@@ -401,6 +412,7 @@ export async function listOauthAppsWithConnectionCounts(input: {
 				a.token_url, a.authorize_url, a.device_authorization_url,
 				a.api_base_url, a.flow, a.use_pkce, a.token_exchange_style,
 				a.scope_separator, a.extra_authorize_params_json,
+				a.auth_failure_detection_json,
 				a.logo_key, a.logo_content_type, a.logo_source,
 				a.favicon_source_host, a.created_at, a.updated_at,
 				(
@@ -473,7 +485,9 @@ export async function upsertOauthApp(input: {
 		| 'logo_content_type'
 		| 'logo_source'
 		| 'favicon_source_host'
+		| 'auth_failure_detection_json'
 	> & {
+		auth_failure_detection_json?: string | null
 		created_at?: string
 		updated_at?: string
 	}
@@ -488,8 +502,9 @@ export async function upsertOauthApp(input: {
 				user_id, slug, provider, label, client_id,
 				token_url, authorize_url, device_authorization_url, api_base_url,
 				flow, use_pkce, token_exchange_style, scope_separator,
-				extra_authorize_params_json, created_at, updated_at, client_secret_encrypted
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				extra_authorize_params_json, auth_failure_detection_json,
+				created_at, updated_at, client_secret_encrypted
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(user_id, slug)
 			DO UPDATE SET
 				client_secret_encrypted = COALESCE(excluded.client_secret_encrypted, user_oauth_apps.client_secret_encrypted),
@@ -505,6 +520,7 @@ export async function upsertOauthApp(input: {
 				token_exchange_style = excluded.token_exchange_style,
 				scope_separator = excluded.scope_separator,
 				extra_authorize_params_json = excluded.extra_authorize_params_json,
+				auth_failure_detection_json = excluded.auth_failure_detection_json,
 				updated_at = excluded.updated_at
 			WHERE excluded.client_secret_encrypted IS NOT NULL
 				OR user_oauth_apps.client_secret_encrypted IS NULL
@@ -531,6 +547,7 @@ export async function upsertOauthApp(input: {
 			input.row.token_exchange_style,
 			input.row.scope_separator,
 			input.row.extra_authorize_params_json,
+			input.row.auth_failure_detection_json ?? null,
 			input.row.created_at ?? now,
 			input.row.updated_at ?? now,
 			input.clientSecretEncrypted ?? null,
@@ -1258,6 +1275,9 @@ function mapOauthAppRow(row: UserOauthAppRow): UserOauthApp {
 		tokenExchangeStyle: row.token_exchange_style,
 		scopeSeparator: row.scope_separator,
 		extraAuthorizeParams: parseJsonObject(row.extra_authorize_params_json),
+		authFailureDetection: parseAuthFailureDetectionJson(
+			row.auth_failure_detection_json,
+		),
 		logoKey: row.logo_key ?? null,
 		logoContentType: row.logo_content_type ?? null,
 		logoSource: row.logo_source ?? null,
@@ -1606,6 +1626,7 @@ function mapJoinedRow(row: JoinedIntegrationRow): JoinedIntegration {
 				allowed_scopes_json: row.p_allowed_scopes_json ?? '[]',
 				default_scopes_json: row.p_default_scopes_json ?? '[]',
 				required_hosts_json: row.p_required_hosts_json ?? '[]',
+				auth_failure_detection_json: row.p_auth_failure_detection_json ?? null,
 				enabled: row.p_enabled ?? 0,
 				visibility: row.p_visibility ?? 'draft',
 				logo_key: row.p_logo_key ?? null,
@@ -1639,6 +1660,7 @@ function mapJoinedRow(row: JoinedIntegrationRow): JoinedIntegration {
 			token_exchange_style: row.a_token_exchange_style,
 			scope_separator: row.a_scope_separator,
 			extra_authorize_params_json: row.a_extra_authorize_params_json ?? '{}',
+			auth_failure_detection_json: row.a_auth_failure_detection_json ?? null,
 			logo_key: row.a_logo_key ?? null,
 			logo_content_type: row.a_logo_content_type ?? null,
 			logo_source: row.a_logo_source ?? null,

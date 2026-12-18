@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { JsonAuthFailureRule } from '../integrations/auth-failure-detection-match.ts'
 import { proxyOrgHost } from './loader.ts'
 
 function createLoader() {
@@ -31,9 +32,13 @@ function createLoader() {
 					}
 				},
 				selectMcpTool: () => null,
-				inspectSlackJson: (_orgId: string, response: Response) => ({
+				inspectJsonAuthFailure: (
+					_orgId: string,
+					response: Response,
+					rule: JsonAuthFailureRule,
+				) => ({
 					response,
-					authFailure: true,
+					authFailure: rule.values?.includes('private-auth-rule') ?? false,
 				}),
 				redact,
 				serialize: () => null,
@@ -74,6 +79,7 @@ test('attributes RPC results without recording any request or response data', as
 		url: 'https://private.example/path',
 		sql: 'select * from private_table',
 		body: 'private-response',
+		authRule: 'private-auth-rule',
 	}
 	const host = (await proxyOrgHost(loader, sensitive.orgId, analytics))!
 	const response = Object.defineProperty(new Response(sensitive.body), 'url', {
@@ -86,7 +92,14 @@ test('attributes RPC results without recording any request or response data', as
 	expect(await host.inspectBatchQueries([])).toEqual([])
 	await host.inspectWorkflowParams(sensitive)
 	expect(await host.selectMcpTool([], sensitive.packageId, 'tool')).toBeNull()
-	expect((await host.inspectSlackJson(response)).authFailure).toBe(true)
+	expect(
+		(
+			await host.inspectJsonAuthFailure(response, {
+				field: 'error',
+				values: [sensitive.authRule],
+			})
+		).authFailure,
+	).toBe(true)
 	const redactionInput = new Response(sensitive.body)
 	expect(await host.redact(redactionInput, [sensitive.secret])).toBe(
 		redactionInput,
@@ -99,7 +112,7 @@ test('attributes RPC results without recording any request or response data', as
 		['inspectBatchQueries', 'ok', 'none'],
 		['inspectWorkflowParams', 'ok', 'none'],
 		['selectMcpTool', 'user_error', 'not_found'],
-		['inspectSlackJson', 'expected_control_flow', 'auth_failure'],
+		['inspectJsonAuthFailure', 'expected_control_flow', 'auth_failure'],
 		['redact', 'ok', 'none'],
 		['serialize', 'expected_control_flow', 'body_too_large'],
 	])

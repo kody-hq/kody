@@ -15,6 +15,12 @@ import {
 	assertSafeTokenUrl,
 } from './device-flow.ts'
 import { providerFromSlug } from './provider-from-slug.ts'
+import {
+	authFailureDetectionRuleSchema,
+	parseAuthFailureDetectionJson,
+	serializeAuthFailureDetectionRule,
+	type AuthFailureDetectionRule,
+} from './auth-failure-detection.ts'
 
 /**
  * Operator-fixable input rejection while saving a platform OAuth app
@@ -71,6 +77,7 @@ export type PlatformOauthApp = {
 	allowedScopes: Array<string>
 	defaultScopes: Array<string>
 	requiredHosts: Array<string>
+	authFailureDetection?: AuthFailureDetectionRule | null
 	enabled: boolean
 	visibility: PlatformOauthAppVisibility
 	/** R2 key of the operator-uploaded logo asset, or null. */
@@ -99,6 +106,7 @@ export type PlatformOauthAppRow = {
 	allowed_scopes_json: string
 	default_scopes_json: string
 	required_hosts_json: string
+	auth_failure_detection_json: string | null
 	enabled: number
 	visibility: PlatformOauthAppVisibility
 	logo_key: string | null
@@ -111,7 +119,8 @@ const platformAppSelectColumns = `
 	slug, provider, label, description, client_id, client_secret_encrypted,
 	token_url, authorize_url, device_authorization_url, api_base_url, flow,
 	use_pkce, token_exchange_style, scope_separator, extra_authorize_params_json,
-	allowed_scopes_json, default_scopes_json, required_hosts_json, enabled,
+	allowed_scopes_json, default_scopes_json, required_hosts_json,
+	auth_failure_detection_json, enabled,
 	visibility, logo_key, logo_content_type, created_at, updated_at
 `
 
@@ -219,6 +228,7 @@ export type PlatformOauthAppSaveInput = {
 	allowedScopes?: Array<string>
 	defaultScopes?: Array<string>
 	requiredHosts?: Array<string>
+	authFailureDetection?: AuthFailureDetectionRule | null
 	enabled?: boolean
 	/** Defaults to draft on create; omit to keep the stored value. */
 	visibility?: PlatformOauthAppVisibility
@@ -307,6 +317,26 @@ export async function upsertPlatformOauthApp(input: {
 	const visibility =
 		input.app.visibility ?? existing?.visibility ?? ('draft' as const)
 
+	let authFailureDetectionJson: string | null
+	if (input.app.authFailureDetection === undefined) {
+		authFailureDetectionJson = existing?.auth_failure_detection_json ?? null
+	} else if (input.app.authFailureDetection === null) {
+		authFailureDetectionJson = null
+	} else {
+		const parsedRule = authFailureDetectionRuleSchema.safeParse(
+			input.app.authFailureDetection,
+		)
+		if (!parsedRule.success) {
+			throw new PlatformOauthAppValidationError(
+				parsedRule.error.issues[0]?.message ??
+					'Invalid authFailureDetection rule.',
+			)
+		}
+		authFailureDetectionJson = serializeAuthFailureDetectionRule(
+			parsedRule.data,
+		)
+	}
+
 	const now = new Date().toISOString()
 	const defaultScopes =
 		input.app.defaultScopes === undefined
@@ -334,9 +364,10 @@ export async function upsertPlatformOauthApp(input: {
 				device_authorization_url, api_base_url, flow, use_pkce,
 				token_exchange_style, scope_separator,
 				extra_authorize_params_json, allowed_scopes_json,
-				default_scopes_json, required_hosts_json, enabled, visibility,
+				default_scopes_json, required_hosts_json, auth_failure_detection_json,
+				enabled, visibility,
 				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(slug)
 			DO UPDATE SET
 				provider = excluded.provider,
@@ -356,6 +387,7 @@ export async function upsertPlatformOauthApp(input: {
 				allowed_scopes_json = excluded.allowed_scopes_json,
 				default_scopes_json = excluded.default_scopes_json,
 				required_hosts_json = excluded.required_hosts_json,
+				auth_failure_detection_json = excluded.auth_failure_detection_json,
 				enabled = excluded.enabled,
 				visibility = excluded.visibility,
 				updated_at = excluded.updated_at`,
@@ -395,6 +427,7 @@ export async function upsertPlatformOauthApp(input: {
 			input.app.requiredHosts === undefined
 				? (existing?.required_hosts_json ?? '[]')
 				: JSON.stringify(input.app.requiredHosts),
+			authFailureDetectionJson,
 			enabled,
 			visibility,
 			existing?.created_at ?? now,
@@ -483,7 +516,8 @@ export async function renamePlatformOauthApp(input: {
 					device_authorization_url, api_base_url, flow, use_pkce,
 					token_exchange_style, scope_separator,
 					extra_authorize_params_json, allowed_scopes_json,
-					default_scopes_json, required_hosts_json, enabled, visibility,
+					default_scopes_json, required_hosts_json, auth_failure_detection_json,
+					enabled, visibility,
 					logo_key, logo_content_type, created_at, updated_at
 				)
 				SELECT
@@ -492,6 +526,7 @@ export async function renamePlatformOauthApp(input: {
 					api_base_url, flow, use_pkce, token_exchange_style,
 					scope_separator, extra_authorize_params_json,
 					allowed_scopes_json, default_scopes_json, required_hosts_json,
+					auth_failure_detection_json,
 					enabled, visibility, logo_key, logo_content_type, created_at, ?
 				FROM platform_oauth_apps WHERE slug = ?`,
 			)
@@ -614,6 +649,9 @@ export function mapPlatformOauthAppRow(
 		allowedScopes: parseJsonStringArray(row.allowed_scopes_json),
 		defaultScopes: parseJsonStringArray(row.default_scopes_json),
 		requiredHosts: parseJsonStringArray(row.required_hosts_json),
+		authFailureDetection: parseAuthFailureDetectionJson(
+			row.auth_failure_detection_json,
+		),
 		enabled: row.enabled === 1,
 		visibility: row.visibility === 'published' ? 'published' : 'draft',
 		logoKey: row.logo_key ?? null,

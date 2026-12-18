@@ -210,6 +210,9 @@ function createNewIntegrationConfig(
 		...(args.authorization !== undefined
 			? { authorization: args.authorization }
 			: {}),
+		...(args.authFailureDetection !== undefined
+			? { authFailureDetection: args.authFailureDetection }
+			: {}),
 	})
 	if (!parsed.success) {
 		const details = parsed.error.issues
