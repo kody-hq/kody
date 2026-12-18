@@ -57,6 +57,12 @@ stamped package's Key placeholder for an undeclared name fails at runtime with
 `credential_need_undeclared`
 ([runtime enforcement test](../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts)).
 
+Saving a `body`, `path`, or `composition` request profile on a Key immediately
+stops all legacy placeholder fills for that Key. A composition call through
+`credential(key).fetch` needs the saved profile to fill its request. Publish the
+updated code and save the profile together as one cutover. Remove the profile
+before rolling back to code that uses placeholders.
+
 | Legacy use                                                                 | Replacement                                                                                                                                                                                                                                                                                                                                     |
 | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A secret filled into a request header                                      | `credential(key).fetch(url, init)`; set the Key's **inject** when the header is not `Authorization: Bearer` ([Key](./credentials.md#key))                                                                                                                                                                                                       |

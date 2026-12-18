@@ -216,9 +216,22 @@ accepts only fetch-capable kinds (Key, OAuth, or login). Declare
 signing works with either a Key or a signing credential. A signing slot can
 satisfy the declaration check for `secretJwtSign` and legacy secret references,
 but both look up a stored Key (`kind: "secret"`), not a signing credential.
-Literal `kody.mcp.SERVER` calls and `integrationTokenRefresh` may use only a
-declared server or integration name. Slots its imports declare count too. A
-limited package cannot use `credential.named()`.
+Slots that imports declare count too. `integrationTokenRefresh` may use only a
+declared integration name. A limited package cannot use `credential.named()`.
+
+A literal call like `kody.mcp.home.court_get_status(input)` needs a
+`kody.credentials` slot keyed by the server name, `home`. The declaration check
+accepts any slot kind except `secret-provider`; use `kind: "mcp"` for a server.
+
+```json
+{
+	"kody": {
+		"credentials": {
+			"home": { "kind": "mcp", "description": "Read court status." }
+		}
+	}
+}
+```
 
 An unstamped package is limited to declared needs too, except when its author
 runs it in their personal org and it is neither an unadopted Community fork nor
