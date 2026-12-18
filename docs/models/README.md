@@ -20,3 +20,33 @@ Object sessions can interleave in Kody.
 See [Check a model](./model-notes.md#check-a-model) for the command and how to
 read its results. The [tla-hunt skill](../../.agents/skills/tla-hunt/SKILL.md)
 describes the modeling method.
+
+## Local regression checks
+
+Run `bash docs/models/check.sh` from the repository root with Node, npm, Bash
+and GNU timeout. The first run downloads tla-ts 0.0.22 through npx. To see the
+counterexamples for one directory, use
+`TRACE=1 bash docs/models/check.sh dispatch`.
+
+The script runs one configuration at a time with one worker, a 256 MiB V8
+old-space limit and a 60 second timeout per check. Traces stay in a temporary
+directory. Each control must fail on its named property. A timeout, a different
+violation or an unexpected pass fails the command. Add each new configuration to
+[check.sh](./check.sh). This is an opt-in local check.
+
+- [Dispatch](./dispatch/Dispatch.tla) checks the queue handoff in
+  `ExecutionContextSessionV1Base.dispatch`. The guarded model passes. Removing
+  either the expiry check or synchronous queue removal lets the alarm expire a
+  run that commits.
+- [Inbound storage](./inbound-storage/InboundStorage.tla) checks
+  `claimSystemInboundDeliveryStorage`. The guarded model passes. Without
+  checking the lease on readback, a delayed worker adopts its retry's lease.
+- [Plan transfer](./plan-transfer/PlanTransfer.tla) checks reservations in
+  `startPlanTransfer`. Two transfers sharing an organization in opposite roles
+  can both start after separate checks. Checking both roles at insert passes.
+- [Approval request](./approval-request/ApprovalRequest.tla) checks duplicate
+  calls to `enqueuePackageApprovalRequest`. Blind replacement invalidates the
+  first ID. Comparing revisions inside the batch preserves it.
+
+These bounded models check specific orderings. The corresponding Worker and
+SQLite tests exercise the implementation.

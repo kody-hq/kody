@@ -25,7 +25,10 @@ Model concurrent requests, retries, alarms and Durable Object resets.
    cross-session retries. Start with 2 writers and 3 commits.
 5. Start with `TypeOK`, then the user promise as an `INVARIANT`, allowed
    transitions as an action property, and `<>Done` with fairness.
-6. Run `npx everystate@0.4.1 -json -workers auto -config X.cfg Spec.tla`. Use
+6. Run `bash docs/models/check.sh` for the bounded tla-ts suite. Add a model
+   directory name to select one group and set `TRACE=1` for traces. For an
+   independent check run
+   `npx everystate@0.4.1 -json -workers 1 -config X.cfg Spec.tla`. Use
    `-simulate` for large models and `everystate pcal` for PlusCal. A `.cfg`
    takes plain values; define tuples, functions and per-process constants in
    `MC*.tla` and override with `Name <- MCName`.

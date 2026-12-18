@@ -8,6 +8,7 @@ import {
 import { beforeAll, expect, test } from 'vitest'
 import {
 	ecpDeadlineCancelGraceMs,
+	ecpCommitGraceMs,
 	ecpDefaultAcceptWindowMs,
 	ecpDefaultGrant,
 	ecpHttpSignaturePrefix,
@@ -694,6 +695,161 @@ test('an unanswered run offer reads the context offline until its next heartbeat
 	expect(await awake).toEqual({ outcome: 'busy' })
 	ws.close()
 }, 60_000)
+
+test('ending a pending lease fences the offer before waiting for the daemon', async () => {
+	const ecid = 'ec_end_pending'
+	const runId = 'run_end_pending'
+	const { stub, next, send, ws } = await connect(ecid)
+	const dispatch = stub.dispatch({
+		request: runRequest(runId),
+		lease: lease(ecid, runId),
+		runRecord: null,
+		position: 1,
+	})
+	const offer = await next('run.request')
+	await runInDurableObject(stub, async (instance, state) => {
+		const ending = instance.endLeases({ reason: 'access_lost' })
+		expect(
+			state.storage.sql
+				.exec<{ state: string }>(
+					'SELECT state FROM runs WHERE run_id = ?',
+					runId,
+				)
+				.one().state,
+		).toBe('aborted')
+		await ending
+	})
+	await send('run.accept', { runId }, { re: offer.seq })
+	expect(await dispatch).toEqual({ outcome: 'aborted' })
+	expect((await next('run.abort')).body).toMatchObject({ runId })
+	ws.close()
+}, 60_000)
+
+test('a replacement daemon releases the old offer before retrying the run', async () => {
+	const ecid = 'ec_replace_offer'
+	const runId = 'run_replace_offer'
+	const first = await connect(ecid)
+	const offer = () =>
+		first.stub.dispatch({
+			request: runRequest(runId),
+			lease: lease(ecid, runId),
+			runRecord: null,
+			position: 1,
+		})
+	const pending = offer()
+	await first.next('run.request')
+	const second = await connect(ecid)
+	expect(await pending).toEqual({ outcome: 'offline' })
+	const retry = offer()
+	const request = await second.next('run.request')
+	await second.send('run.accept', { runId }, { re: request.seq })
+	expect(await retry).toEqual({ outcome: 'committed' })
+	await second.next('run.commit')
+	second.ws.close()
+}, 60_000)
+
+test('a reply to the first offer cannot commit its retry, and a reset leaves an alarm for the slot', async () => {
+	const ecid = 'ec_pending_retry'
+	const runId = 'run_pending_retry'
+	const { stub, next, send, ws } = await connect(ecid)
+	const request = runRequest(runId)
+	const offer = () =>
+		stub.dispatch({
+			request,
+			lease: lease(ecid, runId),
+			runRecord: null,
+			position: 1,
+		})
+	const first = offer()
+	const original = await next('run.request')
+	await send('run.reject', { runId, code: 'busy' }, { re: original.seq })
+	expect(await first).toEqual({ outcome: 'busy' })
+	const second = offer()
+	const retry = await next('run.request')
+	await runInDurableObject(stub, async (instance, state) => {
+		const recoverBy = request.acceptBy + ecpCommitGraceMs
+		expect((await state.storage.getAlarm()) ?? Infinity).toBeLessThanOrEqual(
+			recoverBy,
+		)
+		// An earlier alarm must rearm even without any queued or committed run.
+		await state.storage.deleteAlarm()
+		await instance.alarm()
+		expect(await state.storage.getAlarm()).toBe(recoverBy)
+	})
+	await send('run.accept', { runId }, { re: original.seq })
+	await send('run.reject', { runId, code: 'busy' }, { re: retry.seq })
+	expect(await second).toEqual({ outcome: 'busy' })
+	ws.close()
+}, 60_000)
+
+test.each(['expiry', 'pause', 'late alarm'])(
+	'a queued offer cannot commit after %s',
+	async (cause) => {
+		const suffix = cause.replaceAll(' ', '-')
+		const ecid = `ec_queued_handoff_${suffix}`
+		const runId = 'run_queued_handoff'
+		const context = { ...snapshot(ecid), name: `handoff-${suffix}` }
+		await seedRunnableContext(ecid, context.name)
+		const { stub, next, send, ws } = await connect(ecid, {}, context)
+		await stub.enqueue({
+			request: runRequest(runId),
+			lease: lease(ecid, runId),
+			runRecord: null,
+			requires: [],
+			position: 1,
+			expiresAt: Date.now() + 60_000,
+		})
+		const offer = await next('run.request')
+		if (cause === 'pause') {
+			await stub.setPaused({
+				paused: {
+					at: new Date().toISOString(),
+					by: 'kent',
+					reason: 'disk full',
+				},
+				name: 'build-box',
+			})
+		} else {
+			await runInDurableObject(stub, async (instance, state) => {
+				state.storage.sql.exec(
+					'UPDATE queued SET expires_at = ?',
+					Date.now() - 1,
+				)
+				if (cause === 'expiry') await instance.alarm()
+			})
+		}
+		await send('run.accept', { runId }, { re: offer.seq })
+		expect((await next('run.abort')).body).toMatchObject({ runId })
+		await runInDurableObject(stub, async (instance, state) => {
+			expect(
+				state.storage.sql
+					.exec<{ state: string }>(
+						'SELECT state FROM runs WHERE run_id = ?',
+						runId,
+					)
+					.one().state,
+			).toBe('aborted')
+			if (cause === 'late alarm') await instance.alarm()
+		})
+		expect(await stub.listQueued()).toEqual([])
+		// The parent can arrive after the queued offer has already been dropped.
+		const owner = ownerIdFromStored('user_requester')
+		const parent = beginRunRecord({
+			env,
+			userId: owner,
+			context: { surface: 'subscription', name: 'on-event' },
+		})
+		if (!parent) throw new Error('Expected a parent run record handle.')
+		expect(
+			await stub.attachParentRunRecord({ runId, parentRunRecord: parent }),
+		).toEqual({ attached: true })
+		expect(
+			(await getRunRecord({ env, userId: owner, runId: parent.id }))?.run,
+		).toMatchObject({ status: 'error', errorName: 'ExecutionContextRunFailed' })
+		ws.close()
+	},
+	60_000,
+)
 
 test('a run queued behind an unanswered offer is rechecked soon and redispatched once heartbeats resume', async ({
 	onTestFinished,

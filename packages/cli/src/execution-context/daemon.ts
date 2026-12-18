@@ -11,6 +11,7 @@ import {
 	classifyFrameText,
 	decodeEnvelopePayload,
 	ecpContextKeyId,
+	ecpCommitGraceMs,
 	ecpPingFrame,
 	ecpPingIntervalMs,
 	ecpPongTimeoutMs,
@@ -23,6 +24,7 @@ import {
 	ecpTypeScriptSourceFeature,
 	ecpPackageRuntimeStoreFeature,
 	ecpRunStartAckFeature,
+	ecpRunReadyWindowMs,
 	ecpCancelTimingFeature,
 	capabilityProxyGatewayFetchPath,
 	ecpGatewayHopTimingHeader,
@@ -718,6 +720,7 @@ function heartbeatSetting(value: unknown, fallback: number) {
 type HeldRun = {
 	request: EcpRunRequestBody
 	abort: AbortController
+	offerTimer?: ReturnType<typeof setTimeout>
 	committed: boolean
 	committedAt?: number
 	snapshotTiming?: () => EcpRunTiming
@@ -977,9 +980,33 @@ export async function runDaemonConnection(
 	}
 
 	/** A cancelled or timed-out run stops counting against max-concurrent at once. */
-	const releaseSlot = (runId: string) => {
+	const releaseSlot = (run: HeldRun) => {
+		const { runId } = run.request
+		if (runs.get(runId) !== run) return
+		clearTimeout(run.offerTimer)
 		runs.delete(runId)
 		if (input.activity) input.activity.runs = runs.size
+	}
+
+	// A server reset can lose the waiter while the socket stays open. Return
+	// the slot locally and prompt Kody to retry queued work on this connection.
+	const expireOffer = (run: HeldRun, windowMs: number) => {
+		clearTimeout(run.offerTimer)
+		const timer = setTimeout(
+			() => {
+				if (
+					run.committed ||
+					run.offerTimer !== timer ||
+					runs.get(run.request.runId) !== run
+				)
+					return
+				run.abort.abort()
+				releaseSlot(run)
+				void send('status', status()).catch(() => {})
+			},
+			Math.max(0, windowMs) + ecpCommitGraceMs,
+		)
+		run.offerTimer = timer
 	}
 
 	const startRun = async (run: HeldRun) => {
@@ -990,7 +1017,7 @@ export async function runDaemonConnection(
 			() => {
 				deadlineHit = true
 				run.abort.abort()
-				releaseSlot(run.request.runId)
+				releaseSlot(run)
 			},
 			Math.max(0, run.request.deadline - Date.now()),
 		)
@@ -1070,7 +1097,7 @@ export async function runDaemonConnection(
 		if (hopStats.count > 0) {
 			input.log(hopSummaryLogLine(run.request.runId, hopStats, timing.daemonMs))
 		}
-		releaseSlot(run.request.runId)
+		releaseSlot(run)
 		state.results.set(run.request.runId, {
 			body: {
 				runId: run.request.runId,
@@ -1186,7 +1213,11 @@ export async function runDaemonConnection(
 			}
 			case 'run.request': {
 				const request = body as unknown as EcpRunRequestBody
-				if (input.drainSignal?.aborted || runs.size >= state.maxConcurrent) {
+				if (
+					input.drainSignal?.aborted ||
+					runs.size >= state.maxConcurrent ||
+					runs.has(runId)
+				) {
 					await send('run.reject', { runId, code: 'busy' }, frame.seq)
 					return
 				}
@@ -1195,11 +1226,15 @@ export async function runDaemonConnection(
 					await send('run.reject', { runId, code: refusal }, frame.seq)
 					return
 				}
-				runs.set(runId, {
+				const run: HeldRun = {
 					request,
 					abort: new AbortController(),
 					committed: false,
-				})
+				}
+				runs.set(runId, run)
+				// Both timestamps use Kody's clock, so local skew cannot shorten
+				// the wait for a commit once we have accepted.
+				expireOffer(run, request.acceptBy - frame.ts)
 				if (input.activity) input.activity.runs = runs.size
 				await send('run.accept', { runId }, frame.seq)
 				return
@@ -1211,9 +1246,11 @@ export async function runDaemonConnection(
 				// Kody asked to hear this daemon is ready before the run starts.
 				// Until `run.start` the run is uncommitted here: a drop discards it.
 				if (frame.t === 'run.commit' && body.startAck === true) {
+					expireOffer(run, ecpRunReadyWindowMs)
 					await send('run.ready', { runId }, frame.seq)
 					return
 				}
+				clearTimeout(run.offerTimer)
 				run.committed = true
 				run.committedAt = Date.now()
 				input.log(
@@ -1228,7 +1265,7 @@ export async function runDaemonConnection(
 			case 'run.cancel': {
 				const run = runs.get(runId) ?? state.executing.get(runId)
 				run?.abort.abort()
-				releaseSlot(runId)
+				if (run) releaseSlot(run)
 				if (frame.t === 'run.cancel')
 					await send(
 						'run.cancel.ack',
@@ -1388,11 +1425,11 @@ export async function runDaemonConnection(
 			if (state.report === reportResult) state.report = null
 			// Kody ends uncommitted runs itself. Committed ones keep running for
 			// the next connection unless nothing will carry them over.
-			for (const [runId, run] of runs) {
+			for (const run of runs.values()) {
 				if (!run.committed || !carried || input.signal?.aborted) {
 					run.abort.abort()
 				}
-				if (!run.committed) runs.delete(runId)
+				if (!run.committed) releaseSlot(run)
 			}
 			if (input.activity) input.activity.runs = runs.size
 			if (input.connection?.connected) {
@@ -1500,6 +1537,7 @@ export async function runDaemonConnection(
 				expect: { ec: input.ecid, sid, lastSeq: inSeq },
 				now: Date.now(),
 			})
+			if (settled || settleTimer) return
 			if (!verified.ok) {
 				rejectFrame(verified.code)
 				return

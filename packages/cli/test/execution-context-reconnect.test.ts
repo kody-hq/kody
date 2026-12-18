@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
 	decodeEnvelopePayload,
+	ecpCommitGraceMs,
 	ecpPingFrame,
 	ecpPongFrame,
+	ecpRunReadyWindowMs,
 	parseEnvelope,
 	signFrame,
 	type EcpFramePayload,
@@ -23,7 +25,7 @@ import {
 	SilentSocket,
 } from './execution-context-harness.js'
 
-type Frame = Pick<EcpFramePayload, 't' | 'body'>
+type Frame = Pick<EcpFramePayload, 't' | 'body'> & { ts?: number }
 
 /**
  * Plays Kody's side of every connection: a signed welcome on open, an ack
@@ -73,7 +75,7 @@ async function fakeKody(maxConcurrent = 1) {
 					ec: 'ec_test',
 					sid: `sid_${sockets.indexOf(this) + 1}`,
 					seq: this.seq,
-					ts: Date.now(),
+					ts: frame.ts ?? Date.now(),
 					body: frame.body,
 				},
 			})
@@ -315,6 +317,69 @@ test('a socket drop mid-run keeps the daemon up and reports the result over the 
 	assert.equal(await stop(), 'shutdown')
 	assert.match(lines.join('\n'), /Disconnected \(1006\)\. Reconnecting\./)
 })
+
+test(
+	'abandoned offers release capacity on a live socket before commit or start',
+	{ timeout: 10_000 },
+	async (t) => {
+		const activity = { runs: 0 }
+		const { kody, runs, stop } = await startDaemon(1, { activity })
+		try {
+			await until(
+				() => kody.sockets[0]?.sentTypes().includes('hello') === true,
+				'connected',
+			)
+			const socket = kody.sockets[0]!
+			t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+			const next = (type: string) =>
+				new Promise<EcpFramePayload>((resolve) => {
+					socket.onFrame = (frame) => {
+						if (frame.t === type) resolve(frame)
+					}
+				})
+			for (const startAck of [false, true]) {
+				const runId = startAck ? 'waiting_start' : 'waiting_commit'
+				const [request, commit] = runFrames(runId)
+				const accepted = next('run.accept')
+				// The daemon clock is 3s ahead of the signed request.
+				await socket.push({
+					...request!,
+					ts: Date.now() - 3_000,
+					body: { ...request!.body, acceptBy: Date.now() + 2_000 },
+				})
+				await accepted
+				t.mock.timers.tick(5_000)
+				assert.equal(activity.runs, 1)
+				if (startAck) {
+					const ready = next('run.ready')
+					await socket.push({
+						t: 'run.commit',
+						body: { runId, startAck: true },
+					})
+					await ready
+					t.mock.timers.tick(ecpRunReadyWindowMs)
+					assert.equal(activity.runs, 1, 'start has its own grace period')
+				}
+				const status = next('status')
+				t.mock.timers.tick(ecpCommitGraceMs)
+				assert.equal(activity.runs, 0)
+				assert.equal((await status).body.acceptingRuns, true)
+				// The late reply must not start discarded work.
+				await socket.push(
+					startAck ? { t: 'run.start', body: { runId } } : commit!,
+				)
+			}
+			const accepted = next('run.accept')
+			for (const frame of runFrames('next')) await socket.push(frame)
+			await accepted
+			t.mock.timers.reset()
+			await until(() => runs.started.includes('next'), 'next run')
+			assert.deepEqual(runs.started, ['next'])
+		} finally {
+			await stop()
+		}
+	},
+)
 
 test('a run Kody asks to confirm starts only on run.start, and a drop before that discards it', async () => {
 	const { kody, runs, stop } = await startDaemon(2)
