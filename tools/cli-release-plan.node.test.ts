@@ -61,6 +61,7 @@ function releaseFixture(options?: {
 	latest?: Array<string>
 	failPublish?: string
 	phantomConflicts?: Record<string, number>
+	occupiedRuntimeVersions?: Array<string>
 	failReadiness?: string
 	failPromotion?: string
 	failPromotionTimes?: number
@@ -94,6 +95,12 @@ function releaseFixture(options?: {
 			readVersion(name, requested) {
 				if (requested === 'latest' && latest.has(name)) {
 					return { version, gitHead }
+				}
+				if (
+					name === runtime &&
+					options?.occupiedRuntimeVersions?.includes(requested)
+				) {
+					return { version: requested, gitHead: 'other-commit' }
 				}
 				if (requested === version && options?.staged?.includes(name)) {
 					return {
@@ -214,6 +221,31 @@ test('retries phantom-staged versions and promotes the final runtime and CLI ver
 		`npm dist-tag add ${runtime}@3.81.56 cli-v1`,
 		`npm dist-tag add ${runtime}@3.81.56 latest`,
 		`npm dist-tag add ${cliPackageName}@3.71.4 latest`,
+	])
+})
+
+test('skips patches published from another commit after a phantom-staged conflict', async () => {
+	const { events, run } = releaseFixture({
+		runtimeVersion: '3.81.55',
+		phantomConflicts: { [runtime]: 1 },
+		occupiedRuntimeVersions: ['3.81.56', '3.81.57', '3.81.58'],
+	})
+	await expect(run()).resolves.toContainEqual({
+		name: runtime,
+		version: '3.81.59',
+	})
+	expect(
+		events.filter((event) => event.startsWith('Rewrote manifest ')),
+	).toEqual([`Rewrote manifest ${runtime}@3.81.59`])
+	expect(
+		events.filter((event) => event.startsWith(`npm publish -w ${runtime} `)),
+	).toHaveLength(2)
+	expect(events.slice(-5)).toEqual([
+		`Ready ${runtime}@3.81.59`,
+		`Ready ${cliPackageName}@${version}`,
+		`npm dist-tag add ${runtime}@3.81.59 cli-v1`,
+		`npm dist-tag add ${runtime}@3.81.59 latest`,
+		cliPromotion,
 	])
 })
 

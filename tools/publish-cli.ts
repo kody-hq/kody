@@ -293,7 +293,41 @@ export async function releasePackages({
 
 	async function publish(release: Release) {
 		const { name } = release
+		function bumpVersion(attempt: number, reason: string, cause?: unknown) {
+			const { version } = release
+			if (attempt === publishAttempts) {
+				throw new Error(
+					`Could not publish ${name}@${version} after ${publishAttempts} attempts: npm reports it as ${reason}.`,
+					{ cause },
+				)
+			}
+			const next = planNpmRelease({
+				currentVersion: version,
+				intents: [{ bump: 'patch' }],
+			})!.version
+			log(
+				`::warning::npm reports ${name}@${version} as ${reason}. Retrying with ${name}@${next}.`,
+			)
+			release.version = next
+		}
 		for (let attempt = 1; attempt <= publishAttempts; attempt += 1) {
+			if (attempt > 1) {
+				const published = readVersion(name, release.version)
+				if (published) {
+					if (published.gitHead === gitHead) {
+						log(
+							`Skipping publish: ${name}@${release.version} is already published from ${gitHead}.`,
+						)
+						return
+					}
+					bumpVersion(
+						attempt,
+						`already published from gitHead ${published.gitHead ?? '(missing)'}`,
+					)
+					continue
+				}
+				writeVersion(release)
+			}
 			try {
 				await run([
 					'publish',
@@ -315,23 +349,7 @@ export async function releasePackages({
 					!output.includes('Cannot publish over previously staged version')
 				)
 					throw error
-				const { version } = release
-				if (attempt === publishAttempts) {
-					throw new Error(
-						`Could not publish ${name}@${version} after ${publishAttempts} attempts: npm reported a previously staged version.`,
-						{ cause: error },
-					)
-				}
-				const next = planNpmRelease({
-					currentVersion: version,
-					intents: [{ bump: 'patch' }],
-				})!.version
-				log(
-					`::warning::npm reports ${name}@${version} as previously staged (E409). Retrying with ${name}@${next}.`,
-				)
-				release.version = next
-				if (!needsPublish(release)) return
-				writeVersion(release)
+				bumpVersion(attempt, 'previously staged (E409)', error)
 			}
 		}
 	}
