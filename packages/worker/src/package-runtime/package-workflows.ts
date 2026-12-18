@@ -776,7 +776,7 @@ function createInlineWorkflowPayload(input: {
 }): DynamicCallableWorkflowPayload {
 	const runAt = normalizeRunAt(input.runAt)
 	const idempotencyKey = normalizeWorkflowIdempotencyKey(input.idempotencyKey)
-	const params = input.params ?? undefined
+	const params = normalizePackageWorkflowParams(input.params)
 	const packageContext = input.packageContext ?? null
 	const enqueuedCommit = packageContext
 		? input.enqueuedCommit?.trim() || null
@@ -820,7 +820,7 @@ function createDynamicPackageWorkflowPayload(input: {
 }): DynamicCallableWorkflowPayload {
 	const runAt = normalizeRunAt(input.runAt)
 	const idempotencyKey = normalizeWorkflowIdempotencyKey(input.idempotencyKey)
-	const params = input.params ?? undefined
+	const params = normalizePackageWorkflowParams(input.params)
 	const enqueuedCommit = input.enqueuedCommit?.trim() || null
 	const pinned = input.sourceRevision === 'pinned'
 	if (pinned && !enqueuedCommit) {
@@ -1424,36 +1424,7 @@ type InspectWorkflowParams = (
 	Awaited<ReturnType<OrgHostClient['inspectWorkflowParams']>> | undefined
 >
 
-// Only called for JSON inputs from the capability proxy. Keep the original
-// values on origin. The inspector can neither replace the payload nor commit.
-async function prepareWorkflowFields(
-	body: PackageWorkflowCreateInput,
-	inspect?: InspectWorkflowParams,
-) {
-	const runAt = normalizeRunAt(body.runAt)
-	const idempotencyKey = normalizeWorkflowIdempotencyKey(body.idempotencyKey)
-	const params = body.params
-	if (
-		inspect &&
-		params &&
-		typeof params === 'object' &&
-		!Array.isArray(params)
-	) {
-		const result = await inspect(params)
-		if (result) {
-			checkWorkflowParamsSize(result.bytes)
-			if (!result.needsNormalization) return { runAt, idempotencyKey, params }
-		}
-	}
-	return {
-		runAt,
-		idempotencyKey,
-		params: normalizePackageWorkflowParams(params),
-	}
-}
-
 async function resolveWorkflowPayload(input: {
-	inspectWorkflowParams?: InspectWorkflowParams
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	packageContext?: {
@@ -1482,7 +1453,9 @@ async function resolveWorkflowPayload(input: {
 			enqueuedCommit: input.enqueuedCommit,
 			workflowName: input.body.workflowName,
 			code,
-			...(await prepareWorkflowFields(input.body, input.inspectWorkflowParams)),
+			idempotencyKey: input.body.idempotencyKey,
+			runAt: input.body.runAt,
+			params: input.body.params,
 			lineage: input.lineage,
 			safeToRepeat: input.body.safeToRepeat === true,
 		})
@@ -1523,7 +1496,9 @@ async function resolveWorkflowPayload(input: {
 		sourceId: savedPackage.sourceId,
 		workflowName: input.body.workflowName,
 		exportName: exportName ?? '',
-		...(await prepareWorkflowFields(input.body, input.inspectWorkflowParams)),
+		idempotencyKey: input.body.idempotencyKey,
+		runAt: input.body.runAt,
+		params: input.body.params,
 		lineage: input.lineage,
 		enqueuedCommit,
 		sourceRevision,
@@ -1656,7 +1631,17 @@ export async function createDynamicCallableWorkflow(input: {
 			return existingResult(existingRun)
 		}
 	}
-	const payload = await resolveWorkflowPayload(input)
+	// Parameters do not participate in the engine id. Defer inspection until
+	// we know this is a new run, even if the projection was lost after create.
+	const { params } = input.body
+	const inspect = input.inspectWorkflowParams
+	const deferParams =
+		inspect && params && typeof params === 'object' && !Array.isArray(params)
+	const payload = await resolveWorkflowPayload(
+		deferParams
+			? { ...input, body: { ...input.body, params: undefined } }
+			: input,
+	)
 	// An explicit idempotency key must single-flight even before the RunLog
 	// projection row is written, so its engine id is deterministic: the base
 	// id for a first run, or one derived from the run it replaces.
@@ -1670,6 +1655,16 @@ export async function createDynamicCallableWorkflow(input: {
 		{ includeRunAt: !idempotencyKeyInput },
 	)
 	const existing = await getExistingWorkflowInstance(workflowBinding, id)
+	if (deferParams) {
+		// Recovery retains the original local validation. Never depend on a
+		// Loader call to repair a projection for work already accepted.
+		const result = existing ? undefined : await inspect(params)
+		if (result) checkWorkflowParamsSize(result.bytes)
+		payload.params =
+			result && !result.needsNormalization
+				? params
+				: normalizePackageWorkflowParams(params)
+	}
 	if (existing) {
 		await projectWorkflowRun({
 			env,

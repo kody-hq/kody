@@ -669,7 +669,11 @@ export function storageRunnerRpc(input: {
 		sqlBatchWithinLimit: async (
 			payload: StorageSqlBatchPayload,
 		): Promise<StorageWriteWithinLimitResult<Array<StorageSqlReadResult>>> => {
-			const mutating = normalizeStorageSqlBatch(payload.statements).some(
+			const statements =
+				payload instanceof NormalizedSqlBatch
+					? payload.statements
+					: normalizeStorageSqlBatch(payload.statements)
+			const mutating = statements.some(
 				({ query }) => !isReadOnlyStorageSqlQuery(query),
 			)
 			if (mutating) registerOwnedBucket()
@@ -678,7 +682,11 @@ export function storageRunnerRpc(input: {
 					label: 'runner.sql_batch_within_limit',
 					timeoutMs: outboundTimeoutMs.durableObject,
 				},
-				() => runner.sqlBatchWithinLimit(payload),
+				() =>
+					runner.sqlBatchWithinLimit({
+						statements,
+						maxDatabaseBytes: payload.maxDatabaseBytes,
+					}),
 			)
 			if ('statementError' in limited) {
 				recordRowsRead(limited.rowsRead, 'error')
@@ -1361,6 +1369,20 @@ export async function writeStorageWithinEntitlement<T>(input: {
 	)
 }
 
+// Origin-local proof of normalization. JSON and RPC inputs cannot supply
+// this prototype. Always send plain statements to the independently validating DO.
+class NormalizedSqlBatch {
+	readonly statements: ReturnType<typeof normalizeStorageSqlBatch>
+	readonly maxDatabaseBytes: number
+	constructor(
+		statements: ReturnType<typeof normalizeStorageSqlBatch>,
+		maxDatabaseBytes: number,
+	) {
+		this.statements = statements
+		this.maxDatabaseBytes = maxDatabaseBytes
+	}
+}
+
 type InspectBatchQueries = (
 	queries: Array<string | null>,
 ) => Promise<
@@ -1406,7 +1428,9 @@ export async function writeStorageSqlBatchWithinEntitlement(
 		throw new Error('Invalid storage batch inspection.')
 	const statements = normalizeStorageSqlBatch(raw, issues)
 	const write = (maxDatabaseBytes: number) =>
-		input.runner.sqlBatchWithinLimit({ statements, maxDatabaseBytes })
+		input.runner.sqlBatchWithinLimit(
+			new NormalizedSqlBatch(statements, maxDatabaseBytes),
+		)
 	if (!statements.some(({ query }) => storageSqlNeedsWriteEntitlement(query))) {
 		const result = await write(Number.MAX_SAFE_INTEGER)
 		if (!result.withinLimit) {

@@ -699,3 +699,19 @@ test('batch inspection receives no bound parameters and cannot replay a committe
 		maxDatabaseBytes: Number.MAX_SAFE_INTEGER,
 	})
 })
+
+test('a plain SQL batch cannot claim prior inspection before bucket registration', async () => {
+	const runner = storageRunnerRpc({
+		env: createEstimateEnv(),
+		userId: ownerIdFromStored('user-1'),
+		storageId: 'bucket-a',
+	})
+	const payload = {
+		statements: [{ query: 'commit', params: [] }],
+		maxDatabaseBytes: 100,
+		inspected: true,
+	}
+	await expect(runner.sqlBatchWithinLimit(payload)).rejects.toThrow(
+		'statement index 0: Transaction control',
+	)
+})

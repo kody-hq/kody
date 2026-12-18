@@ -75,5 +75,10 @@ test('proxy workflow inspection precedes the only commit and never runs on idemp
 	inspectWorkflowParams.mockClear()
 	expect(await create()).toMatchObject({ ok: true, id: result.id })
 	expect(inspectWorkflowParams).not.toHaveBeenCalled()
+	// Simulate the engine accepting the run but RunLog losing the projection.
+	runRecordMocks.resetProjections()
+	inspectWorkflowParams.mockRejectedValue(disconnected)
+	expect(await create()).toMatchObject({ ok: true, id: result.id })
+	expect(inspectWorkflowParams).not.toHaveBeenCalled()
 	expect(binding.create).toHaveBeenCalledTimes(1)
 })
