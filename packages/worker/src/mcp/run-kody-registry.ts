@@ -459,7 +459,11 @@ export function createWorkflowTools(input: {
 				...(input.localExecuteHop
 					? {
 							inspectWorkflowParams: async (params) => {
-								const host = await proxyOrgHost(input.env.LOADER, userId)
+								const host = await proxyOrgHost(
+									input.env.LOADER,
+									userId,
+									input.env.PLATFORM_HOST_EVENTS,
+								)
 								return host?.inspectWorkflowParams(params)
 							},
 						}

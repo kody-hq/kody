@@ -327,6 +327,7 @@ export const EnvSchema = object({
 	ONBOARDING_FUNNEL_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	PACKAGE_APP_LEGACY_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	JWT_SIGN_ANY_HOST_EVENTS: optionalAnalyticsEngineDatasetSchema,
+	PLATFORM_HOST_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	SENTRY_DSN: optionalUrlStringSchema,
 	SENTRY_ENVIRONMENT: optionalNonEmptyStringSchema,
 	STORAGE_RUNNER_ADMISSION_ARMED: optionalNonEmptyStringSchema,

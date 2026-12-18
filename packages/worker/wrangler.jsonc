@@ -783,6 +783,10 @@
 					"binding": "JWT_SIGN_ANY_HOST_EVENTS",
 					"dataset": "kody_jwt_sign_any_host_events",
 				},
+				{
+					"binding": "PLATFORM_HOST_EVENTS",
+					"dataset": "kody_platform_host_events",
+				},
 			],
 			"ai": {
 				"binding": "AI",
@@ -1381,6 +1385,10 @@
 				{
 					"binding": "JWT_SIGN_ANY_HOST_EVENTS",
 					"dataset": "kody_jwt_sign_any_host_events_preview",
+				},
+				{
+					"binding": "PLATFORM_HOST_EVENTS",
+					"dataset": "kody_platform_host_events_preview",
 				},
 			],
 			"ai": {
