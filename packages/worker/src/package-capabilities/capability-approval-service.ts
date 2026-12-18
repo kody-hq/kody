@@ -13,6 +13,8 @@ import {
 	type PackageCapabilityDeclarations,
 } from './compute-package-capability-set.ts'
 import {
+	casBackfillEmptyApprovalSnapshot,
+	casInsertRefreshedPackageCapabilityApproval,
 	findPackageCapabilityApprovalByFingerprint,
 	getLatestPackageCapabilityApproval,
 	getServedPackageCapabilityApproval,
@@ -542,40 +544,78 @@ export async function refreshStaleCapabilityApprovalPin(input: {
 			return { refreshed: false, approval: latest }
 		}
 		if (isEmptyDependencySnapshotJson(latest.dependencySnapshotJson)) {
-			const updated =
-				(await updatePackageCapabilityApprovalSnapshot(db, {
-					id: latest.id,
-					dependencySnapshotJson: expectedDependencySnapshotJson,
-					capabilitySetJson: expectedCapabilitySetJson,
-					approvedByUserId: latest.approvedByUserId,
-					approvedAt: now,
-				})) ?? latest
+			const updated = await casBackfillEmptyApprovalSnapshot(db, {
+				id: latest.id,
+				packageId: savedPackage.id,
+				ownerUserId: input.ownerUserId,
+				publishedCommit: input.publishedCommit,
+				dependencySnapshotJson: expectedDependencySnapshotJson,
+				capabilitySetJson: expectedCapabilitySetJson,
+			})
+			if (!updated) {
+				return {
+					refreshed: false,
+					approval: await getLatestPackageCapabilityApproval(db, {
+						packageId: savedPackage.id,
+						ownerUserId: input.ownerUserId,
+						publishedCommit: input.publishedCommit,
+					}),
+				}
+			}
 			await prepareMarkServedPackageCapabilityApprovals(db, {
 				sourceId: input.sourceId,
 				userId: input.ownerUserId,
 				commit: input.publishedCommit,
 			}).run()
 			invalidateApprovedCommit(savedPackage.id)
-			return { refreshed: true, approval: updated }
+			return {
+				refreshed: true,
+				approval: await getLatestPackageCapabilityApproval(db, {
+					packageId: savedPackage.id,
+					ownerUserId: input.ownerUserId,
+					publishedCommit: input.publishedCommit,
+				}),
+			}
 		}
-		const inserted = await insertPackageCapabilityApproval(db, {
-			id: crypto.randomUUID(),
-			package_id: savedPackage.id,
-			owner_user_id: input.ownerUserId,
-			published_commit: input.publishedCommit,
-			fingerprint: computed.capabilitySet.fingerprint,
-			capability_set_json: expectedCapabilitySetJson,
-			dependency_snapshot_json: expectedDependencySnapshotJson,
-			approved_by_user_id: latest.approvedByUserId,
-			approved_at: now,
-		})
+		const inserted = await casInsertRefreshedPackageCapabilityApproval(
+			db,
+			{
+				id: crypto.randomUUID(),
+				package_id: savedPackage.id,
+				owner_user_id: input.ownerUserId,
+				published_commit: input.publishedCommit,
+				fingerprint: computed.capabilitySet.fingerprint,
+				capability_set_json: expectedCapabilitySetJson,
+				dependency_snapshot_json: expectedDependencySnapshotJson,
+				approved_by_user_id: latest.approvedByUserId,
+				approved_at: now,
+			},
+			latest.id,
+		)
+		if (!inserted) {
+			return {
+				refreshed: false,
+				approval: await getLatestPackageCapabilityApproval(db, {
+					packageId: savedPackage.id,
+					ownerUserId: input.ownerUserId,
+					publishedCommit: input.publishedCommit,
+				}),
+			}
+		}
 		await prepareMarkServedPackageCapabilityApprovals(db, {
 			sourceId: input.sourceId,
 			userId: input.ownerUserId,
 			commit: input.publishedCommit,
 		}).run()
 		invalidateApprovedCommit(savedPackage.id)
-		return { refreshed: true, approval: inserted }
+		return {
+			refreshed: true,
+			approval: await getLatestPackageCapabilityApproval(db, {
+				packageId: savedPackage.id,
+				ownerUserId: input.ownerUserId,
+				publishedCommit: input.publishedCommit,
+			}),
+		}
 	}
 
 	if (!latest) {
@@ -585,24 +625,59 @@ export async function refreshStaleCapabilityApprovalPin(input: {
 			sourceId: input.sourceId,
 		})
 		if (served && served.fingerprint === computed.capabilitySet.fingerprint) {
-			const inserted = await insertPackageCapabilityApproval(db, {
-				id: crypto.randomUUID(),
-				package_id: savedPackage.id,
-				owner_user_id: input.ownerUserId,
-				published_commit: input.publishedCommit,
-				fingerprint: computed.capabilitySet.fingerprint,
-				capability_set_json: expectedCapabilitySetJson,
-				dependency_snapshot_json: expectedDependencySnapshotJson,
-				approved_by_user_id: served.approvedByUserId,
-				approved_at: now,
-			})
+			const inserted = await casInsertRefreshedPackageCapabilityApproval(
+				db,
+				{
+					id: crypto.randomUUID(),
+					package_id: savedPackage.id,
+					owner_user_id: input.ownerUserId,
+					published_commit: input.publishedCommit,
+					fingerprint: computed.capabilitySet.fingerprint,
+					capability_set_json: expectedCapabilitySetJson,
+					dependency_snapshot_json: expectedDependencySnapshotJson,
+					approved_by_user_id: served.approvedByUserId,
+					approved_at: now,
+				},
+				null,
+			)
+			if (!inserted) {
+				return {
+					refreshed: false,
+					approval: await getLatestPackageCapabilityApproval(db, {
+						packageId: savedPackage.id,
+						ownerUserId: input.ownerUserId,
+						publishedCommit: input.publishedCommit,
+					}),
+				}
+			}
 			await prepareMarkServedPackageCapabilityApprovals(db, {
 				sourceId: input.sourceId,
 				userId: input.ownerUserId,
 				commit: input.publishedCommit,
 			}).run()
+			try {
+				const { applyApprovedPackageAppProfileGrants } =
+					await import('#worker/package-runtime/package-app-profile-publish.ts')
+				await applyApprovedPackageAppProfileGrants({
+					env: input.env,
+					orgId: input.ownerUserId,
+					packageId: savedPackage.id,
+					commit: input.publishedCommit,
+					approvedByUserId: served.approvedByUserId,
+					allowedGrants: extractAllowedProfileGrants(computed.capabilitySet),
+				})
+			} catch (error) {
+				reportHandledError('stale-pin-refresh-profile-grants-failed', error)
+			}
 			invalidateApprovedCommit(savedPackage.id)
-			return { refreshed: true, approval: inserted }
+			return {
+				refreshed: true,
+				approval: await getLatestPackageCapabilityApproval(db, {
+					packageId: savedPackage.id,
+					ownerUserId: input.ownerUserId,
+					publishedCommit: input.publishedCommit,
+				}),
+			}
 		}
 	}
 

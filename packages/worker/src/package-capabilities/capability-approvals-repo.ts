@@ -172,6 +172,101 @@ export function isCapabilityApprovalPinStale(
 	)
 }
 
+/**
+ * Compare-and-swap backfill of an empty `'{}'` dependency snapshot on `id`
+ * only while `id` is still the latest approval for that commit and still empty.
+ * Preserves `approved_at` so a concurrent newer approval is never overtaken.
+ */
+export async function casBackfillEmptyApprovalSnapshot(
+	db: D1Database,
+	input: {
+		id: string
+		packageId: string
+		ownerUserId: string
+		publishedCommit: string
+		dependencySnapshotJson: string
+		capabilitySetJson: string
+	},
+): Promise<boolean> {
+	const result = await db
+		.prepare(
+			`UPDATE package_capability_approvals
+			SET dependency_snapshot_json = ?,
+				capability_set_json = ?
+			WHERE id = ?
+				AND TRIM(COALESCE(dependency_snapshot_json, '')) IN ('', '{}')
+				AND id = (
+					SELECT id FROM package_capability_approvals
+					WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
+					ORDER BY approved_at DESC LIMIT 1
+				)`,
+		)
+		.bind(
+			input.dependencySnapshotJson,
+			input.capabilitySetJson,
+			input.id,
+			input.packageId,
+			input.ownerUserId,
+			input.publishedCommit,
+		)
+		.run()
+	return Number(result.meta?.changes ?? 0) > 0
+}
+
+/**
+ * Compare-and-swap insert of a refreshed capability approval pin:
+ * - when `expectedLatestId` is provided, inserts only if that row is still the
+ *   latest approval for `(package_id, owner_user_id, published_commit)`;
+ * - when `expectedLatestId` is `null`, inserts only if no approval exists yet
+ *   for that commit.
+ */
+export async function casInsertRefreshedPackageCapabilityApproval(
+	db: D1Database,
+	row: Omit<PackageCapabilityApprovalRow, 'created_at'>,
+	expectedLatestId: string | null,
+): Promise<boolean> {
+	const guardSql =
+		expectedLatestId != null
+			? `WHERE (
+					SELECT id FROM package_capability_approvals
+					WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
+					ORDER BY approved_at DESC LIMIT 1
+				) = ?`
+			: `WHERE NOT EXISTS (
+					SELECT 1 FROM package_capability_approvals
+					WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
+				)`
+	const bindings = [
+		row.id,
+		row.package_id,
+		row.owner_user_id,
+		row.published_commit,
+		row.fingerprint,
+		row.capability_set_json,
+		row.dependency_snapshot_json,
+		row.approved_by_user_id,
+		row.approved_at,
+		row.approved_at,
+		row.package_id,
+		row.owner_user_id,
+		row.published_commit,
+		...(expectedLatestId != null ? [expectedLatestId] : []),
+	]
+	const result = await db
+		.prepare(
+			`INSERT INTO package_capability_approvals (
+				id, package_id, owner_user_id, published_commit, fingerprint,
+				capability_set_json, dependency_snapshot_json,
+				approved_by_user_id, approved_at, created_at
+			)
+			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			${guardSql}`,
+		)
+		.bind(...bindings)
+		.run()
+	return Number(result.meta?.changes ?? 0) > 0
+}
+
 export async function findPackageCapabilityApprovalByFingerprint(
 	db: D1Database,
 	input: {

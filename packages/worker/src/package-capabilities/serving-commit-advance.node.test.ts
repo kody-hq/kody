@@ -1519,4 +1519,26 @@ test('refreshStaleCapabilityApprovalPin repairs empty and drifted pins without r
 		requestUrl: 'https://kody.codes/approve',
 	})
 	expect(wider.refreshed).toBe(false)
+
+	// 5. Missing commit-scoped pin on a commit covered by served applies profile grants.
+	compute.entriesByCommit.set('commit-b', [storage])
+	profileGrants.applyApprovedPackageAppProfileGrants.mockClear()
+	const carried = await refreshStaleCapabilityApprovalPin({
+		env: site.env,
+		ownerUserId: ownerId,
+		packageId,
+		sourceId,
+		publishedCommit: 'commit-b',
+		requestUrl: 'https://kody.codes/approve',
+	})
+	expect(carried.refreshed).toBe(true)
+	expect(
+		profileGrants.applyApprovedPackageAppProfileGrants,
+	).toHaveBeenCalledWith(
+		expect.objectContaining({
+			packageId,
+			commit: 'commit-b',
+			approvedByUserId: 'person-owner',
+		}),
+	)
 })
