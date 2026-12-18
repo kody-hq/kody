@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
+import { runCli } from '../src/cli.js'
 import {
 	discoverCheckAssets,
 	discoverAssets,
@@ -42,6 +43,7 @@ test('check sizes include base64 and escaped JSON', () => {
 	}
 	assert.deepEqual(sourceSizes(tree), {
 		raw_bytes: 5,
+		files: 2,
 		encoded_bytes: Buffer.byteLength(
 			JSON.stringify({
 				files: tree.files,
@@ -90,6 +92,7 @@ test('dry run measures only HEAD with Git inputs, check source and generated ass
 	assert.ok(sizes.depth_one_pack_bytes! > 12)
 	const tree = await collectPackageCheckFiles(cwd)
 	const source = sourceSizes(tree)
+	assert.equal(source.files, 3)
 	assert.equal(sizes.tracked_bytes, source.raw_bytes + png.length * 2)
 	const assets = (await discoverCheckAssets(
 		cwd,
@@ -99,6 +102,7 @@ test('dry run measures only HEAD with Git inputs, check source and generated ass
 	const check = { ...tree, externalAssets: assets }
 	const upload = sourceSizes(check)
 	assert.equal(upload.raw_bytes, source.raw_bytes)
+	assert.equal(upload.files, source.files)
 	assert.equal(
 		upload.encoded_bytes,
 		Buffer.byteLength(JSON.stringify(packageCheckBody(check))),
@@ -111,6 +115,63 @@ test('dry run measures only HEAD with Git inputs, check source and generated ass
 	git('commit', '-qm', 'track output')
 	assert.equal(await discoverAssets(cwd), null)
 	assert.equal((await discoverAssetSizes(cwd))?.tracked, true)
+})
+
+test('package publish dry-run counts only filtered files in a nested package', async (t) => {
+	const cwd = mkdtempSync(join(tmpdir(), 'kody-publish-count-'))
+	t.after(() => rmSync(cwd, { recursive: true, force: true }))
+	const git = gitIn(cwd)
+	git('init', '-q')
+	const root = join(cwd, 'packages', 'example')
+	const modules = join(root, 'node_modules')
+	mkdirSync(modules, { recursive: true })
+	writeFileSync(join(cwd, 'outside.txt'), 'outside the source root')
+	writeFileSync(join(cwd, '.kodyignore'), '*\n')
+	writeFileSync(join(root, 'package.json'), '{}')
+	writeFileSync(join(root, '.kodyignore'), '/ignored.txt\n')
+	writeFileSync(join(root, '.gitignore'), '/generated.txt\n')
+	writeFileSync(join(root, 'ignored.txt'), 'excluded by .kodyignore')
+	writeFileSync(join(root, 'module.wasm'), Buffer.from([0, 97, 115, 109]))
+	writeFileSync(join(modules, 'vendored.js'), 'export {}')
+	git('add', '.')
+	git('add', '-f', 'packages/example/node_modules/vendored.js')
+	git('commit', '-qm', 'package')
+	writeFileSync(join(root, 'generated.txt'), 'excluded by .gitignore')
+	writeFileSync(join(modules, 'local.js'), 'export {}')
+
+	const previous = process.cwd()
+	try {
+		process.chdir(root)
+		async function dryRun(...flags: Array<string>) {
+			let stdout = ''
+			let stderr = ''
+			assert.equal(
+				await runCli(['package', 'publish', '--dry-run', ...flags], {
+					stdout: (value) => (stdout += value),
+					stderr: (value) => (stderr += value),
+				}),
+				0,
+			)
+			return { report: JSON.parse(stdout), stderr }
+		}
+		const { report, stderr } = await dryRun('--json')
+		assert.equal(stderr, '')
+		assert.equal(report.git.tracked_files, 8)
+		assert.equal(report.files, 5)
+		assert.deepEqual(
+			report.largest.map(([path]: [string, number]) => path).sort(),
+			[
+				'.gitignore',
+				'.kodyignore',
+				'module.wasm',
+				'node_modules/vendored.js',
+				'package.json',
+			],
+		)
+		assert.equal((await dryRun()).stderr, 'Filtered source files: 5\n')
+	} finally {
+		process.chdir(previous)
+	}
 })
 
 test('an incomplete checkout reports unavailable Git sizes without a partial pack estimate', async (t) => {

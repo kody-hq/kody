@@ -47,11 +47,19 @@ export function packageCheckBody(tree: PackageCheckFiles) {
 	}
 }
 
-async function listGitFiles(root: string): Promise<Array<string> | null> {
+async function listGitFiles(
+	root: string,
+	{ trackedOnly = false } = {},
+): Promise<Array<string> | null> {
 	try {
 		const { stdout } = await execFileAsync(
 			'git',
-			['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+			[
+				'ls-files',
+				'-z',
+				'--cached',
+				...(trackedOnly ? [] : ['--others', '--exclude-standard']),
+			],
 			{ cwd: root, env: packageGitEnv(), maxBuffer: 64 * 1024 * 1024 },
 		)
 		return stdout.split('\0').filter((path) => path.length > 0)
@@ -170,21 +178,25 @@ export async function listPackageCheckPaths(
 	return paths
 }
 
-async function* packageCheckEntries(root: string) {
+async function* packageCheckEntries(
+	root: string,
+	{ includeTrackedNodeModules = false } = {},
+) {
 	const listed = await listGitFiles(root)
 	const paths = listed ?? (await walkFiles(root))
 	const isKodyIgnored = createKodyIgnoreMatcher(await readKodyIgnore(root))
-	const filtered = paths
-		.filter(
-			(path) =>
-				!path.split('/').some((segment) => skippedDirectories.has(segment)) &&
-				!isKodyIgnored?.(path),
-		)
-		.sort()
+	let tracked: Set<string> | undefined
 	let gitRoot: string | undefined
 	let eligible: Set<string> | undefined
 	const checkedDirectories = new Set<string>(['.'])
-	for (const path of filtered) {
+	for (const path of paths.sort()) {
+		const segments = path.split('/')
+		if (segments.includes('.git') || isKodyIgnored?.(path)) continue
+		if (segments.includes('node_modules')) {
+			if (!listed || !includeTrackedNodeModules) continue
+			tracked ??= new Set(await listGitFiles(root, { trackedOnly: true }))
+			if (!tracked.has(path)) continue
+		}
 		const fullPath = join(root, path)
 		let entryStat: Awaited<ReturnType<typeof lstat>>
 		try {
@@ -309,6 +321,7 @@ export async function collectPackageCheckFiles(
 		/** Base64-encode binary files (default true). Pass false when only text files and binary paths are needed. */
 		includeBinaryContents?: boolean
 		preserveByteOrderMark?: boolean
+		includeTrackedNodeModules?: boolean
 	},
 ): Promise<PackageCheckFiles> {
 	const includeBinaryContents = options?.includeBinaryContents !== false
@@ -319,7 +332,7 @@ export async function collectPackageCheckFiles(
 	const files = new Map<string, string>()
 	const binaryFiles = new Map<string, number>()
 	const binaryContents = new Map<string, string>()
-	for await (const { path, fullPath } of packageCheckEntries(root)) {
+	for await (const { path, fullPath } of packageCheckEntries(root, options)) {
 		let bytes: Buffer
 		try {
 			bytes = await readFile(fullPath)

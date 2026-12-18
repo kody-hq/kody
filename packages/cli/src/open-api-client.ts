@@ -455,6 +455,29 @@ function apiOperationUsesQueryInputs(method: string): boolean {
 	return upper === 'GET' || upper === 'DELETE'
 }
 
+function readRetryAfterSeconds(value: string | null): number | null {
+	if (value === null) return null
+	if (/^\d+$/.test(value)) {
+		const seconds = Number(value)
+		return Number.isSafeInteger(seconds) ? seconds : null
+	}
+	const [, day] =
+		/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/.exec(
+			value,
+		) ??
+		/^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2} \d{2}:\d{2}:\d{2} GMT$/.exec(
+			value,
+		) ??
+		/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{2}| [1-9]) \d{2}:\d{2}:\d{2} \d{4}$/.exec(
+			value,
+		) ??
+		[]
+	if (!day) return null
+	const at = Date.parse(value.endsWith(' GMT') ? value : `${value} GMT`)
+	if (Number.isNaN(at) || new Date(at).getUTCDate() !== Number(day)) return null
+	return Math.max(0, Math.ceil((at - Date.now()) / 1000))
+}
+
 export async function loadOpenApiOperations(input: {
 	apiUrl?: string
 	fetchFn?: typeof fetch
@@ -513,14 +536,21 @@ export async function loadOpenApiOperations(input: {
 		openApiRouteCache.set(cacheKey, persisted)
 		return persisted.operations
 	}
-	if (response.status >= 500 && persisted) {
+	const rateLimited = response.status === 429
+	const retryAfter = rateLimited
+		? readRetryAfterSeconds(response.headers.get('retry-after'))
+		: null
+	const status = `HTTP ${response.status}`
+	const failure =
+		retryAfter === null ? status : `${status}; retry after ${retryAfter}s`
+	if ((rateLimited || response.status >= 500) && persisted) {
 		await response.body?.cancel().catch(() => undefined)
-		return usePersisted(persisted.operations, `HTTP ${response.status}`)
+		return usePersisted(persisted.operations, failure)
 	}
 	const body = await readJson(response)
 	if (!response.ok) {
 		throw new OpenApiError(
-			`Could not load OpenAPI from ${url.href} (HTTP ${response.status}).`,
+			`Could not load OpenAPI from ${url.href} (${failure}).`,
 			{ status: response.status },
 		)
 	}

@@ -383,7 +383,9 @@ fixed. A 401 triggers one refresh/retry.
 
 Add the server to the org, declare `kind: "mcp"`, and set provider with
 `credentialUpdate` for matching. Call
-`(await credential('linear')).callTool('create_issue', { title, teamId })`.
+`(await credential('linear')).callTool('create_issue', { title, teamId })`. The
+same slot covers literal `kody.mcp.<server>.<tool>(input)` calls if the slot key
+matches the server name.
 
 ### URL
 

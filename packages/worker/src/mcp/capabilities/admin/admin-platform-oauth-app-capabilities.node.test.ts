@@ -194,3 +194,37 @@ test('enabling a confidential app without a client secret is an McpCallerError w
 		{ action: 'adminPlatformOauthAppSave', result: 'failure' },
 	])
 })
+
+test('adminPlatformOauthAppSave persists, lists, and clears authFailureDetection', async () => {
+	const { ctx } = createHarness()
+	const rule = {
+		json: {
+			equals: { ok: false },
+			field: 'error',
+			values: ['invalid_auth', 'token_expired'],
+		},
+		htmlResponseHosts: ['files.example.com'],
+	}
+	const saved = await adminPlatformOauthAppSaveCapability.handler(
+		{ ...saveInput, authFailureDetection: rule },
+		ctx,
+	)
+	expect(saved.app.authFailureDetection).toEqual(rule)
+
+	const listed = await adminPlatformOauthAppListCapability.handler({}, ctx)
+	expect(listed.apps[0]?.authFailureDetection).toEqual(rule)
+
+	// Omitting authFailureDetection preserves the existing rule on update.
+	const preserved = await adminPlatformOauthAppSaveCapability.handler(
+		{ ...saveInput },
+		ctx,
+	)
+	expect(preserved.app.authFailureDetection).toEqual(rule)
+
+	// Passing null clears the rule.
+	const cleared = await adminPlatformOauthAppSaveCapability.handler(
+		{ ...saveInput, authFailureDetection: null },
+		ctx,
+	)
+	expect(cleared.app.authFailureDetection).toBeNull()
+})

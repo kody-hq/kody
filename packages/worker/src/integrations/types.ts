@@ -5,6 +5,7 @@ import {
 	tokenExchangeStyleValues,
 } from '#mcp/capabilities/integrations/integration-shared.ts'
 import type { PlatformOauthApp } from './platform-apps.ts'
+import { authFailureDetectionRuleSchema } from './auth-failure-detection.ts'
 import type { IntegrationRefreshPolicy } from './refresh-policy.ts'
 import type { GrantedScopes } from './granted-scopes.ts'
 import { integrationUsageModeValues } from './usage-mode.ts'
@@ -27,6 +28,7 @@ const userOauthAppSchema = z.object({
 	tokenExchangeStyle: oauthTokenExchangeStyleSchema.nullable(),
 	scopeSeparator: z.string().min(1).nullable(),
 	extraAuthorizeParams: z.record(z.string(), z.string()),
+	authFailureDetection: authFailureDetectionRuleSchema.nullable().optional(),
 	logoKey: z.string().min(1).nullable().optional(),
 	logoContentType: z.string().min(1).nullable().optional(),
 	logoSource: z.enum(['upload', 'favicon']).nullable().optional(),
@@ -104,6 +106,7 @@ export type UserOauthAppRow = {
 	token_exchange_style: (typeof tokenExchangeStyleValues)[number] | null
 	scope_separator: string | null
 	extra_authorize_params_json: string
+	auth_failure_detection_json: string | null
 	logo_key: string | null
 	logo_content_type: string | null
 	logo_source: 'upload' | 'favicon' | null

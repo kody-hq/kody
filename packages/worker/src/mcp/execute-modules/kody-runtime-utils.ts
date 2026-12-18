@@ -5,6 +5,12 @@ import {
 	assertIntegrationHostAllowed,
 	IntegrationHostNotAllowedError,
 } from '#worker/integrations/integration-host-allowlist.ts'
+import {
+	isHtmlAuthFailureResponse,
+	matchesJsonAuthFailureRule,
+	type AuthFailureDetectionRule,
+	type JsonAuthFailureRule,
+} from '#worker/integrations/auth-failure-detection-match.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { builtInOAuthHostsGuidance } from '#universal/credential-host-link.ts'
 import {
@@ -12,7 +18,11 @@ import {
 	oauthGrantSealingUnavailable,
 } from '#mcp/oauth-grant-response.ts'
 
-export { IntegrationHostNotAllowedError }
+export {
+	IntegrationHostNotAllowedError,
+	type AuthFailureDetectionRule,
+	type JsonAuthFailureRule,
+}
 
 type CapabilityResult = unknown
 type SecretScope = 'session' | 'package' | 'user'
@@ -30,6 +40,7 @@ export type IntegrationConfig = {
 	apiBaseUrl?: string | null
 	requiredHosts?: Array<string>
 	editHostsHref?: string | null
+	authFailureDetection?: AuthFailureDetectionRule | null
 }
 
 /**
@@ -120,7 +131,7 @@ export async function createAuthenticatedFetch(
 		 * and long-lived OAuth tokens never enter local workerd.
 		 */
 		fetch?: typeof globalThis.fetch
-		inspectSlackJson?: typeof inspectSlackJson
+		inspectJsonAuthFailure?: typeof inspectJsonAuthFailure
 	},
 ): Promise<
 	(input: ExecuteRequestInput, init?: RequestInit) => Promise<Response>
@@ -171,7 +182,7 @@ export async function createAuthenticatedFetch(
 		const inspected = await inspectAuthResponse(
 			response,
 			integration,
-			options?.inspectSlackJson,
+			options?.inspectJsonAuthFailure,
 		)
 		response = inspected.response
 		if (!inspected.authFailure) {
@@ -185,81 +196,50 @@ export async function createAuthenticatedFetch(
 	}
 }
 
-const SLACK_AUTH_ERROR_CODES = new Set([
-	'token_expired',
-	'token_revoked',
-	'invalid_auth',
-	'not_authed',
-])
-
-function isSlackIntegration(integration: IntegrationConfig) {
-	if (integration.name.startsWith('slack')) return true
-	const apiHost = integration.apiBaseUrl
-		? URL.parse(integration.apiBaseUrl)?.hostname
-		: undefined
-	if (apiHost && isSlackHost(apiHost)) return true
-	return (integration.requiredHosts ?? []).some(isSlackHost)
-}
-
-function isSlackHost(host: string) {
-	const lower = host.trim().toLowerCase()
-	return lower === 'slack.com' || lower.endsWith('.slack.com')
-}
-
 /**
- * Detect auth failures that should trigger host-side refresh+retry.
- * Always treats HTTP 401 as auth failure. For Slack integrations, also
- * treats Web API `{ok:false}` auth error codes and files.slack.com HTML
- * login redirects (dead token) as auth failures. Clones before reading
- * JSON so non-auth ok:false bodies stay intact on the original response.
+ * Detect auth failures that should trigger host-side refresh and retry.
+ * Always treats HTTP 401 as an auth failure. When the integration declares an
+ * authFailureDetection rule, also checks HTML response hosts and JSON body
+ * rules. Clones before reading JSON so non-auth bodies stay intact on the
+ * original response.
  */
 async function inspectAuthResponse(
 	response: Response,
 	integration: IntegrationConfig,
-	inspectJson = inspectSlackJson,
+	inspectJson = inspectJsonAuthFailure,
 ) {
 	if (response.status === 401) return { response, authFailure: true }
-	if (isSlackIntegration(integration)) {
-		const contentType = response.headers.get('content-type') ?? ''
-		if (isSlackFilesHtmlLoginResponse(response, contentType))
-			return { response, authFailure: true }
-		if (contentType.toLowerCase().includes('application/json'))
-			return inspectJson(response)
+	const rule = integration.authFailureDetection
+	if (!rule) return { response, authFailure: false }
+	const contentType = response.headers.get('content-type') ?? ''
+	if (
+		rule.htmlResponseHosts &&
+		isHtmlAuthFailureResponse(response, contentType, rule.htmlResponseHosts)
+	) {
+		return { response, authFailure: true }
+	}
+	if (rule.json && contentType.toLowerCase().includes('application/json')) {
+		return inspectJson(response, rule.json)
 	}
 	return { response, authFailure: false }
 }
 
 // Transfer the stream before cloning it so the retained branch and parsed
 // JSON live together. The retry and all outbound authority stay on origin.
-export async function inspectSlackJson(response: Response) {
+export async function inspectJsonAuthFailure(
+	response: Response,
+	rule: JsonAuthFailureRule,
+) {
 	try {
 		const body = (await response.clone().json()) as unknown
-		if (body && typeof body === 'object' && !Array.isArray(body)) {
-			const record = body as { ok?: unknown; error?: unknown }
-			return {
-				response,
-				authFailure:
-					record.ok === false &&
-					typeof record.error === 'string' &&
-					SLACK_AUTH_ERROR_CODES.has(record.error),
-			}
+		return {
+			response,
+			authFailure: matchesJsonAuthFailureRule(body, rule),
 		}
 	} catch (error) {
 		reportHandledError('response-indicates-auth-failure-json-parse', error)
 	}
 	return { response, authFailure: false }
-}
-
-function isSlackFilesHtmlLoginResponse(
-	response: Response,
-	contentType: string,
-) {
-	if (!contentType.toLowerCase().includes('text/html')) return false
-	try {
-		return new URL(response.url).hostname === 'files.slack.com'
-	} catch {
-		return false
-	}
 }
 
 export async function oauthClientCredentials(
@@ -712,53 +692,50 @@ const __kodyCreateAuthenticatedFetch = async (providerName) => {
     return fetch(__kodyCreateBearerRequest(retryRequest, retryAuthorization));
   };
 };
-const __kodySlackAuthErrorCodes = new Set([
-  'token_expired',
-  'token_revoked',
-  'invalid_auth',
-  'not_authed',
-]);
-const __kodyIsSlackHost = (host) => {
-  const lower = String(host ?? '').trim().toLowerCase();
-  return lower === 'slack.com' || lower.endsWith('.slack.com');
-};
-const __kodyApiBaseHost = (apiBaseUrl) => {
-  if (!apiBaseUrl) return '';
-  try {
-    return new URL(apiBaseUrl).hostname;
-  } catch {
-    return '';
+const __kodyMatchesJsonAuthFailureRule = (body, rule) => {
+  if (!rule || !body || typeof body !== 'object' || Array.isArray(body)) return false;
+  let hasCondition = false;
+  if (rule.equals && typeof rule.equals === 'object' && !Array.isArray(rule.equals)) {
+    for (const [key, expected] of Object.entries(rule.equals)) {
+      hasCondition = true;
+      if (!Object.hasOwn(body, key) || body[key] !== expected) return false;
+    }
   }
+  if (
+    typeof rule.field === 'string' &&
+    rule.field.length > 0 &&
+    Array.isArray(rule.values) &&
+    rule.values.length > 0
+  ) {
+    hasCondition = true;
+    if (!Object.hasOwn(body, rule.field)) return false;
+    const actual = body[rule.field];
+    if (typeof actual !== 'string' || !rule.values.includes(actual)) return false;
+  }
+  return hasCondition;
 };
-const __kodyIsSlackIntegration = (integration) => {
-  if (String(integration?.name ?? '').startsWith('slack')) return true;
-  if (__kodyIsSlackHost(__kodyApiBaseHost(integration?.apiBaseUrl))) return true;
-  return (integration?.requiredHosts ?? []).some((host) =>
-    __kodyIsSlackHost(host),
-  );
-};
-const __kodyIsSlackFilesHtmlLoginResponse = (response, contentType) => {
+const __kodyIsHtmlAuthFailureResponse = (response, contentType, hosts) => {
+  if (!Array.isArray(hosts) || hosts.length === 0) return false;
   if (!String(contentType).toLowerCase().includes('text/html')) return false;
+  let responseHost;
   try {
-    return new URL(response.url).hostname === 'files.slack.com';
+    responseHost = new URL(response.url).hostname.trim().toLowerCase();
   } catch {
     return false;
   }
+  if (!responseHost) return false;
+  return hosts.some((host) => String(host ?? '').trim().toLowerCase() === responseHost);
 };
 const __kodyResponseIndicatesAuthFailure = async (response, integration) => {
   if (response.status === 401) return true;
-  if (!__kodyIsSlackIntegration(integration)) return false;
+  const rule = integration?.authFailureDetection;
+  if (!rule || typeof rule !== 'object') return false;
   const contentType = response.headers.get('content-type') ?? '';
-  if (__kodyIsSlackFilesHtmlLoginResponse(response, contentType)) return true;
-  if (!contentType.toLowerCase().includes('application/json')) return false;
+  if (__kodyIsHtmlAuthFailureResponse(response, contentType, rule.htmlResponseHosts)) return true;
+  if (!rule.json || !contentType.toLowerCase().includes('application/json')) return false;
   try {
     const body = await response.clone().json();
-    if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
-    return (
-      body.ok === false &&
-      typeof body.error === 'string' &&
-      __kodySlackAuthErrorCodes.has(body.error)
-    );
+    return __kodyMatchesJsonAuthFailureRule(body, rule.json);
   } catch {
     return false;
   }

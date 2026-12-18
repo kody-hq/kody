@@ -2,6 +2,7 @@ import type { McpToolNames } from './mcp-tools.ts'
 import { withLanding } from '../secrets/echo-redaction.ts'
 import { createDynamicWorkerCompatibilityOptions } from '../dynamic-worker-compatibility.ts'
 import { createStableDynamicWorkerId } from '../mcp/dynamic-worker-id.ts'
+import type { JsonAuthFailureRule } from '../integrations/auth-failure-detection-match.ts'
 import type { DynamicWorkerUsageTailProps } from '../usage/dynamic-worker-cpu.ts'
 import type { OrgHost } from './worker.ts'
 
@@ -80,9 +81,12 @@ async function loadOrgHost(
 			toolName: string,
 		): Promise<ReturnType<OrgHost['selectMcpTool']>> =>
 			entry.selectMcpTool(orgId, servers, serverName, toolName),
-		inspectSlackJson: async (response: Response) => {
+		inspectJsonAuthFailure: async (
+			response: Response,
+			rule: JsonAuthFailureRule,
+		) => {
 			const landing = { url: response.url, redirected: response.redirected }
-			const result = await entry.inspectSlackJson(orgId, response)
+			const result = await entry.inspectJsonAuthFailure(orgId, response, rule)
 			return {
 				response: withLanding(result.response, landing),
 				authFailure: result.authFailure,
