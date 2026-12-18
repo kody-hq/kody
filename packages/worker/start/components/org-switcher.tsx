@@ -201,6 +201,12 @@ function accountRows(input: {
 			: []),
 		row('account-settings', routes.account.href(), 'Account settings', 'user'),
 		row(
+			'account-feedback',
+			routes.accountFeedback.href(),
+			'Feedback',
+			'message',
+		),
+		row(
 			'account-organizations',
 			routes.accountOrganizations.href(),
 			'Organizations',

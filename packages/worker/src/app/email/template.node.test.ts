@@ -268,6 +268,8 @@ test('transactional emails escape untrusted content and put action URLs in both 
 	const acknowledgement = buildPlatformFeedbackAcknowledgementEmail({
 		appBaseUrl: 'https://kody.codes',
 		feedbackId: 'feedback-<script>1</script>',
+		summary: 'Clearer setup',
+		details: 'The first step was confusing.',
 	})
 	expect(acknowledgement.html).toContain('metaPlatformFeedbackGet')
 	expect(acknowledgement.html).toContain(
@@ -279,6 +281,7 @@ test('transactional emails escape untrusted content and put action URLs in both 
 	const hostileSummary = '</p><script>alert(1)</script>Setup is confusing'
 	const genericResolved = buildPlatformFeedbackOutcomeEmail({
 		appBaseUrl: 'https://kody.codes',
+		feedbackId: 'feedback-1',
 		status: 'resolved',
 		summary: hostileSummary,
 	})
@@ -291,6 +294,7 @@ test('transactional emails escape untrusted content and put action URLs in both 
 
 	const dismissedWithNote = buildPlatformFeedbackOutcomeEmail({
 		appBaseUrl: 'https://kody.codes',
+		feedbackId: 'feedback-1',
 		status: 'dismissed',
 		summary: hostileSummary,
 		userMessage: 'We shipped a clearer setup path. <em>Thanks</em>.',

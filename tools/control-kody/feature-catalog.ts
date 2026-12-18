@@ -101,6 +101,8 @@ export const featureCatalog: ReadonlyArray<Feature> = [
 			'/account',
 			'/account/security',
 			'/account/notifications',
+			'/account/feedback',
+			'/account/feedback/$feedbackId',
 			'/account/data',
 			'/account/organizations',
 			'/account/export.json',

@@ -83,6 +83,8 @@ export async function sendPlatformFeedbackAcknowledgementEmail(input: {
 	const email = buildPlatformFeedbackAcknowledgementEmail({
 		appBaseUrl: emailConfig.appBaseUrl,
 		feedbackId: input.feedback.id,
+		summary: input.feedback.summary,
+		details: input.feedback.details,
 	})
 	let sendResult: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
 	try {
