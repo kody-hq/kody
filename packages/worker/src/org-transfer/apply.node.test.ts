@@ -945,6 +945,49 @@ test.each([false, true])(
 	},
 )
 
+test('job owner preflight leaves runnable occurrences with their RunLog owner', async () => {
+	const { db } = await seed()
+	const job = {
+		...packageJob(pkgA, 'nightly', 'src-alpha'),
+		enabled: 1,
+		claim_token: 'lost-claim',
+		lease_expires_at: now,
+	}
+	const apply = (at: number) =>
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
+			now: () => new Date(at),
+			applyGate: async () => [
+				{ code: 'plan_drifted', message: 'Reached the next gate.' },
+			],
+		})
+	jobsMock.jobs = [job]
+	expect(
+		(await apply(Date.parse(now))).refusals.map(({ code }) => code),
+	).toEqual(['job_running'])
+	jobsMock.jobs = [{ ...job, claim_token: null, retry_scheduled_for: now }]
+	expect(
+		(await apply(Date.parse(now))).refusals.map(({ code }) => code),
+	).toEqual(['job_running'])
+	jobsMock.jobs = [{ ...job, enabled: 0 }]
+	expect(
+		(await apply(Date.parse(now) - 1)).refusals.map(({ code }) => code),
+	).toEqual(['job_running'])
+	expect(
+		(await apply(Date.parse(now))).refusals.map(({ code }) => code),
+	).toEqual(['plan_drifted'])
+	jobsMock.jobs = [{ ...job, expires_at: now }]
+	expect(
+		(await apply(Date.parse(now))).refusals.map(({ code }) => code),
+	).toEqual(['plan_drifted'])
+})
+
 test('a failure before commit undoes side copies and leaves APP_DB unchanged', async () => {
 	const { sqlite, db } = await seed()
 	const jobId = buildPackageJobId(pkgA, 'nightly')
@@ -985,7 +1028,7 @@ test('a failure before commit undoes side copies and leaves APP_DB unchanged', a
 	expect(dumpOwnedRows(sqlite)).toEqual(before)
 	const undo = calls.slice(calls.indexOf(`transferJobs:${src}->${dst}:1`) + 1)
 	expect(undo).toEqual([
-		`transferJobs:${dst}->${src}:1`,
+		'cleanupJobTransfer:abort',
 		`discardMcp:${dst}:server-1`,
 		`clearStorage:${dst}:job:${jobId}`,
 		`clearStorage:${dst}:package:${pkgC}`,

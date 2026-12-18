@@ -26,6 +26,7 @@ import { writeOrgTransferBackup } from './backup.ts'
 import { runOrgTransferPostCommit } from './post-commit.ts'
 import { resealOrgTransferSecrets } from './reencrypt.ts'
 import { loadOrgTransferSnapshot } from './snapshot.ts'
+import { cleanupOrgTransferStaging } from './staging-cleanup.ts'
 import {
 	clearOwnerStorage,
 	copyOwnerStorage,
@@ -187,6 +188,8 @@ export function defaultOrgTransferEffects(input: {
 			)
 		},
 		transferJobs: (transfer) => jobsData(env).transferJobsOwner(transfer),
+		cleanupJobTransfer: (transfer) =>
+			cleanupOrgTransferStaging({ env, now: Date.now(), ...transfer }),
 		planAudit(events) {
 			const writer = orgAuditWriterForPerson(env, input.actor)
 			const plans = events.map((event) =>

@@ -1,4 +1,5 @@
 import {
+	armJobRowForEnablement,
 	claimJobRow,
 	countJobRowsBySourceId,
 	countJobRowsForUser,
@@ -59,6 +60,9 @@ export type JobsStore = {
 		job: JobRecord
 		callerContextJson: string
 	}): Promise<boolean>
+	armJobForEnablement(
+		input: Parameters<typeof armJobRowForEnablement>[1],
+	): Promise<boolean>
 	getJobById(input: { userId: string; jobId: string }): Promise<JobRow | null>
 	listJobSearchPage(
 		input: Parameters<typeof listJobSearchPage>[1],
@@ -202,9 +206,9 @@ export type JobsStore = {
 		restoredAt: string
 	}): Promise<number>
 	/**
-	 * Operator org resource transfer: re-point live, unclaimed jobs from one
-	 * owner to another in one batch, rewriting each caller context. Refuses
-	 * (and changes nothing) unless every listed job matches.
+	 * Move live jobs and rewrite their caller contexts in one batch. Runnable
+	 * claims and retries must settle under their current owner. Disabled or
+	 * expired jobs can move once they have no active or unknown lease.
 	 */
 	transferJobsOwner(input: {
 		fromUserId: string
@@ -228,6 +232,7 @@ export function createD1JobsStore(db: D1Database): JobsStore {
 			await insertJobRow({ db, ...input })
 		},
 		updateJob: (input) => updateJobRow({ db, ...input }),
+		armJobForEnablement: (input) => armJobRowForEnablement(db, input),
 		getJobById: (input) => getJobRowById(db, input.userId, input.jobId),
 		listJobSearchPage: (input) => listJobSearchPage(db, input),
 		listJobsForUser: ({ userId, ...options }) =>

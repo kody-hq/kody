@@ -191,8 +191,8 @@ export default {
 			? new Response('Not found', { status: 404 })
 			: asset
 	},
-	async scheduled(_controller, env, ctx) {
-		ctx.waitUntil(getStore(env).runProbes())
+	async scheduled(controller, env, ctx) {
+		ctx.waitUntil(getStore(env).runProbes(controller.scheduledTime))
 	},
 } satisfies ExportedHandler<
 	StatusWorkerEnv & { ASSETS: Pick<Fetcher, 'fetch'> }

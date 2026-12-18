@@ -24,6 +24,7 @@ import {
 	readDrBackupS3Config,
 	type DrBackupS3Client,
 } from '#worker/dr/backup-s3.ts'
+import { choosePacedD1NightMode } from './d1-paced-night-mode.ts'
 import { claimD1PacedBackupLease } from '#worker/dr/d1-paced-backup-lease.ts'
 import { pacedD1SealProgressKey } from '#worker/dr/d1-paced-backup-seal.ts'
 import {
@@ -480,9 +481,9 @@ export async function handleD1PacedForceFullBaseRequest(
 			{ status: 409 },
 		)
 	}
-	const client = s3 ?? createDrBackupS3Client(config)
-	const sources = parseD1PacedSources(env.DR_D1_PACED_SOURCES)
 	try {
+		const client = s3 ?? createDrBackupS3Client(config)
+		const sources = parseD1PacedSources(env.DR_D1_PACED_SOURCES)
 		const started: Array<string> = []
 		for (const source of sources) {
 			if (await client.getText(pacedD1StagingNightMetaKey(day, source.name))) {
@@ -499,17 +500,27 @@ export async function handleD1PacedForceFullBaseRequest(
 			)
 		}
 		await lease.assertHeld()
+		if (!(await choosePacedD1NightMode(client, day, sources, now))) {
+			return Response.json(
+				{
+					ok: false,
+					error: `the ${day} paced night already chose its backup mode`,
+				},
+				{ status: 409 },
+			)
+		}
+		// Keep the original operator request for older readers and rollbacks.
 		await client.put(
 			pacedD1ForceFullBaseRequestKey(day),
 			`${JSON.stringify({ day, requestedAt: now.toISOString() })}\n`,
 			{ contentType: 'application/json' },
 		)
+		return Response.json({
+			ok: true,
+			day,
+			sources: sources.map((source) => source.name),
+		})
 	} finally {
 		await lease.release()
 	}
-	return Response.json({
-		ok: true,
-		day,
-		sources: sources.map((source) => source.name),
-	})
 }

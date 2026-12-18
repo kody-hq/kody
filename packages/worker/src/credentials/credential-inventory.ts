@@ -424,6 +424,9 @@ export async function runCredentialInventoryScanStep(input: {
 		afterId: run.cursor,
 		limit,
 	})
+	// Page scans can overlap. Check the same starting cursor on every item
+	// and advance it last in the atomic batch, so a late page changes nothing.
+	const currentPage = `id = ? AND status = 'scanning' AND cursor IS ?`
 	const statements: Array<D1PreparedStatement> = []
 	for (const savedPackage of packages) {
 		const item = await scanOnePackage({
@@ -437,10 +440,10 @@ export async function runCredentialInventoryScanStep(input: {
 				.prepare(
 					`INSERT OR REPLACE INTO credential_inventory_items
 						(run_id, package_id, user_id, status, result_json, created_at)
-					VALUES (?, ?, ?, ?, ?, ?)`,
+					SELECT id, ?, ?, ?, ?, ? FROM credential_inventory_runs
+					WHERE ${currentPage}`,
 				)
 				.bind(
-					run.id,
 					savedPackage.id,
 					savedPackage.userId,
 					item.status,
@@ -450,6 +453,8 @@ export async function runCredentialInventoryScanStep(input: {
 							: (item.result ?? {}),
 					),
 					now,
+					run.id,
+					run.cursor,
 				),
 		)
 	}
@@ -475,16 +480,25 @@ export async function runCredentialInventoryScanStep(input: {
 			.prepare(
 				`UPDATE credential_inventory_runs
 				SET status = ?, cursor = ?, updated_at = ?
-				WHERE id = ?`,
+				WHERE ${currentPage}`,
 			)
 			.bind(
 				complete ? 'complete' : 'scanning',
 				packages.at(-1)?.id ?? run.cursor,
 				now,
 				run.id,
+				run.cursor,
 			),
 	)
-	await db.batch(statements)
+	const committed = await db.batch(statements)
+	if (committed.at(-1)?.meta.changes !== 1) {
+		const current = await getRun(db, run.id)
+		return {
+			runId: run.id,
+			complete: current.status === 'complete',
+			page: { scanned: 0, unpublished: 0, failed: 0 },
+		}
+	}
 	return { runId: run.id, complete, page: statuses }
 }
 

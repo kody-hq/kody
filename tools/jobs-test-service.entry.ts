@@ -80,6 +80,7 @@ async function ensureSchema(db: D1Database) {
 const storeMethodNames = [
 	'insertJob',
 	'updateJob',
+	'armJobForEnablement',
 	'getJobById',
 	'listJobsForUser',
 	'listJobsPage',

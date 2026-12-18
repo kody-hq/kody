@@ -340,12 +340,18 @@ export function pacedD1ForcesFullBase(day: string): boolean {
 }
 
 /**
- * Operator request to cut a full base on a weekday night. Read once when the
- * night starts, so it only applies to a night that has not started yet.
+ * Operator request to cut a full base on a weekday night. Older workers can
+ * write this before night metadata exists, even during a rollback.
  */
 export function pacedD1ForceFullBaseRequestKey(day: string): string {
 	assertBackupDay(day)
 	return `staging/${day}/d1-paced-requests/force-full-base.json`
+}
+
+/** First writer selects the night's mode for every paced source. */
+export function pacedD1NightModeKey(day: string): string {
+	assertBackupDay(day)
+	return `staging/${day}/d1-paced-requests/base-mode.json`
 }
 
 export function adaptPacedPageSize(input: {

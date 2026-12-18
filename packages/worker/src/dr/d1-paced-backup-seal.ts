@@ -22,12 +22,12 @@ import {
 	sha256HexOfBytes,
 	sha256HexOfText,
 } from '@kody-internal/shared/backup-d1-paced-encode.ts'
-import { parsePacedD1PartsPointer } from '@kody-internal/shared/backup-d1-paced-read.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import {
 	DrBackupPreconditionFailedError,
 	type DrBackupS3Client,
 } from '#worker/dr/backup-s3.ts'
+import { readStagingPart, readStagingTip } from './d1-paced-staging-parts.ts'
 import type { PacedD1SourceConfig } from '#worker/dr/d1-paced-backup-sources.ts'
 
 export function pacedD1SealProgressKey(day: string, sourceName: string) {
@@ -118,11 +118,7 @@ async function sealBytes(
 	expectedSha: string,
 ) {
 	if (!(await s3.head(sealedKey)).exists) {
-		const bytes = await verifyBytes(
-			await s3.getBytes(stagingKey),
-			expectedSha,
-			stagingKey,
-		)
+		const bytes = await readStagingPart(s3, stagingKey, expectedSha)
 		if (
 			await tryPutImmutable(s3, sealedKey, bytes, 'text/tab-separated-values')
 		) {
@@ -157,24 +153,6 @@ function checkIndex(body: string, label: string, previous: string | null) {
 		start = newline + 1
 	}
 	return lastEntry ? formatPacedD1IndexLine(lastEntry).trimEnd() : previous
-}
-
-async function verifyLegacyIndex(
-	s3: DrBackupS3Client,
-	key: string,
-	label: string,
-) {
-	const stagedIndex = await s3.getText(key)
-	if (!stagedIndex)
-		throw new Error(`paced D1 missing staging index for ${label}`)
-	checkIndex(stagedIndex.text, label, null)
-}
-
-async function readPointer(s3: DrBackupS3Client, key: string) {
-	const raw = await s3.getText(key)
-	if (!raw) throw new Error(`paced D1 missing staging object: ${key}`)
-	const pointer = parsePacedD1PartsPointer(raw.text)
-	return pointer ? { pointer, text: raw.text } : null
 }
 
 export type PacedD1SealTickProgress = {
@@ -379,36 +357,34 @@ async function sealPacedD1Tables(input: {
 				}
 			}
 
-			const data = await readPointer(s3, stagingDataKey)
-			const index = await readPointer(s3, stagingIndexKey)
-			if (!data && !index && cursor.phase === 'table') {
+			const data = await readStagingTip(s3, stagingDataKey, 'data', expected)
+			const index = await readStagingTip(s3, stagingIndexKey, 'index', expected)
+			const dataPointer = data.pointer
+			const indexPointer = index.pointer
+			if (!dataPointer && !indexPointer && cursor.phase === 'table') {
 				setMetricPhase('validateIndexMs')
-				await verifyLegacyIndex(s3, stagingIndexKey, label)
+				checkIndex(index.text, label, null)
 				setMetricPhase('copyPartsMs')
-				await sealBytes(s3, stagingDataKey, dataKey, expected.dataSha256)
-				await sealBytes(s3, stagingIndexKey, indexKey, expected.indexSha256)
+				await sealBytes(s3, data.key, dataKey, expected.dataSha256)
+				await sealBytes(s3, index.key, indexKey, expected.indexSha256)
 				setMetricPhase()
 				if (await advanceTable()) return result(false)
 				continue
 			}
 			if (
-				!data ||
-				!index ||
-				data.pointer.partCount !== index.pointer.partCount ||
-				data.pointer.dataSha256 !== expected.dataSha256 ||
-				index.pointer.dataSha256 !== expected.dataSha256 ||
-				data.pointer.indexSha256 !== expected.indexSha256 ||
-				index.pointer.indexSha256 !== expected.indexSha256 ||
-				!data.pointer.dataPartDigests.every(
-					(digest, i) => digest === index.pointer.dataPartDigests[i],
+				!dataPointer ||
+				!indexPointer ||
+				dataPointer.partCount !== indexPointer.partCount ||
+				!dataPointer.dataPartDigests.every(
+					(digest, i) => digest === indexPointer.dataPartDigests[i],
 				) ||
-				!data.pointer.indexPartDigests.every(
-					(digest, i) => digest === index.pointer.indexPartDigests[i],
+				!dataPointer.indexPartDigests.every(
+					(digest, i) => digest === indexPointer.indexPartDigests[i],
 				)
 			) {
 				throw new Error(`paced D1 parts pointer mismatch for ${label}`)
 			}
-			const { partCount, dataPartDigests, indexPartDigests } = data.pointer
+			const { partCount, dataPartDigests, indexPartDigests } = dataPointer
 			if (
 				cursor.partIndex > partCount ||
 				(await sha256HexOfText(`${dataPartDigests.join('\n')}\n`)) !==
@@ -425,11 +401,7 @@ async function sealPacedD1Tables(input: {
 				while (cursor.partIndex < partCount) {
 					const part = cursor.partIndex
 					const key = pacedD1StagingIndexPartKey(day, source.name, table, part)
-					const bytes = await verifyBytes(
-						await s3.getBytes(key),
-						indexPartDigests[part]!,
-						key,
-					)
+					const bytes = await readStagingPart(s3, key, indexPartDigests[part]!)
 					cursor.previousIndexLine = checkIndex(
 						new TextDecoder().decode(bytes),
 						label,

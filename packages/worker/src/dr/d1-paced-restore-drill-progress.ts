@@ -159,7 +159,7 @@ export async function ensureD1PacedRestoreDrillRun(
 	])
 }
 
-/** Claim (or renew) the single-writer lease for a running drill day. */
+/** Claim the single-writer lease for a running drill day. */
 export async function claimD1PacedRestoreDrillLease(
 	db: D1Database,
 	input: { day: string; token: string; nowMs: number; leaseMs: number },
@@ -180,6 +180,33 @@ export async function claimD1PacedRestoreDrillLease(
 		)
 		.run()
 	return (result.meta.changes ?? 0) === 1
+}
+
+export class D1PacedRestoreDrillLeaseLostError extends Error {
+	constructor() {
+		super('Paced D1 restore drill lost its lease to a newer tick.')
+		this.name = 'D1PacedRestoreDrillLeaseLostError'
+	}
+}
+
+function requireDrillWrite(result: D1Result) {
+	if (result.meta.changes !== 1) throw new D1PacedRestoreDrillLeaseLostError()
+}
+
+// Renew only the token we started with. A replacement may already have
+// released its lease, but its checkpoints still supersede this tick's copy.
+export async function renewD1PacedRestoreDrillLease(
+	db: D1Database,
+	input: { day: string; token: string; nowMs: number; leaseMs: number },
+) {
+	const result = await db
+		.prepare(
+			`UPDATE dr_paced_restore_drill_runs SET lease_until = ?
+			WHERE day = ? AND status = 'running' AND lease_token = ?`,
+		)
+		.bind(input.nowMs + input.leaseMs, input.day, input.token)
+		.run()
+	requireDrillWrite(result)
 }
 
 export async function releaseD1PacedRestoreDrillLease(
@@ -221,24 +248,41 @@ export async function readD1PacedRestoreDrillSources(
 	return result.results.map(toSource)
 }
 
+// Keep the ownership check and each source write in one D1 statement. An
+// earlier renewal cannot protect a write that resumes after takeover.
+const sourceLeaseGuard = `EXISTS (
+	SELECT 1 FROM dr_paced_restore_drill_runs AS r
+	WHERE r.day = dr_paced_restore_drill_sources.day
+		AND r.status = 'running' AND r.lease_token = ?
+)`
+
 export async function setD1PacedRestoreDrillSourceActive(
 	db: D1Database,
 	input: {
 		day: string
+		token: string
 		databaseId: string
 		table: string | null
 		phase: string
 		nowIso: string
 	},
 ) {
-	await db
+	const result = await db
 		.prepare(
 			`UPDATE dr_paced_restore_drill_sources
 			SET status = 'running', active_table = ?, active_phase = ?, updated_at = ?
-			WHERE day = ? AND database_id = ?`,
+			WHERE day = ? AND database_id = ? AND ${sourceLeaseGuard}`,
 		)
-		.bind(input.table, input.phase, input.nowIso, input.day, input.databaseId)
+		.bind(
+			input.table,
+			input.phase,
+			input.nowIso,
+			input.day,
+			input.databaseId,
+			input.token,
+		)
 		.run()
+	requireDrillWrite(result)
 }
 
 /** Persist finished tables and clear the active marker (clean checkpoint). */
@@ -246,47 +290,83 @@ export async function checkpointD1PacedRestoreDrillSource(
 	db: D1Database,
 	input: {
 		day: string
+		token: string
 		databaseId: string
 		tables: Array<D1PacedRestoreDrillTableProgress>
 		nowIso: string
 	},
 ) {
-	await db
+	const result = await db
 		.prepare(
 			`UPDATE dr_paced_restore_drill_sources
 			SET tables_json = ?, active_table = NULL, active_phase = NULL, updated_at = ?
-			WHERE day = ? AND database_id = ?`,
+			WHERE day = ? AND database_id = ? AND ${sourceLeaseGuard}`,
 		)
 		.bind(
 			JSON.stringify(input.tables),
 			input.nowIso,
 			input.day,
 			input.databaseId,
+			input.token,
 		)
 		.run()
+	requireDrillWrite(result)
 }
 
+// Consume the marker and, for a repeated interruption, record the verdict
+// in one statement. A reset must leave either the marker or the failure.
 export async function recordD1PacedRestoreDrillInterruption(
 	db: D1Database,
-	input: { day: string; databaseId: string; nowIso: string },
+	input: { row: D1PacedRestoreDrillSourceRow; token: string; nowIso: string },
 ) {
-	await db
+	const { row } = input
+	const repeat = row.lastInterruptedTable === (row.activeTable ?? '(chain)')
+	const failedChain = repeat && row.activeTable === null
+	const error = `interrupted-${row.activePhase}`
+	const tables = [...row.tables]
+	if (repeat && row.activeTable !== null) {
+		tables.push({
+			table: row.activeTable,
+			manifestCount: 0,
+			restoredCount: 0,
+			liveCount: null,
+			ok: false,
+			error,
+		})
+	}
+	const result = await db
 		.prepare(
 			`UPDATE dr_paced_restore_drill_sources
 			SET interrupted_count = interrupted_count + 1,
 				last_interrupted_table = COALESCE(active_table, '(chain)'),
-				active_table = NULL,
-				active_phase = NULL, updated_at = ?
-			WHERE day = ? AND database_id = ?`,
+				active_table = NULL, active_phase = NULL, updated_at = ?,
+				tables_json = ?, status = ?, error = ?, finished_at = ?
+			WHERE day = ? AND database_id = ? AND status = 'running'
+				AND active_table IS ? AND active_phase = ? AND interrupted_count = ?
+				AND ${sourceLeaseGuard}`,
 		)
-		.bind(input.nowIso, input.day, input.databaseId)
+		.bind(
+			input.nowIso,
+			JSON.stringify(tables),
+			failedChain ? 'failed' : 'running',
+			failedChain ? error : null,
+			failedChain ? input.nowIso : null,
+			row.day,
+			row.databaseId,
+			row.activeTable,
+			row.activePhase,
+			row.interruptedCount,
+			input.token,
+		)
 		.run()
+	requireDrillWrite(result)
 }
 
 export async function finishD1PacedRestoreDrillSource(
 	db: D1Database,
 	input: {
 		day: string
+		token: string
 		databaseId: string
 		status: 'passed' | 'failed'
 		tables: Array<D1PacedRestoreDrillTableProgress>
@@ -295,12 +375,12 @@ export async function finishD1PacedRestoreDrillSource(
 		nowIso: string
 	},
 ) {
-	await db
+	const result = await db
 		.prepare(
 			`UPDATE dr_paced_restore_drill_sources
 			SET status = ?, tables_json = ?, result_json = ?, error = ?, active_table = NULL,
 				active_phase = NULL, updated_at = ?, finished_at = ?
-			WHERE day = ? AND database_id = ?`,
+			WHERE day = ? AND database_id = ? AND ${sourceLeaseGuard}`,
 		)
 		.bind(
 			input.status,
@@ -311,14 +391,17 @@ export async function finishD1PacedRestoreDrillSource(
 			input.nowIso,
 			input.day,
 			input.databaseId,
+			input.token,
 		)
 		.run()
+	requireDrillWrite(result)
 }
 
 export async function finishD1PacedRestoreDrillRun(
 	db: D1Database,
 	input: {
 		day: string
+		token: string
 		status: 'passed' | 'failed'
 		sourcesTotal: number
 		sourcesOk: number
@@ -343,13 +426,13 @@ export async function finishD1PacedRestoreDrillRun(
 			}
 		})(),
 	})
-	await db
+	const result = await db
 		.prepare(
 			`UPDATE dr_paced_restore_drill_runs
 			SET status = ?, sources_total = ?, sources_ok = ?, report_key = ?,
 				error = ?, lease_token = NULL, lease_until = NULL, updated_at = ?,
 				finished_at = ?
-			WHERE day = ?`,
+			WHERE day = ? AND status = 'running' AND lease_token = ?`,
 		)
 		.bind(
 			input.status,
@@ -360,8 +443,10 @@ export async function finishD1PacedRestoreDrillRun(
 			input.nowIso,
 			input.nowIso,
 			input.day,
+			input.token,
 		)
 		.run()
+	requireDrillWrite(result)
 }
 
 export type D1PacedRestoreDrillProgress = {

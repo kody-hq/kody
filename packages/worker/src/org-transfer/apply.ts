@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { jobClaimBlocksOwnerTransfer } from '@kody-internal/shared/jobs/repo.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { requirePackageIdFromJobId } from '#worker/jobs/package-job-id.ts'
 import type { TransferReleaseReview } from '#worker/package-transfer/release-plan.ts'
@@ -25,6 +26,10 @@ import {
 import type { OrgTransferSealedColumns } from './reencrypt.ts'
 import type { OrgTransferSnapshot, OrgTransferOrg } from './snapshot.ts'
 import type { OrgTransferStorageApply } from './stage-storage.ts'
+import {
+	readOrgTransferJobFence,
+	stageOrgTransferJobs,
+} from './staging-journal.ts'
 import type {
 	OrgTransferMcpConnection,
 	OrgTransferPostCommitResult,
@@ -115,9 +120,10 @@ export type OrgTransferEffects = {
 		fromUserId: OwnerId
 		toUserId: OwnerId
 		jobs: Array<{ jobId: string; callerContextJson: string }>
-		transferId?: string
+		transferId: string
 		updatedAt: string
 	}): Promise<{ transferred: number }>
+	cleanupJobTransfer(input: { transferId: string; abort?: true }): Promise<void>
 	/**
 	 * Plans the wipe of members' personal connections pinned to the org's
 	 * moving OAuth apps: their grants are to this org, and the apps leave it
@@ -621,6 +627,17 @@ async function applyUnderLease(input: {
 	const planStarted = Date.now()
 	logOrgTransferPhase('under-lease plan start')
 	const cleanupOrphans = input.skipOrphans || scope?.cleanupOrphans === true
+	const jobFence = await readOrgTransferJobFence(
+		db,
+		from.id,
+		to.id,
+		stagedStorage && input.transferId
+			? {
+					transferId: input.transferId,
+					fingerprint: stagedStorage.manifest.fingerprint,
+				}
+			: undefined,
+	)
 	const {
 		plan,
 		summary,
@@ -647,8 +664,18 @@ async function applyUnderLease(input: {
 		storageCopies: plan.storageCopies.length,
 		bundleArtifacts: plan.moves.published_bundle_artifacts.length,
 	})
-	const runningJob = plan.jobs.find((job) => job.claim_token)
-	if (runningJob) refusals.push(runningTransferJobFinding(runningJob.id))
+	const nowIso = input.now().toISOString()
+	const runningJob = plan.jobs.find((job) =>
+		jobClaimBlocksOwnerTransfer(job, nowIso),
+	)
+	if (jobFence.pending)
+		refusals.push({
+			code: 'job_running',
+			table: 'jobs',
+			message:
+				'A previous job transfer is still being resolved. Retry after it finishes.',
+		})
+	else if (runningJob) refusals.push(runningTransferJobFinding(runningJob.id))
 	if (refusals.length === 0 && scope?.gate) {
 		const started = Date.now()
 		logOrgTransferPhase('under-lease scope gate start')
@@ -737,6 +764,7 @@ async function applyUnderLease(input: {
 	let backupKey: string | null = null
 	const compensations: Array<Compensation> = []
 	const storage: Array<StorageCopyResult> = []
+	let jobsJournal: Awaited<ReturnType<typeof stageOrgTransferJobs>> | undefined
 	let commitOutcomeUnknown = false
 	try {
 		const resealStarted = Date.now()
@@ -856,8 +884,8 @@ async function applyUnderLease(input: {
 			})
 		}
 		step = 'jobs_transfer'
+		let movingJobs: { transferId: string; fingerprint: string } | undefined
 		if (plan.jobs.length > 0) {
-			const updatedAt = input.now().toISOString()
 			const jobs = await Promise.all(
 				plan.jobs.map(async (job) => ({
 					jobId: job.id,
@@ -867,38 +895,40 @@ async function applyUnderLease(input: {
 					}),
 				})),
 			)
-			const transferId = stagedStorage
-				? await stagedStorage.recordJobUndo?.(
-						jobs.map((job, index) => ({
-							jobId: job.jobId,
-							previousContext: plan.jobs[index]!.callerContextJson,
-						})),
-					)
-				: undefined
-			if (stagedStorage && !transferId)
-				throw new Error('Missing staged job rollback journal.')
+			const undo = plan.jobs.map((job) => ({
+				jobId: job.id,
+				previousContext: job.callerContextJson,
+			}))
+			let transferId: string
+			if (stagedStorage) {
+				const stagedId = await stagedStorage.recordJobUndo?.(undo)
+				if (!stagedId) throw new Error('Missing staged job rollback journal.')
+				transferId = stagedId
+			} else {
+				jobsJournal = await stageOrgTransferJobs(db, {
+					from: from.id,
+					to: to.id,
+					fingerprint,
+					jobs: undo,
+				})
+				transferId = jobsJournal.transferId
+				// The jobs worker may commit the move even if its reply is lost.
+				compensations.push({
+					label: 'jobs',
+					run: () => effects.cleanupJobTransfer({ transferId, abort: true }),
+				})
+			}
+			movingJobs = {
+				transferId,
+				fingerprint: stagedStorage?.manifest.fingerprint ?? fingerprint,
+			}
 			await effects.transferJobs({
 				fromUserId: from.id,
 				toUserId: to.id,
 				jobs,
-				...(transferId ? { transferId } : {}),
-				updatedAt,
+				transferId,
+				updatedAt: input.now().toISOString(),
 			})
-			if (!transferId)
-				compensations.push({
-					label: 'jobs',
-					run: async () => {
-						await effects.transferJobs({
-							fromUserId: to.id,
-							toUserId: from.id,
-							jobs: plan.jobs.map((job) => ({
-								jobId: job.id,
-								callerContextJson: job.callerContextJson,
-							})),
-							updatedAt: input.now().toISOString(),
-						})
-					},
-				})
 		}
 
 		step = 'commit'
@@ -1017,16 +1047,18 @@ async function applyUnderLease(input: {
 			buildDurationMs: Date.now() - batchBuildStarted,
 		})
 		const batchStarted = Date.now()
+		const journal = stagedStorage ?? jobsJournal
 		try {
-			await db.batch(
-				stagedStorage
-					? [...stagedStorage.statements(), ...statements]
-					: statements,
-			)
+			// The account write leases prevent deletion but permit other transfers.
+			await db.batch([
+				jobFence.guard(movingJobs),
+				...(journal?.statements() ?? []),
+				...statements,
+			])
 		} catch (error) {
-			if (!stagedStorage) throw error
+			if (!journal) throw error
 			commitOutcomeUnknown = true
-			const committed = await stagedStorage.committed()
+			const committed = await journal.committed()
 			commitOutcomeUnknown = false
 			if (!committed) throw error
 		}
@@ -1066,6 +1098,12 @@ async function applyUnderLease(input: {
 
 	// The move is durable now: an unexpected failure here must still return
 	// the committed result and backup key.
+	if (jobsJournal)
+		await effects
+			.cleanupJobTransfer({ transferId: jobsJournal.transferId })
+			.catch((error: unknown) =>
+				reportHandledError('cleanup-committed-org-transfer-jobs', error),
+			)
 	const after = await effects
 		.afterCommit({
 			plan,

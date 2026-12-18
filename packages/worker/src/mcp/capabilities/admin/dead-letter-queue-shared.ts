@@ -7,6 +7,9 @@ import {
 } from '#worker/dead-letter/queues.ts'
 import type { ParkedDeadLetterMessage } from '#worker/dead-letter/store.ts'
 
+/** A crashed replay can be reclaimed or acknowledged after this interval. */
+export const deadLetterReplayStaleClaimMs = 5 * 60 * 1000
+
 export const deadLetterQueueNameSchema = z
 	.enum(deadLetterQueueNames)
 	.describe(

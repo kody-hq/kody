@@ -359,6 +359,9 @@ export function createEffects(input: {
 			calls.push(`transferJobs:${fromUserId}->${toUserId}:${jobs.length}`)
 			return { transferred: jobs.length }
 		},
+		cleanupJobTransfer: async ({ abort }) => {
+			calls.push(`cleanupJobTransfer:${abort ? 'abort' : 'commit'}`)
+		},
 		planAudit: (events) => {
 			const plans = events.map((event) =>
 				planOrgAuditOutbox(writer, {

@@ -38,7 +38,13 @@ URLs.
 
 The operator **Seal day** action enqueues workflow `kody-production-seal-day`
 (instance id `seal-day-<day>`) and redirects to `/seal-status`. The scheduled
-`sealRecentCompleteDays` scan is a synchronous `sealFullBackupDay` call.
+`sealRecentCompleteDays` scan is a synchronous `sealFullBackupDay` call. For
+days with more than 512 unique blobs, both sealers checkpoint each batch of up
+to 512 verified hashes in staging. Each write checks the previous ETag or
+creates the checkpoint if absent. This adds no requests on an uncontested scan.
+A conflict costs one extra R2 GET before retries, counted against the scheduled
+scan budget. The sealer can then skip batches already verified for the same hash
+list.
 
 ## Deploy
 

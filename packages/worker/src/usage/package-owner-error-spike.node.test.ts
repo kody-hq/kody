@@ -29,14 +29,17 @@ const {
 	refreshPackageOwnerErrorSpikes,
 } = await import('./package-owner-error-spike.ts')
 
-function window(input: {
-	errors: number
-	events: number
-}): PackageOwnerSpikeWindow {
+function window(
+	input: {
+		errors: number
+		events: number
+	},
+	endHour = 19,
+): PackageOwnerSpikeWindow {
 	return {
 		ownerId: 'owner-1',
-		windowStart: '2026-10-19T18:00:00.000Z',
-		windowEnd: '2026-10-19T19:00:00.000Z',
+		windowStart: new Date(Date.UTC(2026, 9, 19, endHour - 1)).toISOString(),
+		windowEnd: new Date(Date.UTC(2026, 9, 19, endHour)).toISOString(),
 		packages: [],
 		byMetric: [],
 		errors: input.errors,
@@ -120,7 +123,7 @@ test('ok→pending on trigger; alerted stays quiet; re-arm then re-alert', () =>
 
 	const stillHot = evaluatePackageOwnerSpikeTransition({
 		previous: delivered,
-		window: window({ errors: 30, events: 60 }),
+		window: window({ errors: 30, events: 60 }, 20),
 		now: new Date('2026-10-19T20:05:00.000Z'),
 	})
 	expect(stillHot.action).toBe('none')
@@ -129,27 +132,43 @@ test('ok→pending on trigger; alerted stays quiet; re-arm then re-alert', () =>
 
 	const healthy1 = evaluatePackageOwnerSpikeTransition({
 		previous: stillHot.next,
-		window: window({ errors: 2, events: 100 }),
+		window: window({ errors: 2, events: 100 }, 21),
 		now: new Date('2026-10-19T21:05:00.000Z'),
 	})
 	expect(healthy1.action).toBe('none')
 	expect(healthy1.next.status).toBe('alerted')
 	expect(healthy1.next.consecutiveHealthyWindows).toBe(1)
+	for (const hour of [21, 20]) {
+		expect(
+			evaluatePackageOwnerSpikeTransition({
+				previous: healthy1.next,
+				window: window({ errors: 2, events: 100 }, hour),
+				now: new Date(Date.UTC(2026, 9, 19, hour, 5)),
+			}),
+		).toEqual({ action: 'none', next: healthy1.next })
+	}
 
 	const healthy2 = evaluatePackageOwnerSpikeTransition({
 		previous: healthy1.next,
-		window: window({ errors: 1, events: 80 }),
+		window: window({ errors: 1, events: 80 }, 22),
 		now: new Date('2026-10-19T22:05:00.000Z'),
 	})
 	expect(healthy2.action).toBe('rearm')
 	expect(healthy2.next.status).toBe('ok')
 	expect(healthy2.next.spike).toBeNull()
 	expect(healthy2.next.alertedAt).toBeNull()
-	expect(healthy2.next.lastActivityAt).toBe('2026-10-19T19:00:00.000Z')
+	expect(healthy2.next.lastActivityAt).toBe('2026-10-19T22:00:00.000Z')
+	expect(
+		evaluatePackageOwnerSpikeTransition({
+			previous: healthy2.next,
+			window: spike,
+			now,
+		}),
+	).toEqual({ action: 'none', next: healthy2.next })
 
 	const again = evaluatePackageOwnerSpikeTransition({
 		previous: healthy2.next,
-		window: spike,
+		window: window(spike, 23),
 		now: new Date('2026-10-19T23:05:00.000Z'),
 	})
 	expect(again.action).toBe('alert')
@@ -167,19 +186,26 @@ test('pending retries independent of a quieter next window; abandons when aged o
 
 	const quietRetry = evaluatePackageOwnerSpikeTransition({
 		previous: pending,
-		window: window({ errors: 1, events: 100 }),
+		window: window({ errors: 1, events: 100 }, 20),
 		now: new Date('2026-10-19T20:05:00.000Z'),
 	})
 	expect(quietRetry.action).toBe('retry_alert')
 	expect(quietRetry.next.status).toBe('pending')
 	expect(quietRetry.next.spike?.errors).toBe(40)
+	expect(
+		evaluatePackageOwnerSpikeTransition({
+			previous: quietRetry.next,
+			window: window(spike, 20),
+			now: new Date('2026-10-19T20:05:00.000Z'),
+		}),
+	).toEqual({ action: 'none', next: quietRetry.next })
 
 	const expiredQuiet = evaluatePackageOwnerSpikeTransition({
 		previous: {
 			...pending,
 			pendingSince: '2026-10-18T18:00:00.000Z',
 		},
-		window: window({ errors: 1, events: 100 }),
+		window: window({ errors: 1, events: 100 }, 20),
 		now: new Date('2026-10-19T20:05:00.000Z'),
 	})
 	expect(expiredQuiet.action).toBe('none')
@@ -191,7 +217,7 @@ test('pending retries independent of a quieter next window; abandons when aged o
 			...pending,
 			pendingSince: '2026-10-18T18:00:00.000Z',
 		},
-		window: spike,
+		window: window(spike, 20),
 		now: new Date('2026-10-19T20:05:00.000Z'),
 	})
 	expect(expiredButHot.action).toBe('alert')
@@ -425,6 +451,19 @@ test('refresh persists pending on notify failure and retries after a quiet hour'
 	)
 	expect(stillPending?.status).toBe('pending')
 	expect(stillPending?.deliveryAttempts).toBe(2)
+	expect(stillPending?.lastWindowEnd).toBe('2026-10-19T20:00:00.000Z')
+	expect(stillPending?.lastActivityAt).toBe('2026-10-19T19:00:00.000Z')
+	const writes = kv.puts.length
+	const duplicateAlert = vi.fn(async () => {})
+	for (const hour of [20, 19]) {
+		await refreshPackageOwnerErrorSpikes({
+			env: envBase,
+			now: new Date(Date.UTC(2026, 9, 19, hour, 5)),
+			onAlert: duplicateAlert,
+		})
+	}
+	expect(duplicateAlert).not.toHaveBeenCalled()
+	expect(kv.puts).toHaveLength(writes)
 
 	const second = await refreshPackageOwnerErrorSpikes({
 		env: envBase,
@@ -509,6 +548,67 @@ test('refresh leaves out-of-sample alerted owners untouched when not re-arming',
 		)?.status,
 	).toBe('alerted')
 })
+
+test.each(['alerted', 'pending'] as const)(
+	'a repeated sample repairs the missing %s index without repeating delivery',
+	async (status) => {
+		consoleWarn.mockImplementation(() => {})
+		const kv = createMemoryKv()
+		const ownerId = 'owner-retry'
+		queryAnalyticsEngineSql.mockImplementation(
+			async (input: { query: string }) =>
+				input.query.includes('blob3 AS package_id')
+					? []
+					: [
+							{
+								owner_id: ownerId,
+								metric: 'job_run',
+								event_count: 100,
+								error_count: 40,
+							},
+						],
+		)
+		const onAlert = vi.fn(async () => {
+			if (status === 'pending') throw new Error('notification failed')
+		})
+		const sweep = () =>
+			refreshPackageOwnerErrorSpikes({
+				env: {
+					BUNDLE_ARTIFACTS_KV: kv,
+					APP_DB: {
+						prepare() {
+							return {
+								bind() {
+									return this
+								},
+								async all() {
+									return { results: [] }
+								},
+							}
+						},
+					} as unknown as D1Database,
+					USAGE_EVENTS: {} as AnalyticsEngineDataset,
+					CLOUDFLARE_ACCOUNT_ID: 'acct',
+					CLOUDFLARE_API_TOKEN: 'token',
+				},
+				now: new Date('2026-10-19T19:05:00.000Z'),
+				onAlert,
+			})
+		await sweep()
+		// The episode survived but the last write in the sweep did not.
+		kv.store.delete(packageOwnerErrorSpikeAlertedIndexKvKey)
+		kv.puts.length = 0
+		await sweep()
+		expect(kv.puts).toEqual([packageOwnerErrorSpikeAlertedIndexKvKey])
+		expect(
+			JSON.parse(kv.store.get(packageOwnerErrorSpikeAlertedIndexKvKey)!),
+		).toEqual([ownerId])
+		kv.puts.length = 0
+		await sweep()
+		expect(kv.puts).toEqual([])
+		expect(onAlert).toHaveBeenCalledTimes(1)
+	},
+)
 
 test('refresh writes the alerted-owner index once per sweep', async () => {
 	const kv = createMemoryKv()
