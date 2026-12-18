@@ -285,7 +285,8 @@ export async function armJobRowForEnablement(
 	})
 	const result = await db
 		.prepare(
-			`UPDATE jobs SET enabled = 1, disabled_reason = NULL, next_run_at = ?, updated_at = ?
+			`UPDATE jobs SET enabled = 1, disabled_reason = NULL, next_run_at = ?, updated_at = ?,
+				retry_scheduled_for = NULL, retry_count = 0
 			WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL
 				AND enabled = 0 AND claim_token IS NULL
 				AND created_at = ? AND updated_at = ? AND next_run_at = ?
@@ -1044,24 +1045,41 @@ export async function deleteJobRow(
 	return (result.meta.changes ?? 0) > 0
 }
 
-// A disabled or expired job may never get another scheduler tick to clear a
-// dead claim. Only take it over at a known lease boundary. Claim and renewal
-// always write UTC ISO timestamps with milliseconds.
+type JobTransferState = Pick<
+	JobRow,
+	| 'claim_token'
+	| 'lease_expires_at'
+	| 'retry_scheduled_for'
+	| 'enabled'
+	| 'expires_at'
+>
+
+// A runnable occurrence can already have completed one or more enablements.
+// Only its current owner's RunLog can replay those outcomes. Let that owner
+// finish the occurrence, including retries between claims.
 export function jobClaimBlocksOwnerTransfer(
-	job: Pick<JobRow, 'claim_token' | 'lease_expires_at'>,
+	job: JobTransferState,
 	nowIso: string,
 ) {
-	if (job.claim_token == null) return false
-	const expiry = job.lease_expires_at
+	if (job.claim_token == null && job.retry_scheduled_for == null) return false
+	if (job.claim_token != null) {
+		const lease = job.lease_expires_at
+		if (!lease || new Date(lease).toJSON() !== lease || lease > nowIso)
+			return true
+	}
+	if (job.enabled === 0) return false
+	const expiry = job.expires_at
 	return !expiry || new Date(expiry).toJSON() !== expiry || expiry > nowIso
 }
 
-// Repeat the preflight check in the ownership write. A claim could have
-// started or renewed between the snapshot and the batch.
-const transferableJobClaimSql = `(claim_token IS NULL OR (
+// Repeat the checks in the batch. Claim and renewal always write UTC ISO
+// timestamps with milliseconds. Never clear a live or unknown lease.
+const inactiveJobClaimSql = `(claim_token IS NULL OR (
 	strftime('%Y-%m-%dT%H:%M:%fZ', lease_expires_at) = lease_expires_at
 	AND lease_expires_at <= ?
 ))`
+const pendingOccurrenceSql =
+	'(claim_token IS NOT NULL OR retry_scheduled_for IS NOT NULL)'
 
 export async function transferJobRowsOwner(input: {
 	db: D1Database
@@ -1078,13 +1096,13 @@ export async function transferJobRowsOwner(input: {
 	const jobIds = input.jobs.map((job) => job.jobId)
 	const { results } = await input.db
 		.prepare(
-			`SELECT id, claim_token, lease_expires_at
+			`SELECT id, claim_token, lease_expires_at, retry_scheduled_for, enabled, expires_at
 			 FROM jobs
 			 WHERE user_id = ? AND deleted_at IS NULL
 			   AND id IN (SELECT value FROM json_each(?))`,
 		)
 		.bind(input.fromUserId, JSON.stringify(jobIds))
-		.all<Pick<JobRow, 'id' | 'claim_token' | 'lease_expires_at'>>()
+		.all<JobTransferState & { id: string }>()
 	const current = new Map((results ?? []).map((row) => [row.id, row]))
 	for (const { jobId } of input.jobs) {
 		const row = current.get(jobId)
@@ -1093,14 +1111,23 @@ export async function transferJobRowsOwner(input: {
 			throw new Error(`Job ${jobId} is running; retry.`)
 		}
 	}
+	// The expiry sweep may not have run yet. Switch off an expired pending
+	// occurrence so extending the expiry cannot revive the old slot. A later
+	// enable schedules a fresh one from the new owner's activation time.
 	await input.db.batch(
 		input.jobs.flatMap((job) => [
 			input.db
 				.prepare(
 					`UPDATE jobs
-					 SET user_id = ?, caller_context_json = ?, updated_at = ?, owner_transfer_id = ?,
-					   claim_token = NULL, running_since = NULL, lease_expires_at = NULL, claimed_scheduled_for = NULL
-					 WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND ${transferableJobClaimSql}
+					 SET user_id = ?, caller_context_json = ?, updated_at = MAX(updated_at, ?), owner_transfer_id = ?,
+					   enabled = CASE WHEN ${pendingOccurrenceSql} THEN 0 ELSE enabled END,
+					   disabled_reason = CASE WHEN enabled = 1 AND ${pendingOccurrenceSql} THEN ? ELSE disabled_reason END,
+					   claim_token = NULL, running_since = NULL, lease_expires_at = NULL, claimed_scheduled_for = NULL,
+					   retry_scheduled_for = NULL, retry_count = 0
+					 WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND ${inactiveJobClaimSql}
+					   AND (NOT ${pendingOccurrenceSql} OR enabled = 0 OR (
+					     strftime('%Y-%m-%dT%H:%M:%fZ', expires_at) = expires_at AND expires_at <= ?
+					   ))
 					   AND NOT EXISTS (SELECT 1 FROM job_owner_transfer_aborts WHERE transfer_id = ?)`,
 				)
 				.bind(
@@ -1108,8 +1135,10 @@ export async function transferJobRowsOwner(input: {
 					job.callerContextJson,
 					input.updatedAt,
 					input.transferId ?? null,
+					jobExpiredDisabledReason,
 					job.jobId,
 					input.fromUserId,
+					input.updatedAt,
 					input.updatedAt,
 					input.transferId ?? null,
 				),
@@ -1131,6 +1160,8 @@ export async function rollbackJobRowOwner(input: {
 	updatedAt: string
 }): Promise<void> {
 	const { db } = input
+	// An aborted cutover never moved the enablements. Return the occurrence to
+	// the original RunLog owner once the temporary owner's claim expires.
 	const [, , pending] = await db.batch<{ id: string }>([
 		db
 			.prepare(
@@ -1140,12 +1171,12 @@ export async function rollbackJobRowOwner(input: {
 		db
 			.prepare(
 				`UPDATE jobs
-			 SET user_id = ?, caller_context_json = ?, updated_at = ?, owner_transfer_id = NULL,
+			 SET user_id = ?, caller_context_json = ?, updated_at = MAX(updated_at, ?), owner_transfer_id = NULL,
 			   deleted_at = NULL, deleting_at = NULL,
 			   claim_token = NULL, running_since = NULL, lease_expires_at = NULL, claimed_scheduled_for = NULL,
 			   enabled = COALESCE(enabled_before_soft_delete, enabled), enabled_before_soft_delete = NULL
 			 WHERE id = ? AND owner_transfer_id = ? AND user_id = ?
-			   AND ${transferableJobClaimSql}`,
+			   AND ${inactiveJobClaimSql}`,
 			)
 			.bind(
 				input.toUserId,

@@ -945,15 +945,14 @@ test.each([false, true])(
 	},
 )
 
-test('job owner preflight admits an expired claim only after its lease ends', async () => {
+test('job owner preflight leaves runnable occurrences with their RunLog owner', async () => {
 	const { db } = await seed()
-	jobsMock.jobs = [
-		{
-			...packageJob(pkgA, 'nightly', 'src-alpha'),
-			claim_token: 'lost-claim',
-			lease_expires_at: now,
-		},
-	]
+	const job = {
+		...packageJob(pkgA, 'nightly', 'src-alpha'),
+		enabled: 1,
+		claim_token: 'lost-claim',
+		lease_expires_at: now,
+	}
 	const apply = (at: number) =>
 		runOrgResourceTransfer({
 			db,
@@ -968,9 +967,22 @@ test('job owner preflight admits an expired claim only after its lease ends', as
 				{ code: 'plan_drifted', message: 'Reached the next gate.' },
 			],
 		})
+	jobsMock.jobs = [job]
+	expect(
+		(await apply(Date.parse(now))).refusals.map(({ code }) => code),
+	).toEqual(['job_running'])
+	jobsMock.jobs = [{ ...job, claim_token: null, retry_scheduled_for: now }]
+	expect(
+		(await apply(Date.parse(now))).refusals.map(({ code }) => code),
+	).toEqual(['job_running'])
+	jobsMock.jobs = [{ ...job, enabled: 0 }]
 	expect(
 		(await apply(Date.parse(now) - 1)).refusals.map(({ code }) => code),
 	).toEqual(['job_running'])
+	expect(
+		(await apply(Date.parse(now))).refusals.map(({ code }) => code),
+	).toEqual(['plan_drifted'])
+	jobsMock.jobs = [{ ...job, expires_at: now }]
 	expect(
 		(await apply(Date.parse(now))).refusals.map(({ code }) => code),
 	).toEqual(['plan_drifted'])

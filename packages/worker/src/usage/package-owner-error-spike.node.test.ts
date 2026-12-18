@@ -549,6 +549,67 @@ test('refresh leaves out-of-sample alerted owners untouched when not re-arming',
 	).toBe('alerted')
 })
 
+test.each(['alerted', 'pending'] as const)(
+	'a repeated sample repairs the missing %s index without repeating delivery',
+	async (status) => {
+		consoleWarn.mockImplementation(() => {})
+		const kv = createMemoryKv()
+		const ownerId = 'owner-retry'
+		queryAnalyticsEngineSql.mockImplementation(
+			async (input: { query: string }) =>
+				input.query.includes('blob3 AS package_id')
+					? []
+					: [
+							{
+								owner_id: ownerId,
+								metric: 'job_run',
+								event_count: 100,
+								error_count: 40,
+							},
+						],
+		)
+		const onAlert = vi.fn(async () => {
+			if (status === 'pending') throw new Error('notification failed')
+		})
+		const sweep = () =>
+			refreshPackageOwnerErrorSpikes({
+				env: {
+					BUNDLE_ARTIFACTS_KV: kv,
+					APP_DB: {
+						prepare() {
+							return {
+								bind() {
+									return this
+								},
+								async all() {
+									return { results: [] }
+								},
+							}
+						},
+					} as unknown as D1Database,
+					USAGE_EVENTS: {} as AnalyticsEngineDataset,
+					CLOUDFLARE_ACCOUNT_ID: 'acct',
+					CLOUDFLARE_API_TOKEN: 'token',
+				},
+				now: new Date('2026-10-19T19:05:00.000Z'),
+				onAlert,
+			})
+		await sweep()
+		// The episode survived but the last write in the sweep did not.
+		kv.store.delete(packageOwnerErrorSpikeAlertedIndexKvKey)
+		kv.puts.length = 0
+		await sweep()
+		expect(kv.puts).toEqual([packageOwnerErrorSpikeAlertedIndexKvKey])
+		expect(
+			JSON.parse(kv.store.get(packageOwnerErrorSpikeAlertedIndexKvKey)!),
+		).toEqual([ownerId])
+		kv.puts.length = 0
+		await sweep()
+		expect(kv.puts).toEqual([])
+		expect(onAlert).toHaveBeenCalledTimes(1)
+	},
+)
+
 test('refresh writes the alerted-owner index once per sweep', async () => {
 	const kv = createMemoryKv()
 	queryAnalyticsEngineSql.mockImplementation(

@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import {
+	pacedD1NightModeKey,
 	pacedD1StagingDataPartKey,
 	pacedD1StagingNightMetaKey,
 	pacedD1ForceFullBaseRequestKey,
@@ -150,6 +151,97 @@ test('paced backup reuses observed versions, accepts a lost response and preserv
 		guarded.put('another', 'overwrite', { ifNoneMatch: '*' }),
 	).rejects.toBeInstanceOf(DrBackupPreconditionFailedError)
 	expect((await client.getText('another'))?.text).toBe('payload')
+})
+
+test.each(['conflicting writer', 'lost replacement response'] as const)(
+	'restore report recovers a %s on a conditional replacement',
+	async (race) => {
+		const { client } = createMemoryS3()
+		await client.put('report', 'interrupted')
+		let writes = 0
+		const guarded = guardDrBackupS3Writes(
+			{
+				...client,
+				async put(key, body, options) {
+					writes++
+					if (writes === 2) {
+						expect(options?.ifMatch).toBeTruthy()
+						// Either the previous holder arrives late or the replacement
+						// commits and its transport retries with the first ETag.
+						await client.put(
+							key,
+							race === 'conflicting writer' ? 'older' : body,
+							options,
+						)
+					}
+					return client.put(key, body, options)
+				},
+			},
+			{ assertHeld: async () => {} },
+		)
+		const result = await guarded.put('report', 'current')
+		const saved = await client.getText('report')
+		expect(saved?.text).toBe('current')
+		expect(result.etag).toBe(saved?.etag)
+		expect(writes).toBe(race === 'conflicting writer' ? 3 : 2)
+	},
+)
+
+test('replacement reports give up on continuing contention and never write after losing the lease', async () => {
+	for (const loseLease of [false, true]) {
+		const { client } = createMemoryS3()
+		await client.put('report', 'original')
+		let writes = 0
+		const guarded = guardDrBackupS3Writes(
+			{
+				...client,
+				async put(key, body, options) {
+					writes++
+					await client.put(key, 'racing-' + writes)
+					return client.put(key, body, options)
+				},
+			},
+			{
+				assertHeld: async () => {
+					if (loseLease && writes === 2) throw new D1PacedBackupLeaseLostError()
+				},
+			},
+		)
+		await expect(guarded.put('report', 'current')).rejects.toBeInstanceOf(
+			loseLease ? D1PacedBackupLeaseLostError : DrBackupPreconditionFailedError,
+		)
+		expect(writes).toBe(loseLease ? 2 : 3)
+	}
+})
+
+test('a legacy operator request made during rollback wins over an unstarted normal decision', async () => {
+	const { client } = createMemoryS3()
+	const env = createEnv({ DR_RESTORE_SECRET: 'restore-secret' })
+	// Schema discovery failed after saving normal mode. A rollback accepted
+	// a legacy force request before any source had started walking.
+	await client.put(
+		pacedD1NightModeKey(day),
+		JSON.stringify({ day, forceFullBase: false }),
+	)
+	await client.put(
+		pacedD1ForceFullBaseRequestKey(day),
+		JSON.stringify({ day, requestedAt: at('01:01').toISOString() }),
+	)
+	await runD1PacedBackupTick({
+		env,
+		now: at('01:05'),
+		s3: client,
+		day,
+		walkerOpts: fastWalker,
+	})
+	for (const key of [
+		pacedD1NightModeKey(day),
+		pacedD1StagingNightMetaKey(day, 'kody'),
+	]) {
+		expect(JSON.parse((await client.getText(key))!.text).forceFullBase).toBe(
+			true,
+		)
+	}
 })
 
 function forceFullBaseRequest(day: string, secret = 'restore-secret') {

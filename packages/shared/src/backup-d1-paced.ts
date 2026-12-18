@@ -340,8 +340,8 @@ export function pacedD1ForcesFullBase(day: string): boolean {
 }
 
 /**
- * Operator request to cut a full base on a weekday night. Read once when the
- * night starts, so it only applies to a night that has not started yet.
+ * Operator request to cut a full base on a weekday night. Older workers can
+ * write this before night metadata exists, even during a rollback.
  */
 export function pacedD1ForceFullBaseRequestKey(day: string): string {
 	assertBackupDay(day)

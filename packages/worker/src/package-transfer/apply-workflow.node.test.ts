@@ -834,12 +834,13 @@ test('apply scans beyond 4000 staying packages without widening credential pages
 	expect(steps.has('apply')).toBe(false)
 })
 
-test('apply with a completed dry-run job and an expired claim proceeds directly to the scan', async () => {
+test('apply with a completed dry run and a disabled job with an expired claim proceeds to the scan', async () => {
 	const expiredAt = '2026-10-05T00:00:00.000Z'
 	listJobsForUser.mockResolvedValueOnce([
 		{
 			id: 'fixture-job',
 			record: { sourceId: 'moving-source' },
+			enabled: 0,
 			claim_token: 'lost-claim',
 			lease_expires_at: expiredAt,
 		},
@@ -871,38 +872,47 @@ test('apply with a completed dry-run job and an expired claim proceeds directly 
 	expect(transfer).not.toHaveBeenCalled()
 })
 
-test('a running moving-package job refuses before the credential scan', async () => {
-	listJobsForUser.mockResolvedValueOnce([
-		{
-			id: 'fixture-job',
-			record: { sourceId: 'moving-source' },
-			claim_token: 'fixture-claim',
-		},
-	])
-	const { step, steps } = cachingStep()
-	const transfer = vi.fn<typeof runPackageTransfer>()
-	expect(
-		await runOrgTransferApply({
-			env: ownedEnv(),
-			instanceId: 'job',
-			payload: {
-				...combinedDryRun().payload,
-				expectedFingerprint: 'combined',
-				dryRunJobId: 'completed',
+test.each([
+	{ claim_token: 'fixture-claim' },
+	{ claim_token: 'lost-claim', lease_expires_at: '2026-10-05T00:00:00.000Z' },
+	{ claim_token: null, retry_scheduled_for: '2026-10-05T00:00:00.000Z' },
+])(
+	'an unsettled runnable job refuses before the credential scan (%j)',
+	async (pending) => {
+		listJobsForUser.mockResolvedValueOnce([
+			{
+				id: 'fixture-job',
+				record: { sourceId: 'moving-source' },
+				enabled: 1,
+				...pending,
 			},
-			step,
-			transfer,
-		}),
-	).toMatchObject({
-		outcome: 'refused',
-		refusals: [
-			{ code: 'job_running', message: 'Job fixture-job is running; retry.' },
-		],
-		scan: { pages: 0 },
-	})
-	expect([...steps.keys()]).toEqual(['plan'])
-	expect(transfer).not.toHaveBeenCalled()
-})
+		])
+		const { step, steps } = cachingStep()
+		const transfer = vi.fn<typeof runPackageTransfer>()
+		expect(
+			await runOrgTransferApply({
+				env: ownedEnv(),
+				instanceId: 'job',
+				payload: {
+					...combinedDryRun().payload,
+					expectedFingerprint: 'combined',
+					dryRunJobId: 'completed',
+				},
+				step,
+				transfer,
+				nowMs: () => Date.parse('2026-10-05T00:10:00.000Z'),
+			}),
+		).toMatchObject({
+			outcome: 'refused',
+			refusals: [
+				{ code: 'job_running', message: 'Job fixture-job is running; retry.' },
+			],
+			scan: { pages: 0 },
+		})
+		expect([...steps.keys()]).toEqual(['plan'])
+		expect(transfer).not.toHaveBeenCalled()
+	},
+)
 
 test.each([13, 103])(
 	'apply rechecks %i staying packages with one metadata page in flight',

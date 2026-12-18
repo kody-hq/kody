@@ -206,9 +206,9 @@ export type JobsStore = {
 		restoredAt: string
 	}): Promise<number>
 	/**
-	 * Move live jobs and rewrite their caller contexts in one batch. Clear
-	 * expired claims, but refuse the entire move if any job does not match
-	 * or has a claim with an active or unknown lease.
+	 * Move live jobs and rewrite their caller contexts in one batch. Runnable
+	 * claims and retries must settle under their current owner. Disabled or
+	 * expired jobs can move once they have no active or unknown lease.
 	 */
 	transferJobsOwner(input: {
 		fromUserId: string

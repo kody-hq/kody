@@ -31,11 +31,18 @@ mode for the day, or a source already has night metadata. The first writer to
 create the daily mode file decides which mode all sources use. The night keeps
 its weekday `daily` tier, and later delta nights chain back to it.
 
+An interrupted tick can leave a normal decision before it writes any night
+metadata. During a rollback, the older operator route can still accept a full
+base request for that day. On redeploy, the walker checks the original request
+key and upgrades the saved decision using its ETag before starting a walk. A new
+request after redeploy cannot change a normal decision.
+
 A replacement walker may find a staged part with different bytes. It writes a
 [digest-qualified copy](../../../packages/worker/src/dr/d1-paced-staging-parts.ts)
 under the same staging prefix. The saved checkpoint and table manifest select
 the correct parts. When rolling back to a walker that only reads the original
-keys, let any in-progress nights finish sealing first. The sealed format and
+keys, let any in-progress nights finish sealing first. Wait for running ticks to
+exit before accepting requests with the older worker. The sealed format and
 restore paths are unchanged.
 
 ### Agent seal API (`DR_OPS_SECRET`)

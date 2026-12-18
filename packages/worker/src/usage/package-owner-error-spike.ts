@@ -1039,8 +1039,19 @@ export async function refreshPackageOwnerErrorSpikes(input: {
 			window,
 			now,
 		})
-		// Skip KV writes as well as notifications for an already evaluated hour.
-		if (transition.next === previous) continue
+		if (transition.next === previous) {
+			// A previous sweep may have saved the episode but failed its
+			// final index write. Repair just the missing membership.
+			if (
+				previous &&
+				isIndexedSpikeStatus(previous.status) &&
+				!indexDraft.ownerIds.has(window.ownerId)
+			) {
+				indexDraft.ownerIds.add(window.ownerId)
+				indexDraft.dirty = true
+			}
+			continue
+		}
 		const outcome = await applyPackageOwnerSpikeTransition({
 			kv,
 			ownerId: window.ownerId,

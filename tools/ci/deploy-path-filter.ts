@@ -88,6 +88,7 @@ const publishBuilderFleetPaths = new Set([
 	'packages/shared/src/jobs/package-job-id.ts',
 	'packages/shared/src/jobs/package-job-schedule.ts',
 	'packages/shared/src/jobs/repo.ts',
+	'packages/shared/src/jobs/schedule.ts',
 	'packages/shared/src/jobs/storage-id.ts',
 	'packages/shared/src/jobs/store.ts',
 	'tools/build-publish-builder.mjs',

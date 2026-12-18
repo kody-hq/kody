@@ -96,23 +96,30 @@ export function guardDrBackupS3Writes(
 			}
 			// Preserve caller preconditions for sealed objects and cursor checks.
 			if (options?.ifMatch || options?.ifNoneMatch) return write(options)
-			try {
-				return await write(condition(versions.get(key)))
-			} catch (error) {
-				if (!(error instanceof DrBackupPreconditionFailedError)) throw error
-				// A timed-out PUT can succeed before its retry gets a 412. A
-				// replacement can also find part bytes from an interrupted walk.
-				// Only the current holder may accept or replace either one.
-				const current =
-					typeof body === 'string' ? await s3.getText(key) : await s3.head(key)
-				if (current && 'text' in current && current.text === body) {
-					await lease.assertHeld()
-					return remember(current)
+			let guard = condition(versions.get(key))
+			// Allow two replacements. A former holder may win the first race
+			// and a transport retry may lose the response to either attempt.
+			for (let attempt = 0; ; attempt++) {
+				try {
+					return await write(guard)
+				} catch (error) {
+					if (!(error instanceof DrBackupPreconditionFailedError)) throw error
+					const current =
+						typeof body === 'string'
+							? await s3.getText(key)
+							: await s3.head(key)
+					if (current && 'text' in current && current.text === body) {
+						await lease.assertHeld()
+						return remember(current)
+					}
+					if (
+						attempt >= 2 ||
+						(current && ('text' in current || current.exists) && !current.etag)
+					) {
+						throw error
+					}
+					guard = condition(current?.etag)
 				}
-				if (current && ('text' in current || current.exists) && !current.etag) {
-					throw error
-				}
-				return write(condition(current?.etag))
 			}
 		},
 	}

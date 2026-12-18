@@ -26,18 +26,25 @@ export async function choosePacedD1NightMode(
 		if (value?.day !== day || typeof value.forceFullBase !== 'boolean') {
 			throw new Error(`Invalid paced backup mode for ${day}`)
 		}
-		return value.forceFullBase
+		return { forceFullBase: value.forceFullBase, etag: decision.etag }
 	}
 	const chosen = await read()
-	if (chosen !== null) return chosen
-	const forceFullBase = !!requestedAt || (await s3.head(legacy)).exists
+	if (chosen?.forceFullBase) return true
+	// The previous worker can acknowledge a force request after a normal
+	// decision, before any source has metadata. Only that persisted request
+	// may upgrade a normal decision. A new operator request still gets 409.
+	const legacyRequested = (await s3.head(legacy)).exists
+	if (chosen && !legacyRequested) return false
+	if (chosen && !chosen.etag)
+		throw new Error(`Missing paced backup mode ETag for ${day}`)
+	const forceFullBase = !!requestedAt || legacyRequested
 	try {
 		await s3.put(
 			key,
 			`${JSON.stringify({ day, forceFullBase, requestedAt: requestedAt?.toISOString() })}\n`,
 			{
 				contentType: 'application/json',
-				ifNoneMatch: '*',
+				...(chosen?.etag ? { ifMatch: chosen.etag } : { ifNoneMatch: '*' }),
 			},
 		)
 		return forceFullBase
@@ -45,6 +52,6 @@ export async function choosePacedD1NightMode(
 		if (!(error instanceof DrBackupPreconditionFailedError)) throw error
 		const winner = await read()
 		if (winner === null) throw error
-		return winner
+		return winner.forceFullBase
 	}
 }
