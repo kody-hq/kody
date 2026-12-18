@@ -654,9 +654,9 @@ export function renderPanelContent(
 					/>
 					<p>
 						Then Instinct uses Kody from the CLI: <code>kody search</code> finds
-						what your account can do, and <code>kody execute --local</code> runs
-						it with your connected accounts. If Instinct adds remote MCP
-						support, it can connect to <code>{mcpServerUrl}</code> instead.
+						what your account can do, and <code>kody execute</code> runs it with
+						your connected accounts. If Instinct adds remote MCP support, it can
+						connect to <code>{mcpServerUrl}</code> instead.
 					</p>
 				</>
 			)

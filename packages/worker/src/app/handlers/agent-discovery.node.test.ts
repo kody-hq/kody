@@ -67,7 +67,7 @@ test('agent-skills index includes kody-cli with a matching body digest', async (
 	const skill = getAgentSkill('kody-cli')
 	expect(skill).not.toBeNull()
 	expect(cli?.digest).toBe(`sha256:${await sha256Hex(skill!.body)}`)
-	expect(skill!.body).toMatch(/execute --local/)
+	expect(skill!.body).toMatch(/execute/)
 	expect(skill!.body).toMatch(/cliCredentialBootstrap/)
 	expect(agentSkills.some((entry) => entry.name === 'kody-cli')).toBe(true)
 

@@ -44,6 +44,21 @@ const workerdDownloadRetryDelayMs = 1_000
 
 export type WorkerdTarget = keyof typeof workerdAssetDigests
 
+export class WorkerdEnvironmentError extends Error {}
+
+export async function ensureExecuteWorkerdBinary(
+	input: Parameters<typeof ensureWorkerdBinary>[0],
+): Promise<string> {
+	try {
+		return await ensureWorkerdBinary(input)
+	} catch (error) {
+		throw new WorkerdEnvironmentError(
+			error instanceof Error ? error.message : String(error),
+			{ cause: error },
+		)
+	}
+}
+
 export function workerdTargetFor(
 	platform: NodeJS.Platform = process.platform,
 	arch: string = process.arch,
@@ -59,7 +74,7 @@ export function workerdTargetFor(
 	const cpu = arch === 'x64' ? '64' : arch === 'arm64' ? 'arm64' : null
 	if (!os || !cpu) {
 		throw new Error(
-			`execute --local supports Linux, macOS, and Windows on x64 or arm64 (this machine is ${platform}-${arch}).`,
+			`Local workerd supports Linux, macOS, and Windows on x64 or arm64 (this machine is ${platform}-${arch}).`,
 		)
 	}
 	// workerd ships no Windows arm64 build; Windows on Arm runs the x64 one under emulation.

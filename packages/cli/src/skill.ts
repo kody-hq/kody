@@ -11,9 +11,9 @@ export const hostedSkillName = 'kody-cli'
 const skillFrontmatter = `---
 name: kody
 description: >
-  Install and bootstrap the Kody CLI, then prefer \`execute --local\` when Node
-  and a shell are available. Use when the person mentions Kody or wants local
-  execute instead of hosted Worker compute days.
+  Install and bootstrap the Kody CLI, then prefer \`execute\` when Node and a
+  shell are available. Use when the person mentions Kody or wants local execute
+  instead of hosted Worker compute days.
 ---
 
 `

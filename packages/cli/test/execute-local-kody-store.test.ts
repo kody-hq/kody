@@ -106,7 +106,6 @@ export default {
 				const code = await runCli(
 					[
 						'execute',
-						'--local',
 						'--target',
 						'mock',
 						...source,
@@ -208,7 +207,6 @@ export default {
 				await runCli(
 					[
 						'execute',
-						'--local',
 						'--target',
 						'mock',
 						'--invoke',

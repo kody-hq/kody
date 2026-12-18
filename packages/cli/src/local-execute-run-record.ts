@@ -1,4 +1,7 @@
-import { capabilityProxyUrl } from './capability-proxy.js'
+import {
+	assertTokenSafeApiUrl,
+	capabilityProxyUrl,
+} from './capability-proxy.js'
 import { cliApiHeaders } from './client-telemetry.js'
 import type { ToolCallResult } from './tool-result.js'
 
@@ -63,7 +66,7 @@ function resultErrorMessage(result: ToolCallResult): string | undefined {
 }
 
 /**
- * Report `kody execute --local` as a run that ran on this machine: begin a
+ * Report local CLI execute as a run that ran on this machine: begin a
  * RunLog record (`ranOn.kind` `local`) before the module runs and finish it
  * with the outcome. Reporting is best effort and never changes the result.
  */
@@ -71,12 +74,13 @@ export async function withLocalExecuteRunRecord<T extends ToolCallResult>(
 	client: LocalExecuteRunRecordClient,
 	run: () => Promise<T>,
 ): Promise<T> {
+	assertTokenSafeApiUrl(client.apiUrl)
 	let warned = false
 	const warn = (error: unknown) => {
 		if (warned) return
 		warned = true
 		client.onWarning?.(
-			`Could not report this --local run to Kody Activity (${error instanceof Error ? error.message : String(error)}). The run is unaffected.`,
+			`Could not report this local run to Kody Activity (${error instanceof Error ? error.message : String(error)}). The run is unaffected.`,
 		)
 	}
 	let runId: string | null = null

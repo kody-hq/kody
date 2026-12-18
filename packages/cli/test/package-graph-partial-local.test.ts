@@ -208,13 +208,7 @@ test(
 	'prod: partial-local entry resolves self export from the working tree and its published dep from package-graph',
 	{ timeout: 180_000 },
 	async () => {
-		const result = await run([
-			'--local',
-			'--target',
-			'prod',
-			'--file',
-			'entry-partial.ts',
-		])
+		const result = await run(['--target', 'prod', '--file', 'entry-partial.ts'])
 		assert.equal(result.code, 0, result.stderr)
 		const body = JSON.parse(result.stdout)
 		assert.equal(body.isError, false)
@@ -246,13 +240,7 @@ test(
 	'prod: a fully local graph loads the gateway shim before the unpublished working-tree entry',
 	{ timeout: 180_000 },
 	async () => {
-		const result = await run([
-			'--local',
-			'--target',
-			'prod',
-			'--file',
-			'entry-local.ts',
-		])
+		const result = await run(['--target', 'prod', '--file', 'entry-local.ts'])
 		assert.equal(result.code, 0, result.stderr)
 		const body = JSON.parse(result.stdout)
 		assert.equal(body.isError, false)
@@ -271,13 +259,7 @@ test(
 	{ timeout: 180_000 },
 	async () => {
 		omitAliases = true
-		const result = await run([
-			'--local',
-			'--target',
-			'prod',
-			'--file',
-			'entry-partial.ts',
-		])
+		const result = await run(['--target', 'prod', '--file', 'entry-partial.ts'])
 		assert.equal(result.code, 1)
 		assert.notEqual(result.stdout.trim(), '', 'stdout must carry JSON')
 		const body = JSON.parse(result.stdout)
@@ -299,13 +281,7 @@ test(
 	{ timeout: 180_000 },
 	async () => {
 		tooLargeImports.add('kody:@local/demo/helper')
-		const result = await run([
-			'--local',
-			'--target',
-			'prod',
-			'--file',
-			'entry-partial.ts',
-		])
+		const result = await run(['--target', 'prod', '--file', 'entry-partial.ts'])
 		assert.equal(result.code, 1)
 		const error = JSON.parse(result.stdout).structuredContent.error
 		assert.equal(error.code, 'package_graph_too_large')

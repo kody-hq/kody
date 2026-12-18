@@ -26,7 +26,7 @@ import {
 } from './workspace-dashboard-styles.ts'
 
 const runLocationsCountsTooltip =
-	'Top-level runs from the last 7 UTC days, counted where they finished. If a context was offline, busy, or declined, the run counts on Kody cloud and the context row notes the fallback. CLI --local is kody execute --local on your machine. Package exports and child runs are excluded.'
+	'Top-level runs from the last 7 UTC days, counted where they finished. If a context was offline, busy, or declined, the run counts on Kody cloud and the context row notes the fallback. Local CLI is kody execute running on your machine. Package exports and child runs are excluded.'
 
 const fallbackPhrase = {
 	offline: 'was offline',
@@ -46,7 +46,7 @@ export function runLocationsCaption(locations: RunLocations) {
 		return `${runs}. Contexts are listed by how many ran there. Kody cloud is always last.`
 	}
 	const where =
-		locations.local.runs > 0 ? 'Kody cloud and CLI --local' : 'Kody cloud'
+		locations.local.runs > 0 ? 'Kody cloud and Local CLI' : 'Kody cloud'
 	if (locations.contextsUnavailable) return `${runs} on ${where}.`
 	return `${runs} on ${where}. Add an execution context to run on a machine of yours.`
 }
@@ -195,7 +195,7 @@ function LocalCallout() {
 				{renderIcon('code', { size: '1rem' })}
 			</span>
 			<span>
-				<code>kody execute --local</code> runs code on your machine, without
+				<code>kody execute</code> runs on your machine by default, without
 				registering an execution context.{' '}
 				<TextLink href="/docs/local-execute">
 					Read the local execute guide
@@ -304,7 +304,7 @@ export function RunLocationsPanel({
 						</Button>
 					</div>
 				) : null}
-				<ul css={[listCss, footerCss]} aria-label="Kody cloud and CLI --local">
+				<ul css={[listCss, footerCss]} aria-label="Kody cloud and Local CLI">
 					{locations.local.runs > 0 ? (
 						<LocationRow row={locations.local} {...rowProps} />
 					) : (

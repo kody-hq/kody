@@ -59,7 +59,7 @@ test('installSkill --project writes into the current workspace', async () => {
 
 test('installSkill prefers the hosted kody-cli skill when reachable', async () => {
 	const home = mkdtempSync(join(tmpdir(), 'kody-skill-hosted-'))
-	const hostedBody = '# Kody CLI\n\nPrefer execute --local.\n'
+	const hostedBody = '# Kody CLI\n\nPrefer execute.\n'
 	const digest = sha256Digest(hostedBody)
 	const fetchImpl: typeof fetch = async (input) => {
 		const url = String(input)
@@ -169,7 +169,7 @@ test('fetchHostedKodyCliSkill rejects a body that does not match the index diges
 test('bundled skill stub points at the hosted kody-cli skill', () => {
 	const stub = readFileSync(sourcePath, 'utf8')
 	assert.match(stub, /\.well-known\/agent-skills\/kody-cli\/SKILL\.md/)
-	assert.match(stub, /execute --local/)
+	assert.match(stub, /execute/)
 	assert.match(stub, /cliCredentialBootstrap/)
 })
 

@@ -1209,7 +1209,7 @@ function describePackageGraphFailure(
 	if (status === 404) {
 		return new LocalPackageGraphError(
 			`Local execute cannot resolve saved package imports (${importList}): Kody has no package-graph endpoint at ${url.pathname} yet. ` +
-				`The CLI will not silently fall back to cloud kody.execute for --local. ` +
+				`The CLI will not silently fall back to cloud kody.execute. ` +
 				`Platform work: ${localPackageGraphPlatformIssueUrl}.${detail}`,
 			{ status, code: code ?? 'not_found' },
 		)

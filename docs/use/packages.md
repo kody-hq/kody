@@ -287,10 +287,10 @@ await resend.fetch('/emails', { method: 'POST', body: JSON.stringify(email) })
   [shared packages for many accounts](../guides/shared-packages.md)). A pick
   with no provider opens with a `hint` to set one. A pick grants nothing; it
   chooses only among credentials you can Use.
-- A client works only in the run that opened it. Under `kody execute --local`,
-  published `kody:@…` modules and ad hoc / unpublished `--code` / `--file`
-  modules both use `credential` / `credentials` from `kody:runtime` with the
-  same CapabilityProxy resolution and gateway placement as hosted (secret values
+- A client works only in the run that opened it. Under `kody execute`, published
+  `kody:@…` modules and ad hoc / unpublished `--code` / `--file` modules both
+  use `credential` / `credentials` from `kody:runtime` with the same
+  CapabilityProxy resolution and gateway placement as hosted (secret values
   never enter local workerd). A CLI whose host `kody:runtime` does not export
   `credential` / `credentials` fails at import time — upgrade `@kodycodes/cli`.
   See the
@@ -555,8 +555,8 @@ plus Kody's). A write past a limit stores nothing.
 
 Keep values well under 8 MiB (split JSON across rows or keys; bind parameters
 instead of inlining). Plan limits count every bucket, job and open repo session.
-HTTP calls (`storageQuery` over `/v1`, `kody execute --local`) cap bodies at 5
-MiB (`Request body exceeds 5242880 bytes.`). The local mock (`--target mock`,
+HTTP calls (`storageQuery` over `/v1`, `kody execute`) cap bodies at 5 MiB
+(`Request body exceeds 5242880 bytes.`). The local mock (`--target mock`,
 `kody dev`) uses Node SQLite without DO value, statement or parameter limits, so
 test large writes hosted.
 

@@ -561,10 +561,9 @@ test('runCli --json prints sent:false on connect-phase Open API failures', async
 	assert.match(body.message, /The request was not sent/)
 })
 
-test('resolveCommand parses execute --local flags', () => {
+test('resolveCommand parses execute flags', () => {
 	const { values } = resolveCommand([
 		'execute',
-		'--local',
 		'--allow-private-network',
 		'--token',
 		'tok',
@@ -573,7 +572,6 @@ test('resolveCommand parses execute --local flags', () => {
 		'--file',
 		'mod.js',
 	])
-	assert.equal(values.local, true)
 	assert.equal(values['allow-private-network'], true)
 	assert.equal(values.token, 'tok')
 	assert.equal(values['api-url'], 'http://localhost:8787')
@@ -581,34 +579,37 @@ test('resolveCommand parses execute --local flags', () => {
 
 test('unknown --code-file is rejected and suggests --file', () => {
 	assert.throws(
-		() => resolveCommand(['execute', '--local', '--code-file', 'mod.js']),
+		() => resolveCommand(['execute', '--code-file', 'mod.js']),
 		/--code-file.*--file/,
 	)
 	assert.throws(
-		() =>
-			resolveCommand(['execute', '--local', '--file', '--code-file', 'mod.js']),
+		() => resolveCommand(['execute', '--file', '--code-file', 'mod.js']),
 		/--code-file.*--file/,
 	)
 	assert.equal(
-		resolveCommand(['execute', '--local', '--file=--code-file']).values.file,
+		resolveCommand(['execute', '--file=--code-file']).values.file,
 		'--code-file',
+	)
+})
+
+test('execute rejects removed --local with migration guidance', () => {
+	assert.throws(
+		() => resolveCommand(['execute', '--local']),
+		/Unknown option "--local".*omit it to run locally or pass --remote/,
 	)
 })
 
 test('unknown flags write a usage error to stderr and do not run the module path', async () => {
 	let stdout = ''
 	let stderr = ''
-	const code = await runCli(
-		['execute', '--local', '--code-file', '/tmp/m.js'],
-		{
-			stdout: (text) => {
-				stdout += text
-			},
-			stderr: (text) => {
-				stderr += text
-			},
+	const code = await runCli(['execute', '--code-file', '/tmp/m.js'], {
+		stdout: (text) => {
+			stdout += text
 		},
-	)
+		stderr: (text) => {
+			stderr += text
+		},
+	})
 	assert.equal(code, 1)
 	assert.equal(stdout, '')
 	assert.match(stderr, /Unknown option "--code-file"/)
@@ -617,16 +618,22 @@ test('unknown flags write a usage error to stderr and do not run the module path
 	assert.doesNotMatch(stderr, /workerd/)
 })
 
-test('allow-private-network is limited to execute --local', async () => {
+test('allow-private-network is limited to local execute', async () => {
 	let stderr = ''
 	const code = await runCli(
-		['execute', '--allow-private-network', '--code', 'export default () => 1'],
+		[
+			'execute',
+			'--remote',
+			'--allow-private-network',
+			'--code',
+			'export default () => 1',
+		],
 		{ stdout: () => {}, stderr: (text) => (stderr += text) },
 	)
 	assert.equal(code, 1)
 	assert.match(
 		stderr,
-		/--allow-private-network can only be used with execute --local, execute --target mock, or kody dev/,
+		/--allow-private-network can only be used with local execute or kody dev/,
 	)
 })
 
@@ -833,7 +840,7 @@ test('resolveLocalExecuteBearer fails clearly when neither login nor token is av
 						throw new Error('Not logged in')
 					},
 				}),
-			/execute --local: not authenticated[\s\S]*cliCredentialBootstrap[\s\S]*cli_command[\s\S]*never ask a human to paste a token[\s\S]*kody login[\s\S]*tokenCreate/,
+			/Local execute: not authenticated[\s\S]*cliCredentialBootstrap[\s\S]*cli_command[\s\S]*never ask a human to paste a token[\s\S]*kody login[\s\S]*tokenCreate/,
 		)
 	})
 })
@@ -1036,7 +1043,7 @@ async function startApiStub(
 	}
 }
 
-test('execute with --token (no --local) posts /v1/execute and never requires login', async () => {
+test('execute with --token --remote posts /v1/execute and never requires login', async () => {
 	const previousMcpUrl = process.env.KODY_MCP_URL
 	process.env.KODY_MCP_URL = 'http://127.0.0.1:9/unreachable-mcp'
 	const api = await startApiStub(() => ({
@@ -1049,6 +1056,7 @@ test('execute with --token (no --local) posts /v1/execute and never requires log
 		const code = await runCli(
 			[
 				'execute',
+				'--remote',
 				'--token',
 				'tok',
 				'--api-url',
@@ -1081,6 +1089,137 @@ test('execute with --token (no --local) posts /v1/execute and never requires log
 	})
 })
 
+const executeRoutingCases = [
+	{ flags: ['--context', 'laptop'], routing: { context: 'laptop' } },
+	{
+		flags: ['--chain', 'laptop,cloud'],
+		routing: { chain: ['laptop', 'cloud'] },
+	},
+	{ flags: ['--fallback', 'chain'], routing: { fallback: 'chain' } },
+	{ flags: ['--requires', 'fs,lan'], routing: { requires: ['fs', 'lan'] } },
+]
+
+test('each routing flag opts execute into remote routing', async () => {
+	const api = await startApiStub(() => ({ status: 200, body: { ok: true } }))
+	const source = 'export default () => 1'
+	try {
+		for (const [index, { flags, routing }] of executeRoutingCases.entries()) {
+			let stderr = ''
+			const code = await runCli(
+				[
+					'execute',
+					...flags,
+					'--api-url',
+					api.apiUrl,
+					'--token',
+					'tok',
+					'--code',
+					source,
+				],
+				{ stdout: () => {}, stderr: (text) => (stderr += text) },
+			)
+			assert.equal(code, 0, stderr)
+			assert.equal(api.requests[index]?.url, '/v1/execute')
+			assert.deepEqual(JSON.parse(api.requests[index]!.body), {
+				code: source,
+				...routing,
+			})
+		}
+	} finally {
+		await api.close()
+	}
+})
+
+test('mock execute rejects remote and routing flags for both target selectors', async () => {
+	for (const target of ['flag', 'env']) {
+		const previous = process.env.KODY_TARGET
+		try {
+			if (target === 'env') process.env.KODY_TARGET = 'mock'
+			const targetFlags = target === 'flag' ? ['--target', 'mock'] : []
+			for (const flags of [
+				['--remote'],
+				...executeRoutingCases.map(({ flags }) => flags),
+			]) {
+				let stderr = ''
+				const code = await runCli(
+					[
+						'execute',
+						...targetFlags,
+						...flags,
+						'--code',
+						'export default () => 1',
+					],
+					{ stdout: () => {}, stderr: (text) => (stderr += text) },
+				)
+				assert.equal(code, 1)
+				assert.match(stderr, /mock target only supports local execute/)
+			}
+		} finally {
+			if (previous === undefined) delete process.env.KODY_TARGET
+			else process.env.KODY_TARGET = previous
+		}
+	}
+})
+
+test('default execute accepts private networking and reports an unavailable workerd without remote fallback', async () => {
+	const previous = process.env.KODY_WORKERD_PATH
+	process.env.KODY_WORKERD_PATH = '/nonexistent/kody-workerd'
+	const api = await startApiStub(() => ({
+		status: 200,
+		body: { modules: [] },
+	}))
+	let stderr = ''
+	try {
+		const code = await runCli(
+			[
+				'execute',
+				'--allow-private-network',
+				'--token',
+				'tok',
+				'--api-url',
+				api.apiUrl,
+				'--code',
+				'export default () => 1',
+			],
+			{ stdout: () => {}, stderr: (text) => (stderr += text) },
+		)
+		assert.equal(code, 1)
+		assert.match(
+			stderr,
+			/Could not start workerd.*Pass --remote to run on Kody/s,
+		)
+		assert.ok(!api.requests.some(({ url }) => url === '/v1/execute'))
+	} finally {
+		await api.close()
+		if (previous === undefined) delete process.env.KODY_WORKERD_PATH
+		else process.env.KODY_WORKERD_PATH = previous
+	}
+})
+
+test('default execute reports a disconnected API as a local setup failure', async () => {
+	const api = await startApiStub(() => ({ status: 200, body: {} }))
+	await api.close()
+	let stdout = ''
+	let stderr = ''
+	const code = await runCli(
+		[
+			'execute',
+			'--json',
+			'--token',
+			'tok',
+			'--api-url',
+			api.apiUrl,
+			'--code',
+			'export default () => 1',
+		],
+		{ stdout: (text) => (stdout += text), stderr: (text) => (stderr += text) },
+	)
+	assert.equal(code, 1)
+	assert.match(stderr, /Pass --remote to run on Kody/)
+	assert.match(stdout, /"moduleRan":\s*false/)
+	assert.match(stdout, /Pass --remote to run on Kody/)
+})
+
 test('execute treats a lone positional module path like --file', async () => {
 	const dir = await mkdtemp(join(tmpdir(), 'kody-positional-file-'))
 	const modulePath = join(dir, 'tick.ts')
@@ -1093,7 +1232,15 @@ test('execute treats a lone positional module path like --file', async () => {
 	let stderr = ''
 	try {
 		const code = await runCli(
-			['execute', '--token', 'tok', '--api-url', api.apiUrl, modulePath],
+			[
+				'execute',
+				'--remote',
+				'--token',
+				'tok',
+				'--api-url',
+				api.apiUrl,
+				modulePath,
+			],
 			{ stdout: () => {}, stderr: (text) => (stderr += text) },
 		)
 		assert.equal(code, 0, stderr)
@@ -1170,7 +1317,7 @@ test('execute without token or login prompts clearly', async () => {
 		let stderr = ''
 		try {
 			const code = await runCli(
-				['execute', '--code', 'export default () => 1'],
+				['execute', '--remote', '--code', 'export default () => 1'],
 				{
 					stdout: () => {},
 					stderr: (text) => (stderr += text),
@@ -1192,7 +1339,7 @@ test('execute without token or login prompts clearly', async () => {
 	})
 })
 
-test('execute --local without token or login fails clearly', async () => {
+test('Local execute without token or login fails clearly', async () => {
 	const previousToken = process.env.KODY_API_TOKEN
 	const previousXdg = process.env.XDG_CONFIG_HOME
 	const xdg = mkdtempSync(join(tmpdir(), 'kody-cli-no-login-'))
@@ -1203,7 +1350,6 @@ test('execute --local without token or login fails clearly', async () => {
 		const code = await runCli(
 			[
 				'execute',
-				'--local',
 				'--mcp-url',
 				'https://no-login-test.invalid/mcp',
 				'--api-url',
@@ -1220,7 +1366,7 @@ test('execute --local without token or login fails clearly', async () => {
 		if (previousXdg === undefined) delete process.env.XDG_CONFIG_HOME
 		else process.env.XDG_CONFIG_HOME = previousXdg
 	}
-	assert.match(stderr, /execute --local: not authenticated/)
+	assert.match(stderr, /Local execute: not authenticated/)
 	assert.match(stderr, /cliCredentialBootstrap/)
 	assert.match(stderr, /cli_command/)
 	assert.match(stderr, /never ask a human to paste a token/)
@@ -1229,7 +1375,7 @@ test('execute --local without token or login fails clearly', async () => {
 	assert.doesNotMatch(stderr, /workerd did not start|Could not start workerd/)
 })
 
-test('execute --local with login (no API token) sends OAuth access token as Bearer', async () => {
+test('Local execute with login (no API token) sends OAuth access token as Bearer', async () => {
 	const previousToken = process.env.KODY_API_TOKEN
 	const previousXdg = process.env.XDG_CONFIG_HOME
 	const previousMcpUrl = process.env.KODY_MCP_URL
@@ -1253,7 +1399,6 @@ test('execute --local with login (no API token) sends OAuth access token as Bear
 		const code = await runCli(
 			[
 				'execute',
-				'--local',
 				'--mcp-url',
 				mcpUrl,
 				'--api-url',
@@ -1273,7 +1418,7 @@ test('execute --local with login (no API token) sends OAuth access token as Bear
 		if (previousMcpUrl === undefined) delete process.env.KODY_MCP_URL
 		else process.env.KODY_MCP_URL = previousMcpUrl
 	}
-	// The --local run record begin goes first with the same bearer as the run.
+	// The local run record begin goes first with the same bearer as the run.
 	assert.deepEqual(
 		api.requests.map((request) => [
 			new URL(request.url, api.apiUrl).pathname.endsWith(
@@ -1290,7 +1435,7 @@ test('execute --local with login (no API token) sends OAuth access token as Bear
 	assert.equal(stderr.includes(credentials.accessToken), false)
 })
 
-test('execute --local prefers --token over a stored login session', async () => {
+test('Local execute prefers --token over a stored login session', async () => {
 	const previousToken = process.env.KODY_API_TOKEN
 	const previousXdg = process.env.XDG_CONFIG_HOME
 	const previousMcpUrl = process.env.KODY_MCP_URL
@@ -1319,7 +1464,6 @@ test('execute --local prefers --token over a stored login session', async () => 
 		const code = await runCli(
 			[
 				'execute',
-				'--local',
 				'--token',
 				'kody_at_explicit',
 				'--mcp-url',
@@ -1341,7 +1485,7 @@ test('execute --local prefers --token over a stored login session', async () => 
 		if (previousMcpUrl === undefined) delete process.env.KODY_MCP_URL
 		else process.env.KODY_MCP_URL = previousMcpUrl
 	}
-	// The --local run record begin goes first with the same bearer as the run.
+	// The local run record begin goes first with the same bearer as the run.
 	assert.deepEqual(
 		api.requests.map((request) => [
 			new URL(request.url, api.apiUrl).pathname.endsWith(
@@ -1380,14 +1524,14 @@ test('execute token paths surface feature_disabled and insufficient_scope', asyn
 		pattern: RegExp
 	}> = [
 		{
-			args: ['execute', '--local', '--token', 'tok', ...moduleArgs],
+			args: ['execute', '--token', 'tok', ...moduleArgs],
 			statusBody: {
 				error: { code: 'feature_disabled', message: 'local-execute is off' },
 			},
 			pattern: /feature_disabled[\s\S]*local-execute/,
 		},
 		{
-			args: ['execute', '--local', '--token', 'tok', ...moduleArgs],
+			args: ['execute', '--token', 'tok', ...moduleArgs],
 			statusBody: {
 				error: {
 					code: 'insufficient_scope',
@@ -1399,14 +1543,14 @@ test('execute token paths surface feature_disabled and insufficient_scope', asyn
 				/insufficient_scope[\s\S]*cliCredentialBootstrap[\s\S]*tokenCreate[\s\S]*local-execute/,
 		},
 		{
-			args: ['execute', '--token', 'tok', ...moduleArgs],
+			args: ['execute', '--remote', '--token', 'tok', ...moduleArgs],
 			statusBody: {
 				error: { code: 'feature_disabled', message: 'local-execute is off' },
 			},
 			pattern: /feature_disabled[\s\S]*local-execute/,
 		},
 		{
-			args: ['execute', '--token', 'tok', ...moduleArgs],
+			args: ['execute', '--remote', '--token', 'tok', ...moduleArgs],
 			statusBody: {
 				error: {
 					code: 'insufficient_scope',
@@ -1436,19 +1580,16 @@ test('execute token paths surface feature_disabled and insufficient_scope', asyn
 	}
 })
 
-test('execute --local --invoke rejects non-package export keys outside a package', async () => {
+test('Local execute --invoke rejects non-package export keys outside a package', async () => {
 	const previous = process.cwd()
 	const root = await mkdtemp(join(tmpdir(), 'kody-invoke-bad-'))
 	let stderr = ''
 	try {
 		process.chdir(root)
-		const code = await runCli(
-			['execute', '--local', '--invoke', './not-an-export'],
-			{
-				stdout: () => {},
-				stderr: (text) => (stderr += text),
-			},
-		)
+		const code = await runCli(['execute', '--invoke', './not-an-export'], {
+			stdout: () => {},
+			stderr: (text) => (stderr += text),
+		})
 		assert.equal(code, 1)
 		assert.match(
 			stderr,

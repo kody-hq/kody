@@ -107,7 +107,6 @@ test('parseCredentialFlag rejects bad shapes', () => {
 test('resolveCommand collects multiple --credential flags', () => {
 	const { values } = resolveCommand([
 		'execute',
-		'--local',
 		'--credential',
 		'github=work',
 		'--credential',

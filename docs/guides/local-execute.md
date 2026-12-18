@@ -2,24 +2,32 @@
 id: local_execute
 title: Local CLI execute
 summary:
-  Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available.
-  Orthogonal to Open API: use this guide for CLI setup and --local usage; see
+  Kody CLI execute runs locally by default with Node ≥22.19 and a shell.
+  Orthogonal to Open API: use this guide for CLI setup and local usage; see
   guide:open_api for HTTPS / MCP api fallback.
 category: platform
 ---
 
 # Local CLI execute
 
-Use `npx @kodycodes/cli execute --local` for one-off modules and smoke tests
-with Node ≥22.19. It runs pinned workerd locally and forwards Kody calls through
+Use `npx @kodycodes/cli execute` for one-off modules and smoke tests with Node
+≥22.19. It runs pinned workerd locally and forwards Kody calls through
 CapabilityProxy. Use [Open API](./open-api.md) for direct HTTPS or MCP `api`
 calls instead of hosted MCP execute when either path works.
+
+The local `execute` examples require the CLI release that makes `execute` local
+by default. Update any project-installed CLI before running them. If you stay on
+an older CLI, add `--local` to those `execute` commands.
+
+Pass `--remote` to use Kody's routing instead. With no routing flags, it uses
+your default chain, or Kody cloud if you have no chain or execution contexts are
+disabled. Local failures do not retry remotely.
 
 Linux, macOS, and Windows are supported (x64 and arm64; Windows on Arm uses x64
 workerd). Docker is not required. Local clocks advance during CPU work, unlike
 [hosted timing](../use/execute.md#server-timing-phases).
 
-Runs except `--target mock` appear in Activity and Overview as CLI --local.
+Local runs except `--target mock` appear in Activity and Overview as Local CLI.
 Reporting is best effort; a warning does not stop the run.
 
 ## Setup
@@ -53,8 +61,10 @@ Use `kody whoami` to check the resulting identity and workspace.
 
 ## Usage
 
+With the upgraded CLI:
+
 ```bash
-npx @kodycodes/cli execute --local --code 'import { kody } from "kody:runtime"; export default async function main() { return await kody.metaGetCurrentUser({}) }'
+npx @kodycodes/cli execute --code 'import { kody } from "kody:runtime"; export default async function main() { return await kody.metaGetCurrentUser({}) }'
 ```
 
 `--code` accepts TypeScript, like `execute` on Kody cloud; so do runs routed to
@@ -62,10 +72,10 @@ an execution context.
 
 Pass params as one JSON object with `--params '<json>'`. For large params, read
 them from a file with `--params-file params.json`, or pipe them in:
-`cat patch.json | kody execute --local --file mod.ts --params -`.
+`cat patch.json | kody execute --file mod.ts --params -`.
 
-Use `--file path.ts` the same way when the module lives on disk. Keep `--local`;
-static `kody:@owner/name` imports still run locally (package-graph download +
+Use `--file path.ts` the same way when the module lives on disk. Static
+`kody:@owner/name` imports still run locally (package-graph download +
 CapabilityProxy hops). The CLI posts the `kody:@` imports that still need
 published modules to `POST /v1/local-execute/package-graph` (with a tiny
 synthetic entry), never the whole module. Inline `code` on that route may be up
@@ -82,9 +92,9 @@ hoc and unpublished package source needs a CLI whose host `kody:runtime` exports
 contract (CapabilityProxy opens a handle; gateway placement only; same as
 hosted). Older CLIs fail at import time; upgrade `@kodycodes/cli`.
 
-An uncaught error with a code is reported by `execute --local --json` as an
-object in `structuredContent.error`, for both `--file` and `--invoke`. For
-example, a CapabilityProxy rate limit appears as
+An uncaught error with a code is reported by `execute --json` as an object in
+`structuredContent.error`, for both `--file` and `--invoke`. For example, a
+CapabilityProxy rate limit appears as
 `{ "code": "rate_limited", "message": "Too many requests. Retry after a minute." }`.
 Check the code, not the message, to decide whether to back off. An error without
 a code still appears as a string. Human-readable output shows the message in
@@ -94,7 +104,7 @@ A `fetch` that carries a placeholder runs on origin with the same 5-minute
 overall deadline as cloud fetches. The deadline starts when origin sends the
 request upstream, after it checks your quota and fills placeholders, and runs
 until the response body ends. The response is also aborted after 60s with no
-bytes. `--local` has no run cap, so a long streamed response, such as an AI
+bytes. Local execute has no run cap, so a long streamed response, such as an AI
 completion, can finish.
 
 Small buffered placeholder-bearing bodies use the JSON CapabilityProxy hop
@@ -168,7 +178,7 @@ directly.
   `subject_type: "profile"`). If the message says the token also lacks the
   scope, mint one with it after the grant. `profile_inactive` means the profile
   or a parent was revoked or expired; use a token for an active profile.
-- **Package-scoped `secretSet` under `--local` needs `package_id`.** Local
+- **Package-scoped `secretSet` in local execute needs `package_id`.** Local
   CapabilityProxy does not attach package secret authority, so name the saved
   package: `secretSet({ name, value, scope: 'package', package_id })`. See
   [target and permission checks](../use/secrets-and-values.md#secrets). For bulk
@@ -182,8 +192,8 @@ directly.
   the exports the run needs. A served graph missing a reachable static relative
   import is `500 internal_error`. See
   [Open API architecture](../contributing/architecture/open-api.md).
-- The module imports `kody:@…`. Keep `--local`.
-- Auth priority for `--local` (and every other command): `--token` /
+- The module imports `kody:@…`. These imports work in local runs.
+- Auth priority for local execute (and every other command): `--token` /
   `KODY_API_TOKEN`, then the one saved CLI credential from `kody login` or
   `kody auth bootstrap`. `kody whoami` reports the same credential. A token an
   older CLI left in the old API-token slot is moved into the saved credential

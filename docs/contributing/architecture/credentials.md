@@ -956,8 +956,8 @@ point inject at a different header or query parameter.
 
 - **Refused.** Widening fill placement (null, or any request part or header name
   the stored placement lacks) and any inject change, from hosted `execute`,
-  `execute --local`, package code, and app code. The refusal names the
-  credential and links to its page on the website.
+  `execute`, package code, and app code. The refusal names the credential and
+  links to its page on the website.
 - **Signal.** The same host-set caller signals as the CLI bootstrap refusal:
   hosted execute has no `openApiPrincipal`, the local CapabilityProxy sets
   `localExecuteHop`, and package or app runtimes carry their storage context.

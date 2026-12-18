@@ -450,11 +450,10 @@ const commandHelpTree: Array<CommandHelpNode> = [
 	},
 	{
 		name: 'execute',
-		summary:
-			'Run a module on Kody cloud, an execution context, or this machine',
+		summary: 'Run a module locally by default (workerd, Node.js 22.19+)',
 		usage: [
 			'kody execute [--org <slug>] [--invoke <ref> | --code <esm> | --file <path>] [--params <json> | --params-file <path|->] [--conversation-id <id>] [--json]',
-			'             [--credential <key=id:credential-id>]… [--context <id|name>] [--fallback chain] [--requires fs,lan] [--chain <a,b,cloud>] [--target prod|mock] [--token <token>] [--api-url <url>] [--local] [--allow-private-network]',
+			'             [--credential <key=id:credential-id>]… [--remote] [--context <id|name>] [--fallback chain] [--requires fs,lan] [--chain <a,b,cloud>] [--target prod|mock] [--token <token>] [--api-url <url>] [--allow-private-network]',
 		],
 		flags: [
 			orgFlag,
@@ -474,23 +473,35 @@ const commandHelpTree: Array<CommandHelpNode> = [
 				'--credential <key=id:credential-id>',
 				'Pick the credential for credential(key) calls (repeatable)',
 			],
-			['--context <id|name>', 'Run on one execution context'],
+			[
+				'--remote',
+				'Run via Kody using your default chain, or Kody cloud if none is configured or execution contexts are off',
+			],
+			[
+				'--context <id|name>',
+				'Opt into remote routing on one execution context',
+			],
 			[
 				'--fallback chain',
-				'With --context, fall back to the chain when it cannot run',
+				'Opt into remote routing; with --context, fall back to the chain',
 			],
 			[
 				'--requires fs,lan',
-				'Skip targets without local files or the local network',
+				'Opt into remote routing and skip targets without local files or network',
 			],
-			['--chain <a,b,cloud>', "This run's own ordered chain"],
-			targetFlag,
+			[
+				'--chain <a,b,cloud>',
+				"Opt into remote routing with this run's own ordered chain",
+			],
+			[
+				'--target prod|mock',
+				'Which API local runs use (default: prod); mock is local only',
+			],
 			tokenFlag,
 			apiUrlFlag,
-			['--local', 'Run in local workerd on this machine (Node.js 22.19+)'],
 			[
 				'--allow-private-network',
-				'Let --local code fetch private and local addresses',
+				'Let locally executed code fetch private and local addresses',
 			],
 			[
 				'--reset-storage',

@@ -106,7 +106,7 @@ Usage:
   kody daemon uninstall [--context <ec id>] [--unregister | --no-unregister]
   kody daemon auto-update [on | off | status] [--json]
   kody update
-               [--credential <key=id:credential-id>]… [--context <id|name>] [--fallback chain] [--requires fs,lan] [--chain <a,b,cloud>] [--target prod|mock] [--token <token>] [--api-url <url>] [--local] [--allow-private-network]
+               [--credential <key=id:credential-id>]… [--remote] [--context <id|name>] [--fallback chain] [--requires fs,lan] [--chain <a,b,cloud>] [--target prod|mock] [--token <token>] [--api-url <url>] [--allow-private-network]
   kody dev [serve] [--org <slug>] [--target prod|mock] [--reset-storage] [--host <addr>] [--expose-prod] [--port <n>] [--app-base-path <path>] [--allow-private-network] [--no-live-reload] [--run-jobs] [--simulate-latency] [--cold] [--clock <iso|ms>] [--cpu-limit-ms <n>] [--json] [--ready-file <path>]
   kody dev fetch <path> [--method <verb>] [--body <file>] [--target prod|mock] [--json] [--no-attach]
   kody dev job <name> [--target prod|mock] [--dry-run] [--no-wait] [--json]
@@ -330,38 +330,39 @@ ${orgBlock}
              Profiles: \`tokenCreate\` with \`profile_id\`, or
              \`profileHandoff\` for a new sub-profile, mints a token
              that acts as that profile (not accepted by /mcp).
-             For \`execute --local\`, a valid \`kody login\` session can also
+             For local execute, a valid \`kody login\` session can also
              supply Bearer when no scoped token is available (no tokenCreate
              exchange). User-owned tokens (\`org_binding: user\`) honor
              \`--org\` / ${orgEnvVar} as \`?org=\` on API calls.
 
-  --local    Run the execute module on this machine (workerd, Linux/macOS/Windows).
+  execute    Runs on this machine by default (workerd, Linux/macOS/Windows).
              Requires Node.js 22.19 or newer. \`--file\` entries are bundled
              (relative imports and npm packages; \`kody:*\` stays external)
-             before workerd loads them — same shape as hosted execute /
-             publish. Unresolvable imports fail with a clear bundle error.
+             before workerd loads them, as with hosted execute and publish.
+             Unresolvable imports fail with a clear bundle error.
              \`--invoke kody:@scope/pkg/export\` (or \`@scope/pkg#export\`)
              is client-side sugar: the CLI writes the thin passthrough
-             (the \`--code\` import wrapper) and sends it as code, with or
-             without \`--local\` / \`--target mock\`. From a package
-             directory, \`--invoke ./export\` runs a local package.json#exports
+             (the \`--code\` import wrapper) for local and remote runs.
+             From a package directory, \`--invoke ./export\` runs a local package.json#exports
              key. Auth: \`--token\` /
              ${apiTokenEnvVar}, else stored \`auth bootstrap\` token, else
              paired \`kody login\` credentials. Static kody:@… imports are fetched via POST
              /v1/local-execute/package-graph and embedded in local workerd
-             (CapabilityProxy only for per-call kody:runtime hops — never a
-             whole-module cloud kody.execute defer). Fails clearly when that
-             package-graph API is unavailable. Cloud token execute (no
-             --local) uses CapabilityProxy → kody.execute for every module.
+             (CapabilityProxy only for per-call kody:runtime hops, never the
+             whole module). Fails clearly when that package-graph API is
+             unavailable. Local failures never fall back to remote execution.
              Package-scoped \`secretSet\` needs \`package_id\` locally (Kody
              checks the package is in your org and that you may create
              secrets there). \`secretSetMany\` / \`secretDelete\` with scope
              package stay unavailable locally (no package secret authority).
 
+  --remote   Run via Kody using your default chain, or Kody cloud if no chain
+             is configured or execution contexts are disabled. Routing flags
+             (--context, --chain, --fallback, --requires) also opt into remote
+             execution. Mock runs cannot use --remote or routing flags.
   --context <id|name>
              Run on one execution context (no fallback unless
-             \`--fallback chain\`). Behind the execution-contexts flag; cloud
-             execute only (not \`--local\`).
+             \`--fallback chain\`). Behind the execution-contexts flag.
   --requires fs,lan
              Skip targets that lack local files (fs) or the local network
              (lan); Kody cloud never satisfies either.
@@ -376,16 +377,15 @@ ${orgBlock}
              Pick which credential each \`credential(key)\`
              / \`credentials(key)\` call gets. Repeatable.
              Use an id from \`credentialList\`, or \`--credential github=\` for none on
-             purpose. With \`--local\`, sent as CapabilityProxy top-level
+             purpose. On local runs, sent as CapabilityProxy top-level
              \`credentials\` (code never sets the map) after a
-             \`credentialClientCheck\` preflight. With a \`kody login\` MCP
-             session (no token), passed as MCP execute \`credentials\`.
-             Token-auth cloud execute (CapabilityProxy → kody.execute)
-             rejects the flag — use \`--local\` or MCP.
+             \`credentialClientCheck\` preflight. Remote runs send the map to
+             the execute API.
 
   --allow-private-network
-             Allow execute --local / \`kody dev\` code to fetch private and
-             local network addresses. Default is public-only.
+             Allow local execute or \`kody dev\` code to fetch private and
+             local network addresses. Default is public-only. Cannot be used
+             with remote execute.
 
   --target prod|mock
              Where CapabilityProxy / mock hops go for credentials, kody:*,
@@ -580,7 +580,7 @@ Environment:
   KODY_API_URL        Override the Kody API URL (${defaultApiUrl})
   KODY_TARGET         Default \`prod\`|\`mock\` (overridden by --target)
   KODY_MOCK_SESSION_ID  Scratch storage key for --target mock (default: default)
-  KODY_CACHE_DIR      Where execute --local caches workerd (default: user cache dir)
+  KODY_CACHE_DIR      Where local execute caches workerd (default: user cache dir)
   KODY_WORKERD_PATH   Use this workerd binary instead of the pinned download
 `
 }

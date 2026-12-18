@@ -30,7 +30,7 @@ Check the discovered operation from the CLI after
 [setting up authentication](./local-execute.md#setup):
 
 ```bash
-npx @kodycodes/cli execute --local --code 'import { kody } from "kody:runtime"; export default async function main() { return await kody.metaGetCurrentUser({}) }'
+npx @kodycodes/cli execute --code 'import { kody } from "kody:runtime"; export default async function main() { return await kody.metaGetCurrentUser({}) }'
 ```
 
 Check `org.slug` and `org.kind` before writing. MCP binds one workspace; the CLI

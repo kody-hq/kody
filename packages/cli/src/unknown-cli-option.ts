@@ -34,6 +34,11 @@ function unknownCliOptionError(
 	rawName: string,
 	knownOptions: ReadonlyArray<string>,
 ): Error {
+	if (rawName === '--local') {
+		return new Error(
+			'Unknown option "--local". For kody execute, omit it to run locally or pass --remote to run on Kody.',
+		)
+	}
 	const suggestion = suggestKnownCliOption(rawName, knownOptions)
 	return new Error(
 		suggestion
