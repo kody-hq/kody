@@ -273,3 +273,23 @@ test('a bind with an expected slot refuses when the slot moved', async () => {
 		bind({ targetPackageId: 'site', expectedApprovalId: null }),
 	).resolves.toMatchObject({ target_package_id: 'site' })
 })
+
+test('a bind expecting an approval refuses when that slot was emptied', async () => {
+	await bind({ priority: 6 })
+	const [seen] = await listBuildProviderBindings(env.APP_DB, orgId)
+	await unbindBuildProvider({
+		db: env.APP_DB,
+		audit,
+		orgId,
+		targetPackageId: '',
+		priority: 6,
+	})
+	await expect(
+		bind({
+			providerPackageId: 'other',
+			priority: 6,
+			expectedApprovalId: seen?.approval_id ?? null,
+		}),
+	).rejects.toThrow('That priority changed since you reviewed it.')
+	expect(await listBuildProviderBindings(env.APP_DB, orgId)).toEqual([])
+})

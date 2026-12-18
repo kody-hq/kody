@@ -143,8 +143,10 @@ export async function bindBuildProvider(input: {
 				db
 					.prepare(
 						`INSERT INTO build_provider_bindings (org_id,target_package_id,provider_id,provider_package_id,provider_commit,approved_by_user_id,approved_at,priority)
-	 VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(org_id,target_package_id,priority) DO UPDATE SET provider_id=excluded.provider_id,provider_package_id=excluded.provider_package_id,provider_commit=excluded.provider_commit,approved_by_user_id=excluded.approved_by_user_id,approved_at=excluded.approved_at,approval_id=lower(hex(randomblob(16)))
- WHERE ? = 0 OR build_provider_bindings.approval_id IS ?`,
+ SELECT ?1,?2,?3,?4,?5,?6,?7,?8
+ WHERE ?9 = 0 OR ?10 IS NULL OR EXISTS (SELECT 1 FROM build_provider_bindings WHERE org_id=?1 AND target_package_id=?2 AND priority=?8 AND approval_id=?10)
+ ON CONFLICT(org_id,target_package_id,priority) DO UPDATE SET provider_id=excluded.provider_id,provider_package_id=excluded.provider_package_id,provider_commit=excluded.provider_commit,approved_by_user_id=excluded.approved_by_user_id,approved_at=excluded.approved_at,approval_id=lower(hex(randomblob(16)))
+ WHERE ?9 = 0 OR build_provider_bindings.approval_id IS ?10`,
 					)
 					.bind(
 						input.orgId,
@@ -179,7 +181,8 @@ export async function bindBuildProvider(input: {
 			throw duplicateProviderError(null)
 		throw error
 	}
-	// Insert and upsert always change a row, so no change means the slot moved.
+	// With a slot check, no change means the slot no longer holds what the
+	// owner reviewed: another approval, or none when one was expected.
 	if (!changed)
 		throw new McpCallerError(
 			'That priority changed since you reviewed it. Check the list and review again.',

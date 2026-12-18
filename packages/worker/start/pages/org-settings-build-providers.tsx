@@ -329,6 +329,8 @@ function AddProviderDialog({
 	const [priority, setPriority] = useState(0)
 	const [review, setReview] = useState<Review | null>(null)
 	const [approved, setApproved] = useState(false)
+	// The slot as it was when the owner gave consent, not when they submit.
+	const [consentSlot, setConsentSlot] = useState<string | null>(null)
 	const [error, setError] = useState<string | null>(null)
 	const reviewMutation = useMutation({
 		mutationFn: (data: { orgSlug: string; providerPackageId: string }) =>
@@ -399,7 +401,7 @@ function AddProviderDialog({
 							targetPackageId: target,
 							priority,
 							approveExecutableBuilds: true,
-							expectedApprovalId: occupied?.approval_id ?? null,
+							expectedApprovalId: consentSlot,
 						},
 						{
 							onSuccess: (row) =>
@@ -515,7 +517,10 @@ function AddProviderDialog({
 								checked={approved}
 								disabled={pending}
 								data-testid="build-providers-approve"
-								onChange={(event) => setApproved(event.currentTarget.checked)}
+								onChange={(event) => {
+									setApproved(event.currentTarget.checked)
+									setConsentSlot(occupied?.approval_id ?? null)
+								}}
 							/>
 							I reviewed this commit and trust it to build{' '}
 							{target === orgDefault
