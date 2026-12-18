@@ -38,6 +38,11 @@ import {
 	type PlatformOauthApp,
 } from './platform-apps.ts'
 import {
+	normalizeAuthFailureDetectionRule,
+	serializeAuthFailureDetectionRule,
+	type AuthFailureDetectionRule,
+} from './auth-failure-detection.ts'
+import {
 	addPlatformIntegrationRequiredHosts,
 	clearIntegrationRefreshToken,
 	countConnectionsForApp,
@@ -115,6 +120,7 @@ export type OauthAppConfigInput = {
 		scopeSeparator?: string | null
 		extraAuthorizeParams?: Record<string, string>
 	} | null
+	authFailureDetection?: AuthFailureDetectionRule | null
 }
 
 type OauthAppWriteConfig = {
@@ -127,6 +133,7 @@ type OauthAppWriteConfig = {
 	tokenExchangeStyle?: NonNullable<IntegrationConfig['tokenExchangeStyle']>
 	deviceAuthorizationUrl?: string | null
 	authorization?: NonNullable<IntegrationConfig['authorization']>
+	authFailureDetection?: AuthFailureDetectionRule | null
 }
 
 function toIntegrationConfig(
@@ -153,6 +160,9 @@ function toIntegrationConfig(
 		tokenExchangeStyle: app.tokenExchangeStyle,
 		deviceAuthorizationUrl: app.deviceAuthorizationUrl,
 		authorization,
+		...(app.authFailureDetection
+			? { authFailureDetection: app.authFailureDetection }
+			: {}),
 		...usageFields(connection),
 	})
 }
@@ -187,6 +197,9 @@ function toPlatformIntegrationConfig(
 			tokenExchangeStyle: app.tokenExchangeStyle,
 			deviceAuthorizationUrl: app.deviceAuthorizationUrl,
 			authorization,
+			...(app.authFailureDetection
+				? { authFailureDetection: app.authFailureDetection }
+				: {}),
 			...usageFields(connection),
 		}),
 		platform: true,
@@ -1355,6 +1368,9 @@ function oauthAppWriteConfigFromIntegration(
 			? { deviceAuthorizationUrl: config.deviceAuthorizationUrl }
 			: {}),
 		...(config.authorization ? { authorization: config.authorization } : {}),
+		...(config.authFailureDetection !== undefined
+			? { authFailureDetection: config.authFailureDetection }
+			: {}),
 	}
 }
 
@@ -1405,6 +1421,10 @@ function normalizeOauthAppConfig(
 			throw new Error(deviceUrlError)
 		}
 	}
+	const authFailureDetection =
+		value.authFailureDetection === undefined
+			? undefined
+			: normalizeAuthFailureDetectionRule(value.authFailureDetection)
 	return {
 		name: preferredSlug,
 		tokenUrl,
@@ -1415,6 +1435,7 @@ function normalizeOauthAppConfig(
 		...(tokenExchangeStyle ? { tokenExchangeStyle } : {}),
 		...(deviceAuthorizationUrl ? { deviceAuthorizationUrl } : {}),
 		...(authorization ? { authorization } : {}),
+		...(authFailureDetection !== undefined ? { authFailureDetection } : {}),
 	}
 }
 
@@ -1488,6 +1509,10 @@ async function findOauthAppMatchingConfig(input: {
 		tokenExchangeStyle: appTupleFields.token_exchange_style,
 		scopeSeparator: appTupleFields.scope_separator,
 		extraAuthorizeParamsJson: appTupleFields.extra_authorize_params_json,
+		authFailureDetectionJson:
+			input.config.authFailureDetection === undefined
+				? undefined
+				: appTupleFields.auth_failure_detection_json,
 	})
 }
 
@@ -1511,6 +1536,7 @@ async function resolveOrCreateOauthApp(input: {
 			userId: input.userId,
 			slug,
 			config: input.config,
+			existingAuthFailureDetection: app?.authFailureDetection,
 			label: app?.label ?? null,
 			createdAt: app?.createdAt ?? now,
 			updatedAt: now,
@@ -1536,6 +1562,9 @@ async function resolveOrCreateOauthApp(input: {
 			row.token_exchange_style = app.tokenExchangeStyle
 			row.scope_separator = app.scopeSeparator
 			row.extra_authorize_params_json = JSON.stringify(app.extraAuthorizeParams)
+			row.auth_failure_detection_json = serializeAuthFailureDetectionRule(
+				app.authFailureDetection,
+			)
 		}
 		await upsertOauthApp({
 			db,
@@ -1797,6 +1826,7 @@ function buildOauthAppRow(input: {
 	userId: string
 	slug: string
 	config: OauthAppWriteConfig
+	existingAuthFailureDetection?: AuthFailureDetectionRule | null
 	label: string | null
 	createdAt: string
 	updatedAt: string
@@ -1830,6 +1860,11 @@ function buildOauthAppRow(input: {
 		scope_separator: authorization?.scopeSeparator ?? null,
 		extra_authorize_params_json: JSON.stringify(
 			authorization?.extraAuthorizeParams ?? {},
+		),
+		auth_failure_detection_json: serializeAuthFailureDetectionRule(
+			input.config.authFailureDetection === undefined
+				? input.existingAuthFailureDetection
+				: input.config.authFailureDetection,
 		),
 		created_at: input.createdAt,
 		updated_at: input.updatedAt,

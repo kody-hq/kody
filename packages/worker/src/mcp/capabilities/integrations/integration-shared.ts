@@ -10,6 +10,10 @@ import {
 	isPublicCredentialEndpoint,
 	isSecureCredentialUrl,
 } from '#worker/integrations/secure-credential-url.ts'
+import {
+	authFailureDetectionRuleSchema,
+	normalizeAuthFailureDetectionRule,
+} from '#worker/integrations/auth-failure-detection.ts'
 
 export const integrationFlowValues = ['pkce', 'confidential', 'device'] as const
 
@@ -86,6 +90,11 @@ export const integrationConfigSchema = z.object({
 		.optional()
 		.nullable(),
 	authorization: integrationAuthorizationSchema.optional().nullable(),
+	/**
+	 * Optional declarative rule for detecting non-401 auth failures (JSON body
+	 * checks or HTML login response hosts) to trigger host-side token refresh.
+	 */
+	authFailureDetection: authFailureDetectionRuleSchema.optional().nullable(),
 	/**
 	 * True when the connection uses a platform (built-in) OAuth app. The
 	 * shared client secret lives encrypted on the platform app row and token
@@ -172,6 +181,12 @@ export const integrationSaveSchema = z
 			.nullable()
 			.optional(),
 		authorization: integrationAuthorizationSchema.nullable().optional(),
+		authFailureDetection: authFailureDetectionRuleSchema
+			.nullable()
+			.optional()
+			.describe(
+				'Optional declarative rule for detecting non-401 auth failures (JSON body checks or HTML login response hosts) that should trigger token refresh. Omit to keep the current rule, pass null to clear.',
+			),
 		accountLabel: z.string().min(1).nullable().optional(),
 		logoBase64: z
 			.string()
@@ -207,6 +222,7 @@ function normalizeIntegrationConfigFields(
 		| 'tokenExchangeStyle'
 		| 'deviceAuthorizationUrl'
 		| 'authorization'
+		| 'authFailureDetection'
 		| 'usageMode'
 		| 'allowedPackageIds'
 	>,
@@ -214,6 +230,10 @@ function normalizeIntegrationConfigFields(
 	const authorization = value.authorization
 		? normalizeIntegrationAuthorization(value.authorization)
 		: null
+	const authFailureDetection =
+		value.authFailureDetection === undefined
+			? undefined
+			: normalizeAuthFailureDetectionRule(value.authFailureDetection)
 	const tokenExchangeStyle = value.tokenExchangeStyle ?? null
 	const deviceAuthorizationUrl = value.deviceAuthorizationUrl?.trim() || null
 	// Store usePkce only when it differs from the flow default so existing
@@ -235,6 +255,7 @@ function normalizeIntegrationConfigFields(
 		...(tokenExchangeStyle ? { tokenExchangeStyle } : {}),
 		...(deviceAuthorizationUrl ? { deviceAuthorizationUrl } : {}),
 		...(authorization ? { authorization } : {}),
+		...(authFailureDetection !== undefined ? { authFailureDetection } : {}),
 		...(value.usageMode === 'packages'
 			? {
 					usageMode: 'packages' as const,
