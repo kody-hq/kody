@@ -37,109 +37,134 @@ function asTypedModule<T>(modulePromise: Promise<unknown>): Promise<T> {
 	return modulePromise as Promise<T>
 }
 
-const domainDetailModuleLoaders: Readonly<
-	Record<string, () => Promise<DomainDetailsModule>>
-> = {
-	access: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-access.generated.mjs'),
-		),
-	account: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-account.generated.mjs'),
-		),
-	admin: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-admin.generated.mjs'),
-		),
-	apps: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-apps.generated.mjs'),
-		),
-	community: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-community.generated.mjs'),
-		),
-	coding: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-coding.generated.mjs'),
-		),
-	email: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-email.generated.mjs'),
-		),
-	executionContexts: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-executionContexts.generated.mjs'),
-		),
-	files: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-files.generated.mjs'),
-		),
-	follow: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-follow.generated.mjs'),
-		),
-	integrations: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-integrations.generated.mjs'),
-		),
-	jobs: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-jobs.generated.mjs'),
-		),
-	mcpServers: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-mcpServers.generated.mjs'),
-		),
-	meta: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-meta.generated.mjs'),
-		),
-	profiles: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-profiles.generated.mjs'),
-		),
-	orgs: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-orgs.generated.mjs'),
-		),
-	packages: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-packages.generated.mjs'),
-		),
-	repo: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-repo.generated.mjs'),
-		),
-	runs: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-runs.generated.mjs'),
-		),
-	secrets: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-secrets.generated.mjs'),
-		),
-	storage: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-storage.generated.mjs'),
-		),
-	webhooks: () =>
-		asTypedModule(
-			import('./mcp/capabilities/manifest/domain-webhooks.generated.mjs'),
-		),
-}
+const canonicalDomainOrder: ReadonlyArray<string> = [
+	'access',
+	'account',
+	'admin',
+	'apps',
+	'community',
+	'coding',
+	'email',
+	'executionContexts',
+	'files',
+	'follow',
+	'integrations',
+	'jobs',
+	'mcpServers',
+	'meta',
+	'profiles',
+	'orgs',
+	'packages',
+	'repo',
+	'runs',
+	'secrets',
+	'storage',
+	'webhooks',
+]
 
-const canonicalDomainOrder = Object.keys(domainDetailModuleLoaders)
-
-function isPackageAppFront() {
-	return typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__
+function loadLocalDomainDetails(
+	domainName: string,
+): Promise<DomainDetailsModule> {
+	switch (domainName) {
+		case 'access':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-access.generated.mjs'),
+			)
+		case 'account':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-account.generated.mjs'),
+			)
+		case 'admin':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-admin.generated.mjs'),
+			)
+		case 'apps':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-apps.generated.mjs'),
+			)
+		case 'community':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-community.generated.mjs'),
+			)
+		case 'coding':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-coding.generated.mjs'),
+			)
+		case 'email':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-email.generated.mjs'),
+			)
+		case 'executionContexts':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-executionContexts.generated.mjs'),
+			)
+		case 'files':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-files.generated.mjs'),
+			)
+		case 'follow':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-follow.generated.mjs'),
+			)
+		case 'integrations':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-integrations.generated.mjs'),
+			)
+		case 'jobs':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-jobs.generated.mjs'),
+			)
+		case 'mcpServers':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-mcpServers.generated.mjs'),
+			)
+		case 'meta':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-meta.generated.mjs'),
+			)
+		case 'profiles':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-profiles.generated.mjs'),
+			)
+		case 'orgs':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-orgs.generated.mjs'),
+			)
+		case 'packages':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-packages.generated.mjs'),
+			)
+		case 'repo':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-repo.generated.mjs'),
+			)
+		case 'runs':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-runs.generated.mjs'),
+			)
+		case 'secrets':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-secrets.generated.mjs'),
+			)
+		case 'storage':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-storage.generated.mjs'),
+			)
+		case 'webhooks':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-webhooks.generated.mjs'),
+			)
+		default:
+			return Promise.reject(
+				new Error(`Unknown builtin manifest domain "${domainName}"`),
+			)
+	}
 }
 
 export async function importCapabilityManifestIndex(): Promise<{
 	capabilityManifestIndex: CapabilityManifestIndex
 }> {
-	if (isPackageAppFront()) {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
 		const { capabilityManifest } = await requirePackageAppCapabilityRuntime(
 			workers.env,
 		).readBuiltinCapabilityManifest()
@@ -150,16 +175,17 @@ export async function importCapabilityManifestIndex(): Promise<{
 					.map(projectDomainToIndex),
 			},
 		}
+	} else {
+		return asTypedModule(
+			import('./mcp/capabilities/manifest/index.generated.mjs'),
+		)
 	}
-	return asTypedModule(
-		import('./mcp/capabilities/manifest/index.generated.mjs'),
-	)
 }
 
 export async function importCapabilityManifestAdminIndex(): Promise<{
 	capabilityManifestAdminIndex: CapabilityManifestIndex
 }> {
-	if (isPackageAppFront()) {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
 		const { capabilityManifest } = await requirePackageAppCapabilityRuntime(
 			workers.env,
 		).readBuiltinCapabilityManifest()
@@ -170,10 +196,11 @@ export async function importCapabilityManifestAdminIndex(): Promise<{
 					.map(projectDomainToIndex),
 			},
 		}
+	} else {
+		return asTypedModule(
+			import('./mcp/capabilities/manifest/admin-index.generated.mjs'),
+		)
 	}
-	return asTypedModule(
-		import('./mcp/capabilities/manifest/admin-index.generated.mjs'),
-	)
 }
 
 export async function importCapabilityManifestDomainDetails(
@@ -181,7 +208,7 @@ export async function importCapabilityManifestDomainDetails(
 ): Promise<{
 	capabilityManifestDomainDetails: CapabilityManifestDomainDetails
 }> {
-	if (isPackageAppFront()) {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
 		const { capabilityManifest } = await requirePackageAppCapabilityRuntime(
 			workers.env,
 		).readBuiltinCapabilityManifest()
@@ -208,11 +235,9 @@ export async function importCapabilityManifestDomainDetails(
 				]),
 			),
 		}
+	} else {
+		return loadLocalDomainDetails(domainName)
 	}
-	if (!Object.hasOwn(domainDetailModuleLoaders, domainName)) {
-		throw new Error(`Unknown builtin manifest domain "${domainName}"`)
-	}
-	return domainDetailModuleLoaders[domainName]!()
 }
 
 export async function importCapabilityManifest(): Promise<{
@@ -220,60 +245,61 @@ export async function importCapabilityManifest(): Promise<{
 		domains: ReadonlyArray<CapabilityManifestDomain>
 	}
 }> {
-	if (isPackageAppFront()) {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
 		return requirePackageAppCapabilityRuntime(
 			workers.env,
 		).readBuiltinCapabilityManifest()
+	} else {
+		const [{ capabilityManifestIndex }, { capabilityManifestAdminIndex }] =
+			await Promise.all([
+				importCapabilityManifestIndex(),
+				importCapabilityManifestAdminIndex(),
+			])
+		const indexByDomain = new Map<string, CapabilityManifestIndexDomain>(
+			[
+				...capabilityManifestIndex.domains,
+				...capabilityManifestAdminIndex.domains,
+			].map((domain) => [domain.name, domain]),
+		)
+		const domains = await Promise.all(
+			canonicalDomainOrder.map(
+				async (domainName): Promise<CapabilityManifestDomain> => {
+					const indexDomain = indexByDomain.get(domainName)
+					if (!indexDomain) {
+						throw new Error(
+							`Builtin manifest domain "${domainName}" is missing from the index; run npm run capabilities:manifest`,
+						)
+					}
+					const { capabilityManifestDomainDetails } =
+						await importCapabilityManifestDomainDetails(domainName)
+					return {
+						...indexDomain,
+						capabilities: indexDomain.capabilities.map(
+							(capability): CapabilityManifestCapability => {
+								const detail = capabilityManifestDomainDetails[capability.name]
+								if (!detail) {
+									throw new Error(
+										`Builtin capability "${capability.name}" is missing from domain "${domainName}" details; run npm run capabilities:manifest`,
+									)
+								}
+								const {
+									inputFields: _inputFields,
+									requiredInputFields: _requiredInputFields,
+									outputFields: _outputFields,
+									...rest
+								} = capability
+								return {
+									...rest,
+									...detail,
+								}
+							},
+						),
+					}
+				},
+			),
+		)
+		return { capabilityManifest: { domains } }
 	}
-	const [{ capabilityManifestIndex }, { capabilityManifestAdminIndex }] =
-		await Promise.all([
-			importCapabilityManifestIndex(),
-			importCapabilityManifestAdminIndex(),
-		])
-	const indexByDomain = new Map<string, CapabilityManifestIndexDomain>(
-		[
-			...capabilityManifestIndex.domains,
-			...capabilityManifestAdminIndex.domains,
-		].map((domain) => [domain.name, domain]),
-	)
-	const domains = await Promise.all(
-		canonicalDomainOrder.map(
-			async (domainName): Promise<CapabilityManifestDomain> => {
-				const indexDomain = indexByDomain.get(domainName)
-				if (!indexDomain) {
-					throw new Error(
-						`Builtin manifest domain "${domainName}" is missing from the index; run npm run capabilities:manifest`,
-					)
-				}
-				const { capabilityManifestDomainDetails } =
-					await importCapabilityManifestDomainDetails(domainName)
-				return {
-					...indexDomain,
-					capabilities: indexDomain.capabilities.map(
-						(capability): CapabilityManifestCapability => {
-							const detail = capabilityManifestDomainDetails[capability.name]
-							if (!detail) {
-								throw new Error(
-									`Builtin capability "${capability.name}" is missing from domain "${domainName}" details; run npm run capabilities:manifest`,
-								)
-							}
-							const {
-								inputFields: _inputFields,
-								requiredInputFields: _requiredInputFields,
-								outputFields: _outputFields,
-								...rest
-							} = capability
-							return {
-								...rest,
-								...detail,
-							}
-						},
-					),
-				}
-			},
-		),
-	)
-	return { capabilityManifest: { domains } }
 }
 
 function projectDomainToIndex(
