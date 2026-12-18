@@ -167,65 +167,30 @@ export function wrapPagerIndex(index: number, count: number) {
 	return ((index % count) + count) % count
 }
 
-/**
- * Apply CSS hover and focus-within signals for fine pointers that support
- * hover. Explicit keyboard focus pauses independently of pointer class.
- */
-function canPauseOnHover(
-	query: (query: string) => { matches: boolean } = (mediaQuery) =>
-		typeof matchMedia === 'function'
-			? matchMedia(mediaQuery)
-			: { matches: false },
-) {
-	return query('(hover: hover) and (pointer: fine)').matches
-}
-
-export function isTestimonialsLanePaused(input: {
-	inView: boolean
-	userNudging: boolean
-	focus: boolean
-	hover: boolean
-	matchesHover: boolean
-	matchesFocusWithin: boolean
-	hoverCapable?: boolean
-}) {
-	if (!input.inView || input.userNudging || input.focus) return true
-	if (!(input.hoverCapable ?? canPauseOnHover())) return false
-	return input.hover || input.matchesHover || input.matchesFocusWithin
-}
-
 export function wrapUnitInterval(value: number, period: number) {
 	if (period <= 0) return 0
 	const next = value % period
 	return next < 0 ? next + period : next
 }
 
-/** Off-stage park if `[hidden]` loses to `display: flex` (see styles.css). */
-const PARKED_TRANSFORM = 'translate3d(-200vw, 0, 0)'
+// Keep offscreen links in reading order. Focus brings their original card into view.
+const PARKED_TRANSFORM = 'translate3d(-200vw, 0px, 0px)'
 
 export type ParkableLaneCard = {
-	hidden: HTMLElement['hidden']
 	style: Pick<CSSStyleDeclaration, 'transform'>
 }
 
 export function placeLaneCard(node: ParkableLaneCard, x: number) {
-	node.hidden = false
 	node.style.transform = `translate3d(${x}px, 0, 0)`
 }
 
-function parkLaneCard(node: ParkableLaneCard) {
-	node.hidden = true
-	node.style.transform = PARKED_TRANSFORM
-}
-
-/** Hide and park every card that is not in this frame's used set. */
 export function parkUnusedLaneCards<T extends ParkableLaneCard>(
 	nodes: Iterable<T>,
 	used: ReadonlySet<T>,
 ) {
 	for (const node of nodes) {
-		if (used.has(node)) continue
-		parkLaneCard(node)
+		if (used.has(node) || node.style.transform === PARKED_TRANSFORM) continue
+		node.style.transform = PARKED_TRANSFORM
 	}
 }
 
