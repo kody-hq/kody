@@ -13,10 +13,14 @@ import {
 	type PackageCapabilityDeclarations,
 } from './compute-package-capability-set.ts'
 import {
+	casBackfillEmptyApprovalSnapshot,
+	casInsertRefreshedPackageCapabilityApproval,
 	findPackageCapabilityApprovalByFingerprint,
 	getLatestPackageCapabilityApproval,
 	insertPackageCapabilityApproval,
+	isCapabilityApprovalPinStale,
 	isEmptyDependencySnapshotJson,
+	prepareMarkServedPackageCapabilityApprovals,
 	updatePackageCapabilityApprovalSnapshot,
 	type PackageCapabilityApprovalRecord,
 } from './capability-approvals-repo.ts'
@@ -476,6 +480,140 @@ export async function clearInternetVisible(input: {
 	// Package missing → false. Already-off with a superseded pending → true so
 	// MCP/settings can cancel a went_public without requiring the flag on.
 	return changed || pending != null
+}
+
+/**
+ * Refresh a stale capability approval pin for a commit whose capability
+ * fingerprint is already approved (empty snapshot, drifted lockfile, or
+ * drifted serialized capability entries). Never widens capabilities, never
+ * invents an approval for an unapproved commit, and never requires the owner
+ * to re-approve.
+ * Permanent: dependency lockfiles and serialized capability metadata can drift
+ * independently of the approved capability fingerprint.
+ */
+export async function refreshStaleCapabilityApprovalPin(input: {
+	env: Env
+	ownerUserId: OwnerId
+	packageId: string
+	sourceId: string
+	publishedCommit: string
+	requestUrl: string
+}): Promise<{
+	refreshed: boolean
+	approval: PackageCapabilityApprovalRecord | null
+}> {
+	const db = input.env.APP_DB
+	const savedPackage = await getSavedPackageById(db, {
+		userId: input.ownerUserId,
+		packageId: input.packageId,
+	})
+	if (!savedPackage?.hasApp || !savedPackage.isInternetVisible) {
+		return { refreshed: false, approval: null }
+	}
+	const computed = await computePackageCapabilitySet({
+		env: input.env,
+		ownerUserId: input.ownerUserId,
+		packageId: savedPackage.id,
+		packageKodyId: savedPackage.kodyId,
+		sourceId: input.sourceId,
+		requestUrl: input.requestUrl,
+		publishedCommit: input.publishedCommit,
+	})
+	const expectedCapabilitySetJson = JSON.stringify(
+		computed.capabilitySet.entries,
+	)
+	const expectedDependencySnapshotJson = serializeDependencySnapshot({
+		...computed.dependencySnapshot,
+		reviewDeclarations: computed.declarations,
+	})
+	const latest = await getLatestPackageCapabilityApproval(db, {
+		packageId: savedPackage.id,
+		ownerUserId: input.ownerUserId,
+		publishedCommit: input.publishedCommit,
+	})
+	const now = new Date().toISOString()
+
+	if (latest && latest.fingerprint === computed.capabilitySet.fingerprint) {
+		if (
+			!isCapabilityApprovalPinStale(latest, {
+				capabilitySetJson: expectedCapabilitySetJson,
+				dependencySnapshotJson: expectedDependencySnapshotJson,
+			})
+		) {
+			return { refreshed: false, approval: latest }
+		}
+		if (isEmptyDependencySnapshotJson(latest.dependencySnapshotJson)) {
+			const updated = await casBackfillEmptyApprovalSnapshot(db, {
+				id: latest.id,
+				packageId: savedPackage.id,
+				ownerUserId: input.ownerUserId,
+				publishedCommit: input.publishedCommit,
+				dependencySnapshotJson: expectedDependencySnapshotJson,
+				capabilitySetJson: expectedCapabilitySetJson,
+			})
+			if (!updated) {
+				return {
+					refreshed: false,
+					approval: await getLatestPackageCapabilityApproval(db, {
+						packageId: savedPackage.id,
+						ownerUserId: input.ownerUserId,
+						publishedCommit: input.publishedCommit,
+					}),
+				}
+			}
+			await prepareMarkServedPackageCapabilityApprovals(db, {
+				sourceId: input.sourceId,
+				userId: input.ownerUserId,
+				commit: input.publishedCommit,
+			}).run()
+			invalidateApprovedCommit(savedPackage.id)
+			return {
+				refreshed: true,
+				approval: await getLatestPackageCapabilityApproval(db, {
+					packageId: savedPackage.id,
+					ownerUserId: input.ownerUserId,
+					publishedCommit: input.publishedCommit,
+				}),
+			}
+		}
+		const inserted = await casInsertRefreshedPackageCapabilityApproval(
+			db,
+			{
+				id: crypto.randomUUID(),
+				package_id: savedPackage.id,
+				owner_user_id: input.ownerUserId,
+				source_id: input.sourceId,
+				published_commit: input.publishedCommit,
+				fingerprint: computed.capabilitySet.fingerprint,
+				capability_set_json: expectedCapabilitySetJson,
+				dependency_snapshot_json: expectedDependencySnapshotJson,
+				approved_by_user_id: latest.approvedByUserId,
+				approved_at: now,
+			},
+			latest,
+		)
+		if (!inserted) {
+			return {
+				refreshed: false,
+				approval: await getLatestPackageCapabilityApproval(db, {
+					packageId: savedPackage.id,
+					ownerUserId: input.ownerUserId,
+					publishedCommit: input.publishedCommit,
+				}),
+			}
+		}
+		invalidateApprovedCommit(savedPackage.id)
+		return {
+			refreshed: true,
+			approval: await getLatestPackageCapabilityApproval(db, {
+				packageId: savedPackage.id,
+				ownerUserId: input.ownerUserId,
+				publishedCommit: input.publishedCommit,
+			}),
+		}
+	}
+
+	return { refreshed: false, approval: latest }
 }
 
 export function approvalMatchesCurrentSet(input: {

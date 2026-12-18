@@ -109,6 +109,38 @@ test('a stranded day just outside the table still owns the queue', async () => {
 	)
 })
 
+test('restore progress polls only active workflows and never reloads the page', () => {
+	for (const status of [
+		'queued',
+		'running',
+		'waiting',
+		'waitingForPause',
+		'paused',
+		'rollingBack',
+		'complete',
+		'errored',
+		'terminated',
+		'unknown',
+	]) {
+		const active = !['complete', 'errored', 'terminated', 'unknown'].includes(
+			status,
+		)
+		const html = renderRestoreStatusPage({
+			status,
+			instanceId: 'workflow/one&two',
+		})
+		assert.ok(
+			html.includes(
+				'data-refresh-seconds="' +
+					(active ? 5 : 0) +
+					'" href="/restore-status?id=workflow%2Fone%26two"',
+			),
+		)
+		assert.equal(html.includes('Pause updates'), active)
+		assert.doesNotMatch(html, /location\.reload|http-equiv="refresh"/)
+	}
+})
+
 test('restore status lists undeclared databases as notes, not warnings', () => {
 	const html = renderRestoreStatusPage({
 		instanceId: 'dr-restore-2026-07-22-demo',

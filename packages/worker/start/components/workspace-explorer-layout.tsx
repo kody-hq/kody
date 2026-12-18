@@ -2,12 +2,13 @@
 import { Button } from './button.tsx'
 import {
 	useCallback,
+	useId,
 	useRef,
 	useState,
 	useSyncExternalStore,
 	type ReactNode,
 } from 'react'
-import { useExternalInstanceSync } from '../lib/primitives.ts'
+import { useExternalInstanceSync, useLayoutMeasure } from '../lib/primitives.ts'
 import { useResponsiveSidebar } from './use-responsive-sidebar.ts'
 import { parseSidebarPreferences } from '#universal/sidebar-preferences.ts'
 import {
@@ -94,8 +95,10 @@ export function WorkspaceExplorerLayout({
 		'(max-width: 1000px)',
 	)
 	const hidden = browsing || responsive.collapsed
-	const [flyout, setFlyout] = useState(false),
-		[available, setAvailable] = useState(800),
+	const panelId = useId()
+	const [mode, setMode] = useState<'pointer' | 'keyboard' | null>(null)
+	const flyout = mode !== null
+	const [available, setAvailable] = useState(800),
 		[dragWidth, setDragWidth] = useState<number | null>(null)
 	const panel = useRef<HTMLElement>(null),
 		trigger = useRef<HTMLButtonElement>(null)
@@ -119,11 +122,46 @@ export function WorkspaceExplorerLayout({
 	useExternalInstanceSync(() => {
 		onVisibilityChange?.(visible)
 	}, [visible, onVisibilityChange])
-	function reveal(intent = false) {
+
+	function close() {
+		clearTimeout(opening.current)
+		clearTimeout(closing.current)
+		setMode(null)
+	}
+	function reveal(intent = false, keyboard = false) {
 		clearTimeout(closing.current)
 		clearTimeout(opening.current)
-		if (intent) opening.current = setTimeout(() => setFlyout(true), 150)
-		else setFlyout(true)
+		if (intent)
+			opening.current = setTimeout(
+				() => setMode((current) => current ?? 'pointer'),
+				150,
+			)
+		else setMode(keyboard ? 'keyboard' : 'pointer')
+	}
+	useLayoutMeasure(() => {
+		const element = panel.current
+		if (!element) return
+		if (!hidden || browsing) close()
+		if (!visible && element.contains(document.activeElement))
+			trigger.current?.focus({ preventScroll: true })
+		if (visible && hidden && mode === 'keyboard') {
+			const first = element.querySelector<HTMLElement>(
+				'a[href],button:not(:disabled),input:not(:disabled,[type="hidden"]),[tabindex="0"]',
+			)
+			;(first ?? element).focus({ preventScroll: true })
+		}
+	}, [hidden, browsing, visible, mode])
+	function closeOnExit(event: React.FocusEvent<HTMLElement>) {
+		if (!hidden) return
+		const next = event.relatedTarget
+		if (next instanceof Element) {
+			if (
+				panel.current?.contains(next) ||
+				next.closest('[role="menu"],[role="dialog"]')
+			)
+				return
+			close()
+		} else dismiss()
 	}
 	function dismiss() {
 		clearTimeout(opening.current)
@@ -134,7 +172,7 @@ export function WorkspaceExplorerLayout({
 				document.activeElement?.closest('[role="menu"]')
 			)
 				return
-			setFlyout(false)
+			close()
 		}, 300)
 	}
 	return (
@@ -192,7 +230,7 @@ export function WorkspaceExplorerLayout({
 					!event.defaultPrevented
 				) {
 					event.preventDefault()
-					setFlyout(false)
+					close()
 					trigger.current?.focus()
 				}
 			}}
@@ -218,6 +256,8 @@ export function WorkspaceExplorerLayout({
 			)}
 			<aside
 				ref={panel}
+				id={panelId}
+				tabIndex={-1}
 				aria-label="File explorer"
 				inert={!visible}
 				onPointerEnter={() => {
@@ -225,10 +265,7 @@ export function WorkspaceExplorerLayout({
 					clearTimeout(opening.current)
 				}}
 				onPointerLeave={dismiss}
-				onBlurCapture={(event) => {
-					if (!event.currentTarget.contains(event.relatedTarget as Node | null))
-						dismiss()
-				}}
+				onBlurCapture={closeOnExit}
 				css={{
 					position: hidden ? 'absolute' : 'relative',
 					width,
@@ -293,7 +330,7 @@ export function WorkspaceExplorerLayout({
 						responsive.setCollapsed(!hidden, (value) =>
 							update({ hidden: value }),
 						)
-						setFlyout(false)
+						close()
 					}}
 				>
 					{renderIcon(hidden ? 'sidebar-expand' : 'sidebar-collapse', {
@@ -329,15 +366,13 @@ export function WorkspaceExplorerLayout({
 						aria-label="Show file explorer"
 						title="Show file explorer"
 						aria-expanded={flyout}
+						aria-controls={panelId}
 						onPointerEnter={(event) => {
 							if (event.pointerType !== 'touch') reveal(true)
 						}}
 						onPointerLeave={dismiss}
-						onFocus={(event) => {
-							if (!panel.current?.contains(event.relatedTarget as Node | null))
-								reveal()
-						}}
-						onClick={() => reveal()}
+						onBlur={closeOnExit}
+						onClick={(event) => reveal(false, event.detail === 0)}
 					>
 						{renderIcon('menu', { size: '16px' })}
 					</Button>

@@ -1,3 +1,5 @@
+import { isTransientArtifactsTreeReadError } from './artifacts-git-retry.ts'
+
 const publishExternalPushPhaseNames = [
 	'clone',
 	'checks/typecheck',
@@ -106,12 +108,16 @@ function logPublishExternalPushPhase(input: {
 	durationMs: number
 	sourceId?: string
 	publishedCommit?: string
+	errorReason?: string
 }) {
 	console.info(
 		JSON.stringify({
 			message: 'packagePublishExternalPush phase',
 			phase: input.phase,
 			durationMs: input.durationMs,
+			...(input.errorReason
+				? { outcome: 'error', errorReason: input.errorReason }
+				: {}),
 			...(input.sourceId ? { sourceId: input.sourceId } : {}),
 			...(input.publishedCommit
 				? { publishedCommit: input.publishedCommit }
@@ -130,11 +136,12 @@ export async function timePublishExternalPushPhase<T>(
 	work: () => Promise<T>,
 ): Promise<{ value: T; durationMs: number }> {
 	const startedAt = Date.now()
-	const finish = () => {
+	const finish = (errorReason?: string) => {
 		const durationMs = Date.now() - startedAt
 		logPublishExternalPushPhase({
 			phase: input.phase,
 			durationMs,
+			errorReason,
 			...(input.sourceId ? { sourceId: input.sourceId } : {}),
 			...(input.publishedCommit
 				? { publishedCommit: input.publishedCommit }
@@ -149,7 +156,17 @@ export async function timePublishExternalPushPhase<T>(
 		const value = await work()
 		return { value, durationMs: finish() }
 	} catch (error) {
-		finish()
+		const message =
+			typeof error === 'string'
+				? error
+				: error instanceof Error
+					? error.message
+					: ''
+		finish(
+			typeof message === 'string' && isTransientArtifactsTreeReadError(message)
+				? message
+				: 'phase_failed',
+		)
 		throw error
 	}
 }

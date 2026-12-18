@@ -1,4 +1,8 @@
 import {
+	statusRefreshControl,
+	statusRefreshScript,
+} from '@kody-internal/shared/status-refresh.ts'
+import {
 	dayBarClassName,
 	dayBarKind,
 	dayBarTitle,
@@ -24,17 +28,6 @@ import {
 	type ProviderIncident,
 	type StatusSnapshot,
 } from './status-types.ts'
-
-/** Server-rendered public status page. A 60s reload keeps an open tab
- * tracking an ongoing incident, including swapping the status-specific
- * favicon when an incident opens or resolves: a `<noscript>` meta refresh
- * without JavaScript, otherwise an inline timer. The inline timer runs even
- * when `public/status-breakout.js` fails to load; the opt-in "while you wait"
- * game cancels it through `data-refresh-timer` because a meta refresh cannot
- * be cancelled. */
-
-const refreshTimerScript =
-	'document.documentElement.dataset.refreshTimer = String(setTimeout(() => location.reload(), 60000))'
 
 const incidentAnchorScript = `
 function openLinkedIncident() {
@@ -68,11 +61,11 @@ const pageStyles = `
 	--bg: #f8fafc;
 	--card: #ffffff;
 	--text: #0f172a;
-	--muted: #64748b;
+	--muted: #475569;
 	--border: #e2e8f0;
-	--ok: #16a34a;
+	--ok: #15803d;
 	--down: #dc2626;
-	--unknown: #94a3b8;
+	--unknown: #475569;
 	--partial: #d97706;
 }
 @media (prefers-color-scheme: dark) {
@@ -93,6 +86,10 @@ body {
 	line-height: 1.5;
 }
 main { max-width: 720px; margin: 0 auto; padding: 2rem 1rem 4rem; }
+[data-refresh-part="reports"] { display: contents; }
+.status-controls { display:flex; align-items:center; flex-wrap:wrap; gap:0.75rem; font-size:0.875rem; }
+.status-controls a { color:inherit; }
+.status-controls button { color:inherit; background:var(--card); padding:0.35rem 0.6rem; font:inherit; border:1px solid var(--border); border-radius:0.5rem; cursor:pointer; }
 header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 h1 { font-size: 1.5rem; margin: 0; }
 .banner {
@@ -595,21 +592,7 @@ ${renderFaviconLinks('unknown')}
 
 /** Controlled 503 HTML when the status Durable Object is unavailable. */
 export function renderStatusUnavailablePage(message: string): string {
-	return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta http-equiv="refresh" content="30" />
-<title>Kody status</title>
-${renderFaviconLinks('unknown')}
-</head>
-<body>
-<main>
-	<h1>kody status</h1>
-	<p>${escapeHtml(message)} This page retries automatically.</p>
-</main>
-</body>
-</html>`
+	return renderStatusDocument({ label: message, kind: 'unknown' }, '')
 }
 
 export function renderStatusPage(snapshot: StatusSnapshot): string {
@@ -648,34 +631,43 @@ export function renderStatusPage(snapshot: StatusSnapshot): string {
 		resolved.length > 0
 			? `<h2>Past incidents</h2>${resolved.join('\n')}`
 			: '<h2>Past incidents</h2><p class="component-meta">No incidents recorded in the last 90 days.</p>'
+	const reports = `${renderExecuteHealth(snapshot.executeHealth)}
+    ${components}
+    ${openIncidents}
+    ${providerIncidents}
+    ${recentIncidents}`
+	return renderStatusDocument(banner, reports, snapshot)
+}
+
+function renderStatusDocument(
+	banner: ReturnType<typeof bannerFor>,
+	reports: string,
+	snapshot?: StatusSnapshot,
+) {
+	const status = snapshot?.overallStatus ?? 'unknown'
 	return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<noscript><meta http-equiv="refresh" content="60" /></noscript>
-<script>${refreshTimerScript}</script>
 <title>Kody status</title>
 <link rel="manifest" href="/status.webmanifest" />
 <link rel="apple-touch-icon" href="/status-icon.svg" />
-${renderFaviconLinks(snapshot.overallStatus)}
+${renderFaviconLinks(status)}
 <style>${pageStyles}</style>
 <script type="module" src="/status-breakout.js"></script>
 <script type="module" src="/ops-notifications.js"></script>
 </head>
-<body data-overall-status="${snapshot.overallStatus}">
+<body data-overall-status="${status}">
 <main>
 	<header>
 		<h1>kody status</h1>
-		<span class="component-meta">Updated ${escapeHtml(snapshot.generatedAt)}</span>
+		<span class="component-meta" data-refresh-part="time">${snapshot ? 'Updated ' + escapeHtml(snapshot.generatedAt) : ''}</span>
+      <span class="status-controls">${statusRefreshControl('/', snapshot ? 60 : 30)}</span>
 	</header>
-	<div class="banner ${banner.kind}">${escapeHtml(banner.label)}</div>
+	<div class="banner ${banner.kind}" data-refresh-part="banner" data-refresh-summary>${escapeHtml(banner.label)}</div>
 	<button type="button" class="play-button" data-breakout-start hidden>Play while you wait</button>
-	${renderExecuteHealth(snapshot.executeHealth)}
-	${components}
-	${openIncidents}
-	${providerIncidents}
-	${recentIncidents}
+  <div data-refresh-part="reports">${reports}</div>
 	<footer>
 		<form data-ops-notifications hidden>
 			<details>
@@ -687,12 +679,13 @@ ${renderFaviconLinks(snapshot.overallStatus)}
 				<p data-ops-result role="status"></p>
 			</details>
 		</form>
-		${renderProductionCommits(snapshot)}Probes run every minute from an independently deployed worker.
+		<span data-refresh-part="commits">${snapshot ? renderProductionCommits(snapshot) : ''}</span>Probes run every minute from an independently deployed worker.
 		<a href="https://kody.codes">kody.codes</a> ·
 		<a href="/status.json">JSON</a><span data-breakout-footer-start hidden>
 		· <button type="button" class="footer-play">Play Breakout</button></span>
 	</footer>
 </main>
+${statusRefreshScript}
 <script>${incidentAnchorScript}</script>
 </body>
 </html>`

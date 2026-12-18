@@ -2572,15 +2572,22 @@ async function dispatch(
 				)
 			}
 			if (parsed.values['dry-run']) {
-				const { discoverAssets, sourceSizes } =
+				const { discoverAssetSizes, sourceSizes } =
 					await import('./publish-assets.js')
 				const { collectPackageCheckFiles } =
 					await import('./package-check-files.js')
-				const assets = await discoverAssets(process.cwd(), true)
+				const { publishGitSizes } = await import('./publish-git-sizes.js')
+				const [assets, tree, git] = await Promise.all([
+					discoverAssetSizes(process.cwd()),
+					collectPackageCheckFiles(process.cwd()),
+					publishGitSizes(process.cwd()),
+				])
+				if (assets && !assets.tracked) tree.externalAssets = assets.manifest
 				write(
 					JSON.stringify(
 						{
-							...sourceSizes(await collectPackageCheckFiles(process.cwd())),
+							git,
+							...sourceSizes(tree),
 							external_bytes: assets?.tracked ? 0 : (assets?.total ?? 0),
 							asset_largest: assets?.manifest.files
 								.sort((a, b) => b.bytes - a.bytes)

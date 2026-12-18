@@ -4,6 +4,8 @@ import {
 	useResourceLifetime,
 	useExternalInstanceSync,
 } from '../lib/primitives.ts'
+import { flushSync } from 'react-dom'
+import { useWorkbookGridWindow } from './workbook-grid-window.ts'
 import { Table } from '../components/table.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 import { Input, Textarea } from '../components/input.tsx'
@@ -901,6 +903,44 @@ function workbookFilterColors(
 	return filterCellColor
 }
 
+type WorkbookCellDraft = {
+	key: string
+	input?: string
+	initialInput?: string
+	caret?: number
+}
+
+// Formula hints depend on each edit. For plain text only the first change
+// affects the grid. Keep subsequent keystrokes in the focused input and
+// read its current value when committing, including for IME composition.
+function WorkbookCellInput({
+	draft,
+	onChange,
+	value,
+	...props
+}: React.ComponentProps<typeof Input> & { draft?: WorkbookCellDraft }) {
+	const [buffer, setBuffer] = useState<{
+		draft: WorkbookCellDraft
+		value: string
+	}>()
+	return (
+		<Input
+			{...props}
+			value={buffer && buffer.draft === draft ? buffer.value : value}
+			onChange={(event) => {
+				const text = event.currentTarget.value
+				if (
+					draft?.input !== undefined &&
+					!draft.input.startsWith('=') &&
+					!text.startsWith('=')
+				) {
+					setBuffer({ draft, value: text })
+				} else onChange?.(event)
+			}}
+		/>
+	)
+}
+
 function WorkbookGrid(props: {
 	name: string
 	content: string
@@ -1077,12 +1117,8 @@ function WorkbookGrid(props: {
 
 	const [condition, setCondition] = useState<WorkbookConditionalFormat>()
 	const [dropdownDraft, setDropdownDraft] = useState<WorkbookDropdown>()
-	const [draft, setDraft] = useState<{
-		key: string
-		input?: string
-		initialInput?: string
-		caret?: number
-	}>()
+	const [draft, setDraft] = useState<WorkbookCellDraft>()
+	const editingInput = useRef<HTMLInputElement>(null)
 	const cellFormulaCaret = useRef<
 		{ editor: HTMLInputElement; end: number } | undefined
 	>(undefined)
@@ -1314,6 +1350,11 @@ function WorkbookGrid(props: {
 	const [summaryKind, setSummaryKind] =
 		useState<keyof typeof summaryLabels>('sum')
 	const tableRef = useRef<HTMLTableElement>(null)
+	const [reveal, setReveal] = useState<{
+		sheetId: string
+		row: number
+		column: number
+	}>()
 	const sheetScroller = useRef<HTMLDivElement>(null)
 	const sheetScrollPositions = useRef(
 		new Map<string, { left: number; top: number }>(),
@@ -2095,28 +2136,6 @@ function WorkbookGrid(props: {
 		if (findOpen) findInput.current?.focus()
 	}, [findOpen])
 
-	const syncNamedRange = useEffectEvent((range: WorkbookSelection) =>
-		setRange(range),
-	)
-	const pendingNamedRange = useRef<
-		| {
-				sheetId: string
-				anchor: [number, number]
-				end: [number, number]
-		  }
-		| undefined
-	>(undefined)
-	useExternalInstanceSync(() => {
-		const next = pendingNamedRange.current
-		if (!next || next.sheetId !== selected) return
-		pendingNamedRange.current = undefined
-		const input =
-			tableRef.current?.tBodies[0]?.rows[next.end[0]]?.cells[
-				next.end[1] + 1
-			]?.querySelector('input')
-		if (!input?.closest('tr')?.hidden) input?.focus()
-		syncNamedRange(next)
-	}, [selected])
 	const pendingGridFocus = useRef<string | undefined>(undefined)
 	const pendingDeletionFocus = useRef<WorkbookDeleteLines | undefined>(
 		undefined,
@@ -2462,43 +2481,12 @@ function WorkbookGrid(props: {
 	}, [activeThread, currentSheet, workbook])
 	const frozenRows = Number(currentSheet?.frozenRow ?? 0)
 	const frozenColumns = Number(currentSheet?.frozenColumn ?? 0)
-	useLayoutMeasure(() => {
-		const table = tableRef.current
-		const header = table?.tHead?.rows[0]
-		if (!table || !header) return
-		const rows = Array.from(table.tBodies[0]?.rows ?? []).slice(0, frozenRows)
-		const columns = Array.from(header.cells)
-		const updateOffsets = () => {
-			let top = header.getBoundingClientRect().height
-			for (const row of rows) {
-				row.style.setProperty('--frozen-row-top', top + 'px')
-				top += row.getBoundingClientRect().height
-			}
-			let left = 0
-			for (const [index, column] of columns.entries()) {
-				const width = column.getBoundingClientRect().width
-				if (index > 0) {
-					table.style.setProperty(
-						'--workbook-column-width-' + (index - 1),
-						width + 'px',
-					)
-					if (index <= frozenColumns)
-						table.style.setProperty(
-							'--frozen-column-' + (index - 1),
-							left + 'px',
-						)
-				}
-				if (index <= frozenColumns) left += width
-			}
-			table.style.setProperty('--frozen-rows-height', top + 'px')
-			table.style.setProperty('--frozen-columns-width', left + 'px')
-		}
-		updateOffsets()
-		const observer = new ResizeObserver(updateOffsets)
-		for (const element of [header, ...rows, ...columns])
-			observer.observe(element)
-		return () => observer.disconnect()
-	}, [currentSheet, frozenRows, frozenColumns])
+
+	const viewport = useWorkbookGridWindow(tableRef, sheetScroller, currentSheet)
+	const [sizing, setSizing] = useState<{
+		columns?: Set<string>
+		rows?: Set<string>
+	}>()
 
 	const hasRelativeDateRule =
 		Object.values(activeFilters).some((filter) =>
@@ -2675,6 +2663,17 @@ function WorkbookGrid(props: {
 		[currentSheet, computed, numberFormatter],
 	)
 
+	const [pendingNamedRange, setPendingNamedRange] =
+		useState<WorkbookSelection>()
+	const syncNamedRange = useEffectEvent((next: WorkbookSelection) =>
+		focusNamedRange(next),
+	)
+	useExternalInstanceSync(() => {
+		if (!pendingNamedRange) return
+		setPendingNamedRange(undefined)
+		syncNamedRange(pendingNamedRange)
+	}, [pendingNamedRange])
+
 	const syncRangeLink = useEffectEvent(
 		(range: Omit<WorkbookNamedRange, 'name'>) => goToNamedRange(range),
 	)
@@ -2796,6 +2795,15 @@ function WorkbookGrid(props: {
 	}
 
 	function fitColumnsToContents(columns: Array<string>) {
+		if (viewport) flushSync(() => setSizing({ columns: new Set(columns) }))
+		try {
+			return measureColumns(columns)
+		} finally {
+			if (viewport) setSizing(undefined)
+		}
+	}
+
+	function measureColumns(columns: Array<string>) {
 		const table = tableRef.current
 		const context = document.createElement('canvas').getContext('2d')
 		if (!table || !context) return
@@ -2836,6 +2844,15 @@ function WorkbookGrid(props: {
 	}
 
 	function fitRowsToContents(rows: Array<string>) {
+		if (viewport) flushSync(() => setSizing({ rows: new Set(rows) }))
+		try {
+			return measureRows(rows)
+		} finally {
+			if (viewport) setSizing(undefined)
+		}
+	}
+
+	function measureRows(rows: Array<string>) {
 		const renderedRows = tableRef.current?.tBodies[0]?.rows
 		if (!renderedRows) return
 		return resizeRow(rows, (row) => {
@@ -3383,13 +3400,12 @@ function WorkbookGrid(props: {
 	function revealMatch(next: WorkbookFindMatch | undefined) {
 		if (!next) return
 		if (next.sheetId !== sheet.id) {
+			setReveal(next)
 			pendingFindReveal.current = next
 			setSelected(next.sheetId)
 			return
 		}
-		tableRef.current?.tBodies[0]?.rows[next.row]?.cells[
-			next.column + 1
-		]?.scrollIntoView({
+		mountCell(next.row, next.column)?.scrollIntoView({
 			block: 'nearest',
 			inline: 'nearest',
 		})
@@ -3543,6 +3559,75 @@ function WorkbookGrid(props: {
 	const activeColumn = hiddenColumns.has(selectedColumn)
 		? sheet.columns.findIndex((_, index) => !hiddenColumns.has(index))
 		: selectedColumn
+
+	// Preserve the logical row and column indexes for keyboard navigation,
+	// including hidden lines, without building an editor for every address.
+	const retainedRows = new Set<number>([activeRow])
+	const retainedCells = new Set<string>()
+	function retain(row: number, column: number) {
+		retainedRows.add(row)
+		retainedCells.add(sheet.rows[row] + ':' + sheet.columns[column])
+	}
+	if (viewport) {
+		retain(activeRow, activeColumn)
+		if (reveal?.sheetId === sheet.id) retain(reveal.row, reveal.column)
+		if (pendingNamedRange?.sheetId === sheet.id)
+			retain(...pendingNamedRange.end)
+		if (
+			activeThread?.anchor.kind === 'workbook-cell' &&
+			activeThread.anchor.sheetId === sheet.id
+		)
+			retain(
+				sheet.rows.indexOf(activeThread.anchor.rowId),
+				sheet.columns.indexOf(activeThread.anchor.columnId),
+			)
+		const rowIndexes = new Map(sheet.rows.map((id, i) => [id, i]))
+		// These cells can change the height of a line or overlap a visible cell.
+		function retainKey(key: string) {
+			const row = rowIndexes.get(key.split(':')[0]!)
+			if (row !== undefined) retainedRows.add(row)
+			retainedCells.add(key)
+		}
+		if (draft) retainKey(draft.key)
+		for (const [key, cell] of Object.entries(sheet.cells)) {
+			if (cell.wrap || cell.rotation || cell.fontSize || cell.overflow)
+				retainKey(key)
+		}
+		for (const chart of sheet.charts ?? []) {
+			if (chart.placement)
+				retainKey(chart.placement.row + ':' + chart.placement.column)
+		}
+		for (const merge of visibleMerges) {
+			for (let i = merge.top; i <= merge.bottom; i++) retainedRows.add(i)
+		}
+	}
+	function inWindow(rowIndex: number, columnIndex?: number) {
+		if (!viewport) return true
+		const inRow =
+			rowIndex < frozenRows ||
+			(rowIndex >= viewport.rows[0] && rowIndex < viewport.rows[1])
+		const row = sheet.rows[rowIndex]!
+		if (columnIndex === undefined)
+			return (
+				inRow ||
+				retainedRows.has(rowIndex) ||
+				sizing?.columns ||
+				sizing?.rows?.has(row)
+			)
+		const column = sheet.columns[columnIndex]!
+		if (
+			sizing?.columns?.has(column) ||
+			sizing?.rows?.has(row) ||
+			retainedCells.has(row + ':' + column)
+		)
+			return true
+		return (
+			inRow &&
+			(columnIndex < frozenColumns ||
+				(columnIndex >= viewport.columns[0] &&
+					columnIndex < viewport.columns[1]))
+		)
+	}
 	const activeRowId = sheet.rows[activeRow]
 	const activeColumnId = sheet.columns[activeColumn]
 	const statsColumnIndex = statsColumn ? sheet.columns.indexOf(statsColumn) : -1
@@ -3624,8 +3709,7 @@ function WorkbookGrid(props: {
 			detail: display(statsKeys[row]!),
 			actionLabel: 'Show cell',
 			apply: () => {
-				const cell =
-					tableRef.current?.tBodies[0]?.rows[row]?.cells[statsColumnIndex + 1]
+				const cell = mountCell(row, statsColumnIndex)
 				statsFinalFocus.current = cell?.querySelector('input') ?? null
 				cell?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 				setStatsColumn(undefined)
@@ -4148,7 +4232,25 @@ function WorkbookGrid(props: {
 		return end
 	}
 
-	function focusCell(row: number, column: number) {
+	function mountedCell(row: number, column: number) {
+		return tableRef.current?.tBodies[0]?.rows[row]?.cells[column + 1]
+	}
+
+	// Keyboard jumps and search may land far beyond the mounted rectangle.
+	// Event handlers need the input synchronously so focus and blur still commit
+	// edits in their original order.
+	function mountCell(row: number, column: number) {
+		if (
+			viewport &&
+			!mountedCell(row, column)?.querySelector('input') &&
+			sheet.rows[row] &&
+			sheet.columns[column]
+		)
+			flushSync(() => setReveal({ sheetId: sheet.id, row, column }))
+		return mountedCell(row, column)
+	}
+
+	function focusCell(row: number, column: number, getCell = mountCell) {
 		if (
 			row < 0 ||
 			column < 0 ||
@@ -4161,7 +4263,7 @@ function WorkbookGrid(props: {
 			row = merge.top
 			column = merge.left
 		}
-		const cell = tableRef.current?.tBodies[0]?.rows[row]?.cells[column + 1]
+		const cell = getCell(row, column)
 		const input = cell?.querySelector('input')
 		if (!input) return false
 		input.focus({ preventScroll: true })
@@ -4212,6 +4314,20 @@ function WorkbookGrid(props: {
 		return false
 	}
 
+	// A render has already retained the destination, including on another sheet.
+	// Focus a merged cell like a keyboard jump without flushing a second render.
+	function focusNamedRange(next: WorkbookSelection) {
+		if (currentSheet?.id !== next.sheetId) {
+			setError('That range is no longer available.')
+			return
+		}
+		if (!focusCell(...next.end, mountedCell)) {
+			setError('That cell is hidden by the filter.')
+			return
+		}
+		setRange(next)
+	}
+
 	function goToNamedRange(range: Omit<WorkbookNamedRange, 'name'>) {
 		if (!workbook) return
 		const destination = resolveWorkbookNamedRange(workbook, range)
@@ -4228,16 +4344,15 @@ function WorkbookGrid(props: {
 			anchor: [destination.top, destination.left] as [number, number],
 			end: [destination.bottom, destination.right] as [number, number],
 		}
-		if (next.sheetId === sheet.id) {
-			if (!focusCell(...next.end)) {
-				setError('That cell is hidden by the filter.')
-				return
-			}
-			setRange(next)
-		} else {
-			pendingNamedRange.current = next
-			setSelected(next.sheetId)
+		if (
+			next.sheetId === sheet.id &&
+			(hiddenRows.has(next.end[0]) || hiddenColumns.has(next.end[1]))
+		) {
+			setError('That cell is hidden by the filter.')
+			return
 		}
+		setPendingNamedRange(next)
+		if (next.sheetId !== sheet.id) setSelected(next.sheetId)
 		setAddressDraft(undefined)
 		setError('')
 	}
@@ -5005,7 +5120,9 @@ function WorkbookGrid(props: {
 	) {
 		const inCell = draft?.key === key
 		let input =
-			(inCell ? draft.input : undefined) ?? sheet.cells[key]?.input ?? ''
+			(inCell ? (editingInput.current?.value ?? draft.input) : undefined) ??
+			sheet.cells[key]?.input ??
+			''
 		let caret = input.length
 		if (editor) {
 			const start = inCell
@@ -7039,6 +7156,7 @@ function WorkbookGrid(props: {
 	}
 
 	function updateCellFormulaCaret(key: string, editor: HTMLInputElement) {
+		if (!editor.value.startsWith('=')) return
 		const caret = editor.selectionEnd ?? undefined
 		setDraft((current) =>
 			current?.key === key && current.caret !== caret
@@ -7047,16 +7165,14 @@ function WorkbookGrid(props: {
 		)
 	}
 
-	function commitCell(key: string) {
+	function commitCell(key: string, value: string) {
 		if (draft?.key !== key) return
 		setDraft(undefined)
 		if (
 			draft.input !== undefined &&
-			draft.input !== (sheet.cells[key]?.input ?? '')
+			value !== (sheet.cells[key]?.input ?? '')
 		) {
-			writeCells(sheet.id, [
-				typedCellUpdate(sheet, { key, input: draft.input }),
-			])
+			writeCells(sheet.id, [typedCellUpdate(sheet, { key, input: value })])
 		}
 	}
 
@@ -11356,6 +11472,8 @@ function WorkbookGrid(props: {
 							<Table
 								ref={tableRef}
 								aria-label={sheet.name}
+								aria-colcount={viewport ? sheet.columns.length + 1 : undefined}
+								aria-rowcount={viewport ? sheet.rows.length + 1 : undefined}
 								onPointerDownCapture={startGridSelection}
 								onPointerMove={(event) => updateGridSelection(event)}
 								onPointerUp={(event) => updateGridSelection(event, true)}
@@ -11466,7 +11584,8 @@ function WorkbookGrid(props: {
 												data-workbook-line={column}
 												hidden={hiddenColumns.has(index)}
 												css={{
-													minWidth: columnWidth(column),
+													minWidth:
+														columnWidth(column) ?? (viewport ? 112 : undefined),
 													insetInlineStart:
 														index < frozenColumns
 															? 'var(--frozen-column-' + index + ')'
@@ -11531,12 +11650,18 @@ function WorkbookGrid(props: {
 								</thead>
 								<tbody>
 									{sheet.rows.map((row, rowIndex) =>
-										rowOutsideEmbed(rowIndex) ? (
+										hiddenRows.has(rowIndex) ? (
 											<tr key={row} hidden />
+										) : !inWindow(rowIndex) ? (
+											<tr
+												key={row}
+												aria-hidden="true"
+												style={{ height: rowHeight(row) ?? 36 }}
+											/>
 										) : (
 											<tr
 												key={row}
-												hidden={hiddenRows.has(rowIndex)}
+												aria-rowindex={viewport ? rowIndex + 2 : undefined}
 												css={{ height: rowHeight(row) }}
 											>
 												<th
@@ -11605,15 +11730,17 @@ function WorkbookGrid(props: {
 													)}
 												</th>
 												{sheet.columns.map((column, columnIndex) => {
-													if (columnOutsideEmbed(columnIndex))
-														return <td key={column} hidden />
+													if (hiddenColumns.has(columnIndex))
+														return <td key={column} hidden aria-hidden="true" />
 													const merge = visibleMergeAt(rowIndex, columnIndex)
+													if (!merge && !inWindow(rowIndex, columnIndex))
+														return <td key={column} aria-hidden="true" />
 													if (
 														merge &&
 														(merge.top !== rowIndex ||
 															merge.left !== columnIndex)
 													)
-														return <td key={column} hidden />
+														return <td key={column} hidden aria-hidden="true" />
 													const key = row + ':' + column
 													const cell = sheet.cells[key]
 													const cellLink =
@@ -11871,7 +11998,9 @@ function WorkbookGrid(props: {
 													return (
 														<td
 															key={column}
-															hidden={hiddenColumns.has(columnIndex)}
+															aria-colindex={
+																viewport ? columnIndex + 2 : undefined
+															}
 															rowSpan={
 																merge ? merge.bottom - merge.top + 1 : undefined
 															}
@@ -12149,7 +12278,9 @@ function WorkbookGrid(props: {
 																	{cellDisplay}
 																</div>
 															)}
-															<Input
+															<WorkbookCellInput
+																draft={editing ? draft : undefined}
+																ref={editing ? editingInput : undefined}
 																type={checkbox ? 'checkbox' : 'text'}
 																data-workbook-sized-text={
 																	!checkbox && !wrapped && cell?.fontSize
@@ -12327,7 +12458,9 @@ function WorkbookGrid(props: {
 																	})
 																	if (!checkbox) event.currentTarget.select()
 																}}
-																onBlur={() => commitCell(key)}
+																onBlur={(event) =>
+																	commitCell(key, event.currentTarget.value)
+																}
 																onDoubleClick={() => {
 																	if (
 																		!props.onCellsChange ||
@@ -12586,10 +12719,10 @@ function WorkbookGrid(props: {
 																	) {
 																		event.preventDefault()
 																		setDraft(undefined)
-																		void enterAcrossSelection(draft.input, [
-																			rowIndex,
-																			columnIndex,
-																		])
+																		void enterAcrossSelection(
+																			event.currentTarget.value,
+																			[rowIndex, columnIndex],
+																		)
 																		return
 																	}
 																	if (
@@ -12610,7 +12743,7 @@ function WorkbookGrid(props: {
 																			document.activeElement ===
 																			event.currentTarget
 																		)
-																			commitCell(key)
+																			commitCell(key, event.currentTarget.value)
 																		return
 																	}
 																	if (
@@ -12632,7 +12765,7 @@ function WorkbookGrid(props: {
 																			),
 																		)
 																	) {
-																		commitCell(key)
+																		commitCell(key, event.currentTarget.value)
 																	}
 																}}
 																onPaste={(event) =>

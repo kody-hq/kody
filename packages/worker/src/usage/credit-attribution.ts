@@ -28,30 +28,36 @@ import {
 	type UsageAggregationEnv,
 } from '#worker/usage/aggregate-rollups.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
+import { writeUsageRows } from './write-usage-rows.ts'
+import { liveBillingOwnerSql } from './live-billing-owner.ts'
 
 const attributionUpsertStatement = `
 INSERT INTO usage_attribution_daily (
 	user_id, day, package_id, meter, units, updated_at,
 	actor_user_id, automation_source
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE ${liveBillingOwnerSql('?1')}
 ON CONFLICT (user_id, day, package_id, meter) DO UPDATE SET
 	units = excluded.units,
 	updated_at = excluded.updated_at,
 	actor_user_id = excluded.actor_user_id,
 	automation_source = excluded.automation_source
+WHERE units IS NOT excluded.units
+  OR actor_user_id IS NOT excluded.actor_user_id
+  OR automation_source IS NOT excluded.automation_source
 `.trim()
 
 const visitorAttributionUpsertStatement = `
 INSERT INTO package_app_visitor_attribution_daily (
 	user_id, day, package_id, visitor_user_id, meter, units, updated_at,
 	billed_org_id, visitor_profile_id
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE ${liveBillingOwnerSql('?1')}
 ON CONFLICT (
 	user_id, day, package_id, visitor_user_id, visitor_profile_id,
 	billed_org_id, meter
 ) DO UPDATE SET
 	units = excluded.units,
 	updated_at = excluded.updated_at
+WHERE units IS NOT excluded.units
 `.trim()
 
 /**
@@ -166,8 +172,55 @@ function meterFromEventType(eventType: string): CreditAttributionMeter | null {
 	}
 }
 
-const attributionUpsertBatchSize = 50
-const attributionDeleteBatchSize = 50
+// Order by the complete day-leading key so pages cannot skip rows on a
+// busy day. The table names and column names are fixed here, never inputs.
+const attributionKeys = {
+	usage_attribution_daily: ['day', 'user_id', 'package_id', 'meter'],
+	package_app_visitor_attribution_daily: [
+		'day',
+		'user_id',
+		'package_id',
+		'visitor_user_id',
+		'visitor_profile_id',
+		'billed_org_id',
+		'meter',
+	],
+} as const
+
+async function deleteMissingAttribution(
+	db: D1Database,
+	table: keyof typeof attributionKeys,
+	month: string,
+	nextMonth: string,
+	present: ReadonlySet<string>,
+) {
+	const keys = attributionKeys[table]
+	const columns = keys.join(', ')
+	const placeholders = keys.map(() => '?').join(',')
+	const values = (row: Record<string, string>) => keys.map((key) => row[key]!)
+	const pageSize = 250
+	const query = `SELECT ${columns} FROM ${table}
+    WHERE (${columns}) > (${placeholders}) AND day < ?
+    ORDER BY ${columns} LIMIT ?`
+	const remove = `DELETE FROM ${table} WHERE (${columns}) = (${placeholders})`
+	let cursor = keys.map((key) => (key === 'day' ? month + '-01' : ''))
+	while (true) {
+		const { results } = await runD1WithRetry(() =>
+			db
+				.prepare(query)
+				.bind(...cursor, nextMonth, pageSize)
+				.all<Record<string, string>>(),
+		)
+		await writeUsageRows(db, results, (row) => {
+			const key = values(row)
+			if (present.has(JSON.stringify(key))) return
+			return db.prepare(remove).bind(...key)
+		})
+		if (results.length < pageSize) break
+		cursor = values(results[results.length - 1]!)
+	}
+}
+
 /** D1 bind budget: one for user_id plus package ids per IN chunk. */
 const attributionPackageLabelChunkSize = 80
 
@@ -190,86 +243,93 @@ export async function aggregateCreditAttributionDaily(
 	const baseUrl =
 		env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com'
 	const dataset = resolveUsageEventsDataset(env)
-	const analyticsRows = await queryAnalyticsEngineSql<AttributionAnalyticsRow>({
-		accountId,
-		apiToken,
-		baseUrl,
-		query: buildCreditAttributionDailyQuery(dataset, utcMonthBounds(now)),
-	})
-	const visitorAnalyticsRows =
-		await queryAnalyticsEngineSql<VisitorAttributionAnalyticsRow>({
+	const bounds = utcMonthBounds(now)
+	const [analyticsRows, visitorAnalyticsRows] = await Promise.all([
+		queryAnalyticsEngineSql<AttributionAnalyticsRow>({
 			accountId,
 			apiToken,
 			baseUrl,
-			query: buildPackageAppVisitorAttributionDailyQuery(
-				dataset,
-				utcMonthBounds(now),
-			),
-		})
+			query: buildCreditAttributionDailyQuery(dataset, bounds),
+		}),
+		queryAnalyticsEngineSql<VisitorAttributionAnalyticsRow>({
+			accountId,
+			apiToken,
+			baseUrl,
+			query: buildPackageAppVisitorAttributionDailyQuery(dataset, bounds),
+		}),
+	])
 	// Same live-owner guard as usage_rollups: AE retains points after account
 	// deletion; never reinsert those into D1 attribution rows. Team org ids
 	// stay when the org row is live.
-	const liveRows = await filterLiveUsageRows(env.APP_DB, analyticsRows)
+	const [liveRows, liveVisitorRows] = await Promise.all([
+		filterLiveUsageRows(env.APP_DB, analyticsRows),
+		filterLiveUsageRows(env.APP_DB, visitorAnalyticsRows),
+	])
 	const month = utcMonthKey(now)
 	const updatedAt = now.toISOString()
 	const presentKeys = new Set<string>()
-	const upsertStatements: Array<D1PreparedStatement> = []
-	for (const row of liveRows) {
+	const upserted = await writeUsageRows(env.APP_DB, liveRows, (row) => {
 		const meter = meterFromEventType(row.event_type)
-		if (!meter) continue
-		const day =
-			typeof row.day === 'string'
-				? row.day.slice(0, 'YYYY-MM-DD'.length)
-				: String(row.day).slice(0, 'YYYY-MM-DD'.length)
-		if (!day.startsWith(month)) continue
-		const packageId = (row.package_id ?? '').trim()
+		const day = String(row.day).slice(0, 10)
 		const units = Number(row.units)
-		if (!Number.isFinite(units) || units <= 0) continue
-		presentKeys.add(`${row.user_id}\0${day}\0${packageId}\0${meter}`)
+		if (
+			!meter ||
+			!day.startsWith(month) ||
+			!Number.isFinite(units) ||
+			units <= 0
+		)
+			return
+		const packageId = (row.package_id ?? '').trim()
+		presentKeys.add(JSON.stringify([day, row.user_id, packageId, meter]))
 		const actorUserId =
 			(typeof row.actor_user_id === 'string' && row.actor_user_id.trim()) ||
 			row.user_id
 		const automationSource = normalizeCreditAttributionAutomationSource(
 			row.automation_source,
 		)
-		upsertStatements.push(
-			env.APP_DB.prepare(attributionUpsertStatement).bind(
-				row.user_id,
-				day,
-				packageId,
-				meter,
-				units,
-				updatedAt,
-				actorUserId,
-				automationSource,
-			),
+		return env.APP_DB.prepare(attributionUpsertStatement).bind(
+			row.user_id,
+			day,
+			packageId,
+			meter,
+			units,
+			updatedAt,
+			actorUserId,
+			automationSource,
 		)
-	}
-	const liveVisitorRows = await filterLiveUsageRows(
-		env.APP_DB,
-		visitorAnalyticsRows,
-	)
+	})
 	const presentVisitorKeys = new Set<string>()
-	const visitorUpsertStatements: Array<D1PreparedStatement> = []
-	for (const row of liveVisitorRows) {
-		const meter = meterFromEventType(row.event_type)
-		if (!meter) continue
-		const day =
-			typeof row.day === 'string'
-				? row.day.slice(0, 'YYYY-MM-DD'.length)
-				: String(row.day).slice(0, 'YYYY-MM-DD'.length)
-		if (!day.startsWith(month)) continue
-		const packageId = (row.package_id ?? '').trim()
-		const visitorUserId = row.visitor_user_id ?? ''
-		const visitorProfileId = (row.visitor_profile_id ?? '').trim()
-		const billedOrgId = (row.billed_org_id ?? '').trim()
-		const units = Number(row.units)
-		if (!packageId || !Number.isFinite(units) || units <= 0) continue
-		presentVisitorKeys.add(
-			`${row.user_id}\0${day}\0${packageId}\0${visitorUserId}\0${visitorProfileId}\0${billedOrgId}\0${meter}`,
-		)
-		visitorUpsertStatements.push(
-			env.APP_DB.prepare(visitorAttributionUpsertStatement).bind(
+	const visitorUpserted = await writeUsageRows(
+		env.APP_DB,
+		liveVisitorRows,
+		(row) => {
+			const meter = meterFromEventType(row.event_type)
+			const day = String(row.day).slice(0, 10)
+			const units = Number(row.units)
+			const packageId = (row.package_id ?? '').trim()
+			if (
+				!meter ||
+				!day.startsWith(month) ||
+				!packageId ||
+				!Number.isFinite(units) ||
+				units <= 0
+			)
+				return
+			const visitorUserId = row.visitor_user_id ?? ''
+			const visitorProfileId = (row.visitor_profile_id ?? '').trim()
+			const billedOrgId = (row.billed_org_id ?? '').trim()
+			presentVisitorKeys.add(
+				JSON.stringify([
+					day,
+					row.user_id,
+					packageId,
+					visitorUserId,
+					visitorProfileId,
+					billedOrgId,
+					meter,
+				]),
+			)
+			return env.APP_DB.prepare(visitorAttributionUpsertStatement).bind(
 				row.user_id,
 				day,
 				packageId,
@@ -279,141 +339,29 @@ export async function aggregateCreditAttributionDaily(
 				updatedAt,
 				billedOrgId,
 				visitorProfileId,
-			),
+			)
+		},
+	)
+	// An empty feed may be ingestion lag. Reconcile each nonempty feed
+	// independently, even if every owner in that feed has been deleted.
+	const nextMonth = bounds.nextMonthStart.slice(0, 10)
+	if (analyticsRows.length)
+		await deleteMissingAttribution(
+			env.APP_DB,
+			'usage_attribution_daily',
+			month,
+			nextMonth,
+			presentKeys,
 		)
-	}
-	for (
-		let index = 0;
-		index < upsertStatements.length;
-		index += attributionUpsertBatchSize
-	) {
-		await runD1WithRetry(() =>
-			env.APP_DB.batch(
-				upsertStatements.slice(index, index + attributionUpsertBatchSize),
-			),
+	if (visitorAnalyticsRows.length)
+		await deleteMissingAttribution(
+			env.APP_DB,
+			'package_app_visitor_attribution_daily',
+			month,
+			nextMonth,
+			presentVisitorKeys,
 		)
-	}
-	for (
-		let index = 0;
-		index < visitorUpsertStatements.length;
-		index += attributionUpsertBatchSize
-	) {
-		await runD1WithRetry(() =>
-			env.APP_DB.batch(
-				visitorUpsertStatements.slice(
-					index,
-					index + attributionUpsertBatchSize,
-				),
-			),
-		)
-	}
-	// Empty AE result is more likely ingestion lag than a truly empty month;
-	// skip stale cleanup rather than wiping real attribution (same as rollups).
-	// A non-empty AE result that yields no live rows still runs cleanup so
-	// deleted-account rows do not linger.
-	if (analyticsRows.length === 0 && visitorAnalyticsRows.length === 0) {
-		return { skipped: false, upserted: 0 }
-	}
-	if (analyticsRows.length > 0) {
-		const existing = await env.APP_DB.prepare(
-			`SELECT user_id, day, package_id, meter
-			 FROM usage_attribution_daily
-			 WHERE day >= ? AND day < ?`,
-		)
-			.bind(
-				`${month}-01`,
-				utcMonthBounds(now).nextMonthStart.slice(0, 'YYYY-MM-DD'.length),
-			)
-			.all<{
-				user_id: string
-				day: string
-				package_id: string
-				meter: string
-			}>()
-		const deleteStatements: Array<D1PreparedStatement> = []
-		for (const row of existing.results ?? []) {
-			const key = `${row.user_id}\0${row.day}\0${row.package_id}\0${row.meter}`
-			if (presentKeys.has(key)) continue
-			deleteStatements.push(
-				env.APP_DB.prepare(
-					`DELETE FROM usage_attribution_daily
-					 WHERE user_id = ? AND day = ? AND package_id = ? AND meter = ?`,
-				).bind(row.user_id, row.day, row.package_id, row.meter),
-			)
-		}
-		for (
-			let index = 0;
-			index < deleteStatements.length;
-			index += attributionDeleteBatchSize
-		) {
-			await runD1WithRetry(() =>
-				env.APP_DB.batch(
-					deleteStatements.slice(index, index + attributionDeleteBatchSize),
-				),
-			)
-		}
-	}
-	let visitorDeleteStatements: Array<D1PreparedStatement> = []
-	if (visitorAnalyticsRows.length > 0) {
-		const existingVisitorRows = await env.APP_DB.prepare(
-			`SELECT user_id, day, package_id, visitor_user_id, visitor_profile_id,
-				billed_org_id, meter
-			 FROM package_app_visitor_attribution_daily
-			 WHERE day >= ? AND day < ?`,
-		)
-			.bind(
-				`${month}-01`,
-				utcMonthBounds(now).nextMonthStart.slice(0, 'YYYY-MM-DD'.length),
-			)
-			.all<{
-				user_id: string
-				day: string
-				package_id: string
-				visitor_user_id: string
-				visitor_profile_id: string
-				billed_org_id: string
-				meter: string
-			}>()
-		visitorDeleteStatements = []
-		for (const row of existingVisitorRows.results ?? []) {
-			const key = `${row.user_id}\0${row.day}\0${row.package_id}\0${row.visitor_user_id}\0${row.visitor_profile_id}\0${row.billed_org_id}\0${row.meter}`
-			if (presentVisitorKeys.has(key)) continue
-			visitorDeleteStatements.push(
-				env.APP_DB.prepare(
-					`DELETE FROM package_app_visitor_attribution_daily
-					 WHERE user_id = ? AND day = ? AND package_id = ?
-						AND visitor_user_id = ? AND visitor_profile_id = ?
-						AND billed_org_id = ? AND meter = ?`,
-				).bind(
-					row.user_id,
-					row.day,
-					row.package_id,
-					row.visitor_user_id,
-					row.visitor_profile_id,
-					row.billed_org_id,
-					row.meter,
-				),
-			)
-		}
-		for (
-			let index = 0;
-			index < visitorDeleteStatements.length;
-			index += attributionDeleteBatchSize
-		) {
-			await runD1WithRetry(() =>
-				env.APP_DB.batch(
-					visitorDeleteStatements.slice(
-						index,
-						index + attributionDeleteBatchSize,
-					),
-				),
-			)
-		}
-	}
-	return {
-		skipped: false,
-		upserted: upsertStatements.length + visitorUpsertStatements.length,
-	}
+	return { skipped: false, upserted: upserted + visitorUpserted }
 }
 
 async function readCreditAttributionDailyUnits(input: {

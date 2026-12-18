@@ -13,6 +13,7 @@ import {
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 import { buildBasicAuthSecretPlaceholder } from '#worker/secrets/placeholders.ts'
 import { hostAuthorityFromKody } from '#worker/test-support/host-integration-authority.ts'
+import { oauthGrantHeaderName } from '#mcp/oauth-grant-response.ts'
 
 type SandboxHelpers = {
 	createAuthenticatedFetch: (
@@ -441,10 +442,13 @@ test('createExecuteHelperPrelude exposes sandbox oauth and secret helper binding
 				'https://api-m.paypal.com/v1/oauth2/token',
 				async ({ request }) => {
 					clientCredentialsCalls.push(request.clone())
-					return HttpResponse.json({
-						access_token: 'paypal-access-token',
-						token_type: 'Bearer',
-					})
+					return HttpResponse.json(
+						{
+							access_token: 'paypal-access-token',
+							token_type: 'Bearer',
+						},
+						{ headers: { [oauthGrantHeaderName]: '1' } },
+					)
 				},
 			),
 		])
@@ -463,6 +467,7 @@ test('createExecuteHelperPrelude exposes sandbox oauth and secret helper binding
 		})
 	}
 	expect(clientCredentialsCalls).toHaveLength(1)
+	expect(clientCredentialsCalls[0]?.headers.get(oauthGrantHeaderName)).toBe('1')
 	expect(clientCredentialsCalls[0]?.headers.get('authorization')).toBe(
 		'{{secret-basic:username=paypalClientId,password=paypalClientSecret|scope=user}}',
 	)
@@ -499,10 +504,13 @@ test('oauthClientCredentials returns the gateway payload and makes no redactor c
 				authorizations.push(
 					new Request(input, init).headers.get('authorization'),
 				)
-				return Response.json({
-					access_token: 'sealed-by-gateway',
-					expires_in: 60,
-				})
+				return Response.json(
+					{
+						access_token: 'sealed-by-gateway',
+						expires_in: 60,
+					},
+					{ headers: { [oauthGrantHeaderName]: '1' } },
+				)
 			},
 		},
 	)
@@ -519,10 +527,13 @@ test('sandbox oauthClientCredentials calls no host tool', async () => {
 	const calls: Array<{ name: string; args: CapabilityArgs }> = []
 	using _server = createMswNodeServer([
 		http.post('https://oauth.example.com/token', () =>
-			HttpResponse.json({
-				access_token: 'sealed-by-gateway',
-				token_type: 'Bearer',
-			}),
+			HttpResponse.json(
+				{
+					access_token: 'sealed-by-gateway',
+					token_type: 'Bearer',
+				},
+				{ headers: { [oauthGrantHeaderName]: '1' } },
+			),
 		),
 	])
 	const helpers = createSandboxHelpers(async (name, args) => {
@@ -540,4 +551,20 @@ test('sandbox oauthClientCredentials calls no host tool', async () => {
 		token_type: 'Bearer',
 	})
 	expect(calls).toEqual([])
+})
+
+test('sandbox oauthClientCredentials refuses a response not acknowledged by the gateway', async () => {
+	using _server = createMswNodeServer([
+		http.post('https://oauth.example.com/token', () =>
+			HttpResponse.json({ access_token: 'unsealed-fixture-token' }),
+		),
+	])
+	const helpers = createSandboxHelpers(async () => null)
+	await expect(
+		helpers.oauthClientCredentials({
+			tokenUrl: 'https://oauth.example.com/token',
+			clientIdSecret: 'exampleClientId',
+			clientSecretSecret: 'exampleClientSecret',
+		}),
+	).rejects.toThrow('response sealing is unavailable')
 })

@@ -162,8 +162,8 @@ of the org-wide reads says so.
 non-read permissions of the package and app Manage presets. They compile into
 org-level permissions like the reads, so they cover every current and future
 package and app. Only an Owner or Admin may add them
-(`ownerOnlyOrgGrantPermissions`); `org:delete` stays Owner-only. The org rejects
-`subject_type: "org"` grants, and profiles cannot hold them
+(`restrictedOrgGrantPermissions`); `org:delete` stays Owner-only. The org
+rejects `subject_type: "org"` grants, and profiles cannot hold them
 (`profileOrgLevelAllowlist`). Org-wide `package:execute` also yields
 `org:execute` for ad-hoc code, like a package-scoped one. Unmappable-credential
 locks still apply: when someone without Owner authority holds org-wide

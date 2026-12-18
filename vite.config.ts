@@ -31,6 +31,7 @@ import { inlineCssText } from './tools/vite-inline-css-text.ts'
 import { markdownAsText } from './tools/vite-markdown-as-text.ts'
 import { harfbuzzWorker } from './tools/vite-harfbuzz-worker.ts'
 import { flattenClientPreloads } from './tools/vite-flatten-client-preloads.ts'
+import { clientStartupPreloads } from './tools/vite-startup-preloads.ts'
 import { portableStartManifest } from './tools/vite-portable-start-manifest.ts'
 import { workerWholeGraphReload } from './tools/vite-worker-whole-graph-reload.ts'
 
@@ -328,6 +329,7 @@ export default defineConfig(async ({ command }) => {
 				auxiliaryWorkers,
 			}),
 			workerWholeGraphReload(),
+			clientStartupPreloads(),
 			process.env.KODY_DEV_RUNTIME_BUILD === '1' && portableStartManifest(root),
 			redact(),
 			...flattenClientPreloads(

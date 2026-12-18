@@ -6,6 +6,7 @@
  */
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { ecpDefaultAcceptWindowMs } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -350,6 +351,51 @@ test('an old publish daemon is skipped on a chain and refused when pinned', asyn
 	).rejects.toThrow(/update the Kody CLI on this context/)
 	expect(dispatch).not.toHaveBeenCalled()
 	expect(loadSource).not.toHaveBeenCalled()
+})
+
+test('direct offer uses ecpDefaultAcceptWindowMs for acceptBy', async () => {
+	const { sqlite, env } = setup()
+	insertContext(sqlite, { id: 'ec_a' })
+	setChain(sqlite, operator, ['ec_a'])
+	const fixedNow = Date.parse(now)
+	vi.setSystemTime(fixedNow)
+	const dispatch = vi.fn(async () => ({
+		outcome: 'offline' as const,
+	}))
+	const sessions = {
+		idFromName: (ecid: string) => ecid,
+		get: () => ({ dispatch }),
+	}
+
+	const outcome = await routeExecute({
+		env: { ...env, EXECUTION_CONTEXT_SESSION: sessions } as unknown as Env,
+		request: {
+			userId: operator,
+			handle: operator,
+			orgId,
+			orgSlug: 'acme',
+			scopes: null,
+			credentialKind: 'session',
+		},
+		args: {},
+		runId: 'run_direct_accept_window',
+		runRecord: null,
+		code: 'export default async () => 1',
+		params: {},
+		credentials: null,
+		apiUrl: 'https://kody.test',
+		waitMs: 60_000,
+	})
+
+	expect(outcome.kind).toBe('cloud')
+	expect(dispatch).toHaveBeenCalledWith(
+		expect.objectContaining({
+			request: expect.objectContaining({
+				runId: 'run_direct_accept_window',
+				acceptBy: fixedNow + ecpDefaultAcceptWindowMs,
+			}),
+		}),
+	)
 })
 
 test('contexts that answer offline at once share one chain load (Sentry KODY-J2)', async () => {

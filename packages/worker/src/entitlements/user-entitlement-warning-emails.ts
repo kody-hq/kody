@@ -15,7 +15,6 @@ import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { readAdminEntitlementConsumption } from '#worker/admin/entitlement-consumption.ts'
 import { readMonthlyComputeUsage } from '#worker/billing/compute-overage-usage.ts'
 import {
-	accountCreditsPath,
 	buildComputeOverageHowToReduce,
 	computeOverageIncludePercent,
 	computeOverageResourceVisibility,
@@ -42,6 +41,7 @@ import {
 import { observeOnlyUsageEventTypes } from '#universal/usage-event-types.ts'
 import { computeIncludeWarningPutsAccessAtRisk } from '#universal/usage-presentation.ts'
 import { sendToOrgBillingRecipients } from '#worker/billing/org-billing-emails.ts'
+import { orgCreditsPath, orgUsagePath } from '#universal/org-pages.ts'
 
 export { type UserEntitlementWarningKind }
 
@@ -67,7 +67,7 @@ const observeOnlyMetricPlaceholders = observeOnlyUsageEventTypes
  * an hourly sweep still sees the user over and refreshes the TTL; daily
  * `*_per_day` claims stay scoped to the UTC day. Compute includes use
  * month-qualified stock claims so a July crossing does not suppress August.
- * The call to action is `/account/credits` (add credits, or switch to Pro
+ * The call to action opens the organization's credits page (add credits, or switch to Pro
  * first on Free and retired plans).
  *
  * The hosted execute cap does not wait for the sweep: the call that crosses
@@ -397,28 +397,27 @@ async function sendThresholdEmailIfNeeded(input: {
 		return false
 	}
 
-	const creditsUrl = new URL(
-		accountCreditsPath,
-		input.emailConfig.appBaseUrl,
-	).toString()
-	const usageUrl = new URL(
-		'/account/usage',
-		input.emailConfig.appBaseUrl,
-	).toString()
-	const email = buildUserEntitlementWarningEmail({
-		appBaseUrl: input.emailConfig.appBaseUrl,
-		creditsUrl,
-		usageUrl,
-		kind: input.kind,
-		warnings: input.warnings,
-	})
-
+	const { appBaseUrl } = input.emailConfig
 	let anySent = false
 	try {
+		let email: ReturnType<typeof buildUserEntitlementWarningEmail> | undefined
 		await sendToOrgBillingRecipients({
 			db: input.env.APP_DB,
 			orgId: input.ownerId,
 			sendOne: async (recipient) => {
+				email ??= buildUserEntitlementWarningEmail({
+					appBaseUrl,
+					creditsUrl: new URL(
+						orgCreditsPath(recipient.orgSlug),
+						appBaseUrl,
+					).toString(),
+					usageUrl: new URL(
+						orgUsagePath(recipient.orgSlug),
+						appBaseUrl,
+					).toString(),
+					kind: input.kind,
+					warnings: input.warnings,
+				})
 				let sendResult: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
 				try {
 					sendResult = await sendGatedTransactionalEmail({

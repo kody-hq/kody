@@ -357,7 +357,7 @@ const commandHelpTree: Array<CommandHelpNode> = [
 					],
 					[
 						'--dry-run',
-						'Show raw source, encoded check and ignored asset sizes without uploading',
+						'Measure the Git tip pack, source, check upload and generated assets locally',
 					],
 					[
 						'--context <name|cloud>',
@@ -680,6 +680,9 @@ const commandHelpTree: Array<CommandHelpNode> = [
 				name: 'check',
 				summary:
 					'Bundle and run the publish checks without running the package',
+				notes: [
+					'Build Git-ignored kody.app.assets first. Check sends their paths, sizes and SHA-256 digests. Publish uploads the files.',
+				],
 				usage: [
 					'kody dev check [--target prod|mock] [--build local] [--offline] [--debug] [--json]',
 				],

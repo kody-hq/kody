@@ -31,7 +31,11 @@
 	// xstate's `import` condition is a wrapper over its CommonJS build, which
 	// esbuild cannot tree-shake. The ESM build drops the unused actor and
 	// inspection code from the startup entry (about 70 KB).
-	"alias": { "xstate": "../../node_modules/xstate/dist/xstate.esm.js" },
+	"alias": {
+		"#universal/workbook-engine.ts": "../worker/src/workbook-engine-load.ts",
+		"#universal/workbook-sheet-references.ts": "../worker/src/workbook-engine-load.ts",
+		"xstate": "../../node_modules/xstate/dist/xstate.esm.js",
+	},
 	// Mirrors packages/worker/wrangler.jsonc: the module-graph builders
 	// dynamically import the pre-bundled worker-bundler modules from
 	// `packages/worker/src/node_modules/.kody-generated/` (base_dir
@@ -105,6 +109,7 @@
 				"./mcp/capabilities/manifest/domain-webhooks.generated.mjs",
 				"node_modules/.kody-generated/worker-bundler.mjs",
 				"node_modules/.kody-generated/worker-bundler-typescript.mjs",
+				"node_modules/.kody-generated/workbook-engine.mjs",
 				"node_modules/.kody-generated/oauth-provider.mjs",
 				"node_modules/.kody-generated/local-execute-runtime-support.mjs",
 				"node_modules/.kody-generated/isomorphic-git.mjs",
@@ -115,6 +120,7 @@
 				"node_modules/.kody-generated/package-app-worker-source.mjs",
 				"./node_modules/.kody-generated/worker-bundler.mjs",
 				"./node_modules/.kody-generated/worker-bundler-typescript.mjs",
+				"./node_modules/.kody-generated/workbook-engine.mjs",
 				"./node_modules/.kody-generated/oauth-provider.mjs",
 				"./node_modules/.kody-generated/local-execute-runtime-support.mjs",
 				"./node_modules/.kody-generated/isomorphic-git.mjs",

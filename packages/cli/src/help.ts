@@ -79,7 +79,7 @@ Usage:
   kody api <operationId> [--org <slug>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]
   kody secret get <name>… [--format raw|env|json] [--reveal] [--org <slug>] [--token <token>] [--api-url <url>]
   kody run --secret <name>[=ENV_NAME]… [--org <slug>] [--token <token>] [--api-url <url>] -- <command> [args…]
-  kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--org <slug>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]
+  kody package publish [<@owner/leaf|package_id>] [--dry-run] [--build local|context] [--context <name|cloud>] [--org <slug>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]
   kody package collaborators <package> [--org <slug>] [--json] [--token <token>] [--api-url <url>]
   kody package grant <package> (--team <slug> | --user <username>) [--preset read|use|contribute|manage] [--allow-changes-despite-unmappable-credentials | --disallow-changes-despite-unmappable-credentials] [--org <slug>] [--json]
   kody package revoke <package> (--team <slug> | --user <username> | --grant <grant_id>) [--org <slug>] [--json]
@@ -278,6 +278,9 @@ ${orgBlock}
              over pasting into chat.
 
   package publish
+             \`--dry-run\` measures a depth-one Git pack of HEAD, source,
+             encoded check bytes and generated assets without uploading.
+             Actual push size depends on history and the remote's objects.
              Thin wrapper for Open API \`packagePublishExternalPush\` (same
              auth as \`kody api\`). Optional positional is a \`package_id\`, or a
              name (\`@owner/leaf\` or bare leaf) resolved to its package_id
@@ -491,10 +494,11 @@ ${orgBlock}
              runs, credential stamp gate included) with your login. The
              tree is uploaded once and checked in a durable run: phase and
              artifact chunk progress prints to stderr, and Ctrl-C cancels
-             the run. Without
-             \`--offline\`, a passing check means publish will not refuse it;
-             \`--offline\` skips the server checks (a WARN says so) and that
-             guarantee does not apply. \`--debug\` prints the publish checks
+             the run. Build Git-ignored \`kody.app.assets\` before checking.
+             Check sends their paths, sizes and SHA-256 hashes. Publish
+             uploads the files and verifies the pushed commit.
+             \`--offline\` skips the server checks and prints a warning.
+             \`--debug\` prints the publish checks
              call to stderr: HTTP status, server error code, request id,
              time, and upload size. When the package uses credentialed
              fetch and \`.kody/mocks.ts\` is missing, check soft-suggests

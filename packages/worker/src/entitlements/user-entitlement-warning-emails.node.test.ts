@@ -156,13 +156,16 @@ function createDb(
 						normalized.includes('from users') &&
 						normalized.includes('stable_user_id in')
 					) {
-						const ids = new Set(boundParams.map((value) => String(value ?? '')))
+						const ids = new Set(
+							boundParams.slice(1).map((value) => String(value ?? '')),
+						)
 						return {
 							results: users
 								.filter((row) => ids.has(row.stable_user_id))
 								.map((row) => ({
 									user_id: row.stable_user_id,
 									email: row.email,
+									org_slug: 'usage-org',
 								})) as Array<T>,
 						}
 					}
@@ -272,9 +275,11 @@ test('user entitlement warnings mail once per entitlement crossing through lifec
 	expect(approachingPayload.to).toBe('jelias@example.com')
 	expect(approachingPayload.from).toBe('kody@kody.codes')
 	expect(approachingPayload.html).toContain(
-		'https://kody.codes/account/usage#credits',
+		'https://kody.codes/@usage-org/-/credits',
 	)
-	expect(approachingPayload.text).toContain('https://kody.codes/account/usage')
+	expect(approachingPayload.text).toContain(
+		'https://kody.codes/@usage-org/-/usage',
+	)
 	expect(
 		store.get(
 			instanceKey('approaching', 'execute_unique_workers_per_day', now),

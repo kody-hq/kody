@@ -31,7 +31,12 @@ test('scheduled lanes use their intended cadences', () => {
 	for (const minute of ['00', '05', '25', '55']) {
 		expect(
 			getScheduledLaneCadence(new Date(`2026-10-15T12:${minute}:00Z`)),
-		).toContain('second_agent_gift_reconciliation')
+		).toEqual(
+			expect.arrayContaining([
+				'second_agent_gift_reconciliation',
+				'second_agent_gift_invoice_credits',
+			]),
+		)
 	}
 	expect(
 		getScheduledLaneCadence(new Date('2026-10-19T12:00:00.000Z')),

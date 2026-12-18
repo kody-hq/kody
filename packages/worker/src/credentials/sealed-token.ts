@@ -498,7 +498,8 @@ const maxSealedResponseBytes = 1024 * 1024
 
 /**
  * Seals the token fields of a JSON response to a credential-bearing
- * request (a token endpoint). Other responses pass through unchanged.
+ * request (a token endpoint). Other responses pass through unchanged unless
+ * sealing is required for an explicit OAuth grant.
  */
 export async function sealTokenResponse(input: {
 	env: SealedTokenEnv
@@ -510,16 +511,27 @@ export async function sealTokenResponse(input: {
 	filledValues?: ReadonlyArray<string>
 	org: string
 	binding: string | null
+	requireSealing?: boolean
 }) {
-	const { response } = input
+	const { response, requireSealing } = input
 	const contentType = response.headers.get('content-type') ?? ''
-	if (!/\bjson\b/i.test(contentType) || !response.body) return response
+	if (!requireSealing && (!/\bjson\b/i.test(contentType) || !response.body))
+		return response
 	const domain = sealedTokenDomainForUrl(input.requestUrl)
-	if (!domain) return response
+	if (!domain || !response.body) {
+		if (requireSealing) {
+			refuseGrantResponse(
+				response.body,
+				'OAuth client_credentials response cannot be sealed without a body and a token host.',
+			)
+		}
+		return response
+	}
 	const rebuilt = (body: BodyInit) => {
 		const headers = new Headers(response.headers)
 		headers.delete('content-length')
 		headers.delete('content-encoding')
+		if (requireSealing) headers.set('content-type', 'application/json')
 		return withLanding(
 			new Response(body, {
 				status: response.status,
@@ -531,16 +543,33 @@ export async function sealTokenResponse(input: {
 	}
 	const length = Number(response.headers.get('content-length'))
 	if (Number.isFinite(length) && length > maxSealedResponseBytes) {
+		if (requireSealing) refuseOversizedGrant(response.body)
 		return rebuilt(refuseTokenFields(response.body))
 	}
 	const head = await readUpTo(response.body, maxSealedResponseBytes)
-	if (head.rest) return rebuilt(refuseTokenFields(head.rest))
+	if (head.rest) {
+		if (requireSealing) refuseOversizedGrant(head.rest)
+		return rebuilt(refuseTokenFields(head.rest))
+	}
 	const text = new TextDecoder().decode(head.bytes)
 	let parsed: unknown
 	try {
 		parsed = JSON.parse(text)
 	} catch {
+		if (requireSealing)
+			refuse('OAuth client_credentials response was not a JSON object.')
 		return rebuilt(text)
+	}
+	if (requireSealing) {
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+			refuse('OAuth client_credentials response was not a JSON object.')
+		const record = parsed as Record<string, unknown>
+		if (
+			sealedTokenFields.some(
+				(field) => record[field] != null && typeof record[field] !== 'string',
+			)
+		)
+			refuse('OAuth client_credentials response has an invalid token field.')
 	}
 	const mintedWith = input.mintedWith ?? []
 	const approvedHosts = mintedWith.flatMap((minter) => minter.hosts)
@@ -559,7 +588,25 @@ export async function sealTokenResponse(input: {
 		},
 		filledValues: input.filledValues,
 	})
-	return rebuilt(sealed ? JSON.stringify(sealed) : text)
+	return rebuilt(
+		requireSealing || sealed ? JSON.stringify(sealed ?? parsed) : text,
+	)
+}
+
+function refuseOversizedGrant(body: ReadableStream<Uint8Array>): never {
+	refuseGrantResponse(
+		body,
+		'OAuth client_credentials response exceeds the 1 MiB sealing limit.',
+	)
+}
+
+function refuseGrantResponse(
+	body: ReadableStream<Uint8Array> | null,
+	message: string,
+): never {
+	// A failed cancellation cannot make the refused body available to the caller.
+	void body?.cancel().catch(() => {})
+	refuse(message)
 }
 
 const tokenFieldKey = new RegExp(`"(?:${sealedTokenFields.join('|')})"`)

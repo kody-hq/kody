@@ -86,10 +86,41 @@ test('CLI .kodyignore matcher matches the server semantics', () => {
 	assert.equal(matches('notes/research.md'), true)
 	assert.equal(matches('src/index.ts'), false)
 	assert.equal(matches('src/__tests__/case.ts'), true)
+	for (let i = 0; i < 2500; i++) assert.equal(matches(`art/${i}.png`), true)
+	assert.equal(matches('src/index.ts'), false)
+	assert.equal(matches('src/__tests__/case.ts'), true)
 	const negated = createKodyIgnoreMatcher('**/__tests__/\n!types/__tests__/\n')!
 	assert.equal(negated('src/__tests__/case.ts'), true)
 	assert.equal(negated('types/__tests__/runtime.d.ts'), false)
 	assert.equal(negated(''), false)
+})
+
+test('a Git listing failure cannot turn an ignored output directory into uploaded source', async (t) => {
+	const root = await mkdtemp(join(tmpdir(), 'kody-check-index-'))
+	t.after(() => rm(root, { recursive: true, force: true }))
+	await execFileAsync('git', ['init', '-q', root])
+	await writeTree(root, {
+		...baseTree,
+		'.gitignore': 'public/\n',
+		'public/local.txt': 'ignored',
+		'.git/index': 'unreadable test index',
+	})
+	await assert.rejects(listPackageCheckPaths(root), /Git could not list/)
+	await assert.rejects(collectPackageCheckFiles(root), /Git could not list/)
+})
+
+test('a broken worktree pointer cannot turn a nested package into an unfiltered directory walk', async (t) => {
+	const root = await mkdtemp(join(tmpdir(), 'kody-check-worktree-'))
+	t.after(() => rm(root, { recursive: true, force: true }))
+	const pkg = join(root, 'pkg')
+	await writeFile(join(root, '.git'), 'gitdir: ./missing-worktree\n')
+	await writeTree(pkg, {
+		...baseTree,
+		'.gitignore': 'public/\n',
+		'public/local.txt': 'ignored',
+	})
+	await assert.rejects(listPackageCheckPaths(pkg), /Git could not list/)
+	await assert.rejects(collectPackageCheckFiles(pkg), /Git could not list/)
 })
 
 test('tracked dangling or escaping symlinks are rejected unless .kodyignore excludes them', async () => {
@@ -144,6 +175,36 @@ test('tracked dangling or escaping symlinks are rejected unless .kodyignore excl
 		await rm(root, { recursive: true, force: true })
 		await rm(outside, { recursive: true, force: true })
 	}
+})
+
+test('a Git-ignored directory symlink cannot redirect tracked check inputs', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'kody-check-directory-'))
+	t.after(() => rm(directory, { recursive: true, force: true }))
+	const root = join(directory, 'repo')
+	await writeTree(root, baseTree)
+	await execFileAsync('git', ['init', '-q', root])
+	await execFileAsync('git', ['add', '.'], { cwd: root })
+	await rm(join(root, 'src'), { recursive: true })
+	await writeTree(directory, { 'local/index.ts': 'not a publish input' })
+	await writeFile(join(root, '.gitignore'), 'src\n')
+	await symlink('../local', join(root, 'src'))
+	await assert.rejects(listPackageCheckPaths(root), /directory symlink/)
+	await assert.rejects(collectPackageCheckFiles(root), /directory symlink/)
+})
+
+test('a tracked file named __proto__ survives text and binary check uploads', async (t) => {
+	const root = await mkdtemp(join(tmpdir(), 'kody-check-special-path-'))
+	t.after(() => rm(root, { recursive: true, force: true }))
+	await execFileAsync('git', ['init', '-q', root])
+	await writeFile(join(root, '__proto__'), 'tracked text')
+	await execFileAsync('git', ['add', '.'], { cwd: root })
+	const text = await collectPackageCheckFiles(root)
+	assert.equal(text.files['__proto__'], 'tracked text')
+	const bytes = Buffer.from([0xff, 0xfe])
+	await writeFile(join(root, '__proto__'), bytes)
+	const binary = await collectPackageCheckFiles(root)
+	assert.equal(binary.binaryFiles['__proto__'], bytes.length)
+	assert.equal(binary.binaryContents['__proto__'], bytes.toString('base64'))
 })
 
 test('a nested package may link to files tracked elsewhere in its repo', async () => {

@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { runPackageTypecheckForSourceTree, runRepoChecks } from './checks.ts'
 import { checkPublishedEntrypointsForRebuild } from './published-entrypoint-checks.ts'
 import { withRequiredPackageDocs } from './checks-test-docs.ts'
@@ -66,6 +66,32 @@ async function runTypecheck(entries: Record<string, string>) {
 	if (!typecheck) throw new Error('Expected a typecheck result.')
 	return typecheck
 }
+
+test('repeated checks use the bundled standard library offline and isolate each project', async () => {
+	const fetch = vi
+		.spyOn(globalThis, 'fetch')
+		.mockRejectedValue(new Error('offline'))
+	try {
+		for (const type of ['number', 'string', 'number']) {
+			const check = await runTypecheck({
+				'package.json': createManifest({}),
+				'tsconfig.json': packageTsconfig,
+				'src/index.ts': `export const result: ${type} = new Set([1, 2]).size\n`,
+			})
+			if (type === 'number') expect(check?.ok).toBe(true)
+			else
+				expect(check).toMatchObject({
+					ok: false,
+					message: expect.stringContaining(
+						"Type 'number' is not assignable to type 'string'",
+					),
+				})
+		}
+		expect(fetch).not.toHaveBeenCalled()
+	} finally {
+		fetch.mockRestore()
+	}
+})
 
 test('export-only packages with a tsconfig fail publish typecheck on type errors in exported code', async () => {
 	const typecheck = await runTypecheck({

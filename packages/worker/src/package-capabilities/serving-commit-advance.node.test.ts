@@ -11,6 +11,9 @@ import { runWithRequestContext } from '#worker/request-context.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
 import {
 	PackageServingUpdateQueue,
+	pendingServingJobSyncStorageKey,
+	servingJobSyncRetryDelaysMs,
+	type PackageServingJobSyncStorage,
 	type PackageServingUpdate,
 } from '#worker/repo/package-serving-update.ts'
 import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
@@ -31,6 +34,7 @@ import {
 import {
 	approvePackageCapabilitySet,
 	clearInternetVisible,
+	refreshStaleCapabilityApprovalPin,
 } from './capability-approval-service.ts'
 import {
 	advanceServingCommit,
@@ -38,6 +42,7 @@ import {
 } from './serving-commit-advance.ts'
 
 const projection = vi.hoisted(() => ({
+	PackageProjectionSupersededError: class PackageProjectionSupersededError extends Error {},
 	refreshSavedPackageProjection: vi.fn(async () => undefined),
 }))
 
@@ -290,6 +295,7 @@ async function setUp(input: { approvedEntries?: Array<CapabilitySetEntry> }) {
 		expectEveryoneOn,
 		db,
 		env,
+		savedPackage,
 		sqlite,
 		publicCommit,
 		publish,
@@ -1247,4 +1253,283 @@ test('a source is held only while its held commit is the latest publish and not 
 		}),
 	).toBeNull()
 	expect(heldForApprovalFromSource(null)).toBeNull()
+})
+
+function createMemoryJobSyncStorage() {
+	const store = new Map<string, unknown>()
+	const alarms: Array<number> = []
+	const storage: PackageServingJobSyncStorage = {
+		get: async <T>(key: string) => store.get(key) as T | undefined,
+		put: async (key: string, value: unknown) => {
+			store.set(key, value)
+		},
+		delete: async (key: string) => store.delete(key),
+		setAlarm: async (scheduledTime: number) => {
+			alarms.push(scheduledTime)
+		},
+	}
+	return { store, alarms, storage }
+}
+
+test('post-approval job sync failure schedules durable alarm recovery without re-approving', async () => {
+	const site = await setUp({ approvedEntries: [storage] })
+	const {
+		store,
+		alarms,
+		storage: jobSyncStorage,
+	} = createMemoryJobSyncStorage()
+	let nowMs = 1_700_000_000_000
+	const queue = new PackageServingUpdateQueue(jobSyncStorage, () => nowMs)
+	const env = {
+		...site.env,
+		REPO_SESSION: {
+			idFromName: (name: string) => name,
+			get: () => ({
+				updatePackageServing: (update: PackageServingUpdate) =>
+					queue.run(env, update),
+			}),
+		},
+	} as unknown as Env
+
+	compute.entriesByCommit.set('commit-b', [storage, mailCredential])
+	await site.publish('commit-b')
+	await advanceServingCommit({
+		env,
+		sourceId,
+		userId: ownerId,
+		commit: 'commit-b',
+	})
+
+	// Approval moves the serving pointer and clears the hold, then job sync fails.
+	jobs.syncPublishedPackageJobs
+		.mockResolvedValueOnce(false)
+		.mockRejectedValueOnce(new Error('jobs store busy'))
+	const expectedFingerprint = (
+		await buildCapabilitySet([storage, mailCredential])
+	).fingerprint
+	await expect(
+		runWithRequestContext(new Request('https://kody.codes/approve'), () =>
+			runWithDeferredWork(undefined, () =>
+				approvePackageCapabilitySet({
+					env,
+					ownerUserId: ownerId,
+					actorUserId: 'person-owner',
+					savedPackage: site.savedPackage,
+					requestUrl: 'https://kody.codes/approve',
+					expectedFingerprint,
+					recordPin: true,
+				}),
+			),
+		),
+	).rejects.toThrow('jobs store busy')
+	expect(site.servingCommit()).toBe('commit-b')
+	expect(site.heldCommit()).toBeNull()
+	expect(store.get(pendingServingJobSyncStorageKey)).toMatchObject({
+		sourceId,
+		userId: ownerId,
+		commit: 'commit-b',
+		attempts: 0,
+	})
+	expect(alarms).toEqual([nowMs + servingJobSyncRetryDelaysMs[0]])
+
+	// The Durable Object alarm finishes job sync and settles projection with no
+	// re-approve click.
+	projection.refreshSavedPackageProjection.mockClear()
+	jobs.syncPublishedPackageJobs.mockClear()
+	await expect(queue.retryPendingJobSync(env)).resolves.toBe(true)
+	expect(jobs.syncPublishedPackageJobs).toHaveBeenCalledWith(
+		expect.objectContaining({
+			packageId,
+			sourceId,
+			commit: 'commit-b',
+			checkOnly: false,
+		}),
+	)
+	expect(projection.refreshSavedPackageProjection).toHaveBeenCalledWith(
+		expect.objectContaining({
+			packageId,
+			sourceId,
+			rebuildArtifacts: false,
+		}),
+	)
+	expect(store.has(pendingServingJobSyncStorageKey)).toBe(false)
+	await expect(queue.retryPendingJobSync(env)).resolves.toBe(false)
+})
+
+test('durable job sync recovery backs off on repeated failure and clears when superseded', async () => {
+	const site = await setUp({ approvedEntries: [storage] })
+	const {
+		store,
+		alarms,
+		storage: jobSyncStorage,
+	} = createMemoryJobSyncStorage()
+	let nowMs = 1_700_000_000_000
+	const queue = new PackageServingUpdateQueue(jobSyncStorage, () => nowMs)
+	const env = {
+		...site.env,
+		REPO_SESSION: {
+			idFromName: (name: string) => name,
+			get: () => ({
+				updatePackageServing: (update: PackageServingUpdate) =>
+					queue.run(env, update),
+			}),
+		},
+	} as unknown as Env
+
+	compute.entriesByCommit.set('commit-b', [storage])
+	await site.publish('commit-b')
+	jobs.syncPublishedPackageJobs
+		.mockResolvedValueOnce(false)
+		.mockRejectedValueOnce(new Error('transient outage 1'))
+	await expect(
+		advanceServingCommit({
+			env,
+			sourceId,
+			userId: ownerId,
+			commit: 'commit-b',
+		}),
+	).rejects.toThrow('transient outage 1')
+	expect(alarms).toEqual([nowMs + servingJobSyncRetryDelaysMs[0]])
+
+	// First alarm retry still fails → backs off to attempt 1 delay.
+	nowMs += servingJobSyncRetryDelaysMs[0]
+	jobs.syncPublishedPackageJobs.mockRejectedValueOnce(
+		new Error('transient outage 2'),
+	)
+	await expect(queue.retryPendingJobSync(env)).resolves.toBe(false)
+	expect(store.get(pendingServingJobSyncStorageKey)).toMatchObject({
+		attempts: 1,
+		scheduledAt: nowMs + servingJobSyncRetryDelaysMs[1],
+	})
+	expect(alarms).toEqual([
+		1_700_000_000_000 + servingJobSyncRetryDelaysMs[0],
+		nowMs + servingJobSyncRetryDelaysMs[1],
+	])
+
+	// A newer publish succeeds → clears the pending recovery record.
+	compute.entriesByCommit.set('commit-c', [storage])
+	await site.publish('commit-c')
+	await advanceServingCommit({
+		env,
+		sourceId,
+		userId: ownerId,
+		commit: 'commit-c',
+	})
+	expect(store.has(pendingServingJobSyncStorageKey)).toBe(false)
+	await expect(queue.retryPendingJobSync(env)).resolves.toBe(false)
+})
+
+test('serving advance refreshes a stale approval pin when the fingerprint matches', async () => {
+	const site = await setUp({ approvedEntries: [storage] })
+	const approved = await buildCapabilitySet([storage])
+	const earlier = '2026-04-01T00:00:00.000Z'
+	// Pre-existing legacy pin for commit-b has the matching fingerprint but an
+	// empty '{}' dependency snapshot.
+	await insertPackageCapabilityApproval(site.db, {
+		id: 'approval-b-legacy',
+		package_id: packageId,
+		owner_user_id: ownerId,
+		published_commit: 'commit-b',
+		fingerprint: approved.fingerprint,
+		capability_set_json: JSON.stringify(approved.entries),
+		dependency_snapshot_json: '{}',
+		approved_by_user_id: 'person-owner',
+		approved_at: earlier,
+	})
+	compute.entriesByCommit.set('commit-b', [storage])
+	await site.publish('commit-b')
+	await expect(
+		advanceServingCommit({
+			env: site.env,
+			sourceId,
+			userId: ownerId,
+			commit: 'commit-b',
+		}),
+	).resolves.toBe(true)
+
+	const latest = site.sqlite
+		.prepare(
+			`SELECT dependency_snapshot_json, approved_by_user_id, served_at
+			FROM package_capability_approvals
+			WHERE package_id = ? AND published_commit = 'commit-b'
+			ORDER BY approved_at DESC LIMIT 1`,
+		)
+		.get(packageId)
+	expect(latest?.['dependency_snapshot_json']).not.toBe('{}')
+	expect(latest?.['approved_by_user_id']).toBe('person-owner')
+	expect(latest?.['served_at']).toBeTruthy()
+})
+
+test('refreshStaleCapabilityApprovalPin repairs empty and drifted pins without re-approval and leaves wider changes untouched', async () => {
+	const site = await setUp({ approvedEntries: [storage] })
+	compute.entriesByCommit.set('commit-a', [storage])
+
+	// 1. Legacy empty '{}' snapshot on the serving commit is backfilled in place.
+	const first = await refreshStaleCapabilityApprovalPin({
+		env: site.env,
+		ownerUserId: ownerId,
+		packageId,
+		sourceId,
+		publishedCommit: 'commit-a',
+		requestUrl: 'https://kody.codes/approve',
+	})
+	expect(first.refreshed).toBe(true)
+	expect(first.approval?.dependencySnapshotJson).not.toBe('{}')
+	expect(first.approval?.approvedByUserId).toBe('person-owner')
+
+	// 2. Running again when fresh is an idempotent no-op.
+	const second = await refreshStaleCapabilityApprovalPin({
+		env: site.env,
+		ownerUserId: ownerId,
+		packageId,
+		sourceId,
+		publishedCommit: 'commit-a',
+		requestUrl: 'https://kody.codes/approve',
+	})
+	expect(second.refreshed).toBe(false)
+
+	// 3. A drifted capability_set_json with the same fingerprint inserts a fresh pin.
+	site.sqlite
+		.prepare(
+			`UPDATE package_capability_approvals
+			SET capability_set_json = '[]'
+			WHERE package_id = ? AND published_commit = 'commit-a'`,
+		)
+		.run(packageId)
+	const third = await refreshStaleCapabilityApprovalPin({
+		env: site.env,
+		ownerUserId: ownerId,
+		packageId,
+		sourceId,
+		publishedCommit: 'commit-a',
+		requestUrl: 'https://kody.codes/approve',
+	})
+	expect(third.refreshed).toBe(true)
+	expect(third.approval?.capabilitySetJson).toBe(
+		JSON.stringify((await buildCapabilitySet([storage])).entries),
+	)
+
+	// 4. A wider capability fingerprint is never auto-approved.
+	compute.entriesByCommit.set('commit-a', [storage, mailCredential])
+	const wider = await refreshStaleCapabilityApprovalPin({
+		env: site.env,
+		ownerUserId: ownerId,
+		packageId,
+		sourceId,
+		publishedCommit: 'commit-a',
+		requestUrl: 'https://kody.codes/approve',
+	})
+	expect(wider.refreshed).toBe(false)
+
+	// 5. A commit with no existing approval row is left to serving-advance carry-forward.
+	compute.entriesByCommit.set('commit-b', [storage])
+	const unapproved = await refreshStaleCapabilityApprovalPin({
+		env: site.env,
+		ownerUserId: ownerId,
+		packageId,
+		sourceId,
+		publishedCommit: 'commit-b',
+		requestUrl: 'https://kody.codes/approve',
+	})
+	expect(unapproved.refreshed).toBe(false)
 })

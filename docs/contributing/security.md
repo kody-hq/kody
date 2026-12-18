@@ -16,10 +16,10 @@ cross-cutting review:
 
 ## Invariants for future agents (do not regress)
 
-1. **First-party HTML keeps its security headers.** Trusted pages render through
-   `render()` (`packages/worker/src/app/render.ts`), which applies
-   `app/security-headers.ts`. Never add `'unsafe-inline'` to `script-src`; the
-   scroll-restoration script is allowed by sha256 hash only.
+1. **First-party HTML keeps its security headers.** Both `app/render.ts` and the
+   Start response envelope use `app/security-headers.ts`. Keep `'unsafe-inline'`
+   out of `script-src`. Start adds a per-request nonce for framework scripts,
+   including scroll restoration.
 2. **Untrusted surfaces stay off the strict CSP.** Hosted package apps
    (`https://{username}.<package-app host>/*`, or `/@username/packages/*`
    inline) run author HTML/JS without the first-party CSP. Do not unify them;
@@ -65,11 +65,15 @@ cross-cutting review:
    `PACKAGE_APP_BASE_URL` puts apps on their own registrable domain. Never add a
    first-party route there or forward cookies
    ([origin isolation](#hosted-package-app-origin-isolation)).
-10. **CSRF is `SameSite=Lax` + JSON content types, not tokens.** Mutating
-    first-party endpoints require JSON `Content-Type` and `kody_session` stays
-    `SameSite=Lax`. Accepting browser `application/x-www-form-urlencoded` or
-    `multipart/form-data`, or `SameSite=None`, needs CSRF tokens in the same
-    change.
+10. **Keep browser mutations origin-checked.** Keep `kody_session` at
+    `SameSite=Lax`. Start server functions use TanStack CSRF middleware.
+    `app/cross-origin-protection.ts` checks unsafe protocol requests, permits
+    originless CLI requests and lists the external protocol exceptions. Plain
+    login, verification and restore forms accept bounded URL-encoded bodies only
+    after `isSameOriginFormPost` in `start/server/auth-document-protocol.ts`
+    checks Origin, then Fetch Metadata or Referer when earlier signals are
+    missing. Missing evidence fails closed for these forms. Preserve
+    flow-specific tokens, including account restore.
 11. **Email change requires a verified current address.**
     - `POST /account/email-change.json` returns 403 (audit `email_unverified`)
       when `users.email_verified_at` is null, and requires the current password.
@@ -150,15 +154,14 @@ the PR body.
 
 ## First-party HTTP security headers
 
-`render()` attaches `app/security-headers.ts` to every trusted HTML response
-(login, signup, account, OAuth consent, SPA shell). Package apps deliberately do
-not get them.
+Trusted HTML responses use `app/security-headers.ts` through `render()` or
+`app/native-response-envelope.ts`. Hosted package apps use their own policies.
 
 - `Content-Security-Policy`:
-  - `script-src 'self' https://cdn.usefathom.com`, no `'unsafe-inline'`; Fathom
-    is the only external script (pageview beacon in `img-src`, `sendBeacon`
-    pings in `connect-src`); the scroll-restoration inline script is allowed by
-    sha256 hash; the client bundle is an external module.
+  - `script-src` allows `'self'`, Fathom (`https://cdn.usefathom.com`),
+    Cloudflare Web Analytics (`https://static.cloudflareinsights.com`) and
+    Turnstile (`https://challenges.cloudflare.com`). The Start envelope adds the
+    document nonce to this list. The base policy has no static script hashes.
   - `img-src` also allows `https://static.scarf.sh` (Scarf pixel on marketing
     and docs).
   - `frame-ancestors 'none'`, `base-uri 'self'`, `object-src 'none'`,
@@ -722,8 +725,9 @@ relitigate them.
   workerd does not), below OWASP's 600k. Higher counts are rejected on verify;
   lower ones rehash after login (`password-upgrade.ts`), so raising needs no
   migration.
-- **No CSRF tokens** (invariant 10): holds only while `SameSite=Lax` and JSON
-  mutations both hold.
+- **Browser request integrity** depends on the separate origin and token checks
+  in invariant 10. Review those checks when adding a form, changing cookie
+  settings or extending protocol exceptions.
 - **Production `workers.dev` health probes stay reachable** (`/health`,
   `/__platform/health`, `/__runtime/health`); everything else there is `404`.
 - **Role, membership and billing actions need a live person:** they declare

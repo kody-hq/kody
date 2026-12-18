@@ -362,11 +362,11 @@ suppressed based on provider status.
 | `/status-breakout*.js`                            | Browser modules for the opt-in "while you wait" game                            |
 
 The HTML `<link rel="icon">` (and apple-touch icon) is chosen from
-`overallStatus` on each render. The page reloads every 60 seconds, so an open
-tab picks up a new icon when an incident opens or resolves. `/favicon.ico`
-follows the same snapshot so clients that ignore `<link>` tags stay in sync.
-Provider incidents do not change the favicon — they stay corroborating context
-only.
+`overallStatus` on each render. The page checks for updates every 60 seconds, so
+an open tab picks up a new icon when an incident opens or resolves.
+`/favicon.ico` follows the same snapshot so clients that ignore `<link>` tags
+stay in sync. Provider incidents do not change the favicon — they stay
+corroborating context only.
 
 ## While you wait (Breakout)
 
@@ -383,13 +383,12 @@ testing).
 
 The game is progressive enhancement in `public/status-breakout*.js` (plain
 browser modules, no dependencies, nothing loaded from the main worker). Without
-JavaScript the page is unchanged and refreshes through a `<noscript>` meta
-refresh. With JavaScript, a small inline script in `<head>` schedules the
-60-second reload before any module loads (so a slow or failed module never stops
-the refresh) and records the timer id on `<html data-refresh-timer>`; starting a
-game clears it, and quitting reloads the page. The pure collision math in
-`status-breakout-physics.js` has node tests, and `tsconfig.browser.json`
-typechecks the modules against DOM types.
+JavaScript, the Refresh link requests the current status. With JavaScript, an
+independent timer updates the displayed status, incidents and icons in place.
+Readers can pause updates. Starting a game or focusing the enrollment field
+pauses the timer and cancels pending requests. Quitting the game reloads the
+page. The pure collision math in `status-breakout-physics.js` has node tests,
+and `tsconfig.browser.json` typechecks the modules against DOM types.
 
 ## Deploy
 

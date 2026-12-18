@@ -8,6 +8,11 @@ import {
 	runKodyGatewayFetch,
 } from '#mcp/fetch-gateway.ts'
 import { recordPreviewRun } from '#worker/package-previews/repo.ts'
+import {
+	oauthGrantHeaderName,
+	oauthGrantSealingUnavailable,
+} from '#mcp/oauth-grant-response.ts'
+import { gatewayErrorResponse } from '#mcp/sandbox-rpc-outcome.ts'
 import { beginRunRecord, finishRunRecord } from '#worker/run-records/service.ts'
 import type {
 	RunRecordHandle,
@@ -495,6 +500,8 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 			return await this.fetchPreviewMock(request)
 		const gatewayProps = this.ctx.props.gatewayProps
 		if (!gatewayProps || !workerExports?.KodyFetchGateway) {
+			if (request.headers.get(oauthGrantHeaderName) === '1')
+				return gatewayErrorResponse(new Error(oauthGrantSealingUnavailable))
 			if (this.ctx.props.preview?.target === 'prod')
 				throw new Error('Prod preview fetch gateway is unavailable.')
 			return await withDeadline(

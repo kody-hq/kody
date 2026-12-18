@@ -1,3 +1,5 @@
+import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
+import { RefreshWindow } from './oauth-refresh-window.ts'
 import { timingSafeEqualBytes } from '@kody-internal/shared/timing-safe.ts'
 import { mediaType } from '@kody-internal/shared/media-type.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -242,8 +244,24 @@ type RefreshFamilyMemoryRecord = {
 	replays: Map<string, RefreshFamilySnapshot>
 }
 
-const refreshFamilyMemory = new Map<string, RefreshFamilyMemoryRecord>()
-const refreshFamilyForgotten = new Set<string>()
+// Retain bearer material only for the reuse interval. A smaller hash-only
+// record bridges a stale grant read just after expiry. Revocation markers
+// likewise need only cover the overlap with cached snapshots.
+const refreshFamilyMemory = isolateCollection(
+	new RefreshWindow<RefreshFamilyMemoryRecord>(
+		mcpOAuthRefreshFamilyReuseWindowSeconds,
+		512,
+	),
+)
+const recentlyConsumed = isolateCollection(
+	new RefreshWindow<string>(2 * mcpOAuthRefreshFamilyReuseWindowSeconds, 2048),
+)
+const refreshFamilyForgotten = isolateCollection(
+	new RefreshWindow<true>(mcpOAuthRefreshFamilyReuseWindowSeconds, 2048),
+)
+function refreshNowSeconds() {
+	return Math.floor(Date.now() / 1000)
+}
 
 function refreshFamilyGrantLockKey(userId: string, grantId: string) {
 	return `${userId}:${grantId}`
@@ -254,22 +272,28 @@ function rememberRefreshFamily(
 	presentedHash: string | null,
 ) {
 	const key = refreshFamilyGrantLockKey(snapshot.userId, snapshot.grantId)
-	if (refreshFamilyForgotten.has(key)) return
-	const existing = refreshFamilyMemory.get(key)
+	const now = refreshNowSeconds()
+	if (refreshFamilyForgotten.get(key, now)) return
+	const existing = refreshFamilyMemory.get(key, now)
+	if (presentedHash) recentlyConsumed.set(key, presentedHash, now)
 	const replays = new Map<string, RefreshFamilySnapshot>()
 	if (presentedHash) {
 		replays.set(presentedHash, snapshot)
 	}
-	refreshFamilyMemory.set(key, {
-		snapshot,
-		grant: {
-			clientId: snapshot.clientId,
-			currentRefreshTokenHash: snapshot.currentRefreshTokenHash,
-			previousRefreshTokenHash:
-				presentedHash ?? existing?.grant.previousRefreshTokenHash,
+	refreshFamilyMemory.set(
+		key,
+		{
+			snapshot,
+			grant: {
+				clientId: snapshot.clientId,
+				currentRefreshTokenHash: snapshot.currentRefreshTokenHash,
+				previousRefreshTokenHash:
+					presentedHash ?? existing?.grant.previousRefreshTokenHash,
+			},
+			replays,
 		},
-		replays,
-	})
+		snapshot.rotatedAt ?? now,
+	)
 }
 
 export async function forgetRefreshFamilyGrant(
@@ -277,11 +301,13 @@ export async function forgetRefreshFamilyGrant(
 	grantId: string,
 ) {
 	const key = refreshFamilyGrantLockKey(userId, grantId)
-	refreshFamilyForgotten.add(key)
+	refreshFamilyForgotten.set(key, true, refreshNowSeconds())
+	recentlyConsumed.delete(key)
 	refreshFamilyMemory.delete(key)
 	await withRefreshFamilyGrantLock(userId, grantId, async () => {
 		refreshFamilyMemory.delete(key)
-		refreshFamilyForgotten.add(key)
+		refreshFamilyForgotten.set(key, true, refreshNowSeconds())
+		recentlyConsumed.delete(key)
 	})
 }
 
@@ -635,28 +661,25 @@ async function tryRefreshFamilyReuse(input: {
 	if (!parsed) return null
 	const presentedHash = await hashOAuthToken(presented)
 	const memoryKey = refreshFamilyGrantLockKey(parsed.userId, parsed.grantId)
-	const memory = refreshFamilyForgotten.has(memoryKey)
-		? null
-		: (refreshFamilyMemory.get(memoryKey) ?? null)
-	const kvReplay = await readRefreshFamilySnapshotAtKey(
-		input.env,
-		mcpOAuthRefreshFamilyReplayKey(
-			parsed.userId,
-			parsed.grantId,
-			presentedHash,
+	// Each pass reads a new set, including the pass inside the per-grant
+	// lock. Do not carry pre-lock reads into the provider exchange.
+	const [kvReplay, kvSnapshot, kvGrant, client] = await Promise.all([
+		readRefreshFamilySnapshotAtKey(
+			input.env,
+			mcpOAuthRefreshFamilyReplayKey(
+				parsed.userId,
+				parsed.grantId,
+				presentedHash,
+			),
+			parsed,
 		),
-		parsed,
-	)
-	const kvSnapshot = await readRefreshFamilySnapshot(
-		input.env,
-		parsed.userId,
-		parsed.grantId,
-	)
-	const kvGrant = await readGrantRefreshIds(
-		input.env,
-		parsed.userId,
-		parsed.grantId,
-	)
+		readRefreshFamilySnapshot(input.env, parsed.userId, parsed.grantId),
+		readGrantRefreshIds(input.env, parsed.userId, parsed.grantId),
+		readPresentedClient(input.request, input.formData),
+	])
+	const nowSeconds = refreshNowSeconds()
+	if (refreshFamilyForgotten.get(memoryKey, nowSeconds)) return null
+	const memory = refreshFamilyMemory.get(memoryKey, nowSeconds) ?? null
 	const { grant, snapshot, replay } = resolveRefreshFamilyViews({
 		presentedHash,
 		memory,
@@ -669,8 +692,8 @@ async function tryRefreshFamilyReuse(input: {
 		grant,
 		snapshot,
 		replay,
-		client: await readPresentedClient(input.request, input.formData),
-		nowSeconds: Math.floor(Date.now() / 1000),
+		client,
+		nowSeconds,
 	})
 	switch (action.kind) {
 		case 'return-replay':
@@ -680,6 +703,11 @@ async function tryRefreshFamilyReuse(input: {
 		case 'reject-consumed':
 			return createConsumedRefreshTokenResponse()
 		case 'pass-through':
+			if (
+				!memory &&
+				hashesMatch(presentedHash, recentlyConsumed.get(memoryKey, nowSeconds))
+			)
+				return createConsumedRefreshTokenResponse()
 			return null
 		default: {
 			const exhaustive: never = action.kind

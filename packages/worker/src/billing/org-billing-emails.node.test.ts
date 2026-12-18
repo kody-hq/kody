@@ -88,8 +88,13 @@ test('loadOrgBillingRecipientEmails joins owners and billing members to email', 
 	const recipients = await loadOrgBillingRecipientEmails(db, orgId)
 	expect(recipients.sort((a, b) => a.userId.localeCompare(b.userId))).toEqual(
 		[
-			{ userId: billing, email: 'billing@example.com' },
-			{ userId: owner, email: 'owner@example.com' },
+			{
+				userId: billing,
+				email: 'billing@example.com',
+				orgId,
+				orgSlug: 'mail-org',
+			},
+			{ userId: owner, email: 'owner@example.com', orgId, orgSlug: 'mail-org' },
 		].sort((a, b) => a.userId.localeCompare(b.userId)),
 	)
 })
@@ -155,6 +160,11 @@ test('personal org billing fallback resolves distinct personal_org_id to the per
 
 	const recipients = await loadOrgBillingRecipientEmails(db, orgId)
 	expect(recipients).toEqual([
-		{ userId: personId, email: 'distinct-owner@example.com' },
+		{
+			userId: personId,
+			email: 'distinct-owner@example.com',
+			orgId,
+			orgSlug: 'distinct',
+		},
 	])
 })

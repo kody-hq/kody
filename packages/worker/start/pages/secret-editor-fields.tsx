@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { normalizeAllowedHosts } from '#universal/allowed-hosts.ts'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import {
@@ -10,11 +11,18 @@ import { useCallback, useRef, useId } from 'react'
 import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
 import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
 import { accountDisclosureCss } from './account-management-components.tsx'
-import { fieldCss, fieldLabelCss } from '#universal/styles/style-primitives.ts'
+import {
+	fieldCss,
+	fieldErrorCss,
+	fieldLabelCss,
+} from '#universal/styles/style-primitives.ts'
 import type { FillPlacementDraft } from '#universal/credential-fill-placement.ts'
 import { CredentialFillPlacementFields } from './credential-fill-placement-fields.tsx'
 import { Input, Textarea } from '../components/input.tsx'
 
+function allowedHostFieldLabel(index: number, compact = false) {
+	return `Allowed ${compact ? 'site' : 'host'} ${index + 1}`
+}
 type SecretEditorFieldsProps = {
 	sitesBoundToValue: boolean
 	compact?: boolean
@@ -55,7 +63,10 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 	)
 
 	const valueId = useId()
+	const hostsBaseId = useId()
+	const hostsDescriptionId = `${hostsBaseId}-description`
 	const valueField = useRef<HTMLDivElement>(null)
+	const pendingFocusRef = useRef<number | null>(null)
 	const autoFocusKey = props.autoFocusKey ?? ''
 	const valueFieldRef = useCallback(
 		(node: HTMLDivElement | null) => {
@@ -63,6 +74,23 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 			if (node && autoFocusKey) focusSecretValueInput(node)
 		},
 		[autoFocusKey],
+	)
+	// When the last entry is removed the parent may leave one blank row.
+	// Use the rendered rows and focus the nearest remaining control.
+	const hostsSectionRef = useCallback(
+		(node: HTMLDivElement | null) => {
+			const index = pendingFocusRef.current
+			if (!node || index === null) return
+			pendingFocusRef.current = null
+			const inputs = node.querySelectorAll<HTMLInputElement>(
+				'input[data-allowed-host-input]',
+			)
+			const target =
+				inputs[Math.min(index, props.allowedHosts.length - 1)] ??
+				node.querySelector<HTMLButtonElement>('button[data-allowed-host-add]')
+			target?.focus()
+		},
+		[props.allowedHosts],
 	)
 
 	return (
@@ -178,10 +206,16 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 							with the same name. You’ll need to enter its value again.
 						</p>
 					) : (
-						<div css={{ display: 'grid', gap: spacing.sm }}>
+						<div
+							ref={hostsSectionRef}
+							css={{ display: 'grid', gap: spacing.sm }}
+						>
 							<div css={{ display: 'grid', gap: spacing.xs }}>
 								<span css={fieldLabelCss}>Where this secret can be sent</span>
-								<p css={{ margin: 0, color: colors.textMuted }}>
+								<p
+									id={hostsDescriptionId}
+									css={{ margin: 0, color: colors.textMuted }}
+								>
 									Enter only sites you trust, one address at a time. Leave this
 									empty to require approval first.
 								</p>
@@ -190,34 +224,70 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 								data-repeat-list={props.allowedHostsListName}
 								css={{ display: 'grid', gap: spacing.sm }}
 							>
-								{props.allowedHosts.map((host, index) => (
-									<div key={index} css={repeatedRowCss}>
-										<Input
-											type="text"
-											value={typeof host === 'string' ? host : ''}
-											placeholder="api.example.com"
-											onInput={(event) => {
-												props.onUpdateAllowedHost(
-													index,
-													event.currentTarget.value,
-												)
-											}}
-										/>
+								{props.allowedHosts.map((host, index) => {
+									const hostValue = typeof host === 'string' ? host : ''
+									const inputId = `${hostsBaseId}-host-${index}`
+									const normalized = normalizeAllowedHosts([hostValue])[0]
+									const error =
+										hostValue.trim() && (!normalized || /\s/.test(normalized))
+											? 'Enter one host per row, without spaces.'
+											: null
+									const label = allowedHostFieldLabel(index, props.compact)
+									const errorId = error ? `${inputId}-error` : undefined
+									const describedBy = [hostsDescriptionId, errorId]
+										.filter(Boolean)
+										.join(' ')
+									return (
+										<div key={index} css={fieldCss}>
+											<label htmlFor={inputId} css={fieldLabelCss}>
+												{label}
+											</label>
+											<div css={repeatedRowCss}>
+												<Input
+													id={inputId}
+													data-allowed-host-input=""
+													type="text"
+													value={hostValue}
+													placeholder="api.example.com"
+													aria-describedby={describedBy}
+													aria-invalid={error ? true : undefined}
+													onInput={(event) => {
+														props.onUpdateAllowedHost(
+															index,
+															event.currentTarget.value,
+														)
+													}}
+												/>
 
-										<Button
-											type="button"
-											onClick={() => props.onRemoveAllowedHost(index)}
-											variant="secondary"
-										>
-											Remove
-										</Button>
-									</div>
-								))}
+												<Button
+													type="button"
+													aria-label={`Remove ${label.toLowerCase()}`}
+													onClick={() => {
+														pendingFocusRef.current = index
+														props.onRemoveAllowedHost(index)
+													}}
+													variant="secondary"
+												>
+													Remove
+												</Button>
+											</div>
+											{error ? (
+												<p id={errorId} css={fieldErrorCss}>
+													{error}
+												</p>
+											) : null}
+										</div>
+									)
+								})}
 							</div>
 							<div>
 								<Button
+									data-allowed-host-add=""
 									type="button"
-									onClick={() => props.onAddAllowedHost()}
+									onClick={() => {
+										pendingFocusRef.current = props.allowedHosts.length
+										props.onAddAllowedHost()
+									}}
 									variant="secondary"
 								>
 									{props.compact ? 'Add site' : 'Add host'}

@@ -291,10 +291,13 @@ test('stripe webhook verifies signature, links checkout, refreshes subscription,
 			event_id: checkoutEvent.id,
 			event_type: 'checkout.session.completed',
 		})
+		const calls = _fetch.mock.calls.length
+		expect(calls).toBeGreaterThan(0)
 		expect(await deliver(checkoutEvent)).toEqual({
 			status: 200,
 			body: { ok: true, duplicate: true },
 		})
+		expect(_fetch).toHaveBeenCalledTimes(calls)
 	}
 
 	using _fetch = stubStripeFetch({
@@ -329,9 +332,10 @@ test('stripe webhook verifies signature, links checkout, refreshes subscription,
 		event_type: 'radar.early_fraud_warning.created',
 	})
 
+	const badEventId = `evt_bad_${crypto.randomUUID()}`
 	const badSig = await deliver(
 		{
-			id: `evt_bad_${crypto.randomUUID()}`,
+			id: badEventId,
 			type: 'checkout.session.completed',
 			data: { object: { id: 'cs_x' } },
 		},
@@ -339,6 +343,7 @@ test('stripe webhook verifies signature, links checkout, refreshes subscription,
 	)
 	expect(badSig.status).toBe(400)
 	expect(badSig.body.ok).toBe(false)
+	expect(await readWebhookEvent(badEventId)).toBeNull()
 })
 
 test('stripe webhook process failure returns 500 without recording the event', async () => {
@@ -868,4 +873,53 @@ test('checkout.session.expired releases a reserved promo claim but never a final
 		.bind(claimed, reserved)
 		.all<{ user_id: string; status: string }>()
 	expect(rows.results).toEqual([{ user_id: claimed, status: 'claimed' }])
+})
+
+test('only one overlapping delivery reaches the provider and an abandoned delivery is retried', async () => {
+	const customer = 'cus_lease'
+	await seedUser({ email: 'lease@example.com', stripeCustomerId: customer })
+	const event = {
+		id: 'evt_lease',
+		type: 'customer.subscription.updated',
+		data: { object: { id: 'sub_lease', customer, status: 'active' } },
+	}
+	const started = Promise.withResolvers<void>()
+	const release = Promise.withResolvers<void>()
+	using fetchStub = stubFetch(async (url) => {
+		if (!url.includes('/v1/subscriptions'))
+			return jsonResponse({ error: 'unexpected request' }, 500)
+		started.resolve()
+		await release.promise
+		return jsonResponse(subscriptionList('sub_lease', 'active'))
+	})
+	const first = deliver(event)
+	try {
+		await Promise.race([
+			started.promise,
+			first.then(() => {
+				throw new Error('delivery ended before provider request')
+			}),
+		])
+		expect((await deliver(event)).status).toBe(503)
+		expect(fetchStub).toHaveBeenCalledTimes(1)
+	} finally {
+		release.resolve()
+	}
+	expect((await first).status).toBe(200)
+	expect((await deliver(event)).body.duplicate).toBe(true)
+	expect(fetchStub).toHaveBeenCalledTimes(1)
+	const abandoned = { ...event, id: 'evt_abandoned' }
+	await env.APP_DB.prepare(
+		'INSERT INTO stripe_webhook_events(event_id,event_type,processed_at,processing_id) VALUES (?,?,?,?)',
+	)
+		.bind(
+			abandoned.id,
+			event.type,
+			new Date(now.valueOf() - 6 * 60 * 1000).toISOString(),
+			'previous-delivery',
+		)
+		.run()
+	expect(await deliver(abandoned)).toEqual({ status: 200, body: { ok: true } })
+	expect(fetchStub).toHaveBeenCalledTimes(2)
+	expect((await deliver(abandoned)).body.duplicate).toBe(true)
 })

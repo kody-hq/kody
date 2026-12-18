@@ -14,6 +14,7 @@ import {
 	listJobIdRowsForUser,
 	listJobRowsByUserId,
 	listJobRowsPage,
+	listJobSearchPage,
 	listJobStorageIdRowsForUser,
 	recordDeferredJobTerminalStatusRow,
 	recordJobRunNowOutcomeRow,
@@ -59,6 +60,9 @@ export type JobsStore = {
 		callerContextJson: string
 	}): Promise<boolean>
 	getJobById(input: { userId: string; jobId: string }): Promise<JobRow | null>
+	listJobSearchPage(
+		input: Parameters<typeof listJobSearchPage>[1],
+	): ReturnType<typeof listJobSearchPage>
 	/** Soonest first. Options filter to runnable jobs and page in SQL. */
 	listJobsForUser(
 		input: { userId: string } & JobRowsForUserOptions,
@@ -225,6 +229,7 @@ export function createD1JobsStore(db: D1Database): JobsStore {
 		},
 		updateJob: (input) => updateJobRow({ db, ...input }),
 		getJobById: (input) => getJobRowById(db, input.userId, input.jobId),
+		listJobSearchPage: (input) => listJobSearchPage(db, input),
 		listJobsForUser: ({ userId, ...options }) =>
 			listJobRowsByUserId(db, userId, options),
 		listJobsPage: (input) => listJobRowsPage(db, input),

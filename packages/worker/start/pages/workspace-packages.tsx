@@ -12,10 +12,20 @@ import { SiteLink } from '../components/site-link.tsx'
 const packageQuery = createPageQuery('loadOrgRepositories', loadOrgRepositories)
 export const packagesDirectoryHref = (orgSlug: string) =>
 	`/@${orgSlug}/-/files?collection=packages`
+export function workspacePackagesQuery(
+	actorKey: string | null,
+	orgSlug: string,
+) {
+	return packageQuery(actorKey, {
+		slug: orgSlug,
+		query: '',
+		includeSignifierCounts: false,
+	})
+}
 export function useWorkspacePackages(orgSlug: string, enabled: boolean) {
 	const { actorKey } = useMatchedPageScope()
 	return useQuery({
-		...packageQuery(actorKey, { slug: orgSlug, query: '' }),
+		...workspacePackagesQuery(actorKey, orgSlug),
 		enabled,
 		refetchOnWindowFocus: true,
 		refetchInterval: enabled ? 30_000 : false,

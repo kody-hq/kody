@@ -20,6 +20,7 @@ import {
 	orgMemberRemoveCapability,
 	orgMemberUpdateCapability,
 } from './org-members.ts'
+import { accessGrantCapability } from './access-grants.ts'
 import { requireOrgPermission } from './shared.ts'
 
 const ts = '2026-01-01T00:00:00.000Z'
@@ -380,4 +381,28 @@ test('an Owner can make and unmake Admins', async () => {
 	).resolves.toMatchObject({ role: 'member' })
 	expect(await roleOf('admin')).toBe('owner')
 	expect(await roleOf('admin2')).toBe('member')
+})
+
+test('Admins can grant organization-wide management but only Owners can grant deletion', async () => {
+	const { as, orgId } = await setup()
+	const grant = (actor: Person, permission: 'package:execute' | 'org:delete') =>
+		accessGrantCapability.handler(
+			{
+				resource_type: 'org',
+				resource_id: orgId,
+				subject_type: 'user',
+				subject_id: people.member,
+				permissions: [permission],
+			},
+			as(actor),
+		)
+	expect((await grant('admin', 'package:execute')).grant.permissions).toContain(
+		'package:execute',
+	)
+	await expect(grant('admin', 'org:delete')).rejects.toThrow(
+		'Only an Owner can grant org:delete',
+	)
+	expect((await grant('owner', 'org:delete')).grant.permissions).toContain(
+		'org:delete',
+	)
 })

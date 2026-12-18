@@ -6,7 +6,6 @@ import {
 	sendBillingSuccessEmail,
 	sendPastDueEmail,
 } from '#app/user-account-emails.ts'
-import { readSignupOrgSlug } from '#worker/orgs/signup-org-slug.ts'
 import { maybeSyncDiscordGuildRolesForUser } from '#worker/discord/guild-role.ts'
 import { normalizeEmail } from '#worker/identity/normalize-email.ts'
 import {
@@ -181,9 +180,7 @@ export async function refreshStripePlanForUser(input: {
 					sendOne: async (recipient) => {
 						await sendBillingSuccessEmail({
 							env: input.env,
-							email: recipient.email,
-							userId: recipient.userId,
-							orgSlug: await readSignupOrgSlug(input.env.APP_DB, orgId),
+							...recipient,
 							planLabel: nextPlan === 'pro' ? 'Pro' : 'Standard',
 						})
 					},
@@ -202,9 +199,7 @@ export async function refreshStripePlanForUser(input: {
 					sendOne: async (recipient) => {
 						await sendPastDueEmail({
 							env: input.env,
-							email: recipient.email,
-							userId: recipient.userId,
-							orgSlug: await readSignupOrgSlug(input.env.APP_DB, orgId),
+							...recipient,
 							day,
 						})
 					},
@@ -840,9 +835,7 @@ export async function refreshStripePlanForOrg(input: {
 				sendOne: async (recipient) => {
 					await sendBillingSuccessEmail({
 						env: input.env,
-						email: recipient.email,
-						userId: recipient.userId,
-						orgSlug: await readSignupOrgSlug(input.env.APP_DB, orgId),
+						...recipient,
 						planLabel: nextPlan === 'pro' ? 'Pro' : 'Standard',
 					})
 				},
@@ -861,9 +854,7 @@ export async function refreshStripePlanForOrg(input: {
 				sendOne: async (recipient) => {
 					await sendPastDueEmail({
 						env: input.env,
-						email: recipient.email,
-						userId: recipient.userId,
-						orgSlug: await readSignupOrgSlug(input.env.APP_DB, orgId),
+						...recipient,
 						day,
 					})
 				},

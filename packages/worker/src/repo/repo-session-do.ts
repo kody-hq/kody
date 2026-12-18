@@ -555,7 +555,9 @@ class RepoSessionBase extends DurableObject<Env> {
 	async updatePackageServing(update: PackageServingUpdate) {
 		const { PackageServingUpdateQueue } =
 			await import('./package-serving-update.ts')
-		this.packageServingUpdateQueue ??= new PackageServingUpdateQueue()
+		this.packageServingUpdateQueue ??= new PackageServingUpdateQueue(
+			this.ctx.storage,
+		)
 		const result = await this.packageServingUpdateQueue.run(this.env, update)
 		if (update.kind === 'advance' && result.advanced && result.packageId) {
 			const { packageId } = result
@@ -4933,6 +4935,12 @@ class RepoSessionBase extends DurableObject<Env> {
 
 	async alarm() {
 		await this.sessionFinalization().alarm()
+		const { PackageServingUpdateQueue } =
+			await import('./package-serving-update.ts')
+		this.packageServingUpdateQueue ??= new PackageServingUpdateQueue(
+			this.ctx.storage,
+		)
+		await this.packageServingUpdateQueue.retryPendingJobSync(this.env)
 	}
 
 	private async writeLastPublish(value: RepoSessionLastPublish) {

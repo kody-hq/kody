@@ -180,8 +180,8 @@ test('status page renders components, incidents, unknown state, and escapes deta
 			`${commitUrl}abc123def4567890abcdef1234567890abcdef12`,
 			`${commitUrl}def4567890abcdef1234567890abcdef12345678`,
 			`${commitUrl}7890abcdef1234567890abcdef1234567890abcd`,
-			'<noscript><meta http-equiv="refresh" content="60" /></noscript>',
-			'location.reload()',
+			'data-refresh-seconds="60" href="/"',
+			'Pause updates',
 			'<body data-overall-status="operational">',
 			`href="${statusFaviconPath('operational')}"`,
 			'MCP execute',
@@ -191,6 +191,7 @@ test('status page renders components, incidents, unknown state, and escapes deta
 		]),
 	).toEqual([])
 	expect(healthy).toMatch(/operational|All systems/i)
+	expect(healthy).not.toMatch(/location\.reload|http-equiv="refresh"/)
 
 	const down = renderStatusPage(
 		snapshot({
@@ -269,7 +270,7 @@ test('status page renders components, incidents, unknown state, and escapes deta
 		missing(unavailable, [
 			'Status data is temporarily unavailable.',
 			`href="${statusFaviconPath('unknown')}"`,
-			'http-equiv="refresh"',
+			'data-refresh-seconds="30" href="/"',
 		]),
 	).toEqual([])
 
@@ -277,6 +278,7 @@ test('status page renders components, incidents, unknown state, and escapes deta
 		faviconIcoRedirectLocation('https://status.kody.build/favicon.ico', 'down'),
 	).toBe(`https://status.kody.build${statusFaviconPath('down')}`)
 
+	expect(unavailable).not.toMatch(/location\.reload|http-equiv="refresh"/)
 	const maintenance = renderMaintenancePage()
 	expect(
 		missing(maintenance, [
@@ -469,4 +471,107 @@ test('attached history keeps the manual permalink and marks excluded probe incid
 	expect(multiple).toContain('id="incident-history-package_execution"')
 	expect(multiple).toContain('id="manual-incident-1"')
 	expect(multiple).toContain('id="manual-incident-2"')
+})
+
+function contrastRatio(
+	foregroundHex: string,
+	background: string | [number, number, number],
+) {
+	const toRgb = (hex: string): [number, number, number] => {
+		const raw = hex.replace('#', '')
+		return [
+			Number.parseInt(raw.slice(0, 2), 16),
+			Number.parseInt(raw.slice(2, 4), 16),
+			Number.parseInt(raw.slice(4, 6), 16),
+		]
+	}
+	const luminance = ([r, g, b]: [number, number, number]) => {
+		const linear = [r, g, b].map((channel) => {
+			const normalized = channel / 255
+			return normalized <= 0.03928
+				? normalized / 12.92
+				: ((normalized + 0.055) / 1.055) ** 2.4
+		})
+		return 0.2126 * linear[0]! + 0.7152 * linear[1]! + 0.0722 * linear[2]!
+	}
+	const l1 = luminance(toRgb(foregroundHex))
+	const l2 = luminance(
+		typeof background === 'string' ? toRgb(background) : background,
+	)
+	return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+}
+
+function mixHex(
+	firstHex: string,
+	firstWeight: number,
+	secondHex: string,
+): [number, number, number] {
+	const toRgb = (hex: string): [number, number, number] => {
+		const raw = hex.replace('#', '')
+		return [
+			Number.parseInt(raw.slice(0, 2), 16),
+			Number.parseInt(raw.slice(2, 4), 16),
+			Number.parseInt(raw.slice(4, 6), 16),
+		]
+	}
+	const first = toRgb(firstHex)
+	const second = toRgb(secondHex)
+	const secondWeight = 1 - firstWeight
+	return [
+		first[0] * firstWeight + second[0] * secondWeight,
+		first[1] * firstWeight + second[1] * secondWeight,
+		first[2] * firstWeight + second[2] * secondWeight,
+	]
+}
+
+function readPaletteVars(block: string): Record<string, string> {
+	const vars: Record<string, string> = {}
+	for (const match of block.matchAll(/(--[a-z-]+):\s*(#[0-9a-f]{6})/gi)) {
+		vars[match[1]!] = match[2]!
+	}
+	return vars
+}
+
+test('status and maintenance page palettes meet 4.5:1 normal-text contrast in light and dark themes', () => {
+	for (const html of [renderStatusPage(snapshot()), renderMaintenancePage()]) {
+		const lightBlock = html.match(/:root\s*\{([^}]*)\}/)?.[1] ?? ''
+		const darkBlock =
+			html.match(
+				/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/,
+			)?.[1] ?? ''
+		const light = readPaletteVars(lightBlock)
+		const dark = { ...light, ...readPaletteVars(darkBlock) }
+
+		for (const theme of [light, dark]) {
+			expect(contrastRatio('#ffffff', theme['--ok']!)).toBeGreaterThanOrEqual(
+				4.5,
+			)
+			expect(contrastRatio('#ffffff', theme['--down']!)).toBeGreaterThanOrEqual(
+				4.5,
+			)
+			expect(
+				contrastRatio('#ffffff', theme['--unknown']!),
+			).toBeGreaterThanOrEqual(4.5)
+			expect(
+				contrastRatio(theme['--text']!, theme['--bg']!),
+			).toBeGreaterThanOrEqual(4.5)
+			expect(
+				contrastRatio(theme['--text']!, theme['--card']!),
+			).toBeGreaterThanOrEqual(4.5)
+			expect(
+				contrastRatio(theme['--muted']!, theme['--bg']!),
+			).toBeGreaterThanOrEqual(4.5)
+			expect(
+				contrastRatio(theme['--muted']!, theme['--card']!),
+			).toBeGreaterThanOrEqual(4.5)
+			const providerSurface = mixHex(
+				theme['--card']!,
+				0.85,
+				theme['--partial']!,
+			)
+			expect(
+				contrastRatio(theme['--muted']!, providerSurface),
+			).toBeGreaterThanOrEqual(4.5)
+		}
+	}
 })

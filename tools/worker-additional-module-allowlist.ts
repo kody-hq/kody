@@ -47,6 +47,7 @@ export const committedGeneratedEsModuleNames = [
 ] as const
 
 export const workerBundlerSourceEntries = {
+	'workbook-engine.mjs': 'src/files/workbook-engine-module.ts',
 	'local-execute-runtime-support.mjs':
 		'src/package-runtime/local-execute-runtime-support.ts',
 	'isomorphic-git.mjs': 'src/repo/isomorphic-git-module.ts',

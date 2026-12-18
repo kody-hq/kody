@@ -21,7 +21,7 @@ const stubs: Record<string, string> = {
 test.beforeAll(async () => {
 	const result = await build({
 		stdin: {
-			contents: `import React from'react';import{createRoot}from'react-dom/client';import{WorkspaceLayout}from'./packages/worker/start/components/workspace-layout.tsx';import{WorkspaceExplorerLayout}from'./packages/worker/start/components/workspace-explorer-layout.tsx';const sidebar=<><div style={{display:'flex',alignItems:'center',padding:'2px 0',height:28,boxSizing:'content-box'}}><button style={{height:28}}>Files</button></div><input aria-label="Find files"/><a href="#">Launch</a></>;createRoot(document.getElementById('root')).render(new URL(location.href).searchParams.has('outer')?<WorkspaceLayout/>:<div style={{height:'100vh',display:'flex'}}><WorkspaceExplorerLayout sidebar={sidebar}>{toggle=><section aria-label="Document" style={{padding:'10px 32px',flex:1}}><div data-workspace-toolbar style={{display:'flex',alignItems:'center'}}><button aria-label="Share" style={{height:28,border:0}}>Share</button>{toggle}</div>Content</section>}</WorkspaceExplorerLayout></div>);`,
+			contents: `import React from'react';import{createRoot}from'react-dom/client';import{WorkspaceLayout}from'./packages/worker/start/components/workspace-layout.tsx';import{WorkspaceExplorerLayout}from'./packages/worker/start/components/workspace-explorer-layout.tsx';const sidebar=<><div style={{display:'flex',alignItems:'center',padding:'2px 0',height:28,boxSizing:'content-box'}}><button style={{height:28}}>Files</button></div><input aria-label="Find files"/><a href="#">Launch</a></>;createRoot(document.getElementById('root')).render(new URL(location.href).searchParams.has('outer')?<WorkspaceLayout/>:<div style={{height:'100vh',display:'flex'}}><WorkspaceExplorerLayout sidebar={sidebar}>{toggle=><section aria-label="Document" style={{padding:'10px 32px',flex:1}}><div data-workspace-toolbar style={{display:'flex',alignItems:'center'}}><button aria-label="Share" style={{height:28,border:0}}>Share</button>{toggle}<a href="#files">Files home</a></div>Content</section>}</WorkspaceExplorerLayout></div>);`,
 			resolveDir: process.cwd(),
 			loader: 'tsx',
 		},
@@ -132,6 +132,58 @@ test('file explorer resizes within limits, persists, and reveals over full-width
 		page.getByRole('button', { name: 'Hide file explorer' }),
 	).toBeVisible()
 })
+
+for (const width of [390, 800, 1000]) {
+	test(
+		'collapsed explorer opens explicitly and returns keyboard focus at ' +
+			width +
+			'px',
+		async ({ page }) => {
+			await page.setViewportSize({ width, height: 900 })
+			await page.goto('https://sidebars.test/')
+			const toggle = page.getByRole('button', { name: 'Show file explorer' })
+			const panel = page.getByRole('complementary', { name: 'File explorer' })
+			const next = page.getByRole('link', { name: 'Files home' })
+			await page.getByRole('button', { name: 'Share' }).focus()
+			await page.keyboard.press('Tab')
+			await expect(toggle).toBeFocused()
+			await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+			await page.keyboard.press('Tab')
+			await expect(next).toBeFocused()
+			await expect(panel).toBeHidden()
+			await next.click({ trial: true })
+			await page.keyboard.press('Shift+Tab')
+			await expect(toggle).toBeFocused()
+			await page.keyboard.press('Enter')
+			const first = panel.getByRole('button', { name: 'Files', exact: true })
+			await expect(first).toBeFocused()
+			await page.keyboard.press('Escape')
+			await expect(toggle).toBeFocused()
+			await expect(panel).toBeHidden()
+			await page.keyboard.press('Space')
+			await expect(first).toBeFocused()
+			await page.keyboard.press('Shift+Tab')
+			await expect(panel).toBeHidden()
+			await toggle.focus()
+			await page.keyboard.press('Enter')
+			await expect(first).toBeFocused()
+			await page
+				.getByRole('button', { name: 'Keep file explorer open' })
+				.focus()
+			await page.keyboard.press('Tab')
+			if (width > 600) await page.keyboard.press('Tab')
+			await expect(panel).toBeHidden()
+			await expect(page.getByRole('button', { name: 'Share' })).toBeFocused()
+			await page.setViewportSize({ width: 1280, height: 900 })
+			await expect(panel).toBeVisible()
+			await first.focus()
+			await page.setViewportSize({ width, height: 900 })
+			await expect(toggle).toBeFocused()
+			await expect(panel).toBeHidden()
+		},
+	)
+}
+
 test('sidebar modes persist and Keep open overrides responsive collapse', async ({
 	page,
 }) => {

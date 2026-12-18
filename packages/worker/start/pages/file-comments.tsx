@@ -200,21 +200,32 @@ function CommentComposer({
 		end: number
 		query: string
 	} | null>(null)
-	const [choice, setChoice] = useState(0)
+	const [choiceId, setChoiceId] = useState<string>()
 	const candidates = [
 		...new Map(
 			actors.map((person) => [
 				person.personId,
 				person.name.replace(/’s agent$/, ''),
 			]),
-		).values(),
+		).entries(),
 	]
 		.filter(
-			(name) =>
+			([, name]) =>
 				/^[a-zA-Z0-9_-]+$/.test(name) &&
 				name.toLowerCase().includes(mention?.query.toLowerCase() ?? ''),
 		)
 		.slice(0, 6)
+	// Presence can change while the list is open. Keep the selected person
+	// through reordering, falling back to the first remaining suggestion.
+	const choice = Math.max(
+		0,
+		candidates.findIndex(([id]) => id === choiceId),
+	)
+	function stepChoice(delta: number) {
+		setChoiceId(
+			candidates[(choice + delta + candidates.length) % candidates.length]?.[0],
+		)
+	}
 	function updateMention(next: string, caret: number) {
 		const match = /(?:^|\s)@([a-zA-Z0-9_-]*)$/.exec(next.slice(0, caret))
 		setMention(
@@ -222,7 +233,7 @@ function CommentComposer({
 				? { start: caret - match[1]!.length - 1, end: caret, query: match[1]! }
 				: null,
 		)
-		setChoice(0)
+		setChoiceId(undefined)
 	}
 	function change(next: string, caret = next.length) {
 		setValue(next)
@@ -233,7 +244,7 @@ function CommentComposer({
 	}
 	function selectMention(index: number) {
 		if (!mention || !candidates[index]) return
-		const insertion = `@${candidates[index]} `
+		const insertion = `@${candidates[index][1]} `
 		const end = mention.start + insertion.length
 		pendingCaret.current = end
 		change(
@@ -288,14 +299,14 @@ function CommentComposer({
 				hotkey: 'ArrowDown',
 				callback: (event) => {
 					event.stopPropagation()
-					setChoice((choice + 1) % candidates.length)
+					stepChoice(1)
 				},
 			},
 			{
 				hotkey: 'ArrowUp',
 				callback: (event) => {
 					event.stopPropagation()
-					setChoice((choice + candidates.length - 1) % candidates.length)
+					stepChoice(-1)
 				},
 			},
 			{
@@ -342,7 +353,7 @@ function CommentComposer({
 				{/* oxlint-disable-next-line kody-custom/no-raw-form-control -- borderless composer inside its own frame */}
 				<textarea
 					ref={inputRef}
-					role="combobox"
+
 					aria-autocomplete="list"
 					aria-haspopup="listbox"
 					aria-label={label}
@@ -353,7 +364,7 @@ function CommentComposer({
 								? 'Edit comment…'
 								: 'Reply…'
 					}
-					aria-expanded={!!mention && candidates.length > 0}
+
 					aria-controls={
 						mention && candidates.length ? `${mentionId}-list` : undefined
 					}
@@ -362,6 +373,7 @@ function CommentComposer({
 					}
 					value={value}
 					maxLength={8000}
+					onBlur={() => setMention(null)}
 					disabled={sending}
 					rows={1}
 					onChange={(event) =>
@@ -412,10 +424,11 @@ function CommentComposer({
 						zIndex: 5,
 					}}
 				>
-					{candidates.map((name, index) => (
+					{candidates.map(([id, name], index) => (
 						// oxlint-disable-next-line kody-custom/prefer-shared-button -- listbox option row
 						<button
-							key={name}
+							key={id}
+							tabIndex={-1}
 							id={`${mentionId}-${index}`}
 							role="option"
 							aria-selected={index === choice}

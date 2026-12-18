@@ -20,6 +20,7 @@
  */
 
 import { coalescedCountUsageEventTypes } from '#universal/usage-event-types.ts'
+import { writeUsageRows } from './write-usage-rows.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { listSystemInboundUsageRows } from '#worker/email/system-inbound-delivery-store.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -148,8 +149,6 @@ FORMAT JSON
 `.trim()
 }
 
-const upsertBatchSize = 50
-
 /**
  * Pairs per DELETE statement. Each pair binds two parameters plus one for
  * the month, so 49 pairs keeps every statement under D1's ~100
@@ -198,6 +197,12 @@ ON CONFLICT (user_id, metric, month) DO UPDATE SET
 	total_cpu_ms = excluded.total_cpu_ms,
 	total_bytes = excluded.total_bytes,
 	updated_at = excluded.updated_at
+WHERE event_count IS NOT excluded.event_count
+  OR error_count IS NOT excluded.error_count
+  OR caught_count IS NOT excluded.caught_count
+  OR total_duration_ms IS NOT excluded.total_duration_ms
+  OR total_cpu_ms IS NOT excluded.total_cpu_ms
+  OR total_bytes IS NOT excluded.total_bytes
 `.trim()
 
 /**
@@ -413,7 +418,7 @@ function previousMonth(month: string) {
  * the month (a direct recovery upsert or a row whose Analytics Engine data
  * point was lost would otherwise linger forever). A NOT IN over the full pair
  * set cannot be chunked without
- * deleting everything, so stale pairs are computed in memory from one SELECT
+ * deleting everything, so stale pairs are compared one indexed page at a time
  * and deleted in parameter-capped chunks. Rows for other months are never
  * touched.
  */
@@ -422,37 +427,45 @@ async function deleteStaleCurrentMonthRollups(input: {
 	month: string
 	presentPairs: ReadonlySet<string>
 }) {
-	const { results } = await runD1WithRetry(() =>
-		input.db
-			.prepare(`SELECT user_id, metric FROM usage_rollups WHERE month = ?`)
-			.bind(input.month)
-			.all<{ user_id: string; metric: string }>(),
-	)
-	const stalePairs = (results ?? []).filter(
-		(row) => !input.presentPairs.has(rollupPairKey(row)),
-	)
+	const pageSize = 250
 	let deleted = 0
-	for (
-		let index = 0;
-		index < stalePairs.length;
-		index += deleteStatementPairLimit
-	) {
-		const chunk = stalePairs.slice(index, index + deleteStatementPairLimit)
-		const pairPredicates = chunk
-			.map(() => '(user_id = ? AND metric = ?)')
-			.join(' OR ')
-		const result = await runD1WithRetry(() =>
+	let after = 0
+	while (true) {
+		const { results } = await runD1WithRetry(() =>
 			input.db
 				.prepare(
-					`DELETE FROM usage_rollups WHERE month = ? AND (${pairPredicates})`,
+					`SELECT rowid,user_id,metric FROM usage_rollups WHERE month=? AND rowid>? ORDER BY rowid LIMIT ?`,
 				)
-				.bind(
-					input.month,
-					...chunk.flatMap((pair) => [pair.user_id, pair.metric]),
-				)
-				.run(),
+				.bind(input.month, after, pageSize)
+				.all<{ rowid: number; user_id: string; metric: string }>(),
 		)
-		deleted += result.meta.changes ?? 0
+		const stalePairs = results.filter(
+			(row) => !input.presentPairs.has(rollupPairKey(row)),
+		)
+		for (
+			let index = 0;
+			index < stalePairs.length;
+			index += deleteStatementPairLimit
+		) {
+			const chunk = stalePairs.slice(index, index + deleteStatementPairLimit)
+			const pairPredicates = chunk
+				.map(() => '(user_id = ? AND metric = ?)')
+				.join(' OR ')
+			const result = await runD1WithRetry(() =>
+				input.db
+					.prepare(
+						`DELETE FROM usage_rollups WHERE month = ? AND (${pairPredicates})`,
+					)
+					.bind(
+						input.month,
+						...chunk.flatMap((pair) => [pair.user_id, pair.metric]),
+					)
+					.run(),
+			)
+			deleted += result.meta.changes ?? 0
+		}
+		if (results.length < pageSize) break
+		after = results[results.length - 1]!.rowid
 	}
 	return deleted
 }
@@ -579,7 +592,7 @@ export async function aggregateUsageRollups(
 		})
 	}
 	const presentRows = [...mergedRows.values()]
-	const statements = presentRows.map((row) =>
+	const upsertedRows = await writeUsageRows(env.APP_DB, presentRows, (row) =>
 		env.APP_DB.prepare(usageRollupAbsoluteUpsertStatement).bind(
 			row.user_id,
 			row.metric,
@@ -594,11 +607,6 @@ export async function aggregateUsageRollups(
 		),
 	)
 	const users = new Set(presentRows.map((row) => row.user_id)).size
-	for (let index = 0; index < statements.length; index += upsertBatchSize) {
-		await runD1WithRetry(() =>
-			env.APP_DB.batch(statements.slice(index, index + upsertBatchSize)),
-		)
-	}
 	// An entirely empty result is more likely Analytics Engine ingestion
 	// lag (or a dataset misconfiguration) than a genuinely event-free
 	// month; skip the stale-row cleanup rather than wiping real counters.
@@ -623,7 +631,7 @@ export async function aggregateUsageRollups(
 	const result = {
 		skipped: false as const,
 		month,
-		upsertedRows: statements.length,
+		upsertedRows,
 		deletedRows,
 		users,
 	}

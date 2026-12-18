@@ -318,12 +318,6 @@ export async function deleteFollowForOrg(
 		.prepare(`DELETE FROM follows WHERE follower_org_id = ? AND id = ?`)
 		.bind(input.followerOrgId, input.id)
 		.run()
-	await db
-		.prepare(
-			`DELETE FROM follow_recent_updates WHERE follower_org_id = ? AND follow_id = ?`,
-		)
-		.bind(input.followerOrgId, input.id)
-		.run()
 	return (result.meta.changes ?? 0) > 0
 }
 
@@ -437,24 +431,97 @@ function parseRecentUpdateDetail(
 	}
 }
 
-/** Drop rows stored before the cutoff and rows whose follow is gone. */
+type MaintenanceProgress = {
+	sweep_after: number
+	sweep_through: number
+	next_sweep_at: string
+	pending_since: string
+	pending_kind: string
+	pending_id: string
+}
+
+export async function loadFollowMaintenanceProgress(db: D1Database) {
+	const progress = await db
+		.prepare('SELECT * FROM follow_maintenance_progress WHERE singleton=1')
+		.first<MaintenanceProgress>()
+	if (!progress) throw new Error('Missing follow maintenance progress')
+	return progress
+}
+
+type PendingCursor = {
+	windowStartedAt: string
+	targetKind: string
+	targetId: string
+}
+export async function savePendingCursor(
+	db: D1Database,
+	after: PendingCursor | null,
+) {
+	await db
+		.prepare(
+			`UPDATE follow_maintenance_progress SET pending_since=?,pending_kind=?,pending_id=? WHERE singleton=1`,
+		)
+		.bind(
+			after?.windowStartedAt ?? '',
+			after?.targetKind ?? '',
+			after?.targetId ?? '',
+		)
+		.run()
+}
+
+const cleanupPageSize = 500
+/** Expiration uses the creation-time index. The separate repair sweep covers
+ * older orphan records and ownership changes in bounded rowid ranges. */
 export async function deleteStaleFollowRecentUpdates(
 	db: D1Database,
 	cutoffIso: string,
+	progress: MaintenanceProgress,
+	now: Date,
 ): Promise<number> {
-	const result = await db
-		.prepare(
-			`DELETE FROM follow_recent_updates
-			WHERE created_at <= ?
-				OR NOT EXISTS (
-					SELECT 1 FROM follows f
-					WHERE f.id = follow_recent_updates.follow_id
-						AND f.follower_org_id = follow_recent_updates.follower_org_id
-				)`,
-		)
-		.bind(cutoffIso)
+	const expired = await db
+		.prepare(`DELETE FROM follow_recent_updates WHERE rowid IN (
+   SELECT rowid FROM follow_recent_updates WHERE created_at<=? ORDER BY created_at LIMIT ?
+ )`)
+		.bind(cutoffIso, cleanupPageSize)
 		.run()
-	return result.meta.changes ?? 0
+	if (progress.next_sweep_at > now.toISOString()) return expired.meta.changes
+	const through =
+		progress.sweep_through ||
+		((
+			await db
+				.prepare('SELECT MAX(rowid) AS last FROM follow_recent_updates')
+				.first<{ last: number | null }>()
+		)?.last ??
+			0)
+	const after = progress.sweep_after
+	const boundary =
+		(
+			await db
+				.prepare(`SELECT rowid AS boundary FROM follow_recent_updates
+   WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT 1 OFFSET ?`)
+				.bind(after, through, cleanupPageSize - 1)
+				.first<{ boundary: number }>()
+		)?.boundary ?? null
+	const finished = boundary === null || boundary >= through
+	const [removed] = await db.batch([
+		db
+			.prepare(`DELETE FROM follow_recent_updates
+      WHERE rowid>? AND rowid<=? AND NOT EXISTS (
+        SELECT 1 FROM follows f WHERE f.id=follow_recent_updates.follow_id
+          AND f.follower_org_id=follow_recent_updates.follower_org_id
+      )`)
+			.bind(after, boundary ?? through),
+		db
+			.prepare(
+				`UPDATE follow_maintenance_progress SET sweep_after=?,sweep_through=?,next_sweep_at=? WHERE singleton=1`,
+			)
+			.bind(
+				finished ? 0 : (boundary ?? through),
+				finished ? 0 : through,
+				finished ? new Date(now.getTime() + 60 * 60 * 1000).toISOString() : '',
+			),
+	])
+	return expired.meta.changes + (removed?.meta.changes ?? 0)
 }
 
 export async function markFollowDeliverySkip(
@@ -477,8 +544,10 @@ export async function deletePausedFollowsBefore(
 ): Promise<number> {
 	const result = await db
 		.prepare(
-			`DELETE FROM follows
-			WHERE status = 'paused' AND paused_at IS NOT NULL AND paused_at <= ?`,
+			`DELETE FROM follows WHERE rowid IN (
+    SELECT rowid FROM follows WHERE status='paused' AND paused_at IS NOT NULL AND paused_at<=?
+    ORDER BY paused_at LIMIT 100
+  )`,
 		)
 		.bind(cutoffIso)
 		.run()
@@ -604,6 +673,8 @@ export async function upsertFollowPushPending(
 export async function listDueFollowPushPending(
 	db: D1Database,
 	cutoffIso: string,
+	after: PendingCursor,
+	limit: number,
 ): Promise<Array<FollowPushPending>> {
 	const result = await db
 		.prepare(
@@ -611,9 +682,16 @@ export async function listDueFollowPushPending(
 				after_commit, ref, commits_json, total_commits_count, updated_at,
 				revision, generation
 			FROM follow_push_pending
-			WHERE window_started_at <= ?`,
+			WHERE window_started_at <= ? AND (window_started_at,target_kind,target_id) > (?,?,?)
+       ORDER BY window_started_at,target_kind,target_id LIMIT ?`,
 		)
-		.bind(cutoffIso)
+		.bind(
+			cutoffIso,
+			after.windowStartedAt,
+			after.targetKind,
+			after.targetId,
+			limit,
+		)
 		.all<Record<string, unknown>>()
 	return (result.results ?? []).map(mapPending)
 }
@@ -696,6 +774,23 @@ export async function ensureFollowTables(db: D1Database) {
 			ON follow_recent_updates (follow_id, occurred_at)`,
 		`CREATE INDEX IF NOT EXISTS follow_recent_updates_created_idx
 			ON follow_recent_updates (created_at)`,
+		`CREATE INDEX IF NOT EXISTS follow_push_pending_due_idx
+  ON follow_push_pending (window_started_at, target_kind, target_id)`,
+		`CREATE TRIGGER IF NOT EXISTS follows_delete_recent_updates AFTER DELETE ON follows
+BEGIN
+  DELETE FROM follow_recent_updates
+  WHERE follow_id = OLD.id AND follower_org_id = OLD.follower_org_id;
+END`,
+		`CREATE TABLE IF NOT EXISTS follow_maintenance_progress (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  sweep_after INTEGER NOT NULL DEFAULT 0,
+  sweep_through INTEGER NOT NULL DEFAULT 0,
+  next_sweep_at TEXT NOT NULL DEFAULT '',
+  pending_since TEXT NOT NULL DEFAULT '',
+  pending_kind TEXT NOT NULL DEFAULT '',
+  pending_id TEXT NOT NULL DEFAULT ''
+)`,
+		`INSERT OR IGNORE INTO follow_maintenance_progress (singleton) VALUES (1)`,
 	]
 	for (const statement of statements) {
 		await db.prepare(statement).run()

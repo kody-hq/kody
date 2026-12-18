@@ -259,7 +259,7 @@ const tabsTabCss: CSSObject = {
 	...getSquircleCss('xs'),
 	background: 'transparent',
 	boxShadow: 'var(--rmx-tabs-tab-shadow)',
-	color: 'light-dark(#707070, #b3b3b3)',
+	color: 'light-dark(#595959, #b3b3b3)',
 	fontFamily: '"Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif',
 	fontStyle: 'normal',
 	fontWeight: 500,
@@ -282,6 +282,7 @@ const tabsTabCss: CSSObject = {
 		{
 			background:
 				'light-dark(rgba(16, 16, 16, 0.08), rgba(236, 236, 236, 0.14))',
+			color: 'light-dark(#101010, #ececec)',
 		},
 	'&[data-state="active"]': {
 		background: tabSliderBackground,

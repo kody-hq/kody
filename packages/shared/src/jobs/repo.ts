@@ -73,6 +73,19 @@ function serializeJob(job: JobRecord) {
 	}
 }
 
+function readSchedule(json: string, jobId: string) {
+	const schedule = parseJsonWithFallback<JobRecord['schedule'] | null>(
+		json,
+		null,
+	)
+	if (!schedule) {
+		throw new Error(
+			`Job "${jobId}" has an invalid schedule_json; expected a cron or interval schedule.`,
+		)
+	}
+	return schedule
+}
+
 function mapRow(row: Record<string, unknown>): JobRow {
 	const jobId = String(row['id'])
 	const rawStorageId = row['storage_id']
@@ -99,18 +112,7 @@ function mapRow(row: Record<string, unknown>): JobRow {
 			row['params_json'] == null ? null : String(row['params_json']),
 			undefined,
 		),
-		schedule: (() => {
-			const schedule = parseJsonWithFallback<JobRecord['schedule'] | null>(
-				String(row['schedule_json']),
-				null,
-			)
-			if (!schedule) {
-				throw new Error(
-					`Job "${jobId}" has an invalid schedule_json; expected a cron or interval schedule.`,
-				)
-			}
-			return schedule
-		})(),
+		schedule: readSchedule(String(row['schedule_json']), jobId),
 		timezone: String(row['timezone']),
 		enabled: Number(row['enabled']) === 1,
 		killSwitchEnabled: Number(row['kill_switch_enabled']) === 1,
@@ -308,6 +310,40 @@ export async function getJobRowById(
 	return result ? mapRow(result) : null
 }
 
+/** Keep parameters, caller context and run history out of command search. */
+export async function listJobSearchPage(
+	db: D1Database,
+	input: { userId: string; afterId: string | null },
+) {
+	const { results } = await db
+		.prepare(
+			`SELECT id, name, schedule_json, timezone, kill_switch_enabled, expires_at
+		 FROM jobs WHERE user_id = ? AND deleted_at IS NULL AND id > ?
+		 ORDER BY id LIMIT 101`,
+		)
+		.bind(input.userId, input.afterId ?? '')
+		.all<
+			Pick<
+				JobRowRecord,
+				| 'id'
+				| 'name'
+				| 'schedule_json'
+				| 'timezone'
+				| 'kill_switch_enabled'
+				| 'expires_at'
+			>
+		>()
+	const jobs = results.slice(0, 100).map((row) => ({
+		id: row.id,
+		name: row.name,
+		schedule: readSchedule(row.schedule_json, row.id),
+		timezone: row.timezone,
+		killSwitchEnabled: row.kill_switch_enabled === 1,
+		expiresAt: row.expires_at,
+	}))
+	return { jobs, nextId: results.length > jobs.length ? jobs.at(-1)!.id : null }
+}
+
 export type JobRowsForUserOptions = {
 	/** Only jobs that will run: enabled, kill switch off, not expired at this ISO time. */
 	runnableAt?: string
@@ -410,14 +446,14 @@ export async function listSilentlyOverdueJobRowsPage(
 	input: {
 		overdueBeforeIso: string
 		nowIso: string
-		afterId: string | null
+		after: Pick<JobRow, 'next_run_at' | 'id'> | null
 		limit: number
 	},
 ): Promise<Array<JobRow>> {
 	const { results } = await db
 		.prepare(
 			`SELECT * FROM jobs
-			WHERE id > ?
+			WHERE (next_run_at,id) > (?,?)
 				AND enabled = 1
 				AND kill_switch_enabled = 0
 				AND (expires_at IS NULL OR expires_at > ?)
@@ -431,11 +467,12 @@ export async function listSilentlyOverdueJobRowsPage(
 					last_completed_scheduled_for IS NULL
 					OR last_completed_scheduled_for != COALESCE(retry_scheduled_for, next_run_at)
 				)
-			ORDER BY id ASC
+			ORDER BY next_run_at ASC,id ASC
 			LIMIT ?`,
 		)
 		.bind(
-			input.afterId ?? '',
+			input.after?.next_run_at ?? '',
+			input.after?.id ?? '',
 			input.nowIso,
 			input.overdueBeforeIso,
 			input.nowIso,

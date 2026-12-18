@@ -554,16 +554,11 @@ async function authorizeGrantChange(
 }
 
 /**
- * Org-level permissions that need Owner authority to put on an org grant.
- * Admin may hand out all of these except `org:delete`. `org:write` and
- * `org:delete` would let a delegate elevate past Owner; `member:write` would
- * let a delegate re-delegate; `member:delete` is an Owner-held control a
- * `member:write` holder must not hand out (to anyone, including themselves).
- * The org-wide package and app manage permissions reach every package anyone
- * in the org made, so only Owner authority hands them out. `billing:*` never
- * appears here because it is not grantable on an org grant at all.
+ * Delegated member writers cannot pass on these organization permissions.
+ * Owners and Admins may grant them, with org:delete reserved for Owners.
+ * Billing permissions cannot be granted on an organization.
  */
-const ownerOnlyOrgGrantPermissions: ReadonlySet<OrgPermission> =
+const restrictedOrgGrantPermissions: ReadonlySet<OrgPermission> =
 	new Set<OrgPermission>([
 		'org:delete',
 		'org:write',
@@ -589,9 +584,7 @@ export function grantChangesMemberOrBilling(input: {
 }
 
 /**
- * Resolve grant permissions for a resource, and require Owner authority when
- * an organization grant includes any of `ownerOnlyOrgGrantPermissions`.
- * Admin may grant those except `org:delete`, which stays Owner-only.
+ * Check authority for the newly added organization permissions.
  */
 export async function resolveAuthorizedGrantPermissions(
 	ctx: GrantChangeContext,
@@ -616,12 +609,12 @@ export async function resolveAuthorizedGrantPermissions(
 		)
 	}
 	if (input.family !== 'org') return permissions
-	const ownerOnly = permissions.filter(
+	const restricted = permissions.filter(
 		(permission) =>
-			ownerOnlyOrgGrantPermissions.has(permission) &&
+			restrictedOrgGrantPermissions.has(permission) &&
 			!input.alreadyHeld?.includes(permission),
 	)
-	if (ownerOnly.length === 0) return permissions
+	if (restricted.length === 0) return permissions
 	const request = requireMcpRequest(ctx.callerContext)
 	const access = await computeEffectivePermissions({
 		env: ctx.env,
@@ -631,10 +624,10 @@ export async function resolveAuthorizedGrantPermissions(
 	// out the rest.
 	const allowed = access.isOwner
 		? true
-		: hasOwnerAuthority(access) && !ownerOnly.includes('org:delete')
+		: hasOwnerAuthority(access) && !restricted.includes('org:delete')
 	if (!allowed) {
 		throw new McpCallerError(
-			`Only an Owner can grant ${ownerOnly.join(', ')} on an organization.`,
+			`Only an ${restricted.includes('org:delete') ? 'Owner' : 'Owner or Admin'} can grant ${restricted.join(', ')} on an organization.`,
 		)
 	}
 	return permissions

@@ -16,6 +16,8 @@ const appTablesWithSeparateLifecycles = [
 	'credential_fill_placement_opt_ins',
 	'file_public_root_aliases',
 	'file_transfer_attempts',
+	// Only the bounded global scan position is stored between maintenance ticks.
+	'follow_maintenance_progress',
 	'follow_push_pending',
 	'grant_permissions',
 	// Release history cascades on package deletion and clears on transfer.
@@ -71,6 +73,7 @@ const appTablesWithSeparateLifecycles = [
 	'permissions',
 	'role_permissions',
 	'roles',
+	'second_agent_gift_cursor',
 	'session_analytics_categories',
 	'session_analytics_fix_marks',
 	'session_analytics_label_stats',

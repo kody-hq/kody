@@ -273,6 +273,8 @@ function compareProfileRepositoryUpdatedDesc(
  */
 export async function listProfileRepositories(input: {
 	env: Env
+	/** Command search supplies its own ranking after visibility checks. */
+	unordered?: boolean
 	ownerStableUserId: string
 	ownerUsername: string
 	query?: string
@@ -307,7 +309,9 @@ export async function listProfileRepositories(input: {
 			byLeaf.set(key, item)
 		}
 	}
-	const merged = [...byLeaf.values()].sort(compareProfileRepositoryUpdatedDesc)
+	const merged = [...byLeaf.values()]
+	if (!input.unordered || input.limit != null)
+		merged.sort(compareProfileRepositoryUpdatedDesc)
 	return input.limit == null ? merged : merged.slice(0, input.limit)
 }
 

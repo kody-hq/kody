@@ -10,6 +10,7 @@ import {
 	type EcpPublishBuildSource,
 	type EcpRunRequestBody,
 	sha256Base64Url,
+	ecpDefaultAcceptWindowMs,
 	ecpDefaultGrant,
 	ecpSandboxFeature,
 	ecpHostOperatorOnlyFeature,
@@ -498,7 +499,6 @@ function noContext(attempts: Array<RoutingAttempt>, message: string): never {
 	})
 }
 
-const acceptWindowMs = 10_000
 /** How long one chain load stays fresh enough to authorize later targets. */
 const chainLoadMaxAgeMs = 1_000
 
@@ -826,7 +826,7 @@ export async function routeExecute(input: {
 		const request: EcpRunRequestBody = {
 			runId: input.runId,
 			deadline,
-			acceptBy: now + acceptWindowMs,
+			acceptBy: now + ecpDefaultAcceptWindowMs,
 			requestedBy: {
 				userId: input.request.userId,
 				handle: input.request.handle,

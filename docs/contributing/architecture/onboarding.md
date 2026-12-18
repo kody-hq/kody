@@ -93,14 +93,14 @@ The gift ledger is written at OAuth authorization completion. Website reads only
 load that ledger. The `second_agent_gift_reconciliation` scheduled lane repairs
 missed evaluations and older eligible accounts using the existing five-minute
 jobs dispatch. It scans eight ungranted live people per tick and wraps its
-independent `OAUTH_KV` cursor. At N ungranted people, a full sweep takes roughly
+independent D1 cursor. At N ungranted people, a full sweep takes roughly
 `5 × ceil(N / 8)` minutes, plus a tail tick for an exact batch multiple; failed
 people retry on the next sweep. Normal authorization grants remain immediate.
 The D1 conditional write prevents replay from extending a gift, and excludes
-people or orgs whose deletion began while grants were loading. Each tick then
-applies up to eight queued paid-plan invoice credits
-(`src/entitlements/second-agent-gift-invoice-credit.ts`). The cursor is only a
-progress hint, so stale KV reads can repeat work safely. See
+people or orgs whose deletion began while grants were loading. The independent
+`second_agent_gift_invoice_credits` lane applies up to eight queued paid-plan
+invoice credits every five minutes, even if grant listing fails
+(`src/entitlements/second-agent-gift-invoice-credit.ts`). See
 `src/entitlements/second-agent-gift-reconciliation.ts` in the worker package.
 
 ## First-win and Waiting

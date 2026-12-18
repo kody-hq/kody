@@ -304,8 +304,7 @@ async function debitOneWallet(input: {
 			sendOne: async (recipient) => {
 				await sendCreditLowBalanceEmail({
 					env: input.env,
-					email: recipient.email,
-					userId: recipient.userId,
+					...recipient,
 					balanceMicroUsd: nextBalance,
 					now: input.now,
 				})

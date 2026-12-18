@@ -17,12 +17,12 @@ const self={id:'jane',personId:'jane',name:'jane',kind:'person',profileId:null,r
 const blocks=['Confirm the launch date with Kent.','Review the invitation before sending.'].map((text,i)=>({id:'00000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),kind:'paragraph',text}));const content=JSON.stringify({version:1,blocks});const doc=createCollaborativeDocument(content,'application/vnd.kody.page+json');const room={doc,awareness:new Awareness(doc),subscribeToAgentEdits:()=>()=>{},getSnapshot:()=>({snapshot:{actor:self,revisionId:'revision'}})};
 const initialThreads=blocks.map((block,i)=>({id:'thread-'+i,fileId:'file',anchor:{kind:'block',blockId:block.id,quote:block.text},anchorVersion:1,revisionId:'revision',createdAt:'2026-11-06T00:00:00Z',createdBy:kent,resolvedAt:i?'2026-11-06T01:00:00Z':null,resolvedBy:i?self:null,version:0,outdated:false}));
 const initialComments=initialThreads.map((thread,i)=>({id:'comment-'+i,threadId:thread.id,body:i?'Invitation reviewed.':'Please check the date, @jane.',author:i?self:kent,createdAt:thread.createdAt,editedAt:null,deletedAt:null,version:0}));
-function App(){const root=useRef(null),fail=useRef(false);const[threads,setThreads]=useState(initialThreads),[comments,setComments]=useState(initialComments),[open,setOpen]=useState(false),[active,setActive]=useState(null),[composing,setComposing]=useState(false),[anchor,setAnchor]=useState({kind:'file'}),[error,setError]=useState(''),[notifications,setNotifications]=useState([{id:'notice',threadId:'thread-0',read:false}]);
+function App(){const [people,setPeople]=useState([self,kent]);window.updateCandidates=(keys)=>setPeople(keys.map(index=>[self,kent][index]));const root=useRef(null),fail=useRef(false);const[threads,setThreads]=useState(initialThreads),[comments,setComments]=useState(initialComments),[open,setOpen]=useState(false),[active,setActive]=useState(null),[composing,setComposing]=useState(false),[anchor,setAnchor]=useState({kind:'file'}),[error,setError]=useState(''),[notifications,setNotifications]=useState([{id:'notice',threadId:'thread-0',read:false}]);
 function select(thread){setActive(thread.id);setAnchor(thread.anchor);setComposing(false);setOpen(true);setNotifications([])}
 function start(value){setAnchor(value);setActive(null);setComposing(true);setOpen(true)}
 function close(){setOpen(false);setActive(null);setComposing(false);requestAnimationFrame(()=>root.current?.querySelector('[aria-label="Page content"]')?.focus({preventScroll:true}))}
 async function run(command){setError('');await new Promise(resolve=>setTimeout(resolve,30));if(fail.current){fail.current=false;setError('Connection lost. Try again.');return false}const now=new Date().toISOString();if(command.kind==='create'){setThreads(all=>[...all,{...initialThreads[0],id:command.threadId,anchor:command.anchor,createdBy:self,createdAt:now}]);setComments(all=>[...all,{...initialComments[0],id:command.commentId,threadId:command.threadId,body:command.body,author:self,createdAt:now}])}else if(command.kind==='reply'){setComments(all=>[...all,{...initialComments[0],id:command.commentId,threadId:command.threadId,body:command.body,author:self,createdAt:now}])}else if(command.kind==='resolve'){setThreads(all=>all.map(thread=>thread.id===command.threadId?{...thread,version:thread.version+1,resolvedAt:command.resolved?now:null,resolvedBy:command.resolved?self:null}:thread))}else if(command.kind==='edit'){setComments(all=>all.map(comment=>comment.id===command.commentId?{...comment,version:comment.version+1,body:command.body,editedAt:now}:comment))}else if(command.kind==='remove'){setComments(all=>all.map(comment=>comment.id===command.commentId?{...comment,body:'',deletedAt:now,version:comment.version+1}:comment))}return true}
-return <><header><output aria-label="Comment anchor">{anchor.kind}</output><button onClick={()=>setOpen(true)}>Comments</button><button onClick={()=>{fail.current=true}}>Fail next save</button></header><main style={{display:'grid',gridTemplateColumns:open?'minmax(0,1fr) 300px':'minmax(0,1fr)',gap:24,padding:32}}><div ref={root}><h1>Launch</h1><WorkspacePageEditor content={content} onChange={()=>{}} collaboration={room} files={[]} renderFile={()=>null} threads={threads} activeThreadId={open?active:null} draftAnchor={composing?anchor:undefined} onSelectThread={select} onComment={start}/></div>{open&&<FileComments threads={threads} comments={comments} actor={self} actors={[self,kent]} canComment={true} manage={true} notifications={notifications} activeId={active} composing={composing} anchor={anchor} draftScope="test.comment-draft" onSelect={select} onCreated={(id,value)=>{setActive(id);setAnchor(value);setComposing(false)}} onBack={()=>{setActive(null);setComposing(false)}} onClose={close} onNew={()=>start({kind:'file'})} run={run} commandError={error} documentRoot={root} moreThreads={false} moreComments={false} loadThreads={async()=>{}} loadComments={async()=>{}}/>}</main></>};createRoot(document.getElementById('root')).render(<App/>);
+return <><header><output aria-label="Comment anchor">{anchor.kind}</output><button onClick={()=>setOpen(true)}>Comments</button><button onClick={()=>{fail.current=true}}>Fail next save</button></header><main style={{display:'grid',gridTemplateColumns:open?'minmax(0,1fr) 300px':'minmax(0,1fr)',gap:24,padding:32}}><div ref={root}><h1>Launch</h1><WorkspacePageEditor content={content} onChange={()=>{}} collaboration={room} files={[]} renderFile={()=>null} threads={threads} activeThreadId={open?active:null} draftAnchor={composing?anchor:undefined} onSelectThread={select} onComment={start}/></div>{open&&<FileComments threads={threads} comments={comments} actor={self} actors={people} canComment={true} manage={true} notifications={notifications} activeId={active} composing={composing} anchor={anchor} draftScope="test.comment-draft" onSelect={select} onCreated={(id,value)=>{setActive(id);setAnchor(value);setComposing(false)}} onBack={()=>{setActive(null);setComposing(false)}} onClose={close} onNew={()=>start({kind:'file'})} run={run} commandError={error} documentRoot={root} moreThreads={false} moreComments={false} loadThreads={async()=>{}} loadComments={async()=>{}}/>}</main></>};createRoot(document.getElementById('root')).render(<App/>);
 `,
 		},
 		bundle: true,
@@ -66,10 +66,39 @@ test('selection creates a real Yjs text anchor, focuses the composer, and preser
 	await page
 		.getByRole('button', { name: 'Comment on selection', exact: true })
 		.click()
-	const composer = page.getByRole('combobox', {
+	const composer = page.getByRole('textbox', {
 		name: 'New comment',
 		exact: true,
 	})
+	await expect(composer).toBeFocused()
+	await composer.fill('@')
+	const options = page.getByRole('option')
+	await expect(options).toHaveCount(2)
+	await expect(composer).not.toHaveAttribute('role', 'combobox')
+	await expect(composer).not.toHaveAttribute('aria-expanded', 'true')
+	await composer.press('ArrowDown')
+	await expect(composer).toBeFocused()
+	await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true')
+	await expect(composer).toHaveAttribute(
+		'aria-activedescendant',
+		(await options.nth(1).getAttribute('id'))!,
+	)
+	await page.evaluate(() => Reflect.get(window, 'updateCandidates')([1, 0]))
+	await expect(options.first()).toHaveAttribute('aria-selected', 'true')
+	await page.evaluate(() => Reflect.get(window, 'updateCandidates')([0]))
+	await expect(options).toHaveCount(1)
+	await expect(options.first()).toHaveAttribute('aria-selected', 'true')
+	await expect(composer).toHaveAttribute(
+		'aria-activedescendant',
+		(await options.first().getAttribute('id'))!,
+	)
+	await composer.press('Tab')
+	await expect(page.getByRole('listbox')).toHaveCount(0)
+	await expect(composer).not.toHaveAttribute('aria-activedescendant', /.+/)
+	await expect(
+		page.getByRole('button', { name: 'Mention someone' }),
+	).toBeFocused()
+	await page.keyboard.press('Shift+Tab')
 	await expect(composer).toBeFocused()
 	await expect(page.locator('[data-comment-draft]').first()).toBeVisible()
 	await expect(page.getByLabel('Comment anchor')).toHaveText('text')
@@ -79,7 +108,7 @@ test('selection creates a real Yjs text anchor, focuses the composer, and preser
 		page.getByText('The date is confirmed.', { exact: true }),
 	).toBeVisible()
 	await expect(
-		page.getByRole('combobox', { name: 'Reply to discussion' }),
+		page.getByRole('textbox', { name: 'Reply to discussion' }),
 	).toBeFocused()
 	await page
 		.getByRole('button', { name: 'Close comments', exact: true })
@@ -110,7 +139,17 @@ test('mentions, retry drafts, reply, resolve, undo, and filters work with the ke
 			exact: true,
 		})
 		.click()
-	const reply = page.getByRole('combobox', { name: 'Reply to discussion' })
+	const reply = page.getByRole('textbox', { name: 'Reply to discussion' })
+	await reply.fill('@')
+	await reply.press('ArrowUp')
+	await expect(page.getByRole('option').last()).toHaveAttribute(
+		'aria-selected',
+		'true',
+	)
+	await reply.press('Escape')
+	await expect(page.getByRole('listbox')).toHaveCount(0)
+	await expect(reply).toBeFocused()
+	await expect(reply).toHaveValue('@')
 	await reply.fill('@ke')
 	await expect(
 		page.getByRole('option', { name: '@kent', exact: true }),
@@ -186,7 +225,12 @@ test('failed edits stay editable and explicit cancel discards the edit draft', a
 		.getByRole('button', { name: 'Actions for comment by jane', exact: true })
 		.click()
 	await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
-	const edit = page.getByRole('combobox', { name: 'Edit comment', exact: true })
+	const edit = page.getByRole('textbox', { name: 'Edit comment', exact: true })
+	await edit.fill('@')
+	await page.getByRole('option').last().click()
+	await expect(edit).toHaveValue('@kent ')
+	await expect(edit).toBeFocused()
+	await expect(page.getByRole('listbox')).toHaveCount(0)
 	await edit.fill('Revised invitation review.')
 	await page.getByRole('button', { name: 'Fail next save' }).click()
 	await page.getByRole('button', { name: 'Save comment', exact: true }).click()

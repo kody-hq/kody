@@ -107,6 +107,18 @@ Electron Updater and within semver 7.
 
 - [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
 
+### `tar` (under `app-builder-lib`) → `$tar`
+
+Use the same archive reader as the release tools. The desktop builder uses
+file-based create and extract operations. Remove this override when its declared
+range accepts tar 8.
+
+### `node-gyp` (under `@electron/rebuild`) → `^13.2.0`
+
+Use the toolchain that accepts tar 8 and its streaming API. The rebuild worker
+uses the programmatic runner. Remove this override when the desktop rebuild
+dependency supports node-gyp 13 directly.
+
 ### `esbuild` → `$esbuild`
 
 Forces every transitive esbuild copy onto the root `esbuild@^0.28.2` resolution.

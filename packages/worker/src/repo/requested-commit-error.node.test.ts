@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest'
 import type { EntitySourceRow } from './types.ts'
-import { isArtifactsGitTransientRemapError } from './artifacts-git-retry.ts'
+import {
+	buildArtifactsTreeReadError,
+	isArtifactsGitTransientRemapError,
+} from './artifacts-git-retry.ts'
 import { buildSourceRecoveryProblemMessage } from './source-safety-policy.ts'
 import { buildArtifactsHeadChangedBeforePublishMessage } from './publish-concurrency-caller-error.ts'
 import {
@@ -107,9 +110,17 @@ test.each([
 ] as const)(
 	'classifies a tree read with reason %s (retryable=%s)',
 	(reason, retryable) => {
-		const error = new Error(
-			`Artifacts returned an incomplete or inconsistent Git tree. reason=${reason} recursive=true depth=0 continuation=false`,
-		)
+		const error =
+			reason === 'missing_page'
+				? buildArtifactsTreeReadError({
+						reason,
+						recursive: true,
+						depth: 0,
+						continuation: false,
+					})
+				: new Error(
+						`Artifacts returned an incomplete or inconsistent Git tree. reason=${reason} recursive=true depth=0 continuation=false`,
+					)
 		expect(
 			classifyExternalPublishCloneError(
 				error,

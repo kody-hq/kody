@@ -1,3 +1,7 @@
+import {
+	chunkArray,
+	maxD1BoundParameters,
+} from '@kody-internal/shared/chunk.ts'
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
@@ -7,6 +11,8 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 export type OrgBillingRecipient = {
 	userId: string
 	email: string
+	orgId: string
+	orgSlug: string
 }
 
 /**
@@ -40,26 +46,31 @@ export async function loadOrgBillingRecipientEmails(
 ): Promise<Array<OrgBillingRecipient>> {
 	const userIds = await resolveBillingRecipientUserIds(db, orgId)
 	if (userIds.length === 0) return []
-	const placeholders = userIds.map(() => '?').join(', ')
-	const { results } = await db
-		.prepare(
-			`SELECT stable_user_id AS user_id, email
-			 FROM users
-			 WHERE stable_user_id IN (${placeholders})
-			   AND deleting_at IS NULL
-			   AND email IS NOT NULL
-			   AND TRIM(email) != ''${andLiveDeletedAtSql()}`,
-		)
-		.bind(...userIds)
-		.all<{ user_id: string; email: string }>()
-	const byId = new Map(
-		results.map((row) => [row.user_id, row.email.trim()] as const),
-	)
 	const recipients: Array<OrgBillingRecipient> = []
-	for (const userId of userIds) {
-		const email = byId.get(userId)
-		if (!email) continue
-		recipients.push({ userId, email })
+	for (const ids of chunkArray(userIds, maxD1BoundParameters - 1)) {
+		const placeholders = ids.map(() => '?').join(', ')
+		const { results } = await db
+			.prepare(
+				`SELECT u.stable_user_id AS user_id, u.email, o.slug AS org_slug
+			 FROM users u JOIN orgs o ON o.id = ?
+			 WHERE u.stable_user_id IN (${placeholders})
+			   AND u.deleting_at IS NULL AND o.deleting_at IS NULL
+			   AND u.email IS NOT NULL AND TRIM(u.email) != ''
+			   ${andLiveDeletedAtSql('u')} ${andLiveDeletedAtSql('o')}`,
+			)
+			.bind(orgId, ...ids)
+			.all<{ user_id: string; email: string; org_slug: string }>()
+		const byId = new Map(results.map((row) => [row.user_id, row]))
+		for (const userId of ids) {
+			const row = byId.get(userId)
+			if (!row?.org_slug || !row.email.trim()) continue
+			recipients.push({
+				userId,
+				email: row.email.trim(),
+				orgId,
+				orgSlug: row.org_slug,
+			})
+		}
 	}
 	return recipients
 }

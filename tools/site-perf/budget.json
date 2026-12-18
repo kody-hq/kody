@@ -1,5 +1,6 @@
 {
 	"htmlBytes": 220000,
 	"sameOriginJsBytes": 450000,
+	"homepageJsGzipBytes": 600000,
 	"lcpImageBytes": 40000
 }
