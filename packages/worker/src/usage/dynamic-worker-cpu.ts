@@ -2,6 +2,7 @@ import * as Sentry from '@sentry/cloudflare'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { getWorkerEntrypointSentryOptions } from '#worker/sentry-options.ts'
 import { recordUsage } from './record-usage.ts'
+import { recordCapabilityProxyCpu } from './capability-proxy-cpu.ts'
 import { runLogRpc } from '#worker/run-records/service.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { PackageAppCpuSample } from '#universal/package-app-cpu-samples.ts'
@@ -27,6 +28,12 @@ export const dynamicWorkerUsageTailLoaderIdSuffix = '-cpu1'
 export const packageAppUsageTailLoaderIdSuffix = '-cpus1'
 
 /**
+ * Loader id suffix for per-org `org-host` isolates that report
+ * `capability_proxy_cpu` into the org's rolling CPU budget.
+ */
+export const orgHostUsageTailLoaderIdSuffix = '-cpu1'
+
+/**
  * Diagnostics channel the package-app wrapper publishes on for a sampled
  * request (`{ cold, requestId }`). The tail records only invocations that
  * carry it, so unsampled requests cost one in-isolate check and no write.
@@ -43,6 +50,14 @@ export type DynamicWorkerUsageTailProps = {
 	packageApp?: {
 		packageId: string
 		packageName: string | null
+	}
+	/**
+	 * Set for per-org `org-host` isolates. Their CPU is recorded as
+	 * `capability_proxy_cpu` and counted toward the org's 5 CPU-s/min
+	 * capability-proxy budget, never as `dynamic_worker_cpu`.
+	 */
+	capabilityProxyOrgHost?: {
+		route: 'org_host'
 	}
 }
 
@@ -64,6 +79,19 @@ class DynamicWorkerUsageTailEntrypoint extends WorkerEntrypoint<
 > {
 	async tail(events: Array<TraceItem>) {
 		const props = this.ctx.props
+		if (props.capabilityProxyOrgHost) {
+			await Promise.all(
+				events.map((event) =>
+					recordCapabilityProxyCpu({
+						env: this.env,
+						orgId: props.userId,
+						route: props.capabilityProxyOrgHost!.route,
+						event,
+					}),
+				),
+			)
+			return
+		}
 		if (props.packageApp) {
 			await Promise.all(
 				events.map((event) =>

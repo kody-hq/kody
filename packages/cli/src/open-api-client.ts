@@ -14,6 +14,11 @@ import {
 	capabilityProxyUrl,
 } from './capability-proxy.js'
 import {
+	orgCpuBudgetExceededErrorCode,
+	withCpuBudgetRetry,
+	type CpuBudgetRetryOptions,
+} from './cpu-budget-retry.js'
+import {
 	formatUnreachableApiMessage,
 	requestSentStatus,
 	type RequestSentStatus,
@@ -261,6 +266,7 @@ export async function openApiRequest(
 		path: string
 		query?: Record<string, unknown>
 		body?: Record<string, unknown>
+		cpuBudgetRetry?: CpuBudgetRetryOptions
 	},
 ): Promise<unknown> {
 	const apiUrl = input.apiUrl || defaultApiUrl
@@ -284,40 +290,50 @@ export async function openApiRequest(
 		body = JSON.stringify(input.body)
 	}
 	const fetchFn = input.fetchFn ?? fetch
-	const startedAt = Date.now()
 	const debugBase = {
 		method,
 		url: `${url.origin}${url.pathname}`,
 		requestBytes: body ? Buffer.byteLength(body) : 0,
 	}
-	let response: Response
-	try {
-		response = await fetchFn(url, { method, headers, body, redirect: 'error' })
-	} catch (error) {
-		input.onHttpDebug?.({
-			...debugBase,
-			elapsedMs: Date.now() - startedAt,
-			status: null,
-			code: null,
-			reason: null,
-			requestId: null,
-			networkError: error instanceof Error ? error.message : String(error),
-		})
-		throw new OpenApiError(
-			formatUnreachableApiMessage({ origin: url.origin, error }),
-			{ sent: requestSentStatus(error) },
-		)
-	}
-	const responseBody = await readJson(response)
-	const requestId = response.headers.get(apiRequestIdHeader)?.trim() || null
-	const failure = response.ok ? null : readErrorBody(responseBody)
-	input.onHttpDebug?.({
-		...debugBase,
-		elapsedMs: Date.now() - startedAt,
-		status: response.status,
-		code: failure?.code ?? null,
-		reason: failure?.reason ?? null,
-		requestId,
+	const { response, responseBody, requestId } = await withCpuBudgetRetry({
+		execute: async () => {
+			const startedAt = Date.now()
+			let res: Response
+			try {
+				res = await fetchFn(url, { method, headers, body, redirect: 'error' })
+			} catch (error) {
+				input.onHttpDebug?.({
+					...debugBase,
+					elapsedMs: Date.now() - startedAt,
+					status: null,
+					code: null,
+					reason: null,
+					requestId: null,
+					networkError: error instanceof Error ? error.message : String(error),
+				})
+				throw new OpenApiError(
+					formatUnreachableApiMessage({ origin: url.origin, error }),
+					{ sent: requestSentStatus(error) },
+				)
+			}
+			const parsedBody = await readJson(res)
+			const reqId = res.headers.get(apiRequestIdHeader)?.trim() || null
+			const failure = res.ok ? null : readErrorBody(parsedBody)
+			input.onHttpDebug?.({
+				...debugBase,
+				elapsedMs: Date.now() - startedAt,
+				status: res.status,
+				code: failure?.code ?? null,
+				reason: failure?.reason ?? null,
+				requestId: reqId,
+			})
+			return { response: res, responseBody: parsedBody, requestId: reqId }
+		},
+		isOrgCpuBudgetExceeded: ({ response: res, responseBody: resBody }) =>
+			res.status === 429 &&
+			readErrorBody(resBody)?.code === orgCpuBudgetExceededErrorCode,
+		readRetryAfterHeader: ({ response: res }) => res.headers.get('retry-after'),
+		options: input.cpuBudgetRetry,
 	})
 	if (!response.ok) {
 		throw describeOpenApiFailure(response.status, responseBody, url, requestId)

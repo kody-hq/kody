@@ -378,6 +378,7 @@ async function callKodyPath(input: {
 				const orgHost = await proxyOrgHost(
 					ctx.env.LOADER,
 					requireMcpRequest(ctx.callerContext).org.id,
+					ctx.loopbackExports,
 				)
 				const response =
 					name === 'authenticatedFetch'
@@ -453,7 +454,11 @@ async function callKodyPath(input: {
 			: undefined
 	const mcpHost =
 		path.length === 4 && name === 'mcp' && ctx.callerContext.request
-			? await proxyOrgHost(ctx.env.LOADER, ctx.callerContext.request.org.id)
+			? await proxyOrgHost(
+					ctx.env.LOADER,
+					ctx.callerContext.request.org.id,
+					ctx.loopbackExports,
+				)
 			: undefined
 	const loadToolContext = () =>
 		pushServerTiming(ctx.serverTiming, 'tool_ctx', () =>

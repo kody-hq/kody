@@ -249,7 +249,19 @@ export const featureFlagDefinitions = [
 				'Including full detail for Jev-marked exact matches means fewer follow-up search({ entity }) calls per session without worse results.',
 		},
 	},
+	{
+		key: 'capability-proxy-cpu-budget-enforce',
+		removeWhen:
+			'Per-org capability-proxy CPU budget (5 CPU-s/min) is enforced for all orgs after 24h shadow verification on wi_ba579457583f427b.',
+		reviewBy: '2027-01-31',
+		defaultEnabled: false,
+		description:
+			'Enforce the per-org 5 CPU-seconds/min capability-proxy CPU budget with HTTP 429 org_cpu_budget_exceeded. When off, over-budget decisions are logged in shadow mode without refusing requests.',
+	},
 ] as const satisfies ReadonlyArray<FeatureFlagDefinition>
+
+export const capabilityProxyCpuBudgetEnforceFlagKey =
+	'capability-proxy-cpu-budget-enforce' satisfies FeatureFlagKey
 
 export const searchConfidentMatchDetailFlagKey =
 	'search-confident-match-detail' satisfies FeatureFlagKey

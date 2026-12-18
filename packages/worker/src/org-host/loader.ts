@@ -2,14 +2,29 @@ import type { McpToolNames } from './mcp-tools.ts'
 import { withLanding } from '../secrets/echo-redaction.ts'
 import { createDynamicWorkerCompatibilityOptions } from '../dynamic-worker-compatibility.ts'
 import { createStableDynamicWorkerId } from '../mcp/dynamic-worker-id.ts'
+import {
+	orgHostUsageTailLoaderIdSuffix,
+	type DynamicWorkerUsageTailProps,
+} from '../usage/dynamic-worker-cpu.ts'
 import type { OrgHost } from './worker.ts'
 
 declare const __KODY_ORG_HOST_SOURCE__: string
 
+type UsageTailLoopback = {
+	DynamicWorkerUsageTail?: (options: {
+		props: DynamicWorkerUsageTailProps
+	}) => Fetcher
+}
+
 // A separate namespace from tenant code. Never claim a tenant worker-day
-// or attach DynamicWorkerUsageTail to platform work. LOADER caches the
-// factory, so only the immutable org identity can live in its environment.
-async function loadOrgHost(loader: WorkerLoader, orgId: string) {
+// or record dynamic_worker_cpu for platform work; when loopbackExports carries
+// DynamicWorkerUsageTail, attach it with capabilityProxyOrgHost so org-host
+// CPU is attributed to capability_proxy_cpu and the org's proxy CPU budget.
+async function loadOrgHost(
+	loader: WorkerLoader,
+	orgId: string,
+	loopbackExports?: UsageTailLoopback,
+) {
 	if (!orgId) throw new Error('An authenticated org is required.')
 	const mainModule = 'org-host.js'
 	const workerOptions = {
@@ -22,10 +37,27 @@ async function loadOrgHost(loader: WorkerLoader, orgId: string) {
 		storageContext: null,
 		workerOptions,
 	})
-	const worker = loader.get('platform-' + id, () => ({
+	const usageTail = loopbackExports?.DynamicWorkerUsageTail
+	const loaderId = usageTail
+		? `platform-${id}${orgHostUsageTailLoaderIdSuffix}`
+		: `platform-${id}`
+	const worker = loader.get(loaderId, () => ({
 		...workerOptions,
 		globalOutbound: null,
 		env: { orgId },
+		...(usageTail
+			? {
+					tails: [
+						usageTail({
+							props: {
+								userId: orgId,
+								workerId: 'org-host',
+								capabilityProxyOrgHost: { route: 'org_host' },
+							},
+						}),
+					],
+				}
+			: {}),
 	}))
 	const entry = worker.getEntrypoint<OrgHost>('OrgHost')
 	// Check the cached factory before transferring a stream or redaction
@@ -69,12 +101,16 @@ async function loadOrgHost(loader: WorkerLoader, orgId: string) {
 
 export type OrgHostClient = Awaited<ReturnType<typeof loadOrgHost>>
 
-export function proxyOrgHost(loader: WorkerLoader, orgId: string) {
+export function proxyOrgHost(
+	loader: WorkerLoader,
+	orgId: string,
+	loopbackExports?: UsageTailLoopback,
+) {
 	// Only the origin Vite build serves the HTTP proxy. Sibling builds
 	// also import the registry but do not ship this worker.
 	return typeof __KODY_ORG_HOST_SOURCE__ === 'undefined'
 		? undefined
-		: loadOrgHost(loader, orgId)
+		: loadOrgHost(loader, orgId, loopbackExports)
 }
 
 // A capability result (even a Response) must never become the HTTP response.

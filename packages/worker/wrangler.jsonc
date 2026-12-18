@@ -289,6 +289,7 @@
 	// 0016); the main worker has no scheduled handler.
 	"env": {
 		"production": {
+			"tail_consumers": [{ "service": "kody-platform" }],
 			"browser": { "binding": "PRESENTATION_BROWSER" },
 			"version_metadata": { "binding": "CF_VERSION_METADATA" },
 			"ratelimits": [
