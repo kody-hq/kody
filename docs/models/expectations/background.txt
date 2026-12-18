@@ -69,6 +69,12 @@ backup-writes LegacyForce TemporaryOverride Invariant KeepMode
 backup-writes LegacyForce LateMarker Invariant NoSplit
 backup-writes LegacyForce LostModeCreate Invariant HonorRequest
 backup-writes LegacyForce LateUpgrade Invariant KeepMode
+backup-writes LegacyForce MetadataOnly Invariant HonorRequest
 job-transfer JobSnapshot JobSnapshot
 job-transfer JobSnapshot AllowPending Invariant MoveTogether
 job-transfer JobSnapshot MissReturn Invariant MoveTogether
+backup-writes RepairLineage RepairLineage
+backup-writes RepairLineage NoRepairId Invariant SameWalk
+backup-writes RepairLineage ResumeOldWalk Invariant SameWalk
+backup-writes RepairLineage PublishOldWalk Invariant SameWalk
+backup-writes RepairLineage LoseRepairId Invariant ValidResume

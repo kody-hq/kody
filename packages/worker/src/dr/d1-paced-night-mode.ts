@@ -1,7 +1,9 @@
 import {
 	pacedD1ForceFullBaseRequestKey,
 	pacedD1NightModeKey,
+	pacedD1StagingManifestKey,
 	pacedD1StagingNightMetaKey,
+	pacedD1StagingProgressKey,
 } from '@kody-internal/shared/backup-d1-paced.ts'
 import {
 	DrBackupPreconditionFailedError,
@@ -20,9 +22,22 @@ async function startedNightMode(
 	// Even a temporarily unbound source may have started on an earlier tick.
 	for (const source of sources) {
 		const meta = await s3.getText(pacedD1StagingNightMetaKey(day, source.name))
-		if (!meta) continue
-		const value: { forceFullBase?: unknown } = JSON.parse(meta.text)
-		const forced = value.forceFullBase === true
+		const value: { forceFullBase?: unknown } | null =
+			meta && JSON.parse(meta.text)
+		const forced = value?.forceFullBase === true
+		if (!forced) {
+			// A delayed metadata-only PUT can land after an older operator
+			// already accepted the request. A normal walk is committed once
+			// it has a reservation, a checkpoint or a staged manifest.
+			const startedWalk =
+				(await s3.head(pacedD1StagingProgressKey(day, source.name))).exists ||
+				(await s3.head(pacedD1StagingManifestKey(day, source.name))).exists
+			if (!startedWalk) continue
+			if (!meta)
+				throw new Error(
+					`Missing paced backup metadata for ${day}/${source.name}`,
+				)
+		}
 		if (started !== undefined && started !== forced) {
 			throw new Error(`Conflicting paced backup modes for ${day}`)
 		}

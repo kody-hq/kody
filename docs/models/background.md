@@ -1,6 +1,6 @@
 # Background work and recovery
 
-The [expectations](./expectations/background.txt) cover 22 guarded models and 52
+The [expectations](./expectations/background.txt) cover 23 guarded models and 56
 negative controls. The guarded cases pass with tla-ts and everystate. Each
 control switches off one guard and must violate the stated invariant. A control
 can describe an alternative implementation as well as an older one.
@@ -29,6 +29,7 @@ To run the guarded case, copy `StagingParts.cfg` and substitute it for
 | [JobUndo](./job-transfer/JobUndo.tla)                      | A guest merge fails after the job moves. The guest retries while a live target claim blocks undo.                                                                | [The transfer engine](../../packages/worker/src/org-transfer/apply.ts) saves undo data before moving jobs. [Cleanup](../../packages/worker/src/org-transfer/staging-cleanup.ts) restores only the aborted move after lease expiry. A retry cannot commit until cleanup returns the job. |
 | [StagingParts](./backup-writes/StagingParts.tla)           | The new holder chooses the original bytes again. A delayed replacement still matches their ETag. An empty-table marker can also arrive after the new checkpoint. | [Parts and pointers](../../packages/worker/src/dr/d1-paced-staging-parts.ts) are immutable. Only the checkpoint selects the table manifest, which in turn selects the data and index chains.                                                                                            |
 | [NightMode](./backup-writes/NightMode.tla)                 | An operator requests a full base while a cron tick starts a delta.                                                                                               | [Both paths](../../packages/worker/src/dr/d1-paced-night-mode.ts) create the same daily decision once and use the winning value.                                                                                                                                                        |
+| [RepairLineage](./backup-writes/RepairLineage.tla)         | A rollback worker’s unconditional cursor write arrives after a replacement read. The old cursor can displace the new reservation.                                | [The walker](../../packages/worker/src/dr/d1-paced-backup.ts) gives repaired metadata a new ID and requires a matching cursor before resuming or publishing a manifest.                                                                                                                 |
 | [FirstMetadata](./backup-writes/FirstMetadata.tla)         | The first normal metadata write is in flight when a replacement chooses a full base.                                                                             | [The walker](../../packages/worker/src/dr/d1-paced-backup.ts) creates the first record conditionally and can correct a conflicting uncheckpointed record. A saved cursor rules out repair.                                                                                              |
 | [LegacyForce](./backup-writes/LegacyForce.tla)             | An older full-base request races the first source or a concurrent mode write.                                                                                    | [The chooser](../../packages/worker/src/dr/d1-paced-night-mode.ts) checks for started sources and reconsiders the winner of a competing creation. A conditional write pins a normal start against a delayed upgrade.                                                                    |
 | [ReportReplacement](./restore-lease/ReportReplacement.tla) | A delayed replacement changes the ETag before the current report arrives, or a successful write loses its response.                                              | [The write guard](../../packages/worker/src/dr/d1-paced-backup-lease.ts) checks the lease, compares the saved text and retries with a fresh ETag.                                                                                                                                       |
@@ -48,11 +49,12 @@ statements and batches, conditional object writes, and eventual success when
 checking progress. Job rollback assumes the target eventually stops renewing its
 claim and the janitor can run. The snapshot guard assumes terminal journal rows
 remain in place. Revisit it before adding retention for these rows. LegacyForce
-checks one pre-existing source decision, a competing mode creation and an
-upgrade that arrives after a new walker resumes. The report model allows one
-delayed competing write. Persistent contention beyond two replacements still
-fails the write. The alert models check sequential replay of KV snapshots.
-Concurrent KV writers can still observe stale values.
+distinguishes a delayed metadata-only write from a normal checkpoint or staged
+manifest. It covers a competing mode creation and an upgrade that arrives after
+a new walker resumes. The report model allows one delayed competing write.
+Persistent contention beyond two replacements still fails the write. The alert
+models check sequential replay of KV snapshots. Concurrent KV writers can still
+observe stale values.
 
 [Backup staging tests](../../packages/worker/src/dr/d1-paced-backup-staging.node.test.ts)
 also recover rowid checkpoints from both cursor versions, change schemas during

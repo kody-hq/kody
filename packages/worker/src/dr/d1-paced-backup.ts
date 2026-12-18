@@ -127,6 +127,8 @@ function utf8ByteLength(text: string) {
 }
 type NightMeta = {
 	schemaVersion: typeof pacedD1BackupSchemaVersion
+	/** Ties a replacement to its own walk, even across a rollback. */
+	repairId?: string
 	day: string
 	databaseName: string
 	databaseId: string
@@ -155,6 +157,7 @@ type LaneProgress = {
 }
 
 type WalkProgress = PacedD1ProgressCursor & {
+	repairId?: string
 	partDigests?: Array<{ data: string; index: string }>
 	/** Only needed when a different, uncommitted manifest took the base key. */
 	tableManifestVersions?: Record<string, string>
@@ -638,14 +641,15 @@ async function loadOrCreateNightMeta(input: {
 	day: string
 	now: Date
 	forceFullBase: boolean
+	existing: { meta: NightMeta; etag: string | null } | null
 	hasCheckpoint: boolean
 	prev: PrevNight | null
 	schema: PacedD1SchemaSnapshot
 }): Promise<NightMeta> {
 	const key = pacedD1StagingNightMetaKey(input.day, input.source.name)
-	const existing = await input.s3.getText(key)
+	const { existing } = input
 	if (existing) {
-		const parsed = JSON.parse(existing.text) as NightMeta
+		const parsed = existing.meta
 		if (
 			parsed.schemaVersion === pacedD1BackupSchemaVersion &&
 			parsed.day === input.day &&
@@ -660,15 +664,15 @@ async function loadOrCreateNightMeta(input: {
 				throw new Error(`Conflicting paced backup mode for ${key}`)
 			}
 		}
-		// Permanent: a metadata PUT can outlive the lease that authorized it.
-		// A late normal write can race a full-base decision. The old holder
-		// cannot reserve a cursor, so only replace uncheckpointed data.
+		// A late normal write can race a full-base decision. Never
+		// replace metadata if we already observed a checkpoint.
 		if (input.hasCheckpoint || !existing.etag) {
 			throw new Error(`Cannot replace paced backup metadata for ${key}`)
 		}
 	}
 	const meta: NightMeta = {
 		schemaVersion: pacedD1BackupSchemaVersion,
+		repairId: existing ? crypto.randomUUID() : undefined,
 		day: input.day,
 		databaseName: input.source.name,
 		databaseId: input.source.id,
@@ -924,9 +928,11 @@ function createInitialProgress(input: {
 	schema: PacedD1SchemaSnapshot
 	now: Date
 	prev: PrevNight | null
-}): PacedD1ProgressCursor {
+	repairId?: string
+}): WalkProgress {
 	return {
 		schemaVersion: pacedD1BackupSchemaVersion,
+		repairId: input.repairId,
 		day: input.day,
 		databaseName: input.source.name,
 		databaseId: input.source.id,
@@ -1091,12 +1097,36 @@ async function workSourceTick(input: {
 	const progressKey = pacedD1StagingProgressKey(input.day, input.source.name)
 	const observed = await input.s3.getText(progressKey)
 	const savedProgress = parseWalkProgress(observed)
+	const storedMeta =
+		input.hasStagingManifest && !savedProgress
+			? null
+			: await input.s3.getText(
+					pacedD1StagingNightMetaKey(input.day, input.source.name),
+				)
+	const existing = storedMeta && {
+		meta: JSON.parse(storedMeta.text) as NightMeta,
+		etag: storedMeta.etag,
+	}
+	// Permanent: a rollback worker can send its first checkpoint without
+	// reserving a cursor. It can arrive even after a repair's reservation.
+	// Check before resuming the walk or publishing a ready manifest.
+	if (savedProgress && !existing) {
+		throw new Error(`Missing paced backup metadata for ${progressKey}`)
+	}
+	if (observed && savedProgress?.repairId !== existing?.meta.repairId) {
+		throw new Error(
+			`Paced backup checkpoint does not match repaired metadata for ${progressKey}`,
+		)
+	}
 	if (
 		input.hasStagingManifest ||
 		savedProgress?.readyManifestText !== undefined
 	) {
 		const progress = savedProgress
 		if (progress?.readyManifestSha256) {
+			if ((existing?.meta.forceFullBase === true) !== input.forceFullBase) {
+				throw new Error(`Conflicting paced backup mode for ${progressKey}`)
+			}
 			const staged = input.hasStagingManifest
 				? await input.s3.getText(
 						pacedD1StagingManifestKey(input.day, input.source.name),
@@ -1183,6 +1213,7 @@ async function workSourceTick(input: {
 		day: input.day,
 		now: input.now,
 		forceFullBase: input.forceFullBase,
+		existing,
 		hasCheckpoint: observed !== null,
 		prev,
 		schema,
@@ -1195,6 +1226,7 @@ async function workSourceTick(input: {
 			schema,
 			now: input.now,
 			prev,
+			repairId: meta.repairId,
 		})
 
 	// Advance the revision before doing work. A delayed checkpoint from

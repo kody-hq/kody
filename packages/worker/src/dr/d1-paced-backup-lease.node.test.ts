@@ -256,9 +256,10 @@ function createEnvWithUnboundJobs() {
 	})
 }
 
-test.each([false, true])(
-	'a legacy marker respects the started mode of a temporarily unbound source (forced: %s)',
-	async (forceFullBase) => {
+test.each(['forced', 'checkpoint', 'manifest'] as const)(
+	'a legacy marker respects a temporarily unbound source with %s evidence',
+	async (evidence) => {
+		const forceFullBase = evidence === 'forced'
 		const { client } = createMemoryS3()
 		const env = createEnvWithUnboundJobs()
 		const modeKey = pacedD1NightModeKey(day)
@@ -270,6 +271,10 @@ test.each([false, true])(
 			pacedD1StagingNightMetaKey(day, 'jobs'),
 			JSON.stringify({ day, forceFullBase }),
 		)
+		if (evidence === 'checkpoint')
+			await client.put(pacedD1StagingProgressKey(day, 'jobs'), '{}')
+		if (evidence === 'manifest')
+			await client.put(pacedD1StagingManifestKey(day, 'jobs'), '{}')
 		if (!forceFullBase) await client.put(legacyKey, '{}')
 		await runD1PacedBackupTick({
 			env,
@@ -286,8 +291,25 @@ test.each([false, true])(
 	},
 )
 
+test('a checkpoint without metadata blocks a legacy upgrade even for an unbound source', async () => {
+	const { client } = createMemoryS3()
+	await client.put(pacedD1ForceFullBaseRequestKey(day), '{}')
+	await client.put(pacedD1StagingProgressKey(day, 'jobs'), '{}')
+	await expect(
+		runD1PacedBackupTick({
+			env: createEnvWithUnboundJobs(),
+			now: at('01:05'),
+			s3: client,
+			day,
+			walkerOpts: fastWalker,
+		}),
+	).rejects.toThrow('Missing paced backup metadata')
+	expect(await client.getText(pacedD1NightModeKey(day))).toBeNull()
+})
+
 test('conflicting source modes stop a legacy upgrade before choosing a mode', async () => {
 	const { client } = createMemoryS3()
+	await client.put(pacedD1StagingProgressKey(day, 'jobs'), '{}')
 	await client.put(pacedD1ForceFullBaseRequestKey(day), '{}')
 	await client.put(
 		pacedD1StagingNightMetaKey(day, 'kody'),
@@ -410,13 +432,13 @@ test.each(['before', 'after'] as const)(
 	},
 )
 
-test.each(['normal', 'forced'] as const)(
-	'a delayed upgrade racing a normal start settles on %s mode before reserving the cursor',
-	async (winner) => {
+test.each(['before', 'after'] as const)(
+	'an upgrade arriving %s a concurrent decision honors a request accepted before a delayed normal metadata write',
+	async (when) => {
 		const { client, metaKey, modeKey, tick, deliverMeta, delayWrite } =
 			await interruptNormalStart()
 		// A second holder saw no metadata and sent its upgrade. A third
-		// holder now sees the first holder's normal metadata.
+		// holder sees the delayed metadata but no cursor or manifest.
 		const deliverUpgrade = await delayWrite(modeKey)
 		await deliverMeta()
 		const cursorKey = pacedD1StagingProgressKey(day, 'kody')
@@ -424,10 +446,10 @@ test.each(['normal', 'forced'] as const)(
 		await tick({
 			...client,
 			async put(key, body, options) {
-				if (key === modeKey && winner === 'forced') await deliverUpgrade()
+				if (key === modeKey && when === 'before') await deliverUpgrade()
 				if (key === cursorKey && !reserved) {
 					reserved = true
-					if (winner === 'normal') {
+					if (when === 'after') {
 						await expect(deliverUpgrade()).rejects.toBeInstanceOf(
 							DrBackupPreconditionFailedError,
 						)
@@ -439,11 +461,73 @@ test.each(['normal', 'forced'] as const)(
 		expect(reserved).toBe(true)
 		for (const key of [modeKey, metaKey]) {
 			expect(JSON.parse((await client.getText(key))!.text).forceFullBase).toBe(
-				winner === 'forced',
+				true,
 			)
 		}
 	},
 )
+
+test('a late upgrade cannot displace a normal walk after a checkpoint', async () => {
+	const { client, modeKey, tick, deliverMeta, delayWrite } =
+		await interruptNormalStart()
+	const deliverUpgrade = await delayWrite(modeKey)
+	await deliverMeta()
+	const cursorKey = pacedD1StagingProgressKey(day, 'kody')
+	// A rollback worker can write a normal checkpoint without consulting
+	// the mode file. Capture a real reservation from that path.
+	await expect(
+		tick({
+			...client,
+			async head(key) {
+				if (key === pacedD1ForceFullBaseRequestKey(day))
+					return { exists: false, status: 404, etag: null }
+				return client.head(key)
+			},
+			async put(key, body, options) {
+				const result = await client.put(key, body, options)
+				if (key === cursorKey) throw new Error('checkpoint saved')
+				return result
+			},
+		}),
+	).rejects.toThrow('checkpoint saved')
+	await tick(client)
+	await expect(deliverUpgrade()).rejects.toBeInstanceOf(
+		DrBackupPreconditionFailedError,
+	)
+	expect(JSON.parse((await client.getText(modeKey))!.text)).toMatchObject({
+		forceFullBase: false,
+		normalStarted: true,
+	})
+})
+
+test('a delayed force decision cannot publish a ready normal manifest', async () => {
+	const { client } = createMemoryS3()
+	const env = createEnv()
+	const manifestKey = pacedD1StagingManifestKey(day, 'kody')
+	const tick = (s3: typeof client) =>
+		runD1PacedBackupTick({
+			env,
+			now: at('01:05'),
+			s3,
+			day,
+			walkerOpts: fastWalker,
+		})
+	await expect(
+		tick({
+			...client,
+			async put(key, body, options) {
+				if (key === manifestKey) throw new Error('ready to publish')
+				return client.put(key, body, options)
+			},
+		}),
+	).rejects.toThrow('ready to publish')
+	await client.put(
+		pacedD1NightModeKey(day),
+		JSON.stringify({ day, forceFullBase: true }),
+	)
+	await expect(tick(client)).rejects.toThrow('Conflicting paced backup mode')
+	expect(await client.getText(manifestKey)).toBeNull()
+})
 
 test('a conflicting force decision cannot reset an already checkpointed normal walk', async () => {
 	const { client } = createMemoryS3()
@@ -479,6 +563,119 @@ test('a conflicting force decision cannot reset an already checkpointed normal w
 	)
 	expect(await client.getText(cursorKey)).toEqual(cursor)
 	expect(await client.getText(metaKey)).toEqual(meta)
+})
+
+test.each(['before', 'after'] as const)(
+	'a rollback checkpoint arriving %s the repaired reservation cannot resume under forced metadata',
+	async (when) => {
+		const { client } = createMemoryS3()
+		const sqlite = seedSqlite()
+		const env = createEnv({ APP_DB: createAppD1(sqlite) })
+		const cursorKey = pacedD1StagingProgressKey(day, 'kody')
+		const metaKey = pacedD1StagingNightMetaKey(day, 'kody')
+		const modeKey = pacedD1NightModeKey(day)
+		const tick = (s3: typeof client, date = day) =>
+			runD1PacedBackupTick({
+				env,
+				now: at('01:05'),
+				s3,
+				day: date,
+				walkerOpts: fastWalker,
+			})
+		await tick(client, '2026-10-23')
+		sqlite.exec("UPDATE items SET body = 'changed' WHERE id = 'i1'")
+		// A new operator chose forced mode but did not finish the legacy
+		// marker. The rollback worker ignores the mode file and writes
+		// its first checkpoint unconditionally after flushing a delta part.
+		await client.put(modeKey, JSON.stringify({ day, forceFullBase: true }))
+		let late!: string
+		await expect(
+			tick({
+				...client,
+				async getText(key) {
+					return key === modeKey ? null : client.getText(key)
+				},
+				async put(key, body, options) {
+					if (key === modeKey) return { etag: null }
+					if (key === cursorKey && typeof body === 'string') {
+						if (JSON.parse(body).partCount === 0) return { etag: null }
+						late = body
+						throw new Error('checkpoint in flight')
+					}
+					return client.put(key, body, options)
+				},
+			}),
+		).rejects.toThrow('checkpoint in flight')
+		const replacement = tick({
+			...client,
+			async put(key, body, options) {
+				if (key === metaKey && when === 'before')
+					await client.put(cursorKey, late)
+				const result = await client.put(key, body, options)
+				if (key === cursorKey && when === 'after') {
+					await client.put(cursorKey, late)
+					throw new Error('stopped after reservation')
+				}
+				return result
+			},
+		})
+		if (when === 'before')
+			await expect(replacement).rejects.toBeInstanceOf(
+				DrBackupPreconditionFailedError,
+			)
+		else await expect(replacement).rejects.toThrow('stopped after reservation')
+		await expect(tick(client)).rejects.toThrow(
+			'checkpoint does not match repaired metadata',
+		)
+		expect(JSON.parse((await client.getText(metaKey))!.text)).toMatchObject({
+			forceFullBase: true,
+			repairId: expect.any(String),
+		})
+		expect((await client.getText(cursorKey))?.text).toBe(late)
+		expect(
+			await client.getText(pacedD1StagingManifestKey(day, 'kody')),
+		).toBeNull()
+	},
+)
+
+test('only a matching repaired walk can publish a ready manifest', async () => {
+	const { client, metaKey, modeKey, tick, deliverMeta } =
+		await interruptNormalStart()
+	const cursorKey = pacedD1StagingProgressKey(day, 'kody')
+	const manifestKey = pacedD1StagingManifestKey(day, 'kody')
+	await deliverMeta()
+	await client.put(modeKey, JSON.stringify({ day, forceFullBase: true }))
+	// Resume the repair once after reservation and once before publication.
+	for (const stopKey of [cursorKey, manifestKey]) {
+		await expect(
+			tick({
+				...client,
+				async put(key, body, options) {
+					if (key !== stopKey) return client.put(key, body, options)
+					if (key === cursorKey) await client.put(key, body, options)
+					throw new Error('simulated interruption')
+				},
+			}),
+		).rejects.toThrow('simulated interruption')
+	}
+	const ready = (await client.getText(cursorKey))!.text
+	const { repairId } = JSON.parse((await client.getText(metaKey))!.text)
+	await client.put(
+		cursorKey,
+		JSON.stringify({ ...JSON.parse(ready), repairId: 'different' }),
+	)
+	await expect(tick(client)).rejects.toThrow(
+		'checkpoint does not match repaired metadata',
+	)
+	expect(await client.getText(manifestKey)).toBeNull()
+	expect(repairId).toEqual(expect.any(String))
+	expect(JSON.parse(ready)).toMatchObject({
+		repairId,
+		readyManifestText: expect.any(String),
+	})
+	await client.put(cursorKey, ready)
+	await tick(client)
+	expect(await client.getText(manifestKey)).not.toBeNull()
 })
 
 function forceFullBaseRequest(day: string, secret = 'restore-secret') {

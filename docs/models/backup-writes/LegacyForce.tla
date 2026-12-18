@@ -1,12 +1,13 @@
 ------------------------------ MODULE LegacyForce ------------------------------
 (* choosePacedD1NightMode. A legacy force request was sent before
    metadata existed. Its marker can arrive after a normal walk began.
-   Alternatively an old walker already started a forced base, or a
+   A delayed normal metadata PUT without any reservation is not a
+   started walk. An old walker may already have started a forced base, or a
    delayed normal creation beat the new worker's create-only write. *)
-CONSTANTS ReadLegacy, PreserveDecision, HonorStarted, ReconcileConflict, PinStarted
+CONSTANTS ReadLegacy, PreserveDecision, HonorStarted, ReconcileConflict, PinStarted, CheckStarted
 VARIABLES source, mode, stage, choice, pending
 vars == <<source,mode,stage,choice,pending>>
-Init == /\ source \in {"none","normal","base"}
+Init == /\ source \in {"none","metadata","normal","base"}
         /\ mode \in {"none","normal"}
         /\ pending = (source = "normal" /\ mode = "normal")
         /\ stage = "read" /\ choice = "none"
@@ -19,7 +20,8 @@ Race == /\ stage = "choose" /\ mode = "none"
         /\ UNCHANGED <<source,choice,pending>>
 Choose == /\ stage \in {"choose","lost"}
           /\ choice' = IF stage = "lost" /\ ~ReconcileConflict THEN mode
-                       ELSE IF source # "none" /\ HonorStarted THEN source
+                       ELSE IF source = "metadata" /\ ~CheckStarted THEN "normal"
+                       ELSE IF source \in {"normal","base"} /\ HonorStarted THEN source
                        ELSE IF mode = "normal" /\ ~ReadLegacy THEN mode ELSE "base"
           /\ mode' = IF mode = "none" \/ PreserveDecision THEN choice' ELSE mode
           /\ pending' = (pending /\ ~PinStarted)
@@ -33,7 +35,7 @@ Next == Read \/ Race \/ Choose \/ LateUpgrade
 Spec == Init /\ [][Next]_vars /\ WF_vars(Next)
 TypeOK == /\ pending \in BOOLEAN
           /\ stage \in {"read","choose","lost","done"}
-          /\ source \in {"none","normal","base"} /\ mode \in {"normal","base","none"}
+          /\ source \in {"none","metadata","normal","base"} /\ mode \in {"normal","base","none"}
           /\ choice \in {"none","normal","base"}
 HonorRequest == (stage = "done" /\ source # "normal") => choice = "base"
 KeepMode == stage = "done" => choice = mode

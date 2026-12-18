@@ -34,16 +34,25 @@ its weekday `daily` tier, and later delta nights chain back to it.
 An interrupted tick can leave a normal decision before it writes any night
 metadata. During a rollback, the older operator route can still accept a full
 base request for that day. On redeploy, the walker checks the original request
-key and all source metadata. It upgrades an unstarted night using the saved
-decision’s ETag, including when a concurrent writer created the normal decision.
-If an older request arrives after a normal walk has started, the night stays
-normal. Request a full base for the next unstarted day. A new request after
-redeploy cannot change a normal decision.
+key and all sources, even if a binding is temporarily missing. A normal metadata
+write alone may be stale. The first cursor reservation, checkpoint or staged
+manifest commits a normal walk. With no such work the walker upgrades the
+decision using its ETag, even when a concurrent writer created it. If an older
+request arrives after a normal walk has started, the night stays normal. Request
+a full base for the next unstarted day. A new request after redeploy cannot
+change a normal decision.
 
 If a delayed first metadata write wins a conditional create, let the next tick
 retry. The walker can correct an uncheckpointed record. It stops on conflicting
 modes across sources or a mismatch with an existing walk checkpoint. Preserve
-the mode file, source metadata and cursor together when investigating.
+the mode file, source metadata and cursor together when investigating. A
+checkpoint without its source metadata also stops the upgrade.
+
+A replacement for conflicting metadata carries a repair ID. New checkpoints for
+that walk must have the same ID, including checkpoints ready to publish a
+manifest. A delayed write from an older walker can replace the cursor after the
+repair. The next tick stops on a mismatch. Do not copy the ID to another cursor.
+Walks without a repair continue to accept their existing checkpoint format.
 
 A replacement walker may find a staged part with different bytes. It writes a
 [digest-qualified copy](../../../packages/worker/src/dr/d1-paced-staging-parts.ts)
