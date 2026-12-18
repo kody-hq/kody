@@ -30,20 +30,23 @@ test('cancels pending reads and invalidates cached open requests for the matchin
 		client.setQueryData(queryKey, ['old request'])
 	}
 	let signal: AbortSignal | undefined
-	const staleResponse = Promise.withResolvers<Array<string>>()
+	let resolveStaleResponse: (value: Array<string>) => void = () => {}
+	const staleResponse = new Promise<Array<string>>((resolve) => {
+		resolveStaleResponse = resolve
+	})
 	const read = client
 		.fetchQuery({
 			queryKey: pendingKey,
 			queryFn: (context) => {
 				signal = context.signal
-				return staleResponse.promise
+				return staleResponse
 			},
 		})
 		.catch((error: unknown) => error)
 
 	await invalidateWorkspaceOpenMergeRequests(client, 'actor', 'example')
 	expect(signal?.aborted).toBe(true)
-	staleResponse.resolve(['old request'])
+	resolveStaleResponse(['old request'])
 	expect(isCancelledError(await read)).toBe(true)
 	expect(client.getQueryData(pendingKey)).toBeUndefined()
 	expect(client.getQueryState(cachedKey)?.isInvalidated).toBe(true)
