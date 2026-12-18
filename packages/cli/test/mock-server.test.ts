@@ -9,7 +9,11 @@ import {
 	startMockServer,
 	withMockServer,
 } from '../src/mock/mock-server.js'
-import { mutateMockSession } from '../src/mock/mock-storage.js'
+import {
+	loadMockSession,
+	mockSessionRoot,
+	mutateMockSession,
+} from '../src/mock/mock-storage.js'
 
 test('mock session + search + metaGetCurrentUser work', async () => {
 	const cache = await mkdtemp(join(tmpdir(), 'kody-mock-cache-'))
@@ -49,6 +53,53 @@ test('mock session + search + metaGetCurrentUser work', async () => {
 			retryDelay: 100,
 		})
 	}
+})
+
+test('mock search updates the built-in guide in an existing session', async (t) => {
+	const cache = await mkdtemp(join(tmpdir(), 'kody-mock-cache-'))
+	t.after(() => rm(cache, { recursive: true, force: true, maxRetries: 10 }))
+	const input = { sessionId: 'legacy-guide', env: { KODY_CACHE_DIR: cache } }
+	const state = await loadMockSession(input)
+	const guide = state.searchCatalog.find(
+		(entry) => entry.id === 'local_execute',
+	)!
+	const currentDescription = guide.description
+	const legacyDescription =
+		'Prefer @kodycodes/cli execute --local when Node ≥22.'
+	guide.description = legacyDescription
+	const custom = {
+		...guide,
+		id: 'custom-guide',
+		description: legacyDescription,
+	}
+	state.searchCatalog.push(custom)
+	state.packageStorage.example = { rows: { kept: true } }
+	const path = join(mockSessionRoot(input.sessionId, input.env), 'state.json')
+	const stored = JSON.stringify(state)
+	await writeFile(path, stored)
+
+	const loaded = await loadMockSession(input)
+	assert.deepEqual(loaded.packageStorage, state.packageStorage)
+	assert.equal(await readFile(path, 'utf8'), stored)
+	await withMockServer(input, async (server) => {
+		const response = await fetch(`${server.url}/v1/search?query=execute`, {
+			headers: {
+				authorization: `Bearer ${mintMockApiToken(server.sessionId)}`,
+			},
+		})
+		assert.equal(response.status, 200)
+		const body = (await response.json()) as {
+			matches: Array<{ id: string; description: string }>
+		}
+		assert.equal(
+			body.matches.find((entry) => entry.id === guide.id)?.description,
+			currentDescription,
+		)
+		assert.equal(
+			body.matches.find((entry) => entry.id === custom.id)?.description,
+			legacyDescription,
+		)
+	})
 })
 
 test('mock refuses unimplemented capability paths with not_implemented_in_mock', async () => {

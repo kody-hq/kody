@@ -81,6 +81,8 @@ export type MockSessionState = {
 }
 
 const mockStateFile = 'state.json'
+const localExecuteGuideDescription =
+	'Prefer @kodycodes/cli execute when Node ≥22.19.'
 
 export function mockSessionRoot(
 	sessionId: string,
@@ -127,7 +129,7 @@ export async function loadMockSession(input: {
 				type: 'guide',
 				id: 'local_execute',
 				title: 'Local CLI execute',
-				description: 'Prefer @kodycodes/cli execute when Node ≥22.',
+				description: localExecuteGuideDescription,
 			},
 			{
 				type: 'capability',
@@ -224,6 +226,18 @@ async function readMockStateFile(
 			throw new MockStoreFileError(
 				`The mock store ${path} is not a version 1 store for mock session "${sessionId}", so Kody will not read or overwrite it. Restore its "version": 1 and "sessionId": "${sessionId}", or delete the file (or pass --reset-storage) to start with empty mock storage.`,
 			)
+		}
+		if (Array.isArray(raw.searchCatalog)) {
+			for (const entry of raw.searchCatalog) {
+				if (
+					entry.type === 'guide' &&
+					entry.id === 'local_execute' &&
+					entry.description ===
+						'Prefer @kodycodes/cli execute --local when Node ≥22.'
+				) {
+					entry.description = localExecuteGuideDescription
+				}
+			}
 		}
 		return normalizeMockSessionCredentials(raw)
 	}
