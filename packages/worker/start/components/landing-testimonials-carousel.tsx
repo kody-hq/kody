@@ -226,12 +226,22 @@ function armTestimonialsEnhance(
 
 	root.setAttribute('aria-roledescription', 'carousel')
 	changeMode()
-	if (initialScroll > 0 && index > 0) {
+	if (index > 0) {
 		// Let hydration finish attaching the original list before reordering
-		// its tab stops. Never move a link the reader has already focused.
+		// its tab stops. If the reader is already inside, wait until they leave.
 		requestAnimationFrame(() => {
-			if (!signal.aborted && !track.contains(document.activeElement))
+			if (signal.aborted) return
+			if (!track.contains(document.activeElement)) return setFirst(index)
+			const onLeave = (event: FocusEvent) => {
+				if (
+					event.relatedTarget instanceof Node &&
+					track.contains(event.relatedTarget)
+				)
+					return
+				track.removeEventListener('focusout', onLeave)
 				setFirst(index)
+			}
+			track.addEventListener('focusout', onLeave, { signal })
 		})
 	}
 	preference.addEventListener('change', changeMode, { signal })
