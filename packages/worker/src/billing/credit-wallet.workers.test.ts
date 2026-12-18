@@ -11,6 +11,9 @@ import {
 import { updateAdminUserPlan } from '#worker/admin/users-data.ts'
 import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { ensureRbacTestSchema } from '#worker/test-support/workers-seed.ts'
+import { ensureSecretBucketsTestSchema } from '#worker/secrets-test-schema.ts'
+import { listUsersForEntitlementWarningSweep } from '#worker/entitlements/user-entitlement-warning-emails.ts'
+import { loadOrgBillingRecipientEmails } from './org-billing-emails.ts'
 import {
 	assertWithinComputeInclude,
 	consumeDailyEntitlement,
@@ -525,6 +528,55 @@ async function setCpuRollup(
 		.bind(userId, metric, rollupMonth, cpuMs)
 		.run()
 }
+
+test('CPU warnings select each billing org, including teams with the same owner', async () => {
+	const owner = await seedPro('cpu-warn-owner')
+	const unverified = await seedPro('cpu-warn-unverified')
+	await ensureSecretBucketsTestSchema(env.APP_DB)
+	await env.APP_DB.prepare(
+		'UPDATE users SET email_verified_at = NULL WHERE stable_user_id = ?',
+	)
+		.bind(unverified.stableUserId)
+		.run()
+	for (const user of [owner, unverified]) {
+		await setCpuRollup(user.stableUserId, 40_000_000)
+	}
+	const teams = ['cpu-warn-one', 'cpu-warn-two', 'cpu-below', 'cpu-deleting']
+	for (const id of teams) {
+		await env.APP_DB.prepare(
+			`INSERT INTO orgs (id, slug, plan, admin_credits_eligible, created_at, updated_at, deleting_at)
+			 VALUES (?, ?, 'pro', 1, ?, ?, ?)`,
+		)
+			.bind(
+				id,
+				id,
+				now.toISOString(),
+				now.toISOString(),
+				id === 'cpu-deleting' ? now.toISOString() : null,
+			)
+			.run()
+		await env.APP_DB.prepare(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, ?, 'owner', ?)`,
+		)
+			.bind(id, owner.stableUserId, now.toISOString())
+			.run()
+		await setCpuRollup(id, id === 'cpu-below' ? 39_999_999 : 40_000_000)
+	}
+	const candidates = await listUsersForEntitlementWarningSweep(env.APP_DB, now)
+	expect(candidates.map((row) => row.org_id).sort()).toEqual(
+		[owner.stableUserId, 'cpu-warn-one', 'cpu-warn-two'].sort(),
+	)
+	for (const candidate of candidates) {
+		const recipients = await loadOrgBillingRecipientEmails(
+			env.APP_DB,
+			candidate.org_id,
+		)
+		expect(recipients).toEqual([
+			expect.objectContaining({ orgId: candidate.org_id, email: owner.email }),
+		])
+	}
+})
 
 test('a month below the includes needs only one read for all three meters', async () => {
 	const user = await seedUser({ label: 'credits-cpu-included' })

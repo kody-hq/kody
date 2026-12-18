@@ -95,13 +95,11 @@ const stockPackageThreshold = Math.ceil(planLimits.free.maxSavedPackages * 0.8)
 const stockSecretThreshold = Math.ceil(planLimits.free.maxSecrets * 0.8)
 
 type WarningCandidate = UserEntitlementRow & {
-	stable_user_id: OwnerId
-	/** Personal org id: owner key for usage, wallets, meters, billing mail. */
+	/** Personal or team org that owns the usage and wallet. */
 	org_id: OwnerId
-	email: string
 }
 
-const candidateColumnsSql = `u.stable_user_id, o.id AS org_id, u.email, ${userEntitlementColumnsSql('o')}`
+const candidateColumnsSql = `o.id AS org_id, ${userEntitlementColumnsSql('o')}`
 const orgEntitlementJoinSql = `${joinOrgsOnPersonalOrgIdSql}${andLiveDeletedAtSql('o')}`
 /** Owner-keyed stock / rollup rows join to the effective personal org id. */
 const joinUsersOnOwnerKeyedIdSql = `INNER JOIN users u ON ${personalOrgIdSql} =`
@@ -836,6 +834,9 @@ export async function listUsersForEntitlementWarningSweep(
 				)
 				.bind(currentMonth, userEntitlementWarningComputeSweepLimit)
 				.all<WarningCandidate>(),
+			// CPU belongs to the billing org. Keep the verification check for
+			// personal orgs, but a team has no corresponding personal user.
+			// sendToOrgBillingRecipients resolves the org's recipients at send time.
 			db
 				.prepare(
 					`SELECT ${candidateColumnsSql}
@@ -848,10 +849,13 @@ export async function listUsersForEntitlementWarningSweep(
 					ORDER BY total_cpu_ms DESC
 					LIMIT ?
 				 ) AS ranked
-				 ${joinUsersOnOwnerKeyedIdSql} ranked.user_id
-				 ${orgEntitlementJoinSql}
-				 WHERE u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
+				 INNER JOIN orgs o ON o.id = ranked.user_id
+					AND o.deleting_at IS NULL${andLiveDeletedAtSql('o')}
+				 LEFT JOIN users u ON ${personalOrgIdSql} = o.id
+				 WHERE u.stable_user_id IS NULL OR (
+					u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
 					AND u.email_verified_at IS NOT NULL
+				 )
 				 ORDER BY ranked.total_cpu_ms DESC`,
 				)
 				.bind(
@@ -863,7 +867,7 @@ export async function listUsersForEntitlementWarningSweep(
 				.all<WarningCandidate>(),
 		])
 
-	const byUserId = new Map<string, WarningCandidate>()
+	const byOrgId = new Map<string, WarningCandidate>()
 	for (const row of [
 		...(computeWorker.results ?? []),
 		...(computeDorows.results ?? []),
@@ -872,9 +876,9 @@ export async function listUsersForEntitlementWarningSweep(
 		...(packages.results ?? []),
 		...(secrets.results ?? []),
 	]) {
-		if (byUserId.has(row.stable_user_id)) continue
-		byUserId.set(row.stable_user_id, row)
-		if (byUserId.size >= userEntitlementWarningSweepLimit) break
+		if (byOrgId.has(row.org_id)) continue
+		byOrgId.set(row.org_id, row)
+		if (byOrgId.size >= userEntitlementWarningSweepLimit) break
 	}
-	return [...byUserId.values()]
+	return [...byOrgId.values()]
 }

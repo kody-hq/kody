@@ -394,6 +394,9 @@ test('classified CPU uses milliseconds for package and visitor attribution and r
 		['dynamic_worker_cpu', '', 500],
 		['api_call', '', 999],
 	])
+	// The hosted tail writes only to Analytics Engine. It cannot change the
+	// D1 snapshot between the debit sweep's wallet and usage reads.
+	expect(await listRollups(env.APP_DB, userId)).toEqual([])
 	await recordAll({ APP_DB: env.APP_DB }, events)
 	expect(await listRollups(env.APP_DB, userId)).toEqual([
 		expect.objectContaining({ metric: 'api_call', total_cpu_ms: 999 }),

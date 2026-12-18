@@ -175,7 +175,7 @@ function createDb(
 					}
 					if (
 						normalized.includes('from usage_rollups') &&
-						normalized.includes('inner join users')
+						normalized.includes('join orgs')
 					) {
 						if (normalized.includes("metric = 'customer_code_cpu_ms'")) {
 							return { results: (options.computeCpuUsers ?? []) as Array<T> }
@@ -783,10 +783,10 @@ test('compute warning sweep ranks each monthly meter separately and reserves com
 		}),
 		now,
 	)
-	expect(separate.map((user) => user.email).sort()).toEqual([
-		'cpu@example.com',
-		'dorows@example.com',
-		'worker@example.com',
+	expect(separate.map((row) => row.org_id.split(':')[0]).sort()).toEqual([
+		'cpu',
+		'dorows',
+		'worker',
 	])
 
 	const capped = await listUsersForEntitlementWarningSweep(
@@ -800,9 +800,7 @@ test('compute warning sweep ranks each monthly meter separately and reserves com
 		now,
 	)
 	expect(capped).toHaveLength(100)
-	expect(
-		capped.some((user) => user.email === 'compute-reserved@example.com'),
-	).toBe(true)
+	expect(capped.some((row) => row.org_id.startsWith('compute:'))).toBe(true)
 })
 
 test('an immediate execute warning mails once and the hourly sweep then skips the same crossing', async () => {
