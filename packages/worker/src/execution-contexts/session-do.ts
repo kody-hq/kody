@@ -35,6 +35,7 @@ import {
 	classifyFrameText,
 	ecpCommitGraceMs,
 	ecpContextKeyId,
+	ecpDefaultAcceptWindowMs,
 	ecpFramesPerSecond,
 	ecpHopRecordingChunkSize,
 	ecpHttpClockSkewMs,
@@ -51,7 +52,9 @@ import {
 	ecpMaxConcurrentRunsCap,
 	ecpCancelReasons,
 	ecpPingFrame,
+	ecpPingIntervalMs,
 	ecpPongFrame,
+	ecpPongTimeoutMs,
 	ecpProtocolVersion,
 	importEd25519PrivateKey,
 	importEd25519PublicKey,
@@ -128,7 +131,6 @@ const historyMaxRows = 1_000
 const maxRunOutcomeBytes = 1024 * 1024
 const maxBufferedHopRecordingBytes = 16 * 1024 * 1024
 const queuedRetryMs = 30_000
-const queuedAcceptWindowMs = 10_000
 
 type QueuedRow = {
 	run_id: string
@@ -697,8 +699,8 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			sid: (ws.deserializeAttachment() as SocketAttachment).sid,
 			protocol: ecpProtocolVersion,
 			serverTime: Date.now(),
-			pingMs: 30_000,
-			pongTimeoutMs: 10_000,
+			pingMs: ecpPingIntervalMs,
+			pongTimeoutMs: ecpPongTimeoutMs,
 			grant: snapshot.grant,
 			grantVersion: snapshot.grantVersion,
 			paused: this.#paused(),
@@ -1666,7 +1668,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				request: {
 					...request,
 					deadline,
-					acceptBy: now + queuedAcceptWindowMs,
+					acceptBy: now + ecpDefaultAcceptWindowMs,
 					grantVersion: row.grant_version,
 					limits: {
 						timeoutMs: queuedTimeoutMs,

@@ -84,6 +84,9 @@ export type RenderedEmail = {
 	text: string
 }
 
+const wrapStyle =
+	'overflow-wrap: anywhere; word-wrap: break-word; word-break: break-word;'
+
 function paragraphs(
 	values: Array<EmailBodyBlock>,
 	className: string,
@@ -92,9 +95,9 @@ function paragraphs(
 	return values
 		.map((value) => {
 			if (typeof value === 'string') {
-				return `<p class="${className}" style="${style}">${escapeHtml(value)}</p>`
+				return `<p class="${className}" style="${style} ${wrapStyle}">${escapeHtml(value)}</p>`
 			}
-			return `<p class="${className}" style="${style}">${escapeHtml(value.text)} <a href="${escapeHtml(value.link.url)}" class="kody-link" style="color: ${colors.accent};">${escapeHtml(value.link.label)}</a></p>`
+			return `<p class="${className}" style="${style} ${wrapStyle}">${escapeHtml(value.text)} <a href="${escapeHtml(value.link.url)}" class="kody-link" style="color: ${colors.accent}; ${wrapStyle}">${escapeHtml(value.link.label)}</a></p>`
 		})
 		.join('\n                ')
 }
@@ -118,9 +121,9 @@ function afterActionBlocks(
 				return `<p class="kody-muted" style="${mutedStyle}">${escapeHtml(value)}</p>`
 			}
 			if (value.kind === 'code') {
-				return `<pre class="kody-text" style="${codeStyle}">${escapeHtml(value.text)}</pre>`
+				return `<pre class="kody-text" style="${codeStyle} ${wrapStyle}">${escapeHtml(value.text)}</pre>`
 			}
-			return `<blockquote class="kody-text" style="${quoteStyle}">${escapeHtml(value.text)}</blockquote>`
+			return `<blockquote class="kody-text" style="${quoteStyle} ${wrapStyle}">${escapeHtml(value.text)}</blockquote>`
 		})
 		.join('\n                ')
 }
@@ -155,36 +158,36 @@ export function renderTransactionalEmail(
 		content.markdownBody === undefined
 			? null
 			: renderEmailMarkdown(content.markdownBody)
-	const mutedStyle = `margin: 0 0 16px; font-family: ${fontStack}; font-size: 14px; line-height: 1.6; color: ${colors.muted};`
+	const mutedStyle = `margin: 0 0 16px; font-family: ${fontStack}; font-size: 14px; line-height: 1.6; color: ${colors.muted}; ${wrapStyle}`
 	const action = content.action
 	const secondaryAction = content.secondaryAction
 	const actionBlock = action
 		? `
-            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 24px 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 24px 0; max-width: 100%;">
               <tr>
                 <td align="center" bgcolor="${colors.accent}" style="border-radius: 10px;">
-                  <a href="${escapeHtml(action.url)}" class="kody-button" style="display: inline-block; padding: 14px 28px; font-family: ${fontStack}; font-size: 16px; font-weight: 600; line-height: 1; color: ${colors.accentText}; text-decoration: none; border-radius: 10px;">${escapeHtml(action.label)}</a>
+                  <a href="${escapeHtml(action.url)}" class="kody-button" style="display: inline-block; max-width: 100%; box-sizing: border-box; padding: 14px 28px; font-family: ${fontStack}; font-size: 16px; font-weight: 600; line-height: 1.25; color: ${colors.accentText}; text-decoration: none; border-radius: 10px; ${wrapStyle}">${escapeHtml(action.label)}</a>
                 </td>
               </tr>
             </table>
-            <p class="kody-muted" style="${mutedStyle}">Button not working? Paste this link into your browser:<br /><a href="${escapeHtml(action.url)}" class="kody-link" style="color: ${colors.accent}; word-break: break-all;">${escapeHtml(action.url)}</a></p>${
+            <p class="kody-muted" style="${mutedStyle}">Button not working? Paste this link into your browser:<br /><a href="${escapeHtml(action.url)}" class="kody-link" style="color: ${colors.accent}; overflow-wrap: anywhere; word-wrap: break-word; word-break: break-all;">${escapeHtml(action.url)}</a></p>${
 							secondaryAction
 								? `
-            <p class="kody-muted" style="${mutedStyle}"><a href="${escapeHtml(secondaryAction.url)}" class="kody-link" style="color: ${colors.accent};">${escapeHtml(secondaryAction.label)}</a></p>`
+            <p class="kody-muted" style="${mutedStyle}"><a href="${escapeHtml(secondaryAction.url)}" class="kody-link" style="color: ${colors.accent}; ${wrapStyle}">${escapeHtml(secondaryAction.label)}</a></p>`
 								: ''
 						}`
 		: ''
 	const signature = content.signature
 	const signatureBlock = signature
 		? `
-            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 8px 0 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 8px 0 0; max-width: 100%;">
               <tr>
                 <td valign="middle" style="padding-right: 12px;">
                   <img src="${escapeHtml(new URL(signature.imagePath, content.appBaseUrl).toString())}" width="48" height="48" alt="${escapeHtml(signature.name)}" style="display: block; width: 48px; height: 48px; border: 0; border-radius: 50%;" />
                 </td>
-                <td valign="middle" style="font-family: ${fontStack}; font-size: 15px; line-height: 1.4;">
-                  <span class="kody-text" style="display: block; font-weight: 600; color: ${colors.text};">${escapeHtml(signature.name)}</span>
-                  <span class="kody-muted" style="display: block; font-size: 14px; color: ${colors.muted};">${escapeHtml(signature.title)}</span>
+                <td valign="middle" style="font-family: ${fontStack}; font-size: 15px; line-height: 1.4; ${wrapStyle}">
+                  <span class="kody-text" style="display: block; font-weight: 600; color: ${colors.text}; ${wrapStyle}">${escapeHtml(signature.name)}</span>
+                  <span class="kody-muted" style="display: block; font-size: 14px; color: ${colors.muted}; ${wrapStyle}">${escapeHtml(signature.title)}</span>
                 </td>
               </tr>
             </table>`
@@ -219,19 +222,19 @@ export function renderTransactionalEmail(
   </head>
   <body class="kody-canvas" style="margin: 0; padding: 0; background-color: ${colors.canvas};">
     <div style="display: none; max-height: 0; overflow: hidden; opacity: 0;">${escapeHtml(content.preheader)}</div>
-    <table role="presentation" class="kody-canvas" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: ${colors.canvas}; padding: 32px 16px;">
+    <table role="presentation" class="kody-canvas" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: ${colors.canvas}; padding: 32px 16px; table-layout: fixed; width: 100%;">
       <tr>
         <td align="center">
           <!--[if mso]><table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width: 560px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width: 560px; table-layout: fixed; width: 100%;">
             <tr>
               <td style="padding-bottom: 20px;">
                 ${brandImage(emailHeaderLogo, content.appBaseUrl)}
               </td>
             </tr>
             <tr>
-              <td class="kody-card" style="background-color: ${colors.card}; border: 1px solid ${colors.border}; border-radius: 14px; padding: 32px;">
-                <h1 class="kody-text" style="margin: 0 0 16px; font-family: ${displayFontStack}; font-size: 24px; line-height: 1.25; font-weight: 700; letter-spacing: -0.02em; color: ${colors.text};">${escapeHtml(content.heading)}</h1>
+              <td class="kody-card" style="background-color: ${colors.card}; border: 1px solid ${colors.border}; border-radius: 14px; padding: 32px; ${wrapStyle}">
+                <h1 class="kody-text" style="margin: 0 0 16px; font-family: ${displayFontStack}; font-size: 24px; line-height: 1.25; font-weight: 700; letter-spacing: -0.02em; color: ${colors.text}; ${wrapStyle}">${escapeHtml(content.heading)}</h1>
                 ${markdown?.html ?? paragraphs(content.body ?? [], 'kody-text', bodyStyle)}${actionBlock}
                 ${content.afterAction?.length ? afterActionBlocks(content.afterAction, mutedStyle, quoteStyle) : ''}${signatureBlock}${footerMarkBlock}${
 									content.htmlComment
@@ -243,14 +246,14 @@ export function renderTransactionalEmail(
             ${
 							content.footnote
 								? `<tr>
-              <td class="kody-muted" style="padding: 20px 8px 0; font-family: ${fontStack}; font-size: 13px; line-height: 1.6; color: ${colors.muted};">${escapeHtml(content.footnote)}</td>
+              <td class="kody-muted" style="padding: 20px 8px 0; font-family: ${fontStack}; font-size: 13px; line-height: 1.6; color: ${colors.muted}; ${wrapStyle}">${escapeHtml(content.footnote)}</td>
             </tr>`
 								: ''
 						}
             ${
 							content.unsubscribe
 								? `<tr>
-              <td class="kody-muted" style="padding: ${content.footnote ? '8px' : '20px'} 8px 0; font-family: ${fontStack}; font-size: 13px; line-height: 1.6; color: ${colors.muted};"><a href="${escapeHtml(content.unsubscribe.url)}" class="kody-link" style="color: ${colors.muted}; text-decoration: underline;">${escapeHtml(content.unsubscribe.label)}</a></td>
+              <td class="kody-muted" style="padding: ${content.footnote ? '8px' : '20px'} 8px 0; font-family: ${fontStack}; font-size: 13px; line-height: 1.6; color: ${colors.muted}; ${wrapStyle}"><a href="${escapeHtml(content.unsubscribe.url)}" class="kody-link" style="color: ${colors.muted}; text-decoration: underline; ${wrapStyle}">${escapeHtml(content.unsubscribe.label)}</a></td>
             </tr>`
 								: ''
 						}

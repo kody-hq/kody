@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { stat } from 'node:fs/promises'
 import {
 	createServer,
 	request,
@@ -246,6 +247,123 @@ test('mock target with --app-base-path serves the old path address on the owner 
 			/a profile package is only served at the root of its owner's host/,
 		)
 	} finally {
+		await fake.close()
+	}
+})
+
+function activeTcpServerCount(): number {
+	return process
+		.getActiveResourcesInfo()
+		.filter((resource) => resource === 'TCPSERVERWRAP').length
+}
+
+test('withDevServer cleans up listeners, temp dirs, and KODY_CACHE_DIR on setup and teardown failures', async () => {
+	const fake = await startFakeLocalKody()
+	const originalCache = process.env.KODY_CACHE_DIR
+	try {
+		const baselineListeners = activeTcpServerCount()
+
+		// Failed startup after resolveDevAuth (invalid appBasePath) with KODY_CACHE_DIR set.
+		const sentinelCache = 'unused-cache-sentinel'
+		process.env.KODY_CACHE_DIR = sentinelCache
+		let observedRoot: string | undefined
+		let observedCache: string | undefined
+		await assert.rejects(
+			withDevServer(async () => {}, {
+				localKody: fake.upstream,
+				appBasePath: '/@user/packages/sample-dev-package',
+				prepare: async (root) => {
+					observedRoot = root
+					observedCache = process.env.KODY_CACHE_DIR
+				},
+			}),
+			/is not an address local Kody serves/,
+		)
+		assert.equal(process.env.KODY_CACHE_DIR, sentinelCache)
+		assert.equal(activeTcpServerCount(), baselineListeners)
+		assert.ok(observedRoot)
+		assert.ok(observedCache)
+		assert.notEqual(observedCache, sentinelCache)
+		await assert.rejects(stat(observedRoot), { code: 'ENOENT' })
+		await assert.rejects(stat(observedCache), { code: 'ENOENT' })
+
+		// Failed setup in prepare (before resolveDevAuth) with KODY_CACHE_DIR unset.
+		delete process.env.KODY_CACHE_DIR
+		observedRoot = undefined
+		observedCache = undefined
+		await assert.rejects(
+			withDevServer(async () => {}, {
+				localKody: fake.upstream,
+				prepare: async (root) => {
+					observedRoot = root
+					observedCache = process.env.KODY_CACHE_DIR
+					throw new Error('prepare exploded')
+				},
+			}),
+			/prepare exploded/,
+		)
+		assert.equal(process.env.KODY_CACHE_DIR, undefined)
+		assert.equal(activeTcpServerCount(), baselineListeners)
+		assert.ok(observedRoot)
+		assert.ok(observedCache)
+		await assert.rejects(stat(observedRoot), { code: 'ENOENT' })
+		await assert.rejects(stat(observedCache), { code: 'ENOENT' })
+
+		// Teardown exception still closes mock auth listener, restores env, and removes temp dirs.
+		process.env.KODY_CACHE_DIR = sentinelCache
+		observedRoot = undefined
+		observedCache = undefined
+		await assert.rejects(
+			withDevServer(
+				async ({ server, root }) => {
+					observedRoot = root
+					observedCache = process.env.KODY_CACHE_DIR
+					const originalClose = server.close.bind(server)
+					server.close = async () => {
+						await originalClose()
+						throw new Error('teardown exploded')
+					}
+				},
+				{ localKody: fake.upstream },
+			),
+			/teardown exploded/,
+		)
+		assert.equal(process.env.KODY_CACHE_DIR, sentinelCache)
+		assert.equal(activeTcpServerCount(), baselineListeners)
+		assert.ok(observedRoot)
+		assert.ok(observedCache)
+		await assert.rejects(stat(observedRoot), { code: 'ENOENT' })
+		await assert.rejects(stat(observedCache), { code: 'ENOENT' })
+
+		// When both run and teardown throw, the primary error is preserved and cleanup still completes.
+		delete process.env.KODY_CACHE_DIR
+		observedRoot = undefined
+		observedCache = undefined
+		await assert.rejects(
+			withDevServer(
+				async ({ server, root }) => {
+					observedRoot = root
+					observedCache = process.env.KODY_CACHE_DIR
+					const originalClose = server.close.bind(server)
+					server.close = async () => {
+						await originalClose()
+						throw new Error('teardown secondary error')
+					}
+					throw new Error('run primary error')
+				},
+				{ localKody: fake.upstream },
+			),
+			/run primary error/,
+		)
+		assert.equal(process.env.KODY_CACHE_DIR, undefined)
+		assert.equal(activeTcpServerCount(), baselineListeners)
+		assert.ok(observedRoot)
+		assert.ok(observedCache)
+		await assert.rejects(stat(observedRoot), { code: 'ENOENT' })
+		await assert.rejects(stat(observedCache), { code: 'ENOENT' })
+	} finally {
+		if (originalCache === undefined) delete process.env.KODY_CACHE_DIR
+		else process.env.KODY_CACHE_DIR = originalCache
 		await fake.close()
 	}
 })

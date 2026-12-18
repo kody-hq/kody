@@ -114,6 +114,7 @@ vi.mock('#worker/email/repo.ts', () => ({
 }))
 
 vi.mock('#worker/email/inbound-sender.ts', () => ({
+	preloadInboundSenders: vi.fn(async () => {}),
 	classifyInboundEmailSender: mocks.classifyInboundEmailSender,
 }))
 

@@ -1,3 +1,4 @@
+import { loadWorkbookFormulas } from '#universal/workbook-engine.ts'
 import {
 	decodeWorkbookSpillReferences,
 	encodeWorkbookSpillReferences,
@@ -21,7 +22,7 @@ import { workbookSheetFromRows } from './workbook-csv.ts'
 import {
 	loadWorkbookExcelFormulaRewriter,
 	loadWorkbookSheetReferenceRewriter,
-} from './workbook-sheet-references.ts'
+} from '#universal/workbook-sheet-references.ts'
 import {
 	workbookCellBoolean,
 	workbookNoteMaxLength,
@@ -1100,7 +1101,7 @@ export async function workbookToXlsx(
 	const [{ utils, write }, calculated] = await Promise.all([
 		import('xlsx'),
 		hasFormulas
-			? import('./workbook-formulas.ts')
+			? loadWorkbookFormulas()
 					.then(({ calculateWorkbook }) => calculateWorkbook(workbook))
 					.catch(() => undefined)
 			: undefined,

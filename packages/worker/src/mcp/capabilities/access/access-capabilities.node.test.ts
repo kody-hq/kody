@@ -648,7 +648,7 @@ test('org grants that hand out Owner-held permissions require an Owner', async (
 				),
 			).rejects.toThrow(
 				new McpCallerError(
-					`Only an Owner can grant ${permission} on an organization.`,
+					`Only an Owner or Admin can grant ${permission} on an organization.`,
 				),
 			)
 		}

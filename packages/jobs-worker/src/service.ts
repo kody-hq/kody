@@ -64,6 +64,12 @@ export class JobsService
 		return jobsStore(this.env).getJobById(input)
 	}
 
+	async listJobSearchPage(
+		input: Parameters<JobsServiceContract['listJobSearchPage']>[0],
+	) {
+		return jobsStore(this.env).listJobSearchPage(input)
+	}
+
 	async listJobsForUser(
 		input: { userId: string } & JobRowsForUserOptions,
 	): Promise<Array<JobRow>> {

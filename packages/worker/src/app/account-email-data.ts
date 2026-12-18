@@ -19,6 +19,7 @@ import {
 import { normalizeEmailAddress } from '#worker/email/address.ts'
 import {
 	classifyInboundEmailSender,
+	preloadInboundSenders,
 	type InboundSenderLookupCache,
 } from '#worker/email/inbound-sender.ts'
 import {
@@ -876,6 +877,12 @@ export async function readAccountEmailData(input: {
 				ownerId: userId,
 			}),
 		])
+	await preloadInboundSenders({
+		db: input.env.APP_DB,
+		orgId: userId,
+		messages: listResult.messages,
+		lookupCache,
+	})
 	const messages = await Promise.all(
 		listResult.messages.map(async (message) => {
 			const sender = await classifyMessageSender({

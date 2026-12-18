@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { afterEach, expect, test } from 'vitest'
 import { checkClientEntryBudget } from './check-client-entry-budget.ts'
 
@@ -14,6 +15,7 @@ afterEach(async () => {
 
 async function createBuildFixture(input: {
 	budgetBytes: number
+	totalGzipBudgetBytes?: number
 	rootPreloads: Array<string>
 	rootScripts?: Array<string>
 	homePreloads?: Array<string>
@@ -35,6 +37,7 @@ async function createBuildFixture(input: {
 		JSON.stringify({
 			htmlBytes: 220000,
 			sameOriginJsBytes: input.budgetBytes,
+			homepageJsGzipBytes: input.totalGzipBudgetBytes ?? 600000,
 			lcpImageBytes: 40000,
 		}),
 	)
@@ -82,6 +85,23 @@ test('passes when homepage JS chunks stay within budget and ignores larger non-h
 	expect(result.asset).toBe('/assets/index-abc.js')
 	expect(result.bytes).toBe(400)
 	expect(result.budgetBytes).toBe(500)
+	expect(result.totalGzipBytes).toBe(
+		gzipSync('a'.repeat(400)).length +
+			gzipSync('b'.repeat(200)).length +
+			gzipSync('c'.repeat(150)).length,
+	)
+})
+
+test('checks total gzip when every individual homepage chunk fits', async () => {
+	const build = await createBuildFixture({
+		budgetBytes: 500,
+		totalGzipBudgetBytes: 40,
+		rootPreloads: ['/assets/a.js', '/assets/b.js'],
+		clientFiles: { 'a.js': 'a'.repeat(300), 'b.js': 'b'.repeat(300) },
+	})
+	await expect(checkClientEntryBudget(build)).rejects.toThrow(
+		/gzip across 2 assets/,
+	)
 })
 
 test('fails with largest contributing modules when entry chunk exceeds budget', async () => {

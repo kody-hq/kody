@@ -181,6 +181,36 @@ async function kvHas(key: string | undefined) {
 
 const padded = (index: number) => index.toString().padStart(3, '0')
 
+test('the paid gift queue runs independently when the grant scan fails', async () => {
+	const scheduledAt = new Date('2026-07-05T10:05:00Z')
+	mocks.reconcileSecondAgentStandardGifts.mockRejectedValueOnce(
+		new Error('Grant listing unavailable'),
+	)
+	await expect(
+		runScheduledLane({
+			env,
+			lane: 'second_agent_gift_reconciliation',
+			scheduledAt,
+		}),
+	).rejects.toThrow('Grant listing unavailable')
+	const input = {
+		lane: 'second_agent_gift_invoice_credits',
+		scheduledAt,
+	} as const
+	await expect(
+		runScheduledLane({
+			...input,
+			env: { ...env, STRIPE_SECRET_KEY: ' ' },
+		}),
+	).resolves.toBeNull()
+	await expect(
+		runScheduledLane({
+			...input,
+			env: { ...env, STRIPE_SECRET_KEY: 'configured-for-local-test' },
+		}),
+	).resolves.toEqual({ credited: 0, fallback: 0, failed: 0 })
+})
+
 test('platform lanes execute with their expected inputs and jobs-owned lanes are rejected', async () => {
 	const scheduledTime = Date.parse('2026-07-05T10:05:30.000Z')
 	const scheduledAt = new Date(scheduledTime)

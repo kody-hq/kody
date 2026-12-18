@@ -53,9 +53,9 @@ with `Retry-After: 2`.
 | `Kody-Push-Queue-Attempts` | Artifacts sends (`>1` means busy was retried) |
 | `Kody-Push-Queue-Outcome`  | On 503: `timeout`, `full`, or `unavailable`   |
 
-When every command's old-oid is the tip the queue just passed, it answers
-`ng <ref> fetch first` without calling Artifacts. Other contention returns git's
-normal rejection.
+For overlapping pushes that request report-status, when every command’s old-oid
+is a tip the queue just replaced, it answers `ng <ref> fetch first` without
+calling Artifacts. Other contention returns git's normal rejection.
 
 **Size.** The **10 MiB** per-file gate applies to session writes and
 `repoPromoteToPackage`. Git pushes use the

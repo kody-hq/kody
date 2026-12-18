@@ -1,13 +1,14 @@
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { text } from 'node:stream/consumers'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { repoPushQueueUpstreamHeader } from '@kody-internal/shared/repo-push-queue-protocol.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { expect, test, vi } from 'vitest'
-import { http, HttpResponse } from 'msw'
 import { encodeGitPktLine } from './git-pkt-line.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
-import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import {
 	walletGuardPlanLimits,
@@ -89,8 +90,6 @@ const {
 } = await import('./plain-repo-git-http.ts')
 
 const sourceId = '11111111-1111-4111-8111-111111111111'
-const artifactsRemote =
-	'https://acct.artifacts.cloudflare.net/git/default/plain-notes.git'
 const artifactToken = 'art_plain_token_secret'
 
 function resetMocks() {
@@ -98,7 +97,9 @@ function resetMocks() {
 	resolveExistingArtifactSourceRepo.mockReset()
 }
 
-function seedPlainRepo() {
+const artifactsRemote = 'https://artifacts.example.invalid/repo.git'
+
+function seedPlainRepo(remote = artifactsRemote) {
 	getEntitySourceById.mockResolvedValue({
 		id: sourceId,
 		user_id: ownerIdFromStored('owner-1'),
@@ -125,12 +126,64 @@ function seedPlainRepo() {
 			lastPushAt: null,
 			source: null,
 			readOnly: false,
-			remote: artifactsRemote,
+			remote,
 		}),
 		createToken: async () => {
 			throw new Error('proxy must not mint tokens')
 		},
 	})
+}
+
+// Use a real loopback connection for streaming uploads. Record every request
+// before responding so an unexpected method, path or extra call is visible.
+async function servePlainRepo(
+	endpoint: 'git-upload-pack' | 'git-receive-pack' | 'info/refs',
+	result: string,
+	status = 200,
+) {
+	const calls: Array<{
+		authorization?: string
+		encoding?: string
+		body: string
+	}> = []
+	const server = createServer(async (req, res) => {
+		const { authorization, 'content-encoding': encoding } = req.headers
+		calls.push({ authorization, encoding, body: await text(req) })
+		const info = endpoint === 'info/refs'
+		if (
+			req.method !== (info ? 'GET' : 'POST') ||
+			req.url?.split('?')[0] !== '/repo.git/' + endpoint
+		) {
+			res.writeHead(404).end()
+		} else if (info && authorization?.includes('forged')) {
+			res.writeHead(401).end('Unauthorized')
+		} else {
+			res
+				.writeHead(
+					status,
+					info
+						? {}
+						: { 'Content-Type': 'application/x-' + endpoint + '-result' },
+				)
+				.end(result)
+		}
+	})
+	server.listen(0, '127.0.0.1')
+	await once(server, 'listening')
+	const address = server.address()
+	if (!address || typeof address === 'string') {
+		server.close()
+		throw new Error('Missing loopback test port')
+	}
+	const remote = `http://127.0.0.1:${address.port}/repo.git`
+	seedPlainRepo(remote)
+	return {
+		calls,
+		[Symbol.asyncDispose]: async () => {
+			server.closeAllConnections()
+			await server[Symbol.asyncDispose]()
+		},
+	}
 }
 
 test('parsePlainRepoGitHttpPath matches UUID remotes and rejects junk', () => {
@@ -217,22 +270,8 @@ test('extractArtifactsTokenFromRequest accepts Bearer and Basic', () => {
 
 test('proxy streams successful receive-pack unchanged', async () => {
 	resetMocks()
-	seedPlainRepo()
 	const packResult = '000eunpack ok\n0000'
-	using _server = createMswNodeServer([
-		http.post(`${artifactsRemote}/git-receive-pack`, async ({ request }) => {
-			expect(request.headers.get('Authorization')).toBe(
-				`Bearer ${artifactToken}`,
-			)
-			expect(await request.text()).toBe('PACK-OK')
-			return HttpResponse.text(packResult, {
-				status: 200,
-				headers: {
-					'Content-Type': 'application/x-git-receive-pack-result',
-				},
-			})
-		}),
-	])
+	await using upstream = await servePlainRepo('git-receive-pack', packResult)
 	const response = await handlePlainRepoGitHttpRequest(
 		new Request(
 			`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
@@ -249,6 +288,13 @@ test('proxy streams successful receive-pack unchanged', async () => {
 	)
 	expect(response).not.toBeNull()
 	expect(response!.status).toBe(200)
+	expect(upstream.calls).toEqual([
+		{
+			authorization: `Bearer ${artifactToken}`,
+			encoding: undefined,
+			body: 'PACK-OK',
+		},
+	])
 	expect(await response!.text()).toBe(packResult)
 	expect(response!.headers.get('Content-Type')).toBe(
 		'application/x-git-receive-pack-result',
@@ -265,27 +311,25 @@ test('plain repo depth discovery stops at the framed flush, even across chunks',
 		'0000'
 	const pack = '0008NAK\nPACK'
 	const encoder = new TextEncoder()
-	using _server = createMswNodeServer([
-		http.post(
-			`${artifactsRemote}/git-upload-pack`,
-			() =>
-				new HttpResponse(
-					new ReadableStream({
-						start(controller) {
-							for (const byte of boundaries.slice(0, -1))
-								controller.enqueue(encoder.encode(byte))
-							controller.enqueue(encoder.encode('0' + pack))
-							controller.close()
-						},
-					}),
-					{
-						headers: {
-							'Content-Length': String(boundaries.length + pack.length),
-						},
+	// Keep these exact chunk boundaries. A socket may coalesce writes.
+	using upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(
+		async () =>
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						for (const byte of boundaries.slice(0, -1))
+							controller.enqueue(encoder.encode(byte))
+						controller.enqueue(encoder.encode('0' + pack))
+						controller.close()
 					},
-				),
-		),
-	])
+				}),
+				{
+					headers: {
+						'Content-Length': String(boundaries.length + pack.length),
+					},
+				},
+			),
+	)
 	const post = (extra: string) =>
 		handlePlainRepoGitHttpRequest(
 			new Request(
@@ -308,6 +352,11 @@ test('plain repo depth discovery stops at the framed flush, even across chunks',
 	expect(await (await post(encodeGitPktLine('done\n')))!.text()).toBe(
 		boundaries + pack,
 	)
+	expect(upstream).toHaveBeenCalledTimes(2)
+	for (const [url, init] of upstream.mock.calls) {
+		expect(String(url)).toBe(artifactsRemote + '/git-upload-pack')
+		expect(init?.method).toBe('POST')
+	}
 })
 
 test('the headers deadline cancels a stalled upload-pack negotiation read', async () => {
@@ -343,7 +392,6 @@ test('the headers deadline cancels a stalled upload-pack negotiation read', asyn
 
 test('proxy forwards gzip-encoded upload-pack requests to Artifacts decoded', async () => {
 	resetMocks()
-	seedPlainRepo()
 	const fetchRequest =
 		'0014command=fetch\n0001' +
 		Array.from(
@@ -351,19 +399,10 @@ test('proxy forwards gzip-encoded upload-pack requests to Artifacts decoded', as
 			(_, index) => `0032want ${index.toString(16).padStart(40, '0')}\n`,
 		).join('') +
 		'0009done\n0000'
-	const seen: Array<{ encoding: string | null; body: string }> = []
-	using _server = createMswNodeServer([
-		http.post(`${artifactsRemote}/git-upload-pack`, async ({ request }) => {
-			seen.push({
-				encoding: request.headers.get('Content-Encoding'),
-				body: await request.text(),
-			})
-			return HttpResponse.text('000dpackfile\n0000', {
-				status: 200,
-				headers: { 'Content-Type': 'application/x-git-upload-pack-result' },
-			})
-		}),
-	])
+	await using upstream = await servePlainRepo(
+		'git-upload-pack',
+		'000dpackfile\n0000',
+	)
 	const gzipped = await new Response(
 		new Blob([fetchRequest])
 			.stream()
@@ -387,7 +426,13 @@ test('proxy forwards gzip-encoded upload-pack requests to Artifacts decoded', as
 	)
 	expect(response!.status).toBe(200)
 	expect(await response!.text()).toBe('000dpackfile\n0000')
-	expect(seen).toEqual([{ encoding: null, body: fetchRequest }])
+	expect(upstream.calls).toEqual([
+		{
+			authorization: `Bearer ${artifactToken}`,
+			encoding: undefined,
+			body: fetchRequest,
+		},
+	])
 
 	const rejected = await handlePlainRepoGitHttpRequest(
 		new Request(
@@ -404,24 +449,13 @@ test('proxy forwards gzip-encoded upload-pack requests to Artifacts decoded', as
 		testEnv(),
 	)
 	expect(rejected!.status).toBe(415)
-	expect(seen).toHaveLength(1)
+	expect(upstream.calls).toHaveLength(1)
 })
 
 test('proxy forwards a gzip-encoded receive-pack body decoded', async () => {
 	resetMocks()
-	seedPlainRepo()
 	const packResult = '000eunpack ok\n0000'
-	const received: Array<string> = []
-	using _server = createMswNodeServer([
-		http.post(`${artifactsRemote}/git-receive-pack`, async ({ request }) => {
-			expect(request.headers.get('Content-Encoding')).toBeNull()
-			received.push(await request.text())
-			return HttpResponse.text(packResult, {
-				status: 200,
-				headers: { 'Content-Type': 'application/x-git-receive-pack-result' },
-			})
-		}),
-	])
+	await using upstream = await servePlainRepo('git-receive-pack', packResult)
 	const gzipped = await new Response(
 		new Blob(['PACK-OK']).stream().pipeThrough(new CompressionStream('gzip')),
 	).arrayBuffer()
@@ -442,17 +476,17 @@ test('proxy forwards a gzip-encoded receive-pack body decoded', async () => {
 	)
 	expect(response!.status).toBe(200)
 	expect(await response!.text()).toBe(packResult)
-	expect(received).toEqual(['PACK-OK'])
+	expect(upstream.calls[0]?.encoding).toBeUndefined()
+	expect(upstream.calls.map((call) => call.body)).toEqual(['PACK-OK'])
 })
 
 test('proxy does not claim busy for unrelated upstream errors', async () => {
 	resetMocks()
-	seedPlainRepo()
-	using _server = createMswNodeServer([
-		http.post(`${artifactsRemote}/git-receive-pack`, () =>
-			HttpResponse.text('internal blowup', { status: 500 }),
-		),
-	])
+	await using _upstream = await servePlainRepo(
+		'git-receive-pack',
+		'internal blowup',
+		500,
+	)
 	const response = await handlePlainRepoGitHttpRequest(
 		new Request(
 			`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
@@ -502,7 +536,8 @@ test('proxy requires auth and 404s unknown repos', async () => {
 
 test('proxy keeps working after promote flips entity_kind to package', async () => {
 	resetMocks()
-	seedPlainRepo()
+	const packResult = '000eunpack ok\n0000'
+	await using upstream = await servePlainRepo('git-receive-pack', packResult)
 	getEntitySourceById.mockResolvedValue({
 		id: sourceId,
 		user_id: ownerIdFromStored('owner-1'),
@@ -518,20 +553,7 @@ test('proxy keeps working after promote flips entity_kind to package', async () 
 		created_at: '2026-01-01T00:00:00.000Z',
 		updated_at: '2026-01-02T00:00:00.000Z',
 	})
-	const packResult = '000eunpack ok\n0000'
-	using _server = createMswNodeServer([
-		http.post(`${artifactsRemote}/git-receive-pack`, async ({ request }) => {
-			expect(request.headers.get('Authorization')).toBe(
-				`Bearer ${artifactToken}`,
-			)
-			return HttpResponse.text(packResult, {
-				status: 200,
-				headers: {
-					'Content-Type': 'application/x-git-receive-pack-result',
-				},
-			})
-		}),
-	])
+
 	const response = await handlePlainRepoGitHttpRequest(
 		new Request(
 			`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
@@ -547,13 +569,13 @@ test('proxy keeps working after promote flips entity_kind to package', async () 
 		testEnv(),
 	)
 	expect(response).not.toBeNull()
+	expect(upstream.calls[0]?.authorization).toBe(`Bearer ${artifactToken}`)
 	expect(response!.status).toBe(200)
 	expect(await response!.text()).toBe(packResult)
 })
 
 test('a full git ceiling answers 429, and a forged token never spends the org allowance', async () => {
 	resetMocks()
-	seedPlainRepo()
 	consoleWarn.mockImplementation(() => {})
 	const env = {
 		...testEnv(),
@@ -575,15 +597,10 @@ test('a full git ceiling answers 429, and a forged token never spends the org al
 			mode: 'record',
 		})
 	}
-	using _server = createMswNodeServer([
-		http.get(`${artifactsRemote}/info/refs`, ({ request }) =>
-			request.headers.get('Authorization')?.includes('forged')
-				? HttpResponse.text('Unauthorized', { status: 401 })
-				: HttpResponse.text('001e# service=git-upload-pack\n0000', {
-						status: 200,
-					}),
-		),
-	])
+	await using _upstream = await servePlainRepo(
+		'info/refs',
+		'001e# service=git-upload-pack\n0000',
+	)
 	const infoRefs = (token: string) =>
 		handlePlainRepoGitHttpRequest(
 			new Request(
@@ -609,18 +626,10 @@ test('a full git ceiling answers 429, and a forged token never spends the org al
 
 test('repeated rejected tokens answer 429 before the source lookup and upstream call', async () => {
 	resetMocks()
-	seedPlainRepo()
-	let upstreamCalls = 0
-	using _server = createMswNodeServer([
-		http.get(`${artifactsRemote}/info/refs`, ({ request }) => {
-			upstreamCalls += 1
-			return request.headers.get('Authorization')?.includes('forged')
-				? HttpResponse.text('Unauthorized', { status: 401 })
-				: HttpResponse.text('001e# service=git-upload-pack\n0000', {
-						status: 200,
-					})
-		}),
-	])
+	await using upstream = await servePlainRepo(
+		'info/refs',
+		'001e# service=git-upload-pack\n0000',
+	)
 	const env = testEnv()
 	const infoRefs = (token: string, ip: string) =>
 		handlePlainRepoGitHttpRequest(
@@ -655,7 +664,7 @@ test('repeated rejected tokens answer 429 before the source lookup and upstream 
 		)
 	}
 	const lookupsBefore = getEntitySourceById.mock.calls.length
-	const upstreamBefore = upstreamCalls
+	const upstreamBefore = upstream.calls.length
 	const refused = await infoRefs('forged-final', '198.51.100.2')
 	expect(refused!.status).toBe(429)
 	expect(refused!.headers.get('Retry-After')).toBe(
@@ -664,7 +673,7 @@ test('repeated rejected tokens answer 429 before the source lookup and upstream 
 	// Even a valid token from the throttled address waits out the window.
 	expect((await infoRefs(artifactToken, '198.51.100.2'))!.status).toBe(429)
 	expect(getEntitySourceById.mock.calls.length).toBe(lookupsBefore)
-	expect(upstreamCalls).toBe(upstreamBefore)
+	expect(upstream.calls.length).toBe(upstreamBefore)
 
 	// Another address keeps working.
 	expect((await infoRefs(artifactToken, '198.51.100.3'))!.status).toBe(200)

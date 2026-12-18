@@ -243,3 +243,34 @@ test('collectReportStatusOkRefs reads sideband-wrapped ok lines', () => {
 	const body = concat(encodeGitPktLineBytes(framed), encodeGitFlushPktBytes())
 	expect([...collectReportStatusOkRefs(body)]).toEqual(['refs/heads/main'])
 })
+
+test('only complete, successful reports confirm a ref across sideband boundaries', () => {
+	const ref = 'refs/heads/main'
+	const report = concat(
+		encodeGitPktLineBytes('unpack ok\n'),
+		encodeGitPktLineBytes('ok ' + ref + '\n'),
+		encodeGitFlushPktBytes(),
+	)
+	const side = (band: number, payload: Uint8Array) =>
+		encodeGitPktLineBytes(concat(new Uint8Array([band]), payload))
+	expect([
+		...collectReportStatusOkRefs(
+			concat(
+				side(1, report.slice(0, 19)),
+				side(2, new Uint8Array([5])),
+				side(1, report.slice(19)),
+				encodeGitFlushPktBytes(),
+			),
+		),
+	]).toEqual([ref])
+	expect(collectReportStatusOkRefs(report.slice(0, -1)).size).toBe(0)
+	expect(
+		collectReportStatusOkRefs(
+			concat(
+				side(1, report),
+				side(3, new Uint8Array([5])),
+				encodeGitFlushPktBytes(),
+			),
+		).size,
+	).toBe(0)
+})

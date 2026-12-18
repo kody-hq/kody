@@ -1,9 +1,8 @@
 /**
  * Platform Stripe billing webhook processing (not package inbound webhooks).
  *
- * Verifies Stripe-Signature against STRIPE_WEBHOOK_SECRET, processes the event
- * (handlers are idempotent), then records the event id so later deliveries can
- * short-circuit as duplicates. Failures do not insert, so Stripe can retry.
+ * Verify the raw delivery, then claim the event before entering the handlers.
+ * Handlers remain idempotent for retries after an interrupted delivery.
  */
 import { advancePlanTransferForCheckoutSession } from './plan-transfer.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -20,7 +19,6 @@ import {
 import { waitUntil } from 'cloudflare:workers'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { sendPaymentFailedEmail } from '#app/user-account-emails.ts'
-import { readSignupOrgSlug } from '#worker/orgs/signup-org-slug.ts'
 import { isBillingConfigured } from './billing-config.ts'
 import { recordCheckoutFunnelEvent } from '#worker/identity/onboarding-funnel.ts'
 import {
@@ -98,32 +96,41 @@ function readStringField(
 	return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
-/**
- * Records a successfully processed event. UNIQUE conflict means another
- * delivery already finished the same event — treat as duplicate success.
- */
-async function recordStripeWebhookEvent(input: {
-	env: Env
-	eventId: string
-	eventType: string
-	now?: Date
-}): Promise<'recorded' | 'duplicate'> {
-	const now = input.now ?? new Date()
-	try {
-		await input.env.APP_DB.prepare(
-			`INSERT INTO stripe_webhook_events (event_id, event_type, processed_at)
-			 VALUES (?, ?, ?)`,
+const stripeDeliveryLeaseMs = 5 * 60 * 1000
+
+// Acknowledging an in-flight event could lose it if its worker stops. A
+// retry may take over after the lease expires. Completed rows never qualify.
+async function claimStripeDelivery(
+	db: D1Database,
+	event: { id: string; type: string },
+	now: Date,
+) {
+	const processingId = crypto.randomUUID()
+	const result = await db
+		.prepare(
+			`INSERT INTO stripe_webhook_events (event_id, event_type, processed_at, processing_id)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(event_id) DO UPDATE SET
+         processed_at = excluded.processed_at, processing_id = excluded.processing_id
+       WHERE stripe_webhook_events.processing_id IS NOT NULL
+         AND stripe_webhook_events.processed_at <= ?`,
 		)
-			.bind(input.eventId, input.eventType, now.toISOString())
-			.run()
-		return 'recorded'
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error)
-		if (/UNIQUE constraint failed/i.test(message)) {
-			return 'duplicate'
-		}
-		throw error
-	}
+		.bind(
+			event.id,
+			event.type,
+			now.toISOString(),
+			processingId,
+			new Date(now.valueOf() - stripeDeliveryLeaseMs).toISOString(),
+		)
+		.run()
+	if (result.meta.changes === 1) return { processingId }
+	const done = await db
+		.prepare(
+			'SELECT 1 FROM stripe_webhook_events WHERE event_id = ? AND processing_id IS NULL',
+		)
+		.bind(event.id)
+		.first()
+	return { processingId: null, duplicate: !!done }
 }
 
 async function handleCheckoutSessionCompleted(input: {
@@ -365,9 +372,7 @@ async function handleInvoicePaymentFailed(input: {
 			sendOne: async (recipient) => {
 				await sendPaymentFailedEmail({
 					env: input.env,
-					email: recipient.email,
-					userId: recipient.userId,
-					orgSlug: await readSignupOrgSlug(input.env.APP_DB, orgId),
+					...recipient,
 					day,
 				})
 			},
@@ -606,6 +611,17 @@ export async function handleStripeWebhookRequest(input: {
 	}
 
 	const event = parsedEvent.value
+	const db = input.env.APP_DB
+	const claim = await claimStripeDelivery(db, event, input.now ?? new Date())
+	const busy = {
+		status: 503,
+		body: { ok: false, error: 'Stripe webhook processing in progress.' },
+	}
+	if (claim.processingId === null) {
+		return claim.duplicate
+			? { status: 200, body: { ok: true, duplicate: true } }
+			: busy
+	}
 	try {
 		await processStripeWebhookEvent({
 			env: input.env,
@@ -614,6 +630,12 @@ export async function handleStripeWebhookRequest(input: {
 			now: input.now,
 		})
 	} catch (error) {
+		await db
+			.prepare(
+				'DELETE FROM stripe_webhook_events WHERE event_id = ? AND processing_id = ?',
+			)
+			.bind(event.id, claim.processingId)
+			.run()
 		console.error('stripe_webhook_process_failed', {
 			eventId: event.id,
 			eventType: event.type,
@@ -625,15 +647,12 @@ export async function handleStripeWebhookRequest(input: {
 		}
 	}
 
-	const record = await recordStripeWebhookEvent({
-		env: input.env,
-		eventId: event.id,
-		eventType: event.type,
-		now: input.now,
-	})
-	if (record === 'duplicate') {
-		return { status: 200, body: { ok: true, duplicate: true } }
-	}
-
+	const finished = await db
+		.prepare(
+			'UPDATE stripe_webhook_events SET processed_at = ?, processing_id = NULL WHERE event_id = ? AND processing_id = ?',
+		)
+		.bind((input.now ?? new Date()).toISOString(), event.id, claim.processingId)
+		.run()
+	if (finished.meta.changes !== 1) return busy
 	return { status: 200, body: { ok: true } }
 }

@@ -5,12 +5,19 @@ import {
 	deleteStaleFollowRecentUpdates,
 	hasAppDb,
 	listDueFollowPushPending,
+	loadFollowMaintenanceProgress,
+	savePendingCursor,
 } from './repo.ts'
 import {
 	followPauseRetentionMs,
 	followPushWindowMs,
 	followRecentUpdatesRetentionMs,
 } from './types.ts'
+
+// Limit both parsed commit payloads in memory and sequential deliveries.
+// Persisting the last attempt prevents repeated failures starving later rows.
+const pushPageSize = 20
+const pushTickLimit = 100
 
 /**
  * Every cron tick: flush push windows that have been open for five minutes,
@@ -30,17 +37,31 @@ export async function runFollowMaintenance(input: {
 	const cutoff = new Date(
 		input.now.getTime() - followPushWindowMs,
 	).toISOString()
-	const due = await listDueFollowPushPending(input.env.APP_DB, cutoff)
-	let flushed = 0
-	for (const pending of due) {
-		const ok = await flushPendingWindow({ env: input.env, pending })
-		if (!ok) continue
-		const deleted = await deleteFollowPushPendingIfUnchanged(
-			input.env.APP_DB,
-			pending,
-		)
-		if (deleted) flushed += 1
+	const db = input.env.APP_DB
+	const progress = await loadFollowMaintenanceProgress(db)
+	let after = {
+		windowStartedAt: progress.pending_since,
+		targetKind: progress.pending_kind,
+		targetId: progress.pending_id,
 	}
+	let flushed = 0
+	let attempted = 0
+	while (attempted < pushTickLimit) {
+		const page = await listDueFollowPushPending(db, cutoff, after, pushPageSize)
+		for (const pending of page) {
+			after = {
+				windowStartedAt: pending.windowStartedAt,
+				targetKind: pending.targetKind,
+				targetId: pending.targetId,
+			}
+			attempted++
+			if (!(await flushPendingWindow({ env: input.env, pending }))) continue
+			if (await deleteFollowPushPendingIfUnchanged(db, pending)) flushed++
+		}
+		if (page.length < pushPageSize) break
+	}
+	if (attempted >= pushTickLimit || progress.pending_since)
+		await savePendingCursor(db, attempted >= pushTickLimit ? after : null)
 	const pauseCutoff = new Date(
 		input.now.getTime() - followPauseRetentionMs,
 	).toISOString()
@@ -53,6 +74,8 @@ export async function runFollowMaintenance(input: {
 		new Date(
 			input.now.getTime() - followRecentUpdatesRetentionMs,
 		).toISOString(),
+		progress,
+		input.now,
 	)
 	return { flushed, pausedDeleted, recentUpdatesDeleted }
 }

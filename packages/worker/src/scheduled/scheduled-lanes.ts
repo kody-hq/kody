@@ -5,6 +5,7 @@ import { checkAppDbStorageAndAlert } from '#worker/app-db-storage-alert.ts'
 import { checkD1ReplicaReadsAndAlert } from '#worker/d1-replica-read-alert.ts'
 import { checkVectorizeAccountsAndAlert } from '#worker/vectorize/vectorize-account-alert.ts'
 import { reconcileSecondAgentStandardGifts } from '#worker/entitlements/second-agent-gift-reconciliation.ts'
+import { applySecondAgentGiftInvoiceCredits } from '#worker/entitlements/second-agent-gift-invoice-credit.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
 	applyPacedRestoreDrillSentryScope,
@@ -156,6 +157,12 @@ export async function runScheduledLane(input: {
 			})
 		case 'second_agent_gift_reconciliation':
 			return reconcileSecondAgentStandardGifts({
+				env: input.env,
+				now: input.scheduledAt,
+			})
+		case 'second_agent_gift_invoice_credits':
+			if (!input.env.STRIPE_SECRET_KEY?.trim()) return null
+			return applySecondAgentGiftInvoiceCredits({
 				env: input.env,
 				now: input.scheduledAt,
 			})

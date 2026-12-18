@@ -148,6 +148,7 @@ export const startupBundles: ReadonlyArray<StartupBundleSpec> = [
 		entryFile: 'platform-worker.js',
 		bundler: 'wrangler',
 		forbiddenSources: [
+			'/node_modules/@univerjs/',
 			...sharedDeferredGuideSources,
 			oauthProviderPackageSourcePath,
 			'/packages/worker/src/package-runtime/rewrite-inlined-local-runtime.ts',
@@ -168,6 +169,7 @@ export const startupBundles: ReadonlyArray<StartupBundleSpec> = [
 		bundler: 'wrangler',
 		localizeMigrationsForDryRun: true,
 		forbiddenSources: [
+			'/node_modules/@univerjs/',
 			...sharedDeferredGuideSources,
 			'/packages/worker/src/repo/repo-session-do.ts',
 			oauthProviderPackageSourcePath,
@@ -550,7 +552,7 @@ async function inspectViteOriginStartupBundle(
 		buildDir: build.outDir,
 	})
 	console.log(
-		`${definition.name} homepage client JS: ${String(clientBudget.bytes)} / ${String(clientBudget.budgetBytes)} bytes (${clientBudget.asset})`,
+		`${definition.name} homepage client JS: ${String(clientBudget.bytes)} / ${String(clientBudget.budgetBytes)} bytes (${clientBudget.asset}), ${clientBudget.totalGzipBytes} / ${clientBudget.totalGzipBudgetBytes} total gzip bytes`,
 	)
 	return {
 		name: definition.name,

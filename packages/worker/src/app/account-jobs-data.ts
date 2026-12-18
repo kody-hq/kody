@@ -2,13 +2,9 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { boundOrgSlugForUrls } from '#universal/community-links.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
-import {
-	buildJobInspectionOutput,
-	buildJobManagerDebugOutput,
-} from '#mcp/capabilities/jobs/shared.ts'
+import { buildJobInspectionOutput } from '#mcp/capabilities/jobs/shared.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
-import { findJob, inspectJobsForUser, listJobs } from '#worker/jobs/inspect.ts'
-import type { JobManagerDebugState } from '#worker/jobs/manager-client.ts'
+import { findJob, listJobs } from '#worker/jobs/inspect.ts'
 import {
 	packageIdFromJobId,
 	requirePackageIdFromJobId,
@@ -17,9 +13,7 @@ import type { JobSchedule, JobView } from '#worker/jobs/types.ts'
 import { listSavedPackagesByIds } from '#worker/package-registry/repo.ts'
 import { listRunRecords } from '#worker/run-records/service.ts'
 import { jobRunTriggerFromRecord } from '#worker/run-records/types.ts'
-import type { HighlightedCode } from '#universal/highlighted-code.ts'
 import { highlightJsonValue } from '#app/highlight-code.ts'
-import type { ServerTimingEntry } from '#worker/server-timing.ts'
 
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
@@ -60,72 +54,8 @@ export type AccountJobRecentRun = {
 	trigger: string
 }
 
-type AccountJobSchedule = JobSchedule
-
-type AccountJobDetail = AccountJobListItem & {
-	params: Record<string, unknown> | null
-	paramsHighlighted?: HighlightedCode
-	schedule: AccountJobSchedule
-	lastRunError: string | null
-	lastDurationMs: number | null
-	recentRuns: Array<AccountJobRecentRun>
-	storageId: string
-	sourceId: string
-	publishedCommit: string | null
-	createdAt: string
-	updatedAt: string
-}
-
-type AccountJobsAlarm = {
-	bindingAvailable: boolean
-	status: JobManagerDebugState['status']
-	storedUserId: string | null
-	alarmScheduledFor: string | null
-	nextRunnableJobId: string | null
-	nextRunnableRunAt: string | null
-	alarmInSync: boolean | null
-}
-
-export type AccountJobsLoaderData = {
-	ok: true
-	username: string
-	/** True when the bound org is a team workspace (not the viewer's personal org). */
-	teamOrg: boolean
-	jobs: Array<AccountJobListItem>
-	/** 1-based page of {@link accountJobsPageSize} jobs, enabled first. */
-	page: number
-	pageSize: number
-	hasNextPage: boolean
-	selectedJob: AccountJobDetail | null
-	selectedJobId: string | null
-	alarm?: AccountJobsAlarm
-}
-
-const accountJobsBasePath = '/account/jobs'
 const recentRunsLimit = 20
 const accountJobsPageSize = 100
-
-export function readAccountJobsSelectedJobId(
-	requestUrl: string,
-	pathJobId?: string,
-) {
-	if (pathJobId?.trim()) return pathJobId.trim()
-	const url = new URL(requestUrl, 'http://localhost')
-	const detailPrefix = `${accountJobsBasePath}/`
-	if (url.pathname.startsWith(detailPrefix)) {
-		const segment = url.pathname.slice(detailPrefix.length)
-		if (segment && !segment.includes('/')) {
-			try {
-				const jobId = decodeURIComponent(segment)
-				if (jobId) return jobId
-			} catch {
-				if (segment) return segment
-			}
-		}
-	}
-	const selected = url.searchParams.get('selected')?.trim()
-	return selected ? selected : null
-}
 
 function toListItem(
 	job: JobView,
@@ -180,40 +110,19 @@ async function loadRecentRunsForJob(input: {
 	}))
 }
 
-async function toDetail(input: {
-	env: Env
-	userId: OwnerId
+async function toJobPageDetail(input: {
 	job: JobView
 	packagesById: Promise<ReadonlyMap<string, { name: string; kodyId: string }>>
-	includeExtras?: boolean
-	serverTiming?: Array<ServerTimingEntry>
-}): Promise<AccountJobDetail> {
+}) {
 	const inspection = buildJobInspectionOutput(input.job)
-	const params =
-		input.includeExtras === false ? null : (input.job.params ?? null)
-	const [packagesById, recentRuns, paramsHighlighted] = await Promise.all([
-		input.packagesById,
-		input.includeExtras === false
-			? []
-			: loadRecentRunsForJob({
-					env: input.env,
-					userId: input.userId,
-					jobId: input.job.id,
-				}),
-		params
-			? highlightJsonValue(input.env, params, {
-					serverTiming: input.serverTiming,
-				})
-			: undefined,
-	])
+	const packagesById = await input.packagesById
 	return {
 		...toListItem(input.job, packagesById, inspection),
-		params,
-		paramsHighlighted,
+		hasParams: input.job.params != null,
 		schedule: input.job.schedule,
 		lastRunError: input.job.lastRunError ?? null,
 		lastDurationMs: input.job.lastDurationMs ?? null,
-		recentRuns,
+		recentRuns: [] as Array<AccountJobRecentRun>,
 		storageId: input.job.storageId,
 		sourceId: input.job.sourceId,
 		publishedCommit: input.job.publishedCommit,
@@ -222,23 +131,10 @@ async function toDetail(input: {
 	}
 }
 
-function toAlarm(state: JobManagerDebugState): AccountJobsAlarm {
-	const debug = buildJobManagerDebugOutput(state, { kind: 'all' })
-	return {
-		bindingAvailable: debug.binding_available,
-		status: debug.status,
-		storedUserId: debug.stored_user_id,
-		alarmScheduledFor: debug.alarm_scheduled_for,
-		nextRunnableJobId: debug.next_runnable_job_id,
-		nextRunnableRunAt: debug.next_runnable_run_at,
-		alarmInSync: debug.alarm_in_sync,
-	}
-}
-
-function loadJobPackageLabels(
+export function loadJobPackageLabels(
 	env: Env,
 	userId: OwnerId,
-	jobs: ReadonlyArray<JobView>,
+	jobs: ReadonlyArray<Pick<JobView, 'id'>>,
 ) {
 	const packageIds = [
 		...new Set(
@@ -285,8 +181,6 @@ export async function loadAccountJobList(input: {
 		labels,
 		selected
 			? toJobPageDetail({
-					env: input.env,
-					userId,
 					job: selected,
 					packagesById: labels,
 				})
@@ -313,20 +207,9 @@ export async function loadAccountJobDetail(input: {
 	const job = await findJob({ env: input.env, userId, jobId: input.jobId })
 	if (!job) return null
 	return toJobPageDetail({
-		env: input.env,
-		userId,
 		job,
 		packagesById: loadJobPackageLabels(input.env, userId, [job]),
 	})
-}
-
-async function toJobPageDetail(input: Parameters<typeof toDetail>[0]) {
-	const {
-		params: _params,
-		paramsHighlighted: _highlighted,
-		...detail
-	} = await toDetail({ ...input, includeExtras: false })
-	return { ...detail, hasParams: input.job.params != null }
 }
 
 export async function loadAccountJobParams(input: {
@@ -357,62 +240,4 @@ export async function loadAccountJobRecentRuns(input: {
 	return job
 		? loadRecentRunsForJob({ env: input.env, userId, jobId: job.record.id })
 		: null
-}
-
-/** Load one page of jobs and the selected job's details, even off-page. */
-export async function loadAccountJobsData(input: {
-	env: Env
-	user: AuthenticatedUser
-	selectedJobId: string | null
-	/** 1-based; defaults to the first page. */
-	page?: number
-	serverTiming?: Array<ServerTimingEntry>
-}): Promise<AccountJobsLoaderData> {
-	const userId = input.user.request.org.id
-	const personalId = personalOrgIdForPerson(input.user.mcpUser)
-	const teamOrg = userId !== personalId
-	const selectedJobId = input.selectedJobId
-	const page = Math.max(1, Math.floor(input.page ?? 1))
-	const inspection = await inspectJobsForUser({
-		env: input.env,
-		userId,
-		limit: accountJobsPageSize + 1,
-		offset: (page - 1) * accountJobsPageSize,
-		includeJobId: selectedJobId,
-	})
-	const jobs = inspection.jobs.slice(0, accountJobsPageSize)
-	const selectedRecord = selectedJobId
-		? (jobs.find((job) => job.id === selectedJobId) ??
-			inspection.includedJob ??
-			null)
-		: null
-	const packagesRead = loadJobPackageLabels(
-		input.env,
-		userId,
-		selectedRecord ? [...jobs, selectedRecord] : jobs,
-	)
-	const [packagesById, selectedJob] = await Promise.all([
-		packagesRead,
-		selectedRecord
-			? toDetail({
-					env: input.env,
-					userId,
-					job: selectedRecord,
-					packagesById: packagesRead,
-					serverTiming: input.serverTiming,
-				})
-			: null,
-	])
-	return {
-		ok: true,
-		username: boundOrgSlugForUrls(input.user),
-		teamOrg,
-		jobs: jobs.map((job) => toListItem(job, packagesById)),
-		page,
-		pageSize: accountJobsPageSize,
-		hasNextPage: inspection.jobs.length > accountJobsPageSize,
-		selectedJob,
-		selectedJobId,
-		alarm: toAlarm(inspection.alarm),
-	}
 }

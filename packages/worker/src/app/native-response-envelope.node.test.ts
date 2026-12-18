@@ -198,3 +198,27 @@ test('the HyperFrames presenter wrapper can embed its opaque host without broade
 		}
 	}
 })
+
+test('first-party documents allow only the reviewed scripts and this request nonce', () => {
+	const policy = missing('GET', 'text/html').headers.get(
+		'Content-Security-Policy',
+	)
+	const directives = policy?.split(';').map((d) => d.trim().split(/\s+/))
+	expect(
+		directives?.filter(
+			(d) =>
+				d[0] === 'script-src' ||
+				d[0] === 'script-src-elem' ||
+				d[0] === 'script-src-attr',
+		),
+	).toEqual([
+		[
+			'script-src',
+			"'self'",
+			"'nonce-request-nonce'",
+			'https://cdn.usefathom.com',
+			'https://static.cloudflareinsights.com',
+			'https://challenges.cloudflare.com',
+		],
+	])
+})

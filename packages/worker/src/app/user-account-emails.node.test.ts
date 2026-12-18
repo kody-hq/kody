@@ -18,6 +18,9 @@ vi.mock('#app/email/cloudflare-email.ts', () => ({
 
 const {
 	sendBillingSuccessEmail,
+	sendCreditAutoRefilledEmail,
+	sendCreditMonthlyCapEmail,
+	sendCreditLowBalanceEmail,
 	sendPastDueEmail,
 	sendPaymentFailedEmail,
 	userAccountEmailKvKey,
@@ -79,6 +82,7 @@ function billingSuccess(env: Env, userId: string) {
 		env,
 		email: 'ada@example.com',
 		userId: ownerIdFromStored(userId),
+		orgId: 'org-ada',
 		orgSlug: 'ada',
 		planLabel: 'Pro',
 	})
@@ -104,10 +108,10 @@ test('account emails claim once per kind and skip when KV or sender is missing',
 	expect(payload.html).toContain('Welcome to Pro')
 	expect(payload.text).toContain('/@ada/-/billing')
 	expect(
-		store.get(`account-email-user:v1:${userId}:billing_success:pro`),
+		store.get(`account-email-user:v2:org-ada:${userId}:billing_success:pro`),
 	).toEqual(expect.stringMatching(/^\d+$/))
 	expect(puts[0]?.key).toBe(
-		`account-email-user:v1:${userId}:billing_success:pro`,
+		`account-email-user:v2:org-ada:${userId}:billing_success:pro`,
 	)
 	expect(puts[0]?.options?.expirationTtl).toBe(accountEmailClaimTtlSeconds)
 
@@ -119,6 +123,7 @@ test('account emails claim once per kind and skip when KV or sender is missing',
 		env,
 		email: 'ada@example.com',
 		userId: ownerIdFromStored('user-1'),
+		orgId: 'org-ada',
 		orgSlug: 'ada',
 	}
 	expect(await sendPaymentFailedEmail({ ...user, day: '2026-08-29' })).toBe(
@@ -147,6 +152,7 @@ test('account emails reserve the KV claim before sending and release it on send 
 			env,
 			email: 'ada@example.com',
 			userId: ownerIdFromStored('user-claim'),
+			orgId: 'org-ada',
 			orgSlug: 'ada',
 			day: '2026-08-29',
 		}),
@@ -162,6 +168,7 @@ test('account emails reserve the KV claim before sending and release it on send 
 			env,
 			email: 'ada@example.com',
 			userId: ownerIdFromStored('user-claim'),
+			orgId: 'org-ada',
 			orgSlug: 'ada',
 			planLabel: 'Pro',
 		}),
@@ -173,10 +180,58 @@ test('account emails reserve the KV claim before sending and release it on send 
 	expect(
 		store.get(
 			userAccountEmailKvKey({
+				orgId: 'org-ada',
 				userId: ownerIdFromStored('user-claim'),
 				kind: 'billing_success',
 				suffix: 'pro',
 			}),
 		),
 	).toBeUndefined()
+})
+
+test('billing and credit notices deduplicate by organization and link to its current slug', async () => {
+	const { kv, store } = createKv()
+	const env = createEnv(kv)
+	sendCloudflareEmail.mockClear().mockResolvedValue({ ok: true })
+	const day = '2026-08-29'
+	async function send(orgId: string, orgSlug: string) {
+		const to = {
+			env,
+			userId: ownerIdFromStored('person-ada'),
+			email: 'ada@example.com',
+			orgId,
+			orgSlug,
+		}
+		return [
+			await sendBillingSuccessEmail({ ...to, planLabel: 'Pro' }),
+			await sendPaymentFailedEmail({ ...to, day }),
+			await sendPastDueEmail({ ...to, day }),
+			await sendCreditAutoRefilledEmail({
+				...to,
+				paymentIntentId: 'pi-' + orgId,
+				amountCents: 500,
+				balanceMicroUsd: 5000000,
+			}),
+			await sendCreditMonthlyCapEmail({ ...to, month: day.slice(0, 7) }),
+			await sendCreditLowBalanceEmail({
+				...to,
+				balanceMicroUsd: 500000,
+				now: new Date(day),
+			}),
+		]
+	}
+	for (const slug of ['team-east', 'team-west']) {
+		const orgId = 'org-' + slug
+		expect(await send(orgId, slug)).toEqual(Array(6).fill(true))
+		for (const [index, [, message]] of sendCloudflareEmail.mock.calls
+			.slice(-6)
+			.entries()) {
+			const link = '/@' + slug + '/-/' + (index < 3 ? 'billing' : 'credits')
+			expect(message.text).toContain(link)
+			expect(message.html).toContain(link)
+		}
+		expect(await send(orgId, slug + '-renamed')).toEqual(Array(6).fill(false))
+	}
+	expect(store.size).toBe(12)
+	expect(sendCloudflareEmail).toHaveBeenCalledTimes(12)
 })

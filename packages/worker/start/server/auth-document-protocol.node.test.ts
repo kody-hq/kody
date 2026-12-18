@@ -99,3 +99,23 @@ test('a missing human-check token redirects back to plain login without credenti
 		'/login?plain=1&redirectTo=%2Faccount%2Fsecurity&formError=human_check',
 	)
 })
+
+test.each<Record<string, string>>([
+	{},
+	{ Origin: 'https://other.test', 'Sec-Fetch-Site': 'same-origin' },
+	{ 'Sec-Fetch-Site': 'same-site', Referer: 'https://kody.test/login' },
+	{ Referer: 'https://other.test/login' },
+])(
+	'plain sign-in checks same-origin evidence before authentication',
+	async (headers) => {
+		authenticateWebsite.mockClear()
+		const request = new Request('https://kody.test/login', {
+			method: 'POST',
+			headers: new Headers(headers),
+			body: new URLSearchParams({ email: 'fixture@example.test' }),
+		})
+		const reply = await loginDocumentPost({ request })
+		expect(reply.status).toBe(403)
+		expect(authenticateWebsite).not.toHaveBeenCalled()
+	},
+)

@@ -1,5 +1,8 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi, type Mock } from 'vitest'
+import { expect, onTestFinished, test, vi, type Mock } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	aggregateUsageRollups,
 	analyticsEngineSqlRetryMaxAttempts,
@@ -31,6 +34,7 @@ function createFakeDb(
 	} = {},
 ) {
 	const rollups = input.existingRollups?.map((row) => ({ ...row })) ?? []
+	const rowids = new Map(rollups.map((row, i) => [row, i + 1]))
 	const batches: Array<Array<BoundStatement>> = []
 	const deletes: Array<BoundStatement> = []
 	const selects: Array<BoundStatement> = []
@@ -84,13 +88,24 @@ function createFakeDb(
 								selects.push({ sql, params })
 								return { results: input.systemEmailUsageRows ?? [] }
 							}
-							if (!sql.includes('SELECT user_id, metric FROM usage_rollups')) {
+							if (
+								!sql.includes('SELECT rowid,user_id,metric FROM usage_rollups')
+							) {
 								throw new Error(`Unsupported all query: ${sql}`)
 							}
 							return {
 								results: rollups
-									.filter((row) => row.month === params[0])
-									.map(({ user_id, metric }) => ({ user_id, metric })),
+									.filter(
+										(row) =>
+											row.month === params[0] &&
+											rowids.get(row)! > Number(params[1]),
+									)
+									.slice(0, Number(params[2]))
+									.map((row) => ({
+										user_id: row.user_id,
+										metric: row.metric,
+										rowid: rowids.get(row),
+									})),
 							}
 						},
 						async run() {
@@ -545,6 +560,50 @@ test('aggregateUsageRollups keeps existing rollups when the Analytics Engine res
 	expect(staleDeletes(deletes)).toHaveLength(0)
 	expect(batches).toHaveLength(0)
 	expect(rollups).toEqual(existingRollups)
+})
+
+test('monthly counters change only for corrections, reconcile both periods and page through stale keys', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	onTestFinished(() => sqlite.close())
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const db = createD1FromSqlite(sqlite, { maxBindings: 100 })
+	const id = 'owner'
+	sqlite
+		.prepare(
+			`INSERT INTO orgs(id,slug,plan,created_at,updated_at) VALUES (?,?,'free',?,?)`,
+		)
+		.run(id, id, midJuly.toISOString(), midJuly.toISOString())
+	const run = async (hour: number, current: number, prior: number) => {
+		using _fetch = fetchReplying(
+			dataReply(aeRow(id, 'execute', { event_count: current })),
+			dataReply(aeRow(id, 'execute', { event_count: prior })),
+		)
+		return aggregate(db, new Date(midJuly.getTime() + hour * 3_600_000))
+	}
+	await run(0, 4, 3)
+	const read = () =>
+		sqlite
+			.prepare(
+				'SELECT month,event_count,updated_at FROM usage_rollups WHERE user_id=? ORDER BY month',
+			)
+			.all(id)
+	const initial = read()
+	expect(initial.map((r) => r['event_count'])).toEqual([3, 4])
+	await run(1, 4, 3)
+	expect(read()).toEqual(initial)
+	sqlite.exec(`WITH RECURSIVE counter(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM counter WHERE n<501)
+ INSERT INTO usage_rollups(user_id,metric,month,event_count,updated_at)
+ SELECT 'owner','old-'||n,'2026-07',1,'2026-07-01' FROM counter`)
+	const correction = await run(2, 4, 5)
+	expect(correction).toMatchObject({ deletedRows: 501 })
+	expect(read()).toEqual([
+		{
+			month: '2026-06',
+			event_count: 5,
+			updated_at: new Date(midJuly.getTime() + 2 * 3_600_000).toISOString(),
+		},
+		initial[1],
+	])
 })
 
 test('aggregateUsageRollups batches large result sets and throws on SQL API errors', async () => {

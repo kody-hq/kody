@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { Readable } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
-import { Parser } from 'tar'
+import { entries as tarEntries } from 'tar'
 
 async function packageContentHash(
 	archive: Readable,
@@ -11,55 +10,48 @@ async function packageContentHash(
 ): Promise<string> {
 	const entries = new Map<string, string>()
 	const archiveHash = createHash('sha512')
-	const parser = new Parser({
-		strict: true,
-		onReadEntry(entry) {
-			if (
-				entry.type === 'Directory' ||
-				(ignoreSourceMaps && entry.path.endsWith('.map'))
-			) {
-				entry.resume()
-				return
+	async function* archiveBytes() {
+		for await (const chunk of archive) {
+			if (integrity) archiveHash.update(chunk)
+			yield chunk as Uint8Array
+		}
+	}
+	for await (const entry of tarEntries(archiveBytes(), { strict: true })) {
+		if (
+			entry.type === 'Directory' ||
+			(ignoreSourceMaps && entry.path.endsWith('.map'))
+		)
+			continue
+		if (entries.has(entry.path))
+			throw new Error(`Duplicate npm tar entry: ${entry.path}`)
+		const manifest = entry.path === 'package/package.json'
+		const runtimeMetadata = entry.path === 'package/dist/manifest.json'
+		const hash = createHash('sha256')
+		if (manifest || runtimeMetadata) {
+			// These small JSON documents are the only bodies normalized in memory.
+			if (entry.type !== 'File' || entry.size > 1024 * 1024)
+				throw new Error('Expected a regular npm metadata file up to 1 MiB.')
+			const metadata = JSON.parse(await entry.text())
+			if (manifest) {
+				delete metadata.version
+				delete metadata.kodyBuiltAt
+			} else {
+				delete metadata.sourceSha
 			}
-			const manifest = entry.path === 'package/package.json'
-			const runtimeMetadata = entry.path === 'package/dist/manifest.json'
-			const chunks: Array<Buffer> = []
-			const hash = createHash('sha256')
-			entry.on('data', (chunk: Buffer) => {
-				if (manifest || runtimeMetadata) chunks.push(chunk)
-				else hash.update(chunk)
-			})
-			entry.on('end', () => {
-				try {
-					if (entries.has(entry.path))
-						throw new Error(`Duplicate npm tar entry: ${entry.path}`)
-					if (manifest || runtimeMetadata) {
-						const metadata = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-						if (manifest) {
-							delete metadata.version
-							delete metadata.kodyBuiltAt
-						} else {
-							delete metadata.sourceSha
-						}
-						hash.update(JSON.stringify(metadata))
-					}
-					entries.set(
-						entry.path,
-						JSON.stringify([
-							entry.type,
-							entry.mode,
-							entry.linkpath,
-							hash.digest('hex'),
-						]),
-					)
-				} catch (error) {
-					parser.emit('error', error)
-				}
-			})
-		},
-	})
-	if (integrity) archive.on('data', (chunk) => archiveHash.update(chunk))
-	await pipeline(archive, parser)
+			hash.update(JSON.stringify(metadata))
+		} else {
+			for await (const chunk of entry.body) hash.update(chunk)
+		}
+		entries.set(
+			entry.path,
+			JSON.stringify([
+				entry.type,
+				entry.mode,
+				entry.linkpath,
+				hash.digest('hex'),
+			]),
+		)
+	}
 	if (integrity && `sha512-${archiveHash.digest('base64')}` !== integrity) {
 		throw new Error('Published npm tarball failed integrity verification.')
 	}

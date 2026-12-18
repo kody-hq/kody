@@ -36,7 +36,7 @@ import { DbProvider, useLiveQuery } from '@tanstack/react-db'
 import { CollaborativeTextEditor } from './collaborative-text-editor.tsx'
 import { FileRoomClient } from './file-room-client.ts'
 import { actorColor } from '#universal/collaboration-color.ts'
-import { WorkspacePageEditor } from './workspace-page-editor.tsx'
+import { WorkspacePageEditor } from './lazy-workspace-page-editor.tsx'
 import { WorkspacePresentationView } from './workspace-presentation-view.tsx'
 import { workspacePresentationMediaType } from '#universal/workspace-presentation.ts'
 import { WorkspaceWorkbookGrid } from './lazy-workspace-workbook-grid.tsx'
@@ -179,6 +179,12 @@ export default function CollaborativeFileView(props: {
 		</DbProvider>
 	)
 }
+// Age the presence labels without re-rendering the open editor on a timer.
+function PresenceClock({ children }: { children: () => ReactNode }) {
+	useNow(5_000)
+	return children()
+}
+
 function CollaborationView({
 	client,
 	...props
@@ -438,14 +444,6 @@ function CollaborationView({
 		return () => manager.destroy()
 	}, [client, props.mediaType])
 
-	const [tick, setTick] = useState(0)
-	useResourceLifetime(() => {
-		const timer = setInterval(() => setTick((n) => n + 1), 5_000)
-		return () => clearInterval(timer)
-	}, [])
-	void tick
-	// Re-render so presence ages stay current.
-	useNow(5_000)
 	const access = state.snapshot?.access
 	const live = new Map(
 		[...participants]
@@ -519,13 +517,7 @@ function CollaborationView({
 				})),
 			].map((p) => [p.id, p]),
 		).values(),
-	]
-		.filter((p) => p.id !== state.snapshot?.actor.id)
-		.sort(
-			(a, b) =>
-				Number(isActive(b.id)) - Number(isActive(a.id)) ||
-				b.lastSeen - a.lastSeen,
-		)
+	].filter((p) => p.id !== state.snapshot?.actor.id)
 	async function command(value: CommentCommand) {
 		try {
 			setError('')
@@ -788,286 +780,323 @@ function CollaborationView({
 		connecting: 'Connecting…',
 	}[state.status]
 	const toolbar = (
-		<div
-			data-file-presence=""
-			data-portal-mounted={!!toolbarHost}
-			css={{
-				display: 'flex',
-				alignItems: 'center',
-				gap: spacing.sm,
-				position: 'relative',
-			}}
-		>
-			<div
-				css={{
-					display: 'flex',
-					justifyContent: 'flex-end',
-					alignItems: 'center',
-					gap: spacing.sm,
-					flexShrink: 0,
-					width: `calc(${(desktopAvatarLimit + 1) * avatarSize}px + ${desktopAvatarLimit} * ${spacing.sm})`,
-					[mq.mobile]: {
-						width: `calc(${(mobileAvatarLimit + 1) * avatarSize}px + ${mobileAvatarLimit} * ${spacing.sm})`,
-						[`& > [data-presence-avatar]:nth-of-type(n+${mobileAvatarLimit + 1})`]:
-							{ display: 'none' },
-					},
-				}}
-			>
-				{actors.slice(0, desktopAvatarLimit).map((p) => {
-					const canJump = participantCanJump(p.id)
-					const active = isActive(p.id)
-					const mark =
-						p.actor.kind === 'agent'
-							? filePresenceMark(p.actor.clientKind)
-							: null
-					const name = mark?.label ?? p.actor.name
-					const label = `${name}, ${active ? (mark && p.actor.clientKind !== 'kody-cli' ? 'working now' : 'here now') : time(p.lastSeen)}`
-					return (
-						// oxlint-disable-next-line kody-custom/prefer-shared-button -- presence avatar chip
-						<button
-							key={p.id}
-							data-presence-avatar=""
-							aria-label={canJump ? `Jump to ${label}` : label}
-							title={canJump ? `Jump to ${name}` : label}
-							css={avatarButtonCss}
-							onClick={() => {
-								if (canJump && jumpToParticipant(p.id)) setPeople(false)
-								else setPeople(!people)
-							}}
-						>
-							<span
-								css={{
-									width: avatarSize,
-									height: avatarSize,
-									borderRadius: '50%',
-									display: 'grid',
-									placeItems: 'center',
-									background: colors.borderSubtle,
-									border: `1px solid ${active ? actorColor(p.id) : colors.border}`,
-									opacity: active ? 1 : participantOpacity(p.lastSeen),
-								}}
-							>
-								{mark
-									? renderIcon(mark.icon, { size: '1rem' })
-									: p.actor.name.slice(0, 1).toUpperCase()}
-							</span>
-							{active && (
-								<span
-									css={{
-										position: 'absolute',
-										bottom: 0,
-										right: 0,
-										width: 6,
-										height: 6,
-										borderRadius: '50%',
-										background: colors.primary,
-									}}
-								/>
-							)}
-						</button>
-					)
-				})}
-				{actors.length > 0 && (
-					<Button
-						variant="ghost"
-						size="xs"
-
-						aria-label="People and agents"
-						aria-expanded={people}
-						title="People and agents"
-						css={{ width: avatarSize, minWidth: avatarSize, paddingInline: 0 }}
-						onClick={() => setPeople(!people)}
-					>
-						<span css={{ [mq.mobile]: { display: 'none' } }}>
-							{presenceOverflowLabel(actors.length, desktopAvatarLimit)}
-						</span>
-						<span css={{ display: 'none', [mq.mobile]: { display: 'inline' } }}>
-							{presenceOverflowLabel(actors.length, mobileAvatarLimit)}
-						</span>
-					</Button>
-				)}
-			</div>
-			<span
-				role="status"
-				css={{ fontSize: typography.fontSize.xs, color: colors.textMuted }}
-			>
-				{state.message ? (
-					<Popover.Root>
-						<Popover.Trigger css={[ghostXsCss, { color: colors.danger }]}>
-							{renderIcon('warning-triangle', { size: '1rem' })}
-							{state.status === 'forbidden' ? 'Access changed' : 'Sync failed'}
-						</Popover.Trigger>
-						<Popover.Portal>
-							<Popover.Positioner
-								align="end"
-								sideOffset={6}
-								css={overlayPositionerCss}
-							>
-								<Popover.Popup
-									aria-label="File sync details"
-									css={{
-										...overlayPopupCss,
-										...stackCss('sm'),
-										width: 320,
-										padding: spacing.md,
-									}}
-								>
-									<p css={{ margin: 0 }}>{state.message}</p>
-									<div
-										css={{ display: 'flex', flexWrap: 'wrap', gap: spacing.xs }}
-									>
-										<Button
-											variant="ghost"
-											size="xs"
-											onClick={() => client.retry()}
-										>
-											Retry sync
-										</Button>
-										{props.canManageStorage &&
-											/storage|allowance|checkpoint/i.test(state.message) && (
-												<Popover.Close
-													css={ghostXsCss}
-													onClick={() => setStorageOpen(true)}
-												>
-													Storage settings
-												</Popover.Close>
-											)}
-										<Button
-											variant="ghost"
-											size="xs"
-
-											onClick={() => {
-												let draft = content
-												try {
-													draft = collaborativeContent(
-														client.doc,
-														props.mediaType,
-													)
-												} catch {}
-												const url = URL.createObjectURL(
-													new Blob([draft], { type: 'text/plain' }),
-												)
-												const link = document.createElement('a')
-												link.href = url
-												link.download = `${props.name}.draft`
-												link.click()
-												setTimeout(() => URL.revokeObjectURL(url), 1000)
-											}}
-										>
-											Download draft
-										</Button>
-									</div>
-								</Popover.Popup>
-							</Popover.Positioner>
-						</Popover.Portal>
-					</Popover.Root>
-				) : (
-					syncStatusLabel
-				)}
-			</span>
-			<Button
-				variant="ghost"
-				size="xs"
-
-				onClick={(event) => {
-					if (open) closeComments()
-					else {
-						returnFocus.current = event.currentTarget
-						setComposing(false)
-						setActive(null)
-						setOpen(true)
-					}
-				}}
-				aria-expanded={open}
-				aria-label="Comments"
-			>
-				<CommentIcon />
-				{threads.filter((t) => !t.resolvedAt).length || null}
-			</Button>
-			{people && (
-				<div
-					css={{
-						position: 'absolute',
-						top: '100%',
-						right: 0,
-						zIndex: 40,
-						...stackCss('sm'),
-						width: 260,
-						padding: spacing.md,
-						border: `1px solid ${colors.border}`,
-						borderRadius: 8,
-						background: colors.surface,
-						boxShadow: '0 5px 18px #0002',
-					}}
-				>
+		<PresenceClock>
+			{() => {
+				const sortedActors = [...actors].sort(
+					(a, b) =>
+						Number(isActive(b.id)) - Number(isActive(a.id)) ||
+						b.lastSeen - a.lastSeen,
+				)
+				return (
 					<div
+						data-file-presence=""
+						data-portal-mounted={!!toolbarHost}
 						css={{
 							display: 'flex',
-							justifyContent: 'space-between',
 							alignItems: 'center',
+							gap: spacing.sm,
+							position: 'relative',
 						}}
 					>
-						<strong>People & agents</strong>
+						<div
+							css={{
+								display: 'flex',
+								justifyContent: 'flex-end',
+								alignItems: 'center',
+								gap: spacing.sm,
+								flexShrink: 0,
+								width: `calc(${(desktopAvatarLimit + 1) * avatarSize}px + ${desktopAvatarLimit} * ${spacing.sm})`,
+								[mq.mobile]: {
+									width: `calc(${(mobileAvatarLimit + 1) * avatarSize}px + ${mobileAvatarLimit} * ${spacing.sm})`,
+									[`& > [data-presence-avatar]:nth-of-type(n+${mobileAvatarLimit + 1})`]:
+										{ display: 'none' },
+								},
+							}}
+						>
+							{sortedActors.slice(0, desktopAvatarLimit).map((p) => {
+								const canJump = participantCanJump(p.id)
+								const active = isActive(p.id)
+								const mark =
+									p.actor.kind === 'agent'
+										? filePresenceMark(p.actor.clientKind)
+										: null
+								const name = mark?.label ?? p.actor.name
+								const label = `${name}, ${active ? (mark && p.actor.clientKind !== 'kody-cli' ? 'working now' : 'here now') : time(p.lastSeen)}`
+								return (
+									// oxlint-disable-next-line kody-custom/prefer-shared-button -- presence avatar chip
+									<button
+										key={p.id}
+										data-presence-avatar=""
+										aria-label={canJump ? `Jump to ${label}` : label}
+										title={canJump ? `Jump to ${name}` : label}
+										css={avatarButtonCss}
+										onClick={() => {
+											if (canJump && jumpToParticipant(p.id)) setPeople(false)
+											else setPeople(!people)
+										}}
+									>
+										<span
+											css={{
+												width: avatarSize,
+												height: avatarSize,
+												borderRadius: '50%',
+												display: 'grid',
+												placeItems: 'center',
+												background: colors.borderSubtle,
+												border: `1px solid ${active ? actorColor(p.id) : colors.border}`,
+												opacity: active ? 1 : participantOpacity(p.lastSeen),
+											}}
+										>
+											{mark
+												? renderIcon(mark.icon, { size: '1rem' })
+												: p.actor.name.slice(0, 1).toUpperCase()}
+										</span>
+										{active && (
+											<span
+												css={{
+													position: 'absolute',
+													bottom: 0,
+													right: 0,
+													width: 6,
+													height: 6,
+													borderRadius: '50%',
+													background: colors.primary,
+												}}
+											/>
+										)}
+									</button>
+								)
+							})}
+							{actors.length > 0 && (
+								<Button
+									variant="ghost"
+									size="xs"
+
+									aria-label="People and agents"
+									aria-expanded={people}
+									title="People and agents"
+									css={{
+										width: avatarSize,
+										minWidth: avatarSize,
+										paddingInline: 0,
+									}}
+									onClick={() => setPeople(!people)}
+								>
+									<span css={{ [mq.mobile]: { display: 'none' } }}>
+										{presenceOverflowLabel(actors.length, desktopAvatarLimit)}
+									</span>
+									<span
+										css={{
+											display: 'none',
+											[mq.mobile]: { display: 'inline' },
+										}}
+									>
+										{presenceOverflowLabel(actors.length, mobileAvatarLimit)}
+									</span>
+								</Button>
+							)}
+						</div>
+						<span
+							role="status"
+							css={{
+								fontSize: typography.fontSize.xs,
+								color: colors.textMuted,
+							}}
+						>
+							{state.message ? (
+								<Popover.Root>
+									<Popover.Trigger css={[ghostXsCss, { color: colors.danger }]}>
+										{renderIcon('warning-triangle', { size: '1rem' })}
+										{state.status === 'forbidden'
+											? 'Access changed'
+											: 'Sync failed'}
+									</Popover.Trigger>
+									<Popover.Portal>
+										<Popover.Positioner
+											align="end"
+											sideOffset={6}
+											css={overlayPositionerCss}
+										>
+											<Popover.Popup
+												aria-label="File sync details"
+												css={{
+													...overlayPopupCss,
+													...stackCss('sm'),
+													width: 320,
+													padding: spacing.md,
+												}}
+											>
+												<p css={{ margin: 0 }}>{state.message}</p>
+												<div
+													css={{
+														display: 'flex',
+														flexWrap: 'wrap',
+														gap: spacing.xs,
+													}}
+												>
+													<Button
+														variant="ghost"
+														size="xs"
+														onClick={() => client.retry()}
+													>
+														Retry sync
+													</Button>
+													{props.canManageStorage &&
+														/storage|allowance|checkpoint/i.test(
+															state.message,
+														) && (
+															<Popover.Close
+																css={ghostXsCss}
+																onClick={() => setStorageOpen(true)}
+															>
+																Storage settings
+															</Popover.Close>
+														)}
+													<Button
+														variant="ghost"
+														size="xs"
+
+														onClick={() => {
+															let draft = content
+															try {
+																draft = collaborativeContent(
+																	client.doc,
+																	props.mediaType,
+																)
+															} catch {}
+															const url = URL.createObjectURL(
+																new Blob([draft], { type: 'text/plain' }),
+															)
+															const link = document.createElement('a')
+															link.href = url
+															link.download = `${props.name}.draft`
+															link.click()
+															setTimeout(() => URL.revokeObjectURL(url), 1000)
+														}}
+													>
+														Download draft
+													</Button>
+												</div>
+											</Popover.Popup>
+										</Popover.Positioner>
+									</Popover.Portal>
+								</Popover.Root>
+							) : (
+								syncStatusLabel
+							)}
+						</span>
 						<Button
 							variant="ghost"
 							size="xs"
-							iconOnly
 
-							onClick={() => setPeople(false)}
-							aria-label="Close participants"
-						>
-							×
-						</Button>
-					</div>
-					{actors.map((p) => (
-						<div
-							key={p.id}
-							css={{
-								display: 'flex',
-								justifyContent: 'space-between',
-								gap: spacing.sm,
-								paddingBlock: spacing.xs,
+							onClick={(event) => {
+								if (open) closeComments()
+								else {
+									returnFocus.current = event.currentTarget
+									setComposing(false)
+									setActive(null)
+									setOpen(true)
+								}
 							}}
+							aria-expanded={open}
+							aria-label="Comments"
 						>
-							<span>
-								{p.actor.kind === 'agent'
-									? filePresenceMark(p.actor.clientKind).label
-									: p.actor.name}
-								{p.actor.kind === 'agent' && (
-									<small css={{ display: 'block', color: colors.textMuted }}>
-										For{' '}
-										{p.actor.personId === state.snapshot?.actor.personId
-											? 'you'
-											: p.actor.name.replace('’s agent', '')}
-									</small>
-								)}
-							</span>
+							<CommentIcon />
+							{threads.filter((t) => !t.resolvedAt).length || null}
+						</Button>
+						{people && (
 							<div
-								css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+								css={{
+									position: 'absolute',
+									top: '100%',
+									right: 0,
+									zIndex: 40,
+									...stackCss('sm'),
+									width: 260,
+									padding: spacing.md,
+									border: `1px solid ${colors.border}`,
+									borderRadius: 8,
+									background: colors.surface,
+									boxShadow: '0 5px 18px #0002',
+								}}
 							>
-								<small css={{ color: colors.textMuted }}>
-									{isActive(p.id)
-										? (live.get(p.id)?.state ?? 'working')
-										: time(p.lastSeen)}
-								</small>
-								{participantCanJump(p.id) && (
+								<div
+									css={{
+										display: 'flex',
+										justifyContent: 'space-between',
+										alignItems: 'center',
+									}}
+								>
+									<strong>People & agents</strong>
 									<Button
 										variant="ghost"
 										size="xs"
 										iconOnly
 
-										aria-label={`Jump to ${p.actor.kind === 'agent' ? filePresenceMark(p.actor.clientKind).label : p.actor.name}`}
-										onClick={() => jumpToParticipant(p.id)}
+										onClick={() => setPeople(false)}
+										aria-label="Close participants"
 									>
-										↗
+										×
 									</Button>
-								)}
+								</div>
+								{sortedActors.map((p) => (
+									<div
+										key={p.id}
+										css={{
+											display: 'flex',
+											justifyContent: 'space-between',
+											gap: spacing.sm,
+											paddingBlock: spacing.xs,
+										}}
+									>
+										<span>
+											{p.actor.kind === 'agent'
+												? filePresenceMark(p.actor.clientKind).label
+												: p.actor.name}
+											{p.actor.kind === 'agent' && (
+												<small
+													css={{ display: 'block', color: colors.textMuted }}
+												>
+													For{' '}
+													{p.actor.personId === state.snapshot?.actor.personId
+														? 'you'
+														: p.actor.name.replace('’s agent', '')}
+												</small>
+											)}
+										</span>
+										<div
+											css={{
+												display: 'flex',
+												alignItems: 'center',
+												gap: spacing.sm,
+											}}
+										>
+											<small css={{ color: colors.textMuted }}>
+												{isActive(p.id)
+													? (live.get(p.id)?.state ?? 'working')
+													: time(p.lastSeen)}
+											</small>
+											{participantCanJump(p.id) && (
+												<Button
+													variant="ghost"
+													size="xs"
+													iconOnly
+
+													aria-label={`Jump to ${p.actor.kind === 'agent' ? filePresenceMark(p.actor.clientKind).label : p.actor.name}`}
+													onClick={() => jumpToParticipant(p.id)}
+												>
+													↗
+												</Button>
+											)}
+										</div>
+									</div>
+								))}
 							</div>
-						</div>
-					))}
-				</div>
-			)}
-		</div>
+						)}
+					</div>
+				)
+			}}
+		</PresenceClock>
 	)
 	if (!state.ready && ['error', 'forbidden'].includes(state.status))
 		return (

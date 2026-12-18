@@ -15,7 +15,7 @@
 				"{workspaceRoot}/packages/**/*"
 			],
 			"options": {
-				"command": "tsc -p tsconfig-tools-typecheck.json"
+				"command": "node tools/run-tsc.ts -p tsconfig-tools-typecheck.json"
 			}
 		}
 	}

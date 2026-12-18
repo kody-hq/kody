@@ -2766,7 +2766,7 @@ test('opens workbook cell comments from the marker and from another sheet', asyn
 	await expect(cellMenu).toBeHidden()
 	await expect(c2).toBeFocused()
 	await c2.press('Control+Alt+m')
-	const composer = page.getByRole('combobox', {
+	const composer = page.getByRole('textbox', {
 		name: 'New comment',
 		exact: true,
 	})
@@ -8733,7 +8733,7 @@ test('organizes and reopens presentation slides', async ({
 	await page
 		.getByRole('button', { name: 'Comment on slide', exact: true })
 		.click()
-	const composer = page.getByRole('combobox', {
+	const composer = page.getByRole('textbox', {
 		name: 'New comment',
 		exact: true,
 	})

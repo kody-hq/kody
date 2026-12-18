@@ -78,7 +78,7 @@ credit wallet.
 - `orgs.second_agent_standard_gift_granted_at` is write-once. `..._expires_at`
   is set only while the base plan is `free`. Expiry is read-time.
 - A paid Kody subscriber gets 14 days as a Stripe customer balance credit
-  instead (`second_agent_gift_reconciliation` lane, idempotency key
+  instead (`second_agent_gift_invoice_credits` lane, idempotency key
   `kody-second-agent-gift-<orgId>`, id stored in
   `orgs.second_agent_gift_invoice_credit_id`). Chosen over moving `trial_end`
   because it changes no subscription dates. If the subscription ended first, the
@@ -763,9 +763,13 @@ returns 503.
 - `invoice.paid`: stamp `referral_first_paid_at`, then the referral path.
 - Unknown types: `200`.
 
-Process first, then record in `stripe_webhook_events` (unique `event_id`). A
-duplicate after success is `200`; failure returns `500` unrecorded so Stripe
-retries. Rows prune after 30 days.
+After verification, claim the event in `stripe_webhook_events` by unique
+`event_id`. Only the active delivery may clear its processing ID on success or
+remove the claim on failure. During processing, `processed_at` records the lease
+start. Concurrent deliveries receive `503` so Stripe retries. After five minutes
+a retry can take over an abandoned claim. Handlers must remain idempotent in
+case a worker stops after doing the work. Completed duplicates get `200` without
+repeating the work. Rows prune after 30 days.
 
 ### Activity-driven backup
 

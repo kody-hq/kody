@@ -21,7 +21,8 @@ export async function ensureEntitlementTestSchema(db: D1Database) {
 			`CREATE TABLE IF NOT EXISTS stripe_webhook_events (
 	event_id TEXT PRIMARY KEY NOT NULL,
 	event_type TEXT NOT NULL,
-	processed_at TEXT NOT NULL
+	processed_at TEXT NOT NULL,
+	processing_id TEXT
 )`,
 		)
 		.run()

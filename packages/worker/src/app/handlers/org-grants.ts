@@ -576,7 +576,7 @@ export async function grantOrganizationCreateAccess(
 
 /**
  * Set which org-wide package and app manage permissions a member or team
- * holds. Only an Owner may add them. Each saved kind also gets its read
+ * holds. Only an Owner or Admin may add them. Each saved kind also gets its read
  * permission, which stays when manage is removed. Other permissions on that
  * subject's organization grant are kept as they are.
  */
@@ -658,7 +658,7 @@ async function setOrganizationAccess(
 					isOrgPermission(permission) && !config.allows(permission),
 			)
 	const kept = keptFrom(existing)
-	// Saving clears a past expiry, so only a live grant's permissions skip the Owner check.
+	// Saving clears a past expiry, so only a live grant's permissions skip the authority check.
 	const now = new Date().toISOString()
 	const liveKept = keptFrom(
 		existing.filter((grant) => !grant.expiresAt || grant.expiresAt > now),

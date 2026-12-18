@@ -201,7 +201,11 @@ function CommandController({ children }: { children: ReactNode }) {
 							<CommandDialog
 								key={JSON.stringify([
 									session?.username,
-									session?.organizations.map((org) => [org.slug, org.role]),
+									session?.organizations.map((org) => [
+										org.slug,
+										org.role,
+										org.personal,
+									]),
 									open === true ? null : open.id,
 								])}
 								session={session}

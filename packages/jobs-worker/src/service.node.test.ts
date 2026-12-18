@@ -42,6 +42,47 @@ function createService(db: D1Database) {
 	return new JobsService({ props: {} } as never, env)
 }
 
+test('command search projects only live jobs belonging to the workspace and continues after ties', async () => {
+	const { sqlite, db } = createJobsDb()
+	try {
+		const service = createService(db)
+		for (let i = 0; i < 102; i++)
+			insertJob(sqlite, {
+				id: 'search-' + String(i).padStart(3, '0'),
+				userId: 'workspace',
+			})
+		insertJob(sqlite, { id: 'foreign', userId: 'another' })
+		sqlite.exec(
+			"UPDATE jobs SET name='Shared name',params_json='{}'; UPDATE jobs SET deleted_at='2026-01-01' WHERE id='search-001'",
+		)
+		const page = await service.listJobSearchPage({
+			userId: 'workspace',
+			afterId: null,
+		})
+		expect(page.jobs).toHaveLength(100)
+		expect(page.nextId).toBe('search-100')
+		expect(page.jobs[0]).toEqual({
+			id: 'search-000',
+			name: 'Shared name',
+			schedule: {},
+			timezone: 'UTC',
+			killSwitchEnabled: false,
+			expiresAt: null,
+		})
+		expect(
+			page.jobs.some((j) => j.id === 'search-001' || j.id === 'foreign'),
+		).toBe(false)
+		const next = await service.listJobSearchPage({
+			userId: 'workspace',
+			afterId: page.nextId,
+		})
+		expect(next.jobs.map((j) => j.id)).toEqual(['search-101'])
+		expect(next.nextId).toBeNull()
+	} finally {
+		sqlite.close()
+	}
+})
+
 function createRunNowService(runNow: () => Promise<unknown>) {
 	const env = {
 		JOB_MANAGER: {

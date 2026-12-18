@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import semver from 'semver'
+import { resolveLockfileInstallPath } from './check-installed-lockfile.ts'
 import { isExecutedDirectly } from './node-runtime.ts'
 
 const defaultPackageLockPath = 'package-lock.json'
@@ -54,7 +55,12 @@ export function findLockfilePeerDrift(
 		const directRanges = [...rangeSet].toSorted()
 		for (const [packagePath, meta] of Object.entries(packages)) {
 			const peerRange = meta.peerDependencies?.[name]
-			if (!peerRange) continue
+			if (
+				!peerRange ||
+				resolveLockfileInstallPath(packages, packagePath, name) !==
+					`node_modules/${name}`
+			)
+				continue
 			if (
 				semver.satisfies(lockedVersion, peerRange, {
 					includePrerelease: true,
@@ -76,6 +82,67 @@ export function findLockfilePeerDrift(
 	return drifts.toSorted((left, right) =>
 		driftKey(left).localeCompare(driftKey(right)),
 	)
+}
+
+// Two integrations deliberately run outside an upstream peer range. Keep the
+// exceptions narrow enough that another consumer or a new major is checked.
+function knownPeerException(
+	from: string,
+	meta: LockPackage,
+	name: string,
+	range: string,
+	version: string,
+) {
+	if (from === 'node_modules/agents' && meta.version?.startsWith('0.22.')) {
+		// These three pinned overrides are explained in dependency-overrides.md.
+		if (name === '@modelcontextprotocol/sdk')
+			return range === '1.30.0' && version === '1.32.1'
+		if (
+			name === '@modelcontextprotocol/client' ||
+			name === '@modelcontextprotocol/server'
+		)
+			return range === '2.0.0' && version === '2.3.1'
+	}
+	// Vitest's optional browser mocking integration is unused. Node handlers
+	// and the Workers test network use MSW 3 directly.
+	return (
+		from === 'node_modules/vitest/node_modules/@vitest/mocker' &&
+		meta.version?.startsWith('4.') &&
+		name === 'msw' &&
+		range === '^2.4.9' &&
+		meta.peerDependenciesMeta?.[name]?.optional === true &&
+		version.startsWith('3.')
+	)
+}
+
+export function findIncompatiblePeers(
+	lock: PackageLock,
+	reported: ReadonlyArray<LockfilePeerDrift> = [],
+) {
+	const packages = lock.packages ?? {}
+	const errors: Array<string> = []
+	for (const [from, meta] of Object.entries(packages)) {
+		for (const [name, range] of Object.entries(meta.peerDependencies ?? {})) {
+			const path = resolveLockfileInstallPath(packages, from, name)
+			const version = path ? packages[path]?.version : undefined
+			if (!version) {
+				if (!meta.peerDependenciesMeta?.[name]?.optional)
+					errors.push(`${from} is missing required peer ${name}@${range}.`)
+				continue
+			}
+			if (
+				semver.satisfies(version, range, { includePrerelease: true }) ||
+				knownPeerException(from, meta, name, range, version)
+			)
+				continue
+			if (reported.some((drift) => drift.name === name && drift.from === from))
+				continue
+			errors.push(
+				`${from} requires peer ${name}@${range} but resolves ${path}@${version}.`,
+			)
+		}
+	}
+	return errors.toSorted()
 }
 
 type WorkspaceDuplicate = {
@@ -139,8 +206,10 @@ export async function checkLockfilePeerDrift(
 	const lock = JSON.parse(
 		await readFile(packageLockPath, 'utf8'),
 	) as PackageLock
+	const direct = findLockfilePeerDrift(lock)
 	return [
-		...findLockfilePeerDrift(lock).map(formatLockfilePeerDrift),
+		...direct.map(formatLockfilePeerDrift),
+		...findIncompatiblePeers(lock, direct),
 		...findWorkspaceDuplicates(lock).map(formatWorkspaceDuplicate),
 	]
 }

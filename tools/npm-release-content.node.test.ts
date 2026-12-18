@@ -79,3 +79,48 @@ test('skips a tarball differing only in version and build stamps', async () => {
 		await rm(dir, { recursive: true, force: true })
 	}
 })
+
+test('rejects duplicate or oversized metadata and checks the full compressed stream', async () => {
+	const dir = await mkdtemp(join(tmpdir(), 'release-content-'))
+	try {
+		const file = join(dir, 'fixture.tgz')
+		const manifest = join(dir, 'package.json')
+		await writeFile(manifest, '{"name":"fixture"}')
+		const pack = (files: Array<string>) =>
+			create({ cwd: dir, file, gzip: true, prefix: 'package' }, files)
+		await pack(['package.json'])
+		const published = await readFile(file)
+		const metadata = {
+			tarball: 'https://registry.example/fixture.tgz',
+			integrity:
+				'sha512-' + createHash('sha512').update(published).digest('base64'),
+		}
+		const fetchTarball = async () =>
+			new Response(
+				new ReadableStream<Uint8Array>({
+					start(controller) {
+						for (let offset = 0; offset < published.length; offset += 7)
+							controller.enqueue(published.subarray(offset, offset + 7))
+						controller.close()
+					},
+				}),
+			)
+		expect(
+			await hasChangedPackageContents(file, metadata, false, fetchTarball),
+		).toBe(false)
+		await pack(['package.json', 'package.json'])
+		await expect(
+			hasChangedPackageContents(file, metadata, false, fetchTarball),
+		).rejects.toThrow('Duplicate npm tar entry')
+		await writeFile(
+			manifest,
+			JSON.stringify({ description: 'A'.repeat(1024 * 1024) }),
+		)
+		await pack(['package.json'])
+		await expect(
+			hasChangedPackageContents(file, metadata, false, fetchTarball),
+		).rejects.toThrow(/metadata file|compression ratio/i)
+	} finally {
+		await rm(dir, { recursive: true, force: true })
+	}
+})

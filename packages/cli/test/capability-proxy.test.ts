@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
-import { createServer, request as httpRequest } from 'node:http'
+import {
+	Agent as HttpAgent,
+	createServer,
+	request as httpRequest,
+} from 'node:http'
 import {
 	connect,
 	createServer as createTcpServer,
+	Socket,
 	type AddressInfo,
 } from 'node:net'
 import { test } from 'node:test'
@@ -611,23 +616,41 @@ test('the CapabilityProxy sender governs how long a call waits for headers', asy
 	})
 })
 
-test('CapabilityProxy connect timeout fails closed before the idle timer', async () => {
-	// TEST-NET-1 is unroutable; without a connect bound the OS would hang far longer.
-	await assert.rejects(
-		() =>
-			callCapabilityProxy({
-				apiUrl: 'http://192.0.2.1:9',
-				token,
-				fetchFn: createCapabilityProxyFetch({
-					timeoutMs: 60_000,
-					connectTimeoutMs: 200,
-					useEnvProxy: false,
+test('CapabilityProxy connect timeout fails closed before the idle timer', async (t) => {
+	// Return a local pending socket that never finishes connecting so the connect
+	// timer fires deterministically without host routing or external traffic.
+	const pendingSockets: Array<Socket> = []
+	t.mock.method(HttpAgent.prototype, 'createConnection', () => {
+		const socket = new Socket()
+		Object.defineProperty(socket, 'connecting', {
+			configurable: true,
+			writable: true,
+			value: true,
+		})
+		pendingSockets.push(socket)
+		return socket
+	})
+	try {
+		await assert.rejects(
+			() =>
+				callCapabilityProxy({
+					apiUrl: 'http://127.0.0.1:9',
+					token,
+					fetchFn: createCapabilityProxyFetch({
+						timeoutMs: 60_000,
+						connectTimeoutMs: 200,
+						useEnvProxy: false,
+					}),
+					path: ['kody', 'emailSend'],
+					args: [{}],
 				}),
-				path: ['kody', 'emailSend'],
-				args: [{}],
-			}),
-		/Could not reach the Kody API[\s\S]*did not connect within 200ms/,
-	)
+			/Could not reach the Kody API[\s\S]*did not connect within 200ms/,
+		)
+		assert.equal(pendingSockets.length, 1)
+		assert.equal(pendingSockets[0]?.destroyed, true)
+	} finally {
+		for (const socket of pendingSockets) socket.destroy()
+	}
 })
 
 test('CapabilityProxy HTTPS connect timeout covers TLS, not only TCP', async () => {
@@ -715,16 +738,18 @@ test('the CapabilityProxy sender honors an AbortSignal', async () => {
 })
 
 test('callCapabilityProxy reaches a real server through the default node:http sender', async () => {
-	await withDelayedHeadersServer(0, async (apiUrl, seen) => {
-		const result = await callCapabilityProxy({
-			apiUrl,
-			token,
-			path: ['kody', 'emailSend'],
-			args: [{}],
+	await withProxyEnv({}, async () => {
+		await withDelayedHeadersServer(0, async (apiUrl, seen) => {
+			const result = await callCapabilityProxy({
+				apiUrl,
+				token,
+				path: ['kody', 'emailSend'],
+				args: [{}],
+			})
+			assert.deepEqual(result, { ok: true })
+			assert.equal(seen[0]?.url, '/v1/capability-proxy/call')
+			assert.equal(seen[0]?.authorization, `Bearer ${token}`)
 		})
-		assert.deepEqual(result, { ok: true })
-		assert.equal(seen[0]?.url, '/v1/capability-proxy/call')
-		assert.equal(seen[0]?.authorization, `Bearer ${token}`)
 	})
 })
 
@@ -766,77 +791,168 @@ test('with env proxy enabled on older Node, createCapabilityProxyFetch fails clo
 	)
 })
 
+const proxyEnvKeys = [
+	'HTTP_PROXY',
+	'http_proxy',
+	'HTTPS_PROXY',
+	'https_proxy',
+	'NO_PROXY',
+	'no_proxy',
+] as const
+
+type ProxyEnvKey = (typeof proxyEnvKeys)[number]
+
+async function withProxyEnv(
+	overrides: Partial<Record<ProxyEnvKey, string | undefined>>,
+	run: () => Promise<void>,
+): Promise<void> {
+	const previous = new Map<ProxyEnvKey, string | undefined>(
+		proxyEnvKeys.map((key) => [key, process.env[key]]),
+	)
+	try {
+		for (const key of proxyEnvKeys) {
+			delete process.env[key]
+		}
+		for (const [key, value] of Object.entries(overrides)) {
+			if (value === undefined) delete process.env[key]
+			else process.env[key] = value
+		}
+		await run()
+	} finally {
+		for (const [key, value] of previous) {
+			if (value === undefined) delete process.env[key]
+			else process.env[key] = value
+		}
+	}
+}
+
+async function withLocalHttpProxy(
+	apiUrl: string,
+	run: (input: { proxyUrl: string; proxied: Array<string> }) => Promise<void>,
+): Promise<void> {
+	const proxied: Array<string> = []
+	const proxy = createServer((request, response) => {
+		proxied.push(`${request.method} ${request.url}`)
+		// Node's env-proxy Agent forwards plain-http targets as absolute-URI requests.
+		const target = new URL(request.url ?? '', 'http://invalid')
+		if (target.origin !== apiUrl) {
+			response.writeHead(502).end()
+			return
+		}
+		const upstream = httpRequest(
+			target,
+			{ agent: false, method: request.method, headers: request.headers },
+			(res) => {
+				response.writeHead(res.statusCode ?? 502, res.headers)
+				res.pipe(response)
+			},
+		)
+		upstream.on('error', () => response.writeHead(502).end())
+		request.pipe(upstream)
+	})
+	proxy.on('connect', (request, clientSocket, head) => {
+		proxied.push(`CONNECT ${request.url}`)
+		const { hostname: host, port, host: expected } = new URL(apiUrl)
+		if (request.url !== expected) {
+			clientSocket.destroy()
+			return
+		}
+		const upstream = connect(Number(port), host, () => {
+			clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+			upstream.write(head)
+			upstream.pipe(clientSocket)
+			clientSocket.pipe(upstream)
+		})
+		upstream.on('error', () => clientSocket.destroy())
+		clientSocket.on('error', () => upstream.destroy())
+	})
+	await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
+	const { port } = proxy.address() as AddressInfo
+	try {
+		await run({ proxyUrl: `http://127.0.0.1:${port}`, proxied })
+	} finally {
+		proxy.closeAllConnections()
+		await new Promise<void>((resolve) => proxy.close(() => resolve()))
+	}
+}
+
 test('with env proxy enabled, CapabilityProxy calls go through HTTP_PROXY', async () => {
 	if (!nodeAgentHonorsEnvProxy()) return
 	await withDelayedHeadersServer(0, async (apiUrl, seen) => {
-		const proxied: Array<string> = []
-		const proxy = createServer((request, response) => {
-			proxied.push(`${request.method} ${request.url}`)
-			// Node's env-proxy Agent forwards plain-http targets as absolute-URI requests.
-			const target = new URL(request.url ?? '', 'http://invalid')
-			if (!/^https?:$/.test(target.protocol) || !target.host) {
-				response.writeHead(502).end()
-				return
-			}
-			const upstream = httpRequest(
-				target,
-				{ method: request.method, headers: request.headers },
-				(res) => {
-					response.writeHead(res.statusCode ?? 502, res.headers)
-					res.pipe(response)
-				},
-			)
-			upstream.on('error', () => response.writeHead(502).end())
-			request.pipe(upstream)
-		})
-		proxy.on('connect', (request, clientSocket, head) => {
-			proxied.push(`CONNECT ${request.url}`)
-			const [host, port] = (request.url ?? '').split(':')
-			const upstream = connect(Number(port), host, () => {
-				clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
-				upstream.write(head)
-				upstream.pipe(clientSocket)
-				clientSocket.pipe(upstream)
+		await withLocalHttpProxy(apiUrl, async ({ proxyUrl, proxied }) => {
+			await withProxyEnv({ HTTP_PROXY: proxyUrl }, async () => {
+				const fetchFn = createCapabilityProxyFetch({
+					timeoutMs: 5_000,
+					useEnvProxy: true,
+				})
+				const result = await callCapabilityProxy({
+					apiUrl,
+					token,
+					fetchFn,
+					path: ['kody', 'emailSend'],
+					args: [{}],
+				})
+				assert.deepEqual(result, { ok: true })
+				assert.equal(proxied.length, 1)
+				assert.match(
+					proxied[0] ?? '',
+					new RegExp(
+						`^(CONNECT ${new URL(apiUrl).host}|POST ${apiUrl}/v1/capability-proxy/call)$`,
+					),
+				)
+				assert.equal(seen[0]?.url, '/v1/capability-proxy/call')
 			})
-			upstream.on('error', () => clientSocket.destroy())
-			clientSocket.on('error', () => upstream.destroy())
 		})
-		await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
-		const { port } = proxy.address() as AddressInfo
-		const previous = {
-			HTTP_PROXY: process.env.HTTP_PROXY,
-			NO_PROXY: process.env.NO_PROXY,
+	})
+})
+
+test('env proxy test isolation clears and restores both uppercase and lowercase proxy variables', async () => {
+	if (!nodeAgentHonorsEnvProxy()) return
+	const inherited: Record<ProxyEnvKey, string> = {
+		HTTP_PROXY: 'http://127.0.0.1:1',
+		http_proxy: 'http://127.0.0.1:2',
+		HTTPS_PROXY: 'http://127.0.0.1:3',
+		https_proxy: 'http://127.0.0.1:4',
+		NO_PROXY: '127.0.0.1,localhost',
+		no_proxy: '127.0.0.1,localhost',
+	}
+	await withProxyEnv(inherited, async () => {
+		await withDelayedHeadersServer(0, async (apiUrl, seen) => {
+			await withLocalHttpProxy(apiUrl, async ({ proxyUrl, proxied }) => {
+				await withProxyEnv({ HTTP_PROXY: proxyUrl }, async () => {
+					for (const key of proxyEnvKeys) {
+						if (key === 'HTTP_PROXY') assert.equal(process.env[key], proxyUrl)
+						else assert.equal(process.env[key], undefined)
+					}
+					const fetchFn = createCapabilityProxyFetch({
+						timeoutMs: 5_000,
+						useEnvProxy: true,
+					})
+					const result = await callCapabilityProxy({
+						apiUrl,
+						token,
+						fetchFn,
+						path: ['kody', 'emailSend'],
+						args: [{}],
+					})
+					assert.deepEqual(result, { ok: true })
+					assert.equal(proxied.length, 1)
+					assert.equal(seen[0]?.url, '/v1/capability-proxy/call')
+				})
+			})
+		})
+		for (const key of proxyEnvKeys) {
+			assert.equal(process.env[key], inherited[key])
 		}
-		process.env.HTTP_PROXY = `http://127.0.0.1:${port}`
-		delete process.env.NO_PROXY
-		const fetchFn = createCapabilityProxyFetch({
-			timeoutMs: 5_000,
-			useEnvProxy: true,
-		})
-		try {
-			const result = await callCapabilityProxy({
-				apiUrl,
-				token,
-				fetchFn,
-				path: ['kody', 'emailSend'],
-				args: [{}],
-			})
-			assert.deepEqual(result, { ok: true })
-			assert.equal(proxied.length, 1)
-			assert.match(
-				proxied[0] ?? '',
-				new RegExp(
-					`^(CONNECT ${new URL(apiUrl).host}|POST ${apiUrl}/v1/capability-proxy/call)$`,
-				),
-			)
-			assert.equal(seen[0]?.url, '/v1/capability-proxy/call')
-		} finally {
-			for (const [key, value] of Object.entries(previous)) {
-				if (value === undefined) delete process.env[key]
-				else process.env[key] = value
-			}
-			proxy.closeAllConnections()
-			await new Promise<void>((resolve) => proxy.close(() => resolve()))
+
+		await assert.rejects(
+			withProxyEnv({ http_proxy: 'http://127.0.0.1:9' }, async () => {
+				throw new Error('simulated proxy test failure')
+			}),
+			/simulated proxy test failure/,
+		)
+		for (const key of proxyEnvKeys) {
+			assert.equal(process.env[key], inherited[key])
 		}
 	})
 })

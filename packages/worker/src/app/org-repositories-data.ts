@@ -149,6 +149,7 @@ export async function loadOrgAppListData(input: OrgInventoryScope) {
 export async function loadOrgRepositoriesData(
 	input: OrgInventoryScope & {
 		query: string
+		unordered?: boolean
 		limit?: number
 		includeSignifierCounts?: boolean
 		includeOpenMergeRequests?: boolean
@@ -185,6 +186,7 @@ export async function loadOrgRepositoriesData(
 			env: input.env,
 			ownerStableUserId: orgId,
 			ownerUsername: slug,
+			unordered: input.unordered,
 			...(limit != null && query ? { query } : {}),
 			...(limit != null && isOwnerRole(input.binding.role) ? { limit } : {}),
 			includePrivate: true,

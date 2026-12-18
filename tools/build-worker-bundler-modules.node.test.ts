@@ -2,6 +2,7 @@ import { readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
+import { embeddedTypescriptLibMapSource } from './embedded-typescript-libs.mjs'
 import {
 	ensureWorkerBundlerModules,
 	leftoverSrcGeneratedBundlerNames,
@@ -24,12 +25,40 @@ async function pathExists(filePath: string) {
 	}
 }
 
+test('both compiler builds fail closed when the upstream pin or loader changes', async () => {
+	const source = await readFile(
+		path.join(
+			repoRoot,
+			'node_modules/@cloudflare/worker-bundler/dist/typescript.js',
+		),
+		'utf8',
+	)
+	for (const compressed of [false, true]) {
+		expect(() =>
+			embeddedTypescriptLibMapSource('changed loader', compressed),
+		).toThrow('createDefaultTypeScriptLibMap')
+		const mismatch = source.replace(
+			/(async function createDefaultTypeScriptLibMap\(\)[\s\S]*?version: ")[^"]+/,
+			'$10.0.0',
+		)
+		expect(() => embeddedTypescriptLibMapSource(mismatch, compressed)).toThrow(
+			'Set the root devDependency',
+		)
+	}
+})
+
 test('ensureWorkerBundlerModules writes bundler artifacts outside the src watch root', async () => {
 	await ensureWorkerBundlerModules()
+	const engine = await readFile(
+		path.join(workerBundlerGeneratedDir, 'workbook-engine.mjs'),
+		'utf8',
+	)
+	expect(engine).not.toMatch(/[\u0100-\uffff]/)
 
 	for (const name of [
 		'worker-bundler.mjs',
 		'worker-bundler-typescript.mjs',
+		'workbook-engine.mjs',
 		'oauth-provider.mjs',
 		'local-execute-runtime-support.mjs',
 		'isomorphic-git.mjs',
@@ -52,6 +81,7 @@ test('ensureWorkerBundlerModules writes bundler artifacts outside the src watch 
 	for (const name of [
 		'worker-bundler.mjs',
 		'worker-bundler-typescript.mjs',
+		'workbook-engine.mjs',
 		'oauth-provider.mjs',
 		'local-execute-runtime-support.mjs',
 		'isomorphic-git.mjs',

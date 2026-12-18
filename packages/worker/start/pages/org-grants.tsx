@@ -481,7 +481,7 @@ const orgWideAccessForms = {
 			selected: ReadonlyArray<string>,
 			_subject: OrgWideAccessSubject,
 		) => [...selected],
-		ownerOnlyNote: null,
+		authorityNote: null,
 		testId: 'org-wide-read',
 		save: 'Save read access',
 		saved: (label: string) => `Read access saved for ${label}.`,
@@ -498,7 +498,7 @@ const orgWideAccessForms = {
 			selected: ReadonlyArray<string>,
 			_subject: OrgWideAccessSubject,
 		) => [...selected],
-		ownerOnlyNote: null,
+		authorityNote: null,
 		testId: 'org-create-access',
 		save: 'Save create access',
 		saved: (label: string) => `Create access saved for ${label}.`,
@@ -516,8 +516,8 @@ const orgWideAccessForms = {
 			selected: ReadonlyArray<string>,
 			subject: OrgWideAccessSubject,
 		) => orgWideManagePermissionsFor(selected, subject.manages),
-		ownerOnlyNote:
-			'Only an Owner can change manage access for the whole organization.',
+		authorityNote:
+			'Only an Owner or Admin can grant manage access for the whole organization.',
 		testId: 'org-wide-manage',
 		save: 'Save manage access',
 		saved: (label: string) => `Manage access saved for ${label}.`,
@@ -670,12 +670,12 @@ function OrgWideAccessForm({
 							)
 						})}
 					</fieldset>
-					{!canEdit && form.ownerOnlyNote ? (
+					{!canEdit && form.authorityNote ? (
 						<p
 							css={fieldDescriptionCss}
 							data-testid={`${form.testId}-owner-only`}
 						>
-							{form.ownerOnlyNote}
+							{form.authorityNote}
 						</p>
 					) : null}
 					{message ? (

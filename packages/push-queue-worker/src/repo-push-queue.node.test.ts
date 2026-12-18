@@ -18,6 +18,7 @@ import {
 	routeToRepoPushQueue,
 } from './index.ts'
 import {
+	parseReceivePackCommands,
 	encodeGitFlushPktBytes,
 	encodeGitPktLineBytes,
 } from './repo-push-queue-commands.ts'
@@ -769,11 +770,15 @@ test('stale old-sha is rejected locally with report-status and never reaches Art
 	const { store } = createMemoryStore()
 	const events: Array<string> = []
 	let calls = 0
+	const entered = deferred()
+	const release = deferred()
 	const queue = new RepoPushQueue({
 		store,
 		log: (event) => events.push(event.event),
 		fetch: async () => {
 			calls += 1
+			entered.resolve()
+			await release.promise
 			return new Response(reportStatusOk(['refs/heads/main']), {
 				status: 200,
 				headers: {
@@ -782,23 +787,24 @@ test('stale old-sha is rejected locally with report-status and never reaches Art
 			})
 		},
 	})
-	const first = await queue.handle(
+	const pending = queue.handle(
 		pushRequest(
 			receivePackRequestBody([
 				{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
 			]),
 		),
 	)
-	expect(first.status).toBe(200)
-	expect(calls).toBe(1)
-
-	const stale = await queue.handle(
+	await entered.promise
+	const other = queue.handle(
 		pushRequest(
 			receivePackRequestBody([
 				{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/main' },
 			]),
 		),
 	)
+	release.resolve()
+	expect((await pending).status).toBe(200)
+	const stale = await other
 	expect(stale.status).toBe(200)
 	expect(calls).toBe(1)
 	expect(stale.headers.get('Content-Type')).toBe(
@@ -845,17 +851,21 @@ test('fresh push after a landed tip is still sent to Artifacts', async () => {
 test('mixed multi-ref: all known-stale rejects locally; any cache-miss falls through', async () => {
 	const { store } = createMemoryStore()
 	let calls = 0
+	const entered = deferred()
+	const release = deferred()
 	const queue = new RepoPushQueue({
 		store,
 		fetch: async () => {
 			calls += 1
+			entered.resolve()
+			await release.promise
 			return new Response(
 				reportStatusOk(['refs/heads/main', 'refs/heads/feature']),
 				{ status: 200 },
 			)
 		},
 	})
-	await queue.handle(
+	const pending = queue.handle(
 		pushRequest(
 			receivePackRequestBody([
 				{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
@@ -863,9 +873,8 @@ test('mixed multi-ref: all known-stale rejects locally; any cache-miss falls thr
 			]),
 		),
 	)
-	expect(calls).toBe(1)
-
-	const bothStale = await queue.handle(
+	await entered.promise
+	const other = queue.handle(
 		pushRequest(
 			receivePackRequestBody([
 				{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/main' },
@@ -873,12 +882,7 @@ test('mixed multi-ref: all known-stale rejects locally; any cache-miss falls thr
 			]),
 		),
 	)
-	expect(calls).toBe(1)
-	const bothStaleBody = await bothStale.text()
-	expect(bothStaleBody).toContain('ng refs/heads/main fetch first\n')
-	expect(bothStaleBody).toContain('ng refs/heads/feature fetch first\n')
-
-	const mixed = await queue.handle(
+	const mixedPending = queue.handle(
 		pushRequest(
 			receivePackRequestBody([
 				{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/main' },
@@ -886,6 +890,15 @@ test('mixed multi-ref: all known-stale rejects locally; any cache-miss falls thr
 			]),
 		),
 	)
+	release.resolve()
+	expect((await pending).status).toBe(200)
+	const bothStale = await other
+	expect(calls).toBe(1)
+	const bothStaleBody = await bothStale.text()
+	expect(bothStaleBody).toContain('ng refs/heads/main fetch first\n')
+	expect(bothStaleBody).toContain('ng refs/heads/feature fetch first\n')
+
+	const mixed = await mixedPending
 	expect(mixed.status).toBe(200)
 	expect(calls).toBe(2)
 })
@@ -893,24 +906,28 @@ test('mixed multi-ref: all known-stale rejects locally; any cache-miss falls thr
 test('known-stale without report-status falls through instead of synthesizing status', async () => {
 	const { store } = createMemoryStore()
 	let calls = 0
+	const entered = deferred()
+	const release = deferred()
 	const queue = new RepoPushQueue({
 		store,
 		fetch: async () => {
 			calls += 1
+			entered.resolve()
+			await release.promise
 			return new Response(reportStatusOk(['refs/heads/main']), {
 				status: 200,
 			})
 		},
 	})
-	await queue.handle(
+	const pending = queue.handle(
 		pushRequest(
 			receivePackRequestBody([
 				{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
 			]),
 		),
 	)
-	expect(calls).toBe(1)
-	const noStatus = await queue.handle(
+	await entered.promise
+	const other = queue.handle(
 		pushRequest(
 			receivePackRequestBody(
 				[{ oldOid: oidA, newOid: oidC, ref: 'refs/heads/main' }],
@@ -918,6 +935,9 @@ test('known-stale without report-status falls through instead of synthesizing st
 			),
 		),
 	)
+	release.resolve()
+	expect((await pending).status).toBe(200)
+	const noStatus = await other
 	expect(noStatus.status).toBe(200)
 	expect(calls).toBe(2)
 })
@@ -1147,3 +1167,71 @@ test('Durable Object store chunks keys and deletes in batches', async () => {
 	expect(stored.size).toBe(0)
 	expect(deleteCalls).toEqual([128, 2])
 })
+
+test.each(['missing', 'lost', 'truncated', 'error', 'sideband', 'outside'])(
+	'a %s report or outside rewind cannot strand later pushes',
+	async (mode) => {
+		const { store } = createMemoryStore()
+		const ref = 'refs/heads/main'
+		let tip = oidA
+		let calls = 0
+		const queue = new RepoPushQueue({
+			store,
+			now: () => 1,
+			fetch: async (_url, init) => {
+				const command = parseReceivePackCommands(
+					new Uint8Array(await new Response(init.body).arrayBuffer()),
+				)?.commands[0]
+				if (!command || command.oldOid !== tip)
+					return new Response('unexpected old tip', { status: 409 })
+				calls++
+				tip = command.newOid
+				const ok = reportStatusOk([ref])
+				if (tip === oidA) {
+					if (mode === 'lost') throw new Error('report lost')
+					if (mode === 'missing') return new Response('')
+					if (mode === 'error') return new Response('retry', { status: 502 })
+					if (mode === 'truncated') return new Response(ok.slice(0, -4))
+					if (mode === 'sideband')
+						return new Response(
+							concatBytes(
+								encodeGitPktLineBytes(
+									concatBytes(new Uint8Array([1]), ok.slice(0, 7)),
+								),
+								encodeGitPktLineBytes(
+									concatBytes(new Uint8Array([1]), ok.slice(7)),
+								),
+								encodeGitFlushPktBytes(),
+							),
+						)
+				}
+				return new Response(ok)
+			},
+		})
+		const push = (oldOid: string, newOid: string, capabilities?: string) =>
+			queue.handle(
+				pushRequest(
+					receivePackRequestBody([{ oldOid, newOid, ref }], capabilities),
+				),
+			)
+		expect((await push(oidA, oidB)).status).toBe(200)
+		if (mode === 'outside') tip = oidA
+		else {
+			const reply = await push(
+				oidB,
+				oidA,
+				mode === 'missing' ? 'side-band-64k' : undefined,
+			)
+			expect(reply.status).toBe(
+				mode === 'lost' ? 503 : mode === 'error' ? 502 : 200,
+			)
+		}
+		expect(tip).toBe(oidA)
+		const retry = await push(oidA, oidC)
+		expect(retry.headers.get(repoPushQueueAttemptsHeader)).toBe('1')
+		expect(tip).toBe(oidC)
+		expect((await push(oidC, oidD)).status).toBe(200)
+		expect(tip).toBe(oidD)
+		expect(calls).toBe(mode === 'outside' ? 3 : 4)
+	},
+)

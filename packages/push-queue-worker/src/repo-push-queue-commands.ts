@@ -215,7 +215,9 @@ function collectReportStatusRefOutcomes(body: Uint8Array): {
 } {
 	const ok = new Set<string>()
 	const ng = new Set<string>()
-	scanReportStatusPackets(body, (line) => {
+	let unpacked = false
+	const complete = scanReportStatusPackets(body, (line) => {
+		if (line.trimEnd() === 'unpack ok') unpacked = true
 		const trimmed = line.replace(/\n$/, '')
 		if (trimmed.startsWith('ok ')) {
 			const ref = trimmed.slice(3)
@@ -229,6 +231,8 @@ function collectReportStatusRefOutcomes(body: Uint8Array): {
 			if (ref) ng.add(ref)
 		}
 	})
+	if (!complete || !unpacked) ok.clear()
+	for (const ref of ng) ok.delete(ref)
 	return { ok, ng }
 }
 
@@ -237,31 +241,41 @@ export function collectReportStatusOkRefs(body: Uint8Array): Set<string> {
 	return collectReportStatusRefOutcomes(body).ok
 }
 
+// Sideband packet boundaries need not coincide with the inner pkt-lines.
+// Only accept a complete, flushed report and at most one sideband layer.
 function scanReportStatusPackets(
 	body: Uint8Array,
 	onLine: (line: string) => void,
-) {
+	allowSideband = true,
+): boolean {
 	let offset = 0
+	let plain = false
+	const nested: Array<Uint8Array> = []
 	while (offset + 4 <= body.byteLength) {
 		const length = parseHexLength(body, offset)
-		if (length === null) return
-		if (length < 4) return
-		if (offset + length > body.byteLength) return
+		if (length === 0) {
+			if (offset + 4 !== body.byteLength) return false
+			return (
+				nested.length === 0 ||
+				scanReportStatusPackets(concatBytes(nested), onLine, false)
+			)
+		}
+		if (length === null || length <= 4 || offset + length > body.byteLength)
+			return false
 		const payload = body.subarray(offset + 4, offset + length)
 		offset += length
-		if (payload.byteLength === 0) continue
-		const band = payload[0]!
-		// Heuristic: sideband payloads start with band 1/2/3 and the rest is
-		// nested pkt-lines (or progress text). Plain report-status lines start
-		// with ASCII letters (`unpack` / `ok` / `ng`).
-		if (band === 1 || band === 2 || band === 3) {
-			if (band === 2) continue
-			if (band === 3) return
-			scanReportStatusPackets(payload.subarray(1), onLine)
-			continue
+		const band = payload[0]
+		if (band === 3) return false
+		if (band === 1 || band === 2) {
+			if (!allowSideband || plain) return false
+			if (band === 1) nested.push(payload.subarray(1))
+		} else {
+			if (nested.length > 0) return false
+			plain = true
+			onLine(textDecoder.decode(payload))
 		}
-		onLine(textDecoder.decode(payload))
 	}
+	return false
 }
 
 /**

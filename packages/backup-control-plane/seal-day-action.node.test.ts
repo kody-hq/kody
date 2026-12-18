@@ -114,7 +114,7 @@ test('seal day enqueues a workflow and status reports progress, already sealed, 
 		{
 			instance: null,
 			status: 200,
-			matches: [/Seal for 2026-09-22 is queued/, /http-equiv="refresh"/],
+			matches: [/Seal for 2026-09-22 is queued/, /data-refresh-seconds="5"/],
 			absent: ['was already sealed', 'not ready to seal'],
 		},
 		{
