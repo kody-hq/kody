@@ -196,6 +196,24 @@ export function formatFailedRepoCheckMessages(
 	return failed.length > 0 ? failed.join('\n') : fallback
 }
 
+export function globSnapshotCheckFiles(
+	files: Record<string, string>,
+	pattern = '**/*',
+) {
+	const normalizedPattern = normalizeRepoWorkspacePath(pattern)
+	const suffix = '/**/*'
+	const rootPrefix = normalizedPattern.endsWith(suffix)
+		? `${normalizedPattern.slice(0, -suffix.length)}/`
+		: ''
+	const entries: Array<{ path: string; type: 'file' }> = []
+	for (const path of Object.keys(files)) {
+		if (rootPrefix && !normalizeRepoWorkspacePath(path).startsWith(rootPrefix))
+			continue
+		entries.push({ path, type: 'file' })
+	}
+	return entries
+}
+
 /**
  * In-memory workspace over a path→content map for the same `runRepoChecks`
  * surface used by external publish and community install.
@@ -211,11 +229,8 @@ export function createSnapshotFilesWorkspace(files: Record<string, string>) {
 		async stat() {
 			return null
 		},
-		async glob() {
-			return Object.keys(files).map((path) => ({
-				path,
-				type: 'file' as const,
-			}))
+		async glob(pattern?: string) {
+			return globSnapshotCheckFiles(files, pattern)
 		},
 	}
 }
@@ -372,7 +387,8 @@ async function* workspaceFilesForSnapshot(input: {
 		/\/+$/,
 		'',
 	)
-	const pattern = normalizedRoot === '' ? '**/*' : `${normalizedRoot}/**/*`
+	const rootPrefix = normalizedRoot === '' ? '' : `${normalizedRoot}/`
+	const pattern = `${rootPrefix}**/*`
 	const isKodyIgnored =
 		input.applyKodyIgnore === false
 			? null
@@ -387,11 +403,9 @@ async function* workspaceFilesForSnapshot(input: {
 	for (const file of files) {
 		if (file.type !== 'file') continue
 		const normalizedPath = normalizeRepoWorkspacePath(file.path)
+		if (!normalizedPath.startsWith(rootPrefix)) continue
 		if (normalizedPath.split('/').includes('.git')) continue
-		const relativePath =
-			normalizedRoot && normalizedPath.startsWith(`${normalizedRoot}/`)
-				? normalizedPath.slice(normalizedRoot.length + 1)
-				: normalizedPath
+		const relativePath = normalizedPath.slice(rootPrefix.length)
 		// Skipped before reading or counting, so ignored files never reach a
 		// check and never count toward the publish check caps.
 		if (isKodyIgnored?.(relativePath)) {
