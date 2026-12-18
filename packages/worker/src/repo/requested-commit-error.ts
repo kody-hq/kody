@@ -2,7 +2,10 @@ import {
 	getErrorCauseChain,
 	getErrorMessage,
 } from '@kody-internal/shared/error-message.ts'
-import { isArtifactsGitMissingObjectMessage } from './artifacts-git-retry.ts'
+import {
+	isArtifactsGitMissingObjectMessage,
+	isTransientArtifactsTreeReadError,
+} from './artifacts-git-retry.ts'
 import { isExternalPublishCloneTooLargeMessage } from './publish-clone-pack-scan.ts'
 import { isArtifactsHeadChangedBeforePublishMessage } from './publish-concurrency-caller-error.ts'
 
@@ -120,7 +123,8 @@ export function classifyExternalPublishCloneError(
 	const message = getErrorMessage(error)
 	if (
 		isArtifactsHeadChangedBeforePublishMessage(message) ||
-		isExternalPublishCloneTooLargeMessage(message)
+		isExternalPublishCloneTooLargeMessage(message) ||
+		isTransientArtifactsTreeReadError(error)
 	) {
 		return { kind: 'rethrow' }
 	}

@@ -136,4 +136,21 @@ test('external publish reads the pinned native tree, checks the exact branch tip
 	expect(repoHandle.createToken).not.toHaveBeenCalled()
 	expect(cloneExternalPublishWorkspace).not.toHaveBeenCalled()
 	expect(objects[Symbol.dispose]).toHaveBeenCalledTimes(3)
+
+	const treeReads = objects.readTree.mock.calls.length
+	objects.readTree.mockImplementation(async () => ({
+		treeHash: 'root',
+		path: '',
+		truncated: false,
+		entries: [],
+		incomplete: true,
+	}))
+	await expect(repo.runIsolatedExternalRefClone(request)).rejects.toThrow(
+		new Error(
+			'Artifacts returned an incomplete or inconsistent Git tree. reason=incomplete_tree recursive=false depth=0 continuation=false',
+		),
+	)
+	expect(objects.readTree).toHaveBeenCalledTimes(treeReads + 3)
+	expect(repoHandle.createToken).not.toHaveBeenCalled()
+	expect(cloneExternalPublishWorkspace).not.toHaveBeenCalled()
 })

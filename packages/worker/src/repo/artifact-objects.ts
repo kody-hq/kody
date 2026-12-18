@@ -2,7 +2,10 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
-import { runArtifactsGitWithRetry } from './artifacts-git-retry.ts'
+import {
+	buildArtifactsTreeReadError,
+	runArtifactsGitWithRetry,
+} from './artifacts-git-retry.ts'
 import { buildUnknownRequestedCommitMessage } from './requested-commit-error.ts'
 
 export type ArtifactTreeItem = ArtifactsTreeEntry & {
@@ -160,35 +163,50 @@ async function* listArtifactSubtree(
 	objects: ArtifactObjectReader,
 	ref: string,
 	directory: string,
-	treeHash: string | undefined,
+	expectedTreeHash: string | undefined,
 	recursive: boolean,
 ) {
 	let cursor: string | undefined
 	let reachedDepthLimit = false
 	const cursors = new Set<string>()
+	const depth = directory ? directory.split('/').length : 0
 	do {
-		const page = await readArtifactObject(() =>
-			objects.readTree({
+		const page = await readArtifactObject(async () => {
+			const page = await objects.readTree({
 				ref,
 				path: directory,
 				recursive,
 				...(recursive ? { maxDepth } : {}),
 				limit: 1000,
 				...(cursor ? { cursor } : {}),
-			}),
-		)
-		if (!page && directory && !treeHash && !cursor) return
-		if (
-			!page ||
-			page.incomplete ||
-			page.path !== directory ||
-			(treeHash && treeHash !== page.treeHash)
-		) {
-			throw new Error(
-				'Artifacts returned an incomplete or inconsistent Git tree.',
-			)
-		}
-		treeHash = page.treeHash
+			})
+			if (!page && directory && expectedTreeHash === undefined && !cursor)
+				return null
+			const diagnostics = { recursive, depth, continuation: Boolean(cursor) }
+			if (!page)
+				throw buildArtifactsTreeReadError({
+					...diagnostics,
+					reason: 'missing_page',
+				})
+			if (page.path !== directory)
+				throw buildArtifactsTreeReadError({
+					...diagnostics,
+					reason: 'path_mismatch',
+				})
+			if (expectedTreeHash !== undefined && expectedTreeHash !== page.treeHash)
+				throw buildArtifactsTreeReadError({
+					...diagnostics,
+					reason: 'tree_hash_mismatch',
+				})
+			if (page.incomplete === true)
+				throw buildArtifactsTreeReadError({
+					...diagnostics,
+					reason: 'incomplete_tree',
+				})
+			return page
+		})
+		if (!page) return
+		expectedTreeHash = page.treeHash
 		for (const entry of page.entries) {
 			const parts = entry.path.split('/')
 			if (

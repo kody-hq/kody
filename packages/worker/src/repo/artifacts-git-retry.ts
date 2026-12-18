@@ -305,10 +305,32 @@ function isArtifactsGitNetworkLossError(error: unknown) {
 
 export function isTransientArtifactsGitError(error: unknown) {
 	return (
+		isTransientArtifactsTreeReadError(error) ||
 		isTransientArtifactsGitHttpError(error) ||
 		isIsomorphicGitPackfileCorruptionError(error) ||
 		isArtifactsGitTimeoutError(error) ||
 		isArtifactsGitNetworkLossError(error)
+	)
+}
+
+export function buildArtifactsTreeReadError(input: {
+	reason:
+		| 'missing_page'
+		| 'incomplete_tree'
+		| 'path_mismatch'
+		| 'tree_hash_mismatch'
+	recursive: boolean
+	depth: number
+	continuation: boolean
+}) {
+	return new Error(
+		`Artifacts returned an incomplete or inconsistent Git tree. reason=${input.reason} recursive=${input.recursive} depth=${input.depth} continuation=${input.continuation}`,
+	)
+}
+
+export function isTransientArtifactsTreeReadError(error: unknown) {
+	return /^Artifacts returned an incomplete or inconsistent Git tree\. reason=(?:missing_page|incomplete_tree) recursive=(?:true|false) depth=\d+ continuation=(?:true|false)$/.test(
+		getErrorMessage(error),
 	)
 }
 
@@ -377,6 +399,16 @@ export function isArtifactsGitTransientRemapError(error: unknown) {
 		return true
 	}
 	return chain.some((entry) => {
+		if (isTransientArtifactsTreeReadError(entry)) return true
+		const publishCloneMessage =
+			/^(?:Publish workflow: )?Failed while checking and recording the source commit: (.+?)(?: Package state: .*)?$/.exec(
+				getErrorMessage(entry),
+			)?.[1]
+		if (
+			publishCloneMessage &&
+			isTransientArtifactsTreeReadError(publishCloneMessage)
+		)
+			return true
 		if (!(entry instanceof Error)) return false
 		if (isArtifactsGitTransientHttpErrorMessage(entry.message)) return true
 		if (isIsomorphicGitPackfileCorruptionMessage(entry.message)) return true
