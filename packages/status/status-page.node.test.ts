@@ -187,7 +187,7 @@ test('daily history reports isolated failures, partial outages, and gaps in read
 		}),
 	)
 	const history = html.match(/<tbody>([^]*?)<\/tbody>/)?.[1]
-	for (const [date, outcome, checks] of [
+	for (const [date, outcome, checks, incidents = 'None'] of [
 		['2026-08-02', 'no data', ''],
 		['2026-08-03', '100% up', '1440 of 1440 checks passed'],
 		[
@@ -195,11 +195,22 @@ test('daily history reports isolated failures, partial outages, and gaps in read
 			'3 isolated probe failures, no incident',
 			'717 of 720 checks passed',
 		],
-		['2026-08-05', '6 min incident · 99.58% up', '1434 of 1440 checks passed'],
+		[
+			'2026-08-05',
+			'6 min incident · 99.58% up',
+			'1434 of 1440 checks passed',
+			'No linked incident report',
+		],
+		[
+			'2026-08-06',
+			'90 min incident · 93.75% up',
+			'1350 of 1440 checks passed',
+			'No linked incident report',
+		],
 	] as const) {
 		expect(html).toContain(`title="${date}: ${outcome}"`)
 		expect(history).toContain(
-			`<time datetime="${date}">${date}</time></th><td>${outcome}${checks ? `<br><span class="component-meta">${checks}</span>` : ''}</td><td>None</td>`,
+			`<time datetime="${date}">${date}</time></th><td>${outcome}${checks ? `<br><span class="component-meta">${checks}</span>` : ''}</td><td>${incidents}</td>`,
 		)
 	}
 })

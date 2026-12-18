@@ -374,7 +374,9 @@ function renderDailyHistory(
 						: ''
 			const incidents = record.incidentHref
 				? `<a href="${escapeHtml(record.incidentHref)}">${escapeHtml(dailyIncidentTitles(record))}</a>`
-				: 'None'
+				: record.day?.incidentMinutes || record.day?.declaredOutageMinutes
+					? 'No linked incident report'
+					: 'None'
 			return `<tr><th scope="row"><time datetime="${date}">${date}</time></th><td>${escapeHtml(record.outcome)}${probes ? `<br><span class="component-meta">${probes}</span>` : ''}</td><td>${incidents}</td></tr>`
 		})
 		.join('\n')
