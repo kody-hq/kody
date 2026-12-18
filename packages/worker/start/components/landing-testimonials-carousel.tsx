@@ -219,7 +219,10 @@ function armTestimonialsEnhance(
 			if (target === toggle && !target.matches(':focus-visible')) return
 			setPaused(true)
 			const focused = cards.findIndex((card) => card.contains(target))
-			if (focused >= 0 && !motion?.pointerActive()) show(focused)
+			if (focused < 0) return
+			// Record the selection for Tab even while a press defers centering.
+			if (motion?.pointerActive()) index = focused
+			else show(focused)
 		},
 		{ signal },
 	)
