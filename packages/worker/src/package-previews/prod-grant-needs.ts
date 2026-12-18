@@ -2,7 +2,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { getStaticRegistry } from '#worker/mcp/capabilities/registry.ts'
+import { getStaticCapabilityIndexRegistry } from '#worker/mcp/capabilities/registry.ts'
 import {
 	computeAppEntryCredentialNeeds,
 	readStoredPublishedCredentialNeeds,
@@ -128,7 +128,7 @@ export async function computeProdPreviewGrantNeeds(input: {
 			},
 		}),
 		computeReviewSet(),
-		getStaticRegistry(),
+		getStaticCapabilityIndexRegistry({ includeAdmin: true }),
 	])
 	const capabilityEntries = computed.capabilitySet.entries.filter(
 		(entry) => entry.kind !== 'storage',

@@ -1,6 +1,6 @@
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { callerCanAccessCapability } from '#mcp/capabilities/access-control.ts'
-import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
+import { getStaticCapabilityIndexRegistry } from '#mcp/capabilities/registry.ts'
 import type { Capability } from '#mcp/capabilities/types.ts'
 import {
 	AuthorizationError,
@@ -89,9 +89,21 @@ export function capabilityProxyObservationEntityId(input: {
 }
 
 async function resolveCapability(operation: CapabilityApiOperation) {
-	const registry = await getStaticRegistry()
 	const capabilityName = capabilityNameForOperation(operation)
-	const capability = registry.capabilityMap[capabilityName]
+	const nonAdminRegistry = await getStaticCapabilityIndexRegistry({
+		includeAdmin: false,
+	})
+	let capability = Object.hasOwn(nonAdminRegistry.capabilityMap, capabilityName)
+		? nonAdminRegistry.capabilityMap[capabilityName]
+		: undefined
+	if (!capability) {
+		const fullRegistry = await getStaticCapabilityIndexRegistry({
+			includeAdmin: true,
+		})
+		capability = Object.hasOwn(fullRegistry.capabilityMap, capabilityName)
+			? fullRegistry.capabilityMap[capabilityName]
+			: undefined
+	}
 	if (!capability) {
 		throw new ApiError({
 			status: 500,

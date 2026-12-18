@@ -233,8 +233,11 @@ export async function loadObservedUndeclaredCalls(
 
 async function loadPlatformCapabilityNames() {
 	// Lazy: the MCP registry imports the admin codemod capabilities.
-	const { getStaticRegistry } = await import('#mcp/capabilities/registry.ts')
-	const registry = await getStaticRegistry()
+	const { getStaticCapabilityIndexRegistry } =
+		await import('#mcp/capabilities/registry.ts')
+	const registry = await getStaticCapabilityIndexRegistry({
+		includeAdmin: true,
+	})
 	return Object.keys(registry.capabilityMap).sort()
 }
 

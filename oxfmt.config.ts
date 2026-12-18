@@ -15,6 +15,6 @@ export default defineConfig({
 		'packages/worker/start/routeTree.gen.ts',
 		'packages/worker/start/routeTree.gen.check.ts',
 		// Written by `npm run capabilities:manifest`.
-		'packages/worker/src/mcp/capabilities/capability-manifest.generated.mjs',
+		'packages/worker/src/mcp/capabilities/manifest/*.generated.mjs',
 	],
 })

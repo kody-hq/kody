@@ -1,17 +1,31 @@
-import { importCapabilityManifest } from '#worker/capability-manifest-module.ts'
+import {
+	importCapabilityManifest,
+	importCapabilityManifestAdminIndex,
+	importCapabilityManifestDomainDetails,
+	importCapabilityManifestIndex,
+} from '#worker/capability-manifest-module.ts'
+import type {
+	CapabilityManifestDetail,
+	CapabilityManifestDomainDetails,
+	CapabilityManifestIndexDomain,
+} from './capability-manifest.generated.d.mts'
+import type { IndexedDomainSpec } from './build-capability-registry.ts'
 import type { Capability, DomainSpec } from './types.ts'
 import { isolateMemo, isolateMemoByKey } from '#worker/isolate-memo.ts'
 
 /**
  * Builtin domains merged by `buildCapabilityRegistry` in `registry.ts`.
  *
- * The registry is built from `capability-manifest.generated.mjs`: every
- * builtin capability's metadata, JSON Schemas, and type definitions,
- * precomputed from the real definitions. Search, listings, docs, access
- * filtering, and reindexing read only that data, so they never evaluate a
- * domain module. Each manifest capability's `handler` loads its own domain
- * module on first call, so a fresh isolate pays Zod schema construction and
- * handler module evaluation only for the domains a request dispatches into.
+ * The registry is built from sliced manifest modules under `manifest/`:
+ * `index.generated.mjs` (non-admin metadata + field names),
+ * `admin-index.generated.mjs` (admin metadata + field names, loaded only for
+ * admin callers), and per-domain detail modules (`domain-<name>.generated.mjs`)
+ * containing JSON Schemas and TypeScript type definitions loaded on demand.
+ * Search, listings, docs, access filtering, and reindexing read only the
+ * manifest slices they need, so they never evaluate a domain module. Each
+ * manifest capability's `handler` loads its own domain module on first call, so
+ * a fresh isolate pays Zod schema construction and handler module evaluation
+ * only for the domains a request dispatches into.
  *
  * The manifest is a separate generated module behind `import()`: Vite origin
  * emits it as its own chunk and Wrangler sibling workers upload it through
@@ -103,7 +117,93 @@ function createLazyHandler(
 		(await loadBuiltinCapabilityHandler(domainName, capabilityName))(args, ctx)
 }
 
-/** Loads memoized manifest definitions; their handlers load domains on demand. */
+function toIndexedDomainSpecs(
+	domains: ReadonlyArray<CapabilityManifestIndexDomain>,
+): ReadonlyArray<IndexedDomainSpec> {
+	return domains.map(({ capabilities, ...domain }): IndexedDomainSpec => ({
+		...domain,
+		capabilities: capabilities.map((capability) => ({
+			...capability,
+			handler: createLazyHandler(domain.name, capability.name),
+		})),
+	}))
+}
+
+const canonicalDomainOrder = Object.keys(builtinDomainModuleLoaders)
+
+const loadNonAdminBuiltinDomainIndexMemo: () => Promise<
+	ReadonlyArray<IndexedDomainSpec>
+> = isolateMemo(() =>
+	importCapabilityManifestIndex().then(({ capabilityManifestIndex }) =>
+		toIndexedDomainSpecs(capabilityManifestIndex.domains),
+	),
+)
+
+const loadFullBuiltinDomainIndexMemo: () => Promise<
+	ReadonlyArray<IndexedDomainSpec>
+> = isolateMemo(() =>
+	Promise.all([
+		loadNonAdminBuiltinDomainIndexMemo(),
+		importCapabilityManifestAdminIndex().then(
+			({ capabilityManifestAdminIndex }) =>
+				toIndexedDomainSpecs(capabilityManifestAdminIndex.domains),
+		),
+	]).then(([nonAdmin, admin]) => {
+		const byName = new Map(
+			[...nonAdmin, ...admin].map((domain) => [domain.name, domain]),
+		)
+		return canonicalDomainOrder
+			.map((name) => byName.get(name))
+			.filter((domain): domain is IndexedDomainSpec => domain !== undefined)
+	}),
+)
+
+/**
+ * Loads memoized lightweight manifest index definitions (metadata + precomputed
+ * field names, no JSON Schemas or type definitions). Excludes the `admin`
+ * domain unless `includeAdmin` is true.
+ */
+export function loadBuiltinDomainIndex(options?: {
+	includeAdmin?: boolean
+}): Promise<ReadonlyArray<IndexedDomainSpec>> {
+	return options?.includeAdmin
+		? loadFullBuiltinDomainIndexMemo()
+		: loadNonAdminBuiltinDomainIndexMemo()
+}
+
+const loadBuiltinDomainDetailsMemo = isolateMemoByKey(
+	(domainName) =>
+		importCapabilityManifestDomainDetails(domainName).then(
+			({ capabilityManifestDomainDetails }) => capabilityManifestDomainDetails,
+		),
+	{ limit: Number.POSITIVE_INFINITY },
+)
+
+/** Loads and memoizes one domain's schema/type-definition detail slice. */
+export function loadBuiltinDomainDetails(
+	domainName: string,
+): Promise<CapabilityManifestDomainDetails> {
+	if (!Object.hasOwn(builtinDomainModuleLoaders, domainName)) {
+		return Promise.reject(new Error(`Unknown builtin domain "${domainName}"`))
+	}
+	return loadBuiltinDomainDetailsMemo(domainName)
+}
+
+/** Loads one capability's schema/type-definition detail from its domain slice. */
+export async function loadBuiltinCapabilityDetail(
+	domainName: string,
+	capabilityName: string,
+): Promise<CapabilityManifestDetail | null> {
+	if (!Object.hasOwn(builtinDomainModuleLoaders, domainName)) {
+		return null
+	}
+	const details = await loadBuiltinDomainDetails(domainName)
+	return Object.hasOwn(details, capabilityName)
+		? (details[capabilityName] ?? null)
+		: null
+}
+
+/** Loads memoized full manifest definitions; their handlers load domains on demand. */
 export const loadBuiltinDomains: () => Promise<ReadonlyArray<DomainSpec>> =
 	isolateMemo(() =>
 		importCapabilityManifest().then(({ capabilityManifest }) =>
