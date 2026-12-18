@@ -193,6 +193,8 @@ export class PackageServingUpdateQueue {
 					sourceId: pending.sourceId,
 					commit: pending.commit,
 					attempt: pending.attempts + 1,
+					userImpact:
+						'package jobs remain on the prior serving commit until the next alarm retry succeeds',
 					error,
 				})
 				await this.rescheduleOrExhaust(storage, pending, error)
@@ -225,6 +227,8 @@ export class PackageServingUpdateQueue {
 				packageId: recovered.packageId,
 				commit: pending.commit,
 				attempt: pending.attempts + 1,
+				userImpact:
+					'saved package metadata and subscriptions remain stale until the next alarm retry succeeds',
 				error,
 			})
 			const reschedule = this.tail.then(async () => {

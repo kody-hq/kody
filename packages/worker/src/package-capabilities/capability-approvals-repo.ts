@@ -96,7 +96,7 @@ export async function getLatestPackageCapabilityApproval(
 			FROM package_capability_approvals
 			WHERE package_id = ? AND owner_user_id = ?
 				${input.publishedCommit ? 'AND published_commit = ?' : ''}
-			ORDER BY approved_at DESC
+			ORDER BY approved_at DESC, rowid DESC
 			LIMIT 1`,
 		)
 		.bind(

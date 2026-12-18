@@ -281,12 +281,19 @@ async function advanceToServing(
 	if (advanced && decision) {
 		invalidateApprovedCommit(decision.packageId)
 	}
-	if (advanced && decision?.carriedApprovedBy) {
-		await applyCarriedForwardProfileGrants(input, {
+	if (advanced && decision?.carriedApprovedBy && decision.carriedApprovalId) {
+		const latest = await getLatestPackageCapabilityApproval(input.env.APP_DB, {
 			packageId: decision.packageId,
-			approvedByUserId: decision.carriedApprovedBy,
-			allowedGrants: decision.carriedAllowedGrants,
+			ownerUserId: input.userId,
+			publishedCommit: input.commit,
 		})
+		if (latest?.id === decision.carriedApprovalId) {
+			await applyCarriedForwardProfileGrants(input, {
+				packageId: decision.packageId,
+				approvedByUserId: decision.carriedApprovedBy,
+				allowedGrants: decision.carriedAllowedGrants,
+			})
+		}
 	}
 	// Jobs switch with the code. A sync that fails here throws with the commit
 	// already serving; a retry of this advance runs the sync again.
@@ -468,6 +475,8 @@ type ServingAdvanceDecision =
 			/** The package app whose approvals for `commit` are marked served. */
 			packageId: string
 			carryForward: D1PreparedStatement | null
+			/** Row ID of the carried-forward approval statement, to verify CAS won before applying grants. */
+			carriedApprovalId?: string
 			/** Who approved the carried-forward set, to re-apply its grants. */
 			carriedApprovedBy?: string
 			/** Reviewed profile grants from the carried-forward capability set. */
@@ -587,14 +596,16 @@ async function decideServingAdvance(input: {
 		const approvedByUserId =
 			(latestMatchesFingerprint ? latest?.approvedByUserId : null) ??
 			served.approvedByUserId
+		const carriedApprovalId = crypto.randomUUID()
 		return {
 			...advance,
+			carriedApprovalId,
 			carriedApprovedBy: approvedByUserId,
 			carriedAllowedGrants: extractAllowedProfileGrants(computed.capabilitySet),
 			carryForward: prepareCarriedForwardPackageCapabilityApproval(
 				db,
 				{
-					id: crypto.randomUUID(),
+					id: carriedApprovalId,
 					package_id: savedPackage.id,
 					owner_user_id: savedPackage.userId,
 					source_id: source.id,
