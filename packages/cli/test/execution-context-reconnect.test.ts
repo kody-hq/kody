@@ -318,10 +318,9 @@ test('a socket drop mid-run keeps the daemon up and reports the result over the 
 	assert.match(lines.join('\n'), /Disconnected \(1006\)\. Reconnecting\./)
 })
 
-test(
-	'abandoned offers release capacity on a live socket before commit or start',
-	{ timeout: 10_000 },
-	async (t) => {
+for (const startAck of [false, true]) {
+	const frameType = startAck ? 'run.start' : 'run.commit'
+	test(`a delayed ${frameType} still starts a run the Worker committed in time`, async (t) => {
 		const activity = { runs: 0 }
 		const { kody, runs, stop } = await startDaemon(1, { activity })
 		try {
@@ -330,56 +329,99 @@ test(
 				'connected',
 			)
 			const socket = kody.sockets[0]!
-			t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+			const runId = 'run_delayed'
+			t.mock.timers.enable({ apis: ['setTimeout'] })
 			const next = (type: string) =>
-				new Promise<EcpFramePayload>((resolve) => {
+				new Promise<void>((resolve) => {
 					socket.onFrame = (frame) => {
-						if (frame.t === type) resolve(frame)
+						if (frame.t === type) resolve()
 					}
 				})
-			for (const startAck of [false, true]) {
-				const runId = startAck ? 'waiting_start' : 'waiting_commit'
-				const [request, commit] = runFrames(runId)
-				const accepted = next('run.accept')
-				// The daemon clock is 3s ahead of the signed request.
-				await socket.push({
-					...request!,
-					ts: Date.now() - 3_000,
-					body: { ...request!.body, acceptBy: Date.now() + 2_000 },
-				})
-				await accepted
-				t.mock.timers.tick(5_000)
-				assert.equal(activity.runs, 1)
-				if (startAck) {
-					const ready = next('run.ready')
-					await socket.push({
-						t: 'run.commit',
-						body: { runId, startAck: true },
-					})
-					await ready
-					t.mock.timers.tick(ecpRunReadyWindowMs)
-					assert.equal(activity.runs, 1, 'start has its own grace period')
-				}
-				const status = next('status')
-				t.mock.timers.tick(ecpCommitGraceMs)
-				assert.equal(activity.runs, 0)
-				assert.equal((await status).body.acceptingRuns, true)
-				// The late reply must not start discarded work.
-				await socket.push(
-					startAck ? { t: 'run.start', body: { runId } } : commit!,
-				)
-			}
 			const accepted = next('run.accept')
-			for (const frame of runFrames('next')) await socket.push(frame)
+			await socket.push(runFrames(runId)[0]!)
 			await accepted
+			if (startAck) {
+				const ready = next('run.ready')
+				await socket.push({ t: 'run.commit', body: { runId, startAck } })
+				await ready
+			}
+			t.mock.timers.tick(
+				(startAck ? ecpRunReadyWindowMs : 5_000) + ecpCommitGraceMs + 100,
+			)
 			t.mock.timers.reset()
+			assert.equal(activity.runs, 1)
+			await socket.push({ t: frameType, body: { runId } })
+			await until(() => runs.started.includes(runId), 'late delivery')
+			assert.deepEqual(runs.started, [runId])
+		} finally {
+			await stop()
+		}
+	})
+
+	test(`an explicit abort releases capacity before ${frameType}`, async () => {
+		const { kody, runs, stop } = await startDaemon(1)
+		try {
+			await until(
+				() => kody.sockets[0]?.sentTypes().includes('hello') === true,
+				'connected',
+			)
+			const socket = kody.sockets[0]!
+			const runId = 'run_abandoned'
+			await socket.push(runFrames(runId)[0]!)
+			if (startAck)
+				await socket.push({ t: 'run.commit', body: { runId, startAck } })
+			await socket.push({ t: 'run.abort', body: { runId } })
+			await socket.push({ t: frameType, body: { runId } })
+			for (const frame of runFrames('next')) await socket.push(frame)
 			await until(() => runs.started.includes('next'), 'next run')
 			assert.deepEqual(runs.started, ['next'])
 		} finally {
 			await stop()
 		}
-	},
-)
+	})
+
+	test(`a ${frameType} being verified when the socket starts closing still starts the accepted run`, async (t) => {
+		t.mock.timers.enable({ apis: ['setInterval'] })
+		const { kody, runs, lines, stop } = await startDaemon(1, {
+			pingMs: 100,
+			closeSettleMs: 5_000,
+		})
+		try {
+			await until(
+				() => kody.sockets[0]?.sentTypes().includes('hello') === true,
+				'connected',
+			)
+			const socket = kody.sockets[0]!
+			const runId = 'run_in_flight'
+			await socket.push(runFrames(runId)[0]!)
+			await until(() => socket.sentTypes().includes('run.accept'), 'accepted')
+			if (startAck) {
+				await socket.push({ t: 'run.commit', body: { runId, startAck } })
+				await until(() => socket.sentTypes().includes('run.ready'), 'ready')
+			}
+			// Queue the heartbeat after onMessage starts and before its first
+			// awaited operation completes. The socket never emits close on its own.
+			socket.addEventListener(
+				'message',
+				() =>
+					queueMicrotask(() => {
+						socket.stallClosing()
+						t.mock.timers.tick(100)
+					}),
+				{ once: true },
+			)
+			await socket.push({ t: frameType, body: { runId } })
+			await until(() => runs.started.length > 0, 'verified frame', 2_000)
+			assert.ok(
+				lines.some((line) => line.includes('stopped without a close event')),
+			)
+			assert.deepEqual(runs.started, [runId])
+		} finally {
+			kody.sockets[0]?.drop()
+			await stop()
+		}
+	})
+}
 
 test('a run Kody asks to confirm starts only on run.start, and a drop before that discards it', async () => {
 	const { kody, runs, stop } = await startDaemon(2)
@@ -406,8 +448,9 @@ test('a run Kody asks to confirm starts only on run.start, and a drop before tha
 		'both runs ready',
 	)
 	const hello = kody.sockets[0]!.frames.find((frame) => frame.t === 'hello')
+	assert.ok(hello)
 	assert.ok(
-		(hello?.body.capabilities as { features: Array<string> }).features.includes(
+		(hello.body.capabilities as { features: Array<string> }).features.includes(
 			'run-start-ack',
 		),
 	)
@@ -647,8 +690,9 @@ test('a grant.update resizes the run limit live and keeps runs in flight', async
 	const update = kody.sockets[0]!.frames.find(
 		(frame) => frame.t === 'capabilities.update',
 	)
+	assert.ok(update)
 	assert.equal(
-		(update?.body.capabilities as { maxConcurrent?: unknown }).maxConcurrent,
+		(update.body.capabilities as { maxConcurrent?: unknown }).maxConcurrent,
 		3,
 	)
 	push([...runFrames('run_c'), ...runFrames('run_d')])

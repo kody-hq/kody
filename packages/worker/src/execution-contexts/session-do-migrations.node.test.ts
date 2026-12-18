@@ -29,6 +29,9 @@ function expectCurrentSchema(db: DatabaseSync) {
 			'hop_recording_parent_json',
 		]),
 	)
+	expect(tableColumnNames(sql, 'queued_failures')).toEqual(
+		new Set(['run_id', 'run_record_json', 'message', 'name', 'reason']),
+	)
 	const historyColumns = tableColumnNames(sql, 'history')
 	expect(historyColumns.has('failure_reason')).toBe(true)
 	expect(historyColumns.has('error_summary')).toBe(true)

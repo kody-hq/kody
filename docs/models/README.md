@@ -28,6 +28,9 @@ and GNU timeout. The first run downloads tla-ts 0.0.22 through npx. To see the
 counterexamples for one directory, use
 `TRACE=1 bash docs/models/check.sh dispatch`.
 
+Set `CHECKER=everystate` to cross-check the same expectations with everystate
+0.4.1. Both commands check for missing and duplicate configuration entries.
+
 The script runs one configuration at a time with one worker, a 256 MiB V8
 old-space limit and a 60 second timeout per check. Traces stay in a temporary
 directory. Each control must fail on its named property. A timeout, a different
@@ -38,6 +41,11 @@ violation or an unexpected pass fails the command. Add each new configuration to
   `ExecutionContextSessionV1Base.dispatch`. The guarded model passes. Removing
   either the expiry check or synchronous queue removal lets the alarm expire a
   run that commits.
+- [Offer recovery](./dispatch/OfferRecovery.tla) follows an accepted offer on a
+  live socket through pause, resume, delayed delivery and reset. The session
+  decides whether to abort, fences pending offers on pause and retains failed
+  queue entries until it writes their outcomes. Dropping each guard separately
+  reproduces a stale start, a lost start or a lost outcome.
 - [Inbound storage](./inbound-storage/InboundStorage.tla) checks
   `claimSystemInboundDeliveryStorage`. The guarded model passes. Without
   checking the lease on readback, a delayed worker adopts its retry's lease.

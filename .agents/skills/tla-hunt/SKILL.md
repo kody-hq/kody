@@ -27,7 +27,8 @@ Model concurrent requests, retries, alarms and Durable Object resets.
    transitions as an action property, and `<>Done` with fairness.
 6. Run `bash docs/models/check.sh` for the bounded tla-ts suite. Add a model
    directory name to select one group and set `TRACE=1` for traces. For an
-   independent check run
+   independent check run `CHECKER=everystate bash docs/models/check.sh`. To
+   inspect one result, run
    `npx everystate@0.4.1 -json -workers 1 -config X.cfg Spec.tla`. Use
    `-simulate` for large models and `everystate pcal` for PlusCal. A `.cfg`
    takes plain values; define tuples, functions and per-process constants in
@@ -38,10 +39,9 @@ Model concurrent requests, retries, alarms and Durable Object resets.
    Verify the expected failures and passes.
 9. Check recorded runs (one JSON line per step):
    `everystate conform -trace run.jsonl Spec.tla`.
-10. File one card per confirmed bug with trace and fix via
-    `kody:@kody-ops/kody-factory/reports/post` using
-    `kody execute --org kody-ops`. Ship one PR per theme; escalate product
-    decisions and high-risk fixes.
+10. Group related fixes into one PR. Follow the
+    [ship-pr skill](../ship-pr/SKILL.md) for risk, deployment and the factory
+    card report. Include each confirmed bug, its trace and its fix.
 
 Commit under `docs/models/`: README row with code, promise and result; spec
 header with the functions modeled.

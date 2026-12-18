@@ -2,8 +2,13 @@
 # Run from a clean copy because tla-ts writes trace files next to each spec.
 set -euo pipefail
 cd "$(dirname "$0")"
+case ${CHECKER:-tla-ts} in
+  tla-ts) package=tla-ts@0.0.22; checker=tla ;;
+  everystate) package=everystate@0.4.1; checker=everystate ;;
+  *) echo 'CHECKER must be tla-ts or everystate' >&2; exit 2 ;;
+esac
 if [[ ${1:-} != --installed ]]; then
-  exec npx --yes --package=tla-ts@0.0.22 -- bash "$PWD/check.sh" --installed "$@"
+  exec npx --yes --package="$package" -- bash "$PWD/check.sh" --installed "$@"
 fi
 shift
 if (( $# > 1 )); then echo 'Usage: bash docs/models/check.sh [directory]' >&2; exit 2; fi
@@ -14,12 +19,19 @@ ulimit -c 0
 export NODE_OPTIONS=--max-old-space-size=256
 count=0
 failed=0
+touch "$work/registered"
 check() {
   local dir=$1 spec=$2 config=$3 property=${4:-} code=0 expected=0
   if [[ -n $filter && $filter != "$dir" ]]; then return; fi
+  if grep -Fqx "$dir/$config.cfg" "$work/registered"; then
+    echo "Duplicate model configuration: $dir/$config.cfg" >&2
+    exit 2
+  fi
+  echo "$dir/$config.cfg" >>"$work/registered"
   ((count+=1))
-  cp "$dir"/*.tla "$dir/$config.cfg" "$work/"
-  (cd "$work" && timeout 60s tla -workers 1 -config "$config.cfg" "$spec.tla") >"$work/log" 2>&1 || code=$?
+  mkdir -p "$work/$dir"
+  cp "$dir"/*.tla "$dir/$config.cfg" "$work/$dir/"
+  (cd "$work/$dir" && timeout -k 5s 60s "$checker" -workers 1 -config "$config.cfg" "$spec.tla") >"$work/log" 2>&1 || code=$?
   if [[ -n $property ]]; then
     expected=12
     if [[ $property == 'Action property '* ]]; then expected=13; fi
@@ -70,5 +82,18 @@ check publish-pointer MCPublishPointer MCPublishPointerFixed
 check publish-pointer MCPublishPointer MCPublishPointerRetry 'Invariant SnapshotServed'
 check publish-pointer MCPublishPointer MCPublishPointerRetryFixed
 
+check dispatch OfferRecovery OfferRecovery
+check dispatch OfferRecovery ResumeBeforeReply 'Invariant PauseIsFinal'
+check dispatch OfferRecovery ExpireLocally 'Invariant CommitDelivered'
+check dispatch OfferRecovery ResetBeforeWrite 'Invariant Recoverable'
+
 if (( count == 0 )); then echo "Unknown model directory: $filter" >&2; exit 2; fi
+for config in */*.cfg; do
+  if [[ -n $filter && $filter != "${config%/*}" ]]; then continue; fi
+  if ! grep -Fqx "$config" "$work/registered"; then
+    echo "Unregistered model configuration: $config" >&2
+    failed=1
+  fi
+done
+echo "Checked $count configurations with $checker."
 exit "$failed"

@@ -11,7 +11,6 @@ import {
 	classifyFrameText,
 	decodeEnvelopePayload,
 	ecpContextKeyId,
-	ecpCommitGraceMs,
 	ecpPingFrame,
 	ecpPingIntervalMs,
 	ecpPongTimeoutMs,
@@ -24,7 +23,6 @@ import {
 	ecpTypeScriptSourceFeature,
 	ecpPackageRuntimeStoreFeature,
 	ecpRunStartAckFeature,
-	ecpRunReadyWindowMs,
 	ecpCancelTimingFeature,
 	capabilityProxyGatewayFetchPath,
 	ecpGatewayHopTimingHeader,
@@ -720,7 +718,6 @@ function heartbeatSetting(value: unknown, fallback: number) {
 type HeldRun = {
 	request: EcpRunRequestBody
 	abort: AbortController
-	offerTimer?: ReturnType<typeof setTimeout>
 	committed: boolean
 	committedAt?: number
 	snapshotTiming?: () => EcpRunTiming
@@ -983,30 +980,8 @@ export async function runDaemonConnection(
 	const releaseSlot = (run: HeldRun) => {
 		const { runId } = run.request
 		if (runs.get(runId) !== run) return
-		clearTimeout(run.offerTimer)
 		runs.delete(runId)
 		if (input.activity) input.activity.runs = runs.size
-	}
-
-	// A server reset can lose the waiter while the socket stays open. Return
-	// the slot locally and prompt Kody to retry queued work on this connection.
-	const expireOffer = (run: HeldRun, windowMs: number) => {
-		clearTimeout(run.offerTimer)
-		const timer = setTimeout(
-			() => {
-				if (
-					run.committed ||
-					run.offerTimer !== timer ||
-					runs.get(run.request.runId) !== run
-				)
-					return
-				run.abort.abort()
-				releaseSlot(run)
-				void send('status', status()).catch(() => {})
-			},
-			Math.max(0, windowMs) + ecpCommitGraceMs,
-		)
-		run.offerTimer = timer
 	}
 
 	const startRun = async (run: HeldRun) => {
@@ -1232,9 +1207,8 @@ export async function runDaemonConnection(
 					committed: false,
 				}
 				runs.set(runId, run)
-				// Both timestamps use Kody's clock, so local skew cannot shorten
-				// the wait for a commit once we have accepted.
-				expireOffer(run, request.acceptBy - frame.ts)
+				// A valid commit can arrive after acceptBy. Only the session
+				// knows whether the offer timed out before it committed.
 				if (input.activity) input.activity.runs = runs.size
 				await send('run.accept', { runId }, frame.seq)
 				return
@@ -1246,11 +1220,9 @@ export async function runDaemonConnection(
 				// Kody asked to hear this daemon is ready before the run starts.
 				// Until `run.start` the run is uncommitted here: a drop discards it.
 				if (frame.t === 'run.commit' && body.startAck === true) {
-					expireOffer(run, ecpRunReadyWindowMs)
 					await send('run.ready', { runId }, frame.seq)
 					return
 				}
-				clearTimeout(run.offerTimer)
 				run.committed = true
 				run.committedAt = Date.now()
 				input.log(
@@ -1264,6 +1236,8 @@ export async function runDaemonConnection(
 			case 'run.abort':
 			case 'run.cancel': {
 				const run = runs.get(runId) ?? state.executing.get(runId)
+				// A late offer release cannot cancel a run that already started.
+				if (frame.t === 'run.abort' && run?.committed) return
 				run?.abort.abort()
 				if (run) releaseSlot(run)
 				if (frame.t === 'run.cancel')
@@ -1537,11 +1511,20 @@ export async function runDaemonConnection(
 				expect: { ec: input.ecid, sid, lastSeq: inSeq },
 				now: Date.now(),
 			})
-			if (settled || settleTimer) return
+			// A heartbeat can start closing the socket while an accepted run's
+			// commit or start is being verified. Honor it until finish() releases
+			// this connection's offers. Never act after shutdown or teardown.
+			if (settled || input.signal?.aborted) return
 			if (!verified.ok) {
 				rejectFrame(verified.code)
 				return
 			}
+			if (
+				settleTimer &&
+				verified.frame.t !== 'run.commit' &&
+				verified.frame.t !== 'run.start'
+			)
+				return
 			inSeq = verified.frame.seq
 			await handle(verified.frame)
 		}

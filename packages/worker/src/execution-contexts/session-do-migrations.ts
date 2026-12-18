@@ -115,4 +115,18 @@ export const sessionDoMigrations: ReadonlyArray<DoMigration> = [
 			addColumnIfMissing(sql, 'history', 'error_summary', 'TEXT')
 		},
 	},
+	{
+		// An ended queue entry must survive a reset until its record writes
+		// finish, while never being eligible for dispatch again.
+		id: '0005-queued-failures',
+		up(sql) {
+			sql.exec(`CREATE TABLE IF NOT EXISTS queued_failures (
+				run_id TEXT PRIMARY KEY,
+				run_record_json TEXT,
+				message TEXT NOT NULL,
+				name TEXT NOT NULL,
+				reason TEXT
+			)`)
+		},
+	},
 ]

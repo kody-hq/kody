@@ -1442,13 +1442,13 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			input.expiresAt,
 			Date.now(),
 		)
+		await this.#ensureAlarm(this.#queueRecheckAt(Date.now(), input.expiresAt))
 		// Expiry or dispatch settles a queued run, so its record waits that long.
 		await ensureRunRecordStarted({
 			env: this.env,
 			handle: input.runRecord,
 			staleAfter: runRecordHoldUntil(input.expiresAt),
 		})
-		await this.#ensureAlarm(this.#queueRecheckAt(Date.now(), input.expiresAt))
 		// It may have come back between the offline probe and now.
 		if (this.#liveSocket()) this.ctx.waitUntil(this.#drainQueue())
 		return { queued: true }
@@ -1517,42 +1517,125 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 	}
 
+	// Release daemon capacity even after a reset lost the dispatch waiter.
+	// Keep the frames ordered on the socket that held these offers.
+	async #releaseOffers(offers: Array<{ run_id: string }>) {
+		const ws = this.#socket()
+		if (!ws) return
+		for (const { run_id } of offers) {
+			await this.#send(ws, 'run.abort', { runId: run_id })
+		}
+	}
+
 	async #failAllQueued(message: string, name: string, reason: string) {
 		// A pause can be lifted while record writes are still in flight.
-		// Fence outstanding offers before the first await.
-		this.ctx.storage.sql.exec(
-			`UPDATE runs SET state = 'aborted', ended_at = ?
-			 WHERE state IN ${abortDispatchGuard} AND run_id IN (SELECT run_id FROM queued)`,
-			Date.now(),
-		)
-		const rows = this.ctx.storage.sql
-			.exec<{ run_id: string; run_record_json: string | null }>(
-				`DELETE FROM queued RETURNING run_id, run_record_json`,
+		// Fence attended and queued offers before the first await.
+		const offers = this.ctx.storage.sql
+			.exec<{ run_id: string }>(
+				`UPDATE runs SET state = 'aborted', ended_at = ?
+			 WHERE state IN ${abortDispatchGuard} RETURNING run_id`,
+				Date.now(),
 			)
+			.toArray()
+		const rows = this.ctx.storage.sql
+			.exec<{ run_id: string }>('SELECT run_id FROM queued')
 			.toArray()
 		for (const row of rows) {
 			this.#assertQueuedTransition(row.run_id, 'finished')
+			this.#stageQueuedFailure(row.run_id, message, name, reason)
+		}
+		await this.#releaseOffers(offers)
+		for (const row of rows) await this.#settleQueuedFailure(row.run_id)
+	}
+
+	// Keep the outcome durable before the first external write. A resume
+	// cannot dispatch it again and the alarm can retry after a reset.
+	#stageQueuedFailure(
+		runId: string,
+		message: string,
+		name: string,
+		reason: string | null,
+	) {
+		this.ctx.storage.transactionSync(() => {
+			this.ctx.storage.sql.exec(
+				`INSERT INTO queued_failures (run_id, run_record_json, message, name, reason)
+				 SELECT run_id, run_record_json, ?, ?, ? FROM queued WHERE run_id = ?`,
+				message,
+				name,
+				reason,
+				runId,
+			)
+			this.ctx.storage.sql.exec('DELETE FROM queued WHERE run_id = ?', runId)
+		})
+	}
+
+	// Scheduled records reject a second finish, including a retry after a
+	// reset between the remote write and local acknowledgement.
+	async #terminalRecordStatus(handle: RunRecordHandle) {
+		const record = await withDeadline(
+			{ label: 'run_log.get_run', timeoutMs: outboundTimeoutMs.durableObject },
+			() =>
+				runLogRpc({ env: this.env, userId: handle.userId }).getRun({
+					runId: handle.id,
+				}),
+		)
+		return record?.run.status === 'running' ? undefined : record?.run.status
+	}
+
+	#settlingQueueFailures = new Set<string>()
+
+	async #settleQueuedFailure(runId: string) {
+		if (this.#settlingQueueFailures.has(runId)) return
+		const row = this.ctx.storage.sql
+			.exec<{
+				run_record_json: string | null
+				name: string
+				message: string
+				reason: string | null
+			}>(
+				'SELECT run_record_json, name, message, reason FROM queued_failures WHERE run_id = ?',
+				runId,
+			)
+			.toArray()[0]
+		if (!row) return
+		this.#settlingQueueFailures.add(runId)
+		try {
+			// Keep a durable wake while either record is being written.
+			await this.#ensureAlarm(Date.now() + queuedRetryMs)
+			const error = Object.assign(new Error(row.message), { name: row.name })
+			const metadataForFailure = (metadata: Record<string, unknown>) =>
+				row.reason ? markQueuedAttemptExpired(metadata, row.reason) : metadata
 			if (row.run_record_json) {
 				const handle = JSON.parse(row.run_record_json) as RunRecordHandle
-				handle.context.metadata = markQueuedAttemptExpired(
+				handle.context.metadata = metadataForFailure(
 					handle.context.metadata ?? {},
-					reason,
 				)
-				await finishRunRecord({
+				const finished = await finishRunRecord({
 					env: this.env,
 					handle,
 					status: 'error',
-					error: Object.assign(new Error(message), { name }),
+					error,
 				})
+				if (!finished && !(await this.#terminalRecordStatus(handle))) return
+				this.ctx.storage.sql.exec(
+					'UPDATE queued_failures SET run_record_json = NULL WHERE run_id = ?',
+					runId,
+				)
 			}
-			await this.#finishAttachedParentRunRecord(
-				row.run_id,
-				{
-					status: 'error',
-					error: Object.assign(new Error(message), { name }),
-				},
-				(metadata) => markQueuedAttemptExpired(metadata, reason),
-			)
+			if (
+				await this.#finishAttachedParentRunRecord(
+					runId,
+					{ status: 'error', error },
+					metadataForFailure,
+				)
+			) {
+				this.ctx.storage.sql.exec(
+					'DELETE FROM queued_failures WHERE run_id = ?',
+					runId,
+				)
+			}
+		} finally {
+			this.#settlingQueueFailures.delete(runId)
 		}
 	}
 
@@ -1613,18 +1696,9 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const fail = async (message: string, name: string) => {
 			// A person may have cancelled it meanwhile; that already ended it.
 			if (!this.#stillQueued(queued.run_id)) return 'done' as const
-			if (handle) {
-				await finishRunRecord({
-					env: this.env,
-					handle,
-					status: 'error',
-					error: Object.assign(new Error(message), { name }),
-				})
-			}
-			await this.#finishAttachedParentRunRecord(queued.run_id, {
-				status: 'error',
-				error: Object.assign(new Error(message), { name }),
-			})
+			this.#assertQueuedTransition(queued.run_id, 'finished')
+			this.#stageQueuedFailure(queued.run_id, message, name, null)
+			await this.#settleQueuedFailure(queued.run_id)
 			return 'done' as const
 		}
 		const row = await getExecutionContext(this.env.APP_DB, lease.ecid)
@@ -1781,13 +1855,8 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 
 	async #expireQueued(now: number) {
 		const expired = this.ctx.storage.sql
-			.exec<{
-				run_id: string
-				run_record_json: string | null
-				created_at: number
-			}>(
-				`DELETE FROM queued WHERE expires_at <= ?
-				 RETURNING run_id, run_record_json, created_at`,
+			.exec<{ run_id: string; created_at: number }>(
+				`SELECT run_id, created_at FROM queued WHERE expires_at <= ?`,
 				now,
 			)
 			.toArray()
@@ -1795,33 +1864,14 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		for (const row of expired) {
 			this.#assertQueuedTransition(row.run_id, 'expired')
 			const minutes = Math.round((now - row.created_at) / 60_000)
-			const expiredError = Object.assign(
-				new Error(
-					`${name} did not take the queued run within ${minutes} minutes (offline or busy), so it expired without running (execution_context_queue_expired).`,
-				),
-				{ name: 'ExecutionContextQueueExpired' },
-			)
-			if (row.run_record_json) {
-				const handle = JSON.parse(row.run_record_json) as RunRecordHandle
-				handle.context.metadata = markQueuedAttemptExpired(
-					handle.context.metadata ?? {},
-				)
-				await finishRunRecord({
-					env: this.env,
-					handle,
-					status: 'error',
-					error: expiredError,
-				})
-			}
-			await this.#finishAttachedParentRunRecord(
+			this.#stageQueuedFailure(
 				row.run_id,
-				{
-					status: 'error',
-					error: expiredError,
-				},
-				(metadata) => markQueuedAttemptExpired(metadata),
+				`${name} did not take the queued run within ${minutes} minutes (offline or busy), so it expired without running (execution_context_queue_expired).`,
+				'ExecutionContextQueueExpired',
+				'queue_expired',
 			)
 		}
+		for (const row of expired) await this.#settleQueuedFailure(row.run_id)
 	}
 
 	#setRunState(
@@ -2624,12 +2674,20 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			)
 		}
 		let finished = false
+		let status = input.status
 		try {
 			finished = await finishRunRecord({
 				env: this.env,
 				handle: parentHandle,
 				...input,
 			})
+			if (!finished && this.#settlingQueueFailures.has(runId)) {
+				const recorded = await this.#terminalRecordStatus(parentHandle)
+				if (recorded) {
+					status = recorded
+					finished = true
+				}
+			}
 		} catch (error) {
 			console.warn('execution-context-parent-run-record-finish-error', {
 				runId,
@@ -2650,7 +2708,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const jobId = parentHandle.context.jobId
 		if (jobId && parentHandle.userId && (this.env.JOBS || this.env.APP_DB)) {
 			const nowIso = new Date().toISOString()
-			const jobStatus = input.status === 'error' ? 'error' : 'success'
+			const jobStatus = status === 'error' ? 'error' : 'success'
 			try {
 				await jobsData(this.env).recordDeferredJobTerminalStatus({
 					userId: parentHandle.userId,
@@ -2865,8 +2923,8 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 		// A queued run whose earlier attempt was rejected keeps its queued row.
 		const queued = this.ctx.storage.sql
-			.exec<{ lease_json: string; run_record_json: string | null }>(
-				`SELECT lease_json, run_record_json FROM queued WHERE run_id = ?`,
+			.exec<{ lease_json: string }>(
+				`SELECT lease_json FROM queued WHERE run_id = ?`,
 				input.runId,
 			)
 			.toArray()[0]
@@ -2878,41 +2936,13 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 		if (this.#dispatchingQueued.has(input.runId)) return { status: 'starting' }
 		this.#assertQueuedTransition(input.runId, 'cancelled')
-		this.ctx.storage.sql.exec(
-			`DELETE FROM queued WHERE run_id = ?`,
+		this.#stageQueuedFailure(
 			input.runId,
+			cancelledSummary(this.#contextName(), 'user_cancelled'),
+			'ExecutionContextRunCancelled',
+			'user_cancelled',
 		)
-		if (queued.run_record_json) {
-			const handle = JSON.parse(queued.run_record_json) as RunRecordHandle
-			handle.context.metadata = markQueuedAttemptExpired(
-				handle.context.metadata ?? {},
-				'user_cancelled',
-			)
-			await finishRunRecord({
-				env: this.env,
-				handle,
-				status: 'error',
-				error: Object.assign(
-					new Error(cancelledSummary(this.#contextName(), 'user_cancelled')),
-					{
-						name: 'ExecutionContextRunCancelled',
-					},
-				),
-			})
-		}
-		await this.#finishAttachedParentRunRecord(
-			input.runId,
-			{
-				status: 'error',
-				error: Object.assign(
-					new Error(cancelledSummary(this.#contextName(), 'user_cancelled')),
-					{
-						name: 'ExecutionContextRunCancelled',
-					},
-				),
-			},
-			(metadata) => markQueuedAttemptExpired(metadata, 'user_cancelled'),
-		)
+		await this.#settleQueuedFailure(input.runId)
 		return {
 			status: 'cancelled',
 			queued: true,
@@ -2935,6 +2965,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			)
 			.toArray()
 		const committed: Array<string> = []
+		const offers: Array<{ run_id: string }> = []
 		for (const row of rows) {
 			const lease = JSON.parse(row.lease_json) as ExecutionContextLease
 			if (input.userIds && !input.userIds.includes(lease.requester.userId)) {
@@ -2943,9 +2974,12 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			if (input.orgId && lease.orgId !== input.orgId) continue
 			// An offer can commit while cancel awaits the socket. Fence every
 			// pending offer before sending the first cancellation.
-			if (row.state === 'dispatched') this.#setRunState(row.run_id, 'aborted')
-			else committed.push(row.run_id)
+			if (row.state === 'dispatched') {
+				this.#setRunState(row.run_id, 'aborted')
+				offers.push(row)
+			} else committed.push(row.run_id)
 		}
+		await this.#releaseOffers(offers)
 		let ended = 0
 		for (const runId of committed) {
 			const result = await this.cancel({ runId, reason: input.reason })
@@ -3024,7 +3058,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			this.ctx.storage.sql.exec(`DELETE FROM meta WHERE key = 'paused'`)
 		}
 		const ws = this.#socket()
-		if (ws) await this.#send(ws, 'state.update', { paused: input.paused })
+		if (ws) await this.#send(ws, 'state.update', { paused: this.#paused() })
 		return { ok: true }
 	}
 
@@ -3430,8 +3464,10 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	async #ensureAlarm(at: number) {
-		const current = await this.ctx.storage.getAlarm()
-		if (current === null || current > at) await this.ctx.storage.setAlarm(at)
+		await this.ctx.storage.transaction(async (tx) => {
+			const current = await tx.getAlarm()
+			if (current === null || current > at) await tx.setAlarm(at)
+		})
 	}
 
 	override async alarm() {
@@ -3473,14 +3509,22 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		for (const run of [...stale, ...unready]) {
 			await this.#loseRun(run)
 		}
+		await this.#releaseOffers(unready)
 		nextState(runDispatchState, 'dispatched', { type: 'ABORT' })
-		this.ctx.storage.sql.exec(
-			`UPDATE runs SET state = 'aborted', ended_at = ?
-			 WHERE state IN ${abortDispatchGuard} AND accept_by <= ?`,
-			now,
-			now - ecpCommitGraceMs,
-		)
+		const abandoned = this.ctx.storage.sql
+			.exec<{ run_id: string }>(
+				`UPDATE runs SET state = 'aborted', ended_at = ?
+			 WHERE state IN ${abortDispatchGuard} AND accept_by <= ? RETURNING run_id`,
+				now,
+				now - ecpCommitGraceMs,
+			)
+			.toArray()
+		await this.#releaseOffers(abandoned)
 		this.#pruneHistory(now)
+		const failures = this.ctx.storage.sql
+			.exec<{ run_id: string }>('SELECT run_id FROM queued_failures')
+			.toArray()
+		for (const row of failures) await this.#settleQueuedFailure(row.run_id)
 		await this.#expireQueued(now)
 		if (this.#liveSocket()) await this.#drainQueue()
 		const offeredUntil = this.ctx.storage.sql
