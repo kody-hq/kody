@@ -34,8 +34,12 @@ import {
 	listMappedLocalDeps,
 	localDepsRelativePath,
 } from '../mock-local-deps.js'
-import { collectPackageCheckFiles } from '../package-check-files.js'
+import {
+	collectPackageCheckFiles,
+	type PackageCheckFiles,
+} from '../package-check-files.js'
 import type { KodyPackageManifest } from '../package-manifest.js'
+import { packageGitEnv } from '../package-git-env.js'
 import { readPackageVersion } from '../package-info.js'
 import { cliApiHeaders } from '../client-telemetry.js'
 import { publishRefusalMessage } from '../publish-exit.js'
@@ -46,6 +50,8 @@ import {
 	buildPackageAppOpenPath,
 	packageAppHostEntryQueryParam,
 } from '@kody-internal/shared/public-urls.ts'
+import { normalizePackageAppAssetsPath } from '@kody-internal/shared/package-app-assets-declaration.ts'
+import { assetBuildScript } from '@kody-internal/shared/publish-assets.ts'
 import { localUsernameFor } from './dev-app-origin.js'
 import { createLocalKodyLogParser, type DevEvent } from './dev-events.js'
 import { localKodyStateDirEnvVar } from './dev-registry.js'
@@ -66,7 +72,7 @@ async function runLocalSyncGit(
 	await execFileAsync('git', args, {
 		cwd: dir,
 		maxBuffer: 64 * 1024 * 1024,
-		...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
+		env: packageGitEnv(extraEnv),
 	})
 }
 
@@ -787,10 +793,7 @@ export function createLocalKodyUpstream(input: {
 		packageId: () => packageId,
 		call,
 		sync: async () => {
-			const trees = new Map<
-				string,
-				Awaited<ReturnType<typeof collectPackageCheckFiles>>
-			>()
+			const trees = new Map<string, PackageCheckFiles>()
 			const readTree = async (root: string) => {
 				let tree = trees.get(root)
 				if (!tree) {
@@ -845,18 +848,7 @@ export function createLocalKodyUpstream(input: {
 				const wasmBinaryPaths = Object.keys(tree.binaryFiles)
 					.filter(isWasmFilePath)
 					.sort()
-				// `kody dev` serves assets directly from disk. Omit the assets
-				// declaration when the directory only contains binary files,
-				// while still rejecting a truly empty or invalid directory.
-				const normalizedAssets = normalizeAssetsDir(pkg.assetsDir)
-				const omitAssets =
-					normalizedAssets !== null &&
-					!Object.keys(tree.files).some((path) =>
-						path.startsWith(`${normalizedAssets}/`),
-					) &&
-					Object.keys(tree.binaryFiles).some((path) =>
-						path.startsWith(`${normalizedAssets}/`),
-					)
+				const omitAssets = await servesAssetsFromDiskOnly(pkg, tree)
 				const files = Object.entries(tree.files).map(([path, content]) => ({
 					path,
 					content:
@@ -967,10 +959,10 @@ async function listTreeImports(files: Record<string, string>) {
 }
 
 /**
- * Adjusts `package.json` for local Kody's text-only `/v1/packages` save:
+ * Adjusts the copy of `package.json` saved to local Kody over loopback Git:
  * renames mapped deps to the name importers use (with matching `kody.id`), and
- * omits `kody.app.assets` when the directory holds only binary files served
- * directly from disk by `kody dev`.
+ * omits `kody.app.assets` for binary-only or generated files served directly
+ * from disk by `kody dev`.
  */
 function prepareLocalPackageJson(
 	content: string,
@@ -995,6 +987,17 @@ function prepareLocalPackageJson(
 				unknown
 			>
 			kody = { ...kody, app: restApp }
+			// The publish-only script needs its asset declaration. The dev
+			// server already has the built files and runs its own prebuild.
+			if (
+				pkg.scripts &&
+				typeof pkg.scripts === 'object' &&
+				Object.hasOwn(pkg.scripts, assetBuildScript)
+			) {
+				const { [assetBuildScript]: _build, ...scripts } =
+					pkg.scripts as Record<string, unknown>
+				next.scripts = scripts
+			}
 		}
 		if (kody) next.kody = kody
 		return `${JSON.stringify(next, null, '\t')}\n`
@@ -1003,14 +1006,17 @@ function prepareLocalPackageJson(
 	}
 }
 
-function normalizeAssetsDir(assetsDir: string | null): string | null {
-	if (!assetsDir) return null
-	const normalized = assetsDir
-		.replace(/\\/g, '/')
-		.replace(/^\.\/+/, '')
-		.replace(/^\/+/, '')
-		.replace(/\/+$/, '')
-	return normalized.length > 0 ? normalized : null
+async function servesAssetsFromDiskOnly(
+	pkg: { root: string; assetsDir: string | null },
+	tree: PackageCheckFiles,
+) {
+	if (!pkg.assetsDir) return false
+	const normalized = normalizePackageAppAssetsPath(pkg.assetsDir)
+	const underAssets = (path: string) => path.startsWith(`${normalized}/`)
+	if (!normalized || Object.keys(tree.files).some(underAssets)) return false
+	if (Object.keys(tree.binaryFiles).some(underAssets)) return true
+	const { hasGeneratedDevAssets } = await import('../publish-assets.js')
+	return hasGeneratedDevAssets(pkg.root)
 }
 
 /** Default added latency for a bare `--simulate-latency`, in ms. */

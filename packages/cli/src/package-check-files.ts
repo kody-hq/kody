@@ -19,6 +19,7 @@ import {
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import ignore from 'ignore'
+import { packageGitEnv } from './package-git-env.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -51,7 +52,7 @@ async function listGitFiles(root: string): Promise<Array<string> | null> {
 		const { stdout } = await execFileAsync(
 			'git',
 			['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
-			{ cwd: root, maxBuffer: 64 * 1024 * 1024 },
+			{ cwd: root, env: packageGitEnv(), maxBuffer: 64 * 1024 * 1024 },
 		)
 		return stdout.split('\0').filter((path) => path.length > 0)
 	} catch (error) {
@@ -88,7 +89,7 @@ async function gitTopLevel(root: string): Promise<string | null> {
 		const { stdout } = await execFileAsync(
 			'git',
 			['rev-parse', '--show-toplevel'],
-			{ cwd: root },
+			{ cwd: root, env: packageGitEnv() },
 		)
 		return stdout.trim() || null
 	} catch {

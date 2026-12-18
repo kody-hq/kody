@@ -74,11 +74,15 @@ publishing.
   Git-ignored output directory. `tracked_asset_bytes` reports app assets already
   in Git.
 
-Build the app assets before running `kody dev check --build local`. For an
-ignored output directory, the CLI sends the directory, immutable prefixes, file
-paths, byte lengths, and SHA-256 hashes. Publish uploads the actual files and
-verifies each digest. Keep original inputs such as `art/` outside the output
-directory so that the app does not serve them as public assets.
+Build the app assets before running `kody dev` or
+`kody dev check --build local`. The dev server serves generated files directly
+from disk at `/_assets/`. To rebuild them during development, set
+`kody.dev.prebuild`. The `kody:build-assets` script runs on a publish builder.
+
+For an ignored output directory, `kody dev check` sends the directory, immutable
+prefixes, file paths, byte lengths, and SHA-256 hashes. Publish uploads the
+actual files and verifies each digest. Keep original inputs such as `art/`
+outside the output directory so the app does not serve them as public assets.
 
 The source checks allow 2,000 files, 10 MiB per file and 15 MiB total under the
 source root. The whole retained snapshot can be up to 32 MiB, including files

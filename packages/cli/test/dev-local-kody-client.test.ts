@@ -4,10 +4,12 @@
  * `kody.app.assets` files (binary ones too) are served fresh from disk.
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import {
 	mkdir,
 	mkdtemp,
+	readFile,
 	realpath,
 	rename,
 	rm,
@@ -150,7 +152,7 @@ test(
 )
 
 test(
-	'kody dev --target mock serves the client module packageContext.clientModuleUrl names',
+	'kody dev --target mock serves the client module and generated Git-ignored assets from disk',
 	{
 		skip:
 			!devRuntimeBuilt &&
@@ -167,11 +169,13 @@ test(
 		process.env.KODY_CACHE_DIR = cache
 		const appRoot = join(scratch, 'app')
 		await writeTree(appRoot, {
+			'.gitignore': '/public/\n',
 			'package.json': `${JSON.stringify(
 				{
 					name: '@danj/client-app',
 					version: '0.0.0',
 					type: 'module',
+					scripts: { 'kody:build-assets': 'exit 73' },
 					exports: { '.': './src/index.ts' },
 					kody: {
 						description: 'client-app fixture',
@@ -195,6 +199,11 @@ test(
 		})
 		const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0])
 		await writeFile(join(appRoot, 'public/logo.png'), png)
+		execFileSync('git', ['init', '--quiet', appRoot])
+		const originalManifest = await readFile(
+			join(appRoot, 'package.json'),
+			'utf8',
+		)
 		const manifest = await loadPackageManifest(appRoot)
 		const auth = await resolveDevAuth({
 			target: 'mock',
@@ -266,6 +275,10 @@ test(
 			)
 			assert.equal(logo.status, 200)
 			assert.deepEqual(logo.body, png)
+			assert.equal(
+				await readFile(join(appRoot, 'package.json'), 'utf8'),
+				originalManifest,
+			)
 
 			const cssUrl = new URL('/_assets/app.css', server.localUrl).href
 			const css = await get(cssUrl, host)

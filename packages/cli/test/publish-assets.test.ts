@@ -152,6 +152,56 @@ test('a missing root tree preserves HEAD in the Git size report', async (t) => {
 	assert.ok(sizes && 'unavailable' in sizes)
 })
 
+test('Git variables inherited from a different checkout cannot redirect package discovery', async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), 'kody-checkout-env-'))
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const init = (name: string) => {
+		const cwd = join(dir, name)
+		mkdirSync(cwd)
+		const git = (...args: Array<string>) =>
+			execFileSync(
+				'git',
+				['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
+				{ cwd, encoding: 'utf8' },
+			).trim()
+		git('init', '-q')
+		writeFileSync(
+			join(cwd, 'package.json'),
+			JSON.stringify({ name, kody: { app: { assets: './out' } } }),
+		)
+		mkdirSync(join(cwd, 'out'))
+		writeFileSync(join(cwd, 'out/app.js'), 'output')
+		if (name === 'target') writeFileSync(join(cwd, '.gitignore'), 'out/\n')
+		git('add', '.')
+		git('commit', '-qm', name)
+		return { cwd, head: git('rev-parse', 'HEAD') }
+	}
+	const other = init('other')
+	const { cwd, head } = init('target')
+	for (const [key, value] of Object.entries({
+		GIT_DIR: join(other.cwd, '.git'),
+		GIT_WORK_TREE: other.cwd,
+		GIT_INDEX_FILE: join(other.cwd, '.git/index'),
+		GIT_OBJECT_DIRECTORY: join(other.cwd, '.git/objects'),
+	})) {
+		const previous = process.env[key]
+		t.after(() => {
+			if (previous === undefined) delete process.env[key]
+			else process.env[key] = previous
+		})
+		process.env[key] = value
+	}
+	assert.equal((await publishGitSizes(cwd))?.head, head)
+	const tree = await collectPackageCheckFiles(cwd)
+	assert.ok(!Object.hasOwn(tree.files, 'out/app.js'))
+	const assets = await discoverCheckAssets(
+		cwd,
+		new Set(Object.keys(tree.files)),
+	)
+	assert.equal(assets?.files[0]?.path, 'app.js')
+	assert.equal((await discoverAssets(cwd))?.commit, head)
+})
+
 test('a tracked placeholder cannot make an ignored output directory look like a complete source tree', async (t) => {
 	const cwd = mkdtempSync(join(tmpdir(), 'kody-mixed-assets-'))
 	t.after(() => rmSync(cwd, { recursive: true, force: true }))

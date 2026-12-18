@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import { artifactsLimits } from '@kody-internal/shared/artifacts-limits.ts'
+import { packageGitEnv } from './package-git-env.js'
 
 const exec = promisify(execFile)
 
@@ -14,11 +15,10 @@ const exec = promisify(execFile)
 export async function publishGitSizes(cwd: string) {
 	// Older Git versions ignore GIT_NO_LAZY_FETCH. Also disable transports so a
 	// partial clone can never contact its promisor remote to estimate a pack.
-	const env = {
-		...process.env,
+	const env = packageGitEnv({
 		GIT_NO_LAZY_FETCH: '1',
 		GIT_ALLOW_PROTOCOL: '',
-	}
+	})
 	const resolve = (ref: string) =>
 		exec('git', ['rev-parse', '--verify', ref], { cwd, env }).then(
 			({ stdout }) => stdout.trim(),

@@ -1457,7 +1457,7 @@ test(
 	'context builds upload generated assets without credentials or a Git change',
 	{ skip: process.platform !== 'darwin' },
 	async (t) => {
-		const { dir, commit } = repo({
+		const { dir } = repo({
 			'package.json': JSON.stringify({
 				name: '@probe/site',
 				version: '1.0.0',
@@ -1475,14 +1475,20 @@ test(
 				packages: { '': { name: 'site', version: '1.0.0' } },
 			}),
 			'app.ts': 'export default {fetch(){return new Response("ok")}}',
-			'.kodyignore': 'art.txt\npackage-lock.json\n',
+			'.kodyignore': 'art.txt\nlinked.txt\ndangling.txt\npackage-lock.json\n',
 			'art.txt': 'hello',
 			'build.cjs': `const fs=require('node:fs')
  if(process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID || process.env.KODY_SANDBOX!=='seatbelt') throw Error('unsafe environment')
  fs.mkdirSync('dist')
- fs.writeFileSync('dist/index.html',fs.readFileSync('art.txt'))
+ if(fs.lstatSync('linked.txt').isSymbolicLink() || fs.existsSync('dangling.txt')) throw Error('unexpected link')
+ fs.writeFileSync('dist/index.html',fs.readFileSync('linked.txt'))
  fs.writeFileSync('dist/large.bin',Buffer.alloc(17*1024*1024,7))`,
 		})
+		symlinkSync('art.txt', join(dir, 'linked.txt'))
+		symlinkSync('missing.txt', join(dir, 'dangling.txt'))
+		git(dir, 'add', '.')
+		git(dir, 'commit', '-qm', 'ignored build links')
+		const commit = git(dir, 'rev-parse', 'HEAD')
 		const previous = process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
 		t.after(() => {
 			rmSync(dir, { recursive: true, force: true })
@@ -1539,7 +1545,8 @@ test(
 						buildPublishTargets(input) {
 							assert.ok(
 								!input.files.some(
-									(f) => f.path === 'art.txt' || f.path === 'package-lock.json',
+									(f) =>
+										f.path.endsWith('.txt') || f.path === 'package-lock.json',
 								),
 							)
 							return builder.buildPublishTargets(input)

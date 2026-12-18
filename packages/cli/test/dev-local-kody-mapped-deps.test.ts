@@ -567,6 +567,42 @@ test('a refused local Kody save names every item of the full refusal, not the cu
 	}
 })
 
+test('local Kody sync rejects missing, empty and reserved Git-ignored app output before saving', async (t) => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), 'kody-dev-assets-')))
+	t.after(() => rm(root, { recursive: true, force: true }))
+	await writeTree(
+		root,
+		packageFiles({
+			name: '@danj/media-app',
+			source: 'export default async () => null\n',
+			extra: {
+				app: { entry: './src/app.ts', assets: { directory: './kody/public' } },
+			},
+			files: {
+				'.gitignore': '/kody/public/\n',
+				'src/app.ts': 'export default { fetch: () => new Response("ok") }\n',
+			},
+		}),
+	)
+	execFileSync('git', ['init', '--quiet', root])
+	const upstream = createLocalKodyUpstream({
+		kody: {
+			origin: 'http://127.0.0.1:9',
+			apiToken: 'local',
+		} as unknown as LocalKody,
+		manifest: await loadPackageManifest(root),
+		runJobs: true,
+		fetchFn: async () =>
+			assert.fail('invalid app output reached the local Git sync'),
+	})
+	await assert.rejects(upstream.sync(), /No publishable files/)
+	const dir = join(root, 'kody/public')
+	await mkdir(dir, { recursive: true })
+	await assert.rejects(upstream.sync(), /No publishable files/)
+	await writeFile(join(dir, '__version.json'), '{}')
+	await assert.rejects(upstream.sync(), /Reserved or unsafe/)
+})
+
 test('local Kody sync omits kody.app.assets from the saved manifest when the directory has only binary files', async () => {
 	const scratch = await realpath(
 		await mkdtemp(join(tmpdir(), 'kody-local-binary-assets-')),

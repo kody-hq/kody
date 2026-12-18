@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { cliApiHeaders } from './client-telemetry.js'
+import { packageGitEnv } from './package-git-env.js'
 import {
 	createKodyIgnoreMatcher,
 	listPackageCheckPaths,
@@ -412,7 +413,7 @@ async function git(
 	try {
 		const { stdout } = await execFileAsync('git', args, {
 			cwd,
-			...(env ? { env: { ...process.env, ...env } } : {}),
+			env: packageGitEnv(env),
 			maxBuffer,
 			encoding: 'buffer',
 		})
@@ -521,6 +522,8 @@ async function assertCleanCheckoutAt(dir: string, commit: string) {
 	}
 }
 
+class InvalidPinnedSymlink extends Error {}
+
 /** Filter the pinned tree before materializing blobs. A context running the
  * asset script still needs all build inputs, including ignored originals. */
 async function readCommitTree(
@@ -573,14 +576,14 @@ async function readCommitTree(
 						(error as NodeJS.ErrnoException).code ===
 						'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
 					)
-						throw new Error(
+						throw new InvalidPinnedSymlink(
 							`Tracked symlink "${link.path}" has an excessively long target.`,
 							{ cause: error },
 						)
 					throw error
 				}
 			},
-			invalid: (message) => new Error(message),
+			invalid: (message) => new InvalidPinnedSymlink(message),
 		})
 		return git(dir, ['cat-file', 'blob', resolved!.object])
 	}
@@ -595,17 +598,28 @@ async function readCommitTree(
 			: null
 	const ignored = createKodyIgnoreMatcher(ignore?.toString('utf8'))
 	const files: Array<{ path: string; bytes: Buffer }> = []
-	const buildInputs: Array<{ path: string; readBytes: () => Promise<Buffer> }> =
-		[]
+	const buildInputs: Array<{
+		path: string
+		readBytes: () => Promise<Buffer | null>
+	}> = []
 	for (const [file, entry] of entries) {
 		if (entry.type !== 'blob' && entry.type !== 'symlink') continue
 		if (file.startsWith(prefix) && ignored?.(file.slice(prefix.length))) {
 			// The asset sandbox needs ignored originals, but the source builder
 			// never needs their bytes or a second, base64-encoded copy.
-			if (options.includeBuildInputs && entry.type === 'blob')
+			if (options.includeBuildInputs)
 				buildInputs.push({
 					path: file,
-					readBytes: () => git(dir, ['cat-file', 'blob', entry.object]),
+					async readBytes() {
+						// Copy valid file targets as bytes, never as host symlinks.
+						// Keep dangling or unsupported ignored links out of the sandbox.
+						try {
+							return await read(entry)
+						} catch (error) {
+							if (error instanceof InvalidPinnedSymlink) return null
+							throw error
+						}
+					},
 				})
 			continue
 		}
