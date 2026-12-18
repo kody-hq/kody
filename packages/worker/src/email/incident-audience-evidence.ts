@@ -125,26 +125,41 @@ async function mergeAuditDenials(input: {
 	ids: Set<number>
 }) {
 	const { results } = await input.env.AUDIT_DB.prepare(`
-		SELECT DISTINCT email_hash FROM audit_events
+		SELECT DISTINCT email_hash,
+			(action = 'mcp_token_rejected' AND reason GLOB 'unidentified_grant:*') AS grant_identity
+		FROM audit_events
 		WHERE category = 'auth' AND result = 'failure' AND email_hash IS NOT NULL
 			AND action IN (${authDenialActions.map(() => '?').join(',')})
 			AND timestamp >= ? AND timestamp < ?
 		LIMIT ?
 	`)
 		.bind(...authDenialActions, input.start, input.end, evidenceLimit)
-		.all<{ email_hash: string }>()
-	const hashes = new Set(results.map(({ email_hash }) => email_hash))
-	for (let after = 0; hashes.size > 0;) {
+		.all<{ email_hash: string; grant_identity: number | null }>()
+	const hashes = new Set<string>()
+	const grantHashes = new Set<string>()
+	for (const row of results) {
+		const matchingHashes = row.grant_identity ? grantHashes : hashes
+		matchingHashes.add(row.email_hash)
+	}
+	for (let after = 0; hashes.size > 0 || grantHashes.size > 0;) {
 		const { results: users } = await input.env.APP_DB.prepare(`
-			SELECT u.id, u.email FROM users u
+			SELECT u.id, u.email, u.stable_user_id FROM users u
 			WHERE ${liveDeletedAtSql('u')} AND ${incidentEmailEligibleUser} AND u.id > ? ORDER BY u.id LIMIT 500
 		`)
 			.bind(after)
-			.all<{ id: number; email: string }>()
+			.all<{ id: number; email: string; stable_user_id: string }>()
 		if (!users.length) break
 		await Promise.all(
 			users.map(async (u) => {
-				if (hashes.delete(await sha256Hex(u.email.trim().toLowerCase())))
+				const emailHash = await sha256Hex(u.email.trim().toLowerCase())
+				const resolvedEmail = hashes.delete(emailHash)
+				const resolvedGrantEmail = grantHashes.delete(emailHash)
+				const grantMatch =
+					grantHashes.size > 0 &&
+					grantHashes.delete(
+						await sha256Hex(u.stable_user_id.trim().toLowerCase()),
+					)
+				if (resolvedEmail || resolvedGrantEmail || grantMatch)
 					input.ids.add(u.id)
 			}),
 		)

@@ -12,7 +12,10 @@ import {
 	classifyPacedRestoreDrillFailure,
 	pacedRestoreDrillLane,
 } from '@kody-internal/shared/backup-d1-paced-drill-alert.ts'
-import { checkAuthDenialBurstAndNotify } from '#app/auth-denial-alerts.ts'
+import {
+	checkAuthDenialBurstAndNotify,
+	checkLoginFailureBurstAndNotify,
+} from '#app/auth-denial-alerts.ts'
 import { checkEmailDeliveryBurstAndNotify } from '#app/email-delivery-alerts.ts'
 import { checkEmailVerificationStallsAndNotify } from '#app/email-verification-stall-alerts.ts'
 import { refreshFleetUsersAffectedAndMaybeAlert } from '#app/fleet-users-affected-alerts.ts'
@@ -318,9 +321,13 @@ export async function runScheduledLane(input: {
 			})
 		case 'auth_denial_alert': {
 			// Settled first so an audit-database failure still fails the lane
-			// without skipping the webhook check.
-			const [authDenials] = await Promise.allSettled([
+			// without skipping the other checks.
+			const [authDenials, loginFailures] = await Promise.allSettled([
 				checkAuthDenialBurstAndNotify({
+					env: input.env,
+					now: input.scheduledAt,
+				}),
+				checkLoginFailureBurstAndNotify({
 					env: input.env,
 					now: input.scheduledAt,
 				}),
@@ -338,7 +345,12 @@ export async function runScheduledLane(input: {
 				webhookAuthRegressions = { status: 'failed' }
 			}
 			if (authDenials.status === 'rejected') throw authDenials.reason
-			return { ...authDenials.value, webhookAuthRegressions }
+			if (loginFailures.status === 'rejected') throw loginFailures.reason
+			return {
+				...authDenials.value,
+				loginFailures: loginFailures.value,
+				webhookAuthRegressions,
+			}
 		}
 		case 'email_delivery_alert':
 			return checkEmailDeliveryBurstAndNotify({

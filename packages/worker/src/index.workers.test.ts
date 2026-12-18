@@ -32,6 +32,10 @@ const mocks = vi.hoisted(() => ({
 		status: 'below_threshold',
 		count: 0,
 	})),
+	checkLoginFailureBurstAndNotify: vi.fn(async () => ({
+		status: 'below_threshold',
+		count: 0,
+	})),
 	checkWebhookAuthRegressionsAndAlert: vi.fn(async () => ({
 		ownersScanned: 0,
 		ownersFailed: 0,
@@ -106,6 +110,7 @@ vi.mock('#app/retention.ts', () => ({
 
 vi.mock('#app/auth-denial-alerts.ts', () => ({
 	checkAuthDenialBurstAndNotify: mocks.checkAuthDenialBurstAndNotify,
+	checkLoginFailureBurstAndNotify: mocks.checkLoginFailureBurstAndNotify,
 }))
 
 vi.mock('#worker/webhooks/auth-regression-alert.ts', () => ({
@@ -244,6 +249,7 @@ test('platform lanes execute with their expected inputs and jobs-owned lanes are
 		mocks.sweepStaleInboundDeliveries,
 		mocks.refreshAdminInsightsRunLogSnapshot,
 		mocks.checkAuthDenialBurstAndNotify,
+		mocks.checkLoginFailureBurstAndNotify,
 		mocks.checkWebhookAuthRegressionsAndAlert,
 		mocks.backfillStorageBucketEstimates,
 		mocks.pruneRetention,
