@@ -25,6 +25,15 @@ import {
 	packageCheckBody,
 } from '../src/package-check-files.js'
 
+function gitIn(cwd: string) {
+	return (...args: Array<string>) =>
+		execFileSync(
+			'git',
+			['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
+			{ cwd, encoding: 'utf8' },
+		).trim()
+}
+
 test('check sizes include base64 and escaped JSON', () => {
 	const tree = {
 		files: { a: '"a"' },
@@ -49,12 +58,7 @@ test('check sizes include base64 and escaped JSON', () => {
 test('dry run measures only HEAD with Git inputs, check source and generated assets counted separately', async (t) => {
 	const cwd = mkdtempSync(join(tmpdir(), 'kody-git-sizes-'))
 	t.after(() => rmSync(cwd, { recursive: true, force: true }))
-	const git = (...args: Array<string>) =>
-		execFileSync(
-			'git',
-			['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
-			{ cwd },
-		)
+	const git = gitIn(cwd)
 	assert.equal(await publishGitSizes(cwd), null)
 	git('init', '-q')
 	assert.equal(await publishGitSizes(cwd), null)
@@ -78,7 +82,7 @@ test('dry run measures only HEAD with Git inputs, check source and generated ass
 	git('commit', '-qm', 'game')
 	const sizes = await publishGitSizes(join(cwd, 'art'))
 	assert.ok(sizes && 'depth_one_pack_bytes' in sizes)
-	assert.equal(sizes.head, git('rev-parse', 'HEAD').toString().trim())
+	assert.equal(sizes.head, git('rev-parse', 'HEAD'))
 	assert.equal(sizes.tracked_files, 5)
 	assert.equal(sizes.depth_one_objects, 7)
 	assert.equal(sizes.largest_file?.bytes, png.length)
@@ -112,12 +116,7 @@ test('dry run measures only HEAD with Git inputs, check source and generated ass
 test('an incomplete checkout reports unavailable Git sizes without a partial pack estimate', async (t) => {
 	const cwd = mkdtempSync(join(tmpdir(), 'kody-git-partial-'))
 	t.after(() => rmSync(cwd, { recursive: true, force: true }))
-	const git = (...args: Array<string>) =>
-		execFileSync(
-			'git',
-			['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
-			{ cwd, encoding: 'utf8' },
-		).trim()
+	const git = gitIn(cwd)
 	git('init', '-q')
 	writeFileSync(join(cwd, 'art.png'), 'not in the local object database')
 	const missing = git('hash-object', 'art.png')
@@ -131,15 +130,48 @@ test('an incomplete checkout reports unavailable Git sizes without a partial pac
 	assert.equal('depth_one_pack_bytes' in sizes, false)
 })
 
+for (const command of ['ls-tree', 'pack-objects']) {
+	test(
+		`a signal interrupting git ${command} makes the pack estimate unavailable`,
+		{ skip: process.platform === 'win32' },
+		async (t) => {
+			const cwd = mkdtempSync(join(tmpdir(), 'kody-git-signal-'))
+			t.after(() => rmSync(cwd, { recursive: true, force: true }))
+			const git = gitIn(cwd)
+			git('init', '-q')
+			writeFileSync(join(cwd, 'file.txt'), 'tracked')
+			git('add', 'file.txt')
+			git('commit', '-qm', 'fixture')
+			const head = git('rev-parse', 'HEAD')
+			// Interrupt the listing mid-record or the pack just after its header.
+			writeFileSync(
+				join(cwd, 'git'),
+				`#!/bin/sh
+PATH=\${PATH#*:}
+if [ "$1" != "${command}" ]; then exec git "$@"; fi
+git "$@" | head -c 12
+kill -TERM $$
+`,
+				{ mode: 0o755 },
+			)
+			const path = process.env.PATH
+			assert.ok(path)
+			t.after(() => {
+				process.env.PATH = path
+			})
+			process.env.PATH = `${cwd}:${path}`
+			const sizes = await publishGitSizes(cwd)
+			assert.equal(sizes?.head, head)
+			assert.ok(sizes && 'unavailable' in sizes)
+			assert.equal('depth_one_pack_bytes' in sizes, false)
+		},
+	)
+}
+
 test('a missing root tree preserves HEAD in the Git size report', async (t) => {
 	const cwd = mkdtempSync(join(tmpdir(), 'kody-git-missing-tree-'))
 	t.after(() => rmSync(cwd, { recursive: true, force: true }))
-	const git = (...args: Array<string>) =>
-		execFileSync(
-			'git',
-			['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
-			{ cwd, encoding: 'utf8' },
-		).trim()
+	const git = gitIn(cwd)
 	git('init', '-q')
 	writeFileSync(join(cwd, 'package.json'), '{}')
 	git('add', 'package.json')
@@ -158,12 +190,7 @@ test('Git variables inherited from a different checkout cannot redirect package 
 	const init = (name: string) => {
 		const cwd = join(dir, name)
 		mkdirSync(cwd)
-		const git = (...args: Array<string>) =>
-			execFileSync(
-				'git',
-				['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
-				{ cwd, encoding: 'utf8' },
-			).trim()
+		const git = gitIn(cwd)
 		git('init', '-q')
 		writeFileSync(
 			join(cwd, 'package.json'),
@@ -205,7 +232,7 @@ test('Git variables inherited from a different checkout cannot redirect package 
 test('a tracked placeholder cannot make an ignored output directory look like a complete source tree', async (t) => {
 	const cwd = mkdtempSync(join(tmpdir(), 'kody-mixed-assets-'))
 	t.after(() => rmSync(cwd, { recursive: true, force: true }))
-	const git = (...args: Array<string>) => execFileSync('git', args, { cwd })
+	const git = gitIn(cwd)
 	git('init', '-q')
 	writeFileSync(
 		join(cwd, 'package.json'),
@@ -216,15 +243,7 @@ test('a tracked placeholder cannot make an ignored output directory look like a 
 	git('add', '.')
 	writeFileSync(join(cwd, '.gitignore'), '/out/\n')
 	git('add', '.gitignore')
-	git(
-		'-c',
-		'user.name=Test',
-		'-c',
-		'user.email=test@example.com',
-		'commit',
-		'-qm',
-		'placeholder',
-	)
+	git('commit', '-qm', 'placeholder')
 	const trackedPaths = new Set(['out/placeholder.txt'])
 	writeFileSync(join(cwd, 'out/.DS_Store'), 'ignored metadata')
 	assert.equal(await discoverCheckAssets(cwd, trackedPaths), undefined)
@@ -280,18 +299,7 @@ for (const large of [false, true])
 		async (t) => {
 			const cwd = mkdtempSync(join(tmpdir(), 'kody-assets-'))
 			t.after(() => rmSync(cwd, { recursive: true, force: true }))
-			const git = (...args: Array<string>) =>
-				execFileSync(
-					'git',
-					[
-						'-c',
-						'user.name=Test',
-						'-c',
-						'user.email=test@example.com',
-						...args,
-					],
-					{ cwd },
-				)
+			const git = gitIn(cwd)
 			git('init', '-q')
 			mkdirSync(join(cwd, 'dist'))
 			writeFileSync(join(cwd, '.gitignore'), 'dist/\n')

@@ -94,8 +94,15 @@ export async function publishGitSizes(cwd: string) {
 			pipeline(objects(), pack.stdin),
 			measure(),
 		])
-		if (treeCode || packCode || header.toString('ascii', 0, 4) !== 'PACK')
-			throw new Error('Could not measure local Git objects.')
+		// A process killed by a signal has a null exit code, even if it
+		// already wrote a valid header or a partial tree.
+		if (
+			treeCode !== 0 ||
+			packCode !== 0 ||
+			bytes < header.length ||
+			header.toString('ascii', 0, 4) !== 'PACK'
+		)
+			return unavailable
 		return {
 			head,
 			tracked_files: trackedFiles,
@@ -113,7 +120,7 @@ export async function publishGitSizes(cwd: string) {
 		// Partial checkouts can lack objects. A dry run must stay local.
 		return unavailable
 	} finally {
-		if (tree.exitCode === null) tree.kill()
-		if (pack.exitCode === null) pack.kill()
+		if (tree.exitCode === null && tree.signalCode === null) tree.kill()
+		if (pack.exitCode === null && pack.signalCode === null) pack.kill()
 	}
 }
