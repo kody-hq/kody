@@ -450,6 +450,7 @@ const adminNavItems = [
 
 type AccountPageHeaderProps = {
 	entity?: EntityExplainerId
+	eyebrow?: AccountManagementSlot
 	title: string
 	description?: string
 	currentHref: string
@@ -565,6 +566,7 @@ export function AccountPageHeader(props: AccountPageHeaderProps) {
 		return (
 			<>
 				<AccountManagementHeader
+					eyebrow={props.eyebrow}
 					title={props.title}
 					description={props.description}
 					actions={props.actions}

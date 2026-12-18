@@ -434,6 +434,12 @@ export function PackageMergeRequestDetailRoute(props: {
 			busy={busy && !merging}
 		>
 			<AccountPageHeader
+				eyebrow={
+					<SiteLink href={listHref} css={backLinkCss}>
+						{renderIcon('arrow-left')}
+						Back to merge requests
+					</SiteLink>
+				}
 				title={request.title}
 				description={`Merge request for ${data.package.name}.`}
 				currentHref={currentHref}
@@ -826,6 +832,14 @@ const mergingLabelCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
 	gap: spacing.xs,
+}
+
+const backLinkCss = {
+	display: 'inline-flex',
+	alignItems: 'center',
+	justifySelf: 'start',
+	gap: spacing.xs,
+	fontSize: typography.fontSize.sm,
 }
 
 const sectionHeadingCss = {

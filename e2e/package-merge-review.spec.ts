@@ -301,7 +301,10 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 	await expect(
 		page.getByRole('heading', { name: `Changes from ${branch}` }),
 	).toBeVisible()
-	await page.getByRole('link', { name: 'Back to merge requests' }).click()
+	await page
+		.getByTestId('package-merge-request-detail')
+		.getByRole('link', { name: 'Back to merge requests' })
+		.click()
 	const requestLink = page.getByRole('link', { name: `Changes from ${branch}` })
 	await expect(requestLink).toBeVisible()
 	const openWorkspace = page.getByRole('region', { name: 'Open', exact: true })
@@ -310,8 +313,16 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 	).toBeVisible()
 	await expect(branchForm).toHaveCount(0)
 
-	await test.step('shows merge progress, recovers from an error, and reports success', async () => {
+	const headerBack = page
+		.locator('header')
+		.getByRole('link', { name: 'Back to merge requests' })
+	await test.step('shows the review controls and reports merge progress and outcomes', async () => {
 		await requestLink.click()
+		await expect(headerBack).toBeInViewport()
+		await expect(headerBack).toHaveAttribute('href', listHref)
+		await page.screenshot({
+			path: testInfo.outputPath('merge-request-header.png'),
+		})
 		const merge = page.getByTestId('package-merge-request-merge')
 		const diff = page.getByTestId('package-publish-diff')
 		await page
@@ -398,7 +409,9 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 		await page.screenshot({ path: testInfo.outputPath('merge-success.png') })
 	})
 
-	await page.goto(listHref)
+	await headerBack.click()
+	await expect(page).toHaveURL(listHref)
+	await page.reload()
 	await expect(openWorkspace).toContainText('There are no open merge requests.')
 	await expect(openWorkspace.locator('article')).toHaveCount(0)
 	const history = page.getByRole('region', { name: 'Recently resolved' })
