@@ -210,6 +210,7 @@ vi.mock('./repo-sessions.ts', () => ({
 }))
 
 vi.mock('./entity-sources.ts', () => ({
+	readEntitySourceById: async () => null,
 	getEntitySourceByIdForUser: recovery.source,
 	getEntitySourceById: (
 		...args: Parameters<typeof EntitySources.getEntitySourceById>
