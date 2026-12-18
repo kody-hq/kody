@@ -1,9 +1,9 @@
 {
-	"commit": "70a1d21e0352ce285a4a8f83dd198fb3d7225158",
+	"commit": "8c9e0a0e4d0137d81632116b7dd770158d08718b",
 	"versions": {
-		"platform": "6c368edf-30de-41b3-bf57-adc230b44a05",
-		"runtime": "eaaba083-cb93-4124-aecd-1ba05e3904db",
-		"origin": "1f6c70e1-2eea-46d8-858d-30c5034f287b"
+		"platform": "97dae402-9002-4cd7-863c-c238fdb03b40",
+		"runtime": "33d080e3-7a5b-4706-8145-0fa70fc3c3e4",
+		"origin": "5c28ec2f-d003-4a48-9f67-8badaa9be7a4"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "80840eb9dc8e5b026b96f68e111b8d5990efcd81:0474-oauth-app-auth-failure-detection.sql",
