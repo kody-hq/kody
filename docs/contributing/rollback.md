@@ -323,6 +323,28 @@ sessions or bricking saved-secret ciphertext. Follow
 [secret rotation](./secret-rotation.md) and Path B; do not confirm Wrangler's
 "secrets have changed" prompt unless you intend that pairing.
 
+### (d) The target predates customer-code CPU billing
+
+Once the first [CPU-aware release](./decisions/0109-bill-customer-code-cpu.md)
+has written classified traces, **keep its tail, aggregation and admission
+contract in every recovery release**. Use Path B for an older target, even with
+identical D1 schemas. The old hourly writer treats `customer_code_cpu_ms` as
+stale and can delete it. Old admission ignores this meter. Neither operation
+reverses ledger entries or debit progress.
+
+If automatic recovery already crossed this boundary, record the affected release
+interval and forward-fix through CI. Verify the scheduled `usage_aggregation`
+run on the restored version before relying on the stop. Compare current and
+previous UTC months of classified, sample-weighted CPU with
+`usage_rollups.total_cpu_ms` by billing org. Check the live month's package
+attribution, wallet cursor and `credit_debit_progress` against
+`credit_ledger_entries`. Confirm previously settled units were not charged
+again, including after the cursor wraps. Keep ledger and progress intact.
+
+The normal recompute covers those two months only. Escalate older gaps for
+reconciliation. Never estimate missing charges from elapsed time, legacy traces,
+platform CPU or requests made while classification was unavailable.
+
 ## 4. Path B — forward fix via `main`
 
 For unsafe Path A, schema or DO forward-fixes, or keeping Git and live aligned.

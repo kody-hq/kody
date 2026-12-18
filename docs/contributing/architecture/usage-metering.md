@@ -21,9 +21,9 @@ Analytics Engine index and `usage_rollups.user_id`. For Teams it is the **org
 billing id**; for a personal org it equals the owner's stable user id (the
 historical key). Code still names it `userId`.
 
-**Actor attribution** (`actorUserId`, AE `blob10`; empty for Automation) is
-separate: org members share one rollup, split by actor where
-`usage_attribution_daily` is populated.
+**Actor attribution** (`actorUserId`, AE `blob10`) keeps member and automation
+budgets separate inside the shared org wallet. Hourly reconciliation uses the
+split before combining actors for `usage_attribution_daily`.
 
 ## The event schema
 
@@ -35,7 +35,9 @@ in `usageEventBlobIndexes` (0-based; AE SQL `blob1` to `blob13`).
 - **Actor defaults:** omitted `actorUserId` and `automationSource` make
   `usageEventBlobs()` default `blob10` to `userId` and leave `blob11` empty.
   Automation runs write `actorUserId: ''` and `automationSource` `''`,
-  `webhook`, `schedule` or `email` (platform `event` automations map to `''`).
+  `webhook`, `schedule` or `email`. Hosted CPU also keeps `event` for subscriber
+  code so the debit reaches the automation budget. Other request-derived events
+  map this source to `''`.
 - **Error name** (`errorName`, `blob13`): a short sanitized token (for example
   `credential_need_undeclared`, `TimeoutError`), never a message, on `error` /
   `caught` outcomes of `package_export`, `package_static_call`, `job_run` and
@@ -346,10 +348,11 @@ snapshots and cold and warm request times.
 `createStableDynamicWorkerId` (`mcp/dynamic-worker-id.ts`) hashes:
 `dynamicWorkerCacheKeyVersion` (bump only for executor or identity contract
 changes), `dynamicWorkerRuntimeVersion` (bump only to evict isolates for
-security), the `LOADER` binding name, acting `userId` and `storageContext`,
-compatibility date and flags, main module name, user modules
-(`stripKodyRuntimeModules`), and a minimal main fingerprint (`normalizedCode`,
-sorted provider names, `shadowGlobalThis`), not harness text.
+security), the `LOADER` binding name, acting `userId` and `storageContext`, the
+hosted CPU budget subject (member id or automation source), compatibility date
+and flags, main module name, user modules (`stripKodyRuntimeModules`), and a
+minimal main fingerprint (`normalizedCode`, sorted provider names,
+`shadowGlobalThis`), not harness text.
 
 - **Not in the key** (arrive on `evaluate` RPC): `params`, `packageContext`,
   `timeoutMs`, `timeoutMessage`, `excludedHostname`, live MCP metadata, the
@@ -374,8 +377,8 @@ sorted provider names, `shadowGlobalThis`), not harness text.
   unset `APP_COMMIT_SHA`.
 - **Tails.** Origin, platform, runtime and the app front export
   `DynamicWorkerUsageTail`. Changing tail props rotates the Loader suffix
-  independently of the billing id. Cache only the org, worker and package
-  identity. A warm isolate serves many requests.
+  independently of the billing id. Cache only identity covered by the Loader
+  key. A warm isolate serves many requests.
 
 ### Customer-code CPU
 
@@ -397,10 +400,11 @@ zero-CPU deliveries in `event_count` to compare sandbox traces with
 surface. Weight both counts by `_sample_interval`. Tails are best effort.
 Activity's sampled app diagnostics are independent of billing.
 
-Sandbox tails use only org and package identity from the worker key. They cannot
-safely cache an individual actor or automation source across runs. For those
-traces the existing attribution fallback uses the billing org in `blob10`. A
-signed app request can supply its own visitor per invocation.
+The host binds sandbox tails to the budget that admitted the run. A different
+member (`blob10`) or automation source (`blob11`) gets a separate warm isolate
+without spending another worker day. Credential, invocation and trigger ids stay
+out of the key. App fetches share a warm isolate across visitors and derive
+attribution from the signed ticket on each request.
 
 The hourly `usage_aggregation` lane debits funded Pro wallets for usage beyond
 each monthly include. Rates are $0.004 per worker day, $0.002 per million rows
@@ -461,10 +465,12 @@ includes apply across the account. Worker ids stay in UserMeter and AE
    month.
 
 3. **D1 `usage_attribution_daily`** (`/@<slug>/-/usage` breakdown): daily units
-   per billing id, package and meter, with `actor_user_id` and
-   `automation_source` mirroring `blob10` / `blob11`. Local dev upserts per
-   write; production recomputes in `usage/credit-attribution.ts`. Populate
-   attribution on events (or rely on defaults) so these are not null.
+   per billing id, package and meter. Production groups the weighted feed by
+   member and automation source too. The hourly lane passes those daily shares
+   directly to ledger reconciliation before collapsing them for D1. Mixed
+   package rows have no single actor. If the attribution read fails, the next
+   successful sweep rebuilds the shares and replaces month-to-date UserMeter
+   counters from committed debits. Local dev reads its D1 upserts.
 
 4. **D1 `usage_connection_daily`** (Agents page): daily units per billing id,
    connection (`credential_kind`, `holder_user_id`, `credential_id` from

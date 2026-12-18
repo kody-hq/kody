@@ -39,6 +39,10 @@
  */
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { computeMonthlyOverage } from '#universal/compute-overage.ts'
+import type {
+	BudgetSpendAttributionDailyUnit,
+	BudgetUnitsByOrg,
+} from '#universal/budget-spend-attribution.ts'
 import {
 	creditDebitCostMicroUsd,
 	creditDebitMeters,
@@ -91,6 +95,8 @@ export type CreditDebitRunResult = {
 export async function runCreditDebits(input: {
 	env: Env
 	now: Date
+	/** Current-month subject split from this sweep. No map means local D1. */
+	budgetUnitsByOrg?: BudgetUnitsByOrg
 }): Promise<CreditDebitRunResult> {
 	const db = input.env.APP_DB
 	const months = creditDebitMonths(input.now)
@@ -113,6 +119,9 @@ export async function runCreditDebits(input: {
 					env: input.env,
 					row,
 					months,
+					budgetUnits: input.budgetUnitsByOrg
+						? (input.budgetUnitsByOrg.get(row.user_id) ?? null)
+						: undefined,
 					now: input.now,
 				})
 				if (outcome.debitedMicroUsd > 0) {
@@ -253,6 +262,7 @@ async function debitOneWallet(input: {
 	env: Env
 	row: CreditDebitCandidateRow
 	months: ReadonlyArray<string>
+	budgetUnits?: ReadonlyArray<BudgetSpendAttributionDailyUnit> | null
 	now: Date
 }): Promise<{ debitedMicroUsd: number; autoRefilled: boolean }> {
 	const db = input.env.APP_DB
@@ -275,6 +285,7 @@ async function debitOneWallet(input: {
 			userId,
 			entitlement,
 			month,
+			budgetUnits: input.budgetUnits,
 			now: input.now,
 		})
 		debitedMicroUsd += outcome.debitedMicroUsd
@@ -335,6 +346,7 @@ export async function settleCreditDebitMonth(input: {
 	userId: OwnerId
 	entitlement: UserEntitlement
 	month: string
+	budgetUnits?: ReadonlyArray<BudgetSpendAttributionDailyUnit> | null
 	now: Date
 }): Promise<CreditDebitMonthOutcome> {
 	const usage = await readMonthlyComputeUsage({
@@ -456,13 +468,16 @@ export async function settleCreditDebitMonth(input: {
 	// that hit $0 is the one most likely to need recovery, and the next
 	// hourly settle would otherwise skip until a later top-up. Free/`none`
 	// never debit, so skip those.
-	if (input.entitlement.creditWallet !== 'none') {
+	// An unavailable hosted feed must not replace existing member counters
+	// with the package-level fallback. The next sweep replays the ledger.
+	if (input.entitlement.creditWallet !== 'none' && input.budgetUnits !== null) {
 		try {
 			await syncOrgBudgetSpendFromCreditLedger({
 				db: input.db,
 				env: input.env,
 				orgId: input.userId,
 				month: input.month,
+				dailyUnits: input.budgetUnits,
 				includes: creditDebitMeters.map((meter) => ({
 					meter,
 					include: included[meter],

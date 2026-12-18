@@ -153,7 +153,7 @@ export type UsageEvent = {
 	actorUserId?: string | null
 	/**
 	 * Closed automation source for Analytics Engine blob11. Empty for
-	 * interactive runs and for platform `event` automations.
+	 * interactive runs. CPU tails retain `event` for subscriber code.
 	 */
 	automationSource?: string | null
 	/**

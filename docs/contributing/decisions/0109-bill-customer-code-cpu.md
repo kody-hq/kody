@@ -32,6 +32,15 @@ time, request counts, Activity samples, or total platform CPU. Keep zero-CPU
 traces for coverage. Historical observations without trusted attribution stay
 outside the meter. A miss in best-effort tail delivery can undercount usage.
 
+Keep the budget subject through settlement. Hosted sandbox isolates can stay
+warm for one member or automation source. Changing the budget subject never
+costs an extra worker day. App requests carry signed attribution per visit.
+
+After classification starts, use a
+[forward fix](../rollback.md#d-the-target-predates-customer-code-cpu-billing) to
+preserve the meter. An older aggregator can remove the derived CPU totals while
+leaving wallet debits in place.
+
 A new runtime can join this meter only when it can separate customer execution
 from platform work. A platform protection budget belongs outside billing. See
 [usage metering](../architecture/usage-metering.md).

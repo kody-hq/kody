@@ -283,7 +283,7 @@ test('aggregateCreditAttributionDaily writes a row when AE returns empty automat
 		now,
 	)
 
-	expect(result).toEqual({ skipped: false, upserted: 1 })
+	expect(result).toMatchObject({ skipped: false, upserted: 1 })
 	const row = sqlite
 		.prepare(
 			`SELECT user_id, day, package_id, meter, units, actor_user_id, automation_source
@@ -774,4 +774,106 @@ test('both daily attribution queries select only customer traces and price their
 		expect(query).toContain("if(blob2 = 'dynamic_worker_cpu', double2,")
 		expect(query).toContain(') * _sample_interval ) AS units')
 	}
+})
+
+test('one package rollup preserves individual CPU shares for the hourly budget sync', async () => {
+	const { sqlite, db } = createMigratedDb()
+	sqlite
+		.prepare(
+			"INSERT INTO orgs (id, slug, plan, created_at, updated_at) VALUES ('team', 'team', 'pro', ?, ?)",
+		)
+		.run(now.toISOString(), now.toISOString())
+	const base = {
+		user_id: 'team',
+		day: '2026-10-15',
+		package_id: 'shared',
+		event_type: 'customer_code_cpu_ms',
+	}
+	queryAnalyticsEngineSql
+		.mockResolvedValueOnce([
+			{ ...base, actor_user_id: 'alice', units: 90 },
+			{ ...base, package_id: 'other', actor_user_id: 'alice', units: 10 },
+			{ ...base, actor_user_id: 'bob', units: 50 },
+			{ ...base, actor_user_id: '', automation_source: 'event', units: 60 },
+		])
+		.mockResolvedValueOnce([])
+	const result = await aggregateCreditAttributionDaily(
+		{
+			APP_DB: db,
+			USAGE_EVENTS: {} as AnalyticsEngineDataset,
+			CLOUDFLARE_ACCOUNT_ID: 'account',
+			CLOUDFLARE_API_TOKEN: 'token',
+		},
+		now,
+	)
+	expect(
+		sqlite
+			.prepare(
+				'SELECT package_id, units, actor_user_id, automation_source FROM usage_attribution_daily ORDER BY package_id',
+			)
+			.all(),
+	).toEqual([
+		{
+			package_id: 'other',
+			units: 10,
+			actor_user_id: 'alice',
+			automation_source: null,
+		},
+		{
+			package_id: 'shared',
+			units: 200,
+			actor_user_id: null,
+			automation_source: null,
+		},
+	])
+	if (result.skipped) throw new Error('expected attribution')
+	expect(result.budgetUnitsByOrg.get('team')).toEqual([
+		{
+			day: base.day,
+			meter: base.event_type,
+			actorUserId: 'alice',
+			automationSource: '',
+			units: 100,
+		},
+		{
+			day: base.day,
+			meter: base.event_type,
+			actorUserId: 'bob',
+			automationSource: '',
+			units: 50,
+		},
+		{
+			day: base.day,
+			meter: base.event_type,
+			actorUserId: '',
+			automationSource: 'event',
+			units: 60,
+		},
+	])
+})
+
+test('visitor shares carry microdollar remainders and leave externally billed and non-app CPU alone', async () => {
+	const { sqlite, db } = createMigratedDb()
+	const meter = 'customer_code_cpu_ms'
+	const insert =
+		sqlite.prepare(`INSERT INTO package_app_visitor_attribution_daily
+		(user_id, day, package_id, visitor_user_id, meter, units, billed_org_id)
+		VALUES ('team','2026-10-15','shared',?,?,?,?)`)
+	for (const id of ['bob', 'alice']) insert.run(id, meter, 25, '')
+	insert.run('outside', meter, 25, 'external')
+	const load = async (units: number) => {
+		const result = await loadPackageAppVisitorAttribution({
+			db,
+			stableUserId: 'team',
+			month: '2026-10',
+			dailyUnits: [{ day: '2026-10-15', packageId: 'shared', meter, units }],
+			includes: [{ meter, include: 25 }],
+		})
+		const visitors = result.get('shared')!.rows
+		expect(visitors.find((v) => v.billedToVisitorOrg)?.creditsMicroUsd).toBe(0)
+		return visitors.reduce((sum, v) => sum + v.creditsMicroUsd, 0)
+	}
+	expect(await load(50)).toBe(1)
+	// Only half of a 100 ms package total came from owner-billed visitors.
+	expect(await load(100)).toBe(1)
 })

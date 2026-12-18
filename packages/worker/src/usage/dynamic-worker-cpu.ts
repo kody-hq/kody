@@ -8,6 +8,7 @@ import {
 } from '#worker/package-runtime/package-app-visit-ticket.ts'
 import { runLogRpc } from '#worker/run-records/service.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import type { AutomationSource } from '@kody-internal/shared/request-context.ts'
 import type { PackageAppCpuSample } from '#universal/package-app-cpu-samples.ts'
 import {
 	outboundTimeoutMs,
@@ -40,8 +41,12 @@ export const packageAppCpuSampleChannel = 'kody:package-app-cpu-sample'
 export type DynamicWorkerUsageTailProps = {
 	userId: string
 	workerId: string
-	/** Set only by hosted customer execute. The storage context is in the cache key. */
-	sandbox?: { packageId: string | null }
+	/** Only hosted execute. Both storage and budget identity are in the cache key. */
+	sandbox?: {
+		packageId: string | null
+		actorUserId?: string
+		automationSource?: AutomationSource
+	}
 	/** Set only by the published package-app loader. */
 	packageApp?: {
 		packageId: string
@@ -141,6 +146,12 @@ export async function recordDynamicWorkerCpu(input: {
 		// Keep traces with unverifiable attribution out of the credit meter.
 		surface: visit?.kind === 'invalid' ? null : surface,
 		...(packageId ? { packageId } : {}),
+		...(!app && input.props.sandbox?.actorUserId
+			? { actorUserId: input.props.sandbox.actorUserId }
+			: {}),
+		...(!app && input.props.sandbox?.automationSource
+			? { automationSource: input.props.sandbox.automationSource }
+			: {}),
 		...(app && visit?.kind !== 'invalid'
 			? {
 					...(billedOrgId !== ownerId ? { packageAppOwnerOrgId: ownerId } : {}),

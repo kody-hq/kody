@@ -16,6 +16,11 @@ export type BudgetSpendAttributionDailyUnit = {
 	units: number
 }
 
+export type BudgetUnitsByOrg = ReadonlyMap<
+	string,
+	ReadonlyArray<BudgetSpendAttributionDailyUnit>
+>
+
 export type BudgetSpendAttributionInclude = {
 	meter: CreditDebitMeter
 	include: number

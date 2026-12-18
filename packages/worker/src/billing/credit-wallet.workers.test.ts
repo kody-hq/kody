@@ -624,6 +624,16 @@ test('only hosted customer CPU beyond the monthly include costs credits, once pe
 			amount_micro_usd: -40_000,
 		},
 	])
+	// Losing and rebuilding a derived row cannot replay a posted debit.
+	await env.APP_DB.prepare(
+		"DELETE FROM usage_rollups WHERE user_id = ? AND metric = 'customer_code_cpu_ms' AND month = ?",
+	)
+		.bind(id, month)
+		.run()
+	await debit()
+	await setCpuRollup(id, 51_000_000)
+	await debit()
+	expect(await balance(id)).toBe(9_960_000)
 	await setCpuRollup(id, 51_000_024)
 	await debit()
 	expect(await balance(id)).toBe(9_960_000)

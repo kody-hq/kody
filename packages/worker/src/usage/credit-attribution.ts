@@ -6,6 +6,7 @@
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { connectionUsageRetentionDays } from '#worker/usage/connection-usage-rollup.ts'
 import { createDailyCreditCost } from '#universal/credits.ts'
+import type { BudgetSpendAttributionDailyUnit } from '#universal/budget-spend-attribution.ts'
 import { computeOverageWarningResourceLabels } from '#universal/compute-overage.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
@@ -79,12 +80,9 @@ const attributionUnitsSql = `sum(
 )`
 
 /**
- * Analytics Engine SQL for billable units this UTC month, grouped by day and
- * package id (blob9). Empty blob9 is Ad hoc / historical unattributed.
- * `blob1` is the org billing id. When multiple actors share a rollup key,
- * `argMax(blobN, timestamp)` keeps the actor (blob10) and automation source
- * (blob11) of the latest unit. Analytics Engine SQL has no `any()` and
- * rejects `max()` over String columns (HTTP 422).
+ * Group by both package and budget subject. Several members and automations
+ * can run the same package on one day. Selecting the latest actor would give
+ * that actor the entire package's spend.
  */
 export function buildCreditAttributionDailyQuery(
 	dataset: string,
@@ -96,14 +94,15 @@ SELECT
 	toDate(timestamp) AS day,
 	blob9 AS package_id,
 	${usageRollupMetricSql} AS event_type,
-	argMax(blob10, timestamp) AS actor_user_id,
-	argMax(blob11, timestamp) AS automation_source,
+	blob10 AS actor_user_id,
+	blob11 AS automation_source,
 	${attributionUnitsSql} AS units
 FROM ${dataset}
 WHERE timestamp >= toDateTime('${bounds.monthStart}')
 	AND timestamp < toDateTime('${bounds.nextMonthStart}')
 	AND (${billableEventsSql})
-GROUP BY user_id, day, package_id, event_type
+GROUP BY user_id, day, package_id, event_type, actor_user_id, automation_source
+ORDER BY user_id, day, event_type, actor_user_id, automation_source
 FORMAT JSON
 `.trim()
 }
@@ -189,7 +188,7 @@ async function deleteMissingAttribution(
 	table: keyof typeof attributionKeys,
 	month: string,
 	nextMonth: string,
-	present: ReadonlySet<string>,
+	present: Pick<ReadonlySet<string>, 'has'>,
 ) {
 	const keys = attributionKeys[table]
 	const columns = keys.join(', ')
@@ -230,7 +229,12 @@ export async function aggregateCreditAttributionDaily(
 	env: UsageAggregationEnv,
 	now: Date = new Date(),
 ): Promise<
-	{ skipped: true; reason: string } | { skipped: false; upserted: number }
+	| { skipped: true; reason: string }
+	| {
+			skipped: false
+			upserted: number
+			budgetUnitsByOrg: Map<string, Array<BudgetSpendAttributionDailyUnit>>
+	  }
 > {
 	const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim()
 	const apiToken = env.CLOUDFLARE_API_TOKEN?.trim()
@@ -264,8 +268,26 @@ export async function aggregateCreditAttributionDaily(
 	])
 	const month = utcMonthKey(now)
 	const updatedAt = now.toISOString()
-	const presentKeys = new Set<string>()
-	const upserted = await writeUsageRows(env.APP_DB, liveRows, (row) => {
+	// Project the same weighted feed twice. D1 keeps its existing per-package
+	// key. The current sweep gets per-subject units, summed across packages,
+	// before that key loses the identities. Neither projection is incremental.
+	const packages = new Map<
+		string,
+		{
+			orgId: string
+			day: string
+			packageId: string
+			meter: CreditAttributionMeter
+			units: number
+			actorUserId: string | null
+			automationSource: string | null
+		}
+	>()
+	const budgetUnitsByOrg = new Map<
+		string,
+		Array<BudgetSpendAttributionDailyUnit>
+	>()
+	for (const row of liveRows) {
 		const meter = creditAttributionMeterFromRollup(row.event_type)
 		const day = String(row.day).slice(0, 10)
 		const units = Number(row.units)
@@ -275,26 +297,63 @@ export async function aggregateCreditAttributionDaily(
 			!Number.isFinite(units) ||
 			units <= 0
 		)
-			return
+			continue
 		const packageId = (row.package_id ?? '').trim()
-		presentKeys.add(JSON.stringify([day, row.user_id, packageId, meter]))
-		const actorUserId =
-			(typeof row.actor_user_id === 'string' && row.actor_user_id.trim()) ||
-			row.user_id
-		const automationSource = normalizeCreditAttributionAutomationSource(
+		const key = JSON.stringify([day, row.user_id, packageId, meter])
+		const source = normalizeCreditAttributionAutomationSource(
 			row.automation_source,
 		)
-		return env.APP_DB.prepare(attributionUpsertStatement).bind(
-			row.user_id,
-			day,
-			packageId,
-			meter,
-			units,
-			updatedAt,
-			actorUserId,
-			automationSource,
-		)
-	})
+		const actorUserId = source ? '' : row.actor_user_id?.trim() || row.user_id
+		const stored = packages.get(key)
+		if (stored) {
+			stored.units += units
+			// A mixed package row does not have a single actor.
+			stored.actorUserId = null
+			stored.automationSource = null
+		} else {
+			packages.set(key, {
+				orgId: row.user_id,
+				day,
+				packageId,
+				meter,
+				units,
+				actorUserId,
+				automationSource: source,
+			})
+		}
+		// SQL orders the packages of each subject together.
+		const budget = budgetUnitsByOrg.get(row.user_id) ?? []
+		const last = budget.at(-1)
+		const automationSource = source ?? ''
+		if (
+			last &&
+			last.day === day &&
+			last.meter === meter &&
+			last.actorUserId === actorUserId &&
+			last.automationSource === automationSource
+		) {
+			last.units += units
+		} else {
+			budget.push({ day, meter, actorUserId, automationSource, units })
+		}
+		budgetUnitsByOrg.set(row.user_id, budget)
+	}
+	const upserted = await writeUsageRows(
+		env.APP_DB,
+		packages.values(),
+		(row) => {
+			return env.APP_DB.prepare(attributionUpsertStatement).bind(
+				row.orgId,
+				row.day,
+				row.packageId,
+				row.meter,
+				row.units,
+				updatedAt,
+				row.actorUserId,
+				row.automationSource,
+			)
+		},
+	)
 	const presentVisitorKeys = new Set<string>()
 	const visitorUpserted = await writeUsageRows(
 		env.APP_DB,
@@ -348,7 +407,7 @@ export async function aggregateCreditAttributionDaily(
 			'usage_attribution_daily',
 			month,
 			nextMonth,
-			presentKeys,
+			packages,
 		)
 	if (visitorAnalyticsRows.length)
 		await deleteMissingAttribution(
@@ -358,7 +417,11 @@ export async function aggregateCreditAttributionDaily(
 			nextMonth,
 			presentVisitorKeys,
 		)
-	return { skipped: false, upserted: upserted + visitorUpserted }
+	return {
+		skipped: false,
+		upserted: upserted + visitorUpserted,
+		budgetUnitsByOrg,
+	}
 }
 
 async function readCreditAttributionDailyUnits(input: {
@@ -610,7 +673,8 @@ export async function loadPackageAppVisitorAttribution(input: {
 			`SELECT day, package_id, visitor_user_id, visitor_profile_id,
 				billed_org_id, meter, units
 			 FROM package_app_visitor_attribution_daily
-			 WHERE user_id = ? AND day >= ? AND day < ?`,
+			 WHERE user_id = ? AND day >= ? AND day < ?
+			 ORDER BY day, package_id, meter, visitor_user_id, visitor_profile_id, billed_org_id`,
 		)
 		.bind(input.stableUserId, `${input.month}-01`, `${nextMonth}-01`)
 		.all<{
@@ -659,6 +723,7 @@ export async function loadPackageAppVisitorAttribution(input: {
 		}
 	}
 
+	const coveredUnits = new Map<string, number>()
 	const visitorsByPackage = new Map<
 		string,
 		Map<
@@ -700,12 +765,20 @@ export async function loadPackageAppVisitorAttribution(input: {
 			continue
 		}
 		visitor.units.set(meter, (visitor.units.get(meter) ?? 0) + units)
-		const packageUnits =
-			dailyPackageUnits.get(`${row.package_id}\0${row.day}\0${meter}`) ?? 0
-		const packageCredits =
-			packageDayCredits.get(`${row.package_id}\0${row.day}\0${meter}`) ?? 0
+		// Difference the cumulative shares so fractional microdollars carry
+		// across visitors. A package can also run outside the app, so leave
+		// that fraction unallocated. Independent sampling can overcount visits.
+		const key = `${row.package_id}\0${row.day}\0${meter}`
+		const packageUnits = dailyPackageUnits.get(key) ?? 0
+		const packageCredits = packageDayCredits.get(key) ?? 0
+		const from = coveredUnits.get(key) ?? 0
+		const next = Math.min(packageUnits, from + units)
+		coveredUnits.set(key, next)
 		const visitorCredits =
-			packageUnits > 0 ? Math.floor((packageCredits * units) / packageUnits) : 0
+			packageUnits > 0
+				? Math.floor((packageCredits * next) / packageUnits) -
+					Math.floor((packageCredits * from) / packageUnits)
+				: 0
 		visitor.credits.set(
 			meter,
 			(visitor.credits.get(meter) ?? 0) + visitorCredits,

@@ -2,7 +2,10 @@ import { env } from 'cloudflare:test'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { expect, test } from 'vitest'
 import { creditDebitCostMicroUsd } from '#universal/credits.ts'
-import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
+import {
+	checkUserMeterBudgetAndRecord,
+	userMeterRpc,
+} from '#worker/entitlements/user-meter-client.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import {
 	creditDebitBatchSize,
@@ -283,5 +286,78 @@ test('candidate billing columns come from the org row', async () => {
 		plan: 'free',
 		stripe_plan: null,
 		stripe_credits_eligible: 0,
+	})
+})
+
+test('CPU debits and replays use the member and automation budgets even for one shared package', async () => {
+	const id = testStableUserIdFromEmail(
+		`cpu-team-${crypto.randomUUID()}@example.com`,
+	)
+	await insertPurchasableProOrg({
+		id,
+		slug: 'cpu-team',
+		stripeCustomerId: 'cus_budget_cpu',
+	})
+	const start = await fund(id)
+	await env.APP_DB.prepare(`INSERT INTO usage_rollups (user_id,metric,month,event_count,total_cpu_ms)
+		VALUES (?, 'customer_code_cpu_ms', ?, 5, 51000000)`)
+		.bind(id, month)
+		.run()
+	// A per-package summary cannot identify which members used this CPU.
+	await env.APP_DB.prepare(`INSERT INTO usage_attribution_daily (user_id,day,package_id,meter,units,actor_user_id)
+		VALUES (?, '2026-09-02','shared','customer_code_cpu_ms',1000000,?)`)
+		.bind(id, id)
+		.run()
+	const base = {
+		day: '2026-09-02',
+		meter: 'customer_code_cpu_ms' as const,
+		automationSource: '',
+	}
+	const budgetUnitsByOrg = new Map([
+		[
+			id,
+			[
+				{
+					...base,
+					day: '2026-09-01',
+					actorUserId: 'before',
+					units: 50_000_000,
+				},
+				{ ...base, actorUserId: 'alice', units: 500_000 },
+				{ ...base, actorUserId: 'bob', units: 250_000 },
+				{
+					...base,
+					actorUserId: '',
+					automationSource: 'schedule',
+					units: 250_000,
+				},
+			],
+		],
+	])
+	const meter = userMeterRpc({ env, userId: ownerIdFromStored(id) })
+	for (const units of [budgetUnitsByOrg, new Map(), budgetUnitsByOrg]) {
+		await rewindDebitCursor()
+		await runCreditDebits({ env, now, budgetUnitsByOrg: units })
+		expect(await balance(id)).toBe(start - 40_000)
+		expect(await debitCount(id)).toBe(1)
+		const spend = await meter.getBudgetSpend({ month })
+		expect(spend.users).toEqual({ alice: 20_000, bob: 10_000 })
+		expect(spend.automationMicroUsd).toBe(10_000)
+	}
+	await expect(
+		checkUserMeterBudgetAndRecord({
+			env,
+			userId: ownerIdFromStored(id),
+			check: {
+				month,
+				actorUserId: 'alice',
+				automationSource: null,
+				userBudgetMicroUsd: 20_000,
+				automationBudgetMicroUsd: null,
+				deltaMicroUsd: 1,
+			},
+		}),
+	).rejects.toMatchObject({
+		details: { code: 'org_budget_limit_exceeded', kind: 'user' },
 	})
 })

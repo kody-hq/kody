@@ -2,6 +2,7 @@ import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	buildBudgetSpendActorWeights,
+	type BudgetSpendAttributionDailyUnit,
 	type BudgetSpendAttributionInclude,
 } from '#universal/budget-spend-attribution.ts'
 import { creditDebitMeters, type CreditDebitMeter } from '#universal/credits.ts'
@@ -282,12 +283,6 @@ export function orgBudgetFromGateContext(
 	}
 }
 
-type AttributionSpendShare = {
-	actorUserId: string | null
-	automationSource: string | null
-	weight: number
-}
-
 /**
  * Idempotent org budget MTD sync from committed `credit_ledger_entries`
  * debits. Uses UserMeter `replaceBudgetSpendFromLedger` (absolute replace)
@@ -301,6 +296,8 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 	orgId: OwnerId
 	month: string
 	includes?: ReadonlyArray<BudgetSpendAttributionInclude>
+	/** Hosted sweeps supply the split before D1 groups subjects by package. */
+	dailyUnits?: ReadonlyArray<BudgetSpendAttributionDailyUnit>
 	now?: Date
 }): Promise<void> {
 	const now = input.now ?? new Date()
@@ -317,12 +314,10 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 	})
 	if (totalDebited <= 0) return
 
-	const shares = await loadBudgetSpendShares({
-		db: input.db,
-		orgId: input.orgId,
-		month: input.month,
-		includes: input.includes,
-	})
+	const includes =
+		input.includes ?? creditDebitMeters.map((meter) => ({ meter, include: 0 }))
+	const dailyUnits = input.dailyUnits ?? (await loadBudgetDailyUnits(input))
+	const shares = buildBudgetSpendActorWeights({ dailyUnits, includes })
 	const totalWeight = shares.reduce((sum, share) => sum + share.weight, 0)
 	const users: Record<string, number> = {}
 	let automation = 0
@@ -380,12 +375,11 @@ async function sumOrgCreditDebitMicroUsd(input: {
 	return Number.isFinite(total) && total > 0 ? total : 0
 }
 
-async function loadBudgetSpendShares(input: {
+async function loadBudgetDailyUnits(input: {
 	db: D1Database
 	orgId: OwnerId
 	month: string
-	includes?: ReadonlyArray<BudgetSpendAttributionInclude>
-}): Promise<Array<AttributionSpendShare>> {
+}): Promise<Array<BudgetSpendAttributionDailyUnit>> {
 	const monthPrefix = `${input.month}-`
 	const meterList = creditDebitMeters.map((meter) => `'${meter}'`).join(', ')
 	try {
@@ -433,10 +427,7 @@ async function loadBudgetSpendShares(input: {
 				units,
 			})
 		}
-		const includes =
-			input.includes ??
-			creditDebitMeters.map((meter) => ({ meter, include: 0 }))
-		return buildBudgetSpendActorWeights({ dailyUnits, includes })
+		return dailyUnits
 	} catch (error) {
 		console.error('org-budget-spend-shares-failed', {
 			orgId: input.orgId,

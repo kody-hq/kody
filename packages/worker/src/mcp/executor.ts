@@ -885,9 +885,20 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				globalOutbound: input.globalOutbound,
 			}
 			const userModules = executeBillingModules(input.modules)
+			// A cached Loader tail can only carry fields in its cache key. Keep
+			// the admitted member or automation source, never the credential,
+			// invocation, or trigger id. Worker-day billing stays org-wide.
+			const request = input.gatewayProps.request
+			const attribution = input.createUsageTail && request?.attribution
+			const cpuBudget = !attribution
+				? undefined
+				: attribution.kind === 'automation'
+					? { automationSource: attribution.source }
+					: { actorUserId: request?.actor?.userId ?? attribution.userId }
 			const workerId = await createStableDynamicWorkerId({
 				userId: input.gatewayProps.userId,
 				storageContext: input.gatewayProps.storageContext,
+				cpuBudget,
 				runtimeVersion: dynamicWorkerRuntimeVersion,
 				workerOptions: {
 					compatibilityDate: workerOptions.compatibilityDate,
@@ -958,7 +969,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 						? input.createUsageTail({
 								userId: usageUserId,
 								workerId,
-								sandbox: { packageId: packageId ?? null },
+								sandbox: { packageId: packageId ?? null, ...cpuBudget },
 							})
 						: null
 				// LOADER.get keeps the first WorkerCode cached for an id, so an

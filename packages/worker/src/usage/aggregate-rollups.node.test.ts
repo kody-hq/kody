@@ -710,3 +710,49 @@ test('buildMonthToDateAggregateQuery keeps every if() branch a Float so Analytic
 		]),
 	).toEqual([])
 })
+
+test('a forward fix rebuilds both classified CPU months after a legacy-only rollup', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	onTestFinished(() => sqlite.close())
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const db = createD1FromSqlite(sqlite)
+	const id = 'cpu-restore'
+	sqlite
+		.prepare(
+			`INSERT INTO orgs(id, slug, plan, created_at, updated_at) VALUES (?, ?, 'pro', ?, ?)`,
+		)
+		.run(id, id, midJuly.toISOString(), midJuly.toISOString())
+	const metric = 'customer_code_cpu_ms'
+	const legacy = aeRow(id, 'dynamic_worker_cpu', { total_cpu_ms: 93_000_000 })
+	const current = aeRow(id, metric, {
+		event_count: 10,
+		total_cpu_ms: 51_000_000,
+	})
+	const prior = aeRow(id, metric, { event_count: 2, total_cpu_ms: 123 })
+	const read = () =>
+		sqlite
+			.prepare(
+				`SELECT month, event_count, total_cpu_ms FROM usage_rollups WHERE user_id = ? AND metric = ? ORDER BY month`,
+			)
+			.all(id, metric)
+	{
+		using _fetch = fetchReplying(dataReply(current, legacy), empty)
+		await aggregate(db)
+	}
+	expect(read()).toHaveLength(1)
+	{
+		// The old writer returned only the raw observation. Reproduce its
+		// stale-row cleanup, including loss of the current CPU stop.
+		using _fetch = fetchReplying(dataReply(legacy), empty)
+		await aggregate(db)
+	}
+	expect(read()).toEqual([])
+	for (let attempt = 0; attempt < 2; attempt++) {
+		using _fetch = fetchReplying(dataReply(current, legacy), dataReply(prior))
+		await aggregate(db)
+		expect(read()).toEqual([
+			{ month: '2026-06', event_count: 2, total_cpu_ms: 123 },
+			{ month: '2026-07', event_count: 10, total_cpu_ms: 51_000_000 },
+		])
+	}
+})

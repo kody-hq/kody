@@ -192,6 +192,11 @@ local CPU, DO duration, RunLog rows and email are never debited. Nobody is
 invoiced for overage. See
 [ADR 0109](../decisions/0109-bill-customer-code-cpu.md).
 
+**Org budgets.** The same sweep reconciles each member and automation budget
+against committed debits. It uses daily units grouped by budget subject before
+combining them for the package breakdown. A missing attribution feed leaves
+existing counters in place for replay on the next successful sweep.
+
 **Top-ups.** `startCreditTopUp`
 ([billing-mutations.ts](../../../packages/worker/start/server/billing-mutations.ts))
 opens a one-off Checkout Session (`mode=payment`, card saved off-session,

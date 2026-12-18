@@ -264,3 +264,26 @@ test.each(['kvt1', 'kva1', 'kva1.l'])(
 		)
 	},
 )
+
+test('sandbox CPU uses the member or automation budget on the trusted tail', async () => {
+	for (const subject of [
+		{ actorUserId: 'member' },
+		{ automationSource: 'event' },
+	] as const) {
+		await recordDynamicWorkerCpu({
+			env: usageEnv as never,
+			props: { ...props, sandbox: { packageId: 'shared', ...subject } },
+			event: { cpuTime: 30, wallTime: 80, outcome: 'ok' },
+		})
+		expect(recordUsage).toHaveBeenLastCalledWith(
+			usageEnv,
+			expect.objectContaining({
+				...subject,
+				userId: props.userId,
+				surface: 'sandbox',
+				cpuMs: 30,
+				packageId: 'shared',
+			}),
+		)
+	}
+})

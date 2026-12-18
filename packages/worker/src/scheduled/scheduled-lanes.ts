@@ -60,6 +60,7 @@ import { runRecapRollupsLane } from '#worker/usage/recap-lane.ts'
 import { aggregateConnectionUsageDaily } from '#worker/usage/connection-usage-rollup.ts'
 import { aggregateCreditAttributionDaily } from '#worker/usage/credit-attribution.ts'
 import { runDurableObjectDurationAttribution } from '#worker/usage/durable-object-duration-attribution.ts'
+import type { BudgetUnitsByOrg } from '#universal/budget-spend-attribution.ts'
 import { runCreditDebits } from '#worker/billing/credit-debits.ts'
 import { drainOrgAuditOutbox } from '#worker/orgs/org-audit-outbox.ts'
 import { checkWebhookAuthRegressionsAndAlert } from '#worker/webhooks/auth-regression-alert.ts'
@@ -217,8 +218,20 @@ export async function runScheduledLane(input: {
 			return purgePackagePreviews(input.env, input.scheduledAt)
 		case 'usage_aggregation': {
 			const result = await aggregateUsageRollups(input.env, input.scheduledAt)
+			// Local runs use D1. A failed hosted attribution read leaves the
+			// previous budgets in place until the next successful sweep.
+			let budgetUnitsByOrg: BudgetUnitsByOrg | undefined = input.env
+				.USAGE_EVENTS
+				? new Map()
+				: undefined
 			try {
-				await aggregateCreditAttributionDaily(input.env, input.scheduledAt)
+				const attribution = await aggregateCreditAttributionDaily(
+					input.env,
+					input.scheduledAt,
+				)
+				if (!attribution.skipped) {
+					budgetUnitsByOrg = attribution.budgetUnitsByOrg
+				}
 			} catch (error) {
 				console.warn('credit-attribution-aggregation-failed', error)
 				Sentry.captureException(error)
@@ -295,6 +308,7 @@ export async function runScheduledLane(input: {
 				creditDebits = await runCreditDebits({
 					env: input.env,
 					now: input.scheduledAt,
+					budgetUnitsByOrg,
 				})
 			} catch (error) {
 				console.warn('credit-debits-lane-failed', error)

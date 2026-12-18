@@ -247,10 +247,14 @@ test.each(Object.entries(queries))(
 	},
 )
 
-test('credit attribution keeps the latest actor and automation source per rollup key', () => {
+test('credit attribution separates each actor and automation source on shared packages', () => {
 	const query = queries['creditAttributionDaily']!
-	expect(query).toContain('argMax(blob10, timestamp) AS actor_user_id')
-	expect(query).toContain('argMax(blob11, timestamp) AS automation_source')
+	expect(query).toContain('blob10 AS actor_user_id')
+	expect(query).toContain('blob11 AS automation_source')
+	expect(query).toContain(
+		'GROUP BY user_id, day, package_id, event_type, actor_user_id, automation_source',
+	)
+	expect(query).not.toContain('argMax(')
 })
 
 test('fleet users affected builds the automation actor key with format()', () => {
