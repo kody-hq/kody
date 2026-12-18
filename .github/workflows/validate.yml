@@ -321,8 +321,10 @@ jobs:
             npm ci --prefer-offline
           )
           build_previous() (
+            # Checkout path length otherwise changes the route manifest size.
             cd "$old" &&
               KODY_APP_COMMIT_SHA="$previous_tree" \
+              KODY_DEV_RUNTIME_BUILD=1 \
               node tools/check-worker-startup-bundles.ts --keep-outdir .tmp/worker-release
           )
           install_previous
