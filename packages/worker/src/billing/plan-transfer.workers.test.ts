@@ -348,9 +348,17 @@ function createFakeStripe() {
 		)
 	}
 
+	const beforeNext = new Map<string, () => Promise<void>>()
 	const fetchStub = vi.fn(
-		async (request: RequestInfo | URL, init?: RequestInit) =>
-			handle(new URL(String(request)), init),
+		async (request: RequestInfo | URL, init?: RequestInit) => {
+			const url = new URL(String(request))
+			const interrupt = beforeNext.get(url.pathname)
+			if (interrupt) {
+				beforeNext.delete(url.pathname)
+				await interrupt()
+			}
+			return handle(url, init)
+		},
 	)
 	vi.stubGlobal('fetch', fetchStub)
 
@@ -432,6 +440,7 @@ function createFakeStripe() {
 		balanceTransactions,
 		checkoutSessions,
 		addProSubscription,
+		beforeNext,
 		failNext,
 		requests,
 		[Symbol.dispose]: () => vi.unstubAllGlobals(),
@@ -937,6 +946,78 @@ test('repeated confirmations are idempotent and a second move is refused', async
 	expect(other).toMatchObject({ ok: false, reason: 'transfer_in_progress' })
 })
 
+test.each(['after ID lookup', 'after checkout link'] as const)(
+	'a concurrent move %s returns the winning state without a checkout URL',
+	async (phase) => {
+		using stripe = createFakeStripe()
+		const seeded = await seedMove({ interval: 'month', stripe })
+		const input = {
+			actorUserId: seeded.ownerId,
+			actorEmail: null,
+			transferId: crypto.randomUUID(),
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			targetInterval: 'month',
+			origin: 'https://kody.test',
+			now,
+		} as const
+		let reads = 0
+		const db = new Proxy(env.APP_DB, {
+			get(target, key) {
+				if (key !== 'prepare') {
+					const value = Reflect.get(target, key)
+					return typeof value === 'function' ? value.bind(target) : value
+				}
+				return (sql: string) => {
+					const statement = target.prepare(sql)
+					if (sql !== 'SELECT * FROM org_plan_transfers WHERE id = ?')
+						return statement
+					return {
+						bind: (id: string) => ({
+							async first() {
+								reads++
+								if (phase === 'after ID lookup' && reads === 1) {
+									const initial = await statement.bind(id).first()
+									const other = await startPlanTransfer({
+										...input,
+										env: testEnv(),
+									})
+									expect(other.ok && other.checkoutUrl).toBeTruthy()
+									return initial
+								}
+								if (phase === 'after checkout link' && reads === 2) {
+									await completeTargetCheckout({
+										stripe,
+										targetOrgId: seeded.targetOrgId,
+										interval: 'month',
+									})
+									await resumeOpenPlanTransferForOrg({
+										env: testEnv(),
+										orgId: seeded.targetOrgId,
+										now,
+									})
+								}
+								return statement.bind(id).first()
+							},
+						}),
+					}
+				}
+			},
+		})
+		const result = await startPlanTransfer({
+			...input,
+			env: { ...testEnv(), APP_DB: db },
+		})
+		expect(result.ok).toBe(true)
+		if (!result.ok) return
+		expect(result.transfer.status).toBe(
+			phase === 'after ID lookup' ? 'pending_checkout' : 'completed',
+		)
+		expect(result.checkoutUrl).toBeUndefined()
+		expect(stripe.checkoutSessions).toHaveLength(1)
+	},
+)
+
 test('concurrent starts for the same source create only one transfer', async () => {
 	using stripe = createFakeStripe()
 	const seeded = await seedMove({
@@ -966,6 +1047,114 @@ test('concurrent starts for the same source create only one transfer', async () 
 	expect(stripe.creditNotes).toHaveLength(1)
 	expect(stripe.balanceTransactions).toHaveLength(1)
 })
+
+test('a target reserved as a source during validation blocks the move', async () => {
+	using stripe = createFakeStripe()
+	const seeded = await seedMove({
+		interval: 'month',
+		stripe,
+		targetSubscription: 'month',
+	})
+	const third = await seedOrg({
+		label: 'third',
+		members: [{ userId: seeded.ownerId, role: 'owner' }],
+	})
+	const start = (sourceOrgId: string, targetOrgId: string) =>
+		startPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			actorEmail: null,
+			transferId: crypto.randomUUID(),
+			sourceOrgId,
+			targetOrgId,
+			targetInterval: 'month',
+			origin: 'https://kody.test',
+			now,
+		})
+	// A → B has checked for conflicts. B → C now starts and waits for payment.
+	stripe.beforeNext.set('/v1/subscriptions', async () => {
+		expect(await start(seeded.targetOrgId, third)).toMatchObject({
+			ok: true,
+			transfer: { status: 'pending_checkout' },
+		})
+	})
+	expect(await start(seeded.sourceOrgId, seeded.targetOrgId)).toMatchObject({
+		ok: false,
+		reason: 'transfer_in_progress',
+	})
+	expect(stripe.checkoutSessions).toHaveLength(1)
+	expect(stripe.creditNotes).toHaveLength(0)
+})
+
+test.each(['resume', 'cancel', 'expiry'] as const)(
+	'a concurrent %s during checkout creation cannot orphan a returned URL',
+	async (action) => {
+		using stripe = createFakeStripe()
+		const seeded = await seedMove({ interval: 'month', stripe })
+		const transferId = crypto.randomUUID()
+		stripe.beforeNext.set('/v1/checkout/sessions', async () => {
+			if (action === 'cancel') {
+				expect(
+					await cancelPlanTransfer({
+						env: testEnv(),
+						actorUserId: seeded.ownerId,
+						transferId,
+						now,
+					}),
+				).toMatchObject({ ok: true })
+			} else if (action === 'expiry') {
+				// Until the original request resumes, the row looks exactly as
+				// it would after a reset before persisting the Stripe response.
+				const resumeAfter = (minutes: number) =>
+					resumeOpenPlanTransferForOrg({
+						env: testEnv(),
+						orgId: seeded.sourceOrgId,
+						now: new Date(now.valueOf() + minutes * 60_000),
+					})
+				expect(await resumeAfter(69)).toMatchObject({
+					status: 'pending_checkout',
+				})
+				expect(await resumeAfter(71)).toMatchObject({
+					status: 'canceled',
+					last_error_code: 'checkout_expired',
+				})
+			} else {
+				expect(
+					await resumeOpenPlanTransferForOrg({
+						env: testEnv(),
+						orgId: seeded.sourceOrgId,
+						now,
+					}),
+				).toMatchObject({
+					status: 'pending_checkout',
+					checkout_session_id: null,
+				})
+			}
+		})
+		const result = await startPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			actorEmail: null,
+			transferId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			targetInterval: 'month',
+			origin: 'https://kody.test',
+			now,
+		})
+		expect(result.ok).toBe(true)
+		if (!result.ok) return
+		if (action !== 'resume') {
+			expect(result.transfer.status).toBe('canceled')
+			expect(result.checkoutUrl).toBeUndefined()
+		} else {
+			expect(stripe.requests('GET', '/v1/subscriptions')).toHaveLength(1)
+			const sessionId = stripe.checkoutSessions[0]!.id
+			expect(result.transfer.checkout_session_id).toBe(sessionId)
+			expect(result.checkoutUrl).toContain(sessionId)
+		}
+	},
+)
 
 test('concurrent webhook and success-page advances apply the credit once', async () => {
 	using stripe = createFakeStripe()
