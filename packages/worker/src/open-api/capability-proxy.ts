@@ -378,6 +378,7 @@ async function callKodyPath(input: {
 				const orgHost = await proxyOrgHost(
 					ctx.env.LOADER,
 					requireMcpRequest(ctx.callerContext).org.id,
+					ctx.env.PLATFORM_HOST_EVENTS,
 					ctx.loopbackExports,
 				)
 				const response =
@@ -457,6 +458,7 @@ async function callKodyPath(input: {
 			? await proxyOrgHost(
 					ctx.env.LOADER,
 					ctx.callerContext.request.org.id,
+					ctx.env.PLATFORM_HOST_EVENTS,
 					ctx.loopbackExports,
 				)
 			: undefined

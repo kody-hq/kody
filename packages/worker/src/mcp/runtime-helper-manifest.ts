@@ -36,7 +36,6 @@ import type {
 	RunCredentialEntries,
 } from '#worker/credentials/credential-client.ts'
 import { createCredentialClientKodyTools } from './credential-client-tools.ts'
-import { createCredentialClientRuntimeSource } from './execute-modules/credential-client-source.ts'
 
 export type AdditionalKodyTools = Record<
 	string,
@@ -270,30 +269,24 @@ const packageSecrets = __kodyTrustedPackageId
 
 function createCredentialClientPrelude() {
 	return `
-${createCredentialClientRuntimeSource()}
 const { credential, credentials } = __kodyCreateCredentialRuntime(
   (name, args) => ${kodyCallDispatcherName}(name, args),
   undefined,
   { reuseClients: true },
 );
-// \`call\` is the package's trusted binding call (GHSA-5fv3). Without one
-// the run dispatcher answers as the run package, so no package id is sent.
-// One runtime per package (and per bound or unbound call) for the run, so a
-// package's opened clients are reused across its credential() calls.
-const __kodyPackageCredentialRuntimes = new Map();
-const __kodyCredentialRuntimeFor = (packageId, call) => {
-  const key = (typeof call === 'function' ? 'bound:' : 'run:') + String(packageId);
-  const existing = __kodyPackageCredentialRuntimes.get(key);
+const __kodyRunCredentialRuntime = () => ({ credential, credentials });
+// The hosted wrapper installs this factory alongside the private bindings.
+// It must not be published in the sandbox's shared runtime store.
+const __kodyPackageCredentialRuntimes = { __proto__: null };
+const __kodyCredentialRuntimeFor = (packageId, call, fetch) => {
+  const existing = __kodyPackageCredentialRuntimes[packageId];
   if (existing) return existing;
   const runtime = __kodyCreateCredentialRuntime(
-    (name, args) =>
-      typeof call === 'function'
-        ? call(name, args ?? {})
-        : ${kodyCallDispatcherName}(name, args ?? {}),
-    undefined,
-    { reuseClients: true },
+    (name, args) => call(name, args ?? {}),
+    fetch,
+    { reuseClients: true, protectClients: true },
   );
-  __kodyPackageCredentialRuntimes.set(key, runtime);
+  __kodyPackageCredentialRuntimes[packageId] = runtime;
   return runtime;
 };
 	`.trim()
@@ -624,7 +617,11 @@ const runtimeHelperManifest: Array<RuntimeHelperManifestEntry> = [
 		runtimeBindings: [
 			{ runtimeName: 'credential', absentValue: 'undefined' },
 			{ runtimeName: 'credentials', absentValue: 'undefined' },
-			{ runtimeName: '__kodyCredentialRuntimeFor', absentValue: 'undefined' },
+			{
+				runtimeName: '__kodyCredentialRuntimeFor',
+				variableName: '__kodyRunCredentialRuntime',
+				absentValue: 'undefined',
+			},
 		],
 		unboundNames: ['credential', 'credentials'],
 		isBound: (context) => Boolean(context.credentialClientTools),

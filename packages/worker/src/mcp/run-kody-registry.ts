@@ -459,7 +459,11 @@ export function createWorkflowTools(input: {
 				...(input.localExecuteHop
 					? {
 							inspectWorkflowParams: async (params) => {
-								const host = await proxyOrgHost(input.env.LOADER, userId)
+								const host = await proxyOrgHost(
+									input.env.LOADER,
+									userId,
+									input.env.PLATFORM_HOST_EVENTS,
+								)
 								return host?.inspectWorkflowParams(params)
 							},
 						}
@@ -2319,6 +2323,7 @@ ${runtimeHelperRuntimePropertySource}
         ? await __kodyRuntimeModule.__kodyRunWithPackageBindings(
             __kodyPackageBindings,
             __kodyRunEntrypoint,
+            typeof __kodyCredentialRuntimeFor === 'function' ? __kodyCredentialRuntimeFor : undefined,
           )
         : await __kodyRunEntrypoint();
     });

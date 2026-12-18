@@ -15,6 +15,7 @@ test('a buffered proxy response has the same HTTP envelope, errors and metering 
 			},
 		})
 	let body = new Uint8Array([0, 255, 1, 2])
+	const hostEvents = vi.fn<AnalyticsEngineDataset['writeDataPoint']>()
 	const serialize = vi.fn(async (orgId: string, response: Response) => {
 		expect(orgId).toBe(api.userId)
 		const result = await encodeFetchResult(response)
@@ -41,6 +42,7 @@ test('a buffered proxy response has the same HTTP envelope, errors and metering 
 		])
 		vi.stubGlobal('__KODY_ORG_HOST_SOURCE__', 'fixture')
 		Object.assign(api.env, {
+			PLATFORM_HOST_EVENTS: { writeDataPoint: hostEvents },
 			LOADER: {
 				get: () => ({
 					getEntrypoint: () => ({ identity: () => api.userId, serialize }),
@@ -60,6 +62,12 @@ test('a buffered proxy response has the same HTTP envelope, errors and metering 
 		const tooLarge = await run()
 		expect(tooLarge.status).toBe(400)
 		expect(tooLarge.body.error?.message).toContain('4194304')
+		expect(hostEvents.mock.calls.map(([point]) => point?.blobs)).toEqual([
+			['org_host', 'identity', 'ok', 'none'],
+			['org_host', 'serialize', 'ok', 'none'],
+			['org_host', 'identity', 'ok', 'none'],
+			['org_host', 'serialize', 'expected_control_flow', 'body_too_large'],
+		])
 	} finally {
 		vi.unstubAllGlobals()
 		api.sqlite.close()
