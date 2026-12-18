@@ -11,7 +11,9 @@ import { ProfileRoute } from '../pages/profile.tsx'
 import { OpenMergeRequests } from '../pages/workspace-open-merge-requests.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
 import { routes } from '#universal/routes.ts'
-const pageQuery = createPageQuery('loadOrgRepositories', loadOrgRepositories)
+const pageQuery = createPageQuery('loadOrgRepositories', loadOrgRepositories, {
+	restartPendingReads: true,
+})
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/repositories')({
 	staticData: {
 		sessionVerification: 'page-data',

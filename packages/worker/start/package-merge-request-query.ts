@@ -4,6 +4,7 @@ import {
 	loadPackageMergeRequestReview,
 } from '#start/server/package-merge-request-review'
 import { createPageQuery } from './page-query.ts'
+import { invalidateRestartablePageQueries } from './page-invalidation-cache.ts'
 
 export const packageMergeRequestQuery = createPageQuery(
 	'loadPackageMergeRequestReview',
@@ -15,7 +16,7 @@ export const packageMergeRequestDiffQuery = createPageQuery(
 	loadPackageMergeRequestDiff,
 )
 
-export async function invalidateWorkspaceOpenMergeRequests(
+export function invalidateWorkspaceOpenMergeRequests(
 	queryClient: QueryClient,
 	actorKey: string | null,
 	username: string,
@@ -36,6 +37,5 @@ export async function invalidateWorkspaceOpenMergeRequests(
 			)
 		},
 	}
-	await queryClient.cancelQueries(filters)
-	await queryClient.invalidateQueries(filters)
+	return invalidateRestartablePageQueries(queryClient, filters)
 }
