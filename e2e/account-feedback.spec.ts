@@ -28,7 +28,11 @@ test('account feedback opens a deep link and shows only feedback owned by the si
 			reviewed_by_user_id, admin_note, reopen_history, resolution_history
 		) VALUES
 			('${ownId}', '${seedStableUserIdFromEmail(owner.email)}', 'fixture-submit-name', 'fixture-hidden@example.com',
-			'bug', 'Save button does not respond', '**Steps** to reproduce: press Save.', 'resolved',
+			'bug', 'Save button does not respond', '**Steps** to reproduce: press Save. See <em>label</em>.
+
+<form>
+  <input value="&amp;">
+</form>', 'resolved',
 			'2026-01-12T01:02:03.000Z', '2026-01-13T01:02:03.000Z', 'The save action now retries.',
 			'["https://example.com/project/pull/1"]', 'fixture-reviewer',
 			'Admin-only triage note', 'Private reopen history', 'Private outcome history'),
@@ -63,7 +67,13 @@ test('account feedback opens a deep link and shows only feedback owned by the si
 		await expect(
 			page.getByRole('heading', { name: 'Details', level: 2 }),
 		).toBeVisible()
-		await expect(page.getByText('Steps', { exact: true })).toBeVisible()
+		await expect(
+			page.locator('strong').filter({ hasText: /^Steps$/ }),
+		).toBeVisible()
+		await expect(page.getByText('See <em>label</em>.')).toBeVisible()
+		await expect(page.locator('pre')).toHaveText(
+			/^<form>\n  <input value="&amp;">\n<\/form>$/,
+		)
 		await expect(page.getByText('bug', { exact: true })).toBeVisible()
 		await expect(page.getByText('resolved', { exact: true })).toBeVisible()
 		await expect(page.getByText('Jan 12, 2026', { exact: true })).toBeVisible()

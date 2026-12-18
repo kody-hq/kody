@@ -138,7 +138,9 @@ export function AccountFeedbackDetail({
 	const prUrls = feedback.resolutionPrUrls.filter(
 		(url) => URL.canParse(url) && new URL(url).protocol === 'https:',
 	)
-	const details = renderMarkdownNodes(feedback.details).filter(Boolean)
+	const details = renderMarkdownNodes(feedback.details, {
+		rawHtml: 'text',
+	}).filter(Boolean)
 	return (
 		<AccountManagementShell currentHref={currentHref}>
 			<div css={{ overflowWrap: 'anywhere' }}>
