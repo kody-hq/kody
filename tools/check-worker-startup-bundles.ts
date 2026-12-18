@@ -31,6 +31,7 @@ import {
 	findOriginViteDeferredAssets,
 	findTwoByteOriginServerModules,
 } from './origin-vite-startup-build.ts'
+import { checkOriginTotalServerBudget } from './origin-total-server-budget.ts'
 import { checkClientEntryBudget } from './site-perf/check-client-entry-budget.ts'
 import {
 	reportStartupBundleOverages,
@@ -55,6 +56,7 @@ type StartupBundleDefinition = {
 	packageDir: string
 	entryFile: string
 	maxEntryBytes: number
+	maxTotalServerBytes?: number
 	forbiddenSources: ReadonlyArray<string>
 	/**
 	 * How the production entry is built for this check. Origin ships through
@@ -111,7 +113,9 @@ const oauthProviderPackageSourcePath =
 
 type StartupBundleSpec = Omit<StartupBundleDefinition, 'maxEntryBytes'>
 
-export type StartupBundleBudget = Record<StartupBundleName, number>
+export type StartupBundleBudget = Record<StartupBundleName, number> & {
+	originTotalServerBytes: number
+}
 
 export type StartupEntrySizeResult = {
 	name: StartupBundleName
@@ -205,6 +209,17 @@ async function readStartupBundleBudget(): Promise<StartupBundleBudget> {
 		}
 		resolved[name] = maxEntryBytes
 	}
+	const originTotalServerBytes = budget.originTotalServerBytes
+	if (
+		typeof originTotalServerBytes !== 'number' ||
+		!Number.isSafeInteger(originTotalServerBytes) ||
+		originTotalServerBytes <= 0
+	) {
+		throw new Error(
+			`Invalid startup bundle budget for originTotalServerBytes at ${budgetPath}`,
+		)
+	}
+	resolved.originTotalServerBytes = originTotalServerBytes
 	return resolved
 }
 
@@ -231,6 +246,9 @@ function withStartupBundleBudget(
 	return {
 		...spec,
 		maxEntryBytes: budget[spec.name],
+		...(spec.name === 'origin'
+			? { maxTotalServerBytes: budget.originTotalServerBytes }
+			: {}),
 	}
 }
 
@@ -519,6 +537,15 @@ async function inspectViteOriginStartupBundle(
 	assertDeferredSourcesStayOutOfMain(definition, sources)
 	assertOriginViteDeferredChunks(assetNames, definition.name)
 	await assertOriginViteModulesStayOneByte(build, assetNames, definition.name)
+	if (definition.maxTotalServerBytes !== undefined) {
+		const totalServerBudget = await checkOriginTotalServerBudget({
+			serverDir: path.dirname(build.entryPath),
+			maxBytes: definition.maxTotalServerBytes,
+		})
+		console.log(
+			`${definition.name} total server JS: ${String(totalServerBudget.totalBytes)} / ${String(totalServerBudget.maxBytes)} bytes (${String(totalServerBudget.moduleCount)} modules)`,
+		)
+	}
 	const clientBudget = await checkClientEntryBudget({
 		buildDir: build.outDir,
 	})
