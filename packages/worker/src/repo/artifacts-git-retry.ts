@@ -314,14 +314,10 @@ export function isTransientArtifactsGitError(error: unknown) {
 }
 
 export function buildArtifactsTreeReadError(input: {
-	reason:
-		| 'missing_page'
-		| 'incomplete_tree'
-		| 'path_mismatch'
-		| 'tree_hash_mismatch'
+	reason: 'missing_page'
 	recursive: boolean
 	depth: number
-	continuation: boolean
+	continuation: false
 }) {
 	return new Error(
 		`Artifacts returned an incomplete or inconsistent Git tree. reason=${input.reason} recursive=${input.recursive} depth=${input.depth} continuation=${input.continuation}`,

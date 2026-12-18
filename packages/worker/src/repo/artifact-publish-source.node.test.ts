@@ -60,27 +60,37 @@ function fixture(files: Array<File>) {
 			size: size ?? blob?.size,
 		} satisfies ArtifactTreeItem
 	})
+	const byPath = new Map<string, ArtifactTreeItem>(
+		entries.map((entry) => [entry.path, entry]),
+	)
+	const trees = new Map<string, Array<ArtifactTreeItem>>()
+	const root: Array<ArtifactTreeItem> = []
+	trees.set(commit.treeHash, root)
+	function directoryEntries(path: string): Array<ArtifactTreeItem> {
+		if (!path) return root
+		const slash = path.lastIndexOf('/')
+		const parent = directoryEntries(slash < 0 ? '' : path.slice(0, slash))
+		const entry = byPath.get(path) ?? {
+			path,
+			name: path.slice(slash + 1),
+			hash: (files.length + byPath.size).toString(16).padStart(40, '0'),
+			type: 'tree',
+			mode: '040000',
+		}
+		if (!parent.includes(entry)) parent.push(entry)
+		byPath.set(path, entry)
+		if (!trees.has(entry.hash)) trees.set(entry.hash, [])
+		return trees.get(entry.hash)!
+	}
+	for (const entry of entries) {
+		const slash = entry.path.lastIndexOf('/')
+		if (entry.type === 'tree') directoryEntries(entry.path)
+		else
+			directoryEntries(slash < 0 ? '' : entry.path.slice(0, slash)).push(entry)
+	}
 	const readTree = vi.fn<ArtifactObjectReader['readTree']>(
-		async ({ ref, path, cursor, limit, recursive }) => {
-			expect(ref).toBe(commit.hash)
-			const prefix = path ? path + '/' : ''
-			const listing = entries.filter(
-				(item) =>
-					item.path.startsWith(prefix) &&
-					(recursive || !item.path.slice(prefix.length).includes('/')),
-			)
-			const offset = Number(cursor ?? 0)
-			const end = offset + limit
-			return {
-				treeHash: commit.treeHash,
-				path,
-				entries: listing
-					.slice(offset, end)
-					.map((item) => ({ ...item, path: item.path.slice(prefix.length) })),
-				truncated: listing.length > end,
-				...(listing.length > end ? { cursor: String(end) } : {}),
-			}
-		},
+		async (hash) =>
+			trees.get(hash)?.map(({ path: _path, ...entry }) => entry) ?? null,
 	)
 	const readBlob = vi.fn<ArtifactObjectReader['readBlob']>(async (hash) => {
 		if (!blobs.has(hash)) throw new Error('Unexpected blob read')
@@ -99,14 +109,15 @@ function fixture(files: Array<File>) {
 	return {
 		objects,
 		entries,
+		treeHash: (path: string) => byPath.get(path)!.hash,
 		collect: (sourceRoot = '/') =>
 			collectArtifactPublishFiles({ objects, commit, sourceRoot }),
 	}
 }
 
-test('pages past thousands of tracked assets without fetching them, including before the ignore file', async () => {
+test('walks past thousands of tracked assets without fetching them, including before the ignore file', async () => {
 	const png = Uint8Array.from([137, 80, 78, 71, 0, 255])
-	const { objects, collect } = fixture([
+	const { objects, collect, treeHash } = fixture([
 		...Array.from({ length: 2200 }, (_, i) => ({
 			path: `media/${i}.png`,
 			size: 15 * 1024 * 1024,
@@ -125,8 +136,8 @@ test('pages past thousands of tracked assets without fetching them, including be
 	const { files, ignoredPaths } = await collect()
 	expect(Object.keys(files)).toEqual([
 		'.kodyignore',
-		'package.json',
 		'media/keep.png',
+		'package.json',
 		'src/run.sh',
 		'__proto__',
 	])
@@ -135,9 +146,12 @@ test('pages past thousands of tracked assets without fetching them, including be
 	).toEqual(png)
 	expect(ignoredPaths).toEqual(['media/hidden.d.ts'])
 	expect(objects.readBlob).toHaveBeenCalledTimes(5)
-	expect(
-		objects.readTree.mock.calls.filter(([request]) => request.recursive),
-	).toHaveLength(3)
+	expect(objects.readTree.mock.calls).toEqual([
+		[commit.treeHash],
+		[commit.treeHash],
+		[treeHash('media')],
+		[treeHash('src')],
+	])
 	expect(objects.readFile).not.toHaveBeenCalled()
 })
 
@@ -222,11 +236,13 @@ test('reuses pinned metadata when a link traverses the same directory hundreds o
 		{ path: 'value.ts', data: 'export default 1' },
 	])
 	expect((await collect()).files.alias).toBe('export default 1')
-	// One ignore lookup, two complete two-page lookups and the recursive walk.
-	expect(objects.readTree).toHaveBeenCalledTimes(7)
+	expect(
+		objects.readTree.mock.calls.filter(([hash]) => hash === commit.treeHash)
+			.length,
+	).toBeLessThanOrEqual(5)
 })
 
-test('shares directory pagination across hundreds of different link targets', async () => {
+test('shares directory reads across hundreds of different link targets', async () => {
 	const { collect, objects } = fixture([
 		{ path: '.kodyignore', data: 'ignored-*\n' },
 		...Array.from({ length: 2000 }, (_, i) => ({ path: 'ignored-art-' + i })),
@@ -244,8 +260,7 @@ test('shares directory pagination across hundreds of different link targets', as
 	expect(Object.keys(files)).toHaveLength(901)
 	expect(files['alias-0']).toBe('target 899')
 	expect(files['alias-899']).toBe('target 0')
-	// 15 batches of metadata, at most three pages each, plus discovery.
-	expect(objects.readTree.mock.calls.length).toBeLessThanOrEqual(50)
+	expect(objects.readTree.mock.calls.length).toBeLessThanOrEqual(17)
 	expect(objects.readBlob).toHaveBeenCalledTimes(1801)
 })
 
@@ -333,51 +348,58 @@ test('keeps at most six small reads in flight and large or unsized blobs alone',
 	expect(peak).toBe(6)
 })
 
-test('continues deep recursive listings by path and verifies each subtree hash', async () => {
-	const directory = Array(64).fill('x').join('/')
-	const { objects, collect, entries } = fixture([
-		{ path: directory, type: 'tree' },
-		{ path: directory + '/nested/a.ts', data: 'deep' },
+test('walks a nested directory by hash and recurses only into trees', async () => {
+	const { objects, treeHash } = fixture([
+		{ path: 'packages/demo/a.ts', data: 'a' },
+		{ path: 'packages/demo/nested/b.ts', data: 'b' },
+		{ path: 'packages/demo/vendor', type: 'gitlink' },
+		{ path: 'packages/demo/.git/config', data: 'ignored' },
 	])
-	const readTree = objects.readTree.getMockImplementation()!
-	const nestedHash = entries[0]!.hash
-	objects.readTree.mockImplementation(async (query) => {
-		const page = (await readTree(query))!
-		if (!query.recursive) return page
-		if (!query.path) return { ...page, truncated: true, entries: [entries[0]!] }
-		expect(query.path).toBe(directory)
-		return { ...page, treeHash: nestedHash }
-	})
-	expect((await collect()).files).toEqual({
-		[directory + '/nested/a.ts']: 'deep',
-	})
-	entries[0]!.hash = 'wrong'
-	await expect(collect()).rejects.toThrow(/inconsistent Git tree/)
+	const directory = 'packages/demo'
+	const directoryReads = [
+		commit.treeHash,
+		treeHash('packages'),
+		treeHash(directory),
+	]
+	const immediate = ['a.ts', 'nested', 'vendor']
+	const paths = async (recursive: boolean) => {
+		const result = []
+		for await (const entry of artifactTreeEntries(objects, commit, {
+			directory,
+			recursive,
+		}))
+			result.push(entry.path)
+		return result
+	}
+	expect(await paths(false)).toEqual(
+		immediate.map((name) => directory + '/' + name),
+	)
+	expect(objects.readTree.mock.calls.flat()).toEqual(directoryReads)
+	objects.readTree.mockClear()
+	expect(await paths(true)).toEqual(
+		['a.ts', 'nested', 'nested/b.ts', 'vendor'].map(
+			(name) => directory + '/' + name,
+		),
+	)
+	expect(objects.readTree.mock.calls.flat()).toEqual([
+		...directoryReads,
+		treeHash(directory + '/nested'),
+	])
 })
 
-test('fails closed on inconsistent or incomplete listings and missing or truncated blobs', async () => {
+test('walks beyond the old listing depth but fails closed at the traversal limit', async () => {
+	const directory = Array(65).fill('x').join('/')
+	const { collect } = fixture([{ path: directory + '/a.ts', data: 'deep' }])
+	expect((await collect()).files).toEqual({ [directory + '/a.ts']: 'deep' })
+
+	const tooDeep = Array(257).fill('x').join('/')
+	await expect(
+		fixture([{ path: tooDeep + '/a.ts', data: 'deep' }]).collect(),
+	).rejects.toThrow('traversal depth limit')
+})
+
+test('fails closed on missing or truncated blobs', async () => {
 	const { objects, collect } = fixture([{ path: 'missing.ts', size: 5 }])
-	const page = {
-		entries: [],
-		treeHash: commit.treeHash,
-		path: '',
-		truncated: false,
-	}
-	for (const bad of [
-		null,
-		{ ...page, treeHash: 'wrong' },
-		{ ...page, incomplete: true },
-		{ ...page, truncated: true },
-	]) {
-		objects.readTree.mockResolvedValueOnce(bad)
-		if (!bad || 'incomplete' in bad)
-			objects.readTree.mockResolvedValueOnce(bad).mockResolvedValueOnce(bad)
-		await expect(collect()).rejects.toThrow(/incomplete/)
-	}
-	objects.readTree
-		.mockResolvedValueOnce({ ...page, truncated: true, cursor: 'a' })
-		.mockResolvedValueOnce({ ...page, truncated: true, cursor: 'a' })
-	await expect(collect()).rejects.toThrow(/incomplete/)
 	objects.readBlob
 		.mockResolvedValueOnce(null)
 		.mockResolvedValueOnce(new Blob(['bad']))
@@ -385,114 +407,87 @@ test('fails closed on inconsistent or incomplete listings and missing or truncat
 	await expect(collect()).rejects.toThrow(/inconsistent Git blob/)
 })
 
-test.each([
-	[false, 'missing_page'],
-	[false, 'incomplete_tree'],
-	[true, 'missing_page'],
-	[true, 'incomplete_tree'],
-] as const)(
-	'recovers a pinned tree page (continuation=%s, reason=%s)',
-	async (continuation, reason) => {
-		const { objects, collect, entries } = fixture([
-			{ path: 'a.ts', data: 'a' },
-			{ path: 'b.ts', data: 'b' },
+test.each(['root', 'child'] as const)(
+	'retries a known %s tree by the same hash',
+	async (tree) => {
+		const { objects, collect, treeHash } = fixture([
+			{ path: 'nested/a.ts', data: 'a' },
 		])
+		const hash = tree === 'root' ? commit.treeHash : treeHash('nested')
 		const readTree = objects.readTree.getMockImplementation()!
-		const cursor = 'next'
 		let failed = false
-		objects.readTree.mockImplementation(async (query) => {
-			if (!query.recursive) return readTree(query)
-			const page = (await readTree({ ...query, cursor: undefined }))!
-			const retryPage = continuation ? query.cursor === cursor : !query.cursor
-			if (retryPage && !failed) {
+		objects.readTree.mockImplementation(async (requested) => {
+			if (requested === hash && !failed) {
 				failed = true
-				return reason === 'missing_page' ? null : { ...page, incomplete: true }
+				return null
 			}
-			if (!continuation) return page
-			return query.cursor
-				? { ...page, entries: [entries[1]!] }
-				: { ...page, entries: [entries[0]!], truncated: true, cursor }
+			return readTree(requested)
 		})
-		expect((await collect()).files).toEqual({ 'a.ts': 'a', 'b.ts': 'b' })
-		const calls = objects.readTree.mock.calls
-			.map(([query]) => query)
-			.filter((query) => query.recursive)
-		expect(calls).toHaveLength(continuation ? 3 : 2)
-		expect(calls.at(-1)).toEqual(calls.at(-2))
-		expect(calls.at(-1)?.cursor).toBe(continuation ? cursor : undefined)
-		expect(objects.readBlob).toHaveBeenCalledTimes(2)
-	},
-)
-
-test.each(['missing_page', 'incomplete_tree'] as const)(
-	'exhausts %s retries with only safe diagnostics',
-	async (reason) => {
-		const { objects } = fixture([])
-		const directory = 'example/nested'
-		const treeHash = 'example-hash'
-		const cursor = 'example-cursor'
-		const page = {
-			path: directory,
-			treeHash,
-			entries: [],
-			truncated: true,
-			cursor,
-		}
-		objects.readTree
-			.mockResolvedValueOnce(page)
-			.mockResolvedValue(
-				reason === 'missing_page' ? null : { ...page, incomplete: true },
-			)
-		const listing = artifactTreeEntries(objects, commit, {
-			directory,
-			recursive: true,
-		})
-		await expect(listing.next()).rejects.toThrow(
-			new Error(
-				`Artifacts returned an incomplete or inconsistent Git tree. reason=${reason} recursive=true depth=2 continuation=true`,
-			),
+		expect((await collect()).files).toEqual({ 'nested/a.ts': 'a' })
+		const calls = objects.readTree.mock.calls.flat()
+		expect(calls[calls.indexOf(hash) + 1]).toBe(hash)
+		expect(calls.filter((requested) => requested === hash)).toHaveLength(
+			tree === 'root' ? 3 : 2,
 		)
-		expect(objects.readTree).toHaveBeenCalledTimes(4)
-		for (const [request] of objects.readTree.mock.calls.slice(1))
-			expect(request).toEqual({
-				ref: commit.hash,
-				path: directory,
-				recursive: true,
-				maxDepth: 64,
-				limit: 1000,
-				cursor,
-			})
+		expect(objects.readBlob).toHaveBeenCalledTimes(1)
 	},
 )
 
-test('does not retry a missing non-root directory with no expected hash', async () => {
-	const { objects } = fixture([])
-	objects.readTree.mockResolvedValue(null)
-	const listing = artifactTreeEntries(objects, commit, { directory: 'absent' })
-	await expect(listing.next()).resolves.toMatchObject({ done: true })
-	expect(objects.readTree).toHaveBeenCalledTimes(1)
+test('exhausts missing tree retries with only safe diagnostics', async () => {
+	const directory = 'example/nested'
+	const { objects, treeHash } = fixture([
+		{ path: directory + '/a.ts', data: 'a' },
+	])
+	const hash = treeHash(directory)
+	const readTree = objects.readTree.getMockImplementation()!
+	objects.readTree.mockImplementation(async (requested) =>
+		requested === hash ? null : readTree(requested),
+	)
+	const listing = artifactTreeEntries(objects, commit, {
+		directory,
+		recursive: true,
+	})
+	await expect(listing.next()).rejects.toThrow(
+		new Error(
+			'Artifacts returned an incomplete or inconsistent Git tree. reason=missing_page recursive=true depth=2 continuation=false',
+		),
+	)
+	expect(objects.readTree.mock.calls.flat()).toEqual([
+		commit.treeHash,
+		treeHash('example'),
+		hash,
+		hash,
+		hash,
+	])
 })
 
-test.each(['path_mismatch', 'tree_hash_mismatch'] as const)(
-	'fails closed without retry on %s',
-	async (reason) => {
-		const { objects, entries } = fixture([{ path: 'a.ts', data: 'a' }])
-		objects.readTree.mockResolvedValue({
-			path: reason === 'path_mismatch' ? 'wrong' : '',
-			treeHash: reason === 'tree_hash_mismatch' ? 'wrong' : commit.treeHash,
-			entries,
-			truncated: false,
-			incomplete: true,
+test.each(['absent', 'file'])(
+	'returns empty without retrying a nested directory segment that is %s',
+	async (segment) => {
+		const { objects, treeHash } = fixture([
+			{ path: 'example/file', data: 'file' },
+		])
+		const listing = artifactTreeEntries(objects, commit, {
+			directory: 'example/' + segment + '/nested',
 		})
-		const listing = artifactTreeEntries(objects, commit)
-		await expect(listing.next()).rejects.toThrow(
-			new Error(
-				`Artifacts returned an incomplete or inconsistent Git tree. reason=${reason} recursive=false depth=0 continuation=false`,
-			),
-		)
-		expect(objects.readTree).toHaveBeenCalledTimes(1)
+		await expect(listing.next()).resolves.toMatchObject({ done: true })
+		expect(objects.readTree.mock.calls.flat()).toEqual([
+			commit.treeHash,
+			treeHash('example'),
+		])
 	},
 )
+
+test('rejects invalid immediate entry names without retrying', async () => {
+	const { objects } = fixture([{ path: 'a.ts', data: 'a' }])
+	objects.readTree.mockResolvedValue([
+		{ name: 'invalid/name', type: 'blob', mode: '100644', hash: 'file' },
+	])
+	await expect(artifactTreeEntries(objects, commit).next()).rejects.toThrow(
+		'invalid tree metadata',
+	)
+	expect(objects.readTree).toHaveBeenCalledExactlyOnceWith(commit.treeHash)
+})
 
 test('pins the exact commit and walks every merge parent across partial first-parent log pages', async () => {
 	const { objects } = fixture([])

@@ -76,8 +76,8 @@ const maxMetadataBatch = 64
 
 /**
  * Publish a pinned tree without downloading a pack. Resolve .kodyignore before
- * reading any ordinary blob. Keep only the retained snapshot, one metadata
- * page and a small batch of reads live, regardless of Git history or art size.
+ * reading any ordinary blob. Keep only the retained snapshot, the current
+ * tree and its ancestors, and a small batch of reads live.
  */
 export async function collectArtifactPublishFiles(
 	input: PinnedTree & { sourceRoot: string },

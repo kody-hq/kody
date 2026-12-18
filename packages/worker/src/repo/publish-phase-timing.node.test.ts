@@ -1,4 +1,5 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+import { buildArtifactsTreeReadError } from './artifacts-git-retry.ts'
 import {
 	attachPublishPhaseTimings,
 	mergePublishPhaseTimings,
@@ -64,4 +65,38 @@ test('merge and attach keep check-bundle and rebuild separate', () => {
 		status: 'checks_failed',
 		run_id: 'run-1',
 	})
+})
+
+const treeError = buildArtifactsTreeReadError({
+	reason: 'missing_page',
+	recursive: true,
+	depth: 2,
+	continuation: false,
+})
+
+test.each([
+	[treeError, treeError.message],
+	[
+		new Error(treeError.message + ' https://example.test/private?token=secret'),
+		'phase_failed',
+	],
+	[undefined, 'phase_failed'],
+])('logs only safe phase failure details (%s)', async (error, errorReason) => {
+	using info = vi.spyOn(console, 'info').mockImplementation(() => {})
+	const timings: PublishPhaseTimings = {}
+	await expect(
+		timePublishExternalPushPhase({ phase: 'clone', timings }, async () => {
+			throw error
+		}),
+	).rejects.toBe(error)
+	expect(timings.clone_ms).toBeGreaterThanOrEqual(0)
+	expect(info).toHaveBeenCalledExactlyOnceWith(
+		JSON.stringify({
+			message: 'packagePublishExternalPush phase',
+			phase: 'clone',
+			durationMs: timings.clone_ms,
+			outcome: 'error',
+			errorReason,
+		}),
+	)
 })
