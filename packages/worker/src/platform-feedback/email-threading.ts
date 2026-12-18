@@ -4,15 +4,35 @@
  * Cloudflare Email Sending generates Message-ID (callers cannot set it) and
  * returns it on send. Follow-ups set In-Reply-To / References to that id and
  * use a stable Re: subject so Gmail-style clients keep the conversation on one
- * thread. When no acknowledgement Message-ID is stored (acks sent before this
- * column existed, or a provider response without an id), follow-ups keep their
- * standalone subject and omit threading headers.
+ * thread. When no acknowledgement Message-ID is stored, follow-ups still
+ * use the per-item subject and omit threading headers.
  */
 
-export const platformFeedbackAcknowledgementSubject =
-	'We got your Kody feedback'
+const feedbackSubjectTitleLimit = 80
 
-const platformFeedbackFollowUpSubject = `Re: ${platformFeedbackAcknowledgementSubject}`
+function singleLineSubjectText(value: string) {
+	return value.replace(/[\s\p{White_Space}\p{Cc}]+/gu, ' ').trim()
+}
+
+export function buildPlatformFeedbackEmailSubject(input: {
+	feedbackId: string
+	summary?: string
+	reply?: boolean
+}) {
+	const title = singleLineSubjectText(input.summary ?? '')
+	const characters = Array.from(title)
+	const excerpt =
+		characters.length > feedbackSubjectTitleLimit
+			? characters
+					.slice(0, feedbackSubjectTitleLimit - 1)
+					.join('')
+					.trimEnd() + '…'
+			: title
+	const prefix = input.reply ? 'Re: Kody feedback' : 'Kody feedback'
+	return excerpt
+		? `${prefix}: ${excerpt}`
+		: `${prefix} (ref ${singleLineSubjectText(input.feedbackId)})`
+}
 
 /** Normalize a provider Message-ID into RFC angle-bracket form, or null. */
 export function normalizeRfcMessageId(
@@ -42,17 +62,17 @@ export type PlatformFeedbackFollowUpMailMeta = {
  */
 export function buildPlatformFeedbackFollowUpMailMeta(input: {
 	acknowledgementMessageId: string | null | undefined
-	fallbackSubject: string
+	subject: string
 }): PlatformFeedbackFollowUpMailMeta {
 	const messageId = normalizeRfcMessageId(input.acknowledgementMessageId)
 	if (!messageId) {
 		return {
-			subject: input.fallbackSubject,
+			subject: input.subject,
 			threaded: false,
 		}
 	}
 	return {
-		subject: platformFeedbackFollowUpSubject,
+		subject: input.subject,
 		headers: {
 			'In-Reply-To': messageId,
 			References: messageId,

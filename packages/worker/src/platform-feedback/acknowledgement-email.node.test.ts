@@ -275,7 +275,7 @@ test('platform feedback acknowledgement emails send once, skip unsafe recipients
 	expect(sent[0]).toMatchObject({
 		to: 'user-1@example.com',
 		from: 'kody@kody.codes',
-		subject: 'We got your Kody feedback',
+		subject: 'Kody feedback (ref feedback-ack-1)',
 	})
 	expect(sent[0]?.text).toContain('feedback-ack-1')
 	expect(sent[0]?.text).toContain('metaPlatformFeedbackGet')
@@ -456,7 +456,7 @@ test('meta submit and billing cancellation both send one acknowledgement through
 	await drainDispatchQueue(env, queueBodies)
 	expect(sent).toHaveLength(1)
 	expect(sent[0]?.to).toBe('meta@example.com')
-	expect(sent[0]?.subject).toContain('got your')
+	expect(sent[0]?.subject).toBe('Kody feedback: Meta path acknowledgement')
 	expect(sent[0]?.text).toContain(metaResult.feedback_id)
 	expect(sent[0]?.text).toContain('metaPlatformFeedbackGet')
 	for (const body of [sent[0]?.html, sent[0]?.text]) {
@@ -513,6 +513,7 @@ test('meta submit and billing cancellation both send one acknowledgement through
 	await drainDispatchQueue(env, queueBodies)
 	expect(sent).toHaveLength(2)
 	expect(sent[1]?.to).toBe('ada@example.com')
+	expect(sent[1]?.subject).toMatch(/^Kody feedback \(ref [a-f0-9-]{36}\)$/)
 	expect(sent[1]?.text).toContain('metaPlatformFeedbackGet')
 	for (const body of [sent[1]?.html, sent[1]?.text]) {
 		expect(body).toContain('https://kody.codes/account/feedback/')

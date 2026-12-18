@@ -72,6 +72,7 @@ function createKv(order?: Array<string>) {
 function createUserDb(
 	row: {
 		email?: string
+		email_verified_at?: string | null
 		suspended_at?: string | null
 		email_outbound_paused_at?: string | null
 	} | null,
@@ -90,6 +91,7 @@ function createUserDb(
 					return (
 						row && {
 							email: row.email ?? 'ada@example.com',
+							email_verified_at: row.email_verified_at ?? null,
 							suspended_at: row.suspended_at ?? null,
 							email_outbound_paused_at: row.email_outbound_paused_at ?? null,
 						}
@@ -168,7 +170,7 @@ test('platform feedback outcome emails send once per terminal status, escape sum
 	const resolvedEmail = lastSentEmail()
 	expect(resolvedEmail.to).toBe('ada@example.com')
 	expect(resolvedEmail.from).toBe('kody@kody.codes')
-	expect(resolvedEmail.subject).toContain('resolved')
+	expect(resolvedEmail.subject).toBe('Re: Kody feedback (ref feedback-1)')
 	expect(resolvedEmail.headers).toBeUndefined()
 	expect(resolvedEmail.html).not.toContain('<script>')
 	expect(resolvedEmail.html).toContain(
@@ -189,6 +191,7 @@ test('platform feedback outcome emails send once per terminal status, escape sum
 
 	const followUp = { userMessage: 'Follow-up note.', followUpVersion: 'v2' }
 	expect(await send(env, followUp)).toEqual({ sent: true })
+	expect(lastSentEmail().subject).toBe(resolvedEmail.subject)
 	expect(lastSentEmail().text).toContain('Follow-up note.')
 	expect(await send(env, followUp)).toEqual({
 		sent: false,
@@ -200,7 +203,7 @@ test('platform feedback outcome emails send once per terminal status, escape sum
 		await send(env, { id: 'feedback-2', status: 'dismissed', userMessage }),
 	).toEqual({ sent: true })
 	const dismissedEmail = lastSentEmail()
-	expect(dismissedEmail.subject).toContain('update')
+	expect(dismissedEmail.subject).toBe('Re: Kody feedback (ref feedback-2)')
 	expect(dismissedEmail.headers).toBeUndefined()
 	expect(dismissedEmail.html).toContain(userMessage)
 	expect(dismissedEmail.text).toContain(userMessage)
@@ -235,17 +238,32 @@ test('platform feedback outcome emails thread to the acknowledgement Message-ID 
 	const ackId = '<ack-feedback-thread@email.cf.example>'
 	const env = createEnv({
 		kv,
-		db: createUserDb({}, { acknowledgementMessageId: ackId }),
+		db: createUserDb(
+			{ email_verified_at: '2026-07-19T00:00:00.000Z' },
+			{ acknowledgementMessageId: ackId },
+		),
 	})
 
 	expect(await send(env, { id: 'feedback-threaded' })).toEqual({ sent: true })
 	const threaded = lastSentEmail()
-	expect(threaded.subject).toBe('Re: We got your Kody feedback')
+	expect(threaded.subject).toBe(`Re: Kody feedback: ${feedback.summary}`)
 	expect(threaded.headers).toEqual({
 		'In-Reply-To': ackId,
 		References: ackId,
 	})
 	expect(threaded.html).toContain('We resolved your feedback')
+
+	const unverifiedEnv = createEnv({
+		kv,
+		db: createUserDb({}, { acknowledgementMessageId: ackId }),
+	})
+	expect(await send(unverifiedEnv, { id: 'feedback-unverified' })).toEqual({
+		sent: true,
+	})
+	const unverified = lastSentEmail()
+	expect(unverified.subject).toBe('Re: Kody feedback (ref feedback-unverified)')
+	expect(unverified.headers).toEqual(threaded.headers)
+	expect(unverified.text).toContain(feedback.summary)
 })
 
 test('platform feedback outcome emails reserve the KV claim before sending and release it on send failure', async () => {

@@ -159,6 +159,7 @@ export async function sendPlatformFeedbackOutcomeEmail(input: {
 		feedbackId: input.feedback.id,
 		status: input.status,
 		summary: input.feedback.summary,
+		includeTitleInSubject: Boolean(submitter.emailVerifiedAt),
 		userMessage: input.userMessage,
 		prUrls: input.prUrls,
 		followUp: Boolean(input.followUpVersion),
@@ -178,7 +179,7 @@ export async function sendPlatformFeedbackOutcomeEmail(input: {
 	}
 	const followUp = buildPlatformFeedbackFollowUpMailMeta({
 		acknowledgementMessageId,
-		fallbackSubject: email.subject,
+		subject: email.subject,
 	})
 	let sendResult: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
 	try {

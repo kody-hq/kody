@@ -286,8 +286,9 @@ test('transactional emails escape untrusted content and put action URLs in both 
 		feedbackId: 'feedback-1',
 		status: 'resolved',
 		summary: hostileSummary,
+		includeTitleInSubject: true,
 	})
-	expect(genericResolved.subject).toContain('resolved')
+	expect(genericResolved.subject).toBe(`Re: Kody feedback: ${hostileSummary}`)
 	expect(genericResolved.html).not.toContain('<script>')
 	expect(genericResolved.html).toContain(
 		'&lt;/p&gt;&lt;script&gt;alert(1)&lt;/script&gt;Setup is confusing',
@@ -299,10 +300,11 @@ test('transactional emails escape untrusted content and put action URLs in both 
 		feedbackId: 'feedback-1',
 		status: 'dismissed',
 		summary: hostileSummary,
+		includeTitleInSubject: true,
 		userMessage: 'We shipped a clearer setup path. <em>Thanks</em>.',
 		prUrls: ['https://github.com/example/repo/pull/42'],
 	})
-	expect(dismissedWithNote.subject).toContain('update')
+	expect(dismissedWithNote.subject).toBe(genericResolved.subject)
 	expect(dismissedWithNote.html).toContain(
 		'closed it without a product change this time',
 	)
