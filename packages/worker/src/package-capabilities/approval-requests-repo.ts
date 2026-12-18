@@ -81,6 +81,11 @@ function mapRow(row: Record<string, unknown>): PackageApprovalRequest {
 	}
 }
 
+const pendingRequestSql = `SELECT ${columns} FROM package_approval_requests
+	WHERE package_id = ? AND owner_user_id = ? AND reason = ?
+		AND status = 'pending'
+	LIMIT 1`
+
 /**
  * Records a pending request, replacing any pending one for the same package
  * and reason. Asking again for the same commit and base returns the existing
@@ -100,78 +105,46 @@ export async function enqueuePackageApprovalRequest(
 		now?: string
 	},
 ): Promise<PackageApprovalRequest> {
-	const existing = await getPendingPackageApprovalRequest(db, input)
-	if (
-		existing &&
-		existing.pendingCommit === input.pendingCommit &&
-		existing.baseCommit === input.baseCommit
-	) {
-		if (input.replaceSameCommitDetails) {
-			const update = await db
-				.prepare(
-					`UPDATE package_approval_requests SET details_json = ?
-					WHERE id = ? AND status = 'pending' AND details_json <> ?`,
-				)
-				.bind(
-					JSON.stringify(input.details),
-					existing.id,
-					JSON.stringify(input.details),
-				)
-				.run()
-			if (update.meta.changes) return { ...existing, details: input.details }
-		}
-		return existing
-	}
 	const now = input.now ?? new Date().toISOString()
-	const id = crypto.randomUUID()
-	const [, inserted] = await db.batch([
+	const slot = [input.packageId, input.ownerUserId, input.reason]
+	// Decide supersession and return the winning row in the same batch. A
+	// duplicate publish must never invalidate the request ID its peer received.
+	const [, , pending] = await db.batch<Record<string, unknown>>([
 		db
 			.prepare(
 				`UPDATE package_approval_requests
 				SET status = 'superseded', resolved_at = ?
 				WHERE package_id = ? AND owner_user_id = ? AND reason = ?
-					AND status IN ${resolveGuard()}`,
+					AND status IN ${resolveGuard()}
+					AND (pending_commit <> ? OR base_commit IS NOT ?)`,
 			)
-			.bind(now, input.packageId, input.ownerUserId, input.reason),
+			.bind(now, ...slot, input.pendingCommit, input.baseCommit),
 		db
 			.prepare(
-				`INSERT OR IGNORE INTO package_approval_requests (
+				`INSERT INTO package_approval_requests (
 					id, package_id, owner_user_id, reason, pending_commit, base_commit,
 					details_json, status, requested_by_user_id, created_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+				) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+				ON CONFLICT(package_id, reason) WHERE status = 'pending'
+				DO UPDATE SET details_json = excluded.details_json
+				WHERE owner_user_id = excluded.owner_user_id
+					AND ? = 1 AND details_json <> excluded.details_json`,
 			)
 			.bind(
-				id,
-				input.packageId,
-				input.ownerUserId,
-				input.reason,
+				crypto.randomUUID(),
+				...slot,
 				input.pendingCommit,
 				input.baseCommit,
 				JSON.stringify(input.details),
 				input.requestedByUserId,
 				now,
+				input.replaceSameCommitDetails ? 1 : 0,
 			),
+		db.prepare(pendingRequestSql).bind(...slot),
 	])
-	// A concurrent publish won the one pending slot; its request stands.
-	if ((inserted?.meta.changes ?? 0) === 0) {
-		const winner = await getPendingPackageApprovalRequest(db, input)
-		if (winner) return winner
-		throw new Error('Could not record the package approval request.')
-	}
-	return {
-		id,
-		packageId: input.packageId,
-		ownerUserId: input.ownerUserId,
-		reason: input.reason,
-		pendingCommit: input.pendingCommit,
-		baseCommit: input.baseCommit,
-		details: input.details,
-		status: 'pending',
-		requestedByUserId: input.requestedByUserId,
-		resolvedByUserId: null,
-		createdAt: now,
-		resolvedAt: null,
-	}
+	const row = pending?.results[0]
+	if (!row) throw new Error('Could not record the package approval request.')
+	return mapRow(row)
 }
 
 /**
@@ -211,12 +184,7 @@ export async function getPendingPackageApprovalRequest(
 	},
 ): Promise<PackageApprovalRequest | null> {
 	const row = await db
-		.prepare(
-			`SELECT ${columns} FROM package_approval_requests
-			WHERE package_id = ? AND owner_user_id = ? AND reason = ?
-				AND status = 'pending'
-			LIMIT 1`,
-		)
+		.prepare(pendingRequestSql)
 		.bind(input.packageId, input.ownerUserId, input.reason)
 		.first<Record<string, unknown>>()
 	return row ? mapRow(row) : null
