@@ -10,7 +10,9 @@ import type { PlanName } from './plans.ts'
  * bucket is not a per-user allotment.
  */
 
-const dynamicWorkerUsdPerUniqueDay = 0.002
+export const dynamicWorkerUsdPerUniqueDay = 0.002
+/** Gross Workers CPU at Cloudflare list, before account-wide discounts. */
+export const customerCodeCpuUsdPerMs = 0.02 / 1_000_000
 /** Cloudflare's account-wide unique-worker-day include (fleet estimates). */
 const dynamicWorkersIncludedPerAccountMonth = 1000
 
@@ -87,6 +89,7 @@ export function estimateDynamicWorkerUsd(uniqueWorkerDays: number): number {
 export function toAdminDynamicWorkerCost(
 	uniqueWorkerDays: number,
 	includedPerAccountMonth: number = dynamicWorkersIncludedPerAccountMonth,
+	customerCodeCpuMs = 0,
 ) {
 	const safeDays = Number.isFinite(uniqueWorkerDays)
 		? Math.max(0, Math.trunc(uniqueWorkerDays))
@@ -94,9 +97,16 @@ export function toAdminDynamicWorkerCost(
 	const safeInclude = Number.isFinite(includedPerAccountMonth)
 		? Math.max(0, Math.trunc(includedPerAccountMonth))
 		: dynamicWorkersIncludedPerAccountMonth
+	const safeCpuMs = Number.isFinite(customerCodeCpuMs)
+		? Math.max(0, Math.trunc(customerCodeCpuMs))
+		: 0
+	const customerCodeCpuGrossUsd = safeCpuMs * customerCodeCpuUsdPerMs
 	return {
 		uniqueWorkerDays: safeDays,
-		estimatedGrossUsd: estimateDynamicWorkerUsd(safeDays),
+		customerCodeCpuMs: safeCpuMs,
+		customerCodeCpuGrossUsd,
+		estimatedGrossUsd:
+			estimateDynamicWorkerUsd(safeDays) + customerCodeCpuGrossUsd,
 		usdPerUniqueDay: dynamicWorkerUsdPerUniqueDay,
 		includedPerAccountMonth: safeInclude,
 	}
@@ -120,7 +130,7 @@ export function formatDynamicWorkerUsd(amount: number): string {
 }
 
 export const dynamicWorkerCostFootnote =
-	'Gross estimate: unique Dynamic Worker ids × $0.002 per UTC day. Cloudflare includes 1,000 unique worker-days per account per month, so this is not a net bill share.'
+	'Gross estimate at $0.002 per unique worker-day plus $0.02 per million customer CPU-ms. Cloudflare includes 1,000 unique worker-days per account per month, so this is not a net bill share.'
 
 export const costVsPayFootnote =
-	'Cost is a Cloudflare list-rate estimate on unique Dynamic Worker days only (gross, not a net bill share). The account-wide 1,000 unique days (~$2) included bucket is not subtracted per user. Paid is catalog list MRR from stored stripe_price_id. Gift, referral, max, and manual-only access count as $0. Risk is paid accounts over that list pay, unpaid accounts at ≥$1 / 500 unique days (50% of the $2 included-bucket alert), and Standard/Pro stripe_plan rows whose stripe_price_id is missing or not in the catalog — not every free user with pennies of usage. Not invoice-perfect: no tax, coupons, overage invoices, email, or storage.'
+	'Gross cost uses Cloudflare list rates for unique worker-days and customer code CPU. The account-wide 1,000 unique days (~$2) included bucket is not subtracted per user. Paid is catalog list MRR from stored stripe_price_id. Gift, referral, max, and manual-only access count as $0. Risk is paid accounts over that list pay, unpaid accounts at ≥$1 (50% of the $2 included-bucket alert), and Standard/Pro stripe_plan rows whose stripe_price_id is missing or not in the catalog — not every free user with pennies of usage. Not invoice-perfect: no tax, coupons, overage invoices, email, or storage.'

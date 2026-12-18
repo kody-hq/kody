@@ -347,3 +347,85 @@ test('recordUsage writes cacheReuse, codeChars, and paramsChars on invoke events
 	expect(point?.doubles?.[usageEventDoubleIndexes.codeChars]).toBe(1280)
 	expect(point?.doubles?.[usageEventDoubleIndexes.paramsChars]).toBe(17)
 })
+
+test('classified CPU uses milliseconds for package and visitor attribution and retains zero-time tail coverage', async () => {
+	await ensureUsageRollupsTestSchema(env.APP_DB)
+	const userId = 'org-cpu'
+	const base = {
+		userId,
+		outcome: 'success',
+		eventType: 'dynamic_worker_cpu',
+		timestamp: '2026-12-01T10:00:00.000Z',
+		durationMs: 1200,
+	} as const
+	const events: Array<UsageEvent> = [
+		{ ...base, surface: 'sandbox', cpuMs: 0 },
+		{ ...base, surface: 'sandbox', cpuMs: 25, packageId: 'pkg' },
+		{
+			...base,
+			surface: 'app_fetch',
+			cpuMs: 40,
+			packageId: 'pkg',
+			packageAppVisitorUserId: 'person',
+		},
+		{
+			...base,
+			surface: 'app_realtime',
+			cpuMs: 5,
+			packageId: 'pkg',
+			packageAppVisitorUserId: '',
+		},
+		{ ...base, cpuMs: 500, packageId: 'pkg' },
+		{ ...base, eventType: 'api_call', cpuMs: 999, packageId: 'pkg' },
+	]
+	const { dataPoints, usageEnv } = capturingUsageEnv()
+	await recordAll(usageEnv, events)
+	expect(
+		dataPoints.map((point) => [
+			point.blobs?.[1],
+			point.blobs?.[5],
+			point.doubles?.[1],
+		]),
+	).toEqual([
+		['dynamic_worker_cpu', 'sandbox', 0],
+		['dynamic_worker_cpu', 'sandbox', 25],
+		['dynamic_worker_cpu', 'app_fetch', 40],
+		['dynamic_worker_cpu', 'app_realtime', 5],
+		['dynamic_worker_cpu', '', 500],
+		['api_call', '', 999],
+	])
+	await recordAll({ APP_DB: env.APP_DB }, events)
+	expect(await listRollups(env.APP_DB, userId)).toEqual([
+		expect.objectContaining({ metric: 'api_call', total_cpu_ms: 999 }),
+		expect.objectContaining({
+			metric: 'customer_code_cpu_ms',
+			event_count: 4,
+			total_cpu_ms: 70,
+		}),
+		expect.objectContaining({
+			metric: 'dynamic_worker_cpu',
+			total_cpu_ms: 500,
+		}),
+	])
+	expect(
+		(
+			await env.APP_DB.prepare(
+				'SELECT package_id,meter,units FROM usage_attribution_daily WHERE user_id = ?',
+			)
+				.bind(userId)
+				.all()
+		).results,
+	).toEqual([{ package_id: 'pkg', meter: 'customer_code_cpu_ms', units: 70 }])
+	expect(
+		(
+			await env.APP_DB.prepare(
+				'SELECT visitor_user_id,units FROM package_app_visitor_attribution_daily WHERE user_id = ? ORDER BY visitor_user_id',
+			)
+				.bind(userId)
+				.all()
+		).results,
+	).toEqual([
+		{ visitor_user_id: '', units: 5 },
+		{ visitor_user_id: 'person', units: 40 },
+	])
+})

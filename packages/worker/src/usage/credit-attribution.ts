@@ -5,13 +5,15 @@
  */
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { connectionUsageRetentionDays } from '#worker/usage/connection-usage-rollup.ts'
-import { creditDebitCostMicroUsd } from '#universal/credits.ts'
+import { createDailyCreditCost } from '#universal/credits.ts'
+import { computeOverageWarningResourceLabels } from '#universal/compute-overage.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	summarizeAdHocConnectionUsage,
 	buildCreditAttributionBreakdown,
 	creditAttributionMeters,
 	creditAttributionMeterFromComputeResource,
+	creditAttributionMeterFromRollup,
 	creditAttributionUsageEventTypes,
 	normalizeCreditAttributionAutomationSource,
 	type CreditAttributionBreakdown,
@@ -22,6 +24,8 @@ import {
 import type { AccountUsageComputeOverage } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
 import {
+	customerCpuSql,
+	usageRollupMetricSql,
 	filterLiveUsageRows,
 	queryAnalyticsEngineSql,
 	resolveUsageEventsDataset,
@@ -60,6 +64,20 @@ ON CONFLICT (
 WHERE units IS NOT excluded.units
 `.trim()
 
+const billableEventsSql = creditAttributionUsageEventTypes
+	.map((type) =>
+		type === 'dynamic_worker_cpu' ? `(${customerCpuSql})` : `blob2 = '${type}'`,
+	)
+	.join(' OR ')
+
+// CPU uses measured milliseconds, never tail deliveries or wall time. Keep
+// every if() branch a Float for Analytics Engine.
+const attributionUnitsSql = `sum(
+	if(blob2 = 'dynamic_worker_cpu', double2,
+		if(blob2 = 'durable_object_rows_read' AND double3 > 0, double3, 1.0)
+	) * _sample_interval
+)`
+
 /**
  * Analytics Engine SQL for billable units this UTC month, grouped by day and
  * package id (blob9). Empty blob9 is Ad hoc / historical unattributed.
@@ -72,24 +90,19 @@ export function buildCreditAttributionDailyQuery(
 	dataset: string,
 	bounds: { monthStart: string; nextMonthStart: string },
 ) {
-	const billable = creditAttributionUsageEventTypes
-		.map((eventType) => `'${eventType}'`)
-		.join(', ')
 	return `
 SELECT
 	blob1 AS user_id,
 	toDate(timestamp) AS day,
 	blob9 AS package_id,
-	blob2 AS event_type,
+	${usageRollupMetricSql} AS event_type,
 	argMax(blob10, timestamp) AS actor_user_id,
 	argMax(blob11, timestamp) AS automation_source,
-	sum(
-		if(blob2 = 'durable_object_rows_read' AND double3 > 0, double3, 1.0) * _sample_interval
-	) AS units
+	${attributionUnitsSql} AS units
 FROM ${dataset}
 WHERE timestamp >= toDateTime('${bounds.monthStart}')
 	AND timestamp < toDateTime('${bounds.nextMonthStart}')
-	AND blob2 IN (${billable})
+	AND (${billableEventsSql})
 GROUP BY user_id, day, package_id, event_type
 FORMAT JSON
 `.trim()
@@ -106,9 +119,6 @@ export function buildPackageAppVisitorAttributionDailyQuery(
 	dataset: string,
 	bounds: { monthStart: string; nextMonthStart: string },
 ) {
-	const billable = creditAttributionUsageEventTypes
-		.map((eventType) => `'${eventType}'`)
-		.join(', ')
 	return `
 SELECT
 	if(blob16 != '', blob16, blob1) AS user_id,
@@ -117,15 +127,13 @@ SELECT
 	blob9 AS package_id,
 	blob14 AS visitor_user_id,
 	blob17 AS visitor_profile_id,
-	blob2 AS event_type,
-	sum(
-		if(blob2 = 'durable_object_rows_read' AND double3 > 0, double3, 1.0) * _sample_interval
-	) AS units
+	${usageRollupMetricSql} AS event_type,
+	${attributionUnitsSql} AS units
 FROM ${dataset}
 WHERE timestamp >= toDateTime('${bounds.monthStart}')
 	AND timestamp < toDateTime('${bounds.nextMonthStart}')
 	AND blob15 = 'package-app'
-	AND blob2 IN (${billable})
+	AND (${billableEventsSql})
 	AND blob9 != ''
 GROUP BY user_id, billed_org_id, day, package_id, visitor_user_id, visitor_profile_id, event_type
 FORMAT JSON
@@ -159,17 +167,6 @@ type VisitorAttributionAnalyticsRow = AttributionAnalyticsRow & {
 	visitor_user_id?: string | null
 	visitor_profile_id?: string | null
 	billed_org_id?: string | null
-}
-
-function meterFromEventType(eventType: string): CreditAttributionMeter | null {
-	switch (eventType) {
-		case 'dynamic_worker_day':
-			return 'unique_worker_days'
-		case 'durable_object_rows_read':
-			return 'durable_object_rows_read'
-		default:
-			return null
-	}
 }
 
 // Order by the complete day-leading key so pages cannot skip rows on a
@@ -269,7 +266,7 @@ export async function aggregateCreditAttributionDaily(
 	const updatedAt = now.toISOString()
 	const presentKeys = new Set<string>()
 	const upserted = await writeUsageRows(env.APP_DB, liveRows, (row) => {
-		const meter = meterFromEventType(row.event_type)
+		const meter = creditAttributionMeterFromRollup(row.event_type)
 		const day = String(row.day).slice(0, 10)
 		const units = Number(row.units)
 		if (
@@ -303,7 +300,7 @@ export async function aggregateCreditAttributionDaily(
 		env.APP_DB,
 		liveVisitorRows,
 		(row) => {
-			const meter = meterFromEventType(row.event_type)
+			const meter = creditAttributionMeterFromRollup(row.event_type)
 			const day = String(row.day).slice(0, 10)
 			const units = Number(row.units)
 			const packageId = (row.package_id ?? '').trim()
@@ -572,10 +569,6 @@ export async function loadAdHocConnectionUsage(input: {
 const maxPackageAppVisitorRows = 500
 const visitorUsernameChunkSize = 80
 const visitorUsernameLookupConcurrency = 4
-const visitorMeterLabels = {
-	unique_worker_days: 'Worker compute',
-	durable_object_rows_read: 'Rows read',
-} as const
 
 export function selectPackageAppVisitorIds(
 	visitors: ReadonlyArray<{ visitorId: string; creditsMicroUsd: number }>,
@@ -644,15 +637,7 @@ export async function loadPackageAppVisitorAttribution(input: {
 		)
 	}
 	const packageDayCredits = new Map<string, number>()
-	const remaining = new Map<CreditAttributionMeter, number>(
-		input.includes.map((entry) => [
-			entry.meter,
-			Number.isFinite(entry.include) ? Math.max(0, entry.include) : 0,
-		]),
-	)
-	for (const meter of creditAttributionMeters) {
-		if (!remaining.has(meter)) remaining.set(meter, 0)
-	}
+	const costForDay = createDailyCreditCost(input.includes)
 	const days = [...new Set(input.dailyUnits.map((row) => row.day))].sort()
 	for (const day of days) {
 		for (const meter of creditAttributionMeters) {
@@ -661,10 +646,7 @@ export async function loadPackageAppVisitorAttribution(input: {
 			)
 			const totalUnits = dayRows.reduce((sum, row) => sum + row.units, 0)
 			if (totalUnits <= 0) continue
-			const available = remaining.get(meter) ?? 0
-			const covered = Math.min(available, totalUnits)
-			remaining.set(meter, available - covered)
-			const dayCredits = creditDebitCostMicroUsd(meter, totalUnits - covered)
+			const dayCredits = costForDay(meter, totalUnits)
 			let attributed = 0
 			dayRows.forEach((row, index) => {
 				const credits =
@@ -837,7 +819,7 @@ export async function loadPackageAppVisitorAttribution(input: {
 		const visitors = visitorsByPackage.get(packageId) ?? new Map()
 		const displayRows = selected.map(({ visitorId, visitor }) => {
 			const meters = creditAttributionMeters.flatMap((meter) => {
-				const label = visitorMeterLabels[meter]
+				const label = computeOverageWarningResourceLabels[meter]
 				const paid = {
 					meter,
 					label,

@@ -18,6 +18,7 @@ vi.mock('./aggregate-rollups.ts', async (importOriginal) => {
 
 const {
 	aggregateCreditAttributionDaily,
+	buildCreditAttributionDailyQuery,
 	buildPackageAppVisitorAttributionDailyQuery,
 	loadPackageAppVisitorAttribution,
 	selectPackageAppVisitorIds,
@@ -753,4 +754,24 @@ test("an agent profile's visits stay under the person in Visitors and name the p
 	expect(storedRows()).toEqual([
 		{ visitor_user_id: visitorId, visitor_profile_id: '', units: 1 },
 	])
+})
+
+test('both daily attribution queries select only customer traces and price their weighted CPU time', () => {
+	for (const build of [
+		buildCreditAttributionDailyQuery,
+		buildPackageAppVisitorAttributionDailyQuery,
+	]) {
+		const query = build('usage', {
+			monthStart: '2026-12-01 00:00:00',
+			nextMonthStart: '2027-01-01 00:00:00',
+		}).replaceAll(/\s+/g, ' ')
+		const customer =
+			"blob2 = 'dynamic_worker_cpu' AND blob6 IN ('sandbox', 'app_fetch', 'app_realtime')"
+		expect(query).toContain(
+			`if(${customer}, 'customer_code_cpu_ms', blob2) AS event_type`,
+		)
+		expect(query).toContain(`OR (${customer})`)
+		expect(query).toContain("if(blob2 = 'dynamic_worker_cpu', double2,")
+		expect(query).toContain(') * _sample_interval ) AS units')
+	}
 })

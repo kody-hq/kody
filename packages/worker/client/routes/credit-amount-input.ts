@@ -1,4 +1,4 @@
-import { formatCents, formatMicroUsd } from '#universal/credits.ts'
+import { formatCents } from '#universal/credits.ts'
 
 /**
  * Dollar text from an amount field as whole cents. Blank is `null`;
@@ -24,11 +24,4 @@ export function formatWholeDollars(cents: number): string {
 	return cents % 100 === 0
 		? `$${(cents / 100).toLocaleString('en-US')}`
 		: formatCents(cents)
-}
-
-/** Ledger amount with an explicit sign for credits. */
-export function formatSignedMicroUsd(microUsd: number): string {
-	return microUsd > 0
-		? `+${formatMicroUsd(microUsd)}`
-		: formatMicroUsd(microUsd)
 }

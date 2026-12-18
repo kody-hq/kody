@@ -41,6 +41,41 @@ test('usage attribution preserves package share and ad hoc credits', async () =>
 	expect(html).toContain('data-where-it-went-row="adhoc"')
 })
 
+test('the ad hoc CPU split and cumulative chart show currency even for small debits', async () => {
+	const html = await renderStartPage(
+		createElement(WhereItWentPanel, {
+			breakdown: {
+				month: '2026-10',
+				totalCreditsMicroUsd: 40_000,
+				rows: [
+					{
+						...row,
+						packageId: '',
+						name: 'Ad hoc',
+						isAdHoc: true,
+						href: null,
+						share: 1,
+						creditsMicroUsd: 40_000,
+						meters: [
+							{
+								meter: 'customer_code_cpu_ms',
+								label: 'CPU time (ms)',
+								creditsMicroUsd: 40_000,
+							},
+						],
+						cumulative: [
+							{ day: '2026-10-01', creditsMicroUsd: 1 },
+							{ day: '2026-10-02', creditsMicroUsd: 40_000 },
+						],
+					},
+				],
+			},
+		}),
+	)
+	expect(html).toContain('CPU time (ms): $0.04')
+	expect(html).toContain('$0.02')
+})
+
 test('visitor usage reuses the account search, sort, and record table styles', async () => {
 	const visitor: CreditAttributionVisitorRow = {
 		displayName: 'Anonymous',

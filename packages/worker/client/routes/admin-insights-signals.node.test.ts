@@ -87,6 +87,8 @@ test('quiet dashboards have no actions and an auth spike points to the right car
 		},
 		dynamicWorkerCost: {
 			uniqueWorkerDays: 0,
+			customerCodeCpuMs: 0,
+			customerCodeCpuGrossUsd: 0,
 			estimatedGrossUsd: 0,
 			usdPerUniqueDay: 0,
 			includedPerAccountMonth: 0,

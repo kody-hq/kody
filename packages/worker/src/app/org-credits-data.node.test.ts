@@ -340,3 +340,21 @@ test('an unreadable spend counter keeps the page and reports spend as unknown', 
 		'org_credits_budget_spend_read_failed',
 	])
 })
+
+test('CPU ledger rows name the meter, units and UTC month', async () => {
+	insertLedger({
+		id: 'debit:org-acme:2026-10:customer_code_cpu_ms:0',
+		kind: 'debit',
+		amountMicroUsd: -40_000,
+		createdAt: '2026-10-10T00:00:00.000Z',
+		meter: 'customer_code_cpu_ms',
+		month: '2026-10',
+		units: 1_000_000,
+	})
+	const { page } = await loadOrgCreditsLedgerPage({ db, orgId, before: null })
+	expect(page.entries[0]).toMatchObject({
+		description: 'CPU time (ms)',
+		detail: '1,000,000 CPU-ms past the October 2026 include',
+		amountMicroUsd: -40_000,
+	})
+})

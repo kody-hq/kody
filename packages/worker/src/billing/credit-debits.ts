@@ -48,7 +48,7 @@ import {
 import type { UserEntitlement } from '#universal/plans.ts'
 import {
 	isPayingForCreditsPro,
-	resolveUserEntitlementFromRow,
+	resolveMonthlyBillingEntitlement,
 	userEntitlementColumnsSql,
 	type UserEntitlementRow,
 } from '#worker/entitlements/service.ts'
@@ -65,6 +65,7 @@ export const creditDebitMaxBatchesPerRun = 20
 
 type CreditDebitCandidateRow = UserEntitlementRow & {
 	user_id: OwnerId
+	missing_wallet: number
 	email: string
 	stripe_customer_id: string | null
 	balance_micro_usd: number
@@ -183,6 +184,7 @@ export async function listCreditDebitCandidates(input: {
 	const rows = await input.db
 		.prepare(
 			`SELECT ids.id AS user_id,
+				w.user_id IS NULL AS missing_wallet,
 				COALESCE(w.balance_micro_usd, 0) AS balance_micro_usd,
 				COALESCE(w.auto_refill_enabled, 0) AS auto_refill_enabled,
 				COALESCE(w.notify_low_balance, 1) AS notify_low_balance,
@@ -255,8 +257,10 @@ async function debitOneWallet(input: {
 }): Promise<{ debitedMicroUsd: number; autoRefilled: boolean }> {
 	const db = input.env.APP_DB
 	const userId = input.row.user_id
-	await backfillCreditWalletRow({ db, userId, now: input.now })
-	const entitlement = await resolveUserEntitlementFromRow({
+	if (input.row.missing_wallet) {
+		await backfillCreditWalletRow({ db, userId, now: input.now })
+	}
+	const entitlement = await resolveMonthlyBillingEntitlement({
 		db,
 		stableUserId: userId,
 		row: input.row,
@@ -338,60 +342,45 @@ export async function settleCreditDebitMonth(input: {
 		stableUserId: input.userId,
 		month: input.month,
 	})
-	const overage = computeMonthlyOverage({
-		plan: input.entitlement.plan,
-		ladder: input.entitlement.ladder,
-		creditWallet: input.entitlement.creditWallet,
-		uniqueWorkerDays: usage.uniqueWorkerDays,
-		durableObjectRowsRead: usage.durableObjectRowsRead,
-	})
-	const purchasableProDebitBaseline = computeMonthlyOverage({
-		plan: 'pro',
-		ladder: 'public',
-		creditWallet: 'funded',
-		uniqueWorkerDays: usage.uniqueWorkerDays,
-		durableObjectRowsRead: usage.durableObjectRowsRead,
+	const { included, billable } = computeMonthlyOverage({
+		...input.entitlement,
+		usage,
 	})
 	const charge = input.entitlement.creditWallet === 'funded'
-	// When not charging, advance progress against at least the purchasable
-	// Pro debit baseline. Gift/retired Pro ceilings are larger than that
-	// baseline; without this, usage between 350 and 2,000 UWD would leave
-	// progress behind and get back-charged on a later funded return. Empty
-	// purchasable Pro already sits on that baseline.
-	const progressOverage = charge
-		? overage
-		: {
-				billableUniqueWorkerDays: Math.max(
-					overage.billableUniqueWorkerDays,
-					purchasableProDebitBaseline.billableUniqueWorkerDays,
-				),
-				billableDurableObjectRowsRead: Math.max(
-					overage.billableDurableObjectRowsRead,
-					purchasableProDebitBaseline.billableDurableObjectRowsRead,
-				),
-			}
-	const billable: Record<CreditDebitMeter, number> = {
-		unique_worker_days: progressOverage.billableUniqueWorkerDays,
-		durable_object_rows_read: progressOverage.billableDurableObjectRowsRead,
+	// Forgive against at least the purchasable Pro baseline. Otherwise a
+	// larger gift/retired include could leave usage to pay on a funded return.
+	if (!charge) {
+		const baseline = computeMonthlyOverage({
+			plan: 'pro',
+			ladder: 'public',
+			creditWallet: 'funded',
+			usage,
+		})
+		for (const meter of creditDebitMeters) {
+			billable[meter] = Math.max(billable[meter], baseline.billable[meter])
+		}
 	}
-	const progressRows = await input.db
-		.prepare(
-			`SELECT meter, accounted_units FROM credit_debit_progress
-			 WHERE user_id = ? AND month = ?`,
-		)
-		.bind(input.userId, input.month)
-		.all<ProgressRow>()
-	const accounted = new Map(
-		(progressRows.results ?? []).map((row) => [
-			row.meter,
-			Number(row.accounted_units),
-		]),
-	)
+	// Under the includes there is no delta to price or forgive. Skip a D1
+	// read for that month, but always replay budget sync below.
+	const accounted = new Map<string, number>()
+	if (creditDebitMeters.some((meter) => billable[meter] > 0)) {
+		const progressRows = await input.db
+			.prepare(
+				`SELECT meter, accounted_units FROM credit_debit_progress
+				 WHERE user_id = ? AND month = ?`,
+			)
+			.bind(input.userId, input.month)
+			.all<ProgressRow>()
+		for (const row of progressRows.results ?? []) {
+			accounted.set(row.meter, Number(row.accounted_units))
+		}
+	}
 	const nowIso = input.now.toISOString()
 	const statements: Array<D1PreparedStatement> = []
 	const forgivenUnits: Record<CreditDebitMeter, number> = {
 		unique_worker_days: 0,
 		durable_object_rows_read: 0,
+		customer_code_cpu_ms: 0,
 	}
 	let debitedMicroUsd = 0
 	for (const meter of creditDebitMeters) {
@@ -474,16 +463,10 @@ export async function settleCreditDebitMonth(input: {
 				env: input.env,
 				orgId: input.userId,
 				month: input.month,
-				includes: [
-					{
-						meter: 'unique_worker_days',
-						include: overage.includedUniqueWorkerDays,
-					},
-					{
-						meter: 'durable_object_rows_read',
-						include: overage.includedDurableObjectRowsRead,
-					},
-				],
+				includes: creditDebitMeters.map((meter) => ({
+					meter,
+					include: included[meter],
+				})),
 				now: input.now,
 			})
 		} catch (error) {
@@ -504,6 +487,7 @@ export async function settleCreditDebitMonth(input: {
 			: {
 					unique_worker_days: 0,
 					durable_object_rows_read: 0,
+					customer_code_cpu_ms: 0,
 				},
 	}
 }

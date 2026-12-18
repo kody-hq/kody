@@ -10,8 +10,9 @@ category: platform
 
 # Runtime and efficiency
 
-Kody cloud meters unique Dynamic Worker days and rows read. Reuse stable code
-with different inputs to avoid counting a new worker. Runs on your own
+Kody meters Worker compute, rows read and hosted CPU time. See
+[Credits and usage](./credits-and-usage.md) for includes and rates. Reuse stable
+code with different inputs to avoid counting a new worker. Runs on your own
 [execution context](./execution-contexts.md) use zero cloud worker units unless
 they fall back.
 
@@ -60,6 +61,15 @@ lists which connection (MCP agent, Kody CLI, API token, Automation) started the
 most Ad hoc workers (`adHocConnections`). That list counts Worker compute units
 (inside and past the include) for at most the last 14 days of the month.
 
+## CPU time
+
+Each hosted invocation counts the milliseconds your code spends on the CPU. A
+warm worker saves worker days but still uses CPU. Cache repeated calculations
+and use [local execute](./local-execute.md) for one-off work. Time waiting for
+I/O and CPU used by Kody’s platform and capability proxy are excluded. Check
+`customer_code_cpu_ms` in `usageGet` or `customerCodeCpuMs` in the monthly
+`usageTrendGet` series.
+
 ## Rows read
 
 Storage SQL that examines a lot of rows is allowed. Those rows count toward the
@@ -71,7 +81,7 @@ only limits how many rows come back in one response.
 
 ## Surfaces
 
-The same meter is tagged with the surface that minted the isolate:
+The Worker compute meter is tagged with the surface that minted the isolate.
 
 | Surface                      | Typical mint                                |
 | ---------------------------- | ------------------------------------------- |

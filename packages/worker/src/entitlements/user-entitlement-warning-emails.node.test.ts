@@ -102,12 +102,15 @@ function freeUser(email: string, id = stableUserId, orgId = id): TestUser {
 	}
 }
 
+type TestRollup = { metric: string; event_count: number; total_cpu_ms?: number }
+
 function createDb(
 	users: Array<TestUser>,
-	rollups: Array<{ metric: string; event_count: number }> = [],
+	rollups: Array<TestRollup> = [],
 	options: {
 		computeUwdUsers?: Array<TestUser>
 		computeDorowsUsers?: Array<TestUser>
+		computeCpuUsers?: Array<TestUser>
 		activeUsers?: Array<TestUser>
 		creditBalanceMicroUsd?: number
 		usageWarningsEnabled?: boolean
@@ -174,6 +177,9 @@ function createDb(
 						normalized.includes('from usage_rollups') &&
 						normalized.includes('inner join users')
 					) {
+						if (normalized.includes("metric = 'customer_code_cpu_ms'")) {
+							return { results: (options.computeCpuUsers ?? []) as Array<T> }
+						}
 						if (normalized.includes("metric = 'dynamic_worker_day'")) {
 							return {
 								results: (options.computeUwdUsers ?? users) as Array<T>,
@@ -201,7 +207,7 @@ function createDb(
 function createEnv(input: {
 	users: Array<TestUser>
 	kv?: KVNamespace
-	rollups?: Array<{ metric: string; event_count: number }>
+	rollups?: Array<TestRollup>
 	creditBalanceMicroUsd?: number
 }) {
 	return {
@@ -561,6 +567,30 @@ test('compute include crossings mail an empty Pro wallet per UTC month, worded a
 	expect(store.has(computeKey('2026-08'))).toBe(true)
 })
 
+test('CPU tail counts and platform CPU cannot trigger a customer warning', async () => {
+	setConsumption()
+	const env = createEnv({
+		users: [emptyWalletProUser],
+		kv: createKv().kv,
+		rollups: [
+			{
+				metric: 'customer_code_cpu_ms',
+				event_count: 60_000_000,
+				total_cpu_ms: 50_000,
+			},
+			{
+				metric: 'capability_proxy_cpu',
+				event_count: 1,
+				total_cpu_ms: 90_000_000,
+			},
+		],
+	})
+	expect(await sendAt(env, '2026-07-25T12:00:00.000Z')).toEqual({
+		status: 'no_warnings',
+	})
+	expect(sendCloudflareEmail).not.toHaveBeenCalled()
+})
+
 test('funded Pro receives both compute thresholds and wallet exhaustion does not reclaim them', async () => {
 	setConsumption()
 	const { kv, store } = createKv()
@@ -674,6 +704,11 @@ test('Free and other wallet-less plans never get compute include emails; Free st
 					rollups: [
 						{ metric: 'dynamic_worker_day', event_count: days },
 						{ metric: 'durable_object_rows_read', event_count: rows },
+						{
+							metric: 'customer_code_cpu_ms',
+							event_count: 1,
+							total_cpu_ms: 250_000_000,
+						},
 					],
 					creditBalanceMicroUsd,
 				}),
@@ -725,7 +760,7 @@ test('warning sweep consumption uses personal org id when distinct from person i
 	})
 })
 
-test('compute warning sweep ranks Worker compute and Rows read separately and reserves compute candidates before the global cap', async () => {
+test('compute warning sweep ranks each monthly meter separately and reserves compute candidates before the global cap', async () => {
 	const sweepUser = (id: string, email: string) => {
 		const stable = `${id}:${'x'.repeat(64)}`.slice(0, 64)
 		return {
@@ -744,10 +779,12 @@ test('compute warning sweep ranks Worker compute and Rows read separately and re
 			activeUsers: [],
 			computeUwdUsers: [sweepUser('worker', 'worker@example.com')],
 			computeDorowsUsers: [sweepUser('dorows', 'dorows@example.com')],
+			computeCpuUsers: [sweepUser('cpu', 'cpu@example.com')],
 		}),
 		now,
 	)
 	expect(separate.map((user) => user.email).sort()).toEqual([
+		'cpu@example.com',
 		'dorows@example.com',
 		'worker@example.com',
 	])

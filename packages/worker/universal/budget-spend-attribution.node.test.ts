@@ -69,3 +69,18 @@ test('buildBudgetSpendActorWeights returns empty when everything is covered', ()
 	})
 	expect(shares).toEqual([])
 })
+
+test('monthly CPU weights use the same cumulative rounding as the wallet', () => {
+	const meter = 'customer_code_cpu_ms'
+	const member = { actorUserId: 'member', automationSource: '' }
+	const shares = buildBudgetSpendActorWeights({
+		includes: [{ meter, include: 50_000_000 }],
+		dailyUnits: [
+			{ day: '2026-12-01', meter, ...member, units: 50_000_024 },
+			{ day: '2026-12-02', meter, ...member, units: 1 },
+		],
+	})
+	expect(shares).toEqual([
+		{ actorUserId: 'member', automationSource: null, weight: 1 },
+	])
+})

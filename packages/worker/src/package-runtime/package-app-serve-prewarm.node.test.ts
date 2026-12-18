@@ -11,6 +11,7 @@ test('prewarming starts only the wrapper of the opted-in serving revision', asyn
 	seedFixture({ kodyId, app: { entry: './src/app.ts', prewarm: true } })
 	const authoredFetch = vi.fn()
 	const prewarm = vi.fn(async () => {})
+	const writeDataPoint = vi.fn()
 	mockModule.buildPackageAppWorker.mockResolvedValue({
 		entrypointName: 'PackageAppWorker',
 		visit: { ticket: null, nonce: null },
@@ -20,11 +21,13 @@ test('prewarming starts only the wrapper of the opted-in serving revision', asyn
 		kodyId,
 		init: { method: 'HEAD' },
 		outsider: {},
+		env: { USAGE_EVENTS: { writeDataPoint } },
 		prewarmCommit: 'commit-1',
 	})
 	expect(response.status).toBe(204)
 	expect(prewarm).toHaveBeenCalledTimes(1)
 	expect(authoredFetch).not.toHaveBeenCalled()
+	expect(writeDataPoint).not.toHaveBeenCalled()
 })
 
 test.each([

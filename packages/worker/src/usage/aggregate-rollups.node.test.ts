@@ -309,7 +309,9 @@ test('aggregateUsageRollups merges current and previous Analytics months with du
 			`blob4 = 'caught'`,
 			'AS caught_count',
 			'sum(double1 * _sample_interval) AS total_duration_ms',
-			'GROUP BY blob1, blob2',
+			`if(blob2 = 'dynamic_worker_cpu' AND blob6 IN ('sandbox', 'app_fetch', 'app_realtime'), 'customer_code_cpu_ms', blob2) AS metric`,
+			'sum(double2 * _sample_interval) AS total_cpu_ms',
+			'GROUP BY blob1, metric',
 		]),
 	).toEqual([])
 	expect(

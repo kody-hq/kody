@@ -3,7 +3,7 @@ import { Table } from '../components/table.tsx'
 import type { CSSObject } from '@emotion/react'
 import { chartColor, formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import { accountDisclosureCss } from './account-management-components.tsx'
-import { formatEstimatedCreditMicroUsd } from '#universal/credits.ts'
+import { formatLedgerMicroUsd } from '#universal/credits.ts'
 import type { AccountCreditsDebitMeter } from '#universal/loader-data.ts'
 import {
 	colors,
@@ -14,7 +14,7 @@ import {
 } from '#universal/styles/tokens.ts'
 import { includeBarPercent } from '#universal/usage-presentation.ts'
 
-/** Collapsed rate card for Worker compute + Rows read in the usage page's Credits section. */
+/** Collapsed rate card for monthly compute in the usage page's Credits section. */
 export function renderCreditsDebitRateCard(
 	meters: Array<AccountCreditsDebitMeter>,
 	options: { pastIncludeNeedsAttention: boolean },
@@ -44,7 +44,7 @@ export function renderCreditsDebitRateCard(
 				}}
 			>
 				Usage within the monthly include is free. Past it, credits pay these
-				rates until they run out; then usage beyond your included amount stops.
+				rates until they run out. Then usage beyond your included amount stops.
 			</p>
 			{/* Narrow viewports: one stacked card per meter (no page blow-out). */}
 			<ul
@@ -127,7 +127,7 @@ export function renderCreditsDebitRateCard(
 										{formatIntegerNumber(meter.pastInclude)}
 									</td>
 									<td css={debitRateNumericCss}>
-										{formatEstimatedCreditMicroUsd(meter.estCreditsMicroUsd)}
+										{formatLedgerMicroUsd(meter.estCreditsMicroUsd)}
 									</td>
 								</tr>
 							)
@@ -146,7 +146,7 @@ function stackFacts(meter: AccountCreditsDebitMeter) {
 		{ label: 'Past include', value: formatIntegerNumber(meter.pastInclude) },
 		{
 			label: 'Est. credits this period',
-			value: formatEstimatedCreditMicroUsd(meter.estCreditsMicroUsd),
+			value: formatLedgerMicroUsd(meter.estCreditsMicroUsd),
 		},
 	]
 }

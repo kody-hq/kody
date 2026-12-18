@@ -741,6 +741,7 @@ export function createKodyRemoteProxy(input: {
 export function createExecuteExecutor(input: {
 	env: Env
 	exports?: WorkerLoopbackExports
+	platformCode?: boolean
 	gatewayProps: FetchGatewayProps
 	modules?: WorkerLoaderModules
 	timeoutMs?: number | null
@@ -815,7 +816,9 @@ export function createExecuteExecutor(input: {
 		// Tails only run where Analytics Engine is bound (deployed Workers).
 		// Open-source workerd reports zero CPU, and a local tail would outlive
 		// the run with a D1 write per invocation.
-		...('DynamicWorkerUsageTail' in loopbackExports && input.env.USAGE_EVENTS
+		...(!input.platformCode &&
+		'DynamicWorkerUsageTail' in loopbackExports &&
+		input.env.USAGE_EVENTS
 			? {
 					createUsageTail: (props: DynamicWorkerUsageTailProps) =>
 						loopbackExports.DynamicWorkerUsageTail({ props }),
@@ -948,9 +951,15 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 			let outcome: 'success' | 'error' = 'success'
 			try {
 				const usageUserId = input.gatewayProps.userId
+				// Only identity hashed into workerId can be cached in tail props.
+				const packageId = input.gatewayProps.storageContext?.packageId
 				const usageTail =
 					usageUserId && input.createUsageTail
-						? input.createUsageTail({ userId: usageUserId, workerId })
+						? input.createUsageTail({
+								userId: usageUserId,
+								workerId,
+								sandbox: { packageId: packageId ?? null },
+							})
 						: null
 				// LOADER.get keeps the first WorkerCode cached for an id, so an
 				// isolate loaded without a tail would never gain one under the

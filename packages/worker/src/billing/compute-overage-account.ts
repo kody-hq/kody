@@ -5,7 +5,7 @@ import {
 	computeOverageIncludePercent,
 	computeOverageResourceVisibility,
 	computeOverageWarningResourceLabels,
-	isCustomerFacingComputeMeter,
+	customerFacingComputeOverageMeters,
 	resolveComputeIncludeCreditsStatus,
 	resolvePastIncludeStopLimits,
 	type ComputeOverageWarningResource,
@@ -62,37 +62,21 @@ export function toAccountComputeOverage(input: {
 	limitOverrides?: ReadonlyArray<LimitOverride>
 }): AccountUsageComputeOverage {
 	const { usage } = input
-	const overage = computeMonthlyOverage({
-		plan: input.plan,
-		ladder: input.ladder,
-		creditWallet: input.creditWallet,
-		uniqueWorkerDays: usage.uniqueWorkerDays,
-		durableObjectRowsRead: usage.durableObjectRowsRead,
-	})
+	const overage = computeMonthlyOverage(input)
 	// An empty wallet is never debited, so its include is where runs stop
 	// (raised by a monthly override); a funded wallet pays past the plan
 	// include.
 	const stopAt =
 		input.creditWallet === 'empty' ? resolvePastIncludeStopLimits(input) : null
-	// Both debit meters are customer-facing (Worker compute + Rows read).
-	const meters = [
+	const meters = customerFacingComputeOverageMeters.map((resource) =>
 		toComputeMeter({
-			resource: 'unique_worker_days',
-			current: usage.uniqueWorkerDays,
-			include: stopAt?.unique_worker_days ?? overage.includedUniqueWorkerDays,
+			resource,
+			current: usage[resource],
+			include: stopAt?.[resource] ?? overage.included[resource],
 			plan: input.plan,
 			creditWallet: input.creditWallet,
 		}),
-		toComputeMeter({
-			resource: 'durable_object_rows_read',
-			current: usage.durableObjectRowsRead,
-			include:
-				stopAt?.durable_object_rows_read ??
-				overage.includedDurableObjectRowsRead,
-			plan: input.plan,
-			creditWallet: input.creditWallet,
-		}),
-	].filter((meter) => isCustomerFacingComputeMeter(meter.resource))
+	)
 	return {
 		meters,
 		creditWallet: input.creditWallet,

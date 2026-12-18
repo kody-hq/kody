@@ -151,15 +151,16 @@ to Free.
 - **Credits ceiling.** A funded wallet raises those fields to
   `creditsUnlockMultiplier` (50) x the pooled include, capped at the `max` daily
   ceilings x seats. `creditsCeilingScalesWithSeats` is the switch.
-- **Monthly meters** (Worker compute unique worker days, Durable Object rows
-  read) past the include debit a funded wallet. At $0, `consumeDailyEntitlement`
-  throws `ComputeOverageLimitError` for `isPastIncludeStopResource` (execute,
-  job runs, automation) once either meter is past this UTC month's include
-  (`resolvePastIncludeStop`), before spending daily quota. Usage comes from
-  hourly `usage_rollups`, so the stop can trail by about an hour; a top-up
-  forgives that overshoot. The stop re-reads the entitlement uncached before
-  throwing, so a top-up resumes immediately. Outbound fetches are exempt (they
-  run inside an admitted run). The org budget gate runs after the stop.
+- **Monthly meters** (Worker compute, Durable Object rows read and hosted
+  customer-code CPU) past the include debit a funded wallet. At $0,
+  `consumeDailyEntitlement` throws `ComputeOverageLimitError` for
+  `isPastIncludeStopResource` (execute, job runs, automation) once any meter is
+  past this UTC month's include (`resolvePastIncludeStop`), before spending
+  daily quota. Usage comes from hourly `usage_rollups`, so the stop can trail by
+  about an hour; a top-up forgives that overshoot. The stop re-reads the
+  entitlement uncached before throwing, so a top-up resumes immediately.
+  Outbound fetches are exempt (they run inside an admitted run). The org budget
+  gate runs after the stop.
 - **Package apps** have no daily counter. `buildPackageAppWorker` applies
   `assertWithinComputeInclude` through a circuit breaker
   (`package-app-usage-breaker.ts`): closed, it checks after the response (at
@@ -185,8 +186,11 @@ wallet is backfilled with `INSERT OR IGNORE`, #2642). Per meter
 progress without charge, so a later top-up never back-charges; a newly funded
 wallet also advances to the current rollups. Ledger ids are deterministic, so an
 overlapping run rolls back instead of double-charging. `credit_debit_cursor`
-keeps the bounded sweep's keyset position. CPU, DO duration, RunLog rows and
-email are never debited, and nobody is invoiced for overage.
+keeps the bounded sweep's keyset position. Only `customer_code_cpu_ms` counts
+toward CPU debits ($0.04 per million CPU-ms). Platform and capability proxy CPU,
+local CPU, DO duration, RunLog rows and email are never debited. Nobody is
+invoiced for overage. See
+[ADR 0109](../decisions/0109-bill-customer-code-cpu.md).
 
 **Top-ups.** `startCreditTopUp`
 ([billing-mutations.ts](../../../packages/worker/start/server/billing-mutations.ts))
@@ -312,8 +316,11 @@ days) replay with `replayed: true`. A claim stays charged if storage later
 fails; production inbound does not refund except on
 `RetryableInboundStorageError`.
 
-**Monthly includes.** `PlanLimits.maxUniqueWorkerDaysPerMonth` and
-`maxDurableObjectRowsReadPerMonth` are the credit debit meters. They are not in
+**Monthly includes.** `PlanLimits.maxUniqueWorkerDaysPerMonth`,
+`maxDurableObjectRowsReadPerMonth` and `maxDynamicWorkerCpuMsPerMonth` are the
+credit debit meters. CPU includes are 20M ms for Free, 50M for purchasable Pro
+and retired Standard, 200M for wallet-less Pro and 2B for operators. Like other
+monthly includes, they are per org regardless of seats. They are not in
 `entitlementResources`, so nothing hard-cuts them except the
 [$0 stop](#prepaid-credits). Durable Object duration is observed, never charged
 ([usage metering](./usage-metering.md)).

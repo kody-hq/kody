@@ -146,11 +146,13 @@ test('createExecuteExecutor attaches the CPU usage tail under its own loader cac
 	const runWith = async (
 		extraEnv: Record<string, unknown>,
 		exports: Record<string, unknown>,
+		platformCode = false,
 	) => {
 		const fake = createFakeWorkerLoader()
 		await createExecuteExecutor({
 			env: { ...createExecutorTestEnv(fake.loader), ...extraEnv } as Env,
 			exports: exports as never,
+			platformCode,
 			gatewayProps: createGatewayProps('user-1'),
 		}).execute('async () => "ok"', providers)
 		const id = fake.ids[0]!
@@ -170,6 +172,18 @@ test('createExecuteExecutor attaches the CPU usage tail under its own loader cac
 	)
 	expect(unbound.id).toBe(withoutTail.id)
 
+	const platform = await runWith(
+		{ USAGE_EVENTS: { writeDataPoint() {} } },
+		{
+			...gatewayExports,
+			DynamicWorkerUsageTail: () => {
+				throw new Error('platform CPU')
+			},
+		},
+		true,
+	)
+	expect(platform).toEqual(withoutTail)
+
 	const withTail = await runWith(
 		{ USAGE_EVENTS: { writeDataPoint() {} } },
 		{
@@ -180,12 +194,13 @@ test('createExecuteExecutor attaches the CPU usage tail under its own loader cac
 		},
 	)
 	expect(withTail).toEqual({
-		id: `${withoutTail.id}-cpu1`,
+		id: `${withoutTail.id}-cpu2`,
 		tails: [
 			{
 				tailProps: {
 					userId: ownerIdFromStored('user-1'),
 					workerId: withoutTail.id,
+					sandbox: { packageId: null },
 				},
 			},
 		],

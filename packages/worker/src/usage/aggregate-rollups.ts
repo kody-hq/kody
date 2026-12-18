@@ -3,23 +3,25 @@
  *
  * In production/preview, `recordUsage` writes usage events only to Workers
  * Analytics Engine (see `record-usage.ts`); the D1 `usage_rollups` table is a
- * derived aggregate. `aggregateUsageRollups` recomputes the current UTC
- * month's rows from Analytics Engine via the SQL API and upserts them with
+ * derived aggregate. `aggregateUsageRollups` recomputes the current and prior UTC
+ * months’ rows from Analytics Engine via the SQL API and upserts them with
  * absolute values — an idempotent recompute, not an increment — so the hourly
  * cron can run any number of times without drift. The recompute is
  * authoritative for the current month: rows whose (user, metric) pair is
  * absent from the Analytics Engine result are deleted, so stragglers from
  * direct local-development or recovery D1 upserts cannot linger.
  * Analytics Engine retention (~90 days) always covers a full month, so a
- * month-to-date recompute is complete; rows for prior months already in D1
- * stay untouched.
+ * month-to-date recompute is complete. Older months stay untouched.
  *
  * In local dev and tests (no `USAGE_EVENTS` binding or Cloudflare REST
  * credentials) this is a no-op: `recordUsage` upserts `usage_rollups`
  * directly there.
  */
 
-import { coalescedCountUsageEventTypes } from '#universal/usage-event-types.ts'
+import {
+	coalescedCountUsageEventTypes,
+	customerCpuSurfaces,
+} from '#universal/usage-event-types.ts'
 import { writeUsageRows } from './write-usage-rows.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { listSystemInboundUsageRows } from '#worker/email/system-inbound-delivery-store.ts'
@@ -224,6 +226,11 @@ function utcMonthBounds(now: Date) {
 	}
 }
 
+// Match usageRollupMetric on local writes. A positive allowlist keeps
+// unclassified historical CPU out of the wallet even on recomputation.
+export const customerCpuSql = `blob2 = 'dynamic_worker_cpu' AND blob6 IN (${customerCpuSurfaces.map((source) => `'${source}'`).join(', ')})`
+export const usageRollupMetricSql = `if(${customerCpuSql}, 'customer_code_cpu_ms', blob2)`
+
 /**
  * Analytics Engine samples data under load, so every aggregate must weight
  * by `_sample_interval`: counts are `sum(_sample_interval)` and value sums
@@ -248,7 +255,7 @@ export function buildMonthToDateAggregateQuery(
 	return `
 SELECT
 	blob1 AS user_id,
-	blob2 AS metric,
+	${usageRollupMetricSql} AS metric,
 	sum(
 		if(${coalescedMetrics} AND double3 > 0, double3, 1.0) * _sample_interval
 	) AS event_count,
@@ -272,7 +279,7 @@ SELECT
 FROM ${dataset}
 WHERE timestamp >= toDateTime('${bounds.monthStart}')
 	AND timestamp < toDateTime('${bounds.nextMonthStart}')
-GROUP BY blob1, blob2
+GROUP BY blob1, metric
 FORMAT JSON
 `.trim()
 }

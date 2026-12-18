@@ -1576,6 +1576,16 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			if (typeof entrypoint.handleRealtimeEvent !== 'function') {
 				return []
 			}
+			// Count dispatched hooks independently of best-effort CPU tails.
+			if (!input.binding.preview && this.env.USAGE_EVENTS) {
+				await recordUsage(this.env, {
+					userId: input.binding.userId,
+					eventType: 'package_app_dispatch',
+					packageId: input.binding.packageId,
+					surface: 'app_realtime',
+					outcome: 'success',
+				})
+			}
 			const result = await entrypoint.handleRealtimeEvent({
 				...input.payload,
 				userId: input.binding.userId,

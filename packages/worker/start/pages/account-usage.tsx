@@ -74,7 +74,7 @@ const entitlementGroupLabels: Record<
 const entitlementGroupNotes: Partial<
 	Record<AccountUsageEntitlementConsumption['group'], string>
 > = {
-	monthly: 'Included Worker compute and Rows read this UTC month.',
+	monthly: 'Included Worker compute, rows read and CPU time this UTC month.',
 	daily:
 		'Daily counters reset at UTC midnight. Execute and outbound fetches also have a this-week cap (UTC Monday–Sunday). High daily headroom for bursts; weekly total keeps it sustainable.',
 }

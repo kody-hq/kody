@@ -812,6 +812,7 @@ export type AdminUsageMetric =
 	| 'email_received'
 	| 'dynamic_worker_day'
 	| 'dynamic_worker_cpu'
+	| 'customer_code_cpu_ms'
 	| 'durable_object_gb_seconds'
 	| 'durable_object_rows_read'
 	| 'durable_object_platform_rows_read'
@@ -1114,6 +1115,8 @@ export type AdminInsightsEventCountConsumer = {
 
 type AdminDynamicWorkerCost = {
 	uniqueWorkerDays: number
+	customerCodeCpuMs: number
+	customerCodeCpuGrossUsd: number
 	estimatedGrossUsd: number
 	usdPerUniqueDay: number
 	includedPerAccountMonth: number
@@ -1143,6 +1146,8 @@ export type AdminInsightsDynamicWorkerCostConsumer = {
 	stableUserId: string
 	username: string
 	uniqueWorkerDays: number
+	customerCodeCpuMs: number
+	customerCodeCpuGrossUsd: number
 	estimatedGrossUsd: number
 	estimatedPaidUsdCents: number
 	estimatedMarginUsd: number
@@ -3832,7 +3837,7 @@ export type OrgCreditsLoaderData = {
 /**
  * One credit-debit meter in the usage page's Credits section (rate card +
  * this-period usage). Same meter path as included compute. Customer labels
- * only (Worker compute / Rows read) — never UWD / Max jargon.
+ * only (Worker compute / Rows read / CPU time) — never UWD / Max jargon.
  */
 export type AccountCreditsDebitMeter = {
 	meter: string
@@ -3858,7 +3863,7 @@ export type AccountCreditsDebitMeter = {
 export type AccountUsageStoryData = {
 	/** This UTC month's code executions and runs (the primary busy signal). */
 	activity: AccountActivity
-	/** Worker compute + Rows read vs the monthly include, ready to render. */
+	/** Monthly compute vs the monthly include, ready to render. */
 	includedCompute: Array<IncludedComputeMeter>
 	includedComputeSummary: string
 	/** Set only when the wallet or access is actually at risk. */
@@ -3925,7 +3930,7 @@ export type AccountUsageCreditsWallet = {
 		lowBalance: boolean
 	}
 	limits: Array<AccountCreditsLimit>
-	/** Worker compute + Rows read rate card and this-period usage. */
+	/** Monthly compute rate card and this-period usage. */
 	debitMeters: Array<AccountCreditsDebitMeter>
 	recent: Array<AccountCreditsLedgerItem>
 }

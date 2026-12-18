@@ -6,7 +6,7 @@
  * that day's actor/automation share — same include walk as package credit
  * attribution, keyed by actor instead of package.
  */
-import { creditDebitCostMicroUsd, type CreditDebitMeter } from './credits.ts'
+import { createDailyCreditCost, type CreditDebitMeter } from './credits.ts'
 
 export type BudgetSpendAttributionDailyUnit = {
 	day: string
@@ -27,11 +27,6 @@ export type BudgetSpendAttributionShare = {
 	weight: number
 }
 
-function nonNegative(value: number) {
-	if (!Number.isFinite(value) || value <= 0) return 0
-	return value
-}
-
 /**
  * Build actor/automation weights from daily attribution units after applying
  * monthly include. Empty when nothing is past include.
@@ -40,11 +35,7 @@ export function buildBudgetSpendActorWeights(input: {
 	dailyUnits: ReadonlyArray<BudgetSpendAttributionDailyUnit>
 	includes: ReadonlyArray<BudgetSpendAttributionInclude>
 }): Array<BudgetSpendAttributionShare> {
-	const remainingInclude = new Map<CreditDebitMeter, number>()
-	for (const entry of input.includes) {
-		remainingInclude.set(entry.meter, nonNegative(entry.include))
-	}
-
+	const costForDay = createDailyCreditCost(input.includes)
 	const days = [...new Set(input.dailyUnits.map((row) => row.day))].sort()
 	const merged = new Map<string, BudgetSpendAttributionShare>()
 
@@ -60,12 +51,7 @@ export function buildBudgetSpendActorWeights(input: {
 			)
 			if (dayRows.length === 0) continue
 			const dayTotal = dayRows.reduce((sum, row) => sum + row.units, 0)
-			const remaining = remainingInclude.get(meter) ?? 0
-			const covered = Math.min(remaining, dayTotal)
-			remainingInclude.set(meter, remaining - covered)
-			const billable = dayTotal - covered
-			if (billable <= 0 || dayTotal <= 0) continue
-			const dayCredits = creditDebitCostMicroUsd(meter, billable)
+			const dayCredits = costForDay(meter, dayTotal)
 			if (dayCredits <= 0) continue
 
 			let attributed = 0
