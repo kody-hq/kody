@@ -587,7 +587,7 @@ export function WorkspacePresentationView({
 		!publicFollow?.enabled &&
 		(usesEditablePowerPoint || Boolean(composition && dataFileId))
 	useResourceLifetime(() => {
-		if (!canDownloadPowerPoint) return () => {}
+		if (import.meta.env.SSR || !canDownloadPowerPoint) return () => {}
 		void import('./presentation-powerpoint-export.ts').catch((error) => {
 			console.warn(
 				'presentation-powerpoint-export-preload-failed',
@@ -1015,6 +1015,11 @@ export function WorkspacePresentationView({
 							setExporting(true)
 							setError('')
 							try {
+								if (import.meta.env.SSR) {
+									throw new Error(
+										'PowerPoint export is only available in the browser.',
+									)
+								}
 								const { exportPresentationPowerPoint } =
 									await import('./presentation-powerpoint-export.ts')
 								const source = dataFileId

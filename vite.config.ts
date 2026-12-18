@@ -4,6 +4,10 @@ import {
 	publishBuilderDigestDefine,
 	servePublishBuilder,
 } from './tools/vite-publish-builder.ts'
+import {
+	buildOriginEngineBundles,
+	serveOriginEngineBundles,
+} from './tools/vite-origin-engines.ts'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cloudflare } from '@cloudflare/vite-plugin'
@@ -75,10 +79,26 @@ function clientChunkFileName({ name }: { name: string }) {
 export default defineConfig(async ({ command }) => {
 	await ensureWorkerBundlerModules()
 	await ensureGuideCatalogModules()
-	const publishBuilder = await buildServedPublishBuilder()
+	const [publishBuilder, originEngines] = await Promise.all([
+		buildServedPublishBuilder(),
+		command === 'build' ? buildOriginEngineBundles() : Promise.resolve(null),
+	])
 	const publishBuilderDefines = {
 		[publishBuilderDigestDefine]: JSON.stringify(publishBuilder.digest),
 	}
+	const ssrOriginEngineDefines = originEngines
+		? {
+				__KODY_ORIGIN_ENGINE_LOADER__: 'true',
+				__KODY_WORKBOOK_ENGINE_DIGEST__: JSON.stringify(
+					originEngines.workbook.digest,
+				),
+				__KODY_PRESENTATION_ENGINE_DIGEST__: JSON.stringify(
+					originEngines.presentation.digest,
+				),
+			}
+		: {
+				__KODY_ORIGIN_ENGINE_LOADER__: 'false',
+			}
 
 	const auxiliaryWorkers: Array<{
 		configPath: string
@@ -229,6 +249,7 @@ export default defineConfig(async ({ command }) => {
 				},
 			},
 			ssr: {
+				define: ssrOriginEngineDefines,
 				// Keep server mappings under Cloudflare's aggregate upload limit.
 				build: {
 					rolldownOptions: {
@@ -243,26 +264,10 @@ export default defineConfig(async ({ command }) => {
 								mangle: false,
 								codegen: { asciiOnly: true },
 							},
-							codeSplitting: {
-								groups: [
-									{
-										// Univer's facades extend classes during module initialization.
-										name: 'workbook-engine',
-										test: /[\\/](?:@univerjs[\\/]|workbook-formulas\.ts$)/,
-									},
-								],
-							},
 						},
 					},
 				},
-				optimizeDeps: {
-					noDiscovery: true,
-					include: [
-						'd3-scale',
-						'@tanstack/charts/hierarchy/treemap',
-						'@tanstack/charts/hierarchy/tree',
-					],
-				},
+				optimizeDeps: { noDiscovery: true, include: [] },
 				resolve: { noExternal: ['@tanstack/redact'] },
 			},
 		},
@@ -293,6 +298,7 @@ export default defineConfig(async ({ command }) => {
 				},
 			},
 			servePublishBuilder(publishBuilder),
+			originEngines && serveOriginEngineBundles(originEngines),
 			officeViewers(),
 			harfbuzzWorker(),
 			markdownAsText(),

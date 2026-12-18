@@ -245,11 +245,28 @@ export const appendWorkbookSheet = createServerFn({ method: 'POST' })
 				const source = readWorkspaceWorkbook(data.content)
 				if (source.sheets.length !== 1)
 					throw new Error('Choose one sheet to copy.')
-				const { content, sheetId } = await appendCopiedWorkbookSheet(
-					readWorkspaceWorkbook(file.content),
-					source,
-					source.sheets[0]!.id,
-				)
+				let content: string
+				let sheetId: string
+				if (
+					typeof __KODY_ORIGIN_ENGINE_LOADER__ !== 'undefined' &&
+					__KODY_ORIGIN_ENGINE_LOADER__
+				) {
+					const { workbookEngine } =
+						await import('#worker/files/origin-engine-loader.ts')
+					const copied = await workbookEngine().appendCopiedSheet(
+						file.content,
+						data.content,
+						source.sheets[0]!.id,
+					)
+					if (!copied.ok) throw new Error(copied.message)
+					;({ content, sheetId } = copied.value)
+				} else {
+					;({ content, sheetId } = await appendCopiedWorkbookSheet(
+						readWorkspaceWorkbook(file.content),
+						source,
+						source.sheets[0]!.id,
+					))
+				}
 				const result = fileWriteOutputSchema.parse(
 					await call(context, 'fileWrite', {
 						file_id: file.id,

@@ -91,6 +91,8 @@ export default defineConfig({
 				// The Vite environment and preview workflow load these by path.
 				defaultProductionEntryPath,
 				'src/og/harfbuzz-worker.ts',
+				'src/files/workbook-engine-worker.ts',
+				'src/files/presentation-engine-worker.ts',
 				// Dynamic imports point to the built .mjs output, not the TS entries.
 				...Object.values(workerBundlerSourceEntries),
 				// The CLI publish builder bundles this by path.

@@ -1,3 +1,4 @@
+import { loadBuiltinCapabilityDetail } from './builtin-domains.ts'
 import type { CapabilitySpec } from './types.ts'
 import {
 	CAPABILITY_EMBEDDING_DIMENSIONS,
@@ -274,29 +275,41 @@ export async function searchCapabilities(input: {
 		})
 		.slice(0, Math.max(1, Math.min(input.limit, ids.length)))
 
-	const matches: Array<CapabilitySearchHit> = ordered.map((id) => {
-		const spec = specs[id]!
-		const base = input.detail ? toDetail(spec) : toSummary(spec)
-		const hasVectorHit = vectorHitIds.has(id)
-		const rawVectorScore = vectorScoreById[id]
-		const vectorScore =
-			hasVectorHit &&
-			rawVectorScore !== undefined &&
-			Number.isFinite(rawVectorScore)
-				? rawVectorScore
-				: 0
-		return {
-			...base,
-			fusedScore: fused.get(id) ?? 0,
-			lexicalRank: lexicalRankById.get(id),
-			// Omit vectorRank when there was no Vectorize hit so callers can
-			// treat the candidate as lexical-only (not vectorScore === 0).
-			...(hasVectorHit ? { vectorRank: vectorRankById.get(id) } : {}),
-			lexicalScore: lexicalScoreById[id] ?? 0,
-			// Keep a stable numeric public field; ranking uses vectorRank presence.
-			vectorScore,
-		}
-	})
+	const matches: Array<CapabilitySearchHit> = await Promise.all(
+		ordered.map(async (id) => {
+			let spec = specs[id]!
+			if (
+				input.detail &&
+				!spec.inputTypeDefinition &&
+				spec.source === 'builtin'
+			) {
+				const detail = await loadBuiltinCapabilityDetail(spec.domain, spec.name)
+				if (detail) {
+					spec = { ...spec, ...detail }
+				}
+			}
+			const base = input.detail ? toDetail(spec) : toSummary(spec)
+			const hasVectorHit = vectorHitIds.has(id)
+			const rawVectorScore = vectorScoreById[id]
+			const vectorScore =
+				hasVectorHit &&
+				rawVectorScore !== undefined &&
+				Number.isFinite(rawVectorScore)
+					? rawVectorScore
+					: 0
+			return {
+				...base,
+				fusedScore: fused.get(id) ?? 0,
+				lexicalRank: lexicalRankById.get(id),
+				// Omit vectorRank when there was no Vectorize hit so callers can
+				// treat the candidate as lexical-only (not vectorScore === 0).
+				...(hasVectorHit ? { vectorRank: vectorRankById.get(id) } : {}),
+				lexicalScore: lexicalScoreById[id] ?? 0,
+				// Keep a stable numeric public field; ranking uses vectorRank presence.
+				vectorScore,
+			}
+		}),
+	)
 
 	return { matches, offline }
 }

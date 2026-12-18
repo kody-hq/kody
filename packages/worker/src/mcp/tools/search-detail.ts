@@ -4,6 +4,7 @@ import { resolveHostedPackageAppUrl } from '@kody-internal/shared/public-urls.ts
 import { resolvePublicPackageAppLocation } from '#worker/package-app-public-url.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { callerHasRole } from '#mcp/capabilities/access-control.ts'
+import { loadBuiltinCapabilityDetail } from '#mcp/capabilities/builtin-domains.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import { loadVisibleGuide } from '#worker/guide-catalog-modules.ts'
@@ -78,9 +79,16 @@ export async function resolveEntityDetail(input: {
 	}
 
 	if (ref.type === 'capability') {
-		const spec = input.searchRows.registry.capabilitySpecs[ref.id]
-		if (!spec) {
+		const baseSpec = input.searchRows.registry.capabilitySpecs[ref.id]
+		if (!baseSpec) {
 			throw new McpCallerError('Capability not found.')
+		}
+		let spec = baseSpec
+		if (!spec.inputTypeDefinition && spec.source === 'builtin') {
+			const detail = await loadBuiltinCapabilityDetail(spec.domain, spec.name)
+			if (detail) {
+				spec = { ...spec, ...detail }
+			}
 		}
 		const relatedOperationCount = countRelatedCapabilityOperations({
 			spec,

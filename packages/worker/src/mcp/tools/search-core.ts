@@ -118,12 +118,12 @@ function scopeRegistryToDomain(
 }
 
 /** Lists a whole domain's capabilities (in curated registry order) when `domain` is passed without a `query`. */
-function buildDomainBrowseResult(input: {
+async function buildDomainBrowseResult(input: {
 	env: Env
 	domain: string
 	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
 	limit: number
-}): SearchUnifiedResult {
+}): Promise<SearchUnifiedResult> {
 	const queryUnderstandingStart = performance.now()
 	const intent = understandSearchQuery({ query: '', entities: [] })
 	const queryUnderstandingMs = elapsedMs(queryUnderstandingStart)
@@ -131,7 +131,7 @@ function buildDomainBrowseResult(input: {
 	const matches = domainSpecs
 		.slice(0, Math.max(1, input.limit))
 		.map(toCapabilitySearchMatch)
-	attachTopCapabilityCallShapes({
+	await attachTopCapabilityCallShapes({
 		matches,
 		registry: input.registry,
 	})
@@ -395,7 +395,7 @@ export async function searchUnified(input: {
 				candidates: reranked,
 				registry,
 			})
-	attachTopCapabilityCallShapes({
+	await attachTopCapabilityCallShapes({
 		matches,
 		registry,
 	})

@@ -12,6 +12,11 @@ Record a measurement here when you intentionally raise a ceiling.
 
 Vite production entry. Reviewed ceiling 7_750_000.
 
+Total `dist/server` JS module budget (`originTotalServerBytes`): reviewed
+ceiling 37_000_000 (enforced in CI). Measured 35_962_873 bytes across 1,904
+modules after moving Univer, `xlsx`, `pptxgenjs`, `re2js`, `parse5`, and
+`postcss` out of the origin server bundle (`wi_d0078c7aa865421f`).
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,

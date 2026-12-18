@@ -102,7 +102,7 @@ test.skipIf(!root).each([true, false])(
 		const frontModules = await bundleModules(frontDir, 'package-app-front.js')
 		expect(
 			frontModules.some(({ path }) =>
-				path.endsWith('/mcp/capabilities/capability-manifest.generated.mjs'),
+				path.includes('/mcp/capabilities/manifest/'),
 			),
 		).toBe(false)
 		expect(

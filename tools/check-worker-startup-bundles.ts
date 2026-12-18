@@ -31,6 +31,7 @@ import {
 	findOriginViteDeferredAssets,
 	findTwoByteOriginServerModules,
 } from './origin-vite-startup-build.ts'
+import { checkOriginTotalServerBudget } from './origin-total-server-budget.ts'
 import { checkClientEntryBudget } from './site-perf/check-client-entry-budget.ts'
 import {
 	reportStartupBundleOverages,
@@ -55,6 +56,7 @@ type StartupBundleDefinition = {
 	packageDir: string
 	entryFile: string
 	maxEntryBytes: number
+	maxTotalServerBytes?: number
 	forbiddenSources: ReadonlyArray<string>
 	/**
 	 * How the production entry is built for this check. Origin ships through
@@ -111,7 +113,9 @@ const oauthProviderPackageSourcePath =
 
 type StartupBundleSpec = Omit<StartupBundleDefinition, 'maxEntryBytes'>
 
-export type StartupBundleBudget = Record<StartupBundleName, number>
+export type StartupBundleBudget = Record<StartupBundleName, number> & {
+	originTotalServerBytes: number
+}
 
 export type StartupEntrySizeResult = {
 	name: StartupBundleName
@@ -205,6 +209,17 @@ async function readStartupBundleBudget(): Promise<StartupBundleBudget> {
 		}
 		resolved[name] = maxEntryBytes
 	}
+	const originTotalServerBytes = budget.originTotalServerBytes
+	if (
+		typeof originTotalServerBytes !== 'number' ||
+		!Number.isSafeInteger(originTotalServerBytes) ||
+		originTotalServerBytes <= 0
+	) {
+		throw new Error(
+			`Invalid startup bundle budget for originTotalServerBytes at ${budgetPath}`,
+		)
+	}
+	resolved.originTotalServerBytes = originTotalServerBytes
 	return resolved
 }
 
@@ -231,6 +246,9 @@ function withStartupBundleBudget(
 	return {
 		...spec,
 		maxEntryBytes: budget[spec.name],
+		...(spec.name === 'origin'
+			? { maxTotalServerBytes: budget.originTotalServerBytes }
+			: {}),
 	}
 }
 
@@ -432,6 +450,72 @@ async function assertOriginViteModulesStayOneByte(
 	}
 }
 
+async function readOriginStartupEntry(build: {
+	entryPath: string
+	sourceMapPath: string
+}) {
+	try {
+		const [{ size }, sourceMapText] = await Promise.all([
+			stat(build.entryPath),
+			readFile(build.sourceMapPath, 'utf8'),
+		])
+		return {
+			size,
+			entryPath: build.entryPath,
+			sourceMapPath: build.sourceMapPath,
+			sourceMapTexts: [sourceMapText],
+		}
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+	}
+	// When Rolldown emits `index.js` as a pure re-export facade with no
+	// executable statements, it omits `index.js.map`. Follow its static
+	// relative imports so deferred-source checks and attribution still run
+	// against the synchronously loaded entry chunks.
+	const entryCode = await readFile(build.entryPath, 'utf8')
+	const entryDir = path.dirname(build.entryPath)
+	const staticImports = [
+		...new Set(
+			Array.from(
+				entryCode.matchAll(/\bfrom\s*["'](\.[^"']+\.js)["']/g),
+				(match) => path.resolve(entryDir, match[1]!),
+			),
+		),
+	]
+	const candidates = (
+		await Promise.all(
+			staticImports.map(async (chunkPath) => {
+				const mapPath = `${chunkPath}.map`
+				try {
+					const [{ size }, sourceMapText] = await Promise.all([
+						stat(chunkPath),
+						readFile(mapPath, 'utf8'),
+					])
+					return { chunkPath, mapPath, size, sourceMapText }
+				} catch {
+					return null
+				}
+			}),
+		)
+	).filter((item): item is NonNullable<typeof item> => item !== null)
+	if (candidates.length === 0) {
+		throw new Error(
+			`Origin startup entry ${build.entryPath} has no source map and no mapped static imports.`,
+		)
+	}
+	const primary =
+		candidates.find((c) =>
+			path.basename(c.chunkPath).startsWith('worker-entry-'),
+		) ??
+		candidates.reduce((best, item) => (item.size > best.size ? item : best))
+	return {
+		size: primary.size,
+		entryPath: primary.chunkPath,
+		sourceMapPath: primary.mapPath,
+		sourceMapTexts: candidates.map((c) => c.sourceMapText),
+	}
+}
+
 async function inspectViteOriginStartupBundle(
 	definition: StartupBundleDefinition,
 	outputRoot: string,
@@ -440,18 +524,28 @@ async function inspectViteOriginStartupBundle(
 	const build = await buildOriginProductionViteBundle(
 		path.join(outputRoot, definition.name),
 	)
-	const [{ size }, sourceMapText, assetNames] = await Promise.all([
-		stat(build.entryPath),
-		readFile(build.sourceMapPath, 'utf8'),
+	const [entry, assetNames] = await Promise.all([
+		readOriginStartupEntry(build),
 		readdir(build.assetsDir),
 	])
 	await stat(
 		path.join(build.clientDir, publishBuilderArtifactPath(builderDigest)),
 	)
-	const sources = readSourceMapSources(sourceMapText, definition.name)
+	const sources = entry.sourceMapTexts.flatMap((text) =>
+		readSourceMapSources(text, definition.name),
+	)
 	assertDeferredSourcesStayOutOfMain(definition, sources)
 	assertOriginViteDeferredChunks(assetNames, definition.name)
 	await assertOriginViteModulesStayOneByte(build, assetNames, definition.name)
+	if (definition.maxTotalServerBytes !== undefined) {
+		const totalServerBudget = await checkOriginTotalServerBudget({
+			serverDir: path.dirname(build.entryPath),
+			maxBytes: definition.maxTotalServerBytes,
+		})
+		console.log(
+			`${definition.name} total server JS: ${String(totalServerBudget.totalBytes)} / ${String(totalServerBudget.maxBytes)} bytes (${String(totalServerBudget.moduleCount)} modules)`,
+		)
+	}
 	const clientBudget = await checkClientEntryBudget({
 		buildDir: build.outDir,
 	})
@@ -460,10 +554,10 @@ async function inspectViteOriginStartupBundle(
 	)
 	return {
 		name: definition.name,
-		size,
+		size: entry.size,
 		maxEntryBytes: definition.maxEntryBytes,
-		entryPath: build.entryPath,
-		sourceMapPath: build.sourceMapPath,
+		entryPath: entry.entryPath,
+		sourceMapPath: entry.sourceMapPath,
 	}
 }
 

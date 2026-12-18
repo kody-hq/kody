@@ -1,14 +1,19 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	buildCapabilityRegistry,
+	buildCapabilityRegistryFromIndex,
 	type BuiltCapabilityRegistry,
 } from './build-capability-registry.ts'
 import {
+	callerCanAccessCapability,
 	filterCapabilityRegistryForCaller,
 	resolveCallerFeatureFlags,
 	type CallerFeatureFlags,
 } from './access-control.ts'
-import { loadBuiltinDomains } from './builtin-domains.ts'
+import {
+	loadBuiltinDomainIndex,
+	loadBuiltinDomains,
+} from './builtin-domains.ts'
 import { synthesizeMcpServerToolDomain } from './mcp-server/index.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { McpServerRef } from '@kody-internal/shared/mcp-servers.ts'
@@ -21,16 +26,43 @@ import type { McpServerSnapshot } from '#worker/mcp-client/types.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
 
 /**
- * Building the builtin registry loads every domain module (Zod schema
- * construction) and converts the capability schemas to JSON Schema, which is
- * far too expensive to run at module scope on every isolate cold start.
- * Memoized so the work happens at most once per isolate, on first use. Async
- * because the domain modules are loaded lazily (see `builtin-domains.ts`).
+ * Building the full builtin registry stitches all 22 domain schema/type slices
+ * together. Use this only when full JSON Schemas for every capability are
+ * required (e.g. OpenAPI document generation). For `/mcp` requests, prefer
+ * `getStaticCapabilityIndexRegistry` / `getCapabilityRegistryForContext` plus
+ * per-domain detail hydration via `loadBuiltinCapabilityDetail`.
  */
 export const getStaticRegistry: () => Promise<BuiltCapabilityRegistry> =
 	isolateMemo(() =>
 		loadBuiltinDomains().then((domains) => buildCapabilityRegistry(domains)),
 	)
+
+const getNonAdminStaticIndexRegistry: () => Promise<BuiltCapabilityRegistry> =
+	isolateMemo(() =>
+		loadBuiltinDomainIndex({ includeAdmin: false }).then((domains) =>
+			buildCapabilityRegistryFromIndex(domains),
+		),
+	)
+
+const getFullStaticIndexRegistry: () => Promise<BuiltCapabilityRegistry> =
+	isolateMemo(() =>
+		loadBuiltinDomainIndex({ includeAdmin: true }).then((domains) =>
+			buildCapabilityRegistryFromIndex(domains),
+		),
+	)
+
+/**
+ * Lightweight builtin registry backed by the manifest index only (no JSON
+ * Schemas or type definitions). Excludes the `admin` domain unless
+ * `includeAdmin` is true.
+ */
+export function getStaticCapabilityIndexRegistry(options?: {
+	includeAdmin?: boolean
+}): Promise<BuiltCapabilityRegistry> {
+	return options?.includeAdmin
+		? getFullStaticIndexRegistry()
+		: getNonAdminStaticIndexRegistry()
+}
 
 const capabilityRegistryCacheTtlMs = 30_000
 const capabilityRegistryCacheLimit = 50
@@ -46,6 +78,7 @@ const capabilityRegistryCache = createCapabilityRegistryCache()
 
 function createCapabilityRegistryCacheKey(input: {
 	userId: OwnerId
+	includeAdmin: boolean
 	mcpServerRefs: ReadonlyArray<McpServerRef>
 	mcpServerSnapshots: ReadonlyArray<McpServerSnapshot | null>
 }) {
@@ -63,10 +96,11 @@ function createCapabilityRegistryCacheKey(input: {
 			return `${refKey}:ready:${toolNames}`
 		})
 		.sort()
-	return `${input.userId}:mcp:${mcpServerParts.join('|')}`
+	return `${input.includeAdmin ? 'admin' : 'user'}:${input.userId}:mcp:${mcpServerParts.join('|')}`
 }
 
 async function buildCapabilityRegistryForDynamicSources(input: {
+	includeAdmin: boolean
 	mcpServerRefs: ReadonlyArray<McpServerRef>
 	mcpServerSnapshots: ReadonlyArray<McpServerSnapshot | null>
 }): Promise<BuiltCapabilityRegistry> {
@@ -79,10 +113,17 @@ async function buildCapabilityRegistryForDynamicSources(input: {
 		)
 		.flatMap((domain) => (domain ? [domain.domain] : []))
 	if (synthesizedDomains.length === 0) {
-		return getStaticRegistry()
+		return getStaticCapabilityIndexRegistry({
+			includeAdmin: input.includeAdmin,
+		})
 	}
-	const builtinDomains = await loadBuiltinDomains()
-	return buildCapabilityRegistry([...builtinDomains, ...synthesizedDomains])
+	const builtinIndexDomains = await loadBuiltinDomainIndex({
+		includeAdmin: input.includeAdmin,
+	})
+	return buildCapabilityRegistryFromIndex(
+		builtinIndexDomains,
+		synthesizedDomains,
+	)
 }
 
 function filterRegistryForContext(input: {
@@ -123,11 +164,16 @@ export async function getCapabilityRegistryForContext(input: {
 	// ready servers; synthesizing from personal left kody.mcp showing
 	// connected servers with no callable capabilities.
 	const ownerId = input.callerContext.request?.org.id ?? null
+	const includeAdmin = callerCanAccessCapability(input.callerContext, {
+		name: 'admin',
+		requiredRole: 'admin',
+	})
 	// Flag evaluation does not depend on MCP server refs or hub snapshots.
-	// Start it with the static registry so those reads overlap the flag D1
-	// round trips. Dynamic registries reuse this result when the static
-	// registry already has a gated capability (the common case).
-	const staticRegistryPromise = getStaticRegistry()
+	// Start it with the lightweight static index registry so those reads overlap
+	// the flag D1 round trips without loading schema/type slices.
+	const staticRegistryPromise = getStaticCapabilityIndexRegistry({
+		includeAdmin,
+	})
 	const flagsPromise = staticRegistryPromise.then((registry) =>
 		resolveFeatureFlagsForRegistry({
 			env: input.env,
@@ -163,6 +209,7 @@ export async function getCapabilityRegistryForContext(input: {
 	})
 	const cacheKey = createCapabilityRegistryCacheKey({
 		userId: ownerId,
+		includeAdmin,
 		mcpServerRefs,
 		mcpServerSnapshots,
 	})
@@ -170,6 +217,7 @@ export async function getCapabilityRegistryForContext(input: {
 		cacheKey,
 		create: () =>
 			buildCapabilityRegistryForDynamicSources({
+				includeAdmin,
 				mcpServerRefs,
 				mcpServerSnapshots,
 			}),

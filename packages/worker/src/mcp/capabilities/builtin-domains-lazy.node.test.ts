@@ -62,3 +62,83 @@ test('listing, filtering, and search specs load no domain module; dispatch loads
 	for (const name of Object.keys(domainModulePaths))
 		vi.doUnmock(domainModulePaths[name as keyof typeof domainModulePaths])
 })
+
+test('non-admin index registry loads neither admin index nor any domain detail slice; hydrating one domain loads only that slice', async () => {
+	const loadedManifestSlices: Array<string> = []
+	const detailDomains = Object.keys(domainModulePaths).filter(
+		(name) => name !== 'secrets',
+	)
+	vi.resetModules()
+	vi.doMock('./manifest/admin-index.generated.mjs', () => {
+		loadedManifestSlices.push('admin-index')
+		throw new Error('admin-index slice must not load for non-admin callers')
+	})
+	for (const domainName of detailDomains) {
+		vi.doMock(`./manifest/domain-${domainName}.generated.mjs`, () => {
+			loadedManifestSlices.push(`domain-${domainName}`)
+			throw new Error(`domain detail slice "${domainName}" must not load`)
+		})
+	}
+	try {
+		const { getStaticCapabilityIndexRegistry } = await import('./registry.ts')
+		const { loadBuiltinCapabilityDetail } = await import('./builtin-domains.ts')
+		const registry = await getStaticCapabilityIndexRegistry({
+			includeAdmin: false,
+		})
+		expect(Object.keys(registry.capabilitySpecs).length).toBeGreaterThan(250)
+		expect(
+			registry.capabilityDomains.map((domain) => domain.name),
+		).not.toContain('admin')
+		expect(loadedManifestSlices).toEqual([])
+
+		const secretSpec = Object.values(registry.capabilitySpecs).find(
+			(spec) => spec.domain === 'secrets',
+		)
+		expect(secretSpec).toBeDefined()
+		const detail = await loadBuiltinCapabilityDetail(
+			'secrets',
+			secretSpec!.name,
+		)
+		expect(detail?.inputTypeDefinition).toBeTruthy()
+		expect(loadedManifestSlices).toEqual([])
+	} finally {
+		vi.doUnmock('./manifest/admin-index.generated.mjs')
+		for (const domainName of detailDomains) {
+			vi.doUnmock(`./manifest/domain-${domainName}.generated.mjs`)
+		}
+	}
+})
+
+test('index registry plus on-demand detail hydration matches full static registry specs', async () => {
+	vi.resetModules()
+	const { getStaticCapabilityIndexRegistry, getStaticRegistry } =
+		await import('./registry.ts')
+	const { loadBuiltinDomainDetails } = await import('./builtin-domains.ts')
+	const [indexRegistry, fullRegistry] = await Promise.all([
+		getStaticCapabilityIndexRegistry({ includeAdmin: true }),
+		getStaticRegistry(),
+	])
+	expect(indexRegistry.capabilityDomains).toEqual(
+		fullRegistry.capabilityDomains,
+	)
+	expect(Object.keys(indexRegistry.capabilitySpecs).sort()).toEqual(
+		Object.keys(fullRegistry.capabilitySpecs).sort(),
+	)
+	const detailsByDomain = new Map(
+		await Promise.all(
+			fullRegistry.capabilityDomains.map(
+				async (domain) =>
+					[domain.name, await loadBuiltinDomainDetails(domain.name)] as const,
+			),
+		),
+	)
+	for (const [name, fullSpec] of Object.entries(fullRegistry.capabilitySpecs)) {
+		const indexSpec = indexRegistry.capabilitySpecs[name]!
+		const detail = detailsByDomain.get(indexSpec.domain)?.[name]
+		expect(detail).toBeDefined()
+		expect({
+			...indexSpec,
+			...detail,
+		}).toEqual(fullSpec)
+	}
+})

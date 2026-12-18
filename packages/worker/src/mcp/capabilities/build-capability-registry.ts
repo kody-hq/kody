@@ -1,12 +1,31 @@
 import type { JsonSchemaToolDescriptors } from '@cloudflare/codemode'
+import type {
+	CapabilityManifestIndexCapability,
+	CapabilityManifestIndexDomain,
+} from './capability-manifest.generated.d.mts'
 import { defineDomain } from './define-domain.ts'
 import type { CapabilityDomain } from './domain-metadata.ts'
 import type {
 	Capability,
 	CapabilityDomainMetadata,
+	CapabilityJsonSchema,
 	CapabilitySpec,
 	DomainSpec,
 } from './types.ts'
+
+export type IndexedDomainSpec = Omit<
+	CapabilityManifestIndexDomain,
+	'capabilities'
+> & {
+	capabilities: ReadonlyArray<
+		CapabilityManifestIndexCapability & { handler: Capability['handler'] }
+	>
+}
+
+const emptyIndexInputSchema: CapabilityJsonSchema = Object.freeze({
+	type: 'object',
+	properties: {},
+})
 
 export type BuiltCapabilityRegistry = {
 	capabilityList: Array<Capability>
@@ -16,6 +35,133 @@ export type BuiltCapabilityRegistry = {
 	capabilitySpecs: Record<string, CapabilitySpec>
 	capabilityToolDescriptors: JsonSchemaToolDescriptors
 	capabilityHandlers: Record<string, Capability['handler']>
+}
+
+export function buildCapabilityRegistryFromIndex(
+	indexDomains: ReadonlyArray<IndexedDomainSpec>,
+	extraDomains: ReadonlyArray<DomainSpec> = [],
+): BuiltCapabilityRegistry {
+	const normalizedExtra = extraDomains.map((domain) => defineDomain(domain))
+
+	const seenRegistryDomains = new Set<CapabilityDomain>()
+	for (const domain of indexDomains) {
+		if (seenRegistryDomains.has(domain.name)) {
+			throw new Error(`Duplicate domain registration: ${domain.name}`)
+		}
+		seenRegistryDomains.add(domain.name)
+	}
+	for (const domain of normalizedExtra) {
+		if (seenRegistryDomains.has(domain.name)) {
+			throw new Error(`Duplicate domain registration: ${domain.name}`)
+		}
+		seenRegistryDomains.add(domain.name)
+	}
+
+	const advertisedIndex = indexDomains.filter((domain) => !domain.unadvertised)
+	const advertisedExtra = normalizedExtra.filter(
+		(domain) => !domain.unadvertised,
+	)
+
+	const capabilityDomains: ReadonlyArray<CapabilityDomainMetadata> = [
+		...advertisedIndex.map((domain) => ({
+			name: domain.name,
+			description: domain.description,
+			...(domain.keywords ? { keywords: domain.keywords } : {}),
+		})),
+		...advertisedExtra.map((domain) => ({
+			name: domain.name,
+			description: domain.description,
+			...(domain.keywords ? { keywords: domain.keywords } : {}),
+		})),
+	]
+
+	const capabilityDomainDescriptionsByName = Object.fromEntries(
+		capabilityDomains.map((domain) => [domain.name, domain.description]),
+	) as Record<CapabilityDomain, string>
+
+	const indexCapabilities: Array<Capability> = indexDomains.flatMap((domain) =>
+		domain.capabilities.map((capability): Capability => {
+			const {
+				inputFields: _inputFields,
+				requiredInputFields: _requiredInputFields,
+				outputFields: _outputFields,
+				...rest
+			} = capability
+			return {
+				...rest,
+				inputSchema: emptyIndexInputSchema,
+				inputTypeDefinition: '',
+			}
+		}),
+	)
+	const extraCapabilities = normalizedExtra.flatMap(
+		(domain) => domain.capabilities,
+	)
+	const capabilityList = [...indexCapabilities, ...extraCapabilities]
+	const capabilityMap = createCapabilityMap(capabilityList)
+
+	const indexSpecsEntries = advertisedIndex.flatMap((domain) =>
+		domain.capabilities.map(
+			(capability) =>
+				[
+					capability.name,
+					{
+						name: capability.name,
+						domain: capability.domain,
+						description: capability.description,
+						keywords: capability.keywords,
+						readOnly: capability.readOnly,
+						idempotent: capability.idempotent,
+						destructive: capability.destructive,
+						orgPermission: capability.orgPermission,
+						...(capability.requiredRole
+							? { requiredRole: capability.requiredRole }
+							: {}),
+						...(capability.requiredPermission
+							? { requiredPermission: capability.requiredPermission }
+							: {}),
+						...(capability.featureFlag
+							? { featureFlag: capability.featureFlag }
+							: {}),
+						source: capability.source ?? 'builtin',
+						...(capability.mcpServer
+							? { mcpServer: capability.mcpServer }
+							: {}),
+						inputFields: [...capability.inputFields],
+						requiredInputFields: [...capability.requiredInputFields],
+						outputFields: [...capability.outputFields],
+						inputSchema: emptyIndexInputSchema,
+						inputTypeDefinition: '',
+					},
+				] as const,
+		),
+	)
+	const extraAdvertisedCapabilities = advertisedExtra.flatMap(
+		(domain) => domain.capabilities,
+	)
+	const capabilitySpecs = {
+		...(Object.fromEntries(indexSpecsEntries) as Record<
+			string,
+			CapabilitySpec
+		>),
+		...createCapabilitySpecs(extraAdvertisedCapabilities),
+	}
+	const capabilityHandlers = Object.fromEntries(
+		Object.entries(capabilityMap).map(([name, capability]) => [
+			name,
+			capability.handler,
+		]),
+	) as Record<string, Capability['handler']>
+
+	return {
+		capabilityList,
+		capabilityDomains,
+		capabilityDomainDescriptionsByName,
+		capabilityMap,
+		capabilitySpecs,
+		capabilityToolDescriptors: {},
+		capabilityHandlers,
+	}
 }
 
 export function buildCapabilityRegistry(
@@ -153,7 +299,7 @@ function createCapabilityToolDescriptors(capabilities: Array<Capability>) {
 	return Object.fromEntries(entries) as JsonSchemaToolDescriptors
 }
 
-function getSchemaPropertyNames(schema: unknown) {
+export function getSchemaPropertyNames(schema: unknown) {
 	const properties = getSchemaRecordProperty(schema, 'properties')
 	if (properties && Object.keys(properties).length > 0) {
 		return Object.keys(properties)
@@ -164,7 +310,7 @@ function getSchemaPropertyNames(schema: unknown) {
 	]
 }
 
-function getSchemaRequiredFields(schema: unknown) {
+export function getSchemaRequiredFields(schema: unknown) {
 	const required = getSchemaArrayProperty(schema, 'required')
 	if (required) {
 		return required.filter(
