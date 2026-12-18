@@ -47,8 +47,8 @@ const gitAvailable =
 // `--expose-gc` so samples exclude garbage.
 const memoryReportPath = process.env.KODY_PUBLISH_CLONE_MEMORY_REPORT
 
-function git(cwd: string, args: Array<string>) {
-	const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
+function git(cwd: string, args: Array<string>, input?: string | Uint8Array) {
+	const result = spawnSync('git', args, { cwd, encoding: 'utf8', input })
 	if (result.status !== 0) throw new Error(result.stderr)
 	return result.stdout.trim()
 }
@@ -291,5 +291,121 @@ test.skipIf(!gitAvailable)(
 				checkoutCommit: 'f'.repeat(40),
 			}),
 		).rejects.toThrow('was not found in the package source')
+	},
+)
+
+function gitOnlyEnv() {
+	return {
+		ARTIFACTS: {
+			create: vi.fn(),
+			get: async () => ({
+				info: async () => ({ remote: server.url }),
+				createToken: async () => ({
+					id: 'test',
+					scope: 'read',
+					token: 'fixture-token',
+				}),
+			}),
+		},
+	} as unknown as Env
+}
+
+test.skipIf(!gitAvailable)(
+	'the Git-only picker follows shallow boundaries to distinguish a long range from a rewritten head',
+	{ timeout: 60_000 },
+	async () => {
+		const { listArtifactCommitsAfter } =
+			await import('./artifact-commit-log.ts')
+		const repo = path.join(root, 'repo')
+		server.refusePinnedWant = false
+		server.uploadPacks = 0
+		const tree = git(repo, ['mktree'])
+		const commit = (subject: string, ...parents: Array<string>) =>
+			git(repo, [
+				'commit-tree',
+				tree,
+				...parents.flatMap((id) => ['-p', id]),
+				'-m',
+				subject,
+			])
+		const first = commit('base')
+		const published = commit('published', first)
+		const diverged = commit('diverged', first)
+		let head = published
+		for (let i = 1; i <= 25; i++) head = commit('change ' + i, head)
+		git(repo, ['branch', 'picker', head])
+		const query = {
+			env: gitOnlyEnv(),
+			repoId: 'repo-1',
+			head,
+			after: published,
+			limit: 20,
+		}
+		const result = await listArtifactCommitsAfter(query)
+		expect(result?.truncated).toBe(true)
+		expect(result?.commits.map((c) => c.subject)).toEqual(
+			Array.from({ length: 20 }, (_, i) => 'change ' + (25 - i)),
+		)
+		expect(server.uploadPacks).toBe(2)
+		expect(
+			await listArtifactCommitsAfter({ ...query, after: diverged }),
+		).toBeNull()
+		// A published parent can take a slot in the first page. The other
+		// parent still leads to more pending commits beyond that page.
+		const merge = commit('merge', head, diverged)
+		git(repo, ['branch', 'picker-merge', merge])
+		const short = await listArtifactCommitsAfter({
+			...query,
+			head: merge,
+			after: diverged,
+			limit: 2,
+		})
+		expect(short?.commits.map((c) => c.commit)).toEqual([merge, head])
+		expect(short?.truncated).toBe(true)
+		// The second parent here is also an ancestor of the published
+		// first parent, but their connecting chain is longer than a page.
+		const redundant = commit('redundant', head, first)
+		git(repo, ['branch', 'picker-redundant', redundant])
+		const single = await listArtifactCommitsAfter({
+			...query,
+			head: redundant,
+			after: head,
+		})
+		expect(single?.commits.map((c) => c.commit)).toEqual([redundant])
+		expect(single?.truncated).toBe(false)
+	},
+)
+
+test.skipIf(!gitAvailable)(
+	'the Git-only picker stops receiving an oversized history pack before indexing it',
+	{ timeout: 60_000 },
+	async () => {
+		const { listArtifactCommitsAfter } =
+			await import('./artifact-commit-log.ts')
+		const repo = path.join(root, 'repo')
+		server.refusePinnedWant = false
+		// Reuse the fixture's 18 MiB tree without changing its worktree or main.
+		const base = git(repo, ['rev-parse', 'main^{tree}'])
+		const blob = git(
+			repo,
+			['hash-object', '-w', '--stdin'],
+			randomBytes(4 * 1024 * 1024),
+		)
+		const tree = git(
+			repo,
+			['mktree'],
+			`040000 tree ${base}\tbase\n100644 blob ${blob}\tmore.bin\n`,
+		)
+		const head = git(repo, ['commit-tree', tree, '-m', 'large'])
+		git(repo, ['branch', 'picker-large', head])
+		await expect(
+			listArtifactCommitsAfter({
+				env: gitOnlyEnv(),
+				repoId: 'repo-1',
+				head,
+				after: null,
+				limit: 20,
+			}),
+		).rejects.toThrow(/in-memory fetch budget/)
 	},
 )

@@ -8,11 +8,11 @@ import {
 	runArtifactsGitWithRetry,
 	wrapArtifactsGitHttpError,
 } from './artifacts-git-retry.ts'
+import { externalPublishCloneMaxResponseBytes } from './external-publish-clone.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import {
 	readArtifactObject,
 	readPinnedArtifactCommit,
-	type ArtifactObjectReader,
 } from './artifact-objects.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
 import {
@@ -50,7 +50,14 @@ export async function listArtifactCommitsAfter(input: {
 	if (!repo) return null
 	if (repo.objects) {
 		using objects = repo.objects
-		return await readCommitSummaries(objects, input)
+		return await readCommitSummaries(
+			{
+				log: (ref, limit) =>
+					readArtifactObject(() => objects.log({ ref, limit })),
+				read: (ref) => readPinnedArtifactCommit(objects, ref),
+			},
+			input,
+		)
 	}
 	const info = await withDeadline(
 		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
@@ -69,44 +76,53 @@ export async function listArtifactCommitsAfter(input: {
 	})
 	const auth = buildArtifactsGitAuth({ token: token.plaintext })
 	const { git, http } = await loadIsomorphicGit()
-	const depth = input.limit + 1
-	try {
-		return await runArtifactsGitWithRetry(async () => {
-			const workspace = createEphemeralGitWorkspace()
-			await git.init({ fs: workspace.fs, dir: workspace.dir })
-			await git.addRemote({
-				fs: workspace.fs,
-				dir: workspace.dir,
-				remote: 'origin',
-				url: remote,
-			})
+	// Git-only remotes cannot read individual objects. Use a fresh, capped
+	// shallow fetch for each missing page so previous packs can be released.
+	const cappedHttp: typeof http = {
+		async request(request) {
+			const response = await http.request(request)
+			if (response.body) response.body = limitHistoryResponse(response.body)
+			return response
+		},
+	}
+	async function log(ref: string, limit: number) {
+		return runArtifactsGitWithRetry(async () => {
+			const { fs, dir } = createEphemeralGitWorkspace()
+			await git.init({ fs, dir })
+			await git.addRemote({ fs, dir, remote: 'origin', url: remote })
 			await withDeadline(
 				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
 				() =>
 					git.fetch({
-						fs: workspace.fs,
-						http,
-						dir: workspace.dir,
+						fs,
+						dir,
+						http: cappedHttp,
 						remote: 'origin',
-						ref: input.head,
-						depth,
+						ref,
+						depth: limit,
 						singleBranch: true,
 						tags: false,
-						onAuth() {
-							return auth
-						},
+						onAuth: () => auth,
 					}),
 			)
-			const log = await git.log({
-				fs: workspace.fs,
-				dir: workspace.dir,
-				ref: input.head,
-				depth,
-			})
-			// Include the other side of a merge even when its tip predates
-			// the published commit. Use parent edges, not a timestamp cutoff.
-			return commitsAfter(log, input.after, input.limit)
+			const entries = await git.log({ fs, dir, ref, depth: limit })
+			return entries.map(({ oid, commit }) => ({
+				hash: oid,
+				parents: commit.parent,
+				message: commit.message,
+				authoredAt: commit.author.timestamp,
+				committedAt: commit.committer.timestamp,
+			}))
 		})
+	}
+	try {
+		return await readCommitSummaries(
+			{
+				log,
+				read: async (ref) => (await log(ref, 1))[0],
+			},
+			input,
+		)
 	} catch (error) {
 		throw wrapArtifactsGitHttpError({
 			operation: 'git fetch',
@@ -116,17 +132,34 @@ export async function listArtifactCommitsAfter(input: {
 	}
 }
 
-/** The commit picker only needs metadata. Artifacts log follows first parents,
- * so include merge parents and visit the newest available tip like git.log. */
+async function* limitHistoryResponse(body: AsyncIterable<Uint8Array>) {
+	let bytes = 0
+	for await (const chunk of body) {
+		bytes += chunk.byteLength
+		if (bytes > externalPublishCloneMaxResponseBytes)
+			throw new Error('Git history exceeds the in-memory fetch budget.')
+		yield chunk
+	}
+}
+
+type HistoryCommit = Pick<
+	ArtifactsCommitMetadata,
+	'hash' | 'parents' | 'message' | 'authoredAt' | 'committedAt'
+>
+type CommitHistory = {
+	log(ref: string, limit: number): Promise<ReadonlyArray<HistoryCommit>>
+	read(ref: string): Promise<HistoryCommit | undefined>
+}
+
+/** Artifacts log only follows first parents. Walk all merge parents, using
+ * the same reachability and display rules for both sources of metadata. */
 async function readCommitSummaries(
-	objects: ArtifactObjectReader,
+	history: CommitHistory,
 	input: { head: string; after: string | null; limit: number },
-) {
+): Promise<ArtifactCommitsAfter | null> {
 	const depth = input.limit + 1
-	const firstParents = await readArtifactObject(() =>
-		objects.log({ ref: input.head, limit: depth }),
-	)
-	const byHash = new Map(firstParents.map((entry) => [entry.hash, entry]))
+	const firstPage = await history.log(input.head, depth)
+	const byHash = new Map(firstPage.map((entry) => [entry.hash, entry]))
 	const head = byHash.get(input.head)
 	if (!head) throw new Error('Artifacts could not resolve the requested head.')
 	const stop = input.after?.toLowerCase()
@@ -141,9 +174,7 @@ async function readCommitSummaries(
 	async function extend(oid: string) {
 		if (!remainingReads) return false
 		remainingReads--
-		const page = await readArtifactObject(() =>
-			objects.log({ ref: oid, limit: 100 }),
-		)
+		const page = await history.log(oid, 100)
 		if (page[0]?.hash !== oid) return false
 		for (const item of page) extraParents.set(item.hash, item.parents)
 		return true
@@ -153,7 +184,8 @@ async function readCommitSummaries(
 		if (known) return known
 		if (!remainingReads) return null
 		remainingReads--
-		const next = await readPinnedArtifactCommit(objects, oid)
+		const next = await history.read(oid)
+		if (next?.hash !== oid) return null
 		byHash.set(oid, next)
 		return next
 	}
@@ -172,7 +204,7 @@ async function readCommitSummaries(
 
 	const seen = new Set([input.head])
 	const tips = [head]
-	const log: Array<CommitLogEntry> = []
+	const commits: Array<ArtifactCommitSummary> = []
 
 	// Check reachability before counting a commit toward the display limit.
 	// A published merge can have unseen parents. Follow only those not
@@ -204,15 +236,14 @@ async function readCommitSummaries(
 		const excluded = await isPublished(commit.hash)
 		if (excluded === null) return null
 		if (excluded) continue
-		log.push({
-			oid: commit.hash,
-			commit: {
-				parent: commit.parents,
-				message: commit.message,
-				author: { timestamp: commit.authoredAt },
-			},
+		if (commits.length === input.limit) return { commits, truncated: true }
+		commits.push({
+			commit: commit.hash,
+			subject: commit.message.split('\n', 1)[0]?.trim() ?? '',
+			authoredAt: Number.isFinite(commit.authoredAt)
+				? new Date(commit.authoredAt * 1000).toISOString()
+				: null,
 		})
-		if (log.length === depth) break
 		for (const oid of commit.parents) {
 			if (seen.has(oid)) continue
 			seen.add(oid)
@@ -222,16 +253,7 @@ async function readCommitSummaries(
 		}
 		tips.sort((a, b) => a.committedAt - b.committedAt)
 	}
-	return commitsAfter(log, null, input.limit)
-}
-
-type CommitLogEntry = {
-	oid: string
-	commit: {
-		parent: ReadonlyArray<string>
-		message: string
-		author: { timestamp: number }
-	}
+	return { commits, truncated: false }
 }
 
 function ancestorHashes(
@@ -243,33 +265,4 @@ function ancestorHashes(
 		for (const parent of parents(hash) ?? []) excluded.add(parent)
 	}
 	return excluded
-}
-
-export function commitsAfter(
-	log: ReadonlyArray<CommitLogEntry>,
-	after: string | null,
-	limit: number,
-): ArtifactCommitsAfter | null {
-	const commits: Array<ArtifactCommitSummary> = []
-	const stop = after?.toLowerCase() ?? null
-	const byHash = new Map(log.map((entry) => [entry.oid.toLowerCase(), entry]))
-	const excluded =
-		stop && byHash.has(stop)
-			? ancestorHashes(stop, (oid) => byHash.get(oid)?.commit.parent)
-			: null
-	// The Git-only fallback may not have enough history to prove the
-	// range. Never report a count for an unverified or stale pending head.
-	if (stop && !excluded) return null
-	for (const entry of log) {
-		if (excluded?.has(entry.oid.toLowerCase())) continue
-		if (commits.length === limit) return { commits, truncated: true }
-		commits.push({
-			commit: entry.oid,
-			subject: entry.commit.message.split('\n')[0]?.trim() ?? '',
-			authoredAt: Number.isFinite(entry.commit.author.timestamp)
-				? new Date(entry.commit.author.timestamp * 1000).toISOString()
-				: null,
-		})
-	}
-	return { commits, truncated: false }
 }

@@ -1,75 +1,48 @@
 import { expect, test, vi } from 'vitest'
-import {
-	commitsAfter,
-	listArtifactCommitsAfter,
-} from './artifact-commit-log.ts'
+import { listArtifactCommitsAfter } from './artifact-commit-log.ts'
 
 const resolveExistingArtifactSourceRepo = vi.hoisted(() => vi.fn())
 vi.mock('./artifacts.ts', () => ({ resolveExistingArtifactSourceRepo }))
 
-function entry(oid: string, message: string, ...parent: Array<string>) {
-	return {
-		oid,
-		commit: { message, parent, author: { timestamp: 1_700_000_000 } },
+test('the picker formats the pending commits and only flags a truncated range when it has another commit', async () => {
+	const head = 'c'.repeat(40)
+	const second = 'b'.repeat(40)
+	const first = 'a'.repeat(40)
+	mockArtifactHistory([
+		{
+			...historyEntry(head, 1_700_000_000, second),
+			message: 'Third\n\nbody',
+		},
+		historyEntry(second, 2, first),
+		historyEntry(first, 1),
+	])
+	const query = {
+		env: {} as Env,
+		repoId: 'repo-1',
+		head,
+		after: second.toUpperCase(),
+		limit: 20,
 	}
-}
-
-test('commitsAfter stops at the published commit, newest first', () => {
-	const log = [
-		entry('c'.repeat(40), 'Third\n\nbody', 'b'.repeat(40)),
-		entry('b'.repeat(40), 'Second', 'a'.repeat(40)),
-		entry('a'.repeat(40), 'First'),
-	]
-	expect(commitsAfter(log, 'B'.repeat(40), 20)).toEqual({
+	expect(await listArtifactCommitsAfter(query)).toEqual({
 		truncated: false,
 		commits: [
 			{
-				commit: 'c'.repeat(40),
+				commit: head,
 				subject: 'Third',
 				authoredAt: '2023-11-14T22:13:20.000Z',
 			},
 		],
 	})
-	expect(commitsAfter(log, null, 20)?.commits).toHaveLength(3)
-})
-
-test('commitsAfter flags truncation when more commits wait than the limit', () => {
-	const log = [
-		entry('c'.repeat(40), 'Third', 'b'.repeat(40)),
-		entry('b'.repeat(40), 'Second', 'a'.repeat(40)),
-		entry('a'.repeat(40), 'First'),
-	]
-	const result = commitsAfter(log, 'a'.repeat(40), 1)
-	expect(result?.truncated).toBe(true)
-	expect(result?.commits.map((c) => c.subject)).toEqual(['Third'])
-	expect(commitsAfter(log, 'a'.repeat(40), 2)).toMatchObject({
-		truncated: false,
-	})
-})
-
-test('commitsAfter returns null when head history never reaches the published commit', () => {
-	const log = [entry('c'.repeat(40), 'third'), entry('a'.repeat(40), 'first')]
-	expect(commitsAfter(log, 'f'.repeat(40), 20)).toBeNull()
-	expect(commitsAfter(log, 'f'.repeat(40), 1)).toBeNull()
-})
-
-test('an older merged branch is unpublished, but ancestors of either published parent are excluded', () => {
-	const graphEntry = (oid: string, ...parent: Array<string>) => {
-		return entry(oid, oid, ...parent)
-	}
-	const log = [
-		graphEntry('head', 'new', 'side'),
-		graphEntry('new', 'published'),
-		graphEntry('published', 'base', 'other'),
-		graphEntry('base', 'root'),
-		graphEntry('side', 'root'),
-		graphEntry('other', 'root'),
-		graphEntry('root'),
-	]
 	expect(
-		commitsAfter(log, 'published', 3)?.commits.map((c) => c.commit),
-	).toEqual(['head', 'new', 'side'])
-	expect(commitsAfter(log, 'published', 2)?.truncated).toBe(true)
+		(await listArtifactCommitsAfter({ ...query, after: null }))?.commits,
+	).toHaveLength(3)
+	expect(
+		await listArtifactCommitsAfter({ ...query, after: first, limit: 1 }),
+	).toMatchObject({ truncated: true, commits: [{ commit: head }] })
+	expect(
+		(await listArtifactCommitsAfter({ ...query, after: first, limit: 2 }))
+			?.truncated,
+	).toBe(false)
 })
 
 test('the unpublished commit picker reads metadata across merges without fetching packs', async () => {
