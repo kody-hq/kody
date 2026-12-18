@@ -1,5 +1,9 @@
 import { pageQueryInputOrg, type PageOrgScope } from './page-query-scope.ts'
-import type { QueryClient, Query } from '@tanstack/react-query'
+import type {
+	QueryClient,
+	Query,
+	InvalidateQueryFilters,
+} from '@tanstack/react-query'
 import type { PageResource } from './page-resources.ts'
 
 export type PageMutationDependencies =
@@ -29,6 +33,17 @@ export async function readThroughPageInvalidation<T>(
 	}
 }
 
+export function invalidateRestartablePageQueries(
+	client: QueryClient,
+	filters: InvalidateQueryFilters,
+) {
+	// Keep the shared loader promise alive while it replaces a pre-mutation read.
+	for (const query of client.getQueryCache().findAll(filters)) {
+		if (query.state.fetchStatus !== 'idle') readGenerations.set(query, {})
+	}
+	return client.invalidateQueries(filters, { cancelRefetch: false })
+}
+
 /** Permission policy changes can affect every resource. Ordinary writes name
  * their dependencies, including inactive cached pages visited later. */
 export async function invalidatePageResources(
@@ -48,15 +63,8 @@ export async function invalidatePageResources(
 				(scope === undefined ||
 					pageQueryInputOrg(query.queryKey[3]) === scope.orgSlug)),
 	}
-	// Keep the shared loader promise alive while it replaces a pre-mutation read.
 	if (restartPendingReads) {
-		for (const query of client.getQueryCache().findAll(filters)) {
-			if (query.state.fetchStatus !== 'idle') readGenerations.set(query, {})
-		}
-		return client.invalidateQueries(
-			{ ...filters, refetchType },
-			{ cancelRefetch: false },
-		)
+		return invalidateRestartablePageQueries(client, { ...filters, refetchType })
 	}
 	// A read started before the write must not satisfy its confirming refresh.
 	// Keep uncached reads waiting on a pending mutation barrier alive, because

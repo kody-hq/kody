@@ -674,6 +674,7 @@ export const loadOrgRepositories = createServerFn({ method: 'GET' })
 			query: z.string().default(''),
 			limit: z.number().int().positive().max(100).optional(),
 			includeSignifierCounts: z.boolean().optional(),
+			includeOpenMergeRequests: z.boolean().optional(),
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -689,6 +690,7 @@ export const loadOrgRepositories = createServerFn({ method: 'GET' })
 			query: data.query,
 			limit: data.limit,
 			includeSignifierCounts: data.includeSignifierCounts,
+			includeOpenMergeRequests: data.includeOpenMergeRequests,
 		})
 	})
 
