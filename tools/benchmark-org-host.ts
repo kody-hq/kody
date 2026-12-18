@@ -47,14 +47,7 @@ try {
 			method: 'POST',
 			body,
 		})
-		assert.equal(
-			r.status,
-			200,
-			await r
-				.clone()
-				.text()
-				.then((t) => t.slice(0, 200)),
-		)
+		assert.equal(r.status, 200)
 		const { result } = (await r.json()) as {
 			result: {
 				status: number
