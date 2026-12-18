@@ -63,6 +63,20 @@ test('execute begins a run record, then finishes it as success', async () => {
 	)
 })
 
+test('execute rejects insecure API URLs before reporting or running', async () => {
+	const { calls, fetchFn } = recordingFetch()
+	const run = mock.fn(async () => ok)
+	await assert.rejects(
+		withLocalExecuteRunRecord(
+			{ apiUrl: 'http://kody.test', token: 'tok', org: 'acme', fetchFn },
+			run,
+		),
+		/Refusing to send the API token.*use https/,
+	)
+	assert.deepEqual(calls, [])
+	assert.equal(run.mock.callCount(), 0)
+})
+
 test('an error result or a thrown error finishes the run record as error', async () => {
 	const failing = recordingFetch()
 	await withLocalExecuteRunRecord(

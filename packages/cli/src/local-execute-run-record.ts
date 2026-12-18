@@ -1,4 +1,7 @@
-import { capabilityProxyUrl } from './capability-proxy.js'
+import {
+	assertTokenSafeApiUrl,
+	capabilityProxyUrl,
+} from './capability-proxy.js'
 import { cliApiHeaders } from './client-telemetry.js'
 import type { ToolCallResult } from './tool-result.js'
 
@@ -71,6 +74,7 @@ export async function withLocalExecuteRunRecord<T extends ToolCallResult>(
 	client: LocalExecuteRunRecordClient,
 	run: () => Promise<T>,
 ): Promise<T> {
+	assertTokenSafeApiUrl(client.apiUrl)
 	let warned = false
 	const warn = (error: unknown) => {
 		if (warned) return
