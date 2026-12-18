@@ -31,17 +31,27 @@ plus lexical), and its `Capability[]`.
    (`define-domain.ts`) validates matching domains and unique names.
 3. **`builtinDomainModuleLoaders`** (`builtin-domains.ts`) lists default
    domains; order sets registry flattening order.
-4. **`capability-manifest.generated.mjs`** commits metadata, JSON Schemas and
-   types for every builtin. Run `npm run capabilities:manifest` after any
-   builtin change; `capability-manifest.node.test.ts` fails on drift.
-5. **`registry.ts`**: `getStaticRegistry()` memoizes
-   `buildCapabilityRegistry(await loadBuiltinDomains())` per isolate from the
-   manifest, so search, listings, docs and access filtering never evaluate a
-   domain module; each handler loads its module on first call.
-   `getCapabilityRegistryForContext()` merges MCP client servers and applies
-   role, permission and flag filtering.
+4. **Sliced manifest modules** under `mcp/capabilities/manifest/` commit
+   `index.generated.mjs` (non-admin metadata and precomputed field names),
+   `admin-index.generated.mjs` (admin metadata and field names), and per-domain
+   `domain-<name>.generated.mjs` modules (JSON Schemas and TypeScript type
+   definitions), loaded via `packages/worker/src/capability-manifest-module.ts`
+   and typed by `packages/worker/src/generated-capability-manifest.d.ts`. Run
+   `npm run capabilities:manifest` after any builtin change;
+   `capability-manifest.node.test.ts` fails on drift.
+5. **`registry.ts`**: `getStaticCapabilityIndexRegistry()` memoizes
+   `buildCapabilityRegistryFromIndex(await loadBuiltinDomainIndex(...))` per
+   isolate from the index slices so `/mcp` search, listings, and access
+   filtering never evaluate a domain module or load schemas until a domain's
+   detail slice is hydrated on demand; each handler loads its domain module on
+   first call. `getStaticRegistry()` stitches all 22 slices via
+   `buildCapabilityRegistry(await loadBuiltinDomains())` for full-schema
+   consumers (such as OpenAPI generation). `getCapabilityRegistryForContext()`
+   merges MCP client servers via `buildCapabilityRegistryFromIndex()` and
+   applies role, permission and flag filtering.
 
 Extra domains merge via
+`buildCapabilityRegistryFromIndex(indexDomains, extraDomains)` or
 `buildCapabilityRegistry([...builtinDomains, ...extraDomains])` (snapshot at
 deploy). MCP client servers become `mcp:<server>` domains from
 `mcp_server_settings` and hub snapshots
@@ -232,7 +242,11 @@ domain when it fits; add one for a new system boundary (`calendar/`, `email/`,
    `BuiltinCapabilityDomain`, while `CapabilityDomain` stays `string` for
    runtime MCP domains.
 2. Add `<name>/domain.ts` and capability files.
-3. Add it to `builtinDomainModuleLoaders` and run
+3. Add it to `builtinDomainModuleLoaders`,
+   `packages/worker/src/capability-manifest-module.ts`,
+   `packages/worker/src/generated-capability-manifest.d.ts`,
+   `tools/worker-additional-module-allowlist.ts`, and the worker
+   `wrangler.jsonc` `find_additional_modules` rules, then run
    `npm run capabilities:manifest`.
 
 Routine additions never edit `registry.ts`.
