@@ -946,6 +946,48 @@ test('an interactive publish returns the dispatched handle with the baseline sta
 	)
 })
 
+test('a team subscription records its enabler as the publish requester while the workflow runs as the org', async () => {
+	setupDefaultMocks()
+	const { env } = createContext('background')
+	const team = ownerIdFromStored('user-1')
+	const person = personIdFromStored('person-2')
+	const callerContext = createMcpCallerContext({
+		source: {
+			kind: 'platform-event',
+			sourceId: 'repo.pushed',
+			enablement: {
+				id: 'enablement-1',
+				enabler: { userId: person, username: 'pat' },
+				role: 'owner',
+			},
+		},
+		baseUrl: 'https://kody.test',
+		executionOrigin: 'background',
+		user: {
+			userId: personIdFromStored('user-1'),
+			email: 'team@example.com',
+			username: 'user',
+			displayName: 'Team',
+		},
+		orgBinding: { org: { id: team, slug: 'user' }, role: 'owner' },
+	})
+	const result = await publishExternalPushCapability.handler(
+		{ package_id: 'package-1' },
+		{ env, callerContext },
+	)
+	expect(result.status).toBe('dispatched')
+	expect(mockModule.dispatchDurableRun).toHaveBeenCalledWith(
+		expect.objectContaining({ userId: team }),
+	)
+	expect(mockModule.notePackageAppPublishRequester).toHaveBeenCalledWith(
+		expect.objectContaining({
+			scope: { orgId: team, packageId: 'package-1' },
+			personId: person,
+			commit: 'commit-new',
+		}),
+	)
+})
+
 test('a publish that names a context dispatches at once and leaves the build to the run', async () => {
 	setupDefaultMocks()
 	expect((await publish({ context: 'laptop' }, 'interactive')).status).toBe(
