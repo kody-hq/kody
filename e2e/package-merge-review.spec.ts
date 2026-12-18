@@ -358,9 +358,12 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 		await page.screenshot({
 			path: testInfo.outputPath('merge-request-actions.png'),
 		})
-		const progress = detail
+		const status = detail
 			.getByRole('status')
-			.filter({ hasText: 'Merging...' })
+			.and(page.getByTestId('package-merge-request-status'))
+		await expect(status).toBeEmpty()
+		const initialStatus = await status.elementHandle()
+		const progress = status.filter({ hasText: 'Merging...' })
 		const result = page.getByTestId('package-merge-request-result')
 		const error = page.getByTestId('package-merge-request-message')
 		const gate = createRequestGate()
@@ -383,6 +386,12 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 			await expect(merge).toBeDisabled()
 			await expect(merge.locator('span[aria-hidden="true"]')).toBeVisible()
 			await expect(progress).toBeVisible()
+			expect(
+				await progress.evaluate(
+					(node, initial) => node === initial,
+					initialStatus,
+				),
+			).toBe(true)
 			await expect(progress.locator('span[aria-hidden="true"]')).toBeVisible()
 			await expect(result).toBeHidden()
 			await page.screenshot({ path: testInfo.outputPath('merging.png') })
@@ -393,16 +402,19 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 		await expect(error.and(detail.getByRole('alert'))).toBeVisible()
 		await page.unroute('**/_serverFn/**', holdMerge)
 		await expect(progress).toBeHidden()
+		await expect(status).toBeEmpty()
 		await expect(merge).toHaveAccessibleName('Merge')
 		await expect(merge).toBeEnabled()
 		await page.screenshot({ path: testInfo.outputPath('merge-error.png') })
 
 		await merge.click()
 		await expect(error).toBeHidden()
-		await expect(result.and(detail.getByRole('status'))).toContainText(
-			/Merged as .+ and published\./,
-			{ timeout: 20_000 },
-		)
+		await expect(
+			status.getByTestId('package-merge-request-result'),
+		).toContainText(/Merged as .+ and published\./, { timeout: 20_000 })
+		expect(
+			await status.evaluate((node, initial) => node === initial, initialStatus),
+		).toBe(true)
 		await expect(result).toHaveAttribute('data-status', 'merged')
 		await expect(progress).toBeHidden()
 		await result.scrollIntoViewIfNeeded()

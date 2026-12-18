@@ -507,11 +507,20 @@ export function PackageMergeRequestDetailRoute(props: {
 					/>
 				</section>
 				{props.diff}
-				{merging ? (
-					<Alert role="status">
-						<MergingLabel />
-					</Alert>
-				) : mergeResult ? (
+				<div
+					role="status"
+					data-testid="package-merge-request-status"
+					css={{ '&:empty': visuallyHiddenCss }}
+				>
+					{merging ? (
+						<Alert>
+							<MergingLabel />
+						</Alert>
+					) : mergeResult?.status === 'merged' ? (
+						<MergeResultNotice result={mergeResult} />
+					) : null}
+				</div>
+				{!merging && mergeResult && mergeResult.status !== 'merged' ? (
 					<MergeResultNotice result={mergeResult} />
 				) : null}
 				{message ? (
@@ -693,7 +702,7 @@ function MergeResultNotice(props: { result: MergeResult }) {
 		<Alert
 			data-testid="package-merge-request-result"
 			data-status={props.result.status}
-			role={props.result.status === 'merged' ? 'status' : 'alert'}
+			role={props.result.status === 'merged' ? undefined : 'alert'}
 			tone={
 				props.result.status === 'merged' || needsFollowUp ? 'info' : 'error'
 			}
