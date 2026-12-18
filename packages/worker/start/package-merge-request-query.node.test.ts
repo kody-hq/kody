@@ -38,7 +38,7 @@ test.each([true, false])(
 		})
 		const load = vi
 			.fn<() => Promise<Array<string>>>()
-			.mockResolvedValueOnce(staleResponse)
+			.mockImplementationOnce(() => staleResponse)
 			.mockResolvedValue(['fresh request'])
 		const query = createPageQuery('loadOrgRepositories', load, {
 			restartPendingReads: true,
