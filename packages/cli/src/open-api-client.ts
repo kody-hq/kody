@@ -445,22 +445,13 @@ function readRetryAfterSeconds(value: string | null): number | null {
 		const seconds = Number(value)
 		return Number.isSafeInteger(seconds) ? seconds : null
 	}
-	const date = new Date(value.endsWith(' GMT') ? value : `${value} GMT`)
-	if (!Number.isFinite(date.getTime())) return null
-	const [weekday, day, month, year, time] = date.toUTCString().split(' ')
-	if (!weekday || !day || !month || year?.length !== 4 || !time) return null
-	const longWeekday = date.toLocaleDateString('en-US', {
-		weekday: 'long',
-		timeZone: 'UTC',
-	})
-	if (
-		value !== `${weekday} ${day} ${month} ${year} ${time} GMT` &&
-		value !== `${longWeekday}, ${day}-${month}-${year.slice(-2)} ${time} GMT` &&
-		value !==
-			`${weekday.slice(0, -1)} ${month} ${day.replace(/^0/, ' ')} ${time} ${year}`
-	)
-		return null
-	return Math.max(0, Math.ceil((date.getTime() - Date.now()) / 1000))
+	const [, day] =
+		/^(?:[A-Z][a-z]+, |[A-Z][a-z]{2} [A-Z][a-z]{2} +)(\d{1,2})\b/.exec(value) ??
+		[]
+	if (!day) return null
+	const at = Date.parse(value.endsWith(' GMT') ? value : `${value} GMT`)
+	if (Number.isNaN(at) || new Date(at).getUTCDate() !== Number(day)) return null
+	return Math.max(0, Math.ceil((at - Date.now()) / 1000))
 }
 
 export async function loadOpenApiOperations(input: {
