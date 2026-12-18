@@ -27,6 +27,10 @@ async function loadOrgHost(loader: WorkerLoader, orgId: string) {
 		env: { orgId },
 	}))
 	const entry = worker.getEntrypoint<OrgHost>('OrgHost')
+	// Check the cached factory before transferring a stream or redaction
+	// values. A check inside redact alone happens after RPC deserialization.
+	if ((await entry.identity()) !== orgId)
+		throw new Error('Org host identity mismatch.')
 	return {
 		orgId,
 		redact: async (response: Response, values: Array<string>) => {

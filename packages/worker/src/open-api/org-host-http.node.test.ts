@@ -41,7 +41,11 @@ test('a buffered proxy response has the same HTTP envelope, errors and metering 
 		])
 		vi.stubGlobal('__KODY_ORG_HOST_SOURCE__', 'fixture')
 		Object.assign(api.env, {
-			LOADER: { get: () => ({ getEntrypoint: () => ({ serialize }) }) },
+			LOADER: {
+				get: () => ({
+					getEntrypoint: () => ({ identity: () => api.userId, serialize }),
+				}),
+			},
 		})
 		const isolated = await run()
 		expect(serialize).toHaveBeenCalledOnce()

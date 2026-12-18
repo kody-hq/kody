@@ -3,6 +3,10 @@ import { redactEchoedSecrets, withLanding } from '../secrets/echo-redaction.ts'
 import { encodeFetchResult } from './fetch-result.ts'
 
 export class OrgHost extends WorkerEntrypoint<{ orgId: string }> {
+	identity() {
+		return this.env.orgId
+	}
+
 	#check(orgId: string) {
 		if (!orgId || this.env.orgId !== orgId)
 			throw new Error('Org host identity mismatch.')

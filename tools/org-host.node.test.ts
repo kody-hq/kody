@@ -35,9 +35,8 @@ export default {async fetch(request,env){
  const two = await result(b,'bravo-secret-234')
  const three = await result(again,'charlie-secret-345')
  // Emulate an erroneous cache hit that hands B the worker loaded for A.
- const wrong = await proxyOrgHost({get(){return first}}, 'org-b')
  let denied = false
- try {await wrong.serialize(new Response('private'))} catch(error) {
+ try {await proxyOrgHost({get(){return first}}, 'org-b')} catch(error) {
    denied = error.message.includes('Org host identity mismatch')
  }
  return Response.json({ids,bindings,one,two,three,denied})
