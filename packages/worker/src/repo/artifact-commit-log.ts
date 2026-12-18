@@ -157,9 +157,19 @@ async function readCommitSummaries(
 		byHash.set(oid, next)
 		return next
 	}
-	if (stop && !(await read(stop))) return null
+	// A force push can leave a stale pending head, even when it has
+	// enough commits to fill the picker. Prove the range before applying
+	// the limit. A page records edges to all parents, including merges.
+	if (stop) {
+		for (;;) {
+			const ancestors = ancestorHashes(input.head, parents)
+			if (ancestors.has(stop)) break
+			const boundary = [...ancestors].find((oid) => !parents(oid))
+			if (!boundary || !(await extend(boundary))) return null
+		}
+		if (!parents(stop) && !(await read(stop))) return null
+	}
 
-	let reached = !stop || firstParents.some((item) => item.hash === stop)
 	const seen = new Set([input.head])
 	const tips = [head]
 	const log: Array<CommitLogEntry> = []
@@ -170,15 +180,11 @@ async function readCommitSummaries(
 	// shared ancestor can be the candidate itself.
 	async function isPublished(oid: string) {
 		if (!stop) return false
-		if (oid === stop) reached = true
 		for (;;) {
 			const published = ancestorHashes(stop, parents)
 			if (published.has(oid)) return true
 			const ancestors = ancestorHashes(oid, parents)
-			if (ancestors.has(stop)) {
-				reached = true
-				return false
-			}
+			if (ancestors.has(stop)) return false
 			const publishedBoundary = [...published].find(
 				(id) => !parents(id) && !ancestors.has(id),
 			)
@@ -206,7 +212,7 @@ async function readCommitSummaries(
 				author: { timestamp: commit.authoredAt },
 			},
 		})
-		if (log.length === depth) return commitsAfter(log, null, input.limit)
+		if (log.length === depth) break
 		for (const oid of commit.parents) {
 			if (seen.has(oid)) continue
 			seen.add(oid)
@@ -216,7 +222,7 @@ async function readCommitSummaries(
 		}
 		tips.sort((a, b) => a.committedAt - b.committedAt)
 	}
-	return reached ? commitsAfter(log, null, input.limit) : null
+	return commitsAfter(log, null, input.limit)
 }
 
 type CommitLogEntry = {
@@ -251,6 +257,9 @@ export function commitsAfter(
 		stop && byHash.has(stop)
 			? ancestorHashes(stop, (oid) => byHash.get(oid)?.commit.parent)
 			: null
+	// The Git-only fallback may not have enough history to prove the
+	// range. Never report a count for an unverified or stale pending head.
+	if (stop && !excluded) return null
 	for (const entry of log) {
 		if (excluded?.has(entry.oid.toLowerCase())) continue
 		if (commits.length === limit) return { commits, truncated: true }
@@ -262,8 +271,5 @@ export function commitsAfter(
 				: null,
 		})
 	}
-	// A published commit missing from head's full history means head is not
-	// ahead of it (e.g. a stale pending head), so there is no honest count.
-	if (stop && !excluded) return null
 	return { commits, truncated: false }
 }

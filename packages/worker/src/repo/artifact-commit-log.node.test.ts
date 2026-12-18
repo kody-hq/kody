@@ -50,6 +50,7 @@ test('commitsAfter flags truncation when more commits wait than the limit', () =
 test('commitsAfter returns null when head history never reaches the published commit', () => {
 	const log = [entry('c'.repeat(40), 'third'), entry('a'.repeat(40), 'first')]
 	expect(commitsAfter(log, 'f'.repeat(40), 20)).toBeNull()
+	expect(commitsAfter(log, 'f'.repeat(40), 1)).toBeNull()
 })
 
 test('an older merged branch is unpublished, but ancestors of either published parent are excluded', () => {
@@ -230,4 +231,20 @@ test('the picker pages through long history without reading a commit at a time',
 	expect(result?.truncated).toBe(true)
 	expect(log.mock.calls.length).toBeLessThan(10)
 	expect(readCommit.mock.calls.length).toBeLessThan(3)
+})
+
+test('a force push with enough commits to fill the picker still has to reach the published commit', async () => {
+	const id = (index: number) => index.toString(16).padStart(40, '0')
+	const head = id(150)
+	const published = id(151)
+	const history = Array.from({ length: 150 }, (_, index) =>
+		historyEntry(id(index + 1), index, ...(index ? [id(index)] : [])),
+	)
+	// Published and pending share a base, but pending no longer descends
+	// from published. Changing the display limit must not change that.
+	mockArtifactHistory([...history, historyEntry(published, 3, id(1))])
+	const query = { env: {} as Env, repoId: 'repo-1', head, after: published }
+	for (const limit of [1, 20, 200]) {
+		expect(await listArtifactCommitsAfter({ ...query, limit })).toBeNull()
+	}
 })
