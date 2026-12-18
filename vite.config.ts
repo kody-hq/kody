@@ -290,7 +290,9 @@ export default defineConfig(async ({ command }) => {
 					// those once per markdown edit so Vite can reload their importers.
 					if (
 						this.environment.name === 'ssr' &&
-						file.startsWith(`${normalizePath(root)}/docs/guides/`) &&
+						file.startsWith(
+							normalizePath(path.join(root, 'docs', 'guides')) + '/',
+						) &&
 						file.endsWith('.md')
 					) {
 						await ensureGuideCatalogModules()

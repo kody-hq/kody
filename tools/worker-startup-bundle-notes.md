@@ -24,6 +24,9 @@ The web pages and MCP now share one deferred guide catalog. This removes the
 separate imports of 594_741 bytes of raw markdown. Reserve 250_000 bytes of the
 savings by lowering the total ceiling to 36_750_000.
 
+[CI measured](https://github.com/kody-hq/kody/actions/runs/50402236688/job/155507786977)
+36_394_937 bytes across 1,936 modules with the shared guide catalog.
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,
