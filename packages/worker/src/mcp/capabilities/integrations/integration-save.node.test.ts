@@ -26,6 +26,7 @@ import {
 } from '#worker/integrations/platform-apps.ts'
 import {
 	getJoinedIntegration,
+	upsertOauthAppWithoutConnection,
 	upsertPlatformIntegration,
 } from '#worker/integrations/service.ts'
 
@@ -540,6 +541,23 @@ test('integrationSave, integrationGet, and integrationList persist and clear aut
 		as,
 	)
 	expect(preserved.integration.authFailureDetection).toEqual(rule)
+
+	// Website save (upsertOauthAppWithoutConnection) omitting authFailureDetection preserves the rule.
+	const websiteSaved = await upsertOauthAppWithoutConnection({
+		env,
+		userId: 'user-rule',
+		appSlug: 'spotify',
+		config: {
+			name: spotifyBase.name,
+			tokenUrl: spotifyBase.tokenUrl,
+			apiBaseUrl: spotifyBase.apiBaseUrl,
+			flow: spotifyBase.flow,
+			clientId: spotifyBase.clientId,
+			authorization: spotifyBase.authorization,
+		},
+	})
+	expect(websiteSaved.slug).toBe('spotify')
+	expect(websiteSaved.authFailureDetection).toEqual(rule)
 
 	// Explicit null clears the rule.
 	const cleared = await integrationSaveCapability.handler(

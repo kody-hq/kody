@@ -1364,9 +1364,7 @@ function oauthAppWriteConfigFromIntegration(
 			? { deviceAuthorizationUrl: config.deviceAuthorizationUrl }
 			: {}),
 		...(config.authorization ? { authorization: config.authorization } : {}),
-		...(config.authFailureDetection
-			? { authFailureDetection: config.authFailureDetection }
-			: {}),
+		authFailureDetection: config.authFailureDetection ?? null,
 	}
 }
 
@@ -1417,9 +1415,10 @@ function normalizeOauthAppConfig(
 			throw new Error(deviceUrlError)
 		}
 	}
-	const authFailureDetection = normalizeAuthFailureDetectionRule(
-		value.authFailureDetection,
-	)
+	const authFailureDetection =
+		value.authFailureDetection === undefined
+			? undefined
+			: normalizeAuthFailureDetectionRule(value.authFailureDetection)
 	return {
 		name: preferredSlug,
 		tokenUrl,
@@ -1430,7 +1429,7 @@ function normalizeOauthAppConfig(
 		...(tokenExchangeStyle ? { tokenExchangeStyle } : {}),
 		...(deviceAuthorizationUrl ? { deviceAuthorizationUrl } : {}),
 		...(authorization ? { authorization } : {}),
-		...(authFailureDetection ? { authFailureDetection } : {}),
+		...(authFailureDetection !== undefined ? { authFailureDetection } : {}),
 	}
 }
 
@@ -1528,6 +1527,7 @@ async function resolveOrCreateOauthApp(input: {
 			userId: input.userId,
 			slug,
 			config: input.config,
+			existingAuthFailureDetection: app?.authFailureDetection,
 			label: app?.label ?? null,
 			createdAt: app?.createdAt ?? now,
 			updatedAt: now,
@@ -1817,6 +1817,7 @@ function buildOauthAppRow(input: {
 	userId: string
 	slug: string
 	config: OauthAppWriteConfig
+	existingAuthFailureDetection?: AuthFailureDetectionRule | null
 	label: string | null
 	createdAt: string
 	updatedAt: string
@@ -1852,7 +1853,9 @@ function buildOauthAppRow(input: {
 			authorization?.extraAuthorizeParams ?? {},
 		),
 		auth_failure_detection_json: serializeAuthFailureDetectionRule(
-			input.config.authFailureDetection,
+			input.config.authFailureDetection === undefined
+				? input.existingAuthFailureDetection
+				: input.config.authFailureDetection,
 		),
 		created_at: input.createdAt,
 		updated_at: input.updatedAt,
