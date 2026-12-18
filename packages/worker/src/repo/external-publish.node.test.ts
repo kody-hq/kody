@@ -1160,8 +1160,13 @@ test('finalize reverts the previous pointer after projection failure when it sti
 	await expect(
 		finalizePublishedEntitySource({
 			env: kvEnv,
-			source: source() as ReturnType<typeof source> & {
-				entity_kind: 'package'
+			source: {
+				...source(),
+				entity_kind: 'package',
+				serving_commit: 'commit-serving',
+				held_commit: 'commit-old',
+				assets_manifest_digest: 'served-assets',
+				pending_assets_digest: 'held-assets',
 			},
 			publishedCommit: 'commit-new',
 			files: { 'package.json': '{}' },
@@ -1174,6 +1179,10 @@ test('finalize reverts the previous pointer after projection failure when it sti
 		expect.objectContaining({
 			attempt: 1,
 			previousCommit: 'commit-old',
+			previousServingCommit: 'commit-serving',
+			previousHeldCommit: 'commit-old',
+			previousServedAssetsDigest: 'served-assets',
+			previousAssetsDigest: 'held-assets',
 			manifestPath: 'package.json',
 			sourceRoot: '/',
 			externalCheckUntil: null,

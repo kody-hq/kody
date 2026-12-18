@@ -1,10 +1,19 @@
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
-import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	ownerIdFromStored,
+	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import {
+	deriveRequestContext,
+	requestLineage,
+} from '#worker/request-context/request-context.ts'
+import { dispatchDurableRun } from '#mcp/capabilities/durable-escalation.ts'
+import { durablePublishWorkflowCode } from '#worker/package-runtime/durable-publish-result.ts'
+import { credentialNeedsApprovalCredentialId } from '#worker/credentials/durable-credential-needs-approval.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { deferWork } from '#worker/deferred-work.ts'
 import { packageAppPrewarmFailureLabel } from '#worker/package-runtime/package-app-prewarm-protocol.ts'
 import {
@@ -31,21 +40,15 @@ import {
 } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
-import { isPublishComputeLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
-import { isArtifactsHeadChangedBeforePublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { getRepoSessionById } from '#worker/repo/repo-sessions.ts'
-import type {
-	RepoExternalPublishResult,
-	RepoSessionPublishResult,
-} from '#worker/repo/types.ts'
+import type { RepoSessionPublishResult } from '#worker/repo/types.ts'
 import type { AccountPackagePendingApproval } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
 import {
 	loadOrgSlug,
 	loadOrgUsernameFallback,
 } from '#worker/orgs/owner-emails.ts'
-import { isUserCodeError } from '#worker/user-code-error.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -156,8 +159,8 @@ export async function loadPendingPackageApprovals(input: {
 }
 
 export type ApproveCredentialNeedsResult =
-	| { ok: true }
-	| { ok: false; status: 400 | 404 | 409; error: string }
+	| { ok: true; publishWorkflowId?: string }
+	| { ok: false; status: 404 | 409 | 503; error: string }
 
 /**
  * Publishes a paused commit whose credential needs changed. The click
@@ -219,15 +222,14 @@ export async function approveCredentialNeedsRequest(input: {
 		})
 		return { ok: true as const }
 	}
-	const { uploadedBuildId, ...overwriteOptions } = readPausedExternalPublish(
-		approval.details,
-	)
+	const { uploadedBuildId } = readPausedExternalPublish(approval.details)
+	const pausedSession = readPausedSessionPublish(approval.details)
 	const commitRecorded = source.published_commit === approval.pendingCommit
 	const artifactsReady =
 		source.serving_commit === approval.pendingCommit ||
 		source.held_commit === approval.pendingCommit
-	// The source pointer can move before an uploaded build is finalized.
-	if (commitRecorded && (!uploadedBuildId || artifactsReady)) {
+	// External workflows record the tip before either kind of build settles.
+	if (commitRecorded && (pausedSession || artifactsReady)) {
 		return await approved()
 	}
 	if (!commitRecorded && source.published_commit !== approval.baseCommit) {
@@ -246,7 +248,6 @@ export async function approveCredentialNeedsRequest(input: {
 				'This paused publish is no longer available. Publish again to request approval.',
 		}
 	}
-	const pausedSession = readPausedSessionPublish(approval.details)
 	if (pausedSession) {
 		const sessionRow = await getRepoSessionById(input.env, {
 			userId: ownerIdFromStored(input.ownerUserId),
@@ -322,104 +323,61 @@ export async function approveCredentialNeedsRequest(input: {
 			}
 		}
 	}
-	const sessionId = `approve-credential-needs-${input.savedPackage.id}`
-	const baseUrl = getAppBaseUrl({
-		env: input.env,
-		requestUrl: input.request.url,
+	const binding = await loadOrgBindingForOrg(
+		input.env.APP_DB,
+		input.actorUserId,
+		input.ownerUserId,
+	)
+	if (!binding) return { ok: false, status: 404, error: 'Package not found.' }
+	const request = deriveRequestContext({
+		user: { userId: personIdFromStored(input.actorUserId), username: '' },
+		source: { kind: 'session' },
+		orgBinding: binding,
 	})
-	let result: RepoExternalPublishResult
-	try {
-		result = await withDeadline(
-			{
-				label: 'repo_session.publish_from_external_ref',
-				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+	const outcome = await dispatchDurableRun({
+		env: input.env,
+		userId: binding.org.id,
+		lineage: requestLineage({
+			...request,
+			credential: {
+				...request.credential,
+				id: credentialNeedsApprovalCredentialId(approval.id),
 			},
-			() =>
-				repoSessionRpc(input.env, sessionId).publishFromExternalRef({
-					sessionId,
-					sourceId: source.id,
-					userId: input.ownerUserId,
-					newCommit: approval.pendingCommit,
-					// A newer push replaces this request; never publish an older commit
-					// over it.
-					expectedHead: approval.pendingCommit,
-					...overwriteOptions,
-					credentialNeedsApproved: true,
-					// The app runs as whoever pushed, not as the approver.
-					requestedByUserId: approval.requestedByUserId,
-					baseUrl,
-					rebuildPackageArtifacts: !uploadedBuildId,
-					...(uploadedBuildId ? { uploadedBuildId } : {}),
-					deferBundleCheckToRebuild: true,
-				}),
+		}),
+		idempotencyParts: [
+			'credential-needs-approval',
+			approval.id,
+			uploadedBuildId ?? 'cloud',
+		],
+		workflowName: 'packagePublishExternalPush',
+		packageContext: {
+			packageId: input.savedPackage.id,
+			kodyId: input.savedPackage.kodyId,
+			sourceId: source.id,
+		},
+		enqueuedCommit: approval.pendingCommit,
+		durableCode: durablePublishWorkflowCode,
+		durableParams: {
+			package_id: input.savedPackage.id,
+			baseline_published_commit: approval.baseCommit,
+			credential_needs_approval_request_id: approval.id,
+			...(uploadedBuildId
+				? { publish_build_id: uploadedBuildId }
+				: { context: 'cloud' }),
+		},
+	})
+	if (outcome.kind === 'failed') {
+		reportHandledError(
+			'dispatch-credential-needs-approval-publish',
+			outcome.error,
 		)
-	} catch (error) {
-		if (isArtifactsHeadChangedBeforePublishMessage(getErrorMessage(error))) {
-			return await supersede()
-		}
-		if (
-			uploadedBuildId &&
-			isPublishComputeLimitMessage(getErrorMessage(error))
-		) {
-			return { ok: false, status: 400, error: getErrorMessage(error) }
-		}
-		throw error
-	}
-	switch (result.status) {
-		case 'published':
-		case 'already_published': {
-			if (uploadedBuildId) {
-				const { rebuildPublishedPackageArtifactsViaRepoSession } =
-					await import('#mcp/capabilities/repo/package-artifact-rebuild.ts')
-				const userId = ownerIdFromStored(input.ownerUserId)
-				try {
-					await rebuildPublishedPackageArtifactsViaRepoSession({
-						env: input.env,
-						rpcSessionId: sessionId,
-						sourceId: source.id,
-						userId,
-						publishedCommit: approval.pendingCommit,
-						baseUrl,
-						uploadedBuild: { buildId: uploadedBuildId },
-					})
-				} catch (error) {
-					const message = getErrorMessage(error)
-					if (!isPublishComputeLimitMessage(message) && !isUserCodeError(error))
-						throw error
-					const { settleFailedPublishRebuild } =
-						await import('#mcp/capabilities/repo/settle-failed-publish-rebuild.ts')
-					await settleFailedPublishRebuild({
-						env: input.env,
-						baseUrl,
-						ownerUserId: userId,
-						packageId: input.savedPackage.id,
-						sourceId: source.id,
-						failedCommit: approval.pendingCommit,
-						sentryScope:
-							'package-approval.restore-after-upload-finalize-failure',
-					})
-					return { ok: false, status: 400, error: message }
-				}
-			}
-			return await approved()
-		}
-		case 'not_fast_forward':
-			return await supersede()
-		case 'checks_failed':
-			return {
-				ok: false,
-				status: 400,
-				error:
-					'Publish checks failed for this commit. Fix the package and publish again.',
-			}
-		case 'protected':
-		case 'approval_required':
-			return { ok: false, status: 409, error: result.message }
-		default: {
-			const exhaustive: never = result
-			throw new Error(`Unknown publish status: ${String(exhaustive)}`)
+		return {
+			ok: false,
+			status: 503,
+			error: 'Could not queue the approved publish. Try approving again.',
 		}
 	}
+	return { ok: true, publishWorkflowId: outcome.handle.workflow_id }
 }
 
 export type ApproveWentPublicResult =

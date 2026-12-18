@@ -45,6 +45,10 @@ export function createFakeRunLogNamespace() {
 					idempotencyKey: string
 					bindingName?: string | null
 				}) => Promise<WorkflowProjectionRecord | null>
+				findWorkflowProjectionByBindingIdempotencyKey: (input: {
+					idempotencyKey: string
+					bindingName: string
+				}) => Promise<WorkflowProjectionRecord | null>
 				listWorkflowProjections: (input: {
 					limit?: number | null
 					cursor?: string | null
@@ -143,6 +147,19 @@ export function createFakeRunLogNamespace() {
 							(input.bindingName
 								? row.bindingName === input.bindingName
 								: true),
+					)
+					.sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+				return matches[0] ?? null
+			},
+			async findWorkflowProjectionByBindingIdempotencyKey(input: {
+				idempotencyKey: string
+				bindingName: string
+			}) {
+				const matches = [...projections.values()]
+					.filter(
+						(row) =>
+							row.idempotencyKey === input.idempotencyKey &&
+							row.bindingName === input.bindingName,
 					)
 					.sort((left, right) => right.createdAt.localeCompare(left.createdAt))
 				return matches[0] ?? null

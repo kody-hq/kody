@@ -11,6 +11,8 @@ import type * as HeldForApprovalPublishStatusModule from './held-for-approval-pu
 import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
 
 import type { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
+import type * as ApprovalRequestsRepoModule from '#worker/package-capabilities/approval-requests-repo.ts'
+import { credentialNeedsApprovalCredentialId } from '#worker/credentials/durable-credential-needs-approval.ts'
 
 // These fixtures have no owner or package rows, so no profile package exists.
 vi.mock('#worker/package-app-profile-host.ts', () => ({
@@ -31,6 +33,8 @@ vi.mock('#worker/package-capabilities/serving-commit-advance.ts', async () => {
 })
 
 const mockModule = vi.hoisted(() => ({
+	getPackageApprovalRequest: vi.fn(),
+	resolvePackageApprovalRequest: vi.fn(),
 	notePackageAppPublishRequester: vi.fn(async (_input: unknown) => {}),
 	loadHeldForApproval: vi.fn(
 		async (..._args: Array<unknown>): Promise<unknown> => null,
@@ -61,6 +65,17 @@ const mockModule = vi.hoisted(() => ({
 		throw new Error('published source unavailable in unit test')
 	}),
 }))
+
+vi.mock(
+	'#worker/package-capabilities/approval-requests-repo.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<typeof ApprovalRequestsRepoModule>()),
+		getPackageApprovalRequest: (...args: Array<unknown>) =>
+			mockModule.getPackageApprovalRequest(...args),
+		resolvePackageApprovalRequest: (...args: Array<unknown>) =>
+			mockModule.resolvePackageApprovalRequest(...args),
+	}),
+)
 
 vi.mock('#worker/package-registry/service.ts', () => ({
 	refreshSavedPackageProjection: (...args: Array<unknown>) =>
@@ -1016,6 +1031,86 @@ test('durable re-entry rejects a Git HEAD different from the enqueued commit', a
 	).rejects.toThrow(/Artifacts HEAD moved from "commit-new" to "commit-newer"/)
 	expect(mockModule.publishFromExternalRef).not.toHaveBeenCalled()
 })
+
+test.each(['published', 'checks_failed', 'untrusted', 'moved HEAD'])(
+	'approved external publish settles the approval only after its durable attempt (%s)',
+	async (scenario) => {
+		setupDefaultMocks({
+			head: scenario === 'moved HEAD' ? 'commit-other' : 'commit-new',
+			publish:
+				scenario === 'checks_failed'
+					? {
+							status: 'checks_failed',
+							failed_checks: [],
+							manifest: null,
+							run_id: 'checks',
+						}
+					: publishedResult(),
+		})
+		const ctx = createContext('background')
+		if (scenario !== 'untrusted' && ctx.callerContext.request) {
+			ctx.callerContext.request.credential.kind = 'session'
+			ctx.callerContext.request.credential.id =
+				credentialNeedsApprovalCredentialId('approval-1')
+		}
+		mockModule.getPackageApprovalRequest.mockResolvedValue({
+			id: 'approval-1',
+			reason: 'credential_needs_changed',
+			status: 'pending',
+			baseCommit: 'commit-old',
+			pendingCommit: 'commit-new',
+			requestedByUserId: 'person-publisher',
+			details: {
+				externalPublish: {
+					allowForce: true,
+					destructiveOverwriteConfirmed: true,
+				},
+			},
+		})
+		const attempt = publishExternalPushCapability.handler(
+			{
+				package_id: 'package-1',
+				baseline_published_commit: 'commit-old',
+				expected_head: 'commit-new',
+				credential_needs_approval_request_id: 'approval-1',
+			},
+			ctx,
+		)
+		if (scenario === 'untrusted' || scenario === 'moved HEAD') {
+			await expect(attempt).rejects.toThrow(
+				scenario === 'untrusted'
+					? 'credential approval is no longer available'
+					: 'Artifacts HEAD moved',
+			)
+			expect(mockModule.publishFromExternalRef).not.toHaveBeenCalled()
+		} else {
+			await expect(attempt).resolves.toMatchObject({ status: scenario })
+			expect(mockModule.publishFromExternalRef).toHaveBeenCalledWith(
+				expect.objectContaining({
+					expectedHead: 'commit-new',
+					expectedPublishedCommit: 'commit-old',
+					credentialNeedsApproved: true,
+					requestedByUserId: 'person-publisher',
+					allowForce: true,
+					destructiveOverwriteConfirmed: true,
+					rebuildPackageArtifacts: false,
+				}),
+			)
+		}
+		if (scenario === 'published' || scenario === 'moved HEAD') {
+			expect(mockModule.resolvePackageApprovalRequest).toHaveBeenCalledWith(
+				ctx.env.APP_DB,
+				{
+					id: 'approval-1',
+					status: scenario === 'published' ? 'approved' : 'superseded',
+					resolvedByUserId: 'user-1',
+				},
+			)
+		} else {
+			expect(mockModule.resolvePackageApprovalRequest).not.toHaveBeenCalled()
+		}
+	},
+)
 
 test('an external publish superseded during artifact rebuild cannot report success', async () => {
 	setupDefaultMocks({ publish: publishedResult(), targets: [moduleTarget] })

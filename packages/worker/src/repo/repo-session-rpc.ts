@@ -282,6 +282,7 @@ export type RepoSessionRpc = {
 		newCommit: string
 		branch?: string
 		expectedHead?: string | null
+		expectedPublishedCommit?: string | null
 		allowForce?: boolean
 		destructiveOverwriteConfirmed?: boolean
 		baseUrl?: string

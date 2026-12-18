@@ -263,6 +263,9 @@ export async function finalizePublishedEntitySource(
 				attempt,
 				previousCommit: previousPublishedCommit,
 				previousAssetsDigest: input.source.pending_assets_digest,
+				previousServedAssetsDigest: input.source.assets_manifest_digest ?? null,
+				previousServingCommit: input.source.serving_commit ?? null,
+				previousHeldCommit: input.source.held_commit ?? null,
 				manifestPath: input.source.manifest_path,
 				sourceRoot: input.source.source_root,
 				externalCheckUntil: input.source.external_check_until,
@@ -470,6 +473,7 @@ export async function publishFromExternalRef(input: {
 	restoringLiveTree?: boolean
 	/** The owner approved this commit's credential needs (or a platform rewrite). */
 	credentialNeedsApproved?: boolean
+	expectedPublishedCommit?: string | null
 	refuseCredentialNeedsApproval?: boolean
 	requirePackageDocs?: boolean
 
@@ -495,6 +499,15 @@ export async function publishFromExternalRef(input: {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.user_id !== input.userId) {
 		throw new McpCallerError('Repo source was not found for this user.')
+	}
+	if (
+		input.expectedPublishedCommit !== undefined &&
+		source.published_commit !== input.expectedPublishedCommit &&
+		source.published_commit !== input.newCommit
+	) {
+		throw new McpCallerError(
+			'The published version changed since this publish was paused. Publish again to request approval.',
+		)
 	}
 	if (source.entity_kind === 'repo') {
 		throw new Error(
