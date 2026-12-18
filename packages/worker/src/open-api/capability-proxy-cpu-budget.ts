@@ -29,15 +29,13 @@ export type CapabilityProxyCpuBudgetRoute =
 	| 'app_fetch'
 	| 'org_host'
 
-export type CapabilityProxyCpuBudgetDenyEntry = {
+type CapabilityProxyCpuBudgetDenyEntry = {
 	retryAt: number
 	cpuMsInWindow: number
 	openedAt: number
 }
 
-export function formatOrgCpuBudgetExceededMessage(
-	retryAfterSeconds: number,
-): string {
+function formatOrgCpuBudgetExceededMessage(retryAfterSeconds: number): string {
 	const safeSeconds = Math.max(1, Math.ceil(retryAfterSeconds))
 	const unit = safeSeconds === 1 ? 'second' : 'seconds'
 	return `This organization's capability proxy CPU budget (5 CPU-seconds per minute) was temporarily exceeded. Retry after ${safeSeconds} ${unit}.`

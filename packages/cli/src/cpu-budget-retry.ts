@@ -8,7 +8,7 @@
  */
 
 export const orgCpuBudgetExceededErrorCode = 'org_cpu_budget_exceeded'
-export const defaultCpuBudgetMaxTotalWaitMs = 30_000
+const defaultCpuBudgetMaxTotalWaitMs = 30_000
 const fallbackInitialDelayMs = 1_000
 const fallbackMaxDelayMs = 10_000
 const jitterFraction = 0.25
@@ -54,10 +54,7 @@ export function computeCpuBudgetBackoffMs(input: {
 	return baseMs + Math.round(baseMs * jitterFraction * rand)
 }
 
-export function sleepWithAbort(
-	ms: number,
-	signal?: AbortSignal,
-): Promise<void> {
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
 	if (signal?.aborted) {
 		return Promise.reject(
 			signal.reason instanceof Error
