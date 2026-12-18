@@ -1,3 +1,4 @@
+import type { McpToolNames } from './mcp-tools.ts'
 import { withLanding } from '../secrets/echo-redaction.ts'
 import { createDynamicWorkerCompatibilityOptions } from '../dynamic-worker-compatibility.ts'
 import { createStableDynamicWorkerId } from '../mcp/dynamic-worker-id.ts'
@@ -33,6 +34,20 @@ async function loadOrgHost(loader: WorkerLoader, orgId: string) {
 		throw new Error('Org host identity mismatch.')
 	return {
 		orgId,
+		inspectBatchQueries: (
+			queries: Array<string | null>,
+		): Promise<ReturnType<OrgHost['inspectBatchQueries']>> =>
+			entry.inspectBatchQueries(orgId, queries),
+		inspectWorkflowParams: (
+			params: Record<string, unknown>,
+		): Promise<ReturnType<OrgHost['inspectWorkflowParams']>> =>
+			entry.inspectWorkflowParams(orgId, params),
+		selectMcpTool: (
+			servers: Array<McpToolNames>,
+			serverName: string,
+			toolName: string,
+		): Promise<ReturnType<OrgHost['selectMcpTool']>> =>
+			entry.selectMcpTool(orgId, servers, serverName, toolName),
 		inspectSlackJson: async (response: Response) => {
 			const landing = { url: response.url, redirected: response.redirected }
 			const result = await entry.inspectSlackJson(orgId, response)

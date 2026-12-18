@@ -322,10 +322,15 @@ The [org host](../../../packages/worker/src/org-host/loader.ts) uses a separate
 compatibility settings and bundled worker source determine reuse. Only the org
 ID lives in the cached environment. Proxy fetch responses and the values needed
 for echo redaction arrive per invocation. The org host also inspects Slack JSON
-responses for authentication failures. Origin retains the original request,
-checks the destination, and runs refresh and retry together. The host has no
-outbound access, database binding, credential store, tenant usage tail or
-worker-day claim. The proxy and gateway still meter API and outbound calls.
+responses for authentication failures. For local execution it selects MCP tools
+from names, checks package SQL batch syntax without bound parameters and
+measures workflow JSON parameters before reservation. Origin verifies the
+selected tool against the authorized snapshot. Resource services retain the
+original inputs, commit once and return results and errors directly to the
+proxy. Origin retains the original request, checks the destination, and runs
+refresh and retry together. The host has no outbound access, database binding,
+credential store, tenant usage tail or worker-day claim. The proxy and gateway
+still meter API and outbound calls.
 [The workerd test](../../../tools/org-host.node.test.ts) checks the bindings,
 org boundary and returned bytes. Run `node tools/benchmark-org-host.ts` for heap
 snapshots and cold and warm request times.

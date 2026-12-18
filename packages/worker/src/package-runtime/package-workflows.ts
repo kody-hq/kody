@@ -1,3 +1,4 @@
+import type { OrgHostClient } from '../org-host/loader.ts'
 import { narrowStoredRole } from '#worker/orgs/admin-role-rules.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { recordServerTiming } from '#worker/request-context.ts'
@@ -688,6 +689,18 @@ function normalizeRunAt(runAt: string | Date | undefined) {
 	return date.toISOString()
 }
 
+function checkWorkflowParamsSize(bytes: number) {
+	if (
+		!Number.isSafeInteger(bytes) ||
+		bytes < 0 ||
+		bytes > maxPackageWorkflowParamsJsonBytes
+	) {
+		throw new Error(
+			`workflow params must be ${maxPackageWorkflowParamsJsonBytes} bytes or less when serialized.`,
+		)
+	}
+}
+
 export function normalizePackageWorkflowParams(
 	params: PackageWorkflowParams | null | undefined,
 ) {
@@ -696,14 +709,7 @@ export function normalizePackageWorkflowParams(
 		throw new Error('workflow params must be a JSON object when provided.')
 	}
 	const paramsJson = JSON.stringify(params)
-	if (
-		new TextEncoder().encode(paramsJson).byteLength >
-		maxPackageWorkflowParamsJsonBytes
-	) {
-		throw new Error(
-			`workflow params must be ${maxPackageWorkflowParamsJsonBytes} bytes or less when serialized.`,
-		)
-	}
+	checkWorkflowParamsSize(new TextEncoder().encode(paramsJson).byteLength)
 	const normalized = JSON.parse(paramsJson) as unknown
 	if (
 		!normalized ||
@@ -770,7 +776,7 @@ function createInlineWorkflowPayload(input: {
 }): DynamicCallableWorkflowPayload {
 	const runAt = normalizeRunAt(input.runAt)
 	const idempotencyKey = normalizeWorkflowIdempotencyKey(input.idempotencyKey)
-	const params = normalizePackageWorkflowParams(input.params)
+	const params = input.params ?? undefined
 	const packageContext = input.packageContext ?? null
 	const enqueuedCommit = packageContext
 		? input.enqueuedCommit?.trim() || null
@@ -814,7 +820,7 @@ function createDynamicPackageWorkflowPayload(input: {
 }): DynamicCallableWorkflowPayload {
 	const runAt = normalizeRunAt(input.runAt)
 	const idempotencyKey = normalizeWorkflowIdempotencyKey(input.idempotencyKey)
-	const params = normalizePackageWorkflowParams(input.params)
+	const params = input.params ?? undefined
 	const enqueuedCommit = input.enqueuedCommit?.trim() || null
 	const pinned = input.sourceRevision === 'pinned'
 	if (pinned && !enqueuedCommit) {
@@ -1412,7 +1418,42 @@ function assertWorkflowCreateBodyShape(body: PackageWorkflowCreateInput): {
 	return { code, exportName }
 }
 
+type InspectWorkflowParams = (
+	params: PackageWorkflowParams,
+) => Promise<
+	Awaited<ReturnType<OrgHostClient['inspectWorkflowParams']>> | undefined
+>
+
+// Only called for JSON inputs from the capability proxy. Keep the original
+// values on origin. The inspector can neither replace the payload nor commit.
+async function prepareWorkflowFields(
+	body: PackageWorkflowCreateInput,
+	inspect?: InspectWorkflowParams,
+) {
+	const runAt = normalizeRunAt(body.runAt)
+	const idempotencyKey = normalizeWorkflowIdempotencyKey(body.idempotencyKey)
+	const params = body.params
+	if (
+		inspect &&
+		params &&
+		typeof params === 'object' &&
+		!Array.isArray(params)
+	) {
+		const result = await inspect(params)
+		if (result) {
+			checkWorkflowParamsSize(result.bytes)
+			if (!result.needsNormalization) return { runAt, idempotencyKey, params }
+		}
+	}
+	return {
+		runAt,
+		idempotencyKey,
+		params: normalizePackageWorkflowParams(params),
+	}
+}
+
 async function resolveWorkflowPayload(input: {
+	inspectWorkflowParams?: InspectWorkflowParams
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	packageContext?: {
@@ -1441,9 +1482,7 @@ async function resolveWorkflowPayload(input: {
 			enqueuedCommit: input.enqueuedCommit,
 			workflowName: input.body.workflowName,
 			code,
-			idempotencyKey: input.body.idempotencyKey,
-			runAt: input.body.runAt,
-			params: input.body.params,
+			...(await prepareWorkflowFields(input.body, input.inspectWorkflowParams)),
 			lineage: input.lineage,
 			safeToRepeat: input.body.safeToRepeat === true,
 		})
@@ -1484,9 +1523,7 @@ async function resolveWorkflowPayload(input: {
 		sourceId: savedPackage.sourceId,
 		workflowName: input.body.workflowName,
 		exportName: exportName ?? '',
-		idempotencyKey: input.body.idempotencyKey,
-		runAt: input.body.runAt,
-		params: input.body.params,
+		...(await prepareWorkflowFields(input.body, input.inspectWorkflowParams)),
 		lineage: input.lineage,
 		enqueuedCommit,
 		sourceRevision,
@@ -1536,6 +1573,7 @@ async function resolveWorkflowExecution(input: {
 }
 
 export async function createDynamicCallableWorkflow(input: {
+	inspectWorkflowParams?: InspectWorkflowParams
 	env: Pick<Env, 'APP_DB' | 'DYNAMIC_CALLABLE_WORKFLOWS' | 'RUN_LOG'>
 	userId: OwnerId
 	userEmail?: string | null

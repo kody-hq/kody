@@ -1,3 +1,4 @@
+import { storageSqlBatchQueryIssue } from '@kody-internal/shared/storage-sql-batch.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { EntitlementLimitError } from '#worker/entitlements/errors.ts'
@@ -655,4 +656,46 @@ test('only a single CREATE TABLE IF NOT EXISTS that stores no rows skips the wri
 		expect(isIdempotentStorageSqlDdl(query)).toBe(false)
 		expect(storageSqlNeedsWriteEntitlement(query)).toBe(true)
 	}
+})
+
+test('batch inspection receives no bound parameters and cannot replay a committed write', async () => {
+	clearCalls()
+	const query = 'CREATE TABLE IF NOT EXISTS notes (id INTEGER)'
+	const result: Array<never> = []
+	const sqlBatchWithinLimit = vi.fn(async () => ({
+		withinLimit: true as const,
+		result,
+		databaseBytes: 128,
+		previousDatabaseBytes: 64,
+	}))
+	const inspectBatchQueries = vi.fn(async (queries: Array<string | null>) =>
+		queries.map(storageSqlBatchQueryIssue),
+	)
+	const run = (statements: unknown) =>
+		writeStorageSqlBatchWithinEntitlement({
+			env: createEstimateEnv(),
+			email: null,
+			userId: ownerIdFromStored('user-1'),
+			storageId: 'bucket-a',
+			statements,
+			runner: { sqlBatchWithinLimit },
+			inspectBatchQueries,
+		})
+	const failure = new Error('disconnect')
+	inspectBatchQueries.mockRejectedValueOnce(failure)
+	await expect(run([{ query }])).rejects.toBe(failure)
+	await expect(
+		run([{ query: 'select 1', params: [{}] }, { query: 'commit' }]),
+	).rejects.toThrow('statement index 0: storage.sql params')
+	await expect(run([{ query: 'commit' }])).rejects.toThrow(
+		'statement index 0: Transaction control',
+	)
+	expect(sqlBatchWithinLimit).not.toHaveBeenCalled()
+	const statements = [{ query }, { query: 'SELECT ?', params: ['private'] }]
+	expect(await run(statements)).toBe(result)
+	expect(inspectBatchQueries).toHaveBeenLastCalledWith([query, 'SELECT ?'])
+	expect(sqlBatchWithinLimit).toHaveBeenCalledExactlyOnceWith({
+		statements: [{ query, params: [] }, statements[1]],
+		maxDatabaseBytes: Number.MAX_SAFE_INTEGER,
+	})
 })
