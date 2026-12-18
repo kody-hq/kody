@@ -1,6 +1,7 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadPublicTreeFiles } from '#app/package-files-data.ts'
 import { readArtifactTreeAtCommit } from '#worker/repo/artifact-file.ts'
+import { omitKodyIgnoredFiles } from '#worker/repo/kodyignore.ts'
 
 /** Compare what publish retains on both sides of the diff. A pending commit
  * normally has no stored snapshot. Use the same pinned, filtered read as the
@@ -27,7 +28,11 @@ export async function loadPublishComparison(input: {
 			pinnedCommit: commit,
 		})
 		if (Object.keys(publicTree.files).length > 0) {
-			return { files: publicTree.files, resolved: true }
+			// Older and authoring snapshots can still contain ignored inputs.
+			return {
+				files: omitKodyIgnoredFiles(publicTree.files, input.sourceRoot),
+				resolved: true,
+			}
 		}
 		if (!input.sourceRepoId) return { files: {}, resolved: false }
 		try {

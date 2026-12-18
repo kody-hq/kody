@@ -15,10 +15,19 @@ export function createKodyIgnoreMatcher(
 	content: string | null | undefined,
 ): ((relativePath: string) => boolean) | null {
 	if (content == null || content.trim() === '') return null
-	const matcher = ignore().add(content)
+	let matcher = ignore().add(content)
+	let cachedPaths = 0
 	return (relativePath) => {
 		const path = relativePath.replace(/^\/+/, '')
 		if (path === '' || neverIgnored.has(path)) return false
+		// ignore caches each tested path and its parents, including ignored
+		// inputs. Reuse the compiled rules with a fresh result cache so a
+		// paginated Git walk doesn't keep the entire tree alive.
+		if (cachedPaths === 1000) {
+			matcher = ignore().add(matcher)
+			cachedPaths = 0
+		}
+		cachedPaths++
 		try {
 			return matcher.ignores(path)
 		} catch {
@@ -74,7 +83,7 @@ export function partitionKodyIgnoredFiles<Value>(
 		sourceRoot,
 	})
 	if (!ignoredPath) return { kept: files, ignoredPaths: [] }
-	const kept: Record<string, Value> = {}
+	const kept: Record<string, Value> = Object.create(null)
 	const ignoredPaths: Array<string> = []
 	for (const [path, value] of Object.entries(files)) {
 		const ignored = ignoredPath(path)

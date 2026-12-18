@@ -5,6 +5,8 @@ import {
 	resolveExistingArtifactSourceRepo,
 } from './artifacts.ts'
 import { collectArtifactPublishFiles } from './artifact-publish-source.ts'
+import { cloneExternalPublishWorkspace } from './external-publish-clone.ts'
+import { omitKodyIgnoredFiles } from './kodyignore.ts'
 import {
 	readArtifactObject,
 	readPinnedArtifactCommit,
@@ -198,13 +200,29 @@ export async function readArtifactTreeAtCommit(input: {
 			repoId: input.repoId,
 			commit: input.commit,
 		})
-		return snapshot?.files ?? null
+		if (!snapshot) return null
+		return input.publishSourceRoot === undefined
+			? snapshot.files
+			: omitKodyIgnoredFiles(snapshot.files, input.publishSourceRoot)
 	}
 
 	const token = await withDeadline(
 		{ label: 'artifacts.create_token', timeoutMs: outboundTimeoutMs.artifacts },
 		() => repo.createToken('read', 300),
 	)
+	if (input.publishSourceRoot !== undefined) {
+		// Git-only remotes use the same bounded clone and ignore rules as
+		// publish. A general repository browser still needs the full tree.
+		const clone = await cloneExternalPublishWorkspace({
+			remote: info.remote,
+			token: token.plaintext,
+			branch: info.defaultBranch ?? 'main',
+			checkoutCommit: input.commit,
+		})
+		await clone.releaseGitObjects()
+		return (await clone.collectFiles({ sourceRoot: input.publishSourceRoot }))
+			.files
+	}
 	const remote = buildAuthenticatedArtifactsRemote({
 		remote: info.remote,
 		token: token.plaintext,

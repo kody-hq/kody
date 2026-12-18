@@ -10,6 +10,7 @@ import {
 	type ArtifactTreeItem,
 } from './artifact-objects.ts'
 import {
+	ignoredDeclarationDetailLimit,
 	repoChecksSourceMaxFiles,
 	repoChecksSourceMaxTotalBytes,
 } from './publish-source-limits.ts'
@@ -139,6 +140,22 @@ test('pages past thousands of tracked assets without fetching them, including be
 	expect(objects.readFile).not.toHaveBeenCalled()
 })
 
+test('a large ignored declaration tree only contributes bounded diagnostic hints', async () => {
+	const { objects, collect } = fixture([
+		{ path: '.kodyignore', data: 'generated/\n' },
+		...Array.from({ length: 2500 }, (_, i) => ({
+			path: `generated/${i}.d.ts`,
+			size: 1,
+		})),
+		{ path: 'package.json', data: '{}' },
+	])
+	const { files, ignoredPaths } = await collect()
+	expect(ignoredPaths).toHaveLength(ignoredDeclarationDetailLimit + 1)
+	expect(ignoredPaths[0]).toBe('generated/0.d.ts')
+	expect(Object.keys(files)).toEqual(['.kodyignore', 'package.json'])
+	expect(objects.readBlob).toHaveBeenCalledTimes(2)
+})
+
 test('uses only the nested root ignore file, preserving other paths and resolving links in the pinned tree', async () => {
 	const { collect } = fixture([
 		{ path: '.kodyignore', data: '**' },
@@ -206,6 +223,29 @@ test('reuses pinned metadata when a link traverses the same directory hundreds o
 	expect((await collect()).files.alias).toBe('export default 1')
 	// One ignore lookup, two complete two-page lookups and the recursive walk.
 	expect(objects.readTree).toHaveBeenCalledTimes(7)
+})
+
+test('shares directory pagination across hundreds of different link targets', async () => {
+	const { collect, objects } = fixture([
+		{ path: '.kodyignore', data: 'ignored-*\n' },
+		...Array.from({ length: 2000 }, (_, i) => ({ path: 'ignored-art-' + i })),
+		...Array.from({ length: 900 }, (_, i) => ({
+			path: 'ignored-value-' + i,
+			data: 'target ' + i,
+		})),
+		...Array.from({ length: 900 }, (_, i) => ({
+			path: 'alias-' + i,
+			type: 'symlink' as const,
+			data: 'ignored-value-' + (899 - i),
+		})),
+	])
+	const { files } = await collect()
+	expect(Object.keys(files)).toHaveLength(901)
+	expect(files['alias-0']).toBe('target 899')
+	expect(files['alias-899']).toBe('target 0')
+	// 15 batches of metadata, at most three pages each, plus discovery.
+	expect(objects.readTree.mock.calls.length).toBeLessThanOrEqual(50)
+	expect(objects.readBlob).toHaveBeenCalledTimes(1801)
 })
 
 test('bounds symlink reads even without a size in the tree listing', async () => {

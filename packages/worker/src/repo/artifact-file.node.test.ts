@@ -8,6 +8,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
 	addRemote: vi.fn(),
+	cloneExternalPublishWorkspace: vi.fn(),
 	fetch: vi.fn(),
 	init: vi.fn(),
 	readBlob: vi.fn(),
@@ -20,6 +21,9 @@ const mocks = vi.hoisted(() => ({
 	readArtifactSourceSnapshot: vi.fn(),
 }))
 
+vi.mock('./external-publish-clone.ts', () => ({
+	cloneExternalPublishWorkspace: mocks.cloneExternalPublishWorkspace,
+}))
 vi.mock('./isomorphic-git-lazy.ts', () => ({
 	loadIsomorphicGit: async () => ({
 		git: {
@@ -198,6 +202,38 @@ test('readArtifactTreeAtCommit walks the fetched commit tree', async () => {
 	expect(mocks.fetch).toHaveBeenCalledWith(
 		expect.objectContaining({ ref: treeCommit, depth: 1 }),
 	)
+})
+
+test('publish reads filter the nested root on Git-only and snapshot-only remotes', async () => {
+	mockArtifactRepo()
+	const input = {
+		env: {} as Env,
+		repoId: 'package-1',
+		commit: treeCommit,
+		publishSourceRoot: '/pkg',
+	}
+	const files = {
+		'pkg/.kodyignore': 'art/',
+		'pkg/index.ts': 'ok',
+		'art/other.jpg': 'kept',
+	}
+	const collectFiles = vi.fn(async () => ({ files }))
+	const releaseGitObjects = vi.fn()
+	mocks.cloneExternalPublishWorkspace.mockResolvedValueOnce({
+		collectFiles,
+		releaseGitObjects,
+	})
+	await expect(readArtifactTreeAtCommit(input)).resolves.toEqual(files)
+	expect(mocks.cloneExternalPublishWorkspace).toHaveBeenCalledWith(
+		expect.objectContaining({ branch: 'main', checkoutCommit: treeCommit }),
+	)
+	expect(releaseGitObjects).toHaveBeenCalledBefore(collectFiles)
+	expect(collectFiles).toHaveBeenCalledWith({ sourceRoot: '/pkg' })
+	mocks.isSnapshotOnlyArtifactsRemote.mockReturnValueOnce(true)
+	mocks.readArtifactSourceSnapshot.mockResolvedValueOnce({
+		files: { ...files, 'pkg/art/original.png': 'ignored' },
+	})
+	await expect(readArtifactTreeAtCommit(input)).resolves.toEqual(files)
 })
 
 test('readArtifactTreeAtCommit returns null when a loopback snapshot is missing', async () => {

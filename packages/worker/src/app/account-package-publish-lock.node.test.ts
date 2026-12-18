@@ -350,7 +350,13 @@ test('approve-publish resolves HEAD, missing published, and missing HEAD diffs',
 		fromListingSnapshot: boolean
 	}> => ({
 		files:
-			input.commit === publishedCommit ? { 'README.md': '# published\n' } : {},
+			input.commit === publishedCommit
+				? {
+						'README.md': '# published\n',
+						'packages/nested/.kodyignore': 'art/',
+						'packages/nested/art/old.png': 'ignored snapshot input',
+					}
+				: {},
 		fromListingSnapshot: false,
 	})
 	mockModule.writablePackage = unlockedPackage
@@ -361,7 +367,12 @@ test('approve-publish resolves HEAD, missing published, and missing HEAD diffs',
 	mockModule.loadPublicTreeFiles.mockImplementation(publishedReadmeTree)
 	mockModule.readArtifactTreeAtCommit.mockImplementation(
 		async (input: { commit: string }): Promise<Record<string, string>> =>
-			input.commit === pendingCommit ? { 'README.md': '# head\n' } : {},
+			input.commit === pendingCommit
+				? {
+						'README.md': '# head\n',
+						'packages/nested/.kodyignore': 'art/',
+					}
+				: {},
 	)
 
 	const fromArtifacts = await loadApproveOk(pendingCommit)

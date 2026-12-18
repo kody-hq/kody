@@ -3,6 +3,7 @@ import {
 	maxRepoSourceFileBytes,
 } from './large-file-policy.ts'
 import { publishSourceSizeLimitBuildAdvice } from './isolated-runner-limit-message.ts'
+import { isTypeDeclarationFilePath } from '#worker/package-runtime/static-kody-imports.ts'
 import {
 	formatBytes,
 	formatHintList,
@@ -13,6 +14,18 @@ import {
 export const externalPublishSnapshotMaxTotalBytes = 32 * 1024 * 1024
 export const repoChecksSourceMaxFiles = 2_000
 export const repoChecksSourceMaxTotalBytes = 15 * 1024 * 1024
+
+// Ignored declarations are only diagnostic hints. Keep one path beyond
+// the detail limit to signal a summary without staging the whole path list.
+export const ignoredDeclarationDetailLimit = 256
+
+export function noteIgnoredDeclaration(paths: Array<string>, path: string) {
+	if (
+		paths.length <= ignoredDeclarationDetailLimit &&
+		isTypeDeclarationFilePath(path)
+	)
+		paths.push(path)
+}
 
 export function buildExternalPublishSnapshotTooLargeMessage(input: {
 	totalBytes: number

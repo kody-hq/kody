@@ -109,6 +109,8 @@ import {
 	type RepoCheckStep,
 } from './isolated-runner-limit-message.ts'
 import {
+	ignoredDeclarationDetailLimit,
+	noteIgnoredDeclaration,
 	publishSourceLimitMessage,
 	repoChecksSourceMaxFiles,
 	repoChecksSourceMaxTotalBytes,
@@ -1379,15 +1381,24 @@ function formatKodyIgnoredDeclarationNote(input: {
 	const hasTsconfig = Object.keys(input.sourceFiles).some((path) =>
 		/(?:^|\/)tsconfig(?:\.[^/]*)?\.json$/.test(path),
 	)
+	const references = hasTsconfig
+		? []
+		: Object.entries(input.sourceFiles).filter(
+				([sourcePath, source]) =>
+					scannableModuleFilePattern.test(sourcePath) &&
+					source.includes('/// <reference'),
+			)
+	if (!hasTsconfig && !references.length) return null
+	if (input.ignored.length > ignoredDeclarationDetailLimit) {
+		return (
+			`Warning: \`.kodyignore\` excludes more than ${ignoredDeclarationDetailLimit} declaration files, including \`${input.ignored[0]}\`. ` +
+			'The typecheck runs without them. Keep any declarations needed by `tsconfig.json` or a `/// <reference>` by adding negations to `.kodyignore`.'
+		)
+	}
 	const referenced = input.ignored.filter((path) => {
 		if (hasTsconfig) return true
 		const fileName = path.split('/').pop() ?? path
-		return Object.entries(input.sourceFiles).some(
-			([sourcePath, source]) =>
-				scannableModuleFilePattern.test(sourcePath) &&
-				source.includes('/// <reference') &&
-				source.includes(fileName),
-		)
+		return references.some(([, source]) => source.includes(fileName))
 	})
 	if (referenced.length === 0) return null
 	const shown = referenced
@@ -1934,11 +1945,8 @@ export async function runRepoChecks(input: {
 		for await (const [path, content, fileBytes] of workspaceFilesForSnapshot({
 			workspace: input.workspace,
 			root: sourceRoot,
-			onKodyIgnored: (path) => {
-				if (isTypeDeclarationFilePath(path)) {
-					kodyIgnoredDeclarationFiles.push(path)
-				}
-			},
+			onKodyIgnored: (path) =>
+				noteIgnoredDeclaration(kodyIgnoredDeclarationFiles, path),
 		})) {
 			fileCount++
 			totalBytes += fileBytes

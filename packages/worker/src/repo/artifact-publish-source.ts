@@ -1,7 +1,6 @@
-import { resolvePinnedGitFile } from '@kody-internal/shared/pinned-git-file.ts'
+import { resolvePinnedGitFiles } from '@kody-internal/shared/pinned-git-file.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import { isTypeDeclarationFilePath } from '#worker/package-runtime/static-kody-imports.ts'
 import {
 	artifactTreeEntries,
 	readArtifactObject,
@@ -16,6 +15,7 @@ import {
 import {
 	buildExternalPublishSnapshotTooLargeMessage,
 	externalPublishSnapshotMaxTotalBytes,
+	noteIgnoredDeclaration,
 	publishSourceLimitMessage,
 } from './publish-source-limits.ts'
 
@@ -24,14 +24,39 @@ type PinnedTree = {
 	commit: ArtifactsCommitMetadata
 }
 
-async function findEntry(tree: PinnedTree, path: string) {
-	const directory = path.slice(0, Math.max(0, path.lastIndexOf('/')))
-	for await (const entry of artifactTreeEntries(tree.objects, tree.commit, {
-		directory,
-	})) {
-		if (entry.path === path) return entry
+/** Look up only the requested paths, sharing one directory scan across
+ * distinct targets. Keep a small cache for repeated components like a/../a. */
+function createLookup({ objects, commit }: PinnedTree) {
+	const cache = new Map<string, ArtifactTreeItem>()
+	return async (paths: ReadonlySet<string>) => {
+		const found = new Map<string, ArtifactTreeItem>()
+		const directories = new Map<string, Set<string>>()
+		for (const path of paths) {
+			const cached = cache.get(path)
+			if (cached) {
+				found.set(path, cached)
+				continue
+			}
+			const directory = path.slice(0, Math.max(0, path.lastIndexOf('/')))
+			const names = directories.get(directory) ?? new Set<string>()
+			names.add(path)
+			directories.set(directory, names)
+		}
+		for (const [directory, names] of directories) {
+			for await (const entry of artifactTreeEntries(objects, commit, {
+				directory,
+			})) {
+				if (!names.delete(entry.path)) continue
+				found.set(entry.path, entry)
+				if (entry.path.length <= 4096) {
+					if (cache.size >= 128) cache.delete(cache.keys().next().value!)
+					cache.set(entry.path, entry)
+				}
+				if (!names.size) break
+			}
+		}
+		return found
 	}
-	return null
 }
 
 async function readBlob(
@@ -47,6 +72,7 @@ async function readBlob(
 
 const maxBatchBytes = 1024 * 1024
 const maxBatchFiles = 6
+const maxMetadataBatch = 64
 
 /**
  * Publish a pinned tree without downloading a pack. Resolve .kodyignore before
@@ -61,28 +87,10 @@ export async function collectArtifactPublishFiles(
 	const prefix = ignorePath.slice(0, -kodyIgnoreFileName.length)
 	const files: Record<string, string> = Object.create(null)
 	const ignoredPaths: Array<string> = []
-	// Resolve each component before ".." but don't rescan a wide directory
-	// repeatedly for paths such as "sub/../sub/../file". Cache only metadata,
-	// bounded independently of the number of paths in the Git tree.
-	const links = new Map<string, ArtifactTreeItem>()
-	async function lookup(path: string) {
-		const cached = links.get(path)
-		if (cached) return cached
-		const entry = await findEntry(input, path)
-		if (entry && path.length <= 4096) {
-			if (links.size >= 128) links.delete(links.keys().next().value!)
-			links.set(path, entry)
-		}
-		return entry
-	}
-	async function resolveFile(entry: ArtifactTreeItem) {
-		if (entry.type !== 'symlink') return entry
-		const resolved = await resolvePinnedGitFile(entry, {
-			lookup,
-			readTarget: (link) => readBlob(objects, link),
-			invalid: (message) => new McpCallerError(message),
-		})
-		return { ...resolved, path: entry.path }
+	const links = {
+		lookup: createLookup(input),
+		readTarget: (link: ArtifactTreeItem) => readBlob(objects, link),
+		invalid: (message: string) => new McpCallerError(message),
 	}
 	let sourceBytes = 0
 	let sourceFiles = 0
@@ -122,9 +130,10 @@ export async function collectArtifactPublishFiles(
 		)
 	}
 
-	const ignore = await findEntry(input, ignorePath)
+	const ignore = (await links.lookup(new Set([ignorePath]))).get(ignorePath)
 	if (ignore && ignore.type !== 'tree' && ignore.type !== 'gitlink') {
-		const entry = await resolveFile(ignore)
+		const [target] = await resolvePinnedGitFiles([ignore], links)
+		const entry = { ...target!, path: ignorePath }
 		if (entry.size !== undefined) count(ignorePath, entry.size)
 		files[ignorePath] = await load(entry)
 	}
@@ -144,6 +153,25 @@ export async function collectArtifactPublishFiles(
 		batch.length = 0
 		batchBytes = 0
 	}
+	const metadata: Array<ArtifactTreeItem> = []
+	async function flushMetadata() {
+		const resolved = await resolvePinnedGitFiles(metadata, links)
+		for (const [index, target] of resolved.entries()) {
+			const entry = { ...target, path: metadata[index]!.path }
+			// A large file or one with unknown size gets its own read.
+			const bytes = entry.size ?? maxBatchBytes
+			if (
+				batch.length &&
+				(batch.length >= maxBatchFiles || batchBytes + bytes > maxBatchBytes)
+			)
+				await flush()
+			if (entry.size !== undefined) count(entry.path, entry.size)
+			batch.push(entry)
+			batchBytes += bytes
+			if (batchBytes >= maxBatchBytes) await flush()
+		}
+		metadata.length = 0
+	}
 	for await (const item of artifactTreeEntries(objects, commit, {
 		recursive: true,
 	})) {
@@ -155,22 +183,13 @@ export async function collectArtifactPublishFiles(
 		}
 		const ignored = ignoredPath?.(item.path)
 		if (ignored != null) {
-			if (isTypeDeclarationFilePath(ignored)) ignoredPaths.push(ignored)
+			noteIgnoredDeclaration(ignoredPaths, ignored)
 			continue
 		}
-		const entry = await resolveFile(item)
-		// A large file or one with unknown size gets its own read.
-		const bytes = entry.size ?? maxBatchBytes
-		if (
-			batch.length &&
-			(batch.length >= maxBatchFiles || batchBytes + bytes > maxBatchBytes)
-		)
-			await flush()
-		if (entry.size !== undefined) count(entry.path, entry.size)
-		batch.push(entry)
-		batchBytes += bytes
-		if (batchBytes >= maxBatchBytes) await flush()
+		metadata.push(item)
+		if (metadata.length === maxMetadataBatch) await flushMetadata()
 	}
+	if (metadata.length) await flushMetadata()
 	if (batch.length) await flush()
 	return { files, ignoredPaths }
 }

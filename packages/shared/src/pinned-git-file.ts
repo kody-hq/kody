@@ -1,16 +1,55 @@
-/** Resolve a tracked file link using the pinned tree only. Expand each link
- * before processing the following ".." (as a checkout does). */
-export async function resolvePinnedGitFile<
-	Entry extends { path: string; type: string; size?: number },
->(
-	entry: Entry,
-	input: {
-		readTarget(entry: Entry): Promise<Blob>
-		lookup(path: string): Promise<Entry | null>
-		invalid(message: string): Error
+type GitEntry = { path: string; type: string; size?: number }
+type LinkReader<Entry> = {
+	readTarget(entry: Entry): Promise<Blob>
+	invalid(message: string): Error
+}
+
+/** Resolve a bounded group in lockstep. Each round looks up all the next
+ * components together so a wide directory need only be scanned once. */
+export async function resolvePinnedGitFiles<Entry extends GitEntry>(
+	entries: ReadonlyArray<Entry>,
+	input: LinkReader<Entry> & {
+		lookup(paths: ReadonlySet<string>): Promise<ReadonlyMap<string, Entry>>
 	},
-): Promise<Entry> {
-	if (entry.type !== 'symlink') return entry
+) {
+	const resolved = [...entries]
+	let pending = entries.flatMap((entry, index) =>
+		entry.type === 'symlink'
+			? [{ index, walk: followLink(entry, input), path: '' }]
+			: [],
+	)
+	let found: ReadonlyMap<string, Entry> = new Map()
+	while (pending.length) {
+		const next: typeof pending = []
+		const paths = new Set<string>()
+		// A step may fetch another symlink. Bound concurrent blob reads too.
+		for (let i = 0; i < pending.length; i += 6) {
+			const group = pending.slice(i, i + 6)
+			const steps = await Promise.all(
+				group.map(({ walk, path }) => walk.next(found.get(path) ?? null)),
+			)
+			for (const [offset, step] of steps.entries()) {
+				const state = group[offset]!
+				if (step.done) resolved[state.index] = step.value
+				else {
+					state.path = step.value
+					paths.add(step.value)
+					next.push(state)
+				}
+			}
+		}
+		if (paths.size) found = await input.lookup(paths)
+		pending = next
+	}
+	return resolved
+}
+
+/** Yield each lookup only after expanding earlier links. In particular,
+ * process a following ".." relative to the resolved directory. */
+async function* followLink<Entry extends GitEntry>(
+	entry: Entry,
+	input: LinkReader<Entry>,
+): AsyncGenerator<string, Entry, Entry | null> {
 	const directory = entry.path.split('/').slice(0, -1)
 	const pending: Array<string> = []
 	let links = 0
@@ -52,7 +91,7 @@ export async function resolvePinnedGitFile<
 			continue
 		}
 		if (part === '.git') fail('outside the repo')
-		const current = await input.lookup([...directory, part].join('/'))
+		const current = yield [...directory, part].join('/')
 		if (!current) fail('missing from the commit')
 		if (current.type === 'symlink') {
 			await expand(current)
