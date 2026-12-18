@@ -108,6 +108,8 @@ const __kodyMapGet = Map.prototype.get;
 const __kodyStringTrim = String.prototype.trim;
 const __kodyStringStartsWith = String.prototype.startsWith;
 const __kodyErrorCtor = Error;
+const __kodyDefineProperty = Object.defineProperty;
+const __kodyFreeze = Object.freeze;
 const __kodyEncodeURIComponent = encodeURIComponent;
 const __kodyPackageBindingStorage = new AsyncLocalStorage();
 // Prefer the instance getStore (works for real ALS and host-provided
@@ -121,18 +123,21 @@ function __kodyGetRuntimeStore() {
 // Intrinsic AsyncFunction prototype — never read target.constructor (package
 // code can null or forge it). Used only to choose async vs sync handling.
 const __kodyAsyncFunctionPrototype = Object.getPrototypeOf(async function () {});
-export function __kodyRunWithPackageBindings(bindings, callback) {
+export function __kodyRunWithPackageBindings(bindings, callback, credentialRuntimeFor) {
 	return __kodyReflectApply(__kodyAlsRun, __kodyPackageBindingStorage, [
-		bindings,
+		{ bindings, credentialRuntimeFor },
 		callback,
 	]);
 }
-function __kodyPackageBindingFor(packageId) {
-	const bindings = __kodyReflectApply(
+function __kodyGetPackageBindingStore() {
+	return __kodyReflectApply(
 		__kodyAlsGetStore,
 		__kodyPackageBindingStorage,
 		[],
 	);
+}
+function __kodyPackageBindingFor(packageId) {
+	const bindings = __kodyGetPackageBindingStore()?.bindings;
 	if (bindings == null) return null;
 	try {
 		return __kodyReflectApply(__kodyMapGet, bindings, [packageId]) ?? null;
@@ -1113,11 +1118,15 @@ export function __kodyCreatePackageBoundOauthClientCredentials(packageId) {
 // call goes through that package's host-bound path; the host never takes the
 // package from an argument. Without a binding the run's own identity answers.
 function __kodyResolvePackageCredentialRuntime(packageId) {
+	const binding = __kodyPackageBindingFor(packageId);
+	const hostedFactory = __kodyGetPackageBindingStore()?.credentialRuntimeFor;
+	if (binding != null && typeof hostedFactory === 'function') {
+		return hostedFactory(packageId, binding.credentialCall, binding.fetch);
+	}
 	const factory = __kodyGetRuntimeStore()?.__kodyCredentialRuntimeFor;
 	if (typeof factory !== 'function') {
 		throw new Error('kody:runtime export "credential" is not callable in this execution context.');
 	}
-	const binding = __kodyPackageBindingFor(packageId);
 	if (binding != null && typeof binding.credentialCall === 'function') {
 		return factory(packageId, (name, args) =>
 			__kodyReflectApply(binding.credentialCall, binding, [name, args]),
@@ -1129,17 +1138,19 @@ export function __kodyCreatePackageBoundCredentialRuntime(packageId) {
 	if (typeof __kodyInitialRuntime?.__kodyCredentialRuntimeFor !== 'function') {
 		return { credential: undefined, credentials: undefined };
 	}
-	const credential = Object.assign(
-		(...args) => __kodyResolvePackageCredentialRuntime(packageId).credential(...args),
-		{
-			named: (...args) =>
-				__kodyResolvePackageCredentialRuntime(packageId).credential.named(...args),
-			visitor: (...args) =>
-				__kodyResolvePackageCredentialRuntime(packageId).credential.visitor(...args),
-		},
-	);
+	const credential = (...args) => __kodyResolvePackageCredentialRuntime(packageId).credential(...args);
+	__kodyDefineProperty(credential, 'named', {
+		__proto__: null,
+		value: (...args) => __kodyResolvePackageCredentialRuntime(packageId).credential.named(...args),
+		enumerable: true,
+	});
+	__kodyDefineProperty(credential, 'visitor', {
+		__proto__: null,
+		value: (...args) => __kodyResolvePackageCredentialRuntime(packageId).credential.visitor(...args),
+		enumerable: true,
+	});
 	return {
-		credential: Object.freeze(credential),
+		credential: __kodyFreeze(credential),
 		credentials: (...args) =>
 			__kodyResolvePackageCredentialRuntime(packageId).credentials(...args),
 	};

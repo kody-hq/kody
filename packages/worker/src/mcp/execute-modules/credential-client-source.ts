@@ -25,6 +25,11 @@ export const credentialClientToolNames = {
 
 export function createCredentialClientRuntimeSource() {
 	return `
+const __kodyFreezeCredentialClient = Object.freeze;
+const __kodyDefineCredentialProperty = Object.defineProperty;
+const __kodyArrayFromCredentialClients = Array.from;
+const __kodyDefineCredentialValue = (target, key, value, enumerable = false) =>
+  __kodyDefineCredentialProperty(target, key, { __proto__: null, value, enumerable });
 function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFetch, __kodyCredentialOptions) {
   const handleHeader = ${JSON.stringify(credentialClientHeaderName)};
   const codePattern = /^\\[([a-z_]+)\\] /;
@@ -234,10 +239,10 @@ function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFet
   };
   const toClient = (opened) => {
     const client = { name: opened.name, scope: opened.scope, kind: opened.kind, hosts: [...opened.hosts] };
-    if (opened.hint) client.hint = opened.hint;
+    if (opened.hint) __kodyDefineCredentialValue(client, 'hint', opened.hint, true);
     if (opened.kind === 'mcp') {
-      client.callTool = async (tool, args) =>
-        await invoke(${JSON.stringify(credentialClientToolNames.callTool)}, { handle: opened.handle, tool, args: args ?? {} });
+      __kodyDefineCredentialValue(client, 'callTool', async (tool, args) =>
+        await invoke(${JSON.stringify(credentialClientToolNames.callTool)}, { handle: opened.handle, tool, args: args ?? {} }), true);
     } else {
       // Keys (secret kind) keep fetch and also expose HMAC sign() so webhook
       // CRC / signature helpers work without re-kinding the Key as signing.
@@ -245,7 +250,7 @@ function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFet
       if (opened.kind === 'signing' || opened.kind === 'secret') {
         // http-signature signs the request it describes, so its host is the
         // url's host; it resolves to the headers to add to that request.
-        client.sign = async (operation) => {
+        __kodyDefineCredentialValue(client, 'sign', async (operation) => {
           const { host, ...rest } = operation ?? {};
           const httpSignature = rest.type === 'http-signature';
           if (rest.type === 'hmac' && rest.payload?.body instanceof ArrayBuffer) {
@@ -259,13 +264,13 @@ function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFet
             operation: rest,
           });
           return httpSignature ? result?.headers : result?.signature;
-        };
+        }, true);
       }
       if (opened.kind !== 'signing') {
-        client.fetch = createFetch(opened);
+        __kodyDefineCredentialValue(client, 'fetch', createFetch(opened), true);
       }
     }
-    return Object.freeze(client);
+    return __kodyFreezeCredentialClient(__kodyDefineCredentialValue(client, 'then', undefined));
   };
   // A run-scoped host reuses the client it opened for the same arguments:
   // the handle is bound to this run and package, and origin checks it on
@@ -283,14 +288,16 @@ function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFet
   };
   const open = async (args) => toClient(await openClient(args));
   const credential = async (key) => await open({ key });
-  credential.named = async (name, options) =>
-    await open({ name, scope: options?.scope ?? null });
-  credential.visitor = async (need) => await open({ visitorNeed: need });
+  __kodyDefineCredentialValue(credential, 'named', async (name, options) =>
+    await open({ name, scope: options?.scope ?? null }), true);
+  __kodyDefineCredentialValue(credential, 'visitor', async (need) =>
+    await open({ visitorNeed: need }), true);
   const credentials = async (key) => {
     const opened = await invoke(${JSON.stringify(credentialClientToolNames.openAll)}, { key });
-    return (Array.isArray(opened) ? opened : []).map(toClient);
+    const clients = __kodyArrayFromCredentialClients(Array.isArray(opened) ? opened : [], toClient);
+    return __kodyDefineCredentialValue(clients, 'then', undefined);
   };
-  return { credential: Object.freeze(credential), credentials };
+  return { credential: __kodyFreezeCredentialClient(credential), credentials };
 }
 	`.trim()
 }
