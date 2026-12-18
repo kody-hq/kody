@@ -404,13 +404,16 @@ export type LocalPublishBuildResult = {
 async function git(
 	cwd: string,
 	args: Array<string>,
-	env?: Record<string, string>,
+	{
+		env,
+		maxBuffer = 256 * 1024 * 1024,
+	}: { env?: Record<string, string>; maxBuffer?: number } = {},
 ) {
 	try {
 		const { stdout } = await execFileAsync('git', args, {
 			cwd,
 			...(env ? { env: { ...process.env, ...env } } : {}),
-			maxBuffer: 256 * 1024 * 1024,
+			maxBuffer,
 			encoding: 'buffer',
 		})
 		return stdout as Buffer
@@ -475,7 +478,7 @@ export async function pushHeadForPublish(
 		await git(
 			dir,
 			[...noStoredCredential, 'ls-remote', minted.remote, mergeRef],
-			env,
+			{ env },
 		)
 	)
 		.toString('utf8')
@@ -491,7 +494,7 @@ export async function pushHeadForPublish(
 			minted.remote,
 			`HEAD:${mergeRef}`,
 		],
-		env,
+		{ env },
 	)
 	return { head, pushed: true }
 }
@@ -529,15 +532,17 @@ async function readCommitTree(
 		prebuiltDirectory?: string
 	},
 ) {
-	const listing = (await git(dir, ['ls-tree', '-rltz', commit]))
+	// ls-tree -l silently downloads missing blobs in a partial clone, even
+	// the ones excluded by .kodyignore. Only ask for names, modes and OIDs.
+	const listing = (await git(dir, ['ls-tree', '-rtz', commit]))
 		.toString('utf8')
 		.split('\0')
 		.filter(Boolean)
-	type Entry = { path: string; type: string; object: string; size?: number }
+	type Entry = { path: string; type: string; object: string }
 	const entries = new Map<string, Entry>()
 	for (const line of listing) {
 		const tab = line.indexOf('\t')
-		const [mode, type, object, size] = line.slice(0, tab).split(/ +/)
+		const [mode, type, object] = line.slice(0, tab).split(' ')
 		const file = line.slice(tab + 1)
 		if (
 			options.prebuiltDirectory &&
@@ -552,16 +557,29 @@ async function readCommitTree(
 			type:
 				mode === '120000' ? 'symlink' : type === 'commit' ? 'gitlink' : type,
 			object,
-			...(size && size !== '-' ? { size: Number(size) } : {}),
 		})
 	}
 	async function read(entry: Entry) {
 		const [resolved] = await resolvePinnedGitFiles([entry], {
 			lookup: async () => entries,
-			readTarget: async (link) =>
-				new Blob([
-					Uint8Array.from(await git(dir, ['cat-file', 'blob', link.object])),
-				]),
+			async readTarget(link) {
+				try {
+					const bytes = await git(dir, ['cat-file', 'blob', link.object], {
+						maxBuffer: 4096,
+					})
+					return new Blob([Uint8Array.from(bytes)])
+				} catch (error) {
+					if (
+						(error as NodeJS.ErrnoException).code ===
+						'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+					)
+						throw new Error(
+							`Tracked symlink "${link.path}" has an excessively long target.`,
+							{ cause: error },
+						)
+					throw error
+				}
+			},
 			invalid: (message) => new Error(message),
 		})
 		return git(dir, ['cat-file', 'blob', resolved!.object])
@@ -935,7 +953,7 @@ export async function runContextPublishBuild(input: {
 				input.source.clone.remote,
 				input.source.commit,
 			],
-			contextCloneGitEnv(input.source.clone.token),
+			{ env: contextCloneGitEnv(input.source.clone.token) },
 		)
 		return await runLocalPublishBuild({
 			dir,

@@ -109,6 +109,20 @@ test('a Git listing failure cannot turn an ignored output directory into uploade
 	await assert.rejects(collectPackageCheckFiles(root), /Git could not list/)
 })
 
+test('a broken worktree pointer cannot turn a nested package into an unfiltered directory walk', async (t) => {
+	const root = await mkdtemp(join(tmpdir(), 'kody-check-worktree-'))
+	t.after(() => rm(root, { recursive: true, force: true }))
+	const pkg = join(root, 'pkg')
+	await writeFile(join(root, '.git'), 'gitdir: ./missing-worktree\n')
+	await writeTree(pkg, {
+		...baseTree,
+		'.gitignore': 'public/\n',
+		'public/local.txt': 'ignored',
+	})
+	await assert.rejects(listPackageCheckPaths(pkg), /Git could not list/)
+	await assert.rejects(collectPackageCheckFiles(pkg), /Git could not list/)
+})
+
 test('tracked dangling or escaping symlinks are rejected unless .kodyignore excludes them', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'kody-symlink-check-'))
 	const outside = await mkdtemp(join(tmpdir(), 'kody-symlink-outside-'))

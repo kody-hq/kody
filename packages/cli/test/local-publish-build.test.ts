@@ -14,6 +14,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { gzipSync } from 'node:zlib'
@@ -41,6 +42,7 @@ import {
 	runLocalPublishBuild,
 } from '../src/local-publish-build.js'
 import { OpenApiError } from '../src/open-api-client.js'
+import { publishGitSizes } from '../src/publish-git-sizes.js'
 import { ensureWorkerdBinary } from '../src/workerd-binary.js'
 
 function git(dir: string, ...args: Array<string>) {
@@ -204,6 +206,83 @@ test('local builds omit ignored source before sending blobs to the builder and p
 			prebuiltDirectory: 'out',
 		}),
 		/untracked assets/,
+	)
+})
+
+test('a partial clone keeps ignored blobs on the remote during a pinned build', async (t) => {
+	const { dir, commit } = repo({
+		'package.json': '{}',
+		'index.ts': 'export default 1',
+		'.kodyignore': '*.png\n',
+		'original.png': 'ignored artwork',
+	})
+	const partial = mkdtempSync(join(tmpdir(), 'kody-publish-partial-'))
+	t.after(() => {
+		for (const path of [dir, partial])
+			rmSync(path, { recursive: true, force: true })
+	})
+	git(dir, 'config', 'uploadpack.allowFilter', 'true')
+	git(dir, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+	git(
+		partial,
+		'clone',
+		'-q',
+		'--no-checkout',
+		'--filter=blob:none',
+		pathToFileURL(dir).href,
+		'.',
+	)
+	// --batch-all-objects inspects the object store without fetching.
+	const stored = () =>
+		new Set(
+			git(
+				partial,
+				'cat-file',
+				'--batch-all-objects',
+				'--batch-check=%(objectname)',
+			).split('\n'),
+		)
+	const art = git(dir, 'rev-parse', 'HEAD:original.png')
+	const source = git(dir, 'rev-parse', 'HEAD:index.ts')
+	const before = stored()
+	assert.ok(!before.has(art))
+	assert.ok(!before.has(source))
+	const sizes = await publishGitSizes(partial)
+	assert.ok(sizes && 'unavailable' in sizes)
+	assert.deepEqual(stored(), before)
+	await runLocalPublishBuild({
+		dir: partial,
+		freshClone: true,
+		ticket: ticket(commit),
+		apiUrl: 'https://kody.test',
+		fetchFn: fakeServer().fetchFn,
+		loadBuilder: fakeBuilder,
+	})
+	const after = stored()
+	assert.ok(after.has(source))
+	assert.ok(!after.has(art))
+})
+
+test('a pinned build limits Git symlink data even without blob sizes in the tree listing', async (t) => {
+	const { dir } = repo({ 'package.json': '{}' })
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const target = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+		cwd: dir,
+		input: 'a'.repeat(4097),
+		encoding: 'utf8',
+	}).trim()
+	git(dir, 'update-index', '--add', '--cacheinfo', `120000,${target},index.ts`)
+	git(dir, 'commit', '-qm', 'invalid symlink')
+	await assert.rejects(
+		runLocalPublishBuild({
+			dir,
+			freshClone: true,
+			ticket: ticket(git(dir, 'rev-parse', 'HEAD')),
+			apiUrl: 'https://kody.test',
+			fetchFn: fakeServer().fetchFn,
+			loadBuilder: fakeBuilder,
+		}),
+		/index.ts.*excessively long/,
 	)
 })
 

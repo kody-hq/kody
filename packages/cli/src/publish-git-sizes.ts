@@ -12,14 +12,26 @@ const exec = promisify(execFile)
  * existing objects and may include history. A publish reads filtered blobs.
  */
 export async function publishGitSizes(cwd: string) {
-	const env = { ...process.env, GIT_NO_LAZY_FETCH: '1' }
-	const refs = await exec('git', ['rev-parse', 'HEAD', 'HEAD^{tree}'], {
-		cwd,
-		env,
-	}).catch(() => null)
-	if (!refs) return null
-	const [head, root] = refs.stdout.trim().split('\n')
-	if (!head || !root) return null
+	// Older Git versions ignore GIT_NO_LAZY_FETCH. Also disable transports so a
+	// partial clone can never contact its promisor remote to estimate a pack.
+	const env = {
+		...process.env,
+		GIT_NO_LAZY_FETCH: '1',
+		GIT_ALLOW_PROTOCOL: '',
+	}
+	const resolve = (ref: string) =>
+		exec('git', ['rev-parse', '--verify', ref], { cwd, env }).then(
+			({ stdout }) => stdout.trim(),
+			() => null,
+		)
+	const head = await resolve('HEAD')
+	if (!head) return null
+	const unavailable = {
+		head,
+		unavailable: 'Could not measure the full tip from local Git objects.',
+	}
+	const root = await resolve(`${head}^{tree}`)
+	if (!root) return unavailable
 	const tree = spawn('git', ['ls-tree', '--full-tree', '-rltz', head], {
 		cwd,
 		env,
@@ -99,10 +111,7 @@ export async function publishGitSizes(cwd: string) {
 		}
 	} catch {
 		// Partial checkouts can lack objects. A dry run must stay local.
-		return {
-			head,
-			unavailable: 'Could not measure the full tip from local Git objects.',
-		}
+		return unavailable
 	} finally {
 		if (tree.exitCode === null) tree.kill()
 		if (pack.exitCode === null) pack.kill()

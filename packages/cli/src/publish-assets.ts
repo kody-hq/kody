@@ -194,48 +194,46 @@ async function discoverAssetDirectory(
 	const tracked =
 		(await git('--literal-pathspecs', ...list, '--', directory)).stdout.length >
 		0
-	// Without --no-index Git hides the ignore rule when a tracked file
-	// (often a placeholder) is already present beneath this directory.
-	const ignored = await git(
-		'check-ignore',
-		'--no-index',
-		'--',
-		directory + '/',
-	).then(
-		() => true,
-		(error: NodeJS.ErrnoException) => {
-			if (Number(error.code) === 1) return false
-			throw error
-		},
-	)
-	if (tracked) {
-		// A rule added after staging the assets does not untrack them. Reject
-		// mixed output only if it really contains ignored public files.
-		const mixed =
-			ignored &&
-			(
-				await git(
-					'--literal-pathspecs',
-					'ls-files',
-					'--others',
-					'--ignored',
-					'--exclude-standard',
-					'-z',
-					'--',
-					directory,
-				)
-			).stdout
+	if (tracked || inSource) {
+		// An ignore rule can match children (e.g. out/*.js) without matching
+		// the directory. A tracked placeholder must not hide missing output.
+		const { stdout } = await git(
+			'--literal-pathspecs',
+			'ls-files',
+			'--others',
+			'--ignored',
+			'--exclude-standard',
+			'-z',
+			'--',
+			directory,
+		)
+		if (
+			stdout
 				.split('\0')
 				.some((path) => isGeneratedAssetPath(path.slice(directory.length + 1)))
-		if (mixed)
+		)
 			throw new Error(
-				'The ignored asset directory also contains tracked files. Keep the directory in source or move all generated files outside Git.\n' +
-					migrationCommands(directory),
+				tracked
+					? 'The asset directory has Git-ignored output and also contains tracked files. Keep the directory in source or move all generated files outside Git.\n' +
+							migrationCommands(directory)
+					: 'The asset directory mixes source files and Git-ignored output. Keep all assets in source or ignore the entire output directory.',
 			)
 		if (mode !== 'dry-run') return inSource ? null : missing()
+	} else {
+		const ignored = await git(
+			'check-ignore',
+			'--no-index',
+			'--',
+			directory + '/',
+		).then(
+			() => true,
+			(error: NodeJS.ErrnoException) => {
+				if (Number(error.code) === 1) return false
+				throw error
+			},
+		)
+		if (!ignored) return missing()
 	}
-	if (inSource) return null
-	if (!ignored && !tracked) return missing()
 	const { files, total } = await scanAssets(root, {
 		sizesOnly: mode === 'dry-run',
 	})

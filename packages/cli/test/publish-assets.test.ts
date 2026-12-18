@@ -131,6 +131,27 @@ test('an incomplete checkout reports unavailable Git sizes without a partial pac
 	assert.equal('depth_one_pack_bytes' in sizes, false)
 })
 
+test('a missing root tree preserves HEAD in the Git size report', async (t) => {
+	const cwd = mkdtempSync(join(tmpdir(), 'kody-git-missing-tree-'))
+	t.after(() => rmSync(cwd, { recursive: true, force: true }))
+	const git = (...args: Array<string>) =>
+		execFileSync(
+			'git',
+			['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
+			{ cwd, encoding: 'utf8' },
+		).trim()
+	git('init', '-q')
+	writeFileSync(join(cwd, 'package.json'), '{}')
+	git('add', 'package.json')
+	git('commit', '-qm', 'tree absent locally')
+	const head = git('rev-parse', 'HEAD')
+	const tree = git('rev-parse', 'HEAD^{tree}')
+	rmSync(join(cwd, '.git', 'objects', tree.slice(0, 2), tree.slice(2)))
+	const sizes = await publishGitSizes(cwd)
+	assert.equal(sizes?.head, head)
+	assert.ok(sizes && 'unavailable' in sizes)
+})
+
 test('a tracked placeholder cannot make an ignored output directory look like a complete source tree', async (t) => {
 	const cwd = mkdtempSync(join(tmpdir(), 'kody-mixed-assets-'))
 	t.after(() => rmSync(cwd, { recursive: true, force: true }))
@@ -158,13 +179,25 @@ test('a tracked placeholder cannot make an ignored output directory look like a 
 	writeFileSync(join(cwd, 'out/.DS_Store'), 'ignored metadata')
 	assert.equal(await discoverCheckAssets(cwd, trackedPaths), undefined)
 	assert.equal(await discoverAssets(cwd), null)
+	for (const pattern of ['/out/', '/out/*.js']) {
+		writeFileSync(join(cwd, '.gitignore'), pattern + '\n')
+		assert.equal(await discoverCheckAssets(cwd, trackedPaths), undefined)
+		writeFileSync(join(cwd, 'out/app.js'), 'generated')
+		await assert.rejects(
+			discoverCheckAssets(cwd, trackedPaths),
+			/also contains tracked files/,
+		)
+		await assert.rejects(discoverAssets(cwd), /also contains tracked files/)
+		await assert.rejects(discoverAssetSizes(cwd), /also contains tracked files/)
+		rmSync(join(cwd, 'out/app.js'))
+	}
+	// dev check also includes unstaged files in the working tree.
+	git('rm', '-q', '--cached', 'out/placeholder.txt')
 	writeFileSync(join(cwd, 'out/app.js'), 'generated')
 	await assert.rejects(
 		discoverCheckAssets(cwd, trackedPaths),
-		/also contains tracked files/,
+		/mixes source files and Git-ignored output/,
 	)
-	await assert.rejects(discoverAssets(cwd), /also contains tracked files/)
-	await assert.rejects(discoverAssetSizes(cwd), /also contains tracked files/)
 })
 
 test('an unborn checkout can check generated files and cannot follow symlinks', async (t) => {

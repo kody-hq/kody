@@ -57,12 +57,29 @@ async function listGitFiles(root: string): Promise<Array<string> | null> {
 	} catch (error) {
 		// Falling back to a filesystem walk inside a checkout could upload
 		// ignored output and local secrets if Git cannot read a large index.
-		if ((await gitTopLevel(root)) !== null)
+		if ((await gitTopLevel(root)) !== null || (await hasGitMetadata(root)))
 			throw new Error(
 				'Git could not list the package files. Check `git ls-files --cached --others --exclude-standard` before retrying.',
 				{ cause: error },
 			)
 		return null
+	}
+}
+
+// A moved worktree can have a broken .git file. In that case even rev-parse
+// fails, and a nested package would otherwise include its ignored files.
+async function hasGitMetadata(root: string) {
+	let dir = await realpath(root)
+	for (;;) {
+		try {
+			await lstat(join(dir, '.git'))
+			return true
+		} catch (error) {
+			if (!isMissingPathError(error)) throw error
+		}
+		const parent = dirname(dir)
+		if (parent === dir) return false
+		dir = parent
 	}
 }
 
