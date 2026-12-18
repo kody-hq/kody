@@ -476,7 +476,7 @@ test(
 		)
 		writeFileSync(
 			join(dir, 'kody-tool.cmd'),
-			'@echo off\r\necho [%~1] [%~2]\r\n',
+			`@echo off\r\n"${process.execPath}" -e "console.log(process.argv.slice(1).map((a) => '[' + a + ']').join(' '))" %*\r\n`,
 		)
 		const { commands } = enabledCommands()
 		const { run } = runContext()
@@ -798,5 +798,105 @@ test("another person's run uses the named commands Kody allows and never the she
 	assert.deepEqual(
 		authorized.map((entry) => (entry as { capability?: string }).capability),
 		['echo'],
+	)
+})
+
+test('Windows namedOnly runs restrict pattern arguments for .cmd/.bat targets while allowing exact words and safe chars', async () => {
+	const definitions = [
+		parseMachineCommandDefinition({
+			name: 'cmd-tool',
+			exec: ['tool.cmd', '--fixed'],
+			args: [
+				['status'],
+				['say', 'hello world'],
+				['run', { pattern: '[\\s\\S]+' }],
+			],
+		}),
+		parseMachineCommandDefinition({
+			name: 'bat-tool',
+			exec: ['helper.bat'],
+			args: [['run', { pattern: '[\\s\\S]+' }]],
+		}),
+	]
+	const commands = new HostCommands({
+		platform: 'win32',
+		localEnabled: true,
+		namedCommand: async (name) =>
+			definitions.find((definition) => definition.name === name),
+	})
+	commands.setGrantEnabled(true)
+
+	const makeRun = (namedOnly: boolean) =>
+		runContext({
+			requesterUserId: namedOnly ? 'user_b' : 'user_a',
+			namedOnly,
+			authorize: async () => {
+				throw new Error('reached_authorize')
+			},
+		})
+
+	const nonOperator = makeRun(true)
+	for (const bad of ['a&b', 'a"b', 'hello world', '%PATH%', 'a|b', 'a>b']) {
+		await assert.rejects(
+			commands.call(
+				'run',
+				{ capability: 'cmd-tool', args: ['run', bad] },
+				nonOperator.run,
+			),
+			/real executable.*machine_command_args_refused/s,
+		)
+	}
+	await assert.rejects(
+		commands.call(
+			'run',
+			{ capability: 'bat-tool', args: ['run', 'a&b'] },
+			nonOperator.run,
+		),
+		/real executable.*machine_command_args_refused/s,
+	)
+	for (const ctrl of ['a\rb', 'a\nb', 'a\0b']) {
+		await assert.rejects(
+			commands.call(
+				'run',
+				{ capability: 'cmd-tool', args: ['run', ctrl] },
+				nonOperator.run,
+			),
+			/machine_command_args_refused/,
+		)
+	}
+
+	// Exact words fixed in the definition and safe pattern characters are allowed.
+	for (const allowedArgs of [
+		['status'],
+		['say', 'hello world'],
+		['run', 'Abc_123.test-v1/a\\b:c=d@e+f,g'],
+	]) {
+		await assert.rejects(
+			commands.call(
+				'run',
+				{ capability: 'cmd-tool', args: allowedArgs },
+				nonOperator.run,
+			),
+			/reached_authorize/,
+		)
+	}
+
+	// Operator runs still reject CR/LF/NUL on .cmd/.bat, but may pass metacharacters.
+	const operator = makeRun(false)
+	await assert.rejects(
+		commands.call(
+			'run',
+			{ capability: 'cmd-tool', args: ['run', 'a&b'] },
+			operator.run,
+		),
+		/reached_authorize/,
+	)
+	await assert.rejects(
+		commands.call(
+			'run',
+			{ file: 'C:\\Tools\\tool.cmd', args: ['a\nb'] },
+			operator.run,
+		),
+		/invalid_request/,
 	)
 })
