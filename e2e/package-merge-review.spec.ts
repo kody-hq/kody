@@ -325,6 +325,131 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 	const headerBack = page
 		.locator('header')
 		.getByRole('link', { name: 'Back to merge requests' })
+	await test.step('shows why Merge waits for publish checks in both themes', async () => {
+		const merge = page.getByTestId('package-merge-request-merge')
+		const panel = page.getByTestId('package-merge-request-publish-checks')
+		const description = page.getByTestId('package-merge-request-description')
+		const spinner = panel.getByRole('heading').locator('[aria-hidden="true"]')
+		const running = page.getByRole('link', {
+			name: 'Publish checks running...',
+		})
+		const failed = page.getByRole('link', {
+			name: 'Branch publish checks failed.',
+		})
+		const gate = createRequestGate()
+		let checksOk = false
+		const holdChecks = async (route: Route) => {
+			if (
+				!requestHasMutationDataFields(
+					route.request(),
+					{ packageId: remote.package_id },
+					['requestId', 'expectedBaseCommit'],
+				) ||
+				!route.request().postData()?.includes('"commit"')
+			) {
+				return route.fallback()
+			}
+			await gate.promise
+			await route.fulfill({
+				headers: {
+					'content-type': 'application/json',
+					'x-tss-serialized': 'true',
+				},
+				body: JSON.stringify(
+					await toCrossJSONAsync({
+						result: {
+							ok: true,
+							commit: 'a'.repeat(40),
+							checksOk,
+							failedChecks: checksOk
+								? []
+								: [{ kind: 'manifest', message: 'Check the manifest.' }],
+						},
+					}),
+				),
+			})
+		}
+		await page.route('**/_serverFn/**', holdChecks)
+		try {
+			await requestLink.click()
+			await expect(merge).toBeDisabled()
+			await expect(merge).toHaveAccessibleDescription(
+				'Publish checks running...',
+			)
+			await expect(running).toHaveAttribute(
+				'href',
+				'#package-merge-request-publish-checks',
+			)
+			await expect(panel.getByRole('status')).toContainText(
+				'Merge is unavailable while checks run.',
+			)
+			for (const colorScheme of ['light', 'dark'] as const) {
+				await page.emulateMedia({ colorScheme, reducedMotion: 'no-preference' })
+				const baseStyle = await description.evaluate((node) => {
+					const style = getComputedStyle(node)
+					return {
+						border: style.borderTopColor,
+						background: style.backgroundColor,
+					}
+				})
+				await expect(panel).not.toHaveCSS('border-top-color', baseStyle.border)
+				await expect(panel).not.toHaveCSS(
+					'background-color',
+					baseStyle.background,
+				)
+				await expect(spinner).toHaveCSS('animation-name', 'inline-spinner-spin')
+				await expect(running.locator('[aria-hidden="true"]')).toHaveCSS(
+					'animation-name',
+					'inline-spinner-spin',
+				)
+				await panel.screenshot({
+					path: testInfo.outputPath(
+						`publish-checks-running-${colorScheme}.png`,
+					),
+				})
+				await running
+					.locator('..')
+					.locator('..')
+					.screenshot({
+						path: testInfo.outputPath(`merge-checks-hint-${colorScheme}.png`),
+					})
+			}
+			await running.click()
+			await expect(page).toHaveURL(/#package-merge-request-publish-checks$/)
+			await expect(panel).toBeInViewport()
+			gate.resolve()
+			await expect(panel.getByRole('alert')).toContainText(
+				'Check the manifest.',
+			)
+			await expect(failed).toBeVisible()
+			await expect(merge).toHaveAccessibleDescription(
+				'Branch publish checks failed. Merge checks the merge result.',
+			)
+			await expect(merge).toBeEnabled()
+			await expect(spinner).toHaveCount(0)
+
+			checksOk = true
+			await page.reload()
+			await expect(panel.getByRole('status')).toHaveText(
+				'Publish checks passed for this commit.',
+			)
+			await expect(merge).toBeEnabled()
+			await expect(running).toHaveCount(0)
+			await expect(failed).toHaveCount(0)
+			await expect(spinner).toHaveCount(0)
+			await expect(panel).toHaveCSS(
+				'border-top-color',
+				await description.evaluate(
+					(node) => getComputedStyle(node).borderTopColor,
+				),
+			)
+		} finally {
+			gate.resolve()
+			await page.unroute('**/_serverFn/**', holdChecks)
+			await page.emulateMedia({ colorScheme: null, reducedMotion: null })
+			await page.goto(listHref)
+		}
+	})
 	await test.step('shows the review controls and reports merge progress and outcomes', async () => {
 		await requestLink.click()
 		await expect(headerBack).toBeInViewport()
@@ -411,6 +536,37 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 		await expect(merge).toHaveAccessibleName('Merge')
 		await expect(merge).toBeEnabled()
 		await page.screenshot({ path: testInfo.outputPath('merge-error.png') })
+
+		const failMergeChecks = async (route: Route) => {
+			if (!isMergeRequest(route)) return route.fallback()
+			await route.fulfill({
+				headers: {
+					'content-type': 'application/json',
+					'x-tss-serialized': 'true',
+				},
+				body: JSON.stringify(
+					await toCrossJSONAsync({
+						result: {
+							status: 'checks_failed',
+							checks: {
+								run_id: 'check-run',
+								manifest_name: null,
+								failed_checks: [
+									{ kind: 'manifest', message: 'Check the merged manifest.' },
+								],
+							},
+						},
+					}),
+				),
+			})
+		}
+		await page.route('**/_serverFn/**', failMergeChecks)
+		await merge.click()
+		await expect(result).toContainText(
+			'Publish checks failed on the merge result.',
+		)
+		await expect(result).toContainText('Check the merged manifest.')
+		await page.unroute('**/_serverFn/**', failMergeChecks)
 
 		const requestFinishPublishing = async (route: Route) => {
 			if (!isMergeRequest(route)) return route.fallback()

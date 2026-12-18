@@ -51,6 +51,7 @@ export function usePublishCommitChecks(input: {
 export function PublishChecksPanel(props: {
 	state: PublishCommitChecksState
 	locked: boolean
+	action?: 'Merge' | 'Publish'
 }) {
 	if (
 		props.locked &&
@@ -68,7 +69,7 @@ export function PublishChecksPanel(props: {
 		)
 	}
 	const { state } = props
-	const action = 'Publish'
+	const action = props.action ?? 'Publish'
 	switch (state.status) {
 		case 'idle':
 			return null
@@ -80,8 +81,10 @@ export function PublishChecksPanel(props: {
 					aria-live="polite"
 					css={{ margin: 0, color: colors.textMuted }}
 				>
-					Running publish checks on this commit. {action} turns on when they
-					pass.
+					Running publish checks on this commit.{' '}
+					{action === 'Merge'
+						? 'Merge is unavailable while checks run.'
+						: 'Publish turns on when they pass.'}
 				</p>
 			)
 		case 'passed':
@@ -115,8 +118,9 @@ export function PublishChecksPanel(props: {
 				>
 					<h3 css={failedTitleCss}>Publish checks failed for this commit</h3>
 					<p css={{ margin: 0, color: colors.text }}>
-						This commit cannot be published, so {action} is off. Fix the
-						package, push a new commit, and approve that one.
+						{action === 'Merge'
+							? 'Merge runs publish checks again on the merge result.'
+							: 'This commit cannot be published, so Publish is off. Fix the package, push a new commit, and approve that one.'}
 					</p>
 					<ul css={failedListCss}>
 						{state.failedChecks.map((check, index) => (
