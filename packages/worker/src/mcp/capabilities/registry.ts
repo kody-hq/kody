@@ -1,3 +1,9 @@
+import type { Capability } from './types.ts'
+import type { OrgHostClient } from '../../org-host/loader.ts'
+import {
+	mcpServerKodyName,
+	mcpServerToolName,
+} from '../../mcp-client/mcp-domain-id.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	buildCapabilityRegistry,
@@ -235,4 +241,70 @@ export async function getCapabilityRegistryForContext(input: {
 		callerContext: input.callerContext,
 		featureFlags,
 	})
+}
+
+// The proxy has one address, unlike discovery or a sandbox that needs every
+// callable. Never cache an actor's selection or grant in the org worker.
+export async function resolveProxyMcpTool(input: {
+	env: Env
+	userId: OwnerId
+	host: Pick<OrgHostClient, 'orgId' | 'selectMcpTool'>
+	serverName: string
+	toolName: string
+}): Promise<{ capability: Capability | null; available: Array<string> }> {
+	const { env, userId, host, serverName, toolName } = input
+	if (host.orgId !== userId) throw new Error('Org host identity mismatch.')
+	const refs = await loadEnabledMcpServerRefs({ env, userId })
+	const snapshots = await loadMcpServerSnapshots({ env, userId, refs })
+	const match = await host.selectMcpTool(
+		refs.map(({ name }, i) => {
+			const snapshot = snapshots[i]
+			return {
+				name,
+				tools:
+					snapshot?.state === 'ready'
+						? snapshot.tools.map((tool) => tool.name)
+						: [],
+			}
+		}),
+		serverName,
+		toolName,
+	)
+	if (!match || match.toolIndex === -1)
+		return { capability: null, available: match?.available ?? [] }
+	const ref = refs[match.serverIndex]
+	const snapshot = snapshots[match.serverIndex]
+	const tool = snapshot?.tools[match.toolIndex]
+	if (
+		!ref ||
+		!snapshot ||
+		snapshot.state !== 'ready' ||
+		snapshot.serverId !== ref.serverId ||
+		!tool ||
+		mcpServerKodyName(ref) !== serverName ||
+		mcpServerToolName(tool.name) !== toolName
+	)
+		throw new Error('MCP tool selection mismatch.')
+	const capability = synthesizeMcpServerToolDomain({
+		ref,
+		snapshot: { ...snapshot, tools: [tool] },
+	})?.domain.capabilities[0]
+	if (!capability || capability.name !== `mcp:${serverName}:${toolName}`)
+		throw new Error('MCP tool selection mismatch.')
+	return { capability, available: [] }
+}
+
+export async function findIndexedCapability(name: string) {
+	const nonAdminRegistry = await getStaticCapabilityIndexRegistry({
+		includeAdmin: false,
+	})
+	if (Object.hasOwn(nonAdminRegistry.capabilityMap, name)) {
+		return nonAdminRegistry.capabilityMap[name]
+	}
+	const fullRegistry = await getStaticCapabilityIndexRegistry({
+		includeAdmin: true,
+	})
+	return Object.hasOwn(fullRegistry.capabilityMap, name)
+		? fullRegistry.capabilityMap[name]
+		: undefined
 }

@@ -1,3 +1,4 @@
+import { proxyOrgHost } from '../org-host/loader.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -197,6 +198,10 @@ export async function createCapabilityProxyPackageHostTools(input: {
 		if (!entry) {
 			entry = {
 				tools: createPackageStorageKodyTools({
+					inspectBatchQueries: async (queries) => {
+						const host = await proxyOrgHost(input.env.LOADER, authorized.userId)
+						return host?.inspectBatchQueries(queries)
+					},
 					env: input.env,
 					userId: authorized.userId,
 					email: entitlementEmailForOwner(
