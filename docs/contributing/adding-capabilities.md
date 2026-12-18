@@ -29,26 +29,36 @@ plus lexical), and its `Capability[]`.
    `domain` on the definition.
 2. **`defineDomain({ name, description, keywords?, capabilities })`**
    (`define-domain.ts`) validates matching domains and unique names.
-3. **`builtinDomainModuleLoaders`** (`builtin-domains.ts`) lists default
-   domains; order sets registry flattening order.
-4. **Sliced manifest modules** under `mcp/capabilities/manifest/` commit
-   `index.generated.mjs` (non-admin metadata and precomputed field names),
-   `admin-index.generated.mjs` (admin metadata and field names), and per-domain
-   `domain-<name>.generated.mjs` modules (JSON Schemas and TypeScript type
-   definitions), loaded via `packages/worker/src/capability-manifest-module.ts`
-   and typed by `packages/worker/src/generated-capability-manifest.d.ts`. Run
-   `npm run capabilities:manifest` after any builtin change;
-   `capability-manifest.node.test.ts` fails on drift.
-5. **`registry.ts`**: `getStaticCapabilityIndexRegistry()` memoizes
-   `buildCapabilityRegistryFromIndex(await loadBuiltinDomainIndex(...))` per
-   isolate from the index slices so `/mcp` search, listings, and access
-   filtering never evaluate a domain module or load schemas until a domain's
-   detail slice is hydrated on demand; each handler loads its domain module on
-   first call. `getStaticRegistry()` stitches all 22 slices via
-   `buildCapabilityRegistry(await loadBuiltinDomains())` for full-schema
-   consumers (such as OpenAPI generation). `getCapabilityRegistryForContext()`
-   merges MCP client servers via `buildCapabilityRegistryFromIndex()` and
-   applies role, permission and flag filtering.
+3. **`builtinDomainModuleLoaders`** (`builtin-domains.ts`) lists default domains
+   in registry order. `loadBuiltinDomainModule(name)` loads and memoizes a
+   domain's definitions and handlers per isolate.
+4. **`manifest/`** holds the committed builtin data:
+   - `index.generated.mjs` exports `capabilityManifestIndex` with non-admin
+     metadata and precomputed field names. `admin-index.generated.mjs` exports
+     `capabilityManifestAdminIndex` with the same shape for the admin domain.
+   - Each `domain-<name>.generated.mjs` exports
+     `capabilityManifestDomainDetails`, a map from capability names to input
+     JSON Schemas and TypeScript type definitions and optional output
+     counterparts.
+
+   [`capability-manifest.generated.d.mts`](../../packages/worker/src/mcp/capabilities/capability-manifest.generated.d.mts)
+   declares the index, detail and assembled manifest types.
+   [`capability-manifest-module.ts`](../../packages/worker/src/capability-manifest-module.ts)
+   loads the slices, and
+   [`generated-capability-manifest.d.ts`](../../packages/worker/src/generated-capability-manifest.d.ts)
+   declares their module exports. Run `npm run capabilities:manifest` after any
+   builtin change; `capability-manifest.node.test.ts` fails on drift.
+
+5. **`registry.ts`**: `getStaticCapabilityIndexRegistry()` memoizes the index
+   registry per isolate. `getCapabilityRegistryForContext()` builds on that
+   index, uses `buildCapabilityRegistryFromIndex()` to merge configured MCP
+   client server capabilities, and applies
+   [role, permission and flag filtering](../../packages/worker/src/mcp/capabilities/access-control.ts).
+   Search loads schema and type details as needed with
+   `loadBuiltinCapabilityDetail()`. Use `getStaticRegistry()` when full
+   definitions are needed, for example to generate OpenAPI. It assembles the
+   full registry via `loadBuiltinDomains()`. Both registries use handlers that
+   load the implementation domain on dispatch.
 
 Extra domains merge via
 `buildCapabilityRegistryFromIndex(indexDomains, extraDomains)` or
@@ -242,12 +252,17 @@ domain when it fits; add one for a new system boundary (`calendar/`, `email/`,
    `BuiltinCapabilityDomain`, while `CapabilityDomain` stays `string` for
    runtime MCP domains.
 2. Add `<name>/domain.ts` and capability files.
-3. Add it to `builtinDomainModuleLoaders`,
-   `packages/worker/src/capability-manifest-module.ts`,
-   `packages/worker/src/generated-capability-manifest.d.ts`,
-   `tools/worker-additional-module-allowlist.ts`, and the worker
-   `wrangler.jsonc` `find_additional_modules` rules, then run
-   `npm run capabilities:manifest`.
+3. Add it to `builtinDomainModuleLoaders` and to the matching order and detail
+   import in
+   [`capability-manifest-module.ts`](../../packages/worker/src/capability-manifest-module.ts).
+4. Add the detail module to
+   [`generated-capability-manifest.d.ts`](../../packages/worker/src/generated-capability-manifest.d.ts)
+   and the origin, platform and runtime Wrangler module allowlists. Add its
+   filename to `committedGeneratedEsModuleNames` in
+   [`tools/worker-additional-module-allowlist.ts`](../../tools/worker-additional-module-allowlist.ts)
+   and run `npm run capabilities:manifest`.
+5. Add the implementation module to the coverage map in
+   [`builtin-domains-lazy.node.test.ts`](../../packages/worker/src/mcp/capabilities/builtin-domains-lazy.node.test.ts).
 
 Routine additions never edit `registry.ts`.
 

@@ -24,9 +24,11 @@ import { requirePackageAppCapabilityRuntime } from './runtime-worker-service.ts'
  * - `manifest/index.generated.mjs`: lightweight metadata + precomputed field
  *   names for all 21 non-admin domains (no JSON Schemas or type definitions).
  * - `manifest/admin-index.generated.mjs`: lightweight metadata for the `admin`
- *   domain, loaded only for admin callers or full-manifest consumers.
+ *   domain, used by callers that request the admin index or the full manifest.
  * - `manifest/domain-<name>.generated.mjs`: per-domain schemas and type
- *   definitions, loaded on demand only for the domains a request touches.
+ *   definitions. Detail consumers load individual slices; full-manifest
+ *   consumers load them all. The app front reads the assembled manifest via
+ *   runtime RPC and projects the requested index or details from it.
  */
 
 type DomainDetailsModule = {

@@ -85,15 +85,16 @@ non-library caller to find which of our modules imported it.
    loaders are async. Registry data comes from sliced allowlisted additional
    modules under `packages/worker/src/mcp/capabilities/manifest/`
    (`index.generated.mjs` for non-admin metadata and field names,
-   `admin-index.generated.mjs` for admin callers, and per-domain
-   `domain-<name>.generated.mjs` detail modules for JSON Schemas and type
-   definitions), loaded through
-   `packages/worker/src/capability-manifest-module.ts`. `/mcp` requests load
-   only the index slice via `getStaticCapabilityIndexRegistry()`
-   (`buildCapabilityRegistryFromIndex()`) and hydrate per-domain detail modules
-   on demand; `getStaticRegistry()` stitches all 22 slices for full-schema
-   consumers such as OpenAPI generation. Search and listings evaluate no domain
-   module, and dispatch loads the called domain on demand. Both loads use
+   `admin-index.generated.mjs` for admin metadata and field names, and
+   per-domain `domain-<name>.generated.mjs` detail modules for JSON Schemas and
+   type definitions), loaded through
+   `packages/worker/src/capability-manifest-module.ts`. `/mcp` requests build
+   the registry from index data via `getStaticCapabilityIndexRegistry()`
+   (`buildCapabilityRegistryFromIndex()`) and hydrate per-domain details on
+   demand; `getStaticRegistry()` assembles all index and detail slices for
+   full-schema consumers such as OpenAPI generation. Search and listings
+   evaluate no domain module, and dispatch loads the called domain on demand.
+   Both loads use
    [isolate memoization](../../../packages/worker/src/isolate-memo.ts), which
    retries rejected loads and pending loads whose owning request has ended.
    Direct Wrangler/esbuild worker builds keep domain code in the same bundle and
