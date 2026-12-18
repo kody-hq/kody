@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { toCrossJSONAsync } from 'seroval'
 import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
@@ -366,16 +367,13 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 		const progress = status.filter({ hasText: 'Merging...' })
 		const result = page.getByTestId('package-merge-request-result')
 		const error = page.getByTestId('package-merge-request-message')
+		const isMergeRequest = (route: Route) =>
+			requestHasMutationDataFields(route.request(), {
+				packageId: remote.package_id,
+			}) && route.request().postData()?.includes('expectedBaseCommit')
 		const gate = createRequestGate()
 		const holdMerge = async (route: Route) => {
-			if (
-				!requestHasMutationDataFields(route.request(), {
-					packageId: remote.package_id,
-				}) ||
-				!route.request().postData()?.includes('expectedBaseCommit')
-			) {
-				return route.fallback()
-			}
+			if (!isMergeRequest(route)) return route.fallback()
 			await gate.promise
 			await route.abort('failed')
 		}
@@ -406,6 +404,51 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 		await expect(merge).toHaveAccessibleName('Merge')
 		await expect(merge).toBeEnabled()
 		await page.screenshot({ path: testInfo.outputPath('merge-error.png') })
+
+		const requestFinishPublishing = async (route: Route) => {
+			if (!isMergeRequest(route)) return route.fallback()
+			await route.fulfill({
+				headers: {
+					'content-type': 'application/json',
+					'x-tss-serialized': 'true',
+				},
+				body: JSON.stringify(
+					await toCrossJSONAsync({
+						result: {
+							status: 'finish_publishing',
+							merged_commit: 'a'.repeat(40),
+						},
+					}),
+				),
+			})
+		}
+		await page.route('**/_serverFn/**', requestFinishPublishing)
+		await merge.click()
+		const finish = detail.getByTestId('package-merge-request-finish-publishing')
+		await expect(finish).toBeEnabled()
+		await expect(result).toHaveAttribute('data-status', 'finish_publishing')
+		await page.unroute('**/_serverFn/**', requestFinishPublishing)
+
+		const finishGate = createRequestGate()
+		const interruptFinish = async (route: Route) => {
+			if (!isMergeRequest(route)) return route.fallback()
+			await finishGate.promise
+			await route.abort('failed')
+		}
+		await page.route('**/_serverFn/**', interruptFinish)
+		try {
+			await finish.click()
+			await expect(finish).toHaveAccessibleName('Merging...')
+			await expect(finish).toBeDisabled()
+			await expect(progress).toBeVisible()
+			await expect(result).toBeHidden()
+		} finally {
+			finishGate.resolve()
+		}
+		await expect(error).toBeVisible()
+		await expect(finish).toHaveCount(0)
+		await expect(merge).toBeEnabled()
+		await page.unroute('**/_serverFn/**', interruptFinish)
 
 		await merge.click()
 		await expect(error).toBeHidden()

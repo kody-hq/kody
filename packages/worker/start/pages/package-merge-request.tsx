@@ -285,11 +285,6 @@ function MergeRequestListItem(props: {
 type MergeAction = 'merge' | 'approve-credentials' | 'finish-publishing'
 type PendingAction = MergeAction | 'description' | 'reject'
 type MergeResult = Awaited<ReturnType<typeof mergePackageMergeRequest>>
-type MergeFollowUp = Extract<
-	MergeResult,
-	{ status: 'credential_needs_approval' | 'finish_publishing' }
->
-
 export function PackageMergeRequestDetailRoute(props: {
 	username: string
 	kodyId: string
@@ -310,11 +305,19 @@ export function PackageMergeRequestDetailRoute(props: {
 	const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
 	const [message, setMessage] = useState<string | null>(null)
 	const [mergeResult, setMergeResult] = useState<MergeResult | null>(null)
-	const [mergeFollowUp, setMergeFollowUp] = useState<MergeFollowUp | null>(null)
 	const busy = pendingAction !== null
 	const merging =
 		pendingAction === 'merge' ||
 		pendingAction === 'approve-credentials' ||
+		pendingAction === 'finish-publishing'
+	const credentialApproval =
+		!merging && mergeResult?.status === 'credential_needs_approval'
+			? mergeResult
+			: null
+	const showCredentialApproval =
+		credentialApproval !== null || pendingAction === 'approve-credentials'
+	const showFinishPublishing =
+		(!merging && mergeResult?.status === 'finish_publishing') ||
 		pendingAction === 'finish-publishing'
 	const checks = usePublishCommitChecks({
 		packageId: data.package.id,
@@ -390,12 +393,6 @@ export function PackageMergeRequestDetailRoute(props: {
 				},
 			})
 			setMergeResult(result)
-			setMergeFollowUp(
-				result.status === 'credential_needs_approval' ||
-					result.status === 'finish_publishing'
-					? result
-					: null,
-			)
 			if (result.status === 'merged') await props.onChanged()
 		} catch (error) {
 			setMessage(errorMessage(error, 'Unable to merge this request.'))
@@ -582,25 +579,30 @@ export function PackageMergeRequestDetailRoute(props: {
 								) : null}
 							</div>
 						) : null}
-						{data.viewerCanPublish && mergeFollowUp ? (
+						{data.viewerCanPublish &&
+						(showCredentialApproval || showFinishPublishing) ? (
 							<div css={actionsCss}>
-								{mergeFollowUp?.status === 'credential_needs_approval' ? (
+								{showCredentialApproval ? (
 									<section
 										data-testid="package-merge-request-credential-confirm"
 										css={panelCss}
 									>
-										<p>
-											This change affects credential needs. Review the changes
-											before approving and merging.
-										</p>
-										<ul>
-											{mergeFollowUp.changes.map((change, index) => (
-												<li key={`${change.key}-${index}`}>
-													<strong>{change.key}</strong>: {change.change}{' '}
-													<code>{JSON.stringify(change)}</code>
-												</li>
-											))}
-										</ul>
+										{credentialApproval ? (
+											<>
+												<p>
+													This change affects credential needs. Review the
+													changes before approving and merging.
+												</p>
+												<ul>
+													{credentialApproval.changes.map((change, index) => (
+														<li key={`${change.key}-${index}`}>
+															<strong>{change.key}</strong>: {change.change}{' '}
+															<code>{JSON.stringify(change)}</code>
+														</li>
+													))}
+												</ul>
+											</>
+										) : null}
 										<Button
 											type="button"
 											variant="primary"
@@ -615,7 +617,7 @@ export function PackageMergeRequestDetailRoute(props: {
 										</Button>
 									</section>
 								) : null}
-								{mergeFollowUp?.status === 'finish_publishing' ? (
+								{showFinishPublishing ? (
 									<Button
 										type="button"
 										data-testid="package-merge-request-finish-publishing"
