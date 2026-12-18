@@ -57,6 +57,12 @@ export class JobsService
 		return jobsStore(this.env).updateJob(input)
 	}
 
+	async armJobForEnablement(
+		input: Parameters<JobsServiceContract['armJobForEnablement']>[0],
+	): Promise<boolean> {
+		return jobsStore(this.env).armJobForEnablement(input)
+	}
+
 	async getJobById(input: {
 		userId: string
 		jobId: string

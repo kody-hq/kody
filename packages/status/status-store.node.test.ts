@@ -5,8 +5,10 @@ import { StatusStore, type StatusWorkerEnv } from './status-store.ts'
 import { parseManualIncidentAction } from './manual-incidents.ts'
 import worker from './worker.ts'
 
-function createStore(overrides?: Partial<StatusWorkerEnv>) {
-	const db = new DatabaseSync(':memory:')
+function createStore(
+	overrides?: Partial<StatusWorkerEnv>,
+	db = new DatabaseSync(':memory:'),
+) {
 	const ctx = {
 		storage: {
 			sql: {
@@ -790,6 +792,7 @@ test('origin HTTP 503 does not open storage incidents', async () => {
 	vi.stubGlobal('fetch', fetchImpl)
 
 	for (let tick = 0; tick < 3; tick += 1) {
+		vi.setSystemTime(now + tick * 60_000)
 		await store.runProbes()
 	}
 
@@ -801,6 +804,144 @@ test('origin HTTP 503 does not open storage incidents', async () => {
 			.prepare(`SELECT COUNT(*) AS n FROM samples WHERE component = 'app_db'`)
 			.get(),
 	).toEqual({ n: 0 })
+})
+
+test('retries and older schedules leave incident counters unchanged after a restart', async () => {
+	const { db, env, store } = createStore()
+	const fetcher = vi.fn(async () => new Response(null, { status: 503 }))
+	vi.stubGlobal('fetch', fetcher)
+	async function deliver(target: StatusStore, scheduledTime: number) {
+		const pending: Array<Promise<unknown>> = []
+		await worker.scheduled(
+			{ scheduledTime } as ScheduledController,
+			{
+				...env,
+				ASSETS: { fetch: vi.fn() },
+				STATUS_STORE: {
+					idFromName: () => ({}),
+					get: () => target,
+				} as unknown as StatusWorkerEnv['STATUS_STORE'],
+			},
+			{
+				waitUntil: (promise: Promise<unknown>) => pending.push(promise),
+			} as unknown as ExecutionContext,
+		)
+		await Promise.all(pending)
+	}
+	await deliver(store, now - 60_000)
+	const restarted = createStore(env, db).store
+	const requests = fetcher.mock.calls.length
+	vi.setSystemTime(now + 1_000)
+	await deliver(restarted, now - 60_000)
+	await deliver(restarted, now - 120_000)
+	expect(fetcher).toHaveBeenCalledTimes(requests)
+	await deliver(restarted, now)
+	expect(
+		db
+			.prepare("SELECT total, failed FROM daily_stats WHERE component = 'app'")
+			.get(),
+	).toEqual({ total: 2, failed: 0 })
+	expect(db.prepare('SELECT id FROM incidents').all()).toEqual([])
+	vi.setSystemTime(now + 60_000)
+	await deliver(restarted, now + 60_000)
+	expect(dailyFailed(db, 'app', '2026-10-12')).toBe(1)
+})
+
+test('a failed tick rolls back the incident and can retry the same schedule', async () => {
+	const { db, store } = createStore()
+	vi.stubGlobal('fetch', async () => new Response(null, { status: 503 }))
+	db.exec(`
+		INSERT INTO component_state (component, status, consecutive_failures, consecutive_successes)
+		VALUES ('app', 'operational', 2, 0);
+		CREATE TRIGGER fail_second_sample BEFORE INSERT ON samples
+		WHEN NEW.component = 'mcp' BEGIN SELECT RAISE(ABORT, 'sample failed'); END;
+	`)
+	await expect(store.runProbes(now)).rejects.toThrow('sample failed')
+	expect(db.prepare('SELECT component FROM samples').all()).toEqual([])
+	expect(db.prepare('SELECT component FROM incidents').all()).toEqual([])
+	expect(db.prepare('SELECT id FROM ops_pages').all()).toEqual([])
+	db.exec('DROP TRIGGER fail_second_sample')
+	await store.runProbes(now)
+	expect(db.prepare('SELECT component FROM incidents').all()).toEqual([
+		{ component: 'app' },
+	])
+	expect(dailyFailed(db, 'app', '2026-10-12')).toBe(1)
+})
+
+function delayFirstResponse(path: string, laterBody: unknown) {
+	const started = Promise.withResolvers<void>()
+	const finish = Promise.withResolvers<Response>()
+	const fetcher = vi.fn(async () => Response.json(laterBody))
+	fetcher.mockImplementationOnce(() => {
+		started.resolve()
+		return finish.promise
+	})
+	vi.stubGlobal('fetch', async (input: RequestInfo | URL) =>
+		String(input).endsWith(path)
+			? fetcher()
+			: new Response(null, { status: 503 }),
+	)
+	return { started: started.promise, finish: finish.resolve, fetcher }
+}
+
+test('overlapping ticks share one hourly execute and preserve newer organic evidence', async () => {
+	const { db, store } = createStore({
+		STATUS_INCIDENT_EVENT_SECRET: 'fixture-secret',
+	})
+	const synthetic = delayFirstResponse('/__maintenance/mcp-execute-health', {
+		ok: true,
+	})
+	const old = store.runProbes(now - 60_000)
+	await synthetic.started
+	vi.setSystemTime(now + 1_000)
+	await store.runProbes(now)
+	vi.stubGlobal('fetch', async () =>
+		Response.json({
+			executeEvidence: { lastSuccessAt: new Date(now + 1_000).toISOString() },
+		}),
+	)
+	await store.getSnapshot()
+	synthetic.finish(Response.json({ ok: true }))
+	await old
+	expect(synthetic.fetcher).toHaveBeenCalledTimes(1)
+	expect(
+		db
+			.prepare(
+				"SELECT value FROM meta WHERE key = 'execute_health_last_success_at'",
+			)
+			.get(),
+	).toEqual({ value: String(now + 1_000) })
+	expect(
+		db
+			.prepare(
+				"SELECT value FROM meta WHERE key = 'execute_health_last_synthetic_success_at'",
+			)
+			.get(),
+	).toEqual({ value: String(now) })
+})
+
+test('a delayed provider response cannot replace a newer empty incident list', async () => {
+	const { db, store } = createStore()
+	const provider = delayFirstResponse('/incidents/unresolved.json', {
+		incidents: [],
+	})
+	const old = store.runProbes(now - 60_000)
+	await provider.started
+	vi.setSystemTime(now + 1_000)
+	await store.runProbes(now)
+	provider.finish(
+		Response.json({
+			incidents: [{ id: 'old', name: 'Outage', components: [{ name: 'D1' }] }],
+		}),
+	)
+	await old
+	expect(
+		db
+			.prepare("SELECT value FROM meta WHERE key = 'provider_incidents_cache'")
+			.get(),
+	).toEqual({
+		value: JSON.stringify({ fetchedAt: now + 1_000, incidents: [] }),
+	})
 })
 
 function setupPackageCanary() {
@@ -889,6 +1030,60 @@ function setupPackageCanary() {
 		failed: () => dailyFailed(db, 'package_execution', '2026-10-12'),
 	}
 }
+
+test('an older tick waiting for canary verification cannot overwrite a newer outcome', async () => {
+	const canary = setupPackageCanary()
+	const fetchProbe = globalThis.fetch
+	const app = vi.fn(async () =>
+		Response.json({ ok: false, commitSha: 'b'.repeat(40) }),
+	)
+	app.mockResolvedValueOnce(
+		Response.json({ ok: true, commitSha: 'a'.repeat(40) }),
+	)
+	vi.stubGlobal(
+		'fetch',
+		vi.fn<typeof fetch>(async (input, init) =>
+			String(input) === 'https://kody.codes/health'
+				? app()
+				: fetchProbe(input, init),
+		),
+	)
+	const started = Promise.withResolvers<void>()
+	const resume = Promise.withResolvers<void>()
+	const verified: Array<number> = []
+	canary.execute.mockImplementation(async (verify) => {
+		if (canary.execute.mock.calls.length === 1) {
+			started.resolve()
+			await resume.promise
+		}
+		verified.push((await verify()).status)
+		throw new DOMException('fixture timeout', 'TimeoutError')
+	})
+	const older = canary.store.runProbes(now - 60_000)
+	await started.promise
+	const duplicate = canary.store.runProbes(now - 60_000)
+	vi.setSystemTime(now + 1_000)
+	await canary.store.runProbes(now)
+	resume.resolve()
+	await Promise.all([older, duplicate])
+	expect(verified).toEqual([200, 200])
+	expect(canary.samples()).toHaveLength(1)
+	expect(
+		canary.db.prepare('SELECT nonce FROM package_canary_attempts').all(),
+	).toEqual([])
+	expect(
+		canary.db
+			.prepare("SELECT value FROM meta WHERE key = 'production_commit_sha'")
+			.get(),
+	).toEqual({ value: 'b'.repeat(40) })
+	expect(
+		canary.db
+			.prepare(
+				"SELECT consecutive_failures FROM component_state WHERE component = 'app'",
+			)
+			.get(),
+	).toEqual({ consecutive_failures: 1 })
+})
 
 async function runThroughCallbackWindow(
 	store: StatusStore,

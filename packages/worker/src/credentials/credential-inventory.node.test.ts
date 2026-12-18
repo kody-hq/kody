@@ -143,6 +143,65 @@ async function scanFleet(env: Env) {
 	return first.runId
 }
 
+test.each([2, 4])(
+	'an overlapping inventory page cannot rewind the cursor or replace results after a page of size %i wins',
+	async (limit) => {
+		const { env, sqlite } = seedFleet()
+		const unpublished = { published: false, files: {} }
+		for (const key of sources.keys()) sources.set(key, unpublished)
+		const scan = (limit: number, runId?: string) =>
+			runCredentialInventoryScanStep({
+				env,
+				baseUrl: 'https://example.test',
+				initiatedByUserId: 'admin-1',
+				runId,
+				limit,
+			})
+		const { runId } = await scan(1)
+		const paused = Promise.withResolvers<void>()
+		const resume = Promise.withResolvers<void>()
+		const batch = env.APP_DB.batch.bind(env.APP_DB)
+		using commit = vi
+			.spyOn(env.APP_DB, 'batch')
+			.mockImplementationOnce(async (statements) => {
+				paused.resolve()
+				await resume.promise
+				return batch(statements)
+			})
+		sources.set('source-pkg-2', 'broken')
+		const stale = scan(1, runId)
+		await paused.promise
+		sources.set('source-pkg-2', unpublished)
+		const winner = await scan(limit, runId)
+		const complete = limit === 4
+		expect(winner.complete).toBe(complete)
+		resume.resolve()
+		await expect(stale).resolves.toEqual({
+			runId,
+			complete,
+			page: { scanned: 0, unpublished: 0, failed: 0 },
+		})
+		expect(commit).toHaveBeenCalledTimes(2)
+		expect(
+			sqlite
+				.prepare(
+					'SELECT status, cursor FROM credential_inventory_runs WHERE id = ?',
+				)
+				.get(runId),
+		).toEqual({
+			status: complete ? 'complete' : 'scanning',
+			cursor: complete ? 'pkg-4' : 'pkg-3',
+		})
+		expect(
+			sqlite
+				.prepare(
+					'SELECT status FROM credential_inventory_items WHERE run_id = ? AND package_id = ?',
+				)
+				.get(runId, 'pkg-2'),
+		).toEqual({ status: 'unpublished' })
+	},
+)
+
 function credentialFields(sqlite: DatabaseSync) {
 	const rows = sqlite
 		.prepare(

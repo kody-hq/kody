@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { jobClaimBlocksOwnerTransfer } from '@kody-internal/shared/jobs/repo.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { requirePackageIdFromJobId } from '#worker/jobs/package-job-id.ts'
 import type { TransferReleaseReview } from '#worker/package-transfer/release-plan.ts'
@@ -647,7 +648,10 @@ async function applyUnderLease(input: {
 		storageCopies: plan.storageCopies.length,
 		bundleArtifacts: plan.moves.published_bundle_artifacts.length,
 	})
-	const runningJob = plan.jobs.find((job) => job.claim_token)
+	const nowIso = input.now().toISOString()
+	const runningJob = plan.jobs.find((job) =>
+		jobClaimBlocksOwnerTransfer(job, nowIso),
+	)
 	if (runningJob) refusals.push(runningTransferJobFinding(runningJob.id))
 	if (refusals.length === 0 && scope?.gate) {
 		const started = Date.now()

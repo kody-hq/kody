@@ -80,6 +80,41 @@ test('startD1Export classifies auth, transient, and malformed responses', async 
 	}
 })
 
+test('a disconnected response body uses the same retry budget as a failed request', async () => {
+	const disconnect = () =>
+		new Response(
+			new ReadableStream({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode('{"success":'))
+					controller.error(new Error('connection dropped'))
+				},
+			}),
+		)
+	let calls = 0
+	const delays: Array<number> = []
+	const result = await pollD1Export(environment(), 'bookmark-1', {
+		fetcher: async () =>
+			++calls === 1 ? disconnect() : exportEnvelope('complete'),
+		sleep: async (ms) => {
+			delays.push(ms)
+		},
+	})
+	assert.equal(result.kind, 'complete')
+	assert.deepEqual(delays, [1000])
+	await assert.rejects(
+		startD1Export(environment(), {
+			maxRequestAttempts: 2,
+			fetcher: async () => {
+				calls += 1
+				return disconnect()
+			},
+			sleep: noSleep,
+		}),
+		backupError('api-network-failure', true),
+	)
+	assert.equal(calls, 4)
+})
+
 test('export poll covers pending, expired, and malformed states', async () => {
 	for (const response of [exportEnvelope(), exportEnvelope('active')]) {
 		const result = await startD1Export(environment(), respondWith(response))

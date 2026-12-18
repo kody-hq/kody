@@ -1,0 +1,400 @@
+import { expect, test, vi } from 'vitest'
+import {
+	pacedD1StagingDataPartKey,
+	pacedD1StagingNightMetaKey,
+	pacedD1ForceFullBaseRequestKey,
+	pacedD1StagingProgressKey,
+	pacedD1StagingManifestKey,
+	parsePacedD1NightManifest,
+} from '@kody-internal/shared/backup-d1-paced.ts'
+import { DrBackupPreconditionFailedError } from './backup-s3.ts'
+import {
+	D1PacedBackupLeaseLostError,
+	claimD1PacedBackupLease,
+	guardDrBackupS3Writes,
+} from './d1-paced-backup-lease.ts'
+import { runD1PacedBackupTick } from './d1-paced-backup.ts'
+import { handleD1PacedForceFullBaseRequest } from './d1-paced-status.ts'
+import {
+	day,
+	at,
+	createMemoryS3,
+	seedSqlite,
+	createAppD1,
+	createEnv,
+	fastWalker,
+	encode,
+	etagFor,
+	runNightToSeal,
+	gate,
+	applyDrillProgressMigration,
+	drillItems,
+} from './d1-paced-backup.test-support.ts'
+
+test.each(['part', 'checkpoint'])(
+	'a paced backup %s PUT already in flight cannot corrupt a replacement that dies before checkpointing',
+	async (pausedObject) => {
+		const { client, objects } = createMemoryS3()
+		const sqlite = seedSqlite()
+		const env = createEnv({ APP_DB: createAppD1(sqlite) })
+		const part = pacedD1StagingDataPartKey(day, 'kody', 'items', 0)
+		const cursor = pacedD1StagingProgressKey(day, 'kody')
+		const checkpoint = (key: string, body: string | Uint8Array) =>
+			key === cursor &&
+			typeof body === 'string' &&
+			JSON.parse(body).partCount === 1
+		const paused = gate()
+		const resume = gate()
+		vi.useFakeTimers({ toFake: ['Date'] })
+		try {
+			vi.setSystemTime(at('01:00'))
+			const stale = runD1PacedBackupTick({
+				env,
+				now: at('01:00'),
+				walkerOpts: fastWalker,
+				s3: {
+					...client,
+					async put(key, body, options) {
+						if (
+							pausedObject === 'part' ? key === part : checkpoint(key, body)
+						) {
+							paused.open()
+							await resume.opened
+						}
+						return client.put(key, body, options)
+					},
+				},
+			})
+			await paused.opened
+			vi.setSystemTime(at('01:05'))
+			sqlite.exec("UPDATE items SET body = 'new version' WHERE id = 'i1'")
+			await expect(
+				runD1PacedBackupTick({
+					env,
+					now: at('01:05'),
+					walkerOpts: fastWalker,
+					s3: {
+						...client,
+						async put(key, body, options) {
+							if (checkpoint(key, body))
+								throw new Error('simulated interruption')
+							return client.put(key, body, options)
+						},
+					},
+				}),
+			).rejects.toThrow('simulated interruption')
+			// A checkpoint interruption leaves an older part at the base key.
+			// New bytes are then written under their own digest.
+			const key = [...objects.keys()].find((key) =>
+				pausedObject === 'part' ? key === part : key.startsWith(part + '.'),
+			)
+			expect(key).toBeDefined()
+			const replacement = await client.getText(key!)
+			expect(replacement?.text).toContain('new version')
+			const reserved = await client.getText(cursor)
+			expect(JSON.parse(reserved!.text)).toMatchObject({ partCount: 0 })
+			resume.open()
+			await expect(stale).rejects.toBeInstanceOf(D1PacedBackupLeaseLostError)
+			expect(await client.getText(key!)).toEqual(replacement)
+			expect(await client.getText(cursor)).toEqual(reserved)
+
+			vi.setSystemTime(at('01:10'))
+			await runNightToSeal({ env, client, day })
+			applyDrillProgressMigration(sqlite)
+			expect(await drillItems({ env, client, day })).toMatchObject({
+				manifestCount: 3,
+				restoredCount: 3,
+				ok: true,
+			})
+		} finally {
+			resume.open()
+			vi.useRealTimers()
+		}
+	},
+)
+
+test('paced backup reuses observed versions, accepts a lost response and preserves explicit create-only writes', async () => {
+	const { client } = createMemoryS3()
+	const head = vi.spyOn(client, 'head')
+	const getText = vi.spyOn(client, 'getText')
+	const put = vi.spyOn(client, 'put')
+	const guarded = guardDrBackupS3Writes(client, { assertHeld: async () => {} })
+	await guarded.put('part', 'data')
+	await guarded.getText('cursor')
+	const first = await guarded.put('cursor', 'one')
+	await guarded.put('cursor', 'two')
+	expect(put.mock.calls.map((call) => call[2])).toEqual([
+		{ ifNoneMatch: '*' },
+		{ ifNoneMatch: '*' },
+		{ ifMatch: first.etag },
+	])
+	expect(head).not.toHaveBeenCalled()
+	expect(getText).toHaveBeenCalledTimes(1)
+
+	// Simulate a successful PUT whose response was lost. Its transport retry
+	// observes the already-committed version and returns 412.
+	const interrupted = guardDrBackupS3Writes(
+		{
+			...client,
+			async put(key, body, options) {
+				await client.put(key, body, options)
+				return client.put(key, body, options)
+			},
+		},
+		{ assertHeld: async () => {} },
+	)
+	await expect(interrupted.put('another', 'payload')).resolves.toEqual({
+		etag: etagFor(encode('payload')),
+	})
+	await expect(
+		guarded.put('another', 'overwrite', { ifNoneMatch: '*' }),
+	).rejects.toBeInstanceOf(DrBackupPreconditionFailedError)
+	expect((await client.getText('another'))?.text).toBe('payload')
+})
+
+function forceFullBaseRequest(day: string, secret = 'restore-secret') {
+	return new Request(
+		`https://kody.codes/__maintenance/dr-paced-force-full-base?day=${day}`,
+		{ method: 'POST', headers: { Authorization: `Bearer ${secret}` } },
+	)
+}
+
+test('a force-full-base request cuts a full base on a weekday night', async () => {
+	const { client } = createMemoryS3()
+	const sqlite = seedSqlite(2)
+	const env = createEnv({
+		APP_DB: createAppD1(sqlite),
+		DR_RESTORE_SECRET: 'restore-secret',
+	})
+	const baseDay = '2026-10-23' // Friday
+	const nextDay = '2026-10-24' // Saturday, normally a delta night
+	await runD1PacedBackupTick({
+		env,
+		now: new Date(`${baseDay}T01:00:00.000Z`),
+		s3: client,
+		walkerOpts: fastWalker,
+	})
+	const requestedAt = new Date(`${baseDay}T15:00:00.000Z`)
+	expect(
+		(
+			await handleD1PacedForceFullBaseRequest(
+				forceFullBaseRequest(nextDay, 'wrong'),
+				env,
+				client,
+				requestedAt,
+			)
+		).status,
+	).toBe(401)
+	const tick = await claimD1PacedBackupLease(env.APP_DB)
+	expect(
+		(
+			await handleD1PacedForceFullBaseRequest(
+				forceFullBaseRequest(nextDay),
+				env,
+				client,
+				requestedAt,
+			)
+		).status,
+	).toBe(409)
+	await tick!.release()
+	const accepted = await handleD1PacedForceFullBaseRequest(
+		forceFullBaseRequest(nextDay),
+		env,
+		client,
+		requestedAt,
+	)
+	expect(accepted.status).toBe(200)
+	await runD1PacedBackupTick({
+		env,
+		now: new Date(`${nextDay}T01:00:00.000Z`),
+		s3: client,
+		walkerOpts: fastWalker,
+	})
+	const raw = await client.getText(pacedD1StagingManifestKey(nextDay, 'kody'))
+	const manifest = parsePacedD1NightManifest(JSON.parse(raw!.text))
+	expect(manifest.retentionTier).toBe('daily')
+	expect(manifest.tables.items?.mode).toBe('full')
+	expect(manifest.tables.items?.count).toBe(2)
+	const late = await handleD1PacedForceFullBaseRequest(
+		forceFullBaseRequest(nextDay),
+		env,
+		client,
+		new Date(`${nextDay}T02:00:00.000Z`),
+	)
+	expect(late.status).toBe(409)
+})
+
+test('a force-full-base request releases the backup lease on malformed source configuration', async () => {
+	const { client } = createMemoryS3()
+	const env = createEnv({
+		DR_RESTORE_SECRET: 'restore-secret',
+		DR_D1_PACED_SOURCES: '{}',
+	})
+	await expect(
+		handleD1PacedForceFullBaseRequest(
+			forceFullBaseRequest(day),
+			env,
+			client,
+			at('00:00'),
+		),
+	).rejects.toThrow('must be a JSON array')
+	const next = await claimD1PacedBackupLease(env.APP_DB)
+	expect(next).not.toBeNull()
+	await next?.release()
+})
+
+test('a force-full-base request only accepts today or tomorrow', async () => {
+	const { client } = createMemoryS3()
+	const env = createEnv({ DR_RESTORE_SECRET: 'restore-secret' })
+	const response = await handleD1PacedForceFullBaseRequest(
+		forceFullBaseRequest('2026-10-20'),
+		env,
+		client,
+		new Date('2026-10-23T15:00:00.000Z'),
+	)
+	expect(response.status).toBe(400)
+})
+
+test('a delayed replacement cannot overwrite a part reused after the rows change back', async () => {
+	const { client } = createMemoryS3()
+	const sqlite = seedSqlite()
+	const env = createEnv({ APP_DB: createAppD1(sqlite) })
+	const part = pacedD1StagingDataPartKey(day, 'kody', 'items', 0)
+	const cursor = pacedD1StagingProgressKey(day, 'kody')
+	const paused = gate()
+	const resume = gate()
+	const delivered = gate()
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		vi.setSystemTime(at('01:00'))
+		// An interrupted tick wrote part X without checkpointing it.
+		await expect(
+			runD1PacedBackupTick({
+				env,
+				now: at('01:00'),
+				walkerOpts: fastWalker,
+				s3: {
+					...client,
+					async put(key, body, options) {
+						if (
+							key === cursor &&
+							typeof body === 'string' &&
+							JSON.parse(body).partCount === 1
+						)
+							throw new Error('interrupted after part')
+						return client.put(key, body, options)
+					},
+				},
+			}),
+		).rejects.toThrow('interrupted after part')
+		const first = await client.getText(part)
+		expect(first?.text).toContain('body-1')
+		vi.setSystemTime(at('01:05'))
+		sqlite.exec("UPDATE items SET body = 'changed' WHERE id = 'i1'")
+		const stale = runD1PacedBackupTick({
+			env,
+			now: at('01:05'),
+			walkerOpts: fastWalker,
+			s3: {
+				...client,
+				async put(key, body, options) {
+					if (
+						(key === part && options?.ifMatch) ||
+						key.startsWith(part + '.')
+					) {
+						paused.open()
+						await resume.opened
+						try {
+							return await client.put(key, body, options)
+						} finally {
+							delivered.open()
+						}
+					}
+					return client.put(key, body, options)
+				},
+			},
+		})
+		// The parallel index PUT can notice the takeover before the data
+		// request resumes. Observe that rejection immediately and wait for both.
+		const stopped = Promise.allSettled([stale])
+		await paused.opened
+		// A new holder sees X again. Reusing the original ETag must not
+		// allow the delayed PUT of Y to overwrite the committed bytes.
+		vi.setSystemTime(at('01:10'))
+		sqlite.exec("UPDATE items SET body = 'body-1' WHERE id = 'i1'")
+		await runNightToSeal({ env, client, day })
+		expect(await client.getText(part)).toEqual(first)
+		resume.open()
+		const [[outcome]] = await Promise.all([stopped, delivered.opened])
+		expect(outcome).toEqual({
+			status: 'rejected',
+			reason: expect.any(D1PacedBackupLeaseLostError),
+		})
+		expect(await client.getText(part)).toEqual(first)
+	} finally {
+		resume.open()
+		vi.useRealTimers()
+	}
+})
+
+test.each(['tick', 'operator'] as const)(
+	'a late %s write cannot change an acknowledged full-base decision',
+	async (first) => {
+		const { client } = createMemoryS3()
+		const env = createEnv({ DR_RESTORE_SECRET: 'restore-secret' })
+		const paused = gate()
+		const resume = gate()
+		vi.useFakeTimers({ toFake: ['Date'] })
+		try {
+			vi.setSystemTime(at('01:00'))
+			const held = {
+				...client,
+				async put(...args: Parameters<typeof client.put>) {
+					const [key] = args
+					if (
+						first === 'tick'
+							? key === pacedD1StagingNightMetaKey(day, 'kody')
+							: key.endsWith('/base-mode.json') ||
+								key === pacedD1ForceFullBaseRequestKey(day)
+					) {
+						paused.open()
+						await resume.opened
+					}
+					return client.put(...args)
+				},
+			}
+			const tick = (s3: typeof client, now: Date) =>
+				runD1PacedBackupTick({ env, now, s3, day, walkerOpts: fastWalker })
+			const request = (s3: typeof client, now: Date) =>
+				handleD1PacedForceFullBaseRequest(
+					forceFullBaseRequest(day),
+					env,
+					s3,
+					now,
+				)
+			if (first === 'tick') {
+				const delayed = tick(held, at('01:00'))
+				await paused.opened
+				vi.setSystemTime(at('01:05'))
+				const response = await request(client, at('01:05'))
+				resume.open()
+				await expect(delayed).rejects.toBeInstanceOf(
+					D1PacedBackupLeaseLostError,
+				)
+				expect(response.status).toBe(409)
+			} else {
+				const delayed = request(held, at('01:00'))
+				await paused.opened
+				vi.setSystemTime(at('01:05'))
+				await tick(client, at('01:05'))
+				resume.open()
+				expect((await delayed).status).toBe(409)
+			}
+			const meta = await client.getText(pacedD1StagingNightMetaKey(day, 'kody'))
+			expect(JSON.parse(meta!.text).forceFullBase).toBe(false)
+		} finally {
+			resume.open()
+			vi.useRealTimers()
+		}
+	},
+)

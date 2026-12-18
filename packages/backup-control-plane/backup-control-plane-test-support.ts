@@ -169,6 +169,15 @@ export class MemoryBucket {
 		) {
 			return null
 		}
+		if (
+			options.onlyIf &&
+			'etagMatches' in options.onlyIf &&
+			options.onlyIf.etagMatches !== undefined &&
+			(!this.objects.has(key) ||
+				this.metadata(key).etag !== options.onlyIf.etagMatches)
+		) {
+			return null
+		}
 		const bytes =
 			typeof value === 'string'
 				? new TextEncoder().encode(value)

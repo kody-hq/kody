@@ -129,6 +129,7 @@ export type PackageOwnerSpikeState = {
 	deliveryAttempts: number
 	consecutiveHealthyWindows: number
 	lastActivityAt: string | null
+	/** Latest evaluated hour, including retries without a sampled window. */
 	lastWindowEnd: string | null
 	/** Snapshot of the spike that opened the episode (pending or alerted). */
 	spike: PackageOwnerSpikeSnapshot | null
@@ -235,6 +236,16 @@ function evaluateSpikeTransition(input: {
 		input.pendingMaxAgeMs ?? packageOwnerErrorSpikePendingMaxAgeMs
 	const previous = input.previous ?? emptyOwnerSpikeState()
 	const nowIso = input.now.toISOString()
+	// Queue redelivery and inline fallback can repeat or reorder a sweep.
+	// Each completed hour contributes at most one recovery or delivery attempt.
+	const windowEnd =
+		input.window?.windowEnd ?? alignToUtcHour(input.now).toISOString()
+	if (
+		previous.lastWindowEnd &&
+		Date.parse(windowEnd) <= Date.parse(previous.lastWindowEnd)
+	) {
+		return { action: 'none', next: previous }
+	}
 
 	if (previous.status === 'pending') {
 		if (
@@ -256,11 +267,7 @@ function evaluateSpikeTransition(input: {
 				// ok and lost if the next hour is quiet.
 				return evaluatePackageOwnerSpikeTransition({
 					...input,
-					previous: {
-						...emptyOwnerSpikeState(),
-						lastActivityAt: input.window.windowEnd,
-						lastWindowEnd: input.window.windowEnd,
-					},
+					previous: emptyOwnerSpikeState(),
 				})
 			}
 			return {
@@ -268,7 +275,7 @@ function evaluateSpikeTransition(input: {
 				next: {
 					...emptyOwnerSpikeState(),
 					lastActivityAt: previous.lastActivityAt,
-					lastWindowEnd: previous.lastWindowEnd,
+					lastWindowEnd: windowEnd,
 				},
 			}
 		}
@@ -278,7 +285,7 @@ function evaluateSpikeTransition(input: {
 				...previous,
 				status: 'pending',
 				lastActivityAt: input.window?.windowEnd ?? previous.lastActivityAt,
-				lastWindowEnd: input.window?.windowEnd ?? previous.lastWindowEnd,
+				lastWindowEnd: windowEnd,
 			},
 		}
 	}
@@ -294,7 +301,7 @@ function evaluateSpikeTransition(input: {
 				next: {
 					...emptyOwnerSpikeState(),
 					lastActivityAt,
-					lastWindowEnd: previous.lastWindowEnd,
+					lastWindowEnd: windowEnd,
 				},
 			}
 		}
@@ -1032,6 +1039,8 @@ export async function refreshPackageOwnerErrorSpikes(input: {
 			window,
 			now,
 		})
+		// Skip KV writes as well as notifications for an already evaluated hour.
+		if (transition.next === previous) continue
 		const outcome = await applyPackageOwnerSpikeTransition({
 			kv,
 			ownerId: window.ownerId,

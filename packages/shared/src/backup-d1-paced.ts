@@ -348,6 +348,12 @@ export function pacedD1ForceFullBaseRequestKey(day: string): string {
 	return `staging/${day}/d1-paced-requests/force-full-base.json`
 }
 
+/** First writer selects the night's mode for every paced source. */
+export function pacedD1NightModeKey(day: string): string {
+	assertBackupDay(day)
+	return `staging/${day}/d1-paced-requests/base-mode.json`
+}
+
 export function adaptPacedPageSize(input: {
 	page: number
 	durationMs: number

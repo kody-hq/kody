@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/cloudflare'
+import { jobClaimBlocksOwnerTransfer } from '@kody-internal/shared/jobs/repo.ts'
 import {
 	WorkflowEntrypoint,
 	type WorkflowEvent,
@@ -899,7 +900,10 @@ export async function runOrgTransferApply(input: {
 			const jobs = await jobsData(env).listJobsForUser({
 				userId: payload.fromOrgId,
 			})
-			const running = jobs.filter((job) => job.claim_token)
+			const nowIso = new Date(input.nowMs?.() ?? Date.now()).toISOString()
+			const running = jobs.filter((job) =>
+				jobClaimBlocksOwnerTransfer(job, nowIso),
+			)
 			if (running.length > 0) {
 				const { results } = await env.APP_DB.prepare(
 					`SELECT source_id FROM saved_packages

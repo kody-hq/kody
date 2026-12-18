@@ -2,6 +2,7 @@ import { parseJsonWithFallback } from '../json-parsing.ts'
 import type { OwnerId } from '../owner-person-ids.ts'
 import { requirePackageIdFromJobId } from './package-job-id.ts'
 import { jobExpiredDisabledReason } from './disabled-reason.ts'
+import { computeNextRunAt } from './schedule.ts'
 import { createJobStorageId } from './storage-id.ts'
 import type { JobRecord, PersistedJobCallerContext } from './types.ts'
 
@@ -250,6 +251,65 @@ export async function insertJobRow(input: {
 			`Package job "${input.job.id}" conflicts with an existing job.`,
 		)
 	}
+}
+
+/**
+ * Enabling a trigger is not a job edit. A scheduler or another writer may
+ * have changed the job since the caller read it, even in the same millisecond.
+ * Only arm the disabled occurrence the caller saw, without replacing settings,
+ * caller context, run history or a scheduler claim.
+ */
+export async function armJobRowForEnablement(
+	db: D1Database,
+	input: {
+		userId: string
+		jobId: string
+		expectedCreatedAt: string
+		expectedUpdatedAt: string
+		expectedNextRunAt: string
+		expectedDisabledReason: string | null
+		expectedExpiresAt: string | null
+		expectedKillSwitchEnabled: boolean
+		scheduleJson: string
+		timezone: string
+		nowIso?: string
+	},
+) {
+	// Schedule from arrival at the jobs worker. A delayed RPC can cross expiry.
+	const now = input.nowIso == null ? new Date() : new Date(input.nowIso)
+	const nowIso = now.toISOString()
+	const nextRunAt = computeNextRunAt({
+		schedule: readSchedule(input.scheduleJson, input.jobId),
+		timezone: input.timezone,
+		from: now,
+	})
+	const result = await db
+		.prepare(
+			`UPDATE jobs SET enabled = 1, disabled_reason = NULL, next_run_at = ?, updated_at = ?
+			WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL
+				AND enabled = 0 AND claim_token IS NULL
+				AND created_at = ? AND updated_at = ? AND next_run_at = ?
+				AND schedule_json = ? AND timezone = ? AND kill_switch_enabled = ?
+				AND disabled_reason IS ? AND expires_at IS ?
+				AND (expires_at IS NULL OR expires_at > ?)`,
+		)
+		.bind(
+			nextRunAt,
+			nowIso,
+			input.jobId,
+			input.userId,
+			input.expectedCreatedAt,
+			input.expectedUpdatedAt,
+			input.expectedNextRunAt,
+			input.scheduleJson,
+			input.timezone,
+			input.expectedKillSwitchEnabled ? 1 : 0,
+			input.expectedDisabledReason,
+			input.expectedExpiresAt,
+			nowIso,
+		)
+		.run()
+	return (result.meta.changes ?? 0) > 0
 }
 
 export async function updateJobRow(input: {
@@ -984,6 +1044,25 @@ export async function deleteJobRow(
 	return (result.meta.changes ?? 0) > 0
 }
 
+// A disabled or expired job may never get another scheduler tick to clear a
+// dead claim. Only take it over at a known lease boundary. Claim and renewal
+// always write UTC ISO timestamps with milliseconds.
+export function jobClaimBlocksOwnerTransfer(
+	job: Pick<JobRow, 'claim_token' | 'lease_expires_at'>,
+	nowIso: string,
+) {
+	if (job.claim_token == null) return false
+	const expiry = job.lease_expires_at
+	return !expiry || new Date(expiry).toJSON() !== expiry || expiry > nowIso
+}
+
+// Repeat the preflight check in the ownership write. A claim could have
+// started or renewed between the snapshot and the batch.
+const transferableJobClaimSql = `(claim_token IS NULL OR (
+	strftime('%Y-%m-%dT%H:%M:%fZ', lease_expires_at) = lease_expires_at
+	AND lease_expires_at <= ?
+))`
+
 export async function transferJobRowsOwner(input: {
 	db: D1Database
 	fromUserId: string
@@ -999,29 +1078,29 @@ export async function transferJobRowsOwner(input: {
 	const jobIds = input.jobs.map((job) => job.jobId)
 	const { results } = await input.db
 		.prepare(
-			`SELECT id, claim_token
+			`SELECT id, claim_token, lease_expires_at
 			 FROM jobs
 			 WHERE user_id = ? AND deleted_at IS NULL
 			   AND id IN (SELECT value FROM json_each(?))`,
 		)
 		.bind(input.fromUserId, JSON.stringify(jobIds))
-		.all<{
-			id: string
-			claim_token: string | null
-		}>()
+		.all<Pick<JobRow, 'id' | 'claim_token' | 'lease_expires_at'>>()
 	const current = new Map((results ?? []).map((row) => [row.id, row]))
 	for (const { jobId } of input.jobs) {
 		const row = current.get(jobId)
 		if (!row) throw new Error(`Job ${jobId} is not a live job of the source.`)
-		if (row.claim_token) throw new Error(`Job ${jobId} is running; retry.`)
+		if (jobClaimBlocksOwnerTransfer(row, input.updatedAt)) {
+			throw new Error(`Job ${jobId} is running; retry.`)
+		}
 	}
 	await input.db.batch(
 		input.jobs.flatMap((job) => [
 			input.db
 				.prepare(
 					`UPDATE jobs
-					 SET user_id = ?, caller_context_json = ?, updated_at = ?, owner_transfer_id = ?
-					 WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND claim_token IS NULL
+					 SET user_id = ?, caller_context_json = ?, updated_at = ?, owner_transfer_id = ?,
+					   claim_token = NULL, running_since = NULL, lease_expires_at = NULL, claimed_scheduled_for = NULL
+					 WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND ${transferableJobClaimSql}
 					   AND NOT EXISTS (SELECT 1 FROM job_owner_transfer_aborts WHERE transfer_id = ?)`,
 				)
 				.bind(
@@ -1031,6 +1110,7 @@ export async function transferJobRowsOwner(input: {
 					input.transferId ?? null,
 					job.jobId,
 					input.fromUserId,
+					input.updatedAt,
 					input.transferId ?? null,
 				),
 			input.db.prepare(
@@ -1065,7 +1145,7 @@ export async function rollbackJobRowOwner(input: {
 			   claim_token = NULL, running_since = NULL, lease_expires_at = NULL, claimed_scheduled_for = NULL,
 			   enabled = COALESCE(enabled_before_soft_delete, enabled), enabled_before_soft_delete = NULL
 			 WHERE id = ? AND owner_transfer_id = ? AND user_id = ?
-			   AND (claim_token IS NULL OR (deleted_at IS NOT NULL AND lease_expires_at <= ?))`,
+			   AND ${transferableJobClaimSql}`,
 			)
 			.bind(
 				input.toUserId,

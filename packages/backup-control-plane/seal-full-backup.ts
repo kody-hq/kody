@@ -447,14 +447,21 @@ type BlobVerificationCheckpoint = {
 	verifiedCount: number
 }
 
+type BlobVerificationProgress = {
+	verifiedCount: number
+	etag: string | null
+}
+
 async function readBlobVerificationCheckpoint(
 	bucket: R2Bucket,
 	day: string,
 	hashesDigest: string,
 	total: number,
-): Promise<number> {
+): Promise<BlobVerificationProgress> {
 	const object = await bucket.get(stagingSealBlobVerificationKey(day))
-	if (object === null) return 0
+	// Even an unusable checkpoint can only be replaced if it has not changed.
+	const restart = { verifiedCount: 0, etag: object?.etag ?? null }
+	if (object === null) return restart
 	try {
 		const raw: unknown = await object.json()
 		if (
@@ -468,9 +475,9 @@ async function readBlobVerificationCheckpoint(
 			raw.verifiedCount < 0 ||
 			raw.verifiedCount > total
 		) {
-			return 0
+			return restart
 		}
-		return raw.verifiedCount
+		return { verifiedCount: raw.verifiedCount, etag: object.etag }
 	} catch (error) {
 		console.warn(
 			JSON.stringify({
@@ -479,19 +486,36 @@ async function readBlobVerificationCheckpoint(
 				error: error instanceof Error ? error.message : String(error),
 			}),
 		)
-		return 0
+		return restart
 	}
 }
 
 async function writeBlobVerificationCheckpoint(
 	bucket: R2Bucket,
 	checkpoint: BlobVerificationCheckpoint,
-): Promise<void> {
-	await bucket.put(
+	etag: string | null,
+): Promise<BlobVerificationProgress | null> {
+	const written = await bucket.put(
 		stagingSealBlobVerificationKey(checkpoint.day),
 		JSON.stringify(checkpoint),
-		{ httpMetadata: { contentType: 'application/json' } },
+		{
+			httpMetadata: { contentType: 'application/json' },
+			onlyIf: etag === null ? { etagDoesNotMatch: '*' } : { etagMatches: etag },
+		},
 	)
+	if (written !== null) {
+		return { verifiedCount: checkpoint.verifiedCount, etag: written.etag }
+	}
+	// Cron and the operator workflow can finish batches out of order. Spend
+	// one extra GET only on conflict. If the winner cannot advance this scan,
+	// finish verifying locally without overwriting a different hash list.
+	const winner = await readBlobVerificationCheckpoint(
+		bucket,
+		checkpoint.day,
+		checkpoint.hashesDigest,
+		checkpoint.total,
+	)
+	return winner.verifiedCount >= checkpoint.verifiedCount ? winner : null
 }
 
 async function mapPool<T, R>(
@@ -537,12 +561,14 @@ async function verifyReferencedBlobs(
 	const hashesDigest = await sha256Bytes(
 		new TextEncoder().encode(hashes.join('\n')),
 	)
-	let verifiedCount = await readBlobVerificationCheckpoint(
-		bucket,
-		day,
-		hashesDigest,
-		hashes.length,
-	)
+	let progress: BlobVerificationProgress | null =
+		await readBlobVerificationCheckpoint(
+			bucket,
+			day,
+			hashesDigest,
+			hashes.length,
+		)
+	let verifiedCount = progress.verifiedCount
 	while (verifiedCount < hashes.length) {
 		const batchEnd = Math.min(verifiedCount + batchSize, hashes.length)
 		const batch = hashes.slice(verifiedCount, batchEnd)
@@ -553,14 +579,19 @@ async function verifyReferencedBlobs(
 			return { kind: 'missing', reason: 'blob-missing' }
 		}
 		verifiedCount = batchEnd
-		if (hashes.length > batchSize) {
-			await writeBlobVerificationCheckpoint(bucket, {
-				schemaVersion: 1,
-				day,
-				hashesDigest,
-				total: hashes.length,
-				verifiedCount,
-			})
+		if (hashes.length > batchSize && progress !== null) {
+			progress = await writeBlobVerificationCheckpoint(
+				bucket,
+				{
+					schemaVersion: 1,
+					day,
+					hashesDigest,
+					total: hashes.length,
+					verifiedCount,
+				},
+				progress.etag,
+			)
+			if (progress !== null) verifiedCount = progress.verifiedCount
 		}
 	}
 	return { kind: 'ok', blobsVerified: hashes.length }

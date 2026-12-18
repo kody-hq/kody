@@ -834,7 +834,16 @@ test('apply scans beyond 4000 staying packages without widening credential pages
 	expect(steps.has('apply')).toBe(false)
 })
 
-test('apply with a completed dry-run job does not repeat the plan before scanning', async () => {
+test('apply with a completed dry-run job and an expired claim proceeds directly to the scan', async () => {
+	const expiredAt = '2026-10-05T00:00:00.000Z'
+	listJobsForUser.mockResolvedValueOnce([
+		{
+			id: 'fixture-job',
+			record: { sourceId: 'moving-source' },
+			claim_token: 'lost-claim',
+			lease_expires_at: expiredAt,
+		},
+	])
 	const blocker = {
 		code: 'credential_used_in_source',
 		message: 'A staying package uses the credential.',
@@ -855,6 +864,7 @@ test('apply with a completed dry-run job does not repeat the plan before scannin
 			},
 			step,
 			transfer,
+			nowMs: () => Date.parse(expiredAt),
 		}),
 	).toMatchObject({ outcome: 'refused', refusals: [blocker] })
 	expect(steps.has('apply')).toBe(false)

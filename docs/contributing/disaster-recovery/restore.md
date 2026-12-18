@@ -25,10 +25,18 @@ Routes (all require Access JWT):
 with `Authorization: Bearer $DR_RESTORE_SECRET` makes the paced lane cut a full
 base for that night instead of deltas. Use it when a restore drill needs a base
 newer than the last Sunday. `day` must be today or tomorrow (UTC). The
-[request returns 409](../../../packages/worker/src/dr/d1-paced-backup.node.test.ts)
-if the backup lane lease is held or any configured source already has night
-metadata for that day. The night keeps its weekday `daily` tier, and later delta
-nights chain back to it.
+[request returns 409](../../../packages/worker/src/dr/d1-paced-backup-lease.node.test.ts)
+if the backup lane lease is held, the first tick has already selected the normal
+mode for the day, or a source already has night metadata. The first writer to
+create the daily mode file decides which mode all sources use. The night keeps
+its weekday `daily` tier, and later delta nights chain back to it.
+
+A replacement walker may find a staged part with different bytes. It writes a
+[digest-qualified copy](../../../packages/worker/src/dr/d1-paced-staging-parts.ts)
+under the same staging prefix. The saved checkpoint and table manifest select
+the correct parts. When rolling back to a walker that only reads the original
+keys, let any in-progress nights finish sealing first. The sealed format and
+restore paths are unchanged.
 
 ### Agent seal API (`DR_OPS_SECRET`)
 

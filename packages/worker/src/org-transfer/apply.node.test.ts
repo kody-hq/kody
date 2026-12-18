@@ -945,6 +945,37 @@ test.each([false, true])(
 	},
 )
 
+test('job owner preflight admits an expired claim only after its lease ends', async () => {
+	const { db } = await seed()
+	jobsMock.jobs = [
+		{
+			...packageJob(pkgA, 'nightly', 'src-alpha'),
+			claim_token: 'lost-claim',
+			lease_expires_at: now,
+		},
+	]
+	const apply = (at: number) =>
+		runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
+			now: () => new Date(at),
+			applyGate: async () => [
+				{ code: 'plan_drifted', message: 'Reached the next gate.' },
+			],
+		})
+	expect(
+		(await apply(Date.parse(now) - 1)).refusals.map(({ code }) => code),
+	).toEqual(['job_running'])
+	expect(
+		(await apply(Date.parse(now))).refusals.map(({ code }) => code),
+	).toEqual(['plan_drifted'])
+})
+
 test('a failure before commit undoes side copies and leaves APP_DB unchanged', async () => {
 	const { sqlite, db } = await seed()
 	const jobId = buildPackageJobId(pkgA, 'nightly')

@@ -3,6 +3,9 @@
 These small TLA+ models check how concurrent requests, retries, and Durable
 Object sessions can interleave in Kody.
 
+- [Background work and recovery](./background.md) covers job alarms, ownership,
+  backup and restore checkpoints, inventory pages, alert retries, dead-letter
+  replay and status probes.
 - [Publish pointer](./model-notes.md#publish-pointer): concurrent publishes and
   same-commit retries.
 - [Factory ledger](./model-notes.md#factory-ledger): concurrent claims, PR

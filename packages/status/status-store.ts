@@ -102,6 +102,7 @@ import {
 	type StatusSnapshot,
 } from './status-types.ts'
 
+const lastProbeScheduleMetaKey = 'last_applied_probe_schedule'
 const providerIncidentsMetaKey = 'provider_incidents_cache'
 const productionCommitMetaKey = 'production_commit_sha'
 const runtimeCommitMetaKey = 'runtime_commit_sha'
@@ -172,6 +173,7 @@ function toDay(epochMs: number): string {
 }
 
 export class StatusStore extends DurableObject<StatusWorkerEnv> {
+	private readonly pendingProbes = new Map<number, Promise<void>>()
 	private readonly opsOutbox: OpsOutbox
 	private readonly opsSubscriptions: OpsSubscriptions
 	private readonly manualIncidents: ManualIncidents
@@ -398,22 +400,41 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		}
 	}
 
-	private writeExecuteHealthState(state: ExecuteHealthCoordinatorState) {
-		// getSnapshot can persist newer organic last-success while the
-		// synthetic fetch has the input gate open. Never rewind that write.
-		const lastSuccessAt = mergeExecuteLastSuccess(
-			state.lastSuccessAt,
-			this.readEpochMeta(executeLastSuccessMetaKey),
+	private async refreshExecuteHealth(
+		now: number,
+		lastSuccessAt: number | null,
+	) {
+		const previous = this.readExecuteHealthState(lastSuccessAt)
+		// Merge organic evidence before yielding, so a later snapshot or tick
+		// can advance it while the synthetic request is running.
+		if (previous.lastSuccessAt !== null) {
+			this.setMeta(executeLastSuccessMetaKey, String(previous.lastSuccessAt))
+		}
+		const state = await applyExecuteHealthTick({
+			now,
+			...previous,
+			runSynthetic: async () => {
+				// Failed attempts also consume the hourly budget. Reserve it
+				// before opening the input gate for the paid execute.
+				this.setMeta(executeLastSyntheticAttemptMetaKey, String(now))
+				try {
+					return await this.runExecuteHealthSynthetic()
+				} catch (error) {
+					return {
+						ok: false,
+						error:
+							error instanceof Error ? error.message.slice(0, 200) : 'error',
+					}
+				}
+			},
+		})
+		// A tick that skipped the synthetic has no result to publish. An
+		// older attempt may finish after another one has claimed the budget.
+		if (
+			state.lastSyntheticAttemptAt === previous.lastSyntheticAttemptAt ||
+			this.readEpochMeta(executeLastSyntheticAttemptMetaKey) !== now
 		)
-		if (lastSuccessAt !== null) {
-			this.setMeta(executeLastSuccessMetaKey, String(lastSuccessAt))
-		}
-		if (state.lastSyntheticAttemptAt !== null) {
-			this.setMeta(
-				executeLastSyntheticAttemptMetaKey,
-				String(state.lastSyntheticAttemptAt),
-			)
-		}
+			return
 		if (state.lastSyntheticSuccessAt !== null) {
 			this.setMeta(
 				executeLastSyntheticSuccessMetaKey,
@@ -512,7 +533,11 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		)
 	}
 
-	private recordOutcome(outcome: ProbeOutcome, now: number) {
+	private recordOutcome(
+		outcome: ProbeOutcome,
+		now: number,
+		events: Array<StatusIncidentEventPayload>,
+	) {
 		if (outcome.skip) return
 		const verifiedOk = outcome.ok || outcome.verifiedSuccess === true
 		const previous = this.loadComponentState(outcome.component)
@@ -554,7 +579,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 					detail: outcome.detail,
 				}),
 			)
-			this.enqueueIncidentEvent(
+			events.push(
 				buildStatusIncidentOpenedPayload({
 					component: outcome.component,
 					detail: outcome.detail,
@@ -590,7 +615,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				JSON.stringify({ component: outcome.component }),
 			)
 			if (open) {
-				this.enqueueIncidentEvent(
+				events.push(
 					buildStatusIncidentResolvedPayload({
 						component: outcome.component,
 						detail: open.detail,
@@ -1090,8 +1115,9 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		)
 	}
 
-	private async refreshProviderIncidents(now: number): Promise<void> {
+	private async refreshProviderIncidents(now: number, scheduledTime: number) {
 		const result = await fetchRelevantProviderIncidents()
+		if (this.readEpochMeta(lastProbeScheduleMetaKey) !== scheduledTime) return
 		if (!result.ok) {
 			// Keep any still-fresh cache so a hammered Statuspage API does not
 			// blank the section mid-incident. Stale entries age out via
@@ -1116,7 +1142,25 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		)
 	}
 
-	async runProbes(): Promise<void> {
+	private alreadyAppliedProbe(scheduledTime: number) {
+		const latest = this.readEpochMeta(lastProbeScheduleMetaKey)
+		return latest !== null && latest >= scheduledTime
+	}
+
+	async runProbes(scheduledTime = Date.now()): Promise<void> {
+		const pending = this.pendingProbes.get(scheduledTime)
+		if (pending) return pending
+		if (this.alreadyAppliedProbe(scheduledTime)) return
+		const run = this.runProbeTick(scheduledTime)
+		this.pendingProbes.set(scheduledTime, run)
+		try {
+			await run
+		} finally {
+			this.pendingProbes.delete(scheduledTime)
+		}
+	}
+
+	private async runProbeTick(scheduledTime: number) {
 		const sql = this.ctx.storage.sql
 		const jobsFetcher = this.env.JOBS
 			? (this.env.JOBS.fetch.bind(this.env.JOBS) as typeof fetch)
@@ -1164,39 +1208,33 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				},
 			},
 		})
+		// The canary verifier must be able to enter this object during the
+		// fetches above. A newer tick can finish in that window, too.
+		if (this.alreadyAppliedProbe(scheduledTime)) return
 		const now = Date.now()
-		if (productionCommitSha) {
-			this.setMeta(productionCommitMetaKey, productionCommitSha)
-		}
-		if (runtimeCommitSha) {
-			this.setMeta(runtimeCommitMetaKey, runtimeCommitSha)
-		}
-		if (jobsCommitSha) {
-			this.setMeta(jobsCommitMetaKey, jobsCommitSha)
-		}
-		for (const outcome of outcomes) {
-			this.recordOutcome(outcome, now)
-		}
+		const events: Array<StatusIncidentEventPayload> = []
+		this.ctx.storage.transactionSync(() => {
+			if (productionCommitSha) {
+				this.setMeta(productionCommitMetaKey, productionCommitSha)
+			}
+			if (runtimeCommitSha) {
+				this.setMeta(runtimeCommitMetaKey, runtimeCommitSha)
+			}
+			if (jobsCommitSha) {
+				this.setMeta(jobsCommitMetaKey, jobsCommitSha)
+			}
+			for (const outcome of outcomes) {
+				this.recordOutcome(outcome, now, events)
+			}
+			this.setMeta(lastProbeScheduleMetaKey, String(scheduledTime))
+		})
+		for (const event of events) this.enqueueIncidentEvent(event)
 		this.maybeWakeGrokBot(now)
 		this.maybeEnqueueReminder(now)
 		this.ctx.waitUntil(this.deliverOpsPages())
-		const executeState = await applyExecuteHealthTick({
-			now,
-			...this.readExecuteHealthState(executeLastSuccessAt),
-			runSynthetic: async () => {
-				try {
-					return await this.runExecuteHealthSynthetic()
-				} catch (error) {
-					return {
-						ok: false,
-						error:
-							error instanceof Error ? error.message.slice(0, 200) : 'error',
-					}
-				}
-			},
-		})
-		this.writeExecuteHealthState(executeState)
-		await this.refreshProviderIncidents(now)
+		await this.refreshExecuteHealth(now, executeLastSuccessAt)
+		if (this.readEpochMeta(lastProbeScheduleMetaKey) !== scheduledTime) return
+		await this.refreshProviderIncidents(now, scheduledTime)
 		this.prune(now)
 	}
 

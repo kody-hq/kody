@@ -331,6 +331,125 @@ test('transferJobsOwner refuses running or foreign jobs and moves nothing', asyn
 	).toEqual({ user_id: 'org-from' })
 })
 
+test.each(['forward', 'rollback'])(
+	'job owner %s clears an expired claim even when scheduling stopped before the lease ended',
+	async (direction) => {
+		const { sqlite, db } = createJobsDb()
+		const service = createService(db)
+		const jobId = 'expired-job'
+		const transferId = 'transfer'
+		const started = '2026-10-05T00:00:00.000Z'
+		const disabledAt = '2026-10-05T00:01:00.000Z'
+		insertJob(sqlite, { id: jobId, userId: 'org-from' })
+		sqlite
+			.prepare('UPDATE jobs SET expires_at = ? WHERE id = ?')
+			.run(disabledAt, jobId)
+		const move = (updatedAt: string) =>
+			service.transferJobsOwner({
+				fromUserId: 'org-from',
+				toUserId: 'org-to',
+				transferId,
+				updatedAt,
+				jobs: [{ jobId, callerContextJson: '{"target":true}' }],
+			})
+		const rollback = (updatedAt: string) =>
+			service.rollbackJobOwner({
+				fromUserId: 'org-to',
+				toUserId: 'org-from',
+				transferId,
+				jobId,
+				previousContext: '{}',
+				updatedAt,
+			})
+		const forward = direction === 'forward'
+		if (!forward) await move(started)
+		const changeOwner = forward ? move : rollback
+		const userId = forward ? 'org-from' : 'org-to'
+		const claim = { userId, jobId, claimToken: 'lost-claim' }
+		const claimed = await service.claimJob({
+			...claim,
+			nowMs: Date.parse(started),
+		})
+		const expiresAt = claimed!.lease_expires_at!
+		expect(
+			await service.disableExpiredJobsForUser({ userId, nowIso: disabledAt }),
+		).toBe(1)
+		await expect(
+			changeOwner(new Date(Date.parse(expiresAt) - 1).toISOString()),
+		).rejects.toThrow('retry')
+		expect(await service.getJobById({ userId, jobId })).toMatchObject({
+			claim_token: claim.claimToken,
+			lease_expires_at: expiresAt,
+			record: { enabled: false },
+		})
+
+		await changeOwner(expiresAt)
+		const newOwner = forward ? 'org-to' : 'org-from'
+		expect(await service.getJobById({ userId: newOwner, jobId })).toMatchObject(
+			{
+				claim_token: null,
+				running_since: null,
+				lease_expires_at: null,
+				claimed_scheduled_for: null,
+				callerContextJson: forward ? '{"target":true}' : '{}',
+				record: {
+					enabled: false,
+					disabledReason: 'The job passed its expiry time.',
+				},
+			},
+		)
+		expect(
+			await service.renewClaimedJob({ ...claim, nowMs: Date.parse(expiresAt) }),
+		).toBe(false)
+	},
+)
+
+test('job owner batch rolls back if an expired claim renews after preflight', async () => {
+	const { sqlite, db } = createJobsDb()
+	const userId = 'org-from'
+	const jobId = 'claimed'
+	insertJob(sqlite, { id: 'free', userId })
+	insertJob(sqlite, { id: jobId, userId })
+	const claimed = await createService(db).claimJob({
+		userId,
+		jobId,
+		claimToken: 'renewed',
+		nowMs: Date.parse('2026-10-05T00:00:00.000Z'),
+	})
+	const updatedAt = claimed!.lease_expires_at!
+	const renewed = new Date(Date.parse(updatedAt) + 60_000).toISOString()
+	const service = createService(
+		createD1FromSqlite(sqlite, {
+			onQueryRows: () => {
+				sqlite
+					.prepare('UPDATE jobs SET lease_expires_at = ? WHERE id = ?')
+					.run(renewed, jobId)
+			},
+		}),
+	)
+	await expect(
+		service.transferJobsOwner({
+			fromUserId: userId,
+			toUserId: 'org-to',
+			jobs: ['free', jobId].map((id) => ({
+				jobId: id,
+				callerContextJson: '{}',
+			})),
+			updatedAt,
+		}),
+	).rejects.toThrow('malformed JSON')
+	expect(
+		sqlite
+			.prepare(
+				'SELECT user_id, claim_token, lease_expires_at FROM jobs ORDER BY id',
+			)
+			.all(),
+	).toEqual([
+		{ user_id: userId, claim_token: 'renewed', lease_expires_at: renewed },
+		{ user_id: userId, claim_token: null, lease_expires_at: null },
+	])
+})
+
 test('job rollback is replay-safe and cannot undo a newer transfer with the same context', async () => {
 	const { sqlite, db } = createJobsDb()
 	const service = createService(db)
@@ -542,6 +661,73 @@ test('rollback of a tombstoned transfer job fences its expired claim but not an 
 	).toMatchObject({
 		claim_token: 'source-claim',
 		claimed_scheduled_for: claimed!.claimed_scheduled_for,
+	})
+})
+
+test('arming for an enablement only changes the matching idle job and uses its current schedule', async () => {
+	const { sqlite, db } = createJobsDb()
+	const service = createService(db)
+	const userId = ownerIdFromStored('org-arm')
+	const jobId = buildPackageJobId('package-1', 'nightly')
+	insertJob(sqlite, { id: jobId, userId })
+	const scheduleJson = JSON.stringify({ type: 'interval', every: '2h' })
+	sqlite
+		.prepare(`UPDATE jobs SET enabled = 0, disabled_reason = 'Paused',
+		schedule_json = ?, params_json = '{"new":true}', caller_context_json = '{"version":2}',
+		published_commit = 'new-commit', last_run_status = 'success'`)
+		.run(scheduleJson)
+	const input = {
+		userId,
+		jobId,
+		expectedCreatedAt: '2026-09-01T00:00:00.000Z',
+		expectedUpdatedAt: '2026-09-01T00:00:00.000Z',
+		expectedNextRunAt: '2026-09-02T00:00:00.000Z',
+		expectedDisabledReason: 'Paused',
+		expectedExpiresAt: null,
+		expectedKillSwitchEnabled: false,
+		scheduleJson,
+		timezone: 'UTC',
+		nowIso: '2026-09-04T00:00:00.000Z',
+	}
+	// Each stale observation must be rejected even with a matching updated_at.
+	for (const stale of [
+		{ scheduleJson: JSON.stringify({ type: 'interval', every: '1h' }) },
+		{ timezone: 'Europe/Berlin' },
+		{ expectedExpiresAt: '2026-09-08T00:00:00.000Z' },
+		{ expectedDisabledReason: null },
+		{ expectedKillSwitchEnabled: true },
+		{ expectedNextRunAt: '2026-09-03T00:00:00.000Z' },
+		{ expectedCreatedAt: '2026-08-20T00:00:00.000Z' },
+		{ expectedUpdatedAt: '2026-08-31T00:00:00.000Z' },
+		{ userId: 'another-owner' },
+	]) {
+		expect(await service.armJobForEnablement({ ...input, ...stale })).toBe(
+			false,
+		)
+	}
+	sqlite.exec(
+		`UPDATE jobs SET claim_token = 'held', lease_expires_at = '2026-09-04T00:01:00.000Z'`,
+	)
+	expect(await service.armJobForEnablement(input)).toBe(false)
+	expect((await service.getJobById({ userId, jobId }))?.claim_token).toBe(
+		'held',
+	)
+	sqlite.exec(
+		`UPDATE jobs SET claim_token = NULL, lease_expires_at = NULL, deleting_at = CURRENT_TIMESTAMP`,
+	)
+	expect(await service.armJobForEnablement(input)).toBe(false)
+	sqlite.exec(`UPDATE jobs SET deleting_at = NULL`)
+	expect(await service.armJobForEnablement(input)).toBe(true)
+	expect(await service.armJobForEnablement(input)).toBe(false)
+	expect(await service.getJobById({ userId, jobId })).toMatchObject({
+		enabled: 1,
+		disabled_reason: null,
+		next_run_at: '2026-09-04T02:00:00.000Z',
+		updated_at: input.nowIso,
+		published_commit: 'new-commit',
+		params_json: '{"new":true}',
+		caller_context_json: '{"version":2}',
+		last_run_status: 'success',
 	})
 })
 

@@ -1,0 +1,45 @@
+job-alarm JobAlarm JobAlarm
+job-alarm JobAlarm LateEmptyRead Invariant Scheduled
+job-alarm JobAlarm StaleHostCallback Invariant PurgeSticks
+job-transfer JobTransfer JobTransfer
+job-transfer JobTransfer RejectAllClaims Invariant ExpiredReleased
+job-transfer JobTransfer UncheckedTransfer Invariant HolderUndisturbed
+backup-writes BackupWrites BackupWrites
+backup-writes BackupWrites UnconditionalPut Invariant Fenced
+backup-writes BackupWrites ReuseWithoutReservation Invariant Fenced
+restore-lease RestoreLease RestoreLease
+restore-lease RestoreLease ScheduledClock Invariant FullLease
+restore-lease RestoreLease UnownedCheckpoint Invariant OwnerWrites
+inventory-page InventoryPage InventoryPage
+inventory-page InventoryPage UncheckedItems Invariant ReportConsistent
+inventory-page InventoryPage UncheckedCursor Invariant ReportConsistent
+alert-window AlertWindow AlertWindow
+alert-window AlertWindow ReplayWindow Invariant DistinctHours
+alert-window AlertWindow OlderWindow Invariant LatestWindow
+backup-writes StagingParts StagingParts
+backup-writes StagingParts OldIfMatch Invariant KeepSelection
+backup-writes StagingParts AdoptLeftover Invariant KeepSelection
+backup-writes StagingParts BaseKeyOnly Invariant KeepSelection
+backup-writes NightMode NightMode
+backup-writes NightMode OverwriteMode Invariant CommonChoice
+backup-writes NightMode IgnoreDecision Invariant CommonChoice
+restore-lease DrillVerdict DrillVerdict
+restore-lease DrillVerdict ClearBeforeVerdict Invariant RepeatRecorded
+job-alarm JobEnablement JobEnablement
+job-alarm JobEnablement IgnoreSchedule Invariant SameSchedule
+job-alarm JobEnablement ReplaceJob Invariant EditKept
+job-alarm JobEnablement RearmClaim Invariant RunningLeftAlone
+backup-writes SealProgress SealProgress
+backup-writes SealProgress LateCheckpoint Invariant NeverRewind
+backup-writes SealProgress SizeOnly Invariant SameList
+dead-letter DeadLetter DeadLetter
+dead-letter DeadLetter AckDuringReplay Invariant KeepRetry
+dead-letter DeadLetter PurgeDuringReplay Invariant KeepRetry
+dead-letter DeadLetter LateRelease Invariant NewOwner
+status-probes ProbeOrder ProbeOrder
+status-probes ProbeOrder DelayedMinute Invariant LatestRelease
+status-probes ProbeOrder RetryMinute Invariant DistinctMinutes
+status-probes SyntheticBudget SyntheticBudget
+status-probes SyntheticBudget PostpaidProbe Invariant HourlyBudget
+backup-writes ExportRetry ExportRetry
+backup-writes ExportRetry BodyIsSyntax Invariant RetryTransient

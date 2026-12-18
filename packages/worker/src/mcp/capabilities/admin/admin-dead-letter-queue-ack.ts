@@ -3,7 +3,10 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { reportDeadLetterFailure } from '#worker/dead-letter/report.ts'
-import { deleteParkedDeadLetterMessage } from '#worker/dead-letter/store.ts'
+import {
+	deleteParkedDeadLetterMessage,
+	getParkedDeadLetterMessage,
+} from '#worker/dead-letter/store.ts'
 import {
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
@@ -13,6 +16,7 @@ import {
 	deadLetterAuditReason,
 	deadLetterMessageIdSchema,
 	deadLetterQueueNameSchema,
+	deadLetterReplayStaleClaimMs,
 	requireDeadLetterQueue,
 } from './dead-letter-queue-shared.ts'
 
@@ -47,12 +51,22 @@ export const adminDeadLetterQueueAckCapability = defineDomainCapability(
 				ctx,
 				'adminDeadLetterQueueAck',
 				async () => {
+					const key = {
+						deadLetterQueue: queue.name,
+						messageId: args.message_id,
+					}
 					let deleted: boolean
+					let replaying = false
 					try {
 						deleted = await deleteParkedDeadLetterMessage(ctx.env.APP_DB, {
-							deadLetterQueue: queue.name,
-							messageId: args.message_id,
+							...key,
+							staleBeforeMs: Date.now() - deadLetterReplayStaleClaimMs,
 						})
+						if (!deleted) {
+							replaying =
+								(await getParkedDeadLetterMessage(ctx.env.APP_DB, key))
+									?.status === 'replaying'
+						}
 					} catch (error) {
 						reportDeadLetterFailure({
 							stage: 'ack',
@@ -61,6 +75,11 @@ export const adminDeadLetterQueueAckCapability = defineDomainCapability(
 							error,
 						})
 						throw new Error(`Ack failed for ${ids}.`, { cause: error })
+					}
+					if (replaying) {
+						throw new McpCallerError(
+							`Dead-letter message is being replayed: ${ids}. Wait for the five-minute claim to expire before acknowledging an abandoned replay.`,
+						)
 					}
 					if (!deleted) {
 						throw new McpCallerError(`Dead-letter message not found: ${ids}.`)

@@ -1,9 +1,15 @@
+import { choosePacedD1NightMode } from './d1-paced-night-mode.ts'
+import {
+	putStagingPart,
+	readStagingPart,
+	readStagingTip,
+	stagingTipVersion,
+} from './d1-paced-staging-parts.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parsePacedD1PartsPointer } from '@kody-internal/shared/backup-d1-paced-read.ts'
 import {
 	pacedD1BackupSchemaVersion,
 	pacedD1PrimaryKeySchemaVersion,
-	pacedD1ForceFullBaseRequestKey,
 	pacedD1ForcesFullBase,
 	type PacedD1NightManifest,
 	type PacedD1ProgressCursor,
@@ -114,13 +120,6 @@ export const d1PacedBackupTickByteBudget = 32 * 1024 * 1024
 const d1PacedBackupFullBaseRunTimeBudgetMs = 4 * d1PacedBackupRunTimeBudgetMs
 const d1PacedBackupFullBaseTickByteBudget = 4 * d1PacedBackupTickByteBudget
 
-async function pacedD1NightIsFullBase(s3: DrBackupS3Client, day: string) {
-	return (
-		pacedD1ForcesFullBase(day) ||
-		(await s3.head(pacedD1ForceFullBaseRequestKey(day))).exists
-	)
-}
-
 const utf8Encoder = new TextEncoder()
 
 function utf8ByteLength(text: string) {
@@ -157,6 +156,8 @@ type LaneProgress = {
 
 type WalkProgress = PacedD1ProgressCursor & {
 	partDigests?: Array<{ data: string; index: string }>
+	/** Only needed when a different, uncommitted manifest took the base key. */
+	tableManifestVersions?: Record<string, string>
 	sealedTables?: Array<string>
 	readyManifestSha256?: string
 	readyManifestText?: string
@@ -246,8 +247,11 @@ function pacedD1StagingTableManifestKey(
 	day: string,
 	databaseName: string,
 	table: string,
+	versions?: WalkProgress['tableManifestVersions'],
 ) {
-	return `${pacedD1StagingPrefix(day, databaseName)}table-manifests/${encodeURIComponent(table)}.json`
+	const key = `${pacedD1StagingPrefix(day, databaseName)}table-manifests/${encodeURIComponent(table)}.json`
+	const version = versions?.[table]
+	return typeof version === 'string' ? `${key}.${version}` : key
 }
 
 function pacedD1LaneProgressKey(day: string) {
@@ -332,9 +336,11 @@ async function flushTablePart(input: {
 	partIndex: number
 	data: string
 	index: string
+	digest: { data: string; index: string }
 }) {
 	await Promise.all([
-		input.s3.put(
+		putStagingPart(
+			input.s3,
 			pacedD1StagingDataPartKey(
 				input.day,
 				input.databaseName,
@@ -342,9 +348,10 @@ async function flushTablePart(input: {
 				input.partIndex,
 			),
 			input.data,
-			{ contentType: 'text/tab-separated-values' },
+			input.digest.data,
 		),
-		input.s3.put(
+		putStagingPart(
+			input.s3,
 			pacedD1StagingIndexPartKey(
 				input.day,
 				input.databaseName,
@@ -352,7 +359,7 @@ async function flushTablePart(input: {
 				input.partIndex,
 			),
 			input.index,
-			{ contentType: 'text/tab-separated-values' },
+			input.digest.index,
 		),
 	])
 }
@@ -399,47 +406,46 @@ async function finalizeTableParts(input: {
 	table: string
 	partDigests: NonNullable<WalkProgress['partDigests']>
 }): Promise<{ dataSha256: string; indexSha256: string }> {
-	if (input.partDigests.length === 0) {
-		await Promise.all([
-			input.s3.put(
-				pacedD1StagingDataKey(input.day, input.databaseName, input.table),
-				'',
-				{ contentType: 'text/tab-separated-values' },
-			),
-			input.s3.put(
-				pacedD1StagingIndexKey(input.day, input.databaseName, input.table),
-				'',
-				{ contentType: 'text/tab-separated-values' },
-			),
-		])
-		const empty = await sha256HexOfText('')
-		return { dataSha256: empty, indexSha256: empty }
-	}
-
+	const empty = input.partDigests.length === 0
 	const dataPartDigests = input.partDigests.map(({ data }) => data)
 	const indexPartDigests = input.partDigests.map(({ index }) => index)
 
-	const dataSha256 = await sha256HexOfText(`${dataPartDigests.join('\n')}\n`)
-	const indexSha256 = await sha256HexOfText(`${indexPartDigests.join('\n')}\n`)
-	const pointer = `${JSON.stringify({
-		schemaVersion: pacedD1BackupSchemaVersion,
-		kind: 'paced-d1-parts',
-		partCount: input.partDigests.length,
-		dataSha256,
-		indexSha256,
-		dataPartDigests,
-		indexPartDigests,
-	})}\n`
+	const dataSha256 = await sha256HexOfText(
+		empty ? '' : `${dataPartDigests.join('\n')}\n`,
+	)
+	const indexSha256 = empty
+		? dataSha256
+		: await sha256HexOfText(`${indexPartDigests.join('\n')}\n`)
+	const pointer = empty
+		? ''
+		: `${JSON.stringify({
+				schemaVersion: pacedD1BackupSchemaVersion,
+				kind: 'paced-d1-parts',
+				partCount: input.partDigests.length,
+				dataSha256,
+				indexSha256,
+				dataPartDigests,
+				indexPartDigests,
+			})}\n`
+	const digest = empty ? dataSha256 : await sha256HexOfText(pointer)
+	const options = {
+		version: stagingTipVersion({ dataSha256, indexSha256 }),
+		contentType: empty ? 'text/tab-separated-values' : 'application/json',
+	}
 	await Promise.all([
-		input.s3.put(
+		putStagingPart(
+			input.s3,
 			pacedD1StagingDataKey(input.day, input.databaseName, input.table),
 			pointer,
-			{ contentType: 'application/json' },
+			digest,
+			options,
 		),
-		input.s3.put(
+		putStagingPart(
+			input.s3,
 			pacedD1StagingIndexKey(input.day, input.databaseName, input.table),
 			pointer,
-			{ contentType: 'application/json' },
+			digest,
+			options,
 		),
 	])
 	return { dataSha256, indexSha256 }
@@ -495,6 +501,7 @@ function createPartsIndexReader(input: {
 	partCount: number
 	startPart: number
 	partKey: (partIndex: number) => string
+	stagingDigests?: Array<string>
 	label: string
 }): PrevIndexReader {
 	let partIndex = Math.min(input.startPart, input.partCount)
@@ -506,7 +513,10 @@ function createPartsIndexReader(input: {
 
 	const refill = async () => {
 		while (lineIndex >= lines.length && partIndex < input.partCount) {
-			const bytes = await input.s3.getBytes(input.partKey(partIndex))
+			const key = input.partKey(partIndex)
+			const bytes = input.stagingDigests
+				? await readStagingPart(input.s3, key, input.stagingDigests[partIndex]!)
+				: await input.s3.getBytes(key)
 			if (!bytes) {
 				throw new Error(
 					`paced D1 missing index part ${partIndex} for ${input.label}`,
@@ -565,10 +575,22 @@ async function openPrevIndex(input: {
 					input.table,
 				)
 			: pacedD1StagingIndexKey(input.prev.day, input.source.name, input.table)
-	const text = await input.s3.getText(key)
-	const body = text?.text ?? ''
-	const pointer = parsePacedD1PartsPointer(body)
+	const expected = input.prev.manifest.tables[input.table]!
+	const tip =
+		input.prev.indexLocation === 'staging'
+			? await readStagingTip(input.s3, key, 'index', expected)
+			: await input.s3.getText(key)
+	if (!tip) throw new Error(`paced D1 missing previous index: ${key}`)
+	const body = tip.text
+	const pointer =
+		'pointer' in tip ? tip.pointer : parsePacedD1PartsPointer(body)
 	if (pointer) {
+		if (
+			pointer.indexSha256 !== expected.indexSha256 ||
+			(await sha256HexOfText(`${pointer.indexPartDigests.join('\n')}\n`)) !==
+				expected.indexSha256
+		)
+			throw new Error(`paced D1 previous index digest mismatch: ${key}`)
 		const label = `${input.source.name}.${input.table}`
 		if (input.prev.indexLocation === 'sealed') {
 			return createPartsIndexReader({
@@ -591,6 +613,7 @@ async function openPrevIndex(input: {
 			partCount: pointer.partCount,
 			startPart: input.startPart,
 			label,
+			stagingDigests: pointer.indexPartDigests,
 			partKey: (partIndex) =>
 				pacedD1StagingIndexPartKey(
 					input.prev.day,
@@ -600,6 +623,11 @@ async function openPrevIndex(input: {
 				),
 		})
 	}
+	if (
+		input.prev.indexLocation === 'sealed' &&
+		(await sha256HexOfText(body)) !== expected.indexSha256
+	)
+		throw new Error(`paced D1 previous index digest mismatch: ${key}`)
 	return { ...createMemoryPacedD1IndexReader(body), resumePart: () => 0 }
 }
 
@@ -609,6 +637,7 @@ async function loadOrCreateNightMeta(input: {
 	db: D1Database
 	day: string
 	now: Date
+	forceFullBase: boolean
 	prev: PrevNight | null
 	schema: PacedD1SchemaSnapshot
 }): Promise<NightMeta> {
@@ -647,9 +676,7 @@ async function loadOrCreateNightMeta(input: {
 		bytesOut: 0,
 		queryMs: [],
 		wallStartedAtMs: Date.now(),
-		forceFullBase:
-			(await input.s3.getText(pacedD1ForceFullBaseRequestKey(input.day))) !==
-			null,
+		forceFullBase: input.forceFullBase,
 	}
 	await input.s3.put(key, `${JSON.stringify(meta)}\n`, {
 		contentType: 'application/json',
@@ -665,12 +692,7 @@ async function persistNightMeta(s3: DrBackupS3Client, meta: NightMeta) {
 	)
 }
 
-async function loadProgress(
-	s3: DrBackupS3Client,
-	day: string,
-	databaseName: string,
-): Promise<WalkProgress | null> {
-	const raw = await s3.getText(pacedD1StagingProgressKey(day, databaseName))
+function parseWalkProgress(raw: { text: string } | null): WalkProgress | null {
 	if (!raw) return null
 	try {
 		const progress: WalkProgress = parsePacedD1ProgressCursor(
@@ -691,6 +713,19 @@ async function loadProgress(
 				))
 		)
 			throw new Error('invalid paced D1 staging part digests')
+		if (
+			progress.tableManifestVersions !== undefined &&
+			(!progress.tableManifestVersions ||
+				typeof progress.tableManifestVersions !== 'object' ||
+				Array.isArray(progress.tableManifestVersions) ||
+				!Object.entries(progress.tableManifestVersions).every(
+					([table, hash]) =>
+						progress.completedTables.includes(table) &&
+						typeof hash === 'string' &&
+						/^[0-9a-f]{64}$/.test(hash),
+				))
+		)
+			throw new Error('invalid paced D1 table manifest versions')
 		if (
 			progress.walkComplete !== undefined &&
 			(progress.walkComplete !== true || progress.currentTable !== null)
@@ -801,7 +836,9 @@ async function sourceWalkComplete(
 ) {
 	return (
 		(await sourceHasManifest(s3, day, databaseName)) ||
-		(await loadProgress(s3, day, databaseName))?.walkComplete === true
+		parseWalkProgress(
+			await s3.getText(pacedD1StagingProgressKey(day, databaseName)),
+		)?.walkComplete === true
 	)
 }
 
@@ -912,7 +949,12 @@ async function finalizeSourceNight(input: {
 	const tables: Record<string, PacedD1TableManifest> = {}
 	for (const tableName of input.progress.completedTables) {
 		const raw = await input.s3.getText(
-			pacedD1StagingTableManifestKey(input.day, input.source.name, tableName),
+			pacedD1StagingTableManifestKey(
+				input.day,
+				input.source.name,
+				tableName,
+				input.progress.tableManifestVersions,
+			),
 		)
 		if (!raw) {
 			throw new Error(
@@ -1009,6 +1051,7 @@ async function workSourceTick(input: {
 	startedAtMs: number
 	timeBudgetMs: number
 	priorSealElapsedMs: number
+	forceFullBase: boolean
 	hasStagingManifest: boolean
 	sealTimeBudgetMs: number
 	walkerOpts?: Partial<PacedD1WalkerOptions>
@@ -1034,11 +1077,9 @@ async function workSourceTick(input: {
 		currentTable: null,
 		yieldReason: null,
 	}
-	const savedProgress = await loadProgress(
-		input.s3,
-		input.day,
-		input.source.name,
-	)
+	const progressKey = pacedD1StagingProgressKey(input.day, input.source.name)
+	const observed = await input.s3.getText(progressKey)
+	const savedProgress = parseWalkProgress(observed)
 	if (
 		input.hasStagingManifest ||
 		savedProgress?.readyManifestText !== undefined
@@ -1130,6 +1171,7 @@ async function workSourceTick(input: {
 		db: input.db,
 		day: input.day,
 		now: input.now,
+		forceFullBase: input.forceFullBase,
 		prev,
 		schema,
 	})
@@ -1143,6 +1185,24 @@ async function workSourceTick(input: {
 			prev,
 		})
 
+	// Advance the revision before doing work. A delayed checkpoint from
+	// the previous holder can no longer commit after this handoff, even
+	// when a new tick exits before its next checkpoint.
+	progress.revision += 1
+	const reservation = `${JSON.stringify(progress)}\n`
+	try {
+		await input.s3.put(progressKey, reservation, {
+			contentType: 'application/json',
+			...(observed?.etag ? { ifMatch: observed.etag } : { ifNoneMatch: '*' }),
+		})
+	} catch (error) {
+		if (
+			!(error instanceof DrBackupPreconditionFailedError) ||
+			(await input.s3.getText(progressKey))?.text !== reservation
+		)
+			throw error
+	}
+
 	const remainingTables = schema.tables.filter(
 		(table) => !progress.completedTables.includes(table.name),
 	)
@@ -1153,13 +1213,15 @@ async function workSourceTick(input: {
 	const currentTable = remainingTables.find(
 		(table) => table.name === progress.currentTable,
 	)
-	if (
-		progress.currentTable !== null &&
-		(!currentTable ||
-			((currentTable.keyKind === 'primary' ||
-				progress.currentTableSchemaHash !== undefined) &&
-				currentTable.schemaHash !== progress.currentTableSchemaHash))
-	) {
+	// Older rowid checkpoints only identify the whole schema. Keep their
+	// position while it matches, otherwise rewalk just the unfinished table.
+	const restartTable =
+		!currentTable ||
+		(progress.currentTableSchemaHash === undefined
+			? currentTable.keyKind === 'primary' ||
+				progress.schemaHash !== schema.schemaHash
+			: currentTable.schemaHash !== progress.currentTableSchemaHash)
+	if (progress.currentTable !== null && restartTable) {
 		progress = {
 			...progress,
 			currentTable: null,
@@ -1210,7 +1272,12 @@ async function workSourceTick(input: {
 	}
 	const readTableManifest = async (table: string) => {
 		const raw = await input.s3.getText(
-			pacedD1StagingTableManifestKey(input.day, input.source.name, table),
+			pacedD1StagingTableManifestKey(
+				input.day,
+				input.source.name,
+				table,
+				progress.tableManifestVersions,
+			),
 		)
 		if (!raw)
 			throw new Error(`paced D1 missing staging table manifest: ${table}`)
@@ -1244,8 +1311,36 @@ async function workSourceTick(input: {
 
 	const budgetElapsed = () => Date.now() - input.startedAtMs
 	const completeTable = async (name: string, stagedTableManifest: string) => {
+		// A table manifest PUT can arrive after a replacement tick already
+		// checkpointed different parts. Only the progress write below commits
+		// this selection. Never adopt an uncheckpointed marker on restart.
+		const started = Date.now()
+		const key = pacedD1StagingTableManifestKey(
+			input.day,
+			input.source.name,
+			name,
+		)
+		const digest = await sha256HexOfText(stagedTableManifest)
+		const selected = await putStagingPart(
+			input.s3,
+			key,
+			stagedTableManifest,
+			digest,
+			{
+				contentType: 'application/json',
+			},
+		)
+		input.tableSummary(name).finalizeMs += Date.now() - started
 		progress = {
 			...progress,
+			...(selected === key
+				? {}
+				: {
+						tableManifestVersions: {
+							...progress.tableManifestVersions,
+							[name]: digest,
+						},
+					}),
 			completedTables: [...progress.completedTables, name],
 			currentTable: null,
 			currentTableSchemaHash: undefined,
@@ -1345,19 +1440,7 @@ async function workSourceTick(input: {
 			}
 		}
 
-		// Table manifest is the commit point for a finished table. If a prior
-		// tick wrote it and then died before advancing progress, adopt it.
-		const existingTableManifest = await input.s3.getText(
-			pacedD1StagingTableManifestKey(input.day, input.source.name, table.name),
-		)
-		if (existingTableManifest) {
-			if (!(await completeTable(table.name, existingTableManifest.text)))
-				return yieldTick('seal-wall-budget', table.name)
-			continue
-		}
-
 		const prevTable = prev?.manifest.tables[table.name]
-		const primary = table.keyKind === 'primary'
 		const mode = resolvePacedD1TableMode({
 			day: input.day,
 			tableSchemaHash: table.schemaHash,
@@ -1434,6 +1517,7 @@ async function workSourceTick(input: {
 				partIndex: partCount,
 				data: writer.data,
 				index: writer.index,
+				digest,
 			})
 			partCount += 1
 			partDigests.push(digest)
@@ -1445,11 +1529,11 @@ async function workSourceTick(input: {
 			// trailing delete lines already in this part.
 			progress = {
 				...progress,
-				schemaVersion: primary
-					? pacedD1PrimaryKeySchemaVersion
-					: progress.schemaVersion,
+				// Cursor v2 permits the per-table hash for either key type.
+				// The sealed manifest version still depends on the actual keys.
+				schemaVersion: pacedD1PrimaryKeySchemaVersion,
 				currentTable: table.name,
-				currentTableSchemaHash: primary ? table.schemaHash : undefined,
+				currentTableSchemaHash: table.schemaHash,
 				lastRowid: persistMode === 'walk-complete' ? null : cursor.lastRowid,
 				lastKey: persistMode === 'walk-complete' ? undefined : cursor.lastKey,
 				pageSize: cursor.pageSize,
@@ -1498,15 +1582,6 @@ async function workSourceTick(input: {
 				indexSha256: hashes.indexSha256,
 			}
 			const stagedTableManifest = `${JSON.stringify(tableManifest)}\n`
-			await input.s3.put(
-				pacedD1StagingTableManifestKey(
-					input.day,
-					input.source.name,
-					table.name,
-				),
-				stagedTableManifest,
-				{ contentType: 'application/json' },
-			)
 			summary.finalizeMs += Date.now() - started
 			if (!(await completeTable(table.name, stagedTableManifest)))
 				return yieldTick('seal-wall-budget', table.name)
@@ -1644,15 +1719,12 @@ async function workSourceTick(input: {
 
 		if (!result.done) {
 			summary.nextPageSize = result.pageSize
-			// Part files are written first (same part index is overwritten on
-			// retry). Progress is the resume commit point and must land after.
+			// Parts are immutable. Progress commits the selected digests.
 			progress = {
 				...progress,
-				schemaVersion: primary
-					? pacedD1PrimaryKeySchemaVersion
-					: progress.schemaVersion,
+				schemaVersion: pacedD1PrimaryKeySchemaVersion,
 				currentTable: table.name,
-				currentTableSchemaHash: primary ? table.schemaHash : undefined,
+				currentTableSchemaHash: table.schemaHash,
 				lastRowid: result.lastRowid,
 				lastKey: result.lastKey,
 				pageSize: result.pageSize,
@@ -1690,11 +1762,6 @@ async function workSourceTick(input: {
 			indexSha256: hashes.indexSha256,
 		}
 		const stagedTableManifest = `${JSON.stringify(tableManifest)}\n`
-		await input.s3.put(
-			pacedD1StagingTableManifestKey(input.day, input.source.name, table.name),
-			stagedTableManifest,
-			{ contentType: 'application/json' },
-		)
 		summary.finalizeMs += Date.now() - finalizeStarted
 		if (!(await completeTable(table.name, stagedTableManifest)))
 			return yieldTick('seal-wall-budget', table.name)
@@ -1777,7 +1844,8 @@ export async function runD1PacedBackupTick(input: {
 			}
 		}
 
-		const fullBaseNight = await pacedD1NightIsFullBase(s3, day)
+		const forceFullBase = await choosePacedD1NightMode(s3, day)
+		const fullBaseNight = pacedD1ForcesFullBase(day) || forceFullBase
 		const timeBudgetMs =
 			input.timeBudgetMs ??
 			(fullBaseNight
@@ -1895,6 +1963,7 @@ export async function runD1PacedBackupTick(input: {
 				startedAtMs,
 				timeBudgetMs,
 				priorSealElapsedMs: sealElapsedMs,
+				forceFullBase,
 				sealTimeBudgetMs,
 				hasStagingManifest: alreadyManifest,
 				walkerOpts: input.walkerOpts,

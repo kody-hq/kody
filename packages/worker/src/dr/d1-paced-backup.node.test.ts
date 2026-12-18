@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import * as Sentry from '@sentry/cloudflare'
 import { expect, test, vi } from 'vitest'
@@ -39,10 +38,7 @@ import {
 	shouldRunD1PacedRestoreDrillCron,
 } from '#worker/dr/d1-paced-backup.ts'
 import { isD1PacedBackupConfigured } from '#worker/dr/d1-paced-backup-schedule.ts'
-import {
-	D1PacedBackupLeaseLostError,
-	claimD1PacedBackupLease,
-} from '#worker/dr/d1-paced-backup-lease.ts'
+import { D1PacedBackupLeaseLostError } from '#worker/dr/d1-paced-backup-lease.ts'
 import {
 	pacedD1SealProgressKey,
 	sealPacedD1SourceNight,
@@ -52,16 +48,20 @@ import {
 	runD1PacedRestoreDrillTick,
 } from '#worker/dr/d1-paced-restore-drill.ts'
 import {
+	claimD1PacedRestoreDrillLease,
+	D1PacedRestoreDrillLeaseLostError,
 	ensureD1PacedRestoreDrillRun,
 	readLatestD1PacedRestoreDrill,
+	releaseD1PacedRestoreDrillLease,
+	renewD1PacedRestoreDrillLease,
 	setD1PacedRestoreDrillSourceActive,
 } from '#worker/dr/d1-paced-restore-drill-progress.ts'
-import {
-	collectD1PacedStatus,
-	handleD1PacedForceFullBaseRequest,
-} from '#worker/dr/d1-paced-status.ts'
+import { collectD1PacedStatus } from '#worker/dr/d1-paced-status.ts'
 import {
 	day,
+	applyDrillProgressMigration,
+	gate,
+	drillItems,
 	appId,
 	auditId,
 	jobsId,
@@ -951,18 +951,6 @@ test('catch-up reseals a day that has staging but no sealed manifest', async () 
 	expect(objects.has(sealedKey)).toBe(true)
 })
 
-function applyDrillProgressMigration(sqlite: DatabaseSync) {
-	sqlite.exec(
-		readFileSync(
-			new URL(
-				'../../migrations/0237-dr-paced-restore-drill-progress.sql',
-				import.meta.url,
-			),
-			'utf8',
-		),
-	)
-}
-
 /** APP + AUDIT sources sealed for `day`, with drill progress tables in APP_DB. */
 async function sealTwoSourcesForDrill() {
 	const { client } = createMemoryS3()
@@ -1099,6 +1087,130 @@ test('restore drill drills one source per tick and resumes from APP_DB progress'
 	expect(getBytesSpy).not.toHaveBeenCalled()
 })
 
+test('restore drill uses execution time for delayed ticks and fences an obsolete source writer', async () => {
+	const { client, env, appSqlite } = await sealTwoSourcesForDrill()
+	const paused = gate()
+	const resume = gate()
+	const stale = runD1PacedRestoreDrillTick({
+		env,
+		now: sundayAt('07:00'),
+		s3: {
+			...client,
+			async getText(key) {
+				paused.open()
+				await resume.opened
+				return client.getText(key)
+			},
+		},
+	})
+	await paused.opened
+	// Ten minutes between cron timestamps, but these messages arrived together.
+	const overlap = await runD1PacedRestoreDrillTick({
+		env,
+		s3: client,
+		now: sundayAt('07:10'),
+	})
+	expect(overlap).toMatchObject({ skipped: true, reason: 'lease-held' })
+
+	const replacement = { day, token: 'replacement' }
+	const nowMs = Date.now() + 7 * 60_000
+	expect(
+		await claimD1PacedRestoreDrillLease(env.APP_DB, {
+			...replacement,
+			nowMs,
+			leaseMs: 60_000,
+		}),
+	).toBe(true)
+	await setD1PacedRestoreDrillSourceActive(env.APP_DB, {
+		...replacement,
+		databaseId: appId,
+		table: 'items',
+		phase: 'base',
+		nowIso: new Date(nowMs).toISOString(),
+	})
+	const before = await readLatestD1PacedRestoreDrill(env.APP_DB)
+	resume.open()
+	await expect(stale).rejects.toBeInstanceOf(D1PacedRestoreDrillLeaseLostError)
+	expect(await readLatestD1PacedRestoreDrill(env.APP_DB)).toEqual(before)
+	expect(
+		appSqlite
+			.prepare(
+				'SELECT lease_token FROM dr_paced_restore_drill_runs WHERE day = ?',
+			)
+			.get(day),
+	).toMatchObject({ lease_token: replacement.token })
+
+	await releaseD1PacedRestoreDrillLease(env.APP_DB, replacement)
+	// Even an unclaimed lane must not let a stale renewal resurrect old work.
+	await expect(
+		renewD1PacedRestoreDrillLease(env.APP_DB, {
+			...replacement,
+			nowMs,
+			leaseMs: 60_000,
+		}),
+	).rejects.toBeInstanceOf(D1PacedRestoreDrillLeaseLostError)
+})
+
+test.each(['stale', 'replacement'])(
+	'restore drill keeps the replacement report and verdict when the %s upload lands first',
+	async (firstUpload) => {
+		const { client, env } = await sealTwoSourcesForDrill()
+		await runD1PacedRestoreDrillTick({
+			env,
+			now: sundayAt('07:00'),
+			s3: client,
+		})
+		function pauseUpload(now: Date) {
+			const paused = gate()
+			const resume = gate()
+			const tick = runD1PacedRestoreDrillTick({
+				env,
+				now,
+				clock: () => now.getTime(),
+				s3: {
+					...client,
+					async put(key, body, options) {
+						paused.open()
+						await resume.opened
+						return client.put(key, body, options)
+					},
+				},
+			})
+			return { paused: paused.opened, resume: resume.open, tick }
+		}
+		const stale = pauseUpload(sundayAt('07:05'))
+		await stale.paused
+		const finishedAt = sundayAt('07:12')
+		const replacement = pauseUpload(finishedAt)
+		await replacement.paused
+		if (firstUpload === 'replacement') {
+			replacement.resume()
+			await replacement.tick
+		}
+		stale.resume()
+		await expect(stale.tick).rejects.toBeInstanceOf(
+			D1PacedRestoreDrillLeaseLostError,
+		)
+		replacement.resume()
+		const winner = await replacement.tick
+		expect(winner.reportKey).toBe(
+			`staging/${day}/d1-paced/restore-drill-report.json`,
+		)
+		expect(
+			JSON.parse((await client.getText(winner.reportKey!))!.text),
+		).toMatchObject({
+			finishedAt: finishedAt.toISOString(),
+		})
+		expect(
+			(await readLatestD1PacedRestoreDrill(env.APP_DB))?.run,
+		).toMatchObject({
+			status: 'passed',
+			finishedAt: finishedAt.toISOString(),
+			reportKey: winner.reportKey,
+		})
+	},
+)
+
 test('restore drill reports a tick that died mid-phase with source and phase, then fails the table on a repeat', async () => {
 	const { client, env, appSqlite } = await sealTwoSourcesForDrill()
 	const captureMessage = vi.spyOn(Sentry, 'captureMessage')
@@ -1113,8 +1225,11 @@ test('restore drill reports a tick that died mid-phase with source and phase, th
 	})
 	// Simulate an isolate that OOMed in the base pass of `items` (marker left
 	// behind, lease expired).
+	const deadTick = { day, token: 'dead-tick', nowMs: 0, leaseMs: 1 }
+	await claimD1PacedRestoreDrillLease(env.APP_DB, deadTick)
 	await setD1PacedRestoreDrillSourceActive(env.APP_DB, {
 		day,
+		token: deadTick.token,
 		databaseId: appId,
 		table: 'items',
 		phase: 'base',
@@ -1138,8 +1253,10 @@ test('restore drill reports a tick that died mid-phase with source and phase, th
 	// First interruption retries the table, so the source still passes.
 	expect(resumed.sources[0]).toMatchObject({ databaseName: 'kody', ok: true })
 
+	await claimD1PacedRestoreDrillLease(env.APP_DB, deadTick)
 	await setD1PacedRestoreDrillSourceActive(env.APP_DB, {
 		day,
+		token: deadTick.token,
 		databaseId: auditId,
 		table: 'items',
 		phase: 'deltas',
@@ -1150,6 +1267,13 @@ test('restore drill reports a tick that died mid-phase with source and phase, th
 			`UPDATE dr_paced_restore_drill_sources SET interrupted_count = 1, last_interrupted_table = 'items' WHERE database_id = ?`,
 		)
 		.run(auditId)
+	// Simulate a reset at the first committed marker clear. The repeated
+	// interruption and the failed table must already be inseparable.
+	appSqlite.exec(`CREATE TRIGGER preserve_repeat_verdict
+		AFTER UPDATE OF interrupted_count ON dr_paced_restore_drill_sources
+		WHEN OLD.active_table = 'items' AND OLD.last_interrupted_table = 'items'
+			AND NEW.active_phase IS NULL AND instr(NEW.tables_json, 'interrupted-deltas') = 0
+		BEGIN SELECT RAISE(ABORT, 'cleared marker without a verdict'); END`)
 	const failure = await runD1PacedRestoreDrillTick({
 		env,
 		now: sundayAt('07:10'),
@@ -1269,12 +1393,6 @@ function seedWideItems(rowCount: number) {
 	return sqlite
 }
 
-function gate() {
-	let open!: () => void
-	const opened = new Promise<void>((resolve) => (open = resolve))
-	return { open, opened }
-}
-
 /** A tick that stops inside its first page until `resume.open()` is called. */
 function startPausedTick(input: {
 	env: Env
@@ -1304,21 +1422,6 @@ function startPausedTick(input: {
 		},
 	})
 	return { tick, paused: paused.opened, resume: resume.open }
-}
-
-async function drillItems(input: {
-	env: Env
-	client: DrBackupS3Client
-	day: string
-}) {
-	await runD1PacedRestoreDrillTick({
-		env: input.env,
-		now: new Date('2026-11-01T07:05:00.000Z'),
-		s3: input.client,
-		day: input.day,
-	}).catch(() => {})
-	const run = await readLatestD1PacedRestoreDrill(input.env.APP_DB)
-	return run?.sources[0]?.tables.find((table) => table.table === 'items')
 }
 
 test('a second backup tick skips while the first still holds the lane', async () => {
@@ -1528,90 +1631,6 @@ test('restore drill counts a rowid the full base carries twice once, like a rest
 		restoredCount: 12,
 		ok: true,
 	})
-})
-
-function forceFullBaseRequest(day: string, secret = 'restore-secret') {
-	return new Request(
-		`https://kody.codes/__maintenance/dr-paced-force-full-base?day=${day}`,
-		{ method: 'POST', headers: { Authorization: `Bearer ${secret}` } },
-	)
-}
-
-test('a force-full-base request cuts a full base on a weekday night', async () => {
-	const { client } = createMemoryS3()
-	const sqlite = seedSqlite(2)
-	const env = createEnv({
-		APP_DB: createAppD1(sqlite),
-		DR_RESTORE_SECRET: 'restore-secret',
-	})
-	const baseDay = '2026-10-23' // Friday
-	const nextDay = '2026-10-24' // Saturday, normally a delta night
-	await runD1PacedBackupTick({
-		env,
-		now: new Date(`${baseDay}T01:00:00.000Z`),
-		s3: client,
-		walkerOpts: fastWalker,
-	})
-	const requestedAt = new Date(`${baseDay}T15:00:00.000Z`)
-	expect(
-		(
-			await handleD1PacedForceFullBaseRequest(
-				forceFullBaseRequest(nextDay, 'wrong'),
-				env,
-				client,
-				requestedAt,
-			)
-		).status,
-	).toBe(401)
-	const tick = await claimD1PacedBackupLease(env.APP_DB)
-	expect(
-		(
-			await handleD1PacedForceFullBaseRequest(
-				forceFullBaseRequest(nextDay),
-				env,
-				client,
-				requestedAt,
-			)
-		).status,
-	).toBe(409)
-	await tick!.release()
-	const accepted = await handleD1PacedForceFullBaseRequest(
-		forceFullBaseRequest(nextDay),
-		env,
-		client,
-		requestedAt,
-	)
-	expect(accepted.status).toBe(200)
-	await runD1PacedBackupTick({
-		env,
-		now: new Date(`${nextDay}T01:00:00.000Z`),
-		s3: client,
-		walkerOpts: fastWalker,
-	})
-	const raw = await client.getText(pacedD1StagingManifestKey(nextDay, 'kody'))
-	const manifest = parsePacedD1NightManifest(JSON.parse(raw!.text))
-	expect(manifest.retentionTier).toBe('daily')
-	expect(manifest.tables.items?.mode).toBe('full')
-	expect(manifest.tables.items?.count).toBe(2)
-	const late = await handleD1PacedForceFullBaseRequest(
-		forceFullBaseRequest(nextDay),
-		env,
-		client,
-		new Date(`${nextDay}T02:00:00.000Z`),
-	)
-	expect(late.status).toBe(409)
-})
-
-test('a force-full-base request only accepts today or tomorrow', async () => {
-	const { client } = createMemoryS3()
-	const env = createEnv({ DR_RESTORE_SECRET: 'restore-secret' })
-	const response = await handleD1PacedForceFullBaseRequest(
-		forceFullBaseRequest('2026-10-20'),
-		env,
-		client,
-		new Date('2026-10-23T15:00:00.000Z'),
-	)
-	expect(response.status).toBe(400)
 })
 
 test('a large parted table seal stops between parts on budget and resumes without recopying', async () => {
