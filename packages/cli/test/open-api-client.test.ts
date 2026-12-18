@@ -694,6 +694,8 @@ test('a schema 429 with a cold cache reports only valid Retry-After intervals', 
 		[null, `${baseMessage} (HTTP 429).`],
 		['not a date', `${baseMessage} (HTTP 429).`],
 		['-1', `${baseMessage} (HTTP 429).`],
+		['Thu, 01 Jan 2026', `${baseMessage} (HTTP 429).`],
+		['Thu, 01 Jan 2026 junk', `${baseMessage} (HTTP 429).`],
 		['Tue, 31 Feb 2026 00:00:00 GMT', `${baseMessage} (HTTP 429).`],
 	] as const) {
 		const fetchFn = (async (input) => {

@@ -446,7 +446,15 @@ function readRetryAfterSeconds(value: string | null): number | null {
 		return Number.isSafeInteger(seconds) ? seconds : null
 	}
 	const [, day] =
-		/^(?:[A-Z][a-z]+, |[A-Z][a-z]{2} [A-Z][a-z]{2} +)(\d{1,2})\b/.exec(value) ??
+		/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/.exec(
+			value,
+		) ??
+		/^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2} \d{2}:\d{2}:\d{2} GMT$/.exec(
+			value,
+		) ??
+		/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{2}| [1-9]) \d{2}:\d{2}:\d{2} \d{4}$/.exec(
+			value,
+		) ??
 		[]
 	if (!day) return null
 	const at = Date.parse(value.endsWith(' GMT') ? value : `${value} GMT`)
