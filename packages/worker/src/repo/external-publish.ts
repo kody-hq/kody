@@ -37,6 +37,7 @@ import {
 	claimEntitySourcePublishAttempt,
 	getEntitySourceById,
 	moveEntitySourcePublishedCommit,
+	readEntitySourceById,
 	revertEntitySourcePublishedCommitTo,
 } from './entity-sources.ts'
 import { PublishSupersededError } from './publish-superseded-error.ts'
@@ -220,29 +221,35 @@ export async function finalizePublishedEntitySource(
 		}
 		throw pointerError
 	}
-	try {
-		await refreshIdentityIconForSource({
-			env: input.env,
-			source: {
-				...input.source,
-				published_commit: input.publishedCommit,
-			},
-			iconCommit: input.publishedCommit,
-			indexLiveHead: input.source.entity_kind === 'repo',
-		})
-	} catch (error) {
-		console.error(
-			'identity-icon-publish-refresh-failed',
-			input.source.entity_id,
-			error,
-		)
-	}
-	if (input.source.entity_kind !== 'package') return
 	// `published_commit` is already live here. Every later step (projection
 	// + job attribution) must be redone by a same-commit
 	// retry when this isolate dies mid-way (Durable Object reset or CPU limit),
 	// so the checker version that marks the commit "done" is sealed last.
+	let servingBeforeProjection = input.source
 	try {
+		if (input.source.entity_kind === 'package') {
+			servingBeforeProjection =
+				(await readEntitySourceById(input.env.APP_DB, input.source.id)) ??
+				input.source
+		}
+		try {
+			await refreshIdentityIconForSource({
+				env: input.env,
+				source: {
+					...input.source,
+					published_commit: input.publishedCommit,
+				},
+				iconCommit: input.publishedCommit,
+				indexLiveHead: input.source.entity_kind === 'repo',
+			})
+		} catch (error) {
+			console.error(
+				'identity-icon-publish-refresh-failed',
+				input.source.entity_id,
+				error,
+			)
+		}
+		if (input.source.entity_kind !== 'package') return
 		await work.refreshProjection({
 			source: input.source,
 			baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
@@ -263,9 +270,10 @@ export async function finalizePublishedEntitySource(
 				attempt,
 				previousCommit: previousPublishedCommit,
 				previousAssetsDigest: input.source.pending_assets_digest,
-				previousServedAssetsDigest: input.source.assets_manifest_digest ?? null,
-				previousServingCommit: input.source.serving_commit ?? null,
-				previousHeldCommit: input.source.held_commit ?? null,
+				previousServedAssetsDigest:
+					servingBeforeProjection.assets_manifest_digest ?? null,
+				previousServingCommit: servingBeforeProjection.serving_commit ?? null,
+				previousHeldCommit: servingBeforeProjection.held_commit ?? null,
 				manifestPath: input.source.manifest_path,
 				sourceRoot: input.source.source_root,
 				externalCheckUntil: input.source.external_check_until,

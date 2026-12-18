@@ -13,6 +13,7 @@ const mockModule = vi.hoisted(() => ({
 	getKodyAuthoredPublishedCommit: vi.fn(async () => null as unknown),
 	getSavedPackageById: vi.fn(async () => null as unknown),
 	getEntitySourceById: vi.fn(),
+	readEntitySourceById: vi.fn<typeof EntitySources.readEntitySourceById>(),
 	claimEntitySourcePublishAttempt: vi.fn<
 		typeof EntitySources.claimEntitySourcePublishAttempt
 	>(async () => 1),
@@ -106,6 +107,9 @@ vi.mock(
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
 		mockModule.getEntitySourceById(...args),
+	readEntitySourceById: (
+		...args: Parameters<typeof EntitySources.readEntitySourceById>
+	) => mockModule.readEntitySourceById(...args),
 	claimEntitySourcePublishAttempt: (
 		...args: Parameters<typeof EntitySources.claimEntitySourcePublishAttempt>
 	) => mockModule.claimEntitySourcePublishAttempt(...args),
@@ -315,6 +319,7 @@ function source(overrides: Record<string, unknown> = {}) {
 }
 
 function setupPublish(sourceOverrides: Record<string, unknown> = {}) {
+	mockModule.readEntitySourceById.mockResolvedValue(null)
 	mockModule.claimEntitySourcePublishAttempt.mockResolvedValue(1)
 	mockModule.moveEntitySourcePublishedCommit.mockResolvedValue(true)
 	mockModule.recordPackageAppPublisher.mockResolvedValue(true)
@@ -1147,49 +1152,63 @@ test('finalize stops when a newer publish attempt owns publisher attribution', a
 	expect(mockModule.writePublishedPublishChecksVersion).not.toHaveBeenCalled()
 })
 
-test('finalize reverts the previous pointer after projection failure when it still owns the pointer', async () => {
-	setupPublish()
-	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
-		new Error('projection unavailable'),
-	)
-	mockModule.revertEntitySourcePublishedCommitTo.mockClear()
-	mockModule.revertEntitySourcePublishedCommitTo.mockResolvedValueOnce(true)
-	mockModule.deletePublishedSourceSnapshot.mockClear()
-
-	await expect(
-		finalizePublishedEntitySource({
-			env: kvEnv,
-			source: {
+test.each([false, true])(
+	'finalize reverts the previous pointer after projection failure when it still owns the pointer (predecessor released: %s)',
+	async (released) => {
+		setupPublish()
+		if (released) {
+			mockModule.readEntitySourceById.mockResolvedValueOnce({
 				...source(),
 				entity_kind: 'package',
-				serving_commit: 'commit-serving',
-				held_commit: 'commit-old',
-				assets_manifest_digest: 'served-assets',
-				pending_assets_digest: 'held-assets',
-			},
-			publishedCommit: 'commit-new',
-			files: { 'package.json': '{}' },
-			baseUrl: 'https://kody.test',
-		}),
-	).rejects.toThrow('projection unavailable')
+				user_id: ownerIdFromStored('user-1'),
+				published_commit: 'commit-new',
+				serving_commit: 'commit-old',
+				held_commit: null,
+				assets_manifest_digest: 'held-assets',
+			})
+		}
+		mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
+		mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
+			new Error('projection unavailable'),
+		)
+		mockModule.revertEntitySourcePublishedCommitTo.mockClear()
+		mockModule.revertEntitySourcePublishedCommitTo.mockResolvedValueOnce(true)
+		mockModule.deletePublishedSourceSnapshot.mockClear()
 
-	expect(mockModule.revertEntitySourcePublishedCommitTo).toHaveBeenCalledWith(
-		expect.anything(),
-		expect.objectContaining({
-			attempt: 1,
-			previousCommit: 'commit-old',
-			previousServingCommit: 'commit-serving',
-			previousHeldCommit: 'commit-old',
-			previousServedAssetsDigest: 'served-assets',
-			previousAssetsDigest: 'held-assets',
-			manifestPath: 'package.json',
-			sourceRoot: '/',
-			externalCheckUntil: null,
-		}),
-	)
-	expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
-})
+		await expect(
+			finalizePublishedEntitySource({
+				env: kvEnv,
+				source: {
+					...source(),
+					entity_kind: 'package',
+					serving_commit: 'commit-serving',
+					held_commit: 'commit-old',
+					assets_manifest_digest: 'served-assets',
+					pending_assets_digest: 'held-assets',
+				},
+				publishedCommit: 'commit-new',
+				files: { 'package.json': '{}' },
+				baseUrl: 'https://kody.test',
+			}),
+		).rejects.toThrow('projection unavailable')
+
+		expect(mockModule.revertEntitySourcePublishedCommitTo).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({
+				attempt: 1,
+				previousCommit: 'commit-old',
+				previousServingCommit: released ? 'commit-old' : 'commit-serving',
+				previousHeldCommit: released ? null : 'commit-old',
+				previousServedAssetsDigest: released ? 'held-assets' : 'served-assets',
+				previousAssetsDigest: 'held-assets',
+				manifestPath: 'package.json',
+				sourceRoot: '/',
+				externalCheckUntil: null,
+			}),
+		)
+		expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
+	},
+)
 
 test('attempt 1 projection failure cannot revert attempt 2 publishing the same commit', async () => {
 	setupPublish()
