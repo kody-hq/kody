@@ -26,7 +26,10 @@ import type {
 	PackageMergeRequestReviewData,
 	PackageMergeRequestsLoaderData,
 } from '#universal/loader-data.ts'
-import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
+import {
+	inlineSpinnerCss,
+	visuallyHiddenCss,
+} from '#universal/styles/style-primitives.ts'
 import {
 	PublishChecksPanel,
 	usePublishCommitChecks,
@@ -261,6 +264,14 @@ function MergeRequestListItem(props: {
 	)
 }
 
+type MergeAction = 'merge' | 'approve-credentials' | 'finish-publishing'
+type PendingAction = MergeAction | 'description' | 'reject'
+type MergeResult = Awaited<ReturnType<typeof mergePackageMergeRequest>>
+type MergeFollowUp = Extract<
+	MergeResult,
+	{ status: 'credential_needs_approval' | 'finish_publishing' }
+>
+
 export function PackageMergeRequestDetailRoute(props: {
 	username: string
 	kodyId: string
@@ -278,11 +289,15 @@ export function PackageMergeRequestDetailRoute(props: {
 	const { request } = data
 	const [description, setDescription] = useState(request.description)
 	const [rejectReason, setRejectReason] = useState('')
-	const [busy, setBusy] = useState(false)
+	const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
 	const [message, setMessage] = useState<string | null>(null)
-	const [mergeResult, setMergeResult] = useState<Awaited<
-		ReturnType<typeof mergePackageMergeRequest>
-	> | null>(null)
+	const [mergeResult, setMergeResult] = useState<MergeResult | null>(null)
+	const [mergeFollowUp, setMergeFollowUp] = useState<MergeFollowUp | null>(null)
+	const busy = pendingAction !== null
+	const merging =
+		pendingAction === 'merge' ||
+		pendingAction === 'approve-credentials' ||
+		pendingAction === 'finish-publishing'
 	const checks = usePublishCommitChecks({
 		packageId: data.package.id,
 		commit:
@@ -322,7 +337,7 @@ export function PackageMergeRequestDetailRoute(props: {
 
 	async function submitDescription(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault()
-		setBusy(true)
+		setPendingAction('description')
 		setMessage(null)
 		try {
 			await updatePackageMergeRequestDescription({
@@ -336,12 +351,13 @@ export function PackageMergeRequestDetailRoute(props: {
 		} catch (error) {
 			setMessage(errorMessage(error, 'Unable to save the description.'))
 		} finally {
-			setBusy(false)
+			setPendingAction(null)
 		}
 	}
 
-	async function submitMerge(credentialNeedsApproved = false) {
-		setBusy(true)
+	async function submitMerge(action: MergeAction) {
+		setPendingAction(action)
+		setMergeResult(null)
 		setMessage(null)
 		try {
 			const result = await mergePackageMergeRequest({
@@ -350,21 +366,29 @@ export function PackageMergeRequestDetailRoute(props: {
 					requestId: request.id,
 					expectedHeadCommit: request.headCommit,
 					expectedBaseCommit: data.currentBaseCommit,
-					...(credentialNeedsApproved ? { credentialNeedsApproved: true } : {}),
+					...(action === 'approve-credentials'
+						? { credentialNeedsApproved: true }
+						: {}),
 				},
 			})
 			setMergeResult(result)
+			setMergeFollowUp(
+				result.status === 'credential_needs_approval' ||
+					result.status === 'finish_publishing'
+					? result
+					: null,
+			)
 			if (result.status === 'merged') await props.onChanged()
 		} catch (error) {
 			setMessage(errorMessage(error, 'Unable to merge this request.'))
 		} finally {
-			setBusy(false)
+			setPendingAction(null)
 		}
 	}
 
 	async function submitReject() {
 		if (!window.confirm(`Rejecting deletes branch ${request.branch}.`)) return
-		setBusy(true)
+		setPendingAction('reject')
 		setMessage(null)
 		try {
 			await rejectPackageMergeRequest({
@@ -381,7 +405,7 @@ export function PackageMergeRequestDetailRoute(props: {
 		} catch (error) {
 			setMessage(errorMessage(error, 'Unable to reject this request.'))
 		} finally {
-			setBusy(false)
+			setPendingAction(null)
 		}
 	}
 
@@ -389,7 +413,7 @@ export function PackageMergeRequestDetailRoute(props: {
 		<AccountManagementShell
 			layout="detail"
 			currentHref={currentHref}
-			busy={busy}
+			busy={busy && !merging}
 		>
 			<AccountPageHeader
 				title={request.title}
@@ -425,7 +449,9 @@ export function PackageMergeRequestDetailRoute(props: {
 								maxLength={20_000}
 							/>
 							<Button type="submit" disabled={busy} variant="secondary">
-								Save description
+								{pendingAction === 'description'
+									? 'Saving description...'
+									: 'Save description'}
 							</Button>
 						</form>
 					) : (
@@ -457,11 +483,21 @@ export function PackageMergeRequestDetailRoute(props: {
 					/>
 				</section>
 				{props.diff}
-				{mergeResult ? <MergeResultNotice result={mergeResult} /> : null}
+				{merging ? (
+					<Alert role="status">
+						<MergingLabel />
+					</Alert>
+				) : mergeResult ? (
+					<MergeResultNotice result={mergeResult} />
+				) : null}
 				{message ? (
-					<p data-testid="package-merge-request-message" role="alert">
+					<Alert
+						tone="error"
+						data-testid="package-merge-request-message"
+						role="alert"
+					>
 						{message}
-					</p>
+					</Alert>
 				) : null}
 				{request.status === 'open' ? (
 					<>
@@ -472,11 +508,11 @@ export function PackageMergeRequestDetailRoute(props: {
 									data-testid="package-merge-request-merge"
 									variant="primary"
 									disabled={busy || checks.status === 'running'}
-									onClick={() => void submitMerge()}
+									onClick={() => void submitMerge('merge')}
 								>
-									Merge
+									{pendingAction === 'merge' ? <MergingLabel /> : 'Merge'}
 								</Button>
-								{mergeResult?.status === 'credential_needs_approval' ? (
+								{mergeFollowUp?.status === 'credential_needs_approval' ? (
 									<section
 										data-testid="package-merge-request-credential-confirm"
 										css={panelCss}
@@ -486,9 +522,9 @@ export function PackageMergeRequestDetailRoute(props: {
 											before approving and merging.
 										</p>
 										<ul>
-											{mergeResult.changes.map((change, index) => (
+											{mergeFollowUp.changes.map((change, index) => (
 												<li key={`${change.key}-${index}`}>
-													<strong>{change.key}</strong> — {change.change}:{' '}
+													<strong>{change.key}</strong>: {change.change}{' '}
 													<code>{JSON.stringify(change)}</code>
 												</li>
 											))}
@@ -497,21 +533,29 @@ export function PackageMergeRequestDetailRoute(props: {
 											type="button"
 											variant="primary"
 											disabled={busy}
-											onClick={() => void submitMerge(true)}
+											onClick={() => void submitMerge('approve-credentials')}
 										>
-											Approve credential changes and merge
+											{pendingAction === 'approve-credentials' ? (
+												<MergingLabel />
+											) : (
+												'Approve credential changes and merge'
+											)}
 										</Button>
 									</section>
 								) : null}
-								{mergeResult?.status === 'finish_publishing' ? (
+								{mergeFollowUp?.status === 'finish_publishing' ? (
 									<Button
 										type="button"
 										data-testid="package-merge-request-finish-publishing"
 										variant="primary"
 										disabled={busy}
-										onClick={() => void submitMerge()}
+										onClick={() => void submitMerge('finish-publishing')}
 									>
-										Finish publishing
+										{pendingAction === 'finish-publishing' ? (
+											<MergingLabel />
+										) : (
+											'Finish publishing'
+										)}
 									</Button>
 								) : null}
 							</div>
@@ -543,7 +587,9 @@ export function PackageMergeRequestDetailRoute(props: {
 									disabled={busy}
 									data-testid="package-merge-request-reject"
 								>
-									Reject request
+									{pendingAction === 'reject'
+										? 'Rejecting...'
+										: 'Reject request'}
 								</Button>
 							</form>
 						) : null}
@@ -561,9 +607,16 @@ export function PackageMergeRequestDetailRoute(props: {
 	)
 }
 
-function MergeResultNotice(props: {
-	result: Awaited<ReturnType<typeof mergePackageMergeRequest>>
-}) {
+function MergingLabel() {
+	return (
+		<span css={mergingLabelCss}>
+			<span css={inlineSpinnerCss} aria-hidden="true" />
+			Merging...
+		</span>
+	)
+}
+
+function MergeResultNotice(props: { result: MergeResult }) {
 	let message: string
 	switch (props.result.status) {
 		case 'merged':
@@ -603,12 +656,17 @@ function MergeResultNotice(props: {
 			throw new Error(`Unknown merge request result: ${String(exhaustive)}`)
 		}
 	}
+	const needsFollowUp =
+		props.result.status === 'finish_publishing' ||
+		props.result.status === 'credential_needs_approval'
 	return (
-		<section
+		<Alert
 			data-testid="package-merge-request-result"
 			data-status={props.result.status}
 			role={props.result.status === 'merged' ? 'status' : 'alert'}
-			css={panelCss}
+			tone={
+				props.result.status === 'merged' || needsFollowUp ? 'info' : 'error'
+			}
 		>
 			<p css={{ margin: 0 }}>{message}</p>
 			{props.result.status === 'merged' &&
@@ -626,7 +684,7 @@ function MergeResultNotice(props: {
 					))}
 				</ul>
 			) : null}
-		</section>
+		</Alert>
 	)
 }
 
@@ -678,6 +736,12 @@ const plainTextCss = {
 const actionsCss = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
+	gap: spacing.xs,
+}
+
+const mergingLabelCss = {
+	display: 'inline-flex',
+	alignItems: 'center',
 	gap: spacing.xs,
 }
 

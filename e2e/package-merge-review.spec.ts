@@ -5,14 +5,21 @@ import { join } from 'node:path'
 import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
-import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+import {
+	createRequestGate,
+	expect,
+	test,
+	waitForClientHydration,
+	type Route,
+} from './playwright-utils.ts'
+import { requestHasMutationDataFields } from './server-function-requests.ts'
 
 test('a published package shows its merge review in the initial document', async ({
 	page,
 	seedE2eUser,
 	login,
 	baseURL,
-}) => {
+}, testInfo) => {
 	test.setTimeout(process.env.CI ? 120_000 : 90_000)
 	const stamp = Date.now()
 	const user = await seedE2eUser({
@@ -291,10 +298,64 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 		page.getByRole('heading', { name: `Changes from ${branch}` }),
 	).toBeVisible()
 	await page.getByRole('link', { name: 'Back to merge requests' }).click()
-	await expect(
-		page.getByRole('link', { name: `Changes from ${branch}` }),
-	).toBeVisible()
+	const requestLink = page.getByRole('link', { name: `Changes from ${branch}` })
+	await expect(requestLink).toBeVisible()
 	await expect(branchForm).toHaveCount(0)
+
+	await test.step('shows merge progress, recovers from an error, and reports success', async () => {
+		await requestLink.click()
+		const merge = page.getByTestId('package-merge-request-merge')
+		const detail = page.getByTestId('package-merge-request-detail')
+		const progress = detail
+			.getByRole('status')
+			.filter({ hasText: 'Merging...' })
+		const result = page.getByTestId('package-merge-request-result')
+		const error = page.getByTestId('package-merge-request-message')
+		const gate = createRequestGate()
+		const holdMerge = async (route: Route) => {
+			if (
+				!requestHasMutationDataFields(route.request(), {
+					packageId: remote.package_id,
+				}) ||
+				!route.request().postData()?.includes('expectedBaseCommit')
+			) {
+				return route.fallback()
+			}
+			await gate.promise
+			await route.abort('failed')
+		}
+		await page.route('**/_serverFn/**', holdMerge)
+		try {
+			await merge.click()
+			await expect(merge).toHaveAccessibleName('Merging...')
+			await expect(merge).toBeDisabled()
+			await expect(merge.locator('span[aria-hidden="true"]')).toBeVisible()
+			await expect(progress).toBeVisible()
+			await expect(progress.locator('span[aria-hidden="true"]')).toBeVisible()
+			await expect(result).toBeHidden()
+			await page.screenshot({ path: testInfo.outputPath('merging.png') })
+		} finally {
+			gate.resolve()
+			await page.unroute('**/_serverFn/**', holdMerge)
+		}
+
+		await expect(progress).toBeHidden()
+		await expect(error.and(detail.getByRole('alert'))).toBeVisible()
+		await expect(merge).toHaveAccessibleName('Merge')
+		await expect(merge).toBeEnabled()
+		await page.screenshot({ path: testInfo.outputPath('merge-error.png') })
+
+		await merge.click()
+		await expect(error).toBeHidden()
+		await expect(result.and(detail.getByRole('status'))).toContainText(
+			/Merged as .+ and published\./,
+			{ timeout: 20_000 },
+		)
+		await expect(result).toHaveAttribute('data-status', 'merged')
+		await expect(progress).toBeHidden()
+		await result.scrollIntoViewIfNeeded()
+		await page.screenshot({ path: testInfo.outputPath('merge-success.png') })
+	})
 
 	const approval = await page.goto(
 		`/@${user.username}/${kodyId}/approve-publish`,
