@@ -9,6 +9,11 @@ import {
 	wrapArtifactsGitHttpError,
 } from './artifacts-git-retry.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
+import {
+	readArtifactObject,
+	readPinnedArtifactCommit,
+	type ArtifactObjectReader,
+} from './artifact-objects.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
 import {
 	outboundTimeoutMs,
@@ -42,6 +47,11 @@ export async function listArtifactCommitsAfter(input: {
 }): Promise<ArtifactCommitsAfter | null> {
 	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
 	if (!repo) return null
+	if (repo.objects) {
+		using objects = repo.objects
+		const log = await readCommitSummaries(objects, input)
+		return commitsAfter(log, input.after, input.limit)
+	}
 	const info = await withDeadline(
 		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
 		() => repo.info(),
@@ -102,6 +112,45 @@ export async function listArtifactCommitsAfter(input: {
 			error,
 		})
 	}
+}
+
+/** The commit picker only needs metadata. Artifacts log follows first parents,
+ * so include merge parents and visit the newest available tip like git.log. */
+async function readCommitSummaries(
+	objects: ArtifactObjectReader,
+	input: { head: string; after: string | null; limit: number },
+) {
+	const depth = input.limit + 1
+	const firstParents = await readArtifactObject(() =>
+		objects.log({ ref: input.head, limit: depth }),
+	)
+	const byHash = new Map(firstParents.map((entry) => [entry.hash, entry]))
+	const head = byHash.get(input.head)
+	if (!head) throw new Error('Artifacts could not resolve the requested head.')
+	const seen = new Set([input.head])
+	const tips = [head]
+	const log = []
+	while (tips.length) {
+		const commit = tips.pop()!
+		log.push({
+			oid: commit.hash,
+			commit: {
+				message: commit.message,
+				author: { timestamp: commit.authoredAt },
+			},
+		})
+		if (log.length === depth || commit.hash === input.after?.toLowerCase())
+			break
+		for (const oid of commit.parents) {
+			if (seen.has(oid)) continue
+			seen.add(oid)
+			tips.push(
+				byHash.get(oid) ?? (await readPinnedArtifactCommit(objects, oid)),
+			)
+		}
+		tips.sort((a, b) => a.committedAt - b.committedAt)
+	}
+	return log
 }
 
 export function commitsAfter(

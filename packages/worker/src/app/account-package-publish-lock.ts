@@ -2,7 +2,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadWritableAccountSavedPackage } from '#app/account-package-write-access.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { loadPublicTreeFiles } from '#app/package-files-data.ts'
+import { loadPublishComparison } from '#app/package-publish-compare.ts'
 import { buildPublishCommitDiff } from '#app/package-publish-diff.ts'
 import type {
 	AccountPackageApprovePublishLoaderData,
@@ -23,7 +23,6 @@ import {
 } from '#worker/package-registry/package-publish-lock.ts'
 import { isUnknownRequestedCommitMessage } from '#worker/repo/requested-commit-error.ts'
 import { setSavedPackageLockedAt } from '#worker/package-registry/repo.ts'
-import { readArtifactTreeAtCommit } from '#worker/repo/artifact-file.ts'
 import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
@@ -102,22 +101,15 @@ export async function loadAccountPackageApprovePublishData(input: {
 				{ files: {}, resolved: true },
 				{ files: {}, resolved: true },
 			]
-		: await Promise.all([
-				loadPublishCompareTree({
-					env: input.env,
-					request: input.request,
-					sourceId: source.id,
-					sourceRepoId: source.repo_id,
-					commit: publishedCommit,
-				}),
-				loadPublishCompareTree({
-					env: input.env,
-					request: input.request,
-					sourceId: source.id,
-					sourceRepoId: source.repo_id,
-					commit: pendingCommit,
-				}),
-			])
+		: await loadPublishComparison({
+				env: input.env,
+				request: input.request,
+				sourceId: source.id,
+				sourceRepoId: source.repo_id,
+				sourceRoot: source.source_root,
+				publishedCommit,
+				pendingCommit,
+			})
 	const unpublishedCompare = publishedCommit != null && !publishedFiles.resolved
 	const pendingMissing = !pendingFiles.resolved
 	const ownerBinding = await loadOrgBindingForOrg(
@@ -254,40 +246,6 @@ function buildPendingOidcWebhookNotice(input: {
 			error,
 		)
 		return null
-	}
-}
-
-async function loadPublishCompareTree(input: {
-	env: Env
-	request: Request
-	sourceId: string
-	sourceRepoId: string | null
-	commit: string | null
-}): Promise<{ files: Record<string, string>; resolved: boolean }> {
-	if (!input.commit) return { files: {}, resolved: false }
-	const publicTree = await loadPublicTreeFiles({
-		env: input.env,
-		request: input.request,
-		sourceId: input.sourceId,
-		sourceRepoId: input.sourceRepoId,
-		commit: input.commit,
-		pinnedCommit: input.commit,
-	})
-	if (Object.keys(publicTree.files).length > 0) {
-		return { files: publicTree.files, resolved: true }
-	}
-	if (!input.sourceRepoId) return { files: {}, resolved: false }
-	try {
-		const files = await readArtifactTreeAtCommit({
-			env: input.env,
-			repoId: input.sourceRepoId,
-			commit: input.commit,
-		})
-		if (files == null) return { files: {}, resolved: false }
-		return { files, resolved: true }
-	} catch (error) {
-		reportHandledError('load-publish-compare-tree-artifact-read', error)
-		return { files: {}, resolved: false }
 	}
 }
 

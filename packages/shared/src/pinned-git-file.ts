@@ -14,10 +14,12 @@ export async function resolvePinnedGitFile<
 	const directory = entry.path.split('/').slice(0, -1)
 	const pending: Array<string> = []
 	let links = 0
-	let target = ''
+	let target: string | undefined
 	function fail(reason: string): never {
+		const destination =
+			target === undefined ? 'has a target' : `points to "${target}",`
 		throw input.invalid(
-			`Tracked symlink "${entry.path}" points to "${target}", which is ${reason}. Commit the file it points to or list the symlink in .kodyignore.`,
+			`Tracked symlink "${entry.path}" ${destination} which is ${reason}. Commit the file it points to or list the symlink in .kodyignore.`,
 		)
 	}
 	async function expand(link: Entry) {
@@ -26,10 +28,16 @@ export async function resolvePinnedGitFile<
 			fail('a circular or excessively long link')
 		const blob = await input.readTarget(link)
 		if (blob.size > 4096) fail('an excessively long link')
-		const next = new TextDecoder('utf-8', {
-			fatal: true,
-			ignoreBOM: true,
-		}).decode(await blob.arrayBuffer())
+		const bytes = await blob.arrayBuffer()
+		let next: string
+		try {
+			next = new TextDecoder('utf-8', {
+				fatal: true,
+				ignoreBOM: true,
+			}).decode(bytes)
+		} catch {
+			fail('not valid UTF-8')
+		}
 		if (links === 1) target = next
 		if (!next || next.includes('\0')) fail('an invalid target')
 		if (next.startsWith('/')) fail('outside the repo')

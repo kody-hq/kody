@@ -182,6 +182,32 @@ test('expands intermediate links before .. and reads only the real target under 
 	expect(objects.readBlob).toHaveBeenCalledTimes(4)
 })
 
+test('rejects an invalid UTF-8 symlink as a caller error without following a replacement character', async () => {
+	const { collect } = fixture([
+		{ path: 'alias', type: 'symlink', data: Uint8Array.of(0xff) },
+		{ path: '\ufffd', data: 'decoy' },
+	])
+	const result = collect()
+	await expect(result).rejects.toBeInstanceOf(McpCallerError)
+	await expect(result).rejects.toThrow(/alias.*not valid UTF-8/)
+})
+
+test('reuses pinned metadata when a link traverses the same directory hundreds of times', async () => {
+	const { collect, objects } = fixture([
+		{ path: '.kodyignore', data: 'ignored*/\n' },
+		...Array.from({ length: 1020 }, (_, index) => ({
+			path: 'ignored' + index,
+			type: 'tree' as const,
+		})),
+		{ path: 'alias', type: 'symlink', data: 'zz/../'.repeat(600) + 'value.ts' },
+		{ path: 'zz', type: 'tree' },
+		{ path: 'value.ts', data: 'export default 1' },
+	])
+	expect((await collect()).files.alias).toBe('export default 1')
+	// One ignore lookup, two complete two-page lookups and the recursive walk.
+	expect(objects.readTree).toHaveBeenCalledTimes(7)
+})
+
 test('bounds symlink reads even without a size in the tree listing', async () => {
 	const { collect, entries } = fixture([
 		{ path: 'loop', type: 'symlink', data: 'x'.repeat(4097) },

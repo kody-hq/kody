@@ -354,7 +354,10 @@ test('approve-publish resolves HEAD, missing published, and missing HEAD diffs',
 		fromListingSnapshot: false,
 	})
 	mockModule.writablePackage = unlockedPackage
-	mockModule.getEntitySourceById.mockResolvedValue(sourceRow(publishedCommit))
+	mockModule.getEntitySourceById.mockResolvedValue({
+		...sourceRow(publishedCommit),
+		source_root: '/packages/nested',
+	})
 	mockModule.loadPublicTreeFiles.mockImplementation(publishedReadmeTree)
 	mockModule.readArtifactTreeAtCommit.mockImplementation(
 		async (input: { commit: string }): Promise<Record<string, string>> =>
@@ -370,8 +373,12 @@ test('approve-publish resolves HEAD, missing published, and missing HEAD diffs',
 			patch: expect.stringContaining('+# head'),
 		},
 	])
-	expect(mockModule.readArtifactTreeAtCommit).toHaveBeenCalledWith(
-		expect.objectContaining({ repoId: 'repo-1', commit: pendingCommit }),
+	expect(mockModule.readArtifactTreeAtCommit).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			repoId: 'repo-1',
+			commit: pendingCommit,
+			publishSourceRoot: '/packages/nested',
+		}),
 	)
 
 	mockModule.readArtifactTreeAtCommit.mockRejectedValue(

@@ -45,16 +45,6 @@ async function readBlob(
 	return blob
 }
 
-/** Match checkout's file symlinks without ever reading outside this commit. */
-async function resolveFile(tree: PinnedTree, entry: ArtifactTreeItem) {
-	const resolved = await resolvePinnedGitFile(entry, {
-		lookup: (path) => findEntry(tree, path),
-		readTarget: (link) => readBlob(tree.objects, link),
-		invalid: (message) => new McpCallerError(message),
-	})
-	return { ...resolved, path: entry.path }
-}
-
 const maxBatchBytes = 1024 * 1024
 const maxBatchFiles = 6
 
@@ -71,6 +61,29 @@ export async function collectArtifactPublishFiles(
 	const prefix = ignorePath.slice(0, -kodyIgnoreFileName.length)
 	const files: Record<string, string> = Object.create(null)
 	const ignoredPaths: Array<string> = []
+	// Resolve each component before ".." but don't rescan a wide directory
+	// repeatedly for paths such as "sub/../sub/../file". Cache only metadata,
+	// bounded independently of the number of paths in the Git tree.
+	const links = new Map<string, ArtifactTreeItem>()
+	async function lookup(path: string) {
+		const cached = links.get(path)
+		if (cached) return cached
+		const entry = await findEntry(input, path)
+		if (entry && path.length <= 4096) {
+			if (links.size >= 128) links.delete(links.keys().next().value!)
+			links.set(path, entry)
+		}
+		return entry
+	}
+	async function resolveFile(entry: ArtifactTreeItem) {
+		if (entry.type !== 'symlink') return entry
+		const resolved = await resolvePinnedGitFile(entry, {
+			lookup,
+			readTarget: (link) => readBlob(objects, link),
+			invalid: (message) => new McpCallerError(message),
+		})
+		return { ...resolved, path: entry.path }
+	}
 	let sourceBytes = 0
 	let sourceFiles = 0
 	let totalBytes = 0
@@ -111,7 +124,7 @@ export async function collectArtifactPublishFiles(
 
 	const ignore = await findEntry(input, ignorePath)
 	if (ignore && ignore.type !== 'tree' && ignore.type !== 'gitlink') {
-		const entry = await resolveFile(input, ignore)
+		const entry = await resolveFile(ignore)
 		if (entry.size !== undefined) count(ignorePath, entry.size)
 		files[ignorePath] = await load(entry)
 	}
@@ -145,7 +158,7 @@ export async function collectArtifactPublishFiles(
 			if (isTypeDeclarationFilePath(ignored)) ignoredPaths.push(ignored)
 			continue
 		}
-		const entry = await resolveFile(input, item)
+		const entry = await resolveFile(item)
 		// A large file or one with unknown size gets its own read.
 		const bytes = entry.size ?? maxBatchBytes
 		if (
