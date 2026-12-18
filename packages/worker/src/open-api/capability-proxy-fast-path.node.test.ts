@@ -122,3 +122,37 @@ test('non-MCP kody capability passes singleCapabilityName to buildKodyToolContex
 	)
 	expect(serverTiming.map((e) => e.name)).toEqual(['tool_ctx', 'dispatch'])
 })
+
+test('non-fetch results retain JSON semantics even when the org loader is unavailable', async () => {
+	const ctx = fakeContext([])
+	const get = vi.fn(() => {
+		throw new Error('Loader unavailable')
+	})
+	Object.assign(ctx.env, { LOADER: { get } })
+	const value = { toJSON: () => ({ id: 1 }), helper: () => 42 }
+	mockFns.createCapabilityProxyPackageHostTools.mockResolvedValue({
+		packageStorageSql: async () => ({ rows: [value] }),
+	})
+	mockFns.buildKodyToolContext.mockResolvedValue({
+		tools: { executionContextList: async () => ({ contexts: [value] }) },
+		mcpServers: [],
+	})
+	vi.stubGlobal('__KODY_ORG_HOST_SOURCE__', 'fixture')
+	try {
+		for (const [name, key] of [
+			['packageStorageSql', 'rows'],
+			['executionContextList', 'contexts'],
+		] as const) {
+			const result = await runCapabilityProxyCall({
+				ctx,
+				call: { path: ['kody', name], args: [{}] },
+			})
+			expect(await Response.json(result).json()).toEqual({
+				result: { [key]: [{ id: 1 }] },
+			})
+		}
+		expect(get).not.toHaveBeenCalled()
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})

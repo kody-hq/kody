@@ -116,6 +116,7 @@ export async function createAuthenticatedFetch(
 		 * and long-lived OAuth tokens never enter local workerd.
 		 */
 		fetch?: typeof globalThis.fetch
+		inspectSlackJson?: typeof inspectSlackJson
 	},
 ): Promise<
 	(input: ExecuteRequestInput, init?: RequestInit) => Promise<Response>
@@ -163,7 +164,13 @@ export async function createAuthenticatedFetch(
 			if (!retryAuthorization) throw error
 			return doFetch(createBearerRequest(retryRequest, retryAuthorization))
 		}
-		if (!(await responseIndicatesAuthFailure(response, integration))) {
+		const inspected = await inspectAuthResponse(
+			response,
+			integration,
+			options?.inspectSlackJson,
+		)
+		response = inspected.response
+		if (!inspected.authFailure) {
 			return response
 		}
 
@@ -202,30 +209,41 @@ function isSlackHost(host: string) {
  * login redirects (dead token) as auth failures. Clones before reading
  * JSON so non-auth ok:false bodies stay intact on the original response.
  */
-async function responseIndicatesAuthFailure(
+async function inspectAuthResponse(
 	response: Response,
 	integration: IntegrationConfig,
+	inspectJson = inspectSlackJson,
 ) {
-	if (response.status === 401) return true
-	if (!isSlackIntegration(integration)) return false
+	if (response.status === 401) return { response, authFailure: true }
+	if (isSlackIntegration(integration)) {
+		const contentType = response.headers.get('content-type') ?? ''
+		if (isSlackFilesHtmlLoginResponse(response, contentType))
+			return { response, authFailure: true }
+		if (contentType.toLowerCase().includes('application/json'))
+			return inspectJson(response)
+	}
+	return { response, authFailure: false }
+}
 
-	const contentType = response.headers.get('content-type') ?? ''
-	if (isSlackFilesHtmlLoginResponse(response, contentType)) return true
-
-	if (!contentType.toLowerCase().includes('application/json')) return false
+// Transfer the stream before cloning it so the retained branch and parsed
+// JSON live together. The retry and all outbound authority stay on origin.
+export async function inspectSlackJson(response: Response) {
 	try {
 		const body = (await response.clone().json()) as unknown
-		if (!body || typeof body !== 'object' || Array.isArray(body)) return false
-		const record = body as { ok?: unknown; error?: unknown }
-		return (
-			record.ok === false &&
-			typeof record.error === 'string' &&
-			SLACK_AUTH_ERROR_CODES.has(record.error)
-		)
+		if (body && typeof body === 'object' && !Array.isArray(body)) {
+			const record = body as { ok?: unknown; error?: unknown }
+			return {
+				response,
+				authFailure:
+					record.ok === false &&
+					typeof record.error === 'string' &&
+					SLACK_AUTH_ERROR_CODES.has(record.error),
+			}
+		}
 	} catch (error) {
 		reportHandledError('response-indicates-auth-failure-json-parse', error)
-		return false
 	}
+	return { response, authFailure: false }
 }
 
 function isSlackFilesHtmlLoginResponse(

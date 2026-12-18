@@ -33,6 +33,14 @@ async function loadOrgHost(loader: WorkerLoader, orgId: string) {
 		throw new Error('Org host identity mismatch.')
 	return {
 		orgId,
+		inspectSlackJson: async (response: Response) => {
+			const landing = { url: response.url, redirected: response.redirected }
+			const result = await entry.inspectSlackJson(orgId, response)
+			return {
+				response: withLanding(result.response, landing),
+				authFailure: result.authFailure,
+			}
+		},
 		redact: async (response: Response, values: Array<string>) => {
 			const result = await entry.redact(orgId, response, values, {
 				url: response.url,

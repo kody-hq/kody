@@ -31,6 +31,10 @@ export default {async fetch(request,env){
    const response = await host.redact(input,[value])
    return (await (await host.serialize(response)).json()).result
  }
+ for(const payload of ['not json',JSON.stringify({ok:false,error:'rate_limited'}),JSON.stringify({ok:true,data:'x'.repeat(1024*1024)})]){
+ const inspected=await a.inspectSlackJson(new Response(payload))
+ if(inspected.authFailure || await inspected.response.text()!==payload)throw Error('response changed')
+ }
  const one = await result(a,'alpha-secret-123')
  const two = await result(b,'bravo-secret-234')
  const three = await result(again,'charlie-secret-345')
@@ -94,6 +98,112 @@ export default {async fetch(request,env){
 				},
 				bodyBase64: btoa('binary:[REDACTED SECRET]'),
 			})
+	} finally {
+		await mf.dispose()
+	}
+})
+
+test('origin owns retries while the org host inspects only responses', async () => {
+	const source = await buildOrgHost()
+	const built = await build({
+		stdin: {
+			resolveDir: process.cwd(),
+			contents: `
+import {createAuthenticatedFetch} from './packages/worker/src/mcp/execute-modules/kody-runtime-utils.ts'
+import {proxyOrgHost} from './packages/worker/src/org-host/loader.ts'
+export default {async fetch(request,env){
+ const org=new URL(request.url).pathname
+ const host=await proxyOrgHost(env.LOADER,org)
+ const secret='private-fixture-'+org
+ const mode=new URL(request.url).searchParams.get('mode')
+ const failure=new Error('private failure')
+ let sends=0
+ let retry=false
+ const send=async(req)=>{
+ sends++
+ if(mode==='denied')throw failure
+ if(req.url!=='https://allowed.example/'+org.slice(1))throw Error('wrong upstream')
+ if((mode==='slack'||mode==='disconnect')&&!retry)return Response.json({ok:false,error:'invalid_auth'})
+ if(await req.text()!==org)throw Error('wrong body')
+ if(!retry && org==='/alpha')throw new Error('Integration "example" does not have a stored access token.')
+ if(!retry)return new Response('retry',{status:401})
+ return host.redact(new Response('ok '+org+' '+secret),[secret])
+ }
+ const provider={name:'example',authority:{readConfig:async()=>({name:'example',requiredHosts:['allowed.example']}),refresh:async()=>{if(mode==='refresh') throw failure;retry=true;return {ok:true,refreshed:true}}}}
+ if(mode==='missing')provider.authority.readConfig=async()=>null
+ if(mode==='slack'||mode==='disconnect')provider.authority.readConfig=async()=>({name:'slack',requiredHosts:['allowed.example']})
+ const url=mode==='blocked'?'https://forbidden.example'+org:'https://allowed.example'+org
+ try {
+ let inspections=0
+ const run=await createAuthenticatedFetch(provider.authority,provider.name,{fetch:send,inspectSlackJson:async(...args)=>{
+ if(retry || args.length!==1 || !(args[0] instanceof Response))throw Error('unexpected host authority')
+ inspections++
+ if(mode==='disconnect')throw failure
+ return host.inspectSlackJson(...args)
+ }})
+ const response=await run(url,{method:'POST',body:org})
+ if(sends!==2||!retry||inspections!==(mode==='slack'?1:0))throw Error('unexpected retry or inspection count')
+ return await host.serialize(response)
+ }catch(error){
+ return Response.json({retry,identical:error===failure,sends,caller:error.name==='McpCallerError',blocked:error.message.includes('does not allow requests')})
+ }
+}}
+`,
+		},
+		bundle: true,
+		format: 'esm',
+		platform: 'browser',
+		external: ['cloudflare:workers', 'node:*'],
+		write: false,
+		define: { __KODY_ORG_HOST_SOURCE__: JSON.stringify(source) },
+	})
+	const mf = new Miniflare(
+		convertV4MiniflareOptions({
+			workers: [
+				{
+					name: 'parent',
+					modules: true,
+					compatibilityDate: '2026-10-01',
+					compatibilityFlags: ['nodejs_compat'],
+					script: built.outputFiles[0]!.text,
+					workerLoaders: { LOADER: {} },
+					bindings: { SECRET_STORE_KEY: 'private-fixture' },
+					d1Databases: { APP_DB: 'private-db' },
+				},
+			],
+		}),
+	)
+
+	try {
+		const run = async (org: string) => {
+			const response = await mf.dispatchFetch('https://test.local/' + org)
+			expect(response.status).toBe(200)
+			const { result } = (await response.json()) as {
+				result: { bodyBase64: string }
+			}
+			expect(atob(result.bodyBase64)).toBe('ok /' + org + ' [REDACTED SECRET]')
+		}
+		await Promise.all(['alpha', 'bravo', 'alpha', 'bravo'].map(run))
+		for (const mode of [
+			'denied',
+			'blocked',
+			'missing',
+			'refresh',
+			'disconnect',
+		]) {
+			const r = await mf.dispatchFetch('https://test.local/alpha?mode=' + mode)
+			expect(await r.json()).toEqual({
+				retry: false,
+				identical: ['denied', 'refresh', 'disconnect'].includes(mode),
+				sends: ['blocked', 'missing'].includes(mode) ? 0 : 1,
+				caller: mode === 'missing',
+				blocked: mode === 'blocked',
+			})
+		}
+		const slack = await mf.dispatchFetch('https://test.local/bravo?mode=slack')
+		expect(await slack.json()).toMatchObject({
+			result: { bodyBase64: btoa('ok /bravo [REDACTED SECRET]') },
+		})
 	} finally {
 		await mf.dispose()
 	}
