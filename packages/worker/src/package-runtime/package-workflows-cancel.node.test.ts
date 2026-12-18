@@ -229,7 +229,26 @@ test('cancelWorkflowRunForUser cancels a queued run and is idempotent', async ()
 		run: { id: created.id, status: 'cancelled' },
 	})
 	expect(binding.terminateCalls).toEqual([created.id])
-	expect(closeStoppedWorkflowAttemptRuns).toHaveBeenCalledTimes(1)
+	expect(closeStoppedWorkflowAttemptRuns).toHaveBeenCalledTimes(2)
+})
+
+test('a cancelled projection replays cleanup if the first request stopped after the write', async () => {
+	const { binding, cancel, seedProjection } = createCancelTestEnv()
+	await seedProjection('cancelled-before-cleanup', 'stopped-key', 'cancelled')
+	closeStoppedWorkflowAttemptRuns.mockClear()
+	const before = findRun('cancelled-before-cleanup')
+	expect(await cancel('cancelled-before-cleanup')).toMatchObject({
+		outcome: 'already_terminal',
+		run: { status: 'cancelled' },
+	})
+	expect(binding.get).not.toHaveBeenCalled()
+	expect(findRun('cancelled-before-cleanup')).toEqual(before)
+	expect(closeStoppedWorkflowAttemptRuns).toHaveBeenCalledWith(
+		expect.objectContaining({
+			workflowId: 'cancelled-before-cleanup',
+			outcome: 'cancelled',
+		}),
+	)
 })
 
 test('cancelWorkflowRunForUser enforces user isolation', async () => {
@@ -340,6 +359,96 @@ test('cancel projection loses to a concurrent complete write', async () => {
 		completedAt: expect.any(String),
 	})
 })
+
+test('a completion at the final cancellation upsert wins without closing attempts as cancelled', async () => {
+	const { createInline, cancel } = createCancelTestEnv()
+	const created = await createInline('complete-during-cancel-upsert')
+	closeStoppedWorkflowAttemptRuns.mockClear()
+	const upsert =
+		runRecordMocks.upsertWorkflowProjection.getMockImplementation()!
+	runRecordMocks.upsertWorkflowProjection.mockImplementationOnce(
+		async (input) => {
+			expect(input.projection.status).toBe('cancelled')
+			// Completion commits after every read, in the same millisecond.
+			await upsert({
+				...input,
+				projection: {
+					...input.projection,
+					status: 'complete',
+					lastError: null,
+					retryHint: null,
+				},
+			})
+			return await upsert(input)
+		},
+	)
+
+	expect(await cancel(created.id)).toMatchObject({
+		outcome: 'already_terminal',
+		run: { id: created.id, status: 'complete', lastError: null },
+	})
+	expect(findRun(created.id)).toMatchObject({
+		status: 'complete',
+		lastError: null,
+	})
+	expect(closeStoppedWorkflowAttemptRuns).not.toHaveBeenCalled()
+})
+
+test.each(['initial read', 'engine', 'before upsert', 'final upsert'] as const)(
+	'cancel preserves termination and closes stranded attempts at the %s',
+	async (stage) => {
+		const { env, binding, createInline, cancel } = createCancelTestEnv()
+		const created = await createInline('termination-race')
+		closeStoppedWorkflowAttemptRuns.mockClear()
+		const upsert =
+			runRecordMocks.upsertWorkflowProjection.getMockImplementation()!
+		const recordTermination = async (updatedAt = new Date().toISOString()) => {
+			await upsert({
+				env,
+				userId: ownerIdFromStored('user-1'),
+				projection: {
+					...findRun(created.id)!,
+					status: 'terminated',
+					updatedAt,
+					completedAt: updatedAt,
+					lastError: 'Engine terminated the run.',
+				},
+			})
+		}
+		switch (stage) {
+			case 'initial read':
+				await recordTermination()
+				break
+			case 'engine':
+				binding.perInstance.set(created.id, {
+					terminateThrows: new Error(cannotTerminate),
+					statusAfterTerminate: 'terminated',
+				})
+				break
+			case 'before upsert':
+				binding.perInstance.set(created.id, { onTerminate: recordTermination })
+				break
+			case 'final upsert':
+				runRecordMocks.upsertWorkflowProjection.mockImplementationOnce(
+					async (input) => {
+						expect(input.projection.status).toBe('cancelled')
+						await recordTermination(input.projection.updatedAt!)
+						return await upsert(input)
+					},
+				)
+				break
+		}
+		expect(await cancel(created.id)).toMatchObject({
+			outcome: 'already_terminal',
+			run: { id: created.id, status: 'terminated' },
+		})
+		expect(findRun(created.id)?.status).toBe('terminated')
+		expect(closeStoppedWorkflowAttemptRuns).toHaveBeenCalledTimes(1)
+		expect(closeStoppedWorkflowAttemptRuns).toHaveBeenCalledWith(
+			expect.objectContaining({ workflowId: created.id, outcome: 'cancelled' }),
+		)
+	},
+)
 
 test('cancelling a run whose engine instance is missing projects cancelled unless it is still creating', async () => {
 	const { binding, cancel, seedProjection } = createCancelTestEnv()

@@ -1,0 +1,79 @@
+codemod-page CodemodPage CodemodPage
+codemod-page CodemodPage OnlyStatus Invariant FreshPage
+codemod-page CodemodPage SameMillisecond Invariant FreshPage
+invocation-poll InvocationPoll InvocationPoll
+invocation-poll InvocationPoll TrustInitialHash Invariant OwnResult
+workflow-cancel WorkflowCancel WorkflowCancel
+workflow-cancel WorkflowCancel ReadBeforeCancel Invariant FinishWins
+publish-pointer AmbiguousMove AmbiguousMove
+publish-pointer AmbiguousMove DeleteAfterReread Invariant SnapshotPresent
+provider-build ProviderBuild ProviderBuild
+provider-build ProviderBuild MissingUploadEdge Invariant ValidReject
+provider-build ProviderBuild BroadReject Invariant CommittedSurvives
+ui-feedback DraftReceipt DraftReceipt
+ui-feedback DraftReceipt ClearCurrentDraft Invariant KeepDraft
+ui-feedback DraftReceipt IgnoreNavigation Invariant KeepDraft
+ui-feedback ValueReceipt ValueReceipt
+ui-feedback ValueReceipt ReuseActor Invariant OwnReceipt
+codemod-page CodemodRefresh CodemodRefresh
+codemod-page CodemodRefresh SkipOnReject Invariant HistoryReady
+codemod-page CodemodRefresh HideCause Invariant ExplainFailure
+codemod-page CodemodRefresh SilentRefetch Invariant WarnWhenStale
+desktop-runner DesktopStop DesktopStop
+desktop-runner DesktopStop StaleSettings Invariant StayStopped
+desktop-runner DesktopStop OutstandingStart Invariant StayStopped
+desktop-runner PanelCommand PanelCommand
+desktop-runner PanelCommand BothRequests Invariant NoOverlap
+desktop-runner PanelCommand ClearWhenBusy Invariant Retained
+desktop-runner Onboarding Onboarding
+desktop-runner Onboarding LocalCompletion Invariant SurviveReopen
+desktop-runner Onboarding StaleResume Invariant CurrentStep
+desktop-runner Onboarding StoppedAtSave Invariant LiveAtSave
+desktop-runner MachineRefresh MachineRefresh
+desktop-runner MachineRefresh LastMenuOnly Invariant FirstInFirstOut
+desktop-runner MachineRefresh ReleaseBeforeRefresh Invariant FreshStatus
+desktop-runner MachineRefresh CachedOnError Invariant FreshStatus
+ui-feedback HandleFeedback HandleFeedback
+ui-feedback HandleFeedback CompareSlug Invariant SameSubmission
+ui-feedback HandleFeedback EditWhileSaving Invariant PendingStable
+desktop-runner ArchitectureSwap ArchitectureSwap
+desktop-runner ArchitectureSwap FailAfterStage Invariant Ready
+desktop-runner ColdRead ColdRead
+desktop-runner ColdRead WaitForLatest Invariant ColdResult
+desktop-runner ColdRead ColdOverwrite Invariant NewerWins
+desktop-runner ColdRead ActOnStale Invariant OnlyCurrentPoll
+ui-feedback PointerLoss PointerLoss
+ui-feedback PointerLoss MissBlur Invariant AcceptNext
+ui-feedback PointerLoss MissHide Invariant AcceptNext
+ui-feedback LeaveAndRejoin LeaveAndRejoin
+ui-feedback LeaveAndRejoin StaleLeave Invariant Visible
+ui-feedback PinchPair PinchPair
+ui-feedback PinchPair CarryDistance Invariant NoJump
+desktop-runner MenuRemount MenuRemount
+desktop-runner MenuRemount UnmountDrop Invariant NoDrop
+desktop-runner MenuRemount ReplaceRegistration Invariant SameMachine
+ui-feedback UndoReplacement UndoReplacement
+ui-feedback UndoReplacement DropOnReject Invariant Retained
+ui-feedback UndoReplacement UnobservedTimer Invariant Reported
+ui-feedback UndoReplacement StopBeforeDrain Invariant Drain
+ui-feedback CreateSubmission CreateSubmission
+ui-feedback CreateSubmission PendingRender Invariant Single
+ui-feedback CreateSubmission KeepGate Invariant CanRetry
+codemod-page CodemodItem CodemodItem
+codemod-page CodemodItem OnlyAtFinish Invariant CurrentItem
+codemod-page CodemodItem OnlyAtListing Invariant CurrentItem
+workflow-cancel StopAttempts StopAttempts
+workflow-cancel StopAttempts ExitAtRead Invariant NoStrandedStep
+workflow-cancel StopAttempts ExitAfterRace Invariant NoStrandedStep
+workflow-cancel StopAttempts CloseAnyTerminal Invariant KeepCompletion
+publish-pointer PublishSeal PublishSeal
+publish-pointer PublishSeal CommitOnly Invariant NoStaleProjection
+publish-pointer PublishSeal SealBeforeProjection Invariant NoStaleProjection
+codemod-page RevertChoice RevertChoice
+codemod-page RevertChoice IgnoreExclusion Invariant RespectExclusion
+codemod-page RevertChoice ReplaceReverted Invariant KeepEarlierItem
+desktop-runner RunnerAction RunnerAction
+desktop-runner RunnerAction UseLocalProbe Invariant RightMode
+desktop-runner RunnerAction RetargetAction Invariant RightRegistration
+desktop-runner RunnerAction RestartAfterSwitch Invariant RightRegistration
+desktop-runner RunnerAction ReuseStoppedMode Invariant RightMode

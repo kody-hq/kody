@@ -290,6 +290,7 @@ export async function runPackageMergeEngine(input: {
 			env: input.env,
 			sourceId: source.id,
 			publishedCommit: currentBaseCommit,
+			publishedAttempt: source.published_attempt ?? 0,
 		}))
 	) {
 		const requestResolved = await resolvePackageMergeRequest(input.env.APP_DB, {

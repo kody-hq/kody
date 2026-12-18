@@ -31,14 +31,10 @@ import { isExecutedDirectly } from './node-runtime.ts'
  * `#worker/guide-catalog-modules.ts` exposes to the `codingGuideGet`
  * capability, from the canonical markdown in `docs/guides/`.
  *
- * Why: `#worker/guides/catalog.ts` statically imports every guide's raw
- * markdown and parses its frontmatter at module scope so the web `/docs`
- * pages always have the full catalog ready. Merely *registering* the MCP
- * `codingGuideGet` capability must not pay that same cost on every
- * platform/runtime Worker isolate cold start — the capability module only
- * needs a handful of small fields (id, summary, provider, …) to build its
- * description/keywords/input schema, and needs full guide bodies only while
- * actually handling a request.
+ * The web indexes and MCP capability registration need metadata on startup.
+ * Requests for markdown share a single deferred catalog across both surfaces.
+ * Importing the authored reference in `#worker/guides/catalog.ts` on the web
+ * would also ship every guide as raw markdown in the origin bundle.
  *
  * This generator produces two gitignored modules under
  * `packages/worker/src/generated/`:

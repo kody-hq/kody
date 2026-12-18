@@ -13,6 +13,8 @@ Object sessions can interleave in Kody.
 - [Move card](./model-notes.md#move-card): dry runs and concurrent status
   changes.
 - [Guest claim](./model-notes.md#guest-claim): code and social-login claims.
+- [Publishing, files and desktop](./publication.md) covers cancellation, stale
+  results, durable file cleanup, runner status and desktop updates.
 - [Integration refresh](./model-notes.md#integration-refresh): concurrent token
   refreshes.
 - [Files transfer](./model-notes.md#files-transfer): models FileStore and

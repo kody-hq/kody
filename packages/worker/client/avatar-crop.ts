@@ -27,6 +27,36 @@ export type AvatarCropTransform = {
 	offsetY: number
 }
 
+type CropPoint = { x: number; y: number }
+
+/** Compare the same pair on either side of a move, even after a finger lifts. */
+export function avatarCropPointerDelta(
+	pointers: ReadonlyMap<number, CropPoint>,
+	id: number,
+	next: CropPoint,
+) {
+	const previous = pointers.get(id)
+	if (!previous) return null
+	if (pointers.size === 1) {
+		return {
+			kind: 'pan' as const,
+			dx: next.x - previous.x,
+			dy: next.y - previous.y,
+		}
+	}
+	const [first, second] = pointers
+	if (!first || !second || (first[0] !== id && second[0] !== id)) return null
+	const anchor = first[0] === id ? second[1] : first[1]
+	const before = Math.hypot(previous.x - anchor.x, previous.y - anchor.y)
+	if (!before) return null
+	return {
+		kind: 'pinch' as const,
+		factor: Math.hypot(next.x - anchor.x, next.y - anchor.y) / before,
+		x: (next.x + anchor.x) / 2,
+		y: (next.y + anchor.y) / 2,
+	}
+}
+
 export function coverScale(bounds: AvatarCropBounds): number {
 	const shortest = Math.min(bounds.imageWidth, bounds.imageHeight)
 	if (shortest <= 0 || bounds.viewportSize <= 0) return 1

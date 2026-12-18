@@ -27,16 +27,20 @@ export const Route = createFileRoute('/_app/admin/codemods')({
 	component: CodemodsPage,
 })
 function CodemodsPage() {
-	const data = usePageData()
+	const { data, isRefetchError } = usePageData()
 	const { pageLocation: location } = Route.useRouteContext()
 	return data.forbidden ? (
 		<p>Forbidden</p>
 	) : (
-		<AdminCodemodsPage payload={data.payload} currentHref={location.href} />
+		<AdminCodemodsPage
+			payload={data.payload}
+			currentHref={location.href}
+			historyRefreshFailed={isRefetchError}
+		/>
 	)
 }
 
 function usePageData() {
 	const { actorKey, pageQueryInput } = Route.useRouteContext()
-	return usePageQuery(pageQuery(actorKey, pageQueryInput)).data
+	return usePageQuery(pageQuery(actorKey, pageQueryInput))
 }

@@ -770,6 +770,46 @@ test('same-commit republish of an app reconciles its profile even when checks ar
 	mockModule.getSavedPackageById.mockResolvedValue(null)
 })
 
+test('a same-commit retry ignores a seal from an earlier visit to that commit', async () => {
+	// Publish A, publish B, move back to A, then lose D1's response before
+	// projection. A's earlier seal matches the commit and checker version.
+	setupPublish({
+		published_commit: 'commit-new',
+		serving_commit: 'commit-old',
+		published_attempt: 3,
+		publish_attempt_seq: 3,
+	})
+	mockModule.claimEntitySourcePublishAttempt.mockResolvedValue(4)
+	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
+	mockModule.publishedPublishChecksAreCurrent.mockImplementationOnce(
+		async ({ publishedAttempt }) =>
+			publishedAttempt === undefined || publishedAttempt === 1,
+	)
+	mockModule.storePublishedCredentialStamp.mockResolvedValue({
+		stamp: { version: 1, keys: [], depStamps: [], stampHash: 'hash' },
+		files: { 'package.json': JSON.stringify(manifest) },
+	})
+	mockModule.runRepoChecks.mockResolvedValue({
+		...passingChecks,
+		sourceFiles: { 'package.json': JSON.stringify(manifest) },
+	})
+	const result = await publish({
+		expectedPublishedCommit: 'commit-old',
+		files: { 'package.json': JSON.stringify(manifest) },
+	})
+	expect(result).toMatchObject({
+		status: 'already_published',
+		checks_rerun: true,
+	})
+	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledTimes(1)
+	expect(mockModule.writePublishedPublishChecksVersion).toHaveBeenCalledWith(
+		expect.objectContaining({
+			publishedCommit: 'commit-new',
+			publishedAttempt: 4,
+		}),
+	)
+})
+
 test('storage failure after the pointer advances leaves the commit unsealed and a same-commit retry finishes it', async () => {
 	setupPublish()
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
@@ -1443,19 +1483,29 @@ test('finalize leaves published_commit alone when snapshot write fails', async (
 	expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
 })
 
-test('finalize deletes the orphan snapshot when the pointer flip fails', async () => {
+test('a failed pointer move keeps the snapshot staged by a same-commit retry', async () => {
+	setupPublish()
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.writePublishedSourceSnapshot.mockResolvedValue('snapshot-key')
-	mockModule.moveEntitySourcePublishedCommit.mockRejectedValueOnce(
-		new Error('d1 unavailable'),
-	)
-	// Pointer never moved — live row still on the previous tip.
-	mockModule.getEntitySourceById.mockResolvedValueOnce(
-		source({ published_commit: 'commit-old' }),
-	)
+	mockModule.writePublishedSourceSnapshot.mockClear()
 	mockModule.deletePublishedSourceSnapshot.mockClear()
-
-	await expect(
+	mockModule.claimEntitySourcePublishAttempt
+		.mockResolvedValueOnce(1)
+		.mockResolvedValueOnce(2)
+	const firstMoving = Promise.withResolvers<void>()
+	const firstMove = Promise.withResolvers<boolean>()
+	const retryMove = Promise.withResolvers<boolean>()
+	mockModule.moveEntitySourcePublishedCommit
+		.mockImplementationOnce(() => {
+			firstMoving.resolve()
+			return firstMove.promise
+		})
+		.mockImplementationOnce(() => {
+			// Both snapshots are written. The old pointer remains live until
+			// the retry moves it, so a cleanup based on a fresh read is unsafe.
+			firstMove.reject(new Error('d1 unavailable'))
+			return retryMove.promise
+		})
+	const finalize = () =>
 		finalizePublishedEntitySource({
 			env: kvEnv,
 			source: source() as ReturnType<typeof source> & {
@@ -1464,14 +1514,16 @@ test('finalize deletes the orphan snapshot when the pointer flip fails', async (
 			publishedCommit: 'commit-new',
 			files: { 'package.json': '{}' },
 			baseUrl: 'https://kody.test',
-		}),
-	).rejects.toThrow('d1 unavailable')
+		})
+	const first = finalize()
+	await firstMoving.promise
+	const retry = finalize()
+	await expect(first).rejects.toThrow('d1 unavailable')
+	retryMove.resolve(true)
+	await retry
 
-	expect(mockModule.deletePublishedSourceSnapshot).toHaveBeenCalledWith({
-		env: kvEnv,
-		sourceId: 'source-1',
-		publishedCommit: 'commit-new',
-	})
+	expect(mockModule.writePublishedSourceSnapshot).toHaveBeenCalledTimes(2)
+	expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
 })
 
 test('external publish runs beforeFinalize after checks and before moving the published pointer', async () => {
@@ -1504,14 +1556,11 @@ test('external publish runs beforeFinalize after checks and before moving the pu
 })
 
 test('finalize keeps the snapshot when a concurrent pointer flip already landed', async () => {
+	setupPublish({ published_commit: 'commit-new' })
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
 	mockModule.writePublishedSourceSnapshot.mockResolvedValue('snapshot-key')
 	mockModule.moveEntitySourcePublishedCommit.mockRejectedValueOnce(
 		new Error('d1 unavailable'),
-	)
-	// Another writer already advertised commit-new.
-	mockModule.getEntitySourceById.mockResolvedValueOnce(
-		source({ published_commit: 'commit-new' }),
 	)
 	mockModule.deletePublishedSourceSnapshot.mockClear()
 

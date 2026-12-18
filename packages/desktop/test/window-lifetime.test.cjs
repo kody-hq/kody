@@ -20,6 +20,7 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 	const ipc = new Map()
 	const executionRequests = []
 	let runnerCount = 0
+	let machineContext = null
 	let login
 	let finishLogin
 	const capability = new Promise((resolve) => {
@@ -234,6 +235,9 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 		},
 		'./execution.cjs': {
 			DesktopExecution: class {
+				read() {
+					return { ecid: machineContext, owner: { orgSlug: 'personal' } }
+				}
 				async request(command, input) {
 					executionRequests.push([command, input])
 					return {}
@@ -255,7 +259,7 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 	}
 	const source = readFileSync(require.resolve('../main.cjs'), 'utf8')
 	runInNewContext(
-		`(function () { ${source}\nObject.assign(this, { showApp, newWindow }) }).call(this)`,
+		`(function () { ${source}\nObject.assign(this, { showApp, newWindow, machineMenu }) }).call(this)`,
 		context,
 	)
 	return {
@@ -279,6 +283,10 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 			capabilities(false)
 			await new Promise(setImmediate)
 		},
+		registerMachine: (contextId) => {
+			machineContext = contextId
+		},
+		machineMenu: (command) => context.machineMenu(command),
 		show: (path, window) => context.showApp(path, window),
 		newWindow: (path) => context.newWindow(path),
 		pauseWindowProbe: () => {
@@ -316,6 +324,26 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 		quitCount: () => quitting,
 	}
 }
+
+test('two runner menu actions keep the machine page alive and pending actions in order', async () => {
+	const f = fixture()
+	await f.start()
+	await f.finish()
+	const [window] = f.windows
+	f.registerMachine('ec_personal')
+	await f.machineMenu('resume')
+	await f.machineMenu('logs')
+	assert.deepEqual(window.loads, [
+		'https://kody.codes/account',
+		'https://kody.codes/@personal/-/execution-contexts',
+	])
+	assert.equal(await f.ipc('machine-menu', window), 'resume')
+	assert.equal(await f.ipc('machine-menu', window), 'logs')
+	assert.equal(await f.ipc('machine-menu', window), null)
+	await f.machineMenu('resume')
+	f.registerMachine('ec_other')
+	assert.equal(await f.ipc('machine-menu', window), null)
+})
 
 test('startup, Dock activation, and second launch share one initial page load', async () => {
 	const f = fixture()

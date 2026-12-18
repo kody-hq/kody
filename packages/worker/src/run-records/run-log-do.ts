@@ -4100,7 +4100,9 @@ class RunLogBase extends DurableObject<Env> {
 	/**
 	 * Authoritative workflow projection write: monotonic by `updated_at`, plus
 	 * terminal-stickiness (terminal statuses are not overwritten by stale
-	 * active/running updates).
+	 * active/running updates). A requested cancellation also yields to a
+	 * terminal outcome committed after the caller's last read. Engine and
+	 * workflow outcomes can still supersede a cancellation.
 	 */
 	private writeWorkflowProjectionRow(input: WorkflowProjectionUpsertInput) {
 		const now = new Date().toISOString()
@@ -4137,7 +4139,10 @@ class RunLogBase extends DurableObject<Env> {
 			WHERE excluded.updated_at >= workflow_projections.updated_at
 				AND (
 					COALESCE(workflow_projections.status, '') NOT IN (${terminalPlaceholders})
-					OR COALESCE(excluded.status, '') IN (${terminalPlaceholders})
+					OR (
+						COALESCE(excluded.status, '') IN (${terminalPlaceholders})
+						AND (excluded.status != 'cancelled' OR workflow_projections.status = 'cancelled')
+					)
 				)`,
 			input.id,
 			input.bindingName,

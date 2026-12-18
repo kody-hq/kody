@@ -7,7 +7,7 @@ import {
 	kodyMcpServerTitle,
 	kodyMcpServerVersion,
 } from '#mcp/kody-mcp-server-info.ts'
-import { listGuides } from '#worker/guides/catalog.ts'
+import { listGuides } from '#worker/guides/web-catalog.ts'
 import { mcpOauthScopes } from '#worker/mcp-oauth-scopes.ts'
 import { docHref, docsIntroSlug } from '#universal/docs-nav.ts'
 import { agentClaimGrantType } from '#worker/agent-registration/grant-type.ts'

@@ -580,6 +580,13 @@ function armTestimonialsMotion(
 		})
 	}
 
+	function cancelPress() {
+		if (pressedPointerId === undefined) return
+		const id = pressedPointerId
+		pressedPointerId = undefined
+		if (pointerActive()) releaseGesture(id)
+	}
+
 	function onClickCapture(event: MouseEvent) {
 		if (!suppressClick || event.detail === 0) return
 		event.preventDefault()
@@ -610,6 +617,9 @@ function armTestimonialsMotion(
 	// Window terminals still end a lift that happens outside the fade.
 	window.addEventListener('pointerup', onPointerEnd, { signal })
 	window.addEventListener('pointercancel', onPointerEnd, { signal })
+	// An uncaptured press can end in a different window or while this page is hidden.
+	window.addEventListener('blur', cancelPress, { signal })
+	window.addEventListener('pagehide', cancelPress, { signal })
 	scroller.addEventListener('click', onClickCapture, {
 		capture: true,
 		signal,

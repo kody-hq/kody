@@ -6,11 +6,11 @@ import {
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
-	getGuideBySlug,
 	getIntroGuide,
 	listGuidesBySection,
 	listProviderGuides,
-} from '#worker/guides/catalog.ts'
+	loadGuideBySlug,
+} from '#worker/guides/web-catalog.ts'
 import { markdownResponse } from '#app/markdown-negotiation.ts'
 import { docMarkdownHref, resolveLegacyDocSlug } from '#universal/docs-nav.ts'
 import { anonymousPersonalizedJsonCacheHeaders } from '#app/anonymous-html-cache.ts'
@@ -27,12 +27,12 @@ import { collectGoogleOauthSnippets } from '#universal/google-oauth-transcript.t
 import { collectHowKodyWorksSnippets } from '#universal/how-kody-works-transcript.ts'
 import type { DocDetailLoaderData } from '#universal/loader-data.ts'
 import { pickWalkthroughHosts } from '#universal/walkthrough-hosts.ts'
-import type { Guide } from '#worker/guides/parse-frontmatter.ts'
+import type { Guide, GuideMetadata } from '#worker/guides/guide-types.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
 
 function appendDocMarkdownLinks(
 	lines: Array<string>,
-	guides: ReadonlyArray<Guide>,
+	guides: ReadonlyArray<GuideMetadata>,
 	baseUrl: string,
 ) {
 	for (const guide of guides) {
@@ -61,8 +61,8 @@ function buildDocsIndexSections(baseUrl: string): Array<string> {
  * `/docs.md`: the introduction article followed by the full sectioned index,
  * so an agent that fetches the docs root gets both the pitch and a map.
  */
-function buildDocsIndexMarkdown(baseUrl: string): string {
-	const intro = getIntroGuide()
+async function buildDocsIndexMarkdown(baseUrl: string): Promise<string> {
+	const intro = await getIntroGuide()
 	const lines = [
 		intro.body.trimEnd(),
 		'',
@@ -255,7 +255,7 @@ async function resolveAccessibleGuide(
 	env: Env,
 	slug: string,
 ): Promise<Guide | null> {
-	const guide = getGuideBySlug(slug)
+	const guide = await loadGuideBySlug(slug)
 	if (!guide) return null
 	if (!guide.adminOnly) return guide
 	const isAdmin = await requestIsDocsAdmin(request, env)
@@ -288,7 +288,7 @@ function guideMarkdownResponse(guide: Guide): Response {
 export function createDocsMarkdownHandler(env: Env) {
 	return async ({ request }: { request: Request }) => {
 		const baseUrl = getAppBaseUrl({ env, requestUrl: request.url })
-		return markdownResponse(buildDocsIndexMarkdown(baseUrl))
+		return markdownResponse(await buildDocsIndexMarkdown(baseUrl))
 	}
 }
 

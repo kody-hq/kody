@@ -846,7 +846,7 @@ export function buildAccessRoster(input: {
 	}
 }
 
-export function canOptIntoContext(
+function canOptIntoContext(
 	context: Pick<
 		ExecutionContextListItem,
 		'isOperator' | 'optedIn' | 'canOptIn' | 'status' | 'myPermissions'
@@ -856,6 +856,25 @@ export function canOptIntoContext(
 		return false
 	}
 	return context.canOptIn ?? context.myPermissions.includes('execute')
+}
+
+/** Retire a local leave as soon as the server confirms it, even if another tab later rejoins. */
+export function contextOptInControl(
+	context: ExecutionContextListItem,
+	local: { leftLocally: boolean; undoPending: boolean },
+): {
+	kind: 'opted-in' | 'leaving' | 'opt-in' | 'unavailable'
+	leftLocally: boolean
+} {
+	const leftLocally = context.optedIn && local.leftLocally
+	if (context.optedIn && !leftLocally) return { kind: 'opted-in', leftLocally }
+	if (leftLocally && !local.undoPending) return { kind: 'leaving', leftLocally }
+	return {
+		kind: canOptIntoContext({ ...context, optedIn: false })
+			? 'opt-in'
+			: 'unavailable',
+		leftLocally,
+	}
 }
 
 /** Contexts the viewer could add to their chain right now. */

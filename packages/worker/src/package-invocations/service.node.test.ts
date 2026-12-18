@@ -594,6 +594,42 @@ test('a duplicate waits until the ledger can reclaim, then reclaims once and rep
 	expect(runMock).toHaveBeenCalledTimes(1)
 })
 
+test('a duplicate cannot promote a different request staged under a released key while polling', async () => {
+	const db = createDatabase()
+	seedPackageResolution()
+	runMock.mockResolvedValue({ result: { handled: true }, logs: [] })
+	expect((await invoke(db, dispatchRequest('evt-seed-shape'))).status).toBe(200)
+	const key = 'evt-replaced'
+	db.runLog.seedFreshInvocation(key)
+	runMock.mockClear()
+
+	const rpc = db.runLog.namespace.get()
+	const getInvocation = rpc.getPackageInvocation
+	const lookup = vi
+		.spyOn(rpc, 'getPackageInvocation')
+		.mockImplementationOnce(async (lookupKey) => {
+			// The owner released the key after a transient artifact failure.
+			// A corrected request claimed it and staged its result before this read.
+			db.runLog.ledgerRows[1] = {
+				...db.runLog.ledgerRows[1]!,
+				id: crypto.randomUUID(),
+				requestHash: 'corrected-request',
+				responseJson: db.runLog.ledgerRows[0]!.responseJson,
+			}
+			return getInvocation(lookupKey)
+		})
+	expect(await invoke(db, dispatchRequest(key))).toMatchObject({
+		status: 409,
+		body: {
+			error: { code: 'idempotency_mismatch' },
+			idempotency: { key, replayed: false },
+		},
+	})
+	expect(lookup).toHaveBeenCalledTimes(1)
+	expect(db.runLog.ledgerRows[1]?.status).toBe('in_progress')
+	expect(runMock).not.toHaveBeenCalled()
+})
+
 test('same claimOwner reclaims a fresh in-progress claim so ack retries are not dropped', async () => {
 	const db = createDatabase()
 	seedPackageResolution()

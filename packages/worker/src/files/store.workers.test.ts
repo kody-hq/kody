@@ -5,13 +5,17 @@ import {
 import {
 	env,
 	runInDurableObject,
+	runDurableObjectAlarm,
 	applyD1Migrations,
 	type D1Migration,
 } from 'cloudflare:test'
-import { beforeAll, expect, test } from 'vitest'
+import { beforeAll, expect, test, vi } from 'vitest'
+import * as Y from 'yjs'
+import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { fileStoreRpc, fileStoreName } from './client.ts'
+import { fileBlobKey } from './object-keys.ts'
 import type { FileStore } from './store.ts'
 
 beforeAll(async () => {
@@ -394,6 +398,654 @@ test('workspace isolation, export inventory, deletion and permanent file identit
 	await other.store.purge(other.ownerId)
 	expect(await other.store.inventory(other.ownerId)).toEqual([])
 	expect(await env.FILE_BLOBS.get(otherInventory[0]!)).toBeNull()
+})
+
+test('a late room reservation cannot consume quota after file removal', async () => {
+	const { store, input, ownerId } = workspace()
+	await store.write(input)
+	await store.remove(ownerId, input.fileId)
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (instance: FileStore, { storage }) => {
+		const { fileId, maxBytes } = input
+		for (const external of [false, true]) {
+			if (external) await storage.put('active-provider', 'external')
+			await expect(
+				instance.reserveCollaboration({ ownerId, fileId, bytes: 10, maxBytes }),
+			).rejects.toThrow('File not found.')
+			expect(await storage.get(`reservation:${fileId}`)).toBeUndefined()
+			expect(
+				await storage.get(`reservation-provider:${fileId}`),
+			).toBeUndefined()
+		}
+	})
+})
+
+test.each(['remove', 'retry then remove', 'direct purge'])(
+	'%s keeps cleanup work for an R2 PUT that lands after its timeout',
+	async (action) => {
+		const { input, ownerId } = workspace()
+		const stub = env.FILE_STORE.get(
+			env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+		)
+		await runInDurableObject(stub, async (instance: FileStore, { storage }) => {
+			const bucket = (instance as unknown as { env: Env }).env.FILE_BLOBS
+			const key = fileBlobKey(ownerId, input.fileId, input.writeId)
+			const marker = `delete-blob:${input.fileId}:0`
+			const now = Date.now()
+			const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+			const put = vi
+				.spyOn(bucket, 'put')
+				.mockRejectedValueOnce(new Error('PUT timed out'))
+			try {
+				await expect(instance.write(input)).rejects.toThrow('PUT timed out')
+				if (action === 'retry then remove') {
+					expect((await instance.write(input)).ok).toBe(true)
+					expect(await storage.get(`pending:${input.writeId}`)).toBeUndefined()
+				}
+				if (action !== 'direct purge') {
+					expect(await instance.remove(ownerId, input.fileId)).toBe(true)
+					// Even a wake-up for another file must respect the grace period.
+					await storage.deleteAlarm()
+					await instance.alarm()
+					expect(await storage.get(marker)).toBeDefined()
+					expect(await storage.getAlarm()).not.toBeNull()
+				}
+				await expect(instance.purge(ownerId)).rejects.toThrow(
+					'uploads may still be in progress',
+				)
+				// Completing the original request after an empty prefix listing
+				// would otherwise leave the object behind forever.
+				await bucket.put(key, input.content)
+				clock.mockReturnValue(now + 120_001)
+				if (action === 'direct purge') await instance.purge(ownerId)
+				else await instance.alarm()
+				expect(await bucket.head(key)).toBeNull()
+				expect(await storage.get(marker)).toBeUndefined()
+			} finally {
+				put.mockRestore()
+				clock.mockRestore()
+			}
+		})
+	},
+)
+
+test('a catalog rollback leaves the file, its bytes and unfinished uploads intact', async () => {
+	const { store, input, ownerId } = workspace()
+	await store.write(input)
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	const writeId = crypto.randomUUID()
+	const key = fileBlobKey(ownerId, input.fileId, writeId)
+	await env.FILE_BLOBS.put(key, 'pending')
+	await runInDurableObject(stub, async (instance: FileStore, { storage }) => {
+		const pending = {
+			fileId: input.fileId,
+			writeId,
+			key,
+			bytes: 7,
+			sha256: 'pending',
+		}
+		await storage.put(`pending:${writeId}`, pending)
+		const catalog = (
+			instance as unknown as { catalog(): { remove(id: string): void } }
+		).catalog()
+		const remove = catalog.remove.bind(catalog)
+		const intercept = vi
+			.spyOn(catalog, 'remove')
+			.mockImplementationOnce((id) => {
+				remove(id)
+				throw new Error('interrupted catalog transaction')
+			})
+		try {
+			await expect(instance.remove(ownerId, input.fileId)).rejects.toThrow(
+				'interrupted catalog transaction',
+			)
+		} finally {
+			intercept.mockRestore()
+		}
+		expect(await storage.get(`pending:${writeId}`)).toEqual(pending)
+		expect(await storage.get(`deleted:${input.fileId}`)).toBeUndefined()
+		expect((await storage.list({ prefix: 'delete-blob:' })).size).toBe(0)
+	})
+	expect((await store.read(ownerId, input.fileId)).content).toBe('Hello')
+	expect(await (await env.FILE_BLOBS.get(key))?.text()).toBe('pending')
+})
+
+test('partial R2 deletion follows the tombstone and is retried on an idle store', async () => {
+	silenceExpectedConsoleWarns(['file-store-blob-cleanup-failed'])
+	const { store, input, ownerId } = workspace()
+	await store.write(input)
+	await store.write({
+		...input,
+		create: undefined,
+		baseRevisionId: input.writeId,
+		writeId: crypto.randomUUID(),
+		content: 'new revision',
+	})
+	const keys = await store.inventory(ownerId)
+	expect(keys).toHaveLength(2)
+	const sibling = crypto.randomUUID()
+	await store.write({
+		...input,
+		fileId: sibling,
+		writeId: crypto.randomUUID(),
+		create: { ...input.create, name: 'Other.md' },
+	})
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (instance: FileStore, { storage }) => {
+		await storage.deleteAlarm()
+		const bucket = (instance as unknown as { env: Env }).env.FILE_BLOBS
+		const original = bucket.delete.bind(bucket)
+		const observed: Array<unknown> = []
+		const intercept = vi
+			.spyOn(bucket, 'delete')
+			.mockImplementationOnce(async (objects) => {
+				observed.push({
+					objects,
+					deleted: await storage.get(`deleted:${input.fileId}`),
+					alarm: await storage.getAlarm(),
+					history: storage.sql
+						.exec('SELECT id FROM file_history WHERE file_id=?', input.fileId)
+						.toArray(),
+				})
+				await original(keys[0]!)
+				throw new Error('interrupted after deleting one revision')
+			})
+		try {
+			expect(await instance.remove(ownerId, input.fileId)).toBe(true)
+		} finally {
+			intercept.mockRestore()
+		}
+		expect(observed).toEqual([
+			{ objects: keys, deleted: true, alarm: expect.any(Number), history: [] },
+		])
+		expect((await storage.list({ prefix: 'delete-blob:' })).size).toBe(1)
+	})
+	expect(await store.metadata(ownerId, input.fileId)).toBeNull()
+	expect(await env.FILE_BLOBS.head(keys[0]!)).toBeNull()
+	expect(await env.FILE_BLOBS.head(keys[1]!)).not.toBeNull()
+	await expectWriteError(input, 'deleted')
+	expect(await store.transferCollisionIds(ownerId, [input.fileId])).toEqual([
+		input.fileId,
+	])
+	expect(await runDurableObjectAlarm(stub)).toBe(true)
+	expect(await env.FILE_BLOBS.head(keys[1]!)).toBeNull()
+	expect((await store.read(ownerId, sibling)).content).toBe('Hello')
+	await runInDurableObject(stub, async (_instance, { storage }) => {
+		expect((await storage.list({ prefix: 'delete-blob:' })).size).toBe(0)
+	})
+})
+
+test('purge retains a legacy external upload until its delayed checkpoint can be deleted', async () => {
+	const { store, input, ownerId } = workspace()
+	await store.write(input)
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (instance: FileStore, { storage }) => {
+		const writeId = crypto.randomUUID()
+		const key = fileBlobKey(ownerId, input.fileId, writeId)
+		await storage.put(`pending:${writeId}`, {
+			fileId: input.fileId,
+			writeId,
+			key,
+			bytes: 7,
+			sha256: 'pending',
+			storageId: 'slow',
+			checkpointBytes: 2,
+		})
+		const now = Date.now()
+		const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+		const remove = vi.fn(async (_keys: string | Array<string>) => {})
+		const providers = instance as unknown as {
+			objects(owner: string, id: string): Promise<{ delete: typeof remove }>
+		}
+		const intercept = vi
+			.spyOn(providers, 'objects')
+			.mockResolvedValue({ delete: remove })
+		try {
+			await instance.remove(ownerId, input.fileId)
+			clock.mockReturnValue(now + 119_999)
+			await instance.alarm()
+			await expect(instance.purge(ownerId)).rejects.toThrow(
+				'uploads may still be in progress',
+			)
+			expect(remove).not.toHaveBeenCalled()
+			expect(await storage.get(`external-deleted:${key}`)).toBeUndefined()
+			clock.mockReturnValue(now + 120_001)
+			await instance.purge(ownerId)
+			expect(remove).toHaveBeenCalledExactlyOnceWith([key, key + '/yjs'])
+		} finally {
+			intercept.mockRestore()
+			clock.mockRestore()
+		}
+	})
+})
+
+test('detached external history and unfinished checkpoints survive retries and reach account purge', async () => {
+	silenceExpectedConsoleWarns(['file-store-blob-cleanup-failed'])
+	const { store, input, ownerId } = workspace()
+	await store.write(input)
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (instance: FileStore, { storage }) => {
+		const writeId = '00000000-0000-4000-8000-000000000000'
+		const key = fileBlobKey(ownerId, input.fileId, writeId)
+		await storage.put(`pending:${writeId}`, {
+			fileId: input.fileId,
+			writeId,
+			key,
+			bytes: 7,
+			sha256: 'pending',
+			storageId: 'pending-provider',
+			checkpointBytes: 2,
+			settlesAt: 0,
+		})
+		const revisions = new Set<string>()
+		for (let i = 0; i < 16; i++) {
+			const id = `revision-${i}`
+			storage.sql.exec(
+				'INSERT INTO file_history (file_id,id,created_at,bytes,data) VALUES (?,?,?,5,?)',
+				input.fileId,
+				id,
+				'2026-01-01',
+				JSON.stringify({ id, bytes: 5, storageId: 'history-provider' }),
+			)
+			revisions.add(fileBlobKey(ownerId, input.fileId, id))
+		}
+		let unavailable = true
+		const remove = vi.fn(async (id: string, keys: string | Array<string>) => {
+			if (id === 'pending-provider' && unavailable)
+				throw new Error('provider offline')
+			if (id === 'history-provider' && typeof keys === 'string')
+				revisions.delete(keys)
+		})
+		const providers = instance as unknown as {
+			objects(
+				owner: string,
+				id: string,
+			): Promise<{ delete(keys: string | Array<string>): Promise<void> }>
+		}
+		const intercept = vi
+			.spyOn(providers, 'objects')
+			.mockImplementation(async (_owner, id) => ({
+				delete: (keys) => remove(id, keys),
+			}))
+		try {
+			expect(await instance.remove(ownerId, input.fileId)).toBe(true)
+			expect(await storage.get(`pending:${writeId}`)).toBeUndefined()
+			expect(await instance.inventory(ownerId)).toEqual([])
+			// One page per attempt. Advance past the failed checkpoint to
+			// finish the last page without re-contacting its offline provider.
+			await instance.alarm()
+			expect(revisions.size).toBeGreaterThan(0)
+			remove.mockClear()
+			await instance.alarm()
+			expect(revisions.size).toBe(0)
+			expect(remove).not.toHaveBeenCalledWith(
+				'pending-provider',
+				expect.anything(),
+			)
+			expect((await storage.list({ prefix: 'delete-blob:' })).size).toBe(1)
+			await expect(instance.purge(ownerId)).rejects.toThrow('provider offline')
+			expect((await storage.list({ prefix: 'delete-blob:' })).size).toBe(1)
+			unavailable = false
+			await instance.purge(ownerId)
+			expect(remove).toHaveBeenLastCalledWith('pending-provider', [
+				key,
+				key + '/yjs',
+			])
+			expect((await storage.list({ prefix: 'delete-blob:' })).size).toBe(0)
+		} finally {
+			intercept.mockRestore()
+		}
+	})
+})
+
+test('a full final page of failed provider deletes backs off without delaying another alarm', async () => {
+	silenceExpectedConsoleWarns(['file-store-blob-cleanup-failed'])
+	const { store, input, ownerId } = workspace()
+	await store.list(ownerId)
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (instance: FileStore, { storage }) => {
+		const { fileId } = input
+		await storage.put(`deleted:${fileId}`, true)
+		for (let i = 0; i < 8; i++) {
+			const key = fileBlobKey(ownerId, fileId, crypto.randomUUID())
+			await storage.put(`delete-blob:${fileId}:${key}`, {
+				fileId,
+				external: { key, storageId: 'offline', checkpoint: false },
+			})
+		}
+		const now = Date.now()
+		const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+		const providers = instance as unknown as {
+			objects(owner: string, id: string): Promise<{ delete(): Promise<void> }>
+		}
+		const intercept = vi
+			.spyOn(providers, 'objects')
+			.mockRejectedValue(new Error('offline'))
+		try {
+			await storage.deleteAlarm()
+			await instance.alarm()
+			expect(intercept).toHaveBeenCalledTimes(8)
+			expect(await storage.getAlarm()).toBe(now + 60_000)
+			expect(await storage.get('delete-blob-cursor')).toBeUndefined()
+			await storage.setAlarm(now + 1000)
+			await instance.alarm()
+			expect(intercept).toHaveBeenCalledTimes(8)
+			expect(await storage.getAlarm()).toBe(now + 1000)
+			await storage.deleteAlarm()
+			clock.mockReturnValue(now + 60_001)
+			intercept.mockResolvedValue({ async delete() {} })
+			await instance.alarm()
+			expect(intercept).toHaveBeenCalledTimes(16)
+			expect((await storage.list({ prefix: 'delete-blob:' })).size).toBe(0)
+		} finally {
+			intercept.mockRestore()
+			clock.mockRestore()
+		}
+	})
+})
+
+test('a stalled provider cannot block a short deletion page or lose its marker to purge', async () => {
+	const { store, input, ownerId } = workspace()
+	await store.inventory(ownerId)
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (instance: FileStore, { storage }) => {
+		const fileId = input.fileId
+		const first = fileBlobKey(ownerId, fileId, 'a')
+		const second = fileBlobKey(ownerId, fileId, 'b')
+		const prefix = `delete-blob:${fileId}:`
+		await storage.deleteAlarm()
+		await storage.put({
+			[`deleted:${fileId}`]: true,
+			'provider:slow': { id: 'slow' },
+			[prefix + first]: {
+				fileId,
+				external: { key: first, storageId: 'slow', checkpoint: false },
+			},
+			[prefix + second]: {
+				fileId,
+				external: { key: second, storageId: 'fast', checkpoint: false },
+			},
+		})
+		const started = Promise.withResolvers<void>()
+		const progressed = Promise.withResolvers<void>()
+		const release = Promise.withResolvers<void>()
+		const providers = instance as unknown as {
+			objects(owner: string, id: string): Promise<{ delete(): Promise<void> }>
+		}
+		const intercept = vi
+			.spyOn(providers, 'objects')
+			.mockImplementation(async (_owner, id) => ({
+				async delete() {
+					if (id === 'slow') {
+						started.resolve()
+						await release.promise
+					} else progressed.resolve()
+				},
+			}))
+		const cleaning = instance.alarm()
+		try {
+			await Promise.all([started.promise, progressed.promise])
+			expect(await storage.getAlarm()).not.toBeNull()
+			// The catalog remains responsive while the first DELETE is pending.
+			await expect(instance.purge(ownerId)).rejects.toThrow('still in progress')
+			expect(await storage.get(prefix + first)).toBeDefined()
+			expect(await storage.get('provider:slow')).toEqual({ id: 'slow' })
+			await instance.alarm()
+			expect(intercept).toHaveBeenCalledTimes(2)
+			expect(await storage.get(prefix + second)).toBeUndefined()
+		} finally {
+			release.resolve()
+			await cleaning
+			intercept.mockRestore()
+		}
+		expect(await storage.get(prefix + first)).toBeUndefined()
+		expect(await instance.purge(ownerId)).toEqual({ purged: true })
+		expect(await storage.get('provider:slow')).toBeUndefined()
+	})
+})
+
+test('a stale delete marker cannot erase a hidden transfer item', async () => {
+	const { store, input, ownerId } = workspace()
+	await store.write(input)
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (_instance, { storage }) => {
+		storage.sql.exec(
+			'INSERT INTO file_transfer_visibility (file_id,attempt_id,hidden) VALUES (?,?,1)',
+			input.fileId,
+			'incoming',
+		)
+		await storage.put({
+			[`deleted:${input.fileId}`]: true,
+			[`delete-blob:${input.fileId}:0`]: { fileId: input.fileId },
+		})
+		await storage.setAlarm(Date.now() + 60_000)
+	})
+	expect(await store.metadata(ownerId, input.fileId)).toBeNull()
+	expect(await runDurableObjectAlarm(stub)).toBe(true)
+	expect(
+		await env.FILE_BLOBS.head(
+			fileBlobKey(ownerId, input.fileId, input.writeId),
+		),
+	).not.toBeNull()
+})
+
+test('a room purge has a durable wake-up before the first RPC and retries on an idle store', async () => {
+	const { store, input, ownerId } = workspace()
+	await store.write(input)
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	const marker = `delete-room:${input.fileId}`
+	await runInDurableObject(stub, async (instance: FileStore, { storage }) => {
+		await storage.deleteAlarm()
+		const namespace = (instance as unknown as { env: Env }).env
+			.FILE_ROOM as DurableObjectNamespace
+		let alarmAtPurge: number | null = null
+		const intercept = vi.spyOn(namespace, 'get').mockReturnValueOnce({
+			async purge() {
+				alarmAtPurge = await storage.getAlarm()
+				throw new Error('interrupted room purge')
+			},
+		} as unknown as DurableObjectStub)
+		try {
+			expect(await instance.remove(ownerId, input.fileId)).toBe(true)
+			expect(alarmAtPurge).not.toBeNull()
+			expect(await storage.get(marker)).toBe(true)
+		} finally {
+			intercept.mockRestore()
+		}
+	})
+	expect(await runDurableObjectAlarm(stub)).toBe(true)
+	await runInDurableObject(stub, async (_instance, { storage }) => {
+		expect(await storage.get(marker)).toBeUndefined()
+	})
+})
+
+function encodeRoomEdit(content: string, clientId: number) {
+	const doc = new Y.Doc()
+	try {
+		// Replaying an agent write on a recovered room uses a new client ID.
+		doc.clientID = clientId
+		doc.getText('content').insert(0, content)
+		return Y.encodeStateAsUpdate(doc)
+	} finally {
+		doc.destroy()
+	}
+}
+
+test.each(['equal size', 'larger', 'legacy', 'identical'])(
+	'a recovered checkpoint retries safely after an ambiguous PUT (%s)',
+	async (variant) => {
+		const { store, input, ownerId } = workspace()
+		await store.write(input)
+		const stub = env.FILE_STORE.get(
+			env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+		)
+		await runInDurableObject(stub, async (instance: FileStore, { storage }) => {
+			const bucket = (instance as unknown as { env: Env }).env.FILE_BLOBS
+			const writeId = crypto.randomUUID()
+			const key = fileBlobKey(ownerId, input.fileId, writeId)
+			const pending = `pending:${writeId}`
+			const content = 'Hello!'
+			const first = encodeRoomEdit(content, 1)
+			const rebuilt =
+				variant === 'identical'
+					? first
+					: encodeRoomEdit(content, variant === 'larger' ? 128 : 2)
+			const update = {
+				...input,
+				create: undefined,
+				content,
+				writeId,
+				baseRevisionId: input.writeId,
+			}
+			const retry = { ...update, collaborationState: rebuilt }
+			if (variant === 'larger')
+				await instance.reserveCollaboration({
+					ownerId,
+					fileId: input.fileId,
+					bytes: content.length + first.byteLength,
+					maxBytes: input.maxBytes,
+				})
+			const now = Date.now()
+			const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+			const put = bucket.put.bind(bucket)
+			const sent = vi
+				.spyOn(bucket, 'put')
+				.mockImplementationOnce(() => put(key, content, {}))
+				.mockRejectedValueOnce(new Error('checkpoint PUT timed out'))
+			try {
+				await expect(
+					instance.write({ ...update, collaborationState: first }),
+				).rejects.toThrow('checkpoint PUT timed out')
+				const original = await storage.get<{
+					checkpointSha256?: string
+					settlesAt?: number
+				}>(pending)
+				expect(original?.checkpointSha256).toBe(
+					await sha256Hex(new Uint8Array(first)),
+				)
+				if (variant === 'legacy') {
+					await storage.put(pending, {
+						...original,
+						checkpointSha256: undefined,
+						settlesAt: undefined,
+					})
+				}
+				if (variant !== 'identical') {
+					if (variant === 'larger')
+						expect(rebuilt.byteLength).toBeGreaterThan(first.byteLength)
+					else expect(rebuilt.byteLength).toBe(first.byteLength)
+					expect(rebuilt).not.toEqual(first)
+					await expect(instance.write(retry)).rejects.toThrow(
+						'checkpoint may still be uploading',
+					)
+					clock.mockReturnValue(now + 119_999)
+					await expect(instance.write(retry)).rejects.toThrow(
+						'checkpoint may still be uploading',
+					)
+					expect(sent).toHaveBeenCalledTimes(2)
+					// The first request finishes late. A refused retry must neither
+					// race it nor extend the waiting period indefinitely.
+					await put(key + '/yjs', first)
+					clock.mockReturnValue(now + 120_001)
+				}
+				const maxBytes =
+					input.content.length + content.length + rebuilt.byteLength
+				if (variant === 'larger')
+					await expect(
+						instance.write({ ...retry, maxBytes: maxBytes - 1 }),
+					).rejects.toThrow('storage limit')
+				expect((await instance.write({ ...retry, maxBytes })).ok).toBe(true)
+				expect(await storage.get(pending)).toBeUndefined()
+				if (variant === 'identical') await put(key + '/yjs', first)
+				expect(
+					await instance.readCollaborationCheckpoint(ownerId, input.fileId),
+				).toEqual(rebuilt)
+			} finally {
+				sent.mockRestore()
+				clock.mockRestore()
+			}
+		})
+	},
+)
+
+test('cleanup waits from the last checkpoint PUT after provider resolution and verification', async () => {
+	const { input, ownerId } = workspace()
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (instance: FileStore, { storage }) => {
+		const bucket = (instance as unknown as { env: Env }).env.FILE_BLOBS
+		const pending = `pending:${input.writeId}`
+		const key = fileBlobKey(ownerId, input.fileId, input.writeId)
+		const deadline = async () =>
+			(await storage.get<{ settlesAt: number }>(pending))?.settlesAt
+		const deadlines: Array<number | undefined> = []
+		const checkpoint = encodeRoomEdit(input.content, 1)
+		const now = Date.now()
+		const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+		const providers = instance as unknown as {
+			objects(owner: string, id?: string): Promise<R2Bucket>
+		}
+		const connection = vi
+			.spyOn(providers, 'objects')
+			.mockImplementationOnce(async () => {
+				clock.mockReturnValue(now + 5000)
+				return bucket
+			})
+		const put = bucket.put.bind(bucket)
+		const writes = vi
+			.spyOn(bucket, 'put')
+			.mockImplementationOnce(async () => {
+				deadlines.push(await deadline())
+				clock.mockReturnValue(now + 10_000)
+				return put(key, input.content, {})
+			})
+			.mockImplementationOnce(async () => {
+				deadlines.push(await deadline())
+				clock.mockReturnValue(now + 15_000)
+				throw new Error('checkpoint PUT timed out')
+			})
+		try {
+			await expect(
+				instance.write({ ...input, collaborationState: checkpoint }),
+			).rejects.toThrow('checkpoint PUT timed out')
+			expect(deadlines).toEqual([now + 125_000, now + 130_000])
+			expect(await deadline()).toBe(now + 135_000)
+			await instance.remove(ownerId, input.fileId)
+			clock.mockReturnValue(now + 134_999)
+			await instance.alarm()
+			await expect(instance.purge(ownerId)).rejects.toThrow(
+				'uploads may still be in progress',
+			)
+			await put(key + '/yjs', checkpoint)
+			clock.mockReturnValue(now + 135_001)
+			await instance.alarm()
+			expect(await bucket.head(key)).toBeNull()
+			expect(await bucket.head(key + '/yjs')).toBeNull()
+		} finally {
+			writes.mockRestore()
+			connection.mockRestore()
+			clock.mockRestore()
+		}
+	})
 })
 
 test('an interrupted upload reserves capacity and retries only the same content', async () => {

@@ -1,4 +1,5 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { scheduleFileAlarm } from './alarms.ts'
 import { allStorageRows } from './storage-pages.ts'
 import type {
 	FileNotification,
@@ -13,8 +14,30 @@ import type {
 
 type Storage = Pick<
 	DurableObjectStorage,
-	'get' | 'put' | 'list' | 'transaction'
+	'get' | 'put' | 'list' | 'delete' | 'transaction'
 >
+const notificationPageSize = 100
+const legacyNotificationPrefix = 'notification:'
+const outboxCursorKey = 'notification-outbox-cursor'
+type NotificationEvent = Pick<
+	FileNotification,
+	'id' | 'actor' | 'createdAt' | 'sequence'
+> & {
+	command: CommentCommand
+}
+// Length framing separates a person's ID from that same ID with an agent
+// suffix. A room sequence uniquely identifies a command and is shorter than
+// the UUID it replaces in the storage key.
+const notificationPrefix = (recipient: string) =>
+	`notification-order:${recipient.length}:${recipient}:`
+
+function notificationKey(
+	recipient: string,
+	event: Pick<FileNotification, 'sequence'>,
+) {
+	return `${notificationPrefix(recipient)}${String(event.sequence).padStart(16, '0')}`
+}
+
 /** Separate durable rows, never rewrite file bodies to add a discussion. */
 export class CommentLedger {
 	private indexesReady?: Promise<void>
@@ -99,10 +122,38 @@ export class CommentLedger {
 			nextCursor: threads.length > 50 ? visible.at(-1)!.id : null,
 		}
 	}
-	async notifications(actorId: string) {
+	// Older rooms keyed notifications by random operation ID. Migrate at most
+	// one page per read and leave further pages for the room alarm.
+	private async orderLegacyNotifications(prefix: string) {
 		const rows = await this.storage.list<FileNotification>({
-			prefix: `notification:${actorId}:`,
-			limit: 100,
+			prefix,
+			limit: notificationPageSize + 1,
+		})
+		if (!rows.size) return
+		const page = Array.from(rows).slice(0, notificationPageSize)
+		const ordered: Record<string, FileNotification> = {}
+		for (const [key, row] of page) {
+			// A person prefix can include their agents' colon-separated IDs.
+			const recipient = key.slice(
+				legacyNotificationPrefix.length,
+				-`:${row.id}`.length,
+			)
+			ordered[notificationKey(recipient, row)] = row
+		}
+		await this.storage.transaction(async (tx) => {
+			await tx.put(ordered)
+			await tx.delete(page.map(([key]) => key))
+			if (rows.size > notificationPageSize) await scheduleFileAlarm(tx)
+		})
+	}
+	async notifications(actorId: string) {
+		await this.orderLegacyNotifications(
+			`${legacyNotificationPrefix}${actorId}:`,
+		)
+		const rows = await this.storage.list<FileNotification>({
+			prefix: notificationPrefix(actorId),
+			limit: notificationPageSize,
+			reverse: true,
 		})
 		return Promise.all(
 			Array.from(rows.values(), async (row) => ({
@@ -118,52 +169,78 @@ export class CommentLedger {
 		resolveMention: (name: string) => Promise<string | null>,
 	) {
 		await this.ensureIndexes()
-		const outbox = await this.storage.list<{
-			id: string
-			actor: CollaborationActor
-			command: CommentCommand
-			createdAt: string
-			sequence: number
-		}>({ prefix: 'notification-outbox:', limit: 100 })
-		for (const [key, event] of outbox) {
-			const command = event.command
-			const threadId =
-				'threadId' in command
-					? command.threadId
-					: 'commentId' in command
-						? await this.storage.get<string>(
-								`comment-index:${command.commentId}`,
-							)
-						: null
-			if (!threadId) continue
-			const thread = await this.storage.get<FileThread>(`thread:${threadId}`)
-			if (!thread) continue
-			const recipients = new Set<string>([thread.createdBy.id])
-			const prefix = `participant:${threadId}:`
-			const participants = await allStorageRows<boolean>(this.storage, prefix)
-			for (const key of participants.keys())
-				recipients.add(key.slice(prefix.length))
-			if ('body' in command)
-				for (const match of command.body.matchAll(
-					/(?:^|\s)@([a-zA-Z0-9_-]+)/g,
-				)) {
-					const recipient = await resolveMention(match[1]!)
-					if (recipient) recipients.add(recipient)
-				}
-			recipients.delete(event.actor.id)
-			await this.storage.transaction(async (tx) => {
-				for (const recipient of recipients)
-					await tx.put(`notification:${recipient}:${event.id}`, {
-						id: event.id,
-						threadId,
-						actor: event.actor,
-						createdAt: event.createdAt,
-						sequence: event.sequence,
-						read: false,
-					} satisfies FileNotification)
-				await tx.delete(key)
+		await this.orderLegacyNotifications(legacyNotificationPrefix)
+		const cursor = await this.storage.get<string>(outboxCursorKey)
+		const list = (startAfter?: string) =>
+			this.storage.list<NotificationEvent>({
+				prefix: 'notification-outbox:',
+				limit: notificationPageSize + 1,
+				startAfter,
 			})
+		let outbox = await list(cursor)
+		const resumed = !!cursor && outbox.size > 0
+		if (cursor) {
+			await this.storage.delete(outboxCursorKey)
+			if (!resumed) outbox = await list()
 		}
+		for (const [key, event] of Array.from(outbox).slice(
+			0,
+			notificationPageSize,
+		)) {
+			try {
+				await this.deliverNotification(key, event, resolveMention)
+			} catch (error) {
+				// Let later events run even if this mention keeps failing. Wrap
+				// around to the undelivered row on the next pass.
+				await this.storage.put(outboxCursorKey, key)
+				throw error
+			}
+		}
+		return resumed || outbox.size > notificationPageSize
+	}
+
+	private async deliverNotification(
+		key: string,
+		event: NotificationEvent,
+		resolveMention: (name: string) => Promise<string | null>,
+	) {
+		const command = event.command
+		const threadId =
+			'threadId' in command
+				? command.threadId
+				: 'commentId' in command
+					? await this.storage.get<string>(`comment-index:${command.commentId}`)
+					: null
+		const thread =
+			threadId && (await this.storage.get<FileThread>(`thread:${threadId}`))
+		if (!threadId || !thread) {
+			// A removed discussion cannot gain recipients on a later pass.
+			await this.storage.delete(key)
+			return
+		}
+		const recipients = new Set<string>([thread.createdBy.id])
+		const prefix = `participant:${threadId}:`
+		const participants = await allStorageRows<boolean>(this.storage, prefix)
+		for (const key of participants.keys())
+			recipients.add(key.slice(prefix.length))
+		if ('body' in command)
+			for (const match of command.body.matchAll(/(?:^|\s)@([a-zA-Z0-9_-]+)/g)) {
+				const recipient = await resolveMention(match[1]!)
+				if (recipient) recipients.add(recipient)
+			}
+		recipients.delete(event.actor.id)
+		await this.storage.transaction(async (tx) => {
+			for (const recipient of recipients)
+				await tx.put(notificationKey(recipient, event), {
+					id: event.id,
+					threadId,
+					actor: event.actor,
+					createdAt: event.createdAt,
+					sequence: event.sequence,
+					read: false,
+				} satisfies FileNotification)
+			await tx.delete(key)
+		})
 	}
 
 	async refreshAnchors(
@@ -407,6 +484,8 @@ export class CommentLedger {
 						}),
 				sequence: nextSequence,
 			})
+			// Persist the wake-up with the outbox entry, including suggestions.
+			if (c.kind !== 'read') await scheduleFileAlarm(tx)
 			return {
 				sequence: nextSequence,
 				replayed: false,

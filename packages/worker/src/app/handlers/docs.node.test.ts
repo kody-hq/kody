@@ -5,7 +5,10 @@ import {
 	loadAccessibleDocDetail,
 	createDocDetailMarkdownHandler,
 	createDocsConnectMarkdownHandler,
+	createDocsMarkdownHandler,
+	createLlmsTxtHandler,
 } from './docs.ts'
+import { getIntroGuide } from '#worker/guides/web-catalog.ts'
 import { resolveLegacyGuidesLocation } from './legacy-guides-redirect.ts'
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -91,6 +94,16 @@ test('legacy /guides URLs resolve to their /docs twins and merged doc slugs 308 
 		const response = await call(create, `/docs/${slug}.${ext}`, { slug })
 		expect(response.status).toBe(308)
 		expect(response.headers.get('Location')).toBe(`/docs/package-apps.${ext}`)
+	}
+})
+
+test('docs markdown includes the introduction and shares its public index with llms.txt', async () => {
+	const docs = await (await call(createDocsMarkdownHandler, '/docs.md')).text()
+	const llms = await (await call(createLlmsTxtHandler, '/llms.txt')).text()
+	expect(docs.startsWith((await getIntroGuide()).body.trimEnd())).toBe(true)
+	for (const index of [docs, llms]) {
+		expect(index).toContain('https://kody.example/docs/package-authoring.md')
+		expect(index).not.toContain('/docs/admin-events')
 	}
 })
 

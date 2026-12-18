@@ -135,6 +135,9 @@ function startUpdates({
 	if (swap)
 		nativeUpdater?.on('update-downloaded', () => {
 			if (architectureStatus !== 'switching') return
+			// A later check can fail while the native bundle is already
+			// staged. Keep the channel and let the next launch judge the swap.
+			architectureStatus = 'staged'
 			architecture.record.write({
 				version: app.getVersion(),
 				state: 'installing',
@@ -183,7 +186,7 @@ function startUpdates({
 	return {
 		check: () => check(true),
 		get architecture() {
-			return architectureStatus
+			return architectureStatus === 'staged' ? 'switching' : architectureStatus
 		},
 		get downloaded() {
 			return readiness.getSnapshot().value !== 'waiting'

@@ -422,6 +422,10 @@ export async function pruneMemorySuppressionsForRetention(input: {
 			LIMIT ?`,
 		table: 'mcp_memory_conversation_suppressions',
 		idColumn: 'rowid',
+		deleteGuard: {
+			sql: 'expires_at <= ? AND last_seen_at < ?',
+			bindings: [now.toISOString(), cutoff],
+		},
 	})
 }
 
@@ -654,6 +658,7 @@ export async function pruneUsageRollupsForRetention(input: {
 			LIMIT ?`,
 		table: 'usage_rollups',
 		idColumn: 'rowid',
+		deleteGuard: { sql: 'month < ?', bindings: [oldestKeptMonth] },
 	})
 }
 
@@ -677,6 +682,7 @@ export async function pruneFeatureFlagExposuresForRetention(input: {
 			LIMIT ?`,
 		table: 'feature_flag_exposure_rollups',
 		idColumn: 'rowid',
+		deleteGuard: { sql: 'day < ?', bindings: [cutoffDay] },
 	})
 }
 
@@ -757,6 +763,7 @@ export async function pruneAgentPackageConversationUsesForRetention(input: {
 			LIMIT ?`,
 		table: 'agent_package_conversation_uses',
 		idColumn: 'rowid',
+		deleteGuard: { sql: 'last_used_at < ?', bindings: [cutoff] },
 	})
 }
 

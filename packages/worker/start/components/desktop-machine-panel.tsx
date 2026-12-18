@@ -12,7 +12,10 @@ import {
 	MenuTrigger,
 } from './menu.tsx'
 import { useId, useRef, useState, type ReactNode } from 'react'
-import { useExternalInstanceSync } from '../lib/primitives.ts'
+import {
+	useExternalInstanceSync,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import { useQuery } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
 import {
@@ -33,6 +36,7 @@ import type {
 	DesktopMachineMenuCommand,
 } from '../desktop-shell.ts'
 import { oneRunnerCopy, useDesktopMachine } from './desktop-execution.tsx'
+import type { DesktopMenuClaim } from './desktop-machine-menu.ts'
 
 /** `orgSlug`: the team org this page is for, if not the personal workspace. */
 export function DesktopMachinePanel({
@@ -73,11 +77,13 @@ export function DesktopMachinePanel({
 		retry: false,
 	})
 	const [routingBusy, setRoutingBusy] = useState(false)
+	const routingInFlight = useRef(false)
 	const [routingError, setRoutingError] = useState<string | null>(null)
 	const [notice, setNotice] = useState<string | null>(null)
 	const [logLines, setLogLines] = useState<Array<string> | null>(null)
 	async function daemon(action: DesktopMachineMenuCommand) {
-		if (!orgSlug || !contextId) return
+		if (!orgSlug || !contextId || routingInFlight.current) return
+		routingInFlight.current = true
 		setRoutingBusy(true)
 		setRoutingError(null)
 		setNotice(null)
@@ -94,29 +100,78 @@ export function DesktopMachinePanel({
 		} catch (error) {
 			setRoutingError(error instanceof Error ? error.message : String(error))
 		} finally {
-			setRoutingBusy(false)
-			await server.refetch()
+			try {
+				await server.refetch()
+			} finally {
+				routingInFlight.current = false
+				setRoutingBusy(false)
+			}
 		}
 	}
-	const menuCommand = machine?.menuCommand ?? null
-	const clearMenuCommand = machine?.clearMenuCommand
-	const serverReady = server.isFetched
+	const serverReady = server.isSuccess && Boolean(server.data)
+	const menu = machine?.menuBridge
+	const [menuCommand, setMenuCommand] = useState<DesktopMenuClaim | null>(null)
+	useResourceLifetime(() => {
+		if (
+			!menu ||
+			menuCommand ||
+			!orgSlug ||
+			!contextId ||
+			!serverReady ||
+			routingBusy
+		)
+			return () => {}
+		let stopped = false
+		const take = () => {
+			void menu
+				.claim(orgSlug, contextId)
+				.then((claim) => {
+					if (!stopped && claim) setMenuCommand(claim)
+				})
+				.catch(() => {
+					// The desktop bridge can disconnect while navigating.
+				})
+		}
+		const remove = menu.onMenuCommand?.(take)
+		take()
+		return () => {
+			stopped = true
+			remove?.()
+		}
+	}, [menu, menuCommand, orgSlug, contextId, serverReady, routingBusy])
 	const daemonRef = useRef(daemon)
 	daemonRef.current = daemon
 	useExternalInstanceSync(() => {
-		if (!menuCommand || !serverReady) return
-		clearMenuCommand?.()
-		void daemonRef.current(menuCommand)
-	}, [menuCommand, serverReady, clearMenuCommand])
+		// The native menu stays available while panel controls are disabled.
+		// Consume its command only when the previous request has settled.
+		if (
+			!menu ||
+			!menuCommand ||
+			!orgSlug ||
+			!contextId ||
+			!serverReady ||
+			routingBusy ||
+			routingInFlight.current
+		)
+			return
+		setMenuCommand(null)
+		if (menu.consume(menuCommand, orgSlug, contextId))
+			void daemonRef.current(menuCommand.command)
+	}, [menu, menuCommand, orgSlug, contextId, serverReady, routingBusy])
 	if (!machine) return null
 	return (
 		<DesktopMachineCard
 			machine={machine}
-			serverContext={server.data ?? null}
+			serverContext={server.isError ? null : (server.data ?? null)}
 			selectedOrgSlug={selectedOrgSlug}
 			daemon={daemon}
 			routingBusy={routingBusy}
-			routingError={routingError}
+			routingError={
+				routingError ??
+				(server.isError
+					? 'Could not refresh machine status. Retrying automatically.'
+					: null)
+			}
 			notice={notice}
 			logLines={logLines}
 		/>
@@ -135,7 +190,7 @@ export function DesktopMachineCard({
 }: {
 	machine: Omit<
 		NonNullable<ReturnType<typeof useDesktopMachine>>,
-		'orgSlug' | 'menuCommand' | 'clearMenuCommand'
+		'orgSlug' | 'menuBridge'
 	>
 	serverContext: Pick<
 		ExecutionContextListItem,

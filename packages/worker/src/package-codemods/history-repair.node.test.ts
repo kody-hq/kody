@@ -177,6 +177,32 @@ test('only public packages listed before the pre-fix codemod are repair candidat
 	expect(mocks.publishCodemodBranchCommit).not.toHaveBeenCalled()
 })
 
+test('stopping a history repair records the landed item and skips the next repair', async () => {
+	const { sqlite, pkg, step } = setup()
+	pkg('open')
+	pkg('second')
+	mocks.publishCodemodBranchCommit.mockImplementationOnce(
+		async ({ commit }) => {
+			sqlite.exec(
+				"UPDATE package_codemod_runs SET status = 'abandoned' WHERE codemod_id = 'history-repair'",
+			)
+			return { status: 'published', published_commit: commit }
+		},
+	)
+	await expect(step(true)).rejects.toThrow('changed during this step')
+	expect(mocks.writePackageHistoryRepairBranch).toHaveBeenCalledTimes(1)
+	expect(mocks.publishCodemodBranchCommit).toHaveBeenCalledTimes(1)
+	expect(
+		sqlite
+			.prepare(`SELECT r.status, i.status AS item_status, i.package_id
+		FROM package_codemod_runs r JOIN package_codemod_run_items i ON i.run_id = r.id
+		WHERE r.codemod_id = 'history-repair'`)
+			.all(),
+	).toEqual([
+		{ status: 'abandoned', item_status: 'applied', package_id: 'open' },
+	])
+})
+
 test('apply publishes the repair merge through the codemod branch, and a locked package gets a merge request', async () => {
 	const { sqlite, pkg, step } = setup()
 	pkg('open')

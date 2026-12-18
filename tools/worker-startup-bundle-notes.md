@@ -26,6 +26,16 @@ modules), about 25 KB under the old ceiling. The panel measured 37_020_618 bytes
 and server function registrations. This is shipped product code with no heavy
 dependency to defer. The new ceiling leaves about 80 KB for the next merges.
 
+With publish and file recovery changes, origin measured 37_000_941 bytes across
+1,935 modules in
+[CI](https://github.com/kody-hq/kody/actions/runs/50398549250/job/155495631269).
+The web pages and MCP now share one deferred guide catalog. This removes the
+separate imports of 594_741 bytes of raw markdown. Lower the ceiling from the
+settings change to 36_750_000, retaining room for the additional panel.
+
+[CI measured](https://github.com/kody-hq/kody/actions/runs/50402236688/job/155507786977)
+36_394_937 bytes across 1,936 modules with the shared guide catalog.
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,

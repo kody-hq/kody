@@ -296,6 +296,22 @@ export class FileCatalog<T extends FileMetadata> {
 				revision: JSON.parse(row.data) as FileRevision,
 			}))
 	}
+	externalRevisions(fileId?: string) {
+		return this.storage.sql
+			.exec<{
+				file_id: string
+				id: string
+				storage_id: string
+				checkpoint_bytes: number | null
+			}>(
+				`SELECT file_id,id,json_extract(data,'$.storageId') AS storage_id,
+					json_extract(data,'$.collaborationBytes') AS checkpoint_bytes
+				FROM visible_file_history
+				WHERE json_extract(data,'$.storageId') IS NOT NULL${fileId ? ' AND file_id=?' : ''}`,
+				...(fileId ? [fileId] : []),
+			)
+			.toArray()
+	}
 	usedBytes() {
 		return this.storage.sql
 			.exec<{ bytes: number }>(

@@ -138,6 +138,7 @@ export class SessionPublishFinalization {
 			env: this.env,
 			sourceId,
 			publishedCommit: commit,
+			publishedAttempt: source.published_attempt ?? 0,
 		})
 		if (seal !== publishChecksVersion)
 			return refusal(

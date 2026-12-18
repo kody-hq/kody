@@ -57,8 +57,10 @@ test('loadPlaylistVideoIds fails open when YouTube is unreachable', async () => 
 	).resolves.toEqual([])
 })
 
-test('bundledDocWatchVideoIds includes watch blocks from blog posts', () => {
-	expect(bundledDocWatchVideoIds()).toContain('m8I2p3nQtR4')
+test('bundledDocWatchVideoIds includes watch blocks from guides and blog posts', async () => {
+	const ids = await bundledDocWatchVideoIds()
+	expect(ids).toContain('YTxilTb_wuw')
+	expect(ids).toContain('m8I2p3nQtR4')
 })
 
 test('resolveYoutubeWatchAllowedVideoIds skips playlist fetch when loadPlaylists is false', async () => {
@@ -71,6 +73,6 @@ test('resolveYoutubeWatchAllowedVideoIds skips playlist fetch when loadPlaylists
 		loadPlaylists: false,
 	})
 	expect(ids).toContain(videoId)
-	expect(ids).toEqual(expect.arrayContaining(bundledDocWatchVideoIds()))
+	expect(ids).toEqual(expect.arrayContaining(await bundledDocWatchVideoIds()))
 	expect(ids).toEqual(expect.arrayContaining(withAgentYoutubeVideoIds()))
 })

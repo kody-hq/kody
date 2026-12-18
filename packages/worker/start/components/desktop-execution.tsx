@@ -6,11 +6,11 @@ import {
 	useCallback,
 	createContext,
 	useContext,
+	useMemo,
 	useState,
 	useSyncExternalStore,
 	type ReactNode,
 } from 'react'
-import { useResourceLifetime } from '../lib/primitives.ts'
 import { useActor } from '@xstate/react'
 import { desktopSetupStepState } from '#universal/desktop-setup-step-state.ts'
 import {
@@ -40,10 +40,10 @@ import {
 import type {
 	DesktopExecutionBridge,
 	DesktopExecutionState,
-	DesktopMachineMenuCommand,
 } from '../desktop-shell.ts'
 import { onboardingQuery } from '../onboarding-query.ts'
 import { Input, Select } from './input.tsx'
+import { createDesktopMachineMenu } from './desktop-machine-menu.ts'
 const DesktopMachineContext = createContext<null | {
 	state: DesktopExecutionState | undefined
 	commands: (action: 'status' | 'on' | 'off') => Promise<void>
@@ -54,8 +54,7 @@ const DesktopMachineContext = createContext<null | {
 	autoUpdate: ((enabled: boolean) => Promise<void>) | null
 	error: string | null
 	orgSlug: string | null
-	menuCommand: DesktopMachineMenuCommand | null
-	clearMenuCommand: () => void
+	menuBridge: ReturnType<typeof createDesktopMachineMenu>
 	needsAccountOnboarding: boolean | null
 }>(null)
 
@@ -130,6 +129,7 @@ export function DesktopExecutionProvider({
 		readDesktopBridge,
 		readNoBridge,
 	)
+	const menuBridge = useMemo(() => createDesktopMachineMenu(bridge), [bridge])
 	const [opened, setOpened] = useState(false)
 	const [wizardSnapshot, , wizardActor] = useActor(desktopSetupStepState)
 	const wizard = uiState<{
@@ -169,18 +169,6 @@ export function DesktopExecutionProvider({
 	const enable = useServerFn(setExperiment)
 	const loadSetup = useServerFn(loadExecutionContextsPage)
 	const putFirst = useServerFn(putDesktopExecutionFirst)
-	const [menuCommand, setMenuCommand] =
-		useState<DesktopMachineMenuCommand | null>(null)
-	useResourceLifetime(() => {
-		if (!bridge?.takeMenuCommand) return () => {}
-		const take = () =>
-			void bridge
-				.takeMenuCommand?.()
-				.then((command) => command && setMenuCommand(command))
-				.catch(() => {})
-		take()
-		return bridge.onMenuCommand?.(take) ?? (() => {})
-	}, [bridge])
 	const machine = useQuery({
 		queryKey: ['desktop-machine', actorKey],
 		queryFn: () => bridge!.getState(),
@@ -292,6 +280,17 @@ export function DesktopExecutionProvider({
 		inChain,
 		focus: opened ? stageFocus() : null,
 	})
+	async function completeOnboarding(
+		desktop: DesktopExecutionBridge,
+		contextId: string,
+	) {
+		const completed = await desktop.completeOnboarding()
+		client.setQueryData(['desktop-machine', actorKey], completed)
+		if (!completed.running || completed.contextId !== contextId)
+			throw new Error(
+				'The runner is not connected yet. Start it from This machine, then resume setup.',
+			)
+	}
 	async function prepare() {
 		if (!bridge || !orgSlug) return
 		await run(async () => {
@@ -302,23 +301,25 @@ export function DesktopExecutionProvider({
 				machine.data?.cliReady || machine.data?.contextId
 					? machine.data
 					: await bridge.signIn()
-			client.setQueryData(['desktop-machine', actorKey], signedIn)
 			const page = await loadSetup({
 				data: { orgSlug: target ?? orgSlug, search: [] },
 			})
 			if (!page.payload.enabled)
 				throw new Error('Execution contexts could not be enabled. Try again.')
+			// A native stop can land while the chain is loading.
+			const current = signedIn?.contextId ? await bridge.getState() : signedIn
+			client.setQueryData(['desktop-machine', actorKey], current)
 			setSetup(page.payload)
 			setReplace('')
 			const first = desktopSetupContextFirst(
 				page.payload.chain.entries,
-				signedIn?.contextId ?? null,
+				current?.contextId ?? null,
 			)
 			const next = desktopSetupResumeStep({
 				targetOrgSlug: target,
-				cliReady: !!signedIn?.cliReady,
-				contextId: signedIn?.contextId ?? null,
-				running: !!signedIn?.running,
+				cliReady: !!current?.cliReady,
+				contextId: current?.contextId ?? null,
+				running: !!current?.running,
 				attached,
 				inChain: first,
 			})
@@ -332,6 +333,10 @@ export function DesktopExecutionProvider({
 					transitionStep({ type: 'ATTACH', data: {} })
 					break
 				case 'done':
+					// A previous setup can have put the machine first and stopped
+					// before recording completion in the desktop app.
+					if (current?.contextId && !current.onboardingSeen)
+						await completeOnboarding(bridge, current.contextId)
 					transitionStep({ type: 'COMPLETE', data: {} })
 					break
 				case 'forget':
@@ -395,7 +400,7 @@ export function DesktopExecutionProvider({
 				setReplace('')
 				throw error
 			}
-			await bridge.completeOnboarding()
+			await completeOnboarding(bridge, registered.contextId)
 			await client.invalidateQueries({ queryKey: ['shell'] })
 			await client.invalidateQueries({ queryKey: ['page'] })
 			await router.invalidate()
@@ -427,7 +432,7 @@ export function DesktopExecutionProvider({
 				setReplace('')
 				throw error
 			}
-			await bridge.completeOnboarding()
+			await completeOnboarding(bridge, contextId)
 			await client.invalidateQueries({ queryKey: ['shell'] })
 			await client.invalidateQueries({ queryKey: ['page'] })
 			await router.invalidate()
@@ -446,8 +451,7 @@ export function DesktopExecutionProvider({
 			? {
 					state: machine.data,
 					orgSlug,
-					menuCommand,
-					clearMenuCommand: () => setMenuCommand(null),
+					menuBridge,
 					needsAccountOnboarding:
 						onboarding.data?.payload.needsOnboarding ?? null,
 					commands: async (action: 'status' | 'on' | 'off') => {

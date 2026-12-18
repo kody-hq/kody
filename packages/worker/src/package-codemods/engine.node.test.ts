@@ -33,8 +33,11 @@ import {
 	getPackageCodemodRunById,
 	getPackageCodemodRunItemById,
 	insertPackageCodemodRunItem,
+	listPackageCodemodRunItems,
 	listPackageCodemodRuns,
-	updatePackageCodemodRunFilters,
+	savePackageCodemodRunStep,
+	updatePackageCodemodRunStatus,
+	recoverStalePackageCodemodRuns,
 } from './ledger.ts'
 
 const mocks = getMocks()
@@ -834,6 +837,7 @@ test('a continuation step may widen excludePackageIds to step past a package', a
 		}),
 	).rejects.toThrow(/filters do not match/i)
 
+	const original = await getPackageCodemodRunById(env.APP_DB, first.runId)
 	const widened = await step(env, {
 		...resume,
 		limit: 5,
@@ -868,12 +872,14 @@ test('a continuation step may widen excludePackageIds to step past a package', a
 	})
 
 	// A continuation that read the run before the widening must not win.
-	const staleWrite = await updatePackageCodemodRunFilters(env.APP_DB, {
-		id: first.runId,
-		expectedFiltersJson: JSON.stringify({ excludePackageIds: ['pkg-c'] }),
-		filtersJson: JSON.stringify({ excludePackageIds: ['pkg-a', 'pkg-c'] }),
-	})
-	expect(staleWrite).toBe(0)
+	await expect(
+		savePackageCodemodRunStep(
+			env.APP_DB,
+			original!,
+			'running',
+			JSON.stringify({ excludePackageIds: ['pkg-a', 'pkg-c'] }),
+		),
+	).rejects.toThrow('changed during this step')
 	const unchanged = await getPackageCodemodRunById(env.APP_DB, first.runId)
 	expect(unchanged!.filtersJson).toBe(run!.filtersJson)
 })
@@ -1067,6 +1073,86 @@ test('package codemod fleet revert applies packageIds filters and leaves others 
 	])
 })
 
+test('a resumed revert remembers exclusions and records only eligible packages once', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	const prior = await createPriorFleetApply(env.APP_DB, 'prior-exclusions')
+	for (const [id, status] of [
+		['a', 'proposed'],
+		['b', 'proposed'],
+		['c', 'applied'],
+		['d', 'failed'],
+		['e', 'proposed'],
+	] as const) {
+		await insertPackageCodemodRunItem(env.APP_DB, {
+			id,
+			runId: prior.id,
+			userId: ownerIdFromStored('user-1'),
+			packageId: `pkg-${id}`,
+			kodyId: id,
+			status,
+			afterCommit: 'after',
+		})
+	}
+	const packageIds = ['pkg-a', 'pkg-b', 'pkg-c', 'pkg-d']
+	const revert = { mode: 'revert' as const, scope: fleetScope, limit: 1 }
+	const first = await step(env, {
+		...revert,
+		revertOfRunId: prior.id,
+		filters: { packageIds },
+	})
+	expect(first.items).toMatchObject([
+		{ packageId: 'pkg-a', status: 'reverted' },
+	])
+	const { runId } = first
+	await updatePackageCodemodRunStatus(env.APP_DB, {
+		id: runId,
+		status: 'abandoned',
+		expectedStatus: 'running',
+	})
+	const resumed = await step(env, {
+		...revert,
+		runId,
+		cursor: first.nextCursor,
+		filters: {
+			packageIds,
+			excludePackageIds: ['pkg-b', 'pkg-c', 'pkg-d', 'pkg-e'],
+		},
+	})
+	expect(resumed.items).toMatchObject([
+		{
+			packageId: 'pkg-b',
+			status: 'needs_manual',
+			findings: [{ message: expect.stringContaining('Excluded') }],
+		},
+	])
+	const last = await step(env, {
+		...revert,
+		runId,
+		cursor: resumed.nextCursor,
+		limit: 10,
+	})
+	expect(last.items).toMatchObject([
+		{ packageId: 'pkg-c', status: 'needs_manual' },
+	])
+	expect(last.nextCursor).toBeNull()
+	const replay = await step(env, { ...revert, runId, limit: 10 })
+	expect(replay.items).toEqual([...resumed.items, ...last.items])
+	const recorded = await listPackageCodemodRunItems(env.APP_DB, { runId })
+	expect(recorded).toHaveLength(3)
+	expect(mocks.closeKodyPackageMergeRequest).toHaveBeenCalledTimes(1)
+	expect(mocks.publishFromExternalRef).not.toHaveBeenCalled()
+	expect(
+		await listPackageCodemodRunItems(env.APP_DB, { runId: prior.id }),
+	).toMatchObject([
+		{ status: 'reverted' },
+		{ status: 'proposed' },
+		{ status: 'applied' },
+		{ status: 'failed' },
+		{ status: 'proposed' },
+	])
+})
+
 test('package codemod step-level throw marks the run failed instead of leaving it running', async () => {
 	setupMocks()
 	const { env } = createEnv()
@@ -1114,6 +1200,175 @@ test.each(['running', 'failed', 'abandoned'] as const)(
 		expect(reopened!.updatedAt > '2026-07-30T10:00:00.000Z').toBe(true)
 	},
 )
+
+test.each(['completed', 'abandoned'] as const)(
+	'a delayed heartbeat cannot reopen a run that became %s',
+	async (status) => {
+		setupMocks()
+		const { env } = createEnv()
+		const run = await createPackageCodemodRun(env.APP_DB, {
+			id: 'run-concurrent',
+			codemodId,
+			mode: 'scan',
+			scopeUserId: 'user-1',
+			initiatedByUserId: 'admin-1',
+		})
+		// The SQLite facade reads synchronously. Change status while the
+		// continuation is awaiting that first read, before its heartbeat.
+		const pending = step(env, {
+			runId: run.id,
+			filters: { excludePackageIds: ['pkg-late'] },
+		})
+		await updatePackageCodemodRunStatus(env.APP_DB, {
+			id: run.id,
+			expectedStatus: 'running',
+			status,
+		})
+		await expect(pending).rejects.toThrow('changed during this step')
+		expect(mocks.listSavedPackagesByUserId).not.toHaveBeenCalled()
+		expect(await getPackageCodemodRunById(env.APP_DB, run.id)).toMatchObject({
+			status,
+			filtersJson: run.filtersJson,
+		})
+	},
+)
+
+test.each(['complete', 'fail', 'more', 'resume'] as const)(
+	'a late page cannot override a stop or return a stale cursor (%s)',
+	async (action) => {
+		setupMocks()
+		const { env } = createEnv()
+		mockSourcesByIdWith(cleanFiles)
+		mocks.listSavedPackagesByUserId.mockImplementationOnce(async () => {
+			const [run] = await listPackageCodemodRuns(env.APP_DB)
+			await updatePackageCodemodRunStatus(env.APP_DB, {
+				id: run!.id,
+				status: 'abandoned',
+				expectedStatus: 'running',
+			})
+			if (action === 'resume') {
+				await recoverStalePackageCodemodRuns(env.APP_DB, {
+					action: 'resume',
+					runId: run!.id,
+				})
+			}
+			if (action === 'fail') throw new Error('paging failed')
+			return action === 'more' ? [savedPackage('a'), savedPackage('b')] : []
+		})
+		await expect(step(env, { limit: 1 })).rejects.toThrow(
+			action === 'fail' ? 'paging failed' : 'changed during this step',
+		)
+		expect(await listPackageCodemodRuns(env.APP_DB)).toMatchObject([
+			{ status: action === 'resume' ? 'running' : 'abandoned' },
+		])
+	},
+)
+
+test('a stale apply page cannot start a package excluded during a stop and resume', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	const pkg = savedPackage('pkg-late')
+	mockSinglePackage(pkg)
+	mocks.listSavedPackagesByUserId.mockImplementationOnce(async () => {
+		const [run] = await listPackageCodemodRuns(env.APP_DB)
+		await updatePackageCodemodRunStatus(env.APP_DB, {
+			id: run!.id,
+			status: 'abandoned',
+			expectedStatus: 'running',
+		})
+		const stopped = await getPackageCodemodRunById(env.APP_DB, run!.id)
+		await savePackageCodemodRunStep(
+			env.APP_DB,
+			stopped!,
+			'running',
+			JSON.stringify({ excludePackageIds: [pkg.id] }),
+		)
+		return [pkg]
+	})
+	await expect(step(env, { mode: 'apply' })).rejects.toThrow(
+		'changed during this step',
+	)
+	expect(mocks.loadPackageSourceBySourceId).not.toHaveBeenCalled()
+	expect(mocks.notifyKodyMigrationOwners).not.toHaveBeenCalled()
+	const [run] = await listPackageCodemodRuns(env.APP_DB)
+	const runId = run!.id
+	expect(await listPackageCodemodRunItems(env.APP_DB, { runId })).toEqual([])
+	const resumed = await step(env, { mode: 'apply', runId })
+	expect(resumed.items).toMatchObject([
+		{ packageId: pkg.id, status: 'needs_manual' },
+	])
+})
+
+test('a stop during apply still notifies owners of proposals already made', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	mocks.listSavedPackagesByUserId.mockResolvedValue(
+		['pkg-a', 'pkg-b'].map((id) => ({
+			...savedPackage(id),
+			lockedAt: '2026-08-28T12:00:00.000Z',
+		})),
+	)
+	mockSourcesByIdWith(ambientFiles)
+	mocks.openKodyPackageMergeRequest.mockImplementationOnce(async () => {
+		const [run] = await listPackageCodemodRuns(env.APP_DB)
+		await updatePackageCodemodRunStatus(env.APP_DB, {
+			id: run!.id,
+			status: 'abandoned',
+			expectedStatus: 'running',
+		})
+	})
+	await expect(step(env, { mode: 'apply' })).rejects.toThrow(
+		'changed during this step',
+	)
+	expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledTimes(1)
+	expect(mocks.notifyKodyMigrationOwners).toHaveBeenCalledWith(
+		expect.objectContaining({
+			items: [expect.objectContaining({ packageId: 'pkg-a' })],
+		}),
+	)
+})
+
+test('a stop during revert records the in-flight item and leaves the next package alone', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	const prior = await createPriorFleetApply(env.APP_DB, 'prior-apply')
+	for (const id of ['a', 'b']) {
+		await insertPackageCodemodRunItem(env.APP_DB, {
+			id,
+			runId: prior.id,
+			userId: ownerIdFromStored('user-1'),
+			packageId: `pkg-${id}`,
+			kodyId: id,
+			status: 'proposed',
+		})
+	}
+	const run = await createPackageCodemodRun(env.APP_DB, {
+		id: 'revert-stopped',
+		codemodId,
+		mode: 'revert',
+		scopeUserId: 'user-1',
+		initiatedByUserId: 'user-1',
+		revertOfRunId: prior.id,
+	})
+	mocks.closeKodyPackageMergeRequest.mockImplementationOnce(async () => {
+		await updatePackageCodemodRunStatus(env.APP_DB, {
+			id: run.id,
+			status: 'abandoned',
+			expectedStatus: 'running',
+		})
+		return null
+	})
+	await expect(step(env, { mode: 'revert', runId: run.id })).rejects.toThrow(
+		'changed during this step',
+	)
+	expect(mocks.closeKodyPackageMergeRequest).toHaveBeenCalledTimes(1)
+	expect(
+		await listPackageCodemodRunItems(env.APP_DB, { runId: run.id }),
+	).toMatchObject([{ packageId: 'pkg-a', status: 'reverted' }])
+	expect(
+		await listPackageCodemodRunItems(env.APP_DB, { runId: prior.id }),
+	).toMatchObject([{ status: 'reverted' }, { status: 'proposed' }])
+})
 
 test('a completed continuation can complete again or fail without reopening', async () => {
 	setupMocks()

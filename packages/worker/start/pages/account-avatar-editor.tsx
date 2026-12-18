@@ -14,6 +14,7 @@ import type { CSSObject } from '@emotion/react'
 import { useCallback, useRef, useState } from 'react'
 import { useResourceLifetime } from '../lib/primitives.ts'
 import {
+	avatarCropPointerDelta,
 	clampTransform,
 	coverScale,
 	cropRectFromTransform,
@@ -216,8 +217,6 @@ export function AccountAvatarEditor({
 		const node = stage.current
 		if (!node || status !== 'ready') return () => {}
 		const pointers = new Map<number, { x: number; y: number }>()
-		let distance = 0
-		let last = { x: 0, y: 0 }
 		const observer = new ResizeObserver(() => {
 			const box = bounds()
 			const next = node.clientWidth
@@ -237,50 +236,34 @@ export function AccountAvatarEditor({
 			event.preventDefault()
 			node.setPointerCapture(event.pointerId)
 			pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
-			last = { x: event.clientX, y: event.clientY }
-			if (pointers.size === 2) {
-				const [a, b] = [...pointers.values()]
-				if (a && b) distance = Math.hypot(a.x - b.x, a.y - b.y)
-			}
 		}
 		const move = (event: PointerEvent) => {
 			if (!pointers.has(event.pointerId)) return
 			event.preventDefault()
-			pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+			const next = { x: event.clientX, y: event.clientY }
+			const delta = avatarCropPointerDelta(pointers, event.pointerId, next)
+			pointers.set(event.pointerId, next)
 			const box = bounds()
-			if (!box) return
-			if (pointers.size >= 2) {
-				const [a, b] = [...pointers.values()]
-				if (!a || !b || distance <= 0) return
-				const next = Math.hypot(a.x - b.x, a.y - b.y)
+			if (!box || !delta) return
+			if (delta.kind === 'pinch') {
 				const rect = node.getBoundingClientRect()
 				updateTransform(
 					zoomAtPoint(
 						box,
 						geometry.current.transform,
-						(geometry.current.transform.scale * next) / distance,
-						(a.x + b.x) / 2 - rect.left,
-						(a.y + b.y) / 2 - rect.top,
+						geometry.current.transform.scale * delta.factor,
+						delta.x - rect.left,
+						delta.y - rect.top,
 					),
 				)
-				distance = next
 			} else {
 				updateTransform(
-					panBy(
-						box,
-						geometry.current.transform,
-						event.clientX - last.x,
-						event.clientY - last.y,
-					),
+					panBy(box, geometry.current.transform, delta.dx, delta.dy),
 				)
-				last = { x: event.clientX, y: event.clientY }
 			}
 		}
 		const up = (event: PointerEvent) => {
 			pointers.delete(event.pointerId)
-			const remaining = [...pointers.values()][0]
-			if (remaining) last = remaining
-			if (pointers.size < 2) distance = 0
 		}
 		const wheel = (event: WheelEvent) => {
 			event.preventDefault()

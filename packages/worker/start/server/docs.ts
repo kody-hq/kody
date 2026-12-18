@@ -66,7 +66,7 @@ export const loadDocsConnect = createServerFn({ method: 'GET' }).handler(
 			{ setAuthSessionSecret },
 			{ loadDocumentHead },
 		] = await Promise.all([
-			import('../../src/guides/catalog.ts'),
+			import('../../src/guides/web-catalog.ts'),
 			import('cloudflare:workers'),
 			import('../../src/app/env.ts'),
 			import('@tanstack/react-start/server'),

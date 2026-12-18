@@ -54,6 +54,10 @@ const { isAbsolute, join } = require('node:path')
 const { Runner } = require('./runner.cjs')
 const { DesktopExecution } = require('./execution.cjs')
 const {
+	createMachineMenuQueue,
+	isMachinePanelOpen,
+} = require('./machine-menu.cjs')
+const {
 	appOrigin: productionOrigin,
 	isExternalUrl,
 	isNavigationUrl,
@@ -714,19 +718,18 @@ ipcMain.handle('kody:execution', (event, command, input) => {
 	if (quitting) throw new Error('Kody is quitting.')
 	return execution.request(command, input)
 })
-let machineMenuCommand = null
+const machineMenuCommands = createMachineMenuQueue()
 ipcMain.handle('kody:machine-menu', (event) => {
 	if (!navigationFor(event)) return null
-	const command = machineMenuCommand
-	machineMenuCommand = null
-	return command
+	return machineMenuCommands.take(execution.read().ecid)
 })
 function machinePath() {
 	const orgSlug = execution.read().owner?.orgSlug
 	return orgSlug ? `/@${orgSlug}/-/execution-contexts` : '/account'
 }
 async function machineMenu(command) {
-	if (quitting) return
+	const contextId = execution.read().ecid
+	if (quitting || !contextId) return
 	if (command === 'pause') {
 		const { response } = await dialog.showMessageBox({
 			type: 'question',
@@ -737,10 +740,19 @@ async function machineMenu(command) {
 			defaultId: 1,
 			cancelId: 1,
 		})
-		if (response !== 0 || quitting) return
+		if (response !== 0 || quitting || execution.read().ecid !== contextId)
+			return
 	}
-	machineMenuCommand = command
-	const window = await showApp(machinePath())
+	machineMenuCommands.push(contextId, command)
+	const path = machinePath()
+	const current = currentWindow()
+	// Reloading the machine panel would abandon an in-flight action or
+	// status refresh before the next native command gets a turn.
+	const showing =
+		current &&
+		!current.isDestroyed() &&
+		isMachinePanelOpen(current.webContents.getURL(), appOrigin, path)
+	const window = await showApp(showing ? undefined : path, current)
 	window?.webContents.send('kody:machine-menu')
 }
 async function machineRunner(command) {

@@ -1,5 +1,23 @@
 import { expect, test } from 'vitest'
-import { getGuideById, getGuideBySlug, guides, listGuides } from './catalog.ts'
+import {
+	guideMetadataList,
+	importGuideCatalog,
+} from '../guide-catalog-modules.ts'
+import { getGuideById, getGuideBySlug, guides } from './catalog.ts'
+import { getIntroGuide, listGuides, loadGuideBySlug } from './web-catalog.ts'
+import { docsIntroSlug } from '#universal/docs-nav.ts'
+
+test('deferred web and MCP guides match the complete authored catalog in order', async () => {
+	expect((await importGuideCatalog()).guides).toStrictEqual(guides)
+	expect(
+		guideMetadataList.map(({ headings: _, ...guide }) => guide),
+	).toStrictEqual(guides.map(({ body: _, ...guide }) => guide))
+	expect(await getIntroGuide()).toStrictEqual(getGuideBySlug(docsIntroSlug))
+	for (const guide of guides) {
+		expect(await loadGuideBySlug(guide.slug)).toStrictEqual(guide)
+	}
+	expect(await loadGuideBySlug('package_authoring')).toBeNull()
+})
 
 test('guide catalog resolves every guide by id and slug and hides admin guides by default', () => {
 	expect(new Set(guides.map((guide) => guide.id)).size).toBe(guides.length)
