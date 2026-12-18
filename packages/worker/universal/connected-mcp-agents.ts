@@ -30,6 +30,22 @@ export type ConnectedMcpAgent = {
 	kind: McpClientKind | null
 	connectedAt: string | null
 	lastUsedAt: string | null
+	profileBindings?: Array<{
+		name: string
+		status: 'active' | 'expired' | 'revoked' | 'parent_inactive' | 'unavailable'
+	}>
+}
+
+export function connectedAgentProfileLabels(agent: ConnectedMcpAgent) {
+	return (agent.profileBindings ?? []).map(({ name, status }) => {
+		const suffix =
+			status === 'active'
+				? ''
+				: status === 'parent_inactive'
+					? ' (parent inactive)'
+					: ` (${status})`
+		return `Profile: ${name}${suffix}`
+	})
 }
 
 export type ConnectedAgentGroup<
