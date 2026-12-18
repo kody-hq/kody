@@ -126,3 +126,16 @@ test('email Markdown labels footnotes by their reference numbers', () => {
 		'Report[1] and status[2].\n\n[1] Report detail.\n\n[2] Status detail.',
 	)
 })
+
+test('email Markdown previews omit a link whose visible destination would run past the limit', () => {
+	const markdown = '[Guide](https://example.com/guide)'
+	expect(renderEmailMarkdown(markdown, 8)).toMatchObject({
+		text: 'Guide…',
+		truncated: true,
+	})
+	expect(renderEmailMarkdown(markdown, 8).html).not.toContain('href=')
+	expect(renderEmailMarkdown(markdown, 33)).toMatchObject({
+		text: 'Guide (https://example.com/guide)',
+		truncated: false,
+	})
+})

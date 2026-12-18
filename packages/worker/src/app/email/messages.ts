@@ -1,4 +1,7 @@
-import { renderTransactionalEmail } from '#app/email/template.ts'
+import {
+	renderTransactionalEmail,
+	type EmailBodyBlock,
+} from '#app/email/template.ts'
 import { buildPlatformFeedbackEmailSubject } from '#worker/platform-feedback/email-threading.ts'
 import type { PlatformFeedbackOutcomeStatus } from '#worker/platform-feedback/types.ts'
 import { ERROR_AGENT_PROMPT_ATTR } from '#universal/error-agent-prompt.ts'
@@ -976,23 +979,15 @@ export function buildPlatformFeedbackAcknowledgementEmail(input: {
 	content?: { summary: string; details: string }
 }) {
 	const feedbackId = input.feedbackId.trim()
-	const body = [
+	const body: Array<EmailBodyBlock> = [
 		'Thanks for telling us. We received your note and will take a look.',
 	]
 	if (input.content) {
-		const details = Array.from(input.content.details.trim())
-		const previewLength = 600
-		const truncated = details.length > previewLength
-		const preview = truncated
-			? details.slice(0, previewLength).join('').trimEnd() + '…'
-			: details.join('')
-		body.push(
-			`Title: ${input.content.summary.trim()}`,
-			...preview
-				.split(/\n\s*\n/)
-				.map((paragraph) => paragraph.replace(/\s+/g, ' ').trim()),
-		)
-		if (truncated) body.push('Open your feedback to read the full details.')
+		body.push(`Title: ${input.content.summary.trim()}`, {
+			markdown: input.content.details,
+			maxCodePoints: 600,
+			truncationNote: 'Open your feedback to read the full details.',
+		})
 	}
 	body.push('Your agent can check status anytime with metaPlatformFeedbackGet.')
 	return renderTransactionalEmail({
