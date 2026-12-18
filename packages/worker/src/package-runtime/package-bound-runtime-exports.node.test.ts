@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { INTEGRATION_RUNTIME_CONFIG_TOOL_NAME } from '#mcp/execute-modules/kody-runtime-utils.ts'
+import { oauthGrantHeaderName } from '#mcp/oauth-grant-response.ts'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -176,7 +177,11 @@ test("an imported package's createAuthenticatedFetch and oauthClientCredentials 
 		},
 	})
 	const calls: Array<{ name: string; args: unknown }> = []
-	const fetched: Array<{ url: string; authorization: string | null }> = []
+	const fetched: Array<{
+		url: string
+		authorization: string | null
+		oauthGrant: string | null
+	}> = []
 	const binding = {
 		kodyCall: async (name: string, args: unknown) => {
 			calls.push({ name, args })
@@ -193,8 +198,17 @@ test("an imported package's createAuthenticatedFetch and oauthClientCredentials 
 			fetched.push({
 				url: request.url,
 				authorization: request.headers.get('authorization'),
+				oauthGrant: request.headers.get(oauthGrantHeaderName),
 			})
-			return Response.json({ access_token: 'placeholder-only' })
+			return Response.json(
+				{ access_token: 'placeholder-only' },
+				{
+					headers:
+						request.url === 'https://auth.example.com/token'
+							? { [oauthGrantHeaderName]: '1' }
+							: undefined,
+				},
+			)
 		},
 	}
 	const bindings = new Map([['pkg-locked', binding]])
@@ -229,10 +243,12 @@ test("an imported package's createAuthenticatedFetch and oauthClientCredentials 
 		{
 			url: 'https://api.example.com/v1/me',
 			authorization: 'Bearer {{integration-token:svc}}',
+			oauthGrant: null,
 		},
 		{
 			url: 'https://auth.example.com/token',
 			authorization: '{{secret-basic:username=clientId,password=clientSecret}}',
+			oauthGrant: '1',
 		},
 	])
 

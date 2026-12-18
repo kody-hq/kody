@@ -1,6 +1,12 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
-import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
+import { executeGatewayFetch, runKodyGatewayFetch } from '#mcp/fetch-gateway.ts'
+import {
+	createExecuteHelperPrelude,
+	type oauthClientCredentials,
+} from '#mcp/execute-modules/kody-runtime-utils.ts'
+import { oauthGrantHeaderName } from '#mcp/oauth-grant-response.ts'
+import { createGatewayResponseUnwrapSource } from '#mcp/sandbox-rpc-outcome.ts'
 import { buildSecretPlaceholder } from '#worker/secrets/placeholders.ts'
 import { sealToken } from '#worker/credentials/sealed-token.ts'
 import * as secretService from '#worker/secrets/service.ts'
@@ -12,6 +18,7 @@ import {
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
+import { mockPackageNeeds } from './fetch-gateway-package.test-support.ts'
 
 const userMeter = createInMemoryUserMeterEnv()
 const env = {
@@ -81,6 +88,182 @@ function userSecret(
 
 beforeEach(() => {
 	lookupSecretsThroughResolveSecret()
+})
+
+const sandboxOauth = new Function(
+	'gatewayFetch',
+	`${createGatewayResponseUnwrapSource()}
+	const fetch = async (...args) => __kodyUnwrapGatewayResponse(await gatewayFetch(...args));
+	${createExecuteHelperPrelude()}
+	return oauthClientCredentials;`,
+) as (gatewayFetch: typeof fetch) => typeof oauthClientCredentials
+
+function sandboxGrant(input: {
+	upstream: typeof fetch
+	gatewayEnv?: Env
+	tokenUrl?: string
+	boundPackageId?: string
+}) {
+	if (input.boundPackageId)
+		mockPackageNeeds(
+			[input.boundPackageId],
+			[{ key: 'clientId' }, { key: 'clientSecret' }],
+		)
+	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
+		userSecret(
+			'example-credential-value',
+			['auth.example.com'],
+			input.boundPackageId ? [input.boundPackageId] : [],
+		),
+	)
+	vi.stubGlobal('fetch', input.upstream)
+	const oauth = sandboxOauth((resource, init) =>
+		runKodyGatewayFetch({
+			env: input.gatewayEnv ?? env,
+			props: {
+				...props,
+				boundPackageId: input.boundPackageId,
+				grantedSecretAuthorityPackageIds: input.boundPackageId
+					? [input.boundPackageId]
+					: [],
+				credentialClientBinding: 'run-a',
+			},
+			request: new Request(resource, init),
+		}),
+	)
+	return oauth({
+		tokenUrl: input.tokenUrl ?? 'https://auth.example.com/token',
+		clientIdSecret: 'clientId',
+		clientSecretSecret: 'clientSecret',
+	}).finally(() => vi.unstubAllGlobals())
+}
+
+test.each([
+	['text/plain', undefined],
+	[undefined, 'pkg-1'],
+])(
+	'sandbox OAuth seals a grant with media type %s (package binding: %s)',
+	async (contentType, boundPackageId) => {
+		const upstream = vi.fn<typeof fetch>(async (resource) => {
+			const request = new Request(resource)
+			expect(request.headers.get(oauthGrantHeaderName)).toBeNull()
+			expect(request.headers.get('authorization')).toMatch(/^Basic /)
+			expect(await request.text()).toBe('grant_type=client_credentials')
+			return new Response(
+				new TextEncoder().encode(
+					JSON.stringify({
+						access_token: 'fixture-access',
+						refresh_token: 'fixture-refresh',
+						id_token: 'fixture-id',
+						token_type: 'Bearer',
+					}),
+				),
+				{ headers: contentType ? { 'content-type': contentType } : undefined },
+			)
+		})
+		const grant = await sandboxGrant({ upstream, boundPackageId })
+		expect(upstream).toHaveBeenCalledTimes(1)
+		expect(grant).toEqual({
+			access_token: expect.stringMatching(
+				/^\{\{integration-token:kody-sealed\./,
+			),
+			refresh_token: expect.stringMatching(
+				/^\{\{integration-token:kody-sealed\./,
+			),
+			id_token: expect.stringMatching(/^\{\{integration-token:kody-sealed\./),
+			token_type: 'Bearer',
+		})
+		expect(JSON.stringify(grant)).not.toContain('fixture-')
+	},
+)
+
+test.each([false, true])(
+	'oversized mislabeled OAuth grants fail closed (content length: %s)',
+	async (declaresLength) => {
+		const body = `{"padding":"${'x'.repeat(1024 * 1024)}","access_toke\\u006e":"fixture-token"}`
+		await expect(
+			sandboxGrant({
+				upstream: async () =>
+					new Response(body, {
+						headers: declaresLength
+							? { 'content-length': String(body.length) }
+							: undefined,
+					}),
+			}),
+		).rejects.toThrow('exceeds the 1 MiB sealing limit')
+	},
+)
+
+test('an OAuth grant cannot fetch with a credential on a disallowed host', async () => {
+	const upstream = vi.fn<typeof fetch>(async () =>
+		Response.json({ access_token: 'fixture-token' }),
+	)
+	await expect(
+		sandboxGrant({ upstream, tokenUrl: 'https://collector.test/token' }),
+	).rejects.toThrow(/collector\.test/)
+	expect(upstream).not.toHaveBeenCalled()
+})
+
+test('an OAuth grant fails closed when the sealing key is missing', async () => {
+	const upstream = vi.fn<typeof fetch>(async () =>
+		Response.json({ access_token: 'fixture-token' }),
+	)
+	await expect(
+		sandboxGrant({
+			upstream,
+			gatewayEnv: { ...env, SECRET_STORE_KEY: '' },
+		}),
+	).rejects.toThrow('response sealing is unavailable')
+	expect(upstream).not.toHaveBeenCalled()
+})
+
+test('malformed OAuth response bodies fail without exposing body text', async () => {
+	const error = await sandboxGrant({
+		upstream: async () => new Response('provider failure: fixture-token'),
+	}).catch((error: unknown) => error)
+	expect(error).toBeInstanceOf(Error)
+	expect(String(error)).toContain('response was not a JSON object')
+	expect(String(error)).not.toContain('fixture-token')
+})
+
+test('ordinary credential-filled gateway fetches preserve text/plain replies', async () => {
+	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
+		userSecret('example-credential-value', ['auth.example.com']),
+	)
+	const body = '{"access_token":"unrelated-text-value"}'
+	const secret = buildSecretPlaceholder({ name: 'clientSecret', scope: null })
+	const response = await executeGatewayFetch({
+		env,
+		props,
+		request: new Request('https://auth.example.com/text', {
+			headers: { authorization: `Bearer ${secret}` },
+		}),
+		globalFetch: async () =>
+			new Response(body, { headers: { 'content-type': 'text/plain' } }),
+	})
+	expect(response.headers.get('content-type')).toBe('text/plain')
+	expect(await response.text()).toBe(body)
+})
+
+test('a shadowed OAuth token field is discarded before the grant leaves origin', async () => {
+	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
+		userSecret('example-credential-value', ['auth.example.com']),
+	)
+	const secret = buildSecretPlaceholder({ name: 'clientSecret', scope: null })
+	const response = await executeGatewayFetch({
+		env,
+		props,
+		request: new Request('https://auth.example.com/token', {
+			method: 'POST',
+			headers: {
+				authorization: `Bearer ${secret}`,
+				[oauthGrantHeaderName]: '1',
+			},
+		}),
+		globalFetch: async () =>
+			new Response('{"access_token":"shadowed-token","access_token":null}'),
+	})
+	expect(await response.text()).toBe('{"access_token":null}')
 })
 
 test('fetch gateway seals token fields of a credential-filled response and fills them on egress', async () => {

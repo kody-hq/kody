@@ -9,31 +9,65 @@ import {
 	runCapabilityProxyOauthClientCredentials,
 } from './capability-proxy-oauth-client-credentials.ts'
 import { ApiError } from './errors.ts'
+import type * as FetchGateway from '#mcp/fetch-gateway.ts'
+import type * as Entitlements from '#worker/entitlements/service.ts'
+import type * as LegacyGateway from '#worker/secrets/legacy-placeholder-gateway.ts'
 
 const gatewayCalls = vi.hoisted(
 	() => [] as Array<{ props: Record<string, unknown>; request: Request }>,
 )
 
-vi.mock('#mcp/fetch-gateway.ts', () => ({
-	executeGatewayFetch: async (input: {
-		props: Record<string, unknown>
-		request: Request
-	}) => {
-		gatewayCalls.push(input)
-		if (input.request.url === 'https://auth.example.com/mislabeled') {
-			return new Response(
-				JSON.stringify({ access_token: 'fixture-only', token_type: 'Bearer' }),
-				{
-					headers: { 'content-type': 'text/plain' },
-				},
-			)
-		}
-		return Response.json({
-			access_token: 'sealed-by-gateway',
-			token_type: 'Bearer',
-		})
-	},
+vi.mock('#worker/entitlements/service.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof Entitlements>()),
+	consumeDailyEntitlement: async () => {},
 }))
+
+vi.mock(
+	'#worker/secrets/legacy-placeholder-gateway.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<typeof LegacyGateway>()),
+		expandAsPackageAppAuthority: async ({ request }: { request: Request }) => ({
+			request,
+			substitutedValues: ['Basic fixture-credentials'],
+			bodyFillDone: Promise.resolve(),
+			deferRedirectFollow: false,
+			pathSegmentEncodedNames: [],
+			mintedWith: [],
+			usedLegacyPlaceholders: () => false,
+		}),
+	}),
+)
+
+vi.mock('#mcp/fetch-gateway.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof FetchGateway>()
+	return {
+		...actual,
+		executeGatewayFetch: async (
+			input: Parameters<typeof FetchGateway.executeGatewayFetch>[0],
+		) => {
+			gatewayCalls.push(input)
+			return actual.executeGatewayFetch({
+				...input,
+				globalFetch: async () =>
+					new Response(
+						new TextEncoder().encode(
+							JSON.stringify({
+								access_token: 'fixture-only',
+								token_type: 'Bearer',
+							}),
+						),
+						{
+							headers: input.request.url.endsWith('/mislabeled')
+								? { 'content-type': 'text/plain' }
+								: input.request.url.endsWith('/omitted')
+									? undefined
+									: { 'content-type': 'application/json' },
+						},
+					),
+			})
+		},
+	}
+})
 
 function createContext(): ApiInvocationContext {
 	const callerContext = createMcpCallerContext({
@@ -70,7 +104,7 @@ test('--local oauthClientCredentials mints on the host gateway bound to the Capa
 		],
 	})
 	expect(result).toEqual({
-		access_token: 'sealed-by-gateway',
+		access_token: expect.stringMatching(/^\{\{integration-token:kody-sealed\./),
 		token_type: 'Bearer',
 	})
 	expect(gatewayCalls).toHaveLength(1)
@@ -123,33 +157,41 @@ test('parseCapabilityProxyOauthClientCredentialsArgs accepts a valid grant and r
 	).toThrow(ApiError)
 })
 
-test('client credentials complete once on origin even with a mislabeled response and unavailable Loader', async () => {
-	const ctx = createContext()
-	const get = vi.fn(() => {
-		throw new Error('Loader unavailable')
-	})
-	Object.assign(ctx.env, { LOADER: { get } })
-	gatewayCalls.length = 0
-	vi.stubGlobal('__KODY_ORG_HOST_SOURCE__', 'fixture')
-	try {
-		const output = await runCapabilityProxyCall({
-			ctx,
-			call: {
-				path: ['kody', 'oauthClientCredentials'],
-				args: [
-					{
-						tokenUrl: 'https://auth.example.com/mislabeled',
-						clientIdSecret: 'exampleClientId',
-						clientSecretSecret: 'exampleClientSecret',
-					},
-				],
-			},
+test.each(['mislabeled', 'omitted'])(
+	'client credentials seal a %s response once on origin even with unavailable Loader',
+	async (mediaType) => {
+		const ctx = createContext()
+		const get = vi.fn(() => {
+			throw new Error('Loader unavailable')
 		})
-		expect(output).toMatchObject({ result: { token_type: 'Bearer' } })
-		expect(gatewayCalls).toHaveLength(1)
-		expect(gatewayCalls[0]).not.toHaveProperty('orgHost')
-		expect(get).not.toHaveBeenCalled()
-	} finally {
-		vi.unstubAllGlobals()
-	}
-})
+		Object.assign(ctx.env, { LOADER: { get } })
+		gatewayCalls.length = 0
+		vi.stubGlobal('__KODY_ORG_HOST_SOURCE__', 'fixture')
+		try {
+			const output = await runCapabilityProxyCall({
+				ctx,
+				call: {
+					path: ['kody', 'oauthClientCredentials'],
+					args: [
+						{
+							tokenUrl: `https://auth.example.com/${mediaType}`,
+							clientIdSecret: 'exampleClientId',
+							clientSecretSecret: 'exampleClientSecret',
+						},
+					],
+				},
+			})
+			expect(output).toMatchObject({ result: { token_type: 'Bearer' } })
+			const { result } = output as { result: { access_token: string } }
+			expect(result.access_token).not.toContain('fixture-only')
+			expect(result.access_token).toMatch(
+				/^\{\{integration-token:kody-sealed\./,
+			)
+			expect(gatewayCalls).toHaveLength(1)
+			expect(gatewayCalls[0]).not.toHaveProperty('orgHost')
+			expect(get).not.toHaveBeenCalled()
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	},
+)
