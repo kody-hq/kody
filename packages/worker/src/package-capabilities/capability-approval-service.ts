@@ -583,6 +583,7 @@ export async function refreshStaleCapabilityApprovalPin(input: {
 				id: crypto.randomUUID(),
 				package_id: savedPackage.id,
 				owner_user_id: input.ownerUserId,
+				source_id: input.sourceId,
 				published_commit: input.publishedCommit,
 				fingerprint: computed.capabilitySet.fingerprint,
 				capability_set_json: expectedCapabilitySetJson,
@@ -602,11 +603,6 @@ export async function refreshStaleCapabilityApprovalPin(input: {
 				}),
 			}
 		}
-		await prepareMarkServedPackageCapabilityApprovals(db, {
-			sourceId: input.sourceId,
-			userId: input.ownerUserId,
-			commit: input.publishedCommit,
-		}).run()
 		invalidateApprovedCommit(savedPackage.id)
 		return {
 			refreshed: true,
@@ -619,18 +615,45 @@ export async function refreshStaleCapabilityApprovalPin(input: {
 	}
 
 	if (!latest) {
+		const source = await getEntitySourceById(db, input.sourceId)
+		if (
+			!source ||
+			source.user_id !== input.ownerUserId ||
+			source.serving_commit !== input.publishedCommit
+		) {
+			return { refreshed: false, approval: null }
+		}
 		const served = await getServedPackageCapabilityApproval(db, {
 			packageId: savedPackage.id,
 			ownerUserId: input.ownerUserId,
 			sourceId: input.sourceId,
 		})
 		if (served && served.fingerprint === computed.capabilitySet.fingerprint) {
+			try {
+				const { applyApprovedPackageAppProfileGrants } =
+					await import('#worker/package-runtime/package-app-profile-publish.ts')
+				const grantResult = await applyApprovedPackageAppProfileGrants({
+					env: input.env,
+					orgId: input.ownerUserId,
+					packageId: savedPackage.id,
+					commit: input.publishedCommit,
+					approvedByUserId: served.approvedByUserId,
+					allowedGrants: extractAllowedProfileGrants(computed.capabilitySet),
+				})
+				if (grantResult.status === 'unavailable') {
+					return { refreshed: false, approval: null }
+				}
+			} catch (error) {
+				reportHandledError('stale-pin-refresh-profile-grants-failed', error)
+				return { refreshed: false, approval: null }
+			}
 			const inserted = await casInsertRefreshedPackageCapabilityApproval(
 				db,
 				{
 					id: crypto.randomUUID(),
 					package_id: savedPackage.id,
 					owner_user_id: input.ownerUserId,
+					source_id: input.sourceId,
 					published_commit: input.publishedCommit,
 					fingerprint: computed.capabilitySet.fingerprint,
 					capability_set_json: expectedCapabilitySetJson,
@@ -649,25 +672,6 @@ export async function refreshStaleCapabilityApprovalPin(input: {
 						publishedCommit: input.publishedCommit,
 					}),
 				}
-			}
-			await prepareMarkServedPackageCapabilityApprovals(db, {
-				sourceId: input.sourceId,
-				userId: input.ownerUserId,
-				commit: input.publishedCommit,
-			}).run()
-			try {
-				const { applyApprovedPackageAppProfileGrants } =
-					await import('#worker/package-runtime/package-app-profile-publish.ts')
-				await applyApprovedPackageAppProfileGrants({
-					env: input.env,
-					orgId: input.ownerUserId,
-					packageId: savedPackage.id,
-					commit: input.publishedCommit,
-					approvedByUserId: served.approvedByUserId,
-					allowedGrants: extractAllowedProfileGrants(computed.capabilitySet),
-				})
-			} catch (error) {
-				reportHandledError('stale-pin-refresh-profile-grants-failed', error)
 			}
 			invalidateApprovedCommit(savedPackage.id)
 			return {

@@ -222,7 +222,9 @@ export async function casBackfillEmptyApprovalSnapshot(
  */
 export async function casInsertRefreshedPackageCapabilityApproval(
 	db: D1Database,
-	row: Omit<PackageCapabilityApprovalRow, 'created_at'>,
+	row: Omit<PackageCapabilityApprovalRow, 'created_at'> & {
+		source_id: string
+	},
 	expectedLatestId: string | null,
 ): Promise<boolean> {
 	const guardSql =
@@ -252,7 +254,7 @@ export async function casInsertRefreshedPackageCapabilityApproval(
 		row.published_commit,
 		...(expectedLatestId != null ? [expectedLatestId] : []),
 	]
-	const result = await db
+	const insertStmt = db
 		.prepare(
 			`INSERT INTO package_capability_approvals (
 				id, package_id, owner_user_id, published_commit, fingerprint,
@@ -263,8 +265,13 @@ export async function casInsertRefreshedPackageCapabilityApproval(
 			${guardSql}`,
 		)
 		.bind(...bindings)
-		.run()
-	return Number(result.meta?.changes ?? 0) > 0
+	const markServedStmt = prepareMarkServedPackageCapabilityApprovals(db, {
+		sourceId: row.source_id,
+		userId: row.owner_user_id,
+		commit: row.published_commit,
+	})
+	const [insertResult] = await db.batch([insertStmt, markServedStmt])
+	return Number(insertResult?.meta?.changes ?? 0) > 0
 }
 
 export async function findPackageCapabilityApprovalByFingerprint(

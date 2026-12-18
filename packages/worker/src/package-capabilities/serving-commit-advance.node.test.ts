@@ -1520,9 +1520,28 @@ test('refreshStaleCapabilityApprovalPin repairs empty and drifted pins without r
 	})
 	expect(wider.refreshed).toBe(false)
 
-	// 5. Missing commit-scoped pin on a commit covered by served applies profile grants.
+	// 5. Missing commit-scoped pin on a non-serving commit is skipped; once serving,
+	//    it applies profile grants before inserting and stamping served_at atomically.
 	compute.entriesByCommit.set('commit-b', [storage])
 	profileGrants.applyApprovedPackageAppProfileGrants.mockClear()
+	const nonServing = await refreshStaleCapabilityApprovalPin({
+		env: site.env,
+		ownerUserId: ownerId,
+		packageId,
+		sourceId,
+		publishedCommit: 'commit-b',
+		requestUrl: 'https://kody.codes/approve',
+	})
+	expect(nonServing.refreshed).toBe(false)
+	expect(
+		profileGrants.applyApprovedPackageAppProfileGrants,
+	).not.toHaveBeenCalled()
+
+	site.sqlite
+		.prepare(
+			`UPDATE entity_sources SET published_commit = 'commit-b', serving_commit = 'commit-b' WHERE id = ?`,
+		)
+		.run(sourceId)
 	const carried = await refreshStaleCapabilityApprovalPin({
 		env: site.env,
 		ownerUserId: ownerId,
