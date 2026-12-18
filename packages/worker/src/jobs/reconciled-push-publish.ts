@@ -167,6 +167,7 @@ export async function publishReconciledPush(input: {
 				allowForce: false,
 				baseUrl: params.base_url,
 				requestedByUserId: params.pusher,
+				reconciledPush: true,
 				// Artifacts rebuild below in bounded isolated waves, not inside
 				// this publish's isolate (one go for every target ran out of
 				// memory on large packages).

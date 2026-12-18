@@ -368,6 +368,7 @@ type RepoExternalRefPublishInput = {
 	requestedByUserId?: string | null
 	publisherRequest?: RequestContext | null
 	deferBundleCheckToRebuild?: boolean
+	reconciledPush?: boolean
 	assetsDigest?: string
 	uploadedBuildId?: string
 	resumeFinalize?: boolean
@@ -5762,6 +5763,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					? { deferBundleCheckToRebuild: true }
 					: {}),
 				assetsDigest: input.assetsDigest,
+				reconciledPush: input.reconciledPush,
 				...(input.uploadedBuildId
 					? { uploadedBuildId: input.uploadedBuildId }
 					: {}),

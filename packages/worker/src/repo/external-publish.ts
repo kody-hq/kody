@@ -459,6 +459,7 @@ export async function publishFromExternalRef(input: {
 	/** Records each check step so a resource reset can name it. */
 	onCheckStep?: (step: RepoCheckStep) => Promise<void>
 	deferBundleCheckToRebuild?: boolean
+	reconciledPush?: boolean
 	/** Verified build whose typecheck ran before the upload. */
 	assetsDigest?: string
 	uploadedBuildId?: string
@@ -486,12 +487,20 @@ export async function publishFromExternalRef(input: {
 			'Plain repos are live-at-HEAD and do not use external publish reconciliation.',
 		)
 	}
-	let assetsDigest =
-		input.assetsDigest ??
-		(source.published_commit === input.newCommit
-			? source.pending_assets_digest
-			: undefined) ??
-		source.assets_manifest_digest
+	const sameCommitRepublish = source.published_commit === input.newCommit
+	// A Git-only push did not verify that a new tree works with a previously
+	// served asset inventory. Only resume assets staged for that exact commit.
+	const cannotReuseServingAssets =
+		input.reconciledPush &&
+		!input.assetsDigest &&
+		Boolean(source.assets_manifest_digest) &&
+		source.serving_commit !== input.newCommit &&
+		!(sameCommitRepublish && source.pending_assets_digest != null)
+	let assetsDigest = cannotReuseServingAssets
+		? ''
+		: (input.assetsDigest ??
+			(sameCommitRepublish ? source.pending_assets_digest : undefined) ??
+			source.assets_manifest_digest)
 	const external = assetsDigest
 		? await readAssetManifest(
 				input.env.REPO_SESSION_BLOBS,
@@ -499,7 +508,6 @@ export async function publishFromExternalRef(input: {
 				assetsDigest,
 			)
 		: null
-	const sameCommitRepublish = source.published_commit === input.newCommit
 	// Publishing the live commit again reconciles an app's profile with what
 	// it needs now: a new publisher, or a credential saved since its publish.
 	// A saved app and a publishing person are enough to request reconciliation.
@@ -513,7 +521,12 @@ export async function publishFromExternalRef(input: {
 				packageId: source.entity_id,
 			})
 		)?.hasApp === true
-	if (!external && sameCommitRepublish && input.resumeFinalize !== true) {
+	if (
+		!external &&
+		!cannotReuseServingAssets &&
+		sameCommitRepublish &&
+		input.resumeFinalize !== true
+	) {
 		const checksCurrent = await publishedPublishChecksAreCurrent({
 			env: input.env,
 			sourceId: source.id,
@@ -650,6 +663,25 @@ export async function publishFromExternalRef(input: {
 	}
 	await input.onCheckStep?.('finalize')
 	const runId = input.runId ?? crypto.randomUUID()
+	if (
+		cannotReuseServingAssets &&
+		checks.manifest &&
+		getPackageAppAssetsDeclaration(checks.manifest)
+	) {
+		return {
+			status: 'checks_failed',
+			failed_checks: [
+				{
+					kind: 'bundle',
+					ok: false,
+					message:
+						'This app serves separately uploaded assets. A Git push does not upload assets for the pushed commit. The live release is unchanged. Run kody package publish --build local to publish the worker and its assets together.',
+				},
+			],
+			manifest: checks.manifest,
+			run_id: runId,
+		}
+	}
 	if (!checks.ok) {
 		return {
 			status: 'checks_failed',
