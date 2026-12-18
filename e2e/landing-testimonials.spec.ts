@@ -118,7 +118,7 @@ test('keyboard navigation keeps the selected testimonial and focus across motion
 	await expect(cards).toHaveAccessibleName('Testimonial 3 of 8')
 })
 
-test('a clipped link stays under the pointer through mouseup, then comes fully into view', async ({
+test('a clipped link keeps its click target and comes into view even after a missed release', async ({
 	page,
 }) => {
 	const { cards, next } = await openTestimonials(page, 'no-preference')
@@ -126,7 +126,8 @@ test('a clipped link stays under the pointer through mouseup, then comes fully i
 	const link = cards.first().getByRole('link').first()
 	const box = await link.boundingBox()
 	if (!box) throw new Error('Missing testimonial link')
-	await link.dispatchEvent('wheel', { deltaX: box.x + box.width / 2 })
+	const clipLink = () =>
+		link.dispatchEvent('wheel', { deltaX: box.x + box.width / 2 })
 	await link.evaluate((node) => {
 		node.addEventListener(
 			'mouseup',
@@ -146,6 +147,20 @@ test('a clipped link stays under the pointer through mouseup, then comes fully i
 			{ once: true },
 		)
 	})
+	// Move just past the top edge without crossing the drag threshold.
+	await clipLink()
+	await page.mouse.move(box.width / 4, box.y + 3)
+	await page.mouse.down()
+	await expect(link).toBeFocused()
+	await expect(link).not.toBeInViewport({ ratio: 1 })
+	await page.mouse.move(box.width / 4, box.y - 3)
+	await page.mouse.up()
+	await expect(link).toBeFocused()
+	await expect(link).toBeInViewport({ ratio: 1 })
+	await expect(link).not.toHaveAttribute('data-clicked', 'true')
+
+	await next.focus()
+	await clipLink()
 	await page.mouse.move(box.width / 4, box.y + box.height / 2)
 	await page.mouse.down()
 	await expect(link).toBeFocused()

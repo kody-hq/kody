@@ -211,7 +211,7 @@ function armTestimonialsEnhance(
 			if (target === toggle && !target.matches(':focus-visible')) return
 			setPaused(true)
 			const focused = cards.findIndex((card) => card.contains(target))
-			if (focused >= 0 && !motion?.pointerActive()) show(focused)
+			if (focused >= 0 && !motion?.deferFocus(focused)) show(focused)
 		},
 		{ signal },
 	)
@@ -254,6 +254,7 @@ function armTestimonialsMotion(
 	const gesture = createActor(landingPointerState).start()
 	let coastVelocity = 0
 	let suppressClick = false
+	let deferredFocus: { pointerId: number; index: number } | undefined
 
 	// Step from the nearest quote even when the reader pauses mid-swipe.
 	function currentIndex() {
@@ -330,6 +331,13 @@ function armTestimonialsMotion(
 
 	function pointerActive() {
 		return uiState<LandingPointerState>(gesture.getSnapshot()).status !== 'idle'
+	}
+
+	function deferFocus(index: number) {
+		const current = uiState<LandingPointerState>(gesture.getSnapshot())
+		if (current.status === 'idle') return false
+		deferredFocus = { pointerId: current.pointerId, index }
+		return true
 	}
 
 	function schedule() {
@@ -529,24 +537,25 @@ function armTestimonialsMotion(
 		apply()
 	}
 
+	function onPointerEnd(event: PointerEvent) {
+		endPointerGesture(event)
+		if (deferredFocus?.pointerId !== event.pointerId) return
+		const { index } = deferredFocus
+		deferredFocus = undefined
+		if (suppressClick) return
+		// Let mouseup and click hit the original target. A release outside the
+		// link or a cancelled press can leave focus behind without a click.
+		requestAnimationFrame(() => {
+			if (signal.aborted || pointerActive() || playing) return
+			if (cards[index]?.contains(document.activeElement)) center(index)
+		})
+	}
+
 	function onClickCapture(event: MouseEvent) {
-		if (event.detail === 0) return
-		if (suppressClick) {
-			event.preventDefault()
-			event.stopPropagation()
-			suppressClick = false
-			return
-		}
-		// Pointer focus can arrive on press. Wait until the browser has chosen
-		// the click target before moving the link out from under the pointer.
-		const target = event.target
-		if (
-			!(target instanceof Element) ||
-			target.closest('a') !== document.activeElement
-		)
-			return
-		const focused = cards.findIndex((card) => card.contains(target))
-		if (focused >= 0) center(focused)
+		if (!suppressClick || event.detail === 0) return
+		event.preventDefault()
+		event.stopPropagation()
+		suppressClick = false
 	}
 
 	scroller.addEventListener('wheel', onWheel, { passive: false, signal })
@@ -566,12 +575,12 @@ function armTestimonialsMotion(
 		},
 		{ passive: false, signal },
 	)
-	scroller.addEventListener('pointerup', endPointerGesture, { signal })
-	scroller.addEventListener('pointercancel', endPointerGesture, { signal })
+	scroller.addEventListener('pointerup', onPointerEnd, { signal })
+	scroller.addEventListener('pointercancel', onPointerEnd, { signal })
 	// Pending presses do not capture, so a tap can still click name links.
 	// Window terminals still end a lift that happens outside the fade.
-	window.addEventListener('pointerup', endPointerGesture, { signal })
-	window.addEventListener('pointercancel', endPointerGesture, { signal })
+	window.addEventListener('pointerup', onPointerEnd, { signal })
+	window.addEventListener('pointercancel', onPointerEnd, { signal })
 	scroller.addEventListener('click', onClickCapture, {
 		capture: true,
 		signal,
@@ -620,7 +629,7 @@ function armTestimonialsMotion(
 	return {
 		currentIndex,
 		center,
-		pointerActive,
+		deferFocus,
 		setPlaying,
 		dispose() {
 			controller.abort()
