@@ -1,5 +1,5 @@
 import { renderTransactionalEmail } from '#app/email/template.ts'
-import { platformFeedbackAcknowledgementSubject } from '#worker/platform-feedback/email-threading.ts'
+import { buildPlatformFeedbackEmailSubject } from '#worker/platform-feedback/email-threading.ts'
 import type { PlatformFeedbackOutcomeStatus } from '#worker/platform-feedback/types.ts'
 import { ERROR_AGENT_PROMPT_ATTR } from '#universal/error-agent-prompt.ts'
 import { buildBillingFailureAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
@@ -997,7 +997,10 @@ export function buildPlatformFeedbackAcknowledgementEmail(input: {
 	body.push('Your agent can check status anytime with metaPlatformFeedbackGet.')
 	return renderTransactionalEmail({
 		appBaseUrl: input.appBaseUrl,
-		subject: platformFeedbackAcknowledgementSubject,
+		subject: buildPlatformFeedbackEmailSubject({
+			feedbackId,
+			summary: input.content?.summary,
+		}),
 		preheader: 'Thanks. We have your note and will take a look.',
 		heading: 'We got your feedback',
 		body,
@@ -1019,6 +1022,7 @@ export function buildPlatformFeedbackOutcomeEmail(input: {
 	feedbackId: string
 	status: PlatformFeedbackOutcomeStatus
 	summary: string
+	includeTitleInSubject: boolean
 	userMessage?: string
 	prUrls?: Array<string>
 	/** Follow-up note on feedback that was already resolved or dismissed. */
@@ -1033,7 +1037,11 @@ export function buildPlatformFeedbackOutcomeEmail(input: {
 		.filter((url) => url.length > 0)
 	return renderTransactionalEmail({
 		appBaseUrl: input.appBaseUrl,
-		subject: copy.subject,
+		subject: buildPlatformFeedbackEmailSubject({
+			feedbackId: input.feedbackId,
+			summary: input.includeTitleInSubject ? input.summary : undefined,
+			reply: true,
+		}),
 		preheader: copy.preheader,
 		heading: 'Thanks for your feedback',
 		body: [
@@ -1052,7 +1060,6 @@ export function buildPlatformFeedbackOutcomeEmail(input: {
 }
 
 const platformFeedbackFollowUpCopy = {
-	subject: 'A follow-up on your Kody feedback',
 	preheader: 'Thanks for telling us. Here is a follow-up.',
 	decision: (summary: string) =>
 		`Here is a follow-up on your feedback about "${summary}".`,
@@ -1062,14 +1069,12 @@ function platformFeedbackOutcomeCopy(status: PlatformFeedbackOutcomeStatus) {
 	switch (status) {
 		case 'resolved':
 			return {
-				subject: 'We resolved your Kody feedback',
 				preheader: 'Thanks for telling us. Here is what happened.',
 				decision: (summary: string) =>
 					`We resolved your feedback about "${summary}".`,
 			}
 		case 'dismissed':
 			return {
-				subject: 'An update on your Kody feedback',
 				preheader: 'Thanks for telling us. Here is what happened.',
 				decision: (summary: string) =>
 					`We reviewed your feedback about "${summary}" and closed it without a product change this time.`,

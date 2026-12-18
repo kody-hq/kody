@@ -17,6 +17,9 @@ test('feedback receipt links to the item, safely quotes the submission, and puts
 			details: 'The **first step** was confusing.\n\n<script>test</script>',
 		},
 	})
+	expect(email.subject).toBe(
+		'Kody feedback: Setup & <b>navigation</b> (ref feedback-<one>)',
+	)
 	expect(email.html).toContain(`href="${itemUrl}"`)
 	expect(email.text).toContain(`View your feedback: ${itemUrl}`)
 	expect(email.html).toContain(
@@ -33,7 +36,9 @@ test('feedback receipt links to the item, safely quotes the submission, and puts
 	expect(email.html).toMatch(
 		/<td class="kody-muted"[^>]*>[^<]*Reference: feedback-&lt;one&gt;<\/td>/,
 	)
-	expect(email.html.match(/feedback-&lt;one&gt;/g)).toHaveLength(1)
+	expect(
+		email.html.split('<body')[1]?.match(/feedback-&lt;one&gt;/g),
+	).toHaveLength(1)
 	expect(email.text.match(/feedback-<one>/g)).toHaveLength(1)
 })
 
@@ -61,13 +66,21 @@ test.each([
 ] as const)(
 	'feedback outcome $status ($followUp follow-up) links to the item',
 	({ status, followUp }) => {
+		const summary = 'Clearer setup'
+		const receipt = buildPlatformFeedbackAcknowledgementEmail({
+			appBaseUrl,
+			feedbackId,
+			content: { summary, details: 'The first step was confusing.' },
+		})
 		const email = buildPlatformFeedbackOutcomeEmail({
 			appBaseUrl,
 			feedbackId,
 			status,
 			followUp,
-			summary: 'Clearer setup',
+			summary,
+			includeTitleInSubject: true,
 		})
+		expect(email.subject).toBe(`Re: ${receipt.subject}`)
 		expect(email.html).toMatch(
 			/<a href="https:\/\/kody\.example\/account\/feedback\/feedback-%3Cone%3E"[^>]*>View your feedback<\/a>/,
 		)
