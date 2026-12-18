@@ -42,6 +42,7 @@ import {
 } from './serving-commit-advance.ts'
 
 const projection = vi.hoisted(() => ({
+	PackageProjectionSupersededError: class PackageProjectionSupersededError extends Error {},
 	refreshSavedPackageProjection: vi.fn(async () => undefined),
 }))
 

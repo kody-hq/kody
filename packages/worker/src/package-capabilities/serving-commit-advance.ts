@@ -101,7 +101,7 @@ export async function advancePackageServingCommit(
 	// An earlier commit can serve and fail its job sync just before the commit
 	// that supersedes it is published. The rows still owe that sync.
 	if (!result.advanced) await syncJobsToServingCommit(input)
-	if (!result.advanced && !result.heldPackageId) {
+	if (!result.heldPackageId && (!result.advanced || !result.packageId)) {
 		await refreshServingApprovalPinIfStale(input)
 	}
 	return result
@@ -109,13 +109,19 @@ export async function advancePackageServingCommit(
 
 export async function recoverServingCommitJobSync(
 	input: ServingAdvanceInput,
-): Promise<{ sourceId: string; userId: OwnerId; packageId: string } | null> {
-	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
+): Promise<{
+	sourceId: string
+	userId: OwnerId
+	packageId: string
+	servingRevision: { commit: string; attempt: number }
+} | null> {
+	const source = await readEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (
 		!source ||
 		source.user_id !== input.userId ||
 		source.entity_kind !== 'package' ||
-		!source.serving_commit
+		!source.serving_commit ||
+		source.serving_commit !== input.commit
 	) {
 		return null
 	}
@@ -124,6 +130,10 @@ export async function recoverServingCommitJobSync(
 		sourceId: source.id,
 		userId: input.userId,
 		packageId: source.entity_id,
+		servingRevision: {
+			commit: source.serving_commit,
+			attempt: source.published_attempt ?? 0,
+		},
 	}
 }
 
@@ -133,22 +143,32 @@ export async function settleServingCommitProjection(
 		sourceId: string
 		userId: OwnerId
 		actor?: ServingAdvanceActor
+		expectedServingRevision?: { commit: string; attempt: number }
 	},
 	packageId: string,
 ) {
-	const { refreshSavedPackageProjection } =
+	const { PackageProjectionSupersededError, refreshSavedPackageProjection } =
 		await import('#worker/package-registry/service.ts')
-	await refreshSavedPackageProjection({
-		env: input.env,
-		baseUrl: getAppBaseUrl({ env: input.env }),
-		userId: input.userId,
-		actorUserId: input.actor?.userId,
-		actorCredential: input.actor?.credential ?? null,
-		packageId,
-		sourceId: input.sourceId,
-		rebuildArtifacts: false,
-		audit: null,
-	})
+	try {
+		await refreshSavedPackageProjection({
+			env: input.env,
+			baseUrl: getAppBaseUrl({ env: input.env }),
+			userId: input.userId,
+			actorUserId: input.actor?.userId,
+			actorCredential: input.actor?.credential ?? null,
+			packageId,
+			sourceId: input.sourceId,
+			expectedServingRevision: input.expectedServingRevision,
+			rebuildArtifacts: false,
+			audit: null,
+		})
+	} catch (error) {
+		if (error instanceof PackageProjectionSupersededError) {
+			// A newer publish already took ownership of serving and projection.
+			return
+		}
+		throw error
+	}
 }
 
 async function refreshServingApprovalPinIfStale(input: ServingAdvanceInput) {
@@ -617,7 +637,7 @@ async function decideServingAdvance(input: {
 					approved_by_user_id: approvedByUserId,
 					approved_at: new Date().toISOString(),
 				},
-				latest?.id ?? null,
+				latest ?? null,
 			),
 		}
 	} catch (error) {

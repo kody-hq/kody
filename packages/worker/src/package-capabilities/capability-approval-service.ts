@@ -590,7 +590,7 @@ export async function refreshStaleCapabilityApprovalPin(input: {
 				approved_by_user_id: latest.approvedByUserId,
 				approved_at: now,
 			},
-			latest.id,
+			latest,
 		)
 		if (!inserted) {
 			return {

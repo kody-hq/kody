@@ -213,11 +213,17 @@ export async function casBackfillEmptyApprovalSnapshot(
 	return Number(result.meta?.changes ?? 0) > 0
 }
 
+export type ExpectedLatestApproval = Pick<
+	PackageCapabilityApprovalRecord,
+	'id' | 'approvedAt' | 'approvedByUserId' | 'dependencySnapshotJson'
+>
+
 /**
  * Compare-and-swap insert of a refreshed capability approval pin:
- * - when `expectedLatestId` is provided, inserts only if that row is still the
- *   latest approval for `(package_id, owner_user_id, published_commit)`;
- * - when `expectedLatestId` is `null`, inserts only if no approval exists yet
+ * - when `expectedLatest` is provided, inserts only if that row is still the
+ *   latest approval for `(package_id, owner_user_id, published_commit)` with
+ *   unchanged `approved_at`, `approved_by_user_id`, and `dependency_snapshot_json`;
+ * - when `expectedLatest` is `null`, inserts only if no approval exists yet
  *   for that commit.
  */
 export async function casInsertRefreshedPackageCapabilityApproval(
@@ -225,15 +231,22 @@ export async function casInsertRefreshedPackageCapabilityApproval(
 	row: Omit<PackageCapabilityApprovalRow, 'created_at'> & {
 		source_id: string
 	},
-	expectedLatestId: string | null,
+	expectedLatest: ExpectedLatestApproval | null,
 ): Promise<boolean> {
 	const guardSql =
-		expectedLatestId != null
-			? `WHERE (
-					SELECT id FROM package_capability_approvals
-					WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
-					ORDER BY approved_at DESC, rowid DESC LIMIT 1
-				) = ?`
+		expectedLatest != null
+			? `WHERE EXISTS (
+					SELECT 1 FROM (
+						SELECT id, approved_at, approved_by_user_id, dependency_snapshot_json
+						FROM package_capability_approvals
+						WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
+						ORDER BY approved_at DESC, rowid DESC LIMIT 1
+					) AS latest
+					WHERE latest.id = ?
+						AND latest.approved_at = ?
+						AND latest.approved_by_user_id = ?
+						AND COALESCE(latest.dependency_snapshot_json, '') = ?
+				)`
 			: `WHERE NOT EXISTS (
 					SELECT 1 FROM package_capability_approvals
 					WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
@@ -252,7 +265,14 @@ export async function casInsertRefreshedPackageCapabilityApproval(
 		row.package_id,
 		row.owner_user_id,
 		row.published_commit,
-		...(expectedLatestId != null ? [expectedLatestId] : []),
+		...(expectedLatest != null
+			? [
+					expectedLatest.id,
+					expectedLatest.approvedAt,
+					expectedLatest.approvedByUserId,
+					expectedLatest.dependencySnapshotJson ?? '',
+				]
+			: []),
 	]
 	const insertStmt = db
 		.prepare(
@@ -292,7 +312,7 @@ export async function findPackageCapabilityApprovalByFingerprint(
 				FROM package_capability_approvals
 				WHERE package_id = ? AND owner_user_id = ?
 					AND fingerprint = ? AND published_commit = ?
-				ORDER BY approved_at DESC
+				ORDER BY approved_at DESC, rowid DESC
 				LIMIT 1`,
 			)
 			.bind(
@@ -311,7 +331,7 @@ export async function findPackageCapabilityApprovalByFingerprint(
 				approved_by_user_id, approved_at, created_at
 			FROM package_capability_approvals
 			WHERE package_id = ? AND owner_user_id = ? AND fingerprint = ?
-			ORDER BY approved_at DESC
+			ORDER BY approved_at DESC, rowid DESC
 			LIMIT 1`,
 		)
 		.bind(input.packageId, input.ownerUserId, input.fingerprint)
@@ -337,7 +357,8 @@ export const servedPackageCapabilityApprovalFilterSql = `(
 export const servedPackageCapabilityApprovalOrderSql = `
 	CASE WHEN approval.published_commit = ${servingCommitSql} THEN 0 ELSE 1 END,
 	approval.served_at DESC,
-	approval.approved_at DESC`
+	approval.approved_at DESC,
+	approval.rowid DESC`
 
 export async function getServedPackageCapabilityApproval(
 	db: D1Database,
@@ -375,9 +396,9 @@ export function prepareCarriedForwardPackageCapabilityApproval(
 	row: Omit<PackageCapabilityApprovalRow, 'created_at'> & {
 		source_id: string
 	},
-	expectedLatestId: string | null = null,
+	expectedLatest: ExpectedLatestApproval | null = null,
 ): D1PreparedStatement {
-	if (expectedLatestId === null) {
+	if (expectedLatest === null) {
 		return db
 			.prepare(
 				`INSERT INTO package_capability_approvals (
@@ -426,11 +447,18 @@ export function prepareCarriedForwardPackageCapabilityApproval(
 				SELECT 1 FROM entity_sources
 				WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}
 			)
-			AND (
-				SELECT id FROM package_capability_approvals
-				WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
-				ORDER BY approved_at DESC, rowid DESC LIMIT 1
-			) = ?`,
+			AND EXISTS (
+				SELECT 1 FROM (
+					SELECT id, approved_at, approved_by_user_id, dependency_snapshot_json
+					FROM package_capability_approvals
+					WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
+					ORDER BY approved_at DESC, rowid DESC LIMIT 1
+				) AS latest
+				WHERE latest.id = ?
+					AND latest.approved_at = ?
+					AND latest.approved_by_user_id = ?
+					AND COALESCE(latest.dependency_snapshot_json, '') = ?
+			)`,
 		)
 		.bind(
 			row.id,
@@ -449,7 +477,10 @@ export function prepareCarriedForwardPackageCapabilityApproval(
 			row.package_id,
 			row.owner_user_id,
 			row.published_commit,
-			expectedLatestId,
+			expectedLatest.id,
+			expectedLatest.approvedAt,
+			expectedLatest.approvedByUserId,
+			expectedLatest.dependencySnapshotJson ?? '',
 		)
 }
 

@@ -63,6 +63,7 @@ export function updatePackageServing(env: Env, update: PackageServingUpdate) {
 /** One queue per source-named RepoSession, independent of any build session. */
 export class PackageServingUpdateQueue {
 	private tail = Promise.resolve()
+	private activeRecoveryPackageId: string | null = null
 	private readonly storage?: PackageServingJobSyncStorage
 	private readonly now: () => number
 
@@ -128,7 +129,9 @@ export class PackageServingUpdateQueue {
 				actorUserId: update.actor?.userId,
 				actorCredential: update.actor?.credential ?? null,
 			})
-			await this.clearPendingJobSync()
+			if (this.activeRecoveryPackageId !== update.packageId) {
+				await this.clearPendingJobSync()
+			}
 			return { advanced: false }
 		})
 		this.tail = next.then(
@@ -209,6 +212,7 @@ export class PackageServingUpdateQueue {
 		const outcome = await next
 		if (!outcome) return false
 		const { pending, recovered } = outcome
+		this.activeRecoveryPackageId = recovered.packageId
 		try {
 			const { settleServingCommitProjection } =
 				await import('#worker/package-capabilities/serving-commit-advance.ts')
@@ -218,6 +222,7 @@ export class PackageServingUpdateQueue {
 					sourceId: recovered.sourceId,
 					userId: recovered.userId,
 					actor: pending.actor,
+					expectedServingRevision: recovered.servingRevision,
 				},
 				recovered.packageId,
 			)
@@ -250,6 +255,10 @@ export class PackageServingUpdateQueue {
 			)
 			await reschedule
 			return false
+		} finally {
+			if (this.activeRecoveryPackageId === recovered.packageId) {
+				this.activeRecoveryPackageId = null
+			}
 		}
 		const finalize = this.tail.then(async () => {
 			const current = await storage.get<PendingServingJobSync>(
