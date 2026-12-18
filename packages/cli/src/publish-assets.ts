@@ -41,6 +41,7 @@ export function sourceSizes(tree: PackageCheckFiles) {
 	}).sort((a, b) => Number(b[1]) - Number(a[1]))
 	return {
 		raw_bytes: files.reduce((sum, [, bytes]) => sum + Number(bytes), 0),
+		files: files.length,
 		encoded_bytes: Buffer.byteLength(JSON.stringify(packageCheckBody(tree))),
 		largest: files.slice(0, 5),
 	}
