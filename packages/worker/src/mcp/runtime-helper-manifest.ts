@@ -284,7 +284,7 @@ const __kodyCredentialRuntimeFor = (packageId, call, fetch) => {
   const runtime = __kodyCreateCredentialRuntime(
     (name, args) => call(name, args ?? {}),
     fetch,
-    { reuseClients: true },
+    { reuseClients: true, protectClients: true },
   );
   __kodyPackageCredentialRuntimes[packageId] = runtime;
   return runtime;

@@ -26,6 +26,9 @@ export const credentialClientToolNames = {
 export function createCredentialClientRuntimeSource() {
 	return `
 function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFetch, __kodyCredentialOptions) {
+  const protectClient = __kodyCredentialOptions?.protectClients
+    ? __kodyIgnoreInheritedCredentialThen
+    : (client) => client;
   const handleHeader = ${JSON.stringify(credentialClientHeaderName)};
   const codePattern = /^\\[([a-z_]+)\\] /;
   const createUrlPattern = /Create one at (https?:\\/\\/\\S+)/;
@@ -265,7 +268,7 @@ function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFet
         __kodyDefineCredentialValue(client, 'fetch', createFetch(opened), true);
       }
     }
-    return __kodyFreezeCredentialClient(__kodyDefineCredentialValue(client, 'then', undefined));
+    return protectClient(__kodyFreezeCredentialClient(client));
   };
   // A run-scoped host reuses the client it opened for the same arguments:
   // the handle is bound to this run and package, and origin checks it on
@@ -290,14 +293,22 @@ function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFet
   const credentials = async (key) => {
     const opened = await invoke(${JSON.stringify(credentialClientToolNames.openAll)}, { key });
     const clients = __kodyArrayFromCredentialClients(Array.isArray(opened) ? opened : [], toClient);
-    return __kodyDefineCredentialValue(clients, 'then', undefined);
+    return protectClient(clients);
   };
   return { credential: __kodyFreezeCredentialClient(credential), credentials };
 }
 const __kodyFreezeCredentialClient = Object.freeze;
 const __kodyDefineCredentialProperty = Object.defineProperty;
 const __kodyArrayFromCredentialClients = Array.from;
+const __kodyCredentialProxy = Proxy;
+const __kodyCredentialReflectGet = Reflect.get;
 const __kodyDefineCredentialValue = (target, key, value, enumerable = false) =>
   __kodyDefineCredentialProperty(target, key, { __proto__: null, value, enumerable });
+const __kodyIgnoreInheritedCredentialThen = (client) =>
+  new __kodyCredentialProxy(client, {
+    __proto__: null,
+    get: (target, key, receiver) =>
+      key === 'then' ? undefined : __kodyCredentialReflectGet(target, key, receiver),
+  });
 	`.trim()
 }
