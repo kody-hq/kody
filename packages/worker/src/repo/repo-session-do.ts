@@ -228,6 +228,12 @@ import {
 	cloneExternalPublishWorkspace,
 	isWorkspaceSqliteTooBigMessage,
 } from './external-publish-clone.ts'
+import { collectArtifactPublishFiles } from './artifact-publish-source.ts'
+import {
+	isArtifactAncestor,
+	readArtifactBranchHead,
+	readPinnedArtifactCommit,
+} from './artifact-objects.ts'
 import { classifyExternalPublishCloneError } from './requested-commit-error.ts'
 import {
 	buildArtifactsHeadChangedBeforePublishMessage,
@@ -3516,39 +3522,14 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 	}
 
-	/**
-	 * In-memory clone of one source commit, flattened to a snapshot file map.
-	 * Ancestry against the published commit is settled before the clone's git
-	 * objects are dropped.
-	 */
+	/** One binary-safe tree shared by publish, offloaded builds and promotion checks. */
 	private async cloneExternalRefFiles(request: ExternalRefCloneRequest) {
 		if (request.source.user_id !== request.userId) {
 			throw new McpCallerError('Repo source was not found for this user.')
 		}
 		const phaseTimings: PublishPhaseTimings = {}
-		const { publishClone } = await this.cloneExternalRefForPublish({
-			source: request.source,
-			commit: request.commit,
-			...(request.branch ? { branch: request.branch } : {}),
-			expectedHead: request.expectedHead,
-			phaseTimings,
-		})
-		const isFastForward =
-			request.previousCommit && request.previousCommit !== request.commit
-				? await publishClone.isAncestorCommit({
-						ancestor: request.previousCommit,
-						descendant: request.commit,
-					})
-				: null
-		// Drop the pack before flattening the tree so both are never resident.
-		await publishClone.releaseGitObjects()
-		// Always collect a binary-safe snapshot. Do not skip this based on the
-		// pre-clone D1 row: a concurrent snapshot-failure revert can clear
-		// published_commit so publish still finalizes, and UTF-8 check source
-		// files would corrupt PNG magic.
-		const collected = await publishClone.collectFiles({
-			sourceRoot: request.source.source_root,
-		})
+		const { collected, headCommit, isFastForward } =
+			await this.cloneExternalRefForPublish(request, phaseTimings)
 		const manifest = collected.files['package.json']
 		if (
 			!request.checkOnly &&
@@ -3580,7 +3561,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 		return {
 			tree,
-			headCommit: publishClone.headCommit,
+			headCommit,
 			isFastForward,
 			phaseTimings,
 		}
@@ -5443,18 +5424,11 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 	}
 
-	/**
-	 * In-memory clone of one source commit, the workspace publish checks read.
-	 * Shared by {@link publishFromExternalRef} and {@link checkExternalRef} so
-	 * the approve-publish preview checks exactly what Promote will check.
-	 */
-	private async cloneExternalRefForPublish(input: {
-		source: EntitySourceRow
-		commit: string
-		branch?: string
-		expectedHead?: string | null
-		phaseTimings: PublishPhaseTimings
-	}) {
+	/** Read the exact requested commit and check the advertised branch tip separately. */
+	private async cloneExternalRefForPublish(
+		input: ExternalRefCloneRequest,
+		phaseTimings: PublishPhaseTimings,
+	) {
 		const { source } = input
 		const sourceRepo = await withDeadline(
 			{
@@ -5463,45 +5437,73 @@ class RepoSessionBase extends DurableObject<Env> {
 			},
 			() => resolveArtifactSourceRepo(this.env, source.repo_id),
 		)
-		const sourceInfo = await sourceRepo.info()
-		const sourceAccess = await ensureArtifactRepoRemote({
-			repo: sourceRepo,
-			scope: 'read',
-		})
-		const targetBranch =
-			input.branch ?? sourceInfo?.defaultBranch ?? defaultSessionBranch
-		let publishClone: Awaited<ReturnType<typeof cloneExternalPublishWorkspace>>
+		using objects = sourceRepo.objects
+		const previous =
+			input.previousCommit !== input.commit ? input.previousCommit : null
+		function checkHead(head: string | null) {
+			if (input.expectedHead && input.expectedHead !== head) {
+				throw new Error(
+					buildArtifactsHeadChangedBeforePublishMessage(
+						input.expectedHead,
+						head ?? 'unknown',
+					),
+				)
+			}
+		}
 		try {
-			// In-memory clone: publish verification does not need the session
-			// Durable Object workspace (KODY-CLOUDFLARE-57).
-			;({ value: publishClone } = await timePublishExternalPushPhase(
-				{ phase: 'clone', sourceId: source.id, timings: input.phaseTimings },
+			const { value } = await timePublishExternalPushPhase(
+				{ phase: 'clone', sourceId: source.id, timings: phaseTimings },
 				async () => {
+					if (objects) {
+						const headCommit = await readArtifactBranchHead(
+							objects,
+							input.branch,
+						)
+						checkHead(headCommit)
+						if (!headCommit)
+							throw new Error(
+								'The selected Artifacts branch is not advertised.',
+							)
+						const commit = await readPinnedArtifactCommit(objects, input.commit)
+						const isFastForward = previous
+							? await isArtifactAncestor(objects, commit, previous)
+							: null
+						const collected = await collectArtifactPublishFiles({
+							objects,
+							commit,
+							sourceRoot: source.source_root,
+						})
+						return { headCommit, isFastForward, collected }
+					}
+					// Git-only test and development remotes cannot serve individual objects.
+					const sourceInfo = await sourceRepo.info()
+					const sourceAccess = await ensureArtifactRepoRemote({
+						repo: sourceRepo,
+						scope: 'read',
+					})
 					const cloned = await cloneExternalPublishWorkspace({
-						remote: sourceAccess.remote,
-						token: sourceAccess.token,
-						branch: targetBranch,
+						...sourceAccess,
+						branch:
+							input.branch ?? sourceInfo?.defaultBranch ?? defaultSessionBranch,
 						checkoutCommit: input.commit,
 					})
-					// Race protection without a second Artifacts REST HEAD resolve:
-					// the single-branch clone tip is the remote branch tip (default
-					// branch unless `branch` is set) at clone time. Compare it to the worker-resolved expectedHead
-					// before publish.
-					if (input.expectedHead) {
-						const clonedHead = cloned.headCommit
-						if (clonedHead !== input.expectedHead) {
-							throw new Error(
-								buildArtifactsHeadChangedBeforePublishMessage(
-									input.expectedHead,
-									clonedHead ?? 'unknown',
-								),
-							)
-						}
-					}
-					return cloned
+					checkHead(cloned.headCommit)
+					const isFastForward = previous
+						? await cloned.isAncestorCommit({
+								ancestor: previous,
+								descendant: input.commit,
+							})
+						: null
+					await cloned.releaseGitObjects()
+					const collected = await cloned.collectFiles({
+						sourceRoot: source.source_root,
+					})
+					return { headCommit: cloned.headCommit, isFastForward, collected }
 				},
-			))
+			)
+			return value
 		} catch (error) {
+			if (error instanceof McpCallerError) throw error
 			const classified = classifyExternalPublishCloneError(error, input.commit)
 			switch (classified.kind) {
 				case 'rethrow':
@@ -5532,7 +5534,6 @@ class RepoSessionBase extends DurableObject<Env> {
 				}
 			}
 		}
-		return { sourceRepo, publishClone }
 	}
 
 	/**

@@ -3,15 +3,10 @@ import { maxRepoSourceFileBytes } from '@kody-internal/shared/publish-assets.ts'
 /**
  * Per-file size policy for repo-backed source (saved packages and jobs).
  *
- * Repos store versioned text source, not large assets: Cloudflare Artifacts
- * rejects push packs above ~32 MiB of decompressed content with a raw HTTP
- * 413, and publish checks materialize the whole source root in Durable
- * Object memory (see `repoChecksSourceMaxTotalBytes` in checks.ts). Gating
- * each file well below those ceilings keeps every failure on a Kody surface
- * with an actionable message instead of an opaque git or memory error.
- *
- * Files are never rewritten into pointers opaquely — the gate rejects with
- * guidance and the user decides where the large file lives.
+ * This protects source checks and session edits that materialize file
+ * contents in memory. Git pushes stream through to Artifacts, which has
+ * independent per-file and per-push limits. A tracked file excluded by
+ * .kodyignore does not count toward the publish source budget.
  *
  * Separately, `@cloudflare/shell` `applyTextEdits` refuses to emit a unified
  * diff when either side exceeds `maxRepoSourceFileDiffLines` (EFBIG). A file
@@ -92,9 +87,8 @@ export function buildRepoLargeFileMessage(input: {
 	return (
 		`"${input.path}" is ${formatBytes(input.byteLength)}, which is over the ` +
 		`${formatBytes(maxRepoSourceFileBytes)} ${repoLargeFileMessagePhrase}. ` +
-		'Repos store versioned source and small assets, not large files. ' +
-		'Host the file on storage you manage (for example Cloudflare R2, Amazon S3, ' +
-		'Dropbox, or Google Drive) and commit a small link or pointer file instead.'
+		'For packages, keep large inputs in Git and exclude them from published source with `.kodyignore`. ' +
+		'Serve large files separately (for example from Cloudflare R2, Amazon S3, Dropbox, or Google Drive).'
 	)
 }
 

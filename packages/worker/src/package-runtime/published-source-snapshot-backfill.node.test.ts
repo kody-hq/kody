@@ -117,6 +117,7 @@ test('apply rebuilds a missing snapshot from the Artifacts git tip', async () =>
 	})
 	expect(mocks.readArtifactTreeAtCommit).toHaveBeenCalledWith({
 		env,
+		publishSourceRoot: '/',
 		repoId: 'repo-1',
 		commit: 'commit-1',
 	})

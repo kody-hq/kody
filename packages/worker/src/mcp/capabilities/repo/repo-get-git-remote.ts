@@ -83,7 +83,7 @@ export const repoGetGitRemoteCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'package:read',
 		description:
-			"Mint a short-lived plain-repo git remote. Pushes go live at HEAD; no package publish. Scope defaults to write with org-wide write access, else read. If denied write, use scope: 'read' or ask an Owner. Read push fails: this remote is read-only; request scope: 'write'. Run setup_commands for git_author; never invent an email. Lock contention retries then returns HTTP 503, Retry-After, \"repository busy, retry\". Artifacts rejects packs above ~32 MiB decompressed with HTTP 413.",
+			"Mint a short-lived plain-repo git remote. Pushes go live at HEAD; no package publish. Scope defaults to write with org-wide write access, else read. If denied write, use scope: 'read' or ask an Owner. Read push fails: this remote is read-only; request scope: 'write'. Run setup_commands for git_author; never invent an email. Lock contention retries then returns HTTP 503, Retry-After, \"repository busy, retry\". Artifacts allows 64 MiB and 50,000 objects per push, up to 32 MiB per file. Larger push bodies return HTTP 413.",
 		keywords: ['repo', 'git', 'remote', 'artifacts', 'clone', 'push', 'plain'],
 		readOnly: false,
 		idempotent: false,

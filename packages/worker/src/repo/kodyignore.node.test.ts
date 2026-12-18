@@ -26,6 +26,23 @@ test('createKodyIgnoreMatcher uses gitignore syntax and never ignores package.js
 	expect(isIgnored!('.kodyignore')).toBe(false)
 })
 
+test('ignore rules and negations survive multiple pages of unique paths', () => {
+	const ignored = createKodyIgnoreMatcher(
+		'**/raw/\n*.png\n!public/keep.png\npackage.json\n.kodyignore\n',
+	)!
+	for (let page = 0; page < 4; page++) {
+		const paths = Array.from(
+			{ length: 1000 },
+			(_, i) => `input/${page}/${i}/raw/original.txt`,
+		)
+		expect(paths.every(ignored)).toBe(true)
+		expect(ignored('public/image.png')).toBe(true)
+		expect(ignored('public/keep.png')).toBe(false)
+		expect(ignored('package.json')).toBe(false)
+		expect(ignored('.kodyignore')).toBe(false)
+	}
+})
+
 test('omitKodyIgnoredFiles drops matches under the source root only', () => {
 	const files = {
 		'README.md': '# repo',

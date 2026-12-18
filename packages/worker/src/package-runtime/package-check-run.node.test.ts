@@ -1,3 +1,4 @@
+import type * as PackageCheckArtifactBuild from '#worker/repo/package-check-artifact-build.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -247,7 +248,7 @@ test('a build isolate memory limit is stored as a failed package check', async (
 		new Error('Package not found.'),
 	)
 	const { runPackageCheckArtifactBuild } = await vi.importActual<
-		typeof import('#worker/repo/package-check-artifact-build.ts')
+		typeof PackageCheckArtifactBuild
 	>('#worker/repo/package-check-artifact-build.ts')
 	mockModule.runPackageCheckArtifactBuild.mockImplementationOnce(
 		runPackageCheckArtifactBuild,
@@ -345,4 +346,104 @@ test('a check run reports an unusable upload as a failed check without running a
 
 	const missing = await run(null)
 	expect(missing.result?.checks[0]?.message).toMatch(/expired or is missing/)
+})
+
+function appFiles(directory: string) {
+	const files = packageFiles()
+	const manifest = JSON.parse(files['package.json']!)
+	delete manifest.kody.credentials
+	manifest.kody.app = {
+		entry: './kody/worker.ts',
+		assets:
+			directory === 'public'
+				? './public'
+				: { directory: './' + directory, immutable: ['assets'] },
+	}
+	files['package.json'] = JSON.stringify(manifest)
+	files['src/index.ts'] = 'export default async function poll() {}\n'
+	files['kody/worker.ts'] =
+		'export default { fetch() { return new Response("ok") } }\n'
+	return files
+}
+
+const asset = {
+	path: 'assets/banner.png',
+	bytes: 23752981,
+	sha256: 'a'.repeat(64),
+}
+
+test.each(['public', 'kody/public', '.output/public'])(
+	'checks external %s metadata without staging asset bytes',
+	async (directory) => {
+		const files = appFiles(directory)
+		const missing = await run({ files })
+		expect(missing.result?.checks).toContainEqual(
+			expect.objectContaining({
+				kind: 'bundle',
+				ok: false,
+				message: expect.stringContaining('no files exist'),
+			}),
+		)
+		const outcome = await run({
+			files,
+			external_assets: {
+				directory,
+				immutable: directory === 'public' ? [] : ['assets'],
+				files: [asset],
+			},
+		})
+		expect(outcome.result?.checks.filter((check) => !check.ok)).toEqual([])
+		expect(outcome.result?.ok).toBe(true)
+		expect(outcome.progress).toContainEqual(
+			expect.objectContaining({
+				message: 'Running publish checks on 5 files.',
+			}),
+		)
+		expect(outcome.kvStore.size).toBe(0)
+		expect(mockModule.runPackageCheckArtifactBuild).toHaveBeenCalledOnce()
+	},
+)
+
+test('a check cannot bypass asset validation with a mismatched, unsafe, or empty manifest', async () => {
+	const directory = 'kody/public'
+	const files = appFiles(directory)
+	const external = { directory, immutable: ['assets'], files: [asset] }
+	for (const unsafe of ['.git', 'node_modules/public', 'unsafe\nroot']) {
+		const outcome = await run({
+			files: appFiles(unsafe),
+			external_assets: { ...external, directory: unsafe },
+		})
+		expect(outcome.result?.checks[0]).toMatchObject({
+			kind: 'manifest',
+			ok: false,
+		})
+	}
+	for (const change of [
+		{ directory: 'other' },
+		{ immutable: [] },
+		{ files: [] },
+		{ files: [asset, asset] },
+		{ files: [{ ...asset, path: '__version.json' }] },
+		{ files: [{ ...asset, path: 'client.0123456789abcdef.js' }] },
+		{ files: [{ ...asset, path: '../private' }] },
+		{ files: [{ ...asset, sha256: 'bad' }] },
+		{ files: [{ ...asset, bytes: -1 }] },
+		{ files: [{ ...asset, bytes: 96 * 1024 * 1024 }] },
+		{ files: [asset, { ...asset, path: 'other', bytes: 1 }] },
+	]) {
+		const outcome = await run({
+			files,
+			external_assets: { ...external, ...change },
+		})
+		expect(outcome.result?.checks).toEqual([
+			expect.objectContaining({ kind: 'manifest', ok: false }),
+		])
+		expect(outcome.steps).not.toContain('run publish checks')
+	}
+	const mixed = await run({
+		files,
+		binary_contents: { 'kody/public/a.png': 'AQ==' },
+		external_assets: external,
+	})
+	expect(mixed.result?.checks[0]?.message).toContain('uploaded source files')
 })

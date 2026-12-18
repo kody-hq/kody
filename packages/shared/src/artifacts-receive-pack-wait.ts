@@ -1,3 +1,5 @@
+import { artifactsLimits } from './artifacts-limits.ts'
+
 /**
  * Bounded wait helpers for Cloudflare Artifacts receive-pack lock contention.
  *
@@ -17,7 +19,8 @@ export const artifactsReceivePackBusyBackoffMs = [
 	50, 100, 200, 400, 800, 1_600, 3_200,
 ] as const
 
-export const artifactsReceivePackBodyLimitBytes = 40 * 1024 * 1024
+/** Artifacts limits the entire push, including ref updates. Large packs stream from DO storage. */
+export const artifactsReceivePackBodyLimitBytes = artifactsLimits.pushBytes
 
 /** Upstream Artifacts lock-contention code observed on concurrent receive-pack. */
 export const artifactsGitReceivePackBusyCode = 'artifacts_git_receive_pack_busy'

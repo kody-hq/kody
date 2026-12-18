@@ -3292,7 +3292,7 @@
 			"export type PackageCheckPrepareRequest = {\n    userId: OwnerId;\n    uploadId: string;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
 		],
 		"packages/worker/src/repo/package-check-upload.ts:PackageCheckPrepareResult": [
-			"export type PackageCheckPrepareResult = {\n    ok: false;\n    message: string;\n    packageName: string | null;\n} | {\n    ok: true;\n    packageName: string | null;\n    manifestContent: string | null;\n    fileCount: number;\n    totalBytes: number;\n    stagingKey: string;\n    artifactStagingKey: string | null;\n};"
+			"export type PackageCheckPrepareResult = {\n    ok: false;\n    message: string;\n    packageName: string | null;\n} | {\n    ok: true;\n    externalAssetDirectory?: string;\n    packageName: string | null;\n    manifestContent: string | null;\n    fileCount: number;\n    totalBytes: number;\n    stagingKey: string;\n    artifactStagingKey: string | null;\n};"
 		],
 		"packages/worker/src/repo/package-merge-engine.ts:PackageMergeEngineInput": [
 			"export type PackageMergeEngineInput = {\n    sessionId: string;\n    requestId: string;\n    packageId: string;\n    ownerUserId: string;\n    sourceId: string;\n    branch: string;\n    title: string;\n    defaultBranch: string;\n    expectedHeadCommit: string;\n    expectedBaseCommit: string;\n    mergerUserId: string;\n    mergerName: string;\n    mergerEmail: string;\n    via: 'website' | 'agent';\n    protectedMainMerge: boolean;\n    credentialNeedsApproved: boolean;\n    requestUrl: string;\n};"

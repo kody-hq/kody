@@ -172,3 +172,34 @@ test('source repo ancestry never surfaces the repo token when the fetch fails', 
 		}),
 	).toMatchObject({ result: 'repo_unavailable' })
 })
+
+test('native merge ancestry reads only metadata and reports missing commits separately', async () => {
+	const ancestor = 'a'.repeat(40)
+	const descendant = 'b'.repeat(40)
+	const readCommit = vi.fn(async (hash: string) => ({
+		hash,
+		parents: hash === descendant ? ['c'.repeat(40), ancestor] : [],
+	}))
+	const dispose = vi.fn()
+	const source = { env: {} as Env, repoId: 'repo', ancestor, descendant }
+	mocks.resolveExistingArtifactSourceRepo.mockResolvedValue({
+		objects: { readCommit, [Symbol.dispose]: dispose },
+	})
+	await expect(checkSourceRepoCommitAncestry(source)).resolves.toMatchObject({
+		result: 'ancestor',
+		isAncestor: true,
+	})
+	expect(dispose).toHaveBeenCalledOnce()
+	mocks.resolveExistingArtifactSourceRepo.mockResolvedValueOnce({
+		objects: {
+			readCommit: async (hash: string) =>
+				hash === ancestor ? null : readCommit(hash),
+			[Symbol.dispose]: dispose,
+		},
+	})
+	await expect(checkSourceRepoCommitAncestry(source)).resolves.toMatchObject({
+		result: 'unknown_commit',
+		isAncestor: null,
+		unknownCommits: [ancestor],
+	})
+})

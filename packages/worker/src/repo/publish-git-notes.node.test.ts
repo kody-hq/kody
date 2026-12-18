@@ -179,6 +179,7 @@ test('publish git notes build, parse, write, and read from artifacts repos', asy
 		entityKind: 'package',
 		commit: 'commit-new',
 	})
+	expect(mockGit.fetch).toHaveBeenCalledTimes(1)
 	expect(mockGit.fetch).toHaveBeenCalledWith(
 		expect.objectContaining({
 			dir: '/session',

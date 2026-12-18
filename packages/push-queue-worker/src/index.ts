@@ -31,10 +31,13 @@ export function createDurableObjectPushQueueStore(
 ): RepoPushQueueStore {
 	return {
 		async putChunk(entryId, index, bytes) {
-			await storage.put(chunkKey(entryId, index), bytes)
+			// These single-use chunks can exceed the isolate budget in aggregate.
+			await storage.put(chunkKey(entryId, index), bytes, { noCache: true })
 		},
 		async getChunk(entryId, index) {
-			return await storage.get<Uint8Array>(chunkKey(entryId, index))
+			return await storage.get<Uint8Array>(chunkKey(entryId, index), {
+				noCache: true,
+			})
 		},
 		async deleteEntry(entryId, chunkCount) {
 			const keys = Array.from({ length: chunkCount }, (_, index) =>

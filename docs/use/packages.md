@@ -1010,12 +1010,13 @@ git diff <origin_commit> <listing_pinned_commit>
 
 ## Package size limits and `.kodyignore`
 
-`kody dev check` predicts a `git push` publish: it sends every file git would
-commit (binary included), applies `.kodyignore` then the tree cap, and runs the
-same checks (lint, manifest, docs, dependencies, typecheck) in the same kind of
-isolate. It then builds every runtime artifact as the publish rebuild does (4
-targets per isolate, 2 isolates at a time, stopping after a failed wave,
-skipping unchanged targets) and saves nothing.
+In a Git checkout, `kody dev check` starts with tracked files and untracked
+files that Git does not ignore. It applies `.kodyignore`, sends the remaining
+source (binary included), and runs the same checks as publish (lint, manifest,
+docs, dependencies, typecheck) in the same kind of isolate. It then builds every
+runtime artifact as the publish rebuild does (4 targets per isolate, 2 isolates
+at a time, stopping after a failed wave, skipping unchanged targets) and saves
+nothing.
 
 **Run shape.** The CLI uploads the tree (`POST /v1/packages/check-uploads`),
 calls `packageCheck({ upload_id })` (returns
@@ -1028,25 +1029,20 @@ publish, it retries up to 3 times (fresh upload) on memory or CPU limits,
 `details.minimum_cli_version` (3.46.0). Results and abandoned uploads expire
 after one day.
 
-**What it cannot check**: the Artifacts clone. Commit and push to catch pack
-size or history problems; a `git push` publish also counts the rest of the
-checked-out repo toward 32 MiB.
+The working-tree check skips Git transport, the branch-tip check, and history
+verification. A real publish reads the requested commit and checks its ancestry.
+A retained symlink must resolve to a tracked file in that commit.
 
 | Limit                                     | Value                       |
 | ----------------------------------------- | --------------------------- |
 | Files under the source root               | 2,000                       |
 | Total bytes under the source root         | 15 MiB                      |
-| Any single file                           | 10 MiB                      |
-| Tracked files a `git push` publish clones | 20 MiB download             |
-| Checked-out tree for `git push` publishes | 32 MiB                      |
+| Any single source file                    | 10 MiB                      |
+| Retained snapshot across the repo         | 32 MiB                      |
+| Encoded check upload (JSON and base64)    | 24 MiB                      |
+| Reachable runtime source for cloud builds | 8 MiB                       |
 | JS/TS source scanned in the main isolate  | 256 KiB (more gets its own) |
 
-- **Clone limit.** The clone downloads every tracked file before `.kodyignore`
-  and stops over 20 MiB, naming the largest. `git rm --cached <path>`, add it to
-  `.gitignore`, host it elsewhere. Find them with
-  `git ls-tree -r -l HEAD | sort -k4 -n | tail`. A symlink to an untracked or
-  outside path stops the publish; commit the target instead. Only the published
-  commit (plus fast-forward history) is cloned.
 - **Stamp scan.** Parses every importable JS/TS module, committed build output
   included; past the limit it names the heaviest modules. Import less from
   server entries or `.kodyignore` code the runtime never imports.
@@ -1055,11 +1051,13 @@ checked-out repo toward 32 MiB.
   finalizing, rebuild), what to shrink and the largest unimported files. Usage
   varies between runs, so shrink rather than retry.
 
-**`.kodyignore`** (next to `package.json`, `.gitignore` syntax) drops files
-before staging: checks never read them, they skip the source limits and tree
-cap, and they leave the published snapshot. They still count toward the git pack
-and clone. `package.json` and `.kodyignore` are always kept; ignoring imported
-code fails bundle validation. Kody ignores `package.json#files`.
+**`.kodyignore`** (next to `package.json`, `.gitignore` syntax) filters paths
+before publish downloads their contents. Ignored paths stay in Git and count
+toward pushes. If a retained symlink points to an ignored file, publish reads
+the target and counts its bytes under the symlink's path. To exclude those bytes
+too, ignore the symlink. Kody always keeps `package.json` and `.kodyignore`.
+Ignoring imported code fails bundle validation. Kody ignores
+`package.json#files`.
 
 ```gitignore
 fixtures/
@@ -1081,11 +1079,13 @@ client works without `packageSave` or repo sessions, and supports binary assets.
 Steps and lane choice:
 [Choose an authoring lane](../guides/package-lifecycle.md#choose-an-authoring-lane).
 
-**Limits.** Files may be at most 10 MiB (10,485,760 stored bytes). Publish
-checks reject larger files (and source roots over the aggregate caps) with
-guidance to host them on R2, S3, Dropbox or Drive and commit a pointer; Kody
-never rewrites files into pointers. The remote rejects packs above about 32 MiB
-with a raw HTTP 413 at `git push`.
+**Git limits.**
+[Artifacts](https://developers.cloudflare.com/artifacts/platform/limits/) allows
+64 MiB and 50,000 objects per push, with a 32 MiB per-file ceiling and 1 GB per
+new repo. Publish reads the pinned tree in pages and applies `.kodyignore`
+before fetching source blobs. You can keep build inputs in Git and
+[upload generated assets separately](../guides/publish-large-packages.md). Kody
+never rewrites files into pointers.
 
 **`packageGetGitRemote`.** Input: `name` (`@owner/leaf`) or `package_id`,
 `scope` (`read` for inspection, `write` to push), `ttl_seconds` (60 seconds to

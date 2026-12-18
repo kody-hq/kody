@@ -51,8 +51,7 @@ import { listingNeedsRepublish } from '#worker/community/listing-needs-republish
 import { readPackageManifestVersion } from '#worker/community/package-version.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { buildPublishCommitDiff } from '#app/package-publish-diff.ts'
-import { loadPublicTreeFiles } from '#app/package-files-data.ts'
-import { readArtifactTreeAtCommit } from '#worker/repo/artifact-file.ts'
+import { loadPublishComparison } from '#app/package-publish-compare.ts'
 import { listArtifactCommitsAfter } from '#worker/repo/artifact-commit-log.ts'
 import { loadAnonymousVisitorExposure } from '#app/account-package-visitor-exposure.ts'
 import {
@@ -332,6 +331,7 @@ async function toDetail(input: {
 			env: input.env,
 			requestUrl: input.requestUrl,
 			sourceId: input.record.sourceId,
+			sourceRoot: sourceAndPending.ownedSource?.source_root ?? '/',
 			sourceRepoId: sourceAndPending.ownedSource?.repo_id ?? null,
 			publishedCommit,
 			pendingCommit,
@@ -410,6 +410,7 @@ async function countUnpublishedPackageChanges(input: {
 	env: Env
 	requestUrl: string
 	sourceId: string
+	sourceRoot: string
 	sourceRepoId: string | null
 	publishedCommit: string | null
 	pendingCommit: string | null
@@ -424,22 +425,10 @@ async function countUnpublishedPackageChanges(input: {
 		return null
 	}
 	try {
-		const [publishedFiles, pendingFiles] = await Promise.all([
-			loadPublishCompareTreeForCount({
-				env: input.env,
-				requestUrl: input.requestUrl,
-				sourceId: input.sourceId,
-				sourceRepoId: input.sourceRepoId,
-				commit: input.publishedCommit,
-			}),
-			loadPublishCompareTreeForCount({
-				env: input.env,
-				requestUrl: input.requestUrl,
-				sourceId: input.sourceId,
-				sourceRepoId: input.sourceRepoId,
-				commit: input.pendingCommit,
-			}),
-		])
+		const [publishedFiles, pendingFiles] = await loadPublishComparison({
+			...input,
+			request: new Request(input.requestUrl),
+		})
 		if (!publishedFiles.resolved || !pendingFiles.resolved) return null
 		const diff = await buildPublishCommitDiff(
 			publishedFiles.files,
@@ -449,44 +438,6 @@ async function countUnpublishedPackageChanges(input: {
 	} catch (error) {
 		reportHandledError('count-unpublished-package-changes-diff', error)
 		return null
-	}
-}
-
-async function loadPublishCompareTreeForCount(input: {
-	env: Env
-	requestUrl: string
-	sourceId: string
-	sourceRepoId: string | null
-	commit: string | null
-}): Promise<{ files: Record<string, string>; resolved: boolean }> {
-	if (!input.commit) return { files: {}, resolved: false }
-	const publicTree = await loadPublicTreeFiles({
-		env: input.env,
-		request: new Request(input.requestUrl),
-		sourceId: input.sourceId,
-		sourceRepoId: input.sourceRepoId,
-		commit: input.commit,
-		pinnedCommit: input.commit,
-	})
-	if (Object.keys(publicTree.files).length > 0) {
-		return { files: publicTree.files, resolved: true }
-	}
-	if (!input.sourceRepoId) return { files: {}, resolved: false }
-	try {
-		const files = await readArtifactTreeAtCommit({
-			env: input.env,
-			repoId: input.sourceRepoId,
-			commit: input.commit,
-		})
-		if (files == null) return { files: {}, resolved: false }
-		return { files, resolved: true }
-	} catch (error) {
-		reportHandledError(
-			'load-publish-compare-tree-for-count-artifact-read',
-			error,
-		)
-
-		return { files: {}, resolved: false }
 	}
 }
 

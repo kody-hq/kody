@@ -58,9 +58,11 @@ When every command's old-oid is the tip the queue just passed, it answers
 normal rejection.
 
 **Size.** The **10 MiB** per-file gate applies to session writes and
-`repoPromoteToPackage`, not proxied pushes. Artifacts rejects packs over ~32 MiB
-decompressed (raw 413); Kody holds each receive-pack body for retries and
-rejects bodies over **40 MiB** (413).
+`repoPromoteToPackage`. Git pushes use the
+[Artifacts limits](https://developers.cloudflare.com/artifacts/platform/limits/)
+of **64 MiB** and **50,000 objects** per push and **32 MiB** per file. The push
+queue stores large requests in chunks for retries. A request body over 64 MiB
+returns HTTP 413.
 
 ## Sessions
 
