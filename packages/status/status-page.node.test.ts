@@ -126,12 +126,82 @@ test('component history keeps 90 dated slots with one tracked day or no data', (
 		/<div class="bar bad" title="2026-12-05: 115 min incident · 75\.27% up"><\/div>$/,
 	)
 	expect(rows[1]?.match(/class="bar-vacant"/g)).toHaveLength(90)
+	const histories = Array.from(
+		html.matchAll(
+			/<details class="daily-history" id="daily-history-([^"]+)">\s*<summary>View daily history<\/summary>\s*<div class="daily-history-scroll">\s*<table>([^]*?)<\/table>/g,
+		),
+	)
+	expect(histories.map((match) => match[1])).toEqual([
+		'package_execution',
+		'app',
+	])
+	expect(histories[0]?.[2]).toContain(
+		'<caption>Package execution daily history (UTC)</caption>',
+	)
+	expect(histories[1]?.[2]).toContain(
+		'<caption>App &amp; API daily history (UTC)</caption>',
+	)
+	expect(histories[0]?.[2]).toContain(
+		'<thead><tr><th scope="col">Date</th><th scope="col">Outcome</th><th scope="col">Incidents</th></tr></thead>',
+	)
+	for (const [index, history] of histories.entries()) {
+		const tableRows = Array.from(
+			history[2]!.matchAll(
+				/<tr><th scope="row"><time datetime="(\d{4}-\d{2}-\d{2})">\1<\/time><\/th><td>([^<]+)/g,
+			),
+			([, date, outcome]) => `${date}: ${outcome}`,
+		)
+		const barTitles = Array.from(
+			rows[index]!.matchAll(/title="([^"]+)"/g),
+			(match) => match[1],
+		)
+		expect(tableRows).toHaveLength(90)
+		expect(new Set(tableRows.map((row) => row.slice(0, 10))).size).toBe(90)
+		expect(tableRows).toEqual(barTitles)
+	}
+	expect(histories[0]?.[2]).toContain('350 of 465 checks passed')
+	expect(
+		histories[1]?.[2]?.match(/<td>no data<\/td><td>None<\/td>/g),
+	).toHaveLength(90)
 	expect(html).toContain(
 		'<span>2026-09-07</span><span>75.27% uptime (1 day)</span><span>2026-12-05</span>',
 	)
 	expect(html).toContain(
 		'<span>2026-09-07</span><span>no data yet</span><span>2026-12-05</span>',
 	)
+})
+
+test('daily history reports isolated failures, partial outages, and gaps in readings', () => {
+	const component = componentSnapshot()
+	const html = renderStatusPage(
+		snapshot({
+			components: [
+				{
+					...component,
+					days: [
+						...component.days,
+						{ day: '2026-08-02', total: 0, failed: 0, incidentMinutes: 0 },
+					],
+				},
+			],
+		}),
+	)
+	const history = html.match(/<tbody>([^]*?)<\/tbody>/)?.[1]
+	for (const [date, outcome, checks] of [
+		['2026-08-02', 'no data', ''],
+		['2026-08-03', '100% up', '1440 of 1440 checks passed'],
+		[
+			'2026-08-04',
+			'3 isolated probe failures, no incident',
+			'717 of 720 checks passed',
+		],
+		['2026-08-05', '6 min incident · 99.58% up', '1434 of 1440 checks passed'],
+	] as const) {
+		expect(html).toContain(`title="${date}: ${outcome}"`)
+		expect(history).toContain(
+			`<time datetime="${date}">${date}</time></th><td>${outcome}${checks ? `<br><span class="component-meta">${checks}</span>` : ''}</td><td>None</td>`,
+		)
+	}
 })
 
 test('manual copy uses safe Markdown and includes a public incident timeline and PWA enrollment', () => {
@@ -437,6 +507,13 @@ test('attached history keeps the manual permalink and marks excluded probe incid
 	const html = renderStatusPage(input)
 	expect(html).toContain('126 min declared outage. Published retrospective')
 	expect(html).toContain('href="#manual-incident-1"')
+	expect(html).toContain('href="#manual-incident-1" tabindex="-1"></a>')
+	expect(html).toContain(
+		'<time datetime="2026-12-04">2026-12-04</time></th><td>126 min declared outage<br><span class="component-meta">no probe data</span></td><td><a href="#manual-incident-1">Published retrospective</a></td>',
+	)
+	expect(html).toContain(
+		'<time datetime="2026-12-05">2026-12-05</time></th><td>100% up<br><span class="component-meta">480 of 480 checks passed</span></td><td>None</td>',
+	)
 	expect(html.match(/id="manual-incident-1"/g)).toHaveLength(1)
 	expect(html).toMatch(
 		/Package execution incident history[^]*<details class="incident resolved" id="manual-incident-1">\s*<summary>[^]*Major outage · 2026-12-04/,
@@ -468,6 +545,12 @@ test('attached history keeps the manual permalink and marks excluded probe incid
 		'126 min declared outage. Published retrospective; Second write-up',
 	)
 	expect(multiple).toContain('href="#incident-history-package_execution"')
+	expect(multiple).toContain(
+		'href="#incident-history-package_execution" tabindex="-1"></a>',
+	)
+	expect(multiple).toContain(
+		'<td><a href="#incident-history-package_execution">Published retrospective; Second write-up</a></td>',
+	)
 	expect(multiple).toContain('id="incident-history-package_execution"')
 	expect(multiple).toContain('id="manual-incident-1"')
 	expect(multiple).toContain('id="manual-incident-2"')

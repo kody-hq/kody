@@ -4,10 +4,10 @@ import {
 } from '@kody-internal/shared/status-refresh.ts'
 import {
 	dayBarClassName,
-	dayBarKind,
-	dayBarTitle,
+	dailyStatusRecords,
 	uptimeWindowDates,
 	uptimeWindowDays,
+	type DailyStatusRecord,
 } from './day-bars.ts'
 import { renderFaviconLinks } from './favicon.ts'
 import type {
@@ -146,6 +146,20 @@ h1 { font-size: 1.5rem; margin: 0; }
 	min-width: 0;
 }
 .bars-legend span { min-width: 0; overflow-wrap: anywhere; }
+.daily-history { font-size: 0.875rem; }
+.daily-history > summary { cursor: pointer; padding-block: 0.375rem; }
+.daily-history-scroll { overflow-x: auto; }
+.daily-history table { width: 100%; border-collapse: collapse; overflow-wrap: anywhere; }
+.daily-history caption { padding: 0.25rem; color: var(--muted); text-align: left; }
+.daily-history th, .daily-history td {
+	padding: 0.375rem 0.25rem;
+	border-top: 1px solid var(--border);
+	text-align: left;
+	vertical-align: top;
+}
+.daily-history tbody th { font-weight: normal; }
+.daily-history time { white-space: nowrap; }
+.daily-history a { color: inherit; }
 @media (max-width: 420px) {
 	.component-header:has(+ .component-description) {
 		flex-direction: column;
@@ -322,49 +336,58 @@ function bannerFor(snapshot: StatusSnapshot): { label: string; kind: string } {
 	}
 }
 
-function renderDayBars(
-	component: ComponentSnapshot,
-	windowDates: ReadonlyArray<string>,
-	attachments: ReadonlyArray<AttachedStatusIncident>,
-): string {
-	const daysByDate = new Map(component.days.map((day) => [day.day, day]))
-	const bars = windowDates
-		.map((date) => {
-			const day = daysByDate.get(date)
-			if (!day) {
-				return `<div class="bar-vacant" title="${escapeHtml(date)}: no data"></div>`
+function dailyIncidentTitles(record: DailyStatusRecord): string {
+	return record.incidents.map(({ incident }) => incident.title).join('; ')
+}
+
+function renderDayBars(records: ReadonlyArray<DailyStatusRecord>): string {
+	const bars = records
+		.map((record) => {
+			const className = record.day ? dayBarClassName(record.kind) : 'bar-vacant'
+			const outcome = `${record.date}: ${record.outcome}`
+			if (!record.incidentHref) {
+				return `<div class="${className}" title="${escapeHtml(outcome)}"></div>`
 			}
-			const kind = dayBarKind(day)
-			if (day.declaredOutageMinutes) {
-				const start = Date.parse(`${date}T00:00:00.000Z`)
-				const end = start + 86_400_000
-				const attached = attachments.filter((entry) =>
-					entry.windows.some(
-						(window) =>
-							Date.parse(window.startedAt) < end &&
-							Date.parse(window.resolvedAt) > start,
-					),
-				)
-				const first = attached[0]
-				if (first) {
-					const title = escapeHtml(
-						`${dayBarTitle(day)}. ${attached.map(({ incident }) => incident.title).join('; ')}`,
-					)
-					const target =
-						attached.length === 1
-							? `manual-incident-${first.incident.id}`
-							: `incident-history-${component.id}`
-					const label =
-						attached.length === 1
-							? title
-							: `${title}. View component incident history.`
-					return `<a class="${dayBarClassName(kind)}" title="${title}" aria-label="${label}" href="#${target}"></a>`
-				}
-			}
-			return `<div class="${dayBarClassName(kind)}" title="${escapeHtml(dayBarTitle(day))}"></div>`
+			const title = escapeHtml(`${outcome}. ${dailyIncidentTitles(record)}`)
+			const label =
+				record.incidents.length === 1
+					? title
+					: `${title}. View component incident history.`
+			return `<a class="${className}" title="${title}" aria-label="${label}" href="${escapeHtml(record.incidentHref)}" tabindex="-1"></a>`
 		})
 		.join('')
 	return `<div class="bars">${bars}</div>`
+}
+
+function renderDailyHistory(
+	component: ComponentSnapshot,
+	records: ReadonlyArray<DailyStatusRecord>,
+): string {
+	const rows = records
+		.map((record) => {
+			const date = escapeHtml(record.date)
+			const probes =
+				record.probeTotal > 0
+					? `${record.probeTotal - record.probeFailed} of ${record.probeTotal} checks passed`
+					: record.day?.declaredOutageMinutes
+						? 'no probe data'
+						: ''
+			const incidents = record.incidentHref
+				? `<a href="${escapeHtml(record.incidentHref)}">${escapeHtml(dailyIncidentTitles(record))}</a>`
+				: 'None'
+			return `<tr><th scope="row"><time datetime="${date}">${date}</time></th><td>${escapeHtml(record.outcome)}${probes ? `<br><span class="component-meta">${probes}</span>` : ''}</td><td>${incidents}</td></tr>`
+		})
+		.join('\n')
+	return `<details class="daily-history" id="daily-history-${component.id}">
+	<summary>View daily history</summary>
+	<div class="daily-history-scroll">
+		<table>
+			<caption>${escapeHtml(component.name)} daily history (UTC)</caption>
+			<thead><tr><th scope="col">Date</th><th scope="col">Outcome</th><th scope="col">Incidents</th></tr></thead>
+			<tbody>${rows}</tbody>
+		</table>
+	</div>
+</details>`
 }
 
 function renderExecuteHealth(executeHealth: ExecuteHealthSnapshot): string {
@@ -411,16 +434,18 @@ function renderComponent(
 		component.status === 'operational' && component.latencyMs !== null
 			? ` · ${component.latencyMs}ms`
 			: ''
-	const firstDay = windowDates.at(0) ?? ''
-	const lastDay = windowDates.at(-1) ?? ''
+	const records = dailyStatusRecords(component, windowDates, attachments)
+	const firstDay = records.at(0)?.date ?? ''
+	const lastDay = records.at(-1)?.date ?? ''
 	return `<div class="card component">
 	<div class="component-header">
 		<span class="component-name"><span class="dot ${component.status}"></span>${escapeHtml(component.name)}</span>
 		<span class="component-meta">${escapeHtml(statusLabel)}${latency}</span>
 	</div>
 	${component.description ? `<p class="component-meta component-description">${escapeHtml(component.description)}</p>` : ''}
-	${renderDayBars(component, windowDates, attachments)}
+	${renderDayBars(records)}
 	<div class="bars-legend"><span>${escapeHtml(firstDay)}</span><span>${escapeHtml(uptime)}</span><span>${escapeHtml(lastDay)}</span></div>
+	${renderDailyHistory(component, records)}
 	${
 		attachments.length
 			? `<section class="incident-history" id="incident-history-${component.id}" aria-label="${escapeHtml(component.name)} incident history">
