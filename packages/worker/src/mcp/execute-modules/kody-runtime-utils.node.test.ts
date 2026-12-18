@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import {
+	type AuthFailureDetectionRule,
 	type CapabilityArgs,
 	type KodyNamespace,
 	type ExecuteRequestInput,
@@ -43,6 +44,7 @@ type TestIntegration = {
 	requiredHosts: Array<string>
 	platform?: boolean
 	editHostsHref?: string | null
+	authFailureDetection?: AuthFailureDetectionRule | null
 }
 
 const spotifyIntegration: TestIntegration = {
@@ -73,7 +75,24 @@ const githubPlatformIntegration: TestIntegration = {
 	platform: true,
 }
 
-const slackIntegration: TestIntegration = {
+const declaredRuleIntegration: TestIntegration = {
+	name: 'chat-api',
+	tokenUrl: 'https://chat.example.test/oauth/token',
+	apiBaseUrl: 'https://api.chat.example.test/v1',
+	flow: 'confidential',
+	clientId: 'chat-client',
+	requiredHosts: ['api.chat.example.test', 'files.chat.example.test'],
+	authFailureDetection: {
+		json: {
+			equals: { ok: false },
+			field: 'error',
+			values: ['token_expired', 'token_revoked', 'invalid_auth', 'not_authed'],
+		},
+		htmlResponseHosts: ['files.chat.example.test'],
+	},
+}
+
+const unconfiguredSlackNamedIntegration: TestIntegration = {
 	name: 'slack',
 	tokenUrl: 'https://slack.test/api/oauth.v2.access',
 	apiBaseUrl: 'https://slack.com/api',
@@ -298,40 +317,41 @@ test('createAuthenticatedFetch returns the original 401 without a retry when the
 	}
 })
 
-test('createAuthenticatedFetch refreshes Slack on auth failures and HTML login, not on other ok:false', async () => {
+test('createAuthenticatedFetch evaluates declared authFailureDetection rules and ignores unconfigured 200 bodies', async () => {
 	const scenarios = [
 		{
-			label: 'slack auth error',
-			integration: slackIntegration,
+			label: 'declared JSON auth error triggers refresh and retry',
+			integration: declaredRuleIntegration,
 			path: '/auth.test',
 			apiResponses: [
 				{ status: 200, body: { ok: false, error: 'token_revoked' } },
 				{ status: 200, body: { ok: true } },
 			] satisfies Array<ApiResponseSpec>,
 			body: { ok: true },
-			refreshCalls: [{ name: 'slack' }],
+			refreshCalls: [{ name: 'chat-api' }],
 			requestCount: 2,
 		},
 		{
-			label: 'slack HTML login',
-			integration: slackIntegration,
-			path: 'https://files.slack.com/files-pri/T000/F000/image.png',
+			label: 'declared HTML host triggers refresh (case-insensitive host)',
+			integration: declaredRuleIntegration,
+			path: 'https://files.chat.example.test/files-pri/T000/F000/image.png',
 			apiResponses: [
 				{
 					status: 200,
-					body: '<html><body>Sign in to Slack</body></html>',
+					body: '<html><body>Sign in</body></html>',
 					contentType: 'text/html; charset=utf-8',
-					url: 'https://files.slack.com/files-pri/T000/F000/image.png',
+					url: 'https://FILES.CHAT.EXAMPLE.TEST/files-pri/T000/F000/image.png',
 				},
 				{ status: 200, body: { ok: true }, contentType: 'application/json' },
 			] satisfies Array<ApiResponseSpec>,
 			body: { ok: true },
-			refreshCalls: [{ name: 'slack' }],
+			refreshCalls: [{ name: 'chat-api' }],
 			requestCount: 2,
 		},
 		{
-			label: 'slack non-auth error',
-			integration: slackIntegration,
+			label:
+				'non-auth ok:false does not refresh and keeps original body intact',
+			integration: declaredRuleIntegration,
 			path: '/conversations.info',
 			apiResponses: [
 				{ status: 200, body: { ok: false, error: 'channel_not_found' } },
@@ -341,7 +361,19 @@ test('createAuthenticatedFetch refreshes Slack on auth failures and HTML login, 
 			requestCount: 1,
 		},
 		{
-			label: 'Slack lookalike host auth-shaped error',
+			label:
+				'integration without rule ignores auth-shaped 200 body even when named slack',
+			integration: unconfiguredSlackNamedIntegration,
+			path: '/auth.test',
+			apiResponses: [
+				{ status: 200, body: { ok: false, error: 'token_revoked' } },
+			] satisfies Array<ApiResponseSpec>,
+			body: { ok: false, error: 'token_revoked' },
+			refreshCalls: [],
+			requestCount: 1,
+		},
+		{
+			label: 'lookalike host without rule ignores auth-shaped 200 body',
 			integration: slackLookalikeIntegration,
 			path: '/auth.test',
 			apiResponses: [
@@ -352,7 +384,7 @@ test('createAuthenticatedFetch refreshes Slack on auth failures and HTML login, 
 			requestCount: 1,
 		},
 		{
-			label: 'non-Slack auth-shaped error',
+			label: 'other integration without rule ignores auth-shaped 200 body',
 			integration: spotifyIntegration,
 			path: '/me',
 			apiResponses: [

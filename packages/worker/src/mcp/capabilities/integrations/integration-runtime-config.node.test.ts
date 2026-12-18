@@ -564,3 +564,55 @@ test('public integrationGet stays run-org only', async () => {
 		integration: { apiBaseUrl: 'https://ann.example.com' },
 	})
 })
+
+test('runtime config returns authFailureDetection for org and granted personal connections', async () => {
+	const t = await setup()
+	const rule = {
+		json: {
+			equals: { ok: false },
+			field: 'error',
+			values: ['invalid_auth', 'token_expired'],
+		},
+		htmlResponseHosts: ['files.example.com'],
+	}
+	await (await t.savePersonalConnection('ann')).grant()
+	await t.db
+		.prepare(
+			`UPDATE user_oauth_apps SET auth_failure_detection_json = ? WHERE slug = 'svc'`,
+		)
+		.bind(JSON.stringify(rule))
+		.run()
+
+	await expect(
+		t.readConfig(t.callerAs('ann', 'member')),
+	).resolves.toMatchObject({
+		integration: {
+			name: 'svc',
+			apiBaseUrl: 'https://ann.example.com',
+			authFailureDetection: rule,
+		},
+	})
+
+	await t.saveConnection({
+		ownerId: t.acmeId,
+		apiBaseUrl: 'https://org.example.com',
+		accessToken: 'org-token',
+	})
+	const orgRule = { json: { equals: { expired: true } } }
+	await t.db
+		.prepare(
+			`UPDATE user_oauth_apps SET auth_failure_detection_json = ? WHERE user_id = ? AND slug = 'svc'`,
+		)
+		.bind(JSON.stringify(orgRule), t.acmeId)
+		.run()
+
+	await expect(t.readConfig(t.callerAs('bea', 'owner'))).resolves.toMatchObject(
+		{
+			integration: {
+				name: 'svc',
+				apiBaseUrl: 'https://org.example.com',
+				authFailureDetection: orgRule,
+			},
+		},
+	)
+})

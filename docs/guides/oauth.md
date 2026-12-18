@@ -74,12 +74,36 @@ authorized-app list manually.
 ## Token refresh
 
 Use a [scoped OAuth client](./credentials.md#oauth). Legacy
-`createAuthenticatedFetch` refreshes host-side on 401; for Slack it also detects
-`token_expired`, `token_revoked`, `invalid_auth`, and `not_authed` in 200 JSON
-and HTML login redirects from `files.slack.com`. Refresh returns metadata, not
-raw tokens. Reconnectable failures emit `integration.auth.failed`; successful
-refresh and connect emit `integration.auth.succeeded`. See
-[subscriptions](./package-subscriptions.md).
+`createAuthenticatedFetch` always refreshes host-side on HTTP 401. For providers
+that report expired or revoked tokens with HTTP 200 responses, configure an
+optional `authFailureDetection` rule on the OAuth app (via `integrationSave` for
+user apps or `adminPlatformOauthAppSave` for built-in platform apps):
+
+- `json.equals`: key/value pairs that must all match the parsed JSON object body
+  (only inspected when `content-type` includes `application/json`).
+- `json.field` and `json.values`: a string field on the JSON object whose value
+  must match one of the listed strings.
+- `htmlResponseHosts`: exact hostnames (case-insensitive) whose `text/html`
+  responses indicate an auth failure (for example, a login redirect).
+
+When no rule is set, only HTTP 401 triggers refresh. Example preset for Slack:
+
+```json
+{
+	"authFailureDetection": {
+		"json": {
+			"equals": { "ok": false },
+			"field": "error",
+			"values": ["invalid_auth", "not_authed", "token_expired", "token_revoked"]
+		},
+		"htmlResponseHosts": ["files.slack.com"]
+	}
+}
+```
+
+Refresh returns metadata, not raw tokens. Reconnectable failures emit
+`integration.auth.failed`; successful refresh and connect emit
+`integration.auth.succeeded`. See [subscriptions](./package-subscriptions.md).
 
 ## Redirect URI
 
