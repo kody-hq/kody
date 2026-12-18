@@ -388,11 +388,11 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 			await page.screenshot({ path: testInfo.outputPath('merging.png') })
 		} finally {
 			gate.resolve()
-			await page.unroute('**/_serverFn/**', holdMerge)
 		}
 
-		await expect(progress).toBeHidden()
 		await expect(error.and(detail.getByRole('alert'))).toBeVisible()
+		await page.unroute('**/_serverFn/**', holdMerge)
+		await expect(progress).toBeHidden()
 		await expect(merge).toHaveAccessibleName('Merge')
 		await expect(merge).toBeEnabled()
 		await page.screenshot({ path: testInfo.outputPath('merge-error.png') })
