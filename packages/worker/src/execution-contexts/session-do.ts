@@ -500,6 +500,8 @@ const lastSeenWriteEveryMs = 60_000
 
 class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	#acceptWaiters = new Map<string, OfferWaiter>()
+	#outbound = new WeakMap<WebSocket, Promise<boolean>>()
+	#abortSends = new Map<string, Promise<void>>()
 	#resultWaiters = new Map<string, Array<Waiter<boolean>>>()
 	#frameBudget = new Map<string, { windowStart: number; count: number }>()
 	#signer: Promise<{ kid: string; key: CryptoKey } | null> | null = null
@@ -734,7 +736,30 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		return this.ctx.getWebSockets()[0] ?? null
 	}
 
-	async #send(
+	// Reserve the send order before any asynchronous signing. In particular,
+	// an abort must reach this socket before a retry that reuses the run ID.
+	#send(
+		ws: WebSocket,
+		type: string,
+		body: Record<string, unknown>,
+		re?: number,
+	) {
+		const previous = this.#outbound.get(ws) ?? Promise.resolve(true)
+		const sent = previous.then(async (open) => {
+			if (!open) return false
+			const result = await this.#sendFrame(ws, type, body, re).then(
+				(sent) => ({ ok: true as const, sent }),
+				(error: unknown) => ({ ok: false as const, error }),
+			)
+			return result.ok
+				? result.sent
+				: this.#failSend(ws, type, 'frame send failed', result.error)
+		})
+		this.#outbound.set(ws, sent)
+		return sent
+	}
+
+	async #sendFrame(
 		ws: WebSocket,
 		type: string,
 		body: Record<string, unknown>,
@@ -762,18 +787,12 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			)
 		}
 		const attachment = ws.deserializeAttachment() as SocketAttachment
-		attachment.outSeq += 1
-		ws.serializeAttachment(attachment)
-		if (type === 'run.request' && typeof body.runId === 'string') {
-			const waiter = this.#acceptWaiters.get(body.runId)
-			if (waiter) waiter.seq = attachment.outSeq
-		}
 		const payload: EcpFramePayload = {
 			v: 1,
 			t: type,
 			ec: snapshot.ecid,
 			sid: attachment.sid,
-			seq: attachment.outSeq,
+			seq: attachment.outSeq + 1,
 			ts: Date.now(),
 			...(re === undefined ? {} : { re }),
 			body,
@@ -784,6 +803,15 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			payload,
 		})
 			.then((frame) => {
+				// Signing may have yielded to an incoming status update. Don't
+				// overwrite it or leave a sequence gap on reset during signing.
+				const current = ws.deserializeAttachment() as SocketAttachment
+				current.outSeq = payload.seq
+				ws.serializeAttachment(current)
+				if (type === 'run.request' && typeof body.runId === 'string') {
+					const waiter = this.#acceptWaiters.get(body.runId)
+					if (waiter?.sid === current.sid) waiter.seq = payload.seq
+				}
 				ws.send(frame)
 				return { ok: true as const }
 			})
@@ -1194,6 +1222,29 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		)
 	}
 
+	// Check ownership synchronously with the queue insert or offer. The durable
+	// failure row owns the ID through both record writes, even after a reset.
+	// A busy or rejected answer would let routing try this run on another target.
+	#runAdmission(runId: string, operation: 'dispatch' | 'handoff' | 'enqueue') {
+		const row = this.ctx.storage.sql
+			.exec<{ state: string | null; queued: number; settling: number }>(
+				`SELECT (SELECT state FROM runs WHERE run_id = ?1) AS state,
+				 EXISTS(SELECT 1 FROM queued WHERE run_id = ?1) AS queued,
+				 EXISTS(SELECT 1 FROM queued_failures WHERE run_id = ?1) AS settling`,
+				runId,
+			)
+			.one()
+		if (row.settling) {
+			throw new Error(
+				'The queued run has ended and its failure is being recorded.',
+			)
+		}
+		if (row.queued && operation === 'dispatch') {
+			throw new Error('This run is already queued for dispatch.')
+		}
+		return row
+	}
+
 	/**
 	 * Dispatch is the liveness and load probe: offline or busy answer at once;
 	 * otherwise send `run.request`, wait for accept until `acceptBy`, then
@@ -1212,8 +1263,26 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		 */
 		unattended?: true
 	}): Promise<{ outcome: DispatchOutcome; code?: string }> {
-		const now = Date.now()
 		const { lease } = input
+		const operation = input.unattended ? 'handoff' : 'dispatch'
+		// A reset can keep the socket and lose the promise sending its abort.
+		// Flush that decision before reserving a new attempt for the same ID.
+		const release = this.ctx.storage.sql
+			.exec<{ sid: string }>(
+				'SELECT sid FROM pending_aborts WHERE run_id = ?',
+				lease.runId,
+			)
+			.toArray()[0]
+		if (release) {
+			// A queued failure may finish during the send. Reject the duplicate
+			// now and recheck ownership before offering the run below.
+			this.#runAdmission(lease.runId, operation)
+			await this.#retryAbort(lease.runId, release.sid)
+			if (input.unattended && !this.#stillQueued(lease.runId, Date.now())) {
+				return { outcome: 'aborted' }
+			}
+		}
+		const now = Date.now()
 		const attempt =
 			this.ctx.storage.sql
 				.exec<{ n: number }>(
@@ -1232,14 +1301,9 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		// The run is already offered, committed, or ended here (a queue drain
 		// that restarted before deleting its row). Re-offering it would abort
 		// or overwrite the live run, and a full context must not read as busy.
-		const existing = this.ctx.storage.sql
-			.exec<{ state: string }>(
-				`SELECT state FROM runs WHERE run_id = ?`,
-				lease.runId,
-			)
-			.toArray()[0]
+		const existing = this.#runAdmission(lease.runId, operation)
 		if (
-			existing &&
+			existing.state !== null &&
 			existing.state !== 'aborted' &&
 			existing.state !== 'rejected'
 		) {
@@ -1282,7 +1346,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			record('busy')
 			return { outcome: 'busy' }
 		}
-		if (existing && isState(runDispatchState, existing.state))
+		if (existing.state !== null && isState(runDispatchState, existing.state))
 			nextState(runDispatchState, existing.state, { type: 'OFFER' })
 		this.ctx.storage.sql.exec(
 			`INSERT INTO runs (run_id, state, lease_json, deadline, accept_by,
@@ -1316,6 +1380,10 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		try {
 			// A reset loses the in-memory timer. The alarm must still release the slot.
 			await this.#ensureAlarm(input.request.acceptBy + ecpCommitGraceMs)
+			if (this.#run(lease.runId)?.state !== 'dispatched') {
+				record('aborted')
+				return { outcome: 'aborted' }
+			}
 			// The caller's base URL is the app origin (kody.codes), but the daemon
 			// only trusts the API origin it connected to.
 			const sent = await this.#send(live.ws, 'run.request', {
@@ -1348,7 +1416,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			record(timedOut ? 'timeout' : 'rejected')
 			if (timedOut) {
 				this.#markUnanswered(live.ws)
-				await this.#send(live.ws, 'run.abort', { runId: lease.runId })
+				await this.#abortOffer(live.ws, lease.runId)
 			}
 			return {
 				outcome: timedOut ? 'timeout' : 'rejected',
@@ -1364,7 +1432,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		) {
 			this.#setRunState(lease.runId, 'aborted')
 			record('aborted')
-			await this.#send(live.ws, 'run.abort', { runId: lease.runId })
+			await this.#abortOffer(live.ws, lease.runId)
 			return { outcome: 'aborted' }
 		}
 		nextState(runDispatchState, 'dispatched', { type: 'COMMIT' })
@@ -1378,7 +1446,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		).rowsWritten
 		if (committed === 0) {
 			record('aborted')
-			await this.#send(live.ws, 'run.abort', { runId: lease.runId })
+			await this.#abortOffer(live.ws, lease.runId)
 			return { outcome: 'aborted' }
 		}
 		// Hand off the queue row in the same storage turn as the commit. An
@@ -1428,6 +1496,15 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		position: number
 		expiresAt: number
 	}) {
+		const existing = this.#runAdmission(input.lease.runId, 'enqueue')
+		if (
+			!existing.queued &&
+			existing.state !== null &&
+			existing.state !== 'aborted' &&
+			existing.state !== 'rejected'
+		) {
+			throw new Error('This run has already been offered or completed.')
+		}
 		this.ctx.storage.sql.exec(
 			`INSERT INTO queued (run_id, request_json, lease_json, run_record_json,
 			   requires_json, position, expires_at, created_at)
@@ -1517,14 +1594,51 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 	}
 
-	// Release daemon capacity even after a reset lost the dispatch waiter.
-	// Keep the frames ordered on the socket that held these offers.
+	// The connection can survive an object reset. Stage each decision in the
+	// same storage turn as the state change, before waiting on the first send.
+	#abortOffer(ws: WebSocket, runId: string) {
+		const { sid } = ws.deserializeAttachment() as SocketAttachment
+		const key = `${sid}:${runId}`
+		const active = this.#abortSends.get(key)
+		if (active) return active
+		this.ctx.storage.sql.exec(
+			'INSERT OR REPLACE INTO pending_aborts (run_id, sid) VALUES (?, ?)',
+			runId,
+			sid,
+		)
+		const task = this.#send(ws, 'run.abort', { runId })
+			.then(() => {
+				// A send failure closes the socket, releasing its uncommitted holds.
+				this.#forgetAbort(runId, sid)
+			})
+			.finally(() => this.#abortSends.delete(key))
+		this.#abortSends.set(key, task)
+		return task
+	}
+
+	#forgetAbort(runId: string, sid: string) {
+		this.ctx.storage.sql.exec(
+			'DELETE FROM pending_aborts WHERE run_id = ? AND sid = ?',
+			runId,
+			sid,
+		)
+	}
+
+	#retryAbort(runId: string, sid: string) {
+		const ws = this.#socket()
+		if (!ws || (ws.deserializeAttachment() as SocketAttachment).sid !== sid) {
+			this.#forgetAbort(runId, sid)
+			return
+		}
+		return this.#abortOffer(ws, runId)
+	}
+
 	async #releaseOffers(offers: Array<{ run_id: string }>) {
 		const ws = this.#socket()
-		if (!ws) return
-		for (const { run_id } of offers) {
-			await this.#send(ws, 'run.abort', { runId: run_id })
-		}
+		if (ws)
+			await Promise.all(
+				offers.map(({ run_id }) => this.#abortOffer(ws, run_id)),
+			)
 	}
 
 	async #failAllQueued(message: string, name: string, reason: string) {
@@ -1559,7 +1673,8 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		this.ctx.storage.transactionSync(() => {
 			this.ctx.storage.sql.exec(
 				`INSERT INTO queued_failures (run_id, run_record_json, message, name, reason)
-				 SELECT run_id, run_record_json, ?, ?, ? FROM queued WHERE run_id = ?`,
+				 SELECT run_id, run_record_json, ?, ?, ? FROM queued WHERE run_id = ?
+				 ON CONFLICT(run_id) DO NOTHING`,
 				message,
 				name,
 				reason,
@@ -1598,6 +1713,9 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			)
 			.toArray()[0]
 		if (!row) return
+		// A previous version could have re-enqueued this ID while the original
+		// failure was pending. Never dispatch that copy once the alarm settles it.
+		this.ctx.storage.sql.exec('DELETE FROM queued WHERE run_id = ?', runId)
 		this.#settlingQueueFailures.add(runId)
 		try {
 			// Keep a durable wake while either record is being written.
@@ -1931,14 +2049,24 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			ecpRunReadyWindowMs,
 			now,
 		).rowsWritten
-		await this.#send(ws, marked > 0 ? 'run.start' : 'run.abort', { runId }, seq)
-		if (marked > 0) return
-		for (const run of this.#unreadyRuns(
+		if (marked > 0) {
+			await this.#send(ws, 'run.start', { runId }, seq)
+			return
+		}
+		const late = this.#unreadyRuns(
 			'run_id = ? AND ready_sid = ?',
 			runId,
 			sid,
-		)) {
-			await this.#loseRun(run)
+		)[0]
+		if (late) {
+			await this.#loseRun(late)
+			return
+		}
+		// A duplicate ready may race the start frame. A run that already
+		// started or a different, still-open offer must not be aborted.
+		const state = this.#run(runId)?.state
+		if (state !== 'committed' && state !== 'dispatched') {
+			await this.#send(ws, 'run.abort', { runId }, seq)
 		}
 	}
 
@@ -1969,8 +2097,17 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			failureReason: 'execution_context_lost',
 			errorSummary: mayHaveStarted ? lostSummary : lostBeforeStartSummary,
 		})
-		if (ended && mayHaveStarted) {
+		if (!ended) return
+		if (mayHaveStarted) {
 			await this.#finishRunRecord(run, { lost: true })
+		} else {
+			const { ready_sid } = this.ctx.storage.sql
+				.exec<{ ready_sid: string }>(
+					'SELECT ready_sid FROM runs WHERE run_id = ?',
+					run.run_id,
+				)
+				.one()
+			await this.#retryAbort(run.run_id, ready_sid)
 		}
 	}
 
@@ -3471,6 +3608,16 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	override async alarm() {
+		const pendingAborts = this.ctx.storage.sql
+			.exec<{ run_id: string; sid: string }>(
+				'SELECT run_id, sid FROM pending_aborts',
+			)
+			.toArray()
+		if (pendingAborts.length) {
+			await Promise.all(
+				pendingAborts.map(({ run_id, sid }) => this.#retryAbort(run_id, sid)),
+			)
+		}
 		const now = Date.now()
 		this.ctx.storage.sql.exec(`DELETE FROM tickets WHERE expires_at <= ?`, now)
 		this.ctx.storage.sql.exec(`DELETE FROM nonces WHERE expires_at <= ?`, now)
@@ -3509,7 +3656,6 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		for (const run of [...stale, ...unready]) {
 			await this.#loseRun(run)
 		}
-		await this.#releaseOffers(unready)
 		nextState(runDispatchState, 'dispatched', { type: 'ABORT' })
 		const abandoned = this.ctx.storage.sql
 			.exec<{ run_id: string }>(

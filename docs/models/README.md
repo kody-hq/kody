@@ -46,6 +46,12 @@ violation or an unexpected pass fails the command. Add each new configuration to
   decides whether to abort, fences pending offers on pause and retains failed
   queue entries until it writes their outcomes. Dropping each guard separately
   reproduces a stale start, a lost start or a lost outcome.
+- [Offer release](./dispatch/OfferRelease.tla) follows a retry that shares its
+  predecessor's run ID. The session records an abort for the original socket and
+  flushes it before a retry. The CLI drains verified frames already queued when
+  closing. Removing any of those three guards fails. Progress assumes that a
+  pending send and queued verification eventually run within the close budget.
+  With no fairness, both checkers report a stalled trace.
 - [Inbound storage](./inbound-storage/InboundStorage.tla) checks
   `claimSystemInboundDeliveryStorage`. The guarded model passes. Without
   checking the lease on readback, a delayed worker adopts its retry's lease.

@@ -34,10 +34,17 @@ check() {
   (cd "$work/$dir" && timeout -k 5s 60s "$checker" -workers 1 -config "$config.cfg" "$spec.tla") >"$work/log" 2>&1 || code=$?
   if [[ -n $property ]]; then
     expected=12
-    if [[ $property == 'Action property '* ]]; then expected=13; fi
+    if [[ $property == 'Action property '* || $property == 'Temporal property '* ]]; then expected=13; fi
   fi
   local message='Model checking completed. No error has been found.'
   if [[ -n $property ]]; then message="Error: $property is violated."; fi
+  if [[ $property == 'Temporal property '* ]]; then
+    message="Error: $property was violated."
+    # everystate omits the name, so require the sole property in the config.
+    if [[ $checker == everystate ]] && [[ $(grep -E '^PROPERT(Y|IES) ' "$dir/$config.cfg") == "PROPERTY ${property#Temporal property }" ]]; then
+      message='Error: Temporal properties were violated.'
+    fi
+  fi
   if [[ $code != "$expected" ]] || ! grep -Fqx "$message" "$work/log"; then
     echo "FAIL $config (exit $code, expected ${property:-success})" >&2
     cat "$work/log" >&2
@@ -86,6 +93,12 @@ check dispatch OfferRecovery OfferRecovery
 check dispatch OfferRecovery ResumeBeforeReply 'Invariant PauseIsFinal'
 check dispatch OfferRecovery ExpireLocally 'Invariant CommitDelivered'
 check dispatch OfferRecovery ResetBeforeWrite 'Invariant Recoverable'
+
+check dispatch OfferRelease OfferRelease
+check dispatch OfferRelease LostAbort 'Invariant SlotRecoverable'
+check dispatch OfferRelease LateAbort 'Invariant OwnHold'
+check dispatch OfferRelease SkipVerified 'Invariant FinalFrame'
+check dispatch OfferRelease NoFairness 'Temporal property Drained'
 
 if (( count == 0 )); then echo "Unknown model directory: $filter" >&2; exit 2; fi
 for config in */*.cfg; do

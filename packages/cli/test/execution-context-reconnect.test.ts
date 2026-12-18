@@ -58,15 +58,19 @@ async function fakeKody(maxConcurrent = 1) {
 			}, 0)
 		}
 		pushed: Promise<void> = Promise.resolve()
-		/** Signing is async; chain it so frames arrive in sequence order. */
-		push(frame: Frame) {
-			this.pushed = this.pushed.then(() => this.sign(frame))
+		/** Deliver each signed batch in one turn, in sequence order. */
+		push(...frames: Array<Frame>) {
+			this.pushed = this.pushed.then(async () => {
+				if (this.readyState !== this.OPEN) return
+				const batch = await Promise.all(frames.map((frame) => this.sign(frame)))
+				for (const data of batch)
+					this.dispatchEvent(Object.assign(new Event('message'), { data }))
+			})
 			return this.pushed
 		}
-		async sign(frame: Frame) {
-			if (this.readyState !== this.OPEN) return
+		sign(frame: Frame) {
 			this.seq += 1
-			const data = await signFrame({
+			return signFrame({
 				privateKey,
 				kid: 'srv_test',
 				payload: {
@@ -79,7 +83,6 @@ async function fakeKody(maxConcurrent = 1) {
 					body: frame.body,
 				},
 			})
-			this.dispatchEvent(Object.assign(new Event('message'), { data }))
 		}
 		override send(data = '') {
 			if (data === ecpPingFrame) {
@@ -232,6 +235,25 @@ async function startDaemon(
 		return await stopped
 	}
 	return { kody, runs, lines, stop }
+}
+
+async function acceptedOffer(
+	kody: Awaited<ReturnType<typeof fakeKody>>,
+	runId: string,
+	startAck = false,
+) {
+	await until(
+		() => kody.sockets[0]?.sentTypes().includes('hello') === true,
+		'connected',
+	)
+	const socket = kody.sockets[0]!
+	await socket.push(runFrames(runId)[0]!)
+	await until(() => socket.sentTypes().includes('run.accept'), 'accepted')
+	if (startAck) {
+		await socket.push({ t: 'run.commit', body: { runId, startAck } })
+		await until(() => socket.sentTypes().includes('run.ready'), 'ready')
+	}
+	return socket
 }
 
 test('a graceful restart uploads the final run recording before closing', async () => {
@@ -387,18 +409,8 @@ for (const startAck of [false, true]) {
 			closeSettleMs: 5_000,
 		})
 		try {
-			await until(
-				() => kody.sockets[0]?.sentTypes().includes('hello') === true,
-				'connected',
-			)
-			const socket = kody.sockets[0]!
 			const runId = 'run_in_flight'
-			await socket.push(runFrames(runId)[0]!)
-			await until(() => socket.sentTypes().includes('run.accept'), 'accepted')
-			if (startAck) {
-				await socket.push({ t: 'run.commit', body: { runId, startAck } })
-				await until(() => socket.sentTypes().includes('run.ready'), 'ready')
-			}
+			const socket = await acceptedOffer(kody, runId, startAck)
 			// Queue the heartbeat after onMessage starts and before its first
 			// awaited operation completes. The socket never emits close on its own.
 			socket.addEventListener(
@@ -418,6 +430,139 @@ for (const startAck of [false, true]) {
 			assert.deepEqual(runs.started, [runId])
 		} finally {
 			kody.sockets[0]?.drop()
+			await stop()
+		}
+	})
+
+	for (const close of ['heartbeat', 'drop']) {
+		test(`a ${frameType} queued behind another frame survives a ${close} during verification`, async (t) => {
+			t.mock.timers.enable({ apis: ['setInterval'] })
+			let pauseUpdates = 0
+			const { kody, runs, lines, stop } = await startDaemon(1, {
+				pingMs: 100,
+				closeSettleMs: 5_000,
+				onPaused: () => pauseUpdates++,
+			})
+			try {
+				const runId = 'run_queued'
+				const socket = await acceptedOffer(kody, runId, startAck)
+				pauseUpdates = 0
+				// The first frame is awaiting verification, the second has not
+				// begun processing, and both arrived before the socket closed.
+				socket.addEventListener(
+					'message',
+					() => {
+						queueMicrotask(() => {
+							if (close === 'drop') return socket.drop()
+							socket.stallClosing()
+							t.mock.timers.tick(100)
+						})
+					},
+					{ once: true },
+				)
+				await socket.push(
+					{ t: 'state.update', body: { paused: true } },
+					{ t: frameType, body: { runId } },
+				)
+				await until(
+					() =>
+						close === 'drop'
+							? lines.some((line) => line.includes('Disconnected (1006)'))
+							: runs.started.length > 0,
+					'queued verification',
+					2_000,
+				)
+				assert.equal(pauseUpdates, 0, 'skip state updates during close')
+				assert.deepEqual(runs.started, [runId])
+				assert.deepEqual(runs.aborted, [])
+			} finally {
+				kody.sockets[0]?.drop()
+				await stop()
+			}
+		})
+	}
+}
+
+test('a commit first received after close begins cannot join the queue', async (t) => {
+	t.mock.timers.enable({ apis: ['setInterval'] })
+	const { kody, runs, lines, stop } = await startDaemon(1, {
+		pingMs: 100,
+		closeSettleMs: 5_000,
+	})
+	try {
+		const runId = 'run_too_late'
+		const socket = await acceptedOffer(kody, runId)
+		const data = await socket.sign({ t: 'run.commit', body: { runId } })
+		socket.stallClosing()
+		t.mock.timers.tick(100)
+		socket.dispatchEvent(Object.assign(new Event('message'), { data }))
+		socket.drop()
+		await until(
+			() => lines.some((line) => line.includes('Disconnected (1006)')),
+			'close settled',
+			2_000,
+		)
+		assert.deepEqual(runs.started, [])
+	} finally {
+		await stop()
+	}
+})
+
+for (const interruption of [
+	'shutdown',
+	'a rejected frame',
+	'an offer abort',
+	'the close timeout',
+]) {
+	test(`a queued commit cannot start after ${interruption} during close`, async (t) => {
+		const { kody, runs, lines, stop } = await startDaemon(1, {
+			closeSettleMs: 5_000,
+		})
+		try {
+			const runId = 'run_skipped'
+			const socket = await acceptedOffer(kody, runId)
+			if (interruption === 'the close timeout') {
+				t.mock.timers.enable({ apis: ['setTimeout'] })
+				// Expire the close budget before the first verification resolves.
+				socket.addEventListener(
+					'close',
+					() => {
+						t.mock.timers.tick(5_000)
+						t.mock.timers.reset()
+					},
+					{ once: true },
+				)
+			}
+			socket.addEventListener(
+				'message',
+				() => {
+					if (interruption === 'shutdown') void stop()
+					else socket.drop()
+				},
+				{ once: true },
+			)
+			await socket.push(
+				interruption === 'an offer abort'
+					? { t: 'run.abort', body: { runId } }
+					: {
+							t: 'state.update',
+							body: {},
+							...(interruption === 'a rejected frame' ? { ts: 0 } : {}),
+						},
+				{ t: 'run.commit', body: { runId } },
+			)
+			if (interruption === 'shutdown') await stop()
+			else {
+				await until(
+					() => lines.some((line) => line.includes('Disconnected (1006)')),
+					'close settled',
+					2_000,
+				)
+			}
+			if (interruption === 'a rejected frame')
+				assert.ok(lines.some((line) => line.includes('clock_skew')))
+			assert.deepEqual(runs.started, [])
+		} finally {
 			await stop()
 		}
 	})

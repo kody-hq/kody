@@ -129,4 +129,14 @@ export const sessionDoMigrations: ReadonlyArray<DoMigration> = [
 			)`)
 		},
 	},
+	{
+		// Keep a release tied to its original socket until the frame is sent.
+		id: '0006-pending-aborts',
+		up(sql) {
+			sql.exec(`CREATE TABLE IF NOT EXISTS pending_aborts (
+				run_id TEXT PRIMARY KEY,
+				sid TEXT NOT NULL
+			)`)
+		},
+	},
 ]
