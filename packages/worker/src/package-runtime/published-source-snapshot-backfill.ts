@@ -160,6 +160,7 @@ async function rebuildPublishedSourceSnapshotFromArtifacts(input: {
 	const files = await readArtifactTreeAtCommit({
 		env: input.env,
 		repoId: source.repo_id,
+		publishSourceRoot: source.source_root,
 		commit: publishedCommit,
 	})
 	if (!files || Object.keys(files).length === 0) {

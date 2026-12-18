@@ -2,6 +2,7 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { getStagedJson } from './chunked-kv-staging.ts'
+import { ignoredDeclarationDetailLimit } from './publish-source-limits.ts'
 
 const mockModule = vi.hoisted(() => ({
 	createFileSystemSnapshot: vi.fn(),
@@ -332,6 +333,26 @@ test('runRepoChecks warns when .kodyignore hides declaration files tsconfig may 
 	const { result: kept } = await runChecks(files)
 	expect(findCheck(kept, 'typecheck')?.message).not.toContain('.kodyignore')
 	expect(findCheck(kept, 'lint')?.message).not.toContain('placeholder')
+})
+
+test('large ignored declaration sets get a summary when a typecheck could need them', async () => {
+	const files = packageFiles(manifest('generated-types'), {
+		'.kodyignore': 'generated/\n',
+		'tsconfig.json': '{}',
+	})
+	for (let i = 0; i < ignoredDeclarationDetailLimit + 10; i++)
+		files.set(`generated/${i}.d.ts`, 'export {}\n')
+	const { result } = await runChecks(files)
+	const note = findCheck(result, 'typecheck')?.message
+	expect(note).toContain(
+		`more than ${ignoredDeclarationDetailLimit} declaration files`,
+	)
+	expect(note).toContain('generated/0.d.ts')
+	files.delete('tsconfig.json')
+	const withoutConfig = await runChecks(files)
+	expect(findCheck(withoutConfig.result, 'typecheck')?.message).not.toContain(
+		'.kodyignore',
+	)
 })
 
 test('runRepoSourceWalkChecks counts .kodyignore matches for plain repos', async () => {

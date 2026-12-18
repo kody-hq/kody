@@ -40,7 +40,7 @@ export const packageCheckUploadCreateCapability = defineDomainCapability(
 		name: 'packageCheckUploadCreate',
 		contextRuns: 'allow',
 		orgPermission: 'package:read',
-		description: `Reserve an upload for packageCheck. Over the HTTP API this is \`POST /v1/packages/check-uploads\`: send the tree as the request body, a JSON object \`{ "files": { path: utf8 }, "binary_contents": { path: base64 } }\` with paths relative to the package root, with a Content-Length of at most ${maxPackageCheckUploadBytes} bytes. The API streams the body into short-lived staging without parsing it and answers \`{ upload_id }\`. Then call packageCheck({ upload_id }). An upload is deleted when its check finishes and expires after one day otherwise. Calling this capability outside the HTTP API reserves an id but uploads nothing.`,
+		description: `Reserve an upload for packageCheck. Over the HTTP API this is \`POST /v1/packages/check-uploads\`: send the tree as the request body, a JSON object \`{ "files": { path: utf8 }, "binary_contents": { path: base64 } }\` with paths relative to the package root, with a Content-Length of at most ${maxPackageCheckUploadBytes} bytes. For a Git-ignored assets directory include optional external_assets { directory, immutable, files: [{ path, bytes, sha256 }] } with relative paths and lowercase SHA-256 hex digests. Check validates this metadata without uploading asset bytes. The API streams the body into short-lived staging without parsing it and answers \`{ upload_id }\`. Then call packageCheck({ upload_id }). An upload is deleted when its check finishes and expires after one day otherwise. Calling this capability outside the HTTP API reserves an id but uploads nothing.`,
 		keywords: ['package', 'check', 'upload', 'publish', 'dry run'],
 		readOnly: false,
 		idempotent: false,
@@ -77,7 +77,7 @@ export const packageCheckCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:read',
 		description:
-			'Dry-run git-push publish without saving, pushing or publishing. Upload first (`POST /v1/packages/check-uploads`, packageCheckUploadCreate), then pass upload_id. Returns { status: "dispatched", workflow_id }; poll packageRunResult({ workflow_id }) to terminal status (progress shows phase and chunk counts). Cancel with workflowRunCancel. Checks the tree after .kodyignore, runs publish checks and builds all publish artifacts in throwaway isolates. Does not clone Artifacts: the real publish clone downloads tracked files before ignore rules and has a separate 20 MiB limit. ok: false exposes publish refusals in checks; errored means Kody infrastructure failed. Reusing an active upload returns its existing run. Used by `kody dev check`.',
+			'Dry-run git-push publish without saving, pushing or publishing. Upload first (`POST /v1/packages/check-uploads`, packageCheckUploadCreate), then pass upload_id. Returns { status: "dispatched", workflow_id }; poll packageRunResult({ workflow_id }) to terminal status (progress shows phase and chunk counts). Cancel with workflowRunCancel. Checks the tree after .kodyignore, runs publish checks and builds all publish artifacts in throwaway isolates. A real publish also checks the Git ref and history, applying .kodyignore before fetching source blobs. ok: false exposes publish refusals in checks; errored means Kody infrastructure failed. Reusing an active upload returns its existing run. Used by `kody dev check`.',
 		keywords: [
 			'package',
 			'check',

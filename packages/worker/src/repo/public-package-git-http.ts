@@ -68,6 +68,11 @@ import {
 	decodeGitRequestBody,
 	proxyPlainRepoReceivePack,
 } from '#worker/repo/plain-repo-git-http.ts'
+import {
+	readStreamWithCap,
+	shallowDiscoveryResponse,
+	streamPrefixThenReader,
+} from './upload-pack-stream.ts'
 import { decidePackagePushRef } from '#worker/repo/package-push-ref-policy.ts'
 import {
 	outboundTimeoutMs,
@@ -729,69 +734,6 @@ function shouldNormalizeUploadPackNegotiation(
 	}
 }
 
-async function readStreamWithCap(
-	stream: ReadableStream<Uint8Array> | null,
-	cap: number,
-): Promise<
-	| { kind: 'complete'; bytes: Uint8Array }
-	| {
-			kind: 'overflow'
-			prefix: Uint8Array
-			reader: ReadableStreamDefaultReader<Uint8Array>
-	  }
-> {
-	if (!stream) return { kind: 'complete', bytes: new Uint8Array() }
-	const reader = stream.getReader()
-	const chunks: Array<Uint8Array> = []
-	let size = 0
-	for (;;) {
-		const { done, value } = await reader.read()
-		if (done) break
-		if (!value || value.byteLength === 0) continue
-		chunks.push(value)
-		size += value.byteLength
-		if (size > cap) {
-			return { kind: 'overflow', prefix: concatChunks(chunks, size), reader }
-		}
-	}
-	return { kind: 'complete', bytes: concatChunks(chunks, size) }
-}
-
-function concatChunks(chunks: Array<Uint8Array>, size: number) {
-	const bytes = new Uint8Array(size)
-	let offset = 0
-	for (const chunk of chunks) {
-		bytes.set(chunk, offset)
-		offset += chunk.byteLength
-	}
-	return bytes
-}
-
-function streamPrefixThenReader(
-	prefix: Uint8Array,
-	reader: ReadableStreamDefaultReader<Uint8Array>,
-) {
-	let sentPrefix = false
-	return new ReadableStream<Uint8Array>({
-		async pull(controller) {
-			if (!sentPrefix) {
-				sentPrefix = true
-				if (prefix.byteLength > 0) controller.enqueue(prefix)
-				return
-			}
-			const { done, value } = await reader.read()
-			if (done) {
-				controller.close()
-				return
-			}
-			if (value && value.byteLength > 0) controller.enqueue(value)
-		},
-		cancel(reason) {
-			return reader.cancel(reason)
-		},
-	})
-}
-
 async function proxyArtifactsUploadPack(input: {
 	target: ProxiedGitTarget
 	request: Request
@@ -852,6 +794,9 @@ async function proxyArtifactsUploadPack(input: {
 	}
 
 	const responseHeaders = filterProxiedResponseHeaders(upstream.headers)
+	if (requestSummary.shallowDiscovery) {
+		return shallowDiscoveryResponse(upstream, responseHeaders)
+	}
 	if (!shouldNormalizeUploadPackNegotiation(requestSummary)) {
 		return new Response(upstream.body, {
 			status: upstream.status,

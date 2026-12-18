@@ -44,7 +44,7 @@ import {
 	type RepoCheckStep,
 } from './isolated-runner-limit-message.ts'
 import { normalizeRepoWorkspacePath } from './manifest.ts'
-import { isTypeDeclarationFilePath } from '#worker/package-runtime/static-kody-imports.ts'
+import { noteIgnoredDeclaration } from './publish-source-limits.ts'
 import { partitionKodyIgnoredFiles } from './kodyignore.ts'
 import {
 	publishSizeHints,
@@ -114,7 +114,9 @@ export type PublishWorkTree = {
 export function publishWorkIgnoredDeclarationFiles(
 	ignoredPaths: Iterable<string>,
 ) {
-	return [...ignoredPaths].filter((path) => isTypeDeclarationFilePath(path))
+	const declarations: Array<string> = []
+	for (const path of ignoredPaths) noteIgnoredDeclaration(declarations, path)
+	return declarations
 }
 
 /** Applies the package's `.kodyignore` before a tree is staged. */
@@ -135,7 +137,7 @@ export function createPublishWorkTree(input: {
 
 /**
  * Stage a file tree in KV for publish work isolates. Publish snapshots can be
- * up to the Artifacts pack ceiling, past one KV value, so it is chunked.
+ * exceed one KV value, so the retained files are chunked.
  */
 export async function stagePublishWorkFiles(input: {
 	kv: KVNamespace
@@ -472,10 +474,10 @@ export type ExternalRefCloneRequest = {
 	userId: OwnerId
 	source: EntitySourceRow
 	commit: string
-	/** Branch to clone instead of the default branch; `expectedHead` is its tip. */
+	/** Branch to resolve instead of the default branch; `expectedHead` is its tip. */
 	branch?: string
 	expectedHead?: string | null
-	/** Published commit to test ancestry against before the clone is dropped. */
+	/** Published commit to test ancestry against. */
 	previousCommit: string | null
 }
 
@@ -487,7 +489,7 @@ export type ExternalRefCloneResult = {
 	phaseTimings: PublishPhaseTimings
 }
 
-/** Clone + collect (`.kodyignore` applied), run wherever the runner runs it. */
+/** Read a pinned tree with `.kodyignore` applied. */
 export type ExternalRefCloneFiles = (
 	request: ExternalRefCloneRequest,
 ) => Promise<{

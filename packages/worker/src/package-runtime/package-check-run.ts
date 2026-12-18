@@ -260,6 +260,9 @@ export async function runPackageCheckWorkflow(input: {
 				sourceRoot: '',
 				baseUrl: params.base_url,
 				expectedPackageScope: params.owner_scope,
+				...(prepared.externalAssetDirectory
+					? { externalAssetDirectory: prepared.externalAssetDirectory }
+					: {}),
 				...(existing ? { sourceId: existing.source.id } : {}),
 				...(prepared.artifactStagingKey
 					? { deferBundleCheckToRebuild: true }
@@ -297,6 +300,9 @@ export async function runPackageCheckWorkflow(input: {
 					userId,
 					baseUrl: params.base_url,
 					expectedPackageScope: params.owner_scope,
+					...(prepared.externalAssetDirectory
+						? { externalAssetDirectory: prepared.externalAssetDirectory }
+						: {}),
 					...(existing
 						? {
 								rootPackageId: existing.packageId,

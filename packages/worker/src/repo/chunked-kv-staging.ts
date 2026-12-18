@@ -1,6 +1,6 @@
 /**
  * Short-lived KV staging for values larger than one KV value. Publish trees
- * are capped at the 32 MiB Artifacts pack ceiling, and their JSON encoding
+ * are capped at the 32 MiB retained snapshot ceiling, and their JSON encoding
  * can be larger still, past the 25 MiB KV value limit. Every staged value is
  * written as byte chunks under a small manifest at `key`, so a value of any
  * size round-trips and readers never need a second format.

@@ -350,15 +350,29 @@ test('approve-publish resolves HEAD, missing published, and missing HEAD diffs',
 		fromListingSnapshot: boolean
 	}> => ({
 		files:
-			input.commit === publishedCommit ? { 'README.md': '# published\n' } : {},
+			input.commit === publishedCommit
+				? {
+						'README.md': '# published\n',
+						'packages/nested/.kodyignore': 'art/',
+						'packages/nested/art/old.png': 'ignored snapshot input',
+					}
+				: {},
 		fromListingSnapshot: false,
 	})
 	mockModule.writablePackage = unlockedPackage
-	mockModule.getEntitySourceById.mockResolvedValue(sourceRow(publishedCommit))
+	mockModule.getEntitySourceById.mockResolvedValue({
+		...sourceRow(publishedCommit),
+		source_root: '/packages/nested',
+	})
 	mockModule.loadPublicTreeFiles.mockImplementation(publishedReadmeTree)
 	mockModule.readArtifactTreeAtCommit.mockImplementation(
 		async (input: { commit: string }): Promise<Record<string, string>> =>
-			input.commit === pendingCommit ? { 'README.md': '# head\n' } : {},
+			input.commit === pendingCommit
+				? {
+						'README.md': '# head\n',
+						'packages/nested/.kodyignore': 'art/',
+					}
+				: {},
 	)
 
 	const fromArtifacts = await loadApproveOk(pendingCommit)
@@ -370,8 +384,12 @@ test('approve-publish resolves HEAD, missing published, and missing HEAD diffs',
 			patch: expect.stringContaining('+# head'),
 		},
 	])
-	expect(mockModule.readArtifactTreeAtCommit).toHaveBeenCalledWith(
-		expect.objectContaining({ repoId: 'repo-1', commit: pendingCommit }),
+	expect(mockModule.readArtifactTreeAtCommit).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			repoId: 'repo-1',
+			commit: pendingCommit,
+			publishSourceRoot: '/packages/nested',
+		}),
 	)
 
 	mockModule.readArtifactTreeAtCommit.mockRejectedValue(

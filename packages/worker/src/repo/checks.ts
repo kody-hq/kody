@@ -106,9 +106,15 @@ import { validateRequiredPackageDocs } from './required-package-docs.ts'
 import { validatePackageSkills } from '#worker/package-registry/package-skills.ts'
 import {
 	cloudBuildRuntimeSourceTooLargeMessage,
-	publishSourceSizeLimitBuildAdvice,
 	type RepoCheckStep,
 } from './isolated-runner-limit-message.ts'
+import {
+	ignoredDeclarationDetailLimit,
+	noteIgnoredDeclaration,
+	publishSourceLimitMessage,
+	repoChecksSourceMaxFiles,
+	repoChecksSourceMaxTotalBytes,
+} from './publish-source-limits.ts'
 import { publishSizeHints } from './publish-size-hints.ts'
 import {
 	credentialNeedKeyNotes,
@@ -241,15 +247,10 @@ const repoChecksSyntheticTsconfigPath = 'tsconfig.json'
 const repoChecksSyntheticTsconfigExtendsPath =
 	'./.__kody_repo_tsconfig_base__.json'
 
-/**
- * Publish checks materialize the whole source root in memory before bundling
- * and typechecking, so the walk is capped to keep a single check run within
- * Durable Object CPU/memory limits. The caps are intentionally larger than
- * the execution-path caps in `repo-kody-execution.ts` (250 files / 2 MiB)
- * because published packages may ship assets alongside runtime code.
- */
-export const repoChecksSourceMaxFiles = 2_000
-export const repoChecksSourceMaxTotalBytes = 15 * 1024 * 1024
+export {
+	repoChecksSourceMaxFiles,
+	repoChecksSourceMaxTotalBytes,
+} from './publish-source-limits.ts'
 /**
  * Most runtime source, reachable from the entry points, that Kody cloud will
  * try to build. Checked before any build step. A build made with
@@ -1380,15 +1381,24 @@ function formatKodyIgnoredDeclarationNote(input: {
 	const hasTsconfig = Object.keys(input.sourceFiles).some((path) =>
 		/(?:^|\/)tsconfig(?:\.[^/]*)?\.json$/.test(path),
 	)
+	const references = hasTsconfig
+		? []
+		: Object.entries(input.sourceFiles).filter(
+				([sourcePath, source]) =>
+					scannableModuleFilePattern.test(sourcePath) &&
+					source.includes('/// <reference'),
+			)
+	if (!hasTsconfig && !references.length) return null
+	if (input.ignored.length > ignoredDeclarationDetailLimit) {
+		return (
+			`Warning: \`.kodyignore\` excludes more than ${ignoredDeclarationDetailLimit} declaration files, including \`${input.ignored[0]}\`. ` +
+			'The typecheck runs without them. Keep any declarations needed by `tsconfig.json` or a `/// <reference>` by adding negations to `.kodyignore`.'
+		)
+	}
 	const referenced = input.ignored.filter((path) => {
 		if (hasTsconfig) return true
 		const fileName = path.split('/').pop() ?? path
-		return Object.entries(input.sourceFiles).some(
-			([sourcePath, source]) =>
-				scannableModuleFilePattern.test(sourcePath) &&
-				source.includes('/// <reference') &&
-				source.includes(fileName),
-		)
+		return references.some(([, source]) => source.includes(fileName))
 	})
 	if (referenced.length === 0) return null
 	const shown = referenced
@@ -1930,42 +1940,24 @@ export async function runRepoChecks(input: {
 	]
 	const sourceWalk = await (async () => {
 		const collected: Record<string, string> = {}
-		const sourceSizeLimitAdvice = `List files publish does not need in \`.kodyignore\` next to package.json or remove them from git. ${publishSourceSizeLimitBuildAdvice}`
-
 		let fileCount = 0
 		let totalBytes = 0
 		for await (const [path, content, fileBytes] of workspaceFilesForSnapshot({
 			workspace: input.workspace,
 			root: sourceRoot,
-			onKodyIgnored: (path) => {
-				if (isTypeDeclarationFilePath(path)) {
-					kodyIgnoredDeclarationFiles.push(path)
-				}
-			},
+			onKodyIgnored: (path) =>
+				noteIgnoredDeclaration(kodyIgnoredDeclarationFiles, path),
 		})) {
 			fileCount++
 			totalBytes += fileBytes
-			if (fileCount > repoChecksSourceMaxFiles) {
-				return {
-					ok: false as const,
-					message: `Repo checks aborted: source root "${sourceRoot || '/'}" contains at least ${fileCount} files, over the ${repoChecksSourceMaxFiles}-file publish check limit. ${sourceSizeLimitAdvice}`,
-				}
-			}
-			if (fileBytes > maxRepoSourceFileBytes) {
-				return {
-					ok: false as const,
-					message: `Repo checks aborted: ${buildRepoLargeFileMessage({
-						path,
-						byteLength: fileBytes,
-					})} ${sourceSizeLimitAdvice}`,
-				}
-			}
-			if (totalBytes > repoChecksSourceMaxTotalBytes) {
-				return {
-					ok: false as const,
-					message: `Repo checks aborted: source root "${sourceRoot || '/'}" reached ${totalBytes} bytes, over the ${repoChecksSourceMaxTotalBytes}-byte (${Math.round(repoChecksSourceMaxTotalBytes / (1024 * 1024))} MiB) publish check limit. ${sourceSizeLimitAdvice}`,
-				}
-			}
+			const message = publishSourceLimitMessage({
+				sourceRoot,
+				path,
+				fileBytes,
+				fileCount,
+				totalBytes,
+			})
+			if (message) return { ok: false as const, message }
 			collected[path] = content
 		}
 		// Reachable runtime source is at most the whole tree, so most packages

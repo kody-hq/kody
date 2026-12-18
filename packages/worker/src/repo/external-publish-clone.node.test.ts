@@ -3,6 +3,7 @@ import { Inflate } from 'pako'
 import { expect, test, vi } from 'vitest'
 import { isWorkspaceSqliteTooBigMessage } from './external-publish-clone.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 const gitMocks = vi.hoisted(() => ({
@@ -215,6 +216,27 @@ test('releaseGitObjects warms the path cache before dropping .git', async () => 
 	])
 })
 
+test('a stalled Git-only clone fails at the Git deadline', async () => {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+	try {
+		gitMocks.clone.mockImplementationOnce(() => new Promise(() => {}))
+		const result = cloneExternalPublishWorkspace({
+			remote:
+				'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+			token: 'art_token',
+			branch: 'main',
+			checkoutCommit: 'commit-head',
+		}).catch((error: unknown) => error)
+		await vi.advanceTimersByTimeAsync(outboundTimeoutMs.git)
+		expect(await result).toMatchObject({
+			name: 'DeadlineExceededError',
+			label: 'git.clone',
+		})
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
 test('collectFiles refuses trees over the publish snapshot ceiling', async () => {
 	const { externalPublishSnapshotMaxTotalBytes } =
 		await import('./external-publish-clone.ts')
@@ -232,7 +254,7 @@ test('collectFiles refuses trees over the publish snapshot ceiling', async () =>
 	const failure = await cloned.collectFiles().catch((error: unknown) => error)
 	expect(failure).toBeInstanceOf(McpCallerError)
 	expect(getErrorMessage(failure)).toMatch(
-		/^packagePublishExternalPush refused to materialize this package tip: .* over the 32 MiB publish snapshot limit .* then push and publish again\./,
+		/^packagePublishExternalPush refused to materialize this package tip: .* over the 32 MiB publish snapshot limit\. .* then push and publish again\./,
 	)
 	expect(getErrorMessage(failure)).toContain(
 		`${externalPublishSnapshotMaxTotalBytes + 1} bytes`,
@@ -251,6 +273,7 @@ test('collectFiles skips .kodyignore matches before reading or counting them', a
 	gitMocks.listFiles.mockResolvedValueOnce([
 		'package.json',
 		'.kodyignore',
+		'__proto__',
 		'fixtures/big.bin',
 		'src/index.ts',
 	])
@@ -262,6 +285,7 @@ test('collectFiles skips .kodyignore matches before reading or counting them', a
 	})
 	await cloned.filesystem.writeFile('/repo/package.json', '{"name":"@kody/x"}')
 	await cloned.filesystem.writeFile('/repo/.kodyignore', 'fixtures/\n')
+	await cloned.filesystem.writeFile('/repo/__proto__', 'tracked file')
 	await cloned.filesystem.writeFile('/repo/src/index.ts', 'export {}\n')
 	await cloned.filesystem.writeFileBytes(
 		'/repo/fixtures/big.bin',
@@ -271,6 +295,7 @@ test('collectFiles skips .kodyignore matches before reading or counting them', a
 		files: {
 			'package.json': '{"name":"@kody/x"}',
 			'.kodyignore': 'fixtures/\n',
+			['__proto__']: 'tracked file',
 			'src/index.ts': 'export {}\n',
 		},
 		ignoredPaths: ['fixtures/big.bin'],
@@ -397,7 +422,8 @@ test('a shallow clone deepens until it reaches the requested commit and the ance
 	let fetches = 0
 	gitMocks.fetch.mockImplementation(async (args) => {
 		fetches += 1
-		if (fetches >= 2) await promiseFs(args.fs).unlink('/repo/.git/shallow')
+		if (fetches < 2)
+			await promiseFs(args.fs).writeFile('/repo/.git/shallow', 'boundary\n')
 	})
 	gitMocks.readCommit.mockImplementation(async () => {
 		if (fetches === 0) throw new Error('not found')
@@ -413,7 +439,11 @@ test('a shallow clone deepens until it reaches the requested commit and the ance
 	})
 	expect(gitMocks.fetch).toHaveBeenCalledTimes(1)
 	expect(gitMocks.fetch).toHaveBeenLastCalledWith(
-		expect.objectContaining({ ref: 'main', singleBranch: true, depth: 16 }),
+		expect.objectContaining({
+			ref: 'commit-head',
+			singleBranch: true,
+			depth: 16,
+		}),
 	)
 	await expect(
 		cloned.isAncestorCommit({
@@ -567,7 +597,7 @@ test('a pinned fetch of the tip past the clone limit is the same caller error as
 	expect(request.headers.authorization).toMatch(/^Basic /)
 })
 
-test('an older pinned commit past the clone limit falls back to the branch clone', async () => {
+test('a Git-only remote cannot evade the pack limit by deepening from a newer tip', async () => {
 	const { externalPublishCloneMaxResponseBytes } =
 		await import('./external-publish-clone.ts')
 	gitMocks.clone.mockClear()
@@ -596,15 +626,13 @@ test('an older pinned commit past the clone limit falls back to the branch clone
 			},
 		}),
 	}))
-	gitMocks.clone.mockImplementationOnce(async () => {
-		throw new Error('branch clone reached')
-	})
 	const failure = await cloneExternalPublishWorkspace({
 		remote: 'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
 		token: 'art_token',
 		branch: 'main',
 		checkoutCommit: 'b'.repeat(40),
 	}).catch((error: unknown) => error)
-	expect(gitMocks.clone).toHaveBeenCalledTimes(1)
-	expect(getErrorMessage(failure)).toContain('branch clone reached')
+	expect(gitMocks.clone).not.toHaveBeenCalled()
+	expect(failure).toBeInstanceOf(McpCallerError)
+	expect(getErrorMessage(failure)).toContain('over the publish clone limit')
 })

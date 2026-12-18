@@ -42,13 +42,17 @@ plus lexical), and its `Capability[]`.
      counterparts.
 
    [`capability-manifest.generated.d.mts`](../../packages/worker/src/mcp/capabilities/capability-manifest.generated.d.mts)
-   declares the index, detail and assembled manifest types. Run
-   `npm run capabilities:manifest` after any builtin change;
-   `capability-manifest.node.test.ts` fails on drift.
+   declares the index, detail and assembled manifest types.
+   [`capability-manifest-module.ts`](../../packages/worker/src/capability-manifest-module.ts)
+   loads the slices, and
+   [`generated-capability-manifest.d.ts`](../../packages/worker/src/generated-capability-manifest.d.ts)
+   declares their module exports. Run `npm run capabilities:manifest` after any
+   builtin change; `capability-manifest.node.test.ts` fails on drift.
 
 5. **`registry.ts`**: `getStaticCapabilityIndexRegistry()` memoizes the index
    registry per isolate. `getCapabilityRegistryForContext()` builds on that
-   index, merges configured MCP client server capabilities and applies
+   index, uses `buildCapabilityRegistryFromIndex()` to merge configured MCP
+   client server capabilities, and applies
    [role, permission and flag filtering](../../packages/worker/src/mcp/capabilities/access-control.ts).
    Search loads schema and type details as needed with
    `loadBuiltinCapabilityDetail()`. Use `getStaticRegistry()` when full
@@ -57,6 +61,7 @@ plus lexical), and its `Capability[]`.
    load the implementation domain on dispatch.
 
 Extra domains merge via
+`buildCapabilityRegistryFromIndex(indexDomains, extraDomains)` or
 `buildCapabilityRegistry([...builtinDomains, ...extraDomains])` (snapshot at
 deploy). MCP client servers become `mcp:<server>` domains from
 `mcp_server_settings` and hub snapshots
@@ -252,8 +257,10 @@ domain when it fits; add one for a new system boundary (`calendar/`, `email/`,
    [`capability-manifest-module.ts`](../../packages/worker/src/capability-manifest-module.ts).
 4. Add the detail module to
    [`generated-capability-manifest.d.ts`](../../packages/worker/src/generated-capability-manifest.d.ts)
-   and the origin, platform and runtime Wrangler module allowlists. Run
-   `npm run capabilities:manifest`.
+   and the origin, platform and runtime Wrangler module allowlists. Add its
+   filename to `committedGeneratedEsModuleNames` in
+   [`tools/worker-additional-module-allowlist.ts`](../../tools/worker-additional-module-allowlist.ts)
+   and run `npm run capabilities:manifest`.
 5. Add the implementation module to the coverage map in
    [`builtin-domains-lazy.node.test.ts`](../../packages/worker/src/mcp/capabilities/builtin-domains-lazy.node.test.ts).
 

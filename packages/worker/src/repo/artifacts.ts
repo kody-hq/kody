@@ -10,6 +10,7 @@ import {
 	runArtifactsGitWithRetry,
 	wrapArtifactsGitHttpError,
 } from './artifacts-git-retry.ts'
+import type { ArtifactObjectReader } from './artifact-objects.ts'
 import type { EntityKind } from './types.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
 import {
@@ -60,6 +61,8 @@ export type ArtifactRepoInfo = {
 }
 
 export type ArtifactRepoHandle = {
+	/** Present on native Artifacts repos. REST and local Git remotes only support smart HTTP. */
+	objects?: ArtifactObjectReader & Disposable
 	info(): Promise<ArtifactRepoInfo | null>
 	createToken(scope?: 'write' | 'read', ttl?: number): Promise<ArtifactToken>
 	listTokens?(): Promise<Array<ArtifactStoredToken>>
@@ -288,6 +291,9 @@ function adaptNativeRepoHandle(
 	restRepo?: ArtifactRepoHandle,
 ): ArtifactRepoHandle {
 	return {
+		...(typeof repo.readTree === 'function'
+			? { objects: repo as ArtifactsRepo & ArtifactObjectReader }
+			: {}),
 		info: async () => {
 			if (restRepo) {
 				const info = await restRepo.info()

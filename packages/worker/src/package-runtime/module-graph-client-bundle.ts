@@ -25,7 +25,7 @@ import {
 import {
 	buildPackageAppClientModuleName,
 	clientModuleHashLength,
-} from './package-app-client-module-name.ts'
+} from '@kody-internal/shared/package-app-client-module-name.ts'
 import {
 	assertNoPlatformSuppliedNodeModules,
 	createNodeModulesResolutionPlugin,

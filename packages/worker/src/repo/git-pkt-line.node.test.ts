@@ -180,7 +180,12 @@ test('summarizeUploadPackRequest reads ack mode, done, and haves from the first 
 		encodeGitFlushPkt()
 	expect(
 		summarizeUploadPackRequest(new TextEncoder().encode(detailed)),
-	).toEqual({ ackMode: 'detailed', hasDone: false, hasHaves: true })
+	).toEqual({
+		ackMode: 'detailed',
+		hasDone: false,
+		hasHaves: true,
+		shallowDiscovery: false,
+	})
 
 	const multiWithDone =
 		encodeGitPktLine(`want ${otherOid} multi_ack side-band-64k\n`) +
@@ -188,7 +193,12 @@ test('summarizeUploadPackRequest reads ack mode, done, and haves from the first 
 		encodeGitPktLine('done\n')
 	expect(
 		summarizeUploadPackRequest(new TextEncoder().encode(multiWithDone)),
-	).toEqual({ ackMode: 'multi', hasDone: true, hasHaves: false })
+	).toEqual({
+		ackMode: 'multi',
+		hasDone: true,
+		hasHaves: false,
+		shallowDiscovery: false,
+	})
 
 	const single =
 		encodeGitPktLine(`want ${otherOid} side-band-64k\n`) +
@@ -199,11 +209,13 @@ test('summarizeUploadPackRequest reads ack mode, done, and haves from the first 
 		ackMode: 'single',
 		hasDone: false,
 		hasHaves: true,
+		shallowDiscovery: false,
 	})
 	expect(summarizeUploadPackRequest(new Uint8Array([0xff, 0xfe]))).toEqual({
 		ackMode: 'single',
 		hasDone: false,
 		hasHaves: false,
+		shallowDiscovery: false,
 	})
 })
 

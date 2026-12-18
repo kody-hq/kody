@@ -27,6 +27,10 @@ import {
 	type TrackedFileSize,
 } from './publish-clone-pack-scan.ts'
 import { formatBytes, formatHintList } from './publish-size-hints.ts'
+import {
+	buildExternalPublishSnapshotTooLargeMessage,
+	externalPublishSnapshotMaxTotalBytes,
+} from './publish-source-limits.ts'
 import { publishSourceSizeLimitBuildAdvice } from './isolated-runner-limit-message.ts'
 import type { RepoPublishWorkspace } from './external-publish.ts'
 import type { PublishGitNoteFileSystem } from './publish-git-notes.ts'
@@ -42,14 +46,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-/**
- * Clone / checkout for `packagePublishExternalPush` must not use the
- * RepoSession Durable Object SQL workspace. isomorphic-git writes the whole
- * packfile as one blob. Interactive RepoSession workspaces spill those
- * objects to `REPO_SESSION_BLOBS`. External publish stays on an ephemeral
- * in-memory FS so it never depends on that Durable Object workspace
- * (Artifacts packs are already capped ~32 MiB).
- */
+/** Permanent: local Git remotes have no Artifacts object binding. */
 const externalPublishWorkspaceDir = '/repo'
 
 /**
@@ -62,12 +59,10 @@ const maxShallowDeepenDepth = 4096
 /** git's "infinite" depth. */
 const fullHistoryDepth = 2_147_483_647
 
-/**
- * Published-source snapshot collected from the ephemeral clone. Matches the
- * Artifacts pack ceiling so collectFiles fails closed with an actionable
- * message instead of buffering a tree that will OOM the isolate.
- */
-export const externalPublishSnapshotMaxTotalBytes = 32 * 1024 * 1024
+export {
+	buildExternalPublishSnapshotTooLargeMessage,
+	externalPublishSnapshotMaxTotalBytes,
+} from './publish-source-limits.ts'
 
 /**
  * isomorphic-git holds several copies of the pack while it indexes a clone,
@@ -106,26 +101,6 @@ export type ExternalPublishCloneResult = {
 	}>
 }
 
-export function buildExternalPublishSnapshotTooLargeMessage(input: {
-	totalBytes: number
-	limitBytes: number
-	fileCount: number
-	largest?: Array<TrackedFileSize>
-}) {
-	const limitMiB = input.limitBytes / (1024 * 1024)
-	const largest = input.largest?.length
-		? ` The largest files in it: ${formatHintList(input.largest)}.`
-		: ''
-	return (
-		`packagePublishExternalPush refused to materialize this package tip: ` +
-		`the checked-out tree reached ${formatBytes(input.totalBytes)} (${input.totalBytes} bytes) after ${input.fileCount} file(s), ` +
-		`over the ${limitMiB} MiB publish snapshot limit (same ceiling as Artifacts ` +
-		`packs).${largest} List files publish does not need in \`.kodyignore\` ` +
-		`next to package.json, or remove them from git, then push and publish again. ` +
-		publishSourceSizeLimitBuildAdvice
-	)
-}
-
 function buildExternalPublishCloneTooLargeMessage(input: {
 	branch: string
 	commit: string
@@ -140,14 +115,11 @@ function buildExternalPublishCloneTooLargeMessage(input: {
 		`packagePublishExternalPush stopped cloning ${input.branch} for commit ` +
 		`${input.commit.slice(0, 7)}: the tracked files at the tip of ${input.branch} ` +
 		`download as at least ${input.responseBytes} bytes, ` +
-		`${publishCloneLimitPhrase} of ${formatBytes(input.limitBytes)}. The clone ` +
-		`downloads every file git tracks at the branch tip, and \`.kodyignore\` applies ` +
-		`only after the clone, so remove large files from git to shrink it.${largest} ` +
+		`${publishCloneLimitPhrase} of ${formatBytes(input.limitBytes)}. On a Git-only remote ` +
+		`\`.kodyignore\` applies only after the clone.${largest} ` +
 		`List the largest tracked files on ${input.branch} with ` +
 		`\`git ls-tree -r -l ${shellQuote(input.branch)} | sort -k4 -n | tail\`. ` +
-		`Run \`git rm --cached <path>\` for files the package does not need, add them ` +
-		`to \`.gitignore\`, and host large media outside the repo, then push and ` +
-		`publish again. ` +
+		'Use the Artifacts binding to publish without downloading the entire pack. ' +
 		publishSourceSizeLimitBuildAdvice
 	)
 }
@@ -218,7 +190,7 @@ async function collectPublishWorkspaceFiles(input: {
 					),
 					sourceRoot: input.sourceRoot,
 				})
-	const files: Record<string, string> = {}
+	const files: Record<string, string> = Object.create(null)
 	const ignoredPaths: Array<string> = []
 	let totalBytes = 0
 	for (const relative of await input.listFiles()) {
@@ -443,20 +415,11 @@ async function fetchPinnedCommitIntoWorkspace(input: {
 		throw new PinnedFetchUnsupportedError('response carried no pack')
 	}
 	const reader = createPinnedPackReader()
-	try {
-		for await (const chunk of input.readBody(response.body)) reader.push(chunk)
-	} catch (error) {
-		// The branch clone caps only the tip download and deepens without a
-		// cap, so an older commit over the limit can still publish that way.
-		if (error instanceof McpCallerError && input.commit !== tip) {
-			throw new PinnedFetchUnsupportedError('older commit over clone limit')
-		}
-		throw error
-	}
+	for await (const chunk of input.readBody(response.body)) reader.push(chunk)
 	const { pack, shallows } = reader.finish()
 
 	await git.init({ fs: input.fs, dir: input.dir, defaultBranch: input.branch })
-	// Later deepening fetches the branch through the `origin` refspec.
+	// Later deepening reuses origin but requests the same commit by SHA.
 	await git.addRemote({
 		fs: input.fs,
 		dir: input.dir,
@@ -482,13 +445,27 @@ async function fetchPinnedCommitIntoWorkspace(input: {
 	return tip
 }
 
-/** Clone and check out a publish commit in an ephemeral, in-memory workspace. */
-export async function cloneExternalPublishWorkspace(input: {
+type ExternalPublishCloneInput = {
 	remote: string
 	token: string
 	branch: string
 	checkoutCommit: string
-}): Promise<ExternalPublishCloneResult> {
+}
+
+/** Share one deadline across Git discovery, pinned fetch and branch fallback
+ * for publish, approval comparisons and snapshot recovery. */
+export function cloneExternalPublishWorkspace(
+	input: ExternalPublishCloneInput,
+) {
+	return withDeadline(
+		{ label: 'git.clone', timeoutMs: outboundTimeoutMs.git },
+		() => cloneIntoMemory(input),
+	)
+}
+
+async function cloneIntoMemory(
+	input: ExternalPublishCloneInput,
+): Promise<ExternalPublishCloneResult> {
 	const auth = buildArtifactsGitAuth({ token: input.token })
 	const authenticatedRemote = buildAuthenticatedArtifactsRemote({
 		remote: input.remote,
@@ -570,6 +547,7 @@ export async function cloneExternalPublishWorkspace(input: {
 		}
 	}
 
+	const fetchedByCommit = workspace !== null
 	if (!workspace) {
 		try {
 			workspace = await runArtifactsGitWithRetry(async () => {
@@ -629,6 +607,26 @@ export async function cloneExternalPublishWorkspace(input: {
 		}
 	}
 	const clonedWorkspace = workspace
+	// Each replacement pack must include the original history, even when
+	// the branch moves. Branch-only clones start from the tip they cloned.
+	const historyTip = fetchedByCommit ? input.checkoutCommit : headCommit
+
+	// Git-only remotes may resend the entire tree on each deepen.
+	const boundedHistoryHttp: typeof http = {
+		async request(request) {
+			const response = await http.request(request)
+			if (
+				response.body &&
+				new URL(request.url).pathname.endsWith('/git-upload-pack')
+			) {
+				response.body = scanUploadPackBody(
+					createUploadPackScanner({ Inflate }),
+					response.body,
+				)
+			}
+			return response
+		},
+	}
 
 	const shallowFile = `${dir}/.git/shallow`
 	const isShallow = async () => {
@@ -660,6 +658,12 @@ export async function cloneExternalPublishWorkspace(input: {
 						Math.max(fetchedDepth * 2, firstShallowDeepenDepth),
 						maxShallowDeepenDepth,
 					)
+		// Fetch a self-contained replacement pack. Keep the index and the
+		// checkout, but send no haves or shallows from the previous round.
+		const packDir = `${dir}/.git/objects/pack`
+		await clonedWorkspace.filesystem.rm(packDir, { recursive: true })
+		await clonedWorkspace.filesystem.mkdir(packDir, { recursive: true })
+		await clonedWorkspace.filesystem.rm(shallowFile)
 		try {
 			await runArtifactsGitWithRetry(
 				async () =>
@@ -668,10 +672,10 @@ export async function cloneExternalPublishWorkspace(input: {
 						() =>
 							git.fetch({
 								fs: clonedWorkspace.fs,
-								http,
+								http: boundedHistoryHttp,
 								dir,
 								url: authenticatedRemote,
-								ref: input.branch,
+								ref: historyTip ?? input.branch,
 								singleBranch: true,
 								depth: fetchedDepth,
 								onAuth() {
@@ -681,6 +685,7 @@ export async function cloneExternalPublishWorkspace(input: {
 					),
 			)
 		} catch (error) {
+			if (cloneRefusal) throw cloneRefusal
 			throw wrapArtifactsGitHttpError({
 				operation: 'git fetch',
 				remote: input.remote,
@@ -815,7 +820,7 @@ export function buildWorkspaceSqliteTooBigCallerMessage(operation: string) {
 		`(string or blob too big: SQLITE_TOOBIG). Session workspaces spill ` +
 		`objects above the inline threshold to REPO_SESSION_BLOBS; this error ` +
 		`means the write stayed inline. Shrink the object or retry. ` +
-		`packagePublishExternalPush uses an in-memory clone and is not limited ` +
+		`packagePublishExternalPush reads the commit separately and is not limited ` +
 		`by this row ceiling.`
 	)
 }

@@ -4,6 +4,7 @@ import { repoPushQueueUpstreamHeader } from '@kody-internal/shared/repo-push-que
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { expect, test, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
+import { encodeGitPktLine } from './git-pkt-line.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
@@ -252,6 +253,92 @@ test('proxy streams successful receive-pack unchanged', async () => {
 	expect(response!.headers.get('Content-Type')).toBe(
 		'application/x-git-receive-pack-result',
 	)
+})
+
+test('plain repo depth discovery stops at the framed flush, even across chunks', async () => {
+	resetMocks()
+	seedPlainRepo()
+	const oid = '0'.repeat(39) + '1'
+	const boundaries =
+		encodeGitPktLine(`shallow ${oid}\n`) +
+		encodeGitPktLine(`unshallow ${'2'.repeat(40)}\n`) +
+		'0000'
+	const pack = '0008NAK\nPACK'
+	const encoder = new TextEncoder()
+	using _server = createMswNodeServer([
+		http.post(
+			`${artifactsRemote}/git-upload-pack`,
+			() =>
+				new HttpResponse(
+					new ReadableStream({
+						start(controller) {
+							for (const byte of boundaries.slice(0, -1))
+								controller.enqueue(encoder.encode(byte))
+							controller.enqueue(encoder.encode('0' + pack))
+							controller.close()
+						},
+					}),
+					{
+						headers: {
+							'Content-Length': String(boundaries.length + pack.length),
+						},
+					},
+				),
+		),
+	])
+	const post = (extra: string) =>
+		handlePlainRepoGitHttpRequest(
+			new Request(
+				`https://kody.codes/git/sources/${sourceId}.git/git-upload-pack`,
+				{
+					method: 'POST',
+					headers: { Authorization: `Bearer ${artifactToken}` },
+					body:
+						encodeGitPktLine(`want ${oid}\n`) +
+						encodeGitPktLine('deepen 2\n') +
+						'0000' +
+						extra,
+				},
+			),
+			testEnv(),
+		)
+	const discovery = await post('')
+	expect(discovery!.headers.has('content-length')).toBe(false)
+	expect(await discovery!.text()).toBe(boundaries)
+	expect(await (await post(encodeGitPktLine('done\n')))!.text()).toBe(
+		boundaries + pack,
+	)
+})
+
+test('the headers deadline cancels a stalled upload-pack negotiation read', async () => {
+	resetMocks()
+	seedPlainRepo()
+	const cancel = vi.fn()
+	const request = new Request(
+		`https://kody.codes/git/sources/${sourceId}.git/git-upload-pack`,
+		{
+			method: 'POST',
+			headers: { Authorization: `Bearer ${artifactToken}` },
+			body: new ReadableStream({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode('0008'))
+				},
+				cancel,
+			}),
+			duplex: 'half',
+		} as RequestInit,
+	)
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+	try {
+		const response = handlePlainRepoGitHttpRequest(request, testEnv())
+		await vi.advanceTimersByTimeAsync(119_999)
+		expect(cancel).not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(1)
+		expect(cancel).toHaveBeenCalledTimes(1)
+		expect((await response)?.status).toBe(503)
+	} finally {
+		vi.useRealTimers()
+	}
 })
 
 test('proxy forwards gzip-encoded upload-pack requests to Artifacts decoded', async () => {
