@@ -85,9 +85,10 @@ function createFormRedactionStream(
 	let carry = ''
 	let before: string | undefined
 	let jsonState: JsonStringState = { inString: false, escaped: false }
+	const trackJson = options.json === true && hasWeakForm(forms)
 	const drain = (text: string, final: boolean) => {
 		let insideJsonString: Uint8Array | undefined
-		if (options.json) {
+		if (trackJson) {
 			insideJsonString = new Uint8Array(text.length)
 			advanceJsonState({ ...jsonState }, text, text.length, insideJsonString)
 		}
@@ -100,7 +101,7 @@ function createFormRedactionStream(
 			delimiters: bodyDelimiters,
 			insideJsonString,
 		})
-		if (options.json) jsonState = advanceJsonState(jsonState, text, consumed)
+		if (trackJson) jsonState = advanceJsonState(jsonState, text, consumed)
 		if (consumed > 0) before = text[consumed - 1]
 		carry = text.slice(consumed)
 		return output

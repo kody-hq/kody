@@ -7,7 +7,11 @@ import {
 	openApiExcludedCapabilities,
 	openApiExcludedDomains,
 } from './api-capability-surface.ts'
-import { buildOpenApiDocument, resolveApiOperation } from './document.ts'
+import {
+	buildOpenApiDocument,
+	resolveApiOperation,
+	resolveNativeApiOperation,
+} from './document.ts'
 import {
 	apiOperationUsesQueryInputs,
 	apiOperations,
@@ -495,4 +499,19 @@ test('the OpenAPI document covers every operation with resolvable refs', async (
 	expect(
 		(enablementProps['kodyId'] as Record<string, unknown>)['deprecated'],
 	).toBe(true)
+})
+
+test('resolveNativeApiOperation memoizes native operation schemas without needing the static registry', async () => {
+	const nativeOp = apiOperations.find(
+		(operation): operation is Extract<typeof operation, { kind: 'native' }> =>
+			operation.kind === 'native' &&
+			operation.operationId === 'capabilityProxyCall',
+	)
+	expect(nativeOp).toBeDefined()
+	if (!nativeOp) return
+	const first = resolveNativeApiOperation(nativeOp)
+	const second = resolveNativeApiOperation(nativeOp)
+	expect(second).toBe(first)
+	const viaRegistry = resolveApiOperation(nativeOp, await getStaticRegistry())
+	expect(viaRegistry).toBe(first)
 })

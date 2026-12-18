@@ -485,3 +485,55 @@ test('appFetch stops following after the redirect limit', async () => {
 	expect(result.redirects).toHaveLength(10)
 	expect(mockModule.servePackageAppRequest).toHaveBeenCalledTimes(11)
 })
+
+test('appFetch truncates binary bodies to the base64 source cap at default max_bytes and returns full binary up to raised max_bytes', async () => {
+	allowVisit()
+	const payload = Uint8Array.from(
+		{ length: 120_000 },
+		(_, i) => (i * 17) & 0xff,
+	)
+	mockModule.servePackageAppRequest.mockResolvedValueOnce(
+		new Response(payload, {
+			status: 200,
+			headers: { 'Content-Type': 'application/octet-stream' },
+		}),
+	)
+	const defaultResult = await fetchApp(
+		{ app: '@acme/demo-app', path: '/blob' },
+		{ source: 'api-token' },
+	)
+	expect(defaultResult.body_encoding).toBe('base64')
+	expect(defaultResult.truncated).toBe(true)
+	expect(defaultResult.body.length).toBeLessThanOrEqual(102_400)
+
+	mockModule.servePackageAppRequest.mockResolvedValueOnce(
+		new Response(payload, {
+			status: 200,
+			headers: { 'Content-Type': 'application/octet-stream' },
+		}),
+	)
+	const raisedResult = await fetchApp(
+		{ app: '@acme/demo-app', path: '/blob', max_bytes: 256_000 },
+		{ source: 'api-token' },
+	)
+	expect(raisedResult.body_encoding).toBe('base64')
+	expect(raisedResult.truncated).toBe(false)
+	expect(Uint8Array.from(Buffer.from(raisedResult.body, 'base64'))).toEqual(
+		payload,
+	)
+})
+
+test('appFetch encodes responses with an explicitly empty Content-Type as base64', async () => {
+	allowVisit()
+	mockModule.servePackageAppRequest.mockResolvedValueOnce(
+		new Response('hello world', {
+			status: 200,
+			headers: { 'Content-Type': '' },
+		}),
+	)
+	const result = await fetchApp({ app: '@acme/demo-app', path: '/empty-ct' })
+	expect(result.body_encoding).toBe('base64')
+	expect(Buffer.from(result.body, 'base64').toString('utf8')).toBe(
+		'hello world',
+	)
+})
