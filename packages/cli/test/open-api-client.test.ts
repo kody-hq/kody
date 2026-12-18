@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -598,6 +598,164 @@ test('loadOpenApiOperations falls back to the persisted route map when the API i
 		if (previousCacheDir === undefined) delete process.env.KODY_CACHE_DIR
 		else process.env.KODY_CACHE_DIR = previousCacheDir
 	}
+})
+
+test('callOpenApiOperation uses persisted routes on a schema 429 and revalidates on the next call', async (t) => {
+	const previousCacheDir = process.env.KODY_CACHE_DIR
+	const cacheDir = mkdtempSync(join(tmpdir(), 'kody-openapi-rate-limit-'))
+	process.env.KODY_CACHE_DIR = cacheDir
+	t.after(() => {
+		clearOpenApiRouteCache()
+		if (previousCacheDir === undefined) delete process.env.KODY_CACHE_DIR
+		else process.env.KODY_CACHE_DIR = previousCacheDir
+		rmSync(cacheDir, { recursive: true, force: true })
+	})
+	const etag = '"rate-limit-schema"'
+	const conditionals: Array<string | null> = []
+	let cancelled = false
+	let operationCalls = 0
+	const fetchFn = (async (input, init) => {
+		const path = new URL(String(input)).pathname
+		if (path === '/openapi.json') {
+			conditionals.push(new Headers(init?.headers).get('if-none-match'))
+			if (conditionals.length === 1) {
+				return Response.json(
+					{
+						paths: {
+							'/v1/account/usage': { get: { operationId: 'usageGet' } },
+						},
+					},
+					{ headers: { etag } },
+				)
+			}
+			if (conditionals.length === 2) {
+				return new Response(
+					new ReadableStream({
+						start: (controller) => controller.enqueue(new Uint8Array()),
+						pull: (controller) => controller.close(),
+						cancel: () => {
+							cancelled = true
+						},
+					}),
+					{
+						status: 429,
+						headers: { 'retry-after': '1' },
+					},
+				)
+			}
+			return new Response(null, { status: 304 })
+		}
+		assert.equal(path, '/v1/account/usage')
+		assert.equal(init?.method, 'GET')
+		operationCalls++
+		return Response.json({ ok: true })
+	}) satisfies typeof fetch
+	const call = () =>
+		callOpenApiOperation({
+			apiUrl: 'https://api.openapi-rate-limit.test',
+			token: 'tok',
+			operationId: 'usageGet',
+			fetchFn,
+		})
+	const stderr = t.mock.method(process.stderr, 'write', () => true)
+	assert.deepEqual(await call(), { ok: true })
+	clearOpenApiRouteCache()
+	assert.deepEqual(await call(), { ok: true })
+	assert.equal(cancelled, true)
+	assert.deepEqual(await call(), { ok: true })
+	assert.deepEqual(conditionals, [null, etag, etag])
+	assert.equal(operationCalls, 3)
+	assert.equal(stderr.mock.callCount(), 1)
+	assert.match(
+		String(stderr.mock.calls[0]?.arguments[0]),
+		/HTTP 429; retry after 1s.*using the route map cached from an earlier run/,
+	)
+})
+
+test('a schema 429 with a cold cache reports only valid Retry-After intervals', async (t) => {
+	t.mock.method(Date, 'now', () => Date.parse('2026-01-01T00:00:00Z'))
+	const baseMessage =
+		'Could not load OpenAPI from https://api.openapi-cold-rate-limit.test/openapi.json'
+	for (const [retryAfter, expected] of [
+		['12', `${baseMessage} (HTTP 429; retry after 12s).`],
+		[
+			'Thu, 01 Jan 2026 00:00:25 GMT',
+			`${baseMessage} (HTTP 429; retry after 25s).`,
+		],
+		[
+			'Thursday, 01-Jan-26 00:00:25 GMT',
+			`${baseMessage} (HTTP 429; retry after 25s).`,
+		],
+		['Thu Jan  1 00:00:25 2026', `${baseMessage} (HTTP 429; retry after 25s).`],
+		[
+			'Wed, 31 Dec 2025 23:59:59 GMT',
+			`${baseMessage} (HTTP 429; retry after 0s).`,
+		],
+		[null, `${baseMessage} (HTTP 429).`],
+		['not a date', `${baseMessage} (HTTP 429).`],
+		['-1', `${baseMessage} (HTTP 429).`],
+		['Tue, 31 Feb 2026 00:00:00 GMT', `${baseMessage} (HTTP 429).`],
+	] as const) {
+		const fetchFn = (async (input) => {
+			assert.equal(new URL(String(input)).pathname, '/openapi.json')
+			return new Response('rate limited', {
+				status: 429,
+				headers: retryAfter === null ? {} : { 'retry-after': retryAfter },
+			})
+		}) satisfies typeof fetch
+		await assert.rejects(
+			callOpenApiOperation({
+				apiUrl: 'https://api.openapi-cold-rate-limit.test',
+				token: 'tok',
+				operationId: 'usageGet',
+				fetchFn,
+			}),
+			(error: unknown) => {
+				assert.ok(error instanceof OpenApiError)
+				assert.equal(error.status, 429)
+				assert.equal(error.message, expected)
+				return true
+			},
+		)
+	}
+})
+
+test('callOpenApiOperation preserves rate limit errors from the operation itself', async () => {
+	const calls: Array<string> = []
+	const fetchFn = (async (input) => {
+		const path = new URL(String(input)).pathname
+		calls.push(path)
+		if (path === '/openapi.json') {
+			return Response.json({
+				paths: { '/v1/account/usage': { get: { operationId: 'usageGet' } } },
+			})
+		}
+		return Response.json(
+			{
+				error: {
+					code: 'rate_limited',
+					message: 'Operation rate limit exceeded.',
+				},
+			},
+			{ status: 429, headers: { 'retry-after': '12' } },
+		)
+	}) satisfies typeof fetch
+	await assert.rejects(
+		callOpenApiOperation({
+			apiUrl: 'https://api.openapi-operation-rate-limit.test',
+			token: 'tok',
+			operationId: 'usageGet',
+			fetchFn,
+		}),
+		(error: unknown) => {
+			assert.ok(error instanceof OpenApiError)
+			assert.equal(error.status, 429)
+			assert.equal(error.code, 'rate_limited')
+			assert.equal(error.message, 'Operation rate limit exceeded.')
+			return true
+		},
+	)
+	assert.deepEqual(calls, ['/openapi.json', '/v1/account/usage'])
 })
 
 test('openApiRequest keeps the status, error code, reason and request id of a server failure', async () => {
