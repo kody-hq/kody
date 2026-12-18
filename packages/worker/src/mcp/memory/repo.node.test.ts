@@ -3,12 +3,16 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
+	acknowledgeSurfacedMemoryWrites,
+	getConversationSuppressions,
 	getMemoryById,
 	searchMemoryMetadata,
 	deleteMemory,
 	listMemoriesByIds,
 	listMemoriesByUserId,
 	listMemoriesByUserIdPage,
+	softDeleteMemory,
+	updateMemory,
 } from './repo.ts'
 
 function createMemoryDb() {
@@ -29,7 +33,16 @@ function createMemoryDb() {
 			updated_at TEXT NOT NULL,
 			last_accessed_at TEXT,
 			deleted_at TEXT
-		)
+		);
+		CREATE TABLE mcp_memory_conversation_suppressions (
+			user_id TEXT NOT NULL,
+			conversation_id TEXT NOT NULL,
+			memory_id TEXT NOT NULL REFERENCES mcp_memories(id) ON DELETE CASCADE,
+			created_at TEXT NOT NULL,
+			last_seen_at TEXT NOT NULL,
+			expires_at TEXT NOT NULL,
+			PRIMARY KEY (user_id, conversation_id, memory_id)
+		);
 	`)
 	return { sqlite, db: createD1FromSqlite(sqlite) }
 }
@@ -59,6 +72,90 @@ function insertMemory(
 			row.deletedAt ?? null,
 		)
 }
+
+test('a late edit preserves acknowledgements and soft deletion retains the latest edit', async () => {
+	const { sqlite, db } = createMemoryDb()
+	const userId = ownerIdFromStored('owner')
+	const id = 'edited'
+	insertMemory(sqlite, { id, userId, status: 'active', subject: 'original' })
+	const snapshot = await getMemoryById(db, userId, id)
+	if (!snapshot) throw new Error('Expected a memory')
+	const accessedAt = '2026-01-02T00:00:00.000Z'
+	await acknowledgeSurfacedMemoryWrites({
+		db,
+		userId,
+		conversationId: 'chat',
+		memoryIds: [id],
+		now: accessedAt,
+		expiresAt: '2026-02-01T00:00:00.000Z',
+	})
+	const updated = await updateMemory(db, userId, id, {
+		...snapshot,
+		subject: 'edited',
+		details: 'latest details',
+	})
+	expect(updated?.last_accessed_at).toBe(accessedAt)
+	// A delete requested before the edit arrives after both writes.
+	const deletedAt = '2026-01-03T00:00:00.000Z'
+	const deleted = await softDeleteMemory(db, userId, snapshot.id, deletedAt)
+	expect(deleted).toMatchObject({
+		status: 'deleted',
+		deleted_at: deletedAt,
+		subject: 'edited',
+		details: 'latest details',
+		last_accessed_at: accessedAt,
+	})
+	expect(await updateMemory(db, userId, id, snapshot)).toBeNull()
+	expect(await softDeleteMemory(db, userId, id, deletedAt)).toBeNull()
+	expect(await getMemoryById(db, userId, id, { includeDeleted: true })).toEqual(
+		deleted,
+	)
+})
+
+test('out-of-order acknowledgements cannot shorten a suppression or regress access time', async () => {
+	const { sqlite, db } = createMemoryDb()
+	const userId = ownerIdFromStored('owner')
+	const id = 'seen'
+	insertMemory(sqlite, { id, userId, status: 'active', subject: 'memory' })
+	const scope = { db, userId, conversationId: 'chat' }
+	const now = '2026-01-03T00:00:00.000Z'
+	const expiresAt = '2026-02-02T00:00:00.000Z'
+	await acknowledgeSurfacedMemoryWrites({
+		...scope,
+		memoryIds: [id],
+		now,
+		expiresAt,
+	})
+	// One of the memories in the delayed acknowledgement was permanently
+	// deleted in the meantime. Its absence must not roll back the whole batch.
+	insertMemory(sqlite, {
+		id: 'gone',
+		userId,
+		status: 'active',
+		subject: 'gone',
+	})
+	insertMemory(sqlite, {
+		id: 'fresh',
+		userId,
+		status: 'active',
+		subject: 'fresh',
+	})
+	await deleteMemory(db, userId, 'gone', { force: true })
+	await acknowledgeSurfacedMemoryWrites({
+		...scope,
+		memoryIds: [id, 'fresh', 'gone'],
+		now: '2026-01-02T00:00:00.000Z',
+		expiresAt: '2026-02-01T00:00:00.000Z',
+	})
+	const rows = await getConversationSuppressions({ ...scope, now })
+	expect(rows).toHaveLength(2)
+	expect(rows.find((row) => row.memory_id === id)).toMatchObject({
+		last_seen_at: now,
+		expires_at: expiresAt,
+	})
+	expect(rows.some((row) => row.memory_id === 'fresh')).toBe(true)
+	expect((await getMemoryById(db, userId, id))?.last_accessed_at).toBe(now)
+})
 
 test('listMemoriesByUserIdPage is user-scoped, status-filtered, and keyset-paged', async () => {
 	const { sqlite, db } = createMemoryDb()

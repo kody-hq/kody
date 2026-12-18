@@ -188,6 +188,7 @@ async function resumePackage(input: {
 			env: input.env,
 			sourceId: source.id,
 			publishedCommit,
+			publishedAttempt: source.published_attempt ?? 0,
 		})
 		const jobs = await jobsData(input.env).listJobsForUser({
 			userId: ownerUserId,

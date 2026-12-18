@@ -37,6 +37,10 @@ import type {
 import { colors, mq, spacing } from '#universal/styles/tokens.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import {
+	runAndRefreshCodemods,
+	type CodemodOutcome,
+} from './admin-codemod-reconciliation.ts'
+import {
 	AccountManagementMessage,
 	AccountManagementPanel,
 	AccountManagementShell,
@@ -50,6 +54,7 @@ import {
 import { Input, Select } from '../components/input.tsx'
 export function AdminCodemodsPage(props: {
 	payload: AdminCodemodsLoaderData
+	historyRefreshFailed?: boolean
 	currentHref: string
 }) {
 	const { codemods, runs } = props.payload
@@ -106,6 +111,7 @@ export function AdminCodemodsPage(props: {
 		null,
 	)
 	const [historyLoading, setHistoryLoading] = useState(false)
+	const [historyError, setHistoryError] = useState<string | null>(null)
 	const [historyNextAfterId, setHistoryNextAfterId] = useState<string | null>(
 		null,
 	)
@@ -118,14 +124,10 @@ export function AdminCodemodsPage(props: {
 				data: uiContext({ ...current, status: 'stopping' }).data,
 			} as Parameters<typeof runActor.send>[0])
 	}
-	async function refreshRuns() {
-		// The subscribed loader owns this payload. A separate JSON GET followed
-		// by invalidation would read the same run list twice.
-		await invalidatePages()
-	}
 	async function loadHistoryRun(runId: string, append = false) {
 		const requestId = ++historyRequestIdRef.current
 		setHistoryLoading(true)
+		setHistoryError(null)
 		if (!append) {
 			setSelectedHistoryRunId(runId)
 			setHistoryItems([])
@@ -144,11 +146,9 @@ export function AdminCodemodsPage(props: {
 			setHistoryNextAfterId(payload.nextAfterId)
 		} catch (error) {
 			if (requestId !== historyRequestIdRef.current) return
-			setFeedback({
-				tone: 'error',
-				message:
-					error instanceof Error ? error.message : 'Unable to load run items.',
-			})
+			setHistoryError(
+				error instanceof Error ? error.message : 'Unable to load run items.',
+			)
 		} finally {
 			if (requestId === historyRequestIdRef.current) {
 				setHistoryLoading(false)
@@ -220,37 +220,24 @@ export function AdminCodemodsPage(props: {
 		let runId: string | undefined
 		let cursor: string | null | undefined
 		let stepCount = 0
-		async function finish(status: 'complete' | 'error', message: string) {
-			await refreshRuns()
-			if (lifetime.current?.signal.aborted) return
-			const current = getRun()
-			if (current.status !== 'running' && current.status !== 'stopping') return
-			setFeedback(null)
-			transitionRun({
-				type: status === 'complete' ? 'RESPONSE_OK' : 'RESPONSE_ERROR',
-				data: { ...uiContext(current).data, message },
-			} as Parameters<typeof runActor.send>[0])
-		}
-		try {
+		async function runSteps(): Promise<CodemodOutcome | undefined> {
 			for (;;) {
 				if (
 					getRun().status === 'stopping' ||
 					lifetime.current?.signal.aborted
 				) {
 					if (runId) await markRunStopped(runId)
-					await finish(
-						'complete',
-						`Stopped ${input.mode} for ${input.codemodId}${runId ? ` (run ${runId})` : ''} after ${stepCount} step(s).`,
-					)
-					return
+					return {
+						status: 'complete',
+						message: `Stopped ${input.mode} for ${input.codemodId}${runId ? ` (run ${runId})` : ''} after ${stepCount} step(s).`,
+					}
 				}
 				if (stepCount >= maxRunSteps) {
 					if (runId) await markRunStopped(runId)
-					await finish(
-						'error',
-						`Stopped after ${maxRunSteps} steps without completing. Resume later with the same run id if needed.`,
-					)
-					return
+					return {
+						status: 'error',
+						message: `Stopped after ${maxRunSteps} steps without completing. Resume later with the same run id if needed.`,
+					}
 				}
 				const previousCursor = cursor
 				const step = await postRunStep(
@@ -262,7 +249,7 @@ export function AdminCodemodsPage(props: {
 						revertOfRunId: input.revertOfRunId,
 					}),
 				)
-				if (!step) return
+				if (!step) throw new Error('Unable to load the codemod step result.')
 				if (lifetime.current?.signal.aborted) {
 					if (step.runId) await markRunStopped(step.runId)
 					return
@@ -299,38 +286,27 @@ export function AdminCodemodsPage(props: {
 					previousCursor === step.nextCursor
 				) {
 					if (runId) await markRunStopped(runId)
-					await finish(
-						'error',
-						`Codemod run stopped: cursor did not advance (${step.nextCursor}).`,
-					)
-					return
+					return {
+						status: 'error',
+						message: `Codemod run stopped: cursor did not advance (${step.nextCursor}).`,
+					}
 				}
 				cursor = step.nextCursor
 			}
-			await finish(
-				'complete',
-				`Finished ${input.mode} for ${input.codemodId}${runId ? ` (run ${runId})` : ''}.`,
-			)
-		} catch (error) {
-			const current = getRun()
-			if (
-				!lifetime.current?.signal.aborted &&
-				(current.status === 'running' || current.status === 'stopping')
-			) {
-				setFeedback(null)
-				transitionRun({
-					type: 'RESPONSE_ERROR',
-					data: uiContext({
-						...current,
-						status: 'error',
-						message:
-							error instanceof Error
-								? error.message
-								: 'Unable to complete package codemod run.',
-					}).data,
-				} as Parameters<typeof runActor.send>[0])
+			return {
+				status: 'complete',
+				message: `Finished ${input.mode} for ${input.codemodId}${runId ? ` (run ${runId})` : ''}.`,
 			}
 		}
+		const result = await runAndRefreshCodemods(runSteps, invalidatePages)
+		if (!result || lifetime.current?.signal.aborted) return
+		const latest = getRun()
+		if (latest.status !== 'running' && latest.status !== 'stopping') return
+		setFeedback(null)
+		transitionRun({
+			type: result.status === 'complete' ? 'RESPONSE_OK' : 'RESPONSE_ERROR',
+			data: { ...uiContext(latest).data, message: result.message },
+		} as Parameters<typeof runActor.send>[0])
 	}
 	function getConfirmKey(action: string, id: string) {
 		return `${action}:${id}`
@@ -664,12 +640,14 @@ export function AdminCodemodsPage(props: {
 
 				{
 					<RunHistoryPanel
+						refreshFailed={props.historyRefreshFailed === true}
 						{...{
 							runs,
 							selectedHistoryRunId,
 							historyRun,
 							historyItems,
 							historyLoading,
+							historyError,
 							historyNextAfterId,
 							canMutate,
 							isRevertConfirmActive: (runId) =>

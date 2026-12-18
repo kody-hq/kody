@@ -1,0 +1,30 @@
+retention Retention Retention
+retention Retention ByRowIdOnly Invariant KeepFresh
+retention Retention OlderTouch Invariant NoRegression
+avatar-swap AvatarSwap AvatarSwap
+avatar-swap AvatarSwap ReuseHash Invariant VisibleAvatar
+avatar-swap AvatarSwap ReadBeforeUpload Invariant NoAbandonedUpload
+file-alarms FileAlarms FileAlarms
+file-alarms FileAlarms AlarmAfterRpc Invariant IdlePurgeWakes
+file-alarms FileAlarms FirstPageOnly Invariant IdleRoomWakes
+memory-access MemoryAccess MemoryAccess
+memory-access MemoryAccess OlderAck Invariant History
+memory-access MemoryAccess EditSnapshot Invariant History
+memory-access MemoryAccess AckAfterDelete Invariant NoNewSuppression
+file-alarms DetachedBlobs DetachedBlobs
+file-alarms DetachedBlobs DropDetached Invariant RecoverableBlobs
+file-alarms DetachedBlobs WhileDeleting Invariant PurgeQuiet
+file-alarms DetachedBlobs LoseProviderKey Invariant NoDetachedLeaks
+file-alarms LateFileWrite LateFileWrite
+file-alarms LateFileWrite DeleteDuringUpload Invariant CanClean
+file-alarms LateFileWrite PurgeDuringUpload Invariant CanClean
+file-alarms LateFileWrite ReviveQuota Invariant QuotaReleased
+file-alarms BlobRetry BlobRetry
+file-alarms BlobRetry NoTailProbe Invariant FullTail
+file-alarms BlobRetry FastRepeat Invariant NoImmediateRetry
+file-alarms BlobRetry DelayRoom Invariant KeepEarlier
+file-alarms CheckpointRetry CheckpointRetry
+file-alarms CheckpointRetry TrustSize Invariant ReadBack
+file-alarms CheckpointRetry TrustUnknown Invariant ReadBack
+file-alarms CheckpointRetry SkipGrowth Invariant WithinQuota
+file-alarms CheckpointRetry ChargeBoth Invariant AllowReplacement

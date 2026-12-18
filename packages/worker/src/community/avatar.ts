@@ -20,6 +20,7 @@ import {
 	readWebpDimensions,
 } from './community-icon.ts'
 
+import { swapAvatarKey } from './avatar-storage.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	outboundTimeoutMs,
@@ -53,10 +54,12 @@ function extensionForContentType(contentType: UserAvatarContentType) {
 export function buildUserAvatarR2Key(input: {
 	stableUserId: OwnerId
 	contentHash: string
+	uploadId?: string
 	contentType: UserAvatarContentType
 }) {
 	const extension = extensionForContentType(input.contentType)
-	return `${userAvatarR2KeyPrefix}${input.stableUserId}/${input.contentHash}.${extension}`
+	const upload = input.uploadId ? `${input.uploadId}-` : ''
+	return `${userAvatarR2KeyPrefix}${input.stableUserId}/${upload}${input.contentHash}.${extension}`
 }
 
 export function parseUserAvatarCacheKey(avatarKey: string): string | null {
@@ -150,6 +153,39 @@ async function sha256Hex(bytes: Uint8Array) {
 	return toHex(new Uint8Array(digest))
 }
 
+function swapUserAvatar(
+	input: {
+		env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS'>
+		numericUserId: number
+		stableUserId: OwnerId
+	},
+	nextKey: string | null,
+) {
+	const db = input.env.APP_DB
+	return swapAvatarKey({
+		env: input.env,
+		owner: 'user',
+		nextKey,
+		read: db
+			.prepare(
+				`SELECT avatar_key FROM users WHERE id = ? AND stable_user_id = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(input.numericUserId, input.stableUserId),
+		write: db
+			.prepare(
+				`UPDATE users
+				 SET avatar_key = ?, updated_at = ?
+				 WHERE id = ? AND stable_user_id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
+			)
+			.bind(
+				nextKey,
+				utcSqliteTimestamp(),
+				input.numericUserId,
+				input.stableUserId,
+			),
+	})
+}
+
 export async function saveUserAvatar(input: {
 	env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS'> & UserMeterEnv
 	numericUserId: number
@@ -165,18 +201,11 @@ export async function saveUserAvatar(input: {
 			await assertAccountWritableDb(input.env.APP_DB, input.stableUserId)
 			const contentHash = await sha256Hex(input.bytes)
 			const r2Key = buildUserAvatarR2Key({
+				uploadId: crypto.randomUUID(),
 				stableUserId: input.stableUserId,
 				contentHash,
 				contentType: input.contentType,
 			})
-
-			const existing = await input.env.APP_DB.prepare(
-				`SELECT avatar_key FROM users WHERE id = ? AND stable_user_id = ?${andLiveDeletedAtSql()}`,
-			)
-				.bind(input.numericUserId, input.stableUserId)
-				.first<{ avatar_key: string | null }>()
-			const previousKey =
-				existing?.avatar_key == null ? null : String(existing.avatar_key)
 
 			await withDeadline(
 				{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
@@ -202,46 +231,7 @@ export async function saveUserAvatar(input: {
 				throw error
 			}
 
-			const update = await input.env.APP_DB.prepare(
-				`UPDATE users
-		SET avatar_key = ?, updated_at = ?
-		WHERE id = ? AND stable_user_id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-			)
-				.bind(
-					r2Key,
-					utcSqliteTimestamp(),
-					input.numericUserId,
-					input.stableUserId,
-				)
-				.run()
-			if ((update.meta.changes ?? 0) !== 1) {
-				await withDeadline(
-					{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
-					() => input.env.COMMUNITY_ASSETS.delete(r2Key),
-				)
-				throw new Error(
-					'Avatar write was rejected because account state changed.',
-				)
-			}
-
-			if (previousKey && previousKey !== r2Key) {
-				try {
-					await withDeadline(
-						{
-							label: 'community_assets.delete',
-							timeoutMs: outboundTimeoutMs.r2,
-						},
-						() => input.env.COMMUNITY_ASSETS.delete(previousKey),
-					)
-				} catch (error) {
-					console.error(
-						'user-avatar-previous-delete-failed',
-						previousKey,
-						error,
-					)
-				}
-			}
-
+			await swapUserAvatar(input, r2Key)
 			return r2Key
 		},
 	})
@@ -258,36 +248,7 @@ export async function deleteUserAvatar(input: {
 		env: input.env,
 		async write() {
 			await assertAccountWritableDb(input.env.APP_DB, input.stableUserId)
-			const existing = await input.env.APP_DB.prepare(
-				`SELECT avatar_key FROM users WHERE id = ? AND stable_user_id = ?${andLiveDeletedAtSql()}`,
-			)
-				.bind(input.numericUserId, input.stableUserId)
-				.first<{ avatar_key: string | null }>()
-			const previousKey =
-				existing?.avatar_key == null ? null : String(existing.avatar_key)
-
-			const update = await input.env.APP_DB.prepare(
-				`UPDATE users
-				SET avatar_key = NULL, updated_at = ?
-				WHERE id = ? AND stable_user_id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-			)
-				.bind(utcSqliteTimestamp(), input.numericUserId, input.stableUserId)
-				.run()
-			if ((update.meta.changes ?? 0) !== 1) {
-				throw new Error(
-					'Avatar delete was rejected because account state changed.',
-				)
-			}
-
-			if (!previousKey) return
-			try {
-				await withDeadline(
-					{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
-					() => input.env.COMMUNITY_ASSETS.delete(previousKey),
-				)
-			} catch (error) {
-				console.error('user-avatar-delete-failed', previousKey, error)
-			}
+			await swapUserAvatar(input, null)
 		},
 	})
 }

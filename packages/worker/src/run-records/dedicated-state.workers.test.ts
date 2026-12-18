@@ -745,7 +745,7 @@ test('workflow projection upsert keeps terminal status sticky against newer acti
 		}
 	}
 
-	// Terminal → terminal with a newer updatedAt remains allowed.
+	// A workflow's own finish can still supersede the cancellation.
 	await write('wf-cancelled', 'complete', newerAt, newerAt)
 	expect(
 		await getWorkflowProjection({ env, userId, id: 'wf-cancelled' }),
@@ -754,6 +754,39 @@ test('workflow projection upsert keeps terminal status sticky against newer acti
 		updatedAt: newerAt,
 		completedAt: newerAt,
 	})
+})
+
+test('a cancellation upsert cannot replace an existing workflow outcome even on a timestamp tie', async () => {
+	const userId = uniqueUserId('wf-cancel-after-finish')
+	const now = Date.now()
+	const completedAt = new Date(now).toISOString()
+	for (const status of ['complete', 'errored', 'terminated']) {
+		const id = `wf-${status}`
+		const lastError = status === 'complete' ? null : 'Workflow stopped.'
+		await upsertWorkflow(userId, id, {
+			status,
+			completedAt,
+			updatedAt: completedAt,
+			lastError,
+		})
+		for (const cancellationAt of [
+			completedAt,
+			new Date(now + 1).toISOString(),
+		]) {
+			await upsertWorkflow(userId, id, {
+				status: 'cancelled',
+				completedAt: cancellationAt,
+				updatedAt: cancellationAt,
+				lastError: 'Cancellation requested.',
+			})
+			expect(await getWorkflowProjection({ env, userId, id })).toMatchObject({
+				status,
+				completedAt,
+				updatedAt: completedAt,
+				lastError,
+			})
+		}
+	}
 })
 
 test('a dead run keeps its first recorded failure against a later terminal write', async () => {

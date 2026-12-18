@@ -1,6 +1,8 @@
+import type { ReactElement } from 'react'
 import { jsx } from 'react/jsx-runtime'
 import { renderStartPage as renderToString } from '../../test-support/render-start-page.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+import { Route } from '../../routes/_app.@{$username}_.$kodyId_.approve-publish.tsx'
 import { AccountPackageApprovePublishRoute } from '../../pages/account-package-approve-publish.tsx'
 import { PublishChecksPanel } from '../../pages/account-package-publish-checks.tsx'
 import type { AccountPackageApprovePublishLoaderData } from '#universal/loader-data.ts'
@@ -39,6 +41,30 @@ const loaderData: AccountPackageApprovePublishLoaderData = {
 		omittedCount: 0,
 	},
 }
+
+test('a changed pin or refreshed HEAD cannot inherit the last publish receipt', () => {
+	using params = vi.spyOn(Route, 'useParams')
+	params.mockReturnValue({ username: 'kodykoala', kodyId: 'gmail-drafts' })
+	using loader = vi.spyOn(Route, 'useLoaderData')
+	const page = Route.options.component as () => ReactElement
+	function review(payload: AccountPackageApprovePublishLoaderData) {
+		loader.mockReturnValue({ payload } as ReturnType<
+			typeof Route.useLoaderData
+		>)
+		return page().key
+	}
+
+	const head = review(loaderData)
+	const next = { ...loaderData, pendingCommit: 'b'.repeat(40) }
+	expect(review({ ...loaderData, alreadyPublished: true })).toBe(head)
+	expect(review(next)).not.toBe(head)
+	const pin = review({ ...loaderData, pendingIsDefaultHead: false })
+	expect(pin).not.toBe(head)
+	expect(review({ ...next, pendingIsDefaultHead: false })).not.toBe(pin)
+	expect(
+		review({ ...loaderData, package: { ...loaderData.package, id: 'new' } }),
+	).not.toBe(head)
+})
 
 test('approve publish renders the existing oidc-jwt webhook warning as a publish notice', async () => {
 	const notice =

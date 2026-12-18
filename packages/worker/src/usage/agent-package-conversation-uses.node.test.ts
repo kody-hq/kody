@@ -51,6 +51,16 @@ test('recordAgentPackageConversationUse upserts idempotently per conversation', 
 		},
 	)
 
+	// An older invocation can finish hashing after the later write commits.
+	await recordAgentPackageConversationUses(
+		{ APP_DB: db },
+		{
+			userId: ownerIdFromStored('user-a'),
+			packageIds: ['pkg-1'],
+			conversationId: 'conv-1',
+			usedAt: '2026-07-01T09:00:00.000Z',
+		},
+	)
 	const rows = sqlite
 		.prepare(
 			`SELECT user_id, package_id, conversation_id, first_used_at, last_used_at
@@ -67,7 +77,7 @@ test('recordAgentPackageConversationUse upserts idempotently per conversation', 
 	expect(rows[0]).toMatchObject({
 		user_id: ownerIdFromStored('user-a'),
 		package_id: 'pkg-1',
-		first_used_at: '2026-07-01T10:00:00.000Z',
+		first_used_at: '2026-07-01T09:00:00.000Z',
 		last_used_at: '2026-07-01T12:00:00.000Z',
 	})
 	// Stored value is a SHA-256 hex digest, not the raw conversation id.

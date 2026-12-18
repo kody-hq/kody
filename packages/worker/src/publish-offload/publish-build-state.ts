@@ -8,10 +8,12 @@ export const publishBuildState = setup({
 }).createMachine({
 	id: 'publish_builds.status',
 	description:
-		'Builds upload, seal and commit or reject; a committed build may be finalized again or rejected by a later verification.',
+		'A provider can reject an upload before it seals. Sealed builds can commit or be rejected. Verification can finalize a committed build again or reject it.',
 	initial: 'uploading',
 	states: {
-		uploading: { on: { SEAL: { target: 'sealed' } } },
+		uploading: {
+			on: { SEAL: { target: 'sealed' }, REJECT: { target: 'rejected' } },
+		},
 		sealed: {
 			on: { COMMIT: { target: 'committed' }, REJECT: { target: 'rejected' } },
 		},

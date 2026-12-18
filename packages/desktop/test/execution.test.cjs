@@ -416,6 +416,139 @@ test('a daemon that already holds the runner lock keeps the app from starting a 
 	assert.ok(f.runner.daemon)
 	assert.equal((await f.execution.request('state')).runner.mode, 'desktop')
 })
+function enabledFixture() {
+	return fixture({
+		ecid: 'ec_test',
+		enabled: true,
+		owner: { username: 'jane', orgSlug: 'jane' },
+	})
+}
+
+for (const installed of [false, true]) {
+	test(`overlapping cold probes show the first result without acting on it (service: ${installed})`, async () => {
+		const f = enabledFixture()
+		const first = Promise.withResolvers()
+		const second = Promise.withResolvers()
+		const bothStarted = Promise.withResolvers()
+		let probes = 0
+		f.runner.command = async () => {
+			if (++probes === 1) return first.promise
+			bothStarted.resolve()
+			return probes === 2 ? second.promise : '{}'
+		}
+		const a = f.execution.request('state')
+		const b = f.execution.request('state')
+		await bothStarted.promise
+		first.resolve(
+			JSON.stringify({
+				installed,
+				running: installed,
+				autoUpdate: { enabled: true },
+			}),
+		)
+		const earlier = await a
+		assert.equal(earlier.running, installed)
+		assert.equal(earlier.autoUpdate, true)
+		// Even a cache hit must wait for the second probe before auto-starting.
+		const cached = await f.execution.request('state')
+		assert.equal(cached.running, installed)
+		assert.equal(probes, 2)
+		assert.deepEqual(f.calls, [])
+		second.resolve(
+			JSON.stringify({
+				installed: true,
+				running: true,
+				autoUpdate: { enabled: false },
+			}),
+		)
+		const latest = await b
+		assert.equal(latest.runner.mode, 'service')
+		assert.equal(latest.autoUpdate, false)
+		assert.deepEqual(f.calls, [])
+	})
+}
+
+test('setup cannot record completion after a registered runner stops', async () => {
+	const f = enabledFixture()
+	f.runner.daemon = {}
+	await f.execution.request('stop')
+	await assert.rejects(f.execution.request('complete'), /Start the runner/)
+	assert.equal(f.state().onboardingSeen, undefined)
+})
+
+test('a running CLI service can complete desktop setup', async () => {
+	const f = enabledFixture()
+	f.machine({ installed: true, running: true })
+	await f.execution.request('state')
+	await f.execution.request('complete')
+	assert.deepEqual(f.state().onboardingSeen, ['jane'])
+})
+
+test('completion rechecks an externally stopped service despite a cached running status', async () => {
+	const f = enabledFixture()
+	f.machine({ installed: true, running: true })
+	assert.equal((await f.execution.request('state')).running, true)
+	f.machine({ running: false })
+	f.execution.machineReadAt = Date.now()
+	await assert.rejects(f.execution.request('complete'), /Start the runner/)
+	assert.equal(f.state().onboardingSeen, undefined)
+	assert.equal(f.execution.busy, false)
+})
+
+test('a delayed status poll cannot restart a stopped runner or overwrite the final probe', async () => {
+	const f = enabledFixture()
+	f.runner.daemon = {}
+	f.machine({ autoUpdate: { enabled: true } })
+	const reading = Promise.withResolvers()
+	const oldStatus = Promise.withResolvers()
+	const command = f.runner.command
+	f.runner.command = () => {
+		f.runner.command = command
+		reading.resolve()
+		return oldStatus.promise
+	}
+	const pending = f.execution.request('state')
+	await reading.promise
+	const stopped = await f.execution.request('stop')
+	assert.equal(stopped.running, false)
+	oldStatus.resolve(
+		JSON.stringify({ installed: false, autoUpdate: { enabled: false } }),
+	)
+	const late = await pending
+	assert.equal(late.running, false)
+	assert.equal(late.autoUpdate, true)
+	assert.equal((await f.execution.request('state')).autoUpdate, true)
+	assert.equal(f.state().enabled, false)
+	assert.equal(f.runner.daemon, null)
+	assert.deepEqual(f.calls, [['stop']])
+})
+
+for (const fails of [false, true]) {
+	test(`stop waits for an automatic start that ${fails ? 'fails' : 'succeeds'}`, async () => {
+		const f = enabledFixture()
+		const starting = Promise.withResolvers()
+		const finish = Promise.withResolvers()
+		const start = f.runner.start.bind(f.runner)
+		f.runner.start = async (ecid) => {
+			starting.resolve()
+			await finish.promise
+			if (fails) throw new Error('Startup failed')
+			start(ecid)
+		}
+		const poll = f.execution.request('state')
+		await starting.promise
+		const stop = f.execution.request('stop')
+		await new Promise(setImmediate)
+		finish.resolve()
+		if (fails) await assert.rejects(poll, /Startup failed/)
+		else await poll
+		assert.equal((await stop).running, false)
+		assert.equal(f.state().enabled, false)
+		assert.equal(f.runner.daemon, null)
+		assert.deepEqual(f.calls, fails ? [] : [['start', 'ec_test'], ['stop']])
+	})
+}
+
 test('the auto-update switch is the shared CLI policy', async () => {
 	const f = fixture()
 	f.machine({ autoUpdate: { enabled: true } })

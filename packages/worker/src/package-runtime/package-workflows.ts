@@ -1895,8 +1895,25 @@ export async function cancelWorkflowRunForUser(input: {
 		return { outcome: 'not_found' }
 	}
 	const row = owned
+	const terminalResult = async (
+		run: WorkflowRunInspection,
+		outcome: 'already_terminal' | 'cancelled' = 'already_terminal',
+	): Promise<CancelWorkflowRunResult> => {
+		// A refresh or another cancel can record the engine's termination
+		// before our write, or a caller can die after projecting cancellation.
+		// Neither instance can finish its steps. Only running rows are closed.
+		if (run.status === 'terminated' || run.status === 'cancelled') {
+			await closeStoppedWorkflowAttemptRuns({
+				env,
+				userId: input.userId,
+				workflowId: run.id,
+				outcome: 'cancelled',
+			})
+		}
+		return { outcome, run }
+	}
 	if (row.status !== null && terminalWorkflowStatuses.has(row.status)) {
-		return { outcome: 'already_terminal', run: row }
+		return await terminalResult(row)
 	}
 	const workflowBinding = resolveWorkflowEngineBinding(env, row.bindingName)
 	let instance: WorkflowInstance | null = null
@@ -1941,15 +1958,20 @@ export async function cancelWorkflowRunForUser(input: {
 					completedAt: row.completedAt ?? now,
 					createdAt: row.createdAt,
 				})
-				return {
-					outcome: 'already_terminal',
-					run: {
-						...row,
-						status: engineStatus as WorkflowRunStatus,
-						updatedAt: now,
-						completedAt: row.completedAt ?? now,
-					},
+				const latest = await getWorkflowRunForUser({
+					env,
+					userId: input.userId,
+					id: row.id,
+				})
+				if (latest && isTerminalWorkflowStatus(latest.status)) {
+					return await terminalResult(latest)
 				}
+				return await terminalResult({
+					...row,
+					status: engineStatus as WorkflowRunStatus,
+					updatedAt: now,
+					completedAt: row.completedAt ?? now,
+				})
 			}
 			throw error
 		}
@@ -1983,19 +2005,15 @@ export async function cancelWorkflowRunForUser(input: {
 			latestMissingRun.status !== null &&
 			terminalWorkflowStatuses.has(latestMissingRun.status)
 		) {
-			return { outcome: 'already_terminal', run: latestMissingRun }
+			return await terminalResult(latestMissingRun)
 		}
 		// Non-creating active/unknown with no engine instance (retention expiry):
 		// nothing can fire, so projecting cancelled below is safe.
 	}
 	const now = new Date().toISOString()
-	// Guard against stamping cancelled over a concurrent terminal projection
-	// write (complete/errored/…) that landed while terminate still succeeded —
-	// the engine can still report running when the workflow's own terminal step
-	// write has already finished. Re-read decides the winner before/after the
-	// cancelled upsert. An active straggler (`mark workflow running`) that lands
-	// after a successful cancelled projection can still flip the row back; the
-	// next listWorkflowRunsForUser refresh then projects engine `terminated`.
+	// The workflow can finish its own terminal write while the engine still
+	// reports running and accepts terminate. Check for that outcome here.
+	// RunLog also guards the upsert if completion lands after this read.
 	const beforeCancel = await getWorkflowProjection({
 		env,
 		userId: input.userId,
@@ -2014,7 +2032,7 @@ export async function cancelWorkflowRunForUser(input: {
 		beforeCancelRun.status !== null &&
 		terminalWorkflowStatuses.has(beforeCancelRun.status)
 	) {
-		return { outcome: 'already_terminal', run: beforeCancelRun }
+		return await terminalResult(beforeCancelRun)
 	}
 	const payload = payloadFromWorkflowInspection(beforeCancelRun)
 	await projectWorkflowRun({
@@ -2047,28 +2065,17 @@ export async function cancelWorkflowRunForUser(input: {
 		input.userId,
 	)
 	if (projectedRun.status === 'cancelled') {
-		// A terminated instance never reaches its own finish writes, so its
-		// step run rows would stay `running` forever.
-		await closeStoppedWorkflowAttemptRuns({
-			env,
-			userId: input.userId,
-			workflowId: row.id,
-			outcome: 'cancelled',
-		})
-		return { outcome: 'cancelled', run: projectedRun }
+		return await terminalResult(projectedRun, 'cancelled')
 	}
 	if (
 		projectedRun.status !== null &&
 		terminalWorkflowStatuses.has(projectedRun.status)
 	) {
-		return { outcome: 'already_terminal', run: projectedRun }
+		return await terminalResult(projectedRun)
 	}
-	// An active straggler write (for example `mark workflow running`) landed
-	// between the cancelled upsert and the re-read. The terminate already
-	// succeeded (or the instance was missing), so the cancellation itself
-	// worked; report the effective cancelled status to the caller while the
-	// row self-heals to the engine's terminal status on the next
-	// listWorkflowRunsForUser refresh.
+	// A newer active write may have made this cancellation's timestamp stale.
+	// Termination succeeded or the instance was missing. Report cancellation
+	// while the next listWorkflowRunsForUser refresh reconciles engine state.
 	return {
 		outcome: 'cancelled',
 		run: { ...projectedRun, status: 'cancelled' },

@@ -116,7 +116,6 @@ import {
 } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import {
 	type BundleArtifactDependency,
-	deletePublishedSourceSnapshot,
 	hasPublishedRuntimeArtifacts,
 	loadPublishedSourceManifestSnapshot,
 	loadPublishedSourceSnapshot,
@@ -2521,33 +2520,18 @@ class RepoSessionBase extends DurableObject<Env> {
 			serverTiming,
 			'bootstrap-published-commit',
 			async () => {
-				try {
-					const moved = await moveEntitySourcePublishedCommit(this.env.APP_DB, {
-						id: source.id,
-						userId: source.user_id,
-						attempt,
-						expectedCommit: source.published_commit,
-						publishedCommit,
-						manifestPath: source.manifest_path,
-						sourceRoot: source.source_root,
-					})
-					if (!moved) throw new PublishSupersededError()
-				} catch (error) {
-					if (error instanceof PublishSupersededError) throw error
-					await deletePublishedSourceSnapshot({
-						env: this.env,
-						sourceId: source.id,
-						publishedCommit,
-					}).catch((cleanupError) => {
-						console.error(
-							'repo-bootstrap-source-snapshot-cleanup-failed',
-							source.id,
-							publishedCommit,
-							cleanupError,
-						)
-					})
-					throw error
-				}
+				// A failed D1 response can follow a successful move. Keep the
+				// commit-keyed snapshot for that move or a concurrent retry.
+				const moved = await moveEntitySourcePublishedCommit(this.env.APP_DB, {
+					id: source.id,
+					userId: source.user_id,
+					attempt,
+					expectedCommit: source.published_commit,
+					publishedCommit,
+					manifestPath: source.manifest_path,
+					sourceRoot: source.source_root,
+				})
+				if (!moved) throw new PublishSupersededError()
 			},
 		)
 		return {

@@ -1,5 +1,4 @@
 import {
-	IllegalStateTransitionError,
 	sqlSourcesOf,
 	isState,
 	sqlSourceOf,
@@ -9,6 +8,7 @@ import {
 	truncateToUtf8Bytes,
 	utf8ByteLength,
 } from '@kody-internal/shared/backup-restore-safety.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { PackageCodemodFinding } from './types.ts'
 import {
@@ -254,12 +254,17 @@ export async function createPackageCodemodRun(
 	}
 }
 
-/**
- * Set a run's status. When `expectedStatus` is given the write only applies
- * while the row still has that status, so a read-check-write caller (e.g. the
- * admin stop endpoint) cannot overwrite a concurrent transition. Returns the
- * number of rows changed.
- */
+// A stop and a resume can share a clock tick. Every write advances the
+// heartbeat so a delayed page cannot finalize a newer running incarnation.
+const nextHeartbeatSql = `MAX(?, strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds'))`
+const eventForStatus = {
+	running: 'CONTINUE',
+	completed: 'COMPLETE',
+	failed: 'FAIL',
+	abandoned: 'ABANDON',
+} as const
+
+/** A status-only write, e.g. the admin stop button targets any running page. */
 export async function updatePackageCodemodRunStatus(
 	db: D1Database,
 	input: {
@@ -269,73 +274,80 @@ export async function updatePackageCodemodRunStatus(
 		updatedAt?: string
 	},
 ): Promise<number> {
-	const updatedAt = input.updatedAt ?? new Date().toISOString()
 	const statusCondition =
 		input.expectedStatus != null
-			? ` AND status IN ${sqlSourceOf(
-					packageCodemodRunState,
-					input.expectedStatus,
-					{
-						type: (() => {
-							switch (input.status as string) {
-								case 'running':
-									return 'CONTINUE' as const
-								case 'completed':
-									return 'COMPLETE' as const
-								case 'failed':
-									return 'FAIL' as const
-								case 'abandoned':
-									return 'ABANDON' as const
-								default:
-									throw new IllegalStateTransitionError(
-										packageCodemodRunState.id,
-										input.expectedStatus,
-										{ type: String(input.status) },
-									)
-							}
-						})(),
-					},
-				)}`
+			? ` AND status IN ${sqlSourceOf(packageCodemodRunState, input.expectedStatus, { type: eventForStatus[input.status] })}`
 			: ''
-	const params: Array<unknown> = [input.status, updatedAt, input.id]
 	const result = await db
 		.prepare(
 			`UPDATE package_codemod_runs
-			SET status = ?, updated_at = ?
+			SET status = ?, updated_at = ${nextHeartbeatSql}
 			WHERE id = ?${statusCondition}`,
 		)
-		.bind(...params)
+		.bind(input.status, input.updatedAt ?? new Date().toISOString(), input.id)
 		.run()
 	return result.meta.changes ?? 0
 }
 
-/**
- * Compare-and-swap on `filters_json`: writes only when the stored value still
- * equals `expectedFiltersJson`. Returns the number of rows changed (0 on a
- * concurrent change).
- */
-export async function updatePackageCodemodRunFilters(
+export class PackageCodemodStepChangedError extends McpCallerError {
+	constructor(runId: string) {
+		super(
+			`Package codemod run "${runId}" changed during this step. Check its current status before continuing.`,
+		)
+	}
+}
+
+function currentStepQuery(run: PackageCodemodRunRecord) {
+	return {
+		sql: `SELECT id AS step_run_id FROM package_codemod_runs
+			WHERE id = ? AND status = ? AND updated_at = ? AND filters_json = ?`,
+		values: [run.id, run.status, run.updatedAt, run.filtersJson],
+	}
+}
+
+export async function assertPackageCodemodStepCurrent(
 	db: D1Database,
-	input: {
-		id: string
-		expectedFiltersJson: string
-		filtersJson: string
-		updatedAt?: string
-	},
+	run: PackageCodemodRunRecord,
 ) {
+	const step = currentStepQuery(run)
+	const current = await db
+		.prepare(step.sql)
+		.bind(...step.values)
+		.first()
+	if (!current) throw new PackageCodemodStepChangedError(run.id)
+}
+
+/**
+ * Persist any widened exclusions and the heartbeat in the same write.
+ * A page may report its outcome only while it owns that exact heartbeat.
+ */
+export async function savePackageCodemodRunStep(
+	db: D1Database,
+	run: PackageCodemodRunRecord,
+	status: 'running' | 'completed' | 'failed',
+	filtersJson = run.filtersJson,
+): Promise<PackageCodemodRunRecord> {
+	const guard = sqlSourceOf(packageCodemodRunState, run.status, {
+		type: eventForStatus[status],
+	})
 	const result = await db
 		.prepare(
-			`UPDATE package_codemod_runs SET filters_json = ?, updated_at = ?
-			WHERE id = ? AND filters_json = ?`,
+			`UPDATE package_codemod_runs
+			SET status = ?, updated_at = ${nextHeartbeatSql}, filters_json = ?
+			WHERE id = ? AND status IN ${guard} AND updated_at = ? AND filters_json = ?
+			RETURNING updated_at`,
 		)
 		.bind(
-			input.filtersJson,
-			input.updatedAt ?? new Date().toISOString(),
-			input.id,
-			input.expectedFiltersJson,
+			status,
+			new Date().toISOString(),
+			filtersJson,
+			run.id,
+			run.updatedAt,
+			run.filtersJson,
 		)
-		.run()
-	return result.meta.changes ?? 0
+		.first<{ updated_at: string }>()
+	if (!result) throw new PackageCodemodStepChangedError(run.id)
+	return { ...run, status, filtersJson, updatedAt: result.updated_at }
 }
 
 export async function listStalePackageCodemodRuns(
@@ -377,7 +389,7 @@ export async function recoverStalePackageCodemodRuns(
 	const { results } = await db
 		.prepare(
 			`UPDATE package_codemod_runs
-			SET status = ?, updated_at = ?
+			SET status = ?, updated_at = ${nextHeartbeatSql}
 			WHERE ${guard}${input.runId === undefined ? '' : ' AND id = ?'}
 			RETURNING id AS runId, codemod_id AS codemodId,
 				revert_of_run_id AS revertOfRunId, updated_at AS updatedAt`,
@@ -646,18 +658,30 @@ export async function listPackageCodemodRunItems(
 /** The package's latest item in the run, the same one the run totals count. */
 export async function getPackageCodemodRunItemForPackage(
 	db: D1Database,
-	input: { runId: string; packageId: string },
+	input:
+		| { runId: string; packageId: string }
+		| { run: PackageCodemodRunRecord; packageId: string },
 ): Promise<PackageCodemodRunItemRecord | null> {
+	// Check ownership and replay in one read. A current page with no recorded
+	// item gets a null item id, while a stopped or superseded page gets no row.
+	const step =
+		'run' in input
+			? currentStepQuery(input.run)
+			: { sql: 'SELECT ? AS step_run_id', values: [input.runId] }
 	const row = await db
 		.prepare(
-			`SELECT ${itemSelectColumns} FROM package_codemod_run_items
-			WHERE run_id = ? AND package_id = ?
-			ORDER BY created_at DESC, rowid DESC
+			`SELECT ${itemSelectColumns} FROM (${step.sql})
+			LEFT JOIN package_codemod_run_items AS item
+				ON item.run_id = step_run_id AND item.package_id = ?
+			ORDER BY item.created_at DESC, item.rowid DESC
 			LIMIT 1`,
 		)
-		.bind(input.runId, input.packageId)
+		.bind(...step.values, input.packageId)
 		.first<Record<string, unknown>>()
-	return row == null ? null : mapItemRow(row)
+	if (!row && 'run' in input) {
+		throw new PackageCodemodStepChangedError(input.run.id)
+	}
+	return row?.['id'] == null ? null : mapItemRow(row)
 }
 
 /** Counts each package once, by its latest item, so retried items are not double counted. */

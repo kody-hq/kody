@@ -503,8 +503,8 @@ test('failed soft-delete leaves the live memory grant in place', async () => {
 	expect(copied.copied).toBeGreaterThanOrEqual(2)
 
 	const updateSpy = vi
-		.spyOn(memoryRepo, 'updateMemory')
-		.mockResolvedValue(false)
+		.spyOn(memoryRepo, 'softDeleteMemory')
+		.mockResolvedValue(null)
 	try {
 		const result = await runMemoryPersonalizePurge({
 			env,
@@ -1167,8 +1167,8 @@ test('soft_delete_failed is distinct from already_gone when the live row remains
 	expect(copied.copied).toBeGreaterThanOrEqual(2)
 
 	const updateSpy = vi
-		.spyOn(memoryRepo, 'updateMemory')
-		.mockResolvedValue(false)
+		.spyOn(memoryRepo, 'softDeleteMemory')
+		.mockResolvedValue(null)
 	try {
 		const result = await runMemoryPersonalizePurge({
 			env,

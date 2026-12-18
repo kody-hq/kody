@@ -128,6 +128,44 @@ test('avatar decoding recovers from an invalid image, crops, saves and survives 
 	).toBeVisible()
 })
 
+test('organization creation submits once per confirmation and retries a taken handle', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const user = await seedE2eUser()
+	await login({ ...user, mode: 'login' })
+	await page.goto('/account/organizations/new')
+	await waitForClientHydration(page)
+	const displayName = 'Project Team'
+	const handle = page.getByLabel('Handle')
+	const create = page.getByRole('button', {
+		name: 'Create organization',
+		exact: true,
+	})
+	const confirm = page.getByRole('button', { name: 'Yes, create organization' })
+	let submissions = 0
+	page.on('request', (request) => {
+		if (requestHasMutationDataFields(request, { displayName })) submissions++
+	})
+	await page.getByLabel('Name').fill(displayName)
+	await handle.fill(user.username)
+	await create.click()
+	await confirm.evaluate((button: HTMLButtonElement) => {
+		button.click()
+		button.click()
+	})
+	await expect(page.getByRole('alert')).toContainText(/taken/i)
+	expect(submissions).toBe(1)
+
+	const slug = `team-${Date.now()}`
+	await handle.fill(slug)
+	await create.click()
+	await confirm.click()
+	await expect(page).toHaveURL(new RegExp(`/@${slug}/-/overview$`))
+	expect(submissions).toBe(2)
+})
+
 test('an admin can complete and repeat an empty dry-run', async ({
 	page,
 	seedE2eUser,

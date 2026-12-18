@@ -1,3 +1,4 @@
+import { captureClientException } from './sentry-client.ts'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import { createActor } from 'xstate'
 import {
@@ -53,19 +54,31 @@ export function createUndoableActionController() {
 		})
 		return promise
 	}
-	const commit = (_options?: { silent?: boolean }) => settle('committing')
+	// The timer, a replacement and page cleanup can all join the same
+	// settlement. Report a rejected background action once. A caller that
+	// explicitly commits still receives the original rejection.
+	const background = new WeakMap<Promise<void>, Promise<void>>()
+	function commit(options?: { silent?: boolean }) {
+		const result = settle('committing')
+		if (!options?.silent) return result
+		const observed = background.get(result)
+		if (observed) return observed
+		const completion = result.catch(captureClientException)
+		background.set(result, completion)
+		return completion
+	}
 	const undo = () => settle('undoing')
 	function start(action: UndoableActionInput, timeoutMs = 8_000) {
 		const next = tail.then(async () => {
-			await commit()
+			await commit({ silent: true })
 			sendUiEvent(store, {
 				type: 'SCHEDULE',
 				data: uiContext({ status: 'waiting', action }).data,
 			} as Parameters<typeof store.send>[0])
-			if (disposed) await commit()
+			if (disposed) await commit({ silent: true })
 			else
 				timer = setTimeout(() => {
-					void commit()
+					void commit({ silent: true })
 				}, timeoutMs)
 		})
 		tail = next.catch(() => undefined)
@@ -75,7 +88,7 @@ export function createUndoableActionController() {
 		disposed = true
 		clear()
 		try {
-			await commit()
+			await commit({ silent: true })
 			await tail
 		} finally {
 			if (disposed) store.stop()

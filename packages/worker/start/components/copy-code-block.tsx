@@ -32,6 +32,18 @@ export type CopyCodeBlockProps = {
  * `copy={false}` on transcript-style pages that should not invite a paste.
  */
 export function CopyCodeBlock(props: CopyCodeBlockProps) {
+	const showCopy = props.copy !== false
+	return (
+		<div data-copy-code={showCopy ? '' : undefined} css={wrapperCss}>
+			{renderHighlightedCode(
+				props.highlighted ?? plainHighlightedCode(props.code, props.lang),
+			)}
+			{showCopy ? <CopyCodeAction key={props.code} code={props.code} /> : null}
+		</div>
+	)
+}
+
+function CopyCodeAction(props: { code: string }) {
 	const [copyFlowSnapshot, , copyFlowActor] = useActor(clipboardFeedbackState)
 	const copyFlow = uiState<ClipboardFeedbackState>(copyFlowSnapshot)
 	const transitionCopy = useCallback(
@@ -82,35 +94,27 @@ export function CopyCodeBlock(props: CopyCodeBlockProps) {
 			2000,
 		)
 	}
-	const showCopy = props.copy !== false
 	return (
-		<div data-copy-code={showCopy ? '' : undefined} css={wrapperCss}>
-			{renderHighlightedCode(
-				props.highlighted ?? plainHighlightedCode(props.code, props.lang),
-			)}
-			{showCopy ? (
-				<Button
-					size="sm"
-					variant="secondary"
-					iconOnly
-					ref={trackMounted}
-					aria-busy={copyFlow.status === 'copying'}
-					disabled={copyFlow.status === 'copying'}
-					type="button"
-					data-copy-state={copyState}
-					aria-label="Copy code to clipboard"
-					css={copyButtonCss}
-					onClick={() => void copy()}
-				>
-					{renderIcon(copyButtonIcon(copyState), { size: '1rem' })}
-				</Button>
-			) : null}
-			{showCopy ? (
-				<span role="status" css={visuallyHiddenCss}>
-					{copyStatusText(copyState)}
-				</span>
-			) : null}
-		</div>
+		<>
+			<Button
+				size="sm"
+				variant="secondary"
+				iconOnly
+				ref={trackMounted}
+				aria-busy={copyFlow.status === 'copying'}
+				disabled={copyFlow.status === 'copying'}
+				type="button"
+				data-copy-state={copyState}
+				aria-label="Copy code to clipboard"
+				css={copyButtonCss}
+				onClick={() => void copy()}
+			>
+				{renderIcon(copyButtonIcon(copyState), { size: '1rem' })}
+			</Button>
+			<span role="status" css={visuallyHiddenCss}>
+				{copyStatusText(copyState)}
+			</span>
+		</>
 	)
 }
 

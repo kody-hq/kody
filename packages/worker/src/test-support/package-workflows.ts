@@ -119,6 +119,7 @@ export const packageWorkflowsRunRecordMocks = (() => {
 				existing.status,
 			) &&
 			(nextStatus == null ||
+				(nextStatus === 'cancelled' && existing.status !== 'cancelled') ||
 				!(terminalWorkflowStatusValues as ReadonlyArray<string>).includes(
 					nextStatus,
 				))

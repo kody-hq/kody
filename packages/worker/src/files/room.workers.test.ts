@@ -103,6 +103,80 @@ async function fixture(initial?: {
 	}
 }
 
+test('an idle room drains a full outbox page and schedules the remaining notification', async () => {
+	const f = await fixture()
+	const operationId = crypto.randomUUID()
+	await f.room.comment(f.request, f.fileId, {
+		kind: 'create',
+		operationId,
+		threadId: crypto.randomUUID(),
+		commentId: crypto.randomUUID(),
+		anchor: { kind: 'file' },
+		body: 'Review this',
+	})
+	await runInDurableObject(f.stub, async (_instance, { storage }) => {
+		// Older, orphaned entries sort before the real command. They cannot
+		// acquire recipients and must not block the rest of the queue.
+		await storage.put(
+			Object.fromEntries(
+				Array.from({ length: 100 }, (_, index) => [
+					`notification-outbox:!${index}`,
+					{ command: { kind: 'resolve', threadId: 'gone' } },
+				]),
+			),
+		)
+	})
+	expect(await runDurableObjectAlarm(f.stub)).toBe(true)
+	await runInDurableObject(f.stub, async (_instance, { storage }) => {
+		const pending = await storage.list({ prefix: 'notification-outbox:' })
+		expect([...pending.keys()]).toEqual([`notification-outbox:${operationId}`])
+		expect(await storage.getAlarm()).not.toBeNull()
+	})
+	expect(await runDurableObjectAlarm(f.stub)).toBe(true)
+	await runInDurableObject(f.stub, async (_instance, { storage }) => {
+		expect((await storage.list({ prefix: 'notification-outbox:' })).size).toBe(
+			0,
+		)
+	})
+})
+
+test('a delayed transfer lookup cannot postpone a room alarm or rearm a released fence', async () => {
+	const f = await fixture()
+	await runInDurableObject(f.stub, async (instance: FileRoom, { storage }) => {
+		const fence = {
+			id: crypto.randomUUID(),
+			role: 'source',
+			ownerId: f.ownerId,
+		}
+		const db = (instance as unknown as { env: Env }).env.APP_DB
+		const earlier = Date.now() + 60_000
+		const expiresAt = Math.floor(earlier / 1000) + 3600
+		const lookup = vi.spyOn(db, 'withSession')
+		try {
+			for (const release of [false, true]) {
+				await storage.put('transfer-fence', fence)
+				await storage.deleteAlarm()
+				lookup.mockReturnValueOnce({
+					prepare: () => ({
+						bind: () => ({
+							first: async () => {
+								// Change the room while the D1 snapshot is in flight.
+								if (release) await storage.delete('transfer-fence')
+								else await storage.setAlarm(earlier)
+								return { state: 'staging', expiresAt, expired: 0 }
+							},
+						}),
+					}),
+				} as unknown as ReturnType<D1Database['withSession']>)
+				await instance.alarm()
+				expect(await storage.getAlarm()).toBe(release ? null : earlier)
+			}
+		} finally {
+			lookup.mockRestore()
+		}
+	})
+})
+
 test('persists a Page reorder through the live write API', async () => {
 	const first = {
 		id: crypto.randomUUID(),

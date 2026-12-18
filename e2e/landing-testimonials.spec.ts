@@ -173,7 +173,7 @@ test('a clipped link keeps its click target and comes into view even after a mis
 	await expect(link).toBeInViewport({ ratio: 1 })
 })
 
-test('resuming during a pending touch takes effect after a tap, cancellation, or vertical scroll', async ({
+test('testimonials resume after a tap, cancellation, vertical scroll, or lost press', async ({
 	page,
 }) => {
 	const { carousel, cards, resume, pause } = await openTestimonials(
@@ -183,14 +183,29 @@ test('resuming during a pending touch takes effect after a tap, cancellation, or
 	const strip = carousel.locator('.landing-testimonials-fade')
 	const touch = { pointerType: 'touch', pointerId: 7 }
 	const transform = () => cards.first().evaluate((card) => card.style.transform)
-	for (const end of ['pointerup', 'pointercancel', 'pointermove']) {
-		await strip.dispatchEvent('pointerdown', touch)
+	for (const end of [
+		'pointerup',
+		'pointercancel',
+		'pointermove',
+		'blur',
+		'pagehide',
+	]) {
+		const lostPress = end === 'blur' || end === 'pagehide'
+		const pointer = lostPress
+			? { pointerType: 'mouse', pointerId: 1, button: 0 }
+			: touch
+		await strip.dispatchEvent('pointerdown', pointer)
+		await expect(resume).toBeVisible()
 		await resume.press('Enter')
 		await expect(pause).toBeVisible()
-		await strip.dispatchEvent(end, {
-			...touch,
-			clientY: end === 'pointermove' ? 30 : 0,
-		})
+		if (lostPress) {
+			await page.evaluate((type) => window.dispatchEvent(new Event(type)), end)
+		} else {
+			await strip.dispatchEvent(end, {
+				...pointer,
+				clientY: end === 'pointermove' ? 30 : 0,
+			})
+		}
 		const start = await transform()
 		await expect.poll(transform).not.toBe(start)
 	}

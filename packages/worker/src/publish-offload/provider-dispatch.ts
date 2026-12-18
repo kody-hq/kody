@@ -1,3 +1,5 @@
+import { sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
+import { publishBuildState } from './publish-build-state.ts'
 import { readBuildOffer, type BuildCandidate } from './suitability.ts'
 import type { BuildRequestV1 } from '@kody-internal/shared/build-contract.ts'
 import { deployedPublishBuilderDigest } from './builder-artifact.ts'
@@ -15,6 +17,11 @@ import {
 	resolveBuildBindings,
 } from './provider-binding.ts'
 import { isPublishOffloadEnabledFor } from './flag.ts'
+
+const providerRejectGuard = sqlSourcesOf(publishBuildState, 'REJECT', [
+	'uploading',
+	'sealed',
+])
 
 // Called inside the non-retrying publish workflow step. Only the sealed ID
 // leaves the step. The provider needs its own checkout of the source commit.
@@ -203,7 +210,7 @@ export async function dispatchProvider(input: {
 			// A revoked/failed dispatch must not leave a usable upload or publish ID.
 			await db
 				.prepare(
-					"UPDATE publish_builds SET status='rejected', expires_at=? WHERE id=? AND status IN ('uploading','sealed')",
+					`UPDATE publish_builds SET status='rejected', expires_at=? WHERE id=? AND status IN ${providerRejectGuard}`,
 				)
 				.bind(new Date().toISOString(), buildId)
 				.run()

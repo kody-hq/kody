@@ -441,6 +441,84 @@ test('memory suppression, audit, stripe webhook, and agent package use retention
 	).toEqual(['pkg-boundary', 'pkg-recent'])
 })
 
+test('a refresh between retention selection and deletion preserves the active row', async () => {
+	const { sqlite, db } = createRetentionDb()
+	const stale = daysAgo(365)
+	const recent = now.toISOString()
+	sqlite
+		.prepare(`INSERT INTO mcp_memory_conversation_suppressions
+		VALUES ('user', 'conv', 'memory', ?, ?, ?)`)
+		.run(stale, stale, stale)
+	sqlite
+		.prepare(`INSERT INTO agent_package_conversation_uses
+		VALUES ('user', 'pkg', 'conv', ?, ?)`)
+		.run(stale, stale)
+	const concurrent = withRaceBeforeRun(
+		db,
+		(query) => query.includes('DELETE FROM'),
+		() => {
+			sqlite
+				.prepare(`UPDATE mcp_memory_conversation_suppressions
+			SET last_seen_at = ?, expires_at = ?`)
+				.run(recent, daysAgo(-1))
+		},
+	)
+	expect(
+		await pruneMemorySuppressionsForRetention({ db: concurrent, now }),
+	).toEqual({ selected: 1, deleted: 0 })
+	const inUse = withRaceBeforeRun(
+		db,
+		(query) => query.includes('DELETE FROM'),
+		() => {
+			sqlite
+				.prepare('UPDATE agent_package_conversation_uses SET last_used_at = ?')
+				.run(recent)
+		},
+	)
+	expect(
+		await pruneAgentPackageConversationUsesForRetention({ db: inUse, now }),
+	).toEqual({ selected: 1, deleted: 0 })
+})
+
+test('reusing a selected SQLite rowid cannot prune a new rollup', async () => {
+	const { sqlite, db } = createRetentionDb()
+	const putMonth =
+		sqlite.prepare(`INSERT INTO usage_rollups (user_id, metric, month)
+		VALUES ('user', 'calls', ?)`)
+	const putDay = sqlite.prepare(`INSERT INTO feature_flag_exposure_rollups
+		(flag_key, user_id, day, enabled, source, updated_at)
+		VALUES ('flag', 'user', ?, 1, 'test', ?)`)
+	const month = putMonth.run('2020-01')
+	const day = putDay.run('2020-01-01', daysAgo(365))
+	const concurrent = withRaceBeforeRun(
+		db,
+		(query) => query.includes('DELETE FROM usage_rollups'),
+		() => {
+			sqlite.exec('DELETE FROM usage_rollups')
+			expect(putMonth.run('2026-07').lastInsertRowid).toBe(
+				month.lastInsertRowid,
+			)
+		},
+	)
+	expect(await pruneUsageRollupsForRetention({ db: concurrent, now })).toEqual({
+		selected: 1,
+		deleted: 0,
+	})
+	const exposures = withRaceBeforeRun(
+		db,
+		(query) => query.includes('DELETE FROM feature_flag_exposure_rollups'),
+		() => {
+			sqlite.exec('DELETE FROM feature_flag_exposure_rollups')
+			expect(putDay.run('2026-07-01', now.toISOString()).lastInsertRowid).toBe(
+				day.lastInsertRowid,
+			)
+		},
+	)
+	expect(
+		await pruneFeatureFlagExposuresForRetention({ db: exposures, now }),
+	).toEqual({ selected: 1, deleted: 0 })
+})
+
 test('retention prune reports selected separately from deleted when rows vanish mid-batch', async () => {
 	const { sqlite, db } = createRetentionDb()
 	// Simulate a racing writer deleting one selected row before the batch

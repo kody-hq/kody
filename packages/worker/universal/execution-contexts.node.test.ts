@@ -9,6 +9,7 @@ import {
 	chainWarning,
 	contextAccessCell,
 	contextDisplayStatus,
+	contextOptInControl,
 	grantSummaryCell,
 	insertBeforeCloud,
 	moveChainContext,
@@ -149,6 +150,29 @@ test('display status separates busy from online', () => {
 	expect(contextDisplayStatus(context({ acceptingRuns: false }))).toBe('busy')
 	expect(contextDisplayStatus(context({ status: 'offline' }))).toBe('offline')
 	expect(contextDisplayStatus(context({ status: 'revoked' }))).toBe('revoked')
+})
+
+test('a confirmed leave lets a later opt-in from another tab restore the controls', () => {
+	const undoable = contextOptInControl(context(), {
+		leftLocally: true,
+		undoPending: true,
+	})
+	expect(undoable.kind).toBe('opt-in')
+	const leaving = contextOptInControl(context(), {
+		leftLocally: undoable.leftLocally,
+		undoPending: false,
+	})
+	expect(leaving.kind).toBe('leaving')
+	const confirmed = contextOptInControl(context({ optedIn: false }), {
+		leftLocally: leaving.leftLocally,
+		undoPending: false,
+	})
+	expect(confirmed.kind).toBe('opt-in')
+	const rejoined = contextOptInControl(context(), {
+		leftLocally: confirmed.leftLocally,
+		undoPending: false,
+	})
+	expect(rejoined.kind).toBe('opted-in')
 })
 
 test('access cell', () => {

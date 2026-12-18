@@ -172,6 +172,27 @@ test('a translated Mac switches to the native channel and downloads it as a norm
 	})
 })
 
+test('a later check error preserves a native bundle already staged for restart', () => {
+	const launch = start()
+	launch.updater.emit('update-downloaded')
+	launch.nativeUpdater.emit('update-downloaded')
+	const warn = console.warn
+	try {
+		console.warn = () => {}
+		launch.updater.emit('error', new Error('Update feed offline'))
+	} finally {
+		console.warn = warn
+	}
+	assert.equal(launch.changes, 0)
+	assert.equal(launch.updates.architecture, 'switching')
+	assert.equal(launch.updates.downloaded, true)
+	assert.equal(launch.updater.channel, 'latest-arm64')
+	assert.deepEqual(launch.record.saved, {
+		version: '0.1.204',
+		state: 'installing',
+	})
+})
+
 test('a quit before macOS staged the native bundle retries the swap on the next launch', () => {
 	const first = start()
 	first.updater.emit('update-downloaded')

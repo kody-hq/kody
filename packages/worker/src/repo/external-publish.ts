@@ -24,7 +24,6 @@ import {
 	loadLockedSavedPackage,
 } from '#worker/package-registry/package-publish-lock.ts'
 import {
-	deletePublishedSourceSnapshot,
 	hasPublishedRuntimeArtifacts,
 	publishedPublishChecksAreCurrent,
 	writePublishedPublishChecksVersion,
@@ -171,56 +170,20 @@ export async function finalizePublishedEntitySource(
 				).stamped
 			: false
 	await preparePublishedAppPublisher(input, work, attempt)
-	try {
-		const moved = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
-			id: input.source.id,
-			userId: input.source.user_id,
-			attempt,
-			expectedCommit: input.source.published_commit,
-			assetsDigest: input.assetsDigest,
-			publishedCommit: input.publishedCommit,
-			manifestPath: input.source.manifest_path,
-			sourceRoot: input.source.source_root,
-		})
-		if (!moved) throw new PublishSupersededError()
-	} catch (pointerError) {
-		if (pointerError instanceof PublishSupersededError) throw pointerError
-		// Orphan KV for a never-advertised tip is harmless but cheap to
-		// clean when the commit moved. Same-commit rewrites keep the live
-		// key. Re-read D1 first: a concurrent finalize of the same tip may
-		// have already advertised it, and deleting the shared commit-scoped
-		// key would wipe that winner's snapshot.
-		if (
-			wrotePublishedSnapshot &&
-			previousPublishedCommit !== input.publishedCommit
-		) {
-			try {
-				const live = await getEntitySourceById(
-					input.env.APP_DB,
-					input.source.id,
-				)
-				if (live?.published_commit !== input.publishedCommit) {
-					await deletePublishedSourceSnapshot({
-						env: input.env,
-						sourceId: input.source.id,
-						publishedCommit: input.publishedCommit,
-					})
-				}
-			} catch (cleanupError) {
-				Sentry.captureException(cleanupError, {
-					tags: {
-						scope: 'repo.publishFromExternalRef.cleanup-after-pointer-failure',
-					},
-					extra: {
-						sourceId: input.source.id,
-						previousPublishedCommit,
-						attemptedPublishedCommit: input.publishedCommit,
-					},
-				})
-			}
-		}
-		throw pointerError
-	}
+	// The key belongs to the commit. Even when D1 throws and the old tip is
+	// still live, another attempt can already have staged the same snapshot.
+	// Leave it for retention or source deletion.
+	const moved = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
+		id: input.source.id,
+		userId: input.source.user_id,
+		attempt,
+		expectedCommit: input.source.published_commit,
+		assetsDigest: input.assetsDigest,
+		publishedCommit: input.publishedCommit,
+		manifestPath: input.source.manifest_path,
+		sourceRoot: input.source.source_root,
+	})
+	if (!moved) throw new PublishSupersededError()
 	// `published_commit` is already live here. Every later step (projection
 	// + job attribution) must be redone by a same-commit
 	// retry when this isolate dies mid-way (Durable Object reset or CPU limit),
@@ -361,6 +324,7 @@ export async function finalizePublishedEntitySource(
 			env: input.env,
 			sourceId: input.source.id,
 			publishedCommit: input.publishedCommit,
+			publishedAttempt: attempt,
 		})
 	}
 }
@@ -554,6 +518,7 @@ export async function publishFromExternalRef(input: {
 			env: input.env,
 			sourceId: source.id,
 			publishedCommit: input.newCommit,
+			publishedAttempt: source.published_attempt ?? 0,
 		})
 		if (checksCurrent && !appProfileStale) {
 			const published =

@@ -43,9 +43,12 @@ function Page() {
 			</section>
 		)
 	}
+	// A successful promotion can stay on this page while the listing syncs.
+	// A new pin or a refreshed HEAD must start its own review and receipt.
+	const { package: pkg, pendingCommit, pendingIsDefaultHead } = data.payload
 	return (
 		<AccountPackageApprovePublishRoute
-			key={`${params.username}/${params.kodyId}`}
+			key={`${pkg.id}:${pendingCommit}:${pendingIsDefaultHead}`}
 			{...params}
 			payload={data.payload}
 		/>

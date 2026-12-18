@@ -30,6 +30,7 @@ import { renderMarkdownNodes } from '../components/markdown-view.tsx'
 import { PublicPackageSecurityAuditSection } from '../components/package-security-audit-report.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
 import { PackagePreviews } from './package-previews.tsx'
+import { createReportDraft } from './community-report-draft.ts'
 import {
 	detailArticleCss,
 	renderInstallStrip,
@@ -53,6 +54,7 @@ export function CommunityDetailRoute({
 	const runFeatureActor = useActorRef(submissionGateState)
 	const runReportActor = useActorRef(submissionGateState)
 	const [reportReason, setReportReason] = useState('')
+	const [reportDraft] = useState(() => createReportDraft(setReportReason))
 	const listing = data.listing
 	const listingId = listing?.id
 	const readme = useMemo(
@@ -164,14 +166,14 @@ export function CommunityDetailRoute({
 		try {
 			return await (async () => {
 				if (!listingId || reportMutation.isPending) return
-				const isCurrent = capture()
+				const submission = reportDraft.capture(capture())
 				try {
 					await reportMutation.mutateAsync({
 						id: listingId,
 						reason: reportReason,
-						isCurrent,
+						isCurrent: submission.isCurrent,
 					})
-					if (isCurrent()) setReportReason('')
+					submission.clear()
 				} catch {
 					/* The mutation owns failure feedback. */
 				}
@@ -208,7 +210,7 @@ export function CommunityDetailRoute({
 					loggedIn={data.loggedIn}
 					reportReason={reportReason}
 					reportState={reportState}
-					onReasonInput={setReportReason}
+					onReasonInput={reportDraft.edit}
 					onSubmitReport={() => void report()}
 				/>
 			) : null}

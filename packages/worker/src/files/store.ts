@@ -18,6 +18,7 @@ import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { FileAssetSettings } from '#universal/file-assets.ts'
 import { allStorageRows } from './storage-pages.ts'
+import { scheduleFileAlarm } from './alarms.ts'
 import { providerObjectStore, storageEndpoint } from './object-storage.ts'
 import {
 	type FileStorageConfig,
@@ -76,7 +77,25 @@ type PendingObject = {
 	writeId: string
 	sha256: string
 	checkpointBytes?: number
+	checkpointSha256?: string
+	// Older in-flight uploads have no timestamp. Start their grace period
+	// when deletion first observes them.
+	settlesAt?: number
 }
+type ExternalBlob = { key: string; storageId: string; checkpoint: boolean }
+type DeletedFileBlob = {
+	fileId: string
+	external?: ExternalBlob
+	settlesAt?: number
+	retryAfter?: number
+}
+const deletedBlobPrefix = 'delete-blob:'
+const deletedBlobCursor = 'delete-blob-cursor'
+const deletedBlobBatchSize = 8
+const deletedBlobRetryMs = 60_000
+const uploadGraceMs = 120_000
+const retriedUploadPrefix = 'retried-upload:'
+
 type TransferObject = {
 	fileId: string
 	revisionId: string
@@ -146,6 +165,7 @@ function publicMetadata(file: StoredFile): FileMetadata {
 /** One org's catalog and quota coordinator. Contents are immutable R2 objects. */
 export class FileStore extends DurableObject<Env> {
 	private catalogIndex?: FileCatalog<StoredFile>
+	private readonly activeCleanupKeys = new Set<string>()
 	private catalog() {
 		return (this.catalogIndex ??= new FileCatalog<StoredFile>(this.ctx.storage))
 	}
@@ -276,7 +296,7 @@ export class FileStore extends DurableObject<Env> {
 			if (await this.ctx.storage.get('purging')) return false
 			await this.ctx.storage.transaction(async (tx) => {
 				await tx.put('transfer-fence', fence)
-				await this.scheduleAlarm(tx, attempt.expiresAt * 1000)
+				await scheduleFileAlarm(tx, attempt.expiresAt * 1000)
 			})
 			return true
 		})
@@ -361,14 +381,7 @@ export class FileStore extends DurableObject<Env> {
 		)
 			return
 		await tx.put(transferGcPrefix + fence.id, true)
-		await this.scheduleAlarm(tx, Date.now())
-	}
-	private async scheduleAlarm(
-		storage: DurableObjectStorage | DurableObjectTransaction,
-		at: number,
-	) {
-		const current = await storage.getAlarm()
-		if (current === null || current > at) await storage.setAlarm(at)
+		await scheduleFileAlarm(tx, Date.now())
 	}
 	private async cleanTransferObjects(ownerId: OwnerId) {
 		await this.serial(async () => {
@@ -385,7 +398,7 @@ export class FileStore extends DurableObject<Env> {
 				return
 			}
 			await storage.put('transfer-gc-cursor', marker)
-			await this.scheduleAlarm(storage, Date.now() + 5000)
+			await scheduleFileAlarm(storage)
 			const id = marker.slice(transferGcPrefix.length)
 			const current =
 				await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
@@ -435,7 +448,7 @@ export class FileStore extends DurableObject<Env> {
 				fileId: input.fileId,
 				revisionId: input.revision.id,
 				key,
-				retryAfter: Date.now() + 120_000,
+				retryAfter: Date.now() + uploadGraceMs,
 			}
 			await this.ctx.storage.put(entry, object)
 			return { entry, object }
@@ -916,7 +929,7 @@ export class FileStore extends DurableObject<Env> {
 						`provider-probe-config:${parsed.id}`,
 					])
 				} catch (error) {
-					await this.ctx.storage.setAlarm(Date.now() + 5000)
+					await scheduleFileAlarm(this.ctx.storage)
 					throw error
 				}
 			}
@@ -1051,6 +1064,10 @@ export class FileStore extends DurableObject<Env> {
 	}) {
 		return this.serial(async () => {
 			await this.writable(input.ownerId)
+			// A room may still be finishing an edit while remove() is waiting
+			// for cleanup. Its late reservation could never be checkpointed.
+			if (await this.ctx.storage.get(`deleted:${input.fileId}`))
+				throw new McpCallerError('File not found.')
 			const external = await this.ctx.storage.get<string>('active-provider')
 			if (external) {
 				await this.ctx.storage.delete(`reservation:${input.fileId}`)
@@ -1272,7 +1289,13 @@ export class FileStore extends DurableObject<Env> {
 			const bytes = payload.byteLength
 			if (bytes > fileByteLimit)
 				throw new Error('Files may contain at most 16 MiB.')
+			const checkpointBytes = input.collaborationState?.byteLength ?? 0
+			if (checkpointBytes > 1024 * 1024)
+				throw new Error('Shared checkpoint is too large.')
 			const hash = await sha256Hex(payload)
+			const checkpointHash = input.collaborationState
+				? await sha256Hex(new Uint8Array(input.collaborationState))
+				: undefined
 			if (
 				input.create &&
 				file &&
@@ -1286,10 +1309,7 @@ export class FileStore extends DurableObject<Env> {
 			if (existing) {
 				if (
 					existing.sha256 !== hash ||
-					existing.collaborationSha256 !==
-						(input.collaborationState
-							? await sha256Hex(new Uint8Array(input.collaborationState))
-							: undefined)
+					existing.collaborationSha256 !== checkpointHash
 				)
 					throw new Error(
 						'This write id was already used for different content.',
@@ -1322,11 +1342,36 @@ export class FileStore extends DurableObject<Env> {
 			const pending = await this.ctx.storage.list<PendingObject>({
 				prefix: 'pending:',
 			})
-			const checkpointBytes = input.collaborationState?.byteLength ?? 0
-			if (checkpointBytes > 1024 * 1024)
-				throw new Error('Shared checkpoint is too large.')
 			const retainedBytes = bytes + checkpointBytes
-			const intent = pending.get(`pending:${input.writeId}`)
+			const pendingKey = `pending:${input.writeId}`
+			const intent = pending.get(pendingKey)
+			if (intent) {
+				const hadCheckpoint =
+					!!intent.checkpointSha256 ||
+					(intent.checkpointBytes ?? intent.bytes - bytes) > 0
+				if (
+					intent.fileId !== input.fileId ||
+					intent.sha256 !== hash ||
+					hadCheckpoint !== !!checkpointHash ||
+					(!hadCheckpoint && intent.bytes !== retainedBytes)
+				)
+					throw new Error('This write id belongs to another upload.')
+				// A reconstructed room can encode the same edit with different
+				// Yjs client IDs. An old PUT must settle before replacing its
+				// checkpoint, even if the encoded lengths are identical.
+				if (intent.checkpointSha256 !== checkpointHash) {
+					const now = Date.now()
+					if (intent.settlesAt === undefined)
+						await this.ctx.storage.put(pendingKey, {
+							...intent,
+							settlesAt: now + uploadGraceMs,
+						})
+					if (intent.settlesAt === undefined || intent.settlesAt > now)
+						throw new Error(
+							'A previous checkpoint may still be uploading. Retry shortly.',
+						)
+				}
+			}
 			const reservedProvider = input.collaborationState
 				? await this.ctx.storage.get<string | null>(
 						`reservation-provider:${input.fileId}`,
@@ -1337,18 +1382,11 @@ export class FileStore extends DurableObject<Env> {
 				: reservedProvider === undefined
 					? await this.ctx.storage.get<string>('active-provider')
 					: (reservedProvider ?? undefined)
-			if (
-				intent &&
-				(intent.fileId !== input.fileId ||
-					intent.bytes !== retainedBytes ||
-					intent.sha256 !== hash)
-			)
-				throw new Error('This write id belongs to another upload.')
 			if (!intent && pending.size >= 64)
 				throw new Error(
 					'Too many incomplete uploads. Retry an existing upload or delete its file.',
 				)
-			if (!storageId && !intent) {
+			if (!storageId && (!intent || retainedBytes > intent.bytes)) {
 				const reservations = await this.ctx.storage.list<number>({
 					prefix: 'reservation:',
 				})
@@ -1363,14 +1401,21 @@ export class FileStore extends DurableObject<Env> {
 						input.maxBytes,
 						input.ownerId,
 					)
+					// The successful checkpoint consumes both its prior pending
+					// upload and the room's reservation. Charge its new size once.
 					const used =
 						this.catalog().usedBytes() +
-						Array.from(reservations.values()).reduce(
-							(total, bytes) => total + bytes,
+						Array.from(reservations).reduce(
+							(total, [key, reserved]) =>
+								total +
+								(input.collaborationState && key === reservationKey
+									? 0
+									: reserved),
 							0,
 						) +
 						Array.from(pending.values()).reduce(
-							(total, item) => total + (item.storageId ? 0 : item.bytes),
+							(total, item) =>
+								total + (item.storageId || item === intent ? 0 : item.bytes),
 							0,
 						)
 					if (includedBytes <= 0 || used + retainedBytes > includedBytes)
@@ -1392,36 +1437,49 @@ export class FileStore extends DurableObject<Env> {
 				createdProfileId: input.profileId,
 			}
 			const key = blobKey(input.ownerId, input.fileId, input.writeId)
-			this.catalog().put(file)
-			await this.ctx.storage.put({
-				[`pending:${input.writeId}`]: {
+			const destination = await this.objects(input.ownerId, storageId)
+			const recordIntent = () =>
+				this.ctx.storage.put(pendingKey, {
 					key,
 					storageId,
-					bytes: retainedBytes,
+					bytes: Math.max(retainedBytes, intent?.bytes ?? 0),
 					checkpointBytes,
+					checkpointSha256: checkpointHash,
 					fileId: input.fileId,
 					writeId: input.writeId,
 					sha256: hash,
-				} satisfies PendingObject,
-			})
-			const destination = await this.objects(input.ownerId, storageId)
-			await destination.put(key, payload, {
-				httpMetadata: { contentType: `${file.mediaType}` },
-			})
+					settlesAt: Date.now() + uploadGraceMs,
+				} satisfies PendingObject)
+			const upload = async (
+				path: string,
+				body: Uint8Array,
+				contentType: string,
+			) => {
+				// Provider resolution and verification can each take time. Persist
+				// a fresh deadline before each PUT in case the isolate resets.
+				await recordIntent()
+				try {
+					await destination.put(path, body, { httpMetadata: { contentType } })
+				} catch (error) {
+					// If we saw a timeout, allow the full window from that response.
+					await recordIntent()
+					throw error
+				}
+			}
+			this.catalog().put(file)
+			await upload(key, payload, file.mediaType)
 			const uploaded = await destination.get(key)
 			if (!uploaded || (await sha256Hex(await uploaded.arrayBuffer())) !== hash)
 				throw new Error(
 					'File upload could not be verified. Retry with the same write id.',
 				)
-			let checkpointHash: string | undefined
 			if (input.collaborationState) {
-				checkpointHash = await sha256Hex(
-					new Uint8Array(input.collaborationState),
-				)
 				const checkpointKey = `${key}/yjs`
-				await destination.put(checkpointKey, input.collaborationState, {
-					httpMetadata: { contentType: 'application/octet-stream' },
-				})
+				await upload(
+					checkpointKey,
+					input.collaborationState,
+					'application/octet-stream',
+				)
 				const checkpoint = await destination.get(checkpointKey)
 				if (
 					!checkpoint ||
@@ -1451,6 +1509,13 @@ export class FileStore extends DurableObject<Env> {
 			}
 			await this.ctx.storage.transaction(async (transaction) => {
 				this.catalog().put(next)
+				// The original PUT may still land after a successful retry.
+				// Keep the guard even when this commit retires the pending row.
+				if (intent)
+					await transaction.put(
+						retriedUploadPrefix + input.fileId,
+						Date.now() + uploadGraceMs,
+					)
 				if (page)
 					this.catalog().setPageLinks(
 						next.id,
@@ -1460,11 +1525,11 @@ export class FileStore extends DurableObject<Env> {
 				await transaction.delete(
 					input.collaborationState
 						? [
-								`pending:${input.writeId}`,
+								pendingKey,
 								`reservation:${input.fileId}`,
 								`reservation-provider:${input.fileId}`,
 							]
-						: [`pending:${input.writeId}`],
+						: [pendingKey],
 				)
 			})
 			return {
@@ -1632,29 +1697,57 @@ export class FileStore extends DurableObject<Env> {
 				throw new Error(
 					'This file contains other items. Remove its contents first.',
 				)
-			await this.deleteExternalObjects(ownerId, fileId)
-			await this.deletePrefix(fileBlobPrefix(ownerId, fileId))
 			const pending = await this.ctx.storage.list<PendingObject>({
 				prefix: 'pending:',
 			})
-			for (const [key, object] of pending)
-				if (object.fileId === fileId) await this.ctx.storage.delete(key)
+			const external = this.externalObjects(ownerId, pending, fileId)
+			const settling = retriedUploadPrefix + fileId
+			let settlesAt = (await this.ctx.storage.get<number>(settling)) ?? 0
+			for (const item of pending.values())
+				if (item.fileId === fileId)
+					settlesAt = Math.max(
+						settlesAt,
+						item.settlesAt ?? Date.now() + uploadGraceMs,
+					)
+			const prefix = `${deletedBlobPrefix}${fileId}:`
 			await this.ctx.storage.transaction(async (tx) => {
 				await tx.put({
 					[`deleted:${fileId}`]: true,
 					[`delete-room:${fileId}`]: true,
+					[`${prefix}0`]: { fileId, settlesAt } satisfies DeletedFileBlob,
 				})
+				// External providers cannot list by prefix. Retain each locator
+				// before removing the history and any unfinished uploads.
+				for (let i = 0; i < external.length; i += 100) {
+					const page: Record<string, DeletedFileBlob> = {}
+					for (const ref of external.slice(i, i + 100)) {
+						page[prefix + ref.key] = { fileId, external: ref, settlesAt }
+					}
+					await tx.put(page)
+				}
+				// A reset before either cleanup starts must leave a wake-up.
+				await scheduleFileAlarm(tx)
 				this.catalog().remove(fileId)
 				await tx.delete([
 					`public:${fileId}`,
 					`asset-settings:${fileId}`,
 					`reservation:${fileId}`,
 					`reservation-provider:${fileId}`,
+					settling,
+					...Array.from(pending).flatMap(([key, object]) =>
+						object.fileId === fileId ? [key] : [],
+					),
 				])
 			})
 			return { removed: true, collaboration: !!file.collaboration }
 		})
 		if (result.removed) {
+			// Never delete bytes until the catalog transaction has committed.
+			try {
+				await this.cleanDeletedBlobs(ownerId, fileId)
+			} catch (error) {
+				reportHandledError('file-store-remove-cleanup-blobs', error)
+			}
 			try {
 				await withDeadline(
 					{
@@ -1669,27 +1762,23 @@ export class FileStore extends DurableObject<Env> {
 				])
 			} catch (error) {
 				reportHandledError('file-store-remove-purge-room', error)
-				await this.ctx.storage.setAlarm(Date.now() + 5000)
+				await scheduleFileAlarm(this.ctx.storage)
 			}
 		}
 		return result.removed
 	}
-	private async deleteExternalObjects(ownerId: OwnerId, fileId?: string) {
-		if (!fileId) await this.cleanupStorageProbes(ownerId)
-
+	private externalObjects(
+		ownerId: OwnerId,
+		pending: Map<string, PendingObject>,
+		fileId?: string,
+	) {
 		const refs = this.catalog()
-			.allRevisions()
-			.filter(
-				(row) => (!fileId || row.fileId === fileId) && row.revision.storageId,
-			)
+			.externalRevisions(fileId)
 			.map((row) => ({
-				key: blobKey(ownerId, row.fileId, row.revision.id),
-				storageId: row.revision.storageId!,
-				checkpoint: !!row.revision.collaborationBytes,
+				key: blobKey(ownerId, row.file_id, row.id),
+				storageId: row.storage_id,
+				checkpoint: !!row.checkpoint_bytes,
 			}))
-		const pending = await this.ctx.storage.list<PendingObject>({
-			prefix: 'pending:',
-		})
 		for (const item of pending.values())
 			if (item.storageId && (!fileId || item.fileId === fileId))
 				refs.push({
@@ -1697,27 +1786,158 @@ export class FileStore extends DurableObject<Env> {
 					storageId: item.storageId,
 					checkpoint: !!item.checkpointBytes,
 				})
-		for (const ref of refs) {
-			const receipt = `external-deleted:${ref.key}`
-			if (await this.ctx.storage.get(receipt)) continue
-			const store = await this.objects(ownerId, ref.storageId)
-			await store.delete(ref.checkpoint ? [ref.key, `${ref.key}/yjs`] : ref.key)
-			await this.ctx.storage.put(receipt, true)
+		return refs
+	}
+	private async deleteExternalObject(ownerId: OwnerId, ref: ExternalBlob) {
+		const receipt = `external-deleted:${ref.key}`
+		if (await this.ctx.storage.get(receipt)) return
+		const store = await this.objects(ownerId, ref.storageId)
+		await store.delete(ref.checkpoint ? [ref.key, `${ref.key}/yjs`] : ref.key)
+		await this.ctx.storage.put(receipt, true)
+	}
+	private async deleteExternalObjects(ownerId: OwnerId) {
+		await this.cleanupStorageProbes(ownerId)
+		const pending = await this.ctx.storage.list<PendingObject>({
+			prefix: 'pending:',
+		})
+		// Account purge must finish detached external deletes before clearing
+		// provider settings. Its owner-wide R2 sweep covers built-in objects.
+		const detached = await allStorageRows<DeletedFileBlob>(
+			this.ctx.storage,
+			deletedBlobPrefix,
+		)
+		// A successful DELETE of an absent object says nothing about a PUT
+		// still in flight. Preserve locators and avoid issuing final receipts
+		// until the same grace period used for transfer copies has elapsed.
+		const retried = await allStorageRows<number>(
+			this.ctx.storage,
+			retriedUploadPrefix,
+		)
+		const now = Date.now()
+		let settling = false
+		for (const [key, item] of pending) {
+			if (item.settlesAt === undefined) {
+				await this.ctx.storage.put(key, {
+					...item,
+					settlesAt: now + uploadGraceMs,
+				})
+				settling = true
+			} else if (item.settlesAt > now) settling = true
 		}
+		if (
+			settling ||
+			Array.from(retried.values()).some((at) => at > now) ||
+			Array.from(detached.values()).some((task) => (task.settlesAt ?? 0) > now)
+		)
+			throw new Error('File uploads may still be in progress. Retry the purge.')
+		for (const ref of this.externalObjects(ownerId, pending))
+			await this.deleteExternalObject(ownerId, ref)
+		for (const { external } of detached.values())
+			if (external) await this.deleteExternalObject(ownerId, external)
+	}
+	private async claimDeletedBlobs(ownerId: OwnerId, fileId?: string) {
+		const storage = this.ctx.storage
+		// Purge may have completed between committing remove() and claiming.
+		if ((await storage.get('owner')) !== ownerId) return []
+		await this.catalog().initialize()
+		const cursor = fileId
+			? undefined
+			: await storage.get<string>(deletedBlobCursor)
+		const tasks = await storage.list<DeletedFileBlob>({
+			prefix: fileId ? `${deletedBlobPrefix}${fileId}:` : deletedBlobPrefix,
+			startAfter: cursor,
+			limit: deletedBlobBatchSize + 1,
+		})
+		const more = tasks.size > deletedBlobBatchSize
+		const page = Array.from(tasks).slice(0, deletedBlobBatchSize)
+		if (!fileId) {
+			// Advance before external I/O so a failing provider cannot starve
+			// other deletions. Wrap to catch skipped and newly queued keys.
+			if (more) await storage.put(deletedBlobCursor, page.at(-1)![0])
+			else if (cursor) await storage.delete(deletedBlobCursor)
+		}
+		// Look ahead one key. A full final page of unavailable objects must
+		// back off rather than continuously cycling through an empty tail.
+		if (more) await scheduleFileAlarm(storage)
+		else if (tasks.size || cursor)
+			await scheduleFileAlarm(storage, Date.now() + deletedBlobRetryMs)
+		const claimed: Array<[string, DeletedFileBlob]> = []
+		for (const [key, task] of page) {
+			if (this.activeCleanupKeys.has(key)) continue
+			const readyAt = Math.max(task.settlesAt ?? 0, task.retryAfter ?? 0)
+			if (readyAt > Date.now()) {
+				await scheduleFileAlarm(storage, readyAt)
+				continue
+			}
+			// The permanent tombstone excludes both writes and incoming
+			// transfers. Check hidden transfer rows before releasing the gate.
+			if (
+				(await storage.get(`deleted:${task.fileId}`)) &&
+				!this.catalog().hasTransferItem(task.fileId)
+			)
+				claimed.push([key, task])
+			else await storage.delete(key)
+		}
+		for (const [key] of claimed) this.activeCleanupKeys.add(key)
+		return claimed
+	}
+	private async cleanDeletedBlobs(ownerId: OwnerId, fileId?: string) {
+		const tasks = await this.serial(() =>
+			this.claimDeletedBlobs(ownerId, fileId),
+		)
+		// Provider calls can outlast blockConcurrencyWhile. Start the whole
+		// bounded page so a slow first provider cannot starve later tasks.
+		await Promise.all(
+			tasks.map(async ([key, task]) => {
+				try {
+					if (task.external)
+						await this.deleteExternalObject(ownerId, task.external)
+					else if (
+						await this.deletePrefixPage(fileBlobPrefix(ownerId, task.fileId))
+					) {
+						await scheduleFileAlarm(this.ctx.storage)
+						return
+					}
+					await this.ctx.storage.delete(key)
+				} catch (error) {
+					reportConsumerWarning('file-store-blob-cleanup-failed', {
+						fileId: task.fileId,
+						error,
+					})
+					// Another task sharing the alarm may wake us sooner.
+					if (task.external)
+						await this.ctx.storage.put(key, {
+							...task,
+							retryAfter: Date.now() + deletedBlobRetryMs,
+						})
+				} finally {
+					this.activeCleanupKeys.delete(key)
+				}
+			}),
+		)
+	}
+	private async deletePrefixPage(prefix: string, cursor?: string) {
+		const page = await withDeadline(
+			{ label: 'files.list_deleted_blobs', timeoutMs: outboundTimeoutMs.r2 },
+			() =>
+				this.env.FILE_BLOBS.list({
+					prefix,
+					limit: 500,
+					...(cursor ? { cursor } : {}),
+				}),
+		)
+		if (page.objects.length)
+			await withDeadline(
+				{ label: 'files.delete_blobs', timeoutMs: outboundTimeoutMs.r2 },
+				() =>
+					this.env.FILE_BLOBS.delete(page.objects.map((object) => object.key)),
+			)
+		return page.truncated ? page.cursor : undefined
 	}
 	private async deletePrefix(prefix: string) {
 		let cursor: string | undefined
 		do {
-			const page = await this.env.FILE_BLOBS!.list({
-				prefix,
-				limit: 500,
-				...(cursor ? { cursor } : {}),
-			})
-			if (page.objects.length)
-				await this.env.FILE_BLOBS!.delete(
-					page.objects.map((object) => object.key),
-				)
-			cursor = page.truncated ? page.cursor : undefined
+			cursor = await this.deletePrefixPage(prefix, cursor)
 		} while (cursor)
 	}
 	async inventory(ownerId: OwnerId) {
@@ -1805,20 +2025,26 @@ export class FileStore extends DurableObject<Env> {
 				await this.scope(owner)
 				const expiresAt = await this.recoverExpiredTransfer(owner)
 				if (expiresAt !== undefined)
-					await this.scheduleAlarm(this.ctx.storage, expiresAt * 1000)
+					await scheduleFileAlarm(this.ctx.storage, expiresAt * 1000)
 			})
 			await this.cleanTransferObjects(owner)
 		} catch (error) {
 			reportConsumerWarning('file-store-alarm-transfer-cleanup-failed', {
 				error,
 			})
-			await this.scheduleAlarm(this.ctx.storage, Date.now() + 5000)
+			await scheduleFileAlarm(this.ctx.storage)
+		}
+		try {
+			await this.cleanDeletedBlobs(owner)
+		} catch (error) {
+			reportConsumerWarning('file-store-alarm-blob-cleanup-failed', { error })
+			await scheduleFileAlarm(this.ctx.storage)
 		}
 		try {
 			await this.cleanupStorageProbes(owner)
 		} catch (error) {
 			reportConsumerWarning('file-store-alarm-probe-cleanup-failed', { error })
-			await this.ctx.storage.setAlarm(Date.now() + 5000)
+			await scheduleFileAlarm(this.ctx.storage)
 		}
 		const pending = await this.ctx.storage.list<boolean>({
 			prefix: 'delete-room:',
@@ -1839,7 +2065,7 @@ export class FileStore extends DurableObject<Env> {
 					fileId,
 					error,
 				})
-				await this.ctx.storage.setAlarm(Date.now() + 5000)
+				await scheduleFileAlarm(this.ctx.storage)
 			}
 		}
 	}
@@ -1869,6 +2095,10 @@ export class FileStore extends DurableObject<Env> {
 			)
 		return this.serial(async () => {
 			await this.writable(ownerId)
+			// An out-of-gate delete still owns its marker and provider config.
+			// Never clear them or allow a late receipt to recreate purged state.
+			if (this.activeCleanupKeys.size)
+				throw new Error('File deletion is still in progress. Retry the purge.')
 			await this.deleteExternalObjects(ownerId)
 			await this.deletePrefix(fileBlobPrefix(ownerId))
 			await this.ctx.storage.deleteAll()
