@@ -6,7 +6,7 @@ summary:
   forking a close public package, deferred workflows, and creating a durable
   repo-backed package; session/tool-only lane validates with `repoRunChecks`,
   git lane with local checks plus `packagePublishExternalPush`; when the host
-  can run the CLI use `kody dev` / mocks / `--local` before publish.
+  can run the CLI use `kody dev` / mocks / local `kody execute` before publish.
 category: platform
 ---
 
@@ -228,8 +228,8 @@ Mock first (scratch `packageStorage`, fake credentials), then `--target prod`
 for real capability calls. `--target prod` does not attach hosted
 `packageStorage` or `packageSecrets` to the working tree
 ([Won't do](https://kody.codes/docs/package-apps#won-t-do-storage-secrets-email-events-and-packages-on-target-prod));
-publish for those. `execute --local` without `--target` talks to the hosted
-account. Share previews of unpublished packages are not supported.
+publish for those. `execute` without `--target` talks to the hosted account.
+Share previews of unpublished packages are not supported.
 
 ### Mock outbound `fetch` with `.kody/mocks.ts`
 

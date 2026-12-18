@@ -305,7 +305,7 @@ export type RunRecordFilter = {
 	/** Exact match on the execution context a run ran on or tried. */
 	executionContextId?: string | null
 	/**
-	 * Where the run finished: `cloud`, `local` (CLI --local), or an execution
+	 * Where the run finished: `cloud`, `local` (Local CLI), or an execution
 	 * context id. Same values as the Activity `ranOn` query param.
 	 */
 	ranOn?: string | null

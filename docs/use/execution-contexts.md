@@ -4,6 +4,15 @@ For setup, routing, and sharing, see the
 [Execution contexts guide](../guides/execution-contexts.md)
 (`guide:execution_contexts`). This reference covers fields and daemon behavior.
 
+## Routing CLI execute
+
+`kody execute` runs locally and does not consult your chain by default. Use
+`kody execute --remote` to send the run to Kody, which uses your default chain
+or runs on Kody cloud if no chain is set or execution contexts are disabled.
+Passing `--context`, `--chain`, `--fallback`, or `--requires` also requests
+remote execution. `--target mock` and `--allow-private-network` work only with
+local execution.
+
 ## Realtime from automations
 
 For [`runtime.realtime`](../guides/package-apps.md#realtime-from-package-runs)
@@ -512,4 +521,4 @@ Contacts if the run looks up names. The runner then stops when you quit the app.
 - Errors: `execution_context_commands_off` (the machine has not opted in),
   `execution_context_command_not_granted` (the caller lacks the command grant),
   `execution_context_command_requires_context` (the run is in Kody cloud or a
-  `--local` run).
+  local CLI run).

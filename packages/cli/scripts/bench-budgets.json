@@ -6,7 +6,7 @@
 	"search": 240,
 	"git-credential get": 240,
 	"dev (no app entry)": 300,
-	"execute --local empty": 280,
-	"execute --local kody:@ import": 280,
-	"execute --local runtime call": 280
+	"local execute empty": 280,
+	"local execute kody:@ import": 280,
+	"local execute runtime call": 280
 }

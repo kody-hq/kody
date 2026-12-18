@@ -10,12 +10,13 @@ const minimumNodeLabel = minimumNodeVersion.slice(0, 2).join('.')
 export function assertNodeEngine(
 	input: { command: string; reason: string },
 	version: string = process.versions.node,
+	options: { alternative?: string } = {},
 ): void {
 	const parsed = parseNodeVersion(version)
 	if (parsed && compareVersions(parsed, minimumNodeVersion) >= 0) return
 	const reported = version.trim() || 'unknown'
 	throw new Error(
-		`${input.command} needs Node.js ${minimumNodeLabel} or newer (this process is v${reported}). ${input.reason} Upgrade Node.js and retry.`,
+		`${input.command} needs Node.js ${minimumNodeLabel} or newer (this process is v${reported}). ${input.reason} Upgrade Node.js and retry.${options.alternative ? ` ${options.alternative}` : ''}`,
 	)
 }
 
@@ -34,7 +35,7 @@ export function unsupportedNodeMessage(input: {
 }
 
 export const localExecuteNodeEngine = {
-	command: 'execute --local',
+	command: 'Local execute',
 	reason: 'Local execute runs your module in workerd.',
 }
 

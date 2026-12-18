@@ -85,7 +85,7 @@ const fellBack = (
 	},
 })
 
-const local = { ranOn: { kind: 'local', id: 'local', name: 'CLI --local' } }
+const local = { ranOn: { kind: 'local', id: 'local', name: 'Local CLI' } }
 
 function byKey(
 	counts: Awaited<ReturnType<typeof loadRunLocationCounts>>,
@@ -220,7 +220,7 @@ function invocationContext(userId: OwnerId): ApiInvocationContext {
 	} as unknown as ApiInvocationContext
 }
 
-test('kody execute --local begins and finishes a RunLog record that ran on local', async () => {
+test('kody execute begins and finishes a RunLog record that ran on local', async () => {
 	const userId = uniqueUserId('cli-local')
 	const ctx = invocationContext(userId)
 	const ops = localExecuteRunRecordOperationDefinitions

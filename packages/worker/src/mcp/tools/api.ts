@@ -31,7 +31,7 @@ const apiToolDescription = [
 	'Use `execute` instead when you need to compose several calls, transform results, fetch external URLs, or call an execute-only capability.',
 	'',
 	preferLocalCliExecuteGuidance,
-	"On MCP, call `cliCredentialBootstrap` without params. Run the returned `cli_command` to redeem its one-use `kody_bc_…` (not a `kody_at_…`), then `npx @kodycodes/cli execute --local --code '…'`. No second OAuth or `tokenCreate`. Humans can run `kody login` then `--local`. Use `tokenCreate` only for CI/headless without MCP; set a lifetime and put the token in `KODY_API_TOKEN`, never chat. If local cannot run, fix the environment or use Open API / MCP `api`. See https://kody.codes/docs/local-execute and https://kody.codes/docs/open-api.",
+	"On MCP, call `cliCredentialBootstrap` without params. Run the returned `cli_command` to redeem its one-use `kody_bc_…` (not a `kody_at_…`), then `npx @kodycodes/cli execute --code '…'`. No second OAuth or `tokenCreate`. Humans can run `kody login` then `--local`. Use `tokenCreate` only for CI/headless without MCP; set a lifetime and put the token in `KODY_API_TOKEN`, never chat. If local cannot run, fix the environment or use Open API / MCP `api`. See https://kody.codes/docs/local-execute and https://kody.codes/docs/open-api.",
 ].join('\n')
 
 const apiToolAnnotations = {

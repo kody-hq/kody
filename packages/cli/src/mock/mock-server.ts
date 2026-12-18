@@ -379,8 +379,8 @@ async function dispatchCapabilityCall(
 		throw new StructuredCliError({
 			code: 'package_storage_requires_export',
 			message:
-				'Local package state is only reachable from package exports. Run kody execute --local --target mock --invoke <export> (or import the export).',
-			fix: 'Run kody execute --local --target mock --invoke <export> (or import the export).',
+				'Local package state is only reachable from package exports. Run kody execute --target mock --invoke <export> (or import the export).',
+			fix: 'Run kody execute --target mock --invoke <export> (or import the export).',
 			target: 'mock',
 		})
 	}
@@ -405,7 +405,7 @@ async function dispatchCapabilityCall(
 			const params = (args[0] ?? {}) as { code?: string; invoke?: string }
 			throw notImplementedInMock({
 				operation: 'kody.execute (cloud sandbox)',
-				fix: 'Use `kody execute --local --target mock` so the module runs in local workerd against this mock.',
+				fix: 'Use `kody execute --target mock` so the module runs in local workerd against this mock.',
 			})
 		}
 		case 'kody.__mockPackageStorageGet':

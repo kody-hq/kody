@@ -246,11 +246,10 @@ caller can run on the context and that the run passes its package rule, then
 records `lan_used` with `wholeNetwork`. In that mode the egress gate asks before
 a run's first request to each local address or name (`localhost`, `.localhost`,
 `.local`) and port (parallel firsts ask once), and blocks on refusal; other
-names resolving locally are not asked;
-`kody execute --local --allow-private-network` never asks.
-`setMachineAccessPackages` saves a `*` list only when the last reported client
-is Kody CLI 3.44.0+ (`wholeNetworkAskCliVersion`), else `daemon_outdated`; a
-later downgrade stops asking.
+names resolving locally are not asked; `kody execute --allow-private-network`
+never asks. `setMachineAccessPackages` saves a `*` list only when the last
+reported client is Kody CLI 3.44.0+ (`wholeNetworkAskCliVersion`), else
+`daemon_outdated`; a later downgrade stops asking.
 
 **Named network destinations:** plain `fetch`. The egress gate
 (`packages/cli/src/local-egress.ts`) holds the machine's `lan` entries; when

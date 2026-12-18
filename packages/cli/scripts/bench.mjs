@@ -60,7 +60,6 @@ const apiUrl = `http://127.0.0.1:${server.address().port}`
 
 const executeFlags = [
 	'execute',
-	'--local',
 	'--api-url',
 	apiUrl,
 	'--token',
@@ -78,21 +77,21 @@ const scenarios = {
 	search: { args: ['search', 'kody'], env: noConfig, exit: 1 },
 	'git-credential get': { args: ['git-credential', 'get'], env: noConfig },
 	'dev (no app entry)': { args: ['dev'], env: noConfig, exit: 1 },
-	'execute --local empty': {
+	'local execute empty': {
 		args: [
 			...executeFlags,
 			'--code',
 			'export default async function main() { return null }',
 		],
 	},
-	'execute --local kody:@ import': {
+	'local execute kody:@ import': {
 		args: [
 			...executeFlags,
 			'--code',
 			'import greet from "kody:@bench/pkg/greet"\nexport default async function main() { return greet("x") }',
 		],
 	},
-	'execute --local runtime call': {
+	'local execute runtime call': {
 		args: [
 			...executeFlags,
 			'--code',

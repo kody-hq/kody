@@ -1,7 +1,7 @@
-/** Where a run finished: Kody cloud, one execution context, or CLI --local. */
+/** Where a run finished: Kody cloud, one execution context, or Local CLI. */
 export type RunLocation =
 	| { kind: 'cloud'; id: 'cloud'; name: 'Kody cloud' }
-	| { kind: 'local'; id: 'local'; name: 'CLI --local' }
+	| { kind: 'local'; id: 'local'; name: 'Local CLI' }
 	| { kind: 'context'; id: string; name: string }
 
 /** One summed aggregate row for the "Where runs happened" window. */
@@ -123,7 +123,7 @@ export function buildRunLocations(input: {
 			contextRow(count.ranOn.slice('context:'.length), count.name)
 		}
 	}
-	const local = emptyRow('local', 'local', 'CLI --local')
+	const local = emptyRow('local', 'local', 'Local CLI')
 	const cloud = emptyRow('cloud', 'cloud', 'Kody cloud')
 	const fallbackSources = new Map<
 		string,

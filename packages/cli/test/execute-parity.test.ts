@@ -68,7 +68,7 @@ function assertMatchesCase(
 }
 
 for (const parity of executeParityCases) {
-	test(`execute --local parity: ${parity.name}`, async () => {
+	test(`execute parity: ${parity.name}`, async () => {
 		const result = await runLocalExecute({
 			code: parity.code,
 			params: parity.params ?? {},

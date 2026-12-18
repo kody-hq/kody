@@ -271,7 +271,6 @@ const cliFlagOptions = {
 	'params-file': { type: 'string' },
 	build: { type: 'string' },
 	'conversation-id': { type: 'string' },
-	local: { type: 'boolean' },
 	'allow-private-network': { type: 'boolean' },
 	credential: { type: 'string', multiple: true },
 	token: { type: 'string' },
@@ -604,18 +603,10 @@ async function dispatch(
 	const json = parsed.values.json === true
 	if (parsed.values['allow-private-network'] === true) {
 		const executeAllowsPrivateNetwork =
-			parsed.command === 'execute' &&
-			(parsed.values.local === true ||
-				(await import('./target.js')).resolveTarget({
-					command: 'execute',
-					flag:
-						typeof parsed.values.target === 'string'
-							? parsed.values.target
-							: undefined,
-				}) === 'mock')
+			parsed.command === 'execute' && !requestsRemoteExecute(parsed.values)
 		if (parsed.command !== 'dev' && !executeAllowsPrivateNetwork) {
 			throw new Error(
-				'--allow-private-network can only be used with execute --local, execute --target mock, or kody dev.',
+				'--allow-private-network can only be used with local execute or kody dev.',
 			)
 		}
 	}
@@ -1377,6 +1368,17 @@ async function dispatch(
 						? parsed.values.target
 						: undefined,
 			})
+			const local = !requestsRemoteExecute(parsed.values)
+			if (target === 'mock' && !local) {
+				throw new Error(
+					'The mock target only supports local execute. Omit --remote, --context, --chain, --fallback, and --requires.',
+				)
+			}
+			const executeRouting = local
+				? undefined
+				: (await import('./remote-execute.js')).executeRoutingFromFlags(
+						parsed.values,
+					)
 			const invoke =
 				typeof parsed.values.invoke === 'string'
 					? parsed.values.invoke
@@ -1384,15 +1386,15 @@ async function dispatch(
 			const hasCodeFlag = typeof parsed.values.code === 'string'
 			const hasFileFlag = typeof parsed.values.file === 'string'
 			const positionalModule = parsed.positionals.join('\n').trim()
-			// --target mock always runs locally against the CLI mock (no cloud sandbox).
-			const local = parsed.values.local === true || target === 'mock'
 			const tokenValues = tokenFlagValues(parsed.values)
 			const localPackageInvoke =
-				invoke !== undefined ? await tryResolveLocalPackageInvoke(invoke) : null
+				local && invoke !== undefined
+					? await tryResolveLocalPackageInvoke(invoke)
+					: null
 			/**
 			 * Published-package invoke (`kody:@scope/pkg/export`) minted as the
-			 * same thin passthrough `--code` would use, so `--local` / `--target
-			 * mock` do not need an import wrapper.
+			 * same thin passthrough `--code` would use, so local runs do not need
+			 * an import wrapper.
 			 */
 			let publishedInvokeCode: string | undefined
 			if (local && invoke !== undefined && !localPackageInvoke) {
@@ -1402,7 +1404,7 @@ async function dispatch(
 					throw new Error(
 						`--invoke ${JSON.stringify(invoke)} is neither a local package export nor a published package specifier. ` +
 							`From a package directory, pass an export key from package.json#exports (e.g. \`--invoke ./greet\`). ` +
-							`To call a published export locally, use \`--invoke kody:@scope/pkg/export\` (or \`@scope/pkg#export\`) — no \`--code "import …"\` wrapper needed. ` +
+							`To call a published export locally, use \`--invoke kody:@scope/pkg/export\` (or \`@scope/pkg#export\`) without a \`--code "import …"\` wrapper. ` +
 							`Or pass --code / --file / a module string.`,
 					)
 				}
@@ -1419,7 +1421,13 @@ async function dispatch(
 					'--invoke cannot be combined with --code, --file, or a module string.',
 				)
 			}
-			if (local) assertNodeEngine(localExecuteNodeEngine)
+			if (local) {
+				assertNodeEngine(
+					localExecuteNodeEngine,
+					undefined,
+					target !== 'mock' ? { alternative: remoteExecuteHint } : {},
+				)
+			}
 			const positionalFile =
 				!hasCodeFlag && !hasFileFlag && invoke === undefined
 					? positionalModuleFile(positionalModule)
@@ -1466,15 +1474,6 @@ async function dispatch(
 						? [parsed.values.credential]
 						: undefined,
 			)
-			const executeRouting = (
-				await import('./remote-execute.js')
-			).executeRoutingFromFlags(parsed.values)
-			if (executeRouting && local) {
-				writeErr(
-					'--context, --fallback, --requires, and --chain route cloud execute; drop --local.\n',
-				)
-				return 1
-			}
 			const params = await readParamsFlags(parsed.values)
 			const args = buildExecuteToolArgs({
 				// Already minted into `code` for local runs.
@@ -1673,7 +1672,6 @@ async function dispatch(
 							tokenValues,
 							mcpUrl,
 							apiUrl,
-							purpose: 'execute --local',
 							...(org ? { org } : {}),
 						})))
 					: null
@@ -1712,8 +1710,8 @@ async function dispatch(
 							parsed.values['allow-private-network'] === true,
 						onStatus: (message) => writeErr(`${message}\n`),
 					})
-				const result = localToken
-					? await reportLocalRun(localToken, runLocal)
+				const result = local
+					? await reportLocalRun(localToken!, runLocal)
 					: cloudToken
 						? await (
 								await import('./remote-execute.js')
@@ -1757,17 +1755,35 @@ async function dispatch(
 				// Package-graph runs before workerd starts. Under --json, keep
 				// stdout machine-readable with a stable code instead of leaving it
 				// empty (kody#4067). Human output stays on stderr via runCli.
-				if (json && local) {
+				if (local) {
 					const { LocalPackageGraphError, packageGraphErrorToolResult } =
 						await import('./local-package-graph.js')
 					if (error instanceof LocalPackageGraphError) {
-						const redacted = redactError(error).message
-						const result = packageGraphErrorToolResult(error)
-						result.content = [{ type: 'text', text: redacted }]
-						result.structuredContent.error.message = redacted
-						write(formatToolResult(result, true))
-						writeErr(`${redacted}\n`)
-						return 1
+						const message =
+							target !== 'mock' && error.sent !== undefined
+								? `${error.message} ${remoteExecuteHint}`
+								: error.message
+						if (json) {
+							const redacted = redactError(new Error(message)).message
+							const result = packageGraphErrorToolResult(error)
+							result.content = [{ type: 'text', text: redacted }]
+							result.structuredContent.error.message = redacted
+							write(formatToolResult(result, true))
+							writeErr(`${redacted}\n`)
+							return 1
+						}
+						if (message !== error.message) {
+							throw new Error(message, { cause: error })
+						}
+					}
+				}
+				if (local && target !== 'mock') {
+					const { WorkerdEnvironmentError } =
+						await import('./workerd-binary.js')
+					if (error instanceof WorkerdEnvironmentError) {
+						throw new Error(`${error.message} ${remoteExecuteHint}`, {
+							cause: error,
+						})
 					}
 				}
 				throw error
@@ -2793,6 +2809,20 @@ async function tryResolveLocalPackageInvoke(
 	}
 }
 
+const remoteExecuteHint = 'Pass --remote to run on Kody instead.'
+
+function requestsRemoteExecute(
+	values: ReturnType<typeof parseKnown>['values'],
+) {
+	return (
+		values.remote === true ||
+		values.context !== undefined ||
+		values.chain !== undefined ||
+		values.fallback !== undefined ||
+		values.requires !== undefined
+	)
+}
+
 /** True when --invoke is set alongside any code source (--code, --file, or positional). */
 export function executeSourcesConflict(input: {
 	invoke?: string
@@ -2812,7 +2842,7 @@ const moduleFileExtension = /\.(?:[cm]?[jt]sx?)$/i
 
 /**
  * A lone positional that names a module file is a path, not source text
- * (`kody execute --local ./tick.ts` behaves like `--file ./tick.ts`).
+ * (`kody execute ./tick.ts` behaves like `--file ./tick.ts`).
  */
 export function positionalModuleFile(
 	positionalModule: string,

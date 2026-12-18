@@ -36,7 +36,7 @@ function recordingFetch(
 
 const ok: ToolCallResult = { content: [{ type: 'text', text: 'done' }] }
 
-test('execute --local begins a run record, then finishes it as success', async () => {
+test('execute begins a run record, then finishes it as success', async () => {
 	const { calls, fetchFn } = recordingFetch()
 	const result = await withLocalExecuteRunRecord(
 		{ apiUrl: 'https://kody.test/', token: 'tok', org: 'acme', fetchFn },

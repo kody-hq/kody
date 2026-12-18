@@ -72,7 +72,7 @@ function credentialInjectChanges(
  * Null for the MCP `api` tool and direct Open API calls.
  */
 function codeRunningCredentialEditor(ctx: CapabilityContext): string | null {
-	if (ctx.localExecuteHop) return 'execute --local code'
+	if (ctx.localExecuteHop) return 'local execute code'
 	const storageContext = ctx.callerContext.storageContext
 	if (storageContext?.appId) return 'app code'
 	if (storageContext?.packageId) return 'package code'

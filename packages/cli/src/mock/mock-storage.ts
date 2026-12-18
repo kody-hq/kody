@@ -127,7 +127,7 @@ export async function loadMockSession(input: {
 				type: 'guide',
 				id: 'local_execute',
 				title: 'Local CLI execute',
-				description: 'Prefer @kodycodes/cli execute --local when Node ≥22.',
+				description: 'Prefer @kodycodes/cli execute when Node ≥22.',
 			},
 			{
 				type: 'capability',

@@ -1860,7 +1860,7 @@ function buildTransportBudgetFollowResponse(input: {
 	const limit =
 		input.detachedWorkLimitMs === undefined
 			? ''
-			: ` It has about ${String(Math.round(input.detachedWorkLimitMs / 1000))}s more before it stops with a timeout. Longer work belongs in a workflow or execute --local.`
+			: ` It has about ${String(Math.round(input.detachedWorkLimitMs / 1000))}s more before it stops with a timeout. Longer work belongs in a workflow or local CLI execute.`
 	const contextName = runningContextName(input.executionContext)
 	const text = contextName
 		? `${base}${limit} To stop it, call executionContextRunCancel with id "${contextName}" and that run_id.`

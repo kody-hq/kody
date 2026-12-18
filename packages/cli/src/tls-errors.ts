@@ -60,7 +60,7 @@ export function certErrorMessage(code: string, host: string) {
 		trust: true,
 	}
 	const fix = problem.trust
-		? 'If a corporate proxy or custom CA intercepts TLS on this machine, trust it: `kody daemon env set NODE_OPTIONS=--use-system-ca` (or NODE_EXTRA_CA_CERTS=<path to the CA file>), then `kody daemon restart`. For `kody execute --local`, set the same variable in your shell.'
+		? 'If a corporate proxy or custom CA intercepts TLS on this machine, trust it: `kody daemon env set NODE_OPTIONS=--use-system-ca` (or NODE_EXTRA_CA_CERTS=<path to the CA file>), then `kody daemon restart`. For `kody execute`, set the same variable in your shell.'
 		: `The certificate ${host} serves has to be fixed on that server (or the proxy in between).`
 	return `HTTPS request to ${host} failed: its TLS certificate could not be verified (${code}: ${problem.why}). ${fix}`
 }
