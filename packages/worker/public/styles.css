@@ -2677,12 +2677,11 @@ html.js .landing-testimonials-nav {
 
 html.js .landing-testimonials-track {
 	display: grid;
-	grid-template: 1fr / 1fr;
+	grid-template: 1fr / 100%;
 	gap: 0;
 }
 
 html.js .landing-testimonial-card:not([hidden]) {
-	grid-area: 1 / 1;
 	display: flex;
 	flex-direction: column;
 }
@@ -2694,20 +2693,24 @@ html.js .landing-testimonial-person {
 
 html.js
 	.landing-testimonials-marquee:not([data-mode])
-	.landing-testimonials-nav,
-html.js
-	.landing-testimonials-marquee:not([data-mode])
-	.landing-testimonial-card:not(:first-child) {
+	.landing-testimonials-nav {
 	visibility: hidden;
 }
 
-/* After hydration the mode change handler preserves focus before hiding cards. */
-@media (prefers-reduced-motion: reduce) {
-	html.js
-		.landing-testimonials-marquee:not([data-mode])
-		.landing-testimonial-card:not(:first-child) {
-		display: none;
-	}
+/* If the client bundle never loads, all quotes remain natively scrollable.
+   Only the enhanced strip should stack its cards for transform positioning. */
+html.js
+	.landing-testimonials-marquee:not([data-mode])
+	.landing-testimonials-track {
+	grid-auto-flow: column;
+	grid-auto-columns: 100%;
+	gap: var(--lane-gap);
+	overflow-x: auto;
+	scroll-snap-type: x proximity;
+}
+
+html.js .landing-testimonial-card {
+	scroll-snap-align: start;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -2715,13 +2718,8 @@ html.js
 		.landing-testimonials-marquee:not([data-mode])
 		.landing-testimonials-fade {
 		padding-block: 0.4rem;
-	}
-
-	html.js
-		.landing-testimonials-marquee:not([data-mode])
-		.landing-testimonial-card {
-		justify-self: center;
 		width: min(32rem, 82vw);
+		margin-inline: auto;
 	}
 }
 
@@ -2752,6 +2750,7 @@ html.js
 }
 
 .landing-testimonials-marquee[data-mode='motion'] .landing-testimonial-card {
+	grid-area: 1 / 1;
 	justify-self: start;
 	width: min(32rem, 82vw);
 	will-change: transform;

@@ -118,7 +118,7 @@ test('keyboard navigation keeps the selected testimonial and focus across motion
 	await expect(cards).toHaveAccessibleName('Testimonial 3 of 8')
 })
 
-test('a clipped link stays under the pointer until release, then comes fully into view', async ({
+test('a clipped link stays under the pointer through mouseup, then comes fully into view', async ({
 	page,
 }) => {
 	const { cards, next } = await openTestimonials(page, 'no-preference')
@@ -128,6 +128,15 @@ test('a clipped link stays under the pointer until release, then comes fully int
 	if (!box) throw new Error('Missing testimonial link')
 	await link.dispatchEvent('wheel', { deltaX: box.x + box.width / 2 })
 	await link.evaluate((node) => {
+		node.addEventListener(
+			'mouseup',
+			(event) => {
+				if (!(event instanceof MouseEvent)) return
+				const hit = document.elementFromPoint(event.clientX, event.clientY)
+				node.setAttribute('data-hit-on-release', String(node.contains(hit)))
+			},
+			{ once: true },
+		)
 		node.addEventListener(
 			'click',
 			(event) => {
@@ -142,6 +151,7 @@ test('a clipped link stays under the pointer until release, then comes fully int
 	await expect(link).toBeFocused()
 	await expect(link).not.toBeInViewport({ ratio: 1 })
 	await page.mouse.up()
+	await expect(link).toHaveAttribute('data-hit-on-release', 'true')
 	await expect(link).toHaveAttribute('data-clicked', 'true')
 	await expect(link).toBeFocused()
 	await expect(link).toBeInViewport({ ratio: 1 })
@@ -216,6 +226,32 @@ test.describe('touch navigation', () => {
 		await expect(resume).toBeVisible()
 		await client.detach()
 	})
+})
+
+test('the quotes remain scrollable if the bootstrap runs but the client bundle fails', async ({
+	page,
+}) => {
+	await page.route('**/*', (route) => {
+		const request = route.request()
+		if (
+			request.resourceType() === 'script' &&
+			!new URL(request.url()).pathname.endsWith('/page-init.js')
+		)
+			return route.abort()
+		return route.continue()
+	})
+	await page.goto('/')
+	await expect(page.locator('html')).toHaveClass(/\bjs\b/)
+	const carousel = page.getByRole('group', { name: 'Testimonials' })
+	await expect(carousel.getByRole('button')).toHaveCount(0)
+	const links = carousel.getByRole('link')
+	await expect(links).toHaveCount(12)
+	await links.first().focus()
+	for (const link of (await links.all()).slice(1)) {
+		await page.keyboard.press('Tab')
+		await expect(link).toBeFocused()
+		await expect(link).toBeInViewport({ ratio: 1 })
+	}
 })
 
 test.describe('without JavaScript', () => {

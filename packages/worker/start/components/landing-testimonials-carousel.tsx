@@ -457,15 +457,7 @@ function armTestimonialsMotion(
 			samples: current.samples,
 			dragging: current.status === 'drag',
 		})
-		if (!finished.dragging) {
-			// Pointer focus fires on press. Move the link only after hit testing
-			// the release so that the original click can still reach it.
-			const focused = cards.findIndex((card) =>
-				card.contains(document.activeElement),
-			)
-			if (focused >= 0) center(focused)
-			return
-		}
+		if (!finished.dragging) return
 		suppressClick = true
 		if (finished.offsetDelta !== 0) {
 			offset += finished.offsetDelta
@@ -538,10 +530,23 @@ function armTestimonialsMotion(
 	}
 
 	function onClickCapture(event: MouseEvent) {
-		if (!suppressClick || event.detail === 0) return
-		event.preventDefault()
-		event.stopPropagation()
-		suppressClick = false
+		if (event.detail === 0) return
+		if (suppressClick) {
+			event.preventDefault()
+			event.stopPropagation()
+			suppressClick = false
+			return
+		}
+		// Pointer focus can arrive on press. Wait until the browser has chosen
+		// the click target before moving the link out from under the pointer.
+		const target = event.target
+		if (
+			!(target instanceof Element) ||
+			target.closest('a') !== document.activeElement
+		)
+			return
+		const focused = cards.findIndex((card) => card.contains(target))
+		if (focused >= 0) center(focused)
 	}
 
 	scroller.addEventListener('wheel', onWheel, { passive: false, signal })
