@@ -2,7 +2,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import {
 	packageMergeRequestQuery,
-	workspaceOpenMergeRequestQueryFilter,
+	invalidateWorkspaceOpenMergeRequests,
 } from '../package-merge-request-query.ts'
 import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { PackageMergeRequestListRoute } from '../pages/package-merge-request.tsx'
@@ -42,8 +42,10 @@ function Page() {
 						queryKey: query.queryKey,
 						exact: true,
 					}),
-					queryClient.invalidateQueries(
-						workspaceOpenMergeRequestQueryFilter(actorKey, params.username),
+					invalidateWorkspaceOpenMergeRequests(
+						queryClient,
+						actorKey,
+						params.username,
 					),
 				])
 			}}

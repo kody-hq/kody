@@ -1,3 +1,4 @@
+import type { QueryClient } from '@tanstack/react-query'
 import {
 	loadPackageMergeRequestDiff,
 	loadPackageMergeRequestReview,
@@ -14,11 +15,13 @@ export const packageMergeRequestDiffQuery = createPageQuery(
 	loadPackageMergeRequestDiff,
 )
 
-export function workspaceOpenMergeRequestQueryFilter(
+export async function invalidateWorkspaceOpenMergeRequests(
+	queryClient: QueryClient,
 	actorKey: string | null,
 	username: string,
 ) {
-	return {
+	const slug = username.trim().toLowerCase()
+	const filters = {
 		queryKey: ['page', actorKey, 'loadOrgRepositories'] as const,
 		predicate: ({ queryKey }: { queryKey: ReadonlyArray<unknown> }) => {
 			const input = queryKey[3]
@@ -26,10 +29,13 @@ export function workspaceOpenMergeRequestQueryFilter(
 				typeof input === 'object' &&
 				input !== null &&
 				'slug' in input &&
-				input.slug === username &&
+				typeof input.slug === 'string' &&
+				input.slug.trim().toLowerCase() === slug &&
 				'includeOpenMergeRequests' in input &&
 				input.includeOpenMergeRequests === true
 			)
 		},
 	}
+	await queryClient.cancelQueries(filters)
+	await queryClient.invalidateQueries(filters)
 }

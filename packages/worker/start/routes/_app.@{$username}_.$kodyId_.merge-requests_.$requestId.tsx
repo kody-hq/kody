@@ -5,7 +5,7 @@ import { PublishDiffList } from '../components/publish-diff-list.tsx'
 import {
 	packageMergeRequestDiffQuery,
 	packageMergeRequestQuery,
-	workspaceOpenMergeRequestQueryFilter,
+	invalidateWorkspaceOpenMergeRequests,
 } from '../package-merge-request-query.ts'
 import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { PackageMergeRequestDetailRoute } from '../pages/package-merge-request.tsx'
@@ -90,9 +90,7 @@ function Page() {
 					...affected.map((filters) =>
 						queryClient.invalidateQueries({ ...filters, refetchType: 'all' }),
 					),
-					queryClient.invalidateQueries(
-						workspaceOpenMergeRequestQueryFilter(actorKey, username),
-					),
+					invalidateWorkspaceOpenMergeRequests(queryClient, actorKey, username),
 				])
 			}}
 		/>
