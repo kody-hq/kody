@@ -578,6 +578,45 @@ test('CPU warnings select each billing org, including teams with the same owner'
 	}
 })
 
+test('funded, ineligible and opted-out orgs cannot crowd empty wallets out of CPU warnings', async () => {
+	await ensureCreditWalletTestSchema(env.APP_DB)
+	await ensureSecretBucketsTestSchema(env.APP_DB)
+	// The first 40 have credits. The next two have no wallet eligibility or
+	// have opted out. The last 42 need more than one page of checks.
+	const teams = `WITH RECURSIVE ids(n) AS (
+		VALUES(1) UNION ALL SELECT n + 1 FROM ids WHERE n < 84
+	), teams AS (SELECT n, 'cpu-page-' || n AS id FROM ids)`
+	await env.APP_DB.batch([
+		env.APP_DB.prepare(
+			`${teams}
+			 INSERT INTO orgs (id, slug, plan, admin_credits_eligible, usage_warnings_enabled, created_at, updated_at)
+			 SELECT id, id, 'pro', n != 41, n != 42, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM teams`,
+		),
+		env.APP_DB.prepare(
+			`${teams}
+			 INSERT INTO credit_wallets (user_id, balance_micro_usd, created_at, updated_at)
+			 SELECT id, n <= 40, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM teams`,
+		),
+		env.APP_DB.prepare(
+			`${teams}
+			 INSERT INTO usage_rollups (user_id, metric, month, event_count, total_cpu_ms)
+			 SELECT id, 'customer_code_cpu_ms', ?, 1, 45000000 - n FROM teams`,
+		).bind(month),
+	])
+	const seen = new Set<string>()
+	for (const time of [now, new Date(now.getTime() + 3_600_000)]) {
+		const candidates = await listUsersForEntitlementWarningSweep(
+			env.APP_DB,
+			time,
+		)
+		expect(candidates).toHaveLength(40)
+		for (const { org_id } of candidates) seen.add(org_id)
+	}
+	expect(seen).toEqual(
+		new Set(Array.from({ length: 42 }, (_, i) => `cpu-page-${i + 43}`)),
+	)
+})
+
 test('a month below the includes needs only one read for all three meters', async () => {
 	const user = await seedUser({ label: 'credits-cpu-included' })
 	await ensureWallet(user)

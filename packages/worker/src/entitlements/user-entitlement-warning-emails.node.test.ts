@@ -803,6 +803,49 @@ test('compute warning sweep ranks each monthly meter separately and reserves com
 	expect(capped.some((row) => row.org_id.startsWith('compute:'))).toBe(true)
 })
 
+test('a full CPU group shares the 100 checks without starving existing candidates', async () => {
+	const group = (name: string, count: number) =>
+		Array.from({ length: count }, (_, i) =>
+			freeUser(`${name}-${i}@example.com`, `${name}-${i}`),
+		)
+	const workers = group('workers', 40)
+	const reads = group('reads', 40)
+	const cpu = group('cpu', 40)
+	const active = group('active', 20)
+	const db = createDb([], [], {
+		computeUwdUsers: workers,
+		computeDorowsUsers: reads,
+		computeCpuUsers: cpu,
+		activeUsers: [...active, ...cpu],
+	})
+	const seen = new Set<string>()
+	for (const hour of [12, 13]) {
+		const rows = await listUsersForEntitlementWarningSweep(
+			db,
+			new Date(Date.UTC(2026, 7, 2, hour)),
+		)
+		const ids = new Set<string>(rows.map((row) => row.org_id))
+		expect(rows).toHaveLength(100)
+		expect(ids.size).toBe(100)
+		expect(cpu.every((row) => ids.has(row.org_id))).toBe(true)
+		for (const id of ids) seen.add(id)
+	}
+	expect(seen.size).toBe(140)
+
+	const overlapping = createDb([], [], {
+		computeUwdUsers: workers,
+		computeDorowsUsers: reads,
+		computeCpuUsers: workers,
+		activeUsers: active,
+	})
+	const rows = await listUsersForEntitlementWarningSweep(
+		overlapping,
+		new Date(Date.UTC(2026, 7, 2, 13)),
+	)
+	expect(new Set(rows.map((row) => row.org_id)).size).toBe(100)
+	expect(rows).toHaveLength(100)
+})
+
 test('an immediate execute warning mails once and the hourly sweep then skips the same crossing', async () => {
 	const now = new Date('2026-07-25T12:00:00.000Z')
 	const { kv, store } = createKv()

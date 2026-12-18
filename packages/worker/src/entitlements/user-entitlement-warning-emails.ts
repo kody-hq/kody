@@ -725,6 +725,7 @@ export async function listUsersForEntitlementWarningSweep(
 	now: Date,
 ) {
 	const currentMonth = utcMonthKey(now)
+	const sweepHour = Math.floor(now.getTime() / 3_600_000)
 	const [active, packages, secrets, computeWorker, computeDorows, computeCpu] =
 		await Promise.all([
 			db
@@ -834,34 +835,36 @@ export async function listUsersForEntitlementWarningSweep(
 				)
 				.bind(currentMonth, userEntitlementWarningComputeSweepLimit)
 				.all<WarningCandidate>(),
-			// CPU belongs to the billing org. Keep the verification check for
-			// personal orgs, but a team has no corresponding personal user.
-			// sendToOrgBillingRecipients resolves the org's recipients at send time.
+			// Filter before ranking. A funded org cannot get an include warning.
+			// Rotate the first rank by a page per hour so a full page of teams
+			// still above the threshold cannot hide the next team indefinitely.
+			// Recheck the effective plan, wallet and overrides before sending.
 			db
 				.prepare(
 					`SELECT ${candidateColumnsSql}
-				 FROM (
-					SELECT user_id, total_cpu_ms
-					FROM usage_rollups
-					WHERE month = ?
-						AND metric = 'customer_code_cpu_ms'
-						AND total_cpu_ms >= ?
-					ORDER BY total_cpu_ms DESC
-					LIMIT ?
-				 ) AS ranked
-				 INNER JOIN orgs o ON o.id = ranked.user_id
+				 FROM usage_rollups r
+				 INNER JOIN orgs o ON o.id = r.user_id
 					AND o.deleting_at IS NULL${andLiveDeletedAtSql('o')}
-				 LEFT JOIN users u ON ${personalOrgIdSql} = o.id
-				 WHERE u.stable_user_id IS NULL OR (
-					u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
-					AND u.email_verified_at IS NOT NULL
-				 )
-				 ORDER BY ranked.total_cpu_ms DESC`,
+				 LEFT JOIN credit_wallets w ON w.user_id = o.id
+				 LEFT JOIN users u ON u.personal_org_id = o.id
+					OR (u.stable_user_id = o.id AND NULLIF(TRIM(u.personal_org_id), '') IS NULL)
+				 WHERE r.month = ? AND r.metric = 'customer_code_cpu_ms'
+					AND r.total_cpu_ms >= ?
+					AND o.usage_warnings_enabled = 1
+					AND (o.stripe_credits_eligible = 1 OR o.admin_credits_eligible = 1)
+					AND COALESCE(w.balance_micro_usd, 0) <= 0
+					AND (u.stable_user_id IS NULL OR (
+						u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
+						AND u.email_verified_at IS NOT NULL
+					))
+				 ORDER BY (ROW_NUMBER() OVER (ORDER BY r.total_cpu_ms DESC, r.user_id) - 1 + ?) % COUNT(*) OVER ()
+				 LIMIT ?`,
 				)
 				.bind(
 					currentMonth,
 					proCreditsPlanLimits.maxDynamicWorkerCpuMsPerMonth *
 						userEntitlementApproachingThreshold,
+					sweepHour * userEntitlementWarningComputeSweepLimit,
 					userEntitlementWarningComputeSweepLimit,
 				)
 				.all<WarningCandidate>(),
@@ -871,7 +874,6 @@ export async function listUsersForEntitlementWarningSweep(
 	for (const row of [
 		...(computeWorker.results ?? []),
 		...(computeDorows.results ?? []),
-		...(computeCpu.results ?? []),
 		...(active.results ?? []),
 		...(packages.results ?? []),
 		...(secrets.results ?? []),
@@ -880,5 +882,13 @@ export async function listUsersForEntitlementWarningSweep(
 		byOrgId.set(row.org_id, row)
 		if (byOrgId.size >= userEntitlementWarningSweepLimit) break
 	}
-	return [...byOrgId.values()]
+	// Keep the previous top 100 intact when no CPU checks are due. At most
+	// 40 CPU checks leave at least 60 slots. Alternating ends covers every
+	// other candidate in two hourly sweeps even when all groups are full.
+	const cpu = computeCpu.results ?? []
+	for (const row of cpu) byOrgId.delete(row.org_id)
+	const others = [...byOrgId.values()]
+	const slots = userEntitlementWarningSweepLimit - cpu.length
+	const start = sweepHour % 2 === 0 ? 0 : Math.max(0, others.length - slots)
+	return [...others.slice(start, start + slots), ...cpu]
 }
