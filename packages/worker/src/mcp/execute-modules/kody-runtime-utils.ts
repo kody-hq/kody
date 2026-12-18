@@ -7,6 +7,10 @@ import {
 } from '#worker/integrations/integration-host-allowlist.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { builtInOAuthHostsGuidance } from '#universal/credential-host-link.ts'
+import {
+	oauthGrantHeaderName,
+	oauthGrantSealingUnavailable,
+} from '#mcp/oauth-grant-response.ts'
 
 export { IntegrationHostNotAllowedError }
 
@@ -283,6 +287,7 @@ export async function oauthClientCredentials(
 		headers.set('Accept', 'application/json')
 	}
 	headers.set('Content-Type', 'application/x-www-form-urlencoded')
+	headers.set(oauthGrantHeaderName, '1')
 	headers.set(
 		'Authorization',
 		secretHeaders.basic({
@@ -297,12 +302,15 @@ export async function oauthClientCredentials(
 		headers,
 		body: body.toString(),
 	})
-	const payload = (await response.json()) as unknown
 	if (!response.ok) {
 		throw new Error(
 			`OAuth client_credentials request failed with HTTP ${response.status}.`,
 		)
 	}
+	if (response.headers.get(oauthGrantHeaderName) !== '1') {
+		throw new Error(oauthGrantSealingUnavailable)
+	}
+	const payload = (await response.json()) as unknown
 	if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
 		throw new Error('OAuth client_credentials response was not a JSON object.')
 	}
@@ -767,6 +775,7 @@ const __kodyOauthClientCredentials = async (input) => {
     headers.set('Accept', 'application/json');
   }
   headers.set('Content-Type', 'application/x-www-form-urlencoded');
+  headers.set(${JSON.stringify(oauthGrantHeaderName)}, '1');
   headers.set(
     'Authorization',
     secretHeaders.basic({
@@ -780,12 +789,15 @@ const __kodyOauthClientCredentials = async (input) => {
     headers,
     body: body.toString(),
   });
-  const payload = await response.json();
   if (!response.ok) {
     throw new Error(
       \`OAuth client_credentials request failed with HTTP \${response.status}.\`,
     );
   }
+  if (response.headers.get(${JSON.stringify(oauthGrantHeaderName)}) !== '1') {
+    throw new Error(${JSON.stringify(oauthGrantSealingUnavailable)});
+  }
+  const payload = await response.json();
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new Error('OAuth client_credentials response was not a JSON object.');
   }

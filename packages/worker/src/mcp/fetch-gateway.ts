@@ -32,6 +32,11 @@ import {
 import { runInFeatureFlagExecution } from '#worker/feature-flags/execution-scope.ts'
 import { credentialClientHeaderName } from '#worker/credentials/credential-client-header.ts'
 import { sealTokenResponse } from '#worker/credentials/sealed-token.ts'
+import {
+	oauthGrantHeaderName,
+	oauthGrantSealingUnavailable,
+} from '#mcp/oauth-grant-response.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { withPathSegmentEncodingWarning } from '#worker/secrets/path-segment-encoding-warning.ts'
 import {
 	applyCredentialClientPlacement,
@@ -353,6 +358,12 @@ async function fetchThroughGateway(
 	let streamingResponse = false
 	let meteredEntityId = readMeteredRequestHostname(resolved.request.url, null)
 	input = resolved
+	const oauthGrant = input.request.headers.get(oauthGrantHeaderName) === '1'
+	if (oauthGrant) {
+		const headers = new Headers(input.request.headers)
+		headers.delete(oauthGrantHeaderName)
+		input = { ...input, request: new Request(input.request, { headers }) }
+	}
 
 	try {
 		// Daily outbound-fetch quota: every sandbox fetch leaves through
@@ -446,6 +457,14 @@ async function fetchThroughGateway(
 			callerSignal: transformed.signal,
 		})
 		try {
+			if (
+				oauthGrant &&
+				(!input.props.userId ||
+					substitutedValues.length === 0 ||
+					!input.env.SECRET_STORE_KEY)
+			) {
+				throw new McpCallerError(oauthGrantSealingUnavailable)
+			}
 			// Do not track until after optional redirect follow: cancelling a
 			// tracked 3xx body would settle the outbound deadline and leave
 			// later hops without idle/overall timeouts.
@@ -568,6 +587,7 @@ async function fetchThroughGateway(
 					filledValues: substitutedValues,
 					org: input.props.userId,
 					binding: input.props.credentialClientBinding ?? null,
+					requireSealing: oauthGrant,
 				})
 			}
 		} catch (error) {
@@ -582,6 +602,11 @@ async function fetchThroughGateway(
 				: redactEchoedSecrets(response, substitutedValues),
 			pathSegmentEncodedNames,
 		)
+		if (oauthGrant) {
+			const headers = new Headers(redacted.headers)
+			headers.set(oauthGrantHeaderName, '1')
+			redacted = withResponseHeaders(redacted, headers)
+		}
 		const legacyWarningHeader = 'x-kody-legacy-credential-warning'
 		if (
 			expanded.usedLegacyPlaceholders() ||
