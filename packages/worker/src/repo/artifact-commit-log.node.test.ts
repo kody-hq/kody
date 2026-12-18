@@ -143,46 +143,91 @@ test('the unpublished commit picker reads metadata across merges without fetchin
 	)
 })
 
-test('a shared ancestor reached through a published merge is not a pending change', async () => {
+function mockArtifactHistory(entries: Array<ReturnType<typeof historyEntry>>) {
+	const commits = new Map(entries.map((entry) => [entry.hash, entry]))
+	const log = vi.fn(async ({ ref, limit }: { ref: string; limit: number }) => {
+		const result: Array<ReturnType<typeof historyEntry>> = []
+		let current = commits.get(ref)
+		while (current && result.length < limit) {
+			result.push(current)
+			current = commits.get(current.parents[0] ?? '')
+		}
+		return result
+	})
+	const readCommit = vi.fn(async (oid: string) => commits.get(oid))
+	resolveExistingArtifactSourceRepo.mockResolvedValue({
+		objects: { log, readCommit, [Symbol.dispose]() {} },
+	})
+	return { log, readCommit }
+}
+
+function historyEntry(
+	hash: string,
+	committedAt: number,
+	...parents: Array<string>
+) {
+	return { hash, parents, committedAt, authoredAt: committedAt, message: hash }
+}
+
+test('a shared ancestor of a published merge does not consume a slot ahead of older pending work', async () => {
 	const head = 'a'.repeat(40)
 	const published = 'b'.repeat(40)
 	const main = 'c'.repeat(40)
 	const side = 'd'.repeat(40)
 	const previous = 'e'.repeat(40)
 	const common = 'f'.repeat(40)
-	const entryFor = (
-		hash: string,
-		committedAt: number,
-		...parents: Array<string>
-	) => ({
-		hash,
-		parents,
-		committedAt,
-		authoredAt: committedAt,
-		message: hash,
-	})
-	// The published second parent is outside the first-parent page.
-	const log = vi.fn(async () => [
-		entryFor(head, 6, published, side),
-		entryFor(published, 5, main, previous),
-		entryFor(main, 4),
+	const older = '1'.repeat(40)
+	// The published second parent is outside the first-parent page. Its
+	// ancestor would take the last slot before the older pending branch.
+	const { log, readCommit } = mockArtifactHistory([
+		historyEntry(head, 7, published, side, older),
+		historyEntry(published, 6, main, previous),
+		historyEntry(main, 5),
+		historyEntry(side, 4, common),
+		historyEntry(previous, 3, common),
+		historyEntry(common, 2),
+		historyEntry(older, 1, published),
 	])
-	const readCommit = vi.fn(async (oid: string) => {
-		if (oid === side) return entryFor(side, 3, common)
-		if (oid === previous) return entryFor(previous, 2, common)
-		if (oid === common) return entryFor(common, 1)
-		throw new Error('Unexpected history read.')
-	})
-	resolveExistingArtifactSourceRepo.mockResolvedValue({
-		objects: { log, readCommit, [Symbol.dispose]() {} },
-	})
-	const result = await listArtifactCommitsAfter({
+	const query = {
 		env: {} as Env,
 		repoId: 'repo-1',
 		head,
 		after: published,
 		limit: 20,
+	}
+	const result = await listArtifactCommitsAfter(query)
+	expect(result?.commits.map((item) => item.commit)).toEqual([
+		head,
+		side,
+		older,
+	])
+	expect(result?.truncated).toBe(false)
+	expect([
+		...log.mock.calls.map(([{ ref }]) => ref),
+		...readCommit.mock.calls.flat(),
+	]).toContain(previous)
+	const limited = await listArtifactCommitsAfter({ ...query, limit: 2 })
+	expect(limited?.commits.map((item) => item.commit)).toEqual([head, side])
+	expect(limited?.truncated).toBe(true)
+})
+
+test('the picker pages through long history without reading a commit at a time', async () => {
+	const id = (index: number) => index.toString(16).padStart(40, '0')
+	const entries = Array.from({ length: 600 }, (_, index) =>
+		historyEntry(id(index + 1), index, ...(index ? [id(index)] : [])),
+	)
+	const { log, readCommit } = mockArtifactHistory(entries)
+	const result = await listArtifactCommitsAfter({
+		env: {} as Env,
+		repoId: 'repo-1',
+		head: id(600),
+		after: id(300),
+		limit: 20,
 	})
-	expect(result?.commits.map((item) => item.commit)).toEqual([head, side])
-	expect(readCommit).toHaveBeenCalledWith(previous)
+	expect(result?.commits.map(({ commit }) => commit)).toEqual(
+		Array.from({ length: 20 }, (_, index) => id(600 - index)),
+	)
+	expect(result?.truncated).toBe(true)
+	expect(log.mock.calls.length).toBeLessThan(10)
+	expect(readCommit.mock.calls.length).toBeLessThan(3)
 })

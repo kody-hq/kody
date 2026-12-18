@@ -3,6 +3,7 @@ import { Inflate } from 'pako'
 import { expect, test, vi } from 'vitest'
 import { isWorkspaceSqliteTooBigMessage } from './external-publish-clone.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 const gitMocks = vi.hoisted(() => ({
@@ -215,6 +216,27 @@ test('releaseGitObjects warms the path cache before dropping .git', async () => 
 	])
 })
 
+test('a stalled Git-only clone fails at the Git deadline', async () => {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+	try {
+		gitMocks.clone.mockImplementationOnce(() => new Promise(() => {}))
+		const result = cloneExternalPublishWorkspace({
+			remote:
+				'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+			token: 'art_token',
+			branch: 'main',
+			checkoutCommit: 'commit-head',
+		}).catch((error: unknown) => error)
+		await vi.advanceTimersByTimeAsync(outboundTimeoutMs.git)
+		expect(await result).toMatchObject({
+			name: 'DeadlineExceededError',
+			label: 'git.clone',
+		})
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
 test('collectFiles refuses trees over the publish snapshot ceiling', async () => {
 	const { externalPublishSnapshotMaxTotalBytes } =
 		await import('./external-publish-clone.ts')
@@ -251,6 +273,7 @@ test('collectFiles skips .kodyignore matches before reading or counting them', a
 	gitMocks.listFiles.mockResolvedValueOnce([
 		'package.json',
 		'.kodyignore',
+		'__proto__',
 		'fixtures/big.bin',
 		'src/index.ts',
 	])
@@ -262,6 +285,7 @@ test('collectFiles skips .kodyignore matches before reading or counting them', a
 	})
 	await cloned.filesystem.writeFile('/repo/package.json', '{"name":"@kody/x"}')
 	await cloned.filesystem.writeFile('/repo/.kodyignore', 'fixtures/\n')
+	await cloned.filesystem.writeFile('/repo/__proto__', 'tracked file')
 	await cloned.filesystem.writeFile('/repo/src/index.ts', 'export {}\n')
 	await cloned.filesystem.writeFileBytes(
 		'/repo/fixtures/big.bin',
@@ -271,6 +295,7 @@ test('collectFiles skips .kodyignore matches before reading or counting them', a
 		files: {
 			'package.json': '{"name":"@kody/x"}',
 			'.kodyignore': 'fixtures/\n',
+			['__proto__']: 'tracked file',
 			'src/index.ts': 'export {}\n',
 		},
 		ignoredPaths: ['fixtures/big.bin'],

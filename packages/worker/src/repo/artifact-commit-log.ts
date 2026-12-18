@@ -35,8 +35,9 @@ export type ArtifactCommitsAfter = {
 
 /**
  * Commits reachable from `head` that are newer than `after` (the published
- * commit), newest first. A null `after` lists from the root. Null when the
- * repo has no git remote to read (local loopback Artifacts).
+ * commit), newest first. A null `after` lists from the root. Null if the
+ * repo is unavailable or the optional picker cannot establish the range
+ * with a bounded number of metadata reads.
  */
 export async function listArtifactCommitsAfter(input: {
 	env: Env
@@ -129,21 +130,74 @@ async function readCommitSummaries(
 	const head = byHash.get(input.head)
 	if (!head) throw new Error('Artifacts could not resolve the requested head.')
 	const stop = input.after?.toLowerCase()
-	const parents = (oid: string) => byHash.get(oid)?.parents
+	const extraParents = new Map<string, ReadonlyArray<string>>()
+	const parents = (oid: string) =>
+		byHash.get(oid)?.parents ?? extraParents.get(oid)
+	// This optional list should never require downloading the full history.
+	// If a large fork needs more proof, omit the picker instead of guessing.
+	let remainingReads = Math.max(32, depth * 4)
+	// Page long first-parent runs. Beyond the picker window only parent
+	// hashes are needed, never commit messages or file contents.
+	async function extend(oid: string) {
+		if (!remainingReads) return false
+		remainingReads--
+		const page = await readArtifactObject(() =>
+			objects.log({ ref: oid, limit: 100 }),
+		)
+		if (page[0]?.hash !== oid) return false
+		for (const item of page) extraParents.set(item.hash, item.parents)
+		return true
+	}
+	async function read(oid: string) {
+		const known = byHash.get(oid)
+		if (known) return known
+		if (!remainingReads) return null
+		remainingReads--
+		const next = await readPinnedArtifactCommit(objects, oid)
+		byHash.set(oid, next)
+		return next
+	}
+	if (stop && !(await read(stop))) return null
+
+	let reached = !stop || firstParents.some((item) => item.hash === stop)
 	const seen = new Set([input.head])
 	const tips = [head]
 	const log: Array<CommitLogEntry> = []
-	let published =
-		stop && byHash.has(stop) ? ancestorHashes(stop, parents) : new Set<string>()
+
+	// Check reachability before counting a commit toward the display limit.
+	// A published merge can have unseen parents. Follow only those not
+	// already known to be ancestors of this candidate. Nothing behind a
+	// shared ancestor can be the candidate itself.
+	async function isPublished(oid: string) {
+		if (!stop) return false
+		if (oid === stop) reached = true
+		for (;;) {
+			const published = ancestorHashes(stop, parents)
+			if (published.has(oid)) return true
+			const ancestors = ancestorHashes(oid, parents)
+			if (ancestors.has(stop)) {
+				reached = true
+				return false
+			}
+			const publishedBoundary = [...published].find(
+				(id) => !parents(id) && !ancestors.has(id),
+			)
+			if (!publishedBoundary) return false
+			const candidateBoundary = [...ancestors].find(
+				(id) => !parents(id) && !published.has(id),
+			)
+			if (candidateBoundary) {
+				if (!(await extend(candidateBoundary))) return null
+				if (ancestorHashes(oid, parents).has(stop)) continue
+			}
+			if (!(await extend(publishedBoundary))) return null
+		}
+	}
 	while (tips.length) {
 		const commit = tips.pop()!
-		if (published.has(commit.hash)) continue
-		if (commit.hash === stop) {
-			// Stop this lineage, but keep walking queued merge parents. A
-			// merged branch may be older than the published commit.
-			published = ancestorHashes(stop, parents)
-			continue
-		}
+		const excluded = await isPublished(commit.hash)
+		if (excluded === null) return null
+		if (excluded) continue
 		log.push({
 			oid: commit.hash,
 			commit: {
@@ -152,43 +206,17 @@ async function readCommitSummaries(
 				author: { timestamp: commit.authoredAt },
 			},
 		})
-		if (
-			log.length >= depth &&
-			log.filter((item) => !published.has(item.oid)).length >= depth
-		)
-			break
+		if (log.length === depth) return commitsAfter(log, null, input.limit)
 		for (const oid of commit.parents) {
-			if (published.has(oid) || seen.has(oid)) continue
+			if (seen.has(oid)) continue
 			seen.add(oid)
-			const parent =
-				byHash.get(oid) ?? (await readPinnedArtifactCommit(objects, oid))
-			byHash.set(oid, parent)
+			const parent = await read(oid)
+			if (!parent) return null
 			tips.push(parent)
 		}
 		tips.sort((a, b) => a.committedAt - b.committedAt)
 	}
-	if (!published.size || !stop)
-		return commitsAfter(log, input.after, input.limit)
-
-	// A merge in the published history may have a parent outside the
-	// first-parent page. Resolve it only if it could contain a candidate.
-	// Once it is an ancestor of the candidate, none of its own ancestors
-	// can be that candidate. Keep this optional picker bounded on long forks.
-	for (let extra = 0; ; extra++) {
-		const visible = log.filter((item) => !published.has(item.oid))
-		const boundary = [...published].filter((oid) => !byHash.has(oid))
-		if (!boundary.length) return commitsAfter(visible, null, input.limit)
-		const unresolved = visible
-			.map((item) => {
-				const ancestors = ancestorHashes(item.oid, parents)
-				return boundary.find((oid) => !ancestors.has(oid))
-			})
-			.find((oid) => oid !== undefined)
-		if (!unresolved) return commitsAfter(visible, null, input.limit)
-		if (extra === depth) return null
-		byHash.set(unresolved, await readPinnedArtifactCommit(objects, unresolved))
-		published = ancestorHashes(stop, parents)
-	}
+	return reached ? commitsAfter(log, null, input.limit) : null
 }
 
 type CommitLogEntry = {

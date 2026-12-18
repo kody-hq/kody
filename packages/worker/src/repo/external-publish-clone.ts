@@ -190,7 +190,7 @@ async function collectPublishWorkspaceFiles(input: {
 					),
 					sourceRoot: input.sourceRoot,
 				})
-	const files: Record<string, string> = {}
+	const files: Record<string, string> = Object.create(null)
 	const ignoredPaths: Array<string> = []
 	let totalBytes = 0
 	for (const relative of await input.listFiles()) {
@@ -445,13 +445,27 @@ async function fetchPinnedCommitIntoWorkspace(input: {
 	return tip
 }
 
-/** Clone and check out a publish commit in an ephemeral, in-memory workspace. */
-export async function cloneExternalPublishWorkspace(input: {
+type ExternalPublishCloneInput = {
 	remote: string
 	token: string
 	branch: string
 	checkoutCommit: string
-}): Promise<ExternalPublishCloneResult> {
+}
+
+/** Share one deadline across Git discovery, pinned fetch and branch fallback
+ * for publish, approval comparisons and snapshot recovery. */
+export function cloneExternalPublishWorkspace(
+	input: ExternalPublishCloneInput,
+) {
+	return withDeadline(
+		{ label: 'git.clone', timeoutMs: outboundTimeoutMs.git },
+		() => cloneIntoMemory(input),
+	)
+}
+
+async function cloneIntoMemory(
+	input: ExternalPublishCloneInput,
+): Promise<ExternalPublishCloneResult> {
 	const auth = buildArtifactsGitAuth({ token: input.token })
 	const authenticatedRemote = buildAuthenticatedArtifactsRemote({
 		remote: input.remote,
