@@ -139,6 +139,7 @@ export async function startLocalKodyPackageAppDev(input: {
 	manifest: KodyPackageManifest
 	host?: string
 	attempts?: number
+	simulation?: Parameters<typeof startLocalKody>[0]['simulation']
 	createUpstream?: (
 		kody: LocalKody,
 	) => ReturnType<typeof createLocalKodyUpstream>
@@ -167,6 +168,7 @@ export async function startLocalKodyPackageAppDev(input: {
 			kody = await startLocalKody({
 				manifest: input.manifest,
 				packageAppPort: port,
+				...(input.simulation ? { simulation: input.simulation } : {}),
 			})
 			const localKody =
 				input.createUpstream?.(kody) ??
