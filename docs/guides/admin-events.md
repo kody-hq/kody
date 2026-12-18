@@ -135,8 +135,11 @@ The Queue carries the row ID; dispatch loads the current recipient and drops
 deleted recipients. `stable_user_id` is the account or newsletter signup ID.
 With no enabled subscriber the row waits without counting attempts. Success for
 all subscribers deletes it; handler or infrastructure failures retry to the DLQ.
-Later changes can re-enqueue undelivered rows up to 8 attempts. Deduplicate on
-`event_id`, not the changing attempt key.
+Later changes can re-enqueue undelivered rows up to 8 attempts. Kody checks the
+saved choice before dispatch and drops superseded events. Two sends can still
+overlap. Deduplicate by `event_id` and retain the newest `occurred_at`. For
+conflicting choices at the same instant, recheck the saved preference through
+`adminMarketingRecipientList`.
 [Payload builder](../../packages/worker/src/newsletter/consent-outbox.ts).
 
 ```ts

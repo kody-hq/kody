@@ -280,6 +280,8 @@ export async function handleSystemInboundEmail(input: {
 				limit: systemEmailLimits.maxReceivesPerDay,
 				now: quotaNow,
 			})
+	// A newer delivery owns this fingerprint. It handles storage and quota.
+	if ('superseded' in claim) return
 	if (claim.overLimit || !claim.delivery) {
 		input.message.setReject('Recipient mailbox is over quota.')
 		await recordBoundedEmailRejectionEvent({

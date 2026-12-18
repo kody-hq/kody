@@ -42,6 +42,8 @@ const { mockModule, pickMocks } = vi.hoisted(() => {
 		upsertCommunityRating: vi.fn(),
 		insertCommunityReport: vi.fn(),
 		getCommunityReportById: vi.fn(),
+		getCommunityListingPresence: vi.fn(),
+		reserveCommunityReportAction: vi.fn(),
 		resolveSavedPackageRef: vi.fn(),
 		getSavedPackageByName: vi.fn(),
 		updateSavedPackage: vi.fn(),
@@ -171,6 +173,8 @@ vi.mock('./repo.ts', async (importOriginal) => {
 			'upsertCommunityRating',
 			'insertCommunityReport',
 			'getCommunityReportById',
+			'getCommunityListingPresence',
+			'reserveCommunityReportAction',
 			'insertCommunityFork',
 			'deleteCommunityForksForPackage',
 			'deleteCommunityListing',
@@ -507,6 +511,32 @@ test('community operations reject banned users', async () => {
 	).rejects.toThrow(/banned from community participation/)
 })
 
+test('publish rollback leaves a listing alone when the release lost its claim', async () => {
+	mockPublishable()
+	mockModule.getSavedPackageById.mockImplementation(
+		async (_db: unknown, input: { packageId: string }) =>
+			input.packageId === 'package-1' ? validSavedPackage() : null,
+	)
+	mockModule.getCommunityListingByOwnerAndKodyId.mockResolvedValue(
+		sampleListing({ id: 'listing-stranded', packageId: 'package-gone' }),
+	)
+	mockModule.updateCommunityListing.mockResolvedValue(false)
+	mockModule.insertCommunityListing.mockRejectedValue(
+		new Error('insert failed'),
+	)
+	await expect(publish()).rejects.toThrow('insert failed')
+	expect(mockModule.updateCommunityListing).toHaveBeenCalledTimes(1)
+	expect(mockModule.updateCommunityListing).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			listingId: 'listing-stranded',
+			status: 'delisted',
+			requireStatus: 'active',
+			requirePinnedCommit: 'commit-1',
+		}),
+	)
+})
+
 test('a failed publish gives the listing it displaced its page back', async () => {
 	mockPublishable()
 	mockModule.getSavedPackageById.mockImplementation(
@@ -533,6 +563,8 @@ test('a failed publish gives the listing it displaced its page back', async () =
 		expect.objectContaining({
 			listingId: 'listing-stranded',
 			status: 'active',
+			requireStatus: 'delisted',
+			requireUnmoderated: true,
 		}),
 	])
 })
@@ -672,6 +704,7 @@ test('unpublish and hard delete keep the listing row when the legacy snapshot de
 	})
 	mockModule.deleteCommunityListing.mockResolvedValue(true)
 	mockModule.updateSavedPackage.mockResolvedValue(true)
+	mockModule.reserveCommunityReportAction.mockResolvedValue(true)
 	mockModule.resolveCommunityReportRow.mockResolvedValue(true)
 	mockModule.deleteCommunitySnapshot.mockRejectedValue(new Error('kv down'))
 	const unpublish = () =>
@@ -690,6 +723,11 @@ test('unpublish and hard delete keep the listing row when the legacy snapshot de
 
 	await expect(unpublish()).rejects.toThrow('kv down')
 	await expect(hardDelete()).rejects.toThrow('kv down')
+	expect(
+		mockModule.reserveCommunityReportAction.mock.invocationCallOrder[0],
+	).toBeLessThan(
+		mockModule.deleteCommunitySnapshot.mock.invocationCallOrder[1] ?? 0,
+	)
 	expect(mockModule.deleteCommunityListing).not.toHaveBeenCalled()
 	expect(mockModule.resolveCommunityReportRow).not.toHaveBeenCalled()
 	expect(mockModule.deleteCommunityRatingsByListingId).not.toHaveBeenCalled()
@@ -705,11 +743,131 @@ test('unpublish and hard delete keep the listing row when the legacy snapshot de
 	const [unpublishRow] = mockModule.updateSavedPackage.mock.invocationCallOrder
 	const [deleteRow] = mockModule.deleteCommunityListing.mock.invocationCallOrder
 	expect(unpublishSnapshot).toBeLessThan(unpublishRow ?? 0)
+	expect(
+		mockModule.reserveCommunityReportAction.mock.invocationCallOrder[1],
+	).toBeLessThan(deleteSnapshot ?? 0)
 	expect(deleteSnapshot).toBeLessThan(deleteRow ?? 0)
 	expect(mockModule.resolveCommunityReportRow).toHaveBeenCalledWith(
 		expect.anything(),
-		expect.objectContaining({ reportId: 'report-1', status: 'resolved' }),
+		expect.objectContaining({
+			reportId: 'report-1',
+			status: 'resolved',
+			action: 'delete',
+		}),
 	)
+})
+
+test.each(['delist', 'delete'] as const)(
+	'%s cannot touch a listing after losing the report reservation',
+	async (action) => {
+		mockModule.getCommunityReportById.mockResolvedValue({
+			id: 'report-1',
+			listingId: 'listing-1',
+			status: 'open',
+		})
+		mockModule.reserveCommunityReportAction.mockResolvedValue(false)
+		await expect(
+			resolveCommunityReport({
+				env: createEnv(),
+				adminUserId: 'admin-1',
+				reportId: 'report-1',
+				action,
+			}),
+		).rejects.toBeInstanceOf(CommunityActionError)
+		expect(mockModule.reserveCommunityReportAction).toHaveBeenCalledWith(
+			expect.anything(),
+			{ reportId: 'report-1', action },
+		)
+		expect(mockModule.deleteCommunitySnapshot).not.toHaveBeenCalled()
+		expect(mockModule.setCommunityListingStatus).not.toHaveBeenCalled()
+		expect(mockModule.deleteCommunityListing).not.toHaveBeenCalled()
+		expect(mockModule.invalidateCommunityPublicCache).not.toHaveBeenCalled()
+		expect(mockModule.resolveCommunityReportRow).not.toHaveBeenCalled()
+	},
+)
+
+test('hard delete resumes dependent cleanup after losing the listing row', async () => {
+	mockModule.getCommunityReportById.mockResolvedValue({
+		id: 'report-1',
+		listingId: 'listing-1',
+		status: 'open',
+	})
+	mockModule.reserveCommunityReportAction.mockResolvedValue(true)
+	mockModule.deleteCommunityListing
+		.mockResolvedValueOnce(true)
+		.mockResolvedValueOnce(false)
+	mockModule.getCommunityListingPresence.mockResolvedValue('missing')
+	mockModule.deleteCommunityRatingsByListingId.mockRejectedValueOnce(
+		new Error('interrupted cleanup'),
+	)
+	mockModule.resolveCommunityReportRow.mockResolvedValue(true)
+	const retry = () =>
+		resolveCommunityReport({
+			env: createEnv(),
+			adminUserId: 'admin-1',
+			reportId: 'report-1',
+			action: 'delete',
+		})
+
+	await expect(retry()).rejects.toThrow('interrupted cleanup')
+	expect(mockModule.resolveCommunityReportRow).not.toHaveBeenCalled()
+	expect(
+		mockModule.deleteCommunityActivityEventsByListingId,
+	).not.toHaveBeenCalled()
+	await retry()
+	expect(mockModule.getCommunityListingPresence).toHaveBeenCalledWith(
+		expect.anything(),
+		'listing-1',
+	)
+	expect(mockModule.deleteCommunityRatingsByListingId).toHaveBeenCalledTimes(2)
+	expect(
+		mockModule.deleteCommunityActivityEventsByListingId,
+	).toHaveBeenCalledWith(expect.anything(), 'listing-1')
+	expect(mockModule.invalidateCommunityPublicCache).toHaveBeenCalledTimes(2)
+	expect(mockModule.resolveCommunityReportRow).toHaveBeenCalledTimes(1)
+	expect(mockModule.resolveCommunityReportRow).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			reportId: 'report-1',
+			status: 'resolved',
+			action: 'delete',
+		}),
+	)
+})
+
+test('hard delete preserves dependent data when a tombstone appears after reservation', async () => {
+	mockModule.getCommunityReportById.mockResolvedValue({
+		id: 'report-1',
+		listingId: 'listing-1',
+		status: 'open',
+	})
+	mockModule.reserveCommunityReportAction
+		.mockResolvedValueOnce(true)
+		.mockResolvedValueOnce(false)
+	mockModule.deleteCommunityListing.mockResolvedValue(false)
+	mockModule.getCommunityListingPresence.mockResolvedValue('tombstone')
+
+	const retry = () =>
+		resolveCommunityReport({
+			env: createEnv(),
+			adminUserId: 'admin-1',
+			reportId: 'report-1',
+			action: 'delete',
+		})
+	await expect(retry()).rejects.toThrow(
+		/Retry after restoration or permanent deletion/,
+	)
+	await expect(retry()).rejects.toThrow(
+		/Retry after restoration or permanent deletion/,
+	)
+	expect(mockModule.deleteCommunitySnapshot).toHaveBeenCalledOnce()
+	expect(mockModule.deleteCommunityListing).toHaveBeenCalledOnce()
+	expect(testCommunityAssetsDelete).not.toHaveBeenCalled()
+	expect(mockModule.deleteCommunityRatingsByListingId).not.toHaveBeenCalled()
+	expect(
+		mockModule.deleteCommunityActivityEventsByListingId,
+	).not.toHaveBeenCalled()
+	expect(mockModule.resolveCommunityReportRow).not.toHaveBeenCalled()
 })
 
 test('reportCommunityListing rejects a repeat report while the reporter has one open', async () => {

@@ -5,19 +5,21 @@ import { deliverFollowRecords } from './deliver.ts'
 import {
 	getFollowPushPending,
 	hasAppDb,
-	listActiveFollowsByTarget,
+	hasActivePushFollow,
+	listFollowPushRecipients,
+	saveFollowPushOutcome,
+	settleFollowPushWindow,
 	upsertFollowPushPending,
 } from './repo.ts'
-import type { FollowPushCommit, FollowTargetKind } from './types.ts'
+import type { FollowPushPending, FollowTargetKind } from './types.ts'
 
 const followPushCoalesceAttempts = 5
 
 /**
  * Record a default-branch push into the target's five-minute window.
- * No follows means no row. An expired window is flushed before the new
- * push replaces it; if that flush fails the new commits stay on the old
- * row so the maintenance lane can retry. A compare-and-swap miss re-reads
- * and merges so a concurrent push is not overwritten.
+ * No follows means no row. Save the new push before flushing an expired
+ * window so a failed or interrupted delivery leaves both windows recoverable.
+ * A compare-and-swap miss before saving re-reads and merges the new push.
  */
 export async function recordFollowDefaultBranchPush(input: {
 	env: Env
@@ -32,20 +34,22 @@ export async function recordFollowDefaultBranchPush(input: {
 	if (!hasAppDb(input.env.APP_DB)) return
 	const targetKind = followTargetKindForEntity(input.source.entity_kind)
 	if (!targetKind) return
-	const follows = await listActiveFollowsByTarget(input.env.APP_DB, {
-		targetKind,
-		targetId: input.source.entity_id,
-	})
-	if (follows.length === 0) return
+	if (
+		!(await hasActivePushFollow(
+			input.env.APP_DB,
+			targetKind,
+			input.source.entity_id,
+		))
+	)
+		return
 	const incoming = ingressFromEvent(input.event)
-	const now = input.now ?? new Date()
 	for (let attempt = 0; attempt < followPushCoalesceAttempts; attempt += 1) {
 		const wrote = await coalesceOneFollowPush({
 			env: input.env,
 			targetKind,
 			targetId: input.source.entity_id,
 			incoming,
-			now,
+			now: input.now ?? new Date(),
 		})
 		if (wrote) return
 	}
@@ -82,31 +86,31 @@ async function coalesceOneFollowPush(input: {
 				input.env.APP_DB,
 				merged.pending,
 				expected,
+				input.incoming,
 			)
 		case 'replace': {
-			const flushed = await flushPendingWindow({
-				env: input.env,
-				pending: merged.expired,
-			})
-			if (!flushed) {
-				const kept = mergeFollowPushWindow({
-					targetKind: input.targetKind,
-					targetId: input.targetId,
-					existing: merged.expired,
-					incoming: input.incoming,
-					now: new Date(merged.expired.windowStartedAt),
-				})
-				return await upsertFollowPushPending(
-					input.env.APP_DB,
-					kept.pending,
-					expected,
-				)
+			const db = input.env.APP_DB
+			if (
+				!(await upsertFollowPushPending(
+					db,
+					merged.deferred,
+					merged.expired,
+					input.incoming,
+				))
+			) {
+				return false
 			}
-			return await upsertFollowPushPending(
-				input.env.APP_DB,
-				merged.pending,
-				expected,
+			await settleFollowPushWindow(
+				db,
+				{
+					...merged.deferred,
+					revision: merged.expired.revision + 1,
+					deliveryStarted: true,
+					audienceCaptured: true,
+				},
+				(pending) => flushPendingWindow({ env: input.env, pending }),
 			)
+			return true
 		}
 		default: {
 			const exhaustive: never = merged
@@ -117,32 +121,34 @@ async function coalesceOneFollowPush(input: {
 
 export async function flushPendingWindow(input: {
 	env: Env
-	pending: {
-		targetKind: FollowTargetKind
-		targetId: string
-		windowStartedAt: string
-		beforeCommit: string | null
-		afterCommit: string | null
-		ref: string
-		commits: Array<FollowPushCommit>
-		totalCommitsCount: number
-		updatedAt: string
-		revision: number
-		generation: string
-	}
+	pending: FollowPushPending
 }): Promise<boolean> {
 	try {
-		const follows = await listActiveFollowsByTarget(input.env.APP_DB, {
-			targetKind: input.pending.targetKind,
-			targetId: input.pending.targetId,
-		})
-		await deliverFollowRecords({
-			env: input.env,
-			follows,
-			now: new Date(),
-			pushed: input.pending,
-		})
-		return true
+		const db = input.env.APP_DB
+		const now = new Date()
+		const pageSize = 20
+		let after = ''
+		let complete = true
+		while (true) {
+			const page = await listFollowPushRecipients(
+				db,
+				input.pending,
+				after,
+				pageSize,
+			)
+			for (const { follow, pushed } of page) {
+				after = follow.id
+				const result = await deliverFollowRecords({
+					env: input.env,
+					follows: [follow],
+					now,
+					pushed,
+				})
+				if (result === 'retry') complete = false
+				else await saveFollowPushOutcome(db, pushed, follow, 'done')
+			}
+			if (page.length < pageSize) return complete
+		}
 	} catch (error) {
 		console.error('follow-push-flush-failed', input.pending.targetId, error)
 		return false

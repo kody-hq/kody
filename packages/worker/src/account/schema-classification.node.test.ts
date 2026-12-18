@@ -19,6 +19,8 @@ const appTablesWithSeparateLifecycles = [
 	// Only the bounded global scan position is stored between maintenance ticks.
 	'follow_maintenance_progress',
 	'follow_push_pending',
+	// Pending push recipients cascade with either their follow or their window.
+	'follow_push_recipients',
 	'grant_permissions',
 	// Release history cascades on package deletion and clears on transfer.
 	'package_app_asset_releases',

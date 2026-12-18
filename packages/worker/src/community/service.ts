@@ -91,6 +91,7 @@ import {
 	getCommunityForkByListingAndUser,
 	getActiveCommunityListingWithPublisherUsername,
 	getCommunityListingById,
+	getCommunityListingPresence,
 	getCommunityListingAndArtifactPublicationById,
 	getCommunityListingsByIds as getCommunityListingsByIdsFromDb,
 	getCommunityListingByOwnerAndKodyId,
@@ -115,6 +116,7 @@ import {
 	listCommunityReports as listCommunityReportsFromDb,
 	listFeaturedCommunityListings as listFeaturedCommunityListingsFromDb,
 	repointOrphanedCommunityForksToListing,
+	reserveCommunityReportAction,
 	resolveCommunityReportRow,
 	setCommunityListingFeaturedAt,
 	setCommunityListingStatus,
@@ -516,11 +518,14 @@ async function releaseContestedCommunityPackageUrl(input: {
 		)
 	}
 
-	await updateCommunityListing(input.env.APP_DB, {
+	const released = await updateCommunityListing(input.env.APP_DB, {
 		listingId: competing.id,
 		ownerUserId: input.ownerUserId,
 		status: 'delisted',
+		requireStatus: 'active',
+		requirePinnedCommit: competing.pinnedCommit,
 	})
+	if (!released) return null
 	invalidateCommunityPublicCache()
 	return competing.id
 }
@@ -537,12 +542,16 @@ async function restoreReleasedCommunityPackageUrl(input: {
 }) {
 	if (!input.listingId) return
 	try {
-		await updateCommunityListing(input.env.APP_DB, {
+		// Another request can moderate the listing while it is temporarily
+		// delisted. Check for pending and completed actions in the same write.
+		const restored = await updateCommunityListing(input.env.APP_DB, {
 			listingId: input.listingId,
 			ownerUserId: input.ownerUserId,
 			status: 'active',
+			requireStatus: 'delisted',
+			requireUnmoderated: true,
 		})
-		invalidateCommunityPublicCache()
+		if (restored) invalidateCommunityPublicCache()
 	} catch (restoreError) {
 		console.error(
 			'Failed to restore released community listing after publish failure:',
@@ -2948,7 +2957,7 @@ export async function reportCommunityListing(input: {
 export async function listCommunityReports(input: {
 	env: Env
 	status?: CommunityReportRecord['status']
-}): Promise<Array<CommunityReportRecord>> {
+}) {
 	return await listCommunityReportsFromDb(input.env.APP_DB, {
 		status: input.status,
 	})
@@ -2961,103 +2970,67 @@ export async function resolveCommunityReport(input: {
 	action: CommunityReportResolutionAction
 	resolutionNote?: string
 }): Promise<void> {
-	const report = await getCommunityReportById(input.env.APP_DB, input.reportId)
+	const { action, reportId, env } = input
+	const db = env.APP_DB
+	const report = await getCommunityReportById(db, reportId)
 	if (!report || report.status !== 'open') {
 		throw new CommunityActionError(
-			`Community report "${input.reportId}" was not found.`,
+			`Community report "${reportId}" was not found.`,
 		)
 	}
 
-	switch (input.action) {
-		case 'dismiss': {
-			const resolved = await resolveCommunityReportRow(input.env.APP_DB, {
-				reportId: input.reportId,
-				status: 'dismissed',
-				resolvedByUserId: input.adminUserId,
-				resolutionNote: input.resolutionNote ?? null,
-			})
-			if (!resolved) {
-				throw new CommunityActionError(
-					`Community report "${input.reportId}" was not found.`,
-				)
+	const conflict = `Community report "${reportId}" is unavailable for this action. If a previous attempt failed, retry the same action.`
+	if (action === 'delist' || action === 'delete') {
+		const { listingId } = report
+		const removed = `Catalog entry "${listingId}" was removed during moderation. Retry after restoration or permanent deletion.`
+		if (!(await reserveCommunityReportAction(db, { reportId, action }))) {
+			if ((await getCommunityListingPresence(db, listingId)) === 'tombstone') {
+				throw new CommunityActionError(removed)
 			}
-			return
+			throw new CommunityActionError(conflict)
 		}
-		case 'delist': {
-			await setCommunityListingStatus(input.env.APP_DB, {
-				listingId: report.listingId,
-				status: 'delisted',
-			})
-			invalidateCommunityPublicCache()
-			const resolved = await resolveCommunityReportRow(input.env.APP_DB, {
-				reportId: input.reportId,
-				status: 'resolved',
-				resolvedByUserId: input.adminUserId,
-				resolutionNote: input.resolutionNote ?? null,
-			})
-			if (!resolved) {
-				throw new CommunityActionError(
-					`Community report "${input.reportId}" was not found.`,
-				)
-			}
-			return
+		if (action === 'delete') {
+			// A failed KV delete must leave the listing and open report for a retry.
+			await deleteCommunitySnapshot(env.BUNDLE_ARTIFACTS_KV, listingId)
 		}
-		case 'delete': {
-			// Hard delete removes listing metadata, ratings, snapshot, and icon.
-			// Fork rows are preserved for provenance and the rate-after-fork gate;
-			// report rows stay denormalized so moderation history survives deletion.
-			const listing = await getCommunityListingById(input.env.APP_DB, {
-				listingId: report.listingId,
-				includeDelisted: true,
-			})
-			// Before the row goes, so a failed KV delete leaves the report open
-			// with the listing still there for a retry.
-			await deleteCommunitySnapshot(
-				input.env.BUNDLE_ARTIFACTS_KV,
-				report.listingId,
-			)
-			const deleted = await deleteCommunityListing(input.env.APP_DB, {
-				listingId: report.listingId,
-			})
-			if (!deleted) {
-				console.error(
-					`Catalog entry "${report.listingId}" was already deleted during report resolution.`,
-				)
-			} else {
-				if (listing) {
-					await deleteCommunityIconAssetsBestEffort({
-						env: input.env,
-						listingId: listing.id,
-						reason: 'hard-delete',
-					})
-				}
-				await deleteCommunityRatingsByListingId(
-					input.env.APP_DB,
-					report.listingId,
-				)
-				await deleteCommunityActivityEventsByListingId(
-					input.env.APP_DB,
-					report.listingId,
-				)
-				invalidateCommunityPublicCache()
-			}
-			const resolved = await resolveCommunityReportRow(input.env.APP_DB, {
-				reportId: input.reportId,
-				status: 'resolved',
-				resolvedByUserId: input.adminUserId,
-				resolutionNote: input.resolutionNote ?? null,
-			})
-			if (!resolved) {
-				throw new CommunityActionError(
-					`Community report "${input.reportId}" was not found.`,
-				)
-			}
-			return
+		const changed =
+			action === 'delete'
+				? await deleteCommunityListing(db, { listingId })
+				: await setCommunityListingStatus(db, { listingId, status: 'delisted' })
+		if (
+			!changed &&
+			(await getCommunityListingPresence(db, listingId)) !== 'missing'
+		) {
+			// A soft-deleted listing can still be restored with its dependent data.
+			throw new CommunityActionError(removed)
 		}
-		default: {
-			const unreachable: never = input.action
-			throw new Error(`Unsupported report resolution action: ${unreachable}`)
+		invalidateCommunityPublicCache()
+		if (action === 'delete') {
+			// A prior attempt may have removed the row and crashed during cleanup.
+			// Forks and denormalized reports survive for provenance and moderation.
+			await deleteCommunityIconAssetsBestEffort({
+				env,
+				listingId,
+				reason: 'hard-delete',
+			})
+			await deleteCommunityRatingsByListingId(db, listingId)
+			await deleteCommunityActivityEventsByListingId(db, listingId)
 		}
+	} else if (action !== 'dismiss') {
+		const unreachable: never = action
+		throw new Error(`Unsupported report resolution action: ${unreachable}`)
+	}
+
+	const resolved = await resolveCommunityReportRow(db, {
+		reportId,
+		...(action === 'dismiss'
+			? { status: 'dismissed' as const }
+			: { status: 'resolved' as const, action }),
+		resolvedByUserId: input.adminUserId,
+		resolutionNote: input.resolutionNote ?? null,
+	})
+	if (!resolved) {
+		throw new CommunityActionError(conflict)
 	}
 }
 

@@ -20,7 +20,11 @@ import {
 } from './inbound-due-owners.ts'
 import { syncProviderIndexRepairOwnerHealth } from './provider-index-repair-health.ts'
 import type { MailboxStore } from './mailbox-store.ts'
-import type { MailboxRunRetentionNowResult } from './mailbox-types.ts'
+import {
+	mailboxRetentionContinuationDelayMs,
+	mailboxRetentionRetryDelayMs,
+	type MailboxRunRetentionNowResult,
+} from './mailbox-types.ts'
 
 export class MailboxMaintenanceCommands {
 	private alarmArmed = false
@@ -46,7 +50,7 @@ export class MailboxMaintenanceCommands {
 	private async ensureAlarm() {
 		if (this.alarmArmed || this.idleConfirmed) return
 		const proposedAtMs = mailboxRetentionAlarmAtMs({
-			dueAtMs: this.nextAlarmDueAtMs(),
+			dueAtMs: this.nextAlarmDueAtMs(Date.now(), 'write'),
 		})
 		const existingAtMs = await this.ctx.storage.getAlarm()
 		const selection = selectMailboxRetentionWriteAlarm({
@@ -82,7 +86,10 @@ export class MailboxMaintenanceCommands {
 		await this.ensureAlarm()
 	}
 
-	private nextAlarmDueAtMs(nowMs: number = Date.now()) {
+	private nextAlarmDueAtMs(
+		nowMs: number,
+		trigger: 'write' | 'manual' | 'alarm',
+	) {
 		const inboundDueAt = getMailboxInboundDueAt(
 			this.ctx.storage.sql,
 			new Date(nowMs),
@@ -92,10 +99,24 @@ export class MailboxMaintenanceCommands {
 		const dueTimes = [
 			nextMailboxRetentionDueAtMs(this.store, nowMs),
 			nextMailboxProviderIndexRepairDueAtMs(this.ctx.storage.sql),
-			...(inboundDueAtMs != null && Number.isFinite(inboundDueAtMs)
-				? [inboundDueAtMs]
-				: []),
-		].filter((value): value is number => value != null)
+		]
+			.filter((value): value is number => value != null)
+			.map((dueAtMs) =>
+				// The firing alarm is consumed. A batch may still have work, or
+				// a row may have expired during the awaited blob deletion.
+				trigger === 'alarm' && dueAtMs <= nowMs
+					? nowMs + mailboxRetentionContinuationDelayMs
+					: dueAtMs,
+			)
+		if (inboundDueAtMs != null && Number.isFinite(inboundDueAtMs)) {
+			// The external sweeper drains inbound work. Back off its hint
+			// refresh independently so it cannot hide a local deadline.
+			dueTimes.push(
+				trigger === 'alarm' && inboundDueAtMs <= nowMs
+					? nowMs + mailboxRetentionRetryDelayMs
+					: inboundDueAtMs,
+			)
+		}
 		return dueTimes.length > 0 ? Math.min(...dueTimes) : null
 	}
 
@@ -166,7 +187,9 @@ export class MailboxMaintenanceCommands {
 		})
 	}
 
-	private async runRetentionPass(): Promise<MailboxRunRetentionNowResult> {
+	private async runRetentionPass(
+		trigger: 'alarm' | 'manual',
+	): Promise<MailboxRunRetentionNowResult> {
 		const before = this.store.countMailbox()
 		const result = await enforceMailboxRetention({
 			store: this.store,
@@ -174,7 +197,7 @@ export class MailboxMaintenanceCommands {
 		})
 		const after = this.store.countMailbox()
 		const nowMs = Date.now()
-		const nextDueAtMs = this.nextAlarmDueAtMs(nowMs)
+		const nextDueAtMs = this.nextAlarmDueAtMs(nowMs, trigger)
 		const reschedule = computeMailboxRetentionReschedule({
 			nowMs,
 			eligibleExpiredWorkRemaining: result.eligibleExpiredWorkRemaining,
@@ -212,14 +235,14 @@ export class MailboxMaintenanceCommands {
 			})
 			await this.syncProviderRepairHealth()
 		}
-		await this.runRetentionPass()
+		await this.runRetentionPass('alarm')
 	}
 
 	async runRetentionNow(
 		ownerId: OwnerId,
 	): Promise<MailboxRunRetentionNowResult> {
 		this.store.assertOwner(ownerId)
-		return await this.runRetentionPass()
+		return await this.runRetentionPass('manual')
 	}
 
 	resetAfterPurge() {

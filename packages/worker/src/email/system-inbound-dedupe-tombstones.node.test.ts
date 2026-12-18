@@ -368,6 +368,93 @@ test('deleting an older copy does not tombstone a newer pointer for the same fin
 	).toEqual({ id: newer.messageId })
 })
 
+test('a delayed retry cannot recreate a deleted delivery after the window rolls over', async () => {
+	using sqlite = createDedicatedDatabase()
+	const db = createD1FromSqlite(sqlite)
+	const first = new Date('2026-10-05T12:00:00.000Z')
+	const original = delivery(first)
+	await storeThroughReceived({ db, target: original, now: first })
+
+	const rollover = new Date(original.dedupeExpiresAt)
+	const retryAt = new Date(rollover.getTime() - 1)
+	const window = await getSystemInboundDeliveryWindow({
+		db,
+		fingerprint: original.fingerprint,
+		now: retryAt,
+	})
+	expect(window?.deliveryId).toBe(original.deliveryId)
+	await deleteSystemEmailMessageById({
+		db,
+		blobs: { delete: async () => undefined } as unknown as R2Bucket,
+		messageId: original.messageId,
+	})
+	const next = delivery(rollover, {
+		deliveryId: 'delivery-next',
+		messageId: 'message-next',
+		rawMimeKey: 'email-raw:v1:system:email/message-next',
+	})
+	await claimSystemInboundDeliveryWindow({ db, delivery: next, now: rollover })
+	const day = retryAt.toISOString().slice(0, 10)
+	const result = await chargeSystemInboundDeliveryOnce({
+		db,
+		delivery: { ...window!, quotaDay: day },
+		localPart: 'abuse',
+		limit: 100,
+		now: retryAt,
+	})
+	expect(result).toMatchObject({ delivery: null, overLimit: false })
+	expect(
+		await getSystemInboundDelivery({ db, deliveryId: original.deliveryId }),
+	).toBeNull()
+	const count = () =>
+		sqlite
+			.prepare(
+				"SELECT count FROM system_email_daily_counters WHERE local_part = 'abuse' AND day = ?",
+			)
+			.get(day)
+	expect(count()).toBeUndefined()
+	await storeThroughReceived({ db, target: next, now: rollover })
+	expect(count()).toEqual({ count: 1 })
+})
+
+test('the counter checks the current window again inside the charge batch', async () => {
+	using sqlite = createDedicatedDatabase()
+	const db = createD1FromSqlite(sqlite)
+	const first = new Date('2026-10-05T12:00:00.000Z')
+	const original = delivery(first)
+	await claimSystemInboundDeliveryWindow({ db, delivery: original, now: first })
+	const rollover = new Date(original.dedupeExpiresAt)
+	const next = delivery(rollover, {
+		deliveryId: 'delivery-next',
+		messageId: 'message-next',
+		rawMimeKey: 'email-raw:v1:system:email/message-next',
+	})
+	const retryAt = new Date(rollover.getTime() - 1)
+	const delayedDb = createD1FromSqlite(sqlite)
+	delayedDb.batch = async <T>(statements: Array<D1PreparedStatement>) => {
+		await storeThroughReceived({ db, target: next, now: rollover })
+		return db.batch<T>(statements)
+	}
+	const result = await chargeSystemInboundDeliveryOnce({
+		db: delayedDb,
+		delivery: { ...original, quotaDay: next.quotaDay },
+		localPart: 'abuse',
+		limit: 100,
+		now: retryAt,
+	})
+	expect(result).toMatchObject({ delivery: null, overLimit: false })
+	expect(
+		await getSystemInboundDelivery({ db, deliveryId: original.deliveryId }),
+	).toBeNull()
+	expect(
+		sqlite
+			.prepare(
+				"SELECT count FROM system_email_daily_counters WHERE local_part = 'abuse' AND day = ?",
+			)
+			.get(next.quotaDay),
+	).toEqual({ count: 1 })
+})
+
 test('delete fences an unlinked charged event so an in-flight retry cannot recreate mail', async () => {
 	using sqlite = createDedicatedDatabase()
 	const db = createD1FromSqlite(sqlite)

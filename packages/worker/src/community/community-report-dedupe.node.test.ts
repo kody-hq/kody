@@ -2,7 +2,16 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { insertCommunityReport, resolveCommunityReportRow } from './repo.ts'
+import {
+	deleteCommunityListing,
+	getCommunityListingPresence,
+	getCommunityReportById,
+	listCommunityReports,
+	updateCommunityListing,
+	insertCommunityReport,
+	reserveCommunityReportAction,
+	resolveCommunityReportRow,
+} from './repo.ts'
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const migrationFileName = '0385-community-report-open-per-reporter.sql'
@@ -108,4 +117,148 @@ test('a repeat report from the same reporter inserts nothing until the open repo
 	expect(
 		await insertCommunityReport(db, reportRow('later', 'reporter-1')),
 	).toBe(true)
+})
+
+test('dismissal and a reserved listing action exclude one another in either order', async () => {
+	const sqlite = databaseWithMigrations(() => true)
+	const db = createD1FromSqlite(sqlite)
+	const dismiss = (reportId: string) =>
+		resolveCommunityReportRow(db, {
+			reportId,
+			status: 'dismissed',
+			resolvedByUserId: 'admin-1',
+		})
+	const read = sqlite.prepare(
+		`SELECT status, pending_action, resolved_by_user_id FROM community_reports WHERE id = ?`,
+	)
+	await insertCommunityReport(db, reportRow('dismissed', 'reporter-1'))
+	expect(await dismiss('dismissed')).toBe(true)
+	for (const action of ['delist', 'delete'] as const) {
+		expect(
+			await reserveCommunityReportAction(db, { reportId: 'dismissed', action }),
+		).toBe(false)
+		const reportId = 'reserved-' + action
+		const other = action === 'delist' ? 'delete' : 'delist'
+		await insertCommunityReport(db, reportRow(reportId, 'reporter-1'))
+		const complete = (attempt: 'delist' | 'delete') =>
+			resolveCommunityReportRow(db, {
+				reportId,
+				status: 'resolved',
+				action: attempt,
+				resolvedByUserId: 'admin-2',
+			})
+		expect(await complete(action)).toBe(false)
+		expect(await reserveCommunityReportAction(db, { reportId, action })).toBe(
+			true,
+		)
+		expect(await dismiss(reportId)).toBe(false)
+		expect(
+			await reserveCommunityReportAction(db, { reportId, action: other }),
+		).toBe(false)
+		expect(await complete(other)).toBe(false)
+		expect(read.get(reportId)).toEqual({
+			status: 'open',
+			pending_action: action,
+			resolved_by_user_id: null,
+		})
+		expect(await reserveCommunityReportAction(db, { reportId, action })).toBe(
+			true,
+		)
+		expect(await complete(action)).toBe(true)
+		expect(await complete(action)).toBe(false)
+		expect(await reserveCommunityReportAction(db, { reportId, action })).toBe(
+			false,
+		)
+		expect(read.get(reportId)).toEqual({
+			status: 'resolved',
+			pending_action: null,
+			resolved_by_user_id: 'admin-2',
+		})
+	}
+	expect(read.get('dismissed')).toEqual({
+		status: 'dismissed',
+		pending_action: null,
+		resolved_by_user_id: 'admin-1',
+	})
+})
+
+test('a failed publish can restore only an unmoderated listing', async () => {
+	const sqlite = databaseWithMigrations(() => true)
+	const db = createD1FromSqlite(sqlite)
+	sqlite.exec(`INSERT INTO community_listings (
+		id, owner_user_id, package_id, source_id, kody_id, name, description,
+		license, pinned_commit, status
+	) VALUES ('listing-1', 'owner-1', 'package-1', 'source-1', 'pkg', 'Pkg',
+		'Description', 'MIT', 'commit-1', 'delisted')`)
+	const restore = () =>
+		updateCommunityListing(db, {
+			listingId: 'listing-1',
+			ownerUserId: 'owner-1',
+			status: 'active',
+			requireStatus: 'delisted',
+			requireUnmoderated: true,
+		})
+	await insertCommunityReport(db, reportRow('report-1', 'reporter-1'))
+	expect(await restore()).toBe(true)
+	sqlite.exec("UPDATE community_listings SET status = 'delisted'")
+	const action = { reportId: 'report-1', action: 'delist' as const }
+	expect(await reserveCommunityReportAction(db, action)).toBe(true)
+	expect(await getCommunityReportById(db, 'report-1')).toMatchObject({
+		pendingAction: 'delist',
+	})
+	expect(await listCommunityReports(db, { status: 'open' })).toMatchObject([
+		{ pendingAction: 'delist' },
+	])
+	expect(await restore()).toBe(false)
+	expect(
+		await resolveCommunityReportRow(db, {
+			...action,
+			status: 'resolved',
+			resolvedByUserId: 'admin-1',
+		}),
+	).toBe(true)
+	expect(await getCommunityReportById(db, 'report-1')).toMatchObject({
+		pendingAction: null,
+	})
+	expect(await restore()).toBe(false)
+	expect(
+		sqlite
+			.prepare("SELECT status FROM community_listings WHERE id = 'listing-1'")
+			.get(),
+	).toEqual({ status: 'delisted' })
+})
+
+test('a retained tombstone blocks a hard delete until permanent removal allows cleanup to resume', async () => {
+	const sqlite = databaseWithMigrations(() => true)
+	const db = createD1FromSqlite(sqlite)
+	const listingId = 'listing-1'
+	sqlite.exec(`INSERT INTO community_listings (
+		id, owner_user_id, package_id, source_id, kody_id, name, description,
+		license, pinned_commit, deleted_at
+	) VALUES ('listing-1', 'owner-1', 'package-1', 'source-1', 'pkg', 'Pkg',
+		'Description', 'MIT', 'commit-1', CURRENT_TIMESTAMP)`)
+	await insertCommunityReport(db, reportRow('report-1', 'reporter-1'))
+	const reserve = () =>
+		reserveCommunityReportAction(db, { reportId: 'report-1', action: 'delete' })
+	expect(() =>
+		sqlite.exec(`UPDATE community_reports SET pending_action = 'dismiss'`),
+	).toThrow(/CHECK constraint failed/)
+	expect(await reserve()).toBe(false)
+	sqlite.exec(`UPDATE community_listings SET deleted_at = NULL`)
+	expect(await getCommunityListingPresence(db, listingId)).toBe('live')
+	expect(await reserve()).toBe(true)
+	sqlite.exec(`UPDATE community_listings SET deleted_at = CURRENT_TIMESTAMP`)
+	expect(await deleteCommunityListing(db, { listingId })).toBe(false)
+	expect(await getCommunityListingPresence(db, listingId)).toBe('tombstone')
+	expect(await reserve()).toBe(false)
+	expect(await listCommunityReports(db, { status: 'open' })).toMatchObject([
+		{ pendingAction: 'delete', awaitingRestoration: true },
+	])
+	sqlite.exec(`DELETE FROM community_listings WHERE id = 'listing-1'`)
+	expect(await reserve()).toBe(true)
+	expect(await listCommunityReports(db, { status: 'open' })).toMatchObject([
+		{ pendingAction: 'delete', awaitingRestoration: false },
+	])
+	expect(await deleteCommunityListing(db, { listingId })).toBe(false)
+	expect(await getCommunityListingPresence(db, listingId)).toBe('missing')
 })

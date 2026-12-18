@@ -181,7 +181,7 @@ async function processUserInboundDeliveryEffectsWithLeaseHeld(input: {
 	const effectLease = subscriptionClaim.delivery.subscriptionEffectLease!
 	try {
 		if (!message) {
-			await authority.completeSubscriptionEffect({
+			const completed = await authority.completeSubscriptionEffect({
 				deliveryId: delivery.deliveryId,
 				subscriptionEffectLease: effectLease,
 				expectedFinalizationToken: delivery.finalizationToken,
@@ -189,6 +189,9 @@ async function processUserInboundDeliveryEffectsWithLeaseHeld(input: {
 				suppressionReason: 'missing-message',
 				now,
 			})
+			if (completed.status === 'lease-lost') {
+				return { outcome: 'stale' as const }
+			}
 			return { outcome: 'missing-message' as const }
 		}
 		await dispatchInboundEmailSubscriptionEvents({

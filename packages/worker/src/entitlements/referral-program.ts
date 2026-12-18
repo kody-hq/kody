@@ -35,7 +35,10 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 const rejectReferralGuard = sqlSourcesOf(referralState, 'REJECT_FRAUD', [
 	'pending',
 ])
-const rewardReferralGuard = sqlSourcesOf(referralState, 'REWARD', ['pending'])
+const rewardReferralGuard = sqlSourcesOf(referralState, 'REWARD', [
+	'pending',
+	'rewarded',
+])
 
 export type ReferralAttributionOutcome =
 	| { outcome: 'attributed' }
@@ -81,6 +84,7 @@ type ReferrerOrg = {
 		role: string
 		email: string | null
 		email_verified_at: string | null
+		deleting_at: string | null
 	}>
 }
 
@@ -532,6 +536,18 @@ async function loadParty(
 		.first<ReferralParty>()
 }
 
+// A personal org can have an owner without a membership row. Use the same
+// owner set when reading the participants and when claiming both credits.
+const referrerMembersSql = `SELECT u.stable_user_id, m.role, u.email, u.email_verified_at, u.deleting_at
+	FROM org_memberships m
+	JOIN users u ON u.stable_user_id = m.user_id${andLiveDeletedAtSql('u')}
+	WHERE m.org_id = ?${andLiveDeletedAtSql('m')}
+	UNION ALL
+	SELECT u.stable_user_id, 'owner' AS role, u.email, u.email_verified_at, u.deleting_at
+	FROM users u
+	WHERE (u.personal_org_id = ?
+	    OR (COALESCE(TRIM(u.personal_org_id), '') = '' AND u.stable_user_id = ?))${andLiveDeletedAtSql('u')}`
+
 async function loadReferrerOrg(
 	db: D1Database,
 	orgId: string,
@@ -544,19 +560,8 @@ async function loadReferrerOrg(
 		.bind(orgId)
 		.first<{ id: string; stripe_customer_id: string | null }>()
 	if (!org?.id) return null
-	// The personal-org person counts as owner even without a membership row.
 	const members = await db
-		.prepare(
-			`SELECT u.stable_user_id, m.role, u.email, u.email_verified_at
-			 FROM org_memberships m
-			 JOIN users u ON u.stable_user_id = m.user_id${andLiveDeletedAtSql('u')}
-			 WHERE m.org_id = ?${andLiveDeletedAtSql('m')}
-			 UNION
-			 SELECT u.stable_user_id, 'owner' AS role, u.email, u.email_verified_at
-			 FROM users u
-			 WHERE (u.personal_org_id = ?
-			     OR (COALESCE(TRIM(u.personal_org_id), '') = '' AND u.stable_user_id = ?))${andLiveDeletedAtSql('u')}`,
-		)
+		.prepare(referrerMembersSql)
 		.bind(org.id, org.id, org.id)
 		.all<ReferrerOrg['members'][number]>()
 	return {
@@ -602,7 +607,10 @@ function rejectReasonForReferral(
 
 function referrerOrgHasVerifiedOwner(referrer: ReferrerOrg) {
 	return referrer.members.some(
-		(member) => isOwnerRole(member.role) && Boolean(member.email_verified_at),
+		(member) =>
+			isOwnerRole(member.role) &&
+			member.email_verified_at &&
+			!member.deleting_at,
 	)
 }
 
@@ -614,19 +622,20 @@ async function markRejected(
 	await db
 		.prepare(
 			`UPDATE referrals
-			 SET status = 'rejected', reject_reason = ?, rewarded_at = NULL
+			 SET status = 'rejected', reject_reason = ?, rewarded_at = NULL,
+			     held_invoice_id = NULL, held_period_end_at = NULL
 			 WHERE id = ? AND status IN ${rejectReferralGuard}`,
 		)
 		.bind(reason, referralId)
 		.run()
 }
 
-function stackReferralCreditStatement(input: {
+function stackReferralCreditsStatement(input: {
 	db: D1Database
-	orgId: string
-	paidPeriodEndAt: string | null
-	referralId: number
-	invoiceId: string
+	referrerOrgId: string
+	refereeOrgId: string
+	referrerPeriodEnd: string | null
+	refereePeriodEnd: string | null
 	now: Date
 }) {
 	return input.db
@@ -637,29 +646,81 @@ function stackReferralCreditStatement(input: {
 			       max(
 			         strftime('%s', ?),
 			         COALESCE(strftime('%s', referral_standard_credit_expires_at), 0),
-			         COALESCE(strftime('%s', ?), 0)
+			         COALESCE(strftime('%s', CASE id WHEN ? THEN ? ELSE ? END), 0)
 			       ) + ?,
 			       'unixepoch'
 			     ),
 			     updated_at = ?
-			 WHERE id = ?
-			   AND deleted_at IS NULL
-			   AND EXISTS (
-			     SELECT 1 FROM referrals
-			     WHERE id = ?
-			       AND reward_invoice_id = ?
-			       AND credits_granted_at IS NULL
-			   )`,
+			 WHERE changes() = 1 AND id IN (?, ?)
+			   AND deleted_at IS NULL AND deleting_at IS NULL`,
 		)
 		.bind(
 			input.now.toISOString(),
-			input.paidPeriodEndAt ?? '1970-01-01T00:00:00.000Z',
+			input.referrerOrgId,
+			input.referrerPeriodEnd,
+			input.refereePeriodEnd,
 			referralStandardCreditDurationMs / 1000,
 			utcSqliteTimestamp(input.now),
-			input.orgId,
-			input.referralId,
-			input.invoiceId,
+			input.referrerOrgId,
+			input.refereeOrgId,
 		)
+}
+
+// The invoice and its (possibly absent) paid period are one choice. A later
+// invoice must never fill in a missing period on an earlier hold.
+const holdReferralInvoiceSql = `UPDATE referrals
+	SET held_invoice_id = COALESCE(held_invoice_id, ?),
+	    held_period_end_at = CASE WHEN held_invoice_id IS NULL THEN ? ELSE held_period_end_at END
+	WHERE status = 'pending'`
+
+// Only a personal org pays the referee's invoice. Older accounts can still
+// identify their personal org by stable user id.
+const refereeForOrgSql = `referee_stable_user_id IN (
+	SELECT u.stable_user_id FROM users u
+	WHERE u.personal_org_id = ? AND u.deleted_at IS NULL
+	UNION
+	SELECT u.stable_user_id FROM users u
+	WHERE u.stable_user_id = ? AND COALESCE(TRIM(u.personal_org_id), '') = ''
+	  AND u.deleted_at IS NULL
+)`
+
+/** Persist the first invoice alongside the paid marker before a fallible
+ * referrer subscription lookup. Only the original invoice can repair an
+ * interrupted reward. */
+export async function recordFirstPaidReferralInvoice(input: {
+	db: D1Database
+	orgId: string
+	invoiceId: string
+	paidPeriodEndAt: string | null
+	now: Date
+}) {
+	const { db, invoiceId, orgId } = input
+	const [marked, , referral] = await db.batch<
+		Pick<PendingReferralRow, 'referee_stable_user_id' | 'referrer_org_id'>
+	>([
+		db
+			.prepare(
+				`UPDATE orgs
+				 SET referral_first_paid_at = COALESCE(referral_first_paid_at, ?)
+				 WHERE id = ? AND deleted_at IS NULL`,
+			)
+			.bind(input.now.toISOString(), orgId),
+		db
+			.prepare(
+				`${holdReferralInvoiceSql}
+				 AND changes() = 1 AND held_invoice_id IS NULL AND ${refereeForOrgSql}`,
+			)
+			.bind(invoiceId, input.paidPeriodEndAt, orgId, orgId),
+		db
+			.prepare(
+				`SELECT referee_stable_user_id, referrer_org_id FROM referrals
+				 WHERE (status = 'pending'
+				        OR (status = 'rewarded' AND credits_granted_at IS NULL AND reward_invoice_id = ?))
+				   AND ${refereeForOrgSql}`,
+			)
+			.bind(invoiceId, orgId, orgId),
+	])
+	return marked?.meta.changes === 1 ? referral?.results[0] : undefined
 }
 
 export async function rewardReferralForPaidInvoice(input: {
@@ -692,8 +753,41 @@ export async function rewardReferralForPaidInvoice(input: {
 	if (pending.status !== 'pending' && pending.status !== 'rewarded') {
 		return { outcome: 'ignored', reason: 'no_pending' }
 	}
-	if (!input.invoiceQualifies) {
+	// An incomplete reward has already fixed its invoice. A different delivery
+	// must not supply a new paid period for that invoice after a concurrent claim.
+	if (
+		!input.invoiceQualifies ||
+		(pending.status === 'rewarded' &&
+			pending.reward_invoice_id !== null &&
+			pending.reward_invoice_id !== input.invoiceId)
+	) {
 		return { outcome: 'ignored', reason: 'invoice_unqualified' }
+	}
+
+	// Record the first qualifying invoice before checking verification. If the
+	// verification callback already ran, our reads below see the new state.
+	// Otherwise the callback can find this hold, including after a reset.
+	if (pending.status === 'pending' && pending.held_invoice_id === null) {
+		const held = await input.db
+			.prepare(
+				`${holdReferralInvoiceSql} AND id = ?
+				 RETURNING held_invoice_id, held_period_end_at`,
+			)
+			.bind(input.invoiceId, input.paidPeriodEndAt ?? null, pending.id)
+			.first<
+				Pick<PendingReferralRow, 'held_invoice_id' | 'held_period_end_at'>
+			>()
+		if (!held) {
+			const current = await input.db
+				.prepare('SELECT status FROM referrals WHERE id = ?')
+				.bind(pending.id)
+				.first<{ status: string }>()
+			return current?.status === 'rewarded'
+				? { outcome: 'already_rewarded' }
+				: { outcome: 'ignored', reason: 'no_pending' }
+		}
+		pending.held_invoice_id = held.held_invoice_id
+		pending.held_period_end_at = held.held_period_end_at
 	}
 
 	const [referrer, referee] = await Promise.all([
@@ -709,25 +803,19 @@ export async function rewardReferralForPaidInvoice(input: {
 	}
 
 	if (!referrerOrgHasVerifiedOwner(referrer) || !referee.email_verified_at) {
-		await input.db
-			.prepare(
-				`UPDATE referrals
-				 SET held_invoice_id = COALESCE(held_invoice_id, ?),
-				     held_period_end_at = COALESCE(held_period_end_at, ?)
-				 WHERE id = ? AND status = 'pending'`,
-			)
-			.bind(input.invoiceId, input.paidPeriodEndAt ?? null, pending.id)
-			.run()
 		return { outcome: 'held_unverified' }
 	}
 
 	nextState(referralState, pending.status, { type: 'REWARD' })
 	const rewardedAt = now.toISOString()
 	const invoiceId =
-		pending.status === 'rewarded'
-			? (pending.reward_invoice_id ?? input.invoiceId)
+		pending.status === 'pending'
+			? (pending.held_invoice_id ?? input.invoiceId)
 			: input.invoiceId
-	await input.db.batch([
+	// The reads above can race a deletion. Claim both credits only while both
+	// organizations and people are still live. The immediately following UPDATE
+	// uses changes() in the same D1 transaction, including on an incomplete retry.
+	const [claim] = await input.db.batch([
 		input.db
 			.prepare(
 				`UPDATE referrals
@@ -735,54 +823,60 @@ export async function rewardReferralForPaidInvoice(input: {
 				     rewarded_at = COALESCE(rewarded_at, ?),
 				     reward_invoice_id = COALESCE(reward_invoice_id, ?),
 				     held_invoice_id = NULL,
-				     held_period_end_at = NULL
-				 WHERE id = ? AND (status IN ${rewardReferralGuard} OR (status = 'rewarded' AND credits_granted_at IS NULL))`,
+				     held_period_end_at = NULL,
+				     credits_granted_at = ?
+				 WHERE id = ? AND status IN ${rewardReferralGuard}
+				   AND credits_granted_at IS NULL
+				   AND (reward_invoice_id IS NULL OR reward_invoice_id = ?)
+				   AND (SELECT COUNT(*) FROM orgs
+				        WHERE id IN (?, ?) AND deleted_at IS NULL AND deleting_at IS NULL) = 2
+				   AND EXISTS (
+				     SELECT 1 FROM users u
+				     WHERE u.stable_user_id = referrals.referee_stable_user_id
+				       AND COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id) = ?
+				       AND u.email_verified_at IS NOT NULL AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+				   )
+				   AND EXISTS (
+				     SELECT 1 FROM (${referrerMembersSql}) member
+				     WHERE member.role = 'owner' AND member.stable_user_id != referrals.referee_stable_user_id
+				       AND member.email_verified_at IS NOT NULL AND member.deleting_at IS NULL
+				   )`,
 			)
-			.bind(rewardedAt, invoiceId, pending.id),
-		stackReferralCreditStatement({
+			.bind(
+				rewardedAt,
+				invoiceId,
+				rewardedAt,
+				pending.id,
+				invoiceId,
+				referrer.org_id,
+				referee.org_id,
+				referee.org_id,
+				referrer.org_id,
+				referrer.org_id,
+				referrer.org_id,
+			),
+		stackReferralCreditsStatement({
 			db: input.db,
-			orgId: referrer.org_id,
-			paidPeriodEndAt: input.referrerPaidPeriodEndAt ?? null,
-			referralId: pending.id,
-			invoiceId,
+			referrerOrgId: referrer.org_id,
+			refereeOrgId: referee.org_id,
+			referrerPeriodEnd: input.referrerPaidPeriodEndAt ?? null,
+			refereePeriodEnd:
+				pending.held_invoice_id === null
+					? (input.paidPeriodEndAt ?? null)
+					: pending.held_period_end_at,
 			now,
 		}),
-		stackReferralCreditStatement({
-			db: input.db,
-			orgId: referee.org_id,
-			paidPeriodEndAt: input.paidPeriodEndAt ?? null,
-			referralId: pending.id,
-			invoiceId,
-			now,
-		}),
-		input.db
-			.prepare(
-				`UPDATE referrals
-				 SET credits_granted_at = ?
-				 WHERE id = ? AND status = 'rewarded' AND credits_granted_at IS NULL`,
-			)
-			.bind(rewardedAt, pending.id),
 	])
+	if (claim?.meta.changes === 1) return { outcome: 'rewarded' }
 	const granted = await input.db
 		.prepare(
-			`SELECT credits_granted_at, reward_invoice_id
-			 FROM referrals WHERE id = ?`,
+			'SELECT 1 FROM referrals WHERE id = ? AND credits_granted_at IS NOT NULL',
 		)
 		.bind(pending.id)
-		.first<{
-			credits_granted_at: string | null
-			reward_invoice_id: string | null
-		}>()
-	if (
-		granted?.credits_granted_at &&
-		granted.reward_invoice_id !== input.invoiceId
-	) {
-		return { outcome: 'already_rewarded' }
-	}
-	if (!granted?.credits_granted_at) {
-		return { outcome: 'already_rewarded' }
-	}
-	return { outcome: 'rewarded' }
+		.first()
+	return granted
+		? { outcome: 'already_rewarded' }
+		: { outcome: 'ignored', reason: 'no_pending' }
 }
 
 export async function maybeRewardHeldReferralAfterEmailVerified(input: {

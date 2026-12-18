@@ -66,52 +66,31 @@ export function PendingVerificationPage({
 	const pollDelivery = useCallback(
 		(node: HTMLElement | null) => {
 			if (!node) return
-			let disposed = false
-			let timer: ReturnType<typeof setTimeout>
-			const poll = async () => {
-				let finished = false
-				try {
-					if (document.visibilityState === 'visible') {
-						const result = await deliveryPoll.read(fetchSessionInfo)
-						if (disposed || !result.current || result.value === undefined)
-							return
-						const session = result.value
-						if (!session) {
-							finished = true
-							await router.navigate({
-								href: buildAuthLink(
-									'/login',
-									buildPendingVerificationPath(redirectTo),
-								),
-							})
-							return
-						}
-						if (session.emailVerified) {
-							finished = true
-							await router.navigate({
-								href: resolvePostVerificationRedirect(redirectTo),
-							})
-							return
-						}
-						setDelivery(session.emailVerificationDelivery ?? null)
+			return deliveryPoll.start(
+				async (signal) =>
+					document.visibilityState === 'visible'
+						? fetchSessionInfo(signal)
+						: undefined,
+				async (session) => {
+					if (session === undefined) return
+					if (!session) {
+						await router.navigate({
+							href: buildAuthLink(
+								'/login',
+								buildPendingVerificationPath(redirectTo),
+							),
+						})
+						return 'finished'
 					}
-				} catch {
-					/* The next poll retries a transient delivery status failure. */
-				} finally {
-					if (!disposed && !finished)
-						timer = setTimeout(() => {
-							void poll()
-						}, 15_000)
-				}
-			}
-			timer = setTimeout(() => {
-				void poll()
-			}, 15_000)
-			return () => {
-				disposed = true
-				deliveryPoll.invalidate()
-				clearTimeout(timer)
-			}
+					if (session.emailVerified) {
+						await router.navigate({
+							href: resolvePostVerificationRedirect(redirectTo),
+						})
+						return 'finished'
+					}
+					setDelivery(session.emailVerificationDelivery ?? null)
+				},
+			)
 		},
 		[redirectTo, router, fetchSessionInfo, deliveryPoll],
 	)

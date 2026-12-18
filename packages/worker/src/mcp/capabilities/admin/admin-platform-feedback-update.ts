@@ -236,6 +236,7 @@ async function runFollowUp(input: {
 	const { feedback, followUp } = await recordPlatformFeedbackFollowUpForAdmin({
 		db: input.env.APP_DB,
 		feedbackId: input.feedbackId,
+		preflight: existing,
 		reviewerUserId: input.reviewerUserId,
 		adminNote: input.adminNote,
 		resolutionNote: input.userMessage,
@@ -255,6 +256,11 @@ async function runFollowUp(input: {
 		followUpVersion: followUp.version,
 	})
 	if (!email.sent) {
+		if (email.reason === 'status_mismatch') {
+			throw new McpCallerError(
+				`Platform feedback "${input.feedbackId}" changed before the follow-up could be emailed. Read the latest outcome before deciding whether to send another note.`,
+			)
+		}
 		throw new McpCallerError(
 			email.reason === 'already_sent'
 				? `This follow-up note was already emailed for platform feedback "${input.feedbackId}". Send a different user_message to email another follow-up.`
@@ -322,6 +328,7 @@ export const adminPlatformFeedbackUpdateCapability = defineDomainCapability(
 							await updatePlatformFeedbackForAdmin({
 								db: ctx.env.APP_DB,
 								feedbackId: args.id,
+								preflight: existing,
 								reviewerUserId: admin.stableUserId,
 								action: args.action,
 								adminNote: args.admin_note,

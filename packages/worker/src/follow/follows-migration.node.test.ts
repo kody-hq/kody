@@ -2,10 +2,31 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { communityForksTableSql } from '#worker/community/community-forks-test-schema.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import {
+	getFollowPushPending,
+	settleFollowPushWindow,
+	upsertFollowPushPending,
+} from './repo.ts'
 
-test('follow push pending revision and generation columns keep existing rows', () => {
+function migratedPushWindows() {
 	const sqlite = new DatabaseSync(':memory:')
 	sqlite.exec(`
+		CREATE TABLE follows (
+			id TEXT PRIMARY KEY NOT NULL,
+			target_kind TEXT NOT NULL,
+			target_id TEXT NOT NULL,
+			status TEXT NOT NULL,
+			creator_user_id TEXT NOT NULL,
+			creator_profile_id TEXT,
+			published_enabled INTEGER NOT NULL,
+			pushed_enabled INTEGER NOT NULL,
+			updated_at TEXT NOT NULL
+		);
+		INSERT INTO follows VALUES (
+			'follow-1', 'package', 'pkg-1', 'active', 'creator', NULL, 1, 1,
+			'2026-10-14T23:55:00.000Z'
+		);
 		CREATE TABLE follow_push_pending (
 			target_kind TEXT NOT NULL,
 			target_id TEXT NOT NULL,
@@ -58,6 +79,142 @@ test('follow push pending revision and generation columns keep existing rows', (
 		)
 		.get() as { revision: number; generation: string }
 	expect(withGeneration).toEqual({ revision: 0, generation: '' })
+	sqlite.exec(
+		readFileSync(
+			new URL(
+				'../../migrations/0476-follow-push-successor.sql',
+				import.meta.url,
+			),
+			'utf8',
+		),
+	)
+	return sqlite
+}
+
+test('follow push revision, generation and successor migrations preserve existing windows', () => {
+	const sqlite = migratedPushWindows()
+	expect(
+		sqlite
+			.prepare(
+				'SELECT after_commit, successor_json, delivery_started FROM follow_push_pending',
+			)
+			.get(),
+	).toEqual({ after_commit: 'b', successor_json: null, delivery_started: 0 })
+})
+
+function mixedPushWorkers() {
+	const sqlite = migratedPushWindows()
+	const db = createD1FromSqlite(sqlite)
+	const read = async () => {
+		const row = await getFollowPushPending(db, {
+			targetKind: 'package',
+			targetId: 'pkg-1',
+		})
+		if (!row) throw new Error('Missing pending window')
+		return row
+	}
+	const recipients = () =>
+		sqlite
+			.prepare(
+				'SELECT after_commit FROM follow_push_recipients ORDER BY window_started_at',
+			)
+			.all()
+			.map((row) => row['after_commit'])
+	// Exercise the previous worker's CAS, which does not set an audience tag.
+	const legacyWrite = sqlite.prepare(`UPDATE follow_push_pending SET
+		window_started_at = ?, before_commit = 'c', after_commit = 'd',
+		ref = 'refs/heads/main', commits_json = '[]', total_commits_count = 1,
+		updated_at = '2026-10-15T00:06:00.000Z', revision = revision + 1
+		WHERE target_kind = 'package' AND target_id = 'pkg-1' AND revision = ? AND generation = ?`)
+	return { sqlite, db, read, recipients, legacyWrite }
+}
+
+test('a losing legacy adoption does not leave recipient state on another revision', async () => {
+	const { db, read, recipients, legacyWrite } = mixedPushWorkers()
+	const stale = await read()
+	expect(
+		legacyWrite.run(
+			'2026-10-15T00:06:00.000Z',
+			stale.revision,
+			stale.generation,
+		).changes,
+	).toBe(1)
+	expect(await settleFollowPushWindow(db, stale, async () => true)).toBe(false)
+	expect(await upsertFollowPushPending(db, stale, stale)).toBe(false)
+	expect(recipients()).toEqual([])
+})
+
+test('a legacy replacement gets its own audience on the next maintenance tick', async () => {
+	const { db, read, recipients, legacyWrite } = mixedPushWorkers()
+	const original = await read()
+	expect(await upsertFollowPushPending(db, original, original)).toBe(true)
+	const captured = await read()
+	expect(recipients()).toEqual(['b'])
+	expect(
+		legacyWrite.run(
+			'2026-10-15T00:06:00.000Z',
+			captured.revision,
+			captured.generation,
+		).changes,
+	).toBe(1)
+	expect(recipients()).toEqual([])
+	expect(
+		await settleFollowPushWindow(db, await read(), async () => {
+			expect(recipients()).toEqual(['d'])
+			return true
+		}),
+	).toBe(true)
+})
+
+test('an older worker cannot erase a frozen successor and its rollover survives the old lease', async () => {
+	const { sqlite, db, read, recipients, legacyWrite } = mixedPushWorkers()
+	const original = await read()
+	const started = '2026-10-15T00:06:00.000Z'
+	const successor = {
+		windowStartedAt: started,
+		beforeCommit: 'b',
+		afterCommit: 'c',
+		ref: original.ref,
+		commits: [],
+		totalCommitsCount: 1,
+		updatedAt: started,
+	}
+	expect(
+		await upsertFollowPushPending(db, { ...original, successor }, original),
+	).toBe(true)
+	expect(
+		await settleFollowPushWindow(db, await read(), async (claimed) => {
+			const staleDelete = sqlite.prepare(`DELETE FROM follow_push_pending WHERE
+			target_kind = 'package' AND target_id = 'pkg-1' AND revision = ? AND generation = ?`)
+			expect(
+				staleDelete.run(claimed.revision, claimed.generation).changes,
+			).toBe(0)
+			expect(
+				legacyWrite.run(
+					claimed.windowStartedAt,
+					claimed.revision,
+					claimed.generation,
+				).changes,
+			).toBe(0)
+			expect(recipients()).toEqual(['b', 'c'])
+			expect(
+				legacyWrite.run(started, claimed.revision, claimed.generation).changes,
+			).toBe(1)
+			return true
+		}),
+	).toBe(false)
+	const first = await read()
+	expect(first.afterCommit).toBe('c')
+	expect(first.successor?.afterCommit).toBe('d')
+	expect(first.successor?.windowStartedAt).toBe('2026-10-15T00:06:00.001Z')
+	expect(recipients()).toEqual(['c', 'd'])
+	expect(await settleFollowPushWindow(db, first, async () => true)).toBe(true)
+	expect((await read()).afterCommit).toBe('d')
+	expect(recipients()).toEqual(['d'])
+	expect(await settleFollowPushWindow(db, await read(), async () => true)).toBe(
+		true,
+	)
+	expect(recipients()).toEqual([])
 })
 
 test('fork backfill stores personal org id and keeps the person as creator', () => {

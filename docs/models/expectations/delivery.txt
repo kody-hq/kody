@@ -1,0 +1,95 @@
+community-reports ModerationRollback ModerationRollback
+community-reports ModerationRollback TakeDelisted Invariant OwnedRelease
+community-reports ModerationRollback RestoreDuringReview Invariant KeepDecision
+community-reports ModerationRollback RestoreAfterReview Invariant KeepDecision
+community-reports ReportDecision ReportDecision
+community-reports ReportDecision EffectFirst Invariant Reserved
+community-reports ReportDecision OverwriteDecision Invariant Reserved
+community-reports ReportDecision DismissPending Invariant NoDismissedAction
+community-reports ReportDecision IgnoreDismissal Invariant NoDismissedAction
+feedback FeedbackRetry FeedbackRetry
+feedback FeedbackRetry IgnoreRevision Invariant FreshRevision
+feedback FeedbackRetry ConvertTriage Invariant ExplicitReopen
+feedback FeedbackRetry CrossClosure Invariant SameCycle
+feedback FeedbackRetry ReplaceWinner Invariant KeepReopenNote
+feedback FeedbackNotice FeedbackNotice
+feedback FeedbackNotice ReuseOutcomeKey Invariant BothClosures
+feedback FeedbackNotice IgnoreClaim Invariant OnePerClosure
+feedback LiveOutcome LiveOutcome
+feedback LiveOutcome TrustOutcome Invariant RightStatus
+feedback LiveOutcome ReopenedAgain Invariant RightCycle
+feedback LiveOutcome OldCopy Invariant RightText
+feedback LiveOutcome LeakClaim Invariant Retryable
+follow-window WindowWrite WindowWrite
+follow-window WindowWrite RevisionOnly Invariant NoResurrection
+follow-window WindowWrite IgnoreMerge Invariant KeepMerge
+follow-window WindowWrite CountLoser Invariant OneDelta
+follow-window FrozenSuccessor FrozenSuccessor
+follow-window FrozenSuccessor AppendDuringSend Invariant Frozen
+follow-window FrozenSuccessor PromoteSnapshot Invariant KeepArrivals
+follow-window FrozenSuccessor RejectNewRevision Temporal property Progress
+follow-window FollowSuffix FollowSuffix
+follow-window FollowSuffix SameTickResume Invariant DistinctRevision
+follow-window FollowSuffix CountBeforeResume Invariant OwnSuffix
+follow-window FollowSuffix DropOnPublishedEdit Invariant KeepPush
+follow-window FollowSuffix TrustOldAudience Invariant NoReplay
+follow-window PushLease PushLease
+follow-window PushLease TakeActive Invariant NoOverlap
+follow-window PushLease WriteAfterTakeover Invariant OnlyOwnerWrites
+follow-window PushLease ReleaseReplacement Invariant KeepLease
+follow-window PushLease CloseReplacement Invariant CurrentCompletion
+follow-window PushLease ApplyAfterResume Invariant NoLateEntry
+follow-window PushProgress PushProgress
+follow-window PushProgress ReplaySuccess Invariant NoSecondHandler
+follow-window PushProgress ReevaluateRecent Invariant KeepFallback
+follow-window PushProgress SpendAfterSkip Invariant RecordSkip
+follow-window PushProgress UseNewName Invariant SameName
+follow-window MixedRollout MixedRollout
+follow-window MixedRollout DeleteNext Invariant KeepBuffer
+follow-window MixedRollout WriteFrozenWindow Invariant Immutable
+follow-window MixedRollout OverwriteNext Invariant EarlierFirst
+follow-window MixedRollout ReuseRecipients Invariant OwnAudience
+inbound-effects SuppressMissing SuppressMissing
+inbound-effects SuppressMissing CompleteOldEffect Invariant OwnerOnly
+inbound-effects SuppressMissing IgnoreLostLease Invariant ReportedWrite
+job-delivery DueWake DueWake
+job-delivery DueWake Postpone Temporal property EventuallyRuns
+mailbox MailboxWake MailboxWake
+mailbox MailboxWake IdleAfterLimit Invariant Drain
+mailbox MailboxWake UseOldClock Invariant CatchExpiry
+mailbox MailboxWake MixInboundHint Invariant LocalDeadline
+mailbox MailboxWake ImmediateRetry Invariant NoStorm
+newsletter ConfirmBatch ConfirmBatch
+newsletter ConfirmBatch ConsumeOnError Invariant AllOrNothing
+newsletter ConfirmBatch OutboxOnLoss Invariant SingleEvent
+newsletter ConfirmBatch MirrorOnLoss Invariant SingleMirror
+newsletter ConfirmBatch DropUnqueued Invariant RetainEvent
+newsletter OrderedChoice OrderedChoice
+newsletter OrderedChoice InheritConfirmation Invariant LatestAccount
+newsletter OrderedChoice SkipDatedRepeat Invariant LatestPublic
+newsletter OrderedChoice LeaveAccountBehind Invariant LatestAccount
+newsletter OrderedChoice ApplyOnArrival Invariant NoStaleOptOut
+newsletter OrderedChoice StrictlyNewer Invariant EqualTimeChoice
+newsletter ConsentQueue ConsentQueue
+newsletter ConsentQueue TrustPendingOnly Invariant NoStaleEvent
+newsletter ConsentQueue TrustInsertOrder Invariant NoStaleEvent
+newsletter ConsentQueue CountStaleTie Temporal property Delivered
+referrals HeldInvoice HeldInvoice
+referrals HeldInvoice CheckBeforeHold Temporal property Activated
+referrals HeldInvoice ReplacePair Invariant FirstPair
+referrals RewardBatch RewardBatch
+referrals RewardBatch DoubleCredit Invariant OneReward
+referrals RewardBatch UnrelatedInvoice Invariant MatchingInvoice
+referrals RewardBatch TrustPreflight Invariant EligibleAtGrant
+referrals RewardBatch SplitReward Invariant BothOrNeither
+referrals FirstPayment FirstPayment
+referrals FirstPayment ReserveAfterStripe Invariant OriginalInvoice
+referrals FirstPayment FillMissingPeriod Invariant OriginalPeriod
+inbound-effects PointerCharge PointerCharge
+inbound-effects PointerCharge TombstoneOnly Invariant NoResurrection
+inbound-effects PointerCharge StalePointerRead Invariant NoResurrection
+inbound-effects PointerCharge TombstoneSuccessor Invariant KeepWindow
+mailbox DeliveryPoll DeliveryPoll
+mailbox DeliveryPoll AbortOnly Temporal property Progress
+mailbox DeliveryPoll StopBeforeNavigate Temporal property Progress
+mailbox DeliveryPoll LateFeedback Invariant CurrentOnly

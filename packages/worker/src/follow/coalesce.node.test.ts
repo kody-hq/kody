@@ -4,7 +4,7 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { mergeFollowPushWindow } from './coalesce.ts'
 import {
 	ensureFollowTables,
-	deleteFollowPushPendingIfUnchanged,
+	completeFollowPushPendingIfUnchanged,
 	getFollowPushPending,
 	upsertFollowPushPending,
 } from './repo.ts'
@@ -88,6 +88,54 @@ test('twenty or more commits in a window are truncated to the newest 20', () => 
 	expect(merged.pending.commits[0]?.id).toBe('c6')
 	expect(merged.pending.commits.at(-1)?.id).toBe('c25')
 	expect(merged.pending.totalCommitsCount).toBe(25)
+})
+
+test('a long retry keeps one capped successor and ignores a replay of the frozen tip', () => {
+	const ingress = (n: number) => ({
+		before: `c${n - 1}`,
+		after: `c${n}`,
+		ref: 'refs/heads/main',
+		commits: [commit(`c${n}`)],
+		totalCommitsCount: 1,
+		at: new Date(n * 600_000).toISOString(),
+	})
+	const first = mergeFollowPushWindow({
+		...base,
+		existing: null,
+		now: new Date(ingress(1).at),
+		incoming: ingress(1),
+	})
+	const rollover = mergeFollowPushWindow({
+		...base,
+		existing: first.pending,
+		now: new Date(ingress(2).at),
+		incoming: ingress(2),
+	})
+	if (rollover.action !== 'replace') throw new Error('Expected rollover')
+	let pending = rollover.deferred
+	for (let n = 3; n <= 26; n++) {
+		const incoming = ingress(n)
+		const merged = mergeFollowPushWindow({
+			...base,
+			existing: pending,
+			now: new Date(incoming.at),
+			incoming,
+		})
+		expect(merged.action).toBe('merge')
+		pending = merged.pending
+	}
+	expect(pending.commits).toEqual(first.pending.commits)
+	expect(pending.successor?.commits).toHaveLength(followPushMaxCommits)
+	expect(pending.successor?.commits[0]?.id).toBe('c7')
+	expect(pending.successor?.totalCommitsCount).toBe(25)
+	const replay = mergeFollowPushWindow({
+		...base,
+		existing: pending,
+		now: new Date(ingress(27).at),
+		incoming: ingress(1),
+	})
+	expect(replay.action).toBe('unchanged')
+	expect(replay.pending).toEqual(pending)
 })
 
 test('a stale webhook appends commits without moving after backward', () => {
@@ -392,7 +440,7 @@ test('a reinserted window does not match a stale snapshot at revision 0', async 
 	if (!stale) throw new Error('expected a pending row')
 
 	// Flush A deletes the window; push C inserts a fresh one (revision 0 again).
-	expect(await deleteFollowPushPendingIfUnchanged(db, stale)).toBe(true)
+	expect(await completeFollowPushPendingIfUnchanged(db, stale)).toBe(true)
 	// A stale writer that read the deleted row must not recreate it.
 	expect(await upsertFollowPushPending(db, stale, stale)).toBe(false)
 	expect(await getFollowPushPending(db, base)).toBeNull()
@@ -408,7 +456,7 @@ test('a reinserted window does not match a stale snapshot at revision 0', async 
 	).toBe(false)
 
 	// Flush B still holds the old revision-0 snapshot: it must not delete C.
-	expect(await deleteFollowPushPendingIfUnchanged(db, stale)).toBe(false)
+	expect(await completeFollowPushPendingIfUnchanged(db, stale)).toBe(false)
 	// A delayed writer holding the old snapshot must not overwrite C either.
 	expect(
 		await upsertFollowPushPending(

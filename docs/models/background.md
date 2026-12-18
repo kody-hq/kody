@@ -1,6 +1,6 @@
 # Background work and recovery
 
-The [expectations](./expectations/background.txt) cover 23 guarded models and 56
+The [expectations](./expectations/background.txt) cover 23 guarded models and 57
 negative controls. The guarded cases pass with tla-ts and everystate. Each
 control switches off one guard and must violate the stated invariant. A control
 can describe an alternative implementation as well as an older one.

@@ -411,6 +411,8 @@ export async function setPlatformFeedbackAcknowledgementMessageId(
 	return (result.meta.changes ?? 0) > 0
 }
 
+/** Return this revision's outcome and reopen history for the email claim.
+ * A later SELECT could already see a different closure. */
 export async function updatePlatformFeedbackStatusForAdmin(
 	db: D1Database,
 	input: {
@@ -426,7 +428,7 @@ export async function updatePlatformFeedbackStatusForAdmin(
 		resolutionHistoryJson?: string | null
 		reopenHistoryJson?: string | null
 	},
-): Promise<boolean> {
+): Promise<PlatformFeedbackRecordWithRevision | null> {
 	const statusGuard = sqlSourceOf(platformFeedbackState, input.expectedStatus, {
 		type: (() => {
 			switch (input.status as string) {
@@ -447,7 +449,7 @@ export async function updatePlatformFeedbackStatusForAdmin(
 			}
 		})(),
 	})
-	const result = await db
+	const row = await db
 		.prepare(
 			`UPDATE platform_feedback
 			SET status = ?, reviewed_by_user_id = ?, reviewed_at = ?,
@@ -457,7 +459,8 @@ export async function updatePlatformFeedbackStatusForAdmin(
 				resolution_history = CASE WHEN ? = 1 THEN ? ELSE resolution_history END,
 				reopen_history = CASE WHEN ? = 1 THEN ? ELSE reopen_history END,
 				updated_at = ?, revision = revision + 1
-			WHERE id = ? AND status IN ${statusGuard} AND revision = ?`,
+			WHERE id = ? AND status IN ${statusGuard} AND revision = ?
+			RETURNING ${platformFeedbackFullColumns}`,
 		)
 		.bind(
 			input.status,
@@ -477,6 +480,6 @@ export async function updatePlatformFeedbackStatusForAdmin(
 			input.feedbackId,
 			input.expectedRevision,
 		)
-		.run()
-	return (result.meta.changes ?? 0) > 0
+		.first<Record<string, unknown>>()
+	return row ? mapPlatformFeedbackRow(row) : null
 }

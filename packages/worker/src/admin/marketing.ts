@@ -3,7 +3,10 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
 import { newsletterSignupState } from '#worker/newsletter/signup-state.ts'
 import type { EmailDeliveryStatus } from '#worker/email/types.ts'
-import { setNotificationPreferences } from '#worker/notifications/preferences.ts'
+import {
+	mirrorNewsletterOptOut,
+	newsletterPreferenceConflictSql,
+} from '#worker/notifications/preferences.ts'
 
 type RecipientRow = {
 	stable_user_id: string
@@ -90,8 +93,8 @@ type Recipient = {
  * never confirmed is never listed. A verified user who has made no choice on
  * the account but confirmed a public sign-up with the same address counts as
  * opted in; any later account choice wins. Consent given on the public page
- * reports the `newsletter_page` source (the `users` column stores it as
- * `email_link`, matched back to the sign-up by its confirmation time).
+ * reports the `newsletter_page` source. Later explicit repeats advance the
+ * choice time while the original confirmation time remains unchanged.
  */
 export async function listMarketingRecipients(input: {
 	db: D1Database
@@ -102,7 +105,7 @@ export async function listMarketingRecipients(input: {
 	const cursor = input.cursor ?? ''
 	const optedInOnly = input.audience === 'opted-in'
 	const [userRows, signupRows] = await input.db.batch<
-		RecipientRow & { signup_confirmed_at: string | null }
+		RecipientRow & { signup_choice_at: string | null }
 	>([
 		input.db
 			.prepare(
@@ -110,7 +113,7 @@ export async function listMarketingRecipients(input: {
 				COALESCE(np.enabled, 0) AS marketing_email_opt_in,
 				np.updated_at AS marketing_email_opt_in_updated_at,
 				np.source AS marketing_email_opt_in_source,
-				s.confirmed_at AS signup_confirmed_at
+				s.updated_at AS signup_choice_at
 			 FROM users u
 			 LEFT JOIN notification_preferences np
 				ON np.user_id = u.stable_user_id AND np.kind = 'newsletter' AND np.channel = 'email'
@@ -118,7 +121,8 @@ export async function listMarketingRecipients(input: {
 				ON s.email = u.email AND s.status = 'confirmed'
 				AND s.source = 'newsletter_page'
 				AND (np.updated_at IS NULL
-					OR np.updated_at = s.confirmed_at)
+					OR (np.enabled = 1 AND np.source IN ('newsletter_page', 'email_link')
+						AND np.updated_at IN (s.confirmed_at, s.updated_at)))
 			 WHERE u.deleted_at IS NULL AND u.deleting_at IS NULL
 				AND u.email_verified_at IS NOT NULL
 				AND u.stable_user_id > ?
@@ -132,7 +136,7 @@ export async function listMarketingRecipients(input: {
 				CASE s.status WHEN 'confirmed' THEN 1 ELSE 0 END AS marketing_email_opt_in,
 				s.updated_at AS marketing_email_opt_in_updated_at,
 				s.source AS marketing_email_opt_in_source,
-				NULL AS signup_confirmed_at
+				NULL AS signup_choice_at
 			 FROM newsletter_signups s
 			 WHERE s.status IN (${optedInOnly ? "'confirmed'" : "'confirmed', 'unsubscribed'"})
 				AND s.stable_id > ?
@@ -151,14 +155,14 @@ export async function listMarketingRecipients(input: {
 	const page = merged.slice(0, input.limit)
 	return {
 		users: page.map((row): Recipient => {
-			const carried = row.signup_confirmed_at !== null
+			const carried = row.signup_choice_at !== null
 			return {
 				stable_user_id: row.stable_user_id,
 				email: row.email,
 				username: row.username,
 				opted_in: carried || row.marketing_email_opt_in === 1,
 				opt_in_updated_at: carried
-					? row.signup_confirmed_at
+					? row.signup_choice_at
 					: row.marketing_email_opt_in_updated_at,
 				opt_in_source: carried
 					? 'newsletter_page'
@@ -193,145 +197,121 @@ export async function setMarketingOptIn(input: {
 	const updatedAt = input.occurred_at
 		? new Date(input.occurred_at).toISOString()
 		: new Date().toISOString()
-	if (input.occurred_at) {
-		const newer = await newerStoredChoice(
-			input.db,
-			input.stable_user_id,
-			updatedAt,
-		)
-		if (newer) return newer
-	}
-	const userRow = await input.db
+	const db = input.db
+	const recipient = input.stable_user_id
+	const account = await db
 		.prepare(
-			`SELECT stable_user_id, email FROM users
-		 WHERE stable_user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL`,
+			`SELECT 1 FROM users
+			 WHERE stable_user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL`,
 		)
-		.bind(input.stable_user_id)
-		.first<{ stable_user_id: string; email: string }>()
-	if (userRow) {
-		await setNotificationPreferences(input.db, {
-			userId: userRow.stable_user_id,
-			changes: [
-				{ kind: 'newsletter', channel: 'email', enabled: input.opted_in },
-			],
-			source: input.source,
-			now: new Date(updatedAt),
-		})
-	}
-	// Account-less recipients: only a sign-up that confirmed at least once
-	// can be switched, so this never bypasses double opt-in.
-	const signupRow = userRow
-		? null
-		: await input.db
-				.prepare(
-					`UPDATE newsletter_signups SET status = ?, source = ?, updated_at = ?
-		 WHERE stable_id = ? AND status IN ${input.opted_in ? signupResubscribeGuard : signupUnsubscribeGuard}
-		 RETURNING stable_id AS stable_user_id, email`,
-				)
-				.bind(
-					input.opted_in ? 'confirmed' : 'unsubscribed',
-					input.source,
-					updatedAt,
-					input.stable_user_id,
-				)
-				.first<{ stable_user_id: string; email: string }>()
-	// Repeating the current choice (an unsubscribe link opened twice) is not
-	// an error, and reports the choice as stored: nothing was written.
-	const unchangedRow =
-		userRow || signupRow
-			? null
-			: await input.db
-					.prepare(
-						`SELECT stable_id AS stable_user_id, email, source, updated_at FROM newsletter_signups
-		 WHERE stable_id = ? AND status = ?`,
-					)
-					.bind(
-						input.stable_user_id,
-						input.opted_in ? 'confirmed' : 'unsubscribed',
-					)
-					.first<{
-						stable_user_id: string
-						email: string
-						source: NonNullable<RecipientSource>
-						updated_at: string
-					}>()
-	const row = userRow ?? signupRow ?? unchangedRow
-	// An address can hold consent in both places (it signed up, then made an
-	// account). Leaving through either id must leave both, or the other record
-	// keeps the address on the list.
-	if (row && !input.opted_in) {
-		if (userRow) {
-			await input.db
-				.prepare(
-					`UPDATE newsletter_signups SET status = 'unsubscribed', source = ?, updated_at = ?
-			 WHERE email = ? AND status IN ${signupUnsubscribeGuard}`,
-				)
-				.bind(input.source, updatedAt, row.email)
-				.run()
-		} else {
-			await input.db
+		.bind(recipient)
+		.first()
+	const statements: Array<D1PreparedStatement> = []
+	// Both rows can exist for one address. Apply the choice, mirror an
+	// unsubscribe and read the actual winner in the same transaction.
+	if (account) {
+		statements.push(
+			db
 				.prepare(
 					`INSERT INTO notification_preferences (user_id, kind, channel, enabled, source, updated_at)
-			 SELECT stable_user_id, 'newsletter', 'email', 0, ?, ? FROM users
-			 WHERE email = ? AND email_verified_at IS NOT NULL AND deleted_at IS NULL AND deleting_at IS NULL
-			 ON CONFLICT (user_id, kind, channel) DO UPDATE SET
-				enabled = 0, source = excluded.source, updated_at = excluded.updated_at`,
+				 SELECT stable_user_id, 'newsletter', 'email', ?, ?, ? FROM users
+				 WHERE stable_user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL
+				 ON CONFLICT (user_id, kind, channel) ${newsletterPreferenceConflictSql}`,
 				)
-				.bind(input.source, updatedAt, row.email)
-				.run()
+				.bind(input.opted_in ? 1 : 0, input.source, updatedAt, recipient),
+		)
+		if (!input.opted_in) {
+			statements.push(
+				mirrorNewsletterOptOut(db, { userId: recipient, updatedAt }),
+			)
 		}
-	}
-	if (!row) throw new McpCallerError('User not found.')
-	return {
-		stable_user_id: row.stable_user_id,
-		opted_in: input.opted_in,
-		opt_in_updated_at: unchangedRow?.updated_at ?? updatedAt,
-		opt_in_source: unchangedRow?.source ?? input.source,
-	}
-}
-
-/**
- * A choice reported with its own time must not undo one the person made
- * later, e.g. a delayed opt-in arriving after an unsubscribe.
- */
-async function newerStoredChoice(
-	db: D1Database,
-	stableUserId: string,
-	occurredAt: string,
-) {
-	const stored =
-		(await db
-			.prepare(
-				`SELECT u.stable_user_id, COALESCE(np.enabled, 0) AS opted_in, np.updated_at, np.source
-		 FROM users u
-		 LEFT JOIN notification_preferences np
-			ON np.user_id = u.stable_user_id AND np.kind = 'newsletter' AND np.channel = 'email'
-		 WHERE u.stable_user_id = ? AND u.deleted_at IS NULL AND u.deleting_at IS NULL`,
+		statements.push(
+			db
+				.prepare(
+					`SELECT np.enabled AS opted_in, np.updated_at, np.source
+				 FROM users u JOIN notification_preferences np ON np.user_id = u.stable_user_id
+				 WHERE u.stable_user_id = ? AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+				   AND np.kind = 'newsletter' AND np.channel = 'email'`,
+				)
+				.bind(recipient),
+		)
+	} else {
+		// An undated repeat keeps the original source and time. A dated event
+		// may be a newer choice delivered before an intervening opposite one.
+		// Advance its ordering timestamp without rewriting confirmation history.
+		const status = input.opted_in ? 'confirmed' : 'unsubscribed'
+		if (input.occurred_at) {
+			statements.push(
+				db
+					.prepare(
+						`UPDATE newsletter_signups SET updated_at = ?
+						 WHERE stable_id = ? AND status = ?
+						   AND julianday(updated_at) < julianday(?)`,
+					)
+					.bind(updatedAt, recipient, status, updatedAt),
 			)
-			.bind(stableUserId)
-			.first<{
-				stable_user_id: string
-				opted_in: number
-				updated_at: string | null
-				source: RecipientSource
-			}>()) ??
-		(await db
-			.prepare(
-				`SELECT stable_id AS stable_user_id, status = 'confirmed' AS opted_in, updated_at, source
-		 FROM newsletter_signups
-		 WHERE stable_id = ? AND status IN ('confirmed', 'unsubscribed')`,
+			if (input.opted_in) {
+				// Keep an already inherited opt-in in step with an accepted repeat.
+				// Never turn an account opt-out back on via the public sign-up id.
+				statements.push(
+					db
+						.prepare(
+							`UPDATE notification_preferences SET updated_at = ?
+							 WHERE changes() = 1 AND kind = 'newsletter' AND channel = 'email' AND enabled = 1
+							   AND source IN ('newsletter_page', 'email_link') AND julianday(updated_at) < julianday(?)
+							   AND user_id IN (
+							     SELECT u.stable_user_id FROM users u JOIN newsletter_signups s ON s.email = u.email
+							     WHERE s.stable_id = ? AND s.source = 'newsletter_page'
+							       AND u.email_verified_at IS NOT NULL AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+							   )`,
+						)
+						.bind(updatedAt, updatedAt, recipient),
+				)
+			}
+		}
+		statements.push(
+			db
+				.prepare(
+					`UPDATE newsletter_signups SET status = ?, source = ?, updated_at = ?
+				 WHERE stable_id = ? AND status IN ${input.opted_in ? signupResubscribeGuard : signupUnsubscribeGuard}
+				   AND julianday(updated_at) <= julianday(?)`,
+				)
+				.bind(status, input.source, updatedAt, recipient, updatedAt),
+		)
+		if (!input.opted_in) {
+			statements.push(
+				db
+					.prepare(
+						`INSERT INTO notification_preferences (user_id, kind, channel, enabled, source, updated_at)
+					 SELECT u.stable_user_id, 'newsletter', 'email', 0, ?, ?
+					 FROM users u JOIN newsletter_signups s ON s.email = u.email
+					 WHERE s.stable_id = ? AND s.status = 'unsubscribed'
+					   AND julianday(s.updated_at) <= julianday(?)
+					   AND u.email_verified_at IS NOT NULL AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+					 ON CONFLICT (user_id, kind, channel) ${newsletterPreferenceConflictSql}`,
+					)
+					.bind(input.source, updatedAt, recipient, updatedAt),
 			)
-			.bind(stableUserId)
-			.first<{
-				stable_user_id: string
-				opted_in: number
-				updated_at: string | null
-				source: RecipientSource
-			}>())
-	if (!stored?.updated_at) return null
-	if (Date.parse(stored.updated_at) <= Date.parse(occurredAt)) return null
+		}
+		statements.push(
+			db
+				.prepare(
+					`SELECT status = 'confirmed' AS opted_in, updated_at, source
+				 FROM newsletter_signups
+				 WHERE stable_id = ? AND status IN ('confirmed', 'unsubscribed')`,
+				)
+				.bind(recipient),
+		)
+	}
+	const result = await db.batch<{
+		opted_in: number
+		updated_at: string
+		source: RecipientSource
+	}>(statements)
+	const stored = result.at(-1)?.results[0]
+	if (!stored) throw new McpCallerError('User not found.')
 	return {
-		stable_user_id: stored.stable_user_id,
+		stable_user_id: recipient,
 		opted_in: stored.opted_in === 1,
 		opt_in_updated_at: stored.updated_at,
 		opt_in_source: stored.source,

@@ -1,4 +1,7 @@
-import { setNotificationPreferences } from '#worker/notifications/preferences.ts'
+import {
+	mirrorNewsletterOptOut,
+	newsletterPreferenceConflictSql,
+} from '#worker/notifications/preferences.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import {
 	auditDatabaseFromEnv,
@@ -11,7 +14,7 @@ import { sendNewsletterConfirmationEmail } from '#worker/email/system-outbound.t
 import { sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
 import { checkPublicFormProtection } from '#app/public-form-protection.ts'
 import { normalizeAddrSpec } from '#worker/email/address.ts'
-import { recordMarketingConsentChange } from '#worker/newsletter/consent-outbox.ts'
+import { enqueueRecordedMarketingConsentChange } from '#worker/newsletter/consent-outbox.ts'
 import { newsletterSignupState } from '#worker/newsletter/signup-state.ts'
 import { normalizeEmail } from '#worker/identity/normalize-email.ts'
 import { checkRateLimit, type RateLimitConfig } from '#worker/rate-limit.ts'
@@ -98,6 +101,8 @@ export async function requestNewsletterSignup(input: {
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Promise<NewsletterSignupResult> {
 	const { env, request } = input
+	// A slower request can reach the token write after a later one has mailed.
+	const now = input.now ?? new Date()
 	const db = env.APP_DB
 	const ip = getRequestIp(request) ?? undefined
 	const audit = (
@@ -163,18 +168,22 @@ export async function requestNewsletterSignup(input: {
 		return { ok: false, error: 'invalid_email' }
 	}
 
-	const subscribed = await db
-		.prepare(
-			`SELECT 1 AS found FROM newsletter_signups WHERE email = ? AND status = 'confirmed'
+	// An older settings opt-out may still have a confirmed public signup.
+	// Reconcile it before checking whether to offer a fresh confirmation.
+	const [, subscribed] = await db.batch([
+		mirrorNewsletterOptOut(db, { email }),
+		db
+			.prepare(
+				`SELECT 1 AS found FROM newsletter_signups WHERE email = ? AND status = 'confirmed'
 			 UNION ALL
 			 SELECT 1 AS found FROM users
 			 WHERE email = ? AND deleted_at IS NULL AND deleting_at IS NULL
 				AND email_verified_at IS NOT NULL AND EXISTS (SELECT 1 FROM notification_preferences np WHERE np.user_id = users.stable_user_id AND np.kind = 'newsletter' AND np.channel = 'email' AND np.enabled = 1)
 			 LIMIT 1`,
-		)
-		.bind(email, email)
-		.first<{ found: number }>()
-	if (subscribed) {
+			)
+			.bind(email, email),
+	])
+	if (subscribed!.results.length) {
 		audit('success', 'already_subscribed', email)
 		return { ok: true }
 	}
@@ -198,10 +207,9 @@ export async function requestNewsletterSignup(input: {
 		return { ok: false, error: 'unavailable' }
 	}
 
-	const now = input.now ?? new Date()
 	const token = randomHex(32)
 	const nowIso = now.toISOString()
-	await db
+	const saved = await db
 		.prepare(
 			`INSERT INTO newsletter_signups (stable_id, email, token_hash, token_expires_at, requested_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?, ?)
@@ -209,7 +217,11 @@ export async function requestNewsletterSignup(input: {
 				token_hash = excluded.token_hash,
 				token_expires_at = excluded.token_expires_at,
 				requested_at = excluded.requested_at,
-				updated_at = excluded.updated_at`,
+				updated_at = CASE WHEN newsletter_signups.status = 'pending'
+					THEN excluded.updated_at ELSE newsletter_signups.updated_at END
+			 WHERE newsletter_signups.status IN ${confirmGuard}
+			   AND julianday(newsletter_signups.requested_at) <= julianday(excluded.requested_at)
+			   AND julianday(newsletter_signups.updated_at) <= julianday(excluded.requested_at)`,
 		)
 		.bind(
 			randomHex(32),
@@ -220,6 +232,10 @@ export async function requestNewsletterSignup(input: {
 			nowIso,
 		)
 		.run()
+	if (saved.meta.changes === 0) {
+		audit('success', 'superseded_request', email)
+		return { ok: true }
+	}
 
 	const confirmUrl = new URL('/newsletter/confirm', config.appBaseUrl)
 	confirmUrl.searchParams.set('token', token)
@@ -255,6 +271,63 @@ export type NewsletterConfirmResult =
 	| { ok: true }
 	| { ok: false; error: 'invalid_link' }
 
+async function confirmNewsletterChoice(
+	db: D1Database,
+	tokenHash: string,
+	now: Date,
+) {
+	const signup = await db
+		.prepare(
+			'SELECT stable_id, email FROM newsletter_signups WHERE token_hash = ?',
+		)
+		.bind(tokenHash)
+		.first<{ stable_id: string; email: string }>()
+	if (!signup) return null
+	const at = now.toISOString()
+	const outboxId = crypto.randomUUID()
+	// Consuming the token must leave both the choice and its delivery record.
+	// Each changes() refers to the preceding statement in this D1 transaction.
+	const [confirmed] = await db.batch<{ stable_id: string }>([
+		db
+			.prepare(
+				`UPDATE newsletter_signups
+			 SET status = 'confirmed', source = 'newsletter_page', confirmed_at = ?, updated_at = ?, token_hash = NULL, token_expires_at = NULL
+			 WHERE stable_id = ? AND token_hash = ? AND token_expires_at > ? AND status IN ${confirmGuard}
+			   AND julianday(updated_at) <= julianday(?)
+			   AND NOT EXISTS (
+			     SELECT 1 FROM users u JOIN notification_preferences np ON np.user_id = u.stable_user_id
+			     WHERE u.email = newsletter_signups.email AND u.email_verified_at IS NOT NULL
+			       AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+			       AND np.kind = 'newsletter' AND np.channel = 'email'
+			       AND julianday(np.updated_at) > julianday(?)
+			   )
+			 RETURNING stable_id`,
+			)
+			.bind(at, at, signup.stable_id, tokenHash, now.getTime(), at, at),
+		db
+			.prepare(
+				`INSERT INTO marketing_consent_outbox (id, recipient_id, opted_in, source, occurred_at, created_at)
+				 SELECT ?, COALESCE(u.stable_user_id, s.stable_id), 1, 'newsletter_page', ?, ?
+				 FROM newsletter_signups s LEFT JOIN users u ON u.email = s.email
+				   AND u.email_verified_at IS NOT NULL AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+				 WHERE changes() = 1 AND s.stable_id = ?`,
+			)
+			.bind(outboxId, at, at, signup.stable_id),
+		db
+			.prepare(
+				`INSERT INTO notification_preferences (user_id, kind, channel, enabled, source, updated_at)
+			 SELECT u.stable_user_id, 'newsletter', 'email', 1, 'email_link', ?
+			 FROM users u JOIN newsletter_signups s ON s.email = u.email
+			 WHERE changes() = 1 AND s.stable_id = ?
+			   AND u.email_verified_at IS NOT NULL AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+			 ON CONFLICT (user_id, kind, channel) ${newsletterPreferenceConflictSql}`,
+			)
+			.bind(at, signup.stable_id),
+	])
+	if (!confirmed!.results.length) return null
+	return { outboxId, email: signup.email }
+}
+
 /**
  * Confirm a sign-up from its emailed link. This is the only step that adds an
  * address to the newsletter list. Tokens are single use.
@@ -262,28 +335,19 @@ export type NewsletterConfirmResult =
 export async function confirmNewsletterSignup(input: {
 	env: Pick<SignupEnv, 'APP_DB'> &
 		Parameters<typeof auditDatabaseFromEnv>[0] &
-		Parameters<typeof recordMarketingConsentChange>[0]['env']
+		Parameters<typeof enqueueRecordedMarketingConsentChange>[0]['env']
 	request: Request
 	token: string | null
 	now?: Date
 }): Promise<NewsletterConfirmResult> {
 	const db = input.env.APP_DB
 	const now = input.now ?? new Date()
-	const nowIso = now.toISOString()
 	const ip = getRequestIp(input.request) ?? undefined
 	const token = input.token?.trim() ?? ''
-	const row = /^[a-f0-9]{64}$/.test(token)
-		? await db
-				.prepare(
-					`UPDATE newsletter_signups
-					 SET status = 'confirmed', source = 'newsletter_page', confirmed_at = ?, updated_at = ?, token_hash = NULL, token_expires_at = NULL
-					 WHERE token_hash = ? AND token_expires_at > ? AND status IN ${confirmGuard}
-					 RETURNING email, stable_id`,
-				)
-				.bind(nowIso, nowIso, await hashToken(token), now.getTime())
-				.first<{ email: string; stable_id: string }>()
+	const confirmed = /^[a-f0-9]{64}$/.test(token)
+		? await confirmNewsletterChoice(db, await hashToken(token), now)
 		: null
-	if (!row) {
+	if (!confirmed) {
 		deferAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'account',
@@ -295,30 +359,10 @@ export async function confirmNewsletterSignup(input: {
 		})
 		return { ok: false, error: 'invalid_link' }
 	}
-	// An address that already has a verified account keeps its consent on the
-	// account, which is what account settings and exports read.
-	const account = await db
-		.prepare(
-			`SELECT stable_user_id FROM users
-			 WHERE email = ? AND deleted_at IS NULL AND deleting_at IS NULL AND email_verified_at IS NOT NULL`,
-		)
-		.bind(row.email)
-		.first<{ stable_user_id: string }>()
-	if (account) {
-		await setNotificationPreferences(db, {
-			userId: account.stable_user_id,
-			changes: [{ kind: 'newsletter', channel: 'email', enabled: true }],
-			source: 'email_link',
-			now,
-		})
-	}
 	// The page already confirmed; telling subscribers never fails the confirm.
-	await recordMarketingConsentChange({
+	await enqueueRecordedMarketingConsentChange({
 		env: input.env,
-		stableUserId: account?.stable_user_id ?? row.stable_id,
-		optedIn: true,
-		source: 'newsletter_page',
-		occurredAt: nowIso,
+		outboxId: confirmed.outboxId,
 		now,
 	})
 	deferAuditEvent({
@@ -328,7 +372,7 @@ export async function confirmNewsletterSignup(input: {
 		result: 'success',
 		ip,
 		path: '/newsletter/confirm',
-		email: row.email,
+		email: confirmed.email,
 	})
 	return { ok: true }
 }

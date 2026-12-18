@@ -9,6 +9,7 @@ import { parseTagsJson } from '@kody-internal/shared/tags-json.ts'
 import {
 	andActiveOrgSql,
 	andLiveDeletedAtSql,
+	liveDeletedAtSql,
 } from '#worker/soft-delete/live-sql.ts'
 import { tokenizeSearchText } from '#worker/vectorize/scoring.ts'
 import {
@@ -37,6 +38,7 @@ import type {
 	CommunityRatingRecord,
 	CommunityRatingRow,
 	CommunityReportRecord,
+	CommunityReportResolutionAction,
 	CommunityReportRow,
 	CommunityReportStatus,
 } from './types.ts'
@@ -171,6 +173,10 @@ function mapCommunityReportRow(
 		reporterUserId: String(row['reporter_user_id']) as OwnerId,
 		reason: String(row['reason']),
 		status: String(row['status']) as CommunityReportStatus,
+		pendingAction:
+			row['pending_action'] === 'delist' || row['pending_action'] === 'delete'
+				? row['pending_action']
+				: null,
 		resolvedByUserId:
 			row['resolved_by_user_id'] == null
 				? null
@@ -392,6 +398,8 @@ export async function updateCommunityListing(
 		requireStatus?: CommunityListingStatus
 		/** Only update while the listing is still pinned to this commit. */
 		requirePinnedCommit?: string
+		/** A failed URL handoff must not undo an administrator's decision. */
+		requireUnmoderated?: boolean
 	},
 	commit?: (statement: D1PreparedStatement) => Promise<boolean>,
 ): Promise<boolean> {
@@ -432,7 +440,14 @@ export async function updateCommunityListing(
 
 	const statusClause =
 		(input.requireStatus != null ? ' AND status = ?' : '') +
-		(input.requirePinnedCommit != null ? ' AND pinned_commit = ?' : '')
+		(input.requirePinnedCommit != null ? ' AND pinned_commit = ?' : '') +
+		(input.requireUnmoderated
+			? ` AND NOT EXISTS (
+			SELECT 1 FROM community_reports AS report
+			WHERE report.listing_id = community_listings.id
+				AND (report.pending_action IS NOT NULL OR report.status = 'resolved')
+		)`
+			: '')
 	const statusBindings = [
 		...(input.requireStatus != null ? [input.requireStatus] : []),
 		...(input.requirePinnedCommit != null ? [input.requirePinnedCommit] : []),
@@ -1719,7 +1734,10 @@ export async function getCommunityRatingAggregatesByListingIds(
 
 export async function insertCommunityReport(
 	db: D1Database,
-	row: Omit<CommunityReportRow, 'created_at' | 'updated_at'> & {
+	row: Omit<
+		CommunityReportRow,
+		'created_at' | 'updated_at' | 'pending_action'
+	> & {
 		created_at?: string
 		updated_at?: string
 	},
@@ -1754,26 +1772,36 @@ export async function insertCommunityReport(
 	return (result.meta.changes ?? 0) > 0
 }
 
+const reportListingTombstoneSql = `EXISTS (
+	SELECT 1 FROM community_listings AS listing
+	WHERE listing.id = community_reports.listing_id
+		AND NOT (${liveDeletedAtSql('listing')})
+)`
+
 export async function listCommunityReports(
 	db: D1Database,
 	input: {
 		status?: CommunityReportStatus
 	},
-): Promise<Array<CommunityReportRecord>> {
+) {
 	const statusClause = input.status != null ? 'WHERE status = ?' : ''
 	const bindings = input.status != null ? [input.status] : []
 	const rows = await db
 		.prepare(
 			`SELECT id, listing_id, listing_name, listing_owner_user_id, reporter_user_id,
-				reason, status, resolved_by_user_id, resolved_at, resolution_note,
-				created_at, updated_at
+				reason, status, pending_action, resolved_by_user_id, resolved_at, resolution_note,
+				created_at, updated_at,
+				(pending_action IS NOT NULL AND ${reportListingTombstoneSql}) AS awaiting_restoration
 			FROM community_reports
 			${statusClause}
 			ORDER BY created_at DESC`,
 		)
 		.bind(...bindings)
 		.all<Record<string, unknown>>()
-	return (rows.results ?? []).map(mapCommunityReportRow)
+	return (rows.results ?? []).map((row) => ({
+		...mapCommunityReportRow(row),
+		awaitingRestoration: row['awaiting_restoration'] === 1,
+	}))
 }
 
 export async function getCommunityReportById(
@@ -1783,7 +1811,7 @@ export async function getCommunityReportById(
 	const row = await db
 		.prepare(
 			`SELECT id, listing_id, listing_name, listing_owner_user_id, reporter_user_id,
-				reason, status, resolved_by_user_id, resolved_at, resolution_note,
+				reason, status, pending_action, resolved_by_user_id, resolved_at, resolution_note,
 				created_at, updated_at
 			FROM community_reports
 			WHERE id = ?`,
@@ -1793,22 +1821,59 @@ export async function getCommunityReportById(
 	return row ? mapCommunityReportRow(row) : null
 }
 
+type PendingReportAction = Exclude<CommunityReportResolutionAction, 'dismiss'>
+
+/** A failed listing or KV write leaves the same action available for retry. */
+export async function reserveCommunityReportAction(
+	db: D1Database,
+	input: { reportId: string; action: PendingReportAction },
+): Promise<boolean> {
+	const result = await db
+		.prepare(
+			`UPDATE community_reports
+			SET pending_action = ?, updated_at = ?
+			WHERE id = ? AND status IN ${resolveReportGuard}
+				AND (pending_action IS NULL OR pending_action = ?)
+				AND NOT ${reportListingTombstoneSql}`,
+		)
+		.bind(input.action, new Date().toISOString(), input.reportId, input.action)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+/** A listing can be soft-deleted between the reservation and the listing write. */
+export async function getCommunityListingPresence(
+	db: D1Database,
+	listingId: string,
+): Promise<'missing' | 'live' | 'tombstone'> {
+	const row = await db
+		.prepare(
+			`SELECT ${liveDeletedAtSql()} AS live FROM community_listings WHERE id = ?`,
+		)
+		.bind(listingId)
+		.first<{ live: number }>()
+	return row == null ? 'missing' : row.live ? 'live' : 'tombstone'
+}
+
 export async function resolveCommunityReportRow(
 	db: D1Database,
 	input: {
 		reportId: string
-		status: Exclude<CommunityReportStatus, 'open'>
 		resolvedByUserId: string
 		resolutionNote?: string | null
-	},
+	} & (
+		| { status: 'dismissed' }
+		| { status: 'resolved'; action: PendingReportAction }
+	),
 ): Promise<boolean> {
 	const now = new Date().toISOString()
 	const result = await db
 		.prepare(
 			`UPDATE community_reports
 			SET status = ?, resolved_by_user_id = ?, resolved_at = ?, resolution_note = ?,
-				updated_at = ?
-			WHERE id = ? AND status IN ${resolveReportGuard}`,
+				updated_at = ?, pending_action = NULL
+			WHERE id = ? AND status IN ${resolveReportGuard}
+				AND pending_action IS ?`,
 		)
 		.bind(
 			input.status,
@@ -1817,6 +1882,7 @@ export async function resolveCommunityReportRow(
 			input.resolutionNote ?? null,
 			now,
 			input.reportId,
+			input.status === 'dismissed' ? null : input.action,
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0

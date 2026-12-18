@@ -320,6 +320,18 @@ export async function ensureCommunityFlowSchema(db: D1Database) {
 		// Column already present.
 		if (!isDuplicateColumnError(error)) throw error
 	}
+	try {
+		await db
+			.prepare(
+				`ALTER TABLE community_reports ADD COLUMN pending_action TEXT
+				CHECK (pending_action IS NULL OR (
+					status = 'open' AND pending_action IN ('delist', 'delete')
+				))`,
+			)
+			.run()
+	} catch (error) {
+		if (!isDuplicateColumnError(error)) throw error
+	}
 	await ensureSoftDeleteTestColumns(db)
 	await ensureFollowTables(db)
 }

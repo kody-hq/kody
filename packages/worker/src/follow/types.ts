@@ -91,9 +91,7 @@ export type FollowView = {
 	last_delivery_skip_reason: string | null
 }
 
-export type FollowPushPending = {
-	targetKind: FollowTargetKind
-	targetId: string
+export type FollowPushWindow = {
 	windowStartedAt: string
 	beforeCommit: string | null
 	afterCommit: string | null
@@ -102,6 +100,21 @@ export type FollowPushPending = {
 	totalCommitsCount: number
 	/** Webhook event time for tip ordering; not the CAS token. */
 	updatedAt: string
+}
+
+export type FollowPushPending = FollowPushWindow & {
+	targetKind: FollowTargetKind
+	targetId: string
+	/** Later pushes coalesce separately while a partially delivered window retries. */
+	successor?: FollowPushWindow
+	/** Even without a successor, a maintenance flush freezes the first window. */
+	deliveryStarted?: boolean
+	/** Only the caller that acquired a delivery lease receives its token. */
+	deliveryOwner?: string
+	/** Pre-migration windows acquire their audience on first use. */
+	audienceCaptured?: boolean
+	/** A retry of local bookkeeping must not rediscover or run handlers. */
+	outcome?: 'recent' | 'zero_credits'
 	/** Monotonic DB write counter used for compare-and-swap. */
 	revision: number
 	/**

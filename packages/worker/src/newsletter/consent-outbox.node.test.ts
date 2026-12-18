@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { setMarketingOptIn } from '#worker/admin/marketing.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -323,6 +324,86 @@ test('without a queue binding a change is delivered inline', async () => {
 		now,
 	})
 	expect(mocks.dispatchAdminPackageSubscriptionEvent).toHaveBeenCalledTimes(1)
+	expect(outbox()).toEqual([])
+})
+
+test.each([
+	{ id: signupId, delayMs: 100, lateInsert: false },
+	{ id: signupId, delayMs: 0, lateInsert: false },
+	{ id: accountId, delayMs: 100, lateInsert: true },
+	{ id: accountId, delayMs: 0, lateInsert: true },
+])(
+	'a delivered opt-out still supersedes a retry ($delayMs ms, late insert $lateInsert)',
+	async ({ id, delayMs, lateInsert }) => {
+		const { env, outbox } = setup()
+		mocks.dispatchAdminPackageSubscriptionEvent.mockResolvedValue([
+			{ status: 200, body: {} },
+		])
+		const optIn = () =>
+			recordMarketingConsentChange({
+				env,
+				stableUserId: id,
+				optedIn: true,
+				source: 'admin',
+				occurredAt: now.toISOString(),
+				now,
+			})
+		if (!lateInsert) await optIn()
+		const at = new Date(now.getTime() + delayMs).toISOString()
+		const saved = await setMarketingOptIn({
+			db: env.APP_DB,
+			stable_user_id: id,
+			opted_in: false,
+			source: 'admin',
+			occurred_at: at,
+		})
+		expect(saved.opted_in).toBe(false)
+		await recordMarketingConsentChange({
+			env,
+			stableUserId: id,
+			optedIn: false,
+			source: 'admin',
+			occurredAt: at,
+			now,
+		})
+		const newer = outbox().find((row) => row.opted_in === 0)!
+		await expect(
+			deliverMarketingConsentOutboxRow({ env, outboxId: newer.id }),
+		).resolves.toEqual({ delivered: 1 })
+		if (lateInsert) await optIn()
+		const retry = outbox().find((row) => row.opted_in === 1)
+		if (retry)
+			await deliverMarketingConsentOutboxRow({ env, outboxId: retry.id })
+		expect(mocks.dispatchAdminPackageSubscriptionEvent).toHaveBeenCalledTimes(1)
+		expect(outbox()).toEqual([])
+	},
+)
+
+test('current choice survives a late conflicting event at the same time', async () => {
+	const { env, outbox } = setup()
+	mocks.dispatchAdminPackageSubscriptionEvent.mockResolvedValue([
+		{ status: 200, body: {} },
+	])
+	for (const optedIn of [true, false]) {
+		await recordMarketingConsentChange({
+			env,
+			stableUserId: signupId,
+			optedIn,
+			source: 'admin',
+			occurredAt: now.toISOString(),
+			now,
+		})
+	}
+	for (const row of outbox().sort(
+		(a, b) => Number(b.opted_in) - Number(a.opted_in),
+	)) {
+		await deliverMarketingConsentOutboxRow({ env, outboxId: row.id })
+	}
+	expect(mocks.dispatchAdminPackageSubscriptionEvent).toHaveBeenCalledTimes(1)
+	const [event] = mocks.dispatchAdminPackageSubscriptionEvent.mock.calls[0] as [
+		Dispatch,
+	]
+	expect(event.getParams()).toMatchObject({ consent: { opted_in: true } })
 	expect(outbox()).toEqual([])
 })
 
