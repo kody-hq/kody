@@ -9,12 +9,13 @@ const srcDir = path.resolve(import.meta.dirname)
  * Entrypoints left bare on purpose. Their RPC throws are caller-facing
  * results for sandboxed user code (host denials, missing credentials,
  * undeclared capabilities), so wrapping would page on user mistakes.
- * `PackageAppWorker`, `WorkbookEngineEntrypoint`, and
+ * `OrgHost`, `PackageAppWorker`, `WorkbookEngineEntrypoint`, and
  * `PresentationEngineEntrypoint` are prebuilt into Dynamic Workers
  * (`globalOutbound: null`), where the host's Sentry is not available.
  */
 const bareEntrypointAllowlist = new Map([
 	['mcp/fetch-gateway.ts', 'KodyFetchGateway'],
+	['org-host/worker.ts', 'OrgHost'],
 	['package-runtime/package-app-bridge.ts', 'PackageAppRuntimeBridgeRpc'],
 	['package-runtime/package-app-worker/entry.ts', 'PackageAppWorker'],
 	['files/workbook-engine-worker.ts', 'WorkbookEngineEntrypoint'],
