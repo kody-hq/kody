@@ -2650,108 +2650,80 @@ html.is-settled {
 	outline-offset: 3px;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-	html.js .landing-testimonials-marquee {
-		width: 100vw;
-		max-width: 100vw;
-		margin-inline: calc(50% - 50vw);
-	}
-
-	html.js .landing-testimonials-fade {
-		overflow: hidden;
-		padding-block: 0.4rem;
-		touch-action: pan-y;
-		mask-image: linear-gradient(
-			to right,
-			transparent,
-			#000 clamp(1.5rem, 6vw, 4rem),
-			#000 calc(100% - clamp(1.5rem, 6vw, 4rem)),
-			transparent
-		);
-		-webkit-mask-image: linear-gradient(
-			to right,
-			transparent,
-			#000 clamp(1.5rem, 6vw, 4rem),
-			#000 calc(100% - clamp(1.5rem, 6vw, 4rem)),
-			transparent
-		);
-	}
-
-	html.js .landing-testimonials-track {
-		flex-direction: row;
-		align-items: stretch;
-		width: max-content;
-		gap: var(--lane-gap);
-	}
-
-	html.js .landing-testimonials-track.is-virtual {
-		display: grid;
-		grid-template: 1fr / 1fr;
-		align-items: stretch;
-		width: 100%;
-		gap: 0;
-	}
-
-	html.js .landing-testimonial-card {
-		display: flex;
-		flex-direction: column;
-		flex: 0 0 min(32rem, 82vw);
-		width: min(32rem, 82vw);
-		will-change: transform;
-	}
-
-	html.js .landing-testimonials-track.is-virtual .landing-testimonial-card {
-		grid-area: 1 / 1;
-		justify-self: start;
-		flex: none;
-		transform: translateX(
-			calc(var(--lane-index) * (min(32rem, 82vw) + var(--lane-gap)))
-		);
-	}
-
-	/* Keep parked cards in grid sizing without painting them. */
-	html.js
-		.landing-testimonials-track.is-virtual
-		.landing-testimonial-card[hidden] {
-		visibility: hidden;
-	}
-
-	html.js .landing-testimonial-person {
-		margin-top: auto;
-		padding-top: 1.35rem;
-	}
+.landing-testimonials-marquee[data-mode] .landing-testimonials-nav {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.75rem;
+	margin: 0 0 1rem;
 }
 
-@media (prefers-reduced-motion: reduce) {
-	html.js .landing-testimonials-track {
-		gap: 0;
-	}
+.landing-testimonials-nav-button svg {
+	display: block;
+	width: 1.15rem;
+	height: 1.15rem;
+}
 
-	html.js .landing-testimonial-card {
-		display: none;
-	}
+.landing-testimonials-toggle {
+	min-width: 5.75rem;
+}
 
-	html.js .landing-testimonial-card.is-active,
-	html.js
-		.landing-testimonials-track:not(:has(.landing-testimonial-card.is-active))
-		.landing-testimonial-card:first-child {
-		display: flex;
-		flex-direction: column;
-	}
+.landing-testimonials-marquee[data-mode='manual'] .landing-testimonials-toggle,
+.landing-testimonial-card[hidden] {
+	display: none;
+}
 
-	html.js .landing-testimonials-nav {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 0.75rem;
-		margin: 0 0 1rem;
-	}
+.landing-testimonials-marquee[data-mode] .landing-testimonials-track {
+	gap: 0;
+}
 
-	html.js .landing-testimonials-nav-button svg {
-		display: block;
-		width: 1.15rem;
-		height: 1.15rem;
-	}
+.landing-testimonials-marquee[data-mode]
+	.landing-testimonial-card:not([hidden]) {
+	display: flex;
+	flex-direction: column;
+}
+
+.landing-testimonials-marquee[data-mode='motion'] {
+	width: 100vw;
+	max-width: 100vw;
+	margin-inline: calc(50% - 50vw);
+}
+
+.landing-testimonials-marquee[data-mode='motion'] .landing-testimonials-fade {
+	overflow: clip;
+	padding-block: 0.4rem;
+	touch-action: pan-y pinch-zoom;
+	mask-image: linear-gradient(
+		to right,
+		transparent,
+		#000 clamp(1.5rem, 6vw, 4rem),
+		#000 calc(100% - clamp(1.5rem, 6vw, 4rem)),
+		transparent
+	);
+	-webkit-mask-image: linear-gradient(
+		to right,
+		transparent,
+		#000 clamp(1.5rem, 6vw, 4rem),
+		#000 calc(100% - clamp(1.5rem, 6vw, 4rem)),
+		transparent
+	);
+}
+
+.landing-testimonials-marquee[data-mode='motion'] .landing-testimonials-track {
+	display: grid;
+	grid-template: 1fr / 1fr;
+}
+
+.landing-testimonials-marquee[data-mode='motion'] .landing-testimonial-card {
+	grid-area: 1 / 1;
+	justify-self: start;
+	width: min(32rem, 82vw);
+	will-change: transform;
+}
+
+.landing-testimonials-marquee[data-mode='motion'] .landing-testimonial-person {
+	margin-top: auto;
+	padding-top: 1.35rem;
 }
 
 .landing-ecosystem {

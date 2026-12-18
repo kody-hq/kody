@@ -1,0 +1,183 @@
+import {
+	expect,
+	test,
+	waitForClientHydration,
+	type Page,
+} from './playwright-utils.ts'
+
+test.use({ viewport: { width: 390, height: 844 } })
+
+async function openTestimonials(
+	page: Page,
+	reducedMotion: 'no-preference' | 'reduce',
+) {
+	await page.emulateMedia({ reducedMotion })
+	await page.goto('/')
+	await waitForClientHydration(page)
+	const carousel = page.getByRole('group', { name: 'Testimonials' })
+	await carousel.scrollIntoViewIfNeeded()
+	return {
+		carousel,
+		cards: carousel.getByRole('article'),
+		previous: carousel.getByRole('button', { name: 'Previous testimonial' }),
+		next: carousel.getByRole('button', { name: 'Next testimonial' }),
+		pause: carousel.getByRole('button', { name: 'Pause testimonials' }),
+		resume: carousel.getByRole('button', { name: 'Resume testimonials' }),
+	}
+}
+
+test('tabbing through the moving testimonials brings every original link into view and stops rotation', async ({
+	page,
+}) => {
+	const { carousel, cards, next, resume, pause } = await openTestimonials(
+		page,
+		'no-preference',
+	)
+	await expect(cards).toHaveCount(8)
+	await expect(pause).toBeVisible()
+	await next.focus()
+	await expect(resume).toBeVisible()
+	const links = cards.getByRole('link')
+	await expect(links).toHaveCount(12)
+	for (const link of await links.all()) {
+		await page.keyboard.press('Tab')
+		await expect(link).toBeFocused()
+		await expect(link).toBeInViewport({ ratio: 1 })
+	}
+	await page.keyboard.press('Tab')
+	await expect(carousel.locator(':focus')).toHaveCount(0)
+	await expect(resume).toBeVisible()
+
+	await resume.click()
+	await expect(pause).toBeVisible()
+	const last = cards.last()
+	const transform = () => last.evaluate((card) => card.style.transform)
+	const start = await transform()
+	await expect.poll(transform).not.toBe(start)
+	await pause.click()
+	await expect(resume).toBeVisible()
+	const stopped = await transform()
+	await page.evaluate(
+		() =>
+			new Promise<void>((resolve) =>
+				requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+			),
+	)
+	expect(await transform()).toBe(stopped)
+})
+
+test('keyboard navigation keeps the selected testimonial and focus across motion changes', async ({
+	page,
+}) => {
+	const { carousel, cards, previous, next, resume } = await openTestimonials(
+		page,
+		'reduce',
+	)
+	await expect(carousel.getByRole('button')).toHaveCount(2)
+	await previous.focus()
+	for (let i = 8; i > 0; i--) {
+		await page.keyboard.press('Enter')
+		await expect(previous).toBeFocused()
+		await expect(cards).toHaveAccessibleName(`Testimonial ${i} of 8`)
+		await expect(cards.getByRole('link').first()).toBeVisible()
+	}
+	await next.press('Space')
+	await expect(carousel.getByRole('status')).toContainText('Testimonial 2 of 8')
+	await page.keyboard.press('Tab')
+	const second = carousel
+		.getByRole('article', { name: 'Testimonial 2 of 8' })
+		.getByRole('link')
+		.first()
+	await expect(second).toBeFocused()
+	await page.emulateMedia({ reducedMotion: 'no-preference' })
+	await expect(resume).toBeVisible()
+	await expect(second).toBeFocused()
+	await expect(second).toBeInViewport({ ratio: 1 })
+	await page.keyboard.press('ArrowRight')
+	const third = carousel
+		.getByRole('article', { name: 'Testimonial 3 of 8' })
+		.getByRole('link')
+		.first()
+	await expect(third).toBeFocused()
+	await page.emulateMedia({ reducedMotion: 'reduce' })
+	await expect(cards).toHaveCount(1)
+	await expect(third).toBeFocused()
+	await page.keyboard.press('ArrowLeft')
+	await expect(second).toBeFocused()
+
+	await page.emulateMedia({ reducedMotion: 'no-preference' })
+	await expect(resume).toBeVisible()
+	await next.press('Enter')
+	await page.keyboard.press('Tab')
+	await expect(third).toBeFocused()
+	await previous.press('Enter')
+	await resume.focus()
+	await page.emulateMedia({ reducedMotion: 'reduce' })
+	await expect(previous).toBeFocused()
+	await next.press('Enter')
+	await expect(cards).toHaveAccessibleName('Testimonial 3 of 8')
+})
+
+test.describe('touch navigation', () => {
+	test.use({ hasTouch: true, isMobile: true })
+
+	test('a horizontal swipe leaves Next ready for the first tap', async ({
+		page,
+	}) => {
+		const { carousel, cards, next, resume } = await openTestimonials(
+			page,
+			'no-preference',
+		)
+		await next.focus()
+		const strip = carousel.locator('.landing-testimonials-fade')
+		const box = await strip.boundingBox()
+		if (!box) throw new Error('Missing testimonial strip')
+		const positions = () =>
+			cards.evaluateAll((items) =>
+				items.map((item) => item.getBoundingClientRect().x),
+			)
+		const start = await positions()
+		// Playwright's touchscreen supports taps only. Send a real swipe so the
+		// browser also decides whether the following tap should dispatch a click.
+		const client = await page.context().newCDPSession(page)
+		const point = (fraction: number) => ({
+			x: box.x + box.width * fraction,
+			y: box.y + box.height / 2,
+		})
+		await client.send('Input.dispatchTouchEvent', {
+			type: 'touchStart',
+			touchPoints: [point(0.75)],
+		})
+		for (const fraction of [0.65, 0.5, 0.35, 0.2]) {
+			await client.send('Input.dispatchTouchEvent', {
+				type: 'touchMove',
+				touchPoints: [point(fraction)],
+			})
+		}
+		await client.send('Input.dispatchTouchEvent', {
+			type: 'touchEnd',
+			touchPoints: [],
+		})
+		expect(await positions()).not.toEqual(start)
+		await next.tap()
+		await expect(carousel.getByRole('status')).toContainText('Testimonial ')
+		await expect(resume).toBeVisible()
+		await client.detach()
+	})
+})
+
+test.describe('without JavaScript', () => {
+	test.use({ javaScriptEnabled: false })
+	test('shows the full list of testimonials without inactive controls', async ({
+		page,
+	}) => {
+		await page.goto('/')
+		const section = page.getByRole('region', {
+			name: 'What early builders say',
+		})
+		await expect(section.getByRole('button')).toHaveCount(0)
+		await expect(section.getByRole('article')).toHaveCount(8)
+		await expect(section.getByRole('link')).toHaveCount(12)
+		await expect(section.getByRole('article').last()).toBeVisible()
+	})
+})
