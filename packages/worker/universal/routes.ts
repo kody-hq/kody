@@ -628,6 +628,13 @@ export const routes = {
 	account: { href: () => '/account' },
 	accountSecurity: { href: () => '/account/security' },
 	accountNotifications: { href: () => '/account/notifications' },
+	accountFeedback: {
+		href: (options?: SearchOptions) => withSearch('/account/feedback', options),
+	},
+	accountFeedbackDetail: {
+		href: (params: { feedbackId: string }) =>
+			`/account/feedback/${segment(params.feedbackId)}`,
+	},
 	accountData: { href: () => '/account/data' },
 	accountOrganizations: { href: () => '/account/organizations' },
 	accountOrganizationsNew: { href: () => '/account/organizations/new' },

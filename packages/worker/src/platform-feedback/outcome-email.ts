@@ -156,6 +156,7 @@ export async function sendPlatformFeedbackOutcomeEmail(input: {
 
 	const email = buildPlatformFeedbackOutcomeEmail({
 		appBaseUrl: emailConfig.appBaseUrl,
+		feedbackId: input.feedback.id,
 		status: input.status,
 		summary: input.feedback.summary,
 		userMessage: input.userMessage,

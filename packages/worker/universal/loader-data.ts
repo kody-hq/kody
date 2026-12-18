@@ -3217,7 +3217,7 @@ export type AccountActivityRunListItem = {
 	entry: 'invoke' | 'code' | null
 	/** Stable LOADER worker id (UWD graph identity) from run metadata. */
 	workerId: string | null
-	/** Where the run finished: Kody cloud, an execution context, or CLI --local. */
+	/** Where the run finished: Kody cloud, an execution context, or Local CLI. */
 	ranOn: RunLocation
 	/**
 	 * Who started the run. Null for legacy rows (UI shows Unknown) or when

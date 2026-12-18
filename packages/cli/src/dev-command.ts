@@ -196,7 +196,7 @@ export async function runDevServe(input: {
 			message: `kody dev is already running for ${manifest.name} at ${registration.origin}${registration.basePath || '/'} (pid ${registration.pid}).`,
 			fix:
 				input.target === 'mock'
-					? `Reuse it (\`kody dev fetch <path>\` and \`kody execute --local --target mock\` attach automatically), or stop it with \`kill ${registration.pid}\`. A second mock server cannot share this package's local state.`
+					? `Reuse it (\`kody dev fetch <path>\` and \`kody execute --target mock\` attach automatically), or stop it with \`kill ${registration.pid}\`. A second mock server cannot share this package's local state.`
 					: `Reuse it (\`kody dev fetch <path>\` attaches automatically), stop it with \`kill ${registration.pid}\`, or pass --port to start a second server.`,
 		})
 	}

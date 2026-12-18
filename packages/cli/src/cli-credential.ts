@@ -253,7 +253,7 @@ export function describeCliCredential(
 
 /** Commands that use the resolved credential (for whoami/login notices). */
 export const callPurposeCommands =
-	'api, package, execute --local, context, daemon, dev, search, cloud execute, and git'
+	'api, package, execute, context, daemon, dev, search, cloud execute, and git'
 export const sessionPurposeCommands = callPurposeCommands
 
 const resignInHint =

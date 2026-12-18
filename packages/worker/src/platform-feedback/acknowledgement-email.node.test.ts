@@ -94,6 +94,7 @@ function createUsersAndFeedbackDb() {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			username TEXT NOT NULL UNIQUE,
 			email TEXT NOT NULL UNIQUE,
+			email_verified_at TEXT,
 			password_hash TEXT NOT NULL DEFAULT 'x',
 			stable_user_id TEXT NOT NULL UNIQUE,
 			personal_org_id TEXT,
@@ -114,6 +115,7 @@ function seedUser(
 	input: {
 		stableUserId: string
 		email?: string
+		emailVerifiedAt?: string
 		suspendedAt?: string | null
 		emailOutboundPausedAt?: string | null
 		deletedAt?: string | null
@@ -122,14 +124,15 @@ function seedUser(
 	sqlite
 		.prepare(
 			`INSERT INTO users (
-				username, email, password_hash, stable_user_id,
+				username, email, password_hash, stable_user_id, email_verified_at,
 				suspended_at, deleted_at
-			) VALUES (?, ?, 'x', ?, ?, ?)`,
+			) VALUES (?, ?, 'x', ?, ?, ?, ?)`,
 		)
 		.run(
 			input.stableUserId,
 			input.email ?? `${input.stableUserId}@example.com`,
 			input.stableUserId,
+			input.emailVerifiedAt ?? null,
 			input.suspendedAt ?? null,
 			input.deletedAt ?? null,
 		)
@@ -406,6 +409,7 @@ test('meta submit and billing cancellation both send one acknowledgement through
 	seedUser(sqlite, {
 		stableUserId: ownerIdFromStored('user-meta'),
 		email: 'meta@example.com',
+		emailVerifiedAt: '2026-07-19T00:00:00.000Z',
 	})
 	seedUser(sqlite, {
 		stableUserId: ownerIdFromStored('stable-ada'),
@@ -455,6 +459,10 @@ test('meta submit and billing cancellation both send one acknowledgement through
 	expect(sent[0]?.subject).toContain('got your')
 	expect(sent[0]?.text).toContain(metaResult.feedback_id)
 	expect(sent[0]?.text).toContain('metaPlatformFeedbackGet')
+	for (const body of [sent[0]?.html, sent[0]?.text]) {
+		expect(body).toContain('Title: Meta path acknowledgement')
+		expect(body).toContain('Submitted through metaPlatformFeedbackSubmit.')
+	}
 
 	// Re-processing the same feedback id does not send again.
 	queueBodies.push({ feedbackId: metaResult.feedback_id })
@@ -466,7 +474,7 @@ test('meta submit and billing cancellation both send one acknowledgement through
 		userId: 9,
 		username: 'ada',
 		email: 'ada@example.com',
-		emailVerified: true,
+		emailVerified: false,
 		emailVerificationDelivery: null,
 		displayName: 'ada',
 		roles: ['user'],
@@ -506,4 +514,11 @@ test('meta submit and billing cancellation both send one acknowledgement through
 	expect(sent).toHaveLength(2)
 	expect(sent[1]?.to).toBe('ada@example.com')
 	expect(sent[1]?.text).toContain('metaPlatformFeedbackGet')
+	for (const body of [sent[1]?.html, sent[1]?.text]) {
+		expect(body).toContain('https://kody.codes/account/feedback/')
+		expect(body).not.toContain('Subscription cancellation feedback')
+		expect(body).not.toContain(
+			'Leaving because acknowledgement coverage matters.',
+		)
+	}
 })

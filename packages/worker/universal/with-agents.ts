@@ -448,7 +448,7 @@ export const withAgents = [
 				code: buildKodyCliLoginCommand(mcpUrl),
 			},
 			{
-				text: 'Instinct can then use Kody from the CLI: kody search finds what your account can do, and kody execute --local runs it with your connected accounts, without Instinct seeing a key.',
+				text: 'Instinct can then use Kody from the CLI: kody search finds what your account can do, and kody execute runs it with your connected accounts, without Instinct seeing a key.',
 				code: 'kody search "what can you do"',
 			},
 		],

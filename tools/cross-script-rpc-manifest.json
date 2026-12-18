@@ -3832,7 +3832,7 @@
 			"export type PresentationSession = PresentationPosition & {\n    id: string;\n    presenterId: string;\n    revisionId: string;\n    startedAt: number;\n    lastSeenAt: number;\n    mediaObservedAt?: number;\n    endedAt?: number;\n    invitationHash?: string;\n    audienceData?: PresentationAudienceData;\n}; /* resolves: packages/worker/universal/presentation-session.ts:PresentationPosition, packages/worker/universal/workspace-presentation.ts:PresentationAudienceData */"
 		],
 		"packages/worker/universal/run-locations.ts:RunLocation": [
-			"export type RunLocation = {\n    kind: 'cloud';\n    id: 'cloud';\n    name: 'Kody cloud';\n} | {\n    kind: 'local';\n    id: 'local';\n    name: 'CLI --local';\n} | {\n    kind: 'context';\n    id: string;\n    name: string;\n};"
+			"export type RunLocation = {\n    kind: 'cloud';\n    id: 'cloud';\n    name: 'Kody cloud';\n} | {\n    kind: 'local';\n    id: 'local';\n    name: 'Local CLI';\n} | {\n    kind: 'context';\n    id: string;\n    name: string;\n};"
 		],
 		"packages/worker/universal/skill-metrics.ts:SkillReadChannel": [
 			"export type SkillReadChannel = 'skills-page' | 'mcp-resource' | 'search' | 'package-api' | 'package-file' | 'raw-file';"

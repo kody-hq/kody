@@ -2,7 +2,7 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 export type PlatformFeedbackSubmitterMailTarget = {
 	email: string
-	emailVerifiedAt?: string | null
+	emailVerifiedAt: string | null
 	suspendedAt: string | null
 	emailOutboundPausedAt: string | null
 }
@@ -32,7 +32,7 @@ export async function readPlatformFeedbackSubmitterMailTarget(input: {
 	if (!stableUserId) return null
 	const row = await input.db
 		.prepare(
-			`SELECT u.email, u.suspended_at, o.email_outbound_paused_at
+			`SELECT u.email, u.email_verified_at, u.suspended_at, o.email_outbound_paused_at
 			 FROM users u
 			 LEFT JOIN orgs o ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)${andLiveDeletedAtSql('o')}
 			 WHERE u.stable_user_id = ?${andLiveDeletedAtSql('u')}`,
@@ -40,12 +40,14 @@ export async function readPlatformFeedbackSubmitterMailTarget(input: {
 		.bind(stableUserId)
 		.first<{
 			email: string | null
+			email_verified_at: string | null
 			suspended_at: string | null
 			email_outbound_paused_at: string | null
 		}>()
 	if (!row) return null
 	return {
 		email: row.email?.trim() ?? '',
+		emailVerifiedAt: row.email_verified_at,
 		suspendedAt: row.suspended_at,
 		emailOutboundPausedAt: row.email_outbound_paused_at,
 	}
@@ -85,18 +87,9 @@ export async function readPlatformFeedbackSubmitterContact(input: {
 	db: D1Database
 	stableUserId: string
 }): Promise<PlatformFeedbackSubmitterContact> {
-	const target = await readPlatformFeedbackSubmitterMailTarget(input)
-	if (!target?.email) return describePlatformFeedbackSubmitterContact(target)
-	const verified = await input.db
-		.prepare(
-			`SELECT email_verified_at FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.stableUserId.trim())
-		.first<{ email_verified_at: string | null }>()
-	return describePlatformFeedbackSubmitterContact({
-		...target,
-		emailVerifiedAt: verified?.email_verified_at ?? null,
-	})
+	return describePlatformFeedbackSubmitterContact(
+		await readPlatformFeedbackSubmitterMailTarget(input),
+	)
 }
 
 export async function releasePlatformFeedbackEmailClaim(

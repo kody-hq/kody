@@ -1804,12 +1804,12 @@ test('executor maps secret errors, formats guidance, and truncates on UTF-8 boun
 	).toMatchObject({
 		kind: 'execution_timed_out',
 		nextStep: expect.stringContaining(
-			'npx -y @kodycodes/cli@latest execute --local --file <file>',
+			'npx -y @kodycodes/cli@latest execute --file <file>',
 		),
 		suggestedAction: { type: 'fix_code' },
 		alternativeAction: {
 			type: 'run_locally',
-			command: 'npx -y @kodycodes/cli@latest execute --local --file <file>',
+			command: 'npx -y @kodycodes/cli@latest execute --file <file>',
 			requires: ['node>=22.19', 'kody_cli_signed_in'],
 		},
 	})

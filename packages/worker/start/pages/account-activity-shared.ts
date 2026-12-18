@@ -30,7 +30,7 @@ export const activityErrorReviewPrompt = [
 export const activityRoute = createListDetailLinks('/account/activity')
 
 /**
- * Ran on filter choices: every location, Kody cloud, CLI --local, then each
+ * Ran on filter choices: every location, Kody cloud, Local CLI, then each
  * registered context. An unknown context id from the URL stays selectable.
  */
 export function activityRanOnOptions(
@@ -40,7 +40,7 @@ export function activityRanOnOptions(
 	const options = [
 		{ value: 'all', label: 'All locations' },
 		{ value: 'cloud', label: 'Kody cloud' },
-		{ value: 'local', label: 'CLI --local' },
+		{ value: 'local', label: 'Local CLI' },
 		...contexts.map((context) => ({ value: context.id, label: context.name })),
 	]
 	if (!options.some((option) => option.value === selected)) {

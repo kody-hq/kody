@@ -254,14 +254,13 @@ commented Cloudflare always-pass test values in `.env.example` are enough.
 
 ## Local Kody execute (CLI)
 
-Prefer `npx @kodycodes/cli execute --local` over hosted MCP `execute` for
-one-off modules and smoke tests, including static `kody:@...` imports. The
-workspace CLI builds `dist/bin.js` during `npm install`; use
-`npx @kodycodes/cli@latest` for the published build against production.
-Credentials: `cliCredentialBootstrap` or `kody login`; Cloud Agents without
-login may put a scoped `KODY_API_TOKEN` in environment secrets (never the
-prompt). Mint with `tokenCreate` only as a last resort. See
-[local CLI execute](../guides/local-execute.md),
+Prefer `npx @kodycodes/cli execute` over hosted MCP `execute` for one-off
+modules and smoke tests, including static `kody:@...` imports. The workspace CLI
+builds `dist/bin.js` during `npm install`; use `npx @kodycodes/cli@latest` for
+the published build against production. Credentials: `cliCredentialBootstrap` or
+`kody login`; Cloud Agents without login may put a scoped `KODY_API_TOKEN` in
+environment secrets (never the prompt). Mint with `tokenCreate` only as a last
+resort. See [local CLI execute](../guides/local-execute.md),
 [prefer-local-cli-execute](../../.agents/skills/prefer-local-cli-execute/SKILL.md),
 [Open API](../guides/open-api.md).
 
@@ -288,8 +287,8 @@ preview server keys are signed by the committed test root.
 A preview deploys the Open API edge as its own worker,
 `https://kody-pr-<n>-api.kody-a99.workers.dev`, next to the app origin
 `https://kody-pr-<n>.kody-a99.workers.dev`. The CLI (`auth bootstrap`,
-`execute --local`, `api`) needs that `-api` host. The app origin answers `/v1/*`
-with an HTML 404, so `auth bootstrap` against it fails with
+`execute`, `api`) needs that `-api` host. The app origin answers `/v1/*` with an
+HTML 404, so `auth bootstrap` against it fails with
 `Bootstrap redeem failed (HTTP 404)`. That 404 comes before redemption, so the
 code is still unused; retry it against the API host instead of minting a new
 one. `npm run control-kody -- preview --pr <n>` prints the host as `API:` plus

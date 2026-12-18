@@ -343,7 +343,7 @@ test('names an origin memory or CPU limit and echoes the ray id as the request i
 	expect(body.error.message).toMatch(/ran out of server memory or CPU time/)
 	expect(body.error.message).toContain('a retry can pass')
 	expect(body.error.message).not.toMatch(/temporarily unavailable/)
-	expect(body.error.message).not.toContain('kody execute --local')
+	expect(body.error.message).not.toContain('kody execute')
 })
 
 test.each(['/v1/execute', '/v1/execute/'])(
@@ -376,7 +376,7 @@ test.each(['/v1/execute', '/v1/execute/'])(
 		expect(body.error.message).toContain(
 			'https://kody.codes/docs/execution-contexts',
 		)
-		expect(body.error.message).toContain('kody execute --local')
+		expect(body.error.message).toContain('kody execute')
 		expect(body.error.message).toContain(
 			'https://kody.codes/docs/local-execute',
 		)

@@ -8,7 +8,7 @@ description: >
 ---
 
 ```bash
-npx @kodycodes/cli execute --local --org kody-ops \
+npx @kodycodes/cli execute --org kody-ops \
   --credential github=github-kody-bot \
   --code 'import run from "kody:@kody-ops/ship-pr/tick"; export default (p) => run(p)' \
   --params '{

@@ -643,6 +643,7 @@ test('KODY_API_TOKEN wins for execute over an expired login', async () => {
 		async ({ authHeaders, capture }) => {
 			const execute = await capture([
 				'execute',
+				'--remote',
 				'--code',
 				'export default () => 1',
 			])

@@ -448,7 +448,7 @@ function localKodyStartError(error: unknown, manifest: KodyPackageManifest) {
 		code: 'dev_state_in_use',
 		message: `Local Kody for ${manifest.name} is already open in process ${String(inUse.ownerPid)} (a \`kody dev --target mock\` or another mock execute for this package), and its local state can only be open once.`,
 		where: String(inUse.stateDir),
-		fix: `Wait for that process to finish starting or exit, then retry: \`kody execute --local --target mock\` attaches to a running \`kody dev --target mock\` once it is listening. Or stop it with \`kill ${String(inUse.ownerPid)}\`.`,
+		fix: `Wait for that process to finish starting or exit, then retry: \`kody execute --target mock\` attaches to a running \`kody dev --target mock\` once it is listening. Or stop it with \`kill ${String(inUse.ownerPid)}\`.`,
 		target: 'mock',
 	})
 }
@@ -530,7 +530,7 @@ export function createLocalKodyUpstream(input: {
 	const savedIds = new Map<string, string>()
 	const savedHashes = new Map<string, string>()
 	let watchPaths: ReadonlyArray<string> = []
-	// The same capability proxy `kody execute --local` uses, so each call runs
+	// The same capability proxy `kody execute` uses, so each call runs
 	// the real capability handler on the local stack.
 	const call = async (operation: string, args: unknown): Promise<unknown> => {
 		for (let attempt = 0; ; attempt++) {
@@ -804,7 +804,7 @@ export function createLocalKodyUpstream(input: {
 				}
 				return tree
 			}
-			// The same dep map `kody execute --local` binds from: each mapped dep
+			// The same dep map `kody execute` binds from: each mapped dep
 			// is saved under its mapped name before anything that imports it.
 			const deps = await listMappedLocalDeps({
 				selfManifest: input.manifest,

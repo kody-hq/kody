@@ -78,7 +78,10 @@ import {
 } from './mock/mock-fetch-gateway.js'
 import { redact } from './redact.js'
 import type { ToolCallResult } from './tool-result.js'
-import { ensureWorkerdBinary } from './workerd-binary.js'
+import {
+	ensureExecuteWorkerdBinary,
+	WorkerdEnvironmentError,
+} from './workerd-binary.js'
 import { raiseSignal } from './process-tree.js'
 import type { PackageGraphCacheSlot } from './execution-context/package-graph-cache.js'
 import type { LocalWorkerTracker } from './execution-context/worker-tracker.js'
@@ -198,7 +201,7 @@ let workerdAcquisition: Promise<string> | undefined
 
 /** One in-flight workerd download per process, so a retry after a cancel reuses it. */
 function acquireWorkerdBinary(onStatus: LocalExecuteInput['onStatus']) {
-	workerdAcquisition ??= ensureWorkerdBinary({
+	workerdAcquisition ??= ensureExecuteWorkerdBinary({
 		onDownload: (url) =>
 			onStatus?.(`Downloading workerd for local execute from ${url}…`),
 	}).finally(() => {
@@ -801,7 +804,7 @@ function watchWorkerd(child: ChildProcess) {
 			let buffered = ''
 			const timer = setTimeout(() => {
 				reject(
-					new Error(
+					new WorkerdEnvironmentError(
 						`workerd did not start within ${workerdStartTimeoutMs / 1000}s.${stderr()}`,
 					),
 				)
@@ -818,7 +821,12 @@ function watchWorkerd(child: ChildProcess) {
 			})
 			child.once('error', (error) => {
 				clearTimeout(timer)
-				reject(new Error(`Could not start workerd: ${error.message}`))
+				reject(
+					new WorkerdEnvironmentError(
+						`Could not start workerd: ${error.message}`,
+						{ cause: error },
+					),
+				)
 			})
 			void exited.then((exitDetail) => {
 				clearTimeout(timer)

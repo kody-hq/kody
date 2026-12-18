@@ -106,6 +106,12 @@ const accountRailItems: Array<AccountRailItem> = [
 		icon: 'announcement',
 	},
 	{
+		href: routes.accountFeedback.href(),
+		id: 'feedback',
+		label: 'Feedback',
+		icon: 'message',
+	},
+	{
 		href: routes.accountOrganizations.href(),
 		id: 'organizations',
 		label: 'Organizations',

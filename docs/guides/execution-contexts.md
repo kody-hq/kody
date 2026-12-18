@@ -249,9 +249,8 @@ is in the OS trust store (Keychain on macOS, the Windows certificate store, or
 `/etc/ssl` on Linux), run `kody daemon env set NODE_OPTIONS=--use-system-ca`
 (Node 22.15+). Otherwise point `NODE_EXTRA_CA_CERTS` at a PEM file with the CA.
 The daemon trusts the same CAs as Node for both its own Kody connection and the
-fetches runs make. For `kody execute --local`, set the same variable in your
-shell. An expired or wrong-host certificate has to be fixed on the server or
-proxy.
+fetches runs make. For local CLI runs, set the same variable in your shell. An
+expired or wrong-host certificate has to be fixed on the server or proxy.
 
 Revoking a context stops its daemon for good: it does not reconnect, and the
 service disables itself instead of restarting. Remove the leftover service with

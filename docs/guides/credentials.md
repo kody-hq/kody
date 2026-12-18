@@ -383,7 +383,9 @@ fixed. A 401 triggers one refresh/retry.
 
 Add the server to the org, declare `kind: "mcp"`, and set provider with
 `credentialUpdate` for matching. Call
-`(await credential('linear')).callTool('create_issue', { title, teamId })`.
+`(await credential('linear')).callTool('create_issue', { title, teamId })`. The
+same slot covers literal `kody.mcp.<server>.<tool>(input)` calls if the slot key
+matches the server name.
 
 ### URL
 
@@ -710,10 +712,10 @@ works only for you in that org and does not replace its shared connection.
 
 ## Large bodies on local execute
 
-`kody execute --local` accepts strings, buffers/views, Blobs, and streams.
-Binary and streams use backpressure; other bodies up to 3 MiB use JSON, larger
-ones stream. Limits: 100 MiB, five minutes total, and 60 seconds idle. Read or
-cancel with `response.body?.cancel()`.
+`kody execute` accepts strings, buffers/views, Blobs, and streams. Binary and
+streams use backpressure; other bodies up to 3 MiB use JSON, larger ones stream.
+Limits: 100 MiB, five minutes total, and 60 seconds idle. Read or cancel with
+`response.body?.cancel()`.
 
 HTTP statuses return `Response`, including manual 308 with `Location` and
 `Range`. OAuth replays a 401 once for in-memory bodies. Streams do not replay;

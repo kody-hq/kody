@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { createCredentialClientRuntimeSource } from './execute-modules/credential-client-source.ts'
 import { createRuntimeHelperPreludes } from './runtime-helper-manifest.ts'
 
 test('packageSecrets prelude reads the run package id from evaluate invocation', () => {
@@ -93,7 +94,7 @@ test('an imported package reuses its opened credential clients for the run', asy
 	}
 	const runtimeFor = new Function(
 		'__kodyCallDispatcher',
-		`${prelude}; return __kodyCredentialRuntimeFor;`,
+		`${createCredentialClientRuntimeSource()}\n${prelude}; return __kodyCredentialRuntimeFor;`,
 	)(dispatch) as (
 		packageId: string,
 		call?: (name: string, args: unknown) => unknown,

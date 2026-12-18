@@ -62,7 +62,10 @@ import {
 import { redact } from './redact.js'
 import type { KodyTarget } from './target.js'
 import type { ToolCallResult } from './tool-result.js'
-import { ensureWorkerdBinary } from './workerd-binary.js'
+import {
+	ensureExecuteWorkerdBinary,
+	WorkerdEnvironmentError,
+} from './workerd-binary.js'
 
 export type LocalPackageRunInput = {
 	modulePath: string
@@ -120,7 +123,7 @@ export async function runLocalPackageModule(
 
 	const workerdPath =
 		input.workerdPath ??
-		(await ensureWorkerdBinary({
+		(await ensureExecuteWorkerdBinary({
 			onDownload: (url) => input.onStatus?.(`Downloading workerd from ${url}…`),
 		}))
 
@@ -575,7 +578,7 @@ function watchWorkerd(child: ChildProcess) {
 			let buffered = ''
 			const timer = setTimeout(() => {
 				reject(
-					new Error(
+					new WorkerdEnvironmentError(
 						`workerd did not start within ${workerdStartTimeoutMs / 1000}s.${stderr()}`,
 					),
 				)
@@ -592,7 +595,12 @@ function watchWorkerd(child: ChildProcess) {
 			})
 			child.once('error', (error) => {
 				clearTimeout(timer)
-				reject(new Error(`Could not start workerd: ${error.message}`))
+				reject(
+					new WorkerdEnvironmentError(
+						`Could not start workerd: ${error.message}`,
+						{ cause: error },
+					),
+				)
 			})
 			void exited.then((exitDetail) => {
 				clearTimeout(timer)

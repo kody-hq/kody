@@ -154,6 +154,9 @@ test('createStubSavedPackage rejects invalid kody ids and registers stubs for pe
 	expect(syncedFiles['AGENTS.md']).toContain('commit, push, then')
 	expect(syncedFiles['AGENTS.md']).toContain('refuse unpublished HEAD')
 	expect(syncedFiles['AGENTS.md']).toContain(
+		'npx @kodycodes/cli@latest execute',
+	)
+	expect(syncedFiles['AGENTS.md']).toContain(
 		'Do not assume every agent can run the CLI.',
 	)
 	expect(mockModule.insertSavedPackage).toHaveBeenCalledWith(

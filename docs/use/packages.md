@@ -216,9 +216,22 @@ accepts only fetch-capable kinds (Key, OAuth, or login). Declare
 signing works with either a Key or a signing credential. A signing slot can
 satisfy the declaration check for `secretJwtSign` and legacy secret references,
 but both look up a stored Key (`kind: "secret"`), not a signing credential.
-Literal `kody.mcp.SERVER` calls and `integrationTokenRefresh` may use only a
-declared server or integration name. Slots its imports declare count too. A
-limited package cannot use `credential.named()`.
+Slots that imports declare count too. `integrationTokenRefresh` may use only a
+declared integration name. A limited package cannot use `credential.named()`.
+
+A literal call like `kody.mcp.home.court_get_status(input)` needs a
+`kody.credentials` slot keyed by the server name, `home`. The declaration check
+accepts any slot kind except `secret-provider`; use `kind: "mcp"` for a server.
+
+```json
+{
+	"kody": {
+		"credentials": {
+			"home": { "kind": "mcp", "description": "Read court status." }
+		}
+	}
+}
+```
 
 An unstamped package is limited to declared needs too, except when its author
 runs it in their personal org and it is neither an unadopted Community fork nor
@@ -274,10 +287,10 @@ await resend.fetch('/emails', { method: 'POST', body: JSON.stringify(email) })
   [shared packages for many accounts](../guides/shared-packages.md)). A pick
   with no provider opens with a `hint` to set one. A pick grants nothing; it
   chooses only among credentials you can Use.
-- A client works only in the run that opened it. Under `kody execute --local`,
-  published `kody:@…` modules and ad hoc / unpublished `--code` / `--file`
-  modules both use `credential` / `credentials` from `kody:runtime` with the
-  same CapabilityProxy resolution and gateway placement as hosted (secret values
+- A client works only in the run that opened it. Under `kody execute`, published
+  `kody:@…` modules and ad hoc / unpublished `--code` / `--file` modules both
+  use `credential` / `credentials` from `kody:runtime` with the same
+  CapabilityProxy resolution and gateway placement as hosted (secret values
   never enter local workerd). A CLI whose host `kody:runtime` does not export
   `credential` / `credentials` fails at import time — upgrade `@kodycodes/cli`.
   See the
@@ -542,8 +555,8 @@ plus Kody's). A write past a limit stores nothing.
 
 Keep values well under 8 MiB (split JSON across rows or keys; bind parameters
 instead of inlining). Plan limits count every bucket, job and open repo session.
-HTTP calls (`storageQuery` over `/v1`, `kody execute --local`) cap bodies at 5
-MiB (`Request body exceeds 5242880 bytes.`). The local mock (`--target mock`,
+HTTP calls (`storageQuery` over `/v1`, `kody execute`) cap bodies at 5 MiB
+(`Request body exceeds 5242880 bytes.`). The local mock (`--target mock`,
 `kody dev`) uses Node SQLite without DO value, statement or parameter limits, so
 test large writes hosted.
 

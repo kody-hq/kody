@@ -1,9 +1,9 @@
 ---
 name: kody
 description: >
-  Install and bootstrap the Kody CLI, then prefer `execute --local` when Node
-  and a shell are available. Use when the person mentions Kody or wants local
-  execute instead of hosted Worker compute days.
+  Install and bootstrap the Kody CLI, then prefer `execute` when Node and a
+  shell are available. Use when the person mentions Kody or wants local execute
+  instead of hosted Worker compute days.
 ---
 
 # Kody CLI
@@ -17,7 +17,7 @@ Index (with digests): https://kody.codes/.well-known/agent-skills/index.json
 
 ```bash
 npx -y @kodycodes/cli@latest skill install
-npx -y @kodycodes/cli@latest execute --local --code 'import { kody } from "kody:runtime"; export default async function main() { return await kody.metaGetCurrentUser({}) }'
+npx -y @kodycodes/cli@latest execute --code 'import { kody } from "kody:runtime"; export default async function main() { return await kody.metaGetCurrentUser({}) }'
 ```
 
 On MCP, call `api` with `operationId: "cliCredentialBootstrap"` and run the

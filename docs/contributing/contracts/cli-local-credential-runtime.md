@@ -2,9 +2,9 @@
 
 Contract for `@kodycodes/cli` (`packages/cli`) so ad hoc and unpublished package
 code can `import { credential, credentials } from 'kody:runtime'` under
-`execute --local` with the same resolution and security as hosted execute (ADR
-0068). Host `kody:runtime` lives in `packages/cli/src/local-runtime-source.ts`
-(and `package-local-runtime-source.ts` for package checkouts).
+`execute` with the same resolution and security as hosted execute (ADR 0068).
+Host `kody:runtime` lives in `packages/cli/src/local-runtime-source.ts` (and
+`package-local-runtime-source.ts` for package checkouts).
 
 Origin:
 

@@ -37,7 +37,7 @@ export type ResolveScopedApiTokenInput = {
 
 /**
  * Scoped Open API / CapabilityProxy token (`kody_at_…`). Same source for
- * `execute --local`, token-only cloud execute, and Open API search/whoami.
+ * local execute, remote execute, and Open API search/whoami.
  */
 export function readApiToken(
 	values: { token?: string } = {},
@@ -297,7 +297,7 @@ export function insufficientScopeMessage(
 		/** Credential that was sent; defaults to the one this process resolved. */
 		credential?: CliCredential | null
 		/**
-		 * The denial came from `execute --local`: widen the replacement scopes
+		 * The denial came from local execute: widen the replacement scopes
 		 * to every local-execute scope so one remint covers the module graph.
 		 */
 		localExecute?: boolean
@@ -398,7 +398,7 @@ function readStringList(value: unknown): Array<string> | null {
 }
 
 export function featureDisabledMessage(): string {
-	return 'Kody returned feature_disabled: CapabilityProxy is not enabled for this Kody account (feature flag `local-execute`). `execute --local` and token-auth cloud execute both stop here; minting another token does not bypass the flag. Browser `kody login` can still run cloud execute over MCP.'
+	return 'Kody returned feature_disabled: CapabilityProxy is not enabled for this Kody account (feature flag `local-execute`). Local execute and token-auth remote execute both stop here; minting another token does not bypass the flag. Browser `kody login` can still run cloud execute over MCP.'
 }
 
 export function requireApiToken(

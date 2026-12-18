@@ -6,7 +6,7 @@
 
 /** What an agent runs instead when hosted execute cannot bundle a module. */
 export const executeLocallyCommand =
-	'npx -y @kodycodes/cli@latest execute --local --file <file>'
+	'npx -y @kodycodes/cli@latest execute --file <file>'
 
 const executeBundleResourceLimitMessagePrefix =
 	'This code and its imports are too large to bundle on Kody cloud'

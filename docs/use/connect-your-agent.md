@@ -78,7 +78,7 @@ same installation instructions even for already connected hosts.
 - **Instinct:** It does not have native MCP. Ask it to install
   `npm install -g @kodycodes/cli` (Node ≥22.19), run `kody login --device`, and
   send you the link and code. Check the code before approving. Use `kody search`
-  and `kody execute --local`.
+  and `kody execute`.
 - **Open WebUI:** Use Streamable HTTP with **OAuth 2.1** (dynamic) first.
   Enabling it in chat should open authorization; try another browser if it does
   not. For **OAuth 2.1 (Static)**, create a confidential client in Workspace >

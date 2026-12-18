@@ -9,11 +9,11 @@
  * full stub including this paragraph).
  */
 export const preferLocalCliExecuteGuidance =
-	"Start with `search`. If you can run shell commands, run code locally with `npx -y @kodycodes/cli@latest execute --local` (Node 22.19+). If it's not signed in, call `api` with `cliCredentialBootstrap` and run its `cli_command` yourself. Without a shell, use `execute`."
+	"Start with `search`. If you can run shell commands, run code locally with `npx -y @kodycodes/cli@latest execute` (Node 22.19+). If it's not signed in, call `api` with `cliCredentialBootstrap` and run its `cli_command` yourself. Without a shell, use `execute`."
 
 /** One-line install + local execute command for nudges and limit errors. */
 export const preferLocalCliExecuteCommand =
-	'npx -y @kodycodes/cli@latest execute --local'
+	'npx -y @kodycodes/cli@latest execute'
 
 /**
  * Once-per-conversation warning when hosted execute keeps minting fresh

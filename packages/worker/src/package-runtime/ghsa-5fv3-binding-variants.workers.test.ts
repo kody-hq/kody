@@ -7,9 +7,11 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { saveSecret, setSecretAllowedHosts } from '#worker/secrets/service.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
+import { recordOwnerFillPlacementOptIn } from '#worker/credentials/fill-placement-opt-ins.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
 import { seedPackageAppPublisherProfile } from '#worker/test-support/package-app-publisher-profile.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
+import { createRawFetchHostSink } from '#mcp/raw-fetch-host-nudge.ts'
 import {
 	buildPackageAppWorker,
 	createPackageAppCallerContext,
@@ -563,6 +565,115 @@ async function ensureCredentialColumns() {
 	}
 	for (const ddl of credentialTablesDdl) await runSql(ddl)
 }
+
+const profileEndpoint = 'https://upstream.example.com/approved'
+const profileEntry = `import { credential } from 'kody:runtime'
+export default async function main() {
+	const client = await credential('entry')
+	const response = await client.fetch('${profileEndpoint}', {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ message: 'test' }),
+	})
+	return response.status
+}`
+
+test.each(['imported export', 'scheduled job'])(
+	'hosted %s uses its package binding for an approved credential request',
+	{ timeout: 120_000 },
+	async (surface) => {
+		silenceIncidentalRuntimeWarnings()
+		await ensureSecretAuthorityTestSchema()
+		await ensureCredentialColumns()
+		const userId = `user-${crypto.randomUUID()}`
+		const username = `test-${userId.slice(-12)}`
+		await provisionTestUser(userId, username)
+		const name = `@${username}/profile-test`
+		const sourceFiles = {
+			'package.json': manifest(
+				name,
+				{
+					id: 'profile-test',
+					description: 'Approved request profile test',
+					credentials: { entry: { kind: 'secret', description: 'Entry key' } },
+				},
+				{ exports: { './submit': './entry.ts' } },
+			),
+			'entry.ts': profileEntry,
+		}
+		const pkg = await publishForkedPackage({
+			userId,
+			name,
+			kodyId: 'profile-test',
+			sourceFiles,
+			exports: [{ artifactName: './submit', entryPoint: 'entry.ts' }],
+		})
+		const key = {
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package' as const,
+			name: 'entry',
+			storageContext: {
+				sessionId: null,
+				appId: null,
+				packageId: pkg.packageId,
+				storageId: pkg.packageId,
+			},
+			audit: null,
+		}
+		await saveSecret({ ...key, value: DUMMY_SECRET })
+		await setSecretAllowedHosts({
+			...key,
+			allowedHosts: ['upstream.example.com'],
+		})
+		const entry = await env.APP_DB.prepare(
+			`UPDATE secret_entries SET inject_json = ?, placement_json = '{"body":true}'
+			 WHERE name = 'entry' AND bucket_id IN
+			 (SELECT id FROM secret_buckets WHERE user_id = ?)
+			 RETURNING id`,
+		)
+			.bind(
+				JSON.stringify({
+					kind: 'body',
+					packageId: pkg.packageId,
+					endpoint: profileEndpoint,
+					method: 'POST',
+					mediaType: 'application/json',
+					fields: [['token']],
+				}),
+				userId,
+			)
+			.first<{ id: string }>()
+		if (!entry) throw new Error('Missing test credential')
+		await recordOwnerFillPlacementOptIn({
+			db: env.APP_DB,
+			credentialId: entry.id,
+			placement: { body: true },
+		})
+		const seen = installFakeUpstream()
+		const rawFetch = createRawFetchHostSink()
+		const run =
+			surface === 'scheduled job'
+				? await runModule(userId, sourceFiles, { asPackage: pkg, job: true })
+				: await runModule(
+						userId,
+						{
+							'entry.ts': `import submit from 'kody:${name}/submit'
+export default async function main() {
+	await fetch('https://upstream.example.com/raw')
+	return await submit()
+}`,
+						},
+						{ rawFetchHostSink: rawFetch.sink },
+					)
+		expect(run.error).toBeUndefined()
+		expect(run.result).toBe(200)
+		expect(pathsCarrying(seen, DUMMY_SECRET)).toEqual(['POST /approved'])
+		if (surface === 'imported export') {
+			expect(rawFetch.snapshot()).toEqual({ 'upstream.example.com': 1 })
+		}
+	},
+)
 
 async function setupCredentialVault(
 	options: {

@@ -101,7 +101,7 @@ land on kody.codes and need to add the MCP server.
    approves access. Their email must be verified before authorize can finish.
 4. After the connection works, call \`search\` first. If you can run shell
    commands, prefer local execute:
-   \`npx -y @kodycodes/cli@latest execute --local\` (Node 22.19+). If the CLI is
+   \`npx -y @kodycodes/cli@latest execute\` (Node 22.19+). If the CLI is
    not signed in, call \`api\` with \`cliCredentialBootstrap\` and run its
    \`cli_command\`. Without a shell, use \`execute\`. Start with
    \`search({ query: "what can you do" })\` or fetch \`/docs.md\` for the
@@ -139,7 +139,7 @@ Run its returned \`cli_command\` yourself. Omit \`scopes\` for the
 login-equivalent grant; specify them only to narrow it. Then run:
 
 \`\`\`sh
-npx -y @kodycodes/cli@latest execute --local --code 'import { kody } from "kody:runtime"; export default async () => kody.metaGetCurrentUser({})'
+npx -y @kodycodes/cli@latest execute --code 'import { kody } from "kody:runtime"; export default async () => kody.metaGetCurrentUser({})'
 \`\`\`
 
 Interactive users can run \`npx -y @kodycodes/cli@latest login\`. **Try it out**
@@ -195,7 +195,7 @@ export const agentSkills: ReadonlyArray<AgentSkillDefinition> = [
 	{
 		name: 'kody-cli',
 		description:
-			'Install and bootstrap the Kody CLI, then prefer execute --local. Use when the person says to use Kody or when choosing local versus hosted execute.',
+			'Install and bootstrap the Kody CLI, then prefer execute. Use when the person says to use Kody or when choosing local versus hosted execute.',
 		body: kodyCliSkillBody,
 	},
 ]

@@ -15,7 +15,7 @@ export type KodyTarget = 'prod' | 'mock'
 export type TargetAwareCommand = 'dev' | 'execute' | 'search' | 'whoami'
 
 /** Default target when neither flag nor env is set. */
-export function defaultTargetFor(command: TargetAwareCommand): KodyTarget {
+function defaultTargetFor(command: TargetAwareCommand): KodyTarget {
 	switch (command) {
 		case 'dev':
 			return 'mock'
@@ -54,6 +54,6 @@ export function parseTargetFlag(value: string): KodyTarget {
 	const normalized = value.trim().toLowerCase()
 	if (normalized === 'prod' || normalized === 'mock') return normalized
 	throw new Error(
-		`\`--target\` must be \`prod\` or \`mock\` (got ${JSON.stringify(value)}). Example: \`kody execute --target mock --local --code '…'\`.`,
+		`\`--target\` must be \`prod\` or \`mock\` (got ${JSON.stringify(value)}). Example: \`kody execute --target mock --code '…'\`.`,
 	)
 }

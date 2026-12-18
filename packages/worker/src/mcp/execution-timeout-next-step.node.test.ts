@@ -28,7 +28,7 @@ test('a hop-bound context deadline cancel names the hops and says to make fewer 
 	expect(summary).toContain('241.5s')
 	expect(summary).toMatch(/fewer|batch/i)
 	expect(summary).not.toContain('workflows.create')
-	expect(summary).not.toContain('kody execute --local')
+	expect(summary).not.toContain('kody execute')
 })
 
 test.each([
@@ -109,7 +109,7 @@ test('a workflow step still running on a context names the budget and says to sp
 	expect(message).toContain('execution_context_result_pending')
 	expect(message).toMatch(/split this step/i)
 	expect(message).not.toContain('workflows.create')
-	expect(message).not.toContain('kody execute --local')
+	expect(message).not.toContain('kody execute')
 })
 
 test('a context deadline cancel caused by an explicit grant override names grant.limits.timeoutMs and the cloud surface budget', () => {

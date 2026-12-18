@@ -71,8 +71,12 @@ publishing.
   reads the filtered tree directly. With no commit, `git` is null. If local
   objects are missing, `git.unavailable` explains why the estimate is absent. A
   dry run does not fetch missing objects.
-- `raw_bytes` and `largest` describe the working tree's filtered source.
-  `encoded_bytes` includes JSON, base64, and the generated asset manifest.
+- `files`, `raw_bytes`, and `largest` describe the working tree's filtered
+  source. Run the dry run from the package source root, even if it is nested
+  inside the Git repository. Compare `files` with the 2,000-file publish check
+  limit. It counts text and binary source files, excludes paths matched by
+  `.kodyignore`, and does not count separately uploaded assets. `encoded_bytes`
+  includes JSON, base64, and the generated asset manifest.
 - `external_files` and `external_bytes` count generated files under the
   Git-ignored output directory. `tracked_asset_bytes` reports app assets already
   in Git.

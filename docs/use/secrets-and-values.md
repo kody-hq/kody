@@ -85,17 +85,17 @@ applies without a mapping.
 
 ### Mentioning placeholders without resolving them
 
-Secret-aware fetch scans the final serialized request, including tokens
-assembled by concatenation. Scoped fetch still fills URL/body where an owner
-opted in; header-only is the default. Never put resolvable syntax in visible
-content sent to an approved host.
+Without `x-kody-secret-resolution`, scoped fetch defaults to `on` and scans the
+serialized headers, URL, and body for placeholders, including tokens assembled
+by concatenation. An unknown name throws an error such as
+`Secret "foo" was not found.` A saved secret fills only where its placement
+allows; other placements are refused. New secrets allow only headers by default.
 
 - Write `<name>` for inert documentation.
-- Quote syntax in a request with `x-kody-secret-resolution: headers-only`; only
-  headers resolve.
-- To pass a resolvable token unchanged, set `x-kody-secret-resolution: off`. The
-  gateway strips this header; URL/body data cannot set it. A later secret-aware
-  request can still fill the token.
+- When sending user-authored text in the URL or body, set
+  `x-kody-secret-resolution: headers-only` to scan only headers, or `off` to
+  skip scanning entirely. The gateway strips this header; URL and body data
+  cannot set it. A later secret-aware request can still fill the token.
 
 ## Signing JWTs with saved secrets
 

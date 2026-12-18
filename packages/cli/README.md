@@ -76,7 +76,7 @@ the build options and execution-context requirements.
 
 ```sh
 kody api pagePatch --params-file patch.json
-kody execute --local --file mod.ts --params -
+kody execute --file mod.ts --params -
 ```
 
 `execute`, `api`, and `package publish` take one JSON object via
@@ -95,7 +95,7 @@ and run its returned `cli_command`:
 
 ```sh
 npx @kodycodes/cli auth bootstrap --code '<bootstrap-code>'
-npx @kodycodes/cli execute --local --file ./task.js
+npx @kodycodes/cli execute --file ./task.js
 ```
 
 Never ask someone to paste a token into chat or read credentials from the host's
@@ -161,7 +161,7 @@ kody dev check
 kody dev check --build local
 kody dev check --offline
 kody package publish --dry-run
-kody execute --local --target mock --invoke ./greet --params '{"name":"Sam"}'
+kody execute --target mock --invoke ./greet --params '{"name":"Sam"}'
 ```
 
 `dev` defaults to `--target mock`; `execute` and `search` default to prod. Mock
@@ -253,16 +253,24 @@ See
 ## Local execute
 
 ```sh
-kody execute --local --file ./task.js --params '{"name":"Sam"}'
-kody execute --local --invoke kody:@owner/package/export --params '{}'
-kody execute --local --credential github=work \
+kody execute --file ./task.js --params '{"name":"Sam"}'
+kody execute --invoke kody:@owner/package/export --params '{}'
+kody execute --credential github=work \
   --code 'import { credential } from "kody:runtime"; export default async () => (await credential("github")).name'
 ```
 
 The module's default export runs in local workerd. Local CPU is not billed as
 hosted compute; calls to Kody capabilities still go through CapabilityProxy and
-can be metered. Without `--local`, CLI execute runs remotely. Local failures
-never fall back to hosted execution.
+can be metered. Local failures never fall back to hosted execution.
+
+Use `--remote` to run through Kody using your default execution chain, or Kody
+cloud when no chain is set or execution contexts are disabled. Passing
+`--context`, `--chain`, `--fallback`, or `--requires` also opts into remote
+execution. Neither `--target mock` (including `KODY_TARGET=mock`) nor
+`--allow-private-network` works with remote execution.
+
+When upgrading from an older CLI, remove `--local` from local commands and add
+`--remote` to commands that relied on the previous remote default.
 
 Requires
 [the CLI's Node version](https://github.com/kody-hq/kody/blob/main/packages/cli/package.json),

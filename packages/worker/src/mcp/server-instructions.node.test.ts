@@ -18,7 +18,7 @@ test('always-on stub stays under the soft character budget and prefers local', (
 	)
 	expect(baseMcpServerInstructions).toContain(preferLocalCliExecuteGuidance)
 	expect(baseMcpServerInstructions).toContain(
-		'npx -y @kodycodes/cli@latest execute --local',
+		'npx -y @kodycodes/cli@latest execute',
 	)
 	expect(baseMcpServerInstructions).toContain('cliCredentialBootstrap')
 	expect(baseMcpServerInstructions).not.toMatch(

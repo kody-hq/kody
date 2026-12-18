@@ -11,7 +11,7 @@ export type RemoteExecuteInput = {
 	conversationId?: string
 	/**
 	 * Not supported on CapabilityProxy → `kody.execute` (the package-callable
-	 * capability omits the map on purpose). Prefer `--local` or MCP execute.
+	 * capability omits the map on purpose). Prefer local execute or MCP execute.
 	 */
 	credentials?: CredentialCallMapInput
 	token: string
@@ -64,12 +64,8 @@ export function executeRoutingFromFlags(values: {
 }
 
 /**
- * Cloud (non-`--local`) execute authenticated only with a scoped API token:
- * CapabilityProxy session + `kody.execute`. The module runs in Kody's cloud
- * sandbox; no `kody login` and no local workerd.
- *
- * Requires the `local-execute` feature flag and token scope (same as
- * `execute --local`).
+ * Submit the module to Kody using a scoped API token or OAuth bearer.
+ * Without a routing override, the server chooses the execution venue.
  */
 export async function runRemoteExecuteWithToken(
 	input: RemoteExecuteInput,

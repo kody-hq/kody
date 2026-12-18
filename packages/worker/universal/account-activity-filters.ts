@@ -48,7 +48,7 @@ export type AccountActivityTriageFilter =
 	(typeof accountActivityTriageFilterValues)[number]
 
 /**
- * `all`, `cloud`, `local` (CLI --local), or one execution context id. Overview
+ * `all`, `cloud`, `local` (Local CLI), or one execution context id. Overview
  * "Where runs happened" rows link here with the same values.
  */
 export type AccountActivityRanOnFilter = string
