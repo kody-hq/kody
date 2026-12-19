@@ -5,6 +5,7 @@ import {
 	logoNeedsIconFit,
 } from '#worker/community/icon-fit.ts'
 import { deleteUnreferencedUserLogo } from '#worker/community/user-logo.ts'
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	processPlatformOauthAppLogo,
 	servedFittedLogoFromBytes,
@@ -122,11 +123,11 @@ export async function setMcpServerLogo(input: {
 				? `UPDATE mcp_server_settings
 			SET logo_key = ?, logo_content_type = ?, logo_source = ?,
 				favicon_source_host = ?, updated_at = ?
-			WHERE user_id = ? AND id = ? AND logo_key IS ?`
+			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()} AND logo_key IS ?`
 				: `UPDATE mcp_server_settings
 			SET logo_key = ?, logo_content_type = ?, logo_source = ?,
 				favicon_source_host = ?, updated_at = ?
-			WHERE user_id = ? AND id = ?`,
+			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
 		)
 		.bind(
 			nextKey,
@@ -143,7 +144,7 @@ export async function setMcpServerLogo(input: {
 	const [before, updated] = await input.db.batch<{ logo_key: string | null }>([
 		input.db
 			.prepare(
-				'SELECT logo_key FROM mcp_server_settings WHERE user_id = ? AND id = ?',
+				`SELECT logo_key FROM mcp_server_settings WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
 			)
 			.bind(input.userId, existing.id),
 		write,

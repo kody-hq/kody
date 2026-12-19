@@ -1,6 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
@@ -34,6 +34,7 @@ function createInMemoryR2() {
 		string,
 		PutOptions & { bytes: Uint8Array; httpEtag: string; size: number }
 	>()
+	const afterPut = vi.fn<() => Promise<void>>()
 	const bucket = {
 		async put(key: string, bytes: Uint8Array, options: PutOptions = {}) {
 			objects.set(key, {
@@ -42,6 +43,7 @@ function createInMemoryR2() {
 				httpEtag: `"etag-${objects.size}"`,
 				size: bytes.byteLength,
 			})
+			await afterPut()
 		},
 		async get(key: string) {
 			const stored = objects.get(key)
@@ -56,7 +58,7 @@ function createInMemoryR2() {
 			objects.delete(key)
 		},
 	} as unknown as R2Bucket
-	return { bucket, objects }
+	return { bucket, objects, afterPut }
 }
 
 async function createHarness() {
@@ -144,6 +146,29 @@ test('lazy refit of an MCP favicon keeps faviconSourceHost, and a lost same-hash
 	const current = await readRow()
 	expect(current?.logo_key).toBe(winner?.logo_key)
 	expect([...r2.objects.keys()]).toEqual([winner!.logo_key])
+})
+
+test('a deletion during refit leaves the MCP server’s restorable logo intact', async () => {
+	const { db, env, r2, readRow } = await createHarness()
+	r2.afterPut.mockImplementationOnce(async () => {
+		await db
+			.prepare("UPDATE mcp_server_settings SET deleted_at = datetime('now')")
+			.run()
+	})
+	await setMcpServerLogo({
+		db,
+		env,
+		userId,
+		serverId,
+		sourceBytes: tinyPngBytes,
+		source: 'favicon',
+		faviconSourceHost: 'linear.app',
+		replaceLogoKey: previousKey,
+	})
+	expect(await readRow()).toBeNull()
+	await db.prepare('UPDATE mcp_server_settings SET deleted_at = NULL').run()
+	expect((await readRow())?.logo_key).toBe(previousKey)
+	expect([...r2.objects.keys()]).toEqual([previousKey])
 })
 
 test('a delayed source delete cannot remove a refitted favicon after a return transfer', async () => {

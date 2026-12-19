@@ -499,6 +499,7 @@ test('a member email runs as that member, only their packages, audited under the
 		credential: {
 			kind: 'inbound-email',
 			id: enablementId,
+			enablementRevision: 0,
 			orgId: t.orgId,
 			scopes: null,
 		},

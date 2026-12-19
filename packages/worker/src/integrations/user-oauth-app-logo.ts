@@ -6,6 +6,7 @@ import {
 	logoNeedsIconFit,
 } from '#worker/community/icon-fit.ts'
 import { deleteUnreferencedUserLogo } from '#worker/community/user-logo.ts'
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { getOauthAppBySlug } from './repo.ts'
 import {
 	processPlatformOauthAppLogo,
@@ -152,7 +153,7 @@ export async function setUserOauthAppLogo(input: {
 	let updateSql = `UPDATE user_oauth_apps
 			SET logo_key = ?, logo_content_type = ?, logo_source = ?,
 				favicon_source_host = ?, updated_at = ?
-			WHERE user_id = ? AND slug = ?`
+			WHERE user_id = ? AND slug = ?${andLiveDeletedAtSql()}`
 	if (input.source === 'favicon') {
 		updateSql += `
 				AND (logo_source IS NULL OR logo_source <> 'upload')`
@@ -178,7 +179,7 @@ export async function setUserOauthAppLogo(input: {
 	const [before, updated] = await input.db.batch<{ logo_key: string | null }>([
 		input.db
 			.prepare(
-				'SELECT logo_key FROM user_oauth_apps WHERE user_id = ? AND slug = ?',
+				`SELECT logo_key FROM user_oauth_apps WHERE user_id = ? AND slug = ?${andLiveDeletedAtSql()}`,
 			)
 			.bind(input.userId, app.slug),
 		write,
