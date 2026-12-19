@@ -326,7 +326,7 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 })
 
 test('ambiguous Tasks use the execute workspace and check live access on poll and cancel', async () => {
-	const { db, sqlite, userId, env } = await createOpenApiTestHarness()
+	const { sqlite, userId, env } = await createOpenApiTestHarness()
 	sqlite.exec(`
 		INSERT INTO orgs (id, slug, created_at, updated_at)
 		VALUES ('task-team', 'task-team', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
@@ -341,7 +341,11 @@ test('ambiguous Tasks use the execute workspace and check live access on poll an
 		.run(userId)
 	const callerContext = createMcpCallerContext({
 		source: { kind: 'mcp-oauth' },
-		user: { userId: personIdFromStored(userId) },
+		user: {
+			userId: personIdFromStored(userId),
+			email: 'api-user@example.com',
+			displayName: 'API User',
+		},
 		orgRouting: { mode: 'all' },
 	})
 	const taskEnv = {
