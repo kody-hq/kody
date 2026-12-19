@@ -1,0 +1,530 @@
+[
+	{
+		"name": "community-dark-1280.png",
+		"before": [1280, 1068],
+		"after": [1280, 1068],
+		"changed": 0,
+		"total": 1367040,
+		"percent": 0
+	},
+	{
+		"name": "community-dark-390.png",
+		"before": [390, 1851],
+		"after": [390, 1851],
+		"changed": 72,
+		"total": 721890,
+		"percent": 0.009973818725844658
+	},
+	{
+		"name": "community-dark-800.png",
+		"before": [800, 1138],
+		"after": [800, 1138],
+		"changed": 0,
+		"total": 910400,
+		"percent": 0
+	},
+	{
+		"name": "community-light-1280.png",
+		"before": [1280, 1055],
+		"after": [1280, 1055],
+		"changed": 0,
+		"total": 1350400,
+		"percent": 0
+	},
+	{
+		"name": "community-light-390.png",
+		"before": [390, 1830],
+		"after": [390, 1830],
+		"changed": 72,
+		"total": 713700,
+		"percent": 0.01008827238335435
+	},
+	{
+		"name": "community-light-800.png",
+		"before": [800, 1128],
+		"after": [800, 1128],
+		"changed": 0,
+		"total": 902400,
+		"percent": 0
+	},
+	{
+		"name": "gallery-alert-dark-1280.png",
+		"before": [1153, 242],
+		"after": [1153, 242],
+		"changed": 236,
+		"total": 279026,
+		"percent": 0.08457993161927563
+	},
+	{
+		"name": "gallery-alert-dark-390.png",
+		"before": [411, 320],
+		"after": [411, 320],
+		"changed": 224,
+		"total": 131520,
+		"percent": 0.170316301703163
+	},
+	{
+		"name": "gallery-alert-dark-800.png",
+		"before": [785, 242],
+		"after": [785, 242],
+		"changed": 244,
+		"total": 189970,
+		"percent": 0.1284413328420277
+	},
+	{
+		"name": "gallery-alert-light-1280.png",
+		"before": [1153, 237],
+		"after": [1153, 237],
+		"changed": 241,
+		"total": 273261,
+		"percent": 0.08819407086997413
+	},
+	{
+		"name": "gallery-alert-light-390.png",
+		"before": [411, 313],
+		"after": [411, 313],
+		"changed": 225,
+		"total": 128643,
+		"percent": 0.17490263753177399
+	},
+	{
+		"name": "gallery-alert-light-800.png",
+		"before": [785, 238],
+		"after": [785, 238],
+		"changed": 248,
+		"total": 186830,
+		"percent": 0.13274099448696677
+	},
+	{
+		"name": "gallery-badge-dark-1280.png",
+		"before": [1153, 135],
+		"after": [1153, 135],
+		"changed": 172,
+		"total": 155655,
+		"percent": 0.11050078699688413
+	},
+	{
+		"name": "gallery-badge-dark-390.png",
+		"before": [411, 174],
+		"after": [411, 174],
+		"changed": 145,
+		"total": 71514,
+		"percent": 0.20275750202757503
+	},
+	{
+		"name": "gallery-badge-dark-800.png",
+		"before": [785, 136],
+		"after": [785, 136],
+		"changed": 177,
+		"total": 106760,
+		"percent": 0.16579243162233046
+	},
+	{
+		"name": "gallery-badge-light-1280.png",
+		"before": [1153, 133],
+		"after": [1153, 133],
+		"changed": 173,
+		"total": 153349,
+		"percent": 0.11281456025145258
+	},
+	{
+		"name": "gallery-badge-light-390.png",
+		"before": [411, 171],
+		"after": [411, 171],
+		"changed": 147,
+		"total": 70281,
+		"percent": 0.20916037051265635
+	},
+	{
+		"name": "gallery-badge-light-800.png",
+		"before": [785, 133],
+		"after": [785, 133],
+		"changed": 178,
+		"total": 104405,
+		"percent": 0.17048991906517888
+	},
+	{
+		"name": "gallery-button-dark-1280.png",
+		"before": [1153, 454],
+		"after": [1153, 454],
+		"changed": 1161,
+		"total": 523462,
+		"percent": 0.22179260385663144
+	},
+	{
+		"name": "gallery-button-dark-390.png",
+		"before": [411, 921],
+		"after": [411, 921],
+		"changed": 1043,
+		"total": 378531,
+		"percent": 0.275538859432913
+	},
+	{
+		"name": "gallery-button-dark-800.png",
+		"before": [785, 498],
+		"after": [785, 498],
+		"changed": 1171,
+		"total": 390930,
+		"percent": 0.29954211751464455
+	},
+	{
+		"name": "gallery-button-hover-dark-1280.png",
+		"before": [1153, 454],
+		"after": [1153, 454],
+		"changed": 1161,
+		"total": 523462,
+		"percent": 0.22179260385663144
+	},
+	{
+		"name": "gallery-button-hover-dark-390.png",
+		"before": [411, 921],
+		"after": [411, 921],
+		"changed": 1043,
+		"total": 378531,
+		"percent": 0.275538859432913
+	},
+	{
+		"name": "gallery-button-hover-dark-800.png",
+		"before": [785, 498],
+		"after": [785, 498],
+		"changed": 1171,
+		"total": 390930,
+		"percent": 0.29954211751464455
+	},
+	{
+		"name": "gallery-button-hover-light-1280.png",
+		"before": [1153, 452],
+		"after": [1153, 452],
+		"changed": 1171,
+		"total": 521156,
+		"percent": 0.2246927983175863
+	},
+	{
+		"name": "gallery-button-hover-light-390.png",
+		"before": [411, 912],
+		"after": [411, 912],
+		"changed": 1057,
+		"total": 374832,
+		"percent": 0.2819929995304563
+	},
+	{
+		"name": "gallery-button-hover-light-800.png",
+		"before": [785, 496],
+		"after": [785, 496],
+		"changed": 1234,
+		"total": 389360,
+		"percent": 0.31693034723649066
+	},
+	{
+		"name": "gallery-button-light-1280.png",
+		"before": [1153, 452],
+		"after": [1153, 452],
+		"changed": 1171,
+		"total": 521156,
+		"percent": 0.2246927983175863
+	},
+	{
+		"name": "gallery-button-light-390.png",
+		"before": [411, 912],
+		"after": [411, 912],
+		"changed": 1057,
+		"total": 374832,
+		"percent": 0.2819929995304563
+	},
+	{
+		"name": "gallery-button-light-800.png",
+		"before": [785, 496],
+		"after": [785, 496],
+		"changed": 1182,
+		"total": 389360,
+		"percent": 0.30357509759605505
+	},
+	{
+		"name": "gallery-field-dark-1280.png",
+		"before": [1153, 423],
+		"after": [1153, 423],
+		"changed": 0,
+		"total": 487719,
+		"percent": 0
+	},
+	{
+		"name": "gallery-field-dark-390.png",
+		"before": [411, 1070],
+		"after": [411, 1070],
+		"changed": 0,
+		"total": 439770,
+		"percent": 0
+	},
+	{
+		"name": "gallery-field-dark-800.png",
+		"before": [785, 665],
+		"after": [785, 665],
+		"changed": 0,
+		"total": 522025,
+		"percent": 0
+	},
+	{
+		"name": "gallery-field-focus-dark-1280.png",
+		"before": [1153, 423],
+		"after": [1153, 423],
+		"changed": 0,
+		"total": 487719,
+		"percent": 0
+	},
+	{
+		"name": "gallery-field-focus-dark-390.png",
+		"before": [411, 1070],
+		"after": [411, 1070],
+		"changed": 0,
+		"total": 439770,
+		"percent": 0
+	},
+	{
+		"name": "gallery-field-focus-dark-800.png",
+		"before": [785, 665],
+		"after": [785, 665],
+		"changed": 0,
+		"total": 522025,
+		"percent": 0
+	},
+	{
+		"name": "gallery-field-focus-light-1280.png",
+		"before": [1153, 417],
+		"after": [1153, 417],
+		"changed": 0,
+		"total": 480801,
+		"percent": 0
+	},
+	{
+		"name": "gallery-field-focus-light-390.png",
+		"before": [411, 1055],
+		"after": [411, 1055],
+		"changed": 0,
+		"total": 433605,
+		"percent": 0
+	},
+	{
+		"name": "gallery-field-focus-light-800.png",
+		"before": [785, 654],
+		"after": [785, 654],
+		"changed": 6,
+		"total": 513390,
+		"percent": 0.0011687021562554784
+	},
+	{
+		"name": "gallery-field-light-1280.png",
+		"before": [1153, 417],
+		"after": [1153, 417],
+		"changed": 0,
+		"total": 480801,
+		"percent": 0
+	},
+	{
+		"name": "gallery-field-light-390.png",
+		"before": [411, 1055],
+		"after": [411, 1055],
+		"changed": 0,
+		"total": 433605,
+		"percent": 0
+	},
+	{
+		"name": "gallery-field-light-800.png",
+		"before": [785, 654],
+		"after": [785, 654],
+		"changed": 0,
+		"total": 513390,
+		"percent": 0
+	},
+	{
+		"name": "gallery-tabs-dark-1280.png",
+		"before": [1153, 359],
+		"after": [1153, 359],
+		"changed": 1879,
+		"total": 413927,
+		"percent": 0.4539447777023485
+	},
+	{
+		"name": "gallery-tabs-dark-390.png",
+		"before": [411, 477],
+		"after": [411, 477],
+		"changed": 1767,
+		"total": 196047,
+		"percent": 0.901314480711258
+	},
+	{
+		"name": "gallery-tabs-dark-800.png",
+		"before": [785, 359],
+		"after": [785, 359],
+		"changed": 1879,
+		"total": 281815,
+		"percent": 0.6667494633003921
+	},
+	{
+		"name": "gallery-tabs-light-1280.png",
+		"before": [1153, 354],
+		"after": [1153, 354],
+		"changed": 1883,
+		"total": 408162,
+		"percent": 0.46133643014293346
+	},
+	{
+		"name": "gallery-tabs-light-390.png",
+		"before": [411, 469],
+		"after": [411, 469],
+		"changed": 1754,
+		"total": 192759,
+		"percent": 0.909944542148486
+	},
+	{
+		"name": "gallery-tabs-light-800.png",
+		"before": [785, 354],
+		"after": [785, 354],
+		"changed": 1881,
+		"total": 277890,
+		"percent": 0.6768865378387131
+	},
+	{
+		"name": "gallery-tabs-selected-dark-1280.png",
+		"before": [1153, 359],
+		"after": [1153, 359],
+		"changed": 1711,
+		"total": 413927,
+		"percent": 0.4133579109359863
+	},
+	{
+		"name": "gallery-tabs-selected-dark-390.png",
+		"before": [411, 477],
+		"after": [411, 477],
+		"changed": 1607,
+		"total": 196047,
+		"percent": 0.8197013981341209
+	},
+	{
+		"name": "gallery-tabs-selected-dark-800.png",
+		"before": [785, 359],
+		"after": [785, 359],
+		"changed": 1719,
+		"total": 281815,
+		"percent": 0.6099746287458084
+	},
+	{
+		"name": "gallery-tabs-selected-light-1280.png",
+		"before": [1153, 354],
+		"after": [1153, 354],
+		"changed": 1706,
+		"total": 408162,
+		"percent": 0.4179712957110167
+	},
+	{
+		"name": "gallery-tabs-selected-light-390.png",
+		"before": [411, 469],
+		"after": [411, 469],
+		"changed": 1588,
+		"total": 192759,
+		"percent": 0.8238266436327227
+	},
+	{
+		"name": "gallery-tabs-selected-light-800.png",
+		"before": [785, 354],
+		"after": [785, 354],
+		"changed": 1715,
+		"total": 277890,
+		"percent": 0.6171506711288639
+	},
+	{
+		"name": "login-dark-1280.png",
+		"before": [1280, 844],
+		"after": [1280, 844],
+		"changed": 13591,
+		"total": 1080320,
+		"percent": 1.2580531694312795
+	},
+	{
+		"name": "login-dark-390.png",
+		"before": [390, 863],
+		"after": [390, 863],
+		"changed": 0,
+		"total": 336570,
+		"percent": 0
+	},
+	{
+		"name": "login-dark-800.png",
+		"before": [800, 887],
+		"after": [800, 887],
+		"changed": 0,
+		"total": 709600,
+		"percent": 0
+	},
+	{
+		"name": "login-light-1280.png",
+		"before": [1280, 844],
+		"after": [1280, 844],
+		"changed": 18526,
+		"total": 1080320,
+		"percent": 1.7148622630331753
+	},
+	{
+		"name": "login-light-390.png",
+		"before": [390, 853],
+		"after": [390, 853],
+		"changed": 0,
+		"total": 332670,
+		"percent": 0
+	},
+	{
+		"name": "login-light-800.png",
+		"before": [800, 877],
+		"after": [800, 877],
+		"changed": 0,
+		"total": 701600,
+		"percent": 0
+	},
+	{
+		"name": "pricing-dark-1280.png",
+		"before": [1280, 2977],
+		"after": [1280, 2977],
+		"changed": 0,
+		"total": 3810560,
+		"percent": 0
+	},
+	{
+		"name": "pricing-dark-390.png",
+		"before": [390, 4627],
+		"after": [390, 4627],
+		"changed": 0,
+		"total": 1804530,
+		"percent": 0
+	},
+	{
+		"name": "pricing-dark-800.png",
+		"before": [800, 2947],
+		"after": [800, 2947],
+		"changed": 0,
+		"total": 2357600,
+		"percent": 0
+	},
+	{
+		"name": "pricing-light-1280.png",
+		"before": [1280, 2931],
+		"after": [1280, 2931],
+		"changed": 0,
+		"total": 3751680,
+		"percent": 0
+	},
+	{
+		"name": "pricing-light-390.png",
+		"before": [390, 4536],
+		"after": [390, 4536],
+		"changed": 0,
+		"total": 1769040,
+		"percent": 0
+	},
+	{
+		"name": "pricing-light-800.png",
+		"before": [800, 2906],
+		"after": [800, 2906],
+		"changed": 0,
+		"total": 2324800,
+		"percent": 0
+	}
+]

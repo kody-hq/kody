@@ -2,6 +2,7 @@ import { chromium } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import { compile, serialize, stringify } from 'stylis'
 import { cases } from './bug-cases.mjs'
 
@@ -25,22 +26,24 @@ declare module 'tokenami' {
 }
 `,
 )
-writeFileSync(
-	join(root, 'tsconfig.json'),
-	JSON.stringify({
-		compilerOptions: {
-			noEmit: true,
-			strict: true,
-			skipLibCheck: true,
-			target: 'ES2023',
-			module: 'ESNext',
-			moduleResolution: 'Bundler',
-			allowImportingTsExtensions: true,
-			plugins: [{ name: 'tokenami' }],
-		},
-		include: ['*.ts', '.tokenami/tokenami.env.d.ts'],
-	}),
-)
+function writeTsconfig(files) {
+	writeFileSync(
+		join(root, 'tsconfig.json'),
+		JSON.stringify({
+			compilerOptions: {
+				noEmit: true,
+				strict: true,
+				skipLibCheck: true,
+				target: 'ES2023',
+				module: 'ESNext',
+				moduleResolution: 'Bundler',
+				allowImportingTsExtensions: true,
+				plugins: [{ name: 'tokenami' }],
+			},
+			include: [...files, '.tokenami/tokenami.env.d.ts'],
+		}),
+	)
+}
 
 const emotionImports = `
 import { css, type CSSObject } from '@emotion/react'
@@ -89,29 +92,35 @@ const fixtureFiles = cases.flatMap(([id]) => [
 	`emotion-${id}.ts`,
 	`tokenami-${id}.ts`,
 ])
-const commands = [
-	['tsc', 'tsc', ['--pretty', 'false']],
-	['tokenamiCheck', 'tokenami', ['check']],
-	['oxlint', 'oxlint', fixtureFiles.map((name) => join(root, name))],
-]
-const results = Object.fromEntries(
-	commands.map(([label, bin, args]) => {
-		const result = spawnSync(join(tools, bin), args, {
-			cwd: root,
-			encoding: 'utf8',
-		})
-		if (result.error) throw result.error
-		const log = (result.stdout + result.stderr).replaceAll(
-			new RegExp(String.fromCharCode(27) + '\\[[0-9;]*m', 'g'),
-			'',
-		)
-		writeFileSync(join(root, `${label}.log`), log)
-		if (result.status && !fixtureFiles.some((name) => log.includes(name))) {
-			throw new Error(`${label} failed without fixture diagnostics: ${log}`)
-		}
-		return [label, log]
-	}),
+writeTsconfig(fixtureFiles)
+function diagnostics(bin, args) {
+	const result = spawnSync(join(tools, bin), args, {
+		cwd: root,
+		encoding: 'utf8',
+	})
+	if (result.error) throw result.error
+	const log = stripVTControlCharacters(result.stdout + result.stderr)
+	if (result.status !== 0 && !fixtureFiles.some((name) => log.includes(name))) {
+		throw new Error(`${bin} failed without fixture diagnostics: ${log}`)
+	}
+	return log
+}
+const tsc = diagnostics('tsc', ['--pretty', 'false'])
+const oxlint = diagnostics(
+	'oxlint',
+	fixtureFiles.map((name) => join(root, name)),
 )
+const tokenamiCheck = cases
+	.map(([id]) => {
+		writeTsconfig([`emotion-${id}.ts`, `tokenami-${id}.ts`])
+		return diagnostics('tokenami', ['check'])
+	})
+	.join('\n')
+writeTsconfig(fixtureFiles)
+const results = { tsc, tokenamiCheck, oxlint }
+for (const [name, log] of Object.entries(results)) {
+	writeFileSync(join(root, `${name}.log`), log)
+}
 
 const generation = spawnSync(
 	join(tools, 'tokenami'),
@@ -143,7 +152,7 @@ try {
 						? serialize(compile(`.test{${fixture.styles}}`), stringify)
 						: stylesheet
 				await page.setContent(
-					`<style>${base}</style><style>${fixtureSheet}</style><div class="test">Sample</div>`,
+					`<style>${base}</style><style>${fixtureSheet}</style><div style="color: purple"><div class="test">Sample</div></div>`,
 				)
 				const target = page.locator('div.test')
 				if (system === 'tokenami') {
@@ -166,10 +175,18 @@ try {
 				id,
 				system,
 				...Object.fromEntries(
-					Object.entries(results).map(([name, log]) => [
-						name,
-						log.includes(file),
-					]),
+					Object.entries(results).map(([name, log]) => {
+						const source = readFileSync(join(root, file), 'utf8')
+						const plantedLine =
+							source
+								.split('\n')
+								.findIndex((line) => line.startsWith('export const bad')) + 1
+						return [
+							name,
+							log.includes(`${file}:${plantedLine}:`) ||
+								log.includes(`${file}(${plantedLine},`),
+						]
+					}),
 				),
 				expected: rendered[0],
 				actual: rendered[1],
