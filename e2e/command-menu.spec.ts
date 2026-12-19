@@ -135,12 +135,16 @@ test('resource search finds a saved credential without exposing its value', asyn
 	await expect(result).toBeVisible()
 	await expect(dialog).not.toContainText(value)
 	await page.setViewportSize({ width: 390, height: 844 })
+	await expect(result).toBeVisible()
 	expect(
 		await result.evaluate(
 			(element) => element.scrollWidth <= element.clientWidth,
 		),
 	).toBe(true)
+	await search.focus()
 	await search.press(`${mod}+p`)
+	await expect(dialog.getByLabel('Favorite', { exact: true })).toBeVisible()
+	await expect(result).toHaveAttribute('aria-selected', 'true')
 	await search.press('Enter')
 	await expect(page).toHaveURL(new RegExp(`/@${user.username}/-/credentials/`))
 	await expect(dialog).not.toBeVisible()
