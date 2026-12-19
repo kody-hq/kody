@@ -1,7 +1,8 @@
 ------------------------------ MODULE RunnerAction ------------------------------
-(* DesktopExecution.startRunner, stopRunner, restartRunner. The forced probe
-   starts first but a status poll can return first. The command must consult
-   the newest completed probe and check registration at the point of use. *)
+(* DesktopExecution.startRunner, stopRunner, restartRunner. A newer status poll
+   can complete before the command acts. Choose the most recently started probe
+   that has completed for this registration. A local restart probes again
+   after stopping. *)
 CONSTANTS ReadCurrent, CheckRegistration, RecheckRestart, RefreshAfterStop
 VARIABLES action, registration, stage, installed, effect, owner, mode
 vars == <<action,registration,stage,installed,effect,owner,mode>>

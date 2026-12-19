@@ -1,8 +1,9 @@
 ------------------------------ MODULE OfferRecovery ------------------------------
 (* session-do.ts: accept, setPaused, #stageQueuedFailure and alarm.
-   One live socket, one run. The last request may be either run.commit or
-   run.start. A reset discards volatile bookkeeping but survives in SQL.
-   Once the daemon has received an abort it has no slot to release. *)
+   One live socket, one run. Delivery abstracts a delayed start decision
+   (run.commit or run.start) or run.abort. The daemon holds its slot until
+   it receives the decision. A reset discards volatile state, but a
+   queued failure staged in SQL can still settle. *)
 CONSTANTS FencePause, WaitForDecision, DurableFailure
 VARIABLES state, paused, fenced, held, delivered, record
 vars == <<state, paused, fenced, held, delivered, record>>

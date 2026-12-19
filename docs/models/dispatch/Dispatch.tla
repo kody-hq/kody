@@ -1,8 +1,8 @@
 ------------------------------ MODULE Dispatch ------------------------------
 (* ExecutionContextSessionV1Base in execution-contexts/session-do.ts.
    Start after #dispatchQueued has sent a request. The alarm (#expireQueued)
-   can run before acceptance or while dispatch awaits sending run.commit,
-   before #drainQueue resumes. Time only advances across turns. *)
+   can run before acceptance or after a commit while dispatch awaits
+   the alarm setup or run.commit send. Time only advances across turns. *)
 CONSTANTS CheckQueue, AtomicHandoff
 VARIABLES queue, run, overdue
 vars == <<queue, run, overdue>>

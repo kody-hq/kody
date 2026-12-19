@@ -1,8 +1,8 @@
 ------------------------------ MODULE RegistrationFeedback ------------------------------
-(* DesktopMachinePanel.daemon. A log is already visible when refresh
-   starts. Forget may detach the machine and reattach the same IDs
-   before the response arrives. Waiting for the daemon keeps the lock
-   even when the panel no longer accepts the pending response. *)
+(* DesktopMachinePanel.daemon. Refresh starts with a log visible.
+   Forgetting the machine can clear its feedback before it reattaches
+   with the same IDs. Only the pending request can publish its response;
+   the command lock lasts through the action and status refresh. *)
 CONSTANTS ResetFeedback, RetireRequest, PreserveLock, ShowCurrent
 VARIABLES view, output, waiting, locked
 vars == <<view,output,waiting,locked>>
