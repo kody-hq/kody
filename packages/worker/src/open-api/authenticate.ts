@@ -9,6 +9,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadProfileChain } from '#worker/profiles/store.ts'
 import { profileStatus } from '#worker/profiles/rules.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import { apiRoutePathSegments } from '@kody-internal/shared/api-route-path.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -506,7 +507,9 @@ async function authenticateWithMcpOauth(input: {
 	if (!orgAccess) throw unauthorized('Invalid API token.', true)
 	const requestUrl = new URL(input.request.url)
 	const orgHint = requestUrl.searchParams.get('org')
-	if (orgAccess.mode === 'all' && requestUrl.pathname === '/v1/tokens/device') {
+	const isCliTokenExchange =
+		apiRoutePathSegments(requestUrl.pathname).join('/') === 'v1/tokens/device'
+	if (orgAccess.mode === 'all' && isCliTokenExchange) {
 		orgBinding = await runOnD1Primary(async () => {
 			const db = input.env.APP_DB
 			const personId = authContext.user.userId
@@ -525,10 +528,7 @@ async function authenticateWithMcpOauth(input: {
 				null
 			)
 		})
-	} else if (
-		orgAccess.mode === 'selected' &&
-		requestUrl.pathname === '/v1/tokens/device'
-	) {
+	} else if (orgAccess.mode === 'selected' && isCliTokenExchange) {
 		throw new ApiError({
 			status: 400,
 			code: 'invalid_request',

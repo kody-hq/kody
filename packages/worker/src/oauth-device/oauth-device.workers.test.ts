@@ -319,11 +319,15 @@ test.each([
 			return
 		}
 		const ctx = createExecutionContext()
+		const deviceTokenPath =
+			mode === 'dedicated home'
+				? '/v1/tokens/device/?org=unavailable'
+				: '/v1/tokens/device'
 		const minted = await handleOpenApiRequest({
 			env: { ...env, ...createInMemoryUserMeterEnv().env },
 			appOrigin: origin,
 			waitUntil: (promise) => ctx.waitUntil(promise),
-			request: new Request('https://api.heykody.dev/v1/tokens/device', {
+			request: new Request(`https://api.heykody.dev${deviceTokenPath}`, {
 				method: 'POST',
 				headers: {
 					Authorization: `Bearer ${oauth.access_token}`,
