@@ -5,12 +5,13 @@ export const mcpTaskTtlMs = 60 * 60 * 1000
 export const mcpTaskPollIntervalMs = 5000
 const maxTaskResultBytes = 1024 * 1024
 
-export type McpTaskPrincipal = {
+export type McpTaskGrant = {
 	grantId: string
 	userId: string
 	clientId: string
-	orgId: string
 }
+
+export type McpTaskPrincipal = McpTaskGrant & { orgId: string }
 
 export type McpTaskRow = {
 	task_id: string
@@ -30,6 +31,21 @@ export function newMcpTaskId() {
 
 const visibleTask =
 	'task_id = ? AND grant_id = ? AND user_id = ? AND client_id = ? AND org_id = ? AND expires_at > ?'
+
+export async function readMcpTaskWorkspace(
+	db: D1Database,
+	grant: McpTaskGrant,
+	taskId: string,
+) {
+	const row = await db
+		.prepare(
+			`SELECT org_id FROM mcp_tasks
+			 WHERE task_id = ? AND grant_id = ? AND user_id = ? AND client_id = ? AND expires_at > ?`,
+		)
+		.bind(taskId, grant.grantId, grant.userId, grant.clientId, Date.now())
+		.first<{ org_id: string }>()
+	return row?.org_id
+}
 
 export async function readMcpTask(
 	db: D1Database,

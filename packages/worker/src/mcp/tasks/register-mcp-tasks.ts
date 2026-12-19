@@ -5,10 +5,14 @@ import {
 	type ServerContext,
 } from '@modelcontextprotocol/server'
 import { z } from 'zod'
+import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { oauthGrantExists } from '#worker/oauth-grants.ts'
+import { ApiError } from '#worker/open-api/errors.ts'
+import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { resolveMcpCallWorkspace } from '../call-workspace.ts'
 import { installMcpTasksAdapter } from './adapter.ts'
 import {
 	cancelMcpTaskWorkflow,
@@ -21,7 +25,8 @@ import {
 	mcpTaskPollIntervalMs,
 	mcpTaskTtlMs,
 	readMcpTask,
-	type McpTaskPrincipal,
+	readMcpTaskWorkspace,
+	type McpTaskGrant,
 	type McpTaskRow,
 } from './store.ts'
 
@@ -65,18 +70,23 @@ export async function registerMcpTasks(input: {
 	request: Request
 	ctx: ExecutionContext
 	parsedBody: unknown
-	principal?: McpTaskPrincipal
+	grant?: McpTaskGrant
+	callerContext: McpCallerContext
 }): Promise<StartExecuteTask | undefined> {
 	const method = input.request.headers.get('Mcp-Method')
 	const envelope = (input.parsedBody as { params?: { _meta?: unknown } } | null)
 		?.params?._meta
 	const wantsTask = method === 'tools/call' && declaresTasks(envelope)
 	if (
-		!input.principal ||
+		!input.grant ||
 		!(method === 'server/discover' || wantsTask || method?.startsWith('tasks/'))
 	)
 		return
 	const db = input.env.APP_DB
+	const grant = input.grant
+	const { callerContext } = input
+	const boundOrgId = callerContext.request?.org.id
+	if (!boundOrgId && !callerContext.orgRouting) return
 	// The shared flag resolver caches evaluations and gives user overrides
 	// precedence over global off. This gate needs a fresh hard-off check.
 	const selected = await runOnD1Primary(() =>
@@ -88,7 +98,7 @@ export async function registerMcpTasks(input: {
 			 WHERE o.flag_key = ? AND u.stable_user_id = ? AND o.enabled = 1
 			   AND (f.enabled IS NULL OR f.enabled = 1)`,
 			)
-			.bind(flag, input.principal!.userId)
+			.bind(flag, grant.userId)
 			.first(),
 	).catch((error: unknown) => {
 		reportHandledError('mcp-task-flag', error)
@@ -100,9 +110,25 @@ export async function registerMcpTasks(input: {
 		extensions: { [mcpTasksExtensionId]: {} },
 	})
 	if (wantsTask) recordTasksEvent(input.env, 'declared')
-	const owner = input.principal
 	const grantExists = () =>
-		oauthGrantExists(input.env, owner.userId, owner.grantId)
+		oauthGrantExists(input.env, grant.userId, grant.grantId)
+	async function authorizedOrgId(taskId: string) {
+		if (!callerContext.orgRouting) return boundOrgId
+		const orgId = await readMcpTaskWorkspace(db, grant, taskId)
+		if (!orgId) return
+		const binding = await loadOrgBindingForOrg(db, grant.userId, orgId)
+		if (!binding) return
+		try {
+			const routed = await resolveMcpCallWorkspace(
+				input.env,
+				callerContext,
+				binding.org.slug,
+			)
+			if (routed.request?.org.id === orgId) return orgId
+		} catch (error) {
+			if (!(error instanceof ApiError)) throw error
+		}
+	}
 	async function lookup(taskId: string, context: ServerContext) {
 		if (!declaresTasks(context.mcpReq.envelope)) {
 			throw new ProtocolError(-32021, 'Missing Required Client Capability', {
@@ -112,18 +138,24 @@ export async function registerMcpTasks(input: {
 		if (input.request.headers.get('Mcp-Name') !== taskId) {
 			throw new ProtocolError(-32602, 'Invalid task ID')
 		}
-		const [row, liveGrant] = await Promise.all([
-			runOnD1Primary(() => readMcpTask(db, owner, taskId)),
+		const [task, liveGrant] = await Promise.all([
+			runOnD1Primary(async () => {
+				const orgId = await authorizedOrgId(taskId)
+				if (!orgId) return
+				const owner = { ...grant, orgId }
+				const row = await readMcpTask(db, owner, taskId)
+				if (row) return { row, owner }
+			}),
 			grantExists(),
 		])
-		if (!row || !liveGrant) throw new ProtocolError(-32602, 'Invalid task ID')
-		return row
+		if (!task || !liveGrant) throw new ProtocolError(-32602, 'Invalid task ID')
+		return task
 	}
 	input.server.server.setRequestHandler(
 		'tasks/get',
 		taskSchema,
 		async ({ taskId }, context) => {
-			const row = await lookup(taskId, context)
+			const { row } = await lookup(taskId, context)
 			recordTasksEvent(input.env, 'poll')
 			const fields = { resultType: 'complete' as const, ...taskFields(row) }
 			if (row.terminal_result !== null) {
@@ -167,7 +199,7 @@ export async function registerMcpTasks(input: {
 		'tasks/cancel',
 		taskSchema,
 		async ({ taskId }, context) => {
-			await lookup(taskId, context)
+			const { owner } = await lookup(taskId, context)
 			const cancelled = await runOnD1Primary(() =>
 				cancelMcpWorkflowTask(db, owner, taskId),
 			)
@@ -191,7 +223,9 @@ export async function registerMcpTasks(input: {
 		return issued
 	})
 	return async (work) => {
-		const row = await startMcpExecuteTask(input.env, owner, work)
+		const orgId = work.invocation.callerContext.request?.org.id
+		if (!orgId) throw new Error('The MCP task caller is no longer authorized.')
+		const row = await startMcpExecuteTask(input.env, { ...grant, orgId }, work)
 		issued = { resultType: 'task', status: 'working', ...taskFields(row) }
 	}
 }

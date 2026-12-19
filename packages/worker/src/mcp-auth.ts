@@ -807,14 +807,11 @@ export async function handleMcpRequest({
 							ctx,
 							callerContext,
 							oauthClientId: inboundClientId || null,
-							...(taskGrantId &&
-							inboundClientId &&
-							callerContext.request?.org.id
+							...(taskGrantId && inboundClientId
 								? {
-										taskPrincipal: {
+										taskGrant: {
 											grantId: taskGrantId,
 											userId: mcpUser.userId,
-											orgId: callerContext.request.org.id,
 											clientId: inboundClientId,
 										},
 									}
