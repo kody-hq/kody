@@ -565,10 +565,11 @@ function writeUsageDataPoint(
 	timestamp: string,
 ) {
 	if (!env.USAGE_EVENTS) return
+	const blobs = usageEventBlobs(event, timestamp)
 	try {
 		env.USAGE_EVENTS.writeDataPoint({
 			indexes: [event.userId],
-			blobs: usageEventBlobs(event, timestamp),
+			blobs,
 			doubles: [
 				event.durationMs ?? 0,
 				event.cpuMs ?? 0,
@@ -583,7 +584,27 @@ function writeUsageDataPoint(
 			],
 		})
 	} catch (error) {
-		console.warn('usage-event-analytics-failed', error)
+		console.warn(
+			'usage-event-analytics-failed',
+			{
+				eventType: event.eventType,
+				metric: usageRollupMetric(event.eventType, event.surface),
+				surface: event.surface ?? null,
+				outcome: event.outcome,
+				count: usageEventCount(event),
+				blobCount: blobs.length,
+				blobBytes: blobs.reduce(
+					(sum, value) =>
+						sum +
+						(typeof value === 'string'
+							? new TextEncoder().encode(value).byteLength
+							: 0),
+					0,
+				),
+				error: error instanceof Error ? error.message : String(error),
+			},
+			error,
+		)
 	}
 }
 

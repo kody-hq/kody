@@ -64,6 +64,7 @@ function createFakeDb(
 						async all() {
 							if (sql.includes('FROM credit_debit_progress'))
 								return { results: [] }
+							if (sql.includes('GROUP BY metric')) return { results: [] }
 							if (sql.includes('SELECT stable_user_id FROM users')) {
 								const allowed = new Set(input.liveUserIds ?? params.map(String))
 								return {
@@ -749,7 +750,16 @@ test('a forward fix rebuilds both classified CPU months after a legacy-only roll
 		// The old writer returned only the raw observation. Reproduce its
 		// stale-row cleanup, including loss of the current CPU stop.
 		using _fetch = fetchReplying(dataReply(legacy), empty)
-		await aggregate(db)
+		const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+		try {
+			await aggregate(db)
+			expect(warnSpy).toHaveBeenCalledWith(
+				'usage-rollup-credit-sample-decreased',
+				expect.stringContaining('"deltaUnits":-51000000'),
+			)
+		} finally {
+			warnSpy.mockRestore()
+		}
 	}
 	expect(read()).toEqual([])
 	for (let attempt = 0; attempt < 2; attempt++) {
@@ -922,5 +932,81 @@ test('hourly split never interpolates unexpected ids or builds unbounded Analyti
 		)
 		expect(sql).toContain('toHour(timestamp), 0) AS budget_hour')
 		expect(sql).not.toContain('blob1 IN')
+	}
+})
+
+test('aggregateUsageRollups logs per-meter credit rollup totals and sample decreases', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const db = createD1FromSqlite(sqlite)
+	const orgId = ownerIdFromStored('audit-org')
+	sqlite
+		.prepare(
+			`INSERT INTO orgs (id, slug, plan, created_at, updated_at)
+			 VALUES (?, 'audit-org', 'pro', '2026-07-01T00:00:00.000Z', '2026-07-01T00:00:00.000Z')`,
+		)
+		.run(orgId)
+	sqlite
+		.prepare(
+			`INSERT INTO usage_rollups (user_id, month, metric, event_count, total_cpu_ms)
+			 VALUES (?, '2026-07', 'customer_code_cpu_ms', 10, 5000000)`,
+		)
+		.run(orgId)
+
+	const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {})
+	onTestFinished(() => {
+		infoSpy.mockRestore()
+	})
+	using _fetch = fetchReplying(
+		dataReply(
+			aeRow(orgId, 'customer_code_cpu_ms', {
+				event_count: 8,
+				total_duration_ms: 100,
+				total_cpu_ms: 4_200_000,
+			}),
+			aeRow(orgId, 'dynamic_worker_day', {
+				event_count: 12,
+			}),
+		),
+		dataReply(),
+	)
+
+	const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	try {
+		const result = await aggregate(db)
+		expect(result.skipped).toBe(false)
+		const aggregationCall = infoSpy.mock.calls.find(
+			([tag]) => tag === 'usage-rollup-aggregation',
+		)
+		expect(aggregationCall).toBeDefined()
+		const payload = JSON.parse(String(aggregationCall![1]))
+		expect(payload.creditRollups.customer_code_cpu_ms).toEqual({
+			orgs: 1,
+			totalUnits: 4_200_000,
+			previousOrgs: 1,
+			previousTotalUnits: 5_000_000,
+			deltaUnits: -800_000,
+		})
+		expect(payload.creditRollups.dynamic_worker_day).toEqual({
+			orgs: 1,
+			totalUnits: 12,
+			previousOrgs: 0,
+			previousTotalUnits: 0,
+			deltaUnits: 12,
+		})
+		expect(warnSpy).toHaveBeenCalledWith(
+			'usage-rollup-credit-sample-decreased',
+			JSON.stringify({
+				month: '2026-07',
+				meter: 'customer_code_cpu_ms',
+				orgs: 1,
+				totalUnits: 4_200_000,
+				previousOrgs: 1,
+				previousTotalUnits: 5_000_000,
+				deltaUnits: -800_000,
+			}),
+		)
+	} finally {
+		warnSpy.mockRestore()
 	}
 })

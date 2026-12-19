@@ -754,6 +754,25 @@ export async function aggregateUsageRollups(
 		budgetUnitsByOrg.set(row.user_id, budget)
 	}
 	const presentRows = [...mergedRows.values()]
+	const currentRows = presentRows.filter(
+		(row) => (row.month ?? month) === month,
+	)
+	let previousCreditTotals: Map<
+		CreditRollupMetric,
+		{ orgs: number; totalUnits: number }
+	> | null = null
+	try {
+		previousCreditTotals = await readCreditRollupTotals(env.APP_DB, month)
+	} catch (error) {
+		console.warn('usage-rollup-credit-audit-read-failed', {
+			month,
+			impact: 'skipped credit rollup decrease audit for this run',
+			error: error instanceof Error ? error.message : String(error),
+		})
+	}
+	const creditRollups = previousCreditTotals
+		? summarizeCreditRollups(currentRows, previousCreditTotals)
+		: null
 	const upsertedRows = await writeUsageRows(env.APP_DB, presentRows, (row) =>
 		env.APP_DB.prepare(usageRollupAbsoluteUpsertStatement).bind(
 			row.user_id,
@@ -773,9 +792,6 @@ export async function aggregateUsageRollups(
 	// lag (or a dataset misconfiguration) than a genuinely event-free
 	// month; skip the stale-row cleanup rather than wiping real counters.
 	// The next hourly run reconciles once events are visible again.
-	const currentRows = presentRows.filter(
-		(row) => (row.month ?? month) === month,
-	)
 	const deletedStaleRows =
 		!analyticsMonthsWithRows.has(month) || currentRows.length === 0
 			? 0
@@ -797,6 +813,135 @@ export async function aggregateUsageRollups(
 		deletedRows,
 		users,
 	}
-	console.info('usage-rollup-aggregation', JSON.stringify(result))
+	console.info(
+		'usage-rollup-aggregation',
+		JSON.stringify(creditRollups ? { ...result, creditRollups } : result),
+	)
+	if (
+		creditRollups &&
+		analyticsMonthsWithRows.has(month) &&
+		currentRows.length > 0
+	) {
+		for (const [meter, summary] of Object.entries(creditRollups)) {
+			if (summary.deltaUnits < 0) {
+				console.warn(
+					'usage-rollup-credit-sample-decreased',
+					JSON.stringify({ month, meter, ...summary }),
+				)
+			}
+		}
+	}
 	return { ...result, budgetUnitsByOrg }
+}
+
+const creditRollupMetrics = [
+	'dynamic_worker_day',
+	'durable_object_rows_read',
+	'customer_code_cpu_ms',
+] as const
+
+type CreditRollupMetric = (typeof creditRollupMetrics)[number]
+
+type CreditRollupTotalRow = {
+	metric: CreditRollupMetric
+	orgs: number
+	total_units: number
+}
+
+export type CreditRollupAuditSummary = Record<
+	CreditRollupMetric,
+	{
+		orgs: number
+		totalUnits: number
+		previousOrgs: number
+		previousTotalUnits: number
+		deltaUnits: number
+	}
+>
+
+async function readCreditRollupTotals(
+	db: D1Database,
+	month: string,
+): Promise<Map<CreditRollupMetric, { orgs: number; totalUnits: number }>> {
+	const { results } = await runD1WithRetry(() =>
+		db
+			.prepare(
+				`SELECT
+					metric,
+					SUM(CASE WHEN (CASE WHEN metric = 'customer_code_cpu_ms' THEN total_cpu_ms ELSE event_count END) > 0 THEN 1 ELSE 0 END) AS orgs,
+					COALESCE(SUM(CASE WHEN metric = 'customer_code_cpu_ms' THEN total_cpu_ms ELSE event_count END), 0) AS total_units
+				 FROM usage_rollups
+				 WHERE month = ?
+					AND metric IN ('dynamic_worker_day', 'durable_object_rows_read', 'customer_code_cpu_ms')
+					AND (${liveUserMatchSql('usage_rollups.user_id')} OR ${liveOrgMatchSql('usage_rollups.user_id')})
+				 GROUP BY metric`,
+			)
+			.bind(month)
+			.all<CreditRollupTotalRow>(),
+	)
+	const totals = new Map<
+		CreditRollupMetric,
+		{ orgs: number; totalUnits: number }
+	>()
+	for (const row of results) {
+		totals.set(row.metric, {
+			orgs: toCount(row.orgs),
+			totalUnits: toCount(row.total_units),
+		})
+	}
+	return totals
+}
+
+function summarizeCreditRollups(
+	currentRows: Array<AnalyticsEngineSqlRow>,
+	previous: Map<CreditRollupMetric, { orgs: number; totalUnits: number }>,
+): CreditRollupAuditSummary {
+	const current = new Map<
+		CreditRollupMetric,
+		{ orgs: number; totalUnits: number }
+	>()
+	for (const metric of creditRollupMetrics) {
+		current.set(metric, { orgs: 0, totalUnits: 0 })
+	}
+	for (const row of currentRows) {
+		if (!creditRollupMetrics.includes(row.metric as CreditRollupMetric)) {
+			continue
+		}
+		const metric = row.metric as CreditRollupMetric
+		const units = toCount(
+			metric === 'customer_code_cpu_ms' ? row.total_cpu_ms : row.event_count,
+		)
+		const entry = current.get(metric)!
+		if (units > 0) entry.orgs += 1
+		entry.totalUnits += units
+	}
+	return {
+		dynamic_worker_day: buildCreditRollupMetricAudit(
+			current.get('dynamic_worker_day')!,
+			previous.get('dynamic_worker_day'),
+		),
+		durable_object_rows_read: buildCreditRollupMetricAudit(
+			current.get('durable_object_rows_read')!,
+			previous.get('durable_object_rows_read'),
+		),
+		customer_code_cpu_ms: buildCreditRollupMetricAudit(
+			current.get('customer_code_cpu_ms')!,
+			previous.get('customer_code_cpu_ms'),
+		),
+	}
+}
+
+function buildCreditRollupMetricAudit(
+	current: { orgs: number; totalUnits: number },
+	previous: { orgs: number; totalUnits: number } | undefined,
+) {
+	const previousOrgs = previous?.orgs ?? 0
+	const previousTotalUnits = previous?.totalUnits ?? 0
+	return {
+		orgs: current.orgs,
+		totalUnits: current.totalUnits,
+		previousOrgs,
+		previousTotalUnits,
+		deltaUnits: current.totalUnits - previousTotalUnits,
+	}
 }

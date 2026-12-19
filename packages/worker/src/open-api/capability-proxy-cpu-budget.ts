@@ -73,6 +73,7 @@ type CachedFlagState = {
 
 const isolateState = new Map<string, CachedBreakerState>()
 const inFlightProbes = new Set<string>()
+const inFlightKvWrites = new Set<string>()
 const isolateFlagCache = new Map<string, CachedFlagState>()
 const lastKvWriteRetryAt = new Map<string, number>()
 
@@ -84,6 +85,7 @@ export function capabilityProxyCpuBudgetKey(orgId: string): string {
 export function resetCapabilityProxyCpuBudgetIsolateState(): void {
 	isolateState.clear()
 	inFlightProbes.clear()
+	inFlightKvWrites.clear()
 	isolateFlagCache.clear()
 	lastKvWriteRetryAt.clear()
 }
@@ -144,6 +146,9 @@ export async function openCapabilityProxyCpuBudgetBreaker(input: {
 	if (previousRetryAt !== undefined && now < previousRetryAt) {
 		return false
 	}
+	if (inFlightKvWrites.has(input.orgId)) {
+		return false
+	}
 
 	const cooldownMs = Math.min(
 		capabilityProxyCpuBudgetCooldownMs,
@@ -155,6 +160,7 @@ export async function openCapabilityProxyCpuBudgetBreaker(input: {
 		openedAt: now,
 	}
 
+	inFlightKvWrites.add(input.orgId)
 	try {
 		await kv.put(
 			capabilityProxyCpuBudgetKey(input.orgId),
@@ -173,6 +179,8 @@ export async function openCapabilityProxyCpuBudgetBreaker(input: {
 			error: error instanceof Error ? error.message : String(error),
 		})
 		return false
+	} finally {
+		inFlightKvWrites.delete(input.orgId)
 	}
 }
 

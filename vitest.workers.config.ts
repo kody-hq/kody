@@ -30,6 +30,10 @@ const underValidateLoad =
 	process.env.KODY_VALIDATE_LOAD === '1' ||
 	process.env.KODY_VALIDATE_LOAD === 'true'
 const workersTestTimeout = 40_000
+// Cold per-file Miniflare/D1 setup hooks can cross 40s under parallel validate
+// contention; keep one uniform hook budget everywhere so the Nx hash stays
+// independent of `KODY_VALIDATE_LOAD`.
+const workersHookTimeout = 60_000
 const workersMaxWorkers =
 	process.env.CI && !process.env.KODY_UNIT_TEST_SHARD_SLOTS
 		? Math.min(underValidateLoad ? 2 : 3, availableParallelism())
@@ -166,7 +170,7 @@ export async function workersUnitProject(runtimeOnly: boolean) {
 					...(runtimeOnly ? [] : workersRuntimeTestFiles),
 				],
 				testTimeout: workersTestTimeout,
-				hookTimeout: workersTestTimeout,
+				hookTimeout: workersHookTimeout,
 				maxWorkers: workersMaxWorkers,
 				setupFiles: [
 					resolve(

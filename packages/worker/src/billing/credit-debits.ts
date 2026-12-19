@@ -62,6 +62,7 @@ import { sendCreditLowBalanceEmail } from '#app/user-account-emails.ts'
 import { sendToOrgBillingRecipients } from './org-billing-emails.ts'
 import { creditDebitMonths } from './credit-wallet.ts'
 import { readMonthlyComputeUsage } from './compute-overage-usage.ts'
+import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { syncOrgBudgetSpendFromCreditLedger } from '#worker/entitlements/budget-gate.ts'
 
 export const creditDebitBatchSize = 50
@@ -101,62 +102,93 @@ export async function runCreditDebits(input: {
 	const db = input.env.APP_DB
 	const months = creditDebitMonths(input.now)
 	let startAfter = await readCreditDebitCursor(db)
+	const initialCursor = startAfter
 	let scanned = 0
 	let debitedUsers = 0
 	let debitedMicroUsd = 0
 	let autoRefilled = 0
 	let failed = 0
 	let done = false
-	for (let batch = 0; batch < creditDebitMaxBatchesPerRun; batch += 1) {
-		const rows = await listCreditDebitCandidates({
-			db,
-			startAfter,
-			now: input.now,
-		})
-		for (const row of rows) {
+	let sweepError: unknown
+	try {
+		for (let batch = 0; batch < creditDebitMaxBatchesPerRun; batch += 1) {
+			const rows = await listCreditDebitCandidates({
+				db,
+				startAfter,
+				now: input.now,
+			})
+			for (const row of rows) {
+				try {
+					const outcome = await debitOneWallet({
+						env: input.env,
+						row,
+						months,
+						budgetUnits: input.budgetUnitsByOrg
+							? (input.budgetUnitsByOrg.get(row.user_id) ?? null)
+							: undefined,
+						now: input.now,
+					})
+					if (outcome.debitedMicroUsd > 0) {
+						debitedUsers += 1
+						debitedMicroUsd += outcome.debitedMicroUsd
+					}
+					if (outcome.autoRefilled) autoRefilled += 1
+				} catch (error) {
+					failed += 1
+					console.error('credit_debit_failed', {
+						error: error instanceof Error ? error.message : String(error),
+					})
+				}
+			}
+			scanned += rows.length
+			const last = rows.at(-1)
+			if (!last || rows.length < creditDebitBatchSize) {
+				done = true
+				break
+			}
+			startAfter = last.user_id
+		}
+	} catch (error) {
+		sweepError = error
+		throw error
+	} finally {
+		// Resume where this bounded run stopped; wrap once the tail is reached.
+		// Persist completed batch progress even if a later batch fails so the next
+		// sweep does not re-scan from the old cursor.
+		if (!sweepError) {
+			await writeCreditDebitCursor({
+				db,
+				position: done ? '' : startAfter,
+				now: input.now,
+			})
+		} else if (startAfter !== initialCursor) {
 			try {
-				const outcome = await debitOneWallet({
-					env: input.env,
-					row,
-					months,
-					budgetUnits: input.budgetUnitsByOrg
-						? (input.budgetUnitsByOrg.get(row.user_id) ?? null)
-						: undefined,
+				await writeCreditDebitCursor({
+					db,
+					position: startAfter,
 					now: input.now,
 				})
-				if (outcome.debitedMicroUsd > 0) {
-					debitedUsers += 1
-					debitedMicroUsd += outcome.debitedMicroUsd
-				}
-				if (outcome.autoRefilled) autoRefilled += 1
-			} catch (error) {
-				failed += 1
-				console.error('credit_debit_failed', {
-					error: error instanceof Error ? error.message : String(error),
+			} catch (cursorError) {
+				console.error('credit_debit_cursor_save_failed', {
+					impact:
+						'next hourly credit sweep may rescan wallets already processed in this run',
+					error:
+						cursorError instanceof Error
+							? cursorError.message
+							: String(cursorError),
 				})
 			}
 		}
-		scanned += rows.length
-		const last = rows.at(-1)
-		if (!last || rows.length < creditDebitBatchSize) {
-			done = true
-			break
-		}
-		startAfter = last.user_id
 	}
-	// Resume where this bounded run stopped; wrap once the tail is reached.
-	await writeCreditDebitCursor({
-		db,
-		position: done ? '' : startAfter,
-		now: input.now,
-	})
 	return { scanned, debitedUsers, debitedMicroUsd, autoRefilled, failed, done }
 }
 
 async function readCreditDebitCursor(db: D1Database): Promise<string> {
-	const row = await db
-		.prepare(`SELECT position FROM credit_debit_cursor WHERE singleton = 1`)
-		.first<{ position: string }>()
+	const row = await runD1WithRetry(() =>
+		db
+			.prepare(`SELECT position FROM credit_debit_cursor WHERE singleton = 1`)
+			.first<{ position: string }>(),
+	)
 	return row?.position ?? ''
 }
 
@@ -165,16 +197,18 @@ async function writeCreditDebitCursor(input: {
 	position: string
 	now: Date
 }) {
-	await input.db
-		.prepare(
-			`INSERT INTO credit_debit_cursor (singleton, position, updated_at)
-			 VALUES (1, ?, ?)
-			 ON CONFLICT (singleton) DO UPDATE SET
-				position = excluded.position,
-				updated_at = excluded.updated_at`,
-		)
-		.bind(input.position, input.now.toISOString())
-		.run()
+	await runD1WithRetry(() =>
+		input.db
+			.prepare(
+				`INSERT INTO credit_debit_cursor (singleton, position, updated_at)
+				 VALUES (1, ?, ?)
+				 ON CONFLICT (singleton) DO UPDATE SET
+					position = excluded.position,
+					updated_at = excluded.updated_at`,
+			)
+			.bind(input.position, input.now.toISOString())
+			.run(),
+	)
 }
 
 /**
@@ -190,9 +224,10 @@ export async function listCreditDebitCandidates(input: {
 	now: Date
 }): Promise<Array<CreditDebitCandidateRow>> {
 	const nowIso = input.now.toISOString()
-	const rows = await input.db
-		.prepare(
-			`SELECT ids.id AS user_id,
+	const rows = await runD1WithRetry(() =>
+		input.db
+			.prepare(
+				`SELECT ids.id AS user_id,
 				w.user_id IS NULL AS missing_wallet,
 				COALESCE(w.balance_micro_usd, 0) AS balance_micro_usd,
 				COALESCE(w.auto_refill_enabled, 0) AS auto_refill_enabled,
@@ -226,15 +261,16 @@ export async function listCreditDebitCandidates(input: {
 			 LEFT JOIN credit_wallets w ON w.user_id = ids.id
 			 ORDER BY ids.id
 			 LIMIT ?`,
-		)
-		.bind(
-			input.startAfter,
-			input.startAfter,
-			nowIso,
-			nowIso,
-			creditDebitBatchSize,
-		)
-		.all<CreditDebitCandidateRow>()
+			)
+			.bind(
+				input.startAfter,
+				input.startAfter,
+				nowIso,
+				nowIso,
+				creditDebitBatchSize,
+			)
+			.all<CreditDebitCandidateRow>(),
+	)
 	return rows.results ?? []
 }
 

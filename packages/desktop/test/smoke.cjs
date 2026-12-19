@@ -50,13 +50,78 @@ async function smoke() {
 		// The Intel macOS runner can spend most of the default 30s on a cold
 		// Electron start before the first window opens.
 		const page = await app.firstWindow({ timeout: 120_000 })
-		// A slow asset can hold the window load event after the app is usable.
-		await page.waitForURL('https://kody.codes/**', {
-			waitUntil: 'domcontentloaded',
+		const consoleErrors = []
+		const pageErrors = []
+		const failedRequests = []
+		const pushBounded = (list, item, max = 20) => {
+			if (list.length >= max) list.shift()
+			list.push(item)
+		}
+		page.on('console', (msg) => {
+			if (msg.type() === 'error' || msg.type() === 'warning') {
+				pushBounded(consoleErrors, `${msg.type()}: ${msg.text()}`)
+			}
 		})
-		await page
-			.locator('html[data-hydrated="true"]')
-			.waitFor({ state: 'attached' })
+		page.on('pageerror', (err) => {
+			pushBounded(pageErrors, err instanceof Error ? err.message : String(err))
+		})
+		page.on('requestfailed', (req) => {
+			pushBounded(
+				failedRequests,
+				`${req.method()} ${req.url()} (${req.failure()?.errorText ?? 'failed'})`,
+			)
+		})
+		// A slow asset can hold the window load event after the app is usable.
+		try {
+			await page.waitForURL('https://kody.codes/**', {
+				waitUntil: 'domcontentloaded',
+			})
+			await page
+				.locator('html[data-hydrated="true"]')
+				.waitFor({ state: 'attached' })
+		} catch (error) {
+			let pageState = { url: page.url(), closed: page.isClosed() }
+			if (!page.isClosed()) {
+				let evalTimer
+				try {
+					pageState = await Promise.race([
+						page.evaluate(() => ({
+							url: location.href,
+							readyState: document.readyState,
+							title: document.title,
+							hydrated: document.documentElement?.getAttribute('data-hydrated'),
+							dataset: { ...document.documentElement?.dataset },
+							bodySnippet: (document.body?.innerText ?? '').slice(0, 300),
+						})),
+						new Promise((_, reject) => {
+							evalTimer = setTimeout(
+								() => reject(new Error('diagnostic page.evaluate timed out')),
+								5_000,
+							)
+						}),
+					])
+				} catch (evalError) {
+					pageState.evalError =
+						evalError instanceof Error ? evalError.message : String(evalError)
+				} finally {
+					clearTimeout(evalTimer)
+				}
+			}
+			const detail = JSON.stringify(
+				{
+					pageState,
+					consoleErrors,
+					pageErrors,
+					failedRequests,
+				},
+				null,
+				2,
+			)
+			throw new Error(
+				`desktop smoke: startup wait failed before hydration: ${error instanceof Error ? error.message : String(error)}\nDiagnostics:\n${detail}`,
+				{ cause: error },
+			)
+		}
 		const result = await app.evaluate(
 			async ({ app: electronApp, BrowserWindow, Menu }) => {
 				const window = BrowserWindow.getAllWindows()[0]

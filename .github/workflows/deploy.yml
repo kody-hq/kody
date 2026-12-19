@@ -172,11 +172,31 @@ jobs:
             fi
             node tools/ci/deploy-workflow-contract.ts
             CHECKPOINT_REF=refs/heads/deploy-state/successful-workers
-            if git ls-remote --exit-code origin "$CHECKPOINT_REF" >/dev/null; then
-              git fetch --no-tags --depth=1 origin "$CHECKPOINT_REF:refs/remotes/origin/deploy-state/successful-workers"
-            else
-              status=$?
-              if [ "$status" -ne 2 ]; then exit "$status"; fi
+            checkpoint_status=1
+            for attempt in 1 2 3; do
+              if timeout 30 git ls-remote --exit-code origin "$CHECKPOINT_REF" >/dev/null; then
+                checkpoint_status=0
+                break
+              else
+                checkpoint_status=$?
+                if [ "$checkpoint_status" -eq 2 ]; then break; fi
+                if [ "$attempt" -lt 3 ]; then sleep "$attempt"; fi
+              fi
+            done
+            if [ "$checkpoint_status" -eq 0 ]; then
+              fetch_status=1
+              for attempt in 1 2 3; do
+                if timeout 30 git fetch --no-tags --depth=1 origin "$CHECKPOINT_REF:refs/remotes/origin/deploy-state/successful-workers"; then
+                  fetch_status=0
+                  break
+                else
+                  fetch_status=$?
+                  if [ "$attempt" -lt 3 ]; then sleep "$attempt"; fi
+                fi
+              done
+              if [ "$fetch_status" -ne 0 ]; then exit "$fetch_status"; fi
+            elif [ "$checkpoint_status" -ne 2 ]; then
+              exit "$checkpoint_status"
             fi
             PATH_PLAN="$(node tools/ci/deploy-worker-checkpoint.ts paths "$DEPLOY_SHA" "$EVENT_NAME")"
             PATH_MODE="$(jq -r '.mode' <<< "$PATH_PLAN")"

@@ -1,17 +1,14 @@
 import { spawnSync } from 'node:child_process'
 import { isExecutedDirectly } from '../node-runtime.ts'
+import { runBoundedGitRemoteRead } from './git-remote-read.ts'
 
 const freezeRef = 'refs/heads/deploy-state/merge-freeze'
 
 function isFrozen() {
-	const remote = spawnSync(
-		'git',
-		['ls-remote', '--exit-code', 'origin', freezeRef],
-		{
-			encoding: 'utf8',
-			stdio: ['ignore', 'pipe', 'inherit'],
-		},
-	)
+	const remote = runBoundedGitRemoteRead({
+		args: ['ls-remote', '--exit-code', 'origin', freezeRef],
+		acceptableExitCodes: [0, 2],
+	})
 	if (remote.status === 2) return false
 	const [oid, ref] = remote.stdout?.trim().split('\t') ?? []
 	if (

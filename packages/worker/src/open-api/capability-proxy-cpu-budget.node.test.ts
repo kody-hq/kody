@@ -290,3 +290,45 @@ test('fails open when KV or UserMeter is unavailable', async () => {
 		expect.objectContaining({ orgId: 'org-noah' }),
 	)
 })
+
+test('concurrent breaker opens for the same org coalesce into one KV write', async () => {
+	resetCapabilityProxyCpuBudgetIsolateState()
+	let releasePut!: () => void
+	const putBarrier = new Promise<void>((resolve) => {
+		releasePut = resolve
+	})
+	const put = vi.fn(async () => {
+		await putBarrier
+	})
+	const kv = { put } as unknown as KVNamespace
+
+	const first = openCapabilityProxyCpuBudgetBreaker({
+		env: { BUNDLE_ARTIFACTS_KV: kv },
+		orgId: 'org-coalesce',
+		cpuMsInWindow: 6_000,
+		retryAfterMs: 10_000,
+		now: 1_000_000,
+	})
+	const second = openCapabilityProxyCpuBudgetBreaker({
+		env: { BUNDLE_ARTIFACTS_KV: kv },
+		orgId: 'org-coalesce',
+		cpuMsInWindow: 6_500,
+		retryAfterMs: 10_000,
+		now: 1_000_010,
+	})
+	const otherOrg = openCapabilityProxyCpuBudgetBreaker({
+		env: { BUNDLE_ARTIFACTS_KV: kv },
+		orgId: 'org-other',
+		cpuMsInWindow: 6_000,
+		retryAfterMs: 10_000,
+		now: 1_000_010,
+	})
+
+	releasePut()
+	await expect(Promise.all([first, second, otherOrg])).resolves.toEqual([
+		true,
+		false,
+		true,
+	])
+	expect(put).toHaveBeenCalledTimes(2)
+})

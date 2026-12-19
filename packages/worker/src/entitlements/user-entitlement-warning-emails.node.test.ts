@@ -945,3 +945,69 @@ test('an org that turned usage warnings off gets no warning email', async () => 
 		),
 	).toBe(false)
 })
+
+test('a single D1 read failure does not interrupt warnings for other users', async () => {
+	const failingOrg = ownerIdFromStored('failing-org').repeat(4).slice(0, 64)
+	const healthyOrg = ownerIdFromStored('healthy-org').repeat(4).slice(0, 64)
+	const { kv } = createKv()
+	const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	readAdminEntitlementConsumption.mockImplementation(
+		async ({ usageUserId }) => {
+			if (usageUserId === failingOrg) {
+				throw new Error('D1_ERROR: D1 DB is overloaded.')
+			}
+			return [row('saved_packages', 9, 10)]
+		},
+	)
+	try {
+		const result = await sendUserEntitlementWarningEmails({
+			env: createEnv({
+				users: [
+					freeUser('failing@example.com', failingOrg, failingOrg),
+					freeUser('healthy@example.com', healthyOrg, healthyOrg),
+				],
+				kv,
+			}),
+			now: new Date('2026-07-25T12:00:00.000Z'),
+		})
+		expect(result).toEqual({
+			status: 'notified',
+			emailedUsers: 1,
+			emailsSent: 1,
+			warnedResources: 1,
+		})
+		expect(sendCloudflareEmail).toHaveBeenCalledTimes(1)
+		expect(warnSpy).toHaveBeenCalledWith(
+			'user-entitlement-warning-user-failed',
+			{
+				orgId: failingOrg,
+				impact: 'skipped entitlement warning check for org in this sweep',
+				error: 'D1_ERROR: D1 DB is overloaded.',
+			},
+		)
+	} finally {
+		warnSpy.mockRestore()
+	}
+})
+
+test('when every candidate fails, the entitlement warning sweep throws instead of returning no_warnings', async () => {
+	const failingOrg = ownerIdFromStored('all-fail-org').repeat(4).slice(0, 64)
+	const { kv } = createKv()
+	const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	readAdminEntitlementConsumption.mockRejectedValue(
+		new Error('D1_ERROR: D1 DB is overloaded.'),
+	)
+	try {
+		await expect(
+			sendUserEntitlementWarningEmails({
+				env: createEnv({
+					users: [freeUser('all-fail@example.com', failingOrg, failingOrg)],
+					kv,
+				}),
+				now: new Date('2026-07-25T12:00:00.000Z'),
+			}),
+		).rejects.toThrow(/D1 DB is overloaded/)
+	} finally {
+		warnSpy.mockRestore()
+	}
+})
