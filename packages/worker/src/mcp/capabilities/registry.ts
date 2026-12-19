@@ -1,4 +1,5 @@
 import type { Capability } from './types.ts'
+import { OrgHostError } from '../../org-host/error.ts'
 import type { OrgHostClient } from '../../org-host/loader.ts'
 import {
 	mcpServerKodyName,
@@ -253,7 +254,8 @@ export async function resolveProxyMcpTool(input: {
 	toolName: string
 }): Promise<{ capability: Capability | null; available: Array<string> }> {
 	const { env, userId, host, serverName, toolName } = input
-	if (host.orgId !== userId) throw new Error('Org host identity mismatch.')
+	if (host.orgId !== userId)
+		throw new OrgHostError({ stage: 'identity', kind: 'identity_mismatch' })
 	const refs = await loadEnabledMcpServerRefs({ env, userId })
 	const snapshots = await loadMcpServerSnapshots({ env, userId, refs })
 	const match = await host.selectMcpTool(

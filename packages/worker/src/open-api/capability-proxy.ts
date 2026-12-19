@@ -1,3 +1,4 @@
+import { findOrgHostError } from '../org-host/error.ts'
 import { proxyOrgHost } from '../org-host/loader.ts'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -655,6 +656,10 @@ export async function runCapabilityProxyCall(input: {
 	} catch (error) {
 		const fromCapability = error instanceof CapabilityInvocationError
 		const cause = fromCapability ? error.cause : error
+		const orgHostError = findOrgHostError(cause)
+		if (orgHostError) {
+			throw orgHostError
+		}
 		const apiError = toApiError(cause, {
 			operation: capabilityProxyOperationName(input.call.path),
 		})

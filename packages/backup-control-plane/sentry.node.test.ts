@@ -19,6 +19,10 @@ const sentryMocks = vi.hoisted(() => {
 vi.mock('@sentry/cloudflare', () => ({
 	withScope: sentryMocks.withScope,
 	captureMessage: sentryMocks.captureMessage,
+	httpServerIntegration: (options?: { maxRequestBodySize?: string }) => ({
+		name: 'HttpServer',
+		maxRequestBodySize: options?.maxRequestBodySize ?? 'medium',
+	}),
 }))
 
 const { buildControlPlaneSentryOptions, captureFullSealBlocked } =
@@ -38,9 +42,13 @@ test('a blocked full seal is one issue per reason', () => {
 })
 
 test('the SDK capture of a failed workflow step is dropped; other events pass', () => {
-	const beforeSend = buildControlPlaneSentryOptions({
+	const options = buildControlPlaneSentryOptions({
 		BUILD_COMMIT: 'abc',
-	} as BackupEnvironment).beforeSend!
+	} as BackupEnvironment)
+	assert.deepEqual(options.integrations, [
+		{ name: 'HttpServer', maxRequestBodySize: 'none' },
+	])
+	const beforeSend = options.beforeSend!
 	const stepFailure = {
 		type: undefined,
 		exception: {

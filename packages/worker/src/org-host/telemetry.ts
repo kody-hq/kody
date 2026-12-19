@@ -6,6 +6,7 @@ const outcomes = {
 	not_found: 'user_error',
 	loader_error: 'infra_error',
 	rpc_error: 'infra_error',
+	stream_error: 'infra_error',
 	identity_mismatch: 'infra_error',
 } as const
 
@@ -20,9 +21,11 @@ export function recordPlatformHostEvent(
 	try {
 		// Only static RPC names and classified outcomes cross into analytics.
 		const name = method.slice(0, 64)
+		// A returned Response has already counted as one completed RPC.
+		const source = kind === 'stream_error' ? 'org_host_body' : 'org_host'
 		analytics?.writeDataPoint({
 			indexes: [name],
-			blobs: ['org_host', name, outcomes[kind], kind],
+			blobs: [source, name, outcomes[kind], kind],
 			doubles: [1, performance.now() - startedAt],
 		})
 	} catch {
