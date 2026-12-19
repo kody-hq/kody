@@ -32,7 +32,6 @@ import {
 	accountActionsCss,
 } from './account-management-components.tsx'
 import { renderIcon } from '../components/icon.tsx'
-import { resolvePackageListIconUrl } from '#universal/identity-icon-urls.ts'
 import {
 	type PackageCollaboratorProfileOption,
 	type PackageCollaboratorPermission,
@@ -46,12 +45,8 @@ import {
 	packageCollaboratorPresetLabel,
 } from '#universal/package-collaborators.ts'
 import {
-	fallbackDefaultBranchName,
-	getPackageTreeHref,
-} from '#universal/package-files.ts'
-import {
+	PackageRepoTabChrome,
 	PackageRepoTabPanel,
-	renderPackageRepoChrome,
 } from '../components/package-repo-nav.tsx'
 import { spacing } from '#universal/styles/tokens.ts'
 import { routes } from '#universal/routes.ts'
@@ -749,35 +744,7 @@ export function PackageCollaboratorsRoute({
 			data-testid="package-collaborators"
 			aria-busy={busy !== null || undefined}
 		>
-			{renderPackageRepoChrome({
-				username,
-				kodyId,
-				isPrivate: shell?.isPrivate ?? false,
-				isListed: shell?.isListed ?? false,
-				viewerIsOwner: true,
-				viewerCanManage: shell?.viewerCanManage ?? false,
-				viewerCanManageAccess: true,
-				viewerCanSeeConnectedPeople:
-					shell?.viewerCanSeeConnectedPeople ?? false,
-				openMergeRequestCount: shell?.openMergeRequestCount,
-				active: 'collaborators',
-				filesHref: getPackageTreeHref({
-					username,
-					kodyId,
-					listingId: shell?.listingId ?? null,
-					ref: shell?.defaultBranch || fallbackDefaultBranchName,
-				}),
-				description: shell?.description ?? '',
-				ownerProfilePublic: shell?.ownerProfilePublic ?? true,
-				iconUrl: resolvePackageListIconUrl({
-					username,
-					kodyId,
-					listingId: shell?.listingId ?? null,
-					listingIconCommit: null,
-					publishedCommit: shell?.publishedCommit ?? null,
-				}),
-				iconName: kodyId,
-			})}
+			<PackageRepoTabChrome shell={shell} active="collaborators" />
 			<PackageRepoTabPanel>
 				{message ? (
 					<AccountManagementMessage tone={messageTone}>

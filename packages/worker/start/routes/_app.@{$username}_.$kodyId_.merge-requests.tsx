@@ -14,6 +14,7 @@ export const Route = createFileRoute(
 		sessionVerification: 'page-data',
 		workspaceLayout: 'resource',
 		navigation: { rail: 'workspace', item: 'packages' },
+		shell: { gutters: 'page' },
 	},
 
 	loader: ({ context, params, preload }) =>

@@ -5,6 +5,7 @@ import type {
 } from './session-analytics.ts'
 import type { WebhookSignedPayload } from '@kody-internal/shared/webhook-signed-payload.ts'
 import type { PackageAppCpuSummary } from './package-app-cpu-samples.ts'
+import type { PackageRepoShell } from './package-repo-shell.ts'
 import type { RunLocation } from './run-locations.ts'
 import type { OwnerPackageSecurityAuditView } from './package-security-audit-rubric.ts'
 import type {
@@ -2654,6 +2655,7 @@ export type PackageMergeRequestReviewData = {
 }
 
 export type PackageMergeRequestsLoaderData = {
+	shell: PackageRepoShell
 	package: { id: string; name: string }
 	requests: Array<PackageMergeRequestReviewData>
 	branchesWithoutRequests: Array<{ branch: string; commit: string }>

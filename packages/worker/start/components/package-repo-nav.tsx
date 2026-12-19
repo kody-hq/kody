@@ -7,7 +7,12 @@ import { packageCollaboratorsHref } from '#universal/package-collaborators.ts'
 import { SiteLink } from './site-link.tsx'
 import { Badge } from './badge.tsx'
 import { IdentityIconMark } from './identity-icon-mark.tsx'
-import { getPackageSettingsHref } from '#universal/package-files.ts'
+import {
+	fallbackDefaultBranchName,
+	getPackageSettingsHref,
+	getPackageTreeHref,
+} from '#universal/package-files.ts'
+import type { PackageRepoShell } from '#universal/package-repo-shell.ts'
 import {
 	type PackageCredentialsTab,
 	packageCredentialsTabHref,
@@ -27,6 +32,7 @@ import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
 export type PackageRepoNavActive =
 	| 'repo'
 	| 'files'
+	| 'merge-requests'
 	| 'settings'
 	| 'collaborators'
 	| 'connected-people'
@@ -96,6 +102,7 @@ function renderPackageRepoNav(input: {
 						input.installOrg,
 					)}
 					data-testid="package-repo-nav-merge-requests"
+					aria-current={input.active === 'merge-requests' ? 'page' : undefined}
 					css={[underlineLinkTabCss, { gap: spacing.xs }]}
 				>
 					Merge requests
@@ -168,6 +175,28 @@ function renderPackageRepoNav(input: {
 			) : null}
 		</nav>
 	)
+}
+
+export function PackageRepoTabChrome({
+	shell,
+	active,
+	installOrg,
+}: {
+	shell: PackageRepoShell
+	active: PackageRepoNavActive
+	installOrg?: string | null
+}) {
+	return renderPackageRepoChrome({
+		...shell,
+		active,
+		installOrg,
+		filesHref: getPackageTreeHref({
+			username: shell.username,
+			kodyId: shell.kodyId,
+			listingId: shell.listingId,
+			ref: shell.defaultBranch || fallbackDefaultBranchName,
+		}),
+	})
 }
 
 export function renderPackageRepoChrome(input: {
@@ -264,17 +293,6 @@ export function renderPackageRepoChrome(input: {
 					{input.description}
 				</p>
 			) : null}
-			{input.actions ? (
-				<div
-					{...rise('2')}
-					role="group"
-					aria-label="Repository actions"
-					data-testid="package-repo-actions"
-					css={actionsCss}
-				>
-					{input.actions}
-				</div>
-			) : null}
 			<div {...rise('3')} css={navRowCss}>
 				{renderPackageRepoNav({
 					username: input.username,
@@ -291,6 +309,17 @@ export function renderPackageRepoChrome(input: {
 					active: input.active,
 				})}
 			</div>
+			{input.actions ? (
+				<div
+					{...rise('2')}
+					role="group"
+					aria-label="Repository actions"
+					data-testid="package-repo-actions"
+					css={actionsCss}
+				>
+					{input.actions}
+				</div>
+			) : null}
 		</div>
 	)
 }
@@ -313,8 +342,7 @@ const backLinkCss = {
 
 /**
  * Title with labeled actions at its end on wide screens. On narrow screens
- * the actions drop under the description so the title and its description
- * stay together.
+ * the actions go after the tabs so they do not shift repository navigation.
  */
 const chromeCss = {
 	display: 'grid',
@@ -325,7 +353,7 @@ const chromeCss = {
 	alignItems: 'center',
 	[mq.tablet]: {
 		gridTemplateColumns: 'minmax(0, 1fr)',
-		gridTemplateAreas: '"back" "head" "description" "actions" "nav"',
+		gridTemplateAreas: '"back" "head" "description" "nav" "actions"',
 	},
 }
 

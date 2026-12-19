@@ -11,6 +11,7 @@ import {
 	type GrantPreset,
 } from '@kody-internal/shared/grant-presets.ts'
 import { routes } from '#universal/routes.ts'
+import type { PackageRepoShell } from '#universal/package-repo-shell.ts'
 
 export const packageCollaboratorPresets = grantPresets
 
@@ -365,27 +366,10 @@ export function readPackageCollaboratorsPath(pathname: string): {
 	}
 }
 
-/** The package chrome for the tab, from the package detail API. */
-type PackageCollaboratorsPageShell = {
-	username: string
-	kodyId: string
-	name: string
-	description: string
-	isPrivate: boolean
-	isListed: boolean
-	listingId: string | null
-	defaultBranch: string | null
-	publishedCommit: string | null
-	ownerProfilePublic: boolean
-	viewerCanManage: boolean
-	viewerCanSeeConnectedPeople: boolean
-	openMergeRequestCount?: number
-}
-
 export type PackageCollaboratorsLoaderData =
 	| {
 			ok: true
-			shell: PackageCollaboratorsPageShell
+			shell: PackageRepoShell
 			view: PackageCollaboratorsView
 	  }
 	| { ok: false; notFound: true }

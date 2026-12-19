@@ -7,6 +7,11 @@ import { Button } from '../components/button.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Field } from '../components/field.tsx'
 import { renderIcon } from '../components/icon.tsx'
+import { detailArticleCss } from '../components/community-detail-sections.tsx'
+import {
+	PackageRepoTabChrome,
+	PackageRepoTabPanel,
+} from '../components/package-repo-nav.tsx'
 import { Input, Textarea } from '../components/input.tsx'
 import {
 	overlayPopupCss,
@@ -82,7 +87,6 @@ export function PackageMergeRequestListRoute(props: {
 	data: PackageMergeRequestsLoaderData
 	onOpened: () => Promise<void>
 }) {
-	const currentHref = useRouter().state.location.href
 	const installOrg = useInstallOrg()
 	const openRequests = props.data.requests.filter(
 		(request) => request.status === 'open',
@@ -91,88 +95,98 @@ export function PackageMergeRequestListRoute(props: {
 		(request) => request.status !== 'open',
 	)
 	return (
-		<AccountManagementShell
-			layout="list"
-			currentHref={currentHref}
-			busy={false}
-		>
-			<AccountPageHeader
-				title="Merge requests"
-				description={`Review changes proposed for ${props.data.package.name}.`}
-				currentHref={currentHref}
+		<article css={detailArticleCss}>
+			<PackageRepoTabChrome
+				shell={props.data.shell}
+				active="merge-requests"
+				installOrg={installOrg}
 			/>
-			<section data-testid="package-merge-requests-list" css={listCss}>
-				<section aria-labelledby="open-merge-requests" css={openWorkspaceCss}>
-					<h2 id="open-merge-requests" css={sectionHeadingCss}>
-						Open
-					</h2>
-					{openRequests.length === 0 ? (
-						<div
-							data-testid="package-merge-requests-empty"
-							css={emptyWorkspaceCss}
-						>
-							<span css={emptyWorkspaceIconCss}>{renderIcon('check')}</span>
-							<p css={sectionHeadingCss}>You're all caught up!</p>
-							<p css={mutedTextCss}>There are no open merge requests.</p>
-						</div>
-					) : (
-						openRequests.map((request) => (
-							<MergeRequestListItem
-								key={request.id}
-								request={request}
-								href={withInstallOrg(
-									requestHref(props.username, props.kodyId, request.id),
-									installOrg,
-								)}
-							/>
-						))
-					)}
-				</section>
-				{resolvedRequests.length > 0 ? (
-					<section aria-labelledby="resolved-merge-requests" css={historyCss}>
-						<h2 id="resolved-merge-requests" css={historyHeadingCss}>
-							Recently resolved
-						</h2>
-						{resolvedRequests.map((request) => (
-							<MergeRequestListItem
-								key={request.id}
-								request={request}
-								href={withInstallOrg(
-									requestHref(props.username, props.kodyId, request.id),
-									installOrg,
-								)}
-							/>
-						))}
-					</section>
-				) : null}
-				{props.data.branchesWithoutRequests.length > 0 ? (
-					<div css={pendingBranchesCss}>
-						<h2 css={sectionHeadingCss}>Branches without a request</h2>
-						{props.data.branchesWithoutRequests.map((branch) => (
-							<PendingBranchRequestForm
-								key={branch.branch}
-								packageId={props.data.package.id}
-								branch={branch.branch}
-								commit={branch.commit}
-								username={props.username}
-								kodyId={props.kodyId}
-								onOpened={props.onOpened}
-							/>
-						))}
-					</div>
-				) : null}
-				<Button
-					href={withInstallOrg(
-						packageHref(props.username, props.kodyId),
-						installOrg,
-					)}
-					variant="secondary"
-					css={{ display: 'inline-flex', textDecoration: 'none' }}
+			<PackageRepoTabPanel>
+				<section
+					aria-labelledby="package-merge-requests"
+					data-testid="package-merge-requests-list"
+					css={listCss}
 				>
-					Back to package
-				</Button>
-			</section>
-		</AccountManagementShell>
+					<header>
+						<h2 id="package-merge-requests" css={sectionHeadingCss}>
+							Merge requests
+						</h2>
+						<p css={mutedTextCss}>
+							Review changes proposed for {props.data.package.name}.
+						</p>
+					</header>
+					<section aria-labelledby="open-merge-requests" css={openWorkspaceCss}>
+						<h3 id="open-merge-requests" css={sectionHeadingCss}>
+							Open
+						</h3>
+						{openRequests.length === 0 ? (
+							<div
+								data-testid="package-merge-requests-empty"
+								css={emptyWorkspaceCss}
+							>
+								<span css={emptyWorkspaceIconCss}>{renderIcon('check')}</span>
+								<p css={sectionHeadingCss}>You're all caught up!</p>
+								<p css={mutedTextCss}>There are no open merge requests.</p>
+							</div>
+						) : (
+							openRequests.map((request) => (
+								<MergeRequestListItem
+									key={request.id}
+									request={request}
+									href={withInstallOrg(
+										requestHref(props.username, props.kodyId, request.id),
+										installOrg,
+									)}
+								/>
+							))
+						)}
+					</section>
+					{resolvedRequests.length > 0 ? (
+						<section aria-labelledby="resolved-merge-requests" css={historyCss}>
+							<h3 id="resolved-merge-requests" css={historyHeadingCss}>
+								Recently resolved
+							</h3>
+							{resolvedRequests.map((request) => (
+								<MergeRequestListItem
+									key={request.id}
+									request={request}
+									href={withInstallOrg(
+										requestHref(props.username, props.kodyId, request.id),
+										installOrg,
+									)}
+								/>
+							))}
+						</section>
+					) : null}
+					{props.data.branchesWithoutRequests.length > 0 ? (
+						<div css={pendingBranchesCss}>
+							<h3 css={sectionHeadingCss}>Branches without a request</h3>
+							{props.data.branchesWithoutRequests.map((branch) => (
+								<PendingBranchRequestForm
+									key={branch.branch}
+									packageId={props.data.package.id}
+									branch={branch.branch}
+									commit={branch.commit}
+									username={props.username}
+									kodyId={props.kodyId}
+									onOpened={props.onOpened}
+								/>
+							))}
+						</div>
+					) : null}
+					<Button
+						href={withInstallOrg(
+							packageHref(props.username, props.kodyId),
+							installOrg,
+						)}
+						variant="secondary"
+						css={{ display: 'inline-flex', textDecoration: 'none' }}
+					>
+						Back to package
+					</Button>
+				</section>
+			</PackageRepoTabPanel>
+		</article>
 	)
 }
 

@@ -172,12 +172,14 @@ export const loadPackageCredentialsPage = createServerFn({ method: 'GET' })
 	.handler(async ({ data }) => {
 		const [
 			{ loadPersonalCollection },
-			{ loadPackagePage, packagePageIsPrivate },
+			{ loadPackagePage },
+			{ buildPackageRepoShell },
 			{ buildPackageCredentialsView },
 			{ loadDocumentHead },
 		] = await Promise.all([
 			import('./collection-context.ts'),
 			import('../../src/app/package-page'),
+			import('../../src/app/package-repo-shell.ts'),
 			import('../../src/credentials/package-credential-mappings'),
 			import('./document-head'),
 		])
@@ -226,22 +228,10 @@ export const loadPackageCredentialsPage = createServerFn({ method: 'GET' })
 			: null
 		const payload: PackageCredentialsLoaderData = {
 			ok: true,
-			shell: {
-				username: page.username,
-				kodyId: page.kodyId,
-				name: page.ownerPackage.name,
-				description: page.ownerPackage.description ?? '',
-				isPrivate: packagePageIsPrivate(page),
-				isListed: page.ownerPackage.hasCommunityListing === true,
-				listingId: page.listing?.listing?.id ?? null,
-				defaultBranch: page.listing?.listing?.defaultBranch ?? null,
-				publishedCommit: page.ownerPackage.publishedCommit ?? null,
-				ownerProfilePublic: page.ownerProfilePublic,
-				viewerCanManage: page.viewerCanManage,
-				viewerCanManageAccess: page.viewerCanManageAccess,
-				viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
-				openMergeRequestCount: page.openMergeRequestCount,
-			},
+			shell: buildPackageRepoShell({
+				...page,
+				ownerPackage: page.ownerPackage,
+			}),
 			view,
 			viewError: view
 				? null
