@@ -662,6 +662,37 @@ ORDER BY executes DESC
 `q = interpretable / total` from that grouping, or
 `sumIf(_sample_interval, blob1 = 'interpretable') / sum(_sample_interval)`.
 
+## Origin workload traces
+
+Use Workers Logs to compare memory outcomes on the same origin isolate. These
+traces stay outside Analytics Engine, credit calculations and admission. They
+cover authenticated MCP requests and plain repository reads after ref
+resolution. Other traffic can still share an isolate.
+
+1. Match `kody_workload_start` on origin to `kody_workload_end` on the platform
+   tail by `attemptId`. Allow time for open streams to end. Count unmatched
+   starts separately. Inspect `truncated` and `omittedAttempts` before drawing
+   conclusions. At most eight attempts per invocation are reported by the tail.
+2. Group by origin `version`, `colo` and `isolateId`. Use the invocation start
+   and wall time to check overlap. A random label lasts for the life of the
+   isolate. Multiple interrupted streams can be one incident. HTTP status and
+   platform outcome describe different stages. Neither proves that the client
+   received a final message or that a write committed.
+3. Use `workspaceId` from the resolved MCP binding and `resourceOwnerId` from
+   the stored repository source. Missing or nonstandard ids stay unknown.
+   Neither identifies the actor or implies a payer. A page can perform several
+   reads. Count invocation CPU and wall time once per `invocationId`.
+4. Inspect `treePhase`, `rawSource`, `upstreamError` and `result` together. An
+   empty listing can follow a failed lookup. `fetches` counts Git fetch
+   attempts. `decodedBytes` counts uncompressed Git blob bytes across attempts,
+   including retries. Incomplete walks report the last checkpoint. Raw
+   `returnedBytes` measures bytes handed to the response code. These fields do
+   not measure network transfer or peak heap.
+
+Use stable workload and outcome categories for aggregate charts. Keep request
+and isolate labels in short-lived operational logs. Never attach names, paths,
+URLs, request contents, caller-defined methods or error messages.
+
 ## MCP search duration
 
 MCP `search` wall clock and the exclusive tiles that should sum to it

@@ -1,3 +1,4 @@
+import type { RepoReadTrace } from '#worker/usage/workload-trace.ts'
 import {
 	buildArtifactsGitAuth,
 	buildAuthenticatedArtifactsRemote,
@@ -169,6 +170,7 @@ export async function readArtifactTreeAtCommit(input: {
 	repoId: string
 	commit: string
 	publishSourceRoot?: string
+	trace?: RepoReadTrace
 }): Promise<Record<string, string> | null> {
 	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
 	if (!repo) {
@@ -231,6 +233,7 @@ export async function readArtifactTreeAtCommit(input: {
 	const { git, http } = await loadIsomorphicGit()
 	try {
 		return await runArtifactsGitWithRetry(async () => {
+			input.trace?.phase('git_fetch')
 			const workspace = createEphemeralGitWorkspace()
 			await git.init({
 				fs: workspace.fs,
@@ -260,6 +263,7 @@ export async function readArtifactTreeAtCommit(input: {
 					}),
 			)
 			const files = Object.create(null) as Record<string, string>
+			input.trace?.phase('git_walk')
 			await git.walk({
 				fs: workspace.fs,
 				dir: workspace.dir,
@@ -269,6 +273,7 @@ export async function readArtifactTreeAtCommit(input: {
 					if ((await entry.type()) !== 'blob') return
 					const content = await entry.content()
 					if (content == null) return
+					input.trace?.decoded(content.byteLength)
 					files[filepath] = decodeArtifactBlob(content, filepath)
 				},
 			})
