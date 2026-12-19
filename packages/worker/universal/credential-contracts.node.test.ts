@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { isApprovalQueryList, readApprovalQueryList } from './approval-query.ts'
 import {
 	type CredentialMappingProposalChange,
 	buildCredentialApprovalHref,
@@ -467,6 +468,35 @@ test('approval queries accept repeated values, JSON arrays and router arrays', (
 	expect(expected.enable).toHaveLength(2)
 	expect(parseCredentialApprovalQuery(collapsed)).toEqual(expected)
 	expect(parseCredentialApprovalQuery(lists)).toEqual(expected)
+})
+
+test('legacy approval arrays recover text from router-coerced scalars', () => {
+	const repeated = new URLSearchParams('mine[api]=123&mine[api]=true')
+	const collapsed = new URLSearchParams({ 'mine[api]': '[123,true]' })
+	const expected = parseCredentialApprovalQuery(repeated)
+	expect(expected).toMatchObject({
+		changes: [{ credentials: [{ name: '123' }, { name: 'true' }] }],
+		errors: [],
+	})
+	expect(parseCredentialApprovalQuery(collapsed)).toEqual(expected)
+	expect(isApprovalQueryList([123, true])).toBe(false)
+	expect(readApprovalQueryList('["id:one",{}]')).toBeNull()
+})
+
+test('router arrays expand JSON list entries in order, like repeated query values', () => {
+	const values = ['id:one', '["id:two","id:three"]', 'id:four']
+	const repeated = new URLSearchParams()
+	for (const value of values) repeated.append('mine[api]', value)
+	const expected = parseCredentialApprovalQuery(repeated)
+	expect(expected).toMatchObject({
+		changes: [
+			{ credentials: ['one', 'two', 'three', 'four'].map((id) => ({ id })) },
+		],
+		errors: [],
+	})
+	expect(parseCredentialApprovalQuery({ 'mine[api]': values })).toEqual(
+		expected,
+	)
 })
 
 test('a JSON array with an empty pick still cannot mix it with credentials', () => {

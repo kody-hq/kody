@@ -1034,7 +1034,7 @@ export function parseCredentialApprovalQuery(
 			continue
 		}
 		const values = isApprovalQueryList(raw)
-			? raw
+			? raw.flatMap((value) => readApprovalQueryList(value) ?? [value])
 			: typeof raw === 'string'
 				? (readApprovalQueryList(raw) ?? [raw])
 				: [JSON.stringify(raw) ?? 'undefined']
