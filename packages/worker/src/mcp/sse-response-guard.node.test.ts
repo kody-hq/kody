@@ -387,6 +387,42 @@ test('proves bounded retention deterministically on sustained CRLF heartbeat str
 	])
 })
 
+test('preserves multiline responses across buffer growth, split characters and large comments', async () => {
+	const id = 'response-🔵'
+	const tracker = createSseResponseTracker([id])
+	const prefix = 'data: {"jsonrpc":"2.0","result":['
+	tracker.feed(prefix + '\n')
+	const values = Array.from({ length: 256 }, (_, index) =>
+		JSON.stringify(String(index).padStart(20, '0')),
+	)
+	for (const value of values) {
+		tracker.feed(`data: ${value},\n:${'x'.repeat(8192)}\n`)
+	}
+	expect(tracker.retainedChars).toBeLessThan(7000)
+	expect(tracker.pendingCount).toBe(1)
+	const suffix = `data: null],"id":${JSON.stringify(id)}}\n\n`
+	for (const unit of suffix.split('')) tracker.feed(unit)
+	expect(tracker.degraded).toBe(false)
+	expect(tracker.pendingCount).toBe(0)
+	expect(tracker.retainedChars).toBe(0)
+
+	// The first decoder window ends partway through the multibyte character.
+	const start = 'data: {"jsonrpc":"2.0","result":"'
+	const wire = encoder.encode(
+		start +
+			'a'.repeat(16 * 1024 - 1 - start.length) +
+			`🔵","id":${JSON.stringify(id)}}\n\n`,
+	)
+	const guarded = guardLegacyLaneSseResponse(
+		[id, 42],
+		createChunkedBytesResponse(wire, Infinity),
+	)
+	const result = await readAllBytes(guarded)
+	expect(result.subarray(0, wire.length)).toEqual(wire)
+	const events = await parseSseEvents(result)
+	expect(events.map((event) => JSON.parse(event.data).id)).toEqual([id, 42])
+})
+
 test('never splices synthetic errors into unfinished lines, unfinished events, incomplete comments, or truncated UTF-8', async () => {
 	const incompleteCases: Array<[string, Uint8Array]> = [
 		[

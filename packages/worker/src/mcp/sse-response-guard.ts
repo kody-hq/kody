@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import {
 	parseJsonText,
@@ -130,6 +131,7 @@ type ActiveField = 'data' | 'event' | 'other'
 
 const MESSAGE_EVENT_TYPE = 'message'
 const OTHER_EVENT_TYPE = '__other__'
+const decodeChunkBytes = 16 * 1024
 
 function isJsonRpcErrorObject(value: unknown): boolean {
 	return (
@@ -173,12 +175,15 @@ export function createSseResponseTracker(
 	let eventType = ''
 	let eventFieldBuf = ''
 	let eventFieldOther = false
-	const dataChunks: Array<string> = []
+	// A substring can keep an entire decoded chunk (including skipped comments)
+	// alive. Own the UTF-16 code units to preserve split surrogate pairs and
+	// bound the retained storage even for one-character fragments.
+	let data: Buffer | null = null
 	let dataChars = 0
 	let hasData = false
 
 	function clearBuffers() {
-		dataChunks.length = 0
+		data = null
 		dataChars = 0
 		fieldName = ''
 		eventFieldBuf = ''
@@ -212,7 +217,16 @@ export function createSseResponseTracker(
 			degrade('tracking_degraded_oversized_event')
 			return false
 		}
-		dataChunks.push(chunk)
+		const end = (dataChars + chunk.length) * 2
+		if (!data || data.length < end) {
+			const capacity = Math.max(end, data ? data.length * 2 : 512)
+			const next = Buffer.alloc(
+				Math.min(capacity, limits.maxEventDataChars * 2),
+			)
+			data?.copy(next, 0, 0, dataChars * 2)
+			data = next
+		}
+		data.write(chunk, dataChars * 2, 'utf16le')
 		dataChars += chunk.length
 		return true
 	}
@@ -257,7 +271,8 @@ export function createSseResponseTracker(
 	function dispatchEvent() {
 		const shouldInspect =
 			hasData && (eventType === '' || eventType === MESSAGE_EVENT_TYPE)
-		const joined = shouldInspect ? dataChunks.join('') : ''
+		const joined =
+			shouldInspect && data ? data.toString('utf16le', 0, dataChars * 2) : ''
 		clearBuffers()
 		inUnfinishedEvent = false
 
@@ -321,14 +336,13 @@ export function createSseResponseTracker(
 					if (c === 10 || c === 13 || c === 58) break
 					i++
 				}
-				const part = text.slice(start, i)
-				if (fieldName.length + part.length > limits.maxLinePrefixChars) {
+				if (fieldName.length + (i - start) > limits.maxLinePrefixChars) {
 					fieldName = ''
 					currentField = 'other'
 					lineState = 'discard_line'
 					continue
 				}
-				fieldName += part
+				for (let j = start; j < i; j++) fieldName += text.charAt(j)
 
 				if (i < len) {
 					const delim = text.charCodeAt(i)
@@ -707,12 +721,15 @@ export function guardLegacyLaneSseResponse(
 
 				const value = readResult.value
 				if (value) {
-					if (!tracker.degraded) {
-						const chunk = decoder.decode(value, { stream: true })
-						if (chunk.length > 0) {
-							tracker.feed(chunk)
-							maybeReportDegradation()
-						}
+					for (
+						let start = 0;
+						start < value.byteLength;
+						start += decodeChunkBytes
+					) {
+						if (tracker.degraded || tracker.pendingCount === 0) break
+						const bytes = value.subarray(start, start + decodeChunkBytes)
+						tracker.feed(decoder.decode(bytes, { stream: true }))
+						maybeReportDegradation()
 					}
 					controller.enqueue(value)
 				}
