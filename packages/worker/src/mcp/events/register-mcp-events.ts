@@ -4,6 +4,7 @@ import {
 	type ServerCapabilities,
 } from '@modelcontextprotocol/server'
 import { z } from 'zod'
+import { isRecord } from '@kody-internal/shared/is-record.ts'
 import {
 	mcpCallWorkspaceOutput,
 	mcpWorkspaceField,
@@ -70,15 +71,41 @@ export async function registerMcpEvents(input: {
 	env: Env
 	callerContext: McpCallerContext
 	oauthClientId: string | null
+	parsedBody: unknown
 }): Promise<boolean> {
 	if (!input.callerContext.user?.userId || !input.oauthClientId) return false
+	const { parsedBody } = input
+	let callerContext = input.callerContext
+	if (
+		isRecord(parsedBody) &&
+		(parsedBody['method'] === mcpEventsListMethod ||
+			parsedBody['method'] === mcpEventsSubscribeMethod ||
+			parsedBody['method'] === mcpEventsUnsubscribeMethod)
+	) {
+		const params = parsedBody['params']
+		const org = mcpWorkspaceField.safeParse(
+			isRecord(params) ? params['org'] : undefined,
+		)
+		if (org.success) {
+			try {
+				callerContext = await resolveMcpCallWorkspace(
+					input.env,
+					callerContext,
+					org.data,
+				)
+			} catch (error) {
+				if (!(error instanceof ApiError)) throw error
+				throw new ProtocolError(-32602, error.message, error.toBody().error)
+			}
+		}
+	}
 	// Dedicated exposure site: do not use resolveCallerFeatureFlags (evaluation
 	// chokepoint) so execute and other non-events clients stay out of cohorts.
 	// Clients no longer declare events support, so the exposure is written
 	// when the client calls an `events/*` method, not on every request.
 	const evaluations = await resolveCallerFeatureFlagEvaluations(
 		input.env,
-		input.callerContext,
+		callerContext,
 	)
 	const evaluation = evaluations?.[mcpEventsExtensionFlagKey]
 	if (!evaluation?.enabled) return false
@@ -95,7 +122,7 @@ export async function registerMcpEvents(input: {
 
 	const principal: McpEventsPrincipal = {
 		env: input.env,
-		callerContext: input.callerContext,
+		callerContext,
 		oauthClientId: input.oauthClientId,
 	}
 	const eventsCapability: Record<string, unknown> = { events: {} }
@@ -105,19 +132,8 @@ export async function registerMcpEvents(input: {
 	input.server.server.setRequestHandler(
 		mcpEventsListMethod,
 		{ params: mcpEventsListParamsSchema, result: mcpEventsListResultSchema },
-		async (params) => {
+		async () => {
 			await recordExposure()
-			let callerContext: McpCallerContext
-			try {
-				callerContext = await resolveMcpCallWorkspace(
-					input.env,
-					input.callerContext,
-					params?.org,
-				)
-			} catch (error) {
-				if (!(error instanceof ApiError)) throw error
-				throw new ProtocolError(-32602, error.message, error.toBody().error)
-			}
 			const sources = await listMcpEventSources({
 				env: input.env,
 				callerContext,
@@ -139,15 +155,7 @@ export async function registerMcpEvents(input: {
 		async (params) => {
 			await recordExposure()
 			try {
-				const callerContext = await resolveMcpCallWorkspace(
-					input.env,
-					input.callerContext,
-					params.org,
-				)
-				const result = await subscribeMcpEvent(
-					{ ...principal, callerContext },
-					params,
-				)
+				const result = await subscribeMcpEvent(principal, params)
 				return { ...result, ...mcpCallWorkspaceOutput(callerContext) }
 			} catch (error) {
 				if (!(error instanceof ApiError)) throw error
@@ -166,15 +174,7 @@ export async function registerMcpEvents(input: {
 		async (params) => {
 			await recordExposure()
 			try {
-				const callerContext = await resolveMcpCallWorkspace(
-					input.env,
-					input.callerContext,
-					params.org,
-				)
-				return await unsubscribeMcpEvent(
-					{ ...principal, callerContext },
-					params,
-				)
+				return await unsubscribeMcpEvent(principal, params)
 			} catch (error) {
 				if (!(error instanceof ApiError)) throw error
 				throw new ProtocolError(-32602, error.message, error.toBody().error)

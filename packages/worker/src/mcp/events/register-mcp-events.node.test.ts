@@ -11,6 +11,7 @@ import { McpServer, createMcpHandler } from '@modelcontextprotocol/server'
 import { afterEach, expect, test, vi } from 'vitest'
 import { z } from 'zod'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
 import type { FeatureFlagKey } from '#universal/feature-flags/registry.ts'
 import { registerMcpEvents } from './register-mcp-events.ts'
 
@@ -89,27 +90,31 @@ function evaluations(enabled: boolean) {
 async function connectModernClient(input: {
 	clientCapabilities?: ClientCapabilities
 	oauthClientId?: string | null
+	callerContext?: typeof callerContext
+	db?: D1Database
 }) {
 	const registered: Array<boolean> = []
 	const discoverCapabilities: Array<unknown> = []
-	const handler = createMcpHandler(
-		async () => {
-			const server = new McpServer({ name: 'kody-mcp', version: '1.0.0' })
-			registered.push(
-				await registerMcpEvents({
-					server,
-					env: { APP_DB: {} } as Env,
-					callerContext,
-					oauthClientId:
-						input.oauthClientId === undefined
-							? 'client-a'
-							: input.oauthClientId,
-				}),
-			)
-			return server
-		},
-		{ legacy: 'reject' },
-	)
+	const makeHandler = (parsedBody: unknown) =>
+		createMcpHandler(
+			async () => {
+				const server = new McpServer({ name: 'kody-mcp', version: '1.0.0' })
+				registered.push(
+					await registerMcpEvents({
+						server,
+						env: { APP_DB: input.db ?? {} } as Env,
+						callerContext: input.callerContext ?? callerContext,
+						parsedBody,
+						oauthClientId:
+							input.oauthClientId === undefined
+								? 'client-a'
+								: input.oauthClientId,
+					}),
+				)
+				return server
+			},
+			{ legacy: 'reject' },
+		)
 	const client = new Client(
 		{ name: 'events-test-client', version: '1.0.0' },
 		{
@@ -125,7 +130,9 @@ async function connectModernClient(input: {
 			fetch: async (url, init) => {
 				const request = new Request(url, init)
 				const parsedBody: unknown = await request.clone().json()
-				const response = await handler.fetch(request, { parsedBody })
+				const response = await makeHandler(parsedBody).fetch(request, {
+					parsedBody,
+				})
 				// The client's typed ServerCapabilities strips unknown keys, so
 				// read the advertised capabilities off the wire.
 				if (request.headers.get('Mcp-Method') === 'server/discover') {
@@ -143,9 +150,9 @@ async function connectModernClient(input: {
 		client,
 		registered,
 		discoverCapabilities,
-		async listEvents() {
+		async listEvents(org?: string) {
 			return await client.request(
-				{ method: 'events/list', params: {} },
+				{ method: 'events/list', params: org ? { org } : {} },
 				eventsListResultSchema,
 			)
 		},
@@ -250,6 +257,40 @@ test('OAuth caller with the flag on and no client declaration gets events advert
 		expect.objectContaining({ callerContext, oauthClientId: 'client-a' }),
 		expect.objectContaining({ name: discordMessageCreated.name }),
 	)
+})
+
+test('events/list evaluates the flag in the requested workspace', async () => {
+	const { db, sqlite, userId } = await createOpenApiTestHarness()
+	sqlite.exec(`
+		INSERT INTO orgs (id, slug, created_at, updated_at)
+		VALUES ('events-team', 'events-team', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`)
+	sqlite
+		.prepare(`
+		INSERT INTO org_memberships (org_id, user_id, role, created_at)
+		VALUES ('events-team', ?, 'member', CURRENT_TIMESTAMP)
+	`)
+		.run(userId)
+	mocks.resolveCallerFeatureFlagEvaluations.mockImplementation(
+		async (_env, caller: typeof callerContext) =>
+			evaluations(caller.request?.org.slug === 'events-team'),
+	)
+	mocks.listMcpEventSources.mockResolvedValue(new Map())
+	await using connection = await connectModernClient({
+		db,
+		callerContext: createMcpCallerContext({
+			...callerContext,
+			source: { kind: 'mcp-oauth' },
+			user: { ...callerContext.user!, userId: personIdFromStored(userId) },
+			orgRouting: { mode: 'all' },
+		}),
+	})
+	expect(connection.discoverCapabilities.at(-1)).not.toHaveProperty('events')
+	await expect(connection.listEvents('events-team')).resolves.toEqual({
+		events: [],
+	})
+	await expectMethodNotFound(connection.listEvents('api-user'))
+	expect(mocks.listMcpEventSources).toHaveBeenCalledTimes(1)
 })
 
 test('events/subscribe as the first events call records exposure before subscribing', async () => {
