@@ -3,7 +3,11 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+import {
+	d1LockRetryMaxAttempts,
+	readD1RetryAttempts,
+} from '#worker/d1-retry.ts'
 import {
 	loadOrgMemberCreation,
 	updateOrgMemberCreation,
@@ -18,6 +22,8 @@ import {
 	bumpAccessEpochStatement,
 	compileAccessForRequest,
 } from './access-compile.ts'
+import { AuthorizationUnavailableError } from './authorization-unavailable.ts'
+import { computeEffectivePermissions } from './authorize.ts'
 
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
@@ -162,6 +168,61 @@ async function seedMember(db: D1Database, ownerEmail: string) {
 		})
 	return { orgId: userId, requestFor }
 }
+
+test.each(['recovers', 'exhausts retries'])(
+	'authorization %s after temporary D1 overload reading the org epoch',
+	async (outcome) => {
+		const db = await createDb()
+		const { requestFor } = await seedMember(db, 'retry@example.com')
+		const overload = new Error(
+			'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.',
+		)
+		const prepare = db.prepare.bind(db)
+		let attempts = 0
+		const spy = vi.spyOn(db, 'prepare').mockImplementation((sql) => {
+			const statement = prepare(sql)
+			if (!sql.includes('SELECT id, access_epoch')) return statement
+			attempts++
+			if (attempts === 1 || outcome === 'exhausts retries') {
+				const bind = statement.bind.bind(statement)
+				vi.spyOn(statement, 'bind').mockImplementation((...values) => {
+					const bound = bind(...values)
+					vi.spyOn(bound, 'all').mockRejectedValueOnce(overload)
+					return bound
+				})
+			}
+			return statement
+		})
+		vi.useFakeTimers()
+		try {
+			const permissions = computeEffectivePermissions({
+				env: { APP_DB: db } as Env,
+				request: requestFor('member'),
+			})
+			const assertion =
+				outcome === 'recovers'
+					? expect(
+							permissions.then((access) => access.permissions.has('org:read')),
+						).resolves.toBe(true)
+					: expect(permissions).rejects.toBeInstanceOf(
+							AuthorizationUnavailableError,
+						)
+			await vi.runAllTimersAsync()
+			await assertion
+			expect(attempts).toBe(outcome === 'recovers' ? 2 : d1LockRetryMaxAttempts)
+			if (outcome === 'exhausts retries') {
+				expect(
+					readD1RetryAttempts(
+						await permissions.catch((error: unknown) => error),
+					),
+				).toBe(d1LockRetryMaxAttempts)
+			}
+		} finally {
+			spy.mockRestore()
+			vi.useRealTimers()
+		}
+	},
+)
 
 test('Members can create credentials but not packages by default', async () => {
 	const db = await createDb()

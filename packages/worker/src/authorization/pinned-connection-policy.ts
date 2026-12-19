@@ -1,6 +1,7 @@
 import { AuthorizationUnavailableError } from './authorization-unavailable.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { retryAuthorizationRead } from './d1-read-retry.ts'
 import { grantSubjectMatchSql } from './grant-subjects.ts'
 import { liveGrantRowSubjects } from './access-compile.ts'
 
@@ -51,7 +52,7 @@ export async function loadPinnedConnectionPermissions(
 			.all<{ id: string; permission: string | null }>()
 	let result: Awaited<ReturnType<typeof read>>
 	try {
-		result = await read()
+		result = await retryAuthorizationRead(read)
 	} catch (cause) {
 		throw new AuthorizationUnavailableError({ cause })
 	}

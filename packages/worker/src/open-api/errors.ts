@@ -248,17 +248,47 @@ export function notFound(message: string) {
 	return new ApiError({ status: 404, code: 'not_found', message })
 }
 
+const reportedTransientD1ApiErrors = new WeakSet<ApiError>()
+
+export function wasReportedAsTransientD1(error: ApiError) {
+	return reportedTransientD1ApiErrors.has(error)
+}
+
+function findTransientD1Entry(error: unknown) {
+	return isArtifactsGitTransientRemapError(error)
+		? undefined
+		: getErrorCauseChain(error).find(
+				(entry) =>
+					!(entry instanceof McpCallerError) &&
+					isRetryableD1LockMessage(getErrorMessage(entry)),
+			)
+}
+
+function reportTransientD1(
+	apiError: ApiError,
+	error: unknown,
+	transientD1Entry: unknown,
+	operation: string | undefined,
+) {
+	captureInfraHiccup({
+		kind: 'd1_transient',
+		operation: operation ?? 'open_api',
+		attempts: readD1RetryAttempts(error),
+		errorClass: classifyRetryableD1Error(transientD1Entry) ?? 'unknown',
+	})
+	reportedTransientD1ApiErrors.add(apiError)
+}
+
 /**
  * Map a thrown value to the public error envelope. Caller errors become
  * 400 (or 404 when they say something was not found, or 409 `conflict` with
  * `Retry-After` when they carry `retryAfterSeconds`); unknown errors are
  * 500 with a generic message so internals never leak. Exhausted Artifacts
  * git unavailability is 503 `internal_error` with a report id and upstream
- * status class in the message/details (closed OpenAPI code enum — no new
- * public code). Transient D1 platform unavailability that outlived the
- * storage retries (an in-flight export, overload, opaque platform faults) is
- * 503 `internal_error` with `Retry-After`, so clients can tell it from a real
- * defect and retry.
+ * status class in the message/details (closed OpenAPI code enum).
+ * Transient D1 platform unavailability that outlived the storage retries
+ * returns 503 with `Retry-After`, so clients can tell it from a real defect
+ * and retry.
  */
 export function toApiError(
 	error: unknown,
@@ -304,7 +334,7 @@ export function toApiError(
 		})
 	}
 	if (error instanceof AuthorizationUnavailableError) {
-		return new ApiError({
+		const apiError = new ApiError({
 			status: 503,
 			code: error.code,
 			message: error.message,
@@ -316,6 +346,11 @@ export function toApiError(
 			},
 			cause: error,
 		})
+		const transientD1Entry = findTransientD1Entry(error)
+		if (transientD1Entry !== undefined) {
+			reportTransientD1(apiError, error, transientD1Entry, context?.operation)
+		}
+		return apiError
 	}
 	if (error instanceof AuthorizationError) {
 		if (error.code === 'unauthenticated') {
@@ -592,21 +627,9 @@ export function toApiError(
 	// An Artifacts git request that lost its connection carries the same bare
 	// "Network connection lost." a D1 binding does (KODY-DW); it is mapped as
 	// an Artifacts failure below.
-	const transientD1Entry = isArtifactsGitTransientRemapError(error)
-		? undefined
-		: getErrorCauseChain(error).find(
-				(entry) =>
-					!(entry instanceof McpCallerError) &&
-					isRetryableD1LockMessage(getErrorMessage(entry)),
-			)
+	const transientD1Entry = findTransientD1Entry(error)
 	if (transientD1Entry !== undefined) {
-		captureInfraHiccup({
-			kind: 'd1_transient',
-			operation: context?.operation ?? 'open_api',
-			attempts: readD1RetryAttempts(error),
-			errorClass: classifyRetryableD1Error(transientD1Entry) ?? 'unknown',
-		})
-		return new ApiError({
+		const apiError = new ApiError({
 			status: 503,
 			code: 'internal_error',
 			message: transientDatabaseUnavailableMessage,
@@ -618,6 +641,8 @@ export function toApiError(
 			},
 			cause: error,
 		})
+		reportTransientD1(apiError, error, transientD1Entry, context?.operation)
+		return apiError
 	}
 	if (error instanceof PersonalApiTokenCapError) {
 		return new ApiError({

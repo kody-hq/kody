@@ -9,6 +9,10 @@ import {
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import {
+	d1LockRetryMaxAttempts,
+	readD1RetryAttempts,
+} from '#worker/d1-retry.ts'
+import {
 	deriveRequestContext,
 	inheritRequest,
 	type RequestSource,
@@ -157,6 +161,56 @@ test('a permission read failure is authorization_unavailable, not a denial', asy
 		authorize({ env, request }, 'package:execute'),
 	).resolves.toBeUndefined()
 })
+
+test.each([
+	{ results: [{ id: 'credential-1', permission: 'integration:use' }] },
+	{ results: [] },
+	{ results: null },
+])(
+	'retries a transient D1 failure reading pinned permissions ($results)',
+	async ({ results }) => {
+		const request = sessionRequestContext('user-1')
+		stubCompile(request)
+		const overload = new Error(
+			'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.',
+		)
+		const all = vi
+			.fn()
+			.mockRejectedValueOnce(overload)
+			.mockImplementation(async () => {
+				if (!results) throw overload
+				return { results }
+			})
+		const db = {
+			prepare: () => ({ bind: () => ({ all }) }),
+		} as unknown as D1Database
+		vi.useFakeTimers()
+		try {
+			const authorization = authorize(
+				{ env: { ...env, APP_DB: db }, request },
+				'integration:use',
+				{ type: 'credential', id: 'credential-1', orgId: request.org.id },
+			)
+			const assertion = results
+				? expect(authorization).resolves.toBeUndefined()
+				: expect(authorization).rejects.toBeInstanceOf(
+						AuthorizationUnavailableError,
+					)
+			await vi.runAllTimersAsync()
+			await assertion
+			expect(all).toHaveBeenCalledTimes(results ? 2 : d1LockRetryMaxAttempts)
+			if (!results) {
+				expect(
+					readD1RetryAttempts(
+						await authorization.catch((error: unknown) => error),
+					),
+				).toBe(d1LockRetryMaxAttempts)
+			}
+		} finally {
+			vi.useRealTimers()
+		}
+	},
+)
 
 test('Automation acts for its org with no actor', async () => {
 	const request = deriveRequestContext({

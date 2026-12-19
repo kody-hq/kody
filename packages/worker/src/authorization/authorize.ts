@@ -17,6 +17,7 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { AuthorizationUnavailableError } from './authorization-unavailable.ts'
+import { retryAuthorizationRead } from './d1-read-retry.ts'
 import {
 	compiledAccessExpired,
 	compileAccessForRequest,
@@ -172,10 +173,12 @@ async function loadProfileChainAccess(
 	// The chain is read in the profile's own org; its grants below are read in
 	// the request's org, so a visit to an app shared from another org counts
 	// only the grants written against that app's org.
-	const rows = await loadProfileChain(env.APP_DB, {
-		orgId: request.credential.profileOrgId ?? request.org.id,
-		profileId,
-	})
+	const rows = await retryAuthorizationRead(() =>
+		loadProfileChain(env.APP_DB, {
+			orgId: request.credential.profileOrgId ?? request.org.id,
+			profileId,
+		}),
+	)
 	const tip = rows.at(-1)
 	if (
 		!tip ||
@@ -202,10 +205,12 @@ async function loadProfileChainAccess(
 			row.revoked_at !== null ||
 			(row.expires_at !== null && row.expires_at <= now),
 	)
-	const grants = await loadProfileSnapshotGrants(env.APP_DB, {
-		orgId: request.org.id,
-		profileIds: rows.map((row) => row.id),
-	})
+	const grants = await retryAuthorizationRead(() =>
+		loadProfileSnapshotGrants(env.APP_DB, {
+			orgId: request.org.id,
+			profileIds: rows.map((row) => row.id),
+		}),
+	)
 	const layers = nearestFirst.map((row): ProfileChainLayer => {
 		const orgLevel = new Set<OrgPermission>()
 		const byResource = new Map<string, Set<OrgPermission>>()
@@ -320,7 +325,10 @@ async function loadUnmappableCredentialLocks(
 			compiled.orgPermissions.has(permission),
 		)
 	) {
-		for (const id of await listLiveOrgPackageIds(env.APP_DB, compiled.orgId)) {
+		const ids = await retryAuthorizationRead(() =>
+			listLiveOrgPackageIds(env.APP_DB, compiled.orgId),
+		)
+		for (const id of ids) {
 			packageIds.add(id)
 		}
 	}
