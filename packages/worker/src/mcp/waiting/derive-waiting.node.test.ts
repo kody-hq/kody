@@ -399,6 +399,12 @@ test.each([
 		title: 'Worker compute monthly include used up',
 	},
 	{
+		name: 'over the include without credits or saved apps',
+		usage: 351,
+		balance: 0,
+		hasApp: false,
+	},
+	{
 		name: 'over the rows read include without credits',
 		metric: 'durable_object_rows_read',
 		usage: 5_000_000_001,
@@ -425,6 +431,7 @@ test.each([
 		title,
 		metric = 'dynamic_worker_day',
 		appThreshold,
+		hasApp = true,
 		mayReadBilling = true,
 	}) => {
 		using sqlite = new DatabaseSync(':memory:')
@@ -438,6 +445,12 @@ test.each([
 			 VALUES (?, 'example-team', 'pro', 1, ?, ?)`,
 			)
 			.run(orgId, timestamp, timestamp)
+		sqlite
+			.prepare(
+				`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, has_app)
+				 VALUES ('package', ?, 'Package', 'package', '', 'source', ?)`,
+			)
+			.run(orgId, Number(hasApp))
 		sqlite
 			.prepare(
 				`INSERT INTO usage_rollups (user_id, metric, month, event_count)
@@ -474,7 +487,7 @@ test.each([
 				expect.objectContaining({
 					title,
 					why: expect.stringContaining('Package apps are paused'),
-					href: '/account/usage#credits',
+					href: '/@example-team/-/usage#credits',
 				}),
 			])
 		} else {

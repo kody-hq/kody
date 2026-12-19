@@ -610,11 +610,7 @@ export function buildWaitingStatusItems(
 
 	for (const id of signals.firstUseMissing)
 		items.push(buildFirstUseWaitingItem(id))
-	return items.map((item) =>
-		item.href === accountCreditsPath
-			? item
-			: relocateWaitingHref(item, orgSlug),
-	)
+	return items.map((item) => relocateWaitingHref(item, orgSlug))
 }
 
 export function sortWaitingItems(items: ReadonlyArray<WaitingItem>) {

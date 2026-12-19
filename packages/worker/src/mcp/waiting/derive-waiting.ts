@@ -44,7 +44,11 @@ import type { EnablementRecord } from '#worker/enablements/types.ts'
 import { readOfficialDiscordMembershipForUser } from '#worker/discord/guild-membership.ts'
 import { summarizeRunRecords } from '#worker/run-records/service.ts'
 import { accountActivitySummaryWindowMs } from '#universal/account-activity-filters.ts'
-import { computeOverageWarningResourceLabels } from '#universal/compute-overage.ts'
+import {
+	accountCreditsPath,
+	computeOverageWarningResourceLabels,
+} from '#universal/compute-overage.ts'
+import { orgUsageCreditsPath } from '#universal/org-pages.ts'
 import {
 	buildWaitingItems,
 	buildWaitingOnboardingItems,
@@ -127,13 +131,14 @@ export async function deriveWaitingItemsForStableUser(input: {
 }): Promise<Array<WaitingItem>> {
 	try {
 		const userRow = await input.env.APP_DB.prepare(
-			`SELECT id, username, email_verified_at FROM users WHERE stable_user_id = ? ${andLiveDeletedAtSql()} LIMIT 1`,
+			`SELECT id, username, email_verified_at, personal_org_id FROM users WHERE stable_user_id = ? ${andLiveDeletedAtSql()} LIMIT 1`,
 		)
 			.bind(input.personId)
 			.first<{
 				id: number
 				username: string
 				email_verified_at: string | null
+				personal_org_id: string
 			}>()
 		if (!userRow) return []
 		// person-keyed (not personal org): agent OAuth grants and similar
@@ -147,8 +152,11 @@ export async function deriveWaitingItemsForStableUser(input: {
 				return null
 			},
 		)
-		const orgSlug = org?.slug?.trim() || (userRow.username?.trim() ?? '')
-		return await deriveWaitingItems({
+		const orgSlug =
+			org?.slug?.trim() ||
+			input.request?.org.slug?.trim() ||
+			(userRow.username?.trim() ?? '')
+		const items = await deriveWaitingItems({
 			env: input.env,
 			user: {
 				userId: userRow.id,
@@ -164,6 +172,13 @@ export async function deriveWaitingItemsForStableUser(input: {
 			now: input.now,
 			waitUntil: input.waitUntil,
 		})
+		if (input.orgId && input.orgId !== userRow.personal_org_id) return items
+		const creditsPath = orgUsageCreditsPath(orgSlug)
+		return items.map((item) =>
+			item.kind === 'entitlement' && item.href === creditsPath
+				? { ...item, href: accountCreditsPath }
+				: item,
+		)
 	} catch (error) {
 		reportHandledError('derive-waiting-items-for-stable-user-read', error)
 		return []
@@ -990,6 +1005,23 @@ async function collectErrorRate(env: Env, userId: OwnerId, now: Date) {
 	}
 }
 
+async function hasSavedPackageApp(db: D1Database, orgId: OwnerId) {
+	try {
+		return Boolean(
+			await db
+				.prepare(
+					`SELECT 1 FROM saved_packages
+					 WHERE user_id = ? AND has_app = 1${andLiveDeletedAtSql()} LIMIT 1`,
+				)
+				.bind(orgId)
+				.first(),
+		)
+	} catch (error) {
+		reportHandledError('collect-waiting-saved-app-read', error)
+		return false
+	}
+}
+
 async function collectEntitlementCaps(
 	env: Env,
 	user: DeriveWaitingUser,
@@ -1039,7 +1071,11 @@ async function collectEntitlementCaps(
 				resource: row.resource,
 				label: row.label,
 			}))
-		if (stop && packageAppUsageReachesBreakerThreshold(env, stop)) {
+		if (
+			stop &&
+			packageAppUsageReachesBreakerThreshold(env, stop) &&
+			(await hasSavedPackageApp(env.APP_DB, user.stableUserId))
+		) {
 			caps.push({
 				resource: stop.resource,
 				label: computeOverageWarningResourceLabels[stop.resource],
