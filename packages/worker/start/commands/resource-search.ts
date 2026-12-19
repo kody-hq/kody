@@ -11,6 +11,20 @@ type Search = {
 
 const freshMs = 15_000
 
+/** Rows to show from one resource-search observer.
+ *
+ * A background refetch sets `isFetching` while `isSuccess` and `data` stay
+ * from the last good answer. Dropping those rows makes keyboard Open a no-op
+ * (the selected command is gone). A new query key starts unsuccessful, so a
+ * different search string cannot keep the previous hits. */
+export function visibleResourceSearchHits<T>(search: {
+	isEnabled: boolean
+	isSuccess: boolean
+	data: Array<T> | undefined
+}): Array<T> {
+	return search.isEnabled && search.isSuccess && search.data ? search.data : []
+}
+
 /** The picker ranks again using current text, history and favorites. Only an
  * uncapped, unfiltered result can replace a new server query. Every job has
  * at least one action, so hitting the 20 destination cap also fills 40 rows.
