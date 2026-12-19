@@ -168,10 +168,10 @@ const faqItems: ReadonlyArray<FaqItem> = [
 					execute workers per day (
 					{count.format(freeLimits.maxExecuteUniqueWorkersPerWeek ?? 0)} this
 					week), and the rest of the entitlements on Pricing. Free stops at its
-					execute caps and other hard limits. Monthly Worker compute, rows read
-					and CPU time are guidelines on Free. They never charge you or stop
-					runs. Pro includes more each month. Beyond that, prepaid credits cover
-					usage until they run out.
+					execute caps and other hard limits. Monthly unique worker-days, rows
+					read and CPU time are guidelines on Free. They never charge you or
+					stop runs. Pro includes more each month. Beyond that, prepaid credits
+					cover usage until they run out.
 				</p>
 				<p>
 					<SiteLink href={routes.pricing.href()}>Plans and pricing</SiteLink>

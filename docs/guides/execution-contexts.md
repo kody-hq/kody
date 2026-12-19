@@ -256,9 +256,11 @@ Revoking a context stops its daemon for good: it does not reconnect, and the
 service disables itself instead of restarting. Remove the leftover service with
 `kody daemon uninstall`.
 
-## Worker compute on a machine
+<a id="worker-compute-on-a-machine"></a>
 
-A run on your machine uses no hosted CPU time or Worker compute days. When a run
+## Unique worker-days on a machine
+
+A run on your machine uses no hosted CPU time or unique worker-days. When a run
 falls back to Kody cloud, its CPU time counts and the worker counts once per UTC
 day. See [Credits and usage](./credits-and-usage.md). Nested `execute` follows
 your chain too, so it only counts on Kody cloud when it falls back or pins
@@ -343,7 +345,7 @@ Every routed `execute` result carries `ranOn` (in MCP `structuredContent`, CLI
 }
 ```
 
-`workerUnits` is how many Worker compute units this call charged, and the text
+`workerUnits` is how many unique worker-days this call charged, and the text
 line says it too: `Ran on my-laptop (your machine), 0 worker units.`
 
 `attempts` lists every entry Kody skipped and why (`offline`, `busy`, …).

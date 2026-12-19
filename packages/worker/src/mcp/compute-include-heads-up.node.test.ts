@@ -9,19 +9,19 @@ const usageUrl = 'https://kody.codes/@acme/-/usage'
 test('heads-up starts at 80% of the include', () => {
 	expect(
 		formatComputeIncludeHeadsUp({
-			used: 279,
-			include: 350,
+			used: 1_599,
+			include: 2_000,
 			creditWallet: 'empty',
 			usageUrl,
 		}),
 	).toBeNull()
 	const text = formatComputeIncludeHeadsUp({
-		used: 280,
-		include: 350,
+		used: 1_600,
+		include: 2_000,
 		creditWallet: 'empty',
 		usageUrl,
 	})
-	expect(text).toContain('used 280 of 350 included Worker compute units')
+	expect(text).toContain('used 1,600 of 2,000 included unique worker-days')
 	expect(text).toContain('(80%)')
 	expect(text).toContain('stop until credits are added')
 	expect(text).toContain(`${usageUrl}#where-it-went`)
@@ -30,16 +30,16 @@ test('heads-up starts at 80% of the include', () => {
 test('funded wallets hear that past-include units spend credits', () => {
 	expect(
 		formatComputeIncludeHeadsUp({
-			used: 1544,
-			include: 350,
+			used: 3_194,
+			include: 2_000,
 			creditWallet: 'funded',
 			usageUrl,
 		}),
-	).toContain('used 1,544 of 350')
+	).toContain('used 3,194 of 2,000')
 	expect(
 		formatComputeIncludeHeadsUp({
-			used: 1544,
-			include: 350,
+			used: 3_194,
+			include: 2_000,
 			creditWallet: 'funded',
 			usageUrl,
 		}),
@@ -50,7 +50,7 @@ test('wallet-less plans and empty includes get no heads-up', () => {
 	expect(
 		formatComputeIncludeHeadsUp({
 			used: 500,
-			include: 350,
+			include: 2_000,
 			creditWallet: 'none',
 			usageUrl,
 		}),

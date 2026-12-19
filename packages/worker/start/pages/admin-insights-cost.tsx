@@ -244,7 +244,7 @@ export function renderCostVsPay(cost: AdminInsightsDynamicWorkerCost) {
 					</h3>
 					{renderCostVsPayTable({
 						ariaLabel: 'Highest estimated Dynamic Worker cost vs list pay',
-						emptyText: 'No unique Dynamic Worker days recorded this month yet.',
+						emptyText: 'No unique worker-days recorded this month yet.',
 						rows: cost.topConsumers,
 					})}
 				</div>

@@ -37,7 +37,7 @@ export const creditDebitRates = {
 	unique_worker_days: {
 		priceMicroUsd: 4_000,
 		unitsPerPrice: 1,
-		label: '$0.004 per worker-compute day',
+		label: '$0.004 per unique worker-day',
 	},
 	durable_object_rows_read: {
 		priceMicroUsd: 2_000,

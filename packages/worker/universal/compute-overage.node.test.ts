@@ -14,12 +14,12 @@ test('purchasable Pro uses the retired Standard includes and prices only units a
 		ladder: 'public',
 		creditWallet: 'funded',
 		usage: {
-			unique_worker_days: 350 + 400,
+			unique_worker_days: 2_000 + 400,
 			durable_object_rows_read: 5_000_000_000 + 10_000_000,
 			customer_code_cpu_ms: 50_000_000 + 1_000_000,
 		},
 	})
-	expect(pro.included.unique_worker_days).toBe(350)
+	expect(pro.included.unique_worker_days).toBe(2_000)
 	expect(pro.included.durable_object_rows_read).toBe(5_000_000_000)
 	expect(pro.billable.unique_worker_days).toBe(400)
 	expect(pro.billable.durable_object_rows_read).toBe(10_000_000)
@@ -46,7 +46,7 @@ test('purchasable Pro uses the retired Standard includes and prices only units a
 })
 
 test('usage at or below the include and junk counts cost nothing', () => {
-	for (const uniqueWorkerDays of [0, -5, Number.NaN, 350]) {
+	for (const uniqueWorkerDays of [0, -5, Number.NaN, 2_000]) {
 		const overage = computeMonthlyOverage({
 			plan: 'pro',
 			ladder: 'public',
@@ -61,7 +61,7 @@ test('usage at or below the include and junk counts cost nothing', () => {
 		expect(overage.billable.unique_worker_days).toBe(0)
 		expect(overage.creditsCostMicroUsd).toBe(0)
 	}
-	expect(computeOverageIncludePercent(175, 350)).toBe(0.5)
+	expect(computeOverageIncludePercent(1_000, 2_000)).toBe(0.5)
 	expect(computeOverageIncludePercent(5, 0)).toBe(1)
 	expect(computeOverageIncludePercent(0, 0)).toBe(0)
 })
@@ -102,20 +102,20 @@ test('past-include stop: only an empty purchasable-Pro wallet stops, and only be
 				customer_code_cpu_ms: 50_000_000,
 			},
 		})
-	// Include is free: at or under 350 / 5B never stops, even at $0.
-	expect(emptyPro(350, 5_000_000_000)).toBeNull()
-	expect(emptyPro(351, 0)).toEqual({
+	// Include is free: at or under 2,000 / 5B never stops, even at $0.
+	expect(emptyPro(2_000, 5_000_000_000)).toBeNull()
+	expect(emptyPro(2_001, 0)).toEqual({
 		resource: 'unique_worker_days',
-		limit: 350,
-		current: 351,
+		limit: 2_000,
+		current: 2_001,
 	})
 	expect(emptyPro(10, 5_000_000_001)).toEqual({
 		resource: 'durable_object_rows_read',
 		limit: 5_000_000_000,
 		current: 5_000_000_001,
 	})
-	// Worker compute wins when both are past.
-	expect(emptyPro(400, 6_000_000_000)?.resource).toBe('unique_worker_days')
+	// Unique worker-days wins when both are past.
+	expect(emptyPro(2_050, 6_000_000_000)?.resource).toBe('unique_worker_days')
 	// Funded wallets pay past the include; wallet-less plans keep hard caps.
 	for (const input of [
 		{ plan: 'pro', creditWallet: 'funded' },
@@ -147,17 +147,17 @@ test('a monthly override moves the $0 stop and the stop thresholds warnings comp
 	const limitOverrides = [
 		{
 			key: 'unique_worker_days_per_month',
-			value: 1_000,
+			value: 3_000,
 			expiresAt: null,
 		},
 	] as const
 	expect(resolvePastIncludeStopLimits(base)).toEqual({
-		unique_worker_days: 350,
+		unique_worker_days: 2_000,
 		durable_object_rows_read: 5_000_000_000,
 		customer_code_cpu_ms: 50_000_000,
 	})
 	expect(resolvePastIncludeStopLimits({ ...base, limitOverrides })).toEqual({
-		unique_worker_days: 1_000,
+		unique_worker_days: 3_000,
 		durable_object_rows_read: 5_000_000_000,
 		customer_code_cpu_ms: 50_000_000,
 	})
@@ -171,11 +171,11 @@ test('a monthly override moves the $0 stop and the stop thresholds warnings comp
 				customer_code_cpu_ms: 0,
 			},
 		})
-	expect(stop(400)).toBeNull()
-	expect(stop(1_001)).toEqual({
+	expect(stop(2_050)).toBeNull()
+	expect(stop(3_001)).toEqual({
 		resource: 'unique_worker_days',
-		limit: 1_000,
-		current: 1_001,
+		limit: 3_000,
+		current: 3_001,
 	})
 	// Debits still settle against the plan include.
 	expect(
@@ -183,7 +183,7 @@ test('a monthly override moves the $0 stop and the stop thresholds warnings comp
 			...base,
 			creditWallet: 'funded',
 			usage: {
-				unique_worker_days: 400,
+				unique_worker_days: 2_050,
 				durable_object_rows_read: 0,
 				customer_code_cpu_ms: 0,
 			},

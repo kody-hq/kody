@@ -65,7 +65,7 @@ test('purchasable Stripe Pro stays credits-eligible with Max stock and Standard 
 	const emptyLimits = resolvePlanLimits(paying.plan, paying.ladder, 'empty')
 	expect(emptyLimits.maxSavedPackages).toBe(10_000)
 	expect(emptyLimits.maxConcurrentWorkflows).toBe(200)
-	expect(emptyLimits.maxUniqueWorkerDaysPerMonth).toBe(350)
+	expect(emptyLimits.maxUniqueWorkerDaysPerMonth).toBe(2_000)
 	expect(emptyLimits.maxExecuteUniqueWorkersPerDay).toBe(500)
 	expect(emptyLimits.maxExecuteUniqueWorkersPerWeek).toBe(1_200)
 })

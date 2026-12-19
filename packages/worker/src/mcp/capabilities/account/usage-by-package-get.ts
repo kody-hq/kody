@@ -80,7 +80,7 @@ export const usageByPackageGetCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'billing:read',
 		description:
-			'Read current UTC-month credits beyond the include for the bound org by package: Worker compute, Rows read and hosted CPU time. Use packageId for one slice. Shared apps this org visits are identified by owner; other-org visitors are billed to their org (billedToVisitorOrg). adHocConnections breaks out fresh worker starts by agent/token connection.',
+			'Read current UTC-month credits beyond the include for the bound org by package: Unique worker-days, Rows read and hosted CPU time. Use packageId for one slice. Shared apps this org visits are identified by owner; other-org visitors are billed to their org (billedToVisitorOrg). adHocConnections breaks out fresh worker starts by agent/token connection.',
 		keywords: [
 			'account',
 			'usage',
@@ -88,7 +88,7 @@ export const usageByPackageGetCapability = defineDomainCapability(
 			'attribution',
 			'where it went',
 			'credits',
-			'worker compute',
+			'unique worker-days',
 			'rows read',
 			'cpu time',
 			'package filter',
@@ -130,7 +130,7 @@ export const usageByPackageGetCapability = defineDomainCapability(
 				})
 				.optional()
 				.describe(
-					'Which connections (MCP agent, Kody CLI, API token, Automation) started the most Ad hoc workers: Worker compute units since sinceDay, heaviest first, including units inside the include. Covers at most the last 14 days of this month.',
+					'Which connections (MCP agent, Kody CLI, API token, Automation) started the most Ad hoc workers: unique worker-days since sinceDay, heaviest first, including units inside the include. Covers at most the last 14 days of this month.',
 				),
 		}),
 		async handler(args, ctx) {

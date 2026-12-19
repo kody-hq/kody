@@ -441,7 +441,7 @@ test('a monthly override moves the $0 past-include stop; it does not touch the d
 	const month = now.toISOString().slice(0, 7)
 	await env.APP_DB.prepare(
 		`INSERT INTO usage_rollups (user_id, metric, month, event_count)
-		 VALUES (?, 'dynamic_worker_day', ?, 351)`,
+		 VALUES (?, 'dynamic_worker_day', ?, 2001)`,
 	)
 		.bind(org.stableUserId, month)
 		.run()
@@ -461,7 +461,7 @@ test('a monthly override moves the $0 past-include stop; it does not touch the d
 	expect(isComputeOverageLimitError(stopped)).toBe(true)
 
 	await setOverrides(org, [
-		{ key: 'unique_worker_days_per_month', value: 1_000 },
+		{ key: 'unique_worker_days_per_month', value: 3_000 },
 	])
 	await expect(claim()).resolves.toMatchObject({ created: true })
 })

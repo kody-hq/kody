@@ -679,7 +679,7 @@ export function workspaceRailGroups(input: {
 
 	const usage: AccountRailItem = {
 		...usageRailItem(orgSlug),
-		description: 'Activity, included compute, plan limits, and adding credits.',
+		description: 'Activity, monthly includes, plan limits, and adding credits.',
 	}
 	const billing: AccountRailItem = {
 		...billingRailItem(orgSlug),

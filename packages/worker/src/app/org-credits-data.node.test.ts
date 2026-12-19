@@ -191,8 +191,8 @@ test('ledger rows say what they are without leaking internal grant notes', async
 	).toEqual([
 		[
 			'Usage',
-			'Worker compute',
-			'250 worker-compute days past the October 2026 include',
+			'Unique worker-days',
+			'250 unique worker-days past the October 2026 include',
 		],
 		['Usage', 'Rows read', '5,000,000 rows read past the October 2026 include'],
 		['Purchase', 'Added credits', null],
