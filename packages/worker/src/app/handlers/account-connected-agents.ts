@@ -148,6 +148,12 @@ export async function revokeAccountConnectedAgent({
 		orgId,
 		env,
 	})
+	if ('error' in revoked) {
+		return operationResult(
+			{ ok: false, error: 'Connected agent not found.' },
+			404,
+		)
+	}
 	if (!personalOrg) {
 		await deleteTeamMcpEventSubscriptionsForOauthClient({
 			db: env.APP_DB,
@@ -163,13 +169,6 @@ export async function revokeAccountConnectedAgent({
 			userId: personId,
 		})
 	}
-	if ('error' in revoked) {
-		return operationResult(
-			{ ok: false, error: 'Connected agent not found.' },
-			404,
-		)
-	}
-
 	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
