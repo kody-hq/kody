@@ -514,11 +514,22 @@ function buildComputeOverageLimitMessage(
 export function parseComputeOverageLimitMessage(
 	message: string,
 ): ComputeOverageLimitErrorDetails | null {
-	for (const resource of Object.keys(
-		computeOverageWarningResourceLabels,
-	) as Array<ComputeOverageWarningResource>) {
-		const label = computeOverageWarningResourceLabels[resource]
-		const unit = computeOverageUnitLabels[resource]
+	const names = (
+		Object.keys(
+			computeOverageWarningResourceLabels,
+		) as Array<ComputeOverageWarningResource>
+	).map((resource) => ({
+		resource,
+		label: computeOverageWarningResourceLabels[resource],
+		unit: computeOverageUnitLabels[resource],
+	}))
+	// Keep the old label and unit for 30-day run-record replay.
+	names.push({
+		resource: 'unique_worker_days',
+		label: 'Worker compute',
+		unit: 'worker-compute days',
+	})
+	for (const { resource, label, unit } of names) {
 		const match = new RegExp(
 			`^${escapeRegex(label)} include used up: your "([^"]+)" plan includes ([\\d,]+) ${escapeRegex(unit)} this UTC month and you have used ([\\d,]+)\\. (.+)$`,
 		).exec(message)

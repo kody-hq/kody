@@ -1463,6 +1463,9 @@ test('past-include stop messages round-trip', () => {
 	expect(parseComputeOverageLimitMessage(workerCompute.message)).toEqual(
 		workerCompute.details,
 	)
+	expect(workerCompute.message).toContain(
+		'Unique worker-days include used up: your "pro" plan includes 2,000 unique worker-days',
+	)
 
 	const rowsRead = new ComputeOverageLimitError({
 		resource: 'durable_object_rows_read',
@@ -1475,4 +1478,21 @@ test('past-include stop messages round-trip', () => {
 		rowsRead.details,
 	)
 	expect(parseComputeOverageLimitMessage('Plan limit reached: nope')).toBeNull()
+})
+
+test('past-include stop messages still parse the legacy worker-day label and unit', () => {
+	const message =
+		'Worker compute include used up: your "pro" plan includes 350 worker-compute days this UTC month and you have used 351. Add credits to keep going.'
+	expect(parseComputeOverageLimitMessage(message)).toMatchObject({
+		resource: 'unique_worker_days',
+		plan: 'pro',
+		limit: 350,
+		current: 351,
+		creditsStatus: 'add_credits',
+	})
+	expect(
+		parseComputeOverageLimitMessage(
+			message.replace('worker-compute days', 'unique worker-days'),
+		),
+	).toBeNull()
 })
