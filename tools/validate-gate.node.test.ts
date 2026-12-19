@@ -51,3 +51,16 @@ test('local validation runs the two Vite builds one at a time and profiles the c
 	expect(inventories[0]).toEqual(inventories[1])
 	expect(new Set(inventories[0]).size).toBe(inventories[0]!.length)
 })
+
+test('local validation bounds concurrency on large machines', () => {
+	expect(
+		validateConcurrency({
+			availableParallelism: 16,
+			totalMemoryBytes: 128 * 1024 ** 3,
+		}),
+	).toEqual({
+		suite: 2,
+		build: 4,
+		check: 8,
+	})
+})

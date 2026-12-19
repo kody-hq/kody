@@ -209,13 +209,17 @@ export function validateConcurrency(input: {
 	const smallMachine =
 		input.availableParallelism <= saturatedSuiteParallelism ||
 		input.totalMemoryBytes < saturatedSuiteMemoryBytes
-	if (!smallMachine) {
-		return { suite: undefined, build: undefined, check: undefined }
+	if (smallMachine) {
+		return {
+			suite: 1,
+			build: 1,
+			check: Math.max(1, input.availableParallelism),
+		}
 	}
 	return {
-		suite: 1,
-		build: 1,
-		check: Math.max(1, input.availableParallelism),
+		suite: Math.max(1, Math.min(2, Math.floor(input.availableParallelism / 8))),
+		build: Math.max(1, Math.min(4, Math.floor(input.availableParallelism / 4))),
+		check: Math.max(1, Math.floor(input.availableParallelism / 2)),
 	}
 }
 

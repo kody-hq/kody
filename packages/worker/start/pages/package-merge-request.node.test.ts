@@ -2,7 +2,10 @@ import { jsx } from 'react/jsx-runtime'
 import { expect, test } from 'vitest'
 import { renderStartPage } from '../test-support/render-start-page.ts'
 import type { PackageMergeRequestDetailLoaderData } from '#universal/loader-data.ts'
-import { PackageMergeRequestDetailRoute } from './package-merge-request.tsx'
+import {
+	PackageMergeRequestDetailRoute,
+	PackageMergeRequestListRoute,
+} from './package-merge-request.tsx'
 
 const data: PackageMergeRequestDetailLoaderData = {
 	package: {
@@ -83,4 +86,46 @@ test('merge request review shows the upstream commit the owner will absorb', asy
 	)
 	expect(html).toContain('Upstream commit to absorb on merge')
 	expect(html).toContain('upstream-pin')
+})
+
+test('merge request history formats created dates in UTC so hydration matches across timezones', async () => {
+	const html = await renderStartPage(
+		jsx(PackageMergeRequestListRoute, {
+			username: 'owner',
+			kodyId: 'package',
+			data: {
+				shell: {
+					username: 'owner',
+					kodyId: 'package',
+					name: '@owner/package',
+					description: '',
+					isPrivate: false,
+					isListed: false,
+					listingId: null,
+					defaultBranch: 'main',
+					publishedCommit: null,
+					iconUrl: null,
+					ownerProfilePublic: true,
+					viewerIsOwner: true,
+					viewerCanManage: true,
+					viewerCanManageAccess: true,
+					viewerCanSeeConnectedPeople: true,
+				},
+				package: { id: 'package-1', name: '@owner/package' },
+				requests: [
+					{
+						...data.request,
+						status: 'merged',
+						createdAt: '2026-12-19T00:29:00.000Z',
+						resolvedAt: '2026-12-19T00:30:00.000Z',
+					},
+				],
+				branchesWithoutRequests: [],
+			},
+			onOpened: async () => {},
+		}),
+		'/@owner/package/merge-requests',
+	)
+	expect(html).toContain('12/19/2026')
+	expect(html).not.toContain('12/18/2026')
 })
