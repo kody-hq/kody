@@ -877,19 +877,21 @@ test('a durable publish that loses the HEAD race fails off Sentry and reopens re
 	expect(result.externalCheckUntil).not.toBeNull()
 })
 
-test('a durable publish refused by its checks fails once off Sentry', async () => {
+test('a durable publish with a missing export fails once off Sentry', async () => {
 	runRecordMocks.resetProjections()
+	const message = 'Package "library" does not define export "./missing".'
 	const result = await failDurablePublish('publish-checks-failed', {
 		result: {
 			status: 'checks_failed',
-			failed_checks: [{ kind: 'bundle', ok: false, message: 'too big' }],
+			failed_checks: [{ kind: 'bundle', ok: false, message }],
 		},
 	})
 	expect(result.failure).toBeInstanceOf(NonRetryableError)
+	expect(isMcpCallerError(result.failure)).toBe(true)
 	expect(sentryEventFor(result.failure)).toBeNull()
 	expect(result.attempts).toBe(1)
 	expect(result.run?.lastError).toContain(
-		'packagePublishExternalPush returned checks_failed: bundle: too big',
+		`packagePublishExternalPush returned checks_failed: bundle: ${message}`,
 	)
 })
 
@@ -923,6 +925,8 @@ test('an unrelated durable publish failure still reaches Sentry', async () => {
 		error: 'Artifacts fetch failed with status 500.',
 	})
 	expect(isMcpCallerError(result.failure)).toBe(false)
+	expect(result.failure).not.toBeInstanceOf(NonRetryableError)
+	expect(result.attempts).toBeGreaterThan(1)
 	expect(sentryEventFor(result.failure)).not.toBeNull()
 	expect(result.run?.lastError).toContain(
 		'Artifacts fetch failed with status 500.',

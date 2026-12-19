@@ -869,6 +869,42 @@ function storedResults(targets: Array<ManyExportTarget>) {
 	}))
 }
 
+test('an uploaded build does not hide a platform failure behind an earlier caller failure in the same wave', async () => {
+	const targets = manyExportTargets.slice(0, 2)
+	const platformError = new Error('KV unavailable')
+	const message =
+		'Publish build rejected: Package "library" does not define export "./missing".'
+	const persistUploaded = vi
+		.fn()
+		.mockResolvedValueOnce({
+			ok: false,
+			message,
+			results: [
+				{
+					ok: false,
+					message,
+					target: targets[0],
+					callerFailure: true,
+					uploadRejection: 'missing export',
+				},
+			],
+		})
+		.mockRejectedValueOnce(platformError)
+	setup({ persistUploaded })
+	mockModule.stageUploadedPublishBuild.mockResolvedValueOnce({
+		ok: true,
+		stagingKey,
+		targets: targets.map((target) => ({
+			target,
+			uploadedBytes: uploadedBuildPersistBatchBytes,
+		})),
+	})
+	await expect(rebuild({ uploadedBuild })).rejects.toBe(platformError)
+	expect(persistUploaded).toHaveBeenCalledTimes(2)
+	expect(mockModule.finishPublishBuild).not.toHaveBeenCalled()
+	expect(advanceEntitySourceServingCommit).not.toHaveBeenCalled()
+})
+
 test('an uploaded build is stored in bounded batches and serves only after every batch', async () => {
 	const { uploadedBuildPersistMaxBuildsPerBatch } =
 		await import('#worker/repo/isolated-artifact-rebuild.ts')

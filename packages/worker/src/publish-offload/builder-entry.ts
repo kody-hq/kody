@@ -111,9 +111,12 @@ async function runPublishBuildTargets(
 			)
 		}
 	} else {
-		const manifest = parseAuthoredPackageJson({ content: manifestSource })
-		targets = collectPublishedPackageArtifactTargets(manifest)
-		typecheckTargets = collectPackageTypecheckTargets(manifest)
+		rootManifest = parseAuthoredPackageJson({
+			content: manifestSource,
+			manifestPath,
+		})
+		targets = collectPublishedPackageArtifactTargets(rootManifest)
+		typecheckTargets = collectPackageTypecheckTargets(rootManifest)
 	}
 	const typecheck = await runPackageTypecheckForSourceTree({
 		sourceFiles,

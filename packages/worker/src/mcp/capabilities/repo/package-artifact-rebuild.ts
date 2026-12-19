@@ -235,6 +235,15 @@ function throwRebuildFailure(input: {
 	throw new Error(message, { cause: platformCause ?? causes[0] })
 }
 
+export class UploadedBuildRejection extends UserCodeError {
+	readonly reason: string
+
+	constructor(message: string, reason: string) {
+		super(message)
+		this.reason = reason
+	}
+}
+
 /**
  * A build over the documented package build limits is the caller's to fix
  * (its message says how), like a user-code failure, so it stays off Sentry.
@@ -243,13 +252,16 @@ function rebuildFailureFromTargetResult(input: {
 	target: PublishedPackageArtifactBuildTarget
 	message: string
 	callerFailure?: boolean
+	uploadRejection?: string
 }) {
 	return {
 		target: input.target,
 		error:
-			input.callerFailure || hasPublishOutsideCloudAdvice(input.message)
-				? new UserCodeError(input.message)
-				: new Error(input.message),
+			input.uploadRejection !== undefined
+				? new UploadedBuildRejection(input.message, input.uploadRejection)
+				: input.callerFailure || hasPublishOutsideCloudAdvice(input.message)
+					? new UserCodeError(input.message)
+					: new Error(input.message),
 	}
 }
 
@@ -849,11 +861,12 @@ async function persistUploadedBuildInBatches(input: {
 	} finally {
 		await runner.discard(staged.stagingKey)
 	}
-	const firstFailure = failed[0]
+	const firstFailure =
+		failed.find(({ error }) => !isUserCodeError(error)) ??
+		failed.find(({ error }) => error instanceof UploadedBuildRejection) ??
+		failed[0]
 	if (firstFailure) {
-		// One cause, as the publisher sees it: a rejected upload, an isolate
-		// limit naming the batch, or a storage failure. The build stays
-		// sealed unless it was rejected, and stored targets are kept.
+		// Let the publisher settle the failed revision before rejecting its upload.
 		throw firstFailure.error instanceof Error
 			? firstFailure.error
 			: new Error(getErrorMessage(firstFailure.error))

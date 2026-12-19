@@ -11,6 +11,7 @@ import {
 	packageAppHostReservedPackageLeafMessage,
 } from '@kody-internal/shared/package-app-host-paths.ts'
 import { z } from 'zod'
+import { UserCodeError } from '#worker/user-code-error.ts'
 import type {
 	ModuleAstNode,
 	ModuleSourceParser,
@@ -497,13 +498,13 @@ export function resolvePackageExportPath(input: {
 	const normalizedExportKey = normalizePackageExportKey(input.exportName)
 	const target = input.manifest.exports[normalizedExportKey]
 	if (!target) {
-		throw new Error(
+		throw new UserCodeError(
 			`Package "${input.manifest.kody.id}" does not define export "${normalizedExportKey}".`,
 		)
 	}
 	const resolved = readTargetPath(target, purpose)
 	if (!resolved) {
-		throw new Error(
+		throw new UserCodeError(
 			`Package "${input.manifest.kody.id}" export "${normalizedExportKey}" does not define a ${purpose} target.`,
 		)
 	}

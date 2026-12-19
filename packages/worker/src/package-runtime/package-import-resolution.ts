@@ -1,4 +1,5 @@
 import { getOrgById, loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import { UserCodeError } from '#worker/user-code-error.ts'
 import { getApiTokenRecord } from '#worker/api-tokens/service.ts'
 import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts'
 import {
@@ -107,7 +108,7 @@ async function visibleImportOwner(input: {
  * Observability treats it like `PackageNameInputError` and keeps it off
  * Sentry (KODY-86).
  */
-export class SavedPackageNotFoundError extends Error {
+export class SavedPackageNotFoundError extends UserCodeError {
 	constructor(packageName: string, advice: string) {
 		super(`Saved package "${packageName}" was not found in this org. ${advice}`)
 		this.name = 'SavedPackageNotFoundError'
@@ -163,7 +164,7 @@ async function resolveTransferredPackageImport(input: {
 }
 
 function unsupportedSpecifierError(specifier: string) {
-	return new Error(`Unsupported Kody package specifier "${specifier}".`)
+	return new UserCodeError(`Unsupported Kody package specifier "${specifier}".`)
 }
 
 export function parseKodyPackageSpecifier(
