@@ -5723,7 +5723,7 @@ class RepoSessionBase extends DurableObject<Env> {
 
 	private async publishFromExternalRefUnlocked(
 		input: RepoExternalRefPublishInput &
-			Pick<Parameters<typeof publishFromExternalRef>[0], 'onChecksStatus'>,
+			Pick<Parameters<typeof publishExternalRefSource>[0], 'onChecksStatus'>,
 	): Promise<RepoExternalPublishResult> {
 		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
 		if (!source || source.user_id !== input.userId) {
