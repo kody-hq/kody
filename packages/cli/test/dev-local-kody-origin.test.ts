@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { stat } from 'node:fs/promises'
+import { mkdtemp, rm, stat } from 'node:fs/promises'
 import {
 	createServer,
 	request,
@@ -7,6 +7,8 @@ import {
 	type Server,
 } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import type { DevServerStatus } from '../src/dev/dev-registry.js'
 import type { LocalKodyUpstream } from '../src/package-app-dev.js'
@@ -261,12 +263,13 @@ function activeTcpServerCount(): number {
 test('withDevServer cleans up listeners, temp dirs, and KODY_CACHE_DIR on setup and teardown failures', async () => {
 	const fake = await startFakeLocalKody()
 	const originalCache = process.env.KODY_CACHE_DIR
+	const sentinelParent = await mkdtemp(join(tmpdir(), 'kody-sentinel-cache-'))
 	try {
 		const baselineListeners = activeTcpServerCount()
 
 		// Failed startup after resolveDevAuth (invalid appBasePath) with KODY_CACHE_DIR set.
 		const workerdPath = await ensureWorkerdBinary()
-		const sentinelCache = 'unused-cache-sentinel'
+		const sentinelCache = join(sentinelParent, 'unused-cache-sentinel')
 		process.env.KODY_CACHE_DIR = sentinelCache
 		let observedRoot: string | undefined
 		let observedCache: string | undefined
@@ -370,6 +373,7 @@ test('withDevServer cleans up listeners, temp dirs, and KODY_CACHE_DIR on setup 
 	} finally {
 		if (originalCache === undefined) delete process.env.KODY_CACHE_DIR
 		else process.env.KODY_CACHE_DIR = originalCache
+		await rm(sentinelParent, { recursive: true, force: true })
 		await fake.close()
 	}
 })

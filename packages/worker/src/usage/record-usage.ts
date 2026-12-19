@@ -594,7 +594,11 @@ function writeUsageDataPoint(
 				count: usageEventCount(event),
 				blobCount: blobs.length,
 				blobBytes: blobs.reduce(
-					(sum, value) => sum + (typeof value === 'string' ? value.length : 0),
+					(sum, value) =>
+						sum +
+						(typeof value === 'string'
+							? new TextEncoder().encode(value).byteLength
+							: 0),
 					0,
 				),
 				error: error instanceof Error ? error.message : String(error),

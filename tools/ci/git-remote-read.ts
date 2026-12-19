@@ -1,8 +1,8 @@
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
 
-export const defaultGitRemoteReadTimeoutMs = 30_000
-export const defaultGitRemoteReadMaxAttempts = 3
-export const defaultGitRemoteReadRetryDelayMs = 1_000
+const defaultGitRemoteReadTimeoutMs = 30_000
+const defaultGitRemoteReadMaxAttempts = 3
+const defaultGitRemoteReadRetryDelayMs = 1_000
 
 const sleepBuffer = new Int32Array(new SharedArrayBuffer(4))
 

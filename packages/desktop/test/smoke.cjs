@@ -82,18 +82,29 @@ async function smoke() {
 		} catch (error) {
 			let pageState = { url: page.url(), closed: page.isClosed() }
 			if (!page.isClosed()) {
+				let evalTimer
 				try {
-					pageState = await page.evaluate(() => ({
-						url: location.href,
-						readyState: document.readyState,
-						title: document.title,
-						hydrated: document.documentElement?.getAttribute('data-hydrated'),
-						dataset: { ...document.documentElement?.dataset },
-						bodySnippet: (document.body?.innerText ?? '').slice(0, 300),
-					}))
+					pageState = await Promise.race([
+						page.evaluate(() => ({
+							url: location.href,
+							readyState: document.readyState,
+							title: document.title,
+							hydrated: document.documentElement?.getAttribute('data-hydrated'),
+							dataset: { ...document.documentElement?.dataset },
+							bodySnippet: (document.body?.innerText ?? '').slice(0, 300),
+						})),
+						new Promise((_, reject) => {
+							evalTimer = setTimeout(
+								() => reject(new Error('diagnostic page.evaluate timed out')),
+								5_000,
+							)
+						}),
+					])
 				} catch (evalError) {
 					pageState.evalError =
 						evalError instanceof Error ? evalError.message : String(evalError)
+				} finally {
+					clearTimeout(evalTimer)
 				}
 			}
 			const detail = JSON.stringify(

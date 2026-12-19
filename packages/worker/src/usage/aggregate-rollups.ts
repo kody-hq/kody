@@ -853,11 +853,12 @@ async function readCreditRollupTotals(
 			.prepare(
 				`SELECT
 					metric,
-					COUNT(*) AS orgs,
+					SUM(CASE WHEN (CASE WHEN metric = 'customer_code_cpu_ms' THEN total_cpu_ms ELSE event_count END) > 0 THEN 1 ELSE 0 END) AS orgs,
 					COALESCE(SUM(CASE WHEN metric = 'customer_code_cpu_ms' THEN total_cpu_ms ELSE event_count END), 0) AS total_units
 				 FROM usage_rollups
 				 WHERE month = ?
 					AND metric IN ('dynamic_worker_day', 'durable_object_rows_read', 'customer_code_cpu_ms')
+					AND (${liveUserMatchSql('usage_rollups.user_id')} OR ${liveOrgMatchSql('usage_rollups.user_id')})
 				 GROUP BY metric`,
 			)
 			.bind(month)
