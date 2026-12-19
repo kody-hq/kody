@@ -883,7 +883,7 @@
 				"(input: { serverId: string; actor: McpOAuthAttemptActor; }): Promise<{ ok: boolean; }> /* resolves: packages/worker/src/mcp-client/oauth-attempt.ts:McpOAuthAttemptActor */"
 			],
 			"callTool": [
-				"(input: { serverId: string; toolName: string; args: Record<string, unknown>; }): Promise<CallToolResult>"
+				"(input: { serverId: string; toolName: string; args: Record<string, unknown>; packageId?: string | null; }): Promise<CallToolResult>"
 			],
 			"connectTransferredServer": [
 				"(input: { serverId: string; }): Promise<McpHubConnectResult> /* resolves: packages/worker/src/mcp-client/types.ts:McpHubConnectResult */"
@@ -919,6 +919,9 @@
 			],
 			"readSnapshot": [
 				"(): Promise<McpClientHubReadSnapshot> /* resolves: packages/worker/src/mcp-client/types.ts:McpClientHubReadSnapshot */"
+			],
+			"readToolResult": [
+				"(input: McpResultReadInput): Promise<McpResultSlice> /* resolves: packages/worker/src/mcp-client/large-result.ts:McpResultSlice, packages/worker/src/mcp-client/large-result.ts:McpResultReadInput */"
 			],
 			"reconnectServer": [
 				"(input: { serverId: string; callbackUrl: string; actor?: McpOAuthAttemptActor | null; }): Promise<McpHubConnectResult> /* resolves: packages/worker/src/mcp-client/types.ts:McpHubConnectResult, packages/worker/src/mcp-client/oauth-attempt.ts:McpOAuthAttemptActor */"
@@ -3011,6 +3014,15 @@
 		],
 		"packages/worker/src/mcp-client/hub-transfer.ts:McpHubServerTransfer": [
 			"export type McpHubServerTransfer = {\n    row: {\n        id: string;\n        name: string;\n        server_url: string;\n        client_id: string | null;\n        auth_url: string | null;\n        callback_url: string;\n        server_options: string | null;\n    };\n    entries: Array<[\n        key: string,\n        value: unknown\n    ]>;\n};"
+		],
+		"packages/worker/src/mcp-client/large-result.ts:McpResultReadInput": [
+			"export type McpResultReadInput = McpResultScope & {\n    handle: string;\n    offset: number;\n    length: number;\n}; /* resolves: packages/worker/src/mcp-client/large-result.ts:McpResultScope */"
+		],
+		"packages/worker/src/mcp-client/large-result.ts:McpResultScope": [
+			"export type McpResultScope = {\n    serverId: string;\n    packageId: string | null;\n};"
+		],
+		"packages/worker/src/mcp-client/large-result.ts:McpResultSlice": [
+			"export type McpResultSlice = {\n    text: string;\n    offset: number;\n    nextOffset: number | null;\n    totalChars: number;\n    bytes: number;\n    expiresAt: number;\n};"
 		],
 		"packages/worker/src/mcp-client/oauth-attempt.ts:McpOAuthAttemptActor": [
 			"export type McpOAuthAttemptActor = {\n    ownerOrgId: string;\n    personId: string;\n};"

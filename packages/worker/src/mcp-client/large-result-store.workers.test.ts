@@ -164,11 +164,11 @@ test('large response preparation happens before real RPC and the original is rea
 			result: { content: [{ type: 'text', text }] },
 			store: new McpLargeResultStore(state.storage),
 		})
-		handle =
-			(prepared.structuredContent!._kodyLargeResult &&
-				(prepared.structuredContent!._kodyLargeResult as { handle: string })
-					.handle) ||
-			''
+		const marker = prepared.structuredContent?._kodyLargeResult as
+			| { handle: string }
+			| undefined
+		expect(marker?.handle).toEqual(expect.any(String))
+		handle = marker!.handle
 		expect(JSON.stringify(prepared).length).toBeLessThan(20000)
 	})
 	expect(
