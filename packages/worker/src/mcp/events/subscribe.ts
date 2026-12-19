@@ -68,6 +68,7 @@ export type McpEventsPrincipal = {
 	env: Env
 	callerContext: McpCallerContext
 	oauthClientId: string
+	oauthGrantId: string
 }
 
 /**
@@ -173,21 +174,27 @@ export async function subscribeMcpEvent(
 		userId,
 		teamOrgId,
 		oauthClientId: principal.oauthClientId,
+		oauthGrantId: principal.oauthGrantId,
 		profileId: principal.callerContext.request?.credential.profileId ?? null,
 		eventName: params.name,
 		arguments: subscriptionArguments,
 		callbackUrl,
 	}
-	const id = await buildMcpEventSubscriptionId(key)
+	const [grantId, legacyId] = await Promise.all([
+		buildMcpEventSubscriptionId(key),
+		buildMcpEventSubscriptionId({ ...key, oauthGrantId: undefined }),
+	])
 	const { existing, livePrincipalSubscriptions } =
 		await loadMcpEventSubscriptionForSubscribe({
 			db,
 			env: principal.env,
 			key,
-			id,
+			id: grantId,
+			legacyId,
 			secret,
 			now,
 		})
+	const id = existing?.record.id ?? grantId
 	if (
 		!existing &&
 		livePrincipalSubscriptions >= mcpEventSubscriptionsPerPrincipalMax

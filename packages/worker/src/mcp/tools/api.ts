@@ -9,6 +9,11 @@ import {
 import { preferLocalCliExecuteGuidance } from '#mcp/instructions/prefer-local-cli-execute-guidance.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
 import { callerContextFields, logMcpEvent } from '#mcp/observability.ts'
+import {
+	mcpCallWorkspaceOutput,
+	mcpWorkspaceField,
+	resolveMcpCallWorkspace,
+} from '#mcp/call-workspace.ts'
 import { createApiInvocationContext } from '#worker/open-api/context.ts'
 import { ApiError, toApiError } from '#worker/open-api/errors.ts'
 import type * as OpenApiInvoke from '#worker/open-api/invoke.ts'
@@ -47,6 +52,7 @@ const apiToolAnnotations = {
  * {@link ApiToolStructuredContent} — keep every emitted top-level key here.
  */
 export const apiToolOutputSchema = {
+	org: mcpWorkspaceField,
 	operationId: z.string().describe('The operation that ran.'),
 	result: z
 		.unknown()
@@ -77,6 +83,7 @@ export async function registerApiTool(agent: McpRegistrationAgent) {
 			title: 'Kody API',
 			description: apiToolDescription,
 			inputSchema: {
+				org: mcpWorkspaceField,
 				operationId: z
 					.string()
 					.min(1)
@@ -95,9 +102,11 @@ export async function registerApiTool(agent: McpRegistrationAgent) {
 		async ({
 			operationId,
 			params,
+			org,
 		}: {
 			operationId: string
 			params?: Record<string, unknown>
+			org?: string
 		}) => {
 			const timingStart = startToolTiming()
 			const callerContext = agent.getCallerContext()
@@ -120,13 +129,23 @@ export async function registerApiTool(agent: McpRegistrationAgent) {
 						message: 'The api tool requires a signed-in Kody user.',
 					})
 				}
-				const { invokeApiOperation } = await loadOpenApiInvoke()
+				const { invokeApiOperation, isAccountLevelMcpOperation } =
+					await loadOpenApiInvoke()
+				const accountLevel =
+					callerContext.orgRouting &&
+					(await isAccountLevelMcpOperation(operationId))
+				const scoped = await resolveMcpCallWorkspace(
+					env,
+					callerContext,
+					org,
+					!accountLevel,
+				)
 				const result = await invokeApiOperation({
 					operationId,
 					params: params ?? {},
 					ctx: createApiInvocationContext({
 						env,
-						callerContext: { ...callerContext, user },
+						callerContext: { ...scoped, user },
 						principal: { kind: 'mcp' },
 						...(agent.waitUntil
 							? { waitUntil: agent.waitUntil.bind(agent) }
@@ -151,6 +170,7 @@ export async function registerApiTool(agent: McpRegistrationAgent) {
 					],
 					structuredContent: {
 						operationId,
+						...mcpCallWorkspaceOutput(scoped),
 						result: limited.value,
 						...(limited.truncated
 							? { truncated: true, note: limited.note }

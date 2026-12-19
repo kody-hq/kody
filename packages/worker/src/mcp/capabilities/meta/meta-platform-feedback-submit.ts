@@ -18,6 +18,7 @@ export const metaPlatformFeedbackSubmitCapability = defineDomainCapability(
 		name: 'metaPlatformFeedbackSubmit',
 		contextRuns: 'allow',
 		orgPermission: 'none',
+		accountLevel: true,
 		description: `Interactive MCP only; package code/apps cannot submit. First read \`search({ entity: "guide:platform_friction" })\`. Show the exact summary and details and wait for explicit approval. No secrets or unrelated private content. Cap: ${platformFeedbackSubmissionRateLimit} submissions per account per rolling 24h; before requesting multiple approvals, check metaPlatformFeedbackList submissions_remaining and next_slot_at. Track feedback_id via metaPlatformFeedbackGet or metaPlatformFeedbackList. Admin notifications may immediately share the approved text, account user ID, username and email. Copies outside Kody may survive account deletion under the operator's retention controls.`,
 		keywords: [
 			'platform feedback',

@@ -73,7 +73,7 @@ test('native OAuth document renders grant, scopes, and POST action with consent 
 	)
 	for (const expected of [
 		'data-testid="oauth-authorize-grant"',
-		'This agent gets full access in @ada',
+		'Cursor gets full access in @ada.',
 		'data-testid="oauth-authorize-org"',
 		'data-testid="oauth-authorize-oidc-scopes"',
 		'<code>profile</code>',
@@ -156,13 +156,13 @@ test('required org displays static text and submits the locked slug', async () =
 		`${authorizePath}&org=ada`,
 	)
 	expect(html).toContain('data-testid="oauth-authorize-org-locked"')
-	expect(html).toContain('Ada (@ada)')
+	expect(html).toContain('@ada')
 	expect(html).toMatch(
 		/<input\b(?=[^>]*type="hidden")(?=[^>]*name="org")[^>]*value="ada"/,
 	)
 	expect(html).not.toContain('<select')
 	expect(html).toContain('data-testid="oauth-authorize-org-locked-reason"')
-	expect(html).toContain('started for @ada')
+	expect(html).toContain('Locked by the connection link')
 	expect(html).not.toContain('data-testid="oauth-authorize-org-picker"')
 })
 

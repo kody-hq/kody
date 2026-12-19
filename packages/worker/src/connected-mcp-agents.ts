@@ -21,7 +21,6 @@ import {
 	type OAuthGrantListItem,
 } from '#worker/oauth-grants.ts'
 import {
-	grantMatchesConsentOrg,
 	orgAccessIncludes,
 	readGrantProfileId,
 	readOrgAccessClaim,
@@ -93,22 +92,6 @@ export async function hasInboundMcpConnection(
 		cursor = page.cursor
 	} while (cursor)
 	return false
-}
-
-/**
- * Grants live under the person who approved them. Each one is bound to the org
- * chosen on the approval screen; grants from before org stamping belong to the
- * person's signup org.
- */
-function grantsBoundToOrg(
-	grants: Array<OAuthGrantListItem>,
-	userId: OwnerId,
-	orgId: OwnerId | undefined,
-) {
-	if (!orgId) return grants
-	return grants.filter((grant) =>
-		grantMatchesConsentOrg({ metadata: grant.metadata, userId, orgId }),
-	)
 }
 
 export async function loadInboundMcpConnectionState(
@@ -196,18 +179,23 @@ export async function loadInboundMcpAgentKinds(
 }
 
 /**
- * Revoke the person's grants for `clientId`. With `orgId`, only grants bound
- * to that org go; `clientRemains` reports grants the same client still holds
- * in other orgs, so per-client state is kept for them.
+ * Revoke the person's grants for `clientId`. With `orgId`, revoke only grants
+ * visible in that workspace, including whole multi-workspace grants.
  */
 export async function revokeConnectedMcpAgent(input: {
 	helpers: OAuthGrantHelpers
 	userId: OwnerId
 	clientId: string
 	orgId?: OwnerId
+	orgSlug?: string | null
 	env?: UserMeterEnv & { APP_DB?: D1Database }
 }): Promise<
-	| { revoked: number; clientRemains: boolean }
+	| {
+			revoked: number
+			clientRemains: boolean
+			revokedGrantIds: Array<string>
+			revokedSingleWorkspace?: true
+	  }
 	| { error: 'not_found'; clientRemains: boolean }
 > {
 	const clientGrants = await listUserOAuthGrantsForClient(
@@ -215,7 +203,9 @@ export async function revokeConnectedMcpAgent(input: {
 		input.userId,
 		input.clientId,
 	)
-	const grants = grantsBoundToOrg(clientGrants, input.userId, input.orgId)
+	const grants = await runOnD1Primary(() =>
+		grantsVisibleToOrg(clientGrants, input.userId, input),
+	)
 	if (grants.length === 0) {
 		return { error: 'not_found', clientRemains: clientGrants.length > 0 }
 	}
@@ -228,7 +218,18 @@ export async function revokeConnectedMcpAgent(input: {
 		)
 	}
 	const clientRemains = clientGrants.length > grants.length
-	if (clientRemains) return { revoked: grants.length, clientRemains }
+	const revokedSingleWorkspace = grants.some(
+		({ metadata }) => readOrgAccessClaim(metadata)?.mode === 'single',
+	)
+	const result = {
+		revoked: grants.length,
+		clientRemains,
+		revokedGrantIds: grants.map(({ id }) => id),
+		...(revokedSingleWorkspace
+			? { revokedSingleWorkspace: true as const }
+			: {}),
+	}
+	if (clientRemains) return result
 	if (input.env) {
 		await forgetInboundMcpConnectionLastUsed({
 			env: input.env,
@@ -238,7 +239,7 @@ export async function revokeConnectedMcpAgent(input: {
 			reportHandledError('revoke-connected-mcp-agent-forget-last-used', error),
 		)
 	}
-	return { revoked: grants.length, clientRemains }
+	return result
 }
 
 async function labelInboundMcpGrants(

@@ -7,6 +7,7 @@ import { McpServer, createMcpHandler } from '@modelcontextprotocol/server'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/validators/cf-worker'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
 import {
 	buildPackageSkillsIndex,
 	collectPackageSkills,
@@ -84,6 +85,7 @@ async function callModern(input: {
 	params?: Record<string, unknown>
 	extensions?: Record<string, unknown>
 	callerContext?: ReturnType<typeof createMcpCallerContext>
+	db?: D1Database
 }) {
 	const body = {
 		jsonrpc: '2.0',
@@ -114,7 +116,7 @@ async function callModern(input: {
 			)
 			await registerPackageSkillsExtensionWhenEnabled({
 				server,
-				env,
+				env: input.db ? { ...env, APP_DB: input.db } : env,
 				callerContext,
 				parsedBody: body,
 			})
@@ -202,6 +204,104 @@ test('skills/list returns the complete SEP shape', async () => {
 			},
 		],
 	})
+})
+
+test('skills/list requires a workspace on ambiguous connections and accepts an explicit workspace', async () => {
+	const { db, sqlite, userId } = await createOpenApiTestHarness()
+	sqlite.exec(
+		"INSERT INTO orgs (id, slug, created_at, updated_at) VALUES ('skills-team', 'skills-team', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+	)
+	sqlite
+		.prepare(
+			"INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES ('skills-team', ?, 'owner', CURRENT_TIMESTAMP)",
+		)
+		.run(userId)
+	const callerContext = createMcpCallerContext({
+		...signedInCaller,
+		source: { kind: 'mcp-oauth' },
+		user: { ...signedInCaller.user!, userId: personIdFromStored(userId) },
+		orgRouting: { mode: 'all' },
+	})
+	const input = {
+		method: 'skills/list',
+		extensions: supported,
+		db,
+		callerContext,
+	}
+	expect((await callModern(input)).error).toMatchObject({
+		code: -32602,
+		message: 'Specify a workspace to continue.',
+	})
+	expect(mocks.listOwn).not.toHaveBeenCalled()
+	expect(
+		(await callModern({ ...input, params: { org: 'skills-team' } })).error,
+	).toBeUndefined()
+	expect(mocks.listOwn).toHaveBeenCalledWith(db, { userId: 'skills-team' })
+
+	const supportText = 'Supporting notes'
+	const teamFiles = { ...files, 'skills/ship-it/notes.txt': supportText }
+	kvStore.set(
+		buildPackageSkillsIndexKey({
+			userId: ownerIdFromStored('skills-team'),
+			packageId: 'pkg-1',
+			publishedCommit: 'commit-1',
+		}),
+		JSON.stringify(
+			buildPackageSkillsIndex({
+				packageId: 'pkg-1',
+				kodyId: '@owner/ship',
+				publishedCommit: 'commit-1',
+				skills: await collectPackageSkills({
+					files: teamFiles,
+					kodyId: '@owner/ship',
+				}),
+			}),
+		),
+	)
+	mocks.listOwn.mockResolvedValue([
+		{
+			id: 'pkg-1',
+			userId: ownerIdFromStored('skills-team'),
+			name: 'ship',
+			kodyId: '@owner/ship',
+			sourceId: 'source-1',
+			hasSkills: true,
+			hidden: false,
+		},
+	])
+	mocks.loadSource.mockResolvedValue({
+		files: teamFiles,
+		manifest: { kody: { id: '@owner/ship' } },
+	})
+	const skillInput = {
+		...input,
+		method: 'skills/get',
+		params: { uri: skillUri, org: 'skills-team' },
+	}
+	const supportUri = 'skill://owner/ship/ship-it/notes.txt?org=skills-team'
+	expect((await callModern(skillInput)).result).toMatchObject({
+		skill: {
+			resources: expect.arrayContaining([
+				{
+					uri: supportUri,
+					digest: expect.any(String),
+					size: supportText.length,
+				},
+			]),
+		},
+	})
+	const readInput = {
+		...input,
+		method: 'resources/read',
+		params: { uri: supportUri },
+	}
+	expect((await callModern(readInput)).result).toMatchObject({
+		contents: [{ uri: supportUri, text: supportText }],
+	})
+	sqlite.exec(
+		"UPDATE orgs SET require_dedicated_connection = 1 WHERE id = 'skills-team'",
+	)
+	expect((await callModern(readInput)).error).toMatchObject({ code: -32602 })
 })
 
 test('skills/get returns the skill and rejects unknown URIs with -32602', async () => {

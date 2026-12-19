@@ -9,7 +9,7 @@ export type OrgAccessClaim =
 	| { mode: 'selected'; orgIds: Array<string> }
 	| { mode: 'single'; orgId: string }
 
-const maxSelectedOrgs = 25
+export const maxSelectedOrgs = 25
 
 type GrantBinding = {
 	personId: string

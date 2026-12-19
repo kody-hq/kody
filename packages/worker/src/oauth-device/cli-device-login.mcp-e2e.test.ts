@@ -96,7 +96,9 @@ test('kody login --device signs in through /device approval', async () => {
 					{ headers: { Cookie: cookie } },
 				)
 				const html = await page.text()
-				expect(html).toContain('Only continue if you started this sign-in')
+				expect(html).toContain(
+					'Only approve a sign-in you started on a device you control.',
+				)
 				const decision = await fetch(new URL('/device', server.origin), {
 					method: 'POST',
 					redirect: 'manual',

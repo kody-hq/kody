@@ -3,7 +3,8 @@ import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
 	deleteMcpEventSubscriptionsForOauthClient,
-	deleteTeamMcpEventSubscriptionsForOauthClient,
+	deleteLegacyTeamMcpEventSubscriptionsForOauthClient,
+	deleteMcpEventSubscriptionsForOauthGrant,
 } from '#mcp/events/subscriptions-repo.ts'
 import type { AccountConnectedAgentsLoaderData } from '#universal/loader-data.ts'
 import {
@@ -146,6 +147,7 @@ export async function revokeAccountConnectedAgent({
 		userId: personId,
 		clientId: clientId,
 		orgId,
+		orgSlug: user.request.org.slug,
 		env,
 	})
 	if ('error' in revoked) {
@@ -154,20 +156,29 @@ export async function revokeAccountConnectedAgent({
 			404,
 		)
 	}
-	if (!personalOrg) {
-		await deleteTeamMcpEventSubscriptionsForOauthClient({
-			db: env.APP_DB,
-			oauthClientId: clientId,
-			userId: personId,
-			orgId,
-		})
-	}
 	if (!revoked.clientRemains) {
 		await deleteMcpEventSubscriptionsForOauthClient({
 			db: env.APP_DB,
 			oauthClientId: clientId,
 			userId: personId,
 		})
+	} else {
+		for (const grantId of revoked.revokedGrantIds) {
+			await deleteMcpEventSubscriptionsForOauthGrant({
+				db: env.APP_DB,
+				oauthClientId: clientId,
+				userId: personId,
+				grantId,
+			})
+		}
+		if (!personalOrg && revoked.revokedSingleWorkspace) {
+			await deleteLegacyTeamMcpEventSubscriptionsForOauthClient({
+				db: env.APP_DB,
+				oauthClientId: clientId,
+				userId: personId,
+				orgId,
+			})
+		}
 	}
 	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
