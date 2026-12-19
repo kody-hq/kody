@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
+	areCronEnablementsOff,
 	buildInsertEnablementStatement,
 	buildInsertWebhookEnablementStatement,
 	disableEnablement,
@@ -24,6 +25,50 @@ function setup() {
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	return createD1FromSqlite(sqlite)
 }
+
+test('cron enablements are off only when records exist and none are live', async () => {
+	const db = setup()
+	const enablement = {
+		orgId: 'org-1',
+		packageId: 'pkg-1',
+		triggerKind: 'cron',
+		triggerName: 'nightly',
+		instanceId: 'package-job:pkg-1:nightly',
+		origin: 'enabled',
+	} as const
+	const key = {
+		db,
+		orgId: enablement.orgId,
+		jobId: enablement.instanceId,
+	}
+	expect(await areCronEnablementsOff(key)).toBe(false)
+	const alice = await insertEnablement({
+		db,
+		enablement: { ...enablement, enablerUserId: 'alice' },
+	})
+	expect(await disableEnablement({ db, orgId: key.orgId, id: alice.id })).toBe(
+		true,
+	)
+	expect(await areCronEnablementsOff(key)).toBe(true)
+	expect(await areCronEnablementsOff({ ...key, orgId: 'other-org' })).toBe(
+		false,
+	)
+
+	const bob = await insertEnablement({
+		db,
+		enablement: { ...enablement, enablerUserId: 'bob' },
+	})
+	expect(await areCronEnablementsOff(key)).toBe(false)
+	expect(
+		await pauseEnablement({
+			db,
+			orgId: key.orgId,
+			id: bob.id,
+			pause: { reason: 'package_access' },
+		}),
+	).toBe(true)
+	expect(await areCronEnablementsOff(key)).toBe(false)
+})
 
 test('0479 preserves the migrated rows and package cleanup while allowing profile pauses', async () => {
 	const sqlite = new DatabaseSync(':memory:')

@@ -39,6 +39,7 @@ import {
 	ensureOwnerCronEnablementForJob,
 	type EnablerCredential,
 } from '#worker/enablements/owner-cron-enablement.ts'
+import { areCronEnablementsOff } from '#worker/enablements/repo.ts'
 import {
 	planEnablementRuns,
 	type EnablementSkip,
@@ -1842,9 +1843,9 @@ async function executeClaimedScheduledJob(input: {
 }
 
 /**
- * Nothing is on for this slot, so no package run is started. Surface the skip
- * on job observability (last_run_error / error_count) so jobGet does not look
- * armed and healthy.
+ * Nothing is on for this slot, so no package run is started. Advance past
+ * intentionally off enablements without changing job history. Missing or
+ * paused enablements still surface in job observability.
  *
  * Order: renew the claim (fence superseded leases), record observability keyed
  * by the claimed slot, then settle. When RunLog is configured and the upsert
@@ -1861,18 +1862,13 @@ async function deferClaimedJobWithoutEnablement(input: {
 }): Promise<{
 	settled: boolean
 	nextRunAt: string
-	error: string
+	error: string | null
 }> {
 	const { row } = input
 	const store = jobsData(input.env)
 	const scheduledFor = row.claimed_scheduled_for
 	const nowIso = input.now.toISOString()
 	const slotAt = scheduledFor ?? nowIso
-	const error = noEnablementSkipError({
-		jobId: row.id,
-		jobName: row.record.name,
-		skipped: input.skipped,
-	})
 	const stillHeld = await store.renewClaimedJob({
 		userId: input.userId,
 		jobId: row.id,
@@ -1891,33 +1887,51 @@ async function deferClaimedJobWithoutEnablement(input: {
 		return {
 			settled: false,
 			nextRunAt: row.record.nextRunAt,
-			error,
+			error: null,
 		}
 	}
-	const existing = await getJobRunObservability({
-		env: input.env,
-		userId: input.userId,
+	const intentionallyOff = await areCronEnablementsOff({
+		db: input.env.APP_DB,
+		orgId: input.userId,
 		jobId: row.id,
+	}).catch((error: unknown) => {
+		throw markPreExecutionTransientError(error)
 	})
+	const error = intentionallyOff
+		? null
+		: noEnablementSkipError({
+				jobId: row.id,
+				jobName: row.record.name,
+				skipped: input.skipped,
+			})
+	const existing =
+		error === null
+			? null
+			: await getJobRunObservability({
+					env: input.env,
+					userId: input.userId,
+					jobId: row.id,
+				})
 	const alreadyRecordedForSlot =
 		existing?.lastRunAt === slotAt &&
 		existing.lastRunStatus === 'error' &&
 		existing.lastRunError === error
-	const recorded = alreadyRecordedForSlot
-		? existing
-		: await upsertJobRunObservability({
-				env: input.env,
-				userId: input.userId,
-				outcome: {
-					jobId: row.id,
-					status: 'error',
-					ranAt: slotAt,
-					error,
-					durationMs: 0,
-				},
-			})
+	const recorded =
+		error === null || alreadyRecordedForSlot
+			? existing
+			: await upsertJobRunObservability({
+					env: input.env,
+					userId: input.userId,
+					outcome: {
+						jobId: row.id,
+						status: 'error',
+						ranAt: slotAt,
+						error,
+						durationMs: 0,
+					},
+				})
 	const runLogConfigured = Boolean((input.env as Partial<Env>).RUN_LOG)
-	if (runLogConfigured && !recorded) {
+	if (error !== null && runLogConfigured && !recorded) {
 		const nextRunAt = computeJobRetryAt({
 			now: input.now,
 			retryCount: row.retry_count,
@@ -1964,13 +1978,14 @@ async function deferClaimedJobWithoutEnablement(input: {
 				job: {
 					...row.record,
 					updatedAt: nowIso,
-					lastRunAt: slotAt,
-					lastRunStatus: 'error',
-					lastRunError: error,
+					...(error !== null
+						? { lastRunAt: slotAt, lastRunStatus: 'error', lastRunError: error }
+						: {}),
 					nextRunAt,
 				},
 				claimToken: input.claimToken,
 				scheduledFor,
+				...(intentionallyOff ? { preserveLastRun: true } : {}),
 			})
 	logJobSchedulerEvent({
 		event: settled
@@ -1979,8 +1994,12 @@ async function deferClaimedJobWithoutEnablement(input: {
 		userId: input.userId,
 		jobId: row.id,
 		scheduleType: row.record.schedule.type,
-		reason: settled ? 'no_enablement_on' : 'fenced_claim_superseded',
-		errorMessage: settled ? error : undefined,
+		reason: !settled
+			? 'fenced_claim_superseded'
+			: intentionallyOff
+				? 'enablements_off'
+				: 'no_enablement_on',
+		errorMessage: settled ? (error ?? undefined) : undefined,
 	})
 	return { settled, nextRunAt, error }
 }
@@ -2263,7 +2282,7 @@ async function runDueJobsForUserUnderLease(
 							now,
 							skipped: claimed.skipped,
 						})
-						if (skipped.settled) {
+						if (skipped.settled && skipped.error !== null) {
 							errorCount += 1
 							jobOutcomes.push({
 								jobId: row.id,
