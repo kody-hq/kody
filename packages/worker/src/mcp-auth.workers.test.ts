@@ -16,6 +16,7 @@ import {
 	mcpResourcePath,
 	protectedResourceMetadataPath,
 } from './mcp-auth.ts'
+import { ORPHANED_REQUEST_ERROR_MESSAGE } from './mcp/sse-response-guard.ts'
 import { oauthScopes } from './oauth-handlers.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import {
@@ -1126,3 +1127,103 @@ test('successful mcp bearer validation records inbound connection last-used', as
 	expect((await callMcp(bearerRequest(), mcpEnv)).status).toBe(200)
 	expect(await listLastUsed()).toEqual(rows)
 }, 30_000)
+
+test('legacy SSE response guard passes through modern POST, standalone GET, and non-SSE while guarding legacy POST SSE', async () => {
+	silenceExpectedConsoleWarns(['flag-exposure-rollup-failed'])
+	const mcpEnv = tokenEnv(mcpToken(), verified)
+
+	// 1. Modern POST passes through the stateless lane without touching the legacy fetchMcp/guard.
+	const modernSentinel = countingFetchMcp('should-not-run')
+	const modernResponse = await callMcp(
+		jsonRpcRequest(
+			{
+				jsonrpc: '2.0',
+				id: 10,
+				method: 'tools/list',
+				params: {
+					_meta: {
+						'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+						'io.modelcontextprotocol/clientCapabilities': {},
+						'io.modelcontextprotocol/clientInfo': {
+							name: 'modern-client',
+							version: '2.0.0',
+						},
+					},
+				},
+			},
+			{ 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/list' },
+		),
+		mcpEnv,
+		modernSentinel.fetchMcp,
+	)
+	expect(modernSentinel.calls).toBe(0)
+	expect(modernResponse.status).toBe(200)
+	expect(await modernResponse.json()).toMatchObject({
+		jsonrpc: '2.0',
+		id: 10,
+		result: { tools: expect.any(Array) },
+	})
+
+	// 2. Standalone GET SSE stream on legacy lane passes through unchanged (no -32603 on EOF).
+	const getSseResponse = await callMcp(
+		new Request(`${origin}${mcpResourcePath}`, {
+			method: 'GET',
+			headers: {
+				Authorization: `Bearer ${mcpToken()}`,
+				Accept: 'text/event-stream',
+			},
+		}),
+		mcpEnv,
+		async () =>
+			new Response(': keepalive\r\n\r\n', {
+				status: 200,
+				headers: { 'Content-Type': 'text/event-stream' },
+			}),
+	)
+	expect(getSseResponse.status).toBe(200)
+	expect(await getSseResponse.text()).toBe(': keepalive\r\n\r\n')
+
+	// 3. Legacy POST returning non-SSE JSON passes through unchanged.
+	const nonSsePayload = JSON.stringify({ jsonrpc: '2.0', id: 11, result: {} })
+	const nonSseResponse = await callMcp(
+		jsonRpcRequest({ jsonrpc: '2.0', id: 11, method: 'ping', params: {} }),
+		mcpEnv,
+		async () =>
+			new Response(nonSsePayload, {
+				status: 200,
+				headers: { 'Content-Type': 'application/json' },
+			}),
+	)
+	expect(nonSseResponse.status).toBe(200)
+	expect(await nonSseResponse.text()).toBe(nonSsePayload)
+
+	// 4. Legacy POST returning a valid CRLF SSE result passes through without false -32603.
+	const crlfResult =
+		'event: message\r\ndata: {"jsonrpc":"2.0","id":12,"result":{"ok":true}}\r\n\r\n'
+	const answeredResponse = await callMcp(
+		jsonRpcRequest({ jsonrpc: '2.0', id: 12, method: 'ping', params: {} }),
+		mcpEnv,
+		async () =>
+			new Response(crlfResult, {
+				status: 200,
+				headers: { 'Content-Type': 'text/event-stream' },
+			}),
+	)
+	expect(await answeredResponse.text()).toBe(crlfResult)
+
+	// 5. Legacy POST returning a cut CRLF SSE stream injects one -32603 with verification guidance.
+	const orphanedResponse = await callMcp(
+		jsonRpcRequest({ jsonrpc: '2.0', id: 13, method: 'ping', params: {} }),
+		mcpEnv,
+		async () =>
+			new Response(': keepalive\r\n\r\n', {
+				status: 200,
+				headers: { 'Content-Type': 'text/event-stream' },
+			}),
+	)
+	const orphanedText = await orphanedResponse.text()
+	expect(orphanedText).toContain('"id":13')
+	expect(orphanedText).toContain('-32603')
+	expect(orphanedText).toContain(ORPHANED_REQUEST_ERROR_MESSAGE)
+	expect(orphanedText).not.toContain('Please retry')
+})
