@@ -15,18 +15,28 @@ type ActivityColumn =
 
 type Activity = {
 	headCommit: string
+	baseCommit?: string
 	expiresAt: number
 	status: PackageMergeRequestCheckStatus
 }
 
 export async function startMergeRequestActivity(
 	db: D1Database,
-	input: ActivityKey & { column: ActivityColumn; headCommit: string },
+	input: ActivityKey & { headCommit: string } & (
+			| { column: 'merge_check_activity'; baseCommit: string }
+			| { column: Exclude<ActivityColumn, 'merge_check_activity'> }
+		),
 ) {
 	const { id, packageId, ownerUserId, column, headCommit } = input
+	const commits = {
+		headCommit,
+		...(input.column === 'merge_check_activity' && {
+			baseCommit: input.baseCommit,
+		}),
+	}
 	const running = JSON.stringify({
 		token: crypto.randomUUID(),
-		headCommit,
+		...commits,
 		expiresAt: Date.now() + outboundTimeoutMs.durableObjectLongWork,
 		status: 'running',
 	})
@@ -51,7 +61,7 @@ export async function startMergeRequestActivity(
 					WHERE id = ? AND package_id = ? AND owner_user_id = ? AND ${column} = ?`,
 				)
 				.bind(
-					status ? JSON.stringify({ headCommit, status }) : null,
+					status ? JSON.stringify({ ...commits, status }) : null,
 					...key,
 					running,
 				)
@@ -75,21 +85,34 @@ export async function loadPackageMergeRequestActivity(
 		.all<Record<ActivityColumn, string | null> & { id: string }>()
 	const activity = new Map(results.map((row) => [row.id, row]))
 	const now = Date.now()
-	return (request: { id: string; status: string; headCommit: string }) => {
+	return (
+		request: { id: string; status: string; headCommit: string },
+		currentBaseCommit: string | null,
+	) => {
 		const row = activity.get(request.id)
-		function read(raw: string | null | undefined, matchHead = true) {
+		function read(
+			raw: string | null | undefined,
+			match: (value: Activity) => boolean,
+		) {
 			if (!raw) return null
 			const value = JSON.parse(raw) as Activity
-			if (matchHead && value.headCommit !== request.headCommit) return null
+			if (!match(value)) return null
 			if (value.status === 'running' && value.expiresAt <= now) return null
 			return value.status
 		}
-		const mergeCheck = read(row?.merge_check_activity)
+		const matchesHead = (value: Activity) =>
+			value.headCommit === request.headCommit
+		const mergeCheck = read(
+			row?.merge_check_activity,
+			(value) =>
+				matchesHead(value) &&
+				(request.status !== 'open' || value.baseCommit === currentBaseCommit),
+		)
 		return {
 			merging:
 				request.status === 'open' &&
-				read(row?.merge_activity, false) === 'running',
-			checkStatus: mergeCheck ?? read(row?.branch_check_activity),
+				read(row?.merge_activity, () => true) === 'running',
+			checkStatus: mergeCheck ?? read(row?.branch_check_activity, matchesHead),
 			checkStatusSource: mergeCheck ? ('merge' as const) : ('branch' as const),
 		}
 	}

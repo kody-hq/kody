@@ -55,7 +55,7 @@ test('reads all package activity in one query and prefers merge candidate checks
 		column: 'merge_activity',
 	})
 	let activityFor = await loadPackageMergeRequestActivity(db, key)
-	expect(activityFor(first)).toMatchObject({
+	expect(activityFor(first, 'base')).toMatchObject({
 		checkStatus: 'running',
 		merging: true,
 	})
@@ -64,20 +64,45 @@ test('reads all package activity in one query and prefers merge candidate checks
 		...first,
 		column: 'merge_check_activity',
 	})
+	const runningActivity = await loadPackageMergeRequestActivity(db, key)
+	expect(runningActivity(first, 'base')).toMatchObject({
+		checkStatus: 'running',
+		checkStatusSource: 'merge',
+	})
+	expect(runningActivity(first, 'new-base')).toMatchObject({
+		checkStatus: 'passed',
+		checkStatusSource: 'branch',
+	})
 	await finishCandidate('failed')
 	await finishMerge()
 	const prepare = vi.spyOn(db, 'prepare')
 	activityFor = await loadPackageMergeRequestActivity(db, key)
-	expect(activityFor(first)).toEqual({
+	expect(activityFor(first, 'base')).toEqual({
 		checkStatus: 'failed',
 		merging: false,
 		checkStatusSource: 'merge',
 	})
-	expect(activityFor(second)).toMatchObject({
+	expect(activityFor(first, 'new-base')).toMatchObject({
+		checkStatus: 'passed',
+		checkStatusSource: 'branch',
+	})
+	expect(activityFor(first, null)).toMatchObject({
+		checkStatus: 'passed',
+		checkStatusSource: 'branch',
+	})
+	expect(
+		activityFor({ ...first, status: 'rejected' }, 'new-base'),
+	).toMatchObject({
+		checkStatus: 'failed',
+		checkStatusSource: 'merge',
+	})
+	expect(activityFor(second, 'base')).toMatchObject({
 		checkStatus: null,
 		merging: false,
 	})
-	expect(activityFor({ ...first, headCommit: 'new-head' })).toMatchObject({
+	expect(
+		activityFor({ ...first, headCommit: 'new-head' }, 'base'),
+	).toMatchObject({
 		checkStatus: null,
 		merging: false,
 	})
@@ -102,11 +127,13 @@ test('an interrupted check clears running state without overwriting a newer atte
 	const clearNewer = await startMergeRequestActivity(db, check)
 	await finishOlder('passed')
 	expect(
-		(await loadPackageMergeRequestActivity(db, request))(request).checkStatus,
+		(await loadPackageMergeRequestActivity(db, request))(request, null)
+			.checkStatus,
 	).toBe('running')
 	await clearNewer()
 	expect(
-		(await loadPackageMergeRequestActivity(db, request))(request).checkStatus,
+		(await loadPackageMergeRequestActivity(db, request))(request, null)
+			.checkStatus,
 	).toBeNull()
 })
 

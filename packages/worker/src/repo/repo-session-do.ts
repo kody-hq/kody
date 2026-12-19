@@ -5934,6 +5934,7 @@ class RepoSessionBase extends DurableObject<Env> {
 										{
 											...activity,
 											column: 'merge_check_activity',
+											baseCommit: input.expectedBaseCommit,
 										},
 									)
 								} else {

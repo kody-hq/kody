@@ -98,11 +98,7 @@ async function review(
 > {
 	const [
 		{ bindings, request, user, page, ownerPackage },
-		{
-			getPackageMergeRequestForPackage,
-			listPackageMergeRequestsForPackage,
-			packageBranchList,
-		},
+		{ getPackageMergeRequestForPackage, listPackageMergeRequestsForReview },
 	] = await Promise.all([
 		mergeRequestPage(data),
 		import('#worker/package-capabilities/package-merge-requests.ts'),
@@ -122,19 +118,17 @@ async function review(
 			packageId,
 			actorUserId,
 		}
-		const [requests, branches, shell, activityFor] = await Promise.all([
-			orPageNotFound(listPackageMergeRequestsForPackage(packageAccess)),
-			page.viewerCanManage
-				? packageBranchList(packageAccess).catch(async (error) => {
-						const { reportHandledError } =
-							await import('../../src/outbound/typed-failure.ts')
-						reportHandledError('load-package-merge-request-branches', error)
-						return []
-					})
-				: [],
-			buildPackageRepoShell(page, bindings, request),
-			loadPackageMergeRequestActivity(bindings.APP_DB, packageAccess),
-		])
+		const [{ requests, branches, currentBaseCommit }, shell, activityFor] =
+			await Promise.all([
+				orPageNotFound(
+					listPackageMergeRequestsForReview(
+						packageAccess,
+						page.viewerCanManage,
+					),
+				),
+				buildPackageRepoShell(page, bindings, request),
+				loadPackageMergeRequestActivity(bindings.APP_DB, packageAccess),
+			])
 		const requestedBranches = new Set(
 			requests
 				.filter((request) => request.status === 'open')
@@ -148,7 +142,7 @@ async function review(
 		)
 		const mapped = requests.map((mergeRequest) => ({
 			...mergeRequest,
-			...activityFor(mergeRequest),
+			...activityFor(mergeRequest, currentBaseCommit),
 			requestedByLabel: mergeRequest.kody_migration
 				? 'Kody'
 				: (labels.get(mergeRequest.requestedByUserId) ??
