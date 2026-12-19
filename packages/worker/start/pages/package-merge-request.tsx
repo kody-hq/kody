@@ -1,7 +1,12 @@
 /** @jsxImportSource @emotion/react */
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Popover } from '@base-ui/react/popover'
-import { useLocation, useRouter } from '@tanstack/react-router'
+import {
+	useMutation,
+	useMutationState,
+	useQueryClient,
+} from '@tanstack/react-query'
+import { useLocation, useRouteContext, useRouter } from '@tanstack/react-router'
 import { Alert } from '../components/alert.tsx'
 import { Button } from '../components/button.tsx'
 import { Badge } from '../components/badge.tsx'
@@ -20,6 +25,7 @@ import {
 import { SiteLink } from '../components/site-link.tsx'
 import { routes } from '#universal/routes.ts'
 import { withInstallOrg } from '#universal/community-search.ts'
+import { packageMergeRequestQuery } from '../package-merge-request-query.ts'
 import {
 	AccountManagementShell,
 	AccountPageHeader,
@@ -73,6 +79,10 @@ function requestStatusLabel(request: PackageMergeRequestReviewData) {
 	if (request.status === 'rejected') return 'Rejected'
 	if (request.status === 'closed') return 'Closed'
 	return request.status === 'open' ? 'Open' : 'Merged'
+}
+
+function mergeMutationKey(packageId: string, requestId: string) {
+	return ['package-merge-request-merge', packageId, requestId] as const
 }
 
 function useInstallOrg() {
@@ -282,6 +292,32 @@ function MergeRequestListItem(props: {
 	request: PackageMergeRequestReviewData
 	href: string
 }) {
+	const { request } = props
+	const open = request.status === 'open'
+	const pendingMerges = useMutationState({
+		filters: {
+			mutationKey: mergeMutationKey(request.packageId, request.id),
+			exact: true,
+			status: 'pending',
+		},
+	})
+	const merging = open && (request.merging || pendingMerges.length > 0)
+	const preview = usePublishCommitChecks({
+		packageId: request.packageId,
+		commit: request.headCommit,
+		check: checkPackagePublishCommit,
+		observeOnly: true,
+	})
+	const checkStatus =
+		request.checkStatusSource !== 'merge' &&
+		(!request.checkStatus ||
+			request.checkStatus === 'running' ||
+			preview.status === 'running') &&
+		(preview.status === 'running' ||
+			preview.status === 'passed' ||
+			preview.status === 'failed')
+			? preview.status
+			: request.checkStatus
 	return (
 		<article
 			data-testid="package-merge-request-item"
@@ -290,7 +326,41 @@ function MergeRequestListItem(props: {
 		>
 			<div css={requestItemTitleCss}>
 				<SiteLink href={props.href}>{props.request.title}</SiteLink>
-				<Badge>{requestStatusLabel(props.request)}</Badge>
+				{merging ? (
+					<Badge
+						data-testid="package-merge-request-merging-badge"
+						role="status"
+					>
+						<MergingLabel />
+					</Badge>
+				) : (
+					<Badge>{requestStatusLabel(request)}</Badge>
+				)}
+				{checkStatus ? (
+					<Badge
+						data-testid="package-merge-request-check-status-badge"
+						data-check-status={checkStatus}
+						role="status"
+						tone={
+							checkStatus === 'failed'
+								? 'danger'
+								: checkStatus === 'passed'
+									? 'accent'
+									: 'neutral'
+						}
+					>
+						{checkStatus === 'running' ? (
+							<>
+								<span css={inlineSpinnerCss} aria-hidden="true" />
+								Checks running
+							</>
+						) : checkStatus === 'passed' ? (
+							'Checks passed'
+						) : (
+							'Checks failed'
+						)}
+					</Badge>
+				) : null}
 				{props.request.kody_migration ? (
 					<Badge data-testid="package-merge-request-kody-migration-badge">
 						Kody migration
@@ -318,6 +388,8 @@ export function PackageMergeRequestDetailRoute(props: {
 	onChanged: () => Promise<void>
 }) {
 	const router = useRouter()
+	const queryClient = useQueryClient()
+	const { actorKey } = useRouteContext({ from: '__root__' })
 	const installOrg = useInstallOrg()
 	const listHref = withInstallOrg(
 		mergeRequestsHref(props.username, props.kodyId),
@@ -329,6 +401,23 @@ export function PackageMergeRequestDetailRoute(props: {
 	const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
 	const [message, setMessage] = useState<string | null>(null)
 	const [mergeResult, setMergeResult] = useState<MergeResult | null>(null)
+	const merge = useMutation({
+		mutationKey: mergeMutationKey(data.package.id, request.id),
+		mutationFn: mergePackageMergeRequest,
+		onSettled: async (result) => {
+			if (result?.status === 'merged') {
+				await props.onChanged()
+				return
+			}
+			const list = packageMergeRequestQuery(actorKey, {
+				username: props.username,
+				kodyId: props.kodyId,
+			})
+			const filters = { queryKey: list.queryKey, exact: true }
+			await queryClient.cancelQueries(filters)
+			await queryClient.invalidateQueries(filters)
+		},
+	})
 	const busy = pendingAction !== null
 	const merging =
 		pendingAction === 'merge' ||
@@ -350,6 +439,7 @@ export function PackageMergeRequestDetailRoute(props: {
 				? request.headCommit
 				: null,
 		check: checkPackagePublishCommit,
+		mergeRequestId: request.id,
 	})
 	const checksRunning = checks.status === 'running'
 	const checksFailed = checks.status === 'failed'
@@ -407,7 +497,7 @@ export function PackageMergeRequestDetailRoute(props: {
 		setMergeResult(null)
 		setMessage(null)
 		try {
-			const result = await mergePackageMergeRequest({
+			const result = await merge.mutateAsync({
 				data: {
 					packageId: data.package.id,
 					requestId: request.id,
@@ -419,7 +509,6 @@ export function PackageMergeRequestDetailRoute(props: {
 				},
 			})
 			setMergeResult(result)
-			if (result.status === 'merged') await props.onChanged()
 		} catch (error) {
 			setMessage(errorMessage(error, 'Unable to merge this request.'))
 		} finally {

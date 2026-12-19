@@ -27,6 +27,7 @@ import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { runProtectedMainMigrationForPackage } from '#worker/package-capabilities/package-merge-requests.ts'
+import { startMergeRequestActivity } from '#worker/package-capabilities/merge-request-activity.ts'
 import { guestWebsiteWriteError } from '#worker/guest/guest-policy.ts'
 import { resolveListingBehindPublishHint } from '#worker/community/resolve-listing-behind-publish-hint.ts'
 import { loadSecretMountCompatNotice } from '#worker/package-runtime/secret-mount-compat.ts'
@@ -538,6 +539,7 @@ export async function checkAccountPackagePublishCommit(input: {
 	user: AuthenticatedUser
 	packageId: string
 	commit: string
+	mergeRequestId?: string
 }): Promise<{ data: AccountPackagePublishCheckPayload; status: number }> {
 	const packageId = input.packageId.trim()
 	const resolved = packageId
@@ -592,6 +594,15 @@ export async function checkAccountPackagePublishCommit(input: {
 		}
 	}
 	const sessionId = `approve-publish-check-${savedPackage.id}`
+	const finishChecks = input.mergeRequestId
+		? await startMergeRequestActivity(input.env.APP_DB, {
+				id: input.mergeRequestId,
+				packageId: savedPackage.id,
+				ownerUserId,
+				headCommit: commit,
+				column: 'branch_check_activity',
+			})
+		: undefined
 	try {
 		const result = await withDeadline(
 			{
@@ -609,6 +620,7 @@ export async function checkAccountPackagePublishCommit(input: {
 					}),
 				}),
 		)
+		await finishChecks?.(result.ok ? 'passed' : 'failed')
 		return {
 			data: {
 				ok: true,
@@ -621,6 +633,7 @@ export async function checkAccountPackagePublishCommit(input: {
 			status: 200,
 		}
 	} catch (error) {
+		await finishChecks?.()
 		const message = getErrorMessage(error)
 		if (isUnknownRequestedCommitMessage(message)) {
 			return { data: { ok: false, error: message }, status: 400 }

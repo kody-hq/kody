@@ -110,15 +110,18 @@ async function review(
 	const packageId = ownerPackage.id
 	const actorUserId = user.mcpUser.userId
 	if (!data.requestId) {
-		const { buildPackageRepoShell } =
-			await import('../../src/app/package-repo-shell.ts')
+		const [{ buildPackageRepoShell }, { loadPackageMergeRequestActivity }] =
+			await Promise.all([
+				import('../../src/app/package-repo-shell.ts'),
+				import('#worker/package-capabilities/merge-request-activity.ts'),
+			])
 		const packageAccess = {
 			env: bindings,
 			ownerUserId: page.ownerUserId,
 			packageId,
 			actorUserId,
 		}
-		const [requests, branches] = await Promise.all([
+		const [requests, branches, activityFor] = await Promise.all([
 			orPageNotFound(listPackageMergeRequestsForPackage(packageAccess)),
 			page.viewerCanManage
 				? packageBranchList(packageAccess).catch(async (error) => {
@@ -128,24 +131,27 @@ async function review(
 						return []
 					})
 				: [],
+			loadPackageMergeRequestActivity(bindings.APP_DB, packageAccess),
 		])
 		const requestedBranches = new Set(
 			requests
 				.filter((request) => request.status === 'open')
 				.map((request) => request.branch),
 		)
-		const mapped = await Promise.all(
-			requests.map(async (mergeRequest) => ({
-				...mergeRequest,
-				requestedByLabel: mergeRequest.kody_migration
-					? 'Kody'
-					: await requesterLabel({
-							db: bindings.APP_DB,
-							userId: mergeRequest.requestedByUserId,
-						}),
-				kody_migration: mergeRequest.kody_migration,
-			})),
+		const labels = await requesterLabels(
+			bindings.APP_DB,
+			requests.flatMap((request) =>
+				request.kody_migration ? [] : [request.requestedByUserId],
+			),
 		)
+		const mapped = requests.map((mergeRequest) => ({
+			...mergeRequest,
+			...activityFor(mergeRequest),
+			requestedByLabel: mergeRequest.kody_migration
+				? 'Kody'
+				: (labels.get(mergeRequest.requestedByUserId) ??
+					fallbackRequesterLabel),
+		}))
 		mapped.sort((left, right) => {
 			if (left.status === 'open' && right.status !== 'open') return -1
 			if (left.status !== 'open' && right.status === 'open') return 1
@@ -194,10 +200,11 @@ async function review(
 				...mergeRequest,
 				requestedByLabel: mergeRequest.kody_migration
 					? 'Kody'
-					: await requesterLabel({
-							db: bindings.APP_DB,
-							userId: mergeRequest.requestedByUserId,
-						}),
+					: ((
+							await requesterLabels(bindings.APP_DB, [
+								mergeRequest.requestedByUserId,
+							])
+						).get(mergeRequest.requestedByUserId) ?? fallbackRequesterLabel),
 				kody_migration: mergeRequest.kody_migration,
 			},
 			currentBaseCommit: mergeRequest.current_base_commit,
@@ -208,20 +215,33 @@ async function review(
 	}
 }
 
-async function requesterLabel(input: { db: D1Database; userId: string }) {
-	const user = await input.db
+const fallbackRequesterLabel = 'A package collaborator'
+
+async function requesterLabels(db: D1Database, userIds: ReadonlyArray<string>) {
+	if (!userIds.length) return new Map<string, string>()
+	const { results } = await db
 		.prepare(
-			`SELECT display_name, username FROM users
-			 WHERE stable_user_id = ? AND deleting_at IS NULL LIMIT 1`,
+			`SELECT stable_user_id, display_name, username FROM users
+			 WHERE stable_user_id IN (SELECT value FROM json_each(?))
+				AND deleting_at IS NULL`,
 		)
-		.bind(input.userId)
-		.first<{ display_name: string | null; username: string | null }>()
-	const name = user?.display_name?.trim()
-	const username = user?.username?.trim()
-	if (name && username) return `${name} (@${username})`
-	if (name) return name
-	if (username) return `@${username}`
-	return 'A package collaborator'
+		.bind(JSON.stringify([...new Set(userIds)]))
+		.all<{
+			stable_user_id: string
+			display_name: string | null
+			username: string | null
+		}>()
+	return new Map(
+		results.map((user) => {
+			const name = user.display_name?.trim()
+			const username = user.username?.trim()
+			const label =
+				name && username
+					? `${name} (@${username})`
+					: name || (username ? `@${username}` : fallbackRequesterLabel)
+			return [user.stable_user_id, label]
+		}),
+	)
 }
 
 export const loadPackageMergeRequestReview = createServerFn({ method: 'GET' })

@@ -1,7 +1,11 @@
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import {
+	loadPackageMergeRequestActivity,
+	startMergeRequestActivity,
+} from './merge-request-activity.ts'
 import {
 	countOpenPackageMergeRequests,
 	getPackageMergeRequest,
@@ -24,6 +28,87 @@ function createDb() {
 		.run()
 	return { sqlite, db: createD1FromSqlite(sqlite) }
 }
+
+test('reads all package activity in one query and prefers merge candidate checks', async () => {
+	const { db } = createDb()
+	const key = { packageId: 'package-1', ownerUserId: 'owner-1' }
+	async function insert(branch: string) {
+		const request = await insertPackageMergeRequest(db, {
+			...key,
+			branch,
+			baseCommit: 'base',
+			headCommit: 'head',
+			title: branch,
+			description: '',
+			requestedByUserId: 'person-1',
+		})
+		if (!request) throw new Error('Merge request was not inserted')
+		return request
+	}
+	const [first, second] = await Promise.all([insert('one'), insert('two')])
+	const finishPreview = await startMergeRequestActivity(db, {
+		...first,
+		column: 'branch_check_activity',
+	})
+	const finishMerge = await startMergeRequestActivity(db, {
+		...first,
+		column: 'merge_activity',
+	})
+	let activityFor = await loadPackageMergeRequestActivity(db, key)
+	expect(activityFor(first)).toMatchObject({
+		checkStatus: 'running',
+		merging: true,
+	})
+	await finishPreview('passed')
+	const finishCandidate = await startMergeRequestActivity(db, {
+		...first,
+		column: 'merge_check_activity',
+	})
+	await finishCandidate('failed')
+	await finishMerge()
+	const prepare = vi.spyOn(db, 'prepare')
+	activityFor = await loadPackageMergeRequestActivity(db, key)
+	expect(activityFor(first)).toEqual({
+		checkStatus: 'failed',
+		merging: false,
+		checkStatusSource: 'merge',
+	})
+	expect(activityFor(second)).toMatchObject({
+		checkStatus: null,
+		merging: false,
+	})
+	expect(activityFor({ ...first, headCommit: 'new-head' })).toMatchObject({
+		checkStatus: null,
+		merging: false,
+	})
+	expect(prepare).toHaveBeenCalledTimes(1)
+})
+
+test('an interrupted check clears running state without overwriting a newer attempt', async () => {
+	const { db } = createDb()
+	const request = await insertPackageMergeRequest(db, {
+		packageId: 'package-1',
+		ownerUserId: 'owner-1',
+		branch: 'branch',
+		baseCommit: 'base',
+		headCommit: 'head',
+		title: 'Draft',
+		description: '',
+		requestedByUserId: 'person-1',
+	})
+	if (!request) throw new Error('Merge request was not inserted')
+	const check = { ...request, column: 'branch_check_activity' as const }
+	const finishOlder = await startMergeRequestActivity(db, check)
+	const clearNewer = await startMergeRequestActivity(db, check)
+	await finishOlder('passed')
+	expect(
+		(await loadPackageMergeRequestActivity(db, request))(request).checkStatus,
+	).toBe('running')
+	await clearNewer()
+	expect(
+		(await loadPackageMergeRequestActivity(db, request))(request).checkStatus,
+	).toBeNull()
+})
 
 test('merge request repo scopes reads and allows only one open request per branch', async () => {
 	const { sqlite, db } = createDb()

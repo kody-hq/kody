@@ -404,6 +404,12 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 		.click()
 	const requestLink = page.getByRole('link', { name: `Changes from ${branch}` })
 	await expect(requestLink).toBeVisible()
+	await expect(
+		page
+			.getByTestId('package-merge-request-item')
+			.filter({ has: requestLink })
+			.getByTestId('package-merge-request-check-status-badge'),
+	).toHaveText('Checks passed')
 	const openWorkspace = page.getByRole('region', { name: 'Open', exact: true })
 	await expect(
 		openWorkspace.getByRole('link', { name: `Changes from ${branch}` }),

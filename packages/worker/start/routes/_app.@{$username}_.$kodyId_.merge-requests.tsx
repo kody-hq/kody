@@ -30,7 +30,16 @@ function Page() {
 	const params = Route.useParams()
 	const { actorKey, queryClient } = Route.useRouteContext()
 	const query = packageMergeRequestQuery(actorKey, params)
-	const { data } = usePageQuery(query)
+	const { data } = usePageQuery({
+		...query,
+		refetchInterval: ({ state }) =>
+			state.data?.kind === 'list' &&
+			state.data.data.requests.some(
+				(request) => request.merging || request.checkStatus === 'running',
+			)
+				? 5_000
+				: false,
+	})
 	if (data.kind !== 'list') return null
 	return (
 		<PackageMergeRequestListRoute

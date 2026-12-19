@@ -2631,6 +2631,8 @@ export type AccountPackagePublishDiffFile = {
 	}
 }
 
+export type PackageMergeRequestCheckStatus = 'running' | 'passed' | 'failed'
+
 export type PackageMergeRequestReviewData = {
 	id: string
 	packageId: string
@@ -2652,6 +2654,9 @@ export type PackageMergeRequestReviewData = {
 	createdAt: string
 	resolvedAt: string | null
 	canEditDescription?: boolean
+	merging?: boolean
+	checkStatus?: PackageMergeRequestCheckStatus | null
+	checkStatusSource?: 'branch' | 'merge'
 }
 
 export type PackageMergeRequestsLoaderData = {
