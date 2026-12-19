@@ -307,6 +307,21 @@ VALUES
 				/^(All workspaces|Selected workspaces \(\d+\)|@.+ only)$/,
 			),
 		).toHaveCount(1)
+		const revokeScope = profile ? '' : ' from all workspaces'
+		const revoke = connection.getByRole('button', {
+			name: `Revoke ${label}${revokeScope}`,
+		})
+		await expect(revoke.locator('[data-active]')).toHaveText(
+			`Revoke${revokeScope}`,
+		)
+		await revoke.click()
+		const confirm = connection.getByRole('button', {
+			name: `Confirm revoke ${label}${revokeScope}`,
+		})
+		await expect(confirm.locator('[data-active]')).toHaveText(
+			`Confirm revoke${revokeScope}`,
+		)
+		await confirm.blur()
 	}
 	await captureWorkspaceConsent(page, 'connected-agents')
 })

@@ -215,6 +215,11 @@ export function useAccountConnectedAgents(
 													group.members.length > 1
 														? `${agent.label} (${connectionLabel})`
 														: agent.label
+												const revokeScope = agent.grantScopes?.some(
+													(scope) => scope.mode !== 'single',
+												)
+													? ' from all workspaces'
+													: ''
 												return (
 													<li
 														key={agent.clientId}
@@ -293,11 +298,19 @@ export function useAccountConnectedAgents(
 															type="button"
 															aria-label={
 																revokeIsArmed
-																	? `Confirm revoke ${revokeName}`
-																	: `Revoke ${revokeName}`
+																	? `Confirm revoke ${revokeName}${revokeScope}`
+																	: `Revoke ${revokeName}${revokeScope}`
 															}
 															variant="danger"
-															css={dangerButtonCss}
+															css={[
+																dangerButtonCss,
+																revokeScope && {
+																	maxWidth: '10rem',
+																	'& > [data-swap-label]': {
+																		whiteSpace: 'normal',
+																	},
+																},
+															]}
 															onBlur={() => setRevokeArmed(null)}
 															onClick={() => {
 																if (revokeIsArmed) {
@@ -311,14 +324,14 @@ export function useAccountConnectedAgents(
 																data-active={revokeIsArmed ? undefined : true}
 																aria-hidden={revokeIsArmed ? 'true' : undefined}
 															>
-																Revoke
+																Revoke{revokeScope}
 															</span>
 															<span
 																data-swap-label
 																data-active={revokeIsArmed ? true : undefined}
 																aria-hidden={revokeIsArmed ? undefined : 'true'}
 															>
-																Confirm revoke
+																Confirm revoke{revokeScope}
 															</span>
 														</Button>
 													</li>

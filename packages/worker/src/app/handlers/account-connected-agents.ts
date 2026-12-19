@@ -146,6 +146,7 @@ export async function revokeAccountConnectedAgent({
 		userId: personId,
 		clientId: clientId,
 		orgId,
+		orgSlug: user.request.org.slug,
 		env,
 	})
 	if ('error' in revoked) {

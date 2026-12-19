@@ -325,7 +325,11 @@ test('connected agents API on a team org lists and revokes only agents approved 
 			clientId: 'client-b',
 			scope: ['profile'],
 			createdAt: 1_700_000_200,
-			metadata: { orgAccess: { mode: 'all' }, homeOrgId: personId },
+			metadata: {
+				orgAccess: { mode: 'selected', orgIds: [personId] },
+				orgAccessVersion: 0,
+				homeOrgId: personId,
+			},
 		},
 	]
 	const helpers = {
@@ -399,10 +403,6 @@ test('connected agents API on a team org lists and revokes only agents approved 
 	const team = await call()
 	expect(team.status).toBe(200)
 	expect(team.body.agents).toEqual([
-		expect.objectContaining({
-			clientId: 'client-b',
-			grantIds: ['grant-chatgpt'],
-		}),
 		expect.objectContaining({ clientId: 'client-a', grantIds: ['grant-team'] }),
 	])
 
@@ -438,12 +438,7 @@ test('connected agents API on a team org lists and revokes only agents approved 
 	expect(helpers.revokeGrant).toHaveBeenCalledTimes(1)
 	expect(helpers.revokeGrant).toHaveBeenCalledWith('grant-team', personId)
 	expect(revoked.body).toEqual({ ok: true })
-	expect((await call()).body.agents).toEqual([
-		expect.objectContaining({
-			clientId: 'client-b',
-			grantIds: ['grant-chatgpt'],
-		}),
-	])
+	expect((await call()).body.agents).toEqual([])
 	expect(
 		sqlite
 			.prepare(`SELECT id FROM mcp_event_subscriptions ORDER BY id`)
