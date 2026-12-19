@@ -19,11 +19,9 @@ import {
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
+import { isUserCodeError } from '#worker/user-code-error.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
-import {
-	parseJsonText,
-	reportHandledError,
-} from '#worker/outbound/typed-failure.ts'
+import { parseJsonText } from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -36,7 +34,7 @@ import {
 	uploadedBuildPersistBatchBytes,
 } from './policy.ts'
 import {
-	finishPublishBuild,
+	rejectPublishBuild,
 	assertProviderRelease,
 	getPublishBuild,
 	readPublishBuildDocument,
@@ -199,26 +197,12 @@ export function createUploadedTargetBuilders(
 
 type RejectedUpload = { ok: false; message: string }
 
-async function rejectUpload(input: {
-	db: D1Database
-	buildId: string
-	message: string
-}): Promise<RejectedUpload> {
-	try {
-		await finishPublishBuild({
-			db: input.db,
-			buildId: input.buildId,
-			status: 'rejected',
-			message: input.message,
-		})
-	} catch (error) {
-		// The publish is refused either way; the row stays sealed until expiry.
-		reportHandledError('publish_builds.finish_rejected', error)
-	}
+function rejectedUpload(reason: string) {
 	return {
 		ok: false,
-		message: `Publish build rejected: ${input.message}`,
-	}
+		message: `Publish build rejected: ${reason}`,
+		uploadRejection: reason,
+	} as const
 }
 
 /** The sealed build row and document for this publish, or why not. */
@@ -355,11 +339,12 @@ export async function verifyUploadedPublishBuild(input: {
 		}
 	} catch (error) {
 		if (error instanceof PublishBuildVerificationError) {
-			return await rejectUpload({
+			await rejectPublishBuild({
 				db: input.env.APP_DB,
 				buildId: input.buildId,
 				message: error.message,
 			})
+			return { ok: false, message: rejectedUpload(error.message).message }
 		}
 		throw error
 	}
@@ -371,8 +356,7 @@ export async function verifyUploadedPublishBuild(input: {
  * the way a rebuild does
  * (the batched D1 identity rows, then one KV value per target). Each batch
  * runs in its own throwaway isolate and has its own dependency caches. The
- * build stays sealed on successful batches and storage errors; verification
- * errors reject it. Finalize commits the build after every batch is stored.
+ * build stays sealed until the publisher settles the outcome of the batches.
  */
 export async function persistUploadedPublishBuildTargets(input: {
 	env: Env
@@ -387,7 +371,7 @@ export async function persistUploadedPublishBuildTargets(input: {
 }): Promise<
 	| { ok: true; results: Array<PersistPublishedPackageArtifactTargetResult> }
 	| { ok: false; retrySmallerBatch: true }
-	| RejectedUpload
+	| ReturnType<typeof rejectedUpload>
 > {
 	try {
 		const { row, document } = await loadSealedUpload(input)
@@ -448,6 +432,7 @@ export async function persistUploadedPublishBuildTargets(input: {
 									userId: input.userId,
 									sourceFiles: input.sourceFiles,
 									entryPoint: target.entryPoint,
+									manifestPath: input.source.manifest_path,
 									importNodesCache,
 									loadedPackages,
 								}),
@@ -459,6 +444,7 @@ export async function persistUploadedPublishBuildTargets(input: {
 					: await collectLinkedPackageImports({
 							sourceFiles: input.sourceFiles,
 							entryPoint: target.entryPoint,
+							manifestPath: input.source.manifest_path,
 							importNodesCache,
 						})
 			const modules = await readTargetModules({
@@ -526,12 +512,11 @@ export async function persistUploadedPublishBuildTargets(input: {
 		log('write-artifacts')
 		return { ok: true, results }
 	} catch (error) {
-		if (error instanceof PublishBuildVerificationError) {
-			return await rejectUpload({
-				db: input.env.APP_DB,
-				buildId: input.buildId,
-				message: error.message,
-			})
+		if (
+			error instanceof Error &&
+			(error instanceof PublishBuildVerificationError || isUserCodeError(error))
+		) {
+			return rejectedUpload(error.message)
 		}
 		throw error
 	}

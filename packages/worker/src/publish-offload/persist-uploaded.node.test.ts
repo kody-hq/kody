@@ -1,4 +1,5 @@
 import type * as VerifyModule from './verify.ts'
+import type * as LinkDependenciesModule from './link-dependencies.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	publishOffloadLimits,
@@ -56,7 +57,7 @@ vi.mock('./store.ts', () => ({
 		document_sha256: 'e'.repeat(64),
 	}),
 	readPublishBuildDocument: async () => ({ kind: 'ok', value: state.document }),
-	finishPublishBuild: (input: unknown) => finished(input),
+	rejectPublishBuild: (input: unknown) => finished(input),
 	publishBuildBlobKey: (buildId: string, sha: string) =>
 		`publish-builds/${buildId}/blobs/${sha}`,
 }))
@@ -76,18 +77,23 @@ const persistTargets = vi.hoisted(() =>
 vi.mock('#worker/package-runtime/published-bundle-artifact-persist.ts', () => ({
 	persistPublishedPackageArtifactTargets: persistTargets,
 }))
-vi.mock('#worker/package-runtime/module-graph-workspace.ts', () => ({
-	resolveKodyDependenciesForEntryPoint: vi.fn(async () => []),
-}))
-vi.mock('./link-dependencies.ts', () => ({
-	collectLinkedPackageImports: vi.fn(async () => new Map()),
+vi.mock('./link-dependencies.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof LinkDependenciesModule>()),
 	linkUploadedPackageImports: vi.fn(),
 }))
 
-const { persistUploadedPublishBuildTargets } =
+const { persistUploadedPublishBuildTargets, verifyUploadedPublishBuild } =
 	await import('./persist-uploaded.ts')
 
-function persist(bucket: unknown) {
+function persist(
+	bucket: unknown,
+	options?: Partial<
+		Pick<
+			Parameters<typeof persistUploadedPublishBuildTargets>[0],
+			'sourceFiles' | 'targets' | 'source'
+		>
+	>,
+) {
 	return persistUploadedPublishBuildTargets({
 		env: { APP_DB: {}, REPO_SESSION_BLOBS: bucket } as never,
 		buildId: 'pb_1',
@@ -104,8 +110,112 @@ function persist(bucket: unknown) {
 				entryPoint: 'src/client.ts',
 			} as never,
 		],
+		...options,
 	})
 }
+
+test.each([
+	[
+		'kody:@example/demo/missing',
+		'Package "demo" does not define export "./missing".',
+	],
+	['kody:@example', 'Unsupported Kody package specifier "kody:@example".'],
+])(
+	'an uploaded build rejects an invalid source import %s',
+	async (specifier, message) => {
+		const get = vi.fn()
+		const target = {
+			kind: 'module',
+			bundleKind: 'module',
+			entryPoint: 'src/main.ts',
+		} as const
+		state.document = documentWith({ ...jsonModuleTarget, ...target })
+		await expect(
+			persist(
+				{ get },
+				{
+					sourceFiles: {
+						'package.json': JSON.stringify({
+							name: '@example/demo',
+							exports: { '.': './src/main.ts' },
+							kody: { id: 'demo', description: 'Example package' },
+						}),
+						'src/main.ts': `export { default } from "${specifier}"`,
+					},
+					targets: [target],
+				},
+			),
+		).resolves.toEqual({
+			ok: false,
+			message: `Publish build rejected: ${message}`,
+			uploadRejection: message,
+		})
+		expect(finished).not.toHaveBeenCalled()
+		expect(get).not.toHaveBeenCalled()
+	},
+)
+
+test('an R2 failure during uploaded build persistence does not reject the upload', async () => {
+	const error = new Error('R2 unavailable')
+	await expect(persist({ get: vi.fn().mockRejectedValue(error) })).rejects.toBe(
+		error,
+	)
+	expect(finished).not.toHaveBeenCalled()
+})
+
+test('uploaded persistence resolves self-imports from the nested staged manifest', async () => {
+	const { createHash } = await import('node:crypto')
+	const { linkUploadedPackageImports } = await import('./link-dependencies.ts')
+	const link = vi.mocked(linkUploadedPackageImports)
+	link.mockResolvedValueOnce({
+		modules: { 'data.json': { json: {} } },
+		publishedArtifactDependencies: [],
+		credentialImports: [],
+		linkedBytes: 0,
+	})
+	const target = {
+		kind: 'module',
+		bundleKind: 'module',
+		entryPoint: 'src/main.ts',
+	} as const
+	const tagged = new TextEncoder().encode('json\0{}')
+	const sha = createHash('sha256').update(tagged).digest('hex')
+	state.document = documentWith({
+		...jsonModuleTarget,
+		...target,
+		modules: {
+			'data.json': { sha256: sha, size: tagged.byteLength, chunks: [sha] },
+		},
+	})
+	const manifestPath = 'packages/demo/package.json'
+	const manifest = {
+		name: '@example/demo',
+		exports: { '.': './src/main.ts' },
+		kody: { id: 'demo', description: 'Example package' },
+	}
+	await expect(
+		persist(
+			{ get: async () => ({ arrayBuffer: async () => tagged.slice().buffer }) },
+			{
+				source: { id: 'src_1', manifest_path: manifestPath } as never,
+				sourceFiles: {
+					'package.json': JSON.stringify(manifest),
+					[manifestPath]: JSON.stringify({
+						...manifest,
+						exports: { ...manifest.exports, './new': './src/new.ts' },
+					}),
+					'src/main.ts': 'export { default } from "kody:@example/demo/new"',
+					'src/new.ts': 'export default 42',
+				},
+				targets: [target],
+			},
+		),
+	).resolves.toEqual({ ok: true, results: [] })
+	expect(link).toHaveBeenLastCalledWith(
+		expect.objectContaining({ linkedImports: new Map() }),
+	)
+	expect(finished).not.toHaveBeenCalled()
+})
 
 test('an uploaded JSON module that is not valid JSON rejects the build instead of throwing', async () => {
 	const bytes = new TextEncoder().encode('json\0{"broken":')
@@ -116,10 +226,9 @@ test('an uploaded JSON module that is not valid JSON rejects the build instead o
 		ok: false,
 		message:
 			'Publish build rejected: an uploaded JSON module is not valid JSON.',
+		uploadRejection: 'an uploaded JSON module is not valid JSON.',
 	})
-	expect(finished).toHaveBeenCalledWith(
-		expect.objectContaining({ buildId: 'pb_1', status: 'rejected' }),
-	)
+	expect(finished).not.toHaveBeenCalled()
 })
 
 test('a module that repeats one chunk is refused before any chunk is read', async () => {
@@ -147,6 +256,9 @@ test('a module that repeats one chunk is refused before any chunk is read', asyn
 		ok: false,
 		message: expect.stringMatching(
 			/^Publish build rejected: the sealed build document is malformed: .*chunks/,
+		),
+		uploadRejection: expect.stringContaining(
+			'the sealed build document is malformed:',
 		),
 	})
 	expect(reads).toBe(0)
@@ -177,6 +289,7 @@ test('a chunk larger than its module size stops the read at that chunk', async (
 		ok: false,
 		message:
 			'Publish build rejected: an uploaded module is larger than its manifest size.',
+		uploadRejection: 'an uploaded module is larger than its manifest size.',
 	})
 	expect(reads).toBe(1)
 })
@@ -188,14 +301,24 @@ test('a sealed document with a malformed files entry rejects the build instead o
 		files: [null],
 		targets: [],
 	}
-	await expect(persist({ get: async () => null })).resolves.toEqual({
+	await expect(
+		verifyUploadedPublishBuild({
+			env: {} as Env,
+			buildId: 'pb_1',
+			userId: 'user-1',
+			source: { id: 'src_1' } as never,
+			publishedCommit: commit,
+			sourceFiles: {},
+			targets: [],
+		}),
+	).resolves.toEqual({
 		ok: false,
 		message: expect.stringMatching(
 			/^Publish build rejected: the sealed build document is malformed: files\.0/,
 		),
 	})
 	expect(finished).toHaveBeenCalledWith(
-		expect.objectContaining({ status: 'rejected' }),
+		expect.objectContaining({ buildId: 'pb_1' }),
 	)
 })
 

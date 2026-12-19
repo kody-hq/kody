@@ -1,4 +1,5 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { UserCodeError } from '#worker/user-code-error.ts'
 import { publishedArtifactNeedsPackageBindingRebuild } from './pre-binding-artifact-repair.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import { servingArtifactCommitForSource } from '#worker/repo/serving-commit.ts'
@@ -59,7 +60,7 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 		specifier: parsed,
 	})
 	if (!resolution) {
-		throw new Error(
+		throw new UserCodeError(
 			`Dynamic Kody package import "${input.specifier}" could not find saved package "${parsed.packageName}" in this org. ${await missingSavedPackageAdvice(
 				{
 					env: input.env,
@@ -77,7 +78,7 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 		sourceId: row.sourceId,
 	})
 	if (!loaded.source.published_commit) {
-		throw new Error(
+		throw new UserCodeError(
 			`Dynamic Kody package import "${input.specifier}" resolved saved package "${row.name}" source "${row.sourceId}", but it has no published commit.`,
 		)
 	}

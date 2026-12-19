@@ -27,6 +27,7 @@ import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
+import { UserCodeError } from '#worker/user-code-error.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { buildPublishTargets } from './builder-entry.ts'
 import {
@@ -405,6 +406,94 @@ async function buildOffWorker(userId: string, readerPackageId: string) {
 	}
 	return target
 }
+
+test('linking an uploaded import of a missing dependency export fails as user code', async () => {
+	await ensureSchema()
+	const userId = `user-${crypto.randomUUID()}`
+	await ensurePersonalOrg(env.APP_DB, {
+		stableUserId: userId,
+		username: `lk-${userId.slice(-12)}`,
+	})
+	const name = '@example/library'
+	const library = await insertPackage({ userId, name, kodyId: 'library' })
+	await persistPublishedSourceSnapshot({
+		env,
+		userId,
+		source: library.source,
+		snapshot: {
+			files: {
+				'package.json': JSON.stringify({
+					name,
+					exports: { '.': './main.ts' },
+					kody: { id: 'library', description: 'Example package' },
+				}),
+				'main.ts': 'export default 42',
+			},
+		},
+	})
+	await expect(
+		linkUploadedPackageImports({
+			env,
+			baseUrl,
+			userId,
+			modules: {},
+			linkedImports: new Map([['placeholder', `kody:${name}/missing`]]),
+			referenced: new Set(['placeholder']),
+		}),
+	).rejects.toSatisfy((error: unknown) => {
+		expect(error).toBeInstanceOf(UserCodeError)
+		expect(error).toHaveProperty(
+			'message',
+			'Package "library" does not define export "./missing".',
+		)
+		return true
+	})
+})
+
+test('the offload builder uses the selected nested manifest for self-imports without a build plan', async () => {
+	silenceIncidentalRuntimeWarnings()
+	const manifestPath = 'packages/demo/package.json'
+	const sourceFiles = {
+		'package.json': JSON.stringify({ name: 'workspace', private: true }),
+		[manifestPath]: JSON.stringify({
+			name: '@example/demo',
+			exports: {
+				'.': './packages/demo/main.ts',
+				'./new': './packages/demo/new.ts',
+			},
+			kody: { id: 'demo', description: 'Example package' },
+		}),
+		'packages/demo/main.ts': 'export { default } from "kody:@example/demo/new"',
+		'packages/demo/new.ts': 'export default function main() { return 42 }',
+	}
+	const built = await buildPublishTargets({
+		files: builderFiles(sourceFiles),
+		rootPackageId: 'package-1',
+		userId: 'user-1',
+		baseUrl,
+		manifestPath,
+		sourceRoot: '/packages/demo',
+	})
+	const target = built.targets.find(
+		({ target }) =>
+			target.bundleKind === 'importable-module' && target.artifactName === '.',
+	)
+	expect(target).toBeDefined()
+	const linkedImports = await collectLinkedPackageImports({
+		sourceFiles,
+		manifestPath,
+		entryPoint: 'packages/demo/main.ts',
+	})
+	expect(linkedImports.size).toBe(0)
+	await expect(
+		verifyUploadedTargetModules({
+			uploaded: await uploadedEntry(target!),
+			modules: target!.modules,
+			ownPackageId: 'package-1',
+			linkedImports,
+		}),
+	).resolves.toMatchObject({ referencedLinkedImports: new Set() })
+})
 
 for (const origin of ['local', 'context'] as const) {
 	test(

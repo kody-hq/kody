@@ -1,4 +1,5 @@
 import { normalizePackageInvocationExportName } from '@kody-internal/shared/public-urls.ts'
+import { UserCodeError } from '#worker/user-code-error.ts'
 import { createSealedSecretProviderExportDeniedMessage } from './errors.ts'
 
 /**
@@ -21,7 +22,7 @@ export function isSealedSecretProviderExport(exportName: string) {
 
 export function assertNotSealedSecretProviderExport(exportName: string) {
 	if (isSealedSecretProviderExport(exportName)) {
-		throw new Error(createSealedSecretProviderExportDeniedMessage())
+		throw new UserCodeError(createSealedSecretProviderExportDeniedMessage())
 	}
 }
 

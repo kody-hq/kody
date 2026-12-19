@@ -15,6 +15,7 @@ import {
 	buildPlainRepoPromotionErrorMessage,
 	findPlainRepoPromotionHint,
 } from '#worker/repo/user-repos.ts'
+import { isUserCodeError, UserCodeError } from '#worker/user-code-error.ts'
 import {
 	parseKodyPackageSpecifier,
 	packageSpecifierPrefix,
@@ -61,14 +62,16 @@ export function resolvePackageExportSourcePath(input: {
 export function readRootPackage(
 	sourceFiles: Record<string, string>,
 	rootManifest?: AuthoredPackageJson,
+	manifestPath = packageManifestPath,
 ) {
 	if (rootManifest) return { manifest: rootManifest, prefix: rootSourcePrefix }
-	const packageJson = sourceFiles[packageManifestPath]
+	const packageJson = sourceFiles[manifestPath]
 	if (!packageJson) return null
 	try {
 		return {
 			manifest: parseAuthoredPackageJson({
 				content: packageJson,
+				manifestPath,
 				mode: 'published',
 			}),
 			prefix: rootSourcePrefix,
@@ -375,6 +378,7 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 	sourceFiles: Record<string, string>
 	entryPoint: string
 	rootManifest?: AuthoredPackageJson
+	manifestPath?: string
 	loadedPackages?: Map<string, LoadedDependencyPackage>
 	composedCredentialPins?: ComposedCredentialPins
 	onCredentialImports?: (imports: Array<StagedCredentialImport>) => void
@@ -385,7 +389,11 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 		credentialImports: Array<StagedCredentialImport>,
 	) => void
 }) {
-	const rootPackage = readRootPackage(input.sourceFiles, input.rootManifest)
+	const rootPackage = readRootPackage(
+		input.sourceFiles,
+		input.rootManifest,
+		input.manifestPath,
+	)
 	const entryPoint =
 		resolveWorkspaceSourceFilePath({
 			files: input.sourceFiles,
@@ -417,7 +425,7 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 	const sortedSpecifiers = [...importedPackages.values()].sort((left, right) =>
 		left.localeCompare(right),
 	)
-	const dependencies = await Promise.all(
+	const outcomes = await Promise.allSettled(
 		sortedSpecifiers.map(async (specifier) => {
 			const parsed = parseKodyPackageSpecifier(specifier)
 			const cached = input.loadedPackages?.get(parsed.packageName)
@@ -434,7 +442,7 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 					packageIdOrKodyId: parsed.packageName,
 				})
 				if (plainRepo) {
-					throw new Error(
+					throw new UserCodeError(
 						buildPlainRepoPromotionErrorMessage(parsed.packageName),
 					)
 				}
@@ -457,7 +465,7 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 					sourceId: row.sourceId,
 				}))
 			if (!loaded.source.published_commit) {
-				throw new Error(
+				throw new UserCodeError(
 					`Saved package "${row.name}" source "${row.sourceId}" has no published commit.`,
 				)
 			}
@@ -469,6 +477,13 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 			})
 		}),
 	)
+	const failures = outcomes.filter((outcome) => outcome.status === 'rejected')
+	const failure =
+		failures.find(({ reason }) => !isUserCodeError(reason)) ?? failures[0]
+	if (failure) throw failure.reason
+	const dependencies = outcomes
+		.filter((outcome) => outcome.status === 'fulfilled')
+		.map(({ value }) => value)
 	const transitiveDependencies = input.loadedPackages
 		? await collectTransitiveKodyDependencies({
 				directSpecifiers: [...importedSpecifiers].sort((left, right) =>
