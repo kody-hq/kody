@@ -5,7 +5,7 @@ import { maxSelectedOrgs } from '#worker/orgs/oauth-grant.ts'
 import {
 	descriptionCss,
 	fieldCss,
-	fieldLabelCss,
+	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
 import { spacing } from '#universal/styles/tokens.ts'
 import { Badge } from '../components/badge.tsx'
@@ -30,16 +30,25 @@ export function SpecificWorkspaces(props: {
 	return (
 		<div css={{ display: 'grid', gap: spacing.sm }}>
 			<label css={fieldCss}>
-				<span css={fieldLabelCss}>Filter workspaces</span>
+				<span css={visuallyHiddenCss}>Filter workspaces</span>
 				<Input
 					type="search"
+					placeholder="Filter workspaces..."
 					value={search}
 					onChange={(event) => setSearch(event.currentTarget.value)}
 				/>
 			</label>
-			<div aria-live="polite">
+			<div
+				css={{
+					display: 'flex',
+					justifyContent: 'space-between',
+					alignItems: 'center',
+				}}
+				aria-live="polite"
+			>
+				<span css={descriptionCss}>Choose up to {maxSelectedOrgs}</span>
 				<Badge>
-					{props.selected.length} / {maxSelectedOrgs} selected
+					{props.selected.length} of {props.orgs.length} selected
 				</Badge>
 			</div>
 			{props.selected.map((slug) => (
@@ -49,7 +58,6 @@ export function SpecificWorkspaces(props: {
 				<ul
 					css={{
 						...consentWorkspaceListCss,
-						height: '15rem',
 						alignContent: 'start',
 					}}
 				>

@@ -9,9 +9,11 @@ import {
 	fieldLabelCss,
 } from '#universal/styles/style-primitives.ts'
 import { spacing } from '#universal/styles/tokens.ts'
-import { Input, Select } from '../components/input.tsx'
+import { Input } from '../components/input.tsx'
+import { Radio } from '../components/choice-controls.tsx'
 import { Badge } from '../components/badge.tsx'
 import { useState } from 'react'
+import { consentWorkspaceListCss } from './oauth-workspace-disclosure.tsx'
 
 export function AuthorizeProfileField(props: {
 	profiles: ReadonlyArray<OAuthConsentProfile & { orgSlug?: string }>
@@ -20,9 +22,6 @@ export function AuthorizeProfileField(props: {
 }) {
 	const [query, setQuery] = useState('')
 	const filter = query.trim().toLowerCase()
-	const selected = props.profiles.find(
-		(profile) => profile.id === props.profileId,
-	)
 	const filtered = props.profiles.filter(
 		(profile) =>
 			profile.id === props.profileId ||
@@ -43,29 +42,46 @@ export function AuthorizeProfileField(props: {
 					onChange={(event) => setQuery(event.currentTarget.value)}
 				/>
 			</label>
-			<label css={{ ...fieldCss, minWidth: 0 }}>
-				<span css={fieldLabelCss}>Connect as</span>
-				<Select
-					name="profile_id"
-					value={props.profileId}
-					onChange={(event) => props.onChange(event.currentTarget.value)}
-					css={{ minWidth: 0, maxWidth: '100%' }}
-				>
-					<option value="">Choose an agent profile</option>
+			<fieldset css={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+				<legend css={fieldLabelCss}>Connect as</legend>
+				<ul css={consentWorkspaceListCss}>
 					{filtered.map((profile) => (
-						<option key={profile.id} value={profile.id}>
-							{`${'\u00a0\u00a0'.repeat(profile.depth)}${profile.name}${profile.orgSlug ? ` @${profile.orgSlug}` : ''} (${profile.grantCount} ${profile.grantCount === 1 ? 'grant' : 'grants'}${profile.expiresAt ? `, expires ${profile.expiresAt.slice(0, 10)} UTC` : ', no expiry'})`}
-						</option>
+						<li key={profile.id}>
+							<label
+								css={{
+									display: 'flex',
+									alignItems: 'center',
+									flexWrap: 'wrap',
+									gap: spacing.sm,
+								}}
+							>
+								<Radio
+									name="profile_id"
+									value={profile.id}
+									checked={props.profileId === profile.id}
+									onChange={() => props.onChange(profile.id)}
+								/>
+								<strong>{profile.name}</strong>
+								{profile.orgSlug ? <Badge>@{profile.orgSlug}</Badge> : null}
+								<span
+									css={{
+										...descriptionCss,
+										'@media (max-width: 30rem)': { display: 'none' },
+									}}
+								>
+									{profile.grantCount}{' '}
+									{profile.grantCount === 1 ? 'grant' : 'grants'}
+									{profile.expiresAt
+										? ` · expires ${profile.expiresAt.slice(0, 10)} UTC`
+										: ' · no expiry'}
+								</span>
+							</label>
+						</li>
 					))}
-				</Select>
-			</label>
+				</ul>
+			</fieldset>
 			{filtered.length === 0 ? (
 				<p css={descriptionCss}>No matching profiles.</p>
-			) : null}
-			{selected?.orgSlug ? (
-				<p css={descriptionCss}>
-					<Badge>@{selected.orgSlug}</Badge> Profile access only
-				</p>
 			) : null}
 		</div>
 	)

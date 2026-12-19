@@ -12,7 +12,6 @@ import {
 	descriptionCss,
 	fieldLabelCss,
 	insetCardCss,
-	nativeDisclosureCss,
 	pageDescriptionCss,
 	pageEyebrowCss,
 	pageHeaderCss,
@@ -30,10 +29,15 @@ import {
 import { Input } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
-import { ConsentWorkspaceDisclosure } from './oauth-workspace-disclosure.tsx'
+import {
+	AllConsentWorkspaces,
+	LockedConsentWorkspace,
+	consentDisclosureCss,
+	consentWorkspaceTabsCss,
+} from './oauth-workspace-disclosure.tsx'
 
 const deviceAntiPhishingMessage =
-	'Only continue if you started this sign-in yourself on a device you control.'
+	'Only approve a sign-in you started on a device you control.'
 
 function deviceErrorText(error: DevicePageError | null) {
 	switch (error) {
@@ -64,11 +68,13 @@ export function DeviceRoute(props: { data: DevicePageData }) {
 	const { data } = props
 	return (
 		<section css={pageCss}>
-			<header css={pageHeaderCss}>
-				<span css={pageEyebrowCss}>Kody device sign-in</span>
-				<h1 css={pageTitleCss}>{deviceTitle(data)}</h1>
-				<p css={pageDescriptionCss}>{deviceLead(data)}</p>
-			</header>
+			{data.kind === 'consent' ? null : (
+				<header css={pageHeaderCss}>
+					<span css={pageEyebrowCss}>Kody device sign-in</span>
+					<h1 css={pageTitleCss}>{deviceTitle(data)}</h1>
+					<p css={pageDescriptionCss}>{deviceLead(data)}</p>
+				</header>
+			)}
 			{renderDeviceBody(data)}
 			<TextLink tone="muted" href="/">
 				Back home
@@ -215,7 +221,9 @@ function ConsentCard(props: {
 		request.selectedOrgSlug ??
 			(request.orgs.length === 1 ? (request.orgs[0]?.slug ?? null) : null),
 	)
-	const [mode, setMode] = useState(request.allOrgCount > 0 ? 'all' : 'single')
+	const [mode, setMode] = useState(
+		!request.requestedOrgSlug && request.allOrgCount > 0 ? 'all' : 'single',
+	)
 	const single = !!request.requestedOrgSlug || mode !== 'all'
 	const [profileId, setProfileId] = useState('')
 	const profiles = workspaceConsentProfiles(
@@ -239,34 +247,34 @@ function ConsentCard(props: {
 		? `This sign-in was started for @${request.requestedOrgSlug}, which this account cannot use. Deny it, or sign in with an account in that organization.`
 		: null
 	return (
-		<>
-			<section css={cardCss} data-testid="device-grant">
-				<h2 css={sectionTitleCss}>
-					{selectedProfile
-						? `${request.clientName} connects as ${selectedProfile.name}`
-						: mode === 'profile'
-							? 'Choose an agent profile for this device'
-							: single && orgSlug
-								? `${request.clientName} gets full access in @${orgSlug}`
-								: single
-									? `${request.clientName} gets full access in one workspace`
-									: `${request.clientName} gets full access at your role in each eligible workspace`}
-				</h2>
-				<p css={descriptionCss}>
-					{selectedProfile ? (
-						<>
-							Approving limits the Kody CLI on that device to what this profile
-							and its parents allow.
-						</>
-					) : (
-						<>
-							Approving signs the Kody CLI on that device in to your Kody
-							{single && orgSlug ? ` organization @${orgSlug}` : ' account'}. It
-							can use your packages, memories, secrets, email, connected
-							services, and anything else your account can do, until you log out
-							there or revoke it from your account.
-						</>
-					)}
+		<form
+			method="post"
+			action="/device"
+			css={{ ...cardCss, gap: spacing.sm }}
+			data-testid="device-consent-form"
+		>
+			<header css={pageHeaderCss}>
+				<span css={pageEyebrowCss}>Kody device sign-in</span>
+				<h1 css={pageTitleCss}>{deviceTitle(props.data)}</h1>
+			</header>
+			<div
+				data-testid="device-grant"
+				css={{ display: 'grid', gap: spacing.xs }}
+			>
+				<p
+					css={{
+						...descriptionCss,
+						color: colors.text,
+						fontWeight: typography.fontWeight.semibold,
+					}}
+				>
+					{mode === 'profile'
+						? `${request.clientName} acts only as the profile you pick, in that profile's workspace.`
+						: single && orgSlug
+							? `${request.clientName} gets full access in @${orgSlug}.`
+							: single
+								? `${request.clientName} gets full access in one workspace.`
+								: `${request.clientName} gets full access, at your role in each workspace.`}
 				</p>
 				<div css={codeMatchCss}>
 					<span css={fieldLabelCss}>Code on your device</span>
@@ -275,8 +283,8 @@ function ConsentCard(props: {
 					</code>
 				</div>
 				{request.scopes.length > 0 ? (
-					<details css={nativeDisclosureCss} data-testid="device-scopes">
-						<summary>Requested scopes</summary>
+					<details css={consentDisclosureCss} data-testid="device-scopes">
+						<summary>Details</summary>
 						<div>
 							<p css={descriptionCss}>
 								These OAuth scopes are identity claims. They do not limit what
@@ -290,14 +298,19 @@ function ConsentCard(props: {
 						</div>
 					</details>
 				) : null}
-			</section>
-			<Alert role="note" tone="error" data-testid="device-anti-phishing">
+			</div>
+			<Alert
+				role="note"
+				tone="error"
+				data-testid="device-anti-phishing"
+				css={{ paddingBlock: spacing.xs, paddingInline: spacing.sm }}
+			>
 				{deviceAntiPhishingMessage}
 			</Alert>
-			<section css={insetCardCss}>
-				<p css={signedInCss}>Signed in as {account.displayName}</p>
-				<p css={descriptionCss}>{account.email}</p>
-			</section>
+			<p css={descriptionCss}>Signed in as {account.displayName}</p>
+			{request.requestedOrgSlug && !request.requestedOrgUnavailable ? (
+				<LockedConsentWorkspace slug={request.requestedOrgSlug} />
+			) : null}
 			{orgUnavailableMessage ? (
 				<Alert role="alert" tone="error">
 					{orgUnavailableMessage}
@@ -308,63 +321,48 @@ function ConsentCard(props: {
 					{error}
 				</Alert>
 			) : null}
-			<form
-				method="post"
-				action="/device"
-				css={cardCss}
-				data-testid="device-consent-form"
-			>
-				<input type="hidden" name="user_code" value={request.userCode} />
-				<input
-					type="hidden"
-					name="workspace_access"
-					value={single ? 'single' : 'all'}
-				/>
-				{request.requestedOrgUnavailable ? null : (
-					<Tabs
-						id="device-workspace-access"
-						activeTab={mode}
-						onActiveTabChange={setMode}
-					>
-						<TabList
-							aria-label="Workspace access"
-							css={{
-								width: '100%',
-								'@media (max-width: 30rem)': { flexDirection: 'column' },
-							}}
-						>
-							{request.requestedOrgSlug ? null : (
-								<Tab
-									name="all"
-									disabled={!request.allOrgCount}
-									css={{ flex: 1, justifyContent: 'center' }}
-								>
-									All workspaces
-								</Tab>
+			<input type="hidden" name="user_code" value={request.userCode} />
+			<input
+				type="hidden"
+				name="workspace_access"
+				value={single ? 'single' : 'all'}
+			/>
+			{request.requestedOrgUnavailable ? null : (
+				<Tabs
+					id="device-workspace-access"
+					activeTab={mode}
+					onActiveTabChange={setMode}
+				>
+					<TabList aria-label="Workspace access" css={consentWorkspaceTabsCss}>
+						{request.requestedOrgSlug ? null : (
+							<Tab name="all" disabled={!request.allOrgCount}>
+								All workspaces
+							</Tab>
+						)}
+						<Tab name="single">
+							{request.requestedOrgSlug ? 'Full access' : 'One workspace'}
+						</Tab>
+						<Tab name="profile">Agent profile</Tab>
+					</TabList>
+					<TabPanel name="all">
+						<AllConsentWorkspaces
+							included={request.orgs.filter((org) =>
+								request.includedOrgSlugs.includes(org.slug),
 							)}
-							<Tab name="single" css={{ flex: 1, justifyContent: 'center' }}>
-								{request.requestedOrgSlug ? 'Full access' : 'One workspace'}
-							</Tab>
-							<Tab name="profile" css={{ flex: 1, justifyContent: 'center' }}>
-								Agent profile
-							</Tab>
-						</TabList>
-						<TabPanel name="all">
-							<ConsentWorkspaceDisclosure
-								summary={`${request.allOrgCount} workspaces included`}
-								orgs={request.orgs.filter((org) =>
-									request.includedOrgSlugs.includes(org.slug),
-								)}
-							/>
-							<ConsentWorkspaceDisclosure
-								summary={`${request.excludedOrgCount} require a dedicated connection`}
-								orgs={request.orgs.filter((org) =>
-									request.excludedOrgSlugs.includes(org.slug),
-								)}
-							/>
-						</TabPanel>
-						<TabPanel name="single">
-							{mode === 'single' ? (
+							excluded={request.orgs.filter((org) =>
+								request.excludedOrgSlugs.includes(org.slug),
+							)}
+						/>
+					</TabPanel>
+					<TabPanel name="single">
+						{mode === 'single' ? (
+							request.requestedOrgSlug ? (
+								<input
+									type="hidden"
+									name="org"
+									value={request.requestedOrgSlug}
+								/>
+							) : (
 								<AuthorizeOrgField
 									orgs={request.orgs}
 									selectedOrgSlug={orgSlug}
@@ -372,52 +370,52 @@ function ConsentCard(props: {
 									requiredOrgSlug={request.requestedOrgSlug}
 									onChange={setOrgSlug}
 								/>
-							) : null}
-						</TabPanel>
-						<TabPanel name="profile">
-							{mode === 'profile' ? (
-								<>
-									{selectedProfile ? (
-										<input
-											type="hidden"
-											name="org"
-											value={selectedProfile.orgSlug}
-										/>
-									) : null}
-									<AuthorizeProfileField
-										profiles={profiles}
-										profileId={profileId}
-										onChange={setProfileId}
+							)
+						) : null}
+					</TabPanel>
+					<TabPanel name="profile">
+						{mode === 'profile' ? (
+							<>
+								{selectedProfile ? (
+									<input
+										type="hidden"
+										name="org"
+										value={selectedProfile.orgSlug}
 									/>
-								</>
-							) : null}
-						</TabPanel>
-					</Tabs>
-				)}
-				<div css={actionsCss}>
-					<Button
-						type="submit"
-						name="decision"
-						value="approve"
-						disabled={orgMissing}
-						variant="primary"
-						size="md"
-					>
-						Approve
-					</Button>
-					<Button
-						type="submit"
-						name="decision"
-						value="deny"
-						formNoValidate
-						variant="secondary"
-						size="md"
-					>
-						Deny
-					</Button>
-				</div>
-			</form>
-		</>
+								) : null}
+								<AuthorizeProfileField
+									profiles={profiles}
+									profileId={profileId}
+									onChange={setProfileId}
+								/>
+							</>
+						) : null}
+					</TabPanel>
+				</Tabs>
+			)}
+			<div css={actionsCss}>
+				<Button
+					type="submit"
+					name="decision"
+					value="approve"
+					disabled={orgMissing}
+					variant="primary"
+					size="md"
+				>
+					Approve
+				</Button>
+				<Button
+					type="submit"
+					name="decision"
+					value="deny"
+					formNoValidate
+					variant="secondary"
+					size="md"
+				>
+					Deny
+				</Button>
+			</div>
+		</form>
 	)
 }
 
@@ -540,6 +538,7 @@ function AccountConsentCard(props: {
 const pageCss = {
 	...stackedPageCss,
 	maxWidth: '36rem',
+	width: '100%',
 	margin: '0 auto',
 }
 const actionsCss = {
