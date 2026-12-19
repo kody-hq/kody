@@ -13,6 +13,10 @@ import { getDomain, getPublicSuffix } from 'tldts'
 import { z } from 'zod'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
+	credentialFillPlacementOptInSql,
+	type StoredCredentialApproval,
+} from '#worker/secrets/repo.ts'
+import {
 	type OrgAuditWriter,
 	runAppDbBatchWithOrgAudit,
 } from '#worker/orgs/org-audit.ts'
@@ -465,35 +469,40 @@ export type StoredCredentialPlacement = {
 	placement: CredentialFillPlacement | null
 }
 
+type ReadStoredCredentialPlacementInput = {
+	db: D1Database
+	orgId: OwnerId
+	name: string
+}
+
 /**
  * The kind, hosts, login exchange, provider, inject, and fill placement of
  * `orgId`'s live user-scope secret `name`, never its value. Null when there
  * is no such secret.
  */
-export async function readStoredCredentialPlacement(input: {
-	db: D1Database
-	orgId: OwnerId
-	name: string
-}): Promise<StoredCredentialPlacement | null> {
+export async function readStoredCredentialPlacement(
+	input: ReadStoredCredentialPlacementInput,
+): Promise<StoredCredentialPlacement | null> {
+	return (
+		(await readStoredCredentialPlacementWithApproval(input))?.placement ?? null
+	)
+}
+
+export async function readStoredCredentialPlacementWithApproval(
+	input: ReadStoredCredentialPlacementInput,
+) {
 	const row = await input.db
 		.prepare(
-			`SELECT e.id AS id, e.kind AS kind, e.allowed_hosts AS allowed_hosts,
-				e.config_json AS config_json, e.provider AS provider,
-				e.inject_json AS inject_json, e.placement_json AS placement_json
+			`SELECT e.id, e.kind, e.allowed_hosts, e.allowed_packages,
+				e.config_json, e.provider, e.inject_json, e.placement_json,
+				e.placement_origin, e.updated_at,
+				${credentialFillPlacementOptInSql('e.id')} AS fill_placement_opt_in
 			FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
 			WHERE b.user_id = ? AND b.scope = 'user' AND b.binding_key = ''
 				AND e.name = ? AND e.deleted_at IS NULL AND b.deleted_at IS NULL`,
 		)
 		.bind(input.orgId, input.name)
-		.first<{
-			id: string
-			kind: string
-			allowed_hosts: string
-			config_json: string | null
-			provider: string | null
-			inject_json: string
-			placement_json: string | null
-		}>()
+		.first<StoredCredentialApproval>()
 	if (!row) return null
 	const hosts = z.array(z.string()).safeParse(JSON.parse(row.allowed_hosts))
 	const exchange = row.config_json
@@ -501,13 +510,16 @@ export async function readStoredCredentialPlacement(input: {
 		: null
 	const inject = readCredentialInject(row.inject_json)
 	return {
-		id: row.id,
-		kind: parseStoredKind(row.kind),
-		allowedHosts: hosts.success ? hosts.data : [],
-		loginExchange: exchange?.success ? exchange.data : null,
-		provider: row.provider,
-		inject: inject ?? defaultCredentialInject,
-		...(inject === null ? { injectUnreadable: true } : {}),
-		placement: readCredentialFillPlacement(row.placement_json),
+		approval: row,
+		placement: {
+			id: row.id,
+			kind: parseStoredKind(row.kind),
+			allowedHosts: hosts.success ? hosts.data : [],
+			loginExchange: exchange?.success ? exchange.data : null,
+			provider: row.provider,
+			inject: inject ?? defaultCredentialInject,
+			...(inject === null ? { injectUnreadable: true } : {}),
+			placement: readCredentialFillPlacement(row.placement_json),
+		} satisfies StoredCredentialPlacement,
 	}
 }

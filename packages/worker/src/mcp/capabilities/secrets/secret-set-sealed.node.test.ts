@@ -7,7 +7,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { effectiveFillPlacement } from '#worker/credentials/fill-placement-enforcement.ts'
 import { readCredentialFillPlacement } from '#worker/credentials/fill-placement.ts'
 import { readFillPlacementOptIn } from '#worker/credentials/fill-placement-opt-ins.ts'
@@ -15,6 +15,7 @@ import {
 	sealToken,
 	sealTokenResponse,
 } from '#worker/credentials/sealed-token.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -279,6 +280,66 @@ test('re-linking refuses to overwrite a Key with an unreadable inject', async ()
 		t.set({ name, sealed_token: await t.exchange() }),
 	).rejects.toThrow('unsupported inject profile')
 	expect(await t.entry(name)).toEqual({ ...row, inject_json: injectJson })
+})
+
+test.each([
+	['allowed_hosts', '["api.example.com"]'],
+	['placement_json', '{"headers":true}'],
+	['inject_json', '{"kind":"header","name":"X-Example","format":"{value}"}'],
+	['kind', 'url'],
+] as const)(
+	're-linking a Key preserves a concurrent owner edit to %s',
+	async (column, value) => {
+		const t = await setup()
+		const name = 'exampleAccessToken'
+		const sealed_token = await t.exchange()
+		await t.set({ name, sealed_token })
+		const row = (await t.entry(name))!
+		const batch = t.db.batch.bind(t.db)
+		vi.spyOn(t.db, 'batch').mockImplementationOnce(async (statements) => {
+			await t.db
+				.prepare(`UPDATE secret_entries SET ${column} = ? WHERE id = ?`)
+				.bind(value, row.id)
+				.run()
+			return batch(statements)
+		})
+
+		const save = t.set({ name, sealed_token })
+		await expect(save).rejects.toBeInstanceOf(McpCallerError)
+		await expect(save).rejects.toThrow(
+			'The credential approval changed concurrently. Retry the save.',
+		)
+		expect(await t.entry(name)).toEqual({ ...row, [column]: value })
+		expect(await t.audits('credential.kind_set')).toHaveLength(1)
+	},
+)
+
+test('a sealed Key create does not overwrite a credential created concurrently', async () => {
+	const t = await setup()
+	const name = 'exampleAccessToken'
+	const sealed_token = await t.exchange()
+	const batch = t.db.batch.bind(t.db)
+	let ownerRow: Awaited<ReturnType<typeof t.entry>>
+	const batchSpy = vi
+		.spyOn(t.db, 'batch')
+		.mockImplementationOnce(async (statements) => {
+			batchSpy.mockRestore()
+			await t.set({ name, value: 'owner-key-value' })
+			ownerRow = await t.entry(name)
+			return batch(statements)
+		})
+
+	await expect(t.set({ name, sealed_token })).rejects.toThrow(
+		'The credential approval changed concurrently. Retry the save.',
+	)
+	expect(ownerRow!).not.toBeNull()
+	expect(await t.entry(name)).toEqual(ownerRow!)
+	expect(await t.audits('credential.kind_set')).toHaveLength(0)
+	await expect(readFillPlacementOptIn(t.db, ownerRow!.id)).resolves.toEqual({
+		query: false,
+		path: false,
+		body: false,
+	})
 })
 
 test('a sealed token from another run, another account, or past its expiry is refused', async () => {
