@@ -1,36 +1,32 @@
 /** @jsxImportSource @emotion/react */
-import type { ComponentProps } from 'react'
-import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+import type { ComponentProps, CSSProperties } from 'react'
+import { css, reactStyle } from './tokenami.ts'
 
 type AlertTone = 'info' | 'error'
 
-const alertCss = {
-	margin: 0,
-	padding: spacing.md,
-	borderRadius: radius.md,
-	borderWidth: '1px',
-	borderStyle: 'solid',
-	fontSize: typography.fontSize.sm,
-}
-
-const toneCss = {
-	info: {
-		borderColor: colors.primary,
-		backgroundColor: colors.primarySoftest,
-		color: colors.text,
+const alert = css.compose({
+	'--margin': '0',
+	'--padding': 'var(--spacing_md)',
+	'--border-radius': 'var(--radii_md)',
+	'--border-width': '1px',
+	'--border-style': 'solid',
+	'--font-size': 'var(--font-size_sm)',
+	variants: {
+		tone: {
+			info: {
+				'--border-color': 'var(--color_primary)',
+				'--background-color': 'var(--color_primarySoftest)',
+				'--color': 'var(--color_text)',
+			},
+			error: {
+				'--border-color': 'var(--color_error)',
+				'--background-color':
+					'color-mix(in srgb, var(--color-danger) 8%, var(--color-surface))',
+				'--color': 'var(--color_error)',
+			},
+		},
 	},
-	error: {
-		borderColor: colors.error,
-		backgroundColor:
-			'color-mix(in srgb, var(--color-danger) 8%, var(--color-surface))',
-		color: colors.error,
-	},
-} satisfies Record<AlertTone, object>
+})
 
 export type AlertProps = ComponentProps<'div'> & { tone?: AlertTone }
 
@@ -40,5 +36,9 @@ export type AlertProps = ComponentProps<'div'> & { tone?: AlertTone }
  * nothing for a message that is part of the page from the start.
  */
 export function Alert({ tone = 'info', ...props }: AlertProps) {
-	return <div {...props} css={[alertCss, toneCss[tone]]} />
+	const [className, style] = alert(
+		{ tone },
+		{ ...props, style: reactStyle(props.style) },
+	)
+	return <div {...props} className={className} style={style as CSSProperties} />
 }

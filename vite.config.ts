@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { cloudflare } from '@cloudflare/vite-plugin'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import { redact } from '@tanstack/redact/vite'
+import { vite as tokenami } from '@tokenami/unplugin'
 import react from '@vitejs/plugin-react'
 import { defineConfig, normalizePath } from 'vite'
 import {
@@ -282,6 +283,7 @@ export default defineConfig(async ({ command }) => {
 			outDir: process.env.KODY_VITE_OUTDIR ?? 'dist',
 		},
 		plugins: [
+			tokenami({ output: '.tokenami/tokenami.css' }),
 			{
 				name: 'kody-refresh-guide-catalog',
 				apply: 'serve',

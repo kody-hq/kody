@@ -6,8 +6,9 @@ import {
 	type HTMLInputTypeAttribute,
 } from 'react'
 import { useFieldControl } from './field.tsx'
+import { fieldControlStyles } from './tokenami-primitives.ts'
+import { tokenamiProps } from './tokenami.ts'
 import {
-	getFieldControlCss,
 	getInputAddonCss,
 	getInputGroupControlCss,
 	getInputGroupCss,
@@ -37,16 +38,22 @@ export type InputProps = Omit<ComponentProps<'input'>, 'size' | 'type'> &
 export function Input({ size, background, ...props }: InputProps) {
 	const fieldProps = useFieldControl(props)
 	const group = use(InputGroupContext)
+	if (group) {
+		return (
+			<input
+				data-field-ring
+				css={getInputGroupControlCss(group)}
+				{...props}
+				{...fieldProps}
+			/>
+		)
+	}
 	return (
 		<input
 			data-field-ring
-			css={
-				group
-					? getInputGroupControlCss(group)
-					: getFieldControlCss({ size, background })
-			}
 			{...props}
 			{...fieldProps}
+			{...tokenamiProps(fieldControlStyles({ size, background }), props)}
 		/>
 	)
 }

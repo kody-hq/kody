@@ -36,7 +36,7 @@ export type ButtonStyleOptions = {
 	mobileFullWidth?: boolean
 }
 
-const buttonSizes = {
+export const buttonSizes = {
 	xs: {
 		paddingBlock: '0.375rem',
 		height: '1.75rem',
@@ -207,9 +207,8 @@ const buttonCssCache = new Map<string, ReturnType<typeof buildButtonCss>>()
 
 /**
  * The one button look: every button and button-styled link renders through
- * `<Button>` (start/components/button.tsx), which applies this. Call it
- * directly only for elements `<Button>` cannot be (a `<label>` for a file
- * input, a `<summary>`, static HTML via `renderButtonStylesheet`).
+ * `<Button>` (start/components/button.tsx). This Emotion equivalent is for
+ * elements `<Button>` cannot render: labels, summaries, and static HTML.
  */
 export function getButtonCss(options: ButtonStyleOptions = {}) {
 	const key = `${options.variant ?? 'primary'}:${options.size ?? 'sm'}:${options.iconOnly ? 1 : 0}:${options.mobileFullWidth ? 1 : 0}`
@@ -989,7 +988,7 @@ export type FieldControlStyleOptions = {
 	background?: 'canvas' | 'surface'
 }
 
-const controlSizes = {
+export const controlSizes = {
 	sm: {
 		font: '0.875rem',
 		lineHeight: 1.5,

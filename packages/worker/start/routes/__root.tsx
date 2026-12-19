@@ -91,6 +91,7 @@ import {
 import { AppBrowserEffects } from '../components/app-browser-effects.tsx'
 import 'tw-fade/dist/tw-fade.css'
 import '../../public/styles.css'
+import '../../../../.tokenami/tokenami.css'
 
 export const Route = createRootRouteWithContext<{
 	queryClient: QueryClient

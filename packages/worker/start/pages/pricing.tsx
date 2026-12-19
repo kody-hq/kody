@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { tokenami } from '../components/tokenami.ts'
 import {
 	proCreditRatesSummary,
 	customerCpuDescription,
@@ -154,7 +155,7 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 	const { session } = useShellData()
 	const signedOutCta = publicSignupPrimaryCta()
 	return (
-		<section css={pricingCss}>
+		<section {...tokenami(pricingCss)}>
 			<header css={pageHeadCss}>
 				<h1 data-rise css={{ '--rise': '0' }}>
 					Start free.
@@ -168,17 +169,17 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 				</p>
 			</header>
 
-			<div css={plansCss}>
+			<div {...tokenami(plansCss)}>
 				<section
 					aria-labelledby="plan-free"
 					css={planPanelCss}
 					ref={revealRef()}
 				>
-					<h2 id="plan-free" css={planTitleCss}>
+					<h2 id="plan-free" {...tokenami(planTitleCss)}>
 						Free
 					</h2>
-					<p css={planPriceCss}>$0</p>
-					<p css={planCopyCss}>
+					<p {...tokenami(planPriceCss)}>$0</p>
+					<p {...tokenami(planCopyCss)}>
 						The whole {factoryGuideLink()}. 5 jobs, no faster than every 15
 						minutes.
 					</p>
@@ -208,14 +209,14 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 					css={featuredPlanPanelCss}
 					ref={revealRef(90)}
 				>
-					<h2 id="plan-pro" css={planTitleCss}>
+					<h2 id="plan-pro" {...tokenami(planTitleCss)}>
 						Pro
 					</h2>
-					<p css={featuredPlanPriceCss}>
-						$12<small css={planPriceUnitCss}>/month</small>
+					<p {...tokenami(featuredPlanPriceCss)}>
+						$12<small {...tokenami(planPriceUnitCss)}>/month</small>
 					</p>
-					<p css={planPriceNoteCss}>or $120/year</p>
-					<p css={planCopyCss}>
+					<p {...tokenami(planPriceNoteCss)}>or $120/year</p>
+					<p {...tokenami(planCopyCss)}>
 						Same {factoryGuideLink()}. More room for jobs, workflows, and daily
 						volume. Create organizations and invite team members.
 					</p>
@@ -228,10 +229,10 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 			</div>
 
 			<section aria-labelledby="limits-title" css={limitsCss}>
-				<h2 id="limits-title" css={limitsTitleCss}>
+				<h2 id="limits-title" {...tokenami(limitsTitleCss)}>
 					Here&rsquo;s what you get
 				</h2>
-				<div css={limitsScrollCss}>
+				<div {...tokenami(limitsScrollCss)}>
 					{/* oxlint-disable-next-line kody-custom/no-raw-table -- the pricing comparison has its own marketing typography and column widths. */}
 					<table css={limitsTableCss}>
 						<thead>
@@ -278,27 +279,27 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 						</tbody>
 					</table>
 				</div>
-				<h3 id="credits-title" css={creditsTitleCss}>
+				<h3 id="credits-title" {...tokenami(creditsTitleCss)}>
 					Prepaid credits
 				</h3>
-				<p css={limitsFootnoteCss} data-credits-story>
+				<p {...tokenami(limitsFootnoteCss)} data-credits-story>
 					{proCreditRatesSummary} Free stops at its execute caps and other hard
 					limits (fetches, job runs, email, and storage).
 				</p>
-				<p css={limitsFootnoteCss}>{customerCpuDescription}</p>
-				<p css={limitsFootnoteCss} data-credits-small-print>
+				<p {...tokenami(limitsFootnoteCss)}>{customerCpuDescription}</p>
+				<p {...tokenami(limitsFootnoteCss)} data-credits-small-print>
 					The &ldquo;Pro + credits&rdquo; column shows daily and weekly caps (up
 					to {creditsUnlockMultiplier}× the Pro include). When credits run out,
 					usage past the include stops. No overage invoices.
 				</p>
-				<p css={limitsFootnoteCss} data-credits-seats>
+				<p {...tokenami(limitsFootnoteCss)} data-credits-seats>
 					In an organization, daily and weekly limits are one shared pool for
 					everyone. Each paid seat adds to the pool. Credits come from one
 					organization wallet.
 				</p>
 			</section>
 
-			<p css={limitsCtaCss}>
+			<p {...tokenami(limitsCtaCss)}>
 				{isSignedIn ? (
 					<Button href="/account" variant="primary" size="lg">
 						Open your account
@@ -394,23 +395,21 @@ function formatLimitBytes(value: number): string {
 	return `${size.format(value / kibibyte)}\u00A0KiB`
 }
 
-const pricingCss: CSSObject = {
-	maxWidth: layoutMaxWidths.extended,
-	marginInline: 'auto',
-	padding: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
-}
+const pricingCss = {
+	'--max-width': layoutMaxWidths.extended,
+	'--margin-inline': 'auto',
+	'--padding': `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
+} as const
 
 /* The prototype's two-up measure; one column once the cards would squeeze. */
-const plansCss: CSSObject = {
-	width: 'min(100%, 44rem)',
-	margin: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) auto 0`,
-	display: 'grid',
-	gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-	gap: spacing.md,
-	'@media (max-width: 680px)': {
-		gridTemplateColumns: '1fr',
-	},
-}
+const plansCss = {
+	'--width': 'min(100%, 44rem)',
+	'--margin': `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) auto 0`,
+	'--display': 'grid',
+	'--grid-template-columns': 'repeat(2, minmax(0, 1fr))',
+	'--gap': 'var(--spacing_md)',
+	'--pricing_grid-template-columns': '1fr',
+} as const
 
 const planPanelCss: CSSObject = {
 	...getSurfaceCardCss(),
@@ -437,55 +436,51 @@ const featuredPlanPanelCss: CSSObject = {
 	borderColor: `oklch(from ${colors.primary} l c h / 0.6)`,
 }
 
-const planTitleCss: CSSObject = {
-	margin: 0,
-	fontSize: '1.15rem',
-	fontWeight: 720,
-	letterSpacing: '-0.012em',
-}
+const planTitleCss = {
+	'--margin': '0',
+	'--font-size': '1.15rem',
+	'--font-weight': '720',
+	'--letter-spacing': '-0.012em',
+} as const
 
-const planPriceCss: CSSObject = {
-	margin: 0,
-	fontFamily: typography.fontFamilyDisplay,
-	fontWeight: 760,
-	fontSize: 'clamp(2.1rem, 4vw, 2.6rem)',
-	lineHeight: 1,
-	letterSpacing: '-0.025em',
-}
+const planPriceCss = {
+	'--margin': '0',
+	'--font-family': 'var(--font_display)',
+	'--font-weight': '760',
+	'--font-size': 'clamp(2.1rem, 4vw, 2.6rem)',
+	'--line-height': '1',
+	'--letter-spacing': '-0.025em',
+} as const
 
-const featuredPlanPriceCss: CSSObject = {
+const featuredPlanPriceCss = {
 	...planPriceCss,
-	color: colors.primaryText,
-}
+	'--color': 'var(--color_primaryText)',
+} as const
 
-const planPriceUnitCss: CSSObject = {
-	font: `550 1rem/1 ${typography.fontFamilyBody}`,
-	color: colors.textMuted,
-	letterSpacing: 0,
-	marginLeft: spacing.xs,
-}
+const planPriceUnitCss = {
+	'--font': `550 1rem/1 ${typography.fontFamilyBody}`,
+	'--color': 'var(--color_textMuted)',
+	'--letter-spacing': '0',
+	'--margin-left': 'var(--spacing_xs)',
+} as const
 
-const planPriceNoteCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: '0.92rem',
-}
+const planPriceNoteCss = {
+	'--margin': '0',
+	'--color': 'var(--color_textMuted)',
+	'--font-size': '0.92rem',
+} as const
 
-const planCopyCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: '0.98rem',
-	maxWidth: '34ch',
-	textWrap: 'pretty' as const,
-	'& a': {
-		color: colors.primaryText,
-		textDecoration: 'underline',
-		textUnderlineOffset: '0.15em',
-	},
-	'@media (max-width: 680px)': {
-		marginInline: 'auto',
-	},
-}
+const planCopyCss = {
+	'--margin': '0',
+	'--color': 'var(--color_textMuted)',
+	'--font-size': '0.98rem',
+	'--max-width': '34ch',
+	'--text-wrap': 'pretty',
+	'--link_color': 'var(--color_primaryText)',
+	'--link_text-decoration': 'underline',
+	'--link_text-underline-offset': '0.15em',
+	'--pricing_margin-inline': 'auto',
+} as const
 
 const planButtonSizeCss: CSSObject = {
 	marginTop: 'auto',
@@ -514,35 +509,35 @@ const limitsCss: CSSObject = {
 	margin: `clamp(calc(${spacing['2xl']} + ${spacing.sm}), 8vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) auto 0`,
 }
 
-const limitsTitleCss: CSSObject = {
-	margin: 0,
-	fontSize: 'clamp(1.5rem, 2.6vw, 1.9rem)',
-	fontWeight: 720,
-	letterSpacing: '-0.018em',
-	textAlign: 'center' as const,
-}
+const limitsTitleCss = {
+	'--margin': '0',
+	'--font-size': 'clamp(1.5rem, 2.6vw, 1.9rem)',
+	'--font-weight': '720',
+	'--letter-spacing': '-0.018em',
+	'--text-align': 'center',
+} as const
 
-const limitsScrollCss: CSSObject = {
-	overflowX: 'auto' as const,
-}
+const limitsScrollCss = {
+	'--overflow-x': 'auto',
+} as const
 
-const limitsCtaCss: CSSObject = {
-	margin: `${spacing.xl} 0 0`,
-	textAlign: 'center' as const,
-}
+const limitsCtaCss = {
+	'--margin': `${spacing.xl} 0 0`,
+	'--text-align': 'center',
+} as const
 
-const limitsFootnoteCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	font: `450 0.88rem/1.45 ${typography.fontFamilyBody}`,
-}
+const limitsFootnoteCss = {
+	'--margin': '0',
+	'--color': 'var(--color_textMuted)',
+	'--font': `450 0.88rem/1.45 ${typography.fontFamilyBody}`,
+} as const
 
-const creditsTitleCss: CSSObject = {
-	margin: `${spacing.xl} 0 0`,
-	font: `700 1.05rem/1.2 ${typography.fontFamilyDisplay}`,
-	letterSpacing: '-0.01em',
-	color: colors.text,
-}
+const creditsTitleCss = {
+	'--margin': `${spacing.xl} 0 0`,
+	'--font': `700 1.05rem/1.2 ${typography.fontFamilyDisplay}`,
+	'--letter-spacing': '-0.01em',
+	'--color': 'var(--color_text)',
+} as const
 
 const limitsTableCss: CSSObject = {
 	width: '100%',

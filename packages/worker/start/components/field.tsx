@@ -6,12 +6,7 @@ import {
 	type ComponentProps,
 	type ReactNode,
 } from 'react'
-import {
-	fieldCss,
-	fieldDescriptionCss,
-	fieldErrorCss,
-	fieldLabelCss,
-} from '#universal/styles/style-primitives.ts'
+import { tokenami, tokenamiProps } from './tokenami.ts'
 
 type FieldControlContext = {
 	describedBy: string | undefined
@@ -19,7 +14,20 @@ type FieldControlContext = {
 }
 
 // In a grid row with a taller sibling, keep the control at its own height.
-const fieldStackCss = { ...fieldCss, alignContent: 'start' } as const
+const fieldStack = {
+	'--display': 'grid',
+	'--gap': '0.45rem',
+	'--min-width': '0',
+	'--align-content': 'start',
+} as const
+
+const fieldLabel = {
+	'--font-size': '0.92rem',
+	'--font-weight': '600',
+	'--color': 'var(--color_text)',
+} as const
+
+const fieldDescription = { '--margin': '0', '--font-size': '0.92rem' } as const
 
 const FieldContext = createContext<FieldControlContext | null>(null)
 
@@ -52,20 +60,28 @@ export function Field({
 	const describedBy =
 		[descriptionId, errorId].filter(Boolean).join(' ') || undefined
 	return (
-		<div css={fieldStackCss} {...props}>
-			<label css={fieldStackCss}>
-				<span css={fieldLabelCss}>{label}</span>
+		<div {...props} {...tokenamiProps(fieldStack, props)}>
+			<label {...tokenami(fieldStack)}>
+				<span {...tokenami(fieldLabel)}>{label}</span>
 				<FieldContext value={{ describedBy, invalid: Boolean(error) }}>
 					{children}
 				</FieldContext>
 			</label>
 			{description ? (
-				<p id={descriptionId} css={fieldDescriptionCss}>
+				<p
+					id={descriptionId}
+					{...tokenami(fieldDescription, {
+						'--color': 'var(--color_textMuted)',
+					})}
+				>
 					{description}
 				</p>
 			) : null}
 			{error ? (
-				<p id={errorId} css={fieldErrorCss}>
+				<p
+					id={errorId}
+					{...tokenami(fieldDescription, { '--color': 'var(--color_error)' })}
+				>
 					{error}
 				</p>
 			) : null}

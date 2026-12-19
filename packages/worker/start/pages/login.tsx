@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { tokenami, tokenamiProps } from '../components/tokenami.ts'
 import { Button } from '../components/button.tsx'
 import { uiState, sendUiEvent } from '#client/ui-actor.ts'
 import {
@@ -35,7 +36,7 @@ import { getOauthLoginErrorMessage } from '#universal/oauth-login-errors.ts'
 import { authFormErrorMessage } from '#universal/auth-form-errors.ts'
 import { packageAppDeviceSignInTarget } from '#universal/package-app-oauth-paths.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
-import { colors, spacing } from '#universal/styles/tokens.ts'
+import { colors } from '#universal/styles/tokens.ts'
 import type { CSSObject } from '@emotion/react'
 import { signupConfirmSubmitAgainMessage } from '@kody-internal/shared/handle-permanence.ts'
 import {
@@ -647,17 +648,19 @@ export function LoginPage({
 				<>
 					<div
 						data-rise
-						style={{ '--rise': '3' } as CSSProperties}
 						role="separator"
 						aria-label="or continue with"
-						css={authDividerCss}
+						{...tokenamiProps(authDividerCss, {
+							style: { '--rise': '3' } as CSSProperties,
+						})}
 					>
 						<span>or continue with</span>
 					</div>
 					<div
 						data-rise
-						style={{ '--rise': '4' } as CSSProperties}
-						css={authOauthCss}
+						{...tokenamiProps(authOauthCss, {
+							style: { '--rise': '4' } as CSSProperties,
+						})}
 					>
 						{authProviders.map((provider) => (
 							<Button
@@ -701,8 +704,9 @@ export function LoginPage({
 
 			<footer
 				data-rise
-				style={{ '--rise': '5' } as CSSProperties}
-				css={authFootCss}
+				{...tokenamiProps(authFootCss, {
+					style: { '--rise': '5' } as CSSProperties,
+				})}
 			>
 				{addExpectedActor ? (
 					<>
@@ -730,7 +734,7 @@ export function LoginPage({
 						.
 					</p>
 				)}
-				<p css={authLegalCss}>
+				<p {...tokenami(authLegalCss)}>
 					<SiteLink href="/privacy">Privacy</SiteLink>
 					<SiteLink href="/terms">Terms</SiteLink>
 				</p>
@@ -743,32 +747,28 @@ function isSignupMode(mode: 'login' | 'signup') {
 	return mode === 'signup'
 }
 
-const authDividerCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
-	color: colors.textMuted,
-	fontSize: '0.88rem',
-	'&::before': {
-		content: '""',
-		flex: 1,
-		height: '1px',
-		background: colors.border,
-	},
-	'&::after': {
-		content: '""',
-		flex: 1,
-		height: '1px',
-		background: colors.border,
-	},
-}
+const authDividerCss = {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--spacing_md)',
+	'--color': 'var(--color_textMuted)',
+	'--font-size': '0.88rem',
+	'--before_content': '""',
+	'--before_flex': '1',
+	'--before_height': '1px',
+	'--before_background': 'var(--color_border)',
+	'--after_content': '""',
+	'--after_flex': '1',
+	'--after_height': '1px',
+	'--after_background': 'var(--color_border)',
+} as const
 
-const authOauthCss: CSSObject = {
-	display: 'flex',
-	justifyContent: 'center',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-}
+const authOauthCss = {
+	'--display': 'flex',
+	'--justify-content': 'center',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--spacing_sm)',
+} as const
 
 const oauthButtonCss: CSSObject = {
 	flex: '0 0 auto',
@@ -782,34 +782,29 @@ const oauthButtonCss: CSSObject = {
 	},
 }
 
-const authFootCss: CSSObject = {
-	borderTop: `1px solid ${colors.border}`,
-	paddingTop: spacing.lg,
-	display: 'grid',
-	gap: spacing.sm,
-	'& p': {
-		margin: 0,
-		fontSize: '0.95rem',
-		color: colors.textMuted,
-		textAlign: 'center' as const,
-		marginInline: 'auto',
-	},
-	'& a': {
-		color: colors.primaryText,
-		textDecorationThickness: '1.5px',
-		textUnderlineOffset: '3px',
-	},
-	'& a:hover': { color: colors.text },
-}
+const authFootCss = {
+	'--border-top': `1px solid ${colors.border}`,
+	'--padding-top': 'var(--spacing_lg)',
+	'--display': 'grid',
+	'--gap': 'var(--spacing_sm)',
+	'--paragraph_margin': '0',
+	'--paragraph_font-size': '0.95rem',
+	'--paragraph_color': 'var(--color_textMuted)',
+	'--paragraph_text-align': 'center',
+	'--paragraph_margin-inline': 'auto',
+	'--link_color': 'var(--color_primaryText)',
+	'--link_text-decoration-thickness': '1.5px',
+	'--link_text-underline-offset': '3px',
+	'--link-hover_color': 'var(--color_text)',
+} as const
 
-const authLegalCss: CSSObject = {
-	display: 'flex',
-	justifyContent: 'center',
-	gap: spacing.md,
-	fontSize: '0.85rem',
-	'& a': {
-		color: colors.textMuted,
-		textDecoration: 'none',
-	},
-	'& a:hover': { textDecoration: 'underline', color: colors.text },
-}
+const authLegalCss = {
+	'--display': 'flex',
+	'--justify-content': 'center',
+	'--gap': 'var(--spacing_md)',
+	'--font-size': '0.85rem',
+	'--link_color': 'var(--color_textMuted)',
+	'--link_text-decoration': 'none',
+	'--link-hover_text-decoration': 'underline',
+	'--link-hover_color': 'var(--color_text)',
+} as const
