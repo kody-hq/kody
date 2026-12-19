@@ -104,15 +104,6 @@ Check the code, not the message, to decide whether to back off. An error without
 a code still appears as a string. Human-readable output shows the message in
 both cases.
 
-### Per-org proxy CPU budget
-
-Each organization has a safety budget of **5 CPU-seconds per rolling minute**
-for capability-proxy and `app fetch` calls. If an organization exceeds this
-budget, Kody responds with HTTP `429`, error code `org_cpu_budget_exceeded`, and
-a `Retry-After` header. The Kody CLI and local execute retry automatically with
-jittered backoff (honoring `Retry-After` up to 30 seconds total wait) before
-surfacing the error.
-
 A `fetch` that carries a placeholder runs on origin with the same 5-minute
 overall deadline as cloud fetches. The deadline starts when origin sends the
 request upstream, after it checks your quota and fills placeholders, and runs

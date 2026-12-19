@@ -13,6 +13,12 @@ import {
 	recordCapabilityProxyCpu,
 } from './capability-proxy-cpu.ts'
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
+import {
+	DynamicWorkerUsageTail,
+	type DynamicWorkerUsageTailProps,
+} from './dynamic-worker-cpu.ts'
+import { usageRollupMetric } from '#universal/usage-event-types.ts'
+import { creditAttributionMeterFromRollup } from '#universal/credit-attribution.ts'
 
 afterEach(() => {
 	resetCapabilityProxyCpuBudgetIsolateState()
@@ -220,4 +226,117 @@ test('readCapabilityProxyCpuMarker rejects invalid routes', () => {
 			],
 		}),
 	).toBeNull()
+})
+
+test('separates proxy and org host CPU from billable sandbox and app CPU', async () => {
+	const { dataset, points } = createUsageDataset()
+	const meter = createFakeUserMeter(async ({ cpuMs }) => ({
+		exceeded: false,
+		cpuMsInWindow: cpuMs,
+		limitMs: 5000,
+		windowMs: 60000,
+		retryAfterMs: 0,
+	}))
+	const env = { USAGE_EVENTS: dataset, USER_METER: meter.namespace } as Env
+	const orgId = 'org-test'
+	const event = {
+		outcome: 'ok' as const,
+		wallTime: 105,
+		eventTimestamp: 1,
+		event: { rpcMethod: 'inspectBatchQueries' },
+	}
+	await handleCapabilityProxyCpuTail(
+		[
+			{
+				...event,
+				cpuTime: 11,
+				diagnosticsChannelEvents: [
+					{
+						channel: capabilityProxyCpuChannel,
+						timestamp: 1,
+						message: { orgId, route: 'app_fetch' },
+					},
+				],
+			},
+		],
+		env,
+	)
+	const deliver = async (
+		props: DynamicWorkerUsageTailProps,
+		cpuTime: number,
+		trigger: TraceItem['event'],
+	) => {
+		const tail = new DynamicWorkerUsageTail(
+			{ props } as ExecutionContext<DynamicWorkerUsageTailProps>,
+			env,
+		)
+		const trace: TraceItem = {
+			...event,
+			cpuTime,
+			event: trigger,
+			logs: [],
+			exceptions: [],
+			diagnosticsChannelEvents: [],
+			scriptName: null,
+			executionModel: 'stateless',
+			truncated: false,
+		}
+		await tail.tail([trace])
+	}
+	await deliver(
+		{
+			userId: orgId,
+			workerId: 'org-host',
+			capabilityProxyOrgHost: { route: 'org_host' },
+		},
+		17,
+		event.event,
+	)
+	await deliver(
+		{ userId: orgId, workerId: 'dw_test', sandbox: { packageId: null } },
+		23,
+		{ rpcMethod: 'evaluate' },
+	)
+	// The proxy route and the customer app surface share a name.
+	const appRequest: TraceItemFetchEventInfoRequest = {
+		url: 'https://app.example.test/',
+		method: 'GET',
+		headers: {},
+		getUnredacted() {
+			return this
+		},
+	}
+	await deliver(
+		{
+			userId: orgId,
+			workerId: 'app_test',
+			packageApp: { packageId: 'pkg-test', packageName: null },
+		},
+		29,
+		{ request: appRequest, response: { status: 200 } },
+	)
+	expect(meter.calls.map((c) => c.cpuMs)).toEqual([11, 17])
+	expect(
+		points.map((p) => [p.blobs?.[1], p.blobs?.[2], p.doubles?.[1]]),
+	).toEqual([
+		['capability_proxy_cpu', 'app_fetch', 11],
+		['capability_proxy_cpu', 'org_host', 17],
+		['dynamic_worker_cpu', 'dw_test', 23],
+		['dynamic_worker_cpu', 'app_test', 29],
+	])
+	expect(
+		points.map((point) => {
+			const eventType = point.blobs?.[1]
+			if (
+				eventType !== 'dynamic_worker_cpu' &&
+				eventType !== 'capability_proxy_cpu'
+			)
+				throw Error('Unexpected CPU event')
+			const metric = usageRollupMetric(
+				eventType,
+				String(point.blobs?.[5] ?? ''),
+			)
+			return creditAttributionMeterFromRollup(metric)
+		}),
+	).toEqual([null, null, 'customer_code_cpu_ms', 'customer_code_cpu_ms'])
 })

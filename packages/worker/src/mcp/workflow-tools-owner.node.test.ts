@@ -1,9 +1,11 @@
+import type { ApiInvocationContext } from '#worker/open-api/context.ts'
+import { runCapabilityProxyCall } from '#worker/open-api/capability-proxy.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 	brandPersonKeyedOwner,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { listWorkflowRunsForUser } from '#worker/package-runtime/package-workflows.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
@@ -245,4 +247,77 @@ test('workflows.create in a team org keys to that org and stays invisible to oth
 			})
 		).map((row) => row.id),
 	).toEqual([teamRun.id])
+})
+
+test('proxied workflow parameter inspection attaches the verified org CPU tail', async () => {
+	silenceIncidentalRuntimeWarnings()
+	const { workflowEnv: env } = createOwnerScopedWorkflowEnv([])
+	const orgId = ownerIdFromStored('org-signup-1')
+	const callerContext = createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		baseUrl: 'https://app.example.com',
+		user: {
+			userId: personIdFromStored('person-1'),
+			personalOrgId: orgId,
+			email: 'me@example.com',
+			displayName: 'Me',
+		},
+	})
+	const tail = { fetch: vi.fn() } as unknown as Fetcher
+	const DynamicWorkerUsageTail = vi.fn(() => tail)
+	const inspectWorkflowParams = vi.fn(
+		async (_orgId: string, params: object) => ({
+			bytes: JSON.stringify(params).length,
+			needsNormalization: false,
+		}),
+	)
+	const workers: Array<WorkerLoaderWorkerCode> = []
+	Object.assign(env, {
+		LOADER: {
+			get(_id: string, factory: () => WorkerLoaderWorkerCode) {
+				workers.push(factory())
+				return {
+					getEntrypoint: () => ({
+						identity: () => orgId,
+						inspectWorkflowParams,
+					}),
+				}
+			},
+		},
+	})
+	vi.stubGlobal('__KODY_ORG_HOST_SOURCE__', 'fixture')
+	try {
+		const ctx = {
+			env,
+			callerContext,
+			principal: { kind: 'mcp' },
+			loopbackExports: { DynamicWorkerUsageTail },
+		} as unknown as ApiInvocationContext
+		const params = { count: 1 }
+		const response = await runCapabilityProxyCall({
+			ctx,
+			call: {
+				path: ['workflows', 'create'],
+				args: [
+					{
+						workflowName: 'cpu-attribution',
+						code: 'export default async function main() { return { ok: true } }',
+						params,
+					},
+				],
+			},
+		})
+		expect(response.result).toMatchObject({ ok: true })
+		expect(inspectWorkflowParams).toHaveBeenCalledExactlyOnceWith(orgId, params)
+		expect(DynamicWorkerUsageTail).toHaveBeenCalledExactlyOnceWith({
+			props: {
+				userId: orgId,
+				workerId: 'org-host',
+				capabilityProxyOrgHost: { route: 'org_host' },
+			},
+		})
+		expect(workers[0]?.tails).toEqual([tail])
+	} finally {
+		vi.unstubAllGlobals()
+	}
 })

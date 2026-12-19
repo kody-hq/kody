@@ -220,3 +220,34 @@ test('openApiRequest retries POST /v1/apps/fetch on 429 org_cpu_budget_exceeded 
 		OpenApiError,
 	)
 })
+
+test('only the two POST operations gated before dispatch retry a CPU budget response', async () => {
+	for (const [method, path, expected] of [
+		['POST', '/v1/review-example', 1],
+		['GET', '/v1/apps/fetch', 1],
+		['POST', '/v1/apps/fetch', 2],
+		['POST', 'v1/capability-proxy/call', 2],
+	] as const) {
+		let calls = 0
+		const fetchFn: typeof fetch = async () => {
+			calls++
+			return cpuBudget429Response(1)
+		}
+		await assert.rejects(
+			openApiRequest({
+				apiUrl: 'https://api.kody.codes',
+				method,
+				path,
+				token: testToken,
+				fetchFn,
+				cpuBudgetRetry: {
+					maxTotalWaitMs: 1000,
+					sleep: async () => {},
+					random: () => 0,
+				},
+			}),
+			OpenApiError,
+		)
+		assert.equal(calls, expected, method + ' ' + path)
+	}
+})

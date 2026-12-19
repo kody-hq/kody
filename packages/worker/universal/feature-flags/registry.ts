@@ -252,7 +252,7 @@ export const featureFlagDefinitions = [
 	{
 		key: 'capability-proxy-cpu-budget-enforce',
 		removeWhen:
-			'Per-org capability-proxy CPU budget (5 CPU-s/min) is enforced for all orgs after 24h shadow verification on wi_ba579457583f427b.',
+			'Remove after the proxy CPU policy decision and any rollout are complete (wi_ba579457583f427b).',
 		reviewBy: '2027-01-31',
 		defaultEnabled: false,
 		description:

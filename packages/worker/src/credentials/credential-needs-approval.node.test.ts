@@ -622,7 +622,13 @@ test.each([undefined, 'pb_local'])(
 		await expect(
 			getPackageApprovalRequest(t.db, request),
 		).resolves.toMatchObject({ status: 'pending' })
-		const retried = await approve()
+		// The fake RunLog orders attempts by creation time. Give the retry
+		// its own millisecond even when both calls run in the same tick.
+		vi.useFakeTimers({ toFake: ['Date'] })
+		vi.setSystemTime(Date.now() + 1)
+		const retried = await approve().finally(() => {
+			vi.useRealTimers()
+		})
 		expect(retried).toEqual({ ok: true, publishWorkflowId: expect.any(String) })
 		expect(retried).not.toEqual(queued)
 		expect(t.binding.create).toHaveBeenCalledTimes(2)

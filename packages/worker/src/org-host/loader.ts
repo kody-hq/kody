@@ -72,6 +72,7 @@ function sanitizeOrgHostResponseStream(
 		headers: response.headers,
 	})
 }
+
 // A separate namespace from tenant code. Never claim a tenant worker-day
 // or record dynamic_worker_cpu for platform work; when loopbackExports carries
 // DynamicWorkerUsageTail, attach it with capabilityProxyOrgHost so org-host

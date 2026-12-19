@@ -11,6 +11,7 @@ import {
 import { defaultApiUrl } from './defaults.js'
 import {
 	assertTokenSafeApiUrl,
+	capabilityProxyCallPath,
 	capabilityProxyUrl,
 } from './capability-proxy.js'
 import {
@@ -271,7 +272,8 @@ export async function openApiRequest(
 ): Promise<unknown> {
 	const apiUrl = input.apiUrl || defaultApiUrl
 	assertTokenSafeApiUrl(apiUrl)
-	const url = capabilityProxyUrl(apiUrl, input.path.replace(/^\//, ''))
+	const path = input.path.replace(/^\//, '')
+	const url = capabilityProxyUrl(apiUrl, path)
 	if (input.org) {
 		url.searchParams.set('org', input.org)
 	}
@@ -330,6 +332,8 @@ export async function openApiRequest(
 			return { response: res, responseBody: parsedBody, requestId: reqId }
 		},
 		isOrgCpuBudgetExceeded: ({ response: res, responseBody: resBody }) =>
+			method === 'POST' &&
+			(path === 'v1/apps/fetch' || path === capabilityProxyCallPath) &&
 			res.status === 429 &&
 			readErrorBody(resBody)?.code === orgCpuBudgetExceededErrorCode,
 		readRetryAfterHeader: ({ response: res }) => res.headers.get('retry-after'),

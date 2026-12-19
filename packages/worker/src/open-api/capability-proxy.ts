@@ -412,6 +412,7 @@ async function callKodyPath(input: {
 			'pkg_host_tools',
 			() =>
 				createCapabilityProxyPackageHostTools({
+					loopbackExports: ctx.loopbackExports,
 					env: ctx.env,
 					callerContext: ctx.callerContext,
 					waitUntil: ctx.waitUntil,
@@ -481,6 +482,7 @@ async function callKodyPath(input: {
 				...(needsWorkflowPackageContext
 					? {
 							workflowTools: createWorkflowTools({
+								loopbackExports: ctx.loopbackExports,
 								localExecuteHop: true,
 								env: ctx.env,
 								callerContext: ctx.callerContext,
@@ -610,6 +612,7 @@ async function dispatchCapabilityProxyCall(input: {
 	}
 	if (root === 'workflows' && name === 'create' && call.path.length === 2) {
 		const workflowTools = createWorkflowTools({
+			loopbackExports: ctx.loopbackExports,
 			localExecuteHop: true,
 			env: ctx.env,
 			callerContext: ctx.callerContext,

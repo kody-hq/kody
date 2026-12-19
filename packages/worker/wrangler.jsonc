@@ -803,6 +803,9 @@
 			],
 			"vars": {
 				"SENTRY_ENVIRONMENT": "production",
+				// Observe proxy CPU without refusing requests. This override
+				// takes precedence over the per-org rollout flag.
+				"CAPABILITY_PROXY_CPU_BUDGET_MODE": "shadow",
 				"STATUS_MANUAL_INCIDENT_ORIGIN": "https://status.kody.build",
 				"CAPABILITY_VECTOR_INDEX_LAYOUT": "single",
 				"FILES_INCLUDED_BYTES": "67108864",
