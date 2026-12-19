@@ -750,7 +750,16 @@ test('a forward fix rebuilds both classified CPU months after a legacy-only roll
 		// The old writer returned only the raw observation. Reproduce its
 		// stale-row cleanup, including loss of the current CPU stop.
 		using _fetch = fetchReplying(dataReply(legacy), empty)
-		await aggregate(db)
+		const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+		try {
+			await aggregate(db)
+			expect(warnSpy).toHaveBeenCalledWith(
+				'usage-rollup-credit-sample-decreased',
+				expect.stringContaining('"deltaUnits":-51000000'),
+			)
+		} finally {
+			warnSpy.mockRestore()
+		}
 	}
 	expect(read()).toEqual([])
 	for (let attempt = 0; attempt < 2; attempt++) {
@@ -962,37 +971,42 @@ test('aggregateUsageRollups logs per-meter credit rollup totals and sample decre
 		dataReply(),
 	)
 
-	const result = await aggregate(db)
-	expect(result.skipped).toBe(false)
-	const aggregationCall = infoSpy.mock.calls.find(
-		([tag]) => tag === 'usage-rollup-aggregation',
-	)
-	expect(aggregationCall).toBeDefined()
-	const payload = JSON.parse(String(aggregationCall![1]))
-	expect(payload.creditRollups.customer_code_cpu_ms).toEqual({
-		orgs: 1,
-		totalUnits: 4_200_000,
-		previousOrgs: 1,
-		previousTotalUnits: 5_000_000,
-		deltaUnits: -800_000,
-	})
-	expect(payload.creditRollups.dynamic_worker_day).toEqual({
-		orgs: 1,
-		totalUnits: 12,
-		previousOrgs: 0,
-		previousTotalUnits: 0,
-		deltaUnits: 12,
-	})
-	expect(infoSpy).toHaveBeenCalledWith(
-		'usage-rollup-credit-sample-decreased',
-		JSON.stringify({
-			month: '2026-07',
-			meter: 'customer_code_cpu_ms',
+	const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	try {
+		const result = await aggregate(db)
+		expect(result.skipped).toBe(false)
+		const aggregationCall = infoSpy.mock.calls.find(
+			([tag]) => tag === 'usage-rollup-aggregation',
+		)
+		expect(aggregationCall).toBeDefined()
+		const payload = JSON.parse(String(aggregationCall![1]))
+		expect(payload.creditRollups.customer_code_cpu_ms).toEqual({
 			orgs: 1,
 			totalUnits: 4_200_000,
 			previousOrgs: 1,
 			previousTotalUnits: 5_000_000,
 			deltaUnits: -800_000,
-		}),
-	)
+		})
+		expect(payload.creditRollups.dynamic_worker_day).toEqual({
+			orgs: 1,
+			totalUnits: 12,
+			previousOrgs: 0,
+			previousTotalUnits: 0,
+			deltaUnits: 12,
+		})
+		expect(warnSpy).toHaveBeenCalledWith(
+			'usage-rollup-credit-sample-decreased',
+			JSON.stringify({
+				month: '2026-07',
+				meter: 'customer_code_cpu_ms',
+				orgs: 1,
+				totalUnits: 4_200_000,
+				previousOrgs: 1,
+				previousTotalUnits: 5_000_000,
+				deltaUnits: -800_000,
+			}),
+		)
+	} finally {
+		warnSpy.mockRestore()
+	}
 })

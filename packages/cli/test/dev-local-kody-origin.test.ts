@@ -263,8 +263,9 @@ function activeTcpServerCount(): number {
 test('withDevServer cleans up listeners, temp dirs, and KODY_CACHE_DIR on setup and teardown failures', async () => {
 	const fake = await startFakeLocalKody()
 	const originalCache = process.env.KODY_CACHE_DIR
-	const sentinelParent = await mkdtemp(join(tmpdir(), 'kody-sentinel-cache-'))
+	let sentinelParent: string | undefined
 	try {
+		sentinelParent = await mkdtemp(join(tmpdir(), 'kody-sentinel-cache-'))
 		const baselineListeners = activeTcpServerCount()
 
 		// Failed startup after resolveDevAuth (invalid appBasePath) with KODY_CACHE_DIR set.
@@ -373,7 +374,12 @@ test('withDevServer cleans up listeners, temp dirs, and KODY_CACHE_DIR on setup 
 	} finally {
 		if (originalCache === undefined) delete process.env.KODY_CACHE_DIR
 		else process.env.KODY_CACHE_DIR = originalCache
-		await rm(sentinelParent, { recursive: true, force: true })
-		await fake.close()
+		try {
+			if (sentinelParent) {
+				await rm(sentinelParent, { recursive: true, force: true })
+			}
+		} finally {
+			await fake.close()
+		}
 	}
 })

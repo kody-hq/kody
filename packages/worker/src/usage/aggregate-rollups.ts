@@ -757,11 +757,22 @@ export async function aggregateUsageRollups(
 	const currentRows = presentRows.filter(
 		(row) => (row.month ?? month) === month,
 	)
-	const previousCreditTotals = await readCreditRollupTotals(env.APP_DB, month)
-	const creditRollups = summarizeCreditRollups(
-		currentRows,
-		previousCreditTotals,
-	)
+	let previousCreditTotals: Map<
+		CreditRollupMetric,
+		{ orgs: number; totalUnits: number }
+	> | null = null
+	try {
+		previousCreditTotals = await readCreditRollupTotals(env.APP_DB, month)
+	} catch (error) {
+		console.warn('usage-rollup-credit-audit-read-failed', {
+			month,
+			impact: 'skipped credit rollup decrease audit for this run',
+			error: error instanceof Error ? error.message : String(error),
+		})
+	}
+	const creditRollups = previousCreditTotals
+		? summarizeCreditRollups(currentRows, previousCreditTotals)
+		: null
 	const upsertedRows = await writeUsageRows(env.APP_DB, presentRows, (row) =>
 		env.APP_DB.prepare(usageRollupAbsoluteUpsertStatement).bind(
 			row.user_id,
@@ -804,12 +815,16 @@ export async function aggregateUsageRollups(
 	}
 	console.info(
 		'usage-rollup-aggregation',
-		JSON.stringify({ ...result, creditRollups }),
+		JSON.stringify(creditRollups ? { ...result, creditRollups } : result),
 	)
-	if (analyticsMonthsWithRows.has(month) && currentRows.length > 0) {
+	if (
+		creditRollups &&
+		analyticsMonthsWithRows.has(month) &&
+		currentRows.length > 0
+	) {
 		for (const [meter, summary] of Object.entries(creditRollups)) {
 			if (summary.deltaUnits < 0) {
-				console.info(
+				console.warn(
 					'usage-rollup-credit-sample-decreased',
 					JSON.stringify({ month, meter, ...summary }),
 				)
