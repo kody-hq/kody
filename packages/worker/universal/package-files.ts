@@ -281,6 +281,7 @@ export function buildPackageFilesViewFromPaths(input: {
 	paths: ReadonlyArray<string>
 	selectedPath: string
 	readContent: (path: string) => string | null
+	selectedMedia?: ReturnType<typeof classifyPackageFileMedia>
 }): PackageFilesView | null {
 	const paths = [...input.paths].sort((left, right) =>
 		left.localeCompare(right),
@@ -291,10 +292,12 @@ export function buildPackageFilesViewFromPaths(input: {
 
 	if (isFile) {
 		const content = input.readContent(selectedPath) ?? ''
-		const media = classifyPackageFileMedia({
-			path: selectedPath,
-			content,
-		})
+		const media =
+			input.selectedMedia ??
+			classifyPackageFileMedia({
+				path: selectedPath,
+				content,
+			})
 		if (media) {
 			return {
 				paths,

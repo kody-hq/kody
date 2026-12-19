@@ -311,22 +311,30 @@ export function resolvePackageFileRawType(input: {
  * `binary` so they are never dumped as code. SVG must look like SVG or it
  * falls through to the XML/source view.
  */
-export function classifyPackageFileMedia(input: {
-	path: string
-	content: string
-}): {
+export function classifyPackageFileMedia(
+	input:
+		| { path: string; content: string }
+		| { path: string; byteLength: number },
+): {
 	kind: PackageFilesMediaKind | 'binary'
 	contentType: string | null
 	byteLength: number
 } | null {
 	const media = allowlistedPackageFileMedia(input.path)
-	const byteLength = measurePackageFileBytes(input.path, input.content)
+	// Only these formats have a fixed classification from the name and
+	// the original byte count. SVG and unknown formats need their contents.
+	if ('byteLength' in input && !shouldStoreArtifactBlobAsLatin1(input.path))
+		return null
+	const byteLength =
+		'byteLength' in input
+			? input.byteLength
+			: measurePackageFileBytes(input.path, input.content)
 	if (media) {
 		if (byteLength > maxPackageFilePreviewBytes) {
 			return { kind: 'binary', contentType: null, byteLength }
 		}
 		if (media.contentType === 'image/svg+xml') {
-			if (!looksLikeSvg(input.content)) return null
+			if (!('content' in input) || !looksLikeSvg(input.content)) return null
 			return { kind: 'image', contentType: media.contentType, byteLength }
 		}
 		return {
@@ -337,7 +345,7 @@ export function classifyPackageFileMedia(input: {
 	}
 	if (
 		binaryExtensions.has(packageFileExtension(input.path)) ||
-		input.content.includes('\0')
+		('content' in input && input.content.includes('\0'))
 	) {
 		return { kind: 'binary', contentType: null, byteLength }
 	}

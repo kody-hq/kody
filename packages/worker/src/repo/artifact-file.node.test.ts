@@ -695,6 +695,77 @@ test('native UI view matches buildPackageFilesView without reading unrelated blo
 	expect(caseFixture.stats().readBlobCalls).toBe(1)
 })
 
+test('workspace file previews follow one path and preserve file metadata and directory views', async () => {
+	const files: Array<NativeFixtureFile> = [
+		{ path: 'README.md', data: '# Root' },
+		{ path: 'docs/README.md', data: '# Docs' },
+		{ path: 'docs/src/small.ts', data: 'const small = true' },
+		{ path: 'docs/src/empty.txt', data: '' },
+		{ path: 'docs/音楽.mp3', data: Uint8Array.of(1, 2, 3), omitSize: true },
+		{ path: 'docs/src/link', type: 'symlink', data: './small.ts' },
+		{ path: 'docs/src/run', type: 'exec', data: 'echo hi' },
+		{ path: 'docs/module', type: 'gitlink' },
+		...Array.from({ length: 96 }, (_, i) => ({
+			path: `other/${i}/file.txt`,
+			data: 'unrelated',
+		})),
+	]
+	for (const selectedPath of [
+		'README.md',
+		'docs/src/small.ts',
+		'docs/src/empty.txt',
+		'docs/音楽.mp3',
+		'docs/src/link',
+		'docs/src/run',
+		'docs/module',
+		'docs/src/missing',
+		'docs',
+		'',
+	]) {
+		const fixture = createNativeArtifactsFixture(files)
+		mocks.resolveExistingArtifactSourceRepo.mockResolvedValue(fixture.repo)
+		const input = {
+			env: {} as Env,
+			repoId: 'repo-1',
+			commit: treeCommit,
+			selectedPath,
+		}
+		const result = await readNativeArtifactFilesViewAtCommit({
+			...input,
+			filePreviewOnly: true,
+		})
+		const expected = buildPackageFilesView({
+			files: fixture.snapshotRecord,
+			selectedPath,
+		})
+		if (expected?.kind === 'file') expected.paths = [selectedPath]
+		expect(result).toEqual({ kind: 'ok', view: expected })
+		const stats = fixture.stats()
+		expect(stats.disposeCalls).toBe(1)
+		expect(stats.readBlobCalls).toBe(expected?.contentPath ? 1 : 0)
+		if (expected?.kind !== 'directory') {
+			expect(stats.readTreeCalls).toBe(selectedPath.split('/').length)
+		}
+	}
+	const fixture = createNativeArtifactsFixture(files)
+	mocks.resolveExistingArtifactSourceRepo.mockResolvedValue(fixture.repo)
+	const selectedPath = 'docs/src/small.ts'
+	const full = await readNativeArtifactFilesViewAtCommit({
+		env: {} as Env,
+		repoId: 'repo-1',
+		commit: treeCommit,
+		selectedPath,
+	})
+	expect(full).toEqual({
+		kind: 'ok',
+		view: buildPackageFilesView({
+			files: fixture.snapshotRecord,
+			selectedPath,
+		}),
+	})
+	expect(fixture.stats().readTreeCalls).toBe(100)
+})
+
 test('native root README reads only the root tree and at most one blob', async () => {
 	vi.clearAllMocks()
 	const fixture = createNativeArtifactsFixture([
@@ -866,4 +937,57 @@ test('synthetic multi-file fixture proves native reads avoid full-tree blob mate
 	expect(fixture.stats().readBlobCalls - blobsBeforeUi).toBe(1)
 	expect(fixture.stats().blobBytesRead - bytesBeforeUi).toBe(21)
 	expect(fixture.stats().maxInFlightTrees).toBe(1)
+})
+
+test('native explorer avoids copying binary and media bytes already classified by path and size', async () => {
+	for (const [path, size, contentKind] of [
+		['image.png', 77, 'image'],
+		['movie.mp4', maxPackageFilePreviewBytes, 'video'],
+		['movie.mp4', maxPackageFilePreviewBytes + 1, 'binary'],
+		['audio.ogg', 99, 'audio'],
+		['downloads/archive.ZIP', 0, 'binary'],
+	] as const) {
+		const fixture = createNativeArtifactsFixture([{ path, omitSize: true }])
+		mocks.resolveExistingArtifactSourceRepo.mockResolvedValue(fixture.repo)
+		const blob = new Blob([new Uint8Array(size)])
+		const materialize = vi.spyOn(blob, 'arrayBuffer')
+		fixture.objects.readBlob.mockResolvedValue(blob)
+		const result = await readNativeArtifactFilesViewAtCommit({
+			env: {} as Env,
+			repoId: 'repo-1',
+			commit: treeCommit,
+			selectedPath: path,
+		})
+		expect(result).toMatchObject({
+			kind: 'ok',
+			view: { content: null, contentKind, contentByteLength: size },
+		})
+		expect(materialize).not.toHaveBeenCalled()
+		expect(fixture.stats().disposeCalls).toBe(1)
+	}
+})
+
+test('native explorer still reads SVG, text, and unknown binary formats for classification', async () => {
+	for (const [path, data] of [
+		['vector.svg', '<svg />'],
+		['source.svg', 'plain text'],
+		['guide.txt', 'Résumé'],
+		['data.unknown', 'bytes\0here'],
+	] as const) {
+		const fixture = createNativeArtifactsFixture([{ path, data }])
+		mocks.resolveExistingArtifactSourceRepo.mockResolvedValue(fixture.repo)
+		const result = await readNativeArtifactFilesViewAtCommit({
+			env: {} as Env,
+			repoId: 'repo-1',
+			commit: treeCommit,
+			selectedPath: path,
+		})
+		expect(result).toEqual({
+			kind: 'ok',
+			view: buildPackageFilesView({
+				files: fixture.snapshotRecord,
+				selectedPath: path,
+			}),
+		})
+	}
 })

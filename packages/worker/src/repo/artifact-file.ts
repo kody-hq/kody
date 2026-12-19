@@ -23,6 +23,7 @@ import {
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import {
 	bytesToSnapshotString,
+	classifyPackageFileMedia,
 	snapshotStringToBytes,
 } from '#universal/package-file-media.ts'
 import {
@@ -424,6 +425,26 @@ export type NativeArtifactFilesViewResult =
 	| { kind: 'not-found' }
 	| { kind: 'ok'; view: PackageFilesView | null }
 
+// The workspace already has a tree listing. A file preview needs only the
+// selected entry. Directory views still use the full listing and README rules.
+async function* previewEntries(
+	objects: ArtifactObjectReader,
+	commit: ArtifactsCommitMetadata,
+	selectedPath: string,
+) {
+	const directory = selectedPath.split('/').slice(0, -1).join('/')
+	for await (const item of artifactTreeEntries(objects, commit, {
+		directory,
+	})) {
+		if (item.path !== selectedPath) continue
+		if (item.type === 'tree') {
+			yield* artifactTreeEntries(objects, commit, { recursive: true })
+			return
+		}
+		yield item
+	}
+}
+
 /**
  * Build a plain-repo explorer view from pinned tree metadata and at most one
  * blob read (the selected file or the selected directory's README).
@@ -433,6 +454,8 @@ export async function readNativeArtifactFilesViewAtCommit(input: {
 	repoId: string
 	commit: string
 	selectedPath: string
+	/** File previews can omit unrelated paths. */
+	filePreviewOnly?: boolean
 }): Promise<NativeArtifactFilesViewResult> {
 	const pinned = await resolveNativePinnedCommit(input)
 	if (pinned.kind !== 'ready') return pinned
@@ -443,9 +466,11 @@ export async function readNativeArtifactFilesViewAtCommit(input: {
 	const directoryPrefix = selectedPath === '' ? '' : `${selectedPath}/`
 	let selectedEntry: ArtifactTreeItem | null = null
 	const readmeCandidates = new Map<string, ArtifactTreeItem>()
-	for await (const item of artifactTreeEntries(objects, pinned.commit, {
-		recursive: true,
-	})) {
+	const entries =
+		input.filePreviewOnly && selectedPath
+			? previewEntries(objects, pinned.commit, selectedPath)
+			: artifactTreeEntries(objects, pinned.commit, { recursive: true })
+	for await (const item of entries) {
 		if (!isReadableArtifactBlobEntry(item)) continue
 		if (seen.has(item.path)) {
 			throw new Error('Artifacts returned duplicate Git tree entries.')
@@ -469,16 +494,28 @@ export async function readNativeArtifactFilesViewAtCommit(input: {
 		selectedEntry ??
 		(readmePath ? (readmeCandidates.get(readmePath) ?? null) : null)
 	let content: string | null = null
+	let selectedMedia: ReturnType<typeof classifyPackageFileMedia> = null
 	if (contentEntry) {
 		const blob = await readVerifiedArtifactBlob(objects, contentEntry)
-		content = decodeArtifactBlob(
-			new Uint8Array(await blob.arrayBuffer()),
-			contentEntry.path,
-		)
+		// File previews of known binaries only use their kind and size. Keep
+		// the blob check, but skip the byte array and snapshot string copies.
+		if (selectedEntry) {
+			selectedMedia = classifyPackageFileMedia({
+				path: selectedPath,
+				byteLength: blob.size,
+			})
+		}
+		if (!selectedMedia) {
+			content = decodeArtifactBlob(
+				new Uint8Array(await blob.arrayBuffer()),
+				contentEntry.path,
+			)
+		}
 	}
 	const view = buildPackageFilesViewFromPaths({
 		paths,
 		selectedPath,
+		selectedMedia,
 		readContent: (path) => (contentEntry?.path === path ? content : null),
 	})
 	return { kind: 'ok', view }

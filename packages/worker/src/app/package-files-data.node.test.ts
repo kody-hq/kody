@@ -1285,6 +1285,56 @@ test('plain repo UI, raw, and root README use native pinned reads without full-t
 	expect(mockModule.readArtifactFileAtCommit).not.toHaveBeenCalled()
 })
 
+test('only an explicit workspace preview skips collecting the other paths on a plain repo', async () => {
+	const commit = 'e'.repeat(40)
+	publishPlainRepo({ headCommit: commit })
+	mockModule.readArtifactSourceSnapshot.mockResolvedValue(null)
+	const native = mockModule.readNativeArtifactFilesViewAtCommit
+	native.mockClear()
+	mockModule.readArtifactTreeAtCommit.mockClear()
+	const target = {
+		env,
+		username: 'kentcdodds',
+		kodyId: 'notes',
+		selectedPath: 'guide.txt',
+		includeRepoActions: false,
+	}
+	for (const filePreviewOnly of [true, undefined]) {
+		native.mockResolvedValueOnce({
+			kind: 'ok',
+			view: {
+				paths: filePreviewOnly ? ['guide.txt'] : ['README.md', 'guide.txt'],
+				selectedPath: 'guide.txt',
+				kind: 'file',
+				content: 'Guide',
+				contentPath: 'guide.txt',
+				contentKind: 'text',
+				language: 'plaintext',
+				contentByteLength: 5,
+				children: [],
+			},
+		})
+		const page = await loadAccessiblePackageFilesData({
+			...target,
+			request: new Request(
+				'https://example.com/@kentcdodds/notes/tree/main/guide.txt',
+			),
+			...(filePreviewOnly ? { filePreviewOnly: true } : {}),
+		})
+		expect(native.mock.lastCall?.[0].filePreviewOnly).toBe(filePreviewOnly)
+		expect(page).toMatchObject({
+			content: 'Guide',
+			viewedCommit: commit,
+			rawHref: expect.stringContaining('/raw/main/guide.txt'),
+		})
+		expect(page?.paths).toEqual(
+			filePreviewOnly ? ['guide.txt'] : ['README.md', 'guide.txt'],
+		)
+	}
+	expect(native).toHaveBeenCalledTimes(2)
+	expect(mockModule.readArtifactTreeAtCommit).not.toHaveBeenCalled()
+})
+
 test('plain repo native path preserves snapshot precedence and does not fall back to Git on definitive miss, 413, or native failure', async () => {
 	const fullCommit = 'd'.repeat(40)
 	publishPlainRepo({ headCommit: fullCommit })

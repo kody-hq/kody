@@ -656,6 +656,8 @@ export async function loadPlainRepoFilesData(input: {
 	isPrivate: boolean
 	description: string
 	selectedPath: string
+	/** The workspace requests its full path list separately. */
+	filePreviewOnly?: boolean
 	ref?: string
 	serverTiming?: Array<ServerTimingEntry>
 	viewerIsOwner?: boolean
@@ -710,6 +712,7 @@ export async function loadPlainRepoFilesData(input: {
 				repoId: source.repo_id,
 				commit: resolved.commit,
 				selectedPath: input.selectedPath,
+				filePreviewOnly: input.filePreviewOnly,
 			})
 			if (nativeView.kind === 'ok') {
 				view = nativeView.view
@@ -809,6 +812,8 @@ export async function loadAccessiblePackageFilesData(input: {
 	username: string
 	kodyId: string
 	selectedPath: string
+	/** The workspace requests its full path list separately. */
+	filePreviewOnly?: boolean
 	ref?: string
 	serverTiming?: Array<ServerTimingEntry>
 	/** Org whose community installs badge the fork control (`?org=`). */
@@ -878,6 +883,7 @@ export async function loadAccessiblePackageFilesData(input: {
 			isPrivate: page.ownerPackage.isPrivate,
 			description: page.ownerPackage.description,
 			selectedPath: input.selectedPath,
+			filePreviewOnly: input.filePreviewOnly,
 			ref: input.ref,
 			serverTiming: input.serverTiming,
 			viewerIsOwner: page.viewerIsOwner,
