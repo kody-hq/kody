@@ -66,7 +66,9 @@ function createLoadedPackage(input: {
 function resolveDependencies(input: {
 	env?: Env
 	entrySource: string
-	loadedPackages: Map<string, ReturnType<typeof createLoadedPackage>>
+	loadedPackages: NonNullable<
+		Parameters<typeof resolveKodyDependenciesForEntryPoint>[0]['loadedPackages']
+	>
 }) {
 	return resolveKodyDependenciesForEntryPoint({
 		env: input.env ?? ({} as Env),

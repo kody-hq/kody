@@ -236,11 +236,11 @@ function throwRebuildFailure(input: {
 }
 
 export class UploadedBuildRejection extends UserCodeError {
-	constructor(
-		message: string,
-		readonly reason: string,
-	) {
+	readonly reason: string
+
+	constructor(message: string, reason: string) {
 		super(message)
+		this.reason = reason
 	}
 }
 
