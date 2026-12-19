@@ -4,6 +4,7 @@ import { CredentialRequestRefusedError } from './credential-request.ts'
 import { sealToRecipientPublicKey } from './sealed-box.ts'
 
 const maxBodyBytes = 256 * 1024
+const maxBodyPlacementEndpoints = 16
 const forbiddenKeys = new Set(['__proto__', 'constructor', 'prototype'])
 const fieldName = z
 	.string()
@@ -33,6 +34,14 @@ export function isCanonicalEndpoint(endpoint: string) {
 	}
 }
 
+const canonicalEndpoint = z
+	.string()
+	.max(2000)
+	.refine(
+		isCanonicalEndpoint,
+		'Use a canonical HTTPS endpoint without user info, query, fragment, or encoded or double-slash path segments.',
+	)
+
 function overlaps(left: FieldPath, right: FieldPath): boolean {
 	return left.length <= right.length
 		? left.every((key, index) => key === right[index])
@@ -43,13 +52,19 @@ export const bodyPlacementSchema = z
 	.strictObject({
 		kind: z.literal('body'),
 		packageId: z.string().min(1).max(100),
-		endpoint: z
-			.string()
-			.max(2000)
+		endpoint: canonicalEndpoint
+			.optional()
+			.describe('One approved HTTPS endpoint. Omit when using endpoints.'),
+		endpoints: z
+			.array(canonicalEndpoint)
+			.min(1)
+			.max(maxBodyPlacementEndpoints)
 			.refine(
-				isCanonicalEndpoint,
-				'Use a canonical HTTPS endpoint without user info, query, fragment, or encoded path segments.',
-			),
+				(endpoints) => new Set(endpoints).size === endpoints.length,
+				'Use distinct approved endpoints.',
+			)
+			.optional()
+			.describe('Exact approved HTTPS endpoints. Omit when using endpoint.'),
 		method: z.enum(['POST', 'PUT', 'PATCH', 'DELETE']),
 		mediaType: z.literal('application/json'),
 		fields: z.array(fieldPath).min(1).max(16),
@@ -84,6 +99,15 @@ export const bodyPlacementSchema = z
 			.default({ format: 'plaintext' }),
 	})
 	.superRefine((placement, ctx) => {
+		if (
+			(placement.endpoint === undefined) ===
+			(placement.endpoints === undefined)
+		) {
+			ctx.addIssue({
+				code: 'custom',
+				message: 'Specify either endpoint or endpoints, but not both.',
+			})
+		}
 		const writes = [...placement.fields]
 		if (placement.output.format === 'sealed-box-base64') {
 			writes.push(placement.output.keyIdField)
@@ -121,6 +145,14 @@ export const bodyPlacementSchema = z
 	})
 
 export type BodyPlacement = z.infer<typeof bodyPlacementSchema>
+
+export function approvedBodyEndpoints(
+	placement: BodyPlacement,
+): ReadonlyArray<string> {
+	if (placement.endpoint === undefined) return placement.endpoints ?? []
+	return placement.endpoints === undefined ? [placement.endpoint] : []
+}
+
 type JsonObject = Record<string, unknown>
 
 function refuse(message: string): never {
@@ -262,7 +294,6 @@ export async function prepareBodyPlacements(
 		!placement ||
 		placements.some(
 			(entry) =>
-				entry.endpoint !== placement.endpoint ||
 				entry.method !== placement.method ||
 				JSON.stringify(entry.graphql) !== JSON.stringify(placement.graphql),
 		)
@@ -270,7 +301,9 @@ export async function prepareBodyPlacements(
 		refuse('Body placements must agree on the approved request and operation.')
 	}
 	if (
-		request.url !== placement.endpoint ||
+		placements.some(
+			(entry) => !approvedBodyEndpoints(entry).includes(request.url),
+		) ||
 		request.method !== placement.method ||
 		!hasJsonMediaType(request)
 	) {

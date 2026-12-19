@@ -194,6 +194,10 @@ Write on the Key. This is separate from its allowed hosts and **Fill placement**
 [client resolver](../../packages/worker/src/credentials/client-resolver.ts) also
 checks the placement for approved body or path fields.
 
+If several endpoints use the same JSON body field, method, and package, set
+`endpoints` instead of `endpoint` on a body profile. List each exact HTTPS URL
+that may receive the Key. Keep each host on the Key's allowed hosts list.
+
 For org Keys,
 `kody api credentialPlacementApprovalLink --params '{"name":"partnerKey","parts":["body"],"hosts":["api.example.com"]}'`
 returns a review link. The placement handler requires Write. A

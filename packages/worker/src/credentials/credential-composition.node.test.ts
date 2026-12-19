@@ -26,6 +26,63 @@ const webhook = {
 	sites: [pathSite, headerSite],
 }
 
+test('a composition body site must pin only the composition endpoint', async () => {
+	const alternate = `${endpoint}/other`
+	const bodySite = (
+		destination: { endpoint: string } | { endpoints: Array<string> },
+	) => ({
+		kind: 'body',
+		credentialId: 'two',
+		placement: {
+			kind: 'body',
+			packageId: target.packageId,
+			method: target.method,
+			mediaType: 'application/json',
+			fields: [['token']],
+			...destination,
+		},
+	})
+	const profile = (destination: Parameters<typeof bodySite>[0]) => ({
+		...target,
+		sites: [headerSite, bodySite(destination)],
+	})
+	expect(
+		credentialCompositionSchema.safeParse(profile({ endpoint })).success,
+	).toBe(true)
+	const approved = credentialCompositionSchema.parse(
+		profile({ endpoints: [endpoint] }),
+	)
+	for (const endpoints of [[alternate], [endpoint, alternate]]) {
+		expect(
+			credentialCompositionSchema.safeParse(profile({ endpoints })).success,
+		).toBe(false)
+	}
+	const request = (url: string) =>
+		new Request(url, {
+			method: target.method,
+			headers: { 'content-type': 'application/json' },
+			body: '{}',
+		})
+	const apply = await prepareCredentialComposition(approved, request(endpoint))
+	expect(
+		apply(
+			new Map([
+				['one', 'header-value'],
+				['two', 'body-value'],
+			]),
+		).placement,
+	).toMatchObject({
+		kind: 'composition',
+		url: new URL(endpoint),
+		body: '{"token":"body-value"}',
+	})
+	await expect(
+		prepareCredentialComposition(approved, request(alternate)),
+	).rejects.toMatchObject({
+		code: 'invalid_request',
+	})
+})
+
 test('composition binds exactly one path site to a whole marker segment', () => {
 	expect(credentialCompositionSchema.safeParse(webhook).success).toBe(true)
 	for (const endpoint of [
