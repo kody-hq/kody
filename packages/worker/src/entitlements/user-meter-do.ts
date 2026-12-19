@@ -27,6 +27,10 @@ import {
 	type ExecuteRepeatInput,
 } from './execute-admission-windows.ts'
 import {
+	CapabilityProxyCpuWindow,
+	type CapabilityProxyCpuBudgetStatus,
+} from './capability-proxy-cpu-window.ts'
+import {
 	isDailyEntitlementResource,
 	type DailyEntitlementResource,
 } from '#universal/plans.ts'
@@ -1266,6 +1270,34 @@ class UserMeterBase extends DurableObject<Env> {
 	}
 
 	private readonly executeRepeatWindow = new ExecuteRepeatWindow()
+
+	private readonly capabilityProxyCpuWindow = new CapabilityProxyCpuWindow()
+
+	/**
+	 * Record Cloudflare-measured capability-proxy CPU into this org's rolling
+	 * 60-second window. Held in DO memory: an evicted meter starts fresh
+	 * (fail-open safety net, never a billing counter).
+	 */
+	async recordCapabilityProxyCpu(input: {
+		nowMs: number
+		cpuMs: number
+		limitMs?: number
+		windowMs?: number
+	}): Promise<CapabilityProxyCpuBudgetStatus> {
+		return this.capabilityProxyCpuWindow.record(input)
+	}
+
+	/**
+	 * Read this org's rolling capability-proxy CPU window without adding CPU.
+	 * Used by the half-open circuit-breaker probe after cooldown expires.
+	 */
+	async checkCapabilityProxyCpuBudget(input: {
+		nowMs: number
+		limitMs?: number
+		windowMs?: number
+	}): Promise<CapabilityProxyCpuBudgetStatus> {
+		return this.capabilityProxyCpuWindow.check(input)
+	}
 
 	private checkDailyWindows(input: {
 		resource: DailyEntitlementResource
@@ -2855,6 +2887,19 @@ export type UserMeterRpc = DurableObjectPitrRpc & {
 		checks: Array<WalletGuardCheck>
 		mode?: WalletGuardMode
 	}) => Promise<WalletGuardAdmission>
+	/** Record Cloudflare-measured capability-proxy CPU in the rolling window. */
+	recordCapabilityProxyCpu: (input: {
+		nowMs: number
+		cpuMs: number
+		limitMs?: number
+		windowMs?: number
+	}) => Promise<CapabilityProxyCpuBudgetStatus>
+	/** Read the rolling capability-proxy CPU window without adding CPU. */
+	checkCapabilityProxyCpuBudget: (input: {
+		nowMs: number
+		limitMs?: number
+		windowMs?: number
+	}) => Promise<CapabilityProxyCpuBudgetStatus>
 	/** Cold initialize authoritative state from a caller-provided physical byte count. */
 	initializeStorageBytes: (input: {
 		bytes: number

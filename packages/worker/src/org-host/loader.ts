@@ -3,6 +3,7 @@ import { withLanding } from '../secrets/echo-redaction.ts'
 import { createDynamicWorkerCompatibilityOptions } from '../dynamic-worker-compatibility.ts'
 import { createStableDynamicWorkerId } from '../mcp/dynamic-worker-id.ts'
 import type { JsonAuthFailureRule } from '../integrations/auth-failure-detection-match.ts'
+import type { DynamicWorkerUsageTailProps } from '../usage/dynamic-worker-cpu.ts'
 import type { OrgHost } from './worker.ts'
 import {
 	OrgHostError,
@@ -16,6 +17,15 @@ import {
 } from './telemetry.ts'
 
 declare const __KODY_ORG_HOST_SOURCE__: string
+
+/** Loader id suffix for per-org `org-host` isolates that carry a CPU tail. */
+const orgHostUsageTailLoaderIdSuffix = '-cpu1'
+
+type UsageTailLoopback = {
+	DynamicWorkerUsageTail?: (options: {
+		props: DynamicWorkerUsageTailProps
+	}) => Fetcher
+}
 
 function sanitizeOrgHostResponseStream(
 	response: Response,
@@ -64,12 +74,16 @@ function sanitizeOrgHostResponseStream(
 }
 
 // A separate namespace from tenant code. Never claim a tenant worker-day
-// or attach DynamicWorkerUsageTail to platform work. LOADER caches the
-// factory, so only the immutable org identity can live in its environment.
+// or record dynamic_worker_cpu for platform work; when loopbackExports carries
+// DynamicWorkerUsageTail, attach it with capabilityProxyOrgHost so org-host
+// CPU is attributed to capability_proxy_cpu and the org's proxy CPU budget.
+// LOADER caches the factory, so only the immutable org identity can live in
+// its environment.
 async function loadOrgHost(
 	loader: WorkerLoader,
 	orgId: string,
 	analytics?: AnalyticsEngineDataset,
+	loopbackExports?: UsageTailLoopback,
 ) {
 	if (!orgId) {
 		throw new OrgHostError({ stage: 'identity', kind: 'identity_mismatch' })
@@ -89,10 +103,27 @@ async function loadOrgHost(
 			storageContext: null,
 			workerOptions,
 		})
-		const worker = loader.get('platform-' + id, () => ({
+		const usageTail = loopbackExports?.DynamicWorkerUsageTail
+		const loaderId = usageTail
+			? `platform-${id}${orgHostUsageTailLoaderIdSuffix}`
+			: `platform-${id}`
+		const worker = loader.get(loaderId, () => ({
 			...workerOptions,
 			globalOutbound: null,
 			env: { orgId },
+			...(usageTail
+				? {
+						tails: [
+							usageTail({
+								props: {
+									userId: orgId,
+									workerId: 'org-host',
+									capabilityProxyOrgHost: { route: 'org_host' },
+								},
+							}),
+						],
+					}
+				: {}),
 		}))
 		entry = worker.getEntrypoint<OrgHost>('OrgHost')
 		identityKind = 'rpc_error'
@@ -115,7 +146,6 @@ async function loadOrgHost(
 		if (analytics)
 			recordPlatformHostEvent(analytics, 'identity', identityKind, startedAt)
 	}
-
 	function traceMethod<Args extends Array<unknown>, Result>(
 		method: Exclude<OrgHostStage, 'identity'>,
 		invoke: (...args: Args) => Promise<Result>,
@@ -136,7 +166,6 @@ async function loadOrgHost(
 			}
 		}
 	}
-
 	return {
 		orgId,
 		inspectBatchQueries: traceMethod(
@@ -216,12 +245,13 @@ export function proxyOrgHost(
 	loader: WorkerLoader,
 	orgId: string,
 	analytics?: AnalyticsEngineDataset,
+	loopbackExports?: UsageTailLoopback,
 ) {
 	// Only the origin Vite build serves the HTTP proxy. Sibling builds
 	// also import the registry but do not ship this worker.
 	return typeof __KODY_ORG_HOST_SOURCE__ === 'undefined'
 		? undefined
-		: loadOrgHost(loader, orgId, analytics)
+		: loadOrgHost(loader, orgId, analytics, loopbackExports)
 }
 
 // A capability result (even a Response) must never become the HTTP response.

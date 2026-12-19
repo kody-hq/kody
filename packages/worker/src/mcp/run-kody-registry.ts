@@ -438,6 +438,7 @@ function createPackageSecretTools(input: {
 }
 
 export function createWorkflowTools(input: {
+	loopbackExports?: Cloudflare.Exports
 	localExecuteHop?: true
 	env: Env
 	callerContext: McpCallerContext
@@ -463,6 +464,7 @@ export function createWorkflowTools(input: {
 									input.env.LOADER,
 									userId,
 									input.env.PLATFORM_HOST_EVENTS,
+									input.loopbackExports,
 								)
 								return host?.inspectWorkflowParams(params)
 							},

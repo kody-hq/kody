@@ -172,6 +172,7 @@ export async function authorizeLocalExecutePackageBinding(input: {
 }
 
 export async function createCapabilityProxyPackageHostTools(input: {
+	loopbackExports?: Cloudflare.Exports
 	env: Env
 	callerContext: McpCallerContext
 	waitUntil?: (promise: Promise<unknown>) => void
@@ -203,6 +204,7 @@ export async function createCapabilityProxyPackageHostTools(input: {
 							input.env.LOADER,
 							authorized.userId,
 							input.env.PLATFORM_HOST_EVENTS,
+							input.loopbackExports,
 						)
 						return host?.inspectBatchQueries(queries)
 					},

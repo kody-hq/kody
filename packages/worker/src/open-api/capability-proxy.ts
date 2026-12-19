@@ -380,6 +380,7 @@ async function callKodyPath(input: {
 					ctx.env.LOADER,
 					requireMcpRequest(ctx.callerContext).org.id,
 					ctx.env.PLATFORM_HOST_EVENTS,
+					ctx.loopbackExports,
 				)
 				const response =
 					name === 'authenticatedFetch'
@@ -411,6 +412,7 @@ async function callKodyPath(input: {
 			'pkg_host_tools',
 			() =>
 				createCapabilityProxyPackageHostTools({
+					loopbackExports: ctx.loopbackExports,
 					env: ctx.env,
 					callerContext: ctx.callerContext,
 					waitUntil: ctx.waitUntil,
@@ -459,6 +461,7 @@ async function callKodyPath(input: {
 					ctx.env.LOADER,
 					ctx.callerContext.request.org.id,
 					ctx.env.PLATFORM_HOST_EVENTS,
+					ctx.loopbackExports,
 				)
 			: undefined
 	const loadToolContext = () =>
@@ -479,6 +482,7 @@ async function callKodyPath(input: {
 				...(needsWorkflowPackageContext
 					? {
 							workflowTools: createWorkflowTools({
+								loopbackExports: ctx.loopbackExports,
 								localExecuteHop: true,
 								env: ctx.env,
 								callerContext: ctx.callerContext,
@@ -608,6 +612,7 @@ async function dispatchCapabilityProxyCall(input: {
 	}
 	if (root === 'workflows' && name === 'create' && call.path.length === 2) {
 		const workflowTools = createWorkflowTools({
+			loopbackExports: ctx.loopbackExports,
 			localExecuteHop: true,
 			env: ctx.env,
 			callerContext: ctx.callerContext,
