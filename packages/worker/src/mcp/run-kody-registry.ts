@@ -967,6 +967,8 @@ export async function runModuleWithRegistry(
 	params?: Record<string, unknown>,
 	options?: {
 		executorExports?: typeof workerExports
+		/** Only for Kody-authored orchestration running in the sandbox. */
+		platformCode?: boolean
 		additionalTools?: AdditionalKodyTools
 		packageContext?: PackageContextOptions
 		emailTools?: EmailToolOptions
@@ -1412,6 +1414,8 @@ export async function runBundledModuleWithRegistry(
 	params?: Record<string, unknown>,
 	options?: {
 		executorExports?: typeof workerExports
+		/** Only for Kody-authored orchestration running in the sandbox. */
+		platformCode?: boolean
 		additionalTools?: AdditionalKodyTools
 		packageContext?: PackageContextOptions
 		packageRealtime?: boolean
@@ -2028,6 +2032,7 @@ export async function runBundledModuleWithRegistry(
 		const executor = createExecuteExecutor({
 			env,
 			exports: options?.executorExports ?? workerExports,
+			platformCode: options?.platformCode,
 			timeoutMs: options?.executorTimeoutMs,
 			signal: options?.signal,
 			gatewayProps: {

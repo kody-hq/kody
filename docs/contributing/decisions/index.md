@@ -52,6 +52,9 @@ Add new steering records to the steering list, not a catch-all numbered dump.
 
 ## Steering list
 
+- [0109 — Bill customer-code CPU, never platform CPU](./0109-bill-customer-code-cpu.md)
+  — extends 0051 and 0065 to hosted customer code. Platform work, capability
+  proxy CPU and local runs stay outside the meter.
 - [0108: Host commands from runs that are not the operator's personal work run in an OS sandbox](./0108-host-commands-sandboxed-unless-personal.md)
   Seatbelt or bubblewrap, no VM; `sandboxHostCommands` from Kody; operator-owned
   `sandbox` per named command, `false` logged and audited

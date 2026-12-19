@@ -2,14 +2,24 @@ import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	buildBudgetSpendActorWeights,
+	type BudgetDebit,
+	type BudgetSpendAttributionDailyUnit,
 	type BudgetSpendAttributionInclude,
 } from '#universal/budget-spend-attribution.ts'
+import {
+	addBudgetSpend,
+	type BudgetSpend,
+	type BudgetLedgerSpend,
+} from './budget-ledger-spend.ts'
+import { refineBudgetHours } from '#worker/usage/budget-hour-detail.ts'
+import type { UsageAggregationEnv } from '#worker/usage/aggregate-rollups.ts'
 import { creditDebitMeters, type CreditDebitMeter } from '#universal/credits.ts'
 import {
 	backgroundRunBilledActor,
 	type RequestSource,
 } from '#worker/request-context/request-context.ts'
 import type { TransactionalEmailEnv } from '#worker/email/sender-config.ts'
+import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { sendBudgetHitEmail } from '#worker/billing/org-budget-hit-emails.ts'
 import {
 	readOrgBudgetSettings,
@@ -282,12 +292,6 @@ export function orgBudgetFromGateContext(
 	}
 }
 
-type AttributionSpendShare = {
-	actorUserId: string | null
-	automationSource: string | null
-	weight: number
-}
-
 /**
  * Idempotent org budget MTD sync from committed `credit_ledger_entries`
  * debits. Uses UserMeter `replaceBudgetSpendFromLedger` (absolute replace)
@@ -297,10 +301,12 @@ type AttributionSpendShare = {
  */
 export async function syncOrgBudgetSpendFromCreditLedger(input: {
 	db: D1Database
-	env: UserMeterEnv
+	env: UserMeterEnv & Partial<UsageAggregationEnv>
 	orgId: OwnerId
 	month: string
 	includes?: ReadonlyArray<BudgetSpendAttributionInclude>
+	/** Hosted sweeps supply the split before D1 groups subjects by package. */
+	dailyUnits?: ReadonlyArray<BudgetSpendAttributionDailyUnit>
 	now?: Date
 }): Promise<void> {
 	const now = input.now ?? new Date()
@@ -310,25 +316,53 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 	if (!(await orgBudgetEnforcementAvailable(input.db, input.orgId))) {
 		return
 	}
-	const totalDebited = await sumOrgCreditDebitMicroUsd({
-		db: input.db,
-		orgId: input.orgId,
-		month: input.month,
-	})
-	if (totalDebited <= 0) return
-
-	const shares = await loadBudgetSpendShares({
-		db: input.db,
-		orgId: input.orgId,
-		month: input.month,
-		includes: input.includes,
-	})
-	const totalWeight = shares.reduce((sum, share) => sum + share.weight, 0)
-	const users: Record<string, number> = {}
-	let automation = 0
-	if (totalWeight <= 0 || shares.length === 0) {
-		users[input.orgId] = totalDebited
-	} else {
+	const debits = await loadBudgetDebits(input)
+	if (debits.size === 0) return
+	const dailyUnits = input.dailyUnits ?? (await loadBudgetDailyUnits(input))
+	const byMeter: NonNullable<BudgetLedgerSpend['byMeter']> = {}
+	const totals: BudgetSpend = { users: {}, automation: 0 }
+	let incomplete = false
+	for (const [meter, paid] of debits) {
+		const totalDebited = paid.reduce((sum, debit) => sum + debit.microUsd, 0)
+		const replay = {
+			dailyUnits,
+			meter,
+			include: input.includes?.find((row) => row.meter === meter)?.include ?? 0,
+			debits: paid,
+		}
+		const needsDetail = new Set<string>()
+		let shares = buildBudgetSpendActorWeights({ ...replay, needsDetail })
+		if (input.dailyUnits && needsDetail.size) {
+			const refined = await refineBudgetHours({
+				env: input.env,
+				orgId: input.orgId,
+				dailyUnits,
+				meter,
+				hours: needsDetail,
+			}).catch((error: unknown) => {
+				// Do not let a timing lookup block the other complete meters.
+				reportConsumerWarning('org-budget-hour-detail-failed', {
+					meter,
+					name: error instanceof Error ? error.name : 'unknown',
+				})
+				return null
+			})
+			if (refined)
+				shares = buildBudgetSpendActorWeights({
+					...replay,
+					dailyUnits: refined,
+				})
+		}
+		const totalWeight = shares.reduce((sum, share) => sum + share.weight, 0)
+		if (totalWeight <= 0) {
+			// A missing row is not anonymous usage. Only covered local and
+			// hosted rows can contribute to a verified split.
+			incomplete = true
+			continue
+		}
+		// Normalize each complete meter to its own committed ledger amount.
+		const split: BudgetSpend = { users: {}, automation: 0 }
+		byMeter[meter] = split
 		let allocated = 0
 		for (let index = 0; index < shares.length; index += 1) {
 			const share = shares[index]!
@@ -338,54 +372,72 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 				: Math.floor((totalDebited * share.weight) / totalWeight)
 			allocated += slice
 			if (slice <= 0) continue
-			if (share.automationSource != null) {
-				automation += slice
-			} else if (share.actorUserId != null) {
-				users[share.actorUserId] = (users[share.actorUserId] ?? 0) + slice
-			}
+			addBudgetSpend(split, share.actorUserId, slice)
+			addBudgetSpend(totals, share.actorUserId, slice)
 		}
 	}
 
+	if (!Object.keys(byMeter).length) return
 	const meter = userMeterRpc({ env: input.env, userId: input.orgId })
+	const spend = { month: input.month, ...totals, byMeter }
+	// On a partial replay UserMeter adds the missing meters' last confirmed
+	// shares before raising each counter. A full replay replaces estimates.
 	await withDeadline(
 		{
-			label: 'meter.replace_budget_spend_from_ledger',
+			label: incomplete
+				? 'meter.recompute_budget_spend'
+				: 'meter.replace_budget_spend_from_ledger',
 			timeoutMs: outboundTimeoutMs.durableObject,
 		},
 		() =>
-			meter.replaceBudgetSpendFromLedger({
-				month: input.month,
-				users,
-				automation,
-			}),
+			incomplete
+				? meter.recomputeBudgetSpend(spend)
+				: meter.replaceBudgetSpendFromLedger(spend),
 	)
 }
 
-async function sumOrgCreditDebitMicroUsd(input: {
+/** The ledger key records where a charge began. Progress alone also
+ * includes usage forgiven during wallet creation, top-up and settlement. */
+async function loadBudgetDebits(input: {
 	db: D1Database
 	orgId: OwnerId
 	month: string
-}): Promise<number> {
-	const row = await input.db
+}) {
+	const { results } = await input.db
 		.prepare(
-			`SELECT COALESCE(SUM(-amount_micro_usd), 0) AS total
+			`SELECT id, meter, units, -amount_micro_usd AS micro_usd
 			 FROM credit_ledger_entries
 			 WHERE user_id = ?
 			   AND month = ?
 			   AND kind = 'debit'`,
 		)
 		.bind(input.orgId, input.month)
-		.first<{ total: number }>()
-	const total = Math.floor(Number(row?.total ?? 0))
-	return Number.isFinite(total) && total > 0 ? total : 0
+		.all<{ id: string; meter: string; units: number; micro_usd: number }>()
+	const debits = new Map<CreditDebitMeter, Array<BudgetDebit>>()
+	for (const row of results) {
+		const meter = asCreditDebitMeter(row.meter)
+		if (!meter) continue
+		const from = Number(row.id.slice(row.id.lastIndexOf(':') + 1))
+		if (
+			!Number.isSafeInteger(from) ||
+			from < 0 ||
+			!(row.units > 0) ||
+			!(row.micro_usd > 0)
+		) {
+			throw new Error('Invalid credit debit interval')
+		}
+		const paid = debits.get(meter) ?? []
+		paid.push({ from, to: from + row.units, microUsd: row.micro_usd })
+		debits.set(meter, paid)
+	}
+	return debits
 }
 
-async function loadBudgetSpendShares(input: {
+async function loadBudgetDailyUnits(input: {
 	db: D1Database
 	orgId: OwnerId
 	month: string
-	includes?: ReadonlyArray<BudgetSpendAttributionInclude>
-}): Promise<Array<AttributionSpendShare>> {
+}): Promise<Array<BudgetSpendAttributionDailyUnit>> {
 	const monthPrefix = `${input.month}-`
 	const meterList = creditDebitMeters.map((meter) => `'${meter}'`).join(', ')
 	try {
@@ -428,15 +480,13 @@ async function loadBudgetSpendShares(input: {
 			dailyUnits.push({
 				day: row.day,
 				meter,
-				actorUserId: row.actor_user_id,
+				// Only observed units without a subject belong to the org.
+				actorUserId: row.actor_user_id || input.orgId,
 				automationSource: row.automation_source,
 				units,
 			})
 		}
-		const includes =
-			input.includes ??
-			creditDebitMeters.map((meter) => ({ meter, include: 0 }))
-		return buildBudgetSpendActorWeights({ dailyUnits, includes })
+		return dailyUnits
 	} catch (error) {
 		console.error('org-budget-spend-shares-failed', {
 			orgId: input.orgId,

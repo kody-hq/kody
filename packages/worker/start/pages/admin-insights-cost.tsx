@@ -149,7 +149,8 @@ function renderCostVsPayTable(input: {
 								{formatDynamicWorkerUsd(row.estimatedGrossUsd)}
 								<span css={{ color: colors.textMuted }}>
 									{' '}
-									({formatIntegerNumber(row.uniqueWorkerDays)})
+									({formatIntegerNumber(row.uniqueWorkerDays)} days ·{' '}
+									{formatIntegerNumber(row.customerCodeCpuMs)} CPU-ms)
 								</span>
 							</td>
 							<td css={{ ...tableNumericCellCss, color: colors.textMuted }}>
@@ -218,7 +219,7 @@ export function renderCostVsPay(cost: AdminInsightsDynamicWorkerCost) {
 		<ChartCard
 			id="insight-margin"
 			title="Cost vs pay"
-			sub={`${costVsPayFootnote} Highest unique-worker-day users this month, then risk ranked within each bucket.`}
+			sub={`${costVsPayFootnote} Highest estimated costs this month, then risk ranked within each bucket.`}
 			span={12}
 		>
 			<div

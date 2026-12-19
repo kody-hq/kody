@@ -463,6 +463,26 @@ test('package app request cookies allow own, Host, and Secure cookie prefixes on
 	)
 })
 
+test('a published app dispatch counts once for CPU coverage, even when no tail arrives', async () => {
+	seedFixture()
+	const writeDataPoint = vi.fn()
+	const response = await serveHelloWorld({
+		env: { USAGE_EVENTS: { writeDataPoint } },
+	})
+	expect(response.status).toBe(200)
+	expect(writeDataPoint).toHaveBeenCalledTimes(1)
+	expect(writeDataPoint).toHaveBeenCalledWith(
+		expect.objectContaining({
+			blobs: expect.arrayContaining([
+				'user-1',
+				'package_app_dispatch',
+				'app_fetch',
+			]),
+			doubles: [0, 0, 0, 0, 0],
+		}),
+	)
+})
+
 test('package-app serve filters response cookies and inbound cookies by package id', async () => {
 	const fixture = seedFixture()
 	const prefix = await packageAppCookiePrefix(fixture.savedPackage.id)

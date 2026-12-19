@@ -37,6 +37,7 @@ export const adminUsageMetrics = [
 	'email_received',
 	'dynamic_worker_day',
 	'dynamic_worker_cpu',
+	'customer_code_cpu_ms',
 	'durable_object_gb_seconds',
 	'durable_object_rows_read',
 	'durable_object_platform_rows_read',
@@ -150,11 +151,15 @@ export async function loadAdminUserUsageData(
 	const uniqueWorkerDays =
 		currentMonthUsage.find((row) => row.metric === 'dynamic_worker_day')
 			?.eventCount ?? 0
+	const customerCodeCpuMs =
+		currentMonthUsage.find((entry) => entry.metric === 'customer_code_cpu_ms')
+			?.totalCpuMs ?? 0
 	const durableObjectUsage = currentMonthUsage.find(
 		(row) => row.metric === 'durable_object_gb_seconds',
 	)
 	const costVsPay = toAdminCostVsPay({
 		uniqueWorkerDays,
+		customerCodeCpuMs,
 		stripePlan: row.stripe_plan,
 		stripePriceId: row.stripe_price_id,
 		catalog: resolveStripePriceCatalog(env),
@@ -178,6 +183,7 @@ export async function loadAdminUserUsageData(
 		dynamicWorkerCost: toAdminDynamicWorkerCost(
 			uniqueWorkerDays,
 			includedUniqueWorkerDays,
+			customerCodeCpuMs,
 		),
 		durableObjectDuration: {
 			...toAdminDurableObjectDuration({

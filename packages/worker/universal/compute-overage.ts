@@ -1,5 +1,5 @@
 /**
- * Monthly worker-compute and Durable Object rows-read include math and
+ * Monthly Worker compute, Rows read and CPU time include math and
  * the credits guidance shown next to those meters. Includes live on
  * {@link resolvePlanLimits}; debit rates on `credits.ts`.
  *
@@ -9,12 +9,12 @@
  * ({@link resolvePastIncludeStop}). Accounts without a wallet are not
  * charged, bounded by their hard rate caps.
  *
- * Customer surfaces name these meters “Worker compute” and “Rows read”
- * (never Cloudflare “unique worker day” / UWD jargon). Both meters that
- * debit credits are customer-visible — never debit an invisible meter.
+ * All debit meters are customer-visible. Use their plain-language labels.
  */
 import {
 	creditDebitCostMicroUsd,
+	creditDebitMeters,
+	customerCpuDescription,
 	creditDebitRates,
 	type CreditDebitMeter,
 } from './credits.ts'
@@ -25,6 +25,7 @@ import {
 	type EntitlementLadder,
 	type LimitOverride,
 	type PlanName,
+	type PlanLimits,
 	resolvePlanLimits,
 } from './plans.ts'
 
@@ -58,23 +59,10 @@ const computeIncludeCreditsStatuses = [
 export type ComputeIncludeCreditsStatus =
 	(typeof computeIncludeCreditsStatuses)[number]
 
-const computeOverageWarningResources = [
-	'unique_worker_days',
-	'durable_object_rows_read',
-] as const satisfies ReadonlyArray<CreditDebitMeter>
+export type ComputeOverageWarningResource = CreditDebitMeter
 
-export type ComputeOverageWarningResource =
-	(typeof computeOverageWarningResources)[number]
-
-/**
- * Monthly meters on `/account/usage`, `usageGet`, credits rates, the
- * pricing table, and customer entitlement-warning emails. Debit surfaces
- * must show both so credits never move on an invisible meter.
- */
-export const customerFacingComputeOverageMeters = [
-	'unique_worker_days',
-	'durable_object_rows_read',
-] as const satisfies ReadonlyArray<ComputeOverageWarningResource>
+/** One list for billing, account usage, rate cards, and warnings. */
+export const customerFacingComputeOverageMeters = creditDebitMeters
 
 export function isCustomerFacingComputeMeter(
 	resource: string,
@@ -87,12 +75,14 @@ export function isCustomerFacingComputeMeter(
 export const computeOverageWarningResourceLabels = {
 	unique_worker_days: 'Worker compute',
 	durable_object_rows_read: 'Rows read',
+	customer_code_cpu_ms: 'CPU time (ms)',
 } as const satisfies Record<ComputeOverageWarningResource, string>
 
 /** Unit nouns for counts ("350 worker-compute days", "5,000,000,000 rows read"). */
 export const computeOverageUnitLabels = {
 	unique_worker_days: 'worker-compute days',
 	durable_object_rows_read: 'rows read',
+	customer_code_cpu_ms: 'CPU-ms',
 } as const satisfies Record<ComputeOverageWarningResource, string>
 
 export type ComputeOverageResourceVisibility = {
@@ -123,21 +113,26 @@ export const computeOverageResourceVisibility = {
 			'SQLite rows read by your Durable Object package storage this UTC month.',
 		howToReduce: 'Read less from package storage, cache repeated queries.',
 	},
+	customer_code_cpu_ms: {
+		group: 'monthly',
+		kind: 'counter',
+		whatCounts: customerCpuDescription,
+		howToReduce:
+			'Cache repeated calculations, process smaller batches or run locally with the Kody CLI.',
+	},
 } as const satisfies Record<
 	ComputeOverageWarningResource,
 	ComputeOverageResourceVisibility
 >
 
-export type MonthlyComputeOverage = {
-	includedUniqueWorkerDays: number
-	includedDurableObjectRowsRead: number
-	billableUniqueWorkerDays: number
-	billableDurableObjectRowsRead: number
-	/**
-	 * Cumulative credits cost of this month's usage above the include at
-	 * the debit rates. Only debited from a funded wallet.
-	 */
-	creditsCostMicroUsd: number
+export type MonthlyComputeUsage = Record<CreditDebitMeter, number>
+
+function monthlyIncludes(limits: PlanLimits): MonthlyComputeUsage {
+	return {
+		unique_worker_days: limits.maxUniqueWorkerDaysPerMonth,
+		durable_object_rows_read: limits.maxDurableObjectRowsReadPerMonth,
+		customer_code_cpu_ms: limits.maxDynamicWorkerCpuMsPerMonth,
+	}
 }
 
 function nonNegativeInteger(value: number): number {
@@ -145,39 +140,26 @@ function nonNegativeInteger(value: number): number {
 	return Math.trunc(value)
 }
 
-/** Include-then-credits amounts for one UTC month. */
+/** Include-then-credits amounts for one UTC month. Only funded wallets pay. */
 export function computeMonthlyOverage(input: {
 	plan: PlanName
 	ladder: EntitlementLadder
 	creditWallet: CreditWalletState
-	uniqueWorkerDays: number
-	durableObjectRowsRead: number
-}): MonthlyComputeOverage {
-	const limits = resolvePlanLimits(input.plan, input.ladder, input.creditWallet)
-	const uniqueWorkerDays = nonNegativeInteger(input.uniqueWorkerDays)
-	const durableObjectRowsRead = nonNegativeInteger(input.durableObjectRowsRead)
-	const includedUniqueWorkerDays = limits.maxUniqueWorkerDaysPerMonth
-	const includedDurableObjectRowsRead = limits.maxDurableObjectRowsReadPerMonth
-	const billableUniqueWorkerDays = Math.max(
-		0,
-		uniqueWorkerDays - includedUniqueWorkerDays,
+	usage: MonthlyComputeUsage
+}) {
+	const included = monthlyIncludes(
+		resolvePlanLimits(input.plan, input.ladder, input.creditWallet),
 	)
-	const billableDurableObjectRowsRead = Math.max(
-		0,
-		durableObjectRowsRead - includedDurableObjectRowsRead,
-	)
-	return {
-		includedUniqueWorkerDays,
-		includedDurableObjectRowsRead,
-		billableUniqueWorkerDays,
-		billableDurableObjectRowsRead,
-		creditsCostMicroUsd:
-			creditDebitCostMicroUsd('unique_worker_days', billableUniqueWorkerDays) +
-			creditDebitCostMicroUsd(
-				'durable_object_rows_read',
-				billableDurableObjectRowsRead,
-			),
+	const billable = { ...input.usage }
+	let creditsCostMicroUsd = 0
+	for (const meter of creditDebitMeters) {
+		billable[meter] = Math.max(
+			0,
+			nonNegativeInteger(input.usage[meter]) - included[meter],
+		)
+		creditsCostMicroUsd += creditDebitCostMicroUsd(meter, billable[meter])
 	}
+	return { included, billable, creditsCostMicroUsd }
 }
 
 export type PastIncludeStop = {
@@ -190,39 +172,25 @@ export type PastIncludeStop = {
  * The monthly meter that stops new compute on an empty purchasable-Pro
  * wallet, or `null` when nothing is stopped. Only `empty` stops: a funded
  * wallet pays past the include, and plans without a wallet keep their hard
- * rate caps instead. Worker compute wins when both meters are past.
+ * rate caps instead. Check in rate-card order when several are past.
  *
- * The stop fires past the include, or past an admin override of that
- * monthly cap when one is set (`unique_worker_days_per_month`,
- * `durable_object_rows_read_per_month`). Overrides move only the stop:
- * debits always settle against the plan include
- * ({@link computeMonthlyOverage}).
+ * Admin overrides move only the stop, never the plan include used to
+ * settle funded wallets.
  */
 export function resolvePastIncludeStop(input: {
 	plan: PlanName
 	ladder: EntitlementLadder
 	creditWallet: CreditWalletState
-	uniqueWorkerDays: number
-	durableObjectRowsRead: number
+	usage: MonthlyComputeUsage
 	limitOverrides?: ReadonlyArray<LimitOverride>
 	now?: Date
 }): PastIncludeStop | null {
 	if (input.creditWallet !== 'empty') return null
 	const stopAt = resolvePastIncludeStopLimits(input)
-	const uniqueWorkerDays = nonNegativeInteger(input.uniqueWorkerDays)
-	if (uniqueWorkerDays > stopAt.unique_worker_days) {
-		return {
-			resource: 'unique_worker_days',
-			limit: stopAt.unique_worker_days,
-			current: uniqueWorkerDays,
-		}
-	}
-	const durableObjectRowsRead = nonNegativeInteger(input.durableObjectRowsRead)
-	if (durableObjectRowsRead > stopAt.durable_object_rows_read) {
-		return {
-			resource: 'durable_object_rows_read',
-			limit: stopAt.durable_object_rows_read,
-			current: durableObjectRowsRead,
+	for (const resource of creditDebitMeters) {
+		const current = nonNegativeInteger(input.usage[resource])
+		if (current > stopAt[resource]) {
+			return { resource, limit: stopAt[resource], current }
 		}
 	}
 	return null
@@ -245,10 +213,7 @@ export function resolvePastIncludeStopLimits(input: {
 		input.limitOverrides,
 		input.now,
 	)
-	return {
-		unique_worker_days: stopAt.maxUniqueWorkerDaysPerMonth,
-		durable_object_rows_read: stopAt.maxDurableObjectRowsReadPerMonth,
-	}
+	return monthlyIncludes(stopAt)
 }
 
 export function computeOverageIncludePercent(
@@ -332,6 +297,6 @@ export function buildComputeOverageCreditsGuidance(
 export function warningOffersCredits(resource: string): boolean {
 	return (
 		(creditsUnlockedResources as ReadonlyArray<string>).includes(resource) ||
-		(computeOverageWarningResources as ReadonlyArray<string>).includes(resource)
+		(creditDebitMeters as ReadonlyArray<string>).includes(resource)
 	)
 }

@@ -60,9 +60,11 @@ normal retention prunes it. Payload bodies for inbound webhooks are never stored
 
 Shows p50/p95 CPU and wall time, every cold request, and about 5% of warm
 requests. Match `x-kody-request-id` to samples; CPU is measured after the
-response and is not in `Server-Timing`. Samples are not billed. Retention: seven
-days and newest 5,000 per account. Activity readers see path, status, timings,
-and ID, not bodies, queries, or headers.
+response and is not in `Server-Timing`. The separate
+[CPU meter](../guides/credits-and-usage.md) counts hosted customer code whether
+or not Activity shows a sample. Kody keeps the newest 5,000 samples per account
+for up to seven days. Activity readers see path, status, timings, and ID, not
+bodies, queries, or headers.
 
 ## Ad-hoc `execute` runs are listed
 

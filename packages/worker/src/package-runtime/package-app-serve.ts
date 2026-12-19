@@ -127,6 +127,8 @@ import {
 	createPackageAppCallerContext,
 	prefetchPackageAppBuild,
 } from '#worker/package-runtime/package-app.ts'
+import { recordUsage } from '#worker/usage/record-usage.ts'
+import { billedOrgIdOf } from '@kody-internal/shared/request-context.ts'
 import { prefetchPackageAppUsage } from './package-app-usage-breaker.ts'
 import {
 	tracePackageAppPhase,
@@ -1873,6 +1875,7 @@ async function servePackageAppRequestWithId(input: {
 		}
 	}
 
+	let dispatchOrgId: OwnerId
 	let forwardedRequest: Request
 	let entrypoint: { fetch(request: Request): Promise<Response> }
 	let loaderCallback: { start?: number; end?: number } | undefined
@@ -2286,6 +2289,7 @@ async function servePackageAppRequestWithId(input: {
 				headers: { 'Cache-Control': 'no-store' },
 			})
 		}
+		dispatchOrgId = billedOrgIdOf(appWorker.visit.request, owner.userId)
 		visitNonce = appWorker.visit.nonce
 		lazyVisit = appWorker.visit
 		loaderCallback = appWorker.loaderCallback
@@ -2372,6 +2376,17 @@ async function servePackageAppRequestWithId(input: {
 	try {
 		let fetched: Response
 		try {
+			// An independent dispatch count measures tail coverage. The prewarm
+			// and preview paths never reach this point. No local D1 writes.
+			if (env.USAGE_EVENTS) {
+				await recordUsage(env, {
+					userId: dispatchOrgId,
+					eventType: 'package_app_dispatch',
+					packageId: savedPackage.id,
+					surface: 'app_fetch',
+					outcome: 'success',
+				})
+			}
 			const startedAt = Date.now()
 			fetched = await pushServerTiming(serverTiming, 'entrypoint', () =>
 				tracePackageAppRequestPhase('kody.app.dispatch', requestId, () =>

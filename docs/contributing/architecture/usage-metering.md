@@ -21,9 +21,9 @@ Analytics Engine index and `usage_rollups.user_id`. For Teams it is the **org
 billing id**; for a personal org it equals the owner's stable user id (the
 historical key). Code still names it `userId`.
 
-**Actor attribution** (`actorUserId`, AE `blob10`; empty for Automation) is
-separate: org members share one rollup, split by actor where
-`usage_attribution_daily` is populated.
+**Actor attribution** (`actorUserId`, AE `blob10`) keeps member and automation
+budgets separate inside the shared org wallet. Hourly reconciliation takes the
+split from the same sample that produced the monthly debit totals.
 
 ## The event schema
 
@@ -35,7 +35,9 @@ in `usageEventBlobIndexes` (0-based; AE SQL `blob1` to `blob13`).
 - **Actor defaults:** omitted `actorUserId` and `automationSource` make
   `usageEventBlobs()` default `blob10` to `userId` and leave `blob11` empty.
   Automation runs write `actorUserId: ''` and `automationSource` `''`,
-  `webhook`, `schedule` or `email` (platform `event` automations map to `''`).
+  `webhook`, `schedule` or `email`. Hosted CPU also keeps `event` for subscriber
+  code so the debit reaches the automation budget. Other request-derived events
+  map this source to `''`.
 - **Error name** (`errorName`, `blob13`): a short sanitized token (for example
   `credential_need_undeclared`, `TimeoutError`), never a message, on `error` /
   `caught` outcomes of `package_export`, `package_static_call`, `job_run` and
@@ -63,25 +65,26 @@ in `usageEventBlobIndexes` (0-based; AE SQL `blob1` to `blob13`).
 
 Paths are under `packages/worker/src/`.
 
-| `eventType`                         | Metered unit                                                                                                                                                                                                                                      | Recorded at                                                                                                                                                                                                                                                                                                            | `entityId`                                                                                                                          |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `execute`                           | one MCP execute-tool sandbox evaluation                                                                                                                                                                                                           | `mcp/executor.ts` (`execute`), only when the run surface is execute                                                                                                                                                                                                                                                    | none                                                                                                                                |
-| `package_export`                    | one saved-package bundled-code run                                                                                                                                                                                                                | `mcp/run-kody-registry.ts` (bundled runs with a package context)                                                                                                                                                                                                                                                       | package id                                                                                                                          |
-| `package_static_call`               | call of a statically imported export (function-valued, incl. default). Throws buffer as `error`; host finalize rewrites to `caught` when the run succeeded. Fleet error rate counts only `error`; rollups expose `error_count` and `caught_count` | bundler-stamped sandbox wrapper, validated by `usage/package-static-call-usage.ts` (created and finalized only in `run-kody-registry.ts`)                                                                                                                                                                              | callee package id                                                                                                                   |
-| `job_run`                           | one job execution                                                                                                                                                                                                                                 | `jobs/service.ts` (`executeJobOnce`)                                                                                                                                                                                                                                                                                   | job id                                                                                                                              |
-| `workflow_run`                      | one Cloudflare Workflow run                                                                                                                                                                                                                       | `package-runtime/package-workflows.ts` (`DynamicCallableWorkflow.run`)                                                                                                                                                                                                                                                 | workflow instance id                                                                                                                |
-| `realtime_session`                  | one realtime websocket session, owner-billed, no credit debit                                                                                                                                                                                     | on socket close (`PackageRealtimeSession`)                                                                                                                                                                                                                                                                             | session id                                                                                                                          |
-| `outbound_fetch`                    | one outbound fetch through the gateway                                                                                                                                                                                                            | `mcp/fetch-gateway.ts` (`KodyFetchGateway.fetch`)                                                                                                                                                                                                                                                                      | request host                                                                                                                        |
-| `email_send`                        | one outbound email send attempt                                                                                                                                                                                                                   | `email/outbound.ts` (`sendOutboundEmail`)                                                                                                                                                                                                                                                                              | email message id                                                                                                                    |
-| `email_received`                    | one inbound receive attempt for a routed inbox                                                                                                                                                                                                    | `email/inbound.ts` (`handleInboundEmail`, after inbox resolution)                                                                                                                                                                                                                                                      | email message id (when stored)                                                                                                      |
-| `dynamic_worker_day`                | first use of a Dynamic Worker id per UTC day                                                                                                                                                                                                      | `mcp/executor.ts` after `createStableDynamicWorkerId` and `package-runtime/package-app.ts` (`APP_LOADER`, stable id); unique via `UserMeter.claimDynamicWorkerDay`; carries `surface` (blob6) and optional `packageId` (blob9)                                                                                         | worker id                                                                                                                           |
-| `dynamic_worker_invoke`             | one LOADER evaluate on the sandbox path. Observe-only                                                                                                                                                                                             | `mcp/executor.ts` after `claimDynamicWorkerDay` on every signed-in sandbox surface; `cacheReuse` `miss` when `created === true`, else `hit`; carries `codeChars`, `paramsChars`, `durationMs`, `surface`, `executeShape`; never worker id, source, params or package names                                             | none                                                                                                                                |
-| `dynamic_worker_cpu`                | one Loader invocation's Cloudflare CPU (`TraceItem.cpuTime` → `cpuMs`, double2; `wallTime` → `durationMs`); zeros recorded so `event_count` measures tail coverage against `dynamic_worker_invoke`. Observe-only                                  | `DynamicWorkerUsageTail` (`usage/dynamic-worker-cpu.ts`) as `WorkerCode.tails` from `createExecuteExecutor` when the loopback export exists; tailed isolates use a `-cpu1` Loader cache id; `outcome` is the platform outcome; not on `APP_LOADER`. In admin rollups, `usageMetricSeries` and insights duration labels | worker id                                                                                                                           |
-| `durable_object_gb_seconds`         | one per-user DO RPC burst (wall `durationMs`; admin converts to GB-s at 128 MB); same-outcome RPCs per request coalesce (`eventCount` = RPCs). Observe-only, never billed, excluded from rankings, pressure selection and usage emails            | `createMeteredDurableObjectStub` on `storageRunnerRpc` when `USAGE_EVENTS` is bound; UserMeter, Mailbox, RunLog and RepoSessionIndex stay unwrapped                                                                                                                                                                    | DO class name                                                                                                                       |
-| `durable_object_rows_read`          | customer StorageRunner rows read: `sqlQuery` cursor `rowsRead`, plus 1 per `getValue` key and per `listValues` entry (including look-ahead); zero skipped                                                                                         | `storageRunnerRpc` (`recordDurableObjectRowsRead`), same burst coalescer (one point per user, class, outcome, packageId); package-owned storage stamps `packageId`, else Ad hoc. Excluded from rankings and pressure; credit debits and include warnings read the rollup                                               | DO class name                                                                                                                       |
-| `durable_object_platform_rows_read` | RunLog rows read (`RunLogSqlStats` cursors), named by `ctx.id.name`                                                                                                                                                                               | `onRowsRead` → `recordDurableObjectPlatformRowsRead`, coalesced; only with `USAGE_EVENTS`. Admin cost visibility only, never include, debit or warning math                                                                                                                                                            | DO class name                                                                                                                       |
-| `api_call`                          | one Open API operation (`api.kody.codes`, MCP `api`, CapabilityProxy hop, local-execute package-graph prep). Observe-only                                                                                                                         | `open-api/invoke.ts` (`invokeApiOperation`), including proxy and package-graph scope failures, plus proxy auth failures from `http-handler` when the token resolves. The capability meters itself; local-execute CPU is never recorded; prep is not `execute`                                                          | operation id or `capability-proxy:<path>`; failures may append `:<ApiErrorCode>` (e.g. `capabilityProxySession:insufficient_scope`) |
-| `git_push`                          | one plain-repo `git-receive-pack`. Observe-only, owner-attributed                                                                                                                                                                                 | smart-HTTP proxy; queue time, wait, depth and attempts feed `adminRepoPushQueueCost` ([fields](../../../packages/worker/src/repo/receive-pack-metrics.ts))                                                                                                                                                             | `queued` (`direct` historically)                                                                                                    |
+| `eventType`                         | Metered unit                                                                                                                                                                                                                                      | Recorded at                                                                                                                                                                                                                                                                | `entityId`                                                                                                                          |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `execute`                           | one MCP execute-tool sandbox evaluation                                                                                                                                                                                                           | `mcp/executor.ts` (`execute`), only when the run surface is execute                                                                                                                                                                                                        | none                                                                                                                                |
+| `package_export`                    | one saved-package bundled-code run                                                                                                                                                                                                                | `mcp/run-kody-registry.ts` (bundled runs with a package context)                                                                                                                                                                                                           | package id                                                                                                                          |
+| `package_static_call`               | call of a statically imported export (function-valued, incl. default). Throws buffer as `error`; host finalize rewrites to `caught` when the run succeeded. Fleet error rate counts only `error`; rollups expose `error_count` and `caught_count` | bundler-stamped sandbox wrapper, validated by `usage/package-static-call-usage.ts` (created and finalized only in `run-kody-registry.ts`)                                                                                                                                  | callee package id                                                                                                                   |
+| `job_run`                           | one job execution                                                                                                                                                                                                                                 | `jobs/service.ts` (`executeJobOnce`)                                                                                                                                                                                                                                       | job id                                                                                                                              |
+| `workflow_run`                      | one Cloudflare Workflow run                                                                                                                                                                                                                       | `package-runtime/package-workflows.ts` (`DynamicCallableWorkflow.run`)                                                                                                                                                                                                     | workflow instance id                                                                                                                |
+| `realtime_session`                  | one realtime websocket session, owner-billed, no credit debit                                                                                                                                                                                     | on socket close (`PackageRealtimeSession`)                                                                                                                                                                                                                                 | session id                                                                                                                          |
+| `outbound_fetch`                    | one outbound fetch through the gateway                                                                                                                                                                                                            | `mcp/fetch-gateway.ts` (`KodyFetchGateway.fetch`)                                                                                                                                                                                                                          | request host                                                                                                                        |
+| `email_send`                        | one outbound email send attempt                                                                                                                                                                                                                   | `email/outbound.ts` (`sendOutboundEmail`)                                                                                                                                                                                                                                  | email message id                                                                                                                    |
+| `email_received`                    | one inbound receive attempt for a routed inbox                                                                                                                                                                                                    | `email/inbound.ts` (`handleInboundEmail`, after inbox resolution)                                                                                                                                                                                                          | email message id (when stored)                                                                                                      |
+| `dynamic_worker_day`                | first use of a Dynamic Worker id per UTC day                                                                                                                                                                                                      | `mcp/executor.ts` after `createStableDynamicWorkerId` and `package-runtime/package-app.ts` (`APP_LOADER`, stable id); unique via `UserMeter.claimDynamicWorkerDay`; carries `surface` (blob6) and optional `packageId` (blob9)                                             | worker id                                                                                                                           |
+| `dynamic_worker_invoke`             | one LOADER evaluate on the sandbox path. Observe-only                                                                                                                                                                                             | `mcp/executor.ts` after `claimDynamicWorkerDay` on every signed-in sandbox surface; `cacheReuse` `miss` when `created === true`, else `hit`; carries `codeChars`, `paramsChars`, `durationMs`, `surface`, `executeShape`; never worker id, source, params or package names | none                                                                                                                                |
+| `package_app_dispatch`              | one published app fetch or realtime hook dispatched, observe-only                                                                                                                                                                                 | The host at dispatch, independent of tail delivery. Excludes prewarm and previews.                                                                                                                                                                                         | package id in blob9                                                                                                                 |
+| `dynamic_worker_cpu`                | Cloudflare `TraceItem.cpuTime` in CPU-ms (double2) for a customer sandbox, app fetch or realtime invocation. Zero counts as a delivered trace.                                                                                                    | `DynamicWorkerUsageTail` on `LOADER` and published `APP_LOADER` code. Trusted surface (blob6) selects the `customer_code_cpu_ms` rollup.                                                                                                                                   | worker id or uncached app package id                                                                                                |
+| `durable_object_gb_seconds`         | one per-user DO RPC burst (wall `durationMs`; admin converts to GB-s at 128 MB); same-outcome RPCs per request coalesce (`eventCount` = RPCs). Observe-only, never billed, excluded from rankings, pressure selection and usage emails            | `createMeteredDurableObjectStub` on `storageRunnerRpc` when `USAGE_EVENTS` is bound; UserMeter, Mailbox, RunLog and RepoSessionIndex stay unwrapped                                                                                                                        | DO class name                                                                                                                       |
+| `durable_object_rows_read`          | customer StorageRunner rows read: `sqlQuery` cursor `rowsRead`, plus 1 per `getValue` key and per `listValues` entry (including look-ahead); zero skipped                                                                                         | `storageRunnerRpc` (`recordDurableObjectRowsRead`), same burst coalescer (one point per user, class, outcome, packageId); package-owned storage stamps `packageId`, else Ad hoc. Excluded from rankings and pressure; credit debits and include warnings read the rollup   | DO class name                                                                                                                       |
+| `durable_object_platform_rows_read` | RunLog rows read (`RunLogSqlStats` cursors), named by `ctx.id.name`                                                                                                                                                                               | `onRowsRead` → `recordDurableObjectPlatformRowsRead`, coalesced; only with `USAGE_EVENTS`. Admin cost visibility only, never include, debit or warning math                                                                                                                | DO class name                                                                                                                       |
+| `api_call`                          | one Open API operation (`api.kody.codes`, MCP `api`, CapabilityProxy hop, local-execute package-graph prep). Observe-only                                                                                                                         | `open-api/invoke.ts` (`invokeApiOperation`), including proxy and package-graph scope failures, plus proxy auth failures from `http-handler` when the token resolves. The capability meters itself; local-execute CPU is never recorded; prep is not `execute`              | operation id or `capability-proxy:<path>`; failures may append `:<ApiErrorCode>` (e.g. `capabilityProxySession:insufficient_scope`) |
+| `git_push`                          | one plain-repo `git-receive-pack`. Observe-only, owner-attributed                                                                                                                                                                                 | smart-HTTP proxy; queue time, wait, depth and attempts feed `adminRepoPushQueueCost` ([fields](../../../packages/worker/src/repo/receive-pack-metrics.ts))                                                                                                                 | `queued` (`direct` historically)                                                                                                    |
 
 - `email_received` meters only mail routed to a known, enabled inbox: stored is
   `success`; unverified-account, size, entitlement and parse rejections are
@@ -232,9 +235,9 @@ Surfaces nest, and each metric answers its own question:
 `PlanLimits.maxUniqueWorkerDaysPerMonth` is the public `/pricing` include; it is
 not in `entitlementResources` and does not replace daily `execute` / `job_run`
 caps or the weekly execute and outbound-fetch windows. `usageGet` and account
-usage report it (and rows read) with `whatCounts` / `howToReduce`, plus a short
-`mechanic` line when pressure is hot (denial or over 80%). Agent docs do not
-repeat the cost model
+usage report it, rows read and CPU time with `whatCounts` / `howToReduce`, plus
+a short `mechanic` line when pressure is hot (denial or over 80%). Agent docs do
+not repeat the cost model
 ([platform efficiency](../../guides/platform-efficiency.md)).
 
 ### Unique worker days by surface
@@ -306,14 +309,20 @@ only `params` reuse one worker id.
 cross-org visits to internal apps carry `RequestContext.billing` (ticket claim
 `bo`). Metering reads `billedOrgIdOf(request, owner)` for `userId` (storage rows
 read and duration, outbound fetch and its quota, package export, static calls,
-email sends); storage events also set `packageAppOwnerOrgId` (`blob16`).
-`dynamic_worker_day` always stays on the owning org. Agent-profile visits
-(`appFetch`, `appOpenLink` sessions) set `packageAppVisitorProfileId` (`blob17`)
-beside `packageAppVisitorUserId`, so Visitors counts the person once and names
-the profiles.
+email sends and request CPU); storage and request CPU events also set
+`packageAppOwnerOrgId` (`blob16`). `dynamic_worker_day` always stays on the
+owning org. Agent-profile visits (`appFetch`, `appOpenLink` sessions) set
+`packageAppVisitorProfileId` (`blob17`) beside `packageAppVisitorUserId`, so
+Visitors counts the person once and names the profiles.
 
 `APP_LOADER` records UWD only with a stable id (`app_fetch` / `app_realtime`),
-never `dynamic_worker_invoke`; one-off `APP_LOADER.load()` records nothing.
+never `dynamic_worker_invoke`. Both cached and one-off loads meter customer CPU.
+The tail reads the host-issued visit ticket from the original fetch trace and
+verifies its signature, package and owner without reopening the visit. A bad
+ticket leaves the observation unclassified. Public and anonymous requests and
+realtime hooks stay with the publisher. Anonymous and executor-only tickets
+never name a visitor in CPU attribution. The latter only identifies a credential
+supplier.
 
 ### LOADER worker identity
 
@@ -339,10 +348,11 @@ snapshots and cold and warm request times.
 `createStableDynamicWorkerId` (`mcp/dynamic-worker-id.ts`) hashes:
 `dynamicWorkerCacheKeyVersion` (bump only for executor or identity contract
 changes), `dynamicWorkerRuntimeVersion` (bump only to evict isolates for
-security), the `LOADER` binding name, acting `userId` and `storageContext`,
-compatibility date and flags, main module name, user modules
-(`stripKodyRuntimeModules`), and a minimal main fingerprint (`normalizedCode`,
-sorted provider names, `shadowGlobalThis`), not harness text.
+security), the `LOADER` binding name, acting `userId` and `storageContext`, the
+hosted CPU budget subject (member id or automation source), compatibility date
+and flags, main module name, user modules (`stripKodyRuntimeModules`), and a
+minimal main fingerprint (`normalizedCode`, sorted provider names,
+`shadowGlobalThis`), not harness text.
 
 - **Not in the key** (arrive on `evaluate` RPC): `params`, `packageContext`,
   `timeoutMs`, `timeoutMessage`, `excludedHostname`, live MCP metadata, the
@@ -365,23 +375,48 @@ sorted provider names, `shadowGlobalThis`), not harness text.
   (including `wasm`) and JSON. Functions or symbols throw rather than mint a
   one-off id that would bill every call. Ids stay stable with null `userId` or
   unset `APP_COMMIT_SHA`.
-- **Tails:** metered scripts (origin, platform, runtime) bind `USAGE_EVENTS` and
-  export `DynamicWorkerUsageTail`, so counted ids always load as
-  `${workerId}-cpu1`: one Cloudflare worker per metered id per day. Untailed
-  loads happen only without a user or binding (local, tests).
+- **Tails.** Origin, platform, runtime and the app front export
+  `DynamicWorkerUsageTail`. Changing tail props rotates the Loader suffix
+  independently of the billing id. Cache only identity covered by the Loader
+  key. A warm isolate serves many requests.
 
-**Customer meters** are unique worker days and DO rows read. Above the include,
-the hourly `usage_aggregation` lane (after rollups) debits a funded
-purchasable-Pro wallet (`creditDebitRates`: $0.004 per unique worker day, $0.002
-per million rows read); an empty wallet stops new execute, job and automation
-runs once either include is used. Nobody is invoiced
-([prepaid credits](./entitlements.md#prepaid-credits)). Within one `eventType`
-sums are safe; never across types.
+### Customer-code CPU
 
-Admin converts `dynamic_worker_day` to a **gross** estimate
-(`unique days × $0.002`); the 1,000 included worker-days are account-wide, so
-per-user dollars are not a bill share. Worker ids stay in UserMeter and AE
-`entityId`, never account export.
+[ADR 0109](../decisions/0109-bill-customer-code-cpu.md) restricts CPU billing to
+customer isolates. Sandbox evaluate covers hosted execute, package exports,
+jobs, subscriptions and workflows. Imported functions in one invocation share
+one trace. Kody’s publish wrapper and maintenance runs have no CPU tail. The app
+tail admits fetch and `handleRealtimeEvent`, skipping platform RPCs such as
+`prewarm`. App previews, local execute, the org host and the capability proxy
+contribute no CPU to this meter.
+
+The trusted surface on `dynamic_worker_cpu` is `sandbox`, `app_fetch` or
+`app_realtime`. Only these events roll up as `customer_code_cpu_ms`.
+Unclassified observations stay in the admin-only `dynamic_worker_cpu` bucket,
+including on recomputation. Sum `double2 * _sample_interval` into `total_cpu_ms`
+for usage and daily package attribution. `wallTime` is diagnostic. Count
+zero-CPU deliveries in `event_count` to compare sandbox traces with
+`dynamic_worker_invoke` and app traces with `package_app_dispatch` on each
+surface. Weight both counts by `_sample_interval`. Tails are best effort.
+Activity's sampled app diagnostics are independent of billing.
+
+The host binds sandbox tails to the budget that admitted the run. A different
+member (`blob10`) or automation source (`blob11`) gets a separate warm isolate
+without spending another worker day. Credential, invocation and trigger ids stay
+out of the key. App fetches share a warm isolate across visitors and derive
+attribution from the signed ticket on each request.
+
+The hourly `usage_aggregation` lane debits funded Pro wallets for usage beyond
+each monthly include. Rates are $0.004 per worker day, $0.002 per million rows
+read and $0.04 per million CPU-ms. At $0, going past any include stops new
+compute, including package apps. See
+[prepaid credits](./entitlements.md#prepaid-credits).
+
+Admin gross cost combines unique worker days at
+$0.002 each with hosted
+customer CPU at $0.02 per million CPU-ms. Cloudflare
+includes apply across the account. Worker ids stay in UserMeter and AE
+`entityId` and out of account exports.
 
 ## Sinks
 
@@ -408,16 +443,16 @@ per-user dollars are not a bill share. Worker ids stay in UserMeter and AE
    AE is the sampling-tolerant analysis store. Never enforce on it.
 
 2. **D1 `usage_rollups` (derived).** Key `(user_id, metric, month)` (metric is
-   `eventType`, month UTC `YYYY-MM`); counters `event_count`, `error_count`,
-   `total_duration_ms`, `total_cpu_ms`, `total_bytes`. `kody-jobs` cron forwards
-   to origin `JobsHost`, which runs `aggregateUsageRollups`
-   (`usage/aggregate-rollups.ts`, gated by `shouldRunUsageAggregationCron`)
-   hourly: AE SQL for the current month by billing id and metric, weighted by
-   `_sample_interval`, batch-upserting absolute values (idempotent, not
-   increments).
+   `eventType` except for classified CPU, month UTC `YYYY-MM`), counters
+   `event_count`, `error_count`, `total_duration_ms`, `total_cpu_ms`,
+   `total_bytes`. `kody-jobs` cron forwards to origin `JobsHost`, which runs
+   `aggregateUsageRollups` (`usage/aggregate-rollups.ts`, gated by
+   `shouldRunUsageAggregationCron`) hourly: AE SQL for the current and prior
+   months by billing id and metric, weighted by `_sample_interval`,
+   batch-upserting absolute values (idempotent, not increments).
    - Live-owner guard keeps live users and live orgs (team wallets need a row);
      soft-deleted owners are dropped and their current-month rows removed.
-   - AE retention (~90 days) covers the month; prior months stay untouched.
+   - AE retention (~90 days) covers both months. Older months stay untouched.
    - AE returns HTTP 422 when an `if()` mixes a `doubleN` branch with an Integer
      literal, so fallbacks are `1.0` / `0.0` (`aggregate-rollups.node.test.ts`
      guards it).
@@ -425,15 +460,44 @@ per-user dollars are not a bill share. Worker ids stay in UserMeter and AE
      otherwise no-ops with a debug log.
    - **Local-dev fallback:** without `USAGE_EVENTS`, `recordUsage` upserts
      `usage_rollups` per event.
+   - The scheduled lane holds a 20-minute lease through settlement. Another
+     delivery cannot replace the D1 rollups while the wallet sweep reads them.
+   - The current month's query groups billable events by UTC day, member and
+     automation source before summing them into monthly totals. It keeps UTC
+     hours for meters with prior progress or published usage above the Pro
+     include. This covers a top-up that forgives the previous rollup while
+     aggregation runs. Above 200 org and meter pairs the query groups all
+     billable events by hour to bound SQL size. Neither the member split nor the
+     hour goes in the lane logs.
 
    Rollups are the cheap month-to-date read: one lookup per user, metric and
    month.
 
+   Budget reconciliation walks the shared include once per meter and matches the
+   ledger's paid intervals. On days mixing paid and forgiven overage it uses the
+   hourly split. When several subjects share an hour that crosses a funding
+   change, the first and last observed seconds establish the order of disjoint
+   runs. For overlapping runs the sweep requests event times for just the
+   ambiguous hours of that org and meter. Use `blob5` for finer order only
+   within the observed second. Each subject's units and first and last observed
+   seconds must match the original hourly sample. Zero-CPU events count toward
+   the time range. This lookup cannot change usage or the wallet debit.
+
+   Within a fully paid period, actors share spend in proportion to sampled
+   usage. If order remains ambiguous, detail exceeds 10,000 rows, or a revised
+   sample falls short of a paid interval, discard that meter's partial weights.
+   UserMeter combines the latest verified split for each meter with the others
+   it retained for this UTC month. A partial replay can only raise counters. A
+   complete replay replaces all counters. The local D1 fallback follows the same
+   coverage rule and assigns observed units without a subject to the org.
+
 3. **D1 `usage_attribution_daily`** (`/@<slug>/-/usage` breakdown): daily units
-   per billing id, package and meter, with `actor_user_id` and
-   `automation_source` mirroring `blob10` / `blob11`. Local dev upserts per
-   write; production recomputes in `usage/credit-attribution.ts`. Populate
-   attribution on events (or rely on defaults) so these are not null.
+   per billing id, package and meter. Mixed package rows have no single actor.
+   Production reads package and visitor usage independently. If publisher-paid
+   visitor units exceed the package sample, divide the package's credits among
+   them proportionally. Otherwise leave non-app usage with the package. Visits
+   billed to a different org receive none of the publisher's credits. Local dev
+   reads its daily D1 upserts.
 
 4. **D1 `usage_connection_daily`** (Agents page): daily units per billing id,
    connection (`credential_kind`, `holder_user_id`, `credential_id` from

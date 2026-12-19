@@ -21,6 +21,7 @@ import {
 	packageAppVisitTicketTtlMs,
 	PackageAppVisitTicketError,
 	requestContextFromVisitClaims,
+	readPackageAppCpuAttribution,
 	verifyPackageAppVisitTicket,
 	verifyPackageAppVisitTicketFromRequest,
 	withPackageAppVisitTicket,
@@ -491,6 +492,14 @@ test('an anonymous ticket names nobody, binds one request, and follows the ticke
 	const verify = (ticket: string, against = audience) =>
 		verifyPackageAppVisitTicket({ env: secretEnv, ticket, audience: against })
 	const firstClaims = await verify(first.ticket!)
+	await expect(
+		readPackageAppCpuAttribution({
+			env: secretEnv,
+			ticket: first.ticket!,
+			ownerId: owner.userId,
+			packageId: audience.packageId,
+		}),
+	).resolves.toStrictEqual({ billingOrgId: owner.userId })
 	expect(firstClaims.visitor).toBeNull()
 	expect(firstClaims).not.toHaveProperty('owner')
 	expect(firstClaims.credentialClientBinding).toBe(
@@ -775,6 +784,14 @@ test('an outside-org visitor gets an executor-only ticket that names them withou
 	expect(outsider.ticket).toMatch(/^kvt1\./)
 	expect(outsider.visitor).toBeNull()
 	expect(outsider.request).toBeNull()
+	await expect(
+		readPackageAppCpuAttribution({
+			env: secretEnv,
+			ticket: outsider.ticket!,
+			ownerId: owner.userId,
+			packageId: audience.packageId,
+		}),
+	).resolves.toStrictEqual({ billingOrgId: owner.userId })
 	const claims = await verifyPackageAppVisitTicket({
 		env: secretEnv,
 		ticket: outsider.ticket!,
@@ -917,3 +934,37 @@ function withFlippedSignatureChar(ticket: string) {
 	const replacement = ticket[index] === 'A' ? 'B' : 'A'
 	return `${ticket.slice(0, index)}${replacement}${ticket.slice(index + 1)}`
 }
+
+test('post-response CPU attribution verifies the ticket and the cached app identity without reviving the visit', async () => {
+	resetIsolateState()
+	const minted = await mintFor(visitorA, {
+		billing: { orgId: ownerIdFromStored('visiting-org') },
+	})
+	await endPackageAppVisit(secretEnv.APP_DB, minted.nonce)
+	const input = {
+		env: secretEnv,
+		ticket: minted.ticket,
+		ownerId: owner.userId,
+		packageId: audience.packageId,
+	}
+	await expect(readPackageAppCpuAttribution(input)).resolves.toMatchObject({
+		visitorId: visitorA.userId,
+		billingOrgId: 'visiting-org',
+	})
+	for (const override of [
+		{ ticket: minted.ticket + 'X' },
+		{ ownerId: 'wrong' },
+		{ packageId: 'wrong' },
+	]) {
+		await expect(
+			readPackageAppCpuAttribution({ ...input, ...override }),
+		).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	}
+	await expect(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket: minted.ticket,
+			audience,
+		}),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+})

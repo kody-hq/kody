@@ -48,6 +48,16 @@ const sampleDebitMeters: AccountUsageCreditsWallet['debitMeters'] = [
 		percentOfInclude: 1_200_000_000 / 5_000_000_000,
 		estCreditsMicroUsd: 0,
 	},
+	{
+		meter: 'customer_code_cpu_ms',
+		label: 'CPU time (ms)',
+		unitRateLabel: '$0.04 per million CPU-ms',
+		include: 50_000_000,
+		used: 1_000_000,
+		pastInclude: 0,
+		percentOfInclude: 0.02,
+		estCreditsMicroUsd: 0,
+	},
 ]
 
 const pastIncludeFunded = presentIncludedCompute({
@@ -59,6 +69,11 @@ const pastIncludeFunded = presentIncludedCompute({
 			resource: 'durable_object_rows_read',
 			current: 1_200_000_000,
 			include: 5_000_000_000,
+		},
+		{
+			resource: 'customer_code_cpu_ms',
+			current: 1_000_000,
+			include: 50_000_000,
 		},
 	],
 })
@@ -103,6 +118,13 @@ function wallet(
 				amountMicroUsd: 25_000_000,
 				description: 'Top-up',
 				createdAt: '2026-09-20T10:00:00.000Z',
+			},
+			{
+				id: 'small-cpu-debit',
+				kind: 'debit',
+				amountMicroUsd: -1,
+				description: 'CPU time · 25 ms',
+				createdAt: '2026-09-21T11:00:00.000Z',
 			},
 			{
 				id: 'entry-2',
@@ -239,6 +261,11 @@ test('Pro Usage renders the wallet, rate card, and credit history while plan lim
 			'@media (max-width: 640px)',
 			'$0.004 per worker-compute day',
 			'$0.002 per million rows read',
+			'$0.04 per million CPU-ms',
+			'data-credits-debit-meter="customer_code_cpu_ms"',
+			'data-included-compute-meter="customer_code_cpu_ms"',
+			'1,000,000 of 50,000,000 CPU-ms included',
+			'Waiting for I/O, local execution',
 			'Monthly include',
 			'Used this period',
 			'Past include',
@@ -247,6 +274,8 @@ test('Pro Usage renders the wallet, rate card, and credit history while plan lim
 			'$6.58',
 			'+$25.00',
 			'−$6.58',
+			'CPU time · 25 ms',
+			'−$0.000001',
 			'Worker compute (1,645)',
 			'Auto-refill',
 			'Balance at or below $5',

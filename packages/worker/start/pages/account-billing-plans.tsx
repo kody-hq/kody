@@ -65,7 +65,7 @@ const planTiers: Array<{
 		price: '$12/month',
 		annualPrice: '$120/year',
 		description:
-			'More room for jobs, workflows, and daily volume, with a monthly include. Need more? Add prepaid credits.',
+			'More room for jobs and workflows. Prepaid credits cover Worker compute, rows read and hosted CPU time past each monthly include.',
 	},
 ]
 /** Mirrors server rank: free < standard < pro < max. */

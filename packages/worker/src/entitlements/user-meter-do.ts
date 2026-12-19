@@ -30,11 +30,15 @@ import {
 	isDailyEntitlementResource,
 	type DailyEntitlementResource,
 } from '#universal/plans.ts'
+import {
+	rememberBudgetSplits,
+	type BudgetLedgerSpend,
+} from './budget-ledger-spend.ts'
 import { userMeterDailyCounterRetentionDays } from './user-meter-retention.ts'
 
 const metaSchemaVersionKey = 'schema_version'
 /** Bump when initializeSchema DDL changes; warm objects skip DDL. */
-const userMeterSchemaVersion = 17
+const userMeterSchemaVersion = 18
 // How long a completed release is remembered for reset-retry idempotency.
 const writeLeaseReleaseMemoryMs = 60 * 60 * 1000
 /** Leases taken before expiry existed get this long to finish. */
@@ -815,6 +819,16 @@ class UserMeterBase extends DurableObject<Env> {
 			CREATE TABLE IF NOT EXISTS budget_spend_users (
 				user_id TEXT PRIMARY KEY NOT NULL,
 				micro_usd INTEGER NOT NULL
+			)
+		`)
+		// Verified allocations for independent ledger replay (schema v18).
+		this.ctx.storage.sql.exec(`
+			CREATE TABLE IF NOT EXISTS budget_spend_by_meter (
+				month TEXT NOT NULL,
+				meter TEXT NOT NULL,
+				user_id TEXT NOT NULL,
+				micro_usd INTEGER NOT NULL,
+				PRIMARY KEY (meter, user_id)
 			)
 		`)
 		// Admitted hosted execute calls per UTC day (schema v14). The plan cap
@@ -2374,6 +2388,7 @@ class UserMeterBase extends DurableObject<Env> {
 
 	private resetBudgetSpendForMonth(month: string) {
 		const safeMonth = assertUtcMonthKey(month)
+		this.ctx.storage.sql.exec(`DELETE FROM budget_spend_by_meter`)
 		this.ctx.storage.sql.exec(`DELETE FROM budget_spend_users`)
 		this.ctx.storage.sql.exec(
 			`INSERT INTO budget_spend_state (id, month, automation_micro_usd)
@@ -2539,11 +2554,9 @@ class UserMeterBase extends DurableObject<Env> {
 		return { outcome: 'allowed', state: this.readBudgetSpendState(month) }
 	}
 
-	async recomputeBudgetSpend(input: {
-		month: string
-		users: Record<string, number>
-		automation: number
-	}): Promise<UserMeterBudgetSpendState> {
+	async recomputeBudgetSpend(
+		input: BudgetLedgerSpend,
+	): Promise<UserMeterBudgetSpendState> {
 		const month = assertUtcMonthKey(input.month)
 		const stored = this.storedBudgetMonth()
 		// Never let a past-month reconciliation wipe or rewrite live MTD rows.
@@ -2555,8 +2568,12 @@ class UserMeterBase extends DurableObject<Env> {
 			return this.readBudgetSpendState(stored)
 		}
 		this.ensureBudgetMonth(month)
-		const automationTarget = Math.max(0, Math.floor(Number(input.automation)))
 		this.ctx.storage.transactionSync(() => {
+			const verified = rememberBudgetSplits(this.ctx.storage.sql, input, false)
+			const automationTarget = Math.max(
+				0,
+				Math.floor(Number(verified.automation)),
+			)
 			const state = this.readBudgetSpendState(month)
 			if (automationTarget > state.automationMicroUsd) {
 				this.ctx.storage.sql.exec(
@@ -2567,7 +2584,7 @@ class UserMeterBase extends DurableObject<Env> {
 					budgetSpendStateRowId,
 				)
 			}
-			for (const [userId, microUsd] of Object.entries(input.users)) {
+			for (const [userId, microUsd] of Object.entries(verified.users)) {
 				const target = Math.max(0, Math.floor(Number(microUsd)))
 				const current = state.users[userId] ?? 0
 				if (target <= current) continue
@@ -2590,11 +2607,9 @@ class UserMeterBase extends DurableObject<Env> {
 	 * actor rows so weight changes and org-fallback → member handoff cannot
 	 * double-count the same debit.
 	 */
-	async replaceBudgetSpendFromLedger(input: {
-		month: string
-		users: Record<string, number>
-		automation: number
-	}): Promise<UserMeterBudgetSpendState> {
+	async replaceBudgetSpendFromLedger(
+		input: BudgetLedgerSpend,
+	): Promise<UserMeterBudgetSpendState> {
 		const month = assertUtcMonthKey(input.month)
 		const stored = this.storedBudgetMonth()
 		if (stored && month < stored) {
@@ -2610,6 +2625,7 @@ class UserMeterBase extends DurableObject<Env> {
 		// provisional rows from checkBudgetAndRecord(estimatedDelta).
 		// Do not gate on stored totals: estimates can exceed committed debit.
 		this.ctx.storage.transactionSync(() => {
+			rememberBudgetSplits(this.ctx.storage.sql, input, true)
 			this.ctx.storage.sql.exec(`DELETE FROM budget_spend_users`)
 			this.ctx.storage.sql.exec(
 				`UPDATE budget_spend_state
@@ -2937,16 +2953,12 @@ export type UserMeterRpc = DurableObjectPitrRpc & {
 	getBudgetSpend: (input: {
 		month: string
 	}) => Promise<UserMeterBudgetSpendState>
-	recomputeBudgetSpend: (input: {
-		month: string
-		users: Record<string, number>
-		automation: number
-	}) => Promise<UserMeterBudgetSpendState>
-	replaceBudgetSpendFromLedger: (input: {
-		month: string
-		users: Record<string, number>
-		automation: number
-	}) => Promise<UserMeterBudgetSpendState>
+	recomputeBudgetSpend: (
+		input: BudgetLedgerSpend,
+	) => Promise<UserMeterBudgetSpendState>
+	replaceBudgetSpendFromLedger: (
+		input: BudgetLedgerSpend,
+	) => Promise<UserMeterBudgetSpendState>
 	exportCounters: (input: {
 		pageSize?: number
 		startAfter?: string | null

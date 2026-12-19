@@ -10,8 +10,9 @@ category: platform
 
 # Runtime and efficiency
 
-Kody cloud meters unique Dynamic Worker days and rows read. Reuse stable code
-with different inputs to avoid counting a new worker. Runs on your own
+Kody meters Worker compute, rows read and hosted CPU time. See
+[Credits and usage](./credits-and-usage.md) for includes and rates. Reuse stable
+code with different inputs to avoid counting a new worker. Runs on your own
 [execution context](./execution-contexts.md) use zero cloud worker units unless
 they fall back.
 
@@ -34,13 +35,13 @@ it.
 
 ### Usage warnings
 
-Billing contacts on plans with a prepaid credit wallet get emails at 80% and
-100% of the monthly Worker compute and Rows read includes, even when the wallet
-is funded. With credits available, usage past the include draws from the shared
-balance and runs can continue. The 100% email estimates how much additional
-usage the balance covers at each listed meter's rate. With no credits, runs past
-the include stop until credits are added. Plans without a wallet do not get
-monthly compute include emails.
+Billing contacts get emails at 80% and 100% of each monthly include for Worker
+compute, rows read and CPU time, even when the wallet is funded. With credits
+available, usage past the include draws from the shared balance and runs can
+continue. The 100% email estimates how much additional usage the balance covers
+at each listed meter's rate. With no credits, runs past the include stop until
+credits are added. Plans without a wallet do not get monthly compute include
+emails.
 
 The 80% and 100% usage emails and the execute heads-up are on by default. An
 Owner can turn all of them off for an org (personal or team) in **Organization
@@ -60,6 +61,15 @@ lists which connection (MCP agent, Kody CLI, API token, Automation) started the
 most Ad hoc workers (`adHocConnections`). That list counts Worker compute units
 (inside and past the include) for at most the last 14 days of the month.
 
+## CPU time
+
+Each hosted invocation counts the milliseconds your code spends on the CPU. A
+warm worker saves worker days but still uses CPU. Cache repeated calculations
+and use [local execute](./local-execute.md) for one-off work. Time waiting for
+I/O and CPU used by Kody’s platform and capability proxy are excluded. Check
+`customer_code_cpu_ms` in `usageGet` or `customerCodeCpuMs` in the monthly
+`usageTrendGet` series.
+
 ## Rows read
 
 Storage SQL that examines a lot of rows is allowed. Those rows count toward the
@@ -71,7 +81,7 @@ only limits how many rows come back in one response.
 
 ## Surfaces
 
-The same meter is tagged with the surface that minted the isolate:
+The Worker compute meter is tagged with the surface that minted the isolate.
 
 | Surface                      | Typical mint                                |
 | ---------------------------- | ------------------------------------------- |

@@ -27,15 +27,16 @@ import { useServerFn } from '@tanstack/react-start'
 import { requestProCheckout } from '../billing-checkout.ts'
 import {
 	formatCentsForInput,
-	formatSignedMicroUsd,
 	formatWholeDollars,
 	parseDollarsToCents,
 } from '#client/routes/credit-amount-input.ts'
 import { formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import {
 	creditLowBalanceCents,
+	formatLedgerAmount,
 	formatCents,
 	formatMicroUsd,
+	proCreditRatesSummary,
 	validateCreditAutoRefillSettings,
 	validateCreditTopUpCents,
 	type CreditAutoRefillSettings,
@@ -418,6 +419,7 @@ export function AccountUsageCreditsSection(
 				title="Credits"
 				description="Credits are available on Pro. Pro usage past its monthly include runs on prepaid credits and stops when they run out."
 			>
+				<p css={descriptionCss}>{proCreditRatesSummary}</p>
 				{credits.canSwitchToPro ? renderSwitchToProChoices() : null}
 				{credits.canSwitchToPro && props.giftTrialCheckout ? (
 					<p css={descriptionCss}>
@@ -774,7 +776,7 @@ export function AccountUsageCreditsSection(
 													: colors.text,
 										}}
 									>
-										{formatSignedMicroUsd(item.amountMicroUsd)}
+										{formatLedgerAmount(item.amountMicroUsd)}
 									</span>
 									<span
 										css={{

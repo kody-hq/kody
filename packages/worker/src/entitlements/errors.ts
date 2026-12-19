@@ -500,7 +500,7 @@ function creditWalletForStatus(
 
 /**
  * User-facing stop when an empty purchasable-Pro wallet has used up a
- * monthly Worker compute or Rows read include. Enforcement points must not
+ * monthly compute include. Enforcement points must not
  * compose their own messages.
  */
 function buildComputeOverageLimitMessage(

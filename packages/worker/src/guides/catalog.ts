@@ -39,6 +39,7 @@ import packageApps from '../../../../docs/guides/package-apps.md'
 import makingGreatApps from '../../../../docs/guides/making-great-apps.md'
 import packageAppCustomDomains from '../../../../docs/guides/package-app-custom-domains.md'
 import packageLifecycle from '../../../../docs/guides/package-lifecycle.md'
+import creditsAndUsage from '../../../../docs/guides/credits-and-usage.md'
 import platformEfficiency from '../../../../docs/guides/platform-efficiency.md'
 import localExecute from '../../../../docs/guides/local-execute.md'
 import authSetupGit from '../../../../docs/guides/auth-setup-git.md'
@@ -108,6 +109,7 @@ const guideSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'text-your-agent', raw: textYourAgent },
 	{ slug: 'openmuse', raw: openmuse },
 	{ slug: 'triggers', raw: triggers },
+	{ slug: 'credits-and-usage', raw: creditsAndUsage },
 	{ slug: 'platform-efficiency', raw: platformEfficiency },
 	{ slug: 'local-execute', raw: localExecute },
 	{ slug: 'auth-setup-git', raw: authSetupGit },

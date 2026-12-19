@@ -267,7 +267,7 @@ export function renderDashboard(
 						<ChartCard
 							id="insight-activity"
 							title="Platform activity"
-							sub="Monthly event counts across all accounts. Row reads and CPU samples are listed separately below."
+							sub="Monthly event counts across all accounts. Row reads and CPU usage are listed separately below."
 							span={12}
 							legend={
 								<ChartLegend
@@ -293,9 +293,9 @@ export function renderDashboard(
 								xTickEvery={1}
 							/>
 							<details css={{ minWidth: 0 }}>
-								<summary>Monthly row reads and CPU samples</summary>
+								<summary>Monthly row reads and CPU usage</summary>
 								<TableScroller>
-									<Table aria-label="Monthly row reads and CPU samples">
+									<Table aria-label="Monthly row reads and CPU usage">
 										<thead>
 											<tr>
 												<th scope="col">Month</th>
@@ -305,9 +305,7 @@ export function renderDashboard(
 														key={metric}
 														css={tableNumericCellCss}
 													>
-														{metric === 'dynamic_worker_cpu'
-															? 'Dynamic Worker CPU samples'
-															: label}
+														{label}
 													</th>
 												))}
 											</tr>

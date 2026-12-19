@@ -1,8 +1,10 @@
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import {
-	creditDebitCostMicroUsd,
+	creditDebitMeters,
+	createDailyCreditCost,
 	type CreditDebitMeter,
 } from '#universal/credits.ts'
+import { isCustomerFacingComputeMeter } from '#universal/compute-overage.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 
 export type PackageAppSpendResult = {
@@ -77,7 +79,7 @@ export async function packageAppSpendGet(input: {
 			 FROM usage_attribution_daily
 			 WHERE user_id = ? AND package_id = ?
 				AND day >= ? AND day < ?
-				AND meter IN (?, ?)
+				AND meter IN (${creditDebitMeters.map(() => '?').join(', ')})
 			 ORDER BY day, meter`,
 		)
 		.bind(
@@ -85,10 +87,10 @@ export async function packageAppSpendGet(input: {
 			input.packageId,
 			`${month}-01`,
 			`${nextMonth}-01`,
-			'unique_worker_days',
-			'durable_object_rows_read',
+			...creditDebitMeters,
 		)
 		.all<{ day: string; meter: string; units: number }>()
+	const costForDay = createDailyCreditCost([])
 	const byDay = new Map<
 		string,
 		{
@@ -101,15 +103,10 @@ export async function packageAppSpendGet(input: {
 		}
 	>()
 	for (const row of result.results ?? []) {
-		if (
-			row.meter !== 'unique_worker_days' &&
-			row.meter !== 'durable_object_rows_read'
-		) {
-			continue
-		}
-		const meter = row.meter as CreditDebitMeter
+		if (!isCustomerFacingComputeMeter(row.meter)) continue
+		const meter = row.meter
 		const units = Number(row.units) || 0
-		const creditsMicroUsd = creditDebitCostMicroUsd(meter, units)
+		const creditsMicroUsd = costForDay(meter, units)
 		const day = byDay.get(row.day) ?? { creditsMicroUsd: 0, meters: [] }
 		day.creditsMicroUsd += creditsMicroUsd
 		day.meters.push({ meter, units, creditsMicroUsd })

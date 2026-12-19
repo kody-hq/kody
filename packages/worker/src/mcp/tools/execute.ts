@@ -2119,7 +2119,7 @@ async function resolveComputeIncludeHeadsUp(input: {
 			input.callerContext.baseUrl,
 		).toString()
 		const text = formatComputeIncludeHeadsUp({
-			used: usage.uniqueWorkerDays,
+			used: usage.unique_worker_days,
 			include: monthlyIncludeForPreferLocalNudge(entitlement, now),
 			creditWallet: entitlement.creditWallet,
 			usageUrl,
@@ -2187,7 +2187,7 @@ async function resolvePreferLocalExecuteNudges(input: {
 				stableUserId: ownerId,
 				month: preferLocalNudgeMonthKey(now),
 			})
-			monthlyUniqueWorkerDays = usage.uniqueWorkerDays
+			monthlyUniqueWorkerDays = usage.unique_worker_days
 			monthlyInclude = monthlyIncludeForPreferLocalNudge(entitlement, now)
 		} catch (error: unknown) {
 			console.warn('prefer-local-execute-nudge-monthly-read-failed', error)

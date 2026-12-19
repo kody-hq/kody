@@ -344,7 +344,7 @@ const entityExplainerDefinitions = [
 		question: 'What is usage?',
 		paragraphs: [
 			"Usage is how much of this organization's plan you have consumed: stored email, job slots, workflow concurrency, and other finite entitlements.",
-			'On Pro, the Credits section holds the prepaid balance: usage past the monthly include runs on credits and stops when they run out.',
+			'On Pro, credits pay for Worker compute, rows read and hosted CPU time past each monthly include. That usage stops when credits run out.',
 		],
 		learnMore: [
 			{
@@ -357,7 +357,7 @@ const entityExplainerDefinitions = [
 		id: 'credits',
 		question: 'What are credits?',
 		paragraphs: [
-			"Credits are this organization's prepaid balance. On Pro, usage past the monthly include is charged to them and stops when they run out.",
+			"Credits are this organization's prepaid balance. On Pro, they pay for Worker compute, rows read and hosted CPU time past each monthly include. That usage stops when credits run out.",
 			'The ledger lists every credit added (purchases, auto-refills, grants) and every usage charge. Budgets cap how much one person or automation can spend each month.',
 		],
 		learnMore: [
