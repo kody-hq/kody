@@ -117,7 +117,7 @@ export async function registerMcpTasks(input: {
 		const orgId = await readMcpTaskWorkspace(db, grant, taskId)
 		if (!orgId) return
 		const binding = await loadOrgBindingForOrg(db, grant.userId, orgId)
-		if (!binding) return
+		if (!binding?.org.slug) return
 		try {
 			const routed = await resolveMcpCallWorkspace(
 				input.env,
