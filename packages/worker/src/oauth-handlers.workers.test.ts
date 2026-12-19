@@ -270,11 +270,14 @@ async function createDatabase(
 					return statement
 				},
 				async all() {
-					if (query.includes('WITH RECURSIVE chain(')) {
+					const byProfileId = query.includes('WITH RECURSIVE chain(')
+					if (byProfileId || query.includes('FROM profiles')) {
 						const profile = options.profile
 						return {
 							results:
-								profile && bound[0] === profile.id && bound[1] === stableUserId
+								profile &&
+								bound[0] === (byProfileId ? profile.id : stableUserId) &&
+								bound[1] === stableUserId
 									? [
 											{
 												id: profile.id,
@@ -3060,6 +3063,85 @@ test('website authorization uses explicit protocol parameters with the original 
 	expect(result.headers.getSetCookie().length).toBeGreaterThan(0)
 	expect(completion).toHaveBeenCalledTimes(1)
 	expect(await request.json()).toEqual({})
+})
+
+test('a single-org profile can be approved after a fresh max_age=0 sign-in', async () => {
+	const profileId = 'profile-a'
+	const completion = completingWith(
+		'https://example.com/callback?code=profile-ok',
+	)
+	const bindings = createEnv(
+		createHelpers({ completeAuthorization: completion }),
+		await createDatabase('password123', { profile: { id: profileId } }),
+	)
+	const authorizeUrl = new URL(
+		exampleOAuthUrl('authorize', {
+			...baseAuthorizeParams,
+			max_age: '0',
+			nonce: 'fresh-profile',
+		}),
+	)
+	const request = (cookie?: string) =>
+		new Request('https://example.com/_serverFn/decision', {
+			method: 'POST',
+			headers: cookie ? { Cookie: cookie } : undefined,
+		})
+	const credentials = new FormData()
+	for (const [key, value] of Object.entries(approveWithPassword))
+		credentials.set(key, value)
+
+	const signedInAt = Date.now()
+	const clock = vi.spyOn(Date, 'now').mockReturnValue(signedInAt)
+	try {
+		const login = await decideOAuthAuthorization({
+			request: request(),
+			env: bindings,
+			authorizeUrl,
+			formData: credentials,
+		})
+		expect(login.data).toMatchObject({ ok: true, requiresOrgChoice: true })
+		expect(completion).not.toHaveBeenCalled()
+		const cookie = login.headers.getSetCookie()[0]?.split(';')[0]
+		expect(cookie).toBeTruthy()
+		const resume = new URL(login.data.redirectTo!)
+		clock.mockReturnValue(signedInAt + 2_000)
+		const info = await handleAuthorizeInfo(
+			new Request(
+				new URL(resume.search, `${resume.origin}/oauth/authorize-info`),
+				{
+					headers: { ...jsonAccept, Cookie: cookie! },
+				},
+			),
+			bindings,
+		)
+		await expect(info.json()).resolves.toMatchObject({
+			ok: true,
+			requireCredentials: false,
+			orgs: [{ profiles: [{ id: profileId }] }],
+		})
+
+		const approval = new FormData()
+		approval.set('decision', 'approve')
+		approval.set('profile_id', profileId)
+		const result = await decideOAuthAuthorization({
+			request: request(cookie),
+			env: bindings,
+			authorizeUrl: resume,
+			formData: approval,
+		})
+		expect(result.data.ok).toBe(true)
+		expect(completion).toHaveBeenCalledWith(
+			expect.objectContaining({
+				props: expect.objectContaining({
+					profileId,
+					nonce: 'fresh-profile',
+					authTime: Math.floor(signedInAt / 1000),
+				}),
+			}),
+		)
+	} finally {
+		clock.mockRestore()
+	}
 })
 
 test('website authorization rejects foreign context and preserves OIDC gate before reset decisions', async () => {

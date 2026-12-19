@@ -2341,10 +2341,12 @@ export async function decideOAuthAuthorization({
 			isSecureRequest(request),
 		)
 		if (requiresOrgChoiceReload) {
-			const reloadTo = stripLoginFromAuthorizePrompt(authorizeUrl.href)
+			const reloadTo = new URL(stripLoginFromAuthorizePrompt(authorizeUrl.href))
+			// This password sign-in satisfies max_age=0 for the consent round-trip.
+			if (oidcParams.maxAge === 0) reloadTo.searchParams.delete('max_age')
 			const cookieHeaders = createSetCookieHeaders([setCookie])
 			return decisionResult(
-				{ ok: true, redirectTo: reloadTo, requiresOrgChoice: true },
+				{ ok: true, redirectTo: reloadTo.href, requiresOrgChoice: true },
 				{ headers: cookieHeaders },
 			)
 		}
