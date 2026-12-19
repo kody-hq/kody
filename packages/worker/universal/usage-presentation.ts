@@ -406,11 +406,10 @@ export function resolveCreditsAlarm(input: {
 }
 
 /**
- * Monthly Worker compute / Rows read only warrants a customer warning (email
- * or usage-page warning row) when crossing the include would stop runs: an
- * empty purchasable-Pro wallet. Funded wallets keep running on credits (low
- * balance and auto-refill cap have their own emails); Free and other
- * wallet-less plans are never charged or stopped by these meters.
+ * Whether reaching the Worker compute or Rows read include risks stopping
+ * runs. Use this for stop-risk warnings, not include threshold notifications.
+ * Funded wallets keep running on credits; wallet-less plans are never
+ * charged or stopped by these meters.
  */
 export function computeIncludeWarningPutsAccessAtRisk(
 	creditWallet: CreditWalletState,

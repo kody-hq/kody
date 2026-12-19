@@ -9,13 +9,14 @@ import {
 } from '#worker/email/transactional-send-policy.ts'
 import {
 	buildUserEntitlementWarningEmail,
+	type UserEntitlementWarningInclude,
 	type UserEntitlementWarningKind,
 } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { readAdminEntitlementConsumption } from '#worker/admin/entitlement-consumption.ts'
 import { readMonthlyComputeUsage } from '#worker/billing/compute-overage-usage.ts'
+import { readCreditWallet } from '#worker/billing/credit-wallet.ts'
 import {
-	buildComputeOverageHowToReduce,
 	computeOverageIncludePercent,
 	computeOverageResourceVisibility,
 	computeOverageUnitLabels,
@@ -26,11 +27,13 @@ import {
 } from '#universal/compute-overage.ts'
 import {
 	planLimits,
+	resolvePlanLimits,
 	type EntitlementResource,
 	type UserEntitlement,
 } from '#universal/plans.ts'
 import {
 	resolveUserEntitlementFromRow,
+	resolveUserPlanFromRow,
 	userEntitlementColumnsSql,
 	type UserEntitlementRow,
 } from '#worker/entitlements/service.ts'
@@ -39,7 +42,6 @@ import {
 	personalOrgIdSql,
 } from '#worker/orgs/personal-org-sql.ts'
 import { observeOnlyUsageEventTypes } from '#universal/usage-event-types.ts'
-import { computeIncludeWarningPutsAccessAtRisk } from '#universal/usage-presentation.ts'
 import { sendToOrgBillingRecipients } from '#worker/billing/org-billing-emails.ts'
 import { orgCreditsPath, orgUsagePath } from '#universal/org-pages.ts'
 
@@ -56,10 +58,9 @@ const observeOnlyMetricPlaceholders = observeOnlyUsageEventTypes
  * cadence. Failures here must not block the operator events.
  *
  * One email per crossing of 80% or 100% on a specific entitlement or
- * monthly Worker compute / Rows read include. Include crossings only mail
- * when they would stop runs (an empty purchasable-Pro wallet): Free and
- * other wallet-less plans are never charged or stopped by those meters, and
- * funded wallets get the low-balance / auto-refill cap mails instead.
+ * monthly Worker compute / Rows read include. Include crossings mail for
+ * plans with a prepaid credit wallet, whether funded or empty. These notices
+ * are separate from low-balance and auto-refill notices.
  * Staying over the same
  * threshold does not mail again. A later drop below that threshold, then a
  * climb back over it, is a new instance. Same-hour crossings of the same
@@ -93,7 +94,7 @@ const stockSecretThreshold = Math.ceil(planLimits.free.maxSecrets * 0.8)
 
 type WarningCandidate = UserEntitlementRow & {
 	stable_user_id: OwnerId
-	/** Personal org id — owner key for usage, wallets, meters, billing mail. */
+	/** Personal org id: owner key for usage, wallets, meters, billing mail. */
 	org_id: OwnerId
 	email: string
 }
@@ -116,7 +117,7 @@ export type UserEntitlementWarning = {
 	whatCounts?: string
 	howToReduce?: string
 	/** Monthly include (not a hard cap); worded as include used, never >100%. */
-	include?: { unitLabel: string }
+	include?: UserEntitlementWarningInclude
 }
 
 export type UserEntitlementWarningEmailResult =
@@ -226,11 +227,18 @@ async function warnOneUserIfNeeded(input: {
 	if (!kv) return null
 
 	const ownerId = input.user.org_id
+	const { creditsEligible } = resolveUserPlanFromRow(input.user, input.now)
+	const balanceMicroUsd = creditsEligible
+		? readCreditWallet(input.env.APP_DB, ownerId).then(
+				(wallet) => wallet.balanceMicroUsd,
+			)
+		: 0
 	const entitlement = await resolveUserEntitlementFromRow({
 		db: input.env.APP_DB,
 		stableUserId: ownerId,
 		row: input.user,
 		now: input.now,
+		balanceMicroUsd,
 	})
 	const [consumption, computeWarnings] = await Promise.all([
 		readAdminEntitlementConsumption({
@@ -243,6 +251,7 @@ async function warnOneUserIfNeeded(input: {
 			db: input.env.APP_DB,
 			stableUserId: ownerId,
 			entitlement,
+			balanceMicroUsd,
 			now: input.now,
 		}),
 	])
@@ -670,11 +679,11 @@ async function readComputeOverageWarnings(input: {
 	db: D1Database
 	stableUserId: string
 	entitlement: UserEntitlement
+	balanceMicroUsd: number | Promise<number>
 	now: Date
 }): Promise<Array<UserEntitlementWarning>> {
-	if (!computeIncludeWarningPutsAccessAtRisk(input.entitlement.creditWallet)) {
-		return []
-	}
+	const { plan, ladder, creditWallet } = input.entitlement
+	if (creditWallet === 'none') return []
 	const usage = await readMonthlyComputeUsage({
 		db: input.db,
 		stableUserId: input.stableUserId,
@@ -684,27 +693,40 @@ async function readComputeOverageWarnings(input: {
 		unique_worker_days: usage.uniqueWorkerDays,
 		durable_object_rows_read: usage.durableObjectRowsRead,
 	} as const satisfies Record<ComputeOverageWarningResource, number>
-	const includeByResource = resolvePastIncludeStopLimits({
-		...input.entitlement,
-		now: input.now,
-	})
+	const included = resolvePlanLimits(plan, ladder, creditWallet)
+	const includeByResource = {
+		unique_worker_days: included.maxUniqueWorkerDaysPerMonth,
+		durable_object_rows_read: included.maxDurableObjectRowsReadPerMonth,
+	}
+	const stopLimits =
+		creditWallet === 'empty'
+			? resolvePastIncludeStopLimits({ ...input.entitlement, now: input.now })
+			: undefined
+	const balanceMicroUsd = await input.balanceMicroUsd
 	return customerFacingComputeOverageMeters.map((resource) => {
 		const current = currentByResource[resource]
 		const limit = includeByResource[resource]
 		const percentOfLimit = computeOverageIncludePercent(current, limit) ?? 0
+		const visibility = computeOverageResourceVisibility[resource]
+		const stopAt = stopLimits?.[resource] ?? limit
+		const unitLabel = computeOverageUnitLabels[resource]
 		return {
 			resource,
 			label: computeOverageWarningResourceLabels[resource],
 			current,
 			limit,
 			percentOfLimit,
-			whatCounts: computeOverageResourceVisibility[resource].whatCounts,
-			include: { unitLabel: computeOverageUnitLabels[resource] },
-			howToReduce: buildComputeOverageHowToReduce(
-				resource,
-				input.entitlement.plan,
-				input.entitlement.creditWallet,
-			),
+			whatCounts: visibility.whatCounts,
+			include:
+				creditWallet === 'funded'
+					? { creditWallet, resource, unitLabel, balanceMicroUsd }
+					: {
+							creditWallet,
+							resource,
+							unitLabel,
+							adjustedStopLimit: stopAt !== limit ? stopAt : undefined,
+						},
+			howToReduce: visibility.howToReduce,
 		}
 	})
 }
