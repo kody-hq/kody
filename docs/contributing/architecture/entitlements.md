@@ -342,17 +342,19 @@ the caller. Account usage, `usageGet` and Waiting use one
 
 **Usage page and warnings.** `/@<slug>/-/usage` shows activity first, included
 compute capped at 100% with past-include usage as dollars, and one credits alarm
-only when access is at risk (`universal/usage-presentation.ts`).
-`/account/usage` and `/account/credits` redirect to the personal org. The hourly
-lane:
+only when access is at risk (`universal/usage-presentation.ts`). The `usageGet`
+warning rows are also scoped to stop risk
+(`computeIncludeWarningPutsAccessAtRisk`: empty Pro wallet). `/account/usage`
+and `/account/credits` redirect to the personal org. The hourly lane:
 
-- mails 80% and 100% include warnings only when crossing would stop runs
-  (`computeIncludeWarningPutsAccessAtRisk`: empty purchasable-Pro wallet).
+- mails 80% and 100% monthly compute include warnings for funded and empty
+  wallets. Compute claims are scoped to the UTC month and do not change when the
+  wallet runs out. These warnings are separate from low-balance notices.
 - mails entitlement warnings once per crossing per resource (KV
   `entitlement-warning-user:v3`; daily keys add the UTC day, stock claims have a
   30-day refreshed TTL). The execute claim that lands on 80% or 100% mails
-  immediately (`sendEntitlementWarningNow`) and writes the same claim. No user
-  opt-out.
+  immediately (`sendEntitlementWarningNow`) and writes the same claim.
+  Organization owners can turn off usage warnings in Organization settings.
 - emits `fleet.entitlement.crossed` to admin packages (KV
   `fleet-entitlement-crossing:v1`) scored on the effective plan, except
   `email_receives_per_day`, which uses the base plan like inbound enforcement.
