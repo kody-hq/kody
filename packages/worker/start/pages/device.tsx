@@ -274,7 +274,7 @@ function ConsentCard(props: {
 							? `${request.clientName} gets full access in @${orgSlug}.`
 							: single
 								? `${request.clientName} gets full access in one workspace.`
-								: `${request.clientName} gets full access, at your role in each workspace.`}
+								: `${request.clientName} gets your level of access in each workspace.`}
 				</p>
 				<div css={codeMatchCss}>
 					<span css={fieldLabelCss}>Code on your device</span>

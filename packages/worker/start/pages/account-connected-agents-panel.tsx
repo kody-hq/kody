@@ -242,12 +242,19 @@ export function useAccountConnectedAgents(
 															>
 																{connectedAgentScopeLabels(agent, orgSlug).map(
 																	(scope) => (
-																		<Badge key={scope}>{scope}</Badge>
+																		<Badge key={scope} css={connectionBadgeCss}>
+																			{scope}
+																		</Badge>
 																	),
 																)}
 																{connectedAgentProfileLabels(agent).map(
 																	(profile) => (
-																		<Badge key={profile}>{profile}</Badge>
+																		<Badge
+																			key={profile}
+																			css={connectionBadgeCss}
+																		>
+																			{profile}
+																		</Badge>
 																	),
 																)}
 															</div>
@@ -566,6 +573,12 @@ const connectionRowCss: CSSObject = {
 	alignItems: 'start',
 	gap: spacing.md,
 	paddingInlineStart: spacing.lg,
+}
+
+const connectionBadgeCss: CSSObject = {
+	maxWidth: '100%',
+	whiteSpace: 'normal',
+	overflowWrap: 'anywhere',
 }
 
 const tokenRowCss: CSSObject = {

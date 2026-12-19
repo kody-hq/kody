@@ -102,14 +102,29 @@ export function AllConsentWorkspaces(props: {
 				{props.included.length} workspaces included · {props.excluded.length}{' '}
 				excluded
 			</summary>
-			<p>Included workspaces</p>
-			<ConsentWorkspaceList orgs={props.included} />
-			{props.excluded.length > 0 ? (
-				<>
-					<p>Require a dedicated connection</p>
-					<ConsentWorkspaceList orgs={props.excluded} />
-				</>
-			) : null}
+			<div
+				css={{
+					display: 'grid',
+					gap: spacing.sm,
+					gridTemplateColumns: props.excluded.length
+						? 'repeat(2, minmax(0, 1fr))'
+						: undefined,
+					'@media (max-width: 30rem)': {
+						gridTemplateColumns: 'minmax(0, 1fr)',
+					},
+				}}
+			>
+				<div>
+					<p>Included workspaces</p>
+					<ConsentWorkspaceList orgs={props.included} />
+				</div>
+				{props.excluded.length > 0 ? (
+					<div>
+						<p>Require a dedicated connection</p>
+						<ConsentWorkspaceList orgs={props.excluded} />
+					</div>
+				) : null}
+			</div>
 		</details>
 	)
 }
