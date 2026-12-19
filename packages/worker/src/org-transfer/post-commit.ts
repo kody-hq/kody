@@ -1,6 +1,7 @@
 import { toJobView } from '@kody-internal/shared/jobs/schedule.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { invalidateCommunityPublicCache } from '#worker/app/data-cache.ts'
+import { deleteUnreferencedUserLogo } from '#worker/community/user-logo.ts'
 import { syncJobManagerAlarm } from '#worker/jobs/manager-client.ts'
 import { deleteEntitySourceWithArtifacts } from '#worker/repo/entity-source-cleanup.ts'
 import { mcpClientHubTransferStub } from '#worker/mcp-client/hub-transfer.ts'
@@ -54,7 +55,6 @@ export async function runOrgTransferPostCommit(input: {
 	 * lazy cache fill instead of running in the apply request.
 	 */
 	scoped?: boolean
-	stagedStorage?: boolean
 }): Promise<OrgTransferPostCommitResult> {
 	const { env, plan } = input
 	const fromId = plan.from.id
@@ -77,11 +77,7 @@ export async function runOrgTransferPostCommit(input: {
 		leftovers = await countOrgTransferLeftovers({ db: env.APP_DB, plan })
 	})
 
-	for (const copy of input.stagedStorage ? [] : plan.storageCopies) {
-		await step(`clear source storage ${copy.storageId}`, () =>
-			clearOwnerStorage({ env, userId: fromId, storageId: copy.storageId }),
-		)
-	}
+	// The transfer journal alone releases held buckets and clears the old copy.
 	const sourceHub = mcpClientHubTransferStub({ env, userId: fromId })
 	const targetHub = mcpClientHubTransferStub({ env, userId: toId })
 	// Close the source connection before dialing the target, so only one hub
@@ -124,10 +120,12 @@ export async function runOrgTransferPostCommit(input: {
 	}
 	for (const copy of plan.logoCopies) {
 		await step(`delete source logo ${copy.fromKey}`, () =>
-			withDeadline(
-				{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
-				() => env.COMMUNITY_ASSETS.delete(copy.fromKey),
-			),
+			deleteUnreferencedUserLogo({
+				db: env.APP_DB,
+				env,
+				table: copy.table,
+				key: copy.fromKey,
+			}),
 		)
 	}
 	if (input.cleanupOrphans) {

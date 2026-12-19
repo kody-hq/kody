@@ -363,13 +363,15 @@ async function findPreviouslyServedAsset(input: {
 			ownerUserId: input.userId,
 			currentCommit: input.publishedCommit,
 			publicOnly: input.publicHistoryOnly,
+			sourceId: input.sourceId,
 		},
 	)
-	for (const commit of commits) {
+	for (const { publishedCommit, publication } of commits) {
 		const snapshot = await readPublishedSourceSnapshot({
 			env: input.env,
 			sourceId: input.sourceId,
-			publishedCommit: commit,
+			publishedCommit,
+			publication,
 		})
 		if (
 			snapshot?.entityKind !== 'package' ||
@@ -404,7 +406,7 @@ async function findPreviouslyServedAsset(input: {
 		})
 		if (!path) continue
 		const bytes = files[path]
-		if (bytes != null) return { path, content: bytes, commit }
+		if (bytes != null) return { path, content: bytes, commit: publishedCommit }
 	}
 	return null
 }

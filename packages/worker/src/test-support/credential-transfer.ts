@@ -210,23 +210,20 @@ export async function transfer(input: {
 		mode: input.mode,
 		skipOrphans: false,
 		expectedFingerprint: input.expectedFingerprint,
-		scope: {
-			...packageTransferScope({
-				env: {
-					APP_DB: input.db,
-					BUNDLE_ARTIFACTS_KV: kv,
-					CREDENTIAL_USE_CACHE_KV: cacheKv,
-					...cryptoEnv,
-				} as unknown as Env,
-				baseUrl: 'https://kody.test',
-				packageIds: input.packageIds ?? [],
-				credentialIds: input.credentialIds,
-				transferId: `transfer-${crypto.randomUUID()}`,
-				nowMs: input.nowMs,
-				applyGate: input.applyGate,
-			}),
-			freezeStorage: undefined,
-		},
+		scope: packageTransferScope({
+			env: {
+				APP_DB: input.db,
+				BUNDLE_ARTIFACTS_KV: kv,
+				CREDENTIAL_USE_CACHE_KV: cacheKv,
+				...cryptoEnv,
+			} as unknown as Env,
+			baseUrl: 'https://kody.test',
+			packageIds: input.packageIds ?? [],
+			credentialIds: input.credentialIds,
+			transferId: `transfer-${crypto.randomUUID()}`,
+			nowMs: input.nowMs,
+			applyGate: input.applyGate,
+		}),
 	})
 }
 
@@ -331,19 +328,16 @@ export function workflowTransfer(db: D1Database, nowMs?: () => number) {
 			mode: input.mode,
 			skipOrphans: false,
 			expectedFingerprint: input.expectedFingerprint,
-			scope: {
-				...packageTransferScope({
-					env: testEnv(db),
-					baseUrl: 'https://kody.test',
-					packageIds: input.packageIds,
-					credentialIds: input.credentialIds,
-					transferId: input.transferId ?? `transfer-${crypto.randomUUID()}`,
-					nowMs,
-					applyGate: input.applyGate,
-					beforeCommit: input.beforeCommit,
-				}),
-				freezeStorage: undefined,
-			},
+			scope: packageTransferScope({
+				env: testEnv(db),
+				baseUrl: 'https://kody.test',
+				packageIds: input.packageIds,
+				credentialIds: input.credentialIds,
+				transferId: input.transferId ?? `transfer-${crypto.randomUUID()}`,
+				nowMs,
+				applyGate: input.applyGate,
+				beforeCommit: input.beforeCommit,
+			}),
 		})) as never
 }
 

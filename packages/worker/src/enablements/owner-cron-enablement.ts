@@ -16,7 +16,8 @@ import {
 import { packageIdFromJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
 import { jobsData, type JobsDataEnv } from '#worker/jobs/jobs-data.ts'
 import {
-	insertEnablement,
+	buildInsertEnablementStatement,
+	getEnablementById,
 	loadEarliestLiveOwnerId,
 	updateCronEnablerNarrowing,
 } from './repo.ts'
@@ -118,15 +119,28 @@ export async function ensureOwnerCronEnablementForJob(input: {
 		(await resolveOwnerPersonIdForCronEnablement(input.db, input.orgId))
 	if (!enablerUserId) return 'skipped_no_owner'
 
-	if (
-		await ownerHasCronEnablementRow({
-			db: input.db,
+	const { id, statement } = buildInsertEnablementStatement({
+		expectedOffRows: 0,
+		matchCronName: true,
+		db: input.db,
+		enablement: {
 			orgId: String(input.orgId),
-			jobId: input.jobId,
-			jobName: input.jobName,
+			packageId,
+			triggerKind: 'cron',
+			triggerName: input.jobName,
+			instanceId: input.jobId,
 			enablerUserId: String(enablerUserId),
-		})
-	) {
+			...(input.enablerUserId && input.enablerCredential
+				? {
+						enablerScopes: input.enablerCredential.scopes,
+						enablerProfileId: input.enablerCredential.profileId ?? null,
+					}
+				: {}),
+			origin: 'enabled',
+		},
+		now: input.now ?? new Date().toISOString(),
+	})
+	if (!(await statement.run()).meta.changes) {
 		if (
 			input.refreshEnablerCredential &&
 			input.enablerUserId &&
@@ -145,27 +159,14 @@ export async function ensureOwnerCronEnablementForJob(input: {
 		}
 		return 'already_present'
 	}
-
-	const inserted = await insertEnablement({
-		db: input.db,
-		enablement: {
-			orgId: String(input.orgId),
-			packageId,
-			triggerKind: 'cron',
-			triggerName: input.jobName,
-			instanceId: input.jobId,
-			enablerUserId: String(enablerUserId),
-			...(input.enablerUserId && input.enablerCredential
-				? {
-						enablerScopes: input.enablerCredential.scopes,
-						enablerProfileId: input.enablerCredential.profileId ?? null,
-					}
-				: {}),
-			origin: 'enabled',
-		},
-		now: input.now,
-	})
-	await input.onInserted?.(inserted)
+	if (input.onInserted) {
+		const inserted = await getEnablementById({
+			db: input.db,
+			orgId: input.orgId,
+			id,
+		})
+		if (inserted) await input.onInserted(inserted)
+	}
 	return 'inserted'
 }
 

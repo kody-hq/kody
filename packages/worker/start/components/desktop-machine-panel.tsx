@@ -16,7 +16,7 @@ import {
 	useExternalInstanceSync,
 	useResourceLifetime,
 } from '../lib/primitives.ts'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
 import {
 	loadExecutionContextsPage,
@@ -37,6 +37,12 @@ import type {
 } from '../desktop-shell.ts'
 import { oneRunnerCopy, useDesktopMachine } from './desktop-execution.tsx'
 import type { DesktopMenuClaim } from './desktop-machine-menu.ts'
+
+type MachineFeedback = {
+	routingError?: string
+	notice?: string | null
+	logLines?: Array<string>
+}
 
 /** `orgSlug`: the team org this page is for, if not the personal workspace. */
 export function DesktopMachinePanel({
@@ -64,8 +70,10 @@ export function DesktopMachinePanel({
 	const orgSlug = machine?.orgSlug ?? null
 	const loadPage = useServerFn(loadExecutionContextsPage)
 	const daemonAction = useServerFn(runExecutionContextDaemonAction)
+	const client = useQueryClient()
+	const serverKey = ['desktop-machine-server', orgSlug, contextId]
 	const server = useQuery({
-		queryKey: ['desktop-machine-server', orgSlug, contextId],
+		queryKey: serverKey,
 		queryFn: async () => {
 			const page = await loadPage({
 				data: { orgSlug: orgSlug!, contextId: contextId!, search: [] },
@@ -78,15 +86,24 @@ export function DesktopMachinePanel({
 	})
 	const [routingBusy, setRoutingBusy] = useState(false)
 	const routingInFlight = useRef(false)
-	const [routingError, setRoutingError] = useState<string | null>(null)
-	const [notice, setNotice] = useState<string | null>(null)
-	const [logLines, setLogLines] = useState<Array<string> | null>(null)
+	const [feedback, setFeedback] = useState<
+		MachineFeedback & { orgSlug: typeof orgSlug; contextId: typeof contextId }
+	>({ orgSlug, contextId })
+	if (feedback.orgSlug !== orgSlug || feedback.contextId !== contextId)
+		setFeedback({ orgSlug, contextId })
+	const { routingError, notice, logLines } = feedback
 	async function daemon(action: DesktopMachineMenuCommand) {
 		if (!orgSlug || !contextId || routingInFlight.current) return
 		routingInFlight.current = true
 		setRoutingBusy(true)
-		setRoutingError(null)
-		setNotice(null)
+		// Forgetting and reattaching the same registration retires this request.
+		// Keep the command lock until the action and status refresh settle.
+		const pending = { orgSlug, contextId, logLines }
+		setFeedback(pending)
+		const report = (result: MachineFeedback) =>
+			setFeedback((current) =>
+				current === pending ? { ...pending, ...result } : current,
+			)
 		try {
 			const result = (await daemonAction({
 				data: { orgSlug, contextId, action },
@@ -94,14 +111,18 @@ export function DesktopMachinePanel({
 				| { ok: true; message: string | null; lines: Array<string> | null }
 				| { ok: false; message?: string }
 			if (!result.ok)
-				setRoutingError(result.message ?? `Could not ${action} this machine.`)
-			else if (action === 'logs') setLogLines(result.lines ?? [])
-			else if (action === 'update') setNotice(result.message)
+				report({
+					routingError: result.message ?? `Could not ${action} this machine.`,
+				})
+			else if (action === 'logs') report({ logLines: result.lines ?? [] })
+			else if (action === 'update') report({ notice: result.message })
 		} catch (error) {
-			setRoutingError(error instanceof Error ? error.message : String(error))
+			report({
+				routingError: error instanceof Error ? error.message : String(error),
+			})
 		} finally {
 			try {
-				await server.refetch()
+				await client.invalidateQueries({ queryKey: serverKey, exact: true })
 			} finally {
 				routingInFlight.current = false
 				setRoutingBusy(false)

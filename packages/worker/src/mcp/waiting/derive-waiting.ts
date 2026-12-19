@@ -25,7 +25,10 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OAuthGrantListHelpers } from '#worker/oauth-grants.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import { readEntitlementUsageSnapshot } from '#worker/entitlements/usage-snapshot.ts'
-import { getUserEntitlement } from '#worker/entitlements/service.ts'
+import {
+	getUserEntitlement,
+	readPastIncludeStop,
+} from '#worker/entitlements/service.ts'
 import {
 	loadSavedPackageViewerAccess,
 	savedPackageViewerAllows,
@@ -33,6 +36,7 @@ import {
 import { listHeldForApprovalPackages } from '#worker/package-capabilities/held-for-approval.ts'
 import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
 import { listPackageAppProfileReviews } from '#worker/package-runtime/package-app-profile.ts'
+import { packageAppUsageReachesBreakerThreshold } from '#worker/package-runtime/package-app-usage-breaker.ts'
 import { listJoinedIntegrations } from '#worker/integrations/service.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { listEnablementsForOrg } from '#worker/enablements/repo.ts'
@@ -40,6 +44,11 @@ import type { EnablementRecord } from '#worker/enablements/types.ts'
 import { readOfficialDiscordMembershipForUser } from '#worker/discord/guild-membership.ts'
 import { summarizeRunRecords } from '#worker/run-records/service.ts'
 import { accountActivitySummaryWindowMs } from '#universal/account-activity-filters.ts'
+import {
+	accountCreditsPath,
+	computeOverageWarningResourceLabels,
+} from '#universal/compute-overage.ts'
+import { orgUsageCreditsPath } from '#universal/org-pages.ts'
 import {
 	buildWaitingItems,
 	buildWaitingOnboardingItems,
@@ -122,13 +131,14 @@ export async function deriveWaitingItemsForStableUser(input: {
 }): Promise<Array<WaitingItem>> {
 	try {
 		const userRow = await input.env.APP_DB.prepare(
-			`SELECT id, username, email_verified_at FROM users WHERE stable_user_id = ? ${andLiveDeletedAtSql()} LIMIT 1`,
+			`SELECT id, username, email_verified_at, personal_org_id FROM users WHERE stable_user_id = ? ${andLiveDeletedAtSql()} LIMIT 1`,
 		)
 			.bind(input.personId)
 			.first<{
 				id: number
 				username: string
 				email_verified_at: string | null
+				personal_org_id: string
 			}>()
 		if (!userRow) return []
 		// person-keyed (not personal org): agent OAuth grants and similar
@@ -142,8 +152,11 @@ export async function deriveWaitingItemsForStableUser(input: {
 				return null
 			},
 		)
-		const orgSlug = org?.slug?.trim() || (userRow.username?.trim() ?? '')
-		return await deriveWaitingItems({
+		const orgSlug =
+			org?.slug?.trim() ||
+			input.request?.org.slug?.trim() ||
+			(userRow.username?.trim() ?? '')
+		const items = await deriveWaitingItems({
 			env: input.env,
 			user: {
 				userId: userRow.id,
@@ -159,6 +172,13 @@ export async function deriveWaitingItemsForStableUser(input: {
 			now: input.now,
 			waitUntil: input.waitUntil,
 		})
+		if (input.orgId && input.orgId !== userRow.personal_org_id) return items
+		const creditsPath = orgUsageCreditsPath(orgSlug)
+		return items.map((item) =>
+			item.kind === 'entitlement' && item.href === creditsPath
+				? { ...item, href: accountCreditsPath }
+				: item,
+		)
 	} catch (error) {
 		reportHandledError('derive-waiting-items-for-stable-user-read', error)
 		return []
@@ -985,27 +1005,58 @@ async function collectErrorRate(env: Env, userId: OwnerId, now: Date) {
 	}
 }
 
+async function hasSavedPackageApp(db: D1Database, orgId: OwnerId) {
+	try {
+		return Boolean(
+			await db
+				.prepare(
+					`SELECT 1 FROM saved_packages
+					 WHERE user_id = ? AND has_app = 1${andLiveDeletedAtSql()} LIMIT 1`,
+				)
+				.bind(orgId)
+				.first(),
+		)
+	} catch (error) {
+		reportHandledError('collect-waiting-saved-app-read', error)
+		return false
+	}
+}
+
 async function collectEntitlementCaps(
 	env: Env,
 	user: DeriveWaitingUser,
 	now: Date,
 	scheduledJobCount: Promise<number>,
-) {
+): Promise<WaitingSignals['entitlementCaps']> {
 	try {
 		const entitlement = await getUserEntitlement(env.APP_DB, {
 			userId: user.stableUserId,
 			// stableUserId is always an org id, so the plan resolves from its row.
 			email: null,
 		})
-		const snapshot = await readEntitlementUsageSnapshot({
-			db: env.APP_DB,
-			env,
-			usageUserId: user.stableUserId,
-			entitlement,
-			scheduledJobCount,
-			now,
-		})
-		return snapshot.resources
+		const [snapshot, stop] = await Promise.all([
+			readEntitlementUsageSnapshot({
+				db: env.APP_DB,
+				env,
+				usageUserId: user.stableUserId,
+				entitlement,
+				scheduledJobCount,
+				now,
+			}).catch((error: unknown) => {
+				reportHandledError('collect-entitlement-caps-read', error)
+				return null
+			}),
+			readPastIncludeStop({
+				db: env.APP_DB,
+				userId: user.stableUserId,
+				entitlement,
+				now,
+			}).catch((error: unknown) => {
+				reportHandledError('collect-past-include-stop-read', error)
+				return null
+			}),
+		])
+		const caps: WaitingSignals['entitlementCaps'] = (snapshot?.resources ?? [])
 			.filter(
 				(row) =>
 					(row.percentOfLimit != null &&
@@ -1020,6 +1071,18 @@ async function collectEntitlementCaps(
 				resource: row.resource,
 				label: row.label,
 			}))
+		if (
+			stop &&
+			packageAppUsageReachesBreakerThreshold(env, stop) &&
+			(await hasSavedPackageApp(env.APP_DB, user.stableUserId))
+		) {
+			caps.push({
+				resource: stop.resource,
+				label: computeOverageWarningResourceLabels[stop.resource],
+				appsPaused: true,
+			})
+		}
+		return caps
 	} catch (error) {
 		reportHandledError('collect-entitlement-caps-read', error)
 		return []

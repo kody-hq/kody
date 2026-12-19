@@ -89,6 +89,7 @@ type TestUser = {
 	stripe_plan: string | null
 	entitlement_ladder?: string | null
 	stripe_credits_eligible?: number
+	admin_credits_eligible?: number
 }
 
 function freeUser(email: string, id = stableUserId, orgId = id): TestUser {
@@ -525,8 +526,9 @@ test('compute include crossings mail an empty Pro wallet per UTC month, worded a
 		text: string
 	}
 	expect(approaching.text).toContain(
-		"Rows read — 90% of this month's include (4,500,000,000 of 5,000,000,000 rows read).",
+		"Rows read: 90% of this month's include (4,500,000,000 of 5,000,000,000 rows read).",
 	)
+	expect(approaching.text).toContain('With no credits left')
 	expect(store.get(computeKey('2026-07'))).toBe(at(july))
 
 	await sendAt(
@@ -543,7 +545,7 @@ test('compute include crossings mail an empty Pro wallet per UTC month, worded a
 		html: string
 	}
 	expect(reached.text).toContain(
-		"Worker compute — this month's include is used up (3,600 of 350 worker-compute days).",
+		"Worker compute: this month's include is used up (3,600 of 350 worker-compute days).",
 	)
 	expect(reached.text).toContain(
 		'With no credits left, usage beyond your included amount stops.',
@@ -559,16 +561,95 @@ test('compute include crossings mail an empty Pro wallet per UTC month, worded a
 	expect(store.has(computeKey('2026-08'))).toBe(true)
 })
 
-test('Free, funded, and wallet-less plans never get Worker compute or Rows read include emails; Free still gets execute-limit emails', async () => {
+test('funded Pro receives both compute thresholds and wallet exhaustion does not reclaim them', async () => {
+	setConsumption()
+	const { kv, store } = createKv()
+	const grantedPro = {
+		...emptyWalletProUser,
+		plan: 'pro',
+		stripe_plan: null,
+		stripe_credits_eligible: 0,
+		admin_credits_eligible: 1,
+	}
+	const env = (
+		days: number,
+		rows: number,
+		creditBalanceMicroUsd = 20_000_000,
+	) =>
+		createEnv({
+			users: [grantedPro],
+			kv,
+			creditBalanceMicroUsd,
+			rollups: [
+				{ metric: 'dynamic_worker_day', event_count: days },
+				{ metric: 'durable_object_rows_read', event_count: rows },
+			],
+		})
+	const approaching = env(280, 4_000_000_000)
+	const reached = env(350, 5_000_000_000)
+	expect(await sendAt(env(279, 3_999_999_999), '2026-07-25T11:00:00Z')).toEqual(
+		{
+			status: 'no_warnings',
+		},
+	)
+	const approachingAt = '2026-07-25T12:00:00Z'
+	expect(await sendAt(approaching, approachingAt)).toEqual(notified(1, 2))
+	expect(sendCloudflareEmail.mock.calls[0]?.[1]).toMatchObject({
+		subject: "You've reached 80% of monthly included compute",
+		text: expect.stringContaining(
+			'Usage past the include draws from prepaid credits',
+		),
+	})
+	expect(await sendAt(approaching, '2026-07-25T13:00:00Z')).toEqual({
+		status: 'no_warnings',
+	})
+	const reachedAt = '2026-07-25T14:00:00Z'
+	expect(await sendAt(reached, reachedAt)).toEqual(notified(1, 2))
+	const email = sendCloudflareEmail.mock.calls[0]?.[1]
+	expect(email?.subject).toBe("You've reached 100% of monthly included compute")
+	expect(email?.text).toContain(
+		'($20.00) covers an estimated 5,000 additional worker-compute days',
+	)
+	expect(email?.text).toContain(
+		'($20.00) covers an estimated 10,000,000,000 additional rows read',
+	)
+	for (const resource of [
+		'unique_worker_days',
+		'durable_object_rows_read',
+	] as const) {
+		for (const kind of ['approaching', 'reached'] as const) {
+			const key = userEntitlementWarningKvKey({
+				userId: stableUserId,
+				kind,
+				resource,
+				month: '2026-07',
+			})
+			expect(store.has(key)).toBe(true)
+		}
+	}
+	for (const [hour, balance] of [
+		[15, 19_000_000],
+		[16, 0],
+		[17, 20_000_000],
+	]) {
+		expect(
+			await sendAt(
+				env(360, 5_000_000_001, balance),
+				`2026-07-25T${hour}:00:00Z`,
+			),
+		).toEqual({
+			status: 'no_warnings',
+		})
+		expect(sendCloudflareEmail).not.toHaveBeenCalled()
+	}
+})
+
+test('Free and other wallet-less plans never get compute include emails; Free still gets execute-limit emails', async () => {
 	setConsumption()
 	const now = '2026-07-25T12:00:00.000Z'
-	const rollups = [
-		{ metric: 'dynamic_worker_day', event_count: 517 },
-		{ metric: 'durable_object_rows_read', event_count: 900_000_000_000 },
-	]
 	for (const [user, creditBalanceMicroUsd] of [
-		[freeUser('danj@example.com'), 0],
-		[{ ...emptyWalletProUser, email: 'funded@example.com' }, 20_000_000],
+		[freeUser('free@example.com'), 0],
+		[{ ...emptyWalletProUser, stripe_credits_eligible: 0 }, 20_000_000],
 		[
 			{
 				stable_user_id: stableUserId,
@@ -582,16 +663,29 @@ test('Free, funded, and wallet-less plans never get Worker compute or Rows read 
 		],
 	] as const) {
 		const { kv, store } = createKv()
-		const result = await sendAt(
-			createEnv({ users: [user], kv, rollups, creditBalanceMicroUsd }),
-			now,
-		)
-		expect({ email: user.email, result }).toEqual({
-			email: user.email,
-			result: { status: 'no_warnings' },
-		})
-		expect(sendCloudflareEmail).not.toHaveBeenCalled()
-		expect([...store.keys()]).toEqual([])
+		for (const [days, rows] of [
+			[280, 4_000_000_000],
+			[517, 900_000_000_000],
+		] as const) {
+			const result = await sendAt(
+				createEnv({
+					users: [user],
+					kv,
+					rollups: [
+						{ metric: 'dynamic_worker_day', event_count: days },
+						{ metric: 'durable_object_rows_read', event_count: rows },
+					],
+					creditBalanceMicroUsd,
+				}),
+				now,
+			)
+			expect({ email: user.email, result }).toEqual({
+				email: user.email,
+				result: { status: 'no_warnings' },
+			})
+			expect(sendCloudflareEmail).not.toHaveBeenCalled()
+			expect([...store.keys()]).toEqual([])
+		}
 	}
 
 	setConsumption(
@@ -607,7 +701,7 @@ test('Free, funded, and wallet-less plans never get Worker compute or Rows read 
 	)
 	expect(result).toMatchObject({ status: 'notified', warnedResources: 1 })
 	const payload = sendCloudflareEmail.mock.calls[0]?.[1] as { text: string }
-	expect(payload.text).toContain('Execute calls — 150 of 150 (100%).')
+	expect(payload.text).toContain('Execute calls: 150 of 150 (100%).')
 	expect(payload.text).not.toContain('Worker compute')
 })
 

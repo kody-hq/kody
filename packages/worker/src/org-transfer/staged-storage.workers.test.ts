@@ -607,6 +607,105 @@ test('storage page checkpoints resume through KV, multiple SQL pages, and finish
 	).toMatchObject({ rows: [{ id: 101, doubled: 202 }] })
 })
 
+test('a delayed write cannot repopulate a moved source, including after eviction and an aborted move back', async () => {
+	const { input, source, hold } = await fixture()
+	await source.setValue({ key: 'original', value: 'before' })
+	await source.holdForOrgTransfer(hold('source'))
+	await markOrgTransferStagingVerified(env.APP_DB, input)
+	await env.APP_DB.batch(commitOrgTransferStagingStatements(env.APP_DB, input))
+	await cleanupOrgTransferStaging({
+		env,
+		transferId: input.transferId,
+		now: Date.now(),
+	})
+	await evictDurableObject(source)
+	const stale = async () => await source.setValue({ key: 'stale', value: 1 })
+	await expect(stale()).rejects.toThrow(/storage_moving/)
+	expect(await source.listValues({})).toMatchObject({ entries: [] })
+	expect(await source.isEmptyForTransfer()).toBe(true)
+	expect(await source.countKvEntriesForTransfer()).toBe(0)
+	expect(await source.exportStorage({ maxBytes: 1024 })).toMatchObject({
+		entries: [],
+	})
+	for (const decision of ['abort', 'commit']) {
+		const back = {
+			...input,
+			transferId: crypto.randomUUID(),
+			from: input.to,
+			to: input.from,
+		}
+		const { expiresAt } = await startOrgTransferStaging(env.APP_DB, back)
+		expect(
+			await source.holdForOrgTransfer({
+				...hold('target', expiresAt),
+				transferId: back.transferId,
+				ownerId: back.to,
+			}),
+		).toMatchObject({ page: 0 })
+		if (decision === 'abort') {
+			await abortOrgTransferStaging(env.APP_DB, back.transferId)
+			await cleanupOrgTransferStaging({
+				env,
+				transferId: back.transferId,
+				now: Date.now(),
+			})
+			await evictDurableObject(source)
+			await expect(stale()).rejects.toThrow(/storage_moving/)
+		} else {
+			await markOrgTransferStagingVerified(env.APP_DB, back)
+			await env.APP_DB.batch(
+				commitOrgTransferStagingStatements(env.APP_DB, back),
+			)
+			await cleanupOrgTransferStaging({
+				env,
+				transferId: back.transferId,
+				now: Date.now(),
+			})
+			await source.setValue({ key: 'current', value: 2 })
+			expect(await source.getValue({ key: 'current' })).toMatchObject({
+				value: 2,
+			})
+		}
+	}
+})
+
+test('the source write fence starts at cleanup and expires without another transfer', async () => {
+	const { input, source, hold } = await fixture()
+	await source.holdForOrgTransfer(hold('source'))
+	await markOrgTransferStagingVerified(env.APP_DB, input)
+	await env.APP_DB.batch(commitOrgTransferStagingStatements(env.APP_DB, input))
+	const beforeCleanup = Date.now()
+	await cleanupOrgTransferStaging({
+		env,
+		transferId: input.transferId,
+		now: beforeCleanup,
+	})
+	const holdKey = '\norg-transfer-hold\n'
+	const fence = await runInDurableObject(source, (_object, state) =>
+		state.storage.get<{ retiredUntil: number; expiresAt: number }>(holdKey),
+	)
+	expect(fence?.expiresAt).toBe(hold('source').expiresAt)
+	expect(fence?.retiredUntil).toBeGreaterThanOrEqual(beforeCleanup + 5 * 60_000)
+	expect(fence).not.toHaveProperty('cursor')
+	expect(await source.listValues({ pageSize: 1_000 })).toMatchObject({
+		entries: [],
+		truncated: false,
+	})
+	await runInDurableObject(source, async (_object, state) => {
+		await state.storage.put(holdKey, { ...fence, retiredUntil: Date.now() - 1 })
+	})
+	await evictDurableObject(source)
+	await source.setValue({ key: 'fresh', value: 'new' })
+	expect(await source.getValue({ key: 'fresh' })).toMatchObject({
+		value: 'new',
+	})
+	expect(
+		await runInDurableObject(source, (_object, state) =>
+			state.storage.get(holdKey),
+		),
+	).toBeUndefined()
+})
+
 test('a restored terminal hold is removed without deleting restored user data', async () => {
 	const { input, source, hold } = await fixture()
 	const { transferId } = input

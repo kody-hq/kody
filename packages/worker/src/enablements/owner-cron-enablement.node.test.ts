@@ -109,6 +109,38 @@ test('ensureOwnerCronEnablementForJob inserts once and is idempotent', async () 
 	).toHaveLength(1)
 })
 
+test('concurrent owner repairs insert and announce once and leave a later off row alone', async () => {
+	const { db } = await setup()
+	const packageId = 'e0c8c4c7-25fb-4d44-9446-3ee7cf4677dd'
+	const input = {
+		db,
+		orgId: ownerIdFromStored('user-noah'),
+		enablerUserId: personIdFromStored('user-noah'),
+		jobName: 'daily',
+		jobId: buildPackageJobId(packageId, 'daily'),
+		packageId,
+		onInserted: vi.fn(async () => {}),
+	}
+	const repair = () => ensureOwnerCronEnablementForJob(input)
+	expect((await Promise.all([repair(), repair()])).sort()).toEqual([
+		'already_present',
+		'inserted',
+	])
+	const list = () =>
+		listEnablementsForInstance({
+			db,
+			orgId: input.orgId,
+			triggerKind: 'cron',
+			instanceId: input.jobId,
+		})
+	const rows = await list()
+	expect(rows).toHaveLength(1)
+	await disableEnablement({ db, orgId: input.orgId, id: rows[0]!.id })
+	expect(await repair()).toBe('already_present')
+	expect(await list()).toEqual([])
+	expect(input.onInserted).toHaveBeenCalledOnce()
+})
+
 test('a job enabled through a scoped credential keeps that narrowing', async () => {
 	const { db } = await setup()
 	const packageId = 'e0c8c4c7-25fb-4d44-9446-3ee7cf4677dd'

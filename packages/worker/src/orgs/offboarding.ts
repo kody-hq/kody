@@ -24,6 +24,7 @@ import {
 } from '#worker/oauth-grants.ts'
 import { jobAuditActions, recordJobAudit } from '#worker/jobs/job-audit.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
+import { jobOwnershipCommitted } from '#worker/org-transfer/staging-journal.ts'
 import {
 	optionalOrgAuditWriter,
 	type OrgAuditWriter,
@@ -455,6 +456,14 @@ async function applyJobDispositions(input: {
 			created_by_user_id: job.created_by_user_id,
 		})
 		if (createdBy !== input.memberUserId) continue
+		if (
+			choice.disposition !== 'keep_running' &&
+			!(await jobOwnershipCommitted(input.env.APP_DB, input.orgId, [job]))
+		) {
+			throw new Error(
+				`Job "${job.id}" is moving between organizations. Retry offboarding after the transfer finishes.`,
+			)
+		}
 		switch (choice.disposition) {
 			case 'keep_running':
 				applied.push(choice)
@@ -468,11 +477,17 @@ async function applyJobDispositions(input: {
 						: job.record.disabledReason,
 					updatedAt: input.nowIso,
 				}
-				await jobsStore.updateJob({
+				const cancelled = await jobsStore.updateJobIfCurrent({
+					expected: job,
 					userId: input.orgId,
 					job: updated,
 					callerContextJson: job.callerContextJson,
 				})
+				if (!cancelled) {
+					throw new Error(
+						`Job "${job.id}" changed during cancellation. Retry offboarding.`,
+					)
+				}
 				if (job.record.enabled) {
 					await recordToggleAudit({
 						env: input.env,
@@ -491,10 +506,15 @@ async function applyJobDispositions(input: {
 				break
 			}
 			case 'delete': {
-				await jobsStore.deleteJob({
+				const deleted = await jobsStore.deleteJobIfCurrent({
 					userId: input.orgId,
 					jobId: choice.jobId,
+					expected: job,
 				})
+				if (!deleted)
+					throw new Error(
+						`Job "${job.id}" changed during deletion. Retry offboarding.`,
+					)
 				await recordJobAudit(optionalOrgAuditWriter(input.env, null), {
 					orgId: input.orgId,
 					jobId: job.record.id,

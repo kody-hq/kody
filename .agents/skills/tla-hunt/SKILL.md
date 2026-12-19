@@ -14,7 +14,11 @@ Model concurrent requests, retries, alarms and Durable Object resets.
 
 1. Inventory status columns, `*_commit` pointers, `claimed_at`, leases and
    seals. Explicit machines: `packages/worker/src/state-machines.ts`. Find
-   implicit ones in read-then-write code.
+   implicit ones in read-then-write code. Compare registered machines with
+   `bash docs/models/check.sh --coverage`. For a new or changed example, update
+   the matching row in `docs/models/coverage.md` if it exercises a registered
+   machine. Distinguish a model of a nearby interaction from coverage of the
+   machine itself.
 2. Rank by harm × likelihood: writer count, unguarded writes and retries in
    another session or isolate.
 3. Map states, every writer, and guards (`WHERE ... = ?`, leases, batches).
@@ -38,8 +42,13 @@ Model concurrent requests, retries, alarms and Durable Object resets.
    step is unreachable.
 8. Keep configs for current code, the fix, and each working guard mutated.
    Verify the expected failures and passes.
-9. Check recorded runs (one JSON line per step):
-   `everystate conform -trace run.jsonl Spec.tla`.
+9. Replay real controller steps on local fixtures with
+   `TRACE=1 bash docs/models/check.sh --replay` after installing dependencies.
+   Extend [the driver](../../../docs/models/replay.ts) for new schedules. Record
+   observations from snapshots or I/O boundaries and check that a weakened guard
+   disagrees at the expected action. Use
+   `everystate conform -config X.cfg -trace run.jsonl Spec.tla` for a separate
+   recording with one JSON observation per line.
 10. Group related fixes into one PR. Follow the
     [ship-pr skill](../ship-pr/SKILL.md) for risk, deployment and the factory
     card report. Include each confirmed bug, its trace and its fix.

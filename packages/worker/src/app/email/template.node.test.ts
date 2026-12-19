@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
+import { unlimitedLimit } from '#universal/plans.ts'
 import { emailFooterMark, emailHeaderLogo } from './brand-images.ts'
 import {
 	buildAdvocateReferralEmail,
@@ -15,12 +16,137 @@ import {
 	buildPlatformFeedbackOutcomeEmail,
 	buildSecondAgentEmail,
 	buildUserEntitlementWarningEmail,
+	type UserEntitlementWarningInclude,
 	buildUserErrorRateEmail,
 	buildVerificationEmail,
 	buildEmailDestinationVerificationEmail,
 	maskEmailAddressForNotice,
 } from './messages.ts'
 import { renderTransactionalEmail } from './template.ts'
+
+test.each([
+	['approaching', 0.8, '80%'],
+	['reached', 1, '100%'],
+] as const)(
+	'compute include email copy at the %s threshold',
+	(kind, percent, threshold) => {
+		const input = {
+			appBaseUrl: 'https://kody.codes',
+			creditsUrl: 'https://kody.codes/account/usage#credits',
+			usageUrl: 'https://kody.codes/account/usage',
+			kind,
+		}
+		const compute = {
+			label: 'Worker compute',
+			current: 350 * percent,
+			limit: 350,
+			percentOfLimit: percent,
+		}
+		const meter = {
+			resource: 'unique_worker_days',
+			unitLabel: 'worker-compute days',
+		} as const
+		const funded = {
+			...compute,
+			include: {
+				...meter,
+				creditWallet: 'funded',
+				balanceMicroUsd: 9_999,
+			} satisfies UserEntitlementWarningInclude,
+		}
+		const fundedEmail = buildUserEntitlementWarningEmail({
+			...input,
+			warnings: [funded],
+		})
+		expect(fundedEmail.subject).toContain(
+			`${threshold} of monthly included compute`,
+		)
+		for (const body of [fundedEmail.html, fundedEmail.text]) {
+			expect(body).toContain(
+				'Usage past the include draws from prepaid credits at $0.004 per worker-compute day.',
+			)
+			expect(body).not.toContain('stops')
+		}
+		if (kind === 'reached') {
+			expect(fundedEmail.text).toContain(
+				'(less than $0.01) covers an estimated 2 additional worker-compute days if used only for this meter.',
+			)
+		}
+
+		const emptyEmail = buildUserEntitlementWarningEmail({
+			...input,
+			warnings: [{ ...compute, include: { ...meter, creditWallet: 'empty' } }],
+		})
+		expect(emptyEmail.subject).toContain(
+			`${threshold} of monthly included compute`,
+		)
+		expect(emptyEmail.text).toContain(
+			'With no credits left, usage beyond your included amount stops. Add credits to keep going',
+		)
+		expect(emptyEmail.text).not.toContain('remaining balance')
+
+		const adjustedEmail = buildUserEntitlementWarningEmail({
+			...input,
+			warnings: [
+				{
+					...compute,
+					include: { ...meter, creditWallet: 'empty', adjustedStopLimit: 500 },
+				},
+			],
+		})
+		expect(adjustedEmail.text).toContain(
+			"usage beyond your organization's adjusted monthly limit of 500 worker-compute days stops",
+		)
+		expect(adjustedEmail.text).toContain('Add credits to keep going')
+
+		const unlimitedEmail = buildUserEntitlementWarningEmail({
+			...input,
+			warnings: [
+				{
+					...compute,
+					include: {
+						...meter,
+						creditWallet: 'empty',
+						adjustedStopLimit: unlimitedLimit,
+					},
+				},
+			],
+		})
+		expect(unlimitedEmail.subject).toContain(
+			`${threshold} of monthly included compute`,
+		)
+		for (const body of [unlimitedEmail.text, unlimitedEmail.html]) {
+			expect(body).toContain('of 350 worker-compute days')
+			expect(body).toContain('View usage')
+			expect(body).not.toMatch(
+				/9,007,199,254,740,991|usage beyond|add credits|prepaid credits/i,
+			)
+		}
+
+		const mixedEmail = buildUserEntitlementWarningEmail({
+			...input,
+			warnings: [
+				{
+					label: 'Execute quota',
+					current: percent * 100,
+					limit: 100,
+					percentOfLimit: percent,
+				},
+				funded,
+			],
+		})
+		expect(mixedEmail.subject).toBe(
+			`Kody usage alert: ${threshold} threshold reached`,
+		)
+		expect(mixedEmail.text).toContain(
+			'plan limits and monthly compute includes',
+		)
+		expect(mixedEmail.text).toContain('Execute quota')
+		expect(mixedEmail.text).toContain(
+			'Runs can continue while credits are available.',
+		)
+	},
+)
 
 test('transactional Markdown renders headings and links in HTML and plain text', () => {
 	const email = renderTransactionalEmail({

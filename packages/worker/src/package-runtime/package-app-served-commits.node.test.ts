@@ -39,13 +39,18 @@ function fixture(published: string | null = null) {
 				)
 				.run(commit, commit)
 		},
-		list(currentCommit: string, publicOnly = false) {
+		listWithPublications(currentCommit: string, publicOnly = false) {
 			return listPreviouslyServedPackageAppCommits(db, {
 				packageId: 'package',
 				ownerUserId: 'owner',
 				currentCommit,
 				publicOnly,
+				sourceId: 'source',
 			})
+		},
+		async list(currentCommit: string, publicOnly = false) {
+			const rows = await this.listWithPublications(currentCommit, publicOnly)
+			return rows.map(({ publishedCommit }) => publishedCommit)
 		},
 	}
 }
@@ -133,4 +138,27 @@ test('changing the owner clears the package history', async () => {
 			.prepare('SELECT COUNT(*) AS count FROM package_app_served_commits')
 			.get(),
 	).toMatchObject({ count: 0 })
+})
+
+test('history includes the transfer publication and clock only after commit', async () => {
+	const app = fixture('old')
+	app.sqlite.exec(`
+		INSERT INTO org_transfer_staging
+			(transfer_id, source_owner_id, target_owner_id, fingerprint, storage_ids_json, expires_at_ms, state)
+		VALUES ('transfer', 'previous-owner', 'owner', 'fingerprint', '[]', 1000, 'staging');
+		INSERT INTO org_transfer_artifact_publications VALUES ('source', 'old', 'transfer');
+	`)
+	await expect(app.listWithPublications('current')).resolves.toEqual([
+		{ publishedCommit: 'old', publication: null },
+	])
+	app.sqlite.exec(`
+		UPDATE org_transfer_staging
+		SET state = 'committed', committed_at_ms = 123 WHERE transfer_id = 'transfer'
+	`)
+	await expect(app.listWithPublications('current')).resolves.toEqual([
+		{
+			publishedCommit: 'old',
+			publication: { transfer_id: 'transfer', committed_at_ms: 123 },
+		},
+	])
 })

@@ -3,6 +3,13 @@ import { getJobRowById, insertJobRow } from '@kody-internal/shared/jobs/repo.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import { buildPackageJobId } from '#worker/jobs/package-job-id.ts'
+import * as enablements from '#worker/enablements/service.ts'
+import {
+	disableEnablement,
+	insertEnablement,
+	pauseEnablement,
+	resumeEnablement,
+} from '#worker/enablements/repo.ts'
 import type * as ManagerClient from '#worker/jobs/manager-client.ts'
 import { loadPackageMappingScopeForViewer } from '#app/package-credentials-access.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -18,6 +25,7 @@ import {
 	setupPackageCredentialMappingFixture,
 } from '#worker/test-support/package-credential-mapping-fixture.ts'
 import {
+	MappingChangedSinceResolve,
 	resolveMappingChanges,
 	writeMappingChanges,
 } from './package-credential-mapping-changes.ts'
@@ -712,6 +720,114 @@ test('createInstance adds a second enablement with its own credential mapping', 
 	)
 	expect(mapped.sort()).toEqual([prod, test_].sort())
 })
+
+test.each([
+	'unchanged',
+	'turned off',
+	'paused and resumed',
+	'second trigger turned off',
+] as const)(
+	'a mapping retry keeps the activation it observed after losing a default insert (%s)',
+	async (change) => {
+		const t = await setup()
+		const primary = await t.storeKey('resend-main', 'resend')
+		const extra = await t.storeKey('resend-extra', 'resend')
+		const scope = await t.scopeFor('bea', 'owner')
+		const topic = 'acme.thing.happened'
+		const resolved = await resolveMappingChanges(scope, [
+			{
+				target: { ...daily, createInstance: true },
+				needKey: 'mail',
+				credentials: [{ id: extra }],
+			},
+			{ target: daily, needKey: 'mail', credentials: [{ id: primary }] },
+			{
+				target: {
+					type: 'trigger',
+					trigger: { kind: 'subscription', name: topic },
+				},
+				needKey: 'mail',
+				credentials: [{ id: primary }],
+			},
+		])
+		const { db, acmeId: orgId } = t
+		const packageId = t.savedPackage.id
+		const insert = (kind: 'cron' | 'subscription') =>
+			insertEnablement({
+				db,
+				now,
+				enablement: {
+					id: kind,
+					orgId,
+					packageId,
+					triggerKind: kind,
+					triggerName: kind === 'cron' ? 'daily' : topic,
+					instanceId:
+						kind === 'cron' ? buildPackageJobId(packageId, 'daily') : packageId,
+					enablerUserId: scope.actorId,
+					origin: 'enabled',
+				},
+			})
+		const commit = enablements.runNewEnablementPlans
+		using race = vi
+			.spyOn(enablements, 'runNewEnablementPlans')
+			.mockImplementationOnce(async (batch) => {
+				// The first save commits after planning. Change the winner only
+				// after the losing batch rolls back and identifies it for adoption.
+				const winner = await insert('cron')
+				try {
+					await commit(batch)
+				} catch (error) {
+					if (!(error instanceof enablements.EnablementInsertAdopted))
+						throw error
+					const key = { db, orgId, id: winner.id, now }
+					if (change === 'turned off') await disableEnablement(key)
+					if (change === 'paused and resumed') {
+						await pauseEnablement({ ...key, pause: { reason: 'org_access' } })
+						await resumeEnablement(key)
+					}
+					if (change === 'second trigger turned off') {
+						const second = await insert('subscription')
+						await disableEnablement({ ...key, id: second.id })
+					}
+					throw error
+				}
+			})
+		const write = writeMappingChanges(scope, resolved, { now })
+		if (change === 'unchanged') {
+			await expect(write).resolves.toBeUndefined()
+			expect(await t.enablementCount()).toBe(3)
+			const mapped = await db
+				.prepare(
+					`SELECT e.id, e.trigger_kind, m.credential_ids_json
+					 FROM enablements e JOIN credential_mappings m ON m.enablement_id = e.id`,
+				)
+				.all<{
+					id: string
+					trigger_kind: string
+					credential_ids_json: string
+				}>()
+			expect(mapped.results).toHaveLength(3)
+			for (const row of mapped.results) {
+				const isExtra = row.trigger_kind === 'cron' && row.id !== 'cron'
+				expect(JSON.parse(row.credential_ids_json)).toEqual([
+					isExtra ? extra : primary,
+				])
+			}
+			expect(await t.mappingAudits()).toHaveLength(3)
+		} else {
+			await expect(write).rejects.toBeInstanceOf(MappingChangedSinceResolve)
+			expect(await t.enablementCount()).toBe(
+				change === 'second trigger turned off' ? 2 : 1,
+			)
+			expect(
+				await db.prepare('SELECT id FROM credential_mappings').first(),
+			).toBeNull()
+			expect(await t.mappingAudits()).toEqual([])
+		}
+		expect(race).toHaveBeenCalledTimes(2)
+	},
+)
 
 test('an expired package-bound Key reads as expired, not missing, and skips attention', async () => {
 	const t = await setup()

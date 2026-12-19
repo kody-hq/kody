@@ -12,6 +12,7 @@ import {
 } from './onboarding-process.ts'
 import { enablementMappingPauseResourceType } from './credential-contracts.ts'
 import { packageScopeFromNameOrOwner } from './community-links.ts'
+import { accountCreditsPath } from './compute-overage.ts'
 import { orgResourcePath, orgResourcePathForAccountPath } from './org-pages.ts'
 import { routes } from './routes.ts'
 import { sessionAnalyticsAskTitle } from './session-analytics.ts'
@@ -187,6 +188,7 @@ type WaitingAppCallDeniedSignal = {
 type WaitingEntitlementCapSignal = {
 	resource: string
 	label: string
+	appsPaused?: true
 }
 
 export type WaitingSignals = {
@@ -562,6 +564,19 @@ export function buildWaitingStatusItems(
 	const items: Array<WaitingItem> = []
 
 	for (const cap of signals.entitlementCaps) {
+		if (cap.appsPaused) {
+			items.push({
+				id: `entitlement:${cap.resource}`,
+				kind: 'entitlement',
+				title: `${cap.label} monthly include used up`,
+				why: 'Package apps are paused because there are no credits left. Add credits to resume, or wait for the include to reset next UTC month.',
+				who: 'you',
+				doLabel: 'Add credits',
+				href: accountCreditsPath,
+				severity: 'block',
+			})
+			continue
+		}
 		items.push({
 			id: `entitlement:${cap.resource}`,
 			kind: 'entitlement',

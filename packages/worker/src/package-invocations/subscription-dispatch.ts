@@ -822,7 +822,7 @@ export async function invokePackageSubscription(
 		audience: input.audience,
 	})
 	const runs = scope ? plan.runs : []
-	if (runs.length === 0) {
+	const noEnablement = (): PackageInvocationResponse => {
 		if (synthetic) {
 			return buildJsonErrorResponse({
 				status: 409,
@@ -841,6 +841,7 @@ export async function invokePackageSubscription(
 			},
 		}
 	}
+	if (runs.length === 0) return noEnablement()
 	const sourceId = input.actorTokenId ?? internalEmailSubscriptionTokenId
 	let selected: PackageInvocationResponse | null = null
 	let deferred: PackageInvocationResponse | null = null
@@ -855,6 +856,16 @@ export async function invokePackageSubscription(
 				personId: run.enabler.userId,
 			}))
 		) {
+			continue
+		}
+		// A preceding subscriber can run for long enough for this one to be
+		// turned off or replaced, even under the same enablement id.
+		if (plan.isCurrent && !(await plan.isCurrent(run))) {
+			plan.skipped.push({
+				enablementId: run.id,
+				enablerUserId: run.enabler.userId,
+				reason: 'changed',
+			})
 			continue
 		}
 		const response = await invokeSubscriptionOnce(
@@ -886,6 +897,9 @@ export async function invokePackageSubscription(
 		}
 	}
 	if (!selected) {
+		if (plan.skipped.some(({ reason }) => reason === 'changed')) {
+			return noEnablement()
+		}
 		return {
 			status: 202,
 			body: { ok: true, skipped: { reason: 'source_org_access' } },

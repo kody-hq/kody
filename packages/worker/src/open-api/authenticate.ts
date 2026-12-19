@@ -912,6 +912,7 @@ async function authenticateWithExecutionContextLease(input: {
 					ecid: lease.ecid,
 					runId: lease.runId,
 					enablementId: lease.enablementId ?? null,
+					enablementRevision: lease.enablementRevision,
 				},
 				executionOrigin: 'interactive',
 				user: authContext.user,

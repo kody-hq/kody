@@ -1,0 +1,42 @@
+desktop-runner UpdateCheck UpdateCheck
+desktop-runner UpdateCheck ReleaseDuringDownload Invariant OneCheck
+desktop-runner UpdateCheck ForgetJoiningClick Invariant JoinedFeedback
+desktop-runner UpdateCheck RepeatManualDialog Invariant SilentRetry
+ui-feedback AvatarPreview AvatarPreview
+ui-feedback AvatarPreview OldDecodeWins Invariant CurrentImage
+ui-feedback AvatarPreview CarryOldPreview Invariant EmptyDuringDecode
+ui-feedback AvatarPreview CarryPrepareError Invariant CleanApply
+ui-feedback UsernameChoice UsernameChoice
+ui-feedback UsernameChoice AcceptPreviousName Invariant CheckingOnly
+ui-feedback UsernameChoice ReviveClearedName Invariant LocalEditWins
+ui-feedback UsernameChoice KeepOldAvailability Invariant CheckingOnly
+ui-feedback VerificationHint VerificationHint
+ui-feedback VerificationHint ResendDuringCheck Invariant OneOperation
+ui-feedback VerificationHint KeepResendHint Invariant CleanStart
+ui-feedback VerificationHint KeepEmptySpinner Invariant SpinnerHasWork
+backup-writes ExportBudget ExportBudget
+backup-writes ExportBudget ResetPolls Invariant PollLimit
+backup-writes ExportBudget ExtraRestart Invariant RestartLimit
+backup-writes ExportBudget ReuseBookmark Invariant CurrentBookmark
+backup-writes ExportBudget IgnoreFinalPoll Invariant FinalResult
+ui-feedback FormRetry FormRetry
+ui-feedback FormRetry DoubleRetry Invariant OneSubmission
+ui-feedback FormRetry ReplyAfterRetry Invariant LatestReply
+ui-feedback FormRetry KeepPriorError Invariant CleanRetry
+ui-feedback PromptLifetime PromptLifetime
+ui-feedback PromptLifetime UnlockAtOptions Invariant SinglePrompt
+ui-feedback PromptLifetime OldOptionsReady Invariant MatchingRequest
+ui-feedback PromptLifetime OldPromptSettled Invariant MatchingRequest
+ui-feedback PageReturn PageReturn
+ui-feedback PageReturn CompetingClicks Invariant Exclusive
+ui-feedback PageReturn BusyOnReturn Temporal property Reopened
+ui-feedback PageReturn LatePageError Invariant CurrentFeedback
+ui-feedback DeviceReply DeviceReply
+ui-feedback DeviceReply LoseTickRequest Invariant SameView
+ui-feedback DeviceReply FreezeTimerError Invariant SameView
+ui-feedback DeviceReply OldPollAfterReset Invariant CleanRestart
+ui-feedback ConnectView ConnectView
+ui-feedback ConnectView PrematureReceipt Invariant AfterEntry
+ui-feedback ConnectView PreviousSettled Invariant InProgress
+ui-feedback ConnectView SecondSubmit Invariant OneClick
+ui-feedback ConnectView LateView Invariant ReceiptStays

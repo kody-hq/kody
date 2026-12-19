@@ -3,6 +3,12 @@
 These small TLA+ models check how concurrent requests, retries, and Durable
 Object sessions can interleave in Kody.
 
+- [Registered machines](./coverage.md) maps model examples and graph tests to
+  each lifecycle in the generated reference.
+- [Interfaces and controllers](./controllers.md) covers form feedback, retries,
+  the desktop updater and backup export polling.
+- [Activation and ownership](./ownership.md) covers trigger revisions, scheduler
+  handoffs, storage cutover, rollback and machine feedback.
 - [Background work and recovery](./background.md) covers job alarms, ownership,
   backup and restore checkpoints, inventory pages, alert retries, dead-letter
   replay and status probes.
@@ -30,6 +36,10 @@ describes the modeling method.
 
 ## Local regression checks
 
+Run `bash docs/models/check.sh --coverage` to compare the explicit machines with
+the coverage map offline. New machines appear as `Unmapped`. The inventory also
+includes models of implicit state such as leases and timers.
+
 From the repository root, use `bash docs/models/check.sh --list` to see the
 registered models and control counts without downloading anything. A directory
 filters the list or the checks. For example, run these commands for referrals.
@@ -39,6 +49,12 @@ bash docs/models/check.sh --list referrals
 bash docs/models/check.sh --both referrals
 TRACE=1 bash docs/models/check.sh referrals
 ```
+
+To compare local implementation traces with their models, install the repository
+dependencies and run `bash docs/models/check.sh --replay`. It drives the Jobs
+store, four form actors, a device poll view and the backup export controller
+using fixtures. Set `TRACE=1` to see the observations passed to everystate. See
+[trace replay](./controllers.md#trace-replay) for the scope and limits.
 
 Run `bash docs/models/check.sh` for the complete tla-ts suite. Use
 `CHECKER=everystate bash docs/models/check.sh` to run only everystate or

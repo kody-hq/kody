@@ -422,11 +422,13 @@ function projectionRefreshThatSyncsJobPins(env: Env) {
 			.bind(input.sourceId)
 			.first<{ published_commit: string }>()
 		const store = jobsData(env)
-		for (const { record } of await store.listJobsForUser({
+		for (const row of await store.listJobsForUser({
 			userId: input.userId,
 		})) {
+			const { record } = row
 			if (record.sourceId !== input.sourceId) continue
-			await store.refreshPackageJobIdentity({
+			await store.refreshPackageJobIdentityIfCurrent({
+				expected: row,
 				userId: input.userId,
 				jobId: record.id,
 				sourceId: record.sourceId,

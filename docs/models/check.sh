@@ -2,8 +2,62 @@
 # Run from a clean copy because tla-ts writes trace files next to each spec.
 set -euo pipefail
 cd "$(dirname "$0")"
-usage='Usage: bash docs/models/check.sh [--list | --both] [directory]'
+usage='Usage: bash docs/models/check.sh [--list | --both] [directory] | bash docs/models/check.sh {--coverage | --replay}'
+everystate_package=everystate@0.4.1
 mode=${1:-}
+if [[ $mode == --replay ]]; then
+  if (( $# != 1 )); then echo "$usage" >&2; exit 2; fi
+  ulimit -c 0
+  export NODE_OPTIONS=--max-old-space-size=256
+  exec npx --yes --package="$everystate_package" -- node "$PWD/replay.ts"
+fi
+if [[ $mode == --coverage ]]; then
+  if (( $# != 1 )); then echo "$usage" >&2; exit 2; fi
+  # Read the generated reference, including machines added after the map.
+  # New or removed machines are reported for triage without enforcing a quota.
+  LC_ALL=C awk -F '|' '
+    function clean(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
+    FILENAME ~ /^expectations\// {
+      # Only an entry without an expected violation is a guarded example.
+      if (split($0, fields, " ") == 3 && fields[1] !~ /^#/)
+        registered["./" fields[1] "/" fields[2] ".tla"] = fields[2]
+      next
+    }
+    FILENAME == "coverage.md" && /^\| *`/ {
+      id = clean($2); gsub(/`/, "", id)
+      label = clean($3)
+      name = clean($4)
+      path = name
+      sub(/^\[[^]]*\]\(/, "", path); sub(/\)$/, "", path)
+      sub(/^\[/, "", name); sub(/\].*/, "", name)
+      if (id in depth) {
+        label = "Unmapped"; name = "duplicate row"
+      } else if (label == "Model" || label == "Related") {
+        if (!(path in registered) || registered[path] != name) {
+          label = "Unmapped"; name = "unregistered example"
+        }
+      } else if (label != "Graph") {
+        label = "Unmapped"; name = "unknown scope"
+      }
+      depth[id] = label; spec[id] = name
+      next
+    }
+    # Registered IDs are single-word headings in the generated reference.
+    FILENAME != "coverage.md" && /^## [[:alnum:]_.-]+$/ {
+      id = substr($0, 4)
+      seen[id] = 1
+      label = (id in depth) ? depth[id] : "Unmapped"
+      printf "%-43s %-10s %s\n", id, label, spec[id]
+      ++total; ++counts[label]
+    }
+    END {
+      for (id in depth) if (!(id in seen)) print "Removed from reference: " id
+      printf "%d machines (%d model, %d related, %d graph, %d unmapped)\n",
+        total, counts["Model"], counts["Related"], counts["Graph"], counts["Unmapped"]
+    }
+  ' expectations/*.txt coverage.md ../contributing/state-machines.md
+  exit
+fi
 case "$mode" in
   --help|-h) echo "$usage"; exit 0 ;;
   --list|--both|--installed) shift ;;
@@ -18,7 +72,7 @@ if [[ $mode == --both ]]; then
 fi
 case ${CHECKER:-tla-ts} in
   tla-ts) package=tla-ts@0.0.22; checker=tla ;;
-  everystate) package=everystate@0.4.1; checker=everystate ;;
+  everystate) package=$everystate_package; checker=everystate ;;
   *) echo 'CHECKER must be tla-ts or everystate' >&2; exit 2 ;;
 esac
 if [[ $mode != --installed && $mode != --list ]]; then

@@ -119,6 +119,7 @@ export async function routeExecuteForCaller(input: {
 						: null,
 					profileId: request.credential.profileId ?? null,
 					enablementId: enablementIdOf(request),
+					enablementRevision: request.credential.enablementRevision,
 				},
 				args: input.args,
 				runId: input.runRecord!.id,

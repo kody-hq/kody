@@ -80,6 +80,8 @@ export type EnablementSenderKind = (typeof enablementSenderKinds)[number]
 
 export type EnablementRecord = {
 	id: string
+	/** Changes on each activation, pause, resume or edit of the trigger. */
+	revision: number
 	orgId: OwnerId
 	packageId: string
 	triggerKind: EnablementTriggerKind

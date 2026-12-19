@@ -49,6 +49,8 @@ import { deleteSavedPackageVector } from './vectorize.ts'
 import { scheduleSavedPackageSearchIndexUpsert } from './search-index-debt.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { jobAuditActions, recordJobAudit } from '#worker/jobs/job-audit.ts'
+import type { JobRow } from '@kody-internal/shared/jobs/repo.ts'
+import { jobOwnershipCommitted } from '#worker/org-transfer/staging-journal.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { packageAuditActions, recordPackageAudit } from './package-audit.ts'
@@ -834,6 +836,9 @@ export async function deleteSavedPackageProjection(input: {
 		package: { name: string } | null
 		jobs: Array<{ id: string; name: string }>
 	} = { package: null, jobs: [] }
+	const syncAlarm = () =>
+		syncJobManagerAlarm({ env: input.env, userId: input.userId })
+	let alarmSyncStarted = false
 	// Audit in finally: cleanup after the delete commits can throw, and a
 	// retry would then find no package to audit.
 	try {
@@ -850,11 +855,7 @@ export async function deleteSavedPackageProjection(input: {
 					buildPackageStorageId(input.packageId),
 					input.packageId,
 				])
-				let packageJobRows: Array<{
-					id: string
-					name: string
-					storage_id?: string | null
-				}> = []
+				let packageJobRows: Array<JobRow> = []
 				if (savedPackage) {
 					const jobs = jobsData(input.env)
 					const existingRows = await jobs.listJobsForUser({
@@ -863,6 +864,17 @@ export async function deleteSavedPackageProjection(input: {
 					packageJobRows = existingRows.filter(
 						(row) => row.source_id === savedPackage.sourceId,
 					)
+					if (
+						!(await jobOwnershipCommitted(
+							input.env.APP_DB,
+							input.userId,
+							packageJobRows,
+						))
+					) {
+						throw new Error(
+							'Package jobs are moving between organizations. Retry deletion after the transfer finishes.',
+						)
+					}
 					for (const row of packageJobRows) {
 						if (row.storage_id) {
 							packageOwnedStorageIds.add(row.storage_id)
@@ -909,6 +921,22 @@ export async function deleteSavedPackageProjection(input: {
 					throw new PackageStorageCleanupError(failedStorageIds)
 				}
 				if (savedPackage) {
+					// Keep the source available on a conflict. A retry lists only
+					// the remaining jobs and checks their fresh snapshots.
+					const jobs = jobsData(input.env)
+					for (const row of packageJobRows) {
+						const deleted = await jobs.deleteJobIfCurrent({
+							userId: input.userId,
+							jobId: row.id,
+							expected: row,
+						})
+						if (!deleted) {
+							throw new Error(
+								`Package job "${row.id}" changed during deletion. Retry deleting the package.`,
+							)
+						}
+						removed.jobs.push({ id: row.id, name: row.name })
+					}
 					const listing = await getCommunityListingByOwnerAndPackage(
 						input.env.APP_DB,
 						{
@@ -970,14 +998,7 @@ export async function deleteSavedPackageProjection(input: {
 							}),
 						)
 					})
-					const jobs = jobsData(input.env)
-					for (const row of packageJobRows) {
-						await jobs.deleteJob({ userId: input.userId, jobId: row.id })
-						// Captured per job: a later failure must not lose these.
-						removed.jobs.push({ id: row.id, name: row.name })
-					}
 				}
-				const packageJobsRemoved = packageJobRows.length > 0
 				await deleteAllPackageScopedSecrets({
 					env: input.env,
 					userId: input.userId,
@@ -1060,14 +1081,21 @@ export async function deleteSavedPackageProjection(input: {
 						error,
 					})
 				}
-				if (packageJobsRemoved) {
-					await syncJobManagerAlarm({
-						env: input.env,
-						userId: input.userId,
-					})
+				if (removed.jobs.length > 0) {
+					alarmSyncStarted = true
+					await syncAlarm()
 				}
 			},
 		})
+	} catch (error) {
+		// A partial removal still changed the schedule. Keep the original
+		// retry reason if the alarm refresh fails as well.
+		if (removed.jobs.length > 0 && !alarmSyncStarted) {
+			await syncAlarm().catch((syncError) =>
+				reportHandledError('sync-partially-deleted-package-jobs', syncError),
+			)
+		}
+		throw error
 	} finally {
 		if (removed.package) {
 			await recordPackageAudit(input.audit, {

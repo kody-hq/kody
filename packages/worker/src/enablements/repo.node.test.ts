@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -7,12 +8,14 @@ import {
 	buildInsertWebhookEnablementStatement,
 	disableEnablement,
 	EmailSenderEnablementConflict,
+	getEnablementById,
 	getWebhookEnablementPresence,
 	insertEnablement,
 	isWebhookOneLiveConflict,
 	listEnablementsForInstance,
 	listEnablementsForOrg,
 	pauseEnablement,
+	rebindProfilePausedEnablement,
 	resumeEnablement,
 } from './repo.ts'
 
@@ -21,6 +24,161 @@ function setup() {
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	return createD1FromSqlite(sqlite)
 }
+
+test('0479 preserves the migrated rows and package cleanup while allowing profile pauses', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	const migrations = new URL('../../migrations/', import.meta.url)
+	const file = '0479-enablement-revisions.sql'
+	applyAllMigrations(sqlite, migrations, { before: file })
+	const now = '2026-10-11T09:00:00.000Z'
+	for (const [id, state, reason] of [
+		['live', 'on', null],
+		['paused', 'paused', 'credential_access'],
+		['disabled', 'off', 'package_access'],
+		['pending', 'off', null],
+	] as const) {
+		sqlite
+			.prepare(
+				`INSERT INTO enablements (
+				id, org_id, package_id, trigger_kind, trigger_name, instance_id,
+				enabler_user_id, state, paused_reason, paused_at, paused_credential_id,
+				credential_mapping_json, origin, enabled_at, updated_at, disabled_at,
+				enabler_scopes_json, enabler_profile_id, approval_json
+			) VALUES (?, 'org', 'pkg', 'webhook', 'incoming', ?, 'alice', ?, ?, ?, ?,
+				'{}', 'enabled', ?, ?, ?, '[]', 'profile', ?)`,
+			)
+			.run(
+				id,
+				id,
+				state,
+				reason,
+				reason && now,
+				reason && 'credential',
+				now,
+				now,
+				id === 'disabled' ? now : null,
+				id === 'pending' ? null : '{}',
+			)
+	}
+	const rows = () =>
+		sqlite.prepare('SELECT rowid, * FROM enablements ORDER BY id').all()
+	const schema = () =>
+		sqlite
+			.prepare(
+				`SELECT name, sql FROM sqlite_master
+		 WHERE (type = 'index' AND tbl_name = 'enablements')
+		    OR name = 'package_dependents_delete_on_saved_package_delete'
+		 ORDER BY name`,
+			)
+			.all()
+	const before = rows()
+	const indexesAndCleanup = schema()
+	sqlite.exec(readFileSync(new URL(file, migrations), 'utf8'))
+	expect(rows()).toEqual(
+		before.map((row) => ({ ...row, profile_pause_reason: null, revision: 0 })),
+	)
+	expect(schema()).toEqual(indexesAndCleanup)
+	expect(() =>
+		sqlite.exec("UPDATE enablements SET paused_reason = 'other'"),
+	).toThrow(/CHECK/)
+	expect(() =>
+		sqlite.exec("UPDATE enablements SET paused_reason = 'profile_inactive'"),
+	).toThrow(/CHECK/)
+	expect(() =>
+		sqlite.exec(
+			"UPDATE enablements SET profile_pause_reason = 'package_access'",
+		),
+	).toThrow(/CHECK/)
+
+	const db = createD1FromSqlite(sqlite)
+	const key = { db, orgId: 'org', id: 'live', now }
+	expect(
+		await pauseEnablement({
+			...key,
+			expectedRevision: 0,
+			pause: {
+				reason: 'profile_inactive',
+				resourceType: 'profile',
+				resourceId: 'profile',
+			},
+		}),
+	).toBe(true)
+	expect(await getEnablementById(key)).toMatchObject({
+		state: 'paused',
+		revision: 1,
+		pause: { reason: 'profile_inactive' },
+	})
+	expect(
+		await rebindProfilePausedEnablement({
+			...key,
+			expectedRevision: 1,
+			enablerProfileId: null,
+			enablerScopes: null,
+		}),
+	).toBe(true)
+	expect(await getEnablementById(key)).toMatchObject({
+		state: 'on',
+		revision: 2,
+		pause: null,
+	})
+	const stored = () =>
+		sqlite
+			.prepare(
+				"SELECT state, paused_reason, profile_pause_reason FROM enablements WHERE id = 'live'",
+			)
+			.get()
+	expect(stored()).toEqual({
+		state: 'on',
+		paused_reason: null,
+		profile_pause_reason: null,
+	})
+	expect(
+		await pauseEnablement({
+			...key,
+			expectedRevision: 2,
+			pause: {
+				reason: 'profile_inactive',
+				resourceType: 'profile',
+				resourceId: 'profile-2',
+			},
+		}),
+	).toBe(true)
+	expect(stored()).toEqual({
+		state: 'paused',
+		paused_reason: null,
+		profile_pause_reason: 'profile_inactive',
+	})
+	// The previous Worker can replace the reason without clearing the new column.
+	sqlite.exec(
+		"UPDATE enablements SET paused_reason = 'org_access' WHERE id = 'live'",
+	)
+	expect(await getEnablementById(key)).toMatchObject({
+		revision: 4,
+		pause: { reason: 'org_access' },
+	})
+	expect(
+		await rebindProfilePausedEnablement({
+			...key,
+			expectedRevision: 4,
+			enablerProfileId: null,
+			enablerScopes: null,
+		}),
+	).toBe(false)
+	expect(
+		await pauseEnablement({
+			...key,
+			expectedRevision: 4,
+			replace: true,
+			pause: { reason: 'credential_access' },
+		}),
+	).toBe(true)
+	expect(stored()).toEqual({
+		state: 'paused',
+		paused_reason: 'credential_access',
+		profile_pause_reason: null,
+	})
+	sqlite.close()
+})
 
 test('persisted enablement scopes and pause permission accept credential aliases', async () => {
 	const db = setup()

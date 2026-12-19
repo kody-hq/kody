@@ -26,12 +26,15 @@ import { writeOrgTransferBackup } from './backup.ts'
 import { runOrgTransferPostCommit } from './post-commit.ts'
 import { resealOrgTransferSecrets } from './reencrypt.ts'
 import { loadOrgTransferSnapshot } from './snapshot.ts'
-import { cleanupOrgTransferStaging } from './staging-cleanup.ts'
 import {
-	clearOwnerStorage,
-	copyOwnerStorage,
-	isOwnerStorageEmpty,
-} from './storage-copy.ts'
+	stageOrgTransferStorage,
+	verifyStagedOrgTransferStorage,
+} from './stage-storage.ts'
+import {
+	cleanupOrgTransferStaging,
+	orgTransferCleanupPageSize,
+} from './staging-cleanup.ts'
+import { isOwnerStorageEmpty } from './storage-copy.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -122,9 +125,27 @@ export function defaultOrgTransferEffects(input: {
 			),
 		isStorageEmpty: ({ userId, storageId }) =>
 			isOwnerStorageEmpty({ env, userId, storageId }),
-		copyStorage: (copy) => copyOwnerStorage({ env, ...copy }),
-		clearStorage: ({ userId, storageId }) =>
-			clearOwnerStorage({ env, userId, storageId }),
+		async copyStorage({
+			fromUserId,
+			toUserId,
+			storageId,
+			transferId,
+			expiresAt,
+		}) {
+			const bucket = {
+				env,
+				from: fromUserId,
+				to: toUserId,
+				storageIds: [storageId],
+				transferId,
+			}
+			await stageOrgTransferStorage({
+				...bucket,
+				expiresAt,
+				checkpoint: (_name, work) => work(),
+			})
+			return (await verifyStagedOrgTransferStorage(bucket))[0]!
+		},
 		exportMcpServer: ({ userId, serverId }) =>
 			withDeadline(
 				{
@@ -136,26 +157,29 @@ export function defaultOrgTransferEffects(input: {
 						serverId,
 					}),
 			),
-		importMcpServer: ({ userId, transfer }) =>
+		importMcpServer: ({ userId, transferId, stageId, transfer }) =>
 			withDeadline(
 				{
 					label: 'mcp_client_hub_transfer.import_server_for_transfer',
 					timeoutMs: outboundTimeoutMs.durableObject,
 				},
 				() =>
-					mcpClientHubTransferStub({ env, userId }).importServerForTransfer(
+					mcpClientHubTransferStub({ env, userId }).stageServerForTransfer({
+						transferId,
+						stageId,
 						transfer,
-					),
+					}),
 			),
-		discardMcpServerImport: ({ userId, serverId }) =>
+		discardMcpServerImport: ({ userId, serverId, stageId }) =>
 			withDeadline(
 				{
 					label: 'mcp_client_hub_transfer.discard_transferred_server',
 					timeoutMs: outboundTimeoutMs.durableObject,
 				},
 				() =>
-					mcpClientHubTransferStub({ env, userId }).discardTransferredServer({
+					mcpClientHubTransferStub({ env, userId }).discardServerTransferStage({
 						serverId,
+						stageId,
 					}),
 			),
 		async planPinnedMemberWipes({ orgId, appSlugs }) {
@@ -187,9 +211,19 @@ export function defaultOrgTransferEffects(input: {
 				}),
 			)
 		},
-		transferJobs: (transfer) => jobsData(env).transferJobsOwner(transfer),
-		cleanupJobTransfer: (transfer) =>
-			cleanupOrgTransferStaging({ env, now: Date.now(), ...transfer }),
+		transferJobs: (transfer) =>
+			jobsData(env).transferJobsOwnerIfCurrent(transfer),
+		async cleanupTransfer({ storageCount, ...transfer }) {
+			// Direct transfers have no staged artifacts. Even a move with no
+			// buckets needs one pass to finish the journal and any job undo.
+			const pages = Math.max(
+				1,
+				Math.ceil(storageCount / orgTransferCleanupPageSize),
+			)
+			for (let page = 0; page < pages; page++) {
+				await cleanupOrgTransferStaging({ env, now: Date.now(), ...transfer })
+			}
+		},
 		planAudit(events) {
 			const writer = orgAuditWriterForPerson(env, input.actor)
 			const plans = events.map((event) =>
@@ -214,14 +248,13 @@ export function defaultOrgTransferEffects(input: {
 				},
 			}
 		},
-		afterCommit: ({ plan, cleanupOrphans, scoped, stagedStorage }) =>
+		afterCommit: ({ plan, cleanupOrphans, scoped }) =>
 			runOrgTransferPostCommit({
 				env,
 				baseUrl,
 				plan,
 				cleanupOrphans,
 				scoped,
-				stagedStorage,
 			}),
 	}
 }

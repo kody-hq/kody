@@ -46,7 +46,7 @@ vi.mock('./vectorize.ts', () => ({
 
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({
-		deleteJob: mockModule.deleteJobRow,
+		deleteJobIfCurrent: mockModule.deleteJobRow,
 		listJobsForUser: mockModule.listJobRowsByUserId,
 	}),
 }))

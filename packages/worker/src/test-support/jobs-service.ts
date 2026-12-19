@@ -782,7 +782,7 @@ export function createDatabase(
 							if (
 								query.startsWith('UPDATE jobs SET') &&
 								query.includes(
-									'source_id = ?, published_commit = ?, caller_context_json = ?, updated_at = ?',
+									'source_id = ?, published_commit = ?, caller_context_json = ?, updated_at = MAX(updated_at, ?)',
 								)
 							) {
 								const existingJob = selectOne(
@@ -804,7 +804,10 @@ export function createDatabase(
 										source_id: params[0],
 										published_commit: params[1],
 										caller_context_json: params[2],
-										updated_at: params[3],
+										updated_at:
+											String(existingJob['updated_at']) > String(params[3])
+												? existingJob['updated_at']
+												: params[3],
 									},
 								)
 								return { meta: { changes: 1, last_row_id: 0 } }
