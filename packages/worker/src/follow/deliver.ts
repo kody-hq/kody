@@ -25,8 +25,11 @@ import {
 } from './events.ts'
 import {
 	insertFollowRecentUpdate,
+	isFollowDeliveryCurrent,
 	markFollowDeliverySkip,
 	pauseFollow,
+	pinFollowPushName,
+	saveFollowPushOutcome,
 } from './repo.ts'
 import type { FollowRecentUpdateDetail } from '#universal/follows.ts'
 import {
@@ -70,6 +73,9 @@ export type FollowDeliveryHooks = {
  * stays active. A 429 from invocation is recorded as `zero_credits` and
  * does not throw. An event no enabled package subscription handles is stored
  * as a Recent update for the follow (no credits), after the access recheck.
+ * A failed Recent update write keeps a pending push window open for retry.
+ * The push flusher also tracks discovery and invocation failures per recipient.
+ * Finish the other follows first. The window records each recipient's outcome.
  */
 export async function deliverFollowRecords(input: {
 	env: Env
@@ -78,14 +84,16 @@ export async function deliverFollowRecords(input: {
 	published?: FollowPublishedDelivery
 	pushed?: FollowPushPending
 	hooks?: FollowDeliveryHooks
-}): Promise<void> {
+}): Promise<void | 'retry' | 'handler_failed'> {
 	const mode = input.published ? 'published' : input.pushed ? 'pushed' : null
 	if (!mode) return
 	const nowIso = input.now.toISOString()
+	let retry = false
+	let handlerFailed = false
 	for (const follow of input.follows) {
 		if (follow.status !== 'active') continue
 		try {
-			await deliverOneFollow({
+			const result = await deliverOneFollow({
 				env: input.env,
 				follow,
 				nowIso,
@@ -93,13 +101,20 @@ export async function deliverFollowRecords(input: {
 				pushed: input.pushed,
 				hooks: input.hooks,
 			})
+			if (result === 'retry') retry = true
+			if (result === 'handler_failed') handlerFailed = true
 		} catch (error) {
+			// A target or access lookup can fail before any delivery decision.
+			// Subscription skips and handler errors are handled inside invokeFollowTopic.
+			if (input.pushed) retry = true
 			console.error('follow-delivery-failed', {
 				followId: follow.id,
 				error,
 			})
 		}
 	}
+	if (retry) return 'retry'
+	return handlerFailed ? 'handler_failed' : undefined
 }
 
 async function deliverOneFollow(input: {
@@ -118,8 +133,10 @@ async function deliverOneFollow(input: {
 	const target = await loadTarget(input.env.APP_DB, input.follow)
 	if (!target) {
 		await pauseFollow(input.env.APP_DB, {
-			id: input.follow.id,
+			follow: input.follow,
 			pausedAt: input.nowIso,
+			published: Boolean(input.published),
+			deliveryOwner: input.pushed?.deliveryOwner,
 			reason: 'target_missing',
 		})
 		return
@@ -132,37 +149,64 @@ async function deliverOneFollow(input: {
 	})
 	if (!access.canCreate) {
 		await pauseFollow(input.env.APP_DB, {
-			id: input.follow.id,
+			follow: input.follow,
 			pausedAt: input.nowIso,
+			published: Boolean(input.published),
+			deliveryOwner: input.pushed?.deliveryOwner,
 			reason: 'access_lost',
 		})
 		return
 	}
 	if (input.pushed) {
 		if (!access.canPush) return
-		const eventId = followPushedEventId()
-		const payload = buildFollowPushedEvent({
-			eventId,
-			target,
-			pending: input.pushed,
-		})
 		const pushed = input.pushed
-		const result = await invokeFollowTopic({
-			env: input.env,
-			follow: input.follow,
-			nowIso: input.nowIso,
-			topic: followPushedTopic,
-			payload,
-			hooks: input.hooks,
-			idempotencyKey: (packageId) =>
-				`follow-pushed:${input.follow.id}:${pushed.windowStartedAt}:${pushed.afterCommit}:${packageId}`,
+		const deliveryKey = `follow-pushed:${input.follow.id}:${pushed.windowStartedAt}:${pushed.afterCommit}`
+		const payload = buildFollowPushedEvent({
+			eventId: await followPushedEventId(deliveryKey),
+			target: {
+				...target,
+				name: await pinFollowPushName(input.env.APP_DB, pushed, target.name),
+			},
+			pending: pushed,
 		})
-		if (result === 'unhandled') {
-			await recordRecentUpdate({
+		const result =
+			pushed.outcome ??
+			(await invokeFollowTopic({
+				env: input.env,
+				follow: input.follow,
+				owner: pushed.deliveryOwner,
+				topic: followPushedTopic,
+				payload,
+				hooks: input.hooks,
+				idempotencyKey: (packageId) => `${deliveryKey}:${packageId}`,
+			}))
+		if (result === 'failed') return 'handler_failed' as const
+		if (result === 'zero_credits') {
+			if (!pushed.outcome) {
+				await saveFollowPushOutcome(
+					input.env.APP_DB,
+					pushed,
+					input.follow,
+					'zero_credits',
+				)
+			}
+			return await recordZeroCredits(input)
+		}
+		if (result === 'unhandled' || result === 'recent') {
+			if (!pushed.outcome) {
+				await saveFollowPushOutcome(
+					input.env.APP_DB,
+					pushed,
+					input.follow,
+					'recent',
+				)
+			}
+			return await recordRecentUpdate({
 				env: input.env,
 				follow: input.follow,
 				nowIso: input.nowIso,
 				dedupeKey: `pushed:${pushed.windowStartedAt}:${pushed.afterCommit}`,
+				deliveryOwner: pushed.deliveryOwner,
 				occurredAt: pushed.updatedAt,
 				detail: {
 					event: 'pushed',
@@ -188,13 +232,13 @@ async function deliverOneFollow(input: {
 	const result = await invokeFollowTopic({
 		env: input.env,
 		follow: input.follow,
-		nowIso: input.nowIso,
 		topic: followPublishedTopic,
 		payload,
 		hooks: input.hooks,
 		idempotencyKey: (packageId) =>
 			`follow-published:${input.follow.id}:${published.publishedCommit}:${packageId}`,
 	})
+	if (result === 'zero_credits') return await recordZeroCredits(input)
 	if (result === 'unhandled') {
 		await recordRecentUpdate({
 			env: input.env,
@@ -211,6 +255,21 @@ async function deliverOneFollow(input: {
 	}
 }
 
+function recordZeroCredits(input: {
+	env: Env
+	follow: FollowRecord
+	nowIso: string
+	pushed?: FollowPushPending
+}) {
+	return markFollowDeliverySkip(input.env.APP_DB, {
+		follow: input.follow,
+		reason: followZeroCreditsSkipReason,
+		skippedAt: input.nowIso,
+		published: !input.pushed,
+		deliveryOwner: input.pushed?.deliveryOwner,
+	})
+}
+
 async function recordRecentUpdate(input: {
 	env: Env
 	follow: FollowRecord
@@ -218,12 +277,15 @@ async function recordRecentUpdate(input: {
 	dedupeKey: string
 	occurredAt: string
 	detail: FollowRecentUpdateDetail
+	deliveryOwner?: string
 }) {
 	try {
 		await insertFollowRecentUpdate(input.env.APP_DB, {
 			id: crypto.randomUUID(),
 			followerOrgId: input.follow.followerOrgId,
 			followId: input.follow.id,
+			followRevision: input.follow.updatedAt,
+			deliveryOwner: input.deliveryOwner,
 			dedupeKey: input.dedupeKey,
 			detail: input.detail,
 			occurredAt: input.occurredAt,
@@ -234,6 +296,7 @@ async function recordRecentUpdate(input: {
 			followId: input.follow.id,
 			error,
 		})
+		return 'retry' as const
 	}
 }
 
@@ -319,7 +382,7 @@ async function loadListingProjection(env: Env, listingId: string) {
 async function invokeFollowTopic(input: {
 	env: Env
 	follow: FollowRecord
-	nowIso: string
+	owner?: string
 	topic: string
 	payload: object
 	hooks?: FollowDeliveryHooks
@@ -376,6 +439,16 @@ async function invokeFollowTopic(input: {
 	let zeroCredits = false
 	let invokeFailed = false
 	for (const { savedPackage } of subscriptions) {
+		if (
+			!(await isFollowDeliveryCurrent(
+				input.env.APP_DB,
+				input.follow,
+				input.topic === followPublishedTopic,
+				input.owner,
+			))
+		) {
+			return 'filtered'
+		}
 		try {
 			const response = await invoke({
 				env: input.env,
@@ -385,11 +458,19 @@ async function invokeFollowTopic(input: {
 				params: payload,
 				idempotencyKey: input.idempotencyKey(savedPackage.id),
 				source: 'follow',
+				...(input.owner && {
+					prioritizeRetryableFailures: true,
+					deferInProgressInvocations: true,
+				}),
 				request: { kind: 'platform-event', sourceId: 'follow' },
 				actorTokenId: followSubscriptionActorTokenId,
 			})
 			if (response.status === 429) {
 				zeroCredits = true
+				continue
+			}
+			if (input.owner && response.status >= 400) {
+				invokeFailed = true
 				continue
 			}
 			if (subscriptionRanNoHandler(response)) continue
@@ -404,14 +485,10 @@ async function invokeFollowTopic(input: {
 			})
 		}
 	}
-	if (zeroCredits) {
-		await markFollowDeliverySkip(input.env.APP_DB, {
-			id: input.follow.id,
-			reason: followZeroCreditsSkipReason,
-			skippedAt: input.nowIso,
-		})
-		return 'zero_credits'
-	}
+	// A successful sibling cannot acknowledge a missing subscriber. Reuse
+	// each package's delivery key on the next attempt.
+	if (input.owner && (invokeFailed || discoveryIncomplete)) return 'failed'
+	if (zeroCredits) return 'zero_credits'
 	if (delivered) return 'delivered'
 	if (invokeFailed || discoveryIncomplete) return 'failed'
 	return filteredOut ? 'filtered' : 'unhandled'

@@ -99,6 +99,7 @@ test('a reconciled publish runs as the pusher against the pushed commit and sett
 		allowForce: false,
 		baseUrl: 'https://kody.test',
 		requestedByUserId: 'user-pusher',
+		reconciledPush: true,
 		rebuildPackageArtifacts: false,
 		deferBundleCheckToRebuild: true,
 	})

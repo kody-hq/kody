@@ -38,6 +38,12 @@ import type {
 	OAuthAuthorizeLoaderData,
 } from '#universal/loader-data.ts'
 import {
+	addOAuthConsentProfiles,
+	canApproveOAuthProfile,
+	readOAuthProfileForm,
+	unavailableOAuthProfileMessage,
+} from '#worker/profiles/oauth-binding.ts'
+import {
 	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
@@ -1326,7 +1332,12 @@ export async function loadOAuthAuthorizeData(
 			accessible,
 			resolvedRequested?.slug ?? null,
 		)
-		orgs = consent.orgs
+		orgs = await addOAuthConsentProfiles(
+			env.APP_DB,
+			consent.orgs,
+			accessible,
+			authorizeSession.stableUserId,
+		)
 		selectedOrgSlug = consent.selectedOrgSlug
 		if (
 			allowsCliBrowserAllWorkspaces(
@@ -1464,12 +1475,9 @@ export async function tryHandleSilentOidcAuthorize(
 	request: Request,
 	env: Env,
 ): Promise<Response | null> {
+	const searchParams = new URL(request.url).searchParams
 	const prompts =
-		new URL(request.url).searchParams
-			.get('prompt')
-			?.trim()
-			.split(/\s+/)
-			.filter(Boolean) ?? []
+		searchParams.get('prompt')?.trim().split(/\s+/).filter(Boolean) ?? []
 	if (!prompts.includes('none')) return null
 
 	const oidcClientErrorRedirect = (
@@ -1695,11 +1703,13 @@ export async function tryHandleSilentOidcAuthorize(
 		approvedUserId,
 		authRequest.clientId,
 	)
+	const profileId = searchParams.get('profile_id')?.trim() || null
 	// Consent is bound to the redirect URI it was given for; a legacy grant
 	// without one cannot vouch for any redirect URI. Permanent: consent for a
 	// web callback must not leak to another registered (e.g. loopback) URI.
 	const requestedAccess = { mode: 'single', orgId: authorizeOrg.orgId } as const
 	let hasMatchingConsent = false
+	let eligibleForMultiOrgConsent: boolean | undefined
 	for (const grant of existingGrants) {
 		if (
 			grant.redirectUri !== authRequest.redirectUri ||
@@ -1712,17 +1722,44 @@ export async function tryHandleSilentOidcAuthorize(
 			grant.metadata,
 		)
 		if (!orgAccess) continue
+		if (orgAccess.mode !== 'single') {
+			eligibleForMultiOrgConsent ??=
+				(
+					await loadOrgBindingsForSlugs(
+						env.APP_DB,
+						approvedUserId,
+						[authorizeOrg.slug],
+						{ excluded: new Set() },
+					)
+				).get(authorizeOrg.slug)?.org.id === authorizeOrg.orgId
+			if (!eligibleForMultiOrgConsent) continue
+		}
+		const existingProfileId = readGrantProfileId(grant.metadata)
 		if (
 			grantCoversConsent({
-				metadata: { orgAccess, profileId: readGrantProfileId(grant.metadata) },
+				metadata: {
+					orgAccess,
+					...(existingProfileId !== null
+						? { profileId: existingProfileId }
+						: {}),
+				},
 				orgAccess: requestedAccess,
+				profileId,
 			})
 		) {
 			hasMatchingConsent = true
 			break
 		}
 	}
-	if (!hasMatchingConsent) {
+	if (
+		!hasMatchingConsent ||
+		(profileId !== null &&
+			!(await canApproveOAuthProfile(env.APP_DB, {
+				orgId: authorizeOrg.orgId,
+				personId: approvedUserId,
+				profileId,
+			})))
+	) {
 		const redirectTo = oidcClientErrorRedirect(
 			authRequest,
 			'consent_required',
@@ -1739,6 +1776,7 @@ export async function tryHandleSilentOidcAuthorize(
 	const bindingFields = grantBindingFields({
 		orgId: authorizeOrg.orgId,
 		personId: approvedUserId,
+		profileId,
 	})
 	const { redirectTo: providerRedirectTo } =
 		await helpers.completeAuthorization({
@@ -2277,10 +2315,23 @@ export async function decideOAuthAuthorization({
 		// when the account has several orgs and neither the form, authorize
 		// URL, nor OAuth resource named an org, so the picker can render.
 		const formOrgSlug = readOrgSlugFromForm(formData)
-		if (!formOrgSlug && !requestedOrgSlug) {
-			const accessible = await listOrgsForPerson(env.APP_DB, approvedUserId)
-			requiresOrgChoiceReload = cliBrowserAllWorkspaces || accessible.length > 1
-		}
+		const accessible = await listOrgsForPerson(env.APP_DB, approvedUserId)
+		const consent = selectConsentOrgsForLoader(
+			accessible,
+			requestedOrgSlug ?? formOrgSlug,
+		)
+		requiresOrgChoiceReload =
+			(!formOrgSlug &&
+				!requestedOrgSlug &&
+				(cliBrowserAllWorkspaces || accessible.length > 1)) ||
+			(
+				await addOAuthConsentProfiles(
+					env.APP_DB,
+					consent.orgs.filter((org) => org.slug === consent.selectedOrgSlug),
+					accessible,
+					approvedUserId,
+				)
+			).some((org) => org.profiles?.length)
 	} else if (sessionEmail) {
 		const db = createDb(env.APP_DB)
 		const userRecord = liveOAuthUserRecord(
@@ -2381,10 +2432,12 @@ export async function decideOAuthAuthorization({
 			isSecureRequest(request),
 		)
 		if (requiresOrgChoiceReload) {
-			const reloadTo = stripLoginFromAuthorizePrompt(authorizeUrl.href)
+			const reloadTo = new URL(stripLoginFromAuthorizePrompt(authorizeUrl.href))
+			// This password sign-in satisfies max_age=0 for the consent round-trip.
+			if (oidcParams.maxAge === 0) reloadTo.searchParams.delete('max_age')
 			const cookieHeaders = createSetCookieHeaders([setCookie])
 			return decisionResult(
-				{ ok: true, redirectTo: reloadTo, requiresOrgChoice: true },
+				{ ok: true, redirectTo: reloadTo.href, requiresOrgChoice: true },
 				{ headers: cookieHeaders },
 			)
 		}
@@ -2402,10 +2455,12 @@ export async function decideOAuthAuthorization({
 		let bindingFields: ReturnType<typeof grantBindingFields>
 		try {
 			const formSlug = readOrgSlugFromForm(formData)
+			const profileId = readOAuthProfileForm(formData)
 			if (
 				cliBrowserAllWorkspaces &&
 				!isGuestEmail(approvedEmail) &&
-				!formSlug
+				!formSlug &&
+				profileId === null
 			) {
 				if (formData.get('workspace_access') === 'single')
 					throw new OrgAuthorizeError('Choose a workspace.')
@@ -2444,9 +2499,24 @@ export async function decideOAuthAuthorization({
 					userId,
 					formSlug,
 				})
+				if (
+					profileId !== null &&
+					!(await canApproveOAuthProfile(env.APP_DB, {
+						orgId: org.orgId,
+						personId: userId,
+						profileId,
+					}))
+				)
+					return decisionError(
+						unavailableOAuthProfileMessage,
+						400,
+						'invalid_request',
+						createSetCookieHeaders([setCookie]),
+					)
 				bindingFields = grantBindingFields({
 					orgId: org.orgId,
 					personId: userId,
+					profileId,
 				})
 			}
 		} catch (error) {

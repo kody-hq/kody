@@ -32,8 +32,10 @@ export type EmailAfterActionBlock =
 	/** Preformatted text the reader copies as is (line breaks kept). */
 	| { kind: 'code'; text: string }
 
-/** A body paragraph, or one that ends in a link (rendered as an anchor in HTML). */
-export type EmailBodyBlock = string | { text: string; link: EmailAction }
+export type EmailBodyBlock =
+	| string
+	| { text: string; link: EmailAction }
+	| { markdown: string; maxCodePoints: number; truncationNote: string }
 
 export type EmailSignature = {
 	name: string
@@ -87,27 +89,35 @@ export type RenderedEmail = {
 const wrapStyle =
 	'overflow-wrap: anywhere; word-wrap: break-word; word-break: break-word;'
 
-function paragraphs(
-	values: Array<EmailBodyBlock>,
-	className: string,
-	style: string,
-) {
-	return values
-		.map((value) => {
-			if (typeof value === 'string') {
-				return `<p class="${className}" style="${style} ${wrapStyle}">${escapeHtml(value)}</p>`
-			}
-			return `<p class="${className}" style="${style} ${wrapStyle}">${escapeHtml(value.text)} <a href="${escapeHtml(value.link.url)}" class="kody-link" style="color: ${colors.accent}; ${wrapStyle}">${escapeHtml(value.link.label)}</a></p>`
-		})
-		.join('\n                ')
+function bodyParagraph(html: string) {
+	return `<p class="kody-text" style="${bodyStyle} ${wrapStyle}">${html}</p>`
 }
 
-function bodyText(values: Array<EmailBodyBlock>) {
-	return values.map((value) =>
-		typeof value === 'string'
-			? value
-			: `${value.text} ${value.link.label}: ${value.link.url}`,
-	)
+function renderBodyBlock(value: EmailBodyBlock): {
+	html: string
+	text: string
+} {
+	if (typeof value === 'string') {
+		return { html: bodyParagraph(escapeHtml(value)), text: value }
+	}
+	if ('markdown' in value) {
+		const { html, text, truncated } = renderEmailMarkdown(
+			value.markdown,
+			value.maxCodePoints,
+		)
+		return truncated
+			? {
+					html: html + bodyParagraph(escapeHtml(value.truncationNote)),
+					text: `${text}\n\n${value.truncationNote}`,
+				}
+			: { html, text }
+	}
+	return {
+		html: bodyParagraph(
+			`${escapeHtml(value.text)} <a href="${escapeHtml(value.link.url)}" class="kody-link" style="color: ${colors.accent}; ${wrapStyle}">${escapeHtml(value.link.label)}</a>`,
+		),
+		text: `${value.text} ${value.link.label}: ${value.link.url}`,
+	}
 }
 
 function afterActionBlocks(
@@ -154,10 +164,10 @@ function afterActionText(values: Array<EmailAfterActionBlock>) {
 export function renderTransactionalEmail(
 	content: TransactionalEmailContent,
 ): RenderedEmail {
-	const markdown =
+	const body =
 		content.markdownBody === undefined
-			? null
-			: renderEmailMarkdown(content.markdownBody)
+			? content.body.map(renderBodyBlock)
+			: [renderEmailMarkdown(content.markdownBody)]
 	const mutedStyle = `margin: 0 0 16px; font-family: ${fontStack}; font-size: 14px; line-height: 1.6; color: ${colors.muted}; ${wrapStyle}`
 	const action = content.action
 	const secondaryAction = content.secondaryAction
@@ -235,7 +245,7 @@ export function renderTransactionalEmail(
             <tr>
               <td class="kody-card" style="background-color: ${colors.card}; border: 1px solid ${colors.border}; border-radius: 14px; padding: 32px; ${wrapStyle}">
                 <h1 class="kody-text" style="margin: 0 0 16px; font-family: ${displayFontStack}; font-size: 24px; line-height: 1.25; font-weight: 700; letter-spacing: -0.02em; color: ${colors.text}; ${wrapStyle}">${escapeHtml(content.heading)}</h1>
-                ${markdown?.html ?? paragraphs(content.body ?? [], 'kody-text', bodyStyle)}${actionBlock}
+                ${body.map((block) => block.html).join('\n                ')}${actionBlock}
                 ${content.afterAction?.length ? afterActionBlocks(content.afterAction, mutedStyle, quoteStyle) : ''}${signatureBlock}${footerMarkBlock}${
 									content.htmlComment
 										? `<!-- ${escapeHtml(content.htmlComment)} -->`
@@ -267,9 +277,9 @@ export function renderTransactionalEmail(
 
 	const text = [
 		...(content.textOmitsHeading ? [] : [content.heading]),
-		...(markdown
-			? [markdown.text].filter(Boolean)
-			: bodyText(content.body ?? [])),
+		...(content.markdownBody === undefined
+			? body.map((block) => block.text)
+			: body.map((block) => block.text).filter(Boolean)),
 		...(action ? [`${action.label}: ${action.url}`] : []),
 		...(secondaryAction
 			? [`${secondaryAction.label}: ${secondaryAction.url}`]

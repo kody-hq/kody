@@ -2,18 +2,9 @@ import type { AdminCommunityReportsLoaderData } from '#universal/loader-data.ts'
 import { listCommunityReports } from '#worker/community/service.ts'
 import type { CommunityReportRecord } from '#worker/community/types.ts'
 
-type AdminCommunityReportListItem = {
-	id: string
-	listingId: string
-	listingName: string
-	listingOwnerUserId: string
-	reporterUserId: string
-	reason: string
-	status: CommunityReportRecord['status']
-	createdAt: string
-	resolvedAt: string | null
-	resolutionNote: string | null
-}
+type AdminCommunityReportListItem =
+	AdminCommunityReportsLoaderData['reports'][number]
+
 export async function readAdminCommunityReportsData(
 	env: Env,
 	input: { status: string | null },
@@ -63,7 +54,7 @@ function readReportStatusFilter(
 }
 
 function toAdminCommunityReportListItem(
-	report: CommunityReportRecord,
+	report: Awaited<ReturnType<typeof listCommunityReports>>[number],
 ): AdminCommunityReportListItem {
 	return {
 		id: report.id,
@@ -73,6 +64,8 @@ function toAdminCommunityReportListItem(
 		reporterUserId: report.reporterUserId,
 		reason: report.reason,
 		status: report.status,
+		pendingAction: report.pendingAction,
+		awaitingRestoration: report.awaitingRestoration,
 		createdAt: report.createdAt,
 		resolvedAt: report.resolvedAt,
 		resolutionNote: report.resolutionNote,

@@ -126,3 +126,51 @@ test('email Markdown labels footnotes by their reference numbers', () => {
 		'Report[1] and status[2].\n\n[1] Report detail.\n\n[2] Status detail.',
 	)
 })
+
+test('email Markdown previews omit a link whose visible destination would run past the limit', () => {
+	const markdown = '[Guide](https://example.com/guide)'
+	expect(renderEmailMarkdown(markdown, 8)).toMatchObject({
+		text: 'Guide…',
+		truncated: true,
+	})
+	expect(renderEmailMarkdown(markdown, 8).html).not.toContain('href=')
+	expect(renderEmailMarkdown(markdown, 33)).toMatchObject({
+		text: 'Guide (https://example.com/guide)',
+		truncated: false,
+	})
+})
+
+test('email Markdown previews stop rendering padded table cells at the limit', () => {
+	const smallTable = '| A | B |\n| --- | --- |\n| 1 | 2 |'
+	expect(renderEmailMarkdown(smallTable, 600)).toEqual({
+		...renderEmailMarkdown(smallTable),
+		truncated: false,
+	})
+
+	const markdown = [
+		`|${' X |'.repeat(100)}`,
+		`|${' --- |'.repeat(100)}`,
+		...Array<string>(100).fill('|'),
+	].join('\n')
+	expect(renderEmailMarkdown(markdown).html.match(/<td\b/g)).toHaveLength(
+		10_000,
+	)
+
+	const preview = renderEmailMarkdown(markdown, 600)
+	expect(preview.truncated).toBe(true)
+	expect(Array.from(preview.text).length).toBeLessThanOrEqual(601)
+	expect(preview.text).toMatch(/…$/)
+	expect(preview.html.match(/<td\b/g)?.length).toBeLessThan(100)
+	expect(preview.html).toContain('</tbody></table>')
+})
+
+test('email Markdown previews count paragraph breaks and quote prefixes at the limit', () => {
+	const lead = 'x'.repeat(584)
+	const markdown = lead + '\n\n> first\n>\n> second'
+	const preview = renderEmailMarkdown(markdown, 600)
+	expect(preview).toMatchObject({
+		text: lead + '\n\n> first\n> \n> s…',
+		truncated: true,
+	})
+	expect(preview.html).toMatch(/>s…<\/p><\/blockquote>/)
+})

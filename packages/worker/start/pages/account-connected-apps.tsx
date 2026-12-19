@@ -10,7 +10,10 @@ import {
 	revokeConnectedAppAgent,
 	revokeConnectedAppScope,
 } from '#start/server/account-mutations'
-import { groupConnectedAgents } from '#universal/connected-mcp-agents.ts'
+import {
+	connectedAgentProfileLabels,
+	groupConnectedAgents,
+} from '#universal/connected-mcp-agents.ts'
 import type {
 	AccountConnectedAppsLoaderData,
 	AccountConnectedAppView,
@@ -420,6 +423,15 @@ export function AccountConnectedAppsPage({
 													fallback="at an unknown time"
 												/>
 											</span>
+											{[
+												...new Set(
+													group.members.flatMap(connectedAgentProfileLabels),
+												),
+											].map((profile) => (
+												<span key={profile} css={mutedCss}>
+													{profile}
+												</span>
+											))}
 										</div>
 										<RevokeButton
 											name={group.label}

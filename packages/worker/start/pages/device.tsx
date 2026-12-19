@@ -23,6 +23,10 @@ import {
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { useState } from 'react'
 import { AuthorizeOrgField } from './oauth-authorize-org-picker.tsx'
+import {
+	AuthorizeProfileField,
+	oauthConsentProfiles,
+} from './oauth-authorize-profile-picker.tsx'
 import { Input } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
@@ -44,6 +48,8 @@ function deviceErrorText(error: DevicePageError | null) {
 			return 'Verify your account email before approving a device. Open the link from your inbox, then come back to this page.'
 		case 'org_error':
 			return 'Choose an organization this account can use for this sign-in.'
+		case 'profile_error':
+			return 'Choose an active profile you own in this organization, or choose Full account.'
 		case 'confirm_required':
 			return 'Tick the confirmation to approve: you are signing a browser in to your full Kody account.'
 		default: {
@@ -204,9 +210,17 @@ function ConsentCard(props: {
 	data: Extract<DevicePageData, { kind: 'consent' }>
 }) {
 	const { request, account } = props.data
-	const [orgSlug, setOrgSlug] = useState<string | null>(request.selectedOrgSlug)
+	const [orgSlug, setOrgSlug] = useState(
+		request.selectedOrgSlug ??
+			(request.orgs.length === 1 ? (request.orgs[0]?.slug ?? null) : null),
+	)
 	const [mode, setMode] = useState(request.allOrgCount > 0 ? 'all' : 'single')
 	const single = !!request.requestedOrgSlug || mode === 'single'
+	const [profileId, setProfileId] = useState('')
+	const profiles = oauthConsentProfiles(request.orgs, orgSlug)
+	const selectedProfile = single
+		? profiles.find((profile) => profile.id === profileId)
+		: undefined
 	const error = deviceErrorText(props.data.error)
 	const orgMissing =
 		request.orgs.length === 0 ||
@@ -218,18 +232,29 @@ function ConsentCard(props: {
 		<>
 			<section css={cardCss} data-testid="device-grant">
 				<h2 css={sectionTitleCss}>
-					{single && orgSlug
-						? `${request.clientName} gets full access in @${orgSlug}`
-						: single
-							? `${request.clientName} gets full access in one workspace`
-							: `${request.clientName} gets full access at your role in each eligible workspace`}
+					{selectedProfile
+						? `${request.clientName} connects as ${selectedProfile.name}`
+						: single && orgSlug
+							? `${request.clientName} gets full access in @${orgSlug}`
+							: single
+								? `${request.clientName} gets full access in one workspace`
+								: `${request.clientName} gets full access at your role in each eligible workspace`}
 				</h2>
 				<p css={descriptionCss}>
-					Approving signs the Kody CLI on that device in to your Kody
-					{single && orgSlug ? ` organization @${orgSlug}` : ' account'}. It can
-					use your packages, memories, secrets, email, connected services, and
-					anything else your account can do, until you log out there or revoke
-					it from your account.
+					{selectedProfile ? (
+						<>
+							Approving limits the Kody CLI on that device to what this profile
+							and its parents allow.
+						</>
+					) : (
+						<>
+							Approving signs the Kody CLI on that device in to your Kody
+							{single && orgSlug ? ` organization @${orgSlug}` : ' account'}. It
+							can use your packages, memories, secrets, email, connected
+							services, and anything else your account can do, until you log out
+							there or revoke it from your account.
+						</>
+					)}
 				</p>
 				<div css={codeMatchCss}>
 					<span css={fieldLabelCss}>Code on your device</span>
@@ -294,7 +319,10 @@ function ConsentCard(props: {
 								? `This sign-in was started for @${request.requestedOrgSlug}. The organization cannot be changed here.`
 								: null
 						}
-						onChange={setOrgSlug}
+						onChange={(slug) => {
+							setOrgSlug(slug)
+							setProfileId('')
+						}}
 					/>
 				) : (
 					<Tabs activeTab={mode} onActiveTabChange={setMode}>
@@ -330,12 +358,22 @@ function ConsentCard(props: {
 									orgs={request.orgs}
 									selectedOrgSlug={orgSlug}
 									signedIn
-									onChange={setOrgSlug}
+									onChange={(slug) => {
+										setOrgSlug(slug)
+										setProfileId('')
+									}}
 								/>
 							) : null}
 						</TabPanel>
 					</Tabs>
 				)}
+				{single ? (
+					<AuthorizeProfileField
+						profiles={profiles}
+						profileId={selectedProfile?.id ?? ''}
+						onChange={setProfileId}
+					/>
+				) : null}
 				<div css={actionsCss}>
 					<Button
 						type="submit"

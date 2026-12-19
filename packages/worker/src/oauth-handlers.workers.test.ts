@@ -204,6 +204,7 @@ async function createDatabase(
 		emailVerifiedAt?: string | null
 		ownedClientIds?: ReadonlyArray<string>
 		passwordChangedAt?: string | null
+		profile?: { id: string; revokedAt?: string }
 		/** When true, inline OAuth password login challenges through /verify. */
 		twoFactorEnabled?: boolean
 		writes?: Array<{ query: string; bound: Array<unknown> }>
@@ -269,6 +270,28 @@ async function createDatabase(
 					return statement
 				},
 				async all() {
+					const byProfileId = query.includes('WITH RECURSIVE chain(')
+					if (byProfileId || query.includes('FROM profiles')) {
+						const profile = options.profile
+						return {
+							results:
+								profile &&
+								bound[0] === (byProfileId ? profile.id : stableUserId) &&
+								bound[1] === stableUserId
+									? [
+											{
+												id: profile.id,
+												name: 'Automation',
+												owner_kind: 'person',
+												acting_user_id: stableUserId,
+												parent_profile_id: null,
+												revoked_at: profile.revokedAt ?? null,
+												expires_at: null,
+											},
+										]
+									: [],
+						}
+					}
 					if (isRolesQuery || isRevokedSessionQuery) {
 						return { results: [], meta: { changes: 0, last_row_id: 0 } }
 					}
@@ -290,6 +313,7 @@ async function createDatabase(
 					}
 				},
 				async first() {
+					if (query.includes('guest_expires_at IS NOT NULL')) return null
 					if (isVerificationsQuery) return twoFactorRow
 					if (isRevokedSessionQuery) return null
 					if (isOwnedClientQuery) {
@@ -2757,6 +2781,83 @@ test('silent authorization reuses consent only for the redirect URI it was grant
 	expect(loopback.searchParams.get('state')).toBe('loopback')
 })
 
+test.each([
+	{ requested: null, granted: 'profile-a', allowed: false },
+	{ requested: 'profile-a', granted: null, allowed: false },
+	{ requested: 'profile-a', granted: 'profile-b', allowed: false },
+	{ requested: 'profile-a', granted: 'profile-a', allowed: true },
+	{
+		requested: 'profile-a',
+		granted: 'profile-a',
+		allowed: false,
+		revoked: true,
+	},
+])(
+	'silent authorization requires the same active profile binding: $requested vs $granted (allowed: $allowed)',
+	async ({ requested, granted, allowed, revoked }) => {
+		const userId = testStableUserIdFromEmail('user@example.com')
+		const completeAuthorization = completingWith(
+			'https://example.com/callback?code=silent-code',
+		)
+		const helpers = createHelpers({
+			parseAuthRequest: async () => ({ ...baseAuthRequest, scope: ['openid'] }),
+			completeAuthorization,
+			listUserGrants: async () => ({
+				items: [
+					{
+						id: 'existing-grant',
+						clientId: baseClient.clientId,
+						userId,
+						redirectUri: callbackUri,
+						scope: ['openid'],
+						metadata: {
+							orgId: userId,
+							personId: userId,
+							...(granted === null ? {} : { profileId: granted }),
+						},
+						createdAt: 0,
+					},
+				],
+			}),
+		})
+		const url = new URL(
+			exampleOAuthUrl('authorize', { ...baseAuthorizeParams, scope: 'openid' }),
+		)
+		url.searchParams.set('prompt', 'none')
+		if (requested !== null) url.searchParams.set('profile_id', requested)
+		const silent = await tryHandleSilentOidcAuthorize(
+			new Request(url, { headers: { Cookie: await sessionCookie() } }),
+			createEnv(
+				helpers,
+				await createDatabase('password123', {
+					profile: {
+						id: 'profile-a',
+						...(revoked ? { revokedAt: new Date(0).toISOString() } : {}),
+					},
+				}),
+			),
+		)
+		expect(silent?.status).toBe(302)
+		if (allowed) {
+			expect(completeAuthorization).toHaveBeenCalledWith(
+				expect.objectContaining({
+					props: expect.objectContaining({
+						profileId: requested,
+						orgAccess: { mode: 'single', orgId: userId },
+					}),
+					metadata: expect.objectContaining({ profileId: requested }),
+				}),
+			)
+			return
+		}
+		expectRedirect(silent?.headers.get('Location') ?? '', callbackUri, {
+			error: 'consent_required',
+			state: 'demo',
+		})
+		expect(completeAuthorization).not.toHaveBeenCalled()
+	},
+)
+
 test('silent authorization requires fresh consent for a grant without a stored redirect URI', async () => {
 	const userId = testStableUserIdFromEmail('user@example.com')
 	const completeAuthorization = completingWith(
@@ -2965,6 +3066,85 @@ test('website authorization uses explicit protocol parameters with the original 
 	expect(result.headers.getSetCookie().length).toBeGreaterThan(0)
 	expect(completion).toHaveBeenCalledTimes(1)
 	expect(await request.json()).toEqual({})
+})
+
+test('a single-org profile can be approved after a fresh max_age=0 sign-in', async () => {
+	const profileId = 'profile-a'
+	const completion = completingWith(
+		'https://example.com/callback?code=profile-ok',
+	)
+	const bindings = createEnv(
+		createHelpers({ completeAuthorization: completion }),
+		await createDatabase('password123', { profile: { id: profileId } }),
+	)
+	const authorizeUrl = new URL(
+		exampleOAuthUrl('authorize', {
+			...baseAuthorizeParams,
+			max_age: '0',
+			nonce: 'fresh-profile',
+		}),
+	)
+	const request = (cookie?: string) =>
+		new Request('https://example.com/_serverFn/decision', {
+			method: 'POST',
+			headers: cookie ? { Cookie: cookie } : undefined,
+		})
+	const credentials = new FormData()
+	for (const [key, value] of Object.entries(approveWithPassword))
+		credentials.set(key, value)
+
+	const signedInAt = Date.now()
+	const clock = vi.spyOn(Date, 'now').mockReturnValue(signedInAt)
+	try {
+		const login = await decideOAuthAuthorization({
+			request: request(),
+			env: bindings,
+			authorizeUrl,
+			formData: credentials,
+		})
+		expect(login.data).toMatchObject({ ok: true, requiresOrgChoice: true })
+		expect(completion).not.toHaveBeenCalled()
+		const cookie = login.headers.getSetCookie()[0]?.split(';')[0]
+		expect(cookie).toBeTruthy()
+		const resume = new URL(login.data.redirectTo!)
+		clock.mockReturnValue(signedInAt + 2_000)
+		const info = await handleAuthorizeInfo(
+			new Request(
+				new URL(resume.search, `${resume.origin}/oauth/authorize-info`),
+				{
+					headers: { ...jsonAccept, Cookie: cookie! },
+				},
+			),
+			bindings,
+		)
+		await expect(info.json()).resolves.toMatchObject({
+			ok: true,
+			requireCredentials: false,
+			orgs: [{ profiles: [{ id: profileId }] }],
+		})
+
+		const approval = new FormData()
+		approval.set('decision', 'approve')
+		approval.set('profile_id', profileId)
+		const result = await decideOAuthAuthorization({
+			request: request(cookie),
+			env: bindings,
+			authorizeUrl: resume,
+			formData: approval,
+		})
+		expect(result.data.ok).toBe(true)
+		expect(completion).toHaveBeenCalledWith(
+			expect.objectContaining({
+				props: expect.objectContaining({
+					profileId,
+					nonce: 'fresh-profile',
+					authTime: Math.floor(signedInAt / 1000),
+				}),
+			}),
+		)
+	} finally {
+		clock.mockRestore()
+	}
 })
 
 test('website authorization rejects foreign context and preserves OIDC gate before reset decisions', async () => {

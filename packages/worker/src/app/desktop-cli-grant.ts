@@ -70,7 +70,7 @@ export async function handleDesktopCliGrant(request: Request, env: Env) {
 			!auth.ok ||
 			auth.record.created_via !== 'cli-login' ||
 			auth.record.org_binding !== 'user' ||
-			auth.record.profile_id ||
+			auth.record.profile_id !== null ||
 			auth.record.rotated_at
 		)
 			return deny()

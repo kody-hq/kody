@@ -6,6 +6,8 @@ Object sessions can interleave in Kody.
 - [Background work and recovery](./background.md) covers job alarms, ownership,
   backup and restore checkpoints, inventory pages, alert retries, dead-letter
   replay and status probes.
+- [Delivery and recovery](./delivery.md) covers follow windows, mailbox alarms,
+  feedback and moderation, newsletter choices and referral credits.
 - [Publish pointer](./model-notes.md#publish-pointer): concurrent publishes and
   same-commit retries.
 - [Factory ledger](./model-notes.md#factory-ledger): concurrent claims, PR
@@ -28,13 +30,22 @@ describes the modeling method.
 
 ## Local regression checks
 
-Run `bash docs/models/check.sh` from the repository root with Node, npm, Bash
-and GNU timeout. The first run downloads tla-ts 0.0.22 through npx. To see the
-counterexamples for one directory, use
-`TRACE=1 bash docs/models/check.sh dispatch`.
+From the repository root, use `bash docs/models/check.sh --list` to see the
+registered models and control counts without downloading anything. A directory
+filters the list or the checks. For example, run these commands for referrals.
 
-Set `CHECKER=everystate` to cross-check the same expectations with everystate
-0.4.1. Both commands check for missing and duplicate configuration entries.
+```sh
+bash docs/models/check.sh --list referrals
+bash docs/models/check.sh --both referrals
+TRACE=1 bash docs/models/check.sh referrals
+```
+
+Run `bash docs/models/check.sh` for the complete tla-ts suite. Use
+`CHECKER=everystate bash docs/models/check.sh` to run only everystate or
+`bash docs/models/check.sh --both` to run both in sequence. Checks require Node,
+npm, Bash and GNU timeout. The first run downloads the selected checker through
+npx (tla-ts 0.0.22 or everystate 0.4.1). The runner checks for missing and
+duplicate configuration entries.
 
 The script runs one configuration at a time with one worker, a 256 MiB V8
 old-space limit and a 60 second timeout per check. Traces stay in a temporary

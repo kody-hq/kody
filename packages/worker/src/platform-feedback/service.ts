@@ -452,6 +452,8 @@ export async function listPlatformFeedbackForSubmitter(input: {
 export async function updatePlatformFeedbackForAdmin(input: {
 	db: D1Database
 	feedbackId: string
+	/** The report read before looking up the submitter's contact. */
+	preflight?: PlatformFeedbackRecord
 	reviewerUserId: string
 	action: PlatformFeedbackAction
 	/**
@@ -480,6 +482,7 @@ export async function updatePlatformFeedbackForAdmin(input: {
 		maxLength: 1_000,
 	})
 	const adminNote = normalizeAdminNote(input.adminNote)
+	let initial = input.preflight
 	for (let attempt = 0; attempt < 2; attempt += 1) {
 		const existing = await getPlatformFeedbackByIdForAdmin(
 			input.db,
@@ -487,6 +490,34 @@ export async function updatePlatformFeedbackForAdmin(input: {
 		)
 		if (!existing) {
 			throw new PlatformFeedbackNotFoundError(input.feedbackId)
+		}
+		// A retry can use a newer revision, but it must still mean the same
+		// thing. Re-reading a newly closed report turns ordinary triage into
+		// a reopen. Matching status alone can also hide a full reopen cycle.
+		initial ??= existing
+		const cycle = initial.reopenHistory.length
+		const reopening =
+			input.action === 'triage' && isOutcomeStatus(initial.status)
+		if (
+			reopening &&
+			existing.status === 'triaged' &&
+			existing.reopenHistory.length === cycle + 1
+		) {
+			// A concurrent reopen already succeeded. Keep its reviewer's note.
+			return {
+				feedback: toPlatformFeedbackRecord(existing),
+				previousStatus: existing.status,
+				didChangeStatus: false,
+			}
+		}
+		if (
+			existing.reopenHistory.length !== cycle ||
+			(reopening && !sameFeedbackOutcome(initial, existing)) ||
+			(input.action === 'triage' &&
+				!reopening &&
+				isOutcomeStatus(existing.status))
+		) {
+			throw new PlatformFeedbackConcurrentUpdateError(input.feedbackId)
 		}
 		const nextStatus = planTransition({
 			feedbackId: input.feedbackId,
@@ -553,15 +584,8 @@ export async function updatePlatformFeedbackForAdmin(input: {
 					}),
 		})
 		if (!updated) continue
-		const feedback = await getPlatformFeedbackByIdForAdmin(
-			input.db,
-			input.feedbackId,
-		)
-		if (!feedback) {
-			throw new PlatformFeedbackNotFoundError(input.feedbackId)
-		}
 		return {
-			feedback: toPlatformFeedbackRecord(feedback),
+			feedback: toPlatformFeedbackRecord(updated),
 			previousStatus: existing.status,
 			didChangeStatus: nextStatus !== null,
 		}
@@ -643,6 +667,21 @@ function sameStringList(a: ReadonlyArray<string>, b: ReadonlyArray<string>) {
 	return a.length === b.length && a.every((value, index) => value === b[index])
 }
 
+// An internal note edit can safely retry. Replacing the public outcome, even
+// with a later change back to the same text, changes what the reviewer saw.
+function sameFeedbackOutcome(
+	a: PlatformFeedbackRecord,
+	b: PlatformFeedbackRecord,
+) {
+	return (
+		a.status === b.status &&
+		a.resolutionNote === b.resolutionNote &&
+		sameStringList(a.resolutionPrUrls, b.resolutionPrUrls) &&
+		serializePlatformFeedbackResolutionHistory(a.resolutionHistory) ===
+			serializePlatformFeedbackResolutionHistory(b.resolutionHistory)
+	)
+}
+
 /**
  * Same-status resolve/dismiss stays an idempotent no-op, but only when it
  * would not silently drop a new submitter-visible note or PR list.
@@ -678,6 +717,8 @@ function assertNoNewOutcomeFieldsOnTerminalNoop(input: {
 export async function recordPlatformFeedbackFollowUpForAdmin(input: {
 	db: D1Database
 	feedbackId: string
+	/** The report read before looking up the submitter's contact. */
+	preflight?: PlatformFeedbackRecord
 	reviewerUserId: string
 	adminNote?: string
 	resolutionNote: string | undefined
@@ -710,6 +751,7 @@ export async function recordPlatformFeedbackFollowUpForAdmin(input: {
 			? undefined
 			: (normalizePlatformFeedbackResolutionPrUrls(input.resolutionPrUrls) ??
 				[])
+	let initial = input.preflight
 	for (let attempt = 0; attempt < 2; attempt += 1) {
 		const existing = await getPlatformFeedbackByIdForAdmin(
 			input.db,
@@ -717,6 +759,13 @@ export async function recordPlatformFeedbackFollowUpForAdmin(input: {
 		)
 		if (!existing) {
 			throw new PlatformFeedbackNotFoundError(input.feedbackId)
+		}
+		initial ??= existing
+		if (
+			initial.reopenHistory.length !== existing.reopenHistory.length ||
+			!sameFeedbackOutcome(initial, existing)
+		) {
+			throw new PlatformFeedbackConcurrentUpdateError(input.feedbackId)
 		}
 		if (!isOutcomeStatus(existing.status)) {
 			throw new PlatformFeedbackFollowUpError(
@@ -775,15 +824,8 @@ export async function recordPlatformFeedbackFollowUpForAdmin(input: {
 				: undefined,
 		})
 		if (!updated) continue
-		const feedback = await getPlatformFeedbackByIdForAdmin(
-			input.db,
-			input.feedbackId,
-		)
-		if (!feedback) {
-			throw new PlatformFeedbackNotFoundError(input.feedbackId)
-		}
 		return {
-			feedback: toPlatformFeedbackRecord(feedback),
+			feedback: toPlatformFeedbackRecord(updated),
 			didChange: outcomeChanged,
 			followUp,
 		}

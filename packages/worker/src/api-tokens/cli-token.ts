@@ -28,13 +28,14 @@ export async function mintCliToken(input: {
 	userId: string
 	orgId?: string
 	orgBinding: ApiTokenOrgBinding
-	profileId?: string | null
 	name: string
 	scopes?: ReadonlyArray<unknown>
 	idleTtlSeconds: number
 	maxLifetimeSeconds: number
 	createdVia: 'cli-login' | 'cli-bootstrap'
 	parent?: ApiTokenMintParent
+	profileId?: string
+	profileMaxExpiresAt?: string | null
 	now?: Date
 }): Promise<ApiTokenSecretView> {
 	return mintApiToken({
@@ -46,13 +47,18 @@ export async function mintCliToken(input: {
 		userId: input.userId,
 		...(input.orgId ? { orgId: input.orgId } : {}),
 		orgBinding: input.orgBinding,
-		profileId: input.profileId,
 		name: input.name,
 		scopes: input.scopes ?? cliTokenScopes,
 		idleTtlSeconds: input.idleTtlSeconds,
 		maxLifetimeSeconds: input.maxLifetimeSeconds,
 		createdVia: input.createdVia,
 		...(input.parent ? { parent: input.parent } : {}),
+		...(input.profileId
+			? {
+					profileId: input.profileId,
+					profileMaxExpiresAt: input.profileMaxExpiresAt ?? null,
+				}
+			: {}),
 		...(input.now ? { now: input.now } : {}),
 	})
 }

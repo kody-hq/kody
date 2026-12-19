@@ -2,16 +2,28 @@
 # Run from a clean copy because tla-ts writes trace files next to each spec.
 set -euo pipefail
 cd "$(dirname "$0")"
+usage='Usage: bash docs/models/check.sh [--list | --both] [directory]'
+mode=${1:-}
+case "$mode" in
+  --help|-h) echo "$usage"; exit 0 ;;
+  --list|--both|--installed) shift ;;
+esac
+if (( $# > 1 )) || [[ -n ${1:-} && ! $1 =~ ^[a-z0-9-]+$ ]]; then echo "$usage" >&2; exit 2; fi
+if [[ $mode == --both ]]; then
+  result=0
+  for engine in tla-ts everystate; do
+    CHECKER=$engine bash "$PWD/check.sh" "$@" || result=$?
+  done
+  exit "$result"
+fi
 case ${CHECKER:-tla-ts} in
   tla-ts) package=tla-ts@0.0.22; checker=tla ;;
   everystate) package=everystate@0.4.1; checker=everystate ;;
   *) echo 'CHECKER must be tla-ts or everystate' >&2; exit 2 ;;
 esac
-if [[ ${1:-} != --installed ]]; then
+if [[ $mode != --installed && $mode != --list ]]; then
   exec npx --yes --package="$package" -- bash "$PWD/check.sh" --installed "$@"
 fi
-shift
-if (( $# > 1 )); then echo 'Usage: bash docs/models/check.sh [directory]' >&2; exit 2; fi
 filter=${1:-}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -29,6 +41,14 @@ check() {
   fi
   echo "$dir/$config.cfg" >>"$work/registered"
   ((count+=1))
+  if [[ $mode == --list ]]; then
+    if [[ ! -f "$dir/$spec.tla" || ! -f "$dir/$config.cfg" ]]; then
+      echo "Missing files for $dir/$spec ($config)" >&2
+      exit 2
+    fi
+    printf '%s %s %s\n' "$dir" "$spec" "${property:+control}" >>"$work/list"
+    return
+  fi
   mkdir -p "$work/$dir"
   cp "$dir"/*.tla "$dir/$config.cfg" "$work/$dir/"
   (cd "$work/$dir" && timeout -k 5s 60s "$checker" -workers 1 -config "$config.cfg" "$spec.tla") >"$work/log" 2>&1 || code=$?
@@ -76,5 +96,21 @@ for config in */*.cfg; do
     failed=1
   fi
 done
-echo "Checked $count configurations with $checker."
+if [[ $mode == --list ]]; then
+  printf '%-28s %-27s %7s %8s\n' Directory Model Guarded Controls
+  LC_ALL=C sort "$work/list" | awk '
+    function row() { printf "%-28s %-27s %7d %8d\n", dir, spec, guarded, controls }
+    $1 != dir || $2 != spec {
+      if (NR > 1) row()
+      dir = $1; spec = $2; guarded = controls = 0
+    }
+    $3 == "control" { controls++; negatives++; next }
+    { guarded++; positives++ }
+    END {
+      row()
+      printf "%d configurations (%d guarded, %d controls)\n", NR, positives, negatives
+    }'
+else
+  echo "Checked $count configurations with $checker."
+fi
 exit "$failed"

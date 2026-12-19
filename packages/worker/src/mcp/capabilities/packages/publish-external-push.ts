@@ -1190,6 +1190,7 @@ async function runExternalPublishAttempt(input: {
 	destructiveOverwriteConfirmed: boolean
 	requestedByUserId: string | null
 	credentialNeedsApproved?: boolean
+	reconciledPush?: boolean
 	publisherRequest?: RequestContext | null
 	approvalViewer: ApprovalViewer | null
 	reportProgress?: McpReportProgress
@@ -1262,6 +1263,7 @@ async function runExternalPublishAttempt(input: {
 							? {
 									credentialNeedsApproved: true,
 									expectedPublishedCommit: input.baselinePublishedCommit,
+									...(input.reconciledPush ? { reconciledPush: true } : {}),
 								}
 							: {}),
 						publisherRequest: input.publisherRequest ?? null,
@@ -2050,7 +2052,10 @@ export const publishExternalPushCapability = defineDomainCapability(
 					throw new McpCallerError(
 						'Choose a retained asset digest from this package.',
 					)
-			} else if (newCommit !== source.published_commit) {
+			} else if (
+				newCommit !== source.published_commit &&
+				!credentialApproval?.overwrite.reconciledPush
+			) {
 				assetsDigest = (
 					await ctx.env.APP_DB.prepare(
 						'SELECT assets_manifest_digest FROM package_app_asset_releases WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL AND (is_internet_visible=0 OR was_public=1)) AND published_commit=? ORDER BY served_at DESC,rowid DESC LIMIT 1',
@@ -2084,6 +2089,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 					args.confirm_destructive_overwrite,
 				requestedByUserId,
 				credentialNeedsApproved: Boolean(credentialApproval),
+				reconciledPush: credentialApproval?.overwrite.reconciledPush,
 				publisherRequest: credentialApproval ? null : request,
 				approvalViewer: optionalApprovalViewerForCaller(ctx),
 				reportProgress: ctx.reportProgress,

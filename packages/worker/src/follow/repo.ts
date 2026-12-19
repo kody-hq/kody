@@ -6,18 +6,39 @@ import {
 	type FollowRecentUpdateDetail,
 } from '#universal/follows.ts'
 import {
+	followPushMaxCommits,
+	followPushWindowMs,
 	type FollowPauseReason,
 	type FollowPushCommit,
 	type FollowPushPending,
+	type FollowPushWindow,
 	type FollowRecentUpdateRecord,
 	type FollowRecord,
 	type FollowStatus,
 	type FollowTargetKind,
 	isFollowTargetKind,
 } from './types.ts'
+import type { FollowPushIngress } from './coalesce.ts'
 
 const pauseGuard = sqlSourcesOf(followState, 'PAUSE', ['active'])
 const resumeGuard = sqlSourcesOf(followState, 'REAUTHORIZE', ['paused'])
+// Delivery checks the revision it read before awaiting target and creator
+// lookups. A same-tick pause and reauthorization must also change the revision.
+const nextFollowUpdateSql = `MAX(?, strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds'))`
+// A leased push belongs to the captured audience. A published-only setting
+// change carries that audience forward even if delivery is already in flight.
+// An in-flight publication survives only edits that left it enabled.
+const deliveryOwnershipSql = `((? IS NULL AND COALESCE(?, updated_at) BETWEEN
+	CASE WHEN ? = 1 THEN COALESCE(published_since, updated_at) ELSE updated_at END
+	AND updated_at)
+	OR EXISTS (
+		SELECT 1 FROM follow_push_pending p JOIN follow_push_recipients r
+			ON r.target_kind = p.target_kind AND r.target_id = p.target_id
+			AND r.window_started_at = p.window_started_at
+		WHERE p.target_kind = follows.target_kind AND p.target_id = follows.target_id
+			AND p.delivery_owner = ? AND r.follow_id = follows.id
+			AND r.follow_revision = follows.updated_at AND follows.pushed_enabled = 1
+	))`
 
 export function hasAppDb(db: D1Database | undefined | null): db is D1Database {
 	return Boolean(db && typeof db.prepare === 'function')
@@ -196,17 +217,80 @@ export async function listActiveFollowsByTarget(
 	return (result.results ?? []).map(mapFollow)
 }
 
+export async function hasActivePushFollow(
+	db: D1Database,
+	kind: FollowTargetKind,
+	id: string,
+) {
+	return (
+		(await db
+			.prepare(
+				`SELECT 1 FROM follows WHERE target_kind = ? AND target_id = ?
+			AND status = 'active' AND pushed_enabled = 1 LIMIT 1`,
+			)
+			.bind(kind, id)
+			.first()) != null
+	)
+}
+
+/** Recheck after asynchronous discovery and between handlers. */
+export async function isFollowDeliveryCurrent(
+	db: D1Database,
+	follow: FollowRecord,
+	published: boolean,
+	owner?: string,
+) {
+	const row = await db
+		.prepare(
+			`SELECT 1 FROM follows
+		WHERE id = ? AND follower_org_id = ?
+			AND status = 'active' AND ${deliveryOwnershipSql}`,
+		)
+		.bind(
+			follow.id,
+			follow.followerOrgId,
+			owner ?? null,
+			follow.updatedAt,
+			published ? 1 : 0,
+			owner ?? null,
+		)
+		.first()
+	return row != null
+}
+
 export async function pauseFollow(
 	db: D1Database,
-	input: { id: string; pausedAt: string; reason: FollowPauseReason },
+	input: {
+		follow: Pick<
+			FollowRecord,
+			'id' | 'creatorUserId' | 'creatorProfileId' | 'updatedAt'
+		>
+		pausedAt: string
+		reason: FollowPauseReason
+		published?: boolean
+		deliveryOwner?: string
+	},
 ): Promise<void> {
 	await db
 		.prepare(
 			`UPDATE follows
-			SET status = 'paused', paused_at = ?, paused_reason = ?, updated_at = ?
-			WHERE id = ? AND status IN ${pauseGuard}`,
+			SET status = 'paused', paused_at = ?, paused_reason = ?, updated_at = ${nextFollowUpdateSql}
+			WHERE id = ? AND status IN ${pauseGuard}
+				AND creator_user_id = ? AND creator_profile_id IS ?
+				AND ${deliveryOwnershipSql}`,
 		)
-		.bind(input.pausedAt, input.reason, input.pausedAt, input.id)
+		.bind(
+			input.pausedAt,
+			input.reason,
+			input.pausedAt,
+			input.follow.id,
+			input.follow.creatorUserId,
+			input.follow.creatorProfileId,
+			input.deliveryOwner ?? null,
+			input.follow.updatedAt,
+			input.published ? 1 : 0,
+			input.deliveryOwner ?? null,
+		)
 		.run()
 }
 
@@ -227,7 +311,7 @@ export async function resumeFollow(
 		.prepare(
 			`UPDATE follows
 			SET status = 'active', paused_at = NULL, paused_reason = NULL,
-				creator_user_id = ?, creator_profile_id = ?, updated_at = ?
+				creator_user_id = ?, creator_profile_id = ?, updated_at = ${nextFollowUpdateSql}
 			WHERE id = ? AND status IN ${resumeGuard}`,
 		)
 		.bind(
@@ -257,7 +341,7 @@ export async function retargetFollowCreator(
 	const result = await db
 		.prepare(
 			`UPDATE follows
-			SET creator_user_id = ?, creator_profile_id = ?, updated_at = ?
+			SET creator_user_id = ?, creator_profile_id = ?, updated_at = ${nextFollowUpdateSql}
 			WHERE id = ? AND status = 'active'`,
 		)
 		.bind(
@@ -282,14 +366,16 @@ export async function setFollowEvents(
 	await db
 		.prepare(
 			`UPDATE follows
-			SET published_enabled = ?, pushed_enabled = ?, updated_at = ?
-			WHERE id = ?`,
+			SET published_enabled = ?, pushed_enabled = ?, updated_at = ${nextFollowUpdateSql}
+			WHERE id = ? AND (published_enabled <> ? OR pushed_enabled <> ?)`,
 		)
 		.bind(
 			input.publishedEnabled ? 1 : 0,
 			input.pushedEnabled ? 1 : 0,
 			input.updatedAt,
 			input.id,
+			input.publishedEnabled ? 1 : 0,
+			input.pushedEnabled ? 1 : 0,
 		)
 		.run()
 }
@@ -333,6 +419,8 @@ export async function insertFollowRecentUpdate(
 		id: string
 		followerOrgId: string
 		followId: string
+		followRevision?: string
+		deliveryOwner?: string
 		dedupeKey: string
 		detail: FollowRecentUpdateDetail
 		occurredAt: string
@@ -348,6 +436,8 @@ export async function insertFollowRecentUpdate(
 			SELECT ?, ?, ?, ?, ?, ?, ?, ?
 			WHERE EXISTS (
 				SELECT 1 FROM follows WHERE id = ? AND follower_org_id = ?
+					AND status = 'active'
+					AND ${deliveryOwnershipSql}
 			)`,
 		)
 		.bind(
@@ -361,6 +451,10 @@ export async function insertFollowRecentUpdate(
 			input.createdAt,
 			input.followId,
 			input.followerOrgId,
+			input.deliveryOwner ?? null,
+			input.followRevision ?? null,
+			input.detail.event === 'published' ? 1 : 0,
+			input.deliveryOwner ?? null,
 		)
 		.run()
 	await db
@@ -526,15 +620,31 @@ export async function deleteStaleFollowRecentUpdates(
 
 export async function markFollowDeliverySkip(
 	db: D1Database,
-	input: { id: string; reason: string; skippedAt: string },
+	input: {
+		follow: FollowRecord
+		reason: string
+		skippedAt: string
+		published?: boolean
+		deliveryOwner?: string
+	},
 ): Promise<void> {
 	await db
 		.prepare(
 			`UPDATE follows
-			SET last_delivery_skip_reason = ?, last_delivery_skip_at = ?, updated_at = ?
-			WHERE id = ?`,
+			SET last_delivery_skip_reason = ?, last_delivery_skip_at = ?
+			WHERE id = ? AND status = 'active' AND ${deliveryOwnershipSql}
+				AND (last_delivery_skip_at IS NULL OR last_delivery_skip_at <= ?)`,
 		)
-		.bind(input.reason, input.skippedAt, input.skippedAt, input.id)
+		.bind(
+			input.reason,
+			input.skippedAt,
+			input.follow.id,
+			input.deliveryOwner ?? null,
+			input.follow.updatedAt,
+			input.published ? 1 : 0,
+			input.deliveryOwner ?? null,
+			input.skippedAt,
+		)
 		.run()
 }
 
@@ -571,6 +681,11 @@ function mapPending(row: Record<string, unknown>): FollowPushPending {
 		updatedAt: String(row['updated_at']),
 		revision: Number(row['revision'] ?? 0),
 		generation: String(row['generation'] ?? ''),
+		...(row['delivery_started'] === 1 ? { deliveryStarted: true } : {}),
+		...(row['audience_id'] != null ? { audienceCaptured: true } : {}),
+		...(typeof row['successor_json'] === 'string'
+			? { successor: JSON.parse(row['successor_json']) as FollowPushWindow }
+			: {}),
 	}
 }
 
@@ -599,7 +714,7 @@ export async function getFollowPushPending(
 		.prepare(
 			`SELECT target_kind, target_id, window_started_at, before_commit,
 				after_commit, ref, commits_json, total_commits_count, updated_at,
-				revision, generation
+				revision, generation, successor_json, delivery_started, audience_id
 			FROM follow_push_pending
 			WHERE target_kind = ? AND target_id = ?`,
 		)
@@ -622,7 +737,9 @@ export async function upsertFollowPushPending(
 	db: D1Database,
 	row: FollowPushPending,
 	expected: Pick<FollowPushPending, 'revision' | 'generation'> | null,
+	incoming?: FollowPushIngress,
 ): Promise<boolean> {
+	const audienceId = crypto.randomUUID()
 	const values = [
 		row.windowStartedAt,
 		row.beforeCommit,
@@ -631,21 +748,23 @@ export async function upsertFollowPushPending(
 		JSON.stringify(row.commits),
 		row.totalCommitsCount,
 		row.updatedAt,
+		row.successor ? JSON.stringify(row.successor) : null,
+		row.deliveryStarted || row.successor ? 1 : 0,
+		audienceId,
 	]
-	const result =
+	const write =
 		expected === null
-			? await db
+			? db
 					.prepare(
 						`INSERT INTO follow_push_pending (
 							target_kind, target_id, window_started_at, before_commit,
 							after_commit, ref, commits_json, total_commits_count, updated_at,
-							revision, generation
-						) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+							successor_json, delivery_started, audience_id, revision, generation
+						) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
 						ON CONFLICT (target_kind, target_id) DO NOTHING`,
 					)
 					.bind(row.targetKind, row.targetId, ...values, crypto.randomUUID())
-					.run()
-			: await db
+			: db
 					.prepare(
 						`UPDATE follow_push_pending SET
 							window_started_at = ?,
@@ -655,6 +774,9 @@ export async function upsertFollowPushPending(
 							commits_json = ?,
 							total_commits_count = ?,
 							updated_at = ?,
+							successor_json = ?,
+							delivery_started = ?,
+							audience_id = ?,
 							revision = revision + 1
 						WHERE target_kind = ? AND target_id = ?
 							AND revision = ? AND generation = ?`,
@@ -666,8 +788,78 @@ export async function upsertFollowPushPending(
 						expected.revision,
 						expected.generation,
 					)
-					.run()
-	return (result.meta.changes ?? 0) > 0
+	// The tag ties the audience delta to this successful CAS. A loser cannot
+	// count its commits twice when it retries against the winning revision.
+	const window = row.successor ?? row
+	const capture = db
+		.prepare(
+			`INSERT OR REPLACE INTO follow_push_recipients (
+				target_kind, target_id, window_started_at, follow_id, follow_revision,
+				before_commit, after_commit, ref, updated_at, total_commits_count, retained_count
+			)
+			SELECT f.target_kind, f.target_id, ?, f.id, f.updated_at,
+				CASE WHEN r.follow_id IS NULL THEN ? ELSE r.before_commit END,
+				CASE WHEN r.updated_at > ? THEN r.after_commit ELSE ? END,
+				CASE WHEN r.updated_at > ? THEN r.ref ELSE ? END,
+				MAX(COALESCE(r.updated_at, ''), ?),
+				COALESCE(r.total_commits_count, 0) + ?,
+				MIN(?, COALESCE(r.retained_count, 0) + ?)
+			FROM follows f
+			LEFT JOIN follow_push_recipients r ON r.target_kind = f.target_kind
+				AND r.target_id = f.target_id AND r.window_started_at = ?
+				AND r.follow_id = f.id AND r.follow_revision = f.updated_at AND ? = 1
+			WHERE f.target_kind = ? AND f.target_id = ? AND f.status = 'active'
+				AND f.pushed_enabled = 1 AND EXISTS (
+					SELECT 1 FROM follow_push_pending
+					WHERE target_kind = ? AND target_id = ? AND audience_id = ?
+				)`,
+		)
+		.bind(
+			window.windowStartedAt,
+			incoming?.before ?? window.beforeCommit,
+			incoming?.at ?? window.updatedAt,
+			incoming?.after ?? window.afterCommit,
+			incoming?.at ?? window.updatedAt,
+			incoming?.ref ?? window.ref,
+			incoming?.at ?? window.updatedAt,
+			incoming?.totalCommitsCount ?? window.totalCommitsCount,
+			followPushMaxCommits,
+			(incoming ?? window).commits.length,
+			window.windowStartedAt,
+			incoming ? 1 : 0,
+			row.targetKind,
+			row.targetId,
+			row.targetKind,
+			row.targetId,
+			audienceId,
+		)
+	const adopt =
+		expected && !row.audienceCaptured ? [adoptFollowPushAudience(db, row)] : []
+	const results = await db.batch([...adopt, write, capture])
+	return (results[adopt.length]?.meta.changes ?? 0) > 0
+}
+
+/** Old workers didn't record an audience. Only adopt the same legacy
+ * revision as the subsequent CAS, so a losing writer leaves no stale rows.
+ * Remove when: all writers tag windows and no untagged windows remain. */
+function adoptFollowPushAudience(db: D1Database, row: FollowPushPending) {
+	return db
+		.prepare(
+			`INSERT OR IGNORE INTO follow_push_recipients (
+				target_kind, target_id, window_started_at, follow_id, follow_revision,
+				before_commit, after_commit, ref, updated_at, total_commits_count, retained_count
+			)
+			SELECT p.target_kind, p.target_id, p.window_started_at, f.id, f.updated_at,
+				p.before_commit, p.after_commit, p.ref, p.updated_at, p.total_commits_count,
+				CASE WHEN json_valid(p.commits_json) THEN json_array_length(p.commits_json) ELSE 0 END
+			FROM follow_push_pending p JOIN follows f
+				ON f.target_kind = p.target_kind AND f.target_id = p.target_id
+			WHERE p.target_kind = ? AND p.target_id = ? AND p.audience_id IS NULL
+				AND p.generation = ? AND p.revision = ?
+				AND f.status = 'active' AND f.pushed_enabled = 1
+				AND f.updated_at <= p.window_started_at`,
+		)
+		.bind(row.targetKind, row.targetId, row.generation, row.revision)
 }
 
 export async function listDueFollowPushPending(
@@ -680,7 +872,7 @@ export async function listDueFollowPushPending(
 		.prepare(
 			`SELECT target_kind, target_id, window_started_at, before_commit,
 				after_commit, ref, commits_json, total_commits_count, updated_at,
-				revision, generation
+				revision, generation, successor_json, delivery_started, audience_id
 			FROM follow_push_pending
 			WHERE window_started_at <= ? AND (window_started_at,target_kind,target_id) > (?,?,?)
        ORDER BY window_started_at,target_kind,target_id LIMIT ?`,
@@ -696,23 +888,253 @@ export async function listDueFollowPushPending(
 	return (result.results ?? []).map(mapPending)
 }
 
-/** Deletes the flushed snapshot only when no newer write replaced it. */
-export async function deleteFollowPushPendingIfUnchanged(
+/** The audience is fixed at ingress. Rejoin only the still-active revision.
+ * Each recipient owns a suffix of the shared, capped history. */
+export async function listFollowPushRecipients(
 	db: D1Database,
-	row: Pick<
-		FollowPushPending,
-		'targetKind' | 'targetId' | 'revision' | 'generation'
-	>,
-): Promise<boolean> {
+	window: FollowPushPending,
+	after: string,
+	limit: number,
+) {
 	const result = await db
 		.prepare(
-			`DELETE FROM follow_push_pending
-			WHERE target_kind = ? AND target_id = ? AND revision = ?
-				AND generation = ?`,
+			`SELECT f.*, r.before_commit, r.after_commit, r.ref, r.updated_at AS tip_at,
+			r.total_commits_count, r.retained_count, r.outcome
+		FROM follow_push_recipients r JOIN follows f ON f.id = r.follow_id
+		WHERE r.target_kind = ? AND r.target_id = ? AND r.window_started_at = ?
+			AND r.follow_id > ? AND r.outcome IS NOT 'done' AND r.outcome IS NOT 'failed'
+			AND f.status = 'active' AND f.pushed_enabled = 1 AND f.updated_at = r.follow_revision
+		ORDER BY r.follow_id LIMIT ?`,
 		)
-		.bind(row.targetKind, row.targetId, row.revision, row.generation)
+		.bind(
+			window.targetKind,
+			window.targetId,
+			window.windowStartedAt,
+			after,
+			limit,
+		)
+		.all<Record<string, unknown>>()
+	return result.results.map((row) => {
+		const retained = Number(row['retained_count'])
+		const outcome = row['outcome']
+		const pushed: FollowPushPending = {
+			...window,
+			beforeCommit: nullableString(row['before_commit']),
+			afterCommit: nullableString(row['after_commit']),
+			ref: String(row['ref']),
+			updatedAt: String(row['tip_at']),
+			totalCommitsCount: Number(row['total_commits_count']),
+			commits: retained ? window.commits.slice(-retained) : [],
+			outcome:
+				outcome === 'recent' || outcome === 'zero_credits'
+					? outcome
+					: undefined,
+		}
+		return { follow: mapFollow(row), pushed }
+	})
+}
+
+/** Pin the event name and renew the lease as each recipient starts. Live
+ * target lookups still happen, including when the original name is pinned. */
+export async function pinFollowPushName(
+	db: D1Database,
+	window: FollowPushPending,
+	name: string,
+) {
+	if (!window.deliveryOwner) return name
+	const saved = await db
+		.prepare(
+			`UPDATE follow_push_pending SET delivery_name = COALESCE(delivery_name, ?), delivery_until = ?
+		WHERE target_kind = ? AND target_id = ? AND delivery_owner = ?
+		RETURNING delivery_name`,
+		)
+		.bind(
+			name,
+			Date.now() + followPushWindowMs,
+			window.targetKind,
+			window.targetId,
+			window.deliveryOwner,
+		)
+		.first<{ delivery_name: string }>()
+	if (!saved) throw new Error('Follow push delivery ownership changed')
+	return saved.delivery_name
+}
+
+// A permanently broken subscriber must not keep every later push in the
+// successor window. Count only failures the current owner actually observed.
+const maxFollowHandlerAttempts = 5
+
+export async function recordFollowPushFailure(
+	db: D1Database,
+	window: FollowPushPending,
+	follow: FollowRecord,
+) {
+	if (!window.deliveryOwner) return false
+	const row = await db
+		.prepare(
+			`UPDATE follow_push_recipients SET delivery_failures = delivery_failures + 1,
+			outcome = CASE WHEN delivery_failures + 1 >= ? THEN 'failed' END
+		WHERE target_kind = ? AND target_id = ? AND window_started_at = ?
+			AND follow_id = ? AND outcome IS NULL AND EXISTS (
+				SELECT 1 FROM follow_push_pending
+				WHERE target_kind = ? AND target_id = ? AND delivery_owner = ?
+			)
+		RETURNING delivery_failures`,
+		)
+		.bind(
+			maxFollowHandlerAttempts,
+			window.targetKind,
+			window.targetId,
+			window.windowStartedAt,
+			follow.id,
+			window.targetKind,
+			window.targetId,
+			window.deliveryOwner,
+		)
+		.first<{ delivery_failures: number }>()
+	if (!row || row.delivery_failures < maxFollowHandlerAttempts) return false
+	console.error('follow-push-handler-exhausted', {
+		followId: follow.id,
+		attempts: row.delivery_failures,
+		windowStartedAt: window.windowStartedAt,
+	})
+	return true
+}
+
+export async function saveFollowPushOutcome(
+	db: D1Database,
+	window: FollowPushPending,
+	follow: FollowRecord,
+	outcome: 'recent' | 'zero_credits' | 'done',
+) {
+	if (!window.deliveryOwner) return
+	await db
+		.prepare(
+			`UPDATE follow_push_recipients SET outcome = ?
+		WHERE target_kind = ? AND target_id = ? AND window_started_at = ?
+			AND follow_id = ? AND EXISTS (
+				SELECT 1 FROM follow_push_pending
+				WHERE target_kind = ? AND target_id = ? AND delivery_owner = ?
+			)`,
+		)
+		.bind(
+			outcome,
+			window.targetKind,
+			window.targetId,
+			window.windowStartedAt,
+			follow.id,
+			window.targetKind,
+			window.targetId,
+			window.deliveryOwner,
+		)
 		.run()
-	return (result.meta.changes ?? 0) > 0
+}
+
+/** Claim the frozen predecessor only. Later arrivals may still extend the
+ * successor. An interrupted worker leaves a lease that expires in one window. */
+export async function settleFollowPushWindow(
+	db: D1Database,
+	row: FollowPushPending,
+	flush: (frozen: FollowPushPending) => Promise<boolean>,
+): Promise<boolean> {
+	const owner = crypto.randomUUID()
+	const now = Date.now()
+	const claim = db
+		.prepare(
+			`UPDATE follow_push_pending
+			SET delivery_started = 1, revision = revision + (1 - delivery_started),
+				delivery_owner = ?, delivery_until = ?, audience_id = COALESCE(audience_id, ?)
+			WHERE target_kind = ? AND target_id = ? AND generation = ? AND window_started_at = ?
+				AND (revision = ? OR (? = 1 AND delivery_started = 1))
+				AND (delivery_owner IS NULL OR delivery_until <= ?)`,
+		)
+		.bind(
+			owner,
+			now + followPushWindowMs,
+			owner,
+			row.targetKind,
+			row.targetId,
+			row.generation,
+			row.windowStartedAt,
+			row.revision,
+			row.deliveryStarted ? 1 : 0,
+			now,
+		)
+	const result = row.audienceCaptured
+		? await claim.run()
+		: (await db.batch([adoptFollowPushAudience(db, row), claim]))[1]
+	if (!result?.meta.changes) return false
+	const frozen = {
+		...row,
+		deliveryOwner: owner,
+		deliveryStarted: true,
+		revision: row.revision + (row.deliveryStarted ? 0 : 1),
+	}
+	let completed = false
+	try {
+		if (await flush(frozen))
+			completed = await completeFollowPushPendingIfUnchanged(db, frozen)
+		return completed
+	} finally {
+		if (!completed) {
+			await db
+				.prepare(
+					`UPDATE follow_push_pending SET delivery_owner = NULL, delivery_until = NULL
+				WHERE target_kind = ? AND target_id = ? AND delivery_owner = ?`,
+				)
+				.bind(row.targetKind, row.targetId, owner)
+				.run()
+		}
+	}
+}
+
+/** Read the successor inside the write. New arrivals during delivery can't
+ * invalidate a successful flush or be replaced by a stale JS snapshot. */
+export async function completeFollowPushPendingIfUnchanged(
+	db: D1Database,
+	row: FollowPushPending,
+): Promise<boolean> {
+	const key = [row.targetKind, row.targetId, row.windowStartedAt]
+	const match = `target_kind = ? AND target_id = ? AND window_started_at = ?
+		AND generation = ? AND delivery_owner IS ?
+		AND (delivery_started = 0 OR delivery_owner IS NOT NULL)
+		AND (revision = ? OR (delivery_owner IS NOT NULL AND successor_json IS NOT NULL))`
+	const values = [
+		...key,
+		row.generation,
+		row.deliveryOwner ?? null,
+		row.revision,
+	]
+	const [, removed, promoted] = await db.batch([
+		db
+			.prepare(
+				`DELETE FROM follow_push_recipients
+			WHERE target_kind = ? AND target_id = ? AND window_started_at = ?
+				AND EXISTS (SELECT 1 FROM follow_push_pending WHERE ${match})`,
+			)
+			.bind(...key, ...values),
+		db
+			.prepare(
+				`DELETE FROM follow_push_pending WHERE ${match} AND successor_json IS NULL`,
+			)
+			.bind(...values),
+		db
+			.prepare(
+				`UPDATE follow_push_pending SET
+				window_started_at = json_extract(successor_json, '$.windowStartedAt'),
+				before_commit = json_extract(successor_json, '$.beforeCommit'),
+				after_commit = json_extract(successor_json, '$.afterCommit'),
+				ref = json_extract(successor_json, '$.ref'),
+				commits_json = json_extract(successor_json, '$.commits'),
+				total_commits_count = json_extract(successor_json, '$.totalCommitsCount'),
+				updated_at = json_extract(successor_json, '$.updatedAt'),
+				successor_json = NULL, delivery_started = 0, delivery_owner = NULL,
+				delivery_until = NULL, delivery_name = NULL, revision = revision + 1
+			WHERE ${match} AND successor_json IS NOT NULL`,
+			)
+			.bind(...values),
+	])
+	return Boolean(removed?.meta.changes || promoted?.meta.changes)
 }
 
 export async function ensureFollowTables(db: D1Database) {
@@ -731,6 +1153,7 @@ export async function ensureFollowTables(db: D1Database) {
 			paused_reason TEXT,
 			published_enabled INTEGER NOT NULL DEFAULT 1,
 			pushed_enabled INTEGER NOT NULL DEFAULT 1,
+			published_since TEXT,
 			last_delivery_skip_reason TEXT,
 			last_delivery_skip_at TEXT,
 			created_at TEXT NOT NULL,
@@ -755,8 +1178,53 @@ export async function ensureFollowTables(db: D1Database) {
 			updated_at TEXT NOT NULL,
 			revision INTEGER NOT NULL DEFAULT 0,
 			generation TEXT NOT NULL DEFAULT '',
+			successor_json TEXT CHECK (successor_json IS NULL OR json_valid(successor_json)),
+			delivery_started INTEGER NOT NULL DEFAULT 0 CHECK (delivery_started IN (0, 1)),
+			audience_id TEXT,
+			delivery_owner TEXT,
+			delivery_until INTEGER,
+			delivery_name TEXT,
 			PRIMARY KEY (target_kind, target_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS follow_push_recipients (
+			target_kind TEXT NOT NULL,
+			target_id TEXT NOT NULL,
+			window_started_at TEXT NOT NULL,
+			follow_id TEXT NOT NULL REFERENCES follows(id) ON DELETE CASCADE,
+			follow_revision TEXT NOT NULL,
+			before_commit TEXT,
+			after_commit TEXT,
+			ref TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			total_commits_count INTEGER NOT NULL,
+			retained_count INTEGER NOT NULL,
+			delivery_failures INTEGER NOT NULL DEFAULT 0,
+			outcome TEXT CHECK (outcome IN ('recent', 'zero_credits', 'done', 'failed')),
+			FOREIGN KEY (target_kind, target_id) REFERENCES follow_push_pending(target_kind, target_id) ON DELETE CASCADE,
+			PRIMARY KEY (target_kind, target_id, window_started_at, follow_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS follow_push_recipients_follow_idx ON follow_push_recipients(follow_id)`,
+		`CREATE TRIGGER IF NOT EXISTS follow_preserve_published_revision
+AFTER UPDATE OF updated_at ON follows
+WHEN OLD.published_since IS NOT NULL OR OLD.pushed_enabled <> NEW.pushed_enabled
+BEGIN
+	UPDATE follows SET published_since = CASE
+		WHEN OLD.status = 'active' AND NEW.status = 'active'
+			AND OLD.published_enabled = 1 AND NEW.published_enabled = 1
+			AND OLD.pushed_enabled <> NEW.pushed_enabled
+			AND OLD.creator_user_id = NEW.creator_user_id AND OLD.creator_profile_id IS NEW.creator_profile_id
+		THEN COALESCE(OLD.published_since, OLD.updated_at)
+	END WHERE id = NEW.id;
+END`,
+		`CREATE TRIGGER IF NOT EXISTS follow_push_preserve_enabled_audience
+AFTER UPDATE OF published_enabled ON follows
+WHEN OLD.status = 'active' AND NEW.status = 'active'
+	AND OLD.pushed_enabled = 1 AND NEW.pushed_enabled = 1
+	AND OLD.creator_user_id = NEW.creator_user_id AND OLD.creator_profile_id IS NEW.creator_profile_id
+BEGIN
+	UPDATE follow_push_recipients SET follow_revision = NEW.updated_at
+	WHERE follow_id = OLD.id AND follow_revision = OLD.updated_at;
+END`,
 		`CREATE TABLE IF NOT EXISTS follow_recent_updates (
 			id TEXT PRIMARY KEY NOT NULL,
 			follower_org_id TEXT NOT NULL,

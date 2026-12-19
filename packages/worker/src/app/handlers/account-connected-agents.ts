@@ -75,7 +75,12 @@ export async function loadAccountConnectedAgentsData(input: {
 				loadInboundMcpConnectionState(
 					await resolveOAuthHelpers<OAuthGrantListHelpers>(input.env),
 					personId,
-					{ env: input.env, orgId, orgSlug: input.user.request.org.slug },
+					{
+						env: input.env,
+						orgId,
+						profileDb: input.env.APP_DB,
+						orgSlug: input.user.request.org.slug,
+					},
 				).then((state) => state.agents),
 				loadAgentApiTokens(input.env, input.user.mcpUser.userId, orgId),
 			])

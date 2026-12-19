@@ -5,6 +5,7 @@ import {
 	banAdminReportReporter,
 	banAdminReportOwner,
 } from '#worker/admin/community-reports-operations.ts'
+import { readAdminCommunityReportsData } from '#app/admin-community-reports-data.ts'
 import type { CommunityReportRecord } from '#worker/community/types.ts'
 import { adminOperationOutcome } from '#worker/test-support/admin-operation-outcome.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -45,6 +46,7 @@ const sampleReport = {
 	reporterUserId: ownerIdFromStored('reporter-mcp-id'),
 	reason: 'Malware',
 	status: 'open',
+	pendingAction: null,
 	resolvedByUserId: null,
 	resolvedAt: null,
 	resolutionNote: null,
@@ -57,6 +59,24 @@ const adminActor = {
 }
 
 const env = { APP_DB: {} } as Env
+
+test('the next moderator can see which interrupted action is available to retry', async () => {
+	mockModule.listCommunityReports.mockResolvedValueOnce([
+		{ ...sampleReport, pendingAction: 'delist', awaitingRestoration: true },
+	])
+	await expect(
+		readAdminCommunityReportsData(env, { status: 'open' }),
+	).resolves.toMatchObject({
+		reports: [
+			{
+				id: sampleReport.id,
+				status: 'open',
+				pendingAction: 'delist',
+				awaitingRestoration: true,
+			},
+		],
+	})
+})
 
 test('admin community reports POST dispatches moderation intents', async () => {
 	mockModule.requireUserWithRole.mockResolvedValue(adminActor)

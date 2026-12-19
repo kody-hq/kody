@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	listMarketingRecipients,
@@ -6,8 +7,13 @@ import {
 } from '#worker/admin/marketing.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
-import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import {
+	consoleWarn,
+	silenceExpectedConsoleErrors,
+} from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { setNotificationPreferences } from '#worker/notifications/preferences.ts'
+import { recordMarketingVerifiedAccount } from './consent-outbox.ts'
 
 const mocks = vi.hoisted(() => ({ sendNewsletterConfirmationEmail: vi.fn() }))
 vi.mock('#worker/email/system-outbound.ts', () => ({
@@ -92,6 +98,8 @@ function setup() {
 	return {
 		sqlite,
 		db,
+		env,
+		request,
 		signup,
 		sentToken,
 		confirm,
@@ -149,6 +157,7 @@ test('a sign-up only emails a confirmation link; the address joins the list when
 		stable_user_id: stableId,
 		opted_in: false,
 		source: 'email_link',
+		occurred_at: now.toISOString(),
 	})
 	expect((await recipients()).users).toEqual([])
 	expect((await recipients('all-users')).users).toEqual([
@@ -208,6 +217,41 @@ test('expired, malformed, and missing tokens confirm nothing; a newer link repla
 	expect((await recipients('all-users')).users).toEqual([])
 	expect(await confirm(second)).toEqual({ ok: true })
 	expect((await recipients()).users).toHaveLength(1)
+})
+
+test('a slower signup request cannot replace a newer emailed link', async () => {
+	const { env, db, request, rows, sentToken, confirm } = setup()
+	const resume = Promise.withResolvers<void>()
+	const delayed = Object.assign({}, db, {
+		async batch<T>(statements: Array<D1PreparedStatement>) {
+			await resume.promise
+			return db.batch<T>(statements)
+		},
+	})
+	const send = (database: D1Database) =>
+		requestNewsletterSignup({
+			env: { ...env, APP_DB: database },
+			request: request(),
+			form: { email: 'slow@example.com', turnstileToken: 'turnstile-token' },
+		})
+	mocks.sendNewsletterConfirmationEmail.mockClear()
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		vi.setSystemTime(now)
+		const first = send(delayed)
+		const later = new Date(now.getTime() + 1_000)
+		vi.setSystemTime(later)
+		expect(await send(db)).toEqual({ ok: true })
+		const mailed = sentToken()
+		resume.resolve()
+		expect(await first).toEqual({ ok: true })
+		expect(mocks.sendNewsletterConfirmationEmail).toHaveBeenCalledTimes(1)
+		expect(rows()[0]!.requested_at).toBe(later.toISOString())
+		expect(await confirm(mailed, later)).toEqual({ ok: true })
+	} finally {
+		resume.resolve()
+		vi.useRealTimers()
+	}
 })
 
 test('invalid addresses are rejected without an email', async () => {
@@ -306,6 +350,75 @@ test('confirming an address with a verified account sets consent on the account 
 	expect((await recipients()).users).toEqual([])
 })
 
+test('a same-time account choice reports its own source after public confirmation', async () => {
+	const { db, user, signup, confirm, sentToken, recipients } = setup()
+	const account = user('member@example.com')
+	await signup('member@example.com')
+	expect(await confirm(sentToken())).toEqual({ ok: true })
+	await setNotificationPreferences(db, {
+		userId: account,
+		source: 'settings',
+		now,
+		changes: [{ kind: 'newsletter', channel: 'email', enabled: true }],
+	})
+	expect((await recipients()).users).toMatchObject([
+		{
+			stable_user_id: account,
+			opted_in: true,
+			opt_in_source: 'settings',
+			opt_in_updated_at: now.toISOString(),
+		},
+	])
+})
+
+test('a settings opt-out at confirmation time survives an account email change', async () => {
+	const { db, sqlite, user, signup, confirm, sentToken, recipients, rows } =
+		setup()
+	const account = user('member@example.com')
+	await signup('member@example.com')
+	expect(await confirm(sentToken())).toEqual({ ok: true })
+	expect((await recipients()).users).toHaveLength(1)
+	const changed = await setNotificationPreferences(db, {
+		userId: account,
+		source: 'settings',
+		now,
+		changes: [{ kind: 'newsletter', channel: 'email', enabled: false }],
+	})
+	expect(changed).toBe(1)
+	expect(rows()[0]).toMatchObject({
+		status: 'unsubscribed',
+		source: 'newsletter_page',
+		confirmed_at: now.toISOString(),
+	})
+	expect((await recipients()).users).toEqual([])
+	expect((await recipients('all-users')).users).toMatchObject([
+		{
+			stable_user_id: account,
+			opted_in: false,
+			unsubscribed: true,
+			opt_in_source: 'settings',
+			opt_in_updated_at: now.toISOString(),
+		},
+	])
+	sqlite.prepare("UPDATE users SET email = 'moved@example.com'").run()
+	expect((await recipients()).users).toEqual([])
+})
+
+test('a settings opt-out saved before public signup mirroring can request a fresh confirmation', async () => {
+	const { sqlite, signup, sentToken, confirm, recipients, rows } =
+		linkedRecipients()
+	sqlite.exec(
+		"UPDATE notification_preferences SET enabled = 0, source = 'settings'",
+	)
+	mocks.sendNewsletterConfirmationEmail.mockClear()
+	await signup('linked@example.com')
+	expect(mocks.sendNewsletterConfirmationEmail).toHaveBeenCalledTimes(1)
+	expect(rows()[0]).toMatchObject({ status: 'unsubscribed' })
+	expect((await recipients()).users).toEqual([])
+	expect(await confirm(sentToken())).toEqual({ ok: true })
+	expect((await recipients()).users).toHaveLength(1)
+})
+
 test('a sign-up confirmed before the account existed carries over while the account has made no choice', async () => {
 	const { signup, sentToken, confirm, user, recipients } = setup()
 	await signup('early@example.com')
@@ -321,6 +434,66 @@ test('a sign-up confirmed before the account existed carries over while the acco
 		}),
 	])
 })
+
+test.each(['before', 'after'])(
+	'an account verified %s a repeated public opt-in honors the latest choice',
+	async (order) => {
+		const {
+			signup,
+			sentToken,
+			confirm,
+			user,
+			db,
+			env,
+			recipients,
+			rows,
+			sqlite,
+		} = setup()
+		const email = 'carry@example.com'
+		await signup(email)
+		await confirm(sentToken())
+		const later = new Date(now.getTime() + 2).toISOString()
+		const account = user(email)
+		if (order === 'before') {
+			await recordMarketingVerifiedAccount({ env, stableUserId: account, now })
+		}
+		await setMarketingOptIn({
+			db,
+			stable_user_id: String(rows()[0]!.stable_id),
+			opted_in: true,
+			source: 'email_link',
+			occurred_at: later,
+		})
+		expect((await recipients()).users[0]).toMatchObject({
+			stable_user_id: account,
+			opt_in_source: 'newsletter_page',
+			opt_in_updated_at: later,
+		})
+		if (order === 'after') {
+			await recordMarketingVerifiedAccount({ env, stableUserId: account, now })
+		}
+		expect(
+			sqlite
+				.prepare(
+					'SELECT occurred_at FROM marketing_consent_outbox WHERE recipient_id = ?',
+				)
+				.get(account),
+		).toEqual({ occurred_at: order === 'before' ? now.toISOString() : later })
+		expect(
+			await setMarketingOptIn({
+				db,
+				stable_user_id: account,
+				opted_in: false,
+				source: 'admin',
+				occurred_at: new Date(now.getTime() + 1).toISOString(),
+			}),
+		).toMatchObject({ opted_in: true, opt_in_updated_at: later })
+		expect((await recipients()).users).toMatchObject([
+			{ opted_in: true, opt_in_updated_at: later },
+		])
+		expect(rows()[0]!.confirmed_at).toBe(now.toISOString())
+	},
+)
 
 test('the confirmation email states the double opt-in terms and has no em dashes', () => {
 	const message = buildNewsletterConfirmEmail({
@@ -362,6 +535,169 @@ test('unsubscribing through either id leaves the list when an address has both a
 			source: 'email_link',
 		})
 	}
+})
+
+function linkedRecipients() {
+	const f = setup()
+	const email = 'linked@example.com'
+	const account = f.user(email, 1, now.toISOString())
+	const signup = 'b'.repeat(64)
+	f.sqlite
+		.prepare(
+			`INSERT INTO newsletter_signups (stable_id, email, status, requested_at, confirmed_at, updated_at)
+		 VALUES (?, ?, 'confirmed', ?, ?, ?)`,
+		)
+		.run(signup, email, now.toISOString(), now.toISOString(), now.toISOString())
+	const preference = () =>
+		f.sqlite
+			.prepare(
+				`SELECT enabled, updated_at, source FROM notification_preferences
+		 WHERE user_id = ? AND kind = 'newsletter' AND channel = 'email'`,
+			)
+			.get(account)
+	return { ...f, account, signupId: signup, preference }
+}
+
+test('an opt-in overtaken by an explicit unsubscribe returns the saved winner through either id', async () => {
+	const earlier = new Date(now.getTime() + 1).toISOString()
+	const later = new Date(now.getTime() + 2).toISOString()
+	for (const viaAccount of [false, true]) {
+		const { db, account, signupId, preference, rows, recipients } =
+			linkedRecipients()
+		// Interleave after the recipient was resolved but before its write.
+		const delayed = Object.assign({}, db, {
+			async batch<T>(statements: Array<D1PreparedStatement>) {
+				await setMarketingOptIn({
+					db,
+					stable_user_id: viaAccount ? signupId : account,
+					opted_in: false,
+					occurred_at: later,
+					source: 'email_link',
+				})
+				return db.batch<T>(statements)
+			},
+		})
+		const recipient = viaAccount ? account : signupId
+		expect(
+			await setMarketingOptIn({
+				db: delayed,
+				stable_user_id: recipient,
+				opted_in: true,
+				occurred_at: earlier,
+				source: 'admin',
+			}),
+		).toEqual({
+			stable_user_id: recipient,
+			opted_in: false,
+			opt_in_updated_at: later,
+			opt_in_source: 'email_link',
+		})
+		expect(preference()).toMatchObject({ enabled: 0, updated_at: later })
+		expect(rows()[0]).toMatchObject({
+			status: 'unsubscribed',
+			updated_at: later,
+		})
+		expect((await recipients()).users).toEqual([])
+		// Equal timestamps still apply in write order.
+		expect(
+			await setMarketingOptIn({
+				db,
+				stable_user_id: recipient,
+				opted_in: true,
+				occurred_at: later,
+				source: 'admin',
+			}),
+		).toMatchObject({ opted_in: true, opt_in_updated_at: later })
+	}
+})
+
+test('an unsubscribe cannot erase a newer choice on the other record or another notification cell', async () => {
+	const earlier = new Date(now.getTime() + 1).toISOString()
+	const later = new Date(now.getTime() + 2).toISOString()
+	for (const viaAccount of [false, true]) {
+		const { db, sqlite, account, signupId, preference, rows } =
+			linkedRecipients()
+		if (viaAccount) {
+			sqlite.prepare('UPDATE newsletter_signups SET updated_at = ?').run(later)
+		} else {
+			sqlite
+				.prepare('UPDATE notification_preferences SET updated_at = ?')
+				.run(later)
+		}
+		await setMarketingOptIn({
+			db,
+			stable_user_id: viaAccount ? account : signupId,
+			opted_in: false,
+			occurred_at: earlier,
+			source: 'admin',
+		})
+		expect(preference()).toMatchObject(
+			viaAccount
+				? { enabled: 0, updated_at: earlier }
+				: { enabled: 1, updated_at: later },
+		)
+		expect(rows()[0]).toMatchObject(
+			viaAccount
+				? { status: 'confirmed', updated_at: later }
+				: { status: 'unsubscribed', updated_at: earlier },
+		)
+		const before = preference()
+		expect(
+			await setNotificationPreferences(db, {
+				userId: account,
+				now,
+				source: 'settings',
+				changes: [
+					{ kind: 'newsletter', channel: 'email', enabled: true },
+					{ kind: 'connect_agent', channel: 'email', enabled: false },
+				],
+			}),
+		).toBe(1)
+		expect(preference()).toEqual(before)
+		expect(
+			sqlite
+				.prepare(
+					"SELECT enabled FROM notification_preferences WHERE kind = 'connect_agent'",
+				)
+				.get(),
+		).toMatchObject({ enabled: 0 })
+	}
+})
+
+test('a delayed confirmation preserves a later unsubscribe and a failed account mirror leaves the sign-up retryable', async () => {
+	const { sqlite, user, confirm, rows, recipients } = setup()
+	const email = 'confirmed@example.com'
+	const token = 'c'.repeat(64)
+	user(email, 0, new Date(now.getTime() + 1).toISOString())
+	sqlite
+		.prepare(
+			`INSERT INTO newsletter_signups (stable_id, email, token_hash, token_expires_at, requested_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		)
+		.run(
+			'b'.repeat(64),
+			email,
+			await sha256Hex(token),
+			now.getTime() + newsletterConfirmTokenExpiryMs,
+			now.toISOString(),
+			now.toISOString(),
+		)
+	expect(await confirm(token)).toEqual({ ok: false, error: 'invalid_link' })
+	expect(rows()[0]?.status).toBe('pending')
+	expect((await recipients()).users).toEqual([])
+	const after = new Date(now.getTime() + 2)
+	sqlite.exec(`CREATE TRIGGER fail_mirror BEFORE UPDATE ON notification_preferences
+		BEGIN SELECT RAISE(ABORT, 'mirror interrupted'); END`)
+	await expect(confirm(token, after)).rejects.toThrow('mirror interrupted')
+	expect(rows()[0]?.status).toBe('pending')
+	expect(
+		sqlite
+			.prepare('SELECT count(*) AS count FROM marketing_consent_outbox')
+			.get()?.['count'],
+	).toBe(0)
+	sqlite.exec('DROP TRIGGER fail_mirror')
+	expect(await confirm(token, after)).toEqual({ ok: true })
+	expect((await recipients()).users).toHaveLength(1)
 })
 
 test('the sign-up lifecycle only joins the list through a confirmed link and never returns to pending', async () => {
@@ -442,6 +778,109 @@ test('repeating a consent choice reports the stored source and time', async () =
 		opted_in: true,
 		opt_in_updated_at: listed!.opt_in_updated_at,
 		opt_in_source: 'newsletter_page',
+	})
+})
+
+test('a newer dated repeat prevents a delayed opposite choice on a public signup', async () => {
+	const earlier = new Date(now.getTime() + 1).toISOString()
+	const later = new Date(now.getTime() + 2).toISOString()
+	for (const optedIn of [false, true]) {
+		const { signup, sentToken, confirm, db, recipients, rows } = setup()
+		await signup('repeat@example.com')
+		await confirm(sentToken())
+		const recipient = rows()[0]!.stable_id as string
+		if (!optedIn) {
+			await setMarketingOptIn({
+				db,
+				stable_user_id: recipient,
+				opted_in: false,
+				source: 'admin',
+				occurred_at: now.toISOString(),
+			})
+		}
+		const repeated = await setMarketingOptIn({
+			db,
+			stable_user_id: recipient,
+			opted_in: optedIn,
+			source: 'email_link',
+			occurred_at: later,
+		})
+		expect(repeated).toMatchObject({
+			opted_in: optedIn,
+			opt_in_updated_at: later,
+			opt_in_source: optedIn ? 'newsletter_page' : 'admin',
+		})
+		expect(
+			await setMarketingOptIn({
+				db,
+				stable_user_id: recipient,
+				opted_in: !optedIn,
+				source: 'admin',
+				occurred_at: earlier,
+			}),
+		).toEqual(repeated)
+		expect(rows()[0]!.confirmed_at).toBe(now.toISOString())
+		expect((await recipients()).users).toHaveLength(optedIn ? 1 : 0)
+	}
+})
+
+test('a repeated account unsubscribe also supersedes an older opt-in sent to its signup id', async () => {
+	const { db, account, signupId, rows } = linkedRecipients()
+	const earlier = new Date(now.getTime() + 1).toISOString()
+	const later = new Date(now.getTime() + 2).toISOString()
+	for (const occurred_at of [now.toISOString(), later]) {
+		await setMarketingOptIn({
+			db,
+			stable_user_id: account,
+			opted_in: false,
+			source: 'email_link',
+			occurred_at,
+		})
+	}
+	expect(
+		await setMarketingOptIn({
+			db,
+			stable_user_id: signupId,
+			opted_in: true,
+			source: 'admin',
+			occurred_at: earlier,
+		}),
+	).toMatchObject({ opted_in: false, opt_in_updated_at: later })
+	expect(rows()[0]).toMatchObject({ status: 'unsubscribed', updated_at: later })
+})
+
+test('a failed consent record leaves the token usable, and a failed queue send leaves one durable event', async () => {
+	const { env, signup, sentToken, confirm, user, sqlite, rows, recipients } =
+		setup()
+	const email = 'retry-consent@example.com'
+	const account = user(email)
+	const send = vi.fn(async () => {
+		throw new Error('queue down')
+	})
+	Object.assign(env, { PACKAGE_EVENTS_DISPATCH_QUEUE: { send } })
+	await signup(email)
+	const token = sentToken()
+	sqlite.exec(`CREATE TRIGGER reject_event BEFORE INSERT ON marketing_consent_outbox
+		BEGIN SELECT RAISE(ABORT, 'event not recorded'); END`)
+	await expect(confirm(token)).rejects.toThrow('event not recorded')
+	expect(rows()[0]!.status).toBe('pending')
+	expect((await recipients()).users).toEqual([])
+	expect(send).not.toHaveBeenCalled()
+	sqlite.exec('DROP TRIGGER reject_event')
+	silenceExpectedConsoleErrors(['marketing-consent-outbox-enqueue-failed'])
+	expect(await confirm(token)).toEqual({ ok: true })
+	expect(await confirm(token)).toEqual({ ok: false, error: 'invalid_link' })
+	expect((await recipients()).users).toHaveLength(1)
+	expect(send).toHaveBeenCalledTimes(1)
+	const events = sqlite
+		.prepare('SELECT id, recipient_id, opted_in FROM marketing_consent_outbox')
+		.all()
+	expect(events).toEqual([
+		{ id: expect.any(String), recipient_id: account, opted_in: 1 },
+	])
+	expect(send).toHaveBeenCalledWith({
+		kind: 'marketing-consent-outbox',
+		outboxId: events[0]!.id,
 	})
 })
 

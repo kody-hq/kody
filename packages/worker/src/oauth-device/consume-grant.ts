@@ -17,6 +17,7 @@ import {
 	parseOrgAccessClaim,
 } from '#worker/orgs/oauth-grant.ts'
 import { cliOAuthCallbackUrl } from '#worker/cli-client-metadata.ts'
+import { canApproveOAuthProfile } from '#worker/profiles/oauth-binding.ts'
 import { createServerPkcePair } from './device-grant.ts'
 import type { DeviceAuthorizationRow } from './store.ts'
 
@@ -64,6 +65,18 @@ export async function mintDeviceGrantTokens(input: {
 		throw new DeviceGrantMintError('The approving account is not available.')
 	}
 	const userId = personIdFromStored(user.stable_user_id)
+	if (
+		row.profile_id != null &&
+		!(await canApproveOAuthProfile(env.APP_DB, {
+			orgId: row.org_id,
+			personId: userId,
+			profileId: row.profile_id,
+		}))
+	) {
+		throw new DeviceGrantMintError(
+			'The selected profile is not active. Reconnect and choose an active profile.',
+		)
+	}
 	const email = user.email.trim().toLowerCase()
 	const helpers = (await resolveOAuthHelpers<GrantHelpers>(env, {
 		requestUrl: input.request.url,
@@ -79,7 +92,9 @@ export async function mintDeviceGrantTokens(input: {
 		!orgAccess ||
 		orgAccess.mode === 'selected' ||
 		(orgAccess.mode === 'all' &&
-			(!!row.requested_org_slug || !!user.guest_expires_at)) ||
+			(!!row.requested_org_slug ||
+				!!user.guest_expires_at ||
+				row.profile_id != null)) ||
 		(orgAccess.mode === 'single' && orgAccess.orgId !== row.org_id)
 	) {
 		throw new DeviceGrantMintError(
@@ -90,6 +105,7 @@ export async function mintDeviceGrantTokens(input: {
 		orgId: row.org_id,
 		personId: userId,
 		orgAccess,
+		profileId: row.profile_id,
 	})
 	const { redirectTo } = await helpers.completeAuthorization({
 		request: {

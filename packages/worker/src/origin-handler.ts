@@ -153,11 +153,27 @@ type LegacyMcpFetch = Parameters<typeof handleMcpRequest>[0]['fetchMcp']
  * Remove when: MCP protocol metrics show no 2025-era lane traffic.
  */
 const loadLegacyMcpFetch: () => Promise<LegacyMcpFetch> = isolateMemo(() =>
-	import('./mcp/index.ts').then(
-		({ MCP }) =>
-			MCP.serve(mcpResourcePath, { binding: 'MCP_OBJECT' })
-				.fetch as LegacyMcpFetch,
-	),
+	Promise.all([
+		import('./mcp/index.ts'),
+		import('./mcp/legacy-session-binding.ts'),
+	]).then(([{ MCP }, { rejectMismatchedLegacyMcpSession }]) => {
+		const fetchLegacy = MCP.serve(mcpResourcePath, { binding: 'MCP_OBJECT' })
+			.fetch as LegacyMcpFetch
+		const fetchBound: LegacyMcpFetch = async (request, env, ctx) => {
+			const denied = await rejectMismatchedLegacyMcpSession({
+				request,
+				props: ctx.props,
+				checkBinding: (key, binding) =>
+					env.MCP_OBJECT.get(
+						env.MCP_OBJECT.idFromName(key),
+					).checkOAuthSessionBinding(binding),
+			})
+			return denied
+				? withMcpCors(request, denied)
+				: fetchLegacy(request, env, ctx)
+		}
+		return fetchBound
+	}),
 )
 
 function shouldApplyLongLivedAssetCaching(pathname: string, env: Env) {

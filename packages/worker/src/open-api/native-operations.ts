@@ -153,7 +153,7 @@ const capabilityProxyOperationDefinitions: Record<
 const cliLoginDeviceTokenDefinition: NativeApiOperationDefinition = {
 	summary: 'Mint a device API token from CLI login',
 	description:
-		'Exchange the official CLI OAuth access token from `kody login` for a `kody_at_` device token. All-workspace grants become user-owned tokens; single-workspace grants stay org-bound. The OAuth bearer is accepted only on this route (and on local-execute HTTP for older CLIs). The token value is returned once. Scopes are the org-permission vocabulary; the caller role still applies. Requires `lifetime` (`short` or `long`) or both idle and max seconds.',
+		'Exchange the official CLI OAuth access token from `kody login` for a `kody_at_` device token. All-workspace grants become user-owned tokens; single-workspace grants stay org-bound and retain their profile, if any. The OAuth bearer is accepted only on this route (and on local-execute HTTP for older CLIs). The token value is returned once. Scopes are the org-permission vocabulary; the caller role still applies. Requires `lifetime` (`short` or `long`) or both idle and max seconds.',
 	inputSchema: tokenCreateInputSchema.pick({
 		lifetime: true,
 		idle_ttl_seconds: true,

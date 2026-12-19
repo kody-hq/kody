@@ -12,6 +12,7 @@ import { installNavigationMotion } from './navigation-motion.ts'
 import { readDocumentActor } from './document-actor.ts'
 import { shouldDehydrateAppQuery } from './query-dehydration.ts'
 import { routeTree } from './routeTree.gen'
+import { parseRouterSearch, stringifyRouterSearch } from './router-search.ts'
 
 export function getRouter() {
 	const nonce = readRouterNonce()
@@ -44,6 +45,8 @@ export function getRouter() {
 					: null,
 		},
 		caseSensitive: true,
+		parseSearch: parseRouterSearch,
+		stringifySearch: stringifyRouterSearch,
 		defaultErrorComponent: RouteErrorPage,
 		defaultPendingComponent: LoadingIndicator,
 		// A page already on screen is never swapped for the loader while the

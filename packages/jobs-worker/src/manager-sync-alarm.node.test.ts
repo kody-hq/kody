@@ -25,11 +25,59 @@ function managerHarness() {
 	const runDueJobsForUser = vi.fn()
 	const runJobNow = vi.fn()
 	const manager = new JobManagerBase(
-		{ storage } as unknown as DurableObjectState,
+		{
+			storage,
+			blockConcurrencyWhile: <T>(callback: () => Promise<T>) => callback(),
+		} as unknown as DurableObjectState,
 		{ HOST: { runDueJobsForUser, runJobNow } } as unknown as JobsWorkerEnv,
 	)
 	return { manager, storage, runDueJobsForUser, runJobNow }
 }
+
+test('repeated syncs preserve an imminent backlog wake until the schedule changes', async () => {
+	const { manager, storage } = managerHarness()
+	const start = Date.UTC(2026, 9, 16, 12)
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+	const job = (at: number) =>
+		({ id: 'job', nextRunAt: new Date(at).toISOString() }) as NextJob
+	using lookup = vi
+		.spyOn(store, 'getNextRunnableJob')
+		.mockResolvedValue(job(start))
+	await storage.setAlarm(start + 60_000)
+	await manager.syncAlarm(owner)
+	expect(await storage.getAlarm()).toBe(start + 1_000)
+	for (const elapsed of [500, 900]) {
+		clock.mockReturnValue(start + elapsed)
+		await manager.syncAlarm(owner)
+		expect(await storage.getAlarm()).toBe(start + 1_000)
+	}
+	lookup.mockResolvedValueOnce(job(start + 30_000))
+	await manager.syncAlarm(owner)
+	expect(await storage.getAlarm()).toBe(start + 30_000)
+	lookup.mockResolvedValueOnce(null)
+	await manager.syncAlarm(owner)
+	expect(await storage.getAlarm()).toBeNull()
+})
+
+test('a wake consumed during the D1 lookup is replaced when the job becomes due', async () => {
+	const { manager, storage } = managerHarness()
+	const start = Date.UTC(2026, 9, 16, 12)
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+	await storage.setAlarm(start + 500)
+	using lookup = vi
+		.spyOn(store, 'getNextRunnableJob')
+		.mockImplementationOnce(async () => {
+			clock.mockReturnValue(start + 800)
+			await storage.deleteAlarm()
+			return {
+				id: 'job',
+				nextRunAt: new Date(start + 500).toISOString(),
+			} as NextJob
+		})
+	await manager.syncAlarm(owner)
+	expect(lookup).toHaveBeenCalledOnce()
+	expect(await storage.getAlarm()).toBe(start + 1_800)
+})
 
 test.each(['empty', 'later', 'failed'])(
 	'a slow %s sync cannot erase an earlier job scheduled concurrently',

@@ -1,5 +1,4 @@
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
-import { setNotificationPreferences } from '#worker/notifications/preferences.ts'
 import { firstPartyOrgIds } from '#worker/first-party-orgs.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import {
@@ -111,6 +110,27 @@ export async function recordMarketingConsentChange(input: {
 				now.toISOString(),
 			)
 			.run()
+		await enqueueRecordedMarketingConsentChange({
+			env: input.env,
+			outboxId,
+			now,
+		})
+	} catch (error) {
+		console.error('marketing-consent-outbox-record-failed', {
+			stableUserId: input.stableUserId,
+			error,
+		})
+	}
+}
+
+/** A committed change survives a failed send. The next change retries it. */
+export async function enqueueRecordedMarketingConsentChange(input: {
+	env: OutboxEnv
+	outboxId: string
+	now: Date
+}) {
+	const { outboxId, now } = input
+	try {
 		const stale = await input.env.APP_DB.prepare(
 			`SELECT id FROM marketing_consent_outbox
 			 WHERE id != ? AND created_at < ? AND attempts < ?
@@ -128,8 +148,8 @@ export async function recordMarketingConsentChange(input: {
 			...stale.results.map((row) => row.id),
 		])
 	} catch (error) {
-		console.error('marketing-consent-outbox-record-failed', {
-			stableUserId: input.stableUserId,
+		console.error('marketing-consent-outbox-enqueue-failed', {
+			outboxId,
 			error,
 		})
 	}
@@ -146,67 +166,41 @@ export async function recordMarketingVerifiedAccount(input: {
 	now?: Date
 }) {
 	try {
-		const row = await input.env.APP_DB.prepare(
-			`SELECT COALESCE(np.enabled, 0) AS opted_in, np.updated_at, np.source,
-				u.email_verified_at, u.email
-			 FROM users u
-			 LEFT JOIN notification_preferences np
-				ON np.user_id = u.stable_user_id AND np.kind = 'newsletter' AND np.channel = 'email'
-			 WHERE u.stable_user_id = ? AND u.deleted_at IS NULL AND u.deleting_at IS NULL
-				AND u.email_verified_at IS NOT NULL`,
-		)
-			.bind(input.stableUserId)
-			.first<{
-				opted_in: number
-				updated_at: string | null
-				source: MarketingConsentSource | null
-				email_verified_at: string
-				email: string
-			}>()
-		if (!row) return
-		const madeChoice = row.updated_at !== null
-		if (!madeChoice) {
-			// The recipient list counts a confirmed public sign-up for the same
-			// address as this account's opt-in until the account makes a choice.
-			const signup = await input.env.APP_DB.prepare(
-				`SELECT confirmed_at FROM newsletter_signups
-				 WHERE email = ? AND status = 'confirmed' AND source = 'newsletter_page'`,
-			)
-				.bind(row.email)
-				.first<{ confirmed_at: string }>()
-			if (signup) {
-				// The newsletter send gate reads this row, so the inherited
-				// opt-in must land here too.
-				const inherited = await setNotificationPreferences(input.env.APP_DB, {
-					userId: input.stableUserId,
-					changes: [{ kind: 'newsletter', channel: 'email', enabled: true }],
-					source: 'newsletter_page',
-					now: new Date(signup.confirmed_at),
-					// A choice the account saved since the read above wins.
-					keepExisting: true,
-				})
-				if (inherited === 0) return
-				await recordMarketingConsentChange({
-					env: input.env,
-					stableUserId: input.stableUserId,
-					optedIn: true,
-					source: 'newsletter_page',
-					// Dated when the choice was made, so any later choice on the
-					// account still wins.
-					occurredAt: signup.confirmed_at,
-					now: input.now,
-				})
-				return
-			}
+		const db = input.env.APP_DB
+		const now = input.now ?? new Date()
+		const outboxId = crypto.randomUUID()
+		// Inherit the latest public choice only if the account has no preference.
+		// Read and announce the winning choice in the same transaction so a
+		// concurrent public repeat cannot leave an older timestamp on the account.
+		const [, event] = await db.batch([
+			db
+				.prepare(
+					`INSERT INTO notification_preferences (user_id, kind, channel, enabled, source, updated_at)
+					 SELECT u.stable_user_id, 'newsletter', 'email', 1, 'newsletter_page', s.updated_at
+					 FROM users u JOIN newsletter_signups s ON s.email = u.email
+					 WHERE u.stable_user_id = ? AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+					   AND u.email_verified_at IS NOT NULL AND s.status = 'confirmed' AND s.source = 'newsletter_page'
+					 ON CONFLICT (user_id, kind, channel) DO NOTHING`,
+				)
+				.bind(input.stableUserId),
+			db
+				.prepare(
+					`INSERT INTO marketing_consent_outbox (id, recipient_id, opted_in, source, occurred_at, created_at)
+					 SELECT ?, u.stable_user_id, np.enabled, np.source, COALESCE(np.updated_at, u.email_verified_at), ?
+					 FROM users u LEFT JOIN notification_preferences np
+					   ON np.user_id = u.stable_user_id AND np.kind = 'newsletter' AND np.channel = 'email'
+					 WHERE u.stable_user_id = ? AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+					   AND u.email_verified_at IS NOT NULL`,
+				)
+				.bind(outboxId, now.toISOString(), input.stableUserId),
+		])
+		if (event?.meta.changes === 1) {
+			await enqueueRecordedMarketingConsentChange({
+				env: input.env,
+				outboxId,
+				now,
+			})
 		}
-		await recordMarketingConsentChange({
-			env: input.env,
-			stableUserId: input.stableUserId,
-			optedIn: madeChoice ? row.opted_in === 1 : null,
-			source: madeChoice ? row.source : null,
-			occurredAt: row.updated_at ?? row.email_verified_at,
-			now: input.now,
-		})
 	} catch (error) {
 		console.error('marketing-consent-outbox-record-failed', {
 			stableUserId: input.stableUserId,
@@ -215,22 +209,41 @@ export async function recordMarketingVerifiedAccount(input: {
 	}
 }
 
-async function loadSubscriber(db: D1Database, stableUserId: string) {
-	const user = await db
+// Compare the live preference and queued changes in one snapshot. Deleting
+// a delivered opt-out must not make an older retry current again. At the
+// same instant, a late insert that conflicts with the saved choice loses.
+async function loadSubscriber(
+	db: D1Database,
+	stableUserId: string,
+	outboxId: string,
+) {
+	return db
 		.prepare(
-			`SELECT email, username FROM users
-			 WHERE stable_user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL
-				AND email_verified_at IS NOT NULL`,
+			`WITH recipient AS (
+				SELECT u.email, u.username, np.enabled, julianday(np.updated_at) AS choice_time
+				FROM users u LEFT JOIN notification_preferences np
+				  ON np.user_id = u.stable_user_id AND np.kind = 'newsletter' AND np.channel = 'email'
+				WHERE u.stable_user_id = ? AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+				  AND u.email_verified_at IS NOT NULL
+				UNION ALL
+				SELECT email, '', status = 'confirmed', julianday(updated_at)
+				FROM newsletter_signups WHERE stable_id = ? AND status IN ('confirmed', 'unsubscribed')
+				LIMIT 1
+			), eligible AS (
+				SELECT o.id, o.rowid AS seq, o.opted_in, julianday(o.occurred_at) AS instant, r.email, r.username
+				FROM marketing_consent_outbox o CROSS JOIN recipient r
+				WHERE o.recipient_id = ? AND (
+					r.choice_time IS NULL OR julianday(o.occurred_at) > r.choice_time
+					OR (julianday(o.occurred_at) = r.choice_time AND o.opted_in IS r.enabled)
+				)
+			)
+			SELECT email, username FROM eligible e
+			WHERE e.id = ? AND NOT EXISTS (
+				SELECT 1 FROM eligible n WHERE n.opted_in IS NOT NULL
+				  AND (n.instant > e.instant OR (n.instant = e.instant AND n.seq > e.seq))
+			)`,
 		)
-		.bind(stableUserId)
-		.first<{ email: string; username: string }>()
-	if (user) return user
-	return await db
-		.prepare(
-			`SELECT email, '' AS username FROM newsletter_signups
-			 WHERE stable_id = ? AND status IN ('confirmed', 'unsubscribed')`,
-		)
-		.bind(stableUserId)
+		.bind(stableUserId, stableUserId, stableUserId, outboxId)
 		.first<{ email: string; username: string }>()
 }
 
@@ -266,35 +279,16 @@ export async function deliverMarketingConsentOutboxRow(input: {
 			.bind(input.outboxId)
 			.run()
 	}
-	const subscriber = await loadSubscriber(db, row.stable_user_id)
+	const subscriber = await loadSubscriber(
+		db,
+		row.stable_user_id,
+		input.outboxId,
+	)
 	if (!subscriber) {
 		await remove()
 		return { delivered: 0 }
 	}
-	// Queue retries and concurrent batches can deliver an older change after a
-	// newer one. A change superseded by a later choice for the same recipient
-	// is dropped; subscribers also order by `occurred_at`. A no-choice row
-	// carries no consent, so it never supersedes a choice.
-	const newer = await db
-		.prepare(
-			`SELECT 1 AS newer FROM marketing_consent_outbox
-			 WHERE recipient_id = ? AND id != ? AND opted_in IS NOT NULL
-				AND (occurred_at > ? OR (occurred_at = ? AND rowid > (
-					SELECT rowid FROM marketing_consent_outbox WHERE id = ?)))
-			 LIMIT 1`,
-		)
-		.bind(
-			row.stable_user_id,
-			input.outboxId,
-			row.occurred_at,
-			row.occurred_at,
-			input.outboxId,
-		)
-		.first<{ newer: number }>()
-	if (newer) {
-		await remove()
-		return { delivered: 0 }
-	}
+	// Delivery already in progress still needs subscriber ordering by occurred_at.
 	const responses = await dispatchAdminPackageSubscriptionEvent({
 		env: input.env as Env,
 		baseUrl: getAppBaseUrl({ env: input.env as Env }),

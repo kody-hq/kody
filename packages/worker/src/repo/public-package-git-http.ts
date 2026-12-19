@@ -941,7 +941,7 @@ async function proxyArtifactsReceivePack(input: {
 		if (defaultBranchPush) {
 			// Publish checks run after the push succeeds, so git cannot report them.
 			pushMessages.push(
-				`Kody publishes ${input.target.defaultBranch} within about five minutes if its publish checks pass. A failed check leaves the live version unchanged: run kody package publish <package-id> to publish now and see the check results.`,
+				`Kody publishes ${input.target.defaultBranch} within about five minutes if its publish checks pass. A failed check leaves the live version unchanged: run kody package publish <package-id> to publish now and see the check results. If your app uses generated assets kept out of Git, run kody package publish --build local if local builds are enabled. Without a kody:build-assets script, kody package publish can upload already generated files.`,
 			)
 		}
 		if (branchPush) {

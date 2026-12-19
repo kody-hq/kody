@@ -10,7 +10,7 @@ import {
 	readGrantProfileId,
 	readOrgAccessClaim,
 } from '#worker/orgs/oauth-grant.ts'
-import { loadActiveGrantProfile } from '#worker/orgs/oauth-grant-profile.ts'
+import { resolveOAuthGrantProfile } from '#worker/profiles/oauth-binding.ts'
 
 type OidcUserinfoOAuthHelpers = {
 	unwrapToken: <T = OidcGrantProps>(
@@ -112,14 +112,19 @@ export async function handleOidcUserinfoRequest(request: Request, env: Env) {
 	const claim = readOrgAccessClaim(props)
 	if (
 		grantHasRetiredConnectionProfile(props) ||
-		(profileId &&
-			(claim?.mode !== 'single' ||
-				!(await loadActiveGrantProfile(env.APP_DB, {
+		(profileId !== null && claim?.mode !== 'single')
+	) {
+		return jsonResponse({ error: 'invalid_token' }, { status: 401 })
+	}
+	const profile =
+		claim?.mode === 'single' && profileId !== null
+			? await resolveOAuthGrantProfile(env.APP_DB, {
 					personId: props.personId ?? props.userId,
 					orgId: claim.orgId,
-					profileId,
-				}))))
-	) {
+					grantProps: props,
+				})
+			: null
+	if (profile && 'error' in profile) {
 		return jsonResponse({ error: 'invalid_token' }, { status: 401 })
 	}
 	const emailVerified = await isAccountEmailVerified({

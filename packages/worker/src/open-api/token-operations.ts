@@ -235,24 +235,28 @@ async function assertCallerMayRotate(
 	ctx: ApiInvocationContext,
 	tokenId: string,
 ) {
-	if (ctx.principal.kind !== 'token') return
-	const caller = ctx.principal.token
-	if (caller.id === tokenId) return
+	const caller = ctx.principal.kind === 'token' ? ctx.principal.token : null
+	const callerProfileId =
+		ctx.callerContext.request?.credential.profileId ?? caller?.profile_id
+	if ((!caller && !callerProfileId) || caller?.id === tokenId) return
 	const target = await getApiTokenRecord({
 		db: ctx.env.APP_DB,
 		userId: userIdOf(ctx),
 		tokenId,
 	})
 	if (!target) return
-	const missing = target.scopes.filter(
-		(scope) => !apiTokenScopeIncludes(caller.scopes, scope),
-	)
+	const missing = caller
+		? target.scopes.filter(
+				(scope) => !apiTokenScopeIncludes(caller.scopes, scope),
+			)
+		: []
 	const outlives =
+		caller &&
 		Date.parse(target.max_expires_at) > Date.parse(caller.max_expires_at)
 	const profileEscalation =
-		caller.profile_id != null &&
+		callerProfileId != null &&
 		!(await profileTokenWithin(ctx, {
-			callerProfileId: caller.profile_id,
+			callerProfileId,
 			targetProfileId: target.profile_id ?? null,
 		}))
 	if (missing.length === 0 && !outlives && !profileEscalation) return
@@ -260,7 +264,7 @@ async function assertCallerMayRotate(
 		status: 403,
 		code: 'insufficient_scope',
 		message: profileEscalation
-			? 'This profile-bound API token can only rotate tokens for its own profile or its sub-profiles.'
+			? 'A profile-bound credential can only rotate tokens for its own profile or its sub-profiles.'
 			: missing.length > 0
 				? `This API token cannot rotate a token with scopes it does not hold: ${missing.join(', ')}.`
 				: 'This API token cannot rotate a token that outlives it.',

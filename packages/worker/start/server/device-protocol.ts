@@ -30,12 +30,14 @@ export async function handleDevicePost({ request }: { request: Request }) {
 		{ decideDeviceAuthorizationForPerson },
 		{ discardUnreadRequestBody },
 		{ createFlowCompletionCookie },
+		{ readOAuthProfileForm },
 	] = await Promise.all([
 		import('../../src/app/auth-session.ts'),
 		import('../../src/app/authenticated-user.ts'),
 		import('../../src/oauth-device/verification.ts'),
 		import('../../src/request-body.ts'),
 		import('../../src/app/flow-completion-cookie.ts'),
+		import('../../src/profiles/oauth-binding.ts'),
 	])
 	if (!isSameOriginPost(request)) {
 		await discardUnreadRequestBody(request)
@@ -72,6 +74,7 @@ export async function handleDevicePost({ request }: { request: Request }) {
 		decision: decisionValue,
 		orgSlug: orgValue || null,
 		requireSingleOrg: form.get('workspace_access') === 'single',
+		profileId: readOAuthProfileForm(form),
 		confirmFullAccount: form.get('confirm') === 'full_account',
 	})
 	if (result.kind === 'approved' || result.kind === 'denied') {

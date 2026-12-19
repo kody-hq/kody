@@ -1,12 +1,12 @@
 import { flushPendingWindow } from './push-ingress.ts'
 import {
-	deleteFollowPushPendingIfUnchanged,
 	deletePausedFollowsBefore,
 	deleteStaleFollowRecentUpdates,
 	hasAppDb,
 	listDueFollowPushPending,
 	loadFollowMaintenanceProgress,
 	savePendingCursor,
+	settleFollowPushWindow,
 } from './repo.ts'
 import {
 	followPauseRetentionMs,
@@ -55,8 +55,12 @@ export async function runFollowMaintenance(input: {
 				targetId: pending.targetId,
 			}
 			attempted++
-			if (!(await flushPendingWindow({ env: input.env, pending }))) continue
-			if (await deleteFollowPushPendingIfUnchanged(db, pending)) flushed++
+			if (
+				await settleFollowPushWindow(db, pending, (frozen) =>
+					flushPendingWindow({ env: input.env, pending: frozen }),
+				)
+			)
+				flushed++
 		}
 		if (page.length < pushPageSize) break
 	}

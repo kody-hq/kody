@@ -1,3 +1,4 @@
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { followPushCommitsTruncated } from './coalesce.ts'
 import {
 	followPublishedTopic,
@@ -35,9 +36,11 @@ export function followPublishedEventId() {
 	return crypto.randomUUID()
 }
 
-/** Opaque id for the payload. Internal ids stay in delivery idempotency keys. */
-export function followPushedEventId() {
-	return crypto.randomUUID()
+/** The invocation ledger hashes the payload, including event_id. Derive an
+ * opaque UUIDv8 from the delivery key so a retry sends the same payload. */
+export async function followPushedEventId(deliveryKey: string) {
+	const hash = await sha256Hex(deliveryKey)
+	return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`
 }
 
 export function buildFollowPublishedEvent(input: {

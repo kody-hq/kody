@@ -29,6 +29,7 @@ import {
 } from '#universal/account-connections.ts'
 import {
 	connectedAgentConnectionLabel,
+	connectedAgentProfileLabels,
 	groupConnectedAgents,
 } from '#universal/connected-mcp-agents.ts'
 import type {
@@ -230,6 +231,16 @@ export function useAccountConnectedAgents(
 															>
 																{connectionLabel}
 															</code>
+															{connectedAgentProfileLabels(agent).map(
+																(profile) => (
+																	<span
+																		key={profile}
+																		css={{ color: colors.textMuted }}
+																	>
+																		{profile}
+																	</span>
+																),
+															)}
 															<span
 																css={{
 																	color: colors.textMuted,

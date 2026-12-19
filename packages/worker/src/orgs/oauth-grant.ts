@@ -24,7 +24,7 @@ export function grantBindingFields(input: {
 	orgId: string
 	personId: string
 	orgAccess?: OrgAccessClaim
-	profileId?: string
+	profileId?: string | null
 	orgAccessVersion?: number
 }): {
 	props: GrantBinding
@@ -83,7 +83,9 @@ function readStringField(value: unknown, key: string): string | null {
 }
 
 export function readGrantProfileId(value: unknown): string | null {
-	return readStringField(value, 'profileId')
+	if (!value || typeof value !== 'object' || !('profileId' in value))
+		return null
+	return typeof value.profileId === 'string' ? value.profileId : ''
 }
 
 export function grantAccessAuditReason(value: unknown, base?: string): string {
@@ -127,7 +129,8 @@ export function readOrgAccessClaim(value: unknown): OrgAccessClaim | null {
 			: legacyOrgId
 				? { mode: 'single' as const, orgId: legacyOrgId }
 				: null
-	if (readGrantProfileId(value) && claim?.mode !== 'single') return null
+	if (readGrantProfileId(value) !== null && claim?.mode !== 'single')
+		return null
 	return claim
 }
 
@@ -143,7 +146,7 @@ export function orgAccessIncludes(claim: OrgAccessClaim, orgId: string) {
 export function grantCoversConsent(input: {
 	metadata: unknown
 	orgAccess: OrgAccessClaim
-	profileId?: string
+	profileId?: string | null
 }) {
 	if (readGrantProfileId(input.metadata) !== (input.profileId ?? null))
 		return false
