@@ -7,6 +7,11 @@
  * Nothing here carries a credential value.
  */
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	isApprovalQueryList,
+	readApprovalQueryList,
+	readApprovalQueryParams,
+} from './approval-query.ts'
 import type { CredentialFillPlacementView } from './credential-fill-placement.ts'
 
 export const credentialKinds = [
@@ -620,7 +625,9 @@ export type ParsedCredentialCreateQuery = {
 }
 
 function readCommaList(search: URLSearchParams, key: string) {
-	return commaList(search.getAll(key).flatMap((value) => value.split(',')))
+	return commaList(
+		readApprovalQueryParams(search, [key]).flatMap((value) => value.split(',')),
+	)
 }
 
 export function parseCredentialCreateQuery(
@@ -760,7 +767,11 @@ function buildCredentialProposalSearch(input: {
 			continue
 		}
 		for (const pick of change.credentials) {
-			params.append(name, formatCredentialPick(pick))
+			const value = formatCredentialPick(pick)
+			params.append(
+				name,
+				readApprovalQueryList(value) ? `name:${value}` : value,
+			)
 		}
 	}
 	const reason = trimmed(input.reason)
@@ -840,6 +851,14 @@ function parseCredentialTriggerRef(value: string): CredentialTriggerRef | null {
 const defaultParamPattern = /^(default|mine)\[([^\]]+)\]$/
 const triggerParamPattern =
 	/^trigger\[(cron|subscription|webhook):([^\]]+)\]\[([^\]]+)\]$/
+
+export function isCredentialApprovalListParam(name: string) {
+	return (
+		name === 'enable' ||
+		defaultParamPattern.test(name) ||
+		triggerParamPattern.test(name)
+	)
+}
 
 function parseProposalParamName(
 	name: string,
@@ -937,11 +956,11 @@ const memberSenderValueError =
  * `any_authenticated` ignores `sender_value`.
  */
 function parseProposalSender(
-	search: URLSearchParams,
+	get: (name: string) => string | null,
 	errors: Array<string>,
 ): CredentialProposalSender | null {
-	const kindRaw = search.get('sender_kind')
-	const valueRaw = search.get('sender_value')
+	const kindRaw = get('sender_kind')
+	const valueRaw = get('sender_value')
 	const kindText = kindRaw?.trim() ?? ''
 	const valueText = valueRaw?.trim() ?? ''
 	if (!kindText && !valueText) return null
@@ -985,10 +1004,16 @@ function parseProposalSender(
  * an inbound-email enablement runs for.
  */
 export function parseCredentialApprovalQuery(
-	search: URLSearchParams,
+	search: URLSearchParams | Readonly<Record<string, unknown>>,
 ): ParsedCredentialProposal {
 	const errors: Array<string> = []
-	const sender = parseProposalSender(search, errors)
+	const get = (name: string) => {
+		const value =
+			search instanceof URLSearchParams ? search.get(name) : search[name]
+		const first = Array.isArray(value) ? value[0] : value
+		return typeof first === 'string' ? first : null
+	}
+	const sender = parseProposalSender(get, errors)
 	const byTarget = new Map<
 		string,
 		{
@@ -998,23 +1023,31 @@ export function parseCredentialApprovalQuery(
 		}
 	>()
 	const enableByKey = new Map<string, CredentialTriggerRef>()
-	for (const [name, value] of search) {
-		if (name === 'reason') continue
-		if (name === 'enable') {
-			const trigger = parseCredentialTriggerRef(value)
-			if (!trigger) {
-				errors.push(
-					`"enable=${value}" is not a trigger; use <cron|subscription|webhook>:<name>.`,
-				)
-				continue
-			}
-			enableByKey.set(`${trigger.kind}:${trigger.name}`, trigger)
-			continue
-		}
+	const entries =
+		search instanceof URLSearchParams ? search : Object.entries(search)
+	for (const [name, raw] of entries) {
 		const parsed = parseProposalParamName(name)
-		if (!parsed) {
+		if (!parsed && name !== 'enable') {
 			if (/^(default|mine|trigger)/.test(name)) {
 				errors.push(`"${name}" is not a mapping parameter.`)
+			}
+			continue
+		}
+		const values = isApprovalQueryList(raw)
+			? raw
+			: typeof raw === 'string'
+				? (readApprovalQueryList(raw) ?? [raw])
+				: [JSON.stringify(raw) ?? 'undefined']
+		if (!parsed) {
+			for (const value of values) {
+				const trigger = parseCredentialTriggerRef(value)
+				if (!trigger) {
+					errors.push(
+						`"enable=${value}" is not a trigger; use <cron|subscription|webhook>:<name>.`,
+					)
+					continue
+				}
+				enableByKey.set(`${trigger.kind}:${trigger.name}`, trigger)
 			}
 			continue
 		}
@@ -1026,7 +1059,7 @@ export function parseCredentialApprovalQuery(
 		}
 		const key = JSON.stringify([parsed.target, parsed.needKey])
 		const entry = byTarget.get(key) ?? { name, change: parsed, values: [] }
-		entry.values.push(value)
+		for (const value of values) entry.values.push(value)
 		byTarget.set(key, entry)
 	}
 	const valueCount = byTarget.size + enableByKey.size
@@ -1066,7 +1099,7 @@ export function parseCredentialApprovalQuery(
 		}
 		changes.push({ ...change, credentials })
 	}
-	const reason = trimmed(search.get('reason'))
+	const reason = trimmed(get('reason'))
 	return {
 		changes,
 		enable: [...enableByKey.values()],

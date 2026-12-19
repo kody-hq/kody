@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { secretsInput } from './secrets-input.ts'
+import { readApprovalQueryParams } from '#universal/approval-query.ts'
 import {
 	normalizePlacementApprovalParts,
 	placementApprovalCredentialParam,
@@ -91,7 +92,7 @@ export function connectSecretsInput(
 		search,
 	)
 	const placement = normalizePlacementApprovalParts(
-		params.getAll(placementApprovalParam),
+		readApprovalQueryParams(params, [placementApprovalParam]),
 	)
 	const placementCredentialId =
 		params.get(placementApprovalCredentialParam)?.trim() || undefined

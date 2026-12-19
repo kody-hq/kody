@@ -10,6 +10,11 @@ import type { ApprovalView } from '#client/routes/account-approval-shared.ts'
 import { matchesSearchQuery } from '#client/search-filter.ts'
 import { getNewSecretQueryKey } from '#client/routes/new-secret-query.ts'
 import {
+	approvalHostParams,
+	approvalNameParams,
+	readApprovalQueryParams,
+} from '#universal/approval-query.ts'
+import {
 	normalizeAllowedHosts,
 	normalizeAllowedPackages,
 } from '#client/routes/secret-normalization.ts'
@@ -183,12 +188,7 @@ function buildSecretsHref(pathname: string, search: string) {
 
 function readRequestedHosts(href: string) {
 	const url = new URL(href, 'http://localhost')
-	const values = [
-		...url.searchParams.getAll('hosts'),
-		...url.searchParams.getAll('host'),
-		...url.searchParams.getAll('allowed-host'),
-		...url.searchParams.getAll('allowedHosts'),
-	]
+	const values = readApprovalQueryParams(url.searchParams, approvalHostParams)
 	return normalizeAllowedHosts(values.flatMap((value) => value.split(',')))
 }
 
@@ -303,15 +303,15 @@ export function buildBaseSecretsHref(search = '') {
 
 export function getDataRefreshKey(href: string) {
 	const url = new URL(href, 'http://localhost')
-	const requestedHost = [
-		url.searchParams.get('allowed-host') ?? '',
-		url.searchParams.get('hosts') ?? '',
-	].join(',')
+	const requestedHost = readApprovalQueryParams(
+		url.searchParams,
+		approvalHostParams,
+	).join(',')
 	const requestedPackageId = url.searchParams.get('package_id') ?? ''
-	const requestedNames = [
-		...url.searchParams.getAll('names'),
-		...url.searchParams.getAll('name'),
-	]
+	const requestedNames = readApprovalQueryParams(
+		url.searchParams,
+		approvalNameParams,
+	)
 		.join(',')
 		.trim()
 	const newSecretQuery = getNewSecretQueryKey(href)
