@@ -197,12 +197,11 @@ export function SecretEditor(props: SecretEditorProps) {
 					<AllowedPackagesPicker
 						id="secret-allowed-package"
 						defaultAccessLabel="Use default access"
-						placeholder="Search saved packages"
 						options={packageSelectOptions}
 						selected={editorState.allowedPackages}
 						unknownLabel="Unknown package"
 						emptyText="Choose packages to limit access. An empty list restores default access."
-						allSelectedText="All saved packages are already allowed."
+						noOptionsText="This org has no packages yet."
 						onChange={setAllowedPackages}
 					/>
 				</Section>
