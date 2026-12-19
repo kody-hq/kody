@@ -50,6 +50,16 @@ async function captureWorkspaceConsent(page: Page, name: string) {
 				: { width: 1280, height: 800 },
 		)
 		await page.evaluate(() => window.scrollTo(0, 0))
+		if (name === 'connected-agents' && viewport === 'mobile')
+			await page
+				.getByTestId('connected-agent-group')
+				.first()
+				.evaluate((group) => {
+					window.scrollTo(
+						0,
+						group.getBoundingClientRect().top + window.scrollY - 140,
+					)
+				})
 		await page.screenshot({
 			path: `${directory}/${name}-${theme}-${viewport}.png`,
 		})
@@ -235,7 +245,10 @@ VALUES
 	)
 	await expect(page.getByText('Locked by the connection link')).toBeVisible()
 	await captureWorkspaceConsent(page, 'oauth-consent-pinned')
-	for (const mode of ['all', 'selected']) {
+	for (const [mode, label] of [
+		['all', 'Demo All'],
+		['selected', 'Demo Selected'],
+	] as const) {
 		const form = new URLSearchParams({
 			decision: 'approve',
 			workspace_access: mode,
@@ -246,7 +259,7 @@ VALUES
 		}
 		const approval = await page.request.post(
 			buildAuthorizePath({
-				clientId,
+				clientId: await registerPublicClient(request, label),
 				verifier: createCodeVerifier(),
 				state: `${suffix}-${mode}`,
 			}),
@@ -265,18 +278,26 @@ VALUES
 		).toBe(true)
 	}
 	await page.goto('/account/agents')
-	await page.locator('summary').filter({ hasText: 'Demo Agent' }).click()
-	await expect(
-		page
-			.getByTestId('connected-agent-connection')
-			.getByText('Profile: Release'),
-	).toBeVisible()
-	for (const label of [
-		'All workspaces',
-		'Selected workspaces (2)',
-		`@${user.username} only`,
-	])
-		await expect(page.getByText(label, { exact: true })).toBeVisible()
+	for (const [label, scope, profile] of [
+		['Demo Agent', `@${user.username} only`, 'Profile: Release'],
+		['Demo All', 'All workspaces', null],
+		['Demo Selected', 'Selected workspaces (2)', null],
+	] as const) {
+		const group = page.getByTestId('connected-agent-group').filter({
+			has: page.getByText(label, { exact: true }),
+		})
+		await group.locator('summary').click()
+		const connection = group.getByTestId('connected-agent-connection')
+		await expect(connection.getByText(scope, { exact: true })).toBeVisible()
+		await expect(connection.getByText(/^Profile:/)).toHaveText(
+			profile ? [profile] : [],
+		)
+		await expect(
+			connection.getByText(
+				/^(All workspaces|Selected workspaces \(\d+\)|@.+ only)$/,
+			),
+		).toHaveCount(1)
+	}
 	await captureWorkspaceConsent(page, 'connected-agents')
 })
 
