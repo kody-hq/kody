@@ -326,8 +326,7 @@ test('missing hop signature or disallowed route returns 401 without consuming Se
 	expect(mocks.captureException).not.toHaveBeenCalled()
 })
 
-test('a successful authenticated hop returns its correlation id and emits one bound diagnostic', async () => {
-	silenceExpectedConsoleWarns(['kody-first-capability-dispatch-slow'])
+async function setupActiveHop() {
 	const api = await createOpenApiTestHarness()
 	const lease = {
 		runId: 'run_success',
@@ -351,6 +350,37 @@ test('a successful authenticated hop returns its correlation id and emits one bo
 			lease.requester.userId,
 			new Date().toISOString(),
 		)
+	return { api, lease }
+}
+
+test('a delayed callback keeps the enablement revision recorded on the lease', async () => {
+	const { api, lease } = await setupActiveHop()
+	const runId = 'run_activation'
+	mocks.authorizeRunCall.mockResolvedValueOnce({
+		ok: true,
+		lease: {
+			...lease,
+			runId,
+			enablementId: 'trigger-1',
+			enablementRevision: 8,
+		},
+		sessionMs: 1,
+	})
+	const callback = await authenticateApiRequest({
+		...authBase,
+		env: api.env,
+		request: signedHopRequest({ runId, ecid: lease.ecid }),
+		allowExecutionContextLease: true,
+	})
+	expect(callback.callerContext.request?.credential).toMatchObject({
+		contextRunEnablementId: 'trigger-1',
+		enablementRevision: 8,
+	})
+})
+
+test('a successful authenticated hop returns its correlation id and emits one bound diagnostic', async () => {
+	silenceExpectedConsoleWarns(['kody-first-capability-dispatch-slow'])
+	const { api, lease } = await setupActiveHop()
 	mocks.authorizeRunCall.mockResolvedValueOnce({
 		ok: true,
 		lease,

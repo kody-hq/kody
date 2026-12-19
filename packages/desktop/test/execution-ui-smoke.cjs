@@ -797,6 +797,44 @@ window.remountPanel();
 		await expect(
 			servicePanel.getByTestId('desktop-machine-update-now'),
 		).toHaveCount(0)
+		// Forget while a log refresh is pending, then reattach the very same
+		// registration. Neither the displayed log nor the late reply belongs here.
+		const runnerLog = servicePanel.getByTestId('desktop-machine-log')
+		await serviceMore.click()
+		await page.getByRole('menuitem', { name: 'Show runner log' }).click()
+		await expect(runnerLog).toHaveText('runner ready')
+		await expect(acceptExecutes).toBeEnabled()
+		await page.evaluate(() => {
+			window.fixture.holdDaemon = true
+			window.fixture.releaseDaemon = null
+		})
+		await serviceMore.click()
+		await page.getByRole('menuitem', { name: 'Refresh runner log' }).click()
+		await expect
+			.poll(() => page.evaluate(() => !!window.fixture.releaseDaemon))
+			.toBe(true)
+		await serviceMore.click()
+		await forgetSetup.click()
+		await forgetDialog
+			.getByRole('button', { name: 'Forget desktop setup', exact: true })
+			.click()
+		await expect(acceptExecutes).toHaveCount(0)
+		await expect(runnerLog).toHaveCount(0)
+		await page.evaluate(async () => {
+			Object.assign(window.fixture.state, {
+				contextId: 'ec_old',
+				hasSetup: true,
+				running: true,
+			})
+			await window.refreshFixture()
+		})
+		await expect(acceptExecutes).toBeDisabled()
+		await page.evaluate(() => {
+			window.fixture.holdDaemon = false
+			window.fixture.releaseDaemon()
+		})
+		await expect(acceptExecutes).toBeEnabled()
+		await expect(runnerLog).toHaveCount(0)
 		await page.evaluate(async () => {
 			window.fixture.setup.contexts = []
 			await window.refreshFixture()

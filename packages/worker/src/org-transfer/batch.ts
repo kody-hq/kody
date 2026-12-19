@@ -175,6 +175,43 @@ export function buildOrgTransferStatements(input: {
 	const sealedFor = (table: string, row: OrgTransferRow) =>
 		sealed.get(sealedRowKey(table, row.__rowid)) ?? {}
 
+	// The timestamp can tie and a logo can appear where none was planned.
+	// Compare the source key before either owner rewrite. A conflict rolls
+	// back the batch so the loser can discard its own destination objects.
+	for (const [table, identity] of [
+		['user_oauth_apps', 'slug'],
+		['mcp_server_settings', 'id'],
+	] as const) {
+		for (const page of chunks(plan.moves[table], rowidChunkSize)) {
+			statements.push(
+				db
+					.prepare(
+						`SELECT CASE WHEN EXISTS (
+						SELECT 1 FROM json_each(?) AS planned
+						WHERE NOT EXISTS (
+							SELECT 1 FROM ${table} AS source
+							WHERE source.rowid = json_extract(planned.value, '$[0]')
+								AND source.user_id = ?
+								AND source.${identity} = json_extract(planned.value, '$[1]')
+								AND source.logo_key IS json_extract(planned.value, '$[2]')
+								AND source.deleted_at IS NULL AND source.deleting_at IS NULL
+						)
+					) THEN json('source logo changed during transfer') END`,
+					)
+					.bind(
+						JSON.stringify(
+							page.map((row) => [
+								row.__rowid,
+								row[identity],
+								row['logo_key'] ?? null,
+							]),
+						),
+						fromId,
+					),
+			)
+		}
+	}
+
 	if (plan.moves.entity_sources.length > 0) {
 		statements.push(
 			db

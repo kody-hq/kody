@@ -67,17 +67,14 @@ async function transfer(input: {
 		mode: input.mode,
 		skipOrphans: false,
 		expectedFingerprint: input.expectedFingerprint,
-		scope: {
-			...packageTransferScope({
-				env: { APP_DB: input.db, ...cryptoEnv } as Env,
-				baseUrl: 'https://kody.test',
-				packageIds: input.packageIds ?? [],
-				credentialIds: input.credentialIds,
-				transferId: crypto.randomUUID(),
-				applyGate: input.applyGate,
-			}),
-			freezeStorage: undefined,
-		},
+		scope: packageTransferScope({
+			env: { APP_DB: input.db, ...cryptoEnv } as Env,
+			baseUrl: 'https://kody.test',
+			packageIds: input.packageIds ?? [],
+			credentialIds: input.credentialIds,
+			transferId: crypto.randomUUID(),
+			applyGate: input.applyGate,
+		}),
 	})
 }
 

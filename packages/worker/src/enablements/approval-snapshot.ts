@@ -339,6 +339,7 @@ export async function recordEnablementApproval(input: {
 		db,
 		orgId: enablement.orgId,
 		id: enablement.id,
+		expectedRevision: enablement.revision,
 		approvalJson: JSON.stringify(snapshot),
 	}).run()
 }

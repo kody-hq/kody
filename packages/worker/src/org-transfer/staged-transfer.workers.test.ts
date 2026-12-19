@@ -22,6 +22,7 @@ import type { StorageRunner } from '#worker/storage-runner-object.ts'
 import { runOrgResourceTransfer } from './apply.ts'
 import { defaultOrgTransferEffects } from './effects.ts'
 import { cleanupOrgTransferStaging } from './staging-cleanup.ts'
+import { sweepOrgTransferStaging } from './staging-janitor.ts'
 import {
 	stageOrgTransferStorage,
 	verifyStagedOrgTransferStorage,
@@ -42,15 +43,15 @@ vi.mock(
 	}),
 )
 
-test('nine packages publish 460 verified artifacts and move 26 storage buckets in one cutover', async () => {
+async function transferFixture() {
 	const db = env.APP_DB
 	await applyD1Migrations(
 		db,
 		(env as Env & { TEST_MIGRATIONS: Array<D1Migration> }).TEST_MIGRATIONS,
 	)
-	const transferId = crypto.randomUUID()
-	const from = ownerIdFromStored('fixture-source')
-	const to = ownerIdFromStored('fixture-target')
+	const suffix = crypto.randomUUID().slice(0, 8)
+	const from = ownerIdFromStored(`fixture-source-${suffix}`)
+	const to = ownerIdFromStored(`fixture-target-${suffix}`)
 	const actor = { userId: crypto.randomUUID(), username: 'fixture' }
 	for (const owner of [from, to]) {
 		await db
@@ -60,6 +61,111 @@ test('nine packages publish 460 verified artifacts and move 26 storage buckets i
 			.bind(owner, owner)
 			.run()
 	}
+	return { db, from, to, actor }
+}
+
+test.each(['commit', 'occupied target'])(
+	'direct guest storage copy holds both owners until cutover and preserves unrelated data on abort (%s)',
+	async (scenario) => {
+		const { db, from, to, actor } = await transferFixture()
+		const id = crypto.randomUUID()
+		const storageId = `package:${id}`
+		await db
+			.prepare(
+				"INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id) VALUES (?, ?, ?, 'fixture', 'Fixture', ?)",
+			)
+			.bind(id, from, `@${from}/fixture`, crypto.randomUUID())
+			.run()
+		const namespace =
+			env.STORAGE_RUNNER as DurableObjectNamespace<StorageRunner>
+		const source = namespace.getByName(JSON.stringify([from, storageId]))
+		const target = namespace.getByName(JSON.stringify([to, storageId]))
+		await source.setValue({ key: 'value', value: 'original' })
+		const effects = defaultOrgTransferEffects({
+			env: {
+				...env,
+				JOBS: { listJobsForUser: async () => [] },
+			} as unknown as Env,
+			actor,
+			baseUrl: 'https://example.test',
+		})
+		const blocked: Array<string> = []
+		const result = await runOrgResourceTransfer({
+			db,
+			effects: {
+				...effects,
+				reviewReleases: undefined,
+				writeBackup: async () => {},
+				async copyStorage(copy) {
+					if (scenario === 'occupied target')
+						await target.setValue({ key: 'value', value: 'other' })
+					return effects.copyStorage(copy)
+				},
+				async cleanupTransfer(cleanup) {
+					if (!cleanup.abort) throw new Error('Cleanup temporarily unavailable')
+					return effects.cleanupTransfer(cleanup)
+				},
+				afterCommit: async () => ({
+					leftovers: {},
+					warnings: [],
+					mcpConnections: [],
+				}),
+			},
+			actorUserId: actor.userId,
+			fromOrgId: from,
+			toOrgId: to,
+			mode: 'apply',
+			skipOrphans: true,
+			beforeCommit: async () => {
+				for (const runner of [source, target]) {
+					try {
+						await runner.setValue({ key: 'value', value: 'late' })
+					} catch (error) {
+						blocked.push(String(error))
+					}
+				}
+				return null
+			},
+		})
+		const owner = await db
+			.prepare('SELECT user_id FROM saved_packages WHERE id = ?')
+			.bind(id)
+			.first()
+		if (scenario === 'occupied target') {
+			expect(result.failure).toMatchObject({
+				failed_step: 'storage_copy',
+				committed: false,
+			})
+			expect(result.failure?.failed_undo).toBeUndefined()
+			expect(owner).toEqual({ user_id: from })
+			expect(await source.getValue({ key: 'value' })).toMatchObject({
+				value: 'original',
+			})
+			expect(await target.getValue({ key: 'value' })).toMatchObject({
+				value: 'other',
+			})
+			return
+		}
+		expect(result.outcome).toBe('applied')
+		expect(owner).toEqual({ user_id: to })
+		expect(blocked).toEqual([
+			expect.stringContaining('storage_moving'),
+			expect.stringContaining('storage_moving'),
+		])
+		expect(result.postCommitWarnings).toContainEqual(
+			expect.objectContaining({ code: 'post_commit_step_failed' }),
+		)
+		await sweepOrgTransferStaging(env, Date.now())
+		expect(await source.listValues({})).toMatchObject({ entries: [] })
+		expect(await target.getValue({ key: 'value' })).toMatchObject({
+			value: 'original',
+		})
+	},
+)
+
+test('nine packages publish 460 verified artifacts and move 26 storage buckets in one cutover', async () => {
+	const { db, from, to, actor } = await transferFixture()
+	const transferId = crypto.randomUUID()
 	const kv = env.BUNDLE_ARTIFACTS_KV
 	const reviewed: TransferReleaseReview['reviewed'] = []
 	const storage = new Map<string, string>()
@@ -321,14 +427,18 @@ test('nine packages publish 460 verified artifacts and move 26 storage buckets i
 	) =>
 		(
 			await db
-				.prepare(`SELECT user_id FROM ${table} WHERE deleted_at IS NULL`)
+				.prepare(
+					`SELECT user_id FROM ${table} WHERE user_id IN (?, ?) AND deleted_at IS NULL`,
+				)
+				.bind(from, to)
 				.all<{ user_id: string }>()
 		).results.map(({ user_id }) => user_id)
 	const publications = () =>
 		db
 			.prepare(
-				'SELECT source_id FROM committed_org_transfer_artifact_publications',
+				'SELECT source_id FROM committed_org_transfer_artifact_publications WHERE transfer_id = ?',
 			)
+			.bind(transferId)
 			.all()
 	const expectUncommitted = async () => {
 		expect(await owners('saved_packages')).toEqual(Array(9).fill(from))

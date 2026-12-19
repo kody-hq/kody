@@ -1,0 +1,95 @@
+resource-transfer LogoCopy LogoCopy
+resource-transfer LogoCopy SharedDestination Invariant LogoExists
+resource-transfer LogoCopy UndoOnTimeout Invariant LogoExists
+resource-transfer LogoCopy RegisterAfterPut Invariant NoOrphan
+enablements EnablementGate EnablementGate
+enablements EnablementGate StateOnly Invariant RetainDecision
+enablements EnablementGate IgnoreMiss Invariant OnlyWinners
+enablements EnablementGate DelayAfterPlan Invariant CurrentAtDispatch
+enablements DefaultRun DefaultRun
+enablements DefaultRun LateDefault Invariant SingleDefault
+enablements DefaultRun LateOwner Invariant SingleDefault
+enablements DefaultRun ReviveOwner Invariant NoStaleRevival
+enablements DefaultRun DenyInstance Invariant ExplicitHonored
+enablements DefaultRun LoseDisable Invariant NoStaleRevival
+job-edit JobEdit JobEdit
+job-edit JobEdit Reenable Invariant PauseKept
+job-edit JobEdit ClearClaim Invariant ClaimKept
+job-edit JobEdit ForgetRetry Invariant RetryKept
+job-edit JobEdit IgnoreConflict Invariant AuditTrue
+resource-transfer StorageCutover StorageCutover
+resource-transfer StorageCutover CountOnly Invariant AllWrites
+resource-transfer StorageCutover ExpiredCopy Invariant AllWrites
+resource-transfer StorageCutover ClearAnother Invariant AllWrites
+resource-transfer StorageCutover UndoCommitted Invariant AllWrites
+resource-transfer FinishTransfer FinishTransfer
+resource-transfer FinishTransfer ThrowCommitted Invariant ReturnDurable
+resource-transfer FinishTransfer SilentCleanup Invariant ExplainDelay
+resource-transfer FinishTransfer ExpiryOnly Temporal property Drain
+resource-transfer RetiredSource RetiredSource
+resource-transfer RetiredSource ForgetOldSource Invariant NoStrayWrite
+resource-transfer RetiredSource ProcessLocal Invariant NoStrayWrite
+resource-transfer RetiredSource AbortLosesFence Invariant NoStrayWrite
+resource-transfer RetiredSource BlockReturn Invariant Available
+resource-transfer RetiredSource NearDeadline Invariant NoStrayWrite
+resource-transfer RetiredSource PermanentBlockOnSource Invariant Available
+resource-transfer ServerStage ServerStage
+resource-transfer ServerStage AwaitImport Temporal property Usable
+resource-transfer ServerStage DeleteByServer Invariant OwnUndo
+resource-transfer ServerStage RejectSameStage Invariant SameResult
+resource-transfer TransferJob TransferJob
+resource-transfer TransferJob MoveOverEdit Invariant SourceEditKept
+resource-transfer TransferJob EditBeforeCutover Invariant TargetEditKept
+resource-transfer TransferJob RecordAfterReply Invariant Undone
+job-transfer PendingSlot PendingSlot
+job-transfer PendingSlot AssumeReady Invariant NoPrematureSkip
+job-transfer PendingSlot CompareOnlyOwner Invariant NoPrematureSkip
+enablements AdoptWinner AdoptWinner
+enablements AdoptWinner ReplanWinner Invariant NeverRecreate
+enablements AdoptWinner NoBatchRecheck Invariant CurrentWinner
+enablements AdoptWinner ReplanUnrelated Invariant NeverRecreate
+enablements ConcurrentResume ConcurrentResume
+enablements ConcurrentResume DropSecond Invariant BothEvents
+enablements ConcurrentResume AdoptReplacement Invariant Valid
+enablements ConcurrentResume AdoptReactivated Invariant Valid
+enablements ConcurrentResume SkipRecheck Invariant Valid
+enablements DeferredPause DeferredPause
+enablements DeferredPause SilentPick Invariant FreshPause
+enablements DeferredPause LoseLeaseRevision Invariant KeepCurrent
+enablements DeferredPause LegacyWildcard Invariant FreshPause
+resource-transfer RecoverStage RecoverStage
+resource-transfer RecoverStage NoAbortRecovery Invariant Freed
+resource-transfer RecoverStage DropUnknown Invariant Preserved
+resource-transfer RecoverStage CleanAfterReuse Invariant Preserved
+resource-transfer RecoverStage RestageAfterAbort Invariant Freed
+resource-transfer BucketOwner BucketOwner
+resource-transfer BucketOwner DetachedInsert Invariant UniqueOwner
+resource-transfer BucketOwner RememberSkipped Invariant FreshFacet
+resource-transfer BucketOwner DenyUnrelated Invariant OtherBucket
+desktop-runner RegistrationFeedback RegistrationFeedback
+desktop-runner RegistrationFeedback KeepOldLog Invariant Fresh
+desktop-runner RegistrationFeedback MatchRegistrationOnly Invariant Fresh
+desktop-runner RegistrationFeedback ResetBusy Invariant SingleCommand
+desktop-runner RegistrationFeedback DiscardCurrentLog Invariant Current
+job-transfer ClaimPage ClaimPage
+job-transfer ClaimPage SkipBlockedPage Invariant NextJob
+job-transfer ClaimPage DropFirstGroupOnly Invariant NextJob
+job-transfer ClaimPage TrustOldList Invariant KnownList
+job-transfer ClaimPage TrustOldClaim Invariant KnownClaim
+job-edit JobRemoval JobRemoval
+job-edit JobRemoval DeleteById Invariant PreserveReplacement
+job-edit JobRemoval AuditFailedDelete Invariant Accurate
+job-edit JobRemoval RemoveSourceFirst Temporal property Finished
+job-edit JobRemoval SkipAlarmOnConflict Invariant ScheduleSynced
+resource-transfer LogoSweep LogoSweep
+resource-transfer LogoSweep ForgetCopy Temporal property Clean
+resource-transfer LogoSweep CarryOldLogo Invariant KeepEdit
+resource-transfer LogoSweep SweepWinner Invariant KeepLive
+resource-transfer LogoSweep SweepBeforePut Temporal property Clean
+resource-transfer LogoSweep DropRetry Temporal property Clean
+resource-transfer LogoSweep ReserveAllCopies Temporal property Clean
+resource-transfer ReturnedLogo ReturnedLogo
+resource-transfer ReturnedLogo SkipLogoReference Invariant Available
+resource-transfer ReturnedLogo ReuseSourceKey Invariant Available
+resource-transfer ReturnedLogo DeleteEarlierKey Invariant NoSpare
+resource-transfer ReturnedLogo KeepLosingUpload Invariant NoSpare

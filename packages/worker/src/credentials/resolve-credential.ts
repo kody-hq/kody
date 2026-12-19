@@ -228,6 +228,7 @@ async function resolveWith<U extends CredentialUse>(
 				db: input.env.APP_DB,
 				orgId: input.orgId,
 				enablementId,
+				expectedRevision: input.actor?.credential.enablementRevision,
 				error,
 				credentialResourceType: subject.resourceType,
 			})

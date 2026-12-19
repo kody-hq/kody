@@ -2,6 +2,7 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { createD1JobsStore } from '@kody-internal/shared/jobs/store.ts'
 import { buildPackageJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
 import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
+import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -41,6 +42,83 @@ function createService(db: D1Database) {
 	const env = { JOBS_DB: db } as unknown as JobsWorkerEnv
 	return new JobsService({ props: {} } as never, env)
 }
+
+test('the previous origin can edit, refresh, transfer and remove jobs across a Jobs rollout', async () => {
+	const { sqlite, db } = createJobsDb()
+	try {
+		const service = createService(db)
+		const from = { userId: 'from', jobId: 'one' }
+		const to = { userId: 'to', jobId: 'one' }
+		const updatedAt = '2026-10-05T00:00:00.000Z'
+		insertJob(sqlite, { id: from.jobId, userId: from.userId })
+		const before = (await service.getJobById(from))!
+		expect(
+			await service.updateJob({
+				userId: from.userId,
+				job: { ...before.record, enabled: false },
+				callerContextJson: '{}',
+			}),
+		).toBe(true)
+		expect(
+			await service.refreshPackageJobIdentity({
+				...from,
+				sourceId: 'source',
+				publishedCommit: 'pin',
+				callerContextJson: '{"from":true}',
+				updatedAt,
+			}),
+		).toBe(true)
+		const move = {
+			fromUserId: from.userId,
+			toUserId: to.userId,
+			transferId: 'move',
+			jobs: [{ jobId: from.jobId, callerContextJson: '{"to":true}' }],
+			updatedAt,
+		}
+		await expect(
+			service.transferJobsOwner({
+				...move,
+				jobs: [...move.jobs, { jobId: 'missing', callerContextJson: '{}' }],
+			}),
+		).rejects.toThrow(/live job/)
+		expect(await service.getJobById(from)).toMatchObject({
+			enabled: 0,
+			published_commit: 'pin',
+			callerContextJson: '{"from":true}',
+		})
+		expect(await service.transferJobsOwner(move)).toEqual({ transferred: 1 })
+		expect(await service.getJobById(to)).toMatchObject({
+			owner_transfer_id: 'move',
+			callerContextJson: '{"to":true}',
+		})
+		await expect(service.deleteJob(from)).rejects.toThrow(/retry/i)
+		expect(await service.deleteJob(to)).toBe(true)
+		expect(await service.getJobById(to)).toBeNull()
+	} finally {
+		sqlite.close()
+	}
+})
+
+test('a rejected edit from the previous origin throws before an ignored false can be audited', async () => {
+	const { sqlite, db } = createJobsDb()
+	try {
+		const service = createService(db)
+		const key = { userId: 'from', jobId: 'one' }
+		insertJob(sqlite, { id: key.jobId, userId: key.userId })
+		const before = (await service.getJobById(key))!
+		sqlite.exec("UPDATE jobs SET deleting_at = '2026-10-01'")
+		await expect(
+			service.updateJob({
+				userId: key.userId,
+				job: { ...before.record, enabled: false },
+				callerContextJson: '{}',
+			}),
+		).rejects.toThrow(/retry/i)
+		expect(await service.getJobById(key)).toMatchObject({ enabled: 1 })
+	} finally {
+		sqlite.close()
+	}
+})
 
 test('command search projects only live jobs belonging to the workspace and continues after ties', async () => {
 	const { sqlite, db } = createJobsDb()
@@ -274,19 +352,27 @@ test('restore leaves a pre-column tombstone disabled', async () => {
 	expect(row).toEqual({ enabled: 0, deleted_at: null })
 })
 
-test('transferJobsOwner re-points live jobs and rewrites caller context', async () => {
+test('transferJobsOwnerIfCurrent re-points live jobs and rewrites caller context', async () => {
 	const { sqlite, db } = createJobsDb()
 	insertJob(sqlite, { id: 'job-a', userId: 'org-from' })
 	insertJob(sqlite, { id: 'job-b', userId: 'org-from' })
 	insertJob(sqlite, { id: 'job-c', userId: 'org-from' })
 	const service = createService(db)
 	await expect(
-		service.transferJobsOwner({
+		service.transferJobsOwnerIfCurrent({
 			fromUserId: 'org-from',
 			toUserId: 'org-to',
 			jobs: [
-				{ jobId: 'job-a', callerContextJson: '{"to":"a"}' },
-				{ jobId: 'job-b', callerContextJson: '{"to":"b"}' },
+				{
+					jobId: 'job-a',
+					expectedCallerContextJson: '{}',
+					callerContextJson: '{"to":"a"}',
+				},
+				{
+					jobId: 'job-b',
+					expectedCallerContextJson: '{}',
+					callerContextJson: '{"to":"b"}',
+				},
 			],
 			updatedAt: '2026-10-05T00:00:00.000Z',
 		}),
@@ -304,7 +390,7 @@ test('transferJobsOwner re-points live jobs and rewrites caller context', async 
 	])
 })
 
-test('transferJobsOwner refuses running or foreign jobs and moves nothing', async () => {
+test('transferJobsOwnerIfCurrent refuses running or foreign jobs and moves nothing', async () => {
 	const { sqlite, db } = createJobsDb()
 	insertJob(sqlite, { id: 'job-a', userId: 'org-from' })
 	insertJob(sqlite, { id: 'job-running', userId: 'org-from' })
@@ -315,12 +401,16 @@ test('transferJobsOwner refuses running or foreign jobs and moves nothing', asyn
 	const service = createService(db)
 	for (const jobId of ['job-running', 'job-foreign']) {
 		await expect(
-			service.transferJobsOwner({
+			service.transferJobsOwnerIfCurrent({
 				fromUserId: 'org-from',
 				toUserId: 'org-to',
 				jobs: [
-					{ jobId: 'job-a', callerContextJson: '{}' },
-					{ jobId, callerContextJson: '{}' },
+					{
+						jobId: 'job-a',
+						expectedCallerContextJson: '{}',
+						callerContextJson: '{}',
+					},
+					{ jobId, expectedCallerContextJson: '{}', callerContextJson: '{}' },
 				],
 				updatedAt: '2026-10-05T00:00:00.000Z',
 			}),
@@ -345,12 +435,18 @@ test.each(['forward', 'rollback'])(
 			.prepare('UPDATE jobs SET expires_at = ? WHERE id = ?')
 			.run(disabledAt, jobId)
 		const move = (updatedAt: string) =>
-			service.transferJobsOwner({
+			service.transferJobsOwnerIfCurrent({
 				fromUserId: 'org-from',
 				toUserId: 'org-to',
 				transferId,
 				updatedAt,
-				jobs: [{ jobId, callerContextJson: '{"target":true}' }],
+				jobs: [
+					{
+						jobId,
+						expectedCallerContextJson: '{}',
+						callerContextJson: '{"target":true}',
+					},
+				],
 			})
 		const rollback = (updatedAt: string) =>
 			service.rollbackJobOwner({
@@ -368,6 +464,7 @@ test.each(['forward', 'rollback'])(
 		const claim = { userId, jobId, claimToken: 'lost-claim' }
 		const claimed = await service.claimJob({
 			...claim,
+			expectedOwnerTransferId: forward ? null : transferId,
 			nowMs: Date.parse(started),
 		})
 		const expiresAt = claimed!.lease_expires_at!
@@ -418,11 +515,17 @@ test('the original owner must finish a runnable occurrence, even between retries
 	const slot = claimed!.claimed_scheduled_for!
 	const expiry = claimed!.lease_expires_at!
 	const move = (updatedAt: string) =>
-		service.transferJobsOwner({
+		service.transferJobsOwnerIfCurrent({
 			fromUserId: source.userId,
 			toUserId: target.userId,
 			updatedAt,
-			jobs: [{ jobId: source.jobId, callerContextJson: '{}' }],
+			jobs: [
+				{
+					jobId: source.jobId,
+					expectedCallerContextJson: '{}',
+					callerContextJson: '{}',
+				},
+			],
 		})
 	// The source RunLog may already hold a successful enablement for this slot.
 	await expect(move(expiry)).rejects.toThrow('retry')
@@ -505,11 +608,11 @@ test('transfer before the expiry sweep retires the abandoned slot before re-enab
 		nowMs: Date.parse('2026-10-05T00:00:00.000Z'),
 	})
 	const nowIso = claimed!.lease_expires_at!
-	await service.transferJobsOwner({
+	await service.transferJobsOwnerIfCurrent({
 		fromUserId: 'org-from',
 		toUserId: target.userId,
 		updatedAt: nowIso,
-		jobs: [{ jobId, callerContextJson: '{}' }],
+		jobs: [{ jobId, expectedCallerContextJson: '{}', callerContextJson: '{}' }],
 	})
 	const moved = await service.getJobById(target)
 	expect(moved).toMatchObject({
@@ -520,7 +623,8 @@ test('transfer before the expiry sweep retires the abandoned slot before re-enab
 		retry_count: 0,
 	})
 	expect(
-		await service.updateJob({
+		await service.updateJobIfCurrent({
+			expected: moved!,
 			userId: target.userId,
 			job: { ...moved!.record, expiresAt: null },
 			callerContextJson: moved!.callerContextJson,
@@ -582,11 +686,12 @@ test.each(['renewed', 're-enabled'])(
 			}),
 		)
 		await expect(
-			service.transferJobsOwner({
+			service.transferJobsOwnerIfCurrent({
 				fromUserId: userId,
 				toUserId: 'org-to',
 				jobs: ['free', jobId].map((id) => ({
 					jobId: id,
+					expectedCallerContextJson: '{}',
 					callerContextJson: '{}',
 				})),
 				updatedAt,
@@ -605,17 +710,62 @@ test.each(['renewed', 're-enabled'])(
 	},
 )
 
+test('job removal rejects stale snapshots even when timestamps tie', async () => {
+	const { sqlite, db } = createJobsDb()
+	try {
+		const service = createService(db)
+		const key = { userId: 'org', jobId: 'job-a' }
+		const insert = () =>
+			insertJob(sqlite, { id: key.jobId, userId: key.userId })
+		const read = async () => (await service.getJobById(key))!
+		insert()
+		const original = await read()
+		const remove = (expected: typeof original) =>
+			service.deleteJobIfCurrent({ ...key, expected })
+		sqlite.exec('DELETE FROM jobs')
+		insert()
+		sqlite.exec("UPDATE jobs SET created_by_user_id = 'new-member'")
+		expect(await remove(original)).toBe(false)
+
+		for (const change of [
+			"UPDATE jobs SET owner_transfer_id = 'transfer'",
+			"UPDATE jobs SET params_json = '{}'",
+			"UPDATE jobs SET params_json = '{ }'",
+			"UPDATE jobs SET claim_token = 'claim'",
+			"UPDATE jobs SET last_run_at = '2026-09-01T01:00:00.000Z'",
+			"UPDATE jobs SET deleting_at = '2026-09-01T02:00:00.000Z'",
+		]) {
+			const observed = await read()
+			sqlite.exec(change)
+			assert.equal(await remove(observed), false, change)
+			expect(await read()).not.toBeNull()
+		}
+		sqlite.exec('UPDATE jobs SET deleting_at = NULL')
+		const current = await read()
+		expect(await remove(current)).toBe(true)
+		expect(await remove(current)).toBe(false)
+	} finally {
+		sqlite.close()
+	}
+})
+
 test('job rollback is replay-safe and cannot undo a newer transfer with the same context', async () => {
 	const { sqlite, db } = createJobsDb()
 	const service = createService(db)
 	const updatedAt = '2026-10-05T00:00:00.000Z'
 	const move = (transferId: string, jobId: string) =>
-		service.transferJobsOwner({
+		service.transferJobsOwnerIfCurrent({
 			fromUserId: 'org-from',
 			toUserId: 'org-to',
 			transferId,
 			updatedAt,
-			jobs: [{ jobId, callerContextJson: '{"target":true}' }],
+			jobs: [
+				{
+					jobId,
+					expectedCallerContextJson: '{}',
+					callerContextJson: '{"target":true}',
+				},
+			],
 		})
 	const rollback = (jobId: string) =>
 		service.rollbackJobOwner({
@@ -630,12 +780,19 @@ test('job rollback is replay-safe and cannot undo a newer transfer with the same
 	await move('first', 'job-a')
 	insertJob(sqlite, { id: 'job-deleted', userId: 'org-from' })
 	await move('first', 'job-deleted')
-	await service.deleteJob({ userId: 'org-to', jobId: 'job-deleted' })
+	const deleted = { userId: 'org-to', jobId: 'job-deleted' }
+	expect(
+		await service.deleteJobIfCurrent({
+			...deleted,
+			expected: (await service.getJobById(deleted))!,
+		}),
+	).toBe(true)
 	const target = (await service.getJobById({
 		userId: 'org-to',
 		jobId: 'job-a',
 	}))!
-	await service.updateJob({
+	await service.updateJobIfCurrent({
+		expected: target,
 		userId: 'org-to',
 		job: { ...target.record, enabled: false },
 		callerContextJson: '{"editedByTarget":true}',
@@ -665,12 +822,18 @@ test('an abort fence survives blocked rollback and rejects late forward writes',
 	const transferId = 'aborted-transfer'
 	const updatedAt = '2026-10-05T00:00:00.000Z'
 	const move = (jobId: string) =>
-		service.transferJobsOwner({
+		service.transferJobsOwnerIfCurrent({
 			fromUserId: 'org-from',
 			toUserId: 'org-to',
 			transferId,
 			updatedAt,
-			jobs: [{ jobId, callerContextJson: '{"target":true}' }],
+			jobs: [
+				{
+					jobId,
+					expectedCallerContextJson: '{}',
+					callerContextJson: '{"target":true}',
+				},
+			],
 		})
 	const rollback = (jobId: string) =>
 		service.rollbackJobOwner({
@@ -707,13 +870,14 @@ test('rollback restores jobs tombstoned by target org deletion but not unrelated
 	insertJob(sqlite, { id: 'moving-off', userId: 'org-from' })
 	insertJob(sqlite, { id: 'target-only', userId: 'org-to' })
 	sqlite.exec("UPDATE jobs SET enabled = 0 WHERE id = 'moving-off'")
-	await service.transferJobsOwner({
+	await service.transferJobsOwnerIfCurrent({
 		fromUserId: 'org-from',
 		toUserId: 'org-to',
 		transferId,
 		updatedAt,
 		jobs: ['moving-on', 'moving-off'].map((jobId) => ({
 			jobId,
+			expectedCallerContextJson: '{}',
 			callerContextJson: '{"target":true}',
 		})),
 	})
@@ -749,6 +913,41 @@ test('rollback restores jobs tombstoned by target org deletion but not unrelated
 	).toEqual({ user_id: 'org-to', deleted_at: updatedAt })
 })
 
+test('taking a due occurrence compares the owner handoff observed by the scheduler', async () => {
+	const { sqlite, db } = createJobsDb()
+	const service = createService(db)
+	const userId = 'org-claim'
+	const jobId = 'round-trip'
+	const nowIso = '2026-10-05T00:00:00.000Z'
+	insertJob(sqlite, { id: jobId, userId })
+	const [seen] = await service.listDueJobs({ userId, nowIso })
+	expect(seen?.owner_transfer_id).toBeNull()
+	sqlite
+		.prepare("UPDATE jobs SET owner_transfer_id = 'moved-back' WHERE id = ?")
+		.run(jobId)
+	const input = {
+		userId,
+		jobId,
+		nowMs: Date.parse(nowIso),
+		claimToken: 'runner',
+	}
+	expect(
+		await service.claimJob({
+			...input,
+			expectedOwnerTransferId: seen!.owner_transfer_id,
+		}),
+	).toBeNull()
+	expect(
+		await service.claimJob({ ...input, expectedOwnerTransferId: 'other' }),
+	).toBeNull()
+	expect(
+		await service.claimJob({ ...input, expectedOwnerTransferId: 'moved-back' }),
+	).toMatchObject({
+		owner_transfer_id: 'moved-back',
+		claim_token: 'runner',
+	})
+})
+
 test.each([false, true])(
 	'rollback returns the occurrence to its source only after the target lease expires (tombstoned: %s)',
 	async (tombstoned) => {
@@ -758,16 +957,23 @@ test.each([false, true])(
 		const transferId = 'aborted-transfer'
 		const movedAt = '2026-10-05T00:00:00.000Z'
 		insertJob(sqlite, { id: jobId, userId: 'org-from' })
-		await service.transferJobsOwner({
+		await service.transferJobsOwnerIfCurrent({
 			fromUserId: 'org-from',
 			toUserId: 'org-to',
 			transferId,
 			updatedAt: movedAt,
-			jobs: [{ jobId, callerContextJson: '{"target":true}' }],
+			jobs: [
+				{
+					jobId,
+					expectedCallerContextJson: '{}',
+					callerContextJson: '{"target":true}',
+				},
+			],
 		})
 		const claim = { userId: 'org-to', jobId, claimToken: 'target-claim' }
 		const claimed = await service.claimJob({
 			...claim,
+			expectedOwnerTransferId: transferId,
 			nowMs: Date.parse(movedAt),
 		})
 		expect(claimed?.lease_expires_at).toBeTruthy()
@@ -904,6 +1110,121 @@ test('arming for an enablement only changes the matching idle job and uses its c
 	})
 })
 
+test('job edits and package refreshes reject changed raw settings even at the same timestamp', async () => {
+	const { sqlite, db } = createJobsDb()
+	try {
+		const service = createService(db)
+		const userId = 'org-edits'
+		for (const change of [
+			'enabled = 0',
+			"disabled_reason = 'same visible state'",
+			"params_json = ' { } '",
+			"schedule_json = ' { } '",
+			"caller_context_json = ' { } '",
+			"published_commit = 'another-revision'",
+			"owner_transfer_id = 'another-move'",
+			"deleting_at = '2026-09-01T00:00:00.000Z'",
+			"deleted_at = '2026-09-01T00:00:00.000Z'",
+		]) {
+			const jobId = change.split(' ')[0]!
+			insertJob(sqlite, { id: jobId, userId })
+			sqlite
+				.prepare("UPDATE jobs SET params_json = '{}' WHERE id = ?")
+				.run(jobId)
+			const expected = (await service.getJobById({ userId, jobId }))!
+			sqlite.prepare(`UPDATE jobs SET ${change} WHERE id = ?`).run(jobId)
+			const read = () =>
+				sqlite.prepare('SELECT * FROM jobs WHERE id = ?').get(jobId)
+			const winner = read()
+			assert.equal(
+				await service.updateJobIfCurrent({
+					userId,
+					expected,
+					job: { ...expected.record, killSwitchEnabled: true },
+					callerContextJson: '{"late":true}',
+				}),
+				false,
+				change,
+			)
+			assert.equal(
+				await service.refreshPackageJobIdentityIfCurrent({
+					userId,
+					jobId,
+					expected,
+					sourceId: expected.source_id,
+					publishedCommit: 'late',
+					callerContextJson: '{"late":true}',
+					updatedAt: expected.updated_at,
+				}),
+				false,
+				change,
+			)
+			expect(read()).toEqual(winner)
+		}
+	} finally {
+		sqlite.close()
+	}
+})
+
+test('a delayed edit cannot clear a claim, renewal or retry, while a pin refresh preserves a new claim', async () => {
+	const { sqlite, db } = createJobsDb()
+	try {
+		const service = createService(db)
+		const key = { userId: 'org-claim-edit', jobId: 'edit' }
+		insertJob(sqlite, { id: key.jobId, userId: key.userId })
+		const read = async () => (await service.getJobById(key))!
+		const before = await read()
+		const edit = (expected: typeof before) =>
+			service.updateJobIfCurrent({
+				userId: key.userId,
+				expected,
+				job: { ...expected.record, enabled: false },
+				callerContextJson: expected.callerContextJson,
+			})
+		const nowMs = Date.parse(before.next_run_at)
+		const claim = { ...key, nowMs, claimToken: 'active' }
+		expect(await service.claimJob(claim)).not.toBeNull()
+		expect(await edit(before)).toBe(false)
+		expect(
+			await service.refreshPackageJobIdentityIfCurrent({
+				...key,
+				expected: before,
+				sourceId: before.source_id,
+				publishedCommit: 'new-pin',
+				callerContextJson: before.callerContextJson,
+				updatedAt: before.updated_at,
+			}),
+		).toBe(true)
+		const claimed = await read()
+		expect(claimed).toMatchObject({
+			claim_token: 'active',
+			published_commit: 'new-pin',
+		})
+		expect(await service.renewClaimedJob({ ...claim, nowMs: nowMs + 1 })).toBe(
+			true,
+		)
+		expect(await edit(claimed)).toBe(false)
+		expect(
+			await service.retryClaimedJob({
+				...key,
+				claimToken: claim.claimToken,
+				nextRunAt: before.next_run_at,
+			}),
+		).toBe(true)
+		// Tie the timestamp and deadline to isolate the retry guard.
+		sqlite.prepare('UPDATE jobs SET updated_at = ?').run(claimed.updated_at)
+		expect(await edit({ ...before, published_commit: 'new-pin' })).toBe(false)
+		expect(await read()).toMatchObject({
+			enabled: 1,
+			retry_scheduled_for: before.next_run_at,
+			retry_count: 1,
+			claim_token: null,
+		})
+	} finally {
+		sqlite.close()
+	}
+})
+
 test('the jobs store saves a disabled reason only while the job is off', async () => {
 	const { sqlite, db } = createJobsDb()
 	const userId = ownerIdFromStored('org-reasons')
@@ -913,7 +1234,8 @@ test('the jobs store saves a disabled reason only while the job is off', async (
 	if (!row) throw new Error('expected the seeded job')
 	expect(row.record.disabledReason).toBeNull()
 
-	await store.updateJob({
+	await store.updateJobIfCurrent({
+		expected: row,
 		userId,
 		job: {
 			...row.record,
@@ -931,7 +1253,8 @@ test('the jobs store saves a disabled reason only while the job is off', async (
 	expect(off?.record.disabledReason).toBe('Paused for the migration.')
 
 	// A job that is on never carries a stale reason.
-	await store.updateJob({
+	await store.updateJobIfCurrent({
+		expected: off!,
 		userId,
 		job: { ...off!.record, enabled: true },
 		callerContextJson: row.callerContextJson,

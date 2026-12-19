@@ -95,6 +95,7 @@ function toJobRow(record: JobRecord): JobRow {
 		id: record.id,
 		user_id: record.userId,
 		created_by_user_id: null,
+		owner_transfer_id: null,
 		deleted_at: null,
 		deleting_at: null,
 		name: record.name,

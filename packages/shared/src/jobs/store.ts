@@ -55,11 +55,11 @@ export type JobsStore = {
 		job: JobRecord
 		callerContextJson: string
 	}): Promise<void>
-	updateJob(input: {
-		userId: string
-		job: JobRecord
-		callerContextJson: string
-	}): Promise<boolean>
+	// Distinct RPC names prevent an older jobs worker from silently ignoring
+	// the snapshot and performing an unconditional write during rollout.
+	updateJobIfCurrent(
+		input: Omit<Parameters<typeof updateJobRow>[0], 'db'>,
+	): Promise<boolean>
 	armJobForEnablement(
 		input: Parameters<typeof armJobRowForEnablement>[1],
 	): Promise<boolean>
@@ -75,12 +75,18 @@ export type JobsStore = {
 		afterId: string | null
 		limit: number
 	}): Promise<Array<JobRow>>
-	listDueJobs(input: { userId: string; nowIso: string }): Promise<Array<JobRow>>
+	listDueJobs(input: {
+		userId: string
+		nowIso: string
+		excludeOwnerTransferIds?: Array<string>
+	}): Promise<Array<JobRow>>
 	getNextRunnableJob(input: {
 		userId: string
 		nowIso: string
 	}): Promise<JobRow | null>
 	claimJob(input: {
+		/** Omitted callers can claim only jobs without an owner handoff. */
+		expectedOwnerTransferId?: string | null
 		userId: string
 		jobId: string
 		nowMs: number
@@ -105,14 +111,9 @@ export type JobsStore = {
 		claimToken: string
 		nextRunAt: string
 	}): Promise<boolean>
-	refreshPackageJobIdentity(input: {
-		userId: string
-		jobId: string
-		sourceId: string
-		publishedCommit: string | null
-		callerContextJson: string
-		updatedAt: string
-	}): Promise<boolean>
+	refreshPackageJobIdentityIfCurrent(
+		input: Omit<Parameters<typeof refreshPackageJobRowIdentity>[0], 'db'>,
+	): Promise<boolean>
 	/**
 	 * Records a Run now outcome without rewriting the job's settings, so edits
 	 * that land while it runs survive. See `recordJobRunNowOutcomeRow`.
@@ -158,7 +159,9 @@ export type JobsStore = {
 		callerContextJson: string
 		updatedAt: string
 	}): Promise<boolean>
-	deleteJob(input: { userId: string; jobId: string }): Promise<boolean>
+	deleteJobIfCurrent(
+		input: Omit<Parameters<typeof deleteJobRow>[0], 'db'>,
+	): Promise<boolean>
 	disableExpiredJobsForUser(input: {
 		userId: string
 		nowIso: string
@@ -210,16 +213,9 @@ export type JobsStore = {
 	 * claims and retries must settle under their current owner. Disabled or
 	 * expired jobs can move once they have no active or unknown lease.
 	 */
-	transferJobsOwner(input: {
-		fromUserId: string
-		toUserId: string
-		jobs: Array<{
-			jobId: string
-			callerContextJson: string
-		}>
-		transferId?: string
-		updatedAt: string
-	}): Promise<{ transferred: number }>
+	transferJobsOwnerIfCurrent(
+		input: Omit<Parameters<typeof transferJobRowsOwner>[0], 'db'>,
+	): Promise<{ transferred: number }>
 	rollbackJobOwner(
 		input: Omit<Parameters<typeof rollbackJobRowOwner>[0], 'db'>,
 	): Promise<void>
@@ -231,19 +227,26 @@ export function createD1JobsStore(db: D1Database): JobsStore {
 		insertJob: async (input) => {
 			await insertJobRow({ db, ...input })
 		},
-		updateJob: (input) => updateJobRow({ db, ...input }),
+		updateJobIfCurrent: (input) => updateJobRow({ db, ...input }),
 		armJobForEnablement: (input) => armJobRowForEnablement(db, input),
 		getJobById: (input) => getJobRowById(db, input.userId, input.jobId),
 		listJobSearchPage: (input) => listJobSearchPage(db, input),
 		listJobsForUser: ({ userId, ...options }) =>
 			listJobRowsByUserId(db, userId, options),
 		listJobsPage: (input) => listJobRowsPage(db, input),
-		listDueJobs: (input) => listDueJobRows(db, input.userId, input.nowIso),
+		listDueJobs: (input) =>
+			listDueJobRows(
+				db,
+				input.userId,
+				input.nowIso,
+				input.excludeOwnerTransferIds,
+			),
 		getNextRunnableJob: (input) =>
 			getNextRunnableJobRow(db, input.userId, input.nowIso),
 		claimJob: (input) =>
 			claimJobRow({
 				db,
+				expectedOwnerTransferId: input.expectedOwnerTransferId,
 				userId: input.userId,
 				jobId: input.jobId,
 				now: new Date(input.nowMs),
@@ -252,7 +255,7 @@ export function createD1JobsStore(db: D1Database): JobsStore {
 		renewClaimedJob: (input) => renewClaimedJobRow({ db, ...input }),
 		finalizeClaimedJob: (input) => finalizeClaimedJobRow({ db, ...input }),
 		retryClaimedJob: (input) => retryClaimedJobRow({ db, ...input }),
-		refreshPackageJobIdentity: (input) =>
+		refreshPackageJobIdentityIfCurrent: (input) =>
 			refreshPackageJobRowIdentity({ db, ...input }),
 		recordJobRunNowOutcome: (input) =>
 			recordJobRunNowOutcomeRow({ db, ...input }),
@@ -262,7 +265,7 @@ export function createD1JobsStore(db: D1Database): JobsStore {
 			repairPackageJobRowPublishedCommit({ db, ...input }),
 		updateJobCallerContextJson: (input) =>
 			updateJobRowCallerContextJson({ db, ...input }),
-		deleteJob: (input) => deleteJobRow(db, input.userId, input.jobId),
+		deleteJobIfCurrent: (input) => deleteJobRow({ db, ...input }),
 		disableExpiredJobsForUser: (input) =>
 			disableExpiredJobRowsForUser({ db, ...input }),
 		countJobsForUser: (input) => countJobRowsForUser(db, input.userId),
@@ -283,7 +286,8 @@ export function createD1JobsStore(db: D1Database): JobsStore {
 		softDeleteJobsForUser: (input) =>
 			softDeleteJobRowsForUser({ db, ...input }),
 		restoreJobsForUser: (input) => restoreJobRowsForUser({ db, ...input }),
-		transferJobsOwner: (input) => transferJobRowsOwner({ db, ...input }),
+		transferJobsOwnerIfCurrent: (input) =>
+			transferJobRowsOwner({ db, ...input }),
 		rollbackJobOwner: (input) => rollbackJobRowOwner({ db, ...input }),
 	}
 }

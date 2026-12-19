@@ -151,6 +151,53 @@ test('the next janitor tick selects an unattempted transfer despite eight failin
 	expect(store.size).toBe(8)
 })
 
+test('the janitor releases remaining aborted storage holds before their expiry', async () => {
+	const { db, sqlite } = await seed()
+	const transferId = 'large-abort'
+	const storageIds = Array.from(
+		{ length: orgTransferCleanupPageSize + 1 },
+		(_, index) => `package:${index}`,
+	)
+	const { expiresAt } = await startOrgTransferStaging(db, {
+		transferId,
+		from: 'source',
+		to: 'target',
+		fingerprint: 'fixture',
+		storageIds,
+	})
+	const held = new Set(
+		storageIds.flatMap((storageId) =>
+			['source', 'target'].map((owner) => JSON.stringify([owner, storageId])),
+		),
+	)
+	const env = {
+		APP_DB: db,
+		STORAGE_RUNNER: {
+			idFromName: (name: string) => name,
+			get: (name: string) => ({
+				finishOrgTransferHold: async (input: { transferId: string }) =>
+					input.transferId === transferId && held.delete(name),
+			}),
+		},
+	} as unknown as Env
+	await cleanupOrgTransferStaging({
+		env,
+		transferId,
+		abort: true,
+		now: expiresAt - 2,
+	})
+	expect(held.size).toBe(2)
+	await sweepOrgTransferStaging(env, expiresAt - 1)
+	expect(held.size).toBe(0)
+	expect(
+		sqlite
+			.prepare(
+				'SELECT state, cleaned_at_ms FROM org_transfer_staging WHERE transfer_id = ?',
+			)
+			.get(transferId),
+	).toEqual({ state: 'aborted', cleaned_at_ms: expiresAt - 1 })
+})
+
 test('janitor rotates past a full failed cleanup page and retries its resources', async () => {
 	const { db, sqlite } = await seed()
 	const now = Date.now()

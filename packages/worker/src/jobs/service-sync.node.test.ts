@@ -236,6 +236,7 @@ test('package job sync reports scheduler changes for add, update, and remove onl
 	)
 	// Drift the stored identity so the no-op sync must repair it in place.
 	await refreshPackageJobRowIdentity({
+		expected: added,
 		db: env.APP_DB,
 		userId: input.userId,
 		jobId: added.record.id,
@@ -330,6 +331,90 @@ test('package job sync preserves runtime enabled and does not re-enable from the
 	expect(await sync(false)).toBe(false)
 	const preserved = await firstRow()
 	expect(preserved?.record.enabled).toBe(true)
+})
+
+test('a rejected job edit, removal, republish or pin refresh cannot audit or enable a stale plan', async () => {
+	const db = createDatabase()
+	const store = createD1JobsStore(db)
+	const deleteJobIfCurrent = vi
+		.fn(store.deleteJobIfCurrent)
+		.mockResolvedValue(false)
+	const updateJobIfCurrent = vi
+		.fn(store.updateJobIfCurrent)
+		.mockResolvedValue(false)
+	const refreshPackageJobIdentityIfCurrent = vi
+		.fn(store.refreshPackageJobIdentityIfCurrent)
+		.mockResolvedValue(false)
+	const input = {
+		env: createJobServiceTestEnv({
+			APP_DB: db,
+			JOBS: {
+				...store,
+				deleteJobIfCurrent,
+				updateJobIfCurrent,
+				refreshPackageJobIdentityIfCurrent,
+			},
+		}),
+		userId: ownerIdFromStored('user-1'),
+		baseUrl: 'https://heykody.dev',
+		packageId: 'package-1',
+		sourceId: 'source-1',
+		publishedCommit: 'original',
+	}
+	await seedPackageSource(input)
+	const sync = (every: string) =>
+		syncPackageJobsForPackage({
+			...input,
+			manifest: cloudflareManifest({
+				sweep: {
+					entry: './src/jobs/sweep.ts',
+					schedule: { type: 'interval', every },
+					enabled: true,
+				},
+			}),
+		})
+	expect(await sync('1h')).toBe(true)
+	const [existing] = await store.listJobsForUser({ userId: input.userId })
+	if (!existing) throw new Error('Expected a package job.')
+	const { ensureOwnerCronEnablementForJob } =
+		await import('#worker/enablements/owner-cron-enablement.ts')
+	vi.mocked(ensureOwnerCronEnablementForJob).mockClear()
+	const audit = vi.spyOn(await import('./job-audit.ts'), 'recordJobAudit')
+	try {
+		await expect(sync('1h')).rejects.toThrow('changed during publish')
+		await expect(sync('2h')).rejects.toThrow('changed during publish')
+		await expect(
+			syncPackageJobsForPackage({
+				...input,
+				manifest: cloudflareManifest({}),
+			}),
+		).rejects.toThrow('changed during publish')
+		expect(deleteJobIfCurrent).toHaveBeenCalledExactlyOnceWith({
+			userId: input.userId,
+			jobId: existing.id,
+			expected: existing,
+		})
+		await expect(
+			updateJob({
+				env: input.env,
+				callerContext: createPlanUserCallerContext({
+					userId: input.userId,
+					email: 'user-1@example.com',
+				}),
+				body: { id: existing.id, params: { changed: true } },
+			}),
+		).rejects.toThrow('changed during the update')
+		expect(refreshPackageJobIdentityIfCurrent).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ expected: existing }),
+		)
+		expect(
+			updateJobIfCurrent.mock.calls.map(([request]) => request.expected),
+		).toEqual([existing, existing])
+		expect(ensureOwnerCronEnablementForJob).not.toHaveBeenCalled()
+		expect(audit).not.toHaveBeenCalled()
+	} finally {
+		audit.mockRestore()
+	}
 })
 
 test('package job sync resumes after a committed insert loses its reply', async () => {

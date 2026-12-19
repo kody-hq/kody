@@ -3,6 +3,10 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listRepoSessionDueOwnersPage } from '#worker/repo/repo-session-due-owners.ts'
 import { repoSessionIndexRpc } from '#worker/repo/repo-session-index-client.ts'
 import {
+	isPackageOwnedStorageId,
+	packageIdFromStorageId,
+} from '#worker/storage-ids.ts'
+import {
 	readRepoSessionStorageBucketCursor,
 	writeRepoSessionStorageBucketCursor,
 } from './repo-session-storage-bucket-cursor.ts'
@@ -49,13 +53,23 @@ export type StorageBucketKind =
 
 const repoSessionStorageBucketPrefix = 'repo-session:'
 
-const registerUpsertStatement = `
+function registrationSql(rows: string) {
+	return `
 INSERT INTO user_storage_buckets (
 	user_id, storage_id, kind, created_at, last_seen_at
-) VALUES (?1, ?2, ?3, ?4, ?4)
+) ${rows}
 ON CONFLICT (user_id, storage_id) DO UPDATE SET
 	last_seen_at = excluded.last_seen_at
 `.trim()
+}
+
+const registerUpsertStatement = registrationSql('VALUES (?1, ?2, ?3, ?4, ?4)')
+// Registration can reach D1 after a transfer moved both the package and its
+// inventory row. Check ownership in the write itself. A bucket with no saved
+// package is still eligible for registration, including ad hoc UUID buckets.
+const registerPackageUpsertStatement = registrationSql(`
+SELECT ?1, ?2, ?3, ?4, ?4
+WHERE NOT EXISTS (SELECT 1 FROM saved_packages WHERE id = ?5 AND user_id <> ?1)`)
 
 /**
  * Estimate persistence is UPDATE-only on purpose: it can never recreate an
@@ -131,12 +145,22 @@ export function registerStorageBucket(input: {
 		if (!rememberRegistrationKey(key)) return
 		const kind = input.kind ?? 'unknown'
 		const seenAt = new Date().toISOString()
+		const packageId = packageIdFromStorageId(storageId)
+		const statement =
+			packageId && isPackageOwnedStorageId({ packageId, storageId })
+				? db
+						.prepare(registerPackageUpsertStatement)
+						.bind(userId, storageId, kind, seenAt, packageId)
+				: db
+						.prepare(registerUpsertStatement)
+						.bind(userId, storageId, kind, seenAt)
 		scheduleRegistration(
-			db
-				.prepare(registerUpsertStatement)
-				.bind(userId, storageId, kind, seenAt)
+			statement
 				.run()
-				.then(() => undefined)
+				.then((result) => {
+					// A later transfer back may make this the rightful owner again.
+					if (result.meta.changes === 0) registeredBucketKeys.delete(key)
+				})
 				.catch((error: unknown) => {
 					registeredBucketKeys.delete(key)
 					console.warn('storage-bucket-register-failed', error)

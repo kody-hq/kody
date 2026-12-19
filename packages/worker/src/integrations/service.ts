@@ -937,6 +937,7 @@ async function deleteOauthAppIfNoConnections(input: {
 	if (!deleted || !existing) return
 	if (input.env.COMMUNITY_ASSETS) {
 		await deleteUserOauthAppLogoAsset({
+			db: input.env.APP_DB,
 			env: { COMMUNITY_ASSETS: input.env.COMMUNITY_ASSETS },
 			logoKey: existing.logoKey ?? null,
 		})
@@ -1270,6 +1271,7 @@ export async function deleteOauthAppWithConnections(input: {
 	})
 	if (deleted && input.env.COMMUNITY_ASSETS) {
 		await deleteUserOauthAppLogoAsset({
+			db: input.env.APP_DB,
 			env: { COMMUNITY_ASSETS: input.env.COMMUNITY_ASSETS },
 			logoKey: existing.logoKey ?? null,
 		})
@@ -1307,6 +1309,7 @@ export async function deleteOauthAppIfUnused(input: {
 	})
 	if (deleted && input.env.COMMUNITY_ASSETS) {
 		await deleteUserOauthAppLogoAsset({
+			db: input.env.APP_DB,
 			env: { COMMUNITY_ASSETS: input.env.COMMUNITY_ASSETS },
 			logoKey: existing.logoKey ?? null,
 		})

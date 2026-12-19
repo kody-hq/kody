@@ -384,6 +384,7 @@ test('inspectJobsForUser returns persisted job fields with alarm debug state', a
 		updatedAt: '2026-04-20T10:05:00.000Z',
 	})
 	await updateJobRow({
+		expected: jobRow,
 		db: env.APP_DB,
 		userId,
 		job: jobRow.record,

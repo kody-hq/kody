@@ -1,6 +1,11 @@
+import {
+	jobsMock,
+	memoryVectorMock,
+	hubMock,
+} from '#worker/test-support/org-transfer-mocks.ts'
 import { buildPackageJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
 import type { DatabaseSync } from 'node:sqlite'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	decryptSecretValue,
 	decryptUserOauthAccessToken,
@@ -27,22 +32,11 @@ import {
 } from '#worker/package-runtime/package-app-profile.ts'
 import { applyApprovedPackageAppProfileGrants } from '#worker/package-runtime/package-app-profile-publish.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
-import { addPackage } from '#worker/test-support/credential-transfer.ts'
 import { buildLengthSafeVectorId } from '#worker/vectorize/vector-ids.ts'
 import { runOrgResourceTransfer } from './apply.ts'
 import { runOrgTransferPostCommit } from './post-commit.ts'
 import { orgTransferMemoriesStayNote } from './report.ts'
-import type { OrgTransferStorageManifest } from './stage-storage.ts'
-import {
-	commitOrgTransferStagingStatements,
-	markOrgTransferStagingVerified,
-	startOrgTransferStaging,
-} from './staging-journal.ts'
-import {
-	copyOwnerStorage,
-	isOwnerStorageEmpty,
-	OrgTransferStorageNotEmptyError,
-} from './storage-copy.ts'
+import { OrgTransferStorageNotEmptyError } from './storage-copy.ts'
 
 import {
 	type Calls,
@@ -62,42 +56,6 @@ import {
 	seed,
 	src,
 } from '#worker/test-support/org-transfer.ts'
-
-const jobsMock = vi.hoisted(() => ({ jobs: [] as Array<unknown> }))
-
-const memoryVectorMock = vi.hoisted(() => ({
-	deleteMemoryVector: vi.fn(async () => {}),
-	upsertMemoryVector: vi.fn(async () => {}),
-}))
-
-vi.mock('#mcp/memory/memory-vectorize.ts', () => ({
-	memoryVectorId: (memoryId: string) => `memory_${memoryId}`,
-	deleteMemoryVector: memoryVectorMock.deleteMemoryVector,
-	upsertMemoryVector: memoryVectorMock.upsertMemoryVector,
-}))
-
-vi.mock('#worker/jobs/jobs-data.ts', () => ({
-	jobsData: () => ({
-		listJobsForUser: async () => jobsMock.jobs,
-	}),
-}))
-
-const hubMock = vi.hoisted(() => ({
-	serverIds: {} as Record<string, Array<string>>,
-}))
-
-vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
-	mcpClientHubTransferStub: ({ userId }: { userId: string }) => ({
-		listServerIdsForTransfer: async () => hubMock.serverIds[userId] ?? [],
-	}),
-}))
-
-beforeEach(() => {
-	jobsMock.jobs = []
-	hubMock.serverIds = { [src]: ['server-1'] }
-	memoryVectorMock.deleteMemoryVector.mockClear()
-	memoryVectorMock.upsertMemoryVector.mockClear()
-})
 
 test('dry-run reports the plan as counts and names and writes nothing', async () => {
 	const { sqlite, db } = await seed()
@@ -332,9 +290,11 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 	const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
 		(method) => vi.spyOn(console, method).mockImplementation(record),
 	)
+	const effects = createEffects({ db, calls, backups })
+	const importMcpServer = vi.spyOn(effects, 'importMcpServer')
 	const result = await runOrgResourceTransfer({
 		db,
-		effects: createEffects({ db, calls, backups }),
+		effects,
 		actorUserId: 'person-admin',
 		fromOrgId: src,
 		toOrgId: dst,
@@ -346,6 +306,13 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 	expect(result.outcome).toBe('applied')
 	expect(result.applied).toBe(true)
 	expect(result.failure).toBeNull()
+	expect(
+		sqlite
+			.prepare(
+				'SELECT state, target_owner_id FROM org_transfer_staging WHERE transfer_id = ?',
+			)
+			.get(importMcpServer.mock.calls[0]![0].transferId),
+	).toEqual({ state: 'committed', target_owner_id: dst })
 	expect(result.backupKey).toMatch(
 		new RegExp(`^org-resource-transfers/${src}/${dst}/`),
 	)
@@ -353,13 +320,18 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 		`lease:${dst}`,
 		`lease:${src}`,
 		`backup:${result.backupKey}`,
-		`copyLogo:user-oauth-app-logos/${dst}/myapp.png`,
+		expect.stringMatching(
+			new RegExp(
+				`^copyLogo:user-oauth-app-logos/${dst}/transfer-[a-f0-9-]+\\.png$`,
+			),
+		),
 		`copyStorage:package:${pkgA}`,
 		`copyStorage:package:${pkgB}`,
 		`copyStorage:package:${pkgC}`,
 		'exportMcp:server-1',
 		`importMcp:${dst}:server-1`,
 		'deliverAudit',
+		'cleanupTransfer:commit',
 		`afterCommit:true:src-orphan,package:${goneOrphanPkg}`,
 	])
 	// Cleared and deleted by the post-commit step, never soft-deleted.
@@ -465,7 +437,7 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 		string
 	>
 	expect(app.user_id).toBe(dst)
-	expect(app.logo_key).toBe(`user-oauth-app-logos/${dst}/myapp.png`)
+	expect(calls).toContain(`copyLogo:${app.logo_key}`)
 	expect(
 		await decryptUserOauthClientSecret(
 			env,
@@ -748,249 +720,8 @@ test('apply leaves personal-org memories, suppressions, and memory vectors with 
 	expect(backups[0]).not.toContain(memoryVectorId)
 })
 
-test('apply preflight does not export storage and sequential job copies retain one payload', async () => {
-	const { db, sqlite } = await seed()
-	for (let index = 0; index < 6; index++)
-		addPackage(sqlite, `fixture-${index}`, 'export default 1')
-	const insertArtifact = sqlite.prepare(
-		`INSERT INTO published_bundle_artifacts (
-			id, user_id, source_id, published_commit, artifact_kind, entry_point,
-			kv_key, dependencies_json, created_at, updated_at
-		) VALUES (?, ?, 'src-alpha', 'commit-1', 'module', ?, ?, '[]', ?, ?)`,
-	)
-	for (let index = 0; index < 460; index++)
-		insertArtifact.run(
-			`fixture-artifact-${index}`,
-			src,
-			`entry-${index}.ts`,
-			`artifact-${index}`,
-			now,
-			now,
-		)
-	jobsMock.jobs = Array.from({ length: 26 }, (_, index) =>
-		packageJob(pkgA, `fixture-job-${index}`, 'src-alpha'),
-	)
-	const probes: Array<string> = []
-	const exports: Array<string> = []
-	const schemas: Array<string> = []
-	const imported = new Set<string>()
-	let pendingBytes = 0
-	let peakPendingBytes = 0
-	const payloadBytes = 2 * 1024 * 1024
-	const env = {
-		STORAGE_RUNNER: {
-			idFromName: (name: string) => name,
-			get(name: string) {
-				const [owner, storageId] = JSON.parse(name) as [string, string]
-				const isJob = storageId.startsWith('job:')
-				return {
-					async isEmptyForTransfer() {
-						probes.push(storageId)
-						return true
-					},
-					async exportStorage({ maxBytes }: { maxBytes?: number }) {
-						expect(owner).toBe(src)
-						expect(maxBytes).toBe(payloadBytes)
-						if (!isJob) return { entries: [], nextStartAfter: null }
-						exports.push(storageId)
-						pendingBytes += payloadBytes
-						peakPendingBytes = Math.max(peakPendingBytes, pendingBytes)
-						return {
-							entries: [
-								{ key: 'fixture', value: new Uint8Array(payloadBytes) },
-							],
-							nextStartAfter: null,
-						}
-					},
-					async exportSqlSchema() {
-						expect(owner).toBe(src)
-						if (isJob) schemas.push(storageId)
-						return []
-					},
-					async importStorageValues(input: {
-						entries: Array<{ value: Uint8Array }>
-					}) {
-						expect(owner).toBe(dst)
-						imported.add(storageId)
-						pendingBytes -= input.entries[0]!.value.byteLength
-					},
-					countKvEntriesForTransfer: async () =>
-						Number(imported.has(storageId)),
-					countSqlRows: async () => ({}),
-				}
-			},
-		},
-	} as unknown as Pick<Env, 'STORAGE_RUNNER'>
-	const calls: Calls = []
-	const args = {
-		db,
-		effects: createEffects({
-			db,
-			calls,
-			backups: [],
-			overrides: {
-				isStorageEmpty: (input) => isOwnerStorageEmpty({ env, ...input }),
-				copyStorage: (input) => copyOwnerStorage({ env, ...input }),
-				planAudit: () => ({
-					statements: [db.prepare('INSERT INTO no_such_table VALUES (1)')],
-					deliver: async () => {},
-				}),
-			},
-		}),
-		actorUserId: 'person-admin',
-		fromOrgId: src,
-		toOrgId: dst,
-		skipOrphans: true,
-	}
-	const before = dumpOwnedRows(sqlite)
-	const dry = await runOrgResourceTransfer({ ...args, mode: 'dry-run' })
-	expect(dry.summary.counts).toMatchObject({
-		saved_packages: 9,
-		published_bundle_artifacts: 460,
-	})
-	probes.length = 0
-	const preflight = await runOrgResourceTransfer({
-		...args,
-		mode: 'dry-run',
-		expectedFingerprint: dry.fingerprint,
-		deferStorageCheck: true,
-	})
-	expect(preflight.refusals).toEqual([])
-	expect(probes).toHaveLength(0)
-	expect(exports).toHaveLength(0)
-	const applied = await runOrgResourceTransfer({
-		...args,
-		mode: 'apply',
-		expectedFingerprint: dry.fingerprint,
-	})
-	expect(probes).toHaveLength(2 * (26 + 9))
-	expect(exports).toHaveLength(26)
-	expect(new Set(exports).size).toBe(26)
-	expect(schemas).toEqual(exports.flatMap((id) => [id, id]))
-	expect(peakPendingBytes).toBe(payloadBytes)
-	expect(pendingBytes).toBe(0)
-	expect(applied.failure).toMatchObject({
-		failed_step: 'commit',
-		backup_key: expect.any(String),
-	})
-	expect(applied.backupKey).toBe(applied.failure?.backup_key)
-	expect(calls).toContain(`backup:${applied.backupKey}`)
-	expect(dumpOwnedRows(sqlite)).toEqual(before)
-})
-
-test.each([false, true])(
-	'durable storage staging only commits verified moves without a concurrent source deletion (%s)',
-	async (deleting) => {
-		const { sqlite, db } = await seed()
-		const calls: Calls = []
-		const transferId = 'staged-transfer'
-		const options = {
-			db,
-			effects: createEffects({ db, calls, backups: [] }),
-			actorUserId: 'person-admin',
-			fromOrgId: src,
-			toOrgId: dst,
-			mode: 'apply' as const,
-			skipOrphans: true,
-			transferId,
-		}
-		const before = dumpOwnedRows(sqlite)
-		const manifests: Array<OrgTransferStorageManifest> = []
-		const stage = await runOrgResourceTransfer({
-			...options,
-			storageApply: {
-				phase: 'stage',
-				async start(manifest) {
-					await startOrgTransferStaging(db, { transferId, ...manifest })
-					manifests.push(manifest)
-				},
-			},
-		})
-		expect(stage).toMatchObject({ outcome: 'planned', applied: false })
-		expect(dumpOwnedRows(sqlite)).toEqual(before)
-		expect(manifests).toHaveLength(1)
-		const [manifest] = manifests
-		const journal = { transferId, fingerprint: manifest!.fingerprint }
-		const verify = vi.fn(async () => {
-			await markOrgTransferStagingVerified(db, journal)
-			if (deleting)
-				sqlite.exec(
-					"UPDATE entity_sources SET deleting_at = CURRENT_TIMESTAMP WHERE id = 'src-alpha'",
-				)
-			return []
-		})
-		const result = await runOrgResourceTransfer({
-			...options,
-			expectedFingerprint: journal.fingerprint,
-			storageApply: {
-				phase: 'commit',
-				manifest: manifest!,
-				verify,
-				statements: () => commitOrgTransferStagingStatements(db, journal),
-				committed: async () => false,
-			},
-		})
-		expect(verify).toHaveBeenCalledOnce()
-		expect(result.applied).toBe(!deleting)
-		expect(
-			sqlite
-				.prepare('SELECT state FROM org_transfer_staging WHERE transfer_id = ?')
-				.get(transferId),
-		).toMatchObject({ state: deleting ? 'staging' : 'committed' })
-		expect(
-			sqlite
-				.prepare('SELECT user_id FROM saved_packages WHERE id = ?')
-				.get(pkgA),
-		).toMatchObject({ user_id: deleting ? src : dst })
-	},
-)
-
-test('job owner preflight leaves runnable occurrences with their RunLog owner', async () => {
-	const { db } = await seed()
-	const job = {
-		...packageJob(pkgA, 'nightly', 'src-alpha'),
-		enabled: 1,
-		claim_token: 'lost-claim',
-		lease_expires_at: now,
-	}
-	const apply = (at: number) =>
-		runOrgResourceTransfer({
-			db,
-			effects: createEffects({ db, calls: [], backups: [] }),
-			actorUserId: 'person-admin',
-			fromOrgId: src,
-			toOrgId: dst,
-			mode: 'apply',
-			skipOrphans: true,
-			now: () => new Date(at),
-			applyGate: async () => [
-				{ code: 'plan_drifted', message: 'Reached the next gate.' },
-			],
-		})
-	jobsMock.jobs = [job]
-	expect(
-		(await apply(Date.parse(now))).refusals.map(({ code }) => code),
-	).toEqual(['job_running'])
-	jobsMock.jobs = [{ ...job, claim_token: null, retry_scheduled_for: now }]
-	expect(
-		(await apply(Date.parse(now))).refusals.map(({ code }) => code),
-	).toEqual(['job_running'])
-	jobsMock.jobs = [{ ...job, enabled: 0 }]
-	expect(
-		(await apply(Date.parse(now) - 1)).refusals.map(({ code }) => code),
-	).toEqual(['job_running'])
-	expect(
-		(await apply(Date.parse(now))).refusals.map(({ code }) => code),
-	).toEqual(['plan_drifted'])
-	jobsMock.jobs = [{ ...job, expires_at: now }]
-	expect(
-		(await apply(Date.parse(now))).refusals.map(({ code }) => code),
-	).toEqual(['plan_drifted'])
-})
-
-test('a failure before commit undoes side copies and leaves APP_DB unchanged', async () => {
+test('a failure before commit undoes side copies and leaves the source intact', async () => {
 	const { sqlite, db } = await seed()
-	const jobId = buildPackageJobId(pkgA, 'nightly')
 	jobsMock.jobs = [packageJob(pkgA, 'nightly', 'src-alpha')]
 	const calls: Calls = []
 	const before = dumpOwnedRows(sqlite)
@@ -1028,13 +759,11 @@ test('a failure before commit undoes side copies and leaves APP_DB unchanged', a
 	expect(dumpOwnedRows(sqlite)).toEqual(before)
 	const undo = calls.slice(calls.indexOf(`transferJobs:${src}->${dst}:1`) + 1)
 	expect(undo).toEqual([
-		'cleanupJobTransfer:abort',
 		`discardMcp:${dst}:server-1`,
-		`clearStorage:${dst}:job:${jobId}`,
-		`clearStorage:${dst}:package:${pkgC}`,
-		`clearStorage:${dst}:package:${pkgB}`,
-		`clearStorage:${dst}:package:${pkgA}`,
-		`deleteLogo:user-oauth-app-logos/${dst}/myapp.png`,
+		'cleanupTransfer:abort',
+		calls
+			.find((call) => call.startsWith('copyLogo:'))!
+			.replace('copyLogo:', 'deleteLogo:'),
 	])
 	expectNoSecretMaterial(JSON.stringify(result), sqlite)
 })
@@ -1116,10 +845,8 @@ test('a compensation that fails is reported as failed_undo', async () => {
 					ok: false,
 					reason: 'already_registered',
 				}),
-				clearStorage: async ({ storageId }) => {
-					if (storageId === `package:${pkgB}`) {
-						throw new Error('storage runner unavailable')
-					}
+				cleanupTransfer: async () => {
+					throw new Error('storage runner unavailable')
 				},
 			},
 		}),
@@ -1133,7 +860,7 @@ test('a compensation that fails is reported as failed_undo', async () => {
 	expect(result.failure).toEqual({
 		committed: false,
 		failed_step: 'mcp_import',
-		failed_undo: [`storage package:${pkgB}`],
+		failed_undo: ['transfer staging'],
 		backup_key: expect.any(String),
 		message: 'MCP server linear could not move: already_registered.',
 	})
@@ -1169,8 +896,12 @@ test('a storage copy failure part way stops before any later step', async () => 
 	expect(result.failure).not.toHaveProperty('failed_undo')
 	expect(dumpOwnedRows(sqlite)).toEqual(before)
 	expect(calls.some((call) => call.startsWith('importMcp'))).toBe(false)
-	expect(calls).toContain(`clearStorage:${dst}:package:${pkgA}`)
-	expect(calls).toContain(`deleteLogo:user-oauth-app-logos/${dst}/myapp.png`)
+	expect(calls).toContain('cleanupTransfer:abort')
+	expect(calls).toContain(
+		calls
+			.find((call) => call.startsWith('copyLogo:'))!
+			.replace('copyLogo:', 'deleteLogo:'),
+	)
 })
 
 test('a target storage that already holds data is a clash and is never cleared', async () => {
@@ -1223,8 +954,7 @@ test('a target storage that already holds data is a clash and is never cleared',
 	])
 	expect(calls.filter((call) => !call.startsWith('lease:'))).toEqual([])
 
-	// Filled between the check and the copy: the copy refuses before writing,
-	// so only the copies that did write are undone.
+	// The hold rechecks a target filled between the preflight and the copy.
 	const raceCalls: Calls = []
 	const raced = await runOrgResourceTransfer({
 		db,
@@ -1254,8 +984,8 @@ test('a target storage that already holds data is a clash and is never cleared',
 		failed_step: 'storage_copy',
 		message: `Target storage ${fullTarget} is not empty.`,
 	})
-	expect(raceCalls).toContain(`clearStorage:${dst}:package:${pkgA}`)
-	expect(raceCalls).not.toContain(`clearStorage:${dst}:${fullTarget}`)
+	expect(raceCalls).toContain('cleanupTransfer:abort')
+	expect(raceCalls).not.toContain('cleanupTransfer:commit')
 })
 
 test('MCP servers missing from the source hub block and ids taken in the target hub clash', async () => {

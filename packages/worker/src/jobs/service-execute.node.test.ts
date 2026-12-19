@@ -1108,7 +1108,8 @@ test('runJobNow keeps the job row package storage context so later scheduled run
 			storageId: null,
 		},
 	})
-	await jobsData(env).updateJob({
+	await jobsData(env).updateJobIfCurrent({
+		expected: inserted,
 		userId: ownerId,
 		job: inserted.record,
 		callerContextJson: packageCallerContextJson,
@@ -1356,7 +1357,8 @@ test('runJobNow keeps a turn-off and a publish that land while it runs', async (
 			// package identity while Run now is still executing.
 			const current = await getJobRowById(db, ownerId, jobView.id)
 			if (!current) throw new Error('expected job during run')
-			await jobsData(env).updateJob({
+			await jobsData(env).updateJobIfCurrent({
+				expected: current,
 				userId: ownerId,
 				job: {
 					...current.record,
@@ -1365,7 +1367,10 @@ test('runJobNow keeps a turn-off and a publish that land while it runs', async (
 				},
 				callerContextJson: current.callerContextJson,
 			})
-			await jobsData(env).refreshPackageJobIdentity({
+			const paused = await getJobRowById(db, ownerId, jobView.id)
+			if (!paused) throw new Error('expected paused job')
+			await jobsData(env).refreshPackageJobIdentityIfCurrent({
+				expected: paused,
 				userId: ownerId,
 				jobId: jobView.id,
 				sourceId: current.record.sourceId,

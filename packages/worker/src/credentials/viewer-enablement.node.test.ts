@@ -19,6 +19,7 @@ function emailRow(input: {
 }): EnablementRecord {
 	return {
 		id: input.id,
+		revision: 0,
 		orgId: ownerIdFromStored('a'.repeat(64)),
 		packageId: 'pkg',
 		triggerKind: 'subscription',

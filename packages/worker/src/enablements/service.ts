@@ -64,6 +64,7 @@ import {
 	listEnablementsForInstance,
 	listEnablementsForOrg,
 	narrowMigratedEmailCatchAll,
+	readCallerTrigger,
 	rebindProfilePausedEnablement,
 	buildReenableEnablementStatement,
 	listOffEnablementsForEnabler,
@@ -326,7 +327,8 @@ export type NewTriggerEnablementPlan = {
 	orgId: string
 	instanceId: string
 	enablementId: string
-	/** Set for an inbound-email insert so a unique-index race can re-read it. */
+	/** Default cron/subscription inserts reuse a concurrent winner. */
+	expectedOffRows?: number
 	enablerUserId?: string
 	senderKind?: EnablementSenderKind | null
 	senderValue?: string | null
@@ -340,15 +342,22 @@ export type NewTriggerEnablementPlan = {
 }
 
 /**
- * The email-sender insert lost to a row this same enabler already holds.
- * The batch rolled back. The caller plans again and writes against that row.
+ * The insert lost to a row this same enabler already holds.
+ * The batch rolled back. A retry may use only the winners observed here.
  */
-export class EmailSenderInsertAdopted extends Error {
-	constructor() {
-		super('An email sender enablement already exists for this enabler.')
-		this.name = 'EmailSenderInsertAdopted'
+export class EnablementInsertAdopted extends Error {
+	readonly winners: ReadonlyMap<NewTriggerEnablementPlan, EnablementRecord>
+
+	constructor(
+		winners: ReadonlyMap<NewTriggerEnablementPlan, EnablementRecord>,
+	) {
+		super('This enabler already has an enablement for the trigger.')
+		this.name = 'EnablementInsertAdopted'
+		this.winners = winners
 	}
 }
+
+export class EnablementChangedSincePlan extends McpCallerError {}
 
 export type TriggerEnablementPlan =
 	| { enablement: EnablementRecord }
@@ -367,7 +376,7 @@ function webhookOtherEnablerError(triggerName: string) {
  * race with another enabler rolls the whole batch back; the caller gets
  * `webhook_other_enabler` when another live enablement holds the webhook.
  * An inbound-email sender insert that loses its unique index rolls back too:
- * `EmailSenderInsertAdopted` when the same enabler already holds the row,
+ * `EnablementInsertAdopted` when the same enabler already holds the row,
  * `email_sender_conflict` when someone else does.
  */
 export async function runNewEnablementPlans(input: {
@@ -378,9 +387,14 @@ export async function runNewEnablementPlans(input: {
 }) {
 	const { db, plans } = input
 	const batch: Array<D1PreparedStatement> = [...(input.before ?? [])]
-	for (const plan of plans) {
+	// Insert defaults before explicitly requested extra instances in the same
+	// batch. An extra instance must not displace its own batch's default.
+	for (const plan of [
+		...plans.filter((plan) => plan.expectedOffRows !== undefined),
+		...plans.filter((plan) => plan.expectedOffRows === undefined),
+	]) {
 		batch.push(...(await plan.prepareStatements()), plan.statement)
-		if (plan.kind === 'webhook') {
+		if (plan.kind === 'webhook' || plan.expectedOffRows !== undefined) {
 			batch.push(
 				buildEnablementInsertedGuardStatement({ db, id: plan.enablementId }),
 			)
@@ -399,13 +413,33 @@ export async function runNewEnablementPlans(input: {
 		}
 		if (isEmailSenderOneLiveConflict(error)) {
 			const race = await classifyEmailSenderRace(db, plans)
-			if (race === 'adopt') throw new EmailSenderInsertAdopted()
 			if (race === 'conflict') {
 				throw new TriggerEnablementError(
 					'email_sender_conflict',
 					emailSenderEnablementConflictMessage,
 				)
 			}
+			if (race.size > 0) throw new EnablementInsertAdopted(race)
+		}
+		if (error instanceof Error && /malformed JSON/i.test(error.message)) {
+			const winners = new Map<NewTriggerEnablementPlan, EnablementRecord>()
+			for (const plan of plans) {
+				if (plan.expectedOffRows === undefined || !plan.enablerUserId) continue
+				const { current, count } = await readCallerTrigger(db, {
+					orgId: plan.orgId,
+					triggerKind: plan.kind,
+					instanceId: plan.instanceId,
+					triggerName: plan.triggerName,
+					enablerUserId: plan.enablerUserId,
+				})
+				if (current) winners.set(plan, current)
+				else if (count !== plan.expectedOffRows) {
+					throw new EnablementChangedSincePlan(
+						'This trigger was turned off while it was being enabled.',
+					)
+				}
+			}
+			if (winners.size > 0) throw new EnablementInsertAdopted(winners)
 		}
 		throw error
 	}
@@ -418,7 +452,7 @@ export async function runNewEnablementPlans(input: {
 async function classifyEmailSenderRace(
 	db: D1Database,
 	plans: ReadonlyArray<NewTriggerEnablementPlan>,
-): Promise<'adopt' | 'conflict' | 'unrelated'> {
+): Promise<Map<NewTriggerEnablementPlan, EnablementRecord> | 'conflict'> {
 	const emailPlans = plans.filter(
 		(plan) =>
 			plan.kind === 'subscription' &&
@@ -426,8 +460,7 @@ async function classifyEmailSenderRace(
 			plan.senderKind &&
 			plan.enablerUserId,
 	)
-	if (emailPlans.length === 0) return 'unrelated'
-	let adopt = false
+	const winners = new Map<NewTriggerEnablementPlan, EnablementRecord>()
 	for (const plan of emailPlans) {
 		const senderKind = plan.senderKind
 		const enablerUserId = plan.enablerUserId
@@ -451,11 +484,11 @@ async function classifyEmailSenderRace(
 			existing.senderKind === sender.senderKind &&
 			(existing.senderValue ?? '') === (sender.senderValue ?? '')
 		if (!same) return 'conflict'
-		adopt = true
+		winners.set(plan, existing)
 	}
 	// No live winner found yet (replication lag / transient read): rethrow the
 	// original unique failure instead of blaming another enabler.
-	return adopt ? 'adopt' : 'unrelated'
+	return winners
 }
 
 async function findWebhookRaceLoser(
@@ -470,7 +503,13 @@ async function findWebhookRaceLoser(
 			triggerKind: 'webhook',
 			instanceId: plan.instanceId,
 		})
-		if (live.length > 0) return plan
+		if (live.length === 0) continue
+		if (live[0]!.enablerUserId === plan.enablerUserId) {
+			throw new EnablementChangedSincePlan(
+				'This webhook was already turned on while it was being approved.',
+			)
+		}
+		return plan
 	}
 	return null
 }
@@ -627,17 +666,6 @@ export async function planTriggerEnablementForCaller(input: {
 			value: canonical.senderValue,
 		}
 	}
-	const ownRows = (
-		await listEnablementsForInstance({
-			db,
-			orgId,
-			triggerKind: input.kind,
-			instanceId: trigger.instanceId,
-			...(input.kind === 'subscription'
-				? { triggerName: trigger.triggerName }
-				: {}),
-		})
-	).filter((row) => String(row.enablerUserId) === String(actor.userId))
 	const createInstance = Boolean(input.createInstance)
 	if (createInstance) {
 		if (input.kind === 'webhook') {
@@ -661,25 +689,52 @@ export async function planTriggerEnablementForCaller(input: {
 			)
 		}
 	}
-	const ownExisting = createInstance
-		? undefined
-		: findCallerEnablement(ownRows, storedSender)
+	let ownExisting: EnablementRecord | null | undefined
+	let expectedOffRows: number | undefined
+	if (!createInstance && !email && input.kind !== 'webhook') {
+		const observed = await readCallerTrigger(db, {
+			orgId,
+			triggerKind: input.kind,
+			instanceId: trigger.instanceId,
+			triggerName: trigger.triggerName,
+			enablerUserId: actor.userId,
+		})
+		ownExisting = observed.current
+		expectedOffRows = observed.count
+	} else if (!createInstance) {
+		const rows = await listEnablementsForInstance({
+			db,
+			orgId,
+			triggerKind: input.kind,
+			instanceId: trigger.instanceId,
+			triggerName:
+				input.kind === 'subscription' ? trigger.triggerName : undefined,
+		})
+		ownExisting = findCallerEnablement(
+			rows.filter((row) => String(row.enablerUserId) === String(actor.userId)),
+			storedSender,
+		)
+	}
 	if (ownExisting) {
 		// The caller's credential already passed the chain check above, so a
 		// profile-paused enablement turns on again acting as this credential.
-		if (
-			ownExisting.pause?.reason === 'profile_inactive' &&
-			(await rebindProfilePausedEnablement({
+		if (ownExisting.pause?.reason === 'profile_inactive') {
+			await rebindProfilePausedEnablement({
 				db,
 				orgId,
 				id: ownExisting.id,
+				expectedRevision: ownExisting.revision,
 				enablerScopes: input.request.credential.scopes,
 				enablerProfileId: input.request.credential.profileId ?? null,
 				now: input.now,
-			}))
-		) {
+			})
 			const rebound = await getEnablementById({ db, orgId, id: ownExisting.id })
-			return { enablement: rebound ?? ownExisting }
+			if (!rebound || rebound.state === 'off') {
+				throw new McpCallerError(
+					'This trigger changed while it was being turned on.',
+				)
+			}
+			return { enablement: rebound }
 		}
 		return { enablement: ownExisting }
 	}
@@ -689,6 +744,7 @@ export async function planTriggerEnablementForCaller(input: {
 			: buildInsertEnablementStatement
 	const { id, statement } = buildInsert({
 		db,
+		expectedOffRows,
 		enablement: {
 			orgId,
 			packageId: savedPackage.id,
@@ -707,6 +763,7 @@ export async function planTriggerEnablementForCaller(input: {
 	})
 	return {
 		enablement: null,
+		expectedOffRows,
 		kind: input.kind,
 		triggerName: trigger.triggerName,
 		orgId,
@@ -917,11 +974,24 @@ export async function enableTriggerWithJobForCaller(input: {
 		to: 'on',
 		cause: input.cause ?? null,
 	})
-	await runNewEnablementPlans({
-		db: input.env.APP_DB,
-		plans: [plan],
-		after: plannedEnablementToggleStatements(toggle),
-	})
+	try {
+		await runNewEnablementPlans({
+			db: input.env.APP_DB,
+			plans: [plan],
+			after: plannedEnablementToggleStatements(toggle),
+		})
+	} catch (error) {
+		if (!(error instanceof EnablementInsertAdopted)) throw error
+		const existing = error.winners.get(plan)
+		if (!existing) throw error
+		const job = await armCronJobWithOutcome({
+			env: input.env,
+			request: input.request,
+			enablement: existing,
+			cause: input.cause ?? null,
+		})
+		return { enablement: existing, job }
+	}
 	await deliverPlannedEnablementToggle(toggle)
 	const created = await getEnablementById({
 		db: input.env.APP_DB,
@@ -1179,6 +1249,7 @@ async function reenableApprovedEnablement(input: {
 				db,
 				orgId,
 				id: candidate.enablement.id,
+				expectedRevision: candidate.enablement.revision,
 			}),
 			...plannedEnablementToggleStatements(toggle, { onlyIfChanged: true }),
 		])
@@ -1268,7 +1339,7 @@ async function armCronJobForCallerEnablement(input: {
 		orgId: enablement.orgId,
 		jobId: enablement.instanceId,
 		actor: toggleActorFromRequest(input.request),
-		enablementId: enablement.id,
+		enablement,
 		cause: input.cause ?? null,
 	})
 }
@@ -1347,18 +1418,29 @@ export async function disableEnablementForCaller(input: {
 		cause: input.cause ?? null,
 	})
 	// The audit row commits with the turn-off and only when it changed a row.
-	await db.batch([
-		buildDisableEnablementStatement({ db, orgId, id: enablement.id }),
+	const [turnedOff] = await db.batch([
+		buildDisableEnablementStatement({
+			db,
+			orgId,
+			id: enablement.id,
+			expectedRevision: enablement.revision,
+		}),
 		...plannedEnablementToggleStatements(toggle, { onlyIfChanged: true }),
 	])
 	await deliverPlannedEnablementToggle(toggle)
 	const updated = await getEnablementById({ db, orgId, id: enablement.id })
 	if (!updated) throw notFound
+	if (updated.state !== 'off') {
+		throw new McpCallerError(
+			'This trigger changed while it was being turned off. Try again.',
+		)
+	}
 	// Only a turn-off of a live row refreshes its record: one already off keeps
 	// what it last ran with, so changes made while off still need Approve.
 	if (
 		input.baseUrl &&
-		enablement.state !== 'off' &&
+		turnedOff?.meta.changes &&
+		updated.revision === enablement.revision + 1 &&
 		isApprovalGatedTrigger(enablement)
 	) {
 		// Best-effort: without a fresh record, turning it back on needs Approve.
@@ -1373,7 +1455,7 @@ export async function disableEnablementForCaller(input: {
 					baseUrl: input.baseUrl,
 					request: input.request,
 					savedPackage,
-					enablement,
+					enablement: updated,
 					refreshRecorded: true,
 				})
 			}

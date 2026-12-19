@@ -157,7 +157,6 @@ function packageScope(input: {
 	db: D1Database
 	packageIds: Array<string>
 	emittedTopics?: Map<string, Array<string>>
-	freezes?: Array<string>
 }): OrgTransferScope {
 	const packageIds = new Set(input.packageIds)
 	return {
@@ -221,14 +220,6 @@ function packageScope(input: {
 			out: 'org.packages_transferred_out',
 			in: 'org.packages_transferred_in',
 		},
-		freezeStorage: {
-			freeze: async ({ storageId }) => {
-				input.freezes?.push(`freeze:${storageId}`)
-			},
-			unfreeze: async ({ storageId }) => {
-				input.freezes?.push(`unfreeze:${storageId}`)
-			},
-		},
 	}
 }
 
@@ -239,7 +230,6 @@ async function transferPackages(input: {
 	packageIds: Array<string>
 	mode: 'dry-run' | 'apply'
 	emittedTopics?: Map<string, Array<string>>
-	freezes?: Array<string>
 }) {
 	return await runOrgResourceTransfer({
 		db: input.db,
@@ -293,15 +283,14 @@ test('package transfer dry-run moves only the selected package and no credential
 
 test('package transfer apply keeps the id, forwards the old name, and leaves secrets', async () => {
 	const { sqlite, db } = await seed()
-	jobsMock.jobs = [packageJob(pkgA, 'nightly', 'src-alpha')]
-	const freezes: Array<string> = []
+	const job = packageJob(pkgA, 'nightly', 'src-alpha')
+	jobsMock.jobs = [job]
 	const result = await transferPackages({
 		db,
 		from: src,
 		to: dst,
 		packageIds: [pkgA],
 		mode: 'apply',
-		freezes,
 	})
 	expect(result.outcome).toBe('applied')
 	const packages = sqlite
@@ -320,7 +309,14 @@ test('package transfer apply keeps the id, forwards the old name, and leaves sec
 			.prepare('SELECT user_id FROM webhook_endpoints WHERE id = ?')
 			.get('hook-1'),
 	).toEqual({ user_id: dst })
-	expect(freezes).toContain(`freeze:package:${pkgA}`)
+	expect(
+		sqlite
+			.prepare('SELECT state, storage_ids_json FROM org_transfer_staging')
+			.get(),
+	).toEqual({
+		state: 'committed',
+		storage_ids_json: JSON.stringify([job.record.storageId, `package:${pkgA}`]),
+	})
 	expect(
 		sqlite
 			.prepare(
@@ -1263,8 +1259,7 @@ test('a dry run out of a large org reads only the moved packages and their edges
 		mode: 'apply',
 		skipOrphans: false,
 		expectedFingerprint: planned.fingerprint,
-		// No StorageRunner binding here; the test effects copy storage.
-		scope: { ...scope(db), freezeStorage: undefined },
+		scope: scope(db),
 	})
 	expect(applied.failure).toBeNull()
 	expect(applied.outcome).toBe('applied')
@@ -1390,7 +1385,7 @@ function planOrApplyEnablements(input: {
 		mode: input.mode,
 		skipOrphans: false,
 		expectedFingerprint: input.expectedFingerprint,
-		scope: { ...scope, freezeStorage: undefined },
+		scope,
 	})
 }
 

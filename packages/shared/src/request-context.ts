@@ -56,6 +56,8 @@ export type RequestCredentialKind =
 export type RequestCredential = {
 	kind: RequestCredentialKind
 	id: string | null
+	/** The trigger revision that started this run, when available. */
+	enablementRevision?: number
 	/** The org this credential is bound to. */
 	orgId: OwnerId
 	/** Null means the credential does not narrow the actor's permissions. */

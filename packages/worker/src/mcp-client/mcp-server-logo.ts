@@ -4,6 +4,8 @@ import {
 	iconFitCustomMetadata,
 	logoNeedsIconFit,
 } from '#worker/community/icon-fit.ts'
+import { deleteUnreferencedUserLogo } from '#worker/community/user-logo.ts'
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	processPlatformOauthAppLogo,
 	servedFittedLogoFromBytes,
@@ -89,13 +91,14 @@ export async function setMcpServerLogo(input: {
 		id: input.serverId,
 	})
 	if (!existing) return
-	const previousKey = existing.logo_key
 	const processed = await processPlatformOauthAppLogo(
 		input.sourceBytes,
 		input.env.IMAGES,
 	)
 	const contentHash = (await sha256Hex(processed.bytes)).slice(0, 16)
-	const nextKey = `${mcpServerLogoR2KeyPrefix}${input.userId}/${existing.id}/${contentHash}.${extensionForContentType(processed.contentType)}`
+	// A server can return to this org while the original move is still
+	// deleting its old favicon. Keep a stable content tag and a fresh key.
+	const nextKey = `${mcpServerLogoR2KeyPrefix}${input.userId}/${existing.id}/${contentHash}-${crypto.randomUUID()}.${extensionForContentType(processed.contentType)}`
 	await withDeadline(
 		{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
 		() =>
@@ -114,17 +117,17 @@ export async function setMcpServerLogo(input: {
 	)
 
 	const casLogoKey = input.replaceLogoKey !== undefined
-	const updated = await input.db
+	const write = input.db
 		.prepare(
 			casLogoKey
 				? `UPDATE mcp_server_settings
 			SET logo_key = ?, logo_content_type = ?, logo_source = ?,
 				favicon_source_host = ?, updated_at = ?
-			WHERE user_id = ? AND id = ? AND logo_key IS ?`
+			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()} AND logo_key IS ?`
 				: `UPDATE mcp_server_settings
 			SET logo_key = ?, logo_content_type = ?, logo_source = ?,
 				favicon_source_host = ?, updated_at = ?
-			WHERE user_id = ? AND id = ?`,
+			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
 		)
 		.bind(
 			nextKey,
@@ -136,41 +139,50 @@ export async function setMcpServerLogo(input: {
 			existing.id,
 			...(casLogoKey ? [input.replaceLogoKey] : []),
 		)
-		.run()
-
-	if ((updated.meta.changes ?? 0) === 0) {
-		// Leave nextKey. A concurrent writer can store the same content hash
-		// after this lookup; deleting here can remove a live object.
+	// Capture the key displaced by this update, including a favicon that
+	// finished uploading while this request was processing.
+	const [before, updated] = await input.db.batch<{ logo_key: string | null }>([
+		input.db
+			.prepare(
+				`SELECT logo_key FROM mcp_server_settings WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(input.userId, existing.id),
+		write,
+	])
+	if (!before || !updated) throw new Error('Missing MCP logo update result.')
+	if (updated.meta.changes === 0) {
+		await deleteMcpServerLogoAsset({
+			db: input.db,
+			env: input.env,
+			logoKey: nextKey,
+		})
 		return
 	}
 
+	const previousKey = before.results[0]?.logo_key
 	if (previousKey && previousKey !== nextKey) {
-		try {
-			await withDeadline(
-				{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
-				() => input.env.COMMUNITY_ASSETS.delete(previousKey),
-			)
-		} catch (error) {
-			console.error(
-				'mcp-server-logo-previous-delete-failed',
-				previousKey,
-				error,
-			)
-		}
+		await deleteMcpServerLogoAsset({
+			db: input.db,
+			env: input.env,
+			logoKey: previousKey,
+		})
 	}
 }
 
 export async function deleteMcpServerLogoAsset(input: {
+	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS'>
 	logoKey: string | null
 }) {
 	if (!input.logoKey) return
 	if (!input.logoKey.startsWith(mcpServerLogoR2KeyPrefix)) return
 	try {
-		await withDeadline(
-			{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
-			() => input.env.COMMUNITY_ASSETS.delete(input.logoKey!),
-		)
+		await deleteUnreferencedUserLogo({
+			db: input.db,
+			env: input.env,
+			table: 'mcp_server_settings',
+			key: input.logoKey,
+		})
 	} catch (error) {
 		console.error('mcp-server-logo-delete-failed', input.logoKey, error)
 	}

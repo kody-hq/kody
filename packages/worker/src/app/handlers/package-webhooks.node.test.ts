@@ -161,6 +161,7 @@ async function setup(sessionUsername = 'owner') {
 		ON webhook_endpoints(user_id, package_id, webhook_name);
 		CREATE TABLE enablements (
 			id TEXT PRIMARY KEY NOT NULL,
+			revision INTEGER NOT NULL DEFAULT 0,
 			org_id TEXT NOT NULL,
 			package_id TEXT NOT NULL,
 			trigger_kind TEXT NOT NULL,
@@ -171,6 +172,7 @@ async function setup(sessionUsername = 'owner') {
 			enabler_profile_id TEXT,
 			state TEXT NOT NULL DEFAULT 'on',
 			paused_reason TEXT,
+			profile_pause_reason TEXT,
 			paused_permission TEXT,
 			paused_resource_type TEXT,
 			paused_resource_id TEXT,
