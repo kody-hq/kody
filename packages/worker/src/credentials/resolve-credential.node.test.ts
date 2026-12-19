@@ -45,6 +45,7 @@ import {
 	setSecretAllowedPackages,
 } from '#worker/secrets/service.ts'
 import * as needsClosure from './credential-needs-closure.ts'
+import { CredentialRequestRefusedError } from './credential-request.ts'
 import {
 	attestedPackageStamp,
 	claimedPackageStamp,
@@ -1353,6 +1354,45 @@ test('authorize runs before apply: a denied actor or a refused host never decryp
 		'denied',
 		'success',
 	])
+})
+
+test('a stored Key with an unsupported inject cannot fill a header or decrypt', async () => {
+	const t = await setup()
+	const owner = t.personRequest(t.ownerStableId, 'owner', 'owner')
+	const requestHost = 'api.example.com'
+	await setSecretAllowedHosts({
+		env: t.env,
+		userId: t.orgId,
+		name: 'orgToken',
+		scope: 'user',
+		allowedHosts: [requestHost],
+		audit: null,
+	})
+	await t.db
+		.prepare('UPDATE secret_entries SET inject_json = ? WHERE id = ?')
+		.bind(
+			JSON.stringify({ kind: 'unsupported' }),
+			await t.secretIdOf('orgToken'),
+		)
+		.run()
+	valueReads.splice(0)
+
+	await expect(
+		resolveCredential({
+			env: t.env,
+			orgId: t.orgId,
+			actor: owner,
+			baseUrl: 'https://example.com',
+			credential: {
+				use: 'secret',
+				name: 'orgToken',
+				storageContext: { sessionId: null, appId: null, packageId: null },
+				requestHost,
+				fillSites: [{ part: 'header', name: 'authorization' }],
+			},
+		}),
+	).rejects.toBeInstanceOf(CredentialRequestRefusedError)
+	expect(valueReads).toEqual([])
 })
 
 test('a host the integration does not allow never reads or refreshes its token', async () => {

@@ -7,6 +7,8 @@ import {
 	secretTtlMs,
 } from '@kody-internal/shared/secret-expires-at.ts'
 import { bumpUsableCredentialsGeneration } from '#worker/credentials/credential-read-generation.ts'
+import { readCredentialInject } from '#worker/credentials/credential-fields.ts'
+import { UnsupportedCredentialInjectError } from '#worker/credentials/credential-request.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	type CredentialFillPlacement,
@@ -1613,14 +1615,19 @@ export async function findSecretForUse(
 		found: metadata,
 		storedName: found.entry.name,
 		injectJson: found.entry.inject_json,
-		readValue: async () => ({
-			...metadata,
-			value: await decryptSecretValue(
-				input.env,
-				found.entry.encrypted_value,
-				userSecretContext(input.userId),
-			),
-		}),
+		readValue: async () => {
+			if (!readCredentialInject(found.entry.inject_json)) {
+				throw new UnsupportedCredentialInjectError()
+			}
+			return {
+				...metadata,
+				value: await decryptSecretValue(
+					input.env,
+					found.entry.encrypted_value,
+					userSecretContext(input.userId),
+				),
+			}
+		},
 	}
 }
 

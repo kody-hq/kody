@@ -46,6 +46,7 @@ const refusalLabels: Record<LocalReadRefusalReason, string> = {
 	token_scope: 'The CLI token could not read secrets locally',
 	profile_grant: 'The profile was not allowed to read it locally',
 	unsupported_secret: 'Package secrets cannot be read locally',
+	unsupported_inject_profile: 'The approved request profile could not be read',
 	rate_limited: 'Too many reads in a minute',
 	provider_failed: 'The secret provider could not be reached',
 	other_secret_refused: 'Another secret in the same command was refused',

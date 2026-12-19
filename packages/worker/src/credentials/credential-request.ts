@@ -50,6 +50,16 @@ export class CredentialRequestRefusedError extends Error {
 	}
 }
 
+export class UnsupportedCredentialInjectError extends CredentialRequestRefusedError {
+	constructor() {
+		super(
+			'invalid_request',
+			'This credential has an unsupported inject profile.',
+		)
+		this.name = 'UnsupportedCredentialInjectError'
+	}
+}
+
 /**
  * The picked credential does not exist, is another kind, or the actor cannot
  * use it. One error for all three, so it does not reveal which.
