@@ -608,7 +608,7 @@ test('native raw read fetches only the target path, bounds oversized blobs befor
 	expect(fixture.objects.readBlob).toHaveBeenCalledTimes(blobCallsBeforeMisses)
 })
 
-test('native UI view matches buildPackageFilesView without reading unrelated blobs or fanning out tree RPCs', async () => {
+test('native UI view matches buildPackageFilesView with bounded tree reads and at most one blob', async () => {
 	vi.clearAllMocks()
 	const pngBytesLocal = Uint8Array.from([
 		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1,
@@ -664,7 +664,7 @@ test('native UI view matches buildPackageFilesView without reading unrelated blo
 				: 0
 		expect(fixture.objects.readBlob).toHaveBeenCalledTimes(expectedBlobReads)
 	}
-	expect(fixture.stats().maxInFlightTrees).toBe(1)
+	expect(fixture.stats().maxInFlightTrees).toBeLessThanOrEqual(6)
 	expect(mocks.fetch).not.toHaveBeenCalled()
 	expect(mocks.walk).not.toHaveBeenCalled()
 
@@ -764,6 +764,45 @@ test('workspace file previews follow one path and preserve file metadata and dir
 		}),
 	})
 	expect(fixture.stats().readTreeCalls).toBe(100)
+	expect(fixture.stats().maxInFlightTrees).toBe(6)
+})
+
+test('a failed listing settles in-flight directory reads before disposal and stops scheduling work', async () => {
+	const fixture = createNativeArtifactsFixture(
+		Array.from({ length: 14 }, (_, i) => ({
+			path: `dir-${i}/file.txt`,
+			data: 'text',
+		})),
+	)
+	mocks.resolveExistingArtifactSourceRepo.mockResolvedValue(fixture.repo)
+	const { readTree } = fixture.objects
+	const original = readTree.getMockImplementation()!
+	const pending = Promise.withResolvers<void>()
+	const started = Promise.withResolvers<void>()
+	readTree
+		.mockImplementationOnce(original)
+		.mockRejectedValueOnce(new Error('tree unavailable'))
+		.mockImplementationOnce(async (hash) => {
+			started.resolve()
+			await pending.promise
+			return original(hash)
+		})
+	const listing = readNativeArtifactFilesViewAtCommit({
+		env: {} as Env,
+		repoId: 'repo-1',
+		commit: treeCommit,
+		selectedPath: 'dir-1/file.txt',
+	})
+	await started.promise
+	await new Promise<void>((resolve) => setTimeout(resolve, 0))
+	expect(fixture.stats().disposeCalls).toBe(0)
+	pending.resolve()
+	await expect(listing).rejects.toThrow('tree unavailable')
+	expect(fixture.stats()).toMatchObject({
+		readTreeCalls: 7,
+		readBlobCalls: 0,
+		disposeCalls: 1,
+	})
 })
 
 test('native root README reads only the root tree and at most one blob', async () => {
@@ -936,7 +975,7 @@ test('synthetic multi-file fixture proves native reads avoid full-tree blob mate
 	expect(ui.kind === 'ok' && ui.view?.paths).toHaveLength(51)
 	expect(fixture.stats().readBlobCalls - blobsBeforeUi).toBe(1)
 	expect(fixture.stats().blobBytesRead - bytesBeforeUi).toBe(21)
-	expect(fixture.stats().maxInFlightTrees).toBe(1)
+	expect(fixture.stats().maxInFlightTrees).toBeLessThanOrEqual(6)
 })
 
 test('native explorer avoids copying binary and media bytes already classified by path and size', async () => {

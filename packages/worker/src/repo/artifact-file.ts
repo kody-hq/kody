@@ -8,6 +8,7 @@ import { collectArtifactPublishFiles } from './artifact-publish-source.ts'
 import { cloneExternalPublishWorkspace } from './external-publish-clone.ts'
 import { omitKodyIgnoredFiles } from './kodyignore.ts'
 import {
+	artifactListingEntries,
 	artifactTreeEntries,
 	readArtifactObject,
 	readPinnedArtifactCommit,
@@ -438,7 +439,7 @@ async function* previewEntries(
 	})) {
 		if (item.path !== selectedPath) continue
 		if (item.type === 'tree') {
-			yield* artifactTreeEntries(objects, commit, { recursive: true })
+			yield* artifactListingEntries(objects, commit)
 			return
 		}
 		yield item
@@ -469,7 +470,7 @@ export async function readNativeArtifactFilesViewAtCommit(input: {
 	const entries =
 		input.filePreviewOnly && selectedPath
 			? previewEntries(objects, pinned.commit, selectedPath)
-			: artifactTreeEntries(objects, pinned.commit, { recursive: true })
+			: artifactListingEntries(objects, pinned.commit)
 	for await (const item of entries) {
 		if (!isReadableArtifactBlobEntry(item)) continue
 		if (seen.has(item.path)) {
