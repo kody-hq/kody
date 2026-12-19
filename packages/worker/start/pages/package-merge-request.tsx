@@ -274,6 +274,10 @@ function PendingBranchRequestForm(props: {
 	)
 }
 
+const mergeRequestDateFormat = new Intl.DateTimeFormat('en-US', {
+	timeZone: 'UTC',
+})
+
 function MergeRequestListItem(props: {
 	request: PackageMergeRequestReviewData
 	href: string
@@ -295,7 +299,7 @@ function MergeRequestListItem(props: {
 			</div>
 			<p css={mutedTextCss}>
 				Opened by {props.request.requestedByLabel} ·{' '}
-				{new Date(props.request.createdAt).toLocaleDateString()}
+				{mergeRequestDateFormat.format(new Date(props.request.createdAt))}
 			</p>
 		</article>
 	)
