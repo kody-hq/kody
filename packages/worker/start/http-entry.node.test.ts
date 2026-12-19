@@ -1,3 +1,5 @@
+import { channel } from 'node:diagnostics_channel'
+import { workloadChannelName } from '#worker/usage/workload-trace.ts'
 import { expect, test, vi } from 'vitest'
 import { firstPartySecurityHeaders } from '../src/app/security-headers.ts'
 import { getEnv } from '../src/app/env.ts'
@@ -421,5 +423,36 @@ test('a mutation then a GET in the same browser reads the write; other browsers 
 		expect(d1.sessions).toEqual([])
 	} finally {
 		vi.unstubAllEnvs()
+	}
+})
+
+test('the document boundary records file redirects without consuming the response body', async () => {
+	const route = 'https://example.com/@sample/package/tree/main'
+	const markers = channel(workloadChannelName)
+	const messages: Array<unknown> = []
+	const record = (message: unknown) => {
+		messages.push(message)
+	}
+	markers.subscribe(record)
+	try {
+		const response = new Response('redirect', {
+			status: 302,
+			headers: { Location: '/login' },
+		})
+		const handle = createHttpRequestHandler(async () => response)
+		const rendered = await handle(new Request(route), createEnv())
+		expect(rendered.status).toBe(302)
+		expect(rendered.bodyUsed).toBe(false)
+		expect(await rendered.text()).toBe('redirect')
+		expect(messages[0]).toMatchObject({
+			workload: 'file_browse',
+			resourceOwnerId: null,
+		})
+		expect(messages.at(-1)).toMatchObject({
+			fileProgress: { fileSource: 'unresolved', headersMs: expect.any(Number) },
+		})
+		expect(JSON.stringify(messages)).not.toContain('sample')
+	} finally {
+		markers.unsubscribe(record)
 	}
 })

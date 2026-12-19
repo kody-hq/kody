@@ -4,6 +4,7 @@ import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
 import { deleteKvKeysByPrefix } from '#worker/kv-delete.ts'
+import { getRequestContext } from '#worker/request-context.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { observeCredentialNeedsD1 } from '#worker/credentials/credential-needs-d1-telemetry.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -1043,7 +1044,10 @@ export async function readPublishedSourceSnapshot(input: {
 	const stored = await readPublishedPayloadJson(
 		getBundleArtifactsKv(input.env),
 		key,
-		{ maxBytes: input.maxBytes },
+		{
+			maxBytes: input.maxBytes,
+			onChunked: getRequestContext()?.fileRequest?.chunked,
+		},
 	)
 	if (!stored || typeof stored !== 'object') return null
 	const snapshot = stored as PublishedSourceSnapshot

@@ -3,6 +3,7 @@ import * as Sentry from '@sentry/cloudflare'
 import { setAuthSessionSecret } from '../src/app/auth-session.ts'
 import { env as moduleEnv } from 'cloudflare:workers'
 import { getEnv } from '../src/app/env.ts'
+import { startFileRequest } from '#worker/usage/file-request-trace.ts'
 import { runWithRequestContext } from '../src/request-context.ts'
 import {
 	allowReplicaReads,
@@ -99,7 +100,9 @@ export function createHttpRequestHandler(renderDocument: RenderDocument) {
 						headers,
 					})
 				}
+				const trace = startFileRequest(request)
 				const document = await render()
+				trace?.headers()
 				const freshRead = await d1FreshReadSetCookie(request, bindings)
 				// An upgraded socket has immutable headers.
 				if (!freshRead || document.status === 101) return document
