@@ -94,7 +94,15 @@ export function followMutationOptions<
 				...keys.map((queryKey) =>
 					client.invalidateQueries({ queryKey, refetchType: 'all' }),
 				),
-				invalidatePageResources(client, scope.actor, ['loadPackage']),
+				invalidatePageResources(client, scope.actor, [
+					'loadPackage',
+					'loadPackageFiles',
+					'loadPackageMergeRequestReview',
+					'loadPackageCredentialsPage',
+					'loadPackageCollaborators',
+					'loadPackageAppConnectedPeople',
+					'loadPackageForks',
+				]),
 			])
 		},
 	}

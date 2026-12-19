@@ -264,7 +264,7 @@ async function loadPackageExportsAndPublishedVersion(input: {
 	}
 }
 
-async function resolveOwnerPendingCommit(input: {
+export async function resolveOwnerPendingCommit(input: {
 	env: Env
 	userId: string
 	source: Awaited<ReturnType<typeof getEntitySourceById>>

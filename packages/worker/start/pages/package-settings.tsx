@@ -5,19 +5,14 @@ import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { resolvePackageListIconUrl } from '#universal/identity-icon-urls.ts'
 import { useState, type ReactNode } from 'react'
 import type { CommunityDetailApiPayload } from '../community-types.ts'
-import { renderPackageRepoActions } from '../components/package-title-actions.tsx'
 import {
 	PackageRepoTabPanel,
-	renderPackageRepoChrome,
+	PackageRepoHeader,
 } from '../components/package-repo-nav.tsx'
 import {
 	detailArticleCss,
 	renderMissingListing,
 } from '../components/community-detail-sections.tsx'
-import {
-	getPackageTreeHref,
-	fallbackDefaultBranchName,
-} from '#universal/package-files.ts'
 import { AccountManagementMessage } from './account-management-components.tsx'
 import { AccountPackageOwnerDetails } from './account-package-owner-details.tsx'
 import { PackageWebhookSettings } from './package-webhook-settings.tsx'
@@ -75,35 +70,34 @@ export function PackageSettingsRoute({
 		return renderMissingListing('Not found', 'This package is not available.')
 	return (
 		<article css={detailArticleCss} data-testid="package-settings">
-			{renderPackageRepoChrome({
-				username,
-				kodyId,
-				isPrivate: ownerPackage.isPrivate,
-				isListed: ownerPackage.hasCommunityListing,
-				viewerIsOwner: data.viewerIsOwner,
-				viewerCanManage: data.viewerCanManage,
-				viewerCanManageAccess: data.viewerCanManageAccess,
-				viewerCanSeeConnectedPeople: data.viewerCanSeeConnectedPeople,
-				openMergeRequestCount: data.openMergeRequestCount,
-				active: 'settings',
-				actions: renderPackageRepoActions(data.repoActions ?? null),
-				filesHref: getPackageTreeHref({
-					username,
-					kodyId,
-					listingId: data.listing?.id ?? null,
-					ref: data.listing?.defaultBranch || fallbackDefaultBranchName,
-				}),
-				description: ownerPackage.description ?? '',
-				ownerProfilePublic: data.ownerProfilePublic,
-				iconUrl: resolvePackageListIconUrl({
-					username,
-					kodyId,
-					listingId: data.listing?.id ?? null,
-					listingIconCommit: null,
-					publishedCommit: ownerPackage.publishedCommit ?? null,
-				}),
-				iconName: kodyId,
-			})}
+			<PackageRepoHeader
+				username={username}
+				kodyId={kodyId}
+				isPrivate={ownerPackage.isPrivate}
+				isListed={Boolean(data.listing)}
+				hasPackage={data.hasPackage}
+				viewerIsOwner={data.viewerIsOwner}
+				viewerCanManage={data.viewerCanManage}
+				viewerCanManageAccess={data.viewerCanManageAccess}
+				viewerCanSeeConnectedPeople={data.viewerCanSeeConnectedPeople}
+				openMergeRequestCount={data.openMergeRequestCount}
+				active="settings"
+				repoActions={data.repoActions ?? null}
+				listingId={data.listing?.id}
+				defaultBranch={data.listing?.defaultBranch}
+				description={data.listing?.description ?? ownerPackage.description}
+				ownerProfilePublic={data.ownerProfilePublic}
+				iconUrl={
+					data.listing?.iconUrl ??
+					resolvePackageListIconUrl({
+						username,
+						kodyId,
+						listingId: null,
+						listingIconCommit: null,
+						publishedCommit: ownerPackage.publishedCommit ?? null,
+					})
+				}
+			/>
 			<PackageRepoTabPanel>
 				{message ? (
 					<AccountManagementMessage tone="error">

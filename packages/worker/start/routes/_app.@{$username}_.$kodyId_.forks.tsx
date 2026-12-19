@@ -12,8 +12,9 @@ export const Route = createFileRoute('/_app/@{$username}_/$kodyId_/forks')({
 		workspaceLayout: 'resource',
 		shell: { gutters: 'page' },
 	},
-	context: ({ params }) => ({
-		pageQueryInput: { username: params.username, kodyId: params.kodyId },
+	loaderDeps: ({ search }) => search,
+	context: ({ location, params }) => ({
+		pageQueryInput: { ...params, search: location.searchStr || undefined },
 	}),
 	loader: ({ context, preload }) =>
 		loadPageQuery(

@@ -38,6 +38,7 @@ export const loadPackageCollaborators = createServerFn({ method: 'GET' })
 					...data,
 					view: 'tab',
 					includeOpenMergeRequestCount: true,
+					includeRepoActions: true,
 				})
 				if (page.kind === 'no_access') {
 					const { packageNoAccessResult } =
@@ -61,10 +62,7 @@ export const loadPackageCollaborators = createServerFn({ method: 'GET' })
 				if (!result.data.ok) throw notFound()
 				const payload: PackageCollaboratorsLoaderData = {
 					ok: true,
-					shell: buildPackageRepoShell({
-						...page,
-						ownerPackage: page.ownerPackage,
-					}),
+					shell: await buildPackageRepoShell(page, env, request),
 					view: result.data,
 				}
 				return {

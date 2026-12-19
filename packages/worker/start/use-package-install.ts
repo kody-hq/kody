@@ -35,6 +35,7 @@ import {
 const resources = [
 	'loadPackage',
 	'loadPackageFiles',
+	'loadPackageForks',
 	'loadCommunity',
 	'loadProfile',
 	'loadOnboarding',

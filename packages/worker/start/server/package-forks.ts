@@ -3,18 +3,23 @@ import { notFound, redirect } from '@tanstack/react-router'
 import { packageAccessInput } from '#universal/package-access-mutations.ts'
 import type { PackageForksLoaderData } from '#universal/package-forks.ts'
 import { parseRouteInput } from './route-input.ts'
-import type { z } from 'zod'
+import { z } from 'zod'
+
+const packageForksInput = packageAccessInput.extend({
+	search: z.string().optional(),
+})
 
 export const loadPackageForks = createServerFn({ method: 'GET' })
-	.validator((data: z.input<typeof packageAccessInput>) =>
-		parseRouteInput(packageAccessInput, data),
+	.validator((data: z.input<typeof packageForksInput>) =>
+		parseRouteInput(packageForksInput, data),
 	)
 	.handler(async ({ data }) => {
 		const [
 			{ getRequest, setResponseHeader, setResponseStatus },
 			{ getStartRequestEnv },
 			{ readAuthenticatedAppUser },
-			{ loadPackagePage, packagePageIsPrivate },
+			{ loadPackagePage },
+			{ buildPackageRepoShell },
 			{ loadVisibleCommunityForks },
 			{ loadDocumentHead },
 		] = await Promise.all([
@@ -22,6 +27,7 @@ export const loadPackageForks = createServerFn({ method: 'GET' })
 			import('./request-env.ts'),
 			import('../../src/app/authenticated-user.ts'),
 			import('../../src/app/package-page.ts'),
+			import('../../src/app/package-repo-shell.ts'),
 			import('../../src/app/community-forks-data.ts'),
 			import('./document-head.ts'),
 		])
@@ -35,15 +41,20 @@ export const loadPackageForks = createServerFn({ method: 'GET' })
 			env,
 			request,
 			...data,
+			installOrg: new URLSearchParams(data.search).get('org')?.trim() || null,
 			view: 'tab',
 			includeOpenMergeRequestCount: true,
+			includeRepoActions: true,
 		})
 		if (page.kind === 'no_access') {
 			const { packageNoAccessResult } = await import('./package-no-access.ts')
 			return { ...packageNoAccessResult(page, href), payload: null }
 		}
 		if (page.kind === 'redirect')
-			throw redirect({ href: `${page.to}/forks`, statusCode: 302 })
+			throw redirect({
+				href: `${page.to}/forks${data.search ?? ''}`,
+				statusCode: 302,
+			})
 		if (page.kind === 'unauthorized') {
 			setResponseStatus(401)
 			return { kind: 'unauthorized' as const, payload: null }
@@ -53,37 +64,19 @@ export const loadPackageForks = createServerFn({ method: 'GET' })
 		const viewer = listing
 			? ((await readAuthenticatedAppUser(request, env))?.mcpUser ?? null)
 			: null
-		const { forks, total } = listing
-			? await loadVisibleCommunityForks({
-					env,
-					listingId: listing.id,
-					viewer,
-				})
-			: { forks: [], total: 0 }
+		const [{ forks, total }, shell] = await Promise.all([
+			listing
+				? loadVisibleCommunityForks({
+						env,
+						listingId: listing.id,
+						viewer,
+					})
+				: { forks: [], total: 0 },
+			buildPackageRepoShell(page, env, request),
+		])
 		const payload: PackageForksLoaderData = {
 			ok: true,
-			shell: {
-				username: page.username,
-				kodyId: page.kodyId,
-				name:
-					listing?.name ??
-					page.ownerPackage?.name ??
-					`@${page.username}/${page.kodyId}`,
-				description:
-					listing?.description ?? page.ownerPackage?.description ?? '',
-				isPrivate: packagePageIsPrivate(page),
-				isListed: Boolean(listing),
-				listingId: listing?.id ?? null,
-				listingIconUrl: listing?.iconUrl ?? null,
-				defaultBranch: listing?.defaultBranch ?? null,
-				publishedCommit: page.ownerPackage?.publishedCommit ?? null,
-				ownerProfilePublic: page.ownerProfilePublic,
-				viewerIsOwner: page.viewerIsOwner,
-				viewerCanManage: page.viewerCanManage,
-				viewerCanManageAccess: page.viewerCanManageAccess,
-				viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
-				openMergeRequestCount: page.openMergeRequestCount,
-			},
+			shell,
 			forks,
 			total,
 		}

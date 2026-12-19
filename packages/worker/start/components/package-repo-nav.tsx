@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 /** @jsxRuntime automatic */
 import { revealCurrentTab } from './reveal-current-tab.ts'
-import type { CSSProperties, ReactNode } from 'react'
+import { useContext, type CSSProperties, type ReactNode } from 'react'
 import { PackageCommands } from '../commands/package-commands.tsx'
 import { packageCollaboratorsHref } from '#universal/package-collaborators.ts'
 import { SiteLink } from './site-link.tsx'
@@ -11,7 +11,18 @@ import {
 	getPackageSettingsHref,
 	getPackageTreeHref,
 } from '#universal/package-files.ts'
-import type { PackageRepoShell } from '#universal/package-repo-shell.ts'
+import type { PackageRepoActions } from '#universal/package-repo-actions.ts'
+import { usePackageInstall } from '../use-package-install.ts'
+import {
+	PackageInstallContext,
+	renderPackageRepoActions,
+} from './package-title-actions.tsx'
+import { PackageFollowContext } from './package-follow-context.ts'
+import {
+	PackageFollowPanel,
+	PackageFollowProvider,
+} from './package-follow-panel.tsx'
+import { renderInstallStrip } from './community-detail-sections.tsx'
 import {
 	type PackageCredentialsTab,
 	packageCredentialsTabHref,
@@ -102,7 +113,7 @@ function renderPackageRepoNav(input: {
 					)}
 					data-testid="package-repo-nav-merge-requests"
 					aria-current={input.active === 'merge-requests' ? 'page' : undefined}
-					css={[underlineLinkTabCss, { gap: spacing.xs }]}
+					css={underlineLinkTabCss}
 				>
 					Merge requests
 					{openMergeRequestCount > 0 ? (
@@ -111,6 +122,7 @@ function renderPackageRepoNav(input: {
 							role="img"
 							aria-label={`${openMergeRequestCount} open merge request${openMergeRequestCount === 1 ? '' : 's'}`}
 							data-testid="package-open-merge-request-count"
+							css={{ marginInlineStart: spacing.xs }}
 						>
 							{openMergeRequestCount}
 						</Badge>
@@ -176,29 +188,7 @@ function renderPackageRepoNav(input: {
 	)
 }
 
-export function PackageRepoTabChrome({
-	shell,
-	active,
-	installOrg,
-}: {
-	shell: PackageRepoShell
-	active: PackageRepoNavActive
-	installOrg?: string | null
-}) {
-	return renderPackageRepoChrome({
-		...shell,
-		active,
-		installOrg,
-		filesHref: getPackageTreeHref({
-			username: shell.username,
-			kodyId: shell.kodyId,
-			listingId: shell.listingId,
-			ref: shell.defaultBranch ?? undefined,
-		}),
-	})
-}
-
-export function renderPackageRepoChrome(input: {
+type PackageRepoHeaderProps = {
 	username: string
 	kodyId: string
 	isPrivate: boolean
@@ -213,18 +203,56 @@ export function renderPackageRepoChrome(input: {
 	viewerCanSeeConnectedPeople?: boolean
 	openMergeRequestCount?: number
 	active: PackageRepoNavActive
-	filesHref: string
+	filesHref?: string
+	listingId?: string | null
+	defaultBranch?: string | null
 	description?: string
 	ownerProfilePublic?: boolean
 	iconUrl?: string | null
 	iconName?: string
 	iconTestId?: string
 	animate?: boolean
-	/** Labeled controls beside the title; status icons stay in the title. */
-	actions?: ReactNode
+	repoActions: PackageRepoActions | null
 	/** Picked install org (`?org=`), kept on tab and catalog links. */
 	installOrg?: string | null
-}) {
+}
+
+export function PackageRepoHeader(input: PackageRepoHeaderProps) {
+	const install = useContext(PackageInstallContext)
+	const follow = useContext(PackageFollowContext)
+	const header = install ? (
+		<PackageRepoChrome {...input} />
+	) : (
+		<PackageRepoChromeWithInstall {...input} />
+	)
+	if (follow || !input.repoActions?.follow) return header
+	return (
+		<PackageFollowProvider
+			username={input.username}
+			kodyId={input.kodyId}
+			follow={input.repoActions.follow}
+		>
+			{header}
+			<PackageFollowPanel />
+		</PackageFollowProvider>
+	)
+}
+
+function PackageRepoChromeWithInstall(input: PackageRepoHeaderProps) {
+	const install = usePackageInstall(input.repoActions?.fork ?? null)
+	return (
+		<PackageInstallContext.Provider value={install.context}>
+			<PackageRepoChrome
+				{...input}
+				installOrg={input.installOrg ?? install.org}
+			/>
+			{input.repoActions?.fork?.loggedIn ? renderInstallStrip(install) : null}
+		</PackageInstallContext.Provider>
+	)
+}
+
+function PackageRepoChrome(input: PackageRepoHeaderProps) {
+	const actions = renderPackageRepoActions(input.repoActions)
 	const backHref = input.viewerIsOwner
 		? orgResourcePath(input.username, 'repositories')
 		: withInstallOrg(routes.community.href(), input.installOrg)
@@ -245,7 +273,9 @@ export function renderPackageRepoChrome(input: {
 	const nav = renderPackageRepoNav({
 		username: input.username,
 		kodyId: input.kodyId,
-		filesHref: input.filesHref,
+		filesHref:
+			input.filesHref ??
+			getPackageTreeHref({ ...input, ref: input.defaultBranch ?? undefined }),
 		installOrg: input.installOrg,
 		viewerCanManage: input.viewerCanManage,
 		showCredentialTabs: input.viewerIsOwner && hasPackage,
@@ -305,12 +335,12 @@ export function renderPackageRepoChrome(input: {
 					{input.description}
 				</p>
 			) : null}
-			{input.actions ? (
+			{actions ? (
 				<div {...rise('3')} css={[navRowCss, narrowNavRowCss]}>
 					{nav}
 				</div>
 			) : null}
-			{input.actions ? (
+			{actions ? (
 				<div
 					{...rise('2')}
 					role="group"
@@ -318,12 +348,12 @@ export function renderPackageRepoChrome(input: {
 					data-testid="package-repo-actions"
 					css={actionsCss}
 				>
-					{input.actions}
+					{actions}
 				</div>
 			) : null}
 			<div
 				{...rise('3')}
-				css={[navRowCss, input.actions ? wideNavRowCss : undefined]}
+				css={[navRowCss, actions ? wideNavRowCss : undefined]}
 			>
 				{nav}
 			</div>

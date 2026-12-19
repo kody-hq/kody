@@ -1,6 +1,9 @@
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { loadAccountPackageDetail } from '#app/account-packages-data.ts'
+import {
+	loadAccountPackageDetail,
+	resolveOwnerPendingCommit,
+} from '#app/account-packages-data.ts'
 import { loadCommunityDetailData } from '#app/community-data.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -61,7 +64,13 @@ type PackageTabOwner = { repoId?: string | null } & Pick<
 	| 'lockedAt'
 	| 'hasCommunityListing'
 	| 'publishedCommit'
->
+> &
+	Partial<
+		Pick<
+			AccountPackageDetail,
+			'pendingCommit' | 'pendingCommitKnown' | 'listingNeedsRepublish'
+		>
+	>
 
 export type PackagePageAccess<OwnerPackage = AccountPackageDetail> =
 	| { kind: 'redirect'; to: string; shared: boolean }
@@ -213,6 +222,7 @@ type PackagePageInput = {
 	includeManagementDetails?: boolean
 	/** Include the badge count when rendering the repository tab row. */
 	includeOpenMergeRequestCount?: boolean
+	includeRepoActions?: boolean
 }
 
 async function loadPackagePageWithD1Retry(
@@ -246,7 +256,7 @@ export function loadPackagePage(
 	const tokenKey = input.viewerToken?.credential.id ?? ''
 	return memoizePerRequest({
 		request: input.request,
-		key: `package-page:${input.username}:${input.kodyId}:${viewerKey}:${tokenKey}:${input.installOrg ?? ''}:${input.view ?? 'detail'}:${input.includeManagementDetails !== false}:${input.includeOpenMergeRequestCount === true}`,
+		key: `package-page:${input.username}:${input.kodyId}:${viewerKey}:${tokenKey}:${input.installOrg ?? ''}:${input.view ?? 'detail'}:${input.includeManagementDetails !== false}:${input.includeOpenMergeRequestCount === true}:${input.includeRepoActions === true}`,
 		load: () =>
 			recordServerTiming(
 				'package-page',
@@ -449,7 +459,7 @@ async function loadPackagePageUncached(
 	if (
 		page.kind !== 'page' ||
 		!viewer ||
-		input.view ||
+		(input.view && !input.includeRepoActions) ||
 		page.viewerFollowing !== undefined
 	)
 		return page
@@ -626,6 +636,14 @@ async function resolvePackagePageForViewer(
 										userId: target.userId,
 									},
 								)
+								const pending =
+									input.includeRepoActions && viewerCanManage
+										? await resolveOwnerPendingCommit({
+												env: input.env,
+												userId: target.userId,
+												source,
+											})
+										: null
 								return {
 									id: pkg.id,
 									name: pkg.name,
@@ -637,6 +655,8 @@ async function resolvePackagePageForViewer(
 									hasCommunityListing: target.listingId !== null,
 									publishedCommit: source?.published_commit ?? null,
 									repoId: source?.repo_id ?? null,
+									pendingCommit: pending?.commit,
+									pendingCommitKnown: pending?.known,
 								} satisfies PackageTabOwner
 							},
 							input.request,
@@ -656,7 +676,7 @@ async function resolvePackagePageForViewer(
 							packageId,
 						})
 					: undefined,
-				!input.view && viewer
+				(!input.view || input.includeRepoActions) && viewer
 					? recordServerTiming(
 							'viewer-follow',
 							() =>

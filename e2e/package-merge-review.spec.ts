@@ -161,6 +161,25 @@ export default async function main(input) {
 			'settings',
 		]
 		const tabs = tabIds.map((id) => nav.getByTestId(`package-repo-nav-${id}`))
+		const follow = actions.getByTestId('package-follow-toggle')
+		const fork = actions.getByRole('button', { name: 'Fork', exact: true })
+		const panel = page.getByTestId('package-follow-panel')
+		const repoFont = await tabs[0]!.evaluate((link) => {
+			const { fontFamily, fontSize, fontWeight, lineHeight } =
+				getComputedStyle(link)
+			return { fontFamily, fontSize, fontWeight, lineHeight }
+		})
+		const expectSharedHeader = async () => {
+			await expect(chrome).toHaveCount(1)
+			await expect(follow).toHaveAccessibleName('Follow')
+			await expect(fork).toBeEnabled()
+			for (const tab of tabs) {
+				await expect(tab).toHaveCSS('font-family', repoFont.fontFamily)
+				await expect(tab).toHaveCSS('font-size', repoFont.fontSize)
+				await expect(tab).toHaveCSS('font-weight', repoFont.fontWeight)
+				await expect(tab).toHaveCSS('line-height', repoFont.lineHeight)
+			}
+		}
 		const positions = () =>
 			Promise.all(
 				[back, title, nav].map((locator) =>
@@ -177,6 +196,7 @@ export default async function main(input) {
 			await expect(tab).toHaveAttribute('aria-current', 'page')
 			await expect(nav.getByRole('link')).toHaveCount(tabs.length)
 			for (const sibling of tabs) await expect(sibling).toBeAttached()
+			await expectSharedHeader()
 			await expect(title).toContainText(kodyId)
 			await expect(back).toHaveText('← Repositories')
 			await expect(back).toHaveAttribute(
@@ -194,6 +214,21 @@ export default async function main(input) {
 				)
 				.toBeLessThanOrEqual(4)
 		}
+		await mergeRequestsTab.click()
+		await follow.click()
+		await expect(panel).toBeVisible()
+		await expect(page).toHaveURL(listHref)
+		await page.goto(`${repoHref}/forks`)
+		await expectSharedHeader()
+		await waitForClientHydration(page)
+		const forkRequest = page.waitForRequest((request) =>
+			requestHasMutationDataFields(request, {
+				username: user.username,
+				kodyId,
+			}),
+		)
+		await fork.click()
+		await forkRequest
 	} finally {
 		executeE2eD1Command(appFixture.replace('?', '0'))
 		await page.setViewportSize(originalViewport)
