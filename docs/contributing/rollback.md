@@ -359,17 +359,19 @@ put production in this state by restoring the starting Worker versions.
 
 The [inject write guards in #6532](https://github.com/kody-hq/kody/pull/6532)
 protect unreadable profiles from unrelated writes; they do not make those
-profiles usable on older releases. If any `endpoints` profiles exist, prefer
-Path B and retain the `endpoints` reader so those Keys remain usable.
+profiles usable on older releases. Once multi-endpoint support has shipped,
+prefer Path B and retain the `endpoints` reader, even if no such profiles exist
+when recovery starts.
 
 ## 4. Path B — forward fix via `main`
 
 For unsafe Path A, schema or DO forward-fixes, or keeping Git and live aligned.
 
-1. Open a revert or fix PR against `main`. If any saved Key profiles use
-   `endpoints`, do not ship a plain revert of multi-endpoint support. Fix
-   forward with a change that retains the `endpoints` reader, even if it reverts
-   other changes.
+1. Open a revert or fix PR against `main`. Once multi-endpoint support has
+   shipped, do not ship a plain revert that removes the `endpoints` reader, even
+   if there are no saved profiles using it. Owners can save new profiles while
+   the fix is being validated or deployed. Retain the reader so those Keys
+   remain usable.
 2. ✅ Validate must pass on the `main` push (the `npm run validate` gate; jobs
    time out at 10 to 15 minutes).
 3. 🚀 Deploy runs from that Validate. Wait for Validate success on the merge SHA
