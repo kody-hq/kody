@@ -80,8 +80,9 @@ function breakerScope(ownerId: OwnerId, actorId: string | null) {
 	return `${ownerId}:${actorId ?? '-'}`
 }
 
-function limitPercent(env: BreakerEnv) {
-	const raw = env.PACKAGE_APP_USAGE_BREAKER_LIMIT_PERCENT
+function limitPercent(
+	raw: BreakerEnv['PACKAGE_APP_USAGE_BREAKER_LIMIT_PERCENT'],
+) {
 	const n = typeof raw === 'string' ? Number(raw.trim()) : raw
 	return typeof n === 'number' && Number.isFinite(n) && n > 0
 		? n
@@ -116,22 +117,15 @@ function denialError(denial: StoredDenial) {
 	}
 }
 
-/** Usage relative to its limit, in percent; null when the denial has no amounts. */
-function usagePercent(denial: StoredDenial) {
-	switch (denial.kind) {
-		case 'compute':
-			return denial.details.limit > 0
-				? (denial.details.current / denial.details.limit) * 100
-				: null
-		case 'budget':
-			return denial.details.budgetMicroUsd > 0
-				? (denial.details.spentMicroUsd / denial.details.budgetMicroUsd) * 100
-				: null
-		default: {
-			const exhaustive: never = denial
-			throw new Error(`Unknown usage denial: ${String(exhaustive)}`)
-		}
-	}
+export function packageAppUsageReachesBreakerThreshold(
+	env: Pick<BreakerEnv, 'PACKAGE_APP_USAGE_BREAKER_LIMIT_PERCENT'>,
+	{ current, limit }: { current: number; limit: number },
+) {
+	return !(
+		limit > 0 &&
+		(current / limit) * 100 <
+			limitPercent(env.PACKAGE_APP_USAGE_BREAKER_LIMIT_PERCENT)
+	)
 }
 
 type CheckOutcome =
@@ -149,8 +143,14 @@ async function runCheck(
 	} catch (error) {
 		const denial = toStoredDenial(error)
 		if (!denial) return { kind: 'error', error }
-		const percent = usagePercent(denial)
-		if (percent !== null && percent < limitPercent(env)) {
+		const usage =
+			denial.kind === 'compute'
+				? denial.details
+				: {
+						current: denial.details.spentMicroUsd,
+						limit: denial.details.budgetMicroUsd,
+					}
+		if (!packageAppUsageReachesBreakerThreshold(env, usage)) {
 			return { kind: 'allow' }
 		}
 		return { kind: 'trip', denial, error }
