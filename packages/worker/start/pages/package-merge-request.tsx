@@ -25,7 +25,10 @@ import {
 import { SiteLink } from '../components/site-link.tsx'
 import { routes } from '#universal/routes.ts'
 import { withInstallOrg } from '#universal/community-search.ts'
-import { packageMergeRequestQuery } from '../package-merge-request-query.ts'
+import {
+	mergeMutationKey,
+	packageMergeRequestQuery,
+} from '../package-merge-request-query.ts'
 import {
 	AccountManagementShell,
 	AccountPageHeader,
@@ -79,10 +82,6 @@ function requestStatusLabel(request: PackageMergeRequestReviewData) {
 	if (request.status === 'rejected') return 'Rejected'
 	if (request.status === 'closed') return 'Closed'
 	return request.status === 'open' ? 'Open' : 'Merged'
-}
-
-function mergeMutationKey(packageId: string, requestId: string) {
-	return ['package-merge-request-merge', packageId, requestId] as const
 }
 
 function useInstallOrg() {

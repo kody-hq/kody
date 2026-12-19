@@ -1,12 +1,48 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { expect, test, vi } from 'vitest'
-import { invalidateWorkspaceOpenMergeRequests } from './package-merge-request-query.ts'
+import {
+	invalidateWorkspaceOpenMergeRequests,
+	mergeRequestListRefetchInterval,
+} from './package-merge-request-query.ts'
 import { createPageQuery, ensurePageQuery } from './page-query.ts'
 
 vi.mock('#start/server/package-merge-request-review', () => ({
 	loadPackageMergeRequestDiff: vi.fn(),
 	loadPackageMergeRequestReview: vi.fn(),
 }))
+
+test('polls a cached idle overview only for its own pending client merges', () => {
+	const interval = (pending: Array<string>) =>
+		mergeRequestListRefetchInterval(
+			'package-1',
+			[{ checkStatus: 'passed' }],
+			pending,
+		)
+	expect(interval(['package-2'])).toBe(false)
+	expect(interval(['package-2', 'package-1'])).toBe(5_000)
+	expect(interval([])).toBe(false)
+})
+
+test('polls for running server activity but not idle or empty overviews', () => {
+	expect(
+		mergeRequestListRefetchInterval('package-1', [{ merging: true }], []),
+	).toBe(5_000)
+	expect(
+		mergeRequestListRefetchInterval(
+			'package-1',
+			[{ checkStatus: 'running' }],
+			[],
+		),
+	).toBe(5_000)
+	expect(
+		mergeRequestListRefetchInterval(
+			'package-1',
+			[{ checkStatus: 'failed' }],
+			[],
+		),
+	).toBe(false)
+	expect(mergeRequestListRefetchInterval('package-1', [], [])).toBe(false)
+})
 
 test.each([true, false])(
 	'refreshes pending overview reads and invalidates only the matching workspace and actor (observed: %s)',
