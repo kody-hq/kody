@@ -334,6 +334,42 @@ test('meta platform feedback submission gates consent and isolates post-persiste
 	expect(logAuditEventSpy).not.toHaveBeenCalled()
 })
 
+test('meta platform feedback submission returns its acknowledgement when the quota read fails', async () => {
+	mockModule.submitPlatformFeedback.mockResolvedValue(openFeedback)
+	const quotaError = new Error('Quota unavailable')
+	mockModule.getPlatformFeedbackSubmissionQuota.mockRejectedValueOnce(
+		quotaError,
+	)
+	consoleError.mockImplementation(() => {})
+
+	await expect(
+		metaPlatformFeedbackSubmitCapability.handler(
+			{
+				category: 'friction',
+				summary: 'Setup is confusing',
+				details: 'The setup flow does not explain the next action.',
+				user_confirmed: true,
+			},
+			createCapabilityContext({
+				userId: ownerIdFromStored('user-1'),
+				executionOrigin: 'interactive',
+			}),
+		),
+	).resolves.toStrictEqual({
+		feedback_id: openFeedback.id,
+		status: 'open',
+		created_at: openFeedback.createdAt,
+	})
+	expect(mockModule.submitPlatformFeedback).toHaveBeenCalledTimes(1)
+	expect(mockModule.queueSend).toHaveBeenCalledExactlyOnceWith({
+		feedbackId: openFeedback.id,
+	})
+	expect(consoleError).toHaveBeenCalledExactlyOnceWith(
+		'platform-feedback-submission-quota-read-failed',
+		quotaError,
+	)
+})
+
 test('admin platform feedback capabilities enforce role access, redact lists, paginate, and audit', async () => {
 	await expect(
 		adminPlatformFeedbackListCapability.handler(

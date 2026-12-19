@@ -79,7 +79,7 @@ export const metaPlatformFeedbackSubmitCapability = defineDomainCapability(
 				status: z.literal('open'),
 				created_at: z.string(),
 			})
-			.merge(metaPlatformFeedbackSubmissionQuotaSchema),
+			.merge(metaPlatformFeedbackSubmissionQuotaSchema.partial()),
 		async handler(args, ctx) {
 			const user = requireMcpUser(ctx.callerContext)
 			if (ctx.callerContext.executionOrigin !== 'interactive') {
@@ -123,16 +123,23 @@ export const metaPlatformFeedbackSubmitCapability = defineDomainCapability(
 			} catch (error) {
 				console.error('platform-feedback-dispatch-enqueue-failed', error)
 			}
-			return {
+			const submission = {
 				feedback_id: feedback.id,
 				status: 'open' as const,
 				created_at: feedback.createdAt,
-				...formatMetaPlatformFeedbackSubmissionQuota(
-					await getPlatformFeedbackSubmissionQuota({
-						db: ctx.env.APP_DB,
-						submitterUserId: user.userId,
-					}),
-				),
+			}
+			try {
+				const quota = await getPlatformFeedbackSubmissionQuota({
+					db: ctx.env.APP_DB,
+					submitterUserId: user.userId,
+				})
+				return {
+					...submission,
+					...formatMetaPlatformFeedbackSubmissionQuota(quota),
+				}
+			} catch (error) {
+				console.error('platform-feedback-submission-quota-read-failed', error)
+				return submission
 			}
 		},
 	},
