@@ -87,8 +87,17 @@ export function ConsentWorkspaceDisclosure(props: {
 	return (
 		<details css={consentDisclosureCss}>
 			<summary>{props.summary}</summary>
+			<DedicatedConnectionHelp />
 			<ConsentWorkspaceList orgs={props.orgs} />
 		</details>
+	)
+}
+
+function DedicatedConnectionHelp() {
+	return (
+		<p css={descriptionCss}>
+			Connect separately with <code>/mcp?org=&lt;slug&gt;</code>.
+		</p>
 	)
 }
 
@@ -121,6 +130,7 @@ export function AllConsentWorkspaces(props: {
 				{props.excluded.length > 0 ? (
 					<div>
 						<p>Require a dedicated connection</p>
+						<DedicatedConnectionHelp />
 						<ConsentWorkspaceList orgs={props.excluded} />
 					</div>
 				) : null}
