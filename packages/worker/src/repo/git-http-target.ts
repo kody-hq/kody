@@ -11,7 +11,10 @@ import {
 import { resolvePackagePageUrl } from '#worker/community/package-url.ts'
 import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts'
 import { kodyPackageIdPattern } from '#worker/package-registry/types.ts'
-import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import {
+	loadOrgBindingForOrg,
+	loadOrgBindingsForSlugs,
+} from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { getEntitySourceByEntity } from '#worker/repo/entity-sources.ts'
 import { getUserRepoByName } from '#worker/repo/user-repos.ts'
@@ -74,8 +77,8 @@ export function parseGitCredentialRepoPath(path: string): {
  * there is no `?org=` on the git URL and the login org must not gate access.
  * Authz binds to the **resource owner's** org via membership or a live grant
  * (`loadOrgBindingForOrg(viewer, resourceOwnerId)`), plus the token's scopes.
- * A user-owned `setup-git` token (`org_binding: user`) must therefore open
- * every `@owner/name.git` the person can already access in any org.
+ * A user-owned token can access any eligible resource org that does not
+ * require a dedicated connection.
  */
 export async function resolveGitHttpTargetAccess(input: {
 	env: Env
@@ -256,11 +259,21 @@ async function loadScopedPackageAccess(
 	},
 ): Promise<EffectivePermissions | null> {
 	if (input.tokenOrgId && input.tokenOrgId !== input.ownerId) return null
-	const binding = await loadOrgBindingForOrg(
-		input.env.APP_DB,
-		input.viewer.userId,
-		input.ownerId,
-	)
+	const binding =
+		input.tokenOrgId === null
+			? (
+					await loadOrgBindingsForSlugs(
+						input.env.APP_DB,
+						input.viewer.userId,
+						[input.ownerId],
+						{ lookupById: true, excluded: new Set() },
+					)
+				).get(input.ownerId)
+			: await loadOrgBindingForOrg(
+					input.env.APP_DB,
+					input.viewer.userId,
+					input.ownerId,
+				)
 	if (!binding) return null
 	return computeEffectivePermissions({
 		env: input.env,
