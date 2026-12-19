@@ -7,6 +7,7 @@ import { capabilityProxyCpuBudgetEnforceFlagKey } from '#universal/feature-flags
 import {
 	defaultCapabilityProxyCpuBudgetLimitMs,
 	defaultCapabilityProxyCpuBudgetWindowMs,
+	type CapabilityProxyCpuCheck,
 } from '#worker/entitlements/capability-proxy-cpu-window.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import { isFeatureEnabledForAnonymousOrg } from '#worker/feature-flags/service.ts'
@@ -267,12 +268,14 @@ async function readDenyEntry(input: {
  * - Half-open (`retryAt` passed): one probe per isolate per org calls
  *   `UserMeter.checkCapabilityProxyCpuBudget`; clears KV on recovery, re-opens
  *   locally if still over budget, and fails open if `UserMeter` is unavailable.
+ *   After a recovery delete, a background check can restore a newer crossing.
  */
 export async function gateCapabilityProxyCpuBudget(input: {
 	env: BreakerEnv
 	orgId: string
 	route: CapabilityProxyCpuBudgetRoute
 	now?: number
+	waitUntil?: (work: Promise<unknown>) => void
 }): Promise<void> {
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (!kv || !input.orgId) return
@@ -312,23 +315,36 @@ export async function gateCapabilityProxyCpuBudget(input: {
 		return
 	}
 
+	function reportProbeFailure(error: unknown) {
+		console.warn('capability-proxy-cpu-budget-probe-failed', {
+			orgId: input.orgId,
+			route: input.route,
+			error: error instanceof Error ? error.message : String(error),
+		})
+	}
 	inFlightProbes.add(input.orgId)
 	try {
-		const status = await withDeadline(
-			{
-				label: 'UserMeter.checkCapabilityProxyCpuBudget',
-				timeoutMs: outboundTimeoutMs.durableObject,
-			},
-			() =>
-				userMeterRpc({
-					env: input.env as Pick<Env, 'USER_METER'>,
-					userId: input.orgId as OwnerId,
-				}).checkCapabilityProxyCpuBudget({
-					nowMs: now,
-					limitMs: capabilityProxyCpuBudgetLimitMs,
-					windowMs: capabilityProxyCpuBudgetWindowMs,
-				}),
-		)
+		const check = (
+			nowMs: number,
+			cacheRecovery: CapabilityProxyCpuCheck['cacheRecovery'],
+		) =>
+			withDeadline(
+				{
+					label: 'UserMeter.checkCapabilityProxyCpuBudget',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					userMeterRpc({
+						env: input.env as Pick<Env, 'USER_METER'>,
+						userId: input.orgId as OwnerId,
+					}).checkCapabilityProxyCpuBudget({
+						nowMs,
+						limitMs: capabilityProxyCpuBudgetLimitMs,
+						windowMs: capabilityProxyCpuBudgetWindowMs,
+						cacheRecovery,
+					}),
+			)
+		const status = await check(now, 'begin')
 
 		if (!status.exceeded) {
 			setBounded(isolateState, input.orgId, {
@@ -344,6 +360,31 @@ export async function gateCapabilityProxyCpuBudget(input: {
 					route: input.route,
 					error: error instanceof Error ? error.message : String(error),
 				})
+			}
+			const completed = status.cacheRecoveryId
+			if (completed) {
+				// Only a confirmed recovery needs this follow-up. Keep it off the
+				// request path and do not add another CPU sample.
+				const at = input.now ?? Date.now()
+				const reserveCacheWrite = canWriteCapabilityProxyCpuBudgetCache(
+					input.orgId,
+					at,
+				)
+				const restore = check(at, { completed, reserveCacheWrite }).then(
+					async (current) => {
+						if (current.exceeded && current.cacheWriteReserved === true) {
+							await openCapabilityProxyCpuBudgetBreaker({
+								env: input.env,
+								orgId: input.orgId,
+								cpuMsInWindow: current.cpuMsInWindow,
+								retryAfterMs: current.retryAfterMs,
+								now: at,
+							})
+						}
+					},
+				)
+				if (input.waitUntil) input.waitUntil(restore.catch(reportProbeFailure))
+				else await restore
 			}
 			return
 		}
@@ -376,11 +417,7 @@ export async function gateCapabilityProxyCpuBudget(input: {
 			throw error
 		}
 		// Fail open when UserMeter is unavailable or times out.
-		console.warn('capability-proxy-cpu-budget-probe-failed', {
-			orgId: input.orgId,
-			route: input.route,
-			error: error instanceof Error ? error.message : String(error),
-		})
+		reportProbeFailure(error)
 	} finally {
 		inFlightProbes.delete(input.orgId)
 	}

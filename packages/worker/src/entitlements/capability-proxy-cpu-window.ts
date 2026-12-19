@@ -14,6 +14,14 @@ const bucketDurationMs = 1_000
 // delivery jitter across writers. A dropped write can retry on a later sample.
 const cacheWriteSpacingMs = 2_000
 
+export type CapabilityProxyCpuCheck = {
+	nowMs: number
+	limitMs?: number
+	windowMs?: number
+	/** Only half-open probes that clear KV participate in recovery. */
+	cacheRecovery?: 'begin' | { completed: string; reserveCacheWrite: boolean }
+}
+
 export type CapabilityProxyCpuBudgetStatus = {
 	exceeded: boolean
 	cpuMsInWindow: number
@@ -23,11 +31,14 @@ export type CapabilityProxyCpuBudgetStatus = {
 	retryAfterMs: number
 	/** Only participating recorders receive this hint. Older meters omit it. */
 	cacheWriteReserved?: boolean
+	/** Acknowledge this recovery after the existing KV delete settles. */
+	cacheRecoveryId?: string
 }
 
 export class CapabilityProxyCpuWindow {
 	private readonly buckets = new Map<number, number>()
 	private nextCacheWriteMs = 0
+	private recovery?: { id: string; pending: number; expiresAt: number }
 
 	record(input: {
 		nowMs: number
@@ -59,23 +70,22 @@ export class CapabilityProxyCpuWindow {
 
 		const status = this.summarize(nowMs, limitMs, windowMs)
 		if (input.reserveCacheWrite && status.exceeded) {
-			// All writers for this org share the resident meter. Space reservations
-			// by receipt time because samples can arrive late or out of order.
-			const receivedAtMs = Date.now()
-			status.cacheWriteReserved =
-				recorded && receivedAtMs >= this.nextCacheWriteMs
-			if (status.cacheWriteReserved) {
-				this.nextCacheWriteMs = receivedAtMs + cacheWriteSpacingMs
-			}
+			status.cacheWriteReserved = recorded && this.reserveCacheWrite()
 		}
 		return status
 	}
 
-	check(input: {
-		nowMs: number
-		limitMs?: number
-		windowMs?: number
-	}): CapabilityProxyCpuBudgetStatus {
+	private reserveCacheWrite() {
+		// Space reservations by receipt time. Samples can arrive out of order.
+		const now = Date.now()
+		if (this.recovery && now >= this.recovery.expiresAt)
+			this.recovery = undefined
+		if (this.recovery || now < this.nextCacheWriteMs) return false
+		this.nextCacheWriteMs = now + cacheWriteSpacingMs
+		return true
+	}
+
+	check(input: CapabilityProxyCpuCheck): CapabilityProxyCpuBudgetStatus {
 		const nowMs = sanitizeTimestamp(input.nowMs)
 		const limitMs = sanitizePositive(
 			input.limitMs,
@@ -87,9 +97,38 @@ export class CapabilityProxyCpuWindow {
 		)
 		this.prune(nowMs, windowMs)
 		const status = this.summarize(nowMs, limitMs, windowMs)
-		// A recovered half-open probe clears the KV entry. Let a new crossing
-		// recreate it even when the previous reservation was very recent.
-		if (!status.exceeded) this.nextCacheWriteMs = 0
+		const recovery = input.cacheRecovery
+		if (recovery === 'begin' && !status.exceeded) {
+			// A crossing while an old delete is in flight must not spend a
+			// reservation on a write that the delete can immediately erase.
+			const now = Date.now()
+			if (!this.recovery || now >= this.recovery.expiresAt) {
+				this.recovery = {
+					id: crypto.randomUUID(),
+					pending: 0,
+					// A lost completion must not stall writes indefinitely.
+					expiresAt: now + cacheWriteSpacingMs,
+				}
+			}
+			this.recovery.pending++
+			status.cacheRecoveryId = this.recovery.id
+		} else if (
+			typeof recovery === 'object' &&
+			this.recovery?.id === recovery.completed
+		) {
+			// Only the last overlapping delete may restore the signal. An
+			// earlier generation cannot release a newer reservation.
+			if (--this.recovery.pending === 0) {
+				this.recovery = undefined
+				this.nextCacheWriteMs = 0
+				if (status.exceeded && recovery.reserveCacheWrite) {
+					status.cacheWriteReserved = this.reserveCacheWrite()
+				}
+			}
+		} else if (!recovery && !status.exceeded && !this.recovery) {
+			// Older half-open callers do not send a completion.
+			this.nextCacheWriteMs = 0
+		}
 		return status
 	}
 

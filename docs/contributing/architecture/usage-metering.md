@@ -93,12 +93,18 @@ measurement point. A request that sees an open breaker logs a would-limit event
 and continues. These observations can lag a crossing or miss it entirely. The
 per-org meter counts each positive CPU sample. For writers with KV, it reserves
 at most one cache update every two seconds across Worker instances while the
-meter stays resident and over budget. A half-open check that confirms recovery
-releases the reservation so a new crossing can recreate the entry. A writer with
-a pending write or active local cooldown leaves the reservation available for
-another Worker. Writers recheck local eligibility after the meter call. A later
-sample can retry a failed write. Older versions rely on the local checks alone
-during deployment. Meter eviction, network delays and KV visibility make this a
+meter stays resident and over budget. A writer with a pending write or active
+local cooldown leaves the reservation available for another Worker. Writers
+recheck local eligibility after the meter call. A later sample can retry a
+failed write.
+
+On a confirmed recovery the gate still deletes the old entry. Until that delete
+settles, the meter counts CPU and holds new writes for up to two seconds. One
+background check per participating recovery reports completion without adding
+CPU. After the last overlapping delete, it can restore the entry for a crossing
+that happened during cleanup. A lost completion cannot block the next eligible
+sample beyond the hold. Older versions rely on the local checks alone during
+deployment. Meter eviction, network delays and KV visibility make this a
 best-effort signal outside the customer CPU ledger.
 
 Activating refusals or changing the customer policy requires a separate

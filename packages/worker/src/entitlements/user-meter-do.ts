@@ -29,6 +29,7 @@ import {
 import {
 	CapabilityProxyCpuWindow,
 	type CapabilityProxyCpuBudgetStatus,
+	type CapabilityProxyCpuCheck,
 } from './capability-proxy-cpu-window.ts'
 import {
 	isDailyEntitlementResource,
@@ -1292,11 +1293,9 @@ class UserMeterBase extends DurableObject<Env> {
 	 * Read this org's rolling capability-proxy CPU window without adding CPU.
 	 * Used by the half-open circuit-breaker probe after cooldown expires.
 	 */
-	async checkCapabilityProxyCpuBudget(input: {
-		nowMs: number
-		limitMs?: number
-		windowMs?: number
-	}): Promise<CapabilityProxyCpuBudgetStatus> {
+	async checkCapabilityProxyCpuBudget(
+		input: CapabilityProxyCpuCheck,
+	): Promise<CapabilityProxyCpuBudgetStatus> {
 		return this.capabilityProxyCpuWindow.check(input)
 	}
 
@@ -2897,11 +2896,9 @@ export type UserMeterRpc = DurableObjectPitrRpc & {
 		reserveCacheWrite?: boolean
 	}) => Promise<CapabilityProxyCpuBudgetStatus>
 	/** Read the rolling capability-proxy CPU window without adding CPU. */
-	checkCapabilityProxyCpuBudget: (input: {
-		nowMs: number
-		limitMs?: number
-		windowMs?: number
-	}) => Promise<CapabilityProxyCpuBudgetStatus>
+	checkCapabilityProxyCpuBudget: (
+		input: CapabilityProxyCpuCheck,
+	) => Promise<CapabilityProxyCpuBudgetStatus>
 	/** Cold initialize authoritative state from a caller-provided physical byte count. */
 	initializeStorageBytes: (input: {
 		bytes: number

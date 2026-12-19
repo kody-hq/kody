@@ -475,3 +475,56 @@ test('pending and cooling writers leave cache reservations for a fresh isolate',
 	expect(points).toHaveLength(4)
 	expect(window.check({ nowMs: t + 2_700 }).cpuMsInWindow).toBe(5_003)
 })
+
+test('a new crossing survives an older recovery deleting its cache entry', async () => {
+	const t = 1_700_000_000_000
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+	const window = new CapabilityProxyCpuWindow()
+	const meter = createFakeUserMeter(
+		async (input) => window.record(input),
+		async (input) => window.check(input),
+	)
+	const { kv, store } = createFakeKv()
+	const orgId = 'org-one'
+	const key = capabilityProxyCpuBudgetKey(orgId)
+	const route = 'capability_proxy_call' as const
+	const env = {
+		USER_METER: meter.namespace,
+		BUNDLE_ARTIFACTS_KV: kv,
+		CAPABILITY_PROXY_CPU_BUDGET_MODE: 'shadow',
+	}
+	const record = (cpuTime: number) =>
+		recordCapabilityProxyCpu({
+			env,
+			orgId,
+			route,
+			event: { cpuTime, wallTime: cpuTime + 5, outcome: 'ok' },
+		})
+	const put = vi.spyOn(kv, 'put')
+	const remove = vi.spyOn(kv, 'delete').mockImplementationOnce(async (key) => {
+		// A new crossing reaches the shared meter before the old delete lands.
+		clock.mockReturnValue(t + 60_050)
+		await record(5_000)
+		store.delete(key)
+	})
+	await record(5_000)
+	clock.mockReturnValue(t + 60_000)
+	const pending: Array<Promise<unknown>> = []
+	await gateCapabilityProxyCpuBudget({
+		env,
+		orgId,
+		route,
+		waitUntil: (task) => pending.push(task),
+	})
+	expect(pending).toHaveLength(1)
+	await Promise.all(pending)
+	expect(store.has(key)).toBe(true)
+	clock.mockReturnValue(t + 60_100)
+	resetCapabilityProxyCpuBudgetIsolateState()
+	await record(1)
+
+	expect(remove).toHaveBeenCalledTimes(1)
+	expect(store.has(key)).toBe(true)
+	expect(put).toHaveBeenCalledTimes(2)
+	expect(window.check({ nowMs: t + 60_100 }).cpuMsInWindow).toBe(5_001)
+})

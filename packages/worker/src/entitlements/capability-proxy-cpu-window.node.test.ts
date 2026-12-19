@@ -112,3 +112,25 @@ test('previous callers and recorders without KV do not claim a cache update', ()
 		cacheWriteReserved: true,
 	})
 })
+
+test('a lost recovery completion expires and a late one cannot release a new reservation', () => {
+	const t = 1_700_000_000_000
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+	const window = new CapabilityProxyCpuWindow()
+	const { cacheRecoveryId } = window.check({ nowMs: t, cacheRecovery: 'begin' })
+	if (!cacheRecoveryId) throw new Error('Expected recovery id')
+	const sample = { nowMs: t, cpuMs: 5_000, reserveCacheWrite: true }
+	expect(window.record(sample).cacheWriteReserved).toBe(false)
+	clock.mockReturnValue(t + 2_000)
+	expect(window.record({ ...sample, cpuMs: 1 }).cacheWriteReserved).toBe(true)
+	expect(
+		window.check({
+			nowMs: t + 2_001,
+			cacheRecovery: { completed: cacheRecoveryId, reserveCacheWrite: true },
+		}),
+	).not.toHaveProperty('cacheWriteReserved')
+	expect(window.record({ ...sample, cpuMs: 1 })).toMatchObject({
+		cacheWriteReserved: false,
+		cpuMsInWindow: 5_002,
+	})
+})
