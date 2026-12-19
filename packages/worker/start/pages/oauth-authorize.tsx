@@ -916,12 +916,7 @@ export function OAuthAuthorizeRoute({
 		signedIn: isLoggedIn,
 		requiredOrgSlug,
 	})
-	const actionsDisabled =
-		(profileMode
-			? !selectedProfile
-			: specificWorkspaces
-				? validSelection.length === 0
-				: !allWorkspaces && orgField.kind === 'missing') ||
+	const denyDisabled =
 		interaction.status === 'signing_in' ||
 		oauthAuthorizeActionsDisabled({
 			hydrated,
@@ -930,6 +925,13 @@ export function OAuthAuthorizeRoute({
 			sessionLoading: isSessionLoading,
 			needsEmailVerification,
 		})
+	const actionsDisabled =
+		denyDisabled ||
+		(profileMode
+			? !selectedProfile
+			: specificWorkspaces
+				? validSelection.length === 0
+				: !allWorkspaces && orgField.kind === 'missing')
 	const resetClientDisabled =
 		Boolean(submittingDecision) || isSessionLoading || !isLoggedIn
 	const formReady = hydrated && status === 'ready' && !isSessionLoading
@@ -1376,7 +1378,7 @@ export function OAuthAuthorizeRoute({
 						</Button>
 						<Button
 							type="button"
-							disabled={actionsDisabled}
+							disabled={denyDisabled}
 							aria-label={oauthAuthorizeApproveAriaLabel({
 								hydrated,
 								label: 'Deny',

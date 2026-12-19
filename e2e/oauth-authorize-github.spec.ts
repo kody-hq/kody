@@ -194,6 +194,10 @@ VALUES
 			await captureWorkspaceConsent(page, 'oauth-consent-all-expanded')
 			await disclosure.click()
 			await page.getByRole('tab', { name: 'Specific workspaces' }).click()
+			await expect(page.getByRole('button', { name: 'Deny' })).toBeEnabled()
+			await expect(
+				page.getByRole('button', { name: /^Approve/ }),
+			).toBeDisabled()
 			const workspaceFilter = page.getByRole('searchbox', {
 				name: 'Filter workspaces',
 			})
@@ -212,6 +216,8 @@ VALUES
 			await captureWorkspaceConsent(page, 'oauth-specific-workspaces')
 		}
 		await page.getByRole('tab', { name: 'Agent profile' }).click()
+		await expect(page.getByRole('button', { name: 'Deny' })).toBeEnabled()
+		await expect(page.getByRole('button', { name: /^Approve/ })).toBeDisabled()
 		await expect(profiles).toHaveCount(3)
 		const filter = page.getByRole('searchbox', {
 			name: 'Find an agent profile',
