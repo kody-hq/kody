@@ -641,6 +641,23 @@ export async function listEnablementsForInstance(input: {
 	return (result.results ?? []).map(toRecord)
 }
 
+export async function areCronEnablementsOff(input: {
+	db: D1Database
+	orgId: string
+	jobId: string
+}): Promise<boolean> {
+	const row = await input.db
+		.prepare(
+			`SELECT 1 FROM enablements
+			 WHERE org_id = ? AND trigger_kind = 'cron' AND instance_id = ?
+			 GROUP BY instance_id
+			 HAVING COUNT(*) = SUM(state = 'off')`,
+		)
+		.bind(input.orgId, input.jobId)
+		.first()
+	return row !== null
+}
+
 /**
  * Orgs and packages, in any org, with a live subscription enablement of
  * `topic` turned on by one of `enablerUserIds`. Admin events find their

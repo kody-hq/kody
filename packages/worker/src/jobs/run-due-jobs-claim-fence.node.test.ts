@@ -16,6 +16,7 @@ import type * as RunRecordsServiceModule from '#worker/run-records/service.ts'
 import type * as EntitySources from '#worker/repo/entity-sources.ts'
 import type * as PackageRegistryRepo from '#worker/package-registry/repo.ts'
 import type * as OrgsRepo from '#worker/orgs/repo.ts'
+import type * as EnablementsRepo from '#worker/enablements/repo.ts'
 
 const withAccountWriteLease = vi.fn(
 	async (input: { write: () => Promise<unknown> }) => input.write(),
@@ -36,6 +37,7 @@ const finishRunRecord = vi.fn<typeof RunRecordsServiceModule.finishRunRecord>()
 const listRunRecords = vi.fn<typeof RunRecordsServiceModule.listRunRecords>()
 const getEntitySourceByIdForUser = vi.fn()
 const getSavedPackageById = vi.fn()
+const areCronEnablementsOff = vi.fn(async () => false)
 
 const enablementRun: EnablementRun = {
 	id: 'enablement-fenced',
@@ -59,6 +61,11 @@ vi.mock('./job-auto-disabled-notice.ts', () => ({
 
 vi.mock('#worker/enablements/run-gate.ts', () => ({
 	planEnablementRuns: () => planEnablementRuns(),
+}))
+
+vi.mock('#worker/enablements/repo.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof EnablementsRepo>()),
+	areCronEnablementsOff: () => areCronEnablementsOff(),
 }))
 
 vi.mock('#worker/orgs/repo.ts', async (importOriginal) => ({
@@ -656,6 +663,54 @@ test('a scheduled slot with only paused enablements names the pause in last_run_
 			}),
 		}),
 	)
+})
+
+test('a cron whose enablements are off advances without recording a run or error', async () => {
+	planEnablementRuns.mockResolvedValueOnce({ runs: [], skipped: [] })
+	areCronEnablementsOff.mockResolvedValueOnce(true)
+	claimRunRecord.mockClear()
+	getJobRunObservability.mockClear()
+	upsertJobRunObservability.mockClear()
+	finalizeClaimedJobRow.mockReset().mockResolvedValue(true)
+	renewClaimedJobRow.mockReset().mockResolvedValue(true)
+	retryClaimedJobRow.mockClear()
+
+	const job = createJobRecord({
+		id: 'package-job:pkg-fenced:reconcile-stripe-events',
+		schedule: { type: 'cron', expression: '17 */6 * * *' },
+		nextRunAt: '2026-07-30T18:17:00.000Z',
+		lastRunAt: '2026-07-30T12:17:00.000Z',
+		lastRunStatus: 'success',
+	})
+	const row = seedDueClaim(job)
+	await expect(
+		runDueJobsForUser({
+			env: { APP_DB: {}, RUN_LOG: {} } as Env,
+			userId: job.userId,
+			now,
+		}),
+	).resolves.toEqual({
+		dueJobCount: 1,
+		successCount: 0,
+		errorCount: 0,
+		jobOutcomes: [],
+	})
+	expect(finalizeClaimedJobRow).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			claimToken: expect.any(String),
+			scheduledFor: row.claimed_scheduled_for,
+			preserveLastRun: true,
+			job: {
+				...job,
+				updatedAt: now.toISOString(),
+				nextRunAt: '2026-07-31T00:17:00.000Z',
+			},
+		}),
+	)
+	expect(claimRunRecord).not.toHaveBeenCalled()
+	expect(getJobRunObservability).not.toHaveBeenCalled()
+	expect(upsertJobRunObservability).not.toHaveBeenCalled()
+	expect(retryClaimedJobRow).not.toHaveBeenCalled()
 })
 
 test('a no-enablement skip retries instead of advancing when RunLog upsert fails', async () => {
