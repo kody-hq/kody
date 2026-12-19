@@ -84,6 +84,11 @@ export async function saveSealedTokenSecret(
 		orgId,
 		name,
 	})
+	if (existing?.injectUnreadable) {
+		throw new McpCallerError(
+			'This credential has an unsupported inject profile. Save the sealed token under another name.',
+		)
+	}
 	if (input.loginExchange) {
 		return await saveSealedRefreshTokenLogin(ctx, {
 			...input,

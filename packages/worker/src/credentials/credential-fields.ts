@@ -373,37 +373,26 @@ export async function updateCredentialFields(input: {
 	/** Only secret_entries stores placement_origin (owner edit marker). */
 	const setsSecretPlacementOrigin =
 		setsPlacement && credential.kind === 'secret'
-	const sql = setsSecretPlacementOrigin
-		? `UPDATE ${fieldTables[credential.kind]} SET provider = ?, inject_json = ?, placement_json = ?, placement_origin = ?
-			WHERE id = ? AND deleted_at IS NULL`
-		: setsPlacement
-			? `UPDATE ${fieldTables[credential.kind]} SET provider = ?, inject_json = ?, placement_json = ?
-			WHERE id = ? AND deleted_at IS NULL`
-			: `UPDATE ${fieldTables[credential.kind]} SET provider = ?, inject_json = ?
-			WHERE id = ? AND deleted_at IS NULL`
-	const placementOrigin = input.placementOrigin ?? 'owner'
-	const statement = setsSecretPlacementOrigin
-		? input.db
-				.prepare(sql)
-				.bind(
-					provider,
-					JSON.stringify(inject),
-					serializeCredentialFillPlacement(placement),
-					placementOrigin,
-					credential.id,
-				)
-		: setsPlacement
-			? input.db
-					.prepare(sql)
-					.bind(
-						provider,
-						JSON.stringify(inject),
-						serializeCredentialFillPlacement(placement),
-						credential.id,
-					)
-			: input.db
-					.prepare(sql)
-					.bind(provider, JSON.stringify(inject), credential.id)
+	const columns = ['provider = ?']
+	const values: Array<string | null> = [provider]
+	if (input.update.inject !== undefined) {
+		columns.push('inject_json = ?')
+		values.push(JSON.stringify(inject))
+	}
+	if (setsPlacement) {
+		columns.push('placement_json = ?')
+		values.push(serializeCredentialFillPlacement(placement))
+	}
+	if (setsSecretPlacementOrigin) {
+		columns.push('placement_origin = ?')
+		values.push(input.placementOrigin ?? 'owner')
+	}
+	const statement = input.db
+		.prepare(
+			`UPDATE ${fieldTables[credential.kind]} SET ${columns.join(', ')}
+			WHERE id = ? AND deleted_at IS NULL`,
+		)
+		.bind(...values, credential.id)
 	const details: Record<string, unknown> = {
 		credentialKind: credential.kind,
 	}
@@ -472,6 +461,7 @@ export type StoredCredentialPlacement = {
 	loginExchange: z.infer<typeof loginExchangeSchema> | null
 	provider: string | null
 	inject: CredentialInject
+	injectUnreadable?: true
 	placement: CredentialFillPlacement | null
 }
 
@@ -509,13 +499,15 @@ export async function readStoredCredentialPlacement(input: {
 	const exchange = row.config_json
 		? loginExchangeSchema.safeParse(JSON.parse(row.config_json))
 		: null
+	const inject = readCredentialInject(row.inject_json)
 	return {
 		id: row.id,
 		kind: parseStoredKind(row.kind),
 		allowedHosts: hosts.success ? hosts.data : [],
 		loginExchange: exchange?.success ? exchange.data : null,
 		provider: row.provider,
-		inject: parseInject(row.inject_json),
+		inject: inject ?? defaultCredentialInject,
+		...(inject === null ? { injectUnreadable: true } : {}),
 		placement: readCredentialFillPlacement(row.placement_json),
 	}
 }

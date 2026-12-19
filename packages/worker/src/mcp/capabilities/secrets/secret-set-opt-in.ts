@@ -278,6 +278,11 @@ export async function planOptInCredentialFieldsForOrg(input: {
 		if (existingKind !== 'secret') allowedHosts = []
 	}
 	if (!touchesKind && !touchesFields) return { mode: 'none' }
+	if (existing?.injectUnreadable && inject === undefined) {
+		throw new McpCallerError(
+			'This credential has an unsupported inject profile. Review it on the credential page before changing its settings with a new value.',
+		)
+	}
 	const before = {
 		provider: existing?.provider ?? null,
 		inject: existing?.inject ?? defaultCredentialInject,

@@ -92,7 +92,7 @@ async function setup() {
 	const entry = async (name: string) =>
 		await db
 			.prepare(
-				`SELECT e.id, e.kind, e.allowed_hosts, e.placement_json, e.encrypted_value
+				`SELECT e.id, e.kind, e.allowed_hosts, e.placement_json, e.encrypted_value, e.inject_json
 				 FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
 				 WHERE b.user_id = ? AND b.scope = 'user' AND e.name = ? AND e.deleted_at IS NULL`,
 			)
@@ -103,6 +103,7 @@ async function setup() {
 				allowed_hosts: string
 				placement_json: string | null
 				encrypted_value: string
+				inject_json: string
 			}>()
 	const audits = async (action: string) => {
 		const { results } = await auditDb
@@ -261,6 +262,23 @@ test('re-linking an existing Key never widens its hosts, placement, or opt-ins',
 	await expect(
 		t.set({ name: 'plaidAccessToken', sealed_token: await t.exchange() }),
 	).rejects.toThrow(/may not fill a header or the body/)
+})
+
+test('re-linking refuses to overwrite a Key with an unreadable inject', async () => {
+	const t = await setup()
+	const name = 'exampleAccessToken'
+	await t.set({ name, sealed_token: await t.exchange() })
+	const row = (await t.entry(name))!
+	const injectJson = JSON.stringify({ kind: 'body', version: 999 })
+	await t.db
+		.prepare('UPDATE secret_entries SET inject_json = ? WHERE id = ?')
+		.bind(injectJson, row.id)
+		.run()
+
+	await expect(
+		t.set({ name, sealed_token: await t.exchange() }),
+	).rejects.toThrow('unsupported inject profile')
+	expect(await t.entry(name)).toEqual({ ...row, inject_json: injectJson })
 })
 
 test('a sealed token from another run, another account, or past its expiry is refused', async () => {
