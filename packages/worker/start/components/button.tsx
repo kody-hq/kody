@@ -1,10 +1,9 @@
 /** @jsxImportSource @emotion/react */
 import type { ComponentProps, JSX } from 'react'
 import { SiteLink } from './site-link.tsx'
-import {
-	getButtonCss,
-	type ButtonStyleOptions,
-} from '#universal/styles/style-primitives.ts'
+import type { ButtonStyleOptions } from '#universal/styles/style-primitives.ts'
+import { buttonStyles } from './tokenami-primitives.ts'
+import { tokenami, tokenamiProps } from './tokenami.ts'
 
 type ButtonElementProps = ButtonStyleOptions &
 	ComponentProps<'button'> & {
@@ -29,7 +28,10 @@ export function Button(props: ButtonElementProps): JSX.Element
 export function Button(props: ButtonProps) {
 	if (props.href !== undefined) {
 		const { variant, size, iconOnly, mobileFullWidth, ...linkProps } = props
-		const css = getButtonCss({ variant, size, iconOnly, mobileFullWidth })
+		const styling = tokenamiProps(
+			buttonStyles({ variant, size, iconOnly, mobileFullWidth }),
+			linkProps,
+		)
 		if (
 			linkProps.reloadDocument ||
 			(linkProps.download !== undefined && linkProps.download !== false)
@@ -37,12 +39,12 @@ export function Button(props: ButtonProps) {
 			const { reloadDocument, preload, resetScroll, children, ...anchorProps } =
 				linkProps
 			return (
-				<a data-button="" css={css} {...anchorProps}>
+				<a data-button="" {...anchorProps} {...styling}>
 					{children}
 				</a>
 			)
 		}
-		return <SiteLink data-button="" css={css} {...linkProps} />
+		return <SiteLink data-button="" {...linkProps} {...styling} />
 	}
 	const {
 		variant,
@@ -57,8 +59,11 @@ export function Button(props: ButtonProps) {
 	return (
 		<button
 			data-button=""
-			css={getButtonCss({ variant, size, iconOnly, mobileFullWidth })}
 			{...buttonProps}
+			{...tokenamiProps(
+				buttonStyles({ variant, size, iconOnly, mobileFullWidth }),
+				buttonProps,
+			)}
 			aria-busy={pending ? true : buttonProps['aria-busy']}
 			disabled={pending || buttonProps.disabled}
 		>
@@ -66,23 +71,25 @@ export function Button(props: ButtonProps) {
 				children
 			) : (
 				<span
-					css={{ display: 'inline-grid', placeItems: 'center', gap: 'inherit' }}
+					{...tokenami({
+						'--display': 'inline-grid',
+						'--place-items': 'center',
+						'--gap': 'inherit',
+					})}
 				>
 					<span
 						aria-hidden={pending || undefined}
-						css={{
-							...buttonLabelCss,
-							visibility: pending ? 'hidden' : undefined,
-						}}
+						{...tokenami(buttonLabelCss, {
+							'--visibility': pending ? 'hidden' : undefined,
+						})}
 					>
 						{children}
 					</span>
 					<span
 						aria-hidden={!pending || undefined}
-						css={{
-							...buttonLabelCss,
-							visibility: pending ? undefined : 'hidden',
-						}}
+						{...tokenami(buttonLabelCss, {
+							'--visibility': pending ? undefined : 'hidden',
+						})}
 					>
 						{pendingLabel}
 					</span>
@@ -93,8 +100,8 @@ export function Button(props: ButtonProps) {
 }
 
 const buttonLabelCss = {
-	gridArea: '1 / 1',
-	display: 'inline-flex',
-	gap: 'inherit',
-	alignItems: 'center',
-}
+	'--grid-area': '1 / 1',
+	'--display': 'inline-flex',
+	'--gap': 'inherit',
+	'--align-items': 'center',
+} as const

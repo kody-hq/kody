@@ -8,6 +8,7 @@
 		"jsx": "react-jsx",
 		"jsxImportSource": "@emotion/react",
 		"types": ["vite/client"],
+		"plugins": [{ "name": "tokenami" }],
 		"allowImportingTsExtensions": true,
 		"noEmit": true,
 		"skipLibCheck": true,
@@ -27,6 +28,7 @@
 		}
 	},
 	"include": [
+		"../../.tokenami/tokenami.env.d.ts",
 		"start/**/*.tsx",
 		"start/start.ts",
 		"start/components/**/*.ts",

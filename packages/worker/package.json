@@ -45,6 +45,7 @@
     "@tiptap/react": "^3.33.0",
     "@tiptap/starter-kit": "^3.33.0",
     "@tiptap/y-tiptap": "^3.2.0",
+    "@tokenami/css": "0.0.105",
     "@univerjs/core": "1.5.2",
     "@univerjs/engine-formula": "1.5.2",
     "@univerjs/sheets": "1.5.2",

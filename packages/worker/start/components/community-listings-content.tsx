@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { tokenami } from './tokenami.ts'
 import { mergeCss } from './merge-css.ts'
 import { SiteLink } from './site-link.tsx'
 /** @jsxRuntime automatic */
@@ -89,7 +90,7 @@ function renderCommunityBrowseToolbar(input: {
 }) {
 	if (!input.showCategoryNav && !input.showSort) return null
 	return (
-		<div css={browseToolbarCss}>
+		<div {...tokenami(browseToolbarCss)}>
 			{input.showCategoryNav ? (
 				<nav
 					aria-label="Filter public packages by category"
@@ -129,9 +130,9 @@ function renderCommunityBrowseToolbar(input: {
 				<nav
 					aria-label="Sort public packages"
 					data-testid="community-listings-sort"
-					css={sortToolbarCss}
+					{...tokenami(sortToolbarCss)}
 				>
-					<p css={sortHintCss}>{communitySortHint(input.sort)}</p>
+					<p {...tokenami(sortHintCss)}>{communitySortHint(input.sort)}</p>
 					<div role="group" aria-label="Sort order" css={sortGroupCss}>
 						<SiteLink
 							href={buildCommunityIndexHref({
@@ -183,23 +184,23 @@ function renderCommunityListingCard(
 			}
 			css={listingCardCss}
 		>
-			<div css={listingHeadCss}>
+			<div {...tokenami(listingHeadCss)}>
 				<CommunityListingIcon listing={listing} size="card" />
-				<div css={listingTitleBlockCss}>
-					<h2 css={listingNameCss}>
+				<div {...tokenami(listingTitleBlockCss)}>
+					<h2 {...tokenami(listingNameCss)}>
 						<SiteLink
 							href={
 								options?.installOrg
 									? `${href}?${new URLSearchParams({ org: options.installOrg })}`
 									: href
 							}
-							css={listingLinkCss}
+							{...tokenami(listingLinkCss)}
 						>
 							{renderCommunityListingName(listing.name)}
 						</SiteLink>
 					</h2>
 					{listing.trusted || listing.viewerInstall ? (
-						<span css={listingBadgeGroupCss}>
+						<span {...tokenami(listingBadgeGroupCss)}>
 							{listing.trusted ? (
 								<Badge
 									tone="accent"
@@ -216,13 +217,13 @@ function renderCommunityListingCard(
 				</div>
 			</div>
 			<p
-				css={listingDescriptionCss}
+				{...tokenami(listingDescriptionCss)}
 				data-testid={`community-listing-description-${listing.id}`}
 			>
 				{listing.description}
 			</p>
 			{listing.tags.length > 0 || options?.showCategory ? (
-				<ul aria-label="Tags" css={communityTagListCss}>
+				<ul aria-label="Tags" {...tokenami(communityTagListCss)}>
 					{options?.showCategory ? (
 						<li
 							data-testid={`community-listing-category-${listing.id}`}
@@ -238,7 +239,7 @@ function renderCommunityListingCard(
 					))}
 				</ul>
 			) : null}
-			<p css={statsCss}>
+			<p {...tokenami(statsCss)}>
 				{listing.ratingCount > 0 ? (
 					/*
 					 * Every other stat in this row says what it is
@@ -247,8 +248,8 @@ function renderCommunityListingCard(
 					 * announced as "black star 4.5 (12)". The glyph is
 					 * decorative and the numbers get a spoken label.
 					 */
-					<span css={ratingCss}>
-						<span aria-hidden="true" css={ratingStarCss}>
+					<span {...tokenami(ratingCss)}>
+						<span aria-hidden="true" {...tokenami(ratingStarCss)}>
 							★
 						</span>
 						<span css={visuallyHiddenCss}>
@@ -299,7 +300,7 @@ function renderCommunityListingGrid(
 	options?: { showCategory?: boolean; installOrg?: string | null },
 ) {
 	return (
-		<ul css={listingGridCss}>
+		<ul {...tokenami(listingGridCss)}>
 			{listings.map((listing, index) =>
 				renderCommunityListingCard(listing, index, options),
 			)}
@@ -385,7 +386,10 @@ export function CommunityListingsContent(props: CommunityListingsContentProps) {
 					createPromptOrg: props.createPromptOrg,
 				})
 			) : groups != null && groups.length > 0 ? (
-				<div data-testid="community-listings-overview" css={overviewCss}>
+				<div
+					data-testid="community-listings-overview"
+					{...tokenami(overviewCss)}
+				>
 					{groups.map((group) => {
 						const label = communityPackageCategoryCopy[group.category].label
 						const hasMore = group.total > group.listings.length
@@ -393,17 +397,17 @@ export function CommunityListingsContent(props: CommunityListingsContentProps) {
 							<section
 								key={group.category}
 								aria-labelledby={`community-category-${group.category}`}
-								css={overviewSectionCss}
+								{...tokenami(overviewSectionCss)}
 							>
-								<header css={overviewHeadCss}>
+								<header {...tokenami(overviewHeadCss)}>
 									<div>
 										<h2
 											id={`community-category-${group.category}`}
-											css={overviewTitleCss}
+											{...tokenami(overviewTitleCss)}
 										>
 											{label}
 										</h2>
-										<p css={overviewHintCss}>
+										<p {...tokenami(overviewHintCss)}>
 											{communityPackageCategoryCopy[group.category].description}
 										</p>
 									</div>
@@ -415,7 +419,7 @@ export function CommunityListingsContent(props: CommunityListingsContentProps) {
 												category: group.category,
 												installOrg,
 											})}
-											css={overviewSeeAllCss}
+											{...tokenami(overviewSeeAllCss)}
 										>
 											See all {label}
 										</SiteLink>
@@ -439,11 +443,11 @@ export function CommunityListingsContent(props: CommunityListingsContentProps) {
 /* ---------- styles ---------- */
 
 const browseToolbarCss = {
-	margin: `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.sm})) 0 0`,
-	display: 'flex',
-	flexDirection: 'column' as const,
-	gap: spacing.md,
-} satisfies CSSObject
+	'--margin': `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.sm})) 0 0`,
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': 'var(--spacing_md)',
+} as const
 
 const categoryNavCss = {
 	display: 'flex',
@@ -462,59 +466,59 @@ const categoryNavCss = {
 } satisfies CSSObject
 
 const sortToolbarCss = {
-	display: 'flex',
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: `${spacing.md} ${spacing.md}`,
-	flexWrap: 'wrap' as const,
-} satisfies CSSObject
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--gap': `${spacing.md} ${spacing.md}`,
+	'--flex-wrap': 'wrap',
+} as const
 
 const overviewCss = {
-	display: 'flex',
-	flexDirection: 'column' as const,
-	gap: `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
-	marginTop: spacing.md,
-} satisfies CSSObject
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
+	'--margin-top': 'var(--spacing_md)',
+} as const
 
 const overviewSectionCss = {
-	minWidth: 0,
-} satisfies CSSObject
+	'--min-width': '0',
+} as const
 
 const overviewHeadCss = {
-	display: 'flex',
-	alignItems: 'flex-end',
-	justifyContent: 'space-between',
-	gap: `${spacing.md} ${spacing.md}`,
-	flexWrap: 'wrap' as const,
-	marginBottom: spacing.md,
-} satisfies CSSObject
+	'--display': 'flex',
+	'--align-items': 'flex-end',
+	'--justify-content': 'space-between',
+	'--gap': `${spacing.md} ${spacing.md}`,
+	'--flex-wrap': 'wrap',
+	'--margin-bottom': 'var(--spacing_md)',
+} as const
 
 const overviewTitleCss = {
-	margin: 0,
-	fontSize: '1.15rem',
-	fontWeight: 720,
-	letterSpacing: '-0.014em',
-} satisfies CSSObject
+	'--margin': '0',
+	'--font-size': '1.15rem',
+	'--font-weight': '720',
+	'--letter-spacing': '-0.014em',
+} as const
 
 const overviewHintCss = {
-	margin: `${spacing.xs} 0 0`,
-	color: colors.textMuted,
-	fontSize: '0.88rem',
-} satisfies CSSObject
+	'--margin': `${spacing.xs} 0 0`,
+	'--color': 'var(--color_textMuted)',
+	'--font-size': '0.88rem',
+} as const
 
 const overviewSeeAllCss = {
-	color: colors.primaryText,
-	fontSize: '0.9rem',
-	fontWeight: 650,
-	textUnderlineOffset: '0.18em',
-	whiteSpace: 'nowrap' as const,
-} satisfies CSSObject
+	'--color': 'var(--color_primaryText)',
+	'--font-size': '0.9rem',
+	'--font-weight': '650',
+	'--text-underline-offset': '0.18em',
+	'--white-space': 'nowrap',
+} as const
 
 const sortHintCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: '0.88rem',
-} satisfies CSSObject
+	'--margin': '0',
+	'--color': 'var(--color_textMuted)',
+	'--font-size': '0.88rem',
+} as const
 
 const sortGroupCss = {
 	display: 'inline-flex',
@@ -548,13 +552,13 @@ const sortLinkCss = {
 } satisfies CSSObject
 
 const listingGridCss = {
-	listStyle: 'none',
-	margin: `${spacing.md} 0 0`,
-	padding: 0,
-	display: 'grid',
-	gridTemplateColumns: 'repeat(auto-fill, minmax(min(19rem, 100%), 1fr))',
-	gap: spacing.md,
-} satisfies CSSObject
+	'--list-style': 'none',
+	'--margin': `${spacing.md} 0 0`,
+	'--padding': '0',
+	'--display': 'grid',
+	'--grid-template-columns': 'repeat(auto-fill, minmax(min(19rem, 100%), 1fr))',
+	'--gap': 'var(--spacing_md)',
+} as const
 
 /* Surface card with green hover border + lift; whole card is the target via
    the stretched name link. Entrance reuses the shared `card-in` keyframes
@@ -574,91 +578,85 @@ const listingCardCss = mergeCss(getSurfaceCardCss({ interactive: true }), {
 })
 
 const listingHeadCss = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.sm,
-} satisfies CSSObject
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': 'var(--spacing_sm)',
+} as const
 
 const listingTitleBlockCss = {
-	minWidth: 0,
-	flex: 1,
-	display: 'flex',
-	flexDirection: 'column' as const,
-	gap: spacing.sm,
-} satisfies CSSObject
+	'--min-width': '0',
+	'--flex': '1',
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': 'var(--spacing_sm)',
+} as const
 
 const listingNameCss = {
-	margin: 0,
-	fontSize: '1.12rem',
-	fontWeight: 720,
-	letterSpacing: '-0.012em',
-	lineHeight: 1.2,
-	overflowWrap: 'anywhere' as const,
-	minWidth: 0,
-} satisfies CSSObject
+	'--margin': '0',
+	'--font-size': '1.12rem',
+	'--font-weight': '720',
+	'--letter-spacing': '-0.012em',
+	'--line-height': '1.2',
+	'--overflow-wrap': 'anywhere',
+	'--min-width': '0',
+} as const
 
 /* The whole card is the target; the link just names it. */
 const listingLinkCss = {
-	color: colors.text,
-	textDecoration: 'none',
-	transition: `color 140ms ${transitions.easeOut}`,
-	'&:hover': {
-		color: colors.primaryText,
-	},
-	'&::after': {
-		content: '""',
-		position: 'absolute' as const,
-		inset: 0,
-	},
-} satisfies CSSObject
+	'--color': 'var(--color_text)',
+	'--text-decoration': 'none',
+	'--transition': `color 140ms ${transitions.easeOut}`,
+	'--hover_color': 'var(--color_primaryText)',
+	'--after_content': '""',
+	'--after_position': 'absolute',
+	'--after_inset': '0',
+} as const
 
 const listingBadgeGroupCss = {
-	display: 'flex',
-	alignItems: 'center',
-	flexWrap: 'wrap' as const,
-	gap: spacing.xs,
-} satisfies CSSObject
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--spacing_xs)',
+} as const
 
 const listingDescriptionCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: '0.95rem',
-	lineHeight: 1.55,
-	textWrap: 'balance' as const,
-} satisfies CSSObject
+	'--margin': '0',
+	'--color': 'var(--color_textMuted)',
+	'--font-size': '0.95rem',
+	'--line-height': '1.55',
+	'--text-wrap': 'balance',
+} as const
 
 /* Hairline tag chips (`.pkg-tags`), shared with the detail head. */
 const communityTagListCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.xs,
-} satisfies CSSObject
+	'--list-style': 'none',
+	'--margin': '0',
+	'--padding': '0',
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--spacing_xs)',
+} as const
 
 const communityTagPillCss = getBadgeCss('neutral')
 
 /* Stats sit on the card floor, over a top hairline. */
 const statsCss = {
-	margin: 'auto 0 0',
-	paddingTop: spacing.md,
-	borderTop: `1px solid ${colors.border}`,
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: `${spacing.xs} ${spacing.md}`,
-	fontSize: '0.88rem',
-	color: colors.textMuted,
-	'& span': {
-		whiteSpace: 'nowrap' as const,
-	},
-} satisfies CSSObject
+	'--margin': 'auto 0 0',
+	'--padding-top': 'var(--spacing_md)',
+	'--border-top': `1px solid ${colors.border}`,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': `${spacing.xs} ${spacing.md}`,
+	'--font-size': '0.88rem',
+	'--color': 'var(--color_textMuted)',
+	'--span_white-space': 'nowrap',
+} as const
 
 const ratingCss = {
-	color: colors.text,
-	fontWeight: 600,
-} satisfies CSSObject
+	'--color': 'var(--color_text)',
+	'--font-weight': '600',
+} as const
 
 const ratingStarCss = {
-	color: colors.primaryText,
-} satisfies CSSObject
+	'--color': 'var(--color_primaryText)',
+} as const

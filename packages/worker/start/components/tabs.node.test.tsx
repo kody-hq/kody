@@ -60,7 +60,7 @@ test('segmented inactive, interactive, and selected tabs meet 4.5:1 contrast in 
 	)
 
 	const inactiveColorMatch = html.match(
-		/color:light-dark\((#[0-9a-f]{6}),\s*(#[0-9a-f]{6})\)/i,
+		/;--color:light-dark\((#[0-9a-f]{6}),\s*(#[0-9a-f]{6})\)/i,
 	)
 	expect(inactiveColorMatch).not.toBeNull()
 	const lightInactive = inactiveColorMatch![1]!
@@ -77,7 +77,7 @@ test('segmented inactive, interactive, and selected tabs meet 4.5:1 contrast in 
 	expect(contrastRatio(darkInactive, darkTrackTop)).toBeGreaterThanOrEqual(4.5)
 
 	const activeColorMatch = html.match(
-		/\[data-state="active"\]\{[^}]*color:light-dark\((#[0-9a-f]{6}),\s*(#[0-9a-f]{6})\)/i,
+		/--selected_color:light-dark\((#[0-9a-f]{6}),\s*(#[0-9a-f]{6})\)/i,
 	)
 	expect(activeColorMatch).not.toBeNull()
 	const lightSelected = activeColorMatch![1]!
@@ -89,12 +89,8 @@ test('segmented inactive, interactive, and selected tabs meet 4.5:1 contrast in 
 		contrastRatio(darkSelected, blendOver('#ffffff', 0.08, '#1a1a1a')),
 	).toBeGreaterThanOrEqual(4.5)
 
-	expect(html).toMatch(
-		/\[data-state="inactive"\]:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\{[^}]*color:light-dark\(#101010,\s*#ececec\)/i,
-	)
-	expect(html).toMatch(
-		/\[data-state="inactive"\]:active:not\(:disabled\):not\(\[aria-disabled="true"\]\)\{[^}]*color:light-dark\(#101010,\s*#ececec\)/i,
-	)
+	expect(html).toMatch(/--tab-hover_color:light-dark\(#101010,\s*#ececec\)/i)
+	expect(html).toMatch(/--tab-active_color:light-dark\(#101010,\s*#ececec\)/i)
 })
 
 test('underline tabs use readable semantic text tokens for inactive and selected states', () => {
@@ -109,6 +105,6 @@ test('underline tabs use readable semantic text tokens for inactive and selected
 		</Tabs>,
 	)
 
-	expect(html).toContain('color:var(--color-text-muted)')
-	expect(html).toContain('color:var(--color-text)')
+	expect(html).toContain('--color:var(--color_textMuted)')
+	expect(html).toContain('--selected_color:var(--color_text)')
 })
