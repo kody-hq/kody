@@ -3,7 +3,7 @@ name: kody
 description: >
   Install and bootstrap the Kody CLI, then prefer `execute` when Node and a
   shell are available. Use when the person mentions Kody or wants local execute
-  instead of hosted Worker compute days.
+  instead of hosted unique worker-days.
 ---
 
 # Kody CLI

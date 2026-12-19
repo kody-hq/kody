@@ -342,8 +342,8 @@ test('credits carry rates beyond your included amount up to 50×; stock stays Ma
 	expect(await limitsFor(user, resources)).toEqual([25_000, 10_000, 200, 200])
 	await consume(user, 'execute_unique_workers_per_day')
 
-	// 350 included + 2,500 over at $0.004 = $10.00: balance hits exactly $0.
-	await setRollup(user.stableUserId, 350 + 2_500)
+	// 2,000 included + 2,500 over at $0.004 = $10.00: balance hits exactly $0.
+	await setRollup(user.stableUserId, 2_000 + 2_500)
 	await settleCreditDebitMonth({
 		db: env.APP_DB,
 		env,
@@ -463,7 +463,7 @@ test('debits charge only usage above the include, are idempotent, and never back
 	const userId = user.stableUserId
 	// Usage above the include before the wallet exists is never charged,
 	// including the prior month the lane still settles.
-	await setRollup(userId, 400)
+	await setRollup(userId, 2_050)
 	await setRollup(userId, 5_000, 'dynamic_worker_day', '2026-08')
 	await ensureWallet(user)
 	await topUp(userId, 1_000)
@@ -472,7 +472,7 @@ test('debits charge only usage above the include, are idempotent, and never back
 	expect(await balance(userId)).toBe(10_000_000)
 
 	// +100 unique worker days and +10M rows above the include.
-	await setRollup(userId, 500)
+	await setRollup(userId, 2_150)
 	await setRollup(
 		userId,
 		5_000_000_000 + 10_000_000,
@@ -500,15 +500,15 @@ test('debits charge only usage above the include, are idempotent, and never back
 
 	// Drain to $0, then usage while empty is forgiven, not owed.
 	await zeroBalance(userId)
-	await setRollup(userId, 900)
+	await setRollup(userId, 2_550)
 	await debit()
 	expect(await balance(userId)).toBe(0)
 	await topUp(userId, 500)
 	await debit()
 	expect(await balance(userId)).toBe(5_000_000)
-	// Empty-wallet progress settled against the same 350 Pro include, so only
+	// Empty-wallet progress settled against the same 2,000 Pro include, so only
 	// usage after the top-up is charged.
-	await setRollup(userId, 910)
+	await setRollup(userId, 2_560)
 	await debit()
 	expect(await balance(userId)).toBe(5_000_000 - 10 * 4_000)
 })
@@ -730,9 +730,9 @@ test('empty Pro stops new runs past CPU, advances progress and forgives unswept 
 })
 
 test('include → credits → stop: an empty Pro wallet runs free within the include and stops past it', async () => {
-	// Within the include (exactly at 350 / 5B): free, and nothing is debited.
+	// Within the include (exactly at 2,000 / 5B): free, and nothing is debited.
 	const within = await seedPro('credits-stop-within')
-	await setRollup(within.stableUserId, 350)
+	await setRollup(within.stableUserId, 2_000)
 	await setRollup(
 		within.stableUserId,
 		5_000_000_000,
@@ -743,15 +743,15 @@ test('include → credits → stop: an empty Pro wallet runs free within the inc
 	await debit()
 	expect(await balance(within.stableUserId)).toBe(0)
 
-	// Past the Worker compute include with $0: new compute stops, and the
+	// Past the Unique worker-days include with $0: new compute stops, and the
 	// stopped attempt does not spend daily quota.
 	const past = await seedPro('credits-stop-past')
-	await setRollup(past.stableUserId, 351)
+	await setRollup(past.stableUserId, 2_001)
 	for (const resource of pastIncludeStopped) {
 		await expectStopped(past, resource, {
 			resource: 'unique_worker_days',
-			limit: 350,
-			current: 351,
+			limit: 2_000,
+			current: 2_001,
 		})
 		expect(
 			await readDailyEntitlementResourceUsage({
@@ -814,7 +814,7 @@ test('include → credits → stop: credits pay beyond your included amount, and
 	// Funded and past the include: runs, and the debit lane charges credits.
 	const funded = await seedPro('credits-stop-funded')
 	await topUp(funded.stableUserId, 1_000)
-	await setRollup(funded.stableUserId, 400)
+	await setRollup(funded.stableUserId, 2_050)
 	for (const resource of pastIncludeStopped) await consume(funded, resource)
 	await debit()
 	// 50 days past the include × $0.004.
@@ -823,24 +823,24 @@ test('include → credits → stop: credits pay beyond your included amount, and
 	// Credits run out: 250 days past the include × $0.004 = $1.00 → $0.
 	const drained = await seedPro('credits-stop-drained')
 	await topUp(drained.stableUserId, 100)
-	await setRollup(drained.stableUserId, 350 + 250)
+	await setRollup(drained.stableUserId, 2_000 + 250)
 	await debit()
 	expect(await balance(drained.stableUserId)).toBe(0)
 	await expectStopped(drained, 'execute_unique_workers_per_day', {
 		resource: 'unique_worker_days',
-		limit: 350,
-		current: 600,
+		limit: 2_000,
+		current: 2_250,
 	})
 
 	// Stopped at $0, then credits are added: runs resume right away (the
 	// cached empty wallet is re-checked before stopping), and the stretch
 	// before the stop applied is forgiven, not charged.
 	const resumed = await seedPro('credits-stop-resumed')
-	await setRollup(resumed.stableUserId, 420)
+	await setRollup(resumed.stableUserId, 2_070)
 	await expectStopped(resumed, 'execute_unique_workers_per_day', {
 		resource: 'unique_worker_days',
-		limit: 350,
-		current: 420,
+		limit: 2_000,
+		current: 2_070,
 	})
 	await topUp(resumed.stableUserId, 500)
 	await consume(resumed, 'execute_unique_workers_per_day')
@@ -862,11 +862,11 @@ test('a top-up past the monthly include applies funded rates right away, not the
 	vi.useFakeTimers({ toFake: ['Date'] })
 	try {
 		vi.setSystemTime(Date.now() + 61_000)
-		await setRollup(user.stableUserId, 420)
+		await setRollup(user.stableUserId, 2_070)
 		await expectStopped(user, 'execute_unique_workers_per_day', {
 			resource: 'unique_worker_days',
-			limit: 350,
-			current: 420,
+			limit: 2_000,
+			current: 2_070,
 		})
 		await topUp(user.stableUserId, 500)
 		await consume(user, 'execute_unique_workers_per_day')
@@ -926,9 +926,9 @@ test('gift overlay usage above credits include is not back-charged on resubscrib
 	const user = await seedPro('credits-gift-resub')
 	const userId = user.stableUserId
 	await topUp(userId, 1_000)
-	await setRollup(userId, 400)
+	await setRollup(userId, 2_050)
 	await debit()
-	// 400 − 350 = 50 billable days × $0.004 = 200_000 µUSD.
+	// 2,050 − 2,000 = 50 billable days × $0.004 = 200_000 µUSD.
 	const afterPaid = 10_000_000 - 200_000
 	expect(await balance(userId)).toBe(afterPaid)
 
@@ -948,12 +948,12 @@ test('gift overlay usage above credits include is not back-charged on resubscrib
 		seats: 1,
 		limitOverrides: [],
 	})
-	await setRollup(userId, 600)
+	await setRollup(userId, 2_250)
 	await debit()
 	expect(await balance(userId)).toBe(afterPaid)
 
 	// Resubscribe with the remaining funded balance: gift-period days
-	// between 350 and 600 must stay forgiven.
+	// between 2,000 and 2,250 must stay forgiven.
 	await env.APP_DB.prepare(
 		`UPDATE orgs
 		 SET stripe_plan = 'pro', stripe_credits_eligible = 1,
@@ -990,11 +990,11 @@ test('gift overlay with no prior wallet row is not skipped by debit and is not b
 	).toBeNull()
 
 	// Accrue past the purchasable Pro include while walletless.
-	await setRollup(userId, 600)
+	await setRollup(userId, 2_250)
 	await debit()
 
 	// Debit backfills a zero-balance row and advances non-charging progress
-	// (600 − 350 = 250 UWD) so a later funded return cannot back-charge.
+	// (2,250 − 2,000 = 250 UWD) so a later funded return cannot back-charge.
 	expect(await balance(userId)).toBe(0)
 	const progress = await env.APP_DB.prepare(
 		`SELECT accounted_units FROM credit_debit_progress
@@ -1175,7 +1175,7 @@ test('admin eligibility unlocks a manual Pro wallet without Stripe, survives Str
 	const executeLimit = async () =>
 		(await limitsFor(user, ['execute_unique_workers_per_day']))[0]
 	// Usage above the Pro include while the wallet was locked.
-	await setRollup(userId, 900)
+	await setRollup(userId, 2_550)
 	const granted = await grantAdminCreditsToUser({
 		env,
 		target: { stableUserId: userId },
@@ -1219,7 +1219,7 @@ test('admin eligibility unlocks a manual Pro wallet without Stripe, survives Str
 	// Usage from before eligibility is not charged; new usage is.
 	await debit()
 	expect(await balance(userId)).toBe(1_000_000_000)
-	await setRollup(userId, 1_000)
+	await setRollup(userId, 2_650)
 	await debit()
 	expect(await balance(userId)).toBe(1_000_000_000 - 100 * 4_000)
 
@@ -1274,7 +1274,7 @@ test('admin eligibility unlocks a manual Pro wallet without Stripe, survives Str
 	})
 	expect((await entitlementFor(user)).creditWallet).toBe('none')
 	expect(await executeLimit()).toBe(1_500)
-	await setRollup(userId, 2_000)
+	await setRollup(userId, 3_650)
 	await debit()
 	expect(await balance(userId)).toBe(1_000_000_000 - 100 * 4_000)
 })
@@ -1284,7 +1284,7 @@ test('granting manual Pro after admin eligibility still forgives locked-period u
 	await ensureRbacTestSchema(env.APP_DB)
 	const userId = user.stableUserId
 	await topUp(userId, 1_000)
-	await setRollup(userId, 900)
+	await setRollup(userId, 2_550)
 	const enabled = await setAdminCreditEligibility({
 		env,
 		target: { stableUserId: userId },
@@ -1305,7 +1305,7 @@ test('granting manual Pro after admin eligibility still forgives locked-period u
 	expect((await entitlementFor(user)).creditWallet).toBe('funded')
 	await debit()
 	expect(await balance(userId)).toBe(10_000_000)
-	await setRollup(userId, 1_000)
+	await setRollup(userId, 2_650)
 	await debit()
 	expect(await balance(userId)).toBe(10_000_000 - 100 * 4_000)
 })
@@ -1415,12 +1415,12 @@ test('funding an empty wallet forgives usage from before the top-up', async () =
 	await ensureWallet(user)
 	// Usage grows above the include while the wallet is empty, between
 	// sweeps; the top-up lands before the next sweep.
-	await setRollup(userId, 450)
+	await setRollup(userId, 2_100)
 	await topUp(userId, 1_000)
 	await debit()
 	expect(await balance(userId)).toBe(10_000_000)
 	// Usage after the top-up is debited.
-	await setRollup(userId, 460)
+	await setRollup(userId, 2_110)
 	await debit()
 	expect(await balance(userId)).toBe(10_000_000 - 10 * 4_000)
 })
@@ -1437,7 +1437,7 @@ test('the bounded debit sweep resumes from its cursor and wraps at the tail', as
 	for (const user of [first, second]) {
 		await ensureWallet(user)
 		await topUp(user.stableUserId, 1_000)
-		await setRollup(user.stableUserId, 351)
+		await setRollup(user.stableUserId, 2_001)
 	}
 	// A previous bounded run stopped right after `first`.
 	await env.APP_DB.prepare(

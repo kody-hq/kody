@@ -222,7 +222,7 @@ test('purchasable Pro has Max stock always; empty wallet keeps the full Pro incl
 	})
 	expect(belowFree).toEqual([])
 	expect(empty.minJobIntervalMs).toBe(15 * 60 * 1000)
-	expect(empty.maxUniqueWorkerDaysPerMonth).toBe(350)
+	expect(empty.maxUniqueWorkerDaysPerMonth).toBe(2_000)
 	expect(empty.maxDurableObjectRowsReadPerMonth).toBe(5_000_000_000)
 
 	// Retired $49 Pro keeps its own table.
@@ -238,7 +238,7 @@ test('purchasable Pro has Max stock always; empty wallet keeps the full Pro incl
 		maxJobRunsPerDay: 40_000,
 		maxAutomationInvocationsPerDay: 200_000,
 		minJobIntervalMs: 15 * 60 * 1000,
-		maxUniqueWorkerDaysPerMonth: 350,
+		maxUniqueWorkerDaysPerMonth: 2_000,
 		maxDurableObjectRowsReadPerMonth: 5_000_000_000,
 	})
 	expect(

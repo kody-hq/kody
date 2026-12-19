@@ -74,7 +74,8 @@ const entitlementGroupLabels: Record<
 const entitlementGroupNotes: Partial<
 	Record<AccountUsageEntitlementConsumption['group'], string>
 > = {
-	monthly: 'Included Worker compute, rows read and CPU time this UTC month.',
+	monthly:
+		'Included unique worker-days, rows read and CPU time this UTC month.',
 	daily:
 		'Daily counters reset at UTC midnight. Execute and outbound fetches also have a this-week cap (UTC Monday–Sunday). High daily headroom for bursts; weekly total keeps it sustainable.',
 }
@@ -400,7 +401,7 @@ export function AccountUsagePage({
 			<AccountPageHeader
 				entity="usage"
 				title="Usage"
-				description="Activity, included compute, plan limits, and credits: what counts and how close you are."
+				description="Activity, monthly includes, plan limits, and credits: what counts and how close you are."
 				currentHref={currentHref}
 			/>
 

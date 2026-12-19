@@ -1456,8 +1456,8 @@ test('past-include stop messages round-trip', () => {
 	const workerCompute = new ComputeOverageLimitError({
 		resource: 'unique_worker_days',
 		plan: 'pro',
-		limit: 350,
-		current: 412,
+		limit: 2_000,
+		current: 2_062,
 		creditsStatus: 'add_credits',
 	})
 	expect(parseComputeOverageLimitMessage(workerCompute.message)).toEqual(

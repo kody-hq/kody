@@ -1,5 +1,5 @@
 /**
- * Monthly Worker compute, Rows read and CPU time include math and
+ * Monthly unique worker-days, Rows read and CPU time include math and
  * the credits guidance shown next to those meters. Includes live on
  * {@link resolvePlanLimits}; debit rates on `credits.ts`.
  *
@@ -73,14 +73,14 @@ export function isCustomerFacingComputeMeter(
 }
 
 export const computeOverageWarningResourceLabels = {
-	unique_worker_days: 'Worker compute',
+	unique_worker_days: 'Unique worker-days',
 	durable_object_rows_read: 'Rows read',
 	customer_code_cpu_ms: 'CPU time (ms)',
 } as const satisfies Record<ComputeOverageWarningResource, string>
 
-/** Unit nouns for counts ("350 worker-compute days", "5,000,000,000 rows read"). */
+/** Unit nouns for counts ("2,000 unique worker-days", "5,000,000,000 rows read"). */
 export const computeOverageUnitLabels = {
-	unique_worker_days: 'worker-compute days',
+	unique_worker_days: 'unique worker-days',
 	durable_object_rows_read: 'rows read',
 	customer_code_cpu_ms: 'CPU-ms',
 } as const satisfies Record<ComputeOverageWarningResource, string>
@@ -93,9 +93,8 @@ export type ComputeOverageResourceVisibility = {
 }
 
 /**
- * Plain-language copy for account usage UI, `usageGet`, warning emails,
- * and compute-include denials. Keep factual and terse. Avoid Cloudflare
- * “unique worker day” / UWD jargon on customer surfaces.
+ * Plain-language copy for account usage UI, `usageGet` and compute-include
+ * denials. Keep factual and terse.
  */
 export const computeOverageResourceVisibility = {
 	unique_worker_days: {

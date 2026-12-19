@@ -49,7 +49,7 @@ function overage(
 		meters: [
 			{
 				resource: 'unique_worker_days',
-				label: 'Worker compute',
+				label: 'Unique worker-days',
 				whatCounts: 'Counts each distinct worker once per UTC day.',
 				howToReduce: 'Keep package code stable.',
 				current: 45,
@@ -213,7 +213,7 @@ async function renderUsagePage(
 
 const overHundredPercent = /\b(?:1(?:0[1-9]|[1-9]\d)|[2-9]\d\d|\d{4,})%/
 
-test('Free usage page: activity and execute caps lead; Worker compute is informational, never a mega-%', async () => {
+test('Free usage page: activity and execute caps lead; Unique worker-days is informational, never a mega-%', async () => {
 	const freeOverage = overage({
 		creditWallet: 'none',
 		creditsStatus: 'switch_to_pro',
@@ -233,7 +233,7 @@ test('Free usage page: activity and execute caps lead; Worker compute is informa
 	expect(text).toContain('Code executions')
 	expect(text).toContain('Free is limited by daily and weekly execute caps')
 	expect(text).toContain('Behind the scenes')
-	expect(text).toContain('517 worker-compute days this month')
+	expect(text).toContain('517 unique worker-days this month')
 	expect(text).toContain('Informational · never charged on Free')
 	expect(html).not.toContain('data-included-compute-bar')
 	expect(html).not.toContain('data-credits-alarm')
@@ -247,13 +247,13 @@ test('Pro usage page past include matches credits: capped bar, dollars on credit
 	const fundedOverage = overage({
 		creditWallet: 'funded',
 		creditsStatus: 'debiting_credits',
-		creditsCostMicroUsd: 173_672_000,
+		creditsCostMicroUsd: 167_072_000,
 	})
 	fundedOverage.meters[0] = {
 		...fundedOverage.meters[0]!,
 		current: 43_768,
-		include: 350,
-		percentOfLimit: 43_768 / 350,
+		include: 2_000,
+		percentOfLimit: 43_768 / 2_000,
 		overEightyPercent: true,
 		creditsStatus: 'debiting_credits',
 	}
@@ -265,10 +265,10 @@ test('Pro usage page past include matches credits: capped bar, dollars on credit
 			canBuyCredits: true,
 		}),
 	)
-	expect(text).toContain('Included compute')
+	expect(text).toContain('Monthly includes')
 	expect(html).toContain('data-included-compute-bar="100"')
-	expect(text).toContain('Include used · $173.67 on credits')
-	expect(text).toContain('43,768 of 350 worker-compute days included')
+	expect(text).toContain('Include used · $167.07 on credits')
+	expect(text).toContain('43,768 of 2,000 unique worker-days included')
 	expect(html).not.toContain('data-credits-alarm')
 	expect(text).not.toMatch(overHundredPercent)
 })

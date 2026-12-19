@@ -389,18 +389,18 @@ function stubEnv(stamps?: Parameters<typeof createStubDb>[0]) {
 }
 
 test.each([
-	{ name: 'under the include', usage: 349, balance: 0 },
-	{ name: 'at the include', usage: 350, balance: 0 },
-	{ name: 'over the include with credits', usage: 351, balance: 1_000_000 },
+	{ name: 'under the include', usage: 1_999, balance: 0 },
+	{ name: 'at the include', usage: 2_000, balance: 0 },
+	{ name: 'over the include with credits', usage: 2_001, balance: 1_000_000 },
 	{
 		name: 'over the include without credits',
-		usage: 351,
+		usage: 2_001,
 		balance: 0,
-		title: 'Worker compute monthly include used up',
+		title: 'Unique worker-days monthly include used up',
 	},
 	{
 		name: 'over the include without credits or saved apps',
-		usage: 351,
+		usage: 2_001,
 		balance: 0,
 		hasApp: false,
 	},
@@ -428,13 +428,13 @@ test.each([
 	},
 	{
 		name: 'below the configured app pause threshold',
-		usage: 351,
+		usage: 2_001,
 		balance: 0,
 		appThreshold: '110',
 	},
 	{
 		name: 'over the include without billing access',
-		usage: 351,
+		usage: 2_001,
 		balance: 0,
 		mayReadBilling: false,
 	},

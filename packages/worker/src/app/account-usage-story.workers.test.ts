@@ -139,7 +139,7 @@ test('usage story and Credits section on real D1: Free calm, funded Pro on credi
 	})
 	await setRollups(empty.stableUserId, {
 		execute: 900,
-		dynamic_worker_day: 400,
+		dynamic_worker_day: 2_050,
 	})
 	await applyCreditPayment({
 		db: env.APP_DB,
@@ -184,11 +184,11 @@ test('usage story and Credits section on real D1: Free calm, funded Pro on credi
 	])
 	expect(fundedData?.includedCompute[0]).toMatchObject({
 		current: 43_768,
-		include: 350,
+		include: 2_000,
 		barPercent: 100,
 		tone: 'calm',
-		onCreditsMicroUsd: 173_672_000,
-		status: 'Include used · $173.67 on credits',
+		onCreditsMicroUsd: 167_072_000,
+		status: 'Include used · $167.07 on credits',
 	})
 
 	const emptyData = await loadStoryAndCredits(empty.id)

@@ -61,7 +61,7 @@ const usageLines = [
 	'                      Content-Type). Redirects stay manual, and',
 	'                      --contains also sees Location.',
 	'                      Examples:',
-	'                      GET /pricing --dump --contains Worker compute',
+	'                      GET /pricing --dump --contains Unique worker-days',
 	'                      GET /account/export.json is a metadata manifest;',
 	'                      do not --contains user data there. Verify rows with',
 	'                      MCP accountExportSection via control-kody execute.',

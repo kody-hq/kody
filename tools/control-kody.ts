@@ -161,7 +161,7 @@ const usageLines = [
 	'preview forwards its flags to preview:manual-test (--pr, --request, --check).',
 	'A `--` separator is optional. Example: preview --pr 42 --check /account',
 	"--request specs take request's --dump/--contains at the end, e.g.",
-	"  preview --pr 42 --request 'GET /pricing --dump --contains Worker compute'",
+	"  preview --pr 42 --request 'GET /pricing --dump --contains Unique worker-days'",
 	'',
 	'browse reuses the seed cookie from login/preview and injects it into',
 	'Playwright Chromium (same addCookies pattern as e2e/playwright-utils.ts).',

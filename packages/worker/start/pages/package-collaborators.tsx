@@ -825,7 +825,7 @@ export function PackageCollaboratorsRoute({
 									Who pays: when someone outside this organization opens this
 									package's app, their own org pays for the metered work their
 									visits cause (storage reads, outbound fetches, email). This
-									org keeps paying the app's Worker compute.
+									org keeps paying the app's unique worker-days.
 								</p>
 							) : null}
 							{view.collaborators.length === 0 ? (

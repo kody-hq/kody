@@ -1613,11 +1613,11 @@ samples. The monthly meter uses the runtime measurement for each invocation.
 
 [ADR 0095](../contributing/decisions/0095-cross-org-package-app-visits-bill-the-visitor-org.md):
 
-| Visitor                                                    | Metered work (request CPU, storage reads, fetch, capability calls, email) | Worker compute (the app's Dynamic Worker day) |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------- |
-| Member of the owning org (any role)                        | Owning org                                                                | Owning org                                    |
-| Someone outside the org with a grant, on an internal app   | **Their own personal org**                                                | Owning org                                    |
-| Anyone on an internet-visible app (anonymous or signed in) | Owning org                                                                | Owning org                                    |
+| Visitor                                                    | Metered work (request CPU, storage reads, fetch, capability calls, email) | Unique worker-days (the app's Dynamic Worker day) |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------- |
+| Member of the owning org (any role)                        | Owning org                                                                | Owning org                                        |
+| Someone outside the org with a grant, on an internal app   | **Their own personal org**                                                | Owning org                                        |
+| Anyone on an internet-visible app (anonymous or signed in) | Owning org                                                                | Owning org                                        |
 
 - If the visitor's personal org cannot be found, the owning org pays.
 - The visiting org's usage page lists the app as shared by its owner; its usage

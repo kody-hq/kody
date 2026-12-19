@@ -207,7 +207,7 @@ function AdHocConnectionList({
 		<section data-where-it-went-adhoc-connections>
 			<p css={descriptionCss}>
 				Ad hoc workers started by each connection since{' '}
-				{formatDayLabel(connections.sinceDay)} (Worker compute units, inside and
+				{formatDayLabel(connections.sinceDay)} (unique worker-days, inside and
 				beyond your included amount):
 			</p>
 			<ul css={{ margin: 0, paddingLeft: spacing.lg }}>
@@ -306,7 +306,7 @@ function PackageVisitorsTable({
 				<p css={descriptionCss} data-visitors-billed-elsewhere>
 					Visitors marked "their org pays" came from another organization. Their
 					org pays for the metered work their visits cause, so those units carry
-					no credits here. You still pay the app's Worker compute.
+					no credits here. You still pay the app's unique worker-days.
 				</p>
 			) : null}
 			<RecordTable

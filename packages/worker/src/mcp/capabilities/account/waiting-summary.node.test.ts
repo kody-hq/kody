@@ -203,7 +203,7 @@ test.each([
 		sqlite
 			.prepare(
 				`INSERT INTO usage_rollups (user_id, metric, month, event_count)
-			 VALUES (?, 'dynamic_worker_day', ?, 351)`,
+			 VALUES (?, 'dynamic_worker_day', ?, 2001)`,
 			)
 			.run(orgId, utcMonthKey())
 		const result = await waitingSummaryCapability.handler(

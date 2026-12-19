@@ -10,7 +10,7 @@ const usageCreditsSectionHref = '#credits'
  *    past-include usage reads as dollars on credits, never a percentage.
  * 3. Alarms only fire when the wallet or access is actually at risk.
  *
- * Free never sees Worker compute as pressure: execute caps are its limit,
+ * Free never sees Unique worker-days as pressure: execute caps are its limit,
  * and past-include usage never charges or stops a Free account.
  */
 import {
@@ -56,7 +56,7 @@ export type AccountActivity = {
 
 /** Packages and triggers nudge shown next to activity and included compute. */
 export const warmWorkNudge =
-	'Packages and triggers keep work warm and reuse the same worker, so the same useful work uses fewer Worker compute days than one-off runs.'
+	'Packages and triggers keep work warm and reuse the same worker, so the same useful work uses fewer unique worker-days than one-off runs.'
 
 export function toAccountActivity(input: {
 	month: string

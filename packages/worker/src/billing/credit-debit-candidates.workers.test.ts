@@ -157,11 +157,11 @@ async function balance(ownerId: string) {
 
 /** One funded day past the Pro include, then a second run that must not charge again. */
 async function expectSettledOnce(ownerId: string, startingBalance: number) {
-	await setRollup(ownerId, 351)
+	await setRollup(ownerId, 2_001)
 	// This local sample has full coverage but no identified subject.
 	await env.APP_DB.prepare(`INSERT INTO usage_attribution_daily
 		(user_id,day,package_id,meter,units)
-		VALUES (?, '2026-09-01','pkg','unique_worker_days',351)`)
+		VALUES (?, '2026-09-01','pkg','unique_worker_days',2001)`)
 		.bind(ownerId)
 		.run()
 	await rewindDebitCursor()
@@ -188,14 +188,14 @@ test('local settlement keeps the last member spend until the daily rows cover ea
 		await runCreditDebits({ env, now })
 		return (await meter.getBudgetSpend({ month })).users
 	}
-	await setRollup(id, 351)
+	await setRollup(id, 2_001)
 	const seed = env.APP_DB.prepare(`INSERT INTO usage_attribution_daily
 		(user_id,day,package_id,meter,units,actor_user_id)
 		VALUES (?, ?, 'pkg','unique_worker_days',?,?)`)
-	await seed.bind(id, '2026-09-01', 351, 'alice').run()
+	await seed.bind(id, '2026-09-01', 2_001, 'alice').run()
 	expect(await settle()).toEqual({ alice: 4_000 })
 	// The local rollup write committed but the attribution write failed.
-	await setRollup(id, 352)
+	await setRollup(id, 2_002)
 	expect(await settle()).toEqual({ alice: 4_000 })
 	expect(await balance(id)).toBe(start - 8_000)
 	await env.APP_DB.prepare(
@@ -205,7 +205,7 @@ test('local settlement keeps the last member spend until the daily rows cover ea
 		.run()
 	expect(await settle()).toEqual({ alice: 4_000 })
 	// A covered row with no identity belongs only to the org.
-	await seed.bind(id, '2026-09-01', 351, 'alice').run()
+	await seed.bind(id, '2026-09-01', 2_001, 'alice').run()
 	await seed.bind(id, '2026-09-02', 1, null).run()
 	expect(await settle()).toEqual({ alice: 4_000, [id]: 4_000 })
 	expect(await balance(id)).toBe(start - 8_000)
@@ -241,7 +241,7 @@ test('a team org wallet with no matching user is settled once, including budget 
 
 	const starting = await fund(orgId)
 	const deletedStarting = await fund(deletedOrgId)
-	await setRollup(deletedOrgId, 351)
+	await setRollup(deletedOrgId, 2_001)
 	const candidates = await candidatesFor(orgId)
 	expect(candidates).toHaveLength(1)
 	expect(await candidatesFor(deletedOrgId)).toEqual([])
@@ -447,7 +447,7 @@ async function checkForgivenCpuReplay(sameHour: boolean) {
 		...base,
 		meter: 'unique_worker_days' as const,
 		actorUserId: 'worker-days',
-		units: 351,
+		units: 2_001,
 	}
 	// One forgiven worker day must receive no share of the CPU debit.
 	await setRollup(id, days.units)

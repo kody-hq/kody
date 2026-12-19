@@ -3838,7 +3838,7 @@ export type OrgCreditsLoaderData = {
 /**
  * One credit-debit meter in the usage page's Credits section (rate card +
  * this-period usage). Same meter path as included compute. Customer labels
- * only (Worker compute / Rows read / CPU time) — never UWD / Max jargon.
+ * only (Unique worker-days / Rows read / CPU time).
  */
 export type AccountCreditsDebitMeter = {
 	meter: string
