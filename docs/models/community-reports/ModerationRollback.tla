@@ -1,7 +1,7 @@
 ------------------------------ MODULE ModerationRollback ------------------------------
-(* A new package tries to claim a URL held by an active listing whose
-   source was removed. The publish fails. The listing can be delisted by
-   report review at any point, including between release and rollback. *)
+(* A package tries to claim a URL held by an active listing whose saved
+   package is gone. The publish fails. Report review can delist the
+   listing before release or between release and rollback. *)
 CONSTANTS CheckRelease, CheckPending, CheckResolved
 VARIABLES status, report, owner, stale, revived
 vars == <<status,report,owner,stale,revived>>

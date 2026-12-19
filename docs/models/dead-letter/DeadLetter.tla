@@ -1,7 +1,8 @@
 ------------------------------ MODULE DeadLetter ------------------------------
 (* adminDeadLetterQueueReplay has claimed a message. One concurrent
-   ack or purge can run while sending. After expiry a second replay may
-   take over. Settle models a failed send or a successful redelivery. *)
+   ack or purge can run while a claim is fresh. Takeover combines expiry
+   and a second claim. FinishOne models the original send failing;
+   FinishTwo models the replacement send succeeding. *)
 EXTENDS Naturals
 CONSTANTS FenceAck, FilterPurge, MatchOwner
 VARIABLES row, first, second, cleanup

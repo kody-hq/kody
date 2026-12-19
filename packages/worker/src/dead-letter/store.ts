@@ -207,9 +207,9 @@ export async function getParkedDeadLetterMessage(
 }
 
 /**
- * Claims a parked message for replay so two concurrent replays cannot both
- * resend it. A claim older than `staleClaimMs` (a replay that crashed between
- * send and delete) can be taken over.
+ * Claims a parked message for replay or takes over a claim older than
+ * `staleClaimMs`. Expiry permits a retry even if the first send succeeded
+ * without deleting the row or is still in flight.
  */
 export async function claimDeadLetterMessageForReplay(
 	db: D1Database,

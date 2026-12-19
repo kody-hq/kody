@@ -60,28 +60,28 @@ environment assumptions and the events each example admits.
 
 ## UI flows
 
-| Machine                        | Scope | Example                                                   | Ordering or state                                                                      |
-| ------------------------------ | ----- | --------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `ui.submission_gate`           | Model | [CreateSubmission](./ui-feedback/CreateSubmission.tla)    | Two submissions before the next render                                                 |
-| `admin_codemods.ui_run`        | Model | [CodemodPage](./codemod-page/CodemodPage.tla)             | Stale page completion and user cancellation                                            |
-| `avatar.ui_crop`               | Model | [AvatarPreview](./ui-feedback/AvatarPreview.tla)          | Preview replacement during decode and retry after a prepare error                      |
-| `clipboard.ui_feedback`        | Model | [ValueReceipt](./ui-feedback/ValueReceipt.tla)            | Clipboard promise or feedback timer after a value change                               |
-| `connect_oauth.device_poll`    | Model | [DeviceReply](./ui-feedback/DeviceReply.tla)              | A final status after a countdown can replace an error until reset and restart          |
-| `connect_oauth.step`           | Model | [ConnectView](./ui-feedback/ConnectView.tla)              | A completed receipt survives a late return to the connect step until explicit setup    |
-| `connect_oauth.operation`      | Model | [ConnectView](./ui-feedback/ConnectView.tla)              | Double-clicks and a prior completion while an operation is busy                        |
-| `desktop.setup_operation`      | Model | [Onboarding](./desktop-runner/Onboarding.tla)             | Bridge completion after a runner change                                                |
-| `desktop.setup_step`           | Model | [Onboarding](./desktop-runner/Onboarding.tla)             | Resuming an interrupted setup                                                          |
-| `email_verification.feedback`  | Model | [VerificationHint](./ui-feedback/VerificationHint.tla)    | Exclusive check and resend operations, feedback reset and empty results                |
-| `landing_testimonials.pointer` | Model | [PointerLoss](./ui-feedback/PointerLoss.tla)              | Pointer capture ends mid-gesture                                                       |
-| `login.form`                   | Model | [FormRetry](./ui-feedback/FormRetry.tla)                  | Duplicate retry during form submission and late error feedback                         |
-| `oauth_consent.interaction`    | Model | [PageReturn](./ui-feedback/PageReturn.tla)                | Browser navigation restores the controls. A delayed error belongs to the earlier view. |
-| `passkey.registration_ui`      | Model | [PromptLifetime](./ui-feedback/PromptLifetime.tla)        | Display one browser prompt and release its spinner on the matching completion          |
-| `password_reset.form`          | Model | [FormRetry](./ui-feedback/FormRetry.tla)                  | An older form response arrives while a retry is in progress                            |
-| `package_publish.ui_checks`    | Model | [ValueReceipt](./ui-feedback/ValueReceipt.tla)            | A different commit is selected before checks finish                                    |
-| `two_factor_verify.form`       | Model | [FormRetry](./ui-feedback/FormRetry.tla)                  | A retry clears the previous form error and waits for its own response                  |
-| `ui.undoable_action`           | Model | [UndoReplacement](./ui-feedback/UndoReplacement.tla)      | Replacing or undoing a pending action                                                  |
-| `username.availability_ui`     | Model | [UsernameChoice](./ui-feedback/UsernameChoice.tla)        | Current draft and late name availability replies                                       |
-| `username_signup.form`         | Model | [FormRetry](./ui-feedback/FormRetry.tla)                  | After confirmation and a failed submission, only the new retry can update feedback     |
-| `desktop.update_readiness`     | Model | [ArchitectureSwap](./desktop-runner/ArchitectureSwap.tla) | Downloaded and staged native build during a later error                                |
-| `desktop.update_check`         | Model | [UpdateCheck](./desktop-runner/UpdateCheck.tla)           | A manual check joins an automatic download and shares its result                       |
-| `desktop.machine_operation`    | Model | [RunnerAction](./desktop-runner/RunnerAction.tla)         | Status refresh during start, stop or reset                                             |
+| Machine                        | Scope   | Example                                                   | Ordering or state                                                                      |
+| ------------------------------ | ------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `ui.submission_gate`           | Model   | [CreateSubmission](./ui-feedback/CreateSubmission.tla)    | Two submissions before the next render                                                 |
+| `admin_codemods.ui_run`        | Related | [CodemodRefresh](./codemod-page/CodemodRefresh.tla)       | History reconciliation before the UI releases the submission gate after a failed step  |
+| `avatar.ui_crop`               | Model   | [AvatarPreview](./ui-feedback/AvatarPreview.tla)          | Preview replacement during decode and retry after a prepare error                      |
+| `clipboard.ui_feedback`        | Model   | [ValueReceipt](./ui-feedback/ValueReceipt.tla)            | Clipboard promise or feedback timer after a value change                               |
+| `connect_oauth.device_poll`    | Model   | [DeviceReply](./ui-feedback/DeviceReply.tla)              | A final status after a countdown can replace an error until reset and restart          |
+| `connect_oauth.step`           | Model   | [ConnectView](./ui-feedback/ConnectView.tla)              | A completed receipt survives a late return to the connect step until explicit setup    |
+| `connect_oauth.operation`      | Model   | [ConnectView](./ui-feedback/ConnectView.tla)              | Double-clicks and a prior completion while an operation is busy                        |
+| `desktop.setup_operation`      | Model   | [Onboarding](./desktop-runner/Onboarding.tla)             | Bridge completion after a runner change                                                |
+| `desktop.setup_step`           | Model   | [Onboarding](./desktop-runner/Onboarding.tla)             | Resuming an interrupted setup                                                          |
+| `email_verification.feedback`  | Model   | [VerificationHint](./ui-feedback/VerificationHint.tla)    | Exclusive check and resend operations, feedback reset and empty results                |
+| `landing_testimonials.pointer` | Model   | [PointerLoss](./ui-feedback/PointerLoss.tla)              | Pointer capture ends mid-gesture                                                       |
+| `login.form`                   | Model   | [FormRetry](./ui-feedback/FormRetry.tla)                  | Duplicate retry during form submission and late error feedback                         |
+| `oauth_consent.interaction`    | Model   | [PageReturn](./ui-feedback/PageReturn.tla)                | Browser navigation restores the controls. A delayed error belongs to the earlier view. |
+| `passkey.registration_ui`      | Model   | [PromptLifetime](./ui-feedback/PromptLifetime.tla)        | Display one browser prompt and release its spinner on the matching completion          |
+| `password_reset.form`          | Model   | [FormRetry](./ui-feedback/FormRetry.tla)                  | An older form response arrives while a retry is in progress                            |
+| `package_publish.ui_checks`    | Model   | [ValueReceipt](./ui-feedback/ValueReceipt.tla)            | A different commit is selected before checks finish                                    |
+| `two_factor_verify.form`       | Model   | [FormRetry](./ui-feedback/FormRetry.tla)                  | A retry clears the previous form error and waits for its own response                  |
+| `ui.undoable_action`           | Model   | [UndoReplacement](./ui-feedback/UndoReplacement.tla)      | Replacing or undoing a pending action                                                  |
+| `username.availability_ui`     | Model   | [UsernameChoice](./ui-feedback/UsernameChoice.tla)        | Current draft and late name availability replies                                       |
+| `username_signup.form`         | Model   | [FormRetry](./ui-feedback/FormRetry.tla)                  | After confirmation and a failed submission, only the new retry can update feedback     |
+| `desktop.update_readiness`     | Model   | [ArchitectureSwap](./desktop-runner/ArchitectureSwap.tla) | Downloaded and staged native build during a later error                                |
+| `desktop.update_check`         | Model   | [UpdateCheck](./desktop-runner/UpdateCheck.tla)           | A manual check joins an automatic download and shares its result                       |
+| `desktop.machine_operation`    | Model   | [RunnerAction](./desktop-runner/RunnerAction.tla)         | Status refresh during start, stop or reset                                             |

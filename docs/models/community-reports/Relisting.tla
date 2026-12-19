@@ -1,7 +1,7 @@
 ------------------------------ MODULE Relisting ------------------------------
 (* A listing was reactivated after one earlier resolved report.
-   Capture the closed count before releasing its URL. A new action can
-   finish before the release write, or while the publisher is failing.
+   Capture the resolved report count before releasing its URL. A new
+   action can finish before the release write or before rollback.
    Pending actions are handled separately in ModerationRollback. *)
 EXTENDS Naturals
 CONSTANTS CompareHistory, CheckBefore, CheckAfter

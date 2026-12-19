@@ -16,18 +16,18 @@ would exceed the budget. To inspect this trace, run the following.
 TRACE=1 bash docs/models/check.sh --both backup-writes
 ```
 
-| Model                                                  | Schedule                                                                                     | What the user sees                                                                                           |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| [ExportBudget](./backup-writes/ExportBudget.tla)       | Two polls and one restart, including a lost export on the final poll.                        | The last poll can complete. A restart can issue a new bookmark but does not reset the remaining poll budget. |
-| [UpdateCheck](./desktop-runner/UpdateCheck.tla)        | Two manual clicks join an automatic check during a download or dialog, then the timer fires. | One check stays active. A manual request gets feedback and the later automatic check stays quiet.            |
-| [AvatarPreview](./ui-feedback/AvatarPreview.tla)       | Two decodes finish in either order. Preparing the crop fails once.                           | The preview belongs to the selected file and a retry clears the preparation error.                           |
-| [UsernameChoice](./ui-feedback/UsernameChoice.tla)     | Two different drafts are checked. Either can be cleared or rejected locally.                 | The active draft owns the availability hint.                                                                 |
-| [VerificationHint](./ui-feedback/VerificationHint.tla) | Resend and status clicks compete. One operation may return no result.                        | One operation owns the spinner. Retry clears the old message and an empty response releases the controls.    |
-| [FormRetry](./ui-feedback/FormRetry.tla)               | A retry after a form error receives a repeated click or a delayed response.                  | Only the current submission can replace the pending state with feedback.                                     |
-| [PromptLifetime](./ui-feedback/PromptLifetime.tla)     | A browser prompt opens after options load while an earlier completion is still queued.       | The active request owns the spinner through both stages.                                                     |
-| [PageReturn](./ui-feedback/PageReturn.tla)             | The browser restores a cached page before an old error arrives.                              | The user can click again and the old error cannot replace current feedback.                                  |
-| [DeviceReply](./ui-feedback/DeviceReply.tla)           | A countdown expires before the poll reply, optionally followed by a restart.                 | A result can replace the local expiry only in its original view.                                             |
-| [ConnectView](./ui-feedback/ConnectView.tla)           | The operation settles alongside a step transition, a repeated click and a delayed event.     | The save receipt stays visible, and only the current completion releases the button.                         |
+| Model                                                  | Schedule                                                                                        | What the user sees                                                                                                                             |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| [ExportBudget](./backup-writes/ExportBudget.tla)       | Two polls and one restart, including a lost export on the final poll.                           | The last poll can complete. A restart can issue a new bookmark but does not reset the remaining poll budget.                                   |
+| [UpdateCheck](./desktop-runner/UpdateCheck.tla)        | Up to two manual clicks join an automatic feed check, download or dialog, then the timer fires. | One check stays active. An up-to-date result or failure produces one dialog for joined manual requests. The later automatic check stays quiet. |
+| [AvatarPreview](./ui-feedback/AvatarPreview.tla)       | Two decodes finish in either order. Preparing the crop fails once.                              | The preview belongs to the selected file and a retry clears the preparation error.                                                             |
+| [UsernameChoice](./ui-feedback/UsernameChoice.tla)     | Two different drafts are checked. Either can be cleared or rejected locally.                    | The active draft owns the availability hint.                                                                                                   |
+| [VerificationHint](./ui-feedback/VerificationHint.tla) | Resend and status clicks compete. One operation may return no result.                           | One operation owns the spinner. Retry clears the old message and an empty response releases the controls.                                      |
+| [FormRetry](./ui-feedback/FormRetry.tla)               | A retry after a form error receives a repeated click or a delayed response.                     | Only the current submission can replace the pending state with feedback.                                                                       |
+| [PromptLifetime](./ui-feedback/PromptLifetime.tla)     | A browser prompt opens after options load while an earlier completion is still queued.          | The active request owns the spinner through both stages.                                                                                       |
+| [PageReturn](./ui-feedback/PageReturn.tla)             | The browser restores a cached page before an old error arrives.                                 | The user can click again and the old error cannot replace current feedback.                                                                    |
+| [DeviceReply](./ui-feedback/DeviceReply.tla)           | A countdown expires before the poll reply, optionally followed by a restart.                    | A result can replace the local expiry only in its original view.                                                                               |
+| [ConnectView](./ui-feedback/ConnectView.tla)           | The operation settles alongside a step transition, a repeated click and a delayed event.        | The save receipt stays visible, and only the current completion releases the button.                                                           |
 
 ## Trace replay
 
@@ -69,8 +69,10 @@ The
 exercise the real controller with simulated API responses. The model assumes
 each request eventually settles. The
 [update tests](../../packages/desktop/test/updates.test.cjs) cover overlapping
-checks, feedback and staging. The model follows a current build or a failed
-check or download. Successful installs are separate.
+checks and feedback. The model follows a current build or a failed check or
+download. Native architecture staging has a
+[separate model](./desktop-runner/ArchitectureSwap.tla) and
+[tests](../../packages/desktop/test/architecture.test.cjs).
 
 The [UI actor tests](../../packages/worker/client/ui-actor.node.test.ts) pair
 request identifiers with responses, test repeated clicks and exercise timer
