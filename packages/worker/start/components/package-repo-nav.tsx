@@ -39,7 +39,7 @@ import { routes } from '#universal/routes.ts'
 import { withInstallOrg } from '#universal/community-search.ts'
 import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
 
-export type PackageRepoNavActive =
+type PackageRepoNavActive =
 	| 'repo'
 	| 'files'
 	| 'merge-requests'
