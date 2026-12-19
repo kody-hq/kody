@@ -87,9 +87,11 @@ const { persistUploadedPublishBuildTargets } =
 
 function persist(
 	bucket: unknown,
-	options?: Pick<
-		Parameters<typeof persistUploadedPublishBuildTargets>[0],
-		'sourceFiles' | 'targets' | 'source'
+	options?: Partial<
+		Pick<
+			Parameters<typeof persistUploadedPublishBuildTargets>[0],
+			'sourceFiles' | 'targets' | 'source'
+		>
 	>,
 ) {
 	return persistUploadedPublishBuildTargets({
