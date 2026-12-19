@@ -1,3 +1,4 @@
+import { OrgHostError } from '#worker/org-host/error.ts'
 import type { OrgHostClient } from '#worker/org-host/loader.ts'
 import { getLiveOrgMembership } from '#worker/orgs/org-members-list.ts'
 import {
@@ -345,7 +346,7 @@ async function fetchThroughGateway(
 ): Promise<Response> {
 	const resolved = await applyPackageAppVisitTicketToGateway(input)
 	if (input.orgHost && input.orgHost.orgId !== resolved.props.request?.org.id)
-		throw new Error('Org host identity mismatch.')
+		throw new OrgHostError({ stage: 'identity', kind: 'identity_mismatch' })
 	const devOutboundFetch = resolved.globalFetch
 		? null
 		: kodyDevOutboundFetch(resolved.env)

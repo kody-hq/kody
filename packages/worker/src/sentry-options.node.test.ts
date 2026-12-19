@@ -7,6 +7,7 @@ import {
 	resolveWorkerSentryDsn,
 } from './sentry-options.ts'
 import { sandboxCpuLimitExecutionMessage } from '#mcp/sandbox-cpu-limit.ts'
+import { OrgHostError } from '#worker/org-host/error.ts'
 import { UserCodeError } from '#worker/user-code-error.ts'
 
 test('filterSentryEvent redacts Kody credentials from event messages', () => {
@@ -96,4 +97,81 @@ test('a sandbox CPU-limit run stays off Sentry; a host Worker CPU-limit error st
 		},
 	}
 	expect(filterSentryEvent(event)).toBe(event)
+})
+
+test('buildSentryOptions disables implicit HttpServer request-body capture', () => {
+	const options = buildSentryOptions({
+		SENTRY_DSN: 'https://examplePublicKey@o0.ingest.sentry.io/0',
+		SENTRY_ENVIRONMENT: 'production',
+	} as Env)
+	const integrations = Array.isArray(options.integrations)
+		? options.integrations
+		: []
+	expect(integrations).toContainEqual(
+		expect.objectContaining({
+			name: 'HttpServer',
+			maxRequestBodySize: 'none',
+		}),
+	)
+})
+
+test('filterSentryEvent isolates OrgHostError events to strictly allowlisted fields', () => {
+	const orgHostError = new OrgHostError({ stage: 'redact', kind: 'rpc_error' })
+	const event: ErrorEvent = {
+		type: undefined,
+		event_id: 'evt-1',
+		level: 'error',
+		message: 'CANARY_AMBIENT_MESSAGE',
+		request: {
+			url: 'https://api.kody.test/v1/capability-proxy/call?q=CANARY_QUERY',
+			headers: { 'x-customer': 'CANARY_HEADER' },
+			data: 'CANARY_BODY',
+		},
+		breadcrumbs: [{ message: 'CANARY_BREADCRUMB' }],
+		user: { id: 'CANARY_USER' },
+		extra: { secret: 'CANARY_EXTRA' },
+		tags: {
+			request_id: 'req-123',
+			operation: 'capabilityProxyCall',
+			unsafe_tag: 'CANARY_TAG',
+		},
+		contexts: {
+			trace: {
+				trace_id: 'trace-123',
+				span_id: 'span-123',
+				data: { 'url.query': 'CANARY_SPAN_ATTR' },
+			},
+			org_host: {
+				stage: 'redact',
+				kind: 'rpc_error',
+				requestId: 'req-123',
+				operationId: 'capabilityProxyCall',
+				status: 500,
+			},
+			open_api: { path: '/v1/CANARY_PATH' },
+		},
+		exception: {
+			values: [{ type: 'OrgHostError', value: orgHostError.message }],
+		},
+	}
+
+	const filtered = filterSentryEvent(event, { originalException: orgHostError })
+	expect(filtered).not.toBeNull()
+	const serialized = JSON.stringify(filtered)
+	expect(serialized).not.toContain('CANARY_')
+	expect(filtered?.request).toBeUndefined()
+	expect(filtered?.breadcrumbs).toBeUndefined()
+	expect(filtered?.user).toBeUndefined()
+	expect(filtered?.extra).toBeUndefined()
+	expect(filtered?.tags).toEqual({
+		request_id: 'req-123',
+		operation: 'capabilityProxyCall',
+		'org_host.stage': 'redact',
+		'org_host.kind': 'rpc_error',
+	})
+	expect(filtered?.contexts?.trace).toEqual({
+		trace_id: 'trace-123',
+		span_id: 'span-123',
+	})
+	expect(filtered?.fingerprint).toEqual(['org-host', 'redact', 'rpc_error'])
 })
