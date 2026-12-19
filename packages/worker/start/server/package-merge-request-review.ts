@@ -72,6 +72,7 @@ async function mergeRequestPage(data: ReturnType<typeof validate>) {
 	const page = await loadPackagePage({
 		view: 'tab',
 		includeOpenMergeRequestCount: !data.requestId,
+		includeRepoActions: !data.requestId,
 		env: bindings,
 		request,
 		username: data.username,
@@ -86,7 +87,7 @@ async function mergeRequestPage(data: ReturnType<typeof validate>) {
 	}
 	if (page.kind !== 'page' || !page.ownerPackage) throw notFound()
 
-	return { bindings, user, page, ownerPackage: page.ownerPackage }
+	return { bindings, request, user, page, ownerPackage: page.ownerPackage }
 }
 
 async function review(
@@ -96,7 +97,7 @@ async function review(
 	| { kind: 'detail'; data: PackageMergeRequestDetailLoaderData }
 > {
 	const [
-		{ bindings, user, page, ownerPackage },
+		{ bindings, request, user, page, ownerPackage },
 		{
 			getPackageMergeRequestForPackage,
 			listPackageMergeRequestsForPackage,
@@ -118,7 +119,7 @@ async function review(
 			packageId,
 			actorUserId,
 		}
-		const [requests, branches] = await Promise.all([
+		const [requests, branches, shell] = await Promise.all([
 			orPageNotFound(listPackageMergeRequestsForPackage(packageAccess)),
 			page.viewerCanManage
 				? packageBranchList(packageAccess).catch(async (error) => {
@@ -128,6 +129,7 @@ async function review(
 						return []
 					})
 				: [],
+			buildPackageRepoShell(page, bindings, request),
 		])
 		const requestedBranches = new Set(
 			requests
@@ -154,7 +156,7 @@ async function review(
 		return {
 			kind: 'list',
 			data: {
-				shell: buildPackageRepoShell({ ...page, ownerPackage }),
+				shell,
 				package: { id: packageId, name: ownerPackage.name },
 				requests: mapped,
 				branchesWithoutRequests: branches

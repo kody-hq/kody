@@ -4,6 +4,7 @@ import { Button } from './button.tsx'
 /** @jsxRuntime automatic */
 import {
 	type ReactNode,
+	type ContextType,
 	createContext,
 	useContext,
 	useState,
@@ -135,10 +136,6 @@ export function renderPackageRepoActions(
 	)
 }
 
-/**
- * Opens the Follow panel on the Repo tab. Other tabs follow the link there,
- * and signed-out visitors sign in first.
- */
 function renderFollowControl(follow: PackageRepoFollowAction) {
 	return <FollowControl follow={follow} />
 }
@@ -263,12 +260,15 @@ export const PackageInstallContext = createContext<{
 	onInstall: () => void
 	onChooseForkTarget?: (slug: string) => void
 	onDismissForkTarget?: () => void
-}>({
+} | null>(null)
+const emptyInstallContext: NonNullable<
+	ContextType<typeof PackageInstallContext>
+> = {
 	busy: false,
 	existingFork: null,
 	inProgress: null,
 	onInstall: () => {},
-})
+}
 function renderInstallControl(input: {
 	icon: IconName
 	label: string
@@ -293,7 +293,7 @@ function InstallControl({
 		listingId: string | null
 	}
 }) {
-	const install = useContext(PackageInstallContext)
+	const install = useContext(PackageInstallContext) ?? emptyInstallContext
 	if (install.existingFork && !install.busy) {
 		return renderLabeledControl({
 			href: install.existingFork.href,

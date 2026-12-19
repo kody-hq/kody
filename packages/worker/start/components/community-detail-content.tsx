@@ -12,18 +12,12 @@ import {
 	formatCommunityStars,
 	shortCommunityCommit,
 } from '#universal/community-display.ts'
-import {
-	type PackageRepoActions,
-	renderPackageRepoActions,
-} from './package-title-actions.tsx'
+import type { PackageRepoActions } from '#universal/package-repo-actions.ts'
 import {
 	fallbackDefaultBranchName,
 	getPackageTreeHref,
 } from '#universal/package-files.ts'
-import {
-	PackageRepoTabPanel,
-	renderPackageRepoChrome,
-} from './package-repo-nav.tsx'
+import { PackageRepoTabPanel, PackageRepoHeader } from './package-repo-nav.tsx'
 import { packageForksHref } from '#universal/package-forks.ts'
 import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
@@ -100,27 +94,27 @@ export function CommunityDetailContent(props: CommunityDetailContentProps) {
 
 	return (
 		<div data-testid="community-detail-frame">
-			{renderPackageRepoChrome({
-				username,
-				kodyId,
-				isPrivate,
-				isListed: listing != null,
-				hasPackage: isPackage,
-				viewerIsOwner,
-				viewerCanManage,
-				viewerCanManageAccess,
-				viewerCanSeeConnectedPeople,
-				openMergeRequestCount,
-				active: 'repo',
-				filesHref,
-				installOrg: props.installOrg,
-				description,
-				ownerProfilePublic,
-				iconUrl: markUrl,
-				iconName: listing?.name ?? kodyId,
-				animate: true,
-				actions: renderPackageRepoActions(repoActions),
-			})}
+			<PackageRepoHeader
+				username={username}
+				kodyId={kodyId}
+				isPrivate={isPrivate}
+				isListed={listing != null}
+				hasPackage={isPackage}
+				viewerIsOwner={viewerIsOwner}
+				viewerCanManage={viewerCanManage}
+				viewerCanManageAccess={viewerCanManageAccess}
+				viewerCanSeeConnectedPeople={viewerCanSeeConnectedPeople}
+				openMergeRequestCount={openMergeRequestCount}
+				active="repo"
+				filesHref={filesHref}
+				installOrg={props.installOrg}
+				description={description}
+				ownerProfilePublic={ownerProfilePublic}
+				iconUrl={markUrl}
+				iconName={listing?.name ?? kodyId}
+				animate
+				repoActions={repoActions}
+			/>
 
 			<PackageRepoTabPanel>
 				{listing

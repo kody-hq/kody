@@ -1,3 +1,5 @@
+import type { PackageRepoActions } from './package-repo-actions.ts'
+
 export type PackageRepoShell = {
 	username: string
 	kodyId: string
@@ -8,6 +10,7 @@ export type PackageRepoShell = {
 	listingId: string | null
 	defaultBranch: string | null
 	publishedCommit: string | null
+	repoActions: PackageRepoActions
 	iconUrl: string | null
 	ownerProfilePublic: boolean
 	viewerIsOwner: boolean

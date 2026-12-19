@@ -7,12 +7,10 @@ import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import {
 	PackageRepoTabPanel,
-	renderPackageRepoChrome,
+	PackageRepoHeader,
 } from '../components/package-repo-nav.tsx'
 import { detailArticleCss } from '../components/community-detail-sections.tsx'
 import { formatCommunityPublishedDate } from '#universal/community-display.ts'
-import { resolvePackageListIconUrl } from '#universal/identity-icon-urls.ts'
-import { getPackageTreeHref } from '#universal/package-files.ts'
 import type {
 	PackageForkView,
 	PackageForksLoaderData,
@@ -37,40 +35,10 @@ export function PackageForksRoute({
 	payload: PackageForksLoaderData
 }) {
 	const { shell, forks, total } = payload
-	const { username, kodyId } = shell
 	const hidden = total - forks.length
 	return (
 		<article css={detailArticleCss} data-testid="package-forks">
-			{renderPackageRepoChrome({
-				username,
-				kodyId,
-				isPrivate: shell.isPrivate,
-				isListed: shell.isListed,
-				viewerIsOwner: shell.viewerIsOwner,
-				viewerCanManage: shell.viewerCanManage,
-				viewerCanManageAccess: shell.viewerCanManageAccess,
-				viewerCanSeeConnectedPeople: shell.viewerCanSeeConnectedPeople,
-				openMergeRequestCount: shell.openMergeRequestCount,
-				active: 'forks',
-				filesHref: getPackageTreeHref({
-					username,
-					kodyId,
-					listingId: shell.listingId,
-					ref: shell.defaultBranch ?? undefined,
-				}),
-				description: shell.description,
-				ownerProfilePublic: shell.ownerProfilePublic,
-				iconUrl:
-					shell.listingIconUrl ??
-					resolvePackageListIconUrl({
-						username,
-						kodyId,
-						listingId: shell.listingId,
-						listingIconCommit: null,
-						publishedCommit: shell.publishedCommit,
-					}),
-				iconName: kodyId,
-			})}
+			<PackageRepoHeader {...shell} active="forks" />
 			<PackageRepoTabPanel>
 				<AccountManagementPanel
 					title="Forks"

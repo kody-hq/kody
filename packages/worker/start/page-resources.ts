@@ -29,7 +29,11 @@ import type * as home from '#start/server/home'
 import type * as oauth from '#start/server/oauth'
 import type * as onboarding from '#start/server/onboarding'
 import type * as package_alias from '#start/server/package-alias'
+import type * as package_app_connected_people from '#start/server/package-app-connected-people'
+import type * as package_collaborators from '#start/server/package-collaborators'
 import type * as package_files from '#start/server/package-files'
+import type * as package_forks from '#start/server/package-forks'
+import type * as package_merge_request_review from '#start/server/package-merge-request-review'
 import type * as package_review from '#start/server/package-review'
 import type * as pending_verification from '#start/server/pending-verification'
 import type * as public_data from '#start/server/public-data'
@@ -73,7 +77,11 @@ export type PageResource =
 	| keyof typeof oauth
 	| keyof typeof onboarding
 	| keyof typeof package_alias
+	| keyof typeof package_app_connected_people
+	| keyof typeof package_collaborators
 	| keyof typeof package_files
+	| keyof typeof package_forks
+	| keyof typeof package_merge_request_review
 	| keyof typeof package_review
 	| keyof typeof pending_verification
 	| keyof typeof public_data

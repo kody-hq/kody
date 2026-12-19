@@ -15,7 +15,7 @@ import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { detailArticleCss } from '../components/community-detail-sections.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import {
-	PackageRepoTabChrome,
+	PackageRepoHeader,
 	PackageRepoTabPanel,
 } from '../components/package-repo-nav.tsx'
 import { TextLink } from '../components/text-link.tsx'
@@ -201,7 +201,7 @@ export function PackageAppConnectedPeopleRoute({
 			data-testid="package-app-connected-people"
 			aria-busy={busy != null || undefined}
 		>
-			<PackageRepoTabChrome shell={shell} active="connected-people" />
+			<PackageRepoHeader {...shell} active="connected-people" />
 			<PackageRepoTabPanel>
 				{message ? (
 					<AccountManagementMessage tone={message.tone}>
