@@ -97,12 +97,17 @@ test('token enrichment mints id_token from helpers and skips when they are missi
 
 test('org connections have distinct subjects that agree across token exchange, refresh, and userinfo', async () => {
 	const subjects = []
-	for (const [userId, orgId] of [
+	for (const [userId, orgId, orgAccess] of [
 		['user-stable-id', undefined],
 		['user-stable-id', 'user-stable-id'],
 		['user-stable-id', 'tanstack-org'],
 		['user-stable-id', 'another-org'],
 		['another-user', 'tanstack-org'],
+		[
+			'user-stable-id',
+			'user-stable-id',
+			{ mode: 'single', orgId: 'user-stable-id' },
+		],
 	] as const) {
 		const scope = ['openid', 'email', 'profile']
 		const env = createOidcEnv({
@@ -128,6 +133,7 @@ test('org connections have distinct subjects that agree across token exchange, r
 							props: {
 								userId,
 								orgId,
+								...(orgAccess ? { orgAccess } : {}),
 								email: 'user@example.com',
 								username: 'test-user',
 								displayName: 'test-user',
@@ -184,6 +190,7 @@ test('org connections have distinct subjects that agree across token exchange, r
 		}
 	}
 	expect(subjects[0]).toBe('user-stable-id')
-	expect(subjects[1]).toBe('org:user-stable-id:user:user-stable-id')
-	expect(new Set(subjects.slice(1)).size).toBe(4)
+	expect(subjects[1]).toBe('user-stable-id')
+	expect(subjects[5]).toBe('org:user-stable-id:user:user-stable-id')
+	expect(new Set(subjects.slice(2)).size).toBe(4)
 })

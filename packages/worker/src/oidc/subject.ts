@@ -1,4 +1,7 @@
-import { readOrgAccessClaim } from '#worker/orgs/oauth-grant.ts'
+import {
+	readGrantProfileId,
+	readOrgAccessClaim,
+} from '#worker/orgs/oauth-grant.ts'
 
 export function oidcSubject(props: {
 	userId: string
@@ -9,6 +12,12 @@ export function oidcSubject(props: {
 	const claim = readOrgAccessClaim(props)
 	const personId = props.personId ?? props.userId
 	if (claim?.mode !== 'single') return personId
+	if (
+		!('orgAccess' in props) &&
+		claim.orgId === props.userId &&
+		readGrantProfileId(props) === null
+	)
+		return props.userId
 	return `org:${encodeURIComponent(claim.orgId)}:user:${encodeURIComponent(personId)}`
 }
 
