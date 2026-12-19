@@ -57,12 +57,13 @@ export default defineConfig({
 		// parallel unit workers during `validate`, and the default 60s budget
 		// times out on 4-core CI runners. Both budgets also cover one 60s
 		// mock-start retry (`startCloudflareMockWithRetry`).
-		// A fresh local persist dir first applies every APP_DB migration (about
-		// two minutes on an 8-core VM), so it gets the CI budget too.
+		// A fresh local persist dir first applies every APP_DB migration (which
+		// can exceed 300s under parallel `validate` load), so it gets the CI
+		// budget too.
 		timeout:
 			process.env.CI ||
 			!existsSync(e2ePersistPathForPort(defaultPlaywrightPort))
-				? 300_000
+				? 420_000
 				: 150_000,
 		reuseExistingServer: hasExplicitBaseUrl,
 		// Playwright ignores webServer stdout by default, which hid why a start

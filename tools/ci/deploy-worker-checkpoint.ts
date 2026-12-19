@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { isExecutedDirectly } from '../node-runtime.ts'
+import { runBoundedGitRemoteRead } from './git-remote-read.ts'
 
 const remoteRef = 'refs/heads/deploy-state/successful-workers'
 const trackingRef = 'refs/remotes/origin/deploy-state/successful-workers'
@@ -64,9 +65,26 @@ function recordWorkerDeployCheckpoint(deploySha: string, expectedTip: string) {
 	)
 		throw new Error('Invalid deploy checkpoint inputs.')
 
-	const remote = git(['ls-remote', 'origin', remoteRef]).split(/\s/)[0] ?? ''
+	const remoteRead = runBoundedGitRemoteRead({
+		args: ['ls-remote', 'origin', remoteRef],
+		acceptableExitCodes: [0],
+	})
+	if (remoteRead.status !== 0) {
+		throw new Error(
+			`Could not read deploy checkpoint ref ${remoteRef} from origin.`,
+		)
+	}
+	const remote = remoteRead.stdout.trim().split(/\s/)[0] ?? ''
 	if (remote) {
-		git(['fetch', '--no-tags', '--depth=1', 'origin', remoteRef])
+		const fetchRead = runBoundedGitRemoteRead({
+			args: ['fetch', '--no-tags', '--depth=1', 'origin', remoteRef],
+			acceptableExitCodes: [0],
+		})
+		if (fetchRead.status !== 0) {
+			throw new Error(
+				`Could not fetch deploy checkpoint ref ${remoteRef} from origin.`,
+			)
+		}
 		if (git(['rev-parse', 'FETCH_HEAD']) !== remote)
 			throw new Error('The successful Worker deploy checkpoint has moved.')
 	}

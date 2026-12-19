@@ -61,7 +61,7 @@ export async function withDevServer(
 	const cleanupErrors: Array<unknown> = []
 	try {
 		// Resolve workerd from the real cache before KODY_CACHE_DIR is pointed at scratch.
-		const workerdPath = await ensureWorkerdBinary()
+		const workerdPath = devOptions.workerdPath ?? (await ensureWorkerdBinary())
 		const rawRoot = await mkdtemp(join(tmpdir(), 'kody-dev-server-test-'))
 		cleanups.push(() =>
 			rm(rawRoot, { recursive: true, force: true, maxRetries: 10 }),

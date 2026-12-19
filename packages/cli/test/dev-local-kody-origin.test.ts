@@ -10,6 +10,7 @@ import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 import type { DevServerStatus } from '../src/dev/dev-registry.js'
 import type { LocalKodyUpstream } from '../src/package-app-dev.js'
+import { ensureWorkerdBinary } from '../src/workerd-binary.js'
 import { withDevServer } from './dev-server-harness.js'
 
 type Seen = {
@@ -264,6 +265,7 @@ test('withDevServer cleans up listeners, temp dirs, and KODY_CACHE_DIR on setup 
 		const baselineListeners = activeTcpServerCount()
 
 		// Failed startup after resolveDevAuth (invalid appBasePath) with KODY_CACHE_DIR set.
+		const workerdPath = await ensureWorkerdBinary()
 		const sentinelCache = 'unused-cache-sentinel'
 		process.env.KODY_CACHE_DIR = sentinelCache
 		let observedRoot: string | undefined
@@ -271,6 +273,7 @@ test('withDevServer cleans up listeners, temp dirs, and KODY_CACHE_DIR on setup 
 		await assert.rejects(
 			withDevServer(async () => {}, {
 				localKody: fake.upstream,
+				workerdPath,
 				appBasePath: '/@user/packages/sample-dev-package',
 				prepare: async (root) => {
 					observedRoot = root
@@ -284,6 +287,7 @@ test('withDevServer cleans up listeners, temp dirs, and KODY_CACHE_DIR on setup 
 		assert.ok(observedRoot)
 		assert.ok(observedCache)
 		assert.notEqual(observedCache, sentinelCache)
+		await assert.rejects(stat(sentinelCache), { code: 'ENOENT' })
 		await assert.rejects(stat(observedRoot), { code: 'ENOENT' })
 		await assert.rejects(stat(observedCache), { code: 'ENOENT' })
 
@@ -294,6 +298,7 @@ test('withDevServer cleans up listeners, temp dirs, and KODY_CACHE_DIR on setup 
 		await assert.rejects(
 			withDevServer(async () => {}, {
 				localKody: fake.upstream,
+				workerdPath,
 				prepare: async (root) => {
 					observedRoot = root
 					observedCache = process.env.KODY_CACHE_DIR
@@ -324,7 +329,7 @@ test('withDevServer cleans up listeners, temp dirs, and KODY_CACHE_DIR on setup 
 						throw new Error('teardown exploded')
 					}
 				},
-				{ localKody: fake.upstream },
+				{ localKody: fake.upstream, workerdPath },
 			),
 			/teardown exploded/,
 		)
@@ -332,6 +337,7 @@ test('withDevServer cleans up listeners, temp dirs, and KODY_CACHE_DIR on setup 
 		assert.equal(activeTcpServerCount(), baselineListeners)
 		assert.ok(observedRoot)
 		assert.ok(observedCache)
+		await assert.rejects(stat(sentinelCache), { code: 'ENOENT' })
 		await assert.rejects(stat(observedRoot), { code: 'ENOENT' })
 		await assert.rejects(stat(observedCache), { code: 'ENOENT' })
 
@@ -351,7 +357,7 @@ test('withDevServer cleans up listeners, temp dirs, and KODY_CACHE_DIR on setup 
 					}
 					throw new Error('run primary error')
 				},
-				{ localKody: fake.upstream },
+				{ localKody: fake.upstream, workerdPath },
 			),
 			/run primary error/,
 		)

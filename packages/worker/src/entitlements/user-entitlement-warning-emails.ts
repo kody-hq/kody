@@ -1,4 +1,5 @@
 import { mapWithConcurrency } from '#worker/concurrency.ts'
+import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -179,29 +180,36 @@ export async function sendUserEntitlementWarningEmails(input: {
 		return { status: 'skipped', reason: 'no_email_config' }
 	}
 
-	const candidates = await listUsersForEntitlementWarningSweep(
-		input.env.APP_DB,
-		now,
+	const candidates = await runD1WithRetry(() =>
+		listUsersForEntitlementWarningSweep(input.env.APP_DB, now),
 	)
 	if (candidates.length === 0) return { status: 'no_warnings' }
 
 	let emailedUsers = 0
 	let emailsSent = 0
 	let warnedResources = 0
+	let failedUsers = 0
 	await mapWithConcurrency(
 		candidates,
 		warningSweepConcurrency,
 		async (user) => {
-			const sent = await warnOneUserIfNeeded({
-				env: input.env,
-				emailConfig,
-				user,
-				now,
-			})
-			if (!sent) return
-			emailedUsers += 1
-			emailsSent += sent.emailsSent
-			warnedResources += sent.warnedResources
+			try {
+				const sent = await warnOneUserIfNeeded({
+					env: input.env,
+					emailConfig,
+					user,
+					now,
+				})
+				if (!sent) return
+				emailedUsers += 1
+				emailsSent += sent.emailsSent
+				warnedResources += sent.warnedResources
+			} catch (error) {
+				failedUsers += 1
+				console.warn('user-entitlement-warning-user-failed', {
+					error: error instanceof Error ? error.message : String(error),
+				})
+			}
 		},
 	)
 
@@ -210,6 +218,7 @@ export async function sendUserEntitlementWarningEmails(input: {
 		emailedUsers,
 		emailsSent,
 		warnedResources,
+		...(failedUsers > 0 ? { failedUsers } : {}),
 	})
 	return { status: 'notified', emailedUsers, emailsSent, warnedResources }
 }

@@ -347,7 +347,7 @@ export default defineConfig(async ({ command }) => {
 			}),
 			workerWholeGraphReload(),
 			clientStartupPreloads(),
-			process.env.KODY_DEV_RUNTIME_BUILD === '1' && portableStartManifest(root),
+			portableStartManifest(root),
 			redact(),
 			...flattenClientPreloads(
 				tanstackStart({

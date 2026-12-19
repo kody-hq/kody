@@ -238,6 +238,16 @@ test('recordUsage never throws when bindings are missing, sinks fail, or userId 
 	expect(await listRollups(env.APP_DB, userId)).toEqual([])
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'usage-event-analytics-failed',
+		expect.objectContaining({
+			eventType: 'job_run',
+			metric: 'job_run',
+			surface: null,
+			outcome: 'success',
+			count: 1,
+			blobCount: expect.any(Number),
+			blobBytes: expect.any(Number),
+			error: 'analytics engine unavailable',
+		}),
 		expect.any(Error),
 	)
 

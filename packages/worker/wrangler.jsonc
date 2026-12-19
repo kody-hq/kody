@@ -286,9 +286,16 @@
 		},
 	},
 	// Cron scheduling moved to the jobs worker (packages/jobs-worker, ADR
-	// 0016); the main worker has no scheduled handler.
+	// 0016); the main worker has no scheduled handler. Keep `crons: []`
+	// explicit so `wrangler triggers deploy` clears any lingering cron trigger.
+	"triggers": {
+		"crons": [],
+	},
 	"env": {
 		"production": {
+			"triggers": {
+				"crons": [],
+			},
 			"tail_consumers": [{ "service": "kody-platform" }],
 			"browser": { "binding": "PRESENTATION_BROWSER" },
 			"version_metadata": { "binding": "CF_VERSION_METADATA" },
