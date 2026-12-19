@@ -21,7 +21,7 @@ import {
 	purgePersistedMcpAgentSession,
 	registerMcpAgentSession,
 } from './session-registry.ts'
-import { recordFirstMcpConnection } from '#worker/identity/activation-stamps.ts'
+import { recordFirstMcpConnection } from '#worker/identity/first-mcp-connection.ts'
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
 import {
 	getInboundRequestSignal,

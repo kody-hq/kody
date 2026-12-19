@@ -49,7 +49,7 @@ import {
 } from './mcp/sse-response-guard.ts'
 import { mcpOauthScopes } from '#worker/mcp-oauth-scopes.ts'
 import { mcpOAuthResourceUri } from '#worker/oauth-provider-options.ts'
-import { recordFirstMcpConnection } from '#worker/identity/activation-stamps.ts'
+import { recordFirstMcpConnection } from '#worker/identity/first-mcp-connection.ts'
 import { recordInboundMcpConnectionLastUsed } from '#worker/inbound-mcp-connection-last-used.ts'
 import { filePresenceClientForMcpName } from '#universal/file-presence-client.ts'
 import { readOrgSlugFromUrl } from '#universal/org-binding/url.ts'

@@ -14,12 +14,12 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
-	recordFirstMcpConnection,
 	stampFirstExecute,
 	stampFirstMcpConnected,
 	stampFirstSavedPackage,
 	stampFirstSearch,
 } from './activation-stamps.ts'
+import { recordFirstMcpConnection } from './first-mcp-connection.ts'
 
 const scheduleKitSubscriberSyncMock = vi.fn()
 
