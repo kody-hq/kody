@@ -460,6 +460,30 @@ test('connected agents API on a team org lists and revokes only agents approved 
 	])
 
 	expect(helpers.revokeGrant).toHaveBeenCalledTimes(1)
+
+	grants.push({
+		id: 'grant-all',
+		clientId: 'client-a',
+		scope: ['profile'],
+		createdAt: 1_700_000_300,
+		metadata: { orgAccess: { mode: 'all' } },
+	})
+	signInTo(teamOrgId)
+	expect((await call({ intent: 'revoke', clientId: 'client-a' })).status).toBe(
+		200,
+	)
+	expect(helpers.revokeGrant).toHaveBeenLastCalledWith('grant-all', personId)
+	expect(
+		sqlite
+			.prepare('SELECT id FROM mcp_event_subscriptions ORDER BY id')
+			.all()
+			.map((row) => row['id']),
+	).toEqual(['sub_other_client', 'sub_other_person', 'sub_retry'])
+	signInTo(personId)
+	expect((await call()).body.agents?.map((agent) => agent.grantIds)).toEqual([
+		['grant-chatgpt'],
+		['grant-personal'],
+	])
 })
 
 test('disconnecting the last grant in a team cleans up personal subscriptions only on success', async () => {

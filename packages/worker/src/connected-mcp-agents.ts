@@ -190,7 +190,7 @@ export async function revokeConnectedMcpAgent(input: {
 	orgSlug?: string | null
 	env?: UserMeterEnv & { APP_DB?: D1Database }
 }): Promise<
-	| { revoked: number; clientRemains: boolean }
+	| { revoked: number; clientRemains: boolean; revokedMultiWorkspace?: true }
 	| { error: 'not_found'; clientRemains: boolean }
 > {
 	const clientGrants = await listUserOAuthGrantsForClient(
@@ -213,7 +213,16 @@ export async function revokeConnectedMcpAgent(input: {
 		)
 	}
 	const clientRemains = clientGrants.length > grants.length
-	if (clientRemains) return { revoked: grants.length, clientRemains }
+	const revokedMultiWorkspace = grants.some(({ metadata }) => {
+		const mode = readOrgAccessClaim(metadata)?.mode
+		return mode === 'all' || mode === 'selected'
+	})
+	const result = {
+		revoked: grants.length,
+		clientRemains,
+		...(revokedMultiWorkspace ? { revokedMultiWorkspace: true as const } : {}),
+	}
+	if (clientRemains) return result
 	if (input.env) {
 		await forgetInboundMcpConnectionLastUsed({
 			env: input.env,
@@ -223,7 +232,7 @@ export async function revokeConnectedMcpAgent(input: {
 			reportHandledError('revoke-connected-mcp-agent-forget-last-used', error),
 		)
 	}
-	return { revoked: grants.length, clientRemains }
+	return result
 }
 
 async function labelInboundMcpGrants(

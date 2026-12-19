@@ -155,19 +155,18 @@ export async function revokeAccountConnectedAgent({
 			404,
 		)
 	}
-	if (!personalOrg) {
+	if (!revoked.clientRemains || revoked.revokedMultiWorkspace) {
+		await deleteMcpEventSubscriptionsForOauthClient({
+			db: env.APP_DB,
+			oauthClientId: clientId,
+			userId: personId,
+		})
+	} else if (!personalOrg) {
 		await deleteTeamMcpEventSubscriptionsForOauthClient({
 			db: env.APP_DB,
 			oauthClientId: clientId,
 			userId: personId,
 			orgId,
-		})
-	}
-	if (!revoked.clientRemains) {
-		await deleteMcpEventSubscriptionsForOauthClient({
-			db: env.APP_DB,
-			oauthClientId: clientId,
-			userId: personId,
 		})
 	}
 	deferAuditEvent({
