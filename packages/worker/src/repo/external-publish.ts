@@ -496,6 +496,7 @@ export async function publishFromExternalRef(input: {
 		Boolean(source.assets_manifest_digest) &&
 		source.serving_commit !== input.newCommit &&
 		!(sameCommitRepublish && source.pending_assets_digest != null)
+	// When checking in-tree assets, clear the old digest on promotion.
 	let assetsDigest = cannotReuseServingAssets
 		? ''
 		: (input.assetsDigest ??
@@ -663,25 +664,6 @@ export async function publishFromExternalRef(input: {
 	}
 	await input.onCheckStep?.('finalize')
 	const runId = input.runId ?? crypto.randomUUID()
-	if (
-		cannotReuseServingAssets &&
-		checks.manifest &&
-		getPackageAppAssetsDeclaration(checks.manifest)
-	) {
-		return {
-			status: 'checks_failed',
-			failed_checks: [
-				{
-					kind: 'bundle',
-					ok: false,
-					message:
-						'This app serves separately uploaded assets. A Git push does not upload assets for the pushed commit. The live release is unchanged. Run kody package publish --build local to publish the worker and its assets together.',
-				},
-			],
-			manifest: checks.manifest,
-			run_id: runId,
-		}
-	}
 	if (!checks.ok) {
 		return {
 			status: 'checks_failed',

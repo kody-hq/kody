@@ -1,6 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
+import { validatePackageAppAssetsDirectory } from '#worker/package-runtime/package-app-assets-directory.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import type * as KodyCommit from '#worker/package-codemods/kody-commit.ts'
 import type * as PublishLock from '#worker/package-registry/package-publish-lock.ts'
@@ -370,11 +371,13 @@ const assetAppManifest = {
 	},
 }
 
-test('a reconciled push cannot attach the serving assets to a new shell, but a verified local build can publish both', async () => {
-	setupPublish()
-	using sqlite = new DatabaseSync(':memory:')
-	sqlite.exec(entitySourcesTableSql)
-	sqlite.exec(`
+test.each(['local build', 'tracked assets'] as const)(
+	'a push missing assets keeps the release live until publishing with %s',
+	async (assetSource) => {
+		setupPublish()
+		using sqlite = new DatabaseSync(':memory:')
+		sqlite.exec(entitySourcesTableSql)
+		sqlite.exec(`
 		INSERT INTO entity_sources (
 			id, user_id, entity_kind, entity_id, repo_id, published_commit,
 			serving_commit, assets_manifest_digest, manifest_path, created_at, updated_at
@@ -383,85 +386,122 @@ test('a reconciled push cannot attach the serving assets to a new shell, but a v
 			'commit-old', 'assets-old', 'package.json', 'now', 'now'
 		)
 	`)
-	const db = createD1FromSqlite(sqlite)
-	const {
-		getEntitySourceById,
-		readEntitySourceById,
-		claimEntitySourcePublishAttempt,
-		moveEntitySourcePublishedCommit,
-		advanceEntitySourceServingCommit,
-	} = await vi.importActual<typeof EntitySources>('./entity-sources.ts')
-	const readSource = () => readEntitySourceById(db, 'source-1')
-	mockModule.getEntitySourceById.mockImplementation(readSource)
-	const getManifest = vi.fn(async () => ({
-		json: async () => ({ directory: 'public', immutable: [] }),
-	}))
-	const env = {
-		APP_DB: db,
-		REPO_SESSION_BLOBS: { get: getManifest },
-	} as unknown as Env
-	const before = await getEntitySourceById(db, 'source-1')
-	const files = {
-		'package.json': JSON.stringify(assetAppManifest),
-		'shell.html':
-			'<script type="module" src="/_assets/assets/new.js"></script>',
-	}
-	mockModule.runRepoChecks.mockResolvedValue({
-		...passingChecks,
-		manifest: assetAppManifest,
-	})
-	await expect(
-		publish({ env, files, reconciledPush: true }),
-	).resolves.toMatchObject({
-		status: 'checks_failed',
-		failed_checks: [
-			{
-				message: expect.stringContaining('kody package publish --build local'),
-			},
-		],
-	})
-	expect(getManifest).not.toHaveBeenCalled()
-	expect(await readSource()).toEqual(before)
-
-	mockModule.readEntitySourceById.mockImplementationOnce(readEntitySourceById)
-	mockModule.claimEntitySourcePublishAttempt.mockImplementationOnce(
-		claimEntitySourcePublishAttempt,
-	)
-	mockModule.moveEntitySourcePublishedCommit.mockImplementationOnce(
-		moveEntitySourcePublishedCommit,
-	)
-	mockModule.getSavedPackageById.mockResolvedValueOnce({
-		isInternetVisible: false,
-	})
-	mockModule.refreshSavedPackageProjection.mockImplementationOnce(async () => {
-		expect(await readSource()).toMatchObject({
-			published_commit: 'commit-new',
-			serving_commit: 'commit-old',
-			assets_manifest_digest: 'assets-old',
-			pending_assets_digest: 'assets-new',
+		const db = createD1FromSqlite(sqlite)
+		const {
+			getEntitySourceById,
+			readEntitySourceById,
+			claimEntitySourcePublishAttempt,
+			moveEntitySourcePublishedCommit,
+			advanceEntitySourceServingCommit,
+		} = await vi.importActual<typeof EntitySources>('./entity-sources.ts')
+		const readSource = () => readEntitySourceById(db, 'source-1')
+		mockModule.getEntitySourceById.mockImplementation(readSource)
+		const getManifest = vi.fn(async () => ({
+			json: async () => ({ directory: 'public', immutable: [] }),
+		}))
+		const env = {
+			APP_DB: db,
+			REPO_SESSION_BLOBS: { get: getManifest },
+		} as unknown as Env
+		const before = await getEntitySourceById(db, 'source-1')
+		const files = {
+			'package.json': JSON.stringify(assetAppManifest),
+			'shell.html':
+				'<script type="module" src="/_assets/assets/new.js"></script>',
+		}
+		function checkAppAssets(sourceFiles: Record<string, string>) {
+			mockModule.runRepoChecks.mockImplementationOnce(
+				async ({ externalAssetDirectory }) => {
+					const check = validatePackageAppAssetsDirectory({
+						assetsDirectory:
+							externalAssetDirectory === 'public' ? null : 'public',
+						sourceFiles,
+					})
+					return {
+						...passingChecks,
+						ok: check.ok,
+						results: [...passingChecks.results, { kind: 'bundle', ...check }],
+						manifest: assetAppManifest,
+					}
+				},
+			)
+		}
+		checkAppAssets(files)
+		await expect(
+			publish({ env, files, reconciledPush: true }),
+		).resolves.toMatchObject({
+			status: 'checks_failed',
+			failed_checks: [
+				{
+					message: expect.stringContaining(
+						'kody package publish --build local',
+					),
+				},
+			],
 		})
-		expect(
-			await advanceEntitySourceServingCommit(db, {
-				id: 'source-1',
-				userId: ownerIdFromStored('user-1'),
-				commit: 'commit-new',
+		expect(getManifest).not.toHaveBeenCalled()
+		expect(await readSource()).toEqual(before)
+
+		mockModule.readEntitySourceById.mockImplementationOnce(readEntitySourceById)
+		mockModule.claimEntitySourcePublishAttempt.mockImplementationOnce(
+			claimEntitySourcePublishAttempt,
+		)
+		mockModule.moveEntitySourcePublishedCommit.mockImplementationOnce(
+			moveEntitySourcePublishedCommit,
+		)
+		const tracked = assetSource === 'tracked assets'
+		const publishedFiles = tracked
+			? { ...files, 'public/assets/new.js': 'export {}' }
+			: files
+		checkAppAssets(publishedFiles)
+		if (!tracked) {
+			mockModule.getSavedPackageById.mockResolvedValueOnce({
+				isInternetVisible: false,
+			})
+		}
+		mockModule.refreshSavedPackageProjection.mockImplementationOnce(
+			async () => {
+				expect(await readSource()).toMatchObject({
+					published_commit: 'commit-new',
+					serving_commit: 'commit-old',
+					assets_manifest_digest: 'assets-old',
+					pending_assets_digest: tracked ? '' : 'assets-new',
+				})
+				expect(
+					await advanceEntitySourceServingCommit(db, {
+						id: 'source-1',
+						userId: ownerIdFromStored('user-1'),
+						commit: 'commit-new',
+					}),
+				).toBe(true)
+			},
+		)
+		await expect(
+			publish({
+				env,
+				files: publishedFiles,
+				...(tracked
+					? { reconciledPush: true }
+					: { assetsDigest: 'assets-new' }),
 			}),
-		).toBe(true)
-	})
-	await expect(
-		publish({ env, files, assetsDigest: 'assets-new' }),
-	).resolves.toMatchObject({
-		status: 'published',
-	})
-	expect(getManifest).toHaveBeenCalledExactlyOnceWith(
-		'package-assets/v1/package-1/manifests/assets-new',
-	)
-	expect(await readSource()).toMatchObject({
-		published_commit: 'commit-new',
-		serving_commit: 'commit-new',
-		assets_manifest_digest: 'assets-new',
-	})
-})
+		).resolves.toMatchObject({
+			status: 'published',
+		})
+		if (tracked) expect(getManifest).not.toHaveBeenCalled()
+		else
+			expect(getManifest).toHaveBeenCalledExactlyOnceWith(
+				'package-assets/v1/package-1/manifests/assets-new',
+			)
+		const serving = await readSource()
+		expect(serving).toMatchObject({
+			published_commit: 'commit-new',
+			serving_commit: 'commit-new',
+		})
+		expect(serving?.assets_manifest_digest).toBe(
+			tracked ? undefined : 'assets-new',
+		)
+	},
+)
 
 test('reconciled pushes still publish apps with tracked assets', async () => {
 	setupPublish()
