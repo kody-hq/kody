@@ -8,8 +8,11 @@ import { collectArtifactPublishFiles } from './artifact-publish-source.ts'
 import { cloneExternalPublishWorkspace } from './external-publish-clone.ts'
 import { omitKodyIgnoredFiles } from './kodyignore.ts'
 import {
+	artifactTreeEntries,
 	readArtifactObject,
 	readPinnedArtifactCommit,
+	type ArtifactObjectReader,
+	type ArtifactTreeItem,
 } from './artifact-objects.ts'
 import { readArtifactSourceSnapshot } from './artifact-source-snapshot.ts'
 import {
@@ -22,6 +25,11 @@ import {
 	bytesToSnapshotString,
 	snapshotStringToBytes,
 } from '#universal/package-file-media.ts'
+import {
+	buildPackageFilesViewFromPaths,
+	findDirectoryReadmePathFromPaths,
+	type PackageFilesView,
+} from '#universal/package-files.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
 import {
 	outboundTimeoutMs,
@@ -284,6 +292,238 @@ export async function readArtifactTreeAtCommit(input: {
 }
 
 export class ArtifactTreeRepoNotFoundError extends Error {}
+
+const fullArtifactCommitShaPattern = /^[0-9a-f]{40}$/
+
+function isReadableArtifactBlobEntry(entry: ArtifactTreeItem) {
+	return (
+		entry.type === 'blob' || entry.type === 'exec' || entry.type === 'symlink'
+	)
+}
+
+async function readVerifiedArtifactBlob(
+	objects: ArtifactObjectReader,
+	entry: ArtifactTreeItem,
+) {
+	const blob = await readArtifactObject(() => objects.readBlob(entry.hash))
+	if (!blob || (entry.size !== undefined && blob.size !== entry.size)) {
+		throw new Error(`Missing or inconsistent Git blob for "${entry.path}".`)
+	}
+	return blob
+}
+
+async function resolveNativePinnedCommit(input: {
+	env: Env
+	repoId: string
+	commit: string
+}): Promise<
+	| { kind: 'unavailable' }
+	| { kind: 'not-found' }
+	| {
+			kind: 'ready'
+			objects: ArtifactObjectReader & Disposable
+			commit: ArtifactsCommitMetadata
+	  }
+> {
+	// Permanent: native readCommit requires a canonical 40-char lowercase SHA-1;
+	// abbreviated or non-canonical SHAs stay on the Git fetch path.
+	if (!fullArtifactCommitShaPattern.test(input.commit)) {
+		return { kind: 'unavailable' }
+	}
+	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
+	if (!repo) {
+		return { kind: 'not-found' }
+	}
+	if (!repo.objects) {
+		return { kind: 'unavailable' }
+	}
+	const objects = repo.objects
+	try {
+		const commit = await readArtifactObject(() =>
+			objects.readCommit(input.commit),
+		)
+		if (!commit) {
+			objects[Symbol.dispose]()
+			return { kind: 'not-found' }
+		}
+		if (commit.hash !== input.commit) {
+			throw new Error('Artifacts returned a different commit than requested.')
+		}
+		return { kind: 'ready', objects, commit }
+	} catch (error) {
+		objects[Symbol.dispose]()
+		throw error
+	}
+}
+
+export type NativeArtifactRawFileResult =
+	| { kind: 'unavailable' }
+	| { kind: 'not-found' }
+	| { kind: 'too-large' }
+	| { kind: 'ok'; bytes: Uint8Array }
+
+/**
+ * Read a single file at an exact 40-char commit via the native Artifacts
+ * object API without downloading a pack or touching unrelated blobs.
+ * Bounds oversized blobs before materializing bytes when metadata permits.
+ */
+export async function readNativeArtifactRawFileAtCommit(input: {
+	env: Env
+	repoId: string
+	commit: string
+	filePath: string
+	maxBytes: number
+}): Promise<NativeArtifactRawFileResult> {
+	const segments = input.filePath.split('/')
+	if (
+		!input.filePath ||
+		segments.some(
+			(segment) =>
+				!segment ||
+				segment === '.' ||
+				segment === '..' ||
+				segment === '.git' ||
+				segment.includes('\0'),
+		)
+	) {
+		return { kind: 'not-found' }
+	}
+	const pinned = await resolveNativePinnedCommit(input)
+	if (pinned.kind !== 'ready') return pinned
+	using objects = pinned.objects
+	const directory = segments.slice(0, -1).join('/')
+	const leafName = segments.at(-1)!
+	let target: ArtifactTreeItem | null = null
+	for await (const entry of artifactTreeEntries(objects, pinned.commit, {
+		directory,
+	})) {
+		if (entry.name === leafName) {
+			target = entry
+			break
+		}
+	}
+	if (!target || !isReadableArtifactBlobEntry(target)) {
+		return { kind: 'not-found' }
+	}
+	if (target.size !== undefined && target.size > input.maxBytes) {
+		return { kind: 'too-large' }
+	}
+	const blob = await readVerifiedArtifactBlob(objects, target)
+	if (blob.size > input.maxBytes) {
+		return { kind: 'too-large' }
+	}
+	const bytes = new Uint8Array(await blob.arrayBuffer())
+	if (bytes.byteLength > input.maxBytes) {
+		return { kind: 'too-large' }
+	}
+	return { kind: 'ok', bytes }
+}
+
+export type NativeArtifactFilesViewResult =
+	| { kind: 'unavailable' }
+	| { kind: 'not-found' }
+	| { kind: 'ok'; view: PackageFilesView | null }
+
+/**
+ * Build a plain-repo explorer view from pinned tree metadata and at most one
+ * blob read (the selected file or the selected directory's README).
+ */
+export async function readNativeArtifactFilesViewAtCommit(input: {
+	env: Env
+	repoId: string
+	commit: string
+	selectedPath: string
+}): Promise<NativeArtifactFilesViewResult> {
+	const pinned = await resolveNativePinnedCommit(input)
+	if (pinned.kind !== 'ready') return pinned
+	using objects = pinned.objects
+	const paths: Array<string> = []
+	const seen = new Set<string>()
+	const selectedPath = input.selectedPath
+	const directoryPrefix = selectedPath === '' ? '' : `${selectedPath}/`
+	let selectedEntry: ArtifactTreeItem | null = null
+	const readmeCandidates = new Map<string, ArtifactTreeItem>()
+	for await (const item of artifactTreeEntries(objects, pinned.commit, {
+		recursive: true,
+	})) {
+		if (!isReadableArtifactBlobEntry(item)) continue
+		if (seen.has(item.path)) {
+			throw new Error('Artifacts returned duplicate Git tree entries.')
+		}
+		seen.add(item.path)
+		paths.push(item.path)
+		if (selectedPath !== '' && item.path === selectedPath) {
+			selectedEntry = item
+		} else if (
+			item.path.startsWith(directoryPrefix) &&
+			!item.path.slice(directoryPrefix.length).includes('/') &&
+			findDirectoryReadmePathFromPaths([item.path], selectedPath) !== null
+		) {
+			readmeCandidates.set(item.path, item)
+		}
+	}
+	const readmePath = selectedEntry
+		? null
+		: findDirectoryReadmePathFromPaths(paths, selectedPath)
+	const contentEntry =
+		selectedEntry ??
+		(readmePath ? (readmeCandidates.get(readmePath) ?? null) : null)
+	let content: string | null = null
+	if (contentEntry) {
+		const blob = await readVerifiedArtifactBlob(objects, contentEntry)
+		content = decodeArtifactBlob(
+			new Uint8Array(await blob.arrayBuffer()),
+			contentEntry.path,
+		)
+	}
+	const view = buildPackageFilesViewFromPaths({
+		paths,
+		selectedPath,
+		readContent: (path) => (contentEntry?.path === path ? content : null),
+	})
+	return { kind: 'ok', view }
+}
+
+export type NativeArtifactRootReadmeResult =
+	| { kind: 'unavailable' }
+	| { kind: 'not-found' }
+	| { kind: 'ok'; content: string | null }
+
+/**
+ * Read the root directory README at an exact 40-char commit via a single
+ * non-recursive root tree read plus at most one blob read.
+ */
+export async function readNativeArtifactRootReadmeAtCommit(input: {
+	env: Env
+	repoId: string
+	commit: string
+}): Promise<NativeArtifactRootReadmeResult> {
+	const pinned = await resolveNativePinnedCommit(input)
+	if (pinned.kind !== 'ready') return pinned
+	using objects = pinned.objects
+	const rootEntries = new Map<string, ArtifactTreeItem>()
+	for await (const item of artifactTreeEntries(objects, pinned.commit, {
+		recursive: false,
+	})) {
+		if (!isReadableArtifactBlobEntry(item)) continue
+		if (rootEntries.has(item.path)) {
+			throw new Error('Artifacts returned duplicate Git tree entries.')
+		}
+		rootEntries.set(item.path, item)
+	}
+	const readmePath = findDirectoryReadmePathFromPaths(
+		[...rootEntries.keys()],
+		'',
+	)
+	if (!readmePath) return { kind: 'ok', content: null }
+	const entry = rootEntries.get(readmePath)!
+	const blob = await readVerifiedArtifactBlob(objects, entry)
+	const decoded = decodeArtifactBlob(
+		new Uint8Array(await blob.arrayBuffer()),
+		entry.path,
+	).trim()
+	return { kind: 'ok', content: decoded ? decoded : null }
+}
 
 function decodeArtifactBlob(content: Uint8Array | string, filePath: string) {
 	if (typeof content === 'string') return content

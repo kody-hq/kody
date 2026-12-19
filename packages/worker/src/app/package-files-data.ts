@@ -41,6 +41,9 @@ import {
 import {
 	readArtifactFileAtCommit,
 	readArtifactTreeAtCommit,
+	readNativeArtifactFilesViewAtCommit,
+	readNativeArtifactRawFileAtCommit,
+	readNativeArtifactRootReadmeAtCommit,
 } from '#worker/repo/artifact-file.ts'
 import type { PackageFilesLoaderData } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
@@ -689,31 +692,65 @@ export async function loadPlainRepoFilesData(input: {
 		pinnedCommit: liveCommit,
 	})
 	// Plain repos are live-at-HEAD and usually have no publish KV snapshot.
-	// When the public tree path is empty, shallow-fetch the Artifacts commit.
-	let files = loaded.files
+	// Prefer pinned native object metadata (+ at most one blob read) when
+	// available, falling back to a shallow Git fetch only when native
+	// capabilities or canonical full-commit semantics are unavailable.
+	let view: PackageFilesView | null = null
 	let foundTree = loaded.found
-	if (!foundTree && resolved.commit) {
+	if (foundTree) {
+		view = buildPackageFilesView({
+			files: loaded.files,
+			selectedPath: input.selectedPath,
+		})
+	} else if (resolved.commit) {
+		let fallbackToGitTree = false
 		try {
-			const tree = await readArtifactTreeAtCommit({
+			const nativeView = await readNativeArtifactFilesViewAtCommit({
 				env: input.env,
 				repoId: source.repo_id,
 				commit: resolved.commit,
+				selectedPath: input.selectedPath,
 			})
-			if (tree) {
-				files = tree
+			if (nativeView.kind === 'ok') {
+				view = nativeView.view
 				foundTree = true
+			} else if (nativeView.kind === 'unavailable') {
+				fallbackToGitTree = true
 			}
 		} catch (error) {
 			reportHandledError('load-plain-repo-files-artifact-tree-read', error)
-			files = {}
+		}
+		if (fallbackToGitTree) {
+			let files = loaded.files
+			try {
+				const tree = await readArtifactTreeAtCommit({
+					env: input.env,
+					repoId: source.repo_id,
+					commit: resolved.commit,
+				})
+				if (tree) {
+					files = tree
+					foundTree = true
+				}
+			} catch (error) {
+				reportHandledError('load-plain-repo-files-artifact-tree-read', error)
+				files = {}
+			}
+			if (foundTree) {
+				view = buildPackageFilesView({
+					files,
+					selectedPath: input.selectedPath,
+				})
+			}
 		}
 	}
-	if (!foundTree && !isDefaultTreeRef(treeRef, resolved.defaultBranch))
-		return null
-	const view = buildPackageFilesView({
-		files,
-		selectedPath: input.selectedPath,
-	})
+	if (!foundTree) {
+		if (!isDefaultTreeRef(treeRef, resolved.defaultBranch)) return null
+		view = buildPackageFilesView({
+			files: {},
+			selectedPath: input.selectedPath,
+		})
+	}
 	if (!view) return null
 
 	const urlRef = isPublicTreeDefaultRefAlias(treeRef)
@@ -1133,17 +1170,33 @@ async function loadOwnerPackageReadmeFromArtifactsHead(input: {
 			commit: resolved.commit,
 			pinnedCommit: liveCommit,
 		})
-		let files = loaded.files
-		if (Object.keys(files).length === 0) {
+		if (!loaded.found) {
+			const nativeReadme = await readNativeArtifactRootReadmeAtCommit({
+				env: input.env,
+				repoId: source.repo_id,
+				commit: resolved.commit,
+			})
+			if (nativeReadme.kind === 'ok') {
+				return {
+					content: nativeReadme.content,
+					commit: resolved.commit,
+				}
+			}
+			if (nativeReadme.kind === 'not-found') {
+				return { content: null, commit: resolved.commit }
+			}
 			const tree = await readArtifactTreeAtCommit({
 				env: input.env,
 				repoId: source.repo_id,
 				commit: resolved.commit,
 			})
-			if (tree) files = tree
+			return {
+				content: tree ? readmeFromFiles(tree) : null,
+				commit: resolved.commit,
+			}
 		}
 		return {
-			content: readmeFromFiles(files),
+			content: readmeFromFiles(loaded.files),
 			commit: resolved.commit,
 		}
 	} catch (error) {
@@ -1373,23 +1426,66 @@ async function loadPlainRepoFileRaw(input: {
 		commit: resolved.commit,
 		pinnedCommit: liveCommit,
 	})
-	let files = loaded.files
-	if (Object.keys(files).length === 0 && resolved.commit) {
+	if (!loaded.found && resolved.commit) {
+		let fallbackToGitTree = false
 		try {
-			const tree = await readArtifactTreeAtCommit({
+			const nativeRaw = await readNativeArtifactRawFileAtCommit({
 				env: input.env,
 				repoId: source.repo_id,
 				commit: resolved.commit,
+				filePath: input.selectedPath,
+				maxBytes: maxPackageFilePreviewBytes,
 			})
-			if (tree) files = tree
+			if (nativeRaw.kind === 'ok') {
+				return {
+					kind: 'ok',
+					bytes: nativeRaw.bytes,
+					...resolvePackageFileRawType({
+						path: input.selectedPath,
+						bytes: nativeRaw.bytes,
+					}),
+					filename: safeContentDispositionFilename(input.selectedPath),
+					isPrivate: input.isPrivate,
+				}
+			}
+			if (nativeRaw.kind === 'too-large') {
+				return { kind: 'too-large' }
+			}
+			if (nativeRaw.kind === 'not-found') {
+				return { kind: 'not-found' }
+			}
+			fallbackToGitTree = true
 		} catch (error) {
 			reportHandledError('load-plain-repo-file-raw-artifact-tree-read', error)
-			files = {}
+			return { kind: 'not-found' }
+		}
+		if (fallbackToGitTree) {
+			let files = loaded.files
+			try {
+				const tree = await readArtifactTreeAtCommit({
+					env: input.env,
+					repoId: source.repo_id,
+					commit: resolved.commit,
+				})
+				if (tree) files = tree
+			} catch (error) {
+				reportHandledError('load-plain-repo-file-raw-artifact-tree-read', error)
+				files = {}
+			}
+			const raw = await readPackageFileRawBytes({
+				env: input.env,
+				files,
+				filePath: input.selectedPath,
+				sourceRepoId: source.repo_id,
+				commit: resolved.commit,
+			})
+			if (raw.kind !== 'ok') return raw
+			return { ...raw, isPrivate: input.isPrivate }
 		}
 	}
 	const raw = await readPackageFileRawBytes({
 		env: input.env,
-		files,
+		files: loaded.files,
 		filePath: input.selectedPath,
 		sourceRepoId: source.repo_id,
 		commit: resolved.commit,
