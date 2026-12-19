@@ -93,11 +93,13 @@ export function startRepoRead(
 	let decodedBytes = 0
 	let decodedFiles = 0
 	let upstreamError = false
+	let finished = false
 	// Record progress before a large walk can fail. At most four extra
 	// markers per operation, even for huge trees or repeated fetches.
 	let checkpoint = 1024 * 1024
 	function publish(result?: ReadResult, returnedBytes?: number) {
-		if (!attemptId) return
+		// A deadline can settle before Git stops calling its progress hooks.
+		if (!attemptId || finished) return
 		try {
 			markers.publish({
 				attemptId,
@@ -144,7 +146,9 @@ export function startRepoRead(
 			publish('error')
 		},
 		finish(result: ReadResult, returnedBytes?: number) {
+			if (result === 'error') upstreamError = true
 			publish(result, returnedBytes)
+			finished = true
 		},
 	}
 }

@@ -683,11 +683,12 @@ resolution. Other traffic can still share an isolate.
    Neither identifies the actor or implies a payer. A page can perform several
    reads. Count invocation CPU and wall time once per `invocationId`.
 4. Inspect `treePhase`, `rawSource`, `upstreamError` and `result` together. An
-   empty listing can follow a failed lookup. `fetches` counts Git fetch
-   attempts. `decodedBytes` counts uncompressed Git blob bytes across attempts,
-   including retries. Incomplete walks report the last checkpoint. Raw
-   `returnedBytes` measures bytes handed to the response code. These fields do
-   not measure network transfer or peak heap.
+   empty listing can follow a failed lookup. `fetches` counts Git fetch attempts
+   through the final result. Later callbacks from timed-out work cannot replace
+   that result. `decodedBytes` counts uncompressed Git blob bytes across
+   retries. Incomplete walks report the last checkpoint. Raw `returnedBytes`
+   measures bytes handed to the response code. These fields do not measure
+   network transfer or peak heap.
 
 Use stable workload and outcome categories for aggregate charts. Keep request
 and isolate labels in short-lived operational logs. Never attach names, paths,

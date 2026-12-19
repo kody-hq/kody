@@ -1172,7 +1172,7 @@ async function loadOwnerPackageReadmeFromArtifactsHead(input: {
 			commit: resolved.commit,
 		}
 	} catch (error) {
-		trace?.error()
+		trace?.finish('error')
 		reportHandledError('load-owner-package-readme-from-artifacts-head', error)
 		return { content: null, commit: null }
 	}

@@ -258,3 +258,46 @@ test('a page with many reads has bounded tail output and reports coverage loss',
 		omittedAttempts: 3,
 	})
 })
+
+test('late Git callbacks cannot replace a completed fallback or a terminal error', () => {
+	const entries = capture(() => {
+		const read = startRepoRead(request, owner, 'repo_raw')
+		read.phase('git_fetch')
+		read.phase('git_walk')
+		read.decoded(16)
+		read.raw('artifact_file')
+		const lateFetch = read.rawGitFetch
+		read.error()
+		read.raw('tree_value')
+		read.finish('file', 16)
+		// A deadline can return before the underlying operation stops.
+		lateFetch()
+		read.phase('git_fetch')
+		read.decoded(2 * 1024 * 1024)
+		read.error()
+
+		const readme = startRepoRead(request, owner, 'repo_readme')
+		readme.phase('git_walk')
+		readme.finish('error')
+		readme.decoded(4 * 1024 * 1024)
+	})
+	consoleInfo.mockClear()
+	logWorkloadTails([trace(entries)])
+	const calls = consoleInfo.mock.calls.map(([data]) => data)
+	expect(calls).toHaveLength(2)
+	expect(calls[0]).toMatchObject({
+		result: 'file',
+		returnedBytes: 16,
+		treePhase: 'git_walk',
+		rawSource: 'tree_value',
+		upstreamError: true,
+		decodedBytes: 16,
+		fetches: 1,
+	})
+	expect(calls[1]).toMatchObject({
+		result: 'error',
+		treePhase: 'git_walk',
+		upstreamError: true,
+		decodedBytes: 0,
+	})
+})
