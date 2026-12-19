@@ -145,7 +145,6 @@ function GalleryPackageAccess({
 			showScopeRadios={mode !== 'empty'}
 			onChange={setSelected}
 			unknownLabel="Unknown package"
-			allSelectedText="All packages selected"
 			emptyText="No packages selected yet."
 		/>
 	)

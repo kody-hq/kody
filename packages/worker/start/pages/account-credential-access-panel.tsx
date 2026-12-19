@@ -72,8 +72,7 @@ export type CredentialAccessPackageOption = {
 
 /**
  * Unified Access panel on the credential detail page: shows the concise access
- * sentence plus the radio scope toggle, searchable paged allowed-packages list,
- * bulk remove, and searchable "Add packages" picker.
+ * sentence plus the radio scope toggle and searchable paged package checklist.
  */
 export function CredentialAccessPanel(props: {
 	credential: CredentialListItem
@@ -260,12 +259,10 @@ export function CredentialAccessPanel(props: {
 							props.editPinnedOAuth ? undefined : 'Use default access'
 						}
 						id={`credential-access-${credential.id}`}
-						placeholder="Search packages to add"
 						options={options}
 						selected={draft}
 						unknownLabel="Unknown package"
-						emptyText="No packages selected yet. Add packages below, or choose the first option to restore default access."
-						allSelectedText="Every package in this org is already selected."
+						emptyText="No packages selected yet. Check packages below, or choose the first option to restore default access."
 						noOptionsText="This org has no packages yet."
 						disabled={mutation.isPending}
 						onScopeChange={setRestricted}
@@ -307,7 +304,6 @@ export function CredentialAccessPanel(props: {
 					options={options}
 					selected={draft}
 					unknownLabel="Unknown package"
-					allSelectedText="Every package in this org is already selected."
 					showScopeRadios={false}
 					readOnly
 					onChange={() => {}}

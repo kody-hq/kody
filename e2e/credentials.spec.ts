@@ -526,26 +526,32 @@ test('a bare create page leads with the agent prompt, and links open the form di
 	await expect(page.getByTestId('credential-kind-oauth')).toBeVisible()
 	await expect(page.getByTestId('credential-kind-signing')).toBeVisible()
 
-	// One org control: any package by default, or a searchable lock list.
+	// One org control: any package by default, or a single searchable checkbox list.
 	const access = page.getByTestId('connect-credential-package-access')
 	await expect(access.getByLabel('Any package in this org')).toBeChecked()
 	await expect(access.getByRole('combobox')).toHaveCount(0)
-	await access.getByLabel('Only selected packages').check()
 	expect(packageChoiceRequests).toBe(0)
 	const packageChoices = page.waitForResponse((response) =>
 		isPackageChoicesRequest(response.url()),
 	)
-	await access.getByRole('button', { name: 'Add packages' }).click()
+	await access.getByLabel('Only selected packages').check()
 	expect((await packageChoices).ok()).toBe(true)
-	const picker = access.getByRole('combobox', { name: 'Add allowed package' })
-	await picker.fill('exam')
-	await page.keyboard.press('ArrowDown')
-	await page.keyboard.press('Enter')
+	const searchInput = access.getByRole('searchbox', { name: 'Search packages' })
+	await searchInput.fill('exam')
 	const selected = access.getByRole('list', { name: 'Allowed packages' })
 	await expect(selected).toContainText(created.packageId)
-	await selected.getByRole('checkbox', { name: /^Select package / }).check()
-	await access.getByRole('button', { name: 'Remove (1)' }).click()
-	await expect(selected).toHaveCount(0)
+	const exampleCheckbox = selected.getByRole('checkbox', {
+		name: /^Select package /,
+	})
+	await expect(exampleCheckbox).not.toBeChecked()
+	await exampleCheckbox.check()
+	await expect(
+		access.getByTestId('connect-credential-allowed-package-count-badge'),
+	).toHaveText('1')
+	await exampleCheckbox.uncheck()
+	await expect(
+		access.getByTestId('connect-credential-allowed-package-count-badge'),
+	).toHaveText('0')
 
 	// A lock the org does not have stays listed and removable.
 	await page.goto(
@@ -559,14 +565,12 @@ test('a bare create page leads with the agent prompt, and links open the form di
 	await expect(page.getByLabel('Only selected packages')).toBeChecked()
 	const missing = page.getByRole('list', { name: 'Allowed packages' })
 	await expect(missing).toContainText('not found in this org')
-	await missing
-		.getByRole('checkbox', { name: 'Select package pkg_missing' })
-		.check()
-	await page
-		.getByTestId('connect-credential-package-access')
-		.getByRole('button', { name: 'Remove (1)' })
-		.click()
-	await expect(missing).toHaveCount(0)
+	const missingCheckbox = missing.getByRole('checkbox', {
+		name: 'Select package pkg_missing',
+	})
+	await expect(missingCheckbox).toBeChecked()
+	await missingCheckbox.click()
+	await expect(missing).not.toContainText('pkg_missing')
 
 	// A link that names a package keeps the package key flow.
 	await page.goto(
@@ -842,11 +846,11 @@ test('the access summary reflects a save before the credential refresh finishes'
 	await panel.getByRole('button', { name: 'Edit access' }).click()
 	await expect(panel.getByLabel('Use default access')).toBeChecked()
 	await panel.getByLabel('Only selected packages').check()
-	await panel.getByRole('button', { name: 'Add packages' }).click()
-	const picker = panel.getByRole('combobox', { name: 'Add allowed package' })
-	await picker.fill('exam')
-	await picker.press('ArrowDown')
-	await picker.press('Enter')
+	await panel.getByRole('searchbox', { name: 'Search packages' }).fill('exam')
+	await panel
+		.getByRole('list', { name: 'Allowed packages' })
+		.getByRole('checkbox', { name: /^Select package / })
+		.check()
 	await expect(summary).toContainText('Default access')
 	let release!: () => void
 	const held = new Promise<void>((resolve) => {

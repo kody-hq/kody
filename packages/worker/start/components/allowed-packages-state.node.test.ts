@@ -1,34 +1,57 @@
 import { expect, test } from 'vitest'
 import {
-	addAllowedPackageId,
+	buildPickerPackageIds,
 	filterAllowedPackages,
 	formatAccessBadge,
 	formatAccessSummary,
 	getPageSelectAllState,
 	paginateAllowedPackages,
-	pruneCheckedIds,
-	removeSelectedPackages,
-	togglePageSelection,
-	toggleRowSelection,
+	toggleAllowedPackage,
+	toggleAllowedPackagePage,
 } from './allowed-packages-state.ts'
 import type { ComboboxOption } from './combobox.tsx'
 
-function makeOptions(count: number): Map<string, ComboboxOption> {
-	const map = new Map<string, ComboboxOption>()
+function makeOptions(count: number): Array<ComboboxOption> {
+	const list: Array<ComboboxOption> = []
 	for (let i = 1; i <= count; i += 1) {
 		const id = `pkg_${String(i).padStart(3, '0')}`
-		map.set(id, {
+		list.push({
 			id,
 			label: `acme-package-${String(i).padStart(3, '0')}`,
 			keywords: [id, `Service ${i}`],
 		})
 	}
-	return map
+	return list
 }
 
-test('filterAllowedPackages matches label, id, and keywords case-insensitively', () => {
-	const byId = makeOptions(5)
-	const ids = [...byId.keys(), 'pkg_unknown']
+test('buildPickerPackageIds places unknown selected ids first and preserves stable option order across toggles', () => {
+	const options = makeOptions(3)
+	expect(buildPickerPackageIds(options, [])).toEqual([
+		'pkg_001',
+		'pkg_002',
+		'pkg_003',
+	])
+
+	// Selecting a known package does not change its row position.
+	expect(buildPickerPackageIds(options, ['pkg_003'])).toEqual([
+		'pkg_001',
+		'pkg_002',
+		'pkg_003',
+	])
+
+	// Unknown selected ids appear at the top and duplicates are deduplicated.
+	expect(
+		buildPickerPackageIds(
+			[...options, options[0]!],
+			['pkg_unknown', 'pkg_002', 'pkg_unknown'],
+		),
+	).toEqual(['pkg_unknown', 'pkg_001', 'pkg_002', 'pkg_003'])
+})
+
+test('filterAllowedPackages matches label, id, and keywords across all eligible and unknown packages', () => {
+	const options = makeOptions(5)
+	const byId = new Map(options.map((option) => [option.id, option]))
+	const ids = buildPickerPackageIds(options, ['pkg_unknown'])
 
 	expect(filterAllowedPackages(ids, byId, '')).toEqual(ids)
 	expect(filterAllowedPackages(ids, byId, '   ')).toEqual(ids)
@@ -72,24 +95,29 @@ test('paginateAllowedPackages pages 220 items at 10 per page and clamps out-of-r
 	})
 })
 
-test('selection helpers support row toggle, page select-all, mixed state, pruning, and bulk remove', () => {
+test('toggleAllowedPackage and toggleAllowedPackagePage update selection without affecting other pages', () => {
 	const page1 = ['pkg_1', 'pkg_2', 'pkg_3']
 	const page2 = ['pkg_4', 'pkg_5']
-	let checked = new Set<string>()
+	let selected: Array<string> = []
 
-	expect(getPageSelectAllState(page1, checked)).toBe(false)
-	expect(getPageSelectAllState([], checked)).toBe(false)
+	expect(getPageSelectAllState(page1, new Set(selected))).toBe(false)
+	expect(getPageSelectAllState([], new Set(selected))).toBe(false)
 
-	checked = toggleRowSelection('pkg_2', checked)
-	expect(getPageSelectAllState(page1, checked)).toBe('mixed')
+	// Checking adds, unchecking removes, blank ids are ignored.
+	selected = toggleAllowedPackage(selected, 'pkg_2')
+	expect(selected).toEqual(['pkg_2'])
+	expect(getPageSelectAllState(page1, new Set(selected))).toBe('mixed')
+	expect(toggleAllowedPackage(selected, '')).toEqual(['pkg_2'])
 
-	checked = togglePageSelection(page1, checked)
-	expect(getPageSelectAllState(page1, checked)).toBe(true)
-	expect(getPageSelectAllState(page2, checked)).toBe(false)
+	// Page select-all fills remaining items on page 1.
+	selected = toggleAllowedPackagePage(selected, page1)
+	expect(selected).toEqual(['pkg_2', 'pkg_1', 'pkg_3'])
+	expect(getPageSelectAllState(page1, new Set(selected))).toBe(true)
+	expect(getPageSelectAllState(page2, new Set(selected))).toBe(false)
 
 	// Selecting page 2 keeps page 1 selected.
-	checked = togglePageSelection(page2, checked)
-	expect([...checked].sort()).toEqual([
+	selected = toggleAllowedPackagePage(selected, page2)
+	expect([...selected].sort()).toEqual([
 		'pkg_1',
 		'pkg_2',
 		'pkg_3',
@@ -98,31 +126,18 @@ test('selection helpers support row toggle, page select-all, mixed state, prunin
 	])
 
 	// Toggling page 1 when fully selected only deselects page 1.
-	checked = togglePageSelection(page1, checked)
-	expect([...checked].sort()).toEqual(['pkg_4', 'pkg_5'])
+	selected = toggleAllowedPackagePage(selected, page1)
+	expect(selected).toEqual(['pkg_4', 'pkg_5'])
 
-	// Bulk remove drops checked ids from selected list.
-	const remaining = removeSelectedPackages([...page1, ...page2], checked)
-	expect(remaining).toEqual(page1)
-
-	// Prune removes ids no longer present in selected.
-	expect([...pruneCheckedIds(checked, remaining)]).toEqual([])
+	// Unchecking a single row removes only that id.
+	selected = toggleAllowedPackage(selected, 'pkg_4')
+	expect(selected).toEqual(['pkg_5'])
 })
 
-test('adding packages narrows access and ignores duplicate or blank IDs', () => {
-	const selected = addAllowedPackageId([], 'pkg_1')
+test('formatAccessSummary and formatAccessBadge format counts clearly', () => {
 	expect(formatAccessSummary(0)).toContain('Any package in this org')
-	expect(formatAccessSummary(selected.length)).toContain(
-		'Only 1 selected package',
-	)
-	expect(formatAccessBadge(selected.length)).toBe('1 package')
-
-	const updated = addAllowedPackageId(selected, 'pkg_2')
-	expect(updated).toEqual(['pkg_2', 'pkg_1'])
-	expect(addAllowedPackageId(updated, 'pkg_1')).toEqual(updated)
-	expect(addAllowedPackageId(updated, '')).toEqual(updated)
-	expect(formatAccessSummary(updated.length)).toContain(
-		'Only 2 selected packages',
-	)
-	expect(formatAccessBadge(updated.length)).toBe('2 packages')
+	expect(formatAccessSummary(1)).toContain('Only 1 selected package')
+	expect(formatAccessBadge(1)).toBe('1 package')
+	expect(formatAccessSummary(2)).toContain('Only 2 selected packages')
+	expect(formatAccessBadge(2)).toBe('2 packages')
 })
