@@ -568,6 +568,7 @@ async function handleOperation(input: {
 				env: input.env,
 				orgId: billingOrgId,
 				route: cpuBudgetRoute,
+				waitUntil: input.waitUntil,
 			}),
 		)
 		publishCapabilityProxyCpuMarker({
