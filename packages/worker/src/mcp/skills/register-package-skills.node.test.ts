@@ -237,6 +237,71 @@ test('skills/list requires a workspace on ambiguous connections and accepts an e
 		(await callModern({ ...input, params: { org: 'skills-team' } })).error,
 	).toBeUndefined()
 	expect(mocks.listOwn).toHaveBeenCalledWith(db, { userId: 'skills-team' })
+
+	const supportText = 'Supporting notes'
+	const teamFiles = { ...files, 'skills/ship-it/notes.txt': supportText }
+	kvStore.set(
+		buildPackageSkillsIndexKey({
+			userId: ownerIdFromStored('skills-team'),
+			packageId: 'pkg-1',
+			publishedCommit: 'commit-1',
+		}),
+		JSON.stringify(
+			buildPackageSkillsIndex({
+				packageId: 'pkg-1',
+				kodyId: '@owner/ship',
+				publishedCommit: 'commit-1',
+				skills: await collectPackageSkills({
+					files: teamFiles,
+					kodyId: '@owner/ship',
+				}),
+			}),
+		),
+	)
+	mocks.listOwn.mockResolvedValue([
+		{
+			id: 'pkg-1',
+			userId: ownerIdFromStored('skills-team'),
+			name: 'ship',
+			kodyId: '@owner/ship',
+			sourceId: 'source-1',
+			hasSkills: true,
+			hidden: false,
+		},
+	])
+	mocks.loadSource.mockResolvedValue({
+		files: teamFiles,
+		manifest: { kody: { id: '@owner/ship' } },
+	})
+	const skillInput = {
+		...input,
+		method: 'skills/get',
+		params: { uri: skillUri, org: 'skills-team' },
+	}
+	const supportUri = 'skill://owner/ship/ship-it/notes.txt?org=skills-team'
+	expect((await callModern(skillInput)).result).toMatchObject({
+		skill: {
+			resources: expect.arrayContaining([
+				{
+					uri: supportUri,
+					digest: expect.any(String),
+					size: supportText.length,
+				},
+			]),
+		},
+	})
+	const readInput = {
+		...input,
+		method: 'resources/read',
+		params: { uri: supportUri },
+	}
+	expect((await callModern(readInput)).result).toMatchObject({
+		contents: [{ uri: supportUri, text: supportText }],
+	})
+	sqlite.exec(
+		"UPDATE orgs SET require_dedicated_connection = 1 WHERE id = 'skills-team'",
+	)
+	expect((await callModern(readInput)).error).toMatchObject({ code: -32602 })
 })
 
 test('skills/get returns the skill and rejects unknown URIs with -32602', async () => {
