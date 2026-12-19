@@ -30,6 +30,7 @@ import {
 
 type EnablementRow = {
 	id: string
+	revision: number
 	org_id: string
 	package_id: string
 	trigger_kind: string
@@ -57,7 +58,7 @@ const enablementColumns = `id, org_id, package_id, trigger_kind, trigger_name,
 	instance_id, enabler_user_id, enabler_scopes_json,
 	enabler_profile_id, state, paused_reason, paused_permission,
 	paused_resource_type, paused_resource_id, paused_credential_id, paused_at,
-	origin, sender_kind, sender_value, enabled_at, disabled_at, updated_at`
+	origin, sender_kind, sender_value, enabled_at, disabled_at, updated_at, revision`
 
 /** Distinguishes live, turned-off, and never-enabled webhooks. Pending picks do not count. */
 export async function getWebhookEnablementPresence(input: {
@@ -136,6 +137,7 @@ function toRecord(row: EnablementRow): EnablementRecord {
 	}
 	return {
 		id: row.id,
+		revision: row.revision,
 		orgId: ownerIdFromStored(row.org_id),
 		packageId: row.package_id,
 		triggerKind: row.trigger_kind,
@@ -179,10 +181,54 @@ function enablerScopesJson(enablement: Pick<NewEnablement, 'enablerScopes'>) {
 		: JSON.stringify([...enablement.enablerScopes])
 }
 
+type CallerTrigger = Pick<
+	NewEnablement,
+	'orgId' | 'triggerKind' | 'triggerName' | 'instanceId' | 'enablerUserId'
+>
+
+function callerTrigger(input: CallerTrigger, includeCronName = false) {
+	const byName = includeCronName || input.triggerKind === 'subscription'
+	return {
+		sql: `org_id = ? AND trigger_kind = ? AND instance_id = ? AND enabler_user_id = ?
+			${byName ? 'AND trigger_name = ?' : ''}`,
+		values: [
+			input.orgId,
+			input.triggerKind,
+			input.instanceId,
+			input.enablerUserId,
+			...(byName ? [input.triggerName] : []),
+		],
+	}
+}
+
+/**
+ * An ordinary enable adopts the oldest live instance. When none is live,
+ * remember how many off rows were visible in this same read. Even a
+ * concurrent winner already turned off must supersede an older request.
+ */
+export async function readCallerTrigger(db: D1Database, input: CallerTrigger) {
+	const match = callerTrigger(input)
+	const row = await db
+		.prepare(
+			`SELECT ${enablementColumns}, COUNT(*) OVER () AS row_count
+		 FROM enablements WHERE ${match.sql}
+		 ORDER BY state = 'off', enabled_at, id LIMIT 1`,
+		)
+		.bind(...match.values)
+		.first<EnablementRow & { row_count: number }>()
+	return {
+		current: row && row.state !== 'off' ? toRecord(row) : null,
+		count: row?.row_count ?? 0,
+	}
+}
+
 export function buildInsertEnablementStatement(input: {
 	db: D1Database
 	enablement: NewEnablement
 	now: string
+	/** Cron repair always expects zero previous rows, even those turned off. */
+	expectedOffRows?: number
+	matchCronName?: boolean
 }): { id: string; statement: D1PreparedStatement } {
 	const id = input.enablement.id ?? crypto.randomUUID()
 	const requestedKind = input.enablement.senderKind ?? null
@@ -195,6 +241,12 @@ export function buildInsertEnablementStatement(input: {
 			'Inbound email enablement needs a usable sender_kind and sender_value.',
 		)
 	}
+	const match = callerTrigger(input.enablement, input.matchCronName)
+	const guard =
+		input.expectedOffRows !== undefined
+			? `WHERE (SELECT COUNT(*) = ? AND COUNT(*) = COUNT(CASE WHEN state = 'off' THEN 1 END)
+			  FROM enablements WHERE ${match.sql})`
+			: ''
 	const statement = input.db
 		.prepare(
 			`INSERT INTO enablements (
@@ -202,7 +254,7 @@ export function buildInsertEnablementStatement(input: {
 				enabler_user_id, enabler_scopes_json,
 				enabler_profile_id, state, origin, enabled_at, updated_at,
 				sender_kind, sender_value
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'on', ?, ?, ?, ?, ?)`,
+			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'on', ?, ?, ?, ?, ? ${guard}`,
 		)
 		.bind(
 			id,
@@ -219,6 +271,9 @@ export function buildInsertEnablementStatement(input: {
 			input.now,
 			sender.senderKind,
 			sender.senderValue,
+			...(input.expectedOffRows !== undefined
+				? [input.expectedOffRows, ...match.values]
+				: []),
 		)
 	return { id, statement }
 }
@@ -294,8 +349,8 @@ export function buildInsertWebhookEnablementStatement(input: {
 
 /**
  * A batch statement that fails (malformed JSON, so the whole batch rolls back)
- * unless enablement `id` exists. Follows a webhook's one-live insert, which
- * writes nothing when another enabler got there first.
+ * unless the preceding insert activated `id`. Two approvals of the same
+ * pending webhook share an id, so existence alone cannot identify the winner.
  */
 export function buildEnablementInsertedGuardStatement(input: {
 	db: D1Database
@@ -303,10 +358,25 @@ export function buildEnablementInsertedGuardStatement(input: {
 }): D1PreparedStatement {
 	return input.db
 		.prepare(
-			`SELECT CASE WHEN EXISTS (SELECT 1 FROM enablements WHERE id = ? AND state = 'on')
+			`SELECT CASE WHEN changes() = 1 AND EXISTS (SELECT 1 FROM enablements WHERE id = ? AND state = 'on')
 			THEN 1 ELSE json(?) END AS inserted`,
 		)
-		.bind(input.id, 'webhook enablement was not inserted')
+		.bind(input.id, 'enablement was not inserted')
+}
+
+/** Keep a mapping write on the live or paused activation the caller saw. */
+export function buildEnablementUnchangedGuard(input: {
+	db: D1Database
+	enablement: Pick<EnablementRecord, 'orgId' | 'id' | 'revision'>
+}) {
+	const { orgId, id, revision } = input.enablement
+	return input.db
+		.prepare(
+			`SELECT CASE WHEN EXISTS (
+				SELECT 1 FROM enablements WHERE org_id = ? AND id = ? AND revision = ? AND state <> 'off'
+			) THEN 1 ELSE json(?) END AS unchanged`,
+		)
+		.bind(orgId, id, revision, 'enablement changed during mapping')
 }
 
 export function buildPendingWebhookEnablementStatement(input: {
@@ -523,6 +593,22 @@ export async function getEnablementById(input: {
 	return row ? toRecord(row) : null
 }
 
+/** Check the revision a dispatch or job activation was prepared against. */
+export async function isCurrentEnablement(input: {
+	db: D1Database
+	orgId: string
+	id: string
+	revision: number
+}): Promise<boolean> {
+	const row = await input.db
+		.prepare(
+			`SELECT 1 FROM enablements WHERE org_id = ? AND id = ? AND state = 'on' AND revision = ?`,
+		)
+		.bind(input.orgId, input.id, input.revision)
+		.first()
+	return row !== null
+}
+
 /**
  * Enablements of one trigger instance that are not off. Subscriptions pass
  * the topic as `triggerName`, since one package may subscribe to several.
@@ -635,6 +721,7 @@ export async function pauseEnablement(input: {
 	db: D1Database
 	orgId: string
 	id: string
+	expectedRevision?: number
 	pause: EnablementPauseInput
 	replace?: boolean
 	now?: string
@@ -646,7 +733,8 @@ export async function pauseEnablement(input: {
 			 SET state = 'paused', paused_reason = ?, paused_permission = ?,
 			     paused_resource_type = ?, paused_resource_id = ?,
 			     paused_credential_id = ?, paused_at = ?, updated_at = ?
-			 WHERE id = ? AND org_id = ? AND state IN ${input.replace ? rewritePauseGuard : pauseEnablementGuard}`,
+			 WHERE id = ? AND org_id = ? AND state IN ${input.replace ? rewritePauseGuard : pauseEnablementGuard}
+			   AND revision = COALESCE(?, revision)`,
 		)
 		.bind(
 			input.pause.reason,
@@ -658,6 +746,7 @@ export async function pauseEnablement(input: {
 			now,
 			input.id,
 			input.orgId,
+			input.expectedRevision ?? null,
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
@@ -706,6 +795,7 @@ export async function rebindProfilePausedEnablement(input: {
 	db: D1Database
 	orgId: string
 	id: string
+	expectedRevision: number
 	enablerScopes: ReadonlyArray<OrgPermission> | null
 	enablerProfileId: string | null
 	now?: string
@@ -720,7 +810,7 @@ export async function rebindProfilePausedEnablement(input: {
 			     paused_resource_id = NULL, paused_credential_id = NULL,
 			     paused_at = NULL, updated_at = ?
 			 WHERE id = ? AND org_id = ? AND state IN ${resumeEnablementGuard}
-			   AND paused_reason = 'profile_inactive'`,
+			   AND paused_reason = 'profile_inactive' AND revision = ?`,
 		)
 		.bind(
 			enablerScopesJson(input),
@@ -728,6 +818,7 @@ export async function rebindProfilePausedEnablement(input: {
 			now,
 			input.id,
 			input.orgId,
+			input.expectedRevision,
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
@@ -738,6 +829,7 @@ export async function resumeEnablement(input: {
 	db: D1Database
 	orgId: string
 	id: string
+	expectedRevision?: number
 	now?: string
 }): Promise<boolean> {
 	const now = input.now ?? new Date().toISOString()
@@ -747,9 +839,10 @@ export async function resumeEnablement(input: {
 			 SET state = 'on', paused_reason = NULL, paused_permission = NULL,
 			     paused_resource_type = NULL, paused_resource_id = NULL,
 			     paused_credential_id = NULL, paused_at = NULL, updated_at = ?
-			 WHERE id = ? AND org_id = ? AND state IN ${resumeEnablementGuard}`,
+			 WHERE id = ? AND org_id = ? AND state IN ${resumeEnablementGuard}
+			   AND revision = COALESCE(?, revision)`,
 		)
-		.bind(now, input.id, input.orgId)
+		.bind(now, input.id, input.orgId, input.expectedRevision ?? null)
 		.run()
 	return (result.meta.changes ?? 0) > 0
 }
@@ -760,6 +853,7 @@ export function buildDisableEnablementStatement(input: {
 	db: D1Database
 	orgId: string
 	id: string
+	expectedRevision?: number
 	now?: string
 }) {
 	const now = input.now ?? new Date().toISOString()
@@ -767,9 +861,10 @@ export function buildDisableEnablementStatement(input: {
 		.prepare(
 			`UPDATE enablements
 			 SET state = 'off', disabled_at = ?, updated_at = ?
-			 WHERE id = ? AND org_id = ? AND state <> 'off'`,
+			 WHERE id = ? AND org_id = ? AND state <> 'off'
+			   AND revision = COALESCE(?, revision)`,
 		)
-		.bind(now, now, input.id, input.orgId)
+		.bind(now, now, input.id, input.orgId, input.expectedRevision ?? null)
 }
 
 /**
@@ -818,13 +913,14 @@ export function buildSetEnablementApprovalStatement(input: {
 	db: D1Database
 	orgId: string
 	id: string
+	expectedRevision: number
 	approvalJson: string | null
 }) {
 	return input.db
 		.prepare(
-			`UPDATE enablements SET approval_json = ? WHERE id = ? AND org_id = ?`,
+			`UPDATE enablements SET approval_json = ? WHERE id = ? AND org_id = ? AND revision = ?`,
 		)
-		.bind(input.approvalJson, input.id, input.orgId)
+		.bind(input.approvalJson, input.id, input.orgId, input.expectedRevision)
 }
 
 /**
@@ -872,6 +968,7 @@ export function buildReenableEnablementStatement(input: {
 	db: D1Database
 	orgId: string
 	id: string
+	expectedRevision: number
 	now?: string
 }) {
 	const now = input.now ?? new Date().toISOString()
@@ -882,13 +979,13 @@ export function buildReenableEnablementStatement(input: {
 			     paused_reason = NULL, paused_permission = NULL,
 			     paused_resource_type = NULL, paused_resource_id = NULL,
 			     paused_credential_id = NULL, paused_at = NULL
-			 WHERE id = ? AND org_id = ? AND state = 'off'
+			 WHERE id = ? AND org_id = ? AND state = 'off' AND revision = ?
 			   AND EXISTS (
 				SELECT 1 FROM saved_packages p
 				WHERE p.id = enablements.package_id AND p.user_id = enablements.org_id${andLiveDeletedAtSql('p')}
 			   )`,
 		)
-		.bind(now, now, input.id, input.orgId)
+		.bind(now, now, input.id, input.orgId, input.expectedRevision)
 }
 
 export async function disableEnablement(input: {

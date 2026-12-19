@@ -885,6 +885,9 @@
 			"connectTransferredServer": [
 				"(input: { serverId: string; }): Promise<McpHubConnectResult> /* resolves: packages/worker/src/mcp-client/types.ts:McpHubConnectResult */"
 			],
+			"discardServerTransferStage": [
+				"(input: { serverId: string; stageId: string; }): Promise<void>"
+			],
 			"discardTransferredServer": [
 				"(input: { serverId: string; }): Promise<void>"
 			],
@@ -930,6 +933,9 @@
 			"saveReadSnapshot": ["(): Promise<void>"],
 			"setPreRegisteredOAuthClient": [
 				"(input: { serverId: string; callbackUrl: string; client: SealedMcpPreRegisteredOAuthClient | null; actor?: McpOAuthAttemptActor | null; }): Promise<McpHubOAuthClientChange> /* resolves: packages/worker/src/mcp-client/types.ts:McpHubOAuthClientChange, packages/worker/src/mcp-client/preregistered-oauth-client.ts:SealedMcpPreRegisteredOAuthClient, packages/worker/src/mcp-client/oauth-attempt.ts:McpOAuthAttemptActor */"
+			],
+			"stageServerForTransfer": [
+				"(input: { transferId: string; stageId: string; transfer: McpHubServerTransfer; }): Promise<McpHubServerImportResult> /* resolves: packages/worker/src/mcp-client/hub-transfer.ts:McpHubServerImportResult, packages/worker/src/mcp-client/hub-transfer.ts:McpHubServerTransfer */"
 			],
 			"takeConnectionEvents": [
 				"(): Promise<Array<McpServerConnectionEvent>> /* resolves: packages/worker/src/mcp-client/connection-episodes.ts:McpServerConnectionEvent */"
@@ -2046,7 +2052,7 @@
 				"(input: Parameters<JobsServiceContract[\"armJobForEnablement\"]>[0]): Promise<boolean> /* resolves: packages/shared/src/jobs/rpc.ts:JobsServiceContract */"
 			],
 			"claimJob": [
-				"(input: { userId: string; jobId: string; nowMs: number; claimToken: string; }): Promise<JobRow | null> /* resolves: packages/shared/src/jobs/repo.ts:JobRow */"
+				"(input: { expectedOwnerTransferId?: string | null; userId: string; jobId: string; nowMs: number; claimToken: string; }): Promise<JobRow | null> /* resolves: packages/shared/src/jobs/repo.ts:JobRow */"
 			],
 			"countJobsBySourceId": [
 				"(input: { userId: string; }): Promise<Array<JobCountBySourceId>> /* resolves: packages/shared/src/jobs/repo.ts:JobCountBySourceId */"
@@ -2054,6 +2060,9 @@
 			"countJobsForUser": ["(input: { userId: string; }): Promise<number>"],
 			"deleteJob": [
 				"(input: { userId: string; jobId: string; }): Promise<boolean>"
+			],
+			"deleteJobIfCurrent": [
+				"(input: Parameters<JobsServiceContract[\"deleteJobIfCurrent\"]>[0]): Promise<boolean> /* resolves: packages/shared/src/jobs/rpc.ts:JobsServiceContract */"
 			],
 			"disableExpiredJobsForUser": [
 				"(input: { userId: string; nowIso: string; }): Promise<number>"
@@ -2081,7 +2090,7 @@
 				"(): Promise<Array<{ userId: string; storageId: string; }>>"
 			],
 			"listDueJobs": [
-				"(input: { userId: string; nowIso: string; }): Promise<Array<JobRow>> /* resolves: packages/shared/src/jobs/repo.ts:JobRow */"
+				"(input: Parameters<JobsServiceContract[\"listDueJobs\"]>[0]): Promise<Array<JobRow>> /* resolves: packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/rpc.ts:JobsServiceContract */"
 			],
 			"listJobIdsForUser": [
 				"(input: { userId: string; }): Promise<Array<string>>"
@@ -2110,6 +2119,9 @@
 			],
 			"refreshPackageJobIdentity": [
 				"(input: { userId: string; jobId: string; sourceId: string; publishedCommit: string | null; callerContextJson: string; updatedAt: string; }): Promise<boolean>"
+			],
+			"refreshPackageJobIdentityIfCurrent": [
+				"(input: Parameters<JobsServiceContract[\"refreshPackageJobIdentityIfCurrent\"]>[0]): Promise<boolean> /* resolves: packages/shared/src/jobs/rpc.ts:JobsServiceContract */"
 			],
 			"renewClaimedJob": [
 				"(input: { userId: string; jobId: string; claimToken: string; nowMs: number; }): Promise<boolean>"
@@ -2145,13 +2157,19 @@
 				"(input: { userId: OwnerId; }): Promise<{ ok: true; userId: string; nextRunAt: string | null; }> /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
 			],
 			"transferJobsOwner": [
-				"(input: Parameters<JobsServiceContract[\"transferJobsOwner\"]>[0]): Promise<{ transferred: number; }> /* resolves: packages/shared/src/jobs/rpc.ts:JobsServiceContract */"
+				"(input: { fromUserId: string; toUserId: string; jobs: Array<{ jobId: string; callerContextJson: string; }>; transferId?: string; updatedAt: string; }): Promise<{ transferred: number; }>"
+			],
+			"transferJobsOwnerIfCurrent": [
+				"(input: Parameters<JobsServiceContract[\"transferJobsOwnerIfCurrent\"]>[0]): Promise<{ transferred: number; }> /* resolves: packages/shared/src/jobs/rpc.ts:JobsServiceContract */"
 			],
 			"updateJob": [
 				"(input: { userId: string; job: JobRecord; callerContextJson: string; }): Promise<boolean> /* resolves: packages/shared/src/jobs/types.ts:JobRecord */"
 			],
 			"updateJobCallerContextJson": [
 				"(input: { userId: string; jobId: string; expectedCallerContextJson: string; callerContextJson: string; updatedAt: string; }): Promise<boolean>"
+			],
+			"updateJobIfCurrent": [
+				"(input: Parameters<JobsServiceContract[\"updateJobIfCurrent\"]>[0]): Promise<boolean> /* resolves: packages/shared/src/jobs/rpc.ts:JobsServiceContract */"
 			]
 		},
 		"packages/worker/src/production-worker.ts:JobsHost": {
@@ -2278,7 +2296,7 @@
 			"export type JobRow = JobRowRecord & {\n    record: JobRecord;\n    callerContextJson: string;\n    callerContext: PersistedJobCallerContext | null;\n    schedulerWakeAt: string;\n}; /* resolves: packages/shared/src/jobs/repo.ts:JobRowRecord, packages/shared/src/jobs/types.ts:JobRecord, packages/shared/src/jobs/types.ts:PersistedJobCallerContext */"
 		],
 		"packages/shared/src/jobs/repo.ts:JobRowRecord": [
-			"type JobRowRecord = {\n    id: string;\n    user_id: OwnerId;\n    created_by_user_id: string | null;\n    deleted_at: string | null;\n    deleting_at: string | null;\n    name: string;\n    source_id: string;\n    published_commit: string | null;\n    repo_check_policy_json: string | null;\n    storage_id: string | null;\n    params_json: string | null;\n    schedule_json: string;\n    timezone: string;\n    enabled: number;\n    kill_switch_enabled: number;\n    expires_at: string | null;\n    disabled_reason: string | null;\n    caller_context_json: string;\n    created_at: string;\n    updated_at: string;\n    last_run_at: string | null;\n    last_run_status: JobRecord['lastRunStatus'] | null;\n    next_run_at: string;\n    claim_token: string | null;\n    running_since: string | null;\n    lease_expires_at: string | null;\n    claimed_scheduled_for: string | null;\n    retry_scheduled_for: string | null;\n    retry_count: number;\n    last_completed_scheduled_for: string | null;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/jobs/types.ts:JobRecord */"
+			"type JobRowRecord = {\n    id: string;\n    user_id: OwnerId;\n    created_by_user_id: string | null;\n    owner_transfer_id: string | null;\n    deleted_at: string | null;\n    deleting_at: string | null;\n    name: string;\n    source_id: string;\n    published_commit: string | null;\n    repo_check_policy_json: string | null;\n    storage_id: string | null;\n    params_json: string | null;\n    schedule_json: string;\n    timezone: string;\n    enabled: number;\n    kill_switch_enabled: number;\n    expires_at: string | null;\n    disabled_reason: string | null;\n    caller_context_json: string;\n    created_at: string;\n    updated_at: string;\n    last_run_at: string | null;\n    last_run_status: JobRecord['lastRunStatus'] | null;\n    next_run_at: string;\n    claim_token: string | null;\n    running_since: string | null;\n    lease_expires_at: string | null;\n    claimed_scheduled_for: string | null;\n    retry_scheduled_for: string | null;\n    retry_count: number;\n    last_completed_scheduled_for: string | null;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/jobs/types.ts:JobRecord */"
 		],
 		"packages/shared/src/jobs/repo.ts:JobRowsForUserOptions": [
 			"export type JobRowsForUserOptions = {\n    runnableAt?: string;\n    limit?: number;\n    offset?: number;\n};"
@@ -2317,7 +2335,7 @@
 			"export type SchedulerJobOutcomeLog = {\n    jobId: string;\n    scheduleType: JobSchedule['type'];\n    outcome: 'success' | 'failure';\n    nextRunAt: string | null;\n    deleted: boolean;\n    error?: string;\n    rescheduleError?: string;\n}; /* resolves: packages/shared/src/jobs/types.ts:JobSchedule */"
 		],
 		"packages/shared/src/jobs/store.ts:JobsStore": [
-			"export type JobsStore = {\n    insertJob(input: {\n        userId: string;\n        job: JobRecord;\n        callerContextJson: string;\n    }): Promise<void>;\n    updateJob(input: {\n        userId: string;\n        job: JobRecord;\n        callerContextJson: string;\n    }): Promise<boolean>;\n    armJobForEnablement(input: Parameters<typeof armJobRowForEnablement>[1]): Promise<boolean>;\n    getJobById(input: {\n        userId: string;\n        jobId: string;\n    }): Promise<JobRow | null>;\n    listJobSearchPage(input: Parameters<typeof listJobSearchPage>[1]): ReturnType<typeof listJobSearchPage>;\n    listJobsForUser(input: {\n        userId: string;\n    } & JobRowsForUserOptions): Promise<Array<JobRow>>;\n    listJobsPage(input: {\n        afterId: string | null;\n        limit: number;\n    }): Promise<Array<JobRow>>;\n    listDueJobs(input: {\n        userId: string;\n        nowIso: string;\n    }): Promise<Array<JobRow>>;\n    getNextRunnableJob(input: {\n        userId: string;\n        nowIso: string;\n    }): Promise<JobRow | null>;\n    claimJob(input: {\n        userId: string;\n        jobId: string;\n        nowMs: number;\n        claimToken: string;\n    }): Promise<JobRow | null>;\n    renewClaimedJob(input: {\n        userId: string;\n        jobId: string;\n        claimToken: string;\n        nowMs: number;\n    }): Promise<boolean>;\n    finalizeClaimedJob(input: {\n        userId: string;\n        job: JobRecord;\n        claimToken: string;\n        scheduledFor: string;\n        preserveLastRun?: boolean;\n    }): Promise<boolean>;\n    retryClaimedJob(input: {\n        userId: string;\n        jobId: string;\n        claimToken: string;\n        nextRunAt: string;\n    }): Promise<boolean>;\n    refreshPackageJobIdentity(input: {\n        userId: string;\n        jobId: string;\n        sourceId: string;\n        publishedCommit: string | null;\n        callerContextJson: string;\n        updatedAt: string;\n    }): Promise<boolean>;\n    recordJobRunNowOutcome(input: {\n        userId: string;\n        jobId: string;\n        lastRunAt: string;\n        lastRunStatus: JobRecord['lastRunStatus'];\n        updatedAt: string;\n        nextRunAt: string;\n        scheduleJson: string;\n        timezone: string;\n        preserveLastRun?: boolean;\n    }): Promise<boolean>;\n    recordDeferredJobTerminalStatus(input: {\n        userId: string;\n        jobId: string;\n        lastRunStatus: 'success' | 'error';\n        lastRunAt: string;\n        updatedAt: string;\n    }): Promise<boolean>;\n    repairPackageJobPublishedCommit(input: {\n        userId: string;\n        jobId: string;\n        sourceId: string;\n        expectedPublishedCommit: string;\n        publishedCommit: string;\n        updatedAt: string;\n    }): Promise<boolean>;\n    updateJobCallerContextJson(input: {\n        userId: string;\n        jobId: string;\n        expectedCallerContextJson: string;\n        callerContextJson: string;\n        updatedAt: string;\n    }): Promise<boolean>;\n    deleteJob(input: {\n        userId: string;\n        jobId: string;\n    }): Promise<boolean>;\n    disableExpiredJobsForUser(input: {\n        userId: string;\n        nowIso: string;\n    }): Promise<number>;\n    countJobsForUser(input: {\n        userId: string;\n    }): Promise<number>;\n    countJobsBySourceId(input: {\n        userId: string;\n    }): Promise<Array<JobCountBySourceId>>;\n    sumJobsStorageBytesForUser(input: {\n        userId: string;\n    }): Promise<number>;\n    listJobIdsForUser(input: {\n        userId: string;\n    }): Promise<Array<string>>;\n    listJobStorageIdsForUser(input: {\n        userId: string;\n    }): Promise<Array<string>>;\n    listAllJobStorageOwners(): Promise<Array<{\n        userId: string;\n        storageId: string;\n    }>>;\n    getJobInsights(): Promise<{\n        total: number;\n        enabled: number;\n    }>;\n    purgeUserJobsData(input: {\n        userId: string;\n    }): Promise<void>;\n    softDeleteJobsForUser(input: {\n        userId: string;\n        deletedAt: string;\n    }): Promise<number>;\n    restoreJobsForUser(input: {\n        userId: string;\n        deletedAt: string;\n        restoredAt: string;\n    }): Promise<number>;\n    transferJobsOwner(input: {\n        fromUserId: string;\n        toUserId: string;\n        jobs: Array<{\n            jobId: string;\n            callerContextJson: string;\n        }>;\n        transferId?: string;\n        updatedAt: string;\n    }): Promise<{\n        transferred: number;\n    }>;\n    rollbackJobOwner(input: Omit<Parameters<typeof rollbackJobRowOwner>[0], 'db'>): Promise<void>;\n}; /* resolves: packages/shared/src/jobs/types.ts:JobRecord, packages/shared/src/jobs/types.ts:JobRecord, typeof packages/shared/src/jobs/repo.ts:armJobRowForEnablement, packages/shared/src/jobs/repo.ts:JobRow, typeof packages/shared/src/jobs/repo.ts:listJobSearchPage, typeof packages/shared/src/jobs/repo.ts:listJobSearchPage, packages/shared/src/jobs/repo.ts:JobRowsForUserOptions, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/types.ts:JobRecord, packages/shared/src/jobs/types.ts:JobRecord, packages/shared/src/jobs/repo.ts:JobCountBySourceId, typeof packages/shared/src/jobs/repo.ts:rollbackJobRowOwner */"
+			"export type JobsStore = {\n    insertJob(input: {\n        userId: string;\n        job: JobRecord;\n        callerContextJson: string;\n    }): Promise<void>;\n    updateJobIfCurrent(input: Omit<Parameters<typeof updateJobRow>[0], 'db'>): Promise<boolean>;\n    armJobForEnablement(input: Parameters<typeof armJobRowForEnablement>[1]): Promise<boolean>;\n    getJobById(input: {\n        userId: string;\n        jobId: string;\n    }): Promise<JobRow | null>;\n    listJobSearchPage(input: Parameters<typeof listJobSearchPage>[1]): ReturnType<typeof listJobSearchPage>;\n    listJobsForUser(input: {\n        userId: string;\n    } & JobRowsForUserOptions): Promise<Array<JobRow>>;\n    listJobsPage(input: {\n        afterId: string | null;\n        limit: number;\n    }): Promise<Array<JobRow>>;\n    listDueJobs(input: {\n        userId: string;\n        nowIso: string;\n        excludeOwnerTransferIds?: Array<string>;\n    }): Promise<Array<JobRow>>;\n    getNextRunnableJob(input: {\n        userId: string;\n        nowIso: string;\n    }): Promise<JobRow | null>;\n    claimJob(input: {\n        expectedOwnerTransferId?: string | null;\n        userId: string;\n        jobId: string;\n        nowMs: number;\n        claimToken: string;\n    }): Promise<JobRow | null>;\n    renewClaimedJob(input: {\n        userId: string;\n        jobId: string;\n        claimToken: string;\n        nowMs: number;\n    }): Promise<boolean>;\n    finalizeClaimedJob(input: {\n        userId: string;\n        job: JobRecord;\n        claimToken: string;\n        scheduledFor: string;\n        preserveLastRun?: boolean;\n    }): Promise<boolean>;\n    retryClaimedJob(input: {\n        userId: string;\n        jobId: string;\n        claimToken: string;\n        nextRunAt: string;\n    }): Promise<boolean>;\n    refreshPackageJobIdentityIfCurrent(input: Omit<Parameters<typeof refreshPackageJobRowIdentity>[0], 'db'>): Promise<boolean>;\n    recordJobRunNowOutcome(input: {\n        userId: string;\n        jobId: string;\n        lastRunAt: string;\n        lastRunStatus: JobRecord['lastRunStatus'];\n        updatedAt: string;\n        nextRunAt: string;\n        scheduleJson: string;\n        timezone: string;\n        preserveLastRun?: boolean;\n    }): Promise<boolean>;\n    recordDeferredJobTerminalStatus(input: {\n        userId: string;\n        jobId: string;\n        lastRunStatus: 'success' | 'error';\n        lastRunAt: string;\n        updatedAt: string;\n    }): Promise<boolean>;\n    repairPackageJobPublishedCommit(input: {\n        userId: string;\n        jobId: string;\n        sourceId: string;\n        expectedPublishedCommit: string;\n        publishedCommit: string;\n        updatedAt: string;\n    }): Promise<boolean>;\n    updateJobCallerContextJson(input: {\n        userId: string;\n        jobId: string;\n        expectedCallerContextJson: string;\n        callerContextJson: string;\n        updatedAt: string;\n    }): Promise<boolean>;\n    deleteJobIfCurrent(input: Omit<Parameters<typeof deleteJobRow>[0], 'db'>): Promise<boolean>;\n    disableExpiredJobsForUser(input: {\n        userId: string;\n        nowIso: string;\n    }): Promise<number>;\n    countJobsForUser(input: {\n        userId: string;\n    }): Promise<number>;\n    countJobsBySourceId(input: {\n        userId: string;\n    }): Promise<Array<JobCountBySourceId>>;\n    sumJobsStorageBytesForUser(input: {\n        userId: string;\n    }): Promise<number>;\n    listJobIdsForUser(input: {\n        userId: string;\n    }): Promise<Array<string>>;\n    listJobStorageIdsForUser(input: {\n        userId: string;\n    }): Promise<Array<string>>;\n    listAllJobStorageOwners(): Promise<Array<{\n        userId: string;\n        storageId: string;\n    }>>;\n    getJobInsights(): Promise<{\n        total: number;\n        enabled: number;\n    }>;\n    purgeUserJobsData(input: {\n        userId: string;\n    }): Promise<void>;\n    softDeleteJobsForUser(input: {\n        userId: string;\n        deletedAt: string;\n    }): Promise<number>;\n    restoreJobsForUser(input: {\n        userId: string;\n        deletedAt: string;\n        restoredAt: string;\n    }): Promise<number>;\n    transferJobsOwnerIfCurrent(input: Omit<Parameters<typeof transferJobRowsOwner>[0], 'db'>): Promise<{\n        transferred: number;\n    }>;\n    rollbackJobOwner(input: Omit<Parameters<typeof rollbackJobRowOwner>[0], 'db'>): Promise<void>;\n}; /* resolves: packages/shared/src/jobs/types.ts:JobRecord, typeof packages/shared/src/jobs/repo.ts:updateJobRow, typeof packages/shared/src/jobs/repo.ts:armJobRowForEnablement, packages/shared/src/jobs/repo.ts:JobRow, typeof packages/shared/src/jobs/repo.ts:listJobSearchPage, typeof packages/shared/src/jobs/repo.ts:listJobSearchPage, packages/shared/src/jobs/repo.ts:JobRowsForUserOptions, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/types.ts:JobRecord, typeof packages/shared/src/jobs/repo.ts:refreshPackageJobRowIdentity, packages/shared/src/jobs/types.ts:JobRecord, typeof packages/shared/src/jobs/repo.ts:deleteJobRow, packages/shared/src/jobs/repo.ts:JobCountBySourceId, typeof packages/shared/src/jobs/repo.ts:transferJobRowsOwner, typeof packages/shared/src/jobs/repo.ts:rollbackJobRowOwner */"
 		],
 		"packages/shared/src/jobs/types.ts:JobExecutionResult": [
 			"export type JobExecutionResult = {\n    ok: true;\n    result?: unknown;\n    logs: Array<string>;\n    deferred?: boolean;\n} | {\n    ok: false;\n    error: string;\n    logs: Array<string>;\n};"
@@ -2389,7 +2407,7 @@
 			"export type RequestContext = {\n    org: RequestOrg;\n    clientKind?: string;\n    actor: RequestActor | null;\n    attribution: RequestAttribution;\n    credential: RequestCredential;\n    membership: {\n        role: OrgRole;\n    } | null;\n    billing?: RequestBilling;\n}; /* resolves: packages/shared/src/request-context.ts:RequestOrg, packages/shared/src/request-context.ts:RequestActor, packages/shared/src/request-context.ts:RequestAttribution, packages/shared/src/request-context.ts:RequestCredential, packages/shared/src/request-context.ts:OrgRole, packages/shared/src/request-context.ts:RequestBilling */"
 		],
 		"packages/shared/src/request-context.ts:RequestCredential": [
-			"export type RequestCredential = {\n    kind: RequestCredentialKind;\n    id: string | null;\n    orgId: OwnerId;\n    scopes: ReadonlyArray<OrgPermission> | null;\n    profileId?: string | null;\n    profileChain?: ReadonlyArray<string> | null;\n    profileOrgId?: OwnerId | null;\n    contextRunByOperator?: boolean;\n    contextRunEnablementId?: string;\n}; /* resolves: packages/shared/src/request-context.ts:RequestCredentialKind, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/owner-person-ids.ts:OwnerId */"
+			"export type RequestCredential = {\n    kind: RequestCredentialKind;\n    id: string | null;\n    enablementRevision?: number;\n    orgId: OwnerId;\n    scopes: ReadonlyArray<OrgPermission> | null;\n    profileId?: string | null;\n    profileChain?: ReadonlyArray<string> | null;\n    profileOrgId?: OwnerId | null;\n    contextRunByOperator?: boolean;\n    contextRunEnablementId?: string;\n}; /* resolves: packages/shared/src/request-context.ts:RequestCredentialKind, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/owner-person-ids.ts:OwnerId */"
 		],
 		"packages/shared/src/request-context.ts:RequestCredentialKind": [
 			"export type RequestCredentialKind = 'session' | 'mcp-oauth' | 'api-token' | 'cli' | 'package-app' | 'file-storage' | 'inbound-email' | 'webhook' | 'schedule' | 'platform-event' | 'execution-context-run';"
@@ -2917,7 +2935,7 @@
 			"export type ExecutionContextAuditRow = {\n    id: number;\n    at: string;\n    event: string;\n    actor: {\n        userId: string;\n        handle: string | null;\n    } | null;\n    orgId: string | null;\n    detailJson: string | null;\n};"
 		],
 		"packages/worker/src/execution-contexts/session-do.ts:ExecutionContextLease": [
-			"export type ExecutionContextLease = {\n    runId: string;\n    ecid: string;\n    requester: {\n        userId: string;\n        handle: string | null;\n    };\n    orgId: string;\n    callerScopes: Array<string> | null;\n    profileId?: string | null;\n    runtime: EcpGrant['runtime'];\n    deadline: number;\n    timeoutMs?: number;\n    surfaceTimeoutMs?: number;\n    workflowStep?: boolean;\n    sharedRun: boolean;\n    credentials?: CredentialCallMapJson | null;\n    packages?: ExecutionContextRunPackages;\n    automationHandler?: AutomationInternalHandler | null;\n    automationPackageName?: string | null;\n    enablementId?: string | null;\n}; /* resolves: packages/shared/src/execution-context-protocol/frames.ts:EcpGrant, packages/worker/src/credentials/credential-call-map.ts:CredentialCallMapJson, packages/worker/src/execution-contexts/run-packages.ts:ExecutionContextRunPackages, packages/worker/src/execution-contexts/automation-settings.ts:AutomationInternalHandler */"
+			"export type ExecutionContextLease = {\n    runId: string;\n    ecid: string;\n    requester: {\n        userId: string;\n        handle: string | null;\n    };\n    orgId: string;\n    callerScopes: Array<string> | null;\n    profileId?: string | null;\n    runtime: EcpGrant['runtime'];\n    deadline: number;\n    timeoutMs?: number;\n    surfaceTimeoutMs?: number;\n    workflowStep?: boolean;\n    sharedRun: boolean;\n    credentials?: CredentialCallMapJson | null;\n    packages?: ExecutionContextRunPackages;\n    automationHandler?: AutomationInternalHandler | null;\n    automationPackageName?: string | null;\n    enablementId?: string | null;\n    enablementRevision?: number;\n}; /* resolves: packages/shared/src/execution-context-protocol/frames.ts:EcpGrant, packages/worker/src/credentials/credential-call-map.ts:CredentialCallMapJson, packages/worker/src/execution-contexts/run-packages.ts:ExecutionContextRunPackages, packages/worker/src/execution-contexts/automation-settings.ts:AutomationInternalHandler */"
 		],
 		"packages/worker/src/execution-contexts/session-do.ts:ExecutionContextPause": [
 			"export type ExecutionContextPause = {\n    at: string;\n    by: string | null;\n    reason: string | null;\n};"
@@ -3876,11 +3894,23 @@
 		"typeof packages/shared/src/jobs/repo.ts:armJobRowForEnablement": [
 			"(db: D1Database, input: { userId: string; jobId: string; expectedCreatedAt: string; expectedUpdatedAt: string; expectedNextRunAt: string; expectedDisabledReason: string | null; expectedExpiresAt: string | null; expectedKillSwitchEnabled: boolean; scheduleJson: string; timezone: string; nowIso?: string; }) => Promise<boolean>"
 		],
+		"typeof packages/shared/src/jobs/repo.ts:deleteJobRow": [
+			"(input: { db: D1Database; userId: string; jobId: string; expected: JobRow; }) => Promise<boolean>"
+		],
 		"typeof packages/shared/src/jobs/repo.ts:listJobSearchPage": [
 			"(db: D1Database, input: { userId: string; afterId: string | null; }) => Promise<{ jobs: { id: string; name: string; schedule: import(\"./types.ts\").JobSchedule; timezone: string; killSwitchEnabled: boolean; expiresAt: string | null; }[]; nextId: string | null; }>"
 		],
+		"typeof packages/shared/src/jobs/repo.ts:refreshPackageJobRowIdentity": [
+			"(input: { db: D1Database; userId: string; jobId: string; sourceId: string; publishedCommit: string | null; callerContextJson: string; updatedAt: string; expected: JobRow; }) => Promise<boolean>"
+		],
 		"typeof packages/shared/src/jobs/repo.ts:rollbackJobRowOwner": [
 			"(input: { db: D1Database; transferId: string; jobId: string; fromUserId: string; toUserId: string; previousContext: string; updatedAt: string; }) => Promise<void>"
+		],
+		"typeof packages/shared/src/jobs/repo.ts:transferJobRowsOwner": [
+			"(input: { db: D1Database; fromUserId: string; toUserId: string; jobs: Array<{ jobId: string; expectedCallerContextJson: string; callerContextJson: string; }>; transferId?: string; updatedAt: string; }) => Promise<{ transferred: number; }>"
+		],
+		"typeof packages/shared/src/jobs/repo.ts:updateJobRow": [
+			"(input: { db: D1Database; userId: string; job: JobRecord; callerContextJson: string; expected: JobRow; }) => Promise<boolean>"
 		],
 		"typeof packages/shared/src/jobs/scheduled-lanes.ts:scheduledLaneNames": [
 			"readonly [\"reconcile_artifacts_pushes\", \"repo_session_cleanup\", \"reconcile_inbound_deliveries\", \"system_email_retention\", \"storage_bucket_estimate_backfill\", \"community_listing_behind_backfill\", \"data_backfills\", \"d1_storage_reconciliation\", \"second_agent_gift_reconciliation\", \"second_agent_gift_invoice_credits\", \"oauth_purge_expired\", \"retention\", \"unverified_account_purge\", \"soft_delete_purge\", \"package_preview_purge\", \"usage_aggregation\", \"recap_rollups\", \"durable_object_duration_attribution\", \"auth_denial_alert\", \"dlq_depth_alert\", \"email_delivery_alert\", \"email_verification_stall_alert\", \"usage_entitlement_alert\", \"kit_subscriber_sync\", \"dr_export\", \"dr_export_watchdog\", \"dr_d1_paced_backup\", \"dr_d1_paced_backup_watchdog\", \"dr_d1_paced_freshness\", \"dr_d1_paced_restore_drill\", \"job_schedule_watchdog\", \"fleet_users_affected_alert\", \"d1_replica_read_alert\", \"app_db_storage_alert\", \"vectorize_account_alert\", \"org_audit_outbox\", \"package_app_custom_hostnames_reconcile\", \"follow_maintenance\"]"

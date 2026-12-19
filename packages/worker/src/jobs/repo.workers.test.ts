@@ -1,7 +1,10 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
-import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
+import {
+	ensureSoftDeleteTestColumns,
+	isDuplicateColumnError,
+} from '#worker/soft-delete/test-schema.ts'
 import {
 	claimJobRow,
 	disableExpiredJobRowsForUser,
@@ -67,6 +70,15 @@ async function ensureJobsSchema() {
 		// Column already present when a prior CREATE included it.
 	}
 	await ensureSoftDeleteTestColumns(env.APP_DB, ['jobs'])
+	for (const column of ['deleting_at', 'owner_transfer_id']) {
+		try {
+			await env.APP_DB.prepare(
+				`ALTER TABLE jobs ADD COLUMN ${column} TEXT`,
+			).run()
+		} catch (error) {
+			if (!isDuplicateColumnError(error)) throw error
+		}
+	}
 	await env.APP_DB.prepare(`DELETE FROM jobs`).run()
 }
 
@@ -263,6 +275,7 @@ test('job writes retain D1 run anchors and default RunLog-owned fields', async (
 	const finishedAt = '2026-04-20T12:05:00.000Z'
 	expect(
 		await updateJobRow({
+			expected: row,
 			db: env.APP_DB,
 			userId,
 			job: {
@@ -307,6 +320,7 @@ test('job writes retain D1 run anchors and default RunLog-owned fields', async (
 	})
 	expect(
 		await refreshPackageJobRowIdentity({
+			expected: claimed,
 			db: env.APP_DB,
 			userId,
 			jobId: claimed.id,
@@ -460,14 +474,27 @@ test('Run now and edits preserve a concurrent finish even on a tie or a missing 
 			updated_at: preserveLastRun ? lastRunAt : finishedAt,
 		})
 	}
-	// The edit predates the first completion. Its missing run fields must
-	// not erase that outcome, but the explicit expiry reset still applies.
-	await updateJobRow({
+	// An edit planned before Run now must not rewind the next occurrence.
+	const edit = {
 		db: env.APP_DB,
 		userId,
+		expected: before,
 		callerContextJson: before.callerContextJson,
 		job: { ...before.record, name: 'Edited', expiresAt: null },
-	})
+	}
+	expect(await updateJobRow(edit)).toBe(false)
+	const current = await getJobRowById(env.APP_DB, userId, jobId)
+	if (!current) throw new Error('Expected job.')
+	expect(current.next_run_at).toBe('2026-04-20T13:03:00.000Z')
+	// Replanning preserves the new occurrence. Missing run fields must
+	// still not erase the outcome, and the explicit expiry reset applies.
+	expect(
+		await updateJobRow({
+			...edit,
+			expected: current,
+			job: { ...edit.job, nextRunAt: current.next_run_at },
+		}),
+	).toBe(true)
 	expect(await getJobRowById(env.APP_DB, userId, jobId)).toMatchObject({
 		...latest,
 		name: 'Edited',
@@ -491,6 +518,7 @@ test('ordinary updates cancel claims and completed occurrence guards fence malfo
 
 	expect(
 		await updateJobRow({
+			expected: claimed,
 			db: env.APP_DB,
 			userId,
 			job: { ...claimed.record, name: 'Edited while claimed' },
@@ -603,6 +631,7 @@ test('Run now outcomes keep settings edited during the run and move next_run_at 
 		timezone: before.timezone,
 	}
 	await updateJobRow({
+		expected: before,
 		db: env.APP_DB,
 		userId,
 		job: { ...before.record, enabled: false, name: 'Turned off mid-run' },

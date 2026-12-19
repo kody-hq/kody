@@ -47,6 +47,12 @@ export async function describeWebhookNotOn(input: {
 	plan: EnablementRunPlan
 }): Promise<{ message: string; approvalUrl: string | null }> {
 	const name = input.endpoint.webhookName
+	if (input.plan.skipped.some(({ reason }) => reason === 'changed')) {
+		return {
+			approvalUrl: null,
+			message: `Webhook "${name}" changed before delivery, so nothing ran. Retry with its current settings.`,
+		}
+	}
 	const org = await getOrgById(input.env.APP_DB, String(input.endpoint.userId))
 	const approvalUrl = buildWebhookApprovalUrl({
 		baseUrl: input.baseUrl,

@@ -1,3 +1,4 @@
+import { ensureSavedPackagesTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 
 /**
@@ -6,6 +7,7 @@ import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
  * needs. Mirrors the live `user_storage_buckets` schema (through 0018).
  */
 export async function ensureUserStorageBucketsTestSchema(db: D1Database) {
+	await ensureSavedPackagesTestSchema(db)
 	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS user_storage_buckets (

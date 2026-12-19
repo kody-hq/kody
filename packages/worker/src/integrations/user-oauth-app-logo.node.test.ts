@@ -12,6 +12,7 @@ import { getOauthAppBySlug } from './repo.ts'
 import { upsertOauthAppWithoutConnection } from './service.ts'
 import { shouldFetchUserOauthAppFavicon } from './user-oauth-app-favicon.ts'
 import {
+	buildUserOauthAppLogoPaths,
 	loadFittedUserOauthAppLogo,
 	setUserOauthAppLogo,
 } from './user-oauth-app-logo.ts'
@@ -145,7 +146,59 @@ test('lazy refit of a favicon logo keeps faviconSourceHost, and a lost same-hash
 		replaceLogoKey: previousKey,
 	})
 	expect((await readApp())?.logoKey).toBe(winner?.logoKey)
-	expect(r2.objects.has(winner!.logoKey!)).toBe(true)
+	expect([...r2.objects.keys()]).toEqual([winner!.logoKey])
+})
+
+test('a delayed source delete cannot remove a fresh upload of the same OAuth logo', async () => {
+	const { db, env, r2, app, previousKey, readApp, storeLogo } =
+		await createHarness()
+	await storeLogo(previousKey, 'image/png', 'upload')
+	const upload = () =>
+		setUserOauthAppLogo({
+			db,
+			env,
+			userId: app.userId,
+			slug: app.slug,
+			sourceBytes: tinyPngBytes,
+			source: 'upload',
+		})
+	const first = await upload()
+	// The original move has issued its DELETE. The same slug is now back
+	// in this org, and two new uploads race before the DELETE lands.
+	await db
+		.prepare('UPDATE user_oauth_apps SET logo_key = NULL WHERE user_id = ?')
+		.bind(app.userId)
+		.run()
+	await Promise.all([upload(), upload()])
+	await env.COMMUNITY_ASSETS.delete(first.logoKey!)
+	const current = (await readApp())!
+	expect([...r2.objects.keys()]).toEqual([current.logoKey])
+	const path = buildUserOauthAppLogoPaths(current).logoPath
+	expect(path).toMatch(/\?v=[a-f0-9]{16}$/)
+	expect(path).toBe(buildUserOauthAppLogoPaths(first).logoPath)
+})
+
+test('replacing a shared legacy logo keeps the copy retained by a converted org', async () => {
+	const { db, env, r2, app, previousKey, storeLogo } = await createHarness()
+	await storeLogo(previousKey, 'image/png', 'upload')
+	await db
+		.prepare(
+			`INSERT INTO user_oauth_apps
+			 (user_id, slug, provider, client_id, token_url, flow, logo_key)
+			 SELECT 'org-converted', slug, provider, client_id, token_url, flow, logo_key
+			 FROM user_oauth_apps WHERE user_id = ?`,
+		)
+		.bind(app.userId)
+		.run()
+	const saved = await setUserOauthAppLogo({
+		db,
+		env,
+		userId: app.userId,
+		slug: app.slug,
+		sourceBytes: tinyPngBytes,
+		source: 'upload',
+	})
+	expect([...r2.objects.keys()]).toEqual([previousKey, saved.logoKey])
 })
 
 test('lazy refit does not overwrite a newer user logo key', async () => {

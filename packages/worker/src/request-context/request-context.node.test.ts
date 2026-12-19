@@ -435,6 +435,7 @@ test('a context run reads its routed enablement only from the lease source', () 
 			ecid: 'ec_1',
 			runId: 'run_1',
 			enablementId: 'enablement-1',
+			enablementRevision: 7,
 		},
 	})
 	expect(enablementIdOf(routed)).toBe('enablement-1')
@@ -447,6 +448,7 @@ test('a context run reads its routed enablement only from the lease source', () 
 		JSON.parse(JSON.stringify(requestLineage(routed))),
 	)
 	expect(parsed?.credential.contextRunEnablementId).toBe('enablement-1')
+	expect(parsed?.credential.enablementRevision).toBe(7)
 	expect(
 		enablementIdOf(
 			deriveRequestContext({

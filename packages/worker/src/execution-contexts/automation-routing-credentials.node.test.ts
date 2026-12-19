@@ -89,6 +89,7 @@ const orgBinding = {
 } as const
 const enablement = {
 	id: 'enablement-1',
+	revision: 7,
 	enabler: { userId: operatorId },
 	role: 'member',
 } as const
@@ -149,6 +150,7 @@ test('every trigger kind routed by the default chain or a named context leases i
 					ecid: 'ec_a',
 					requester: { userId: operator, handle: null },
 					enablementId: 'enablement-1',
+					enablementRevision: 7,
 				}),
 			])
 		}
@@ -168,6 +170,7 @@ test('a run with no enablement leases none', async () => {
 	)
 	expect(leases).toHaveLength(1)
 	expect(leases[0]).not.toHaveProperty('enablementId')
+	expect(leases[0]).not.toHaveProperty('enablementRevision')
 })
 
 test('the workflow-invoked export carries its manifest package name on the EC lease', async () => {

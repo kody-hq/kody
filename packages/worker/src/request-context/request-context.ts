@@ -44,6 +44,8 @@ export type InboundEmailSender =
  */
 export type EnablementRun = {
 	id: string
+	/** A delayed run can only change the revision that it started on. */
+	revision?: number
 	enabler: RequestPerson
 	role: OrgRole | null
 	/** Scopes of the credential that turned it on; null does not narrow. */
@@ -77,6 +79,7 @@ export type RequestSource =
 			ecid: string
 			runId: string
 			enablementId?: string | null
+			enablementRevision?: number
 	  }
 	| { kind: 'schedule'; jobId: string; enablement?: EnablementRun }
 	| { kind: 'webhook'; sourceId: string; enablement?: EnablementRun }
@@ -137,6 +140,7 @@ function actorFor(user: RequestPerson): RequestActor {
 function credentialFor(input: {
 	kind: RequestCredentialKind
 	id: string | null
+	enablementRevision?: number
 	org: RequestOrg
 	profileId?: string | null
 	profileChain?: ReadonlyArray<string> | null
@@ -148,6 +152,9 @@ function credentialFor(input: {
 	return {
 		kind: input.kind,
 		id: input.id,
+		...(input.enablementRevision === undefined
+			? {}
+			: { enablementRevision: input.enablementRevision }),
 		orgId: input.org.id,
 		scopes: input.scopes ?? null,
 		...(input.profileId ? { profileId: input.profileId } : {}),
@@ -185,6 +192,7 @@ function automation(input: {
 			credential: credentialFor({
 				kind: input.credentialKind,
 				id: enablement.id,
+				enablementRevision: enablement.revision,
 				org: input.binding.org,
 				profileId: enablement.profileId ?? null,
 				profileChain: enablement.profileChain ?? null,
@@ -302,6 +310,10 @@ export function deriveRequestContext(input: {
 						source.kind === 'execution-context-run'
 							? source.enablementId?.trim() || null
 							: null,
+					enablementRevision:
+						source.kind === 'execution-context-run' && source.enablementId
+							? source.enablementRevision
+							: undefined,
 				}),
 				membership: binding.role ? { role: binding.role } : null,
 			}
@@ -612,6 +624,11 @@ export function parseRequestLineage(value: unknown): RequestLineage | null {
 			id: readNullableString(credential.id),
 			orgId: ownerIdFromStored(credential.orgId),
 			scopes: scopes as RequestCredential['scopes'],
+			...(typeof credential.enablementRevision === 'number' &&
+			Number.isSafeInteger(credential.enablementRevision) &&
+			credential.enablementRevision >= 0
+				? { enablementRevision: credential.enablementRevision }
+				: {}),
 			...parseProfileFields(credential),
 			...parseContextRunFields(credential),
 		},

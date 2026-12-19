@@ -30,6 +30,7 @@ import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { addPackage } from '#worker/test-support/credential-transfer.ts'
 import { buildLengthSafeVectorId } from '#worker/vectorize/vector-ids.ts'
 import { runOrgResourceTransfer } from './apply.ts'
+import { sweepOrgTransferStaging } from './staging-janitor.ts'
 import { runOrgTransferPostCommit } from './post-commit.ts'
 import { orgTransferMemoriesStayNote } from './report.ts'
 import type { OrgTransferStorageManifest } from './stage-storage.ts'
@@ -332,9 +333,11 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 	const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
 		(method) => vi.spyOn(console, method).mockImplementation(record),
 	)
+	const effects = createEffects({ db, calls, backups })
+	const importMcpServer = vi.spyOn(effects, 'importMcpServer')
 	const result = await runOrgResourceTransfer({
 		db,
-		effects: createEffects({ db, calls, backups }),
+		effects,
 		actorUserId: 'person-admin',
 		fromOrgId: src,
 		toOrgId: dst,
@@ -346,6 +349,13 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 	expect(result.outcome).toBe('applied')
 	expect(result.applied).toBe(true)
 	expect(result.failure).toBeNull()
+	expect(
+		sqlite
+			.prepare(
+				'SELECT state, target_owner_id FROM org_transfer_staging WHERE transfer_id = ?',
+			)
+			.get(importMcpServer.mock.calls[0]![0].transferId),
+	).toEqual({ state: 'committed', target_owner_id: dst })
 	expect(result.backupKey).toMatch(
 		new RegExp(`^org-resource-transfers/${src}/${dst}/`),
 	)
@@ -353,13 +363,18 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 		`lease:${dst}`,
 		`lease:${src}`,
 		`backup:${result.backupKey}`,
-		`copyLogo:user-oauth-app-logos/${dst}/myapp.png`,
+		expect.stringMatching(
+			new RegExp(
+				`^copyLogo:user-oauth-app-logos/${dst}/transfer-[a-f0-9-]+\\.png$`,
+			),
+		),
 		`copyStorage:package:${pkgA}`,
 		`copyStorage:package:${pkgB}`,
 		`copyStorage:package:${pkgC}`,
 		'exportMcp:server-1',
 		`importMcp:${dst}:server-1`,
 		'deliverAudit',
+		'cleanupTransfer:commit',
 		`afterCommit:true:src-orphan,package:${goneOrphanPkg}`,
 	])
 	// Cleared and deleted by the post-commit step, never soft-deleted.
@@ -465,7 +480,7 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 		string
 	>
 	expect(app.user_id).toBe(dst)
-	expect(app.logo_key).toBe(`user-oauth-app-logos/${dst}/myapp.png`)
+	expect(calls).toContain(`copyLogo:${app.logo_key}`)
 	expect(
 		await decryptUserOauthClientSecret(
 			env,
@@ -894,6 +909,7 @@ test.each([false, true])(
 			skipOrphans: true,
 			transferId,
 		}
+		const importMcpServer = vi.spyOn(options.effects, 'importMcpServer')
 		const before = dumpOwnedRows(sqlite)
 		const manifests: Array<OrgTransferStorageManifest> = []
 		const stage = await runOrgResourceTransfer({
@@ -931,6 +947,9 @@ test.each([false, true])(
 			},
 		})
 		expect(verify).toHaveBeenCalledOnce()
+		expect(importMcpServer).toHaveBeenCalledWith(
+			expect.objectContaining({ transferId }),
+		)
 		expect(result.applied).toBe(!deleting)
 		expect(
 			sqlite
@@ -988,9 +1007,414 @@ test('job owner preflight leaves runnable occurrences with their RunLog owner', 
 	).toEqual(['plan_drifted'])
 })
 
-test('a failure before commit undoes side copies and leaves APP_DB unchanged', async () => {
+test.each([
+	['user_oauth_apps', 'replacement.png'],
+	['user_oauth_apps', null],
+	['mcp_server_settings', 'first.png'],
+] as const)(
+	'a logo edit on %s before cutover keeps the source change (%s)',
+	async (table, replacement) => {
+		const { sqlite, db } = await seed()
+		const objects = new Set<string>()
+		const effects = createEffects({
+			db,
+			calls: [],
+			backups: [],
+			overrides: {
+				async copyLogo({ toKey }) {
+					objects.add(toKey)
+				},
+				async deleteLogo(key) {
+					objects.delete(key)
+				},
+			},
+		})
+		const result = await runOrgResourceTransfer({
+			db,
+			effects,
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
+			beforeCommit: async () => {
+				sqlite
+					.prepare(`UPDATE ${table} SET logo_key = ? WHERE user_id = ?`)
+					.run(replacement, src)
+				return null
+			},
+		})
+		expect(result.failure).toMatchObject({
+			committed: false,
+			failed_step: 'commit',
+		})
+		expect(
+			sqlite.prepare(`SELECT user_id, logo_key FROM ${table}`).get(),
+		).toEqual({ user_id: src, logo_key: replacement })
+		expect(objects.size).toBe(0)
+	},
+)
+
+test.each([false, true])(
+	'post-commit source cleanup respects exact logo references after a move (reused: %s)',
+	async (reused) => {
+		const { sqlite, db } = await seed()
+		sqlite.prepare('UPDATE saved_packages SET deleted_at = ?').run(now)
+		const appKey = `user-oauth-app-logos/${src}/myapp/0123456789abcdef.webp`
+		const serverKey = `user-mcp-server-logos/${src}/server-1/0123456789abcdef.webp`
+		sqlite.prepare('UPDATE user_oauth_apps SET logo_key = ?').run(appKey)
+		sqlite.prepare('UPDATE mcp_server_settings SET logo_key = ?').run(serverKey)
+		const deleted: Array<string> = []
+		const assets = {
+			async delete(key: string) {
+				deleted.push(key)
+			},
+		}
+		const effects = createEffects({
+			db,
+			calls: [],
+			backups: [],
+			overrides: {
+				async afterCommit({ plan }) {
+					// Conversion can retain the source key in another org. A
+					// returned MCP server keeps its ID and may refit its favicon.
+					sqlite
+						.prepare(
+							`INSERT INTO orgs (id, slug, created_at, updated_at)
+							 VALUES ('org-retained', 'retained', ?, ?)`,
+						)
+						.run(now, now)
+					sqlite
+						.prepare(
+							`INSERT INTO user_oauth_apps
+							 (user_id, slug, provider, client_id, token_url, flow, logo_key)
+							 SELECT 'org-retained', slug, provider, client_id, token_url, flow, ?
+							 FROM user_oauth_apps WHERE user_id = ?`,
+						)
+						.run(reused ? appKey : 'other-app.webp', dst)
+					sqlite
+						.prepare(
+							"UPDATE mcp_server_settings SET user_id = ?, logo_key = ? WHERE id = 'server-1'",
+						)
+						.run(src, reused ? serverKey : 'other-server.webp')
+					return runOrgTransferPostCommit({
+						env: { APP_DB: db, COMMUNITY_ASSETS: assets } as unknown as Env,
+						baseUrl: 'https://example.test',
+						plan,
+						cleanupOrphans: false,
+						scoped: true,
+					})
+				},
+			},
+		})
+		const result = await runOrgResourceTransfer({
+			db,
+			effects,
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
+		})
+		expect(result.applied).toBe(true)
+		expect(
+			result.postCommitWarnings.filter(
+				({ subject }) =>
+					subject === 'post-commit' ||
+					subject?.startsWith('delete source logo'),
+			),
+		).toEqual([])
+		expect(deleted.sort()).toEqual(reused ? [] : [appKey, serverKey].sort())
+	},
+)
+
+test.each(['expired', 'swept'])(
+	'a later logo upload cannot start when the journal is %s',
+	async (state) => {
+		const { sqlite, db } = await seed()
+		sqlite.prepare('UPDATE saved_packages SET deleted_at = ?').run(now)
+		sqlite
+			.prepare('UPDATE mcp_server_settings SET logo_key = ?')
+			.run(`user-mcp-server-logos/${src}/server-1/icon.png`)
+		const objects = new Set<string>()
+		const uploads: Array<string> = []
+		const remove = async (key: string) => {
+			objects.delete(key)
+		}
+		const janitor = {
+			APP_DB: db,
+			COMMUNITY_ASSETS: { delete: remove },
+		} as unknown as Env
+		const result = await runOrgResourceTransfer({
+			db,
+			effects: createEffects({
+				db,
+				calls: [],
+				backups: [],
+				overrides: {
+					async copyLogo({ toKey }) {
+						uploads.push(toKey)
+						if (uploads.length > 1) throw new Error('PUT still in flight')
+						objects.add(toKey)
+						// Advance to the gap between earlier copies and the next PUT.
+						sqlite.exec('UPDATE org_transfer_staging SET expires_at_ms = 0')
+						if (state === 'swept')
+							await sweepOrgTransferStaging(janitor, Date.now() + 10 * 60_000)
+					},
+					deleteLogo: remove,
+				},
+			}),
+			actorUserId: 'person-admin',
+			fromOrgId: src,
+			toOrgId: dst,
+			mode: 'apply',
+			skipOrphans: true,
+		})
+		// Any second PUT lands after compensation, just as in a lost reply.
+		if (uploads[1]) objects.add(uploads[1])
+		await sweepOrgTransferStaging(janitor, Date.now() + 20 * 60_000)
+		expect(result.failure?.failed_step).toBe('logo_copy')
+		expect([...objects]).toEqual([])
+		expect(uploads).toHaveLength(1)
+	},
+)
+
+test('the janitor retries an abandoned logo after its delayed upload wins the immediate delete', async () => {
 	const { sqlite, db } = await seed()
-	const jobId = buildPackageJobId(pkgA, 'nightly')
+	sqlite.prepare('UPDATE saved_packages SET deleted_at = ?').run(now)
+	sqlite.exec('DELETE FROM mcp_server_settings')
+	const objects = new Set<string>()
+	let pending = ''
+	const deleted: Array<string> = []
+	const request = {
+		db,
+		mode: 'apply' as const,
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		skipOrphans: true,
+	}
+	const failed = await runOrgResourceTransfer({
+		...request,
+		effects: createEffects({
+			db,
+			calls: [],
+			backups: [],
+			overrides: {
+				async copyLogo({ toKey }) {
+					pending = toKey
+					throw new Error('The write is still in flight.')
+				},
+				async deleteLogo(key) {
+					deleted.push(key)
+					objects.delete(key)
+				},
+			},
+		}),
+	})
+	expect(failed.failure?.failed_step).toBe('logo_copy')
+	expect(deleted).toEqual([pending])
+	objects.add(pending)
+	const applied = await runOrgResourceTransfer({
+		...request,
+		effects: createEffects({
+			db,
+			calls: [],
+			backups: [],
+			overrides: {
+				async copyLogo({ toKey }) {
+					objects.add(toKey)
+				},
+			},
+		}),
+	})
+	expect(applied.applied).toBe(true)
+	const live = sqlite
+		.prepare('SELECT logo_key FROM user_oauth_apps')
+		.get()!.logo_key
+	const remove = vi.fn(async (key: string) => {
+		objects.delete(key)
+	})
+	const janitor = {
+		APP_DB: db,
+		COMMUNITY_ASSETS: { delete: remove },
+	} as unknown as Env
+	const early = Date.now()
+	await sweepOrgTransferStaging(janitor, early)
+	expect(remove).not.toHaveBeenCalled()
+	remove.mockRejectedValueOnce(new Error('storage unavailable'))
+	await sweepOrgTransferStaging(janitor, early + 10 * 60_000)
+	expect(remove).toHaveBeenCalledExactlyOnceWith(pending)
+	await sweepOrgTransferStaging(janitor, early + 20 * 60_000)
+	expect(remove).toHaveBeenCalledTimes(2)
+	expect([...objects]).toEqual([live])
+	await sweepOrgTransferStaging(janitor, early + 30 * 60_000)
+	expect(remove).toHaveBeenCalledTimes(2)
+})
+
+test('a direct move with no jobs or storage keeps the winning logo through a lost commit reply and a concurrent rollback', async () => {
+	const { sqlite, db } = await seed()
+	sqlite.prepare('UPDATE saved_packages SET deleted_at = ?').run(now)
+	sqlite.exec('DELETE FROM mcp_server_settings')
+	sqlite
+		.prepare('UPDATE user_oauth_apps SET logo_key = ?')
+		.run(`user-oauth-app-logos/${src}/app/0123456789abcdef-original.png`)
+	const objects = new Set<string>()
+	const copies: Array<string> = []
+	const effects = createEffects({
+		db,
+		calls: [],
+		backups: [],
+		overrides: {
+			copyLogo: async ({ toKey }) => {
+				copies.push(toKey)
+				objects.add(toKey)
+			},
+			deleteLogo: async (key) => {
+				objects.delete(key)
+			},
+		},
+	})
+	const input = {
+		db,
+		effects,
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		skipOrphans: true,
+	}
+	const dry = await runOrgResourceTransfer({ ...input, mode: 'dry-run' })
+	const apply = {
+		...input,
+		mode: 'apply' as const,
+		expectedFingerprint: dry.fingerprint,
+	}
+	let winner: Awaited<ReturnType<typeof runOrgResourceTransfer>> | undefined
+	const loser = await runOrgResourceTransfer({
+		...apply,
+		effects: {
+			...effects,
+			async copyLogo(copy) {
+				await effects.copyLogo(copy)
+				// Both plans were reviewed before either batch. Finish the other
+				// move while this one is waiting for its upload response.
+				winner = await runOrgResourceTransfer({
+					...apply,
+					beforeCommit: async () => {
+						const batch = db.batch.bind(db)
+						db.batch = async (statements) => {
+							db.batch = batch
+							await batch(statements)
+							throw new Error('Commit reply lost')
+						}
+						return null
+					},
+				})
+			},
+		},
+	})
+	expect(winner).toMatchObject({
+		outcome: 'applied',
+		fingerprint: dry.fingerprint,
+		storage: [],
+	})
+	expect(loser.failure).toMatchObject({
+		failed_step: 'commit',
+		committed: false,
+	})
+	expect(copies).toHaveLength(2)
+	expect(copies[0]).not.toBe(copies[1])
+	// Keep the content tag used in the logo URL across both attempts.
+	expect(copies[1]).toMatch(/\/app\/0123456789abcdef-transfer-[a-f0-9-]+\.png$/)
+	await sweepOrgTransferStaging(
+		{
+			APP_DB: db,
+			COMMUNITY_ASSETS: { delete: effects.deleteLogo },
+		} as unknown as Env,
+		Date.now() + 20 * 60_000,
+	)
+	expect(
+		sqlite.prepare('SELECT logo_key FROM org_transfer_logo_copies').all(),
+	).toEqual([])
+	expect([...objects]).toEqual([copies[1]])
+	expect(
+		sqlite.prepare('SELECT user_id, logo_key FROM user_oauth_apps').get(),
+	).toEqual({ user_id: dst, logo_key: copies[1] })
+	expect(
+		sqlite
+			.prepare(
+				'SELECT state, storage_ids_json, job_undo_json FROM org_transfer_staging ORDER BY state',
+			)
+			.all(),
+	).toEqual([
+		{ state: 'aborted', storage_ids_json: '[]', job_undo_json: null },
+		{ state: 'committed', storage_ids_json: '[]', job_undo_json: null },
+	])
+})
+
+test.each(['logo_copy', 'mcp_import'])(
+	'a lost %s reply rolls back the persisted side copy and allows another attempt',
+	async (failedStep) => {
+		const { sqlite, db } = await seed()
+		const before = dumpOwnedRows(sqlite)
+		const logos = new Set<string>()
+		const stages = new Map<string, string>()
+		let loseReply = true
+		const effects = createEffects({
+			db,
+			calls: [],
+			backups: [],
+			overrides: {
+				async copyLogo({ toKey }) {
+					logos.add(toKey)
+					if (loseReply && failedStep === 'logo_copy')
+						throw new Error('Lost logo reply')
+				},
+				async deleteLogo(key) {
+					logos.delete(key)
+				},
+				async importMcpServer({ stageId, transfer }) {
+					if (stages.has(transfer.row.id))
+						return { ok: false, reason: 'already_registered' }
+					stages.set(transfer.row.id, stageId)
+					if (loseReply && failedStep === 'mcp_import')
+						throw new Error('Lost staging reply')
+					return { ok: true }
+				},
+				async discardMcpServerImport({ serverId, stageId }) {
+					if (stageId && stages.get(serverId) === stageId)
+						stages.delete(serverId)
+				},
+			},
+		})
+		const apply = () =>
+			runOrgResourceTransfer({
+				db,
+				effects,
+				actorUserId: 'person-admin',
+				fromOrgId: src,
+				toOrgId: dst,
+				mode: 'apply',
+				skipOrphans: true,
+			})
+		const failed = await apply()
+		expect(failed.failure).toMatchObject({
+			committed: false,
+			failed_step: failedStep,
+		})
+		expect(failed.failure).not.toHaveProperty('failed_undo')
+		expect(dumpOwnedRows(sqlite)).toEqual(before)
+		expect(logos.size).toBe(0)
+		expect(stages.size).toBe(0)
+		loseReply = false
+		expect((await apply()).applied).toBe(true)
+		expect(logos.size).toBe(1)
+		expect(stages.size).toBe(1)
+	},
+)
+
+test('a failure before commit undoes side copies and leaves the source intact', async () => {
+	const { sqlite, db } = await seed()
 	jobsMock.jobs = [packageJob(pkgA, 'nightly', 'src-alpha')]
 	const calls: Calls = []
 	const before = dumpOwnedRows(sqlite)
@@ -1028,13 +1452,11 @@ test('a failure before commit undoes side copies and leaves APP_DB unchanged', a
 	expect(dumpOwnedRows(sqlite)).toEqual(before)
 	const undo = calls.slice(calls.indexOf(`transferJobs:${src}->${dst}:1`) + 1)
 	expect(undo).toEqual([
-		'cleanupJobTransfer:abort',
 		`discardMcp:${dst}:server-1`,
-		`clearStorage:${dst}:job:${jobId}`,
-		`clearStorage:${dst}:package:${pkgC}`,
-		`clearStorage:${dst}:package:${pkgB}`,
-		`clearStorage:${dst}:package:${pkgA}`,
-		`deleteLogo:user-oauth-app-logos/${dst}/myapp.png`,
+		'cleanupTransfer:abort',
+		calls
+			.find((call) => call.startsWith('copyLogo:'))!
+			.replace('copyLogo:', 'deleteLogo:'),
 	])
 	expectNoSecretMaterial(JSON.stringify(result), sqlite)
 })
@@ -1116,10 +1538,8 @@ test('a compensation that fails is reported as failed_undo', async () => {
 					ok: false,
 					reason: 'already_registered',
 				}),
-				clearStorage: async ({ storageId }) => {
-					if (storageId === `package:${pkgB}`) {
-						throw new Error('storage runner unavailable')
-					}
+				cleanupTransfer: async () => {
+					throw new Error('storage runner unavailable')
 				},
 			},
 		}),
@@ -1133,7 +1553,7 @@ test('a compensation that fails is reported as failed_undo', async () => {
 	expect(result.failure).toEqual({
 		committed: false,
 		failed_step: 'mcp_import',
-		failed_undo: [`storage package:${pkgB}`],
+		failed_undo: ['transfer staging'],
 		backup_key: expect.any(String),
 		message: 'MCP server linear could not move: already_registered.',
 	})
@@ -1169,8 +1589,12 @@ test('a storage copy failure part way stops before any later step', async () => 
 	expect(result.failure).not.toHaveProperty('failed_undo')
 	expect(dumpOwnedRows(sqlite)).toEqual(before)
 	expect(calls.some((call) => call.startsWith('importMcp'))).toBe(false)
-	expect(calls).toContain(`clearStorage:${dst}:package:${pkgA}`)
-	expect(calls).toContain(`deleteLogo:user-oauth-app-logos/${dst}/myapp.png`)
+	expect(calls).toContain('cleanupTransfer:abort')
+	expect(calls).toContain(
+		calls
+			.find((call) => call.startsWith('copyLogo:'))!
+			.replace('copyLogo:', 'deleteLogo:'),
+	)
 })
 
 test('a target storage that already holds data is a clash and is never cleared', async () => {
@@ -1223,8 +1647,7 @@ test('a target storage that already holds data is a clash and is never cleared',
 	])
 	expect(calls.filter((call) => !call.startsWith('lease:'))).toEqual([])
 
-	// Filled between the check and the copy: the copy refuses before writing,
-	// so only the copies that did write are undone.
+	// The hold rechecks a target filled between the preflight and the copy.
 	const raceCalls: Calls = []
 	const raced = await runOrgResourceTransfer({
 		db,
@@ -1254,8 +1677,8 @@ test('a target storage that already holds data is a clash and is never cleared',
 		failed_step: 'storage_copy',
 		message: `Target storage ${fullTarget} is not empty.`,
 	})
-	expect(raceCalls).toContain(`clearStorage:${dst}:package:${pkgA}`)
-	expect(raceCalls).not.toContain(`clearStorage:${dst}:${fullTarget}`)
+	expect(raceCalls).toContain('cleanupTransfer:abort')
+	expect(raceCalls).not.toContain('cleanupTransfer:commit')
 })
 
 test('MCP servers missing from the source hub block and ids taken in the target hub clash', async () => {

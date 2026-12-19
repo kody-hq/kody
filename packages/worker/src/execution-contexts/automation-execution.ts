@@ -121,6 +121,7 @@ export async function routeAutomationRun(input: {
 						: null,
 					profileId: request.credential.profileId ?? null,
 					enablementId: enablementIdOf(request),
+					enablementRevision: request.credential.enablementRevision,
 				},
 				args: setting
 					? {

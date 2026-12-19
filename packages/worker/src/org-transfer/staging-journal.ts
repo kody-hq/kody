@@ -1,3 +1,4 @@
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import {
 	orgTransferStagingAbortSources,
@@ -24,6 +25,60 @@ export type OrgTransferStorageHold = {
 export type OrgTransferJobUndo = {
 	jobId: string
 	previousContext: string
+}
+
+// Jobs switch owners before the package cutover. A target edit in that window
+// could be carried back to the source with its old caller context on abort.
+// A committed journal is terminal. The jobs write compares the same transfer
+// id so an intervening move cannot reuse an earlier decision.
+export async function committedJobTransfers(
+	db: D1Database,
+	ownerId: OwnerId,
+	jobs: ReadonlyArray<{ owner_transfer_id: string | null }>,
+) {
+	const ids = new Set<string>()
+	for (const job of jobs) {
+		if (job.owner_transfer_id) ids.add(job.owner_transfer_id)
+	}
+	if (!ids.size) return ids
+	const { results } = await db
+		.prepare(
+			`SELECT transfer_id FROM org_transfer_staging
+		 WHERE transfer_id IN (SELECT value FROM json_each(?))
+		   AND target_owner_id = ? AND state = 'committed'`,
+		)
+		.bind(JSON.stringify([...ids]), ownerId)
+		.all<{ transfer_id: string }>()
+	return new Set(results.map(({ transfer_id }) => transfer_id))
+}
+
+// A full page of jobs waiting for cutover or rollback can hide runnable jobs.
+// Only on that path, collect this target's unresolved moves for one more read.
+export async function pendingJobTransfersForTarget(
+	db: D1Database,
+	ownerId: OwnerId,
+) {
+	const { results } = await db
+		.prepare(
+			`SELECT transfer_id FROM org_transfer_staging
+			 WHERE target_owner_id = ? AND cleaned_at_ms IS NULL
+			   AND state != 'committed' AND job_undo_json IS NOT NULL`,
+		)
+		.bind(ownerId)
+		.all<{ transfer_id: string }>()
+	return new Set(results.map(({ transfer_id }) => transfer_id))
+}
+
+export async function jobOwnershipCommitted(
+	db: D1Database,
+	ownerId: OwnerId,
+	jobs: ReadonlyArray<{ owner_transfer_id: string | null }>,
+) {
+	const committed = await committedJobTransfers(db, ownerId, jobs)
+	return jobs.every(
+		({ owner_transfer_id }) =>
+			!owner_transfer_id || committed.has(owner_transfer_id),
+	)
 }
 
 // A guest transfer reads the source jobs from a separate database. A move
@@ -91,29 +146,29 @@ export async function recordOrgTransferJobUndo(
 	return transferId
 }
 
-/** Direct transfers copy storage inline, but still need durable undo across the jobs RPC. */
-export async function stageOrgTransferJobs(
+/** Even a direct logo-only move needs a durable decision before compensating a lost batch reply. */
+export async function startDirectOrgTransfer(
 	db: D1Database,
 	input: {
 		from: string
 		to: string
 		fingerprint: string
-		jobs: ReadonlyArray<OrgTransferJobUndo>
+		storageIds: ReadonlyArray<string>
 	},
 ) {
 	// A retry of the same plan must not reuse an earlier attempt's abort fence.
 	const transferId = crypto.randomUUID()
 	const journal = { transferId, fingerprint: input.fingerprint }
-	await startOrgTransferStaging(db, {
-		...journal,
-		from: input.from,
-		to: input.to,
-		storageIds: [],
+	const { expiresAt } = await startOrgTransferStaging(db, {
+		...input,
+		transferId,
 	})
-	await recordOrgTransferJobUndo(db, transferId, input.jobs)
-	await markOrgTransferStagingVerified(db, journal)
 	return {
 		transferId,
+		expiresAt,
+		recordJobUndo: (jobs: ReadonlyArray<OrgTransferJobUndo>) =>
+			recordOrgTransferJobUndo(db, transferId, jobs),
+		markVerified: () => markOrgTransferStagingVerified(db, journal),
 		statements: () => commitOrgTransferStagingStatements(db, journal),
 		committed: () =>
 			runD1WithRetry(async () => {

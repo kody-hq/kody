@@ -439,7 +439,24 @@ export async function dispatchWebhookInvocation(
 		trigger: { kind: 'webhook', instanceId: input.endpoint.id },
 	})
 	const [run] = plan.runs
-	if (!run) {
+	const request = run
+		? await webhookRequestForEnablement({
+				env: input.env,
+				endpoint: input.endpoint,
+				enablement: run,
+			}).catch((error: unknown) => {
+				reportHandledError('build-webhook-enablement-request', error)
+				return null
+			})
+		: null
+	if (!run || (plan.isCurrent && !(await plan.isCurrent(run)))) {
+		if (run) {
+			plan.skipped.push({
+				enablementId: run.id,
+				enablerUserId: run.enabler.userId,
+				reason: 'changed',
+			})
+		}
 		const notOn = await describeWebhookNotOn({
 			env: input.env,
 			baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
@@ -460,14 +477,6 @@ export async function dispatchWebhookInvocation(
 			request: null,
 		}
 	}
-	const request = await webhookRequestForEnablement({
-		env: input.env,
-		endpoint: input.endpoint,
-		enablement: run,
-	}).catch((error: unknown) => {
-		reportHandledError('build-webhook-enablement-request', error)
-		return null
-	})
 	const response = await invokeWebhookExport(
 		input,
 		run,

@@ -5,6 +5,7 @@ import {
 	iconFitCustomMetadata,
 	logoNeedsIconFit,
 } from '#worker/community/icon-fit.ts'
+import { deleteUnreferencedUserLogo } from '#worker/community/user-logo.ts'
 import { getOauthAppBySlug } from './repo.ts'
 import {
 	processPlatformOauthAppLogo,
@@ -112,8 +113,6 @@ export async function setUserOauthAppLogo(input: {
 	) {
 		return app
 	}
-	const previousKey = app.logoKey
-
 	let nextKey: string | null = null
 	let nextContentType: PlatformOauthAppLogoContentType | null = null
 	let nextSource: UserOauthAppLogoSource | null = null
@@ -124,7 +123,9 @@ export async function setUserOauthAppLogo(input: {
 			input.env.IMAGES,
 		)
 		const contentHash = (await sha256Hex(processed.bytes)).slice(0, 16)
-		nextKey = `${userOauthAppLogoR2KeyPrefix}${input.userId}/${app.slug}/${contentHash}.${extensionForContentType(processed.contentType)}`
+		// Keep the URL's content tag. A delayed source delete after a move
+		// must never remove a new upload of the same bytes to the same slug.
+		nextKey = `${userOauthAppLogoR2KeyPrefix}${input.userId}/${app.slug}/${contentHash}-${crypto.randomUUID()}.${extensionForContentType(processed.contentType)}`
 		nextContentType = processed.contentType
 		nextSource = input.source
 		nextFaviconHost =
@@ -160,7 +161,7 @@ export async function setUserOauthAppLogo(input: {
 		updateSql += `
 				AND logo_key IS ?`
 	}
-	const updated = await input.db
+	const write = input.db
 		.prepare(updateSql)
 		.bind(
 			nextKey,
@@ -172,11 +173,24 @@ export async function setUserOauthAppLogo(input: {
 			app.slug,
 			...(casLogoKey ? [input.replaceLogoKey] : []),
 		)
-		.run()
-
-	if ((updated.meta.changes ?? 0) === 0) {
-		// Leave nextKey. A concurrent writer can store the same content hash
-		// after this lookup; deleting here can remove a live object.
+	// Another upload may have won while this one was processing. Read the
+	// key actually displaced by this update in the same D1 transaction.
+	const [before, updated] = await input.db.batch<{ logo_key: string | null }>([
+		input.db
+			.prepare(
+				'SELECT logo_key FROM user_oauth_apps WHERE user_id = ? AND slug = ?',
+			)
+			.bind(input.userId, app.slug),
+		write,
+	])
+	if (!before || !updated) throw new Error('Missing OAuth logo update result.')
+	if (updated.meta.changes === 0) {
+		// Only this upload can own the unused object.
+		await deleteUserOauthAppLogoAsset({
+			db: input.db,
+			env: input.env,
+			logoKey: nextKey,
+		})
 		return (
 			(await getOauthAppBySlug({
 				db: input.db,
@@ -186,19 +200,13 @@ export async function setUserOauthAppLogo(input: {
 		)
 	}
 
+	const previousKey = before.results[0]?.logo_key
 	if (previousKey && previousKey !== nextKey) {
-		try {
-			await withDeadline(
-				{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
-				() => input.env.COMMUNITY_ASSETS.delete(previousKey),
-			)
-		} catch (error) {
-			console.error(
-				'user-oauth-app-logo-previous-delete-failed',
-				previousKey,
-				error,
-			)
-		}
+		await deleteUserOauthAppLogoAsset({
+			db: input.db,
+			env: input.env,
+			logoKey: previousKey,
+		})
 	}
 
 	const saved = await getOauthAppBySlug({
@@ -213,16 +221,19 @@ export async function setUserOauthAppLogo(input: {
 }
 
 export async function deleteUserOauthAppLogoAsset(input: {
+	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS'>
 	logoKey: string | null
 }) {
 	if (!input.logoKey) return
 	if (!input.logoKey.startsWith(userOauthAppLogoR2KeyPrefix)) return
 	try {
-		await withDeadline(
-			{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
-			() => input.env.COMMUNITY_ASSETS.delete(input.logoKey!),
-		)
+		await deleteUnreferencedUserLogo({
+			db: input.db,
+			env: input.env,
+			table: 'user_oauth_apps',
+			key: input.logoKey,
+		})
 	} catch (error) {
 		console.error('user-oauth-app-logo-delete-failed', input.logoKey, error)
 	}

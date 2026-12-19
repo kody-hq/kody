@@ -122,7 +122,7 @@ vi.mock('./search-index-debt.ts', () =>
 )
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({
-		deleteJob: mockModule.deleteJobRow,
+		deleteJobIfCurrent: mockModule.deleteJobRow,
 		listJobsForUser: mockModule.listJobRowsByUserId,
 	}),
 }))
@@ -267,7 +267,7 @@ function setupDefaultMocks() {
 	mockModule.deleteEntitySource.mockResolvedValue(undefined)
 	mockModule.deleteSavedPackage.mockResolvedValue(undefined)
 	mockModule.deleteSavedPackageVector.mockResolvedValue(undefined)
-	mockModule.deleteJobRow.mockResolvedValue(undefined)
+	mockModule.deleteJobRow.mockResolvedValue(true)
 	mockModule.cleanupArtifactReposForPackage.mockResolvedValue(0)
 	mockModule.clearStorage.mockResolvedValue({ ok: true as const })
 	mockModule.listJobRowsByUserId.mockResolvedValue([])
@@ -731,6 +731,7 @@ test('deleteSavedPackageProjection resyncs the job manager after removing packag
 	expect(mockModule.deleteJobRow).toHaveBeenCalledWith({
 		userId: ownerIdFromStored('user-1'),
 		jobId: 'job-1',
+		expected: { id: 'job-1', source_id: 'source-1' },
 	})
 	expect(mockModule.deleteAllPackageScopedSecrets).toHaveBeenCalledWith(scoped)
 	expect(mockModule.removeAllSecretApprovalsForPackage).toHaveBeenCalledWith(
@@ -762,6 +763,65 @@ test('deleteSavedPackageProjection resyncs the job manager after removing packag
 		mockModule.syncJobManagerAlarm.mock.invocationCallOrder[0],
 	).toBeGreaterThan(mockModule.deleteSavedPackage.mock.invocationCallOrder[0]!)
 	expect(mockModule.unpublishCommunityListing).not.toHaveBeenCalled()
+})
+
+test('package cleanup waits for a pending job transfer before clearing storage', async () => {
+	setupDefaultMocks()
+	const env = createEnv()
+	mockPackageRow()
+	mockModule.listJobRowsByUserId.mockResolvedValueOnce([
+		{ id: 'job-1', source_id: 'source-1', owner_transfer_id: 'pending' },
+	])
+
+	await expect(deletePackage(env)).rejects.toThrow(
+		'moving between organizations',
+	)
+	expect(mockModule.clearStorage).not.toHaveBeenCalled()
+	expect(mockModule.deleteJobRow).not.toHaveBeenCalled()
+	expect(mockModule.deleteEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.deleteSavedPackage).not.toHaveBeenCalled()
+	expect(mockModule.syncJobManagerAlarm).not.toHaveBeenCalled()
+})
+
+test('package cleanup audits only confirmed job removals and retries from the remaining rows', async () => {
+	setupDefaultMocks()
+	const env = createEnv()
+	mockPackageRow()
+	const first = { id: 'job-1', name: 'first', source_id: 'source-1' }
+	const second = { id: 'job-2', name: 'second', source_id: 'source-1' }
+	const edited = { ...second, name: 'edited' }
+	mockModule.listJobRowsByUserId
+		.mockResolvedValueOnce([first, second])
+		.mockResolvedValueOnce([edited])
+	mockModule.deleteJobRow
+		.mockResolvedValueOnce(true)
+		.mockResolvedValueOnce(false)
+		.mockResolvedValueOnce(true)
+	const audit = vi.spyOn(
+		await import('#worker/jobs/job-audit.ts'),
+		'recordJobAudit',
+	)
+	try {
+		await expect(deletePackage(env)).rejects.toThrow('changed during deletion')
+		expect(mockModule.deleteEntitySource).not.toHaveBeenCalled()
+		expect(mockModule.deleteSavedPackage).not.toHaveBeenCalled()
+		expect(audit.mock.calls.map(([, event]) => event.name)).toEqual(['first'])
+		expect(mockModule.syncJobManagerAlarm).toHaveBeenCalledTimes(1)
+
+		await deletePackage(env)
+		expect(mockModule.deleteJobRow).toHaveBeenLastCalledWith({
+			userId: ownerIdFromStored('user-1'),
+			jobId: edited.id,
+			expected: edited,
+		})
+		expect(audit.mock.calls.map(([, event]) => event.name)).toEqual([
+			'first',
+			'edited',
+		])
+		expect(mockModule.deleteSavedPackage).toHaveBeenCalledTimes(1)
+	} finally {
+		audit.mockRestore()
+	}
 })
 
 test('deleteSavedPackageProjection unpublishes an active listing before removing the package', async () => {
@@ -1171,7 +1231,10 @@ function createEntitlementsDatabase(input: {
 							throw new Error(`Unsupported first query: ${query}`)
 						},
 						async all<T>() {
-							if (query.includes('FROM org_limit_overrides')) {
+							if (
+								query.includes('FROM org_limit_overrides') ||
+								query.includes('FROM org_transfer_staging')
+							) {
 								return { results: [] as Array<T> }
 							}
 							if (

@@ -193,6 +193,8 @@ export type ExecutionContextLease = {
 	 * the run still acts as the requester with the same scopes.
 	 */
 	enablementId?: string | null
+	/** The activation that a delayed credential denial may pause. */
+	enablementRevision?: number
 }
 
 export type DispatchOutcome =

@@ -1,6 +1,11 @@
 import { DatabaseSync } from 'node:sqlite'
-import { expect, onTestFinished, test } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
+import { maxDueJobsPerAlarm } from '@kody-internal/shared/jobs/repo.ts'
 import { createD1JobsStore } from '@kody-internal/shared/jobs/store.ts'
+import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import { runDueJobsForUser, updateJob } from '#worker/jobs/service.ts'
+import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
@@ -16,6 +21,8 @@ import { runOrgResourceTransfer } from './apply.ts'
 import { defaultOrgTransferEffects } from './effects.ts'
 import { sweepOrgTransferStaging } from './staging-janitor.ts'
 import {
+	abortOrgTransferStaging,
+	jobOwnershipCommitted,
 	recordOrgTransferJobUndo,
 	startOrgTransferStaging,
 } from './staging-journal.ts'
@@ -51,6 +58,10 @@ async function directTransfer() {
 		)
 	const env = {
 		APP_DB: db,
+		STORAGE_RUNNER: {
+			idFromName: (name: string) => name,
+			get: () => ({ finishOrgTransferHold: async () => true }),
+		},
 		JOBS: {
 			...createD1JobsStore(createD1FromSqlite(jobs)),
 			syncAlarm: async ({ userId }: { userId: string }) => ({
@@ -66,7 +77,7 @@ async function directTransfer() {
 			}),
 		},
 	} as unknown as Env
-	const { loadSnapshot, transferJobs, cleanupJobTransfer } =
+	const { loadSnapshot, transferJobs, cleanupTransfer } =
 		defaultOrgTransferEffects({
 			env,
 			baseUrl: 'https://example.test',
@@ -78,7 +89,7 @@ async function directTransfer() {
 			db,
 			calls: [],
 			backups: [],
-			overrides: { loadSnapshot, transferJobs, cleanupJobTransfer },
+			overrides: { loadSnapshot, transferJobs, cleanupTransfer },
 		}),
 		actorUserId: 'person-admin',
 		fromOrgId: src,
@@ -96,6 +107,187 @@ async function directTransfer() {
 		sqlite.prepare('SELECT user_id FROM saved_packages WHERE id = ?').get(pkgA)
 	return { args, env, jobs, journal, packageOwner }
 }
+
+test('the jobs move cannot overwrite a source edit made after the rollback context was captured', async () => {
+	const { args, jobs, journal, packageOwner } = await directTransfer()
+	const store = createD1JobsStore(createD1FromSqlite(jobs))
+	const move = args.effects.transferJobs
+	args.effects.transferJobs = async (request) => {
+		const jobId = request.jobs[0]!.jobId
+		const expected = (await store.getJobById({ userId: src, jobId }))!
+		await store.updateJobIfCurrent({
+			userId: src,
+			expected,
+			job: { ...expected.record, params: { edited: true } },
+			callerContextJson: '{"edited":true}',
+		})
+		return move(request)
+	}
+	const result = await runOrgResourceTransfer(args)
+	expect(result.failure).toMatchObject({ failed_step: 'jobs_transfer' })
+	expect(result.failure?.failed_undo).toBeUndefined()
+	expect(packageOwner()).toEqual({ user_id: src })
+	expect(jobs.prepare('SELECT * FROM jobs').get()).toMatchObject({
+		user_id: src,
+		owner_transfer_id: null,
+		caller_context_json: '{"edited":true}',
+		params_json: '{"edited":true}',
+	})
+	expect(journal()).toMatchObject({ state: 'aborted', job_undo_json: null })
+})
+
+test('one bounded retry finds a runnable job behind active and aborted transfers', async () => {
+	const { args, env, jobs } = await directTransfer()
+	const ready = packageJob(pkgA, 'nightly', 'src-alpha').id
+	const insert = jobs.prepare(
+		`INSERT INTO jobs (
+			id, user_id, name, source_id, storage_id, schedule_json, timezone,
+			caller_context_json, created_at, updated_at, next_run_at, owner_transfer_id
+		)
+		SELECT ?, user_id, ?, source_id, ?, schedule_json, timezone,
+			caller_context_json, created_at, updated_at, next_run_at, ?
+		FROM jobs WHERE id = ?`,
+	)
+	for (const transferId of ['active', 'aborted']) {
+		await startOrgTransferStaging(args.db, {
+			transferId,
+			from: dst,
+			to: src,
+			storageIds: [],
+			fingerprint: transferId,
+		})
+		const undo = Array.from({ length: maxDueJobsPerAlarm }, (_, index) => {
+			const name = `${transferId === 'active' ? 'a' : 'b'}-${index}`
+			const jobId = `package-job:${pkgA}:${name}`
+			insert.run(jobId, name, `job:${jobId}`, transferId, ready)
+			return { jobId, previousContext: '{}' }
+		})
+		await recordOrgTransferJobUndo(args.db, transferId, undo)
+		if (transferId === 'aborted')
+			await abortOrgTransferStaging(args.db, transferId)
+	}
+	const store = env.JOBS as unknown as ReturnType<typeof createD1JobsStore>
+	const list = vi.spyOn(store, 'listDueJobs')
+	const claim = vi.spyOn(store, 'claimJob').mockResolvedValue(null)
+	await runDueJobsForUser({
+		env: { ...env, USER_METER: createInMemoryUserMeterEnv().env.USER_METER },
+		userId: src,
+		now: new Date(now),
+	})
+	expect(list).toHaveBeenCalledTimes(2)
+	expect(claim).toHaveBeenCalledOnce()
+	expect(claim).toHaveBeenCalledWith(
+		expect.objectContaining({ jobId: ready, expectedOwnerTransferId: null }),
+	)
+})
+
+test('a target alarm cannot claim or consume a job before the owner transfer commits', async () => {
+	const { args, jobs, env } = await directTransfer()
+	const claim = vi.spyOn(
+		env.JOBS as unknown as ReturnType<typeof createD1JobsStore>,
+		'claimJob',
+	)
+	const snapshot = () =>
+		jobs
+			.prepare(
+				'SELECT user_id, next_run_at, claim_token, retry_scheduled_for, last_completed_scheduled_for FROM jobs',
+			)
+			.get()
+	const before = snapshot()
+	let due: number | undefined
+	const result = await runOrgResourceTransfer({
+		...args,
+		beforeCommit: async () => {
+			const ready = await createD1JobsStore(
+				createD1FromSqlite(jobs),
+			).listDueJobs({ userId: dst, nowIso: now })
+			expect(ready).toHaveLength(1)
+			expect(ready[0]?.owner_transfer_id).toBeTruthy()
+			const alarm = await runDueJobsForUser({
+				env: {
+					...env,
+					USER_METER: createInMemoryUserMeterEnv().env.USER_METER,
+				},
+				userId: dst,
+				now: new Date(now),
+			})
+			due = alarm.dueJobCount
+			return { code: 'plan_drifted', message: 'Abort before cutover' }
+		},
+	})
+	expect(claim).not.toHaveBeenCalled()
+	expect(due).toBe(0)
+	expect(result.outcome).toBe('refused')
+	expect(snapshot()).toEqual(before)
+})
+
+test('a temporary target cannot edit a job that will roll back to its source', async () => {
+	const { args, jobs, env } = await directTransfer()
+	const callerContext = createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		baseUrl: 'https://example.test',
+		user: {
+			userId: personIdFromStored('person-target'),
+			email: 'target@example.test',
+			displayName: 'Target',
+		},
+		orgBinding: { org: { id: dst, slug: 'target' }, role: 'owner' },
+		storageContext: {
+			sessionId: null,
+			appId: 'app',
+			packageId: null,
+			storageId: null,
+		},
+	})
+	let editError: unknown
+	const result = await runOrgResourceTransfer({
+		...args,
+		beforeCommit: async () => {
+			await updateJob({
+				env: {
+					...env,
+					USER_METER: createInMemoryUserMeterEnv().env.USER_METER,
+				},
+				callerContext,
+				body: {
+					id: packageJob(pkgA, 'nightly', 'src-alpha').id,
+					enabled: false,
+				},
+			}).catch((error: unknown) => {
+				editError = error
+			})
+			return { code: 'plan_drifted', message: 'Abort before cutover' }
+		},
+	})
+	expect(result.outcome).toBe('refused')
+	expect(editError).toMatchObject({
+		message: expect.stringContaining('moving between organizations'),
+	})
+	expect(jobs.prepare('SELECT * FROM jobs').get()).toMatchObject({
+		user_id: src,
+		enabled: 1,
+		caller_context_json: '{"original":true}',
+	})
+})
+
+test('a mixed rollout refuses the move instead of sending a snapshot to an older unconditional RPC', async () => {
+	const { args, jobs, journal, packageOwner, env } = await directTransfer()
+	const transferJobsOwner = vi.fn(async () => ({ transferred: 1 }))
+	const legacy = defaultOrgTransferEffects({
+		env: { ...env, JOBS: { transferJobsOwner } } as unknown as Env,
+		baseUrl: 'https://example.test',
+		actor: { userId: 'person-admin', username: 'admin' },
+	})
+	args.effects.transferJobs = legacy.transferJobs
+	const result = await runOrgResourceTransfer(args)
+	expect(result.failure?.failed_step).toBe('jobs_transfer')
+	expect(transferJobsOwner).not.toHaveBeenCalled()
+	expect(packageOwner()).toEqual({ user_id: src })
+	expect(jobs.prepare('SELECT user_id FROM jobs').get()).toEqual({
+		user_id: src,
+	})
+	expect(journal()).toMatchObject({ state: 'aborted', job_undo_json: null })
+})
 
 test.each(['failed commit', 'lost jobs reply'])(
 	'direct transfer returns a pending retry and its caller context to the source after a %s',
@@ -164,7 +356,7 @@ test('a delayed commit is fenced while the janitor waits for the target lease to
 	})
 	expect(result.failure).toMatchObject({
 		failed_step: 'commit',
-		failed_undo: ['jobs'],
+		failed_undo: ['transfer staging'],
 	})
 	expect(journal()).toMatchObject({
 		state: 'aborted',
@@ -247,12 +439,22 @@ test('a source snapshot cannot skip a job while another move briefly owns it', a
 			transferId,
 			fromUserId: src,
 			toUserId: dst,
-			jobs: [{ jobId: job.id, callerContextJson: '{}' }],
+			jobs: [
+				{
+					jobId: job.id,
+					expectedCallerContextJson: job.callerContextJson,
+					callerContextJson: '{}',
+				},
+			],
 			updatedAt: now,
 		})
 		const snapshot = await read(input)
 		observed = snapshot.sourceJobs.length
-		await args.effects.cleanupJobTransfer({ transferId, abort: true })
+		await args.effects.cleanupTransfer({
+			transferId,
+			abort: true,
+			storageCount: 0,
+		})
 		return snapshot
 	}
 	const result = await runOrgResourceTransfer(args)
@@ -267,9 +469,16 @@ test('a source snapshot cannot skip a job while another move briefly owns it', a
 test('a lost successful commit reply keeps the moved job with the transferred package', async () => {
 	const { args, jobs, journal, packageOwner } = await directTransfer()
 	const db = args.db
+	const store = createD1JobsStore(createD1FromSqlite(jobs))
+	const targetIsReady = async () => {
+		const targetJobs = await store.listJobsForUser({ userId: dst })
+		return targetJobs.length === 1 && jobOwnershipCommitted(db, dst, targetJobs)
+	}
+	let readyBeforeCommit: boolean | undefined
 	const result = await runOrgResourceTransfer({
 		...args,
 		beforeCommit: async () => {
+			readyBeforeCommit = await targetIsReady()
 			const batch = db.batch.bind(db)
 			db.batch = async (statements) => {
 				db.batch = batch
@@ -280,6 +489,8 @@ test('a lost successful commit reply keeps the moved job with the transferred pa
 		},
 	})
 	expect(result.outcome).toBe('applied')
+	expect(readyBeforeCommit).toBe(false)
+	expect(await targetIsReady()).toBe(true)
 	expect(packageOwner()).toEqual({ user_id: dst })
 	expect(journal()).toMatchObject({
 		state: 'committed',

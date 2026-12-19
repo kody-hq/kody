@@ -64,6 +64,7 @@ const appTablesWithSeparateLifecycles = [
 	'org_transfer_artifact_batches',
 	'org_transfer_artifact_plans',
 	'org_transfer_artifact_publications',
+	'org_transfer_logo_copies',
 	'org_transfer_published_bundle_keys',
 	'org_transfer_staged_resources',
 	'org_transfer_staging',

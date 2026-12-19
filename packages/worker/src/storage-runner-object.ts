@@ -470,7 +470,12 @@ export type OrgTransferStorageCursor = {
 	next: string | null
 }
 
+// Keep the journal identity on the moved source so older runners can
+// reconcile it like a terminal hold. The marker has no package data.
+type RetiredStorageSource = OrgTransferStorageHold & { retiredUntil: number }
+
 type StoredOrgTransferHold = OrgTransferStorageHold & {
+	previousSource?: RetiredStorageSource
 	cursor: OrgTransferStorageCursor
 	sql?: { prefix: string; tableCount: number }
 }
@@ -582,19 +587,33 @@ class StorageRunnerBase extends DurableObject<Env> {
 		})
 	}
 
-	#assertNotFrozenForTransfer() {
-		if (Date.now() < this.#transferFreezeUntilMs) {
+	#assertNotFrozenForTransfer(operation: 'write' | 'list' = 'write') {
+		const state = this.#readOrgTransferState()
+		if (
+			Date.now() < this.#transferFreezeUntilMs ||
+			(state && (operation === 'write' || !('retiredUntil' in state)))
+		)
 			throw new Error(storageMovingErrorMessage)
-		}
-		this.#assertNoOrgTransferHold()
 	}
 
 	#assertNoOrgTransferHold() {
 		if (this.#readOrgTransferHold()) throw new Error(storageMovingErrorMessage)
 	}
 
+	#readOrgTransferState() {
+		const state = this.ctx.storage.kv.get<
+			StoredOrgTransferHold | RetiredStorageSource
+		>(orgTransferHoldKey)
+		if (state && 'retiredUntil' in state && state.retiredUntil <= Date.now()) {
+			this.ctx.storage.kv.delete(orgTransferHoldKey)
+			return undefined
+		}
+		return state
+	}
+
 	#readOrgTransferHold() {
-		return this.ctx.storage.kv.get<StoredOrgTransferHold>(orgTransferHoldKey)
+		const state = this.#readOrgTransferState()
+		return state && !('retiredUntil' in state) ? state : undefined
 	}
 
 	async #settleExpiredOrgTransferHold() {
@@ -621,8 +640,8 @@ class StorageRunnerBase extends DurableObject<Env> {
 						'staging'
 				)
 					throw new Error('Storage transfer hold is no longer available.')
-				const current = this.#readOrgTransferHold()
-				if (current) {
+				const current = this.#readOrgTransferState()
+				if (current && !('retiredUntil' in current)) {
 					if (
 						current.transferId !== hold.transferId ||
 						current.role !== hold.role
@@ -630,12 +649,18 @@ class StorageRunnerBase extends DurableObject<Env> {
 						throw new Error(storageMovingErrorMessage)
 					return current.cursor
 				}
+				if (current && hold.role === 'source')
+					throw new Error(storageMovingErrorMessage)
 				if (hold.role === 'target' && !(await this.#isEmptyForTransfer()))
 					return null
 				if (hold.expiresAt <= Date.now())
 					throw new Error('Storage transfer hold is no longer available.')
 				const cursor = { page: 0, next: null }
-				this.ctx.storage.kv.put(orgTransferHoldKey, { ...hold, cursor })
+				this.ctx.storage.kv.put(orgTransferHoldKey, {
+					...hold,
+					cursor,
+					...(current && { previousSource: current }),
+				})
 				this.#observedOrgTransferHold = hold.transferId
 				return cursor
 			})
@@ -886,9 +911,27 @@ class StorageRunnerBase extends DurableObject<Env> {
 				return true
 			}
 			if (state === 'aborted' || state === 'committed') {
-				if ((state === 'aborted') === (hold.role === 'target'))
+				if ((state === 'aborted') === (hold.role === 'target')) {
 					await this.ctx.storage.deleteAll()
-				else this.#releaseOrgTransferHold(hold)
+					// Already-started package calls can still address the old owner.
+					// Start a full write fence at cleanup, even if the original
+					// deadline has passed. Keep the original expiresAt for
+					// journal reconciliation. An aborted return preserves the
+					// prior fence without extending it.
+					const retired: RetiredStorageSource | undefined =
+						state === 'committed'
+							? {
+									role: hold.role,
+									ownerId: hold.ownerId,
+									transferId: hold.transferId,
+									storageId: hold.storageId,
+									expiresAt: hold.expiresAt,
+									retiredUntil: Date.now() + storageTransferFreezeMaxMs,
+								}
+							: hold.previousSource
+					if (retired && retired.retiredUntil > Date.now())
+						this.ctx.storage.kv.put(orgTransferHoldKey, retired)
+				} else this.#releaseOrgTransferHold(hold)
 				return true
 			}
 			return false
@@ -1076,7 +1119,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 	}): Promise<StorageListResult> {
 		return this.#withAdmission(async () => {
 			await this.#assertPreviewStorageActive()
-			this.#assertNotFrozenForTransfer()
+			this.#assertNotFrozenForTransfer('list')
 			return this.#listEntries(input)
 		})
 	}
@@ -1092,12 +1135,14 @@ class StorageRunnerBase extends DurableObject<Env> {
 		const listedEntries = await this.ctx.storage.list({
 			...(prefix ? { prefix } : {}),
 			...(startAfter ? { startAfter } : {}),
-			limit: pageSize + 1,
+			// One lookahead plus the optional source marker.
+			limit: pageSize + (this.#readOrgTransferState() ? 2 : 1),
 		})
 		const entries: Array<StorageEntry> = []
 		let nextStartAfter: string | null = null
 		let truncated = false
 		for (const [key, value] of listedEntries) {
+			if (key === orgTransferHoldKey) continue
 			if (entries.length === pageSize) {
 				truncated = true
 				break
@@ -1259,8 +1304,11 @@ class StorageRunnerBase extends DurableObject<Env> {
 	}
 
 	async #isEmptyForTransfer(): Promise<boolean> {
-		const first = await this.ctx.storage.list({ limit: 1 })
-		return first.size === 0 && readStorageSqlSchema(this.#sqlExec).length === 0
+		const first = await this.ctx.storage.list({ limit: 2 })
+		return (
+			first.size === Number(first.has(orgTransferHoldKey)) &&
+			readStorageSqlSchema(this.#sqlExec).length === 0
+		)
 	}
 
 	async countKvEntriesForTransfer(): Promise<number> {

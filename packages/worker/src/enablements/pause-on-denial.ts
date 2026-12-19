@@ -49,6 +49,7 @@ export async function pauseEnablementOnDenial(input: {
 	db: D1Database
 	orgId: string
 	enablementId: string
+	expectedRevision?: number
 	error: AuthorizationError
 	credentialResourceType?: string
 }) {
@@ -57,6 +58,9 @@ export async function pauseEnablementOnDenial(input: {
 			db: input.db,
 			orgId: input.orgId,
 			id: input.enablementId,
+			// Leases and lineage saved before 0477 belong to the migrated
+			// revision. Never let a late callback pause a later activation.
+			expectedRevision: input.expectedRevision ?? 0,
 			pause: enablementPauseForDenial(
 				input.error,
 				input.credentialResourceType,

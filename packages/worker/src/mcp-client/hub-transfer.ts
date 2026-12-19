@@ -1,4 +1,5 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import type { OrgTransferStagingState } from '#worker/org-transfer/staging-state.ts'
 import { mcpClientHubDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { mcpClientName } from './client-id-metadata.ts'
 import { mcpConnectionEpisodeStorageKey } from './connection-episodes.ts'
@@ -48,6 +49,16 @@ export type McpClientHubTransferStub = {
 		input: McpHubServerTransfer,
 	): Promise<McpHubServerImportResult>
 	discardTransferredServer(input: { serverId: string }): Promise<void>
+	// A distinct RPC pair prevents an older hub ignoring the stage ID.
+	stageServerForTransfer(input: {
+		transferId: string
+		stageId: string
+		transfer: McpHubServerTransfer
+	}): Promise<McpHubServerImportResult>
+	discardServerTransferStage(input: {
+		serverId: string
+		stageId: string
+	}): Promise<void>
 	connectTransferredServer(input: {
 		serverId: string
 	}): Promise<McpHubConnectResult>
@@ -60,8 +71,32 @@ export type McpClientHubTransferStub = {
  * dialing can rotate OAuth tokens the source still holds.
  */
 export type McpHubStagedServer = {
+	/** Absent on earlier imports and personal-org conversions. */
+	transferId?: string
+	stageId?: string
 	row: McpHubServerTransfer['row']
 	keys: Array<string>
+}
+
+/** Read the retained decision even after the janitor has finished cleanup. */
+export async function mcpServerTransferStates(
+	db: D1Database,
+	ownerId: string | undefined,
+	ids: Array<string | undefined>,
+) {
+	const transferIds = new Set(ids.filter((id) => id !== undefined))
+	const states = new Map<string, OrgTransferStagingState>()
+	if (!transferIds.size) return states
+	if (!ownerId) throw new Error('MCP client hub owner is unknown.')
+	const { results } = await db
+		.prepare(
+			`SELECT transfer_id, state FROM org_transfer_staging
+			 WHERE target_owner_id = ? AND transfer_id IN (SELECT value FROM json_each(?))`,
+		)
+		.bind(ownerId, JSON.stringify([...transferIds]))
+		.all<{ transfer_id: string; state: OrgTransferStagingState }>()
+	for (const row of results) states.set(row.transfer_id, row.state)
+	return states
 }
 
 export const mcpTransferStagingStoragePrefix = '/kody-transfer-staging/'

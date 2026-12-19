@@ -68,6 +68,12 @@ export function runningTransferJobFinding(jobId: string): OrgTransferFinding {
 	}
 }
 
+export const orgTransferCleanupWarning: OrgTransferFinding = {
+	code: 'post_commit_step_failed',
+	message:
+		'Transfer committed. Staged resource cleanup will retry in the background.',
+}
+
 type OrgTransferFindingCode = (typeof orgTransferFindingCodes)[number]
 
 /**

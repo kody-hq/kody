@@ -9,7 +9,11 @@ import {
 	tinyWebpBytes,
 } from '#worker/test-support/images-binding.ts'
 import { shouldFetchMcpServerFavicon } from './mcp-server-favicon.ts'
-import { loadFittedMcpServerLogo, setMcpServerLogo } from './mcp-server-logo.ts'
+import {
+	buildMcpServerAutoLogoPath,
+	loadFittedMcpServerLogo,
+	setMcpServerLogo,
+} from './mcp-server-logo.ts'
 import {
 	getMcpServerSettingRowById,
 	insertMcpServerSettingRow,
@@ -139,7 +143,31 @@ test('lazy refit of an MCP favicon keeps faviconSourceHost, and a lost same-hash
 	})
 	const current = await readRow()
 	expect(current?.logo_key).toBe(winner?.logo_key)
-	expect(r2.objects.has(winner!.logo_key!)).toBe(true)
+	expect([...r2.objects.keys()]).toEqual([winner!.logo_key])
+})
+
+test('a delayed source delete cannot remove a refitted favicon after a return transfer', async () => {
+	const { env, r2, readRow, storeFaviconLogo, loadFitted } =
+		await createHarness()
+	await loadFitted(await readRow())
+	const firstKey = (await readRow())!.logo_key!
+	// The return move kept the server ID and copied the HTTP metadata.
+	// Serving this copy lazily refits the same bytes under this owner.
+	const contentTag = firstKey.split('/').at(-1)!.slice(0, 16)
+	const returned = `user-mcp-server-logos/${userId}/${serverId}/${contentTag}-transfer-${crypto.randomUUID()}.webp`
+	await env.COMMUNITY_ASSETS.put(returned, tinyWebpBytes, {
+		httpMetadata: { contentType: 'image/webp' },
+	})
+	await storeFaviconLogo(returned, 'image/webp')
+	const served = await loadFitted(await readRow())
+	expect(served?.cacheControl).toBe('private, no-store')
+	await env.COMMUNITY_ASSETS.delete(firstKey)
+	const currentKey = (await readRow())!.logo_key!
+	expect([...r2.objects.keys()]).toEqual([currentKey])
+	const path = (logoKey: string) =>
+		buildMcpServerAutoLogoPath({ id: serverId, logoKey })
+	expect(path(currentKey)).toMatch(/\?v=[a-f0-9]{16}$/)
+	expect(path(currentKey)).toBe(path(firstKey))
 })
 
 test('lazy refit does not overwrite a newer MCP logo key', async () => {

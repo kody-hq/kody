@@ -2,7 +2,10 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import type { EnablementSkip } from '#worker/enablements/run-gate.ts'
+import type {
+	EnablementRunPlan,
+	EnablementSkip,
+} from '#worker/enablements/run-gate.ts'
 import type { EnablementRun } from '#worker/request-context/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleInfo, consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -39,15 +42,10 @@ const enablementRun: EnablementRun = {
 	enabler: { userId: personIdFromStored('user-fenced'), username: 'fenced' },
 	role: 'owner',
 }
-const planEnablementRuns = vi.fn(
-	async (): Promise<{
-		runs: Array<EnablementRun>
-		skipped: Array<EnablementSkip>
-	}> => ({
-		runs: [enablementRun],
-		skipped: [],
-	}),
-)
+const planEnablementRuns = vi.fn(async (): Promise<EnablementRunPlan> => ({
+	runs: [enablementRun],
+	skipped: [],
+}))
 
 const notifyOwnersOfJobAutoDisabled = vi.fn(async () => ({
 	recipients: 1,
@@ -185,6 +183,7 @@ function claimedRow(
 	return {
 		id: record.id,
 		user_id: record.userId,
+		owner_transfer_id: null,
 		name: record.name,
 		source_id: record.sourceId,
 		published_commit: record.publishedCommit,
@@ -306,6 +305,26 @@ test('runDueJobsForUser still rethrows other lease failures', async () => {
 	withAccountWriteLease.mockRejectedValueOnce(new Error('lease exploded'))
 	await expect(runDue('user-other')).rejects.toThrow('lease exploded')
 })
+
+test.each(['list', 'claim'])(
+	'an older Jobs Worker omitting the transfer marker on %s cannot consume a slot',
+	async (where) => {
+		const record = createJobRecord()
+		const row = seedDueClaim(record)
+		const legacy = { ...row, owner_transfer_id: undefined }
+		if (where === 'list') listDueJobRows.mockResolvedValueOnce([legacy])
+		claimJobRow.mockClear()
+		claimJobRow.mockResolvedValue(legacy)
+		planEnablementRuns.mockClear()
+		finalizeClaimedJobRow.mockClear()
+		await expect(runDue(record.userId)).resolves.toMatchObject({
+			dueJobCount: 0,
+		})
+		expect(claimJobRow).toHaveBeenCalledTimes(where === 'list' ? 0 : 1)
+		expect(planEnablementRuns).not.toHaveBeenCalled()
+		expect(finalizeClaimedJobRow).not.toHaveBeenCalled()
+	},
+)
 
 test('runDueJobsForUser treats superseded finalization and retry claims as expected fencing', async () => {
 	const finalizeRecord = createJobRecord()
@@ -739,6 +758,39 @@ test('a no-enablement skip does not double-count the same scheduled slot', async
 		errorCount: 1,
 	})
 	expect(upsertJobRunObservability).not.toHaveBeenCalled()
+	expect(finalizeClaimedJobRow).toHaveBeenCalledOnce()
+})
+
+test('a trigger changed during an earlier job run is skipped before claiming its record', async () => {
+	const record = createJobRecord({
+		id: 'package-job:pkg-fenced:changed-enablement',
+	})
+	const row = seedDueClaim(record)
+	claimRunRecord.mockReset()
+	claimRunRecord.mockResolvedValue(
+		alreadyRecordedRun(record, row, {
+			packageId: null,
+			kodyId: null,
+			publishedCommit: null,
+		}),
+	)
+	finalizeClaimedJobRow.mockReset()
+	finalizeClaimedJobRow.mockResolvedValue(true)
+	renewClaimedJobRow.mockReset()
+	renewClaimedJobRow.mockResolvedValueOnce(true)
+	const second = { ...enablementRun, id: 'changed' }
+	const isCurrent = vi.fn(
+		async (run: EnablementRun) =>
+			run !== second || claimRunRecord.mock.calls.length === 0,
+	)
+	planEnablementRuns.mockResolvedValueOnce({
+		runs: [enablementRun, second],
+		skipped: [],
+		isCurrent,
+	})
+	await runDue(record.userId)
+	expect(claimRunRecord).toHaveBeenCalledOnce()
+	expect(isCurrent).toHaveBeenNthCalledWith(2, second)
 	expect(finalizeClaimedJobRow).toHaveBeenCalledOnce()
 })
 

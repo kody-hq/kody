@@ -1,6 +1,9 @@
 import type { OrgAuditCause } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
+import { isCurrentEnablement } from '#worker/enablements/repo.ts'
+import type { EnablementRecord } from '#worker/enablements/types.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { jobsData } from './jobs-data.ts'
 import { syncJobManagerAlarm } from './manager-client.ts'
 import { isJobExpired } from './schedule.ts'
@@ -32,7 +35,7 @@ export async function armJobForEnablement(input: {
 	now?: Date
 	/** Who turned the enablement on; recorded when the job turns on. */
 	actor?: ToggleAuditActor
-	enablementId?: string | null
+	enablement: Pick<EnablementRecord, 'id' | 'revision'>
 	/** Set when a package run turned the enablement on. */
 	cause?: OrgAuditCause | null
 }): Promise<ArmJobForEnablementResult> {
@@ -49,6 +52,20 @@ export async function armJobForEnablement(input: {
 			}
 			const row = await jobs.getJobById(key)
 			if (!row || row.deleting_at != null) return 'missing'
+			// The lease or job read may have waited behind a turn-off. Check
+			// this activation after reading the job snapshot used by the CAS.
+			if (
+				!(await isCurrentEnablement({
+					db: input.env.APP_DB,
+					orgId: input.orgId,
+					id: input.enablement.id,
+					revision: input.enablement.revision,
+				}))
+			) {
+				throw new McpCallerError(
+					'This trigger changed before its job could be turned on.',
+				)
+			}
 			const existing = row.record
 			jobName = existing.name
 			if (existing.enabled) return 'already_on'

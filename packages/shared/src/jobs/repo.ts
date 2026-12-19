@@ -12,6 +12,8 @@ type JobRowRecord = {
 	user_id: OwnerId
 	/** Provenance only (Teams P3+). Falls back to user_id when absent. */
 	created_by_user_id: string | null
+	/** The last move into this owner, retained after cutover. */
+	owner_transfer_id: string | null
 	deleted_at: string | null
 	deleting_at: string | null
 	name: string
@@ -144,6 +146,10 @@ function mapRow(row: Record<string, unknown>): JobRow {
 			row['created_by_user_id'] == null
 				? null
 				: String(row['created_by_user_id']),
+		owner_transfer_id:
+			row['owner_transfer_id'] == null
+				? null
+				: String(row['owner_transfer_id']),
 		deleted_at: row['deleted_at'] == null ? null : String(row['deleted_at']),
 		deleting_at: row['deleting_at'] == null ? null : String(row['deleting_at']),
 		name: record.name,
@@ -153,14 +159,15 @@ function mapRow(row: Record<string, unknown>): JobRow {
 			row['repo_check_policy_json'] == null
 				? null
 				: String(row['repo_check_policy_json']),
-		storage_id: record.storageId,
+		storage_id: rawStorageId == null ? null : String(rawStorageId),
 		params_json: row['params_json'] == null ? null : String(row['params_json']),
 		schedule_json: String(row['schedule_json']),
 		timezone: record.timezone,
 		enabled: record.enabled ? 1 : 0,
 		kill_switch_enabled: record.killSwitchEnabled ? 1 : 0,
 		expires_at: record.expiresAt,
-		disabled_reason: record.disabledReason ?? null,
+		disabled_reason:
+			row['disabled_reason'] == null ? null : String(row['disabled_reason']),
 		caller_context_json: String(row['caller_context_json']),
 		created_at: record.createdAt,
 		updated_at: record.updatedAt,
@@ -325,12 +332,57 @@ export async function armJobRowForEnablement(
 	return (result.meta.changes ?? 0) > 0
 }
 
+// Caller timestamps can tie, and parsing a record loses distinctions such as
+// JSON spelling or a stale reason on an enabled job. Compare stored values
+// directly. A pin refresh leaves occurrence state alone, so it can safely
+// proceed across a new claim or lease renewal. A full edit cancels only the
+// occurrence it observed. Run history is merged by latestRunAssignments.
+const jobSettingsColumns = [
+	'owner_transfer_id',
+	'created_at',
+	'updated_at',
+	'name',
+	'source_id',
+	'published_commit',
+	'repo_check_policy_json',
+	'storage_id',
+	'params_json',
+	'schedule_json',
+	'timezone',
+	'enabled',
+	'kill_switch_enabled',
+	'expires_at',
+	'disabled_reason',
+	'caller_context_json',
+] as const satisfies ReadonlyArray<keyof JobRowRecord>
+const jobEditColumns = [
+	...jobSettingsColumns,
+	'next_run_at',
+	'claim_token',
+	'running_since',
+	'lease_expires_at',
+	'claimed_scheduled_for',
+	'retry_scheduled_for',
+	'retry_count',
+	'last_completed_scheduled_for',
+] as const satisfies ReadonlyArray<keyof JobRowRecord>
+
+function jobSnapshotSql(columns: ReadonlyArray<keyof JobRowRecord>) {
+	return `deleted_at IS NULL AND deleting_at IS NULL AND ${columns.map((column) => `${column} IS ?`).join(' AND ')}`
+}
+
 export async function updateJobRow(input: {
 	db: D1Database
 	userId: string
 	job: JobRecord
 	callerContextJson: string
+	expected: JobRow
 }) {
+	if (
+		input.expected.id !== input.job.id ||
+		input.expected.user_id !== input.userId
+	)
+		return false
 	const serialized = serializeJob(input.job)
 	const result = await input.db
 		.prepare(
@@ -342,7 +394,7 @@ export async function updateJobRow(input: {
 				claim_token = NULL, running_since = NULL, lease_expires_at = NULL,
 				claimed_scheduled_for = NULL, retry_scheduled_for = NULL,
 				retry_count = 0, disabled_reason = ?
-			WHERE id = ? AND user_id = ?`,
+			WHERE id = ? AND user_id = ? AND ${jobSnapshotSql(jobEditColumns)}`,
 		)
 		.bind(
 			serialized.name,
@@ -364,6 +416,7 @@ export async function updateJobRow(input: {
 			serialized.disabled_reason,
 			serialized.id,
 			input.userId,
+			...jobEditColumns.map((column) => input.expected[column]),
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
@@ -482,7 +535,11 @@ export async function listDueJobRows(
 	db: D1Database,
 	userId: string,
 	nowIso: string,
+	excludeOwnerTransferIds?: ReadonlyArray<string>,
 ): Promise<Array<JobRow>> {
+	const exclude = excludeOwnerTransferIds?.length
+		? 'AND (owner_transfer_id IS NULL OR owner_transfer_id NOT IN (SELECT value FROM json_each(?)))'
+		: ''
 	const { results } = await db
 		.prepare(
 			`SELECT * FROM jobs
@@ -500,10 +557,18 @@ export async function listDueJobRows(
 					last_completed_scheduled_for IS NULL
 					OR last_completed_scheduled_for != COALESCE(retry_scheduled_for, next_run_at)
 				)
+				${exclude}
 			ORDER BY next_run_at ASC, name ASC
 			LIMIT ?`,
 		)
-		.bind(userId, nowIso, nowIso, nowIso, maxDueJobsPerAlarm)
+		.bind(
+			userId,
+			nowIso,
+			nowIso,
+			nowIso,
+			...(exclude ? [JSON.stringify(excludeOwnerTransferIds)] : []),
+			maxDueJobsPerAlarm,
+		)
 		.all<Record<string, unknown>>()
 	return (results ?? []).map(mapRow)
 }
@@ -666,6 +731,7 @@ export async function claimJobRow(input: {
 	db: D1Database
 	userId: string
 	jobId: string
+	expectedOwnerTransferId?: string | null
 	now: Date
 	claimToken: string
 }): Promise<JobRow | null> {
@@ -682,6 +748,7 @@ export async function claimJobRow(input: {
 				claimed_scheduled_for = COALESCE(retry_scheduled_for, next_run_at)
 			WHERE id = ?
 				AND user_id = ?
+				AND owner_transfer_id IS ?
 				AND enabled = 1
 				AND kill_switch_enabled = 0
 				AND (expires_at IS NULL OR expires_at > ?)
@@ -703,6 +770,7 @@ export async function claimJobRow(input: {
 			leaseExpiresAt,
 			input.jobId,
 			input.userId,
+			input.expectedOwnerTransferId ?? null,
 			nowIso,
 			nowIso,
 			nowIso,
@@ -804,10 +872,6 @@ export async function retryClaimedJobRow(input: {
 }
 
 /**
- * Refresh package-owned execution identity without disturbing an in-flight
- * scheduler claim or recomputing the next occurrence.
- */
-/**
  * Records a Run now outcome without rewriting the job's settings. Run now can
  * execute for minutes, so it must not save the row it read before running:
  * that would undo a turn-off, an edit, or a publish that landed meanwhile.
@@ -850,6 +914,7 @@ export async function recordJobRunNowOutcomeRow(input: {
 	return (result.meta.changes ?? 0) > 0
 }
 
+/** Refresh the package pin without disturbing a scheduler claim or retry. */
 export async function refreshPackageJobRowIdentity(input: {
 	db: D1Database
 	userId: string
@@ -858,12 +923,18 @@ export async function refreshPackageJobRowIdentity(input: {
 	publishedCommit: string | null
 	callerContextJson: string
 	updatedAt: string
+	expected: JobRow
 }) {
+	if (
+		input.expected.id !== input.jobId ||
+		input.expected.user_id !== input.userId
+	)
+		return false
 	const result = await input.db
 		.prepare(
 			`UPDATE jobs SET
-				source_id = ?, published_commit = ?, caller_context_json = ?, updated_at = ?
-			WHERE id = ? AND user_id = ?`,
+				source_id = ?, published_commit = ?, caller_context_json = ?, updated_at = MAX(updated_at, ?)
+			WHERE id = ? AND user_id = ? AND ${jobSnapshotSql(jobSettingsColumns)}`,
 		)
 		.bind(
 			input.sourceId,
@@ -872,6 +943,7 @@ export async function refreshPackageJobRowIdentity(input: {
 			input.updatedAt,
 			input.jobId,
 			input.userId,
+			...jobSettingsColumns.map((column) => input.expected[column]),
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
@@ -1007,14 +1079,35 @@ export async function restoreJobRowsForUser(input: {
 	return result.meta.changes ?? 0
 }
 
-export async function deleteJobRow(
-	db: D1Database,
-	userId: string,
-	jobId: string,
-): Promise<boolean> {
-	const result = await db
-		.prepare(`DELETE FROM jobs WHERE id = ? AND user_id = ?`)
-		.bind(jobId, userId)
+// Unlike an edit, a delete cannot merge a concurrent run outcome. Offboarding
+// also relies on the creator of the observed job.
+const jobDeleteColumns = [
+	...jobEditColumns,
+	'created_by_user_id',
+	'last_run_at',
+	'last_run_status',
+] as const satisfies ReadonlyArray<keyof JobRowRecord>
+
+export async function deleteJobRow(input: {
+	db: D1Database
+	userId: string
+	jobId: string
+	expected: JobRow
+}): Promise<boolean> {
+	if (
+		input.expected.id !== input.jobId ||
+		input.expected.user_id !== input.userId
+	)
+		return false
+	const result = await input.db
+		.prepare(
+			`DELETE FROM jobs WHERE id = ? AND user_id = ? AND ${jobSnapshotSql(jobDeleteColumns)}`,
+		)
+		.bind(
+			input.jobId,
+			input.userId,
+			...jobDeleteColumns.map((column) => input.expected[column]),
+		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
 }
@@ -1061,6 +1154,8 @@ export async function transferJobRowsOwner(input: {
 	toUserId: string
 	jobs: Array<{
 		jobId: string
+		/** Must match the exact bytes saved for rollback before this RPC. */
+		expectedCallerContextJson: string
 		callerContextJson: string
 	}>
 	transferId?: string
@@ -1098,7 +1193,8 @@ export async function transferJobRowsOwner(input: {
 					   disabled_reason = CASE WHEN enabled = 1 AND ${pendingOccurrenceSql} THEN ? ELSE disabled_reason END,
 					   claim_token = NULL, running_since = NULL, lease_expires_at = NULL, claimed_scheduled_for = NULL,
 					   retry_scheduled_for = NULL, retry_count = 0
-					 WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND ${inactiveJobClaimSql}
+					 WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL
+					   AND caller_context_json = ? AND ${inactiveJobClaimSql}
 					   AND (NOT ${pendingOccurrenceSql} OR enabled = 0 OR (
 					     strftime('%Y-%m-%dT%H:%M:%fZ', expires_at) = expires_at AND expires_at <= ?
 					   ))
@@ -1112,6 +1208,7 @@ export async function transferJobRowsOwner(input: {
 					jobExpiredDisabledReason,
 					job.jobId,
 					input.fromUserId,
+					job.expectedCallerContextJson,
 					input.updatedAt,
 					input.updatedAt,
 					input.transferId ?? null,
