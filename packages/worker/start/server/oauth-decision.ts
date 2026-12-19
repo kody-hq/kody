@@ -10,6 +10,7 @@ export const submitOAuthDecision = createServerFn({ method: 'POST' })
 					.string()
 					.refine((search) => search === '' || search.startsWith('?')),
 				fields: z.record(z.string(), z.string()),
+				workspaceOrgs: z.array(z.string()).optional(),
 			})
 			.refine((input) =>
 				['approve', 'deny', 'reset-client', 'guest'].includes(
@@ -56,6 +57,8 @@ export const submitOAuthDecision = createServerFn({ method: 'POST' })
 			const formData = new FormData()
 			for (const [key, value] of Object.entries(data.fields))
 				formData.set(key, value)
+			for (const slug of data.workspaceOrgs ?? [])
+				formData.append('workspace_org', slug)
 			const result = await withAccountRequestWriteLease(request, env, () =>
 				decideOAuthAuthorization({ request, env, authorizeUrl, formData }),
 			)

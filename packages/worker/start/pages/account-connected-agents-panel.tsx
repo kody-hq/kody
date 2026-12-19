@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
+import { Badge } from '../components/badge.tsx'
 import { publicAsset } from '../public-assets.ts'
 import { toast } from '#client/toast.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
@@ -30,6 +31,7 @@ import {
 import {
 	connectedAgentConnectionLabel,
 	connectedAgentProfileLabels,
+	connectedAgentScopeLabels,
 	groupConnectedAgents,
 } from '#universal/connected-mcp-agents.ts'
 import type {
@@ -231,16 +233,24 @@ export function useAccountConnectedAgents(
 															>
 																{connectionLabel}
 															</code>
-															{connectedAgentProfileLabels(agent).map(
-																(profile) => (
-																	<span
-																		key={profile}
-																		css={{ color: colors.textMuted }}
-																	>
-																		{profile}
-																	</span>
-																),
-															)}
+															<div
+																css={{
+																	display: 'flex',
+																	flexWrap: 'wrap',
+																	gap: spacing.xs,
+																}}
+															>
+																{connectedAgentScopeLabels(agent, orgSlug).map(
+																	(scope) => (
+																		<Badge key={scope}>{scope}</Badge>
+																	),
+																)}
+																{connectedAgentProfileLabels(agent).map(
+																	(profile) => (
+																		<Badge key={profile}>{profile}</Badge>
+																	),
+																)}
+															</div>
 															<span
 																css={{
 																	color: colors.textMuted,

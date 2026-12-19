@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import {
 	type ConnectedMcpAgent,
 	connectedAgentConnectionLabel,
+	connectedAgentScopeLabels,
 	classifyMcpClientName,
 	countUniqueOAuthClientIds,
 	groupConnectedAgents,
@@ -21,6 +22,23 @@ function agent(
 ): ConnectedMcpAgent {
 	return { clientId, label, kind, connectedAt, lastUsedAt }
 }
+
+test('connection labels preserve grant scope and deduplicate multiple grants', () => {
+	const connection: ConnectedMcpAgent = {
+		...agent('client-a', 'Agent', null, null),
+		grantScopes: [
+			{ mode: 'all' },
+			{ mode: 'selected', count: 2 },
+			{ mode: 'single', orgId: 'team-id', profileId: 'profile' },
+			{ mode: 'single', orgId: 'team-id', profileId: null },
+		],
+	}
+	expect(connectedAgentScopeLabels(connection, 'team')).toEqual([
+		'All workspaces',
+		'Selected workspaces (2)',
+		'@team only',
+	])
+})
 
 test('unique client counting treats two grants for the same client as one', () => {
 	expect(

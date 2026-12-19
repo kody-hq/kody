@@ -1,8 +1,15 @@
-import type {
-	McpServer,
-	ServerCapabilities,
+import {
+	ProtocolError,
+	type McpServer,
+	type ServerCapabilities,
 } from '@modelcontextprotocol/server'
 import { z } from 'zod'
+import {
+	mcpCallWorkspaceOutput,
+	mcpWorkspaceField,
+	resolveMcpCallWorkspace,
+} from '#mcp/call-workspace.ts'
+import { ApiError } from '#worker/open-api/errors.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { mcpEventsExtensionFlagKey } from '#universal/feature-flags/registry.ts'
 import { resolveCallerFeatureFlagEvaluations } from '#mcp/capabilities/access-control.ts'
@@ -112,23 +119,52 @@ export async function registerMcpEvents(input: {
 	input.server.server.setRequestHandler(
 		mcpEventsSubscribeMethod,
 		{
-			params: mcpEventsSubscribeParamsSchema,
-			result: mcpEventsSubscribeResultSchema,
+			params: mcpEventsSubscribeParamsSchema.extend({ org: mcpWorkspaceField }),
+			result: mcpEventsSubscribeResultSchema.extend({ org: mcpWorkspaceField }),
 		},
 		async (params) => {
 			await recordExposure()
-			return await subscribeMcpEvent(principal, params)
+			try {
+				const callerContext = await resolveMcpCallWorkspace(
+					input.env,
+					input.callerContext,
+					params.org,
+				)
+				const result = await subscribeMcpEvent(
+					{ ...principal, callerContext },
+					params,
+				)
+				return { ...result, ...mcpCallWorkspaceOutput(callerContext) }
+			} catch (error) {
+				if (!(error instanceof ApiError)) throw error
+				throw new ProtocolError(-32602, error.message, error.toBody().error)
+			}
 		},
 	)
 	input.server.server.setRequestHandler(
 		mcpEventsUnsubscribeMethod,
 		{
-			params: mcpEventsUnsubscribeParamsSchema,
+			params: mcpEventsUnsubscribeParamsSchema.extend({
+				org: mcpWorkspaceField,
+			}),
 			result: mcpEventsUnsubscribeResultSchema,
 		},
 		async (params) => {
 			await recordExposure()
-			return await unsubscribeMcpEvent(principal, params)
+			try {
+				const callerContext = await resolveMcpCallWorkspace(
+					input.env,
+					input.callerContext,
+					params.org,
+				)
+				return await unsubscribeMcpEvent(
+					{ ...principal, callerContext },
+					params,
+				)
+			} catch (error) {
+				if (!(error instanceof ApiError)) throw error
+				throw new ProtocolError(-32602, error.message, error.toBody().error)
+			}
 		},
 	)
 	return true

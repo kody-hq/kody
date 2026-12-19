@@ -113,6 +113,7 @@ export function defineCapability<
 		idempotent: definition.idempotent ?? false,
 		destructive: definition.destructive ?? false,
 		orgPermission: definition.orgPermission,
+		...(definition.accountLevel ? { accountLevel: true as const } : {}),
 		contextRuns: definition.contextRuns,
 		requiresLivePerson: livePersonMode(definition.requiresLivePerson),
 		...(definition.requiredRole

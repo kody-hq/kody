@@ -47,6 +47,12 @@ import type {
 } from '@modelcontextprotocol/sdk/types.js'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { z } from 'zod'
+import {
+	mcpCallWorkspaceOutput,
+	mcpWorkspaceField,
+	resolveMcpCallWorkspace,
+} from '#mcp/call-workspace.ts'
+import { ApiError } from '#worker/open-api/errors.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	callerFeatureFlagEvaluationError,
@@ -354,9 +360,10 @@ export async function registerExecuteTool(agent: McpRegistrationAgent) {
 		{
 			title: executeTool.title,
 			description: executeTool.description,
-			outputSchema: executeToolOutputSchema,
+			outputSchema: { ...executeToolOutputSchema, org: mcpWorkspaceField },
 			...(icons ? { icons } : {}),
 			inputSchema: z.object({
+				org: mcpWorkspaceField,
 				code: z
 					.string({ error: executeCodeMissingError })
 					.describe(executeCodeFieldDescription),
@@ -389,17 +396,46 @@ export async function registerExecuteTool(agent: McpRegistrationAgent) {
 			}),
 			annotations: executeTool.annotations,
 		},
-		async (args, toolExtra) =>
-			runExecuteToolCall({
+		async (args: ExecuteToolCallArgs & { org?: string }, toolExtra) => {
+			let callerContext
+			try {
+				callerContext = await resolveMcpCallWorkspace(
+					agent.getEnv(),
+					agent.getCallerContext(),
+					args.org,
+					true,
+					args.code,
+				)
+			} catch (error) {
+				if (!(error instanceof ApiError)) throw error
+				return {
+					isError: true,
+					content: [{ type: 'text' as const, text: error.message }],
+					structuredContent: {
+						error: error.message,
+						errorCode: error.code,
+						errorDetails: error.toBody().error.details,
+					},
+				}
+			}
+			const result = await runExecuteToolCall({
 				env: agent.getEnv(),
-				callerContext: agent.getCallerContext(),
+				callerContext,
 				loopbackExports: agent.getLoopbackExports(),
 				waitUntil: agent.waitUntil?.bind(agent),
 				mcpAgent: agent,
 				detachedWorkLimitMs: agent.detachedWorkLimitMs,
 				args,
 				extra: toolExtra,
-			}),
+			})
+			return {
+				...result,
+				structuredContent: {
+					...result.structuredContent,
+					...mcpCallWorkspaceOutput(callerContext),
+				},
+			}
+		},
 	)
 }
 

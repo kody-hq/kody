@@ -4,8 +4,91 @@ import {
 	revokeConnectedMcpAgent,
 } from '#worker/connected-mcp-agents.ts'
 import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { resolveCallOrg } from './resolve-call-org.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import {
+	mcpWorkspaceRejection,
+	resolveMcpCallWorkspace,
+} from '#mcp/call-workspace.ts'
+
+test('MCP discovery stays workspace-neutral and calls resolve without a personal fallback', async () => {
+	const { db, sqlite, userId } = await createOpenApiTestHarness()
+	sqlite.exec(
+		"INSERT INTO orgs (id, slug, created_at, updated_at) VALUES ('team-id', 'team', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+	)
+	sqlite
+		.prepare(
+			"INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES ('team-id', ?, 'member', CURRENT_TIMESTAMP)",
+		)
+		.run(userId)
+	const env = { APP_DB: db } as Env
+	const caller = createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		baseUrl: 'https://kody.test',
+		user: {
+			userId: personIdFromStored(userId),
+			email: 'api@example.test',
+			displayName: 'API User',
+		},
+		orgRouting: { mode: 'all' },
+	})
+	expect(caller.request).toBeNull()
+	for (const method of ['initialize', 'tools/list']) {
+		await expect(
+			mcpWorkspaceRejection(env, caller, {
+				jsonrpc: '2.0',
+				id: 1,
+				method,
+				params: {},
+			}),
+		).resolves.toBeNull()
+	}
+	const execute = await mcpWorkspaceRejection(env, caller, {
+		jsonrpc: '2.0',
+		id: 2,
+		method: 'tools/call',
+		params: { name: 'execute', arguments: { code: 'export default () => 1' } },
+	})
+	expect(execute?.status).toBe(400)
+	await expect(execute?.json()).resolves.toMatchObject({
+		result: {
+			structuredContent: {
+				errorCode: 'org_required',
+				errorDetails: { orgs: ['api-user', 'team'] },
+			},
+		},
+	})
+	await expect(
+		resolveMcpCallWorkspace(env, caller, '@team'),
+	).resolves.toMatchObject({
+		request: { org: { id: 'team-id' }, membership: { role: 'member' } },
+	})
+	await expect(
+		resolveMcpCallWorkspace(
+			env,
+			caller,
+			undefined,
+			true,
+			"import 'kody:@team/pkg'",
+		),
+	).resolves.toMatchObject({ request: { org: { id: 'team-id' } } })
+	await expect(
+		resolveMcpCallWorkspace(
+			env,
+			caller,
+			undefined,
+			true,
+			"import 'kody:@team/pkg'; import 'kody:@api-user/pkg'",
+		),
+	).rejects.toMatchObject({ code: 'org_required' })
+	await expect(
+		resolveMcpCallWorkspace(env, caller, undefined, false),
+	).resolves.toBe(caller)
+})
 
 test('all grants resolve live memberships and policy without changing the user role', async () => {
 	const { db, sqlite, userId } = await createOpenApiTestHarness()

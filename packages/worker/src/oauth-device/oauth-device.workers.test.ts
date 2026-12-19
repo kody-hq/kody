@@ -187,6 +187,8 @@ test.each([
 	'pinned',
 	'narrowed',
 	'third-party',
+	'third-party all',
+	'third-party selected',
 ] as const)(
 	'browser CLI login preserves %s workspace access in the Desktop handoff',
 	async (mode) => {
@@ -194,22 +196,22 @@ test.each([
 		const person = await seedPerson()
 		const other = await seedPerson()
 		const all = mode === 'default' || mode === 'dedicated home'
-		const registration =
-			mode === 'third-party'
-				? await workerFetch(
-						new Request(`${origin}/oauth/register`, {
-							method: 'POST',
-							headers: { 'Content-Type': 'application/json' },
-							body: JSON.stringify({
-								client_name: 'Test MCP client',
-								redirect_uris: [cliOAuthCallbackUrl],
-								token_endpoint_auth_method: 'none',
-								grant_types: ['authorization_code', 'refresh_token'],
-								response_types: ['code'],
-							}),
+		const thirdParty = mode.startsWith('third-party')
+		const registration = thirdParty
+			? await workerFetch(
+					new Request(`${origin}/oauth/register`, {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({
+							client_name: 'Test MCP client',
+							redirect_uris: [cliOAuthCallbackUrl],
+							token_endpoint_auth_method: 'none',
+							grant_types: ['authorization_code', 'refresh_token'],
+							response_types: ['code'],
 						}),
-					)
-				: null
+					}),
+				)
+			: null
 		if (registration) expect(registration.status).toBe(201)
 		const clientId = registration
 			? (await registration.json<{ client_id: string }>()).client_id
@@ -270,12 +272,16 @@ test.each([
 			browserEnv,
 		)
 		expect(info.status).toBe(200)
-		const data = await info.json<{ cliWorkspaceAccess?: unknown }>()
-		expect(data.cliWorkspaceAccess).toEqual(
-			mode === 'pinned' || mode === 'third-party'
-				? undefined
-				: { included: 1, excluded: 1 },
-		)
+		const data = await info.json<{ workspaceAccess?: unknown }>()
+		if (mode === 'pinned') {
+			expect(data.workspaceAccess).toBeUndefined()
+		} else {
+			expect(data.workspaceAccess).toEqual({
+				included: [expect.any(String)],
+				excluded: [dedicated],
+				allowsSelection: thirdParty,
+			})
+		}
 		const approved = await workerFetch(
 			new Request(url, {
 				method: 'POST',
@@ -283,12 +289,24 @@ test.each([
 					Cookie: cookie,
 					Accept: 'application/json',
 					'Content-Type': 'application/x-www-form-urlencoded',
+					...(mode === 'third-party selected'
+						? { 'CF-Connecting-IP': '192.0.2.23' }
+						: {}),
 				},
 				body: new URLSearchParams({
 					decision: 'approve',
 					...(mode === 'narrowed' || mode === 'third-party'
 						? { workspace_access: 'single', org: dedicated }
-						: {}),
+						: mode === 'third-party all'
+							? { workspace_access: 'all' }
+							: mode === 'third-party selected'
+								? {
+										workspace_access: 'selected',
+										workspace_org: (
+											data.workspaceAccess as { included: Array<string> }
+										).included[0]!,
+									}
+								: {}),
 				}),
 			}),
 			browserEnv,
@@ -306,7 +324,7 @@ test.each([
 		})
 		expect(exchanged.status).toBe(200)
 		const oauth = await exchanged.json<{ access_token: string }>()
-		if (mode === 'third-party') {
+		if (thirdParty) {
 			const info = await workerFetch(
 				new Request(`${origin}/oauth/userinfo`, {
 					headers: { Authorization: `Bearer ${oauth.access_token}` },
@@ -314,7 +332,10 @@ test.each([
 			)
 			expect(info.status).toBe(200)
 			await expect(info.json()).resolves.toMatchObject({
-				sub: `org:${dedicatedId}:user:${person.personId}`,
+				sub:
+					mode === 'third-party'
+						? `org:${dedicatedId}:user:${person.personId}`
+						: person.personId,
 			})
 			return
 		}
@@ -511,7 +532,12 @@ test('a workspace requiring a dedicated connection can only be approved singly',
 	const lookup = await lookupDeviceAuthorization(input)
 	expect(lookup).toMatchObject({
 		kind: 'found',
-		request: { allOrgCount: 0, excludedOrgCount: 1 },
+		request: {
+			allOrgCount: 0,
+			excludedOrgCount: 1,
+			includedOrgSlugs: [],
+			excludedOrgSlugs: [expect.any(String)],
+		},
 	})
 	if (lookup.kind !== 'found') throw new Error('Missing device authorization')
 	const slug = lookup.request.orgs[0]?.slug

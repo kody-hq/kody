@@ -104,6 +104,7 @@ export type CapabilityDefinition<
 	 * concrete resource they touch.
 	 */
 	orgPermission: SurfacePermission
+	accountLevel?: true
 	/**
 	 * Required: whether runs on an execution context by someone other than its
 	 * operator may call it. The operator's own runs are not gated.
@@ -160,6 +161,7 @@ export type Capability<TResult = CapabilityResult> = {
 	idempotent: boolean
 	destructive: boolean
 	orgPermission: SurfacePermission
+	accountLevel?: true
 	contextRuns: CapabilityContextRunsPolicy
 	/** `by-input`: the definition decides per call from the parsed input. */
 	requiresLivePerson: 'always' | 'by-input' | 'never'

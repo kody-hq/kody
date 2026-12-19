@@ -98,8 +98,10 @@ import { AuthorizeOrgField } from './oauth-authorize-org-picker.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
 import {
 	AuthorizeProfileField,
-	oauthConsentProfiles,
+	workspaceConsentProfiles,
 } from './oauth-authorize-profile-picker.tsx'
+import { ConsentWorkspaceDisclosure } from './oauth-workspace-disclosure.tsx'
+import { SpecificWorkspaces } from './oauth-specific-workspaces.tsx'
 import {
 	OAuthAuthorizeConnectionHeader,
 	OAuthAuthorizeDisconnectFooter,
@@ -126,7 +128,7 @@ function oauthAuthorizeClientVerificationText(client: OAuthAuthorizeClient) {
 		case 'unverified':
 			return {
 				verification: client.verification,
-				text: 'Unverified app: Kody has not checked who made it, and it chose its own name. Only approve if you started this connection yourself.',
+				text: 'Unverified app. Only approve if you started this connection yourself.',
 			}
 		default: {
 			const exhaustive: never = client.verification
@@ -275,6 +277,8 @@ function renderOauthAuthorizeGrant(input: {
 	scopes: ReadonlyArray<string>
 	selectedOrgSlug: string | null
 	allWorkspaces: boolean
+	selectedCount: number | null
+	profileMode: boolean
 	profileName: string | null
 }) {
 	return (
@@ -282,13 +286,17 @@ function renderOauthAuthorizeGrant(input: {
 			<h2 css={sectionTitleCss}>
 				{input.allWorkspaces
 					? `${input.clientLabel} gets full access at your role in each eligible workspace`
-					: input.profileName
-						? `This agent connects as ${input.profileName}`
-						: oauthAuthorizeGrantHeading(input.selectedOrgSlug)}
+					: input.selectedCount !== null
+						? `${input.clientLabel} gets access at your role in ${input.selectedCount} selected ${input.selectedCount === 1 ? 'workspace' : 'workspaces'}`
+						: input.profileMode
+							? input.profileName
+								? `This agent connects as ${input.profileName}`
+								: 'Choose an agent profile for this connection'
+							: oauthAuthorizeGrantHeading(input.selectedOrgSlug)}
 			</h2>
-			{!input.allWorkspaces && (
+			{!input.allWorkspaces && input.selectedCount === null && (
 				<p css={descriptionCss}>
-					{input.profileName ? (
+					{input.profileMode ? (
 						<>
 							Approving limits {input.clientLabel} to what this profile and its
 							parents allow.
@@ -305,18 +313,27 @@ function renderOauthAuthorizeGrant(input: {
 					)}
 				</p>
 			)}
-			{input.scopes.length > 0 ? (
+			{input.scopes.length > 0 ||
+			input.allWorkspaces ||
+			input.selectedCount !== null ? (
 				<details
 					data-testid="oauth-authorize-oidc-scopes"
 					css={nativeDisclosureCss}
 				>
-					<summary>Identity claims on the token</summary>
+					<summary>Connection details</summary>
 					{/* nativeDisclosureCss grids each direct details child. */}
 					<div>
-						<p css={descriptionCss}>
-							These OAuth scopes are identity claims. They do not limit what the
-							assistant can do.
-						</p>
+						{input.allWorkspaces || input.selectedCount !== null ? (
+							<p css={descriptionCss}>
+								This connection expires after 30 days of inactivity.
+							</p>
+						) : null}
+						{input.scopes.length > 0 ? (
+							<p css={descriptionCss}>
+								These OAuth scopes are identity claims. They do not limit what
+								the assistant can do.
+							</p>
+						) : null}
 						<p
 							css={{
 								...descriptionCss,
@@ -419,19 +436,41 @@ export function OAuthAuthorizeRoute({
 	const [pickedProfileId, setPickedProfileId] = useState('')
 	const requiredOrgSlug =
 		info && 'requiredOrgSlug' in info ? (info.requiredOrgSlug ?? null) : null
-	const workspaceAccess = info?.cliWorkspaceAccess
-	const [workspaceMode, setWorkspaceMode] = useState('all')
-	const workspaceTab = workspaceAccess?.included ? workspaceMode : 'single'
-	const allWorkspaces = !!workspaceAccess && workspaceTab === 'all'
+	const workspaceAccess = info?.workspaceAccess
+	const [selectedWorkspaces, setSelectedWorkspaces] = useState<Array<string>>(
+		[],
+	)
+	const [workspaceMode, setWorkspaceMode] = useState<string | null>(null)
+	const workspaceTab =
+		workspaceMode ??
+		(workspaceAccess?.included.length
+			? 'all'
+			: workspaceAccess?.allowsSelection
+				? 'selected'
+				: 'single')
+	const allWorkspaces =
+		workspaceTab === 'all' && !!workspaceAccess?.included.length
+	const specificWorkspaces =
+		workspaceTab === 'selected' && !!workspaceAccess?.allowsSelection
+	const eligibleWorkspaces =
+		info?.orgs.filter((org) => workspaceAccess?.included.includes(org.slug)) ??
+		[]
+	const excludedWorkspaces =
+		info?.orgs.filter((org) => workspaceAccess?.excluded.includes(org.slug)) ??
+		[]
+	const validSelection = selectedWorkspaces.filter((slug) =>
+		workspaceAccess?.included.includes(slug),
+	)
+	const profileMode = workspaceTab === 'profile'
 	const displayedOrgSlug = requiredOrgSlug
 		? requiredOrgSlug
 		: pickedOrgSlug === undefined
 			? (info?.selectedOrgSlug ?? null)
 			: pickedOrgSlug
-	const profiles = oauthConsentProfiles(info?.orgs ?? [], displayedOrgSlug)
-	const selectedProfile = allWorkspaces
-		? undefined
-		: profiles.find((profile) => profile.id === pickedProfileId)
+	const profiles = workspaceConsentProfiles(info?.orgs ?? [], requiredOrgSlug)
+	const selectedProfile = profileMode
+		? profiles.find((profile) => profile.id === pickedProfileId)
+		: undefined
 	useResourceLifetime(() => {
 		mounted.current = true
 		function pageshow(event: PageTransitionEvent) {
@@ -715,6 +754,11 @@ export function OAuthAuthorizeRoute({
 				data: {
 					search: window.location.search,
 					fields: Object.fromEntries(body),
+					workspaceOrgs: form
+						? new FormData(form)
+								.getAll('workspace_org')
+								.filter((value): value is string => typeof value === 'string')
+						: undefined,
 				},
 			})
 			if (!payload) return
@@ -878,7 +922,11 @@ export function OAuthAuthorizeRoute({
 		requiredOrgSlug,
 	})
 	const actionsDisabled =
-		(!allWorkspaces && orgField.kind === 'missing') ||
+		(profileMode
+			? !selectedProfile
+			: specificWorkspaces
+				? validSelection.length === 0
+				: !allWorkspaces && orgField.kind === 'missing') ||
 		interaction.status === 'signing_in' ||
 		oauthAuthorizeActionsDisabled({
 			hydrated,
@@ -937,6 +985,8 @@ export function OAuthAuthorizeRoute({
 						scopes,
 						selectedOrgSlug: allWorkspaces ? null : displayedOrgSlug,
 						allWorkspaces,
+						selectedCount: specificWorkspaces ? validSelection.length : null,
+						profileMode,
 						profileName: selectedProfile?.name ?? null,
 					})
 				: null}
@@ -1089,7 +1139,7 @@ export function OAuthAuthorizeRoute({
 							value={info.expectedActor}
 						/>
 					) : null}
-					{workspaceAccess ? (
+					{isLoggedIn && info ? (
 						<Tabs
 							id="oauth-workspace-access"
 							activeTab={workspaceTab}
@@ -1098,7 +1148,13 @@ export function OAuthAuthorizeRoute({
 							<input
 								type="hidden"
 								name="workspace_access"
-								value={workspaceTab}
+								value={
+									allWorkspaces
+										? 'all'
+										: specificWorkspaces
+											? 'selected'
+											: 'single'
+								}
 							/>
 							<TabList
 								aria-label="Workspace access"
@@ -1107,37 +1163,92 @@ export function OAuthAuthorizeRoute({
 									'@media (max-width: 30rem)': { flexDirection: 'column' },
 								}}
 							>
-								<Tab
-									name="all"
-									disabled={!workspaceAccess.included}
-									css={{ flex: 1, justifyContent: 'center' }}
-								>
-									All workspaces
-								</Tab>
-								<Tab name="single" css={{ flex: 1, justifyContent: 'center' }}>
-									Single workspace
+								{workspaceAccess ? (
+									<Tab
+										name="all"
+										disabled={!workspaceAccess.included.length}
+										css={{ flex: 1, justifyContent: 'center' }}
+									>
+										All workspaces
+									</Tab>
+								) : null}
+								{workspaceAccess?.allowsSelection ? (
+									<Tab
+										name="selected"
+										css={{ flex: 1, justifyContent: 'center' }}
+									>
+										Specific workspaces
+									</Tab>
+								) : (
+									<Tab
+										name="single"
+										css={{ flex: 1, justifyContent: 'center' }}
+									>
+										{requiredOrgSlug ? 'Full access' : 'One workspace'}
+									</Tab>
+								)}
+								<Tab name="profile" css={{ flex: 1, justifyContent: 'center' }}>
+									Agent profile
 								</Tab>
 							</TabList>
-							<TabPanel name="all">
-								<p css={descriptionCss}>
-									{workspaceAccess.included} workspaces included.
-									{workspaceAccess.excluded
-										? ` ${workspaceAccess.excluded} require a dedicated connection.`
-										: null}
-								</p>
-							</TabPanel>
+							{workspaceAccess ? (
+								<TabPanel name="all">
+									<ConsentWorkspaceDisclosure
+										summary={`${workspaceAccess.included.length} workspaces included`}
+										orgs={eligibleWorkspaces}
+									/>
+									<ConsentWorkspaceDisclosure
+										summary={`${workspaceAccess.excluded.length} require a dedicated connection`}
+										orgs={excludedWorkspaces}
+									/>
+								</TabPanel>
+							) : null}
+							{workspaceAccess?.allowsSelection ? (
+								<TabPanel name="selected">
+									{specificWorkspaces ? (
+										<SpecificWorkspaces
+											orgs={eligibleWorkspaces}
+											selected={validSelection}
+											onChange={setSelectedWorkspaces}
+										/>
+									) : null}
+									<ConsentWorkspaceDisclosure
+										summary={`${excludedWorkspaces.length} require a dedicated connection`}
+										orgs={excludedWorkspaces}
+									/>
+								</TabPanel>
+							) : null}
 							<TabPanel name="single">
-								{!allWorkspaces && (
+								{workspaceTab === 'single' && (
 									<AuthorizeOrgField
 										orgs={info?.orgs ?? []}
 										selectedOrgSlug={displayedOrgSlug}
 										signedIn={isLoggedIn}
+										requiredOrgSlug={requiredOrgSlug}
 										onChange={(slug) => {
 											setPickedOrgSlug(slug)
 											setPickedProfileId('')
 										}}
 									/>
 								)}
+							</TabPanel>
+							<TabPanel name="profile">
+								{profileMode ? (
+									<>
+										{selectedProfile ? (
+											<input
+												type="hidden"
+												name="org"
+												value={selectedProfile.orgSlug}
+											/>
+										) : null}
+										<AuthorizeProfileField
+											profiles={profiles}
+											profileId={pickedProfileId}
+											onChange={setPickedProfileId}
+										/>
+									</>
+								) : null}
 							</TabPanel>
 						</Tabs>
 					) : (
@@ -1152,13 +1263,6 @@ export function OAuthAuthorizeRoute({
 							}}
 						/>
 					)}
-					{isLoggedIn && !allWorkspaces ? (
-						<AuthorizeProfileField
-							profiles={profiles}
-							profileId={selectedProfile?.id ?? ''}
-							onChange={setPickedProfileId}
-						/>
-					) : null}
 					<Honeypot />
 					{!isLoggedIn && isSessionReady ? (
 						<>
@@ -1291,7 +1395,7 @@ export function OAuthAuthorizeRoute({
 
 const pageCss = {
 	...stackedPageCss,
-	maxWidth: '28rem',
+	maxWidth: '36rem',
 	margin: '0 auto',
 }
 

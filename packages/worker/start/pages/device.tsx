@@ -25,11 +25,12 @@ import { useState } from 'react'
 import { AuthorizeOrgField } from './oauth-authorize-org-picker.tsx'
 import {
 	AuthorizeProfileField,
-	oauthConsentProfiles,
+	workspaceConsentProfiles,
 } from './oauth-authorize-profile-picker.tsx'
 import { Input } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
+import { ConsentWorkspaceDisclosure } from './oauth-workspace-disclosure.tsx'
 
 const deviceAntiPhishingMessage =
 	'Only continue if you started this sign-in yourself on a device you control.'
@@ -215,16 +216,25 @@ function ConsentCard(props: {
 			(request.orgs.length === 1 ? (request.orgs[0]?.slug ?? null) : null),
 	)
 	const [mode, setMode] = useState(request.allOrgCount > 0 ? 'all' : 'single')
-	const single = !!request.requestedOrgSlug || mode === 'single'
+	const single = !!request.requestedOrgSlug || mode !== 'all'
 	const [profileId, setProfileId] = useState('')
-	const profiles = oauthConsentProfiles(request.orgs, orgSlug)
-	const selectedProfile = single
-		? profiles.find((profile) => profile.id === profileId)
-		: undefined
+	const profiles = workspaceConsentProfiles(
+		request.orgs,
+		request.requestedOrgSlug,
+	)
+	const selectedProfile =
+		mode === 'profile'
+			? profiles.find((profile) => profile.id === profileId)
+			: undefined
 	const error = deviceErrorText(props.data.error)
 	const orgMissing =
 		request.orgs.length === 0 ||
-		(single ? !orgSlug && request.orgs.length > 1 : request.allOrgCount === 0)
+		request.requestedOrgUnavailable ||
+		(mode === 'profile'
+			? !selectedProfile
+			: single
+				? !orgSlug && request.orgs.length > 1
+				: request.allOrgCount === 0)
 	const orgUnavailableMessage = request.requestedOrgUnavailable
 		? `This sign-in was started for @${request.requestedOrgSlug}, which this account cannot use. Deny it, or sign in with an account in that organization.`
 		: null
@@ -234,11 +244,13 @@ function ConsentCard(props: {
 				<h2 css={sectionTitleCss}>
 					{selectedProfile
 						? `${request.clientName} connects as ${selectedProfile.name}`
-						: single && orgSlug
-							? `${request.clientName} gets full access in @${orgSlug}`
-							: single
-								? `${request.clientName} gets full access in one workspace`
-								: `${request.clientName} gets full access at your role in each eligible workspace`}
+						: mode === 'profile'
+							? 'Choose an agent profile for this device'
+							: single && orgSlug
+								? `${request.clientName} gets full access in @${orgSlug}`
+								: single
+									? `${request.clientName} gets full access in one workspace`
+									: `${request.clientName} gets full access at your role in each eligible workspace`}
 				</h2>
 				<p css={descriptionCss}>
 					{selectedProfile ? (
@@ -308,23 +320,7 @@ function ConsentCard(props: {
 					name="workspace_access"
 					value={single ? 'single' : 'all'}
 				/>
-				{request.requestedOrgUnavailable ? null : request.requestedOrgSlug ? (
-					<AuthorizeOrgField
-						orgs={request.orgs}
-						selectedOrgSlug={orgSlug}
-						signedIn
-						requiredOrgSlug={request.requestedOrgSlug}
-						requiredReason={
-							request.requestedOrgSlug
-								? `This sign-in was started for @${request.requestedOrgSlug}. The organization cannot be changed here.`
-								: null
-						}
-						onChange={(slug) => {
-							setOrgSlug(slug)
-							setProfileId('')
-						}}
-					/>
-				) : (
+				{request.requestedOrgUnavailable ? null : (
 					<Tabs
 						id="device-workspace-access"
 						activeTab={mode}
@@ -337,47 +333,67 @@ function ConsentCard(props: {
 								'@media (max-width: 30rem)': { flexDirection: 'column' },
 							}}
 						>
-							<Tab
-								name="all"
-								disabled={!request.allOrgCount}
-								css={{ flex: 1, justifyContent: 'center' }}
-							>
-								All workspaces
-							</Tab>
+							{request.requestedOrgSlug ? null : (
+								<Tab
+									name="all"
+									disabled={!request.allOrgCount}
+									css={{ flex: 1, justifyContent: 'center' }}
+								>
+									All workspaces
+								</Tab>
+							)}
 							<Tab name="single" css={{ flex: 1, justifyContent: 'center' }}>
-								Single workspace
+								{request.requestedOrgSlug ? 'Full access' : 'One workspace'}
+							</Tab>
+							<Tab name="profile" css={{ flex: 1, justifyContent: 'center' }}>
+								Agent profile
 							</Tab>
 						</TabList>
 						<TabPanel name="all">
-							<p css={descriptionCss}>
-								{request.allOrgCount} workspaces included.{' '}
-								{request.excludedOrgCount > 0
-									? `${request.excludedOrgCount} require a dedicated connection.`
-									: null}
-							</p>
+							<ConsentWorkspaceDisclosure
+								summary={`${request.allOrgCount} workspaces included`}
+								orgs={request.orgs.filter((org) =>
+									request.includedOrgSlugs.includes(org.slug),
+								)}
+							/>
+							<ConsentWorkspaceDisclosure
+								summary={`${request.excludedOrgCount} require a dedicated connection`}
+								orgs={request.orgs.filter((org) =>
+									request.excludedOrgSlugs.includes(org.slug),
+								)}
+							/>
 						</TabPanel>
 						<TabPanel name="single">
-							{single ? (
+							{mode === 'single' ? (
 								<AuthorizeOrgField
 									orgs={request.orgs}
 									selectedOrgSlug={orgSlug}
 									signedIn
-									onChange={(slug) => {
-										setOrgSlug(slug)
-										setProfileId('')
-									}}
+									requiredOrgSlug={request.requestedOrgSlug}
+									onChange={setOrgSlug}
 								/>
+							) : null}
+						</TabPanel>
+						<TabPanel name="profile">
+							{mode === 'profile' ? (
+								<>
+									{selectedProfile ? (
+										<input
+											type="hidden"
+											name="org"
+											value={selectedProfile.orgSlug}
+										/>
+									) : null}
+									<AuthorizeProfileField
+										profiles={profiles}
+										profileId={profileId}
+										onChange={setProfileId}
+									/>
+								</>
 							) : null}
 						</TabPanel>
 					</Tabs>
 				)}
-				{single ? (
-					<AuthorizeProfileField
-						profiles={profiles}
-						profileId={selectedProfile?.id ?? ''}
-						onChange={setProfileId}
-					/>
-				) : null}
 				<div css={actionsCss}>
 					<Button
 						type="submit"
@@ -523,7 +539,7 @@ function AccountConsentCard(props: {
 
 const pageCss = {
 	...stackedPageCss,
-	maxWidth: '28rem',
+	maxWidth: '36rem',
 	margin: '0 auto',
 }
 const actionsCss = {
