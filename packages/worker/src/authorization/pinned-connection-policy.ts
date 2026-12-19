@@ -25,15 +25,15 @@ export async function loadPinnedConnectionPermissions(
 	credentialId?: string,
 ): Promise<PinnedConnectionPermissions> {
 	const personId = request.actor?.userId
-	const match =
-		personId &&
-		grantSubjectMatchSql({
-			subjects: liveGrantRowSubjects,
-			personId,
-			boundOrgId: request.org.id,
-		})
-	const read = () =>
-		db
+	const read = () => {
+		const match =
+			personId &&
+			grantSubjectMatchSql({
+				subjects: liveGrantRowSubjects,
+				personId,
+				boundOrgId: request.org.id,
+			})
+		return db
 			.prepare(
 				`SELECT i.id, gp.permission
 		FROM user_integrations i
@@ -50,6 +50,7 @@ export async function loadPinnedConnectionPermissions(
 				...(credentialId === undefined ? [] : [credentialId]),
 			)
 			.all<{ id: string; permission: string | null }>()
+	}
 	let result: Awaited<ReturnType<typeof read>>
 	try {
 		result = await retryAuthorizationRead(read)
