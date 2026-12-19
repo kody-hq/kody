@@ -206,7 +206,9 @@ function sortReadmeCandidates(paths: Array<string>) {
 		const rightRank =
 			rightIndex === -1 ? preferredReadmeNames.length : rightIndex
 		if (leftRank !== rightRank) return leftRank - rightRank
-		return normalizedLeft.localeCompare(normalizedRight)
+		const normalizedOrder = normalizedLeft.localeCompare(normalizedRight)
+		if (normalizedOrder !== 0) return normalizedOrder
+		return left.localeCompare(right)
 	})
 }
 

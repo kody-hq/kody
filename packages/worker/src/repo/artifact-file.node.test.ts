@@ -667,6 +667,32 @@ test('native UI view matches buildPackageFilesView without reading unrelated blo
 	expect(fixture.stats().maxInFlightTrees).toBe(1)
 	expect(mocks.fetch).not.toHaveBeenCalled()
 	expect(mocks.walk).not.toHaveBeenCalled()
+
+	// Case-variant READMEs in the same directory resolve identically to buildPackageFilesView
+	const caseVariantFiles = {
+		'README.md': '# Uppercase README',
+		'readme.md': '# Lowercase readme',
+	}
+	const caseFixture = createNativeArtifactsFixture([
+		{ path: 'README.md', data: caseVariantFiles['README.md'] },
+		{ path: 'readme.md', data: caseVariantFiles['readme.md'] },
+	])
+	mocks.resolveExistingArtifactSourceRepo.mockResolvedValue(caseFixture.repo)
+	const caseView = await readNativeArtifactFilesViewAtCommit({
+		env: {} as Env,
+		repoId: 'repo-1',
+		commit: treeCommit,
+		selectedPath: '',
+	})
+	expect(caseView).toEqual({
+		kind: 'ok',
+		view: buildPackageFilesView({
+			files: caseVariantFiles,
+			selectedPath: '',
+		}),
+	})
+	expect(caseView.kind === 'ok' && caseView.view?.content).toBeTruthy()
+	expect(caseFixture.stats().readBlobCalls).toBe(1)
 })
 
 test('native root README reads only the root tree and at most one blob', async () => {
