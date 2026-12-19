@@ -22,11 +22,11 @@ export const fileStorageConfigSchema = z.object({
 	credentialId: z.string().optional(),
 })
 export type FileStorageConfig = z.infer<typeof fileStorageConfigSchema>
-export const fileStorageIncludedSummarySchema = z.object({
+const fileStorageIncludedSummarySchema = z.object({
 	revisionCount: z.number().int().nonnegative(),
 	bytes: z.number().int().nonnegative(),
 })
-export const fileStorageMigrationFailureSchema = z.object({
+const fileStorageMigrationFailureSchema = z.object({
 	fileId: z.string(),
 	revisionId: z.string(),
 	error: z.string(),
