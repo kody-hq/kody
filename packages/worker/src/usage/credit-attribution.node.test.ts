@@ -830,6 +830,7 @@ test('one package rollup preserves individual CPU shares for the hourly budget s
 	expect(result.budgetUnitsByOrg.get('team')).toEqual([
 		{
 			day: base.day,
+			hour: 0,
 			meter: base.event_type,
 			actorUserId: 'alice',
 			automationSource: '',
@@ -837,6 +838,7 @@ test('one package rollup preserves individual CPU shares for the hourly budget s
 		},
 		{
 			day: base.day,
+			hour: 0,
 			meter: base.event_type,
 			actorUserId: 'bob',
 			automationSource: '',
@@ -844,6 +846,7 @@ test('one package rollup preserves individual CPU shares for the hourly budget s
 		},
 		{
 			day: base.day,
+			hour: 0,
 			meter: base.event_type,
 			actorUserId: '',
 			automationSource: 'event',
@@ -876,4 +879,81 @@ test('visitor shares carry microdollar remainders and leave externally billed an
 	expect(await load(50)).toBe(1)
 	// Only half of a 100 ms package total came from owner-billed visitors.
 	expect(await load(100)).toBe(1)
+})
+
+test('past-include hours stay separate for budget replay and combine into one daily package row', async () => {
+	const { sqlite, db } = createMigratedDb()
+	sqlite
+		.prepare(
+			"INSERT INTO orgs (id,slug,plan,created_at,updated_at) VALUES ('team','team','pro',?,?)",
+		)
+		.run(now.toISOString(), now.toISOString())
+	sqlite
+		.prepare(`INSERT INTO credit_debit_progress(user_id,month,meter,accounted_units,updated_at)
+		VALUES ('team','2026-10','customer_code_cpu_ms',1000000,?), ('other','2026-10','durable_object_rows_read',0,?), ('old','2026-09','unique_worker_days',10,?)`)
+		.run(now.toISOString(), now.toISOString(), now.toISOString())
+	const base = {
+		user_id: 'team',
+		day: '2026-10-15',
+		package_id: 'shared',
+		event_type: 'customer_code_cpu_ms',
+		actor_user_id: 'bob',
+	}
+	queryAnalyticsEngineSql
+		.mockClear()
+		.mockResolvedValueOnce([
+			{ ...base, budget_hour: 7, units: 1_000_000 },
+			{ ...base, budget_hour: 9, units: 100 },
+			{ ...base, budget_hour: 9, package_id: 'other', units: 50 },
+		])
+		.mockResolvedValueOnce([])
+	const result = await aggregateCreditAttributionDaily(
+		{
+			APP_DB: db,
+			USAGE_EVENTS: {} as AnalyticsEngineDataset,
+			CLOUDFLARE_ACCOUNT_ID: 'account',
+			CLOUDFLARE_API_TOKEN: 'fixture',
+		},
+		now,
+	)
+	if (result.skipped) throw new Error('expected attribution')
+	expect(queryAnalyticsEngineSql).toHaveBeenCalledTimes(2)
+	const sql = queryAnalyticsEngineSql.mock.calls[0]![0].query
+	expect(sql).toContain(
+		"if((blob2 = 'dynamic_worker_cpu' AND blob1 IN ('team')), toHour(timestamp), 0) AS budget_hour",
+	)
+	expect(sql).toContain(
+		'GROUP BY user_id, day, package_id, event_type, actor_user_id, automation_source, budget_hour',
+	)
+	expect(result.budgetUnitsByOrg.get('team')).toMatchObject([
+		{ hour: 7, actorUserId: 'bob', units: 1_000_000 },
+		{ hour: 9, actorUserId: 'bob', units: 150 },
+	])
+	expect(
+		sqlite
+			.prepare(
+				"SELECT units,actor_user_id FROM usage_attribution_daily WHERE package_id='shared'",
+			)
+			.all(),
+	).toEqual([{ units: 1_000_100, actor_user_id: 'bob' }])
+})
+
+test('hourly split never interpolates unexpected ids or builds unbounded Analytics SQL', () => {
+	const bounds = {
+		monthStart: '2026-10-01 00:00:00',
+		nextMonthStart: '2026-11-01 00:00:00',
+	}
+	const meter = 'customer_code_cpu_ms'
+	for (const progress of [
+		[{ meter, user_id: "bad'quote" }],
+		Array.from({ length: 201 }, (_, i) => ({ meter, user_id: 'account-' + i })),
+	]) {
+		const sql = buildCreditAttributionDailyQuery(
+			'kody_usage_events',
+			bounds,
+			progress,
+		)
+		expect(sql).toContain('toHour(timestamp) AS budget_hour')
+		expect(sql).not.toContain('blob1 IN')
+	}
 })

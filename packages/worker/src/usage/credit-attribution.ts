@@ -79,6 +79,40 @@ const attributionUnitsSql = `sum(
 	) * _sample_interval
 )`
 
+// A debit starts at the previous progress for its meter. Only those
+// org/meter pairs can have a paid interval after forgiven usage in this
+// snapshot. Retain the hourly split in the same weighted AE query, without
+// adding a D1 row per actor, hour or payment. Bound the SQL text even if
+// the number of past-include wallets grows beyond the inline list.
+const maxHourlyBudgetPairs = 200
+
+type BudgetProgress = { user_id: string; meter: string }
+
+function budgetHourSql(progress: ReadonlyArray<BudgetProgress>) {
+	if (progress.length > maxHourlyBudgetPairs) return 'toHour(timestamp)'
+	const conditions: Array<string> = []
+	for (const meter of creditAttributionMeters) {
+		const owners = progress
+			.filter((row) => row.meter === meter)
+			.map((row) => row.user_id)
+		if (!owners.length) continue
+		if (owners.some((id) => !/^[A-Za-z0-9:._-]{1,128}$/.test(id)))
+			return 'toHour(timestamp)'
+		const event =
+			meter === 'unique_worker_days'
+				? 'dynamic_worker_day'
+				: meter === 'customer_code_cpu_ms'
+					? 'dynamic_worker_cpu'
+					: meter
+		conditions.push(
+			`(blob2 = '${event}' AND blob1 IN (${owners.map((id) => `'${id}'`).join(', ')}))`,
+		)
+	}
+	return conditions.length
+		? `if(${conditions.join(' OR ')}, toHour(timestamp), 0)`
+		: '0'
+}
+
 /**
  * Group by both package and budget subject. Several members and automations
  * can run the same package on one day. Selecting the latest actor would give
@@ -87,6 +121,7 @@ const attributionUnitsSql = `sum(
 export function buildCreditAttributionDailyQuery(
 	dataset: string,
 	bounds: { monthStart: string; nextMonthStart: string },
+	progress: ReadonlyArray<BudgetProgress> = [],
 ) {
 	return `
 SELECT
@@ -96,13 +131,14 @@ SELECT
 	${usageRollupMetricSql} AS event_type,
 	blob10 AS actor_user_id,
 	blob11 AS automation_source,
+	${budgetHourSql(progress)} AS budget_hour,
 	${attributionUnitsSql} AS units
 FROM ${dataset}
 WHERE timestamp >= toDateTime('${bounds.monthStart}')
 	AND timestamp < toDateTime('${bounds.nextMonthStart}')
 	AND (${billableEventsSql})
-GROUP BY user_id, day, package_id, event_type, actor_user_id, automation_source
-ORDER BY user_id, day, event_type, actor_user_id, automation_source
+GROUP BY user_id, day, package_id, event_type, actor_user_id, automation_source, budget_hour
+ORDER BY user_id, day, event_type, budget_hour, actor_user_id, automation_source
 FORMAT JSON
 `.trim()
 }
@@ -159,6 +195,7 @@ type AttributionAnalyticsRow = {
 	event_type: string
 	actor_user_id?: string | null
 	automation_source?: string | null
+	budget_hour?: number | string
 	units: number | string
 }
 
@@ -245,12 +282,25 @@ export async function aggregateCreditAttributionDaily(
 		env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com'
 	const dataset = resolveUsageEventsDataset(env)
 	const bounds = utcMonthBounds(now)
+	const month = utcMonthKey(now)
+	const progress = await runD1WithRetry(() =>
+		env.APP_DB.prepare(
+			`SELECT user_id, meter FROM credit_debit_progress
+			 WHERE month = ? AND accounted_units > 0 LIMIT ?`,
+		)
+			.bind(month, maxHourlyBudgetPairs + 1)
+			.all<BudgetProgress>(),
+	)
 	const [analyticsRows, visitorAnalyticsRows] = await Promise.all([
 		queryAnalyticsEngineSql<AttributionAnalyticsRow>({
 			accountId,
 			apiToken,
 			baseUrl,
-			query: buildCreditAttributionDailyQuery(dataset, bounds),
+			query: buildCreditAttributionDailyQuery(
+				dataset,
+				bounds,
+				progress.results,
+			),
 		}),
 		queryAnalyticsEngineSql<VisitorAttributionAnalyticsRow>({
 			accountId,
@@ -266,7 +316,6 @@ export async function aggregateCreditAttributionDaily(
 		filterLiveUsageRows(env.APP_DB, analyticsRows),
 		filterLiveUsageRows(env.APP_DB, visitorAnalyticsRows),
 	])
-	const month = utcMonthKey(now)
 	const updatedAt = now.toISOString()
 	// Project the same weighted feed twice. D1 keeps its existing per-package
 	// key. The current sweep gets per-subject units, summed across packages,
@@ -308,8 +357,13 @@ export async function aggregateCreditAttributionDaily(
 		if (stored) {
 			stored.units += units
 			// A mixed package row does not have a single actor.
-			stored.actorUserId = null
-			stored.automationSource = null
+			if (
+				stored.actorUserId !== actorUserId ||
+				stored.automationSource !== source
+			) {
+				stored.actorUserId = null
+				stored.automationSource = null
+			}
 		} else {
 			packages.set(key, {
 				orgId: row.user_id,
@@ -324,17 +378,19 @@ export async function aggregateCreditAttributionDaily(
 		// SQL orders the packages of each subject together.
 		const budget = budgetUnitsByOrg.get(row.user_id) ?? []
 		const last = budget.at(-1)
+		const hour = Number(row.budget_hour ?? 0)
 		const automationSource = source ?? ''
 		if (
 			last &&
 			last.day === day &&
+			last.hour === hour &&
 			last.meter === meter &&
 			last.actorUserId === actorUserId &&
 			last.automationSource === automationSource
 		) {
 			last.units += units
 		} else {
-			budget.push({ day, meter, actorUserId, automationSource, units })
+			budget.push({ day, hour, meter, actorUserId, automationSource, units })
 		}
 		budgetUnitsByOrg.set(row.user_id, budget)
 	}

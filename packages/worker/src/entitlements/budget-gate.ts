@@ -2,6 +2,7 @@ import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	buildBudgetSpendActorWeights,
+	type BudgetDebit,
 	type BudgetSpendAttributionDailyUnit,
 	type BudgetSpendAttributionInclude,
 } from '#universal/budget-spend-attribution.ts'
@@ -307,23 +308,29 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 	if (!(await orgBudgetEnforcementAvailable(input.db, input.orgId))) {
 		return
 	}
-	const totalDebited = await sumOrgCreditDebitMicroUsd({
-		db: input.db,
-		orgId: input.orgId,
-		month: input.month,
-	})
-	if (totalDebited <= 0) return
-
-	const includes =
-		input.includes ?? creditDebitMeters.map((meter) => ({ meter, include: 0 }))
+	const debits = await loadBudgetDebits(input)
+	if (debits.size === 0) return
 	const dailyUnits = input.dailyUnits ?? (await loadBudgetDailyUnits(input))
-	const shares = buildBudgetSpendActorWeights({ dailyUnits, includes })
-	const totalWeight = shares.reduce((sum, share) => sum + share.weight, 0)
 	const users: Record<string, number> = {}
 	let automation = 0
-	if (totalWeight <= 0 || shares.length === 0) {
-		users[input.orgId] = totalDebited
-	} else {
+	for (const [meter, paid] of debits) {
+		const totalDebited = paid.reduce((sum, debit) => sum + debit.microUsd, 0)
+		const shares = buildBudgetSpendActorWeights({
+			dailyUnits,
+			meter,
+			include: input.includes?.find((row) => row.meter === meter)?.include ?? 0,
+			debits: paid,
+		})
+		const totalWeight = shares.reduce((sum, share) => sum + share.weight, 0)
+		if (totalWeight <= 0) {
+			// A partial hosted feed must not replace any member's counters.
+			// Local D1 usage may have no subject, so retain the org fallback.
+			if (input.dailyUnits) return
+			users[input.orgId] = (users[input.orgId] ?? 0) + totalDebited
+			continue
+		}
+		// AE can sample the usage and attribution queries independently.
+		// Normalize each meter only to its own committed ledger amount.
 		let allocated = 0
 		for (let index = 0; index < shares.length; index += 1) {
 			const share = shares[index]!
@@ -356,23 +363,41 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 	)
 }
 
-async function sumOrgCreditDebitMicroUsd(input: {
+/** The ledger key records where a charge began. Progress alone also
+ * includes usage forgiven during wallet creation, top-up and settlement. */
+async function loadBudgetDebits(input: {
 	db: D1Database
 	orgId: OwnerId
 	month: string
-}): Promise<number> {
-	const row = await input.db
+}) {
+	const { results } = await input.db
 		.prepare(
-			`SELECT COALESCE(SUM(-amount_micro_usd), 0) AS total
+			`SELECT id, meter, units, -amount_micro_usd AS micro_usd
 			 FROM credit_ledger_entries
 			 WHERE user_id = ?
 			   AND month = ?
 			   AND kind = 'debit'`,
 		)
 		.bind(input.orgId, input.month)
-		.first<{ total: number }>()
-	const total = Math.floor(Number(row?.total ?? 0))
-	return Number.isFinite(total) && total > 0 ? total : 0
+		.all<{ id: string; meter: string; units: number; micro_usd: number }>()
+	const debits = new Map<CreditDebitMeter, Array<BudgetDebit>>()
+	for (const row of results) {
+		const meter = asCreditDebitMeter(row.meter)
+		if (!meter) continue
+		const from = Number(row.id.slice(row.id.lastIndexOf(':') + 1))
+		if (
+			!Number.isSafeInteger(from) ||
+			from < 0 ||
+			!(row.units > 0) ||
+			!(row.micro_usd > 0)
+		) {
+			throw new Error('Invalid credit debit interval')
+		}
+		const paid = debits.get(meter) ?? []
+		paid.push({ from, to: from + row.units, microUsd: row.micro_usd })
+		debits.set(meter, paid)
+	}
+	return debits
 }
 
 async function loadBudgetDailyUnits(input: {

@@ -361,3 +361,118 @@ test('CPU debits and replays use the member and automation budgets even for one 
 		details: { code: 'org_budget_limit_exceeded', kind: 'user' },
 	})
 })
+
+test('same-day top-ups leave forgiven CPU out of member and automation budgets on replay', async () => {
+	const id = testStableUserIdFromEmail(
+		`cpu-top-up-${crypto.randomUUID()}@example.com`,
+	)
+	await insertPurchasableProOrg({
+		id,
+		slug: 'cpu-top-up',
+		stripeCustomerId: 'cus_cpu_top_up',
+	})
+	await env.APP_DB.prepare(`INSERT INTO credit_wallets (user_id, notify_low_balance, created_at, updated_at)
+		VALUES (?, 0, ?, ?)`)
+		.bind(id, now.toISOString(), now.toISOString())
+		.run()
+	const meter = userMeterRpc({ env, userId: ownerIdFromStored(id) })
+	const base = {
+		day: '2026-09-27',
+		meter: 'customer_code_cpu_ms' as const,
+		automationSource: '',
+	}
+	const units = [
+		{ ...base, hour: 6, actorUserId: 'included', units: 50_000_000 },
+		{ ...base, hour: 7, actorUserId: 'forgiven', units: 1_000_000 },
+	]
+	const days = {
+		...base,
+		meter: 'unique_worker_days' as const,
+		actorUserId: 'worker-days',
+		units: 351,
+	}
+	// One forgiven worker day must receive no share of the CPU debit.
+	await setRollup(id, days.units)
+	const settle = async () => {
+		await env.APP_DB.prepare(`INSERT INTO usage_rollups (user_id,metric,month,event_count,total_cpu_ms)
+			VALUES (?, 'customer_code_cpu_ms', ?, ?, ?)
+			ON CONFLICT (user_id,metric,month) DO UPDATE SET
+				event_count = excluded.event_count, total_cpu_ms = excluded.total_cpu_ms`)
+			.bind(
+				id,
+				month,
+				units.length,
+				units.reduce((total, row) => total + row.units, 0),
+			)
+			.run()
+		await rewindDebitCursor()
+		const result = await runCreditDebits({
+			env,
+			now,
+			budgetUnitsByOrg: new Map([[id, [...units, days]]]),
+		})
+		expect(result.failed).toBe(0)
+		return meter.getBudgetSpend({ month })
+	}
+	await settle()
+	expect(await debitCount(id)).toBe(0)
+	// This first funded debit empties the wallet again.
+	await applyCreditPayment({
+		db: env.APP_DB,
+		userId: id,
+		kind: 'top_up',
+		amountCents: 4,
+		stripeReference: `cs_${crypto.randomUUID()}`,
+		now,
+	})
+	units.push({ ...base, hour: 8, actorUserId: 'alice', units: 1_000_000 })
+	expect((await settle()).users).toEqual({ alice: 40_000 })
+	expect(await balance(id)).toBe(0)
+	units.push({ ...base, hour: 9, actorUserId: 'forgiven', units: 2_000_000 })
+	expect((await settle()).users).toEqual({ alice: 40_000 })
+	const starting = await fund(id)
+	units.push({
+		...base,
+		hour: 10,
+		actorUserId: '',
+		automationSource: 'schedule',
+		units: 500_000,
+	})
+	for (let i = 0; i < 2; i++) {
+		const spent = await settle()
+		expect(spent.users).toEqual({ alice: 40_000 })
+		expect(spent.automationMicroUsd).toBe(20_000)
+		expect(await balance(id)).toBe(starting - 20_000)
+		expect(await debitCount(id)).toBe(2)
+	}
+	days.units += 1
+	await setRollup(id, days.units)
+	const paid = await settle()
+	expect(paid.users).toEqual({ alice: 40_000, 'worker-days': 4_000 })
+	expect(paid.automationMicroUsd).toBe(20_000)
+	expect(await balance(id)).toBe(starting - 24_000)
+	// An incomplete hosted replay must not replace the other meter's spend.
+	await rewindDebitCursor()
+	await runCreditDebits({
+		env,
+		now,
+		budgetUnitsByOrg: new Map([[id, [days]]]),
+	})
+	expect(await meter.getBudgetSpend({ month })).toEqual(paid)
+	await expect(
+		checkUserMeterBudgetAndRecord({
+			env,
+			userId: ownerIdFromStored(id),
+			check: {
+				month,
+				actorUserId: 'alice',
+				automationSource: null,
+				userBudgetMicroUsd: 40_000,
+				automationBudgetMicroUsd: null,
+				deltaMicroUsd: 1,
+			},
+		}),
+	).rejects.toMatchObject({
+		details: { code: 'org_budget_limit_exceeded', kind: 'user' },
+	})
+})

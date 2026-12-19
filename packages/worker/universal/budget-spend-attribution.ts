@@ -1,15 +1,13 @@
 /**
- * Org budget MTD attribution weights from daily usage rows.
- *
- * Weights are past-include (overage) only: the month's include is consumed
- * day-by-day org-wide, then remaining billable units are priced and split by
- * that day's actor/automation share — same include walk as package credit
- * attribution, keyed by actor instead of package.
+ * Budget counters replay committed debits. The monthly include belongs to
+ * the org. Never split one meter's charges using another meter's usage.
  */
-import { createDailyCreditCost, type CreditDebitMeter } from './credits.ts'
+import { creditDebitCostMicroUsd, type CreditDebitMeter } from './credits.ts'
 
 export type BudgetSpendAttributionDailyUnit = {
 	day: string
+	/** UTC hour retained for hosted meters with prior progress. */
+	hour?: number
 	meter: CreditDebitMeter
 	actorUserId: string
 	automationSource: string
@@ -32,77 +30,129 @@ export type BudgetSpendAttributionShare = {
 	weight: number
 }
 
+export type BudgetDebit = {
+	/** Paid interval in the meter's past-include units, [from, to). */
+	from: number
+	to: number
+	microUsd: number
+}
+
+// Only refine days that straddle a funding change. Forgiving later usage
+// must not change how members shared an earlier, fully paid day.
+function mixedFundingDays(
+	rows: ReadonlyArray<BudgetSpendAttributionDailyUnit>,
+	paid: ReadonlyArray<BudgetDebit>,
+	include: number,
+) {
+	const totals = new Map<string, number>()
+	for (const row of rows)
+		totals.set(row.day, (totals.get(row.day) ?? 0) + row.units)
+	const boundaries: Array<number> = []
+	let end = 0
+	for (const debit of paid) {
+		if (debit.from > end) boundaries.push(end, debit.from)
+		end = debit.to
+	}
+	boundaries.push(end)
+
+	const mixed = new Set<string>()
+	let offset = -include
+	for (const day of [...totals.keys()].sort()) {
+		const next = offset + totals.get(day)!
+		if (
+			boundaries.some(
+				(boundary) => boundary > Math.max(offset, 0) && boundary < next,
+			)
+		)
+			mixed.add(day)
+		offset = next
+	}
+	return mixed
+}
+
 /**
- * Build actor/automation weights from daily attribution units after applying
- * monthly include. Empty when nothing is past include.
+ * Walk a single meter in time order. Every unit advances the shared include
+ * and offset, but only intersections with paid ledger intervals carry weight.
+ * Keep daily sharing for continuously paid usage. An uncharged gap needs the
+ * hourly split so an earlier member cannot absorb a later top-up's spend.
  */
 export function buildBudgetSpendActorWeights(input: {
 	dailyUnits: ReadonlyArray<BudgetSpendAttributionDailyUnit>
-	includes: ReadonlyArray<BudgetSpendAttributionInclude>
+	meter: CreditDebitMeter
+	include: number
+	debits: ReadonlyArray<BudgetDebit>
 }): Array<BudgetSpendAttributionShare> {
-	const costForDay = createDailyCreditCost(input.includes)
-	const days = [...new Set(input.dailyUnits.map((row) => row.day))].sort()
-	const merged = new Map<string, BudgetSpendAttributionShare>()
-
-	for (const day of days) {
-		const dayMeterKeys = new Set(
-			input.dailyUnits
-				.filter((row) => row.day === day && row.units > 0)
-				.map((row) => row.meter),
-		)
-		for (const meter of dayMeterKeys) {
-			const dayRows = input.dailyUnits.filter(
-				(row) => row.day === day && row.meter === meter && row.units > 0,
-			)
-			if (dayRows.length === 0) continue
-			const dayTotal = dayRows.reduce((sum, row) => sum + row.units, 0)
-			const dayCredits = costForDay(meter, dayTotal)
-			if (dayCredits <= 0) continue
-
-			let attributed = 0
-			for (let index = 0; index < dayRows.length; index += 1) {
-				const row = dayRows[index]!
-				const share = row.units / dayTotal
-				const isLast = index === dayRows.length - 1
-				const credits = isLast
-					? dayCredits - attributed
-					: Math.floor(dayCredits * share)
-				attributed += credits
-				if (credits <= 0) continue
-
-				const automation = row.automationSource.trim()
-				const actor = row.actorUserId.trim()
-				const shareRow: BudgetSpendAttributionShare =
-					automation.length > 0
-						? {
-								actorUserId: null,
-								automationSource: automation,
-								weight: credits,
-							}
-						: actor.length > 0
-							? {
-									actorUserId: actor,
-									automationSource: null,
-									weight: credits,
-								}
-							: { actorUserId: null, automationSource: null, weight: 0 }
-				if (shareRow.weight <= 0) continue
-				if (shareRow.actorUserId == null && shareRow.automationSource == null) {
-					continue
-				}
-				const key =
-					shareRow.automationSource != null
-						? `automation:${shareRow.automationSource}`
-						: `user:${shareRow.actorUserId}`
-				const existing = merged.get(key)
-				if (existing) {
-					existing.weight += shareRow.weight
-				} else {
-					merged.set(key, shareRow)
-				}
-			}
-		}
+	const { meter, include } = input
+	const paid = [...input.debits].sort((a, b) => a.from - b.from)
+	if (!paid.length) return []
+	const rows = input.dailyUnits.filter(
+		(row) => row.meter === meter && row.units > 0,
+	)
+	const hourly = mixedFundingDays(rows, paid, include)
+	const periods = new Map<
+		string,
+		Map<string, BudgetSpendAttributionDailyUnit>
+	>()
+	for (const row of rows) {
+		const period = hourly.has(row.day)
+			? row.day + 'T' + String(row.hour ?? 0).padStart(2, '0')
+			: row.day
+		const subjects =
+			periods.get(period) ?? new Map<string, BudgetSpendAttributionDailyUnit>()
+		const key = row.automationSource
+			? 'automation:' + row.automationSource
+			: 'user:' + row.actorUserId
+		const prior = subjects.get(key)
+		if (prior) prior.units += row.units
+		else subjects.set(key, { ...row })
+		periods.set(period, subjects)
 	}
 
+	const merged = new Map<string, BudgetSpendAttributionShare>()
+	let offset = -include
+	let nextDebit = 0
+	for (const period of [...periods.keys()].sort()) {
+		const subjects = periods.get(period)!
+		const total = [...subjects.values()].reduce(
+			(sum, row) => sum + row.units,
+			0,
+		)
+		const end = offset + total
+		let credits = 0
+		while (nextDebit < paid.length) {
+			const debit = paid[nextDebit]!
+			if (debit.from >= end) break
+			const from = Math.max(offset, debit.from)
+			const to = Math.min(end, debit.to)
+			credits +=
+				creditDebitCostMicroUsd(meter, to) -
+				creditDebitCostMicroUsd(meter, from)
+			if (debit.to > end) break
+			nextDebit++
+		}
+		offset = end
+		if (credits <= 0) continue
+
+		let allocated = 0
+		let remaining = subjects.size
+		for (const [key, row] of subjects) {
+			const weight =
+				--remaining === 0
+					? credits - allocated
+					: Math.floor((credits * row.units) / total)
+			allocated += weight
+			if (weight <= 0 || (!row.automationSource && !row.actorUserId)) continue
+			const share = merged.get(key)
+			if (share) {
+				share.weight += weight
+				continue
+			}
+			merged.set(key, {
+				actorUserId: row.automationSource ? null : row.actorUserId,
+				automationSource: row.automationSource || null,
+				weight,
+			})
+		}
+	}
 	return [...merged.values()]
 }

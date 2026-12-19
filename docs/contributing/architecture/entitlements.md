@@ -192,10 +192,13 @@ local CPU, DO duration, RunLog rows and email are never debited. Nobody is
 invoiced for overage. See
 [ADR 0109](../decisions/0109-bill-customer-code-cpu.md).
 
-**Org budgets.** The same sweep reconciles each member and automation budget
-against committed debits. It uses daily units grouped by budget subject before
-combining them for the package breakdown. A missing attribution feed leaves
-existing counters in place for replay on the next successful sweep.
+**Org budgets.** The sweep shares each meter's committed debits among the
+members and automations that used it. The debit id ends in the starting
+past-include unit. Together with the ledger's unit count, it identifies the paid
+interval. All usage advances the org's shared include, but forgiven units carry
+no budget spend. On days with both paid and forgiven overage the sweep uses
+hourly shares, so a top-up does not assign later spend to an earlier member.
+Missing attribution leaves existing counters in place for replay.
 
 **Top-ups.** `startCreditTopUp`
 ([billing-mutations.ts](../../../packages/worker/start/server/billing-mutations.ts))

@@ -466,11 +466,16 @@ includes apply across the account. Worker ids stay in UserMeter and AE
 
 3. **D1 `usage_attribution_daily`** (`/@<slug>/-/usage` breakdown): daily units
    per billing id, package and meter. Production groups the weighted feed by
-   member and automation source too. The hourly lane passes those daily shares
-   directly to ledger reconciliation before collapsing them for D1. Mixed
-   package rows have no single actor. If the attribution read fails, the next
-   successful sweep rebuilds the shares and replaces month-to-date UserMeter
-   counters from committed debits. Local dev reads its D1 upserts.
+   member and automation source too. For meters with prior debit progress the
+   same query retains UTC hours in memory. Above 200 org and meter pairs it
+   groups all pairs by hour to bound the SQL size. Reconciliation walks the
+   org's include once per meter, matches the ledger's paid intervals and uses
+   the hourly split only on days that mix paid and forgiven overage. Within each
+   bucket, actors share the spend in proportion to their sampled usage. D1 still
+   gets one daily row per package and meter. Mixed package rows have no single
+   actor. If the read fails, the next successful sweep rebuilds the shares and
+   replaces month-to-date UserMeter counters from committed debits. Local dev
+   reads its daily D1 upserts.
 
 4. **D1 `usage_connection_daily`** (Agents page): daily units per billing id,
    connection (`credential_kind`, `holder_user_id`, `credential_id` from
