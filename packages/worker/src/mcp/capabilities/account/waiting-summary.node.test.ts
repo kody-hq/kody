@@ -217,6 +217,7 @@ test.each([
 						userId: personId,
 						personalOrgId,
 						username: 'personal',
+						displayName: 'Personal',
 						email,
 					},
 					orgBinding: { org: { id: orgId, slug }, role: 'owner' },
