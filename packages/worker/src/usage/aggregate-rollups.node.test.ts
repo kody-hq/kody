@@ -884,6 +884,27 @@ test('the debit and member budgets use the same current-month sample, even when 
 	])
 })
 
+test('published overage reserves hours before a concurrent top-up can advance progress', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const db = createD1FromSqlite(sqlite)
+	const seed =
+		sqlite.prepare(`INSERT INTO usage_rollups(user_id,month,metric,event_count,total_cpu_ms)
+		VALUES (?, '2026-07', ?, ?, ?)`)
+	seed.run('day-org', 'dynamic_worker_day', 351, 0)
+	seed.run('read-org', 'durable_object_rows_read', 5_000_000_001, 0)
+	seed.run('cpu-org', 'customer_code_cpu_ms', 1, 50_000_001)
+	seed.run('exact', 'customer_code_cpu_ms', 55_000_000, 50_000_000)
+	seed.run('proxy', 'capability_proxy_cpu', 1, 60_000_000)
+	using fetchMock = fetchReplying(dataReply(), dataReply())
+	await aggregate(db)
+	const query = String(fetchMock.mock.calls[0]![1]?.body)
+	for (const id of ['day-org', 'read-org', 'cpu-org'])
+		expect(query).toContain(`blob1 IN ('${id}')`)
+	expect(query).not.toContain("'exact'")
+	expect(query).not.toContain("'proxy'")
+})
+
 test('hourly split never interpolates unexpected ids or builds unbounded Analytics SQL', () => {
 	const bounds = {
 		monthStart: '2026-10-01 00:00:00',

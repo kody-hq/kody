@@ -158,6 +158,12 @@ async function balance(ownerId: string) {
 /** One funded day past the Pro include, then a second run that must not charge again. */
 async function expectSettledOnce(ownerId: string, startingBalance: number) {
 	await setRollup(ownerId, 351)
+	// This local sample has full coverage but no identified subject.
+	await env.APP_DB.prepare(`INSERT INTO usage_attribution_daily
+		(user_id,day,package_id,meter,units)
+		VALUES (?, '2026-09-01','pkg','unique_worker_days',351)`)
+		.bind(ownerId)
+		.run()
 	await rewindDebitCursor()
 	await runCreditDebits({ env, now })
 	const expected = startingBalance - oneBillableDayMicroUsd
@@ -169,6 +175,42 @@ async function expectSettledOnce(ownerId: string, startingBalance: number) {
 	expect(await debitCount(ownerId)).toBe(1)
 	return expected
 }
+
+test('local settlement keeps the last member spend until the daily rows cover each paid unit', async () => {
+	const { stableUserId: id } = await seedPersonalPro(
+		'local-shares',
+		'cus_local_shares',
+	)
+	const start = await fund(id)
+	const meter = userMeterRpc({ env, userId: ownerIdFromStored(id) })
+	const settle = async () => {
+		await rewindDebitCursor()
+		await runCreditDebits({ env, now })
+		return (await meter.getBudgetSpend({ month })).users
+	}
+	await setRollup(id, 351)
+	const seed = env.APP_DB.prepare(`INSERT INTO usage_attribution_daily
+		(user_id,day,package_id,meter,units,actor_user_id)
+		VALUES (?, ?, 'pkg','unique_worker_days',?,?)`)
+	await seed.bind(id, '2026-09-01', 351, 'alice').run()
+	expect(await settle()).toEqual({ alice: 4_000 })
+	// The local rollup write committed but the attribution write failed.
+	await setRollup(id, 352)
+	expect(await settle()).toEqual({ alice: 4_000 })
+	expect(await balance(id)).toBe(start - 8_000)
+	await env.APP_DB.prepare(
+		'DELETE FROM usage_attribution_daily WHERE user_id = ?',
+	)
+		.bind(id)
+		.run()
+	expect(await settle()).toEqual({ alice: 4_000 })
+	// A covered row with no identity belongs only to the org.
+	await seed.bind(id, '2026-09-01', 351, 'alice').run()
+	await seed.bind(id, '2026-09-02', 1, null).run()
+	expect(await settle()).toEqual({ alice: 4_000, [id]: 4_000 })
+	expect(await balance(id)).toBe(start - 8_000)
+	expect(await debitCount(id)).toBe(2)
+})
 
 test('a team org wallet with no matching user is settled once, including budget MTD', async () => {
 	const orgId = testStableUserIdFromEmail(
@@ -501,6 +543,20 @@ async function checkForgivenCpuReplay(sameHour: boolean) {
 			...paid,
 			users: { alice: 40_000, 'worker-days': 8_000 },
 		})
+	}
+	// A previously verified CPU share must count *alongside* newly paid
+	// worker days for that very same member, even on repeated partial runs.
+	days.actorUserId = 'alice'
+	for (let i = 0; i < 2; i++) {
+		await rewindDebitCursor()
+		await runCreditDebits({
+			env,
+			now,
+			budgetUnitsByOrg: new Map([[id, [days]]]),
+		})
+		const spend = await meter.getBudgetSpend({ month })
+		expect(spend.users.alice).toBe(48_000)
+		expect(spend.automationMicroUsd).toBe(20_000)
 	}
 	days.actorUserId = 'corrected'
 	const restored = await settle()

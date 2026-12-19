@@ -97,6 +97,8 @@ const stockSecretThreshold = Math.ceil(planLimits.free.maxSecrets * 0.8)
 type WarningCandidate = UserEntitlementRow & {
 	/** Personal or team org that owns the usage and wallet. */
 	org_id: OwnerId
+	/** Beyond the normal sweep limit, read only monthly compute for CPU candidates. */
+	computeOnly?: boolean
 }
 
 const candidateColumnsSql = `o.id AS org_id, ${userEntitlementColumnsSql('o')}`
@@ -233,12 +235,14 @@ async function warnOneUserIfNeeded(input: {
 		balanceMicroUsd,
 	})
 	const [consumption, computeWarnings] = await Promise.all([
-		readAdminEntitlementConsumption({
-			env: input.env,
-			usageUserId: ownerId,
-			entitlement,
-			now: input.now,
-		}),
+		input.user.computeOnly
+			? []
+			: readAdminEntitlementConsumption({
+					env: input.env,
+					usageUserId: ownerId,
+					entitlement,
+					now: input.now,
+				}),
 		readComputeOverageWarnings({
 			db: input.env.APP_DB,
 			stableUserId: ownerId,
@@ -882,13 +886,11 @@ export async function listUsersForEntitlementWarningSweep(
 		byOrgId.set(row.org_id, row)
 		if (byOrgId.size >= userEntitlementWarningSweepLimit) break
 	}
-	// Keep the previous top 100 intact when no CPU checks are due. At most
-	// 40 CPU checks leave at least 60 slots. Alternating ends covers every
-	// other candidate in two hourly sweeps even when all groups are full.
-	const cpu = computeCpu.results ?? []
-	for (const row of cpu) byOrgId.delete(row.org_id)
-	const others = [...byOrgId.values()]
-	const slots = userEntitlementWarningSweepLimit - cpu.length
-	const start = sweepHour % 2 === 0 ? 0 : Math.max(0, others.length - slots)
-	return [...others.slice(start, start + slots), ...cpu]
+	// Never displace a regular warning with a CPU check. Extra candidates
+	// need only monthly compute, without the full stock and usage scan.
+	for (const row of computeCpu.results ?? []) {
+		if (!byOrgId.has(row.org_id))
+			byOrgId.set(row.org_id, { ...row, computeOnly: true })
+	}
+	return [...byOrgId.values()]
 }

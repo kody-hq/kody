@@ -753,9 +753,13 @@ export async function loadPackageAppVisitorAttribution(input: {
 		const from = coveredUnits.get(key) ?? 0
 		const next = from + units
 		coveredUnits.set(key, next)
-		const visitorCredits =
-			Math.floor((packageCredits * next) / denominator) -
-			Math.floor((packageCredits * from) / denominator)
+		// Floating-point multiplication can lose a microdollar even when
+		// all package units came from these visits.
+		const cumulativeCredits = (covered: number) =>
+			covered >= denominator
+				? packageCredits
+				: Math.floor((packageCredits * covered) / denominator)
+		const visitorCredits = cumulativeCredits(next) - cumulativeCredits(from)
 		visitor.credits.set(
 			meter,
 			(visitor.credits.get(meter) ?? 0) + visitorCredits,

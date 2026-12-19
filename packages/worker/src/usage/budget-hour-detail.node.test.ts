@@ -236,6 +236,9 @@ test('an ambiguous or unavailable CPU order leaves day spend live, then replaces
 			month,
 			users: { carol: 4_000 },
 			automation: 0,
+			byMeter: {
+				unique_worker_days: { users: { carol: 4_000 }, automation: 0 },
+			},
 		})
 		expect(replace).not.toHaveBeenCalled()
 	}
@@ -245,6 +248,10 @@ test('an ambiguous or unavailable CPU order leaves day spend live, then replaces
 			month,
 			users: { alice: 40_000, carol: 4_000 },
 			automation: 20_000,
+			byMeter: {
+				unique_worker_days: { users: { carol: 4_000 }, automation: 0 },
+				customer_code_cpu_ms: { users: { alice: 40_000 }, automation: 20_000 },
+			},
 		})
 	}
 	expect(consoleWarn).toHaveBeenCalledWith('org-budget-hour-detail-failed', {

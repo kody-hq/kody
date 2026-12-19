@@ -412,6 +412,21 @@ test.each([
 		title: 'Rows read monthly include used up',
 	},
 	{
+		name: 'over the hosted CPU include without credits',
+		metric: 'customer_code_cpu_ms',
+		usage: 1,
+		cpu: 50_000_001,
+		balance: 0,
+		title: 'CPU time (ms) monthly include used up',
+	},
+	{
+		name: 'proxy CPU never pauses apps for a monthly credit limit',
+		metric: 'capability_proxy_cpu',
+		usage: 1,
+		cpu: 50_000_001,
+		balance: 0,
+	},
+	{
 		name: 'below the configured app pause threshold',
 		usage: 351,
 		balance: 0,
@@ -430,6 +445,7 @@ test.each([
 		balance,
 		title,
 		metric = 'dynamic_worker_day',
+		cpu = 0,
 		appThreshold,
 		hasApp = true,
 		mayReadBilling = true,
@@ -453,10 +469,10 @@ test.each([
 			.run(orgId, Number(hasApp))
 		sqlite
 			.prepare(
-				`INSERT INTO usage_rollups (user_id, metric, month, event_count)
-			 VALUES (?, ?, '2026-09', ?)`,
+				`INSERT INTO usage_rollups (user_id, metric, month, event_count, total_cpu_ms)
+			 VALUES (?, ?, '2026-09', ?, ?)`,
 			)
-			.run(orgId, metric, usage)
+			.run(orgId, metric, usage, cpu)
 		sqlite
 			.prepare(
 				`INSERT INTO credit_wallets (user_id, balance_micro_usd, created_at, updated_at)

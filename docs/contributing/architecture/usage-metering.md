@@ -460,11 +460,15 @@ includes apply across the account. Worker ids stay in UserMeter and AE
      otherwise no-ops with a debug log.
    - **Local-dev fallback:** without `USAGE_EVENTS`, `recordUsage` upserts
      `usage_rollups` per event.
+   - The scheduled lane holds a 20-minute lease through settlement. Another
+     delivery cannot replace the D1 rollups while the wallet sweep reads them.
    - The current month's query groups billable events by UTC day, member and
-     automation source before summing them into monthly totals. For meters with
-     prior debit progress it also keeps UTC hours in memory. Above 200 org and
-     meter pairs it groups all billable events by hour to bound SQL size.
-     Neither the member split nor the hour goes in the lane logs.
+     automation source before summing them into monthly totals. It keeps UTC
+     hours for meters with prior progress or published usage above the Pro
+     include. This covers a top-up that forgives the previous rollup while
+     aggregation runs. Above 200 org and meter pairs the query groups all
+     billable events by hour to bound SQL size. Neither the member split nor the
+     hour goes in the lane logs.
 
    Rollups are the cheap month-to-date read: one lookup per user, metric and
    month.
@@ -481,8 +485,10 @@ includes apply across the account. Worker ids stay in UserMeter and AE
    Within a fully paid period, actors share spend in proportion to sampled
    usage. If order remains ambiguous, detail exceeds 10,000 rows, or a revised
    sample falls short of a paid interval, discard that meter's partial weights.
-   Complete meters can raise UserMeter counters to a known minimum until a
-   complete replay replaces all counters.
+   UserMeter combines the latest verified split for each meter with the others
+   it retained for this UTC month. A partial replay can only raise counters. A
+   complete replay replaces all counters. The local D1 fallback follows the same
+   coverage rule and assigns observed units without a subject to the org.
 
 3. **D1 `usage_attribution_daily`** (`/@<slug>/-/usage` breakdown): daily units
    per billing id, package and meter. Mixed package rows have no single actor.

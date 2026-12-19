@@ -6,6 +6,11 @@ import {
 	type BudgetSpendAttributionDailyUnit,
 	type BudgetSpendAttributionInclude,
 } from '#universal/budget-spend-attribution.ts'
+import {
+	addBudgetSpend,
+	type BudgetSpend,
+	type BudgetLedgerSpend,
+} from './budget-ledger-spend.ts'
 import { refineBudgetHours } from '#worker/usage/budget-hour-detail.ts'
 import type { UsageAggregationEnv } from '#worker/usage/aggregate-rollups.ts'
 import { creditDebitMeters, type CreditDebitMeter } from '#universal/credits.ts'
@@ -314,8 +319,8 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 	const debits = await loadBudgetDebits(input)
 	if (debits.size === 0) return
 	const dailyUnits = input.dailyUnits ?? (await loadBudgetDailyUnits(input))
-	const users: Record<string, number> = {}
-	let automation = 0
+	const byMeter: NonNullable<BudgetLedgerSpend['byMeter']> = {}
+	const totals: BudgetSpend = { users: {}, automation: 0 }
 	let incomplete = false
 	for (const [meter, paid] of debits) {
 		const totalDebited = paid.reduce((sum, debit) => sum + debit.microUsd, 0)
@@ -350,17 +355,14 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 		}
 		const totalWeight = shares.reduce((sum, share) => sum + share.weight, 0)
 		if (totalWeight <= 0) {
-			// A partial hosted meter cannot supply budget weights. Continue
-			// reconciling the other meters that covered every paid interval.
-			if (input.dailyUnits) {
-				incomplete = true
-				continue
-			}
-			// Local D1 usage may have no subject, so retain the org fallback.
-			users[input.orgId] = (users[input.orgId] ?? 0) + totalDebited
+			// A missing row is not anonymous usage. Only covered local and
+			// hosted rows can contribute to a verified split.
+			incomplete = true
 			continue
 		}
 		// Normalize each complete meter to its own committed ledger amount.
+		const split: BudgetSpend = { users: {}, automation: 0 }
+		byMeter[meter] = split
 		let allocated = 0
 		for (let index = 0; index < shares.length; index += 1) {
 			const share = shares[index]!
@@ -370,20 +372,16 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 				: Math.floor((totalDebited * share.weight) / totalWeight)
 			allocated += slice
 			if (slice <= 0) continue
-			if (share.automationSource != null) {
-				automation += slice
-			} else if (share.actorUserId != null) {
-				users[share.actorUserId] = (users[share.actorUserId] ?? 0) + slice
-			}
+			addBudgetSpend(split, share.actorUserId, slice)
+			addBudgetSpend(totals, share.actorUserId, slice)
 		}
 	}
 
-	if (incomplete && automation === 0 && !Object.keys(users).length) return
+	if (!Object.keys(byMeter).length) return
 	const meter = userMeterRpc({ env: input.env, userId: input.orgId })
-	const spend = { month: input.month, users, automation }
-	// Complete meters establish a lower bound on each subject's spend.
-	// UserMeter's MAX-only operation raises that floor without dropping
-	// prior counters. A complete replay can replace all estimates again.
+	const spend = { month: input.month, ...totals, byMeter }
+	// On a partial replay UserMeter adds the missing meters' last confirmed
+	// shares before raising each counter. A full replay replaces estimates.
 	await withDeadline(
 		{
 			label: incomplete
@@ -482,7 +480,8 @@ async function loadBudgetDailyUnits(input: {
 			dailyUnits.push({
 				day: row.day,
 				meter,
-				actorUserId: row.actor_user_id,
+				// Only observed units without a subject belong to the org.
+				actorUserId: row.actor_user_id || input.orgId,
 				automationSource: row.automation_source,
 				units,
 			})

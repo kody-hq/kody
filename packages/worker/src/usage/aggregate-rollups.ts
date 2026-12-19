@@ -32,6 +32,7 @@ import type {
 	BudgetSpendAttributionDailyUnit,
 	BudgetUnitsByOrg,
 } from '#universal/budget-spend-attribution.ts'
+import { proCreditsPlanLimits } from '#universal/plans.ts'
 import { writeUsageRows } from './write-usage-rows.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { listSystemInboundUsageRows } from '#worker/email/system-inbound-delivery-store.ts'
@@ -256,9 +257,9 @@ export const billableEventsSql = creditAttributionUsageEventTypes
 	)
 	.join(' OR ')
 
-// A debit starts at the previous progress for its meter. Only those
-// org/meter pairs can have a paid interval after forgiven usage in this
-// snapshot. Retain the hourly split in the same weighted AE query, without
+// Keep hours for meters with progress or published overage. A top-up
+// can still forgive a published rollup before this sweep reads progress.
+// Retain the hourly split in the same weighted AE query, without
 // adding a D1 row per actor, hour or payment. Bound the SQL text even if
 // the number of past-include wallets grows beyond the inline list.
 const maxHourlyBudgetPairs = 200
@@ -616,9 +617,25 @@ export async function aggregateUsageRollups(
 	const progress = await runD1WithRetry(() =>
 		env.APP_DB.prepare(
 			`SELECT user_id, meter FROM credit_debit_progress
-			 WHERE month = ? AND accounted_units > 0 LIMIT ?`,
+			 WHERE month = ? AND accounted_units > 0
+			 UNION
+			 SELECT user_id, CASE metric WHEN 'dynamic_worker_day' THEN 'unique_worker_days' ELSE metric END
+			 FROM usage_rollups
+			 WHERE month = ? AND (
+				(metric = 'dynamic_worker_day' AND event_count > ?)
+				OR (metric = 'durable_object_rows_read' AND event_count > ?)
+				OR (metric = 'customer_code_cpu_ms' AND total_cpu_ms > ?)
+			 )
+			 LIMIT ?`,
 		)
-			.bind(month, maxHourlyBudgetPairs + 1)
+			.bind(
+				month,
+				month,
+				proCreditsPlanLimits.maxUniqueWorkerDaysPerMonth,
+				proCreditsPlanLimits.maxDurableObjectRowsReadPerMonth,
+				proCreditsPlanLimits.maxDynamicWorkerCpuMsPerMonth,
+				maxHourlyBudgetPairs + 1,
+			)
 			.all<BudgetProgress>(),
 	)
 	const [currentAnalyticsRows, previousAnalyticsRows] = await Promise.all([

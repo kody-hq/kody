@@ -340,6 +340,9 @@ previous UTC months of classified, sample-weighted CPU with
 attribution, wallet cursor and `credit_debit_progress` against
 `credit_ledger_entries`. Confirm previously settled units were not charged
 again, including after the cursor wraps. Keep ledger and progress intact.
+UserMeter schema v18 adds `budget_spend_by_meter`. Older versions ignore it.
+Confirm that a complete replay rebuilds the live month's member and automation
+counters after recovery.
 
 The normal recompute covers those two months only. Escalate older gaps for
 reconciliation. Never estimate missing charges from elapsed time, legacy traces,

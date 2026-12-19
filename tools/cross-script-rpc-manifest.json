@@ -1305,7 +1305,7 @@
 				"(input: { day: string; weekStart: string; dailyResources: ReadonlyArray<string>; weeklyResources: ReadonlyArray<string>; includeStorageBytes?: boolean; now?: string; }): Promise<UserMeterUsageSnapshotResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterUsageSnapshotResult */"
 			],
 			"recomputeBudgetSpend": [
-				"(input: { month: string; users: Record<string, number>; automation: number; }): Promise<UserMeterBudgetSpendState> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterBudgetSpendState */"
+				"(input: BudgetLedgerSpend): Promise<UserMeterBudgetSpendState> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterBudgetSpendState, packages/worker/src/entitlements/budget-ledger-spend.ts:BudgetLedgerSpend */"
 			],
 			"reconcileStorageBytes": [
 				"(input: { bytes: number; expectedRevision: number; updatedAt: string; }): Promise<UserMeterStorageBytesReconcileResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterStorageBytesReconcileResult */"
@@ -1320,7 +1320,7 @@
 				"(input: { token: string; }): Promise<UserMeterRenewWriteLeaseResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterRenewWriteLeaseResult */"
 			],
 			"replaceBudgetSpendFromLedger": [
-				"(input: { month: string; users: Record<string, number>; automation: number; }): Promise<UserMeterBudgetSpendState> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterBudgetSpendState */"
+				"(input: BudgetLedgerSpend): Promise<UserMeterBudgetSpendState> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterBudgetSpendState, packages/worker/src/entitlements/budget-ledger-spend.ts:BudgetLedgerSpend */"
 			],
 			"reserveStorageBytes": [
 				"(input: { requested: number; limit: number; updatedAt: string; }): Promise<UserMeterStorageBytesReserveResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterStorageBytesReserveResult */"
@@ -2760,6 +2760,12 @@
 		"packages/worker/src/enablements/owner-cron-enablement.ts:EnablerCredential": [
 			"export type EnablerCredential = Pick<RequestCredential, 'scopes' | 'profileId'>; /* resolves: packages/shared/src/request-context.ts:RequestCredential */"
 		],
+		"packages/worker/src/entitlements/budget-ledger-spend.ts:BudgetLedgerSpend": [
+			"export type BudgetLedgerSpend = BudgetSpend & {\n    month: string;\n    byMeter?: Partial<Record<CreditDebitMeter, BudgetSpend>>;\n}; /* resolves: packages/worker/src/entitlements/budget-ledger-spend.ts:BudgetSpend, packages/worker/universal/credits.ts:CreditDebitMeter, packages/worker/src/entitlements/budget-ledger-spend.ts:BudgetSpend */"
+		],
+		"packages/worker/src/entitlements/budget-ledger-spend.ts:BudgetSpend": [
+			"export type BudgetSpend = {\n    users: Record<string, number>;\n    automation: number;\n};"
+		],
 		"packages/worker/src/entitlements/errors.ts:BudgetLimitErrorDetails": [
 			"export type BudgetLimitErrorDetails = {\n    code: typeof budgetLimitErrorCode;\n    kind: BudgetLimitKind;\n    orgSlug: string;\n    actorUsername?: string;\n    spentMicroUsd: number;\n    budgetMicroUsd: number;\n}; /* resolves: typeof packages/worker/src/entitlements/errors.ts:budgetLimitErrorCode, packages/worker/src/entitlements/errors.ts:BudgetLimitKind */"
 		],
@@ -3786,6 +3792,9 @@
 		"packages/worker/universal/account-activity-filters.ts:AccountActivitySurfaceFilter": [
 			"export type AccountActivitySurfaceFilter = (typeof accountActivitySurfaceFilterValues)[number]; /* resolves: typeof packages/worker/universal/account-activity-filters.ts:accountActivitySurfaceFilterValues */"
 		],
+		"packages/worker/universal/credits.ts:CreditDebitMeter": [
+			"export type CreditDebitMeter = (typeof creditDebitMeters)[number]; /* resolves: typeof packages/worker/universal/credits.ts:creditDebitMeters */"
+		],
 		"packages/worker/universal/email-message-view.ts:EmailClassification": [
 			"export type EmailClassification = (typeof emailClassificationValues)[number]; /* resolves: typeof packages/worker/universal/email-message-view.ts:emailClassificationValues */"
 		],
@@ -4077,6 +4086,9 @@
 		],
 		"typeof packages/worker/universal/account-activity-filters.ts:accountActivitySurfaceFilterValues": [
 			"readonly [\"all\", \"execute\", \"export\", \"subscription\", \"app_fetch\", \"app_realtime\", \"job\", \"workflow\", \"webhook\"]"
+		],
+		"typeof packages/worker/universal/credits.ts:creditDebitMeters": [
+			"readonly [\"unique_worker_days\", \"durable_object_rows_read\", \"customer_code_cpu_ms\"]"
 		],
 		"typeof packages/worker/universal/email-message-view.ts:emailClassificationValues": [
 			"readonly [\"accepted\", \"quarantined\", \"spam\"]"

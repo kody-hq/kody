@@ -567,6 +567,34 @@ test('compute include crossings mail an empty Pro wallet per UTC month, worded a
 	expect(store.has(computeKey('2026-08'))).toBe(true)
 })
 
+test('an extra CPU candidate gets the monthly check without a full entitlement scan', async () => {
+	setConsumption()
+	const users = [emptyWalletProUser]
+	const env = createEnv({ users, kv: createKv().kv })
+	env.APP_DB = createDb(
+		users,
+		[
+			{
+				metric: 'customer_code_cpu_ms',
+				event_count: 1,
+				total_cpu_ms: 41_000_000,
+			},
+		],
+		{
+			computeCpuUsers: users,
+			computeUwdUsers: [],
+			computeDorowsUsers: [],
+			activeUsers: [],
+		},
+	)
+	readAdminEntitlementConsumption.mockClear()
+	expect(await sendAt(env, '2026-07-25T12:00:00.000Z')).toEqual(notified(1, 1))
+	expect(readAdminEntitlementConsumption).not.toHaveBeenCalled()
+	expect(sendCloudflareEmail.mock.calls[0]?.[1]).toMatchObject({
+		text: expect.stringContaining('41,000,000 of 50,000,000 CPU-ms'),
+	})
+})
+
 test('CPU tail counts and platform CPU cannot trigger a customer warning', async () => {
 	setConsumption()
 	const env = createEnv({
@@ -803,7 +831,7 @@ test('compute warning sweep ranks each monthly meter separately and reserves com
 	expect(capped.some((row) => row.org_id.startsWith('compute:'))).toBe(true)
 })
 
-test('a full CPU group shares the 100 checks without starving existing candidates', async () => {
+test('a full CPU group never delays the original 100 checks or adds full stock scans', async () => {
 	const group = (name: string, count: number) =>
 		Array.from({ length: count }, (_, i) =>
 			freeUser(`${name}-${i}@example.com`, `${name}-${i}`),
@@ -825,8 +853,11 @@ test('a full CPU group shares the 100 checks without starving existing candidate
 			new Date(Date.UTC(2026, 7, 2, hour)),
 		)
 		const ids = new Set<string>(rows.map((row) => row.org_id))
-		expect(rows).toHaveLength(100)
-		expect(ids.size).toBe(100)
+		expect(rows).toHaveLength(140)
+		expect(ids.size).toBe(140)
+		expect(
+			rows.filter((row) => row.computeOnly).map((row) => row.org_id),
+		).toEqual(cpu.map((row) => row.org_id))
 		expect(cpu.every((row) => ids.has(row.org_id))).toBe(true)
 		for (const id of ids) seen.add(id)
 	}
@@ -842,6 +873,7 @@ test('a full CPU group shares the 100 checks without starving existing candidate
 		overlapping,
 		new Date(Date.UTC(2026, 7, 2, 13)),
 	)
+	expect(rows.filter((row) => row.computeOnly)).toHaveLength(0)
 	expect(new Set(rows.map((row) => row.org_id)).size).toBe(100)
 	expect(rows).toHaveLength(100)
 })

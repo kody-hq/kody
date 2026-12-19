@@ -200,9 +200,11 @@ All usage advances the org's shared include, but forgiven units carry no budget
 spend. A day with both paid and forgiven overage needs hourly shares. When
 funding changes within an hour, the sweep uses event order to keep earlier
 forgiven work out of later charges. If the order is ambiguous or the sample
-falls short of the last paid unit, the sweep keeps existing counters. Complete
-meters can still raise a member's or automation's minimum spend. The next
-complete replay replaces all counters from the ledger.
+falls short of the last paid unit, UserMeter retains that meter’s last verified
+shares. It adds them to the verified spend on the other meters before raising
+the member and automation counters. A complete replay replaces all estimates.
+UserMeter stores the split and live counters in one transaction. Its
+`budget_spend_by_meter` table resets each UTC month (schema v18).
 
 **Top-ups.** `startCreditTopUp`
 ([billing-mutations.ts](../../../packages/worker/start/server/billing-mutations.ts))
@@ -308,6 +310,7 @@ naming in [Data storage](./data-storage.md)). It is the only authority for:
   `execute_unique_workers_per_day`, `outbound_fetches_per_day`,
   `job_runs_per_day`, `automation_invocations_per_day`). D1 has no daily counter
   table.
+- current-month member and automation budgets, reconciled from D1 ledger debits.
 - D1 payload [storage bytes](#d1-payload-storage-bytes-usermeter-authority).
 - [account-deletion write leases](#account-deletion-write-fencing).
 - first-seen Dynamic Worker ids per UTC day (for `dynamic_worker_day` metering)
@@ -374,6 +377,9 @@ and `/account/credits` redirect to the personal org. The hourly lane:
   30-day refreshed TTL). The execute claim that lands on 80% or 100% mails
   immediately (`sendEntitlementWarningNow`) and writes the same claim.
   Organization owners can turn off usage warnings in Organization settings.
+- keeps all 100 regular checks and rotates through up to 40 more wallets
+  near the CPU include. These additional checks read only monthly compute. An
+  org on both lists gets one check.
 - emits `fleet.entitlement.crossed` to admin packages (KV
   `fleet-entitlement-crossing:v1`) scored on the effective plan, except
   `email_receives_per_day`, which uses the base plan like inbound enforcement.

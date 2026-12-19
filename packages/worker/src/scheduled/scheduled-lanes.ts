@@ -216,9 +216,9 @@ export async function runScheduledLane(input: {
 		case 'package_preview_purge':
 			return purgePackagePreviews(input.env, input.scheduledAt)
 		case 'usage_aggregation': {
-			// Keep member identities out of the lane result. The debit and
-			// budget split come from the same monthly snapshot, independently
-			// of the informational package and visitor breakdowns.
+			// The lane lease keeps other sweeps from replacing the D1 totals
+			// before settlement reads them alongside this sample's budget split.
+			// Keep member identities out of the lane result.
 			const { budgetUnitsByOrg, ...result } = await aggregateUsageRollups(
 				input.env,
 				input.scheduledAt,

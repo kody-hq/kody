@@ -156,6 +156,10 @@ test('over user budget denies package app compute via assertWithinComputeInclude
 		}),
 	)
 	expectSamDenial(error, slug)
+	const spend = await userMeterRpc({ env, userId: orgId }).getBudgetSpend({
+		month,
+	})
+	expect(spend.users[userId]).toBe(50_000_000)
 })
 
 test('over automation budget denies scheduled job runs via consumeDailyEntitlement', async () => {
@@ -298,6 +302,56 @@ test('recordOrgBudgetSpend skips past-month debits without resetting live MTD', 
 	})
 	const state = await meter.getBudgetSpend({ month: utcMonthKey(april) })
 	expect(state.users[userId]).toBe(10_000_000)
+})
+
+test('partial ledger recovery combines verified meters for the same member and automation, then forgets them at rollover', async () => {
+	const id = testStableUserIdFromEmail(
+		`split-budget-${crypto.randomUUID()}@example.com`,
+	)
+	const meter = userMeterRpc({ env, userId: ownerIdFromStored(id) })
+	const cpu = { users: { alice: 40_000 }, automation: 20_000 }
+	const days = { users: { alice: 4_000 }, automation: 4_000 }
+	await meter.replaceBudgetSpendFromLedger({
+		month,
+		...cpu,
+		byMeter: { customer_code_cpu_ms: cpu },
+	})
+	const partial = { month, ...days, byMeter: { unique_worker_days: days } }
+	for (let i = 0; i < 2; i++) {
+		expect(await meter.recomputeBudgetSpend(partial)).toEqual({
+			month,
+			users: { alice: 44_000 },
+			automationMicroUsd: 24_000,
+		})
+	}
+	const updatedCpu = { users: { alice: 50_000 }, automation: 30_000 }
+	expect(
+		await meter.recomputeBudgetSpend({
+			month,
+			...updatedCpu,
+			byMeter: { customer_code_cpu_ms: updatedCpu },
+		}),
+	).toEqual({ month, users: { alice: 54_000 }, automationMicroUsd: 34_000 })
+	const next = '2026-04'
+	expect(await meter.recomputeBudgetSpend({ ...partial, month: next })).toEqual(
+		{
+			month: next,
+			users: days.users,
+			automationMicroUsd: days.automation,
+		},
+	)
+	await meter.replaceBudgetSpendFromLedger({
+		month,
+		...cpu,
+		byMeter: { customer_code_cpu_ms: cpu },
+	})
+	expect(await meter.recomputeBudgetSpend({ ...partial, month: next })).toEqual(
+		{
+			month: next,
+			users: days.users,
+			automationMicroUsd: days.automation,
+		},
+	)
 })
 
 test('syncOrgBudgetSpendFromCreditLedger recovers MTD from ledger and weights overage only', async () => {

@@ -855,6 +855,26 @@ test('visitor shares carry microdollar remainders and leave externally billed an
 	expect(await load(100)).toBe(1)
 })
 
+test('a visitor covering the full fractional CPU sample gets all three microdollars', async () => {
+	const { sqlite, db } = createMigratedDb()
+	const meter = 'customer_code_cpu_ms'
+	const day = '2026-10-15'
+	const units = 50_000_075.3
+	sqlite
+		.prepare(`INSERT INTO package_app_visitor_attribution_daily
+		(user_id, day, package_id, visitor_user_id, meter, units, billed_org_id)
+		VALUES ('team',?,'shared','visitor',?,?,'')`)
+		.run(day, meter, units)
+	const visitors = await loadPackageAppVisitorAttribution({
+		db,
+		stableUserId: 'team',
+		month: '2026-10',
+		dailyUnits: [{ day, packageId: 'shared', meter, units }],
+		includes: [{ meter, include: 50_000_000 }],
+	})
+	expect(visitors.get('shared')!.rows[0]!.creditsMicroUsd).toBe(3)
+})
+
 test('visitor shares stay proportional when publisher-billed visits exceed the package sample', async () => {
 	const { sqlite, db } = createMigratedDb()
 	const meter = 'customer_code_cpu_ms'
