@@ -3488,10 +3488,19 @@ export type AuthProvidersLoaderData = {
 	turnstileSiteKey: string | null
 }
 
+export type OAuthConsentProfile = {
+	id: string
+	name: string
+	depth: number
+	grantCount: number
+	expiresAt: string | null
+}
+
 export type OAuthAuthorizeConsentOrg = {
 	slug: string
 	displayName: string | null
 	role: string | null
+	profiles?: Array<OAuthConsentProfile>
 }
 
 /**

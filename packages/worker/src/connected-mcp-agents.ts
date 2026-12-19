@@ -19,8 +19,13 @@ import {
 	type OAuthGrantListHelpers,
 	type OAuthGrantListItem,
 } from '#worker/oauth-grants.ts'
-import { grantMatchesConsentOrg } from '#worker/orgs/oauth-grant.ts'
+import {
+	grantMatchesConsentOrg,
+	readGrantProfileId,
+	readOrgIdFromGrantMetadata,
+} from '#worker/orgs/oauth-grant.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
+import { loadOAuthProfile } from '#worker/profiles/oauth-binding.ts'
 
 type ConnectedMcpAgentListItem = ConnectedMcpAgent & {
 	grantIds: Array<string>
@@ -72,6 +77,7 @@ export async function loadInboundMcpConnectionState(
 		env?: UserMeterEnv
 		/** Only agents whose grants are bound to this org. */
 		orgId?: OwnerId
+		profileDb?: D1Database
 	},
 ): Promise<InboundMcpConnectionState> {
 	if (!helpers) {
@@ -92,7 +98,13 @@ export async function loadInboundMcpConnectionState(
 					})
 				: Promise.resolve(new Map<string, string>()),
 		])
-		return await labelInboundMcpGrants(helpers, grants, lastUsedByClientId)
+		return await labelInboundMcpGrants(
+			helpers,
+			grants,
+			lastUsedByClientId,
+			userId,
+			options?.profileDb,
+		)
 	} catch (error) {
 		reportHandledError('load-inbound-mcp-connection-state', error)
 		return { uniqueClientCount: 0, agents: [], listingFailed: true }
@@ -191,6 +203,8 @@ async function labelInboundMcpGrants(
 	helpers: OAuthGrantListHelpers,
 	grants: Array<OAuthGrantListItem>,
 	lastUsedByClientId: ReadonlyMap<string, string>,
+	personId: string,
+	profileDb?: D1Database,
 ): Promise<InboundMcpConnectionState> {
 	const byClient = new Map<string, Array<OAuthGrantListItem>>()
 	for (const grant of grants) {
@@ -204,7 +218,12 @@ async function labelInboundMcpGrants(
 		[...byClient],
 		6,
 		async ([clientId, clientGrants]) => {
-			const client = await lookupClientBestEffort(helpers, clientId)
+			const [client, profileBindings] = await Promise.all([
+				lookupClientBestEffort(helpers, clientId),
+				profileDb
+					? loadConnectionProfileBindings(profileDb, personId, clientGrants)
+					: [],
+			])
 			const labeled = labelInboundMcpClient({
 				clientId,
 				clientName: client?.clientName,
@@ -219,6 +238,7 @@ async function labelInboundMcpGrants(
 				kind: labeled.kind,
 				connectedAt: earliestGrantCreatedAt(clientGrants),
 				lastUsedAt: lastUsedByClientId.get(clientId) ?? null,
+				...(profileBindings.length ? { profileBindings } : {}),
 			}
 		},
 	)
@@ -228,6 +248,29 @@ async function labelInboundMcpGrants(
 		uniqueClientCount: byClient.size,
 		agents,
 	}
+}
+
+async function loadConnectionProfileBindings(
+	db: D1Database,
+	personId: string,
+	grants: ReadonlyArray<OAuthGrantListItem>,
+): Promise<NonNullable<ConnectedMcpAgent['profileBindings']>> {
+	const profiles = new Map<string, string | null>()
+	for (const grant of grants) {
+		const profileId = readGrantProfileId(grant.metadata)
+		if (profileId !== null)
+			profiles.set(profileId, readOrgIdFromGrantMetadata(grant.metadata))
+	}
+	return mapWithConcurrency([...profiles], 4, async ([profileId, orgId]) => {
+		const profile =
+			orgId && profileId
+				? await loadOAuthProfile(db, { orgId, personId, profileId })
+				: null
+		return {
+			name: profile?.name ?? (profileId || 'Unknown'),
+			status: profile?.status ?? 'unavailable',
+		}
+	})
 }
 
 async function lookupClientBestEffort(

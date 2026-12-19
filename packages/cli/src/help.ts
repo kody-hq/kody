@@ -329,7 +329,8 @@ ${orgBlock}
              capability scopes you need.
              Profiles: \`tokenCreate\` with \`profile_id\`, or
              \`profileHandoff\` for a new sub-profile, mints a token
-             that acts as that profile (not accepted by /mcp).
+             that acts as that profile. To connect to /mcp as a profile,
+             choose it under Connect as when approving the OAuth connection.
              For local execute, a valid \`kody login\` session can also
              supply Bearer when no scoped token is available (no tokenCreate
              exchange). User-owned tokens (\`org_binding: user\`) honor

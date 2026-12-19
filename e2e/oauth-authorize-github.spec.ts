@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import type { APIRequestContext } from '@playwright/test'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 import { completeUsernameChoice } from './complete-username-choice.ts'
@@ -6,7 +7,10 @@ import {
 	clearAuthRateLimitsInE2eDatabase,
 	executeE2eD1Command,
 } from './d1-utils.ts'
-import { buildDeleteUserAndPersonalOrgSql } from '../tools/seed-sql.ts'
+import {
+	buildDeleteUserAndPersonalOrgSql,
+	seedStableUserIdFromEmail,
+} from '../tools/seed-sql.ts'
 
 const mockGithubEmail = 'mock-github-user@example.com'
 const callbackRedirectUri = 'https://example.com/oauth/callback'
@@ -64,6 +68,91 @@ function buildAuthorizePath(input: {
 	if (input.prompt) params.set('prompt', input.prompt)
 	return `/oauth/authorize?${params.toString()}`
 }
+
+test('OAuth consent and device approval offer profiles only in the selected organization', async ({
+	page,
+	request,
+	seedE2eUser,
+	login,
+	baseURL,
+}) => {
+	const suffix = randomBytes(5).toString('hex')
+	const user = await seedE2eUser({
+		email: `oauth-picker-${suffix}@example.com`,
+		username: `oauth-picker-${suffix}`,
+		password: 'oauth-picker-test-password',
+	})
+	const personId = seedStableUserIdFromEmail(user.email)
+	const team = `oauth-team-${suffix}`
+	const root = `oauth-root-${suffix}`
+	const leaf = `oauth-leaf-${suffix}`
+	executeE2eD1Command(`
+INSERT INTO orgs (id, slug, display_name, created_at, updated_at)
+VALUES ('${team}', '${team}', 'Automation Team', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+INSERT INTO org_memberships (org_id, user_id, role, created_at)
+VALUES ('${team}', '${personId}', 'owner', CURRENT_TIMESTAMP);
+INSERT INTO profiles (id, org_id, acting_user_id, parent_profile_id, name, depth, created_by_user_id, created_at, updated_at)
+VALUES
+  ('${root}', '${personId}', '${personId}', NULL, 'Automation', 1, '${personId}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+  ('${leaf}', '${personId}', '${personId}', '${root}', 'Release', 2, '${personId}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+`)
+	await login({ ...user, mode: 'login' })
+	const clientId = await registerPublicClient(request)
+	const authorizePath = buildAuthorizePath({
+		clientId,
+		verifier: createCodeVerifier(),
+		state: suffix,
+	})
+	const device = await request.post('/oauth/device_authorization', {
+		form: {
+			client_id: `${baseURL}/oauth/cli-client-metadata.json`,
+			scope: 'profile email',
+		},
+	})
+	expect(device.ok()).toBe(true)
+	const { user_code: userCode } = (await device.json()) as { user_code: string }
+	for (const [name, path] of [
+		['consent', authorizePath],
+		['device', `/device?user_code=${encodeURIComponent(userCode)}`],
+	] as const) {
+		await page.goto(path)
+		await waitForClientHydration(page)
+		const org = page.getByTestId('oauth-authorize-org')
+		const profile = page.getByRole('combobox', { name: 'Connect as' })
+		await org.selectOption(user.username)
+		await expect(profile).toHaveValue('')
+		await expect(profile.locator('option')).toHaveText([
+			'Full account (no profile)',
+			'Automation (0 grants, no expiry)',
+			'Release (0 grants, no expiry)',
+		])
+		await profile.selectOption(leaf)
+		await org.selectOption(team)
+		await expect(profile).toHaveCount(0)
+		await org.selectOption(user.username)
+		await expect(profile).toHaveValue('')
+		if (
+			process.env.KODY_PROFILE_SCREENSHOTS &&
+			existsSync(process.env.KODY_PROFILE_SCREENSHOTS)
+		) {
+			await profile.selectOption(leaf)
+			for (const mode of ['light', 'dark', 'mobile'] as const) {
+				await page.emulateMedia({
+					colorScheme: mode === 'dark' ? 'dark' : 'light',
+				})
+				await page.setViewportSize(
+					mode === 'mobile'
+						? { width: 390, height: 844 }
+						: { width: 1200, height: 900 },
+				)
+				await page.screenshot({
+					path: `${process.env.KODY_PROFILE_SCREENSHOTS}/oauth-profile-${name}-${mode}.png`,
+					fullPage: true,
+				})
+			}
+		}
+	}
+})
 
 test('GitHub sign-in from authorize returns with OAuth params intact', async ({
 	page,

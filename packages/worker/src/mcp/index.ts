@@ -31,6 +31,11 @@ import {
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { filePresenceClientForMcpName } from '#universal/file-presence-client.ts'
+import {
+	legacyMcpSessionBinding,
+	matchesLegacyMcpSessionBinding,
+	type LegacyMcpSessionBinding,
+} from './legacy-session-binding.ts'
 export type State = {
 	searchConversationIdsWithPreamble?: Array<string>
 	onboardingNoticeConversationIds?: Array<string>
@@ -171,6 +176,13 @@ class MCPBase extends McpAgent<Env, State, Props> {
 			runWithDynamicWorkerEvaluationBudget(
 				async () => await super.fetch(request),
 			),
+		)
+	}
+	async checkOAuthSessionBinding(current: LegacyMcpSessionBinding) {
+		const props = await this.ctx.storage.get<Props>('props')
+		return matchesLegacyMcpSessionBinding(
+			legacyMcpSessionBinding(props),
+			current,
 		)
 	}
 	requireDomain() {

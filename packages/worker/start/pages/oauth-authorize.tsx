@@ -96,6 +96,10 @@ import {
 } from './email-verification-prompt.tsx'
 import { AuthorizeOrgField } from './oauth-authorize-org-picker.tsx'
 import {
+	AuthorizeProfileField,
+	oauthConsentProfiles,
+} from './oauth-authorize-profile-picker.tsx'
+import {
 	OAuthAuthorizeConnectionHeader,
 	OAuthAuthorizeDisconnectFooter,
 	OAuthAuthorizeGuestConnected,
@@ -269,19 +273,31 @@ function renderOauthAuthorizeGrant(input: {
 	clientLabel: string
 	scopes: ReadonlyArray<string>
 	selectedOrgSlug: string | null
+	profileName: string | null
 }) {
 	return (
 		<section data-testid="oauth-authorize-grant" css={cardCss}>
 			<h2 css={sectionTitleCss}>
-				{oauthAuthorizeGrantHeading(input.selectedOrgSlug)}
+				{input.profileName
+					? `This agent connects as ${input.profileName}`
+					: oauthAuthorizeGrantHeading(input.selectedOrgSlug)}
 			</h2>
 			<p css={descriptionCss}>
-				Approving lets {input.clientLabel} use everything in this Kody
-				{input.selectedOrgSlug
-					? ` organization @${input.selectedOrgSlug}`
-					: ' account'}
-				: packages, memories, credentials, email, connected services, and
-				anything else your assistant can do.
+				{input.profileName ? (
+					<>
+						Approving limits {input.clientLabel} to what this profile and its
+						parents allow.
+					</>
+				) : (
+					<>
+						Approving lets {input.clientLabel} use everything in this Kody
+						{input.selectedOrgSlug
+							? ` organization @${input.selectedOrgSlug}`
+							: ' account'}
+						: packages, memories, credentials, email, connected services, and
+						anything else your assistant can do.
+					</>
+				)}
 			</p>
 			{input.scopes.length > 0 ? (
 				<details
@@ -394,6 +410,7 @@ export function OAuthAuthorizeRoute({
 	const [pickedOrgSlug, setPickedOrgSlug] = useState<
 		string | null | undefined
 	>()
+	const [pickedProfileId, setPickedProfileId] = useState('')
 	const requiredOrgSlug =
 		info && 'requiredOrgSlug' in info ? (info.requiredOrgSlug ?? null) : null
 	const displayedOrgSlug = requiredOrgSlug
@@ -401,6 +418,10 @@ export function OAuthAuthorizeRoute({
 		: pickedOrgSlug === undefined
 			? (info?.selectedOrgSlug ?? null)
 			: pickedOrgSlug
+	const profiles = oauthConsentProfiles(info?.orgs ?? [], displayedOrgSlug)
+	const selectedProfile = profiles.find(
+		(profile) => profile.id === pickedProfileId,
+	)
 	useResourceLifetime(() => {
 		mounted.current = true
 		function pageshow(event: PageTransitionEvent) {
@@ -649,6 +670,8 @@ export function OAuthAuthorizeRoute({
 				const formData = new FormData(form)
 				const org = String(formData.get('org') ?? '').trim()
 				if (org) body.set('org', org)
+				const profileId = String(formData.get('profile_id') ?? '').trim()
+				if (profileId) body.set('profile_id', profileId)
 				const email = String(formData.get('email') ?? '').trim()
 				const password = String(formData.get('password') ?? '')
 				if (email || password) {
@@ -901,6 +924,7 @@ export function OAuthAuthorizeRoute({
 						clientLabel,
 						scopes,
 						selectedOrgSlug: displayedOrgSlug,
+						profileName: selectedProfile?.name ?? null,
 					})
 				: null}
 			{isLoggedIn ? (
@@ -1057,8 +1081,18 @@ export function OAuthAuthorizeRoute({
 						selectedOrgSlug={displayedOrgSlug}
 						signedIn={isLoggedIn}
 						requiredOrgSlug={requiredOrgSlug}
-						onChange={setPickedOrgSlug}
+						onChange={(slug) => {
+							setPickedOrgSlug(slug)
+							setPickedProfileId('')
+						}}
 					/>
+					{isLoggedIn ? (
+						<AuthorizeProfileField
+							profiles={profiles}
+							profileId={selectedProfile?.id ?? ''}
+							onChange={setPickedProfileId}
+						/>
+					) : null}
 					<Honeypot />
 					{!isLoggedIn && isSessionReady ? (
 						<>

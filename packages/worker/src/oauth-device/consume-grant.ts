@@ -14,6 +14,7 @@ import { pruneUserClientOAuthGrants } from '#worker/oauth-grant-prune.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
 import { grantBindingFields } from '#worker/orgs/oauth-grant.ts'
 import { cliOAuthCallbackUrl } from '#worker/cli-client-metadata.ts'
+import { canApproveOAuthProfile } from '#worker/profiles/oauth-binding.ts'
 import { createServerPkcePair } from './device-grant.ts'
 import type { DeviceAuthorizationRow } from './store.ts'
 
@@ -61,6 +62,18 @@ export async function mintDeviceGrantTokens(input: {
 		throw new DeviceGrantMintError('The approving account is not available.')
 	}
 	const userId = personIdFromStored(user.stable_user_id)
+	if (
+		row.profile_id != null &&
+		!(await canApproveOAuthProfile(env.APP_DB, {
+			orgId: row.org_id,
+			personId: userId,
+			profileId: row.profile_id,
+		}))
+	) {
+		throw new DeviceGrantMintError(
+			'The selected profile is not active. Reconnect and choose an active profile.',
+		)
+	}
 	const email = user.email.trim().toLowerCase()
 	const helpers = (await resolveOAuthHelpers<GrantHelpers>(env, {
 		requestUrl: input.request.url,
@@ -72,6 +85,7 @@ export async function mintDeviceGrantTokens(input: {
 	const bindingFields = grantBindingFields({
 		orgId: row.org_id,
 		personId: userId,
+		profileId: row.profile_id,
 	})
 	const { redirectTo } = await helpers.completeAuthorization({
 		request: {

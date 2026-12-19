@@ -34,6 +34,8 @@ export async function mintCliToken(input: {
 	maxLifetimeSeconds: number
 	createdVia: 'cli-login' | 'cli-bootstrap'
 	parent?: ApiTokenMintParent
+	profileId?: string
+	profileMaxExpiresAt?: string | null
 	now?: Date
 }): Promise<ApiTokenSecretView> {
 	return mintApiToken({
@@ -51,6 +53,12 @@ export async function mintCliToken(input: {
 		maxLifetimeSeconds: input.maxLifetimeSeconds,
 		createdVia: input.createdVia,
 		...(input.parent ? { parent: input.parent } : {}),
+		...(input.profileId
+			? {
+					profileId: input.profileId,
+					profileMaxExpiresAt: input.profileMaxExpiresAt ?? null,
+				}
+			: {}),
 		...(input.now ? { now: input.now } : {}),
 	})
 }

@@ -56,6 +56,7 @@ import { readOrgSlugFromUrl } from '#universal/org-binding/url.ts'
 import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 import { grantHasRetiredConnectionProfile } from '#worker/orgs/oauth-grant.ts'
+import { resolveOAuthGrantProfile } from '#worker/profiles/oauth-binding.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
 import {
@@ -225,22 +226,29 @@ function createUnauthorizedResponse(
 	origin: string,
 	kind: McpUnauthorizedKind,
 	resourceSearch?: string,
+	description?: string,
 ) {
 	// Keep a JSON body in addition to WWW-Authenticate. Some remote MCP clients
 	// (notably Gemini custom connected apps) treat an empty 401 as a hard
 	// connectivity failure and never start OAuth discovery / DCR. The library's
 	// missing-bearer challenge is empty-bodied, so origin-handler short-circuits
 	// that case through this helper before OAuthProvider runs.
-	return Response.json(createUnauthorizedBody(kind), {
-		status: 401,
-		headers: {
-			'WWW-Authenticate': buildWwwAuthenticateHeader(
-				origin,
-				kind,
-				resourceSearch,
-			),
+	return Response.json(
+		{
+			...createUnauthorizedBody(kind),
+			...(description ? { error_description: description } : {}),
 		},
-	})
+		{
+			status: 401,
+			headers: {
+				'WWW-Authenticate': buildWwwAuthenticateHeader(
+					origin,
+					kind,
+					resourceSearch,
+				),
+			},
+		},
+	)
 }
 
 export function createMcpMissingCredentialResponse(
@@ -653,6 +661,20 @@ export async function handleMcpRequest({
 			createUnauthorizedResponse(origin, 'invalid_token', resourceSearch),
 		)
 	}
+	const profile = await resolveOAuthGrantProfile(env.APP_DB, {
+		orgId: orgBinding.org.id,
+		personId: mcpUser.userId,
+		grantProps,
+	})
+	if (profile && 'error' in profile) {
+		await recordRejection('denied', mcpUser.email)
+		return createUnauthorizedResponse(
+			origin,
+			'invalid_token',
+			resourceSearch,
+			profile.error,
+		)
+	}
 	// Lane classification: 2025-era ("legacy") requests keep the sessionful
 	// Durable Object McpAgent lane; 2026-07-28 envelope requests are served
 	// by the stateless SDK v2 lane. Every authenticated request records a
@@ -668,6 +690,7 @@ export async function handleMcpRequest({
 		oauthClientId: tokenSummary.grant.clientId,
 		clientKind: filePresenceClientForMcpName(classification.clientName),
 		orgBinding,
+		...profile,
 	})
 	context.props = toMcpCallerContextWire(callerContext)
 	recordMcpProtocolEvent(env, {

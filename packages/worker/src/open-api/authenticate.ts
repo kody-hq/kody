@@ -52,6 +52,7 @@ import {
 	recordClientVersion,
 } from '#worker/usage/client-version-telemetry.ts'
 import { grantHasRetiredConnectionProfile } from '#worker/orgs/oauth-grant.ts'
+import { resolveOAuthGrantProfile } from '#worker/profiles/oauth-binding.ts'
 import {
 	ecpRunHeader,
 	ecpSignatureHeader,
@@ -214,6 +215,20 @@ async function authenticateWithApiToken(input: {
 		now,
 	})
 	if (!authentication.ok) {
+		const record = authentication.record
+		if (record?.created_via === 'cli-login' && record.profile_id) {
+			const profile = await resolveOAuthGrantProfile(input.env.APP_DB, {
+				orgId: record.org_id,
+				personId: record.user_id,
+				grantProps: { profileId: record.profile_id },
+			})
+			if (profile && 'error' in profile)
+				throw unauthorized(
+					profile.error,
+					true,
+					ownerIdFromStored(record.user_id),
+				)
+		}
 		throw unauthorized(
 			describeFailure(authentication.reason),
 			true,
@@ -297,14 +312,31 @@ async function authenticateWithApiToken(input: {
 			personalOrgIdForPerson(authContext.user),
 		)
 	}
-	const profileChain = record.profile_id
-		? (
-				await loadProfileChain(input.env.APP_DB, {
+	const cliProfile =
+		record.created_via === 'cli-login' && record.profile_id
+			? await resolveOAuthGrantProfile(input.env.APP_DB, {
 					orgId: orgBinding.org.id,
-					profileId: record.profile_id,
+					personId: authContext.user.userId,
+					grantProps: { profileId: record.profile_id },
 				})
-			).map((row) => row.id)
-		: null
+			: null
+	if (cliProfile && 'error' in cliProfile) {
+		throw unauthorized(
+			cliProfile.error,
+			true,
+			personalOrgIdForPerson(authContext.user),
+		)
+	}
+	const profileChain =
+		cliProfile?.profileChain ??
+		(record.profile_id
+			? (
+					await loadProfileChain(input.env.APP_DB, {
+						orgId: orgBinding.org.id,
+						profileId: record.profile_id,
+					})
+				).map((row) => row.id)
+			: null)
 	const used = await recordApiTokenUse({
 		db: input.env.APP_DB,
 		record,
@@ -458,6 +490,23 @@ async function authenticateWithMcpOauth(input: {
 			personalOrgIdForPerson(authContext.user),
 		)
 	}
+	const profile = await resolveOAuthGrantProfile(input.env.APP_DB, {
+		orgId: orgBinding.org.id,
+		personId: authContext.user.userId,
+		grantProps: tokenSummary.grant.props,
+	})
+	if (profile && 'error' in profile) {
+		recordKnownTokenDenial(
+			input,
+			'cli_token_principal_denied',
+			authContext.user.email,
+		)
+		throw unauthorized(
+			profile.error,
+			true,
+			personalOrgIdForPerson(authContext.user),
+		)
+	}
 	return createApiInvocationContext({
 		env: input.env,
 		callerContext: {
@@ -468,6 +517,7 @@ async function authenticateWithMcpOauth(input: {
 				user: authContext.user,
 				oauthClientId: tokenSummary.grant.clientId,
 				orgBinding,
+				...profile,
 			}),
 			user: authContext.user,
 		},
