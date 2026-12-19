@@ -565,3 +565,67 @@ test.each([
 		expect(window.check({ nowMs: Date.now() }).cpuMsInWindow).toBe(5_001)
 	},
 )
+
+test('an explicit request time advances through a slow failed delete and a delayed refresh', async () => {
+	const t = 1_700_000_000_000
+	vi.useFakeTimers({ now: t })
+	consoleWarn.mockImplementation(() => {})
+	const meter = new CapabilityProxyCpuWindow()
+	const checks: Array<number> = []
+	const remote = createFakeUserMeter(
+		async (input) => meter.record(input),
+		async (input) => {
+			checks.push(input.nowMs)
+			return meter.check(input)
+		},
+	)
+	const { kv, store } = createFakeKv()
+	const orgId = 'org-one'
+	const key = capabilityProxyCpuBudgetKey(orgId)
+	const route = 'app_fetch' as const
+	const env = {
+		USER_METER: remote.namespace,
+		BUNDLE_ARTIFACTS_KV: kv,
+		CAPABILITY_PROXY_CPU_BUDGET_MODE: 'shadow',
+	}
+	const requestTime = t + 60_000
+	store.set(key, JSON.stringify({ retryAt: requestTime, cpuMsInWindow: 5_000 }))
+	vi.spyOn(kv, 'delete').mockImplementationOnce(async () => {
+		await vi.advanceTimersByTimeAsync(1_900)
+		await recordCapabilityProxyCpu({
+			orgId,
+			route,
+			env,
+			now: requestTime + 1_900,
+			event: { cpuTime: 5_001, wallTime: 6_000, outcome: 'ok' },
+		})
+		await vi.advanceTimersByTimeAsync(200)
+		throw new Error('temporary delete failure')
+	})
+	const pending: Array<Promise<unknown>> = []
+	await gateCapabilityProxyCpuBudget({
+		orgId,
+		route,
+		env,
+		now: requestTime,
+		waitUntil: (task) => pending.push(task),
+	})
+	expect(Date.now()).toBe(t + 2_100)
+	expect(pending).toHaveLength(1)
+	await vi.advanceTimersByTimeAsync(2_000)
+	await Promise.all(pending)
+	expect(consoleWarn).toHaveBeenCalledExactlyOnceWith(
+		'capability-proxy-cpu-budget-delete-failed',
+		expect.objectContaining({ orgId }),
+	)
+	expect(checks).toEqual([
+		requestTime,
+		requestTime + 2_100,
+		requestTime + 4_100,
+	])
+	expect(JSON.parse(store.get(key)!)).toMatchObject({
+		cpuMsInWindow: 5_001,
+		openedAt: requestTime + 4_100,
+	})
+	expect(remote.calls).toHaveLength(1)
+})

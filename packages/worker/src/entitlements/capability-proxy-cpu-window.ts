@@ -95,6 +95,9 @@ export class CapabilityProxyCpuWindow {
 		) {
 			return false
 		}
+		// A grant after expiry takes responsibility for any crossing the
+		// recovery held back. A failed delete cannot displace this writer.
+		this.recovery = undefined
 		this.lastCacheAttemptMs = now
 		return true
 	}
@@ -113,13 +116,13 @@ export class CapabilityProxyCpuWindow {
 		const status = this.summarize(nowMs, limitMs, windowMs)
 		const recovery = input.cacheRecovery
 		const now = Date.now()
-		if (this.recovery && now >= this.recovery.expiresAt) {
-			this.recovery = undefined
-		}
+		const holding = this.recovery && now < this.recovery.expiresAt
 		if (recovery === 'begin' && !status.exceeded) {
-			// Each overlapping delete needs its full hold. A lost completion
-			// cannot block writes past the last probe's deadline.
-			this.recovery ??= { id: crypto.randomUUID(), pending: 0, expiresAt: 0 }
+			// Expiry unblocks writers. Keep the old id until a new probe or
+			// writer takes over so a late failure can still arrange a refresh.
+			if (!this.recovery || !holding) {
+				this.recovery = { id: crypto.randomUUID(), pending: 0, expiresAt: 0 }
+			}
 			this.recovery.pending++
 			this.recovery.expiresAt = now + cacheWriteSpacingMs
 			status.cacheRecoveryId = this.recovery.id
@@ -127,22 +130,20 @@ export class CapabilityProxyCpuWindow {
 			// Use the live total and compete with ordinary samples for one write.
 			if (status.exceeded) status.cacheWriteReserved = this.reserveCacheWrite()
 		} else if (typeof recovery === 'object') {
-			if (this.recovery) {
-				if (this.recovery.id !== recovery.completed) return status
-				if (--this.recovery.pending > 0) return status
-				this.recovery = undefined
-			} else {
-				// A slow delete can erase a write made after the hold. Only
-				// restore if the delete finished after the last reservation.
-				// A delayed message alone must not undo a newer reservation.
-				if (
-					recovery.deletedAtMs === undefined ||
-					(this.lastCacheAttemptMs !== undefined &&
-						recovery.deletedAtMs <= this.lastCacheAttemptMs)
-				) {
-					return status
-				}
+			if (this.recovery?.id === recovery.completed) {
+				// After expiry do not wait for another possibly lost completion.
+				if (--this.recovery.pending > 0 && holding) return status
+			} else if (
+				holding ||
+				recovery.deletedAtMs === undefined ||
+				(this.lastCacheAttemptMs !== undefined &&
+					recovery.deletedAtMs <= this.lastCacheAttemptMs)
+			) {
+				// A superseded delete matters only if it succeeded after the
+				// new writer. It must never release an active recovery.
+				return status
 			}
+			this.recovery = undefined
 			// A slow delete can finish just after a crossing wrote the same
 			// key. Space the next attempt from this completion, even if that
 			// crossing has already aged out. Samples still count in the gap.

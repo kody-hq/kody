@@ -279,7 +279,8 @@ export async function gateCapabilityProxyCpuBudget(input: {
 }): Promise<void> {
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (!kv || !input.orgId) return
-	const now = input.now ?? Date.now()
+	const receivedAt = Date.now()
+	const now = input.now ?? receivedAt
 
 	const entry = await readDenyEntry({
 		kv,
@@ -355,7 +356,8 @@ export async function gateCapabilityProxyCpuBudget(input: {
 			let deletedAtMs: number | undefined
 			try {
 				await kv.delete(capabilityProxyCpuBudgetKey(input.orgId))
-				deletedAtMs = input.now ?? Date.now()
+				// Compare the actual completion with the meter's receipt clock.
+				deletedAtMs = Date.now()
 				// A slow delete may also have removed a newer local writer's entry.
 				if (lastKvWriteRetryAt.delete(input.orgId)) {
 					isolateState.delete(input.orgId)
@@ -369,9 +371,10 @@ export async function gateCapabilityProxyCpuBudget(input: {
 			}
 			const completed = status.cacheRecoveryId
 			if (completed) {
-				// Report the deletion immediately. Only the last overlapping
-				// cleanup schedules a recheck. Never sleep on the API request.
-				const restore = check(input.now ?? Date.now(), {
+				// Report completion immediately and keep the delay off the API path.
+				// Advance explicit request times as the background work progresses.
+				const windowTime = () => now + (Date.now() - receivedAt)
+				const restore = check(windowTime(), {
 					completed,
 					deletedAtMs,
 				}).then(async ({ cacheRefreshAfterMs }) => {
@@ -379,7 +382,7 @@ export async function gateCapabilityProxyCpuBudget(input: {
 					await new Promise((resolve) =>
 						setTimeout(resolve, cacheRefreshAfterMs),
 					)
-					const at = input.now ?? Date.now()
+					const at = windowTime()
 					if (!canWriteCapabilityProxyCpuBudgetCache(input.orgId, at)) return
 					const current = await check(at, 'refresh')
 					if (current.exceeded && current.cacheWriteReserved === true) {

@@ -250,3 +250,45 @@ test('a delayed refresh cannot spend a second reservation or revive expired CPU'
 	expect(refresh()).not.toHaveProperty('cacheWriteReserved')
 	expect(sample(5_000).cacheWriteReserved).toBe(true)
 })
+
+test.each([1, 2])(
+	'a failed delete after expiry still hands off a suppressed crossing with %i probe(s)',
+	(probes) => {
+		const t = 1_700_000_000_000
+		using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+		const meter = new CapabilityProxyCpuWindow()
+		const begin = () =>
+			meter.check({ nowMs: Date.now(), cacheRecovery: 'begin' }).cacheRecoveryId
+		const id = begin()
+		if (!id) throw new Error('Expected recovery id')
+		if (probes === 2) {
+			expect(begin()).toBe(id)
+			expect(
+				meter.check({
+					nowMs: t,
+					cacheRecovery: { completed: id, deletedAtMs: t },
+				}),
+			).not.toHaveProperty('cacheRefreshAfterMs')
+		}
+		clock.mockReturnValue(t + 1_900)
+		expect(
+			meter.record({ nowMs: Date.now(), cpuMs: 5_000, reserveCacheWrite: true })
+				.cacheWriteReserved,
+		).toBe(false)
+		clock.mockReturnValue(t + 2_000)
+		// An unrelated status read must not erase the pending handoff.
+		meter.check({ nowMs: Date.now() })
+		clock.mockReturnValue(t + 2_100)
+		const fail = () =>
+			meter.check({ nowMs: Date.now(), cacheRecovery: { completed: id } })
+		expect(fail()).toMatchObject({
+			cacheRefreshAfterMs: 2_000,
+			cpuMsInWindow: 5_000,
+		})
+		expect(fail()).not.toHaveProperty('cacheRefreshAfterMs')
+		clock.mockReturnValue(t + 4_100)
+		expect(
+			meter.check({ nowMs: Date.now(), cacheRecovery: 'refresh' }),
+		).toMatchObject({ cacheWriteReserved: true, cpuMsInWindow: 5_000 })
+	},
+)

@@ -106,11 +106,14 @@ after a new crossing. Once the interval ends, the background task checks the
 current rolling total and competes with ordinary samples for one reservation.
 The API response does not wait for this interval. Neither check adds CPU.
 
-If the hold expires, a delayed notification only schedules a refresh when the
-delete succeeded after the last reservation. Older versions rely on local checks
-alone during deployment. Meter eviction, clock skew, network delays, lost
-background work and KV visibility can affect this best-effort signal. These
-observations stay outside the customer CPU ledger.
+Once a hold expires, writers may reserve again. Until a new recovery or
+reservation takes over, the meter remembers one recovery ID. A late completion
+can still arrange a refresh for a crossing the hold suppressed, even when the
+delete failed. A superseded cleanup can trigger a refresh only if its delete
+succeeded after the last cache attempt and no newer hold is active. Older
+versions rely on local checks alone during deployment. Meter eviction, clock
+skew, network delays, lost background work and KV visibility can affect this
+best-effort signal. These observations stay outside the customer CPU ledger.
 
 Activating refusals or changing the customer policy requires a separate
 decision. The CLI retry path only applies to an explicit
