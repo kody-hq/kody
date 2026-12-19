@@ -1090,7 +1090,11 @@ export function OAuthAuthorizeRoute({
 						/>
 					) : null}
 					{workspaceAccess ? (
-						<Tabs activeTab={workspaceTab} onActiveTabChange={setWorkspaceMode}>
+						<Tabs
+							id="oauth-workspace-access"
+							activeTab={workspaceTab}
+							onActiveTabChange={setWorkspaceMode}
+						>
 							<input
 								type="hidden"
 								name="workspace_access"

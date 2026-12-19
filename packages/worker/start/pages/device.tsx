@@ -325,7 +325,11 @@ function ConsentCard(props: {
 						}}
 					/>
 				) : (
-					<Tabs activeTab={mode} onActiveTabChange={setMode}>
+					<Tabs
+						id="device-workspace-access"
+						activeTab={mode}
+						onActiveTabChange={setMode}
+					>
 						<TabList
 							aria-label="Workspace access"
 							css={{
