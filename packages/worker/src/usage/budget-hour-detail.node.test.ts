@@ -126,10 +126,25 @@ test('reject a newer, missing or reassigned sample even if the org total is unch
 	).toBeNull()
 })
 
-test('use recorded milliseconds for a tie within one second, never the alphabetical actor order', async () => {
-	const timed = await refine([point('bob', 10_100), ...details.slice(1)])
+test('reject a narrower time range even when every subject has the same hourly units', async () => {
+	// Moving Bob's first point past Alice would transfer her whole debit to him.
+	expect(
+		await refine([details[1]!, point('bob', 11_500), ...details.slice(2)]),
+	).toBeNull()
+	expect(
+		await refine([...details.slice(0, 2), point('bob', 29_005), details[3]!]),
+	).toBeNull()
+})
+
+test('retain the zero-CPU boundary and use recorded milliseconds to order a tie within one second', async () => {
+	const sameSecond = (at: number) => [
+		point('bob', 50, 0),
+		point('bob', at),
+		...details.slice(1),
+	]
+	const timed = await refine(sameSecond(10_100))
 	expect(replay(timed!)).toEqual(replay((await refine(details))!))
-	const ambiguous = await refine([point('bob', 10_700), ...details.slice(1)])
+	const ambiguous = await refine(sameSecond(10_700))
 	expect(replay(ambiguous!)).toEqual([])
 })
 

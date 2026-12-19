@@ -479,8 +479,9 @@ includes apply across the account. Worker ids stay in UserMeter and AE
    change, the first and last observed seconds establish the order of disjoint
    runs. For overlapping runs the sweep requests event times for just the
    ambiguous hours of that org and meter. Use `blob5` for finer order only
-   within the observed second. Each subject's units must match the original
-   hourly sample. This lookup cannot change usage or the wallet debit.
+   within the observed second. Each subject's units and first and last observed
+   seconds must match the original hourly sample. Zero-CPU events count toward
+   the time range. This lookup cannot change usage or the wallet debit.
 
    Within a fully paid period, actors share spend in proportion to sampled
    usage. If order remains ambiguous, detail exceeds 10,000 rows, or a revised

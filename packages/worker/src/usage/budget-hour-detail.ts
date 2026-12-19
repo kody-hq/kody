@@ -93,7 +93,13 @@ export async function refineBudgetHours(input: {
 
 	const remaining = new Map<
 		string,
-		{ units: number; firstMs: number; lastMs: number }
+		{
+			units: number
+			firstMs: number
+			lastMs: number
+			sawFirst: boolean
+			sawLast: boolean
+		}
 	>()
 	const result: Array<Unit> = []
 	for (const row of input.dailyUnits) {
@@ -108,6 +114,8 @@ export async function refineBudgetHours(input: {
 			units: (prior?.units ?? 0) + row.units,
 			firstMs: Math.min(prior?.firstMs ?? Infinity, row.firstMs ?? -Infinity),
 			lastMs: Math.max(prior?.lastMs ?? -Infinity, row.lastMs ?? Infinity),
+			sawFirst: false,
+			sawLast: false,
 		})
 	}
 	// Match each subject in each affected hour, even when the org's
@@ -139,17 +147,22 @@ export async function refineBudgetHours(input: {
 		const next = prior + units
 		cumulative.set(id, next)
 		detail.units = Math.round(next) - Math.round(prior)
-		if (!detail.units) continue
 		const left = remaining.get(id)
-		if (
-			!left ||
-			detail.units > left.units ||
-			observed < left.firstMs ||
-			observed + 999 > left.lastMs
-		)
-			return null
+		// A resample can preserve units while moving a subject across the
+		// funding boundary. Zero-CPU events count toward both time bounds.
+		if (left) {
+			if (observed < left.firstMs || observed + 999 > left.lastMs) return null
+			if (observed === left.firstMs) left.sawFirst = true
+			if (observed + 999 === left.lastMs) left.sawLast = true
+		}
+		if (!detail.units) continue
+		if (!left || detail.units > left.units) return null
 		left.units -= detail.units
 		result.push(detail)
 	}
-	return [...remaining.values()].every((row) => row.units === 0) ? result : null
+	return [...remaining.values()].every(
+		(row) => row.units === 0 && row.sawFirst && row.sawLast,
+	)
+		? result
+		: null
 }
