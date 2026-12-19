@@ -34,7 +34,7 @@ import { runWithInboundRequestSignal } from './inbound-request-signal.ts'
 import { buildKodyMcpServerInfo } from './kody-mcp-server-info.ts'
 import { detachedExecuteWorkLimitMs } from './execute-transport-budget.ts'
 import { registerMcpTasks } from './tasks/register-mcp-tasks.ts'
-import type { McpTaskPrincipal } from './tasks/store.ts'
+import type { McpTaskGrant } from './tasks/store.ts'
 
 /**
  * Serve one modern-era `/mcp` request. Called after `handleMcpRequest` has
@@ -50,7 +50,8 @@ export async function handleStatelessMcpRequest(input: {
 	parsedBody?: unknown
 	/** OAuth client the bearer grant was issued to (MCP Events principal). */
 	oauthClientId?: string | null
-	taskPrincipal?: McpTaskPrincipal
+	oauthGrantId?: string | null
+	taskGrant?: McpTaskGrant
 }): Promise<Response> {
 	const { request, env, ctx, callerContext } = input
 	const handler = createMcpHandler(
@@ -76,7 +77,8 @@ export async function handleStatelessMcpRequest(input: {
 				ctx,
 				request,
 				parsedBody: input.parsedBody,
-				...(input.taskPrincipal && { principal: input.taskPrincipal }),
+				callerContext,
+				...(input.taskGrant && { grant: input.taskGrant }),
 			})
 			await registerTools({
 				...createStatelessRegistrationAgent({
@@ -97,7 +99,9 @@ export async function handleStatelessMcpRequest(input: {
 				server,
 				env,
 				callerContext,
+				parsedBody: input.parsedBody,
 				oauthClientId: input.oauthClientId ?? null,
+				oauthGrantId: input.oauthGrantId ?? null,
 			})
 			return server
 		},

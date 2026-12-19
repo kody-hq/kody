@@ -83,6 +83,14 @@ export const mcpCallerContextSchema = object({
 	 */
 	oauthClientId: optional(nullable(string())),
 	orgAccessMode: optional(enum_(['all', 'selected', 'single'])),
+	orgRouting: optional(
+		object({
+			mode: enum_(['all', 'selected']),
+			orgIds: optional(array(string())),
+			version: optional(number()),
+			pinnedSlug: optional(string()),
+		}),
+	),
 	/** Recognized client identifier for display only. */
 	clientKind: optional(string()),
 	/**
@@ -142,6 +150,7 @@ export type McpCallerContextWire = Omit<
 	| 'profileChain'
 	| 'oauthClientId'
 	| 'orgAccessMode'
+	| 'orgRouting'
 	| 'clientKind'
 	| 'orgBinding'
 	| 'resourceEventDepth'
@@ -151,6 +160,12 @@ export type McpCallerContextWire = Omit<
 	profileChain?: ReadonlyArray<string> | null
 	oauthClientId?: string | null
 	orgAccessMode?: McpCallerContextInferred['orgAccessMode']
+	orgRouting?: {
+		mode: 'all' | 'selected'
+		orgIds?: Array<string>
+		version?: number
+		pinnedSlug?: string
+	}
 	clientKind?: string
 	orgBinding?: McpOrgBinding | null
 	resourceEventDepth?: number | null
@@ -161,8 +176,8 @@ export type McpCallerContextWire = Omit<
  * call reads and writes, the acting person (if any), attribution, and the
  * credential. `createMcpCallerContext` and `parseMcpCallerContext` derive it
  * from `user` (plus the optional wire `orgBinding`) and the request source;
- * `request` itself is never serialized or read from serialized input. Null
- * only when there is no signed-in user.
+ * `request` itself is never serialized or read from serialized input. It is
+ * null for anonymous callers and for MCP callers before workspace resolution.
  */
 export type McpCallerContext = McpCallerContextWire & {
 	request: RequestContext | null

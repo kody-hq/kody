@@ -689,6 +689,13 @@ resolution. Other traffic can still share an isolate.
    retries. Incomplete walks report the last checkpoint. Raw `returnedBytes`
    measures bytes handed to the response code. These fields do not measure
    network transfer or peak heap.
+5. Compare the native Artifacts phases with the Git fallback. `treeReads` counts
+   directory calls including retries. `blobs` and `blobBytes` count returned
+   objects and their reported sizes, even if the selected file was too large or
+   a media preview skipped decoding. `listedPaths` is the number of paths in the
+   view. A workspace file preview can omit unrelated paths. Check for a
+   successful result before treating a small count as an improvement. Earlier
+   releases omit these fields.
 
 Use stable workload and outcome categories for aggregate charts. Keep request
 and isolate labels in short-lived operational logs. Never attach names, paths,

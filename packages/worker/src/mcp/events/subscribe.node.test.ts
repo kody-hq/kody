@@ -14,7 +14,11 @@ import {
 	type McpEventsPrincipal,
 	type McpEventsSubscribeParams,
 } from './subscribe.ts'
-import { getMcpEventSubscription } from './subscriptions-repo.ts'
+import {
+	buildMcpEventSubscriptionId,
+	getMcpEventSubscription,
+	upsertMcpEventSubscription,
+} from './subscriptions-repo.ts'
 import { unsubscribeMcpEvent } from './unsubscribe.ts'
 
 const mocks = vi.hoisted(() => ({ listMcpEventSources: vi.fn() }))
@@ -84,6 +88,7 @@ function createPrincipal(
 	const principal: McpEventsPrincipal = {
 		env,
 		oauthClientId: overrides.oauthClientId ?? 'client-a',
+		oauthGrantId: 'grant-a',
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://kody.example.com',
@@ -507,3 +512,74 @@ test('unsubscribe deletes by key and is idempotent', async () => {
 		}),
 	).resolves.toEqual({})
 })
+
+test('subscriptions with identical callback keys are independent across OAuth grants', async () => {
+	const { env, principal, sqlite } = createPrincipal()
+	const otherGrant = { ...principal, oauthGrantId: 'grant-b' }
+	const first = await subscribeMcpEvent(principal, params(), now)
+	const second = await subscribeMcpEvent(otherGrant, params(), now)
+	expect(second.id).not.toBe(first.id)
+	await unsubscribeMcpEvent(principal, {
+		name: topic,
+		delivery: { mode: 'webhook', url: callbackUrl },
+	})
+	expect(
+		sqlite
+			.prepare('SELECT id, oauth_grant_id FROM mcp_event_subscriptions')
+			.all(),
+	).toEqual([{ id: second.id, oauth_grant_id: 'grant-b' }])
+	expect(
+		await getMcpEventSubscription({
+			db: env.APP_DB,
+			userId: ownerIdFromStored('user-1'),
+			id: first.id,
+		}),
+	).toBeNull()
+})
+
+test.each([false, true])(
+	'legacy subscriptions can be unsubscribed with refresh=%s',
+	async (refresh) => {
+		const { env, principal, sqlite } = createPrincipal()
+		const key = {
+			userId: ownerIdFromStored('user-1'),
+			oauthClientId: principal.oauthClientId,
+			eventName: topic,
+			arguments: {},
+			callbackUrl,
+		}
+		const id = await buildMcpEventSubscriptionId(key)
+		await upsertMcpEventSubscription({
+			db: env.APP_DB,
+			env,
+			id,
+			key,
+			secret,
+			now,
+			existing: null,
+			refreshBefore: new Date(now.getTime() + 60_000),
+			verifiedAt: now.toISOString(),
+		})
+		const unsubscribe = (caller: McpEventsPrincipal) =>
+			unsubscribeMcpEvent(caller, {
+				name: topic,
+				delivery: { mode: 'webhook', url: callbackUrl },
+			})
+		if (refresh) {
+			await expect(
+				subscribeMcpEvent(principal, params(), now),
+			).resolves.toMatchObject({ id })
+			await unsubscribe({ ...principal, oauthGrantId: 'grant-b' })
+			expect(
+				sqlite
+					.prepare('SELECT id, oauth_grant_id FROM mcp_event_subscriptions')
+					.all(),
+			).toEqual([{ id, oauth_grant_id: principal.oauthGrantId }])
+			expect(callbackRequests).toHaveLength(0)
+		}
+		await unsubscribe(principal)
+		expect(
+			sqlite.prepare('SELECT id FROM mcp_event_subscriptions').all(),
+		).toEqual([])
+	},
+)

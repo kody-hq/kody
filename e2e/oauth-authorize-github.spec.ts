@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import type { APIRequestContext } from '@playwright/test'
+import type { APIRequestContext, Page } from '@playwright/test'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 import { completeUsernameChoice } from './complete-username-choice.ts'
 import {
@@ -34,11 +34,52 @@ ${buildDeleteUserAndPersonalOrgSql({
 	clearAuthRateLimitsInE2eDatabase()
 }
 
-async function registerPublicClient(request: APIRequestContext) {
+async function captureWorkspaceConsent(page: Page, name: string) {
+	const directory = process.env.KODY_PROFILE_SCREENSHOTS
+	if (!directory || !existsSync(directory)) return
+	for (const [theme, viewport] of [
+		['light', 'desktop'],
+		['dark', 'desktop'],
+		['light', 'mobile'],
+		['dark', 'mobile'],
+	] as const) {
+		await page.emulateMedia({ colorScheme: theme })
+		await page.setViewportSize(
+			viewport === 'mobile'
+				? { width: 390, height: 844 }
+				: { width: 1280, height: 800 },
+		)
+		await page.evaluate(() => window.scrollTo(0, 0))
+		if (name === 'connected-agents' && viewport === 'mobile')
+			await page
+				.getByTestId('connected-agent-group')
+				.first()
+				.evaluate((group) => {
+					group.style.scrollMarginBlockStart = '9rem'
+					group.scrollIntoView({ block: 'start', behavior: 'instant' })
+				})
+		await page.screenshot({
+			path: `${directory}/${name}-${theme}-${viewport}.png`,
+		})
+		if (
+			viewport === 'desktop' &&
+			name !== 'connected-agents' &&
+			name !== 'oauth-consent-all-expanded'
+		)
+			await expect(
+				page.getByRole('button', { name: /^Approve/ }),
+			).toBeInViewport({ ratio: 1 })
+	}
+}
+
+async function registerPublicClient(
+	request: APIRequestContext,
+	name = 'E2E GitHub Authorize Client',
+) {
 	const response = await request.post('/oauth/register', {
 		data: {
 			redirect_uris: [callbackRedirectUri],
-			client_name: 'E2E GitHub Authorize Client',
+			client_name: name,
 			token_endpoint_auth_method: 'none',
 			grant_types: ['authorization_code', 'refresh_token'],
 			response_types: ['code'],
@@ -69,7 +110,7 @@ function buildAuthorizePath(input: {
 	return `/oauth/authorize?${params.toString()}`
 }
 
-test('OAuth consent and device approval offer profiles only in the selected organization', async ({
+test('OAuth consent and device approval can search for profiles across workspaces', async ({
 	page,
 	request,
 	seedE2eUser,
@@ -86,18 +127,31 @@ test('OAuth consent and device approval offer profiles only in the selected orga
 	const team = `oauth-team-${suffix}`
 	const root = `oauth-root-${suffix}`
 	const leaf = `oauth-leaf-${suffix}`
+	const extras = Array.from({ length: 42 }, (_, index) => {
+		const number = String(index + 1).padStart(2, '0')
+		return {
+			slug: `demo-${number}-${suffix}`,
+			number,
+			dedicated: index >= 40 ? 1 : 0,
+			role: index % 2 ? 'member' : 'admin',
+		}
+	})
 	executeE2eD1Command(`
 INSERT INTO orgs (id, slug, display_name, created_at, updated_at)
 VALUES ('${team}', '${team}', 'Automation Team', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+INSERT INTO orgs (id, slug, display_name, require_dedicated_connection, created_at, updated_at)
+VALUES ${extras.map(({ slug, number, dedicated }) => `('${slug}', '${slug}', 'Demo workspace ${number}', ${dedicated}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`).join(', ')};
 INSERT INTO org_memberships (org_id, user_id, role, created_at)
-VALUES ('${team}', '${personId}', 'owner', CURRENT_TIMESTAMP);
+VALUES ('${team}', '${personId}', 'owner', CURRENT_TIMESTAMP),
+${extras.map(({ slug, role }) => `('${slug}', '${personId}', '${role}', CURRENT_TIMESTAMP)`).join(', ')};
 INSERT INTO profiles (id, org_id, acting_user_id, parent_profile_id, name, depth, created_by_user_id, created_at, updated_at)
 VALUES
   ('${root}', '${personId}', '${personId}', NULL, 'Automation', 1, '${personId}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-  ('${leaf}', '${personId}', '${personId}', '${root}', 'Release', 2, '${personId}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+  ('${leaf}', '${personId}', '${personId}', '${root}', 'Release', 2, '${personId}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+  ('oauth-team-profile-${suffix}', '${team}', '${personId}', NULL, 'Build', 1, '${personId}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 `)
 	await login({ ...user, mode: 'login' })
-	const clientId = await registerPublicClient(request)
+	const clientId = await registerPublicClient(request, 'Demo Agent')
 	const authorizePath = buildAuthorizePath({
 		clientId,
 		verifier: createCodeVerifier(),
@@ -117,48 +171,160 @@ VALUES
 	] as const) {
 		await page.goto(path)
 		await waitForClientHydration(page)
-		const org = page.getByTestId('oauth-authorize-org')
-		const profile = page.getByRole('combobox', { name: 'Connect as' })
-		if (name === 'device') {
+		const profiles = page.getByRole('radio')
+		await expect(
+			page.getByRole('tab', { name: 'All workspaces' }),
+		).toHaveAttribute('aria-selected', 'true')
+		await expect(profiles).toHaveCount(0)
+		const disclosure = page.getByText('42 workspaces included · 2 excluded', {
+			exact: true,
+		})
+		await expect(disclosure).toBeVisible()
+		await captureWorkspaceConsent(
+			page,
+			name === 'device' ? 'device-approval' : 'oauth-consent-all',
+		)
+		if (name === 'consent') {
+			await disclosure.click()
 			await expect(
-				page.getByRole('tab', { name: 'All workspaces' }),
-			).toHaveAttribute('aria-selected', 'true')
-			await expect(profile).toHaveCount(0)
-			await page.getByRole('tab', { name: 'Single workspace' }).click()
+				page
+					.getByRole('tabpanel', { name: 'All workspaces' })
+					.getByText('Demo workspace 42', { exact: true }),
+			).toBeVisible()
+			await captureWorkspaceConsent(page, 'oauth-consent-all-expanded')
+			await disclosure.click()
+			await page.getByRole('tab', { name: 'Specific workspaces' }).click()
+			await expect(page.getByRole('button', { name: 'Deny' })).toBeEnabled()
+			await expect(
+				page.getByRole('button', { name: /^Approve/ }),
+			).toBeDisabled()
+			const workspaceFilter = page.getByRole('searchbox', {
+				name: 'Filter workspaces',
+			})
+			await workspaceFilter.fill('Demo workspace')
+			for (const number of ['01', '02'])
+				await page
+					.getByRole('checkbox', {
+						name: new RegExp(`Demo workspace ${number}`),
+					})
+					.check()
+			const consentUrl = page.url()
+			await workspaceFilter.press('Enter')
+			await expect(page).toHaveURL(consentUrl)
+			await workspaceFilter.clear()
+			await workspaceFilter.blur()
+			await expect(
+				page.getByText('2 of 42 selected', { exact: true }),
+			).toBeVisible()
+			await captureWorkspaceConsent(page, 'oauth-specific-workspaces')
 		}
-		await org.selectOption(user.username)
-		await expect(profile).toHaveValue('')
-		await expect(profile.locator('option')).toHaveText([
-			'Full account (no profile)',
-			'Automation (0 grants, no expiry)',
-			'Release (0 grants, no expiry)',
-		])
-		await profile.selectOption(leaf)
-		await org.selectOption(team)
-		await expect(profile).toHaveCount(0)
-		await org.selectOption(user.username)
-		await expect(profile).toHaveValue('')
-		if (
-			process.env.KODY_PROFILE_SCREENSHOTS &&
-			existsSync(process.env.KODY_PROFILE_SCREENSHOTS)
-		) {
-			await profile.selectOption(leaf)
-			for (const mode of ['light', 'dark', 'mobile'] as const) {
-				await page.emulateMedia({
-					colorScheme: mode === 'dark' ? 'dark' : 'light',
-				})
-				await page.setViewportSize(
-					mode === 'mobile'
-						? { width: 390, height: 844 }
-						: { width: 1200, height: 900 },
-				)
-				await page.screenshot({
-					path: `${process.env.KODY_PROFILE_SCREENSHOTS}/oauth-profile-${name}-${mode}.png`,
-					fullPage: true,
-				})
-			}
-		}
+		await page.getByRole('tab', { name: 'Agent profile' }).click()
+		await expect(page.getByRole('button', { name: 'Deny' })).toBeEnabled()
+		await expect(page.getByRole('button', { name: /^Approve/ })).toBeDisabled()
+		await expect(profiles).toHaveCount(3)
+		const filter = page.getByRole('searchbox', {
+			name: 'Find an agent profile',
+		})
+		await filter.fill(team)
+		await expect(profiles).toHaveCount(1)
+		await expect(page.getByRole('radio', { name: /Build/ })).toBeVisible()
+		await filter.clear()
+		await page.getByRole('radio', { name: /Release/ }).check()
+		const approvalUrl = page.url()
+		await filter.press('Enter')
+		await expect(page).toHaveURL(approvalUrl)
+		await expect(page.locator('input[name="org"]')).toHaveValue(user.username)
+		if (name === 'consent')
+			await captureWorkspaceConsent(page, 'oauth-consent-profile')
 	}
+	const approved = await page.request.post(authorizePath, {
+		form: {
+			decision: 'approve',
+			workspace_access: 'single',
+			org: user.username,
+			profile_id: leaf,
+		},
+		headers: { Accept: 'application/json', Origin: baseURL! },
+	})
+	expect(approved.ok()).toBe(true)
+	await page.goto(`${authorizePath}&org=${team}`)
+	await waitForClientHydration(page)
+	await expect(page.getByRole('tab', { name: 'Full access' })).toHaveAttribute(
+		'aria-selected',
+		'true',
+	)
+	await expect(page.getByText('Locked by the connection link')).toBeVisible()
+	await captureWorkspaceConsent(page, 'oauth-consent-pinned')
+	for (const [mode, label] of [
+		['all', 'Demo All'],
+		['selected', 'Demo Selected'],
+	] as const) {
+		const form = new URLSearchParams({
+			decision: 'approve',
+			workspace_access: mode,
+		})
+		if (mode === 'selected') {
+			form.append('workspace_org', user.username)
+			form.append('workspace_org', team)
+		}
+		const approval = await page.request.post(
+			buildAuthorizePath({
+				clientId: await registerPublicClient(request, label),
+				verifier: createCodeVerifier(),
+				state: `${suffix}-${mode}`,
+			}),
+			{
+				data: form.toString(),
+				headers: {
+					Accept: 'application/json',
+					Origin: baseURL!,
+					'Content-Type': 'application/x-www-form-urlencoded',
+				},
+			},
+		)
+		expect(approval.ok()).toBe(true)
+		expect(
+			new URL((await approval.json()).redirectTo).searchParams.has('code'),
+		).toBe(true)
+	}
+	await page.goto('/account/agents')
+	await waitForClientHydration(page)
+	for (const [label, scope, profile] of [
+		['Demo Agent', `@${user.username} only`, 'Profile: Release'],
+		['Demo All', 'All workspaces', null],
+		['Demo Selected', 'Selected workspaces (2)', null],
+	] as const) {
+		const group = page.getByTestId('connected-agent-group').filter({
+			has: page.getByText(label, { exact: true }),
+		})
+		await group.locator('summary').click()
+		const connection = group.getByTestId('connected-agent-connection')
+		await expect(connection.getByText(scope, { exact: true })).toBeVisible()
+		await expect(connection.getByText(/^Profile:/)).toHaveText(
+			profile ? [profile] : [],
+		)
+		await expect(
+			connection.getByText(
+				/^(All workspaces|Selected workspaces \(\d+\)|@.+ only)$/,
+			),
+		).toHaveCount(1)
+		const revokeScope = profile ? '' : ' from all workspaces'
+		const revoke = connection.getByRole('button', {
+			name: `Revoke ${label}${revokeScope}`,
+		})
+		await expect(revoke.locator('[data-active]')).toHaveText(
+			`Revoke${revokeScope}`,
+		)
+		await revoke.click()
+		const confirm = connection.getByRole('button', {
+			name: `Confirm revoke ${label}${revokeScope}`,
+		})
+		await expect(confirm.locator('[data-active]')).toHaveText(
+			`Confirm revoke${revokeScope}`,
+		)
+		await confirm.blur()
+	}
+	await captureWorkspaceConsent(page, 'connected-agents')
 })
 
 test('GitHub sign-in from authorize returns with OAuth params intact', async ({

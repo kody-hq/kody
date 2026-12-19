@@ -54,6 +54,25 @@ export function connectedAgentProfileLabels(agent: ConnectedMcpAgent) {
 	})
 }
 
+export function connectedAgentScopeLabels(
+	agent: ConnectedMcpAgent,
+	orgSlug: string | null,
+) {
+	return [
+		...new Set(
+			(agent.grantScopes ?? []).map((scope) =>
+				scope.mode === 'all'
+					? 'All workspaces'
+					: scope.mode === 'selected'
+						? `Selected workspaces (${scope.count})`
+						: orgSlug
+							? `@${orgSlug} only`
+							: 'This workspace only',
+			),
+		),
+	]
+}
+
 export type ConnectedAgentGroup<
 	T extends ConnectedMcpAgent = ConnectedMcpAgent,
 > = {

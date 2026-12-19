@@ -139,6 +139,8 @@ type MockAccountRow = {
 }
 
 type MockDbOptions = {
+	guestAlias?: { guestId: string; personId: string }
+	mcpEventsEnabled?: boolean
 	// Default profile row fields; the row is absent when emailVerifiedAt is
 	// undefined.
 	emailVerifiedAt?: string | null
@@ -185,6 +187,14 @@ function createMockDb(options: MockDbOptions = {}) {
 				}
 			},
 			async run() {
+				if (
+					options.mcpEventsEnabled &&
+					normalized
+						.trimStart()
+						.startsWith('insert into feature_flag_exposure_rollups')
+				) {
+					return { meta: { changes: 1 } }
+				}
 				// Denials that resolve to a principal are recorded in the audit
 				// log on the way out.
 				if (normalized.startsWith('insert into audit_events')) {
@@ -205,6 +215,32 @@ function createMockDb(options: MockDbOptions = {}) {
 			async first() {
 				const boundStableUserId =
 					typeof boundParams[0] === 'string' ? boundParams[0] : null
+				if (normalized.includes('from guest_accounts')) {
+					const alias = options.guestAlias
+					return alias && alias.guestId === boundStableUserId
+						? {
+								claimed_into_person_id: alias.personId,
+								claimed_into_org_id: alias.personId,
+							}
+						: null
+				}
+				if (
+					options.mcpEventsEnabled &&
+					normalized.includes('from feature_flag_user_overrides')
+				) {
+					return { flag_key: 'mcp-events-extension', enabled: 1 }
+				}
+				if (
+					options.mcpEventsEnabled &&
+					normalized.includes('from feature_flags')
+				) {
+					return {
+						key: 'mcp-events-extension',
+						enabled: 1,
+						rollout_percent: 100,
+						audience: 'everyone',
+					}
+				}
 				const isProfileLookup =
 					normalized.includes('from users') &&
 					normalized.includes('where stable_user_id') &&
@@ -792,6 +828,37 @@ test('mcp request rejects unverified and unidentifiable accounts fail-closed', a
 	expect(fallbackUserSelects[0]).toContain('email_verified_at')
 	expect(fallbackUserSelects[0]).toContain('suspended_at')
 	expect(fallbackUserSelects[0]).toContain('password_changed_at')
+})
+
+test('a retained guest grant can discover Events after merging into an account', async () => {
+	const guestId = 'merged-guest'
+	const personId = 'guest-claimant'
+	const method = 'server/discover'
+	const response = await callMcp(
+		jsonRpcRequest(
+			{
+				jsonrpc: '2.0',
+				id: 1,
+				method,
+				params: {
+					_meta: {
+						'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+						'io.modelcontextprotocol/clientCapabilities': {},
+					},
+				},
+			},
+			{ 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': method },
+		),
+		tokenEnv(mcpToken({ userId: guestId, email: 'guest@guest.kody.invalid' }), {
+			accountByStableId: accountRow(51, 'claimant@example.com', personId),
+			guestAlias: { guestId, personId },
+			mcpEventsEnabled: true,
+		}),
+	)
+	expect(response.status).toBe(200)
+	expect(await response.json()).toMatchObject({
+		result: { capabilities: { events: {} } },
+	})
 })
 
 test.each([

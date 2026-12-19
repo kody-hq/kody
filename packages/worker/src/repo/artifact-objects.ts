@@ -120,7 +120,7 @@ export async function isArtifactAncestor(
 const maxTreeDepth = 256
 
 export async function* artifactTreeEntries(
-	objects: ArtifactObjectReader,
+	objects: Pick<ArtifactObjectReader, 'readTree'>,
 	commit: ArtifactsCommitMetadata,
 	options: { directory?: string; recursive?: boolean } = {},
 ) {
@@ -144,7 +144,7 @@ export async function* artifactTreeEntries(
 }
 
 function readKnownArtifactTree(
-	objects: ArtifactObjectReader,
+	objects: Pick<ArtifactObjectReader, 'readTree'>,
 	hash: string,
 	recursive: boolean,
 	depth: number,
@@ -183,7 +183,7 @@ function readKnownArtifactTree(
 const listingTreeConcurrency = 6
 
 export async function* artifactListingEntries(
-	objects: ArtifactObjectReader,
+	objects: Pick<ArtifactObjectReader, 'readTree'>,
 	commit: ArtifactsCommitMetadata,
 ): AsyncGenerator<ArtifactTreeItem> {
 	const pending = [{ hash: commit.treeHash, directory: '', depth: 0 }]
@@ -213,7 +213,7 @@ export async function* artifactListingEntries(
 }
 
 async function* walkArtifactTree(
-	objects: ArtifactObjectReader,
+	objects: Pick<ArtifactObjectReader, 'readTree'>,
 	hash: string,
 	directory: string,
 	recursive: boolean,

@@ -1,3 +1,5 @@
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { startRepoRead } from '#worker/usage/workload-trace.ts'
 import type git from 'isomorphic-git'
 import { expect, test, vi } from 'vitest'
 import type * as Artifacts from './artifacts.ts'
@@ -1035,4 +1037,52 @@ test('native explorer still reads SVG, text, and unknown binary formats for clas
 			}),
 		})
 	}
+})
+
+test('native counters match calls including a selected blob rejected after its size is known', async () => {
+	const fixture = createNativeArtifactsFixture([
+		{ path: 'deep/path/small.txt', data: 'selected' },
+		{ path: 'big.txt', data: 'too many bytes', omitSize: true },
+		{ path: 'README.md', data: '# Hello' },
+	])
+	mocks.resolveExistingArtifactSourceRepo.mockResolvedValue(fixture.repo)
+	const trace = startRepoRead(
+		new Request('https://example.com'),
+		ownerIdFromStored('a'.repeat(64)),
+		'repo_raw',
+	)
+	const treeCalls = vi.spyOn(trace, 'treeRead')
+	const blobs = vi.spyOn(trace, 'blob')
+	const options = {
+		env: {} as Env,
+		repoId: 'repo-1',
+		commit: treeCommit,
+		trace,
+	}
+	const preview = await readNativeArtifactFilesViewAtCommit({
+		...options,
+		selectedPath: 'deep/path/small.txt',
+		filePreviewOnly: true,
+	})
+	expect(preview).toMatchObject({
+		kind: 'ok',
+		view: { paths: ['deep/path/small.txt'] },
+	})
+	const raw = await readNativeArtifactRawFileAtCommit({
+		...options,
+		filePath: 'big.txt',
+		maxBytes: 10,
+	})
+	expect(raw.kind).toBe('too-large')
+	const readme = await readNativeArtifactRootReadmeAtCommit(options)
+	expect(readme).toMatchObject({ kind: 'ok', content: '# Hello' })
+	const full = await readNativeArtifactFilesViewAtCommit({
+		...options,
+		selectedPath: '',
+	})
+	expect(full).toMatchObject({ kind: 'ok', view: { kind: 'directory' } })
+	expect(treeCalls).toHaveBeenCalledTimes(fixture.stats().readTreeCalls)
+	expect(treeCalls).toHaveBeenCalledTimes(8)
+	expect(blobs.mock.calls.map(([bytes]) => bytes)).toEqual([8, 14, 7, 7])
+	expect(fixture.stats()).toMatchObject({ disposeCalls: 4, blobBytesRead: 36 })
 })

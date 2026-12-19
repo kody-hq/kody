@@ -6,8 +6,12 @@ import {
 } from '@modelcontextprotocol/server'
 import { expect, test, vi } from 'vitest'
 import { z } from 'zod'
+import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { resolveMcpCallWorkspace } from '../call-workspace.ts'
+import { createMcpCallerContext } from '../context.ts'
 import type { McpRegistrationAgent } from '../mcp-registration-agent.ts'
 import { handleStatelessMcpRequest } from '../stateless-lane.ts'
 import { mcpTasksExtensionId } from './register-mcp-tasks.ts'
@@ -32,6 +36,7 @@ const results = vi.hoisted(() => ({
 		structuredContent: { conversationId: 'conversation', inProgress: true },
 	},
 	calls: 0,
+	executeCaller: {} as unknown,
 	finish: async () => {},
 	terminate: async () => {},
 }))
@@ -83,7 +88,9 @@ vi.mock('../register-tools.ts', () => ({
 				if (args.invalid)
 					return { content: [], structuredContent: { undeclared: 'invalid' } }
 				if (!args.slow) return results.final
-				await agent.startExecuteTask?.({} as never)
+				await agent.startExecuteTask?.({
+					invocation: { callerContext: results.executeCaller },
+				} as never)
 				return results.follow
 			},
 		)
@@ -106,6 +113,7 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 	)
 	const db = createD1FromSqlite(sqlite)
 	const scope = { userId: 'user', clientId: 'client', orgId: 'org' }
+	results.executeCaller = { request: { org: { id: scope.orgId } } }
 	const grants = new Set(['grant:user:grant', 'grant:user:other'])
 	const kv = { get: async (key: string) => (grants.has(key) ? '{}' : null) }
 	const work: Array<Promise<unknown>> = []
@@ -157,10 +165,14 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 					work.push(promise)
 				},
 			} as unknown as ExecutionContext,
-			callerContext: {} as Parameters<
+			callerContext: results.executeCaller as Parameters<
 				typeof handleStatelessMcpRequest
 			>[0]['callerContext'],
-			taskPrincipal: { ...scope, grantId: options.grant ?? 'grant' },
+			taskGrant: {
+				userId: scope.userId,
+				clientId: scope.clientId,
+				grantId: options.grant ?? 'grant',
+			},
 		})
 		const wire = await reply.text()
 		return JSON.parse(
@@ -311,4 +323,115 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 			{ type: 'text', text: 'The issuing MCP grant is no longer available.' },
 		],
 	})
+})
+
+test('ambiguous Tasks use the execute workspace and check live access on poll and cancel', async () => {
+	const { sqlite, userId, env } = await createOpenApiTestHarness()
+	sqlite.exec(`
+		INSERT INTO orgs (id, slug, created_at, updated_at)
+		VALUES ('task-team', 'task-team', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+		INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
+		VALUES ('mcp-tasks', 1, 1);
+	`)
+	sqlite
+		.prepare(`
+		INSERT INTO org_memberships (org_id, user_id, role, created_at)
+		VALUES ('task-team', ?, 'member', CURRENT_TIMESTAMP)
+	`)
+		.run(userId)
+	const callerContext = createMcpCallerContext({
+		baseUrl: 'http://localhost',
+		source: { kind: 'mcp-oauth' },
+		user: {
+			userId: personIdFromStored(userId),
+			email: 'api-user@example.com',
+			displayName: 'API User',
+		},
+		orgRouting: { mode: 'all' },
+	})
+	const taskEnv = {
+		...env,
+		OAUTH_KV: {
+			get: async (key: string) =>
+				key === `grant:${userId}:grant` ? '{}' : null,
+		},
+	} as unknown as Env
+	expect(callerContext.request).toBeNull()
+	results.executeCaller = await resolveMcpCallWorkspace(
+		taskEnv,
+		callerContext,
+		'task-team',
+	)
+	async function rpc(
+		method: string,
+		params: Record<string, unknown> = {},
+		name?: string,
+	) {
+		const body = {
+			jsonrpc: '2.0',
+			id: 1,
+			method,
+			params: {
+				...params,
+				_meta: {
+					[PROTOCOL_VERSION_META_KEY]: '2026-07-28',
+					[CLIENT_CAPABILITIES_META_KEY]: {
+						extensions: { [mcpTasksExtensionId]: {} },
+					},
+				},
+			},
+		}
+		const reply = await handleStatelessMcpRequest({
+			request: new Request('http://localhost/mcp', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					Accept: 'application/json, text/event-stream',
+					'Mcp-Method': method,
+					'Mcp-Protocol-Version': '2026-07-28',
+					...(name && { 'Mcp-Name': name }),
+				},
+				body: JSON.stringify(body),
+			}),
+			parsedBody: body,
+			env: taskEnv,
+			ctx: { waitUntil() {} } as unknown as ExecutionContext,
+			callerContext,
+			taskGrant: { grantId: 'grant', userId, clientId: 'client' },
+		})
+		const wire = await reply.text()
+		return JSON.parse(
+			wire
+				.split('\n')
+				.find((line) => line.startsWith('data: '))
+				?.slice(6) ?? wire,
+		)
+	}
+	expect(
+		(await rpc('server/discover')).result.capabilities.extensions,
+	).toMatchObject({ [mcpTasksExtensionId]: {} })
+	const { result: issued } = await rpc(
+		'tools/call',
+		{ name: 'execute', arguments: { slow: true } },
+		'execute',
+	)
+	expect(issued).toMatchObject({ resultType: 'task', status: 'working' })
+	const { taskId } = issued
+	expect(
+		sqlite
+			.prepare('SELECT org_id FROM mcp_tasks WHERE task_id = ?')
+			.get(taskId),
+	).toMatchObject({ org_id: 'task-team' })
+	expect((await rpc('tasks/get', { taskId }, taskId)).result).toMatchObject({
+		status: 'working',
+	})
+	sqlite.exec(
+		"UPDATE orgs SET require_dedicated_connection = 1 WHERE id = 'task-team'",
+	)
+	for (const method of ['tasks/get', 'tasks/cancel']) {
+		expect((await rpc(method, { taskId }, taskId)).error).toMatchObject({
+			code: -32602,
+			message: 'Invalid task ID',
+		})
+	}
 })

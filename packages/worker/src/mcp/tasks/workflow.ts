@@ -17,7 +17,9 @@ import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
 import { assertWithinEntitlement } from '#worker/entitlements/service.ts'
 import { oauthGrantExists } from '#worker/oauth-grants.ts'
+import { readEffectiveOrgAccess } from '#worker/orgs/oauth-org-access-lifecycle.ts'
 import { loadLiveOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import { resolveCallOrg } from '#worker/orgs/resolve-call-org.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { terminalWorkflowStatusValues } from '#worker/package-runtime/workflow-statuses.ts'
 import {
@@ -357,6 +359,29 @@ export async function dispatchMcpTaskWorkflow(
 			env,
 			artifactRef(row),
 		)
+		const routing = invocation.callerContext.orgRouting
+		if (routing) {
+			const live = await runOnD1Primary(async () => {
+				const claim = await readEffectiveOrgAccess(env.APP_DB, task.user_id, {
+					orgAccess: routing,
+					orgAccessVersion: routing.version,
+				})
+				if (!claim) return false
+				const resolved = await resolveCallOrg({
+					db: env.APP_DB,
+					personId: task.user_id,
+					claim,
+					pinnedSlug: routing.pinnedSlug,
+					explicitOrg: binding.org.slug,
+				})
+				return (
+					'binding' in resolved &&
+					resolved.binding.org.id === binding.org.id &&
+					resolved.binding.role === binding.role
+				)
+			})
+			if (!live) throw new Error('MCP task authorization changed.')
+		}
 		const callerContext = createMcpCallerContext({
 			...invocation.callerContext,
 			source: { kind: 'mcp-oauth' },

@@ -38,6 +38,7 @@ type McpCallerContextWireInput = {
 	profileChain?: ReadonlyArray<string> | null
 	oauthClientId?: string | null
 	orgAccessMode?: McpCallerContextWire['orgAccessMode']
+	orgRouting?: McpCallerContextWire['orgRouting']
 	clientKind?: string
 	/**
 	 * DB-backed org membership when available. Persisted on the wire so
@@ -87,11 +88,13 @@ export function createMcpCallerContextWire(
 			? { oauthClientId: input.oauthClientId.trim() }
 			: {}),
 		...(input.orgAccessMode ? { orgAccessMode: input.orgAccessMode } : {}),
+		...(input.orgRouting ? { orgRouting: input.orgRouting } : {}),
 		...(isFilePresenceClient(input.clientKind)
 			? { clientKind: input.clientKind }
 			: {}),
 		orgBinding: normalizeWireOrgBinding(
-			input.orgBinding ?? getBackgroundTeamOrgBinding(input.user),
+			input.orgBinding ??
+				(input.orgRouting ? null : getBackgroundTeamOrgBinding(input.user)),
 		),
 		...(input.resourceEventDepth && input.resourceEventDepth > 0
 			? { resourceEventDepth: input.resourceEventDepth }
@@ -114,22 +117,23 @@ export function createMcpCallerContext(
 	const wire = createMcpCallerContextWire(input)
 	return {
 		...wire,
-		request: wire.user
-			? {
-					...deriveRequestContext({
-						user: wire.user,
-						source: input.source,
-						profileId: wire.profileId ?? null,
-						profileChain: wire.profileChain ?? null,
-						oauthClientId: wire.oauthClientId ?? null,
-						orgBinding: wire.orgBinding ?? undefined,
-						scopes: input.scopes ?? null,
-						profileOrgId: input.profileOrgId ?? null,
-						contextRunByOperator: input.contextRunByOperator === true,
-					}),
-					...(wire.clientKind ? { clientKind: wire.clientKind } : {}),
-				}
-			: null,
+		request:
+			wire.user && (!wire.orgRouting || wire.orgBinding)
+				? {
+						...deriveRequestContext({
+							user: wire.user,
+							source: input.source,
+							profileId: wire.profileId ?? null,
+							profileChain: wire.profileChain ?? null,
+							oauthClientId: wire.oauthClientId ?? null,
+							orgBinding: wire.orgBinding ?? undefined,
+							scopes: input.scopes ?? null,
+							profileOrgId: input.profileOrgId ?? null,
+							contextRunByOperator: input.contextRunByOperator === true,
+						}),
+						...(wire.clientKind ? { clientKind: wire.clientKind } : {}),
+					}
+				: null,
 	}
 }
 

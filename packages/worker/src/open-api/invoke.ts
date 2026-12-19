@@ -144,6 +144,14 @@ export function getApiOperation(operationId: string): ApiOperation {
 	return operation
 }
 
+export async function isAccountLevelMcpOperation(operationId: string) {
+	const operation = getApiOperation(operationId)
+	return (
+		operation.kind === 'capability' &&
+		(await resolveCapability(operation)).accountLevel === true
+	)
+}
+
 /**
  * Checks an operation's route permission. A native operation that narrows on
  * denial gets the caller's `missing_permission` denial back instead of a

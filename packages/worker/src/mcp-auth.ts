@@ -58,13 +58,13 @@ import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-
 import {
 	grantHasRetiredConnectionProfile,
 	readOrgAccessClaim,
+	readOrgAccessVersion,
 } from '#worker/orgs/oauth-grant.ts'
-import { readEffectiveOrgAccess } from '#worker/orgs/oauth-org-access-lifecycle.ts'
-import {
-	callOrgErrorMessages,
-	resolveCallOrg,
-} from '#worker/orgs/resolve-call-org.ts'
 import { resolveOAuthGrantProfile } from '#worker/profiles/oauth-binding.ts'
+import {
+	bindMcpSessionWorkspace,
+	mcpWorkspaceRejection,
+} from './mcp/call-workspace.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
 import {
 	allowReplicaReads,
@@ -628,22 +628,21 @@ export async function handleMcpRequest({
 	// the same way browser cookies die — hosts then refresh, the revoked grant
 	// fails, and they start a new OAuth flow.
 	let tokenCreatedAtMs = tokenSummary.createdAt * 1000
-	let taskGrantId =
-		!providerAuth && tokenSummary.userId === mcpUser.userId
-			? tokenSummary.grantId
-			: null
+	let oauthGrantId = providerAuth ? null : tokenSummary.grantId
 	if (providerTokenPromise) {
 		const unwrapped = unsettle(await providerTokenPromise)
 		if (unwrapped) {
 			tokenCreatedAtMs = unwrapped.createdAt * 1000
 			if (
 				unwrapped.grant.clientId === providerAuth?.clientId &&
-				unwrapped.userId === mcpUser.userId
+				unwrapped.userId === tokenSummary.userId
 			) {
-				taskGrantId = unwrapped.grantId
+				oauthGrantId = unwrapped.grantId
 			}
 		}
 	}
+	const taskGrantId =
+		tokenSummary.userId === mcpUser.userId ? oauthGrantId : null
 	if (
 		isCredentialInvalidatedByStoredPasswordChange({
 			issuedAtMs: tokenCreatedAtMs,
@@ -655,49 +654,20 @@ export async function handleMcpRequest({
 		return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
 	}
 
-	let { orgBinding } = authContext
+	const { orgBinding } = authContext
 	const stampedClaim = readOrgAccessClaim(grantProps)
 	if (!stampedClaim || grantHasRetiredConnectionProfile(grantProps)) {
 		evictMcpAuthCache(accessToken)
 		await recordRejection('denied', mcpUser.email)
 		return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
 	}
-	if (stampedClaim.mode !== 'single') {
-		const claim = await runOnD1Primary(() =>
-			readEffectiveOrgAccess(env.APP_DB, mcpUser.userId, grantProps),
-		)
-		if (!claim)
-			return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
-		const resolved = await runOnD1Primary(() =>
-			resolveCallOrg({
-				db: env.APP_DB,
-				personId: mcpUser.userId,
-				claim,
-				pinnedSlug: requestedOrgSlug,
-			}),
-		)
-		if ('code' in resolved) {
-			return withMcpCors(
-				request,
-				Response.json(
-					{
-						error: {
-							code: resolved.code,
-							message: callOrgErrorMessages[resolved.code],
-							...('orgs' in resolved
-								? { details: { orgs: resolved.orgs } }
-								: {}),
-						},
-					},
-					{ status: 400 },
-				),
-			)
-		}
-		orgBinding = resolved.binding
-	}
+	const version = readOrgAccessVersion(grantProps)
+	if (stampedClaim.mode === 'selected' && version === null)
+		return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
 	if (
-		!orgBinding ||
-		(requestedOrgSlug && requestedOrgSlug !== orgBinding.org.slug)
+		stampedClaim.mode === 'single' &&
+		(!orgBinding ||
+			(requestedOrgSlug && requestedOrgSlug !== orgBinding.org.slug))
 	) {
 		await recordRejection('denied', mcpUser.email)
 		return withMcpCors(
@@ -705,11 +675,14 @@ export async function handleMcpRequest({
 			createUnauthorizedResponse(origin, 'invalid_token', resourceSearch),
 		)
 	}
-	const profile = await resolveOAuthGrantProfile(env.APP_DB, {
-		orgId: orgBinding.org.id,
-		personId: mcpUser.userId,
-		grantProps,
-	})
+	const profile =
+		stampedClaim.mode === 'single' && orgBinding
+			? await resolveOAuthGrantProfile(env.APP_DB, {
+					orgId: orgBinding.org.id,
+					personId: mcpUser.userId,
+					grantProps,
+				})
+			: null
 	if (profile && 'error' in profile) {
 		await recordRejection('denied', mcpUser.email)
 		return createUnauthorizedResponse(
@@ -726,7 +699,7 @@ export async function handleMcpRequest({
 	// ./mcp/protocol-metrics.ts for the readout query.
 	// Remove when: MCP protocol metrics show no 2025-era lane traffic.
 	const classification = await classifyMcpProtocolRequest(request)
-	const callerContext = createMcpCallerContext({
+	const unboundCallerContext = createMcpCallerContext({
 		baseUrl: origin,
 		source: { kind: 'mcp-oauth' },
 		executionOrigin: 'interactive',
@@ -734,11 +707,35 @@ export async function handleMcpRequest({
 		oauthClientId: tokenSummary.grant.clientId,
 		orgAccessMode: stampedClaim.mode,
 		clientKind: filePresenceClientForMcpName(classification.clientName),
-		orgBinding,
+		orgBinding: stampedClaim.mode === 'single' ? orgBinding : null,
+		...(stampedClaim.mode !== 'single'
+			? {
+					orgRouting: {
+						mode: stampedClaim.mode,
+						...(stampedClaim.mode === 'selected'
+							? { orgIds: stampedClaim.orgIds, version: version ?? undefined }
+							: {}),
+						...(requestedOrgSlug ? { pinnedSlug: requestedOrgSlug } : {}),
+					},
+				}
+			: {}),
 		...profile,
 	})
+	const callerContext = await bindMcpSessionWorkspace(env, unboundCallerContext)
+	const workspaceRejection = await mcpWorkspaceRejection(
+		env,
+		callerContext,
+		classification.parsedBody,
+		async (operationId) =>
+			(await import('#worker/open-api/invoke.ts')).isAccountLevelMcpOperation(
+				operationId,
+			),
+	)
+	if (workspaceRejection) return withMcpCors(request, workspaceRejection)
 	context.props = toMcpCallerContextWire(callerContext)
-	markMcpWorkload(request, orgBinding.org.id, classification)
+	if (callerContext.request) {
+		markMcpWorkload(request, callerContext.request.org.id, classification)
+	}
 	recordMcpProtocolEvent(env, {
 		lane: classification.lane,
 		method: classification.method,
@@ -813,14 +810,12 @@ export async function handleMcpRequest({
 							ctx,
 							callerContext,
 							oauthClientId: inboundClientId || null,
-							...(taskGrantId &&
-							inboundClientId &&
-							callerContext.request?.org.id
+							oauthGrantId,
+							...(taskGrantId && inboundClientId
 								? {
-										taskPrincipal: {
+										taskGrant: {
 											grantId: taskGrantId,
 											userId: mcpUser.userId,
-											orgId: callerContext.request.org.id,
 											clientId: inboundClientId,
 										},
 									}

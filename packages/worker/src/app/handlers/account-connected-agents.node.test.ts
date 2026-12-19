@@ -325,7 +325,11 @@ test('connected agents API on a team org lists and revokes only agents approved 
 			clientId: 'client-b',
 			scope: ['profile'],
 			createdAt: 1_700_000_200,
-			metadata: { orgAccess: { mode: 'all' }, homeOrgId: personId },
+			metadata: {
+				orgAccess: { mode: 'selected', orgIds: [personId] },
+				orgAccessVersion: 0,
+				homeOrgId: personId,
+			},
 		},
 	]
 	const helpers = {
@@ -399,10 +403,6 @@ test('connected agents API on a team org lists and revokes only agents approved 
 	const team = await call()
 	expect(team.status).toBe(200)
 	expect(team.body.agents).toEqual([
-		expect.objectContaining({
-			clientId: 'client-b',
-			grantIds: ['grant-chatgpt'],
-		}),
 		expect.objectContaining({ clientId: 'client-a', grantIds: ['grant-team'] }),
 	])
 
@@ -438,12 +438,7 @@ test('connected agents API on a team org lists and revokes only agents approved 
 	expect(helpers.revokeGrant).toHaveBeenCalledTimes(1)
 	expect(helpers.revokeGrant).toHaveBeenCalledWith('grant-team', personId)
 	expect(revoked.body).toEqual({ ok: true })
-	expect((await call()).body.agents).toEqual([
-		expect.objectContaining({
-			clientId: 'client-b',
-			grantIds: ['grant-chatgpt'],
-		}),
-	])
+	expect((await call()).body.agents).toEqual([])
 	expect(
 		sqlite
 			.prepare(`SELECT id FROM mcp_event_subscriptions ORDER BY id`)
@@ -465,6 +460,75 @@ test('connected agents API on a team org lists and revokes only agents approved 
 	])
 
 	expect(helpers.revokeGrant).toHaveBeenCalledTimes(1)
+
+	grants.push({
+		id: 'grant-all',
+		clientId: 'client-a',
+		scope: ['profile'],
+		createdAt: 1_700_000_300,
+		metadata: { orgAccess: { mode: 'all' } },
+	})
+	grants.push({
+		id: 'grant-dedicated',
+		clientId: 'client-a',
+		scope: ['profile'],
+		createdAt: 1_700_000_400,
+		metadata: { orgAccess: { mode: 'single', orgId: 'org-dedicated' } },
+	})
+	sqlite.exec(`
+		INSERT INTO orgs (id, slug, require_dedicated_connection, created_at, updated_at)
+		VALUES ('org-dedicated', 'dedicated', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+	`)
+	sqlite
+		.prepare(`
+		INSERT INTO org_memberships (org_id, user_id, role, created_at)
+		VALUES ('org-dedicated', ?, 'owner', CURRENT_TIMESTAMP)
+	`)
+		.run(personId)
+	const insertSubscription = sqlite.prepare(`
+		INSERT INTO mcp_event_subscriptions (
+			id, user_id, oauth_client_id, oauth_grant_id, event_name, arguments_json,
+			callback_url, secret_encrypted, team_org_id
+		) VALUES (?, ?, 'client-a', ?, 'demo.ping', '{}', 'https://hooks.example.com/kody', 'x', ?)
+	`)
+	insertSubscription.run('sub_all_team', personId, 'grant-all', teamOrgId)
+	insertSubscription.run('sub_all_personal', personId, 'grant-all', null)
+	insertSubscription.run(
+		'sub_dedicated',
+		personId,
+		'grant-dedicated',
+		'org-dedicated',
+	)
+	insertSubscription.run(
+		'sub_legacy_dedicated',
+		personId,
+		null,
+		'org-dedicated',
+	)
+	signInTo(teamOrgId)
+	expect((await call({ intent: 'revoke', clientId: 'client-a' })).status).toBe(
+		200,
+	)
+	expect(helpers.revokeGrant).toHaveBeenLastCalledWith('grant-all', personId)
+	expect(
+		sqlite
+			.prepare('SELECT id FROM mcp_event_subscriptions ORDER BY id')
+			.all()
+			.map((row) => row['id']),
+	).toEqual([
+		'sub_a',
+		'sub_dedicated',
+		'sub_legacy_dedicated',
+		'sub_other_client',
+		'sub_other_person',
+		'sub_other_team',
+		'sub_retry',
+	])
+	signInTo(personId)
+	expect((await call()).body.agents?.map((agent) => agent.grantIds)).toEqual([
+		['grant-chatgpt'],
+		['grant-personal'],
+	])
 })
 
 test('disconnecting the last grant in a team cleans up personal subscriptions only on success', async () => {

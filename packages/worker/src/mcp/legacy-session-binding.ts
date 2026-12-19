@@ -2,6 +2,21 @@ import { parseMcpCallerContext, type McpServerProps } from './context.ts'
 
 export function legacyMcpSessionBinding(props: McpServerProps | undefined) {
 	if (!props?.user) return null
+	if (props.orgRouting) {
+		const { mode, orgIds, version, pinnedSlug } = props.orgRouting
+		return {
+			orgId: null,
+			personId: props.user.userId as string,
+			profileId: null,
+			routingKey: JSON.stringify([
+				props.oauthClientId,
+				mode,
+				orgIds,
+				version,
+				pinnedSlug,
+			]),
+		}
+	}
 	const { request } = parseMcpCallerContext(props, { kind: 'mcp-oauth' })
 	if (!request?.actor) return null
 	return {
@@ -22,7 +37,8 @@ export function matchesLegacyMcpSessionBinding(
 	return (
 		stored?.orgId === current.orgId &&
 		stored.personId === current.personId &&
-		stored.profileId === current.profileId
+		stored.profileId === current.profileId &&
+		stored.routingKey === current.routingKey
 	)
 }
 

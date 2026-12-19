@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
+import { Badge } from '../components/badge.tsx'
 import { publicAsset } from '../public-assets.ts'
 import { toast } from '#client/toast.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
@@ -30,6 +31,7 @@ import {
 import {
 	connectedAgentConnectionLabel,
 	connectedAgentProfileLabels,
+	connectedAgentScopeLabels,
 	groupConnectedAgents,
 } from '#universal/connected-mcp-agents.ts'
 import type {
@@ -213,6 +215,11 @@ export function useAccountConnectedAgents(
 													group.members.length > 1
 														? `${agent.label} (${connectionLabel})`
 														: agent.label
+												const revokeScope = agent.grantScopes?.some(
+													(scope) => scope.mode !== 'single',
+												)
+													? ' from all workspaces'
+													: ''
 												return (
 													<li
 														key={agent.clientId}
@@ -220,7 +227,13 @@ export function useAccountConnectedAgents(
 														data-client-id={agent.clientId}
 														css={connectionRowCss}
 													>
-														<span css={{ display: 'grid', gap: spacing.xs }}>
+														<span
+															css={{
+																display: 'grid',
+																gridTemplateColumns: 'minmax(0, 1fr)',
+																gap: spacing.xs,
+															}}
+														>
 															<code
 																title={agent.clientId}
 																css={{
@@ -231,16 +244,31 @@ export function useAccountConnectedAgents(
 															>
 																{connectionLabel}
 															</code>
-															{connectedAgentProfileLabels(agent).map(
-																(profile) => (
-																	<span
-																		key={profile}
-																		css={{ color: colors.textMuted }}
-																	>
-																		{profile}
-																	</span>
-																),
-															)}
+															<div
+																css={{
+																	display: 'flex',
+																	flexWrap: 'wrap',
+																	gap: spacing.xs,
+																}}
+															>
+																{connectedAgentScopeLabels(agent, orgSlug).map(
+																	(scope) => (
+																		<Badge key={scope} css={connectionBadgeCss}>
+																			{scope}
+																		</Badge>
+																	),
+																)}
+																{connectedAgentProfileLabels(agent).map(
+																	(profile) => (
+																		<Badge
+																			key={profile}
+																			css={connectionBadgeCss}
+																		>
+																			{profile}
+																		</Badge>
+																	),
+																)}
+															</div>
 															<span
 																css={{
 																	color: colors.textMuted,
@@ -270,11 +298,19 @@ export function useAccountConnectedAgents(
 															type="button"
 															aria-label={
 																revokeIsArmed
-																	? `Confirm revoke ${revokeName}`
-																	: `Revoke ${revokeName}`
+																	? `Confirm revoke ${revokeName}${revokeScope}`
+																	: `Revoke ${revokeName}${revokeScope}`
 															}
 															variant="danger"
-															css={dangerButtonCss}
+															css={[
+																dangerButtonCss,
+																revokeScope && {
+																	maxWidth: '10rem',
+																	'& > [data-swap-label]': {
+																		whiteSpace: 'normal',
+																	},
+																},
+															]}
 															onBlur={() => setRevokeArmed(null)}
 															onClick={() => {
 																if (revokeIsArmed) {
@@ -288,14 +324,14 @@ export function useAccountConnectedAgents(
 																data-active={revokeIsArmed ? undefined : true}
 																aria-hidden={revokeIsArmed ? 'true' : undefined}
 															>
-																Revoke
+																Revoke{revokeScope}
 															</span>
 															<span
 																data-swap-label
 																data-active={revokeIsArmed ? true : undefined}
 																aria-hidden={revokeIsArmed ? undefined : 'true'}
 															>
-																Confirm revoke
+																Confirm revoke{revokeScope}
 															</span>
 														</Button>
 													</li>
@@ -556,6 +592,12 @@ const connectionRowCss: CSSObject = {
 	alignItems: 'start',
 	gap: spacing.md,
 	paddingInlineStart: spacing.lg,
+}
+
+const connectionBadgeCss: CSSObject = {
+	maxWidth: '100%',
+	whiteSpace: 'normal',
+	overflowWrap: 'anywhere',
 }
 
 const tokenRowCss: CSSObject = {

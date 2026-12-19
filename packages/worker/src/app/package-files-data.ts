@@ -717,7 +717,9 @@ export async function loadPlainRepoFilesData(input: {
 	} else if (resolved.commit) {
 		let fallbackToGitTree = false
 		try {
+			trace.phase('native')
 			const nativeView = await readNativeArtifactFilesViewAtCommit({
+				trace,
 				env: input.env,
 				repoId: source.repo_id,
 				commit: resolved.commit,
@@ -772,7 +774,13 @@ export async function loadPlainRepoFilesData(input: {
 		})
 	}
 	trace.finish(
-		!view ? 'missing' : view.paths.length === 0 ? 'empty' : view.kind,
+		!view || !foundTree
+			? 'missing'
+			: view.paths.length === 0
+				? 'empty'
+				: view.kind,
+		undefined,
+		view?.paths.length,
 	)
 	if (!view) return null
 
@@ -1199,43 +1207,32 @@ async function loadOwnerPackageReadmeFromArtifactsHead(input: {
 			commit: resolved.commit,
 			pinnedCommit: liveCommit,
 		})
-		if (!loaded.found) {
-			const nativeReadme = await readNativeArtifactRootReadmeAtCommit({
-				env: input.env,
-				repoId: source.repo_id,
-				commit: resolved.commit,
-			})
-			if (nativeReadme.kind === 'ok') {
-				trace.finish(nativeReadme.content === null ? 'missing' : 'file')
-				return {
-					content: nativeReadme.content,
-					commit: resolved.commit,
-				}
-			}
-			if (nativeReadme.kind === 'not-found') {
-				trace.finish('missing')
-				return { content: null, commit: resolved.commit }
-			}
-			trace.phase('git')
-			const tree = await readArtifactTreeAtCommit({
+		let content: string | null
+		if (loaded.found) {
+			content = readmeFromFiles(loaded.files)
+		} else {
+			trace.phase('native')
+			const native = await readNativeArtifactRootReadmeAtCommit({
 				trace,
 				env: input.env,
 				repoId: source.repo_id,
 				commit: resolved.commit,
 			})
-			const content = tree ? readmeFromFiles(tree) : null
-			trace.finish(content === null ? 'missing' : 'file')
-			return {
-				content,
-				commit: resolved.commit,
+			if (native.kind === 'unavailable') {
+				trace.phase('git')
+				const tree = await readArtifactTreeAtCommit({
+					trace,
+					env: input.env,
+					repoId: source.repo_id,
+					commit: resolved.commit,
+				})
+				content = tree ? readmeFromFiles(tree) : null
+			} else {
+				content = native.kind === 'ok' ? native.content : null
 			}
 		}
-		const content = readmeFromFiles(loaded.files)
 		trace.finish(content === null ? 'missing' : 'file')
-		return {
-			content,
-			commit: resolved.commit,
-		}
+		return { content, commit: resolved.commit }
 	} catch (error) {
 		trace?.finish('error')
 		reportHandledError('load-owner-package-readme-from-artifacts-head', error)
@@ -1471,10 +1468,12 @@ async function loadPlainRepoFileRaw(input: {
 		commit: resolved.commit,
 		pinnedCommit: liveCommit,
 	})
+	let files = loaded.files
 	if (!loaded.found && resolved.commit) {
-		let fallbackToGitTree = false
 		try {
+			trace.phase('native')
 			const nativeRaw = await readNativeArtifactRawFileAtCommit({
+				trace,
 				env: input.env,
 				repoId: source.repo_id,
 				commit: resolved.commit,
@@ -1482,7 +1481,7 @@ async function loadPlainRepoFileRaw(input: {
 				maxBytes: maxPackageFilePreviewBytes,
 			})
 			if (nativeRaw.kind === 'ok') {
-				trace.raw('artifact_file')
+				trace.raw('native_blob')
 				trace.finish('file', nativeRaw.bytes.byteLength)
 				return {
 					kind: 'ok',
@@ -1503,49 +1502,31 @@ async function loadPlainRepoFileRaw(input: {
 				trace.finish('missing')
 				return { kind: 'not-found' }
 			}
-			fallbackToGitTree = true
 		} catch (error) {
-			trace.error()
-			trace.finish('missing')
+			trace.finish('error')
 			reportHandledError('load-plain-repo-file-raw-artifact-tree-read', error)
 			return { kind: 'not-found' }
 		}
-		if (fallbackToGitTree) {
-			let files = loaded.files
-			try {
-				trace.phase('git')
-				const tree = await readArtifactTreeAtCommit({
-					trace,
-					env: input.env,
-					repoId: source.repo_id,
-					commit: resolved.commit,
-				})
-				if (tree) files = tree
-			} catch (error) {
-				trace.error()
-				reportHandledError('load-plain-repo-file-raw-artifact-tree-read', error)
-				files = {}
-			}
-			const raw = await readPackageFileRawBytes({
+		// Only an unavailable native API or a non-canonical commit reaches Git.
+		try {
+			trace.phase('git')
+			const tree = await readArtifactTreeAtCommit({
 				trace,
 				env: input.env,
-				files,
-				filePath: input.selectedPath,
-				sourceRepoId: source.repo_id,
+				repoId: source.repo_id,
 				commit: resolved.commit,
 			})
-			if (raw.kind !== 'ok') {
-				trace.finish(raw.kind === 'too-large' ? 'too_large' : 'missing')
-				return raw
-			}
-			trace.finish('file', raw.bytes.byteLength)
-			return { ...raw, isPrivate: input.isPrivate }
+			if (tree) files = tree
+		} catch (error) {
+			trace.error()
+			reportHandledError('load-plain-repo-file-raw-artifact-tree-read', error)
+			files = {}
 		}
 	}
 	const raw = await readPackageFileRawBytes({
 		trace,
 		env: input.env,
-		files: loaded.files,
+		files,
 		filePath: input.selectedPath,
 		sourceRepoId: source.repo_id,
 		commit: resolved.commit,

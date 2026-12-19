@@ -123,8 +123,13 @@ import {
 	grantCoversConsent,
 	grantAccessAuditReason,
 	readGrantProfileId,
+	maxSelectedOrgs,
 } from '#worker/orgs/oauth-grant.ts'
-import { readEffectiveOrgAccess } from '#worker/orgs/oauth-org-access-lifecycle.ts'
+import {
+	readEffectiveOrgAccess,
+	readOrgAccessLifecycleVersion,
+} from '#worker/orgs/oauth-org-access-lifecycle.ts'
+import { normalizeOrgSlug } from '#universal/org-binding/url.ts'
 import {
 	parseScopedMcpResource,
 	readOrgSlugFromForm,
@@ -1296,7 +1301,10 @@ export async function loadOAuthAuthorizeData(
 	let orgs: Array<OAuthAuthorizeConsentOrg> = []
 	let selectedOrgSlug = requestedOrgSlug
 	const requiredOrgSlug = requestedOrgSlug
-	let cliWorkspaceAccess: { included: number; excluded: number } | undefined
+	let workspaceAccess: Extract<
+		OAuthAuthorizeLoaderData,
+		{ ok: true }
+	>['workspaceAccess']
 	if (!requireCredentials && authorizeSession.stableUserId) {
 		// Match approve: resolve `?org=` from the authorize URL and resource
 		// before auto-selecting. Fail closed when the client named an
@@ -1339,15 +1347,7 @@ export async function loadOAuthAuthorizeData(
 			authorizeSession.stableUserId,
 		)
 		selectedOrgSlug = consent.selectedOrgSlug
-		if (
-			allowsCliBrowserAllWorkspaces(
-				env,
-				request,
-				authRequest,
-				requiredOrgSlug,
-			) &&
-			!isGuestEmail(authorizeSession.email)
-		) {
+		if (!requiredOrgSlug && !isGuestEmail(authorizeSession.email)) {
 			const excluded = new Set<string>()
 			const allowed = await loadOrgBindingsForSlugs(
 				env.APP_DB,
@@ -1355,7 +1355,16 @@ export async function loadOAuthAuthorizeData(
 				accessible.map((org) => org.slug),
 				{ excluded },
 			)
-			cliWorkspaceAccess = { included: allowed.size, excluded: excluded.size }
+			workspaceAccess = {
+				included: [...allowed.keys()],
+				excluded: [...excluded],
+				allowsSelection: !allowsCliBrowserAllWorkspaces(
+					env,
+					request,
+					authRequest,
+					requiredOrgSlug,
+				),
+			}
 		}
 	}
 
@@ -1376,7 +1385,7 @@ export async function loadOAuthAuthorizeData(
 			orgs,
 			selectedOrgSlug,
 			requiredOrgSlug,
-			...(cliWorkspaceAccess ? { cliWorkspaceAccess } : {}),
+			...(workspaceAccess ? { workspaceAccess } : {}),
 			expectedActor: authorizeSession.stableUserId ?? '',
 		},
 		setCookies: [...clearResetVerificationCookie, sessionSetCookie],
@@ -1432,7 +1441,7 @@ export async function handleAuthorizeInfo(
 			orgs: data.orgs,
 			selectedOrgSlug: data.selectedOrgSlug,
 			requiredOrgSlug: data.requiredOrgSlug,
-			cliWorkspaceAccess: data.cliWorkspaceAccess,
+			workspaceAccess: data.workspaceAccess,
 		},
 		{
 			headers: createSetCookieHeaders(setCookies),
@@ -2456,14 +2465,32 @@ export async function decideOAuthAuthorization({
 		try {
 			const formSlug = readOrgSlugFromForm(formData)
 			const profileId = readOAuthProfileForm(formData)
+			const mode = formData.get('workspace_access')
+			const selected = formData.getAll('workspace_org')
 			if (
-				cliBrowserAllWorkspaces &&
+				(mode === 'all' || mode === 'selected' || selected.length) &&
+				(requestedOrgSlug ||
+					isGuestEmail(approvedEmail) ||
+					formSlug ||
+					profileId !== null ||
+					(mode !== 'selected' && selected.length))
+			)
+				throw new OrgAuthorizeError(
+					'These workspace options cannot be combined.',
+				)
+			if (mode === 'selected' && cliBrowserAllWorkspaces)
+				throw new OrgAuthorizeError(
+					'Choose one workspace or all eligible workspaces.',
+				)
+			if (
+				!requestedOrgSlug &&
 				!isGuestEmail(approvedEmail) &&
 				!formSlug &&
-				profileId === null
+				profileId === null &&
+				(mode === 'all' ||
+					mode === 'selected' ||
+					(cliBrowserAllWorkspaces && mode === null))
 			) {
-				if (formData.get('workspace_access') === 'single')
-					throw new OrgAuthorizeError('Choose a workspace.')
 				await resolveAuthorizeOrg({
 					authorizeUrl,
 					env,
@@ -2471,13 +2498,37 @@ export async function decideOAuthAuthorization({
 					authRequest,
 					userId,
 				})
-				const orgs = await listOrgsForPerson(env.APP_DB, userId)
+				const slugs = selected.map((value) =>
+					typeof value === 'string' ? normalizeOrgSlug(value) : '',
+				)
+				if (
+					mode === 'selected' &&
+					(!slugs.length ||
+						slugs.length > maxSelectedOrgs ||
+						slugs.some((slug) => !slug) ||
+						new Set(slugs).size !== slugs.length)
+				)
+					throw new OrgAuthorizeError(
+						`Choose between 1 and ${maxSelectedOrgs} different workspaces.`,
+					)
+				const version =
+					mode === 'selected'
+						? await readOrgAccessLifecycleVersion(env.APP_DB)
+						: undefined
 				const allowed = await loadOrgBindingsForSlugs(
 					env.APP_DB,
 					userId,
-					orgs.map((org) => org.slug),
+					mode === 'selected'
+						? slugs
+						: (await listOrgsForPerson(env.APP_DB, userId)).map(
+								(org) => org.slug,
+							),
 					{ excluded: new Set() },
 				)
+				if (mode === 'selected' && allowed.size !== slugs.length)
+					throw new OrgAuthorizeError(
+						'Some selected workspaces are no longer available for this connection.',
+					)
 				if (!allowed.size)
 					throw new OrgAuthorizeError(
 						'No workspace allows this connection. Choose a single workspace.',
@@ -2488,7 +2539,16 @@ export async function decideOAuthAuthorization({
 						personIdFromStored(userId),
 					),
 					personId: userId,
-					orgAccess: { mode: 'all' },
+					orgAccess:
+						mode === 'selected'
+							? {
+									mode: 'selected',
+									orgIds: [...allowed.values()].map(
+										(binding) => binding.org.id,
+									),
+								}
+							: { mode: 'all' },
+					orgAccessVersion: version,
 				})
 			} else {
 				const { org } = await resolveAuthorizeOrgBinding({

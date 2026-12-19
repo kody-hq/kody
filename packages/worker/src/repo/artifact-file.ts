@@ -312,11 +312,29 @@ function isReadableArtifactBlobEntry(entry: ArtifactTreeItem) {
 	)
 }
 
+// Count the actual binding calls, including retries. Keep disposal on the
+// original handle. Expose only the method used by both tree iterators.
+function nativeTrees(
+	objects: ArtifactObjectReader,
+	trace?: RepoReadTrace,
+): Pick<ArtifactObjectReader, 'readTree'> {
+	if (!trace) return objects
+	return {
+		readTree(hash) {
+			trace.treeRead()
+			return objects.readTree(hash)
+		},
+	}
+}
+
 async function readVerifiedArtifactBlob(
 	objects: ArtifactObjectReader,
 	entry: ArtifactTreeItem,
+	trace?: RepoReadTrace,
 ) {
+	trace?.phase('native_blob')
 	const blob = await readArtifactObject(() => objects.readBlob(entry.hash))
+	if (blob) trace?.blob(blob.size)
 	if (!blob || (entry.size !== undefined && blob.size !== entry.size)) {
 		throw new Error(`Missing or inconsistent Git blob for "${entry.path}".`)
 	}
@@ -379,6 +397,7 @@ export type NativeArtifactRawFileResult =
  * Bounds oversized blobs before materializing bytes when metadata permits.
  */
 export async function readNativeArtifactRawFileAtCommit(input: {
+	trace?: RepoReadTrace
 	env: Env
 	repoId: string
 	commit: string
@@ -402,10 +421,11 @@ export async function readNativeArtifactRawFileAtCommit(input: {
 	const pinned = await resolveNativePinnedCommit(input)
 	if (pinned.kind !== 'ready') return pinned
 	using objects = pinned.objects
+	const trees = nativeTrees(objects, input.trace)
 	const directory = segments.slice(0, -1).join('/')
 	const leafName = segments.at(-1)!
 	let target: ArtifactTreeItem | null = null
-	for await (const entry of artifactTreeEntries(objects, pinned.commit, {
+	for await (const entry of artifactTreeEntries(trees, pinned.commit, {
 		directory,
 	})) {
 		if (entry.name === leafName) {
@@ -419,7 +439,7 @@ export async function readNativeArtifactRawFileAtCommit(input: {
 	if (target.size !== undefined && target.size > input.maxBytes) {
 		return { kind: 'too-large' }
 	}
-	const blob = await readVerifiedArtifactBlob(objects, target)
+	const blob = await readVerifiedArtifactBlob(objects, target, input.trace)
 	if (blob.size > input.maxBytes) {
 		return { kind: 'too-large' }
 	}
@@ -438,7 +458,7 @@ export type NativeArtifactFilesViewResult =
 // The workspace already has a tree listing. A file preview needs only the
 // selected entry. Directory views still use the full listing and README rules.
 async function* previewEntries(
-	objects: ArtifactObjectReader,
+	objects: Pick<ArtifactObjectReader, 'readTree'>,
 	commit: ArtifactsCommitMetadata,
 	selectedPath: string,
 ) {
@@ -460,6 +480,7 @@ async function* previewEntries(
  * blob read (the selected file or the selected directory's README).
  */
 export async function readNativeArtifactFilesViewAtCommit(input: {
+	trace?: RepoReadTrace
 	env: Env
 	repoId: string
 	commit: string
@@ -470,6 +491,7 @@ export async function readNativeArtifactFilesViewAtCommit(input: {
 	const pinned = await resolveNativePinnedCommit(input)
 	if (pinned.kind !== 'ready') return pinned
 	using objects = pinned.objects
+	const trees = nativeTrees(objects, input.trace)
 	const paths: Array<string> = []
 	const seen = new Set<string>()
 	const selectedPath = input.selectedPath
@@ -478,8 +500,8 @@ export async function readNativeArtifactFilesViewAtCommit(input: {
 	const readmeCandidates = new Map<string, ArtifactTreeItem>()
 	const entries =
 		input.filePreviewOnly && selectedPath
-			? previewEntries(objects, pinned.commit, selectedPath)
-			: artifactListingEntries(objects, pinned.commit)
+			? previewEntries(trees, pinned.commit, selectedPath)
+			: artifactListingEntries(trees, pinned.commit)
 	for await (const item of entries) {
 		if (!isReadableArtifactBlobEntry(item)) continue
 		if (seen.has(item.path)) {
@@ -506,7 +528,11 @@ export async function readNativeArtifactFilesViewAtCommit(input: {
 	let content: string | null = null
 	let selectedMedia: ReturnType<typeof classifyPackageFileMedia> = null
 	if (contentEntry) {
-		const blob = await readVerifiedArtifactBlob(objects, contentEntry)
+		const blob = await readVerifiedArtifactBlob(
+			objects,
+			contentEntry,
+			input.trace,
+		)
 		// File previews of known binaries only use their kind and size. Keep
 		// the blob check, but skip the byte array and snapshot string copies.
 		if (selectedEntry) {
@@ -541,6 +567,7 @@ export type NativeArtifactRootReadmeResult =
  * non-recursive root tree read plus at most one blob read.
  */
 export async function readNativeArtifactRootReadmeAtCommit(input: {
+	trace?: RepoReadTrace
 	env: Env
 	repoId: string
 	commit: string
@@ -548,8 +575,9 @@ export async function readNativeArtifactRootReadmeAtCommit(input: {
 	const pinned = await resolveNativePinnedCommit(input)
 	if (pinned.kind !== 'ready') return pinned
 	using objects = pinned.objects
+	const trees = nativeTrees(objects, input.trace)
 	const rootEntries = new Map<string, ArtifactTreeItem>()
-	for await (const item of artifactTreeEntries(objects, pinned.commit, {
+	for await (const item of artifactTreeEntries(trees, pinned.commit, {
 		recursive: false,
 	})) {
 		if (!isReadableArtifactBlobEntry(item)) continue
@@ -564,7 +592,7 @@ export async function readNativeArtifactRootReadmeAtCommit(input: {
 	)
 	if (!readmePath) return { kind: 'ok', content: null }
 	const entry = rootEntries.get(readmePath)!
-	const blob = await readVerifiedArtifactBlob(objects, entry)
+	const blob = await readVerifiedArtifactBlob(objects, entry, input.trace)
 	const decoded = decodeArtifactBlob(
 		new Uint8Array(await blob.arrayBuffer()),
 		entry.path,

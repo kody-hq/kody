@@ -331,7 +331,11 @@ test('revokeConnectedMcpAgent revokes every grant for that clientId', async () =
 			userId: ownerIdFromStored('user-1'),
 			clientId: 'client-a',
 		}),
-	).resolves.toEqual({ revoked: 2, clientRemains: false })
+	).resolves.toEqual({
+		revoked: 2,
+		clientRemains: false,
+		revokedGrantIds: ['grant-1', 'grant-2'],
+	})
 	expect(helpers.revoked).toEqual(['grant-1', 'grant-2'])
 	await expect(
 		revokeConnectedMcpAgent({
@@ -397,7 +401,11 @@ test('inbound connection state joins last-used and revoke forgets that stamp', a
 			clientId: 'client-active',
 			env: meter.env,
 		}),
-	).resolves.toEqual({ revoked: 1, clientRemains: false })
+	).resolves.toEqual({
+		revoked: 1,
+		clientRemains: false,
+		revokedGrantIds: ['grant-active'],
+	})
 	expect(
 		await listInboundMcpConnectionLastUsed({ env: meter.env, userId: userId }),
 	).toEqual(new Map([['client-stale', '2026-03-10T00:00:00.000Z']]))
@@ -480,7 +488,12 @@ test('revoking from an org keeps the same agent in other orgs and its last-used 
 			orgId: teamId,
 			env: meter.env,
 		}),
-	).resolves.toEqual({ revoked: 1, clientRemains: true })
+	).resolves.toEqual({
+		revoked: 1,
+		clientRemains: true,
+		revokedGrantIds: ['grant-team'],
+		revokedSingleWorkspace: true,
+	})
 	expect(helpers.revoked).toEqual(['grant-team'])
 	expect(
 		await listInboundMcpConnectionLastUsed({

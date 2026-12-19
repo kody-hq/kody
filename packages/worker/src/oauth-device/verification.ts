@@ -84,6 +84,8 @@ export type DeviceVerificationRequest = {
 	selectedOrgSlug: string | null
 	allOrgCount: number
 	excludedOrgCount: number
+	includedOrgSlugs: Array<string>
+	excludedOrgSlugs: Array<string>
 	requestedOrgSlug: string | null
 	/** The CLI asked for an org this person cannot use. */
 	requestedOrgUnavailable: boolean
@@ -264,6 +266,8 @@ export async function lookupDeviceAuthorization(input: {
 			selectedOrgSlug,
 			allOrgCount: allBindings?.size ?? 0,
 			excludedOrgCount: excluded.size,
+			includedOrgSlugs: [...(allBindings?.keys() ?? [])],
+			excludedOrgSlugs: [...excluded],
 			requestedOrgSlug: row.requested_org_slug,
 			requestedOrgUnavailable,
 		},
