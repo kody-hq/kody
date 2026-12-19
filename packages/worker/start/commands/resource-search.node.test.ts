@@ -1,6 +1,9 @@
 import { QueryClient } from '@tanstack/react-query'
 import { expect, test, vi } from 'vitest'
-import { resourceSearchOptions } from './resource-search.ts'
+import {
+	resourceSearchOptions,
+	visibleResourceSearchHits,
+} from './resource-search.ts'
 
 test('only reuse a complete, fresh inventory in the same dialog and membership', async () => {
 	const client = new QueryClient()
@@ -88,4 +91,36 @@ test('memory results cannot complete a different query even for a single match',
 	} finally {
 		client.clear()
 	}
+})
+
+test('visible hits stay on a successful observer during a background refetch', () => {
+	const hits = [{ id: 'credential:team:one' }]
+	expect(
+		visibleResourceSearchHits({
+			isEnabled: true,
+			isSuccess: true,
+			data: hits,
+		}),
+	).toBe(hits)
+	expect(
+		visibleResourceSearchHits({
+			isEnabled: true,
+			isSuccess: false,
+			data: hits,
+		}),
+	).toEqual([])
+	expect(
+		visibleResourceSearchHits({
+			isEnabled: false,
+			isSuccess: true,
+			data: hits,
+		}),
+	).toEqual([])
+	expect(
+		visibleResourceSearchHits({
+			isEnabled: true,
+			isSuccess: true,
+			data: undefined,
+		}),
+	).toEqual([])
 })

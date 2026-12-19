@@ -10,7 +10,10 @@ import {
 } from '@tanstack/react-hotkeys'
 import { useRouter } from '@tanstack/react-router'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { resourceSearchOptions } from './resource-search.ts'
+import {
+	resourceSearchOptions,
+	visibleResourceSearchHits,
+} from './resource-search.ts'
 import { useJobCommands } from './job-commands.ts'
 import type { SessionInfo } from '#client/session.ts'
 import {
@@ -222,11 +225,8 @@ export function CommandDialog({
 	const resourceCommands = useJobCommands(
 		!scopeLabel && org && org.role !== null
 			? searches.flatMap((search, i) =>
-					search.isEnabled &&
-					search.isSuccess &&
-					!search.isFetching &&
-					(kinds[i] !== 'memory' || query === debounced)
-						? search.data
+					kinds[i] !== 'memory' || query === debounced
+						? visibleResourceSearchHits(search)
 						: [],
 				)
 			: [],
@@ -254,12 +254,11 @@ export function CommandDialog({
 	const workspaceResults = (
 		favorites ? ranked.filter((command) => history[command.id]?.pinned) : ranked
 	).slice(0, 60)
-	const communityResults =
-		showCommunity && community.isSuccess && !community.isFetching
-			? community.data.filter(
-					(command) => !favorites || history[command.id]?.pinned,
-				)
-			: []
+	const communityResults = visibleResourceSearchHits({
+		isEnabled: showCommunity,
+		isSuccess: community.isSuccess,
+		data: community.data,
+	}).filter((command) => !favorites || history[command.id]?.pinned)
 	const results = [...workspaceResults, ...communityResults]
 	const selected = selectionId
 		? results.find((command) => command.id === selectionId)
