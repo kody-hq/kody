@@ -41,12 +41,13 @@ import {
 	isConnectionUsageEventType,
 } from '#universal/connection-usage.ts'
 import {
-	creditAttributionMeterFromUsageEventType,
+	creditAttributionMeterFromRollup,
 	normalizeCreditAttributionAutomationSource,
 	normalizeCreditAttributionPackageId,
 } from '#universal/credit-attribution.ts'
 import {
 	isCoalescedCountUsageEventType,
+	usageRollupMetric,
 	type UsageEventType,
 } from '#universal/usage-event-types.ts'
 import { stampFirstExecute } from '#worker/identity/activation-stamps.ts'
@@ -100,7 +101,7 @@ export type UsageEvent = {
 	 * Closed surface tag for `dynamic_worker_day` (and optionally other
 	 * events). Written to Analytics Engine blob6. Empty when unset.
 	 */
-	surface?: DynamicWorkerDaySurface | null
+	surface?: DynamicWorkerDaySurface | 'sandbox' | null
 	/**
 	 * Host-side execute thin/glue class. Written to Analytics Engine blob7
 	 * on `execute` events. Never used for billing and not shown to agents.
@@ -152,7 +153,7 @@ export type UsageEvent = {
 	actorUserId?: string | null
 	/**
 	 * Closed automation source for Analytics Engine blob11. Empty for
-	 * interactive runs and for platform `event` automations.
+	 * interactive runs. CPU tails retain `event` for subscriber code.
 	 */
 	automationSource?: string | null
 	/**
@@ -600,7 +601,7 @@ async function writeUsageRollup(
 		await env.APP_DB.prepare(usageRollupUpsertStatement)
 			.bind(
 				event.userId,
-				event.eventType,
+				usageRollupMetric(event.eventType, event.surface),
 				timestamp.slice(0, 7),
 				eventCount,
 				event.outcome === 'error' ? eventCount : 0,
@@ -611,13 +612,14 @@ async function writeUsageRollup(
 				timestamp,
 			)
 			.run()
-		await writeUsageAttributionDaily(env, event, timestamp, eventCount)
-		await writePackageAppVisitorAttributionDaily(
-			env,
-			event,
-			timestamp,
-			eventCount,
-		)
+		const units =
+			event.eventType === 'dynamic_worker_cpu'
+				? Math.round(event.cpuMs ?? 0)
+				: eventCount
+		if (units > 0) {
+			await writeUsageAttributionDaily(env, event, timestamp, units)
+			await writePackageAppVisitorAttributionDaily(env, event, timestamp, units)
+		}
 		await writeUsageConnectionDaily(env, event, timestamp, eventCount)
 	} catch (error) {
 		console.warn('usage-rollup-failed', error)
@@ -633,10 +635,12 @@ async function writeUsageAttributionDaily(
 	env: UsageEnv,
 	event: UsageEvent,
 	timestamp: string,
-	eventCount: number,
+	units: number,
 ) {
 	if (!env.APP_DB) return
-	const meter = creditAttributionMeterFromUsageEventType(event.eventType)
+	const meter = creditAttributionMeterFromRollup(
+		usageRollupMetric(event.eventType, event.surface),
+	)
 	if (!meter) return
 	const [actorUserId, automationSource] = resolvedUsageAttributionBlobs(event)
 	try {
@@ -646,7 +650,7 @@ async function writeUsageAttributionDaily(
 				timestamp.slice(0, 'YYYY-MM-DD'.length),
 				normalizeCreditAttributionPackageId(event.packageId),
 				meter,
-				eventCount,
+				units,
 				timestamp,
 				actorUserId,
 				automationSource,
@@ -661,10 +665,12 @@ async function writePackageAppVisitorAttributionDaily(
 	env: UsageEnv,
 	event: UsageEvent,
 	timestamp: string,
-	eventCount: number,
+	units: number,
 ) {
 	if (!env.APP_DB || event.packageAppVisitorUserId === undefined) return
-	const meter = creditAttributionMeterFromUsageEventType(event.eventType)
+	const meter = creditAttributionMeterFromRollup(
+		usageRollupMetric(event.eventType, event.surface),
+	)
 	const packageId = event.packageId?.trim()
 	if (!meter || !packageId) return
 	// Rows stay under the app's owning org so its Visitors view keeps every
@@ -678,7 +684,7 @@ async function writePackageAppVisitorAttributionDaily(
 				packageId,
 				event.packageAppVisitorUserId,
 				meter,
-				eventCount,
+				units,
 				timestamp,
 				billedOrgId,
 				packageAppVisitorProfileIdOf(event),

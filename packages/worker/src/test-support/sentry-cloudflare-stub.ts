@@ -70,6 +70,15 @@ export function wrapMcpServerWithSentry<TServer>(
 	return server
 }
 
+export function httpServerIntegration(options?: {
+	maxRequestBodySize?: 'none' | 'small' | 'medium' | 'always'
+}) {
+	return {
+		name: 'HttpServer',
+		maxRequestBodySize: options?.maxRequestBodySize ?? 'medium',
+	}
+}
+
 export function withSentry<THandler>(
 	_optionsCallback: unknown,
 	handler: THandler,

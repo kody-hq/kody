@@ -1,5 +1,6 @@
 import * as Sentry from '@sentry/cloudflare'
 import { apiRequestIdHeader } from '@kody-internal/shared/api-request-progress.ts'
+import { findOrgHostError } from '../org-host/error.ts'
 import { ApiError } from './errors.ts'
 import { currentApiRequestId } from './request-progress.ts'
 
@@ -27,6 +28,39 @@ export function reportApiServerError(input: {
 	reported.add(apiError)
 	if (isObject(error)) reported.add(error)
 	const unexpected = !(error instanceof ApiError)
+	const orgHostError = findOrgHostError(error) ?? findOrgHostError(apiError)
+	if (orgHostError) {
+		console.error(
+			JSON.stringify({
+				event: input.label,
+				requestId,
+				operationId: input.operationId ?? null,
+				status: apiError.status,
+				code: apiError.code,
+				errorName: orgHostError.name,
+				errorMessage: orgHostError.message,
+				orgHostStage: orgHostError.stage,
+				orgHostKind: orgHostError.kind,
+			}),
+		)
+		if (!unexpected) return
+		Sentry.withScope((scope) => {
+			scope.setFingerprint(['org-host', orgHostError.stage, orgHostError.kind])
+			if (requestId) scope.setTag('request_id', requestId)
+			if (input.operationId) scope.setTag('operation', input.operationId)
+			scope.setTag('org_host.stage', orgHostError.stage)
+			scope.setTag('org_host.kind', orgHostError.kind)
+			scope.setContext('org_host', {
+				stage: orgHostError.stage,
+				kind: orgHostError.kind,
+				requestId,
+				operationId: input.operationId ?? null,
+				status: apiError.status,
+			})
+			Sentry.captureException(orgHostError)
+		})
+		return
+	}
 	console.error(
 		JSON.stringify({
 			event: input.label,

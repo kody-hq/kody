@@ -3,6 +3,8 @@ import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	estimateDynamicWorkerUsd,
+	dynamicWorkerUsdPerUniqueDay,
+	customerCodeCpuUsdPerMs,
 	fleetDynamicWorkerCostAlertUsd,
 	toAdminDynamicWorkerCost,
 } from '#universal/dynamic-worker-cost.ts'
@@ -382,34 +384,44 @@ async function queryDynamicWorkerCost(
 	const [totalRow, consumerRows, adminUserIds] = await Promise.all([
 		db
 			.prepare(
-				`SELECT COALESCE(SUM(event_count), 0) AS unique_worker_days
+				`SELECT SUM(CASE WHEN metric = 'dynamic_worker_day' THEN event_count ELSE 0 END) AS unique_worker_days,
+					SUM(CASE WHEN metric = 'customer_code_cpu_ms' THEN total_cpu_ms ELSE 0 END) AS cpu_ms
 				 FROM usage_rollups
 				 WHERE month = ?
-					AND metric = 'dynamic_worker_day'`,
+					AND metric IN ('dynamic_worker_day', 'customer_code_cpu_ms')`,
 			)
 			.bind(currentMonth)
-			.first<{ unique_worker_days: number }>(),
+			.first<{ unique_worker_days: number; cpu_ms: number }>(),
 		db
 			.prepare(
 				`SELECT u.stable_user_id, u.username, o.plan, o.stripe_plan,
-					o.stripe_price_id, r.event_count
+					o.stripe_price_id,
+					SUM(CASE WHEN r.metric = 'dynamic_worker_day' THEN r.event_count ELSE 0 END) AS worker_days,
+					SUM(CASE WHEN r.metric = 'customer_code_cpu_ms' THEN r.total_cpu_ms ELSE 0 END) AS cpu_ms
 				 FROM usage_rollups r
 				 INNER JOIN orgs o ON o.id = r.user_id${andLiveDeletedAtSql('o')}
 				 INNER JOIN users u ON COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id) = o.id
 				 WHERE r.month = ?
-					AND r.metric = 'dynamic_worker_day'
+					AND r.metric IN ('dynamic_worker_day', 'customer_code_cpu_ms')
 					AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
-				 ORDER BY r.event_count DESC
+				 GROUP BY u.stable_user_id
+				 ORDER BY worker_days * ? + cpu_ms * ? DESC, u.stable_user_id
 				 LIMIT ?`,
 			)
-			.bind(currentMonth, adminFleetCostVsPayScanLimit)
+			.bind(
+				currentMonth,
+				dynamicWorkerUsdPerUniqueDay,
+				customerCodeCpuUsdPerMs,
+				adminFleetCostVsPayScanLimit,
+			)
 			.all<{
 				stable_user_id: string
 				username: string
 				plan: string
 				stripe_plan: string | null
 				stripe_price_id: string | null
-				event_count: number
+				worker_days: number
+				cpu_ms: number
 			}>(),
 		listAdminStableUserIds(db),
 	])
@@ -418,7 +430,8 @@ async function queryDynamicWorkerCost(
 		toAdminCostVsPayConsumer({
 			stableUserId: row.stable_user_id,
 			username: row.username,
-			uniqueWorkerDays: Number(row.event_count),
+			uniqueWorkerDays: Number(row.worker_days),
+			customerCodeCpuMs: Number(row.cpu_ms),
 			stripePlan: row.stripe_plan,
 			stripePriceId: row.stripe_price_id,
 			catalog,
@@ -427,7 +440,11 @@ async function queryDynamicWorkerCost(
 		}),
 	)
 	return {
-		...toAdminDynamicWorkerCost(uniqueWorkerDays),
+		...toAdminDynamicWorkerCost(
+			uniqueWorkerDays,
+			undefined,
+			Number(totalRow?.cpu_ms ?? 0),
+		),
 		topConsumers: scanned.slice(0, adminFleetCostVsPayDisplayLimit),
 		riskConsumers: rankRiskCostConsumers(scanned),
 	}

@@ -130,6 +130,33 @@ test('loadAdminOrgUsageData returns null for 404 and propagates D1 failures', as
 	).rejects.toThrow('D1 unavailable')
 })
 
+test('team CPU cost uses the org’s measured milliseconds, excluding platform and personal usage', async () => {
+	const { sqlite, db } = createDb()
+	sqlite
+		.prepare(
+			`INSERT INTO usage_rollups (user_id, metric, month, event_count, total_cpu_ms)
+		 VALUES (?1, 'customer_code_cpu_ms', '2026-08', 1700, 3000000),
+		        (?1, 'dynamic_worker_cpu', '2026-08', 99, 5000000),
+		        (?1, 'capability_proxy_cpu', '2026-08', 5, 1000000),
+		        (?2, 'customer_code_cpu_ms', '2026-08', 82, 9000000)`,
+		)
+		.run(teamOrgId, personId)
+	const usage = await loadAdminOrgUsageData(
+		createUsageEnv(db),
+		{ orgId: teamOrgId },
+		now,
+	)
+	expect(usage?.currentMonthUsage).toContainEqual(
+		expect.objectContaining({
+			metric: 'customer_code_cpu_ms',
+			eventCount: 1_700,
+			totalCpuMs: 3_000_000,
+		}),
+	)
+	expect(usage?.dynamicWorkerCost.customerCodeCpuMs).toBe(3_000_000)
+	expect(usage?.costVsPay.estimatedGrossUsd).toBeCloseTo(0.06)
+})
+
 test('loadAdminOrgUsageData multiplies list MRR by live billed seats', async () => {
 	const { db } = createDb()
 	const env = createUsageEnv(db)

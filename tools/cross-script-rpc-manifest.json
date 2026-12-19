@@ -1305,7 +1305,7 @@
 				"(input: { day: string; weekStart: string; dailyResources: ReadonlyArray<string>; weeklyResources: ReadonlyArray<string>; includeStorageBytes?: boolean; now?: string; }): Promise<UserMeterUsageSnapshotResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterUsageSnapshotResult */"
 			],
 			"recomputeBudgetSpend": [
-				"(input: { month: string; users: Record<string, number>; automation: number; }): Promise<UserMeterBudgetSpendState> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterBudgetSpendState */"
+				"(input: BudgetLedgerSpend): Promise<UserMeterBudgetSpendState> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterBudgetSpendState, packages/worker/src/entitlements/budget-ledger-spend.ts:BudgetLedgerSpend */"
 			],
 			"reconcileStorageBytes": [
 				"(input: { bytes: number; expectedRevision: number; updatedAt: string; }): Promise<UserMeterStorageBytesReconcileResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterStorageBytesReconcileResult */"
@@ -1320,7 +1320,7 @@
 				"(input: { token: string; }): Promise<UserMeterRenewWriteLeaseResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterRenewWriteLeaseResult */"
 			],
 			"replaceBudgetSpendFromLedger": [
-				"(input: { month: string; users: Record<string, number>; automation: number; }): Promise<UserMeterBudgetSpendState> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterBudgetSpendState */"
+				"(input: BudgetLedgerSpend): Promise<UserMeterBudgetSpendState> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterBudgetSpendState, packages/worker/src/entitlements/budget-ledger-spend.ts:BudgetLedgerSpend */"
 			],
 			"reserveStorageBytes": [
 				"(input: { requested: number; limit: number; updatedAt: string; }): Promise<UserMeterStorageBytesReserveResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterStorageBytesReserveResult */"
@@ -2760,6 +2760,12 @@
 		"packages/worker/src/enablements/owner-cron-enablement.ts:EnablerCredential": [
 			"export type EnablerCredential = Pick<RequestCredential, 'scopes' | 'profileId'>; /* resolves: packages/shared/src/request-context.ts:RequestCredential */"
 		],
+		"packages/worker/src/entitlements/budget-ledger-spend.ts:BudgetLedgerSpend": [
+			"export type BudgetLedgerSpend = BudgetSpend & {\n    month: string;\n    byMeter?: Partial<Record<CreditDebitMeter, BudgetSpend>>;\n}; /* resolves: packages/worker/src/entitlements/budget-ledger-spend.ts:BudgetSpend, packages/worker/universal/credits.ts:CreditDebitMeter, packages/worker/src/entitlements/budget-ledger-spend.ts:BudgetSpend */"
+		],
+		"packages/worker/src/entitlements/budget-ledger-spend.ts:BudgetSpend": [
+			"export type BudgetSpend = {\n    users: Record<string, number>;\n    automation: number;\n};"
+		],
 		"packages/worker/src/entitlements/errors.ts:BudgetLimitErrorDetails": [
 			"export type BudgetLimitErrorDetails = {\n    code: typeof budgetLimitErrorCode;\n    kind: BudgetLimitKind;\n    orgSlug: string;\n    actorUsername?: string;\n    spentMicroUsd: number;\n    budgetMicroUsd: number;\n}; /* resolves: typeof packages/worker/src/entitlements/errors.ts:budgetLimitErrorCode, packages/worker/src/entitlements/errors.ts:BudgetLimitKind */"
 		],
@@ -3772,7 +3778,7 @@
 			"export type DynamicWorkerCacheReuse = (typeof dynamicWorkerCacheReuses)[number]; /* resolves: typeof packages/worker/src/usage/record-usage.ts:dynamicWorkerCacheReuses */"
 		],
 		"packages/worker/src/usage/record-usage.ts:UsageEvent": [
-			"export type UsageEvent = {\n    userId: string;\n    eventType: UsageEventType;\n    entityId?: string | null;\n    durationMs?: number | null;\n    cpuMs?: number | null;\n    bytes?: number | null;\n    eventCount?: number;\n    outcome: UsageOutcome;\n    timestamp?: string;\n    surface?: DynamicWorkerDaySurface | null;\n    executeShape?: ExecuteThinGlueClass | null;\n    cacheReuse?: DynamicWorkerCacheReuse | null;\n    codeChars?: number | null;\n    paramsChars?: number | null;\n    packageId?: string | null;\n    packageAppVisitorUserId?: string;\n    packageAppVisitorProfileId?: string;\n    packageAppOwnerOrgId?: string | null;\n    actorUserId?: string | null;\n    automationSource?: string | null;\n    connectionKey?: string | null;\n    errorName?: string | null;\n    waitMs?: number | null;\n    queueDepth?: number | null;\n    attempts?: number | null;\n}; /* resolves: packages/worker/universal/usage-event-types.ts:UsageEventType, packages/worker/src/usage/record-usage.ts:UsageOutcome, packages/worker/src/usage/dynamic-worker-day-surface.ts:DynamicWorkerDaySurface, packages/worker/src/usage/execute-thin-glue.ts:ExecuteThinGlueClass, packages/worker/src/usage/record-usage.ts:DynamicWorkerCacheReuse */"
+			"export type UsageEvent = {\n    userId: string;\n    eventType: UsageEventType;\n    entityId?: string | null;\n    durationMs?: number | null;\n    cpuMs?: number | null;\n    bytes?: number | null;\n    eventCount?: number;\n    outcome: UsageOutcome;\n    timestamp?: string;\n    surface?: DynamicWorkerDaySurface | 'sandbox' | null;\n    executeShape?: ExecuteThinGlueClass | null;\n    cacheReuse?: DynamicWorkerCacheReuse | null;\n    codeChars?: number | null;\n    paramsChars?: number | null;\n    packageId?: string | null;\n    packageAppVisitorUserId?: string;\n    packageAppVisitorProfileId?: string;\n    packageAppOwnerOrgId?: string | null;\n    actorUserId?: string | null;\n    automationSource?: string | null;\n    connectionKey?: string | null;\n    errorName?: string | null;\n    waitMs?: number | null;\n    queueDepth?: number | null;\n    attempts?: number | null;\n}; /* resolves: packages/worker/universal/usage-event-types.ts:UsageEventType, packages/worker/src/usage/record-usage.ts:UsageOutcome, packages/worker/src/usage/dynamic-worker-day-surface.ts:DynamicWorkerDaySurface, packages/worker/src/usage/execute-thin-glue.ts:ExecuteThinGlueClass, packages/worker/src/usage/record-usage.ts:DynamicWorkerCacheReuse */"
 		],
 		"packages/worker/src/usage/record-usage.ts:UsageOutcome": [
 			"export type UsageOutcome = 'success' | 'error' | 'caught';"
@@ -3785,6 +3791,9 @@
 		],
 		"packages/worker/universal/account-activity-filters.ts:AccountActivitySurfaceFilter": [
 			"export type AccountActivitySurfaceFilter = (typeof accountActivitySurfaceFilterValues)[number]; /* resolves: typeof packages/worker/universal/account-activity-filters.ts:accountActivitySurfaceFilterValues */"
+		],
+		"packages/worker/universal/credits.ts:CreditDebitMeter": [
+			"export type CreditDebitMeter = (typeof creditDebitMeters)[number]; /* resolves: typeof packages/worker/universal/credits.ts:creditDebitMeters */"
 		],
 		"packages/worker/universal/email-message-view.ts:EmailClassification": [
 			"export type EmailClassification = (typeof emailClassificationValues)[number]; /* resolves: typeof packages/worker/universal/email-message-view.ts:emailClassificationValues */"
@@ -4078,6 +4087,9 @@
 		"typeof packages/worker/universal/account-activity-filters.ts:accountActivitySurfaceFilterValues": [
 			"readonly [\"all\", \"execute\", \"export\", \"subscription\", \"app_fetch\", \"app_realtime\", \"job\", \"workflow\", \"webhook\"]"
 		],
+		"typeof packages/worker/universal/credits.ts:creditDebitMeters": [
+			"readonly [\"unique_worker_days\", \"durable_object_rows_read\", \"customer_code_cpu_ms\"]"
+		],
 		"typeof packages/worker/universal/email-message-view.ts:emailClassificationValues": [
 			"readonly [\"accepted\", \"quarantined\", \"spam\"]"
 		],
@@ -4130,7 +4142,7 @@
 			"z.ZodObject<{ slideId: z.ZodUUID; fragment: z.ZodNumber; media: z.ZodOptional<z.ZodArray<z.ZodObject<{ key: z.ZodString; time: z.ZodNumber; paused: z.ZodBoolean; rate: z.ZodNumber; }, z.core.$strip>>>; }, z.core.$strip>"
 		],
 		"typeof packages/worker/universal/usage-event-types.ts:usageEventTypes": [
-			"readonly [\"execute\", \"package_export\", \"package_static_call\", \"job_run\", \"workflow_run\", \"realtime_session\", \"outbound_fetch\", \"email_send\", \"email_received\", \"dynamic_worker_day\", \"dynamic_worker_invoke\", \"dynamic_worker_cpu\", \"durable_object_gb_seconds\", \"durable_object_rows_read\", \"durable_object_platform_rows_read\", \"api_call\", \"git_push\", \"search_followup_entity_lookup\"]"
+			"readonly [\"execute\", \"package_export\", \"package_static_call\", \"job_run\", \"workflow_run\", \"realtime_session\", \"outbound_fetch\", \"email_send\", \"email_received\", \"dynamic_worker_day\", \"dynamic_worker_invoke\", \"package_app_dispatch\", \"dynamic_worker_cpu\", \"durable_object_gb_seconds\", \"durable_object_rows_read\", \"durable_object_platform_rows_read\", \"api_call\", \"git_push\", \"search_followup_entity_lookup\"]"
 		],
 		"typeof packages/worker/universal/workspace-presentation.ts:presentationSnapshotsSchema": [
 			"z.ZodRecord<z.ZodString, z.ZodJSONSchema>"

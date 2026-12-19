@@ -1,11 +1,11 @@
 import { expect, test } from 'vitest'
 import {
+	formatLedgerAmount,
 	validateCreditAutoRefillSettings,
 	validateCreditTopUpCents,
 } from '#universal/credits.ts'
 import {
 	formatCentsForInput,
-	formatSignedMicroUsd,
 	formatWholeDollars,
 	parseDollarsToCents,
 } from './credit-amount-input.ts'
@@ -45,7 +45,7 @@ test('auto-refill drafts round-trip through the input format', () => {
 test('credit amounts render as short dollar labels with a sign on credits', () => {
 	expect(formatWholeDollars(1_000)).toBe('$10')
 	expect(formatWholeDollars(1_250)).toBe('$12.50')
-	expect(formatSignedMicroUsd(25_000_000)).toBe('+$25.00')
-	expect(formatSignedMicroUsd(-1_240_000)).toBe('−$1.24')
-	expect(formatSignedMicroUsd(0)).toBe('$0.00')
+	expect(formatLedgerAmount(25_000_000)).toBe('+$25.00')
+	expect(formatLedgerAmount(-1_240_000)).toBe('−$1.24')
+	expect(formatLedgerAmount(0)).toBe('$0.00')
 })

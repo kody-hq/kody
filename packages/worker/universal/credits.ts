@@ -10,12 +10,13 @@ export const microUsdPerCent = 10_000
 
 /**
  * Meters a wallet debits past the monthly include. Stored as open TEXT in
- * D1 (`credit_ledger_entries.meter`, `credit_debit_progress.meter`) so CPU,
- * then storage/email, can join without a schema change.
+ * D1 (`credit_ledger_entries.meter`, `credit_debit_progress.meter`) so other
+ * meters can join without a schema change.
  */
 export const creditDebitMeters = [
 	'unique_worker_days',
 	'durable_object_rows_read',
+	'customer_code_cpu_ms',
 ] as const
 
 export type CreditDebitMeter = (typeof creditDebitMeters)[number]
@@ -29,8 +30,8 @@ type CreditDebitRate = {
 }
 
 /**
- * About 2× Cloudflare list. Customer copy uses “Worker compute” /
- * “Rows read” — never UWD jargon.
+ * About 2× Cloudflare list. CPU units are milliseconds spent running customer
+ * code in a hosted isolate. Platform and proxy CPU have no debit rate.
  */
 export const creditDebitRates = {
 	unique_worker_days: {
@@ -43,7 +44,18 @@ export const creditDebitRates = {
 		unitsPerPrice: 1_000_000,
 		label: '$0.002 per million rows read',
 	},
+	customer_code_cpu_ms: {
+		priceMicroUsd: 40_000,
+		unitsPerPrice: 1_000_000,
+		label: '$0.04 per million CPU-ms',
+	},
 } as const satisfies Record<CreditDebitMeter, CreditDebitRate>
+
+/** Short public explanation shared by Pricing and the switch-to-Pro panel. */
+export const proCreditRatesSummary = `Past each monthly include, Pro credits pay ${creditDebitRates.unique_worker_days.label}, ${creditDebitRates.durable_object_rows_read.label} and ${creditDebitRates.customer_code_cpu_ms.label}.`
+
+export const customerCpuDescription =
+	'CPU time measures your code in hosted runs, apps, jobs and workflows. Waiting for I/O, local execution and Kody’s own work don’t count.'
 
 /**
  * Cumulative debit for `billableUnits` above the include, floored to whole
@@ -58,6 +70,28 @@ export function creditDebitCostMicroUsd(
 	const rate = creditDebitRates[meter]
 	const units = Math.trunc(billableUnits)
 	return Math.floor((units * rate.priceMicroUsd) / rate.unitsPerPrice)
+}
+
+/**
+ * Price consecutive days of one month's attribution like the debit lane.
+ * Carry sub-micro-USD fractions across days (25 CPU-ms cost one micro-USD).
+ */
+export function createDailyCreditCost(
+	includes: ReadonlyArray<{ meter: CreditDebitMeter; include: number }>,
+) {
+	const pastInclude = new Map<CreditDebitMeter, number>()
+	for (const { meter, include } of includes) {
+		pastInclude.set(meter, Number.isFinite(include) ? -Math.max(0, include) : 0)
+	}
+	return (meter: CreditDebitMeter, units: number) => {
+		const from = pastInclude.get(meter) ?? 0
+		const next = from + units
+		pastInclude.set(meter, next)
+		return (
+			creditDebitCostMicroUsd(meter, next) -
+			creditDebitCostMicroUsd(meter, from)
+		)
+	}
 }
 
 export const creditTopUpPackCents = [1_000, 2_500, 5_000] as const
@@ -320,6 +354,24 @@ export function formatCents(cents: number): string {
  */
 export function formatMicroUsd(microUsd: number): string {
 	return formatCents(Math.trunc(microUsd / microUsdPerCent))
+}
+
+/** Keep every microdollar on ledger rows. Just 25 CPU-ms can cost one. */
+export function formatLedgerMicroUsd(microUsd: number) {
+	if (!Number.isFinite(microUsd) || microUsd === 0) return '$0.00'
+	const sign = microUsd < 0 ? '−' : ''
+	const abs = Math.abs(microUsd)
+	const formatted = (abs / 1_000_000).toLocaleString('en-US', {
+		minimumFractionDigits: 2,
+		maximumFractionDigits: abs % 1_000 === 0 ? 3 : 6,
+	})
+	return `${sign}$${formatted}`
+}
+
+/** Signed ledger amount: usage debits are often well under a cent. */
+export function formatLedgerAmount(microUsd: number) {
+	const formatted = formatLedgerMicroUsd(microUsd)
+	return microUsd > 0 ? `+${formatted}` : formatted
 }
 
 /**

@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 const sentry = vi.hoisted(() => ({
 	captureException: vi.fn(),
 	tags: {} as Record<string, string>,
+	fingerprint: null as Array<string> | null,
 }))
 
 vi.mock('@sentry/cloudflare', () => ({
@@ -12,12 +13,16 @@ vi.mock('@sentry/cloudflare', () => ({
 			setTag: (key: string, value: string) => {
 				sentry.tags[key] = value
 			},
+			setFingerprint: (fingerprint: Array<string>) => {
+				sentry.fingerprint = fingerprint
+			},
 			setContext: () => {},
 		}),
 	captureException: (...args: Array<unknown>) =>
 		sentry.captureException(...args),
 }))
 
+const { OrgHostError } = await import('#worker/org-host/error.ts')
 const { ApiError, toApiError } = await import('./errors.ts')
 const { CommunityForkInProgressError } =
 	await import('#worker/community/errors.ts')
@@ -31,6 +36,7 @@ afterEach(() => {
 	vi.restoreAllMocks()
 	sentry.captureException.mockReset()
 	sentry.tags = {}
+	sentry.fingerprint = null
 })
 
 function loggedEvents(spy: { mock: { calls: Array<Array<unknown>> } }) {
@@ -132,4 +138,42 @@ test('a retry of an in-progress community fork is a 409 and is not reported', ()
 	expect(apiError).toMatchObject({ status: 409, code: 'conflict' })
 	expect(spy).not.toHaveBeenCalled()
 	expect(sentry.captureException).not.toHaveBeenCalled()
+})
+
+test('an OrgHostError logs only allowlisted static fields without path or raw error object', async () => {
+	const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+	const error = new OrgHostError({ stage: 'serialize', kind: 'rpc_error' })
+	const apiError = toApiError(error, { operation: 'capabilityProxyCall' })
+	await runWithApiRequestProgress({ env, requestId }, async () => {
+		reportApiServerError({
+			label: 'open-api-operation-failed',
+			apiError,
+			error,
+			operationId: 'capabilityProxyCall',
+			path: '/v1/capability-proxy/CANARY_DYNAMIC_PATH',
+		})
+	})
+	expect(spy).toHaveBeenCalledTimes(1)
+	expect(spy.mock.calls[0]).toHaveLength(1)
+	const [entry] = loggedEvents(spy)
+	expect(entry).toEqual({
+		event: 'open-api-operation-failed',
+		requestId,
+		operationId: 'capabilityProxyCall',
+		status: 500,
+		code: 'internal_error',
+		errorName: 'OrgHostError',
+		errorMessage: 'Org host serialize failed (rpc_error).',
+		orgHostStage: 'serialize',
+		orgHostKind: 'rpc_error',
+	})
+	expect(String(spy.mock.calls[0]![0])).not.toContain('CANARY_DYNAMIC_PATH')
+	expect(sentry.captureException).toHaveBeenCalledExactlyOnceWith(error)
+	expect(sentry.fingerprint).toEqual(['org-host', 'serialize', 'rpc_error'])
+	expect(sentry.tags).toEqual({
+		request_id: requestId,
+		operation: 'capabilityProxyCall',
+		'org_host.stage': 'serialize',
+		'org_host.kind': 'rpc_error',
+	})
 })

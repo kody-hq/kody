@@ -342,6 +342,7 @@ primitives:
     adrs:
       - docs/contributing/decisions/0051-include-credits-stop.md
       - docs/contributing/decisions/0065-org-seats-and-prepaid-credits.md
+      - docs/contributing/decisions/0109-bill-customer-code-cpu.md
 
   - id: billing
     group: auth
@@ -357,6 +358,7 @@ primitives:
     adrs:
       - docs/contributing/decisions/0051-include-credits-stop.md
       - docs/contributing/decisions/0065-org-seats-and-prepaid-credits.md
+      - docs/contributing/decisions/0109-bill-customer-code-cpu.md
 
   - id: feature-flags
     group: auth
@@ -895,6 +897,7 @@ primitives:
       - docs/contributing/architecture/usage-metering.md
     adrs:
       - docs/contributing/decisions/0002-data-placement.md
+      - docs/contributing/decisions/0109-bill-customer-code-cpu.md
 
   - id: execution-contexts
     group: runtime

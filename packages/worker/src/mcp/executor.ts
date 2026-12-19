@@ -741,6 +741,7 @@ export function createKodyRemoteProxy(input: {
 export function createExecuteExecutor(input: {
 	env: Env
 	exports?: WorkerLoopbackExports
+	platformCode?: boolean
 	gatewayProps: FetchGatewayProps
 	modules?: WorkerLoaderModules
 	timeoutMs?: number | null
@@ -815,7 +816,9 @@ export function createExecuteExecutor(input: {
 		// Tails only run where Analytics Engine is bound (deployed Workers).
 		// Open-source workerd reports zero CPU, and a local tail would outlive
 		// the run with a D1 write per invocation.
-		...('DynamicWorkerUsageTail' in loopbackExports && input.env.USAGE_EVENTS
+		...(!input.platformCode &&
+		'DynamicWorkerUsageTail' in loopbackExports &&
+		input.env.USAGE_EVENTS
 			? {
 					createUsageTail: (props: DynamicWorkerUsageTailProps) =>
 						loopbackExports.DynamicWorkerUsageTail({ props }),
@@ -882,9 +885,20 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				globalOutbound: input.globalOutbound,
 			}
 			const userModules = executeBillingModules(input.modules)
+			// A cached Loader tail can only carry fields in its cache key. Keep
+			// the admitted member or automation source, never the credential,
+			// invocation, or trigger id. Worker-day billing stays org-wide.
+			const request = input.gatewayProps.request
+			const attribution = input.createUsageTail && request?.attribution
+			const cpuBudget = !attribution
+				? undefined
+				: attribution.kind === 'automation'
+					? { automationSource: attribution.source }
+					: { actorUserId: request?.actor?.userId ?? attribution.userId }
 			const workerId = await createStableDynamicWorkerId({
 				userId: input.gatewayProps.userId,
 				storageContext: input.gatewayProps.storageContext,
+				cpuBudget,
 				runtimeVersion: dynamicWorkerRuntimeVersion,
 				workerOptions: {
 					compatibilityDate: workerOptions.compatibilityDate,
@@ -948,9 +962,15 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 			let outcome: 'success' | 'error' = 'success'
 			try {
 				const usageUserId = input.gatewayProps.userId
+				// Only identity hashed into workerId can be cached in tail props.
+				const packageId = input.gatewayProps.storageContext?.packageId
 				const usageTail =
 					usageUserId && input.createUsageTail
-						? input.createUsageTail({ userId: usageUserId, workerId })
+						? input.createUsageTail({
+								userId: usageUserId,
+								workerId,
+								sandbox: { packageId: packageId ?? null, ...cpuBudget },
+							})
 						: null
 				// LOADER.get keeps the first WorkerCode cached for an id, so an
 				// isolate loaded without a tail would never gain one under the

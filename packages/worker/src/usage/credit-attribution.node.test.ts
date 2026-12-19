@@ -18,6 +18,7 @@ vi.mock('./aggregate-rollups.ts', async (importOriginal) => {
 
 const {
 	aggregateCreditAttributionDaily,
+	buildCreditAttributionDailyQuery,
 	buildPackageAppVisitorAttributionDailyQuery,
 	loadPackageAppVisitorAttribution,
 	selectPackageAppVisitorIds,
@@ -282,7 +283,7 @@ test('aggregateCreditAttributionDaily writes a row when AE returns empty automat
 		now,
 	)
 
-	expect(result).toEqual({ skipped: false, upserted: 1 })
+	expect(result).toMatchObject({ skipped: false, upserted: 1 })
 	const row = sqlite
 		.prepare(
 			`SELECT user_id, day, package_id, meter, units, actor_user_id, automation_source
@@ -753,4 +754,149 @@ test("an agent profile's visits stay under the person in Visitors and name the p
 	expect(storedRows()).toEqual([
 		{ visitor_user_id: visitorId, visitor_profile_id: '', units: 1 },
 	])
+})
+
+test('both daily attribution queries select only customer traces and price their weighted CPU time', () => {
+	for (const build of [
+		buildCreditAttributionDailyQuery,
+		buildPackageAppVisitorAttributionDailyQuery,
+	]) {
+		const query = build('usage', {
+			monthStart: '2026-12-01 00:00:00',
+			nextMonthStart: '2027-01-01 00:00:00',
+		}).replaceAll(/\s+/g, ' ')
+		const customer =
+			"blob2 = 'dynamic_worker_cpu' AND blob6 IN ('sandbox', 'app_fetch', 'app_realtime')"
+		expect(query).toContain(
+			`if(${customer}, 'customer_code_cpu_ms', blob2) AS event_type`,
+		)
+		expect(query).toContain(`OR (${customer})`)
+		expect(query).toContain("if(blob2 = 'dynamic_worker_cpu', double2,")
+		expect(query).toContain(') * _sample_interval ) AS units')
+	}
+})
+
+test('a shared package never names its last actor as the sole CPU user', async () => {
+	const { sqlite, db } = createMigratedDb()
+	sqlite
+		.prepare(
+			"INSERT INTO orgs (id, slug, plan, created_at, updated_at) VALUES ('team', 'team', 'pro', ?, ?)",
+		)
+		.run(now.toISOString(), now.toISOString())
+	const base = {
+		user_id: 'team',
+		day: '2026-10-15',
+		package_id: 'shared',
+		event_type: 'customer_code_cpu_ms',
+	}
+	queryAnalyticsEngineSql
+		.mockResolvedValueOnce([
+			{ ...base, actor_user_id: 'alice', units: 90 },
+			{ ...base, package_id: 'other', actor_user_id: 'alice', units: 10 },
+			{ ...base, actor_user_id: 'bob', units: 50 },
+			{ ...base, actor_user_id: '', automation_source: 'event', units: 60 },
+		])
+		.mockResolvedValueOnce([])
+	const result = await aggregateCreditAttributionDaily(
+		{
+			APP_DB: db,
+			USAGE_EVENTS: {} as AnalyticsEngineDataset,
+			CLOUDFLARE_ACCOUNT_ID: 'account',
+			CLOUDFLARE_API_TOKEN: 'token',
+		},
+		now,
+	)
+	expect(
+		sqlite
+			.prepare(
+				'SELECT package_id, units, actor_user_id, automation_source FROM usage_attribution_daily ORDER BY package_id',
+			)
+			.all(),
+	).toEqual([
+		{
+			package_id: 'other',
+			units: 10,
+			actor_user_id: 'alice',
+			automation_source: null,
+		},
+		{
+			package_id: 'shared',
+			units: 200,
+			actor_user_id: null,
+			automation_source: null,
+		},
+	])
+	expect(result).toEqual({ skipped: false, upserted: 2 })
+})
+
+test('visitor shares carry microdollar remainders and leave externally billed and non-app CPU alone', async () => {
+	const { sqlite, db } = createMigratedDb()
+	const meter = 'customer_code_cpu_ms'
+	const insert =
+		sqlite.prepare(`INSERT INTO package_app_visitor_attribution_daily
+		(user_id, day, package_id, visitor_user_id, meter, units, billed_org_id)
+		VALUES ('team','2026-10-15','shared',?,?,?,?)`)
+	for (const id of ['bob', 'alice']) insert.run(id, meter, 25, '')
+	insert.run('outside', meter, 25, 'external')
+	const load = async (units: number) => {
+		const result = await loadPackageAppVisitorAttribution({
+			db,
+			stableUserId: 'team',
+			month: '2026-10',
+			dailyUnits: [{ day: '2026-10-15', packageId: 'shared', meter, units }],
+			includes: [{ meter, include: 25 }],
+		})
+		const visitors = result.get('shared')!.rows
+		expect(visitors.find((v) => v.billedToVisitorOrg)?.creditsMicroUsd).toBe(0)
+		return visitors.reduce((sum, v) => sum + v.creditsMicroUsd, 0)
+	}
+	expect(await load(50)).toBe(1)
+	// Only half of a 100 ms package total came from owner-billed visitors.
+	expect(await load(100)).toBe(1)
+})
+
+test('a visitor covering the full fractional CPU sample gets all three microdollars', async () => {
+	const { sqlite, db } = createMigratedDb()
+	const meter = 'customer_code_cpu_ms'
+	const day = '2026-10-15'
+	const units = 50_000_075.3
+	sqlite
+		.prepare(`INSERT INTO package_app_visitor_attribution_daily
+		(user_id, day, package_id, visitor_user_id, meter, units, billed_org_id)
+		VALUES ('team',?,'shared','visitor',?,?,'')`)
+		.run(day, meter, units)
+	const visitors = await loadPackageAppVisitorAttribution({
+		db,
+		stableUserId: 'team',
+		month: '2026-10',
+		dailyUnits: [{ day, packageId: 'shared', meter, units }],
+		includes: [{ meter, include: 50_000_000 }],
+	})
+	expect(visitors.get('shared')!.rows[0]!.creditsMicroUsd).toBe(3)
+})
+
+test('visitor shares stay proportional when publisher-billed visits exceed the package sample', async () => {
+	const { sqlite, db } = createMigratedDb()
+	const meter = 'customer_code_cpu_ms'
+	const day = '2026-10-15'
+	const insert =
+		sqlite.prepare(`INSERT INTO package_app_visitor_attribution_daily
+		(user_id, day, package_id, visitor_user_id, meter, units, billed_org_id)
+		VALUES ('team',?,'shared',?,?,?,?)`)
+	for (const id of ['bob', 'alice']) insert.run(day, id, meter, 1_000_000, '')
+	insert.run(day, 'outside', meter, 4_000_000, 'external')
+	const visitors = await loadPackageAppVisitorAttribution({
+		db,
+		stableUserId: 'team',
+		month: '2026-10',
+		dailyUnits: [{ day, packageId: 'shared', meter, units: 1_000_000 }],
+		includes: [{ meter, include: 0 }],
+	})
+	const rows = visitors.get('shared')!.rows
+	expect(rows.find((row) => row.billedToVisitorOrg)?.creditsMicroUsd).toBe(0)
+	expect(
+		rows
+			.filter((row) => !row.billedToVisitorOrg)
+			.map((row) => row.creditsMicroUsd),
+	).toEqual([20_000, 20_000])
 })

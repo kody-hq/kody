@@ -57,6 +57,25 @@ The SDK 2.3.1 stateless adapter preserves ordinary tool result validation and
 swaps the ordinary tool result before encoding. Remove it when the SDK ships
 `ext/tasks`. A raw wire test covers the workaround and strict ordinary output.
 
+### Legacy-lane SSE response guard
+
+`packages/worker/src/mcp/sse-response-guard.ts` wraps 200 `text/event-stream`
+responses to legacy-lane POST requests with a bounded incremental WHATWG SSE
+tracker (`createSseResponseTracker`) while passing through modern POST,
+standalone GET, and non-SSE responses unchanged. It preserves original bytes,
+response metadata, client-paced backpressure, and cancellation even while an
+upstream read is outstanding. When an upstream stream ends cleanly on an
+unanswered request ID, the guard emits one `-32603` error frame advising the
+caller that the operation may already have succeeded and to check its status
+before repeating (no automatic replay). If tracking becomes unreliable
+(pending-ID or ID-length limits exceeded, oversized `message` event exceeding
+the 256 KiB parser cap, malformed JSON/JSON-RPC, or an unclean end mid-line or
+mid-event), the guard releases retained parser state, keeps forwarding all
+upstream bytes without truncation, and suppresses synthetic `-32603` injection
+rather than risking a duplicate terminal response or splicing into an unfinished
+event. Guard diagnostics emit only low-cardinality failure classifications and
+fail safely. Remove alongside the legacy lane.
+
 ## Consequences
 
 Modern clients get stateless serving with no MCP session Durable Object on the

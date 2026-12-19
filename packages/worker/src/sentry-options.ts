@@ -1,4 +1,7 @@
-import type { CloudflareOptions } from '@sentry/cloudflare'
+import {
+	httpServerIntegration,
+	type CloudflareOptions,
+} from '@sentry/cloudflare'
 import type { ErrorEvent, EventHint } from '@sentry/core'
 import { redactKodyCredentials } from '@kody-internal/shared/api-token-format.ts'
 import { redactGuestClaimLinks } from '#universal/guest-claim-link.ts'
@@ -6,6 +9,7 @@ import {
 	errorCauseChainIncludes,
 	getErrorCauseChain,
 } from '@kody-internal/shared/error-message.ts'
+import { findOrgHostError, type OrgHostError } from './org-host/error.ts'
 import { isRetryableD1LockSentryEvent } from './d1-retry.ts'
 import { isCloudflareKvTransientHttpErrorMessage } from './cloudflare-kv-platform-error.ts'
 import { isCloudflareOpaqueInternalErrorMessage } from './cloudflare-opaque-internal-error.ts'
@@ -942,7 +946,111 @@ function filterCloudflareKvTransientHttpErrorSentryEvent(event: ErrorEvent) {
 	return null
 }
 
+const orgHostAllowedTagKeys = new Set([
+	'request_id',
+	'operation',
+	'org_host.stage',
+	'org_host.kind',
+])
+
+function sanitizeOrgHostSentryEvent(
+	event: ErrorEvent,
+	orgHostError: OrgHostError,
+): ErrorEvent {
+	const tags: Record<string, string> = {
+		'org_host.stage': orgHostError.stage,
+		'org_host.kind': orgHostError.kind,
+	}
+	if (event.tags) {
+		for (const [key, value] of Object.entries(event.tags)) {
+			if (
+				orgHostAllowedTagKeys.has(key) &&
+				(typeof value === 'string' || typeof value === 'number')
+			) {
+				tags[key] = String(value)
+			}
+		}
+	}
+
+	const contexts: NonNullable<ErrorEvent['contexts']> = {}
+	if (
+		event.contexts?.trace &&
+		typeof event.contexts.trace === 'object' &&
+		typeof event.contexts.trace.trace_id === 'string' &&
+		typeof event.contexts.trace.span_id === 'string'
+	) {
+		contexts.trace = {
+			trace_id: event.contexts.trace.trace_id,
+			span_id: event.contexts.trace.span_id,
+			...(typeof event.contexts.trace.parent_span_id === 'string'
+				? { parent_span_id: event.contexts.trace.parent_span_id }
+				: {}),
+			...(typeof event.contexts.trace.op === 'string'
+				? { op: event.contexts.trace.op }
+				: {}),
+			...(typeof event.contexts.trace.status === 'string'
+				? { status: event.contexts.trace.status }
+				: {}),
+		}
+	}
+	if (event.contexts?.cloud_resource) {
+		contexts.cloud_resource = event.contexts.cloud_resource
+	}
+	if (event.contexts?.runtime) {
+		contexts.runtime = event.contexts.runtime
+	}
+	const existingOrgHostContext = event.contexts?.org_host
+	const orgHostContext: Record<string, unknown> = {
+		stage: orgHostError.stage,
+		kind: orgHostError.kind,
+	}
+	if (existingOrgHostContext && typeof existingOrgHostContext === 'object') {
+		if (typeof existingOrgHostContext.requestId === 'string') {
+			orgHostContext.requestId = existingOrgHostContext.requestId
+		}
+		if (typeof existingOrgHostContext.operationId === 'string') {
+			orgHostContext.operationId = existingOrgHostContext.operationId
+		}
+		if (typeof existingOrgHostContext.status === 'number') {
+			orgHostContext.status = existingOrgHostContext.status
+		}
+	}
+	contexts.org_host = orgHostContext
+
+	const mechanism = event.exception?.values?.[0]?.mechanism ?? {
+		type: 'generic',
+		handled: true,
+	}
+
+	return {
+		type: event.type,
+		...(event.event_id ? { event_id: event.event_id } : {}),
+		...(event.timestamp !== undefined ? { timestamp: event.timestamp } : {}),
+		level: event.level ?? 'error',
+		...(event.platform ? { platform: event.platform } : {}),
+		...(event.environment ? { environment: event.environment } : {}),
+		...(event.release ? { release: event.release } : {}),
+		...(event.sdk ? { sdk: event.sdk } : {}),
+		fingerprint: ['org-host', orgHostError.stage, orgHostError.kind],
+		tags,
+		contexts,
+		exception: {
+			values: [
+				{
+					type: orgHostError.name,
+					value: orgHostError.message,
+					mechanism,
+				},
+			],
+		},
+	}
+}
+
 export function filterSentryEvent(event: ErrorEvent, hint?: EventHint) {
+	const orgHostError = findOrgHostError(hint?.originalException)
+	if (orgHostError) {
+		return sanitizeOrgHostSentryEvent(event, orgHostError)
+	}
 	// Marker first: primary mechanism for user-authored failures.
 	if (filterUserCodeErrorSentryEvent(event, hint) === null) return null
 	if (filterEntitlementLimitErrorSentryEvent(event, hint) === null) return null
@@ -1001,6 +1109,11 @@ export function buildSentryOptions(env: Env): CloudflareOptions {
 		...(release ? { release } : {}),
 		tracesSampleRate,
 		sendDefaultPii: false,
+		// @sentry/cloudflare's HttpServer integration defaults maxRequestBodySize
+		// to "medium" (10 KB) even when sendDefaultPii is false, which attaches
+		// arbitrary inbound request bodies to captured events. Disable body capture
+		// at the source while preserving trace continuity and non-body metadata.
+		integrations: [httpServerIntegration({ maxRequestBodySize: 'none' })],
 		// D1 marks SQLITE_BUSY with NOSENTRY at the storage layer, but
 		// application capture paths (for example scheduled_lane_failed) still
 		// forwarded them. The same applies to "Currently processing a

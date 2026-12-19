@@ -97,3 +97,24 @@ test('creditAttributionForPackage returns a zero row when the package spent noth
 	expect(row?.creditsMicroUsd).toBe(0)
 	expect(row?.isAdHoc).toBe(false)
 })
+
+test('CPU usage carries fractions across days and splits the resulting charge by package', () => {
+	const meter = 'customer_code_cpu_ms'
+	const breakdown = buildCreditAttributionBreakdown({
+		month: '2026-12',
+		includes: [{ meter, include: 50_000_000 }],
+		dailyUnits: [
+			{ day: '2026-12-01', meter, packageId: 'pkg-a', units: 50_000_024 },
+			{ day: '2026-12-02', meter, packageId: 'pkg-a', units: 13 },
+			{ day: '2026-12-02', meter, packageId: 'pkg-b', units: 13 },
+		],
+		packageNames: new Map(),
+		packageHrefs: new Map(),
+	})
+	expect(breakdown.totalCreditsMicroUsd).toBe(2)
+	for (const id of ['pkg-a', 'pkg-b']) {
+		expect(breakdown.rows.find((row) => row.packageId === id)?.meters).toEqual([
+			{ meter, label: 'CPU time (ms)', creditsMicroUsd: 1 },
+		])
+	}
+})

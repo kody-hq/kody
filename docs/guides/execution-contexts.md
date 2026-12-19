@@ -258,11 +258,11 @@ service disables itself instead of restarting. Remove the leftover service with
 
 ## Worker compute on a machine
 
-A run on an execution context does not use your Worker compute allowance: the
-code runs in workerd on your machine, not in a Kody cloud Dynamic Worker. When a
-run falls back to Kody cloud, it counts like any other cloud run (one unit the
-first time that worker runs on a UTC day). Nested `execute` follows your chain
-too, so it only counts on Kody cloud when it falls back or pins `"cloud"`.
+A run on your machine uses no hosted CPU time or Worker compute days. When a run
+falls back to Kody cloud, its CPU time counts and the worker counts once per UTC
+day. See [Credits and usage](./credits-and-usage.md). Nested `execute` follows
+your chain too, so it only counts on Kody cloud when it falls back or pins
+`"cloud"`.
 
 ## The chain and cloud fallback
 

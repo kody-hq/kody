@@ -190,6 +190,19 @@ test('usageTrendGet maps partial days and monthly rollups for the signed-in user
 	})
 
 	const currentMonth = utcMonthKey(now)
+	sqlite
+		.prepare(`INSERT INTO usage_rollups (user_id, metric, month, event_count, total_cpu_ms)
+			 VALUES (?, 'customer_code_cpu_ms', ?, 80, 12345),
+			        (?, 'dynamic_worker_cpu', ?, 300, 900000),
+			        (?, 'capability_proxy_cpu', ?, 40, 999999)`)
+		.run(
+			stableUserId,
+			currentMonth,
+			stableUserId,
+			currentMonth,
+			stableUserId,
+			currentMonth,
+		)
 	const priorMonth = utcMonthKey(
 		new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)),
 	)
@@ -234,6 +247,7 @@ test('usageTrendGet maps partial days and monthly rollups for the signed-in user
 	expect(trend.months.find((row) => row.month === currentMonth)).toMatchObject({
 		execute: 90,
 		uniqueWorkerDays: 7,
+		customerCodeCpuMs: 12345,
 	})
 	expect(trend.months.at(-1)?.month).toBe(currentMonth)
 

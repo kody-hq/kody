@@ -591,7 +591,13 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 									})}
 								</span>{' '}
 								({formatIntegerNumber(selectedUsage.costVsPay.uniqueWorkerDays)}{' '}
-								unique worker-days)
+								unique worker-days ·{' '}
+								{formatIntegerNumber(selectedUsage.costVsPay.customerCodeCpuMs)}{' '}
+								customer CPU-ms at{' '}
+								{formatDynamicWorkerUsd(
+									selectedUsage.costVsPay.customerCodeCpuGrossUsd,
+								)}
+								)
 							</p>
 							<p
 								css={{
@@ -699,10 +705,8 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 								series={usageMetricSeries.map((entry) => ({
 									label: entry.label,
 									color: entry.color,
-									values: usageMonthsAscending.map(
-										(month) =>
-											month.usage.find((row) => row.metric === entry.metric)
-												?.eventCount ?? 0,
+									values: usageMonthsAscending.map((month) =>
+										monthlyUsageValue(month.usage, entry.metric),
 									),
 								}))}
 								xLabels={usageMonthsAscending.map((month) =>
@@ -716,9 +720,10 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 									label: entry.label,
 									color: entry.color,
 									value: formatIntegerNumber(
-										selectedUsage.currentMonthUsage.find(
-											(row) => row.metric === entry.metric,
-										)?.eventCount ?? 0,
+										monthlyUsageValue(
+											selectedUsage.currentMonthUsage,
+											entry.metric,
+										),
 									),
 								}))}
 							/>
@@ -729,7 +734,7 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 									fontSize: typography.fontSize.xs,
 								}}
 							>
-								Legend counts are for the current month (
+								Legend values are for the current month (
 								{selectedUsage.currentMonth}).
 							</p>
 						</div>
@@ -790,5 +795,19 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 				) : null}
 			</AccountManagementPanel>
 		</div>
+	)
+}
+
+function monthlyUsageValue(
+	usage: ReadonlyArray<{
+		metric: string
+		eventCount: number
+		totalCpuMs: number
+	}>,
+	metric: string,
+) {
+	const row = usage.find((entry) => entry.metric === metric)
+	return (
+		(metric === 'customer_code_cpu_ms' ? row?.totalCpuMs : row?.eventCount) ?? 0
 	)
 }

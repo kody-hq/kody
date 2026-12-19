@@ -1830,13 +1830,26 @@ export async function buildPackageAppWorker(input: {
 			...publicContext,
 		})
 		const surface = input.surface ?? 'app_fetch'
+		const tailPropsFor = (workerId: string | null) =>
+			input.preview
+				? null
+				: packageAppUsageTailProps({
+						userId: input.userId,
+						workerId,
+						savedPackage: input.savedPackage,
+					})
 		if (!cacheKey) {
 			const [template, requestVisit] = await buildWithVisit(
 				buildPackageAppWorkerOptionsUncached(input, null, publicContext),
 			)
+			const tailProps = tailPropsFor(null)
 			return {
 				stub: input.env.APP_LOADER.load(
-					materializePackageAppWorkerOptions(template, requestVisit),
+					materializePackageAppWorkerOptions(
+						template,
+						requestVisit,
+						tailProps ? [createPackageAppUsageTail(tailProps)] : null,
+					),
 				),
 				entrypointName: packageAppEntrypointName,
 				visit: requestVisit,
@@ -1888,16 +1901,9 @@ export async function buildPackageAppWorker(input: {
 			durationMs: 0,
 			desc: builtHere ? 'built' : 'cached',
 		})
-		// Sampled CPU for Activity rides a tail on the isolate. Gated like the
-		// execute tail: local workerd reports zero CPU. The tail changes the
-		// WorkerCode, so it gets its own loader id; billing keeps build.workerId.
-		const usageTailProps = input.preview
-			? null
-			: packageAppUsageTailProps({
-					userId: input.userId,
-					workerId: build.workerId,
-					savedPackage: input.savedPackage,
-				})
+		// The tail meters customer CPU and independently samples Activity.
+		// A changed tail needs a fresh isolate but never a new worker day.
+		const usageTailProps = tailPropsFor(build.workerId)
 		const warmLoaderId =
 			build.workerId && usageTailProps
 				? `${build.workerId}${packageAppUsageTailLoaderIdSuffix}`
@@ -1980,10 +1986,7 @@ export async function buildPackageAppWorker(input: {
 			: loadPackageAppWithoutWorkerId({
 					env: input.env,
 					packageId: input.savedPackage.id,
-					workerOptions: materializePackageAppWorkerOptions(
-						build.template,
-						requestVisit,
-					),
+					workerOptions: loadOptions(),
 				})
 		const billedWorkerId = build.template.billingWorkerId ?? build.workerId
 		if (!input.preview && billedWorkerId) {
@@ -2019,14 +2022,13 @@ function packageAppUsageTailProps(input: {
 	workerId: string | null
 	savedPackage: { id: string; name?: string | null }
 }): DynamicWorkerUsageTailProps | null {
-	// Telemetry only writes the owner's RunLog; it never depends on metering.
-	if (!input.workerId) return null
 	if (!workerExports || !('DynamicWorkerUsageTail' in workerExports)) {
 		return null
 	}
 	return {
 		userId: input.userId,
-		workerId: input.workerId,
+		// Uncached apps have no worker id. Never mint a worker day for this fallback.
+		workerId: input.workerId ?? input.savedPackage.id,
 		packageApp: {
 			packageId: input.savedPackage.id,
 			packageName: input.savedPackage.name ?? null,

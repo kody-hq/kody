@@ -47,7 +47,8 @@ export type DynamicWorkerIdOptions = {
  * contract and optional runtime versions, and the acting-user facets bound on
  * `globalOutbound` (`userId`, `storageContext`). `LOADER.get` reuses the
  * first factory's WorkerCode for a given id, including that gateway stub, so
- * those facets stay in the key. Deploy SHA, email, execute `params`,
+ * those facets and the CPU tail's budget subject stay in the key.
+ * Deploy SHA, email, execute `params`,
  * `packageContext`, live MCP connect/tool metadata, and other request-only
  * fields do not — those arrive on `evaluate` RPC.
  *
@@ -59,6 +60,8 @@ export type DynamicWorkerIdOptions = {
 export async function createStableDynamicWorkerId(input: {
 	userId: string | null
 	storageContext: StorageContext | null
+	/** The tail is cached with WorkerCode. Never add this to the day billing id. */
+	cpuBudget?: { actorUserId: string } | { automationSource: string }
 	workerOptions: DynamicWorkerIdOptions
 	cacheKeyVersion?: number
 	runtimeVersion?: number
@@ -71,6 +74,7 @@ export async function createStableDynamicWorkerId(input: {
 		binding: 'LOADER',
 		userId: input.userId,
 		storageContext: input.storageContext,
+		...(input.cpuBudget ? { cpuBudget: input.cpuBudget } : {}),
 		compatibilityDate: input.workerOptions.compatibilityDate,
 		compatibilityFlags: input.workerOptions.compatibilityFlags,
 		mainModule: input.workerOptions.mainModule,

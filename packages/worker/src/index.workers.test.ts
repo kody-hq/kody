@@ -11,6 +11,7 @@ import {
 	type D1Migration,
 } from 'cloudflare:test'
 import type * as SystemEmail from '#worker/email/system-email.ts'
+import type * as UsageRollups from '#worker/usage/aggregate-rollups.ts'
 import type * as SecondAgentGiftReconciliation from '#worker/entitlements/second-agent-gift-reconciliation.ts'
 import type * as D1StorageReconciliation from '#worker/entitlements/d1-storage-reconciliation.ts'
 import { createMcpCallerContextWire } from './mcp/context.ts'
@@ -122,7 +123,8 @@ vi.mock('#worker/webhooks/auth-regression-alert.ts', () => ({
 		mocks.checkWebhookAuthRegressionsAndAlert,
 }))
 
-vi.mock('#worker/usage/aggregate-rollups.ts', () => ({
+vi.mock('#worker/usage/aggregate-rollups.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof UsageRollups>()),
 	aggregateUsageRollups: mocks.aggregateUsageRollups,
 }))
 

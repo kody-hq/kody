@@ -1607,20 +1607,24 @@ drop the leading slash.
 
 ### Who pays for visits
 
+Every hosted app request and realtime handler uses
+[CPU time](./credits-and-usage.md#what-counts). Activity shows performance
+samples. The monthly meter uses the runtime measurement for each invocation.
+
 [ADR 0095](../contributing/decisions/0095-cross-org-package-app-visits-bill-the-visitor-org.md):
 
-| Visitor                                                    | Metered work (storage, fetch, capability calls, email) | Worker compute (the app's Dynamic Worker day) |
-| ---------------------------------------------------------- | ------------------------------------------------------ | --------------------------------------------- |
-| Member of the owning org (any role)                        | Owning org                                             | Owning org                                    |
-| Someone outside the org with a grant, on an internal app   | **Their own personal org**                             | Owning org                                    |
-| Anyone on an internet-visible app (anonymous or signed in) | Owning org                                             | Owning org                                    |
+| Visitor                                                    | Metered work (request CPU, storage reads, fetch, capability calls, email) | Worker compute (the app's Dynamic Worker day) |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------- |
+| Member of the owning org (any role)                        | Owning org                                                                | Owning org                                    |
+| Someone outside the org with a grant, on an internal app   | **Their own personal org**                                                | Owning org                                    |
+| Anyone on an internet-visible app (anonymous or signed in) | Owning org                                                                | Owning org                                    |
 
 - If the visitor's personal org cannot be found, the owning org pays.
 - The visiting org's usage page lists the app as shared by its owner; its usage
   breaker refuses only that visitor when out of credits.
-- The publisher's Visitors table shows the top 500 visitors by Worker-day or
-  rows read, marking "their org pays".
-- Storage and realtime stay the publisher's.
+- The publisher's Visitors table shows the top 500 visitors by worker days, CPU
+  time or rows read, marking "their org pays".
+- Storage capacity and realtime handlers stay with the publisher.
 - The billed org rides per request; visitors share one warm worker per commit.
 - There is no platform per-visitor limit. App hosts skip Browser Integrity
   Check, so default User-Agent scripts can call internet-visible apps; limit
@@ -1669,9 +1673,10 @@ if (!result.allowed) {
 
 `kody.appSpendGet({})` returns the owning org's current UTC-month
 [credit-cost estimate for this package](../../packages/worker/src/package-runtime/package-app-spend.node.test.ts):
-total and daily costs for worker days and Durable Object rows read, without
-visitor or IP data. It reads hourly attribution rollups and caches the result
-for up to 60 seconds; use it as a delayed signal, not a live wallet balance.
+total and daily costs for worker days, Durable Object rows read and hosted CPU
+time, without visitor or IP data. It reads hourly attribution rollups and caches
+the result for up to 60 seconds; use it as a delayed signal, not a live wallet
+balance.
 
 ```ts
 const monthlyCutoffMicroUsd = 2_000_000

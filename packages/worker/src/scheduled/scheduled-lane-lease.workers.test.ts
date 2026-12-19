@@ -70,6 +70,34 @@ test('an overlapping tick skips while the previous tick holds the lane lease', a
 	}
 })
 
+test('a duplicate usage sweep cannot change the monthly rollups while a debit is settling', async () => {
+	const lane = 'usage_aggregation'
+	const now = new Date()
+	await acquireScheduledLaneLease(testEnv.APP_DB, {
+		lane,
+		holder: 'settling',
+		leaseMs: 60_000,
+		now,
+	})
+	consoleWarn.mockImplementation(() => {})
+	const outcome = await runScheduledLaneWithFailureIsolation({
+		env: testEnv,
+		message: { lane, scheduledTime: now.getTime(), cron: '0 * * * *' },
+	})
+	expect(outcome).toBe('completed')
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'scheduled_lane_skipped_overlap',
+		expect.objectContaining({ lane }),
+	)
+	expect(
+		await testEnv.APP_DB.prepare(
+			'SELECT holder FROM scheduled_lane_leases WHERE lane = ?',
+		)
+			.bind(lane)
+			.first('holder'),
+	).toBe('settling')
+})
+
 test('a tick releases its lane lease when it finishes', async () => {
 	{
 		const outcome = await runScheduledLaneWithFailureIsolation({

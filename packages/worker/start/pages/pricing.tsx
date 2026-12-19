@@ -1,4 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import {
+	proCreditRatesSummary,
+	customerCpuDescription,
+} from '#universal/credits.ts'
 import { stackCss } from '../components/layout.tsx'
 import { Button } from '../components/button.tsx'
 import type { CSSObject } from '@emotion/react'
@@ -110,6 +114,12 @@ const limitGroups: ReadonlyArray<LimitGroup> = [
 				label: 'Durable Object rows read per month',
 				key: 'maxDurableObjectRowsReadPerMonth',
 				format: (value) => ({ text: formatDurableObjectRowsRead(value) }),
+				chargedPastInclude: true,
+			},
+			{
+				label: 'CPU time per month (ms)',
+				key: 'maxDynamicWorkerCpuMsPerMonth',
+				format: (value) => ({ text: `${size.format(value / 1_000_000)}M` }),
 				chargedPastInclude: true,
 			},
 		],
@@ -272,15 +282,14 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 					Prepaid credits
 				</h3>
 				<p css={limitsFootnoteCss} data-credits-story>
-					Pro includes the usage in the table. Need more? Add prepaid credits
-					and keep going until they run out. Free stops at its execute caps and
-					other hard limits (fetches, job runs, email, and storage).
+					{proCreditRatesSummary} Free stops at its execute caps and other hard
+					limits (fetches, job runs, email, and storage).
 				</p>
+				<p css={limitsFootnoteCss}>{customerCpuDescription}</p>
 				<p css={limitsFootnoteCss} data-credits-small-print>
-					On credits, daily and weekly limits go up to {creditsUnlockMultiplier}
-					× Pro&rsquo;s include, capped at the &ldquo;Pro + credits&rdquo;
-					column. When credits run out, usage past the include stops. No overage
-					invoices.
+					The &ldquo;Pro + credits&rdquo; column shows daily and weekly caps (up
+					to {creditsUnlockMultiplier}× the Pro include). When credits run out,
+					usage past the include stops. No overage invoices.
 				</p>
 				<p css={limitsFootnoteCss} data-credits-seats>
 					In an organization, daily and weekly limits are one shared pool for
@@ -349,7 +358,7 @@ function renderPaidPlanCta(
 function renderLimitCell(row: LimitRow, column: PricingLimitColumn) {
 	const value = column.limits[row.key]
 	if (value == null) {
-		return <td>-</td>
+		return <td key={column.id}>-</td>
 	}
 	const formatted = row.format
 		? row.format(value)
@@ -363,7 +372,7 @@ function renderLimitCell(row: LimitRow, column: PricingLimitColumn) {
 			? `${cell.text} + credits`
 			: cell.text
 	return (
-		<td>
+		<td key={column.id}>
 			{cell.muted ? (
 				<span css={{ color: colors.textMuted }}>{text}</span>
 			) : (
@@ -545,13 +554,13 @@ const limitsTableCss: CSSObject = {
 	},
 	/* Labels and values sit flush with the hairline edges; the plan columns
 	   share one width so the tiers compare down a steady axis. */
-	'& th:first-child, & td:first-child': {
+	'& th:first-of-type, & tr[data-note] td': {
 		paddingLeft: spacing.xs,
 	},
 	'& th:last-child, & td:last-child': {
 		paddingRight: spacing.xs,
 	},
-	'& thead th:not(:first-child), & td': {
+	'& thead th:not(:first-of-type), & td': {
 		width: '7.5rem',
 	},
 	'& thead th': {
@@ -569,7 +578,7 @@ const limitsTableCss: CSSObject = {
 		color: colors.text,
 	},
 	/* Pro columns are the featured plan - the accent follows its panel. */
-	'& thead th:nth-child(n + 3) [data-limits-plan]': {
+	'& thead th:nth-of-type(n + 3) [data-limits-plan]': {
 		color: colors.primaryText,
 	},
 	'& [data-limits-price]': {
@@ -597,7 +606,7 @@ const limitsTableCss: CSSObject = {
 		textTransform: 'none' as const,
 		color: colors.text,
 	},
-	'& tbody tr:first-child th': {
+	'& tbody tr:first-of-type th': {
 		paddingTop: spacing.md,
 	},
 	'& tbody th': {
