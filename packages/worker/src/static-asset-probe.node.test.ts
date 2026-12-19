@@ -1,7 +1,12 @@
 import { readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { expect, test } from 'vitest'
-import { requestSkipsAssetProbe } from './static-asset-probe.ts'
+import {
+	createMissingBuiltAssetResponse,
+	isBuiltClientAssetPathname,
+	requestSkipsAssetProbe,
+	shouldShortCircuitMissingBuiltAsset,
+} from './static-asset-probe.ts'
 
 const publicDirectory = join(import.meta.dirname, '../public')
 
@@ -83,4 +88,156 @@ test.each([
 	['/file-assets/team/00000000-0000-4000-8000-000000000001', true],
 ] as const)('checks asset probing for %s', (request, expected) => {
 	expect(requestSkipsAssetProbe(request)).toBe(expected)
+})
+
+test.each([
+	['/assets/lab-Qf9pZks8.js', true],
+	['/assets/lab-Qf9pZks8.js.map', true],
+	['/assets/lab-Qf9pZks8.mjs', true],
+	['/assets/lab-Qf9pZks8.mjs.map', true],
+	['/assets/lab-Qf9pZks8.cjs', true],
+	['/assets/lab-Qf9pZks8.cjs.map', true],
+	['/assets/styles-abc123.css', true],
+	['/assets/styles-abc123.css.map', true],
+	['/assets/_app-Qf9pZks8.js', true],
+	['/assets/$orgSlug-Qf9pZks8.js', true],
+	// Malformed, noncanonical, or non-built-asset paths
+	['/assets/', false],
+	['/assets/.js', false],
+	['/assets/..js', false],
+	['/assets/foo..bar.js', false],
+	['/assets/sub/chunk-abc123.js', false],
+	['/assets//chunk-abc123.js', false],
+	['/assets/chunk-abc123.js/', false],
+	['/assets/%2e%2e/chunk-abc123.js', false],
+	['/assets/chunk%2fabc.js', false],
+	['/assets/chunk\\abc.js', false],
+	['/ASSETS/lab-Qf9pZks8.js', false],
+	['/assets/index.html', false],
+	['/assets/logo.png', false],
+	['/assets/manifest.json', false],
+	['/assets/chunk.map', false],
+	// Reserved dynamic / non-/assets/ namespaces
+	['/images/blog/hero.png', false],
+	['/og/default.png', false],
+	['/@acme/demo/assets/logo.png', false],
+	['/community/listing-1/assets/logo.png', false],
+	['/file-assets/acme/00000000-0000-4000-8000-000000000001', false],
+	['/shared-file-assets/acme/root/token/item', false],
+	['/office-viewers/docx-123456789abc.js', false],
+	['/robots.txt', false],
+	['/client-entry.js', false],
+	['/styles.css', false],
+] as const)(
+	'classifies built client asset pathname %s as %s',
+	(pathname, expected) => {
+		expect(isBuiltClientAssetPathname(pathname)).toBe(expected)
+	},
+)
+
+test('short-circuits clear missing built asset subresource requests', () => {
+	const cases = [
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js', {
+			headers: {
+				Accept: '*/*',
+				'Sec-Fetch-Dest': 'script',
+				'Sec-Fetch-Mode': 'cors',
+			},
+		}),
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js?v=1', {
+			headers: {
+				Accept: '*/*',
+				'Sec-Fetch-Dest': 'script',
+				'Sec-Fetch-Mode': 'no-cors',
+			},
+		}),
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js.map', {
+			headers: { Accept: '*/*' },
+		}),
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js.map', {
+			headers: { 'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Mode': 'cors' },
+		}),
+		new Request('https://test.kody.dev/assets/styles-abc123.css', {
+			headers: {
+				Accept: 'text/css,*/*;q=0.1',
+				'Sec-Fetch-Dest': 'style',
+				'Sec-Fetch-Mode': 'no-cors',
+			},
+		}),
+		new Request('https://test.kody.dev/assets/styles-abc123.css.map'),
+		new Request('https://test.kody.dev/assets/worker-abc123.js', {
+			headers: { 'Sec-Fetch-Dest': 'worker', 'Sec-Fetch-Mode': 'same-origin' },
+		}),
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js', {
+			method: 'HEAD',
+			headers: { Accept: '*/*' },
+		}),
+	]
+	for (const request of cases) {
+		expect(shouldShortCircuitMissingBuiltAsset(request)).toBe(true)
+	}
+})
+
+test('preserves document navigation, HTML/Markdown negotiation, and non-safe methods', () => {
+	const preserved = [
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js', {
+			headers: {
+				Accept:
+					'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+				'Sec-Fetch-Mode': 'navigate',
+				'Sec-Fetch-Dest': 'document',
+			},
+		}),
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js', {
+			headers: { Accept: '*/*', 'Sec-Fetch-Mode': 'navigate' },
+		}),
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js', {
+			headers: { Accept: '*/*', 'Sec-Fetch-Dest': 'document' },
+		}),
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js', {
+			headers: { Accept: '*/*', 'Sec-Fetch-Dest': 'iframe' },
+		}),
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js', {
+			headers: { Accept: 'text/html' },
+		}),
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js', {
+			headers: { Accept: 'application/xhtml+xml' },
+		}),
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js', {
+			headers: { Accept: 'text/markdown' },
+		}),
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js', {
+			headers: { Accept: 'text/markdown, */*;q=0.1' },
+		}),
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js', {
+			headers: { Accept: 'text/*' },
+		}),
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js', {
+			headers: { Accept: 'text/html;q=0, */*;q=0.8' },
+		}),
+		new Request('https://test.kody.dev/assets/lab-Qf9pZks8.js', {
+			method: 'POST',
+			headers: { Accept: '*/*' },
+		}),
+	]
+	for (const request of preserved) {
+		expect(shouldShortCircuitMissingBuiltAsset(request)).toBe(false)
+	}
+})
+
+test('builds deterministic no-store nosniff 404 responses with no body on HEAD', async () => {
+	const getResponse = createMissingBuiltAssetResponse('GET')
+	expect(getResponse.status).toBe(404)
+	expect(getResponse.headers.get('Cache-Control')).toBe('no-store')
+	expect(getResponse.headers.get('X-Content-Type-Options')).toBe('nosniff')
+	expect(getResponse.headers.get('Content-Type')).toBe(
+		'text/plain; charset=utf-8',
+	)
+	expect(await getResponse.text()).toBe('')
+
+	const headResponse = createMissingBuiltAssetResponse('HEAD')
+	expect(headResponse.status).toBe(404)
+	expect(headResponse.headers.get('Cache-Control')).toBe('no-store')
+	expect(headResponse.headers.get('X-Content-Type-Options')).toBe('nosniff')
+	expect(headResponse.body).toBeNull()
 })
