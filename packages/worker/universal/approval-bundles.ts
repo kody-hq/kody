@@ -202,7 +202,7 @@ export type ApprovalBundleDecisionRequest = {
 }
 
 export type ApprovalBundleDecisionResponse =
-	| { ok: true; item: ApprovalItemView }
+	| { ok: true; item: ApprovalItemView; publishWorkflowId?: string }
 	| { ok: false; error: string; item: ApprovalItemView | null }
 
 /** Approve all runs at most this many independent package groups at once. */

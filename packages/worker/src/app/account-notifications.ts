@@ -7,6 +7,7 @@ import type {
 	NotificationChannel,
 	NotificationKind,
 } from '#universal/notification-catalog.ts'
+import { enqueueRecordedMarketingConsentChange } from '#worker/newsletter/consent-outbox.ts'
 import {
 	loadNotificationSettings,
 	setNotificationCategory,
@@ -47,6 +48,11 @@ export async function loadAccountNotificationsData(input: {
 	}
 }
 
+function enqueueConsentChange(env: Env) {
+	return (outboxId: string, now: Date) =>
+		enqueueRecordedMarketingConsentChange({ env, outboxId, now })
+}
+
 export async function updateNotificationPreference(input: {
 	env: Env
 	userId: string
@@ -60,6 +66,7 @@ export async function updateNotificationPreference(input: {
 			{ kind: input.kind, channel: input.channel, enabled: input.enabled },
 		],
 		source: 'settings',
+		enqueueConsentChange: enqueueConsentChange(input.env),
 	})
 	return { ok: true as const }
 }
@@ -70,7 +77,10 @@ export async function updateNotificationCategory(input: {
 	categoryId: NotificationCategoryId
 	enabled: boolean
 }) {
-	await setNotificationCategory(input.env.APP_DB, input)
+	await setNotificationCategory(input.env.APP_DB, {
+		...input,
+		enqueueConsentChange: enqueueConsentChange(input.env),
+	})
 	return { ok: true as const }
 }
 

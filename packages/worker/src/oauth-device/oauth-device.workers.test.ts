@@ -6,9 +6,24 @@ import {
 } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { afterEach, beforeAll, expect, test, vi } from 'vitest'
-import { buildCliClientIdMetadataDocument } from '#worker/cli-client-metadata.ts'
+import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
+import {
+	buildCliClientIdMetadataDocument,
+	cliOAuthCallbackUrl,
+} from '#worker/cli-client-metadata.ts'
+import { handleOpenApiRequest } from '#worker/open-api/http-handler.ts'
+import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { insertProfile } from '#worker/profiles/store.ts'
+import { authenticateApiRequest } from '#worker/open-api/authenticate.ts'
+import {
+	checkPermission,
+	computeEffectivePermissions,
+} from '#worker/authorization/authorize.ts'
+import { mintCliLoginDeviceToken } from '#worker/api-tokens/cli-login-device-token.ts'
+import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
+import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider'
 import { originWorkerHandler } from '../origin-handler.ts'
 import { deviceCodeGrantType } from './device-grant.ts'
 import {
@@ -17,9 +32,11 @@ import {
 	lookupDeviceAuthorization,
 } from './verification.ts'
 
-vi.mock('../../start/server.ts', () => ({
-	renderNativeDocument: async () => new Response('not used', { status: 500 }),
+vi.mock('../../start/server.ts', async () => ({
+	renderNativeDocument: (await import('../../start/server/oauth-protocol.ts'))
+		.handleOAuthAuthorizePost,
 }))
+vi.mock('@tanstack/react-start/server', () => ({ setResponseStatus: vi.fn() }))
 
 const origin = 'https://heykody.dev'
 const cliClientId = `${origin}/oauth/cli-client-metadata.json`
@@ -29,6 +46,21 @@ const testEnv = env as Env & {
 	TEST_MIGRATIONS: Array<D1Migration>
 	TEST_AUDIT_MIGRATIONS: Array<D1Migration>
 }
+const unusedNamespace = {
+	idFromName: () => {
+		throw new Error('Unexpected Durable Object binding use')
+	},
+	get: () => {
+		throw new Error('Unexpected Durable Object binding use')
+	},
+} as unknown as DurableObjectNamespace
+const browserEnv = {
+	...env,
+	STORAGE_RUNNER: unusedNamespace,
+	PACKAGE_REALTIME_SESSION: unusedNamespace,
+	PACKAGE_APP_RATE_LIMIT_BUCKET: unusedNamespace,
+	MCP_CLIENT_HUB: unusedNamespace,
+} as Env
 
 beforeAll(async () => {
 	await applyD1Migrations(testEnv.APP_DB, testEnv.TEST_MIGRATIONS)
@@ -54,11 +86,11 @@ function serveCliMetadata() {
 	)
 }
 
-async function workerFetch(request: Request) {
+async function workerFetch(request: Request, bindings = env) {
 	const handleFetch = originWorkerHandler.fetch
 	if (!handleFetch) throw new Error('Expected the origin fetch handler.')
 	const ctx = createExecutionContext()
-	const response = await handleFetch(request, env, ctx)
+	const response = await handleFetch(request, bindings, ctx)
 	await waitOnExecutionContext(ctx)
 	return response
 }
@@ -148,6 +180,194 @@ test('discovery advertises the device endpoint and grant type', async () => {
 	expect(metadata.grant_types_supported).toContain(deviceCodeGrantType)
 	expect(metadata.token_endpoint).toBe(`${origin}/oauth/token`)
 })
+
+test.each([
+	'default',
+	'dedicated home',
+	'pinned',
+	'narrowed',
+	'third-party',
+] as const)(
+	'browser CLI login preserves %s workspace access in the Desktop handoff',
+	async (mode) => {
+		serveCliMetadata()
+		const person = await seedPerson()
+		const other = await seedPerson()
+		const all = mode === 'default' || mode === 'dedicated home'
+		const registration =
+			mode === 'third-party'
+				? await workerFetch(
+						new Request(`${origin}/oauth/register`, {
+							method: 'POST',
+							headers: { 'Content-Type': 'application/json' },
+							body: JSON.stringify({
+								client_name: 'Test MCP client',
+								redirect_uris: [cliOAuthCallbackUrl],
+								token_endpoint_auth_method: 'none',
+								grant_types: ['authorization_code', 'refresh_token'],
+								response_types: ['code'],
+							}),
+						}),
+					)
+				: null
+		if (registration) expect(registration.status).toBe(201)
+		const clientId = registration
+			? (await registration.json<{ client_id: string }>()).client_id
+			: cliClientId
+		const dedicatedId =
+			mode === 'dedicated home' ? person.personId : other.personId
+		await env.APP_DB.batch([
+			env.APP_DB.prepare(
+				'UPDATE orgs SET require_dedicated_connection = 1 WHERE id = ?',
+			).bind(dedicatedId),
+			env.APP_DB.prepare(
+				"INSERT INTO org_memberships (user_id, org_id, role, created_at) VALUES (?, ?, 'member', ?)",
+			).bind(person.personId, other.personId, new Date().toISOString()),
+		])
+		const dedicated = await env.APP_DB.prepare(
+			'SELECT slug FROM orgs WHERE id = ?',
+		)
+			.bind(dedicatedId)
+			.first<string>('slug')
+		if (!dedicated) throw new Error('Missing dedicated workspace')
+		setAuthSessionSecret(env.COOKIE_SECRET)
+		const cookie = (
+			await createAuthCookie(
+				{
+					stableUserId: person.personId,
+					email: person.email,
+					rememberMe: false,
+				},
+				true,
+			)
+		).split(';')[0]!
+		const verifier =
+			'test-cli-browser-pkce-verifier-with-more-than-43-characters'
+		const digest = await crypto.subtle.digest(
+			'SHA-256',
+			new TextEncoder().encode(verifier),
+		)
+		const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+			.replaceAll('+', '-')
+			.replaceAll('/', '_')
+			.replace(/=+$/, '')
+		const url = new URL('/oauth/authorize', origin)
+		url.search = new URLSearchParams({
+			client_id: clientId,
+			redirect_uri: cliOAuthCallbackUrl,
+			resource,
+			response_type: 'code',
+			scope: 'openid profile email',
+			state: 'cli-browser-test',
+			code_challenge: challenge,
+			code_challenge_method: 'S256',
+			...(mode === 'pinned' ? { org: dedicated } : {}),
+		}).toString()
+		const infoUrl = new URL(url)
+		infoUrl.pathname = '/oauth/authorize-info'
+		const info = await workerFetch(
+			new Request(infoUrl, { headers: { Cookie: cookie } }),
+			browserEnv,
+		)
+		expect(info.status).toBe(200)
+		const data = await info.json<{ cliWorkspaceAccess?: unknown }>()
+		expect(data.cliWorkspaceAccess).toEqual(
+			mode === 'pinned' || mode === 'third-party'
+				? undefined
+				: { included: 1, excluded: 1 },
+		)
+		const approved = await workerFetch(
+			new Request(url, {
+				method: 'POST',
+				headers: {
+					Cookie: cookie,
+					Accept: 'application/json',
+					'Content-Type': 'application/x-www-form-urlencoded',
+				},
+				body: new URLSearchParams({
+					decision: 'approve',
+					...(mode === 'narrowed' || mode === 'third-party'
+						? { workspace_access: 'single', org: dedicated }
+						: {}),
+				}),
+			}),
+			browserEnv,
+		)
+		expect(approved.status).toBe(200)
+		const { redirectTo } = await approved.json<{ redirectTo: string }>()
+		const code = new URL(redirectTo).searchParams.get('code')!
+		const exchanged = await postForm('/oauth/token', {
+			grant_type: 'authorization_code',
+			client_id: clientId,
+			redirect_uri: cliOAuthCallbackUrl,
+			code,
+			code_verifier: verifier,
+			resource,
+		})
+		expect(exchanged.status).toBe(200)
+		const oauth = await exchanged.json<{ access_token: string }>()
+		if (mode === 'third-party') {
+			const info = await workerFetch(
+				new Request(`${origin}/oauth/userinfo`, {
+					headers: { Authorization: `Bearer ${oauth.access_token}` },
+				}),
+			)
+			expect(info.status).toBe(200)
+			await expect(info.json()).resolves.toMatchObject({
+				sub: `org:${dedicatedId}:user:${person.personId}`,
+			})
+			return
+		}
+		const ctx = createExecutionContext()
+		const deviceTokenPath =
+			mode === 'dedicated home'
+				? '/v1/tokens/device/?org=unavailable'
+				: '/v1/tokens/device'
+		const minted = await handleOpenApiRequest({
+			env: { ...env, ...createInMemoryUserMeterEnv().env },
+			appOrigin: origin,
+			waitUntil: (promise) => ctx.waitUntil(promise),
+			request: new Request(`https://api.heykody.dev${deviceTokenPath}`, {
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${oauth.access_token}`,
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify({ name: 'kody-cli', lifetime: 'long' }),
+			}),
+		})
+		await waitOnExecutionContext(ctx)
+		expect(minted.status).toBe(200)
+		const token = await minted.json<{
+			org_binding: string
+			token: string
+			login_org: { slug: string }
+		}>()
+		expect(token.org_binding).toBe(all ? 'user' : 'org')
+		if (!all) expect(token.login_org.slug).toBe(dedicated)
+		if (mode === 'dedicated home')
+			expect(token.login_org.slug).not.toBe(dedicated)
+		const desktop = await workerFetch(
+			new Request(`${origin}/desktop/cli-grant`, {
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${token.token}`,
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify({ challenge }),
+			}),
+		)
+		if (all) {
+			expect(desktop.status).toBe(200)
+			await expect(desktop.json()).resolves.toMatchObject({
+				code: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+			})
+		} else {
+			expect(desktop.status).toBe(401)
+		}
+	},
+	60_000,
+)
 
 test('device authorization returns RFC 8628 fields with a readable user code', async () => {
 	const started = await startDevice()
@@ -239,6 +459,8 @@ test('approved device gets provider tokens once; a reused device_code is refused
 			userCode: started.user_code,
 			clientName: '@kodycodes/cli',
 			scopes: ['profile', 'email'],
+			allOrgCount: 1,
+			selectedOrgSlug: null,
 		},
 	})
 	await expect(
@@ -257,6 +479,14 @@ test('approved device gets provider tokens once; a reused device_code is refused
 	expect(granted.body).toMatchObject({ token_type: 'bearer' })
 	expect(typeof granted.body.access_token).toBe('string')
 	expect(typeof granted.body.refresh_token).toBe('string')
+	const approved = await env.APP_DB.prepare(
+		'SELECT org_access_json FROM oauth_device_authorizations WHERE user_code = ?',
+	)
+		.bind(started.user_code.replace('-', ''))
+		.first<{ org_access_json: string }>()
+	expect(JSON.parse(approved?.org_access_json ?? 'null')).toEqual({
+		mode: 'all',
+	})
 
 	await allowNextPoll()
 	const reused = await poll(started.device_code)
@@ -264,6 +494,226 @@ test('approved device gets provider tokens once; a reused device_code is refused
 	expect(reused.body.error).toBe('invalid_grant')
 }, 60_000)
 
+test('a workspace requiring a dedicated connection can only be approved singly', async () => {
+	const person = await seedPerson()
+	const started = await startDevice()
+	await env.APP_DB.prepare(
+		'UPDATE orgs SET require_dedicated_connection = 1 WHERE id = ?',
+	)
+		.bind(person.personId)
+		.run()
+	const input = {
+		request: verificationRequest(),
+		env,
+		user: person,
+		userCode: started.user_code,
+	}
+	const lookup = await lookupDeviceAuthorization(input)
+	expect(lookup).toMatchObject({
+		kind: 'found',
+		request: { allOrgCount: 0, excludedOrgCount: 1 },
+	})
+	if (lookup.kind !== 'found') throw new Error('Missing device authorization')
+	const slug = lookup.request.orgs[0]?.slug
+	expect(slug).toBeTruthy()
+	await expect(
+		decideDeviceAuthorizationForPerson({
+			...input,
+			decision: 'approve',
+			orgSlug: null,
+		}),
+	).resolves.toMatchObject({ kind: 'org_error' })
+	await expect(
+		decideDeviceAuthorizationForPerson({
+			...input,
+			decision: 'approve',
+			orgSlug: slug ?? null,
+			requireSingleOrg: true,
+		}),
+	).resolves.toEqual({ kind: 'approved' })
+	const approved = await env.APP_DB.prepare(
+		'SELECT org_access_json FROM oauth_device_authorizations WHERE user_code = ?',
+	)
+		.bind(started.user_code.replace('-', ''))
+		.first<{ org_access_json: string }>()
+	expect(JSON.parse(approved?.org_access_json ?? 'null')).toEqual({
+		mode: 'single',
+		orgId: person.personId,
+	})
+})
+
+test('profile approval survives device exchange and refresh, with live authorization on local execute', async () => {
+	serveCliMetadata()
+	const person = await seedPerson()
+	const foreign = await seedPerson()
+	const now = new Date().toISOString()
+	const rootId = crypto.randomUUID()
+	const profileId = crypto.randomUUID()
+	const foreignProfileId = crypto.randomUUID()
+	const expiredId = crypto.randomUUID()
+	const wrongOrgId = crypto.randomUUID()
+	async function insert(
+		id: string,
+		name: string,
+		parentId: string | null,
+		options: {
+			personId?: string
+			orgId?: string
+			expiresAt?: string
+		} = {},
+	) {
+		const orgId = options.orgId ?? person.personId
+		await insertProfile(env.APP_DB, {
+			row: {
+				id,
+				name,
+				org_id: orgId,
+				owner_kind: 'person',
+				acting_user_id: options.personId ?? person.personId,
+				parent_profile_id: parentId,
+				depth: parentId ? 2 : 1,
+				expires_at: options.expiresAt ?? null,
+				revoked_at: null,
+				revoked_by_user_id: null,
+				created_by_user_id: person.personId,
+				created_by_profile_id: null,
+				created_at: now,
+				updated_at: now,
+			},
+			grants: [
+				{
+					resourceType: 'org',
+					resourceId: orgId,
+					permissions: ['org:read', 'org:execute', 'search:read'],
+				},
+			],
+		})
+	}
+	await insert(rootId, 'automation', null)
+	await insert(profileId, 'release', rootId)
+	await insert(foreignProfileId, 'foreign', null, {
+		personId: foreign.personId,
+	})
+	await insert(wrongOrgId, 'wrong-org', null, { orgId: foreign.personId })
+	await insert(expiredId, 'expired', null, { expiresAt: now })
+	const started = await startDevice()
+	const input = {
+		request: verificationRequest(),
+		env,
+		user: person,
+		userCode: started.user_code,
+	}
+	expect(await lookupDeviceAuthorization(input)).toMatchObject({
+		kind: 'found',
+		request: {
+			orgs: [
+				{
+					profiles: [
+						{ id: rootId, depth: 0, grantCount: 1 },
+						{ id: profileId, depth: 1, grantCount: 1 },
+					],
+				},
+			],
+		},
+	})
+	for (const invalid of [foreignProfileId, wrongOrgId, expiredId]) {
+		await expect(
+			decideDeviceAuthorizationForPerson({
+				...input,
+				decision: 'approve',
+				orgSlug: null,
+				profileId: invalid,
+			}),
+		).resolves.toMatchObject({ kind: 'profile_error' })
+	}
+	await expect(
+		decideDeviceAuthorizationForPerson({
+			...input,
+			decision: 'approve',
+			orgSlug: null,
+			profileId,
+		}),
+	).resolves.toEqual({ kind: 'approved' })
+	const issued = await poll(started.device_code)
+	expect(issued.status).toBe(200)
+	const refreshed = await postForm('/oauth/token', {
+		grant_type: 'refresh_token',
+		refresh_token: String(issued.body.refresh_token),
+		client_id: cliClientId,
+		resource,
+	})
+	expect(refreshed.status).toBe(200)
+	const tokens = [
+		String(issued.body.access_token),
+		String((await refreshed.json<{ access_token: string }>()).access_token),
+	]
+	const helpers = await resolveOAuthHelpers<OAuthHelpers>(env, {
+		requestUrl: origin,
+	})
+	expect((await helpers?.listUserGrants(person.personId))?.items).toEqual([
+		expect.objectContaining({
+			metadata: expect.objectContaining({
+				orgId: person.personId,
+				personId: person.personId,
+				profileId,
+				orgAccess: { mode: 'single', orgId: person.personId },
+			}),
+		}),
+	])
+	const auth = (token: string) =>
+		authenticateApiRequest({
+			request: new Request(`${origin}/v1/capability-proxy/session`, {
+				headers: { Authorization: `Bearer ${token}` },
+			}),
+			env,
+			appOrigin: origin,
+			allowMcpOauth: true,
+			waitUntil: () => {},
+		})
+	for (const token of tokens) {
+		const ctx = await auth(token)
+		expect(ctx.callerContext.request?.credential).toMatchObject({
+			profileId,
+			profileChain: [rootId, profileId],
+		})
+		const access = await computeEffectivePermissions({
+			env,
+			request: ctx.callerContext.request!,
+		})
+		expect(checkPermission(access, 'search:read').allowed).toBe(true)
+		expect(checkPermission(access, 'org:execute').allowed).toBe(true)
+		expect(checkPermission(access, 'token:read').allowed).toBe(false)
+	}
+	const accessToken = tokens[1]!
+	const device = await mintCliLoginDeviceToken({
+		ctx: await auth(accessToken),
+		lifetime: 'short',
+	})
+	expect(device).toMatchObject({ profile_id: profileId, org_binding: 'org' })
+	await env.APP_DB.prepare(
+		'UPDATE grants SET deleted_at = ? WHERE subject_id = ?',
+	)
+		.bind(now, rootId)
+		.run()
+	const next = await auth(accessToken)
+	const nextAccess = await computeEffectivePermissions({
+		env,
+		request: next.callerContext.request!,
+	})
+	expect(checkPermission(nextAccess, 'search:read').allowed).toBe(false)
+	expect(checkPermission(nextAccess, 'org:execute').allowed).toBe(false)
+	await env.APP_DB.prepare('UPDATE profiles SET expires_at = ? WHERE id = ?')
+		.bind(now, rootId)
+		.run()
+	await expect(auth(accessToken)).rejects.toThrow(/"release".*Reconnect/)
+	await env.APP_DB.prepare(
+		'UPDATE profiles SET expires_at = NULL, revoked_at = ? WHERE id = ?',
+	)
+		.bind(now, rootId)
+		.run()
+	await expect(auth(accessToken)).rejects.toThrow(/"release".*Reconnect/)
+	await expect(auth(device.token)).rejects.toThrow(/"release".*Reconnect/)
+}, 60_000)
 test('user code guesses are rate limited per person, and misses keep their slot', async () => {
 	const person = await seedPerson()
 	const started = await startDevice()

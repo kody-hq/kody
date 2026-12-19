@@ -163,6 +163,126 @@ test('concurrent referral rejection wins over a stale reward read', async () => 
 	expect(await creditExpiry(db, referee)).toBeNull()
 })
 
+test.each([
+	'referrer org',
+	'referee org',
+	'referrer account',
+	'referee account',
+])(
+	'a competing deletion of the %s leaves both credits on hold until recovery',
+	async (party) => {
+		const db = await createDb()
+		const owner = await insertUser(db, 'referralowner')
+		const team = await insertTeamOrg(db, 'referralteam', [
+			{ user: owner, role: 'owner' },
+		])
+		const referee = await insertUser(db, 'referralbuyer')
+		await attribute(db, referee, 'referralteam')
+		const setDeletion = (at: string | null) =>
+			party.endsWith('org')
+				? db
+						.prepare('UPDATE orgs SET deleted_at = ? WHERE id = ?')
+						.bind(at, party === 'referrer org' ? team : referee.stableUserId)
+						.run()
+				: db
+						.prepare(
+							'UPDATE users SET deleting_at = ? WHERE stable_user_id = ?',
+						)
+						.bind(
+							at,
+							party === 'referrer account'
+								? owner.stableUserId
+								: referee.stableUserId,
+						)
+						.run()
+		const batch = db.batch.bind(db)
+		vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+			await setDeletion(now.toISOString())
+			return batch(statements)
+		})
+		expect(await reward(db, referee, 'in_original')).toEqual({
+			outcome: 'ignored',
+			reason: 'no_pending',
+		})
+		expect(await orgCreditExpiry(db, team)).toBeNull()
+		expect(await creditExpiry(db, referee)).toBeNull()
+		expect(await referralRow(db, referee)).toMatchObject({
+			status: 'pending',
+			held_invoice_id: 'in_original',
+			reward_invoice_id: null,
+			credits_granted_at: null,
+		})
+
+		await setDeletion(null)
+		expect(await reward(db, referee, 'in_retry')).toEqual({
+			outcome: 'rewarded',
+		})
+		expect(await reward(db, referee, 'in_retry')).toEqual({
+			outcome: 'already_rewarded',
+		})
+		expect(await orgCreditExpiry(db, team)).toBe(firstCreditExpiresAt)
+		expect(await creditExpiry(db, referee)).toBe(firstCreditExpiresAt)
+		expect(await referralRow(db, referee)).toMatchObject({
+			status: 'rewarded',
+			reward_invoice_id: 'in_original',
+			held_invoice_id: null,
+			credits_granted_at: now.toISOString(),
+		})
+	},
+)
+
+test('the credit claim can use a different verified team owner after the initial read', async () => {
+	const db = await createDb()
+	const departing = await insertUser(db, 'departing')
+	const remaining = await insertUser(db, 'remaining', { verified: false })
+	const team = await insertTeamOrg(db, 'owners', [
+		{ user: departing, role: 'owner' },
+		{ user: remaining, role: 'owner' },
+	])
+	const referee = await insertUser(db, 'buyer')
+	await attribute(db, referee, 'owners')
+	const batch = db.batch.bind(db)
+	vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+		await verifyEmail(db, remaining)
+		await db
+			.prepare('UPDATE users SET deleting_at = ? WHERE stable_user_id = ?')
+			.bind(now.toISOString(), departing.stableUserId)
+			.run()
+		return batch(statements)
+	})
+	expect(await reward(db, referee, 'in_team')).toEqual({ outcome: 'rewarded' })
+	expect(await reward(db, referee, 'in_team')).toEqual({
+		outcome: 'already_rewarded',
+	})
+	expect(await orgCreditExpiry(db, team)).toBe(firstCreditExpiresAt)
+	expect(await creditExpiry(db, referee)).toBe(firstCreditExpiresAt)
+})
+
+test('a failed credit update rolls back the claim and preserves the invoice for retry', async () => {
+	const db = await createDb()
+	const referrer = await insertUser(db, 'rollbackowner')
+	const referee = await insertUser(db, 'rollbackbuyer')
+	await attribute(db, referee, referrer.username)
+	await db
+		.prepare(`CREATE TRIGGER fail_referral_credit
+		BEFORE UPDATE OF referral_standard_credit_expires_at ON orgs
+		WHEN NEW.slug = 'rollbackbuyer'
+		BEGIN SELECT RAISE(ABORT, 'failed credit'); END`)
+		.run()
+	await expect(reward(db, referee, 'in_first')).rejects.toThrow('failed credit')
+	expect(await referralRow(db, referee)).toMatchObject({
+		status: 'pending',
+		held_invoice_id: 'in_first',
+		credits_granted_at: null,
+	})
+	expect(await creditExpiry(db, referrer)).toBeNull()
+	expect(await creditExpiry(db, referee)).toBeNull()
+	await db.prepare('DROP TRIGGER fail_referral_credit').run()
+	expect(await reward(db, referee, 'in_retry')).toEqual({ outcome: 'rewarded' })
+	expect(await creditExpiry(db, referrer)).toBe(firstCreditExpiresAt)
+	expect(await creditExpiry(db, referee)).toBe(firstCreditExpiresAt)
+})
+
 test('a rewarded referral with undelivered credits retries once without replacing its invoice', async () => {
 	const db = await createDb()
 	const referrer = await insertUser(db, 'retry-referrer')
@@ -174,7 +294,15 @@ test('a rewarded referral with undelivered credits retries once without replacin
 		)
 		.bind(now.toISOString(), referee.stableUserId)
 		.run()
-	await reward(db, referee, 'in_retry')
+	expect(await reward(db, referee, 'in_retry')).toEqual({
+		outcome: 'ignored',
+		reason: 'invoice_unqualified',
+	})
+	expect(await creditExpiry(db, referrer)).toBeNull()
+	expect(await creditExpiry(db, referee)).toBeNull()
+	expect(await reward(db, referee, 'in_original')).toEqual({
+		outcome: 'rewarded',
+	})
 	expect(await referralRow(db, referee)).toMatchObject({
 		status: 'rewarded',
 		reward_invoice_id: 'in_original',
@@ -354,6 +482,120 @@ test('referral rewards both parties once on first paid invoice, skips trial, rej
 	})
 })
 
+function beforeInvoiceHold(
+	db: D1Database,
+	before: () => Promise<void>,
+): D1Database {
+	return Object.assign({}, db, {
+		prepare(query: string) {
+			const statement = db.prepare(query)
+			if (!query.includes('SET held_invoice_id = COALESCE')) return statement
+			return Object.assign({}, statement, {
+				bind(...values: Array<unknown>) {
+					const bound = statement.bind(...values)
+					return Object.assign({}, bound, {
+						async first<T>() {
+							await before()
+							return bound.first<T>()
+						},
+						async run<T>() {
+							await before()
+							return bound.run<T>()
+						},
+					})
+				},
+			})
+		},
+	})
+}
+
+for (const party of ['referrer', 'referee'] as const) {
+	test(`the ${party} verifying immediately before the hold still releases the invoice once`, async () => {
+		const db = await createDb()
+		const referrer = await insertUser(db, 'firstowner', {
+			verified: party !== 'referrer',
+		})
+		const referee = await insertUser(db, 'firstbuyer', {
+			verified: party !== 'referee',
+		})
+		await attribute(db, referee, referrer.username)
+		const last = party === 'referrer' ? referrer : referee
+		const delayed = beforeInvoiceHold(db, async () => {
+			await verifyEmail(db, last)
+			expect(
+				await maybeRewardHeldReferralAfterEmailVerified({
+					db,
+					stableUserId: last.stableUserId,
+					now,
+				}),
+			).toEqual({ outcome: 'ignored', reason: 'no_held' })
+		})
+		expect(await reward(delayed, referee, 'in_final')).toEqual({
+			outcome: 'rewarded',
+		})
+		expect(await referralRow(db, referee)).toMatchObject({
+			status: 'rewarded',
+			reward_invoice_id: 'in_final',
+			held_invoice_id: null,
+		})
+		expect(await reward(db, referee, 'in_final')).toEqual({
+			outcome: 'already_rewarded',
+		})
+		expect(await creditExpiry(db, referrer)).toBe(firstCreditExpiresAt)
+		expect(await creditExpiry(db, referee)).toBe(firstCreditExpiresAt)
+	})
+}
+
+test('racing invoices retain the first held invoice and its own period, including a missing end', async () => {
+	for (const firstPeriod of [null, firstCreditExpiresAt]) {
+		const db = await createDb()
+		const referrer = await insertUser(db, 'periodowner')
+		const referee = await insertUser(db, 'periodbuyer', { verified: false })
+		await attribute(db, referee, referrer.username)
+		const invoice = (
+			db: D1Database,
+			invoiceId: string,
+			paidPeriodEndAt: string | null,
+		) =>
+			rewardReferralForPaidInvoice({
+				db,
+				refereeStableUserId: referee.stableUserId,
+				invoiceId,
+				invoiceQualifies: true,
+				paidPeriodEndAt,
+				now,
+			})
+		const delayed = beforeInvoiceHold(db, async () => {
+			expect(await invoice(db, 'in_first', firstPeriod)).toEqual({
+				outcome: 'held_unverified',
+			})
+		})
+		expect(await invoice(delayed, 'in_second', secondCreditExpiresAt)).toEqual({
+			outcome: 'held_unverified',
+		})
+		expect(await referralRow(db, referee)).toMatchObject({
+			held_invoice_id: 'in_first',
+			held_period_end_at: firstPeriod,
+		})
+		await verifyEmail(db, referee)
+		expect(await invoice(db, 'in_retry', secondCreditExpiresAt)).toEqual({
+			outcome: 'rewarded',
+		})
+		expect(await invoice(db, 'in_retry', secondCreditExpiresAt)).toEqual({
+			outcome: 'already_rewarded',
+		})
+		expect(await referralRow(db, referee)).toMatchObject({
+			reward_invoice_id: 'in_first',
+			held_invoice_id: null,
+			held_period_end_at: null,
+		})
+		expect(await creditExpiry(db, referee)).toBe(
+			firstPeriod ? secondCreditExpiresAt : firstCreditExpiresAt,
+		)
+		expect(await creditExpiry(db, referrer)).toBe(firstCreditExpiresAt)
+	}
+})
+
 test('held rewards release for every pending referee when the referrer verifies', async () => {
 	const db = await createDb()
 	const referrer = await insertUser(db, 'heldreferrer', { verified: false })
@@ -400,7 +642,7 @@ test('concurrent and repeated held-reward releases grant one month each', async 
 	await verifyEmail(db, owner)
 	await verifyEmail(db, referee)
 	// The owner and the referee verify at once (two tabs, two providers).
-	await Promise.all(
+	const results = await Promise.all(
 		[owner, referee, owner, referee].map((user) =>
 			maybeRewardHeldReferralAfterEmailVerified({
 				db,
@@ -409,6 +651,9 @@ test('concurrent and repeated held-reward releases grant one month each', async 
 			}),
 		),
 	)
+	expect(
+		results.filter((result) => result.outcome === 'rewarded'),
+	).toHaveLength(1)
 	await maybeRewardHeldReferralAfterEmailVerified({
 		db,
 		stableUserId: referee.stableUserId,

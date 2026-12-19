@@ -155,8 +155,8 @@ stateDiagram-v2
 
 ## publish_builds.status
 
-Builds upload, seal and commit or reject; a committed build may be finalized
-again or rejected by a later verification.
+A provider can reject an upload before it seals. Sealed builds can commit or be
+rejected. Verification can finalize a committed build again or reject it.
 
 Source:
 [`packages/worker/src/publish-offload/publish-build-state.ts`](../../packages/worker/src/publish-offload/publish-build-state.ts)
@@ -169,6 +169,7 @@ Final states: rejected
 stateDiagram-v2
     [*] --> uploading
     uploading --> sealed: SEAL
+    uploading --> rejected: REJECT
     sealed --> committed: COMMIT
     sealed --> rejected: REJECT
     committed --> committed: COMMIT
@@ -179,6 +180,7 @@ stateDiagram-v2
 | Event  | From      | To        | Guard |
 | ------ | --------- | --------- | ----- |
 | SEAL   | uploading | sealed    | —     |
+| REJECT | uploading | rejected  | —     |
 | COMMIT | sealed    | committed | —     |
 | REJECT | sealed    | rejected  | —     |
 | COMMIT | committed | committed | —     |
@@ -753,9 +755,8 @@ stateDiagram-v2
 
 ## execution_context_runs.state
 
-Dispatch offers commit or abort and rejected offers can retry; committed runs
-finish once, while the existing offer-failure setter can still abort or reject
-any nonfinal row.
+Only pending offers can abort or reject. Those offers can retry, and committed
+runs finish once.
 
 Source:
 [`packages/worker/src/execution-contexts/run-dispatch-state.ts`](../../packages/worker/src/execution-contexts/run-dispatch-state.ts)
@@ -775,14 +776,8 @@ stateDiagram-v2
     committed --> failed: FAIL
     committed --> cancelled: CANCEL
     committed --> lost: LOSE
-    committed --> aborted: ABORT
-    committed --> rejected: REJECT
     rejected --> dispatched: OFFER
-    rejected --> rejected: REJECT
-    rejected --> aborted: ABORT
     aborted --> dispatched: OFFER
-    aborted --> rejected: REJECT
-    aborted --> aborted: ABORT
     succeeded --> [*]
     failed --> [*]
     cancelled --> [*]
@@ -798,14 +793,8 @@ stateDiagram-v2
 | FAIL    | committed  | failed     | —     |
 | CANCEL  | committed  | cancelled  | —     |
 | LOSE    | committed  | lost       | —     |
-| ABORT   | committed  | aborted    | —     |
-| REJECT  | committed  | rejected   | —     |
 | OFFER   | rejected   | dispatched | —     |
-| REJECT  | rejected   | rejected   | —     |
-| ABORT   | rejected   | aborted    | —     |
 | OFFER   | aborted    | dispatched | —     |
-| REJECT  | aborted    | rejected   | —     |
-| ABORT   | aborted    | aborted    | —     |
 
 ## follows.status
 

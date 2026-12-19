@@ -1,5 +1,8 @@
 /** @jsxImportSource @emotion/react */
 import { permanentHandleInputProps } from '#client/handle-field.ts'
+import { submissionGateState } from '#client/routes/submission-gate-state.ts'
+import { sendUiEvent } from '#client/ui-actor.ts'
+import { useActorRef } from '@xstate/react'
 import { Badge } from '../components/badge.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
@@ -70,6 +73,10 @@ import {
 	fieldDescriptionCss,
 } from '#universal/styles/style-primitives.ts'
 import { Input, InputAddon, InputGroup } from '../components/input.tsx'
+import {
+	organizationHandleFeedback,
+	type OrganizationHandleDraft,
+} from './organization-handle-draft.ts'
 export function OrganizationsPage({
 	data,
 }: {
@@ -182,7 +189,12 @@ function CreateOrganizationForm() {
 	const { pageLocation } = useMatchedPageScope()
 	const draft = new URL(pageLocation.href, 'https://kody.local').searchParams
 	const [displayName, setDisplayName] = useState(draft.get('displayName') ?? '')
-	const [slug, setSlug] = useState(draft.get('slug') ?? '')
+	const [handle, setHandle] = useState<OrganizationHandleDraft>({
+		slug: draft.get('slug') ?? '',
+		error: draft.get('error'),
+		restorableSlug: draft.get('restorableSlug'),
+	})
+	const { slug } = handle
 	const [slugEdited, setSlugEdited] = useState(Boolean(draft.get('slug')))
 	const [profileVisibility, setProfileVisibility] =
 		useState<OrgProfileVisibilityChoice>(
@@ -199,22 +211,22 @@ function CreateOrganizationForm() {
 		clientError?.field === 'slug' ? (clientError.suggestion ?? null) : null,
 	)
 	const restore = useOrganizationRestore()
-	const [restorableSlug, setRestorableSlug] = useState<string | null>(
-		draft.get('restorableSlug'),
-	)
-	const [createError, setCreateError] = useState<string | null>(null)
 	const formErrorId = 'create-organization-form-error'
+	const createGate = useActorRef(submissionGateState)
 	const mutation = useMutation({
 		mutationFn: ({
-			data,
+			displayName,
+			handle,
+			profileVisibility,
 		}: {
-			data: {
-				displayName: string
-				slug: string
-				profileVisibility: OrgProfileVisibilityChoice
-			}
+			displayName: string
+			handle: OrganizationHandleDraft
+			profileVisibility: OrgProfileVisibilityChoice
 			actorKey: string | null
-		}) => createOrg({ data }),
+		}) =>
+			createOrg({
+				data: { displayName, slug: handle.slug, profileVisibility },
+			}),
 		onSuccess: async (_result, { actorKey }) => {
 			await Promise.all([
 				invalidateShellQueries(client, actorKey),
@@ -223,12 +235,18 @@ function CreateOrganizationForm() {
 				}),
 			])
 		},
+		onSettled: () => createGate.send({ type: 'SETTLED' }),
 	})
-	const formError =
-		clientError?.message ??
-		createError ??
-		mutation.error?.message ??
-		draft.get('error')
+	const pending = mutation.isPending || restore.isPending
+	const { error, restorableSlug } = organizationHandleFeedback(handle, mutation)
+	const formError = clientError?.message ?? error
+	function editHandle(value: string, edited: boolean) {
+		setHandle({ slug: value })
+		setSlugEdited(edited)
+		setClientError(null)
+		setConfirming(false)
+		if (restore.error) restore.reset()
+	}
 	const slugInvalid =
 		clientError?.field === 'slug' ||
 		Boolean(
@@ -251,22 +269,14 @@ function CreateOrganizationForm() {
 			{formError ? (
 				<AccountManagementMessage tone="error">
 					<span id={formErrorId}>
-						{clientError?.message ??
-							createError ??
-							mutation.error?.message ??
-							draft.get('error')}
+						{formError}
 						{clientError?.field === 'slug' ? (
 							<HandleSuggestion
 								suggestion={slugSuggestion}
-								disabled={mutation.isPending}
+								disabled={pending}
 								onApply={(suggestion) => {
 									slugInputRef.current?.focus()
-									setSlug(suggestion)
-									setSlugEdited(true)
-									setClientError(null)
-									setRestorableSlug(null)
-									setCreateError(null)
-									setConfirming(false)
+									editHandle(suggestion, true)
 								}}
 							/>
 						) : null}
@@ -282,7 +292,7 @@ function CreateOrganizationForm() {
 				<div css={accountActionsCss} data-testid="create-org-restore">
 					<Button
 						type="button"
-						disabled={restore.isPending || mutation.isPending}
+						disabled={pending}
 						variant="primary"
 						onClick={() => restore.submit(restorableSlug)}
 					>
@@ -296,7 +306,7 @@ function CreateOrganizationForm() {
 					noValidate
 					onSubmit={(event) => {
 						event.preventDefault()
-						if (mutation.isPending || restore.isPending) return
+						if (pending) return
 						const name = displayName.trim()
 						if (!name || name.length > 80) {
 							setClientError({
@@ -323,15 +333,14 @@ function CreateOrganizationForm() {
 							setConfirming(true)
 							return
 						}
+						if (!sendUiEvent(createGate, { type: 'SUBMIT' })) return
 						const isCurrent = capture()
 						mutation.mutate(
-							{ data: { displayName, slug, profileVisibility }, actorKey },
+							{ displayName, handle, profileVisibility, actorKey },
 							{
 								onSuccess: (result) => {
 									if (!isCurrent()) return
 									if (!result.ok) {
-										setRestorableSlug(result.restorableSlug)
-										setCreateError(result.error)
 										setConfirming(false)
 										return
 									}
@@ -350,6 +359,7 @@ function CreateOrganizationForm() {
 					>
 						<Input
 							name="displayName"
+							disabled={pending}
 							aria-invalid={clientError?.field === 'displayName' || undefined}
 							aria-describedby={
 								clientError?.field === 'displayName' ? formErrorId : undefined
@@ -361,13 +371,8 @@ function CreateOrganizationForm() {
 							onChange={(event) => {
 								const name = event.currentTarget.value
 								setDisplayName(name)
-								setClientError(null)
-								if (!slugEdited) {
-									setRestorableSlug(null)
-									setCreateError(null)
-									setSlug(slugFromName(name))
-									setConfirming(false)
-								}
+								if (!slugEdited) editHandle(slugFromName(name), false)
+								else setClientError(null)
 							}}
 						/>
 					</Field>
@@ -385,14 +390,11 @@ function CreateOrganizationForm() {
 									.join(' ')}
 								aria-invalid={slugInvalid || undefined}
 								name="slug"
+								disabled={pending}
 								value={slug}
 								onChange={(event) => {
-									setClientError(null)
-									setRestorableSlug(null)
-									setCreateError(null)
-									setSlugEdited(event.currentTarget.value.length > 0)
-									setSlug(event.currentTarget.value.toLowerCase())
-									setConfirming(false)
+									const value = event.currentTarget.value.toLowerCase()
+									editHandle(value, value.length > 0)
 								}}
 								{...permanentHandleInputProps()}
 								autoComplete="off"
@@ -410,6 +412,7 @@ function CreateOrganizationForm() {
 					</label>
 					<OrgVisibilityFieldset
 						value={profileVisibility}
+						disabled={pending}
 						onChange={(value) => {
 							setProfileVisibility(value)
 							setConfirming(false)
@@ -429,11 +432,7 @@ function CreateOrganizationForm() {
 						</p>
 					) : null}
 					<div css={accountActionsCss}>
-						<Button
-							type="submit"
-							disabled={mutation.isPending}
-							variant="primary"
-						>
+						<Button type="submit" disabled={pending} variant="primary">
 							{mutation.isPending
 								? 'Creating…'
 								: confirming

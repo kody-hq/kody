@@ -886,6 +886,110 @@ test('resumable blob verification checkpoints batches so large days converge acr
 	vi.restoreAllMocks()
 })
 
+test.each([0, 1])(
+	'a late sealer cannot rewind blob verification after %i prior batches',
+	async (priorBatches) => {
+		const bucket = new MemoryBucket()
+		const day = '2026-07-23'
+		const delayedCount = (priorBatches + 1) * sealBlobVerifyBatchSize
+		const seeded = await seedCompleteDay(bucket, day, {
+			blobCount: delayedCount + 120,
+		})
+		const checkpointKey = stagingSealBlobVerificationKey(day)
+		const scan = () =>
+			sealRecentCompleteDays(
+				seeded.env,
+				new Date(`${day}T08:00:00.000Z`),
+				1,
+				sealBlobVerifyBatchSize + 80,
+			)
+		if (priorBatches) await scan()
+		const initial = await bucket.get(checkpointKey)
+		assert.equal(
+			(await initial?.json<{ verifiedCount: number }>())?.verifiedCount ?? 0,
+			priorBatches * sealBlobVerifyBatchSize,
+		)
+
+		// Pause cron at its first PUT. The operator seals the entire day before
+		// cron resumes with too little budget to verify another batch itself.
+		const get = vi.spyOn(bucket, 'get')
+		const put = bucket.put.bind(bucket)
+		let raced = false
+		vi.spyOn(bucket, 'put').mockImplementation(async (key, value, options) => {
+			if (key === checkpointKey && !raced) {
+				raced = true
+				await seeded.seal('08:01')
+			}
+			return put(key, value, options)
+		})
+		await scan()
+		assert.equal(raced, true)
+		// One initial GET for each sealer and one conflict read.
+		assert.equal(
+			get.mock.calls.filter(([key]) => key === checkpointKey).length,
+			3,
+		)
+		const final = await bucket.get(checkpointKey)
+		assert.ok(final)
+		const { verifiedCount, total } = await final.json<{
+			verifiedCount: number
+			total: number
+		}>()
+		assert.ok(total > delayedCount)
+		assert.equal(verifiedCount, total)
+		assert.equal(
+			(await seeded.sealedManifest())?.payload.sealedAt,
+			`${day}T08:01:00.000Z`,
+		)
+	},
+)
+
+test('a conflicting checkpoint for another hash list cannot skip verification or be overwritten', async () => {
+	const consoleError = vi
+		.spyOn(console, 'error')
+		.mockImplementation(() => undefined)
+	const bucket = new MemoryBucket()
+	const day = '2026-07-24'
+	const seeded = await seedCompleteDay(bucket, day, {
+		blobCount: sealBlobVerifyBatchSize + 120,
+	})
+	const checkpointKey = stagingSealBlobVerificationKey(day)
+	const blobKeys = [...new Set(bucket.puts.map(({ key }) => key))]
+		.filter((key) =>
+			key.startsWith(backupBlobKey('0'.repeat(64)).slice(0, -64)),
+		)
+		.sort()
+	assert.ok(blobKeys.length > sealBlobVerifyBatchSize)
+	const other = JSON.stringify({
+		schemaVersion: 1,
+		day,
+		hashesDigest: '0'.repeat(64),
+		total: blobKeys.length,
+		verifiedCount: blobKeys.length,
+	})
+	bucket.raceOnNextPut(checkpointKey, other)
+	await bucket.delete(blobKeys.at(-1)!)
+	assert.deepEqual(await seeded.seal(), {
+		kind: 'incomplete',
+		day,
+		reason: 'blob-missing',
+	})
+	assert.deepEqual(
+		consoleError.mock.calls.map(([line]) => JSON.parse(String(line))),
+		[
+			{
+				event: 'full-backup-seal-skipped',
+				status: 'failure',
+				day,
+				errorCode: 'blob-missing',
+			},
+		],
+	)
+	consoleError.mockRestore()
+	assert.equal(await (await bucket.get(checkpointKey))?.text(), other)
+	assert.equal(await seeded.sealedManifest(), null)
+})
+
 test('corrupt or mismatched blob verification checkpoint is ignored and missing blobs are still detected', async () => {
 	const consoleLog = vi
 		.spyOn(console, 'log')

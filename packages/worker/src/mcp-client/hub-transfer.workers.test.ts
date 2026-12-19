@@ -1,9 +1,18 @@
-import { runInDurableObject } from 'cloudflare:test'
+import { evictDurableObject, runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	abortOrgTransferStaging,
+	commitOrgTransferStagingStatements,
+	markOrgTransferStagingVerified,
+	startOrgTransferStaging,
+} from '#worker/org-transfer/staging-journal.ts'
 import { mcpClientHubDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
-import { mcpClientHubTransferStub } from './hub-transfer.ts'
+import {
+	mcpClientHubTransferStub,
+	type McpHubServerTransfer,
+} from './hub-transfer.ts'
 import { mcpOAuthRefreshTokenStorageKey } from './oauth-token-recovery.ts'
 import {
 	openMcpOAuthStorageValue,
@@ -15,6 +24,119 @@ function hubFor(userId: ReturnType<typeof ownerIdFromStored>) {
 		env.MCP_CLIENT_HUB.idFromName(mcpClientHubDurableObjectName(userId)),
 	)
 }
+
+async function startHubTransfer(to: string) {
+	const journal = {
+		transferId: crypto.randomUUID(),
+		from: 'hub-source',
+		to,
+		fingerprint: 'hub-transfer',
+		storageIds: [],
+	}
+	await startOrgTransferStaging(env.APP_DB, journal)
+	return journal
+}
+
+function stagedServer(serverId: string): McpHubServerTransfer {
+	return {
+		row: {
+			id: serverId,
+			name: 'Staged server',
+			server_url: 'https://example.test/mcp',
+			callback_url: 'https://example.test/callback',
+			client_id: null,
+			auth_url: 'https://example.test/authorize',
+			server_options: null,
+		},
+		entries: [],
+	}
+}
+
+test('only the winning MCP transfer stage can be rolled back, including across legacy clients', async () => {
+	const userId = ownerIdFromStored(`hub-stage-${crypto.randomUUID()}`)
+	const hub = mcpClientHubTransferStub({ env, userId })
+	const serverId = 'stage-server'
+	const transfer = stagedServer(serverId)
+	const { transferId } = await startHubTransfer(userId)
+	const stages = ['first', 'second'].map((stageId) => ({
+		transferId,
+		stageId,
+		transfer,
+	}))
+	const results = await Promise.all(
+		stages.map((stage) => hub.stageServerForTransfer(stage)),
+	)
+	expect(results.filter((result) => result.ok)).toHaveLength(1)
+	const winner = stages[results.findIndex((result) => result.ok)]!
+	const loser = stages[results.findIndex((result) => !result.ok)]!
+	expect(await hub.stageServerForTransfer(winner)).toEqual({ ok: true })
+	await hub.discardServerTransferStage({ serverId, stageId: loser.stageId })
+	await hub.discardTransferredServer({ serverId })
+	expect(await hub.listServerIdsForTransfer()).toEqual([serverId])
+	await hub.discardServerTransferStage({ serverId, stageId: winner.stageId })
+	expect(await hub.listServerIdsForTransfer()).toEqual([])
+
+	// A delayed duplicate discard cannot remove an older client's new import.
+	expect(await hub.importServerForTransfer(transfer)).toEqual({ ok: true })
+	await hub.discardServerTransferStage({ serverId, stageId: winner.stageId })
+	expect(await hub.listServerIdsForTransfer()).toEqual([serverId])
+	await hub.discardTransferredServer({ serverId })
+	expect(await hub.listServerIdsForTransfer()).toEqual([])
+})
+
+test.each(['list', 'import'])(
+	'an abandoned MCP import can be retried after abort and eviction via %s',
+	async (recovery) => {
+		const userId = ownerIdFromStored(`hub-retry-${crypto.randomUUID()}`)
+		const hub = mcpClientHubTransferStub({ env, userId })
+		const serverId = 'abandoned-server'
+		const oldKey = mcpOAuthRefreshTokenStorageKey(serverId)
+		const abandoned = await startHubTransfer(userId)
+		const first = {
+			transferId: abandoned.transferId,
+			stageId: crypto.randomUUID(),
+			transfer: stagedServer(serverId),
+		}
+		first.transfer.entries.push([oldKey, { refresh_token: 'stale' }])
+		expect(await hub.stageServerForTransfer(first)).toEqual({ ok: true })
+		// The worker dies before sending the discard. The journal outlives it.
+		await abortOrgTransferStaging(env.APP_DB, abandoned.transferId)
+		await evictDurableObject(hubFor(userId))
+		if (recovery === 'list')
+			expect(await hub.listServerIdsForTransfer()).toEqual([])
+		const retry = await startHubTransfer(userId)
+		const stageId = crypto.randomUUID()
+		expect(
+			await hub.stageServerForTransfer({
+				transferId: retry.transferId,
+				stageId,
+				transfer: stagedServer(serverId),
+			}),
+		).toEqual({ ok: true })
+		await runInDurableObject(hubFor(userId), async (_instance, state) => {
+			expect(await state.storage.get(oldKey)).toBeUndefined()
+		})
+		await hub.discardServerTransferStage({ serverId, stageId: first.stageId })
+		await runInDurableObject(hubFor(userId), async (instance) => {
+			await expect(instance.stageServerForTransfer(first)).rejects.toThrow(
+				/no longer active/,
+			)
+			await expect(
+				instance.connectTransferredServer({ serverId }),
+			).rejects.toThrow(/not committed/)
+		})
+		await markOrgTransferStagingVerified(env.APP_DB, retry)
+		await env.APP_DB.batch(
+			commitOrgTransferStagingStatements(env.APP_DB, retry),
+		)
+		await evictDurableObject(hubFor(userId))
+		await hub.discardServerTransferStage({ serverId, stageId })
+		expect(await hub.listServerIdsForTransfer()).toEqual([serverId])
+		await expect(
+			hub.connectTransferredServer({ serverId }),
+		).resolves.toMatchObject({ serverId, state: 'authenticating' })
+	},
+)
 
 test('a server moves between hubs with its stored OAuth state', async () => {
 	const fromUserId = ownerIdFromStored(`hub-from-${crypto.randomUUID()}`)

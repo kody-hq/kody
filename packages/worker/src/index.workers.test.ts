@@ -1,4 +1,7 @@
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeAll, expect, test, vi } from 'vitest'
 import * as Sentry from '@sentry/cloudflare'
 import {
@@ -8,8 +11,10 @@ import {
 	type D1Migration,
 } from 'cloudflare:test'
 import type * as SystemEmail from '#worker/email/system-email.ts'
+import type * as UsageRollups from '#worker/usage/aggregate-rollups.ts'
 import type * as SecondAgentGiftReconciliation from '#worker/entitlements/second-agent-gift-reconciliation.ts'
 import type * as D1StorageReconciliation from '#worker/entitlements/d1-storage-reconciliation.ts'
+import { createMcpCallerContextWire } from './mcp/context.ts'
 import {
 	oauthPurgeContinuationStorageKey,
 	type OAuthPurgeCoordinator,
@@ -118,7 +123,8 @@ vi.mock('#worker/webhooks/auth-regression-alert.ts', () => ({
 		mocks.checkWebhookAuthRegressionsAndAlert,
 }))
 
-vi.mock('#worker/usage/aggregate-rollups.ts', () => ({
+vi.mock('#worker/usage/aggregate-rollups.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof UsageRollups>()),
 	aggregateUsageRollups: mocks.aggregateUsageRollups,
 }))
 
@@ -185,6 +191,43 @@ async function kvHas(key: string | undefined) {
 }
 
 const padded = (index: number) => index.toString().padStart(3, '0')
+
+test('the legacy MCP Durable Object checks the persisted identity without starting a session', async () => {
+	const stub = env.MCP_OBJECT.get(
+		env.MCP_OBJECT.idFromName('streamable-http:profile-binding-test'),
+	)
+	const binding = {
+		orgId: 'workspace',
+		personId: 'person',
+		profileId: 'profile',
+	}
+	await expect(stub.checkOAuthSessionBinding(binding)).resolves.toBe(false)
+	await runInDurableObject(stub, async (_instance, state) => {
+		await state.storage.put(
+			'props',
+			createMcpCallerContextWire({
+				baseUrl: 'https://example.com',
+				user: {
+					userId: personIdFromStored(binding.personId),
+					email: 'person@example.com',
+					displayName: 'Person',
+				},
+				orgBinding: {
+					org: { id: binding.orgId, slug: 'workspace' },
+					role: 'owner',
+				},
+				profileId: binding.profileId,
+			}),
+		)
+	})
+	await expect(stub.checkOAuthSessionBinding(binding)).resolves.toBe(true)
+	await expect(
+		stub.checkOAuthSessionBinding({ ...binding, profileId: null }),
+	).resolves.toBe(false)
+	await expect(
+		stub.checkOAuthSessionBinding({ ...binding, profileId: 'other' }),
+	).resolves.toBe(false)
+})
 
 test('the paid gift queue runs independently when the grant scan fails', async () => {
 	const scheduledAt = new Date('2026-07-05T10:05:00Z')

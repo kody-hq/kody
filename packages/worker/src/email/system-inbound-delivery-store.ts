@@ -163,6 +163,12 @@ export async function claimSystemInboundDeliveryWindow(input: {
 }) {
 	await assertSystemDelivery(input.db, input.delivery)
 	const pointerId = systemInboundDedupePointerId(input.delivery.fingerprint)
+	const readWindow = () =>
+		getSystemInboundDeliveryWindow({
+			db: input.db,
+			fingerprint: input.delivery.fingerprint,
+			now: input.now,
+		})
 	nextState(inboundDedupePointerState, 'pending', { type: 'RESET_WINDOW' })
 	nextState(inboundDedupePointerState, 'rejected', { type: 'RESET_WINDOW' })
 	try {
@@ -178,6 +184,7 @@ export async function claimSystemInboundDeliveryWindow(input: {
 				) VALUES (?, NULL, ?, 'receive_started', ?, ?, ?, ?, 'pending', ?, ?, ?)
 				ON CONFLICT(id) DO UPDATE SET
 					inbox_id = excluded.inbox_id,
+					event_type = excluded.event_type,
 					detail_json = excluded.detail_json,
 					created_at = excluded.created_at,
 					state = excluded.state,
@@ -200,11 +207,9 @@ export async function claimSystemInboundDeliveryWindow(input: {
 				),
 		})
 	} catch (error) {
-		const committed = await getSystemInboundDeliveryPointer({
-			db: input.db,
-			eventId: pointerId,
-			provider: systemInboundDedupeProvider,
-		}).catch((readError) => {
+		// An expired pointer can survive a failed rollover. Only a live window
+		// proves that this delivery (or a concurrent retry) has a durable owner.
+		const committed = await readWindow().catch((readError) => {
 			reportHandledError(
 				'claim-system-inbound-delivery-window-pointer-read',
 				readError,
@@ -219,33 +224,11 @@ export async function claimSystemInboundDeliveryWindow(input: {
 		)
 		return committed
 	}
-	const claimed = await getSystemInboundDeliveryPointer({
-		db: input.db,
-		eventId: pointerId,
-		provider: systemInboundDedupeProvider,
-	})
+	const claimed = await readWindow()
 	if (!claimed) {
 		throw new Error('Failed to resolve the system inbound dedupe window.')
 	}
 	return claimed
-}
-
-async function getSystemInboundDeliveryPointer(input: {
-	db: D1Database
-	eventId: string
-	provider: string
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const row = await input.db
-		.prepare(
-			`SELECT event_type, detail_json
-			FROM system_email_delivery_events
-			WHERE id = ? AND provider = ?
-			LIMIT 1`,
-		)
-		.bind(input.eventId, input.provider)
-		.first<DeliveryRow>()
-	return parseDelivery(row)
 }
 
 export async function chargeSystemInboundDeliveryOnce(input: {
@@ -276,6 +259,9 @@ export async function chargeSystemInboundDeliveryOnce(input: {
 	}
 	if (existing) return { delivery: existing, overLimit: false as const }
 	const pointerId = systemInboundDedupePointerId(input.delivery.fingerprint)
+	// The delivery read and the charge are separate turns. A delete can
+	// remove that row and a rollover can replace its tombstone with a new
+	// pending window. Admit only the window's own delivery to the UPSERT.
 	const operationToken = crypto.randomUUID()
 	const operationTimestamp = input.now.toISOString()
 	try {
@@ -292,21 +278,16 @@ export async function chargeSystemInboundDeliveryOnce(input: {
 				WHERE NOT EXISTS (
 					SELECT 1 FROM system_email_delivery_events WHERE id = ?
 				)
-				AND NOT EXISTS (
+				AND EXISTS (
 					SELECT 1 FROM system_email_delivery_events
-					WHERE id = ? AND provider = ? AND state = 'rejected'
+					WHERE id = ? AND provider = ? AND state = 'pending'
+						AND json_extract(detail_json, '$.deliveryId') = ?
+						AND dedupe_expires_at > ?
 				)
 				ON CONFLICT(local_part, day) DO UPDATE SET
 					count = count + 1, updated_at = excluded.updated_at,
 					operation_token = excluded.operation_token
-				WHERE count + 1 <= ?
-					AND NOT EXISTS (
-						SELECT 1 FROM system_email_delivery_events WHERE id = ?
-					)
-					AND NOT EXISTS (
-						SELECT 1 FROM system_email_delivery_events
-						WHERE id = ? AND provider = ? AND state = 'rejected'
-					)`,
+				WHERE count + 1 <= ?`,
 					)
 					.bind(
 						input.localPart,
@@ -316,10 +297,9 @@ export async function chargeSystemInboundDeliveryOnce(input: {
 						input.delivery.deliveryId,
 						pointerId,
 						systemInboundDedupeProvider,
-						input.limit,
 						input.delivery.deliveryId,
-						pointerId,
-						systemInboundDedupeProvider,
+						operationTimestamp,
+						input.limit,
 					),
 			],
 			dedicated: input.db
@@ -377,7 +357,14 @@ export async function chargeSystemInboundDeliveryOnce(input: {
 		fingerprint: input.delivery.fingerprint,
 		now: input.now,
 	})
-	if (refused?.state === 'rejected') {
+	if (!refused || refused.deliveryId !== input.delivery.deliveryId) {
+		return {
+			delivery: null,
+			overLimit: false as const,
+			superseded: true as const,
+		}
+	}
+	if (refused.state === 'rejected') {
 		return { delivery: refused, overLimit: false as const }
 	}
 	return { delivery: null, overLimit: true as const }
@@ -456,7 +443,12 @@ export async function claimSystemInboundDeliveryStorage(input: {
 		deliveryId: input.delivery.deliveryId,
 	})
 	return {
-		claimed: Number(dedicatedResult?.meta.changes ?? 0) > 0,
+		// A retry can reclaim an expired lease between the batch and this read.
+		// Never authorize storage or release with the retry's lease.
+		claimed:
+			Number(dedicatedResult?.meta.changes ?? 0) > 0 &&
+			delivery?.state === 'storing' &&
+			delivery.storageLease === storageLease,
 		delivery,
 	}
 }

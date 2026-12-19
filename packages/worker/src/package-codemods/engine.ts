@@ -1,4 +1,3 @@
-import { nextState } from '@kody-internal/shared/state-machine.ts'
 import { utf8ByteLength } from '@kody-internal/shared/backup-restore-safety.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -46,8 +45,8 @@ import {
 	insertPackageCodemodRunItem,
 	listPackageCodemodRunItems,
 	updatePackageCodemodRunItem,
-	updatePackageCodemodRunFilters,
-	updatePackageCodemodRunStatus,
+	savePackageCodemodRunStep,
+	PackageCodemodStepChangedError,
 	type PackageCodemodRunItemRecord,
 	type PackageCodemodRunRecord,
 	getLatestPackageCodemodRunItemForCodemod,
@@ -56,7 +55,6 @@ import {
 	getPackageCodemodRunItemForPackage,
 } from './ledger.ts'
 import { getPackageCodemodById } from './registry.ts'
-import { packageCodemodRunState } from './package-codemod-run-state.ts'
 import {
 	createPackageCodemodSubscriptionCache,
 	dispatchPackageCodemodSubscriptionEvent,
@@ -461,46 +459,6 @@ function widensExclusionsOnly(
 	)
 }
 
-/**
- * Accepts requested continuation filters that equal the stored ones or only
- * widen `excludePackageIds`, persisting a widening with a compare-and-swap so
- * concurrent continuations can't drop each other's exclusions.
- */
-async function reconcileRunFilters(
-	db: D1Database,
-	input: {
-		run: PackageCodemodRunRecord
-		requested: PackageCodemodRunFilters
-		requestedJson: string
-	},
-): Promise<PackageCodemodRunRecord> {
-	let current = input.run
-	for (let attempt = 0; attempt < 3; attempt++) {
-		const stored = parseStoredFiltersJson(current.filtersJson)
-		if (normalizeFiltersJson(stored) === input.requestedJson) return current
-		if (!widensExclusionsOnly(stored, input.requested)) {
-			throw new McpCallerError(
-				`Package codemod run "${current.id}" filters do not match the requested filters: the run stored ${normalizeFiltersJson(stored)}, this step sent ${input.requestedJson}. Continue with the stored filters (or omit filters and packageIds to inherit them), or omit runId and cursor to start a new run for different packages. A continuation may only add excludePackageIds.`,
-			)
-		}
-		const changed = await updatePackageCodemodRunFilters(db, {
-			id: current.id,
-			expectedFiltersJson: current.filtersJson,
-			filtersJson: input.requestedJson,
-		})
-		if (changed > 0) return { ...current, filtersJson: input.requestedJson }
-		const reloaded = await getPackageCodemodRunById(db, current.id)
-		if (!reloaded) {
-			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- reads back a row this request just wrote, so a miss is a server failure
-			throw new Error(`Package codemod run "${current.id}" was not found.`)
-		}
-		current = reloaded
-	}
-	throw new Error(
-		`Package codemod run "${input.run.id}" filters kept changing concurrently; retry the step.`,
-	)
-}
-
 async function ensureRun(input: {
 	env: Env
 	runId?: string
@@ -561,27 +519,22 @@ async function ensureRun(input: {
 		// truth. Only an explicit mismatched value is rejected, except that an
 		// operator may widen `excludePackageIds` to step past a package that
 		// keeps failing mid-run (apply has no unfinished-attempt skip).
-		const run =
-			input.filters === undefined
-				? existing
-				: await reconcileRunFilters(input.env.APP_DB, {
-						run: existing,
-						requested: input.filters,
-						requestedJson: filtersJson,
-					})
-		if (existing.status !== 'completed') {
-			// Heartbeat: every continuation step re-asserts `running` and bumps
-			// `updated_at`, so stale-run reconciliation only marks runs nobody is
-			// paging. This also reopens runs previously marked failed or
-			// abandoned when a caller resumes them.
-			nextState(packageCodemodRunState, existing.status, { type: 'CONTINUE' })
-			await updatePackageCodemodRunStatus(input.env.APP_DB, {
-				id: existing.id,
-				status: 'running',
-			})
-			return { ...run, status: 'running' }
+		if (input.filters !== undefined) {
+			const stored = parseStoredFiltersJson(existing.filtersJson)
+			if (!widensExclusionsOnly(stored, input.filters)) {
+				throw new McpCallerError(
+					`Package codemod run "${existing.id}" filters do not match the requested filters: the run stored ${normalizeFiltersJson(stored)}, this step sent ${filtersJson}. Continue with the stored filters (or omit filters and packageIds to inherit them), or omit runId and cursor to start a new run for different packages. A continuation may only add excludePackageIds.`,
+				)
+			}
 		}
-		return run
+		// Fresh continuations may reopen failed and abandoned runs. A replay
+		// of a completed run never reopens it.
+		return await savePackageCodemodRunStep(
+			input.env.APP_DB,
+			existing,
+			existing.status === 'completed' ? 'completed' : 'running',
+			input.filters === undefined ? existing.filtersJson : filtersJson,
+		)
 	}
 	return await createPackageCodemodRun(input.env.APP_DB, {
 		id: crypto.randomUUID(),
@@ -991,7 +944,7 @@ async function findLandedPublish(input: {
 	savedPackage: SavedPackageRecord
 	beforeCommit: string
 	transformedFiles: Record<string, string>
-}): Promise<string | null> {
+}): Promise<{ commit: string; attempt: number } | null> {
 	try {
 		const reloaded = await loadPackageSourceBySourceId({
 			env: input.env,
@@ -1008,7 +961,12 @@ async function findLandedPublish(input: {
 		const same =
 			Object.keys(actual).length === expected.length &&
 			expected.every(([path, content]) => actual[path] === content)
-		return same ? landedCommit : null
+		return same
+			? {
+					commit: landedCommit,
+					attempt: reloaded.source.published_attempt ?? 0,
+				}
+			: null
 	} catch (error) {
 		reportHandledError('find-landed-publish-reload', error)
 		return null
@@ -1026,6 +984,7 @@ export async function publishCodemodBranchCommit(input: {
 	sourceId: string
 	branch: string
 	commit: string
+	expectedPublishedCommit?: string
 }) {
 	const sessionId = `${sourceSyncSessionIdPrefix}${input.sourceId}-codemod-${crypto.randomUUID()}`
 	return await withDeadline(
@@ -1041,6 +1000,7 @@ export async function publishCodemodBranchCommit(input: {
 				newCommit: input.commit,
 				branch: input.branch,
 				expectedHead: input.commit,
+				expectedPublishedCommit: input.expectedPublishedCommit,
 				baseUrl: input.baseUrl,
 				credentialNeedsApproved: true,
 				requirePackageDocs: false,
@@ -1076,18 +1036,23 @@ async function finishLandedCodemodPublish(input: {
 	sourceId: string
 	branch: string
 	commit: string
+	publishedAttempt: number
 }): Promise<string | null> {
 	if (
 		await publishedPublishChecksAreCurrent({
 			env: input.env,
 			sourceId: input.sourceId,
 			publishedCommit: input.commit,
+			publishedAttempt: input.publishedAttempt,
 		})
 	) {
 		return null
 	}
 	try {
-		const result = await publishCodemodBranchCommit(input)
+		const result = await publishCodemodBranchCommit({
+			...input,
+			expectedPublishedCommit: input.commit,
+		})
 		if (
 			result.status === 'already_published' ||
 			result.status === 'published'
@@ -1111,7 +1076,7 @@ async function finishLiveCodemodCommit(input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId
-	source: { id: string; repo_id: string }
+	source: { id: string; repo_id: string; published_attempt?: number }
 	branch: string
 	publishedCommit: string
 }): Promise<string | null> {
@@ -1120,6 +1085,7 @@ async function finishLiveCodemodCommit(input: {
 			env: input.env,
 			sourceId: input.source.id,
 			publishedCommit: input.publishedCommit,
+			publishedAttempt: input.source.published_attempt ?? 0,
 		})
 	) {
 		return null
@@ -1142,6 +1108,7 @@ async function finishLiveCodemodCommit(input: {
 		sourceId: input.source.id,
 		branch: input.branch,
 		commit: input.publishedCommit,
+		publishedAttempt: input.source.published_attempt ?? 0,
 	})
 	return failure
 		? `The migration is live at ${input.publishedCommit}, but finishing its publish failed: ${failure}`
@@ -1478,15 +1445,18 @@ async function processPackageForMode(input: {
 				reportHandledError('process-package-for-mode-publish', error)
 				publishError = getErrorMessage(error)
 			}
+			const landed =
+				afterCommit === null || publishError
+					? await findLandedPublish({
+							env: input.env,
+							baseUrl: input.baseUrl,
+							savedPackage: input.savedPackage,
+							beforeCommit: publishedCommit,
+							transformedFiles: gated.transformedFiles,
+						})
+					: null
+			afterCommit = landed?.commit ?? afterCommit
 			if (branchFirstPath && publishError) {
-				const landedCommit = await findLandedPublish({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					savedPackage: input.savedPackage,
-					beforeCommit: publishedCommit,
-					transformedFiles: gated.transformedFiles,
-				})
-				afterCommit = landedCommit ?? afterCommit
 				if (!afterCommit) {
 					return emptyItemResult({
 						itemId: gated.itemId,
@@ -1506,13 +1476,6 @@ async function processPackageForMode(input: {
 				}
 				needsMergeRequest = true
 			}
-			afterCommit ??= await findLandedPublish({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				savedPackage: input.savedPackage,
-				beforeCommit: publishedCommit,
-				transformedFiles: gated.transformedFiles,
-			})
 			let finishError: string | null = null
 			if (afterCommit != null && publishError) {
 				const failure = await finishLandedCodemodPublish({
@@ -1522,6 +1485,7 @@ async function processPackageForMode(input: {
 					sourceId: loaded.source.id,
 					branch,
 					commit: afterCommit,
+					publishedAttempt: landed?.attempt ?? 0,
 				})
 				finishError = failure
 					? `The migration is live at ${afterCommit}, but finishing its publish failed: ${failure} A later apply run retries it.`
@@ -1972,6 +1936,7 @@ async function processRevertStep(input: {
 	const scopeUserIdFilter =
 		input.scope.kind === 'user' ? input.scope.userId : undefined
 	const filters = parseStoredFiltersJson(input.run.filtersJson)
+	const excluded = new Set(filters.excludePackageIds ?? [])
 	for (;;) {
 		pagesFetched += 1
 		const page = await listPackageCodemodRunItems(input.env.APP_DB, {
@@ -1981,11 +1946,6 @@ async function processRevertStep(input: {
 			...(scopeUserIdFilter != null ? { userId: scopeUserIdFilter } : {}),
 		})
 		if (page.length === 0) {
-			nextState(packageCodemodRunState, input.run.status, { type: 'COMPLETE' })
-			await updatePackageCodemodRunStatus(input.env.APP_DB, {
-				id: input.run.id,
-				status: 'completed',
-			})
 			return {
 				runId: input.run.id,
 				codemodId: input.codemod.id,
@@ -2027,29 +1987,41 @@ async function processRevertStep(input: {
 				// package, so there is nothing to revert. Skip like a filter miss.
 				continue
 			}
+			// The page came from the apply run. Check the revert run's heartbeat
+			// and replay its recorded items before acting on widened exclusions.
+			const recorded = await getPackageCodemodRunItemForPackage(
+				input.env.APP_DB,
+				{ run: input.run, packageId: priorItem.packageId },
+			)
 			let result: PersistedItemResult
-			try {
-				result = await processRevertPackage({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					codemod: input.codemod,
-					run: input.run,
-					priorItem,
-					waitUntil: input.waitUntil,
-					subscriptionCache: input.subscriptionCache,
-				})
-			} catch (error) {
-				reportHandledError('process-revert-step-item', error)
-				result = emptyItemResult({
-					itemId: crypto.randomUUID(),
-					userId: priorItem.userId,
-					packageId: priorItem.packageId,
-					kodyId: priorItem.kodyId,
-					status: 'failed',
-					error: getErrorMessage(error),
-				})
+			if (recorded) {
+				result = recordedItemToPublicItem(recorded)
+			} else if (excluded.has(priorItem.packageId)) {
+				result = operatorExcludedItem(priorItem)
+			} else {
+				try {
+					result = await processRevertPackage({
+						env: input.env,
+						baseUrl: input.baseUrl,
+						codemod: input.codemod,
+						run: input.run,
+						priorItem,
+						waitUntil: input.waitUntil,
+						subscriptionCache: input.subscriptionCache,
+					})
+				} catch (error) {
+					reportHandledError('process-revert-step-item', error)
+					result = emptyItemResult({
+						itemId: crypto.randomUUID(),
+						userId: priorItem.userId,
+						packageId: priorItem.packageId,
+						kodyId: priorItem.kodyId,
+						status: 'failed',
+						error: getErrorMessage(error),
+					})
+				}
 			}
-			await persistItem(input.env, result, input.run.id)
+			if (!recorded) await persistItem(input.env, result, input.run.id)
 			items.push(toPublicItem(result))
 			incrementSummary(summary, result.status)
 			if (items.length >= input.limit) {
@@ -2065,11 +2037,6 @@ async function processRevertStep(input: {
 			}
 		}
 		if (page.length < fleetScanPageSize) {
-			nextState(packageCodemodRunState, input.run.status, { type: 'COMPLETE' })
-			await updatePackageCodemodRunStatus(input.env.APP_DB, {
-				id: input.run.id,
-				status: 'completed',
-			})
 			return {
 				runId: input.run.id,
 				codemodId: input.codemod.id,
@@ -2110,6 +2077,21 @@ const operatorExcludedFinding: PackageCodemodFinding = {
 }
 const unfinishedAttemptsError =
 	'Skipped: earlier attempts on this package did not finish (the step ran out of time or memory).'
+
+function operatorExcludedItem(input: {
+	userId: OwnerId
+	packageId: string
+	kodyId: string
+}) {
+	return emptyItemResult({
+		itemId: crypto.randomUUID(),
+		userId: input.userId,
+		packageId: input.packageId,
+		kodyId: input.kodyId,
+		status: 'needs_manual',
+		findings: [operatorExcludedFinding],
+	})
+}
 
 function unfinishedAttemptKvKey(runId: string, packageId: string) {
 	return `package-codemod-attempt:${runId}:${packageId}`
@@ -2245,10 +2227,21 @@ async function runPackageCodemodPage(
 		revertOfRunId: input.revertOfRunId,
 	})
 	let stepLimit: number | null = null
+	const finishPage = async (page: PackageCodemodPageResult) => {
+		// Do not hand the pager a continuation cursor after a concurrent stop.
+		await savePackageCodemodRunStep(
+			input.env.APP_DB,
+			run,
+			page.nextCursor === null || run.status === 'completed'
+				? 'completed'
+				: 'running',
+		)
+		return page
+	}
 	try {
 		const subscriptionCache = createPackageCodemodSubscriptionCache()
 		if (input.mode === 'revert') {
-			return await processRevertStep({
+			const page = await processRevertStep({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				codemod,
@@ -2259,6 +2252,7 @@ async function runPackageCodemodPage(
 				waitUntil: input.waitUntil,
 				subscriptionCache,
 			})
+			return await finishPage(page)
 		}
 
 		stepLimit = await openAdaptiveStepLimit({
@@ -2285,6 +2279,7 @@ async function runPackageCodemodPage(
 		}
 		let lastFinishedPackageId: string | null = null
 		let budgetCursor: string | null = null
+		let stepChanged: PackageCodemodStepChangedError | null = null
 		for (const savedPackage of packages) {
 			if (
 				lastFinishedPackageId != null &&
@@ -2299,11 +2294,20 @@ async function runPackageCodemodPage(
 			// Read-only modes only: an interrupted apply may already have
 			// published, so it must not be recorded as a plain failure.
 			const tracksAttempts = input.mode !== 'apply'
-			// Any recorded item means an earlier attempt finished this package.
-			const recorded = await getPackageCodemodRunItemForPackage(
-				input.env.APP_DB,
-				{ runId: run.id, packageId: savedPackage.id },
-			)
+			// Verify this page still owns the run before starting fresh work.
+			// Always record work already started, even if a stop arrives mid-item.
+			let recorded: PackageCodemodRunItemRecord | null
+			try {
+				recorded = await getPackageCodemodRunItemForPackage(input.env.APP_DB, {
+					run,
+					packageId: savedPackage.id,
+				})
+			} catch (error) {
+				if (!(error instanceof PackageCodemodStepChangedError)) throw error
+				// Flush owner notices for proposals already made on this page.
+				stepChanged = error
+				break
+			}
 			if (recorded != null) {
 				// A retried page returns what an earlier attempt recorded, so a
 				// pager that counts items still sees every package once.
@@ -2313,13 +2317,10 @@ async function runPackageCodemodPage(
 				continue
 			}
 			if (excluded.has(savedPackage.id)) {
-				result = emptyItemResult({
-					itemId: crypto.randomUUID(),
+				result = operatorExcludedItem({
 					userId: savedPackage.userId,
 					packageId: savedPackage.id,
 					kodyId: savedPackage.kodyId,
-					status: 'needs_manual',
-					findings: [operatorExcludedFinding],
 				})
 				await persistItem(input.env, result, run.id)
 				items.push(toPublicItem(result))
@@ -2404,20 +2405,14 @@ async function runPackageCodemodPage(
 				else await notice
 			}
 		}
+		if (stepChanged) throw stepChanged
 		await closeAdaptiveStepLimit({
 			env: input.env,
 			runId: run.id,
 			limit: stepLimit,
 		})
 		const nextCursor = budgetCursor ?? listedNextCursor
-		if (nextCursor == null) {
-			nextState(packageCodemodRunState, run.status, { type: 'COMPLETE' })
-			await updatePackageCodemodRunStatus(input.env.APP_DB, {
-				id: run.id,
-				status: 'completed',
-			})
-		}
-		return {
+		return await finishPage({
 			runId: run.id,
 			codemodId: input.codemodId,
 			mode: input.mode,
@@ -2425,8 +2420,9 @@ async function runPackageCodemodPage(
 			nextCursor,
 			summary,
 			limit: stepLimit,
-		}
+		})
 	} catch (error) {
+		if (error instanceof PackageCodemodStepChangedError) throw error
 		// Per-package failures are isolated above; only step-level failures
 		// (paging, ledger writes, unexpected throws) reach here. Without this
 		// the run would sit in `running` forever, since the caller never gets
@@ -2441,13 +2437,10 @@ async function runPackageCodemodPage(
 					limit: stepLimit,
 				})
 			}
-			nextState(packageCodemodRunState, run.status, { type: 'FAIL' })
-			await updatePackageCodemodRunStatus(input.env.APP_DB, {
-				id: run.id,
-				status: 'failed',
-			})
+			await savePackageCodemodRunStep(input.env.APP_DB, run, 'failed')
 		} catch (statusError) {
-			reportHandledError('run-package-codemod-step-mark-failed', statusError)
+			if (!(statusError instanceof PackageCodemodStepChangedError))
+				reportHandledError('run-package-codemod-step-mark-failed', statusError)
 			// Best-effort: surface the original step error, not the status write.
 		}
 		throw error

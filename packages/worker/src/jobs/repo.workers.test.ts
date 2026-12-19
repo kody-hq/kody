@@ -1,7 +1,10 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
-import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
+import {
+	ensureSoftDeleteTestColumns,
+	isDuplicateColumnError,
+} from '#worker/soft-delete/test-schema.ts'
 import {
 	claimJobRow,
 	disableExpiredJobRowsForUser,
@@ -11,6 +14,7 @@ import {
 	jobExecutionLeaseMs,
 	listDueJobRows,
 	maxDueJobsPerAlarm,
+	recordDeferredJobTerminalStatusRow,
 	recordJobRunNowOutcomeRow,
 	refreshPackageJobRowIdentity,
 	renewClaimedJobRow,
@@ -66,6 +70,15 @@ async function ensureJobsSchema() {
 		// Column already present when a prior CREATE included it.
 	}
 	await ensureSoftDeleteTestColumns(env.APP_DB, ['jobs'])
+	for (const column of ['deleting_at', 'owner_transfer_id']) {
+		try {
+			await env.APP_DB.prepare(
+				`ALTER TABLE jobs ADD COLUMN ${column} TEXT`,
+			).run()
+		} catch (error) {
+			if (!isDuplicateColumnError(error)) throw error
+		}
+	}
 	await env.APP_DB.prepare(`DELETE FROM jobs`).run()
 }
 
@@ -262,6 +275,7 @@ test('job writes retain D1 run anchors and default RunLog-owned fields', async (
 	const finishedAt = '2026-04-20T12:05:00.000Z'
 	expect(
 		await updateJobRow({
+			expected: row,
 			db: env.APP_DB,
 			userId,
 			job: {
@@ -306,6 +320,7 @@ test('job writes retain D1 run anchors and default RunLog-owned fields', async (
 	})
 	expect(
 		await refreshPackageJobRowIdentity({
+			expected: claimed,
 			db: env.APP_DB,
 			userId,
 			jobId: claimed.id,
@@ -347,6 +362,147 @@ test('job writes retain D1 run anchors and default RunLog-owned fields', async (
 	})
 })
 
+test('an older scheduled replay still releases its claim and advances the schedule', async () => {
+	await ensureJobsSchema()
+	const userId = ownerIdFromStored('user-scheduled-replay')
+	const jobId = 'scheduled-replay'
+	const scheduledFor = '2026-04-20T12:00:00.000Z'
+	const replayedAt = '2026-04-20T12:01:00.000Z'
+	const finishedAt = '2026-04-20T12:02:00.000Z'
+	const nextRunAt = '2026-04-20T13:00:00.000Z'
+	await insertJob({ id: jobId, userId, nextRunAt: scheduledFor })
+	const row = await claim(userId, jobId, new Date(scheduledFor), 'claim')
+	if (!row) throw new Error('Expected job claim.')
+	await recordDeferredJobTerminalStatusRow({
+		db: env.APP_DB,
+		userId,
+		jobId,
+		lastRunAt: finishedAt,
+		lastRunStatus: 'success',
+		updatedAt: finishedAt,
+	})
+	expect(
+		await finalizeClaimedJobRow({
+			db: env.APP_DB,
+			userId,
+			job: {
+				...row.record,
+				lastRunAt: replayedAt,
+				lastRunStatus: 'error',
+				updatedAt: replayedAt,
+				nextRunAt,
+			},
+			claimToken: 'claim',
+			scheduledFor,
+		}),
+	).toBe(true)
+	expect(await getJobRowById(env.APP_DB, userId, jobId)).toMatchObject({
+		last_run_at: finishedAt,
+		last_run_status: 'success',
+		updated_at: finishedAt,
+		claim_token: null,
+		last_completed_scheduled_for: scheduledFor,
+		next_run_at: nextRunAt,
+	})
+
+	// A later dispatch is not a completion when the context owns the finish.
+	const next = await claim(userId, jobId, new Date(nextRunAt), 'next')
+	if (!next) throw new Error('Expected next claim.')
+	await finalizeClaimedJobRow({
+		db: env.APP_DB,
+		userId,
+		job: {
+			...next.record,
+			lastRunAt: nextRunAt,
+			lastRunStatus: 'error',
+			updatedAt: nextRunAt,
+			nextRunAt: '2026-04-20T14:00:00.000Z',
+		},
+		claimToken: 'next',
+		scheduledFor: nextRunAt,
+		preserveLastRun: true,
+	})
+	expect(await getJobRowById(env.APP_DB, userId, jobId)).toMatchObject({
+		last_run_at: finishedAt,
+		last_run_status: 'success',
+		updated_at: nextRunAt,
+		last_completed_scheduled_for: nextRunAt,
+		claim_token: null,
+	})
+})
+
+test('Run now and edits preserve a concurrent finish even on a tie or a missing timestamp', async () => {
+	await ensureJobsSchema()
+	const userId = ownerIdFromStored('user-run-now-order')
+	const jobId = 'run-now-order'
+	const finishedAt = '2026-04-20T12:02:00.000Z'
+	await insertJob({
+		id: jobId,
+		userId,
+		nextRunAt: '2026-04-20T12:00:00.000Z',
+		expiresAt: '2026-04-21T12:00:00.000Z',
+	})
+	const before = await getJobRowById(env.APP_DB, userId, jobId)
+	if (!before) throw new Error('Expected job.')
+	const key = { db: env.APP_DB, userId, jobId }
+	await recordDeferredJobTerminalStatusRow({
+		...key,
+		lastRunAt: finishedAt,
+		lastRunStatus: 'success',
+		updatedAt: finishedAt,
+	})
+	const latest = { last_run_at: finishedAt, last_run_status: 'success' }
+	for (const [lastRunAt, preserveLastRun] of [
+		['2026-04-20T12:01:00.000Z', false],
+		[finishedAt, false],
+		['2026-04-20T12:03:00.000Z', true],
+	] as const) {
+		const nextRunAt = new Date(Date.parse(lastRunAt) + 3_600_000).toISOString()
+		await recordJobRunNowOutcomeRow({
+			...key,
+			scheduleJson: before.schedule_json,
+			timezone: before.timezone,
+			nextRunAt,
+			lastRunAt,
+			lastRunStatus: 'error',
+			updatedAt: lastRunAt,
+			preserveLastRun,
+		})
+		expect(await getJobRowById(env.APP_DB, userId, jobId)).toMatchObject({
+			...latest,
+			next_run_at: nextRunAt,
+			updated_at: preserveLastRun ? lastRunAt : finishedAt,
+		})
+	}
+	// An edit planned before Run now must not rewind the next occurrence.
+	const edit = {
+		db: env.APP_DB,
+		userId,
+		expected: before,
+		callerContextJson: before.callerContextJson,
+		job: { ...before.record, name: 'Edited', expiresAt: null },
+	}
+	expect(await updateJobRow(edit)).toBe(false)
+	const current = await getJobRowById(env.APP_DB, userId, jobId)
+	if (!current) throw new Error('Expected job.')
+	expect(current.next_run_at).toBe('2026-04-20T13:03:00.000Z')
+	// Replanning preserves the new occurrence. Missing run fields must
+	// still not erase the outcome, and the explicit expiry reset applies.
+	expect(
+		await updateJobRow({
+			...edit,
+			expected: current,
+			job: { ...edit.job, nextRunAt: current.next_run_at },
+		}),
+	).toBe(true)
+	expect(await getJobRowById(env.APP_DB, userId, jobId)).toMatchObject({
+		...latest,
+		name: 'Edited',
+		expires_at: null,
+		updated_at: '2026-04-20T12:03:00.000Z',
+	})
+})
+
 test('ordinary updates cancel claims and completed occurrence guards fence malformed due rows', async () => {
 	await ensureJobsSchema()
 	const userId = ownerIdFromStored('user-fencing')
@@ -362,6 +518,7 @@ test('ordinary updates cancel claims and completed occurrence guards fence malfo
 
 	expect(
 		await updateJobRow({
+			expected: claimed,
 			db: env.APP_DB,
 			userId,
 			job: { ...claimed.record, name: 'Edited while claimed' },
@@ -474,6 +631,7 @@ test('Run now outcomes keep settings edited during the run and move next_run_at 
 		timezone: before.timezone,
 	}
 	await updateJobRow({
+		expected: before,
 		db: env.APP_DB,
 		userId,
 		job: { ...before.record, enabled: false, name: 'Turned off mid-run' },

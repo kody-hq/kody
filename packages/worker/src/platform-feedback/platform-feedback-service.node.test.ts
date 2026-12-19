@@ -1,12 +1,10 @@
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { platformFeedbackTestSchemaSql } from './test-schema.ts'
+import * as feedbackRepo from './repo.ts'
 import {
-	getPlatformFeedbackByIdForAdmin,
-	updatePlatformFeedbackStatusForAdmin,
-} from './repo.ts'
-import {
+	PlatformFeedbackConcurrentUpdateError,
 	PlatformFeedbackInvalidTransitionError,
 	PlatformFeedbackReopenError,
 } from './errors.ts'
@@ -266,15 +264,218 @@ test('platform feedback workflow submits, lists, reads, transitions, and preserv
 	])
 })
 
+test('a close returns its own outcome even when a second review reopens and closes before the response', async () => {
+	const { db } = createPlatformFeedbackDb()
+	const { id } = await submit(db, 'user-a')
+	const update = feedbackRepo.updatePlatformFeedbackStatusForAdmin
+	const competingReview = vi
+		.spyOn(feedbackRepo, 'updatePlatformFeedbackStatusForAdmin')
+		.mockImplementationOnce(async (db, input) => {
+			const first = await update(db, input)
+			await review(db, id, 'admin-b', 'triage', 'The problem came back.')
+			await review(db, id, 'admin-b', 'resolve', undefined, {
+				resolutionNote: 'Second fix.',
+			})
+			return first
+		})
+	onTestFinished(() => competingReview.mockRestore())
+	const first = await review(db, id, 'admin-a', 'resolve', undefined, {
+		resolutionNote: 'First fix.',
+	})
+	expect(first.feedback).toMatchObject({
+		status: 'resolved',
+		reviewedByUserId: 'admin-a',
+		resolutionNote: 'First fix.',
+		reopenHistory: [],
+	})
+	const latest = await getPlatformFeedbackForAdmin({ db, feedbackId: id })
+	expect(latest?.resolutionNote).toBe('Second fix.')
+	expect(latest?.reopenHistory).toHaveLength(1)
+})
+
+function interleaveFeedbackUpdate(competing: () => Promise<void>) {
+	const update = feedbackRepo.updatePlatformFeedbackStatusForAdmin
+	const write = vi
+		.spyOn(feedbackRepo, 'updatePlatformFeedbackStatusForAdmin')
+		.mockImplementationOnce(async (db, input) => {
+			await competing()
+			return update(db, input)
+		})
+	onTestFinished(() => write.mockRestore())
+}
+
+test('triage cannot turn into a reopen during the submitter contact lookup', async () => {
+	const { db } = createPlatformFeedbackDb()
+	const preflight = await submit(db, 'user-a')
+	await review(db, preflight.id, 'admin-b', 'resolve')
+	await expect(
+		updatePlatformFeedbackForAdmin({
+			db,
+			feedbackId: preflight.id,
+			preflight,
+			reviewerUserId: 'admin-a',
+			action: 'triage',
+			adminNote: 'Take a look.',
+		}),
+	).rejects.toThrow(PlatformFeedbackConcurrentUpdateError)
+	expect(
+		await getPlatformFeedbackForAdmin({ db, feedbackId: preflight.id }),
+	).toMatchObject({ status: 'resolved', reopenHistory: [] })
+})
+
+test('a delayed triage cannot reopen newly resolved feedback', async () => {
+	const { db } = createPlatformFeedbackDb()
+	const { id } = await submit(db, 'user-a')
+	interleaveFeedbackUpdate(async () => {
+		await review(db, id, 'admin-b', 'resolve', undefined, {
+			resolutionNote: 'Already fixed.',
+		})
+	})
+	await expect(
+		review(db, id, 'admin-a', 'triage', 'Check this report.'),
+	).rejects.toThrow(PlatformFeedbackConcurrentUpdateError)
+	expect(
+		await getPlatformFeedbackForAdmin({ db, feedbackId: id }),
+	).toMatchObject({
+		status: 'resolved',
+		resolutionNote: 'Already fixed.',
+		reopenHistory: [],
+	})
+})
+
+test('a delayed closure cannot resolve a report another reviewer has already reopened', async () => {
+	const { db } = createPlatformFeedbackDb()
+	const { id } = await submit(db, 'user-a')
+	await review(db, id, 'admin-b', 'triage')
+	interleaveFeedbackUpdate(async () => {
+		await review(db, id, 'admin-b', 'resolve')
+		await review(db, id, 'admin-b', 'triage', 'We need another fix.')
+	})
+	await expect(
+		review(db, id, 'admin-a', 'resolve', undefined, {
+			resolutionNote: 'Old fix.',
+		}),
+	).rejects.toThrow(PlatformFeedbackConcurrentUpdateError)
+	expect(
+		await getPlatformFeedbackForAdmin({ db, feedbackId: id }),
+	).toMatchObject({
+		status: 'triaged',
+		adminNote: 'We need another fix.',
+		resolutionNote: null,
+	})
+})
+
+test('a lost reopen race leaves the winning review note intact', async () => {
+	const { db } = createPlatformFeedbackDb()
+	const { id } = await submit(db, 'user-a')
+	await review(db, id, 'admin-a', 'resolve')
+	interleaveFeedbackUpdate(async () => {
+		await review(db, id, 'admin-b', 'triage', 'The fix needs more work.')
+	})
+	const retry = await review(db, id, 'admin-a', 'triage', 'Try again.')
+	expect(retry.didChangeStatus).toBe(false)
+	expect(retry.feedback).toMatchObject({
+		status: 'triaged',
+		reviewedByUserId: 'admin-b',
+		adminNote: 'The fix needs more work.',
+		reopenHistory: [{ note: 'The fix needs more work.' }],
+	})
+})
+
+test.each(['contact lookup', 'write retry'])(
+	'a follow-up cannot overwrite a newer note during %s',
+	async (stage) => {
+		const { db } = createPlatformFeedbackDb()
+		const { id } = await submit(db, 'user-a')
+		const { feedback } = await review(db, id, 'admin-a', 'resolve')
+		const replace = async () => {
+			await recordPlatformFeedbackFollowUpForAdmin({
+				db,
+				feedbackId: id,
+				reviewerUserId: 'admin-b',
+				resolutionNote: 'Newer instructions.',
+			})
+		}
+		if (stage === 'contact lookup') await replace()
+		else interleaveFeedbackUpdate(replace)
+		await expect(
+			recordPlatformFeedbackFollowUpForAdmin({
+				db,
+				feedbackId: id,
+				preflight: stage === 'contact lookup' ? feedback : undefined,
+				reviewerUserId: 'admin-a',
+				resolutionNote: 'Older instructions.',
+			}),
+		).rejects.toThrow(PlatformFeedbackConcurrentUpdateError)
+		expect(
+			await getPlatformFeedbackForAdmin({ db, feedbackId: id }),
+		).toMatchObject({
+			resolutionNote: 'Newer instructions.',
+			reviewedByUserId: 'admin-b',
+			reopenHistory: [],
+		})
+	},
+)
+
+test('a follow-up checks the preflight closure even if the same outcome is restored', async () => {
+	const { db } = createPlatformFeedbackDb()
+	const { id } = await submit(db, 'user-a')
+	const { feedback } = await review(db, id, 'admin-a', 'resolve')
+	await review(db, id, 'admin-b', 'triage', 'The issue came back.')
+	await review(db, id, 'admin-b', 'resolve')
+	await expect(
+		recordPlatformFeedbackFollowUpForAdmin({
+			db,
+			feedbackId: id,
+			preflight: feedback,
+			reviewerUserId: 'admin-a',
+			resolutionNote: 'More on the first fix.',
+		}),
+	).rejects.toThrow(PlatformFeedbackConcurrentUpdateError)
+})
+
+test('a follow-up cannot replace the outcome of a later closure', async () => {
+	const { db } = createPlatformFeedbackDb()
+	const { id } = await submit(db, 'user-a')
+	await review(db, id, 'admin-a', 'resolve', undefined, {
+		resolutionNote: 'First fix.',
+	})
+	interleaveFeedbackUpdate(async () => {
+		await review(db, id, 'admin-b', 'triage', 'The issue came back.')
+		await review(db, id, 'admin-b', 'resolve', undefined, {
+			resolutionNote: 'Second fix.',
+		})
+	})
+	await expect(
+		recordPlatformFeedbackFollowUpForAdmin({
+			db,
+			feedbackId: id,
+			reviewerUserId: 'admin-a',
+			resolutionNote: 'More on the first fix.',
+		}),
+	).rejects.toThrow(PlatformFeedbackConcurrentUpdateError)
+	expect(
+		await getPlatformFeedbackForAdmin({ db, feedbackId: id }),
+	).toMatchObject({
+		status: 'resolved',
+		reviewedByUserId: 'admin-b',
+		resolutionNote: 'Second fix.',
+		resolutionHistory: [{ note: 'First fix.' }],
+	})
+})
+
 test('platform feedback admin note updates reject the same stale revision', async () => {
 	const { db } = createPlatformFeedbackDb()
 	const submitted = await submit(db, 'user-a')
-	const stale = await getPlatformFeedbackByIdForAdmin(db, submitted.id)
+	const stale = await feedbackRepo.getPlatformFeedbackByIdForAdmin(
+		db,
+		submitted.id,
+	)
 	if (!stale) throw new Error('Expected submitted platform feedback.')
 	expect(stale.revision).toBe(0)
 
 	const updateNote = (reviewedByUserId: string, adminNote: string) =>
-		updatePlatformFeedbackStatusForAdmin(db, {
+		feedbackRepo.updatePlatformFeedbackStatusForAdmin(db, {
 			feedbackId: stale.id,
 			expectedStatus: stale.status,
 			expectedRevision: stale.revision,
@@ -285,16 +486,19 @@ test('platform feedback admin note updates reject the same stale revision', asyn
 			resolutionNote: undefined,
 			resolutionPrUrlsJson: undefined,
 		})
-	expect(await updateNote('admin-a', 'First competing note.')).toBe(true)
-	expect(await updateNote('admin-b', 'Second competing note.')).toBe(false)
-	expect(await getPlatformFeedbackByIdForAdmin(db, submitted.id)).toMatchObject(
-		{
-			status: 'open',
-			reviewedByUserId: 'admin-a',
-			adminNote: 'First competing note.',
-			revision: 1,
-		},
-	)
+	expect(await updateNote('admin-a', 'First competing note.')).toMatchObject({
+		revision: 1,
+		adminNote: 'First competing note.',
+	})
+	expect(await updateNote('admin-b', 'Second competing note.')).toBeNull()
+	expect(
+		await feedbackRepo.getPlatformFeedbackByIdForAdmin(db, submitted.id),
+	).toMatchObject({
+		status: 'open',
+		reviewedByUserId: 'admin-a',
+		adminNote: 'First competing note.',
+		revision: 1,
+	})
 	expect(
 		await getPlatformFeedbackForAdmin({ db, feedbackId: submitted.id }),
 	).not.toHaveProperty('revision')

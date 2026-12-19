@@ -19,6 +19,7 @@ export const usageEventTypes = [
 	'email_received',
 	'dynamic_worker_day',
 	'dynamic_worker_invoke',
+	'package_app_dispatch',
 	'dynamic_worker_cpu',
 	'durable_object_gb_seconds',
 	'durable_object_rows_read',
@@ -32,14 +33,16 @@ export const usageEventTypes = [
 export type UsageEventType = (typeof usageEventTypes)[number]
 
 /**
- * High-volume observe-only metrics. They still roll up for admin drill-down
- * and monthly overage math (customer rows-read) but must not drive fleet
+ * High-volume rollup metrics. They still count for admin drill-down
+ * and monthly overage math (customer CPU and rows read) but must not drive fleet
  * event-count rankings or entitlement-pressure candidate selection.
  * Rows-read warnings use a dedicated compute-include sweep, not this
  * exclusion list. Duration and platform rows-read are never billed.
  */
 export const observeOnlyUsageEventTypes = [
+	'customer_code_cpu_ms',
 	'dynamic_worker_invoke',
+	'package_app_dispatch',
 	'dynamic_worker_cpu',
 	'durable_object_gb_seconds',
 	'durable_object_rows_read',
@@ -48,7 +51,27 @@ export const observeOnlyUsageEventTypes = [
 	'git_push',
 	'search_followup_entity_lookup',
 	'capability_proxy_cpu',
-] as const satisfies ReadonlyArray<UsageEventType>
+] as const satisfies ReadonlyArray<UsageEventType | 'customer_code_cpu_ms'>
+
+/**
+ * Only the trusted Loader tail sets these surfaces. Untagged observations
+ * from before CPU billing stay in the original admin-only rollup.
+ */
+export const customerCpuSurfaces = [
+	'sandbox',
+	'app_fetch',
+	'app_realtime',
+] as const
+
+export function usageRollupMetric(
+	eventType: UsageEventType,
+	surface?: string | null,
+) {
+	return eventType === 'dynamic_worker_cpu' &&
+		customerCpuSurfaces.some((s) => s === surface)
+		? 'customer_code_cpu_ms'
+		: eventType
+}
 
 /**
  * Analytics Engine points that store a coalesced unit count in `double3`

@@ -40,7 +40,12 @@ export const usageMetricSeries: Array<UsageMetricSeries> = [
 	},
 	{
 		metric: 'dynamic_worker_cpu',
-		label: 'Dynamic Worker CPU (Cloudflare-measured)',
+		label: 'Unclassified CPU traces',
+		color: chartColor.cyan,
+	},
+	{
+		metric: 'customer_code_cpu_ms',
+		label: 'Customer code CPU (ms)',
 		color: chartColor.orange,
 	},
 	{

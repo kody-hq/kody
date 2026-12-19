@@ -4,9 +4,13 @@ import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { ensureOrgsTestSchema } from './orgs-test-schema.ts'
+import {
+	readEffectiveOrgAccess,
+	readOrgAccessLifecycleVersion,
+} from './oauth-org-access-lifecycle.ts'
 
-const updateJob = vi.fn(async () => true)
-const deleteJob = vi.fn(async () => true)
+const updateJobIfCurrent = vi.fn(async () => true)
+const deleteJobIfCurrent = vi.fn(async () => true)
 const listJobsForUser = vi.fn(async () => [
 	{
 		id: 'job-1',
@@ -34,8 +38,8 @@ vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({
 		listJobsForUser,
 		getJobById,
-		updateJob,
-		deleteJob,
+		updateJobIfCurrent,
+		deleteJobIfCurrent,
 	}),
 }))
 vi.mock('#worker/jobs/manager-client.ts', () => ({
@@ -112,6 +116,10 @@ test('preview lists member jobs and own-login integrations', async () => {
 
 test('offboarding soft-deletes membership, disconnects integrations, applies job cancel', async () => {
 	const db = await createDb()
+	const previousGrant = {
+		orgAccess: { mode: 'selected', orgIds: ['org-1', 'org-2'] },
+		orgAccessVersion: await readOrgAccessLifecycleVersion(db),
+	}
 	const result = await offboardOrgMember({
 		appDb: db,
 		env: { APP_DB: db } as Env,
@@ -126,7 +134,7 @@ test('offboarding soft-deletes membership, disconnects integrations, applies job
 	expect(result.jobDispositions).toEqual([
 		{ jobId: 'job-1', disposition: 'cancel' },
 	])
-	expect(updateJob).toHaveBeenCalled()
+	expect(updateJobIfCurrent).toHaveBeenCalled()
 	const tokens = await db
 		.prepare(
 			`SELECT access_token_encrypted, refresh_token_encrypted, connected_at
@@ -146,7 +154,55 @@ test('offboarding soft-deletes membership, disconnects integrations, applies job
 		)
 		.first<{ deleted_at: string | null }>()
 	expect(membership?.deleted_at).toBeTruthy()
+	await db
+		.prepare(
+			"UPDATE org_memberships SET deleted_at = NULL WHERE org_id = 'org-1' AND user_id = 'member-1'",
+		)
+		.run()
+	expect(await readEffectiveOrgAccess(db, 'member-1', previousGrant)).toEqual({
+		mode: 'selected',
+		orgIds: ['org-2'],
+	})
+	expect(
+		await readEffectiveOrgAccess(db, 'member-1', {
+			...previousGrant,
+			orgAccessVersion: await readOrgAccessLifecycleVersion(db),
+		}),
+	).toEqual(previousGrant.orgAccess)
 })
+
+test.each(['cancel', 'delete'] as const)(
+	'offboarding retries an unconfirmed job %s instead of reporting it as applied',
+	async (disposition) => {
+		const db = await createDb()
+		const at = '2026-10-01T12:00:00.000Z'
+		const request = {
+			appDb: db,
+			env: { APP_DB: db } as Env,
+			orgId: ownerIdFromStored('org-1'),
+			memberUserId: 'member-1',
+			memberLeftVoluntarily: false,
+			jobChoices: [{ jobId: 'job-1', disposition }],
+			now: new Date(at),
+		}
+		const write =
+			disposition === 'cancel' ? updateJobIfCurrent : deleteJobIfCurrent
+		write.mockResolvedValueOnce(false)
+		await expect(offboardOrgMember(request)).rejects.toThrow(
+			'Retry offboarding',
+		)
+		expect(write).toHaveBeenCalledWith(
+			expect.objectContaining({
+				expected: expect.objectContaining({
+					id: 'job-1',
+					created_by_user_id: 'member-1',
+				}),
+			}),
+		)
+		const retried = await offboardOrgMember({ ...request, resumeDeletedAt: at })
+		expect(retried.jobDispositions).toEqual(request.jobChoices)
+	},
+)
 
 test('offboarding revokes pending invites addressed to the removed member', async () => {
 	const db = await createDb()

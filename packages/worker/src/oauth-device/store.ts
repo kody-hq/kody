@@ -11,6 +11,7 @@ import {
 	deviceAuthorizationState,
 	type DeviceAuthorizationStatus,
 } from './device-authorization-state.ts'
+import type { OrgAccessClaim } from '#worker/orgs/oauth-grant.ts'
 
 type DeviceAuthorizationKind = 'cli' | 'package_app' | 'account'
 
@@ -29,6 +30,8 @@ export type DeviceAuthorizationRow = {
 	last_polled_at: number | null
 	user_id: string | null
 	org_id: string | null
+	org_access_json: string | null
+	profile_id: string | null
 	decided_at: number | null
 	consumed_at: number | null
 	/**
@@ -192,14 +195,21 @@ export async function recordDevicePoll(
 export async function decideDeviceAuthorization(
 	db: D1Database,
 	input:
-		| { id: string; decision: 'approved'; userId: string; orgId: string }
+		| {
+				id: string
+				decision: 'approved'
+				userId: string
+				orgId: string
+				orgAccess?: Exclude<OrgAccessClaim, { mode: 'selected' }>
+				profileId?: string | null
+		  }
 		| { id: string; decision: 'denied'; userId: string },
 	now = nowSeconds(),
 ) {
 	const result = await db
 		.prepare(
 			`UPDATE ${table}
-			SET status = ?, user_id = ?, org_id = ?, decided_at = ?
+			SET status = ?, user_id = ?, org_id = ?, org_access_json = ?, profile_id = ?, decided_at = ?
 			WHERE id = ? AND status IN ${decisionGuard} AND expires_at > ?
 				AND kind = 'cli'`,
 		)
@@ -207,6 +217,12 @@ export async function decideDeviceAuthorization(
 			input.decision,
 			input.userId,
 			input.decision === 'approved' ? input.orgId : null,
+			input.decision === 'approved'
+				? JSON.stringify(
+						input.orgAccess ?? { mode: 'single', orgId: input.orgId },
+					)
+				: null,
+			input.decision === 'approved' ? (input.profileId ?? null) : null,
 			now,
 			input.id,
 			now,

@@ -8,6 +8,12 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 		{ table: 'mcp_tasks', kind: 'scheduled_policy' },
 		{ table: 'mcp_tasks_revoked_grants', kind: 'scheduled_policy' },
 		{
+			table: 'oauth_org_access_lifecycle',
+			kind: 'durable_forever',
+			reason:
+				'Removing these records could restore access on older connections after rejoining a workspace.',
+		},
+		{
 			table: 'mcp_memory_conversation_suppressions',
 			kind: 'scheduled_policy',
 		},

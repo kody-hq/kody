@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import {
+	avatarCropPointerDelta,
 	clampTransform,
 	coverScale,
 	cropRectFromTransform,
@@ -11,6 +12,25 @@ import {
 	zoomAtPoint,
 } from './avatar-crop.ts'
 import { userAvatarMinDimension } from '#universal/user-avatar-limits.ts'
+
+test('a third finger can take over a pinch without jumping the avatar zoom', () => {
+	const pointers = new Map([
+		[1, { x: 20, y: 40 }],
+		[2, { x: 40, y: 40 }],
+		[3, { x: 130, y: 40 }],
+	])
+	const move = (id: number, x: number) => {
+		const next = { x, y: 40 }
+		const delta = avatarCropPointerDelta(pointers, id, next)
+		pointers.set(id, next)
+		return delta
+	}
+	expect(move(3, 140)).toBeNull()
+	pointers.delete(1)
+	expect(move(3, 141)).toEqual({ kind: 'pinch', factor: 1.01, x: 90.5, y: 40 })
+	pointers.delete(2)
+	expect(move(3, 145)).toEqual({ kind: 'pan', dx: 4, dy: 0 })
+})
 
 test('avatar crop math covers, pans, zooms, and stays a square in-bounds crop', () => {
 	const viewportSize = 280

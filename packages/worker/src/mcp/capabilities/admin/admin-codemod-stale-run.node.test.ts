@@ -119,20 +119,20 @@ test('admins can preview and recover stale runs without overwriting fresh heartb
 	await expect(recover('run-completed', 'resume')).rejects.toThrow(
 		'no longer eligible',
 	)
-	for (const [action, status] of [
-		['abandon', 'abandoned'],
-		['resume', 'running'],
+	for (const [action, status, updatedAt] of [
+		['abandon', 'abandoned', now],
+		['resume', 'running', '2026-07-30T13:00:00.001Z'],
 	] as const) {
 		await expect(recover('run-1', action)).resolves.toEqual({
 			runId: 'run-1',
 			codemodId: 'codemod-1',
 			revertOfRunId: null,
 			status,
-			updatedAt: now,
+			updatedAt,
 		})
 		expect(await getPackageCodemodRunById(db, 'run-1')).toMatchObject({
 			status,
-			updatedAt: now,
+			updatedAt,
 		})
 		expect(logAuditEventSpy).toHaveBeenCalledWith(
 			expect.objectContaining({

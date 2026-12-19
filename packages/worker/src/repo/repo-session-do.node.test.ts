@@ -178,6 +178,7 @@ vi.mock('./repo-sessions.ts', () => ({
 }))
 
 vi.mock('./entity-sources.ts', () => ({
+	readEntitySourceById: async () => null,
 	getEntitySourceById: (
 		...args: Parameters<typeof EntitySources.getEntitySourceById>
 	) => mockModule.getEntitySourceById(...args),
@@ -187,11 +188,8 @@ vi.mock('./entity-sources.ts', () => ({
 	moveEntitySourcePublishedCommit: (
 		...args: Parameters<typeof EntitySources.moveEntitySourcePublishedCommit>
 	) => mockModule.moveEntitySourcePublishedCommit(...args),
-	revertEntitySourcePublishedCommitTo: (
-		...args: Parameters<
-			typeof EntitySources.revertEntitySourcePublishedCommitTo
-		>
-	) => mockModule.revertEntitySourcePublishedCommitTo(...args),
+	revertEntitySourcePublishedCommitTo:
+		mockModule.revertEntitySourcePublishedCommitTo,
 	updateEntitySource: (
 		...args: Parameters<typeof EntitySources.updateEntitySource>
 	) => mockModule.updateEntitySource(...args),

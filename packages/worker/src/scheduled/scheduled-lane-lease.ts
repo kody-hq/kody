@@ -12,6 +12,9 @@ export const scheduledLaneLeaseMs: Partial<Record<ScheduledLaneName, number>> =
 		reconcile_artifacts_pushes: 3 * 60_000,
 		data_backfills: 4 * 60_000,
 		package_preview_purge: 60_000,
+		// Cover the queue consumer's 15-minute wall limit, with headroom
+		// for the inline fallback. A dead holder expires before the next hour.
+		usage_aggregation: 20 * 60_000,
 	}
 
 export async function acquireScheduledLaneLease(

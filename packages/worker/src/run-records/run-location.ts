@@ -6,13 +6,13 @@ import type { RunLocation } from '#universal/run-locations.ts'
 
 export type { RunLocation }
 
-/** Run metadata key the CLI stamps on `kody execute --local` runs. */
+/** Run metadata key the CLI stamps on `kody execute` runs. */
 const localExecuteRanOnMetadataKey = 'ranOn'
 
 export const localExecuteRanOnMetadata = {
 	kind: 'local',
 	id: 'local',
-	name: 'CLI --local',
+	name: 'Local CLI',
 } as const
 
 type RunLocationFallback = {

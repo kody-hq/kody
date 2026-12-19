@@ -3,6 +3,7 @@ import {
 	followPushWindowMs,
 	type FollowPushCommit,
 	type FollowPushPending,
+	type FollowPushWindow,
 	type FollowTargetKind,
 } from './types.ts'
 
@@ -22,6 +23,7 @@ export type FollowPushMerge =
 			action: 'replace'
 			expired: FollowPushPending
 			pending: FollowPushPending
+			deferred: FollowPushPending
 	  }
 
 function followPushWindowOpen(windowStartedAt: string, now: Date) {
@@ -37,7 +39,8 @@ function followPushWindowOpen(windowStartedAt: string, now: Date) {
  * kept (newest). A stale webhook still appends its commits and bumps
  * `total_commits_count`, but it does not move `after` backward. A push
  * after the window expires starts a new row; the caller flushes the expired
- * snapshot first.
+ * snapshot first. After a partial delivery, freeze that snapshot and merge
+ * new arrivals into one bounded successor until maintenance promotes it.
  */
 export function mergeFollowPushWindow(input: {
 	targetKind: FollowTargetKind
@@ -52,66 +55,83 @@ export function mergeFollowPushWindow(input: {
 	 */
 	now: Date
 }): FollowPushMerge {
-	const fresh = freshWindow(input)
-	if (!input.existing) return { action: 'merge', pending: fresh }
+	const { existing, incoming } = input
 	if (
-		input.existing.afterCommit === input.incoming.after &&
-		input.existing.ref === input.incoming.ref &&
-		followPushWindowOpen(input.existing.windowStartedAt, input.now)
+		existing &&
+		existing.afterCommit === incoming.after &&
+		existing.ref === incoming.ref &&
+		existing.updatedAt === incoming.at
 	) {
-		return { action: 'unchanged', pending: input.existing }
+		// A redelivery of the last push must not start the successor.
+		return { action: 'unchanged', pending: existing }
 	}
-	if (!followPushWindowOpen(input.existing.windowStartedAt, input.now)) {
-		return { action: 'replace', expired: input.existing, pending: fresh }
+	if (
+		existing &&
+		(existing.successor ||
+			(!existing.deliveryStarted &&
+				followPushWindowOpen(existing.windowStartedAt, input.now)))
+	) {
+		const window = existing.successor ?? existing
+		if (window.afterCommit === incoming.after && window.ref === incoming.ref) {
+			return { action: 'unchanged', pending: existing }
+		}
+		const next = appendPush(window, incoming)
+		return {
+			action: 'merge',
+			pending: existing.successor
+				? { ...existing, successor: next }
+				: { ...existing, ...next },
+		}
 	}
-	const commits = capCommits([
-		...input.existing.commits,
-		...input.incoming.commits,
-	])
-	const incomingIsCurrent = input.incoming.at >= input.existing.updatedAt
-	return {
-		action: 'merge',
-		pending: {
-			...input.existing,
-			afterCommit: incomingIsCurrent
-				? input.incoming.after
-				: input.existing.afterCommit,
-			ref: incomingIsCurrent ? input.incoming.ref : input.existing.ref,
-			commits,
-			totalCommitsCount:
-				input.existing.totalCommitsCount + input.incoming.totalCommitsCount,
-			updatedAt: incomingIsCurrent
-				? input.incoming.at
-				: input.existing.updatedAt,
-			// Caller CAS-es on the stored revision; the DB bumps it on write.
-			revision: input.existing.revision,
-			generation: input.existing.generation,
-		},
-	}
-}
-
-function freshWindow(input: {
-	targetKind: FollowTargetKind
-	targetId: string
-	incoming: FollowPushIngress
-	now: Date
-}): FollowPushPending {
-	return {
-		targetKind: input.targetKind,
-		targetId: input.targetId,
+	// A webhook started before maintenance can carry a stale receipt time.
+	// Keep the successor distinct from the window already being delivered.
+	const earliest = existing?.deliveryStarted
+		? Date.parse(existing.windowStartedAt) + followPushWindowMs
+		: Number.NaN
+	const fresh: FollowPushWindow = {
 		// Wall clock: a delayed burst must still coalesce for five minutes from
 		// first receipt, not from the webhook's older event timestamp.
-		windowStartedAt: input.now.toISOString(),
-		beforeCommit: input.incoming.before,
-		afterCommit: input.incoming.after,
-		ref: input.incoming.ref,
-		commits: capCommits(input.incoming.commits),
-		totalCommitsCount: input.incoming.totalCommitsCount,
-		updatedAt: input.incoming.at,
+		windowStartedAt: (earliest > input.now.getTime()
+			? new Date(earliest)
+			: input.now
+		).toISOString(),
+		beforeCommit: incoming.before,
+		afterCommit: incoming.after,
+		ref: incoming.ref,
+		commits: capCommits(incoming.commits),
+		totalCommitsCount: incoming.totalCommitsCount,
+		updatedAt: incoming.at,
+	}
+	const pending = {
+		...fresh,
+		targetKind: input.targetKind,
+		targetId: input.targetId,
 		// Insert starts at 0; upsert increments on later conflict updates.
 		revision: 0,
 		// Assigned by the DB insert; a fresh window has no identity yet.
 		generation: '',
+	}
+	if (!existing) return { action: 'merge', pending }
+	return {
+		action: 'replace',
+		expired: existing,
+		pending,
+		deferred: { ...existing, successor: fresh },
+	}
+}
+
+function appendPush(
+	window: FollowPushWindow,
+	incoming: FollowPushIngress,
+): FollowPushWindow {
+	const incomingIsCurrent = incoming.at >= window.updatedAt
+	return {
+		...window,
+		afterCommit: incomingIsCurrent ? incoming.after : window.afterCommit,
+		ref: incomingIsCurrent ? incoming.ref : window.ref,
+		commits: capCommits([...window.commits, ...incoming.commits]),
+		totalCommitsCount: window.totalCommitsCount + incoming.totalCommitsCount,
+		updatedAt: incomingIsCurrent ? incoming.at : window.updatedAt,
 	}
 }
 

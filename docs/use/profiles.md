@@ -90,9 +90,22 @@ Profile grants use profile expiry.
 `tokenCreate({ profile_id })` (`POST /v1/tokens`) binds a token to a profile. A
 profile caller defaults to itself and may select only itself or a descendant.
 Expiry is capped by the earliest chain expiry. Profile tokens have a separate
-limit. Use `KODY_API_TOKEN` with CLI or Open API, not `/mcp`.
+limit. Profile API tokens work with `KODY_API_TOKEN` in the CLI and with the
+Open API. The `/mcp` endpoint takes OAuth access tokens, not profile API tokens.
 `cliCredentialBootstrap` refuses profile callers; use `tokenCreate` or
 `profileHandoff`.
+
+## Connect an MCP client or CLI as a profile
+
+Sign in to connect the client and choose an organization. If you own active
+profiles there, **Connect as** lists them and defaults to **Full account (no
+profile)**. Pick a profile to limit this connection to its grants and the grants
+of every parent. This also works on the device approval page for
+`kody login --device`.
+
+Grant changes take effect on the next call. If the profile or a parent expires
+or is revoked, reconnect and choose an active profile. Check **Connected apps**
+or **Agents** to see the profile on the connection.
 
 ## Hand off to a sub-agent
 

@@ -76,3 +76,32 @@ test('read/write publish checks version round-trips through KV', async () => {
 		}),
 	).resolves.toBe(true)
 })
+
+test('a seal belongs to the pointer move that finished, even after a later write arrives out of order', async () => {
+	const store = new Map<string, string>()
+	const tip = {
+		env: {
+			BUNDLE_ARTIFACTS_KV: {
+				async get(key: string) {
+					const raw = store.get(key)
+					return raw == null ? null : JSON.parse(raw)
+				},
+				async put(key: string, value: string) {
+					store.set(key, value)
+				},
+			},
+		} as unknown as Env,
+		sourceId: 'source-1',
+		publishedCommit: 'abc',
+	}
+	const current = (publishedAttempt: number) =>
+		publishedPublishChecksAreCurrent({ ...tip, publishedAttempt })
+	await writePublishedPublishChecksVersion(tip)
+	expect(await current(0)).toBe(true)
+	expect(await current(3)).toBe(false)
+	await writePublishedPublishChecksVersion({ ...tip, publishedAttempt: 3 })
+	expect(await current(3)).toBe(true)
+	expect(await current(4)).toBe(false)
+	await writePublishedPublishChecksVersion({ ...tip, publishedAttempt: 1 })
+	expect(await current(3)).toBe(false)
+})

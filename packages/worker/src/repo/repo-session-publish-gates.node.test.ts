@@ -163,6 +163,7 @@ vi.mock('./repo-sessions.ts', () => ({
 }))
 
 vi.mock('./entity-sources.ts', () => ({
+	readEntitySourceById: async () => null,
 	getEntitySourceById: (
 		...args: Parameters<typeof EntitySources.getEntitySourceById>
 	) => mockModule.getEntitySourceById(...args),
@@ -758,13 +759,13 @@ test('a first publish stores its snapshot before published_commit names the comm
 	await expect(bootstrap(kvEnv(kv))).rejects.toThrow('kv write failed')
 	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 
-	// A pointer write that fails removes the snapshot it would have named.
+	// A failed response can follow a successful move, so the snapshot must survive.
 	arrange()
 	mockModule.moveEntitySourcePublishedCommit.mockRejectedValueOnce(
 		new Error('d1 busy'),
 	)
 	await expect(bootstrap(kvEnv(kv))).rejects.toThrow('d1 busy')
-	expect(kv.delete).toHaveBeenCalledWith(
+	expect(kv.delete).not.toHaveBeenCalledWith(
 		expect.stringContaining('source-1:commit-first'),
 	)
 })

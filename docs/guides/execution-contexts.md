@@ -249,9 +249,8 @@ is in the OS trust store (Keychain on macOS, the Windows certificate store, or
 `/etc/ssl` on Linux), run `kody daemon env set NODE_OPTIONS=--use-system-ca`
 (Node 22.15+). Otherwise point `NODE_EXTRA_CA_CERTS` at a PEM file with the CA.
 The daemon trusts the same CAs as Node for both its own Kody connection and the
-fetches runs make. For `kody execute --local`, set the same variable in your
-shell. An expired or wrong-host certificate has to be fixed on the server or
-proxy.
+fetches runs make. For local CLI runs, set the same variable in your shell. An
+expired or wrong-host certificate has to be fixed on the server or proxy.
 
 Revoking a context stops its daemon for good: it does not reconnect, and the
 service disables itself instead of restarting. Remove the leftover service with
@@ -259,11 +258,11 @@ service disables itself instead of restarting. Remove the leftover service with
 
 ## Worker compute on a machine
 
-A run on an execution context does not use your Worker compute allowance: the
-code runs in workerd on your machine, not in a Kody cloud Dynamic Worker. When a
-run falls back to Kody cloud, it counts like any other cloud run (one unit the
-first time that worker runs on a UTC day). Nested `execute` follows your chain
-too, so it only counts on Kody cloud when it falls back or pins `"cloud"`.
+A run on your machine uses no hosted CPU time or Worker compute days. When a run
+falls back to Kody cloud, its CPU time counts and the worker counts once per UTC
+day. See [Credits and usage](./credits-and-usage.md). Nested `execute` follows
+your chain too, so it only counts on Kody cloud when it falls back or pins
+`"cloud"`.
 
 ## The chain and cloud fallback
 

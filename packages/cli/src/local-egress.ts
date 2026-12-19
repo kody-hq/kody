@@ -27,7 +27,7 @@ export type LocalEgressPolicy = {
 	 * In `public-and-lan` mode, ask Kody before the run's first request to each
 	 * local address or local name (`localhost`, `.local`) and port. Set for
 	 * execution context runs, whose machine wide switch is a Kody entry;
-	 * `kody execute --local` leaves it off.
+	 * `kody execute` leaves it off.
 	 */
 	askWholeLan?: boolean
 	/** Whose setting refused it, e.g. "this execution context's network setting". */
@@ -87,7 +87,7 @@ export function localExecuteEgressPolicy(
 ): LocalEgressPolicy {
 	return {
 		mode: allowPrivateNetwork ? 'public-and-lan' : 'public',
-		setting: "kody execute --local's network setting",
+		setting: "kody execute's network setting",
 		hint: 'Re-run with --allow-private-network to allow private and local network addresses.',
 	}
 }

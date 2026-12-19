@@ -52,7 +52,7 @@ export function commandRequiresContextError() {
 		status: 400,
 		code: 'execution_context_command_requires_context',
 		message:
-			'kody.command.* runs shell commands on an execution context (a machine running `kody daemon` or the Kody desktop app). This run is not on one: it ran in Kody cloud or with `kody execute --local`, which cannot run host commands. Route the run to a context (executionContext) whose machine has commands turned on.',
+			'kody.command.* runs shell commands on an execution context (a machine running `kody daemon` or the Kody desktop app). This run is not on one: it ran in Kody cloud or with `kody execute`, which cannot run host commands. Route the run to a context (executionContext) whose machine has commands turned on.',
 	})
 }
 

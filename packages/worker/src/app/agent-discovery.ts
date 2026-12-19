@@ -7,7 +7,7 @@ import {
 	kodyMcpServerTitle,
 	kodyMcpServerVersion,
 } from '#mcp/kody-mcp-server-info.ts'
-import { listGuides } from '#worker/guides/catalog.ts'
+import { listGuides } from '#worker/guides/web-catalog.ts'
 import { mcpOauthScopes } from '#worker/mcp-oauth-scopes.ts'
 import { docHref, docsIntroSlug } from '#universal/docs-nav.ts'
 import { agentClaimGrantType } from '#worker/agent-registration/grant-type.ts'
@@ -101,7 +101,7 @@ land on kody.codes and need to add the MCP server.
    approves access. Their email must be verified before authorize can finish.
 4. After the connection works, call \`search\` first. If you can run shell
    commands, prefer local execute:
-   \`npx -y @kodycodes/cli@latest execute --local\` (Node 22.19+). If the CLI is
+   \`npx -y @kodycodes/cli@latest execute\` (Node 22.19+). If the CLI is
    not signed in, call \`api\` with \`cliCredentialBootstrap\` and run its
    \`cli_command\`. Without a shell, use \`execute\`. Start with
    \`search({ query: "what can you do" })\` or fetch \`/docs.md\` for the
@@ -115,8 +115,8 @@ or passwords into chat.
 
 const kodyCliSkillBody = `# Kody CLI
 
-Run one-off modules and smoke tests with the CLI and Node 22.19+. Local CPU
-does not spend Worker compute days. Use MCP \`search\` and \`api\` from any host;
+Run one-off modules and smoke tests with the CLI and Node 22.19+. Local execution
+uses no hosted CPU time or Worker compute days. Use MCP \`search\` and \`api\` from any host;
 use hosted \`execute\` only if you have no shell.
 
 ## When to use
@@ -139,7 +139,7 @@ Run its returned \`cli_command\` yourself. Omit \`scopes\` for the
 login-equivalent grant; specify them only to narrow it. Then run:
 
 \`\`\`sh
-npx -y @kodycodes/cli@latest execute --local --code 'import { kody } from "kody:runtime"; export default async () => kody.metaGetCurrentUser({})'
+npx -y @kodycodes/cli@latest execute --code 'import { kody } from "kody:runtime"; export default async () => kody.metaGetCurrentUser({})'
 \`\`\`
 
 Interactive users can run \`npx -y @kodycodes/cli@latest login\`. **Try it out**
@@ -195,7 +195,7 @@ export const agentSkills: ReadonlyArray<AgentSkillDefinition> = [
 	{
 		name: 'kody-cli',
 		description:
-			'Install and bootstrap the Kody CLI, then prefer execute --local. Use when the person says to use Kody or when choosing local versus hosted execute.',
+			'Install and bootstrap the Kody CLI, then prefer execute. Use when the person says to use Kody or when choosing local versus hosted execute.',
 		body: kodyCliSkillBody,
 	},
 ]
@@ -455,7 +455,7 @@ export function buildHomeMarkdown(origin: string): string {
 		`- [Docs](${origin}/docs.md) — introduction plus the full index (compact: ${origin}/llms.txt)`,
 		`- [Connect a provider](${origin}/docs/connect.md) — Discord, GitHub, Google, and more`,
 		`- [Get started](${origin}/onboarding)`,
-		`- [Pricing](${origin}/pricing)`,
+		`- [Pricing](${origin}/pricing) — Pro credits cover Worker compute, rows read and hosted CPU time beyond monthly includes. Local CPU and Kody platform work are excluded.`,
 		`- [FAQ](${origin}/faq)`,
 		`- [Public packages](${origin}/community)`,
 		'',

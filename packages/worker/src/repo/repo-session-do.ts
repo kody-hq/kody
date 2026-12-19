@@ -116,7 +116,6 @@ import {
 } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import {
 	type BundleArtifactDependency,
-	deletePublishedSourceSnapshot,
 	hasPublishedRuntimeArtifacts,
 	loadPublishedSourceManifestSnapshot,
 	loadPublishedSourceSnapshot,
@@ -355,6 +354,7 @@ type RepoExternalRefPublishInput = {
 	/** Branch holding `newCommit` when it is not on the default branch. */
 	branch?: string
 	expectedHead?: string | null
+	expectedPublishedCommit?: string | null
 	allowForce?: boolean
 	destructiveOverwriteConfirmed?: boolean
 	baseUrl?: string
@@ -368,6 +368,7 @@ type RepoExternalRefPublishInput = {
 	requestedByUserId?: string | null
 	publisherRequest?: RequestContext | null
 	deferBundleCheckToRebuild?: boolean
+	reconciledPush?: boolean
 	assetsDigest?: string
 	uploadedBuildId?: string
 	resumeFinalize?: boolean
@@ -2520,33 +2521,18 @@ class RepoSessionBase extends DurableObject<Env> {
 			serverTiming,
 			'bootstrap-published-commit',
 			async () => {
-				try {
-					const moved = await moveEntitySourcePublishedCommit(this.env.APP_DB, {
-						id: source.id,
-						userId: source.user_id,
-						attempt,
-						expectedCommit: source.published_commit,
-						publishedCommit,
-						manifestPath: source.manifest_path,
-						sourceRoot: source.source_root,
-					})
-					if (!moved) throw new PublishSupersededError()
-				} catch (error) {
-					if (error instanceof PublishSupersededError) throw error
-					await deletePublishedSourceSnapshot({
-						env: this.env,
-						sourceId: source.id,
-						publishedCommit,
-					}).catch((cleanupError) => {
-						console.error(
-							'repo-bootstrap-source-snapshot-cleanup-failed',
-							source.id,
-							publishedCommit,
-							cleanupError,
-						)
-					})
-					throw error
-				}
+				// A failed D1 response can follow a successful move. Keep the
+				// commit-keyed snapshot for that move or a concurrent retry.
+				const moved = await moveEntitySourcePublishedCommit(this.env.APP_DB, {
+					id: source.id,
+					userId: source.user_id,
+					attempt,
+					expectedCommit: source.published_commit,
+					publishedCommit,
+					manifestPath: source.manifest_path,
+					sourceRoot: source.source_root,
+				})
+				if (!moved) throw new PublishSupersededError()
 			},
 		)
 		return {
@@ -5744,6 +5730,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				sourceId: source.id,
 				userId: input.userId,
 				newCommit: input.newCommit,
+				expectedPublishedCommit: input.expectedPublishedCommit,
 				runId,
 				isFastForward: async ({ previousCommit }) => {
 					// Ancestry was settled in the clone isolate against the published
@@ -5776,6 +5763,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					? { deferBundleCheckToRebuild: true }
 					: {}),
 				assetsDigest: input.assetsDigest,
+				reconciledPush: input.reconciledPush,
 				...(input.uploadedBuildId
 					? { uploadedBuildId: input.uploadedBuildId }
 					: {}),

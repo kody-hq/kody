@@ -200,6 +200,39 @@ test('a choice recorded elsewhere first keeps its own time, and a future time is
 	).rejects.toThrow('occurred_at must not be in the future.')
 })
 
+test('repeating a public signup preserves an explicit email-link choice on the account', async () => {
+	const { ctx, user, sqlite } = setup()
+	const confirmed = '2026-11-14T00:00:00.000Z'
+	const linked = '2026-11-15T00:00:00.000Z'
+	const repeated = '2026-11-16T00:00:00.000Z'
+	sqlite
+		.prepare(
+			`INSERT INTO newsletter_signups (stable_id, email, status, requested_at, confirmed_at, updated_at)
+			 VALUES (?, 'reader1@example.com', 'confirmed', ?, ?, ?)`,
+		)
+		.run('b'.repeat(64), confirmed, confirmed, confirmed)
+	// The package can still have an older link addressed to the public ID.
+	const [signup] = (await list.handler({ audience: 'opted-in' }, ctx)).users
+	const account = user(1)
+	const optIn = (stable_user_id: string, occurred_at: string) =>
+		set.handler(
+			{ stable_user_id, opted_in: true, source: 'email_link', occurred_at },
+			ctx,
+		)
+	const explicit = await optIn(account, linked)
+	expect(explicit).toMatchObject({
+		opt_in_updated_at: linked,
+		opt_in_source: 'email_link',
+	})
+	expect(await optIn(signup!.stable_user_id, repeated)).toMatchObject({
+		opt_in_updated_at: repeated,
+		opt_in_source: 'newsletter_page',
+	})
+	expect(
+		(await list.handler({ audience: 'opted-in' }, ctx)).users,
+	).toMatchObject([explicit])
+})
+
 test('a choice older than the saved one is not applied', async () => {
 	const { ctx, user } = setup()
 	const unsubscribedAt = '2026-11-15T21:00:00.000Z'

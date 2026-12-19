@@ -1,8 +1,19 @@
-import { renderTransactionalEmail } from '#app/email/template.ts'
-import { platformFeedbackAcknowledgementSubject } from '#worker/platform-feedback/email-threading.ts'
+import {
+	renderTransactionalEmail,
+	type EmailBodyBlock,
+} from '#app/email/template.ts'
+import { buildPlatformFeedbackEmailSubject } from '#worker/platform-feedback/email-threading.ts'
 import type { PlatformFeedbackOutcomeStatus } from '#worker/platform-feedback/types.ts'
 import { ERROR_AGENT_PROMPT_ATTR } from '#universal/error-agent-prompt.ts'
 import { buildBillingFailureAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
+import {
+	creditDebitRates,
+	formatMicroUsd,
+	microUsdPerCent,
+	type CreditDebitMeter,
+} from '#universal/credits.ts'
+import { isUnlimitedLimit } from '#universal/plans.ts'
+import { routes } from '#universal/routes.ts'
 import { formatCappedPercent } from '#universal/usage-presentation.ts'
 
 function billingFailurePromptBlocks(
@@ -263,6 +274,14 @@ const userEntitlementWarningKinds = ['approaching', 'reached'] as const
 export type UserEntitlementWarningKind =
 	(typeof userEntitlementWarningKinds)[number]
 
+export type UserEntitlementWarningInclude = {
+	unitLabel: string
+	resource: CreditDebitMeter
+} & (
+	| { creditWallet: 'empty'; adjustedStopLimit?: number }
+	| { creditWallet: 'funded'; balanceMicroUsd: number }
+)
+
 /** Unique execute workers resource id; drives the local-execute tip in this mail. */
 const executeUniqueWorkersPerDayResource = 'execute_unique_workers_per_day'
 
@@ -280,18 +299,35 @@ export function buildUserEntitlementWarningEmail(input: {
 		resource?: string
 		whatCounts?: string
 		howToReduce?: string
-		include?: { unitLabel: string }
+		include?: UserEntitlementWarningInclude
 	}>
 }) {
 	const lines = input.warnings.map((warning) => {
 		const counts = [
 			formatEntitlementWarningCount(warning),
 			warning.whatCounts,
+			warning.include
+				? computeIncludeCreditsCopy(warning.include, input.kind)
+				: undefined,
 			warning.howToReduce,
 		].filter((part): part is string => Boolean(part && part.trim()))
 		return counts.join(' ')
 	})
-	const copy = entitlementWarningCopy(input.kind)
+	const hasComputeInclude = input.warnings.some((warning) => warning.include)
+	const hasHardLimit = input.warnings.some((warning) => !warning.include)
+	const copy = hasComputeInclude
+		? computeIncludeWarningCopy(input.kind, hasHardLimit)
+		: entitlementWarningCopy(input.kind)
+	const noCreditTopUpNeeded =
+		hasComputeInclude &&
+		input.warnings.every(
+			(warning) =>
+				warning.include?.creditWallet === 'funded' ||
+				hasUnlimitedComputeStop(warning.include),
+		)
+	const allStopsUnlimited =
+		hasComputeInclude &&
+		input.warnings.every((warning) => hasUnlimitedComputeStop(warning.include))
 	const includesExecuteQuota = input.warnings.some(
 		(warning) => warning.resource === executeUniqueWorkersPerDayResource,
 	)
@@ -311,7 +347,12 @@ export function buildUserEntitlementWarningEmail(input: {
 		preheader: copy.preheader,
 		heading: copy.heading,
 		body,
-		action: { label: 'Add credits', url: input.creditsUrl },
+		action: allStopsUnlimited
+			? { label: 'View usage', url: input.usageUrl }
+			: {
+					label: noCreditTopUpNeeded ? 'View credits' : 'Add credits',
+					url: input.creditsUrl,
+				},
 		afterAction: [
 			`You can also see every limit on your usage page: ${input.usageUrl}`,
 			`To stop these emails, an Owner can turn off Usage warnings in Organization settings: ${new URL('/docs/platform-efficiency#usage-warnings', input.appBaseUrl).toString()}`,
@@ -325,18 +366,73 @@ function formatEntitlementWarningCount(warning: {
 	current: number
 	limit: number
 	percentOfLimit: number
-	include?: { unitLabel: string }
+	include?: UserEntitlementWarningInclude
 }) {
 	const current = warning.current.toLocaleString('en-US')
 	const limit = warning.limit.toLocaleString('en-US')
 	const percent = formatCappedPercent(warning.percentOfLimit)
 	if (!warning.include) {
-		return `${warning.label} — ${current} of ${limit} (${percent}).`
+		return `${warning.label}: ${current} of ${limit} (${percent}).`
 	}
 	const counts = `${current} of ${limit} ${warning.include.unitLabel}`
 	return warning.percentOfLimit >= 1
-		? `${warning.label} — this month's include is used up (${counts}).`
-		: `${warning.label} — ${percent} of this month's include (${counts}).`
+		? `${warning.label}: this month's include is used up (${counts}).`
+		: `${warning.label}: ${percent} of this month's include (${counts}).`
+}
+
+function hasUnlimitedComputeStop(include?: UserEntitlementWarningInclude) {
+	return (
+		include?.creditWallet === 'empty' &&
+		include.adjustedStopLimit !== undefined &&
+		isUnlimitedLimit(include.adjustedStopLimit)
+	)
+}
+
+function computeIncludeCreditsCopy(
+	include: UserEntitlementWarningInclude,
+	kind: UserEntitlementWarningKind,
+) {
+	if (hasUnlimitedComputeStop(include)) return undefined
+	const rate = creditDebitRates[include.resource]
+	if (include.creditWallet === 'empty') {
+		const stop =
+			include.adjustedStopLimit !== undefined
+				? `your organization's adjusted monthly limit of ${include.adjustedStopLimit.toLocaleString('en-US')} ${include.unitLabel}`
+				: 'your included amount'
+		return `With no credits left, usage beyond ${stop} stops. Add credits to keep going; usage past the include draws from prepaid credits at ${rate.label}.`
+	}
+	const guidance = `Usage past the include draws from prepaid credits at ${rate.label}. Runs can continue while credits are available.`
+	if (kind === 'approaching') return guidance
+
+	const balance =
+		include.balanceMicroUsd < microUsdPerCent
+			? 'less than $0.01'
+			: formatMicroUsd(include.balanceMicroUsd)
+	const units = Math.floor(
+		(include.balanceMicroUsd * rate.unitsPerPrice) / rate.priceMicroUsd,
+	).toLocaleString('en-US')
+	return `${guidance} Your remaining balance (${balance}) covers an estimated ${units} additional ${include.unitLabel} if used only for this meter.`
+}
+
+function computeIncludeWarningCopy(
+	kind: UserEntitlementWarningKind,
+	hasHardLimit: boolean,
+) {
+	const threshold = kind === 'reached' ? '100%' : '80%'
+	const subject = hasHardLimit
+		? `Kody usage alert: ${threshold} threshold reached`
+		: `You've reached ${threshold} of monthly included compute`
+	const intro = hasHardLimit
+		? `Your organization has reached the ${threshold} threshold for the plan limits and monthly compute includes listed below.`
+		: `Your organization has reached ${threshold} of its monthly included compute for the meters listed below.`
+	return {
+		subject,
+		preheader: intro,
+		heading: subject,
+		intro,
+		footnote:
+			"You're receiving this because usage warnings are on for your organization.",
+	}
 }
 
 function entitlementWarningCopy(kind: UserEntitlementWarningKind) {
@@ -972,26 +1068,48 @@ export function buildUserErrorRateEmail(input: {
 export function buildPlatformFeedbackAcknowledgementEmail(input: {
 	appBaseUrl: string
 	feedbackId: string
+	content?: { summary: string; details: string }
 }) {
 	const feedbackId = input.feedbackId.trim()
+	const body: Array<EmailBodyBlock> = [
+		'Thanks for telling us. We received your note and will take a look.',
+	]
+	if (input.content) {
+		body.push(`Title: ${input.content.summary.trim()}`, {
+			markdown: input.content.details,
+			maxCodePoints: 600,
+			truncationNote: 'Open your feedback to read the full details.',
+		})
+	}
+	body.push('Your agent can check status anytime with metaPlatformFeedbackGet.')
 	return renderTransactionalEmail({
 		appBaseUrl: input.appBaseUrl,
-		subject: platformFeedbackAcknowledgementSubject,
-		preheader: 'Thanks — we have your note and will take a look.',
+		subject: buildPlatformFeedbackEmailSubject({
+			feedbackId,
+			summary: input.content?.summary,
+		}),
+		preheader: 'Thanks. We have your note and will take a look.',
 		heading: 'We got your feedback',
-		body: [
-			'Thanks for telling us. We received your note and will take a look.',
-			`Your feedback id is ${feedbackId}.`,
-			'Your agent can check status anytime with metaPlatformFeedbackGet.',
-		],
-		footnote: "You're receiving this because you sent Kody platform feedback.",
+		body,
+		action: platformFeedbackEmailAction(input.appBaseUrl, feedbackId),
+		footnote: `You're receiving this because you sent Kody platform feedback. Reference: ${feedbackId}`,
 	})
+}
+
+function platformFeedbackEmailAction(appBaseUrl: string, feedbackId: string) {
+	return {
+		label: 'View your feedback',
+		url: new URL(routes.accountFeedbackDetail.href({ feedbackId }), appBaseUrl)
+			.href,
+	}
 }
 
 export function buildPlatformFeedbackOutcomeEmail(input: {
 	appBaseUrl: string
+	feedbackId: string
 	status: PlatformFeedbackOutcomeStatus
 	summary: string
+	includeTitleInSubject: boolean
 	userMessage?: string
 	prUrls?: Array<string>
 	/** Follow-up note on feedback that was already resolved or dismissed. */
@@ -1006,7 +1124,11 @@ export function buildPlatformFeedbackOutcomeEmail(input: {
 		.filter((url) => url.length > 0)
 	return renderTransactionalEmail({
 		appBaseUrl: input.appBaseUrl,
-		subject: copy.subject,
+		subject: buildPlatformFeedbackEmailSubject({
+			feedbackId: input.feedbackId,
+			summary: input.includeTitleInSubject ? input.summary : undefined,
+			reply: true,
+		}),
 		preheader: copy.preheader,
 		heading: 'Thanks for your feedback',
 		body: [
@@ -1019,13 +1141,13 @@ export function buildPlatformFeedbackOutcomeEmail(input: {
 			'Thanks for taking the time to tell us. Notes like yours help us make Kody better.',
 			'If you have more to share, tell your agent you want to send more Kody feedback.',
 		],
+		action: platformFeedbackEmailAction(input.appBaseUrl, input.feedbackId),
 		footnote: "You're receiving this because you sent Kody platform feedback.",
 	})
 }
 
 const platformFeedbackFollowUpCopy = {
-	subject: 'A follow-up on your Kody feedback',
-	preheader: 'Thanks for telling us — here is a follow-up.',
+	preheader: 'Thanks for telling us. Here is a follow-up.',
 	decision: (summary: string) =>
 		`Here is a follow-up on your feedback about "${summary}".`,
 }
@@ -1034,15 +1156,13 @@ function platformFeedbackOutcomeCopy(status: PlatformFeedbackOutcomeStatus) {
 	switch (status) {
 		case 'resolved':
 			return {
-				subject: 'We resolved your Kody feedback',
-				preheader: 'Thanks for telling us — here is what happened.',
+				preheader: 'Thanks for telling us. Here is what happened.',
 				decision: (summary: string) =>
 					`We resolved your feedback about "${summary}".`,
 			}
 		case 'dismissed':
 			return {
-				subject: 'An update on your Kody feedback',
-				preheader: 'Thanks for telling us — here is what happened.',
+				preheader: 'Thanks for telling us. Here is what happened.',
 				decision: (summary: string) =>
 					`We reviewed your feedback about "${summary}" and closed it without a product change this time.`,
 			}

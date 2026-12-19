@@ -96,6 +96,11 @@ const swapLabelCss = getSwapLabelCss()
  * changes size when the label swaps — the swap is a blur crossfade instead.
  */
 export function CopyTextButton(props: CopyTextButtonProps) {
+	// A replacement value must not inherit a pending write or its reset timer.
+	return <CopyTextForValue key={props.value} {...props} />
+}
+
+function CopyTextForValue(props: CopyTextButtonProps) {
 	const [copyFlowSnapshot, , copyFlowActor] = useActor(clipboardFeedbackState)
 	const copyFlow = uiState<ClipboardFeedbackState>(copyFlowSnapshot)
 	const transitionCopy = useCallback(

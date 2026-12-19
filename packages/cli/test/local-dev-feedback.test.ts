@@ -43,13 +43,13 @@ test('unmocked_request includes ready-to-paste stub + .kody/mocks.ts pointer', (
 	assert.match(line, /http\.get\("https:\/\/api\.example\.com\/x"/)
 })
 
-test('execute --local --invoke @scope/pkg#export works from a package directory', async () => {
+test('execute --invoke @scope/pkg#export works from a package directory', async () => {
 	const previous = process.cwd()
 	let stderr = ''
 	try {
 		process.chdir(samplePackageRoot)
 		const code = await runCli(
-			['execute', '--local', '--invoke', '@scope/pkg#export', '--params', '{}'],
+			['execute', '--invoke', '@scope/pkg#export', '--params', '{}'],
 			{
 				stdout: () => {},
 				stderr: (text) => {

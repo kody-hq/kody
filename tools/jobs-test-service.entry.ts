@@ -79,7 +79,8 @@ async function ensureSchema(db: D1Database) {
 
 const storeMethodNames = [
 	'insertJob',
-	'updateJob',
+	'updateJobIfCurrent',
+	'armJobForEnablement',
 	'getJobById',
 	'listJobsForUser',
 	'listJobsPage',
@@ -88,9 +89,9 @@ const storeMethodNames = [
 	'claimJob',
 	'finalizeClaimedJob',
 	'retryClaimedJob',
-	'refreshPackageJobIdentity',
+	'refreshPackageJobIdentityIfCurrent',
 	'updateJobCallerContextJson',
-	'deleteJob',
+	'deleteJobIfCurrent',
 	'disableExpiredJobsForUser',
 	'countJobsForUser',
 	'countJobsBySourceId',
@@ -99,7 +100,7 @@ const storeMethodNames = [
 	'listAllJobStorageOwners',
 	'getJobInsights',
 	'purgeUserJobsData',
-	'transferJobsOwner',
+	'transferJobsOwnerIfCurrent',
 	'rollbackJobOwner',
 ] satisfies Array<keyof JobsStore>
 

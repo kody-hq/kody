@@ -778,6 +778,8 @@ export async function finishRunRecord(input: {
 	env: Env
 	handle: RunRecordHandle | null
 	status: RunTerminalStatus
+	/** Actual terminal time for a delayed write, as an ISO timestamp. */
+	finishedAt?: string
 	logs?: Array<RunRecordLogInput>
 	error?: unknown
 	/**
@@ -792,6 +794,8 @@ export async function finishRunRecord(input: {
 	 */
 	skipErrorSubscriptions?: boolean
 	onlyIfRunning?: boolean
+	/** Allow finish without begin, but leave existing terminal records alone. */
+	skipIfTerminal?: boolean
 }): Promise<boolean> {
 	const handle = input.handle
 	if (!handle) return false
@@ -802,7 +806,11 @@ export async function finishRunRecord(input: {
 	let persistedRun: RunLogRowInput | null = null
 	try {
 		if (runLogBinding(input.env)) {
-			const finishedAt = new Date().toISOString()
+			const updatedAt = new Date().toISOString()
+			const finishedAt =
+				input.finishedAt === undefined
+					? updatedAt
+					: new Date(input.finishedAt).toISOString()
 			const durationMs = Math.max(
 				0,
 				Date.parse(finishedAt) - Date.parse(handle.startedAt),
@@ -828,7 +836,7 @@ export async function finishRunRecord(input: {
 				durationMs,
 				errorName,
 				errorMessage,
-				updatedAt: finishedAt,
+				updatedAt,
 			})
 			const finishResult = await withDeadline(
 				{
@@ -843,10 +851,10 @@ export async function finishRunRecord(input: {
 						run,
 						logs: normalizeLogs(input.logs),
 						...(input.onlyIfRunning && { onlyIfRunning: true }),
+						...(input.skipIfTerminal && { skipIfTerminal: true }),
 					}),
 			)
-			// Scheduled late finishes may be fenced (`wrote: false`); do not
-			// treat them as persisted or dispatch run.error for a no-op write.
+			// A fenced finish is a no-op. Never dispatch run.error on replay.
 			if (finishResult.wrote) {
 				persistedRun = run
 			}
@@ -1196,6 +1204,46 @@ export async function getRunRecord(input: {
 				runId: input.runId,
 			}),
 	)
+}
+
+/**
+ * A queued failure owns its handle in the session until both the terminal
+ * write and notification handoff finish. A reset between them leaves the
+ * handle pending even though RunLog already fenced off a second write.
+ * Replay the saved event only for this failure. The subscriber key is the
+ * same run and package pair even if the first handoff reached the handler.
+ */
+export async function recoverQueuedRunTerminal(input: {
+	env: Env
+	handle: RunRecordHandle
+	error: unknown
+	finishedAt: string
+}) {
+	const { env, handle } = input
+	const record = await getRunRecord({
+		env,
+		userId: handle.userId,
+		runId: handle.id,
+	})
+	const run = record?.run
+	if (!run || run.status === 'running') return undefined
+	const { errorName, errorMessage } = getErrorFields(input.error)
+	if (
+		run.status === 'error' &&
+		run.finishedAt === input.finishedAt &&
+		run.errorName === errorName &&
+		run.errorMessage === errorMessage &&
+		!run.parentRunId &&
+		run.surface !== 'subscription'
+	) {
+		await dispatchTerminalRunRecordSideEffects({
+			env,
+			handle,
+			persistedRun: runLogRowFromRecord(run),
+			status: 'error',
+		})
+	}
+	return { status: run.status, finishedAt: run.finishedAt }
 }
 
 export async function getRunRecordByIdempotencyKey(input: {

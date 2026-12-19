@@ -166,7 +166,9 @@ const openStatuses = statesOf(planTransferState).filter(
 		),
 )
 const openStatusSql = sqlStatesOf(planTransferState, openStatuses)
-const cancelOpenGuard = sqlSourcesOf(planTransferState, 'CANCEL', openStatuses)
+const cancelCheckoutGuard = sqlSourcesOf(planTransferState, 'CANCEL', [
+	'pending_checkout',
+])
 const cancelUnleasedGuard = sqlSourcesOf(planTransferState, 'CANCEL', [
 	'pending_checkout',
 	'needs_retry',
@@ -457,14 +459,13 @@ async function readUnusedValue(input: {
 	}
 }
 
+const openTransferSql = `SELECT id FROM org_plan_transfers
+	WHERE status IN ${openStatusSql}
+	  AND (source_org_id IN (?, ?) OR target_org_id IN (?, ?))`
+
 async function hasOpenTransfer(db: D1Database, orgIds: Array<string>) {
 	const row = await db
-		.prepare(
-			`SELECT id FROM org_plan_transfers
-			 WHERE status IN ${openStatusSql}
-			   AND (source_org_id IN (?, ?) OR target_org_id IN (?, ?))
-			 LIMIT 1`,
-		)
+		.prepare(`${openTransferSql} LIMIT 1`)
 		.bind(orgIds[0], orgIds[1], orgIds[0], orgIds[1])
 		.first<{ id: string }>()
 	return row?.id ?? null
@@ -674,12 +675,6 @@ export type PlanTransferOutcome =
 	| { ok: true; transfer: PlanTransferRow; checkoutUrl?: string }
 	| { ok: false; reason: PlanTransferBlockReason; message: string }
 
-function isUniqueConstraintError(error: unknown) {
-	return /UNIQUE constraint failed/i.test(
-		error instanceof Error ? error.message : String(error),
-	)
-}
-
 /**
  * Starts (or, for a repeated `transferId`, returns) a plan move. With an
  * existing Pro subscription on the target the move finishes now; otherwise
@@ -699,9 +694,9 @@ export async function startPlanTransfer(input: {
 }): Promise<PlanTransferOutcome> {
 	const db = input.env.APP_DB
 	const now = input.now ?? new Date()
-	const existing = await readPlanTransfer(db, input.transferId)
-	if (existing) {
+	function replay(existing: PlanTransferRow | null): PlanTransferOutcome {
 		if (
+			!existing ||
 			existing.requested_by_user_id !== input.actorUserId ||
 			existing.source_org_id !== input.sourceOrgId ||
 			existing.target_org_id !== input.targetOrgId
@@ -710,8 +705,15 @@ export async function startPlanTransfer(input: {
 		}
 		return { ok: true, transfer: existing }
 	}
+	const existing = await readPlanTransfer(db, input.transferId)
+	if (existing) return replay(existing)
 	const validated = await validateTransfer(input)
-	if (!validated.ok) return blocked(validated.reason) as PlanTransferOutcome
+	if (!validated.ok) {
+		// A duplicate may have reserved these orgs since the first ID lookup.
+		if (validated.reason === 'transfer_in_progress')
+			return replay(await readPlanTransfer(db, input.transferId))
+		return blocked(validated.reason) as PlanTransferOutcome
+	}
 	const { source, target, sourceSubscription, targetSubscription } =
 		validated.value
 	const interval =
@@ -719,36 +721,37 @@ export async function startPlanTransfer(input: {
 			? targetSubscription.interval
 			: input.targetInterval
 	const nowIso = now.toISOString()
-	try {
-		await db
-			.prepare(
-				`INSERT INTO org_plan_transfers (
+	// The two partial unique indexes cover each role separately. Recheck both
+	// roles in the insert so A → B cannot race B → C during Stripe validation.
+	const inserted = await db
+		.prepare(
+			`INSERT INTO org_plan_transfers (
 					id, source_org_id, target_org_id, requested_by_user_id, status,
 					target_interval, source_subscription_id, created_at, updated_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			)
-			.bind(
-				input.transferId,
-				source.id,
-				target.id,
-				input.actorUserId,
-				targetSubscription.mode === 'checkout'
-					? 'pending_checkout'
-					: 'needs_retry',
-				interval,
-				sourceSubscription.subscription.id,
-				nowIso,
-				nowIso,
-			)
-			.run()
-	} catch (error) {
-		if (!isUniqueConstraintError(error)) throw error
-		const raced = await readPlanTransfer(db, input.transferId)
-		if (raced && raced.requested_by_user_id === input.actorUserId) {
-			return { ok: true, transfer: raced }
-		}
-		return blocked('transfer_in_progress') as PlanTransferOutcome
-	}
+				) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+				WHERE NOT EXISTS (${openTransferSql})
+				ON CONFLICT(id) DO NOTHING`,
+		)
+		.bind(
+			input.transferId,
+			source.id,
+			target.id,
+			input.actorUserId,
+			targetSubscription.mode === 'checkout'
+				? 'pending_checkout'
+				: 'needs_retry',
+			interval,
+			sourceSubscription.subscription.id,
+			nowIso,
+			nowIso,
+			source.id,
+			target.id,
+			source.id,
+			target.id,
+		)
+		.run()
+	if (!inserted.meta.changes)
+		return replay(await readPlanTransfer(db, input.transferId))
 	await auditTransfer(input.env, {
 		transferId: input.transferId,
 		sourceOrgId: source.id,
@@ -797,11 +800,11 @@ export async function startPlanTransfer(input: {
 			},
 			expiresAtUnix,
 		})
-		await db
+		const linked = await db
 			.prepare(
 				`UPDATE org_plan_transfers
 				 SET checkout_session_id = ?, checkout_expires_at = ?, updated_at = ?
-				 WHERE id = ? AND status = 'pending_checkout'`,
+				 WHERE id = ? AND status = 'pending_checkout' AND checkout_session_id IS NULL`,
 			)
 			.bind(
 				session.id,
@@ -810,11 +813,12 @@ export async function startPlanTransfer(input: {
 				input.transferId,
 			)
 			.run()
-		return {
-			ok: true,
-			transfer: await mustRead(db, input.transferId),
-			checkoutUrl: session.url,
-		}
+		const transfer = await mustRead(db, input.transferId)
+		// A cancellation or completed move no longer needs a payment. A
+		// concurrent page load may still hold a temporary applying lease.
+		if (!linked.meta.changes || !openStatuses.includes(transfer.status))
+			return { ok: true, transfer }
+		return { ok: true, transfer, checkoutUrl: session.url }
 	} catch (error) {
 		await markCanceled(db, input.transferId, 'checkout_failed', now)
 		throw error
@@ -838,7 +842,7 @@ async function markCanceled(
 			`UPDATE org_plan_transfers
 			 SET status = 'canceled', last_error_code = ?, lease_expires_at = NULL, updated_at = ?
 			 WHERE id = ? AND credit_amount_minor IS NULL
-			   AND status IN ${cancelOpenGuard}`,
+			   AND checkout_session_id IS NULL AND status IN ${cancelCheckoutGuard}`,
 		)
 		.bind(code, now.toISOString(), transferId)
 		.run()
@@ -974,6 +978,16 @@ export async function advancePlanTransfer(input: {
 	const row = await readPlanTransfer(db, input.transferId)
 	if (!row) return null
 	if (!openStatuses.includes(row.status)) return row
+	// A page load or retry must leave checkout creation in pending state.
+	// If the creator stopped before linking the session, use the same lifetime
+	// and grace as a linked checkout. markCanceled rechecks that it is unlinked.
+	if (row.status === 'pending_checkout' && !row.checkout_session_id) {
+		const expiresAt =
+			Date.parse(row.created_at) + checkoutLifetimeSeconds * 1000
+		if (now.valueOf() <= expiresAt + checkoutExpiryGraceMs) return row
+		await markCanceled(db, row.id, 'checkout_expired', now)
+		return await readPlanTransfer(db, row.id)
+	}
 	const leaseExpiresAt = await claimLease(db, row.id, now)
 	if (!leaseExpiresAt) return await readPlanTransfer(db, row.id)
 	const wasPendingCheckout = row.status === 'pending_checkout'

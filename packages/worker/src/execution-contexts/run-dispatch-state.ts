@@ -17,7 +17,7 @@ export const runDispatchState = setup({
 }).createMachine({
 	id: 'execution_context_runs.state',
 	description:
-		'Dispatch offers commit or abort and rejected offers can retry; committed runs finish once, while the existing offer-failure setter can still abort or reject any nonfinal row.',
+		'Only pending offers can abort or reject. Those offers can retry, and committed runs finish once.',
 	initial: 'dispatched',
 	states: {
 		dispatched: {
@@ -33,8 +33,6 @@ export const runDispatchState = setup({
 				FAIL: { target: 'failed' },
 				CANCEL: { target: 'cancelled' },
 				LOSE: { target: 'lost' },
-				ABORT: { target: 'aborted' },
-				REJECT: { target: 'rejected' },
 			},
 		},
 		succeeded: { type: 'final' },
@@ -44,15 +42,11 @@ export const runDispatchState = setup({
 		rejected: {
 			on: {
 				OFFER: { target: 'dispatched' },
-				REJECT: { target: 'rejected' },
-				ABORT: { target: 'aborted' },
 			},
 		},
 		aborted: {
 			on: {
 				OFFER: { target: 'dispatched' },
-				REJECT: { target: 'rejected' },
-				ABORT: { target: 'aborted' },
 			},
 		},
 	},

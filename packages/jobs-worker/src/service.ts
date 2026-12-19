@@ -29,6 +29,24 @@ import {
 // for setup, outcome writes, and alarm resync.
 const runNowTimeoutMs = 6 * 60_000
 
+// Remove when: the four previous-origin mutation RPCs below are retired.
+async function mutateFromPreviousOrigin(
+	env: JobsWorkerEnv,
+	key: { userId: string; jobId: string },
+	mutate: (
+		store: ReturnType<typeof jobsStore>,
+		expected: JobRow,
+	) => Promise<boolean>,
+) {
+	const store = jobsStore(env)
+	const expected = await store.getJobById(key)
+	// Several callers audit or continue cleanup even after a false return.
+	if (!expected || !(await mutate(store, expected))) {
+		throw new Error(`Job ${key.jobId} changed. Retry the operation.`)
+	}
+	return true
+}
+
 /**
  * `JobsService` — the coarse-grained RPC surface the main worker reaches
  * through its JOBS service binding (ADR 0016). Implements
@@ -49,12 +67,84 @@ export class JobsService
 		await jobsStore(this.env).insertJob(input)
 	}
 
+	// Remove when: every origin serving traffic or eligible for rollback
+	// calls only the IfCurrent methods. These four RPCs are deliberately
+	// absent from JobsServiceContract so callers cannot fall back to them.
+	// The previous origin supplies no snapshot. We can guard from receipt
+	// here, but only upgraded callers can detect edits before the RPC.
 	async updateJob(input: {
 		userId: string
 		job: JobRecord
 		callerContextJson: string
 	}): Promise<boolean> {
-		return jobsStore(this.env).updateJob(input)
+		return mutateFromPreviousOrigin(
+			this.env,
+			{ userId: input.userId, jobId: input.job.id },
+			(store, expected) => store.updateJobIfCurrent({ ...input, expected }),
+		)
+	}
+
+	async refreshPackageJobIdentity(input: {
+		userId: string
+		jobId: string
+		sourceId: string
+		publishedCommit: string | null
+		callerContextJson: string
+		updatedAt: string
+	}): Promise<boolean> {
+		return mutateFromPreviousOrigin(this.env, input, (store, expected) =>
+			store.refreshPackageJobIdentityIfCurrent({ ...input, expected }),
+		)
+	}
+
+	async deleteJob(input: { userId: string; jobId: string }): Promise<boolean> {
+		return mutateFromPreviousOrigin(this.env, input, (store, expected) =>
+			store.deleteJobIfCurrent({ ...input, expected }),
+		)
+	}
+
+	async transferJobsOwner(input: {
+		fromUserId: string
+		toUserId: string
+		jobs: Array<{ jobId: string; callerContextJson: string }>
+		transferId?: string
+		updatedAt: string
+	}): Promise<{ transferred: number }> {
+		if (!input.jobs.length) return { transferred: 0 }
+		// One read for all jobs. The move compares the bytes again in the
+		// batch. Only the IfCurrent caller can compare against its undo log.
+		const { results } = await this.env.JOBS_DB.prepare(
+			`SELECT id, caller_context_json FROM jobs
+			WHERE user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL
+			AND id IN (SELECT value FROM json_each(?))`,
+		)
+			.bind(
+				input.fromUserId,
+				JSON.stringify(input.jobs.map((job) => job.jobId)),
+			)
+			.all<{ id: string; caller_context_json: string }>()
+		const contexts = new Map(
+			results.map((row) => [row.id, row.caller_context_json]),
+		)
+		const jobs = input.jobs.map((job) => {
+			const expectedCallerContextJson = contexts.get(job.jobId)
+			if (expectedCallerContextJson === undefined)
+				throw new Error(`Job ${job.jobId} is not a live job of the source.`)
+			return { ...job, expectedCallerContextJson }
+		})
+		return jobsStore(this.env).transferJobsOwnerIfCurrent({ ...input, jobs })
+	}
+
+	async updateJobIfCurrent(
+		input: Parameters<JobsServiceContract['updateJobIfCurrent']>[0],
+	): Promise<boolean> {
+		return jobsStore(this.env).updateJobIfCurrent(input)
+	}
+
+	async armJobForEnablement(
+		input: Parameters<JobsServiceContract['armJobForEnablement']>[0],
+	): Promise<boolean> {
+		return jobsStore(this.env).armJobForEnablement(input)
 	}
 
 	async getJobById(input: {
@@ -83,10 +173,9 @@ export class JobsService
 		return jobsStore(this.env).listJobsPage(input)
 	}
 
-	async listDueJobs(input: {
-		userId: string
-		nowIso: string
-	}): Promise<Array<JobRow>> {
+	async listDueJobs(
+		input: Parameters<JobsServiceContract['listDueJobs']>[0],
+	): Promise<Array<JobRow>> {
 		return jobsStore(this.env).listDueJobs(input)
 	}
 
@@ -98,6 +187,7 @@ export class JobsService
 	}
 
 	async claimJob(input: {
+		expectedOwnerTransferId?: string | null
 		userId: string
 		jobId: string
 		nowMs: number
@@ -134,15 +224,12 @@ export class JobsService
 		return jobsStore(this.env).retryClaimedJob(input)
 	}
 
-	async refreshPackageJobIdentity(input: {
-		userId: string
-		jobId: string
-		sourceId: string
-		publishedCommit: string | null
-		callerContextJson: string
-		updatedAt: string
-	}): Promise<boolean> {
-		return jobsStore(this.env).refreshPackageJobIdentity(input)
+	async refreshPackageJobIdentityIfCurrent(
+		input: Parameters<
+			JobsServiceContract['refreshPackageJobIdentityIfCurrent']
+		>[0],
+	): Promise<boolean> {
+		return jobsStore(this.env).refreshPackageJobIdentityIfCurrent(input)
 	}
 
 	async recordJobRunNowOutcome(input: {
@@ -190,8 +277,10 @@ export class JobsService
 		return jobsStore(this.env).updateJobCallerContextJson(input)
 	}
 
-	async deleteJob(input: { userId: string; jobId: string }): Promise<boolean> {
-		return jobsStore(this.env).deleteJob(input)
+	async deleteJobIfCurrent(
+		input: Parameters<JobsServiceContract['deleteJobIfCurrent']>[0],
+	): Promise<boolean> {
+		return jobsStore(this.env).deleteJobIfCurrent(input)
 	}
 
 	async disableExpiredJobsForUser(input: {
@@ -254,10 +343,10 @@ export class JobsService
 		return jobsStore(this.env).restoreJobsForUser(input)
 	}
 
-	async transferJobsOwner(
-		input: Parameters<JobsServiceContract['transferJobsOwner']>[0],
+	async transferJobsOwnerIfCurrent(
+		input: Parameters<JobsServiceContract['transferJobsOwnerIfCurrent']>[0],
 	) {
-		return jobsStore(this.env).transferJobsOwner(input)
+		return jobsStore(this.env).transferJobsOwnerIfCurrent(input)
 	}
 
 	async rollbackJobOwner(

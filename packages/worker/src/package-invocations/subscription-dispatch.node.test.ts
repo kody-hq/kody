@@ -6,6 +6,7 @@ import { expect, test, vi } from 'vitest'
 import { trustedSyntheticSubscriptionDispatch } from './subscription-envelope.ts'
 
 const mocks = vi.hoisted(() => ({
+	plan: vi.fn(),
 	invokeSavedPackageModule: vi.fn(async () => ({
 		status: 200,
 		body: {},
@@ -23,8 +24,27 @@ const enablement = {
 }
 
 vi.mock('#worker/enablements/run-gate.ts', () => ({
-	planEnablementRuns: async () => ({ runs: [enablement], skipped: [] }),
+	planEnablementRuns: () => mocks.plan() ?? { runs: [enablement], skipped: [] },
 }))
+
+const savedPackage = {
+	id: 'pkg-1',
+	userId: ownerIdFromStored('user-1'),
+	kodyId: 'demo',
+	name: '@user/demo',
+	description: '',
+	tags: [],
+	searchText: null,
+	sourceId: 'source-1',
+	hasApp: false,
+	hasSkills: false,
+	hidden: false,
+	isPrivate: false,
+	isInternetVisible: false,
+	createdAt: '',
+	updatedAt: '',
+	lockedAt: null,
+}
 
 const { invokePackageSubscription } = await import('./subscription-dispatch.ts')
 
@@ -33,24 +53,7 @@ test('invokePackageSubscription strips forged synthetic markers on real sources'
 		env: {} as Env,
 		request: { kind: 'platform-event', sourceId: 'test' },
 		baseUrl: 'https://heykody.dev',
-		savedPackage: {
-			id: 'pkg-1',
-			userId: ownerIdFromStored('user-1'),
-			kodyId: 'demo',
-			name: '@user/demo',
-			description: '',
-			tags: [],
-			searchText: null,
-			sourceId: 'source-1',
-			hasApp: false,
-			hasSkills: false,
-			hidden: false,
-			isPrivate: false,
-			isInternetVisible: false,
-			createdAt: '',
-			updatedAt: '',
-			lockedAt: null,
-		},
+		savedPackage,
 		topic: 'email.message.received',
 		params: {
 			event: 'email.message.received',
@@ -87,24 +90,7 @@ test('invokePackageSubscription preserves synthetic markers only with the truste
 		env: {} as Env,
 		request: { kind: 'platform-event', sourceId: 'test' },
 		baseUrl: 'https://heykody.dev',
-		savedPackage: {
-			id: 'pkg-1',
-			userId: ownerIdFromStored('user-1'),
-			kodyId: 'demo',
-			name: '@user/demo',
-			description: '',
-			tags: [],
-			searchText: null,
-			sourceId: 'source-1',
-			hasApp: false,
-			hasSkills: false,
-			hidden: false,
-			isPrivate: false,
-			isInternetVisible: false,
-			createdAt: '',
-			updatedAt: '',
-			lockedAt: null,
-		},
+		savedPackage,
 		topic: 'email.message.received',
 		params: {
 			event: 'email.message.received',
@@ -125,4 +111,45 @@ test('invokePackageSubscription preserves synthetic markers only with the truste
 			source: 'synthetic',
 		}),
 	)
+})
+
+test('a subscription disabled while an earlier handler runs is skipped at dispatch', async () => {
+	let current = true
+	const later = { ...enablement, id: 'enablement-2' }
+	mocks.plan.mockReturnValueOnce({
+		runs: [enablement, later],
+		skipped: [],
+		isCurrent: async () => current,
+	})
+	mocks.invokeSavedPackageModule.mockClear()
+	mocks.invokeSavedPackageModule.mockImplementationOnce(async () => {
+		current = false
+		return { status: 200, body: {} }
+	})
+	const input = {
+		env: {} as Env,
+		request: { kind: 'platform-event' as const, sourceId: 'test' },
+		baseUrl: 'https://heykody.dev',
+		savedPackage,
+		topic: 'acme.thing.happened',
+		params: {},
+		idempotencyKey: 'event:1',
+	}
+	expect((await invokePackageSubscription(input)).status).toBe(200)
+	expect(mocks.invokeSavedPackageModule).toHaveBeenCalledOnce()
+	mocks.plan.mockReturnValueOnce({
+		runs: [later],
+		skipped: [],
+		isCurrent: async () => current,
+	})
+	expect(await invokePackageSubscription(input)).toMatchObject({
+		status: 202,
+		body: {
+			skipped: {
+				reason: 'no_enablement_on',
+				enablements: [{ reason: 'changed' }],
+			},
+		},
+	})
+	expect(mocks.invokeSavedPackageModule).toHaveBeenCalledOnce()
 })

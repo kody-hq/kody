@@ -24,7 +24,6 @@ import {
 	loadLockedSavedPackage,
 } from '#worker/package-registry/package-publish-lock.ts'
 import {
-	deletePublishedSourceSnapshot,
 	hasPublishedRuntimeArtifacts,
 	publishedPublishChecksAreCurrent,
 	writePublishedPublishChecksVersion,
@@ -37,6 +36,7 @@ import {
 	claimEntitySourcePublishAttempt,
 	getEntitySourceById,
 	moveEntitySourcePublishedCommit,
+	readEntitySourceById,
 	revertEntitySourcePublishedCommitTo,
 } from './entity-sources.ts'
 import { PublishSupersededError } from './publish-superseded-error.ts'
@@ -170,79 +170,49 @@ export async function finalizePublishedEntitySource(
 				).stamped
 			: false
 	await preparePublishedAppPublisher(input, work, attempt)
-	try {
-		const moved = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
-			id: input.source.id,
-			userId: input.source.user_id,
-			attempt,
-			expectedCommit: input.source.published_commit,
-			assetsDigest: input.assetsDigest,
-			publishedCommit: input.publishedCommit,
-			manifestPath: input.source.manifest_path,
-			sourceRoot: input.source.source_root,
-		})
-		if (!moved) throw new PublishSupersededError()
-	} catch (pointerError) {
-		if (pointerError instanceof PublishSupersededError) throw pointerError
-		// Orphan KV for a never-advertised tip is harmless but cheap to
-		// clean when the commit moved. Same-commit rewrites keep the live
-		// key. Re-read D1 first: a concurrent finalize of the same tip may
-		// have already advertised it, and deleting the shared commit-scoped
-		// key would wipe that winner's snapshot.
-		if (
-			wrotePublishedSnapshot &&
-			previousPublishedCommit !== input.publishedCommit
-		) {
-			try {
-				const live = await getEntitySourceById(
-					input.env.APP_DB,
-					input.source.id,
-				)
-				if (live?.published_commit !== input.publishedCommit) {
-					await deletePublishedSourceSnapshot({
-						env: input.env,
-						sourceId: input.source.id,
-						publishedCommit: input.publishedCommit,
-					})
-				}
-			} catch (cleanupError) {
-				Sentry.captureException(cleanupError, {
-					tags: {
-						scope: 'repo.publishFromExternalRef.cleanup-after-pointer-failure',
-					},
-					extra: {
-						sourceId: input.source.id,
-						previousPublishedCommit,
-						attemptedPublishedCommit: input.publishedCommit,
-					},
-				})
-			}
-		}
-		throw pointerError
-	}
-	try {
-		await refreshIdentityIconForSource({
-			env: input.env,
-			source: {
-				...input.source,
-				published_commit: input.publishedCommit,
-			},
-			iconCommit: input.publishedCommit,
-			indexLiveHead: input.source.entity_kind === 'repo',
-		})
-	} catch (error) {
-		console.error(
-			'identity-icon-publish-refresh-failed',
-			input.source.entity_id,
-			error,
-		)
-	}
-	if (input.source.entity_kind !== 'package') return
+	// The key belongs to the commit. Even when D1 throws and the old tip is
+	// still live, another attempt can already have staged the same snapshot.
+	// Leave it for retention or source deletion.
+	const moved = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
+		id: input.source.id,
+		userId: input.source.user_id,
+		attempt,
+		expectedCommit: input.source.published_commit,
+		assetsDigest: input.assetsDigest,
+		publishedCommit: input.publishedCommit,
+		manifestPath: input.source.manifest_path,
+		sourceRoot: input.source.source_root,
+	})
+	if (!moved) throw new PublishSupersededError()
 	// `published_commit` is already live here. Every later step (projection
 	// + job attribution) must be redone by a same-commit
 	// retry when this isolate dies mid-way (Durable Object reset or CPU limit),
 	// so the checker version that marks the commit "done" is sealed last.
+	let servingBeforeProjection = input.source
 	try {
+		if (input.source.entity_kind === 'package') {
+			servingBeforeProjection =
+				(await readEntitySourceById(input.env.APP_DB, input.source.id)) ??
+				input.source
+		}
+		try {
+			await refreshIdentityIconForSource({
+				env: input.env,
+				source: {
+					...input.source,
+					published_commit: input.publishedCommit,
+				},
+				iconCommit: input.publishedCommit,
+				indexLiveHead: input.source.entity_kind === 'repo',
+			})
+		} catch (error) {
+			console.error(
+				'identity-icon-publish-refresh-failed',
+				input.source.entity_id,
+				error,
+			)
+		}
+		if (input.source.entity_kind !== 'package') return
 		await work.refreshProjection({
 			source: input.source,
 			baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
@@ -263,6 +233,10 @@ export async function finalizePublishedEntitySource(
 				attempt,
 				previousCommit: previousPublishedCommit,
 				previousAssetsDigest: input.source.pending_assets_digest,
+				previousServedAssetsDigest:
+					servingBeforeProjection.assets_manifest_digest ?? null,
+				previousServingCommit: servingBeforeProjection.serving_commit ?? null,
+				previousHeldCommit: servingBeforeProjection.held_commit ?? null,
 				manifestPath: input.source.manifest_path,
 				sourceRoot: input.source.source_root,
 				externalCheckUntil: input.source.external_check_until,
@@ -350,6 +324,7 @@ export async function finalizePublishedEntitySource(
 			env: input.env,
 			sourceId: input.source.id,
 			publishedCommit: input.publishedCommit,
+			publishedAttempt: attempt,
 		})
 	}
 }
@@ -470,6 +445,7 @@ export async function publishFromExternalRef(input: {
 	restoringLiveTree?: boolean
 	/** The owner approved this commit's credential needs (or a platform rewrite). */
 	credentialNeedsApproved?: boolean
+	expectedPublishedCommit?: string | null
 	refuseCredentialNeedsApproval?: boolean
 	requirePackageDocs?: boolean
 
@@ -483,6 +459,7 @@ export async function publishFromExternalRef(input: {
 	/** Records each check step so a resource reset can name it. */
 	onCheckStep?: (step: RepoCheckStep) => Promise<void>
 	deferBundleCheckToRebuild?: boolean
+	reconciledPush?: boolean
 	/** Verified build whose typecheck ran before the upload. */
 	assetsDigest?: string
 	uploadedBuildId?: string
@@ -496,17 +473,35 @@ export async function publishFromExternalRef(input: {
 	if (!source || source.user_id !== input.userId) {
 		throw new McpCallerError('Repo source was not found for this user.')
 	}
+	if (
+		input.expectedPublishedCommit !== undefined &&
+		source.published_commit !== input.expectedPublishedCommit &&
+		source.published_commit !== input.newCommit
+	) {
+		throw new McpCallerError(
+			'The published version changed since this publish was paused. Publish again to request approval.',
+		)
+	}
 	if (source.entity_kind === 'repo') {
 		throw new Error(
 			'Plain repos are live-at-HEAD and do not use external publish reconciliation.',
 		)
 	}
-	let assetsDigest =
-		input.assetsDigest ??
-		(source.published_commit === input.newCommit
-			? source.pending_assets_digest
-			: undefined) ??
-		source.assets_manifest_digest
+	const sameCommitRepublish = source.published_commit === input.newCommit
+	// A Git-only push did not verify that a new tree works with a previously
+	// served asset inventory. Only resume assets staged for that exact commit.
+	const cannotReuseServingAssets =
+		input.reconciledPush &&
+		!input.assetsDigest &&
+		Boolean(source.assets_manifest_digest) &&
+		source.serving_commit !== input.newCommit &&
+		!(sameCommitRepublish && source.pending_assets_digest != null)
+	// When checking in-tree assets, clear the old digest on promotion.
+	let assetsDigest = cannotReuseServingAssets
+		? ''
+		: (input.assetsDigest ??
+			(sameCommitRepublish ? source.pending_assets_digest : undefined) ??
+			source.assets_manifest_digest)
 	const external = assetsDigest
 		? await readAssetManifest(
 				input.env.REPO_SESSION_BLOBS,
@@ -514,7 +509,6 @@ export async function publishFromExternalRef(input: {
 				assetsDigest,
 			)
 		: null
-	const sameCommitRepublish = source.published_commit === input.newCommit
 	// Publishing the live commit again reconciles an app's profile with what
 	// it needs now: a new publisher, or a credential saved since its publish.
 	// A saved app and a publishing person are enough to request reconciliation.
@@ -528,11 +522,17 @@ export async function publishFromExternalRef(input: {
 				packageId: source.entity_id,
 			})
 		)?.hasApp === true
-	if (!external && sameCommitRepublish && input.resumeFinalize !== true) {
+	if (
+		!external &&
+		!cannotReuseServingAssets &&
+		sameCommitRepublish &&
+		input.resumeFinalize !== true
+	) {
 		const checksCurrent = await publishedPublishChecksAreCurrent({
 			env: input.env,
 			sourceId: source.id,
 			publishedCommit: input.newCommit,
+			publishedAttempt: source.published_attempt ?? 0,
 		})
 		if (checksCurrent && !appProfileStale) {
 			const published =
@@ -889,6 +889,7 @@ export async function publishFromExternalRef(input: {
 						allowForce: input.allowForce === true,
 						destructiveOverwriteConfirmed:
 							input.destructiveOverwriteConfirmed === true,
+						...(input.reconciledPush ? { reconciledPush: true } : {}),
 						...(input.uploadedBuildId
 							? { uploadedBuildId: input.uploadedBuildId }
 							: {}),

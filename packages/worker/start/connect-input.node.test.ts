@@ -23,6 +23,18 @@ test('connect reads preserve first-value and repeated approval query semantics',
 		connectSecretsSchema.safeParse({ ...input, orgSlug: '../other' }).success,
 	).toBe(false)
 })
+test('host and placement approval accept JSON arrays in existing links', () => {
+	const search = new URLSearchParams({
+		name: JSON.stringify(['first', 'second']),
+		hosts: JSON.stringify(['api.example.com', 'files.example.com']),
+		placement: JSON.stringify(['query', 'body']),
+	})
+	const input = connectSecretsInput(search.toString())
+	expect(input.approval.names).toEqual(['first', 'second'])
+	expect(input.approval.hosts).toEqual(['api.example.com', 'files.example.com'])
+	expect(input.placement).toEqual(['query', 'body'])
+})
+
 test('OAuth callback and setup fields remain distinct from navigation state', () => {
 	expect(connectOauthInput('?code=first&code=second&state=s')).toMatchObject({
 		code: 'first',

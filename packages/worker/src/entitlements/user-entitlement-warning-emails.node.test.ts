@@ -89,6 +89,7 @@ type TestUser = {
 	stripe_plan: string | null
 	entitlement_ladder?: string | null
 	stripe_credits_eligible?: number
+	admin_credits_eligible?: number
 }
 
 function freeUser(email: string, id = stableUserId, orgId = id): TestUser {
@@ -101,12 +102,15 @@ function freeUser(email: string, id = stableUserId, orgId = id): TestUser {
 	}
 }
 
+type TestRollup = { metric: string; event_count: number; total_cpu_ms?: number }
+
 function createDb(
 	users: Array<TestUser>,
-	rollups: Array<{ metric: string; event_count: number }> = [],
+	rollups: Array<TestRollup> = [],
 	options: {
 		computeUwdUsers?: Array<TestUser>
 		computeDorowsUsers?: Array<TestUser>
+		computeCpuUsers?: Array<TestUser>
 		activeUsers?: Array<TestUser>
 		creditBalanceMicroUsd?: number
 		usageWarningsEnabled?: boolean
@@ -171,8 +175,11 @@ function createDb(
 					}
 					if (
 						normalized.includes('from usage_rollups') &&
-						normalized.includes('inner join users')
+						normalized.includes('join orgs')
 					) {
+						if (normalized.includes("metric = 'customer_code_cpu_ms'")) {
+							return { results: (options.computeCpuUsers ?? []) as Array<T> }
+						}
 						if (normalized.includes("metric = 'dynamic_worker_day'")) {
 							return {
 								results: (options.computeUwdUsers ?? users) as Array<T>,
@@ -200,7 +207,7 @@ function createDb(
 function createEnv(input: {
 	users: Array<TestUser>
 	kv?: KVNamespace
-	rollups?: Array<{ metric: string; event_count: number }>
+	rollups?: Array<TestRollup>
 	creditBalanceMicroUsd?: number
 }) {
 	return {
@@ -525,8 +532,9 @@ test('compute include crossings mail an empty Pro wallet per UTC month, worded a
 		text: string
 	}
 	expect(approaching.text).toContain(
-		"Rows read — 90% of this month's include (4,500,000,000 of 5,000,000,000 rows read).",
+		"Rows read: 90% of this month's include (4,500,000,000 of 5,000,000,000 rows read).",
 	)
+	expect(approaching.text).toContain('With no credits left')
 	expect(store.get(computeKey('2026-07'))).toBe(at(july))
 
 	await sendAt(
@@ -543,7 +551,7 @@ test('compute include crossings mail an empty Pro wallet per UTC month, worded a
 		html: string
 	}
 	expect(reached.text).toContain(
-		"Worker compute — this month's include is used up (3,600 of 350 worker-compute days).",
+		"Worker compute: this month's include is used up (3,600 of 350 worker-compute days).",
 	)
 	expect(reached.text).toContain(
 		'With no credits left, usage beyond your included amount stops.',
@@ -559,16 +567,154 @@ test('compute include crossings mail an empty Pro wallet per UTC month, worded a
 	expect(store.has(computeKey('2026-08'))).toBe(true)
 })
 
-test('Free, funded, and wallet-less plans never get Worker compute or Rows read include emails; Free still gets execute-limit emails', async () => {
+test('an extra CPU candidate gets the monthly check without a full entitlement scan', async () => {
+	setConsumption()
+	const users = [emptyWalletProUser]
+	const env = createEnv({ users, kv: createKv().kv })
+	env.APP_DB = createDb(
+		users,
+		[
+			{
+				metric: 'customer_code_cpu_ms',
+				event_count: 1,
+				total_cpu_ms: 41_000_000,
+			},
+		],
+		{
+			computeCpuUsers: users,
+			computeUwdUsers: [],
+			computeDorowsUsers: [],
+			activeUsers: [],
+		},
+	)
+	readAdminEntitlementConsumption.mockClear()
+	expect(await sendAt(env, '2026-07-25T12:00:00.000Z')).toEqual(notified(1, 1))
+	expect(readAdminEntitlementConsumption).not.toHaveBeenCalled()
+	expect(sendCloudflareEmail.mock.calls[0]?.[1]).toMatchObject({
+		text: expect.stringContaining('41,000,000 of 50,000,000 CPU-ms'),
+	})
+})
+
+test('CPU tail counts and platform CPU cannot trigger a customer warning', async () => {
+	setConsumption()
+	const env = createEnv({
+		users: [emptyWalletProUser],
+		kv: createKv().kv,
+		rollups: [
+			{
+				metric: 'customer_code_cpu_ms',
+				event_count: 60_000_000,
+				total_cpu_ms: 50_000,
+			},
+			{
+				metric: 'capability_proxy_cpu',
+				event_count: 1,
+				total_cpu_ms: 90_000_000,
+			},
+		],
+	})
+	expect(await sendAt(env, '2026-07-25T12:00:00.000Z')).toEqual({
+		status: 'no_warnings',
+	})
+	expect(sendCloudflareEmail).not.toHaveBeenCalled()
+})
+
+test('funded Pro receives both compute thresholds and wallet exhaustion does not reclaim them', async () => {
+	setConsumption()
+	const { kv, store } = createKv()
+	const grantedPro = {
+		...emptyWalletProUser,
+		plan: 'pro',
+		stripe_plan: null,
+		stripe_credits_eligible: 0,
+		admin_credits_eligible: 1,
+	}
+	const env = (
+		days: number,
+		rows: number,
+		cpuMs: number,
+		creditBalanceMicroUsd = 20_000_000,
+	) =>
+		createEnv({
+			users: [grantedPro],
+			kv,
+			creditBalanceMicroUsd,
+			rollups: [
+				{ metric: 'dynamic_worker_day', event_count: days },
+				{ metric: 'durable_object_rows_read', event_count: rows },
+				{ metric: 'customer_code_cpu_ms', event_count: 1, total_cpu_ms: cpuMs },
+			],
+		})
+	const approaching = env(280, 4_000_000_000, 40_000_000)
+	const reached = env(350, 5_000_000_000, 50_000_000)
+	expect(
+		await sendAt(env(279, 3_999_999_999, 39_999_999), '2026-07-25T11:00:00Z'),
+	).toEqual({
+		status: 'no_warnings',
+	})
+	const approachingAt = '2026-07-25T12:00:00Z'
+	expect(await sendAt(approaching, approachingAt)).toEqual(notified(1, 3))
+	expect(sendCloudflareEmail.mock.calls[0]?.[1]).toMatchObject({
+		subject: "You've reached 80% of monthly included compute",
+		text: expect.stringContaining(
+			'Usage past the include draws from prepaid credits',
+		),
+	})
+	expect(await sendAt(approaching, '2026-07-25T13:00:00Z')).toEqual({
+		status: 'no_warnings',
+	})
+	const reachedAt = '2026-07-25T14:00:00Z'
+	expect(await sendAt(reached, reachedAt)).toEqual(notified(1, 3))
+	const email = sendCloudflareEmail.mock.calls[0]?.[1]
+	expect(email?.subject).toBe("You've reached 100% of monthly included compute")
+	expect(email?.text).toContain(
+		'($20.00) covers an estimated 5,000 additional worker-compute days',
+	)
+	expect(email?.text).toContain(
+		'($20.00) covers an estimated 10,000,000,000 additional rows read',
+	)
+	expect(email?.text).toContain('$0.04 per million CPU-ms')
+	expect(email?.text).toContain(
+		'($20.00) covers an estimated 500,000,000 additional CPU-ms',
+	)
+	for (const resource of [
+		'unique_worker_days',
+		'durable_object_rows_read',
+		'customer_code_cpu_ms',
+	] as const) {
+		for (const kind of ['approaching', 'reached'] as const) {
+			const key = userEntitlementWarningKvKey({
+				userId: stableUserId,
+				kind,
+				resource,
+				month: '2026-07',
+			})
+			expect(store.has(key)).toBe(true)
+		}
+	}
+	for (const [hour, balance] of [
+		[15, 19_000_000],
+		[16, 0],
+		[17, 20_000_000],
+	]) {
+		expect(
+			await sendAt(
+				env(360, 5_000_000_001, 50_000_001, balance),
+				`2026-07-25T${hour}:00:00Z`,
+			),
+		).toEqual({
+			status: 'no_warnings',
+		})
+		expect(sendCloudflareEmail).not.toHaveBeenCalled()
+	}
+})
+
+test('Free and other wallet-less plans never get compute include emails; Free still gets execute-limit emails', async () => {
 	setConsumption()
 	const now = '2026-07-25T12:00:00.000Z'
-	const rollups = [
-		{ metric: 'dynamic_worker_day', event_count: 517 },
-		{ metric: 'durable_object_rows_read', event_count: 900_000_000_000 },
-	]
 	for (const [user, creditBalanceMicroUsd] of [
-		[freeUser('danj@example.com'), 0],
-		[{ ...emptyWalletProUser, email: 'funded@example.com' }, 20_000_000],
+		[freeUser('free@example.com'), 0],
+		[{ ...emptyWalletProUser, stripe_credits_eligible: 0 }, 20_000_000],
 		[
 			{
 				stable_user_id: stableUserId,
@@ -582,16 +728,34 @@ test('Free, funded, and wallet-less plans never get Worker compute or Rows read 
 		],
 	] as const) {
 		const { kv, store } = createKv()
-		const result = await sendAt(
-			createEnv({ users: [user], kv, rollups, creditBalanceMicroUsd }),
-			now,
-		)
-		expect({ email: user.email, result }).toEqual({
-			email: user.email,
-			result: { status: 'no_warnings' },
-		})
-		expect(sendCloudflareEmail).not.toHaveBeenCalled()
-		expect([...store.keys()]).toEqual([])
+		for (const [days, rows] of [
+			[280, 4_000_000_000],
+			[517, 900_000_000_000],
+		] as const) {
+			const result = await sendAt(
+				createEnv({
+					users: [user],
+					kv,
+					rollups: [
+						{ metric: 'dynamic_worker_day', event_count: days },
+						{ metric: 'durable_object_rows_read', event_count: rows },
+						{
+							metric: 'customer_code_cpu_ms',
+							event_count: 1,
+							total_cpu_ms: 250_000_000,
+						},
+					],
+					creditBalanceMicroUsd,
+				}),
+				now,
+			)
+			expect({ email: user.email, result }).toEqual({
+				email: user.email,
+				result: { status: 'no_warnings' },
+			})
+			expect(sendCloudflareEmail).not.toHaveBeenCalled()
+			expect([...store.keys()]).toEqual([])
+		}
 	}
 
 	setConsumption(
@@ -607,7 +771,7 @@ test('Free, funded, and wallet-less plans never get Worker compute or Rows read 
 	)
 	expect(result).toMatchObject({ status: 'notified', warnedResources: 1 })
 	const payload = sendCloudflareEmail.mock.calls[0]?.[1] as { text: string }
-	expect(payload.text).toContain('Execute calls — 150 of 150 (100%).')
+	expect(payload.text).toContain('Execute calls: 150 of 150 (100%).')
 	expect(payload.text).not.toContain('Worker compute')
 })
 
@@ -631,7 +795,7 @@ test('warning sweep consumption uses personal org id when distinct from person i
 	})
 })
 
-test('compute warning sweep ranks Worker compute and Rows read separately and reserves compute candidates before the global cap', async () => {
+test('compute warning sweep ranks each monthly meter separately and reserves compute candidates before the global cap', async () => {
 	const sweepUser = (id: string, email: string) => {
 		const stable = `${id}:${'x'.repeat(64)}`.slice(0, 64)
 		return {
@@ -650,12 +814,14 @@ test('compute warning sweep ranks Worker compute and Rows read separately and re
 			activeUsers: [],
 			computeUwdUsers: [sweepUser('worker', 'worker@example.com')],
 			computeDorowsUsers: [sweepUser('dorows', 'dorows@example.com')],
+			computeCpuUsers: [sweepUser('cpu', 'cpu@example.com')],
 		}),
 		now,
 	)
-	expect(separate.map((user) => user.email).sort()).toEqual([
-		'dorows@example.com',
-		'worker@example.com',
+	expect(separate.map((row) => row.org_id.split(':')[0]).sort()).toEqual([
+		'cpu',
+		'dorows',
+		'worker',
 	])
 
 	const capped = await listUsersForEntitlementWarningSweep(
@@ -669,9 +835,54 @@ test('compute warning sweep ranks Worker compute and Rows read separately and re
 		now,
 	)
 	expect(capped).toHaveLength(100)
-	expect(
-		capped.some((user) => user.email === 'compute-reserved@example.com'),
-	).toBe(true)
+	expect(capped.some((row) => row.org_id.startsWith('compute:'))).toBe(true)
+})
+
+test('a full CPU group never delays the original 100 checks or adds full stock scans', async () => {
+	const group = (name: string, count: number) =>
+		Array.from({ length: count }, (_, i) =>
+			freeUser(`${name}-${i}@example.com`, `${name}-${i}`),
+		)
+	const workers = group('workers', 40)
+	const reads = group('reads', 40)
+	const cpu = group('cpu', 40)
+	const active = group('active', 20)
+	const db = createDb([], [], {
+		computeUwdUsers: workers,
+		computeDorowsUsers: reads,
+		computeCpuUsers: cpu,
+		activeUsers: [...active, ...cpu],
+	})
+	const seen = new Set<string>()
+	for (const hour of [12, 13]) {
+		const rows = await listUsersForEntitlementWarningSweep(
+			db,
+			new Date(Date.UTC(2026, 7, 2, hour)),
+		)
+		const ids = new Set<string>(rows.map((row) => row.org_id))
+		expect(rows).toHaveLength(140)
+		expect(ids.size).toBe(140)
+		expect(
+			rows.filter((row) => row.computeOnly).map((row) => row.org_id),
+		).toEqual(cpu.map((row) => row.org_id))
+		expect(cpu.every((row) => ids.has(row.org_id))).toBe(true)
+		for (const id of ids) seen.add(id)
+	}
+	expect(seen.size).toBe(140)
+
+	const overlapping = createDb([], [], {
+		computeUwdUsers: workers,
+		computeDorowsUsers: reads,
+		computeCpuUsers: workers,
+		activeUsers: active,
+	})
+	const rows = await listUsersForEntitlementWarningSweep(
+		overlapping,
+		new Date(Date.UTC(2026, 7, 2, 13)),
+	)
+	expect(rows.filter((row) => row.computeOnly)).toHaveLength(0)
+	expect(new Set(rows.map((row) => row.org_id)).size).toBe(100)
+	expect(rows).toHaveLength(100)
 })
 
 test('an immediate execute warning mails once and the hourly sweep then skips the same crossing', async () => {

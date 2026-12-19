@@ -117,6 +117,10 @@ class DesktopExecution {
 		this.authorized = null
 		this.machine = null
 		this.machineReadAt = 0
+		this.machineReadId = 0
+		this.machineCompletedReadId = 0
+		this.machineReadFor = null
+		this.automaticRunnerChange = null
 		this.commandsReadAt = 0
 		this.commandsReadFor = null
 	}
@@ -155,20 +159,42 @@ class DesktopExecution {
 	// runner lock holder, stored registrations, and auto-update. The app and
 	// the CLI share one runner per machine, so the app adopts what is there.
 	async readMachine(force = false) {
-		if (!this.supported) return null
-		if (!force && this.machineReadAt > Date.now() - 10_000) return this.machine
+		if (!this.supported) return
 		const { ecid } = this.read()
+		if (
+			!force &&
+			this.machineReadFor === ecid &&
+			this.machineReadAt > Date.now() - 10_000
+		)
+			return
+		const readId = ++this.machineReadId
+		let machine
 		try {
-			this.machine = JSON.parse(
+			machine = JSON.parse(
 				await this.runner.command(
 					['daemon', 'status', ...(ecid ? ['--context', ecid] : []), '--json'],
 					{ okCodes: [0, 1] },
 				),
 			)
 		} catch {
-			this.machine = null
+			machine = null
 		}
-		this.machineReadAt = Date.now()
+		// While a newer probe is pending, show the newest completed result.
+		// A late poll must never replace a completed forced refresh.
+		if (readId > this.machineCompletedReadId && this.read().ecid === ecid) {
+			this.machineCompletedReadId = readId
+			this.machine = machine
+			this.machineReadFor = ecid
+			this.machineReadAt = Date.now()
+		}
+	}
+	// A poll can complete after this command's probe was issued but before
+	// the command acts. Use the newest completed view for this registration.
+	currentMachine(ecid) {
+		if (this.read().ecid !== ecid || this.machineReadFor !== ecid)
+			throw new Error(
+				'The machine registration changed. Refresh and try again.',
+			)
 		return this.machine
 	}
 	view(machine = this.machine) {
@@ -179,7 +205,8 @@ class DesktopExecution {
 		})
 	}
 	async startRunner(ecid) {
-		const view = this.view(await this.readMachine(true))
+		await this.readMachine(true)
+		const view = this.view(this.currentMachine(ecid))
 		if (view.mode === 'service' && view.canStart)
 			await this.runner.command([
 				'daemon',
@@ -188,21 +215,24 @@ class DesktopExecution {
 				ecid,
 				'--json',
 			])
-		else if (view.mode === 'none') this.runner.start(ecid)
+		else if (view.mode === 'none') await this.runner.start(ecid)
 		await this.readMachine(true)
 	}
 	async stopRunner(ecid) {
-		const view = this.view(await this.readMachine(true))
+		await this.readMachine(true)
+		const view = this.view(this.currentMachine(ecid))
 		if (view.mode === 'desktop') await this.runner.stop()
 		else if (view.canStop)
 			await this.runner.command(['daemon', 'stop', '--context', ecid, '--json'])
 		await this.readMachine(true)
 	}
 	async restartRunner(ecid) {
-		const view = this.view(await this.readMachine(true))
+		await this.readMachine(true)
+		const view = this.view(this.currentMachine(ecid))
 		if (view.mode === 'desktop') {
 			await this.runner.stop()
-			this.runner.start(ecid)
+			// Stopping can yield to a registration change or a CLI service start.
+			return this.startRunner(ecid)
 		} else if (view.mode === 'service' && view.canRestart)
 			await this.runner.command(['daemon', 'restart', '--context', ecid])
 		else if (view.mode === 'external')
@@ -264,20 +294,45 @@ class DesktopExecution {
 	get supported() {
 		return ['darwin', 'linux', 'win32'].includes(this.platform)
 	}
+	async changeRunnerAutomatically(change) {
+		// Let the requesting poll report a failed change. A queued stop still
+		// needs to apply its own settings after that failure.
+		const settled = Promise.withResolvers()
+		this.automaticRunnerChange = settled.promise
+		try {
+			await change()
+		} finally {
+			this.automaticRunnerChange = null
+			settled.resolve()
+		}
+	}
 	async snapshot(viewer) {
+		const probe = viewer ? this.readMachine() : null
+		const readId = this.machineReadId
+		if (probe) await probe
+		// A stop or a registration change can finish while the CLI responds.
+		// Only the current probe may adjust the runner, using live settings.
 		const state = this.read()
 		const owns = viewer && this.owns(state, viewer)
-		const machine = viewer ? await this.readMachine() : null
-		if (!this.busy) {
+		const machine =
+			viewer && this.machineReadFor === state.ecid ? this.machine : null
+		if (
+			!this.busy &&
+			!this.automaticRunnerChange &&
+			readId === this.machineReadId &&
+			// A cache hit can display an earlier result while a probe is in flight.
+			(!viewer || this.machineCompletedReadId === readId)
+		) {
 			if (
 				!owns &&
 				this.runner.daemon &&
 				!viewer?.backgroundAccounts?.includes(state.owner?.username)
 			)
-				await this.runner.stop()
+				await this.changeRunnerAutomatically(() => this.runner.stop())
 			if (
 				owns &&
 				state.ecid &&
+				this.machineReadFor === state.ecid &&
 				state.enabled &&
 				!this.runner.daemon &&
 				// A CLI service or another daemon already runs this machine.
@@ -285,7 +340,9 @@ class DesktopExecution {
 				!this.error &&
 				this.supported
 			)
-				this.runner.start(state.ecid)
+				await this.changeRunnerAutomatically(() =>
+					this.runner.start(state.ecid),
+				)
 		}
 		const view = this.view(machine)
 		const existing = existingRegistration(machine)
@@ -324,6 +381,9 @@ class DesktopExecution {
 		if (this.busy)
 			throw new Error('Machine setup is already running. Please wait.')
 		const viewer = await this.viewer()
+		// A user action takes precedence over a pending probe. If a poll has
+		// already begun a runner change, let it settle before acting.
+		while (this.automaticRunnerChange) await this.automaticRunnerChange
 		if (this.busy)
 			throw new Error('Machine setup is already running. Please wait.')
 		if (!viewer)
@@ -356,6 +416,18 @@ class DesktopExecution {
 		if (command === 'dismiss' || command === 'complete') {
 			if (command === 'complete' && (!state.ecid || !this.owns(state, viewer)))
 				throw new Error('Finish registering this machine first.')
+			if (command === 'complete' && !this.runner.daemon) {
+				// The CLI service can stop outside the app during setup. Confirm it
+				// once before persisting completion, even if a recent poll is cached.
+				this.operationActor.send({ type: 'START_OPERATION', command })
+				try {
+					await this.readMachine(true)
+					if (!this.view(this.currentMachine(state.ecid)).canStop)
+						throw new Error('Start the runner before completing setup.')
+				} finally {
+					this.finishOperation()
+				}
+			}
 			this.write({
 				...state,
 				onboardingSeen: [
@@ -488,9 +560,10 @@ class DesktopExecution {
 					)
 				await this.identity(viewer)
 				let next = this.read()
+				if (!next.ecid) await this.readMachine(true)
 				const existing = next.ecid
 					? null
-					: existingRegistration(await this.readMachine(true))
+					: existingRegistration(this.currentMachine(next.ecid))
 				if (existing) {
 					// The kody CLI already registered this machine: reuse it (after the
 					// same server-side ownership check as legacy setups), never a second.

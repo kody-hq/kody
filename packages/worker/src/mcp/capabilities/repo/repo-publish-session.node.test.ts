@@ -215,13 +215,13 @@ async function adoptablePublish(db = {} as D1Database) {
 	}
 	mockModule.getEntitySourceByIdForUser.mockResolvedValue(source)
 	const note = mockModule.readPublishGitNoteFromArtifactsRepo
-	const seal = () =>
+	const seal = (publishedAttempt?: number) =>
 		kv.put(
 			buildPublishedPublishChecksKvKey({
 				sourceId: finalizationInput.sourceId,
 				publishedCommit: 'commit-new',
 			}),
-			JSON.stringify({ version: publishChecksVersion }),
+			JSON.stringify({ version: publishChecksVersion, publishedAttempt }),
 		)
 	const input = {
 		...finalizationInput,
@@ -447,7 +447,13 @@ test.each([false, true])(
 			mockModule.getEntitySourceByIdForUser.mockImplementation(
 				real.getEntitySourceByIdForUser,
 			)
-			await seal()
+			await seal(3)
+			await expect(wake().adopt(input)).resolves.toMatchObject({
+				outcome: 'refused',
+				reason: expect.stringContaining('no current publish seal'),
+			})
+			expect(setAlarm).not.toHaveBeenCalled()
+			await seal(5)
 			note.mockResolvedValue({ found: true })
 			mockModule.rebuildPublishedPackageArtifactsViaRepoSession.mockResolvedValue(
 				{ rebuiltTargetCount: 8 },

@@ -11,9 +11,11 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { getJobRowById, insertJobRow } from '@kody-internal/shared/jobs/repo.ts'
+import { createD1JobsStore } from '@kody-internal/shared/jobs/store.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import { buildPackageJobId } from '#worker/jobs/package-job-id.ts'
+import { armJobForEnablement } from '#worker/jobs/arm-job-for-enablement.ts'
 import type { JobRecord } from '#worker/jobs/types.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
@@ -27,7 +29,13 @@ import {
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
-import { disableEnablement, listEnablementsForInstance } from './repo.ts'
+import {
+	disableEnablement,
+	insertEnablement,
+	listEnablementsForInstance,
+	pauseEnablement,
+	resumeEnablement,
+} from './repo.ts'
 import { listToggleAudit } from '#worker/jobs/toggle-audit.ts'
 import {
 	disableEnablementForCaller,
@@ -226,7 +234,30 @@ async function setup(job: Partial<JobRecord> = {}) {
 			},
 		})
 	}
-	return { db, env, orgId, jobId, enable, readJob, requestFor }
+	const insertOwnerEnablement = () =>
+		insertEnablement({
+			db,
+			now,
+			enablement: {
+				orgId,
+				packageId: 'pkg-shared',
+				triggerKind: 'cron',
+				triggerName: jobName,
+				instanceId: jobId,
+				enablerUserId: ownerId,
+				origin: 'enabled',
+			},
+		})
+	return {
+		db,
+		env,
+		orgId,
+		jobId,
+		enable,
+		readJob,
+		requestFor,
+		insertOwnerEnablement,
+	}
 }
 
 test('enablementEnable turns a disabled cron job on and schedules it from now', async () => {
@@ -238,6 +269,182 @@ test('enablementEnable turns a disabled cron job on and schedules it from now', 
 	const job = await t.readJob()
 	expect(job.enabled).toBe(true)
 	expect(job.nextRunAt).toBe('2026-10-11T01:00:00.000Z')
+})
+
+test.each(['off', 'paused and resumed'] as const)(
+	'an activation changed while reading the disabled job cannot arm it (%s)',
+	async (change) => {
+		const t = await setup()
+		const activation = await t.insertOwnerEnablement()
+		const jobs = createD1JobsStore(t.db)
+		const getJobById = vi
+			.fn(jobs.getJobById)
+			.mockImplementationOnce(async (key) => {
+				const target = { db: t.db, orgId: t.orgId, id: activation.id, now }
+				if (change === 'off') {
+					await disableEnablement(target)
+				} else {
+					await pauseEnablement({ ...target, pause: { reason: 'org_access' } })
+					await resumeEnablement(target)
+				}
+				return await jobs.getJobById(key)
+			})
+		const syncAlarm = vi.fn()
+		t.env.JOBS = { ...jobs, getJobById, syncAlarm } as unknown as Env['JOBS']
+		await expect(t.enable('owner')).rejects.toThrow(
+			'changed before its job could be turned on',
+		)
+		expect(getJobById).toHaveBeenCalledOnce()
+		expect(await t.readJob()).toMatchObject({
+			enabled: false,
+			nextRunAt: staleNextRunAt,
+		})
+		expect(syncAlarm).not.toHaveBeenCalled()
+		expect(await listToggleAudit({ env: t.env, orgId: t.orgId })).toEqual([])
+	},
+)
+
+test('a delayed enablement cannot replace a newer schedule or lose a running claim', async () => {
+	const t = await setup()
+	const jobs = createD1JobsStore(t.db)
+	const key = { userId: t.orgId, jobId: t.jobId }
+	const getJobById = vi.fn(jobs.getJobById).mockImplementationOnce(async () => {
+		const off = await jobs.getJobById(key)
+		if (!off) throw new Error('Expected the disabled job')
+		// Return the disabled snapshot after another request enabled and claimed
+		// the updated job. The competing edit has the same millisecond timestamp.
+		await jobs.updateJobIfCurrent({
+			expected: off,
+			userId: t.orgId,
+			job: {
+				...off.record,
+				enabled: true,
+				schedule: { type: 'interval', every: '2h' },
+				nextRunAt: now,
+				params: { edited: true },
+			},
+			callerContextJson: '{"revision":2}',
+		})
+		expect(
+			await jobs.claimJob({
+				...key,
+				nowMs: Date.parse(now),
+				claimToken: 'winning-claim',
+			}),
+		).not.toBeNull()
+		return off
+	})
+	const syncAlarm = vi.fn(async () => ({
+		ok: true,
+		userId: t.orgId,
+		nextRunAt: now,
+	}))
+	const env = {
+		...t.env,
+		JOBS: { ...jobs, getJobById, syncAlarm } as unknown as Env['JOBS'],
+	}
+	await expect(
+		armJobForEnablement({
+			env,
+			orgId: t.orgId,
+			jobId: t.jobId,
+			enablement: await t.insertOwnerEnablement(),
+		}),
+	).resolves.toBe('already_on')
+	expect(await jobs.getJobById(key)).toMatchObject({
+		claim_token: 'winning-claim',
+		claimed_scheduled_for: now,
+		callerContextJson: '{"revision":2}',
+		record: {
+			enabled: true,
+			schedule: { type: 'interval', every: '2h' },
+			nextRunAt: now,
+			params: { edited: true },
+		},
+	})
+	expect(
+		await jobs.renewClaimedJob({
+			...key,
+			claimToken: 'winning-claim',
+			nowMs: Date.parse(now) + 1,
+		}),
+	).toBe(true)
+	expect(syncAlarm).toHaveBeenCalledOnce()
+	expect(await listToggleAudit({ env, orgId: t.orgId })).toEqual([])
+})
+
+test('a delayed enablement does not retry over a newer explicit pause', async () => {
+	const t = await setup()
+	const jobs = createD1JobsStore(t.db)
+	const getJobById = vi
+		.fn(jobs.getJobById)
+		.mockImplementationOnce(async (key) => {
+			const off = await jobs.getJobById(key)
+			if (!off) throw new Error('Expected the disabled job')
+			await jobs.updateJobIfCurrent({
+				expected: off,
+				userId: t.orgId,
+				job: { ...off.record, disabledReason: 'Paused during maintenance.' },
+				callerContextJson: '{"revision":2}',
+			})
+			return off
+		})
+	const syncAlarm = vi.fn()
+	const env = {
+		...t.env,
+		JOBS: { ...jobs, getJobById, syncAlarm } as unknown as Env['JOBS'],
+	}
+	await expect(
+		armJobForEnablement({
+			env,
+			orgId: t.orgId,
+			jobId: t.jobId,
+			enablement: await t.insertOwnerEnablement(),
+		}),
+	).rejects.toThrow('changed while it was being turned on')
+	expect(await t.readJob()).toMatchObject({
+		enabled: false,
+		disabledReason: 'Paused during maintenance.',
+		nextRunAt: staleNextRunAt,
+	})
+	expect(syncAlarm).not.toHaveBeenCalled()
+	expect(await listToggleAudit({ env, orgId: t.orgId })).toEqual([])
+})
+
+test('a delayed enablement that reaches the jobs worker at expiry leaves the job off', async () => {
+	const expiresAt = '2026-10-11T00:00:01.000Z'
+	const t = await setup({ expiresAt })
+	const jobs = createD1JobsStore(t.db)
+	const arm = vi
+		.fn(jobs.armJobForEnablement)
+		.mockImplementationOnce(async (input) => {
+			vi.setSystemTime(expiresAt)
+			return jobs.armJobForEnablement(input)
+		})
+	const syncAlarm = vi.fn()
+	const env = {
+		...t.env,
+		JOBS: {
+			...jobs,
+			armJobForEnablement: arm,
+			syncAlarm,
+		} as unknown as Env['JOBS'],
+	}
+	await expect(
+		armJobForEnablement({
+			env,
+			orgId: t.orgId,
+			jobId: t.jobId,
+			enablement: await t.insertOwnerEnablement(),
+		}),
+	).resolves.toBe('expired')
+	expect(arm).toHaveBeenCalledOnce()
+	expect(await t.readJob()).toMatchObject({
+		enabled: false,
+		nextRunAt: staleNextRunAt,
+	})
+	expect(syncAlarm).not.toHaveBeenCalled()
+	expect(await listToggleAudit({ env, orgId: t.orgId })).toEqual([])
 })
 
 test('re-enabling an enablement that is already on still turns its disabled job on', async () => {

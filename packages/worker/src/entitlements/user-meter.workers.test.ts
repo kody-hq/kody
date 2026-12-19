@@ -112,13 +112,16 @@ function sqliteNames(state: DurableObjectState, where: string) {
 		.map((row) => row.name)
 }
 
-function expectSchemaV16(state: DurableObjectState) {
+function expectSchemaV18(state: DurableObjectState) {
 	const version = state.storage.sql
 		.exec<{ value: number }>(
 			`SELECT value FROM user_meter_meta WHERE key = 'schema_version' LIMIT 1`,
 		)
 		.toArray()[0]
-	expect(Number(version?.value)).toBe(17)
+	expect(Number(version?.value)).toBe(18)
+	expect(
+		sqliteNames(state, "type = 'table' AND name = 'budget_spend_by_meter'"),
+	).toEqual(['budget_spend_by_meter'])
 	expect(
 		state.storage.sql
 			.exec<{ name: string }>(`PRAGMA table_info(account_write_leases)`)
@@ -157,13 +160,47 @@ function recentDailyCounterNow(): Date {
 	)
 }
 
-test('fresh UserMeter schema is v16 and warm v7 upgrades to v16 preserving leases with a grace expiry', async () => {
+test('v17 totals survive upgrade and partial replay until the first complete split', async () => {
+	const { userId, meter } = await seedFreeUser('meter-budget-upgrade')
+	const month = '2026-12'
+	const prior = await meter.replaceBudgetSpendFromLedger({
+		month,
+		users: { alice: 40_000 },
+		automation: 20_000,
+	})
+	await runInDurableObject(
+		meterStub(userId),
+		async (instance: UserMeter, state) => {
+			// Recreate the previous schema on this test object, with live spend.
+			state.storage.sql.exec(`
+			DROP TABLE budget_spend_by_meter;
+			UPDATE user_meter_meta SET value = 17 WHERE key = 'schema_version';
+		`)
+			const proto = Object.getPrototypeOf(instance) as {
+				initializeSchema: () => void
+			}
+			proto.initializeSchema.call(instance)
+			expectSchemaV18(state)
+		},
+	)
+	expect(await meter.getBudgetSpend({ month })).toEqual(prior)
+	const days = { users: { alice: 4_000 }, automation: 4_000 }
+	const split = { month, ...days, byMeter: { unique_worker_days: days } }
+	expect(await meter.recomputeBudgetSpend(split)).toEqual(prior)
+	expect(await meter.replaceBudgetSpendFromLedger(split)).toEqual({
+		month,
+		users: days.users,
+		automationMicroUsd: days.automation,
+	})
+})
+
+test('fresh UserMeter schema is v18 and warm v7 upgrades to v18 preserving leases with a grace expiry', async () => {
 	const fresh = await seedFreeUser('meter-schema-v12-fresh')
 	await runInDurableObject(
 		meterStub(fresh.userId),
 		async (instance: UserMeter, state) => {
 			expect(instance).toBeInstanceOf(UserMeter)
-			expectSchemaV16(state)
+			expectSchemaV18(state)
 		},
 	)
 
@@ -210,7 +247,7 @@ test('fresh UserMeter schema is v16 and warm v7 upgrades to v16 preserving lease
 			}
 			proto.initializeSchema.call(instance)
 
-			expectSchemaV16(state)
+			expectSchemaV18(state)
 			expect(
 				state.storage.sql
 					.exec(

@@ -227,6 +227,10 @@ test('connected agents API lists unique inbound clients and revokes every grant 
 			kind: 'cursor',
 			connectedAt: '2023-11-14T22:13:20.000Z',
 			lastUsedAt: '2026-03-20T12:00:00.000Z',
+			grantScopes: [
+				{ mode: 'single', orgId: userOneSession.stableUserId, profileId: null },
+				{ mode: 'single', orgId: userOneSession.stableUserId, profileId: null },
+			],
 		},
 		{
 			clientId: 'https://chatgpt.com/oauth/vG3/client.json',
@@ -235,6 +239,9 @@ test('connected agents API lists unique inbound clients and revokes every grant 
 			kind: 'chatgpt',
 			connectedAt: '2023-11-14T22:16:40.000Z',
 			lastUsedAt: '2026-03-10T12:00:00.000Z',
+			grantScopes: [
+				{ mode: 'single', orgId: userOneSession.stableUserId, profileId: null },
+			],
 		},
 	])
 
@@ -318,7 +325,7 @@ test('connected agents API on a team org lists and revokes only agents approved 
 			clientId: 'client-b',
 			scope: ['profile'],
 			createdAt: 1_700_000_200,
-			metadata: { orgId: personId },
+			metadata: { orgAccess: { mode: 'all' }, homeOrgId: personId },
 		},
 	]
 	const helpers = {
@@ -337,10 +344,26 @@ test('connected agents API on a team org lists and revokes only agents approved 
 			email: userOneSession.email,
 			emailVerified: true,
 			mcpUser: { userId: personId },
-			request: { org: { id: orgId, slug: 'acme' } },
+			request: {
+				org: { id: orgId, slug: orgId === teamOrgId ? 'acme' : 'one' },
+			},
 		})
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
+	sqlite
+		.prepare(
+			`INSERT INTO orgs (id, slug, display_name, created_at, updated_at)
+			 VALUES
+				(?, 'acme', 'Acme', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+				(?, 'one', 'One', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		)
+		.run(teamOrgId, personId)
+	sqlite
+		.prepare(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, ?, 'owner', CURRENT_TIMESTAMP), (?, ?, 'owner', CURRENT_TIMESTAMP)`,
+		)
+		.run(teamOrgId, personId, personId, personId)
 	sqlite
 		.prepare(
 			`INSERT INTO mcp_event_subscriptions (
@@ -376,6 +399,10 @@ test('connected agents API on a team org lists and revokes only agents approved 
 	const team = await call()
 	expect(team.status).toBe(200)
 	expect(team.body.agents).toEqual([
+		expect.objectContaining({
+			clientId: 'client-b',
+			grantIds: ['grant-chatgpt'],
+		}),
 		expect.objectContaining({ clientId: 'client-a', grantIds: ['grant-team'] }),
 	])
 
@@ -411,14 +438,24 @@ test('connected agents API on a team org lists and revokes only agents approved 
 	expect(helpers.revokeGrant).toHaveBeenCalledTimes(1)
 	expect(helpers.revokeGrant).toHaveBeenCalledWith('grant-team', personId)
 	expect(revoked.body).toEqual({ ok: true })
-	expect((await call()).body.agents).toEqual([])
-	// The stale team subscription is also cleaned up when the grant is already gone.
+	expect((await call()).body.agents).toEqual([
+		expect.objectContaining({
+			clientId: 'client-b',
+			grantIds: ['grant-chatgpt'],
+		}),
+	])
 	expect(
 		sqlite
 			.prepare(`SELECT id FROM mcp_event_subscriptions ORDER BY id`)
 			.all()
 			.map((row) => row['id']),
-	).toEqual(['sub_a', 'sub_other_client', 'sub_other_person', 'sub_other_team'])
+	).toEqual([
+		'sub_a',
+		'sub_other_client',
+		'sub_other_person',
+		'sub_other_team',
+		'sub_retry',
+	])
 
 	signInTo(personId)
 	const personal = await call()
@@ -430,7 +467,7 @@ test('connected agents API on a team org lists and revokes only agents approved 
 	expect(helpers.revokeGrant).toHaveBeenCalledTimes(1)
 })
 
-test('disconnecting the last grant in a team cleans up personal subscriptions, including on retry', async () => {
+test('disconnecting the last grant in a team cleans up personal subscriptions only on success', async () => {
 	setAuthSessionSecret(testCookieSecret)
 	const personId = userOneSession.stableUserId
 	const teamOrgId = 'org-acme'
@@ -499,7 +536,7 @@ test('disconnecting the last grant in a team cleans up personal subscriptions, i
 
 	insertSubscription.run('personal', personId, clientId, null)
 	expect(await disconnect(teamOrgId)).toBe(404)
-	expect(subscriptionIds()).toEqual(['other-person'])
+	expect(subscriptionIds()).toEqual(['other-person', 'personal'])
 	expect(helpers.revokeGrant.mock.calls).toEqual([
 		[personId, personId],
 		[teamOrgId, personId],

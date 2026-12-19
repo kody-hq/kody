@@ -53,13 +53,13 @@ import {
 	type ExecutionContextShareGrant,
 	type ExecutionContextShellUse,
 	auditEventLabel,
-	canOptIntoContext,
 	chainEntryInputs,
 	chainHasCloud,
 	chainIsFull,
 	chainPosition,
 	commandAuditSummary,
 	contextDisplayStatus,
+	contextOptInControl,
 	daemonRunsAsLabel,
 	displayStatusLabel,
 	durationLabel,
@@ -1306,7 +1306,11 @@ function OptInControls(props: {
 		})
 	}
 
-	const optedIn = context.optedIn && !leftLocally
+	const control = contextOptInControl(context, {
+		leftLocally,
+		undoPending: !!undoable.pending,
+	})
+	if (control.leftLocally !== leftLocally) setLeftLocally(control.leftLocally)
 	return (
 		<section css={sectionCss} aria-label="Your access">
 			{error ? (
@@ -1314,7 +1318,7 @@ function OptInControls(props: {
 					{error}
 				</AccountManagementMessage>
 			) : null}
-			{optedIn ? (
+			{control.kind === 'opted-in' ? (
 				<div
 					css={{
 						display: 'flex',
@@ -1354,11 +1358,11 @@ function OptInControls(props: {
 						</Button>
 					)}
 				</div>
-			) : leftLocally && context.optedIn && !undoable.pending ? (
+			) : control.kind === 'leaving' ? (
 				<p css={mutedCss} role="status">
 					Leaving {context.name}…
 				</p>
-			) : canOptIntoContext({ ...context, optedIn }) ? (
+			) : control.kind === 'opt-in' ? (
 				<div>
 					<Button
 						type="button"

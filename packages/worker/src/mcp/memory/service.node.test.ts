@@ -62,6 +62,71 @@ function createMemoryTestDb() {
 				bind(...params: Array<unknown>) {
 					return {
 						async first<T>() {
+							if (
+								normalizedQuery.startsWith('update mcp_memories set category =')
+							) {
+								const [
+									category,
+									status,
+									subject,
+									summary,
+									details,
+									tagsJson,
+									sourceUrisJson,
+									dedupeKey,
+									updatedAt,
+									userId,
+									memoryId,
+								] = params as Array<string | null>
+								const existing = memories.get(String(memoryId))
+								if (
+									!existing ||
+									existing.user_id !== userId ||
+									existing.deleted_at !== null
+								) {
+									return null
+								}
+								memories.set(String(memoryId), {
+									...existing,
+									category: category == null ? null : String(category),
+									status: String(status) as McpMemoryRow['status'],
+									subject: String(subject),
+									summary: String(summary),
+									details: String(details ?? ''),
+									tags_json: String(tagsJson ?? '[]'),
+									source_uris_json: String(sourceUrisJson ?? '[]'),
+									dedupe_key: dedupeKey == null ? null : String(dedupeKey),
+									updated_at: String(updatedAt),
+								})
+								return { ...memories.get(String(memoryId)) } as T
+							}
+							if (
+								normalizedQuery.startsWith(
+									"update mcp_memories set status = 'deleted'",
+								)
+							) {
+								const [deletedAt, updatedAt, userId, memoryId] = params as [
+									string,
+									string,
+									string,
+									string,
+								]
+								const existing = memories.get(memoryId)
+								if (
+									!existing ||
+									existing.user_id !== userId ||
+									existing.deleted_at !== null
+								)
+									return null
+								const deleted = {
+									...existing,
+									status: 'deleted' as const,
+									deleted_at: deletedAt,
+									updated_at: updatedAt,
+								}
+								memories.set(memoryId, deleted)
+								return deleted as T
+							}
 							if (writeLeaseDb.supportsDeletingAtQuery(query)) {
 								return writeLeaseDb.deletingAtFirstResult() as T
 							}
@@ -197,48 +262,7 @@ function createMemoryTestDb() {
 								return { meta: { changes: 1 } }
 							}
 							if (normalizedQuery.startsWith('update mcp_memories set')) {
-								if (normalizedQuery.includes('where user_id = ? and id = ?')) {
-									const [
-										category,
-										status,
-										subject,
-										summary,
-										details,
-										tagsJson,
-										sourceUrisJson,
-										dedupeKey,
-										lastAccessedAt,
-										deletedAt,
-										updatedAt,
-										userId,
-										memoryId,
-									] = params as Array<string | null>
-									const existing = memories.get(String(memoryId))
-									if (!existing || existing.user_id !== userId) {
-										return { meta: { changes: 0 } }
-									}
-									memories.set(String(memoryId), {
-										...existing,
-										category: category == null ? null : String(category),
-										status: String(status) as McpMemoryRow['status'],
-										subject: String(subject),
-										summary: String(summary),
-										details: String(details ?? ''),
-										tags_json: String(tagsJson ?? '[]'),
-										source_uris_json: String(sourceUrisJson ?? '[]'),
-										dedupe_key: dedupeKey == null ? null : String(dedupeKey),
-										last_accessed_at:
-											lastAccessedAt == null ? null : String(lastAccessedAt),
-										deleted_at: deletedAt == null ? null : String(deletedAt),
-										updated_at: String(updatedAt),
-									})
-									return { meta: { changes: 1 } }
-								}
-								if (
-									normalizedQuery.includes(
-										'set last_accessed_at = ?, updated_at = updated_at',
-									)
-								) {
+								if (normalizedQuery.includes('set last_accessed_at = ?1')) {
 									const [lastAccessedAt, userId, ...memoryIds] = params as [
 										string,
 										string,

@@ -20,6 +20,7 @@ import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { dst, pkgA, seed, src } from '#worker/test-support/org-transfer.ts'
 import { reviewFilesInventory } from '#worker/org-transfer/files-inventory.ts'
 import { runScheduledLane } from '#worker/scheduled/scheduled-lanes.ts'
+import { sweepOrgTransferStaging } from '#worker/org-transfer/staging-janitor.ts'
 import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
 import { stageOrgTransferArtifacts } from './release-cutover.ts'
 import type { TransferReleaseReview } from './release-plan.ts'
@@ -68,6 +69,13 @@ vi.mock('#worker/identity/permissions-db.ts', () => ({
 vi.mock('#worker/org-transfer/files-inventory.ts', () => ({
 	reviewFilesInventory: vi.fn(),
 }))
+vi.mock(
+	import('#worker/repo/published-source-sync.ts'),
+	async (importOriginal) => ({
+		...(await importOriginal()),
+		reconcileStagedPackageTransferBranch: async () => 'fast_forwarded' as const,
+	}),
+)
 const { listJobsForUser } = vi.hoisted(() => ({
 	listJobsForUser: vi.fn<() => Promise<Array<unknown>>>(async () => []),
 }))
@@ -401,6 +409,124 @@ function cachingStep() {
 	} as WorkflowStep
 	return { step, steps }
 }
+
+test('exhausted cleanup preserves the committed result and reconciles pending branches before the janitor runs', async () => {
+	const { db, sqlite } = await seed()
+	sqlite
+		.prepare(
+			"INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, 'person-brad', 'owner', CURRENT_TIMESTAMP)",
+		)
+		.run(src)
+	const instanceId = 'cleanup-exhausted'
+	const env = {
+		APP_DB: db,
+		BUNDLE_ARTIFACTS_KV: createMemoryKvNamespace().kv,
+		REPO_SESSION: {},
+	} as unknown as Env
+	const plan = {
+		summary: { from: { id: src, slug: 'bradhave' } },
+		fingerprint: 'reviewed',
+		applied: false,
+		outcome: 'planned',
+		refusals: [],
+		failure: null,
+		backupKey: null,
+	} as unknown as Awaited<ReturnType<typeof runPackageTransfer>>
+	vi.mocked(runPackageTransfer)
+		.mockResolvedValueOnce(plan)
+		.mockImplementationOnce(async ({ storageApply }) => {
+			if (storageApply?.phase !== 'stage') throw new Error('Expected staging')
+			await storageApply.start({
+				from: src,
+				to: dst,
+				fingerprint: plan.fingerprint,
+				storageIds: [],
+			})
+			return plan
+		})
+		.mockImplementationOnce(async ({ storageApply }) => {
+			if (storageApply?.phase !== 'commit') throw new Error('Expected commit')
+			await storageApply.verify()
+			await db.batch([
+				...storageApply.statements(),
+				db
+					.prepare(`INSERT INTO package_transfers
+					(id, from_org_id, to_org_id, actor_user_id, package_ids_json, redirects_json,
+					 fingerprint, backup_key, created_at)
+					VALUES (?, ?, ?, 'person-brad', ?, '[]', 'reviewed', 'backup', CURRENT_TIMESTAMP)`)
+					.bind(instanceId, src, dst, JSON.stringify([pkgA])),
+				db
+					.prepare(`INSERT INTO package_transfer_staged_releases
+					(repo_id, ref, source_id, branch, old_commit, staged_commit, expires_at, transfer_id, state)
+					VALUES ('repo', 'ref', 'src-alpha', 'main', 'old', 'new', ?, ?, 'pending')`)
+					.bind(Date.now() + 60_000, instanceId),
+			])
+			return {
+				...plan,
+				applied: true,
+				outcome: 'applied',
+				backupKey: 'backup',
+				postCommitWarnings: [
+					{ code: 'post_commit_step_failed', message: 'Earlier warning' },
+				],
+				mcpConnections: [],
+			}
+		})
+	const step = {
+		do: async (
+			name: string,
+			_config: unknown,
+			work: () => Promise<unknown>,
+		) => {
+			if (name === 'finish staged storage')
+				throw new Error('Cleanup retries exhausted')
+			return work()
+		},
+	} as WorkflowStep
+	const result = await runOrgTransferApply({
+		env,
+		instanceId,
+		step,
+		payload: {
+			fromOrgId: src,
+			toOrgId: dst,
+			actor: { userId: 'person-brad', username: null },
+			baseUrl: 'https://example.test',
+			expectedFingerprint: 'reviewed',
+			packageIds: [pkgA],
+			credentialIds: [],
+		},
+	})
+	expect(result).toMatchObject({
+		outcome: 'applied',
+		applied: true,
+		backup_key: 'backup',
+		post_commit_warnings: [
+			{ message: 'Earlier warning' },
+			{
+				code: 'post_commit_step_failed',
+				message: expect.stringContaining('cleanup'),
+			},
+		],
+	})
+	expect(
+		sqlite
+			.prepare(
+				'SELECT state FROM package_transfer_staged_releases WHERE transfer_id = ?',
+			)
+			.get(instanceId),
+	).toEqual({ state: 'reconciled' })
+	const journal = () =>
+		sqlite
+			.prepare(
+				'SELECT state, cleaned_at_ms FROM org_transfer_staging WHERE transfer_id = ?',
+			)
+			.get(instanceId)
+	expect(journal()).toEqual({ state: 'committed', cleaned_at_ms: null })
+	const now = Date.now()
+	await sweepOrgTransferStaging(env, now)
+	expect(journal()).toEqual({ state: 'committed', cleaned_at_ms: now })
+})
 
 test.each([1, 2])(
 	'cleans artifacts after a refused apply (successful artifact checkpoint attempt %i)',
@@ -834,7 +960,17 @@ test('apply scans beyond 4000 staying packages without widening credential pages
 	expect(steps.has('apply')).toBe(false)
 })
 
-test('apply with a completed dry-run job does not repeat the plan before scanning', async () => {
+test('apply with a completed dry run and a disabled job with an expired claim proceeds to the scan', async () => {
+	const expiredAt = '2026-10-05T00:00:00.000Z'
+	listJobsForUser.mockResolvedValueOnce([
+		{
+			id: 'fixture-job',
+			record: { sourceId: 'moving-source' },
+			enabled: 0,
+			claim_token: 'lost-claim',
+			lease_expires_at: expiredAt,
+		},
+	])
 	const blocker = {
 		code: 'credential_used_in_source',
 		message: 'A staying package uses the credential.',
@@ -855,44 +991,54 @@ test('apply with a completed dry-run job does not repeat the plan before scannin
 			},
 			step,
 			transfer,
+			nowMs: () => Date.parse(expiredAt),
 		}),
 	).toMatchObject({ outcome: 'refused', refusals: [blocker] })
 	expect(steps.has('apply')).toBe(false)
 	expect(transfer).not.toHaveBeenCalled()
 })
 
-test('a running moving-package job refuses before the credential scan', async () => {
-	listJobsForUser.mockResolvedValueOnce([
-		{
-			id: 'fixture-job',
-			record: { sourceId: 'moving-source' },
-			claim_token: 'fixture-claim',
-		},
-	])
-	const { step, steps } = cachingStep()
-	const transfer = vi.fn<typeof runPackageTransfer>()
-	expect(
-		await runOrgTransferApply({
-			env: ownedEnv(),
-			instanceId: 'job',
-			payload: {
-				...combinedDryRun().payload,
-				expectedFingerprint: 'combined',
-				dryRunJobId: 'completed',
+test.each([
+	{ claim_token: 'fixture-claim' },
+	{ claim_token: 'lost-claim', lease_expires_at: '2026-10-05T00:00:00.000Z' },
+	{ claim_token: null, retry_scheduled_for: '2026-10-05T00:00:00.000Z' },
+])(
+	'an unsettled runnable job refuses before the credential scan (%j)',
+	async (pending) => {
+		listJobsForUser.mockResolvedValueOnce([
+			{
+				id: 'fixture-job',
+				record: { sourceId: 'moving-source' },
+				enabled: 1,
+				...pending,
 			},
-			step,
-			transfer,
-		}),
-	).toMatchObject({
-		outcome: 'refused',
-		refusals: [
-			{ code: 'job_running', message: 'Job fixture-job is running; retry.' },
-		],
-		scan: { pages: 0 },
-	})
-	expect([...steps.keys()]).toEqual(['plan'])
-	expect(transfer).not.toHaveBeenCalled()
-})
+		])
+		const { step, steps } = cachingStep()
+		const transfer = vi.fn<typeof runPackageTransfer>()
+		expect(
+			await runOrgTransferApply({
+				env: ownedEnv(),
+				instanceId: 'job',
+				payload: {
+					...combinedDryRun().payload,
+					expectedFingerprint: 'combined',
+					dryRunJobId: 'completed',
+				},
+				step,
+				transfer,
+				nowMs: () => Date.parse('2026-10-05T00:10:00.000Z'),
+			}),
+		).toMatchObject({
+			outcome: 'refused',
+			refusals: [
+				{ code: 'job_running', message: 'Job fixture-job is running; retry.' },
+			],
+			scan: { pages: 0 },
+		})
+		expect([...steps.keys()]).toEqual(['plan'])
+		expect(transfer).not.toHaveBeenCalled()
+	},
+)
 
 test.each([13, 103])(
 	'apply rechecks %i staying packages with one metadata page in flight',

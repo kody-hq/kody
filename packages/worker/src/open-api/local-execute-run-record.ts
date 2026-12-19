@@ -57,7 +57,7 @@ function requireLocalCaller(
 	// Context runs already have a hosted run record; a second one would double count.
 	if (principal.kind === 'execution-context-run') {
 		throw invalidRequest(
-			'Execution-context runs already record their run. Only kody execute --local reports here.',
+			'Execution-context runs already record their run. Only local CLI runs report here.',
 		)
 	}
 	return requireMcpRequest(ctx.callerContext).org.id
@@ -77,9 +77,9 @@ export const localExecuteRunRecordOperationDefinitions: Record<
 	NativeApiOperationDefinition
 > = {
 	localExecuteRunBegin: {
-		summary: 'Begin the run record for kody execute --local',
+		summary: 'Begin the run record for local CLI execute',
 		description:
-			'Start a running `execute` run record that ran on the caller machine (`ranOn.kind` `local`), so `kody execute --local` shows on Overview and Activity. Finish it with `localExecuteRunFinish`. Requires `org:execute` and a scoped API token or CLI MCP OAuth bearer.',
+			'Start a running `execute` run record that ran on the caller machine (`ranOn.kind` `local`), so local CLI runs show on Overview and Activity. Finish it with `localExecuteRunFinish`. Requires `org:execute` and a scoped API token or CLI MCP OAuth bearer.',
 		inputSchema: localExecuteRunBeginInputSchema,
 		outputSchema: localExecuteRunBeginOutputSchema,
 		readOnly: false,
@@ -107,9 +107,9 @@ export const localExecuteRunRecordOperationDefinitions: Record<
 		},
 	},
 	localExecuteRunFinish: {
-		summary: 'Finish the run record for kody execute --local',
+		summary: 'Finish the run record for local CLI execute',
 		description:
-			'Finish a running `kody execute --local` run record started by `localExecuteRunBegin` as `success` or `error`. Only local runs that are still running can be finished. Requires `org:execute` and a scoped API token or CLI MCP OAuth bearer.',
+			'Finish a running local CLI execute record started by `localExecuteRunBegin` as `success` or `error`. Only local runs that are still running can be finished. Requires `org:execute` and a scoped API token or CLI MCP OAuth bearer.',
 		inputSchema: localExecuteRunFinishInputSchema,
 		outputSchema: localExecuteRunFinishOutputSchema,
 		readOnly: false,

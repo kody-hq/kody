@@ -1860,7 +1860,7 @@ function buildTransportBudgetFollowResponse(input: {
 	const limit =
 		input.detachedWorkLimitMs === undefined
 			? ''
-			: ` It has about ${String(Math.round(input.detachedWorkLimitMs / 1000))}s more before it stops with a timeout. Longer work belongs in a workflow or execute --local.`
+			: ` It has about ${String(Math.round(input.detachedWorkLimitMs / 1000))}s more before it stops with a timeout. Longer work belongs in a workflow or local CLI execute.`
 	const contextName = runningContextName(input.executionContext)
 	const text = contextName
 		? `${base}${limit} To stop it, call executionContextRunCancel with id "${contextName}" and that run_id.`
@@ -2119,7 +2119,7 @@ async function resolveComputeIncludeHeadsUp(input: {
 			input.callerContext.baseUrl,
 		).toString()
 		const text = formatComputeIncludeHeadsUp({
-			used: usage.uniqueWorkerDays,
+			used: usage.unique_worker_days,
 			include: monthlyIncludeForPreferLocalNudge(entitlement, now),
 			creditWallet: entitlement.creditWallet,
 			usageUrl,
@@ -2187,7 +2187,7 @@ async function resolvePreferLocalExecuteNudges(input: {
 				stableUserId: ownerId,
 				month: preferLocalNudgeMonthKey(now),
 			})
-			monthlyUniqueWorkerDays = usage.uniqueWorkerDays
+			monthlyUniqueWorkerDays = usage.unique_worker_days
 			monthlyInclude = monthlyIncludeForPreferLocalNudge(entitlement, now)
 		} catch (error: unknown) {
 			console.warn('prefer-local-execute-nudge-monthly-read-failed', error)

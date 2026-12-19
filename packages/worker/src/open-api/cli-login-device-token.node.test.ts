@@ -4,6 +4,7 @@ import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
 test('POST /v1/tokens/device mints a kody_at_ token from CLI OAuth', async () => {
 	const api = await createOpenApiTestHarness({
 		oauthAccessToken: 'oauth-cli-login',
+		oauthOrgAccess: { mode: 'all' },
 	})
 	const minted = await api.call('POST', '/v1/tokens/device', {
 		token: 'oauth-cli-login',
@@ -19,6 +20,33 @@ test('POST /v1/tokens/device mints a kody_at_ token from CLI OAuth', async () =>
 	expect(minted.body['scopes']).toEqual(
 		expect.arrayContaining(['org:execute', 'search:read']),
 	)
+})
+
+test('POST /v1/tokens/device keeps a legacy single grant org-bound', async () => {
+	const api = await createOpenApiTestHarness({
+		oauthAccessToken: 'oauth-cli-login',
+	})
+	const minted = await api.call('POST', '/v1/tokens/device', {
+		token: 'oauth-cli-login',
+		body: { lifetime: 'short', name: 'kody-cli' },
+	})
+	expect(minted).toMatchObject({
+		status: 200,
+		body: { org_binding: 'org' },
+	})
+})
+
+test('POST /v1/tokens/device refuses to widen selected access to a user-owned token', async () => {
+	const api = await createOpenApiTestHarness({
+		oauthAccessToken: 'oauth-cli-login',
+		oauthOrgAccess: { mode: 'selected', orgIds: ['another-org'] },
+	})
+	const minted = await api.call('POST', '/v1/tokens/device', {
+		token: 'oauth-cli-login',
+		body: { lifetime: 'short', name: 'kody-cli' },
+	})
+	expect(minted.status).toBe(400)
+	expect(minted.body.error?.code).toBe('invalid_request')
 })
 
 test('POST /v1/tokens/device rejects a kody_at_ bearer', async () => {

@@ -216,7 +216,13 @@ export async function runScheduledLane(input: {
 		case 'package_preview_purge':
 			return purgePackagePreviews(input.env, input.scheduledAt)
 		case 'usage_aggregation': {
-			const result = await aggregateUsageRollups(input.env, input.scheduledAt)
+			// The lane lease keeps other sweeps from replacing the D1 totals
+			// before settlement reads them alongside this sample's budget split.
+			// Keep member identities out of the lane result.
+			const { budgetUnitsByOrg, ...result } = await aggregateUsageRollups(
+				input.env,
+				input.scheduledAt,
+			)
 			try {
 				await aggregateCreditAttributionDaily(input.env, input.scheduledAt)
 			} catch (error) {
@@ -295,6 +301,7 @@ export async function runScheduledLane(input: {
 				creditDebits = await runCreditDebits({
 					env: input.env,
 					now: input.scheduledAt,
+					budgetUnitsByOrg,
 				})
 			} catch (error) {
 				console.warn('credit-debits-lane-failed', error)

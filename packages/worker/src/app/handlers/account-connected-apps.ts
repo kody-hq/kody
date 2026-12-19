@@ -116,7 +116,7 @@ export async function loadConnectedAppAgents({ env, user }: ConnectedAppsRead) {
 			loadInboundMcpConnectionState(
 				helpers,
 				brandPersonKeyedOwner(user.mcpUser.userId),
-				{ env },
+				{ env, profileDb: env.APP_DB },
 			),
 		)
 		.catch((error: unknown): InboundMcpConnectionState => {
@@ -130,6 +130,9 @@ export async function loadConnectedAppAgents({ env, user }: ConnectedAppsRead) {
 			kind: agent.kind,
 			connectedAt: agent.connectedAt,
 			lastUsedAt: agent.lastUsedAt,
+			...(agent.profileBindings
+				? { profileBindings: agent.profileBindings }
+				: {}),
 		})),
 		agentsUnavailable: agentState.listingFailed === true,
 	}

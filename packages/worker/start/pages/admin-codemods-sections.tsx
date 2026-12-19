@@ -13,7 +13,10 @@ import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { css } from '@emotion/react'
 import type { ButtonHTMLAttributes } from 'react'
 import { formatNullableTimestamp } from '../components/local-timestamp.tsx'
-import { AccountManagementPanel } from './account-management-components.tsx'
+import {
+	AccountManagementMessage,
+	AccountManagementPanel,
+} from './account-management-components.tsx'
 import {
 	RecordTable,
 	recordBodyCss,
@@ -132,11 +135,13 @@ export function renderRegisteredCodemodsPanel(
 	)
 }
 export function RunHistoryPanel(input: {
+	refreshFailed?: boolean
 	runs: Array<AdminCodemodRunListItem>
 	selectedHistoryRunId: string | null
 	historyRun: AdminCodemodRunListItem | null
 	historyItems: Array<AdminCodemodRunItemListItem>
 	historyLoading: boolean
+	historyError: string | null
 	historyNextAfterId: string | null
 	canMutate: boolean
 	isRevertConfirmActive: (runId: string) => boolean
@@ -151,6 +156,7 @@ export function RunHistoryPanel(input: {
 		historyRun,
 		historyItems,
 		historyLoading,
+		historyError,
 		historyNextAfterId,
 		canMutate,
 	} = input
@@ -159,10 +165,17 @@ export function RunHistoryPanel(input: {
 			title="Run history"
 			description="Recent fleet and filtered package codemod runs."
 		>
+			{input.refreshFailed ? (
+				<AccountManagementMessage tone="error">
+					Run history may be out of date. Reload before retrying.
+				</AccountManagementMessage>
+			) : null}
 			{runs.length === 0 ? (
-				<p css={{ margin: 0, color: colors.textMuted }}>
-					No runs recorded yet.
-				</p>
+				input.refreshFailed ? null : (
+					<p css={{ margin: 0, color: colors.textMuted }}>
+						No runs recorded yet.
+					</p>
+				)
 			) : (
 				<RecordTable
 					mode="expand"
@@ -182,7 +195,10 @@ export function RunHistoryPanel(input: {
 						const revertConfirmActive = input.isRevertConfirmActive(run.id)
 						// Abandoned and failed apply runs can hold applied items
 						// too; only an actively-paging run is off limits for revert.
-						const canRevert = run.mode === 'apply' && run.status !== 'running'
+						const canRevert =
+							!input.refreshFailed &&
+							run.mode === 'apply' &&
+							run.status !== 'running'
 						return {
 							id: run.id,
 							cells: {
@@ -267,12 +283,17 @@ export function RunHistoryPanel(input: {
 								{historyLoading && historyItems.length === 0 ? (
 									<LoadingIndicator label="Loading items…" />
 								) : null}
+								{historyError ? (
+									<AccountManagementMessage tone="error">
+										{historyError}
+									</AccountManagementMessage>
+								) : null}
 								{historyItems.length > 0 ? (
 									renderCodemodItemsTable({
 										ariaLabel: 'Run items',
 										items: historyItems,
 									})
-								) : !historyLoading ? (
+								) : !historyLoading && !historyError ? (
 									<p
 										css={{
 											margin: 0,

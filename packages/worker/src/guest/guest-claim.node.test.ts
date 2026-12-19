@@ -186,10 +186,19 @@ test('racing in-place claims only convert the guest and schedule one welcome ema
 		code: 'already_claimed',
 		message: 'This guest account was already claimed.',
 	})
+	// Only the winner reached conversion. Recording its newsletter choice
+	// uses a separate batch after the guest reservation has settled.
+	expect(batchCalls).toBe(1)
 	releaseBatches()
 
 	await expect(firstClaim).resolves.toMatchObject({ username: 'first-claimer' })
-	expect(batchCalls).toBe(1)
+	expect(
+		sqlite
+			.prepare(
+				'SELECT recipient_id FROM marketing_consent_outbox WHERE recipient_id = ?',
+			)
+			.all(created.personId),
+	).toEqual([{ recipient_id: created.personId }])
 	expect(
 		sqlite
 			.prepare('SELECT username FROM users WHERE stable_user_id = ?')

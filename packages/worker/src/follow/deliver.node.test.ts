@@ -85,20 +85,10 @@ const pending: FollowPushPending = {
 	generation: '',
 }
 
-async function seed() {
+async function seed(record = follow()) {
 	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
 	await ensureFollowTables(db)
-	await insertFollow(db, {
-		id: 'follow-1',
-		followerOrgId,
-		creatorUserId: 'user-1',
-		creatorProfileId: null,
-		targetKind: 'package',
-		targetOwnerId: 'org-owner',
-		targetId: 'pkg-1',
-		targetName: '@ada/notes',
-		createdAt: '2026-10-15T00:00:00.000Z',
-	})
+	await insertFollow(db, record)
 	return db
 }
 
@@ -263,17 +253,13 @@ test('a 429 invocation is stored on the follow and does not throw', async () => 
 })
 
 test('published event_id is opaque and idempotency keeps internal ids', async () => {
-	const db = await seed()
 	const followId = 'follow-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+	const record = follow({ id: followId, targetId: opaquePackageId })
+	const db = await seed(record)
 	const invoke = vi.fn(async () => ({ status: 200, body: {} }))
 	await deliverFollowRecords({
 		env: { APP_DB: db } as Env,
-		follows: [
-			follow({
-				id: followId,
-				targetId: opaquePackageId,
-			}),
-		],
+		follows: [record],
 		now,
 		published: {
 			previousCommit: 'old',

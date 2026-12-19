@@ -89,6 +89,7 @@ const searchArgs = [
 ]
 const executeArgs = [
 	'execute',
+	'--remote',
 	'--code',
 	'async () => 1',
 	'--token',

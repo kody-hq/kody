@@ -380,16 +380,14 @@ export async function invokeSavedPackageModule(input: {
 	// promote to completed without re-running.
 	while (claim.outcome === 'existing') {
 		let record: PackageInvocationLedgerRecord | null = claim.record
-		if (record.requestHash !== requestHash || record.status !== 'in_progress') {
-			return resolveLedgerRecord(record)
-		}
-		if (record.responseJson != null) {
-			return await promoteStagedInvocation(record)
-		}
 		const pollDeadline = Date.now() + packageInvocationPollBudgetMs
+		// An artifact failure can release a key between polls. Recheck the
+		// request before waiting on or promoting a replacement claim.
 		while (
 			record &&
+			record.requestHash === requestHash &&
 			record.status === 'in_progress' &&
+			record.responseJson == null &&
 			!canReclaim(record) &&
 			Date.now() < pollDeadline
 		) {
@@ -414,7 +412,7 @@ export async function invokeSavedPackageModule(input: {
 				idempotencyKey: input.idempotencyKey,
 			})
 		}
-		if (record.status !== 'in_progress') {
+		if (record.requestHash !== requestHash || record.status !== 'in_progress') {
 			return resolveLedgerRecord(record)
 		}
 		if (record.responseJson != null) {

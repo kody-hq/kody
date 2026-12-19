@@ -109,11 +109,11 @@ export async function updateMemory(
 		tags_json: string
 		source_uris_json: string
 		dedupe_key: string | null
-		last_accessed_at: string | null
-		deleted_at: string | null
 	},
-): Promise<boolean> {
-	const out = await db
+): Promise<McpMemoryRow | null> {
+	// Acknowledgements may have advanced last_accessed_at since the caller
+	// read this row. Only edit the content and return the stored timestamps.
+	const row = await db
 		.prepare(
 			`UPDATE mcp_memories SET
 				category = ?,
@@ -124,10 +124,9 @@ export async function updateMemory(
 				tags_json = ?,
 				source_uris_json = ?,
 				dedupe_key = ?,
-				last_accessed_at = ?,
-				deleted_at = ?,
 				updated_at = ?
-			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
+			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}
+			RETURNING *`,
 		)
 		.bind(
 			fields.category,
@@ -138,14 +137,31 @@ export async function updateMemory(
 			fields.tags_json,
 			fields.source_uris_json,
 			fields.dedupe_key,
-			fields.last_accessed_at,
-			fields.deleted_at,
 			new Date().toISOString(),
 			userId,
 			memoryId,
 		)
-		.run()
-	return (out.meta.changes ?? 0) > 0
+		.first<Record<string, unknown>>()
+	return row ? mapMemoryRow(row) : null
+}
+
+export async function softDeleteMemory(
+	db: D1Database,
+	userId: string,
+	memoryId: string,
+	at: string,
+): Promise<McpMemoryRow | null> {
+	// Keep the latest text and access history even when another write landed
+	// between the deletion request and this statement.
+	const row = await db
+		.prepare(
+			`UPDATE mcp_memories SET status = 'deleted', deleted_at = ?, updated_at = ?
+			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}
+			RETURNING *`,
+		)
+		.bind(at, at, userId, memoryId)
+		.first<Record<string, unknown>>()
+	return row ? mapMemoryRow(row) : null
 }
 
 export async function deleteMemory(
@@ -311,8 +327,9 @@ function touchMemoryAccessedAtStatement(
 	return db
 		.prepare(
 			`UPDATE mcp_memories
-			SET last_accessed_at = ?, updated_at = updated_at
-			WHERE user_id = ? AND id IN (${placeholders})${andLiveDeletedAtSql()}`,
+			SET last_accessed_at = ?1
+			WHERE user_id = ?2 AND id IN (${placeholders})${andLiveDeletedAtSql()}
+				AND (last_accessed_at IS NULL OR last_accessed_at < ?1)`,
 		)
 		.bind(timestamp, userId, ...memoryIds)
 }
@@ -337,11 +354,13 @@ export async function getConversationSuppressions(input: {
 
 const conversationSuppressionUpsertSql = `INSERT INTO mcp_memory_conversation_suppressions (
 					user_id, conversation_id, memory_id, created_at, last_seen_at, expires_at
-				) VALUES (?, ?, ?, ?, ?, ?)
+				) SELECT ?1, ?2, ?3, ?4, ?5, ?6
+				FROM mcp_memories
+				WHERE user_id = ?1 AND id = ?3${andLiveDeletedAtSql()}
 				ON CONFLICT(user_id, conversation_id, memory_id)
 				DO UPDATE SET
-					last_seen_at = excluded.last_seen_at,
-					expires_at = excluded.expires_at`
+					last_seen_at = MAX(last_seen_at, excluded.last_seen_at),
+					expires_at = MAX(expires_at, excluded.expires_at)`
 
 function conversationSuppressionUpsertStatements(input: {
 	db: D1Database

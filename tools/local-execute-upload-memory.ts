@@ -1,5 +1,5 @@
 /**
- * Synthetic large-upload memory harness for `kody execute --local`.
+ * Synthetic large-upload memory harness for `kody execute`.
  *
  * Runs a real local workerd + CLI bridge against an in-process fake Kody API
  * that plays both the gateway and a credentialed resumable-upload sink. User

@@ -28,7 +28,7 @@ import {
 	listTeamOrgsPage,
 } from './memory-personalize.ts'
 import { deleteMemoryVector } from './memory-vectorize.ts'
-import { listMemoriesByUserIdPage, updateMemory } from './repo.ts'
+import { listMemoriesByUserIdPage, softDeleteMemory } from './repo.ts'
 import type { McpMemoryRow } from './types.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
@@ -168,22 +168,11 @@ async function softDeleteTeamMemory(input: {
 		ownerId: ownerId,
 		env: input.env,
 		async write() {
-			const updated = await updateMemory(
+			const updated = await softDeleteMemory(
 				input.env.APP_DB,
 				input.orgId,
 				input.memory.id,
-				{
-					category: input.memory.category,
-					status: 'deleted',
-					subject: input.memory.subject,
-					summary: input.memory.summary,
-					details: input.memory.details,
-					tags_json: input.memory.tags_json,
-					source_uris_json: input.memory.source_uris_json,
-					dedupe_key: input.memory.dedupe_key,
-					last_accessed_at: input.memory.last_accessed_at,
-					deleted_at: now,
-				},
+				now,
 			)
 			if (!updated) return { status: 'not_updated' }
 			// One immediate retry: D1 soft-delete stands even if Vectorize fails.

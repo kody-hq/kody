@@ -99,6 +99,7 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 			{ slug: 'text-your-agent', label: 'Text your agent' },
 			{ slug: 'openmuse', label: 'OpenMuse and Kody' },
 			{ slug: 'triggers', label: 'Jobs, workflows, and webhooks' },
+			{ slug: 'credits-and-usage', label: 'Credits and usage' },
 			{ slug: 'platform-efficiency', label: 'Runtime and efficiency' },
 			{ slug: 'local-execute', label: 'Local CLI execute' },
 			{ slug: 'execution-contexts', label: 'Execution contexts' },

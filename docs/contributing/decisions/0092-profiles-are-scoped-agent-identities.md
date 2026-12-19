@@ -57,6 +57,22 @@ The flag is gone, and profiles are on for everyone. Direct profile tokens on
 `/mcp` and `asProfile` are out of scope;
 [0053](./0053-scoped-api-tokens-are-not-mcp-oauth-scopes.md) is unchanged.
 
+## Profile-bound MCP OAuth grants
+
+Browser and CLI device approvals offer active profiles that the approving person
+owns in the selected org, alongside the default full-account option. The server
+validates the active chain and stores the selected profile id in OAuth grant
+props and metadata. Refresh and access token rotation keep the binding. The CLI
+device token exchange carries it into an org-bound API token. Grants without a
+profile id continue to act as the full account in their org.
+
+An MCP OAuth request with a profile id validates the live chain before dispatch.
+Its authorization checks read live grants, without reusing a profile snapshot
+across calls. An inactive or missing chain is rejected with instructions to
+reconnect. Legacy MCP sessions compare the current grant's org, person, and
+optional profile with the stored session binding before dispatch. A different
+binding requires a new MCP session, but refresh with the same binding does not.
+
 ## Consequences
 
 - Every authorization check already goes through `checkPermission`, so profile

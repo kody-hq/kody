@@ -18,6 +18,7 @@ import {
 import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { allStorageRows } from './storage-pages.ts'
+import { scheduleFileAlarm } from './alarms.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 import { DurableObject } from 'cloudflare:workers'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -1431,11 +1432,10 @@ export class FileRoom extends DurableObject<Env> {
 		})
 	}
 	private async schedule(delayMs = 5000) {
-		const current = await this.ctx.storage.getAlarm()
-		if (current === null || current > Date.now() + delayMs) {
-			this.alarmAt = Date.now() + delayMs
-			await this.ctx.storage.setAlarm(this.alarmAt)
-		} else this.alarmAt = current
+		this.alarmAt = await scheduleFileAlarm(
+			this.ctx.storage,
+			Date.now() + delayMs,
+		)
 	}
 	private async assertSession(
 		request: RequestContext,
@@ -2398,8 +2398,7 @@ export class FileRoom extends DurableObject<Env> {
 					return false
 				await this.ctx.storage.transaction(async (tx) => {
 					await tx.put('transfer-fence', { ...fence, ownerId })
-					if ((await tx.getAlarm()) === null)
-						await tx.setAlarm(attempt.expiresAt * 1000)
+					await scheduleFileAlarm(tx, attempt.expiresAt * 1000)
 				})
 			} finally {
 				this.transferBlocked = !!(await this.ctx.storage.get('transfer-fence'))
@@ -2871,7 +2870,17 @@ export class FileRoom extends DurableObject<Env> {
 				fence,
 			)
 			if (attempt.state === 'staging') {
-				await this.ctx.storage.setAlarm(attempt.expiresAt * 1000)
+				// D1 can return a staging snapshot after this room has released
+				// the fence and scheduled normal collaboration work again.
+				await this.ctx.storage.transaction(async (tx) => {
+					const current = await tx.get<typeof fence>('transfer-fence')
+					if (
+						current?.id === fence.id &&
+						current.role === fence.role &&
+						current.ownerId === fence.ownerId
+					)
+						await scheduleFileAlarm(tx, attempt.expiresAt * 1000)
+				})
 				return
 			}
 			if (attempt.state === 'committed' && fence.role === 'source') return
@@ -2882,14 +2891,20 @@ export class FileRoom extends DurableObject<Env> {
 		for (const [key, at] of this.touched)
 			if (at < Date.now() - 60_000) this.touched.delete(key)
 		await this.serial(async () => {
-			await this.ledger.deliverNotifications(async (name) => {
-				const user = await this.env.APP_DB.prepare(
-					'SELECT stable_user_id FROM users WHERE username = ? AND deleted_at IS NULL',
-				)
-					.bind(name)
-					.first<{ stable_user_id: string }>()
-				return user?.stable_user_id ?? null
-			})
+			try {
+				const more = await this.ledger.deliverNotifications(async (name) => {
+					const user = await this.env.APP_DB.prepare(
+						'SELECT stable_user_id FROM users WHERE username = ? AND deleted_at IS NULL',
+					)
+						.bind(name)
+						.first<{ stable_user_id: string }>()
+					return user?.stable_user_id ?? null
+				})
+				if (more) await this.schedule()
+			} catch (error) {
+				reportConsumerWarning('file-room-alarm-notification-failed', { error })
+				await this.schedule()
+			}
 			const pass = createAccessPass()
 			await this.broadcastNotifications(pass)
 			const tickets = await this.ctx.storage.list<{ expiresAt: number }>({

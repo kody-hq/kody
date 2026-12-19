@@ -1,9 +1,12 @@
 import type { OrgAuditCause } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
+import { isCurrentEnablement } from '#worker/enablements/repo.ts'
+import type { EnablementRecord } from '#worker/enablements/types.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { jobsData } from './jobs-data.ts'
 import { syncJobManagerAlarm } from './manager-client.ts'
-import { computeNextRunAt, isJobExpired } from './schedule.ts'
+import { isJobExpired } from './schedule.ts'
 import {
 	automationToggleActor,
 	recordToggleAudit,
@@ -32,7 +35,7 @@ export async function armJobForEnablement(input: {
 	now?: Date
 	/** Who turned the enablement on; recorded when the job turns on. */
 	actor?: ToggleAuditActor
-	enablementId?: string | null
+	enablement: Pick<EnablementRecord, 'id' | 'revision'>
 	/** Set when a package run turned the enablement on. */
 	cause?: OrgAuditCause | null
 }): Promise<ArmJobForEnablementResult> {
@@ -42,32 +45,53 @@ export async function armJobForEnablement(input: {
 		ownerId: input.orgId,
 		env: input.env,
 		async write(): Promise<ArmJobForEnablementResult> {
-			const row = await jobsData(input.env).getJobById({
+			const jobs = jobsData(input.env)
+			const key = {
 				userId: input.orgId,
 				jobId: input.jobId,
-			})
-			if (!row) return 'missing'
+			}
+			const row = await jobs.getJobById(key)
+			if (!row || row.deleting_at != null) return 'missing'
+			// The lease or job read may have waited behind a turn-off. Check
+			// this activation after reading the job snapshot used by the CAS.
+			if (
+				!(await isCurrentEnablement({
+					db: input.env.APP_DB,
+					orgId: input.orgId,
+					id: input.enablement.id,
+					revision: input.enablement.revision,
+				}))
+			) {
+				throw new McpCallerError(
+					'This trigger changed before its job could be turned on.',
+				)
+			}
 			const existing = row.record
 			jobName = existing.name
 			if (existing.enabled) return 'already_on'
-			const now = input.now ?? new Date()
-			if (isJobExpired(existing, now)) return 'expired'
-			const didUpdate = await jobsData(input.env).updateJob({
-				userId: input.orgId,
-				job: {
-					...existing,
-					enabled: true,
-					updatedAt: now.toISOString(),
-					nextRunAt: computeNextRunAt({
-						schedule: existing.schedule,
-						timezone: existing.timezone,
-						from: now,
-					}),
-				},
-				callerContextJson: row.callerContextJson,
+			if (isJobExpired(existing, input.now)) return 'expired'
+			const didUpdate = await jobs.armJobForEnablement({
+				...key,
+				expectedCreatedAt: row.created_at,
+				expectedUpdatedAt: row.updated_at,
+				expectedNextRunAt: row.next_run_at,
+				expectedDisabledReason: row.disabled_reason,
+				expectedExpiresAt: row.expires_at,
+				expectedKillSwitchEnabled: existing.killSwitchEnabled,
+				scheduleJson: row.schedule_json,
+				timezone: row.timezone,
+				nowIso: input.now?.toISOString(),
 			})
 			if (!didUpdate) {
-				throw new Error(`Job "${existing.id}" could not be turned on.`)
+				// A competing enable may already have scheduled or claimed the job.
+				// Never replay this request over an intervening explicit turn-off.
+				const current = await jobs.getJobById(key)
+				if (!current || current.deleting_at != null) return 'missing'
+				if (isJobExpired(current.record, input.now)) return 'expired'
+				if (current.record.enabled) return 'already_on'
+				throw new Error(
+					`Job "${existing.id}" changed while it was being turned on.`,
+				)
 			}
 			return 'armed'
 		},

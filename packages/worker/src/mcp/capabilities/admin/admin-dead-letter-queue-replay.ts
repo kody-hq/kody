@@ -19,12 +19,10 @@ import {
 	deadLetterAuditReason,
 	deadLetterMessageIdSchema,
 	deadLetterQueueNameSchema,
+	deadLetterReplayStaleClaimMs,
 	requireDeadLetterQueue,
 } from './dead-letter-queue-shared.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-
-/** A replay that crashed between send and delete can be retried after this. */
-const deadLetterReplayStaleClaimMs = 5 * 60 * 1000
 
 const inputSchema = z.object({
 	queue: deadLetterQueueNameSchema,
@@ -133,7 +131,7 @@ export const adminDeadLetterQueueReplayCapability = defineDomainCapability(
 							error,
 						})
 						throw new Error(
-							`Replayed but could not remove the parked row for ${ids}; ack it with adminDeadLetterQueueAck so it is not replayed twice.`,
+							`Replayed but could not remove the parked row for ${ids}; after the five-minute claim expires, ack it with adminDeadLetterQueueAck so it is not replayed twice.`,
 							{ cause: error },
 						)
 					}

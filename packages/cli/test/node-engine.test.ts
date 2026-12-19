@@ -18,8 +18,11 @@ test('assertNodeEngine accepts Node 22.19 and newer', () => {
 
 test('assertNodeEngine names Node 22.19 and the command before any runtime start', () => {
 	assert.throws(
-		() => assertNodeEngine(localExecuteNodeEngine, '22.18.9'),
-		/execute --local.*22\.19.*22\.18\.9/,
+		() =>
+			assertNodeEngine(localExecuteNodeEngine, '22.18.9', {
+				alternative: 'Pass --remote to run on Kody instead.',
+			}),
+		/Local execute.*22\.19.*22\.18\.9.*Pass --remote/,
 	)
 	assert.throws(
 		() => assertNodeEngine(appCheckNodeEngine, '20.19.2'),

@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/cloudflare'
+import { jobClaimBlocksOwnerTransfer } from '@kody-internal/shared/jobs/repo.ts'
 import {
 	WorkflowEntrypoint,
 	type WorkflowEvent,
@@ -6,6 +7,7 @@ import {
 	type WorkflowStepConfig,
 } from 'cloudflare:workers'
 import {
+	orgTransferCleanupWarning,
 	runningTransferJobFinding,
 	type OrgTransferFinding,
 } from '#worker/org-transfer/findings.ts'
@@ -899,7 +901,10 @@ export async function runOrgTransferApply(input: {
 			const jobs = await jobsData(env).listJobsForUser({
 				userId: payload.fromOrgId,
 			})
-			const running = jobs.filter((job) => job.claim_token)
+			const nowIso = new Date(input.nowMs?.() ?? Date.now()).toISOString()
+			const running = jobs.filter((job) =>
+				jobClaimBlocksOwnerTransfer(job, nowIso),
+			)
 			if (running.length > 0) {
 				const { results } = await env.APP_DB.prepare(
 					`SELECT source_id FROM saved_packages
@@ -1065,21 +1070,28 @@ export async function runOrgTransferApply(input: {
 			return false
 		}
 	}
-	const finishApply = async (result: OrgTransferApplyOutput) => {
-		const cleaned = await cleanFiles()
+	const finishApply = async (
+		result: OrgTransferApplyOutput,
+		storageCleaned = true,
+	) => {
+		const warnings: Array<OrgTransferFinding> = []
+		if (!storageCleaned) warnings.push(orgTransferCleanupWarning)
+		if (!(await cleanFiles())) {
+			warnings.push({
+				code: 'post_commit_step_failed',
+				message: 'Files moved, but post-commit cleanup did not finish.',
+			})
+		}
 		return reconcileApplyReleases(
 			env,
 			step,
 			input.instanceId,
-			!cleaned && result.applied
+			warnings.length && result.applied
 				? {
 						...result,
 						post_commit_warnings: [
 							...(result.post_commit_warnings ?? []),
-							{
-								code: 'post_commit_step_failed',
-								message: 'Files moved, but post-commit cleanup did not finish.',
-							},
+							...warnings,
 						],
 					}
 				: result,
@@ -1443,42 +1455,46 @@ export async function runOrgTransferApply(input: {
 	let artifactWritersFinished: true | undefined
 	const storageInputs = { env, transferId: input.instanceId }
 	const finishStorage = async (applied = false) => {
-		if (input.transfer) return
+		if (input.transfer) return true
+		let cleaned = true
+		// On an early abort only one cleanup step may still fit. The janitor
+		// picks up remaining resources as soon as the journal is terminal.
 		const storageIds = applied ? (stagedStorage?.storageIds ?? []) : []
 		const groupCount = Math.max(
 			1,
 			Math.ceil(storageIds.length / orgTransferCleanupPageSize),
 		)
 		for (let group = 0; group < groupCount; group++) {
-			const cleanup = step.do(
-				group === 0
-					? 'finish staged storage'
-					: `finish staged storage ${group + 1}`,
-				scanStepConfig,
-				async () => {
-					const first = group * orgTransferCleanupPageSize
-					await cleanupOrgTransferStaging({
-						...storageInputs,
-						abort: true,
-						artifactWritersFinished,
-						now: Date.now(),
-						storageIds:
-							groupCount > 1
-								? storageIds.slice(first, first + orgTransferCleanupPageSize)
-								: undefined,
-					})
-					return true
-				},
-			)
-			if (applied) await cleanup
-			else
-				await cleanup.catch((error: unknown) =>
-					reportHandledError(
-						`org-transfer-finish-staged-storage:${input.instanceId}`,
-						error,
-					),
+			try {
+				await step.do(
+					group === 0
+						? 'finish staged storage'
+						: `finish staged storage ${group + 1}`,
+					scanStepConfig,
+					async () => {
+						const first = group * orgTransferCleanupPageSize
+						await cleanupOrgTransferStaging({
+							...storageInputs,
+							abort: true,
+							artifactWritersFinished,
+							now: Date.now(),
+							storageIds:
+								groupCount > 1
+									? storageIds.slice(first, first + orgTransferCleanupPageSize)
+									: undefined,
+						})
+						return true
+					},
 				)
+			} catch (error) {
+				cleaned = false
+				reportHandledError(
+					`org-transfer-finish-staged-storage:${input.instanceId}`,
+					error,
+				)
+			}
 		}
+		return cleaned
 	}
 	if (!input.transfer) {
 		try {
@@ -1653,8 +1669,8 @@ export async function runOrgTransferApply(input: {
 		await cleanFiles()
 		throw error
 	})
-	await finishStorage(result.applied)
-	return finishApply(result)
+	const storageCleaned = await finishStorage(result.applied)
+	return finishApply(result, storageCleaned)
 }
 
 async function reconcileApplyReleases(

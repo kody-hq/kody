@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 
 import { test } from 'vitest'
 
-import { pollD1Export, startD1Export } from './d1-export-api.ts'
+import {
+	awaitExportReady,
+	pollD1Export,
+	startD1Export,
+} from './d1-export-api.ts'
 import {
 	environment,
 	exportEnvelope,
@@ -77,6 +81,78 @@ test('startD1Export classifies auth, transient, and malformed responses', async 
 			startD1Export(environment(), respondWith(response)),
 			backupError(code),
 		)
+	}
+})
+
+test('a disconnected response body uses the same retry budget as a failed request', async () => {
+	const disconnect = () =>
+		new Response(
+			new ReadableStream({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode('{"success":'))
+					controller.error(new Error('connection dropped'))
+				},
+			}),
+		)
+	let calls = 0
+	const delays: Array<number> = []
+	const result = await pollD1Export(environment(), 'bookmark-1', {
+		fetcher: async () =>
+			++calls === 1 ? disconnect() : exportEnvelope('complete'),
+		sleep: async (ms) => {
+			delays.push(ms)
+		},
+	})
+	assert.equal(result.kind, 'complete')
+	assert.deepEqual(delays, [1000])
+	await assert.rejects(
+		startD1Export(environment(), {
+			maxRequestAttempts: 2,
+			fetcher: async () => {
+				calls += 1
+				return disconnect()
+			},
+			sleep: noSleep,
+		}),
+		backupError('api-network-failure', true),
+	)
+	assert.equal(calls, 4)
+})
+
+test('a restarted export uses its new bookmark and the remaining polls', async () => {
+	const initial = { kind: 'pending', bookmark: 'original' } as const
+	for (const final of ['active', 'complete', 'lost'] as const) {
+		const replies = [
+			exportEnvelope('lost'),
+			exportEnvelope('active', 'replacement'),
+			exportEnvelope(final, 'replacement'),
+		]
+		const requests: Array<string | undefined> = []
+		const ready = awaitExportReady(environment(), initial, {
+			maxPollAttempts: 2,
+			maxExportRestarts: 1,
+			fetcher: async (_url, init) => {
+				const body = JSON.parse(String(init?.body)) as {
+					current_bookmark?: string
+				}
+				requests.push(body.current_bookmark)
+				const reply = replies.shift()
+				assert.ok(reply, 'unexpected export request beyond the budget')
+				return reply
+			},
+			sleep: async () => assert.fail('no wait after loss or the last poll'),
+		})
+		if (final === 'complete') {
+			assert.equal((await ready).bookmark, 'replacement')
+		} else {
+			await assert.rejects(
+				ready,
+				backupError(
+					final === 'active' ? 'export-poll-limit' : 'export-restart-limit',
+				),
+			)
+		}
+		assert.deepEqual(requests, ['original', undefined, 'replacement'])
 	}
 })
 

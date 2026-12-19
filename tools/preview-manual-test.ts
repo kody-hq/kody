@@ -1121,7 +1121,7 @@ export function formatBriefing(result: PreviewManualTestResult): string {
 			? `API: ${result.snapshot.apiUrl}${result.snapshot.apiWorkerName ? ` (\`${result.snapshot.apiWorkerName}\`)` : ''}`
 			: null,
 		result.snapshot.apiUrl
-			? `CLI (auth bootstrap / execute --local) API host: export KODY_API_URL=${shellQuote(result.snapshot.apiUrl)}`
+			? `CLI (auth bootstrap / execute) API host: export KODY_API_URL=${shellQuote(result.snapshot.apiUrl)}`
 			: null,
 		result.smoke?.commitSha
 			? `Deployed commit: ${result.smoke.commitSha}`

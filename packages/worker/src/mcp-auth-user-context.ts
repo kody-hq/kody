@@ -342,7 +342,7 @@ async function buildMcpAuthContextCachedForGrant(
 		return { personalOrg, boundOrg }
 	}
 
-	const cached = accessToken ? readMcpAuthCache(accessToken) : null
+	const cached = accessToken ? readMcpAuthCache(accessToken, boundOrgId) : null
 	try {
 		const epochStatements = [
 			orgEpochStatement(db, userId),

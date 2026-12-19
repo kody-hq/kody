@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 import { replaceRepoSessionDueOwner } from '#worker/repo/repo-session-due-owners.ts'
 import { repoSessionIndexRpc } from '#worker/repo/repo-session-index-client.ts'
 import type { RepoSessionRow } from '#worker/repo/types.ts'
+import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	listPlatformStorageBuckets,
@@ -104,6 +105,65 @@ test('registerStorageBucket upserts and list helpers scope correctly on real D1'
 		userId: userA,
 		storageId: sessionBucket,
 	})
+})
+
+test('late registration cannot recreate the source inventory and retries after transfer back', async () => {
+	const { register, flush, estimates } = await setup()
+	const from = `usb-from-${crypto.randomUUID()}`
+	const to = `usb-to-${crypto.randomUUID()}`
+	const id = crypto.randomUUID()
+	const canonical = buildPackageStorageId(id)
+	const facet = `${id}:inbox`
+	const job = `job:package-job:${id}:daily`
+	const unrelated = crypto.randomUUID()
+	// The transfer committed before the old owner's pending registration ran.
+	await env.APP_DB.prepare(
+		`INSERT INTO saved_packages
+		 (id, user_id, name, kody_id, description, source_id, created_at, updated_at)
+		 VALUES (?1, ?2, ?1, ?1, '', ?1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+	)
+		.bind(id, to)
+		.run()
+	await env.APP_DB.prepare(
+		`INSERT INTO user_storage_buckets
+		 (user_id, storage_id, kind, estimated_bytes, created_at, last_seen_at)
+		 VALUES (?, ?, 'package', 4096, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+	)
+		.bind(to, canonical)
+		.run()
+	const registerPackage = () => {
+		register(from, canonical, 'package')
+		register(from, facet, 'unknown')
+		register(from, job, 'job')
+	}
+	registerPackage()
+	register(from, unrelated, 'unknown')
+	await flush()
+	const saved = { storageId: canonical, kind: 'package', estimatedBytes: 4096 }
+	const other = { storageId: unrelated, kind: 'unknown', estimatedBytes: null }
+	expect(await estimates(from)).toEqual([other])
+	expect(await estimates(to)).toEqual([saved])
+
+	// The move back must not hit a duplicate key. Without clearing the isolate
+	// cache, the first legitimate facet and job writes must now register.
+	await env.APP_DB.batch([
+		env.APP_DB.prepare(
+			'UPDATE saved_packages SET user_id = ? WHERE id = ?',
+		).bind(from, id),
+		env.APP_DB.prepare(
+			'UPDATE user_storage_buckets SET user_id = ? WHERE user_id = ? AND storage_id = ?',
+		).bind(from, to, canonical),
+	])
+	registerPackage()
+	await flush()
+	expect(await estimates(from)).toEqual(
+		[
+			saved,
+			other,
+			{ storageId: facet, kind: 'unknown', estimatedBytes: null },
+			{ storageId: job, kind: 'job', estimatedBytes: null },
+		].sort((a, b) => a.storageId.localeCompare(b.storageId)),
+	)
 })
 
 test('compact entitlement inventory preserves estimates and ordered probe candidates', async () => {

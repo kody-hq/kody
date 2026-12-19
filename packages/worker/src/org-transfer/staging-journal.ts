@@ -1,3 +1,5 @@
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { runD1WithRetry } from '#worker/d1-retry.ts'
 import {
 	orgTransferStagingAbortSources,
 	orgTransferStagingCommitSources,
@@ -25,6 +27,106 @@ export type OrgTransferJobUndo = {
 	previousContext: string
 }
 
+// Jobs switch owners before the package cutover. A target edit in that window
+// could be carried back to the source with its old caller context on abort.
+// A committed journal is terminal. The jobs write compares the same transfer
+// id so an intervening move cannot reuse an earlier decision.
+export async function committedJobTransfers(
+	db: D1Database,
+	ownerId: OwnerId,
+	jobs: ReadonlyArray<{ owner_transfer_id: string | null }>,
+) {
+	const ids = new Set<string>()
+	for (const job of jobs) {
+		if (job.owner_transfer_id) ids.add(job.owner_transfer_id)
+	}
+	if (!ids.size) return ids
+	const { results } = await db
+		.prepare(
+			`SELECT transfer_id FROM org_transfer_staging
+		 WHERE transfer_id IN (SELECT value FROM json_each(?))
+		   AND target_owner_id = ? AND state = 'committed'`,
+		)
+		.bind(JSON.stringify([...ids]), ownerId)
+		.all<{ transfer_id: string }>()
+	return new Set(results.map(({ transfer_id }) => transfer_id))
+}
+
+// A full page of jobs waiting for cutover or rollback can hide runnable jobs.
+// Only on that path, collect this target's unresolved moves for one more read.
+export async function pendingJobTransfersForTarget(
+	db: D1Database,
+	ownerId: OwnerId,
+) {
+	const { results } = await db
+		.prepare(
+			`SELECT transfer_id FROM org_transfer_staging
+			 WHERE target_owner_id = ? AND cleaned_at_ms IS NULL
+			   AND state != 'committed' AND job_undo_json IS NOT NULL`,
+		)
+		.bind(ownerId)
+		.all<{ transfer_id: string }>()
+	return new Set(results.map(({ transfer_id }) => transfer_id))
+}
+
+export async function jobOwnershipCommitted(
+	db: D1Database,
+	ownerId: OwnerId,
+	jobs: ReadonlyArray<{ owner_transfer_id: string | null }>,
+) {
+	const committed = await committedJobTransfers(db, ownerId, jobs)
+	return jobs.every(
+		({ owner_transfer_id }) =>
+			!owner_transfer_id || committed.has(owner_transfer_id),
+	)
+}
+
+// A guest transfer reads the source jobs from a separate database. A move
+// that starts and rolls back during that read can hide a job without
+// leaving a pending flag. Journal rows are retained and terminal transitions
+// are one-way, so compare the count for these two orgs as well.
+const transferSnapshotSql = `SELECT
+	COUNT(*) FILTER (WHERE state != 'staging') AS settled,
+	COUNT(*) FILTER (
+		WHERE cleaned_at_ms IS NULL AND state != 'committed' AND job_undo_json IS NOT NULL
+		  AND NOT (transfer_id IS ?3 AND state = 'staging' AND source_owner_id = ?1
+			AND target_owner_id = ?2 AND fingerprint IS ?4 AND expires_at_ms > unixepoch('subsec') * 1000)
+	) AS pending
+	FROM org_transfer_staging
+	WHERE source_owner_id IN (?1, ?2) OR target_owner_id IN (?1, ?2)`
+
+export async function readOrgTransferJobFence(
+	db: D1Database,
+	from: string,
+	to: string,
+	active?: { transferId: string; fingerprint: string },
+) {
+	const snapshot = await db
+		.prepare(transferSnapshotSql)
+		.bind(from, to, active?.transferId ?? null, active?.fingerprint ?? null)
+		.first<{ settled: number; pending: number }>()
+	if (!snapshot) throw new Error('Could not read the job transfer journal.')
+	return {
+		pending: snapshot.pending > 0,
+		// Run immediately before the guarded journal commit in the same batch.
+		guard(current = active) {
+			return db
+				.prepare(
+					`SELECT CASE WHEN EXISTS (
+					SELECT 1 FROM (${transferSnapshotSql}) WHERE pending > 0 OR settled != ?5
+				) THEN json('overlapping org job transfer') END`,
+				)
+				.bind(
+					from,
+					to,
+					current?.transferId ?? null,
+					current?.fingerprint ?? null,
+					snapshot.settled,
+				)
+		},
+	}
+}
+
 export async function recordOrgTransferJobUndo(
 	db: D1Database,
 	transferId: string,
@@ -42,6 +144,47 @@ export async function recordOrgTransferJobUndo(
 	if (result.meta.changes !== 1)
 		throw new Error('Could not record job rollback for active org transfer.')
 	return transferId
+}
+
+/** Even a direct logo-only move needs a durable decision before compensating a lost batch reply. */
+export async function startDirectOrgTransfer(
+	db: D1Database,
+	input: {
+		from: string
+		to: string
+		fingerprint: string
+		storageIds: ReadonlyArray<string>
+	},
+) {
+	// A retry of the same plan must not reuse an earlier attempt's abort fence.
+	const transferId = crypto.randomUUID()
+	const journal = { transferId, fingerprint: input.fingerprint }
+	const { expiresAt } = await startOrgTransferStaging(db, {
+		...input,
+		transferId,
+	})
+	return {
+		transferId,
+		expiresAt,
+		recordJobUndo: (jobs: ReadonlyArray<OrgTransferJobUndo>) =>
+			recordOrgTransferJobUndo(db, transferId, jobs),
+		markVerified: () => markOrgTransferStagingVerified(db, journal),
+		statements: () => commitOrgTransferStagingStatements(db, journal),
+		committed: () =>
+			runD1WithRetry(async () => {
+				// Fence a delayed batch before deciding whether to undo side effects.
+				if (await abortOrgTransferStaging(db, transferId)) return false
+				const row = await db
+					.prepare(
+						'SELECT state FROM org_transfer_staging WHERE transfer_id = ?',
+					)
+					.bind(transferId)
+					.first<{ state: OrgTransferStagingState }>()
+				if (row?.state === 'committed') return true
+				if (row?.state === 'aborted') return false
+				throw new Error('Could not determine the org transfer commit outcome.')
+			}),
+	}
 }
 
 export async function startOrgTransferStaging(

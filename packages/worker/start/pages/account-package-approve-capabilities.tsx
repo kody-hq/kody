@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
+import { routes } from '#universal/routes.ts'
 import { parseListingOwnerUsername } from '#universal/community-links.ts'
 import { Badge, type BadgeTone } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
@@ -244,6 +245,7 @@ const approveCapabilitiesRouteId =
 
 export function AccountPackageApproveCapabilitiesRoute({
 	payload,
+	username,
 }: {
 	payload: AccountPackageApproveCapabilitiesLoaderData
 	username: string
@@ -293,6 +295,9 @@ export function AccountPackageApproveCapabilitiesRoute({
 		(approval) => approval.reason === 'credential_needs_changed',
 	)
 	const [message, setMessage] = useState<string | null>(null)
+	const [publishWorkflowId, setPublishWorkflowId] = useState<string | null>(
+		null,
+	)
 	const credentialEntries = payload.entries.filter(
 		(entry) => entry.kind === 'credential',
 	)
@@ -327,10 +332,12 @@ export function AccountPackageApproveCapabilitiesRoute({
 		setApprovingRequestId(approval.id)
 		try {
 			const input = { packageId: payload.package.id, requestId: approval.id }
-			if (approval.approveAction === 'approve-credential-needs')
-				await credentials.submit(input)
-			else await wentPublic.submit(input)
+			const result =
+				approval.approveAction === 'approve-credential-needs'
+					? await credentials.submit(input)
+					: await wentPublic.submit(input)
 			if (isCurrent()) {
+				setPublishWorkflowId(result.publishWorkflowId ?? null)
 				await router.invalidate({ sync: true })
 				if (isCurrent()) setMessage(null)
 			}
@@ -538,6 +545,19 @@ export function AccountPackageApproveCapabilitiesRoute({
 			{message ? (
 				<AccountManagementMessage tone="error">
 					{message}
+				</AccountManagementMessage>
+			) : null}
+			{publishWorkflowId ? (
+				<AccountManagementMessage>
+					Approval received. Check the workflow for the publish result.{' '}
+					<a
+						href={routes.orgWorkflows.href({
+							orgSlug: username,
+							rest: publishWorkflowId,
+						})}
+					>
+						View publish workflow
+					</a>
 				</AccountManagementMessage>
 			) : null}
 

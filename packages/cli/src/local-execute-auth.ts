@@ -22,7 +22,7 @@ function urlOriginOrValue(value: string): string {
 }
 
 /**
- * Bearer for CapabilityProxy / package-graph under `execute --local`.
+ * Bearer for CapabilityProxy / package-graph during local execute.
  *
  * Priority:
  * 1. `--token` / `KODY_API_TOKEN`
@@ -108,6 +108,6 @@ export async function resolveLocalExecuteBearer(
 		) {
 			throw error
 		}
-		throw new Error(notAuthenticatedMessage(input.purpose ?? 'execute --local'))
+		throw new Error(notAuthenticatedMessage(input.purpose ?? 'Local execute'))
 	}
 }

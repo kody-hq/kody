@@ -23,6 +23,7 @@ import {
 	readDrBackupS3Config,
 	type DrBackupS3Client,
 } from '#worker/dr/backup-s3.ts'
+import { guardDrBackupS3Writes } from '#worker/dr/d1-paced-backup-lease.ts'
 import {
 	isD1PacedRestoreDrillConfigured,
 	isPastD1PacedRestoreDrillDeadline,
@@ -40,6 +41,7 @@ import {
 import {
 	checkpointD1PacedRestoreDrillSource,
 	claimD1PacedRestoreDrillLease,
+	D1PacedRestoreDrillLeaseLostError,
 	ensureD1PacedRestoreDrillRun,
 	finishD1PacedRestoreDrillRun,
 	finishD1PacedRestoreDrillSource,
@@ -47,6 +49,7 @@ import {
 	readD1PacedRestoreDrillSources,
 	recordD1PacedRestoreDrillInterruption,
 	releaseD1PacedRestoreDrillLease,
+	renewD1PacedRestoreDrillLease,
 	setD1PacedRestoreDrillSourceActive,
 	type D1PacedRestoreDrillSourceRow,
 } from '#worker/dr/d1-paced-restore-drill-progress.ts'
@@ -313,6 +316,7 @@ async function drillOneTable(input: {
 
 async function writeDrillReport(input: {
 	s3: DrBackupS3Client
+	assertHeld: () => Promise<void>
 	day: string
 	result: D1PacedRestoreDrillResult
 	finishedAt: string
@@ -328,7 +332,10 @@ async function writeDrillReport(input: {
 		null,
 		2,
 	)}\n`
-	await input.s3.put(key, body, { contentType: 'application/json' })
+	const guarded = guardDrBackupS3Writes(input.s3, {
+		assertHeld: input.assertHeld,
+	})
+	await guarded.put(key, body, { contentType: 'application/json' })
 	return key
 }
 
@@ -402,24 +409,28 @@ async function drillSourceSlice(input: {
 	source: PacedD1SourceConfig
 	db: D1Database
 	day: string
+	token: string
 	row: D1PacedRestoreDrillSourceRow
 	clock: () => number
 	deadlineMs: number
 	renewLease: () => Promise<void>
 }) {
 	const nowIso = () => new Date(input.clock()).toISOString()
+	const lease = {
+		day: input.day,
+		token: input.token,
+		databaseId: input.source.id,
+	}
 	const setPhase = (table: string | null, phase: D1PacedRestoreDrillPhase) =>
 		setD1PacedRestoreDrillSourceActive(input.progressDb, {
-			day: input.day,
-			databaseId: input.source.id,
+			...lease,
 			table,
 			phase,
 			nowIso: nowIso(),
 		})
 	const finish = async (result: D1PacedRestoreDrillSourceResult) => {
 		await finishD1PacedRestoreDrillSource(input.progressDb, {
-			day: input.day,
-			databaseId: input.source.id,
+			...lease,
 			status: result.ok ? 'passed' : 'failed',
 			tables: result.tables,
 			result,
@@ -477,8 +488,7 @@ async function drillSourceSlice(input: {
 		if (done.has(table)) continue
 		if (input.clock() >= input.deadlineMs) {
 			await checkpointD1PacedRestoreDrillSource(input.progressDb, {
-				day: input.day,
-				databaseId: input.source.id,
+				...lease,
 				tables,
 				nowIso: nowIso(),
 			})
@@ -495,8 +505,7 @@ async function drillSourceSlice(input: {
 		})
 		tables.push(result)
 		await checkpointD1PacedRestoreDrillSource(input.progressDb, {
-			day: input.day,
-			databaseId: input.source.id,
+			...lease,
 			tables,
 			nowIso: nowIso(),
 		})
@@ -536,9 +545,9 @@ export async function runD1PacedRestoreDrillTick(input: {
 }): Promise<D1PacedRestoreDrillResult> {
 	const today = formatUtcDay(input.now)
 	const day = input.day ?? utcDayMinus(today, 1)
-	const startMs = input.now.getTime()
-	const wallStart = Date.now()
-	const clock = input.clock ?? (() => startMs + (Date.now() - wallStart))
+	// A delayed cron message can be older than the entire lease. Its scheduled
+	// time selects the drill day, but ownership starts when the worker runs.
+	const clock = input.clock ?? Date.now
 	const empty = (reason: string): D1PacedRestoreDrillResult => ({
 		day,
 		skipped: true,
@@ -617,10 +626,11 @@ export async function runD1PacedRestoreDrillTick(input: {
 	}
 
 	const token = crypto.randomUUID()
+	let lastRenewMs = clock()
 	const claimed = await claimD1PacedRestoreDrillLease(progressDb, {
 		day,
 		token,
-		nowMs: clock(),
+		nowMs: lastRenewMs,
 		leaseMs,
 	})
 	if (!claimed) {
@@ -629,16 +639,16 @@ export async function runD1PacedRestoreDrillTick(input: {
 			reason: 'lease-held',
 		})
 	}
-	let lastRenewMs = clock()
-	const renewLease = async () => {
-		if (clock() - lastRenewMs < leaseRenewEveryMs) return
-		lastRenewMs = clock()
-		await claimD1PacedRestoreDrillLease(progressDb, {
+	const renewLease = async (force = false) => {
+		const nowMs = clock()
+		if (!force && nowMs - lastRenewMs < leaseRenewEveryMs) return
+		await renewD1PacedRestoreDrillLease(progressDb, {
 			day,
 			token,
-			nowMs: lastRenewMs,
+			nowMs,
 			leaseMs,
 		})
+		lastRenewMs = nowMs
 	}
 
 	try {
@@ -655,39 +665,8 @@ export async function runD1PacedRestoreDrillTick(input: {
 				phase: row.activePhase,
 			})
 			await recordD1PacedRestoreDrillInterruption(progressDb, {
-				day,
-				databaseId: row.databaseId,
-				nowIso: nowIso(),
-			})
-			// Retry once per table: fail only a repeat death on the same table.
-			if (row.lastInterruptedTable !== (row.activeTable ?? '(chain)')) continue
-			const error = `interrupted-${row.activePhase}`
-			if (row.activeTable === null) {
-				await finishD1PacedRestoreDrillSource(progressDb, {
-					day,
-					databaseId: row.databaseId,
-					status: 'failed',
-					tables: row.tables,
-					result: null,
-					error,
-					nowIso: nowIso(),
-				})
-				continue
-			}
-			await checkpointD1PacedRestoreDrillSource(progressDb, {
-				day,
-				databaseId: row.databaseId,
-				tables: [
-					...row.tables,
-					{
-						table: row.activeTable,
-						manifestCount: 0,
-						restoredCount: 0,
-						liveCount: null,
-						ok: false,
-						error,
-					},
-				],
+				row,
+				token,
 				nowIso: nowIso(),
 			})
 		}
@@ -705,6 +684,7 @@ export async function runD1PacedRestoreDrillTick(input: {
 				if (isTerminal(row)) continue
 				await finishD1PacedRestoreDrillSource(progressDb, {
 					day,
+					token,
 					databaseId: source.id,
 					status: 'failed',
 					tables: row?.tables ?? [],
@@ -721,6 +701,7 @@ export async function runD1PacedRestoreDrillTick(input: {
 				source: next.source,
 				db: next.db,
 				day,
+				token,
 				row,
 				clock,
 				deadlineMs: clock() + (input.budgetMs ?? defaultTickBudgetMs),
@@ -749,11 +730,13 @@ export async function runD1PacedRestoreDrillTick(input: {
 		try {
 			drillResult.reportKey = await writeDrillReport({
 				s3,
+				assertHeld: () => renewLease(true),
 				day,
 				result: drillResult,
 				finishedAt: nowIso(),
 			})
 		} catch (error) {
+			if (error instanceof D1PacedRestoreDrillLeaseLostError) throw error
 			console.error('dr_d1_paced_restore_drill_report_failed', error)
 		}
 		const failedSources = drillResult.sources.filter((result) => !result.ok)
@@ -762,6 +745,7 @@ export async function runD1PacedRestoreDrillTick(input: {
 			.join(', ')
 		await finishD1PacedRestoreDrillRun(progressDb, {
 			day,
+			token,
 			status: failedSources.length === 0 ? 'passed' : 'failed',
 			sourcesTotal: bound.length,
 			sourcesOk: drillResult.sourcesOk,

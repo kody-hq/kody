@@ -1,0 +1,69 @@
+approval-request ApprovalRequest ApprovalRequest
+approval-request ApprovalRequest BlindReplace Invariant StableId
+plan-transfer PlanTransfer PlanTransfer
+plan-transfer PlanTransfer SeparateChecks Invariant OneTransferPerOrg
+dispatch Dispatch Dispatch
+dispatch Dispatch LateAccept Invariant NoExpiredCommit
+dispatch Dispatch LateRemoval Invariant NoExpiredCommit
+inbound-storage InboundStorage InboundStorage
+inbound-storage InboundStorage UncheckedRead Invariant OwnLeaseOnly
+factory-ledger FactoryLedger FactoryLedger Invariant OneOwner
+factory-ledger FactoryLedger FactoryLedgerExpiry Invariant OneOwner
+factory-ledger FactoryLedger FactoryLedgerFallback Invariant OneOwner
+factory-ledger FactoryLedger FactoryLedgerFixed
+factory-ledger FactoryLedger FactoryLedgerFixedExpiry
+factory-ledger FactoryLedger FactoryLedgerPlainWriter Invariant ClaimKept
+files-transfer FilesTransfer EarlyRelease Action property NoEarlyRelease
+files-transfer FilesTransfer FilesTransfer
+files-transfer FilesTransfer StaleRetry Invariant CommitMatchesAttempt
+files-transfer FilesTransfer UndrainedWriter Invariant NoLostWrites
+guest-claim GuestClaim GuestClaim Invariant SlugIsUsername
+guest-claim GuestClaim GuestClaimCodes
+guest-claim GuestClaim GuestClaimFixed
+integration-refresh IntegrationRefresh IntegrationRefresh
+integration-refresh IntegrationRefresh IntegrationRefreshExpiry Invariant NoFalseReconnect
+integration-refresh IntegrationRefresh IntegrationRefreshNoLease Invariant NoFalseReconnect
+move-card MoveCard MoveCard Invariant ToldMeansMoved
+move-card MoveCard MoveCardFixed
+move-card MoveCard MoveCardFixedPersisted
+move-card MoveCard MoveCardPersisted Action property OnlyValidMoves
+publish-pointer MCPublishPointer MCPublishPointer Action property NoBackwardMove
+publish-pointer MCPublishPointer MCPublishPointerFixed
+publish-pointer MCPublishPointer MCPublishPointerRetry Invariant SnapshotServed
+publish-pointer MCPublishPointer MCPublishPointerRetryFixed
+dispatch OfferRecovery OfferRecovery
+dispatch OfferRecovery ResumeBeforeReply Invariant PauseIsFinal
+dispatch OfferRecovery ExpireLocally Invariant CommitDelivered
+dispatch OfferRecovery ResetBeforeWrite Invariant Recoverable
+dispatch OfferRelease OfferRelease
+dispatch OfferRelease LostAbort Invariant SlotRecoverable
+dispatch OfferRelease NoAbortWake Invariant SlotRecoverable
+dispatch OfferRelease LateAbort Invariant OwnHold
+dispatch OfferRelease SkipVerified Invariant FinalFrame
+dispatch OfferRelease NoFairness Temporal property Drained
+dispatch FailureReplay FailureReplay
+dispatch FailureReplay GenericFallback Invariant OriginalReason
+dispatch FailureReplay ReplayAsNow Invariant NewerWins
+dispatch FailureReplay UncheckedReplay Invariant NewerWins
+dispatch FailureReplay DelayedInitialWrite Invariant NewerWins
+dispatch FailureReplay ReplaceTerminal Invariant NewerWins
+dispatch OfferRelease AbortOnAlarmOnly Invariant SlotRecoverable
+host-drain HostDrain HostDrain
+host-drain HostDrain UnreservedStart Invariant Capacity
+host-drain HostDrain SignalIsExit Invariant Capacity
+host-drain HostDrain DrainOnDrop Invariant WaitForExit
+host-drain CompletionReport CompletionReport
+host-drain CompletionReport QueueAfterFlush Invariant NoStrandedResult
+dispatch FailureNotice FailureNotice
+dispatch FailureNotice DropAfterWrite Invariant BeforeClear
+dispatch FailureNotice NewInvocation Invariant SingleInvocation
+dispatch LateAttachment LateAttachment
+dispatch LateAttachment LoseOfflineEnd Invariant OriginalTime
+dispatch LateAttachment FallbackToStart Invariant OriginalTime
+host-drain ProcessGroup ProcessGroup
+host-drain ProcessGroup ClearOnParentExit Invariant CanEscalate
+host-drain ProcessGroup FreeOnParentExit Invariant CountSurvivor
+host-drain ProcessGroup IgnoreClosedGroup Invariant NoOrphan
+dispatch SettlementWake SettlementWake
+dispatch SettlementWake ConsumeAlarm Invariant Recoverable
+dispatch SettlementWake JoinWithoutWake Invariant Recoverable

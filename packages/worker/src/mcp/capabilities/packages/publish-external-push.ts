@@ -3,6 +3,7 @@ import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RoutedBuild } from '#worker/publish-offload/build-contract.ts'
 import { showBuildOrigin } from '#worker/publish-offload/policy.ts'
 import {
+	getPublishBuild,
 	resolveUploadedPublishBuildForPublish,
 	type UploadedPublishBuildRef,
 } from '#worker/publish-offload/store.ts'
@@ -12,6 +13,8 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { durablePublishWorkflowCode } from '#worker/package-runtime/durable-publish-result.ts'
+import { loadDurableCredentialNeedsApproval } from '#worker/credentials/durable-credential-needs-approval.ts'
+import { resolvePackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
 import { repoCheckKinds } from '#worker/repo/checks.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { resolveHostedPackageAppUrl } from '@kody-internal/shared/public-urls.ts'
@@ -77,7 +80,10 @@ import {
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
 import { routes } from '#universal/routes.ts'
-import { buildArtifactsHeadChangedBeforePublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
+import {
+	buildArtifactsHeadChangedBeforePublishMessage,
+	isArtifactsHeadChangedBeforePublishMessage,
+} from '#worker/repo/publish-concurrency-caller-error.ts'
 import { assertPackagePublishCurrent } from '#mcp/capabilities/repo/assert-package-publish-current.ts'
 import { rebuildPublishedPackageArtifactsViaRepoSession } from '#mcp/capabilities/repo/package-artifact-rebuild.ts'
 import { settleFailedPublishRebuild } from '#mcp/capabilities/repo/settle-failed-publish-rebuild.ts'
@@ -178,6 +184,7 @@ const inputSchema = z.object({
 	baseline_published_commit: z.string().nullable().optional(),
 	/** The Artifacts HEAD this durable run was enqueued for. */
 	expected_head: z.string().min(1).optional(),
+	credential_needs_approval_request_id: z.string().min(1).optional(),
 	publish_build_id: z
 		.string()
 		.min(1)
@@ -1182,6 +1189,8 @@ async function runExternalPublishAttempt(input: {
 	allowForce: boolean
 	destructiveOverwriteConfirmed: boolean
 	requestedByUserId: string | null
+	credentialNeedsApproved?: boolean
+	reconciledPush?: boolean
 	publisherRequest?: RequestContext | null
 	approvalViewer: ApprovalViewer | null
 	reportProgress?: McpReportProgress
@@ -1250,6 +1259,13 @@ async function runExternalPublishAttempt(input: {
 						rebuildPackageArtifacts: false,
 						expectedPackageScope: input.expectedPackageScope,
 						requestedByUserId: input.requestedByUserId,
+						...(input.credentialNeedsApproved
+							? {
+									credentialNeedsApproved: true,
+									expectedPublishedCommit: input.baselinePublishedCommit,
+									...(input.reconciledPush ? { reconciledPush: true } : {}),
+								}
+							: {}),
 						publisherRequest: input.publisherRequest ?? null,
 						deferBundleCheckToRebuild: true,
 						// The publish builder typechecked this exact tree (verified by hash).
@@ -1856,7 +1872,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 		name: 'packagePublishExternalPush',
 		walletGuard: 'publish',
 		contextRuns: 'deny',
-		orgPermission: 'package:write',
+		orgPermission: ['package:write', 'package:publish'],
 		description:
 			'Publish pushed Artifacts HEAD after packageGetGitRemote clone/edit/push. Apps reuse published assets. For new generated files run kody package publish on the machine with the ignored directory. Pass assets_manifest_digest to restore a retained release. Non-fast-forward requires explicit destructive overwrite confirmation and a verified restorable backup. Bundle validation runs during artifact rebuild; failure returns checks_failed. The durable call returns dispatched with workflow_id; poll packageRunResult({ workflow_id }) to terminal status for the full result. Calls dedupe by caller and complete semantic input (including force/overwrite); active and published runs dedupe, but retrying a terminal failure starts a new workflow. checks_failed, not_fast_forward, locked, approval_required and held_for_approval end errored with last_error. locked and approval_required block before publish; held_for_approval builds but keeps serving_commit live until the owner approves held_commit at approval_url (ADR 0069). already_published means HEAD matched the pre-request tip; missing or stale checker stamps still rerun checks and set checks_rerun. If the tip moved, even on durable retry, status is published and previous_commit is the original tip. Success or hold reports any hosted_app_url and bounded dependent metadata; inspect stale kody:@ snapshots or republish dependents yourself. See packageRunResult and the result schema for artifacts_rebuilt and phase_timings.',
 		keywords: ['package', 'publish', 'git', 'artifacts', 'external', 'push'],
@@ -1867,9 +1883,10 @@ export const publishExternalPushCapability = defineDomainCapability(
 		outputSchema,
 		async handler(args, ctx) {
 			const user = requireMcpUser(ctx.callerContext)
+			const request = requireMcpRequest(ctx.callerContext)
 			const owner = await resolvePackageOwnerContext(ctx.env, {
 				user,
-				request: requireMcpRequest(ctx.callerContext),
+				request,
 			})
 			const expectedPackageScope = owner.ownerScope
 			const nameInput = args.name?.trim() || undefined
@@ -1890,9 +1907,31 @@ export const publishExternalPushCapability = defineDomainCapability(
 					},
 					caller: { env: ctx.env, request: ctx.callerContext.request },
 				})
+			const approvalRequestId = args.credential_needs_approval_request_id
+			const credentialApproval =
+				approvalRequestId &&
+				ctx.callerContext.executionOrigin === 'background' &&
+				args.baseline_published_commit !== undefined &&
+				args.expected_head
+					? await loadDurableCredentialNeedsApproval({
+							db: ctx.env.APP_DB,
+							request,
+							requestId: approvalRequestId,
+							packageId,
+							commit: args.expected_head,
+							baseline: args.baseline_published_commit,
+							uploadedBuildId: args.publish_build_id,
+						})
+					: null
+			if (approvalRequestId && !credentialApproval) {
+				throw new McpCallerError(
+					'This credential approval is no longer available. Publish again to request approval.',
+				)
+			}
 			await authorizePackageWrite(
 				{ env: ctx.env, request: ctx.callerContext.request },
 				{ id: packageId, userId, label: name },
+				credentialApproval ? 'package:publish' : 'package:write',
 			)
 			const unmappable = knownUnmappableCredentials(
 				await loadOnePackageUnmappableCredentials({
@@ -1949,11 +1988,20 @@ export const publishExternalPushCapability = defineDomainCapability(
 			const durableReentry =
 				ctx.callerContext.executionOrigin === 'background' &&
 				args.baseline_published_commit !== undefined
+			const supersedeCredentialApproval = async () => {
+				if (!credentialApproval) return
+				await resolvePackageApprovalRequest(ctx.env.APP_DB, {
+					id: credentialApproval.approval.id,
+					status: 'superseded',
+					resolvedByUserId: credentialApproval.actorUserId,
+				})
+			}
 			if (
 				durableReentry &&
 				args.expected_head &&
 				args.expected_head !== newCommit
 			) {
+				await supersedeCredentialApproval()
 				throw new McpCallerError(
 					buildArtifactsHeadChangedBeforePublishMessage(
 						args.expected_head,
@@ -1964,6 +2012,14 @@ export const publishExternalPushCapability = defineDomainCapability(
 			// A dispatch never builds: the durable run routes its own build, so
 			// this call returns its workflow id without waiting on a context.
 			const publishBuildId = args.publish_build_id
+			const requestedByUserId = credentialApproval
+				? credentialApproval.approval.requestedByUserId
+				: publishRequesterPersonId(ctx.callerContext)
+			const uploadRequesterUserId =
+				credentialApproval && publishBuildId && requestedByUserId === userId
+					? (await getPublishBuild(ctx.env.APP_DB, publishBuildId))
+							?.requester_user_id
+					: requestedByUserId
 			let assetsDigest = args.assets_manifest_digest
 			if (args.assets_build_id) {
 				const sealed = await ctx.env.APP_DB.prepare(
@@ -1996,7 +2052,10 @@ export const publishExternalPushCapability = defineDomainCapability(
 					throw new McpCallerError(
 						'Choose a retained asset digest from this package.',
 					)
-			} else if (newCommit !== source.published_commit) {
+			} else if (
+				newCommit !== source.published_commit &&
+				!credentialApproval?.overwrite.reconciledPush
+			) {
 				assetsDigest = (
 					await ctx.env.APP_DB.prepare(
 						'SELECT assets_manifest_digest FROM package_app_asset_releases WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL AND (is_internet_visible=0 OR was_public=1)) AND published_commit=? ORDER BY served_at DESC,rowid DESC LIMIT 1',
@@ -2023,10 +2082,15 @@ export const publishExternalPushCapability = defineDomainCapability(
 				source: { id: source.id, repo_id: source.repo_id },
 				baselinePublishedCommit,
 				newCommit,
-				allowForce: args.allow_force,
-				destructiveOverwriteConfirmed: args.confirm_destructive_overwrite,
-				requestedByUserId: user.userId,
-				publisherRequest: ctx.callerContext.request ?? null,
+				allowForce:
+					credentialApproval?.overwrite.allowForce ?? args.allow_force,
+				destructiveOverwriteConfirmed:
+					credentialApproval?.overwrite.destructiveOverwriteConfirmed ??
+					args.confirm_destructive_overwrite,
+				requestedByUserId,
+				credentialNeedsApproved: Boolean(credentialApproval),
+				reconciledPush: credentialApproval?.overwrite.reconciledPush,
+				publisherRequest: credentialApproval ? null : request,
 				approvalViewer: optionalApprovalViewerForCaller(ctx),
 				reportProgress: ctx.reportProgress,
 				durableReentry,
@@ -2043,8 +2107,8 @@ export const publishExternalPushCapability = defineDomainCapability(
 							packageId,
 							sourceId: source.id,
 							commit: newCommit,
-							requesterUserId: publishRequesterPersonId(ctx.callerContext),
-							orgId: requireMcpRequest(ctx.callerContext).org.id,
+							requesterUserId: uploadRequesterUserId ?? '',
+							orgId: request.org.id,
 						}).catch((error: unknown) => {
 							if (!durableReentry) throw error
 							throw failureDuringPublishPhase(
@@ -2107,9 +2171,33 @@ export const publishExternalPushCapability = defineDomainCapability(
 					throw new McpCallerError(
 						'The selected builder did not seal the requested assets.',
 					)
-				return withUnmappableNotice(
-					await runExternalPublishAttempt(publishInput),
+				const result = withUnmappableNotice(
+					await runExternalPublishAttempt(publishInput).catch(
+						async (error: unknown) => {
+							if (
+								isArtifactsHeadChangedBeforePublishMessage(
+									getErrorMessage(error),
+								)
+							) {
+								await supersedeCredentialApproval()
+							}
+							throw error
+						},
+					),
 				)
+				if (
+					credentialApproval &&
+					(result.status === 'published' ||
+						result.status === 'already_published' ||
+						result.status === 'held_for_approval')
+				) {
+					await resolvePackageApprovalRequest(ctx.env.APP_DB, {
+						id: credentialApproval.approval.id,
+						status: 'approved',
+						resolvedByUserId: credentialApproval.actorUserId,
+					})
+				}
+				return result
 			}
 
 			const semanticInput = {

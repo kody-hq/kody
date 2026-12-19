@@ -461,12 +461,6 @@ export async function deleteMcpServer(input: {
 		userId: input.userId,
 	})
 	await hub.removeServer({ serverId: input.id })
-	if ('COMMUNITY_ASSETS' in input.env && input.env.COMMUNITY_ASSETS) {
-		await deleteMcpServerLogoAsset({
-			env: input.env,
-			logoKey: existing.logo_key,
-		})
-	}
 	const deleted = await deleteMcpServerSettingRow({
 		db: input.env.APP_DB,
 		userId: input.userId,
@@ -474,6 +468,13 @@ export async function deleteMcpServer(input: {
 	})
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
 	if (deleted) {
+		if ('COMMUNITY_ASSETS' in input.env && input.env.COMMUNITY_ASSETS) {
+			await deleteMcpServerLogoAsset({
+				db: input.env.APP_DB,
+				env: input.env,
+				logoKey: existing.logo_key,
+			})
+		}
 		await recordCredentialAudit(input.audit, {
 			orgId: input.userId,
 			credential: { id: existing.id, kind: 'mcp-server', name: existing.name },

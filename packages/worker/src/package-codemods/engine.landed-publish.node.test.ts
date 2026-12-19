@@ -17,7 +17,10 @@ import {
 const mocks = getMocks()
 const branch = `kody/codemod-${codemodId}`
 
-function landOnFirstPublishThenReset(pkg: ReturnType<typeof savedPackage>) {
+function landOnFirstPublishThenReset(
+	pkg: ReturnType<typeof savedPackage>,
+	publishedAttempt = 0,
+) {
 	mockSinglePackage(pkg)
 	const before = loadedSource({
 		files: ambientFiles(),
@@ -26,7 +29,10 @@ function landOnFirstPublishThenReset(pkg: ReturnType<typeof savedPackage>) {
 		sourceId: pkg.sourceId,
 		userId: pkg.userId,
 	})
-	let published = before
+	let published = {
+		...before,
+		source: { ...before.source, published_attempt: 0 },
+	}
 	mocks.loadPackageSourceBySourceId.mockImplementation(async () => published)
 	mocks.publishFromExternalRef.mockImplementationOnce(async () => {
 		const branchWrite = mocks.writePackageCodemodBranch.mock.calls[0]?.[0] as
@@ -35,7 +41,11 @@ function landOnFirstPublishThenReset(pkg: ReturnType<typeof savedPackage>) {
 		published = {
 			...before,
 			files: branchWrite?.files ?? before.files,
-			source: { ...before.source, published_commit: 'commit-landed' },
+			source: {
+				...before.source,
+				published_commit: 'commit-landed',
+				published_attempt: publishedAttempt,
+			},
 		}
 		throw new Error('Durable Object exceeded its CPU time limit and was reset.')
 	})
@@ -71,6 +81,30 @@ test('a publish that lands and then errors is finished for the landed commit', a
 		expectedHead: 'commit-landed',
 		branch,
 		credentialNeedsApproved: true,
+	})
+})
+
+test('a seal for an earlier attempt cannot skip a landed codemod recovery', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	const pkg = savedPackage('pkg-landed-old-seal')
+	const before = landOnFirstPublishThenReset(pkg, 3)
+	await writePublishedPublishChecksVersion({
+		env,
+		sourceId: before.source.id,
+		publishedCommit: 'commit-landed',
+		publishedAttempt: 1,
+	})
+	mocks.publishFromExternalRef.mockResolvedValueOnce({
+		status: 'already_published',
+		published_commit: 'commit-landed',
+		checks_rerun: true,
+	})
+	await step(env, { mode: 'apply', filters: { packageIds: [pkg.id] } })
+	expect(mocks.publishFromExternalRef).toHaveBeenCalledTimes(2)
+	expect(mocks.publishFromExternalRef.mock.calls[1]?.[0]).toMatchObject({
+		newCommit: 'commit-landed',
+		expectedPublishedCommit: 'commit-landed',
 	})
 })
 

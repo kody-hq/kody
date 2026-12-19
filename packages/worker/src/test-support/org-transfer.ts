@@ -324,9 +324,6 @@ export function createEffects(input: {
 			calls.push(`copyStorage:${storageId}`)
 			return { storageId, kvEntries: 2, sqlRows: { notes: 3 } }
 		},
-		clearStorage: async ({ userId, storageId }) => {
-			calls.push(`clearStorage:${userId}:${storageId}`)
-		},
 		exportMcpServer: async ({ serverId }) => {
 			calls.push(`exportMcp:${serverId}`)
 			return {
@@ -358,6 +355,9 @@ export function createEffects(input: {
 		transferJobs: async ({ fromUserId, toUserId, jobs }) => {
 			calls.push(`transferJobs:${fromUserId}->${toUserId}:${jobs.length}`)
 			return { transferred: jobs.length }
+		},
+		cleanupTransfer: async ({ abort }) => {
+			calls.push(`cleanupTransfer:${abort ? 'abort' : 'commit'}`)
 		},
 		planAudit: (events) => {
 			const plans = events.map((event) =>

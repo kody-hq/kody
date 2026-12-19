@@ -186,6 +186,45 @@ test('locked cells always send, unavailable cells never do, and optional cells f
 	).toEqual(new Set(['email', 'app']))
 })
 
+test('turning off Tips & news updates its linked newsletter signup atomically', async () => {
+	const { sqlite, db } = createDb()
+	const stableId = 'b'.repeat(64)
+	sqlite
+		.prepare(
+			`INSERT INTO newsletter_signups (stable_id, email, status, requested_at, confirmed_at, updated_at)
+		 VALUES (?, 'prefs@example.com', 'confirmed', '2026-11-01', '2026-11-01', '2026-11-01')`,
+		)
+		.run(stableId)
+	sqlite.exec(`
+		UPDATE users SET email_verified_at = '2026-11-01';
+		CREATE TRIGGER reject_signup_update BEFORE UPDATE ON newsletter_signups
+		BEGIN SELECT RAISE(ABORT, 'signup update interrupted'); END;
+	`)
+	const now = new Date('2026-11-02T00:00:00.000Z')
+	const disable = () =>
+		setNotificationCategory(db, {
+			userId,
+			categoryId: 'tips',
+			enabled: false,
+			now,
+		})
+	await expect(disable()).rejects.toThrow('signup update interrupted')
+	expect(
+		sqlite.prepare('SELECT * FROM notification_preferences').all(),
+	).toEqual([])
+	sqlite.exec('DROP TRIGGER reject_signup_update')
+	await disable()
+	expect(
+		sqlite.prepare('SELECT status, updated_at FROM newsletter_signups').get(),
+	).toEqual({
+		status: 'unsubscribed',
+		updated_at: now.toISOString(),
+	})
+	expect((await loadNotificationSettings(db, userId)).newsletter?.email).toBe(
+		'off',
+	)
+})
+
 test('a preference read failure keeps locked cells on and turns optional cells off', async () => {
 	consoleWarn.mockImplementation(() => {})
 	const { sqlite, db } = createDb()

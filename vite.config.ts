@@ -15,7 +15,7 @@ import { cloudflare } from '@cloudflare/vite-plugin'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import { redact } from '@tanstack/redact/vite'
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig, normalizePath } from 'vite'
 import {
 	collectLocalOriginDevVars,
 	localE2eViteCacheDir,
@@ -282,6 +282,23 @@ export default defineConfig(async ({ command }) => {
 			outDir: process.env.KODY_VITE_OUTDIR ?? 'dist',
 		},
 		plugins: [
+			{
+				name: 'kody-refresh-guide-catalog',
+				apply: 'serve',
+				async hotUpdate({ file }) {
+					// Production and dev both read the generated modules. Rebuild
+					// those once per markdown edit so Vite can reload their importers.
+					if (
+						this.environment.name === 'ssr' &&
+						file.startsWith(
+							normalizePath(path.join(root, 'docs', 'guides')) + '/',
+						) &&
+						file.endsWith('.md')
+					) {
+						await ensureGuideCatalogModules()
+					}
+				},
+			},
 			{
 				name: 'pptxgenjs-browser-target',
 				enforce: 'pre',

@@ -153,7 +153,7 @@ const capabilityProxyOperationDefinitions: Record<
 const cliLoginDeviceTokenDefinition: NativeApiOperationDefinition = {
 	summary: 'Mint a device API token from CLI login',
 	description:
-		'Exchange the official CLI OAuth access token from `kody login` for a user-owned `kody_at_` device token. The OAuth bearer is accepted only on this route (and on local-execute HTTP for older CLIs). The token value is returned once. Scopes are the org-permission vocabulary; the caller role still applies. Requires `lifetime` (`short` or `long`) or both idle and max seconds.',
+		'Exchange the official CLI OAuth access token from `kody login` for a `kody_at_` device token. All-workspace grants become user-owned tokens; single-workspace grants stay org-bound and retain their profile, if any. The OAuth bearer is accepted only on this route (and on local-execute HTTP for older CLIs). The token value is returned once. Scopes are the org-permission vocabulary; the caller role still applies. Requires `lifetime` (`short` or `long`) or both idle and max seconds.',
 	inputSchema: tokenCreateInputSchema.pick({
 		lifetime: true,
 		idle_ttl_seconds: true,
@@ -167,7 +167,7 @@ const cliLoginDeviceTokenDefinition: NativeApiOperationDefinition = {
 			})
 			.nullable()
 			.describe(
-				'Org the CLI OAuth grant was bound to. The device token is user-owned; pass this slug as ?org= on later calls.',
+				'The workspace bound to a single-workspace grant, or an eligible initial workspace for a user-owned token.',
 			),
 	}),
 	readOnly: false,

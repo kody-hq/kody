@@ -188,7 +188,7 @@ test('declared exports execute through a private attached local Kody session', a
 		]) {
 			let output = ''
 			assert.equal(
-				await runCli(['execute', '--local', '--target', 'mock', ...source], {
+				await runCli(['execute', '--target', 'mock', ...source], {
 					stdout: (text) => {
 						output += text
 					},
@@ -209,15 +209,7 @@ test('declared exports execute through a private attached local Kody session', a
 		let jsonOutput = ''
 		assert.equal(
 			await runCli(
-				[
-					'execute',
-					'--local',
-					'--target',
-					'mock',
-					'--invoke',
-					'./seed',
-					'--json',
-				],
+				['execute', '--target', 'mock', '--invoke', './seed', '--json'],
 				{
 					stdout: (text) => {
 						jsonOutput += text
@@ -253,7 +245,6 @@ test('declared exports execute through a private attached local Kody session', a
 			await runCli(
 				[
 					'execute',
-					'--local',
 					'--target',
 					'mock',
 					'--invoke',
@@ -308,7 +299,7 @@ test('declared exports execute through a private attached local Kody session', a
 		]) {
 			let output = ''
 			assert.equal(
-				await runCli(['execute', '--local', '--target', 'mock', ...source], {
+				await runCli(['execute', '--target', 'mock', ...source], {
 					stdout: (text) => {
 						output += text
 					},
@@ -323,7 +314,7 @@ test('declared exports execute through a private attached local Kody session', a
 				output,
 				/Local package state is only reachable from package exports/,
 			)
-			assert.match(output, /execute --local --target mock --invoke <export>/)
+			assert.match(output, /execute --target mock --invoke <export>/)
 		}
 		if (process.platform !== 'win32') {
 			await symlink(root, join(cache, 'linked'))
@@ -344,17 +335,14 @@ test('declared exports execute through a private attached local Kody session', a
 			)
 			let output = ''
 			assert.equal(
-				await runCli(
-					['execute', '--local', '--target', 'mock', '--invoke', './seed'],
-					{
-						stdout: (text) => {
-							output += text
-						},
-						stderr: (text) => {
-							output += text
-						},
+				await runCli(['execute', '--target', 'mock', '--invoke', './seed'], {
+					stdout: (text) => {
+						output += text
 					},
-				),
+					stderr: (text) => {
+						output += text
+					},
+				}),
 				1,
 			)
 			assert.match(output, /Restart kody dev/)
@@ -370,15 +358,7 @@ test('declared exports execute through a private attached local Kody session', a
 		let failureOutput = ''
 		assert.equal(
 			await runCli(
-				[
-					'execute',
-					'--local',
-					'--target',
-					'mock',
-					'--invoke',
-					'./seed',
-					'--json',
-				],
+				['execute', '--target', 'mock', '--invoke', './seed', '--json'],
 				{
 					stdout: (text) => {
 						failureOutput += text
@@ -435,7 +415,7 @@ test('execute mock storage capabilities refuse scratch writes while other capabi
 				body,
 				/Local package state is only reachable from package exports/,
 			)
-			assert.match(body, /execute --local --target mock --invoke <export>/)
+			assert.match(body, /execute --target mock --invoke <export>/)
 		}
 		assert.deepEqual((await mock.server.state()).packageStorage, {})
 		const response = await fetch(`${mock.apiUrl}/v1/capability-proxy/call`, {

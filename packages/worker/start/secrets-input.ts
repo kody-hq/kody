@@ -1,5 +1,10 @@
 import { parseCredentialCreateQuery } from '#universal/credential-contracts.ts'
 import {
+	approvalHostParams,
+	approvalNameParams,
+	readApprovalQueryParams,
+} from '#universal/approval-query.ts'
+import {
 	buildAccountSecretId,
 	type AccountSecretRouteIdInput,
 } from '@kody-internal/shared/account-secret-route.ts'
@@ -38,13 +43,8 @@ export function secretsInput(
 			? buildAccountSecretId(selection)
 			: params.get('selected')?.trim() || null,
 		approval: {
-			hosts: [
-				...params.getAll('hosts'),
-				...params.getAll('host'),
-				...params.getAll('allowed-host'),
-				...params.getAll('allowedHosts'),
-			],
-			names: [...params.getAll('names'), ...params.getAll('name')],
+			hosts: readApprovalQueryParams(params, approvalHostParams),
+			names: readApprovalQueryParams(params, approvalNameParams),
 			packageId: params.get('package_id') ?? undefined,
 			scope:
 				scope === 'session'

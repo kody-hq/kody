@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { isApprovalQueryList, readApprovalQueryList } from './approval-query.ts'
 import {
 	type CredentialMappingProposalChange,
 	buildCredentialApprovalHref,
@@ -439,6 +440,93 @@ test('param names that decode to one target and need make one change', () => {
 			credentials: [{ name: 'a' }, { name: 'b' }],
 		},
 	])
+})
+
+test('approval queries accept repeated values, JSON arrays and router arrays', () => {
+	const lists = {
+		'mine[api]': ['id:one', 'id:two'],
+		'default[api]': ['org:primary', 'org:backup'],
+		'trigger[cron:sync][api]': ['id:three', 'id:four'],
+		enable: ['cron:sync', 'webhook:incoming'],
+	}
+	const repeated = new URLSearchParams()
+	const collapsed = new URLSearchParams()
+	for (const [name, values] of Object.entries(lists)) {
+		for (const value of values) repeated.append(name, value)
+		collapsed.set(name, JSON.stringify(values))
+	}
+	const expected = parseCredentialApprovalQuery(repeated)
+	expect(expected.errors).toEqual([])
+	expect(expected.changes.map((change) => change.credentials)).toEqual([
+		[{ id: 'one' }, { id: 'two' }],
+		[
+			{ name: 'primary', scope: 'org' },
+			{ name: 'backup', scope: 'org' },
+		],
+		[{ id: 'three' }, { id: 'four' }],
+	])
+	expect(expected.enable).toHaveLength(2)
+	expect(parseCredentialApprovalQuery(collapsed)).toEqual(expected)
+	expect(parseCredentialApprovalQuery(lists)).toEqual(expected)
+})
+
+test('legacy approval arrays recover text from router-coerced scalars', () => {
+	const repeated = new URLSearchParams('mine[api]=123&mine[api]=true')
+	const collapsed = new URLSearchParams({ 'mine[api]': '[123,true]' })
+	const expected = parseCredentialApprovalQuery(repeated)
+	expect(expected).toMatchObject({
+		changes: [{ credentials: [{ name: '123' }, { name: 'true' }] }],
+		errors: [],
+	})
+	expect(parseCredentialApprovalQuery(collapsed)).toEqual(expected)
+	expect(isApprovalQueryList([123, true])).toBe(false)
+	expect(readApprovalQueryList('["id:one",{}]')).toBeNull()
+})
+
+test('router arrays expand JSON list entries in order, like repeated query values', () => {
+	const values = ['id:one', '["id:two","id:three"]', 'id:four']
+	const repeated = new URLSearchParams()
+	for (const value of values) repeated.append('mine[api]', value)
+	const expected = parseCredentialApprovalQuery(repeated)
+	expect(expected).toMatchObject({
+		changes: [
+			{ credentials: ['one', 'two', 'three', 'four'].map((id) => ({ id })) },
+		],
+		errors: [],
+	})
+	expect(parseCredentialApprovalQuery({ 'mine[api]': values })).toEqual(
+		expected,
+	)
+})
+
+test('a JSON array with an empty pick still cannot mix it with credentials', () => {
+	const parsed = parseCredentialApprovalQuery(
+		new URLSearchParams({ 'mine[api]': JSON.stringify(['', 'id:one']) }),
+	)
+	expect(parsed.changes).toEqual([])
+	expect(parsed.errors).toEqual([
+		'"mine[api]" mixes an empty value (none on purpose) with credentials.',
+	])
+})
+
+test('proposal links escape literal credential names that look like arrays', () => {
+	const changes = [
+		{
+			target: { type: 'default', layer: 'mine' } as const,
+			needKey: 'api',
+			credentials: [{ name: '["a","b"]' }],
+		},
+	]
+	const href = buildCredentialApprovalHref({
+		username: 'example',
+		kodyId: 'package',
+		changes,
+	})
+	expect(
+		parseCredentialApprovalQuery(
+			new URL(href, 'https://kody.test').searchParams,
+		),
+	).toMatchObject({ changes, errors: [] })
 })
 
 test('a blank pick name never encodes as none on purpose', () => {

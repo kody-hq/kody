@@ -14,7 +14,11 @@ import {
 /** How many UTC months of `usage_rollups` to include when cheap to read. */
 export const usageTrendMonthHistoryMonths = 12
 
-const usageTrendMonthMetrics = ['execute', 'dynamic_worker_day'] as const
+const usageTrendMonthMetrics = [
+	'execute',
+	'dynamic_worker_day',
+	'customer_code_cpu_ms',
+] as const
 
 export type UsageTrendDay = {
 	/** UTC day key (`YYYY-MM-DD`). */
@@ -34,6 +38,7 @@ type UsageTrendMonth = {
 	month: string
 	execute: number
 	uniqueWorkerDays: number
+	customerCodeCpuMs: number
 }
 
 export type UsageTrend = {
@@ -139,14 +144,19 @@ async function queryUsageTrendMonthRollups(input: {
 	const placeholders = usageTrendMonthMetrics.map(() => '?').join(', ')
 	const result = await input.db
 		.prepare(
-			`SELECT month, metric, event_count
+			`SELECT month, metric, event_count, total_cpu_ms
 			 FROM usage_rollups
 			 WHERE user_id = ?
 				AND metric IN (${placeholders})
 			 ORDER BY month DESC, metric ASC`,
 		)
 		.bind(input.userId, ...usageTrendMonthMetrics)
-		.all<{ month: string; metric: string; event_count: number }>()
+		.all<{
+			month: string
+			metric: string
+			event_count: number
+			total_cpu_ms: number
+		}>()
 
 	const byMonth = new Map<string, UsageTrendMonth>()
 	for (const row of result.results ?? []) {
@@ -155,12 +165,15 @@ async function queryUsageTrendMonthRollups(input: {
 			month,
 			execute: 0,
 			uniqueWorkerDays: 0,
+			customerCodeCpuMs: 0,
 		}
 		const count = Math.max(0, Number(row.event_count ?? 0))
 		if (row.metric === 'execute') {
 			existing.execute = count
 		} else if (row.metric === 'dynamic_worker_day') {
 			existing.uniqueWorkerDays = count
+		} else if (row.metric === 'customer_code_cpu_ms') {
+			existing.customerCodeCpuMs = Math.max(0, Number(row.total_cpu_ms ?? 0))
 		}
 		byMonth.set(month, existing)
 	}
@@ -176,6 +189,7 @@ async function queryUsageTrendMonthRollups(input: {
 				month,
 				execute: 0,
 				uniqueWorkerDays: 0,
+				customerCodeCpuMs: 0,
 			},
 		)
 		cursor.setUTCMonth(cursor.getUTCMonth() - 1)

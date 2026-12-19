@@ -26,6 +26,11 @@ import { getNextRunnableJob } from './store.ts'
 const userIdStorageKey = 'user-id'
 const runNowWaitBudgetMs = 45_000
 
+type AlarmSync = {
+	userId: string
+	source?: 'alarm' | 'rpc' | 'run_now'
+}
+
 /**
  * Atomically rearm while keeping any earlier wake already scheduled on this
  * DO (for example a nearer job armed via syncAlarm). `setAlarm` replaces the
@@ -35,12 +40,12 @@ const runNowWaitBudgetMs = 45_000
 async function rearmAlarmPreservingEarlier(
 	ctx: DurableObjectState,
 	atMs: number,
-): Promise<void> {
-	await ctx.blockConcurrencyWhile(async () => {
+): Promise<boolean> {
+	return ctx.blockConcurrencyWhile(async () => {
 		const currentAlarmAt = await ctx.storage.getAlarm()
-		if (currentAlarmAt == null || currentAlarmAt > atMs) {
-			await ctx.storage.setAlarm(atMs)
-		}
+		if (currentAlarmAt != null && currentAlarmAt <= atMs) return false
+		await ctx.storage.setAlarm(atMs)
+		return true
 	})
 }
 
@@ -60,15 +65,33 @@ const jobBacklogRearmDelayMs = 1_000
  * the HOST service binding (`JobsHost`).
  */
 export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
+	#alarmUpdates = Promise.resolve()
+	#purgeGeneration = 0
+
+	// D1 reads yield to incoming events. Serialize the read and alarm write
+	// together so a slow, older result cannot erase a newer wake. Keep the
+	// rest of the DO responsive while D1 is busy, including HOST callbacks.
+	#updateAlarm<T>(update: () => Promise<T>): Promise<T> {
+		const result = this.#alarmUpdates.then(update)
+		this.#alarmUpdates = result
+			.then(() => undefined)
+			// The caller receives the rejection via result. Let the next sync retry.
+			.catch(() => {})
+		return result
+	}
+
 	async purgeUser(input: { userId: string }) {
 		const userId = input.userId.trim()
 		if (!userId) {
 			throw new Error('Job manager requires a non-empty userId.')
 		}
-		await this.ctx.storage.deleteAlarm().catch(() => {
-			// Best effort: deleteAll below still removes persisted scheduler state.
+		this.#purgeGeneration++
+		await this.#updateAlarm(async () => {
+			await this.ctx.storage.deleteAlarm().catch(() => {
+				// Best effort: deleteAll below still removes persisted scheduler state.
+			})
+			await this.ctx.storage.deleteAll()
 		})
-		await this.ctx.storage.deleteAll()
 		logJobSchedulerEvent({
 			event: 'purge_user',
 			userId,
@@ -80,10 +103,11 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 		}
 	}
 
-	async syncAlarm(input: {
-		userId: string
-		source?: 'alarm' | 'rpc' | 'run_now'
-	}) {
+	async syncAlarm(input: AlarmSync) {
+		return this.#updateAlarm(() => this.#syncAlarm(input))
+	}
+
+	async #syncAlarm(input: AlarmSync) {
 		const userId = input.userId.trim()
 		if (!userId) {
 			throw new Error('Job manager requires a non-empty userId.')
@@ -115,11 +139,23 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 				}
 			}
 			const nextRunAtMs = new Date(nextJob.nextRunAt).valueOf()
-			const backlogRemains = nextRunAtMs <= Date.now()
-			const alarmAtMs = backlogRemains
-				? Date.now() + jobBacklogRearmDelayMs
-				: nextRunAtMs
-			await this.ctx.storage.setAlarm(alarmAtMs)
+			const now = Date.now()
+			let reason = 'alarm_unchanged'
+			if (nextRunAtMs <= now) {
+				// Repeated syncs must not keep pushing a due job out another
+				// second. The previous alarm may have fired during the D1 read.
+				if (
+					await rearmAlarmPreservingEarlier(
+						this.ctx,
+						now + jobBacklogRearmDelayMs,
+					)
+				) {
+					reason = 'backlog_rearmed'
+				}
+			} else {
+				await this.ctx.storage.setAlarm(nextRunAtMs)
+				if (currentAlarmAt !== nextRunAtMs) reason = 'alarm_armed'
+			}
 			logJobSchedulerEvent({
 				event: 'sync_alarm',
 				userId,
@@ -129,11 +165,7 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 						: new Date(currentAlarmAt).toISOString(),
 				nextJobId: nextJob.id,
 				nextRunAt: nextJob.nextRunAt,
-				reason: backlogRemains
-					? 'backlog_rearmed'
-					: currentAlarmAt === nextRunAtMs
-						? 'alarm_unchanged'
-						: 'alarm_armed',
+				reason,
 			})
 			return {
 				ok: true as const,
@@ -191,9 +223,15 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 		retryCount?: number
 		isRetry?: boolean
 	}): Promise<void> {
-		const userId = await this.ctx.storage.get<string>(userIdStorageKey)
+		const generation = this.#purgeGeneration
+		const purged = () => generation !== this.#purgeGeneration
+		const userId = await this.#updateAlarm(async () => {
+			const id = await this.ctx.storage.get<string>(userIdStorageKey)
+			if (!id) await this.ctx.storage.deleteAlarm()
+			return id
+		})
+		if (purged()) return
 		if (!userId) {
-			await this.ctx.storage.deleteAlarm()
 			logJobSchedulerEvent({
 				event: 'alarm_fired',
 				reason: 'missing_user_id',
@@ -208,11 +246,18 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 			retryCount: alarmInfo?.retryCount,
 			isRetry: alarmInfo?.isRetry,
 		})
+		const rearm = (atMs: number) =>
+			this.#updateAlarm(async () => {
+				if (!purged()) {
+					await rearmAlarmPreservingEarlier(this.ctx, atMs)
+				}
+			})
 		try {
 			const result = await this.env.HOST.runDueJobsForUser({ userId })
+			if (purged()) return
 			if (result.skippedReason === 'account_deleted') {
 				const deferUntilMs = Date.now() + jobAccountDeletionDeferralMs
-				await rearmAlarmPreservingEarlier(this.ctx, deferUntilMs)
+				await rearm(deferUntilMs)
 				logJobSchedulerEvent({
 					event: 'alarm_deferred',
 					userId,
@@ -234,6 +279,7 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 				...summarizeSchedulerJobOutcomes(result.jobOutcomes),
 			})
 		} catch (error) {
+			if (purged()) return
 			logJobSchedulerError({
 				event: 'alarm_run_due_jobs_failed',
 				userId,
@@ -243,7 +289,7 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 			})
 			if (
 				await tryRearmAlarmForRetryableD1Failure({
-					setAlarm: (atMs) => rearmAlarmPreservingEarlier(this.ctx, atMs),
+					setAlarm: rearm,
 					getAlarm: () => this.ctx.storage.getAlarm(),
 					userId,
 					error,
@@ -254,6 +300,7 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 			) {
 				return
 			}
+			if (purged()) return
 			if (
 				await trySettleHungRunDueJobsFailure({
 					settleHungDueJobsForUser: (args) =>
@@ -270,9 +317,11 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 				throw error
 			}
 		}
+		if (purged()) return
 		try {
 			await this.syncAlarm({ userId, source: 'alarm' })
 		} catch (error) {
+			if (purged()) return
 			logJobSchedulerError({
 				event: 'alarm_resync_failed',
 				userId,
@@ -282,7 +331,7 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 			})
 			if (
 				await tryRearmAlarmForRetryableD1Failure({
-					setAlarm: (atMs) => rearmAlarmPreservingEarlier(this.ctx, atMs),
+					setAlarm: rearm,
 					getAlarm: () => this.ctx.storage.getAlarm(),
 					userId,
 					error,
@@ -357,6 +406,7 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 		repoCheckPolicyOverride?: JobRepoCheckPolicy | null
 		onStarted?: (runId: string) => Promise<void>
 	}) {
+		const generation = this.#purgeGeneration
 		const run = await this.env.HOST.runJobNow({
 			userId: input.userId,
 			jobId: input.jobId,
@@ -368,7 +418,9 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 			(error: unknown) => ({ ok: false as const, error }),
 		)
 		try {
-			await this.syncAlarm({ userId: input.userId, source: 'run_now' })
+			if (generation === this.#purgeGeneration) {
+				await this.syncAlarm({ userId: input.userId, source: 'run_now' })
+			}
 		} catch (syncError) {
 			console.error('[JobManager.runNow] failed to sync job alarm', {
 				userId: input.userId,

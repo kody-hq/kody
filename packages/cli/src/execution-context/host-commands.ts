@@ -262,6 +262,8 @@ type Job = {
 	sandbox?: SandboxKind | 'off'
 	child: ChildProcess
 	pid: number | undefined
+	/** The child has closed, but final output cleanup can still be pending. */
+	closed: boolean
 	startedAt: number
 	endedAt: number | null
 	exitCode: number | null
@@ -271,6 +273,10 @@ type Job = {
 	stderr: OutputBuffer
 	done: Promise<void>
 	timer: ReturnType<typeof setTimeout> | null
+	escalation?: {
+		timer: ReturnType<typeof setTimeout>
+		afterClose?: () => void
+	}
 	error: string | null
 }
 
@@ -376,6 +382,34 @@ function killTree(child: ChildProcess, signal: NodeJS.Signals) {
 	}
 }
 
+/** A reaped POSIX leader can leave children without inherited pipes. Only
+ * target its group. A live process with the old leader's PID means reuse. */
+function signalRemainingGroup(pid: number | undefined, signal: 0 | 'SIGKILL') {
+	if (process.platform === 'win32' || !pid) return false
+	try {
+		process.kill(pid, 0)
+		return false
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return false
+	}
+	try {
+		return process.kill(-pid, signal)
+	} catch {
+		return false
+	}
+}
+
+function forceStop(job: Job) {
+	const pending = job.escalation
+	if (pending) {
+		clearTimeout(pending.timer)
+		delete job.escalation
+	}
+	if (!job.closed) killTree(job.child, 'SIGKILL')
+	else if (pending) signalRemainingGroup(job.pid, 'SIGKILL')
+	pending?.afterClose?.()
+}
+
 // taskkill /F ends a Windows process with exit code 1 and no signal; report
 // the same `exitCode: null, signal: 'SIGKILL'` that POSIX kills produce.
 function stoppedOutcome<
@@ -438,6 +472,7 @@ export class HostCommands {
 		{ reason: HostCommandFinished['reason']; named: boolean }
 	>()
 	#pendingStarts = 0
+	#stopping = false
 	#localEnabled: boolean
 	/** The server grant's commands flag (off from website/API/CLI). */
 	#grantEnabled = false
@@ -968,6 +1003,11 @@ export class HostCommands {
 	}
 
 	#spawn(prepared: PreparedCommand) {
+		// Shutdown can land while preparation or the start request is pending.
+		// Such a child would miss the daemon's last killAll pass.
+		if (this.#stopping) {
+			throw new HostCommandError('invalid_request', 'The daemon is stopping.')
+		}
 		const child = spawn(prepared.file, prepared.argv, {
 			cwd: prepared.cwd,
 			env: prepared.env,
@@ -986,10 +1026,16 @@ export class HostCommands {
 	}
 
 	#report(finished: HostCommandFinished) {
+		const report = this.#onFinished
 		const requeue = () => {
+			// A newer socket may have already flushed the backlog while the
+			// old send was in flight. Retry only across a reporter change.
+			if (this.#onFinished && this.#onFinished !== report) {
+				this.#report(finished)
+				return
+			}
 			if (this.#unreported.length < 256) this.#unreported.push(finished)
 		}
-		const report = this.#onFinished
 		if (!report) return requeue()
 		try {
 			void Promise.resolve(report(finished)).catch(requeue)
@@ -1115,16 +1161,11 @@ export class HostCommands {
 
 	async start(raw: unknown, run: HostCommandRunContext) {
 		this.#sweep()
-		const running = [...this.#jobs.values()].filter(
-			(job) => job.state === 'running',
-		)
-		if (
-			running.length + this.#pendingStarts >=
-			hostCommandLimits.maxBackgroundJobs
-		) {
+		const running = this.runningBackground()
+		if (running >= hostCommandLimits.maxBackgroundJobs) {
 			throw new HostCommandError(
 				'invalid_request',
-				`This machine already runs ${running.length + this.#pendingStarts} background commands. Kill one (kody.command.kill) first.`,
+				`This machine already runs ${running} background commands. Wait for one to finish or use kody.command.kill.`,
 			)
 		}
 		this.#pendingStarts++
@@ -1168,6 +1209,7 @@ export class HostCommands {
 			...(sandboxed.sandbox ? { sandbox: sandboxed.sandbox } : {}),
 			child,
 			pid: child.pid,
+			closed: false,
 			startedAt: Date.now(),
 			endedAt: null,
 			exitCode: null,
@@ -1194,8 +1236,6 @@ export class HostCommands {
 				signal: string | null,
 				error?: string,
 			) => {
-				if (job.endedAt !== null) return resolve()
-				if (job.timer) clearTimeout(job.timer)
 				;({ code, signal } = stoppedOutcome(
 					{ code, signal },
 					job.state === 'killed' || job.state === 'timed_out',
@@ -1233,8 +1273,27 @@ export class HostCommands {
 				})
 				resolve()
 			}
-			const settled = (then: () => void) =>
-				void this.#disposeSandbox(launch, job.stderr).then(then)
+			const settled = (then: () => void) => {
+				// A spawn failure can emit both error and close. Stop the clock
+				// before awaiting cleanup so a timely exit cannot time out.
+				if (job.closed) return
+				job.closed = true
+				if (job.timer) clearTimeout(job.timer)
+				const cleanup = () =>
+					void this.#disposeSandbox(launch, job.stderr).then(then)
+				if (job.escalation) {
+					// A parent can exit on TERM while a child in the same group
+					// ignores it. Keep the slot and the original grace deadline.
+					if (signalRemainingGroup(job.pid, 0)) {
+						job.escalation.afterClose = cleanup
+						job.escalation.timer.ref?.()
+						return
+					}
+					clearTimeout(job.escalation.timer)
+					delete job.escalation
+				}
+				cleanup()
+			}
 			child.once('error', (error) =>
 				settled(() => finish(null, null, error.message)),
 			)
@@ -1339,14 +1398,18 @@ export class HostCommands {
 			requested === 'SIGTERM'
 				? requested
 				: 'SIGTERM'
-		if (job.state === 'running') {
+		if (!job.closed && job.state === 'running') {
 			nextState(hostCommandState, job.state, { type: 'KILL' })
 			job.state = 'killed'
+			if (job.timer) clearTimeout(job.timer)
 			killTree(job.child, signal)
 			if (signal !== 'SIGKILL') {
-				const escalate = setTimeout(() => killTree(job.child, 'SIGKILL'), 5000)
-				escalate.unref?.()
+				const timer = setTimeout(() => forceStop(job), 5000)
+				timer.unref?.()
+				job.escalation = { timer }
 			}
+		} else if (signal === 'SIGKILL' && job.escalation) {
+			forceStop(job)
 		}
 		return this.#describe(job)
 	}
@@ -1370,6 +1433,7 @@ export class HostCommands {
 
 	/** Commands were turned off (or the daemon stops): end every background job. */
 	killAll(reason: 'commands_off' | 'shutdown') {
+		if (reason === 'shutdown') this.#stopping = true
 		const spared = (named: boolean) => named && reason === 'commands_off'
 		for (const [child, ended] of this.#foreground) {
 			if (spared(ended.named)) continue
@@ -1377,20 +1441,24 @@ export class HostCommands {
 			killTree(child, 'SIGKILL')
 		}
 		for (const job of this.#jobs.values()) {
-			if (job.state !== 'running' || spared(job.capability !== undefined)) {
-				continue
+			if (spared(job.capability !== undefined)) continue
+			if (job.closed && !job.escalation) continue
+			if (job.state === 'running') {
+				nextState(hostCommandState, job.state, { type: 'KILL' })
+				job.state = 'killed'
+				job.error = reason === 'commands_off' ? 'commands_off' : null
 			}
-			nextState(hostCommandState, job.state, { type: 'KILL' })
-			job.state = 'killed'
-			job.error = reason === 'commands_off' ? 'commands_off' : null
-			killTree(job.child, 'SIGKILL')
+			// Do not leave a child in its grace period when the daemon stops.
+			if (job.timer) clearTimeout(job.timer)
+			forceStop(job)
 		}
 	}
 
-	/** Background jobs still running (auto-update waits for them). */
+	/** Reserve a slot from start through process exit and final output cleanup.
+	 * A kill request changes the reported state before the child has exited. */
 	runningBackground() {
-		let count = 0
-		for (const job of this.#jobs.values()) if (job.state === 'running') count++
+		let count = this.#pendingStarts
+		for (const job of this.#jobs.values()) if (job.endedAt === null) count++
 		return count
 	}
 

@@ -18,6 +18,7 @@ import {
 	listMemoriesByIds,
 	listMemoriesByUserId,
 	pruneExpiredConversationSuppressions,
+	softDeleteMemory,
 	updateMemory,
 } from './repo.ts'
 import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
@@ -221,7 +222,7 @@ export async function upsertMemory(input: MemoryUpsertInput): Promise<{
 				)
 			}
 			const status = input.status ?? 'active'
-			const row: McpMemoryRow = existing
+			let row: McpMemoryRow = existing
 				? {
 						...existing,
 						category: normalized.category,
@@ -296,24 +297,14 @@ export async function upsertMemory(input: MemoryUpsertInput): Promise<{
 					input.env.APP_DB,
 					input.userId,
 					row.id,
-					{
-						category: row.category,
-						status: row.status,
-						subject: row.subject,
-						summary: row.summary,
-						details: row.details,
-						tags_json: row.tags_json,
-						source_uris_json: row.source_uris_json,
-						dedupe_key: row.dedupe_key,
-						last_accessed_at: row.last_accessed_at,
-						deleted_at: row.deleted_at,
-					},
+					row,
 				)
 				if (!updated) {
 					throw new McpCallerError(
 						getMemoryMutationNotFoundMessage(input.memoryId ?? row.id),
 					)
 				}
+				row = updated
 			} else {
 				await insertMemory(input.env.APP_DB, row)
 			}
@@ -426,41 +417,23 @@ export async function deleteMemory(
 				return toMemoryRecord(existing)
 			}
 
-			const now = new Date().toISOString()
-			const updated = await updateMemory(
+			const deletedRow = await softDeleteMemory(
 				input.env.APP_DB,
 				input.userId,
 				input.memoryId,
-				{
-					category: existing.category,
-					status: 'deleted',
-					subject: existing.subject,
-					summary: existing.summary,
-					details: existing.details,
-					tags_json: existing.tags_json,
-					source_uris_json: existing.source_uris_json,
-					dedupe_key: existing.dedupe_key,
-					last_accessed_at: existing.last_accessed_at,
-					deleted_at: now,
-				},
+				new Date().toISOString(),
 			)
-			if (!updated) return null
+			if (!deletedRow) return null
 			// A soft delete of an already deleted memory is not a change.
 			if (existing.status !== 'deleted') {
 				await recordMemoryAudit(input.audit, {
 					orgId: input.userId,
-					memoryId: existing.id,
-					subject: existing.subject,
+					memoryId: deletedRow.id,
+					subject: deletedRow.subject,
 					action: memoryAuditActions.deleted,
 				})
 			}
 
-			const deletedRow = {
-				...existing,
-				status: 'deleted' as const,
-				deleted_at: now,
-				updated_at: now,
-			}
 			try {
 				await upsertMemoryVector(input.env as Env, {
 					memoryId: deletedRow.id,

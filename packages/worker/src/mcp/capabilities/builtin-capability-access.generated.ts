@@ -1948,6 +1948,24 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
+		'fileStorageMigrationStart',
+		{
+			domain: 'files',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'files-workspace',
+		},
+	],
+	[
+		'fileStorageMigrationStatus',
+		{
+			domain: 'files',
+			readOnly: true,
+			contextRuns: 'allow',
+			featureFlag: 'files-workspace',
+		},
+	],
+	[
 		'fileStorageSet',
 		{
 			domain: 'files',

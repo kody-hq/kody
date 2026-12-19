@@ -69,6 +69,13 @@ validation; see
 For runtime details, see Cloudflare's
 [Node.js compatibility](https://developers.cloudflare.com/workers/runtime-apis/nodejs/).
 
+## CLI execution
+
+`kody execute` runs on your machine by default. Pass `--remote` or an
+execution-context routing flag to send the module to Kody. See
+[Local CLI execute](../guides/local-execute.md) for setup and
+[Execution contexts](./execution-contexts.md#routing-cli-execute) for routing.
+
 ## Chaining
 
 Group calls that can run without new user input in one module. Split at
@@ -86,7 +93,7 @@ Sandbox budgets are the same on every plan:
 | Ack (queued) webhook deliveries                                         | 5 minutes                                                                               |
 | Package subscription deliveries                                         | 5 minutes                                                                               |
 | Each workflow step                                                      | 5 minutes                                                                               |
-| `execute --local`                                                       | none (fetch deadlines apply)                                                            |
+| Local `kody execute`                                                    | none (fetch deadlines apply)                                                            |
 | Any of the hosted runs above on an execution context                    | the same surface's budget above, or the grant's `timeoutMs` when set (up to 15 minutes) |
 
 Publish builds on an execution context have a separate 10-minute limit. The
@@ -110,8 +117,8 @@ takes longer than 90s, only that call fails and nothing runs. The error says so,
 and its structured `errorDetails` has `kind: "execute_bundle_too_large"` and a
 `suggestedAction: { type: "run_locally", command, requires }`. An agent with a
 shell can save the module to a file and run that command
-(`npx -y @kodycodes/cli@latest execute --local --file <file>`), which bundles on
-its own machine and calls the same Kody capabilities
+(`npx -y @kodycodes/cli@latest execute --file <file>`), which bundles on its own
+machine and calls the same Kody capabilities
 ([local execute](../guides/local-execute.md)). To stay on Kody cloud, import
 fewer or smaller packages in one module.
 
@@ -192,15 +199,15 @@ The imported package's own modules read `packageContext` as
 `{ packageId, hostedUrl, appBasePath }`: their package's id plus the URL its app
 is served at (the same canonical URL a browser opens, including a verified
 custom hostname). Both app fields are `null` when the package has no app.
-`kody execute --local` reads the same values. `kodyId` and other run fields are
-absent because the module has not been entered as its own package runtime.
-Imported modules keep stamped `packageStorage()` and stamp-aligned secret
-authority: A's export may use secrets locked to A (or A's `kody.secretMounts`)
-without granting those secrets to the execute entry. The execute entry cannot
-select A's id on `kody.packageSecretGet` / `Has`; only A's stamped
-`packageSecrets` binding carries that authority. Unstamped execute entry code
-can still use **your** credentials through `credential(key)`; it cannot use A's
-mounts. In the execute entry itself, `packageContext` stays `null`.
+`kody execute` reads the same values. `kodyId` and other run fields are absent
+because the module has not been entered as its own package runtime. Imported
+modules keep stamped `packageStorage()` and stamp-aligned secret authority: A's
+export may use secrets locked to A (or A's `kody.secretMounts`) without granting
+those secrets to the execute entry. The execute entry cannot select A's id on
+`kody.packageSecretGet` / `Has`; only A's stamped `packageSecrets` binding
+carries that authority. Unstamped execute entry code can still use **your**
+credentials through `credential(key)`; it cannot use A's mounts. In the execute
+entry itself, `packageContext` stays `null`.
 
 To edit, use [repo sessions](./repo-sessions.md) or a Git remote from
 `packageGetGitRemote`.
@@ -332,9 +339,9 @@ the worked example in [Secrets and host approval](./secrets-and-values.md).
 
 Kody resolves both saved secrets server-side, requires the token endpoint host
 to be approved for both secrets, and only sends the derived Basic header in the
-outbound request. The token request runs on Kody, hosted and `--local`, and its
-`access_token` and `refresh_token` come back as sealed handles: use
-`Authorization: Bearer ${token.access_token}` in a fetch to the token host's
+outbound request. The token request runs on Kody, for both hosted and local
+runs, and its `access_token` and `refresh_token` come back as sealed handles:
+use `Authorization: Bearer ${token.access_token}` in a fetch to the token host's
 registrable domain, to any host approved for the client secrets, or to the exact
 host of the access token's https `aud` claim (an Azure token for
 `https://management.azure.com/.default` fills on `management.azure.com`), and
@@ -343,7 +350,7 @@ a request Kody filled a credential into has its nonempty `access_token`,
 `refresh_token`, and `id_token` string fields sealed the same way; other fields
 stay readable. To keep one, pass it to
 `secretSet({ name, scope: 'user', sealed_token })` in the same run. That works
-from ad hoc execute (hosted, `--local`, or Open API with a run), not from
+from ad hoc execute (hosted, local CLI, or Open API with a run), not from
 package code; a package that holds a refresh token uses a
 [login credential](../guides/credentials.md#login).
 

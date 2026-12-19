@@ -89,7 +89,7 @@ export async function loadAdminInsightsData(
 		: null
 	if (!cache) return await queryAdminInsights(env, now)
 	return await cachified({
-		key: `admin-insights:v17:${cloudflareSnapshot.generatedAt}`,
+		key: `admin-insights:v18:${cloudflareSnapshot.generatedAt}`,
 		cache,
 		ttl: insightsCacheTtlMs,
 		getFreshValue: () => queryAdminInsights(env, now),
@@ -157,7 +157,9 @@ async function queryAdminInsights(
 			.first<CountRow>(),
 		db
 			.prepare(
-				`SELECT month, metric, SUM(event_count) AS events, SUM(error_count) AS errors
+				`SELECT month, metric,
+				 SUM(CASE WHEN metric = 'customer_code_cpu_ms' THEN total_cpu_ms ELSE event_count END) AS events,
+				 SUM(error_count) AS errors
 				 FROM usage_rollups
 				 WHERE month >= ?
 				 GROUP BY month, metric

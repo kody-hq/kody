@@ -6,8 +6,16 @@ import type {
 } from '#universal/file-collaboration.ts'
 function fixture() {
 	let data = new Map<string, unknown>()
+	let alarm: number | null = null
 	const storage = {
-		async delete(key: string) {
+		async getAlarm() {
+			return alarm
+		},
+		async setAlarm(at: number) {
+			alarm = at
+		},
+		async delete(key: string | Array<string>) {
+			if (Array.isArray(key)) return key.filter((k) => data.delete(k)).length
 			return data.delete(key)
 		},
 		async get(key: string) {
@@ -23,6 +31,7 @@ function fixture() {
 			prefix: string
 			limit?: number
 			startAfter?: string
+			reverse?: boolean
 		}) {
 			return new Map(
 				[...data]
@@ -31,7 +40,9 @@ function fixture() {
 							key.startsWith(options.prefix) &&
 							(!options.startAfter || key > options.startAfter),
 					)
-					.sort(([a], [b]) => a.localeCompare(b))
+					.sort(([a], [b]) =>
+						options.reverse ? b.localeCompare(a) : a.localeCompare(b),
+					)
 					.slice(0, options.limit),
 			)
 		},
@@ -39,12 +50,14 @@ function fixture() {
 			run: (tx: ConstructorParameters<typeof CommentLedger>[0]) => Promise<T>,
 		) {
 			const before = structuredClone(data)
+			const beforeAlarm = alarm
 			try {
 				return await run(
 					storage as unknown as ConstructorParameters<typeof CommentLedger>[0],
 				)
 			} catch (e) {
 				data = before
+				alarm = beforeAlarm
 				throw e
 			}
 		},
@@ -174,6 +187,104 @@ test('mention notifications are durable and read receipts do not enqueue notific
 	expect((await f.ledger.notifications('bob'))[0]?.read).toBe(true)
 	await f.ledger.deliverNotifications(async () => 'bob')
 	expect(await f.ledger.notifications('bob')).toHaveLength(1)
+})
+
+test('comment outbox wakes an idle room and retries a failed mention exactly once', async () => {
+	const f = fixture()
+	expect(await f.storage.getAlarm()).toBeNull()
+	await f.run({ ...f.create, operationId: 'a', body: '@bob review' })
+	await f.run({
+		kind: 'reply',
+		operationId: 'b',
+		commentId: crypto.randomUUID(),
+		threadId: f.threadId,
+		body: '@carol hello',
+	})
+	expect(await f.storage.getAlarm()).not.toBeNull()
+	await expect(
+		f.ledger.deliverNotifications(async () => {
+			throw new Error('lookup unavailable')
+		}),
+	).rejects.toThrow('lookup unavailable')
+	expect(await f.ledger.notifications('bob')).toEqual([])
+	expect((await f.storage.list({ prefix: 'notification-outbox:' })).size).toBe(
+		2,
+	)
+	expect(await f.ledger.deliverNotifications(async (name) => name)).toBe(true)
+	expect(await f.ledger.notifications('carol')).toHaveLength(1)
+	expect(await f.ledger.notifications('bob')).toEqual([])
+	expect(await f.ledger.deliverNotifications(async (name) => name)).toBe(false)
+	await f.ledger.deliverNotifications(async (name) => name)
+	expect(await f.ledger.notifications('bob')).toHaveLength(1)
+	expect(await f.ledger.notifications('carol')).toHaveLength(1)
+})
+
+test('legacy notification migration yields after one page and resumes after a restart', async () => {
+	const f = fixture()
+	for (let sequence = 1; sequence <= 205; sequence++) {
+		const id = crypto.randomUUID()
+		await f.storage.put(`notification:bob:${id}`, {
+			id,
+			sequence,
+			actor: f.actor,
+			threadId: f.threadId,
+			createdAt: '2026-01-01T00:00:00.000Z',
+			read: false,
+		})
+	}
+	const remaining = async () =>
+		(await f.storage.list({ prefix: 'notification:' })).size
+	await f.ledger.notifications('bob')
+	expect(await remaining()).toBe(105)
+	expect(await f.storage.getAlarm()).not.toBeNull()
+	const restarted = new CommentLedger(
+		f.storage as unknown as ConstructorParameters<typeof CommentLedger>[0],
+	)
+	await restarted.deliverNotifications(async () => null)
+	expect(await remaining()).toBe(5)
+	await restarted.deliverNotifications(async () => null)
+	expect(await remaining()).toBe(0)
+	const page = await restarted.notifications('bob')
+	expect(page).toHaveLength(100)
+	expect(page[0]?.sequence).toBe(205)
+	expect(page.at(-1)?.sequence).toBe(106)
+})
+
+test('the newest 100 notifications survive migration, independent of operation IDs', async () => {
+	const f = fixture()
+	const legacy = {
+		threadId: f.threadId,
+		actor: f.actor,
+		createdAt: '2026-01-01T00:00:00.000Z',
+		read: false,
+	}
+	for (let sequence = 1; sequence <= 101; sequence++) {
+		const id = String(sequence).padStart(3, '0')
+		await f.storage.put(`notification:bob:${id}`, { ...legacy, id, sequence })
+	}
+	await f.storage.put('notification:bob:agent:writer:agent-event', {
+		...legacy,
+		id: 'agent-event',
+		sequence: 102,
+	})
+	await f.storage.put('sequence', 102)
+	await f.storage.put(`comment-read:bob:${f.threadId}`, 100)
+	await f.run({ ...f.create, body: '@bob review' })
+	await f.ledger.deliverNotifications(async () => 'bob')
+	const page = await f.ledger.notifications('bob')
+	expect(page).toHaveLength(100)
+	expect(page[0]).toMatchObject({
+		id: f.create.operationId,
+		sequence: 103,
+		read: false,
+	})
+	expect(page[1]).toMatchObject({ sequence: 101, read: false })
+	expect(page.at(-1)).toMatchObject({ sequence: 3, read: true })
+	expect(await f.ledger.notifications('bob:agent:writer')).toMatchObject([
+		{ id: 'agent-event' },
+	])
+	expect((await f.storage.list({ prefix: 'notification:' })).size).toBe(0)
+	expect(await f.ledger.notifications('bob')).toEqual(page)
 })
 
 test('deep discussions page every reply and send exact edits outside the first page', async () => {

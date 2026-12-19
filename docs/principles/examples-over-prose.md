@@ -9,8 +9,8 @@ applies, the command, and what failure looks like.
 Local CLI execute has one guide and one skill. Other pages link them.
 
 - When: Node ≥22.19 and `@kodycodes/cli` are available.
-- Command: `npx @kodycodes/cli execute --local`
-- Failure: `--local` cannot run. Use Open API / MCP `api`, or fix the
+- Command: `npx @kodycodes/cli execute`
+- Failure: Local execute cannot run. Use Open API / MCP `api`, or fix the
   environment.
 
 The no-hosted-execute member of `npm run docs:check` rejects guidance that sends

@@ -25,7 +25,8 @@ INSERT INTO agent_package_conversation_uses (
 	user_id, package_id, conversation_id, first_used_at, last_used_at
 ) VALUES (?1, ?2, ?3, ?4, ?4)
 ON CONFLICT (user_id, package_id, conversation_id) DO UPDATE SET
-	last_used_at = excluded.last_used_at
+	first_used_at = MIN(first_used_at, excluded.first_used_at),
+	last_used_at = MAX(last_used_at, excluded.last_used_at)
 `.trim()
 
 async function hashConversationId(conversationId: string): Promise<string> {

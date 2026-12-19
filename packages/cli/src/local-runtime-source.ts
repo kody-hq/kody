@@ -1,5 +1,5 @@
 /**
- * Sources for the workerd process behind `execute --local`. User code sees the
+ * Sources for the workerd process behind `execute`. User code sees the
  * same `kody:runtime` surface as ad hoc cloud execute; every call becomes a
  * `{ path, args }` hop to the CLI's loopback bridge, which adds the API token
  * and forwards it to CapabilityProxy. The token never enters workerd.
@@ -316,7 +316,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 ${localGatewayFetchStreamRuntimeSource({
 	callUnavailableMessage:
-		'kody:runtime is only available while an execute --local run is in progress.',
+		'kody:runtime is only available while a local execute run is in progress.',
 })}
 
 export const kody = __kodyNamespace(['kody']);
@@ -327,7 +327,7 @@ export const workflows = {
 
 // Always null: there is no author-facing packages.invoke. Use a static
 // kody:@scope/package/export import when the name is known, or import(specifier)
-// when the name is data. Under --local, static kody:@ imports are resolved into
+// when the name is data. In local runs, static kody:@ imports are resolved into
 // the workerd module list via POST /v1/local-execute/package-graph (see
 // local-package-graph.ts / kody-hq/kody#2808) — never a whole-module
 // CapabilityProxy → kody.execute hop.
@@ -336,14 +336,14 @@ export const packages = null;
 export function packageStorage() {
 	throw new Error(
 		'packageStorage() requires package provenance. Local package state is only reachable from package exports. ' +
-			'Run kody execute --local --target mock --invoke <export> (or import the export).',
+			'Run kody execute --target mock --invoke <export> (or import the export).',
 	);
 }
 
 export function readOnlyPackageStorage() {
 	throw new Error(
 		'readOnlyPackageStorage() requires package provenance. Local package state is only reachable from package exports. ' +
-			'Run kody execute --local --target mock --invoke <export> (or import the export).',
+			'Run kody execute --target mock --invoke <export> (or import the export).',
 	);
 }
 

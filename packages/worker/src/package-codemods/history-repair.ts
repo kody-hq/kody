@@ -13,10 +13,11 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { publishCodemodBranchCommit } from './engine.ts'
 import { codemodParentFixAt } from './kody-commit.ts'
 import {
+	assertPackageCodemodStepCurrent,
 	createPackageCodemodRun,
 	insertPackageCodemodRunItem,
 	packageHistoryRepairId,
-	updatePackageCodemodRunStatus,
+	savePackageCodemodRunStep,
 } from './ledger.ts'
 
 const historyRepairBranch = `kody/codemod-${packageHistoryRepairId}`
@@ -300,18 +301,19 @@ export async function runPackageHistoryRepairStep(input: {
 	}
 	const candidates = await listHistoryRepairCandidates(input.env.APP_DB, scope)
 	const page = candidates.slice(0, input.limit)
-	const runId = input.apply ? crypto.randomUUID() : null
-	if (runId) {
-		await createPackageCodemodRun(input.env.APP_DB, {
-			id: runId,
-			codemodId: packageHistoryRepairId,
-			mode: 'apply',
-			scopeUserId: null,
-			initiatedByUserId: input.initiatedByUserId,
-		})
-	}
+	const run = input.apply
+		? await createPackageCodemodRun(input.env.APP_DB, {
+				id: crypto.randomUUID(),
+				codemodId: packageHistoryRepairId,
+				mode: 'apply',
+				scopeUserId: null,
+				initiatedByUserId: input.initiatedByUserId,
+			})
+		: null
+	const runId = run?.id ?? null
 	const items: Array<PackageHistoryRepairItem> = []
 	for (const candidate of page) {
+		if (run) await assertPackageCodemodStepCurrent(input.env.APP_DB, run)
 		let result: PackageHistoryRepairItem
 		try {
 			result = await repairPackage({
@@ -351,12 +353,7 @@ export async function runPackageHistoryRepairStep(input: {
 			})
 		}
 	}
-	if (runId) {
-		await updatePackageCodemodRunStatus(input.env.APP_DB, {
-			id: runId,
-			status: 'completed',
-		})
-	}
+	if (run) await savePackageCodemodRunStep(input.env.APP_DB, run, 'completed')
 	return {
 		runId,
 		items,

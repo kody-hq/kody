@@ -414,8 +414,8 @@ local runtime runs the hosted handlers for:
 - jobs, webhooks and subscriptions
 
 **Mapped local deps** (`.kody/deps.json`, `package.json#kody.localDeps`, as
-`kody execute --local` reads) that the package imports are saved first under
-their mapped names and re-saved on edit. The save stops, naming the dep, when:
+`kody execute` reads) that the package imports are saved first under their
+mapped names and re-saved on edit. The save stops, naming the dep, when:
 
 - a mapped dep is outside the app's scope (fork it into the scope and map that)
 - a mapped dep imports a file outside its own folder (move the file in)
@@ -429,17 +429,17 @@ the mock session store, or refuses with `dev_state_in_use`.
 **`--target prod`** and non-export mock execute code use a light working-tree
 bridge: local workerd, `kody.*` sent through the CapabilityProxy.
 
-| Command + target           | `packageStorage`                                                                                                            | `packageSecrets`                                   | Outbound network                                  |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------- |
-| `kody dev` **mock**        | Real StorageRunner, shared with mock execute package exports                                                                | Placeholders only                                  | `.kody/mocks.ts` (fail closed), else public hosts |
-| `kody dev` **prod**        | Throws ([won't do](https://kody.codes/docs/package-apps#won-t-do-storage-secrets-email-events-and-packages-on-target-prod)) | Throws                                             | Real network                                      |
-| `execute --local` **mock** | Package exports share the `kody dev` store; other code has no state                                                         | Placeholders for package exports; otherwise throws | `.kody/mocks.ts` (fail closed), else public hosts |
-| `execute --local` **prod** | Throws                                                                                                                      | Throws                                             | Real network                                      |
+| Command + target    | `packageStorage`                                                                                                            | `packageSecrets`                                   | Outbound network                                  |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------- |
+| `kody dev` **mock** | Real StorageRunner, shared with mock execute package exports                                                                | Placeholders only                                  | `.kody/mocks.ts` (fail closed), else public hosts |
+| `kody dev` **prod** | Throws ([won't do](https://kody.codes/docs/package-apps#won-t-do-storage-secrets-email-events-and-packages-on-target-prod)) | Throws                                             | Real network                                      |
+| `execute` **mock**  | Package exports share the `kody dev` store; other code has no state                                                         | Placeholders for package exports; otherwise throws | `.kody/mocks.ts` (fail closed), else public hosts |
+| `execute` **prod**  | Throws                                                                                                                      | Throws                                             | Real network                                      |
 
-**Seed state** with `kody execute --local --target mock --invoke <export>` (or
-`--file` for a declared export). Execute attaches to a running
-`kody dev --target mock` for the package or starts a one-shot local Kody on the
-same store (one process at a time, else `dev_state_in_use`). Results end with
+**Seed state** with `kody execute --target mock --invoke <export>` (or `--file`
+for a declared export). Execute attaches to a running `kody dev --target mock`
+for the package or starts a one-shot local Kody on the same store (one process
+at a time, else `dev_state_in_use`). Results end with
 `Ran on this machine, via running kody dev (pid <pid>).` or
 `... via a one-shot local Kody.`; `ranOn` is
 `{ kind: "local", id: "local", name: "this machine", via }`. No `usage`, no
@@ -520,9 +520,9 @@ being listed as an open gap or a won't-do (none are open).
 ### Capabilities outside the guarded surface
 
 The CI guard covers `kody:runtime` exports and bridge methods. The light
-bridge's mock server (`execute --local --target mock`) answers only the `kody.*`
-calls in `mock-supported.ts`; others return `not_implemented_in_mock`. Use
-`kody dev`, which runs the whole registry.
+bridge's mock server (`execute --target mock`) answers only the `kody.*` calls
+in `mock-supported.ts`; others return `not_implemented_in_mock`. Use `kody dev`,
+which runs the whole registry.
 
 **Addresses.** `kody dev` serves
 `http://<package-name>--<scope>.localhost:<port>/` (`<scope>` is `dev` when
@@ -546,8 +546,8 @@ accepted on mock).
 - Client, `/_assets/` files and `/_assets/__version.json` use the published
   URLs; `packageContext.clientModuleUrl` points at the local bundle.
 - Stable port per package, next free port when taken; `--port <n>` is exact.
-  `kody dev fetch`, `kody app check` and `kody execute --local --target mock`
-  attach to it. Mock allows one server per package (`dev_already_running`).
+  `kody dev fetch`, `kody app check` and `kody execute --target mock` attach to
+  it. Mock allows one server per package (`dev_already_running`).
 - Listens on `127.0.0.1`. `--host 0.0.0.0` (or `::`, or a LAN IP) opens it to
   the network with a warning; `hostedUrl` still names `*.localhost`, so use
   relative links. `--target prod` also needs `--expose-prod`
@@ -1607,20 +1607,24 @@ drop the leading slash.
 
 ### Who pays for visits
 
+Every hosted app request and realtime handler uses
+[CPU time](./credits-and-usage.md#what-counts). Activity shows performance
+samples. The monthly meter uses the runtime measurement for each invocation.
+
 [ADR 0095](../contributing/decisions/0095-cross-org-package-app-visits-bill-the-visitor-org.md):
 
-| Visitor                                                    | Metered work (storage, fetch, capability calls, email) | Worker compute (the app's Dynamic Worker day) |
-| ---------------------------------------------------------- | ------------------------------------------------------ | --------------------------------------------- |
-| Member of the owning org (any role)                        | Owning org                                             | Owning org                                    |
-| Someone outside the org with a grant, on an internal app   | **Their own personal org**                             | Owning org                                    |
-| Anyone on an internet-visible app (anonymous or signed in) | Owning org                                             | Owning org                                    |
+| Visitor                                                    | Metered work (request CPU, storage reads, fetch, capability calls, email) | Worker compute (the app's Dynamic Worker day) |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------- |
+| Member of the owning org (any role)                        | Owning org                                                                | Owning org                                    |
+| Someone outside the org with a grant, on an internal app   | **Their own personal org**                                                | Owning org                                    |
+| Anyone on an internet-visible app (anonymous or signed in) | Owning org                                                                | Owning org                                    |
 
 - If the visitor's personal org cannot be found, the owning org pays.
 - The visiting org's usage page lists the app as shared by its owner; its usage
   breaker refuses only that visitor when out of credits.
-- The publisher's Visitors table shows the top 500 visitors by Worker-day or
-  rows read, marking "their org pays".
-- Storage and realtime stay the publisher's.
+- The publisher's Visitors table shows the top 500 visitors by worker days, CPU
+  time or rows read, marking "their org pays".
+- Storage capacity and realtime handlers stay with the publisher.
 - The billed org rides per request; visitors share one warm worker per commit.
 - There is no platform per-visitor limit. App hosts skip Browser Integrity
   Check, so default User-Agent scripts can call internet-visible apps; limit
@@ -1669,9 +1673,10 @@ if (!result.allowed) {
 
 `kody.appSpendGet({})` returns the owning org's current UTC-month
 [credit-cost estimate for this package](../../packages/worker/src/package-runtime/package-app-spend.node.test.ts):
-total and daily costs for worker days and Durable Object rows read, without
-visitor or IP data. It reads hourly attribution rollups and caches the result
-for up to 60 seconds; use it as a delayed signal, not a live wallet balance.
+total and daily costs for worker days, Durable Object rows read and hosted CPU
+time, without visitor or IP data. It reads hourly attribution rollups and caches
+the result for up to 60 seconds; use it as a delayed signal, not a live wallet
+balance.
 
 ```ts
 const monthlyCutoffMicroUsd = 2_000_000
@@ -1853,8 +1858,8 @@ Types:
   and modules over 16 MiB (32 MiB per package). No WASI or runtime
   `WebAssembly.compile`. Ad hoc `execute` cannot import `.wasm`; import a
   published package that does.
-- `kody dev`, `kody dev check` and `execute --local` bundle `.wasm` with the
-  same checks ([Local CLI execute](./local-execute.md)). Old CLIs get
+- `kody dev`, `kody dev check` and `execute` bundle `.wasm` with the same checks
+  ([Local CLI execute](./local-execute.md)). Old CLIs get
   `Update @kodycodes/cli and try again.`
 - Checks print size, SHA-256, source, imports, exports and provenance per
   binary. Review shows `Binary changed (<old hash> to <new hash>)`, which needs

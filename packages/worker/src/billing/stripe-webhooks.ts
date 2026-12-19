@@ -35,6 +35,7 @@ import {
 	readStripeInvoiceId,
 	readStripeInvoicePeriodEndIso,
 	readStripeInvoiceSubscriptionId,
+	recordFirstPaidReferralInvoice,
 	rewardReferralForPaidInvoice,
 } from '#worker/entitlements/referral-program.ts'
 import { latestReferrerPaidPeriodEnd } from './referrer-paid-period.ts'
@@ -422,42 +423,25 @@ async function handleInvoicePaid(input: {
 		return
 	}
 
-	await input.env.APP_DB.prepare(
-		`UPDATE orgs
-		 SET referral_first_paid_at = COALESCE(referral_first_paid_at, ?)
-		 WHERE id = ? AND deleted_at IS NULL`,
-	)
-		.bind((input.now ?? new Date()).toISOString(), org.id)
-		.run()
-
-	// A referee's reward invoice is their personal org's invoice.
-	const pending = await input.env.APP_DB.prepare(
-		`SELECT r.referee_stable_user_id, r.referrer_org_id
-		 FROM referrals r
-		 WHERE r.status = 'pending'
-		   AND r.referee_stable_user_id IN (
-		     SELECT u.stable_user_id FROM users u
-		     WHERE u.personal_org_id = ? AND u.deleted_at IS NULL
-		     UNION
-		     SELECT u.stable_user_id FROM users u
-		     WHERE u.stable_user_id = ?
-		       AND COALESCE(TRIM(u.personal_org_id), '') = ''
-		       AND u.deleted_at IS NULL
-		   )`,
-	)
-		.bind(org.id, org.id)
-		.first<{ referee_stable_user_id: string; referrer_org_id: string }>()
-	if (pending) {
+	const paidPeriodEndAt = readStripeInvoicePeriodEndIso(input.object)
+	const referral = await recordFirstPaidReferralInvoice({
+		db: input.env.APP_DB,
+		orgId: org.id,
+		invoiceId,
+		paidPeriodEndAt,
+		now: input.now ?? new Date(),
+	})
+	if (referral) {
 		const referrerPaidPeriodEndAt = await latestReferrerPaidPeriodEnd({
 			env: input.env,
-			referrerOrgId: pending.referrer_org_id,
+			referrerOrgId: referral.referrer_org_id,
 		})
 		await rewardReferralForPaidInvoice({
 			db: input.env.APP_DB,
-			refereeStableUserId: pending.referee_stable_user_id,
+			refereeStableUserId: referral.referee_stable_user_id,
 			invoiceId,
 			invoiceQualifies: true,
-			paidPeriodEndAt: readStripeInvoicePeriodEndIso(input.object),
+			paidPeriodEndAt,
 			referrerPaidPeriodEndAt,
 			now: input.now,
 		})

@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { jobClaimBlocksOwnerTransfer } from '@kody-internal/shared/jobs/repo.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { requirePackageIdFromJobId } from '#worker/jobs/package-job-id.ts'
 import type { TransferReleaseReview } from '#worker/package-transfer/release-plan.ts'
@@ -13,6 +14,7 @@ import { buildOrgTransferBackup, orgTransferBackupKey } from './backup.ts'
 import { logOrgTransferPhase } from './diagnostics.ts'
 import { buildOrgTransferStatements, pendingOAuthSourcesSql } from './batch.ts'
 import {
+	orgTransferCleanupWarning,
 	runningTransferJobFinding,
 	type OrgTransferFinding,
 } from './findings.ts'
@@ -24,15 +26,17 @@ import {
 } from './plan.ts'
 import type { OrgTransferSealedColumns } from './reencrypt.ts'
 import type { OrgTransferSnapshot, OrgTransferOrg } from './snapshot.ts'
+import { stageOrgTransferLogos } from './stage-logos.ts'
 import type { OrgTransferStorageApply } from './stage-storage.ts'
+import {
+	readOrgTransferJobFence,
+	startDirectOrgTransfer,
+} from './staging-journal.ts'
 import type {
 	OrgTransferMcpConnection,
 	OrgTransferPostCommitResult,
 } from './post-commit-result.ts'
-import {
-	OrgTransferStorageNotEmptyError,
-	type StorageCopyResult,
-} from './storage-copy.ts'
+import type { StorageCopyResult } from './storage-copy.ts'
 import {
 	fingerprintOrgTransferSummary,
 	type OrgTransferSummary,
@@ -88,24 +92,28 @@ export type OrgTransferEffects = {
 		userId: OwnerId
 		storageId: string
 	}): Promise<boolean>
-	/** Throws `OrgTransferStorageNotEmptyError` before writing to a full target. */
+	/** Hold both buckets for this attempt through cutover and verify every page. */
 	copyStorage(input: {
 		fromUserId: OwnerId
 		toUserId: OwnerId
 		storageId: string
+		transferId: string
+		expiresAt: number
 	}): Promise<StorageCopyResult>
-	clearStorage(input: { userId: OwnerId; storageId: string }): Promise<void>
 	exportMcpServer(input: {
 		userId: OwnerId
 		serverId: string
 	}): Promise<McpHubServerTransfer | null>
 	importMcpServer(input: {
 		userId: OwnerId
+		transferId: string
+		stageId: string
 		transfer: McpHubServerTransfer
 	}): Promise<McpHubServerImportResult>
 	discardMcpServerImport(input: {
 		userId: OwnerId
 		serverId: string
+		stageId: string
 	}): Promise<void>
 	jobCallerContextJson(input: {
 		userId: OwnerId
@@ -114,10 +122,19 @@ export type OrgTransferEffects = {
 	transferJobs(input: {
 		fromUserId: OwnerId
 		toUserId: OwnerId
-		jobs: Array<{ jobId: string; callerContextJson: string }>
-		transferId?: string
+		jobs: Array<{
+			jobId: string
+			expectedCallerContextJson: string
+			callerContextJson: string
+		}>
+		transferId: string
 		updatedAt: string
 	}): Promise<{ transferred: number }>
+	cleanupTransfer(input: {
+		transferId: string
+		storageCount: number
+		abort?: true
+	}): Promise<void>
 	/**
 	 * Plans the wipe of members' personal connections pinned to the org's
 	 * moving OAuth apps: their grants are to this org, and the apps leave it
@@ -141,7 +158,6 @@ export type OrgTransferEffects = {
 		plan: OrgTransferPlan
 		cleanupOrphans: boolean
 		scoped: boolean
-		stagedStorage?: boolean
 	}): Promise<OrgTransferPostCommitResult>
 }
 
@@ -197,11 +213,6 @@ export type OrgTransferScope = {
 		details: Record<string, unknown>
 	}): Promise<Array<OrgTransferFinding>>
 	beforeCommit?(): Promise<OrgTransferFinding | null>
-	/** Freeze each copied StorageRunner for the copy and commit. */
-	freezeStorage?: {
-		freeze(input: { userId: OwnerId; storageId: string }): Promise<void>
-		unfreeze(input: { userId: OwnerId; storageId: string }): Promise<void>
-	}
 }
 
 type OrgTransferOutcome = 'planned' | 'refused' | 'failed' | 'applied'
@@ -621,6 +632,17 @@ async function applyUnderLease(input: {
 	const planStarted = Date.now()
 	logOrgTransferPhase('under-lease plan start')
 	const cleanupOrphans = input.skipOrphans || scope?.cleanupOrphans === true
+	const jobFence = await readOrgTransferJobFence(
+		db,
+		from.id,
+		to.id,
+		stagedStorage && input.transferId
+			? {
+					transferId: input.transferId,
+					fingerprint: stagedStorage.manifest.fingerprint,
+				}
+			: undefined,
+	)
 	const {
 		plan,
 		summary,
@@ -647,8 +669,18 @@ async function applyUnderLease(input: {
 		storageCopies: plan.storageCopies.length,
 		bundleArtifacts: plan.moves.published_bundle_artifacts.length,
 	})
-	const runningJob = plan.jobs.find((job) => job.claim_token)
-	if (runningJob) refusals.push(runningTransferJobFinding(runningJob.id))
+	const nowIso = input.now().toISOString()
+	const runningJob = plan.jobs.find((job) =>
+		jobClaimBlocksOwnerTransfer(job, nowIso),
+	)
+	if (jobFence.pending)
+		refusals.push({
+			code: 'job_running',
+			table: 'jobs',
+			message:
+				'A previous job transfer is still being resolved. Retry after it finishes.',
+		})
+	else if (runningJob) refusals.push(runningTransferJobFinding(runningJob.id))
 	if (refusals.length === 0 && scope?.gate) {
 		const started = Date.now()
 		logOrgTransferPhase('under-lease scope gate start')
@@ -737,6 +769,7 @@ async function applyUnderLease(input: {
 	let backupKey: string | null = null
 	const compensations: Array<Compensation> = []
 	const storage: Array<StorageCopyResult> = []
+	let directTransferId: string | undefined
 	let commitOutcomeUnknown = false
 	try {
 		const resealStarted = Date.now()
@@ -767,46 +800,56 @@ async function applyUnderLease(input: {
 		logOrgTransferPhase('backup complete', {
 			durationMs: Date.now() - backupStarted,
 		})
-		step = 'logo_copy'
-		for (const copy of plan.logoCopies) {
-			await effects.copyLogo(copy)
+		const journal =
+			stagedStorage ?? (await startDirectOrgTransfer(db, storageManifest))
+		if (!('verify' in journal)) {
+			const { transferId } = journal
+			directTransferId = transferId
+			// Register cleanup before the first upload or storage hold.
 			compensations.push({
-				label: `logo ${copy.toKey}`,
-				run: () => effects.deleteLogo(copy.toKey),
+				label: 'transfer staging',
+				run: () =>
+					effects.cleanupTransfer({
+						transferId,
+						storageCount: storageIds.length,
+						abort: true,
+					}),
 			})
 		}
+		step = 'logo_copy'
+		const commitLogos = await stageOrgTransferLogos(
+			db,
+			directTransferId ?? input.transferId,
+			plan.logoCopies,
+			async (copy) => {
+				// Compensations run in reverse. Release storage and jobs first.
+				compensations.unshift({
+					label: `logo ${copy.toKey}`,
+					run: () => effects.deleteLogo(copy.toKey),
+				})
+				await effects.copyLogo(copy)
+			},
+		)
 		step = 'storage_copy'
 		const storageStarted = Date.now()
 		logOrgTransferPhase('storage copy start', {
 			storageCopies: plan.storageCopies.length,
 		})
-		if (stagedStorage) storage.push(...(await stagedStorage.verify()))
-		for (const copy of stagedStorage ? [] : plan.storageCopies) {
-			const copyStarted = Date.now()
-			logOrgTransferPhase('storage bucket copy start', {
-				index: storage.length + 1,
-			})
-			if (scope?.freezeStorage) {
-				const target = { userId: from.id, storageId: copy.storageId }
-				await scope.freezeStorage.freeze(target)
-				// On success the source copy stays frozen until post-commit clears
-				// it and the freeze ttl ends, so a late writer retries against the
-				// new owner instead of landing in the old copy.
-				compensations.push({
-					label: `unfreeze ${copy.storageId}`,
-					run: () => scope.freezeStorage!.unfreeze(target),
+		if ('verify' in journal) {
+			storage.push(...(await journal.verify()))
+		} else {
+			const { transferId, expiresAt } = journal
+			for (const copy of plan.storageCopies) {
+				const copyStarted = Date.now()
+				logOrgTransferPhase('storage bucket copy start', {
+					index: storage.length + 1,
 				})
-			}
-			const clearTarget: Compensation = {
-				label: `storage ${copy.storageId}`,
-				run: () =>
-					effects.clearStorage({ userId: to.id, storageId: copy.storageId }),
-			}
-			try {
 				const result = await effects.copyStorage({
 					fromUserId: from.id,
 					toUserId: to.id,
 					storageId: copy.storageId,
+					transferId,
+					expiresAt,
 				})
 				storage.push(result)
 				logOrgTransferPhase('storage bucket copy complete', {
@@ -815,15 +858,8 @@ async function applyUnderLease(input: {
 					kvEntries: result.kvEntries,
 					sqlRows: Object.values(result.sqlRows).reduce((a, b) => a + b, 0),
 				})
-			} catch (error) {
-				// A copy that fails half way leaves rows to clear; a refused full
-				// target was never written and must keep its data.
-				if (!(error instanceof OrgTransferStorageNotEmptyError)) {
-					compensations.push(clearTarget)
-				}
-				throw error
 			}
-			compensations.push(clearTarget)
+			await journal.markVerified()
 		}
 		logOrgTransferPhase('storage copy complete', {
 			durationMs: Date.now() - storageStarted,
@@ -831,6 +867,8 @@ async function applyUnderLease(input: {
 		})
 		step = 'mcp_import'
 		for (const row of plan.moves.mcp_server_settings) {
+			const transferId = directTransferId ?? input.transferId
+			if (!transferId) throw new Error('Missing MCP transfer journal.')
 			const serverId = String(row['id'])
 			const transfer = await effects.exportMcpServer({
 				userId: from.id,
@@ -841,64 +879,58 @@ async function applyUnderLease(input: {
 					`MCP server ${String(row['name'])} has no connection in @${from.slug}'s hub.`,
 				)
 			}
+			// The hub can persist the stage and lose the reply. Scope rollback
+			// to this RPC attempt, even across retries of the same workflow.
+			const stageId = crypto.randomUUID()
+			compensations.push({
+				label: `MCP server ${String(row['name'])}`,
+				run: () =>
+					effects.discardMcpServerImport({ userId: to.id, serverId, stageId }),
+			})
 			const imported = await effects.importMcpServer({
 				userId: to.id,
+				transferId,
+				stageId,
 				transfer,
 			})
 			if (!imported.ok) {
+				// A definite refusal did not write a stage.
+				compensations.pop()
 				throw new Error(
 					`MCP server ${String(row['name'])} could not move: ${imported.reason}.`,
 				)
 			}
-			compensations.push({
-				label: `MCP server ${String(row['name'])}`,
-				run: () => effects.discardMcpServerImport({ userId: to.id, serverId }),
-			})
 		}
 		step = 'jobs_transfer'
+		let movingJobs: { transferId: string; fingerprint: string } | undefined
 		if (plan.jobs.length > 0) {
-			const updatedAt = input.now().toISOString()
 			const jobs = await Promise.all(
 				plan.jobs.map(async (job) => ({
 					jobId: job.id,
+					expectedCallerContextJson: job.callerContextJson,
 					callerContextJson: await effects.jobCallerContextJson({
 						userId: to.id,
 						packageId: requirePackageIdFromJobId(job.id),
 					}),
 				})),
 			)
-			const transferId = stagedStorage
-				? await stagedStorage.recordJobUndo?.(
-						jobs.map((job, index) => ({
-							jobId: job.jobId,
-							previousContext: plan.jobs[index]!.callerContextJson,
-						})),
-					)
-				: undefined
-			if (stagedStorage && !transferId)
-				throw new Error('Missing staged job rollback journal.')
+			const undo = jobs.map((job) => ({
+				jobId: job.jobId,
+				previousContext: job.expectedCallerContextJson,
+			}))
+			const transferId = await journal.recordJobUndo?.(undo)
+			if (!transferId) throw new Error('Missing staged job rollback journal.')
+			movingJobs = {
+				transferId,
+				fingerprint: stagedStorage?.manifest.fingerprint ?? fingerprint,
+			}
 			await effects.transferJobs({
 				fromUserId: from.id,
 				toUserId: to.id,
 				jobs,
-				...(transferId ? { transferId } : {}),
-				updatedAt,
+				transferId,
+				updatedAt: input.now().toISOString(),
 			})
-			if (!transferId)
-				compensations.push({
-					label: 'jobs',
-					run: async () => {
-						await effects.transferJobs({
-							fromUserId: to.id,
-							toUserId: from.id,
-							jobs: plan.jobs.map((job) => ({
-								jobId: job.id,
-								callerContextJson: job.callerContextJson,
-							})),
-							updatedAt: input.now().toISOString(),
-						})
-					},
-				})
 		}
 
 		step = 'commit'
@@ -1018,15 +1050,16 @@ async function applyUnderLease(input: {
 		})
 		const batchStarted = Date.now()
 		try {
-			await db.batch(
-				stagedStorage
-					? [...stagedStorage.statements(), ...statements]
-					: statements,
-			)
+			// The account write leases prevent deletion but permit other transfers.
+			await db.batch([
+				jobFence.guard(movingJobs),
+				...journal.statements(),
+				...commitLogos,
+				...statements,
+			])
 		} catch (error) {
-			if (!stagedStorage) throw error
 			commitOutcomeUnknown = true
-			const committed = await stagedStorage.committed()
+			const committed = await journal.committed()
 			commitOutcomeUnknown = false
 			if (!committed) throw error
 		}
@@ -1066,12 +1099,23 @@ async function applyUnderLease(input: {
 
 	// The move is durable now: an unexpected failure here must still return
 	// the committed result and backup key.
+	const warnings: Array<OrgTransferFinding> = []
+	if (directTransferId) {
+		try {
+			await effects.cleanupTransfer({
+				transferId: directTransferId,
+				storageCount: storageIds.length,
+			})
+		} catch (error) {
+			reportHandledError('cleanup-committed-org-transfer', error)
+			warnings.push(orgTransferCleanupWarning)
+		}
+	}
 	const after = await effects
 		.afterCommit({
 			plan,
 			cleanupOrphans,
 			scoped: input.scope !== undefined,
-			stagedStorage: stagedStorage !== undefined,
 		})
 		.catch((error: unknown): OrgTransferPostCommitResult => ({
 			leftovers: {},
@@ -1095,7 +1139,7 @@ async function applyUnderLease(input: {
 		backupKey,
 		storage,
 		leftovers: after.leftovers,
-		postCommitWarnings: after.warnings,
+		postCommitWarnings: [...warnings, ...after.warnings],
 		mcpConnections: after.mcpConnections,
 	}
 }

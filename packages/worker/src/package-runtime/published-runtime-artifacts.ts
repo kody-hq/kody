@@ -725,6 +725,7 @@ export function buildPublishedPublishChecksKvKey(input: {
 
 type StoredPublishChecksRecord = {
 	version: number
+	publishedAttempt?: number
 }
 
 function bundleArtifactsKvSupportsGetPut(env: Env) {
@@ -740,6 +741,7 @@ export async function writePublishedPublishChecksVersion(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
+	publishedAttempt?: number
 	version?: typeof publishChecksVersion
 }) {
 	// Best-effort: unit stubs may set a truthy BUNDLE_ARTIFACTS_KV without
@@ -747,6 +749,7 @@ export async function writePublishedPublishChecksVersion(input: {
 	if (!bundleArtifactsKvSupportsGetPut(input.env)) return
 	const record: StoredPublishChecksRecord = {
 		version: input.version ?? publishChecksVersion,
+		publishedAttempt: input.publishedAttempt,
 	}
 	try {
 		await getBundleArtifactsKv(input.env).put(
@@ -786,6 +789,7 @@ export async function readPublishedPublishChecksVersion(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
+	publishedAttempt?: number
 }): Promise<number | null> {
 	if (!bundleArtifactsKvSupportsGetPut(input.env)) return null
 	const raw = await getBundleArtifactsKv(input.env).get(
@@ -795,7 +799,17 @@ export async function readPublishedPublishChecksVersion(input: {
 	if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) {
 		return null
 	}
-	const version = (raw as Record<string, unknown>).version
+	// Publishing A after B reuses A's KV key. Its earlier success cannot
+	// complete the new pointer move, even under the same checker version.
+	// Permanent: old seals have no attempt. Only the original zero-generation
+	// pointer can use one without rechecking an interrupted publish.
+	const record = raw as Record<string, unknown>
+	if (
+		input.publishedAttempt !== undefined &&
+		(record.publishedAttempt ?? 0) !== input.publishedAttempt
+	)
+		return null
+	const version = record.version
 	return typeof version === 'number' && Number.isFinite(version)
 		? version
 		: null
@@ -806,6 +820,7 @@ export async function publishedPublishChecksAreCurrent(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
+	publishedAttempt?: number
 }): Promise<boolean> {
 	if (!bundleArtifactsKvSupportsGetPut(input.env)) {
 		// Local / test envs without a real KV cannot store a version; treat
@@ -1005,16 +1020,22 @@ export async function readPublishedSourceSnapshot(input: {
 	publishedCommit: string | null
 	maxBytes?: number
 	transferId?: string | null
+	/** A committed publication already read from D1, or null for a known miss. */
+	publication?: Awaited<
+		ReturnType<typeof readTransferArtifactPublicationWithClock>
+	>
 }) {
 	if (!input.publishedCommit) return null
 	const identity = { ...input, publishedCommit: input.publishedCommit }
 	const publication =
-		input.transferId !== null
-			? await readTransferArtifactPublicationWithClock(
-					input.env.APP_DB,
-					identity,
-				)
-			: null
+		input.publication !== undefined
+			? input.publication
+			: input.transferId !== null
+				? await readTransferArtifactPublicationWithClock(
+						input.env.APP_DB,
+						identity,
+					)
+				: null
 	const key = transferArtifactKey(
 		buildPublishedSourceSnapshotKvKey(identity),
 		input.transferId ?? publication?.transfer_id,

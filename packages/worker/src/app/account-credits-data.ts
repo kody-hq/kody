@@ -247,7 +247,7 @@ export async function loadAccountUsageCredits(input: {
 
 /**
  * Rate-card rows for the Credits section. Reuses the same meters as included
- * compute — never invent a second path or a CPU debit.
+ * compute so every debit has a visible rate.
  */
 export function toCreditsDebitMeters(
 	meters: Array<{

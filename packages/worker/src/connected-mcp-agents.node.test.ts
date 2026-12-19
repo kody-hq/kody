@@ -11,6 +11,7 @@ import {
 } from '#worker/inbound-mcp-connection-last-used.ts'
 import type { OAuthGrantHelpers } from '#worker/oauth-grants.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
+import { connectedAgentProfileLabels } from '#universal/connected-mcp-agents.ts'
 
 type TestGrant = {
 	id: string
@@ -100,6 +101,54 @@ test('connection presence stops once a valid grant is found without looking up c
 			userId,
 		),
 	).resolves.toBe(false)
+})
+
+test('connection labels show active, revoked and unavailable profiles', async () => {
+	const personId = ownerIdFromStored('person')
+	const profileDb = {
+		prepare: () => ({
+			bind: (id: string) => ({
+				all: async () => ({
+					results:
+						id === 'missing'
+							? []
+							: [
+									{
+										id,
+										name: id === 'active' ? 'Automation' : 'Release',
+										owner_kind: 'person',
+										acting_user_id: personId,
+										parent_profile_id: null,
+										revoked_at:
+											id === 'revoked' ? new Date(0).toISOString() : null,
+										expires_at: null,
+									},
+								],
+				}),
+			}),
+		}),
+	} as unknown as D1Database
+	const { agents } = await loadInboundMcpConnectionState(
+		createHelpers({
+			grants: [
+				...['active', 'revoked', 'missing'].map((profileId) => ({
+					...grant(profileId, 'profile-client'),
+					metadata: { orgId: 'workspace', profileId },
+				})),
+				grant('full-account', 'account-client'),
+			],
+		}),
+		personId,
+		{ profileDb },
+	)
+	const profiled = agents.find((agent) => agent.clientId === 'profile-client')
+	const unprofiled = agents.find((agent) => agent.clientId === 'account-client')
+	expect(profiled && connectedAgentProfileLabels(profiled)).toEqual([
+		'Profile: Automation',
+		'Profile: Release (revoked)',
+		'Profile: missing (unavailable)',
+	])
+	expect(unprofiled && connectedAgentProfileLabels(unprofiled)).toEqual([])
 })
 
 test('inbound connection state starts independent client label reads together', async () => {

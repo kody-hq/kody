@@ -67,11 +67,11 @@ export function validatePackageAppAssetsDirectory(input: {
 		if (input.generated)
 			return {
 				ok: false,
-				message: `This check needs generated files in "${assetsDirectory}". Keep that directory out of Git. Publish with an approved build provider or --build context to run kody:build-assets.`,
+				message: `This check needs generated files in "${assetsDirectory}". Keep that directory out of Git. Run kody package publish --build local if local builds are enabled, or publish with an approved build provider or --build context to run kody:build-assets.`,
 			}
 		return {
 			ok: false,
-			message: `package.json#kody.app.assets points at "${assetsDirectory}", but no files exist under that directory. Add the static files or remove the field.`,
+			message: `package.json#kody.app.assets points at "${assetsDirectory}", but no files exist under that directory. Add the static files or remove the field. If the files are generated and kept out of Git, run kody package publish --build local if local builds are enabled, or generate the files first and run kody package publish.`,
 		}
 	}
 	const reserved = findReservedRootAssetNames({

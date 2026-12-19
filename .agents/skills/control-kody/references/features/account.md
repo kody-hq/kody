@@ -19,6 +19,9 @@ direct POST (Start server function). Open `/@<slug>/-/…`.
   `/account/organizations`, `/account/organizations/new`; export:
   `GET /account/export.json`. Person-only rail; `account-workspace-note` links
   `/@{$orgSlug}/-/overview` (username slug) and `/account/organizations`.
+- Feedback: `/account/feedback` lists only the signed-in user's submissions.
+  Open a submission at `/account/feedback/$feedbackId` to see its details. Other
+  users' submissions return 404, the same as an unknown ID.
 - Team paths under `/@{$orgSlug}/-/`: `overview`, `settings`, `members`,
   `teams`, `grants`, `collaborators`, `grants/user/$userId`. Owner sees
   **Access** on member/collaborator rows: direct package/app/credential grants,

@@ -5,6 +5,7 @@ import { ensureFollowForCommunityFork } from './fork-follow.ts'
 import {
 	ensureFollowTables,
 	getFollowByTarget,
+	getFollowForOrg,
 	insertFollow,
 	pauseFollow,
 } from './repo.ts'
@@ -37,7 +38,10 @@ test('forking resumes a paused upstream follow for the forking person', async ()
 		createdAt: '2026-10-15T00:00:00.000Z',
 	})
 	await pauseFollow(db, {
-		id: 'follow-paused',
+		follow: (await getFollowForOrg(db, {
+			id: 'follow-paused',
+			followerOrgId: 'org-forker',
+		}))!,
 		pausedAt: '2026-10-15T01:00:00.000Z',
 		reason: 'access_lost',
 	})

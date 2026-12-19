@@ -222,6 +222,7 @@ function invoicePaid(
 		subscription: string
 		amount_paid: number
 		billing_reason?: string
+		lines?: { data: Array<{ period: { end: number } }> }
 	},
 ) {
 	return {
@@ -516,38 +517,107 @@ test('invoice.paid acks soft-deleted customers without rewarding referrals', asy
 	})
 })
 
-test('invoice.paid returns 500 when the referrer paid period cannot be loaded', async () => {
-	silenceExpectedConsoleErrors([
-		'stripe_webhook_process_failed',
-		'stripe_api_error',
-	])
-	const referrer = await seedUser({
-		email: 'referrer-period-fail@example.com',
-		stripeCustomerId: 'cus_referrer_period_fail',
-		stripePlan: 'standard',
-	})
-	const referee = await seedUser({
-		email: 'referee-period-fail@example.com',
-		stripeCustomerId: 'cus_referee_period_fail',
-	})
-	await seedReferral(referrer, referee, now.toISOString())
-	using _fetch = stripeDown()
-
-	const result = await deliver(
-		invoicePaid('evt_invoice_referrer_period_fail', 1_778_000_300, {
-			id: 'in_referrer_period_fail',
-			customer: 'cus_referee_period_fail',
+test.each([
+	{ status: 'pending', period: '2026-08-01T00:00:00.000Z' },
+	{ status: 'pending', period: null },
+	{ status: 'rewarded', period: '2026-08-01T00:00:00.000Z' },
+])(
+	'invoice.paid keeps the original invoice for a $status referral with period $period across a failed lookup and a different invoice',
+	async ({ status, period }) => {
+		const suffix = `${status}_${period ? 'dated' : 'undated'}`
+		const originalId = `in_original_${suffix}`
+		const customer = `cus_referee_period_fail_${suffix}`
+		silenceExpectedConsoleErrors([
+			'stripe_webhook_process_failed',
+			'stripe_api_error',
+		])
+		const referrer = await seedUser({
+			email: `referrer-period-fail-${suffix}@example.com`,
+			stripeCustomerId: `cus_referrer_period_fail_${suffix}`,
+			stripePlan: 'standard',
+		})
+		const referee = await seedUser({
+			email: `referee-period-fail-${suffix}@example.com`,
+			stripeCustomerId: customer,
+		})
+		await seedReferral(referrer, referee, now.toISOString())
+		if (status === 'rewarded') {
+			await env.APP_DB.prepare(
+				`UPDATE referrals
+				 SET status = 'rewarded', reward_invoice_id = ?, rewarded_at = ?
+				 WHERE referee_stable_user_id = ?`,
+			)
+				.bind(originalId, now.toISOString(), referee.stableUserId)
+				.run()
+		}
+		const invoice = (id: string, end: string | null) => ({
+			id,
+			customer,
 			subscription: 'sub_referrer_period_fail',
 			amount_paid: 2000,
-		}),
-	)
-	expect(result).toEqual(processFailed)
-	expect(await readWebhookEvent('evt_invoice_referrer_period_fail')).toBeNull()
-	expect(await readReferral(referee, 'status, credits_granted_at')).toEqual({
-		status: 'pending',
-		credits_granted_at: null,
-	})
-})
+			lines: { data: end ? [{ period: { end: Date.parse(end) / 1000 } }] : [] },
+		})
+		const original = invoicePaid(
+			`evt_invoice_referrer_period_fail_${suffix}`,
+			1_778_000_300,
+			invoice(originalId, period),
+		)
+		{
+			using _fetch = stripeDown()
+			expect(await deliver(original)).toEqual(processFailed)
+		}
+		expect(await readWebhookEvent(original.id)).toBeNull()
+		expect(
+			await readReferral(
+				referee,
+				'status, held_invoice_id, held_period_end_at, reward_invoice_id, credits_granted_at',
+			),
+		).toEqual({
+			status,
+			held_invoice_id: status === 'pending' ? originalId : null,
+			held_period_end_at: status === 'pending' ? period : null,
+			reward_invoice_id: status === 'rewarded' ? originalId : null,
+			credits_granted_at: null,
+		})
+		using fetchStub = stubStripeFetch({ subscriptions: { data: [] } })
+		const later = invoicePaid(
+			`evt_later_${suffix}`,
+			1_778_000_400,
+			invoice(`in_later_${suffix}`, '2026-09-01T00:00:00.000Z'),
+		)
+		expect((await deliver(later)).status).toBe(200)
+		if (status === 'rewarded') {
+			expect(fetchStub).not.toHaveBeenCalled()
+			expect(await readReferral(referee, 'credits_granted_at')).toEqual({
+				credits_granted_at: null,
+			})
+		} else {
+			expect(await readReferral(referee, 'reward_invoice_id')).toEqual({
+				reward_invoice_id: originalId,
+			})
+		}
+		expect((await deliver(original)).status).toBe(200)
+		expect(
+			(await deliver({ ...original, id: `evt_replay_${suffix}` })).status,
+		).toBe(200)
+		expect(
+			await readReferral(referee, 'reward_invoice_id, credits_granted_at'),
+		).toEqual({
+			reward_invoice_id: originalId,
+			credits_granted_at: now.toISOString(),
+		})
+		const { results } = await env.APP_DB.prepare(
+			`SELECT referral_standard_credit_expires_at AS expiry FROM orgs
+			 WHERE id IN (?, ?) ORDER BY id = ? DESC`,
+		)
+			.bind(referrer.stableUserId, referee.stableUserId, referrer.stableUserId)
+			.all<{ expiry: string | null }>()
+		expect(results.map(({ expiry }) => expiry)).toEqual([
+			'2026-08-24T12:00:00.000Z',
+			period ? '2026-08-31T00:00:00.000Z' : '2026-08-24T12:00:00.000Z',
+		])
+	},
+)
 
 test('invoice.paid for a referrer retries held outgoing referrals', async () => {
 	const referrer = await seedUser({

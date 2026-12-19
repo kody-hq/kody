@@ -507,7 +507,20 @@ function publishItemState(
 	'status' | 'statusMessage' | 'canApprove' | 'canDeny'
 > {
 	const decided = decidedState(decision)
-	if (decided) return decided
+	if (decided) {
+		if (
+			decided.status === 'approved' &&
+			request.reason === 'credential_needs_changed' &&
+			request.status === 'pending'
+		) {
+			return {
+				...decided,
+				statusMessage:
+					'Approval received. Check Workflows for the publish result. If it fails, try again on the package approval page.',
+			}
+		}
+		return decided
+	}
 	const closed = { canApprove: false, canDeny: false }
 	switch (request.status) {
 		case 'approved':

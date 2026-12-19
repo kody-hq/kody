@@ -254,11 +254,16 @@ export async function releaseDeadLetterReplayClaim(
 
 export async function deleteParkedDeadLetterMessage(
 	db: D1Database,
-	input: { deadLetterQueue: string; messageId: string; claimedAtMs?: number },
+	input: { deadLetterQueue: string; messageId: string } & (
+		| { claimedAtMs: number; staleBeforeMs?: never }
+		| { staleBeforeMs: number; claimedAtMs?: never }
+	),
 ): Promise<boolean> {
+	// An operator can clean up a crashed replay once it can also be reclaimed.
+	// The test and deletion must be one statement in case ownership changes.
 	const claimGuard =
 		input.claimedAtMs === undefined
-			? ''
+			? " AND (status = 'parked' OR (status = 'replaying' AND claimed_at_ms < ?))"
 			: " AND status = 'replaying' AND claimed_at_ms = ?"
 	const result = await db
 		.prepare(
@@ -268,7 +273,7 @@ export async function deleteParkedDeadLetterMessage(
 		.bind(
 			input.deadLetterQueue,
 			input.messageId,
-			...(input.claimedAtMs === undefined ? [] : [input.claimedAtMs]),
+			input.claimedAtMs ?? input.staleBeforeMs,
 		)
 		.run()
 	return Number(result.meta?.changes ?? 0) > 0
@@ -293,7 +298,7 @@ export async function purgeParkedDeadLetterMessages(
 				`DELETE FROM dead_letter_messages
 				 WHERE rowid IN (
 					SELECT rowid FROM dead_letter_messages
-					WHERE dead_letter_queue = ?
+					WHERE dead_letter_queue = ? AND status = 'parked'
 					ORDER BY enqueued_at_ms ASC, message_id ASC
 					LIMIT ?
 				 )
@@ -302,7 +307,7 @@ export async function purgeParkedDeadLetterMessages(
 			.bind(input.deadLetterQueue, input.limit),
 		db
 			.prepare(
-				`SELECT COUNT(*) AS count FROM dead_letter_messages WHERE dead_letter_queue = ?`,
+				`SELECT COUNT(*) AS count FROM dead_letter_messages WHERE dead_letter_queue = ? AND status = 'parked'`,
 			)
 			.bind(input.deadLetterQueue),
 	])

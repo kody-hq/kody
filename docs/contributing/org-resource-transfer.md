@@ -287,7 +287,10 @@ refuse. Then, in order:
    write. A staged server is not registered, so nothing (not even a hub restart,
    which redials every registered server) can connect it before commit. An undo
    drops the staged server and its keys without touching the rest of the hub.
-6. Re-point package jobs in the jobs worker.
+6. Record the previous job contexts in the transfer journal before changing
+   ownership in the jobs worker. An active claim or an unfinished runnable
+   occurrence, including a scheduled retry, blocks the move. Let the original
+   owner finish that occurrence before retrying the transfer.
 7. Commit every APP_DB change in one D1 batch, with an
    `org.resources_transferred_out` / `org.resources_transferred_in` audit event
    on each org and an `access_epoch` bump on both.
@@ -298,6 +301,20 @@ completed steps in reverse order. The workflow reports `outcome: 'failed'`, the
 failed step and message in `failure`, and the `backup_key` if available. It does
 not list failed undo steps; check the target for stray copies of storage, logos,
 or staged MCP servers before retrying.
+
+A guest merge with jobs uses the same job journal even when it copies storage
+directly. If the merge aborts,
+[cleanup](../../packages/worker/src/org-transfer/staging-cleanup.ts) uses the
+transfer ID to restore each job’s previous owner and context. A live claim on
+the target delays that restoration. The staging janitor first retries after the
+five-minute staging window. It keeps retrying while the job lease is active.
+Check the journal before retrying a failed move.
+
+The job list and packages live in separate databases. A concurrent transfer can
+temporarily remove a job while the next transfer reads that list. The commit
+checks for pending moves and compares the number of completed or aborted
+transfers for both orgs with the count before planning. A change means the
+operator needs a fresh plan, even if the other move already rolled back.
 
 After commit, best-effort cleanup runs: source storage is cleared, each moved
 MCP server is removed from the source hub with all its keys (without first

@@ -348,7 +348,7 @@ jobs:
               echo "::error::Manual Deploy requires DEPLOY_KODY_API_TOKEN to find a successful main Validate run."
               exit 1
             fi
-            result="$(node packages/cli/dist/bin.js execute --org kody --credential github=github-kody-bot --json --params "{\"sha\":\"$GITHUB_SHA\"}" --code '
+            result="$(node packages/cli/dist/bin.js execute --remote --org kody --credential github=github-kody-bot --json --params "{\"sha\":\"$GITHUB_SHA\"}" --code '
               import request from "kody:@kody/github/request";
               export default async ({sha}) => {
                 const {status, data} = await request({

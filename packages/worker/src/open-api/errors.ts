@@ -126,6 +126,10 @@ function classifyBareDurableObjectReset(
 
 const platformApiErrorCodes = [
 	'invalid_request',
+	'org_required',
+	'org_mismatch',
+	'org_not_in_connection',
+	'org_requires_dedicated_connection',
 	'unauthorized',
 	'insufficient_scope',
 	'profile_grant',

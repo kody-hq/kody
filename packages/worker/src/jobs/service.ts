@@ -93,8 +93,16 @@ import {
 } from './toggle-audit.ts'
 import { applyExecutionOutcome, processDueJobs } from './process-due-jobs.ts'
 import { syncJobManagerAlarm } from './manager-client.ts'
-import type { JobRow } from '@kody-internal/shared/jobs/repo.ts'
+import {
+	maxDueJobsPerAlarm,
+	type JobRow,
+} from '@kody-internal/shared/jobs/repo.ts'
 import { jobsData } from './jobs-data.ts'
+import {
+	committedJobTransfers,
+	jobOwnershipCommitted,
+	pendingJobTransfersForTarget,
+} from '#worker/org-transfer/staging-journal.ts'
 import {
 	buildScheduledJobIdempotencyKey,
 	computeJobRetryAt,
@@ -670,6 +678,17 @@ export async function syncPackageJobsForPackage(input: {
 			const packageRows = existingRows.filter(
 				(row) => row.source_id === input.sourceId,
 			)
+			if (
+				!(await jobOwnershipCommitted(
+					input.env.APP_DB,
+					input.userId,
+					packageRows,
+				))
+			) {
+				throw new Error(
+					'Package jobs are moving between organizations. Retry publishing after the transfer finishes.',
+				)
+			}
 			// Nothing to create, update, or remove: skip the owner lookup.
 			if (Object.keys(desiredJobs).length === 0 && packageRows.length === 0) {
 				return false
@@ -786,7 +805,8 @@ export async function syncPackageJobsForPackage(input: {
 						if (schedulerStateMatches) {
 							const refreshed = await jobsData(
 								input.env,
-							).refreshPackageJobIdentity({
+							).refreshPackageJobIdentityIfCurrent({
+								expected: existing,
 								userId: input.userId,
 								jobId: existing.record.id,
 								sourceId: input.sourceId,
@@ -796,7 +816,7 @@ export async function syncPackageJobsForPackage(input: {
 							})
 							if (!refreshed) {
 								throw new Error(
-									`Package job "${existing.record.id}" identity could not be refreshed.`,
+									`Package job "${existing.record.id}" changed during publish. Retry publishing.`,
 								)
 							}
 							await ensureOwnerEnablement({
@@ -834,11 +854,17 @@ export async function syncPackageJobsForPackage(input: {
 								timezone,
 							}),
 						}
-						await jobsData(input.env).updateJob({
+						const didUpdate = await jobsData(input.env).updateJobIfCurrent({
+							expected: existing,
 							userId: input.userId,
 							job: updated,
 							callerContextJson,
 						})
+						if (!didUpdate) {
+							throw new Error(
+								`Package job "${updated.id}" changed during publish. Retry publishing.`,
+							)
+						}
 						const changedFields = changedJobFields(existing.record, updated)
 						if (changedFields.length > 0) {
 							jobAudits.push({
@@ -921,10 +947,16 @@ export async function syncPackageJobsForPackage(input: {
 
 				for (const row of packageRows) {
 					if (desiredNames.has(row.name)) continue
-					await jobsData(input.env).deleteJob({
+					const deleted = await jobsData(input.env).deleteJobIfCurrent({
 						userId: input.userId,
 						jobId: row.id,
+						expected: row,
 					})
+					if (!deleted) {
+						throw new Error(
+							`Package job "${row.id}" changed during publish. Retry publishing.`,
+						)
+					}
 					jobAudits.push({
 						orgId: input.userId,
 						jobId: row.id,
@@ -983,6 +1015,13 @@ export async function updateJob(input: {
 			})
 			if (!existingRow) {
 				throw new McpCallerError(`Job "${input.body.id}" was not found.`)
+			}
+			if (
+				!(await jobOwnershipCommitted(input.env.APP_DB, ownerId, [existingRow]))
+			) {
+				throw new McpCallerError(
+					`Job "${input.body.id}" is moving between organizations. Retry after the transfer finishes.`,
+				)
 			}
 			const existing = existingRow.record
 			requirePackageIdFromJobId(existing.id)
@@ -1055,13 +1094,16 @@ export async function updateJob(input: {
 					: existing.nextRunAt,
 			}
 			const nextCallerContextJson = serializeCallerContext(callerContext)
-			const didUpdate = await jobsData(input.env).updateJob({
+			const didUpdate = await jobsData(input.env).updateJobIfCurrent({
+				expected: existingRow,
 				userId: ownerId,
 				job: updated,
 				callerContextJson: nextCallerContextJson,
 			})
 			if (!didUpdate) {
-				throw new Error(`Job "${updated.id}" could not be updated.`)
+				throw new McpCallerError(
+					`Job "${updated.id}" changed during the update. Reload the job and retry.`,
+				)
 			}
 			const changedFields = changedJobFields(existing, updated)
 			if (changedFields.length > 0) {
@@ -1710,14 +1752,7 @@ function formatScheduledJobExecutionError(error: unknown): string {
  * The runs one scheduled tick starts: once per on enablement, as
  * its enabler, each with its own idempotency key; with none, nothing runs.
  */
-async function planScheduledJobRuns(input: {
-	env: Env
-	job: JobRecord
-	idempotencyKey: string
-}): Promise<{
-	runs: Array<{ source: RequestSource; idempotencyKey: string }>
-	skipped: Array<EnablementSkip>
-}> {
+async function planScheduledJobRuns(input: { env: Env; job: JobRecord }) {
 	const plan = await planEnablementRuns({
 		env: input.env,
 		orgId: input.job.userId,
@@ -1731,13 +1766,7 @@ async function planScheduledJobRuns(input: {
 			skipped: plan.skipped,
 		})
 	}
-	return {
-		runs: plan.runs.map((enablement) => ({
-			source: { kind: 'schedule', jobId: input.job.id, enablement },
-			idempotencyKey: `${input.idempotencyKey}:enablement:${enablement.id}`,
-		})),
-		skipped: plan.skipped,
-	}
+	return plan
 }
 
 function noEnablementSkipError(input: {
@@ -1768,16 +1797,17 @@ async function executeClaimedScheduledJob(input: {
 	const plan = await planScheduledJobRuns({
 		env: input.env,
 		job: input.row.record,
-		idempotencyKey: buildScheduledJobIdempotencyKey({
-			jobId: input.row.record.id,
-			scheduledFor: input.scheduledFor,
-		}),
 	}).catch((error: unknown) => {
 		throw markPreExecutionTransientError(error)
 	})
 	if (plan.runs.length === 0) {
 		return { outcome: null, skipped: plan.skipped }
 	}
+	const key = buildScheduledJobIdempotencyKey({
+		jobId: input.row.record.id,
+		scheduledFor: input.scheduledFor,
+	})
+	const { isCurrent, skipped } = plan
 	let selected: JobExecutionOutcome | null = null
 	for (const [index, run] of plan.runs.entries()) {
 		// Enablement runs share one claim, and several background-budget runs
@@ -1792,11 +1822,23 @@ async function executeClaimedScheduledJob(input: {
 			})
 			if (!renewed) break
 		}
-		const outcome = await executeClaimedScheduledJobRun({ ...input, ...run })
+		const outcome = await executeClaimedScheduledJobRun({
+			...input,
+			source: { kind: 'schedule', jobId: input.row.record.id, enablement: run },
+			idempotencyKey: `${key}:enablement:${run.id}`,
+			isCurrent: isCurrent && (() => isCurrent(run)),
+		})
+		if (!outcome) {
+			skipped.push({
+				enablementId: run.id,
+				enablerUserId: run.enabler.userId,
+				reason: 'changed',
+			})
+			continue
+		}
 		if (!selected || selected.execution.ok) selected = outcome
 	}
-	if (!selected) throw new Error('Expected at least one scheduled job run.')
-	return { outcome: selected, skipped: [] }
+	return { outcome: selected, skipped }
 }
 
 /**
@@ -1944,13 +1986,14 @@ async function deferClaimedJobWithoutEnablement(input: {
 }
 
 async function executeClaimedScheduledJobRun(input: {
+	isCurrent?: () => Promise<boolean>
 	env: Env
 	row: JobRow
 	scheduledFor: string
 	source: RequestSource
 	idempotencyKey: string
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<JobExecutionOutcome> {
+}): Promise<JobExecutionOutcome | null> {
 	const { idempotencyKey } = input
 	const attribution = await resolveScheduledJobRunAttribution({
 		env: input.env,
@@ -1964,6 +2007,15 @@ async function executeClaimedScheduledJobRun(input: {
 		callerContext: input.row.callerContext,
 		source: input.source,
 	})
+	// Another enablement may have run for a full lease since planning.
+	// Recheck after the async lookups, before reserving this run's key.
+	if (
+		input.isCurrent &&
+		!(await input.isCurrent().catch((error: unknown) => {
+			throw markPreExecutionTransientError(error)
+		}))
+	)
+		return null
 	const claim = await claimRunRecord({
 		env: input.env,
 		userId: input.row.record.userId,
@@ -2099,6 +2151,37 @@ export async function runDueJobsForUser(input: {
 	}
 }
 
+// The jobs database can expose a new owner before its enablements move.
+// A committed decision is terminal. claimJob compares the same transfer id.
+async function listClaimableDueJobs(env: Env, userId: OwnerId, nowIso: string) {
+	const jobs = jobsData(env)
+	const read = async (excludeOwnerTransferIds?: Array<string>) => {
+		const rows = await jobs.listDueJobs({
+			userId,
+			nowIso,
+			...(excludeOwnerTransferIds ? { excludeOwnerTransferIds } : {}),
+		})
+		const committed = await committedJobTransfers(env.APP_DB, userId, rows)
+		// Older workers omit the marker. Only an explicit null proves that
+		// this is an untagged job, including after an aborted move.
+		const ready = rows.filter(
+			(row) =>
+				row.owner_transfer_id === null || committed.has(row.owner_transfer_id),
+		)
+		return { rows, ready }
+	}
+	const { rows, ready } = await read()
+	if (ready.length || rows.length < maxDueJobsPerAlarm) return ready
+	if (!rows.some((row) => row.owner_transfer_id)) return []
+	// Filter before the SQL LIMIT on one bounded retry. A move could have
+	// started since this query, so check the second page's decisions as well.
+	const exclude = await pendingJobTransfersForTarget(env.APP_DB, userId)
+	for (const row of rows) {
+		if (row.owner_transfer_id) exclude.add(row.owner_transfer_id)
+	}
+	return (await read([...exclude])).ready
+}
+
 async function runDueJobsForUserUnderLease(
 	input: {
 		env: Env
@@ -2121,10 +2204,11 @@ async function runDueJobsForUserUnderLease(
 				userId: input.userId,
 				nowIso,
 			})
-			const dueRows = await jobsData(input.env).listDueJobs({
-				userId: input.userId,
+			const dueRows = await listClaimableDueJobs(
+				input.env,
+				input.userId,
 				nowIso,
-			})
+			)
 			if (dueRows.length === 0) {
 				logJobSchedulerEvent({
 					event: 'run_due_jobs_empty',
@@ -2144,17 +2228,22 @@ async function runDueJobsForUserUnderLease(
 			let errorCount = 0
 			const jobOutcomes: Array<SchedulerJobOutcomeLog> = []
 			for (const dueRow of dueRows) {
+				const handoff = dueRow.owner_transfer_id
 				const claimToken = crypto.randomUUID()
 				const claimNow = input.now ?? new Date()
 				const row = await jobsData(input.env).claimJob({
 					userId: input.userId,
 					jobId: dueRow.id,
+					expectedOwnerTransferId: handoff,
 					nowMs: claimNow.valueOf(),
 					claimToken,
 				})
 				if (!row?.claimed_scheduled_for) {
 					continue
 				}
+				// A jobs worker still rolling out may not compare the handoff.
+				// Leave that claim for expiry without consuming the occurrence.
+				if (row.owner_transfer_id !== handoff) continue
 				claimedJobCount += 1
 				try {
 					const claimed = await executeClaimedScheduledJob({

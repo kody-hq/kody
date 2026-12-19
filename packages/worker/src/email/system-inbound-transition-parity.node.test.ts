@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import type { InboundDelivery } from './inbound-delivery.ts'
+import { inboundStorageLeaseMs } from './inbound-delivery-transitions.ts'
 import { insertSystemEmailMessage } from './system-email-graph-store.ts'
 import {
 	chargeSystemInboundDeliveryOnce,
@@ -52,6 +53,38 @@ function delivery(id: string, now: Date): InboundDelivery {
 	}
 }
 
+test('a delayed system storage claim cannot adopt a retry’s lease', async () => {
+	using sqlite = createDedicatedDatabase()
+	const db = createD1FromSqlite(sqlite)
+	const now = new Date('2026-08-03T00:00:00.000Z')
+	const target = delivery('reclaimed', now)
+	await claimSystemInboundDeliveryWindow({ db, delivery: target, now })
+	await chargeSystemInboundDeliveryOnce({
+		db,
+		delivery: target,
+		localPart: 'support',
+		limit: 100,
+		now,
+	})
+	const claim = { delivery: target, expectedAttachmentCount: 0, now }
+	const delayedDb = createD1FromSqlite(sqlite)
+	delayedDb.batch = async <T>(statements: Array<D1PreparedStatement>) => {
+		const results = await db.batch<T>(statements)
+		const retry = await claimSystemInboundDeliveryStorage({
+			...claim,
+			db,
+			now: new Date(now.getTime() + inboundStorageLeaseMs + 1),
+		})
+		expect(retry.claimed).toBe(true)
+		return results
+	}
+	const delayed = await claimSystemInboundDeliveryStorage({
+		...claim,
+		db: delayedDb,
+	})
+	expect(delayed.claimed).toBe(false)
+})
+
 test('dedicated system inbound transitions stay behaviorally exhaustive', async () => {
 	using sqlite = createDedicatedDatabase()
 	const db = createD1FromSqlite(sqlite)
@@ -95,6 +128,7 @@ test('dedicated system inbound transitions stay behaviorally exhaustive', async 
 	})
 
 	const received = delivery('received', now)
+	await claimSystemInboundDeliveryWindow({ db, delivery: received, now })
 	const receivedClaim = await claim(await charge(received))
 	await insertSystemEmailMessage({
 		db,
@@ -121,6 +155,7 @@ test('dedicated system inbound transitions stay behaviorally exhaustive', async 
 
 	const staleNow = new Date('2026-07-01T00:00:00.000Z')
 	const stale = delivery('stale', staleNow)
+	await claimSystemInboundDeliveryWindow({ db, delivery: stale, now: staleNow })
 	await charge(stale, staleNow)
 	const reconciliation = await reconcileSystemStaleInboundDeliveries({
 		db,

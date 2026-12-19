@@ -19,7 +19,10 @@ import {DesktopExecutionProvider} from './packages/worker/start/components/deskt
 import {DesktopMachinePanel} from './packages/worker/start/components/desktop-machine-panel.tsx';
 const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
 window.refreshFixture = () => client.invalidateQueries();
-createRoot(document.getElementById('root')).render(<QueryClientProvider client={client}><DesktopExecutionProvider actorKey="jane" username="jane" orgSlug="jane" pathname="/@jane"><DesktopMachinePanel orgSlug={window.fixture.panelOrg ?? null}/></DesktopExecutionProvider></QueryClientProvider>);
+const root = createRoot(document.getElementById('root'));
+let panelKey = 0;
+window.remountPanel = () => root.render(<QueryClientProvider client={client}><DesktopExecutionProvider actorKey="jane" username="jane" orgSlug="jane" pathname="/@jane"><DesktopMachinePanel key={++panelKey} orgSlug={window.fixture.panelOrg ?? null}/></DesktopExecutionProvider></QueryClientProvider>);
+window.remountPanel();
 `,
 			resolveDir: root,
 			loader: 'tsx',
@@ -29,7 +32,10 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 		format: 'iife',
 		platform: 'browser',
 		jsx: 'automatic',
-		define: { 'process.env.NODE_ENV': '"production"' },
+		define: {
+			'process.env.NODE_ENV': '"production"',
+			'import.meta.env.BASE_URL': '"/"',
+		},
 		plugins: [
 			{
 				name: 'machine-boundary-fixtures',
@@ -63,7 +69,7 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 										? 'export const onboardingQuery = () => ({queryKey:["onboarding"],queryFn:async()=>({payload:{needsOnboarding:window.fixture.needsOnboarding}})});'
 										: args.path.endsWith('experiment-opt-in')
 											? 'export const setExperiment = async()=>{};'
-											: 'export const loadExecutionContextsPage = async(input)=>{window.fixture.loads.push(input.data.orgSlug); const setup=window.fixture.setup; return {payload:{...setup,selected:setup.contexts.find((context)=>context.id===input.data.contextId)??null}}}; export const runExecutionContextDaemonAction = async(input)=>{window.fixture.daemonActions.push(input.data.action); return {ok:true,message:null,lines:input.data.action==="logs"?["runner ready"]:null}}; export const putDesktopExecutionFirst = async(input)=>{window.fixture.puts.push(input.data); if(window.fixture.failChain){window.fixture.failChain=false;throw new Error("Your chain changed. Try again.")}};',
+											: 'export const loadExecutionContextsPage = async(input)=>{window.fixture.loads.push(input.data.orgSlug); if(!input.data.contextId && window.fixture.holdSetup) await new Promise(resolve => { window.fixture.releaseSetup = resolve }); if(input.data.contextId && window.fixture.holdStatus) await new Promise(resolve => { window.fixture.releaseStatus = resolve }); if(input.data.contextId && window.fixture.failStatus) throw new Error("status unavailable"); const setup=window.fixture.setup; return {payload:{...setup,selected:setup.contexts.find((context)=>context.id===input.data.contextId)??null}}}; export const runExecutionContextDaemonAction = async(input)=>{window.fixture.daemonActions.push(input.data.action); if (window.fixture.holdDaemon) await new Promise(resolve => { window.fixture.releaseDaemon = resolve }); return {ok:true,message:null,lines:input.data.action==="logs"?["runner ready"]:null}}; export const putDesktopExecutionFirst = async(input)=>{window.fixture.puts.push(input.data); if(window.fixture.failChain){window.fixture.failChain=false;throw new Error("Your chain changed. Try again.")}};',
 					}))
 				},
 			},
@@ -130,6 +136,7 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 						logins: 0,
 						registers: 0,
 						starts: 0,
+						completions: 0,
 						setup: {
 							enabled: true,
 							orgSlug: 'jane',
@@ -180,6 +187,20 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 						window.kodyDesktop = {
 							execution: {
 								getState: async () => ({ ...state }),
+								takeMenuCommand: async () => {
+									const command = window.fixture.menuCommands?.shift() ?? null
+									if (command && window.fixture.holdMenu)
+										await new Promise((resolve) => {
+											window.fixture.releaseMenu = resolve
+										})
+									return command
+								},
+								onMenuCommand: (callback) => {
+									window.fixture.notifyMenu = callback
+									return () => {
+										window.fixture.notifyMenu = null
+									}
+								},
 								commandsStatus: async () => {
 									state.commandsEnabled ??= false
 									return { ...state }
@@ -249,6 +270,8 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 									return { ...state }
 								},
 								completeOnboarding: async () => {
+									window.fixture.completions++
+									if (window.fixture.stopAtCompletion) state.running = false
 									state.onboardingSeen = true
 									return { ...state }
 								},
@@ -283,15 +306,20 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 			await renderFixture()
 		}
 		// Set the registered state before the first query can open the onboarding wizard.
-		async function mountForResume({ running, inChain, teamOrg = null }) {
+		async function mountForResume({
+			running,
+			inChain,
+			teamOrg = null,
+			onboardingSeen = true,
+		}) {
 			await prepareFixture(true, false, false, false, teamOrg)
 			await page.evaluate(
-				({ running, inChain }) => {
+				({ running, inChain, onboardingSeen }) => {
 					Object.assign(window.fixture.state, {
 						contextId: 'ec_mac',
 						hasSetup: true,
 						running,
-						onboardingSeen: true,
+						onboardingSeen,
 					})
 					if (!window.fixture.panelOrg) window.fixture.state.cliReady = true
 					if (inChain)
@@ -300,7 +328,7 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 							{ kind: 'cloud' },
 						]
 				},
-				{ running, inChain },
+				{ running, inChain, onboardingSeen },
 			)
 			await renderFixture()
 		}
@@ -657,6 +685,102 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 		await expect(
 			servicePanel.getByRole('button', { name: 'Pause', exact: true }),
 		).toBeVisible()
+		// A native menu event can arrive while a panel action still owns
+		// the machine. Resume must wait until the pending pause settles.
+		await page.evaluate(() => {
+			window.fixture.holdDaemon = true
+		})
+		await acceptExecutes.click()
+		await expect
+			.poll(() => page.evaluate(() => !!window.fixture.releaseDaemon))
+			.toBe(true)
+		await page.evaluate(async () => {
+			// Both requests can predate the first notification, as on app startup.
+			window.fixture.menuCommands = ['resume', 'logs']
+			window.fixture.notifyMenu?.()
+			await new Promise((resolve) =>
+				requestAnimationFrame(() => requestAnimationFrame(resolve)),
+			)
+		})
+		assert.deepEqual(
+			await page.evaluate(() => window.fixture.daemonActions.slice(3)),
+			['pause'],
+		)
+		// Until the panel can handle a command, leave it in the main process
+		// so a navigation cannot discard it with the old document.
+		assert.deepEqual(await page.evaluate(() => window.fixture.menuCommands), [
+			'resume',
+			'logs',
+		])
+		await page.evaluate(() => {
+			window.fixture.holdDaemon = false
+			window.fixture.holdStatus = true
+			window.fixture.releaseDaemon()
+		})
+		await expect
+			.poll(() => page.evaluate(() => !!window.fixture.releaseStatus))
+			.toBe(true)
+		// A successful response alone does not settle what the control should show.
+		await expect(acceptExecutes).toBeDisabled()
+		assert.deepEqual(
+			await page.evaluate(() => window.fixture.daemonActions.slice(3)),
+			['pause'],
+		)
+		await page.evaluate(() => {
+			window.fixture.holdStatus = false
+			window.fixture.failStatus = true
+			window.fixture.releaseStatus()
+		})
+		await expect(servicePanel).toContainText(
+			'Could not refresh machine status.',
+		)
+		await expect(acceptExecutes).toHaveCount(0)
+		assert.deepEqual(
+			await page.evaluate(() => window.fixture.daemonActions.slice(3)),
+			['pause'],
+		)
+		await page.evaluate(async () => {
+			window.fixture.failStatus = false
+			await window.refreshFixture()
+		})
+		await expect
+			.poll(() => page.evaluate(() => window.fixture.daemonActions.slice(3)))
+			.toEqual(['pause', 'resume', 'logs'])
+		await expect(acceptExecutes).toBeEnabled()
+		// A route remount after the native shift but before the IPC reply
+		// should still dispatch the claimed command once on the new panel.
+		await expect
+			.poll(() => page.evaluate(() => !!window.fixture.notifyMenu))
+			.toBe(true)
+		await page.evaluate(() => {
+			window.fixture.holdMenu = true
+			window.fixture.menuCommands = ['resume']
+			window.fixture.notifyMenu()
+		})
+		await expect
+			.poll(() => page.evaluate(() => !!window.fixture.releaseMenu))
+			.toBe(true)
+		await page.evaluate(() => {
+			window.fixture.oldListener = window.fixture.notifyMenu
+			window.remountPanel()
+		})
+		await expect
+			.poll(() =>
+				page.evaluate(
+					() =>
+						!!window.fixture.notifyMenu &&
+						window.fixture.notifyMenu !== window.fixture.oldListener,
+				),
+			)
+			.toBe(true)
+		await page.evaluate(() => {
+			window.fixture.holdMenu = false
+			window.fixture.releaseMenu()
+		})
+		await expect
+			.poll(() => page.evaluate(() => window.fixture.daemonActions.slice(6)))
+			.toEqual(['resume'])
+		await expect(acceptExecutes).toBeEnabled()
 		// A failed npm lookup leaves latestVersion null: never claim up to date.
 		await page.evaluate(async () => {
 			const [context] = window.fixture.setup.contexts
@@ -673,6 +797,44 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 		await expect(
 			servicePanel.getByTestId('desktop-machine-update-now'),
 		).toHaveCount(0)
+		// Forget while a log refresh is pending, then reattach the very same
+		// registration. Neither the displayed log nor the late reply belongs here.
+		const runnerLog = servicePanel.getByTestId('desktop-machine-log')
+		await serviceMore.click()
+		await page.getByRole('menuitem', { name: 'Show runner log' }).click()
+		await expect(runnerLog).toHaveText('runner ready')
+		await expect(acceptExecutes).toBeEnabled()
+		await page.evaluate(() => {
+			window.fixture.holdDaemon = true
+			window.fixture.releaseDaemon = null
+		})
+		await serviceMore.click()
+		await page.getByRole('menuitem', { name: 'Refresh runner log' }).click()
+		await expect
+			.poll(() => page.evaluate(() => !!window.fixture.releaseDaemon))
+			.toBe(true)
+		await serviceMore.click()
+		await forgetSetup.click()
+		await forgetDialog
+			.getByRole('button', { name: 'Forget desktop setup', exact: true })
+			.click()
+		await expect(acceptExecutes).toHaveCount(0)
+		await expect(runnerLog).toHaveCount(0)
+		await page.evaluate(async () => {
+			Object.assign(window.fixture.state, {
+				contextId: 'ec_old',
+				hasSetup: true,
+				running: true,
+			})
+			await window.refreshFixture()
+		})
+		await expect(acceptExecutes).toBeDisabled()
+		await page.evaluate(() => {
+			window.fixture.holdDaemon = false
+			window.fixture.releaseDaemon()
+		})
+		await expect(acceptExecutes).toBeEnabled()
+		await expect(runnerLog).toHaveCount(0)
 		await page.evaluate(async () => {
 			window.fixture.setup.contexts = []
 			await window.refreshFixture()
@@ -824,6 +986,88 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 		assert.deepEqual(await page.evaluate(() => window.fixture.puts), [
 			{ orgSlug: 'jane', username: 'jane', contextId: 'ec_mac' },
 		])
+		// The chain write survived an interruption before the desktop app
+		// recorded completion. Resume should finish just that final step.
+		await mountForResume({
+			running: true,
+			inChain: true,
+			onboardingSeen: false,
+		})
+		await page
+			.getByRole('dialog')
+			.getByRole('button', { name: 'Resume setup', exact: true })
+			.click()
+		await expect(
+			page.getByRole('heading', { name: 'This machine is ready', exact: true }),
+		).toBeVisible()
+		await page.getByRole('button', { name: 'Done', exact: true }).click()
+		await page.evaluate(async () => {
+			window.fixture.state.autoUpdate = false
+			await window.refreshFixture()
+		})
+		await expect(page.getByRole('dialog')).not.toBeVisible()
+		assert.deepEqual(
+			await page.evaluate(() => {
+				const { state, completions, registers, starts, puts } = window.fixture
+				return {
+					seen: state.onboardingSeen,
+					completions,
+					registers,
+					starts,
+					puts,
+				}
+			}),
+			{ seen: true, completions: 1, registers: 0, starts: 0, puts: [] },
+		)
+		// Stopping from the native menu while the chain loads must leave
+		// onboarding resumable, even if the previous snapshot was running.
+		await mountForResume({
+			running: true,
+			inChain: true,
+			onboardingSeen: false,
+		})
+		await page.evaluate(() => {
+			window.fixture.holdSetup = true
+		})
+		await page
+			.getByRole('dialog')
+			.getByRole('button', { name: 'Resume setup', exact: true })
+			.click()
+		await expect
+			.poll(() => page.evaluate(() => !!window.fixture.releaseSetup))
+			.toBe(true)
+		await page.evaluate(() => {
+			window.fixture.state.running = false
+			window.fixture.holdSetup = false
+			window.fixture.releaseSetup()
+		})
+		await expect(stage('runner')).toHaveAttribute('data-status', 'current')
+		assert.deepEqual(
+			await page.evaluate(() => [
+				window.fixture.completions,
+				window.fixture.state.onboardingSeen,
+			]),
+			[0, false],
+		)
+		// A shell may also return a stopped runner in its completion reply.
+		await mountForResume({
+			running: true,
+			inChain: true,
+			onboardingSeen: false,
+		})
+		await page.evaluate(() => {
+			window.fixture.stopAtCompletion = true
+		})
+		await page
+			.getByRole('dialog')
+			.getByRole('button', { name: 'Resume setup', exact: true })
+			.click()
+		await expect(page.getByRole('dialog').getByRole('alert')).toContainText(
+			'The runner is not connected yet.',
+		)
+		await expect(
+			page.getByRole('heading', { name: 'This machine is ready', exact: true }),
+		).toHaveCount(0)
 		// Registered + in chain but runner down must start before success.
 		await mountForResume({ running: false, inChain: true })
 		await page

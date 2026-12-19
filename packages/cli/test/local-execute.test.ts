@@ -750,7 +750,7 @@ export default async function main() {
 )
 
 test(
-	'execute --local --json emits structured 429 refusals from --file and --invoke',
+	'execute --json emits structured 429 refusals from --file and --invoke',
 	{ timeout: 180_000 },
 	async () => {
 		reset()
@@ -781,7 +781,6 @@ export default () => kody.packageList({})`,
 				const exitCode = await runCli(
 					[
 						'execute',
-						'--local',
 						'--json',
 						'--target',
 						'prod',
@@ -1396,7 +1395,7 @@ export default () => missing
 })
 
 test(
-	'kody execute --local --file bundles relative imports and TypeScript before workerd',
+	'kody execute --file bundles relative imports and TypeScript before workerd',
 	{ timeout: 180_000 },
 	async () => {
 		reset()
@@ -1423,7 +1422,6 @@ export default async function main(p: { a?: string }) {
 		const code = await runCli(
 			[
 				'execute',
-				'--local',
 				'--token',
 				goodToken,
 				'--mcp-url',
@@ -1446,7 +1444,7 @@ export default async function main(p: { a?: string }) {
 )
 
 test(
-	'kody execute --local --file inside a package directory applies --credential',
+	'kody execute --file inside a package directory applies --credential',
 	{ timeout: 180_000 },
 	async () => {
 		reset()
@@ -1467,7 +1465,6 @@ export default async function main() {
 		const code = await runCli(
 			[
 				'execute',
-				'--local',
 				'--token',
 				goodToken,
 				'--mcp-url',
@@ -1564,7 +1561,7 @@ test('runLocalExecute stops before starting workerd when the token or flag is re
 })
 
 test(
-	'kody execute --local with --token never requires MCP login',
+	'kody execute with --token never requires MCP login',
 	{ timeout: 180_000 },
 	async () => {
 		reset()
@@ -1576,7 +1573,6 @@ test(
 			const code = await runCli(
 				[
 					'execute',
-					'--local',
 					'--token',
 					goodToken,
 					'--api-url',
@@ -1652,7 +1648,7 @@ test(
 )
 
 test(
-	'SIGTERM during kody execute --local stops workerd and removes the module',
+	'SIGTERM during kody execute stops workerd and removes the module',
 	{
 		timeout: 180_000,
 		// Windows has no SIGTERM delivery: kill() is TerminateProcess, so the
@@ -1672,7 +1668,6 @@ test(
 				'tsx',
 				'src/bin.ts',
 				'execute',
-				'--local',
 				'--mcp-url',
 				`${apiUrl}/mcp`,
 				'--api-url',
@@ -2060,7 +2055,7 @@ test(
 			)
 			assert.equal(authorizations().length, 1)
 
-			// kody execute --local --allow-private-network is not a Kody entry.
+			// kody execute --allow-private-network is not a Kody entry.
 			proxyRequests.length = 0
 			assert.deepEqual(await run(localExecuteEgressPolicy(true), [url]), [
 				'ok: lan ok',
@@ -2119,7 +2114,7 @@ test(
 )
 
 test(
-	'kody execute --local names --allow-private-network when a LAN fetch is refused',
+	'kody execute names --allow-private-network when a LAN fetch is refused',
 	{
 		timeout: 180_000,
 	},
@@ -2134,7 +2129,7 @@ test(
 		})
 		assert.match(
 			String((result.structuredContent as { result: unknown }).result),
-			/^Blocked by kody execute --local's network setting: .*10\.0\.0\.1 is a private or local network address\. Re-run with --allow-private-network/,
+			/^Blocked by kody execute's network setting: .*10\.0\.0\.1 is a private or local network address\. Re-run with --allow-private-network/,
 		)
 	},
 )

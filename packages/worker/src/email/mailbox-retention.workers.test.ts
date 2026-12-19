@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers'
-import { runInDurableObject } from 'cloudflare:test'
-import { expect, test } from 'vitest'
+import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test'
+import { expect, test, vi } from 'vitest'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import { emailAttachmentBlobKey, emailRawMimeKey } from './blob-keys.ts'
 import {
@@ -19,6 +19,8 @@ import {
 	type MailboxRetentionMessageDeleteResult,
 } from './mailbox-retention.ts'
 import { MailboxStore } from './mailbox-store.ts'
+import { upsertMailboxProviderIndexRepair } from './mailbox-provider-index-repair.ts'
+import { ensureEmailTestSchema } from './test-schema.ts'
 import { mailboxRetentionAlarmSkewMs } from './mailbox-types.ts'
 import {
 	assertMailboxThrows,
@@ -507,6 +509,84 @@ test('Mailbox retention ends after one item so a queued update can save the next
 			async (_instance: Mailbox, state) => state.storage.getAlarm(),
 		),
 	).toBeNull()
+})
+
+test('Mailbox alarm continues a full provider repair batch and respects deferred retries', async () => {
+	silenceIncidentalRuntimeWarnings(['mailbox-provider-index-repair-failed'])
+	await ensureEmailTestSchema(env.APP_DB)
+	const userId = uniqueUserId('retention-repair-backlog')
+	const mailbox = rpcFor(userId)
+	const stub = stubFor(userId)
+	const createdAt = new Date().toISOString()
+	await mailbox.upsertMessageGraph({
+		ownerId: userId,
+		message: baseMessage(userId, { createdAt }),
+	})
+	await runInDurableObject(stub, async (_instance: Mailbox, state) => {
+		// The last repair conflicts with the unique D1 message index.
+		// It must defer without keeping the continuation loop alive.
+		for (let i = 0; i < 12; i++) {
+			upsertMailboxProviderIndexRepair(state.storage.sql, {
+				provider: 'cloudflare-email',
+				providerMessageId: `${userId}-provider-${i}`,
+				messageId: `outbound-${i === 11 ? 0 : i}`,
+				inboxId: null,
+				createdAt: daysAgo(i === 11 ? 1 : 2),
+			})
+		}
+	})
+	const turnAt = Date.now()
+	expect(await runDurableObjectAlarm(stub)).toBe(true)
+	const nextAlarm = () =>
+		runInDurableObject(stub, async (_instance: Mailbox, state) =>
+			state.storage.getAlarm(),
+		)
+	expectContinuationAlarm(await nextAlarm(), turnAt)
+	await expect(
+		mailbox.getOutboundProviderIndexRepairStatus({ ownerId: userId }),
+	).resolves.toMatchObject({ pendingCount: 2 })
+	expect(await runDurableObjectAlarm(stub)).toBe(true)
+	const status = await mailbox.getOutboundProviderIndexRepairStatus({
+		ownerId: userId,
+	})
+	expect(status.pendingCount).toBe(1)
+	const retryAt = Date.parse(status.nextRetryAt!)
+	expect(retryAt).toBeGreaterThanOrEqual(turnAt + 60_000)
+	expect(await nextAlarm()).toBe(retryAt)
+})
+
+test('Mailbox alarm continues when a second message expires during blob deletion', async () => {
+	await ensureEmailTestSchema(env.APP_DB)
+	const userId = uniqueUserId('retention-expiring-during-delete')
+	const mailbox = rpcFor(userId)
+	const stub = stubFor(userId)
+	const start = Date.now()
+	const first = baseMessage(userId, { createdAt: expiredMessageAt() })
+	const second = baseMessage(userId, {
+		createdAt: new Date(
+			start - mailboxMessageRetentionDays * 86_400_000 + 500,
+		).toISOString(),
+	})
+	for (const message of [first, second]) {
+		await mailbox.upsertMessageGraph({ ownerId: userId, message })
+	}
+	const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+	try {
+		using _deletes = interceptBlobDeletes((keys) => {
+			if (keys.includes(first.rawMimeKey!)) clock.mockReturnValue(start + 1_000)
+		})
+		expect(await runDurableObjectAlarm(stub)).toBe(true)
+		expect(await tombstonedIds(userId)).toEqual([first.id])
+		expect(
+			await runInDurableObject(stub, async (_instance: Mailbox, state) =>
+				state.storage.getAlarm(),
+			),
+		).toBe(start + 1_000 + mailboxRetentionContinuationDelayMs)
+		expect(await runDurableObjectAlarm(stub)).toBe(true)
+		expect(await mailbox.getMessage({ messageId: second.id })).toBeNull()
+	} finally {
+		clock.mockRestore()
+	}
 })
 
 test('Mailbox idle retention pass keeps the alarm serving an overdue provider repair', async () => {

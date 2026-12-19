@@ -6,6 +6,7 @@ import {
 import { expect, test, vi } from 'vitest'
 
 const loadOrgBindingForOrg = vi.fn()
+const loadOrgBindingsForSlugs = vi.fn()
 const findPublicOwnerIdentityByHandle = vi.fn()
 const resolvePackagePageUrl = vi.fn()
 const viewerCanReadSavedPackage = vi.fn()
@@ -16,6 +17,8 @@ const computeEffectivePermissions = vi.fn()
 vi.mock('#worker/orgs/repo.ts', () => ({
 	loadOrgBindingForOrg: (...args: Array<unknown>) =>
 		loadOrgBindingForOrg(...args),
+	loadOrgBindingsForSlugs: (...args: Array<unknown>) =>
+		loadOrgBindingsForSlugs(...args),
 }))
 
 vi.mock('#worker/identity/user-lookup.ts', () => ({
@@ -64,6 +67,7 @@ const repoId = 'artifact-repo-cross-org-1'
 
 function resetMocks() {
 	loadOrgBindingForOrg.mockReset()
+	loadOrgBindingsForSlugs.mockReset()
 	findPublicOwnerIdentityByHandle.mockReset()
 	resolvePackagePageUrl.mockReset()
 	viewerCanReadSavedPackage.mockReset()
@@ -222,6 +226,35 @@ test('resolveGitHttpTargetAccess still resolves cross-org package write when mem
 		resourceOwnerId,
 	)
 })
+
+test.each([false, true])(
+	'a dedicated workspace accepts an org-bound Git credential but not a user-owned one (write: %s)',
+	async (needWrite) => {
+		resetMocks()
+		seedCrossOrgPackage()
+		loadOrgBindingsForSlugs.mockResolvedValue(new Map())
+		const input = {
+			env: { APP_DB: {} } as Env,
+			viewer: { userId: viewerUserId, username: 'viewer' },
+			ownerHandle: 'kody',
+			repoName: 'issue-triage',
+			scopes: ['package:read', 'package:write'] as const,
+			needWrite,
+		}
+		await expect(
+			resolveGitHttpTargetAccess({ ...input, tokenOrgId: null }),
+		).resolves.toBeNull()
+		expect(loadOrgBindingsForSlugs).toHaveBeenCalledWith(
+			input.env.APP_DB,
+			viewerUserId,
+			[resourceOwnerId],
+			{ lookupById: true, excluded: new Set() },
+		)
+		await expect(
+			resolveGitHttpTargetAccess({ ...input, tokenOrgId: resourceOwnerId }),
+		).resolves.toMatchObject({ resourceOrgId: resourceOwnerId })
+	},
+)
 
 test.each([false, true])(
 	'an org-bound Git credential cannot open a package in another org (write: %s)',

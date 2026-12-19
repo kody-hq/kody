@@ -766,15 +766,10 @@ async function verifyLazyPackageAppVisit(
 	})
 }
 
-export async function verifyPackageAppVisitTicket(input: {
-	env: Pick<Env, 'SECRET_STORE_KEY' | 'APP_DB'>
+async function readSignedVisitTicket(input: {
+	env: Pick<Env, 'SECRET_STORE_KEY'>
 	ticket: string
-	audience: PackageAppVisitAudience
-	now?: number
-	startWork?: boolean
-	activate?: boolean
-	authorize?: (claims: PackageAppVerifiedVisit) => Promise<void>
-}): Promise<PackageAppVerifiedVisit> {
+}) {
 	const fail = () => new PackageAppVisitTicketError()
 	const ticket = input.ticket.trim()
 	const anonymous = ticket.startsWith(packageAppAnonymousVisitTicketPrefix)
@@ -821,6 +816,48 @@ export async function verifyPackageAppVisitTicket(input: {
 	}
 	const stored = parsed as StoredVisitTicket | StoredAnonymousVisitTicket
 	if (lazy !== ('l' in stored && stored.l === true)) throw fail()
+	return { stored, lazy }
+}
+
+/**
+ * A tail runs after the visit may have closed. Verify the platform's signed
+ * ticket and the isolate identity, returning only attribution, never live
+ * authority. Only use this on the runtime's original Loader fetch trace.
+ */
+export async function readPackageAppCpuAttribution(input: {
+	env: Pick<Env, 'SECRET_STORE_KEY'>
+	ticket: string
+	packageId: string
+	ownerId: string
+}) {
+	const { stored } = await readSignedVisitTicket(input)
+	if (
+		stored.pkg !== input.packageId ||
+		('oid' in stored && stored.oid !== input.ownerId)
+	) {
+		throw new PackageAppVisitTicketError()
+	}
+	// An executor-only ticket identifies a credential supplier, never a
+	// named visitor. Keep their identity out of the app's usage breakdown.
+	if ('anon' in stored || stored.xo) return { billingOrgId: input.ownerId }
+	return {
+		visitorId: stored.sub,
+		profileId: stored.cpi ?? undefined,
+		billingOrgId: stored.bo ?? stored.oid,
+	}
+}
+
+export async function verifyPackageAppVisitTicket(input: {
+	env: Pick<Env, 'SECRET_STORE_KEY' | 'APP_DB'>
+	ticket: string
+	audience: PackageAppVisitAudience
+	now?: number
+	startWork?: boolean
+	activate?: boolean
+	authorize?: (claims: PackageAppVerifiedVisit) => Promise<void>
+}): Promise<PackageAppVerifiedVisit> {
+	const fail = () => new PackageAppVisitTicketError()
+	const { stored, lazy } = await readSignedVisitTicket(input)
 	const now = input.now ?? Date.now()
 	if (
 		stored.exp >

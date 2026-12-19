@@ -2,11 +2,25 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	describeWebhookDeliveryFailure,
+	dispatchWebhookInvocation,
 	recordWebhookDelivery,
 } from './delivery.ts'
 
 const mocks = vi.hoisted(() => ({
 	recordRunRecord: vi.fn(),
+	planEnablementRuns: vi.fn(),
+	resolveBackgroundMcpUser: vi.fn(),
+	invokePackageExport: vi.fn(),
+}))
+
+vi.mock('#worker/enablements/run-gate.ts', () => ({
+	planEnablementRuns: mocks.planEnablementRuns,
+}))
+vi.mock('#worker/identity/background-mcp-user.ts', () => ({
+	resolveBackgroundMcpUser: mocks.resolveBackgroundMcpUser,
+}))
+vi.mock('#worker/package-invocations/service.ts', () => ({
+	invokePackageExport: mocks.invokePackageExport,
 }))
 
 vi.mock('#worker/run-records/service.ts', () => ({
@@ -14,6 +28,7 @@ vi.mock('#worker/run-records/service.ts', () => ({
 }))
 
 beforeEach(() => {
+	mocks.planEnablementRuns.mockResolvedValue({ runs: [], skipped: [] })
 	mocks.recordRunRecord.mockReset()
 	mocks.recordRunRecord.mockResolvedValue({ id: 'run-1' })
 })
@@ -24,6 +39,35 @@ const endpoint = {
 	packageId: 'package-1',
 	webhookName: 'github',
 }
+
+test('a webhook changed while the request was being built does not dispatch', async () => {
+	let active = true
+	const enabler = { userId: 'user-1', username: 'owner' }
+	mocks.planEnablementRuns.mockResolvedValueOnce({
+		runs: [{ id: 'webhook-rule', enabler, role: 'owner', revision: 1 }],
+		skipped: [],
+		isCurrent: async () => active,
+	})
+	mocks.resolveBackgroundMcpUser.mockImplementationOnce(async () => {
+		active = false
+		return enabler
+	})
+	const result = await dispatchWebhookInvocation({
+		env: {} as Env,
+		baseUrl: 'https://kody.test',
+		endpoint,
+		packageKodyId: 'demo',
+		exportName: 'incoming',
+		params: {},
+		idempotencyKey: 'webhook-test-1',
+	})
+	expect(result).toMatchObject({
+		status: 409,
+		request: null,
+		body: { error: { code: 'enablement_not_on' } },
+	})
+	expect(mocks.invokePackageExport).not.toHaveBeenCalled()
+})
 
 const typecheckFailure =
 	"src/index.ts Argument of type '(params: { name: string; }) => Promise<string>' is not assignable to parameter of type '(params?: Record<string, unknown>) => unknown'."

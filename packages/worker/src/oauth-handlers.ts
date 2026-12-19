@@ -1,6 +1,7 @@
 import {
 	createGuestAccount,
 	guestClaimUrl,
+	isGuestEmail,
 } from '#worker/guest/guest-accounts.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { jsonResponse } from '#worker/json-response.ts'
@@ -36,6 +37,12 @@ import type {
 	OAuthAuthorizeConsentOrg,
 	OAuthAuthorizeLoaderData,
 } from '#universal/loader-data.ts'
+import {
+	addOAuthConsentProfiles,
+	canApproveOAuthProfile,
+	readOAuthProfileForm,
+	unavailableOAuthProfileMessage,
+} from '#worker/profiles/oauth-binding.ts'
 import {
 	brandPersonKeyedOwner,
 	personIdFromStored,
@@ -102,11 +109,22 @@ import {
 	isOidcAuthorizeParamsParseError,
 	parseOidcAuthorizeParams,
 } from '#worker/oidc/authorize-oidc.ts'
-import { isOrgAuthorizeError } from '#worker/orgs/authorize-error.ts'
+import {
+	isOrgAuthorizeError,
+	OrgAuthorizeError,
+} from '#worker/orgs/authorize-error.ts'
+import {
+	cliClientIdMetadataPath,
+	cliOAuthCallbackUrl,
+} from '#worker/cli-client-metadata.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	grantBindingFields,
-	grantMatchesConsentOrg,
+	grantCoversConsent,
+	grantAccessAuditReason,
+	readGrantProfileId,
 } from '#worker/orgs/oauth-grant.ts'
+import { readEffectiveOrgAccess } from '#worker/orgs/oauth-org-access-lifecycle.ts'
 import {
 	parseScopedMcpResource,
 	readOrgSlugFromForm,
@@ -117,9 +135,26 @@ import {
 	stripLoginFromAuthorizePrompt,
 	type AuthorizeOrg,
 } from '#worker/orgs/oauth-authorize.ts'
-import { listOrgsForPerson } from '#worker/orgs/repo.ts'
+import {
+	listOrgsForPerson,
+	loadOrgBindingsForSlugs,
+} from '#worker/orgs/repo.ts'
 
 export { oauthPaths }
+
+function allowsCliBrowserAllWorkspaces(
+	env: Env,
+	request: Request,
+	authRequest: AuthRequest,
+	requestedOrgSlug: string | null,
+) {
+	const origin = getAppBaseUrl({ env, requestUrl: request.url })
+	return (
+		!requestedOrgSlug &&
+		authRequest.clientId === origin + cliClientIdMetadataPath &&
+		authRequest.redirectUri === cliOAuthCallbackUrl
+	)
+}
 
 export const oauthScopes = mcpOauthScopes
 const invalidOAuthClientRegistrationMessage =
@@ -1261,6 +1296,7 @@ export async function loadOAuthAuthorizeData(
 	let orgs: Array<OAuthAuthorizeConsentOrg> = []
 	let selectedOrgSlug = requestedOrgSlug
 	const requiredOrgSlug = requestedOrgSlug
+	let cliWorkspaceAccess: { included: number; excluded: number } | undefined
 	if (!requireCredentials && authorizeSession.stableUserId) {
 		// Match approve: resolve `?org=` from the authorize URL and resource
 		// before auto-selecting. Fail closed when the client named an
@@ -1296,8 +1332,31 @@ export async function loadOAuthAuthorizeData(
 			accessible,
 			resolvedRequested?.slug ?? null,
 		)
-		orgs = consent.orgs
+		orgs = await addOAuthConsentProfiles(
+			env.APP_DB,
+			consent.orgs,
+			accessible,
+			authorizeSession.stableUserId,
+		)
 		selectedOrgSlug = consent.selectedOrgSlug
+		if (
+			allowsCliBrowserAllWorkspaces(
+				env,
+				request,
+				authRequest,
+				requiredOrgSlug,
+			) &&
+			!isGuestEmail(authorizeSession.email)
+		) {
+			const excluded = new Set<string>()
+			const allowed = await loadOrgBindingsForSlugs(
+				env.APP_DB,
+				authorizeSession.stableUserId,
+				accessible.map((org) => org.slug),
+				{ excluded },
+			)
+			cliWorkspaceAccess = { included: allowed.size, excluded: excluded.size }
+		}
 	}
 
 	return {
@@ -1317,6 +1376,7 @@ export async function loadOAuthAuthorizeData(
 			orgs,
 			selectedOrgSlug,
 			requiredOrgSlug,
+			...(cliWorkspaceAccess ? { cliWorkspaceAccess } : {}),
 			expectedActor: authorizeSession.stableUserId ?? '',
 		},
 		setCookies: [...clearResetVerificationCookie, sessionSetCookie],
@@ -1372,6 +1432,7 @@ export async function handleAuthorizeInfo(
 			orgs: data.orgs,
 			selectedOrgSlug: data.selectedOrgSlug,
 			requiredOrgSlug: data.requiredOrgSlug,
+			cliWorkspaceAccess: data.cliWorkspaceAccess,
 		},
 		{
 			headers: createSetCookieHeaders(setCookies),
@@ -1414,12 +1475,9 @@ export async function tryHandleSilentOidcAuthorize(
 	request: Request,
 	env: Env,
 ): Promise<Response | null> {
+	const searchParams = new URL(request.url).searchParams
 	const prompts =
-		new URL(request.url).searchParams
-			.get('prompt')
-			?.trim()
-			.split(/\s+/)
-			.filter(Boolean) ?? []
+		searchParams.get('prompt')?.trim().split(/\s+/).filter(Boolean) ?? []
 	if (!prompts.includes('none')) return null
 
 	const oidcClientErrorRedirect = (
@@ -1645,20 +1703,63 @@ export async function tryHandleSilentOidcAuthorize(
 		approvedUserId,
 		authRequest.clientId,
 	)
+	const profileId = searchParams.get('profile_id')?.trim() || null
 	// Consent is bound to the redirect URI it was given for; a legacy grant
 	// without one cannot vouch for any redirect URI. Permanent: consent for a
 	// web callback must not leak to another registered (e.g. loopback) URI.
-	const hasMatchingConsent = existingGrants.some(
-		(grant) =>
-			grant.redirectUri === authRequest.redirectUri &&
-			resolvedScopes.every((scope) => grant.scope.includes(scope)) &&
-			grantMatchesConsentOrg({
-				metadata: grant.metadata,
-				userId: approvedUserId,
+	const requestedAccess = { mode: 'single', orgId: authorizeOrg.orgId } as const
+	let hasMatchingConsent = false
+	let eligibleForMultiOrgConsent: boolean | undefined
+	for (const grant of existingGrants) {
+		if (
+			grant.redirectUri !== authRequest.redirectUri ||
+			!resolvedScopes.every((scope) => grant.scope.includes(scope))
+		)
+			continue
+		const orgAccess = await readEffectiveOrgAccess(
+			env.APP_DB,
+			approvedUserId,
+			grant.metadata,
+		)
+		if (!orgAccess) continue
+		if (orgAccess.mode !== 'single') {
+			eligibleForMultiOrgConsent ??=
+				(
+					await loadOrgBindingsForSlugs(
+						env.APP_DB,
+						approvedUserId,
+						[authorizeOrg.slug],
+						{ excluded: new Set() },
+					)
+				).get(authorizeOrg.slug)?.org.id === authorizeOrg.orgId
+			if (!eligibleForMultiOrgConsent) continue
+		}
+		const existingProfileId = readGrantProfileId(grant.metadata)
+		if (
+			grantCoversConsent({
+				metadata: {
+					orgAccess,
+					...(existingProfileId !== null
+						? { profileId: existingProfileId }
+						: {}),
+				},
+				orgAccess: requestedAccess,
+				profileId,
+			})
+		) {
+			hasMatchingConsent = true
+			break
+		}
+	}
+	if (
+		!hasMatchingConsent ||
+		(profileId !== null &&
+			!(await canApproveOAuthProfile(env.APP_DB, {
 				orgId: authorizeOrg.orgId,
-			}),
-	)
-	if (!hasMatchingConsent) {
+				personId: approvedUserId,
+				profileId,
+			})))
+	) {
 		const redirectTo = oidcClientErrorRedirect(
 			authRequest,
 			'consent_required',
@@ -1675,6 +1776,7 @@ export async function tryHandleSilentOidcAuthorize(
 	const bindingFields = grantBindingFields({
 		orgId: authorizeOrg.orgId,
 		personId: approvedUserId,
+		profileId,
 	})
 	const { redirectTo: providerRedirectTo } =
 		await helpers.completeAuthorization({
@@ -1726,6 +1828,7 @@ export async function tryHandleSilentOidcAuthorize(
 		email: approvedEmail,
 		ip: requestIp,
 		clientId: authRequest.clientId,
+		reason: grantAccessAuditReason(bindingFields.metadata),
 	})
 	recordMcpConnectFunnelEvent(env, {
 		stage: 'mcp_connect_succeeded',
@@ -1877,7 +1980,7 @@ async function completeGuestAuthorization(input: {
 		result: 'success',
 		ip: requestIp,
 		clientId: authRequest.clientId,
-		reason: 'guest_created',
+		reason: grantAccessAuditReason(bindingFields.metadata, 'guest_created'),
 	})
 	recordMcpConnectFunnelEvent(env, {
 		stage: 'mcp_connect_succeeded',
@@ -2007,6 +2110,12 @@ export async function decideOAuthAuthorization({
 	}
 
 	const { authRequest, requestedOrgSlug } = resolution
+	const cliBrowserAllWorkspaces = allowsCliBrowserAllWorkspaces(
+		env,
+		request,
+		authRequest,
+		requestedOrgSlug,
+	)
 	// Reading the fields off the typed `AuthRequest` (rather than passing the
 	// whole object) makes provider field renames a compile-time error here.
 	const pkceError = getPkceValidationError({
@@ -2206,10 +2315,23 @@ export async function decideOAuthAuthorization({
 		// when the account has several orgs and neither the form, authorize
 		// URL, nor OAuth resource named an org, so the picker can render.
 		const formOrgSlug = readOrgSlugFromForm(formData)
-		if (!formOrgSlug && !requestedOrgSlug) {
-			const accessible = await listOrgsForPerson(env.APP_DB, approvedUserId)
-			requiresOrgChoiceReload = accessible.length > 1
-		}
+		const accessible = await listOrgsForPerson(env.APP_DB, approvedUserId)
+		const consent = selectConsentOrgsForLoader(
+			accessible,
+			requestedOrgSlug ?? formOrgSlug,
+		)
+		requiresOrgChoiceReload =
+			(!formOrgSlug &&
+				!requestedOrgSlug &&
+				(cliBrowserAllWorkspaces || accessible.length > 1)) ||
+			(
+				await addOAuthConsentProfiles(
+					env.APP_DB,
+					consent.orgs.filter((org) => org.slug === consent.selectedOrgSlug),
+					accessible,
+					approvedUserId,
+				)
+			).some((org) => org.profiles?.length)
 	} else if (sessionEmail) {
 		const db = createDb(env.APP_DB)
 		const userRecord = liveOAuthUserRecord(
@@ -2310,10 +2432,12 @@ export async function decideOAuthAuthorization({
 			isSecureRequest(request),
 		)
 		if (requiresOrgChoiceReload) {
-			const reloadTo = stripLoginFromAuthorizePrompt(authorizeUrl.href)
+			const reloadTo = new URL(stripLoginFromAuthorizePrompt(authorizeUrl.href))
+			// This password sign-in satisfies max_age=0 for the consent round-trip.
+			if (oidcParams.maxAge === 0) reloadTo.searchParams.delete('max_age')
 			const cookieHeaders = createSetCookieHeaders([setCookie])
 			return decisionResult(
-				{ ok: true, redirectTo: reloadTo, requiresOrgChoice: true },
+				{ ok: true, redirectTo: reloadTo.href, requiresOrgChoice: true },
 				{ headers: cookieHeaders },
 			)
 		}
@@ -2328,17 +2452,73 @@ export async function decideOAuthAuthorization({
 			: authorizeSession.issuedAt
 				? Math.floor(authorizeSession.issuedAt / 1000)
 				: Math.floor(Date.now() / 1000)
-		let authorizeOrg: AuthorizeOrg
+		let bindingFields: ReturnType<typeof grantBindingFields>
 		try {
-			const resolved = await resolveAuthorizeOrgBinding({
-				authorizeUrl,
-				env,
-				request,
-				authRequest,
-				userId,
-				formSlug: readOrgSlugFromForm(formData),
-			})
-			authorizeOrg = resolved.org
+			const formSlug = readOrgSlugFromForm(formData)
+			const profileId = readOAuthProfileForm(formData)
+			if (
+				cliBrowserAllWorkspaces &&
+				!isGuestEmail(approvedEmail) &&
+				!formSlug &&
+				profileId === null
+			) {
+				if (formData.get('workspace_access') === 'single')
+					throw new OrgAuthorizeError('Choose a workspace.')
+				await resolveAuthorizeOrg({
+					authorizeUrl,
+					env,
+					request,
+					authRequest,
+					userId,
+				})
+				const orgs = await listOrgsForPerson(env.APP_DB, userId)
+				const allowed = await loadOrgBindingsForSlugs(
+					env.APP_DB,
+					userId,
+					orgs.map((org) => org.slug),
+					{ excluded: new Set() },
+				)
+				if (!allowed.size)
+					throw new OrgAuthorizeError(
+						'No workspace allows this connection. Choose a single workspace.',
+					)
+				bindingFields = grantBindingFields({
+					orgId: await loadPersonalOrgIdForPerson(
+						env.APP_DB,
+						personIdFromStored(userId),
+					),
+					personId: userId,
+					orgAccess: { mode: 'all' },
+				})
+			} else {
+				const { org } = await resolveAuthorizeOrgBinding({
+					authorizeUrl,
+					env,
+					request,
+					authRequest,
+					userId,
+					formSlug,
+				})
+				if (
+					profileId !== null &&
+					!(await canApproveOAuthProfile(env.APP_DB, {
+						orgId: org.orgId,
+						personId: userId,
+						profileId,
+					}))
+				)
+					return decisionError(
+						unavailableOAuthProfileMessage,
+						400,
+						'invalid_request',
+						createSetCookieHeaders([setCookie]),
+					)
+				bindingFields = grantBindingFields({
+					orgId: org.orgId,
+					personId: userId,
+					profileId,
+				})
+			}
 		} catch (error) {
 			if (isAuthorizeBindingError(error)) {
 				if (requestedOrgSlug) {
@@ -2372,10 +2552,6 @@ export async function decideOAuthAuthorization({
 			}
 			throw error
 		}
-		const bindingFields = grantBindingFields({
-			orgId: authorizeOrg.orgId,
-			personId: userId,
-		})
 		const { redirectTo: providerRedirectTo } =
 			await helpers.completeAuthorization({
 				request: authRequest,
@@ -2421,6 +2597,7 @@ export async function decideOAuthAuthorization({
 			email: approvedEmail,
 			ip: requestIp,
 			clientId: authRequest.clientId,
+			reason: grantAccessAuditReason(bindingFields.metadata),
 		})
 		recordMcpConnectFunnelEvent(env, {
 			stage: 'mcp_connect_succeeded',

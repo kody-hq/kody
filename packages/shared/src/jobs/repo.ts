@@ -2,6 +2,7 @@ import { parseJsonWithFallback } from '../json-parsing.ts'
 import type { OwnerId } from '../owner-person-ids.ts'
 import { requirePackageIdFromJobId } from './package-job-id.ts'
 import { jobExpiredDisabledReason } from './disabled-reason.ts'
+import { computeNextRunAt } from './schedule.ts'
 import { createJobStorageId } from './storage-id.ts'
 import type { JobRecord, PersistedJobCallerContext } from './types.ts'
 
@@ -11,6 +12,8 @@ type JobRowRecord = {
 	user_id: OwnerId
 	/** Provenance only (Teams P3+). Falls back to user_id when absent. */
 	created_by_user_id: string | null
+	/** The last move into this owner, retained after cutover. */
+	owner_transfer_id: string | null
 	deleted_at: string | null
 	deleting_at: string | null
 	name: string
@@ -143,6 +146,10 @@ function mapRow(row: Record<string, unknown>): JobRow {
 			row['created_by_user_id'] == null
 				? null
 				: String(row['created_by_user_id']),
+		owner_transfer_id:
+			row['owner_transfer_id'] == null
+				? null
+				: String(row['owner_transfer_id']),
 		deleted_at: row['deleted_at'] == null ? null : String(row['deleted_at']),
 		deleting_at: row['deleting_at'] == null ? null : String(row['deleting_at']),
 		name: record.name,
@@ -152,14 +159,15 @@ function mapRow(row: Record<string, unknown>): JobRow {
 			row['repo_check_policy_json'] == null
 				? null
 				: String(row['repo_check_policy_json']),
-		storage_id: record.storageId,
+		storage_id: rawStorageId == null ? null : String(rawStorageId),
 		params_json: row['params_json'] == null ? null : String(row['params_json']),
 		schedule_json: String(row['schedule_json']),
 		timezone: record.timezone,
 		enabled: record.enabled ? 1 : 0,
 		kill_switch_enabled: record.killSwitchEnabled ? 1 : 0,
 		expires_at: record.expiresAt,
-		disabled_reason: record.disabledReason ?? null,
+		disabled_reason:
+			row['disabled_reason'] == null ? null : String(row['disabled_reason']),
 		caller_context_json: String(row['caller_context_json']),
 		created_at: record.createdAt,
 		updated_at: record.updatedAt,
@@ -198,6 +206,18 @@ function mapRow(row: Record<string, unknown>): JobRow {
 				: String(row['scheduler_wake_at']),
 	}
 }
+
+// A deferred finish can land between a read and an edit, Run now result or
+// claim finalization. Keep the timestamp and status together. An older or
+// tied finish still needs to apply the other fields and release any claim.
+// A null candidate (no completion or a deferred dispatch) leaves both
+// fields untouched, including when the job has never run.
+const latestRunAssignments = `(last_run_at, last_run_status) = (
+	SELECT
+		CASE WHEN finished_at > COALESCE(jobs.last_run_at, '') THEN finished_at ELSE jobs.last_run_at END,
+		CASE WHEN finished_at > COALESCE(jobs.last_run_at, '') THEN outcome ELSE jobs.last_run_status END
+	FROM (SELECT ? AS finished_at, ? AS outcome)
+)`
 
 export async function insertJobRow(input: {
 	db: D1Database
@@ -252,24 +272,129 @@ export async function insertJobRow(input: {
 	}
 }
 
+/**
+ * Enabling a trigger is not a job edit. A scheduler or another writer may
+ * have changed the job since the caller read it, even in the same millisecond.
+ * Only arm the disabled occurrence the caller saw, without replacing settings,
+ * caller context, run history or a scheduler claim.
+ */
+export async function armJobRowForEnablement(
+	db: D1Database,
+	input: {
+		userId: string
+		jobId: string
+		expectedCreatedAt: string
+		expectedUpdatedAt: string
+		expectedNextRunAt: string
+		expectedDisabledReason: string | null
+		expectedExpiresAt: string | null
+		expectedKillSwitchEnabled: boolean
+		scheduleJson: string
+		timezone: string
+		nowIso?: string
+	},
+) {
+	// Schedule from arrival at the jobs worker. A delayed RPC can cross expiry.
+	const now = input.nowIso == null ? new Date() : new Date(input.nowIso)
+	const nowIso = now.toISOString()
+	const nextRunAt = computeNextRunAt({
+		schedule: readSchedule(input.scheduleJson, input.jobId),
+		timezone: input.timezone,
+		from: now,
+	})
+	const result = await db
+		.prepare(
+			`UPDATE jobs SET enabled = 1, disabled_reason = NULL, next_run_at = ?, updated_at = ?,
+				retry_scheduled_for = NULL, retry_count = 0
+			WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL
+				AND enabled = 0 AND claim_token IS NULL
+				AND created_at = ? AND updated_at = ? AND next_run_at = ?
+				AND schedule_json = ? AND timezone = ? AND kill_switch_enabled = ?
+				AND disabled_reason IS ? AND expires_at IS ?
+				AND (expires_at IS NULL OR expires_at > ?)`,
+		)
+		.bind(
+			nextRunAt,
+			nowIso,
+			input.jobId,
+			input.userId,
+			input.expectedCreatedAt,
+			input.expectedUpdatedAt,
+			input.expectedNextRunAt,
+			input.scheduleJson,
+			input.timezone,
+			input.expectedKillSwitchEnabled ? 1 : 0,
+			input.expectedDisabledReason,
+			input.expectedExpiresAt,
+			nowIso,
+		)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+// Caller timestamps can tie, and parsing a record loses distinctions such as
+// JSON spelling or a stale reason on an enabled job. Compare stored values
+// directly. A pin refresh leaves occurrence state alone, so it can safely
+// proceed across a new claim or lease renewal. A full edit cancels only the
+// occurrence it observed. Run history is merged by latestRunAssignments.
+const jobSettingsColumns = [
+	'owner_transfer_id',
+	'created_at',
+	'updated_at',
+	'name',
+	'source_id',
+	'published_commit',
+	'repo_check_policy_json',
+	'storage_id',
+	'params_json',
+	'schedule_json',
+	'timezone',
+	'enabled',
+	'kill_switch_enabled',
+	'expires_at',
+	'disabled_reason',
+	'caller_context_json',
+] as const satisfies ReadonlyArray<keyof JobRowRecord>
+const jobEditColumns = [
+	...jobSettingsColumns,
+	'next_run_at',
+	'claim_token',
+	'running_since',
+	'lease_expires_at',
+	'claimed_scheduled_for',
+	'retry_scheduled_for',
+	'retry_count',
+	'last_completed_scheduled_for',
+] as const satisfies ReadonlyArray<keyof JobRowRecord>
+
+function jobSnapshotSql(columns: ReadonlyArray<keyof JobRowRecord>) {
+	return `deleted_at IS NULL AND deleting_at IS NULL AND ${columns.map((column) => `${column} IS ?`).join(' AND ')}`
+}
+
 export async function updateJobRow(input: {
 	db: D1Database
 	userId: string
 	job: JobRecord
 	callerContextJson: string
+	expected: JobRow
 }) {
+	if (
+		input.expected.id !== input.job.id ||
+		input.expected.user_id !== input.userId
+	)
+		return false
 	const serialized = serializeJob(input.job)
 	const result = await input.db
 		.prepare(
 			`UPDATE jobs SET
 				name = ?, source_id = ?, published_commit = ?, repo_check_policy_json = ?, storage_id = ?, params_json = ?, schedule_json = ?, timezone = ?,
-				enabled = ?, kill_switch_enabled = ?, expires_at = ?, caller_context_json = ?, updated_at = ?,
-				last_run_at = ?, last_run_status = ?,
+				enabled = ?, kill_switch_enabled = ?, expires_at = ?, caller_context_json = ?, updated_at = MAX(updated_at, ?),
+				${latestRunAssignments},
 				next_run_at = ?,
 				claim_token = NULL, running_since = NULL, lease_expires_at = NULL,
 				claimed_scheduled_for = NULL, retry_scheduled_for = NULL,
 				retry_count = 0, disabled_reason = ?
-			WHERE id = ? AND user_id = ?`,
+			WHERE id = ? AND user_id = ? AND ${jobSnapshotSql(jobEditColumns)}`,
 		)
 		.bind(
 			serialized.name,
@@ -291,6 +416,7 @@ export async function updateJobRow(input: {
 			serialized.disabled_reason,
 			serialized.id,
 			input.userId,
+			...jobEditColumns.map((column) => input.expected[column]),
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
@@ -409,7 +535,11 @@ export async function listDueJobRows(
 	db: D1Database,
 	userId: string,
 	nowIso: string,
+	excludeOwnerTransferIds?: ReadonlyArray<string>,
 ): Promise<Array<JobRow>> {
+	const exclude = excludeOwnerTransferIds?.length
+		? 'AND (owner_transfer_id IS NULL OR owner_transfer_id NOT IN (SELECT value FROM json_each(?)))'
+		: ''
 	const { results } = await db
 		.prepare(
 			`SELECT * FROM jobs
@@ -427,10 +557,18 @@ export async function listDueJobRows(
 					last_completed_scheduled_for IS NULL
 					OR last_completed_scheduled_for != COALESCE(retry_scheduled_for, next_run_at)
 				)
+				${exclude}
 			ORDER BY next_run_at ASC, name ASC
 			LIMIT ?`,
 		)
-		.bind(userId, nowIso, nowIso, nowIso, maxDueJobsPerAlarm)
+		.bind(
+			userId,
+			nowIso,
+			nowIso,
+			nowIso,
+			...(exclude ? [JSON.stringify(excludeOwnerTransferIds)] : []),
+			maxDueJobsPerAlarm,
+		)
 		.all<Record<string, unknown>>()
 	return (results ?? []).map(mapRow)
 }
@@ -593,6 +731,7 @@ export async function claimJobRow(input: {
 	db: D1Database
 	userId: string
 	jobId: string
+	expectedOwnerTransferId?: string | null
 	now: Date
 	claimToken: string
 }): Promise<JobRow | null> {
@@ -609,6 +748,7 @@ export async function claimJobRow(input: {
 				claimed_scheduled_for = COALESCE(retry_scheduled_for, next_run_at)
 			WHERE id = ?
 				AND user_id = ?
+				AND owner_transfer_id IS ?
 				AND enabled = 1
 				AND kill_switch_enabled = 0
 				AND (expires_at IS NULL OR expires_at > ?)
@@ -630,6 +770,7 @@ export async function claimJobRow(input: {
 			leaseExpiresAt,
 			input.jobId,
 			input.userId,
+			input.expectedOwnerTransferId ?? null,
 			nowIso,
 			nowIso,
 			nowIso,
@@ -672,51 +813,30 @@ export async function finalizeClaimedJobRow(input: {
 	preserveLastRun?: boolean
 }): Promise<boolean> {
 	const serialized = serializeJob(input.job)
-	const result = input.preserveLastRun
-		? await input.db
-				.prepare(
-					`UPDATE jobs SET
-						enabled = ?, updated_at = ?,
-						next_run_at = ?,
-						claim_token = NULL, running_since = NULL, lease_expires_at = NULL,
-						claimed_scheduled_for = NULL, retry_scheduled_for = NULL,
-						retry_count = 0, last_completed_scheduled_for = ?, disabled_reason = ?
-					WHERE id = ? AND user_id = ? AND claim_token = ?`,
-				)
-				.bind(
-					serialized.enabled,
-					serialized.updated_at,
-					serialized.next_run_at,
-					input.scheduledFor,
-					serialized.disabled_reason,
-					serialized.id,
-					input.userId,
-					input.claimToken,
-				)
-				.run()
-		: await input.db
-				.prepare(
-					`UPDATE jobs SET
-						enabled = ?, updated_at = ?, last_run_at = ?, last_run_status = ?,
-						next_run_at = ?,
-						claim_token = NULL, running_since = NULL, lease_expires_at = NULL,
-						claimed_scheduled_for = NULL, retry_scheduled_for = NULL,
-						retry_count = 0, last_completed_scheduled_for = ?, disabled_reason = ?
-					WHERE id = ? AND user_id = ? AND claim_token = ?`,
-				)
-				.bind(
-					serialized.enabled,
-					serialized.updated_at,
-					serialized.last_run_at,
-					serialized.last_run_status,
-					serialized.next_run_at,
-					input.scheduledFor,
-					serialized.disabled_reason,
-					serialized.id,
-					input.userId,
-					input.claimToken,
-				)
-				.run()
+	const result = await input.db
+		.prepare(
+			`UPDATE jobs SET
+				enabled = ?, updated_at = MAX(updated_at, ?),
+				${latestRunAssignments},
+				next_run_at = ?,
+				claim_token = NULL, running_since = NULL, lease_expires_at = NULL,
+				claimed_scheduled_for = NULL, retry_scheduled_for = NULL,
+				retry_count = 0, last_completed_scheduled_for = ?, disabled_reason = ?
+			WHERE id = ? AND user_id = ? AND claim_token = ?`,
+		)
+		.bind(
+			serialized.enabled,
+			serialized.updated_at,
+			input.preserveLastRun ? null : serialized.last_run_at,
+			serialized.last_run_status,
+			serialized.next_run_at,
+			input.scheduledFor,
+			serialized.disabled_reason,
+			serialized.id,
+			input.userId,
+			input.claimToken,
+		)
+		.run()
 	return (result.meta.changes ?? 0) > 0
 }
 
@@ -752,10 +872,6 @@ export async function retryClaimedJobRow(input: {
 }
 
 /**
- * Refresh package-owned execution identity without disturbing an in-flight
- * scheduler claim or recomputing the next occurrence.
- */
-/**
  * Records a Run now outcome without rewriting the job's settings. Run now can
  * execute for minutes, so it must not save the row it read before running:
  * that would undo a turn-off, an edit, or a publish that landed meanwhile.
@@ -773,50 +889,32 @@ export async function recordJobRunNowOutcomeRow(input: {
 	timezone: string
 	preserveLastRun?: boolean
 }) {
-	const result = input.preserveLastRun
-		? await input.db
-				.prepare(
-					`UPDATE jobs SET
-						updated_at = ?,
-						next_run_at = CASE
-							WHEN schedule_json = ? AND timezone = ? THEN ?
-							ELSE next_run_at
-						END
-					WHERE id = ? AND user_id = ?`,
-				)
-				.bind(
-					input.updatedAt,
-					input.scheduleJson,
-					input.timezone,
-					input.nextRunAt,
-					input.jobId,
-					input.userId,
-				)
-				.run()
-		: await input.db
-				.prepare(
-					`UPDATE jobs SET
-						last_run_at = ?, last_run_status = ?, updated_at = ?,
-						next_run_at = CASE
-							WHEN schedule_json = ? AND timezone = ? THEN ?
-							ELSE next_run_at
-						END
-					WHERE id = ? AND user_id = ?`,
-				)
-				.bind(
-					input.lastRunAt,
-					input.lastRunStatus ?? null,
-					input.updatedAt,
-					input.scheduleJson,
-					input.timezone,
-					input.nextRunAt,
-					input.jobId,
-					input.userId,
-				)
-				.run()
+	const result = await input.db
+		.prepare(
+			`UPDATE jobs SET
+				${latestRunAssignments},
+				updated_at = MAX(updated_at, ?),
+				next_run_at = CASE
+					WHEN schedule_json = ? AND timezone = ? THEN ?
+					ELSE next_run_at
+				END
+			WHERE id = ? AND user_id = ?`,
+		)
+		.bind(
+			input.preserveLastRun ? null : input.lastRunAt,
+			input.lastRunStatus ?? null,
+			input.updatedAt,
+			input.scheduleJson,
+			input.timezone,
+			input.nextRunAt,
+			input.jobId,
+			input.userId,
+		)
+		.run()
 	return (result.meta.changes ?? 0) > 0
 }
 
+/** Refresh the package pin without disturbing a scheduler claim or retry. */
 export async function refreshPackageJobRowIdentity(input: {
 	db: D1Database
 	userId: string
@@ -825,12 +923,18 @@ export async function refreshPackageJobRowIdentity(input: {
 	publishedCommit: string | null
 	callerContextJson: string
 	updatedAt: string
+	expected: JobRow
 }) {
+	if (
+		input.expected.id !== input.jobId ||
+		input.expected.user_id !== input.userId
+	)
+		return false
 	const result = await input.db
 		.prepare(
 			`UPDATE jobs SET
-				source_id = ?, published_commit = ?, caller_context_json = ?, updated_at = ?
-			WHERE id = ? AND user_id = ?`,
+				source_id = ?, published_commit = ?, caller_context_json = ?, updated_at = MAX(updated_at, ?)
+			WHERE id = ? AND user_id = ? AND ${jobSnapshotSql(jobSettingsColumns)}`,
 		)
 		.bind(
 			input.sourceId,
@@ -839,6 +943,7 @@ export async function refreshPackageJobRowIdentity(input: {
 			input.updatedAt,
 			input.jobId,
 			input.userId,
+			...jobSettingsColumns.map((column) => input.expected[column]),
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
@@ -855,8 +960,9 @@ export async function recordDeferredJobTerminalStatusRow(input: {
 	const result = await input.db
 		.prepare(
 			`UPDATE jobs SET
-				last_run_status = ?, last_run_at = ?, updated_at = ?
-			WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
+				last_run_status = ?, last_run_at = ?, updated_at = MAX(updated_at, ?)
+			WHERE id = ? AND user_id = ? AND deleted_at IS NULL
+				AND (last_run_at IS NULL OR last_run_at < ?)`,
 		)
 		.bind(
 			input.lastRunStatus,
@@ -864,6 +970,7 @@ export async function recordDeferredJobTerminalStatusRow(input: {
 			input.updatedAt,
 			input.jobId,
 			input.userId,
+			input.lastRunAt,
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
@@ -972,17 +1079,74 @@ export async function restoreJobRowsForUser(input: {
 	return result.meta.changes ?? 0
 }
 
-export async function deleteJobRow(
-	db: D1Database,
-	userId: string,
-	jobId: string,
-): Promise<boolean> {
-	const result = await db
-		.prepare(`DELETE FROM jobs WHERE id = ? AND user_id = ?`)
-		.bind(jobId, userId)
+// Unlike an edit, a delete cannot merge a concurrent run outcome. Offboarding
+// also relies on the creator of the observed job.
+const jobDeleteColumns = [
+	...jobEditColumns,
+	'created_by_user_id',
+	'last_run_at',
+	'last_run_status',
+] as const satisfies ReadonlyArray<keyof JobRowRecord>
+
+export async function deleteJobRow(input: {
+	db: D1Database
+	userId: string
+	jobId: string
+	expected: JobRow
+}): Promise<boolean> {
+	if (
+		input.expected.id !== input.jobId ||
+		input.expected.user_id !== input.userId
+	)
+		return false
+	const result = await input.db
+		.prepare(
+			`DELETE FROM jobs WHERE id = ? AND user_id = ? AND ${jobSnapshotSql(jobDeleteColumns)}`,
+		)
+		.bind(
+			input.jobId,
+			input.userId,
+			...jobDeleteColumns.map((column) => input.expected[column]),
+		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
 }
+
+type JobTransferState = Pick<
+	JobRow,
+	| 'claim_token'
+	| 'lease_expires_at'
+	| 'retry_scheduled_for'
+	| 'enabled'
+	| 'expires_at'
+>
+
+// A runnable occurrence can already have completed one or more enablements.
+// Only its current owner's RunLog can replay those outcomes. Let that owner
+// finish the occurrence, including retries between claims.
+export function jobClaimBlocksOwnerTransfer(
+	job: JobTransferState,
+	nowIso: string,
+) {
+	if (job.claim_token == null && job.retry_scheduled_for == null) return false
+	if (job.claim_token != null) {
+		const lease = job.lease_expires_at
+		if (!lease || new Date(lease).toJSON() !== lease || lease > nowIso)
+			return true
+	}
+	if (job.enabled === 0) return false
+	const expiry = job.expires_at
+	return !expiry || new Date(expiry).toJSON() !== expiry || expiry > nowIso
+}
+
+// Repeat the checks in the batch. Claim and renewal always write UTC ISO
+// timestamps with milliseconds. Never clear a live or unknown lease.
+const inactiveJobClaimSql = `(claim_token IS NULL OR (
+	strftime('%Y-%m-%dT%H:%M:%fZ', lease_expires_at) = lease_expires_at
+	AND lease_expires_at <= ?
+))`
+const pendingOccurrenceSql =
+	'(claim_token IS NOT NULL OR retry_scheduled_for IS NOT NULL)'
 
 export async function transferJobRowsOwner(input: {
 	db: D1Database
@@ -990,6 +1154,8 @@ export async function transferJobRowsOwner(input: {
 	toUserId: string
 	jobs: Array<{
 		jobId: string
+		/** Must match the exact bytes saved for rollback before this RPC. */
+		expectedCallerContextJson: string
 		callerContextJson: string
 	}>
 	transferId?: string
@@ -999,29 +1165,39 @@ export async function transferJobRowsOwner(input: {
 	const jobIds = input.jobs.map((job) => job.jobId)
 	const { results } = await input.db
 		.prepare(
-			`SELECT id, claim_token
+			`SELECT id, claim_token, lease_expires_at, retry_scheduled_for, enabled, expires_at
 			 FROM jobs
 			 WHERE user_id = ? AND deleted_at IS NULL
 			   AND id IN (SELECT value FROM json_each(?))`,
 		)
 		.bind(input.fromUserId, JSON.stringify(jobIds))
-		.all<{
-			id: string
-			claim_token: string | null
-		}>()
+		.all<JobTransferState & { id: string }>()
 	const current = new Map((results ?? []).map((row) => [row.id, row]))
 	for (const { jobId } of input.jobs) {
 		const row = current.get(jobId)
 		if (!row) throw new Error(`Job ${jobId} is not a live job of the source.`)
-		if (row.claim_token) throw new Error(`Job ${jobId} is running; retry.`)
+		if (jobClaimBlocksOwnerTransfer(row, input.updatedAt)) {
+			throw new Error(`Job ${jobId} is running; retry.`)
+		}
 	}
+	// The expiry sweep may not have run yet. Switch off an expired pending
+	// occurrence so extending the expiry cannot revive the old slot. A later
+	// enable schedules a fresh one from the new owner's activation time.
 	await input.db.batch(
 		input.jobs.flatMap((job) => [
 			input.db
 				.prepare(
 					`UPDATE jobs
-					 SET user_id = ?, caller_context_json = ?, updated_at = ?, owner_transfer_id = ?
-					 WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND claim_token IS NULL
+					 SET user_id = ?, caller_context_json = ?, updated_at = MAX(updated_at, ?), owner_transfer_id = ?,
+					   enabled = CASE WHEN ${pendingOccurrenceSql} THEN 0 ELSE enabled END,
+					   disabled_reason = CASE WHEN enabled = 1 AND ${pendingOccurrenceSql} THEN ? ELSE disabled_reason END,
+					   claim_token = NULL, running_since = NULL, lease_expires_at = NULL, claimed_scheduled_for = NULL,
+					   retry_scheduled_for = NULL, retry_count = 0
+					 WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL
+					   AND caller_context_json = ? AND ${inactiveJobClaimSql}
+					   AND (NOT ${pendingOccurrenceSql} OR enabled = 0 OR (
+					     strftime('%Y-%m-%dT%H:%M:%fZ', expires_at) = expires_at AND expires_at <= ?
+					   ))
 					   AND NOT EXISTS (SELECT 1 FROM job_owner_transfer_aborts WHERE transfer_id = ?)`,
 				)
 				.bind(
@@ -1029,8 +1205,12 @@ export async function transferJobRowsOwner(input: {
 					job.callerContextJson,
 					input.updatedAt,
 					input.transferId ?? null,
+					jobExpiredDisabledReason,
 					job.jobId,
 					input.fromUserId,
+					job.expectedCallerContextJson,
+					input.updatedAt,
+					input.updatedAt,
 					input.transferId ?? null,
 				),
 			input.db.prepare(
@@ -1051,6 +1231,8 @@ export async function rollbackJobRowOwner(input: {
 	updatedAt: string
 }): Promise<void> {
 	const { db } = input
+	// An aborted cutover never moved the enablements. Return the occurrence to
+	// the original RunLog owner once the temporary owner's claim expires.
 	const [, , pending] = await db.batch<{ id: string }>([
 		db
 			.prepare(
@@ -1060,12 +1242,12 @@ export async function rollbackJobRowOwner(input: {
 		db
 			.prepare(
 				`UPDATE jobs
-			 SET user_id = ?, caller_context_json = ?, updated_at = ?, owner_transfer_id = NULL,
+			 SET user_id = ?, caller_context_json = ?, updated_at = MAX(updated_at, ?), owner_transfer_id = NULL,
 			   deleted_at = NULL, deleting_at = NULL,
 			   claim_token = NULL, running_since = NULL, lease_expires_at = NULL, claimed_scheduled_for = NULL,
 			   enabled = COALESCE(enabled_before_soft_delete, enabled), enabled_before_soft_delete = NULL
 			 WHERE id = ? AND owner_transfer_id = ? AND user_id = ?
-			   AND (claim_token IS NULL OR (deleted_at IS NOT NULL AND lease_expires_at <= ?))`,
+			   AND ${inactiveJobClaimSql}`,
 			)
 			.bind(
 				input.toUserId,

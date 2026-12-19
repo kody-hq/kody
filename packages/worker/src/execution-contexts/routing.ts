@@ -525,6 +525,7 @@ export async function routeExecute(input: {
 		profileId?: string | null
 		/** The trigger enablement the request runs for (`enablementIdOf`). */
 		enablementId?: string | null
+		enablementRevision?: number
 	}
 	args: ExecuteRoutingArgs
 	runId: string
@@ -813,7 +814,10 @@ export async function routeExecute(input: {
 				? { automationPackageName: input.automationPackageName }
 				: {}),
 			...(input.request.enablementId && !input.publishBuild
-				? { enablementId: input.request.enablementId }
+				? {
+						enablementId: input.request.enablementId,
+						enablementRevision: input.request.enablementRevision,
+					}
 				: {}),
 		}
 		const sandbox = input.publishBuild

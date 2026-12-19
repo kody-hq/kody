@@ -42,6 +42,8 @@ import {
 } from './credential-mapping-pause.ts'
 import { vaultPauseResourceType } from './pause-on-denial.ts'
 import {
+	getEnablementById,
+	isCurrentEnablement,
 	listEnablementsForInstance,
 	pauseEnablement,
 	resumeEnablement,
@@ -66,6 +68,8 @@ export type EnablementTrigger = {
 }
 
 type EnablementSkipReason =
+	/** The trigger changed while the event was being planned or delivered. */
+	| 'changed'
 	/** Paused before this event, or paused by this event's access check. */
 	| 'paused'
 	/**
@@ -87,6 +91,8 @@ export type EnablementSkip = {
 export type EnablementRunPlan = {
 	runs: Array<EnablementRun>
 	skipped: Array<EnablementSkip>
+	/** Recheck just before dispatch, including after an earlier run awaited. */
+	isCurrent?: (run: EnablementRun) => Promise<boolean>
 	/** Each run's enabler access, checked for this event, by run id. */
 	access?: Map<string, EffectivePermissions>
 }
@@ -244,6 +250,7 @@ export async function loadEnablementRunIdentity(
 	}
 	const run: EnablementRun = {
 		id: enablement.id,
+		revision: enablement.revision,
 		enabler: {
 			userId: enablement.enablerUserId,
 			username: enabler.username,
@@ -335,6 +342,28 @@ async function checkEnablerAccess(input: {
 	}
 }
 
+/** A different event may already have resumed this exact pause. Do not
+ * follow a rebind, replacement, or another off/on cycle into its new run. */
+function isSameResumedTrigger(
+	before: EnablementRecord,
+	after: EnablementRecord,
+) {
+	return (
+		after.state === 'on' &&
+		after.revision === before.revision + 1 &&
+		after.enabledAt === before.enabledAt &&
+		after.packageId === before.packageId &&
+		after.triggerKind === before.triggerKind &&
+		after.instanceId === before.instanceId &&
+		after.triggerName === before.triggerName &&
+		after.senderKind === before.senderKind &&
+		after.senderValue === before.senderValue &&
+		after.enablerUserId === before.enablerUserId &&
+		after.enablerProfileId === before.enablerProfileId &&
+		JSON.stringify(after.enablerScopes) === JSON.stringify(before.enablerScopes)
+	)
+}
+
 function samePause(
 	stored: EnablementPause | null,
 	next: EnablementPauseInput,
@@ -374,13 +403,14 @@ export async function planEnablementRuns(input: {
 	audience?: EnablementAudience | null
 }): Promise<EnablementRunPlan> {
 	const db = input.env.APP_DB
-	const enablements = await listEnablementsForInstance({
+	const instance = {
 		db,
 		orgId: input.orgId,
 		triggerKind: input.trigger.kind,
 		instanceId: input.trigger.instanceId,
 		triggerName: input.trigger.triggerName,
-	})
+	}
+	const enablements = await listEnablementsForInstance(instance)
 	const runs: Array<EnablementRun> = []
 	const skipped: Array<EnablementSkip> = []
 	const access = new Map<string, EffectivePermissions>()
@@ -411,15 +441,17 @@ export async function planEnablementRuns(input: {
 			skip('sender')
 			continue
 		}
-		const check = await checkEnablerAccess({
-			env: input.env,
-			enablement,
-			packageResource: {
-				type: 'package',
-				id: input.packageId,
-				orgId: enablement.orgId,
-			},
-		})
+		const checkRow = (row: EnablementRecord) =>
+			checkEnablerAccess({
+				env: input.env,
+				enablement: row,
+				packageResource: {
+					type: 'package',
+					id: input.packageId,
+					orgId: row.orgId,
+				},
+			})
+		let check = await checkRow(enablement)
 		if (!check.ok) {
 			// A paused enablement whose cause changed gets the current cause, so
 			// Waiting names what to fix now.
@@ -427,19 +459,48 @@ export async function planEnablementRuns(input: {
 				check.pause &&
 				(enablement.state === 'on' || !samePause(enablement.pause, check.pause))
 			) {
-				await pauseEnablement({
+				const paused = await pauseEnablement({
 					db,
 					orgId: input.orgId,
 					id: enablement.id,
+					expectedRevision: enablement.revision,
 					pause: check.pause,
 					replace: true,
 				})
+				if (!paused) {
+					skip('changed')
+					continue
+				}
 			}
 			skip('paused')
 			continue
 		}
 		if (enablement.state === 'paused') {
-			await resumeEnablement({ db, orgId: input.orgId, id: enablement.id })
+			const resumed = await resumeEnablement({
+				db,
+				orgId: input.orgId,
+				id: enablement.id,
+				expectedRevision: enablement.revision,
+			})
+			if (resumed) {
+				// This write advances the revision once. Do not adopt any later edit.
+				check.run.revision = enablement.revision + 1
+			} else {
+				const current = await getEnablementById({
+					db,
+					orgId: input.orgId,
+					id: enablement.id,
+				})
+				if (!current || !isSameResumedTrigger(enablement, current)) {
+					skip('changed')
+					continue
+				}
+				check = await checkRow(current)
+				if (!check.ok) {
+					skip('changed')
+					continue
+				}
+			}
 		}
 		if (input.audience && !enablerCanSee(check.access, input.audience)) {
 			skip('audience')
@@ -448,5 +509,36 @@ export async function planEnablementRuns(input: {
 		runs.push(check.run)
 		access.set(check.run.id, check.access)
 	}
-	return { runs, skipped, access }
+	// Checking other enablers can take long enough for any earlier result to
+	// change. Re-read the instance once rather than once per planned run.
+	if (!runs.length) return { runs, skipped, access }
+	const live = new Map(
+		(await listEnablementsForInstance(instance))
+			.filter((row) => row.state === 'on')
+			.map((row) => [row.id, row.revision]),
+	)
+	const current = runs.filter((run) => {
+		if (live.has(run.id) && live.get(run.id) === run.revision) return true
+		access.delete(run.id)
+		skipped.push({
+			enablementId: run.id,
+			enablerUserId: run.enabler.userId,
+			reason: 'changed',
+		})
+		return false
+	})
+	return {
+		runs: current,
+		skipped,
+		access,
+		async isCurrent(run) {
+			if (run.revision === undefined) return false
+			return isCurrentEnablement({
+				db,
+				orgId: input.orgId,
+				id: run.id,
+				revision: run.revision,
+			})
+		},
+	}
 }

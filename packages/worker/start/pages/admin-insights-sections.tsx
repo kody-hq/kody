@@ -148,19 +148,21 @@ export function renderDynamicWorkerCost(cost: AdminInsightsDynamicWorkerCost) {
 						fontVariantNumeric: 'tabular-nums',
 					}}
 				>
-					{formatIntegerNumber(cost.uniqueWorkerDays)} unique worker-days
+					{formatIntegerNumber(cost.uniqueWorkerDays)} unique worker-days ·{' '}
+					{formatIntegerNumber(cost.customerCodeCpuMs)} customer CPU-ms (
+					{formatDynamicWorkerUsd(cost.customerCodeCpuGrossUsd)})
 				</span>
 			</div>
 			{renderConsumerTable({
 				ariaLabel: 'Top Dynamic Worker cost consumers this month',
-				emptyText: 'No unique Dynamic Worker days recorded this month yet.',
+				emptyText: 'No worker days or customer CPU recorded this month.',
 				valueHeader: 'Gross cost',
 				rows: cost.topConsumers.map((consumer) => ({
 					key: consumer.stableUserId,
 					username: consumer.username,
 					stableUserId: consumer.stableUserId,
 					amount: consumer.estimatedGrossUsd,
-					value: `${formatDynamicWorkerUsd(consumer.estimatedGrossUsd)} (${formatIntegerNumber(consumer.uniqueWorkerDays)})${formatAdminCostRiskSuffix(consumer)}`,
+					value: `${formatDynamicWorkerUsd(consumer.estimatedGrossUsd)} (${formatIntegerNumber(consumer.uniqueWorkerDays)} days · ${formatIntegerNumber(consumer.customerCodeCpuMs)} CPU-ms)${formatAdminCostRiskSuffix(consumer)}`,
 				})),
 			})}
 		</div>

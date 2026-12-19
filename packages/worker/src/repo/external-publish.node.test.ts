@@ -1,5 +1,8 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
+import { validatePackageAppAssetsDirectory } from '#worker/package-runtime/package-app-assets-directory.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import type * as KodyCommit from '#worker/package-codemods/kody-commit.ts'
 import type * as PublishLock from '#worker/package-registry/package-publish-lock.ts'
 import type * as NeedsApproval from '#worker/credentials/credential-needs-approval.ts'
@@ -8,11 +11,13 @@ import type * as PublishedRuntimeArtifacts from '#worker/package-runtime/publish
 import type * as EntitySources from './entity-sources.ts'
 import type * as Follows from '#worker/follow/notify.ts'
 import type * as IdentityIcon from './identity-icon.ts'
+import { entitySourcesTableSql } from './entity-sources-test-schema.ts'
 
 const mockModule = vi.hoisted(() => ({
 	getKodyAuthoredPublishedCommit: vi.fn(async () => null as unknown),
 	getSavedPackageById: vi.fn(async () => null as unknown),
 	getEntitySourceById: vi.fn(),
+	readEntitySourceById: vi.fn<typeof EntitySources.readEntitySourceById>(),
 	claimEntitySourcePublishAttempt: vi.fn<
 		typeof EntitySources.claimEntitySourcePublishAttempt
 	>(async () => 1),
@@ -106,6 +111,9 @@ vi.mock(
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
 		mockModule.getEntitySourceById(...args),
+	readEntitySourceById: (
+		...args: Parameters<typeof EntitySources.readEntitySourceById>
+	) => mockModule.readEntitySourceById(...args),
 	claimEntitySourcePublishAttempt: (
 		...args: Parameters<typeof EntitySources.claimEntitySourcePublishAttempt>
 	) => mockModule.claimEntitySourcePublishAttempt(...args),
@@ -315,6 +323,7 @@ function source(overrides: Record<string, unknown> = {}) {
 }
 
 function setupPublish(sourceOverrides: Record<string, unknown> = {}) {
+	mockModule.readEntitySourceById.mockResolvedValue(null)
 	mockModule.claimEntitySourcePublishAttempt.mockResolvedValue(1)
 	mockModule.moveEntitySourcePublishedCommit.mockResolvedValue(true)
 	mockModule.recordPackageAppPublisher.mockResolvedValue(true)
@@ -353,6 +362,166 @@ function publish(
 		...overrides,
 	})
 }
+
+const assetAppManifest = {
+	...manifest,
+	kody: {
+		...manifest.kody,
+		app: { entry: './src/index.ts', assets: './public' },
+	},
+}
+
+test.each(['local build', 'tracked assets'] as const)(
+	'a push missing assets keeps the release live until publishing with %s',
+	async (assetSource) => {
+		setupPublish()
+		using sqlite = new DatabaseSync(':memory:')
+		sqlite.exec(entitySourcesTableSql)
+		sqlite.exec(`
+		INSERT INTO entity_sources (
+			id, user_id, entity_kind, entity_id, repo_id, published_commit,
+			serving_commit, assets_manifest_digest, manifest_path, created_at, updated_at
+		) VALUES (
+			'source-1', 'user-1', 'package', 'package-1', 'repo-1', 'commit-old',
+			'commit-old', 'assets-old', 'package.json', 'now', 'now'
+		)
+	`)
+		const db = createD1FromSqlite(sqlite)
+		const {
+			getEntitySourceById,
+			readEntitySourceById,
+			claimEntitySourcePublishAttempt,
+			moveEntitySourcePublishedCommit,
+			advanceEntitySourceServingCommit,
+		} = await vi.importActual<typeof EntitySources>('./entity-sources.ts')
+		const readSource = () => readEntitySourceById(db, 'source-1')
+		mockModule.getEntitySourceById.mockImplementation(readSource)
+		const getManifest = vi.fn(async () => ({
+			json: async () => ({ directory: 'public', immutable: [] }),
+		}))
+		const env = {
+			APP_DB: db,
+			REPO_SESSION_BLOBS: { get: getManifest },
+		} as unknown as Env
+		const before = await getEntitySourceById(db, 'source-1')
+		const files = {
+			'package.json': JSON.stringify(assetAppManifest),
+			'shell.html':
+				'<script type="module" src="/_assets/assets/new.js"></script>',
+		}
+		function checkAppAssets(sourceFiles: Record<string, string>) {
+			mockModule.runRepoChecks.mockImplementationOnce(
+				async ({ externalAssetDirectory }) => {
+					const check = validatePackageAppAssetsDirectory({
+						assetsDirectory:
+							externalAssetDirectory === 'public' ? null : 'public',
+						sourceFiles,
+					})
+					return {
+						...passingChecks,
+						ok: check.ok,
+						results: [...passingChecks.results, { kind: 'bundle', ...check }],
+						manifest: assetAppManifest,
+					}
+				},
+			)
+		}
+		checkAppAssets(files)
+		await expect(
+			publish({ env, files, reconciledPush: true }),
+		).resolves.toMatchObject({
+			status: 'checks_failed',
+			failed_checks: [
+				{
+					message: expect.stringContaining(
+						'kody package publish --build local',
+					),
+				},
+			],
+		})
+		expect(getManifest).not.toHaveBeenCalled()
+		expect(await readSource()).toEqual(before)
+
+		mockModule.readEntitySourceById.mockImplementationOnce(readEntitySourceById)
+		mockModule.claimEntitySourcePublishAttempt.mockImplementationOnce(
+			claimEntitySourcePublishAttempt,
+		)
+		mockModule.moveEntitySourcePublishedCommit.mockImplementationOnce(
+			moveEntitySourcePublishedCommit,
+		)
+		const tracked = assetSource === 'tracked assets'
+		const publishedFiles = tracked
+			? { ...files, 'public/assets/new.js': 'export {}' }
+			: files
+		checkAppAssets(publishedFiles)
+		if (!tracked) {
+			mockModule.getSavedPackageById.mockResolvedValueOnce({
+				isInternetVisible: false,
+			})
+		}
+		mockModule.refreshSavedPackageProjection.mockImplementationOnce(
+			async () => {
+				expect(await readSource()).toMatchObject({
+					published_commit: 'commit-new',
+					serving_commit: 'commit-old',
+					assets_manifest_digest: 'assets-old',
+					pending_assets_digest: tracked ? '' : 'assets-new',
+				})
+				expect(
+					await advanceEntitySourceServingCommit(db, {
+						id: 'source-1',
+						userId: ownerIdFromStored('user-1'),
+						commit: 'commit-new',
+					}),
+				).toBe(true)
+			},
+		)
+		await expect(
+			publish({
+				env,
+				files: publishedFiles,
+				...(tracked
+					? { reconciledPush: true }
+					: { assetsDigest: 'assets-new' }),
+			}),
+		).resolves.toMatchObject({
+			status: 'published',
+		})
+		if (tracked) expect(getManifest).not.toHaveBeenCalled()
+		else
+			expect(getManifest).toHaveBeenCalledExactlyOnceWith(
+				'package-assets/v1/package-1/manifests/assets-new',
+			)
+		const serving = await readSource()
+		expect(serving).toMatchObject({
+			published_commit: 'commit-new',
+			serving_commit: 'commit-new',
+		})
+		expect(serving?.assets_manifest_digest).toBe(
+			tracked ? undefined : 'assets-new',
+		)
+	},
+)
+
+test('reconciled pushes still publish apps with tracked assets', async () => {
+	setupPublish()
+	mockModule.runRepoChecks.mockResolvedValue({
+		...passingChecks,
+		manifest: assetAppManifest,
+	})
+	await expect(
+		publish({
+			reconciledPush: true,
+			files: {
+				'package.json': JSON.stringify(assetAppManifest),
+				'public/app.js': 'export {}',
+			},
+		}),
+	).resolves.toMatchObject({
+		status: 'published',
+		published_commit: 'commit-new',
+	})
+})
 
 test.each([false, true])(
 	'public assets require rollout permission even on a resumed publish (pending=%s)',
@@ -765,6 +934,46 @@ test('same-commit republish of an app reconciles its profile even when checks ar
 	mockModule.getSavedPackageById.mockResolvedValue(null)
 })
 
+test('a same-commit retry ignores a seal from an earlier visit to that commit', async () => {
+	// Publish A, publish B, move back to A, then lose D1's response before
+	// projection. A's earlier seal matches the commit and checker version.
+	setupPublish({
+		published_commit: 'commit-new',
+		serving_commit: 'commit-old',
+		published_attempt: 3,
+		publish_attempt_seq: 3,
+	})
+	mockModule.claimEntitySourcePublishAttempt.mockResolvedValue(4)
+	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
+	mockModule.publishedPublishChecksAreCurrent.mockImplementationOnce(
+		async ({ publishedAttempt }) =>
+			publishedAttempt === undefined || publishedAttempt === 1,
+	)
+	mockModule.storePublishedCredentialStamp.mockResolvedValue({
+		stamp: { version: 1, keys: [], depStamps: [], stampHash: 'hash' },
+		files: { 'package.json': JSON.stringify(manifest) },
+	})
+	mockModule.runRepoChecks.mockResolvedValue({
+		...passingChecks,
+		sourceFiles: { 'package.json': JSON.stringify(manifest) },
+	})
+	const result = await publish({
+		expectedPublishedCommit: 'commit-old',
+		files: { 'package.json': JSON.stringify(manifest) },
+	})
+	expect(result).toMatchObject({
+		status: 'already_published',
+		checks_rerun: true,
+	})
+	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledTimes(1)
+	expect(mockModule.writePublishedPublishChecksVersion).toHaveBeenCalledWith(
+		expect.objectContaining({
+			publishedCommit: 'commit-new',
+			publishedAttempt: 4,
+		}),
+	)
+})
+
 test('storage failure after the pointer advances leaves the commit unsealed and a same-commit retry finishes it', async () => {
 	setupPublish()
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
@@ -1147,40 +1356,63 @@ test('finalize stops when a newer publish attempt owns publisher attribution', a
 	expect(mockModule.writePublishedPublishChecksVersion).not.toHaveBeenCalled()
 })
 
-test('finalize reverts the previous pointer after projection failure when it still owns the pointer', async () => {
-	setupPublish()
-	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
-		new Error('projection unavailable'),
-	)
-	mockModule.revertEntitySourcePublishedCommitTo.mockClear()
-	mockModule.revertEntitySourcePublishedCommitTo.mockResolvedValueOnce(true)
-	mockModule.deletePublishedSourceSnapshot.mockClear()
+test.each([false, true])(
+	'finalize reverts the previous pointer after projection failure when it still owns the pointer (predecessor released: %s)',
+	async (released) => {
+		setupPublish()
+		if (released) {
+			mockModule.readEntitySourceById.mockResolvedValueOnce({
+				...source(),
+				entity_kind: 'package',
+				user_id: ownerIdFromStored('user-1'),
+				published_commit: 'commit-new',
+				serving_commit: 'commit-old',
+				held_commit: null,
+				assets_manifest_digest: 'held-assets',
+			})
+		}
+		mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
+		mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
+			new Error('projection unavailable'),
+		)
+		mockModule.revertEntitySourcePublishedCommitTo.mockClear()
+		mockModule.revertEntitySourcePublishedCommitTo.mockResolvedValueOnce(true)
+		mockModule.deletePublishedSourceSnapshot.mockClear()
 
-	await expect(
-		finalizePublishedEntitySource({
-			env: kvEnv,
-			source: source() as ReturnType<typeof source> & {
-				entity_kind: 'package'
-			},
-			publishedCommit: 'commit-new',
-			files: { 'package.json': '{}' },
-			baseUrl: 'https://kody.test',
-		}),
-	).rejects.toThrow('projection unavailable')
+		await expect(
+			finalizePublishedEntitySource({
+				env: kvEnv,
+				source: {
+					...source(),
+					entity_kind: 'package',
+					serving_commit: 'commit-serving',
+					held_commit: 'commit-old',
+					assets_manifest_digest: 'served-assets',
+					pending_assets_digest: 'held-assets',
+				},
+				publishedCommit: 'commit-new',
+				files: { 'package.json': '{}' },
+				baseUrl: 'https://kody.test',
+			}),
+		).rejects.toThrow('projection unavailable')
 
-	expect(mockModule.revertEntitySourcePublishedCommitTo).toHaveBeenCalledWith(
-		expect.anything(),
-		expect.objectContaining({
-			attempt: 1,
-			previousCommit: 'commit-old',
-			manifestPath: 'package.json',
-			sourceRoot: '/',
-			externalCheckUntil: null,
-		}),
-	)
-	expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
-})
+		expect(mockModule.revertEntitySourcePublishedCommitTo).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({
+				attempt: 1,
+				previousCommit: 'commit-old',
+				previousServingCommit: released ? 'commit-old' : 'commit-serving',
+				previousHeldCommit: released ? null : 'commit-old',
+				previousServedAssetsDigest: released ? 'held-assets' : 'served-assets',
+				previousAssetsDigest: 'held-assets',
+				manifestPath: 'package.json',
+				sourceRoot: '/',
+				externalCheckUntil: null,
+			}),
+		)
+		expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
+	},
+)
 
 test('attempt 1 projection failure cannot revert attempt 2 publishing the same commit', async () => {
 	setupPublish()
@@ -1415,19 +1647,29 @@ test('finalize leaves published_commit alone when snapshot write fails', async (
 	expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
 })
 
-test('finalize deletes the orphan snapshot when the pointer flip fails', async () => {
+test('a failed pointer move keeps the snapshot staged by a same-commit retry', async () => {
+	setupPublish()
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.writePublishedSourceSnapshot.mockResolvedValue('snapshot-key')
-	mockModule.moveEntitySourcePublishedCommit.mockRejectedValueOnce(
-		new Error('d1 unavailable'),
-	)
-	// Pointer never moved — live row still on the previous tip.
-	mockModule.getEntitySourceById.mockResolvedValueOnce(
-		source({ published_commit: 'commit-old' }),
-	)
+	mockModule.writePublishedSourceSnapshot.mockClear()
 	mockModule.deletePublishedSourceSnapshot.mockClear()
-
-	await expect(
+	mockModule.claimEntitySourcePublishAttempt
+		.mockResolvedValueOnce(1)
+		.mockResolvedValueOnce(2)
+	const firstMoving = Promise.withResolvers<void>()
+	const firstMove = Promise.withResolvers<boolean>()
+	const retryMove = Promise.withResolvers<boolean>()
+	mockModule.moveEntitySourcePublishedCommit
+		.mockImplementationOnce(() => {
+			firstMoving.resolve()
+			return firstMove.promise
+		})
+		.mockImplementationOnce(() => {
+			// Both snapshots are written. The old pointer remains live until
+			// the retry moves it, so a cleanup based on a fresh read is unsafe.
+			firstMove.reject(new Error('d1 unavailable'))
+			return retryMove.promise
+		})
+	const finalize = () =>
 		finalizePublishedEntitySource({
 			env: kvEnv,
 			source: source() as ReturnType<typeof source> & {
@@ -1436,14 +1678,16 @@ test('finalize deletes the orphan snapshot when the pointer flip fails', async (
 			publishedCommit: 'commit-new',
 			files: { 'package.json': '{}' },
 			baseUrl: 'https://kody.test',
-		}),
-	).rejects.toThrow('d1 unavailable')
+		})
+	const first = finalize()
+	await firstMoving.promise
+	const retry = finalize()
+	await expect(first).rejects.toThrow('d1 unavailable')
+	retryMove.resolve(true)
+	await retry
 
-	expect(mockModule.deletePublishedSourceSnapshot).toHaveBeenCalledWith({
-		env: kvEnv,
-		sourceId: 'source-1',
-		publishedCommit: 'commit-new',
-	})
+	expect(mockModule.writePublishedSourceSnapshot).toHaveBeenCalledTimes(2)
+	expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
 })
 
 test('external publish runs beforeFinalize after checks and before moving the published pointer', async () => {
@@ -1476,14 +1720,11 @@ test('external publish runs beforeFinalize after checks and before moving the pu
 })
 
 test('finalize keeps the snapshot when a concurrent pointer flip already landed', async () => {
+	setupPublish({ published_commit: 'commit-new' })
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
 	mockModule.writePublishedSourceSnapshot.mockResolvedValue('snapshot-key')
 	mockModule.moveEntitySourcePublishedCommit.mockRejectedValueOnce(
 		new Error('d1 unavailable'),
-	)
-	// Another writer already advertised commit-new.
-	mockModule.getEntitySourceById.mockResolvedValueOnce(
-		source({ published_commit: 'commit-new' }),
 	)
 	mockModule.deletePublishedSourceSnapshot.mockClear()
 
@@ -1555,8 +1796,14 @@ test('protected package finishes checks then withholds published_commit unless m
 })
 
 test('changed credential needs pause the publish unless the owner approved them', async () => {
-	setupPublish()
-	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+	setupPublish({
+		assets_manifest_digest: 'assets-old',
+		serving_commit: 'commit-old',
+	})
+	mockModule.runRepoChecks.mockResolvedValue({
+		...passingChecks,
+		manifest: assetAppManifest,
+	})
 	const approval = {
 		requestId: 'request-1',
 		packageId: 'package-1',
@@ -1574,7 +1821,7 @@ test('changed credential needs pause the publish unless the owner approved them'
 	}
 	mockModule.requireCredentialNeedsApproval.mockResolvedValue(approval)
 
-	await expect(publish()).resolves.toEqual({
+	await expect(publish({ reconciledPush: true })).resolves.toEqual({
 		status: 'approval_required',
 		previous_commit: 'commit-old',
 		pending_commit: 'commit-new',
@@ -1588,6 +1835,7 @@ test('changed credential needs pause the publish unless the owner approved them'
 			pausedExternalPublish: {
 				allowForce: false,
 				destructiveOverwriteConfirmed: false,
+				reconciledPush: true,
 			},
 		}),
 	)
@@ -1595,9 +1843,16 @@ test('changed credential needs pause the publish unless the owner approved them'
 	expect(mockModule.refreshSavedPackageProjection).not.toHaveBeenCalled()
 
 	mockModule.requireCredentialNeedsApproval.mockClear()
-	const approved = await publish({ credentialNeedsApproved: true })
+	const approved = await publish({
+		credentialNeedsApproved: true,
+		reconciledPush: true,
+	})
 	expect(approved.status).toBe('published')
 	expect(mockModule.requireCredentialNeedsApproval).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({ assetsDigest: '' }),
+	)
 })
 
 test('preview publish refuses changed credential needs without queuing approval or advancing main', async () => {

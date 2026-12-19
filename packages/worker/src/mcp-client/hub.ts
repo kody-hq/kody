@@ -77,6 +77,7 @@ import {
 	type McpHubStagedServer,
 	mcpServerOAuthStoragePrefix,
 	mcpServerSidecarStorageKeys,
+	mcpServerTransferStates,
 	mcpTransferStagingStorageKey,
 	mcpTransferStagingStoragePrefix,
 } from './hub-transfer.ts'
@@ -2616,9 +2617,31 @@ class McpClientHubBase extends DurableObject<Env> {
 
 	/** Org resource transfer planning: registered and staged server ids. */
 	async listServerIdsForTransfer(): Promise<Array<string>> {
-		const staged = await this.oauthStorage.list({
+		const staged = await this.oauthStorage.list<McpHubStagedServer>({
 			prefix: mcpTransferStagingStoragePrefix,
 		})
+		// A worker can exit after the import or lose its rollback RPC. Only
+		// a terminal abort for this hub authorizes removing a leftover stage.
+		const states = await mcpServerTransferStates(
+			this.env.APP_DB,
+			this.ctx.id.name,
+			[...staged.values()].map((stage) => stage.transferId),
+		)
+		for (const [key, stage] of staged) {
+			if (
+				!stage.transferId ||
+				!stage.stageId ||
+				states.get(stage.transferId) !== 'aborted'
+			)
+				continue
+			const serverId = key.slice(mcpTransferStagingStoragePrefix.length)
+			const removed = await this.removeServerTransferStage(
+				serverId,
+				stage.stageId,
+				stage.transferId,
+			)
+			if (removed) staged.delete(key)
+		}
 		return [
 			...this.readRegisteredServerIds(),
 			...[...staged.keys()].map((key) =>
@@ -2668,17 +2691,60 @@ class McpClientHubBase extends DurableObject<Env> {
 	async importServerForTransfer(
 		input: McpHubServerTransfer,
 	): Promise<McpHubServerImportResult> {
+		return this.serializeServerOperation(input.row.id, () =>
+			this.writeServerTransferStage(input),
+		)
+	}
+
+	async stageServerForTransfer(input: {
+		transferId: string
+		stageId: string
+		transfer: McpHubServerTransfer
+	}): Promise<McpHubServerImportResult> {
+		const { transferId, stageId, transfer } = input
+		if (!stageId || !transferId)
+			throw new Error('A server transfer ID and stage ID are required.')
+		return this.serializeServerOperation(transfer.row.id, () =>
+			this.writeServerTransferStage(transfer, { transferId, stageId }),
+		)
+	}
+
+	private async writeServerTransferStage(
+		input: McpHubServerTransfer,
+		stage?: { transferId: string; stageId: string },
+	): Promise<McpHubServerImportResult> {
 		const serverId = input.row.id
+		if (this.readRegisteredServerIds().includes(serverId)) {
+			return { ok: false, reason: 'already_registered' }
+		}
+		const existing = await this.readStagedServer(serverId)
+		const states = await mcpServerTransferStates(
+			this.env.APP_DB,
+			this.ctx.id.name,
+			[stage?.transferId, existing?.transferId],
+		)
+		if (stage && states.get(stage.transferId) !== 'staging')
+			throw new Error('The MCP transfer is no longer active.')
 		if (
-			this.readRegisteredServerIds().includes(serverId) ||
-			(await this.readStagedServer(serverId))
+			existing?.stageId &&
+			existing.transferId &&
+			states.get(existing.transferId) === 'aborted'
 		) {
+			await this.deleteServerTransferStage(serverId, existing)
+		} else if (existing) {
+			if (
+				stage &&
+				existing.stageId === stage.stageId &&
+				existing.transferId === stage.transferId
+			)
+				return { ok: true }
 			return { ok: false, reason: 'already_registered' }
 		}
 		if (hasForeignTransferStorageKey(input)) {
 			return { ok: false, reason: 'foreign_storage_key' }
 		}
 		const staged: McpHubStagedServer = {
+			...stage,
 			row: { ...input.row },
 			keys: input.entries.map(([key]) => key),
 		}
@@ -2691,10 +2757,51 @@ class McpClientHubBase extends DurableObject<Env> {
 
 	/** Org resource transfer rollback: drop a staged server and its keys. */
 	async discardTransferredServer(input: { serverId: string }): Promise<void> {
-		const staged = await this.readStagedServer(input.serverId)
-		if (!staged) return
+		await this.removeServerTransferStage(input.serverId)
+	}
+
+	async discardServerTransferStage(input: {
+		serverId: string
+		stageId: string
+	}): Promise<void> {
+		if (!input.stageId)
+			throw new Error('A server transfer stage ID is required.')
+		await this.removeServerTransferStage(input.serverId, input.stageId)
+	}
+
+	private async removeServerTransferStage(
+		serverId: string,
+		stageId?: string,
+		abortedTransferId?: string,
+	) {
+		return this.serializeServerOperation(serverId, async () => {
+			const staged = await this.readStagedServer(serverId)
+			if (!staged) return true
+			// An unscoped rollback can only remove an untagged stage.
+			if (staged.stageId !== stageId) return false
+			if (abortedTransferId) {
+				// The list operation read the decision before taking this lock.
+				if (staged.transferId !== abortedTransferId) return false
+			} else if (staged.transferId) {
+				const states = await mcpServerTransferStates(
+					this.env.APP_DB,
+					this.ctx.id.name,
+					[staged.transferId],
+				)
+				const state = states.get(staged.transferId)
+				if (state !== 'staging' && state !== 'aborted') return false
+			}
+			await this.deleteServerTransferStage(serverId, staged)
+			return true
+		})
+	}
+
+	private async deleteServerTransferStage(
+		serverId: string,
+		staged: McpHubStagedServer,
+	) {
 		await this.ctx.storage.delete([
-			mcpTransferStagingStorageKey(input.serverId),
+			mcpTransferStagingStorageKey(serverId),
 			...staged.keys,
 		])
 	}
@@ -2709,6 +2816,15 @@ class McpClientHubBase extends DurableObject<Env> {
 			const staged = await this.readStagedServer(serverId)
 			if (!staged) {
 				throw new Error(`MCP server "${serverId}" is not staged.`)
+			}
+			if (staged.transferId) {
+				const states = await mcpServerTransferStates(
+					this.env.APP_DB,
+					this.ctx.id.name,
+					[staged.transferId],
+				)
+				if (states.get(staged.transferId) !== 'committed')
+					throw new Error('The MCP transfer has not committed.')
 			}
 			const sealed = await this.readSealedPreRegisteredOAuthClient(serverId)
 			if (sealed) this.preRegisteredClientIds.set(serverId, sealed.clientId)

@@ -63,11 +63,12 @@ export type PausedSessionPublish = {
 
 /**
  * An external-ref publish that paused with its commit already on HEAD.
- * Approval publishes that commit with the same overwrite options.
+ * Approval publishes that commit with the same publish options.
  */
 export type PausedExternalPublish = {
 	allowForce: boolean
 	destructiveOverwriteConfirmed: boolean
+	reconciledPush?: boolean
 	uploadedBuildId?: string
 }
 
@@ -478,6 +479,7 @@ export function readPausedExternalPublish(
 		allowForce: options['allowForce'] === true,
 		destructiveOverwriteConfirmed:
 			options['destructiveOverwriteConfirmed'] === true,
+		...(options['reconciledPush'] === true ? { reconciledPush: true } : {}),
 		...(typeof options['uploadedBuildId'] === 'string'
 			? { uploadedBuildId: options['uploadedBuildId'] }
 			: {}),

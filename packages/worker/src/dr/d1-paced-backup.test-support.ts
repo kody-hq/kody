@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { runD1PacedRestoreDrillTick } from './d1-paced-restore-drill.ts'
+import { readLatestD1PacedRestoreDrill } from './d1-paced-restore-drill-progress.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	DrBackupPreconditionFailedError,
@@ -153,4 +156,37 @@ export function seedNarrowItems(rowCount: number) {
 	for (let i = 1; i <= rowCount; i += 1) insert.run(`i${i}`, 'b')
 	sqlite.exec('COMMIT')
 	return sqlite
+}
+
+export function applyDrillProgressMigration(sqlite: DatabaseSync) {
+	sqlite.exec(
+		readFileSync(
+			new URL(
+				'../../migrations/0237-dr-paced-restore-drill-progress.sql',
+				import.meta.url,
+			),
+			'utf8',
+		),
+	)
+}
+
+export function gate() {
+	let open!: () => void
+	const opened = new Promise<void>((resolve) => (open = resolve))
+	return { open, opened }
+}
+
+export async function drillItems(input: {
+	env: Env
+	client: DrBackupS3Client
+	day: string
+}) {
+	await runD1PacedRestoreDrillTick({
+		env: input.env,
+		now: new Date('2026-11-01T07:05:00.000Z'),
+		s3: input.client,
+		day: input.day,
+	}).catch(() => {})
+	const run = await readLatestD1PacedRestoreDrill(input.env.APP_DB)
+	return run?.sources[0]?.tables.find((table) => table.table === 'items')
 }

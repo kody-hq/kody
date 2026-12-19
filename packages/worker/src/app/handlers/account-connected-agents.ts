@@ -75,7 +75,12 @@ export async function loadAccountConnectedAgentsData(input: {
 				loadInboundMcpConnectionState(
 					await resolveOAuthHelpers<OAuthGrantListHelpers>(input.env),
 					personId,
-					{ env: input.env, orgId },
+					{
+						env: input.env,
+						orgId,
+						profileDb: input.env.APP_DB,
+						orgSlug: input.user.request.org.slug,
+					},
 				).then((state) => state.agents),
 				loadAgentApiTokens(input.env, input.user.mcpUser.userId, orgId),
 			])
@@ -143,6 +148,12 @@ export async function revokeAccountConnectedAgent({
 		orgId,
 		env,
 	})
+	if ('error' in revoked) {
+		return operationResult(
+			{ ok: false, error: 'Connected agent not found.' },
+			404,
+		)
+	}
 	if (!personalOrg) {
 		await deleteTeamMcpEventSubscriptionsForOauthClient({
 			db: env.APP_DB,
@@ -158,13 +169,6 @@ export async function revokeAccountConnectedAgent({
 			userId: personId,
 		})
 	}
-	if ('error' in revoked) {
-		return operationResult(
-			{ ok: false, error: 'Connected agent not found.' },
-			404,
-		)
-	}
-
 	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',

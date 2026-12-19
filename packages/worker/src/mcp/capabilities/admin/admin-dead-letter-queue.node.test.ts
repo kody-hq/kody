@@ -464,6 +464,61 @@ test('a failed replay send keeps the message parked and reports to Sentry', asyn
 	expect(peek.messages[0]?.status).toBe('parked')
 })
 
+test('ack and purge leave the retry copy intact until replay finishes', async () => {
+	consoleInfo.mockImplementation(() => {})
+	consoleError.mockImplementation(() => {})
+	const t = createHarness()
+	const replaying = { queue: feedbackDlq, message_id: 'msg-a' }
+	await t.park(feedbackDlq, [
+		{ id: replaying.message_id, body: secretBody },
+		{ id: 'msg-b', body: secretBody },
+	])
+	const entered = Promise.withResolvers<void>()
+	const release = Promise.withResolvers<void>()
+	t.send.mockImplementationOnce(async () => {
+		entered.resolve()
+		await release.promise
+		throw new Error('offline')
+	})
+	const send = adminDeadLetterQueueReplayCapability.handler(replaying, t.ctx)
+	await entered.promise
+	try {
+		await expect(
+			adminDeadLetterQueueAckCapability.handler(replaying, t.ctx),
+		).rejects.toThrow(/being replayed/)
+		await expect(
+			adminDeadLetterQueuePurgeCapability.handler(
+				{ queue: feedbackDlq, confirm: feedbackDlq },
+				t.ctx,
+			),
+		).resolves.toMatchObject({ message_ids: ['msg-b'], remaining_count: 0 })
+	} finally {
+		release.resolve()
+		await expect(send).rejects.toThrow(/offline/)
+	}
+	await expect(
+		adminDeadLetterQueueReplayCapability.handler(replaying, t.ctx),
+	).resolves.toMatchObject({ outcome: 'replayed' })
+	expect(t.send).toHaveBeenCalledTimes(2)
+})
+
+test('an operator can still ack an abandoned replay after the takeover deadline', async () => {
+	consoleInfo.mockImplementation(() => {})
+	const t = createHarness()
+	await t.park(feedbackDlq, [{ id: 'msg-stale', body: secretBody }])
+	t.sqlite
+		.prepare(
+			"UPDATE dead_letter_messages SET status = 'replaying', claimed_at_ms = 1",
+		)
+		.run()
+	await expect(
+		adminDeadLetterQueueAckCapability.handler(
+			{ queue: feedbackDlq, message_id: 'msg-stale' },
+			t.ctx,
+		),
+	).resolves.toMatchObject({ outcome: 'acked' })
+})
+
 test('scheduled-dispatch DLQ replays through the jobs worker', async () => {
 	consoleInfo.mockImplementation(() => {})
 	const t = createHarness()

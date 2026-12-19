@@ -170,7 +170,8 @@ test('a warm entry skips the roles and binding reads but a just-demoted owner is
 	})
 	expect(first?.orgBinding?.role).toBe('owner')
 	expect(first?.orgBinding?.org.id).toBe(org.id)
-	expect(readMcpAuthCache(token)).not.toBeNull()
+	expect(readMcpAuthCache(token, org.id)).not.toBeNull()
+	expect(readMcpAuthCache(token, 'other-org')).toBeNull()
 	const missStatements = statements.length
 	expect(statements.some((sql) => /FROM org_memberships/i.test(sql))).toBe(true)
 	expect(statements.some((sql) => /FROM user_roles/i.test(sql))).toBe(true)
@@ -295,7 +296,7 @@ test('suspension and deletion flags are read fresh on every request and evict th
 		accessToken: token,
 	})
 	expect(deleting).toBeNull()
-	expect(readMcpAuthCache(token)).toBeNull()
+	expect(readMcpAuthCache(token, org.id)).toBeNull()
 })
 
 test('entries are keyed by token, so another token for the same user is derived on its own', async () => {
@@ -306,8 +307,8 @@ test('entries are keyed by token, so another token for the same user is derived 
 	statements.length = 0
 	await buildMcpAuthContextCached(env, { grantProps, accessToken: 'b' })
 	expect(statements.some((sql) => /FROM org_memberships/i.test(sql))).toBe(true)
-	expect(readMcpAuthCache('a')).not.toBeNull()
-	expect(readMcpAuthCache('b')).not.toBeNull()
+	expect(readMcpAuthCache('a', org.id)).not.toBeNull()
+	expect(readMcpAuthCache('b', org.id)).not.toBeNull()
 })
 
 test('an invite-link join shows up on the very next request and leaving removes the binding immediately', async () => {
@@ -318,7 +319,7 @@ test('an invite-link join shows up on the very next request and leaving removes 
 
 	// Warm a "not a member" decision for the joiner's token first.
 	expect(await loadBinding(env, grantProps, token)).toBeNull()
-	expect(readMcpAuthCache(token)).not.toBeNull()
+	expect(readMcpAuthCache(token, org.id)).not.toBeNull()
 
 	const tokenHash = 'invite-link-token-hash'
 	await createOrgInviteLink({

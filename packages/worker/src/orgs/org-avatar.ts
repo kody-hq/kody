@@ -2,6 +2,7 @@ import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { routes } from '#universal/routes.ts'
 import type { UserAvatarOutputContentType } from '#universal/user-avatar-limits.ts'
+import { swapAvatarKey } from '#worker/community/avatar-storage.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	outboundTimeoutMs,
@@ -34,10 +35,12 @@ export function orgAvatarR2OrgPrefix(orgId: string) {
 export function buildOrgAvatarR2Key(input: {
 	orgId: string
 	contentHash: string
+	uploadId?: string
 	contentType: UserAvatarOutputContentType
 }) {
 	const extension = extensionForContentType(input.contentType)
-	return `${orgAvatarR2OrgPrefix(input.orgId)}${input.contentHash}.${extension}`
+	const upload = input.uploadId ? `${input.uploadId}-` : ''
+	return `${orgAvatarR2OrgPrefix(input.orgId)}${upload}${input.contentHash}.${extension}`
 }
 
 export function parseOrgAvatarCacheKey(avatarKey: string): string | null {
@@ -79,6 +82,33 @@ async function sha256Hex(bytes: Uint8Array) {
 	return toHex(new Uint8Array(digest))
 }
 
+function swapOrgAvatar(
+	input: {
+		env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS'>
+		orgId: string
+	},
+	nextKey: string | null,
+) {
+	const db = input.env.APP_DB
+	return swapAvatarKey({
+		env: input.env,
+		owner: 'org',
+		nextKey,
+		read: db
+			.prepare(
+				`SELECT avatar_key FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(input.orgId),
+		write: db
+			.prepare(
+				`UPDATE orgs
+				 SET avatar_key = ?, updated_at = ?
+				 WHERE id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
+			)
+			.bind(nextKey, utcSqliteTimestamp(), input.orgId),
+	})
+}
+
 export async function saveOrgAvatar(input: {
 	env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS'>
 	orgId: string
@@ -87,22 +117,20 @@ export async function saveOrgAvatar(input: {
 }): Promise<string> {
 	const contentHash = await sha256Hex(input.bytes)
 	const r2Key = buildOrgAvatarR2Key({
+		uploadId: crypto.randomUUID(),
 		orgId: input.orgId,
 		contentHash,
 		contentType: input.contentType,
 	})
 	const existing = await input.env.APP_DB.prepare(
-		`SELECT avatar_key FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
+		`SELECT 1 FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
 	)
 		.bind(input.orgId)
-		.first<{ avatar_key: string | null }>()
+		.first()
 	if (!existing) {
 		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the signed-in account resolved upstream, so a miss here is a server invariant
 		throw new Error('Organization was not found.')
 	}
-	const previousKey =
-		existing.avatar_key == null ? null : String(existing.avatar_key)
-
 	await withDeadline(
 		{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
 		() =>
@@ -118,34 +146,7 @@ export async function saveOrgAvatar(input: {
 			}),
 	)
 
-	const update = await input.env.APP_DB.prepare(
-		`UPDATE orgs
-		 SET avatar_key = ?, updated_at = ?
-		 WHERE id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-	)
-		.bind(r2Key, utcSqliteTimestamp(), input.orgId)
-		.run()
-	if ((update.meta.changes ?? 0) !== 1) {
-		await withDeadline(
-			{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
-			() => input.env.COMMUNITY_ASSETS.delete(r2Key),
-		)
-		throw new Error(
-			'Avatar write was rejected because organization state changed.',
-		)
-	}
-
-	if (previousKey && previousKey !== r2Key) {
-		try {
-			await withDeadline(
-				{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
-				() => input.env.COMMUNITY_ASSETS.delete(previousKey),
-			)
-		} catch (error) {
-			console.error('org-avatar-previous-delete-failed', previousKey, error)
-		}
-	}
-
+	await swapOrgAvatar(input, r2Key)
 	return r2Key
 }
 
@@ -153,40 +154,7 @@ export async function deleteOrgAvatar(input: {
 	env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS'>
 	orgId: string
 }): Promise<void> {
-	const existing = await input.env.APP_DB.prepare(
-		`SELECT avatar_key FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
-	)
-		.bind(input.orgId)
-		.first<{ avatar_key: string | null }>()
-	if (!existing) {
-		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the signed-in account resolved upstream, so a miss here is a server invariant
-		throw new Error('Organization was not found.')
-	}
-	const previousKey =
-		existing.avatar_key == null ? null : String(existing.avatar_key)
-
-	const update = await input.env.APP_DB.prepare(
-		`UPDATE orgs
-		 SET avatar_key = NULL, updated_at = ?
-		 WHERE id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-	)
-		.bind(utcSqliteTimestamp(), input.orgId)
-		.run()
-	if ((update.meta.changes ?? 0) !== 1) {
-		throw new Error(
-			'Avatar delete was rejected because organization state changed.',
-		)
-	}
-
-	if (!previousKey) return
-	try {
-		await withDeadline(
-			{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
-			() => input.env.COMMUNITY_ASSETS.delete(previousKey),
-		)
-	} catch (error) {
-		console.error('org-avatar-delete-failed', previousKey, error)
-	}
+	await swapOrgAvatar(input, null)
 }
 
 export async function getOrgAvatarObject(input: {

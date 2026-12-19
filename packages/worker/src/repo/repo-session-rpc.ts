@@ -282,6 +282,7 @@ export type RepoSessionRpc = {
 		newCommit: string
 		branch?: string
 		expectedHead?: string | null
+		expectedPublishedCommit?: string | null
 		allowForce?: boolean
 		destructiveOverwriteConfirmed?: boolean
 		baseUrl?: string
@@ -294,6 +295,7 @@ export type RepoSessionRpc = {
 		enforceAppCapabilities?: boolean
 		requestedByUserId?: string | null
 		deferBundleCheckToRebuild?: boolean
+		reconciledPush?: boolean
 		assetsDigest?: string
 		uploadedBuildId?: string
 		resumeFinalize?: boolean

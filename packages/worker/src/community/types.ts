@@ -287,6 +287,7 @@ export type CommunityReportRow = {
 	reporter_user_id: string
 	reason: string
 	status: CommunityReportStatus
+	pending_action: Exclude<CommunityReportResolutionAction, 'dismiss'> | null
 	resolved_by_user_id: string | null
 	resolved_at: string | null
 	resolution_note: string | null
@@ -302,6 +303,7 @@ export type CommunityReportRecord = {
 	reporterUserId: OwnerId
 	reason: string
 	status: CommunityReportStatus
+	pendingAction: CommunityReportRow['pending_action']
 	resolvedByUserId: string | null
 	resolvedAt: string | null
 	resolutionNote: string | null

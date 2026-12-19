@@ -28,7 +28,6 @@ import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { listPackageEmittedEvents } from '#worker/package-registry/manifest.ts'
 import { loadServingPackageManifestBySourceId } from '#worker/package-registry/source.ts'
-import { storageRunnerTransferStub } from '#worker/storage-runner.ts'
 import { createIsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
 import {
 	guardDependencyRewrite,
@@ -79,9 +78,6 @@ import {
 	type PackageOwnerRedirectRow,
 	type PackageTransferDetails,
 } from './review.ts'
-
-/** Long enough for one package's storage copy and the commit. */
-const storageFreezeTtlMs = 120_000
 
 async function selectedIdRows<T>(
 	db: D1Database,
@@ -677,38 +673,6 @@ export function packageTransferScope(input: {
 						out: 'org.credentials_transferred_out',
 						in: 'org.credentials_transferred_in',
 					},
-		freezeStorage: {
-			async freeze({ userId, storageId }) {
-				await withDeadline(
-					{
-						label: 'storageRunner.freezeForTransfer',
-						timeoutMs: outboundTimeoutMs.durableObject,
-					},
-					() =>
-						storageRunnerTransferStub({
-							env,
-							userId,
-							storageId,
-						}).freezeForTransfer({
-							ttlMs: storageFreezeTtlMs,
-						}),
-				)
-			},
-			async unfreeze({ userId, storageId }) {
-				await withDeadline(
-					{
-						label: 'storageRunner.unfreezeForTransfer',
-						timeoutMs: outboundTimeoutMs.durableObject,
-					},
-					() =>
-						storageRunnerTransferStub({
-							env,
-							userId,
-							storageId,
-						}).unfreezeForTransfer(),
-				)
-			},
-		},
 	}
 }
 

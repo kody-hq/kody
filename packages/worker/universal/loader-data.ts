@@ -627,6 +627,8 @@ type AdminCommunityReportListItem = {
 	reporterUserId: string
 	reason: string
 	status: 'open' | 'resolved' | 'dismissed'
+	pendingAction: 'delist' | 'delete' | null
+	awaitingRestoration: boolean
 	createdAt: string
 	resolvedAt: string | null
 	resolutionNote: string | null
@@ -810,6 +812,7 @@ export type AdminUsageMetric =
 	| 'email_received'
 	| 'dynamic_worker_day'
 	| 'dynamic_worker_cpu'
+	| 'customer_code_cpu_ms'
 	| 'durable_object_gb_seconds'
 	| 'durable_object_rows_read'
 	| 'durable_object_platform_rows_read'
@@ -1112,6 +1115,8 @@ export type AdminInsightsEventCountConsumer = {
 
 type AdminDynamicWorkerCost = {
 	uniqueWorkerDays: number
+	customerCodeCpuMs: number
+	customerCodeCpuGrossUsd: number
 	estimatedGrossUsd: number
 	usdPerUniqueDay: number
 	includedPerAccountMonth: number
@@ -1141,6 +1146,8 @@ export type AdminInsightsDynamicWorkerCostConsumer = {
 	stableUserId: string
 	username: string
 	uniqueWorkerDays: number
+	customerCodeCpuMs: number
+	customerCodeCpuGrossUsd: number
 	estimatedGrossUsd: number
 	estimatedPaidUsdCents: number
 	estimatedMarginUsd: number
@@ -3217,7 +3224,7 @@ export type AccountActivityRunListItem = {
 	entry: 'invoke' | 'code' | null
 	/** Stable LOADER worker id (UWD graph identity) from run metadata. */
 	workerId: string | null
-	/** Where the run finished: Kody cloud, an execution context, or CLI --local. */
+	/** Where the run finished: Kody cloud, an execution context, or Local CLI. */
 	ranOn: RunLocation
 	/**
 	 * Who started the run. Null for legacy rows (UI shows Unknown) or when
@@ -3486,10 +3493,19 @@ export type AuthProvidersLoaderData = {
 	turnstileSiteKey: string | null
 }
 
+export type OAuthConsentProfile = {
+	id: string
+	name: string
+	depth: number
+	grantCount: number
+	expiresAt: string | null
+}
+
 export type OAuthAuthorizeConsentOrg = {
 	slug: string
 	displayName: string | null
 	role: string | null
+	profiles?: Array<OAuthConsentProfile>
 }
 
 /**
@@ -3515,6 +3531,7 @@ export type OAuthAuthorizeLoaderData =
 			requireCredentials: boolean
 			expectedActor?: string
 			orgs: Array<OAuthAuthorizeConsentOrg>
+			cliWorkspaceAccess?: { included: number; excluded: number }
 			/** From `?org=`, the sole accessible org, or null when multi and unspecified. */
 			selectedOrgSlug: string | null
 			/**
@@ -3821,7 +3838,7 @@ export type OrgCreditsLoaderData = {
 /**
  * One credit-debit meter in the usage page's Credits section (rate card +
  * this-period usage). Same meter path as included compute. Customer labels
- * only (Worker compute / Rows read) — never UWD / Max jargon.
+ * only (Worker compute / Rows read / CPU time) — never UWD / Max jargon.
  */
 export type AccountCreditsDebitMeter = {
 	meter: string
@@ -3847,7 +3864,7 @@ export type AccountCreditsDebitMeter = {
 export type AccountUsageStoryData = {
 	/** This UTC month's code executions and runs (the primary busy signal). */
 	activity: AccountActivity
-	/** Worker compute + Rows read vs the monthly include, ready to render. */
+	/** Monthly compute vs the monthly include, ready to render. */
 	includedCompute: Array<IncludedComputeMeter>
 	includedComputeSummary: string
 	/** Set only when the wallet or access is actually at risk. */
@@ -3914,7 +3931,7 @@ export type AccountUsageCreditsWallet = {
 		lowBalance: boolean
 	}
 	limits: Array<AccountCreditsLimit>
-	/** Worker compute + Rows read rate card and this-period usage. */
+	/** Monthly compute rate card and this-period usage. */
 	debitMeters: Array<AccountCreditsDebitMeter>
 	recent: Array<AccountCreditsLedgerItem>
 }

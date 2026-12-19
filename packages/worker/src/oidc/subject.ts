@@ -1,10 +1,24 @@
-import { readOrgIdFromGrantProps } from '#worker/orgs/oauth-grant.ts'
+import {
+	readGrantProfileId,
+	readOrgAccessClaim,
+} from '#worker/orgs/oauth-grant.ts'
 
-/** Identify the person's connection to an org, keeping personal subjects stable. */
-export function oidcSubject(props: { userId: string; orgId?: string }) {
-	const orgId = readOrgIdFromGrantProps(props)
-	if (!orgId || orgId === props.userId) return props.userId
-	return `org:${encodeURIComponent(orgId)}:user:${encodeURIComponent(props.userId)}`
+export function oidcSubject(props: {
+	userId: string
+	personId?: string
+	orgId?: string
+	orgAccess?: unknown
+}) {
+	const claim = readOrgAccessClaim(props)
+	const personId = props.personId ?? props.userId
+	if (claim?.mode !== 'single') return personId
+	if (
+		!('orgAccess' in props) &&
+		claim.orgId === props.userId &&
+		readGrantProfileId(props) === null
+	)
+		return props.userId
+	return `org:${encodeURIComponent(claim.orgId)}:user:${encodeURIComponent(personId)}`
 }
 
 /** Only use with a verified ID token when matching a browser login. */

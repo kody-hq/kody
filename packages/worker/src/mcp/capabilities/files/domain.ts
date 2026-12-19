@@ -20,9 +20,12 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	getFileStorage,
 	configureFileStorage,
+	getFileStorageMigrationStatus,
+	startFileStorageMigration,
 } from '#worker/files/storage-settings.ts'
 import {
 	fileStorageConfigSchema,
+	fileStorageMigrationStatusSchema,
 	fileStorageStatusSchema,
 	fileStorageUsageSchema,
 } from '#universal/file-storage.ts'
@@ -280,12 +283,36 @@ export const filesDomain = defineDomain({
 			readOnly: false,
 			destructive: false,
 			description:
-				'Connect R2 or Amazon S3 for future revisions, or pass null to use included storage. Requires a dedicated workspace credential containing JSON accessKeyId and secretAccessKey, approved for the endpoint host. Old revisions keep their storage connection. Existing bytes are never silently migrated. Workspace owners only.',
+				'Connect external storage for future revisions, or pass null to use included storage. Requires a dedicated workspace credential containing JSON accessKeyId and secretAccessKey, approved for the endpoint host. To move existing included revisions, call fileStorageMigrationStart after connecting. Workspace owners only.',
 			inputSchema: z.object({
 				configuration: fileStorageConfigSchema.nullable(),
 			}),
 			outputSchema: fileStorageStatusSchema,
 			handler: (args, ctx) => configureFileStorage(ctx, args.configuration),
+		}),
+		defineDomainCapability(domain, {
+			...common,
+			name: 'fileStorageMigrationStart',
+			orgPermission: 'file:manage_access',
+			readOnly: false,
+			destructive: false,
+			description:
+				'Start a background migration of existing Files revisions from included storage to the active external connection. Call again to retry failed revisions or return the current progress of a running migration. Workspace owners only.',
+			inputSchema: z.object({}),
+			outputSchema: fileStorageMigrationStatusSchema,
+			handler: (_args, ctx) => startFileStorageMigration(ctx),
+		}),
+		defineDomainCapability(domain, {
+			...common,
+			name: 'fileStorageMigrationStatus',
+			orgPermission: 'file:manage_access',
+			readOnly: true,
+			destructive: false,
+			description:
+				'Check the latest Files storage migration progress and failures. Returns null if no migration has started. Workspace owners only.',
+			inputSchema: z.object({}),
+			outputSchema: fileStorageMigrationStatusSchema.nullable(),
+			handler: (_args, ctx) => getFileStorageMigrationStatus(ctx),
 		}),
 		defineDomainCapability(domain, {
 			...common,

@@ -2,7 +2,10 @@ import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-po
 import { buildPlatformFeedbackOutcomeEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { buildPlatformFeedbackFollowUpMailMeta } from './email-threading.ts'
-import { getPlatformFeedbackAcknowledgementMessageId } from './repo.ts'
+import {
+	getPlatformFeedbackAcknowledgementMessageId,
+	getPlatformFeedbackByIdForAdmin,
+} from './repo.ts'
 import {
 	describePlatformFeedbackSubmitterContact,
 	isPlatformFeedbackSubmitterMailable,
@@ -24,13 +27,15 @@ export const platformFeedbackOutcomeEmailClaimTtlSeconds = 30 * 24 * 60 * 60
 export function platformFeedbackOutcomeEmailKvKey(input: {
 	feedbackId: string
 	status: PlatformFeedbackOutcomeStatus
+	/** Reopen history is append-only. Each new closure gets a separate claim. */
+	reopenCount?: number
 	/** Distinct per stored follow-up note so each one mails exactly once. */
 	followUpVersion?: string
 }) {
 	const base = `${platformFeedbackOutcomeEmailKvKeyPrefix}:${input.feedbackId}:${input.status}`
-	return input.followUpVersion
-		? `${base}:follow-up:${input.followUpVersion}`
-		: base
+	// First-closure and follow-up claims retain stable keys across retries.
+	if (input.followUpVersion) return `${base}:follow-up:${input.followUpVersion}`
+	return input.reopenCount ? `${base}:reopen:${input.reopenCount}` : base
 }
 
 export type PlatformFeedbackOutcomeEmailSkipReason =
@@ -58,7 +63,7 @@ export function describePlatformFeedbackOutcomeEmailSkip(
 ) {
 	switch (reason) {
 		case 'status_mismatch':
-			return 'the feedback status changed before sending'
+			return 'the feedback outcome changed or was removed before sending'
 		case 'email_not_configured':
 			return 'transactional email is not configured on this deployment'
 		case 'account_not_found':
@@ -113,7 +118,7 @@ export async function sendPlatformFeedbackOutcomeEmail(input: {
 	prUrls?: Array<string>
 	/**
 	 * Follow-up on already-closed feedback: mails follow-up copy and claims a
-	 * per-version key instead of the once-per-status outcome key.
+	 * per-version key independently of the closure email.
 	 */
 	followUpVersion?: string
 }): Promise<PlatformFeedbackOutcomeEmailResult> {
@@ -137,6 +142,7 @@ export async function sendPlatformFeedbackOutcomeEmail(input: {
 	const key = platformFeedbackOutcomeEmailKvKey({
 		feedbackId: input.feedback.id,
 		status: input.status,
+		reopenCount: input.feedback.reopenHistory.length,
 		followUpVersion: input.followUpVersion,
 	})
 	if (await kv.get(key)) return notSent('already_sent')
@@ -156,8 +162,10 @@ export async function sendPlatformFeedbackOutcomeEmail(input: {
 
 	const email = buildPlatformFeedbackOutcomeEmail({
 		appBaseUrl: emailConfig.appBaseUrl,
+		feedbackId: input.feedback.id,
 		status: input.status,
 		summary: input.feedback.summary,
+		includeTitleInSubject: Boolean(submitter.emailVerifiedAt),
 		userMessage: input.userMessage,
 		prUrls: input.prUrls,
 		followUp: Boolean(input.followUpVersion),
@@ -177,10 +185,32 @@ export async function sendPlatformFeedbackOutcomeEmail(input: {
 	}
 	const followUp = buildPlatformFeedbackFollowUpMailMeta({
 		acknowledgementMessageId,
-		fallbackSubject: email.subject,
+		subject: email.subject,
 	})
 	let sendResult: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
 	try {
+		// The outcome can change while claiming or looking up the thread. Check
+		// as late as possible because the provider call cannot be atomic with D1.
+		const current = await getPlatformFeedbackByIdForAdmin(
+			input.env.APP_DB,
+			input.feedback.id,
+		)
+		const urls = input.prUrls ?? []
+		if (
+			!current ||
+			current.status !== input.status ||
+			current.reopenHistory.length !== input.feedback.reopenHistory.length ||
+			current.resolutionNote !== (input.userMessage ?? null) ||
+			current.resolutionPrUrls.length !== urls.length ||
+			current.resolutionPrUrls.some((url, index) => url !== urls[index])
+		) {
+			await releasePlatformFeedbackEmailClaim(
+				kv,
+				key,
+				'platform-feedback-outcome-email-claim-release-failed',
+			)
+			return notSent('status_mismatch')
+		}
 		sendResult = await sendGatedTransactionalEmail({
 			db: input.env.APP_DB,
 			notificationEnv: input.env,

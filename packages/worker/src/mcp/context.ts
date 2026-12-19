@@ -37,6 +37,7 @@ type McpCallerContextWireInput = {
 	profileId?: string | null
 	profileChain?: ReadonlyArray<string> | null
 	oauthClientId?: string | null
+	orgAccessMode?: McpCallerContextWire['orgAccessMode']
 	clientKind?: string
 	/**
 	 * DB-backed org membership when available. Persisted on the wire so
@@ -85,6 +86,7 @@ export function createMcpCallerContextWire(
 		...(input.oauthClientId?.trim()
 			? { oauthClientId: input.oauthClientId.trim() }
 			: {}),
+		...(input.orgAccessMode ? { orgAccessMode: input.orgAccessMode } : {}),
 		...(isFilePresenceClient(input.clientKind)
 			? { clientKind: input.clientKind }
 			: {}),

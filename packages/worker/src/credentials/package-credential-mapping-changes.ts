@@ -10,19 +10,23 @@ import {
 	toggleSourceFromRequest,
 } from '#worker/jobs/toggle-audit.ts'
 import {
-	EmailSenderInsertAdopted,
+	EnablementChangedSincePlan,
+	EnablementInsertAdopted,
 	armCronJobsForCallerEnablementIds,
 	planTriggerEnablementForCaller,
 	runNewEnablementPlans,
 	type DeclaredTrigger,
 	type NewTriggerEnablementPlan,
+	type TriggerEnablementPlan,
 } from '#worker/enablements/service.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
 import {
 	isApprovalGatedTrigger,
 	recordEnablementApproval,
 } from '#worker/enablements/approval-snapshot.ts'
 import {
+	buildEnablementUnchangedGuard,
 	buildPendingWebhookEnablementStatement,
 	buildPendingWebhookMappingGuard,
 	getEnablementById,
@@ -607,10 +611,10 @@ function isMappingWriteRefusal(error: unknown): error is MappingWriteRefusal {
 	)
 }
 
-/** A mapping the write would replace changed after the changes were resolved. */
-export class MappingChangedSinceResolve extends Error {
+/** A mapping or its activation changed after the changes were resolved. */
+export class MappingChangedSinceResolve extends McpCallerError {
 	constructor() {
-		super('A mapping changed after these changes were resolved.')
+		super('A mapping or its trigger changed. Refresh the page and try again.')
 		this.name = 'MappingChangedSinceResolve'
 	}
 }
@@ -840,6 +844,10 @@ export async function writeMappingChanges(
 	// Approval-gated enablements this write turned on or mapped, whose approval
 	// is recorded once it commits.
 	let approvedEnablementIds: Array<string> = []
+	// Keep every default's first observation across the one permitted retry.
+	// Replanning from scratch could turn a concurrent winner back on after
+	// someone disabled it, even when a different trigger caused the retry.
+	const defaults = new Map<DeclaredTrigger, TriggerEnablementPlan>()
 	const commitMappingWrite = async () => {
 		const gatedIds = new Set<string>()
 		const newEnablements: Array<NewTriggerEnablementPlan> = []
@@ -879,32 +887,38 @@ export async function writeMappingChanges(
 			const email =
 				trigger.kind === 'subscription' &&
 				isInboundEmailApprovalTopic(trigger.name)
-			const plan = await planTriggerEnablementForCaller({
-				env: scope.env,
-				baseUrl: scope.baseUrl,
-				request: scope.request,
-				savedPackage: scope.savedPackage,
-				kind: trigger.kind,
-				name: trigger.name,
-				now,
-				createInstance,
-				...(trigger.kind === 'webhook' && trigger.instanceId
-					? {
-							endpointId: trigger.instanceId,
-							pendingWebhookEnablementId:
-								scope.pendingWebhookEnablementIds?.get(trigger.instanceId),
-						}
-					: {}),
-				...(email ? { sender: options.sender ?? null } : {}),
-			}).catch((error: unknown) => {
-				if (isMappingWriteRefusal(error)) {
-					throw new MappingWriteRefused(change, error.code, error.message)
-				}
-				throw error
-			})
+			const plan =
+				(!createInstance && defaults.get(trigger)) ||
+				(await planTriggerEnablementForCaller({
+					env: scope.env,
+					baseUrl: scope.baseUrl,
+					request: scope.request,
+					savedPackage: scope.savedPackage,
+					kind: trigger.kind,
+					name: trigger.name,
+					now,
+					createInstance,
+					...(trigger.kind === 'webhook' && trigger.instanceId
+						? {
+								endpointId: trigger.instanceId,
+								pendingWebhookEnablementId:
+									scope.pendingWebhookEnablementIds?.get(trigger.instanceId),
+							}
+						: {}),
+					...(email ? { sender: options.sender ?? null } : {}),
+				}).catch((error: unknown) => {
+					if (isMappingWriteRefusal(error)) {
+						throw new MappingWriteRefused(change, error.code, error.message)
+					}
+					throw error
+				}))
+			if (!createInstance) defaults.set(trigger, plan)
 			let enablementId: string
 			if (plan.enablement) {
 				enablementId = plan.enablement.id
+				guards.push(
+					buildEnablementUnchangedGuard({ db, enablement: plan.enablement }),
+				)
 			} else {
 				enablementId = plan.enablementId
 				newEnablements.push(plan)
@@ -973,6 +987,13 @@ export async function writeMappingChanges(
 					enablementId,
 					personId: scope.actorId,
 				}
+			} else if (rowTarget?.target === 'enablement') {
+				const { enablementId } = rowTarget
+				const enablement = change.trigger?.enablements.find(
+					(row) => row.id === enablementId,
+				)
+				if (enablement)
+					guards.push(buildEnablementUnchangedGuard({ db, enablement }))
 			}
 			if (!rowTarget) continue
 			if (
@@ -1050,6 +1071,9 @@ export async function writeMappingChanges(
 			if (isMappingWriteRefusal(error)) {
 				throw new MappingWriteRefused(null, error.code, error.message)
 			}
+			if (error instanceof EnablementChangedSincePlan) {
+				throw new MappingChangedSinceResolve()
+			}
 			if (staging.length > 0 && isMalformedJsonError(error)) {
 				throw new MappingWriteRefused(
 					null,
@@ -1071,8 +1095,8 @@ export async function writeMappingChanges(
 			.filter(([trigger]) => trigger.kind === 'cron')
 			.map(([, enablementId]) => enablementId)
 	}
-	// A concurrent approval of the same sender inserts first. The batch rolls
-	// back; planning again attaches mappings to that row instead of a second run.
+	// A competing insert rolls back the entire batch. Substitute only the
+	// observed winners and verify each revision in the retry's transaction.
 	for (let attempt = 0; attempt < 2; attempt++) {
 		try {
 			const cronEnablementIds = await commitMappingWrite()
@@ -1095,13 +1119,13 @@ export async function writeMappingChanges(
 			await recordApprovals(scope, approvedEnablementIds)
 			return
 		} catch (error) {
-			if (!(error instanceof EmailSenderInsertAdopted)) throw error
-			if (attempt === 0) continue
-			throw new MappingWriteRefused(
-				null,
-				'email_sender_conflict',
-				'This sender already has a live email enablement. Approve again to use it.',
-			)
+			if (!(error instanceof EnablementInsertAdopted)) throw error
+			if (attempt !== 0) throw new MappingChangedSinceResolve()
+			for (const [trigger, plan] of defaults) {
+				if (plan.enablement) continue
+				const winner = error.winners.get(plan)
+				if (winner) defaults.set(trigger, { enablement: winner })
+			}
 		}
 	}
 }

@@ -9,6 +9,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadProfileChain } from '#worker/profiles/store.ts'
 import { profileStatus } from '#worker/profiles/rules.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import { apiRoutePathSegments } from '@kody-internal/shared/api-route-path.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -28,9 +29,9 @@ import {
 	type ApiTokenRecord,
 } from '#worker/api-tokens/service.ts'
 import {
-	getOrgById,
-	getOrgBySlug,
+	listOrgsForPerson,
 	loadOrgBindingForOrg,
+	loadOrgBindingsForSlugs,
 	type OrgBinding,
 } from '#worker/orgs/repo.ts'
 import { cliClientIdMetadataPath } from '#worker/cli-client-metadata.ts'
@@ -52,6 +53,13 @@ import {
 	recordClientVersion,
 } from '#worker/usage/client-version-telemetry.ts'
 import { grantHasRetiredConnectionProfile } from '#worker/orgs/oauth-grant.ts'
+import { readEffectiveOrgAccess } from '#worker/orgs/oauth-org-access-lifecycle.ts'
+import {
+	callOrgErrorMessages,
+	resolveCallOrg,
+} from '#worker/orgs/resolve-call-org.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
+import { resolveOAuthGrantProfile } from '#worker/profiles/oauth-binding.ts'
 import {
 	ecpRunHeader,
 	ecpSignatureHeader,
@@ -159,23 +167,33 @@ export async function resolveOrgBindingForUserOwnedToken(input: {
 	orgHint: string | null | undefined
 }): Promise<OrgBinding | null> {
 	const hint = input.orgHint?.trim() ?? ''
-	if (!hint) {
-		return loadOrgBindingForOrg(input.db, input.userId, input.personalOrgId)
+	const lookup = async (target: string, lookupById: boolean) => {
+		const excluded = new Set<string>()
+		const key = lookupById ? target : target.toLowerCase()
+		const binding = (
+			await loadOrgBindingsForSlugs(input.db, input.userId, [key], {
+				excluded,
+				lookupById,
+			})
+		).get(key)
+		if (excluded.has(key)) {
+			throw new ApiError({
+				status: 400,
+				code: 'org_requires_dedicated_connection',
+				message: callOrgErrorMessages.org_requires_dedicated_connection,
+			})
+		}
+		return binding ?? null
 	}
-	const bySlug = await getOrgBySlug(input.db, hint)
-	if (bySlug) {
-		return loadOrgBindingForOrg(input.db, input.userId, bySlug.id)
-	}
-	const byId = await getOrgById(input.db, hint)
-	if (byId) {
-		return loadOrgBindingForOrg(input.db, input.userId, byId.id)
-	}
+	if (!hint) return lookup(input.personalOrgId, true)
+	const direct = (await lookup(hint, false)) ?? (await lookup(hint, true))
+	if (direct) return direct
 	const claimedGuestOrgId = await readClaimedGuestOrgForSlug(input.db, {
 		slug: hint,
 		personId: input.userId,
 	})
 	if (claimedGuestOrgId) {
-		return loadOrgBindingForOrg(input.db, input.userId, claimedGuestOrgId)
+		return lookup(claimedGuestOrgId, true)
 	}
 	return null
 }
@@ -214,6 +232,20 @@ async function authenticateWithApiToken(input: {
 		now,
 	})
 	if (!authentication.ok) {
+		const record = authentication.record
+		if (record?.created_via === 'cli-login' && record.profile_id) {
+			const profile = await resolveOAuthGrantProfile(input.env.APP_DB, {
+				orgId: record.org_id,
+				personId: record.user_id,
+				grantProps: { profileId: record.profile_id },
+			})
+			if (profile && 'error' in profile)
+				throw unauthorized(
+					profile.error,
+					true,
+					ownerIdFromStored(record.user_id),
+				)
+		}
 		throw unauthorized(
 			describeFailure(authentication.reason),
 			true,
@@ -297,14 +329,31 @@ async function authenticateWithApiToken(input: {
 			personalOrgIdForPerson(authContext.user),
 		)
 	}
-	const profileChain = record.profile_id
-		? (
-				await loadProfileChain(input.env.APP_DB, {
+	const cliProfile =
+		record.created_via === 'cli-login' && record.profile_id
+			? await resolveOAuthGrantProfile(input.env.APP_DB, {
 					orgId: orgBinding.org.id,
-					profileId: record.profile_id,
+					personId: authContext.user.userId,
+					grantProps: { profileId: record.profile_id },
 				})
-			).map((row) => row.id)
-		: null
+			: null
+	if (cliProfile && 'error' in cliProfile) {
+		throw unauthorized(
+			cliProfile.error,
+			true,
+			personalOrgIdForPerson(authContext.user),
+		)
+	}
+	const profileChain =
+		cliProfile?.profileChain ??
+		(record.profile_id
+			? (
+					await loadProfileChain(input.env.APP_DB, {
+						orgId: orgBinding.org.id,
+						profileId: record.profile_id,
+					})
+				).map((row) => row.id)
+			: null)
 	const used = await recordApiTokenUse({
 		db: input.env.APP_DB,
 		record,
@@ -360,6 +409,7 @@ function recordKnownTokenDenial(
 
 async function authenticateWithMcpOauth(input: {
 	token: string
+	request: Request
 	env: Env
 	appOrigin: string
 	waitUntil: (promise: Promise<unknown>) => void
@@ -386,7 +436,8 @@ async function authenticateWithMcpOauth(input: {
 		evictMcpAuthCache(input.token)
 		throw unauthorized('Invalid API token.', true)
 	}
-	const { context: authContext, orgBinding } = authed
+	const { context: authContext } = authed
+	let { orgBinding } = authed
 	if (!authContext.emailVerified) {
 		recordKnownTokenDenial(
 			input,
@@ -446,6 +497,61 @@ async function authenticateWithMcpOauth(input: {
 			personalOrgIdForPerson(authContext.user),
 		)
 	}
+	const orgAccess = await runOnD1Primary(() =>
+		readEffectiveOrgAccess(
+			input.env.APP_DB,
+			authContext.user.userId,
+			tokenSummary.grant.props,
+		),
+	)
+	if (!orgAccess) throw unauthorized('Invalid API token.', true)
+	const requestUrl = new URL(input.request.url)
+	const orgHint = requestUrl.searchParams.get('org')
+	const isCliTokenExchange =
+		apiRoutePathSegments(requestUrl.pathname).join('/') === 'v1/tokens/device'
+	if (orgAccess.mode === 'all' && isCliTokenExchange) {
+		orgBinding = await runOnD1Primary(async () => {
+			const db = input.env.APP_DB
+			const personId = authContext.user.userId
+			const homeId = personalOrgIdForPerson(authContext.user)
+			const orgs = await listOrgsForPerson(db, personId)
+			const eligible = await loadOrgBindingsForSlugs(
+				db,
+				personId,
+				orgs.map((org) => org.slug),
+				{ excluded: new Set() },
+			)
+			const homeSlug = orgs.find((org) => org.id === homeId)?.slug
+			return (
+				(homeSlug ? eligible.get(homeSlug) : undefined) ??
+				eligible.values().next().value ??
+				null
+			)
+		})
+	} else if (orgAccess.mode === 'selected' && isCliTokenExchange) {
+		throw new ApiError({
+			status: 400,
+			code: 'invalid_request',
+			message: 'This workspace connection cannot be exchanged for a CLI token.',
+		})
+	} else if (orgAccess.mode !== 'single' || orgHint) {
+		const result = await runOnD1Primary(() =>
+			resolveCallOrg({
+				db: input.env.APP_DB,
+				personId: authContext.user.userId,
+				claim: orgAccess,
+				explicitOrg: orgHint,
+			}),
+		)
+		if ('code' in result)
+			throw new ApiError({
+				status: 400,
+				code: result.code,
+				message: callOrgErrorMessages[result.code],
+				...('orgs' in result ? { details: { orgs: result.orgs } } : {}),
+			})
+		orgBinding = result.binding
+	}
 	if (!orgBinding) {
 		recordKnownTokenDenial(
 			input,
@@ -454,6 +560,23 @@ async function authenticateWithMcpOauth(input: {
 		)
 		throw unauthorized(
 			'Access token is not bound to an org you can access.',
+			true,
+			personalOrgIdForPerson(authContext.user),
+		)
+	}
+	const profile = await resolveOAuthGrantProfile(input.env.APP_DB, {
+		orgId: orgBinding.org.id,
+		personId: authContext.user.userId,
+		grantProps: tokenSummary.grant.props,
+	})
+	if (profile && 'error' in profile) {
+		recordKnownTokenDenial(
+			input,
+			'cli_token_principal_denied',
+			authContext.user.email,
+		)
+		throw unauthorized(
+			profile.error,
 			true,
 			personalOrgIdForPerson(authContext.user),
 		)
@@ -467,12 +590,16 @@ async function authenticateWithMcpOauth(input: {
 				executionOrigin: 'interactive',
 				user: authContext.user,
 				oauthClientId: tokenSummary.grant.clientId,
+				orgAccessMode: orgAccess.mode,
 				orgBinding,
+				...profile,
 			}),
 			user: authContext.user,
 		},
 		principal: {
 			kind: 'mcp-oauth',
+			orgAccess,
+			profileId: profile?.profileId ?? null,
 			expiresAtUnix: tokenSummary.expiresAt,
 			grantScopes,
 		},
@@ -785,6 +912,7 @@ async function authenticateWithExecutionContextLease(input: {
 					ecid: lease.ecid,
 					runId: lease.runId,
 					enablementId: lease.enablementId ?? null,
+					enablementRevision: lease.enablementRevision,
 				},
 				executionOrigin: 'interactive',
 				user: authContext.user,
@@ -893,6 +1021,7 @@ async function authenticateApiRequestInternal(input: {
 	if (input.allowMcpOauth) {
 		return authenticateWithMcpOauth({
 			token,
+			request: input.request,
 			env: input.env,
 			appOrigin: input.appOrigin,
 			waitUntil: input.waitUntil,

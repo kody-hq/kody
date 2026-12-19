@@ -16,6 +16,7 @@ import { followCreateMaxPerHour } from './types.ts'
 import {
 	ensureFollowTables,
 	getFollowByTarget,
+	getFollowForOrg,
 	insertFollow,
 	pauseFollow,
 	retargetFollowCreator,
@@ -265,7 +266,10 @@ test('retargetFollowCreator returns false after a concurrent pause', async () =>
 		createdAt: '2026-10-15T00:00:00.000Z',
 	})
 	await pauseFollow(db, {
-		id: 'follow-race',
+		follow: (await getFollowForOrg(db, {
+			id: 'follow-race',
+			followerOrgId: 'org-race',
+		}))!,
 		pausedAt: '2026-10-15T02:00:00.000Z',
 		reason: 'access_lost',
 	})
@@ -315,7 +319,10 @@ test('followAdd resumes a paused follow without consuming a create slot', async 
 		createdAt: '2026-10-15T00:00:00.000Z',
 	})
 	await pauseFollow(db, {
-		id: 'follow-paused',
+		follow: (await getFollowForOrg(db, {
+			id: 'follow-paused',
+			followerOrgId: 'org-resume',
+		}))!,
 		pausedAt: '2026-10-15T01:00:00.000Z',
 		reason: 'access_lost',
 	})

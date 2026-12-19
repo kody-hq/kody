@@ -31,6 +31,7 @@ const usageTrendMonthSchema = z.object({
 	month: z.string(),
 	execute: z.number().int().nonnegative(),
 	uniqueWorkerDays: z.number().int().nonnegative(),
+	customerCodeCpuMs: z.number().int().nonnegative(),
 })
 
 export const usageTrendGetCapability = defineDomainCapability(
@@ -40,7 +41,7 @@ export const usageTrendGetCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'billing:read',
 		description:
-			'Read the recent daily usage trend for the org this connection is bound to (personal or team) for hosted execute and unique Worker days (plus optional job/automation daily counts), with a cheap monthly rollup series from usage_rollups for charts.',
+			'Read the recent daily usage trend for the org this connection is bound to (personal or team) for hosted execute and unique Worker days (plus optional job/automation daily counts), with monthly totals for hosted execute, unique Worker days and CPU time spent running your code in milliseconds.',
 		keywords: [
 			'account',
 			'usage',
@@ -50,6 +51,7 @@ export const usageTrendGetCapability = defineDomainCapability(
 			'daily',
 			'execute',
 			'unique worker days',
+			'cpu time',
 			'quota',
 		],
 		readOnly: true,

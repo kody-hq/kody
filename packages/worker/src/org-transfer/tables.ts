@@ -308,6 +308,7 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 		'Signed-out website session ids belong to the person, not to an organization.',
 	),
 	oauth_device_authorizations: keep(personOwned),
+	oauth_org_access_lifecycle: keep(personOwned),
 	agent_registrations: keep(personOwned),
 	org_invite_link_pending: keep(orgMembershipShape),
 	org_invite_link_redemptions: keep(orgMembershipShape),

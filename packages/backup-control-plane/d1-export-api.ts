@@ -65,8 +65,12 @@ async function apiJson(
 	const attempts = options.maxRequestAttempts ?? DEFAULT_REQUEST_ATTEMPTS
 	for (let attempt = 1; attempt <= attempts; attempt += 1) {
 		let response: Response
+		let text: string
 		try {
 			response = await fetcher(url, init)
+			// Fetch resolves at headers. Reading a successful response can still
+			// fail on the wire and consumes the same bounded retry budget.
+			text = response.ok ? await response.text() : ''
 		} catch {
 			if (attempt === attempts) {
 				throw new BackupError(
@@ -109,7 +113,7 @@ async function apiJson(
 		}
 		let body: unknown
 		try {
-			body = await response.json()
+			body = JSON.parse(text)
 		} catch {
 			throw new BackupError(
 				'api-malformed-json',
