@@ -128,6 +128,17 @@ type BreakerEnv = {
 	CAPABILITY_PROXY_CPU_BUDGET_MODE?: string
 }
 
+/** Check before requesting the org's reservation and again after the meter RPC. */
+export function canWriteCapabilityProxyCpuBudgetCache(
+	orgId: string,
+	now: number,
+): boolean {
+	const retryAt = lastKvWriteRetryAt.get(orgId)
+	return (
+		(retryAt === undefined || now >= retryAt) && !inFlightKvWrites.has(orgId)
+	)
+}
+
 /**
  * Open (or refresh) the per-org KV deny entry after `UserMeter` reports the
  * rolling 60s CPU window exceeded 5 CPU-seconds. Fail-open on KV errors.
@@ -142,13 +153,7 @@ export async function openCapabilityProxyCpuBudgetBreaker(input: {
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (!kv || !input.orgId) return false
 	const now = input.now ?? Date.now()
-	const previousRetryAt = lastKvWriteRetryAt.get(input.orgId)
-	if (previousRetryAt !== undefined && now < previousRetryAt) {
-		return false
-	}
-	if (inFlightKvWrites.has(input.orgId)) {
-		return false
-	}
+	if (!canWriteCapabilityProxyCpuBudgetCache(input.orgId, now)) return false
 
 	const cooldownMs = Math.min(
 		capabilityProxyCpuBudgetCooldownMs,

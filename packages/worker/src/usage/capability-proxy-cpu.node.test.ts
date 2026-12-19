@@ -425,3 +425,53 @@ test('a recovery probe lets the next crossing recreate the cache entry inside tw
 	expect(put).toHaveBeenCalledTimes(2)
 	expect(window.check({ nowMs: t + 60_600 }).cpuMsInWindow).toBe(5_001)
 })
+
+test('pending and cooling writers leave cache reservations for a fresh isolate', async () => {
+	const t = 1_700_000_000_000
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+	const window = new CapabilityProxyCpuWindow()
+	const requests: Array<boolean | undefined> = []
+	const meter = createFakeUserMeter(async (input) => {
+		requests.push(input.reserveCacheWrite)
+		return window.record(input)
+	})
+	const { points, dataset } = createUsageDataset()
+	const { kv } = createFakeKv()
+	const started = Promise.withResolvers<void>()
+	const release = Promise.withResolvers<void>()
+	const put = vi.spyOn(kv, 'put').mockImplementationOnce(async () => {
+		started.resolve()
+		await release.promise
+	})
+	function record(offset: number, cpuTime: number) {
+		clock.mockReturnValue(t + offset)
+		return recordCapabilityProxyCpu({
+			env: {
+				BUNDLE_ARTIFACTS_KV: kv,
+				USER_METER: meter.namespace,
+				USAGE_EVENTS: dataset,
+			},
+			orgId: 'org-one',
+			route: 'capability_proxy_call',
+			event: { cpuTime, wallTime: cpuTime + 5, outcome: 'ok' },
+		})
+	}
+
+	const first = record(0, 5_000)
+	try {
+		await started.promise
+		// The meter's two seconds have elapsed, but this write is pending.
+		await record(2_500, 1)
+	} finally {
+		release.resolve()
+		await first
+	}
+	await record(2_600, 1) // Local cooldown after a successful write.
+	resetCapabilityProxyCpuBudgetIsolateState()
+	await record(2_700, 1) // A fresh isolate can update KV immediately.
+
+	expect(put).toHaveBeenCalledTimes(2)
+	expect(requests).toEqual([true, false, false, true])
+	expect(points).toHaveLength(4)
+	expect(window.check({ nowMs: t + 2_700 }).cpuMsInWindow).toBe(5_003)
+})
