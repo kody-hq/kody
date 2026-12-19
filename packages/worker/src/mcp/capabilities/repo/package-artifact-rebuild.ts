@@ -849,7 +849,8 @@ async function persistUploadedBuildInBatches(input: {
 	} finally {
 		await runner.discard(staged.stagingKey)
 	}
-	const firstFailure = failed[0]
+	const firstFailure =
+		failed.find(({ error }) => !isUserCodeError(error)) ?? failed[0]
 	if (firstFailure) {
 		// One cause, as the publisher sees it: a rejected upload, an isolate
 		// limit naming the batch, or a storage failure. The build stays

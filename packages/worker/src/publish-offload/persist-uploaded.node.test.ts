@@ -1,4 +1,5 @@
 import type * as VerifyModule from './verify.ts'
+import type * as LinkDependenciesModule from './link-dependencies.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	publishOffloadLimits,
@@ -76,18 +77,21 @@ const persistTargets = vi.hoisted(() =>
 vi.mock('#worker/package-runtime/published-bundle-artifact-persist.ts', () => ({
 	persistPublishedPackageArtifactTargets: persistTargets,
 }))
-vi.mock('#worker/package-runtime/module-graph-workspace.ts', () => ({
-	resolveKodyDependenciesForEntryPoint: vi.fn(async () => []),
-}))
-vi.mock('./link-dependencies.ts', () => ({
-	collectLinkedPackageImports: vi.fn(async () => new Map()),
+vi.mock('./link-dependencies.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof LinkDependenciesModule>()),
 	linkUploadedPackageImports: vi.fn(),
 }))
 
 const { persistUploadedPublishBuildTargets } =
 	await import('./persist-uploaded.ts')
 
-function persist(bucket: unknown) {
+function persist(
+	bucket: unknown,
+	options?: Pick<
+		Parameters<typeof persistUploadedPublishBuildTargets>[0],
+		'sourceFiles' | 'targets' | 'source'
+	>,
+) {
 	return persistUploadedPublishBuildTargets({
 		env: { APP_DB: {}, REPO_SESSION_BLOBS: bucket } as never,
 		buildId: 'pb_1',
@@ -104,8 +108,113 @@ function persist(bucket: unknown) {
 				entryPoint: 'src/client.ts',
 			} as never,
 		],
+		...options,
 	})
 }
+
+test.each([
+	[
+		'kody:@example/demo/missing',
+		'Package "demo" does not define export "./missing".',
+	],
+	['kody:@example', 'Unsupported Kody package specifier "kody:@example".'],
+])(
+	'an uploaded build rejects an invalid source import %s',
+	async (specifier, message) => {
+		const get = vi.fn()
+		const target = {
+			kind: 'module',
+			bundleKind: 'module',
+			entryPoint: 'src/main.ts',
+		} as const
+		state.document = documentWith({ ...jsonModuleTarget, ...target })
+		await expect(
+			persist(
+				{ get },
+				{
+					sourceFiles: {
+						'package.json': JSON.stringify({
+							name: '@example/demo',
+							exports: { '.': './src/main.ts' },
+							kody: { id: 'demo', description: 'Example package' },
+						}),
+						'src/main.ts': `export { default } from "${specifier}"`,
+					},
+					targets: [target],
+				},
+			),
+		).resolves.toEqual({
+			ok: false,
+			message: `Publish build rejected: ${message}`,
+		})
+		expect(finished).toHaveBeenCalledWith(
+			expect.objectContaining({ buildId: 'pb_1', status: 'rejected', message }),
+		)
+		expect(get).not.toHaveBeenCalled()
+	},
+)
+
+test('an R2 failure during uploaded build persistence does not reject the upload', async () => {
+	const error = new Error('R2 unavailable')
+	await expect(persist({ get: vi.fn().mockRejectedValue(error) })).rejects.toBe(
+		error,
+	)
+	expect(finished).not.toHaveBeenCalled()
+})
+
+test('uploaded persistence resolves self-imports from the nested staged manifest', async () => {
+	const { createHash } = await import('node:crypto')
+	const { linkUploadedPackageImports } = await import('./link-dependencies.ts')
+	const link = vi.mocked(linkUploadedPackageImports)
+	link.mockResolvedValueOnce({
+		modules: { 'data.json': { json: {} } },
+		publishedArtifactDependencies: [],
+		credentialImports: [],
+		linkedBytes: 0,
+	})
+	const target = {
+		kind: 'module',
+		bundleKind: 'module',
+		entryPoint: 'src/main.ts',
+	} as const
+	const tagged = new TextEncoder().encode('json\0{}')
+	const sha = createHash('sha256').update(tagged).digest('hex')
+	state.document = documentWith({
+		...jsonModuleTarget,
+		...target,
+		modules: {
+			'data.json': { sha256: sha, size: tagged.byteLength, chunks: [sha] },
+		},
+	})
+	const manifestPath = 'packages/demo/package.json'
+	const manifest = {
+		name: '@example/demo',
+		exports: { '.': './src/main.ts' },
+		kody: { id: 'demo', description: 'Example package' },
+	}
+	await expect(
+		persist(
+			{ get: async () => ({ arrayBuffer: async () => tagged.slice().buffer }) },
+			{
+				source: { id: 'src_1', manifest_path: manifestPath } as never,
+				sourceFiles: {
+					'package.json': JSON.stringify(manifest),
+					[manifestPath]: JSON.stringify({
+						...manifest,
+						exports: { ...manifest.exports, './new': './src/new.ts' },
+					}),
+					'src/main.ts': 'export { default } from "kody:@example/demo/new"',
+					'src/new.ts': 'export default 42',
+				},
+				targets: [target],
+			},
+		),
+	).resolves.toEqual({ ok: true, results: [] })
+	expect(link).toHaveBeenLastCalledWith(
+		expect.objectContaining({ linkedImports: new Map() }),
+	)
+	expect(finished).not.toHaveBeenCalled()
+})
 
 test('an uploaded JSON module that is not valid JSON rejects the build instead of throwing', async () => {
 	const bytes = new TextEncoder().encode('json\0{"broken":')

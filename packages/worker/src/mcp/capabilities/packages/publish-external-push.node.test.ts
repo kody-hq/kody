@@ -1461,6 +1461,32 @@ test.each(['normal', 'approved', 'approved with legacy org requester'])(
 			expect(error.message).not.toContain('--build local')
 			return true
 		})
+
+		const message =
+			'Publish build rejected: Package "library" does not define export "./missing".'
+		mockModule.runIsolatedUploadedBuildPersist.mockResolvedValueOnce({
+			ok: false,
+			message,
+			results: uploadedTargets.map((target) => ({
+				ok: false,
+				message,
+				callerFailure: true,
+				target,
+			})),
+		})
+		await expect(
+			publishExternalPushCapability.handler(
+				{
+					package_id: 'package-1',
+					baseline_published_commit: 'commit-old',
+					publish_build_id: 'pb_demo',
+				},
+				ctx,
+			),
+		).resolves.toMatchObject({
+			status: 'checks_failed',
+			failed_checks: [{ kind: 'bundle', ok: false, message }],
+		})
 	},
 )
 

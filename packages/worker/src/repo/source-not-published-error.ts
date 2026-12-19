@@ -1,5 +1,7 @@
+import { UserCodeError } from '#worker/user-code-error.ts'
+
 /** The source has commits on Artifacts but none was ever published. */
-export class PackageSourceNotPublishedError extends Error {
+export class PackageSourceNotPublishedError extends UserCodeError {
 	readonly sourceId: string
 	constructor(sourceId: string) {
 		super(`Source "${sourceId}" has no published commit.`)

@@ -85,6 +85,28 @@ const wake = createLoadedPackage({
 	},
 })
 
+test('a self-import resolves a newly added export from staged source, not a saved package', async () => {
+	const stagedManifest = JSON.stringify({
+		name: '@example/demo',
+		exports: { '.': './src/main.ts', './new': './src/new.ts' },
+		kody: { id: 'demo', description: 'Example package' },
+	})
+	await expect(
+		resolveKodyDependenciesForEntryPoint({
+			env: {} as Env,
+			baseUrl: 'https://kody.test',
+			userId: ownerIdFromStored('user-1'),
+			sourceFiles: {
+				'package.json': stagedManifest,
+				'src/main.ts': 'export { default } from "kody:@example/demo/new"',
+				'src/new.ts': 'export default 42',
+			},
+			entryPoint: 'src/main.ts',
+			loadedPackages: new Map(),
+		}),
+	).resolves.toEqual([])
+})
+
 test('every imported export of a dependency seeds the transitive walk', async () => {
 	const relay = createLoadedPackage({
 		kodyId: 'relay',

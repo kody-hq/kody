@@ -9,6 +9,10 @@ import {
 } from '#worker/credentials/credential-needs-closure.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	readRootPackage,
+	type StagedCredentialImport,
+} from '#worker/package-runtime/module-graph-workspace.ts'
 import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
 import { packageAppPrewarmFailureLabel } from '#worker/package-runtime/package-app-prewarm-protocol.ts'
 import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
@@ -122,7 +126,6 @@ import {
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { assetBuildDirectory } from '@kody-internal/shared/publish-assets.ts'
-import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
 import {
 	loadStagedTransferPackages,
 	StagedTransferPackageUnavailable,
@@ -4145,6 +4148,11 @@ class RepoSessionBase extends DurableObject<Env> {
 			buildKodyImportableModuleBundle,
 		} = await import('#worker/package-runtime/module-graph.ts')
 		const prepareCache = input.prepareCache ?? new Map()
+		const rootManifest = readRootPackage(
+			input.sourceFiles,
+			undefined,
+			input.source.manifest_path,
+		)?.manifest
 		return await persistPublishedPackageArtifactTarget({
 			env: this.env,
 			userId: input.userId,
@@ -4157,6 +4165,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
+					rootManifest,
 					entryPoint,
 					rootPackageId: input.savedPackage.id,
 					cacheKey: null,
@@ -4166,6 +4175,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				await buildKodyAppClientBundle({
 					env: this.env,
 					sourceFiles: input.sourceFiles,
+					rootManifest,
 					entryPoint,
 				}),
 			buildModuleBundle: async ({ entryPoint }) =>
@@ -4174,6 +4184,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
+					rootManifest,
 					entryPoint,
 					rootPackageId: input.savedPackage.id,
 					prepareCache,
@@ -4184,6 +4195,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
+					rootManifest,
 					entryPoint,
 					rootPackageId: input.savedPackage.id,
 					prepareCache,
@@ -4200,6 +4212,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		userId: OwnerId
 		baseUrl: string
 		sourceFiles: Record<string, string>
+		manifestPath?: string
 		rootPackageId?: string
 		prepareCache: PreparedKodyGraphCache
 		onCredentialSourceFallback?: (
@@ -4217,11 +4230,16 @@ class RepoSessionBase extends DurableObject<Env> {
 			buildKodyModuleBundle,
 			buildKodyImportableModuleBundle,
 		} = await import('#worker/package-runtime/module-graph.ts')
+		const rootManifest = input.manifestPath
+			? readRootPackage(input.sourceFiles, undefined, input.manifestPath)
+					?.manifest
+			: undefined
 		const shared = {
 			env: this.env,
 			baseUrl: input.baseUrl,
 			userId: input.userId,
 			sourceFiles: input.sourceFiles,
+			rootManifest,
 			...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
 			prepareCache: input.prepareCache,
 			onResolvedDependencies: input.onResolvedDependencies,
@@ -4236,6 +4254,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				await buildKodyAppClientBundle({
 					env: this.env,
 					sourceFiles: input.sourceFiles,
+					rootManifest,
 					entryPoint,
 				}),
 			buildModuleBundle: async ({ entryPoint }) =>
@@ -4523,6 +4542,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			userId: input.userId,
 			baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 			sourceFiles: input.sourceFiles,
+			manifestPath: input.source.manifest_path,
 			rootPackageId: input.savedPackage.id,
 			prepareCache: input.prepareCache ?? new Map(),
 		})

@@ -19,6 +19,7 @@ import {
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
+import { isUserCodeError } from '#worker/user-code-error.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import {
 	parseJsonText,
@@ -448,6 +449,7 @@ export async function persistUploadedPublishBuildTargets(input: {
 									userId: input.userId,
 									sourceFiles: input.sourceFiles,
 									entryPoint: target.entryPoint,
+									manifestPath: input.source.manifest_path,
 									importNodesCache,
 									loadedPackages,
 								}),
@@ -459,6 +461,7 @@ export async function persistUploadedPublishBuildTargets(input: {
 					: await collectLinkedPackageImports({
 							sourceFiles: input.sourceFiles,
 							entryPoint: target.entryPoint,
+							manifestPath: input.source.manifest_path,
 							importNodesCache,
 						})
 			const modules = await readTargetModules({
@@ -526,7 +529,10 @@ export async function persistUploadedPublishBuildTargets(input: {
 		log('write-artifacts')
 		return { ok: true, results }
 	} catch (error) {
-		if (error instanceof PublishBuildVerificationError) {
+		if (
+			error instanceof Error &&
+			(error instanceof PublishBuildVerificationError || isUserCodeError(error))
+		) {
 			return await rejectUpload({
 				db: input.env.APP_DB,
 				buildId: input.buildId,

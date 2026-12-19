@@ -48,9 +48,14 @@ import { workerLoaderModulesByteSize } from './module-hashes.ts'
 export async function collectLinkedPackageImports(input: {
 	sourceFiles: Record<string, string>
 	entryPoint: string
+	manifestPath?: string
 	importNodesCache?: ModuleImportNodesCache
 }) {
-	const rootPackage = readRootPackage(input.sourceFiles)
+	const rootPackage = readRootPackage(
+		input.sourceFiles,
+		undefined,
+		input.manifestPath,
+	)
 	const entryPoint =
 		resolveWorkspaceSourceFilePath({
 			files: input.sourceFiles,

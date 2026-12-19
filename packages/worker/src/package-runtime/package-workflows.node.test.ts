@@ -893,6 +893,23 @@ test('a durable publish refused by its checks fails once off Sentry', async () =
 	)
 })
 
+test('a missing export in an uploaded build is a non-retryable owner outcome', async () => {
+	runRecordMocks.resetProjections()
+	const message =
+		'Publish build rejected: Package "library" does not define export "./missing".'
+	const result = await failDurablePublish('publish-missing-export', {
+		result: {
+			status: 'checks_failed',
+			failed_checks: [{ kind: 'bundle', ok: false, message }],
+		},
+	})
+	expect(result.failure).toBeInstanceOf(NonRetryableError)
+	expect(isMcpCallerError(result.failure)).toBe(true)
+	expect(sentryEventFor(result.failure)).toBeNull()
+	expect(result.attempts).toBe(1)
+	expect(result.run?.lastError).toContain(message)
+})
+
 test('a durable publish refused by a check Kody itself failed still reaches Sentry', async () => {
 	runRecordMocks.resetProjections()
 	const result = await failDurablePublish('publish-checks-platform', {
@@ -923,6 +940,8 @@ test('an unrelated durable publish failure still reaches Sentry', async () => {
 		error: 'Artifacts fetch failed with status 500.',
 	})
 	expect(isMcpCallerError(result.failure)).toBe(false)
+	expect(result.failure).not.toBeInstanceOf(NonRetryableError)
+	expect(result.attempts).toBeGreaterThan(1)
 	expect(sentryEventFor(result.failure)).not.toBeNull()
 	expect(result.run?.lastError).toContain(
 		'Artifacts fetch failed with status 500.',
