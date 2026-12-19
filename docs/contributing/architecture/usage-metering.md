@@ -22,8 +22,8 @@ billing id**; for a personal org it equals the owner's stable user id (the
 historical key). Code still names it `userId`.
 
 **Actor attribution** (`actorUserId`, AE `blob10`) keeps member and automation
-budgets separate inside the shared org wallet. Hourly reconciliation uses the
-split before combining actors for `usage_attribution_daily`.
+budgets separate inside the shared org wallet. Hourly reconciliation takes the
+split from the same sample that produced the monthly debit totals.
 
 ## The event schema
 
@@ -460,21 +460,28 @@ includes apply across the account. Worker ids stay in UserMeter and AE
      otherwise no-ops with a debug log.
    - **Local-dev fallback:** without `USAGE_EVENTS`, `recordUsage` upserts
      `usage_rollups` per event.
+   - The current month's query groups billable events by UTC day, member and
+     automation source before summing them into monthly totals. For meters with
+     prior debit progress it also keeps UTC hours in memory. Above 200 org and
+     meter pairs it groups all billable events by hour to bound SQL size.
+     Neither the member split nor the hour goes in the lane logs.
 
    Rollups are the cheap month-to-date read: one lookup per user, metric and
    month.
 
+   Budget reconciliation walks the shared include once per meter and matches the
+   ledger's paid intervals. On days mixing paid and forgiven overage it uses the
+   hourly split. Within each bucket, actors share spend in proportion to sampled
+   usage. A revised sample can fall short of a prior paid interval. Discard that
+   meter's partial weights. Complete meters can raise UserMeter counters to a
+   known minimum until a complete replay replaces all counters.
+
 3. **D1 `usage_attribution_daily`** (`/@<slug>/-/usage` breakdown): daily units
-   per billing id, package and meter. Production groups the weighted feed by
-   member and automation source too. For meters with prior debit progress the
-   same query retains UTC hours in memory. Above 200 org and meter pairs it
-   groups all pairs by hour to bound the SQL size. Reconciliation walks the
-   org's include once per meter, matches the ledger's paid intervals and uses
-   the hourly split only on days that mix paid and forgiven overage. Within each
-   bucket, actors share the spend in proportion to their sampled usage. D1 still
-   gets one daily row per package and meter. Mixed package rows have no single
-   actor. If the read fails, the next successful sweep rebuilds the shares and
-   replaces month-to-date UserMeter counters from committed debits. Local dev
+   per billing id, package and meter. Mixed package rows have no single actor.
+   Production reads package and visitor usage independently. If publisher-paid
+   visitor units exceed the package sample, divide the package's credits among
+   them proportionally. Otherwise leave non-app usage with the package. Visits
+   billed to a different org receive none of the publisher's credits. Local dev
    reads its daily D1 upserts.
 
 4. **D1 `usage_connection_daily`** (Agents page): daily units per billing id,

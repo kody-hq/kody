@@ -6,7 +6,6 @@
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { connectionUsageRetentionDays } from '#worker/usage/connection-usage-rollup.ts'
 import { createDailyCreditCost } from '#universal/credits.ts'
-import type { BudgetSpendAttributionDailyUnit } from '#universal/budget-spend-attribution.ts'
 import { computeOverageWarningResourceLabels } from '#universal/compute-overage.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
@@ -15,7 +14,6 @@ import {
 	creditAttributionMeters,
 	creditAttributionMeterFromComputeResource,
 	creditAttributionMeterFromRollup,
-	creditAttributionUsageEventTypes,
 	normalizeCreditAttributionAutomationSource,
 	type CreditAttributionBreakdown,
 	type CreditAttributionDailyUnit,
@@ -25,7 +23,7 @@ import {
 import type { AccountUsageComputeOverage } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
 import {
-	customerCpuSql,
+	billableEventsSql,
 	usageRollupMetricSql,
 	filterLiveUsageRows,
 	queryAnalyticsEngineSql,
@@ -65,12 +63,6 @@ ON CONFLICT (
 WHERE units IS NOT excluded.units
 `.trim()
 
-const billableEventsSql = creditAttributionUsageEventTypes
-	.map((type) =>
-		type === 'dynamic_worker_cpu' ? `(${customerCpuSql})` : `blob2 = '${type}'`,
-	)
-	.join(' OR ')
-
 // CPU uses measured milliseconds, never tail deliveries or wall time. Keep
 // every if() branch a Float for Analytics Engine.
 const attributionUnitsSql = `sum(
@@ -79,49 +71,13 @@ const attributionUnitsSql = `sum(
 	) * _sample_interval
 )`
 
-// A debit starts at the previous progress for its meter. Only those
-// org/meter pairs can have a paid interval after forgiven usage in this
-// snapshot. Retain the hourly split in the same weighted AE query, without
-// adding a D1 row per actor, hour or payment. Bound the SQL text even if
-// the number of past-include wallets grows beyond the inline list.
-const maxHourlyBudgetPairs = 200
-
-type BudgetProgress = { user_id: string; meter: string }
-
-function budgetHourSql(progress: ReadonlyArray<BudgetProgress>) {
-	if (progress.length > maxHourlyBudgetPairs) return 'toHour(timestamp)'
-	const conditions: Array<string> = []
-	for (const meter of creditAttributionMeters) {
-		const owners = progress
-			.filter((row) => row.meter === meter)
-			.map((row) => row.user_id)
-		if (!owners.length) continue
-		if (owners.some((id) => !/^[A-Za-z0-9:._-]{1,128}$/.test(id)))
-			return 'toHour(timestamp)'
-		const event =
-			meter === 'unique_worker_days'
-				? 'dynamic_worker_day'
-				: meter === 'customer_code_cpu_ms'
-					? 'dynamic_worker_cpu'
-					: meter
-		conditions.push(
-			`(blob2 = '${event}' AND blob1 IN (${owners.map((id) => `'${id}'`).join(', ')}))`,
-		)
-	}
-	return conditions.length
-		? `if(${conditions.join(' OR ')}, toHour(timestamp), 0)`
-		: '0'
-}
-
 /**
- * Group by both package and budget subject. Several members and automations
- * can run the same package on one day. Selecting the latest actor would give
- * that actor the entire package's spend.
+ * Group by package and subject so a shared package never names its
+ * last caller as the sole actor.
  */
 export function buildCreditAttributionDailyQuery(
 	dataset: string,
 	bounds: { monthStart: string; nextMonthStart: string },
-	progress: ReadonlyArray<BudgetProgress> = [],
 ) {
 	return `
 SELECT
@@ -131,14 +87,12 @@ SELECT
 	${usageRollupMetricSql} AS event_type,
 	blob10 AS actor_user_id,
 	blob11 AS automation_source,
-	${budgetHourSql(progress)} AS budget_hour,
 	${attributionUnitsSql} AS units
 FROM ${dataset}
 WHERE timestamp >= toDateTime('${bounds.monthStart}')
 	AND timestamp < toDateTime('${bounds.nextMonthStart}')
 	AND (${billableEventsSql})
-GROUP BY user_id, day, package_id, event_type, actor_user_id, automation_source, budget_hour
-ORDER BY user_id, day, event_type, budget_hour, actor_user_id, automation_source
+GROUP BY user_id, day, package_id, event_type, actor_user_id, automation_source
 FORMAT JSON
 `.trim()
 }
@@ -195,7 +149,6 @@ type AttributionAnalyticsRow = {
 	event_type: string
 	actor_user_id?: string | null
 	automation_source?: string | null
-	budget_hour?: number | string
 	units: number | string
 }
 
@@ -270,7 +223,6 @@ export async function aggregateCreditAttributionDaily(
 	| {
 			skipped: false
 			upserted: number
-			budgetUnitsByOrg: Map<string, Array<BudgetSpendAttributionDailyUnit>>
 	  }
 > {
 	const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim()
@@ -283,24 +235,12 @@ export async function aggregateCreditAttributionDaily(
 	const dataset = resolveUsageEventsDataset(env)
 	const bounds = utcMonthBounds(now)
 	const month = utcMonthKey(now)
-	const progress = await runD1WithRetry(() =>
-		env.APP_DB.prepare(
-			`SELECT user_id, meter FROM credit_debit_progress
-			 WHERE month = ? AND accounted_units > 0 LIMIT ?`,
-		)
-			.bind(month, maxHourlyBudgetPairs + 1)
-			.all<BudgetProgress>(),
-	)
 	const [analyticsRows, visitorAnalyticsRows] = await Promise.all([
 		queryAnalyticsEngineSql<AttributionAnalyticsRow>({
 			accountId,
 			apiToken,
 			baseUrl,
-			query: buildCreditAttributionDailyQuery(
-				dataset,
-				bounds,
-				progress.results,
-			),
+			query: buildCreditAttributionDailyQuery(dataset, bounds),
 		}),
 		queryAnalyticsEngineSql<VisitorAttributionAnalyticsRow>({
 			accountId,
@@ -317,9 +257,8 @@ export async function aggregateCreditAttributionDaily(
 		filterLiveUsageRows(env.APP_DB, visitorAnalyticsRows),
 	])
 	const updatedAt = now.toISOString()
-	// Project the same weighted feed twice. D1 keeps its existing per-package
-	// key. The current sweep gets per-subject units, summed across packages,
-	// before that key loses the identities. Neither projection is incremental.
+	// Keep one row per package and mark mixed subjects explicitly. The
+	// budget gate uses the monthly debit query's subject split instead.
 	const packages = new Map<
 		string,
 		{
@@ -331,10 +270,6 @@ export async function aggregateCreditAttributionDaily(
 			actorUserId: string | null
 			automationSource: string | null
 		}
-	>()
-	const budgetUnitsByOrg = new Map<
-		string,
-		Array<BudgetSpendAttributionDailyUnit>
 	>()
 	for (const row of liveRows) {
 		const meter = creditAttributionMeterFromRollup(row.event_type)
@@ -375,24 +310,6 @@ export async function aggregateCreditAttributionDaily(
 				automationSource: source,
 			})
 		}
-		// SQL orders the packages of each subject together.
-		const budget = budgetUnitsByOrg.get(row.user_id) ?? []
-		const last = budget.at(-1)
-		const hour = Number(row.budget_hour ?? 0)
-		const automationSource = source ?? ''
-		if (
-			last &&
-			last.day === day &&
-			last.hour === hour &&
-			last.meter === meter &&
-			last.actorUserId === actorUserId &&
-			last.automationSource === automationSource
-		) {
-			last.units += units
-		} else {
-			budget.push({ day, hour, meter, actorUserId, automationSource, units })
-		}
-		budgetUnitsByOrg.set(row.user_id, budget)
 	}
 	const upserted = await writeUsageRows(
 		env.APP_DB,
@@ -476,7 +393,6 @@ export async function aggregateCreditAttributionDaily(
 	return {
 		skipped: false,
 		upserted: upserted + visitorUpserted,
-		budgetUnitsByOrg,
 	}
 }
 
@@ -779,6 +695,18 @@ export async function loadPackageAppVisitorAttribution(input: {
 		}
 	}
 
+	// Visitor and package samples can disagree. Divide the available
+	// credits among all publisher-paid visits if they exceed the package
+	// sample. Otherwise leave the non-app fraction with the package.
+	const publisherVisitUnits = new Map<string, number>()
+	for (const row of rows) {
+		if (row.billed_org_id?.trim()) continue
+		const key = `${row.package_id}\0${row.day}\0${row.meter}`
+		publisherVisitUnits.set(
+			key,
+			(publisherVisitUnits.get(key) ?? 0) + Number(row.units),
+		)
+	}
 	const coveredUnits = new Map<string, number>()
 	const visitorsByPackage = new Map<
 		string,
@@ -822,19 +750,19 @@ export async function loadPackageAppVisitorAttribution(input: {
 		}
 		visitor.units.set(meter, (visitor.units.get(meter) ?? 0) + units)
 		// Difference the cumulative shares so fractional microdollars carry
-		// across visitors. A package can also run outside the app, so leave
-		// that fraction unallocated. Independent sampling can overcount visits.
+		// across visitors.
 		const key = `${row.package_id}\0${row.day}\0${meter}`
-		const packageUnits = dailyPackageUnits.get(key) ?? 0
+		const denominator = Math.max(
+			dailyPackageUnits.get(key) ?? 0,
+			publisherVisitUnits.get(key) ?? 0,
+		)
 		const packageCredits = packageDayCredits.get(key) ?? 0
 		const from = coveredUnits.get(key) ?? 0
-		const next = Math.min(packageUnits, from + units)
+		const next = from + units
 		coveredUnits.set(key, next)
 		const visitorCredits =
-			packageUnits > 0
-				? Math.floor((packageCredits * next) / packageUnits) -
-					Math.floor((packageCredits * from) / packageUnits)
-				: 0
+			Math.floor((packageCredits * next) / denominator) -
+			Math.floor((packageCredits * from) / denominator)
 		visitor.credits.set(
 			meter,
 			(visitor.credits.get(meter) ?? 0) + visitorCredits,

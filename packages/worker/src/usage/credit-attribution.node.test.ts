@@ -776,7 +776,7 @@ test('both daily attribution queries select only customer traces and price their
 	}
 })
 
-test('one package rollup preserves individual CPU shares for the hourly budget sync', async () => {
+test('a shared package never names its last actor as the sole CPU user', async () => {
 	const { sqlite, db } = createMigratedDb()
 	sqlite
 		.prepare(
@@ -826,33 +826,7 @@ test('one package rollup preserves individual CPU shares for the hourly budget s
 			automation_source: null,
 		},
 	])
-	if (result.skipped) throw new Error('expected attribution')
-	expect(result.budgetUnitsByOrg.get('team')).toEqual([
-		{
-			day: base.day,
-			hour: 0,
-			meter: base.event_type,
-			actorUserId: 'alice',
-			automationSource: '',
-			units: 100,
-		},
-		{
-			day: base.day,
-			hour: 0,
-			meter: base.event_type,
-			actorUserId: 'bob',
-			automationSource: '',
-			units: 50,
-		},
-		{
-			day: base.day,
-			hour: 0,
-			meter: base.event_type,
-			actorUserId: '',
-			automationSource: 'event',
-			units: 60,
-		},
-	])
+	expect(result).toEqual({ skipped: false, upserted: 2 })
 })
 
 test('visitor shares carry microdollar remainders and leave externally billed and non-app CPU alone', async () => {
@@ -881,79 +855,28 @@ test('visitor shares carry microdollar remainders and leave externally billed an
 	expect(await load(100)).toBe(1)
 })
 
-test('past-include hours stay separate for budget replay and combine into one daily package row', async () => {
+test('visitor shares stay proportional when publisher-billed visits exceed the package sample', async () => {
 	const { sqlite, db } = createMigratedDb()
-	sqlite
-		.prepare(
-			"INSERT INTO orgs (id,slug,plan,created_at,updated_at) VALUES ('team','team','pro',?,?)",
-		)
-		.run(now.toISOString(), now.toISOString())
-	sqlite
-		.prepare(`INSERT INTO credit_debit_progress(user_id,month,meter,accounted_units,updated_at)
-		VALUES ('team','2026-10','customer_code_cpu_ms',1000000,?), ('other','2026-10','durable_object_rows_read',0,?), ('old','2026-09','unique_worker_days',10,?)`)
-		.run(now.toISOString(), now.toISOString(), now.toISOString())
-	const base = {
-		user_id: 'team',
-		day: '2026-10-15',
-		package_id: 'shared',
-		event_type: 'customer_code_cpu_ms',
-		actor_user_id: 'bob',
-	}
-	queryAnalyticsEngineSql
-		.mockClear()
-		.mockResolvedValueOnce([
-			{ ...base, budget_hour: 7, units: 1_000_000 },
-			{ ...base, budget_hour: 9, units: 100 },
-			{ ...base, budget_hour: 9, package_id: 'other', units: 50 },
-		])
-		.mockResolvedValueOnce([])
-	const result = await aggregateCreditAttributionDaily(
-		{
-			APP_DB: db,
-			USAGE_EVENTS: {} as AnalyticsEngineDataset,
-			CLOUDFLARE_ACCOUNT_ID: 'account',
-			CLOUDFLARE_API_TOKEN: 'fixture',
-		},
-		now,
-	)
-	if (result.skipped) throw new Error('expected attribution')
-	expect(queryAnalyticsEngineSql).toHaveBeenCalledTimes(2)
-	const sql = queryAnalyticsEngineSql.mock.calls[0]![0].query
-	expect(sql).toContain(
-		"if((blob2 = 'dynamic_worker_cpu' AND blob1 IN ('team')), toHour(timestamp), 0) AS budget_hour",
-	)
-	expect(sql).toContain(
-		'GROUP BY user_id, day, package_id, event_type, actor_user_id, automation_source, budget_hour',
-	)
-	expect(result.budgetUnitsByOrg.get('team')).toMatchObject([
-		{ hour: 7, actorUserId: 'bob', units: 1_000_000 },
-		{ hour: 9, actorUserId: 'bob', units: 150 },
-	])
-	expect(
-		sqlite
-			.prepare(
-				"SELECT units,actor_user_id FROM usage_attribution_daily WHERE package_id='shared'",
-			)
-			.all(),
-	).toEqual([{ units: 1_000_100, actor_user_id: 'bob' }])
-})
-
-test('hourly split never interpolates unexpected ids or builds unbounded Analytics SQL', () => {
-	const bounds = {
-		monthStart: '2026-10-01 00:00:00',
-		nextMonthStart: '2026-11-01 00:00:00',
-	}
 	const meter = 'customer_code_cpu_ms'
-	for (const progress of [
-		[{ meter, user_id: "bad'quote" }],
-		Array.from({ length: 201 }, (_, i) => ({ meter, user_id: 'account-' + i })),
-	]) {
-		const sql = buildCreditAttributionDailyQuery(
-			'kody_usage_events',
-			bounds,
-			progress,
-		)
-		expect(sql).toContain('toHour(timestamp) AS budget_hour')
-		expect(sql).not.toContain('blob1 IN')
-	}
+	const day = '2026-10-15'
+	const insert =
+		sqlite.prepare(`INSERT INTO package_app_visitor_attribution_daily
+		(user_id, day, package_id, visitor_user_id, meter, units, billed_org_id)
+		VALUES ('team',?,'shared',?,?,?,?)`)
+	for (const id of ['bob', 'alice']) insert.run(day, id, meter, 1_000_000, '')
+	insert.run(day, 'outside', meter, 4_000_000, 'external')
+	const visitors = await loadPackageAppVisitorAttribution({
+		db,
+		stableUserId: 'team',
+		month: '2026-10',
+		dailyUnits: [{ day, packageId: 'shared', meter, units: 1_000_000 }],
+		includes: [{ meter, include: 0 }],
+	})
+	const rows = visitors.get('shared')!.rows
+	expect(rows.find((row) => row.billedToVisitorOrg)?.creditsMicroUsd).toBe(0)
+	expect(
+		rows
+			.filter((row) => !row.billedToVisitorOrg)
+			.map((row) => row.creditsMicroUsd),
+	).toEqual([20_000, 20_000])
 })

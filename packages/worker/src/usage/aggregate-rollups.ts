@@ -22,6 +22,16 @@ import {
 	coalescedCountUsageEventTypes,
 	customerCpuSurfaces,
 } from '#universal/usage-event-types.ts'
+import {
+	creditAttributionMeterFromRollup,
+	creditAttributionMeters,
+	creditAttributionUsageEventTypes,
+	normalizeCreditAttributionAutomationSource,
+} from '#universal/credit-attribution.ts'
+import type {
+	BudgetSpendAttributionDailyUnit,
+	BudgetUnitsByOrg,
+} from '#universal/budget-spend-attribution.ts'
 import { writeUsageRows } from './write-usage-rows.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { listSystemInboundUsageRows } from '#worker/email/system-inbound-delivery-store.ts'
@@ -56,13 +66,14 @@ export type UsageAggregationEnv = {
 }
 
 export type UsageAggregationResult =
-	| { skipped: true; reason: string }
+	| { skipped: true; reason: string; budgetUnitsByOrg?: BudgetUnitsByOrg }
 	| {
 			skipped: false
 			month: string
 			upsertedRows: number
 			deletedRows: number
 			users: number
+			budgetUnitsByOrg: BudgetUnitsByOrg
 	  }
 
 /**
@@ -231,6 +242,45 @@ function utcMonthBounds(now: Date) {
 export const customerCpuSql = `blob2 = 'dynamic_worker_cpu' AND blob6 IN (${customerCpuSurfaces.map((source) => `'${source}'`).join(', ')})`
 export const usageRollupMetricSql = `if(${customerCpuSql}, 'customer_code_cpu_ms', blob2)`
 
+export const billableEventsSql = creditAttributionUsageEventTypes
+	.map((type) =>
+		type === 'dynamic_worker_cpu' ? `(${customerCpuSql})` : `blob2 = '${type}'`,
+	)
+	.join(' OR ')
+
+// A debit starts at the previous progress for its meter. Only those
+// org/meter pairs can have a paid interval after forgiven usage in this
+// snapshot. Retain the hourly split in the same weighted AE query, without
+// adding a D1 row per actor, hour or payment. Bound the SQL text even if
+// the number of past-include wallets grows beyond the inline list.
+const maxHourlyBudgetPairs = 200
+
+type BudgetProgress = { user_id: string; meter: string }
+
+function budgetHourSql(progress: ReadonlyArray<BudgetProgress>) {
+	const allHours = `if(${billableEventsSql}, toHour(timestamp), 0)`
+	if (progress.length > maxHourlyBudgetPairs) return allHours
+	const conditions: Array<string> = []
+	for (const meter of creditAttributionMeters) {
+		const owners = progress
+			.filter((row) => row.meter === meter)
+			.map((row) => row.user_id)
+		if (!owners.length) continue
+		if (owners.some((id) => !/^[A-Za-z0-9:._-]{1,128}$/.test(id)))
+			return allHours
+		const event =
+			meter === 'customer_code_cpu_ms'
+				? customerCpuSql
+				: `blob2 = '${meter === 'unique_worker_days' ? 'dynamic_worker_day' : meter}'`
+		conditions.push(
+			`(${event} AND blob1 IN (${owners.map((id) => `'${id}'`).join(', ')}))`,
+		)
+	}
+	return conditions.length
+		? `if(${conditions.join(' OR ')}, toHour(timestamp), 0)`
+		: '0'
+}
+
 /**
  * Analytics Engine samples data under load, so every aggregate must weight
  * by `_sample_interval`: counts are `sum(_sample_interval)` and value sums
@@ -241,21 +291,30 @@ export const usageRollupMetricSql = `if(${customerCpuSql}, 'customer_code_cpu_ms
  * the rollup `user_id` for personal orgs). Actor and automation attribution
  * live in `blob10` and `blob11` when present.
  *
- * Every `if()` branch must be a Float: Analytics Engine rejects the whole
- * query (HTTP 422) when one branch is `doubleN` and the other an Integer
- * literal, so fallbacks are written `1.0` / `0.0`, never `1` / `0`.
+ * For `doubleN`, both `if()` branches must be floats. Analytics Engine
+ * rejects an integer fallback (HTTP 422). Day and hour use integer branches.
  */
 export function buildMonthToDateAggregateQuery(
 	dataset: string,
 	bounds: { monthStart: string; nextMonthStart: string },
+	progress?: ReadonlyArray<BudgetProgress>,
 ) {
+	// Only the live budget month needs member shares. Group non-billable
+	// events once per org and metric, even on the full-hour fallback.
+	const subjects = progress
+		? `
+	if(${billableEventsSql}, toDayOfMonth(timestamp), 0) AS budget_day,
+	${budgetHourSql(progress)} AS budget_hour,
+	if(${billableEventsSql}, blob10, '') AS actor_user_id,
+	if(${billableEventsSql}, blob11, '') AS automation_source,`
+		: ''
 	const coalescedMetrics = `blob2 IN (${coalescedCountUsageEventTypes
 		.map((eventType) => `'${eventType}'`)
 		.join(', ')})`
 	return `
 SELECT
 	blob1 AS user_id,
-	${usageRollupMetricSql} AS metric,
+	${usageRollupMetricSql} AS metric,${subjects}
 	sum(
 		if(${coalescedMetrics} AND double3 > 0, double3, 1.0) * _sample_interval
 	) AS event_count,
@@ -279,12 +338,16 @@ SELECT
 FROM ${dataset}
 WHERE timestamp >= toDateTime('${bounds.monthStart}')
 	AND timestamp < toDateTime('${bounds.nextMonthStart}')
-GROUP BY blob1, metric
+GROUP BY blob1, metric${progress ? ', budget_day, budget_hour, actor_user_id, automation_source\nORDER BY user_id, metric, budget_day, budget_hour, actor_user_id, automation_source' : ''}
 FORMAT JSON
 `.trim()
 }
 
 type AnalyticsEngineSqlRow = {
+	budget_day?: number | string
+	budget_hour?: number | string
+	actor_user_id?: string | null
+	automation_source?: string | null
 	user_id: string
 	metric: string
 	month?: string
@@ -353,9 +416,13 @@ export async function queryAnalyticsEngineSql<
 	throw lastError ?? new Error('Analytics Engine SQL query failed')
 }
 
-function toCount(value: number | string) {
+function finiteValue(value: number | string | undefined) {
 	const parsed = Number(value)
-	return Number.isFinite(parsed) ? Math.round(parsed) : 0
+	return Number.isFinite(parsed) ? parsed : 0
+}
+
+function toCount(value: number | string | undefined) {
+	return Math.round(finiteValue(value))
 }
 
 /**
@@ -514,7 +581,11 @@ export async function aggregateUsageRollups(
 			'usage-rollup-aggregation-skipped',
 			'missing USAGE_EVENTS binding or Cloudflare REST credentials',
 		)
-		return { skipped: true, reason: 'missing-analytics-config' }
+		return {
+			skipped: true,
+			reason: 'missing-analytics-config',
+			budgetUnitsByOrg: env.USAGE_EVENTS ? new Map() : undefined,
+		}
 	}
 
 	const month = now.toISOString().slice(0, 'YYYY-MM'.length)
@@ -525,12 +596,24 @@ export async function aggregateUsageRollups(
 	const baseUrl =
 		env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com'
 	const dataset = resolveUsageEventsDataset(env)
+	const progress = await runD1WithRetry(() =>
+		env.APP_DB.prepare(
+			`SELECT user_id, meter FROM credit_debit_progress
+			 WHERE month = ? AND accounted_units > 0 LIMIT ?`,
+		)
+			.bind(month, maxHourlyBudgetPairs + 1)
+			.all<BudgetProgress>(),
+	)
 	const [currentAnalyticsRows, previousAnalyticsRows] = await Promise.all([
 		queryAnalyticsEngineSql({
 			accountId,
 			apiToken,
 			baseUrl,
-			query: buildMonthToDateAggregateQuery(dataset, utcMonthBounds(now)),
+			query: buildMonthToDateAggregateQuery(
+				dataset,
+				utcMonthBounds(now),
+				progress.results,
+			),
 		}),
 		queryAnalyticsEngineSql({
 			accountId,
@@ -568,35 +651,67 @@ export async function aggregateUsageRollups(
 		months: [month, priorMonth],
 	})
 	const liveEmailRows = await filterLiveUsageRows(env.APP_DB, emailRows)
+	// Derive the subject split and the debit totals from one sample.
+	// A separate attribution query can lag a debit or include newer work.
+	const budgetUnitsByOrg = new Map<
+		string,
+		Array<BudgetSpendAttributionDailyUnit>
+	>()
 	const mergedRows = new Map<string, AnalyticsEngineSqlRow>()
-	for (const row of [
+	const allRows: Array<AnalyticsEngineSqlRow> = [
 		...rows,
 		...liveEmailRows.filter(
 			(row) => row.month && analyticsMonthsWithRows.has(row.month),
 		),
-	]) {
+	]
+	for (const row of allRows) {
 		if (!row.user_id || !row.metric) continue
 		const rowMonth = row.month ?? month
 		const key = `${rowMonth}\n${rollupPairKey(row)}`
 		const existing = mergedRows.get(key)
-		mergedRows.set(key, {
+		const merged = {
 			user_id: row.user_id,
 			metric: row.metric,
 			month: rowMonth,
 			event_count:
-				toCount(existing?.event_count ?? 0) + toCount(row.event_count),
+				finiteValue(existing?.event_count) + finiteValue(row.event_count),
 			error_count:
-				toCount(existing?.error_count ?? 0) + toCount(row.error_count),
+				finiteValue(existing?.error_count) + finiteValue(row.error_count),
 			caught_count:
-				toCount(existing?.caught_count ?? 0) + toCount(row.caught_count ?? 0),
+				finiteValue(existing?.caught_count) + finiteValue(row.caught_count),
 			total_duration_ms:
-				toCount(existing?.total_duration_ms ?? 0) +
-				toCount(row.total_duration_ms),
+				finiteValue(existing?.total_duration_ms) +
+				finiteValue(row.total_duration_ms),
 			total_cpu_ms:
-				toCount(existing?.total_cpu_ms ?? 0) + toCount(row.total_cpu_ms),
+				finiteValue(existing?.total_cpu_ms) + finiteValue(row.total_cpu_ms),
 			total_bytes:
-				toCount(existing?.total_bytes ?? 0) + toCount(row.total_bytes),
+				finiteValue(existing?.total_bytes) + finiteValue(row.total_bytes),
+		}
+		mergedRows.set(key, merged)
+		if (rowMonth !== month) continue
+		const meter = creditAttributionMeterFromRollup(row.metric)
+		const day = Number(row.budget_day)
+		if (!meter || !Number.isInteger(day) || day < 1 || day > 31) continue
+		// Round the cumulative total, never individual subjects. This carries
+		// fractional CPU-ms across buckets without changing the org's bill.
+		const field =
+			meter === 'customer_code_cpu_ms' ? 'total_cpu_ms' : 'event_count'
+		const units = toCount(merged[field]) - toCount(existing?.[field])
+		if (units <= 0) continue
+		const automationSource =
+			normalizeCreditAttributionAutomationSource(row.automation_source) ?? ''
+		const budget = budgetUnitsByOrg.get(row.user_id) ?? []
+		budget.push({
+			day: month + '-' + String(day).padStart(2, '0'),
+			hour: Number(row.budget_hour ?? 0),
+			meter,
+			actorUserId: automationSource
+				? ''
+				: row.actor_user_id?.trim() || row.user_id,
+			automationSource,
+			units,
 		})
+		budgetUnitsByOrg.set(row.user_id, budget)
 	}
 	const presentRows = [...mergedRows.values()]
 	const upsertedRows = await writeUsageRows(env.APP_DB, presentRows, (row) =>
@@ -643,5 +758,5 @@ export async function aggregateUsageRollups(
 		users,
 	}
 	console.info('usage-rollup-aggregation', JSON.stringify(result))
-	return result
+	return { ...result, budgetUnitsByOrg }
 }

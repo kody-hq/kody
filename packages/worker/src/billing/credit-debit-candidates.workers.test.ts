@@ -335,7 +335,14 @@ test('CPU debits and replays use the member and automation budgets even for one 
 		],
 	])
 	const meter = userMeterRpc({ env, userId: ownerIdFromStored(id) })
-	for (const units of [budgetUnitsByOrg, new Map(), budgetUnitsByOrg]) {
+	const complete = budgetUnitsByOrg.get(id)!
+	const aliceOnly = new Map([[id, complete.slice(0, 2)]])
+	for (const units of [
+		budgetUnitsByOrg,
+		new Map(),
+		aliceOnly,
+		budgetUnitsByOrg,
+	]) {
 		await rewindDebitCursor()
 		await runCreditDebits({ env, now, budgetUnitsByOrg: units })
 		expect(await balance(id)).toBe(start - 40_000)
@@ -459,6 +466,29 @@ test('same-day top-ups leave forgiven CPU out of member and automation budgets o
 		budgetUnitsByOrg: new Map([[id, [days]]]),
 	})
 	expect(await meter.getBudgetSpend({ month })).toEqual(paid)
+	// With CPU still incomplete, verified worker-day spend can raise the
+	// other member's counter. The visible CPU subset must never absorb the
+	// automation debit. A later complete snapshot resumes absolute replay.
+	days.units += 1
+	await setRollup(id, days.units)
+	for (let i = 0; i < 2; i++) {
+		await rewindDebitCursor()
+		await runCreditDebits({
+			env,
+			now,
+			budgetUnitsByOrg: new Map([[id, [...units.slice(0, 3), days]]]),
+		})
+		expect(await meter.getBudgetSpend({ month })).toEqual({
+			...paid,
+			users: { alice: 40_000, 'worker-days': 8_000 },
+		})
+	}
+	days.actorUserId = 'corrected'
+	const restored = await settle()
+	expect(restored.users).toEqual({ alice: 40_000, corrected: 8_000 })
+	expect(restored.automationMicroUsd).toBe(20_000)
+	expect(await balance(id)).toBe(starting - 28_000)
+	expect(await debitCount(id)).toBe(4)
 	await expect(
 		checkUserMeterBudgetAndRecord({
 			env,

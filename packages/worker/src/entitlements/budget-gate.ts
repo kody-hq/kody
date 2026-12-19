@@ -313,6 +313,7 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 	const dailyUnits = input.dailyUnits ?? (await loadBudgetDailyUnits(input))
 	const users: Record<string, number> = {}
 	let automation = 0
+	let incomplete = false
 	for (const [meter, paid] of debits) {
 		const totalDebited = paid.reduce((sum, debit) => sum + debit.microUsd, 0)
 		const shares = buildBudgetSpendActorWeights({
@@ -323,14 +324,17 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 		})
 		const totalWeight = shares.reduce((sum, share) => sum + share.weight, 0)
 		if (totalWeight <= 0) {
-			// A partial hosted feed must not replace any member's counters.
+			// A partial hosted meter cannot supply budget weights. Continue
+			// reconciling the other meters that covered every paid interval.
+			if (input.dailyUnits) {
+				incomplete = true
+				continue
+			}
 			// Local D1 usage may have no subject, so retain the org fallback.
-			if (input.dailyUnits) return
 			users[input.orgId] = (users[input.orgId] ?? 0) + totalDebited
 			continue
 		}
-		// AE can sample the usage and attribution queries independently.
-		// Normalize each meter only to its own committed ledger amount.
+		// Normalize each complete meter to its own committed ledger amount.
 		let allocated = 0
 		for (let index = 0; index < shares.length; index += 1) {
 			const share = shares[index]!
@@ -348,18 +352,23 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 		}
 	}
 
+	if (incomplete && automation === 0 && !Object.keys(users).length) return
 	const meter = userMeterRpc({ env: input.env, userId: input.orgId })
+	const spend = { month: input.month, users, automation }
+	// Complete meters establish a lower bound on each subject's spend.
+	// UserMeter's MAX-only operation raises that floor without dropping
+	// prior counters. A complete replay can replace all estimates again.
 	await withDeadline(
 		{
-			label: 'meter.replace_budget_spend_from_ledger',
+			label: incomplete
+				? 'meter.recompute_budget_spend'
+				: 'meter.replace_budget_spend_from_ledger',
 			timeoutMs: outboundTimeoutMs.durableObject,
 		},
 		() =>
-			meter.replaceBudgetSpendFromLedger({
-				month: input.month,
-				users,
-				automation,
-			}),
+			incomplete
+				? meter.recomputeBudgetSpend(spend)
+				: meter.replaceBudgetSpendFromLedger(spend),
 	)
 }
 

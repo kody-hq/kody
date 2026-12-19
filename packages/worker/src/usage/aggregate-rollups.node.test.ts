@@ -62,6 +62,8 @@ function createFakeDb(
 						sql,
 						params,
 						async all() {
+							if (sql.includes('FROM credit_debit_progress'))
+								return { results: [] }
 							if (sql.includes('SELECT stable_user_id FROM users')) {
 								const allowed = new Set(input.liveUserIds ?? params.map(String))
 								return {
@@ -275,6 +277,7 @@ test('aggregateUsageRollups merges current and previous Analytics months with du
 	const now = new Date('2026-07-01T00:00:30.000Z')
 
 	await expect(aggregate(db, now)).resolves.toEqual({
+		budgetUnitsByOrg: new Map(),
 		skipped: false,
 		month: '2026-07',
 		upsertedRows: 5,
@@ -471,6 +474,7 @@ test('aggregateUsageRollups deletes current-month rows absent from the Analytics
 	})
 
 	await expect(aggregate(db)).resolves.toEqual({
+		budgetUnitsByOrg: new Map(),
 		skipped: false,
 		month: '2026-07',
 		upsertedRows: 1,
@@ -553,6 +557,7 @@ test('aggregateUsageRollups keeps existing rollups when the Analytics Engine res
 	})
 
 	await expect(aggregate(db)).resolves.toEqual({
+		budgetUnitsByOrg: new Map(),
 		skipped: false,
 		month: '2026-07',
 		upsertedRows: 0,
@@ -580,7 +585,7 @@ test('monthly counters change only for corrections, reconcile both periods and p
 			dataReply(aeRow(id, 'execute', { event_count: current })),
 			dataReply(aeRow(id, 'execute', { event_count: prior })),
 		)
-		return aggregate(db, new Date(midJuly.getTime() + hour * 3_600_000))
+		return await aggregate(db, new Date(midJuly.getTime() + hour * 3_600_000))
 	}
 	await run(0, 4, 3)
 	const read = () =>
@@ -754,5 +759,137 @@ test('a forward fix rebuilds both classified CPU months after a legacy-only roll
 			{ month: '2026-06', event_count: 2, total_cpu_ms: 123 },
 			{ month: '2026-07', event_count: 10, total_cpu_ms: 51_000_000 },
 		])
+	}
+})
+
+test('the debit and member budgets use the same current-month sample, even when packages are shared', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	onTestFinished(() => sqlite.close())
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const db = createD1FromSqlite(sqlite)
+	sqlite
+		.prepare(
+			"INSERT INTO orgs (id,slug,plan,created_at,updated_at) VALUES ('team','team','pro',?,?)",
+		)
+		.run(midJuly.toISOString(), midJuly.toISOString())
+	sqlite
+		.prepare(`INSERT INTO credit_debit_progress(user_id,month,meter,accounted_units,updated_at)
+		VALUES ('team','2026-07','customer_code_cpu_ms',1000000,?), ('other','2026-07','durable_object_rows_read',0,?), ('old','2026-06','unique_worker_days',10,?)`)
+		.run(midJuly.toISOString(), midJuly.toISOString(), midJuly.toISOString())
+	const metric = 'customer_code_cpu_ms'
+	const cpu = (actor: string, hour: number, units: number) => ({
+		...aeRow('team', metric, { total_cpu_ms: units }),
+		actor_user_id: actor,
+		budget_day: '3',
+		budget_hour: hour,
+	})
+	using fetchMock = fetchReplying(
+		dataReply(
+			// Round once for the month. Two sub-ms remainders carry into Bob's bucket.
+			cpu('alice', 7, 50_000_000.4),
+			cpu('bob', 8, 999_999.4),
+			{ ...cpu('alice', 9, 500_000), automation_source: 'schedule' },
+			cpu('bob', 10, 0),
+			{ ...cpu('ignored', 10, 5_000_000), metric: 'dynamic_worker_cpu' },
+			{ ...cpu('ignored', 10, 6_000_000), metric: 'capability_proxy_cpu' },
+			{ ...cpu('ignored', 10, 7_000_000), user_id: 'deleted' },
+			{
+				...aeRow('team', 'dynamic_worker_day', { event_count: 351 }),
+				budget_day: 3,
+			},
+			{
+				...aeRow('team', 'durable_object_rows_read', { event_count: 456 }),
+				budget_day: 4,
+				actor_user_id: 'alice',
+			},
+		),
+		dataReply(cpu('prior', 7, 9_000_000)),
+	)
+	const result = await aggregate(db)
+	if (result.skipped) throw new Error('expected aggregation')
+	expect(fetchMock).toHaveBeenCalledTimes(2)
+	const query = String(fetchMock.mock.calls[0]![1]?.body)
+	expect(query).toContain(
+		"AND blob1 IN ('team')), toHour(timestamp), 0) AS budget_hour",
+	)
+	expect(query).not.toContain("'old'")
+	expect(query).not.toContain("'other'")
+	expect(query).toContain(
+		'GROUP BY blob1, metric, budget_day, budget_hour, actor_user_id, automation_source',
+	)
+	expect(String(fetchMock.mock.calls[1]![1]?.body)).not.toContain('budget_day')
+	const day = '2026-07-03'
+	expect([...result.budgetUnitsByOrg.keys()]).toEqual(['team'])
+	expect(result.budgetUnitsByOrg.get('team')).toEqual([
+		{
+			day,
+			hour: 7,
+			meter: metric,
+			actorUserId: 'alice',
+			automationSource: '',
+			units: 50_000_000,
+		},
+		{
+			day,
+			hour: 8,
+			meter: metric,
+			actorUserId: 'bob',
+			automationSource: '',
+			units: 1_000_000,
+		},
+		{
+			day,
+			hour: 9,
+			meter: metric,
+			actorUserId: '',
+			automationSource: 'schedule',
+			units: 500_000,
+		},
+		{
+			day,
+			hour: 0,
+			meter: 'unique_worker_days',
+			actorUserId: 'team',
+			automationSource: '',
+			units: 351,
+		},
+		{
+			day: '2026-07-04',
+			hour: 0,
+			meter: 'durable_object_rows_read',
+			actorUserId: 'alice',
+			automationSource: '',
+			units: 456,
+		},
+	])
+	expect(
+		sqlite
+			.prepare(
+				'SELECT month, event_count, total_cpu_ms FROM usage_rollups WHERE metric=? ORDER BY month',
+			)
+			.all(metric),
+	).toEqual([
+		{ month: '2026-06', event_count: 1, total_cpu_ms: 9_000_000 },
+		{ month: '2026-07', event_count: 4, total_cpu_ms: 51_500_000 },
+	])
+})
+
+test('hourly split never interpolates unexpected ids or builds unbounded Analytics SQL', () => {
+	const bounds = {
+		monthStart: '2026-10-01 00:00:00',
+		nextMonthStart: '2026-11-01 00:00:00',
+	}
+	const meter = 'customer_code_cpu_ms'
+	for (const progress of [
+		[{ meter, user_id: "bad'quote" }],
+		Array.from({ length: 201 }, (_, i) => ({ meter, user_id: 'account-' + i })),
+	]) {
+		const sql = buildMonthToDateAggregateQuery(
+			'kody_usage_events',
+			bounds,
+			progress,
+		)
+		expect(sql).toContain('toHour(timestamp), 0) AS budget_hour')
+		expect(sql).not.toContain('blob1 IN')
 	}
 })

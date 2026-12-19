@@ -154,5 +154,8 @@ export function buildBudgetSpendActorWeights(input: {
 			})
 		}
 	}
-	return [...merged.values()]
+	// Sampling can revise a month down after a debit was posted. A
+	// positive subtotal is not evidence that the final interval was seen.
+	// Compare units even if the missing tail costs less than a microdollar.
+	return nextDebit === paid.length ? [...merged.values()] : []
 }

@@ -66,6 +66,24 @@ test('monthly CPU weights carry the same rounding as the wallet', () => {
 	])
 })
 
+test('one missing CPU-ms invalidates a paid interval even when the price is unchanged', () => {
+	const meter = 'customer_code_cpu_ms'
+	const weights = (units: number) =>
+		buildBudgetSpendActorWeights({
+			meter,
+			include: 50_000_000,
+			debits: [
+				{ from: 50, to: 76, microUsd: 1 },
+				{ from: 0, to: 25, microUsd: 1 },
+			],
+			dailyUnits: [{ day, meter, ...member, units }],
+		})
+	expect(weights(50_000_075)).toEqual([])
+	expect(weights(50_000_076)).toEqual([
+		{ actorUserId: 'member', automationSource: null, weight: 2 },
+	])
+})
+
 test('fully funded days keep proportional sharing when an hour crosses the include', () => {
 	const shares = buildBudgetSpendActorWeights({
 		meter,

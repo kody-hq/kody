@@ -155,7 +155,6 @@ const queries: Record<string, string> = {
 	creditAttributionDaily: buildCreditAttributionDailyQuery(
 		'kody_usage_events',
 		monthBounds,
-		[{ user_id: 'team', meter: 'customer_code_cpu_ms' }],
 	),
 	packageAppVisitorAttributionDaily:
 		buildPackageAppVisitorAttributionDailyQuery(
@@ -165,6 +164,7 @@ const queries: Record<string, string> = {
 	monthToDateAggregate: buildMonthToDateAggregateQuery(
 		'kody_usage_events',
 		monthBounds,
+		[{ user_id: 'team', meter: 'customer_code_cpu_ms' }],
 	),
 	uniqueWorkerDayBySurface: buildUniqueWorkerDayBySurfaceQuery(
 		'kody_usage_events',
