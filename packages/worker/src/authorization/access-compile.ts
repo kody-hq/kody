@@ -37,6 +37,7 @@ import {
 } from '#worker/authorization/member-creation-permissions.ts'
 import { memoizePerRequest } from '#worker/request-context.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { retryAuthorizationRead } from './d1-read-retry.ts'
 
 const allOrgPermissions: ReadonlySet<OrgPermission> = new Set(orgPermissions)
 
@@ -285,9 +286,10 @@ async function loadLiveGrantRows(
 	})
 	const chunkSize = maxD1BoundParameters - subjectMatch.binds.length
 	for (const chunk of chunkArray(orgIds, chunkSize)) {
-		const result = await db
-			.prepare(
-				`SELECT g.org_id AS org_id,
+		const result = await retryAuthorizationRead(() =>
+			db
+				.prepare(
+					`SELECT g.org_id AS org_id,
 				        g.resource_type AS resource_type,
 				        g.resource_id AS resource_id,
 				        gp.permission AS permission,
@@ -298,9 +300,10 @@ async function loadLiveGrantRows(
 				 WHERE g.org_id IN (${chunk.map(() => '?').join(', ')})
 				   AND g.deleted_at IS NULL
 				   AND ${subjectMatch.sql}`,
-			)
-			.bind(...chunk, ...subjectMatch.binds)
-			.all<GrantRow & { org_id: string }>()
+				)
+				.bind(...chunk, ...subjectMatch.binds)
+				.all<GrantRow & { org_id: string }>(),
+		)
 		for (const { org_id, ...row } of result.results ?? []) {
 			pushRow(rowsByOrg, org_id, row)
 		}
@@ -338,16 +341,18 @@ async function loadAllMembersContextGrantRows(
 			Math.floor(maxD1BoundParameters / 2),
 		)) {
 			const placeholders = chunk.map(() => '?').join(', ')
-			const result = await db
-				.prepare(
-					`SELECT org_id, id AS context_id FROM execution_contexts
+			const result = await retryAuthorizationRead(() =>
+				db
+					.prepare(
+						`SELECT org_id, id AS context_id FROM execution_contexts
 					 WHERE org_id IN (${placeholders}) AND all_members = 1
 					 UNION
 					 SELECT org_id, context_id FROM execution_context_org_attachments
 					 WHERE org_id IN (${placeholders}) AND all_members = 1`,
-				)
-				.bind(...chunk, ...chunk)
-				.all<{ org_id: string; context_id: string }>()
+					)
+					.bind(...chunk, ...chunk)
+					.all<{ org_id: string; context_id: string }>(),
+			)
 			for (const row of result.results ?? []) {
 				for (const permission of allMembersContextPermissions) {
 					pushRow(rowsByOrg, row.org_id, {
@@ -395,20 +400,22 @@ async function readOrgEpochs(
 	const rows = new Map<string, OrgAccessRow>()
 	try {
 		for (const chunk of chunkArray(orgIds, maxD1BoundParameters)) {
-			const result = await db
-				.prepare(
-					`SELECT id, access_epoch, members_can_create_packages,
+			const result = await retryAuthorizationRead(() =>
+				db
+					.prepare(
+						`SELECT id, access_epoch, members_can_create_packages,
 					        members_can_create_credentials
 					 FROM orgs
 					 WHERE id IN (${chunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
-				)
-				.bind(...chunk)
-				.all<{
-					id: string
-					access_epoch: number
-					members_can_create_packages: number | null
-					members_can_create_credentials: number | null
-				}>()
+					)
+					.bind(...chunk)
+					.all<{
+						id: string
+						access_epoch: number
+						members_can_create_packages: number | null
+						members_can_create_credentials: number | null
+					}>(),
+			)
 			for (const row of result.results ?? []) {
 				rows.set(row.id, {
 					epoch: Number(row.access_epoch) || 0,
@@ -442,14 +449,16 @@ async function readAccessCaches(
 		[...epochs.keys()],
 		maxD1BoundParameters - 1,
 	)) {
-		const result = await db
-			.prepare(
-				`SELECT org_id, epoch, compiled_json, valid_until
+		const result = await retryAuthorizationRead(() =>
+			db
+				.prepare(
+					`SELECT org_id, epoch, compiled_json, valid_until
 				 FROM access_cache
 				 WHERE user_id = ? AND org_id IN (${chunk.map(() => '?').join(', ')})`,
-			)
-			.bind(userId, ...chunk)
-			.all<AccessCacheRow & { org_id: string }>()
+				)
+				.bind(userId, ...chunk)
+				.all<AccessCacheRow & { org_id: string }>(),
+		)
 		for (const row of result.results ?? []) {
 			const epoch = epochs.get(row.org_id)
 			if (epoch === undefined || Number(row.epoch) !== epoch) continue

@@ -1,15 +1,16 @@
 import * as Sentry from '@sentry/cloudflare'
 import { apiRequestIdHeader } from '@kody-internal/shared/api-request-progress.ts'
 import { findOrgHostError } from '../org-host/error.ts'
-import { ApiError } from './errors.ts'
+import { ApiError, wasReportedAsTransientD1 } from './errors.ts'
 import { currentApiRequestId } from './request-progress.ts'
 
 const reported = new WeakSet<object>()
 
 /**
  * Report a 5xx answer once per error: one structured log line with the edge's
- * request id, plus a Sentry event when the error was not Kody's own
- * `ApiError`. Puts the request id on the response so the caller can quote it.
+ * request id, plus a Sentry event for unexpected failures not already
+ * reported as transient D1. Puts the request id on the response so the caller
+ * can quote it.
  */
 export function reportApiServerError(input: {
 	label: 'open-api-operation-failed' | 'open-api-request-failed'
@@ -28,6 +29,7 @@ export function reportApiServerError(input: {
 	reported.add(apiError)
 	if (isObject(error)) reported.add(error)
 	const unexpected = !(error instanceof ApiError)
+	const captureUnexpected = unexpected && !wasReportedAsTransientD1(apiError)
 	const orgHostError = findOrgHostError(error) ?? findOrgHostError(apiError)
 	if (orgHostError) {
 		console.error(
@@ -43,7 +45,7 @@ export function reportApiServerError(input: {
 				orgHostKind: orgHostError.kind,
 			}),
 		)
-		if (!unexpected) return
+		if (!captureUnexpected) return
 		Sentry.withScope((scope) => {
 			scope.setFingerprint(['org-host', orgHostError.stage, orgHostError.kind])
 			if (requestId) scope.setTag('request_id', requestId)
@@ -74,7 +76,7 @@ export function reportApiServerError(input: {
 		}),
 		...(unexpected ? [error] : []),
 	)
-	if (!unexpected) return
+	if (!captureUnexpected) return
 	Sentry.withScope((scope) => {
 		if (requestId) scope.setTag('request_id', requestId)
 		if (input.operationId) scope.setTag('operation', input.operationId)

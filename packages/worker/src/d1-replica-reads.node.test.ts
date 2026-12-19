@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import { readPackageAppAdmission } from '#app/package-app-admission.ts'
+import { retryAuthorizationRead } from '#worker/authorization/d1-read-retry.ts'
 import {
 	allowReplicaReads,
 	beginD1ReplicaReads,
@@ -428,6 +429,39 @@ test('a write after the response has been returned runs on the primary', async (
 		'D1 write after a replica read was not retried:',
 		'UPDATE revoke',
 	)
+})
+
+test('a transient authorization read on a replica does not retry inside the same render', async () => {
+	const { env, served, failReplicaReads } = await setup(on)
+	failReplicaReads()
+	consoleWarn.mockImplementation(() => {})
+	const request = new Request('https://kody.codes/')
+	const attempts: Array<number> = []
+	const response = await runWithRequestContext(request, async () => {
+		beginD1ReplicaReads(request, env)
+		allowReplicaReads(request)
+		return renderWithReplicaReads(request, async () => {
+			let reads = 0
+			try {
+				await retryAuthorizationRead(async () => {
+					reads++
+					await env.APP_DB.prepare('SELECT role')
+						.first()
+						.catch(() => {
+							throw new Error(
+								'D1_ERROR: D1 DB is overloaded. Requests queued for too long.',
+							)
+						})
+				})
+				return new Response('ok')
+			} finally {
+				attempts.push(reads)
+			}
+		})
+	})
+	expect(await response.text()).toBe('ok')
+	expect(attempts).toEqual([1, 1])
+	expect(served).toEqual(['replica:SELECT role', 'primary:SELECT role'])
 })
 
 test('telemetry marked for the primary writes there without a second run', async () => {

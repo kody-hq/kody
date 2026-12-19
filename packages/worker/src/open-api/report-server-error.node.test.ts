@@ -1,10 +1,17 @@
 import { apiRequestIdHeader } from '@kody-internal/shared/api-request-progress.ts'
 import { afterEach, expect, test, vi } from 'vitest'
+import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 const sentry = vi.hoisted(() => ({
 	captureException: vi.fn(),
+	captureInfraHiccup: vi.fn(),
 	tags: {} as Record<string, string>,
 	fingerprint: null as Array<string> | null,
+}))
+
+vi.mock('#worker/infra-hiccup-sentry.ts', () => ({
+	captureInfraHiccup: sentry.captureInfraHiccup,
 }))
 
 vi.mock('@sentry/cloudflare', () => ({
@@ -35,6 +42,7 @@ const env = {} as Env
 afterEach(() => {
 	vi.restoreAllMocks()
 	sentry.captureException.mockReset()
+	sentry.captureInfraHiccup.mockReset()
 	sentry.tags = {}
 	sentry.fingerprint = null
 })
@@ -81,6 +89,84 @@ test('an unexpected 500 logs one line and one Sentry event with the request id, 
 	})
 	expect(apiError.headers[apiRequestIdHeader]).toBe(requestId)
 })
+
+const overloadMessage =
+	'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.'
+
+test.each([
+	{
+		name: 'authorization failure from transient D1 overload',
+		error: new AuthorizationUnavailableError({
+			cause: new Error(overloadMessage),
+		}),
+		code: 'authorization_unavailable',
+		retryAfter: '30',
+		transient: true,
+	},
+	{
+		name: 'bare transient D1 overload',
+		error: new Error(overloadMessage),
+		code: 'internal_error',
+		retryAfter: '5',
+		transient: true,
+	},
+	{
+		name: 'authorization failure from unexpected D1 error',
+		error: new AuthorizationUnavailableError({
+			cause: new Error('D1_ERROR: no such column'),
+		}),
+		code: 'authorization_unavailable',
+		retryAfter: '30',
+		transient: false,
+	},
+	{
+		name: 'authorization failure with caller text resembling D1 overload',
+		error: new AuthorizationUnavailableError({
+			cause: new McpCallerError(overloadMessage),
+		}),
+		code: 'authorization_unavailable',
+		retryAfter: '30',
+		transient: false,
+	},
+])(
+	'reports $name once at the appropriate severity',
+	async ({ error, code, retryAfter, transient }) => {
+		const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+		const operationId = 'capabilityProxyCall'
+		const apiError = toApiError(error, { operation: operationId })
+		await runWithApiRequestProgress({ env, requestId }, async () => {
+			reportApiServerError({
+				label: 'open-api-operation-failed',
+				apiError,
+				error,
+				operationId,
+			})
+			reportApiServerError({
+				label: 'open-api-request-failed',
+				apiError,
+				error: apiError,
+			})
+		})
+		expect(apiError).toMatchObject({ status: 503, code })
+		expect(apiError.headers['Retry-After']).toBe(retryAfter)
+		expect(apiError.headers[apiRequestIdHeader]).toBe(requestId)
+		expect(loggedEvents(spy)).toEqual([
+			expect.objectContaining({ requestId, operationId, code, status: 503 }),
+		])
+		if (transient) {
+			expect(sentry.captureInfraHiccup).toHaveBeenCalledExactlyOnceWith({
+				kind: 'd1_transient',
+				operation: operationId,
+				attempts: null,
+				errorClass: 'overloaded',
+			})
+			expect(sentry.captureException).not.toHaveBeenCalled()
+		} else {
+			expect(sentry.captureInfraHiccup).not.toHaveBeenCalled()
+			expect(sentry.captureException).toHaveBeenCalledExactlyOnceWith(error)
+		}
+	},
+)
 
 test("Kody's own 5xx ApiError is logged with the request id but not sent to Sentry", async () => {
 	const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
