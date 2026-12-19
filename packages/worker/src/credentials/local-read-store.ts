@@ -17,6 +17,7 @@ const localReadRefusalReasons = [
 	'token_scope',
 	'profile_grant',
 	'unsupported_secret',
+	'unsupported_inject_profile',
 	'rate_limited',
 	'provider_failed',
 	'other_secret_refused',

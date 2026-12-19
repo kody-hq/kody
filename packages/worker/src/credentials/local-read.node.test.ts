@@ -216,9 +216,10 @@ test('a kody login token reads a secret with local reads on; the read is listed 
 test('local reads return no value for a Key with an unsupported inject', async () => {
 	const t = await setup()
 	await t.turnOn('databaseUrl')
+	const credentialId = await t.idOf('databaseUrl')
 	await t.db
 		.prepare('UPDATE secret_entries SET inject_json = ? WHERE id = ?')
-		.bind(JSON.stringify({ kind: 'unsupported' }), await t.idOf('databaseUrl'))
+		.bind(JSON.stringify({ kind: 'unsupported' }), credentialId)
 		.run()
 
 	const result = await t.read({
@@ -228,6 +229,25 @@ test('local reads return no value for a Key with an unsupported inject', async (
 	})
 	expect(result.ok).toBe(false)
 	expect(JSON.stringify(result)).not.toContain(fixtureValue)
+	expect(result).toMatchObject({
+		ok: false,
+		refusals: [
+			{
+				name: 'databaseUrl',
+				reason: 'unsupported_inject_profile',
+				message: expect.stringContaining(
+					'Ask the owner to re-save the request profile',
+				),
+				approveUrl: null,
+			},
+		],
+	})
+	expect(await listLocalReadEvents({ db: t.db, credentialId })).toEqual([
+		expect.objectContaining({
+			outcome: 'refused',
+			refusalReason: 'unsupported_inject_profile',
+		}),
+	])
 })
 
 test('an agent-minted token needs secret:read_local', async () => {

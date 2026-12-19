@@ -8,7 +8,7 @@ import {
 } from '@kody-internal/shared/secret-expires-at.ts'
 import { bumpUsableCredentialsGeneration } from '#worker/credentials/credential-read-generation.ts'
 import { readCredentialInject } from '#worker/credentials/credential-fields.ts'
-import { CredentialRequestRefusedError } from '#worker/credentials/credential-request.ts'
+import { UnsupportedCredentialInjectError } from '#worker/credentials/credential-request.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	type CredentialFillPlacement,
@@ -1617,10 +1617,7 @@ export async function findSecretForUse(
 		injectJson: found.entry.inject_json,
 		readValue: async () => {
 			if (!readCredentialInject(found.entry.inject_json)) {
-				throw new CredentialRequestRefusedError(
-					'invalid_request',
-					'This credential has an unsupported inject profile.',
-				)
+				throw new UnsupportedCredentialInjectError()
 			}
 			return {
 				...metadata,

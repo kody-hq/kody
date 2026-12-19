@@ -30,6 +30,7 @@ import {
 	credentialResource,
 	missingCredentialResource,
 } from './credential-ids.ts'
+import { UnsupportedCredentialInjectError } from './credential-request.ts'
 import { authorizePersonalCredentialUse } from './personal-credentials.ts'
 import {
 	listLocalReadSettings,
@@ -107,6 +108,8 @@ const refusalMessages: Record<
 		`The profile this CLI acts as is not allowed to read "${name}" locally. Its owner can check "read locally" for that secret on the profile.`,
 	unsupported_secret: (name) =>
 		`"${name}" is a package secret. Only its package's runs can use it, so it cannot be read locally and was not read. Use it from that package's code or an execute with {{secret:${name}}}, or save the value as an account secret on the Kody website and turn on local reads for that secret.`,
+	unsupported_inject_profile: (name) =>
+		`Kody could not read the approved request profile for "${name}". Ask the owner to re-save the request profile on the Key's page.`,
 	rate_limited: (name) =>
 		`Too many local reads in the last minute, so "${name}" was not read. Wait a minute and try again.`,
 	provider_failed: (name) =>
@@ -361,8 +364,15 @@ export async function readSecretsLocally(input: {
 					value: await (candidate.readValue as () => Promise<string>)(),
 				})
 			} catch (error) {
-				reportHandledError('read-secrets-locally-provider', error)
-				candidate.refusal = 'provider_failed'
+				if (
+					candidate.parsed.kind === 'secret' &&
+					error instanceof UnsupportedCredentialInjectError
+				) {
+					candidate.refusal = 'unsupported_inject_profile'
+				} else {
+					reportHandledError('read-secrets-locally-provider', error)
+					candidate.refusal = 'provider_failed'
+				}
 				values.length = 0
 				break
 			}
