@@ -5,8 +5,9 @@ import { useRouteContext } from '@tanstack/react-router'
 import { credentialPackageChoicesQuery } from '../credentials-query.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
+import { Button } from '../components/button.tsx'
 import type { ComboboxOption } from '../components/combobox.tsx'
-import { Stack } from '../components/layout.tsx'
+import { Inline, Stack } from '../components/layout.tsx'
 import { accountDisclosureCss } from './account-management-components.tsx'
 
 import {
@@ -195,9 +196,7 @@ export function PackageAccessField(input: {
 	const [choicesOpened, setChoicesOpened] = useState(false)
 	const choices = useQuery({
 		...credentialPackageChoicesQuery(actorKey, { orgSlug: input.orgSlug }),
-		enabled:
-			choicesOpened ||
-			(state.replaceExisting && state.allowedPackages.length > 0),
+		enabled: choicesOpened || state.allowedPackages.length > 0,
 	})
 	if (packageKeys && state.packageScope === 'package') {
 		const owner = packages.find((entry) => entry.id === state.packageId)
@@ -242,7 +241,6 @@ export function PackageAccessField(input: {
 						) : null}
 					</>
 				}
-				allSelectedText="Every package in this org is selected."
 				noOptionsText={
 					choices.data ? 'This org has no packages yet.' : undefined
 				}
@@ -251,17 +249,27 @@ export function PackageAccessField(input: {
 					if (choices.isError) void choices.refetch()
 				}}
 				choicesStatus={
-					choices.data
-						? undefined
-						: choices.isError
-							? 'Couldn’t load packages. Close and reopen to try again.'
-							: 'Loading packages…'
+					choices.data ? undefined : choices.isError ? (
+						<Inline gap="sm" align="center">
+							<span>Couldn't load packages.</span>
+							<Button
+								type="button"
+								variant="secondary"
+								size="xs"
+								onClick={() => void choices.refetch()}
+							>
+								Try again
+							</Button>
+						</Inline>
+					) : (
+						'Loading packages...'
+					)
 				}
 				onChange={(allowedPackages) => update({ allowedPackages })}
 			/>
 			<span css={mutedCss}>
 				{state.allowedPackages.length > 0
-					? 'Only the packages you add can read it. Switch to "Any package in this org" to remove all locks.'
+					? 'Only the packages you select can read it. Switch to "Any package in this org" to remove all locks.'
 					: 'Any package in this org can use it. Choose "Only selected packages" to lock it to specific packages.'}
 			</span>
 		</Stack>

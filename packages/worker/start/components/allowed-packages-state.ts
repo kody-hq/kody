@@ -11,17 +11,45 @@ export type AllowedPackagesPage = {
 }
 
 /**
- * Filter selected package ids by a case-insensitive substring query against
- * the option label, package id, and optional option keywords.
+ * Build the stable list of package ids to display: unknown selected ids first
+ * (so missing locks stay visible and removable), followed by all eligible
+ * option ids in their given order so toggling a checkbox never jumps rows.
+ */
+export function buildPickerPackageIds(
+	options: ReadonlyArray<ComboboxOption>,
+	selectedIds: ReadonlyArray<string>,
+): Array<string> {
+	const optionIds = new Set<string>()
+	const known: Array<string> = []
+	for (const option of options) {
+		if (!optionIds.has(option.id)) {
+			optionIds.add(option.id)
+			known.push(option.id)
+		}
+	}
+	const unknown: Array<string> = []
+	const seenUnknown = new Set<string>()
+	for (const id of selectedIds) {
+		if (!optionIds.has(id) && !seenUnknown.has(id)) {
+			seenUnknown.add(id)
+			unknown.push(id)
+		}
+	}
+	return [...unknown, ...known]
+}
+
+/**
+ * Filter package ids by a case-insensitive substring query against the option
+ * label, package id, and optional option keywords.
  */
 export function filterAllowedPackages(
-	selectedIds: ReadonlyArray<string>,
+	packageIds: ReadonlyArray<string>,
 	byId: ReadonlyMap<string, ComboboxOption>,
 	query: string,
 ): Array<string> {
 	const needle = query.trim().toLocaleLowerCase()
-	if (!needle) return [...selectedIds]
-	return selectedIds.filter((packageId) => {
+	if (!needle) return [...packageIds]
+	return packageIds.filter((packageId) => {
 		const option = byId.get(packageId)
 		const haystack = [
 			packageId,
@@ -55,74 +83,54 @@ export function paginateAllowedPackages(
 /** Tri-state value for the select-all checkbox covering the current page. */
 export function getPageSelectAllState(
 	pageIds: ReadonlyArray<string>,
-	checkedIds: ReadonlySet<string>,
+	selectedIds: ReadonlySet<string>,
 ): boolean | 'mixed' {
 	if (pageIds.length === 0) return false
 	let count = 0
 	for (const id of pageIds) {
-		if (checkedIds.has(id)) count += 1
+		if (selectedIds.has(id)) count += 1
 	}
 	if (count === 0) return false
 	if (count === pageIds.length) return true
 	return 'mixed'
 }
 
-/** Toggle all rows on the current page: deselect if all are checked, else select all. */
-export function togglePageSelection(
+/** Add or remove a single package id in the allowed-packages list. */
+export function toggleAllowedPackage(
+	selectedIds: ReadonlyArray<string>,
+	packageId: string,
+): Array<string> {
+	if (!packageId) return [...selectedIds]
+	if (selectedIds.includes(packageId)) {
+		return selectedIds.filter((id) => id !== packageId)
+	}
+	return [...selectedIds, packageId]
+}
+
+/**
+ * Toggle all rows on the current page in the allowed-packages list: uncheck
+ * the page if every row on it is selected, otherwise add any unselected rows
+ * while preserving selections on other pages.
+ */
+export function toggleAllowedPackagePage(
+	selectedIds: ReadonlyArray<string>,
 	pageIds: ReadonlyArray<string>,
-	checkedIds: ReadonlySet<string>,
-): Set<string> {
-	const next = new Set(checkedIds)
-	const allChecked =
-		pageIds.length > 0 && pageIds.every((id) => checkedIds.has(id))
-	if (allChecked) {
-		for (const id of pageIds) next.delete(id)
-	} else {
-		for (const id of pageIds) next.add(id)
+): Array<string> {
+	if (pageIds.length === 0) return [...selectedIds]
+	const selectedSet = new Set(selectedIds)
+	const allSelected = pageIds.every((id) => selectedSet.has(id))
+	if (allSelected) {
+		const pageSet = new Set(pageIds)
+		return selectedIds.filter((id) => !pageSet.has(id))
+	}
+	const next = [...selectedIds]
+	for (const id of pageIds) {
+		if (!selectedSet.has(id)) {
+			selectedSet.add(id)
+			next.push(id)
+		}
 	}
 	return next
-}
-
-/** Toggle a single package row in the selection set. */
-export function toggleRowSelection(
-	packageId: string,
-	checkedIds: ReadonlySet<string>,
-): Set<string> {
-	const next = new Set(checkedIds)
-	if (next.has(packageId)) next.delete(packageId)
-	else next.add(packageId)
-	return next
-}
-
-/** Drop checked ids that are no longer in the allowed list. */
-export function pruneCheckedIds(
-	checkedIds: ReadonlySet<string>,
-	selectedIds: ReadonlyArray<string>,
-): Set<string> {
-	const allowed = new Set(selectedIds)
-	const next = new Set<string>()
-	for (const id of checkedIds) {
-		if (allowed.has(id)) next.add(id)
-	}
-	return next
-}
-
-/** Add a package id at the front so newly added packages appear on page 1. */
-export function addAllowedPackageId(
-	selectedIds: ReadonlyArray<string>,
-	packageId: string,
-): Array<string> {
-	if (!packageId || selectedIds.includes(packageId)) return [...selectedIds]
-	return [packageId, ...selectedIds]
-}
-
-/** Remove every package id present in `toRemove`. */
-export function removeSelectedPackages(
-	selectedIds: ReadonlyArray<string>,
-	toRemove: ReadonlySet<string>,
-): Array<string> {
-	if (toRemove.size === 0) return [...selectedIds]
-	return selectedIds.filter((id) => !toRemove.has(id))
 }
 
 /** Detail sentence describing how many packages can use a credential. */

@@ -13,6 +13,7 @@ import { resolvePackageAppOrgOwnerByHandle } from '#app/package-app-owner.ts'
 import { viewerCanExecutePackageApp } from '#worker/authorization/package-viewer-access.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type { ViewerListingInstall } from '#universal/community-public-types.ts'
+import type { AccountPackageDetail } from '#universal/loader-data.ts'
 import type {
 	PackageAppInstallTarget,
 	PackageRepoActions,
@@ -331,18 +332,29 @@ async function loadPackageAppLinkFlags(input: {
 	}
 }
 
-function ownerPackageSourceAhead(ownerPackage: {
-	pendingCommitKnown: boolean
-	pendingCommit: string | null
-	publishedCommit: string | null
-}): boolean {
+type PageForRepoActions = Extract<
+	PackagePageAccess<
+		Pick<AccountPackageDetail, 'hasApp' | 'publishedCommit'> &
+			Partial<
+				Pick<
+					AccountPackageDetail,
+					'listingNeedsRepublish' | 'pendingCommit' | 'pendingCommitKnown'
+				>
+			>
+	>,
+	{ kind: 'page' }
+>
+
+function ownerPackageSourceAhead(
+	ownerPackage: NonNullable<PageForRepoActions['ownerPackage']>,
+): boolean {
 	if (!ownerPackage.pendingCommitKnown) return false
 	if (!ownerPackage.pendingCommit) return false
 	return ownerPackage.pendingCommit !== ownerPackage.publishedCommit
 }
 
 export async function buildPackageRepoActionsForPage(
-	page: Extract<PackagePageAccess, { kind: 'page' }>,
+	page: PageForRepoActions,
 	env: Env,
 	request: Request,
 ) {
@@ -414,7 +426,7 @@ async function packageAppInstallEnabled(
 }
 
 async function resolvePackageAppInstallTarget(
-	page: Extract<PackagePageAccess, { kind: 'page' }>,
+	page: PageForRepoActions,
 	env: Env,
 ): Promise<PackageAppInstallTarget | null> {
 	const location = await resolvePublicPackageAppLocation({
@@ -481,7 +493,7 @@ async function resolvePackageAppInstallTarget(
  * package icon.
  */
 async function loadPackageAppDesktopSettings(
-	page: Extract<PackagePageAccess, { kind: 'page' }>,
+	page: PageForRepoActions,
 	env: Env,
 ) {
 	try {

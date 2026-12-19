@@ -35,6 +35,7 @@ export const loadPackageAppConnectedPeople = createServerFn({ method: 'GET' })
 				const page = await loadPackagePage({
 					view: 'tab',
 					includeOpenMergeRequestCount: true,
+					includeRepoActions: true,
 					env,
 					request,
 					username: data.username,
@@ -65,10 +66,7 @@ export const loadPackageAppConnectedPeople = createServerFn({ method: 'GET' })
 				if (!result.data.ok) throw notFound()
 				const payload: PackageAppConnectedPeopleLoaderData = {
 					ok: true,
-					shell: buildPackageRepoShell({
-						...page,
-						ownerPackage: page.ownerPackage,
-					}),
+					shell: await buildPackageRepoShell(page, env, request),
 					view: result.data,
 				}
 				return {

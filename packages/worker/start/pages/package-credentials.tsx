@@ -11,7 +11,7 @@ import {
 	readPackageCredentialsTabPath,
 } from '#universal/package-credentials-page.ts'
 import {
-	PackageRepoTabChrome,
+	PackageRepoHeader,
 	PackageRepoTabPanel,
 } from '../components/package-repo-nav.tsx'
 import { cardTitleCss, getCardCss } from '#universal/styles/style-primitives.ts'
@@ -169,7 +169,7 @@ export function PackageCredentialsRoute({
 	const pageUrl = currentHref
 	return (
 		<article css={detailArticleCss} data-testid={`package-${path.tab}`}>
-			<PackageRepoTabChrome shell={data.shell} active={path.tab} />
+			<PackageRepoHeader {...data.shell} active={path.tab} />
 			<PackageRepoTabPanel>
 				{view
 					? renderTab(path.tab, {

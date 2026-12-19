@@ -45,14 +45,8 @@ import {
 import { directoryOfPackageFilePath } from '#universal/package-readme-images.ts'
 import { usePackageInstall } from '../use-package-install.ts'
 import { renderInstallStrip } from './community-detail-sections.tsx'
-import {
-	PackageInstallContext,
-	renderPackageRepoActions,
-} from './package-title-actions.tsx'
-import {
-	PackageRepoTabPanel,
-	renderPackageRepoChrome,
-} from './package-repo-nav.tsx'
+import { PackageInstallContext } from './package-title-actions.tsx'
+import { PackageRepoTabPanel, PackageRepoHeader } from './package-repo-nav.tsx'
 import { renderIcon } from './icon.tsx'
 import type { PackageFilesLoaderData } from '#universal/loader-data.ts'
 import {
@@ -332,26 +326,25 @@ function PackageFilesExplorerContent({
 			aria-busy={busy ? 'true' : undefined}
 		>
 			{embedded ? null : showRepoChrome && data.username && data.kodyId ? (
-				renderPackageRepoChrome({
-					username: data.username,
-					kodyId: data.kodyId,
-					isPrivate: data.isPrivate ?? false,
-					isListed: data.isListed === true,
-					hasPackage: data.hasPackage,
-					viewerIsOwner: data.viewerIsOwner ?? false,
-					viewerCanManage: data.viewerCanManage ?? false,
-					viewerCanManageAccess: data.viewerCanManageAccess,
-					viewerCanSeeConnectedPeople: data.viewerCanSeeConnectedPeople,
-					openMergeRequestCount: data.openMergeRequestCount,
-					active: 'files',
-					actions: renderPackageRepoActions(data.repoActions ?? null),
-					filesHref: data.filesBasePath,
-					installOrg,
-					description: data.description,
-					ownerProfilePublic: data.ownerProfilePublic,
-					iconUrl: data.iconUrl ?? null,
-					iconName: data.kodyId,
-				})
+				<PackageRepoHeader
+					username={data.username}
+					kodyId={data.kodyId}
+					isPrivate={data.isPrivate ?? false}
+					isListed={data.isListed === true}
+					hasPackage={data.hasPackage}
+					viewerIsOwner={data.viewerIsOwner ?? false}
+					viewerCanManage={data.viewerCanManage ?? false}
+					viewerCanManageAccess={data.viewerCanManageAccess}
+					viewerCanSeeConnectedPeople={data.viewerCanSeeConnectedPeople}
+					openMergeRequestCount={data.openMergeRequestCount}
+					active="files"
+					repoActions={data.repoActions ?? null}
+					filesHref={data.filesBasePath}
+					installOrg={installOrg}
+					description={data.description}
+					ownerProfilePublic={data.ownerProfilePublic}
+					iconUrl={data.iconUrl ?? null}
+				/>
 			) : (
 				<>
 					<SiteLink

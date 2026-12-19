@@ -14,7 +14,7 @@ import { Field } from '../components/field.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { detailArticleCss } from '../components/community-detail-sections.tsx'
 import {
-	PackageRepoTabChrome,
+	PackageRepoHeader,
 	PackageRepoTabPanel,
 } from '../components/package-repo-nav.tsx'
 import { Input, Textarea } from '../components/input.tsx'
@@ -106,8 +106,8 @@ export function PackageMergeRequestListRoute(props: {
 	)
 	return (
 		<article css={detailArticleCss}>
-			<PackageRepoTabChrome
-				shell={props.data.shell}
+			<PackageRepoHeader
+				{...props.data.shell}
 				active="merge-requests"
 				installOrg={installOrg}
 			/>

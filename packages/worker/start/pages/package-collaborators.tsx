@@ -45,7 +45,7 @@ import {
 	packageCollaboratorPresetLabel,
 } from '#universal/package-collaborators.ts'
 import {
-	PackageRepoTabChrome,
+	PackageRepoHeader,
 	PackageRepoTabPanel,
 } from '../components/package-repo-nav.tsx'
 import { spacing } from '#universal/styles/tokens.ts'
@@ -744,7 +744,7 @@ export function PackageCollaboratorsRoute({
 			data-testid="package-collaborators"
 			aria-busy={busy !== null || undefined}
 		>
-			<PackageRepoTabChrome shell={shell} active="collaborators" />
+			<PackageRepoHeader {...shell} active="collaborators" />
 			<PackageRepoTabPanel>
 				{message ? (
 					<AccountManagementMessage tone={messageTone}>

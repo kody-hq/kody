@@ -1,4 +1,5 @@
 import { routes } from '#universal/routes.ts'
+import type { PackageRepoShell } from './package-repo-shell.ts'
 
 /** One fork row on `/@owner/kody-id/forks`, already filtered for the viewer. */
 export type PackageForkView = {
@@ -15,28 +16,9 @@ export type PackageForkView = {
 	iconUrl: string | null
 }
 
-type PackageForksShell = {
-	username: string
-	kodyId: string
-	name: string
-	description: string
-	isPrivate: boolean
-	isListed: boolean
-	listingId: string | null
-	listingIconUrl: string | null
-	defaultBranch: string | null
-	publishedCommit: string | null
-	ownerProfilePublic: boolean
-	viewerIsOwner: boolean
-	viewerCanManage: boolean
-	viewerCanManageAccess: boolean
-	viewerCanSeeConnectedPeople: boolean
-	openMergeRequestCount?: number
-}
-
 export type PackageForksLoaderData = {
 	ok: true
-	shell: PackageForksShell
+	shell: PackageRepoShell
 	forks: Array<PackageForkView>
 	/** Forks this viewer may see; can exceed `forks.length` past the page cap. */
 	total: number

@@ -200,6 +200,7 @@ export const loadPackageCredentialsPage = createServerFn({ method: 'GET' })
 			...params,
 			view: 'tab',
 			includeOpenMergeRequestCount: true,
+			includeRepoActions: true,
 		})
 		if (page.kind === 'no_access') {
 			const { packageNoAccessResult } = await import('./package-no-access.ts')
@@ -228,10 +229,7 @@ export const loadPackageCredentialsPage = createServerFn({ method: 'GET' })
 			: null
 		const payload: PackageCredentialsLoaderData = {
 			ok: true,
-			shell: buildPackageRepoShell({
-				...page,
-				ownerPackage: page.ownerPackage,
-			}),
+			shell: await buildPackageRepoShell(page, bindings, request),
 			view,
 			viewError: view
 				? null
