@@ -57,7 +57,7 @@ vi.mock('./store.ts', () => ({
 		document_sha256: 'e'.repeat(64),
 	}),
 	readPublishBuildDocument: async () => ({ kind: 'ok', value: state.document }),
-	finishPublishBuild: (input: unknown) => finished(input),
+	rejectPublishBuild: (input: unknown) => finished(input),
 	publishBuildBlobKey: (buildId: string, sha: string) =>
 		`publish-builds/${buildId}/blobs/${sha}`,
 }))
@@ -82,7 +82,7 @@ vi.mock('./link-dependencies.ts', async (importOriginal) => ({
 	linkUploadedPackageImports: vi.fn(),
 }))
 
-const { persistUploadedPublishBuildTargets } =
+const { persistUploadedPublishBuildTargets, verifyUploadedPublishBuild } =
 	await import('./persist-uploaded.ts')
 
 function persist(
@@ -148,10 +148,9 @@ test.each([
 		).resolves.toEqual({
 			ok: false,
 			message: `Publish build rejected: ${message}`,
+			uploadRejection: message,
 		})
-		expect(finished).toHaveBeenCalledWith(
-			expect.objectContaining({ buildId: 'pb_1', status: 'rejected', message }),
-		)
+		expect(finished).not.toHaveBeenCalled()
 		expect(get).not.toHaveBeenCalled()
 	},
 )
@@ -227,10 +226,9 @@ test('an uploaded JSON module that is not valid JSON rejects the build instead o
 		ok: false,
 		message:
 			'Publish build rejected: an uploaded JSON module is not valid JSON.',
+		uploadRejection: 'an uploaded JSON module is not valid JSON.',
 	})
-	expect(finished).toHaveBeenCalledWith(
-		expect.objectContaining({ buildId: 'pb_1', status: 'rejected' }),
-	)
+	expect(finished).not.toHaveBeenCalled()
 })
 
 test('a module that repeats one chunk is refused before any chunk is read', async () => {
@@ -258,6 +256,9 @@ test('a module that repeats one chunk is refused before any chunk is read', asyn
 		ok: false,
 		message: expect.stringMatching(
 			/^Publish build rejected: the sealed build document is malformed: .*chunks/,
+		),
+		uploadRejection: expect.stringContaining(
+			'the sealed build document is malformed:',
 		),
 	})
 	expect(reads).toBe(0)
@@ -288,6 +289,7 @@ test('a chunk larger than its module size stops the read at that chunk', async (
 		ok: false,
 		message:
 			'Publish build rejected: an uploaded module is larger than its manifest size.',
+		uploadRejection: 'an uploaded module is larger than its manifest size.',
 	})
 	expect(reads).toBe(1)
 })
@@ -299,14 +301,24 @@ test('a sealed document with a malformed files entry rejects the build instead o
 		files: [null],
 		targets: [],
 	}
-	await expect(persist({ get: async () => null })).resolves.toEqual({
+	await expect(
+		verifyUploadedPublishBuild({
+			env: {} as Env,
+			buildId: 'pb_1',
+			userId: 'user-1',
+			source: { id: 'src_1' } as never,
+			publishedCommit: commit,
+			sourceFiles: {},
+			targets: [],
+		}),
+	).resolves.toEqual({
 		ok: false,
 		message: expect.stringMatching(
 			/^Publish build rejected: the sealed build document is malformed: files\.0/,
 		),
 	})
 	expect(finished).toHaveBeenCalledWith(
-		expect.objectContaining({ status: 'rejected' }),
+		expect.objectContaining({ buildId: 'pb_1' }),
 	)
 })
 

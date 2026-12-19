@@ -15,7 +15,7 @@ import {
 	buildPlainRepoPromotionErrorMessage,
 	findPlainRepoPromotionHint,
 } from '#worker/repo/user-repos.ts'
-import { UserCodeError } from '#worker/user-code-error.ts'
+import { isUserCodeError, UserCodeError } from '#worker/user-code-error.ts'
 import {
 	parseKodyPackageSpecifier,
 	packageSpecifierPrefix,
@@ -425,7 +425,7 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 	const sortedSpecifiers = [...importedPackages.values()].sort((left, right) =>
 		left.localeCompare(right),
 	)
-	const dependencies = await Promise.all(
+	const outcomes = await Promise.allSettled(
 		sortedSpecifiers.map(async (specifier) => {
 			const parsed = parseKodyPackageSpecifier(specifier)
 			const cached = input.loadedPackages?.get(parsed.packageName)
@@ -477,6 +477,13 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 			})
 		}),
 	)
+	const failures = outcomes.filter((outcome) => outcome.status === 'rejected')
+	const failure =
+		failures.find(({ reason }) => !isUserCodeError(reason)) ?? failures[0]
+	if (failure) throw failure.reason
+	const dependencies = outcomes
+		.filter((outcome) => outcome.status === 'fulfilled')
+		.map(({ value }) => value)
 	const transitiveDependencies = input.loadedPackages
 		? await collectTransitiveKodyDependencies({
 				directSpecifiers: [...importedSpecifiers].sort((left, right) =>

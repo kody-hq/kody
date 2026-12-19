@@ -880,7 +880,13 @@ test('an uploaded build does not hide a platform failure behind an earlier calle
 			ok: false,
 			message,
 			results: [
-				{ ok: false, message, target: targets[0], callerFailure: true },
+				{
+					ok: false,
+					message,
+					target: targets[0],
+					callerFailure: true,
+					uploadRejection: 'missing export',
+				},
 			],
 		})
 		.mockRejectedValueOnce(platformError)
@@ -895,6 +901,7 @@ test('an uploaded build does not hide a platform failure behind an earlier calle
 	})
 	await expect(rebuild({ uploadedBuild })).rejects.toBe(platformError)
 	expect(persistUploaded).toHaveBeenCalledTimes(2)
+	expect(mockModule.finishPublishBuild).not.toHaveBeenCalled()
 	expect(advanceEntitySourceServingCommit).not.toHaveBeenCalled()
 })
 

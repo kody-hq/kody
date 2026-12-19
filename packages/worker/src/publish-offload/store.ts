@@ -354,6 +354,19 @@ export async function sealPublishBuild(input: {
 	return (result.meta.changes ?? 0) > 0
 }
 
+export async function rejectPublishBuild(input: {
+	db: D1Database
+	buildId: string
+	message: string
+}) {
+	try {
+		await finishPublishBuild({ ...input, status: 'rejected' })
+	} catch (error) {
+		// The publish is refused either way; the row stays sealed until expiry.
+		reportHandledError('publish_builds.finish_rejected', error)
+	}
+}
+
 export async function finishPublishBuild(input: {
 	db: D1Database
 	buildId: string

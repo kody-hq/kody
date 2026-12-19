@@ -4,6 +4,7 @@ import type { RoutedBuild } from '#worker/publish-offload/build-contract.ts'
 import { showBuildOrigin } from '#worker/publish-offload/policy.ts'
 import {
 	getPublishBuild,
+	rejectPublishBuild,
 	resolveUploadedPublishBuildForPublish,
 	type UploadedPublishBuildRef,
 } from '#worker/publish-offload/store.ts'
@@ -85,7 +86,10 @@ import {
 	isArtifactsHeadChangedBeforePublishMessage,
 } from '#worker/repo/publish-concurrency-caller-error.ts'
 import { assertPackagePublishCurrent } from '#mcp/capabilities/repo/assert-package-publish-current.ts'
-import { rebuildPublishedPackageArtifactsViaRepoSession } from '#mcp/capabilities/repo/package-artifact-rebuild.ts'
+import {
+	rebuildPublishedPackageArtifactsViaRepoSession,
+	UploadedBuildRejection,
+} from '#mcp/capabilities/repo/package-artifact-rebuild.ts'
 import { settleFailedPublishRebuild } from '#mcp/capabilities/repo/settle-failed-publish-rebuild.ts'
 import {
 	mergePublishPhaseTimings,
@@ -1362,6 +1366,10 @@ async function runExternalPublishAttempt(input: {
 								return {
 									ok: false as const,
 									failedCheck: bundleCheckFailedFromRebuildError(error),
+									uploadRejection:
+										error instanceof UploadedBuildRejection
+											? error.reason
+											: undefined,
 								}
 							}
 						},
@@ -1377,6 +1385,15 @@ async function runExternalPublishAttempt(input: {
 						failedCommit: publishedCommit,
 						sentryScope: externalPushRestoreSentryScope,
 					})
+					if (
+						input.uploadedBuild &&
+						rebuildOutcome.uploadRejection !== undefined
+					)
+						await rejectPublishBuild({
+							db: input.env.APP_DB,
+							buildId: input.uploadedBuild.buildId,
+							message: rebuildOutcome.uploadRejection,
+						})
 					return {
 						status: 'checks_failed' as const,
 						failed_checks: [rebuildOutcome.failedCheck],
@@ -1661,6 +1678,10 @@ async function runExternalPublishAttempt(input: {
 							return {
 								ok: false as const,
 								failedCheck: bundleCheckFailedFromRebuildError(error),
+								uploadRejection:
+									error instanceof UploadedBuildRejection
+										? error.reason
+										: undefined,
 							}
 						}
 					},
@@ -1676,6 +1697,12 @@ async function runExternalPublishAttempt(input: {
 					failedCommit: result.published_commit,
 					sentryScope: externalPushRestoreSentryScope,
 				})
+				if (input.uploadedBuild && rebuildOutcome.uploadRejection !== undefined)
+					await rejectPublishBuild({
+						db: input.env.APP_DB,
+						buildId: input.uploadedBuild.buildId,
+						message: rebuildOutcome.uploadRejection,
+					})
 				return {
 					status: 'checks_failed' as const,
 					failed_checks: [rebuildOutcome.failedCheck],

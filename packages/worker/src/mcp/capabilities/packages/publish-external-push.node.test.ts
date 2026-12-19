@@ -1317,9 +1317,17 @@ test.each(['normal', 'approved', 'approved with legacy org requester'])(
 			},
 		})
 		const prepare = ctx.env.APP_DB.prepare
+		const rejectUpload = vi.fn(async () => ({ meta: {} }))
 		vi.spyOn(ctx.env.APP_DB, 'prepare').mockImplementation((sql) => {
 			let row: unknown
-			if (sql.includes('FROM publish_builds')) {
+			if (sql.includes('UPDATE publish_builds')) {
+				return {
+					bind: (status: string, ...args: Array<unknown>) =>
+						status === 'rejected'
+							? { run: rejectUpload }
+							: prepare(sql).bind(status, ...args),
+				} as D1PreparedStatement
+			} else if (sql.includes('FROM publish_builds')) {
 				row = {
 					id: 'pb_demo',
 					org_id: 'user-1',
@@ -1462,8 +1470,9 @@ test.each(['normal', 'approved', 'approved with legacy org requester'])(
 			return true
 		})
 
-		const message =
-			'Publish build rejected: Package "library" does not define export "./missing".'
+		const uploadRejection =
+			'Package "library" does not define export "./missing".'
+		const message = `Publish build rejected: ${uploadRejection}`
 		mockModule.runIsolatedUploadedBuildPersist.mockResolvedValueOnce({
 			ok: false,
 			message,
@@ -1471,6 +1480,7 @@ test.each(['normal', 'approved', 'approved with legacy org requester'])(
 				ok: false,
 				message,
 				callerFailure: true,
+				uploadRejection,
 				target,
 			})),
 		})
@@ -1487,6 +1497,10 @@ test.each(['normal', 'approved', 'approved with legacy org requester'])(
 			status: 'checks_failed',
 			failed_checks: [{ kind: 'bundle', ok: false, message }],
 		})
+		expect(rejectUpload).toHaveBeenCalledTimes(1)
+		expect(rejectUpload.mock.invocationCallOrder[0]).toBeGreaterThan(
+			mockModule.refreshSavedPackageProjection.mock.invocationCallOrder.at(-1)!,
+		)
 	},
 )
 

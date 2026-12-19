@@ -1,5 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { resolveKodyDependenciesForEntryPoint } from './module-graph-workspace.ts'
 
@@ -64,11 +64,12 @@ function createLoadedPackage(input: {
 }
 
 function resolveDependencies(input: {
+	env?: Env
 	entrySource: string
 	loadedPackages: Map<string, ReturnType<typeof createLoadedPackage>>
 }) {
 	return resolveKodyDependenciesForEntryPoint({
-		env: {} as Env,
+		env: input.env ?? ({} as Env),
 		baseUrl: 'https://kody.dev',
 		userId: ownerIdFromStored('user-1'),
 		sourceFiles: { 'entry.ts': input.entrySource },
@@ -83,6 +84,34 @@ const wake = createLoadedPackage({
 	files: {
 		'src/whoami.ts': 'export default async function whoami() { return 1 }',
 	},
+})
+
+test('a dependency lookup failure wins over an unpublished sibling', async () => {
+	const unpublished = {
+		...wake,
+		source: { ...wake.source, published_commit: null },
+	}
+	const loadedPackages = new Map([[wake.row.name, unpublished]])
+	const unpublishedImport = `import "kody:${wake.row.name}"`
+	await expect(
+		resolveDependencies({ entrySource: unpublishedImport, loadedPackages }),
+	).rejects.toThrow('has no published commit.')
+
+	const error = new Error('D1 unavailable')
+	const first = vi.fn(async () => {
+		await new Promise<void>((resolve) => setImmediate(resolve))
+		throw error
+	})
+	await expect(
+		resolveDependencies({
+			env: {
+				APP_DB: { prepare: () => ({ bind: () => ({ first }) }) },
+			} as unknown as Env,
+			entrySource: `${unpublishedImport}\nimport "kody:@example/other"`,
+			loadedPackages,
+		}),
+	).rejects.toBe(error)
+	expect(first).toHaveBeenCalled()
 })
 
 test('a self-import resolves a newly added export from staged source, not a saved package', async () => {

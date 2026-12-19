@@ -3956,12 +3956,14 @@ class RepoSessionBase extends DurableObject<Env> {
 		const failTargets = (
 			targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>,
 			message: string,
-			callerFailure = false,
+			uploadRejection?: string,
 		): Array<IsolatedArtifactRebuildTargetResult> =>
 			targets.map((target) => ({
 				ok: false,
 				message,
-				...(callerFailure ? { callerFailure } : {}),
+				...(uploadRejection !== undefined
+					? { callerFailure: true, uploadRejection }
+					: {}),
 				target,
 			}))
 		if (
@@ -4040,7 +4042,13 @@ class RepoSessionBase extends DurableObject<Env> {
 					retrySmallerBatch: true,
 				}
 			}
-			results.push(...failTargets(input.targets, persisted.message, true))
+			results.push(
+				...failTargets(
+					input.targets,
+					persisted.message,
+					persisted.uploadRejection,
+				),
+			)
 			return { ok: false, message: persisted.message, results }
 		}
 		for (const outcome of persisted.results) {
