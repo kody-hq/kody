@@ -12,6 +12,7 @@ import {
 	microUsdPerCent,
 	type CreditDebitMeter,
 } from '#universal/credits.ts'
+import { isUnlimitedLimit } from '#universal/plans.ts'
 import { routes } from '#universal/routes.ts'
 import { formatCappedPercent } from '#universal/usage-presentation.ts'
 
@@ -317,11 +318,16 @@ export function buildUserEntitlementWarningEmail(input: {
 	const copy = hasComputeInclude
 		? computeIncludeWarningCopy(input.kind, hasHardLimit)
 		: entitlementWarningCopy(input.kind)
-	const fundedComputeOnly =
+	const noCreditTopUpNeeded =
 		hasComputeInclude &&
 		input.warnings.every(
-			(warning) => warning.include?.creditWallet === 'funded',
+			(warning) =>
+				warning.include?.creditWallet === 'funded' ||
+				hasUnlimitedComputeStop(warning.include),
 		)
+	const allStopsUnlimited =
+		hasComputeInclude &&
+		input.warnings.every((warning) => hasUnlimitedComputeStop(warning.include))
 	const includesExecuteQuota = input.warnings.some(
 		(warning) => warning.resource === executeUniqueWorkersPerDayResource,
 	)
@@ -341,10 +347,12 @@ export function buildUserEntitlementWarningEmail(input: {
 		preheader: copy.preheader,
 		heading: copy.heading,
 		body,
-		action: {
-			label: fundedComputeOnly ? 'View credits' : 'Add credits',
-			url: input.creditsUrl,
-		},
+		action: allStopsUnlimited
+			? { label: 'View usage', url: input.usageUrl }
+			: {
+					label: noCreditTopUpNeeded ? 'View credits' : 'Add credits',
+					url: input.creditsUrl,
+				},
 		afterAction: [
 			`You can also see every limit on your usage page: ${input.usageUrl}`,
 			`To stop these emails, an Owner can turn off Usage warnings in Organization settings: ${new URL('/docs/platform-efficiency#usage-warnings', input.appBaseUrl).toString()}`,
@@ -372,10 +380,19 @@ function formatEntitlementWarningCount(warning: {
 		: `${warning.label}: ${percent} of this month's include (${counts}).`
 }
 
+function hasUnlimitedComputeStop(include?: UserEntitlementWarningInclude) {
+	return (
+		include?.creditWallet === 'empty' &&
+		include.adjustedStopLimit !== undefined &&
+		isUnlimitedLimit(include.adjustedStopLimit)
+	)
+}
+
 function computeIncludeCreditsCopy(
 	include: UserEntitlementWarningInclude,
 	kind: UserEntitlementWarningKind,
 ) {
+	if (hasUnlimitedComputeStop(include)) return undefined
 	const rate = creditDebitRates[include.resource]
 	if (include.creditWallet === 'empty') {
 		const stop =

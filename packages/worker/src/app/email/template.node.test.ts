@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
+import { unlimitedLimit } from '#universal/plans.ts'
 import { emailFooterMark, emailHeaderLogo } from './brand-images.ts'
 import {
 	buildAdvocateReferralEmail,
@@ -96,6 +97,31 @@ test.each([
 		expect(adjustedEmail.text).toContain(
 			"usage beyond your organization's adjusted monthly limit of 500 worker-compute days stops",
 		)
+		expect(adjustedEmail.text).toContain('Add credits to keep going')
+
+		const unlimitedEmail = buildUserEntitlementWarningEmail({
+			...input,
+			warnings: [
+				{
+					...compute,
+					include: {
+						...meter,
+						creditWallet: 'empty',
+						adjustedStopLimit: unlimitedLimit,
+					},
+				},
+			],
+		})
+		expect(unlimitedEmail.subject).toContain(
+			`${threshold} of monthly included compute`,
+		)
+		for (const body of [unlimitedEmail.text, unlimitedEmail.html]) {
+			expect(body).toContain('of 350 worker-compute days')
+			expect(body).toContain('View usage')
+			expect(body).not.toMatch(
+				/9,007,199,254,740,991|usage beyond|add credits|prepaid credits/i,
+			)
+		}
 
 		const mixedEmail = buildUserEntitlementWarningEmail({
 			...input,
