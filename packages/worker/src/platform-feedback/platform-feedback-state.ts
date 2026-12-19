@@ -6,6 +6,7 @@ export const platformFeedbackState = setup({
 		events: {
 			REVIEW_OPEN: types<{}>(),
 			TRIAGE: types<{}>(),
+			START: types<{}>(),
 			RESOLVE: types<{}>(),
 			DISMISS: types<{}>(),
 		},
@@ -13,19 +14,29 @@ export const platformFeedbackState = setup({
 }).createMachine({
 	id: 'platform_feedback.status',
 	description:
-		'Feedback triages or closes, closed feedback reopens to triaged, and review edits may preserve status.',
+		'Feedback can be triaged, started, or closed. Closed feedback reopens to triaged, and review edits may preserve status.',
 	initial: 'open',
 	states: {
 		open: {
 			on: {
 				REVIEW_OPEN: { target: 'open' },
 				TRIAGE: { target: 'triaged' },
+				START: { target: 'in_progress' },
 				RESOLVE: { target: 'resolved' },
 				DISMISS: { target: 'dismissed' },
 			},
 		},
 		triaged: {
 			on: {
+				TRIAGE: { target: 'triaged' },
+				START: { target: 'in_progress' },
+				RESOLVE: { target: 'resolved' },
+				DISMISS: { target: 'dismissed' },
+			},
+		},
+		in_progress: {
+			on: {
+				START: { target: 'in_progress' },
 				TRIAGE: { target: 'triaged' },
 				RESOLVE: { target: 'resolved' },
 				DISMISS: { target: 'dismissed' },

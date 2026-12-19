@@ -35,7 +35,9 @@ function FeedbackMetadata({
 	return (
 		<Inline gap="sm" align="center" css={{ color: colors.textMuted }}>
 			<span css={{ textTransform: 'capitalize' }}>{feedback.category}</span>
-			<Badge css={{ textTransform: 'capitalize' }}>{feedback.status}</Badge>
+			<Badge css={{ textTransform: 'capitalize' }}>
+				{feedback.status.replace('_', ' ')}
+			</Badge>
 			<span>
 				Submitted{' '}
 				<time dateTime={feedback.createdAt}>

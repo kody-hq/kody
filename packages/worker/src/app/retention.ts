@@ -134,7 +134,7 @@ const retentionPolicies: ReadonlyArray<RetentionPolicy> = [
 		retentionDays: platformFeedbackRetentionDays,
 		batchSize: retentionDefaultBatchSize,
 		description:
-			'Resolved and dismissed platform feedback is pruned 365 days after its last update; open and triaged feedback remains until resolved, dismissed, or submitter deletion.',
+			'Resolved and dismissed platform feedback is pruned 365 days after its last update; active feedback remains until resolved, dismissed, or submitter deletion.',
 	},
 	{
 		table: 'published_bundle_artifacts',

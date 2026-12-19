@@ -4,9 +4,20 @@ import { defineDomainCapability } from '#mcp/capabilities/define-domain-capabili
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { enqueuePlatformFeedbackDispatch } from '#worker/platform-feedback/dispatch-queue-producer.ts'
 import { isPlatformFeedbackDomainError } from '#worker/platform-feedback/errors.ts'
-import { platformFeedbackSubmissionRateLimit } from '#worker/platform-feedback/limits.ts'
-import { submitPlatformFeedback } from '#worker/platform-feedback/service.ts'
+import {
+	platformFeedbackSubmissionRateLimit,
+	platformFeedbackSubmissionRateLimitMax,
+	platformFeedbackTrustWindowSize,
+} from '#worker/platform-feedback/limits.ts'
+import {
+	getPlatformFeedbackSubmissionQuota,
+	submitPlatformFeedback,
+} from '#worker/platform-feedback/service.ts'
 import { platformFeedbackCategories } from '#worker/platform-feedback/types.ts'
+import {
+	formatMetaPlatformFeedbackSubmissionQuota,
+	metaPlatformFeedbackSubmissionQuotaSchema,
+} from './meta-platform-feedback-shared.ts'
 import { requireMcpUser } from './require-user.ts'
 
 const interactiveApprovalErrorMessage =
@@ -19,7 +30,7 @@ export const metaPlatformFeedbackSubmitCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'none',
 		accountLevel: true,
-		description: `Interactive MCP only; package code/apps cannot submit. First read \`search({ entity: "guide:platform_friction" })\`. Show the exact summary and details and wait for explicit approval. No secrets or unrelated private content. Cap: ${platformFeedbackSubmissionRateLimit} submissions per account per rolling 24h; before requesting multiple approvals, check metaPlatformFeedbackList submissions_remaining and next_slot_at. Track feedback_id via metaPlatformFeedbackGet or metaPlatformFeedbackList. Admin notifications may immediately share the approved text, account user ID, username and email. Copies outside Kody may survive account deletion under the operator's retention controls.`,
+		description: `Interactive MCP only; package code/apps cannot submit. First read \`search({ entity: "guide:platform_friction" })\`. Show the exact summary and details and wait for explicit approval. No secrets or unrelated private content. Rolling 24h quota starts at ${platformFeedbackSubmissionRateLimit} and adds one per in_progress or resolved item among the last ${platformFeedbackTrustWindowSize}, up to ${platformFeedbackSubmissionRateLimitMax}. Before requesting multiple approvals, check metaPlatformFeedbackList submissions_remaining and next_slot_at. Track feedback_id via metaPlatformFeedbackGet or metaPlatformFeedbackList. Admin notifications may immediately share the approved text, account user ID, username and email. Copies outside Kody may survive account deletion under the operator's retention controls.`,
 		keywords: [
 			'platform feedback',
 			'friction',
@@ -58,15 +69,17 @@ export const metaPlatformFeedbackSubmitCapability = defineDomainCapability(
 					'Must be true only after the agent shows the exact proposed summary and details and the user explicitly approves sending them, with the account user id, username, and email, immediately to deployment admins through admin-configured notifications, after being told that copies already delivered outside Kody may remain after Kody account deletion under the deployment operator’s retention and deletion controls.',
 				),
 		}),
-		outputSchema: z.object({
-			feedback_id: z
-				.string()
-				.describe(
-					"Submitted feedback id. Pass to metaPlatformFeedbackGet to check status later, or use metaPlatformFeedbackList to browse the signed-in user's submissions.",
-				),
-			status: z.literal('open'),
-			created_at: z.string(),
-		}),
+		outputSchema: z
+			.object({
+				feedback_id: z
+					.string()
+					.describe(
+						"Submitted feedback id. Pass to metaPlatformFeedbackGet to check status later, or use metaPlatformFeedbackList to browse the signed-in user's submissions.",
+					),
+				status: z.literal('open'),
+				created_at: z.string(),
+			})
+			.merge(metaPlatformFeedbackSubmissionQuotaSchema.partial()),
 		async handler(args, ctx) {
 			const user = requireMcpUser(ctx.callerContext)
 			if (ctx.callerContext.executionOrigin !== 'interactive') {
@@ -110,10 +123,23 @@ export const metaPlatformFeedbackSubmitCapability = defineDomainCapability(
 			} catch (error) {
 				console.error('platform-feedback-dispatch-enqueue-failed', error)
 			}
-			return {
+			const submission = {
 				feedback_id: feedback.id,
 				status: 'open' as const,
 				created_at: feedback.createdAt,
+			}
+			try {
+				const quota = await getPlatformFeedbackSubmissionQuota({
+					db: ctx.env.APP_DB,
+					submitterUserId: user.userId,
+				})
+				return {
+					...submission,
+					...formatMetaPlatformFeedbackSubmissionQuota(quota),
+				}
+			} catch (error) {
+				console.error('platform-feedback-submission-quota-read-failed', error)
+				return submission
 			}
 		},
 	},

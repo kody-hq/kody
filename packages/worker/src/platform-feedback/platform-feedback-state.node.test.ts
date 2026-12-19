@@ -17,3 +17,15 @@ test('feedback closes from open or triaged and reopens only to triaged', () => {
 	expect(canHandle(platformFeedbackState, 'open', 'REVIEW_OPEN')).toBe(true)
 	expect(canHandle(platformFeedbackState, 'resolved', 'RESOLVE')).toBe(true)
 })
+
+test('implementation can start only on active feedback', () => {
+	for (const status of ['open', 'triaged', 'in_progress'] as const) {
+		expect(canHandle(platformFeedbackState, status, 'START')).toBe(true)
+	}
+	for (const event of ['TRIAGE', 'RESOLVE', 'DISMISS'] as const) {
+		expect(canHandle(platformFeedbackState, 'in_progress', event)).toBe(true)
+	}
+	for (const status of ['resolved', 'dismissed'] as const) {
+		expect(canHandle(platformFeedbackState, status, 'START')).toBe(false)
+	}
+})

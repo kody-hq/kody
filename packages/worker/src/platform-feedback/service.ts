@@ -11,7 +11,6 @@ import {
 import {
 	platformFeedbackActiveQueueLimit,
 	platformFeedbackReopenHistoryMaxEntries,
-	platformFeedbackSubmissionRateLimit,
 	platformFeedbackSubmissionRateLimitWindowMs,
 	platformFeedbackSubmissionRateLimitWindowSeconds,
 } from './limits.ts'
@@ -63,7 +62,7 @@ const submissionInsertAttempts = 2
 
 function isOutcomeAction(
 	action: PlatformFeedbackAction,
-): action is Exclude<PlatformFeedbackAction, 'triage'> {
+): action is 'resolve' | 'dismiss' {
 	return action === 'resolve' || action === 'dismiss'
 }
 
@@ -93,42 +92,39 @@ function getRollingWindowStart(now: string) {
  * remaining / next-slot cannot drift from the rate-limit error path.
  */
 export function buildPlatformFeedbackSubmissionQuota(
-	counts: { rollingCount: number; oldestCreatedAt: string | null },
+	counts: {
+		rollingCount: number
+		effectiveLimit: number
+		nextSlotCreatedAt: string | null
+	},
 	now: string,
 ): PlatformFeedbackSubmissionQuota {
-	const remaining = Math.max(
-		0,
-		platformFeedbackSubmissionRateLimit - counts.rollingCount,
-	)
+	const limit = counts.effectiveLimit
+	const remaining = Math.max(0, limit - counts.rollingCount)
 	if (remaining > 0) {
 		return {
-			limit: platformFeedbackSubmissionRateLimit,
+			limit,
 			remaining,
 			nextSlotAt: null,
 		}
 	}
-	const oldestCreatedAtMs = Date.parse(counts.oldestCreatedAt ?? '')
+	const nextSlotCreatedAtMs = Date.parse(counts.nextSlotCreatedAt ?? '')
 	const nowMs = Date.parse(now)
-	const nextSlotAtMs =
-		Number.isFinite(oldestCreatedAtMs) && Number.isFinite(nowMs)
-			? oldestCreatedAtMs + platformFeedbackSubmissionRateLimitWindowMs
-			: nowMs + platformFeedbackSubmissionRateLimitWindowMs
+	const nextSlotAtMs = Number.isFinite(nextSlotCreatedAtMs)
+		? nextSlotCreatedAtMs + platformFeedbackSubmissionRateLimitWindowMs
+		: nowMs + platformFeedbackSubmissionRateLimitWindowMs
 	return {
-		limit: platformFeedbackSubmissionRateLimit,
+		limit,
 		remaining: 0,
 		nextSlotAt: new Date(nextSlotAtMs).toISOString(),
 	}
 }
 
 function getSubmissionRateLimitRetryAfterSeconds(
-	oldestCreatedAt: string | null,
+	nextSlotAt: string | null,
 	now: string,
 ) {
-	const quota = buildPlatformFeedbackSubmissionQuota(
-		{ rollingCount: platformFeedbackSubmissionRateLimit, oldestCreatedAt },
-		now,
-	)
-	const nextSlotAtMs = Date.parse(quota.nextSlotAt ?? '')
+	const nextSlotAtMs = Date.parse(nextSlotAt ?? '')
 	const nowMs = Date.parse(now)
 	if (!Number.isFinite(nextSlotAtMs) || !Number.isFinite(nowMs)) {
 		return platformFeedbackSubmissionRateLimitWindowSeconds
@@ -212,6 +208,7 @@ function planTransition(input: {
 		case 'triage': {
 			switch (input.status) {
 				case 'open':
+				case 'in_progress':
 					return 'triaged'
 				case 'triaged':
 					return null
@@ -226,10 +223,23 @@ function planTransition(input: {
 				}
 			}
 		}
+		case 'start': {
+			switch (input.status) {
+				case 'open':
+				case 'triaged':
+					return 'in_progress'
+				case 'in_progress':
+					return null
+				case 'resolved':
+				case 'dismissed':
+					return invalidTransition(input)
+			}
+		}
 		case 'resolve': {
 			switch (input.status) {
 				case 'open':
 				case 'triaged':
+				case 'in_progress':
 					return 'resolved'
 				case 'resolved':
 					return null
@@ -245,6 +255,7 @@ function planTransition(input: {
 			switch (input.status) {
 				case 'open':
 				case 'triaged':
+				case 'in_progress':
 					return 'dismissed'
 				case 'dismissed':
 					return null
@@ -305,11 +316,11 @@ export async function submitPlatformFeedback(input: {
 	}
 	const rollingWindowStart = getRollingWindowStart(now)
 	for (let attempt = 0; attempt < submissionInsertAttempts; attempt += 1) {
-		const didInsert = await insertPlatformFeedback(input.db, row, {
-			activeQueueLimit: platformFeedbackActiveQueueLimit,
+		const didInsert = await insertPlatformFeedback(
+			input.db,
+			row,
 			rollingWindowStart,
-			submissionRateLimit: platformFeedbackSubmissionRateLimit,
-		})
+		)
 		if (didInsert) {
 			break
 		}
@@ -320,13 +331,11 @@ export async function submitPlatformFeedback(input: {
 				rollingWindowStart,
 			},
 		)
-		if (limitCounts.rollingCount >= platformFeedbackSubmissionRateLimit) {
+		const quota = buildPlatformFeedbackSubmissionQuota(limitCounts, now)
+		if (quota.remaining === 0) {
 			throw new PlatformFeedbackSubmissionRateLimitError(
-				platformFeedbackSubmissionRateLimit,
-				getSubmissionRateLimitRetryAfterSeconds(
-					limitCounts.oldestCreatedAt,
-					now,
-				),
+				quota.limit,
+				getSubmissionRateLimitRetryAfterSeconds(quota.nextSlotAt, now),
 			)
 		}
 		if (limitCounts.activeCount >= platformFeedbackActiveQueueLimit) {
@@ -538,8 +547,7 @@ export async function updatePlatformFeedbackForAdmin(input: {
 			nextStatus !== null &&
 			isOutcomeAction(input.action) &&
 			isOutcomeStatus(nextStatus)
-		// Ignore resolution fields on triage and terminal no-ops: do not validate
-		// them unless this update is storing an outcome.
+		// Only normalize resolution fields here when storing an outcome.
 		const resolutionNote = storeOutcomeFields
 			? normalizePlatformFeedbackResolutionNote(input.resolutionNote)
 			: undefined

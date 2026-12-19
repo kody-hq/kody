@@ -22,6 +22,7 @@ import {
 } from '#worker/billing/checkout-promo.ts'
 import type * as StripeClient from '#worker/billing/stripe-client.ts'
 import { StripeApiError } from '#worker/billing/stripe-client.ts'
+import { PlatformFeedbackSubmissionRateLimitError } from '#worker/platform-feedback/errors.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
@@ -902,6 +903,16 @@ test('billing cancellation feedback records platform feedback', async () => {
 	expect(mocks.enqueuePlatformFeedbackDispatch).toHaveBeenCalledWith(
 		expect.objectContaining({ feedbackId: 'fb_1' }),
 	)
+
+	mocks.submitPlatformFeedback.mockRejectedValueOnce(
+		new PlatformFeedbackSubmissionRateLimitError(36, 120),
+	)
+	const limited = await post({ details: 'Too expensive for my usage.' })
+	expect(limited.status).toBe(429)
+	expect(limited.data).toMatchObject({ ok: false, submission_rate_limit: 36 })
+	expect(new Headers(limited.headers).get('X-RateLimit-Limit')).toBe('36')
+	expect(new Headers(limited.headers).get('Retry-After')).toBe('120')
+	expect(mocks.enqueuePlatformFeedbackDispatch).toHaveBeenCalledTimes(1)
 })
 
 test('a person who already claimed a promo code cannot claim one for another org', async () => {

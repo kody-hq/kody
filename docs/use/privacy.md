@@ -328,21 +328,22 @@ that does not grant access to your packages, memories, email, secrets, or other
 account content. Agents must omit secrets and unrelated private content from the
 feedback they prepare.
 
-Each account can create at most 20 feedback submissions in a rolling 24-hour
-period. New submissions are refused while it has 100 or more active submissions
-(open or triaged). Agents can read remaining quota from
-`metaPlatformFeedbackList` (`submissions_remaining` and `next_slot_at`). Open
-and triaged feedback remains until it is resolved, dismissed, or your account is
-deleted. Resolved and dismissed feedback becomes eligible for pruning 365 days
-after its last update and is removed by a later scheduled prune. Account
-deletion removes any remaining submissions. When an admin resolves or dismisses
-your feedback, Kody may email you from the platform sender with the decision,
-thanks, and a way to send more feedback through your agent. That mail can
-include a short outcome note and related PR links when the admin provides them;
-the same values are stored on your feedback as `resolution_note` and
-`resolution_pr_urls` so your agent can read them later. That mail is skipped if
-your account has no email, outbound email is paused, or the account is
-suspended. Internal admin notes are not included.
+Each account starts with a limit of 20 feedback submissions in a rolling 24-hour
+period. Each of its last 80 submissions that is in progress or resolved adds one
+slot, up to 100. New submissions are refused while the account has 100 or more
+active submissions (open, triaged, or in progress). Agents can read the
+effective limit and remaining quota from `metaPlatformFeedbackList`. Active
+feedback remains until it is resolved, dismissed, or your account is deleted.
+Resolved and dismissed feedback becomes eligible for pruning 365 days after its
+last update and is removed by a later scheduled prune. Account deletion removes
+any remaining submissions. When an admin resolves or dismisses your feedback,
+Kody may email you from the platform sender with the decision, thanks, and a way
+to send more feedback through your agent. That mail can include a short outcome
+note and related PR links when the admin provides them; the same values are
+stored on your feedback as `resolution_note` and `resolution_pr_urls` so your
+agent can read them later. That mail is skipped if your account has no email,
+outbound email is paused, or the account is suspended. Internal admin notes are
+not included.
 
 When a notification is still queued, Kody rechecks that the feedback exists
 immediately before delivery and cancels it after account deletion when possible.
@@ -417,8 +418,8 @@ cleanup periods:
 - Email delivery events: 90 days
 - Email messages and their attachments: 365 days
 - Completed workflow runs and conversation-suppression records: 90 days
-- Resolved or dismissed platform feedback: 365 days after its last update; open
-  or triaged feedback remains until it is resolved, dismissed, or the account is
+- Resolved or dismissed platform feedback: 365 days after its last update;
+  active feedback remains until it is resolved, dismissed, or the account is
   deleted
 - Audit events: 180 days
 - Feature-flag exposure records: 90 days

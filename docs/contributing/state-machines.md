@@ -63,9 +63,9 @@ stateDiagram-v2
 
 | Event   | From     | To       | Guard |
 | ------- | -------- | -------- | ----- |
-| APPROVE | pending  | approved | —     |
-| DENY    | pending  | denied   | —     |
-| CONSUME | approved | consumed | —     |
+| APPROVE | pending  | approved |       |
+| DENY    | pending  | denied   |       |
+| CONSUME | approved | consumed |       |
 
 ## agent_registrations.status
 
@@ -91,10 +91,10 @@ stateDiagram-v2
 
 | Event   | From     | To       | Guard |
 | ------- | -------- | -------- | ----- |
-| CLAIM   | pending  | claimed  | —     |
-| DENY    | pending  | denied   | —     |
-| CONSUME | claimed  | consumed | —     |
-| RESTORE | consumed | claimed  | —     |
+| CLAIM   | pending  | claimed  |       |
+| DENY    | pending  | denied   |       |
+| CONSUME | claimed  | consumed |       |
+| RESTORE | consumed | claimed  |       |
 
 ## invites.status
 
@@ -121,9 +121,9 @@ stateDiagram-v2
 
 | Event  | From    | To       | Guard |
 | ------ | ------- | -------- | ----- |
-| ACCEPT | pending | accepted | —     |
-| REVOKE | pending | revoked  | —     |
-| EXPIRE | pending | expired  | —     |
+| ACCEPT | pending | accepted |       |
+| REVOKE | pending | revoked  |       |
+| EXPIRE | pending | expired  |       |
 
 ## newsletter_signups.status
 
@@ -148,10 +148,10 @@ stateDiagram-v2
 
 | Event       | From         | To           | Guard |
 | ----------- | ------------ | ------------ | ----- |
-| CONFIRM     | pending      | confirmed    | —     |
-| UNSUBSCRIBE | confirmed    | unsubscribed | —     |
-| CONFIRM     | unsubscribed | confirmed    | —     |
-| RESUBSCRIBE | unsubscribed | confirmed    | —     |
+| CONFIRM     | pending      | confirmed    |       |
+| UNSUBSCRIBE | confirmed    | unsubscribed |       |
+| CONFIRM     | unsubscribed | confirmed    |       |
+| RESUBSCRIBE | unsubscribed | confirmed    |       |
 
 ## publish_builds.status
 
@@ -179,12 +179,12 @@ stateDiagram-v2
 
 | Event  | From      | To        | Guard |
 | ------ | --------- | --------- | ----- |
-| SEAL   | uploading | sealed    | —     |
-| REJECT | uploading | rejected  | —     |
-| COMMIT | sealed    | committed | —     |
-| REJECT | sealed    | rejected  | —     |
-| COMMIT | committed | committed | —     |
-| REJECT | committed | rejected  | —     |
+| SEAL   | uploading | sealed    |       |
+| REJECT | uploading | rejected  |       |
+| COMMIT | sealed    | committed |       |
+| REJECT | sealed    | rejected  |       |
+| COMMIT | committed | committed |       |
+| REJECT | committed | rejected  |       |
 
 ## dead_letter_messages.status
 
@@ -209,10 +209,10 @@ stateDiagram-v2
 
 | Event        | From      | To        | Guard |
 | ------------ | --------- | --------- | ----- |
-| PARK         | parked    | parked    | —     |
-| CLAIM_REPLAY | parked    | replaying | —     |
-| PARK         | replaying | parked    | —     |
-| CLAIM_REPLAY | replaying | replaying | —     |
+| PARK         | parked    | parked    |       |
+| CLAIM_REPLAY | parked    | replaying |       |
+| PARK         | replaying | parked    |       |
+| CLAIM_REPLAY | replaying | replaying |       |
 
 ## package_approval_requests.status
 
@@ -237,8 +237,8 @@ stateDiagram-v2
 
 | Event     | From    | To         | Guard |
 | --------- | ------- | ---------- | ----- |
-| APPROVE   | pending | approved   | —     |
-| SUPERSEDE | pending | superseded | —     |
+| APPROVE   | pending | approved   |       |
+| SUPERSEDE | pending | superseded |       |
 
 ## org_plan_transfers.status
 
@@ -271,15 +271,15 @@ stateDiagram-v2
 
 | Event            | From             | To               | Guard |
 | ---------------- | ---------------- | ---------------- | ----- |
-| CLAIM_LEASE      | pending_checkout | applying         | —     |
-| CANCEL           | pending_checkout | canceled         | —     |
-| CLAIM_LEASE      | applying         | applying         | —     |
-| RELEASE_CHECKOUT | applying         | pending_checkout | —     |
-| RELEASE_RETRY    | applying         | needs_retry      | —     |
-| COMPLETE         | applying         | completed        | —     |
-| CANCEL           | applying         | canceled         | —     |
-| CLAIM_LEASE      | needs_retry      | applying         | —     |
-| CANCEL           | needs_retry      | canceled         | —     |
+| CLAIM_LEASE      | pending_checkout | applying         |       |
+| CANCEL           | pending_checkout | canceled         |       |
+| CLAIM_LEASE      | applying         | applying         |       |
+| RELEASE_CHECKOUT | applying         | pending_checkout |       |
+| RELEASE_RETRY    | applying         | needs_retry      |       |
+| COMPLETE         | applying         | completed        |       |
+| CANCEL           | applying         | canceled         |       |
+| CLAIM_LEASE      | needs_retry      | applying         |       |
+| CANCEL           | needs_retry      | canceled         |       |
 
 ## org_transfer_staging.state
 
@@ -305,9 +305,9 @@ stateDiagram-v2
 
 | Event  | From    | To        | Guard |
 | ------ | ------- | --------- | ----- |
-| ABORT  | staging | aborted   | —     |
-| COMMIT | staging | committed | —     |
-| EXPIRE | staging | aborted   | —     |
+| ABORT  | staging | aborted   |       |
+| COMMIT | staging | committed |       |
+| EXPIRE | staging | aborted   |       |
 
 ## package_codemod_runs.status
 
@@ -336,14 +336,14 @@ stateDiagram-v2
 
 | Event    | From      | To        | Guard |
 | -------- | --------- | --------- | ----- |
-| CONTINUE | running   | running   | —     |
-| COMPLETE | running   | completed | —     |
-| FAIL     | running   | failed    | —     |
-| ABANDON  | running   | abandoned | —     |
-| COMPLETE | completed | completed | —     |
-| FAIL     | completed | failed    | —     |
-| CONTINUE | failed    | running   | —     |
-| CONTINUE | abandoned | running   | —     |
+| CONTINUE | running   | running   |       |
+| COMPLETE | running   | completed |       |
+| FAIL     | running   | failed    |       |
+| ABANDON  | running   | abandoned |       |
+| COMPLETE | completed | completed |       |
+| FAIL     | completed | failed    |       |
+| CONTINUE | failed    | running   |       |
+| CONTINUE | abandoned | running   |       |
 
 ## dr_paced_restore_drill_runs.status
 
@@ -368,8 +368,8 @@ stateDiagram-v2
 
 | Event | From    | To     | Guard |
 | ----- | ------- | ------ | ----- |
-| PASS  | running | passed | —     |
-| FAIL  | running | failed | —     |
+| PASS  | running | passed |       |
+| FAIL  | running | failed |       |
 
 ## package_owner_error_spike.status
 
@@ -399,14 +399,14 @@ stateDiagram-v2
 
 | Event   | From    | To      | Guard |
 | ------- | ------- | ------- | ----- |
-| REFRESH | ok      | ok      | —     |
-| TRIGGER | ok      | pending | —     |
-| DELIVER | ok      | alerted | —     |
-| REFRESH | pending | pending | —     |
-| REARM   | pending | ok      | —     |
-| DELIVER | pending | alerted | —     |
-| REFRESH | alerted | alerted | —     |
-| REARM   | alerted | ok      | —     |
+| REFRESH | ok      | ok      |       |
+| TRIGGER | ok      | pending |       |
+| DELIVER | ok      | alerted |       |
+| REFRESH | pending | pending |       |
+| REARM   | pending | ok      |       |
+| DELIVER | pending | alerted |       |
+| REFRESH | alerted | alerted |       |
+| REARM   | alerted | ok      |       |
 
 ## admin_account_deletion_approvals.lifecycle
 
@@ -431,9 +431,9 @@ stateDiagram-v2
 
 | Event    | From     | To       | Guard |
 | -------- | -------- | -------- | ----- |
-| CONSUME  | pending  | consumed | —     |
-| EXPIRE   | pending  | expired  | —     |
-| ROLLBACK | consumed | pending  | —     |
+| CONSUME  | pending  | consumed |       |
+| EXPIRE   | pending  | expired  |       |
+| ROLLBACK | consumed | pending  |       |
 
 ## community_reports.status
 
@@ -457,8 +457,8 @@ stateDiagram-v2
 
 | Event   | From | To        | Guard |
 | ------- | ---- | --------- | ----- |
-| RESOLVE | open | resolved  | —     |
-| DISMISS | open | dismissed | —     |
+| RESOLVE | open | resolved  |       |
+| DISMISS | open | dismissed |       |
 
 ## credential_inventory_runs.status
 
@@ -481,8 +481,8 @@ stateDiagram-v2
 
 | Event     | From     | To       | Guard |
 | --------- | -------- | -------- | ----- |
-| SCAN_PAGE | scanning | scanning | —     |
-| COMPLETE  | scanning | complete | —     |
+| SCAN_PAGE | scanning | scanning |       |
+| COMPLETE  | scanning | complete |       |
 
 ## dr_paced_restore_drill_sources.status
 
@@ -515,18 +515,18 @@ stateDiagram-v2
 
 | Event       | From    | To      | Guard |
 | ----------- | ------- | ------- | ----- |
-| START_TABLE | pending | running | —     |
-| PASS        | pending | passed  | —     |
-| FAIL        | pending | failed  | —     |
-| START_TABLE | running | running | —     |
-| PASS        | running | passed  | —     |
-| FAIL        | running | failed  | —     |
-| START_TABLE | passed  | running | —     |
-| PASS        | passed  | passed  | —     |
-| FAIL        | passed  | failed  | —     |
-| START_TABLE | failed  | running | —     |
-| PASS        | failed  | passed  | —     |
-| FAIL        | failed  | failed  | —     |
+| START_TABLE | pending | running |       |
+| PASS        | pending | passed  |       |
+| FAIL        | pending | failed  |       |
+| START_TABLE | running | running |       |
+| PASS        | running | passed  |       |
+| FAIL        | running | failed  |       |
+| START_TABLE | passed  | running |       |
+| PASS        | passed  | passed  |       |
+| FAIL        | passed  | failed  |       |
+| START_TABLE | failed  | running |       |
+| PASS        | failed  | passed  |       |
+| FAIL        | failed  | failed  |       |
 
 ## email_inbound_dedupe_pointer.state
 
@@ -551,10 +551,10 @@ stateDiagram-v2
 
 | Event        | From     | To       | Guard |
 | ------------ | -------- | -------- | ----- |
-| RESET_WINDOW | pending  | pending  | —     |
-| TOMBSTONE    | pending  | rejected | —     |
-| RESET_WINDOW | rejected | pending  | —     |
-| TOMBSTONE    | rejected | rejected | —     |
+| RESET_WINDOW | pending  | pending  |       |
+| TOMBSTONE    | pending  | rejected |       |
+| RESET_WINDOW | rejected | pending  |       |
+| TOMBSTONE    | rejected | rejected |       |
 
 ## email_inbound_delivery.state
 
@@ -592,21 +592,21 @@ stateDiagram-v2
 
 | Event            | From           | To             | Guard |
 | ---------------- | -------------- | -------------- | ----- |
-| CLAIM_STORAGE    | pending        | storing        | —     |
-| CLAIM_CLEANUP    | pending        | cleaning       | —     |
-| REJECT           | pending        | rejected       | —     |
-| CLAIM_STORAGE    | storing        | storing        | —     |
-| RELEASE_LEASE    | storing        | pending        | —     |
-| RECEIVE          | storing        | received       | —     |
-| CLAIM_CLEANUP    | storing        | cleaning       | —     |
-| REJECT           | storing        | rejected       | —     |
-| CLAIM_CLEANUP    | cleaning       | cleaning       | —     |
-| RELEASE_LEASE    | cleaning       | pending        | —     |
-| COMPLETE_CLEANUP | cleaning       | orphan-cleaned | —     |
-| REJECT           | cleaning       | rejected       | —     |
-| CLAIM_STORAGE    | received       | storing        | —     |
-| CLAIM_CLEANUP    | orphan-cleaned | cleaning       | —     |
-| REJECT           | orphan-cleaned | rejected       | —     |
+| CLAIM_STORAGE    | pending        | storing        |       |
+| CLAIM_CLEANUP    | pending        | cleaning       |       |
+| REJECT           | pending        | rejected       |       |
+| CLAIM_STORAGE    | storing        | storing        |       |
+| RELEASE_LEASE    | storing        | pending        |       |
+| RECEIVE          | storing        | received       |       |
+| CLAIM_CLEANUP    | storing        | cleaning       |       |
+| REJECT           | storing        | rejected       |       |
+| CLAIM_CLEANUP    | cleaning       | cleaning       |       |
+| RELEASE_LEASE    | cleaning       | pending        |       |
+| COMPLETE_CLEANUP | cleaning       | orphan-cleaned |       |
+| REJECT           | cleaning       | rejected       |       |
+| CLAIM_STORAGE    | received       | storing        |       |
+| CLAIM_CLEANUP    | orphan-cleaned | cleaning       |       |
+| REJECT           | orphan-cleaned | rejected       |       |
 
 ## email_inbound_subscription_effect.state
 
@@ -642,20 +642,20 @@ stateDiagram-v2
 
 | Event       | From        | To          | Guard |
 | ----------- | ----------- | ----------- | ----- |
-| RESET       | pending     | pending     | —     |
-| CLAIM       | pending     | processing  | —     |
-| COMPLETE    | pending     | complete    | —     |
-| DEAD_LETTER | pending     | dead-letter | —     |
-| CLAIM       | processing  | processing  | —     |
-| RESET       | processing  | pending     | —     |
-| COMPLETE    | processing  | complete    | —     |
-| DEAD_LETTER | processing  | dead-letter | —     |
-| RESET       | complete    | pending     | —     |
-| COMPLETE    | complete    | complete    | —     |
-| DEAD_LETTER | complete    | dead-letter | —     |
-| RESET       | dead-letter | pending     | —     |
-| COMPLETE    | dead-letter | complete    | —     |
-| DEAD_LETTER | dead-letter | dead-letter | —     |
+| RESET       | pending     | pending     |       |
+| CLAIM       | pending     | processing  |       |
+| COMPLETE    | pending     | complete    |       |
+| DEAD_LETTER | pending     | dead-letter |       |
+| CLAIM       | processing  | processing  |       |
+| RESET       | processing  | pending     |       |
+| COMPLETE    | processing  | complete    |       |
+| DEAD_LETTER | processing  | dead-letter |       |
+| RESET       | complete    | pending     |       |
+| COMPLETE    | complete    | complete    |       |
+| DEAD_LETTER | complete    | dead-letter |       |
+| RESET       | dead-letter | pending     |       |
+| COMPLETE    | dead-letter | complete    |       |
+| DEAD_LETTER | dead-letter | dead-letter |       |
 
 ## enablements.state
 
@@ -682,11 +682,11 @@ stateDiagram-v2
 
 | Event   | From   | To     | Guard |
 | ------- | ------ | ------ | ----- |
-| PAUSE   | on     | paused | —     |
-| DISABLE | on     | off    | —     |
-| PAUSE   | paused | paused | —     |
-| RESUME  | paused | on     | —     |
-| DISABLE | paused | off    | —     |
+| PAUSE   | on     | paused |       |
+| DISABLE | on     | off    |       |
+| PAUSE   | paused | paused |       |
+| RESUME  | paused | on     |       |
+| DISABLE | paused | off    |       |
 
 ## referrals.status
 
@@ -711,9 +711,9 @@ stateDiagram-v2
 
 | Event        | From     | To       | Guard |
 | ------------ | -------- | -------- | ----- |
-| REJECT_FRAUD | pending  | rejected | —     |
-| REWARD       | pending  | rewarded | —     |
-| REWARD       | rewarded | rewarded | —     |
+| REJECT_FRAUD | pending  | rejected |       |
+| REWARD       | pending  | rewarded |       |
+| REWARD       | rewarded | rewarded |       |
 
 ## execution_context_queued.lifecycle
 
@@ -745,13 +745,13 @@ stateDiagram-v2
 
 | Event           | From     | To        | Guard |
 | --------------- | -------- | --------- | ----- |
-| START_HANDOFF   | queued   | starting  | —     |
-| FINISH          | queued   | finished  | —     |
-| CANCEL          | queued   | cancelled | —     |
-| EXPIRE          | queued   | expired   | —     |
-| RELEASE_HANDOFF | starting | queued    | —     |
-| FINISH          | starting | finished  | —     |
-| EXPIRE          | starting | expired   | —     |
+| START_HANDOFF   | queued   | starting  |       |
+| FINISH          | queued   | finished  |       |
+| CANCEL          | queued   | cancelled |       |
+| EXPIRE          | queued   | expired   |       |
+| RELEASE_HANDOFF | starting | queued    |       |
+| FINISH          | starting | finished  |       |
+| EXPIRE          | starting | expired   |       |
 
 ## execution_context_runs.state
 
@@ -786,15 +786,15 @@ stateDiagram-v2
 
 | Event   | From       | To         | Guard |
 | ------- | ---------- | ---------- | ----- |
-| COMMIT  | dispatched | committed  | —     |
-| ABORT   | dispatched | aborted    | —     |
-| REJECT  | dispatched | rejected   | —     |
-| SUCCEED | committed  | succeeded  | —     |
-| FAIL    | committed  | failed     | —     |
-| CANCEL  | committed  | cancelled  | —     |
-| LOSE    | committed  | lost       | —     |
-| OFFER   | rejected   | dispatched | —     |
-| OFFER   | aborted    | dispatched | —     |
+| COMMIT  | dispatched | committed  |       |
+| ABORT   | dispatched | aborted    |       |
+| REJECT  | dispatched | rejected   |       |
+| SUCCEED | committed  | succeeded  |       |
+| FAIL    | committed  | failed     |       |
+| CANCEL  | committed  | cancelled  |       |
+| LOSE    | committed  | lost       |       |
+| OFFER   | rejected   | dispatched |       |
+| OFFER   | aborted    | dispatched |       |
 
 ## follows.status
 
@@ -817,8 +817,8 @@ stateDiagram-v2
 
 | Event       | From   | To     | Guard |
 | ----------- | ------ | ------ | ----- |
-| PAUSE       | active | paused | —     |
-| REAUTHORIZE | paused | active | —     |
+| PAUSE       | active | paused |       |
+| REAUTHORIZE | paused | active |       |
 
 ## user_email_claims.status
 
@@ -841,8 +841,8 @@ stateDiagram-v2
 
 | Event   | From     | To       | Guard |
 | ------- | -------- | -------- | ----- |
-| RELEASE | claimed  | released | —     |
-| CLAIM   | released | claimed  | —     |
+| RELEASE | claimed  | released |       |
+| CLAIM   | released | claimed  |       |
 
 ## org_invite_links.status
 
@@ -865,17 +865,17 @@ stateDiagram-v2
 
 | Event  | From   | To      | Guard |
 | ------ | ------ | ------- | ----- |
-| REVOKE | active | revoked | —     |
+| REVOKE | active | revoked |       |
 
 ## platform_feedback.status
 
-Feedback triages or closes, closed feedback reopens to triaged, and review edits
-may preserve status.
+Feedback can be triaged, started, or closed. Closed feedback reopens to triaged,
+and review edits may preserve status.
 
 Source:
 [`packages/worker/src/platform-feedback/platform-feedback-state.ts`](../../packages/worker/src/platform-feedback/platform-feedback-state.ts)
 
-States: open, triaged, resolved, dismissed
+States: open, triaged, in_progress, resolved, dismissed
 
 Final states: None
 
@@ -884,30 +884,42 @@ stateDiagram-v2
     [*] --> open
     open --> open: REVIEW_OPEN
     open --> triaged: TRIAGE
+    open --> in_progress: START
     open --> resolved: RESOLVE
     open --> dismissed: DISMISS
     triaged --> triaged: TRIAGE
+    triaged --> in_progress: START
     triaged --> resolved: RESOLVE
     triaged --> dismissed: DISMISS
+    in_progress --> in_progress: START
+    in_progress --> triaged: TRIAGE
+    in_progress --> resolved: RESOLVE
+    in_progress --> dismissed: DISMISS
     resolved --> resolved: RESOLVE
     resolved --> triaged: TRIAGE
     dismissed --> dismissed: DISMISS
     dismissed --> triaged: TRIAGE
 ```
 
-| Event       | From      | To        | Guard |
-| ----------- | --------- | --------- | ----- |
-| REVIEW_OPEN | open      | open      | —     |
-| TRIAGE      | open      | triaged   | —     |
-| RESOLVE     | open      | resolved  | —     |
-| DISMISS     | open      | dismissed | —     |
-| TRIAGE      | triaged   | triaged   | —     |
-| RESOLVE     | triaged   | resolved  | —     |
-| DISMISS     | triaged   | dismissed | —     |
-| RESOLVE     | resolved  | resolved  | —     |
-| TRIAGE      | resolved  | triaged   | —     |
-| DISMISS     | dismissed | dismissed | —     |
-| TRIAGE      | dismissed | triaged   | —     |
+| Event       | From        | To          | Guard |
+| ----------- | ----------- | ----------- | ----- |
+| REVIEW_OPEN | open        | open        |       |
+| TRIAGE      | open        | triaged     |       |
+| START       | open        | in_progress |       |
+| RESOLVE     | open        | resolved    |       |
+| DISMISS     | open        | dismissed   |       |
+| TRIAGE      | triaged     | triaged     |       |
+| START       | triaged     | in_progress |       |
+| RESOLVE     | triaged     | resolved    |       |
+| DISMISS     | triaged     | dismissed   |       |
+| START       | in_progress | in_progress |       |
+| TRIAGE      | in_progress | triaged     |       |
+| RESOLVE     | in_progress | resolved    |       |
+| DISMISS     | in_progress | dismissed   |       |
+| RESOLVE     | resolved    | resolved    |       |
+| TRIAGE      | resolved    | triaged     |       |
+| DISMISS     | dismissed   | dismissed   |       |
+| TRIAGE      | dismissed   | triaged     |       |
 
 ## package_invocation_ledger.status
 
@@ -933,9 +945,9 @@ stateDiagram-v2
 
 | Event    | From        | To          | Guard |
 | -------- | ----------- | ----------- | ----- |
-| CLAIM    | in_progress | in_progress | —     |
-| COMPLETE | in_progress | completed   | —     |
-| FAIL     | in_progress | failed      | —     |
+| CLAIM    | in_progress | in_progress |       |
+| COMPLETE | in_progress | completed   |       |
+| FAIL     | in_progress | failed      |       |
 
 ## component_probe.status
 
@@ -958,8 +970,8 @@ stateDiagram-v2
 
 | Event            | From        | To          | Guard |
 | ---------------- | ----------- | ----------- | ----- |
-| OPEN_INCIDENT    | operational | down        | —     |
-| RESOLVE_INCIDENT | down        | operational | —     |
+| OPEN_INCIDENT    | operational | down        |       |
+| RESOLVE_INCIDENT | down        | operational |       |
 
 ## host_background_command.state
 
@@ -988,12 +1000,12 @@ stateDiagram-v2
 
 | Event       | From      | To        | Guard |
 | ----------- | --------- | --------- | ----- |
-| TIMEOUT     | running   | timed_out | —     |
-| SPAWN_ERROR | running   | failed    | —     |
-| EXIT        | running   | exited    | —     |
-| KILL        | running   | killed    | —     |
-| SPAWN_ERROR | killed    | failed    | —     |
-| SPAWN_ERROR | timed_out | failed    | —     |
+| TIMEOUT     | running   | timed_out |       |
+| SPAWN_ERROR | running   | failed    |       |
+| EXIT        | running   | exited    |       |
+| KILL        | running   | killed    |       |
+| SPAWN_ERROR | killed    | failed    |       |
+| SPAWN_ERROR | timed_out | failed    |       |
 
 ## backup_export_controller.kind
 
@@ -1022,12 +1034,12 @@ stateDiagram-v2
 
 | Event          | From    | To       | Guard |
 | -------------- | ------- | -------- | ----- |
-| EXPORT_PENDING | pending | pending  | —     |
-| EXPORT_READY   | pending | complete | —     |
-| EXPORT_LOST    | pending | lost     | —     |
-| EXPORT_PENDING | lost    | pending  | —     |
-| EXPORT_READY   | lost    | complete | —     |
-| EXPORT_LOST    | lost    | lost     | —     |
+| EXPORT_PENDING | pending | pending  |       |
+| EXPORT_READY   | pending | complete |       |
+| EXPORT_LOST    | pending | lost     |       |
+| EXPORT_PENDING | lost    | pending  |       |
+| EXPORT_READY   | lost    | complete |       |
+| EXPORT_LOST    | lost    | lost     |       |
 
 ## UI flows
 
@@ -1052,8 +1064,8 @@ stateDiagram-v2
 
 | Event   | From    | To      | Guard |
 | ------- | ------- | ------- | ----- |
-| SUBMIT  | idle    | running | —     |
-| SETTLED | running | idle    | —     |
+| SUBMIT  | idle    | running |       |
+| SETTLED | running | idle    |       |
 
 ## admin_codemods.ui_run
 
@@ -1084,16 +1096,16 @@ stateDiagram-v2
 
 | Event          | From     | To       | Guard           |
 | -------------- | -------- | -------- | --------------- |
-| SUBMIT         | idle     | running  | —               |
-| PROGRESS       | running  | running  | —               |
-| STOP           | running  | stopping | —               |
+| SUBMIT         | idle     | running  |                 |
+| PROGRESS       | running  | running  |                 |
+| STOP           | running  | stopping |                 |
 | RESPONSE_OK    | running  | complete | Current request |
 | RESPONSE_ERROR | running  | error    | Current request |
-| PROGRESS       | stopping | stopping | —               |
+| PROGRESS       | stopping | stopping |                 |
 | RESPONSE_OK    | stopping | complete | Current request |
 | RESPONSE_ERROR | stopping | error    | Current request |
-| SUBMIT         | complete | running  | —               |
-| SUBMIT         | error    | running  | —               |
+| SUBMIT         | complete | running  |                 |
+| SUBMIT         | error    | running  |                 |
 
 ## avatar.ui_crop
 
@@ -1124,16 +1136,16 @@ stateDiagram-v2
 
 | Event         | From          | To            | Guard           |
 | ------------- | ------------- | ------------- | --------------- |
-| DECODE        | decoding      | decoding      | —               |
+| DECODE        | decoding      | decoding      |                 |
 | DECODE_OK     | decoding      | ready         | Current request |
 | DECODE_ERROR  | decoding      | decode_error  | Current request |
-| DECODE        | ready         | decoding      | —               |
-| APPLY         | ready         | applying      | —               |
-| DECODE        | applying      | decoding      | —               |
+| DECODE        | ready         | decoding      |                 |
+| APPLY         | ready         | applying      |                 |
+| DECODE        | applying      | decoding      |                 |
 | PREPARE_ERROR | applying      | prepare_error | Current request |
-| DECODE        | decode_error  | decoding      | —               |
-| DECODE        | prepare_error | decoding      | —               |
-| APPLY         | prepare_error | applying      | —               |
+| DECODE        | decode_error  | decoding      |                 |
+| DECODE        | prepare_error | decoding      |                 |
+| APPLY         | prepare_error | applying      |                 |
 
 ## clipboard.ui_feedback
 
@@ -1161,13 +1173,13 @@ stateDiagram-v2
 
 | Event          | From    | To      | Guard           |
 | -------------- | ------- | ------- | --------------- |
-| COPY           | idle    | copying | —               |
+| COPY           | idle    | copying |                 |
 | RESPONSE_OK    | copying | copied  | Current request |
 | RESPONSE_ERROR | copying | error   | Current request |
-| COPY           | copied  | copying | —               |
-| RESET          | copied  | idle    | —               |
-| COPY           | error   | copying | —               |
-| RESET          | error   | idle    | —               |
+| COPY           | copied  | copying |                 |
+| RESET          | copied  | idle    |                 |
+| COPY           | error   | copying |                 |
+| RESET          | error   | idle    |                 |
 
 ## connect_oauth.device_poll
 
@@ -1202,19 +1214,19 @@ stateDiagram-v2
 
 | Event          | From     | To       | Guard           |
 | -------------- | -------- | -------- | --------------- |
-| START          | idle     | starting | —               |
-| RESET          | idle     | idle     | —               |
+| START          | idle     | starting |                 |
+| RESET          | idle     | idle     |                 |
 | SESSION_OK     | starting | polling  | Current request |
 | RESPONSE_ERROR | starting | error    | Current request |
-| RESET          | starting | idle     | —               |
+| RESET          | starting | idle     |                 |
 | POLL_PENDING   | polling  | polling  | Current request |
-| TICK           | polling  | polling  | —               |
+| TICK           | polling  | polling  |                 |
 | RESPONSE_ERROR | polling  | error    | Current request |
 | RESPONSE_OK    | polling  | success  | Current request |
-| RESET          | polling  | idle     | —               |
+| RESET          | polling  | idle     |                 |
 | RESPONSE_OK    | error    | success  | Current request |
-| RESET          | error    | idle     | —               |
-| RESET          | success  | idle     | —               |
+| RESET          | error    | idle     |                 |
+| RESET          | success  | idle     |                 |
 
 ## connect_oauth.step
 
@@ -1256,27 +1268,27 @@ stateDiagram-v2
 
 | Event             | From     | To       | Guard |
 | ----------------- | -------- | -------- | ----- |
-| EDIT              | setup    | setup    | —     |
-| SETUP             | setup    | setup    | —     |
-| CONNECT           | setup    | connect  | —     |
-| CALLBACK          | setup    | callback | —     |
-| EDIT              | connect  | connect  | —     |
-| SETUP             | connect  | setup    | —     |
-| CONNECT           | connect  | connect  | —     |
-| DEVICE            | connect  | device   | —     |
-| CALLBACK          | connect  | callback | —     |
-| EDIT              | device   | device   | —     |
-| CONNECT           | device   | connect  | —     |
-| DEVICE            | device   | device   | —     |
-| CREDENTIALS_SAVED | device   | success  | —     |
-| EDIT              | callback | callback | —     |
-| SETUP             | callback | setup    | —     |
-| CONNECT           | callback | connect  | —     |
-| CALLBACK          | callback | callback | —     |
-| CREDENTIALS_SAVED | callback | success  | —     |
-| EDIT              | success  | success  | —     |
-| SETUP             | success  | setup    | —     |
-| CREDENTIALS_SAVED | success  | success  | —     |
+| EDIT              | setup    | setup    |       |
+| SETUP             | setup    | setup    |       |
+| CONNECT           | setup    | connect  |       |
+| CALLBACK          | setup    | callback |       |
+| EDIT              | connect  | connect  |       |
+| SETUP             | connect  | setup    |       |
+| CONNECT           | connect  | connect  |       |
+| DEVICE            | connect  | device   |       |
+| CALLBACK          | connect  | callback |       |
+| EDIT              | device   | device   |       |
+| CONNECT           | device   | connect  |       |
+| DEVICE            | device   | device   |       |
+| CREDENTIALS_SAVED | device   | success  |       |
+| EDIT              | callback | callback |       |
+| SETUP             | callback | setup    |       |
+| CONNECT           | callback | connect  |       |
+| CALLBACK          | callback | callback |       |
+| CREDENTIALS_SAVED | callback | success  |       |
+| EDIT              | success  | success  |       |
+| SETUP             | success  | setup    |       |
+| CREDENTIALS_SAVED | success  | success  |       |
 
 ## connect_oauth.operation
 
@@ -1299,7 +1311,7 @@ stateDiagram-v2
 
 | Event   | From       | To         | Guard           |
 | ------- | ---------- | ---------- | --------------- |
-| SUBMIT  | idle       | submitting | —               |
+| SUBMIT  | idle       | submitting |                 |
 | SETTLED | submitting | idle       | Current request |
 
 ## desktop.setup_operation
@@ -1326,11 +1338,11 @@ stateDiagram-v2
 
 | Event          | From    | To      | Guard           |
 | -------------- | ------- | ------- | --------------- |
-| SUBMIT         | idle    | running | —               |
+| SUBMIT         | idle    | running |                 |
 | RESPONSE_OK    | running | idle    | Current request |
 | RESPONSE_ERROR | running | error   | Current request |
-| SUBMIT         | error   | running | —               |
-| DISMISS        | error   | idle    | —               |
+| SUBMIT         | error   | running |                 |
+| DISMISS        | error   | idle    |                 |
 
 ## desktop.setup_step
 
@@ -1365,20 +1377,20 @@ stateDiagram-v2
 
 | Event    | From     | To       | Guard |
 | -------- | -------- | -------- | ----- |
-| REGISTER | overview | register | —     |
-| ATTACH   | overview | attach   | —     |
-| COMPLETE | overview | done     | —     |
-| FORGET   | overview | forget   | —     |
-| ATTACH   | register | attach   | —     |
-| COMPLETE | register | done     | —     |
-| FORGET   | register | forget   | —     |
-| RESET    | register | overview | —     |
-| COMPLETE | attach   | done     | —     |
-| FORGET   | attach   | forget   | —     |
-| RESET    | attach   | overview | —     |
-| FORGET   | done     | forget   | —     |
-| RESET    | done     | overview | —     |
-| RESET    | forget   | overview | —     |
+| REGISTER | overview | register |       |
+| ATTACH   | overview | attach   |       |
+| COMPLETE | overview | done     |       |
+| FORGET   | overview | forget   |       |
+| ATTACH   | register | attach   |       |
+| COMPLETE | register | done     |       |
+| FORGET   | register | forget   |       |
+| RESET    | register | overview |       |
+| COMPLETE | attach   | done     |       |
+| FORGET   | attach   | forget   |       |
+| RESET    | attach   | overview |       |
+| FORGET   | done     | forget   |       |
+| RESET    | done     | overview |       |
+| RESET    | forget   | overview |       |
 
 ## email_verification.feedback
 
@@ -1411,18 +1423,18 @@ stateDiagram-v2
 
 | Event          | From     | To       | Guard           |
 | -------------- | -------- | -------- | --------------- |
-| RESEND         | idle     | sending  | —               |
-| CHECK          | idle     | checking | —               |
+| RESEND         | idle     | sending  |                 |
+| CHECK          | idle     | checking |                 |
 | RESPONSE_OK    | sending  | success  | Current request |
 | RESPONSE_ERROR | sending  | error    | Current request |
-| CANCEL         | sending  | idle     | —               |
+| CANCEL         | sending  | idle     |                 |
 | RESPONSE_OK    | checking | success  | Current request |
 | RESPONSE_ERROR | checking | error    | Current request |
-| CANCEL         | checking | idle     | —               |
-| RESEND         | success  | sending  | —               |
-| CHECK          | success  | checking | —               |
-| RESEND         | error    | sending  | —               |
-| CHECK          | error    | checking | —               |
+| CANCEL         | checking | idle     |                 |
+| RESEND         | success  | sending  |                 |
+| CHECK          | success  | checking |                 |
+| RESEND         | error    | sending  |                 |
+| CHECK          | error    | checking |                 |
 
 ## landing_testimonials.pointer
 
@@ -1452,7 +1464,7 @@ stateDiagram-v2
 
 | Event        | From    | To      | Guard           |
 | ------------ | ------- | ------- | --------------- |
-| POINTER_DOWN | idle    | pending | —               |
+| POINTER_DOWN | idle    | pending |                 |
 | SAMPLE       | pending | pending | Current request |
 | DRAG         | pending | drag    | Current request |
 | SCROLL       | pending | scroll  | Current request |
@@ -1498,23 +1510,23 @@ stateDiagram-v2
 
 | Event            | From       | To         | Guard           |
 | ---------------- | ---------- | ---------- | --------------- |
-| SUBMIT           | idle       | submitting | —               |
-| CONFIRM_USERNAME | idle       | confirming | —               |
-| VALIDATION_ERROR | idle       | error      | —               |
-| SUBMIT           | confirming | submitting | —               |
-| CONFIRM_USERNAME | confirming | confirming | —               |
-| VALIDATION_ERROR | confirming | error      | —               |
-| RESET            | confirming | idle       | —               |
+| SUBMIT           | idle       | submitting |                 |
+| CONFIRM_USERNAME | idle       | confirming |                 |
+| VALIDATION_ERROR | idle       | error      |                 |
+| SUBMIT           | confirming | submitting |                 |
+| CONFIRM_USERNAME | confirming | confirming |                 |
+| VALIDATION_ERROR | confirming | error      |                 |
+| RESET            | confirming | idle       |                 |
 | RESPONSE_ERROR   | submitting | error      | Current request |
 | RESPONSE_OK      | submitting | success    | Current request |
-| CANCEL           | submitting | idle       | —               |
-| SUBMIT           | success    | submitting | —               |
-| VALIDATION_ERROR | success    | error      | —               |
-| RESET            | success    | idle       | —               |
-| SUBMIT           | error      | submitting | —               |
-| CONFIRM_USERNAME | error      | confirming | —               |
-| VALIDATION_ERROR | error      | error      | —               |
-| RESET            | error      | idle       | —               |
+| CANCEL           | submitting | idle       |                 |
+| SUBMIT           | success    | submitting |                 |
+| VALIDATION_ERROR | success    | error      |                 |
+| RESET            | success    | idle       |                 |
+| SUBMIT           | error      | submitting |                 |
+| CONFIRM_USERNAME | error      | confirming |                 |
+| VALIDATION_ERROR | error      | error      |                 |
+| RESET            | error      | idle       |                 |
 
 ## oauth_consent.interaction
 
@@ -1549,18 +1561,18 @@ stateDiagram-v2
 
 | Event          | From        | To             | Guard           |
 | -------------- | ----------- | -------------- | --------------- |
-| SIGN_IN        | idle        | signing_in     | —               |
-| DECIDE         | idle        | deciding       | —               |
+| SIGN_IN        | idle        | signing_in     |                 |
+| DECIDE         | idle        | deciding       |                 |
 | RESPONSE_ERROR | signing_in  | error          | Current request |
-| RESET          | signing_in  | idle           | —               |
+| RESET          | signing_in  | idle           |                 |
 | RESPONSE_ERROR | deciding    | error          | Current request |
 | REDIRECT       | deciding    | redirecting    | Current request |
 | GUEST_CREATED  | deciding    | guest          | Current request |
 | CLIENT_RESET   | deciding    | reset_complete | Current request |
-| RESET          | deciding    | idle           | —               |
-| SIGN_IN        | error       | signing_in     | —               |
-| DECIDE         | error       | deciding       | —               |
-| RESET          | redirecting | idle           | —               |
+| RESET          | deciding    | idle           |                 |
+| SIGN_IN        | error       | signing_in     |                 |
+| DECIDE         | error       | deciding       |                 |
+| RESET          | redirecting | idle           |                 |
 
 ## passkey.registration_ui
 
@@ -1585,7 +1597,7 @@ stateDiagram-v2
 
 | Event      | From       | To         | Guard           |
 | ---------- | ---------- | ---------- | --------------- |
-| SUBMIT     | idle       | requesting | —               |
+| SUBMIT     | idle       | requesting |                 |
 | OPTIONS_OK | requesting | ceremony   | Current request |
 | SETTLED    | requesting | idle       | Current request |
 | SETTLED    | ceremony   | idle       | Current request |
@@ -1617,14 +1629,14 @@ stateDiagram-v2
 
 | Event            | From       | To         | Guard           |
 | ---------------- | ---------- | ---------- | --------------- |
-| SUBMIT           | idle       | submitting | —               |
-| VALIDATION_ERROR | idle       | error      | —               |
+| SUBMIT           | idle       | submitting |                 |
+| VALIDATION_ERROR | idle       | error      |                 |
 | RESPONSE_OK      | submitting | success    | Current request |
 | RESPONSE_ERROR   | submitting | error      | Current request |
-| SUBMIT           | success    | submitting | —               |
-| VALIDATION_ERROR | success    | error      | —               |
-| SUBMIT           | error      | submitting | —               |
-| VALIDATION_ERROR | error      | error      | —               |
+| SUBMIT           | success    | submitting |                 |
+| VALIDATION_ERROR | success    | error      |                 |
+| SUBMIT           | error      | submitting |                 |
+| VALIDATION_ERROR | error      | error      |                 |
 
 ## package_publish.ui_checks
 
@@ -1658,19 +1670,19 @@ stateDiagram-v2
 
 | Event             | From        | To          | Guard           |
 | ----------------- | ----------- | ----------- | --------------- |
-| CLEAR_COMMIT      | idle        | idle        | —               |
-| CHECK_COMMIT      | idle        | running     | —               |
-| CLEAR_COMMIT      | running     | idle        | —               |
-| CHECK_COMMIT      | running     | running     | —               |
+| CLEAR_COMMIT      | idle        | idle        |                 |
+| CHECK_COMMIT      | idle        | running     |                 |
+| CLEAR_COMMIT      | running     | idle        |                 |
+| CHECK_COMMIT      | running     | running     |                 |
 | CHECK_PASSED      | running     | passed      | Current request |
 | CHECK_FAILED      | running     | failed      | Current request |
 | CHECK_UNAVAILABLE | running     | unavailable | Current request |
-| CLEAR_COMMIT      | passed      | idle        | —               |
-| CHECK_COMMIT      | passed      | running     | —               |
-| CLEAR_COMMIT      | failed      | idle        | —               |
-| CHECK_COMMIT      | failed      | running     | —               |
-| CLEAR_COMMIT      | unavailable | idle        | —               |
-| CHECK_COMMIT      | unavailable | running     | —               |
+| CLEAR_COMMIT      | passed      | idle        |                 |
+| CHECK_COMMIT      | passed      | running     |                 |
+| CLEAR_COMMIT      | failed      | idle        |                 |
+| CHECK_COMMIT      | failed      | running     |                 |
+| CLEAR_COMMIT      | unavailable | idle        |                 |
+| CHECK_COMMIT      | unavailable | running     |                 |
 
 ## two_factor_verify.form
 
@@ -1696,11 +1708,11 @@ stateDiagram-v2
 
 | Event            | From       | To         | Guard           |
 | ---------------- | ---------- | ---------- | --------------- |
-| SUBMIT           | idle       | submitting | —               |
-| VALIDATION_ERROR | idle       | error      | —               |
+| SUBMIT           | idle       | submitting |                 |
+| VALIDATION_ERROR | idle       | error      |                 |
 | RESPONSE_ERROR   | submitting | error      | Current request |
-| SUBMIT           | error      | submitting | —               |
-| VALIDATION_ERROR | error      | error      | —               |
+| SUBMIT           | error      | submitting |                 |
+| VALIDATION_ERROR | error      | error      |                 |
 
 ## ui.undoable_action
 
@@ -1726,11 +1738,11 @@ stateDiagram-v2
 
 | Event    | From       | To         | Guard |
 | -------- | ---------- | ---------- | ----- |
-| SCHEDULE | idle       | waiting    | —     |
-| COMMIT   | waiting    | committing | —     |
-| UNDO     | waiting    | undoing    | —     |
-| SETTLED  | committing | idle       | —     |
-| SETTLED  | undoing    | idle       | —     |
+| SCHEDULE | idle       | waiting    |       |
+| COMMIT   | waiting    | committing |       |
+| UNDO     | waiting    | undoing    |       |
+| SETTLED  | committing | idle       |       |
+| SETTLED  | undoing    | idle       |       |
 
 ## username.availability_ui
 
@@ -1777,32 +1789,32 @@ stateDiagram-v2
 
 | Event              | From      | To        | Guard           |
 | ------------------ | --------- | --------- | --------------- |
-| EDIT               | idle      | idle      | —               |
-| CHECK              | idle      | checking  | —               |
-| INVALID_DRAFT      | idle      | invalid   | —               |
-| EDIT               | checking  | idle      | —               |
-| CHECK              | checking  | checking  | —               |
-| INVALID_DRAFT      | checking  | invalid   | —               |
+| EDIT               | idle      | idle      |                 |
+| CHECK              | idle      | checking  |                 |
+| INVALID_DRAFT      | idle      | invalid   |                 |
+| EDIT               | checking  | idle      |                 |
+| CHECK              | checking  | checking  |                 |
+| INVALID_DRAFT      | checking  | invalid   |                 |
 | RESPONSE_AVAILABLE | checking  | available | Current request |
 | RESPONSE_TAKEN     | checking  | taken     | Current request |
 | RESPONSE_RESERVED  | checking  | reserved  | Current request |
 | RESPONSE_INVALID   | checking  | invalid   | Current request |
 | RESPONSE_UNKNOWN   | checking  | unknown   | Current request |
-| EDIT               | available | idle      | —               |
-| CHECK              | available | checking  | —               |
-| INVALID_DRAFT      | available | invalid   | —               |
-| EDIT               | taken     | idle      | —               |
-| CHECK              | taken     | checking  | —               |
-| INVALID_DRAFT      | taken     | invalid   | —               |
-| EDIT               | reserved  | idle      | —               |
-| CHECK              | reserved  | checking  | —               |
-| INVALID_DRAFT      | reserved  | invalid   | —               |
-| EDIT               | invalid   | idle      | —               |
-| CHECK              | invalid   | checking  | —               |
-| INVALID_DRAFT      | invalid   | invalid   | —               |
-| EDIT               | unknown   | idle      | —               |
-| CHECK              | unknown   | checking  | —               |
-| INVALID_DRAFT      | unknown   | invalid   | —               |
+| EDIT               | available | idle      |                 |
+| CHECK              | available | checking  |                 |
+| INVALID_DRAFT      | available | invalid   |                 |
+| EDIT               | taken     | idle      |                 |
+| CHECK              | taken     | checking  |                 |
+| INVALID_DRAFT      | taken     | invalid   |                 |
+| EDIT               | reserved  | idle      |                 |
+| CHECK              | reserved  | checking  |                 |
+| INVALID_DRAFT      | reserved  | invalid   |                 |
+| EDIT               | invalid   | idle      |                 |
+| CHECK              | invalid   | checking  |                 |
+| INVALID_DRAFT      | invalid   | invalid   |                 |
+| EDIT               | unknown   | idle      |                 |
+| CHECK              | unknown   | checking  |                 |
+| INVALID_DRAFT      | unknown   | invalid   |                 |
 
 ## username_signup.form
 
@@ -1834,17 +1846,17 @@ stateDiagram-v2
 
 | Event            | From       | To         | Guard           |
 | ---------------- | ---------- | ---------- | --------------- |
-| CONFIRM_USERNAME | idle       | confirming | —               |
-| VALIDATION_ERROR | idle       | error      | —               |
-| CONFIRM_USERNAME | confirming | confirming | —               |
-| SUBMIT           | confirming | submitting | —               |
-| VALIDATION_ERROR | confirming | error      | —               |
-| RESET            | confirming | idle       | —               |
+| CONFIRM_USERNAME | idle       | confirming |                 |
+| VALIDATION_ERROR | idle       | error      |                 |
+| CONFIRM_USERNAME | confirming | confirming |                 |
+| SUBMIT           | confirming | submitting |                 |
+| VALIDATION_ERROR | confirming | error      |                 |
+| RESET            | confirming | idle       |                 |
 | RESPONSE_ERROR   | submitting | error      | Current request |
-| CONFIRM_USERNAME | error      | confirming | —               |
-| SUBMIT           | error      | submitting | —               |
-| VALIDATION_ERROR | error      | error      | —               |
-| RESET            | error      | idle       | —               |
+| CONFIRM_USERNAME | error      | confirming |                 |
+| SUBMIT           | error      | submitting |                 |
+| VALIDATION_ERROR | error      | error      |                 |
+| RESET            | error      | idle       |                 |
 
 ## desktop.update_readiness
 
@@ -1867,9 +1879,9 @@ stateDiagram-v2
 
 | Event    | From       | To         | Guard |
 | -------- | ---------- | ---------- | ----- |
-| DOWNLOAD | waiting    | downloaded | —     |
-| INSTALL  | downloaded | installing | —     |
-| DOWNLOAD | installing | downloaded | —     |
+| DOWNLOAD | waiting    | downloaded |       |
+| INSTALL  | downloaded | installing |       |
+| DOWNLOAD | installing | downloaded |       |
 
 ## desktop.update_check
 
@@ -1892,9 +1904,9 @@ stateDiagram-v2
 
 | Event            | From     | To       | Guard |
 | ---------------- | -------- | -------- | ----- |
-| CHECK            | idle     | checking | —     |
-| REQUEST_FEEDBACK | checking | checking | —     |
-| SETTLED          | checking | idle     | —     |
+| CHECK            | idle     | checking |       |
+| REQUEST_FEEDBACK | checking | checking |       |
+| SETTLED          | checking | idle     |       |
 
 ## desktop.machine_operation
 
@@ -1923,15 +1935,15 @@ stateDiagram-v2
 
 | Event           | From    | To      | Guard                  |
 | --------------- | ------- | ------- | ---------------------- |
-| START_OPERATION | idle    | running | —                      |
-| SET_ERROR       | idle    | error   | —                      |
-| SET_ERROR       | running | running | —                      |
-| CLEAR_ERROR     | running | running | —                      |
+| START_OPERATION | idle    | running |                        |
+| SET_ERROR       | idle    | error   |                        |
+| SET_ERROR       | running | running |                        |
+| CLEAR_ERROR     | running | running |                        |
 | SETTLED         | running | error   | Has notice             |
 | SETTLED         | running | idle    | Otherwise (Has notice) |
-| START_OPERATION | error   | running | —                      |
-| SET_ERROR       | error   | error   | —                      |
-| CLEAR_ERROR     | error   | idle    | —                      |
+| START_OPERATION | error   | running |                        |
+| SET_ERROR       | error   | error   |                        |
+| CLEAR_ERROR     | error   | idle    |                        |
 
 ## Status enums (not state machines)
 

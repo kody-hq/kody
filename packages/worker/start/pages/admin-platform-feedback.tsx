@@ -35,6 +35,7 @@ const statusOptions = [
 	{ value: '', label: 'All statuses' },
 	{ value: 'open', label: 'Open' },
 	{ value: 'triaged', label: 'Triaged' },
+	{ value: 'in_progress', label: 'In progress' },
 	{ value: 'resolved', label: 'Resolved' },
 	{ value: 'dismissed', label: 'Dismissed' },
 ] as const
@@ -239,7 +240,10 @@ export function AdminPlatformFeedbackPage({
 									{feedback.summary_untrusted}
 								</span>
 							) : null,
-							status: feedback.status,
+							status:
+								feedback.status === 'in_progress'
+									? 'In progress'
+									: feedback.status,
 							id: (
 								<code
 									css={{
@@ -350,7 +354,10 @@ export function AdminPlatformFeedbackPage({
 										},
 										{
 											label: 'Status',
-											value: selectedFeedback.status,
+											value:
+												selectedFeedback.status === 'in_progress'
+													? 'In progress'
+													: selectedFeedback.status,
 										},
 										{
 											label: 'Created',

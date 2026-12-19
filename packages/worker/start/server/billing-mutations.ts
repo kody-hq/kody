@@ -148,11 +148,18 @@ export const sendCancellationFeedback = createServerFn({ method: 'POST' })
 			await import('../../src/app/handlers/org-billing.ts')
 		const { requireOperationResult } =
 			await import('../../src/app/operation-result.ts')
-		return withWebsiteMutation({}, async (context) =>
-			requireOperationResult(
-				await submitWebsiteCancellationFeedback({ ...context, body: data }),
-			),
-		)
+		return withWebsiteMutation({}, async (context) => {
+			const result = await submitWebsiteCancellationFeedback({
+				...context,
+				body: data,
+			})
+			if (result.headers) {
+				const headers = new Headers(result.headers)
+				headers.set('Cache-Control', 'private, no-store')
+				return Response.json(result.data, { status: result.status, headers })
+			}
+			return requireOperationResult(result)
+		})
 	})
 export const openBillingPortal = createServerFn({ method: 'POST' })
 	.validator(z.object({ orgSlug: z.string().min(1) }))

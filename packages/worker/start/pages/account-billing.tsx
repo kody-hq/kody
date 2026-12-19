@@ -196,8 +196,14 @@ export function AccountBillingPage({
 		: null
 	const [cancellationFeedbackText, setCancellationFeedbackText] = useState('')
 	const feedbackMutation = useMutation({
-		mutationFn: (details: string) =>
-			sendCancellationFeedback({ data: { details } }),
+		mutationFn: async (details: string) => {
+			const result = await sendCancellationFeedback({ data: { details } })
+			if (result instanceof Response) {
+				const data = (await result.json()) as { error: string }
+				throw new Error(data.error)
+			}
+			return result
+		},
 		retry: false,
 		gcTime: 0,
 	})

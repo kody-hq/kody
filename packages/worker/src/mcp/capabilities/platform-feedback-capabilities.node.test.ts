@@ -40,6 +40,7 @@ import { metaPlatformFeedbackSubmitCapability } from './meta/meta-platform-feedb
 const mockModule = vi.hoisted(() => ({
 	getPlatformFeedbackForAdmin: vi.fn(),
 	getPlatformFeedbackForSubmitter: vi.fn(),
+	getPlatformFeedbackSubmissionQuota: vi.fn(),
 	listPlatformFeedbackForAdmin: vi.fn(),
 	listPlatformFeedbackForSubmitter: vi.fn(),
 	queueSend: vi.fn(),
@@ -105,6 +106,8 @@ vi.mock('#worker/platform-feedback/service.ts', async (importOriginal) => {
 			mockModule.getPlatformFeedbackForAdmin(...args),
 		getPlatformFeedbackForSubmitter: (...args: Array<unknown>) =>
 			mockModule.getPlatformFeedbackForSubmitter(...args),
+		getPlatformFeedbackSubmissionQuota: (...args: Array<unknown>) =>
+			mockModule.getPlatformFeedbackSubmissionQuota(...args),
 		listPlatformFeedbackForAdmin: (...args: Array<unknown>) =>
 			mockModule.listPlatformFeedbackForAdmin(...args),
 		listPlatformFeedbackForSubmitter: (...args: Array<unknown>) =>
@@ -204,6 +207,11 @@ function createCapabilityContext(input?: {
 
 test('meta platform feedback submission gates consent and isolates post-persistence enqueue failures', async () => {
 	mockModule.submitPlatformFeedback.mockResolvedValue(openFeedback)
+	mockModule.getPlatformFeedbackSubmissionQuota.mockResolvedValue({
+		limit: 36,
+		remaining: 29,
+		nextSlotAt: null,
+	})
 	const input = {
 		category: 'friction' as const,
 		summary: '  Setup is confusing  ',
@@ -264,17 +272,14 @@ test('meta platform feedback submission gates consent and isolates post-persiste
 		executionOrigin: 'interactive',
 	})
 	mockModule.submitPlatformFeedback.mockRejectedValueOnce(
-		new PlatformFeedbackSubmissionRateLimitError(
-			platformFeedbackSubmissionRateLimit,
-			3600,
-		),
+		new PlatformFeedbackSubmissionRateLimitError(36, 3600),
 	)
 	await expect(
 		metaPlatformFeedbackSubmitCapability.handler(input, interactive),
 	).rejects.toSatisfy(
 		(error: unknown) =>
 			error instanceof McpCallerError &&
-			error.message.includes('rolling 24 hours') &&
+			error.message.includes('36 submissions per rolling 24 hours') &&
 			error.cause instanceof PlatformFeedbackSubmissionRateLimitError,
 	)
 	expect(mockModule.queueSend).not.toHaveBeenCalled()
@@ -287,9 +292,7 @@ test('meta platform feedback submission gates consent and isolates post-persiste
 	).rejects.toSatisfy(
 		(error: unknown) =>
 			error instanceof McpCallerError &&
-			error.message.includes(
-				`${platformFeedbackActiveQueueLimit} open or triaged`,
-			) &&
+			error.message.includes(`${platformFeedbackActiveQueueLimit} active`) &&
 			error.cause instanceof PlatformFeedbackActiveQueueLimitError,
 	)
 	expect(mockModule.queueSend).not.toHaveBeenCalled()
@@ -308,6 +311,11 @@ test('meta platform feedback submission gates consent and isolates post-persiste
 		feedbackId: openFeedback.id,
 	})
 	expect(result.feedback_id).toBe('feedback-1')
+	expect(result).toMatchObject({
+		submission_rate_limit: 36,
+		submissions_remaining: 29,
+		next_slot_at: null,
+	})
 
 	consoleError.mockImplementation(() => {})
 	mockModule.queueSend.mockRejectedValueOnce(new Error('Queue unavailable'))
@@ -324,6 +332,42 @@ test('meta platform feedback submission gates consent and isolates post-persiste
 	expect(consoleError).toHaveBeenCalledTimes(1)
 	expect(synchronousFanOutModule.loaded).toBe(false)
 	expect(logAuditEventSpy).not.toHaveBeenCalled()
+})
+
+test('meta platform feedback submission returns its acknowledgement when the quota read fails', async () => {
+	mockModule.submitPlatformFeedback.mockResolvedValue(openFeedback)
+	const quotaError = new Error('Quota unavailable')
+	mockModule.getPlatformFeedbackSubmissionQuota.mockRejectedValueOnce(
+		quotaError,
+	)
+	consoleError.mockImplementation(() => {})
+
+	await expect(
+		metaPlatformFeedbackSubmitCapability.handler(
+			{
+				category: 'friction',
+				summary: 'Setup is confusing',
+				details: 'The setup flow does not explain the next action.',
+				user_confirmed: true,
+			},
+			createCapabilityContext({
+				userId: ownerIdFromStored('user-1'),
+				executionOrigin: 'interactive',
+			}),
+		),
+	).resolves.toStrictEqual({
+		feedback_id: openFeedback.id,
+		status: 'open',
+		created_at: openFeedback.createdAt,
+	})
+	expect(mockModule.submitPlatformFeedback).toHaveBeenCalledTimes(1)
+	expect(mockModule.queueSend).toHaveBeenCalledExactlyOnceWith({
+		feedbackId: openFeedback.id,
+	})
+	expect(consoleError).toHaveBeenCalledExactlyOnceWith(
+		'platform-feedback-submission-quota-read-failed',
+		quotaError,
+	)
 })
 
 test('admin platform feedback capabilities enforce role access, redact lists, paginate, and audit', async () => {
@@ -949,7 +993,7 @@ test('meta platform feedback list surfaces at-cap quota with next_slot_at', asyn
 		pageSize: 20,
 		items: [],
 		submissionQuota: {
-			limit: platformFeedbackSubmissionRateLimit,
+			limit: 43,
 			remaining: 0,
 			nextSlotAt: '2026-07-20T06:00:00.000Z',
 		},
@@ -961,11 +1005,35 @@ test('meta platform feedback list surfaces at-cap quota with next_slot_at', asyn
 		}),
 	)
 	expect(listed).toMatchObject({
-		submission_rate_limit: platformFeedbackSubmissionRateLimit,
+		submission_rate_limit: 43,
 		submissions_remaining: 0,
 		next_slot_at: '2026-07-20T06:00:00.000Z',
 		feedback: [],
 	})
+})
+
+test('admin start marks implementation in progress without sending an outcome email', async () => {
+	mockModule.getPlatformFeedbackForAdmin.mockResolvedValue(openFeedback)
+	mockModule.updatePlatformFeedbackForAdmin.mockResolvedValue({
+		feedback: { ...openFeedback, status: 'in_progress' },
+		previousStatus: 'open',
+		didChangeStatus: true,
+	})
+	const result = await adminPlatformFeedbackUpdateCapability.handler(
+		{ id: openFeedback.id, action: 'start', admin_note: 'Work started.' },
+		createCapabilityContext({
+			userId: ownerIdFromStored('admin-1'),
+			roles: ['admin'],
+		}),
+	)
+	expect(mockModule.updatePlatformFeedbackForAdmin).toHaveBeenCalledWith(
+		expect.objectContaining({ action: 'start', adminNote: 'Work started.' }),
+	)
+	expect(result).toMatchObject({
+		feedback: { status: 'in_progress' },
+		outcome_email: null,
+	})
+	expect(mockModule.sendPlatformFeedbackOutcomeEmail).not.toHaveBeenCalled()
 })
 
 test('admin platform feedback reopen to triaged needs an admin and a note, records server-side history, and sends no email', async () => {

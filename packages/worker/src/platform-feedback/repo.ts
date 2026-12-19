@@ -2,6 +2,12 @@ import {
 	IllegalStateTransitionError,
 	sqlSourceOf,
 } from '@kody-internal/shared/state-machine.ts'
+import {
+	platformFeedbackActiveQueueLimit,
+	platformFeedbackSubmissionRateLimit,
+	platformFeedbackSubmissionRateLimitMax,
+	platformFeedbackTrustWindowSize,
+} from './limits.ts'
 import { platformFeedbackState } from './platform-feedback-state.ts'
 import {
 	parsePlatformFeedbackReopenHistory,
@@ -101,14 +107,30 @@ function mapPlatformFeedbackSubmitterRecord(
 	}
 }
 
+const activeSubmissionCountSql = `
+	SELECT COUNT(*)
+	FROM platform_feedback
+	WHERE submitter_user_id = ?
+		AND status IN ('open', 'triaged', 'in_progress')
+`
+
+const effectiveSubmissionLimitSql = `
+	SELECT MIN(${platformFeedbackSubmissionRateLimitMax},
+		${platformFeedbackSubmissionRateLimit} + COUNT(*))
+	FROM (
+		SELECT status
+		FROM platform_feedback
+		WHERE submitter_user_id = ?
+		ORDER BY created_at DESC, id DESC
+		LIMIT ${platformFeedbackTrustWindowSize}
+	)
+	WHERE status IN ('in_progress', 'resolved')
+`
+
 export async function insertPlatformFeedback(
 	db: D1Database,
 	row: PlatformFeedbackRow,
-	limits: {
-		activeQueueLimit: number
-		rollingWindowStart: string
-		submissionRateLimit: number
-	},
+	rollingWindowStart: string,
 ): Promise<boolean> {
 	const result = await db
 		.prepare(
@@ -119,18 +141,13 @@ export async function insertPlatformFeedback(
 				created_at, updated_at
 			)
 			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-			WHERE (
-				SELECT COUNT(*)
-				FROM platform_feedback
-				WHERE submitter_user_id = ?
-					AND status IN ('open', 'triaged')
-			) < ?
+			WHERE (${activeSubmissionCountSql}) < ${platformFeedbackActiveQueueLimit}
 			AND (
 				SELECT COUNT(*)
 				FROM platform_feedback
 				WHERE submitter_user_id = ?
 					AND created_at > ?
-			) < ?`,
+			) < (${effectiveSubmissionLimitSql})`,
 		)
 		.bind(
 			row.id,
@@ -149,10 +166,9 @@ export async function insertPlatformFeedback(
 			row.created_at,
 			row.updated_at,
 			row.submitter_user_id,
-			limits.activeQueueLimit,
 			row.submitter_user_id,
-			limits.rollingWindowStart,
-			limits.submissionRateLimit,
+			rollingWindowStart,
+			row.submitter_user_id,
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
@@ -167,40 +183,43 @@ export async function getPlatformFeedbackSubmissionLimitCounts(
 ) {
 	const counts = await db
 		.prepare(
-			`SELECT
-				rolling.rolling_count,
-				rolling.oldest_created_at,
-				(
-					SELECT COUNT(*)
-					FROM platform_feedback
-					WHERE submitter_user_id = ?
-						AND status IN ('open', 'triaged')
-				) AS active_count
-			FROM (
-				SELECT
-					COUNT(*) AS rolling_count,
-					MIN(created_at) AS oldest_created_at
+			`WITH quota AS (
+				SELECT (${effectiveSubmissionLimitSql}) AS effective_limit
+			), rolling AS (
+				SELECT created_at, id
 				FROM platform_feedback
 				WHERE submitter_user_id = ?
 					AND created_at > ?
-			) AS rolling`,
+			)
+			SELECT
+				effective_limit,
+				(SELECT COUNT(*) FROM rolling) AS rolling_count,
+				(
+					SELECT created_at FROM rolling
+					ORDER BY created_at DESC, id DESC
+					LIMIT 1 OFFSET (SELECT effective_limit - 1 FROM quota)
+				) AS next_slot_created_at,
+				(${activeSubmissionCountSql}) AS active_count
+			FROM quota`,
 		)
 		.bind(
 			input.submitterUserId,
 			input.submitterUserId,
 			input.rollingWindowStart,
+			input.submitterUserId,
 		)
 		.first<{
 			rolling_count: number
-			oldest_created_at: string | null
+			effective_limit: number
+			next_slot_created_at: string | null
 			active_count: number
 		}>()
 	return {
 		rollingCount: Number(counts?.rolling_count ?? 0),
-		oldestCreatedAt:
-			typeof counts?.oldest_created_at === 'string'
-				? counts.oldest_created_at
-				: null,
+		effectiveLimit: Number(
+			counts?.effective_limit ?? platformFeedbackSubmissionRateLimit,
+		),
+		nextSlotCreatedAt: counts?.next_slot_created_at ?? null,
 		activeCount: Number(counts?.active_count ?? 0),
 	}
 }
@@ -436,6 +455,8 @@ export async function updatePlatformFeedbackStatusForAdmin(
 					return 'REVIEW_OPEN' as const
 				case 'triaged':
 					return 'TRIAGE' as const
+				case 'in_progress':
+					return 'START' as const
 				case 'resolved':
 					return 'RESOLVE' as const
 				case 'dismissed':
