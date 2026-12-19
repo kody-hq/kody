@@ -18,12 +18,14 @@ export const loadPackageCollaborators = createServerFn({ method: 'GET' })
 	.handler(async ({ data }) => {
 		const [
 			{ withWebsiteRead, WebsiteAuthenticationError },
-			{ loadPackagePage, packagePageIsPrivate },
+			{ loadPackagePage },
+			{ buildPackageRepoShell },
 			{ readPackageCollaborators },
 			{ loadDocumentHead },
 		] = await Promise.all([
 			import('./mutation-context.ts'),
 			import('../../src/app/package-page.ts'),
+			import('../../src/app/package-repo-shell.ts'),
 			import('../../src/app/handlers/package-collaborators.ts'),
 			import('./document-head.ts'),
 		])
@@ -59,21 +61,10 @@ export const loadPackageCollaborators = createServerFn({ method: 'GET' })
 				if (!result.data.ok) throw notFound()
 				const payload: PackageCollaboratorsLoaderData = {
 					ok: true,
-					shell: {
-						username: page.username,
-						kodyId: page.kodyId,
-						name: page.ownerPackage.name,
-						description: page.ownerPackage.description ?? '',
-						isPrivate: packagePageIsPrivate(page),
-						isListed: page.ownerPackage.hasCommunityListing === true,
-						listingId: page.listing?.listing?.id ?? null,
-						defaultBranch: page.listing?.listing?.defaultBranch ?? null,
-						publishedCommit: page.ownerPackage.publishedCommit ?? null,
-						ownerProfilePublic: page.ownerProfilePublic,
-						viewerCanManage: page.viewerCanManage,
-						viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
-						openMergeRequestCount: page.openMergeRequestCount,
-					},
+					shell: buildPackageRepoShell({
+						...page,
+						ownerPackage: page.ownerPackage,
+					}),
 					view: result.data,
 				}
 				return {

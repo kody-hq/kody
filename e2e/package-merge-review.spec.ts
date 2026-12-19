@@ -104,6 +104,10 @@ export default async function main(input) {
 	await expect(page.getByTestId('package-merge-requests-empty')).toContainText(
 		"You're all caught up!",
 	)
+	const filesTab = nav.getByTestId('package-repo-nav-files')
+	await expect(filesTab).toHaveAttribute('href', `${repoHref}/tree/HEAD`)
+	await page.goto(`${repoHref}/forks`)
+	await expect(filesTab).toHaveAttribute('href', `${repoHref}/tree/HEAD`)
 	const installOrgQuery = '?org=example-team'
 	await page.goto(repoHref + installOrgQuery)
 	await expect(mergeRequestsTab).toHaveAttribute(
@@ -119,6 +123,82 @@ export default async function main(input) {
 		page.getByRole('link', { name: 'Back to package' }),
 	).toHaveAttribute('href', repoHref + installOrgQuery)
 	await page.mouse.move(0, 0)
+
+	const originalViewport = page.viewportSize()!
+	const appFixture = `UPDATE saved_packages SET has_app = ?
+		WHERE user_id = (SELECT personal_org_id FROM users WHERE email = ${quoteSqlString(user.email)})
+		AND kody_id = ${quoteSqlString(kodyId)}`
+	executeE2eD1Command(appFixture.replace('?', '1'))
+	try {
+		await page.emulateMedia({ reducedMotion: 'reduce' })
+		await page.setViewportSize({ width: 1280, height: 800 })
+		await page.goto(repoHref)
+		const actions = page.getByRole('group', { name: 'Repository actions' })
+		const openApp = actions.getByRole('link', { name: 'Open app' })
+		await expect(nav).toHaveCount(1)
+		await openApp.focus()
+		await page.keyboard.press('Tab')
+		await expect(nav.getByRole('link').first()).toBeFocused()
+
+		await page.setViewportSize({ width: 480, height: 800 })
+		await expect(nav).toHaveCount(1)
+		await nav.getByRole('link').last().focus()
+		await page.keyboard.press('Tab')
+		await expect(actions.locator(':focus')).toBeVisible()
+
+		const chrome = page.getByTestId('package-repo-chrome')
+		const title = chrome.getByRole('heading', { level: 1 })
+		const back = chrome.getByTestId('package-repo-back')
+		const tabIds = [
+			'repo',
+			'files',
+			'merge-requests',
+			'credentials',
+			'mappings',
+			'triggers',
+			'collaborators',
+			'connected-people',
+			'settings',
+		]
+		const tabs = tabIds.map((id) => nav.getByTestId(`package-repo-nav-${id}`))
+		const positions = () =>
+			Promise.all(
+				[back, title, nav].map((locator) =>
+					locator.evaluate(async (element) => {
+						await document.fonts.ready
+						const { x, y } = element.getBoundingClientRect()
+						return { x, y: y + window.scrollY }
+					}),
+				),
+			)
+		const repoPositions = await positions()
+		for (const [index, tab] of tabs.entries()) {
+			if (index !== 0) await tab.click()
+			await expect(tab).toHaveAttribute('aria-current', 'page')
+			await expect(nav.getByRole('link')).toHaveCount(tabs.length)
+			for (const sibling of tabs) await expect(sibling).toBeAttached()
+			await expect(title).toContainText(kodyId)
+			await expect(back).toHaveText('← Repositories')
+			await expect(back).toHaveAttribute(
+				'href',
+				`/@${user.username}/-/repositories`,
+			)
+			await expect
+				.poll(async () =>
+					Math.max(
+						...(await positions()).flatMap(({ x, y }, position) => [
+							Math.abs(x - repoPositions[position]!.x),
+							Math.abs(y - repoPositions[position]!.y),
+						]),
+					),
+				)
+				.toBeLessThanOrEqual(4)
+		}
+	} finally {
+		executeE2eD1Command(appFixture.replace('?', '0'))
+		await page.setViewportSize(originalViewport)
+		await page.emulateMedia({ reducedMotion: null })
+	}
 
 	const requestIds: Array<string> = []
 	try {
@@ -178,6 +258,11 @@ export default async function main(input) {
 		await expect(
 			page.getByRole('heading', { name: 'Review the published fixture' }),
 		).toBeVisible()
+		await expect(
+			page
+				.locator('header')
+				.getByRole('link', { name: 'Back to merge requests' }),
+		).toHaveAttribute('href', listHref)
 	} finally {
 		executeE2eD1Command(
 			`DELETE FROM package_merge_requests WHERE id=${quoteSqlString(id)}`,

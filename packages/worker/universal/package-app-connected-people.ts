@@ -1,4 +1,5 @@
 import { routes } from '#universal/routes.ts'
+import type { PackageRepoShell } from '#universal/package-repo-shell.ts'
 
 export const packageAppConnectedPeoplePageSize = 25
 export const packageAppConnectedPeopleMaxPageSize = 100
@@ -26,28 +27,10 @@ export type PackageAppConnectedPeopleView = {
 	pageSize: number
 }
 
-/** The package chrome for the tab, from the package detail API. */
-type PackageAppConnectedPeoplePageShell = {
-	username: string
-	kodyId: string
-	name: string
-	description: string
-	isPrivate: boolean
-	isListed: boolean
-	listingId: string | null
-	defaultBranch: string | null
-	publishedCommit: string | null
-	ownerProfilePublic: boolean
-	viewerIsOwner: boolean
-	viewerCanManage: boolean
-	viewerCanManageAccess: boolean
-	openMergeRequestCount?: number
-}
-
 export type PackageAppConnectedPeopleLoaderData =
 	| {
 			ok: true
-			shell: PackageAppConnectedPeoplePageShell
+			shell: PackageRepoShell
 			view: PackageAppConnectedPeopleView
 	  }
 	| { ok: false; notFound: true }

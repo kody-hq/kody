@@ -71,6 +71,7 @@ async function mergeRequestPage(data: ReturnType<typeof validate>) {
 	}
 	const page = await loadPackagePage({
 		view: 'tab',
+		includeOpenMergeRequestCount: !data.requestId,
 		env: bindings,
 		request,
 		username: data.username,
@@ -109,6 +110,8 @@ async function review(
 	const packageId = ownerPackage.id
 	const actorUserId = user.mcpUser.userId
 	if (!data.requestId) {
+		const { buildPackageRepoShell } =
+			await import('../../src/app/package-repo-shell.ts')
 		const packageAccess = {
 			env: bindings,
 			ownerUserId: page.ownerUserId,
@@ -151,6 +154,7 @@ async function review(
 		return {
 			kind: 'list',
 			data: {
+				shell: buildPackageRepoShell({ ...page, ownerPackage }),
 				package: { id: packageId, name: ownerPackage.name },
 				requests: mapped,
 				branchesWithoutRequests: branches

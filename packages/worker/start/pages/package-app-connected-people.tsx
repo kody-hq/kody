@@ -4,7 +4,6 @@ import type { CSSObject } from '@emotion/react'
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { revokePackageAppConnectedPerson } from '#start/server/package-app-connected-people'
-import { resolvePackageListIconUrl } from '#universal/identity-icon-urls.ts'
 import {
 	packageAppConnectedPeopleHref,
 	packageAppConnectedPeoplePageCount,
@@ -12,16 +11,12 @@ import {
 	type PackageAppConnectedPeopleLoaderData,
 	type PackageAppConnectedPersonView,
 } from '#universal/package-app-connected-people.ts'
-import {
-	fallbackDefaultBranchName,
-	getPackageTreeHref,
-} from '#universal/package-files.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { detailArticleCss } from '../components/community-detail-sections.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import {
+	PackageRepoTabChrome,
 	PackageRepoTabPanel,
-	renderPackageRepoChrome,
 } from '../components/package-repo-nav.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { UserAvatar } from '../components/user-avatar.tsx'
@@ -206,34 +201,7 @@ export function PackageAppConnectedPeopleRoute({
 			data-testid="package-app-connected-people"
 			aria-busy={busy != null || undefined}
 		>
-			{renderPackageRepoChrome({
-				username,
-				kodyId,
-				isPrivate: shell.isPrivate,
-				isListed: shell.isListed,
-				viewerIsOwner: shell.viewerIsOwner,
-				viewerCanManage: shell.viewerCanManage,
-				viewerCanManageAccess: shell.viewerCanManageAccess,
-				viewerCanSeeConnectedPeople: true,
-				openMergeRequestCount: shell.openMergeRequestCount,
-				active: 'connected-people',
-				filesHref: getPackageTreeHref({
-					username,
-					kodyId,
-					listingId: shell.listingId,
-					ref: shell.defaultBranch || fallbackDefaultBranchName,
-				}),
-				description: shell.description,
-				ownerProfilePublic: shell.ownerProfilePublic,
-				iconUrl: resolvePackageListIconUrl({
-					username,
-					kodyId,
-					listingId: shell.listingId,
-					listingIconCommit: null,
-					publishedCommit: shell.publishedCommit,
-				}),
-				iconName: kodyId,
-			})}
+			<PackageRepoTabChrome shell={shell} active="connected-people" />
 			<PackageRepoTabPanel>
 				{message ? (
 					<AccountManagementMessage tone={message.tone}>

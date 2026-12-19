@@ -19,6 +19,7 @@ import {
 } from '#universal/credential-contracts.ts'
 import { orgResourcePath } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
+import type { PackageRepoShell } from '#universal/package-repo-shell.ts'
 
 export const packageCredentialsTabs = [
 	'credentials',
@@ -85,26 +86,8 @@ export function readPackageCredentialsTabPath(pathname: string): {
 	}
 }
 
-/** The package chrome for the tabs, from the package detail API. */
-type PackageCredentialsPageShell = {
-	username: string
-	kodyId: string
-	name: string
-	description: string
-	isPrivate: boolean
-	isListed: boolean
-	listingId: string | null
-	defaultBranch: string | null
-	publishedCommit: string | null
-	ownerProfilePublic: boolean
-	viewerCanManage: boolean
-	viewerCanManageAccess: boolean
-	viewerCanSeeConnectedPeople: boolean
-	openMergeRequestCount?: number
-}
-
 type PackageCredentialsPageData = {
-	shell: PackageCredentialsPageShell
+	shell: PackageRepoShell
 	/** Null when the credentials API failed; `viewError` says why. */
 	view: PackageCredentialsView | null
 	viewError: string | null

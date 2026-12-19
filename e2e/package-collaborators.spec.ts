@@ -53,7 +53,9 @@ INSERT INTO saved_packages (
 	await login({ email: owner.email, password: owner.password, mode: 'login' })
 	await page.goto(`/@${orgSlug}/${packageName}`)
 	await waitForClientHydration(page)
-	const tab = page.getByTestId('package-repo-nav-collaborators')
+	const tab = page
+		.getByRole('navigation', { name: 'Repository', exact: true })
+		.getByTestId('package-repo-nav-collaborators')
 	await expect(tab).toBeVisible()
 	await Promise.all([
 		page.waitForURL(new RegExp(`/@${orgSlug}/${packageName}/collaborators$`)),

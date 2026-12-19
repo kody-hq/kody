@@ -12,10 +12,7 @@ import {
 import { detailArticleCss } from '../components/community-detail-sections.tsx'
 import { formatCommunityPublishedDate } from '#universal/community-display.ts'
 import { resolvePackageListIconUrl } from '#universal/identity-icon-urls.ts'
-import {
-	fallbackDefaultBranchName,
-	getPackageTreeHref,
-} from '#universal/package-files.ts'
+import { getPackageTreeHref } from '#universal/package-files.ts'
 import type {
 	PackageForkView,
 	PackageForksLoaderData,
@@ -59,7 +56,7 @@ export function PackageForksRoute({
 					username,
 					kodyId,
 					listingId: shell.listingId,
-					ref: shell.defaultBranch || fallbackDefaultBranchName,
+					ref: shell.defaultBranch ?? undefined,
 				}),
 				description: shell.description,
 				ownerProfilePublic: shell.ownerProfilePublic,

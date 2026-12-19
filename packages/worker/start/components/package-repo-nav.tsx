@@ -7,7 +7,11 @@ import { packageCollaboratorsHref } from '#universal/package-collaborators.ts'
 import { SiteLink } from './site-link.tsx'
 import { Badge } from './badge.tsx'
 import { IdentityIconMark } from './identity-icon-mark.tsx'
-import { getPackageSettingsHref } from '#universal/package-files.ts'
+import {
+	getPackageSettingsHref,
+	getPackageTreeHref,
+} from '#universal/package-files.ts'
+import type { PackageRepoShell } from '#universal/package-repo-shell.ts'
 import {
 	type PackageCredentialsTab,
 	packageCredentialsTabHref,
@@ -27,6 +31,7 @@ import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
 export type PackageRepoNavActive =
 	| 'repo'
 	| 'files'
+	| 'merge-requests'
 	| 'settings'
 	| 'collaborators'
 	| 'connected-people'
@@ -96,6 +101,7 @@ function renderPackageRepoNav(input: {
 						input.installOrg,
 					)}
 					data-testid="package-repo-nav-merge-requests"
+					aria-current={input.active === 'merge-requests' ? 'page' : undefined}
 					css={[underlineLinkTabCss, { gap: spacing.xs }]}
 				>
 					Merge requests
@@ -170,6 +176,28 @@ function renderPackageRepoNav(input: {
 	)
 }
 
+export function PackageRepoTabChrome({
+	shell,
+	active,
+	installOrg,
+}: {
+	shell: PackageRepoShell
+	active: PackageRepoNavActive
+	installOrg?: string | null
+}) {
+	return renderPackageRepoChrome({
+		...shell,
+		active,
+		installOrg,
+		filesHref: getPackageTreeHref({
+			username: shell.username,
+			kodyId: shell.kodyId,
+			listingId: shell.listingId,
+			ref: shell.defaultBranch ?? undefined,
+		}),
+	})
+}
+
 export function renderPackageRepoChrome(input: {
 	username: string
 	kodyId: string
@@ -214,6 +242,19 @@ export function renderPackageRepoChrome(input: {
 			: {}
 	const isListed = input.isListed === true
 	const hasPackage = input.hasPackage !== false
+	const nav = renderPackageRepoNav({
+		username: input.username,
+		kodyId: input.kodyId,
+		filesHref: input.filesHref,
+		installOrg: input.installOrg,
+		viewerCanManage: input.viewerCanManage,
+		showCredentialTabs: input.viewerIsOwner && hasPackage,
+		openMergeRequestCount: input.openMergeRequestCount,
+		showCollaboratorsTab: input.viewerCanManageAccess === true && hasPackage,
+		showConnectedPeopleTab:
+			input.viewerCanSeeConnectedPeople === true && hasPackage,
+		active: input.active,
+	})
 
 	return (
 		<div data-testid="package-repo-chrome" css={chromeCss}>
@@ -265,6 +306,11 @@ export function renderPackageRepoChrome(input: {
 				</p>
 			) : null}
 			{input.actions ? (
+				<div {...rise('3')} css={[navRowCss, narrowNavRowCss]}>
+					{nav}
+				</div>
+			) : null}
+			{input.actions ? (
 				<div
 					{...rise('2')}
 					role="group"
@@ -275,21 +321,11 @@ export function renderPackageRepoChrome(input: {
 					{input.actions}
 				</div>
 			) : null}
-			<div {...rise('3')} css={navRowCss}>
-				{renderPackageRepoNav({
-					username: input.username,
-					kodyId: input.kodyId,
-					filesHref: input.filesHref,
-					installOrg: input.installOrg,
-					viewerCanManage: input.viewerCanManage,
-					showCredentialTabs: input.viewerIsOwner && hasPackage,
-					openMergeRequestCount: input.openMergeRequestCount,
-					showCollaboratorsTab:
-						input.viewerCanManageAccess === true && hasPackage,
-					showConnectedPeopleTab:
-						input.viewerCanSeeConnectedPeople === true && hasPackage,
-					active: input.active,
-				})}
+			<div
+				{...rise('3')}
+				css={[navRowCss, input.actions ? wideNavRowCss : undefined]}
+			>
+				{nav}
 			</div>
 		</div>
 	)
@@ -313,8 +349,7 @@ const backLinkCss = {
 
 /**
  * Title with labeled actions at its end on wide screens. On narrow screens
- * the actions drop under the description so the title and its description
- * stay together.
+ * the actions go after the tabs so they do not shift repository navigation.
  */
 const chromeCss = {
 	display: 'grid',
@@ -325,7 +360,7 @@ const chromeCss = {
 	alignItems: 'center',
 	[mq.tablet]: {
 		gridTemplateColumns: 'minmax(0, 1fr)',
-		gridTemplateAreas: '"back" "head" "description" "actions" "nav"',
+		gridTemplateAreas: '"back" "head" "description" "nav" "actions"',
 	},
 }
 
@@ -420,6 +455,15 @@ const navRowCss = {
 	gridArea: 'nav',
 	marginTop: spacing.lg,
 	minWidth: 0,
+}
+
+const narrowNavRowCss = {
+	display: 'none',
+	[mq.tablet]: { display: 'block' },
+}
+
+const wideNavRowCss = {
+	[mq.tablet]: { display: 'none' },
 }
 
 const actionsCss = {

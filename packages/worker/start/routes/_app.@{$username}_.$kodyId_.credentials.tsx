@@ -12,7 +12,11 @@ const pageQuery = createPageQuery(
 export const Route = createFileRoute(
 	'/_app/@{$username}_/$kodyId_/credentials',
 )({
-	staticData: { sessionVerification: 'page-data', workspaceLayout: 'resource' },
+	staticData: {
+		sessionVerification: 'page-data',
+		workspaceLayout: 'resource',
+		shell: { gutters: 'page' },
+	},
 	loaderDeps: ({ search }) => search,
 	context: ({ location, params }) => ({
 		pageQueryInput: {
