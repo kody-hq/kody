@@ -348,14 +348,18 @@ The normal recompute covers those two months only. Escalate older gaps for
 reconciliation. Never estimate missing charges from elapsed time, legacy traces,
 platform CPU or requests made while classification was unavailable.
 
-### (e) The target predates the inject write guards
+### (e) The target predates multi-endpoint Key request profiles
 
-After a Key has been approved with an `endpoints` array, do not roll production
-back past the release containing the
-[inject write guards](https://github.com/kody-hq/kody/pull/6532). Use Path B if
-recovery would require an older version. Older writers can replace the saved
-profile with default header inject during an unrelated edit or sealed token
-replacement. Restoring newer code does not restore the approval data.
+Releases before multi-endpoint support refuse to use Keys with saved `endpoints`
+profiles. They fail closed: no Key is sent to any endpoint until a release with
+multi-endpoint support is restored. Automatic post-promotion recovery can
+briefly put production in this state by restoring the starting Worker versions.
+
+The [inject write guards in #6532](https://github.com/kody-hq/kody/pull/6532)
+prevent unrelated writes from overwriting these profiles, but do not make the
+profiles usable on that release. Do not roll production back past the release
+containing those guards. If any `endpoints` profiles exist, prefer Path B so
+those Keys remain usable.
 
 ## 4. Path B — forward fix via `main`
 
