@@ -2,6 +2,8 @@ import { expect, test } from 'vitest'
 import { createMemoryHistory, createRouter } from '@tanstack/react-router'
 import { QueryClient } from '@tanstack/react-query'
 import { routeTree } from './routeTree.gen.ts'
+import { getRouter } from './router.tsx'
+import { connectSecretsInput } from './connect-input.ts'
 
 // Match the production-generated tree, without invoking loaders or maintaining
 // a second list of route definitions that could drift from the deployed app.
@@ -18,6 +20,28 @@ function match(path: string) {
 		exact: Boolean(route && params['**'] === undefined),
 	}
 }
+test('the app router preserves repeated host approval values as text', () => {
+	const href =
+		'/@example/-/connect/secrets?hosts=api.example.com&hosts=files.example.com&name=123&name=true&placement=query&placement=body'
+	const appRouter = getRouter()
+	appRouter.update({
+		...appRouter.options,
+		history: createMemoryHistory({ initialEntries: [href] }),
+	})
+	const { search, searchStr } = appRouter.latestLocation
+	expect(search).toMatchObject({
+		hosts: ['api.example.com', 'files.example.com'],
+		name: ['123', 'true'],
+		placement: ['query', 'body'],
+	})
+	expect(connectSecretsInput(searchStr)).toMatchObject({
+		approval: {
+			hosts: ['api.example.com', 'files.example.com'],
+			names: ['123', 'true'],
+		},
+		placement: ['query', 'body'],
+	})
+})
 test('native static nested endpoints beat dynamic siblings', () => {
 	for (const [path, expected] of [
 		[
