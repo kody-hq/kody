@@ -341,6 +341,8 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['GET', '/v1/file-directory', 'fileDirectoryList'],
 		['GET', '/v1/file-storage', 'fileStorageGet'],
 		['POST', '/v1/file-storage', 'fileStorageSet'],
+		['GET', '/v1/file-storage/migration', 'fileStorageMigrationStatus'],
+		['POST', '/v1/file-storage/migration', 'fileStorageMigrationStart'],
 		['POST', '/v1/files/{file_id}/public-link', 'filePublicLinkSet'],
 		['GET', '/v1/files/{file_id}/asset', 'fileAssetGet'],
 		['PUT', '/v1/files/{file_id}/asset', 'fileAssetSet'],

@@ -67,6 +67,8 @@ exports[`contextRuns allow list snapshot 1`] = `
   "fileSharedCopyPrepare",
   "fileSharedCopyStep",
   "fileStorageGet",
+  "fileStorageMigrationStart",
+  "fileStorageMigrationStatus",
   "fileStorageSet",
   "fileThreadCommentsGet",
   "fileWrite",
