@@ -979,8 +979,34 @@ test('a single D1 read failure does not interrupt warnings for other users', asy
 		expect(sendCloudflareEmail).toHaveBeenCalledTimes(1)
 		expect(warnSpy).toHaveBeenCalledWith(
 			'user-entitlement-warning-user-failed',
-			{ error: 'D1_ERROR: D1 DB is overloaded.' },
+			{
+				orgId: failingOrg,
+				impact: 'skipped entitlement warning check for org in this sweep',
+				error: 'D1_ERROR: D1 DB is overloaded.',
+			},
 		)
+	} finally {
+		warnSpy.mockRestore()
+	}
+})
+
+test('when every candidate fails, the entitlement warning sweep throws instead of returning no_warnings', async () => {
+	const failingOrg = ownerIdFromStored('all-fail-org').repeat(4).slice(0, 64)
+	const { kv } = createKv()
+	const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	readAdminEntitlementConsumption.mockRejectedValue(
+		new Error('D1_ERROR: D1 DB is overloaded.'),
+	)
+	try {
+		await expect(
+			sendUserEntitlementWarningEmails({
+				env: createEnv({
+					users: [freeUser('all-fail@example.com', failingOrg, failingOrg)],
+					kv,
+				}),
+				now: new Date('2026-07-25T12:00:00.000Z'),
+			}),
+		).rejects.toThrow(/D1 DB is overloaded/)
 	} finally {
 		warnSpy.mockRestore()
 	}

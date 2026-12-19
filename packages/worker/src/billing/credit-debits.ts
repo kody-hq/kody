@@ -170,6 +170,8 @@ export async function runCreditDebits(input: {
 				})
 			} catch (cursorError) {
 				console.error('credit_debit_cursor_save_failed', {
+					impact:
+						'next hourly credit sweep may rescan wallets already processed in this run',
 					error:
 						cursorError instanceof Error
 							? cursorError.message

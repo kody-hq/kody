@@ -189,6 +189,7 @@ export async function sendUserEntitlementWarningEmails(input: {
 	let emailsSent = 0
 	let warnedResources = 0
 	let failedUsers = 0
+	let firstError: unknown
 	await mapWithConcurrency(
 		candidates,
 		warningSweepConcurrency,
@@ -205,14 +206,20 @@ export async function sendUserEntitlementWarningEmails(input: {
 				emailsSent += sent.emailsSent
 				warnedResources += sent.warnedResources
 			} catch (error) {
+				if (failedUsers === 0) firstError = error
 				failedUsers += 1
 				console.warn('user-entitlement-warning-user-failed', {
+					orgId: user.org_id,
+					impact: 'skipped entitlement warning check for org in this sweep',
 					error: error instanceof Error ? error.message : String(error),
 				})
 			}
 		},
 	)
 
+	if (failedUsers === candidates.length) {
+		throw firstError
+	}
 	if (emailedUsers === 0) return { status: 'no_warnings' }
 	console.info('user-entitlement-warning-emailed', {
 		emailedUsers,
