@@ -1,9 +1,11 @@
 ------------------------------ MODULE UpdateCheck ------------------------------
-(* desktop.update_check in packages/desktop/updates.cjs and test/updates.test.cjs.
+(* desktop.update_check in packages/desktop/updates.cjs and
+   packages/desktop/test/updates.test.cjs.
    One automatic check, up to two manual clicks and the next timer tick.
    The feed reports current or fails, or an offered download fails. For these
    outcomes a manual request gets a dialog. Calls and dialogs eventually
-   settle and the next tick arrives. Successful installs are out of scope. *)
+   settle and the next tick arrives. Successful downloads and installation
+   are out of scope. *)
 EXTENDS Naturals
 CONSTANTS HoldPromise, RecordClick, ResetManual
 VARIABLES phase, clicks, starts, manual, dialogs
