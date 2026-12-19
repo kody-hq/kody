@@ -28,6 +28,8 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { saveSecret } from '#worker/secrets/service.ts'
+import { readDeclaredSecretProviderId } from '#worker/secrets/secret-providers/declared-provider.ts'
+import { invokeSealedSecretProvider } from '#worker/secrets/secret-providers/sealed-invoke.ts'
 import { secretLocalReadDefinition } from '#worker/open-api/secret-local-read-operation.ts'
 import { readSecretsLocally } from './local-read.ts'
 import {
@@ -44,6 +46,12 @@ vi.mock(
 			await importOriginal(),
 		),
 )
+vi.mock('#worker/secrets/secret-providers/declared-provider.ts', () => ({
+	readDeclaredSecretProviderId: vi.fn(),
+}))
+vi.mock('#worker/secrets/secret-providers/sealed-invoke.ts', () => ({
+	invokeSealedSecretProvider: vi.fn(),
+}))
 
 const fixtureValue = 'synthetic-fixture-value-not-a-secret'
 const now = '2026-11-02T00:00:00.000Z'
@@ -243,6 +251,70 @@ test('local reads return no value for a Key with an unsupported inject', async (
 		],
 	})
 	expect(await listLocalReadEvents({ db: t.db, credentialId })).toEqual([
+		expect.objectContaining({
+			outcome: 'refused',
+			refusalReason: 'unsupported_inject_profile',
+		}),
+	])
+})
+
+test('provider-backed local reads identify the door Key with an unreadable profile', async () => {
+	const t = await setup()
+	const doorKeyName = 'apiKey'
+	const doorKeyId = await t.idOf(doorKeyName)
+	const providerId = 'example-provider'
+	const bindingId = 'provider-binding'
+	const providerRef = `secret/${providerId}:i/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/token`
+	await t.db
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+			 VALUES ('pkg-provider', ?, 'Provider', 'provider', '', 'source-provider')`,
+		)
+		.bind(t.orgId)
+		.run()
+	await t.db
+		.prepare(
+			`INSERT INTO secret_provider_bindings
+				(id, user_id, provider_id, package_id, door_secret_name, door_credential_id, config_json)
+			 VALUES (?, ?, ?, 'pkg-provider', ?, ?, '{}')`,
+		)
+		.bind(bindingId, t.orgId, providerId, doorKeyName, doorKeyId)
+		.run()
+	await setLocalReadEnabled({
+		db: t.db,
+		credentialId: bindingId,
+		orgId: t.orgId,
+		enabled: true,
+		userId: t.ownerStableId,
+	})
+	await t.db
+		.prepare('UPDATE secret_entries SET inject_json = ? WHERE id = ?')
+		.bind(JSON.stringify({ kind: 'unsupported' }), doorKeyId)
+		.run()
+	vi.mocked(readDeclaredSecretProviderId).mockResolvedValueOnce(providerId)
+
+	const result = await t.read({
+		request: t.request(t.ownerStableId, 'owner', 'owner'),
+		token: token('cli-login'),
+		names: [providerRef],
+	})
+	expect(result).toMatchObject({
+		ok: false,
+		refusals: [
+			{
+				name: providerRef,
+				reason: 'unsupported_inject_profile',
+				message: expect.stringContaining(
+					`door Key "${doorKeyName}". Ask the owner to re-save the request profile`,
+				),
+			},
+		],
+	})
+	expect(JSON.stringify(result)).not.toContain(fixtureValue)
+	expect(invokeSealedSecretProvider).not.toHaveBeenCalled()
+	expect(
+		await listLocalReadEvents({ db: t.db, credentialId: bindingId }),
+	).toEqual([
 		expect.objectContaining({
 			outcome: 'refused',
 			refusalReason: 'unsupported_inject_profile',
