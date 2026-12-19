@@ -131,8 +131,21 @@ export default async function main(input) {
 	executeE2eD1Command(appFixture.replace('?', '1'))
 	try {
 		await page.emulateMedia({ reducedMotion: 'reduce' })
-		await page.setViewportSize({ width: 480, height: 800 })
+		await page.setViewportSize({ width: 1280, height: 800 })
 		await page.goto(repoHref)
+		const actions = page.getByRole('group', { name: 'Repository actions' })
+		const openApp = actions.getByRole('link', { name: 'Open app' })
+		await expect(nav).toHaveCount(1)
+		await openApp.focus()
+		await page.keyboard.press('Tab')
+		await expect(nav.getByRole('link').first()).toBeFocused()
+
+		await page.setViewportSize({ width: 480, height: 800 })
+		await expect(nav).toHaveCount(1)
+		await nav.getByRole('link').last().focus()
+		await page.keyboard.press('Tab')
+		await expect(actions.locator(':focus')).toBeVisible()
+
 		const chrome = page.getByTestId('package-repo-chrome')
 		const title = chrome.getByRole('heading', { level: 1 })
 		const back = chrome.getByTestId('package-repo-back')

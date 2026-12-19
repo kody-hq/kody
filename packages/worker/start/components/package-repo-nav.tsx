@@ -242,6 +242,19 @@ export function renderPackageRepoChrome(input: {
 			: {}
 	const isListed = input.isListed === true
 	const hasPackage = input.hasPackage !== false
+	const nav = renderPackageRepoNav({
+		username: input.username,
+		kodyId: input.kodyId,
+		filesHref: input.filesHref,
+		installOrg: input.installOrg,
+		viewerCanManage: input.viewerCanManage,
+		showCredentialTabs: input.viewerIsOwner && hasPackage,
+		openMergeRequestCount: input.openMergeRequestCount,
+		showCollaboratorsTab: input.viewerCanManageAccess === true && hasPackage,
+		showConnectedPeopleTab:
+			input.viewerCanSeeConnectedPeople === true && hasPackage,
+		active: input.active,
+	})
 
 	return (
 		<div data-testid="package-repo-chrome" css={chromeCss}>
@@ -292,22 +305,11 @@ export function renderPackageRepoChrome(input: {
 					{input.description}
 				</p>
 			) : null}
-			<div {...rise('3')} css={navRowCss}>
-				{renderPackageRepoNav({
-					username: input.username,
-					kodyId: input.kodyId,
-					filesHref: input.filesHref,
-					installOrg: input.installOrg,
-					viewerCanManage: input.viewerCanManage,
-					showCredentialTabs: input.viewerIsOwner && hasPackage,
-					openMergeRequestCount: input.openMergeRequestCount,
-					showCollaboratorsTab:
-						input.viewerCanManageAccess === true && hasPackage,
-					showConnectedPeopleTab:
-						input.viewerCanSeeConnectedPeople === true && hasPackage,
-					active: input.active,
-				})}
-			</div>
+			{input.actions ? (
+				<div {...rise('3')} css={[navRowCss, narrowNavRowCss]}>
+					{nav}
+				</div>
+			) : null}
 			{input.actions ? (
 				<div
 					{...rise('2')}
@@ -319,6 +321,12 @@ export function renderPackageRepoChrome(input: {
 					{input.actions}
 				</div>
 			) : null}
+			<div
+				{...rise('3')}
+				css={[navRowCss, input.actions ? wideNavRowCss : undefined]}
+			>
+				{nav}
+			</div>
 		</div>
 	)
 }
@@ -447,6 +455,15 @@ const navRowCss = {
 	gridArea: 'nav',
 	marginTop: spacing.lg,
 	minWidth: 0,
+}
+
+const narrowNavRowCss = {
+	display: 'none',
+	[mq.tablet]: { display: 'block' },
+}
+
+const wideNavRowCss = {
+	[mq.tablet]: { display: 'none' },
 }
 
 const actionsCss = {
