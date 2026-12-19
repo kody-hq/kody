@@ -113,24 +113,105 @@ test('previous callers and recorders without KV do not claim a cache update', ()
 	})
 })
 
-test('a lost recovery completion expires and a late one cannot release a new reservation', () => {
+test.each([undefined, 1_900])(
+	'a missing or delayed delete confirmation (%s ms) preserves a newer reservation',
+	(offset) => {
+		const t = 1_700_000_000_000
+		using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+		const window = new CapabilityProxyCpuWindow()
+		const { cacheRecoveryId } = window.check({
+			nowMs: t,
+			cacheRecovery: 'begin',
+		})
+		if (!cacheRecoveryId) throw new Error('Expected recovery id')
+		const sample = { nowMs: t, cpuMs: 5_000, reserveCacheWrite: true }
+		expect(window.record(sample).cacheWriteReserved).toBe(false)
+		clock.mockReturnValue(t + 2_000)
+		expect(window.record({ ...sample, cpuMs: 1 }).cacheWriteReserved).toBe(true)
+		expect(
+			window.check({
+				nowMs: t + 2_001,
+				cacheRecovery: {
+					completed: cacheRecoveryId,
+					reserveCacheWrite: true,
+					deletedAtMs: offset === undefined ? undefined : t + offset,
+				},
+			}),
+		).not.toHaveProperty('cacheWriteReserved')
+		expect(window.record({ ...sample, cpuMs: 1 })).toMatchObject({
+			cacheWriteReserved: false,
+			cpuMsInWindow: 5_002,
+		})
+	},
+)
+
+test('an overlapping recovery keeps its full hold after the first deadline', () => {
 	const t = 1_700_000_000_000
 	using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
 	const window = new CapabilityProxyCpuWindow()
-	const { cacheRecoveryId } = window.check({ nowMs: t, cacheRecovery: 'begin' })
-	if (!cacheRecoveryId) throw new Error('Expected recovery id')
-	const sample = { nowMs: t, cpuMs: 5_000, reserveCacheWrite: true }
-	expect(window.record(sample).cacheWriteReserved).toBe(false)
-	clock.mockReturnValue(t + 2_000)
-	expect(window.record({ ...sample, cpuMs: 1 }).cacheWriteReserved).toBe(true)
-	expect(
+	const begin = () => {
+		const id = window.check({
+			nowMs: Date.now(),
+			cacheRecovery: 'begin',
+		}).cacheRecoveryId
+		if (!id) throw new Error('Expected recovery id')
+		return id
+	}
+	const finish = (completed: string) =>
 		window.check({
-			nowMs: t + 2_001,
-			cacheRecovery: { completed: cacheRecoveryId, reserveCacheWrite: true },
-		}),
-	).not.toHaveProperty('cacheWriteReserved')
-	expect(window.record({ ...sample, cpuMs: 1 })).toMatchObject({
-		cacheWriteReserved: false,
-		cpuMsInWindow: 5_002,
+			nowMs: Date.now(),
+			cacheRecovery: { completed, reserveCacheWrite: true },
+		})
+	const first = begin()
+	clock.mockReturnValue(t + 1_950)
+	const second = begin()
+	finish(first)
+	clock.mockReturnValue(t + 2_050)
+	const crossing = window.record({
+		nowMs: Date.now(),
+		cpuMs: 5_000,
+		reserveCacheWrite: true,
 	})
+	expect(crossing.cacheWriteReserved).toBe(false)
+	clock.mockReturnValue(t + 2_100)
+	expect(finish(second)).toMatchObject({
+		cpuMsInWindow: 5_000,
+		cacheWriteReserved: true,
+	})
+})
+
+test('an expired cleanup cannot release the hold for a newer delete', () => {
+	const t = 1_700_000_000_000
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+	const window = new CapabilityProxyCpuWindow()
+	const older = window.check({
+		nowMs: t,
+		cacheRecovery: 'begin',
+	}).cacheRecoveryId
+	clock.mockReturnValue(t + 2_100)
+	const newer = window.check({
+		nowMs: t + 2_100,
+		cacheRecovery: 'begin',
+	}).cacheRecoveryId
+	if (!older || !newer) throw new Error('Expected recovery ids')
+	expect(newer).not.toBe(older)
+	const record = window.record({
+		nowMs: t + 2_100,
+		cpuMs: 5_000,
+		reserveCacheWrite: true,
+	})
+	expect(record.cacheWriteReserved).toBe(false)
+	const complete = (completed: string) =>
+		window.check({
+			nowMs: Date.now(),
+			cacheRecovery: {
+				completed,
+				reserveCacheWrite: true,
+				deletedAtMs: Date.now(),
+			},
+		})
+	clock.mockReturnValue(t + 2_200)
+	expect(complete(older)).not.toHaveProperty('cacheWriteReserved')
+	clock.mockReturnValue(t + 2_300)
+	expect(complete(newer).cacheWriteReserved).toBe(true)
 })

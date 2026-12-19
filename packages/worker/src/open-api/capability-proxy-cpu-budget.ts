@@ -352,8 +352,14 @@ export async function gateCapabilityProxyCpuBudget(input: {
 				expiresAt: now + isolateStateTtlMs,
 			})
 			lastKvWriteRetryAt.delete(input.orgId)
+			let deletedAtMs: number | undefined
 			try {
 				await kv.delete(capabilityProxyCpuBudgetKey(input.orgId))
+				deletedAtMs = input.now ?? Date.now()
+				// A slow delete may also have removed a newer local writer's entry.
+				if (lastKvWriteRetryAt.delete(input.orgId)) {
+					isolateState.delete(input.orgId)
+				}
 			} catch (error) {
 				console.warn('capability-proxy-cpu-budget-delete-failed', {
 					orgId: input.orgId,
@@ -370,19 +376,21 @@ export async function gateCapabilityProxyCpuBudget(input: {
 					input.orgId,
 					at,
 				)
-				const restore = check(at, { completed, reserveCacheWrite }).then(
-					async (current) => {
-						if (current.exceeded && current.cacheWriteReserved === true) {
-							await openCapabilityProxyCpuBudgetBreaker({
-								env: input.env,
-								orgId: input.orgId,
-								cpuMsInWindow: current.cpuMsInWindow,
-								retryAfterMs: current.retryAfterMs,
-								now: at,
-							})
-						}
-					},
-				)
+				const restore = check(at, {
+					completed,
+					reserveCacheWrite,
+					deletedAtMs,
+				}).then(async (current) => {
+					if (current.exceeded && current.cacheWriteReserved === true) {
+						await openCapabilityProxyCpuBudgetBreaker({
+							env: input.env,
+							orgId: input.orgId,
+							cpuMsInWindow: current.cpuMsInWindow,
+							retryAfterMs: current.retryAfterMs,
+							now: at,
+						})
+					}
+				})
 				if (input.waitUntil) input.waitUntil(restore.catch(reportProbeFailure))
 				else await restore
 			}

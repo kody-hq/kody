@@ -91,21 +91,21 @@ Production sets `CAPABILITY_PROXY_CPU_BUDGET_MODE=shadow`. This overrides the
 per-org enforcement flag. The five CPU-seconds per rolling minute threshold is a
 measurement point. A request that sees an open breaker logs a would-limit event
 and continues. These observations can lag a crossing or miss it entirely. The
-per-org meter counts each positive CPU sample. For writers with KV, it reserves
-at most one cache update every two seconds across Worker instances while the
-meter stays resident and over budget. A writer with a pending write or active
-local cooldown leaves the reservation available for another Worker. Writers
-recheck local eligibility after the meter call. A later sample can retry a
-failed write.
+per-org meter counts each positive CPU sample. For writers with KV, it spaces
+ordinary updates two seconds apart across Worker instances while the meter stays
+resident and over budget. A writer with a pending write or active local cooldown
+leaves the reservation available for another Worker. Writers recheck local
+eligibility after the meter call. A later sample can retry a failed write.
 
-On a confirmed recovery the gate still deletes the old entry. Until that delete
-settles, the meter counts CPU and holds new writes for up to two seconds. One
-background check per participating recovery reports completion without adding
-CPU. After the last overlapping delete, it can restore the entry for a crossing
-that happened during cleanup. A lost completion cannot block the next eligible
-sample beyond the hold. Older versions rely on the local checks alone during
-deployment. Meter eviction, network delays and KV visibility make this a
-best-effort signal outside the customer CPU ledger.
+On confirmed recovery the gate deletes the old entry. The meter continues
+counting CPU and holds writes until the last overlapping delete settles or two
+seconds after the most recent probe began. Each participating recovery reports
+completion through one background check. This adds no CPU sample. If the
+threshold is crossed during cleanup, the final check can restore the entry.
+After the hold expires, only a successful delete reported to have finished after
+the last reservation can trigger an early refresh. Older versions rely on local
+checks alone during deployment. Meter eviction, clock skew, network delays and
+KV visibility make this a best-effort signal outside the customer CPU ledger.
 
 Activating refusals or changing the customer policy requires a separate
 decision. The CLI retry path only applies to an explicit

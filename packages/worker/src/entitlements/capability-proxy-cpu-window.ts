@@ -19,7 +19,14 @@ export type CapabilityProxyCpuCheck = {
 	limitMs?: number
 	windowMs?: number
 	/** Only half-open probes that clear KV participate in recovery. */
-	cacheRecovery?: 'begin' | { completed: string; reserveCacheWrite: boolean }
+	cacheRecovery?:
+		| 'begin'
+		| {
+				completed: string
+				reserveCacheWrite: boolean
+				/** Set only after KV confirms a delete. Older probes omit it. */
+				deletedAtMs?: number
+		  }
 }
 
 export type CapabilityProxyCpuBudgetStatus = {
@@ -37,7 +44,7 @@ export type CapabilityProxyCpuBudgetStatus = {
 
 export class CapabilityProxyCpuWindow {
 	private readonly buckets = new Map<number, number>()
-	private nextCacheWriteMs = 0
+	private lastReservationMs?: number
 	private recovery?: { id: string; pending: number; expiresAt: number }
 
 	record(input: {
@@ -78,10 +85,14 @@ export class CapabilityProxyCpuWindow {
 	private reserveCacheWrite() {
 		// Space reservations by receipt time. Samples can arrive out of order.
 		const now = Date.now()
-		if (this.recovery && now >= this.recovery.expiresAt)
-			this.recovery = undefined
-		if (this.recovery || now < this.nextCacheWriteMs) return false
-		this.nextCacheWriteMs = now + cacheWriteSpacingMs
+		if (this.recovery && now < this.recovery.expiresAt) return false
+		if (
+			this.lastReservationMs !== undefined &&
+			now - this.lastReservationMs < cacheWriteSpacingMs
+		) {
+			return false
+		}
+		this.lastReservationMs = now
 		return true
 	}
 
@@ -98,36 +109,41 @@ export class CapabilityProxyCpuWindow {
 		this.prune(nowMs, windowMs)
 		const status = this.summarize(nowMs, limitMs, windowMs)
 		const recovery = input.cacheRecovery
+		const now = Date.now()
+		if (this.recovery && now >= this.recovery.expiresAt) {
+			this.recovery = undefined
+		}
 		if (recovery === 'begin' && !status.exceeded) {
-			// A crossing while an old delete is in flight must not spend a
-			// reservation on a write that the delete can immediately erase.
-			const now = Date.now()
-			if (!this.recovery || now >= this.recovery.expiresAt) {
-				this.recovery = {
-					id: crypto.randomUUID(),
-					pending: 0,
-					// A lost completion must not stall writes indefinitely.
-					expiresAt: now + cacheWriteSpacingMs,
+			// Each overlapping delete needs its full hold. A lost completion
+			// cannot block writes past the last probe's deadline.
+			this.recovery ??= { id: crypto.randomUUID(), pending: 0, expiresAt: 0 }
+			this.recovery.pending++
+			this.recovery.expiresAt = now + cacheWriteSpacingMs
+			status.cacheRecoveryId = this.recovery.id
+		} else if (typeof recovery === 'object') {
+			if (this.recovery) {
+				if (this.recovery.id !== recovery.completed) return status
+				if (--this.recovery.pending > 0) return status
+				this.recovery = undefined
+			} else {
+				// A slow delete can erase a write made after the hold. Only
+				// restore if the delete finished after the last reservation.
+				// A delayed message alone must not undo a newer reservation.
+				if (
+					recovery.deletedAtMs === undefined ||
+					(this.lastReservationMs !== undefined &&
+						recovery.deletedAtMs <= this.lastReservationMs)
+				) {
+					return status
 				}
 			}
-			this.recovery.pending++
-			status.cacheRecoveryId = this.recovery.id
-		} else if (
-			typeof recovery === 'object' &&
-			this.recovery?.id === recovery.completed
-		) {
-			// Only the last overlapping delete may restore the signal. An
-			// earlier generation cannot release a newer reservation.
-			if (--this.recovery.pending === 0) {
-				this.recovery = undefined
-				this.nextCacheWriteMs = 0
-				if (status.exceeded && recovery.reserveCacheWrite) {
-					status.cacheWriteReserved = this.reserveCacheWrite()
-				}
+			this.lastReservationMs = undefined
+			if (status.exceeded && recovery.reserveCacheWrite) {
+				status.cacheWriteReserved = this.reserveCacheWrite()
 			}
 		} else if (!recovery && !status.exceeded && !this.recovery) {
 			// Older half-open callers do not send a completion.
-			this.nextCacheWriteMs = 0
+			this.lastReservationMs = undefined
 		}
 		return status
 	}
