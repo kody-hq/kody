@@ -43,7 +43,8 @@ import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
 import { listUserOAuthGrants } from '#worker/oauth-grants.ts'
 import {
 	grantMatchesConsentOrg,
-	readOrgIdFromGrantMetadata,
+	readOrgAccessClaim,
+	readGrantProfileId,
 } from '#worker/orgs/oauth-grant.ts'
 import {
 	MAX_FREE_ORGS_PER_USER,
@@ -540,18 +541,25 @@ async function retargetOauthGrantMetadata(input: {
 		) {
 			continue
 		}
-		const stamped = readOrgIdFromGrantMetadata(grant.metadata)
-		// Pre-stamp grants fall back to person id; after convert that would
-		// resolve to the converted equal-id org. Stamp the new personal org.
-		if (stamped && stamped !== input.fromOrgId) continue
+		if (readGrantProfileId(grant.metadata)) continue
 		const key = `grant:${input.personId}:${grant.id}`
 		const stored = await input.env.OAUTH_KV.get(key, { type: 'json' })
 		if (!stored || typeof stored !== 'object') continue
 		const record = stored as { metadata?: Record<string, unknown> }
-		const metadata =
-			record.metadata && typeof record.metadata === 'object'
-				? { ...record.metadata, orgId: input.toOrgId }
-				: { orgId: input.toOrgId }
+		const claim = readOrgAccessClaim(record.metadata)
+		if (
+			claim?.mode !== 'single' ||
+			claim.orgId !== input.fromOrgId ||
+			readGrantProfileId(record.metadata)
+		)
+			continue
+		const metadata = {
+			...record.metadata,
+			orgId: input.toOrgId,
+			...(record.metadata?.orgAccess
+				? { orgAccess: { mode: 'single', orgId: input.toOrgId } }
+				: {}),
+		}
 		await input.env.OAUTH_KV.put(key, JSON.stringify({ ...record, metadata }))
 		updated += 1
 	}
@@ -750,6 +758,12 @@ export async function convertPersonalOrg(input: {
 	try {
 		const statements = [
 			db.prepare('PRAGMA defer_foreign_keys = ON'),
+			db
+				.prepare(
+					`INSERT INTO oauth_org_access_lifecycle (person_id, org_id, at, replacement_org_id)
+					 VALUES (?, ?, ?, ?)`,
+				)
+				.bind(input.personId, convertedOrgId, now, newPersonalOrgId),
 			...personalOrgProvisionStatements(db, {
 				stableUserId: input.personId,
 				orgId: newPersonalOrgId,
