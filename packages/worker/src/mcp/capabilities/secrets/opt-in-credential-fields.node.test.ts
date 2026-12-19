@@ -391,6 +391,57 @@ test('credentialUpdate sets provider and inject by credential id for a writer on
 	).rejects.toThrow('No credential with that id')
 })
 
+test.each([
+	JSON.stringify({
+		kind: 'body',
+		packageId: 'demo',
+		endpoint: 'https://api.example.com/token',
+		method: 'POST',
+		mediaType: 'application/json',
+		fields: [['token']],
+	}),
+	JSON.stringify({ kind: 'body', version: 999 }),
+])(
+	'credentialUpdate preserves the stored inject on provider edits (%s)',
+	async (injectJson) => {
+		const t = await setup()
+		await t.set({ name: 'apiKey', value: 'key-value' })
+		const row = (await t.entry('apiKey'))!
+		t.sqlite
+			.prepare('UPDATE secret_entries SET inject_json = ? WHERE id = ?')
+			.run(injectJson, row.id)
+
+		await credentialUpdateCapability.handler(
+			{ credential_id: row.id, provider: 'example' },
+			t.owner,
+		)
+
+		expect(await t.entry('apiKey')).toMatchObject({
+			provider: 'example',
+			inject_json: injectJson,
+		})
+	},
+)
+
+test('secretSet refuses to replace an unreadable inject during a value and provider update', async () => {
+	const t = await setup()
+	await t.set({ name: 'apiKey', value: 'key-value' })
+	const row = (await t.entry('apiKey'))!
+	const injectJson = JSON.stringify({ kind: 'body', version: 999 })
+	t.sqlite
+		.prepare('UPDATE secret_entries SET inject_json = ? WHERE id = ?')
+		.run(injectJson, row.id)
+
+	await expect(
+		t.set({ name: 'apiKey', value: 'new-value', provider: 'example' }),
+	).rejects.toThrow('unsupported inject profile')
+	expect(await t.entry('apiKey')).toMatchObject({
+		provider: row.provider,
+		encrypted_value: row.encrypted_value,
+		inject_json: injectJson,
+	})
+})
+
 test('a padded name saves the opt-in credential under the trimmed name', async () => {
 	const t = await setup()
 	await t.set({
