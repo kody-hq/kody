@@ -288,6 +288,7 @@ VALUES
 		).toBe(true)
 	}
 	await page.goto('/account/agents')
+	await waitForClientHydration(page)
 	for (const [label, scope, profile] of [
 		['Demo Agent', `@${user.username} only`, 'Profile: Release'],
 		['Demo All', 'All workspaces', null],
