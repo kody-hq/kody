@@ -75,6 +75,20 @@ export async function getFileStorage(ctx: CapabilityContext) {
 	const s = await scope(ctx)
 	return s.store.storageStatus(s.request.org.id)
 }
+export async function getFileStorageMigrationStatus(ctx: CapabilityContext) {
+	const s = await scope(ctx)
+	return s.store.storageMigrationStatus(s.request.org.id)
+}
+export async function startFileStorageMigration(ctx: CapabilityContext) {
+	const s = await scope(ctx)
+	return withAccountWriteLease({
+		db: ctx.env.APP_DB,
+		env: ctx.env,
+		ownerId: s.request.org.id,
+		holder: 'file-storage-migration',
+		write: () => s.store.startStorageMigration(s.request.org.id),
+	})
+}
 export async function configureFileStorage(
 	ctx: CapabilityContext,
 	configuration: FileStorageConfig | null,

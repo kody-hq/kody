@@ -1,6 +1,8 @@
 import type { FileMetadata, FileRevision } from '#universal/files.ts'
 import { allStorageRows } from './storage-pages.ts'
 
+export type RevisionCursor = { fileId: string; revisionId: string }
+
 /** The catalog and history share the FileStore's SQLite transaction boundary. */
 export class FileCatalog<T extends FileMetadata> {
 	private ready = false
@@ -313,11 +315,42 @@ export class FileCatalog<T extends FileMetadata> {
 			.toArray()
 	}
 	usedBytes() {
+		return this.includedStorageSummary().bytes
+	}
+	includedStorageSummary() {
 		return this.storage.sql
-			.exec<{ bytes: number }>(
-				"SELECT COALESCE(SUM(bytes),0) AS bytes FROM visible_file_history WHERE json_extract(data,'$.storageId') IS NULL",
+			.exec<{ revisionCount: number; bytes: number }>(
+				"SELECT COUNT(*) AS revisionCount, COALESCE(SUM(bytes),0) AS bytes FROM visible_file_history WHERE json_extract(data,'$.storageId') IS NULL",
 			)
-			.one().bytes
+			.one()
+	}
+	includedRevisionsPage(after: RevisionCursor | null, limit: number) {
+		const rows = this.storage.sql
+			.exec<{ file_id: string; id: string; data: string }>(
+				"SELECT file_id,id,data FROM visible_file_history WHERE json_extract(data,'$.storageId') IS NULL AND (file_id,id) > (?,?) ORDER BY file_id,id LIMIT ?",
+				after?.fileId ?? '',
+				after?.revisionId ?? '',
+				limit + 1,
+			)
+			.toArray()
+		const last = rows.length > limit ? rows[limit - 1]! : null
+		return {
+			revisions: rows.slice(0, limit).map(({ file_id, data }) => ({
+				fileId: file_id,
+				revision: JSON.parse(data) as FileRevision,
+			})),
+			nextCursor: last ? { fileId: last.file_id, revisionId: last.id } : null,
+		}
+	}
+	setRevisionStorageId(fileId: string, revisionId: string, storageId: string) {
+		return (
+			this.storage.sql.exec(
+				"UPDATE file_history SET data=json_set(data,'$.storageId',?) WHERE (file_id,id) IN (SELECT file_id,id FROM visible_file_history WHERE file_id=? AND id=? AND json_extract(data,'$.storageId') IS NULL)",
+				storageId,
+				fileId,
+				revisionId,
+			).rowsWritten > 0
+		)
 	}
 	setPageLinks(
 		sourceId: string,

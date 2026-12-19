@@ -27,6 +27,7 @@ import {
 } from '#universal/file-storage.ts'
 import { readFileStorageQuota } from './quota.ts'
 import { FileCatalog } from './catalog.ts'
+import { FileStorageMigration } from './storage-migration.ts'
 import {
 	filesTransferState,
 	readFilesTransferAttempt,
@@ -111,6 +112,8 @@ export type FileStoreRpc = Pick<
 	| 'storageStatus'
 	| 'storageUsage'
 	| 'configureStorage'
+	| 'startStorageMigration'
+	| 'storageMigrationStatus'
 	| 'history'
 	| 'revision'
 	| 'directoryPage'
@@ -165,9 +168,19 @@ function publicMetadata(file: StoredFile): FileMetadata {
 /** One org's catalog and quota coordinator. Contents are immutable R2 objects. */
 export class FileStore extends DurableObject<Env> {
 	private catalogIndex?: FileCatalog<StoredFile>
+	private storageMigration?: FileStorageMigration
 	private readonly activeCleanupKeys = new Set<string>()
 	private catalog() {
 		return (this.catalogIndex ??= new FileCatalog<StoredFile>(this.ctx.storage))
+	}
+	private migration() {
+		return (this.storageMigration ??= new FileStorageMigration(
+			this.ctx.storage,
+			this.env,
+			this.catalog(),
+			(operation) => this.serial(operation),
+			(id) => this.requireProvider(id),
+		))
 	}
 	private async serial<T>(operation: () => Promise<T>): Promise<T> {
 		const result = await this.ctx.blockConcurrencyWhile(async () => {
@@ -804,7 +817,9 @@ export class FileStore extends DurableObject<Env> {
 		return this.catalog().page(parentId, cursor, includeTrash)
 	}
 	private async provider(id?: string) {
-		if (!id) return null
+		return id ? this.requireProvider(id) : null
+	}
+	private async requireProvider(id: string) {
 		const config = await this.ctx.storage.get<FileStorageConfig>(
 			`provider:${id}`,
 		)
@@ -881,13 +896,31 @@ export class FileStore extends DurableObject<Env> {
 			).values(),
 		)
 		const activeId = await this.ctx.storage.get<string>('active-provider')
-		return { active: await this.provider(activeId), providers }
+		return {
+			active: await this.provider(activeId),
+			providers,
+			includedStorage: this.catalog().includedStorageSummary(),
+			migration: await this.migration().status(),
+		}
+	}
+	async storageMigrationStatus(ownerId: OwnerId) {
+		await this.scope(ownerId)
+		return this.migration().status()
+	}
+	async startStorageMigration(ownerId: OwnerId) {
+		return this.serial(async () => {
+			await this.writable(ownerId)
+			return this.migration().start()
+		})
 	}
 	async configureStorage(ownerId: OwnerId, config: FileStorageConfig | null) {
 		return this.serial(async () => {
 			await this.writable(ownerId)
 			if (!config) {
-				await this.ctx.storage.delete('active-provider')
+				await this.ctx.storage.transaction(async (tx) => {
+					await tx.delete('active-provider')
+					await this.migration().updateConnection(tx, null)
+				})
 				return this.storageStatus(ownerId)
 			}
 			const parsed = fileStorageConfigSchema.parse(config)
@@ -933,9 +966,12 @@ export class FileStore extends DurableObject<Env> {
 					throw error
 				}
 			}
-			await this.ctx.storage.put({
-				[`provider:${parsed.id}`]: parsed,
-				'active-provider': parsed.id,
+			await this.ctx.storage.transaction(async (tx) => {
+				await tx.put({
+					[`provider:${parsed.id}`]: parsed,
+					'active-provider': parsed.id,
+				})
+				await this.migration().updateConnection(tx, parsed.id)
 			})
 			return this.storageStatus(ownerId)
 		})
@@ -1033,9 +1069,12 @@ export class FileStore extends DurableObject<Env> {
 			? this.catalog().revision(fileId, file.revisionId)
 			: undefined
 		if (!revision?.collaborationSha256) return null
-		const object = await (
-			await this.objects(ownerId, revision.storageId)
-		).get(`${blobKey(ownerId, fileId, revision.id)}/yjs`)
+		const object = await this.readRevisionObject(
+			ownerId,
+			fileId,
+			revision,
+			'/yjs',
+		)
 		if (!object) throw new Error('Shared checkpoint is missing.')
 		const bytes = new Uint8Array(await object.arrayBuffer())
 		if ((await sha256Hex(bytes)) !== revision.collaborationSha256)
@@ -1170,6 +1209,22 @@ export class FileStore extends DurableObject<Env> {
 		const file = this.catalog().get(fileId)
 		return file ? publicMetadata(file) : null
 	}
+	private async readRevisionObject(
+		ownerId: OwnerId,
+		fileId: string,
+		revision: FileRevision,
+		suffix = '',
+	) {
+		const key = blobKey(ownerId, fileId, revision.id) + suffix
+		const object = await (
+			await this.objects(ownerId, revision.storageId)
+		).get(key)
+		if (object || revision.storageId) return object
+		const current = this.catalog().revision(fileId, revision.id)
+		return current?.storageId
+			? (await this.objects(ownerId, current.storageId)).get(key)
+			: null
+	}
 	async read(ownerId: OwnerId, fileId: string, revisionId?: string) {
 		await this.scope(ownerId)
 		const file = this.catalog().get(fileId)
@@ -1180,9 +1235,7 @@ export class FileStore extends DurableObject<Env> {
 			revisionId ?? file.revisionId,
 		)
 		if (!revision) throw new McpCallerError('File revision not found.')
-		const object = await (
-			await this.objects(ownerId, revision.storageId)
-		).get(blobKey(ownerId, fileId, revision.id))
+		const object = await this.readRevisionObject(ownerId, fileId, revision)
 		if (!object)
 			throw new Error(
 				'File contents are unavailable. Your file history has been preserved.',
@@ -2046,6 +2099,8 @@ export class FileStore extends DurableObject<Env> {
 			reportConsumerWarning('file-store-alarm-probe-cleanup-failed', { error })
 			await scheduleFileAlarm(this.ctx.storage)
 		}
+		await this.catalog().initialize()
+		await this.migration().alarm(owner)
 		const pending = await this.ctx.storage.list<boolean>({
 			prefix: 'delete-room:',
 		})
@@ -2099,10 +2154,12 @@ export class FileStore extends DurableObject<Env> {
 			// Never clear them or allow a late receipt to recreate purged state.
 			if (this.activeCleanupKeys.size)
 				throw new Error('File deletion is still in progress. Retry the purge.')
+			await this.migration().purge(ownerId)
 			await this.deleteExternalObjects(ownerId)
 			await this.deletePrefix(fileBlobPrefix(ownerId))
 			await this.ctx.storage.deleteAll()
 			this.catalogIndex = undefined
+			this.storageMigration = undefined
 			return { purged: true }
 		})
 	}
