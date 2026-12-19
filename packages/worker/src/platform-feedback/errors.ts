@@ -61,18 +61,23 @@ const platformFeedbackUrgentSupportNote =
 	'For urgent issues, email support@kody.codes.'
 
 export class PlatformFeedbackSubmissionRateLimitError extends Error {
+	readonly limit: number
+	readonly retryAfterSeconds: number
+
 	constructor(limit: number, retryAfterSeconds: number) {
 		super(
 			`Platform feedback is limited to ${limit} submissions per rolling 24 hours. Retry after ${retryAfterSeconds} seconds. ${platformFeedbackUrgentSupportNote}`,
 		)
 		this.name = 'PlatformFeedbackSubmissionRateLimitError'
+		this.limit = limit
+		this.retryAfterSeconds = retryAfterSeconds
 	}
 }
 
 export class PlatformFeedbackActiveQueueLimitError extends Error {
 	constructor(limit: number) {
 		super(
-			`You already have ${limit} open or triaged platform feedback submissions. Wait for an admin to review them before submitting more. ${platformFeedbackUrgentSupportNote}`,
+			`You already have ${limit} active platform feedback submissions (open, triaged, or in progress). Wait for some to be resolved or dismissed before submitting more. ${platformFeedbackUrgentSupportNote}`,
 		)
 		this.name = 'PlatformFeedbackActiveQueueLimitError'
 	}

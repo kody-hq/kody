@@ -1,7 +1,7 @@
 /**
  * Mirrors the `platform_feedback` schema in
  * `packages/worker/migrations/0001-squashed-init.sql` plus later
- * platform_feedback migrations (0235 resolution_history, 0257 reopen_history) for `*.node.test.ts`
+ * platform_feedback migrations through 0482 for `*.node.test.ts`
  * suites that build their sqlite fixture by hand.
  */
 export const platformFeedbackTestSchemaSql = `
@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS "platform_feedback" (
 		length(details) BETWEEN 1 AND 8000
 	),
 	status TEXT NOT NULL DEFAULT 'open' CHECK (
-		status IN ('open', 'triaged', 'resolved', 'dismissed')
+		status IN ('open', 'triaged', 'in_progress', 'resolved', 'dismissed')
 	),
 	reviewed_by_user_id TEXT,
 	reviewed_at TEXT,
@@ -60,6 +60,8 @@ CREATE INDEX idx_platform_feedback_submitter_status
 ON platform_feedback(submitter_user_id, status);
 CREATE INDEX idx_platform_feedback_submitter_created_at
 ON platform_feedback(submitter_user_id, created_at);
+CREATE INDEX idx_platform_feedback_submitter_created_at_id
+ON platform_feedback(submitter_user_id, created_at DESC, id DESC);
 CREATE INDEX idx_platform_feedback_terminal_updated_at_id
 ON platform_feedback(updated_at, id)
 WHERE status IN ('resolved', 'dismissed');

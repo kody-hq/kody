@@ -156,7 +156,7 @@ test('documentation separates replacement enums from event-driven graphs', () =>
 	const [machines, enums] = rendered.split(
 		'## Status enums (not state machines)',
 	)
-	expect(machines).toContain('| CONSUME | pending | consumed | — |')
+	expect(machines).toContain('| CONSUME | pending | consumed |  |')
 	expect(machines).toContain('pending --> consumed: CONSUME')
 	expect(machines).toContain('UI machines export a view type')
 	expect(machines).not.toContain('consumed --> expired')

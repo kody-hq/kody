@@ -326,14 +326,15 @@ export function PrivacyRoute() {
 					unrelated private content.
 				</p>
 				<p css={descriptionCss}>
-					Each account can create at most 10 feedback submissions in a rolling
-					24-hour period and have at most 100 active submissions (open or
-					triaged). Open and triaged feedback remains until it is resolved,
-					dismissed, or your account is deleted. Resolved and dismissed feedback
-					is removed 365 days after its last update. Your account export
-					includes your submissions and their status, but not internal reviewer
-					identity, notes, or timestamps. Account deletion removes any remaining
-					submissions.
+					Each account starts with a limit of 20 feedback submissions in a
+					rolling 24-hour period. Each of its last 80 submissions that is in
+					progress or resolved adds one slot, up to 100. Accounts can have up to
+					100 active submissions (open, triaged, or in progress). Active
+					feedback remains until it is resolved, dismissed, or your account is
+					deleted. Resolved and dismissed feedback is removed 365 days after its
+					last update. Your account export includes your submissions and their
+					status, but not internal reviewer identity, notes, or timestamps.
+					Account deletion removes any remaining submissions.
 				</p>
 				<p css={descriptionCss}>
 					When a notification is still queued, Kody rechecks that the feedback

@@ -67,7 +67,10 @@ import {
 	linkStripeCustomerFromCheckoutSessionAttribution,
 } from '#worker/billing/subscription-sync.ts'
 import { enqueuePlatformFeedbackDispatch } from '#worker/platform-feedback/dispatch-queue-producer.ts'
-import { isPlatformFeedbackDomainError } from '#worker/platform-feedback/errors.ts'
+import {
+	isPlatformFeedbackDomainError,
+	PlatformFeedbackSubmissionRateLimitError,
+} from '#worker/platform-feedback/errors.ts'
 import { submitPlatformFeedback } from '#worker/platform-feedback/service.ts'
 import { recordCheckoutFunnelEvent } from '#worker/identity/onboarding-funnel.ts'
 import { buildOrgBillingMetadata } from '#worker/billing/org-stripe-metadata.ts'
@@ -846,6 +849,22 @@ export async function submitWebsiteCancellationFeedback(input: {
 		})
 		return operationResult({ ok: true })
 	} catch (error) {
+		if (error instanceof PlatformFeedbackSubmissionRateLimitError) {
+			return operationResult(
+				{
+					ok: false,
+					error: error.message,
+					submission_rate_limit: error.limit,
+				},
+				{
+					status: 429,
+					headers: {
+						'X-RateLimit-Limit': String(error.limit),
+						'Retry-After': String(error.retryAfterSeconds),
+					},
+				},
+			)
+		}
 		if (isPlatformFeedbackDomainError(error)) {
 			return operationResult({ ok: false, error: error.message }, 429)
 		}

@@ -103,7 +103,7 @@ function renderTransitions(graph: LifecycleGraph) {
 ${graph.edges
 	.map(
 		(edge) =>
-			`| ${edge.event} | ${edge.source} | ${edge.target} | ${edge.guard || '—'} |`,
+			`| ${edge.event} | ${edge.source} | ${edge.target} | ${edge.guard ?? ''} |`,
 	)
 	.join('\n')}`
 }

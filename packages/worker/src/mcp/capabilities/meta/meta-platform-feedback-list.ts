@@ -1,10 +1,10 @@
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { platformFeedbackSubmissionRateLimit } from '#worker/platform-feedback/limits.ts'
 import { listPlatformFeedbackForSubmitter } from '#worker/platform-feedback/service.ts'
 import {
 	formatMetaPlatformFeedbackListItem,
+	formatMetaPlatformFeedbackSubmissionQuota,
 	metaPlatformFeedbackListItemSchema,
 	metaPlatformFeedbackStatusSchema,
 	metaPlatformFeedbackSubmissionQuotaSchema,
@@ -18,7 +18,8 @@ export const metaPlatformFeedbackListCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'none',
 		accountLevel: true,
-		description: `List platform feedback submissions owned by the signed-in user, newest first. Optional status filter (open, triaged, resolved, dismissed). Each row has id, category, summary, status, resolution_note, resolution_pr_urls, created_at, and updated_at (outcome time when resolved or dismissed). Also returns submissions_remaining and next_slot_at for the rolling ${platformFeedbackSubmissionRateLimit}-submission / 24-hour cap (same counting as metaPlatformFeedbackSubmit). Check remaining quota before asking the user to approve multiple submissions. Never exposes reviewer identity, admin notes, or other users' feedback. Use metaPlatformFeedbackGet for details on one id.`,
+		description:
+			'List platform feedback owned by the signed-in user, newest first. Optional status filter: open, triaged, in_progress, resolved, dismissed. Also returns submission_rate_limit, submissions_remaining, and next_slot_at for this account’s rolling 24-hour quota. Check remaining quota before asking the user to approve multiple submissions. Never exposes reviewer identity, admin notes, or other users’ feedback. Use metaPlatformFeedbackGet for details on one id.',
 		keywords: [
 			'platform feedback',
 			'feedback status',
@@ -75,9 +76,7 @@ export const metaPlatformFeedbackListCapability = defineDomainCapability(
 				page: result.page,
 				page_size: result.pageSize,
 				feedback: result.items.map(formatMetaPlatformFeedbackListItem),
-				submission_rate_limit: result.submissionQuota.limit,
-				submissions_remaining: result.submissionQuota.remaining,
-				next_slot_at: result.submissionQuota.nextSlotAt,
+				...formatMetaPlatformFeedbackSubmissionQuota(result.submissionQuota),
 			}
 		},
 	},

@@ -1325,7 +1325,7 @@ export type AdminPlatformFeedbackListItem = {
 		| 'cancellation'
 		| 'other'
 	summary_untrusted: string
-	status: 'open' | 'triaged' | 'resolved' | 'dismissed'
+	status: 'open' | 'triaged' | 'in_progress' | 'resolved' | 'dismissed'
 	reviewed_by_user_id: string | null
 	reviewed_at: string | null
 	created_at: string

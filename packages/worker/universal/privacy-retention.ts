@@ -7,7 +7,7 @@ export const privacyRetentionPeriods: ReadonlyArray<string> = [
 	'Email delivery events: 90 days',
 	'Email messages and their attachments: 365 days',
 	'Completed workflow runs and conversation-suppression records: 90 days',
-	'Resolved or dismissed platform feedback: 365 days after its last update; open or triaged feedback remains until it is resolved, dismissed, or the account is deleted',
+	'Resolved or dismissed platform feedback: 365 days after its last update; active feedback remains until it is resolved, dismissed, or the account is deleted',
 	'Audit events: 180 days',
 	'Feature-flag exposure records: 90 days',
 	'Daily entitlement counters: 400 days',

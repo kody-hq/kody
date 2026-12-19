@@ -195,3 +195,21 @@ test('admin platform feedback data lists safely and uses stored submitter snapsh
 
 	sqlite.close()
 })
+
+test('admin platform feedback can filter by in-progress status', async () => {
+	const { sqlite, env } = createAdminPlatformFeedbackFixture()
+	sqlite
+		.prepare(
+			"UPDATE platform_feedback SET status = 'in_progress' WHERE id = 'feedback-active'",
+		)
+		.run()
+	const list = await loadAdminPlatformFeedbackData(
+		env,
+		'https://example.com/admin/platform-feedback?status=in_progress',
+	)
+	expect(list).toMatchObject({
+		total: 1,
+		statusFilter: 'in_progress',
+		feedback: [{ id: 'feedback-active', status: 'in_progress' }],
+	})
+})

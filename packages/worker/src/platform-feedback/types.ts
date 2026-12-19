@@ -28,7 +28,12 @@ export const platformFeedbackOutcomeStatuses = [
 export type PlatformFeedbackOutcomeStatus =
 	(typeof platformFeedbackOutcomeStatuses)[number]
 
-const platformFeedbackActions = ['triage', 'resolve', 'dismiss'] as const
+const platformFeedbackActions = [
+	'triage',
+	'start',
+	'resolve',
+	'dismiss',
+] as const
 
 export type PlatformFeedbackAction = (typeof platformFeedbackActions)[number]
 

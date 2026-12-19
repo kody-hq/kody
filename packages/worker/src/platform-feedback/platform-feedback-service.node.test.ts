@@ -7,6 +7,7 @@ import {
 	PlatformFeedbackConcurrentUpdateError,
 	PlatformFeedbackInvalidTransitionError,
 	PlatformFeedbackReopenError,
+	PlatformFeedbackSubmissionRateLimitError,
 } from './errors.ts'
 import {
 	platformFeedbackReopenHistoryMaxEntries,
@@ -23,6 +24,7 @@ import {
 	submitPlatformFeedback,
 	updatePlatformFeedbackForAdmin,
 } from './service.ts'
+import type { PlatformFeedbackAction, PlatformFeedbackStatus } from './types.ts'
 
 type Db = D1Database
 type SubmitInput = Parameters<typeof submitPlatformFeedback>[0]
@@ -58,7 +60,7 @@ function review(
 	db: Db,
 	feedbackId: string,
 	reviewerUserId: string,
-	action: 'triage' | 'resolve' | 'dismiss',
+	action: PlatformFeedbackAction,
 	adminNote?: string,
 	outcome?: {
 		resolutionNote?: string
@@ -559,7 +561,7 @@ test('platform feedback submission enforces the rolling rate limit and atomic ac
 	for (let index = 0; index < 99; index += 1) {
 		insertQueued.run(
 			`queued-${index}`,
-			index % 2 === 0 ? 'open' : 'triaged',
+			['open', 'triaged', 'in_progress'][index % 3]!,
 			createdAt,
 			createdAt,
 		)
@@ -567,7 +569,7 @@ test('platform feedback submission enforces the rolling rate limit and atomic ac
 	await submit(queueLimited.db, 'queue-limited-user', { category: 'bug' })
 	await expect(
 		submit(queueLimited.db, 'queue-limited-user', { category: 'bug' }),
-	).rejects.toThrow(/You already have 100 open or triaged/)
+	).rejects.toThrow(/You already have 100 active/)
 	queueLimited.sqlite
 		.prepare(
 			`UPDATE platform_feedback SET status = 'resolved', updated_at = ? WHERE id = 'queued-0'`,
@@ -580,10 +582,171 @@ test('platform feedback submission enforces the rolling rate limit and atomic ac
 				`SELECT COUNT(*) AS total
 				FROM platform_feedback
 				WHERE submitter_user_id = 'queue-limited-user'
-					AND status IN ('open', 'triaged')`,
+					AND status IN ('open', 'triaged', 'in_progress')`,
 			)
 			.get(),
 	).toEqual({ total: 100 })
+})
+
+test('starting feedback adds trust without changing the original submission time', async () => {
+	const { db } = createPlatformFeedbackDb()
+	const direct = await submit(db, 'user-a')
+	const triaged = await submit(db, 'user-a')
+	const quota = () =>
+		getPlatformFeedbackSubmissionQuota({ db, submitterUserId: 'user-a' })
+	expect(await quota()).toMatchObject({ limit: 20, remaining: 18 })
+
+	const started = await review(
+		db,
+		direct.id,
+		'admin-a',
+		'start',
+		'Work started.',
+	)
+	expect(started).toMatchObject({
+		previousStatus: 'open',
+		didChangeStatus: true,
+		feedback: {
+			status: 'in_progress',
+			createdAt: direct.createdAt,
+			adminNote: 'Work started.',
+		},
+	})
+	expect(await review(db, direct.id, 'admin-a', 'start')).toMatchObject({
+		previousStatus: 'in_progress',
+		didChangeStatus: false,
+	})
+	expect(await quota()).toMatchObject({ limit: 21, remaining: 19 })
+
+	await review(db, triaged.id, 'admin-a', 'triage')
+	await review(db, triaged.id, 'admin-a', 'start')
+	await review(db, direct.id, 'admin-a', 'resolve')
+	expect(await quota()).toMatchObject({ limit: 22, remaining: 20 })
+	await expect(
+		review(db, direct.id, 'admin-a', 'start'),
+	).rejects.toBeInstanceOf(PlatformFeedbackInvalidTransitionError)
+	const backToTriage = await review(db, triaged.id, 'admin-a', 'triage')
+	expect(backToTriage.feedback).toMatchObject({
+		status: 'triaged',
+		reopenHistory: [],
+	})
+	expect(await quota()).toMatchObject({ limit: 21, remaining: 19 })
+	await review(db, triaged.id, 'admin-a', 'start')
+	await review(db, triaged.id, 'admin-a', 'dismiss')
+	expect(await quota()).toMatchObject({ limit: 21, remaining: 19 })
+	await review(db, direct.id, 'admin-a', 'triage', 'Further review needed.')
+	expect(await quota()).toMatchObject({ limit: 20, remaining: 18 })
+})
+
+test('trust uses the last 80 submissions in creation and ID order, not the last 80 positives', async () => {
+	const { db, sqlite } = createPlatformFeedbackDb()
+	const insert = sqlite.prepare(
+		`INSERT INTO platform_feedback (
+			id, submitter_user_id, submitter_username, submitter_email,
+			category, summary, details, status, created_at, updated_at
+		) VALUES (?, ?, 'reporter', 'reporter@example.com', 'friction', 'Feedback', 'Details', ?, ?, ?)`,
+	)
+	const now = '2026-07-19T12:00:00.000Z'
+	const oldTime = '2026-07-17T12:00:00.000Z'
+	const quota = (submitterUserId: string) =>
+		getPlatformFeedbackSubmissionQuota({ db, submitterUserId, now })
+	const seed = (
+		userId: string,
+		index: number,
+		status: PlatformFeedbackStatus,
+	) =>
+		insert.run(
+			`${userId}-${String(index).padStart(3, '0')}`,
+			userId,
+			status,
+			oldTime,
+			now,
+		)
+
+	for (let index = 0; index < 83; index++) {
+		seed('reporter', index, index % 2 === 0 ? 'resolved' : 'in_progress')
+		seed('other', index, 'resolved')
+	}
+	expect(await quota('reporter')).toEqual({
+		limit: 100,
+		remaining: 100,
+		nextSlotAt: null,
+	})
+
+	const nonPositive = ['open', 'triaged', 'dismissed'] as const
+	for (let index = 0; index < 80; index++) {
+		seed('reporter', 83 + index, nonPositive[index % 3]!)
+	}
+	// A bigger ID does not outrank a newer creation timestamp.
+	insert.run(
+		'reporter-z',
+		'reporter',
+		'resolved',
+		'2026-07-16T12:00:00.000Z',
+		now,
+	)
+	expect(await quota('reporter')).toEqual({
+		limit: 20,
+		remaining: 20,
+		nextSlotAt: null,
+	})
+	expect(await quota('other')).toMatchObject({ limit: 100 })
+})
+
+test('atomic submission enforcement uses earned quota and retries only once enough slots expire', async () => {
+	vi.useFakeTimers()
+	onTestFinished(() => {
+		vi.useRealTimers()
+	})
+	const now = '2026-07-19T12:00:00.000Z'
+	vi.setSystemTime(new Date(now))
+	const { db, sqlite } = createPlatformFeedbackDb()
+	const insert = sqlite.prepare(
+		`INSERT INTO platform_feedback (
+			id, submitter_user_id, submitter_username, submitter_email,
+			category, summary, details, status, created_at, updated_at
+		) VALUES (?, 'reporter', 'reporter', 'reporter@example.com', 'friction', 'Feedback', 'Details', ?, ?, ?)`,
+	)
+	insert.run('older-positive', 'resolved', '2026-07-17T10:00:00.000Z', now)
+	insert.run('positive', 'in_progress', '2026-07-18T13:00:00.000Z', now)
+	insert.run('older-in-window', 'dismissed', '2026-07-18T14:00:00.000Z', now)
+	for (let index = 0; index < 19; index++) {
+		insert.run(`recent-${index}`, 'open', now, now)
+	}
+	await expect(submit(db, 'reporter')).resolves.toMatchObject({
+		status: 'open',
+	})
+	await expect(submit(db, 'reporter')).rejects.toMatchObject({
+		limit: 22,
+		retryAfterSeconds: 3600,
+	})
+
+	sqlite
+		.prepare(
+			"UPDATE platform_feedback SET status = 'triaged' WHERE id = 'positive'",
+		)
+		.run()
+	await expect(submit(db, 'reporter')).rejects.toThrow(
+		/limited to 21 submissions per rolling 24 hours\. Retry after 7200 seconds/,
+	)
+	await expect(
+		getPlatformFeedbackSubmissionQuota({
+			db,
+			submitterUserId: 'reporter',
+			now,
+		}),
+	).resolves.toEqual({
+		limit: 21,
+		remaining: 0,
+		nextSlotAt: '2026-07-19T14:00:00.000Z',
+	})
+	vi.setSystemTime(new Date('2026-07-19T14:00:00.000Z'))
+	await expect(submit(db, 'reporter')).resolves.toMatchObject({
+		status: 'open',
+	})
+	await expect(submit(db, 'reporter')).rejects.toBeInstanceOf(
+		PlatformFeedbackSubmissionRateLimitError,
+	)
 })
 
 test('submitter get and list are owner-scoped and omit reviewer fields', async () => {
@@ -644,8 +807,8 @@ test('submitter get and list are owner-scoped and omit reviewer fields', async (
 		page: 1,
 		pageSize: 20,
 		submissionQuota: {
-			limit: platformFeedbackSubmissionRateLimit,
-			remaining: platformFeedbackSubmissionRateLimit - 1,
+			limit: platformFeedbackSubmissionRateLimit + 1,
+			remaining: platformFeedbackSubmissionRateLimit,
 			nextSlotAt: null,
 		},
 	})
@@ -703,7 +866,11 @@ test('platform feedback submission quota: fresh, partial, at cap, and window rol
 		})
 		expect(
 			buildPlatformFeedbackSubmissionQuota(
-				{ rollingCount: 0, oldestCreatedAt: null },
+				{
+					rollingCount: 0,
+					effectiveLimit: platformFeedbackSubmissionRateLimit,
+					nextSlotCreatedAt: null,
+				},
 				nowIso,
 			),
 		).toEqual({
@@ -779,7 +946,8 @@ test('platform feedback submission quota: fresh, partial, at cap, and window rol
 			buildPlatformFeedbackSubmissionQuota(
 				{
 					rollingCount: platformFeedbackSubmissionRateLimit,
-					oldestCreatedAt: oldestInWindow,
+					effectiveLimit: platformFeedbackSubmissionRateLimit,
+					nextSlotCreatedAt: oldestInWindow,
 				},
 				nowIso,
 			),

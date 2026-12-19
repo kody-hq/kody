@@ -1,5 +1,8 @@
 import { z } from 'zod'
-import { platformFeedbackSubmissionRateLimit } from '#worker/platform-feedback/limits.ts'
+import {
+	platformFeedbackSubmissionRateLimit,
+	platformFeedbackSubmissionRateLimitMax,
+} from '#worker/platform-feedback/limits.ts'
 import {
 	platformFeedbackCategories,
 	platformFeedbackStatuses,
@@ -11,18 +14,15 @@ const metaPlatformFeedbackCategorySchema = z.enum(platformFeedbackCategories)
 
 export const metaPlatformFeedbackStatusSchema = z.enum(platformFeedbackStatuses)
 
-/**
- * Rolling submission quota for the signed-in submitter. Same counting as
- * metaPlatformFeedbackSubmit enforcement (`platformFeedbackSubmissionRateLimit`
- * per 24 hours).
- */
+/** Rolling submission quota for the signed-in submitter. */
 export const metaPlatformFeedbackSubmissionQuotaSchema = z.object({
 	submission_rate_limit: z
 		.number()
 		.int()
-		.positive()
+		.min(platformFeedbackSubmissionRateLimit)
+		.max(platformFeedbackSubmissionRateLimitMax)
 		.describe(
-			`Max submissions per rolling 24-hour window (${platformFeedbackSubmissionRateLimit}).`,
+			'Effective submission limit per rolling 24 hours for this account.',
 		),
 	submissions_remaining: z
 		.number()
@@ -38,6 +38,18 @@ export const metaPlatformFeedbackSubmissionQuotaSchema = z.object({
 			'ISO timestamp when the next rolling-window slot frees. Null when submissions_remaining > 0.',
 		),
 })
+
+export function formatMetaPlatformFeedbackSubmissionQuota(quota: {
+	limit: number
+	remaining: number
+	nextSlotAt: string | null
+}) {
+	return {
+		submission_rate_limit: quota.limit,
+		submissions_remaining: quota.remaining,
+		next_slot_at: quota.nextSlotAt,
+	}
+}
 
 /**
  * Submitter-visible list fields. Same column names as account export after

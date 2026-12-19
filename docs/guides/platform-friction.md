@@ -57,10 +57,12 @@ interactive session after that yes. Use `other` when no category fits. Send
 minimal context and no secrets or unrelated private content. If declined,
 continue without submitting.
 
-Limits: 20 submissions per rolling 24 hours and fewer than 100 open plus
-triaged. Before asking for batch approval, check
-`metaPlatformFeedbackList.submissions_remaining` and `next_slot_at`, plus
-`total` from separate open and triaged lists. Capacity can change before
+The rolling 24-hour limit starts at 20. Each of your last 80 submissions that is
+in progress or resolved adds one slot, up to 100 per 24 hours. A separate limit
+of 100 covers open, triaged, and in-progress submissions together. Before asking
+for batch approval, check `metaPlatformFeedbackList` for
+`submission_rate_limit`, `submissions_remaining`, and `next_slot_at`. Check the
+totals for the three active statuses separately. Capacity can change before
 submission.
 
 Use `metaPlatformFeedbackGet` with `feedback_id` or `metaPlatformFeedbackList`
