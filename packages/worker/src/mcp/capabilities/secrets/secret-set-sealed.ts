@@ -3,7 +3,8 @@ import type { z } from 'zod'
 import {
 	assertLoginExchangeOnHosts,
 	defaultCredentialInject,
-	readStoredCredentialPlacement,
+	readStoredCredentialPlacementWithApproval,
+	type StoredCredentialPlacement,
 } from '#worker/credentials/credential-fields.ts'
 import {
 	type CredentialFillPlacement,
@@ -23,6 +24,7 @@ import {
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import type { StoredCredentialApproval } from '#worker/secrets/repo.ts'
 import { saveSecret } from '#worker/secrets/service.ts'
 
 /** A sealed token fills a header or the body; its saved Key keeps that. */
@@ -79,11 +81,13 @@ export async function saveSealedTokenSecret(
 		binding: ctx.credentialClientBinding ?? null,
 	})
 	const name = input.name.trim()
-	const existing = await readStoredCredentialPlacement({
+	const stored = await readStoredCredentialPlacementWithApproval({
 		db: ctx.env.APP_DB,
 		orgId,
 		name,
 	})
+	const existing = stored?.placement ?? null
+	const expectedApproval = stored?.approval ?? null
 	if (existing?.injectUnreadable) {
 		throw new McpCallerError(
 			'This credential has an unsupported inject profile. Save the sealed token under another name.',
@@ -97,6 +101,7 @@ export async function saveSealedTokenSecret(
 			orgId,
 			opened,
 			existing,
+			expectedApproval,
 		})
 	}
 	if (existing && existing.kind !== 'secret') {
@@ -140,6 +145,7 @@ export async function saveSealedTokenSecret(
 			provider: existing?.provider ?? null,
 			injectJson: JSON.stringify(existing?.inject ?? defaultCredentialInject),
 			placementJson: serializeCredentialFillPlacement(placement),
+			expectedApproval,
 			audit: {
 				writer: orgAuditWriterFromRequest(
 					ctx.env,
@@ -197,7 +203,8 @@ async function saveSealedRefreshTokenLogin(
 		name: string
 		orgId: OwnerId
 		opened: Awaited<ReturnType<typeof openSealedTokenForSave>>
-		existing: Awaited<ReturnType<typeof readStoredCredentialPlacement>>
+		existing: StoredCredentialPlacement | null
+		expectedApproval: StoredCredentialApproval | null
 		loginExchange: z.infer<typeof loginExchangeSchema>
 		description?: string
 		expiresAt?: string | null
@@ -254,6 +261,7 @@ async function saveSealedRefreshTokenLogin(
 			provider: existing?.provider ?? null,
 			injectJson: JSON.stringify(inject),
 			placementJson: serializeCredentialFillPlacement(placement),
+			expectedApproval: input.expectedApproval,
 			audit: {
 				writer: orgAuditWriterFromRequest(
 					ctx.env,

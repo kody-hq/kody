@@ -489,6 +489,23 @@ export type SecretEntryCredentialColumns = {
 	placement_json: string | null
 }
 
+export type StoredCredentialApproval = Omit<
+	SecretEntryCredentialColumns,
+	'kind'
+> & {
+	kind: string
+	allowed_hosts: string
+	allowed_packages: string
+	placement_origin: string | null
+	fill_placement_opt_in: string | null
+	updated_at: string
+}
+
+export function credentialFillPlacementOptInSql(credentialIdSql: string) {
+	return `(SELECT json_array(query, path, body, source)
+		FROM credential_fill_placement_opt_ins WHERE credential_id = ${credentialIdSql})`
+}
+
 /**
  * The upsert for a value saved together with its opt-in credential fields
  * (ADR 0068), so the value and where it may go change in one statement.
@@ -502,18 +519,40 @@ export function prepareUpsertCredentialSecretEntryStatement(input: {
 	credential: SecretEntryCredentialColumns
 	createOnly?: boolean
 	preserveAllowedHosts?: boolean
+	expectedApproval?: StoredCredentialApproval | null
 }): D1PreparedStatement {
+	const expected = input.expectedApproval
+	const guarded = expected !== undefined
 	return input.db
 		.prepare(
 			`INSERT INTO secret_entries (
 				id, bucket_id, name, description, encrypted_value, allowed_hosts, allowed_packages,
 				expires_at, created_at, updated_at, kind, config_json, provider, inject_json,
 				placement_json, placement_origin
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) ${
+				guarded
+					? `SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+				WHERE EXISTS (SELECT 1 FROM secret_buckets WHERE id = ? AND deleted_at IS NULL)
+				${
+					expected
+						? `AND EXISTS (
+					SELECT 1 FROM secret_entries e
+					WHERE e.bucket_id = ? AND e.name = ? AND e.id = ? AND e.deleted_at IS NULL
+						AND e.kind = ? AND e.allowed_hosts = ? AND e.allowed_packages = ?
+						AND e.config_json IS ? AND e.provider IS ? AND e.inject_json = ?
+						AND e.placement_json IS ? AND e.placement_origin IS ?
+						AND ${credentialFillPlacementOptInSql('e.id')} IS ? AND e.updated_at = ?
+				)`
+						: ''
+				}`
+					: 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+			}
 			${
-				input.createOnly
-					? ''
-					: `ON CONFLICT(bucket_id, name)
+				expected === null
+					? 'ON CONFLICT(bucket_id, name) DO NOTHING'
+					: input.createOnly
+						? ''
+						: `ON CONFLICT(bucket_id, name)
 			DO UPDATE SET
 				description = excluded.description,
 				encrypted_value = excluded.encrypted_value,
@@ -550,6 +589,24 @@ export function prepareUpsertCredentialSecretEntryStatement(input: {
 			input.credential.inject_json,
 			input.credential.placement_json,
 			'explicit',
+			...(guarded ? [input.row.bucket_id] : []),
+			...(expected
+				? [
+						input.row.bucket_id,
+						input.row.name,
+						expected.id,
+						expected.kind,
+						expected.allowed_hosts,
+						expected.allowed_packages,
+						expected.config_json,
+						expected.provider,
+						expected.inject_json,
+						expected.placement_json,
+						expected.placement_origin,
+						expected.fill_placement_opt_in,
+						expected.updated_at,
+					]
+				: []),
 		)
 }
 

@@ -61,12 +61,13 @@ export function ownerFillPlacementOptInStatement(input: {
 	optIn: FillPlacementOptIn
 	source?: FillPlacementOptInSource
 	at?: string
+	onlyIfChanged?: boolean
 }) {
 	const { optIn } = input
 	if (!optIn.query && !optIn.path && !optIn.body) {
 		return input.db
 			.prepare(
-				`DELETE FROM credential_fill_placement_opt_ins WHERE credential_id = ?`,
+				`DELETE FROM credential_fill_placement_opt_ins WHERE credential_id = ?${input.onlyIfChanged ? ' AND changes() > 0' : ''}`,
 			)
 			.bind(input.credentialId)
 	}
@@ -74,7 +75,7 @@ export function ownerFillPlacementOptInStatement(input: {
 		.prepare(
 			`INSERT INTO credential_fill_placement_opt_ins (
 				credential_id, query, path, body, source, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?)
+			) ${input.onlyIfChanged ? 'SELECT ?, ?, ?, ?, ?, ? WHERE changes() > 0' : 'VALUES (?, ?, ?, ?, ?, ?)'}
 			ON CONFLICT(credential_id) DO UPDATE SET
 				query = excluded.query,
 				path = excluded.path,

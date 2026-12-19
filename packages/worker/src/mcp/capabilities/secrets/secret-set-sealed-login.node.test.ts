@@ -8,8 +8,9 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { sealTokenResponse } from '#worker/credentials/sealed-token.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -266,6 +267,68 @@ test('a sealed login never takes over a Key, and replacing a login keeps its nar
 	expect(JSON.parse((await t.entry('token-demo'))!.allowed_hosts)).toEqual([
 		'auth.example.com',
 	])
+})
+
+test('replacing a sealed login preserves a concurrent owner approval edit', async () => {
+	const t = await setup()
+	const name = 'token-demo'
+	const input = {
+		name,
+		sealed_token: await t.exchange(),
+		login_exchange: loginExchange,
+	}
+	await t.set(input)
+	const row = (await t.entry(name))!
+	const allowedHosts = '["auth.example.com"]'
+	const placement = '{"headers":["authorization"]}'
+	const batch = t.db.batch.bind(t.db)
+	vi.spyOn(t.db, 'batch').mockImplementationOnce(async (statements) => {
+		await t.db
+			.prepare(
+				'UPDATE secret_entries SET allowed_hosts = ?, placement_json = ? WHERE id = ?',
+			)
+			.bind(allowedHosts, placement, row.id)
+			.run()
+		return batch(statements)
+	})
+
+	const save = t.set(input)
+	await expect(save).rejects.toBeInstanceOf(McpCallerError)
+	await expect(save).rejects.toThrow(
+		'The credential approval changed concurrently. Retry the save.',
+	)
+	expect(await t.entry(name)).toEqual({
+		...row,
+		allowed_hosts: allowedHosts,
+		placement_json: placement,
+	})
+	expect(await t.audits('credential.kind_set')).toHaveLength(1)
+})
+
+test('replacing a sealed login does not recreate an approval deleted concurrently', async () => {
+	const t = await setup()
+	const name = 'token-demo'
+	const input = {
+		name,
+		sealed_token: await t.exchange(),
+		login_exchange: loginExchange,
+	}
+	await t.set(input)
+	const row = (await t.entry(name))!
+	const batch = t.db.batch.bind(t.db)
+	vi.spyOn(t.db, 'batch').mockImplementationOnce(async (statements) => {
+		await t.db
+			.prepare('DELETE FROM secret_entries WHERE id = ?')
+			.bind(row.id)
+			.run()
+		return batch(statements)
+	})
+
+	await expect(t.set(input)).rejects.toThrow(
+		'The credential approval changed concurrently. Retry the save.',
+	)
+	expect(await t.entry(name)).toBeNull()
+	expect(await t.audits('credential.kind_set')).toHaveLength(1)
 })
 
 test('another run, package code, and explicit hosts or kind are still refused', async () => {
