@@ -58,6 +58,7 @@ import {
 	listUserScopeSecretMetadata,
 	prepareUpsertCredentialSecretEntryStatement,
 	renameSecretEntry,
+	type StoredCredentialApproval,
 	updateApprovedUserSecretEntriesForPackageAtomically,
 	updateSecretHostLists,
 	upsertSecretBucket,
@@ -173,6 +174,7 @@ export type SaveSecretCredential = {
 	injectJson: string
 	/** Null means anywhere (placeholders may fill any request part). */
 	placementJson: string | null
+	expectedApproval?: StoredCredentialApproval | null
 	audit: {
 		writer: OrgAuditWriter
 		event: (credentialId: string) => OrgAuditOutboxEvent
@@ -353,6 +355,15 @@ function secretNotFoundError(input: {
 	)
 }
 
+function credentialApprovalConflict() {
+	return new McpCallerError(
+		'The credential approval changed concurrently. Retry the save.',
+		{
+			retryAfterSeconds: 1,
+		},
+	)
+}
+
 export async function saveSecret(
 	input: SaveSecretInput,
 ): Promise<SecretMetadata> {
@@ -385,12 +396,20 @@ export async function saveSecret(
 		bucketId: bucket.id,
 		name,
 	})
+	const expectedApproval = credential?.expectedApproval
+	const guarded = expectedApproval !== undefined
+	if (guarded && existingEntry?.id !== expectedApproval?.id) {
+		throw credentialApprovalConflict()
+	}
 	if (input.createOnly && existingEntry) {
 		throw new McpCallerError(
 			'A credential already uses this name. Choose a new name.',
 		)
 	}
-	if (existingEntry && readVaultItemConfig(existingEntry.config_json)) {
+	const existingConfig = guarded
+		? expectedApproval?.config_json
+		: existingEntry?.config_json
+	if (readVaultItemConfig(existingConfig ?? null)) {
 		throw new McpCallerError(
 			'This Key is backed by a vault item. Create a new Key to use another item.',
 		)
@@ -489,7 +508,7 @@ export async function saveSecret(
 	let placementOriginAfter: CredentialPlacementOrigin | null
 	if (credential) {
 		const credentialId = existingEntry?.id ?? crypto.randomUUID()
-		await runAppDbBatchWithOrgAudit({
+		const { changed } = await runAppDbBatchWithOrgAudit({
 			appDb: input.env.APP_DB,
 			audit: credential.audit.writer,
 			statements: [
@@ -498,6 +517,7 @@ export async function saveSecret(
 					row,
 					createOnly: input.createOnly,
 					preserveAllowedHosts: credential.allowedHosts === null,
+					expectedApproval,
 					credential: {
 						id: credentialId,
 						kind: credential.kind,
@@ -513,6 +533,7 @@ export async function saveSecret(
 								db: input.env.APP_DB,
 								credentialId,
 								optIn: input.fillPlacementOptInOnInsert,
+								onlyIfChanged: guarded,
 								...(input.fillPlacementOptInSource
 									? { source: input.fillPlacementOptInSource }
 									: {}),
@@ -521,7 +542,9 @@ export async function saveSecret(
 					: []),
 			],
 			event: credential.audit.event(credentialId),
+			onlyIfChanged: guarded,
 		})
+		if (guarded && !changed) throw credentialApprovalConflict()
 		// The opt-in batch audits the credential fields it changed; what
 		// happened to the value itself is its own row.
 		const valueChange = userSecretWriteAuditChange({
