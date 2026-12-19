@@ -106,6 +106,23 @@ export function mcpCallWorkspaceOutput(caller: McpCallerContext) {
 	return slug ? { org: slug } : {}
 }
 
+export async function bindMcpSessionWorkspace(
+	env: Env,
+	caller: McpCallerContext,
+): Promise<McpCallerContext> {
+	if (!caller.orgRouting) return caller
+	try {
+		return await resolveMcpCallWorkspace(env, caller, undefined)
+	} catch (error) {
+		if (
+			!(error instanceof ApiError) ||
+			!Object.hasOwn(callOrgErrorMessages, error.code)
+		)
+			throw error
+		return caller
+	}
+}
+
 export async function mcpWorkspaceRejection(
 	env: Env,
 	caller: McpCallerContext,

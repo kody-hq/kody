@@ -60,7 +60,10 @@ import {
 	readOrgAccessVersion,
 } from '#worker/orgs/oauth-grant.ts'
 import { resolveOAuthGrantProfile } from '#worker/profiles/oauth-binding.ts'
-import { mcpWorkspaceRejection } from './mcp/call-workspace.ts'
+import {
+	bindMcpSessionWorkspace,
+	mcpWorkspaceRejection,
+} from './mcp/call-workspace.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
 import {
 	allowReplicaReads,
@@ -696,7 +699,7 @@ export async function handleMcpRequest({
 	// ./mcp/protocol-metrics.ts for the readout query.
 	// Remove when: MCP protocol metrics show no 2025-era lane traffic.
 	const classification = await classifyMcpProtocolRequest(request)
-	const callerContext = createMcpCallerContext({
+	const unboundCallerContext = createMcpCallerContext({
 		baseUrl: origin,
 		source: { kind: 'mcp-oauth' },
 		executionOrigin: 'interactive',
@@ -718,6 +721,7 @@ export async function handleMcpRequest({
 			: {}),
 		...profile,
 	})
+	const callerContext = await bindMcpSessionWorkspace(env, unboundCallerContext)
 	const workspaceRejection = await mcpWorkspaceRejection(
 		env,
 		callerContext,

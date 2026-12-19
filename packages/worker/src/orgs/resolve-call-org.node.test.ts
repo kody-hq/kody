@@ -11,6 +11,7 @@ import {
 import { resolveCallOrg } from './resolve-call-org.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
+	bindMcpSessionWorkspace,
 	mcpWorkspaceRejection,
 	resolveMcpCallWorkspace,
 } from '#mcp/call-workspace.ts'
@@ -37,6 +38,24 @@ test('MCP discovery stays workspace-neutral and calls resolve without a personal
 		orgRouting: { mode: 'all' },
 	})
 	expect(caller.request).toBeNull()
+	await expect(bindMcpSessionWorkspace(env, caller)).resolves.toBe(caller)
+	for (const orgRouting of [
+		{ mode: 'all', pinnedSlug: 'team' },
+		{ mode: 'selected', orgIds: ['team-id'], version: 0 },
+	] satisfies Array<NonNullable<typeof caller.orgRouting>>) {
+		await expect(
+			bindMcpSessionWorkspace(
+				env,
+				createMcpCallerContext({
+					...caller,
+					source: { kind: 'mcp-oauth' },
+					orgRouting,
+				}),
+			),
+		).resolves.toMatchObject({
+			request: { org: { id: 'team-id' }, membership: { role: 'member' } },
+		})
+	}
 	for (const method of ['initialize', 'tools/list']) {
 		await expect(
 			mcpWorkspaceRejection(env, caller, {
