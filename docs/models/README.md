@@ -80,18 +80,19 @@ opt-in.
   run that commits.
 - [Offer recovery](./dispatch/OfferRecovery.tla) follows an accepted offer on a
   live socket through pause, resume, delayed delivery and reset. The session
-  decides whether to abort, fences pending offers on pause and retains failed
-  queue entries until it writes their outcomes. Dropping each guard separately
-  reproduces a stale start, a lost start or a lost outcome.
+  fences pending offers on pause and moves failed queue entries to durable
+  settlement before deleting them from the queue. The daemon holds its slot
+  until it receives the decision. Dropping each guard separately reproduces a
+  stale start, a lost start or a lost outcome.
 - [Offer release](./dispatch/OfferRelease.tla) follows a retry that shares its
   predecessor's run ID. The session records an abort for the original socket,
   arms a retry alarm and flushes it before a retry. If scheduling rejects, the
-  session still sends the abort. The CLI drains verified frames queued before a
-  reconnectable close. A replacement daemon ends that reporting path, so the old
-  one stands down. Each guard has a negative control. The model checks a failed
-  alarm or a reset separately. Progress assumes a pending send and queued
-  verification eventually run within the close budget. Without fairness both
-  checkers report a stalled trace.
+  session still sends the abort. The model follows the CLI draining frames
+  queued for verification before a reconnectable close. In the implementation,
+  replacement by another daemon is not a reconnectable close. Each guard has a
+  negative control. The model checks a failed alarm or a reset separately.
+  Progress assumes a pending send and queued verification eventually run within
+  the close budget. Without fairness both checkers report a stalled trace.
 - [Host drain](./host-drain/HostDrain.tla) checks the final background process
   slot. A pending start reserves capacity and a stop request retains it until
   the process exits. An update waits across a socket drop. The progress check
@@ -115,8 +116,8 @@ opt-in.
   alarm for any remaining work. The model assumes an alarm can be set and the
   next write can complete.
 - [Late attachment](./dispatch/LateAttachment.tla) lets a parent arrive after
-  queue cleanup. The original failure time still orders the job outcome
-  correctly until queued history expires.
+  queue cleanup. The original failure time still orders the job outcome while
+  the failure remains in the bounded queue history.
 - [Failure notice](./dispatch/FailureNotice.tla) interrupts settlement after a
   terminal write or after a subscriber accepts the failure. The durable session
   retries the handoff with the same run and package key. The model assumes one

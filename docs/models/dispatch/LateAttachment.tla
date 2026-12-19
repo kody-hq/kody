@@ -1,7 +1,8 @@
 ------------------------------ MODULE LateAttachment ------------------------------
 (* attachParentRunRecord. The parent started at t=0. While it waited
    offline a different occurrence succeeded at t=1. The queued child
-   failed at t=2. Its durable staging row may already have been removed. *)
+   failed at t=2. The settlement row may be gone while the bounded
+   queued_outcomes history still holds the failure. *)
 EXTENDS Naturals
 CONSTANTS SaveHistory, PreferHistory
 VARIABLES staged, history, attached, finished, job
