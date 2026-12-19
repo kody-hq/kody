@@ -298,7 +298,7 @@ test('purchasable Pro with credits runs beyond your included amount on credits; 
 		plan: 'free',
 		stripePlan: 'pro',
 		creditsEligible: true,
-		uniqueWorkerDays: 400,
+		uniqueWorkerDays: 2_050,
 	}
 	const funded = await loadUsage({
 		...purchasablePro,
@@ -326,7 +326,7 @@ test('purchasable Pro with credits runs beyond your included amount on credits; 
 		fundedCredits?.eligible ? fundedCredits.debitMeters[0] : null,
 	).toMatchObject({
 		meter: 'unique_worker_days',
-		used: 400,
+		used: 2_050,
 		pastInclude: 50,
 		estCreditsMicroUsd: 50 * 4_000,
 	})

@@ -106,7 +106,7 @@ const limitGroups: ReadonlyArray<LimitGroup> = [
 				key: 'maxAutomationInvocationsPerDay',
 			},
 			{
-				label: 'Worker compute per month',
+				label: 'Unique worker-days per month',
 				key: 'maxUniqueWorkerDaysPerMonth',
 				chargedPastInclude: true,
 			},

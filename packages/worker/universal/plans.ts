@@ -376,7 +376,7 @@ export type PlanLimits = {
 	 */
 	minJobIntervalMs: number
 	/**
-	 * Included unique Dynamic Worker days per UTC month ("Worker compute" on
+	 * Included unique Dynamic Worker days per UTC month ("Unique worker-days" on
 	 * customer surfaces). A credit debit meter. Not in `entitlementResources`. Usage above the
 	 * include debits a funded Pro wallet; an empty Pro wallet stops
 	 * {@link pastIncludeStopResources} instead. Other plans are not charged
@@ -759,15 +759,14 @@ export const legacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
  * Purchasable Pro ($12). Applied when the effective plan is `pro` and the
  * credit wallet is not `none` (purchasable Pro price or admin eligibility).
  *
- * Stock and concurrency match {@link planLimits.max} (repos, packages, jobs,
- * sessions, secrets, storage, concurrent workflows) — empty or funded.
- * Rate/compute caps, email, monthly includes (350 worker days, 5B rows
- * read, 50M CPU-ms), and the job interval floor match the retired
- * public Standard table: that is the Pro include. Past it, credits carry
- * the rate/compute fields up to the ceiling from {@link unlockCreditsLimits}.
+ * Stock and concurrency match {@link planLimits.max}, empty or funded.
+ * The 2,000 unique worker-days match retired Pro. Rates, email, the 5B rows
+ * read and 50M CPU-ms includes, and the job interval floor match retired
+ * Standard. Credits carry rates up to the ceiling from {@link unlockCreditsLimits}.
  */
 export const proCreditsPlanLimits: PlanLimits = {
 	...planLimits.standard,
+	maxUniqueWorkerDaysPerMonth: 2_000,
 	maxRepos: planLimits.max.maxRepos,
 	maxSavedPackages: planLimits.max.maxSavedPackages,
 	maxScheduledJobs: planLimits.max.maxScheduledJobs,
@@ -1161,7 +1160,7 @@ export const limitOverrideKeyLabels: Record<LimitOverrideKey, string> = {
 	automation_invocations_per_day: 'Automation invocations per day',
 	email_sends_per_day: 'Email sends per day',
 	email_receives_per_day: 'Email receives per day',
-	unique_worker_days_per_month: 'Worker compute per month (stop at $0)',
+	unique_worker_days_per_month: 'Unique worker-days per month (stop at $0)',
 	durable_object_rows_read_per_month: 'Rows read per month (stop at $0)',
 	customer_code_cpu_ms_per_month: 'CPU time in ms per month (stop at $0)',
 	execute_calls_per_minute: 'Execute calls per minute',

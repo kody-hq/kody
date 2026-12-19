@@ -2,8 +2,8 @@
 id: credits_and_usage
 title: Credits and usage
 summary:
-  Check your monthly Worker compute, rows read and hosted CPU time. See what Pro
-  credits pay for and what happens when they run out.
+  Check your monthly unique worker-days, rows read and hosted CPU time. See what
+  Pro credits pay for and what happens when they run out.
 category: platform
 ---
 
@@ -15,14 +15,15 @@ hour. Everyone in the organization shares the same monthly amounts.
 
 ## What counts
 
-| Meter          |    Free guideline |      Pro includes |     Pro rate past the include |
-| -------------- | ----------------: | ----------------: | ----------------------------: |
-| Worker compute |           50 days |          350 days | $0.004 per worker-compute day |
-| Rows read      |       500 million |         5 billion |       $0.002 per million rows |
-| CPU time       | 20 million CPU-ms | 50 million CPU-ms |      $0.04 per million CPU-ms |
+| Meter              |    Free guideline |      Pro includes |    Pro rate past the include |
+| ------------------ | ----------------: | ----------------: | ---------------------------: |
+| Unique worker-days |           50 days |        2,000 days | $0.004 per unique worker-day |
+| Rows read          |       500 million |         5 billion |      $0.002 per million rows |
+| CPU time           | 20 million CPU-ms | 50 million CPU-ms |     $0.04 per million CPU-ms |
 
-- **Worker compute** counts each distinct worker once per UTC day. Reusing a
-  worker that day costs no extra worker-compute days.
+- **Unique worker-days** count each distinct worker once per UTC day. Reusing a
+  worker that day does not add another count. See
+  [how unique worker-days work](./platform-efficiency.md#unique-worker-days).
 - **Rows read** counts rows examined by your Durable Object storage queries.
 - **CPU time** measures milliseconds spent running your code on Kody. Hosted
   execute, package exports, apps, jobs and workflows count, including repeated

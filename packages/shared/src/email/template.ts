@@ -28,6 +28,7 @@ type EmailAction = {
 
 export type EmailAfterActionBlock =
 	| string
+	| { kind: 'link'; label: string; url: string }
 	| { kind: 'quote'; text: string }
 	/** Preformatted text the reader copies as is (line breaks kept). */
 	| { kind: 'code'; text: string }
@@ -133,6 +134,9 @@ function afterActionBlocks(
 			if (value.kind === 'code') {
 				return `<pre class="kody-text" style="${codeStyle} ${wrapStyle}">${escapeHtml(value.text)}</pre>`
 			}
+			if (value.kind === 'link') {
+				return `<p class="kody-muted" style="${mutedStyle}"><a href="${escapeHtml(value.url)}" class="kody-link" style="color: ${colors.accent}; ${wrapStyle}">${escapeHtml(value.label)}</a></p>`
+			}
 			return `<blockquote class="kody-text" style="${quoteStyle} ${wrapStyle}">${escapeHtml(value.text)}</blockquote>`
 		})
 		.join('\n                ')
@@ -157,7 +161,9 @@ function afterActionText(values: Array<EmailAfterActionBlock>) {
 			? value
 			: value.kind === 'code'
 				? value.text
-				: `"${value.text}"`,
+				: value.kind === 'link'
+					? `${value.label}: ${value.url}`
+					: `"${value.text}"`,
 	)
 }
 

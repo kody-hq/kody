@@ -116,7 +116,7 @@ or passwords into chat.
 const kodyCliSkillBody = `# Kody CLI
 
 Run one-off modules and smoke tests with the CLI and Node 22.19+. Local execution
-uses no hosted CPU time or Worker compute days. Use MCP \`search\` and \`api\` from any host;
+uses no hosted CPU time or unique worker-days. Use MCP \`search\` and \`api\` from any host;
 use hosted \`execute\` only if you have no shell.
 
 ## When to use
@@ -455,7 +455,7 @@ export function buildHomeMarkdown(origin: string): string {
 		`- [Docs](${origin}/docs.md) — introduction plus the full index (compact: ${origin}/llms.txt)`,
 		`- [Connect a provider](${origin}/docs/connect.md) — Discord, GitHub, Google, and more`,
 		`- [Get started](${origin}/onboarding)`,
-		`- [Pricing](${origin}/pricing) — Pro credits cover Worker compute, rows read and hosted CPU time beyond monthly includes. Local CPU and Kody platform work are excluded.`,
+		`- [Pricing](${origin}/pricing): Pro credits cover unique worker-days, rows read and hosted CPU time beyond monthly includes. Local CPU and Kody platform work are excluded.`,
 		`- [FAQ](${origin}/faq)`,
 		`- [Public packages](${origin}/community)`,
 		'',

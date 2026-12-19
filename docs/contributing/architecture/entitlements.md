@@ -151,7 +151,7 @@ to Free.
 - **Credits ceiling.** A funded wallet raises those fields to
   `creditsUnlockMultiplier` (50) x the pooled include, capped at the `max` daily
   ceilings x seats. `creditsCeilingScalesWithSeats` is the switch.
-- **Monthly meters** (Worker compute, Durable Object rows read and hosted
+- **Monthly meters** (Unique worker-days, Durable Object rows read and hosted
   customer-code CPU) past the include debit a funded wallet. At $0,
   `consumeDailyEntitlement` throws `ComputeOverageLimitError` for
   `isPastIncludeStopResource` (execute, job runs, automation) once any meter is
@@ -386,7 +386,7 @@ and `/account/credits` redirect to the personal org. The hourly lane:
 - feeds the [usage campaign](./usage-metering.md#usage-campaign).
 
 Hosted execute adds one in-response heads-up per org per month at 80% of the
-Worker compute include (KV `execute-compute-include-heads-up:v1`).
+Unique worker-days include (KV `execute-compute-include-heads-up:v1`).
 
 ### D1 payload storage bytes: UserMeter authority
 

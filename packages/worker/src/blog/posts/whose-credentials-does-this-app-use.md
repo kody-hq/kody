@@ -100,7 +100,7 @@ short:
 
 - A member of the owning org: the owning org pays.
 - Someone outside the org with a grant, on an internal app: their own personal
-  org pays for metered work, and the owning org pays for Worker compute.
+  org pays for metered work, and the owning org pays for unique worker-days.
 - Anyone on an internet-visible app, signed in or not: the owning org pays.
 
 Stored data stays in the owning org either way. There is no platform per-visitor

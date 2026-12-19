@@ -127,7 +127,7 @@ function seedVisitorAttribution(input: {
 		)
 }
 
-test('usageByPackageGet attributes past-include Worker compute credits by package', async () => {
+test('usageByPackageGet attributes past-include Unique worker-days credits by package', async () => {
 	const now = new Date()
 	const month = utcMonthKey(now)
 	const day = `${month}-01`
@@ -144,7 +144,7 @@ test('usageByPackageGet attributes past-include Worker compute credits by packag
 			},
 		),
 	).rejects.toThrow(/Authenticated MCP user/)
-	// Free include is 50 Worker compute days; 55 units → 5 past-include.
+	// Free include is 50 unique worker-days; 55 units → 5 past-include.
 	seedAttributionUnits({
 		sqlite,
 		stableUserId,
@@ -176,7 +176,7 @@ test('usageByPackageGet attributes past-include Worker compute credits by packag
 		alpha?.meters.some(
 			(meter) =>
 				meter.meter === 'unique_worker_days' &&
-				meter.label === 'Worker compute',
+				meter.label === 'Unique worker-days',
 		),
 	).toBe(true)
 })

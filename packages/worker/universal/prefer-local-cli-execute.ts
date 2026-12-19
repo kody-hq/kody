@@ -19,7 +19,7 @@ export const preferLocalCliExecuteCommand =
  * Once-per-conversation warning when hosted execute keeps minting fresh
  * workers. Include the install one-liner and bootstrap path.
  */
-export const preferLocalExecuteNudgeWarning = `Fresh hosted execute code spends Worker compute days. Prefer local: \`${preferLocalCliExecuteCommand}\` (Node 22.19+). If it is not signed in, call \`api\` with \`cliCredentialBootstrap\` and run its \`cli_command\`. Details: search({ entity: "guide:local_execute" }).`
+export const preferLocalExecuteNudgeWarning = `Fresh hosted execute code spends unique worker-days. Prefer local: \`${preferLocalCliExecuteCommand}\` (Node 22.19+). If it is not signed in, call \`api\` with \`cliCredentialBootstrap\` and run its \`cli_command\`. Details: search({ entity: "guide:local_execute" }).`
 
 /**
  * Limit-error fragment: how to install the CLI and run locally after the
