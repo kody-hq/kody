@@ -63,6 +63,7 @@ export function Tabs({
 	variant = 'segmented',
 	size = 'md',
 	children,
+	id,
 	...props
 }: Omit<ComponentProps<'div'>, 'children'> &
 	TabsLook & {
@@ -72,13 +73,13 @@ export function Tabs({
 		onActiveTabChange?: (active: string) => void
 		children?: ReactNode
 	}) {
-	const id = useId()
+	const generatedId = useId()
 	const [local, setLocal] = useState(defaultActiveTab ?? firstTabName(children))
 	const active = activeTab ?? local
 	return (
 		<TabsContext
 			value={{
-				id,
+				id: id ?? generatedId,
 				active,
 				disabled,
 				variant,
@@ -91,6 +92,7 @@ export function Tabs({
 		>
 			<div
 				{...props}
+				id={id}
 				css={[
 					tabsRootCss,
 					variant === 'segmented' ? sizeStyles[size] : underlineRootCss,

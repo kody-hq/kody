@@ -176,7 +176,7 @@ export function ContextFeature() {
 						</p>
 						<p>
 							Jobs, webhooks, and subscriptions can choose where they run too.
-							Runs on your machine do not use your Worker compute allowance.
+							Runs on your machine do not use your unique worker-days allowance.
 						</p>
 						<SiteLink href="/docs/execution-contexts#the-chain-and-cloud-fallback">
 							The chain and cloud fallback

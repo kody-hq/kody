@@ -1,3 +1,4 @@
+import { sanitizeOrgHostError } from '../org-host/error.ts'
 import { EncodedProxyResult, type OrgHostClient } from '../org-host/loader.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import {
@@ -256,9 +257,16 @@ export async function serializeAuthenticatedFetchResponse(
 	response: Response,
 	orgHost?: OrgHostClient,
 ): Promise<CapabilityProxyAuthenticatedFetchResult | EncodedProxyResult> {
-	const result = orgHost
-		? await orgHost.serialize(response)
-		: await encodeFetchResult(response)
+	let result: CapabilityProxyAuthenticatedFetchResult | Response | null
+	try {
+		result = orgHost
+			? await orgHost.serialize(response)
+			: await encodeFetchResult(response)
+	} catch (error) {
+		// Best-effort stream cancel on serialize failure before throwing sanitized error.
+		await response.body?.cancel().catch(() => {})
+		throw sanitizeOrgHostError(error, 'serialize', 'rpc_error')
+	}
 	if (!result)
 		throw invalidRequest(
 			`authenticatedFetch response body exceeds ${capabilityProxyAuthenticatedFetchMaxBodyBytes} bytes for local execute. Use a smaller response projection, or cloud execute for large payloads.`,

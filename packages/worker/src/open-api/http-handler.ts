@@ -1,5 +1,10 @@
 import { EncodedProxyResult } from '../org-host/loader.ts'
 import {
+	gateCapabilityProxyCpuBudget,
+	type CapabilityProxyCpuBudgetRoute,
+} from './capability-proxy-cpu-budget.ts'
+import { publishCapabilityProxyCpuMarker } from '#worker/usage/capability-proxy-cpu.ts'
+import {
 	handleLocalExecutePackageWasmRoute,
 	isLocalExecutePackageWasmRoute,
 } from './local-execute-package-wasm-route.ts'
@@ -546,6 +551,28 @@ async function handleOperation(input: {
 			startedAt,
 			operationId: matchedOperation.operationId,
 			resolved,
+		})
+	}
+	const cpuBudgetRoute: CapabilityProxyCpuBudgetRoute | null =
+		matchedOperation.operationId === 'capabilityProxyCall'
+			? 'capability_proxy_call'
+			: matchedOperation.operationId === 'appFetch'
+				? 'app_fetch'
+				: null
+	if (cpuBudgetRoute) {
+		const billingOrgId =
+			ctx.callerContext.request?.org.id ??
+			personalOrgIdForPerson(ctx.callerContext.user)
+		await pushServerTiming(serverTiming, 'cpuBudget', () =>
+			gateCapabilityProxyCpuBudget({
+				env: input.env,
+				orgId: billingOrgId,
+				route: cpuBudgetRoute,
+			}),
+		)
+		publishCapabilityProxyCpuMarker({
+			orgId: billingOrgId,
+			route: cpuBudgetRoute,
 		})
 	}
 	const guestExpiresAt = ctx.callerContext.user?.guestExpiresAt

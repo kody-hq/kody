@@ -2,8 +2,14 @@ import * as Sentry from '@sentry/cloudflare'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { getWorkerEntrypointSentryOptions } from '#worker/sentry-options.ts'
 import { recordUsage } from './record-usage.ts'
+import { recordCapabilityProxyCpu } from './capability-proxy-cpu.ts'
+import {
+	packageAppVisitTicketHeaderName,
+	readPackageAppCpuAttribution,
+} from '#worker/package-runtime/package-app-visit-ticket.ts'
 import { runLogRpc } from '#worker/run-records/service.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import type { AutomationSource } from '@kody-internal/shared/request-context.ts'
 import type { PackageAppCpuSample } from '#universal/package-app-cpu-samples.ts'
 import {
 	outboundTimeoutMs,
@@ -17,32 +23,43 @@ const dynamicWorkerCpuEventType = 'dynamic_worker_cpu'
  * carry this tail. Bump it when the tail's WorkerCode contract changes so
  * cached isolates pick up the new tail instead of keeping the old one.
  */
-export const dynamicWorkerUsageTailLoaderIdSuffix = '-cpu1'
+export const dynamicWorkerUsageTailLoaderIdSuffix = '-cpu2'
 
 /**
  * Loader id suffix for package-app isolates that carry this tail. Separate
  * from {@link dynamicWorkerUsageTailLoaderIdSuffix} so the package-app
  * contract can change without recycling execute isolates.
  */
-export const packageAppUsageTailLoaderIdSuffix = '-cpus1'
+export const packageAppUsageTailLoaderIdSuffix = '-cpus2'
 
 /**
  * Diagnostics channel the package-app wrapper publishes on for a sampled
- * request (`{ cold, requestId }`). The tail records only invocations that
- * carry it, so unsampled requests cost one in-isolate check and no write.
+ * request (`{ cold, requestId }`). Only Activity uses this marker. Customer code
+ * can publish diagnostics, so it must never influence the meter.
  */
 export const packageAppCpuSampleChannel = 'kody:package-app-cpu-sample'
 
 export type DynamicWorkerUsageTailProps = {
 	userId: string
 	workerId: string
-	/**
-	 * Set for package-app isolates. Their samples go to the owner's RunLog
-	 * for Activity and never to usage metering, plan limits, or entitlements.
-	 */
+	/** Only hosted execute. Both storage and budget identity are in the cache key. */
+	sandbox?: {
+		packageId: string | null
+		actorUserId?: string
+		automationSource?: AutomationSource
+	}
+	/** Set only by the published package-app loader. */
 	packageApp?: {
 		packageId: string
 		packageName: string | null
+	}
+	/**
+	 * Set for per-org `org-host` isolates. Their CPU is recorded as
+	 * `capability_proxy_cpu` and counted toward the org's 5 CPU-s/min
+	 * capability-proxy budget, never as `dynamic_worker_cpu`.
+	 */
+	capabilityProxyOrgHost?: {
+		route: 'org_host'
 	}
 }
 
@@ -64,17 +81,22 @@ class DynamicWorkerUsageTailEntrypoint extends WorkerEntrypoint<
 > {
 	async tail(events: Array<TraceItem>) {
 		const props = this.ctx.props
-		if (props.packageApp) {
+		if (props.capabilityProxyOrgHost) {
 			await Promise.all(
 				events.map((event) =>
-					recordPackageAppCpuSample({ env: this.env, props, event }),
+					recordCapabilityProxyCpu({
+						env: this.env,
+						orgId: props.userId,
+						route: props.capabilityProxyOrgHost!.route,
+						event,
+					}),
 				),
 			)
 			return
 		}
 		await Promise.all(
 			events.map((event) =>
-				recordDynamicWorkerCpu({
+				recordDynamicWorkerTrace({
 					env: this.env,
 					props: this.ctx.props,
 					event,
@@ -90,23 +112,109 @@ export const DynamicWorkerUsageTail = Sentry.withSentry(
 )
 export type DynamicWorkerUsageTail = DynamicWorkerUsageTailEntrypoint
 
-export async function recordDynamicWorkerCpu(input: {
-	env: Pick<Env, 'USAGE_EVENTS' | 'APP_DB'>
+export async function recordDynamicWorkerTrace(input: {
+	env: Env
 	props: DynamicWorkerUsageTailProps
-	event: Pick<TraceItem, 'cpuTime' | 'wallTime' | 'outcome'>
+	event: PackageAppCpuSampleTrace
+}) {
+	await Promise.all([
+		recordDynamicWorkerCpu(input),
+		input.props.packageApp && recordPackageAppCpuSample(input),
+	])
+}
+
+export async function recordDynamicWorkerCpu(input: {
+	env: Pick<Env, 'USAGE_EVENTS' | 'APP_DB' | 'SECRET_STORE_KEY'>
+	props: DynamicWorkerUsageTailProps
+	event: Pick<TraceItem, 'cpuTime' | 'wallTime' | 'outcome'> & {
+		event?: TraceItem['event']
+	}
 }): Promise<void> {
 	if (!input.env.USAGE_EVENTS) return
 	const cpuMs = Number(input.event.cpuTime)
 	if (!input.props.userId || !Number.isFinite(cpuMs) || cpuMs < 0) return
 	const wallMs = Number(input.event.wallTime)
+	const app = input.props.packageApp
+	// An org id alone is never permission to charge for platform CPU.
+	if (!app && !input.props.sandbox) return
+	const trigger = input.event.event
+	// The same app isolate also receives platform RPCs such as prewarm().
+	// Use the runtime's trigger, never a cached request or a diagnostics marker.
+	const surface = !app
+		? 'sandbox'
+		: trigger && 'request' in trigger
+			? 'app_fetch'
+			: trigger &&
+				  'rpcMethod' in trigger &&
+				  trigger.rpcMethod === 'handleRealtimeEvent'
+				? 'app_realtime'
+				: null
+	if (!surface) return
+	const packageId = app?.packageId ?? input.props.sandbox?.packageId
+	const ownerId = input.props.userId
+	const visit =
+		app && trigger && 'request' in trigger
+			? await appFetchCpuAttribution(
+					input.env,
+					trigger.request,
+					ownerId,
+					app.packageId,
+				)
+			: null
+	// The visit's billed org (ADR 0095) is request-specific. It can differ
+	// from the publisher, even on the same warm worker.
+	const billedOrgId = visit?.kind === 'verified' ? visit.billingOrgId : ownerId
 	await recordUsage(input.env, {
-		userId: input.props.userId,
+		userId: billedOrgId,
+		// Keep traces with unverifiable attribution out of the credit meter.
+		surface: visit?.kind === 'invalid' ? null : surface,
+		...(packageId ? { packageId } : {}),
+		...(!app && input.props.sandbox?.actorUserId
+			? { actorUserId: input.props.sandbox.actorUserId }
+			: {}),
+		...(!app && input.props.sandbox?.automationSource
+			? { automationSource: input.props.sandbox.automationSource }
+			: {}),
+		...(app && visit?.kind !== 'invalid'
+			? {
+					...(billedOrgId !== ownerId ? { packageAppOwnerOrgId: ownerId } : {}),
+					actorUserId: visit?.visitorId,
+					packageAppVisitorUserId: visit?.visitorId ?? '',
+					packageAppVisitorProfileId: visit?.profileId,
+				}
+			: {}),
 		eventType: dynamicWorkerCpuEventType,
 		entityId: input.props.workerId,
 		cpuMs,
 		durationMs: Number.isFinite(wallMs) ? Math.round(wallMs) : null,
 		outcome: input.event.outcome === 'ok' ? 'success' : 'error',
 	})
+}
+
+async function appFetchCpuAttribution(
+	env: Pick<Env, 'SECRET_STORE_KEY'>,
+	request: TraceItemFetchEventInfoRequest,
+	ownerId: string,
+	packageId: string,
+) {
+	// createPackageCodeRequest strips inbound X-Kody-* headers. The host sets
+	// the ticket after that, before the fetch reaches any package code.
+	try {
+		const headers = request.getUnredacted?.().headers ?? request.headers
+		const ticket =
+			headers[packageAppVisitTicketHeaderName.toLowerCase()] ??
+			headers[packageAppVisitTicketHeaderName]
+		if (!ticket) return null
+		const attribution = await readPackageAppCpuAttribution({
+			env,
+			ticket,
+			ownerId,
+			packageId,
+		})
+		return { kind: 'verified', ...attribution } as const
+	} catch {
+		return { kind: 'invalid' } as const
+	}
 }
 
 const requestIdPattern =

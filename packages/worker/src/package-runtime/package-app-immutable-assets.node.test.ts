@@ -4,6 +4,7 @@ import { servePackageAppAssetRequest } from './package-app-assets.ts'
 import { applyPackageAppCacheHeaders } from './package-app-cache-headers.ts'
 import { applyPackageAppResponseRewrite } from './package-app-response-rewrite.ts'
 import { buildPublishedSourceSnapshotKvKey } from './published-runtime-artifacts.ts'
+import { transferArtifactKey } from './transfer-artifact-keys.ts'
 
 const privateImmutable = 'private, max-age=31536000, immutable'
 const publicImmutable = 'public, max-age=31536000, immutable'
@@ -33,6 +34,7 @@ function fixture(
 		files?: Record<string, string>
 		sourceRoot?: string
 		commits?: Array<string>
+		transferIds?: Record<string, string>
 		previous?: Record<
 			string,
 			{
@@ -47,12 +49,24 @@ function fixture(
 	const all = vi.fn(async () => ({
 		results: (input.commits ?? []).map((published_commit) => ({
 			published_commit,
+			transfer_id: input.transferIds?.[published_commit] ?? null,
+			committed_at_ms: null,
 		})),
 	}))
 	const bind = vi.fn(() => ({ all }))
+	const prepare = vi.fn((sql: string) =>
+		sql.includes('JOIN package_capability_approvals') ||
+		sql.includes('FROM committed_org_transfer_artifact_publications')
+			? { bind: () => ({ first: async () => null }) }
+			: { bind },
+	)
 	const loadSourceFiles = vi.fn(async () => input.files ?? {})
 	const getSnapshot = vi.fn(async (key: string) => {
-		const commit = input.commits?.find((entry) => snapshotKey(entry) === key)
+		const commit = input.commits?.find(
+			(entry) =>
+				transferArtifactKey(snapshotKey(entry), input.transferIds?.[entry]) ===
+				key,
+		)
 		if (!commit) return null
 		const old = input.previous?.[commit]
 		if (!old) return null
@@ -79,6 +93,7 @@ function fixture(
 	return {
 		all,
 		bind,
+		prepare,
 		loadSourceFiles,
 		getSnapshot,
 		putSnapshot,
@@ -96,13 +111,7 @@ function fixture(
 					{ method, headers },
 				),
 				env: {
-					APP_DB: {
-						prepare: (sql: string) =>
-							sql.includes('JOIN package_capability_approvals') ||
-							sql.includes('FROM committed_org_transfer_artifact_publications')
-								? { bind: () => ({ first: async () => null }) }
-								: { bind },
-					},
+					APP_DB: { prepare },
 					BUNDLE_ARTIFACTS_KV: { get: getSnapshot, put: putSnapshot },
 					ARTIFACTS: { fetch: artifactsFetch },
 				} as unknown as Env,
@@ -218,7 +227,13 @@ test('prefers the selected commit and only looks back for paths opted in at both
 	const old = await serve('chunks/old.js', true)
 	expect(old.headers.get('Cache-Control')).toBe(publicImmutable)
 	await expect(old.text()).resolves.toBe('old')
-	expect(bind).toHaveBeenCalledExactlyOnceWith('package', 'owner', 'current', 1)
+	expect(bind).toHaveBeenCalledExactlyOnceWith(
+		'package',
+		'owner',
+		'current',
+		1,
+		'source',
+	)
 	expect(getSnapshot.mock.calls).toEqual([
 		[snapshotKey('purged'), 'json'],
 		[snapshotKey('not-opted-in'), 'json'],
@@ -236,6 +251,33 @@ test('prefers the selected commit and only looks back for paths opted in at both
 	expect(bind).toHaveBeenCalledTimes(3)
 })
 
+test('a missing immutable source map uses one D1 query across four historical commits', async () => {
+	const { serve, prepare, getSnapshot } = fixture({
+		commits: ['newest', 'newer', 'older', 'oldest'],
+	})
+	expect((await serve('chunks/missing.js.map', true)).status).toBe(404)
+	expect(getSnapshot).toHaveBeenCalledTimes(4)
+	expect(prepare).toHaveBeenCalledTimes(1)
+})
+
+test('historical assets use the committed transfer snapshot when present', async () => {
+	const { serve, prepare, getSnapshot } = fixture({
+		commits: ['previous'],
+		transferIds: { previous: 'transfer' },
+		previous: {
+			previous: { files: { 'public/chunks/old.js': 'transferred' } },
+		},
+	})
+	await expect((await serve('chunks/old.js')).text()).resolves.toBe(
+		'transferred',
+	)
+	expect(prepare).toHaveBeenCalledTimes(1)
+	expect(getSnapshot).toHaveBeenCalledExactlyOnceWith(
+		transferArtifactKey(snapshotKey('previous'), 'transfer'),
+		'json',
+	)
+})
+
 test('retained private chunks are served without reconstructing purged historical snapshots', async () => {
 	const { serve, bind, getSnapshot, putSnapshot, artifactsFetch } = fixture({
 		commits: ['purged', 'previous'],
@@ -244,7 +286,13 @@ test('retained private chunks are served without reconstructing purged historica
 	const old = await serve('chunks/old.js')
 	expect(old.headers.get('Cache-Control')).toBe(privateImmutable)
 	await expect(old.text()).resolves.toBe('old')
-	expect(bind).toHaveBeenCalledExactlyOnceWith('package', 'owner', 'current', 0)
+	expect(bind).toHaveBeenCalledExactlyOnceWith(
+		'package',
+		'owner',
+		'current',
+		0,
+		'source',
+	)
 	const missing = await serve('chunks/purged.js', true)
 	expect(missing.status).toBe(404)
 	expect(missing.headers.get('Cache-Control')).toBe('no-store')

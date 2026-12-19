@@ -1,4 +1,8 @@
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import type { RequestAttribution } from '@kody-internal/shared/request-context.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { createExecuteExecutor } from './executor.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
@@ -146,11 +150,13 @@ test('createExecuteExecutor attaches the CPU usage tail under its own loader cac
 	const runWith = async (
 		extraEnv: Record<string, unknown>,
 		exports: Record<string, unknown>,
+		platformCode = false,
 	) => {
 		const fake = createFakeWorkerLoader()
 		await createExecuteExecutor({
 			env: { ...createExecutorTestEnv(fake.loader), ...extraEnv } as Env,
 			exports: exports as never,
+			platformCode,
 			gatewayProps: createGatewayProps('user-1'),
 		}).execute('async () => "ok"', providers)
 		const id = fake.ids[0]!
@@ -170,6 +176,18 @@ test('createExecuteExecutor attaches the CPU usage tail under its own loader cac
 	)
 	expect(unbound.id).toBe(withoutTail.id)
 
+	const platform = await runWith(
+		{ USAGE_EVENTS: { writeDataPoint() {} } },
+		{
+			...gatewayExports,
+			DynamicWorkerUsageTail: () => {
+				throw new Error('platform CPU')
+			},
+		},
+		true,
+	)
+	expect(platform).toEqual(withoutTail)
+
 	const withTail = await runWith(
 		{ USAGE_EVENTS: { writeDataPoint() {} } },
 		{
@@ -180,14 +198,88 @@ test('createExecuteExecutor attaches the CPU usage tail under its own loader cac
 		},
 	)
 	expect(withTail).toEqual({
-		id: `${withoutTail.id}-cpu1`,
+		id: `${withoutTail.id}-cpu2`,
 		tails: [
 			{
 				tailProps: {
 					userId: ownerIdFromStored('user-1'),
 					workerId: withoutTail.id,
+					sandbox: { packageId: null },
 				},
 			},
 		],
 	})
+})
+
+test('sandbox tails retain only the admitted budget subject across warm reuse without splitting worker days', async () => {
+	const fake = createFakeWorkerLoader()
+	const days = new Set<string>()
+	const gatewayProps = createGatewayProps('team')
+	const run = async (attribution: RequestAttribution) => {
+		const id = gatewayProps.userId
+		await createExecuteExecutor({
+			env: {
+				...createExecutorTestEnv(fake.loader),
+				USAGE_EVENTS: { writeDataPoint() {} },
+			} as Env,
+			exports: {
+				...gatewayExports,
+				DynamicWorkerUsageTail: ({ props }: { props: unknown }) => props,
+			} as never,
+			gatewayProps: {
+				...gatewayProps,
+				storageContext: {
+					packageId: 'shared',
+					sessionId: null,
+					appId: null,
+					storageId: null,
+				},
+				request: {
+					org: { id, slug: 'team' },
+					actor:
+						attribution.kind === 'user'
+							? { userId: attribution.userId, username: null }
+							: null,
+					attribution,
+					credential: {
+						kind: 'api-token',
+						orgId: id,
+						id: crypto.randomUUID(),
+						scopes: null,
+					},
+					membership: null,
+				},
+			},
+			claimWorkerDay: async (key) => {
+				const created = !days.has(key)
+				days.add(key)
+				return { created }
+			},
+		}).execute('async () => "ok"', providers)
+	}
+	for (const name of ['alice', 'bob', 'alice']) {
+		await run({ kind: 'user', userId: personIdFromStored(name) })
+	}
+	for (const source of ['schedule', 'event', 'schedule'] as const) {
+		await run({ kind: 'automation', source, sourceId: crypto.randomUUID() })
+	}
+	expect(days.size).toBe(1)
+	expect(fake.ids).toHaveLength(4)
+	expect(fake.ids.join(' ')).not.toMatch(/alice|bob|schedule|event/)
+	expect(
+		[...fake.createdOptions.values()].map((options) => options.tails),
+	).toEqual(
+		[
+			{ actorUserId: 'alice' },
+			{ actorUserId: 'bob' },
+			{ automationSource: 'schedule' },
+			{ automationSource: 'event' },
+		].map((subject) => [
+			{
+				userId: 'team',
+				workerId: expect.any(String),
+				sandbox: { packageId: 'shared', ...subject },
+			},
+		]),
+	)
 })

@@ -24,7 +24,6 @@ import {
 	signupWelcomeCreditLedgerIdPrefix,
 	signupWelcomeCreditNote,
 	type CreditAutoRefillSettings,
-	type CreditDebitMeter,
 	type CreditLedgerEntryKind,
 	type CreditNotifySettings,
 } from '#universal/credits.ts'
@@ -162,17 +161,7 @@ export async function forgiveUnchargedCreditUsage(input: {
 			stableUserId: input.userId,
 			month,
 		})
-		const overage = computeMonthlyOverage({
-			plan: input.entitlement.plan,
-			ladder: input.entitlement.ladder,
-			creditWallet: input.entitlement.creditWallet,
-			uniqueWorkerDays: usage.uniqueWorkerDays,
-			durableObjectRowsRead: usage.durableObjectRowsRead,
-		})
-		const billableByMeter = {
-			unique_worker_days: overage.billableUniqueWorkerDays,
-			durable_object_rows_read: overage.billableDurableObjectRowsRead,
-		} as const satisfies Record<CreditDebitMeter, number>
+		const { billable } = computeMonthlyOverage({ ...input.entitlement, usage })
 		for (const meter of creditDebitMeters) {
 			statements.push(
 				input.db
@@ -184,7 +173,7 @@ export async function forgiveUnchargedCreditUsage(input: {
 							accounted_units = MAX(accounted_units, excluded.accounted_units),
 							updated_at = excluded.updated_at`,
 					)
-					.bind(input.userId, month, meter, billableByMeter[meter], nowIso),
+					.bind(input.userId, month, meter, billable[meter], nowIso),
 			)
 		}
 	}
@@ -636,6 +625,9 @@ function describeLedgerEntry(entry: CreditLedgerEntry): string {
 				? signupWelcomeCreditNote
 				: 'Credits granted'
 		case 'debit': {
+			if (entry.meter === 'customer_code_cpu_ms' && entry.units != null) {
+				return `CPU time · ${entry.units.toLocaleString('en-US')} ms`
+			}
 			const label =
 				entry.meter && entry.meter in computeOverageWarningResourceLabels
 					? computeOverageWarningResourceLabels[

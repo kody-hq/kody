@@ -1,10 +1,11 @@
 /** @jsxImportSource @emotion/react */
 import { stackCss } from '../components/layout.tsx'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { filesAccessResources } from '../files-query.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { Dialog } from '../components/dialog.tsx'
 import { useRef, useState } from 'react'
+import { useExternalInstanceSync } from '../lib/primitives.ts'
 import type { z } from 'zod'
 import type { fileStorageStatusSchema } from '#universal/file-storage.ts'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
@@ -12,6 +13,7 @@ import {
 	readFileStorage,
 	readFileStorageCredentials,
 	setFileStorage,
+	startFileStorageMigration,
 } from '#start/server/file-storage'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -25,6 +27,12 @@ const bucketSetupPrompts = {
 		'Help me create a private Amazon S3 bucket for Kody Files. Show me how to create a dedicated access key with permission to read, write, and delete objects in that bucket and find its regional HTTPS S3 endpoint and region.',
 } as const
 
+function formatSize(bytes: number) {
+	if (bytes < 1024) return `${bytes} B`
+	const unit = bytes < 1024 * 1024 ? 'KiB' : 'MiB'
+	return `${(bytes / (unit === 'KiB' ? 1024 : 1024 * 1024)).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit}`
+}
+
 export default function FileStorageSettings({
 	orgSlug,
 	onClose,
@@ -33,9 +41,10 @@ export default function FileStorageSettings({
 	onClose: () => void
 }) {
 	const refreshFiles = usePageInvalidation(filesAccessResources)
-	const [savedStatus, setStatus] = useState<z.infer<
-		typeof fileStorageStatusSchema
-	> | null>(null)
+	const queryClient = useQueryClient()
+	const storageQueryKey = ['file-storage', orgSlug]
+	const setStatus = (status: z.infer<typeof fileStorageStatusSchema>) =>
+		queryClient.setQueryData(storageQueryKey, status)
 	const [endpoint, setEndpoint] = useState(''),
 		[bucket, setBucket] = useState(''),
 		[region, setRegion] = useState('auto'),
@@ -63,20 +72,59 @@ export default function FileStorageSettings({
 	const operation = useRef<string>(crypto.randomUUID())
 	const [reconnecting, setReconnecting] = useState(false)
 	const storage = useQuery({
-		queryKey: ['file-storage', orgSlug],
+		queryKey: storageQueryKey,
 		queryFn: () => readFileStorage({ data: { orgSlug } }),
 		retry: false,
 		refetchOnWindowFocus: false,
+		refetchInterval: (query) =>
+			query.state.data?.migration?.state === 'running' ? 2000 : false,
 	})
-	const status = savedStatus ?? storage.data ?? null
+	const status = storage.data
+	const migration = status?.migration
+	const completedAt =
+		migration?.state === 'completed' ? migration.completedAt : null
+	const refreshedCompletion = useRef<string | null>(null)
+	useExternalInstanceSync(() => {
+		if (completedAt && refreshedCompletion.current !== completedAt) {
+			refreshedCompletion.current = completedAt
+			void refreshFiles()
+		}
+	}, [completedAt, refreshFiles])
 	const error =
 		actionError ||
-		(storage.error && savedStatus === null
+		(storage.error && !status
 			? storage.error instanceof Error
 				? storage.error.message
 				: 'Could not load storage.'
 			: '')
 	const pending = !error && (!status || credentials.isPending)
+
+	async function startMigration() {
+		setBusy(true)
+		setError('')
+		try {
+			await queryClient.cancelQueries({ queryKey: storageQueryKey })
+			const next = await startFileStorageMigration({ data: { orgSlug } })
+			queryClient.setQueryData<z.infer<typeof fileStorageStatusSchema>>(
+				storageQueryKey,
+				(current) =>
+					current && {
+						...current,
+						migration: next,
+						includedStorage: {
+							revisionCount: next.remainingRevisions,
+							bytes: next.remainingBytes,
+						},
+					},
+			)
+		} catch (e) {
+			setError(
+				e instanceof Error ? e.message : 'Could not start the migration.',
+			)
+		} finally {
+			setBusy(false)
+		}
+	}
 
 	return (
 		<Dialog
@@ -96,6 +144,7 @@ export default function FileStorageSettings({
 					setBusy(true)
 					setError('')
 					try {
+						await queryClient.cancelQueries({ queryKey: storageQueryKey })
 						setStatus(
 							await setFileStorage({
 								data: {
@@ -151,9 +200,92 @@ export default function FileStorageSettings({
 						)}
 						{status.active && (
 							<p css={{ fontSize: 12, color: colors.textMuted }}>
-								New revisions use this bucket. Older revisions stay in their
-								original storage.
+								New revisions use this connection. Moving existing revisions
+								from included storage is optional.
 							</p>
+						)}
+						{(migration ||
+							(status.active && status.includedStorage.revisionCount > 0)) && (
+							<section
+								aria-labelledby="file-storage-migration-title"
+								css={stackCss('xs')}
+							>
+								<h3 id="file-storage-migration-title" css={{ margin: 0 }}>
+									Included storage migration
+								</h3>
+								<p css={{ margin: 0 }}>
+									{status.includedStorage.revisionCount.toLocaleString()}{' '}
+									{status.includedStorage.revisionCount === 1
+										? 'revision'
+										: 'revisions'}{' '}
+									in included storage
+									{' · '}
+									{formatSize(status.includedStorage.bytes)}
+								</p>
+								<div role="status">
+									{migration?.state === 'running' && (
+										<>
+											<p css={{ margin: 0 }}>
+												{migration.migratedRevisions.toLocaleString()} of{' '}
+												{migration.totalRevisions.toLocaleString()} revisions
+												moved
+												{' · '}
+												{formatSize(migration.migratedBytes)} of{' '}
+												{formatSize(migration.totalBytes)}
+											</p>
+											<p css={{ margin: 0 }}>
+												{migration.remainingRevisions === 0
+													? 'Finishing included storage cleanup.'
+													: 'Migration runs in the background. You can close this window.'}
+											</p>
+											{storage.isRefetchError && (
+												<p>
+													Progress is temporarily unavailable. Checking again
+													shortly.
+												</p>
+											)}
+										</>
+									)}
+									{migration?.state === 'completed' && (
+										<p css={{ margin: 0 }}>Migration complete.</p>
+									)}
+									{migration?.lastError && (
+										<p css={{ margin: 0 }}>{migration.lastError}</p>
+									)}
+								</div>
+								{migration?.state === 'failed' &&
+									migration.failedRevisions > 0 && (
+										<details>
+											<summary>
+												{migration.failedRevisions.toLocaleString()} revisions
+												could not be moved
+											</summary>
+											<ul>
+												{migration.failures.map((failure) => (
+													<li key={`${failure.fileId}:${failure.revisionId}`}>
+														Revision {failure.revisionId}: {failure.error}
+													</li>
+												))}
+											</ul>
+										</details>
+									)}
+								{status.active &&
+									migration?.state !== 'running' &&
+									(status.includedStorage.revisionCount > 0 ||
+										migration?.state === 'failed') && (
+										<Button
+											variant="secondary"
+											size="sm"
+											type="button"
+											disabled={busy}
+											onClick={startMigration}
+										>
+											{migration?.state === 'failed'
+												? 'Retry migration'
+												: 'Migrate existing files'}
+										</Button>
+									)}
+							</section>
 						)}
 						{status.active && (
 							<Button
@@ -165,6 +297,9 @@ export default function FileStorageSettings({
 									setBusy(true)
 									setError('')
 									try {
+										await queryClient.cancelQueries({
+											queryKey: storageQueryKey,
+										})
 										setStatus(
 											await setFileStorage({
 												data: { orgSlug, configuration: null },

@@ -279,6 +279,13 @@ async function softDeleteMembershipGraph(input: {
 			   AND ${tombstonedMembershipSql}`,
 				)
 				.bind(input.nowIso, input.orgId, ...tombstonedMembershipBindings),
+			input.appDb
+				.prepare(
+					`INSERT OR IGNORE INTO oauth_org_access_lifecycle (person_id, org_id, at)
+					 SELECT user_id, org_id, deleted_at FROM org_memberships
+					 WHERE org_id = ? AND user_id = ? AND deleted_at IN (?, ?)`,
+				)
+				.bind(...tombstonedMembershipBindings),
 		])
 	const membershipSoftDeleted = (membership?.meta.changes ?? 0) > 0
 	if (!membershipSoftDeleted) {

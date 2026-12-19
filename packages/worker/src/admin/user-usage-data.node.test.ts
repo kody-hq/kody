@@ -337,6 +337,8 @@ test('loadAdminUserUsageData returns null for unknown users and zeroed usage for
 	expect(data?.warnings).toEqual([])
 	const zeroDynamicWorkerCost = {
 		uniqueWorkerDays: 0,
+		customerCodeCpuMs: 0,
+		customerCodeCpuGrossUsd: 0,
 		estimatedGrossUsd: 0,
 		usdPerUniqueDay: 0.002,
 		includedPerAccountMonth: 350,
@@ -369,7 +371,11 @@ test('loadAdminUserUsageData estimates Dynamic Worker cost from unique worker-da
 	const unpaid = await (
 		await setupUsageUser({
 			plan: 'pro',
-			rollups: [['dynamic_worker_day', '2026-07', 150]],
+			rollups: [
+				['dynamic_worker_day', '2026-07', 150],
+				['customer_code_cpu_ms', '2026-07', 100, { total_cpu_ms: 1_000_000 }],
+				['dynamic_worker_cpu', '2026-07', 400, { total_cpu_ms: 9_000_000 }],
+			],
 		})
 	).load()
 	expect(getEventCount(unpaid?.currentMonthUsage, 'dynamic_worker_day')).toBe(
@@ -377,11 +383,15 @@ test('loadAdminUserUsageData estimates Dynamic Worker cost from unique worker-da
 	)
 	expect(unpaid?.dynamicWorkerCost).toEqual({
 		uniqueWorkerDays: 150,
-		estimatedGrossUsd: 0.3,
+		customerCodeCpuMs: 1_000_000,
+		customerCodeCpuGrossUsd: 0.02,
+		estimatedGrossUsd: 0.32,
 		usdPerUniqueDay: 0.002,
 		includedPerAccountMonth: 2_000,
 	})
 	expect(unpaid?.costVsPay).toMatchObject({
+		estimatedGrossUsd: 0.32,
+		estimatedMarginUsd: -0.32,
 		underwater: false,
 		estimatedPaidUsdCents: 0,
 		risk: 'none',

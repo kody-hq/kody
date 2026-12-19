@@ -3259,6 +3259,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					// packageRunResult shows them to whoever is polling.
 					...(durablePublish
 						? {
+								platformCode: true,
 								reportProgress: async (update: McpProgressUpdate) => {
 									if (!update.message) return
 									await setWorkflowProjectionProgress({

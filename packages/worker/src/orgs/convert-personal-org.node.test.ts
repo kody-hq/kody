@@ -15,6 +15,10 @@ import {
 	userSecretContext,
 } from '#worker/secrets/crypto.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import {
+	readEffectiveOrgAccess,
+	readOrgAccessLifecycleVersion,
+} from './oauth-org-access-lifecycle.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import {
@@ -295,6 +299,7 @@ test('convertPersonalOrg demotes equal-id personal org and moves person surfaces
 		.bind(now, now)
 		.run()
 
+	const orgAccessVersion = await readOrgAccessLifecycleVersion(db)
 	const result = await convertPersonalOrg({
 		env,
 		personId,
@@ -306,6 +311,15 @@ test('convertPersonalOrg demotes equal-id personal org and moves person surfaces
 	expect(result.newUsername).toBe('ada-codes')
 	expect(result.convertedOrgId).toBe(convertedOrgId)
 	expect(result.newPersonalOrgId).not.toBe(convertedOrgId)
+	expect(
+		await readEffectiveOrgAccess(db, personId, {
+			orgAccess: { mode: 'selected', orgIds: [convertedOrgId, 'other-org'] },
+			orgAccessVersion,
+		}),
+	).toEqual({
+		mode: 'selected',
+		orgIds: ['other-org', result.newPersonalOrgId],
+	})
 	expect(result.moved.memories).toBe(1)
 	expect(result.moved.userSecrets).toBe(1)
 	expect(result.moved.integrations).toBe(1)

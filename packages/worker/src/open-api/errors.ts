@@ -18,6 +18,7 @@ import { PersonalApiTokenCapError } from '#worker/api-tokens/service.ts'
 import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
 import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
 import { ExecuteRateLimitedError } from '#mcp/execute-admission.ts'
+import { OrgCpuBudgetExceededError } from './capability-proxy-cpu-budget.ts'
 import { findWalletGuardLimitError } from '#worker/wallet-guard/enforce.ts'
 import {
 	executionContextErrorCodes,
@@ -125,6 +126,10 @@ function classifyBareDurableObjectReset(
 
 const platformApiErrorCodes = [
 	'invalid_request',
+	'org_required',
+	'org_mismatch',
+	'org_not_in_connection',
+	'org_requires_dedicated_connection',
 	'unauthorized',
 	'insufficient_scope',
 	'profile_grant',
@@ -144,6 +149,7 @@ const platformApiErrorCodes = [
 	'payload_too_large',
 	'unsupported_media_type',
 	'rate_limited',
+	'org_cpu_budget_exceeded',
 	'entitlement_limit',
 	'capability_error',
 	'quarantined_inbound_reply',
@@ -410,6 +416,22 @@ export function toApiError(
 			code: 'account_deleting',
 			message:
 				'Account deletion is in progress; retry after the current write finishes.',
+			cause: error,
+		})
+	}
+	const orgCpuBudget = getErrorCauseChain(error).find(
+		(entry): entry is OrgCpuBudgetExceededError =>
+			entry instanceof OrgCpuBudgetExceededError,
+	)
+	if (orgCpuBudget) {
+		return new ApiError({
+			status: 429,
+			code: 'org_cpu_budget_exceeded',
+			message: orgCpuBudget.message,
+			details: {
+				retryAfterSeconds: orgCpuBudget.retryAfterSeconds,
+			},
+			headers: { 'Retry-After': String(orgCpuBudget.retryAfterSeconds) },
 			cause: error,
 		})
 	}

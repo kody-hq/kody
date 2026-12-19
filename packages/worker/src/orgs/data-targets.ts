@@ -108,6 +108,7 @@ const orgStructuralHardPurgeTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'org_id', table: 'oidc_exchange_jtis' },
 	{ kind: 'org_id', table: 'profiles' },
 	{ kind: 'org_id', table: 'org_memberships' },
+	{ kind: 'org_id', table: 'oauth_org_access_lifecycle' },
 	{ kind: 'org_id', table: 'invites' },
 	{
 		kind: 'org_via_parent',

@@ -234,13 +234,13 @@ export function resolveEntitlementLadderAfterPaidAccessChange(input: {
  *   Pro overlays, manual grants, `max`). Credits are never used or debited;
  *   these plans keep their own hard caps.
  * - `empty` — purchasable Pro with a balance at or below $0. The include
- *   ({@link proCreditsPlanLimits}) applies, and once a monthly Worker
- *   compute or Rows read include is used up, {@link pastIncludeStopResources}
+ *   ({@link proCreditsPlanLimits}) applies, and once a monthly
+ *   compute include is used up, {@link pastIncludeStopResources}
  *   stop until credits are added.
  * - `funded` — purchasable Pro with a balance above $0. Past the include,
  *   the rate/compute fields in {@link creditsUnlockedLimitFields} can reach
  *   {@link creditsUnlockMultiplier}× the include (capped at the `max`
- *   ceilings), and monthly Worker compute / Rows read past the include
+ *   ceilings), and monthly usage past the compute includes
  *   debit the wallet.
  */
 const creditWalletStates = ['none', 'empty', 'funded'] as const
@@ -376,9 +376,8 @@ export type PlanLimits = {
 	 */
 	minJobIntervalMs: number
 	/**
-	 * Included unique Dynamic Worker days per UTC month ("Worker compute" on
-	 * customer surfaces). One of the two credit debit meters (with Durable
-	 * Object rows-read). Not in `entitlementResources`. Usage above the
+	 * Included unique Dynamic Worker days per UTC month ("Unique worker-days" on
+	 * customer surfaces). A credit debit meter. Not in `entitlementResources`. Usage above the
 	 * include debits a funded Pro wallet; an empty Pro wallet stops
 	 * {@link pastIncludeStopResources} instead. Other plans are not charged
 	 * or stopped (their hard rate caps bound it). Approaching and reached
@@ -387,11 +386,17 @@ export type PlanLimits = {
 	maxUniqueWorkerDaysPerMonth: number
 	/**
 	 * Included Durable Object SQLite rows read per UTC month ("Rows read").
-	 * The other credit debit meter, with the same include → credits → stop
+	 * The same include → credits → stop
 	 * rule as {@link PlanLimits.maxUniqueWorkerDaysPerMonth}. No duration
 	 * meter. Approaching and reached warning emails cover this allotment.
 	 */
 	maxDurableObjectRowsReadPerMonth: number
+	/**
+	 * Hosted customer-code CPU in milliseconds per org per UTC month.
+	 * Only Dynamic Worker tails count. Like the other monthly includes,
+	 * this does not scale with seats or the credit balance.
+	 */
+	maxDynamicWorkerCpuMsPerMonth: number
 } & WalletGuardPlanLimits
 
 export const entitlementResources = [
@@ -575,6 +580,7 @@ export const planLimits: Record<PlanName, PlanLimits> = {
 		minJobIntervalMs: 15 * 60 * 1000,
 		maxUniqueWorkerDaysPerMonth: 50,
 		maxDurableObjectRowsReadPerMonth: 500_000_000,
+		maxDynamicWorkerCpuMsPerMonth: 20_000_000,
 		...walletGuardPlanLimits,
 	},
 	standard: {
@@ -604,6 +610,7 @@ export const planLimits: Record<PlanName, PlanLimits> = {
 		minJobIntervalMs: 15 * 60 * 1000,
 		maxUniqueWorkerDaysPerMonth: 350,
 		maxDurableObjectRowsReadPerMonth: 5_000_000_000,
+		maxDynamicWorkerCpuMsPerMonth: 50_000_000,
 		...walletGuardPlanLimits,
 	},
 	pro: {
@@ -631,6 +638,7 @@ export const planLimits: Record<PlanName, PlanLimits> = {
 		minJobIntervalMs: 5 * 60 * 1000,
 		maxUniqueWorkerDaysPerMonth: 2_000,
 		maxDurableObjectRowsReadPerMonth: 20_000_000_000,
+		maxDynamicWorkerCpuMsPerMonth: 200_000_000,
 		...walletGuardPlanLimits,
 	},
 	max: {
@@ -676,6 +684,7 @@ export const planLimits: Record<PlanName, PlanLimits> = {
 		maxUniqueWorkerDaysPerMonth: 25_000,
 		// Dominates public Pro (20B). Operator cap only.
 		maxDurableObjectRowsReadPerMonth: 200_000_000_000,
+		maxDynamicWorkerCpuMsPerMonth: 2_000_000_000,
 		...walletGuardPlanLimits,
 	},
 }
@@ -684,7 +693,7 @@ export const planLimits: Record<PlanName, PlanLimits> = {
  * Pre-cut Standard/Pro ceilings. Applied only when
  * `orgs.entitlement_ladder = 'legacy'` and the effective plan is
  * `standard` or `pro`. Free and `max` always use {@link planLimits}.
- * Unique-worker-day and Durable Object rows-read includes match the
+ * The monthly compute includes match the
  * public table. Those allotments are not hard-cut and not charged for
  * legacy accounts (no credit wallet). Automation daily ceilings stay at
  * the earlier job-matched values (Standard 10_000, Pro 20_000).
@@ -714,6 +723,8 @@ export const legacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
 		minJobIntervalMs: 0,
 		maxUniqueWorkerDaysPerMonth: 350,
 		maxDurableObjectRowsReadPerMonth: 5_000_000_000,
+		maxDynamicWorkerCpuMsPerMonth:
+			planLimits.standard.maxDynamicWorkerCpuMsPerMonth,
 		...walletGuardPlanLimits,
 	},
 	pro: {
@@ -739,6 +750,7 @@ export const legacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
 		minJobIntervalMs: 0,
 		maxUniqueWorkerDaysPerMonth: 2_000,
 		maxDurableObjectRowsReadPerMonth: 20_000_000_000,
+		maxDynamicWorkerCpuMsPerMonth: planLimits.pro.maxDynamicWorkerCpuMsPerMonth,
 		...walletGuardPlanLimits,
 	},
 }
@@ -747,15 +759,14 @@ export const legacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
  * Purchasable Pro ($12). Applied when the effective plan is `pro` and the
  * credit wallet is not `none` (purchasable Pro price or admin eligibility).
  *
- * Stock and concurrency match {@link planLimits.max} (repos, packages, jobs,
- * sessions, secrets, storage, concurrent workflows) — empty or funded.
- * Rate/compute caps, email, UWD/DO includes (350 unique worker days, 5B
- * Durable Object rows read), and the job interval floor match the retired
- * public Standard table: that is the Pro include. Past it, credits carry
- * the rate/compute fields up to the ceiling from {@link unlockCreditsLimits}.
+ * Stock and concurrency match {@link planLimits.max}, empty or funded.
+ * The 2,000 unique worker-days match retired Pro. Rates, email, the 5B rows
+ * read and 50M CPU-ms includes, and the job interval floor match retired
+ * Standard. Credits carry rates up to the ceiling from {@link unlockCreditsLimits}.
  */
 export const proCreditsPlanLimits: PlanLimits = {
 	...planLimits.standard,
+	maxUniqueWorkerDaysPerMonth: 2_000,
 	maxRepos: planLimits.max.maxRepos,
 	maxSavedPackages: planLimits.max.maxSavedPackages,
 	maxScheduledJobs: planLimits.max.maxScheduledJobs,
@@ -802,7 +813,7 @@ export function isCreditsUnlockedResource(
 
 /**
  * Counted entry points that start new compute. On purchasable Pro with an
- * empty wallet, these stop once this UTC month's Worker compute or Rows read
+ * empty wallet, these stop once any monthly compute
  * include is used up, so usage past the include never runs with nothing to
  * charge (hosted package apps take the same stop without a counter).
  * Outbound fetches are left out: they happen inside a run that was already
@@ -1126,6 +1137,7 @@ export const limitOverrideKeys = [
 	'email_receives_per_day',
 	'unique_worker_days_per_month',
 	'durable_object_rows_read_per_month',
+	'customer_code_cpu_ms_per_month',
 	'execute_calls_per_minute',
 	...walletGuardLimitKeys,
 ] as const
@@ -1148,8 +1160,9 @@ export const limitOverrideKeyLabels: Record<LimitOverrideKey, string> = {
 	automation_invocations_per_day: 'Automation invocations per day',
 	email_sends_per_day: 'Email sends per day',
 	email_receives_per_day: 'Email receives per day',
-	unique_worker_days_per_month: 'Worker compute per month (stop at $0)',
+	unique_worker_days_per_month: 'Unique worker-days per month (stop at $0)',
 	durable_object_rows_read_per_month: 'Rows read per month (stop at $0)',
+	customer_code_cpu_ms_per_month: 'CPU time in ms per month (stop at $0)',
 	execute_calls_per_minute: 'Execute calls per minute',
 	...walletGuardLimitKeyLabels,
 }
@@ -1165,6 +1178,7 @@ type LimitOverrideField =
 	| 'maxEmailReceivesPerDay'
 	| 'maxUniqueWorkerDaysPerMonth'
 	| 'maxDurableObjectRowsReadPerMonth'
+	| 'maxDynamicWorkerCpuMsPerMonth'
 	| 'maxExecuteCallsPerMinute'
 	| WalletGuardLimitField
 
@@ -1191,6 +1205,8 @@ function limitOverrideField(key: LimitOverrideKey): LimitOverrideField {
 			return 'maxUniqueWorkerDaysPerMonth'
 		case 'durable_object_rows_read_per_month':
 			return 'maxDurableObjectRowsReadPerMonth'
+		case 'customer_code_cpu_ms_per_month':
+			return 'maxDynamicWorkerCpuMsPerMonth'
 		case 'execute_calls_per_minute':
 			return 'maxExecuteCallsPerMinute'
 		default: {

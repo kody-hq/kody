@@ -246,47 +246,30 @@ export async function resolveBaseUserEntitlement(input: {
 	}
 }
 
-/**
- * Full {@link UserEntitlement} for a `users` row. Always attaches live seats
- * (runaway brake scales on every plan). Reads the wallet balance only for
- * wallet-eligible Pro accounts. Pass {@link balanceMicroUsd} when the caller
- * already loaded the wallet (for example `/account/usage`) so the balance is
- * not read twice.
- */
-export async function resolveUserEntitlementFromRow(input: {
+type EntitlementRowInput = {
 	db: D1Database
 	stableUserId: string
 	row: UserEntitlementRow
 	now?: Date
 	/** When set, skip the credit_wallets balance query. */
 	balanceMicroUsd?: number | Promise<number>
-}): Promise<UserEntitlement> {
+}
+
+/**
+ * Monthly debits depend only on the effective plan and the live wallet.
+ * Seats scale rate limits and overrides move stops, never a debit include.
+ * Avoid two unrelated reads for every wallet in the hourly sweep.
+ */
+export async function resolveMonthlyBillingEntitlement(
+	input: EntitlementRowInput,
+): Promise<Pick<UserEntitlement, 'plan' | 'ladder' | 'creditWallet'>> {
 	const { plan, ladder, creditsEligible } = resolveUserPlanFromRow(
 		input.row,
 		input.now,
 	)
-	// Seats always attach: the execute runaway brake is seats × 300 on every
-	// plan, and admin / resolveEntitlementLimit display must match admit.
-	if (!creditsEligible) {
-		const [seats, limitOverrides] = await Promise.all([
-			readPaidSeats(input.db, input.stableUserId),
-			readActiveOrgLimitOverrides(input.db, input.stableUserId, input.now),
-		])
-		return {
-			plan,
-			ladder,
-			creditWallet: 'none',
-			seats,
-			limitOverrides,
-		}
-	}
-	const [balanceMicroUsd, seats, limitOverrides] = await Promise.all([
-		input.balanceMicroUsd !== undefined
-			? input.balanceMicroUsd
-			: readCreditWalletBalanceMicroUsd(input.db, input.stableUserId),
-		readPaidSeats(input.db, input.stableUserId),
-		readActiveOrgLimitOverrides(input.db, input.stableUserId, input.now),
-	])
+	if (!creditsEligible) return { plan, ladder, creditWallet: 'none' }
+	const balanceMicroUsd = await (input.balanceMicroUsd ??
+		readCreditWalletBalanceMicroUsd(input.db, input.stableUserId))
 	return {
 		plan,
 		ladder,
@@ -295,9 +278,19 @@ export async function resolveUserEntitlementFromRow(input: {
 			creditsEligible,
 			balanceMicroUsd,
 		}),
-		seats,
-		limitOverrides,
 	}
+}
+
+/** Full entitlement for admission. The runaway brake scales on every plan. */
+export async function resolveUserEntitlementFromRow(
+	input: EntitlementRowInput,
+): Promise<UserEntitlement> {
+	const [billing, seats, limitOverrides] = await Promise.all([
+		resolveMonthlyBillingEntitlement(input),
+		readPaidSeats(input.db, input.stableUserId),
+		readActiveOrgLimitOverrides(input.db, input.stableUserId, input.now),
+	])
+	return { ...billing, seats, limitOverrides }
 }
 
 /**
@@ -2162,9 +2155,34 @@ async function throwDailyEntitlementDenial(input: {
 const cachedMonthlyComputeUsage =
 	createEntitlementLookupCache<MonthlyComputeUsage>()
 
+export async function readPastIncludeStop(input: {
+	db: D1Database
+	userId: OwnerId
+	entitlement: UserEntitlement
+	now: Date
+}) {
+	if (input.entitlement.creditWallet !== 'empty') return null
+	const month = utcMonthKey(input.now)
+	const usage = await cachedMonthlyComputeUsage.getOrCreate(
+		input.db,
+		`${input.userId}\n${month}`,
+		async () =>
+			await readMonthlyComputeUsage({
+				db: input.db,
+				stableUserId: input.userId,
+				month,
+			}),
+	)
+	return resolvePastIncludeStop({
+		...input.entitlement,
+		usage,
+		now: input.now,
+	})
+}
+
 /**
  * Include → credits → stop for purchasable Pro: once this UTC month's
- * Worker compute or Rows read include is used up and the wallet is empty,
+ * compute include is used up and the wallet is empty,
  * new compute stops until credits are added. Funded wallets pay past the
  * include; wallet-less plans keep their hard caps. `usage_rollups` refresh
  * hourly and the read shares the entitlement cache TTL, so the stop trails
@@ -2183,41 +2201,22 @@ async function assertWithinPastIncludeCredits(input: {
 	orgBudget?: OrgBudgetGateContext
 }): Promise<UserEntitlement> {
 	let entitlement = input.entitlement
-	if (input.entitlement.creditWallet === 'empty') {
-		const month = utcMonthKey(input.now)
-		const usage = await cachedMonthlyComputeUsage.getOrCreate(
-			input.db,
-			`${input.userId}\n${month}`,
-			async () =>
-				await readMonthlyComputeUsage({
-					db: input.db,
-					stableUserId: input.userId,
-					month,
-				}),
-		)
-		const stop = resolvePastIncludeStop({
-			plan: input.entitlement.plan,
-			ladder: input.entitlement.ladder,
-			creditWallet: input.entitlement.creditWallet,
-			...usage,
-			limitOverrides: input.entitlement.limitOverrides,
-			now: input.now,
-		})
+	if (entitlement.creditWallet === 'empty') {
+		const stop = await readPastIncludeStop(input)
 		if (stop) {
-			const fresh = await getUserEntitlement(input.db, {
+			entitlement = await getUserEntitlement(input.db, {
 				userId: input.userId,
 				email: null,
 			})
-			if (fresh.creditWallet === 'empty') {
+			if (entitlement.creditWallet === 'empty') {
 				throw new ComputeOverageLimitError({
 					resource: stop.resource,
-					plan: fresh.plan,
+					plan: entitlement.plan,
 					limit: stop.limit,
 					current: stop.current,
 					creditsStatus: 'add_credits',
 				})
 			}
-			entitlement = fresh
 		}
 	}
 	const budget = orgBudgetFromGateContext(input.userId, input.orgBudget)

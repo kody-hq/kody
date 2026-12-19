@@ -16,6 +16,7 @@ import {
 	type CreditAttributionVisitorRow,
 } from '#universal/credit-attribution.ts'
 import { formatOnCreditsMicroUsd } from '#universal/usage-presentation.ts'
+import { formatLedgerMicroUsd } from '#universal/credits.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { descriptionCss } from '#universal/styles/style-primitives.ts'
 import { Input } from '../components/input.tsx'
@@ -45,7 +46,7 @@ function formatDayLabel(day: string) {
 
 function renderMeterSplit(row: CreditAttributionRow) {
 	if (row.meters.length === 0) {
-		return <p css={descriptionCss}>No billable Worker compute or Rows read.</p>
+		return <p css={descriptionCss}>No billable compute this month.</p>
 	}
 	return (
 		<p css={descriptionCss} data-where-it-went-split>
@@ -59,6 +60,11 @@ function renderMeterSplit(row: CreditAttributionRow) {
 	)
 }
 
+// Plot integer microdollars so even a single CPU debit has a nonzero scale.
+function formatCreditPoint(value: number) {
+	return Number.isInteger(value) ? formatLedgerMicroUsd(value) : ''
+}
+
 function renderCumulativeGraph(input: {
 	id: string
 	row: CreditAttributionRow
@@ -70,14 +76,13 @@ function renderCumulativeGraph(input: {
 			<AreaChart
 				id={input.id}
 				ariaLabel={input.ariaLabel}
+				formatValue={formatCreditPoint}
 				xLabels={input.row.cumulative.map((point) => formatDayLabel(point.day))}
 				series={[
 					{
 						label: 'Credits',
 						color: chartColor.blue,
-						values: input.row.cumulative.map(
-							(point) => point.creditsMicroUsd / 1_000_000,
-						),
+						values: input.row.cumulative.map((point) => point.creditsMicroUsd),
 					},
 				]}
 				height={180}
@@ -136,6 +141,7 @@ export function WhereItWentPanel({
 									</span>
 								</summary>
 								<div css={expandCss}>
+									{renderMeterSplit(row)}
 									{row.isAdHoc ? (
 										<>
 											<p css={descriptionCss}>
@@ -156,7 +162,6 @@ export function WhereItWentPanel({
 										</>
 									) : (
 										<>
-											{renderMeterSplit(row)}
 											{row.visitors ? (
 												<PackageVisitorsTable
 													rows={row.visitors}
@@ -202,7 +207,7 @@ function AdHocConnectionList({
 		<section data-where-it-went-adhoc-connections>
 			<p css={descriptionCss}>
 				Ad hoc workers started by each connection since{' '}
-				{formatDayLabel(connections.sinceDay)} (Worker compute units, inside and
+				{formatDayLabel(connections.sinceDay)} (unique worker-days, inside and
 				beyond your included amount):
 			</p>
 			<ul css={{ margin: 0, paddingLeft: spacing.lg }}>
@@ -301,7 +306,7 @@ function PackageVisitorsTable({
 				<p css={descriptionCss} data-visitors-billed-elsewhere>
 					Visitors marked "their org pays" came from another organization. Their
 					org pays for the metered work their visits cause, so those units carry
-					no credits here. You still pay the app's Worker compute.
+					no credits here. You still pay the app's unique worker-days.
 				</p>
 			) : null}
 			<RecordTable

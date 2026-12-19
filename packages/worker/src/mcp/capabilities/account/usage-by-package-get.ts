@@ -8,6 +8,7 @@ import {
 } from '#mcp/capabilities/meta/require-user.ts'
 import {
 	creditAttributionForPackage,
+	creditAttributionMeters,
 	type CreditAttributionRow,
 } from '#universal/credit-attribution.ts'
 import { routes } from '#universal/routes.ts'
@@ -19,14 +20,11 @@ import { getBackgroundTeamOrgBinding } from '#worker/request-context/request-con
 import { loadCreditAttributionBreakdown } from '#worker/usage/credit-attribution.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
-const creditAttributionMeterSchema = z.enum([
-	'unique_worker_days',
-	'durable_object_rows_read',
-])
+const creditAttributionMeterSchema = z.enum(creditAttributionMeters)
 
 const creditAttributionMeterSplitSchema = z.object({
 	meter: creditAttributionMeterSchema,
-	/** Customer label: Worker compute / Rows read. */
+	/** Customer-facing meter name. */
 	label: z.string(),
 	creditsMicroUsd: z.number().int().nonnegative(),
 })
@@ -73,9 +71,7 @@ const creditAttributionRowSchema = z.object({
 
 /**
  * Current-UTC-month past-include credit attribution by package (same shape as
- * account usage `whereItWent`). Meters are only Worker compute
- * (`unique_worker_days`) and Rows read (`durable_object_rows_read`) credits —
- * not execute, jobs, or package exports.
+ * account usage `whereItWent`).
  */
 export const usageByPackageGetCapability = defineDomainCapability(
 	capabilityDomainNames.account,
@@ -84,7 +80,7 @@ export const usageByPackageGetCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'billing:read',
 		description:
-			'Read current UTC-month credits beyond the include for the bound org by package: Worker compute and Rows read, not execute/jobs/exports. Use packageId for one slice. Shared apps this org visits are identified by owner; other-org visitors are billed to their org (billedToVisitorOrg). adHocConnections breaks out fresh worker starts by agent/token connection.',
+			'Read current UTC-month credits beyond the include for the bound org by package: Unique worker-days, Rows read and hosted CPU time. Use packageId for one slice. Shared apps this org visits are identified by owner; other-org visitors are billed to their org (billedToVisitorOrg). adHocConnections breaks out fresh worker starts by agent/token connection.',
 		keywords: [
 			'account',
 			'usage',
@@ -92,8 +88,9 @@ export const usageByPackageGetCapability = defineDomainCapability(
 			'attribution',
 			'where it went',
 			'credits',
-			'worker compute',
+			'unique worker-days',
 			'rows read',
+			'cpu time',
 			'package filter',
 			'dashboard',
 		],
@@ -114,8 +111,7 @@ export const usageByPackageGetCapability = defineDomainCapability(
 			/** UTC month key (`YYYY-MM`) for the current period. */
 			month: z.string(),
 			/**
-			 * Sum of attributed past-include credits this period (Worker compute
-			 * + Rows read only). Unchanged when filtering to one packageId so
+			 * Sum of attributed past-include credits this period. Unchanged when filtering to one packageId so
 			 * row.share stays relative to the full month.
 			 */
 			totalCreditsMicroUsd: z.number().int().nonnegative(),
@@ -134,7 +130,7 @@ export const usageByPackageGetCapability = defineDomainCapability(
 				})
 				.optional()
 				.describe(
-					'Which connections (MCP agent, Kody CLI, API token, Automation) started the most Ad hoc workers: Worker compute units since sinceDay, heaviest first, including units inside the include. Covers at most the last 14 days of this month.',
+					'Which connections (MCP agent, Kody CLI, API token, Automation) started the most Ad hoc workers: unique worker-days since sinceDay, heaviest first, including units inside the include. Covers at most the last 14 days of this month.',
 				),
 		}),
 		async handler(args, ctx) {

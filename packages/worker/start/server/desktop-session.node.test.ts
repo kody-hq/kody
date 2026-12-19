@@ -112,6 +112,7 @@ function mint(createdVia: string, extra: Record<string, unknown> = {}) {
 		record: {
 			id: 'source-token',
 			created_via: createdVia,
+			org_binding: 'user',
 			profile_id: null,
 			user_id: 'b'.repeat(64),
 			created_at: new Date(Date.now() - 10_000).toISOString(),
@@ -148,6 +149,14 @@ test.each(['cli-bootstrap', 'oidc-exchange', 'api'])(
 	},
 )
 
+test.each([{ org_binding: 'org' }])(
+	'a narrowed CLI credential cannot mint an unrestricted browser grant (%j)',
+	async (narrowing) => {
+		expect((await mint('cli-login', narrowing)).status).toBe(401)
+		db.close()
+	},
+)
+
 test('a profile-bound CLI login cannot mint a person-level desktop grant', async () => {
 	db.prepare(
 		'INSERT INTO users (stable_user_id, email, email_verified_at) VALUES (?, ?, ?)',
@@ -160,7 +169,6 @@ test('a profile-bound CLI login cannot mint a person-level desktop grant', async
 	).toBeUndefined()
 	db.close()
 })
-
 test('a CLI grant is hashed, bound to the bearer owner, PKCE protected and single-use', async () => {
 	const personId = 'b'.repeat(64)
 	db.prepare(

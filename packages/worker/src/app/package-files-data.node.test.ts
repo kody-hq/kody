@@ -951,6 +951,9 @@ test('plain repo private raw marks isPrivate when the page is private', async ()
 		ref: 'main',
 	})
 	expect(result).toMatchObject({ kind: 'ok', isPrivate: true })
+	expect(mockModule.readArtifactFileAtCommit).toHaveBeenCalledWith(
+		expect.objectContaining({ onGitFetch: expect.any(Function) }),
+	)
 })
 
 test('accessible files return null when loadPackagePage denies the viewer', async () => {

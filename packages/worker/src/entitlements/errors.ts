@@ -500,7 +500,7 @@ function creditWalletForStatus(
 
 /**
  * User-facing stop when an empty purchasable-Pro wallet has used up a
- * monthly Worker compute or Rows read include. Enforcement points must not
+ * monthly compute include. Enforcement points must not
  * compose their own messages.
  */
 function buildComputeOverageLimitMessage(
@@ -514,11 +514,26 @@ function buildComputeOverageLimitMessage(
 export function parseComputeOverageLimitMessage(
 	message: string,
 ): ComputeOverageLimitErrorDetails | null {
-	for (const resource of Object.keys(
-		computeOverageWarningResourceLabels,
-	) as Array<ComputeOverageWarningResource>) {
-		const label = computeOverageWarningResourceLabels[resource]
-		const unit = computeOverageUnitLabels[resource]
+	const names: Array<{
+		resource: ComputeOverageWarningResource
+		label: string
+		unit: string
+	}> = (
+		Object.keys(
+			computeOverageWarningResourceLabels,
+		) as Array<ComputeOverageWarningResource>
+	).map((resource) => ({
+		resource,
+		label: computeOverageWarningResourceLabels[resource],
+		unit: computeOverageUnitLabels[resource],
+	}))
+	// Keep the old label and unit for 30-day run-record replay.
+	names.push({
+		resource: 'unique_worker_days',
+		label: 'Worker compute',
+		unit: 'worker-compute days',
+	})
+	for (const { resource, label, unit } of names) {
 		const match = new RegExp(
 			`^${escapeRegex(label)} include used up: your "([^"]+)" plan includes ([\\d,]+) ${escapeRegex(unit)} this UTC month and you have used ([\\d,]+)\\. (.+)$`,
 		).exec(message)

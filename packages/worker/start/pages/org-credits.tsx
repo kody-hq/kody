@@ -13,7 +13,11 @@ import {
 	MetadataGrid,
 } from './account-management-components.tsx'
 import { RecordTable } from './record-table.tsx'
-import { formatEstimatedCreditMicroUsd } from '#universal/credits.ts'
+import {
+	formatEstimatedCreditMicroUsd,
+	formatLedgerAmount,
+	formatLedgerMicroUsd,
+} from '#universal/credits.ts'
 import type {
 	OrgCreditsBudget,
 	OrgCreditsLedgerEntry,
@@ -22,27 +26,6 @@ import type {
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { descriptionCss } from '#universal/styles/style-primitives.ts'
 import { loadCreditsPage } from '#start/server/org-credits'
-
-/**
- * Ledger money keeps every nonzero micro-USD: a rows-read debit can be a
- * single micro-USD, which the three-decimal rate-card format shows as $0.00.
- */
-export function formatLedgerMicroUsd(microUsd: number) {
-	if (!Number.isFinite(microUsd) || microUsd === 0) return '$0.00'
-	const sign = microUsd < 0 ? '−' : ''
-	const abs = Math.abs(microUsd)
-	const formatted = (abs / 1_000_000).toLocaleString('en-US', {
-		minimumFractionDigits: 2,
-		maximumFractionDigits: abs % 1_000 === 0 ? 3 : 6,
-	})
-	return `${sign}$${formatted}`
-}
-
-/** Signed ledger amount: usage debits are often well under a cent. */
-export function formatLedgerAmount(microUsd: number) {
-	const formatted = formatLedgerMicroUsd(microUsd)
-	return microUsd > 0 ? `+${formatted}` : formatted
-}
 
 export function formatBudgetLine(budget: OrgCreditsBudget) {
 	const limit = formatEstimatedCreditMicroUsd(budget.budgetMicroUsd)

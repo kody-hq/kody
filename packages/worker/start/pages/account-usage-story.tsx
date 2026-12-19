@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { customerCpuDescription } from '#universal/credits.ts'
 import { TextLink } from '../components/text-link.tsx'
 import {
 	surfaceCardCss,
@@ -107,7 +108,7 @@ export function renderIncludedComputePanel(input: {
 	const informational = input.meters.every((meter) => meter.informational)
 	return (
 		<AccountManagementPanel
-			title={informational ? 'Behind the scenes' : 'Included compute'}
+			title={informational ? 'Behind the scenes' : 'Monthly includes'}
 			description={input.summary}
 		>
 			<ul data-included-compute css={meterListCss}>
@@ -168,6 +169,9 @@ export function renderIncludedComputePanel(input: {
 								? `${formatIntegerNumber(meter.current)} ${meter.unitLabel} this month`
 								: `${formatIntegerNumber(meter.current)} of ${formatIntegerNumber(meter.include)} ${meter.unitLabel} included`}
 						</p>
+						{meter.resource === 'customer_code_cpu_ms' ? (
+							<p css={meterCountsCss}>{customerCpuDescription}</p>
+						) : null}
 					</li>
 				))}
 			</ul>

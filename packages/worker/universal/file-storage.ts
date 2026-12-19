@@ -22,7 +22,37 @@ export const fileStorageConfigSchema = z.object({
 	credentialId: z.string().optional(),
 })
 export type FileStorageConfig = z.infer<typeof fileStorageConfigSchema>
+const fileStorageIncludedSummarySchema = z.object({
+	revisionCount: z.number().int().nonnegative(),
+	bytes: z.number().int().nonnegative(),
+})
+const fileStorageMigrationFailureSchema = z.object({
+	fileId: z.string(),
+	revisionId: z.string(),
+	error: z.string(),
+})
+export const fileStorageMigrationStatusSchema = z.object({
+	state: z.enum(['idle', 'running', 'completed', 'failed']),
+	targetStorageId: z.string().uuid().nullable(),
+	totalRevisions: z.number().int().nonnegative(),
+	migratedRevisions: z.number().int().nonnegative(),
+	failedRevisions: z.number().int().nonnegative(),
+	totalBytes: z.number().int().nonnegative(),
+	migratedBytes: z.number().int().nonnegative(),
+	remainingRevisions: z.number().int().nonnegative(),
+	remainingBytes: z.number().int().nonnegative(),
+	startedAt: z.string().nullable(),
+	updatedAt: z.string().nullable(),
+	completedAt: z.string().nullable(),
+	lastError: z.string().nullable(),
+	failures: z.array(fileStorageMigrationFailureSchema),
+})
+export type FileStorageMigrationStatus = z.infer<
+	typeof fileStorageMigrationStatusSchema
+>
 export const fileStorageStatusSchema = z.object({
 	active: fileStorageConfigSchema.nullable(),
 	providers: z.array(fileStorageConfigSchema),
+	includedStorage: fileStorageIncludedSummarySchema,
+	migration: fileStorageMigrationStatusSchema.nullable(),
 })

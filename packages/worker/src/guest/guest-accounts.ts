@@ -571,5 +571,8 @@ export function aliasedGuestGrantProps<T extends Record<string, unknown>>(
 		userId: alias.personId,
 		personId: alias.personId,
 		orgId: alias.orgId,
+		...('orgAccess' in grantProps
+			? { orgAccess: { mode: 'single', orgId: alias.orgId } }
+			: {}),
 	}
 }

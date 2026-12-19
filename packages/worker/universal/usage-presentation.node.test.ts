@@ -22,7 +22,7 @@ test('funded Pro charges only usage beyond your included amount', () => {
 		plan: 'pro',
 		creditWallet: 'funded',
 		meters: [
-			{ resource: 'unique_worker_days', current: 43_768, include: 350 },
+			{ resource: 'unique_worker_days', current: 43_768, include: 2_000 },
 			{
 				resource: 'durable_object_rows_read',
 				current: 1_000_000_000,
@@ -32,7 +32,7 @@ test('funded Pro charges only usage beyond your included amount', () => {
 	})
 	expect(meters[0]).toMatchObject({
 		pastInclude: true,
-		onCreditsMicroUsd: 173_672_000,
+		onCreditsMicroUsd: 167_072_000,
 	})
 	expect(meters[1]).toMatchObject({
 		pastInclude: false,
@@ -44,8 +44,8 @@ test('an empty Pro wallet does not debit usage beyond your included amount', () 
 	expect(
 		presentIncludedComputeMeter({
 			resource: 'unique_worker_days',
-			current: 400,
-			include: 350,
+			current: 2_050,
+			include: 2_000,
 			plan: 'pro',
 			creditWallet: 'empty',
 		}),
@@ -53,8 +53,8 @@ test('an empty Pro wallet does not debit usage beyond your included amount', () 
 })
 
 test('credits alarm fires only when the wallet or access is at risk', () => {
-	const past = [{ current: 400, include: 350 }]
-	const within = [{ current: 100, include: 350 }]
+	const past = [{ current: 2_050, include: 2_000 }]
+	const within = [{ current: 100, include: 2_000 }]
 	const autoRefillOff = {
 		enabled: false,
 		thresholdCents: null,
@@ -96,7 +96,10 @@ test('credits alarm fires only when the wallet or access is at risk', () => {
 		kind: 'include_used_no_credits',
 	})
 	expect(
-		alarm({ creditWallet: 'empty', meters: [{ current: 300, include: 350 }] }),
+		alarm({
+			creditWallet: 'empty',
+			meters: [{ current: 1_700, include: 2_000 }],
+		}),
 	).toMatchObject({ kind: 'include_nearly_used_no_credits' })
 	expect(
 		alarm({ creditWallet: 'funded', meters: past, balanceMicroUsd: 3_000_000 }),

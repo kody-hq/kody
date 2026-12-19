@@ -1,11 +1,13 @@
 /**
- * Customer credit attribution: where past-include Worker compute and Rows
- * read landed this UTC month. Package ids come from metering when known;
+ * Customer credit attribution: where past-include compute charges landed this UTC month. Package ids come from metering when known;
  * everything else is Ad hoc. Never invents a package. Never surfaces RunLog
  * / platform rows. Customer copy never says UWD.
  */
-import { creditDebitCostMicroUsd, type CreditDebitMeter } from './credits.ts'
-import type { ComputeOverageWarningResource } from './compute-overage.ts'
+import { createDailyCreditCost, creditDebitMeters } from './credits.ts'
+import {
+	computeOverageWarningResourceLabels,
+	type ComputeOverageWarningResource,
+} from './compute-overage.ts'
 import { connectedAgentConnectionLabel } from './connected-mcp-agents.ts'
 import { connectionUsageKindLabel } from './connection-usage-presentation.ts'
 
@@ -17,10 +19,7 @@ export const creditAttributionAdHocName = 'Ad hoc'
 /** Top packages shown before Show all expands the same list in place. */
 export const creditAttributionDefaultVisiblePackages = 5
 
-export const creditAttributionMeters = [
-	'unique_worker_days',
-	'durable_object_rows_read',
-] as const satisfies ReadonlyArray<CreditDebitMeter>
+export const creditAttributionMeters = creditDebitMeters
 
 export type CreditAttributionMeter = (typeof creditAttributionMeters)[number]
 
@@ -28,16 +27,18 @@ export type CreditAttributionMeter = (typeof creditAttributionMeters)[number]
 export const creditAttributionUsageEventTypes = [
 	'dynamic_worker_day',
 	'durable_object_rows_read',
+	'dynamic_worker_cpu',
 ] as const
 
-export function creditAttributionMeterFromUsageEventType(
-	eventType: string,
+export function creditAttributionMeterFromRollup(
+	metric: string,
 ): CreditAttributionMeter | null {
-	switch (eventType) {
+	switch (metric) {
 		case 'dynamic_worker_day':
 			return 'unique_worker_days'
 		case 'durable_object_rows_read':
-			return 'durable_object_rows_read'
+		case 'customer_code_cpu_ms':
+			return metric
 		default:
 			return null
 	}
@@ -94,7 +95,7 @@ export type CreditAttributionMeterInclude = {
 
 type CreditAttributionMeterSplit = {
 	meter: CreditAttributionMeter
-	/** Customer label: Worker compute / Rows read. */
+	/** Customer-facing meter name. */
 	label: string
 	creditsMicroUsd: number
 }
@@ -167,7 +168,7 @@ export type CreditAttributionRow = {
 	isAdHoc: boolean
 }
 
-/** Ad hoc Worker compute units started through one connection. */
+/** Ad hoc unique worker-days started through one connection. */
 type CreditAttributionAdHocConnection = {
 	id: string
 	label: string
@@ -250,11 +251,6 @@ export function summarizeAdHocConnectionUsage(input: {
 	return { sinceDay: input.sinceDay, rows, otherWorkerUnits }
 }
 
-const meterLabels = {
-	unique_worker_days: 'Worker compute',
-	durable_object_rows_read: 'Rows read',
-} as const satisfies Record<CreditAttributionMeter, string>
-
 /**
  * Attribute past-include debit cost to packages from daily unit rows.
  * Within each day, billable units (after the month's remaining include) are
@@ -268,14 +264,7 @@ export function buildCreditAttributionBreakdown(input: {
 	packageNames: ReadonlyMap<string, string>
 	packageHrefs: ReadonlyMap<string, string>
 }): CreditAttributionBreakdown {
-	const remainingInclude = new Map<CreditAttributionMeter, number>()
-	for (const meter of creditAttributionMeters) {
-		remainingInclude.set(meter, 0)
-	}
-	for (const entry of input.includes) {
-		remainingInclude.set(entry.meter, nonNegative(entry.include))
-	}
-
+	const costForDay = createDailyCreditCost(input.includes)
 	const days = [...new Set(input.dailyUnits.map((row) => row.day))].sort()
 	const packageDayCredits = new Map<string, Map<string, number>>()
 	const packageMeterCredits = new Map<
@@ -290,12 +279,7 @@ export function buildCreditAttributionBreakdown(input: {
 			)
 			if (dayRows.length === 0) continue
 			const dayTotal = dayRows.reduce((sum, row) => sum + row.units, 0)
-			const remaining = remainingInclude.get(meter) ?? 0
-			const covered = Math.min(remaining, dayTotal)
-			remainingInclude.set(meter, remaining - covered)
-			const billable = dayTotal - covered
-			if (billable <= 0 || dayTotal <= 0) continue
-			const dayCredits = creditDebitCostMicroUsd(meter, billable)
+			const dayCredits = costForDay(meter, dayTotal)
 			if (dayCredits <= 0) continue
 			let attributed = 0
 			const allocations = dayRows.map((row, index) => {
@@ -333,7 +317,7 @@ export function buildCreditAttributionBreakdown(input: {
 		const meters: Array<CreditAttributionMeterSplit> = creditAttributionMeters
 			.map((meter) => ({
 				meter,
-				label: meterLabels[meter],
+				label: computeOverageWarningResourceLabels[meter],
 				creditsMicroUsd: byMeter.get(meter) ?? 0,
 			}))
 			.filter((entry) => entry.creditsMicroUsd > 0)
@@ -416,9 +400,4 @@ export function creditAttributionMeterFromComputeResource(
 	resource: ComputeOverageWarningResource,
 ): CreditAttributionMeter {
 	return resource
-}
-
-function nonNegative(value: number) {
-	if (!Number.isFinite(value) || value <= 0) return 0
-	return value
 }

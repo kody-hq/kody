@@ -3,7 +3,14 @@ import { withLanding } from '../secrets/echo-redaction.ts'
 import { createDynamicWorkerCompatibilityOptions } from '../dynamic-worker-compatibility.ts'
 import { createStableDynamicWorkerId } from '../mcp/dynamic-worker-id.ts'
 import type { JsonAuthFailureRule } from '../integrations/auth-failure-detection-match.ts'
+import type { DynamicWorkerUsageTailProps } from '../usage/dynamic-worker-cpu.ts'
 import type { OrgHost } from './worker.ts'
+import {
+	OrgHostError,
+	sanitizeOrgHostError,
+	type OrgHostFailureKind,
+	type OrgHostStage,
+} from './error.ts'
 import {
 	recordPlatformHostEvent,
 	type PlatformHostEventKind,
@@ -11,15 +18,76 @@ import {
 
 declare const __KODY_ORG_HOST_SOURCE__: string
 
+/** Loader id suffix for per-org `org-host` isolates that carry a CPU tail. */
+const orgHostUsageTailLoaderIdSuffix = '-cpu1'
+
+type UsageTailLoopback = {
+	DynamicWorkerUsageTail?: (options: {
+		props: DynamicWorkerUsageTailProps
+	}) => Fetcher
+}
+
+function sanitizeOrgHostResponseStream(
+	response: Response,
+	stage: OrgHostStage,
+	analytics?: AnalyticsEngineDataset,
+): Response {
+	const body = response.body
+	if (!body) return response
+	const reader = body.getReader()
+	const bodyStartedAt = analytics ? performance.now() : 0
+	let cancelled = false
+	const sanitizedBody = new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			try {
+				const { done, value } = await reader.read()
+				if (cancelled) return
+				if (done) {
+					controller.close()
+					return
+				}
+				controller.enqueue(value)
+			} catch (error) {
+				if (cancelled) return
+				if (analytics) {
+					recordPlatformHostEvent(
+						analytics,
+						stage,
+						'stream_error',
+						bodyStartedAt,
+					)
+				}
+				throw sanitizeOrgHostError(error, stage, 'rpc_error')
+			}
+		},
+		async cancel(reason) {
+			cancelled = true
+			// Best-effort stream cleanup on consumer cancel; errors must not leak.
+			await reader.cancel(reason).catch(() => {})
+		},
+	})
+	return new Response(sanitizedBody, {
+		status: response.status,
+		statusText: response.statusText,
+		headers: response.headers,
+	})
+}
+
 // A separate namespace from tenant code. Never claim a tenant worker-day
-// or attach DynamicWorkerUsageTail to platform work. LOADER caches the
-// factory, so only the immutable org identity can live in its environment.
+// or record dynamic_worker_cpu for platform work; when loopbackExports carries
+// DynamicWorkerUsageTail, attach it with capabilityProxyOrgHost so org-host
+// CPU is attributed to capability_proxy_cpu and the org's proxy CPU budget.
+// LOADER caches the factory, so only the immutable org identity can live in
+// its environment.
 async function loadOrgHost(
 	loader: WorkerLoader,
 	orgId: string,
 	analytics?: AnalyticsEngineDataset,
+	loopbackExports?: UsageTailLoopback,
 ) {
-	if (!orgId) throw new Error('An authenticated org is required.')
+	if (!orgId) {
+		throw new OrgHostError({ stage: 'identity', kind: 'identity_mismatch' })
+	}
 	const startedAt = analytics ? performance.now() : 0
 	let identityKind: PlatformHostEventKind = 'loader_error'
 	let entry
@@ -35,10 +103,27 @@ async function loadOrgHost(
 			storageContext: null,
 			workerOptions,
 		})
-		const worker = loader.get('platform-' + id, () => ({
+		const usageTail = loopbackExports?.DynamicWorkerUsageTail
+		const loaderId = usageTail
+			? `platform-${id}${orgHostUsageTailLoaderIdSuffix}`
+			: `platform-${id}`
+		const worker = loader.get(loaderId, () => ({
 			...workerOptions,
 			globalOutbound: null,
 			env: { orgId },
+			...(usageTail
+				? {
+						tails: [
+							usageTail({
+								props: {
+									userId: orgId,
+									workerId: 'org-host',
+									capabilityProxyOrgHost: { route: 'org_host' },
+								},
+							}),
+						],
+					}
+				: {}),
 		}))
 		entry = worker.getEntrypoint<OrgHost>('OrgHost')
 		identityKind = 'rpc_error'
@@ -46,34 +131,41 @@ async function loadOrgHost(
 		// values. A check inside redact alone happens after RPC deserialization.
 		if ((await entry.identity()) !== orgId) {
 			identityKind = 'identity_mismatch'
-			throw new Error('Org host identity mismatch.')
+			throw new OrgHostError({ stage: 'identity', kind: 'identity_mismatch' })
 		}
 		identityKind = 'none'
+	} catch (error) {
+		const failureKind: OrgHostFailureKind =
+			identityKind === 'identity_mismatch'
+				? 'identity_mismatch'
+				: identityKind === 'rpc_error'
+					? 'rpc_error'
+					: 'loader_error'
+		throw sanitizeOrgHostError(error, 'identity', failureKind)
 	} finally {
 		if (analytics)
 			recordPlatformHostEvent(analytics, 'identity', identityKind, startedAt)
 	}
-
 	function traceMethod<Args extends Array<unknown>, Result>(
-		method: string,
+		method: Exclude<OrgHostStage, 'identity'>,
 		invoke: (...args: Args) => Promise<Result>,
 		classifyResult?: (result: Result) => PlatformHostEventKind,
 	) {
-		if (!analytics) return invoke
-		const binding = analytics
 		return async (...args: Args) => {
-			const startedAt = performance.now()
+			const startedAt = analytics ? performance.now() : 0
 			let kind: PlatformHostEventKind = 'rpc_error'
 			try {
 				const result = await invoke(...args)
 				kind = classifyResult?.(result) ?? 'none'
 				return result
+			} catch (error) {
+				throw sanitizeOrgHostError(error, method, 'rpc_error')
 			} finally {
-				recordPlatformHostEvent(binding, method, kind, startedAt)
+				if (analytics)
+					recordPlatformHostEvent(analytics, method, kind, startedAt)
 			}
 		}
 	}
-
 	return {
 		orgId,
 		inspectBatchQueries: traceMethod(
@@ -108,7 +200,14 @@ async function loadOrgHost(
 				const landing = { url: response.url, redirected: response.redirected }
 				const result = await entry.inspectJsonAuthFailure(orgId, response, rule)
 				return {
-					response: withLanding(result.response, landing),
+					response: withLanding(
+						sanitizeOrgHostResponseStream(
+							result.response,
+							'inspectJsonAuthFailure',
+							analytics,
+						),
+						landing,
+					),
 					authFailure: result.authFailure,
 				}
 			},
@@ -121,12 +220,20 @@ async function loadOrgHost(
 					url: response.url,
 					redirected: response.redirected,
 				})
-				return withLanding(result.response, result)
+				return withLanding(
+					sanitizeOrgHostResponseStream(result.response, 'redact', analytics),
+					result,
+				)
 			},
 		),
 		serialize: traceMethod(
 			'serialize',
-			(response: Response) => entry.serialize(orgId, response),
+			async (response: Response) => {
+				const result = await entry.serialize(orgId, response)
+				return result
+					? sanitizeOrgHostResponseStream(result, 'serialize', analytics)
+					: null
+			},
 			(result) => (result === null ? 'body_too_large' : 'none'),
 		),
 	}
@@ -138,12 +245,13 @@ export function proxyOrgHost(
 	loader: WorkerLoader,
 	orgId: string,
 	analytics?: AnalyticsEngineDataset,
+	loopbackExports?: UsageTailLoopback,
 ) {
 	// Only the origin Vite build serves the HTTP proxy. Sibling builds
 	// also import the registry but do not ship this worker.
 	return typeof __KODY_ORG_HOST_SOURCE__ === 'undefined'
 		? undefined
-		: loadOrgHost(loader, orgId, analytics)
+		: loadOrgHost(loader, orgId, analytics, loopbackExports)
 }
 
 // A capability result (even a Response) must never become the HTTP response.

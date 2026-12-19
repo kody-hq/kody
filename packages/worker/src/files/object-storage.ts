@@ -216,28 +216,36 @@ export async function providerObjectStore(
 }
 /** Asset routes and account exports use the same server-only locator as FileStore. */
 export function fileObjectReader(env: Env, ownerId: OwnerId) {
-	async function store(key: string) {
-		return providerObjectStore(
-			env,
-			ownerId,
-			await withDeadline(
-				{
-					label: 'file_store.object_provider',
-					timeoutMs: outboundTimeoutMs.durableObject,
-				},
-				() => fileStoreRpc(env, ownerId).objectProvider(ownerId, key),
-			),
+	function provider(key: string) {
+		return withDeadline(
+			{
+				label: 'file_store.object_provider',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => fileStoreRpc(env, ownerId).objectProvider(ownerId, key),
 		)
+	}
+	async function read<T>(
+		key: string,
+		get: (store: FileObjectStore) => Promise<T | null>,
+	) {
+		const original = await provider(key)
+		const object = await get(await providerObjectStore(env, ownerId, original))
+		if (object || original) return object
+		const current = await provider(key)
+		return current
+			? get(await providerObjectStore(env, ownerId, current))
+			: null
 	}
 	return {
 		async get(
 			key: string,
 			options?: { range?: { offset: number; length: number } },
 		) {
-			return (await store(key)).get(key, options)
+			return read(key, (store) => store.get(key, options))
 		},
 		async head(key: string) {
-			return (await store(key)).head(key)
+			return read(key, (store) => store.head(key))
 		},
 	}
 }

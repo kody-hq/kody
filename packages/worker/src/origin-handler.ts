@@ -127,7 +127,11 @@ import {
 	isNamespacedAppEndpointPath,
 	retiredConnectorsPathPrefix,
 } from '#worker/user-namespace-routes.ts'
-import { requestSkipsAssetProbe } from './static-asset-probe.ts'
+import {
+	createMissingBuiltAssetResponse,
+	requestSkipsAssetProbe,
+	shouldShortCircuitMissingBuiltAsset,
+} from './static-asset-probe.ts'
 import { handleOpenIdConfigurationRequest } from '#worker/oidc/discovery.ts'
 import { deviceCodeGrantType } from '#worker/oauth-device/device-grant.ts'
 import { agentClaimGrantType } from '#worker/agent-registration/grant-type.ts'
@@ -519,6 +523,11 @@ const appHandler = withCors({
 					})
 				}
 				return response
+			}
+			// Release unused ASSETS 404 bodies without blocking response delivery.
+			void response.body?.cancel().catch(() => {})
+			if (shouldShortCircuitMissingBuiltAsset(request, url.pathname)) {
+				return createMissingBuiltAssetResponse(request.method)
 			}
 		}
 

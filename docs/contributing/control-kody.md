@@ -91,7 +91,7 @@ session, so signed-in redirects such as `/login` and `/signup` answer 302; check
 public pages with `--public-check <path>`, an anonymous GET that expects 200. A
 `--request` spec accepts the same trailing `--dump` / `--contains <text>` flags
 as `request`, for example
-`preview --pr 42 --request 'GET /pricing --dump --contains Worker compute'`.
+`preview --pr 42 --request 'GET /pricing --dump --contains Unique worker-days'`.
 
 Repeat `--form name=value` to send `application/x-www-form-urlencoded`. Add
 `--multipart` for `multipart/form-data`; a `@` value is a file path

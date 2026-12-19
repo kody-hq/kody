@@ -500,14 +500,16 @@ export const tokenOperationDefinitions: Record<
 				input.org_binding === 'user' ? 'user' : 'org'
 			if (
 				orgBinding === 'user' &&
-				ctx.principal.kind === 'token' &&
-				ctx.principal.token.org_binding === 'org'
+				((ctx.principal.kind === 'token' &&
+					ctx.principal.token.org_binding === 'org') ||
+					ctx.callerContext.orgAccessMode === 'single' ||
+					ctx.callerContext.orgAccessMode === 'selected')
 			) {
 				throw new ApiError({
 					status: 403,
 					code: 'insufficient_scope',
 					message:
-						'An org-bound API token cannot mint a user-owned token. Use an MCP session (cliCredentialBootstrap) or a user-owned parent token.',
+						'A workspace-limited connection cannot mint a user-owned token.',
 				})
 			}
 			return mintApiToken({

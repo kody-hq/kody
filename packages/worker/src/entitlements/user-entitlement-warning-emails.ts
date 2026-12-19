@@ -9,28 +9,32 @@ import {
 } from '#worker/email/transactional-send-policy.ts'
 import {
 	buildUserEntitlementWarningEmail,
+	type UserEntitlementWarningInclude,
 	type UserEntitlementWarningKind,
 } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { readAdminEntitlementConsumption } from '#worker/admin/entitlement-consumption.ts'
 import { readMonthlyComputeUsage } from '#worker/billing/compute-overage-usage.ts'
+import { readCreditWallet } from '#worker/billing/credit-wallet.ts'
 import {
-	buildComputeOverageHowToReduce,
+	computeMonthlyOverage,
 	computeOverageIncludePercent,
-	computeOverageResourceVisibility,
 	computeOverageUnitLabels,
 	computeOverageWarningResourceLabels,
 	customerFacingComputeOverageMeters,
+	isCustomerFacingComputeMeter,
 	resolvePastIncludeStopLimits,
 	type ComputeOverageWarningResource,
 } from '#universal/compute-overage.ts'
 import {
 	planLimits,
+	proCreditsPlanLimits,
 	type EntitlementResource,
 	type UserEntitlement,
 } from '#universal/plans.ts'
 import {
 	resolveUserEntitlementFromRow,
+	resolveUserPlanFromRow,
 	userEntitlementColumnsSql,
 	type UserEntitlementRow,
 } from '#worker/entitlements/service.ts'
@@ -39,9 +43,12 @@ import {
 	personalOrgIdSql,
 } from '#worker/orgs/personal-org-sql.ts'
 import { observeOnlyUsageEventTypes } from '#universal/usage-event-types.ts'
-import { computeIncludeWarningPutsAccessAtRisk } from '#universal/usage-presentation.ts'
 import { sendToOrgBillingRecipients } from '#worker/billing/org-billing-emails.ts'
-import { orgCreditsPath, orgUsagePath } from '#universal/org-pages.ts'
+import {
+	orgCreditsPath,
+	orgSettingsPath,
+	orgUsagePath,
+} from '#universal/org-pages.ts'
 
 export { type UserEntitlementWarningKind }
 
@@ -56,10 +63,9 @@ const observeOnlyMetricPlaceholders = observeOnlyUsageEventTypes
  * cadence. Failures here must not block the operator events.
  *
  * One email per crossing of 80% or 100% on a specific entitlement or
- * monthly Worker compute / Rows read include. Include crossings only mail
- * when they would stop runs (an empty purchasable-Pro wallet): Free and
- * other wallet-less plans are never charged or stopped by those meters, and
- * funded wallets get the low-balance / auto-refill cap mails instead.
+ * monthly compute include. Include crossings mail for
+ * plans with a prepaid credit wallet, whether funded or empty. These notices
+ * are separate from low-balance and auto-refill notices.
  * Staying over the same
  * threshold does not mail again. A later drop below that threshold, then a
  * climb back over it, is a new instance. Same-hour crossings of the same
@@ -92,13 +98,13 @@ const stockPackageThreshold = Math.ceil(planLimits.free.maxSavedPackages * 0.8)
 const stockSecretThreshold = Math.ceil(planLimits.free.maxSecrets * 0.8)
 
 type WarningCandidate = UserEntitlementRow & {
-	stable_user_id: OwnerId
-	/** Personal org id — owner key for usage, wallets, meters, billing mail. */
+	/** Personal or team org that owns the usage and wallet. */
 	org_id: OwnerId
-	email: string
+	/** Beyond the normal sweep limit, read only monthly compute for CPU candidates. */
+	computeOnly?: boolean
 }
 
-const candidateColumnsSql = `u.stable_user_id, o.id AS org_id, u.email, ${userEntitlementColumnsSql('o')}`
+const candidateColumnsSql = `o.id AS org_id, ${userEntitlementColumnsSql('o')}`
 const orgEntitlementJoinSql = `${joinOrgsOnPersonalOrgIdSql}${andLiveDeletedAtSql('o')}`
 /** Owner-keyed stock / rollup rows join to the effective personal org id. */
 const joinUsersOnOwnerKeyedIdSql = `INNER JOIN users u ON ${personalOrgIdSql} =`
@@ -116,7 +122,7 @@ export type UserEntitlementWarning = {
 	whatCounts?: string
 	howToReduce?: string
 	/** Monthly include (not a hard cap); worded as include used, never >100%. */
-	include?: { unitLabel: string }
+	include?: UserEntitlementWarningInclude
 }
 
 export type UserEntitlementWarningEmailResult =
@@ -131,14 +137,6 @@ export type UserEntitlementWarningEmailResult =
 
 function isDailyEntitlementResource(resource: UserWarningResource) {
 	return resource.endsWith('_per_day')
-}
-
-function isMonthlyComputeWarningResource(
-	resource: UserWarningResource,
-): resource is ComputeOverageWarningResource {
-	return (
-		resource === 'unique_worker_days' || resource === 'durable_object_rows_read'
-	)
 }
 
 export function userEntitlementWarningKvKey(input: {
@@ -157,7 +155,7 @@ export function userEntitlementWarningKvKey(input: {
 		}
 		return `${base}:${input.day}`
 	}
-	if (isMonthlyComputeWarningResource(input.resource)) {
+	if (isCustomerFacingComputeMeter(input.resource)) {
 		if (!input.month) {
 			throw new Error(
 				`Compute entitlement warning key for ${input.resource} requires a UTC month`,
@@ -226,23 +224,33 @@ async function warnOneUserIfNeeded(input: {
 	if (!kv) return null
 
 	const ownerId = input.user.org_id
+	const { creditsEligible } = resolveUserPlanFromRow(input.user, input.now)
+	const balanceMicroUsd = creditsEligible
+		? readCreditWallet(input.env.APP_DB, ownerId).then(
+				(wallet) => wallet.balanceMicroUsd,
+			)
+		: 0
 	const entitlement = await resolveUserEntitlementFromRow({
 		db: input.env.APP_DB,
 		stableUserId: ownerId,
 		row: input.user,
 		now: input.now,
+		balanceMicroUsd,
 	})
 	const [consumption, computeWarnings] = await Promise.all([
-		readAdminEntitlementConsumption({
-			env: input.env,
-			usageUserId: ownerId,
-			entitlement,
-			now: input.now,
-		}),
+		input.user.computeOnly
+			? []
+			: readAdminEntitlementConsumption({
+					env: input.env,
+					usageUserId: ownerId,
+					entitlement,
+					now: input.now,
+				}),
 		readComputeOverageWarnings({
 			db: input.env.APP_DB,
 			stableUserId: ownerId,
 			entitlement,
+			balanceMicroUsd,
 			now: input.now,
 		}),
 	])
@@ -413,6 +421,10 @@ async function sendThresholdEmailIfNeeded(input: {
 					).toString(),
 					usageUrl: new URL(
 						orgUsagePath(recipient.orgSlug),
+						appBaseUrl,
+					).toString(),
+					settingsUrl: new URL(
+						orgSettingsPath(recipient.orgSlug),
 						appBaseUrl,
 					).toString(),
 					kind: input.kind,
@@ -592,7 +604,7 @@ function warningInstanceKey(input: {
 		day: isDailyEntitlementResource(input.resource)
 			? utcDayKey(input.now)
 			: undefined,
-		month: isMonthlyComputeWarningResource(input.resource)
+		month: isCustomerFacingComputeMeter(input.resource)
 			? utcMonthKey(input.now)
 			: undefined,
 	})
@@ -628,7 +640,7 @@ async function deleteWarningClaims(input: {
 	resource: UserWarningResource
 	now: Date
 }) {
-	if (isMonthlyComputeWarningResource(input.resource)) {
+	if (isCustomerFacingComputeMeter(input.resource)) {
 		await input.kv.delete(warningInstanceKey(input))
 		return
 	}
@@ -670,41 +682,48 @@ async function readComputeOverageWarnings(input: {
 	db: D1Database
 	stableUserId: string
 	entitlement: UserEntitlement
+	balanceMicroUsd: number | Promise<number>
 	now: Date
 }): Promise<Array<UserEntitlementWarning>> {
-	if (!computeIncludeWarningPutsAccessAtRisk(input.entitlement.creditWallet)) {
-		return []
-	}
+	const { plan, ladder, creditWallet } = input.entitlement
+	if (creditWallet === 'none') return []
 	const usage = await readMonthlyComputeUsage({
 		db: input.db,
 		stableUserId: input.stableUserId,
 		month: utcMonthKey(input.now),
 	})
-	const currentByResource = {
-		unique_worker_days: usage.uniqueWorkerDays,
-		durable_object_rows_read: usage.durableObjectRowsRead,
-	} as const satisfies Record<ComputeOverageWarningResource, number>
-	const includeByResource = resolvePastIncludeStopLimits({
-		...input.entitlement,
-		now: input.now,
+	const { included: includeByResource } = computeMonthlyOverage({
+		plan,
+		ladder,
+		creditWallet,
+		usage,
 	})
+	const stopLimits =
+		creditWallet === 'empty'
+			? resolvePastIncludeStopLimits({ ...input.entitlement, now: input.now })
+			: undefined
+	const balanceMicroUsd = await input.balanceMicroUsd
 	return customerFacingComputeOverageMeters.map((resource) => {
-		const current = currentByResource[resource]
+		const current = usage[resource]
 		const limit = includeByResource[resource]
 		const percentOfLimit = computeOverageIncludePercent(current, limit) ?? 0
+		const stopAt = stopLimits?.[resource] ?? limit
+		const unitLabel = computeOverageUnitLabels[resource]
 		return {
 			resource,
 			label: computeOverageWarningResourceLabels[resource],
 			current,
 			limit,
 			percentOfLimit,
-			whatCounts: computeOverageResourceVisibility[resource].whatCounts,
-			include: { unitLabel: computeOverageUnitLabels[resource] },
-			howToReduce: buildComputeOverageHowToReduce(
-				resource,
-				input.entitlement.plan,
-				input.entitlement.creditWallet,
-			),
+			include:
+				creditWallet === 'funded'
+					? { creditWallet, resource, unitLabel, balanceMicroUsd }
+					: {
+							creditWallet,
+							resource,
+							unitLabel,
+							adjustedStopLimit: stopAt !== limit ? stopAt : undefined,
+						},
 		}
 	})
 }
@@ -714,7 +733,8 @@ export async function listUsersForEntitlementWarningSweep(
 	now: Date,
 ) {
 	const currentMonth = utcMonthKey(now)
-	const [active, packages, secrets, computeWorker, computeDorows] =
+	const sweepHour = Math.floor(now.getTime() / 3_600_000)
+	const [active, packages, secrets, computeWorker, computeDorows, computeCpu] =
 		await Promise.all([
 			db
 				.prepare(
@@ -823,9 +843,41 @@ export async function listUsersForEntitlementWarningSweep(
 				)
 				.bind(currentMonth, userEntitlementWarningComputeSweepLimit)
 				.all<WarningCandidate>(),
+			// Both funded and empty wallets get monthly include warnings.
+			// Exclude opt-outs and orgs without credit eligibility before ranking.
+			// Rotate the first rank by a page per hour so a full page of teams
+			// still above the threshold cannot hide the next team indefinitely.
+			// Recheck the effective plan, wallet and overrides before sending.
+			db
+				.prepare(
+					`SELECT ${candidateColumnsSql}
+				 FROM usage_rollups r
+				 INNER JOIN orgs o ON o.id = r.user_id
+					AND o.deleting_at IS NULL${andLiveDeletedAtSql('o')}
+				 LEFT JOIN users u ON u.personal_org_id = o.id
+					OR (u.stable_user_id = o.id AND NULLIF(TRIM(u.personal_org_id), '') IS NULL)
+				 WHERE r.month = ? AND r.metric = 'customer_code_cpu_ms'
+					AND r.total_cpu_ms >= ?
+					AND o.usage_warnings_enabled = 1
+					AND (o.stripe_credits_eligible = 1 OR o.admin_credits_eligible = 1)
+					AND (u.stable_user_id IS NULL OR (
+						u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
+						AND u.email_verified_at IS NOT NULL
+					))
+				 ORDER BY (ROW_NUMBER() OVER (ORDER BY r.total_cpu_ms DESC, r.user_id) - 1 + ?) % COUNT(*) OVER ()
+				 LIMIT ?`,
+				)
+				.bind(
+					currentMonth,
+					proCreditsPlanLimits.maxDynamicWorkerCpuMsPerMonth *
+						userEntitlementApproachingThreshold,
+					sweepHour * userEntitlementWarningComputeSweepLimit,
+					userEntitlementWarningComputeSweepLimit,
+				)
+				.all<WarningCandidate>(),
 		])
 
-	const byUserId = new Map<string, WarningCandidate>()
+	const byOrgId = new Map<string, WarningCandidate>()
 	for (const row of [
 		...(computeWorker.results ?? []),
 		...(computeDorows.results ?? []),
@@ -833,9 +885,15 @@ export async function listUsersForEntitlementWarningSweep(
 		...(packages.results ?? []),
 		...(secrets.results ?? []),
 	]) {
-		if (byUserId.has(row.stable_user_id)) continue
-		byUserId.set(row.stable_user_id, row)
-		if (byUserId.size >= userEntitlementWarningSweepLimit) break
+		if (byOrgId.has(row.org_id)) continue
+		byOrgId.set(row.org_id, row)
+		if (byOrgId.size >= userEntitlementWarningSweepLimit) break
 	}
-	return [...byUserId.values()]
+	// Never displace a regular warning with a CPU check. Extra candidates
+	// need only monthly compute, without the full stock and usage scan.
+	for (const row of computeCpu.results ?? []) {
+		if (!byOrgId.has(row.org_id))
+			byOrgId.set(row.org_id, { ...row, computeOnly: true })
+	}
+	return [...byOrgId.values()]
 }

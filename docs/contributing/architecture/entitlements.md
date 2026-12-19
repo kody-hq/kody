@@ -151,15 +151,16 @@ to Free.
 - **Credits ceiling.** A funded wallet raises those fields to
   `creditsUnlockMultiplier` (50) x the pooled include, capped at the `max` daily
   ceilings x seats. `creditsCeilingScalesWithSeats` is the switch.
-- **Monthly meters** (Worker compute unique worker days, Durable Object rows
-  read) past the include debit a funded wallet. At $0, `consumeDailyEntitlement`
-  throws `ComputeOverageLimitError` for `isPastIncludeStopResource` (execute,
-  job runs, automation) once either meter is past this UTC month's include
-  (`resolvePastIncludeStop`), before spending daily quota. Usage comes from
-  hourly `usage_rollups`, so the stop can trail by about an hour; a top-up
-  forgives that overshoot. The stop re-reads the entitlement uncached before
-  throwing, so a top-up resumes immediately. Outbound fetches are exempt (they
-  run inside an admitted run). The org budget gate runs after the stop.
+- **Monthly meters** (Unique worker-days, Durable Object rows read and hosted
+  customer-code CPU) past the include debit a funded wallet. At $0,
+  `consumeDailyEntitlement` throws `ComputeOverageLimitError` for
+  `isPastIncludeStopResource` (execute, job runs, automation) once any meter is
+  past this UTC month's include (`resolvePastIncludeStop`), before spending
+  daily quota. Usage comes from hourly `usage_rollups`, so the stop can trail by
+  about an hour; a top-up forgives that overshoot. The stop re-reads the
+  entitlement uncached before throwing, so a top-up resumes immediately.
+  Outbound fetches are exempt (they run inside an admitted run). The org budget
+  gate runs after the stop.
 - **Package apps** have no daily counter. `buildPackageAppWorker` applies
   `assertWithinComputeInclude` through a circuit breaker
   (`package-app-usage-breaker.ts`): closed, it checks after the response (at
@@ -185,8 +186,25 @@ wallet is backfilled with `INSERT OR IGNORE`, #2642). Per meter
 progress without charge, so a later top-up never back-charges; a newly funded
 wallet also advances to the current rollups. Ledger ids are deterministic, so an
 overlapping run rolls back instead of double-charging. `credit_debit_cursor`
-keeps the bounded sweep's keyset position. CPU, DO duration, RunLog rows and
-email are never debited, and nobody is invoiced for overage.
+keeps the bounded sweep's keyset position. Only `customer_code_cpu_ms` counts
+toward CPU debits ($0.04 per million CPU-ms). Platform and capability proxy CPU,
+local CPU, DO duration, RunLog rows and email are never debited. Nobody is
+invoiced for overage. See
+[ADR 0109](../decisions/0109-bill-customer-code-cpu.md).
+
+**Org budgets.** One Analytics Engine query supplies the monthly totals and each
+member's and automation's share of those totals. The sweep splits each meter's
+committed debits separately. The debit id ends in the starting past-include
+unit. Together with the ledger's unit count, it identifies the paid interval.
+All usage advances the org's shared include, but forgiven units carry no budget
+spend. A day with both paid and forgiven overage needs hourly shares. When
+funding changes within an hour, the sweep uses event order to keep earlier
+forgiven work out of later charges. If the order is ambiguous or the sample
+falls short of the last paid unit, UserMeter retains that meter’s last verified
+shares. It adds them to the verified spend on the other meters before raising
+the member and automation counters. A complete replay replaces all estimates.
+UserMeter stores the split and live counters in one transaction. Its
+`budget_spend_by_meter` table resets each UTC month (schema v18).
 
 **Top-ups.** `startCreditTopUp`
 ([billing-mutations.ts](../../../packages/worker/start/server/billing-mutations.ts))
@@ -292,6 +310,7 @@ naming in [Data storage](./data-storage.md)). It is the only authority for:
   `execute_unique_workers_per_day`, `outbound_fetches_per_day`,
   `job_runs_per_day`, `automation_invocations_per_day`). D1 has no daily counter
   table.
+- current-month member and automation budgets, reconciled from D1 ledger debits.
 - D1 payload [storage bytes](#d1-payload-storage-bytes-usermeter-authority).
 - [account-deletion write leases](#account-deletion-write-fencing).
 - first-seen Dynamic Worker ids per UTC day (for `dynamic_worker_day` metering)
@@ -312,8 +331,11 @@ days) replay with `replayed: true`. A claim stays charged if storage later
 fails; production inbound does not refund except on
 `RetryableInboundStorageError`.
 
-**Monthly includes.** `PlanLimits.maxUniqueWorkerDaysPerMonth` and
-`maxDurableObjectRowsReadPerMonth` are the credit debit meters. They are not in
+**Monthly includes.** `PlanLimits.maxUniqueWorkerDaysPerMonth`,
+`maxDurableObjectRowsReadPerMonth` and `maxDynamicWorkerCpuMsPerMonth` are the
+credit debit meters. CPU includes are 20M ms for Free, 50M for purchasable Pro
+and retired Standard, 200M for wallet-less Pro and 2B for operators. Like other
+monthly includes, they are per org regardless of seats. They are not in
 `entitlementResources`, so nothing hard-cuts them except the
 [$0 stop](#prepaid-credits). Durable Object duration is observed, never charged
 ([usage metering](./usage-metering.md)).
@@ -342,24 +364,29 @@ the caller. Account usage, `usageGet` and Waiting use one
 
 **Usage page and warnings.** `/@<slug>/-/usage` shows activity first, included
 compute capped at 100% with past-include usage as dollars, and one credits alarm
-only when access is at risk (`universal/usage-presentation.ts`).
-`/account/usage` and `/account/credits` redirect to the personal org. The hourly
-lane:
+only when access is at risk (`universal/usage-presentation.ts`). The `usageGet`
+warning rows are also scoped to stop risk
+(`computeIncludeWarningPutsAccessAtRisk`: empty Pro wallet). `/account/usage`
+and `/account/credits` redirect to the personal org. The hourly lane:
 
-- mails 80% and 100% include warnings only when crossing would stop runs
-  (`computeIncludeWarningPutsAccessAtRisk`: empty purchasable-Pro wallet).
+- mails 80% and 100% monthly compute include warnings for funded and empty
+  wallets. Compute claims are scoped to the UTC month and do not change when the
+  wallet runs out. These warnings are separate from low-balance notices.
 - mails entitlement warnings once per crossing per resource (KV
   `entitlement-warning-user:v3`; daily keys add the UTC day, stock claims have a
   30-day refreshed TTL). The execute claim that lands on 80% or 100% mails
-  immediately (`sendEntitlementWarningNow`) and writes the same claim. No user
-  opt-out.
+  immediately (`sendEntitlementWarningNow`) and writes the same claim.
+  Organization owners can turn off usage warnings in Organization settings.
+- keeps all 100 regular checks and rotates through up to 40 more wallets near
+  the CPU include. These additional checks read only monthly compute. An org on
+  both lists gets one check.
 - emits `fleet.entitlement.crossed` to admin packages (KV
   `fleet-entitlement-crossing:v1`) scored on the effective plan, except
   `email_receives_per_day`, which uses the base plan like inbound enforcement.
 - feeds the [usage campaign](./usage-metering.md#usage-campaign).
 
 Hosted execute adds one in-response heads-up per org per month at 80% of the
-Worker compute include (KV `execute-compute-include-heads-up:v1`).
+Unique worker-days include (KV `execute-compute-include-heads-up:v1`).
 
 ### D1 payload storage bytes: UserMeter authority
 

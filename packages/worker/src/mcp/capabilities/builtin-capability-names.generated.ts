@@ -270,6 +270,8 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'fileSharedCopyPrepare',
 	'fileSharedCopyStep',
 	'fileStorageGet',
+	'fileStorageMigrationStart',
+	'fileStorageMigrationStatus',
 	'fileStorageSet',
 	'fileThreadCommentsGet',
 	'fileWrite',

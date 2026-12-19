@@ -1,0 +1,107 @@
+import { expect, test } from 'vitest'
+import {
+	loadInboundMcpConnectionState,
+	revokeConnectedMcpAgent,
+} from '#worker/connected-mcp-agents.ts'
+import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { resolveCallOrg } from './resolve-call-org.ts'
+
+test('all grants resolve live memberships and policy without changing the user role', async () => {
+	const { db, sqlite, userId } = await createOpenApiTestHarness()
+	sqlite.exec(`INSERT INTO orgs (id, slug, created_at, updated_at)
+		VALUES ('team-id', 'team', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+	sqlite
+		.prepare(`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+		VALUES ('team-id', ?, 'member', CURRENT_TIMESTAMP)`)
+		.run(userId)
+	const input = { db, personId: userId, claim: { mode: 'all' } as const }
+	await expect(resolveCallOrg(input)).resolves.toEqual({
+		code: 'org_required',
+		orgs: ['api-user', 'team'],
+	})
+	await expect(
+		resolveCallOrg({ ...input, explicitOrg: '@team' }),
+	).resolves.toMatchObject({
+		binding: { org: { id: 'team-id' }, role: 'member' },
+	})
+	sqlite.exec(
+		"UPDATE orgs SET require_dedicated_connection = 1 WHERE id = 'team-id'",
+	)
+	await expect(
+		resolveCallOrg({ ...input, pinnedSlug: 'team' }),
+	).resolves.toEqual({
+		code: 'org_requires_dedicated_connection',
+	})
+	await expect(resolveCallOrg(input)).resolves.toMatchObject({
+		binding: { org: { slug: 'api-user' } },
+	})
+	const single = {
+		...input,
+		claim: { mode: 'single', orgId: 'team-id' } as const,
+	}
+	await expect(resolveCallOrg(single)).resolves.toMatchObject({
+		binding: { org: { slug: 'team' } },
+	})
+	await expect(
+		resolveCallOrg({ ...single, explicitOrg: 'api-user' }),
+	).resolves.toEqual({ code: 'org_mismatch' })
+})
+
+test('Connected Agents includes eligible multi-org grants without revoking them globally', async () => {
+	const { db, env, sqlite, userId } = await createOpenApiTestHarness()
+	const ownerId = ownerIdFromStored(userId)
+	const grants = [
+		{
+			id: 'all',
+			clientId: 'client',
+			scope: [],
+			metadata: { orgAccess: { mode: 'all' } },
+		},
+		{
+			id: 'selected',
+			clientId: 'client',
+			scope: [],
+			metadata: {
+				orgAccess: { mode: 'selected', orgIds: [userId] },
+				orgAccessVersion: 0,
+			},
+		},
+	]
+	const helpers = {
+		listUserGrants: async () => ({ items: grants }),
+		revokeGrant: async () => {
+			throw new Error('Must not revoke a shared grant')
+		},
+	}
+	const options = { orgId: ownerId, orgSlug: 'api-user', env }
+	const before = await loadInboundMcpConnectionState(helpers, ownerId, options)
+	expect(before.agents).toMatchObject([
+		{ grantScopes: [{ mode: 'all' }, { mode: 'selected', count: 1 }] },
+	])
+	await expect(
+		revokeConnectedMcpAgent({
+			helpers,
+			userId: ownerId,
+			clientId: 'client',
+			orgId: ownerId,
+		}),
+	).resolves.toEqual({ error: 'not_found', clientRemains: true })
+	await db
+		.prepare(
+			'INSERT INTO oauth_org_access_lifecycle (person_id, org_id, at) VALUES (?, ?, CURRENT_TIMESTAMP)',
+		)
+		.bind(userId, userId)
+		.run()
+	const after = await loadInboundMcpConnectionState(helpers, ownerId, options)
+	expect(after.agents).toMatchObject([{ grantScopes: [{ mode: 'all' }] }])
+	sqlite
+		.prepare('UPDATE orgs SET require_dedicated_connection = 1 WHERE id = ?')
+		.run(userId)
+	const excluded = await loadInboundMcpConnectionState(
+		helpers,
+		ownerId,
+		options,
+	)
+	expect(excluded.agents).toEqual([])
+})

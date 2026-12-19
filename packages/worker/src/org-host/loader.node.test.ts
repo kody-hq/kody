@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { JsonAuthFailureRule } from '../integrations/auth-failure-detection-match.ts'
+import { OrgHostError } from './error.ts'
 import { proxyOrgHost } from './loader.ts'
 
 function createLoader() {
@@ -101,9 +102,9 @@ test('attributes RPC results without recording any request or response data', as
 		).authFailure,
 	).toBe(true)
 	const redactionInput = new Response(sensitive.body)
-	expect(await host.redact(redactionInput, [sensitive.secret])).toBe(
-		redactionInput,
-	)
+	const redacted = await host.redact(redactionInput, [sensitive.secret])
+	expect(redacted.status).toBe(200)
+	expect(await redacted.text()).toBe(sensitive.body)
 	expect(await host.serialize(response)).toBeNull()
 
 	expectPoints([
@@ -121,31 +122,144 @@ test('attributes RPC results without recording any request or response data', as
 		expect(payload).not.toContain(value)
 })
 
-test('reports Loader, RPC and identity failures without changing the error or crossing orgs', async () => {
+test('sanitizes Loader, RPC and identity failures without leaking private data or crossing orgs', async () => {
 	const { loader, get, identities, redact } = createLoader()
 	const { analytics, expectPoints } = captureAnalytics()
-	const error = new Error('Private exception data')
+	const nestedCause = new Error('NESTED_CAUSE_CANARY')
+	const error = new Error('Private exception data', { cause: nestedCause })
 	get.mockImplementationOnce(() => {
 		throw error
 	})
-	await expect(proxyOrgHost(loader, 'org-a', analytics)).rejects.toBe(error)
+	const loaderErr = await proxyOrgHost(loader, 'org-a', analytics)!.catch(
+		(e) => e,
+	)
+	expect(loaderErr).toBeInstanceOf(OrgHostError)
+	expect(loaderErr).toMatchObject({
+		stage: 'identity',
+		kind: 'loader_error',
+		message: 'Org host identity failed (loader_error).',
+	})
+	expect(loaderErr.cause).toBeUndefined()
+	expect(String(loaderErr)).not.toContain('Private exception data')
+	expect(String(loaderErr)).not.toContain('NESTED_CAUSE_CANARY')
+
 	const host = (await proxyOrgHost(loader, 'org-a', analytics))!
 	redact.mockImplementationOnce(() => {
 		throw error
 	})
-	await expect(host.redact(new Response(), [])).rejects.toBe(error)
+	const redactErr = await host.redact(new Response(), []).catch((e) => e)
+	expect(redactErr).toBeInstanceOf(OrgHostError)
+	expect(redactErr).toMatchObject({
+		stage: 'redact',
+		kind: 'rpc_error',
+		message: 'Org host redact failed (rpc_error).',
+	})
+	expect(redactErr.cause).toBeUndefined()
+
 	identities.set(get.mock.calls[1]![0], 'wrong-org')
 	const transfer = async () => {
 		const verifiedHost = (await proxyOrgHost(loader, 'org-a', analytics))!
 		return verifiedHost.redact(new Response('must not transfer'), ['private'])
 	}
-	await expect(transfer()).rejects.toThrow('Org host identity mismatch.')
+	await expect(transfer()).rejects.toMatchObject({
+		name: 'OrgHostError',
+		stage: 'identity',
+		kind: 'identity_mismatch',
+		message: 'Org host identity mismatch.',
+	})
 	expect(redact).toHaveBeenCalledOnce()
 	expectPoints([
 		['identity', 'infra_error', 'loader_error'],
 		['identity', 'ok', 'none'],
 		['redact', 'infra_error', 'rpc_error'],
 		['identity', 'infra_error', 'identity_mismatch'],
+	])
+})
+
+test('sanitizes non-Error throws and stream errors even when analytics is absent or throwing', async () => {
+	const { loader, redact } = createLoader()
+	const throwingAnalytics: AnalyticsEngineDataset = {
+		writeDataPoint: () => {
+			throw new Error('ANALYTICS_INTERNAL_CANARY')
+		},
+	}
+	for (const analytics of [undefined, throwingAnalytics]) {
+		const host = (await proxyOrgHost(loader, 'org-a', analytics))!
+		redact.mockImplementationOnce(() => {
+			throw 'RAW_STRING_THROW_CANARY'
+		})
+		const stringErr = await host.redact(new Response('ok'), []).catch((e) => e)
+		expect(stringErr).toBeInstanceOf(OrgHostError)
+		expect(stringErr).toMatchObject({ stage: 'redact', kind: 'rpc_error' })
+		expect(JSON.stringify(stringErr)).not.toContain('RAW_STRING_THROW_CANARY')
+		expect(stringErr.message).not.toContain('ANALYTICS_INTERNAL_CANARY')
+
+		redact.mockImplementationOnce(() => {
+			throw { detail: 'NON_ERROR_OBJECT_CANARY' }
+		})
+		const objErr = await host.redact(new Response('ok'), []).catch((e) => e)
+		expect(objErr).toBeInstanceOf(OrgHostError)
+		expect(objErr).toMatchObject({ stage: 'redact', kind: 'rpc_error' })
+		expect(objErr.cause).toBeUndefined()
+
+		// Stream read failure after RPC returns must also be sanitized.
+		const failingBody = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				controller.error(
+					new Error('POST_RPC_STREAM_CANARY', {
+						cause: new Error('POST_RPC_STREAM_CAUSE_CANARY'),
+					}),
+				)
+			},
+		})
+		const responseWithFailingStream = await host.redact(
+			new Response(failingBody),
+			[],
+		)
+		const streamErr = await responseWithFailingStream.text().catch((e) => e)
+		expect(streamErr).toBeInstanceOf(OrgHostError)
+		expect(streamErr).toMatchObject({ stage: 'redact', kind: 'rpc_error' })
+		expect(streamErr.cause).toBeUndefined()
+		expect(String(streamErr)).not.toContain('POST_RPC_STREAM_CANARY')
+		expect(String(streamErr)).not.toContain('POST_RPC_STREAM_CAUSE_CANARY')
+	}
+})
+
+test('records a late body failure separately from the completed RPC', async () => {
+	const { loader } = createLoader()
+	const { analytics, writeDataPoint } = captureAnalytics()
+	const host = (await proxyOrgHost(loader, 'org-a', analytics))!
+	const stream = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			controller.error(new Error('synthetic disconnect'))
+		},
+	})
+	const response = await host.redact(new Response(stream), [])
+	await expect(response.text()).rejects.toBeInstanceOf(OrgHostError)
+	expect(writeDataPoint.mock.calls.map(([point]) => point?.blobs)).toEqual([
+		['org_host', 'identity', 'ok', 'none'],
+		['org_host', 'redact', 'ok', 'none'],
+		['org_host_body', 'redact', 'infra_error', 'stream_error'],
+	])
+})
+
+test('cancelling while a response read is pending does not report an RPC failure', async () => {
+	const { loader } = createLoader()
+	const { analytics, expectPoints } = captureAnalytics()
+	const host = (await proxyOrgHost(loader, 'org-a', analytics))!
+	const cancel = vi.fn()
+	const response = await host.redact(
+		new Response(new ReadableStream<Uint8Array>({ cancel })),
+		[],
+	)
+	const reader = response.body!.getReader()
+	const pending = reader.read()
+	await reader.cancel()
+	await expect(pending).resolves.toMatchObject({ done: true })
+	expect(cancel).toHaveBeenCalledOnce()
+	expectPoints([
+		['identity', 'ok', 'none'],
+		['redact', 'ok', 'none'],
 	])
 })
 

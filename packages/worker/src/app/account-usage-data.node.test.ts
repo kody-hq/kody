@@ -204,7 +204,11 @@ test('loadAccountUsageData returns plan rows and authoritative UserMeter daily c
 	expect(baseline.row('concurrent_workflows')?.current).toBe(0)
 	expect(baseline.data?.computeOverage.creditsStatus).toBe('within_include')
 	expect(baseline.data?.computeOverage.creditWallet).toBe('none')
-	expect(baseline.data?.computeOverage.meters).toHaveLength(2)
+	expect(baseline.meterFor('customer_code_cpu_ms')).toMatchObject({
+		current: 0,
+		include: 20_000_000,
+		creditsStatus: 'within_include',
+	})
 
 	const bootstrapped = await loadUsage(
 		{
@@ -294,7 +298,7 @@ test('purchasable Pro with credits runs beyond your included amount on credits; 
 		plan: 'free',
 		stripePlan: 'pro',
 		creditsEligible: true,
-		uniqueWorkerDays: 400,
+		uniqueWorkerDays: 2_050,
 	}
 	const funded = await loadUsage({
 		...purchasablePro,
@@ -322,7 +326,7 @@ test('purchasable Pro with credits runs beyond your included amount on credits; 
 		fundedCredits?.eligible ? fundedCredits.debitMeters[0] : null,
 	).toMatchObject({
 		meter: 'unique_worker_days',
-		used: 400,
+		used: 2_050,
 		pastInclude: 50,
 		estCreditsMicroUsd: 50 * 4_000,
 	})

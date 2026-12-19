@@ -6,6 +6,14 @@ import { buildPlatformFeedbackEmailSubject } from '#worker/platform-feedback/ema
 import type { PlatformFeedbackOutcomeStatus } from '#worker/platform-feedback/types.ts'
 import { ERROR_AGENT_PROMPT_ATTR } from '#universal/error-agent-prompt.ts'
 import { buildBillingFailureAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
+import {
+	creditDebitRates,
+	formatEstimatedCreditMicroUsd,
+	formatMicroUsd,
+	microUsdPerCent,
+	type CreditDebitMeter,
+} from '#universal/credits.ts'
+import { isUnlimitedLimit } from '#universal/plans.ts'
 import { routes } from '#universal/routes.ts'
 import { formatCappedPercent } from '#universal/usage-presentation.ts'
 
@@ -267,6 +275,14 @@ const userEntitlementWarningKinds = ['approaching', 'reached'] as const
 export type UserEntitlementWarningKind =
 	(typeof userEntitlementWarningKinds)[number]
 
+export type UserEntitlementWarningInclude = {
+	unitLabel: string
+	resource: CreditDebitMeter
+} & (
+	| { creditWallet: 'empty'; adjustedStopLimit?: number }
+	| { creditWallet: 'funded'; balanceMicroUsd: number }
+)
+
 /** Unique execute workers resource id; drives the local-execute tip in this mail. */
 const executeUniqueWorkersPerDayResource = 'execute_unique_workers_per_day'
 
@@ -274,33 +290,118 @@ export function buildUserEntitlementWarningEmail(input: {
 	appBaseUrl: string
 	creditsUrl: string
 	usageUrl: string
+	settingsUrl: string
 	kind: UserEntitlementWarningKind
 	warnings: Array<{
 		label: string
 		current: number
 		limit: number
 		percentOfLimit: number
-		/** Entitlement resource id; required to gate the local-execute tip. */
 		resource?: string
 		whatCounts?: string
 		howToReduce?: string
-		include?: { unitLabel: string }
+		include?: UserEntitlementWarningInclude
 	}>
 }) {
-	const lines = input.warnings.map((warning) => {
-		const counts = [
+	const includes = input.warnings.flatMap((warning) =>
+		warning.include ? [{ ...warning, include: warning.include }] : [],
+	)
+	if (includes.length > 0) {
+		const reached = input.kind === 'reached'
+		const hasHardLimit = includes.length < input.warnings.length
+		const funded = includes.find(
+			(warning) => warning.include.creditWallet === 'funded',
+		)?.include
+		const stops = includes.some(
+			({ include }) =>
+				include.creditWallet === 'empty' && !hasUnlimitedComputeStop(include),
+		)
+		const [first, second] = includes
+		const meter =
+			first && !second
+				? first.include.resource === 'customer_code_cpu_ms'
+					? 'CPU time'
+					: first.include.unitLabel
+				: undefined
+		const includedUsage = meter ?? 'usage on multiple meters'
+		const subject = hasHardLimit
+			? `Kody usage and plan limits: ${reached ? '100%' : '80%'} used`
+			: reached
+				? funded
+					? meter
+						? `Now using prepaid credits for ${meter}`
+						: 'Monthly usage now draws from prepaid credits'
+					: `You've used your monthly included ${includedUsage}`
+				: meter
+					? `80% of monthly included ${meter} used`
+					: '80% of monthly includes used on multiple meters'
+		const status = reached ? 'used' : 'nearly used'
+		const allowance = hasHardLimit
+			? 'monthly includes and plan limits'
+			: 'monthly allowance'
+		const next = funded
+			? hasHardLimit
+				? 'prepaid credits cover monthly overages'
+				: 'runs can continue on prepaid credits'
+			: stops
+				? 'runs stop at the applicable limit without credits'
+				: undefined
+		const intro = `You've ${status} the ${allowance} below${next ? `; ${next}` : ''}.`
+		return renderTransactionalEmail({
+			appBaseUrl: input.appBaseUrl,
+			subject,
+			preheader: intro,
+			heading: subject,
+			textOmitsHeading: true,
+			body: [
+				intro,
+				...input.warnings.map((warning) =>
+					warning.include
+						? formatMonthlyWarning({ ...warning, include: warning.include })
+						: formatEntitlementWarningCount(warning),
+				),
+				...(funded?.creditWallet === 'funded'
+					? [
+							`Balance: ${funded.balanceMicroUsd < microUsdPerCent ? 'less than $0.01' : formatMicroUsd(funded.balanceMicroUsd)}`,
+						]
+					: []),
+			],
+			action:
+				funded || stops
+					? { label: 'View credits', url: input.creditsUrl }
+					: { label: 'View usage', url: input.usageUrl },
+			secondaryAction: {
+				label: 'How this works & tips',
+				url: new URL(
+					'/docs/platform-efficiency#usage-warnings',
+					input.appBaseUrl,
+				).toString(),
+			},
+			afterAction: [
+				{
+					kind: 'link',
+					label: 'Turn off usage warnings in Organization settings',
+					url: input.settingsUrl,
+				},
+			],
+		})
+	}
+
+	const copy = entitlementWarningCopy(input.kind)
+	const body = input.warnings.map((warning) =>
+		[
 			formatEntitlementWarningCount(warning),
 			warning.whatCounts,
 			warning.howToReduce,
-		].filter((part): part is string => Boolean(part && part.trim()))
-		return counts.join(' ')
-	})
-	const copy = entitlementWarningCopy(input.kind)
-	const includesExecuteQuota = input.warnings.some(
-		(warning) => warning.resource === executeUniqueWorkersPerDayResource,
+		]
+			.filter((part): part is string => Boolean(part && part.trim()))
+			.join(' '),
 	)
-	const body = [copy.intro, ...lines]
-	if (includesExecuteQuota) {
+	if (
+		input.warnings.some(
+			(warning) => warning.resource === executeUniqueWorkersPerDayResource,
+		)
+	) {
 		const localExecuteUrl = new URL(
 			'/docs/local-execute',
 			input.appBaseUrl,
@@ -314,7 +415,7 @@ export function buildUserEntitlementWarningEmail(input: {
 		subject: copy.subject,
 		preheader: copy.preheader,
 		heading: copy.heading,
-		body,
+		body: [copy.intro, ...body],
 		action: { label: 'Add credits', url: input.creditsUrl },
 		afterAction: [
 			`You can also see every limit on your usage page: ${input.usageUrl}`,
@@ -329,18 +430,42 @@ function formatEntitlementWarningCount(warning: {
 	current: number
 	limit: number
 	percentOfLimit: number
-	include?: { unitLabel: string }
 }) {
 	const current = warning.current.toLocaleString('en-US')
 	const limit = warning.limit.toLocaleString('en-US')
 	const percent = formatCappedPercent(warning.percentOfLimit)
-	if (!warning.include) {
-		return `${warning.label} — ${current} of ${limit} (${percent}).`
-	}
-	const counts = `${current} of ${limit} ${warning.include.unitLabel}`
-	return warning.percentOfLimit >= 1
-		? `${warning.label} — this month's include is used up (${counts}).`
-		: `${warning.label} — ${percent} of this month's include (${counts}).`
+	return `${warning.label}: ${current} of ${limit} (${percent}).`
+}
+
+function hasUnlimitedComputeStop(include: UserEntitlementWarningInclude) {
+	return (
+		include.creditWallet === 'empty' &&
+		include.adjustedStopLimit !== undefined &&
+		isUnlimitedLimit(include.adjustedStopLimit)
+	)
+}
+
+function formatMonthlyWarning(warning: {
+	current: number
+	limit: number
+	include: UserEntitlementWarningInclude
+}) {
+	const { include } = warning
+	const current = warning.current.toLocaleString('en-US')
+	const limit = warning.limit.toLocaleString('en-US')
+	const counts = `${include.resource === 'customer_code_cpu_ms' ? 'CPU time: ' : ''}${current} / ${limit} ${include.unitLabel}`
+	if (hasUnlimitedComputeStop(include)) return counts
+
+	const rate = creditDebitRates[include.resource]
+	const rateLabel =
+		rate.unitsPerPrice === 1
+			? `${formatEstimatedCreditMicroUsd(rate.priceMicroUsd)} each`
+			: rate.label
+	const adjusted =
+		include.creditWallet === 'empty' && include.adjustedStopLimit !== undefined
+			? `; stops at ${include.adjustedStopLimit.toLocaleString('en-US')} ${include.unitLabel} without credits`
+			: ''
+	return `${counts} (${rateLabel} from credits past the include${adjusted})`
 }
 
 function entitlementWarningCopy(kind: UserEntitlementWarningKind) {

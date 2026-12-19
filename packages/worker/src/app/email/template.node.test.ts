@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
+import { unlimitedLimit } from '#universal/plans.ts'
 import { emailFooterMark, emailHeaderLogo } from './brand-images.ts'
 import {
 	buildAdvocateReferralEmail,
@@ -15,12 +16,184 @@ import {
 	buildPlatformFeedbackOutcomeEmail,
 	buildSecondAgentEmail,
 	buildUserEntitlementWarningEmail,
+	type UserEntitlementWarningInclude,
 	buildUserErrorRateEmail,
 	buildVerificationEmail,
 	buildEmailDestinationVerificationEmail,
 	maskEmailAddressForNotice,
 } from './messages.ts'
 import { renderTransactionalEmail } from './template.ts'
+test.each([
+	['approaching', 1_600, '1,600', 0.8],
+	['reached', 2_150, '2,150', 1.075],
+] as const)(
+	'monthly usage email at the %s threshold',
+	(kind, current, formattedCurrent, percentOfLimit) => {
+		const input = {
+			appBaseUrl: 'https://kody.codes',
+			creditsUrl: 'https://kody.codes/account/usage#credits',
+			usageUrl: 'https://kody.codes/account/usage',
+			settingsUrl: 'https://kody.codes/org/settings',
+			kind,
+		}
+		const compute = {
+			label: 'Unique worker-days',
+			current,
+			limit: 2_000,
+			percentOfLimit,
+			whatCounts: 'Detailed definition',
+			howToReduce: 'Detailed advice',
+		}
+		const meter = {
+			resource: 'unique_worker_days',
+			unitLabel: 'unique worker-days',
+		} as const
+		const funded = {
+			...compute,
+			include: {
+				...meter,
+				creditWallet: 'funded',
+				balanceMicroUsd: kind === 'approaching' ? 9_999 : 903_940_000,
+			} satisfies UserEntitlementWarningInclude,
+		}
+		const fundedEmail = buildUserEntitlementWarningEmail({
+			...input,
+			warnings: [funded],
+		})
+		const approachingSubject = '80% of monthly included unique worker-days used'
+		const tipsUrl = 'https://kody.codes/docs/platform-efficiency#usage-warnings'
+		expect(fundedEmail.subject).toBe(
+			kind === 'reached'
+				? 'Now using prepaid credits for unique worker-days'
+				: approachingSubject,
+		)
+		for (const body of [fundedEmail.html, fundedEmail.text]) {
+			expect(body).toContain(
+				`${formattedCurrent} / 2,000 unique worker-days ($0.004 each from credits past the include)`,
+			)
+			expect(body).toContain('runs can continue on prepaid credits')
+			expect(body).toContain(
+				kind === 'reached' ? 'Balance: $903.94' : 'Balance: less than $0.01',
+			)
+			expect(body).not.toMatch(
+				/stops|Detailed definition|Detailed advice|covers an estimated/,
+			)
+		}
+		expect(fundedEmail.html).toContain('>How this works &amp; tips</a>')
+		expect(fundedEmail.html).toContain(`href="${tipsUrl}"`)
+		expect(fundedEmail.html).toContain(`href="${input.settingsUrl}"`)
+		expect(fundedEmail.text).toContain(`How this works & tips: ${tipsUrl}`)
+		expect(fundedEmail.text).toContain(
+			`Turn off usage warnings in Organization settings: ${input.settingsUrl}`,
+		)
+
+		const emptyEmail = buildUserEntitlementWarningEmail({
+			...input,
+			warnings: [{ ...compute, include: { ...meter, creditWallet: 'empty' } }],
+		})
+		expect(emptyEmail.subject).toBe(
+			kind === 'reached'
+				? "You've used your monthly included unique worker-days"
+				: approachingSubject,
+		)
+		for (const body of [emptyEmail.text, emptyEmail.html]) {
+			expect(body).toContain(
+				'runs stop at the applicable limit without credits',
+			)
+			expect(body).toContain('View credits')
+			expect(body).not.toContain('Balance:')
+		}
+
+		const adjustedEmail = buildUserEntitlementWarningEmail({
+			...input,
+			warnings: [
+				{
+					...compute,
+					include: {
+						...meter,
+						creditWallet: 'empty',
+						adjustedStopLimit: 3_000,
+					},
+				},
+			],
+		})
+		expect(adjustedEmail.text).toContain(
+			'stops at 3,000 unique worker-days without credits',
+		)
+
+		const unlimitedEmail = buildUserEntitlementWarningEmail({
+			...input,
+			warnings: [
+				{
+					...compute,
+					include: {
+						...meter,
+						creditWallet: 'empty',
+						adjustedStopLimit: unlimitedLimit,
+					},
+				},
+			],
+		})
+		expect(unlimitedEmail.subject).toBe(emptyEmail.subject)
+		for (const body of [unlimitedEmail.text, unlimitedEmail.html]) {
+			expect(body).toContain('/ 2,000 unique worker-days')
+			expect(body).toContain('View usage')
+			expect(body).not.toMatch(
+				/9,007,199,254,740,991|runs stop|view credits|prepaid credits/i,
+			)
+		}
+
+		const mixedEmail = buildUserEntitlementWarningEmail({
+			...input,
+			warnings: [
+				{
+					label: 'Execute quota',
+					current: Math.min(percentOfLimit, 1) * 100,
+					limit: 100,
+					percentOfLimit: Math.min(percentOfLimit, 1),
+				},
+				funded,
+			],
+		})
+		expect(mixedEmail.subject).toBe(
+			`Kody usage and plan limits: ${kind === 'reached' ? '100%' : '80%'} used`,
+		)
+		expect(mixedEmail.text).toContain('monthly includes and plan limits')
+		expect(mixedEmail.text).toContain('Execute quota')
+		expect(mixedEmail.text).toContain('prepaid credits cover monthly overages')
+	},
+)
+
+test.each([
+	['durable_object_rows_read', 'Rows read', 'rows read', 'rows read'],
+	['customer_code_cpu_ms', 'CPU time (ms)', 'CPU-ms', 'CPU time'],
+] as const)(
+	'monthly usage subjects name the single tripped meter: %s',
+	(resource, label, unitLabel, subjectMeter) => {
+		const email = buildUserEntitlementWarningEmail({
+			appBaseUrl: 'https://kody.codes',
+			creditsUrl: 'https://kody.codes/account/usage#credits',
+			usageUrl: 'https://kody.codes/account/usage',
+			settingsUrl: 'https://kody.codes/org/settings',
+			kind: 'reached',
+			warnings: [
+				{
+					label,
+					current: 1_000_000,
+					limit: 1_000_000,
+					percentOfLimit: 1,
+					include: {
+						resource,
+						unitLabel,
+						creditWallet: 'funded',
+						balanceMicroUsd: 10_000_000,
+					},
+				},
+			],
+		})
+		expect(email.subject).toBe(`Now using prepaid credits for ${subjectMeter}`)
+	},
+)
 
 test('transactional Markdown renders headings and links in HTML and plain text', () => {
 	const email = renderTransactionalEmail({
@@ -96,6 +269,7 @@ test('transactional emails escape untrusted content and put action URLs in both 
 		appBaseUrl: 'https://kody.codes',
 		creditsUrl: 'https://kody.codes/account/usage#credits',
 		usageUrl: 'https://kody.codes/account/usage',
+		settingsUrl: 'https://kody.codes/org/settings',
 		kind: 'approaching',
 		warnings: [
 			{
@@ -118,6 +292,7 @@ test('transactional emails escape untrusted content and put action URLs in both 
 		appBaseUrl: 'https://kody.codes',
 		creditsUrl: 'https://kody.codes/account/usage#credits',
 		usageUrl: 'https://kody.codes/account/usage',
+		settingsUrl: 'https://kody.codes/org/settings',
 		kind: 'reached',
 		warnings: [
 			{
@@ -137,6 +312,7 @@ test('transactional emails escape untrusted content and put action URLs in both 
 		appBaseUrl: 'https://kody.codes',
 		creditsUrl: 'https://kody.codes/account/usage#credits',
 		usageUrl: 'https://kody.codes/account/usage',
+		settingsUrl: 'https://kody.codes/org/settings',
 		kind: 'reached',
 		warnings: [
 			{

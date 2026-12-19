@@ -1627,7 +1627,7 @@ test('a durable publish run keeps a compact result and records its published com
 		expect.anything(),
 		durablePublishWorkflowCode,
 		expect.objectContaining({ expected_head: syntheticPublishCommit }),
-		expect.anything(),
+		expect.objectContaining({ platformCode: true }),
 	)
 	const finish = runRecordMocks.finishRunRecord.mock.calls.at(-1)?.[0]
 	expect(finish).toMatchObject({ status: 'success', result: expected })
@@ -1712,6 +1712,9 @@ test('a custom inline workflow that reuses the publish name keeps its own result
 			createInlineStep(),
 		),
 	).resolves.toEqual(custom)
+	expect(
+		invocationMocks.runModuleWithRegistry.mock.calls.at(-1)?.[4],
+	).not.toHaveProperty('platformCode', true)
 	expect(runRecordMocks.finishRunRecord.mock.calls.at(-1)?.[0]).toMatchObject({
 		status: 'success',
 		result: custom,

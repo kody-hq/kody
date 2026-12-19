@@ -18,12 +18,16 @@ test('estimateDynamicWorkerUsd multiplies unique days by the Cloudflare list pri
 test('toAdminDynamicWorkerCost truncates to a non-negative integer day count', () => {
 	expect(toAdminDynamicWorkerCost(12.9)).toEqual({
 		uniqueWorkerDays: 12,
+		customerCodeCpuMs: 0,
+		customerCodeCpuGrossUsd: 0,
 		estimatedGrossUsd: 0.024,
 		usdPerUniqueDay: 0.002,
 		includedPerAccountMonth: 1000,
 	})
 	expect(toAdminDynamicWorkerCost(12.9, 50)).toEqual({
 		uniqueWorkerDays: 12,
+		customerCodeCpuMs: 0,
+		customerCodeCpuGrossUsd: 0,
 		estimatedGrossUsd: 0.024,
 		usdPerUniqueDay: 0.002,
 		includedPerAccountMonth: 50,

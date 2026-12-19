@@ -83,6 +83,29 @@ test('package app spend reads only this package and the current UTC month', asyn
 		null,
 	)
 
+	for (const [day, units] of [
+		['2026-05-02', 24],
+		['2026-05-03', 1],
+	] as const) {
+		insert.run(
+			'org-a',
+			day,
+			'package-a',
+			'customer_code_cpu_ms',
+			units,
+			'now',
+			'visitor-a',
+		)
+	}
+	insert.run(
+		'org-a',
+		'2026-05-03',
+		'package-a',
+		'capability_proxy_cpu',
+		1_000_000,
+		'now',
+		null,
+	)
 	const result = await packageAppSpendGet({
 		db,
 		orgId: 'org-a',
@@ -92,12 +115,13 @@ test('package app spend reads only this package and the current UTC month', asyn
 
 	expect(result).toEqual({
 		month: '2026-05',
-		creditsMicroUsd: 10_000,
+		creditsMicroUsd: 10_001,
 		days: [
 			{
 				day: '2026-05-02',
 				creditsMicroUsd: 10_000,
 				meters: [
+					{ meter: 'customer_code_cpu_ms', units: 24, creditsMicroUsd: 0 },
 					{
 						meter: 'durable_object_rows_read',
 						units: 1_000_000,
@@ -108,6 +132,13 @@ test('package app spend reads only this package and the current UTC month', asyn
 						units: 2,
 						creditsMicroUsd: 8_000,
 					},
+				],
+			},
+			{
+				day: '2026-05-03',
+				creditsMicroUsd: 1,
+				meters: [
+					{ meter: 'customer_code_cpu_ms', units: 1, creditsMicroUsd: 1 },
 				],
 			},
 		],

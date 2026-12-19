@@ -80,8 +80,9 @@ function mockArtifactRepo(
 	})
 }
 
-function readIcon() {
+function readIcon(onGitFetch?: () => void) {
 	return readArtifactFileAtCommit({
+		onGitFetch,
 		env: {} as Env,
 		repoId: 'package-1',
 		commit: 'abc123',
@@ -144,8 +145,10 @@ test('reads binary artifact files from an exact pinned commit', async () => {
 			}),
 		)
 		.mockResolvedValueOnce(undefined)
-	await expect(readIcon()).resolves.toEqual(pngBytes)
+	const onGitFetch = vi.fn()
+	await expect(readIcon(onGitFetch)).resolves.toEqual(pngBytes)
 	expect(mocks.fetch).toHaveBeenCalledTimes(2)
+	expect(onGitFetch).toHaveBeenCalledTimes(2)
 })
 
 test('retries packfile corruption on readBlob after fetch and does not retry missing files (KODY-CLOUDFLARE-56)', async () => {
@@ -268,13 +271,16 @@ test('uses native pinned files for offload routing and icon probes without a Git
 		[Symbol.dispose]: vi.fn(),
 	}
 	mocks.resolveExistingArtifactSourceRepo.mockResolvedValueOnce({ objects })
+	const onGitFetch = vi.fn()
 	const file = await readFirstArtifactFileAtCommit({
+		onGitFetch,
 		env: {} as Env,
 		repoId: 'package-1',
 		commit: treeCommit,
 		filePaths: ['absent', 'icon.png', 'later'],
 	})
 	expect(file).toEqual({ path: 'icon.png', bytes: pngBytes })
+	expect(onGitFetch).not.toHaveBeenCalled()
 	expect(objects.readFile.mock.calls).toEqual([
 		[{ ref: treeCommit, path: 'absent' }],
 		[{ ref: treeCommit, path: 'icon.png' }],

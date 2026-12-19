@@ -5,7 +5,7 @@ import { userEntitlementApproachingThreshold } from '#worker/entitlements/user-e
 
 /**
  * One-time-per-month heads-up on a hosted execute response when the org
- * crosses 80% of its included monthly Worker compute. Complements the
+ * crosses 80% of its included monthly unique worker-days. Complements the
  * hourly 80% / 100% warning emails: agents see it where they spend units.
  */
 const computeIncludeHeadsUpKvKeyPrefix = 'execute-compute-include-heads-up:v1'
@@ -39,7 +39,7 @@ export function formatComputeIncludeHeadsUp(input: {
 			? 'Units beyond your included amount spend credits.'
 			: 'Past the include, new hosted workers stop until credits are added.'
 	return [
-		`Usage heads-up: this org has used ${formatCount(input.used)} of ${formatCount(input.include)} included Worker compute units this month (${Math.floor(percent * 100)}%).`,
+		`Usage heads-up: this org has used ${formatCount(input.used)} of ${formatCount(input.include)} included unique worker-days this month (${Math.floor(percent * 100)}%).`,
 		past,
 		'Runs on an execution context (your machine) use none; reusing the same code and passing params reuses its worker for the day.',
 		`See which packages and connections start the most workers: ${input.usageUrl}#where-it-went (or call usageByPackageGet).`,

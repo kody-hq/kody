@@ -1020,16 +1020,22 @@ export async function readPublishedSourceSnapshot(input: {
 	publishedCommit: string | null
 	maxBytes?: number
 	transferId?: string | null
+	/** A committed publication already read from D1, or null for a known miss. */
+	publication?: Awaited<
+		ReturnType<typeof readTransferArtifactPublicationWithClock>
+	>
 }) {
 	if (!input.publishedCommit) return null
 	const identity = { ...input, publishedCommit: input.publishedCommit }
 	const publication =
-		input.transferId !== null
-			? await readTransferArtifactPublicationWithClock(
-					input.env.APP_DB,
-					identity,
-				)
-			: null
+		input.publication !== undefined
+			? input.publication
+			: input.transferId !== null
+				? await readTransferArtifactPublicationWithClock(
+						input.env.APP_DB,
+						identity,
+					)
+				: null
 	const key = transferArtifactKey(
 		buildPublishedSourceSnapshotKvKey(identity),
 		input.transferId ?? publication?.transfer_id,

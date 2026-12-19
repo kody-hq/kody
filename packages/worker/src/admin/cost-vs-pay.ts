@@ -1,6 +1,6 @@
 /**
- * Operator cost vs list-pay estimates. Unique worker-days and stored Stripe
- * price ids only — no Stripe API and no per-user usage fan-out.
+ * Operator cost vs list-pay estimates. Worker days, hosted customer CPU and stored Stripe
+ * price ids — no Stripe API and no per-user usage fan-out.
  *
  * Risk is not "any unpaid usage." Free/gift/max/referral/manual-only count as
  * $0 paid, so pennies of Dynamic Worker usage used to look underwater. The
@@ -117,6 +117,7 @@ export function classifyAdminCostRisk(input: {
 
 export function toAdminCostVsPay(input: {
 	uniqueWorkerDays: number
+	customerCodeCpuMs?: number
 	stripePlan: string | null | undefined
 	stripePriceId: string | null | undefined
 	catalog: Map<string, StripePriceCatalogEntry>
@@ -133,6 +134,7 @@ export function toAdminCostVsPay(input: {
 	const cost = toAdminDynamicWorkerCost(
 		input.uniqueWorkerDays,
 		input.includedPerAccountMonth,
+		input.customerCodeCpuMs,
 	)
 	const paid = estimatePaidListMrrUsdCents(input)
 	const paidUsd = paid.cents / 100
@@ -159,6 +161,7 @@ export function toAdminCostVsPayConsumer(input: {
 	stableUserId: string
 	username: string
 	uniqueWorkerDays: number
+	customerCodeCpuMs?: number
 	stripePlan: string | null | undefined
 	stripePriceId: string | null | undefined
 	catalog: Map<string, StripePriceCatalogEntry>
@@ -170,6 +173,8 @@ export function toAdminCostVsPayConsumer(input: {
 		stableUserId: input.stableUserId,
 		username: input.username,
 		uniqueWorkerDays: costVsPay.uniqueWorkerDays,
+		customerCodeCpuMs: costVsPay.customerCodeCpuMs,
+		customerCodeCpuGrossUsd: costVsPay.customerCodeCpuGrossUsd,
 		estimatedGrossUsd: costVsPay.estimatedGrossUsd,
 		estimatedPaidUsdCents: costVsPay.estimatedPaidUsdCents,
 		estimatedMarginUsd: costVsPay.estimatedMarginUsd,

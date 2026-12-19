@@ -55,8 +55,10 @@ function createFleetDb(input: {
 	dynamicWorkerLeaders?: Array<{
 		stable_user_id: string
 		username: string
-		event_count: number
+		worker_days: number
+		cpu_ms: number
 	}>
+	customerCpuMs?: number
 	dynamicWorkerDays?: number
 	uniqueWorkerDaysByUser?: Record<string, number>
 	onDurationQueryBind?: (params: Array<unknown>) => void
@@ -84,8 +86,11 @@ function createFleetDb(input: {
 					return this
 				},
 				async first<T>() {
-					return has(dynamicWorkerDay, 'sum(event_count)')
-						? ({ unique_worker_days: input.dynamicWorkerDays ?? 0 } as T)
+					return has(dynamicWorkerDay, 'as unique_worker_days')
+						? ({
+								unique_worker_days: input.dynamicWorkerDays ?? 0,
+								cpu_ms: input.customerCpuMs ?? 0,
+							} as T)
 						: null
 				},
 				async all<T>() {
@@ -204,8 +209,14 @@ test('loadFleetUsageInsights returns bounded consumer rankings and pressure pane
 		],
 		activeUsers: [activeUser('user-a', 'alice', 'free', 50)],
 		dynamicWorkerDays: 150,
+		customerCpuMs: 2_000_000,
 		dynamicWorkerLeaders: [
-			{ stable_user_id: 'user-c', username: 'cara', event_count: 90 },
+			{
+				stable_user_id: 'user-c',
+				username: 'cara',
+				worker_days: 90,
+				cpu_ms: 2_000_000,
+			},
 		],
 		onEventCountQueryBind(params) {
 			eventCountBinds.push(params)
@@ -231,8 +242,10 @@ test('loadFleetUsageInsights returns bounded consumer rankings and pressure pane
 		},
 	])
 	expect(eventCountBinds.length).toBeGreaterThan(0)
-	expect(eventCountBinds[0]?.slice(1, 6)).toEqual([
+	expect(eventCountBinds[0]?.slice(1, 8)).toEqual([
+		'customer_code_cpu_ms',
 		'dynamic_worker_invoke',
+		'package_app_dispatch',
 		'dynamic_worker_cpu',
 		'durable_object_gb_seconds',
 		'durable_object_rows_read',
@@ -264,7 +277,9 @@ test('loadFleetUsageInsights returns bounded consumer rankings and pressure pane
 	])
 	expect(data.dynamicWorkerCost).toEqual({
 		uniqueWorkerDays: 150,
-		estimatedGrossUsd: 0.3,
+		customerCodeCpuMs: 2_000_000,
+		customerCodeCpuGrossUsd: 0.04,
+		estimatedGrossUsd: 0.3 + 0.04,
 		usdPerUniqueDay: 0.002,
 		includedPerAccountMonth: 1000,
 		topConsumers: [
@@ -272,9 +287,11 @@ test('loadFleetUsageInsights returns bounded consumer rankings and pressure pane
 				stableUserId: ownerIdFromStored('user-c'),
 				username: 'cara',
 				uniqueWorkerDays: 90,
-				estimatedGrossUsd: 0.18,
+				customerCodeCpuMs: 2_000_000,
+				customerCodeCpuGrossUsd: 0.04,
+				estimatedGrossUsd: 0.22,
 				estimatedPaidUsdCents: 0,
-				estimatedMarginUsd: -0.18,
+				estimatedMarginUsd: -0.22,
 				underwater: false,
 				paidSource: 'none',
 				risk: 'none',

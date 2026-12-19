@@ -30,12 +30,12 @@ const session: SessionInfo = {
 const sampleDebitMeters: AccountUsageCreditsWallet['debitMeters'] = [
 	{
 		meter: 'unique_worker_days',
-		label: 'Worker compute',
-		unitRateLabel: '$0.004 per worker-compute day',
-		include: 350,
-		used: 1_995,
+		label: 'Unique worker-days',
+		unitRateLabel: '$0.004 per unique worker-day',
+		include: 2_000,
+		used: 3_645,
 		pastInclude: 1_645,
-		percentOfInclude: 1_995 / 350,
+		percentOfInclude: 3_645 / 2_000,
 		estCreditsMicroUsd: 6_580_000,
 	},
 	{
@@ -48,17 +48,32 @@ const sampleDebitMeters: AccountUsageCreditsWallet['debitMeters'] = [
 		percentOfInclude: 1_200_000_000 / 5_000_000_000,
 		estCreditsMicroUsd: 0,
 	},
+	{
+		meter: 'customer_code_cpu_ms',
+		label: 'CPU time (ms)',
+		unitRateLabel: '$0.04 per million CPU-ms',
+		include: 50_000_000,
+		used: 1_000_000,
+		pastInclude: 0,
+		percentOfInclude: 0.02,
+		estCreditsMicroUsd: 0,
+	},
 ]
 
 const pastIncludeFunded = presentIncludedCompute({
 	plan: 'pro',
 	creditWallet: 'funded',
 	meters: [
-		{ resource: 'unique_worker_days', current: 1_995, include: 350 },
+		{ resource: 'unique_worker_days', current: 3_645, include: 2_000 },
 		{
 			resource: 'durable_object_rows_read',
 			current: 1_200_000_000,
 			include: 5_000_000_000,
+		},
+		{
+			resource: 'customer_code_cpu_ms',
+			current: 1_000_000,
+			include: 50_000_000,
 		},
 	],
 })
@@ -105,10 +120,17 @@ function wallet(
 				createdAt: '2026-09-20T10:00:00.000Z',
 			},
 			{
+				id: 'small-cpu-debit',
+				kind: 'debit',
+				amountMicroUsd: -1,
+				description: 'CPU time · 25 ms',
+				createdAt: '2026-09-21T11:00:00.000Z',
+			},
+			{
 				id: 'entry-2',
 				kind: 'debit',
 				amountMicroUsd: -6_580_000,
-				description: 'Worker compute (1,645)',
+				description: 'Unique worker-days (1,645)',
 				createdAt: '2026-09-21T10:00:00.000Z',
 			},
 		],
@@ -206,7 +228,7 @@ test('Pro Usage renders the wallet, rate card, and credit history while plan lim
 	)
 	const order = [
 		'Activity this month',
-		'Included compute',
+		'Monthly includes',
 		'data-page-section="Plan limits"',
 		'id="credits"',
 		'How far credits go',
@@ -237,8 +259,13 @@ test('Pro Usage renders the wallet, rate card, and credit history while plan lim
 			'data-credits-rate-card-stack',
 			'<table',
 			'@media (max-width: 640px)',
-			'$0.004 per worker-compute day',
+			'$0.004 per unique worker-day',
 			'$0.002 per million rows read',
+			'$0.04 per million CPU-ms',
+			'data-credits-debit-meter="customer_code_cpu_ms"',
+			'data-included-compute-meter="customer_code_cpu_ms"',
+			'1,000,000 of 50,000,000 CPU-ms included',
+			'Waiting for I/O, local execution',
 			'Monthly include',
 			'Used this period',
 			'Past include',
@@ -247,7 +274,9 @@ test('Pro Usage renders the wallet, rate card, and credit history while plan lim
 			'$6.58',
 			'+$25.00',
 			'−$6.58',
-			'Worker compute (1,645)',
+			'CPU time · 25 ms',
+			'−$0.000001',
+			'Unique worker-days (1,645)',
 			'Auto-refill',
 			'Balance at or below $5',
 		]),
@@ -262,12 +291,12 @@ test('rate card keeps sub-cent estimated credits visible', async () => {
 				debitMeters: [
 					{
 						meter: 'unique_worker_days',
-						label: 'Worker compute',
-						unitRateLabel: '$0.004 per worker-compute day',
-						include: 350,
-						used: 351,
+						label: 'Unique worker-days',
+						unitRateLabel: '$0.004 per unique worker-day',
+						include: 2_000,
+						used: 2_001,
 						pastInclude: 1,
-						percentOfInclude: 351 / 350,
+						percentOfInclude: 2_001 / 2_000,
 						estCreditsMicroUsd: 4_000,
 					},
 				],
@@ -454,7 +483,9 @@ test('credits alarm shows once, above the Credits section, linking into it', asy
 	const pastIncludeEmpty = presentIncludedCompute({
 		plan: 'pro',
 		creditWallet: 'empty',
-		meters: [{ resource: 'unique_worker_days', current: 400, include: 350 }],
+		meters: [
+			{ resource: 'unique_worker_days', current: 2_050, include: 2_000 },
+		],
 	})
 	const { html, text } = await renderUsagePage(
 		usage({

@@ -48,6 +48,8 @@ type AreaChartProps = {
 	/** One label per data point, oldest first. */
 	xLabels: Array<string>
 	ariaLabel: string
+	/** Format unnormalized ticks, data labels and tooltip values in the series' units. */
+	formatValue?: (value: number) => string
 	xAxisTitle?: string
 	yAxisTitle?: string
 	valueAxisRange?: [number, number]
@@ -73,6 +75,7 @@ export function AreaChart(props: AreaChartProps) {
 		series,
 		xLabels,
 		ariaLabel,
+		formatValue,
 		xAxisTitle,
 		yAxisTitle,
 		valueAxisRange,
@@ -323,7 +326,7 @@ export function AreaChart(props: AreaChartProps) {
 										fill: colors.text,
 										dy: -9,
 										fontSize: 11,
-										text: (row) => formatDataLabel(row.value),
+										text: (row) => (formatValue ?? formatDataLabel)(row.value),
 									},
 								),
 							),
@@ -364,7 +367,9 @@ export function AreaChart(props: AreaChartProps) {
 					axis: {
 						label: yAxisTitle,
 						ticks: {
-							format: normalized ? formatPercentShare : formatCompactNumber,
+							format: normalized
+								? formatPercentShare
+								: (formatValue ?? formatCompactNumber),
 						},
 					},
 				},
@@ -386,7 +391,7 @@ export function AreaChart(props: AreaChartProps) {
 											: 0,
 									) +
 									')'
-								: formatIntegerNumber(datum.value),
+								: (formatValue ?? formatIntegerNumber)(datum.value),
 						}),
 						points[0]?.datum.label,
 					),
@@ -395,6 +400,7 @@ export function AreaChart(props: AreaChartProps) {
 	}, [
 		series,
 		xLabels,
+		formatValue,
 		props.xTickEvery,
 		variant,
 		xAxisTitle,

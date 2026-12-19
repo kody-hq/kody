@@ -5,6 +5,7 @@ import {
 } from '#worker/api-tokens/service.ts'
 import { cliClientIdMetadataPath } from '#worker/cli-client-metadata.ts'
 import { handleOpenApiRequest } from '#worker/open-api/http-handler.ts'
+import type { OrgAccessClaim } from '#worker/orgs/oauth-grant.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { applyAllMigrations } from './apply-all-migrations.ts'
 import { createAuditTestDb } from './create-audit-db.ts'
@@ -29,6 +30,7 @@ export async function createOpenApiTestHarness(
 		emailVerified?: boolean
 		suspended?: boolean
 		oauthAccessToken?: string | null
+		oauthOrgAccess?: OrgAccessClaim
 		oauthAudience?: string | Array<string>
 		oauthClientId?: string
 		oauthExpiresAtUnix?: number
@@ -90,6 +92,13 @@ export async function createOpenApiTestHarness(
 									props: {
 										userId,
 										orgId: userId,
+										...(input.oauthOrgAccess
+											? {
+													orgAccess: input.oauthOrgAccess,
+													homeOrgId: userId,
+													orgAccessVersion: 0,
+												}
+											: {}),
 										email,
 										username: 'api-user',
 										displayName: 'API User',

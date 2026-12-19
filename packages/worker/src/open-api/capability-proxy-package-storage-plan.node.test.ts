@@ -1,3 +1,5 @@
+import type { ApiInvocationContext } from '#worker/open-api/context.ts'
+import { runCapabilityProxyCall } from '#worker/open-api/capability-proxy.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -92,6 +94,11 @@ function createDb(teamPlan: 'free' | 'pro') {
 function createEnv(db: D1Database) {
 	const writeLimits: Array<number> = []
 	const runner = {
+		sqlBatchWithinLimit: async () => ({
+			withinLimit: true,
+			result: [{ rows: [{ value: 1 }] }],
+			databaseBytes: 0,
+		}),
 		getEstimatedBytes: async () => ({ estimatedBytes: 0 }),
 		setValueWithinLimit: async (payload: { maxDatabaseBytes: number }) => {
 			writeLimits.push(payload.maxDatabaseBytes)
@@ -237,4 +244,62 @@ test('a member running a Free org package locally stays on the Free limit', asyn
 	await expect(result).rejects.toThrow(
 		/"free" plan allows at most 16777216 storage bytes/,
 	)
+})
+
+test('the capability proxy attributes SQL batch inspection CPU to the team org', async () => {
+	const { env } = createEnv(createDb('pro'))
+	const callerContext = memberInTeamOrg()
+	const request = requireMcpRequest(callerContext)
+	const binding = await signLocalExecutePackageBinding({
+		env,
+		packageId,
+		subject: { org: request.org.id, actor: request.actor?.userId ?? null },
+	})
+	const tail = { fetch: vi.fn() } as unknown as Fetcher
+	const DynamicWorkerUsageTail = vi.fn(() => tail)
+	const inspectBatchQueries = vi.fn(async () => [null])
+	const workers: Array<WorkerLoaderWorkerCode> = []
+	Object.assign(env, {
+		LOADER: {
+			get(_id: string, factory: () => WorkerLoaderWorkerCode) {
+				workers.push(factory())
+				return {
+					getEntrypoint: () => ({
+						identity: () => teamOrgId,
+						inspectBatchQueries,
+					}),
+				}
+			},
+		},
+	})
+	vi.stubGlobal('__KODY_ORG_HOST_SOURCE__', 'fixture')
+	try {
+		const ctx = {
+			env,
+			callerContext,
+			principal: { kind: 'mcp' },
+			loopbackExports: { DynamicWorkerUsageTail },
+		} as unknown as ApiInvocationContext
+		const response = await runCapabilityProxyCall({
+			ctx,
+			call: {
+				path: ['kody', 'packageStorageSqlBatch'],
+				args: [{ packageId: binding, statements: [{ query: 'SELECT 1' }] }],
+			},
+		})
+		expect(response.result).toEqual([{ rows: [{ value: 1 }] }])
+		expect(inspectBatchQueries).toHaveBeenCalledExactlyOnceWith(teamOrgId, [
+			'SELECT 1',
+		])
+		expect(DynamicWorkerUsageTail).toHaveBeenCalledExactlyOnceWith({
+			props: {
+				userId: teamOrgId,
+				workerId: 'org-host',
+				capabilityProxyOrgHost: { route: 'org_host' },
+			},
+		})
+		expect(workers[0]?.tails).toEqual([tail])
+	} finally {
+		vi.unstubAllGlobals()
+	}
 })

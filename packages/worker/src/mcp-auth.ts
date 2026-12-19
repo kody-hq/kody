@@ -1,3 +1,4 @@
+import { markMcpWorkload } from './usage/workload-trace.ts'
 import { acceptQuality } from '@kody-internal/shared/accept-header.ts'
 import {
 	guestClaimCapabilityName,
@@ -49,15 +50,21 @@ import {
 } from './mcp/sse-response-guard.ts'
 import { mcpOauthScopes } from '#worker/mcp-oauth-scopes.ts'
 import { mcpOAuthResourceUri } from '#worker/oauth-provider-options.ts'
-import { stampFirstMcpConnected } from '#worker/identity/activation-stamps.ts'
+import { recordFirstMcpConnection } from '#worker/identity/first-mcp-connection.ts'
 import { recordInboundMcpConnectionLastUsed } from '#worker/inbound-mcp-connection-last-used.ts'
 import { filePresenceClientForMcpName } from '#universal/file-presence-client.ts'
 import { readOrgSlugFromUrl } from '#universal/org-binding/url.ts'
-import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
-import { grantHasRetiredConnectionProfile } from '#worker/orgs/oauth-grant.ts'
+import {
+	grantHasRetiredConnectionProfile,
+	readOrgAccessClaim,
+} from '#worker/orgs/oauth-grant.ts'
+import { readEffectiveOrgAccess } from '#worker/orgs/oauth-org-access-lifecycle.ts'
+import {
+	callOrgErrorMessages,
+	resolveCallOrg,
+} from '#worker/orgs/resolve-call-org.ts'
 import { resolveOAuthGrantProfile } from '#worker/profiles/oauth-binding.ts'
-import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
 import {
 	allowReplicaReads,
@@ -648,13 +655,50 @@ export async function handleMcpRequest({
 		return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
 	}
 
-	const { orgBinding } = authContext
-	if (!orgBinding || grantHasRetiredConnectionProfile(grantProps)) {
+	let { orgBinding } = authContext
+	const stampedClaim = readOrgAccessClaim(grantProps)
+	if (!stampedClaim || grantHasRetiredConnectionProfile(grantProps)) {
 		evictMcpAuthCache(accessToken)
 		await recordRejection('denied', mcpUser.email)
 		return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
 	}
-	if (requestedOrgSlug && requestedOrgSlug !== orgBinding.org.slug) {
+	if (stampedClaim.mode !== 'single') {
+		const claim = await runOnD1Primary(() =>
+			readEffectiveOrgAccess(env.APP_DB, mcpUser.userId, grantProps),
+		)
+		if (!claim)
+			return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
+		const resolved = await runOnD1Primary(() =>
+			resolveCallOrg({
+				db: env.APP_DB,
+				personId: mcpUser.userId,
+				claim,
+				pinnedSlug: requestedOrgSlug,
+			}),
+		)
+		if ('code' in resolved) {
+			return withMcpCors(
+				request,
+				Response.json(
+					{
+						error: {
+							code: resolved.code,
+							message: callOrgErrorMessages[resolved.code],
+							...('orgs' in resolved
+								? { details: { orgs: resolved.orgs } }
+								: {}),
+						},
+					},
+					{ status: 400 },
+				),
+			)
+		}
+		orgBinding = resolved.binding
+	}
+	if (
+		!orgBinding ||
+		(requestedOrgSlug && requestedOrgSlug !== orgBinding.org.slug)
+	) {
 		await recordRejection('denied', mcpUser.email)
 		return withMcpCors(
 			request,
@@ -688,11 +732,13 @@ export async function handleMcpRequest({
 		executionOrigin: 'interactive',
 		user: mcpUser,
 		oauthClientId: tokenSummary.grant.clientId,
+		orgAccessMode: stampedClaim.mode,
 		clientKind: filePresenceClientForMcpName(classification.clientName),
 		orgBinding,
 		...profile,
 	})
 	context.props = toMcpCallerContextWire(callerContext)
+	markMcpWorkload(request, orgBinding.org.id, classification)
 	recordMcpProtocolEvent(env, {
 		lane: classification.lane,
 		method: classification.method,
@@ -714,23 +760,11 @@ export async function handleMcpRequest({
 	// Connection bookkeeping reads and writes the primary, so it never sends
 	// a read-only call on a replica back to the primary.
 	ctx.waitUntil(
-		runOnD1Primary(async () => {
-			const before = await env.APP_DB.prepare(
-				`SELECT first_mcp_connected_at FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-			)
-				.bind(brandPersonKeyedOwner(mcpUser.userId))
-				.first<{ first_mcp_connected_at: string | null }>()
-			await stampFirstMcpConnected(env.APP_DB, {
-				stableUserId: brandPersonKeyedOwner(mcpUser.userId),
-				clientName: classification.clientName || null,
-			})
-			if (!before?.first_mcp_connected_at) {
-				scheduleKitSubscriberSync({
-					env,
-					stableUserId: brandPersonKeyedOwner(mcpUser.userId),
-					email: mcpUser.email,
-				})
-			}
+		recordFirstMcpConnection({
+			env,
+			stableUserId: brandPersonKeyedOwner(mcpUser.userId),
+			email: mcpUser.email,
+			clientName: classification.clientName || null,
 		}).catch((error) => {
 			console.warn('mcp-first-connected-kit-sync-failed', error)
 		}),

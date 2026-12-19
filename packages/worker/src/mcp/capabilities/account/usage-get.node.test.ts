@@ -168,7 +168,7 @@ test('usageGet returns self-scoped entitlement snapshot', async () => {
 	const { result, resource } = await readUsage({ plan: 'pro', packageCount: 1 })
 	expect(result.plan).toBe('pro')
 	expect(resource('unique_worker_days')).toMatchObject({
-		label: 'Worker compute',
+		label: 'Unique worker-days',
 		group: 'monthly',
 		current: 0,
 		limit: 2_000,
@@ -203,13 +203,13 @@ test('usageGet reports legacy Standard ceilings for grandfathered accounts', asy
 	expect(resource('execute_unique_workers_per_day')?.week).toBeUndefined()
 })
 
-test('usageGet lists Free Worker compute as informational, never as a warning', async () => {
+test('usageGet lists Free Unique worker-days as informational, never as a warning', async () => {
 	const { result, resource } = await readUsage({
 		plan: 'free',
 		uniqueWorkerDays: 517,
 	})
 	expect(resource('unique_worker_days')).toMatchObject({
-		label: 'Worker compute',
+		label: 'Unique worker-days',
 		current: 517,
 		limit: 50,
 		howToReduce: expect.stringContaining(

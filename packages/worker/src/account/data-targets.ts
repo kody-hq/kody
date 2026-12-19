@@ -221,6 +221,11 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'user_id', table: 'mcp_tasks_revoked_grants' },
 	{ kind: 'user_id', table: 'cli_credential_bootstrap_codes' },
 	{ kind: 'user_id', table: 'oauth_device_authorizations' },
+	{
+		kind: 'user_columns',
+		table: 'oauth_org_access_lifecycle',
+		columns: ['person_id'],
+	},
 	{ kind: 'user_id', table: 'agent_registrations' },
 	{ kind: 'user_id', table: 'user_storage_buckets' },
 	{ kind: 'user_id', table: 'usage_rollups' },

@@ -6,11 +6,11 @@ const usageCreditsSectionHref = '#credits'
  * section) and the entitlement-warning emails so they tell one story:
  *
  * 1. Activity (code executions and runs) is the "how busy am I" signal.
- * 2. Worker compute and Rows read are a calm include: bars stop at 100% and
+ * 2. Monthly compute meters share a calm presentation: bars stop at 100% and
  *    past-include usage reads as dollars on credits, never a percentage.
  * 3. Alarms only fire when the wallet or access is actually at risk.
  *
- * Free never sees Worker compute as pressure: execute caps are its limit,
+ * Free never sees Unique worker-days as pressure: execute caps are its limit,
  * and past-include usage never charges or stops a Free account.
  */
 import {
@@ -21,7 +21,7 @@ import {
 import {
 	creditDebitCostMicroUsd,
 	creditLowBalanceCents,
-	formatEstimatedCreditMicroUsd,
+	formatLedgerMicroUsd,
 	formatMicroUsd,
 	microUsdPerCent,
 } from './credits.ts'
@@ -56,7 +56,7 @@ export type AccountActivity = {
 
 /** Packages and triggers nudge shown next to activity and included compute. */
 export const warmWorkNudge =
-	'Packages and triggers keep work warm and reuse the same worker, so the same useful work uses fewer Worker compute days than one-off runs.'
+	'Packages and triggers keep work warm and reuse the same worker, so the same useful work uses fewer unique worker-days than one-off runs.'
 
 export function toAccountActivity(input: {
 	month: string
@@ -93,7 +93,7 @@ export function formatCappedPercent(ratio: number | null): string {
  */
 export function formatOnCreditsMicroUsd(microUsd: number): string {
 	if (!Number.isFinite(microUsd) || Math.abs(microUsd) < 1_000_000) {
-		return formatEstimatedCreditMicroUsd(microUsd)
+		return formatLedgerMicroUsd(microUsd)
 	}
 	const dollars = (microUsd / 1_000_000).toLocaleString('en-US', {
 		minimumFractionDigits: 2,
@@ -406,11 +406,10 @@ export function resolveCreditsAlarm(input: {
 }
 
 /**
- * Monthly Worker compute / Rows read only warrants a customer warning (email
- * or usage-page warning row) when crossing the include would stop runs: an
- * empty purchasable-Pro wallet. Funded wallets keep running on credits (low
- * balance and auto-refill cap have their own emails); Free and other
- * wallet-less plans are never charged or stopped by these meters.
+ * Whether reaching a monthly compute include risks stopping runs.
+ * Funded wallets keep running on credits. Plans without a wallet are
+ * never charged or stopped by these meters. Threshold emails use their
+ * own checks for all wallet holders.
  */
 export function computeIncludeWarningPutsAccessAtRisk(
 	creditWallet: CreditWalletState,

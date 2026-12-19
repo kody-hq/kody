@@ -10,6 +10,7 @@ import type { CredentialCallMap } from '#worker/credentials/credential-call-map.
 import type { ExecutionContextRunPackages } from '#worker/execution-contexts/run-packages.ts'
 import type { AutomationInternalHandler } from '#worker/execution-contexts/automation-settings.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
+import type { OrgAccessClaim } from '#worker/orgs/oauth-grant.ts'
 
 /**
  * Who is calling the Open API.
@@ -26,6 +27,8 @@ export type ApiPrincipal =
 	| { kind: 'mcp' }
 	| {
 			kind: 'mcp-oauth'
+			orgAccess?: OrgAccessClaim
+			profileId?: string | null
 			/** Access-token expiry as Unix seconds (OAuth provider). */
 			expiresAtUnix: number
 			/** OIDC grant scopes (`openid` / `profile` / `email`), not API scopes. */

@@ -655,7 +655,7 @@ declare module "kody:runtime" {
         day: string;
         creditsMicroUsd: number;
         meters: Array<{
-          meter: "unique_worker_days" | "durable_object_rows_read";
+          meter: "unique_worker_days" | "durable_object_rows_read" | "customer_code_cpu_ms";
           units: number;
           creditsMicroUsd: number;
         }>;
