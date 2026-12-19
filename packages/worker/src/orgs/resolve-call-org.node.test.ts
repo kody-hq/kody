@@ -81,6 +81,16 @@ test('MCP discovery stays workspace-neutral and calls resolve without a personal
 			},
 		},
 	})
+	const eventsList = { jsonrpc: '2.0', id: 3, method: 'events/list' }
+	await expect(
+		mcpWorkspaceRejection(env, caller, eventsList),
+	).resolves.toMatchObject({ status: 400 })
+	await expect(
+		mcpWorkspaceRejection(env, caller, {
+			...eventsList,
+			params: { org: 'team' },
+		}),
+	).resolves.toBeNull()
 	await expect(
 		resolveMcpCallWorkspace(env, caller, '@team'),
 	).resolves.toMatchObject({

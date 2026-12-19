@@ -129,15 +129,11 @@ export async function mcpWorkspaceRejection(
 	body: unknown,
 	isAccountLevelOperation?: (operationId: string) => Promise<boolean>,
 ) {
-	if (
-		!caller.orgRouting ||
-		!isRecord(body) ||
-		!isRecord(body['params']) ||
-		body['id'] === undefined
-	)
+	if (!caller.orgRouting || !isRecord(body) || body['id'] === undefined)
 		return null
-	const params = body['params']
+	const params = isRecord(body['params']) ? body['params'] : {}
 	if (
+		body['method'] === 'events/list' ||
 		body['method'] === 'events/subscribe' ||
 		body['method'] === 'events/unsubscribe'
 	) {

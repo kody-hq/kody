@@ -33,7 +33,10 @@ import {
 } from './unsubscribe.ts'
 
 const mcpEventsListParamsSchema = z
-	.looseObject({ cursor: z.string().nullable().optional() })
+	.looseObject({
+		cursor: z.string().nullable().optional(),
+		org: mcpWorkspaceField,
+	})
 	.optional()
 
 const mcpEventsListResultSchema = z.object({
@@ -102,11 +105,22 @@ export async function registerMcpEvents(input: {
 	input.server.server.setRequestHandler(
 		mcpEventsListMethod,
 		{ params: mcpEventsListParamsSchema, result: mcpEventsListResultSchema },
-		async () => {
+		async (params) => {
 			await recordExposure()
+			let callerContext: McpCallerContext
+			try {
+				callerContext = await resolveMcpCallWorkspace(
+					input.env,
+					input.callerContext,
+					params?.org,
+				)
+			} catch (error) {
+				if (!(error instanceof ApiError)) throw error
+				throw new ProtocolError(-32602, error.message, error.toBody().error)
+			}
 			const sources = await listMcpEventSources({
 				env: input.env,
-				callerContext: input.callerContext,
+				callerContext,
 			})
 			return {
 				events: [...sources.values()].map(({ definition }) => ({
