@@ -35,13 +35,13 @@ it.
 
 ### Usage warnings
 
-Billing contacts on plans with a prepaid credit wallet get emails at 80% and
-100% of the monthly Worker compute and Rows read includes, even when the wallet
-is funded. With credits available, usage past the include draws from the shared
-balance and runs can continue. The 100% email estimates how much additional
-usage the balance covers at each listed meter's rate. With no credits, runs past
-the include stop until credits are added. Plans without a wallet do not get
-monthly compute include emails.
+Billing contacts get emails at 80% and 100% of each monthly include for Worker
+compute, rows read and CPU time, even when the wallet is funded. With credits
+available, usage past the include draws from the shared balance and runs can
+continue. The 100% email estimates how much additional usage the balance covers
+at each listed meter's rate. With no credits, runs past the include stop until
+credits are added. Plans without a wallet do not get monthly compute include
+emails.
 
 The 80% and 100% usage emails and the execute heads-up are on by default. An
 Owner can turn all of them off for an org (personal or team) in **Organization

@@ -839,7 +839,8 @@ export async function listUsersForEntitlementWarningSweep(
 				)
 				.bind(currentMonth, userEntitlementWarningComputeSweepLimit)
 				.all<WarningCandidate>(),
-			// Filter before ranking. A funded org cannot get an include warning.
+			// Both funded and empty wallets get monthly include warnings.
+			// Exclude opt-outs and orgs without credit eligibility before ranking.
 			// Rotate the first rank by a page per hour so a full page of teams
 			// still above the threshold cannot hide the next team indefinitely.
 			// Recheck the effective plan, wallet and overrides before sending.
@@ -849,14 +850,12 @@ export async function listUsersForEntitlementWarningSweep(
 				 FROM usage_rollups r
 				 INNER JOIN orgs o ON o.id = r.user_id
 					AND o.deleting_at IS NULL${andLiveDeletedAtSql('o')}
-				 LEFT JOIN credit_wallets w ON w.user_id = o.id
 				 LEFT JOIN users u ON u.personal_org_id = o.id
 					OR (u.stable_user_id = o.id AND NULLIF(TRIM(u.personal_org_id), '') IS NULL)
 				 WHERE r.month = ? AND r.metric = 'customer_code_cpu_ms'
 					AND r.total_cpu_ms >= ?
 					AND o.usage_warnings_enabled = 1
 					AND (o.stripe_credits_eligible = 1 OR o.admin_credits_eligible = 1)
-					AND COALESCE(w.balance_micro_usd, 0) <= 0
 					AND (u.stable_user_id IS NULL OR (
 						u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
 						AND u.email_verified_at IS NOT NULL

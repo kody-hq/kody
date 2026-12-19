@@ -632,6 +632,7 @@ test('funded Pro receives both compute thresholds and wallet exhaustion does not
 	const env = (
 		days: number,
 		rows: number,
+		cpuMs: number,
 		creditBalanceMicroUsd = 20_000_000,
 	) =>
 		createEnv({
@@ -641,17 +642,18 @@ test('funded Pro receives both compute thresholds and wallet exhaustion does not
 			rollups: [
 				{ metric: 'dynamic_worker_day', event_count: days },
 				{ metric: 'durable_object_rows_read', event_count: rows },
+				{ metric: 'customer_code_cpu_ms', event_count: 1, total_cpu_ms: cpuMs },
 			],
 		})
-	const approaching = env(280, 4_000_000_000)
-	const reached = env(350, 5_000_000_000)
-	expect(await sendAt(env(279, 3_999_999_999), '2026-07-25T11:00:00Z')).toEqual(
-		{
-			status: 'no_warnings',
-		},
-	)
+	const approaching = env(280, 4_000_000_000, 40_000_000)
+	const reached = env(350, 5_000_000_000, 50_000_000)
+	expect(
+		await sendAt(env(279, 3_999_999_999, 39_999_999), '2026-07-25T11:00:00Z'),
+	).toEqual({
+		status: 'no_warnings',
+	})
 	const approachingAt = '2026-07-25T12:00:00Z'
-	expect(await sendAt(approaching, approachingAt)).toEqual(notified(1, 2))
+	expect(await sendAt(approaching, approachingAt)).toEqual(notified(1, 3))
 	expect(sendCloudflareEmail.mock.calls[0]?.[1]).toMatchObject({
 		subject: "You've reached 80% of monthly included compute",
 		text: expect.stringContaining(
@@ -662,7 +664,7 @@ test('funded Pro receives both compute thresholds and wallet exhaustion does not
 		status: 'no_warnings',
 	})
 	const reachedAt = '2026-07-25T14:00:00Z'
-	expect(await sendAt(reached, reachedAt)).toEqual(notified(1, 2))
+	expect(await sendAt(reached, reachedAt)).toEqual(notified(1, 3))
 	const email = sendCloudflareEmail.mock.calls[0]?.[1]
 	expect(email?.subject).toBe("You've reached 100% of monthly included compute")
 	expect(email?.text).toContain(
@@ -671,9 +673,14 @@ test('funded Pro receives both compute thresholds and wallet exhaustion does not
 	expect(email?.text).toContain(
 		'($20.00) covers an estimated 10,000,000,000 additional rows read',
 	)
+	expect(email?.text).toContain('$0.04 per million CPU-ms')
+	expect(email?.text).toContain(
+		'($20.00) covers an estimated 500,000,000 additional CPU-ms',
+	)
 	for (const resource of [
 		'unique_worker_days',
 		'durable_object_rows_read',
+		'customer_code_cpu_ms',
 	] as const) {
 		for (const kind of ['approaching', 'reached'] as const) {
 			const key = userEntitlementWarningKvKey({
@@ -692,7 +699,7 @@ test('funded Pro receives both compute thresholds and wallet exhaustion does not
 	]) {
 		expect(
 			await sendAt(
-				env(360, 5_000_000_001, balance),
+				env(360, 5_000_000_001, 50_000_001, balance),
 				`2026-07-25T${hour}:00:00Z`,
 			),
 		).toEqual({

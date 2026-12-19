@@ -578,11 +578,12 @@ test('CPU warnings select each billing org, including teams with the same owner'
 	}
 })
 
-test('funded, ineligible and opted-out orgs cannot crowd empty wallets out of CPU warnings', async () => {
+test('CPU warnings rotate across both funded and empty wallets, excluding opt-outs and ineligible orgs', async () => {
 	await ensureCreditWalletTestSchema(env.APP_DB)
 	await ensureSecretBucketsTestSchema(env.APP_DB)
 	// The first 40 have credits. The next two have no wallet eligibility or
-	// have opted out. The last 42 need more than one page of checks.
+	// have opted out. The last 42 have no credits. All 82 eligible orgs
+	// should get a check in three hourly pages, regardless of balance.
 	const teams = `WITH RECURSIVE ids(n) AS (
 		VALUES(1) UNION ALL SELECT n + 1 FROM ids WHERE n < 84
 	), teams AS (SELECT n, 'cpu-page-' || n AS id FROM ids)`
@@ -604,16 +605,19 @@ test('funded, ineligible and opted-out orgs cannot crowd empty wallets out of CP
 		).bind(month),
 	])
 	const seen = new Set<string>()
-	for (const time of [now, new Date(now.getTime() + 3_600_000)]) {
+	for (const hour of [0, 1, 2]) {
 		const candidates = await listUsersForEntitlementWarningSweep(
 			env.APP_DB,
-			time,
+			new Date(now.getTime() + hour * 3_600_000),
 		)
 		expect(candidates).toHaveLength(40)
 		for (const { org_id } of candidates) seen.add(org_id)
 	}
 	expect(seen).toEqual(
-		new Set(Array.from({ length: 42 }, (_, i) => `cpu-page-${i + 43}`)),
+		new Set([
+			...Array.from({ length: 40 }, (_, i) => `cpu-page-${i + 1}`),
+			...Array.from({ length: 42 }, (_, i) => `cpu-page-${i + 43}`),
+		]),
 	)
 })
 

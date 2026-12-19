@@ -377,9 +377,9 @@ and `/account/credits` redirect to the personal org. The hourly lane:
   30-day refreshed TTL). The execute claim that lands on 80% or 100% mails
   immediately (`sendEntitlementWarningNow`) and writes the same claim.
   Organization owners can turn off usage warnings in Organization settings.
-- keeps all 100 regular checks and rotates through up to 40 more wallets
-  near the CPU include. These additional checks read only monthly compute. An
-  org on both lists gets one check.
+- keeps all 100 regular checks and rotates through up to 40 more wallets near
+  the CPU include. These additional checks read only monthly compute. An org on
+  both lists gets one check.
 - emits `fleet.entitlement.crossed` to admin packages (KV
   `fleet-entitlement-crossing:v1`) scored on the effective plan, except
   `email_receives_per_day`, which uses the base plan like inbound enforcement.
