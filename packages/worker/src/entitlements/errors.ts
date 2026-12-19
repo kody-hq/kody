@@ -514,7 +514,11 @@ function buildComputeOverageLimitMessage(
 export function parseComputeOverageLimitMessage(
 	message: string,
 ): ComputeOverageLimitErrorDetails | null {
-	const names = (
+	const names: Array<{
+		resource: ComputeOverageWarningResource
+		label: string
+		unit: string
+	}> = (
 		Object.keys(
 			computeOverageWarningResourceLabels,
 		) as Array<ComputeOverageWarningResource>
