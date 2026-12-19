@@ -59,6 +59,15 @@ const mockModule = vi.hoisted(() => ({
 		vi.fn<typeof artifactFile.readArtifactFileAtCommit>(),
 	readArtifactTreeAtCommit:
 		vi.fn<typeof artifactFile.readArtifactTreeAtCommit>(),
+	readNativeArtifactFilesViewAtCommit: vi.fn<
+		typeof artifactFile.readNativeArtifactFilesViewAtCommit
+	>(async () => ({ kind: 'unavailable' as const })),
+	readNativeArtifactRawFileAtCommit: vi.fn<
+		typeof artifactFile.readNativeArtifactRawFileAtCommit
+	>(async () => ({ kind: 'unavailable' as const })),
+	readNativeArtifactRootReadmeAtCommit: vi.fn<
+		typeof artifactFile.readNativeArtifactRootReadmeAtCommit
+	>(async () => ({ kind: 'unavailable' as const })),
 	getUserSocialRowByUsername:
 		vi.fn<typeof profileRepo.getUserSocialRowByUsername>(),
 	getSavedPackageById: vi.fn<typeof packageRegistryRepo.getSavedPackageById>(),
@@ -153,6 +162,17 @@ vi.mock('#worker/repo/artifact-file.ts', () => ({
 	readArtifactTreeAtCommit: (
 		...args: Parameters<typeof artifactFile.readArtifactTreeAtCommit>
 	) => mockModule.readArtifactTreeAtCommit(...args),
+	readNativeArtifactFilesViewAtCommit: (
+		...args: Parameters<typeof artifactFile.readNativeArtifactFilesViewAtCommit>
+	) => mockModule.readNativeArtifactFilesViewAtCommit(...args),
+	readNativeArtifactRawFileAtCommit: (
+		...args: Parameters<typeof artifactFile.readNativeArtifactRawFileAtCommit>
+	) => mockModule.readNativeArtifactRawFileAtCommit(...args),
+	readNativeArtifactRootReadmeAtCommit: (
+		...args: Parameters<
+			typeof artifactFile.readNativeArtifactRootReadmeAtCommit
+		>
+	) => mockModule.readNativeArtifactRootReadmeAtCommit(...args),
 }))
 
 const {
@@ -1179,4 +1199,274 @@ test('files above the raw size cap get no Raw link', async () => {
 			ref: 'main',
 		}),
 	).toMatchObject({ kind: 'file', rawHref: null })
+})
+
+test('plain repo UI, raw, and root README use native pinned reads without full-tree Git fallback', async () => {
+	const fullCommit = 'c'.repeat(40)
+	publishPlainRepo({
+		headCommit: fullCommit,
+		isPrivate: true,
+		viewerIsOwner: true,
+	})
+	mockModule.readPublishedSourceSnapshot.mockResolvedValue(null)
+	mockModule.readArtifactSourceSnapshot.mockResolvedValue(null)
+	mockModule.readArtifactTreeAtCommit.mockClear()
+	mockModule.readArtifactFileAtCommit.mockClear()
+	mockModule.readNativeArtifactFilesViewAtCommit.mockResolvedValueOnce({
+		kind: 'ok',
+		view: {
+			paths: ['README.md', 'src/app.ts'],
+			selectedPath: 'src/app.ts',
+			kind: 'file',
+			content: 'export const x = 1\n',
+			contentPath: 'src/app.ts',
+			contentKind: 'code',
+			language: 'ts',
+			contentByteLength: 19,
+			children: [],
+		},
+	})
+	mockModule.readNativeArtifactRawFileAtCommit.mockResolvedValueOnce({
+		kind: 'ok',
+		bytes: pngBytes,
+	})
+	mockModule.readNativeArtifactRootReadmeAtCommit.mockResolvedValueOnce({
+		kind: 'ok',
+		content: '# Native README',
+	})
+
+	// UI file view via abbreviated SHA matching HEAD (expanded to full 40-char SHA)
+	const ui = await loadAccessiblePackageFilesData({
+		env,
+		request: new Request(
+			`https://example.com/@kentcdodds/notes/tree/${fullCommit.slice(0, 7)}/src/app.ts`,
+		),
+		username: 'kentcdodds',
+		kodyId: 'notes',
+		selectedPath: 'src/app.ts',
+		ref: fullCommit.slice(0, 7),
+		includeRepoActions: false,
+	})
+	expect(ui).toMatchObject({
+		ok: true,
+		viewedCommit: fullCommit,
+		selectedPath: 'src/app.ts',
+		content: 'export const x = 1\n',
+		isPrivate: true,
+	})
+
+	// Raw file via HEAD alias
+	const raw = await loadAccessiblePackageFileRaw({
+		env,
+		request: new Request(
+			'https://example.com/@kentcdodds/notes/raw/HEAD/logo.png',
+		),
+		username: 'kentcdodds',
+		kodyId: 'notes',
+		selectedPath: 'logo.png',
+		ref: 'HEAD',
+	})
+	expect(raw).toMatchObject({
+		kind: 'ok',
+		bytes: pngBytes,
+		contentType: 'image/png',
+		disposition: 'inline',
+		filename: 'logo.png',
+		isPrivate: true,
+	})
+
+	// Root README for plain repo (no published_commit)
+	const readme = await loadOwnerPackageReadme({
+		env,
+		request: new Request('https://example.com/@kentcdodds/notes'),
+		userId: ownerIdFromStored('owner-1'),
+		sourceId: 'src-plain-1',
+	})
+	expect(readme).toEqual({ content: '# Native README', commit: fullCommit })
+
+	expect(mockModule.readArtifactTreeAtCommit).not.toHaveBeenCalled()
+	expect(mockModule.readArtifactFileAtCommit).not.toHaveBeenCalled()
+})
+
+test('only an explicit workspace preview skips collecting the other paths on a plain repo', async () => {
+	const commit = 'e'.repeat(40)
+	publishPlainRepo({ headCommit: commit })
+	mockModule.readArtifactSourceSnapshot.mockResolvedValue(null)
+	const native = mockModule.readNativeArtifactFilesViewAtCommit
+	native.mockClear()
+	mockModule.readArtifactTreeAtCommit.mockClear()
+	const target = {
+		env,
+		username: 'kentcdodds',
+		kodyId: 'notes',
+		selectedPath: 'guide.txt',
+		includeRepoActions: false,
+	}
+	for (const filePreviewOnly of [true, undefined]) {
+		native.mockResolvedValueOnce({
+			kind: 'ok',
+			view: {
+				paths: filePreviewOnly ? ['guide.txt'] : ['README.md', 'guide.txt'],
+				selectedPath: 'guide.txt',
+				kind: 'file',
+				content: 'Guide',
+				contentPath: 'guide.txt',
+				contentKind: 'text',
+				language: 'plaintext',
+				contentByteLength: 5,
+				children: [],
+			},
+		})
+		const page = await loadAccessiblePackageFilesData({
+			...target,
+			request: new Request(
+				'https://example.com/@kentcdodds/notes/tree/main/guide.txt',
+			),
+			...(filePreviewOnly ? { filePreviewOnly: true } : {}),
+		})
+		expect(native.mock.lastCall?.[0].filePreviewOnly).toBe(filePreviewOnly)
+		expect(page).toMatchObject({
+			content: 'Guide',
+			viewedCommit: commit,
+			rawHref: expect.stringContaining('/raw/main/guide.txt'),
+		})
+		expect(page?.paths).toEqual(
+			filePreviewOnly ? ['guide.txt'] : ['README.md', 'guide.txt'],
+		)
+	}
+	expect(native).toHaveBeenCalledTimes(2)
+	expect(mockModule.readArtifactTreeAtCommit).not.toHaveBeenCalled()
+})
+
+test('plain repo native path preserves snapshot precedence and does not fall back to Git on definitive miss, 413, or native failure', async () => {
+	const fullCommit = 'd'.repeat(40)
+	publishPlainRepo({ headCommit: fullCommit })
+	mockModule.readNativeArtifactFilesViewAtCommit.mockClear()
+	mockModule.readNativeArtifactRawFileAtCommit.mockClear()
+	mockModule.readArtifactTreeAtCommit.mockClear()
+
+	// Snapshot precedence: KV snapshot wins without calling native readers
+	const fromSnapshot = await loadAccessiblePackageFilesData({
+		env,
+		request: new Request('https://example.com/@kentcdodds/notes/tree/main'),
+		username: 'kentcdodds',
+		kodyId: 'notes',
+		selectedPath: '',
+		ref: 'main',
+		includeRepoActions: false,
+	})
+	expect(fromSnapshot?.paths).toContain('README.md')
+	expect(mockModule.readNativeArtifactFilesViewAtCommit).not.toHaveBeenCalled()
+
+	// Snapshot miss + definitive native miss -> no full-clone fallback
+	mockModule.readPublishedSourceSnapshot.mockResolvedValue(null)
+	mockModule.readArtifactSourceSnapshot.mockResolvedValue(null)
+	mockModule.readNativeArtifactRawFileAtCommit.mockResolvedValueOnce({
+		kind: 'not-found',
+	})
+	await expect(
+		loadAccessiblePackageFileRaw({
+			env,
+			request: new Request(
+				'https://example.com/@kentcdodds/notes/raw/main/absent.txt',
+			),
+			username: 'kentcdodds',
+			kodyId: 'notes',
+			selectedPath: 'absent.txt',
+			ref: 'main',
+		}),
+	).resolves.toEqual({ kind: 'not-found' })
+
+	// Snapshot miss + 413 too-large -> returns too-large without full-clone fallback
+	mockModule.readNativeArtifactRawFileAtCommit.mockResolvedValueOnce({
+		kind: 'too-large',
+	})
+	await expect(
+		loadAccessiblePackageFileRaw({
+			env,
+			request: new Request(
+				'https://example.com/@kentcdodds/notes/raw/main/big.bin',
+			),
+			username: 'kentcdodds',
+			kodyId: 'notes',
+			selectedPath: 'big.bin',
+			ref: 'main',
+		}),
+	).resolves.toEqual({ kind: 'too-large' })
+
+	// Snapshot miss + native outage/error -> fail closed, no full-clone fallback
+	mockModule.readNativeArtifactRawFileAtCommit.mockRejectedValueOnce(
+		new Error('Artifacts service unavailable'),
+	)
+	await expect(
+		loadAccessiblePackageFileRaw({
+			env,
+			request: new Request(
+				'https://example.com/@kentcdodds/notes/raw/main/README.md',
+			),
+			username: 'kentcdodds',
+			kodyId: 'notes',
+			selectedPath: 'README.md',
+			ref: 'main',
+		}),
+	).resolves.toEqual({ kind: 'not-found' })
+
+	mockModule.readNativeArtifactFilesViewAtCommit.mockRejectedValueOnce(
+		new Error('Artifacts returned a different commit than requested.'),
+	)
+	await expect(
+		loadAccessiblePackageFilesData({
+			env,
+			request: new Request(
+				`https://example.com/@kentcdodds/notes/tree/${'e'.repeat(40)}`,
+			),
+			username: 'kentcdodds',
+			kodyId: 'notes',
+			selectedPath: '',
+			ref: 'e'.repeat(40),
+			includeRepoActions: false,
+		}),
+	).resolves.toBeNull()
+
+	expect(mockModule.readArtifactTreeAtCommit).not.toHaveBeenCalled()
+})
+
+test('plain repo native reads never bypass loadPackagePage or named-ref access controls', async () => {
+	const fullCommit = 'f'.repeat(40)
+	publishPlainRepo({ headCommit: fullCommit, viewerIsOwner: false })
+	mockModule.readPublishedSourceSnapshot.mockResolvedValue(null)
+	mockModule.readArtifactSourceSnapshot.mockResolvedValue(null)
+	mockModule.readNativeArtifactRawFileAtCommit.mockClear()
+	mockModule.readNativeArtifactFilesViewAtCommit.mockClear()
+
+	// Non-owner cannot resolve a named ref (release)
+	await expect(
+		loadAccessiblePackageFileRaw({
+			env,
+			request: new Request(
+				'https://example.com/@kentcdodds/notes/raw/release/README.md',
+			),
+			username: 'kentcdodds',
+			kodyId: 'notes',
+			selectedPath: 'README.md',
+			ref: 'release',
+		}),
+	).resolves.toEqual({ kind: 'not-found' })
+	expect(mockModule.readNativeArtifactRawFileAtCommit).not.toHaveBeenCalled()
+
+	// Denied by loadPackagePage -> never touches native readers
+	mockModule.loadPackagePage.mockResolvedValueOnce({ kind: 'not_found' })
+	await expect(
+		loadAccessiblePackageFileRaw({
+			env,
+			request: new Request(
+				`https://example.com/@kentcdodds/notes/raw/${fullCommit}/README.md`,
+			),
+			username: 'kentcdodds',
+			kodyId: 'notes',
+			selectedPath: 'README.md',
+			ref: fullCommit,
+		}),
+	).resolves.toEqual({ kind: 'not-found' })
+	expect(mockModule.readNativeArtifactRawFileAtCommit).not.toHaveBeenCalled()
 })

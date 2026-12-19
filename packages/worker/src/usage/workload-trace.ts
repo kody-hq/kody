@@ -11,8 +11,17 @@ const isolate = isolateState<string | null>(() => null)
 
 type RepoWorkload = 'repo_browse' | 'repo_raw' | 'repo_readme'
 type McpWorkload = 'mcp_listen' | 'mcp_session_get' | 'mcp_tool' | 'mcp_other'
-export const treePhases = ['snapshot', 'git', 'git_fetch', 'git_walk'] as const
+export const treePhases = [
+	'snapshot',
+	'native',
+	'native_tree',
+	'native_blob',
+	'git',
+	'git_fetch',
+	'git_walk',
+] as const
 type Source = (typeof treePhases)[number]
+type RawSource = 'artifact_file' | 'tree_value' | 'native_blob'
 type ReadResult =
 	| 'file'
 	| 'directory'
@@ -88,16 +97,24 @@ export function startRepoRead(
 ) {
 	const attemptId = start(request, { resourceOwnerId, workload })
 	let treePhase: Source = 'snapshot'
-	let rawSource: 'artifact_file' | 'tree_value' | undefined
+	let rawSource: RawSource | undefined
 	let fetches = 0
 	let decodedBytes = 0
 	let decodedFiles = 0
 	let upstreamError = false
 	let finished = false
+	let treeReads = 0
+	let blobBytes = 0
+	let blobs = 0
+	let treeCheckpoint = 1
 	// Record progress before a large walk can fail. At most four extra
 	// markers per operation, even for huge trees or repeated fetches.
 	let checkpoint = 1024 * 1024
-	function publish(result?: ReadResult, returnedBytes?: number) {
+	function publish(
+		result?: ReadResult,
+		returnedBytes?: number,
+		listedPaths?: number,
+	) {
 		// A deadline can settle before Git stops calling its progress hooks.
 		if (!attemptId || finished) return
 		try {
@@ -106,6 +123,10 @@ export function startRepoRead(
 				treePhase,
 				rawSource,
 				fetches,
+				treeReads,
+				blobs,
+				blobBytes,
+				listedPaths,
 				decodedBytes,
 				decodedFiles,
 				upstreamError,
@@ -118,7 +139,7 @@ export function startRepoRead(
 	}
 	publish()
 	return {
-		raw(value: 'artifact_file' | 'tree_value') {
+		raw(value: RawSource) {
 			rawSource = value
 			publish()
 		},
@@ -133,6 +154,22 @@ export function startRepoRead(
 			if (value === 'git_fetch') fetches++
 			publish()
 		},
+		treeRead() {
+			treePhase = 'native_tree'
+			treeReads++
+			// The final marker always has the exact count. Bound progress logs
+			// independently of the number of directories and retried calls.
+			if (treeReads === treeCheckpoint && treeCheckpoint <= 4096) {
+				treeCheckpoint *= 8
+				publish()
+			}
+		},
+		blob(bytes: number) {
+			treePhase = 'native_blob'
+			blobs++
+			blobBytes += bytes
+			publish()
+		},
 		decoded(bytes: number) {
 			decodedBytes += bytes
 			decodedFiles++
@@ -145,9 +182,9 @@ export function startRepoRead(
 			upstreamError = true
 			publish('error')
 		},
-		finish(result: ReadResult, returnedBytes?: number) {
+		finish(result: ReadResult, returnedBytes?: number, listedPaths?: number) {
 			if (result === 'error') upstreamError = true
-			publish(result, returnedBytes)
+			publish(result, returnedBytes, listedPaths)
 			finished = true
 		},
 	}

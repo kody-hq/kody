@@ -301,3 +301,46 @@ test('late Git callbacks cannot replace a completed fallback or a terminal error
 		decodedBytes: 0,
 	})
 })
+
+test('the native reader records bounded directory progress and the delivered view separately', () => {
+	const entries = capture(() => {
+		const read = startRepoRead(request, owner, 'repo_browse')
+		read.phase('native')
+		for (let n = 0; n < 10_000; n++) read.treeRead()
+		read.phase('native_blob')
+		read.blob(16)
+		read.finish('file', undefined, 15_000)
+		read.treeRead()
+		read.blob(32)
+	})
+	expect(entries).toHaveLength(11)
+	logWorkloadTails([trace(entries)])
+	expect(consoleInfo.mock.calls.at(-1)![0]).toMatchObject({
+		treePhase: 'native_blob',
+		treeReads: 10_000,
+		listedPaths: 15_000,
+		blobs: 1,
+		blobBytes: 16,
+		result: 'file',
+		fetches: 0,
+	})
+})
+
+test('a newer tail retains the read outcome from an older origin during rollout', () => {
+	const entries = capture(() => {
+		const read = startRepoRead(request, owner, 'repo_raw')
+		read.phase('git_fetch')
+		read.finish('missing')
+	})
+	for (const { message } of entries) {
+		delete message.treeReads
+		delete message.blobBytes
+		delete message.blobs
+	}
+	logWorkloadTails([trace(entries)])
+	expect(consoleInfo.mock.calls.at(-1)![0]).toMatchObject({
+		treePhase: 'git_fetch',
+		fetches: 1,
+		result: 'missing',
+	})
+})

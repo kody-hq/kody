@@ -206,22 +206,31 @@ function sortReadmeCandidates(paths: Array<string>) {
 		const rightRank =
 			rightIndex === -1 ? preferredReadmeNames.length : rightIndex
 		if (leftRank !== rightRank) return leftRank - rightRank
-		return normalizedLeft.localeCompare(normalizedRight)
+		const normalizedOrder = normalizedLeft.localeCompare(normalizedRight)
+		if (normalizedOrder !== 0) return normalizedOrder
+		return left.localeCompare(right)
 	})
 }
 
-export function findDirectoryReadmePath(
-	files: Record<string, string>,
+export function findDirectoryReadmePathFromPaths(
+	paths: ReadonlyArray<string>,
 	directoryPath: string,
 ) {
 	const prefix = directoryPath === '' ? '' : `${directoryPath}/`
-	const matches = Object.keys(files).filter((path) => {
+	const matches = paths.filter((path) => {
 		if (!path.startsWith(prefix)) return false
 		const rest = path.slice(prefix.length)
 		return !rest.includes('/') && readmeFileNamePattern.test(rest)
 	})
 	const [firstMatch] = sortReadmeCandidates(matches)
 	return firstMatch ?? null
+}
+
+export function findDirectoryReadmePath(
+	files: Record<string, string>,
+	directoryPath: string,
+) {
+	return findDirectoryReadmePathFromPaths(Object.keys(files), directoryPath)
 }
 
 export function listPackageFilesChildren(
@@ -264,27 +273,31 @@ function directoryExists(paths: Array<string>, directoryPath: string) {
 }
 
 /**
- * Build the explorer view for one selected path inside a published file map.
- * Returns null when the path is neither a file nor a directory in that map.
- * The package root (`''`) is always a directory, including an empty map.
+ * Build the explorer view for one selected path from a file path list and the
+ * single file/README body needed for that view. Matches `buildPackageFilesView`
+ * without requiring callers to materialize unrelated blobs.
  */
-export function buildPackageFilesView(input: {
-	files: Record<string, string>
+export function buildPackageFilesViewFromPaths(input: {
+	paths: ReadonlyArray<string>
 	selectedPath: string
+	readContent: (path: string) => string | null
+	selectedMedia?: ReturnType<typeof classifyPackageFileMedia>
 }): PackageFilesView | null {
-	const paths = Object.keys(input.files).sort((left, right) =>
+	const paths = [...input.paths].sort((left, right) =>
 		left.localeCompare(right),
 	)
 	const selectedPath = input.selectedPath
-	const isFile = selectedPath !== '' && Object.hasOwn(input.files, selectedPath)
+	const isFile = selectedPath !== '' && paths.includes(selectedPath)
 	if (!isFile && !directoryExists(paths, selectedPath)) return null
 
 	if (isFile) {
-		const content = input.files[selectedPath] ?? ''
-		const media = classifyPackageFileMedia({
-			path: selectedPath,
-			content,
-		})
+		const content = input.readContent(selectedPath) ?? ''
+		const media =
+			input.selectedMedia ??
+			classifyPackageFileMedia({
+				path: selectedPath,
+				content,
+			})
 		if (media) {
 			return {
 				paths,
@@ -312,8 +325,8 @@ export function buildPackageFilesView(input: {
 		}
 	}
 
-	const contentPath = findDirectoryReadmePath(input.files, selectedPath)
-	const content = contentPath ? (input.files[contentPath] ?? '') : null
+	const contentPath = findDirectoryReadmePathFromPaths(paths, selectedPath)
+	const content = contentPath ? (input.readContent(contentPath) ?? '') : null
 	const language = contentPath ? languageFromFilePath(contentPath) : null
 	return {
 		paths,
@@ -328,6 +341,23 @@ export function buildPackageFilesView(input: {
 			: null,
 		children: listPackageFilesChildren(paths, selectedPath),
 	}
+}
+
+/**
+ * Build the explorer view for one selected path inside a published file map.
+ * Returns null when the path is neither a file nor a directory in that map.
+ * The package root (`''`) is always a directory, including an empty map.
+ */
+export function buildPackageFilesView(input: {
+	files: Record<string, string>
+	selectedPath: string
+}): PackageFilesView | null {
+	return buildPackageFilesViewFromPaths({
+		paths: Object.keys(input.files),
+		selectedPath: input.selectedPath,
+		readContent: (path) =>
+			Object.hasOwn(input.files, path) ? (input.files[path] ?? '') : null,
+	})
 }
 
 /**

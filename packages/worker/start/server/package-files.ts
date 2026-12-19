@@ -234,6 +234,7 @@ export const loadWorkspaceRepoFiles = createServerFn({ method: 'GET' })
 			selectedPath: path,
 			ref: data.ref,
 			includeRepoActions: false,
+			filePreviewOnly: Boolean(path),
 		})
 		if (!payload) throw notFound()
 		return {

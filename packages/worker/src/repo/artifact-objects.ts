@@ -120,7 +120,7 @@ export async function isArtifactAncestor(
 const maxTreeDepth = 256
 
 export async function* artifactTreeEntries(
-	objects: ArtifactObjectReader,
+	objects: Pick<ArtifactObjectReader, 'readTree'>,
 	commit: ArtifactsCommitMetadata,
 	options: { directory?: string; recursive?: boolean } = {},
 ) {
@@ -144,7 +144,7 @@ export async function* artifactTreeEntries(
 }
 
 function readKnownArtifactTree(
-	objects: ArtifactObjectReader,
+	objects: Pick<ArtifactObjectReader, 'readTree'>,
 	hash: string,
 	recursive: boolean,
 	depth: number,
@@ -177,8 +177,43 @@ function readKnownArtifactTree(
 	})
 }
 
+// Full explorer listings sort the paths after collection. Read a few
+// directories together without changing the ordered, lazy walk for callers
+// that may stop early (including publish size checks and file previews).
+const listingTreeConcurrency = 6
+
+export async function* artifactListingEntries(
+	objects: Pick<ArtifactObjectReader, 'readTree'>,
+	commit: ArtifactsCommitMetadata,
+): AsyncGenerator<ArtifactTreeItem> {
+	const pending = [{ hash: commit.treeHash, directory: '', depth: 0 }]
+	while (pending.length) {
+		const batch = pending.splice(-listingTreeConcurrency)
+		// All calls use one disposable handle. Settle the entire batch before
+		// propagating errors or yielding to a consumer that could stop early.
+		const reads = await Promise.allSettled(
+			batch.map(async ({ hash, depth }) =>
+				readKnownArtifactTree(objects, hash, true, depth),
+			),
+		)
+		for (const [index, read] of reads.entries()) {
+			if (read.status === 'rejected') throw read.reason
+			const { directory, depth } = batch[index]!
+			for (const entry of read.value) {
+				if (entry.name === '.git') continue
+				const path = directory ? `${directory}/${entry.name}` : entry.name
+				if (entry.type === 'tree') {
+					pending.push({ hash: entry.hash, directory: path, depth: depth + 1 })
+				} else {
+					yield { ...entry, path }
+				}
+			}
+		}
+	}
+}
+
 async function* walkArtifactTree(
-	objects: ArtifactObjectReader,
+	objects: Pick<ArtifactObjectReader, 'readTree'>,
 	hash: string,
 	directory: string,
 	recursive: boolean,

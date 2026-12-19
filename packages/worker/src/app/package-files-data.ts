@@ -45,6 +45,9 @@ import {
 import {
 	readArtifactFileAtCommit,
 	readArtifactTreeAtCommit,
+	readNativeArtifactFilesViewAtCommit,
+	readNativeArtifactRawFileAtCommit,
+	readNativeArtifactRootReadmeAtCommit,
 } from '#worker/repo/artifact-file.ts'
 import type { PackageFilesLoaderData } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
@@ -661,6 +664,8 @@ export async function loadPlainRepoFilesData(input: {
 	isPrivate: boolean
 	description: string
 	selectedPath: string
+	/** The workspace requests its full path list separately. */
+	filePreviewOnly?: boolean
 	ref?: string
 	serverTiming?: Array<ServerTimingEntry>
 	viewerIsOwner?: boolean
@@ -699,38 +704,83 @@ export async function loadPlainRepoFilesData(input: {
 		pinnedCommit: liveCommit,
 	})
 	// Plain repos are live-at-HEAD and usually have no publish KV snapshot.
-	// When the public tree path is empty, shallow-fetch the Artifacts commit.
-	let files = loaded.files
+	// Prefer pinned native object metadata (+ at most one blob read) when
+	// available, falling back to a shallow Git fetch only when native
+	// capabilities or canonical full-commit semantics are unavailable.
+	let view: PackageFilesView | null = null
 	let foundTree = loaded.found
-	if (!foundTree && resolved.commit) {
+	if (foundTree) {
+		view = buildPackageFilesView({
+			files: loaded.files,
+			selectedPath: input.selectedPath,
+		})
+	} else if (resolved.commit) {
+		let fallbackToGitTree = false
 		try {
-			trace.phase('git')
-			const tree = await readArtifactTreeAtCommit({
+			trace.phase('native')
+			const nativeView = await readNativeArtifactFilesViewAtCommit({
 				trace,
 				env: input.env,
 				repoId: source.repo_id,
 				commit: resolved.commit,
+				selectedPath: input.selectedPath,
+				filePreviewOnly: input.filePreviewOnly,
 			})
-			if (tree) {
-				files = tree
+			if (nativeView.kind === 'ok') {
+				view = nativeView.view
 				foundTree = true
+			} else if (nativeView.kind === 'unavailable') {
+				fallbackToGitTree = true
 			}
 		} catch (error) {
 			trace.error()
 			reportHandledError('load-plain-repo-files-artifact-tree-read', error)
-			files = {}
+		}
+		if (fallbackToGitTree) {
+			let files = loaded.files
+			try {
+				trace.phase('git')
+				const tree = await readArtifactTreeAtCommit({
+					trace,
+					env: input.env,
+					repoId: source.repo_id,
+					commit: resolved.commit,
+				})
+				if (tree) {
+					files = tree
+					foundTree = true
+				}
+			} catch (error) {
+				trace.error()
+				reportHandledError('load-plain-repo-files-artifact-tree-read', error)
+				files = {}
+			}
+			if (foundTree) {
+				view = buildPackageFilesView({
+					files,
+					selectedPath: input.selectedPath,
+				})
+			}
 		}
 	}
-	if (!foundTree && !isDefaultTreeRef(treeRef, resolved.defaultBranch)) {
-		trace.finish('missing')
-		return null
+	if (!foundTree) {
+		if (!isDefaultTreeRef(treeRef, resolved.defaultBranch)) {
+			trace.finish('missing')
+			return null
+		}
+		view = buildPackageFilesView({
+			files: {},
+			selectedPath: input.selectedPath,
+		})
 	}
-	const view = buildPackageFilesView({
-		files,
-		selectedPath: input.selectedPath,
-	})
 	trace.finish(
-		!view ? 'missing' : view.paths.length === 0 ? 'empty' : view.kind,
+		!view || !foundTree
+			? 'missing'
+			: view.paths.length === 0
+				? 'empty'
+				: view.kind,
+		undefined,
+		view?.paths.length,
 	)
 	if (!view) return null
 
@@ -790,6 +840,8 @@ export async function loadAccessiblePackageFilesData(input: {
 	username: string
 	kodyId: string
 	selectedPath: string
+	/** The workspace requests its full path list separately. */
+	filePreviewOnly?: boolean
 	ref?: string
 	serverTiming?: Array<ServerTimingEntry>
 	/** Org whose community installs badge the fork control (`?org=`). */
@@ -859,6 +911,7 @@ export async function loadAccessiblePackageFilesData(input: {
 			isPrivate: page.ownerPackage.isPrivate,
 			description: page.ownerPackage.description,
 			selectedPath: input.selectedPath,
+			filePreviewOnly: input.filePreviewOnly,
 			ref: input.ref,
 			serverTiming: input.serverTiming,
 			viewerIsOwner: page.viewerIsOwner,
@@ -1154,23 +1207,32 @@ async function loadOwnerPackageReadmeFromArtifactsHead(input: {
 			commit: resolved.commit,
 			pinnedCommit: liveCommit,
 		})
-		let files = loaded.files
-		if (Object.keys(files).length === 0) {
-			trace.phase('git')
-			const tree = await readArtifactTreeAtCommit({
+		let content: string | null
+		if (loaded.found) {
+			content = readmeFromFiles(loaded.files)
+		} else {
+			trace.phase('native')
+			const native = await readNativeArtifactRootReadmeAtCommit({
 				trace,
 				env: input.env,
 				repoId: source.repo_id,
 				commit: resolved.commit,
 			})
-			if (tree) files = tree
+			if (native.kind === 'unavailable') {
+				trace.phase('git')
+				const tree = await readArtifactTreeAtCommit({
+					trace,
+					env: input.env,
+					repoId: source.repo_id,
+					commit: resolved.commit,
+				})
+				content = tree ? readmeFromFiles(tree) : null
+			} else {
+				content = native.kind === 'ok' ? native.content : null
+			}
 		}
-		const content = readmeFromFiles(files)
 		trace.finish(content === null ? 'missing' : 'file')
-		return {
-			content,
-			commit: resolved.commit,
-		}
+		return { content, commit: resolved.commit }
 	} catch (error) {
 		trace?.finish('error')
 		reportHandledError('load-owner-package-readme-from-artifacts-head', error)
@@ -1407,7 +1469,45 @@ async function loadPlainRepoFileRaw(input: {
 		pinnedCommit: liveCommit,
 	})
 	let files = loaded.files
-	if (Object.keys(files).length === 0 && resolved.commit) {
+	if (!loaded.found && resolved.commit) {
+		try {
+			trace.phase('native')
+			const nativeRaw = await readNativeArtifactRawFileAtCommit({
+				trace,
+				env: input.env,
+				repoId: source.repo_id,
+				commit: resolved.commit,
+				filePath: input.selectedPath,
+				maxBytes: maxPackageFilePreviewBytes,
+			})
+			if (nativeRaw.kind === 'ok') {
+				trace.raw('native_blob')
+				trace.finish('file', nativeRaw.bytes.byteLength)
+				return {
+					kind: 'ok',
+					bytes: nativeRaw.bytes,
+					...resolvePackageFileRawType({
+						path: input.selectedPath,
+						bytes: nativeRaw.bytes,
+					}),
+					filename: safeContentDispositionFilename(input.selectedPath),
+					isPrivate: input.isPrivate,
+				}
+			}
+			if (nativeRaw.kind === 'too-large') {
+				trace.finish('too_large')
+				return { kind: 'too-large' }
+			}
+			if (nativeRaw.kind === 'not-found') {
+				trace.finish('missing')
+				return { kind: 'not-found' }
+			}
+		} catch (error) {
+			trace.finish('error')
+			reportHandledError('load-plain-repo-file-raw-artifact-tree-read', error)
+			return { kind: 'not-found' }
+		}
+		// Only an unavailable native API or a non-canonical commit reaches Git.
 		try {
 			trace.phase('git')
 			const tree = await readArtifactTreeAtCommit({

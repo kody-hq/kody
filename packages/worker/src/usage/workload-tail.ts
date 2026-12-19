@@ -30,8 +30,13 @@ const start = z.object({
 const update = z.object({
 	attemptId: id,
 	treePhase: z.enum(treePhases),
-	rawSource: z.enum(['artifact_file', 'tree_value']).optional(),
+	rawSource: z.enum(['artifact_file', 'tree_value', 'native_blob']).optional(),
 	fetches: count,
+	// Older origin versions can still be serving streams during rollout.
+	treeReads: count.optional(),
+	blobs: count.optional(),
+	blobBytes: count.optional(),
+	listedPaths: count.optional(),
 	decodedBytes: count,
 	decodedFiles: count,
 	upstreamError: z.boolean(),
