@@ -2,6 +2,7 @@ import * as Sentry from '@sentry/cloudflare'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { getWorkerEntrypointSentryOptions } from '#worker/sentry-options.ts'
 import { recordUsage } from './record-usage.ts'
+import { recordCapabilityProxyCpu } from './capability-proxy-cpu.ts'
 import {
 	packageAppVisitTicketHeaderName,
 	readPackageAppCpuAttribution,
@@ -52,6 +53,14 @@ export type DynamicWorkerUsageTailProps = {
 		packageId: string
 		packageName: string | null
 	}
+	/**
+	 * Set for per-org `org-host` isolates. Their CPU is recorded as
+	 * `capability_proxy_cpu` and counted toward the org's 5 CPU-s/min
+	 * capability-proxy budget, never as `dynamic_worker_cpu`.
+	 */
+	capabilityProxyOrgHost?: {
+		route: 'org_host'
+	}
 }
 
 /**
@@ -71,6 +80,20 @@ class DynamicWorkerUsageTailEntrypoint extends WorkerEntrypoint<
 	DynamicWorkerUsageTailProps
 > {
 	async tail(events: Array<TraceItem>) {
+		const props = this.ctx.props
+		if (props.capabilityProxyOrgHost) {
+			await Promise.all(
+				events.map((event) =>
+					recordCapabilityProxyCpu({
+						env: this.env,
+						orgId: props.userId,
+						route: props.capabilityProxyOrgHost!.route,
+						event,
+					}),
+				),
+			)
+			return
+		}
 		await Promise.all(
 			events.map((event) =>
 				recordDynamicWorkerTrace({

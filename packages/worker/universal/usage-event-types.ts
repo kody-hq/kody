@@ -27,6 +27,7 @@ export const usageEventTypes = [
 	'api_call',
 	'git_push',
 	'search_followup_entity_lookup',
+	'capability_proxy_cpu',
 ] as const
 
 export type UsageEventType = (typeof usageEventTypes)[number]
@@ -49,6 +50,7 @@ export const observeOnlyUsageEventTypes = [
 	'api_call',
 	'git_push',
 	'search_followup_entity_lookup',
+	'capability_proxy_cpu',
 ] as const satisfies ReadonlyArray<UsageEventType | 'customer_code_cpu_ms'>
 
 /**

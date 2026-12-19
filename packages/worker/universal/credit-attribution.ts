@@ -168,7 +168,7 @@ export type CreditAttributionRow = {
 	isAdHoc: boolean
 }
 
-/** Ad hoc Worker compute units started through one connection. */
+/** Ad hoc unique worker-days started through one connection. */
 type CreditAttributionAdHocConnection = {
 	id: string
 	label: string

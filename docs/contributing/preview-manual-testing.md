@@ -68,7 +68,7 @@ npm run preview:manual-test -- \
   Default success is any 2xx; negative example `--request 'GET /admin 403'`.
   `--dump` writes `.tmp/control-kody-body` (`-<n>` per request when several);
   `--contains` takes everything up to the next flag
-  (`--request 'GET /pricing --dump --contains Worker compute'`) and may also
+  (`--request 'GET /pricing --dump --contains Unique worker-days'`) and may also
   follow as separate flags for the previous `--request`.
 - **`GET /account/export.json`** is a manifest only
   (`X-Kody-Export-Completeness: manifest-only`): no D1 rows or secret names, so

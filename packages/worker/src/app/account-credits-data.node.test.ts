@@ -5,10 +5,10 @@ test('toCreditsDebitMeters maps usage meters into the credits rate card', () => 
 	const rows = toCreditsDebitMeters([
 		{
 			resource: 'unique_worker_days',
-			label: 'Worker compute',
-			current: 400,
-			include: 350,
-			percentOfLimit: 400 / 350,
+			label: 'Unique worker-days',
+			current: 2_050,
+			include: 2_000,
+			percentOfLimit: 2_050 / 2_000,
 		},
 		{
 			resource: 'durable_object_rows_read',
@@ -35,8 +35,8 @@ test('toCreditsDebitMeters maps usage meters into the credits rate card', () => 
 	expect(rows).toHaveLength(3)
 	expect(rows[0]).toMatchObject({
 		meter: 'unique_worker_days',
-		include: 350,
-		used: 400,
+		include: 2_000,
+		used: 2_050,
 		pastInclude: 50,
 		estCreditsMicroUsd: 200_000,
 	})

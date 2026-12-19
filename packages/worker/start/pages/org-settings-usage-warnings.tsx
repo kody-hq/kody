@@ -74,7 +74,7 @@ export function OrgSettingsUsageWarnings({
 	return (
 		<AccountManagementPanel
 			title="Usage warnings"
-			description="Warnings before this organization runs out of included usage. Limits and billing still apply when warnings are off."
+			description="Email notices as this organization approaches or uses up its monthly includes or plan limits. Limits and billing still apply when warnings are off."
 		>
 			{data.canManageDomains ? (
 				<form

@@ -15,7 +15,7 @@ const row: CreditAttributionRow = {
 	meters: [
 		{
 			meter: 'unique_worker_days',
-			label: 'Worker compute',
+			label: 'Unique worker-days',
 			creditsMicroUsd: 2000000,
 		},
 	],
@@ -35,7 +35,7 @@ test('usage attribution preserves package share and ad hoc credits', async () =>
 			},
 		}),
 	)
-	expect(html).toContain('Worker compute:')
+	expect(html).toContain('Unique worker-days:')
 	expect(html).toContain('50%')
 	expect(html).toContain('href="/@ada/report"')
 	expect(html).toContain('data-where-it-went-row="adhoc"')
@@ -84,7 +84,7 @@ test('visitor usage reuses the account search, sort, and record table styles', a
 		meters: [
 			{
 				meter: 'unique_worker_days',
-				label: 'Worker compute',
+				label: 'Unique worker-days',
 				units: 2,
 				creditsMicroUsd: 1_000_000,
 			},

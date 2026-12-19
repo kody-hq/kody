@@ -1656,7 +1656,7 @@ test('executor maps secret errors, formats guidance, and truncates on UTF-8 boun
 		},
 		suggestedAction: computeOverageAction,
 	})
-	expect(computeOverageError.message).toMatch(/Worker compute/)
+	expect(computeOverageError.message).toMatch(/Unique worker-days/)
 	expect(
 		getExecutionErrorDetails(new Error(computeOverageError.message)),
 	).toMatchObject({

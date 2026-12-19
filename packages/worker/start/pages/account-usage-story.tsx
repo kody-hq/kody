@@ -108,7 +108,7 @@ export function renderIncludedComputePanel(input: {
 	const informational = input.meters.every((meter) => meter.informational)
 	return (
 		<AccountManagementPanel
-			title={informational ? 'Behind the scenes' : 'Included compute'}
+			title={informational ? 'Behind the scenes' : 'Monthly includes'}
 			description={input.summary}
 		>
 			<ul data-included-compute css={meterListCss}>

@@ -309,7 +309,7 @@ export const executeToolOutputSchema = {
 		.array(z.string())
 		.optional()
 		.describe(
-			'Server guidance, e.g. raw-fetch host nudges, or the once-a-month usage heads-up when this workspace has used 80% or more of its included Worker compute.',
+			'Server guidance, e.g. raw-fetch host nudges, or the once-a-month usage heads-up when this workspace has used 80% or more of its included unique worker-days.',
 		),
 	memories: z
 		.unknown()
@@ -319,7 +319,7 @@ export const executeToolOutputSchema = {
 		.unknown()
 		.optional()
 		.describe(
-			'Where the run happened, on every routed response (input errors before routing may omit it): { kind: "cloud" | "context", id: "cloud" | context id, name: "Kody cloud" | context name, yours?, timing?, attempts, fellBackToCloud, workerUnits? }. workerUnits is the Worker compute units charged by the worker of this call: 0 on an execution context or when that worker already ran today, 1 when Kody cloud started it today; omitted while a cloud run is still in progress. attempts lists contexts that passed on it (offline, busy, skipped, or lost: it dropped before it started the run, so the run moved to the next target) with reasons. timing (ms, context runs that reported it): queueMs, setupMs (packageGraphMs, packageGraphCached), executeMs, hopCount, hopMs (hopP50Ms, hopMaxMs, hopNewConnections, hopConnectMs, and Kody per-hop medians hopServerP50Ms, hopWireP50Ms, hopLeaseP50Ms, hopLeaseSessionP50Ms, hopAccessP50Ms, hopAccountP50Ms, hopDispatchP50Ms), and daemonMs on the machine, serverMs on Kody, transitMs = serverMs - daemonMs for dispatch plus return.',
+			'Where the run happened, on every routed response (input errors before routing may omit it): { kind: "cloud" | "context", id: "cloud" | context id, name: "Kody cloud" | context name, yours?, timing?, attempts, fellBackToCloud, workerUnits? }. workerUnits is the unique worker-days charged by the worker of this call: 0 on an execution context or when that worker already ran today, 1 when Kody cloud started it today; omitted while a cloud run is still in progress. attempts lists contexts that passed on it (offline, busy, skipped, or lost: it dropped before it started the run, so the run moved to the next target) with reasons. timing (ms, context runs that reported it): queueMs, setupMs (packageGraphMs, packageGraphCached), executeMs, hopCount, hopMs (hopP50Ms, hopMaxMs, hopNewConnections, hopConnectMs, and Kody per-hop medians hopServerP50Ms, hopWireP50Ms, hopLeaseP50Ms, hopLeaseSessionP50Ms, hopAccessP50Ms, hopAccountP50Ms, hopDispatchP50Ms), and daemonMs on the machine, serverMs on Kody, transitMs = serverMs - daemonMs for dispatch plus return.',
 		),
 	executionContext: z
 		.unknown()
@@ -2115,7 +2115,7 @@ async function resolveRawFetchHostNudges(input: {
 /**
  * Monthly compute heads-up on a hosted execute that starts a new worker,
  * for an org with usage warnings enabled, a credit wallet, and at least
- * 80% of its included monthly Worker compute used.
+ * 80% of its included monthly unique worker-days used.
  */
 async function resolveComputeIncludeHeadsUp(input: {
 	env: Env

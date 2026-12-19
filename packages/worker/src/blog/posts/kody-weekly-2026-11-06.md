@@ -73,11 +73,11 @@ Docs: [Package apps](https://kody.codes/docs/package-apps) · PR:
 ### What shipped
 
 Every `execute` response now reports the worker units it charged. Once a month,
-when your org crosses 80% of its Worker compute include, the response carries a
-heads-up. Ad hoc usage is split by connection, so you can tell which assistant
-used the units. Owners can turn off usage warning emails and the heads-up from a
-Usage warnings panel in **Organization settings**, and searching for "turn off
-usage warnings" finds that setting.
+when your org crosses 80% of its unique worker-days include, the response
+carries a heads-up. Ad hoc usage is split by connection, so you can tell which
+assistant used the units. Owners can turn off usage warning emails and the
+heads-up from a Usage warnings panel in **Organization settings**, and searching
+for "turn off usage warnings" finds that setting.
 
 ### Why it matters
 

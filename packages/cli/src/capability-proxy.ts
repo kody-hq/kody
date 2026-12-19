@@ -23,6 +23,11 @@ import {
 	type CredentialCallMapInput,
 } from './credential-call-map.js'
 import {
+	orgCpuBudgetExceededErrorCode,
+	withCpuBudgetRetry,
+	type CpuBudgetRetryOptions,
+} from './cpu-budget-retry.js'
+import {
 	formatUnreachableApiMessage,
 	requestSentStatus,
 	type RequestSentStatus,
@@ -511,7 +516,8 @@ export async function openCapabilityProxySession(
 }
 
 export async function callCapabilityProxy(
-	input: CapabilityProxyClientInput & CapabilityProxyCall,
+	input: CapabilityProxyClientInput &
+		CapabilityProxyCall & { cpuBudgetRetry?: CpuBudgetRetryOptions },
 ): Promise<unknown> {
 	const url = withOrgQuery(
 		capabilityProxyUrl(input.apiUrl, capabilityProxyCallPath),
@@ -522,13 +528,22 @@ export async function callCapabilityProxy(
 		payload.conversationId = input.conversationId
 	if (input.credentials !== undefined) payload.credentials = input.credentials
 	const requestBody = JSON.stringify(payload)
-	const response = await send(input, url, {
-		method: 'POST',
-		headers: { 'content-type': 'application/json' },
-		body: requestBody,
-		[capabilityProxyOperationPath]: input.path,
+	const { response, body } = await withCpuBudgetRetry({
+		execute: async () => {
+			const res = await send(input, url, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: requestBody,
+				[capabilityProxyOperationPath]: input.path,
+			})
+			return { response: res, body: await readJson(res) }
+		},
+		isOrgCpuBudgetExceeded: ({ response: res, body: resBody }) =>
+			res.status === 429 &&
+			readErrorBody(resBody)?.code === orgCpuBudgetExceededErrorCode,
+		readRetryAfterHeader: ({ response: res }) => res.headers.get('retry-after'),
+		options: input.cpuBudgetRetry,
 	})
-	const body = await readJson(response)
 	if (!response.ok) {
 		const failure = readErrorBody(body)
 		if (response.status === 413 && failure?.code === 'payload_too_large') {

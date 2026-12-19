@@ -19,7 +19,6 @@ import { readCreditWallet } from '#worker/billing/credit-wallet.ts'
 import {
 	computeMonthlyOverage,
 	computeOverageIncludePercent,
-	computeOverageResourceVisibility,
 	computeOverageUnitLabels,
 	computeOverageWarningResourceLabels,
 	customerFacingComputeOverageMeters,
@@ -45,7 +44,11 @@ import {
 } from '#worker/orgs/personal-org-sql.ts'
 import { observeOnlyUsageEventTypes } from '#universal/usage-event-types.ts'
 import { sendToOrgBillingRecipients } from '#worker/billing/org-billing-emails.ts'
-import { orgCreditsPath, orgUsagePath } from '#universal/org-pages.ts'
+import {
+	orgCreditsPath,
+	orgSettingsPath,
+	orgUsagePath,
+} from '#universal/org-pages.ts'
 
 export { type UserEntitlementWarningKind }
 
@@ -420,6 +423,10 @@ async function sendThresholdEmailIfNeeded(input: {
 						orgUsagePath(recipient.orgSlug),
 						appBaseUrl,
 					).toString(),
+					settingsUrl: new URL(
+						orgSettingsPath(recipient.orgSlug),
+						appBaseUrl,
+					).toString(),
 					kind: input.kind,
 					warnings: input.warnings,
 				})
@@ -700,7 +707,6 @@ async function readComputeOverageWarnings(input: {
 		const current = usage[resource]
 		const limit = includeByResource[resource]
 		const percentOfLimit = computeOverageIncludePercent(current, limit) ?? 0
-		const visibility = computeOverageResourceVisibility[resource]
 		const stopAt = stopLimits?.[resource] ?? limit
 		const unitLabel = computeOverageUnitLabels[resource]
 		return {
@@ -709,7 +715,6 @@ async function readComputeOverageWarnings(input: {
 			current,
 			limit,
 			percentOfLimit,
-			whatCounts: visibility.whatCounts,
 			include:
 				creditWallet === 'funded'
 					? { creditWallet, resource, unitLabel, balanceMicroUsd }
@@ -719,7 +724,6 @@ async function readComputeOverageWarnings(input: {
 							unitLabel,
 							adjustedStopLimit: stopAt !== limit ? stopAt : undefined,
 						},
-			howToReduce: visibility.howToReduce,
 		}
 	})
 }

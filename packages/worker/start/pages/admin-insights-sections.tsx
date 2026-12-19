@@ -155,7 +155,7 @@ export function renderDynamicWorkerCost(cost: AdminInsightsDynamicWorkerCost) {
 			</div>
 			{renderConsumerTable({
 				ariaLabel: 'Top Dynamic Worker cost consumers this month',
-				emptyText: 'No worker days or customer CPU recorded this month.',
+				emptyText: 'No unique worker-days or customer CPU recorded this month.',
 				valueHeader: 'Gross cost',
 				rows: cost.topConsumers.map((consumer) => ({
 					key: consumer.stableUserId,

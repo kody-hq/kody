@@ -1288,7 +1288,7 @@ test('search tool domain param: browse, reject unknown, scope ranked results, an
 test('search tool batch sends repeated guide metadata once so requested sections fit', async () => {
 	const slugs = [
 		'what-changes-on-a-machine',
-		'worker-compute-on-a-machine',
+		'unique-worker-days-on-a-machine',
 		'where-a-run-ran-ranon',
 		'busy-machines',
 		'keep-it-running-the-background-service',

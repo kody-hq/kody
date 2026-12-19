@@ -1449,7 +1449,7 @@ test('an app past the monthly include with no credits gets a 429 pause page, not
 			creditsStatus: 'add_credits',
 		} as ConstructorParameters<typeof ComputeOverageLimitError>[0])
 	mockModule.buildPackageAppWorker.mockRejectedValueOnce(
-		overage('unique_worker_days', 350),
+		overage('unique_worker_days', 2_000),
 	)
 
 	const html = await serveHelloWorld({ kodyId: 'include-used-up-app' })

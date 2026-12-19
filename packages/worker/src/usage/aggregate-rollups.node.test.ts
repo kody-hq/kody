@@ -891,7 +891,7 @@ test('published overage reserves hours before a concurrent top-up can advance pr
 	const seed =
 		sqlite.prepare(`INSERT INTO usage_rollups(user_id,month,metric,event_count,total_cpu_ms)
 		VALUES (?, '2026-07', ?, ?, ?)`)
-	seed.run('day-org', 'dynamic_worker_day', 351, 0)
+	seed.run('day-org', 'dynamic_worker_day', 2_001, 0)
 	seed.run('read-org', 'durable_object_rows_read', 5_000_000_001, 0)
 	seed.run('cpu-org', 'customer_code_cpu_ms', 1, 50_000_001)
 	seed.run('exact', 'customer_code_cpu_ms', 55_000_000, 50_000_000)

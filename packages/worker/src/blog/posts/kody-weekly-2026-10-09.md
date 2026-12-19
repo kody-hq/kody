@@ -16,7 +16,7 @@ changes below.
 ### What shipped
 
 Your usage page and each package's page now have a **Where it went** breakdown.
-Under included compute, it shows how much went to each package and to ad hoc
+Under Monthly includes, it shows how much went to each package and to ad hoc
 runs, so you can see which package is driving your bill. Signed-in package apps
 and MCP clients can read the same data per package with
 `kody.usageByPackageGet`.
