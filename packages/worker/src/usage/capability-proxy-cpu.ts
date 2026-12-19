@@ -121,9 +121,12 @@ export async function recordCapabilityProxyCpu(input: {
 					cpuMs,
 					limitMs: capabilityProxyCpuBudgetLimitMs,
 					windowMs: capabilityProxyCpuBudgetWindowMs,
+					reserveCacheWrite: Boolean(input.env.BUNDLE_ARTIFACTS_KV),
 				}),
 		)
-		if (status.exceeded) {
+		// A previous meter version has no reservation field. Keep its behavior
+		// during rolling deployments. Suppress only an explicit duplicate.
+		if (status.exceeded && status.cacheWriteReserved !== false) {
 			await openCapabilityProxyCpuBudgetBreaker({
 				env: input.env,
 				orgId: input.orgId,

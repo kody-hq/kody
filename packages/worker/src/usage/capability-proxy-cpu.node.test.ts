@@ -1,4 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
+import { CapabilityProxyCpuWindow } from '#worker/entitlements/capability-proxy-cpu-window.ts'
+import type { UserMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	capabilityProxyCpuBudgetKey,
@@ -58,18 +60,7 @@ function createFakeKv() {
 }
 
 function createFakeUserMeter(
-	recordImpl: (input: {
-		nowMs: number
-		cpuMs: number
-		limitMs?: number
-		windowMs?: number
-	}) => Promise<{
-		exceeded: boolean
-		cpuMsInWindow: number
-		limitMs: number
-		windowMs: number
-		retryAfterMs: number
-	}>,
+	recordImpl: UserMeterRpc['recordCapabilityProxyCpu'],
 ) {
 	const calls: Array<{ orgId: string; cpuMs: number; nowMs: number }> = []
 	return {
@@ -80,12 +71,9 @@ function createFakeUserMeter(
 			},
 			get(id: DurableObjectId) {
 				return {
-					async recordCapabilityProxyCpu(input: {
-						nowMs: number
-						cpuMs: number
-						limitMs?: number
-						windowMs?: number
-					}) {
+					async recordCapabilityProxyCpu(
+						input: Parameters<typeof recordImpl>[0],
+					) {
 						calls.push({
 							orgId: String(id),
 							cpuMs: input.cpuMs,
@@ -339,4 +327,51 @@ test('separates proxy and org host CPU from billable sandbox and app CPU', async
 			return creditAttributionMeterFromRollup(metric)
 		}),
 	).toEqual([null, null, 'customer_code_cpu_ms', 'customer_code_cpu_ms'])
+})
+
+test('fresh tail isolates share one cache attempt per org and can retry a failed write', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const t = 1_700_000_000_000
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+	const window = new CapabilityProxyCpuWindow()
+	const meter = createFakeUserMeter(async (input) => window.record(input))
+	const { points, dataset } = createUsageDataset()
+	const { store, kv } = createFakeKv()
+	const put = vi
+		.spyOn(kv, 'put')
+		.mockRejectedValueOnce(new Error('temporarily unavailable'))
+	const record = async (cpuTime: number) => {
+		// Model separate Worker instances. Only the org's meter and KV survive.
+		resetCapabilityProxyCpuBudgetIsolateState()
+		await recordCapabilityProxyCpu({
+			env: {
+				BUNDLE_ARTIFACTS_KV: kv,
+				USER_METER: meter.namespace,
+				USAGE_EVENTS: dataset,
+			},
+			orgId: 'org-one',
+			route: 'capability_proxy_call',
+			event: { cpuTime, wallTime: cpuTime + 5, outcome: 'ok' },
+		})
+	}
+
+	await record(4_999)
+	for (let i = 0; i < 8; i++) await record(10)
+	expect(put).toHaveBeenCalledTimes(1)
+	expect(store.size).toBe(0)
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'capability-proxy-cpu-budget-write-failed',
+		expect.objectContaining({ orgId: 'org-one' }),
+	)
+	expect(meter.calls).toHaveLength(9)
+	expect(points).toHaveLength(9)
+	expect(window.check({ nowMs: t }).cpuMsInWindow).toBe(5_079)
+
+	clock.mockReturnValue(t + 2_000)
+	await record(1)
+	await record(1)
+	expect(put).toHaveBeenCalledTimes(2)
+	expect(store.has(capabilityProxyCpuBudgetKey('org-one'))).toBe(true)
+	expect(points).toHaveLength(11)
+	expect(window.check({ nowMs: t + 2_000 }).cpuMsInWindow).toBe(5_081)
 })

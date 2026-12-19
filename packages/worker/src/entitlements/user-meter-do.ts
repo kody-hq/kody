@@ -1283,6 +1283,7 @@ class UserMeterBase extends DurableObject<Env> {
 		cpuMs: number
 		limitMs?: number
 		windowMs?: number
+		reserveCacheWrite?: boolean
 	}): Promise<CapabilityProxyCpuBudgetStatus> {
 		return this.capabilityProxyCpuWindow.record(input)
 	}
@@ -2893,6 +2894,7 @@ export type UserMeterRpc = DurableObjectPitrRpc & {
 		cpuMs: number
 		limitMs?: number
 		windowMs?: number
+		reserveCacheWrite?: boolean
 	}) => Promise<CapabilityProxyCpuBudgetStatus>
 	/** Read the rolling capability-proxy CPU window without adding CPU. */
 	checkCapabilityProxyCpuBudget: (input: {

@@ -10,6 +10,9 @@
 export const defaultCapabilityProxyCpuBudgetLimitMs = 5_000
 export const defaultCapabilityProxyCpuBudgetWindowMs = 60_000
 const bucketDurationMs = 1_000
+// KV accepts one write per key per second. Leave a second for RPC and
+// delivery jitter across writers. A dropped write can retry on a later sample.
+const cacheWriteSpacingMs = 2_000
 
 export type CapabilityProxyCpuBudgetStatus = {
 	exceeded: boolean
@@ -18,16 +21,20 @@ export type CapabilityProxyCpuBudgetStatus = {
 	windowMs: number
 	/** Milliseconds until the rolling sum drops below `limitMs` (0 when under budget). */
 	retryAfterMs: number
+	/** Only participating recorders receive this hint. Older meters omit it. */
+	cacheWriteReserved?: boolean
 }
 
 export class CapabilityProxyCpuWindow {
 	private readonly buckets = new Map<number, number>()
+	private nextCacheWriteMs = 0
 
 	record(input: {
 		nowMs: number
 		cpuMs: number
 		limitMs?: number
 		windowMs?: number
+		reserveCacheWrite?: boolean
 	}): CapabilityProxyCpuBudgetStatus {
 		const nowMs = sanitizeTimestamp(input.nowMs)
 		const limitMs = sanitizePositive(
@@ -40,7 +47,8 @@ export class CapabilityProxyCpuWindow {
 		)
 		this.prune(nowMs, windowMs)
 
-		if (Number.isFinite(input.cpuMs) && input.cpuMs > 0) {
+		const recorded = Number.isFinite(input.cpuMs) && input.cpuMs > 0
+		if (recorded) {
 			const bucketStart =
 				Math.floor(nowMs / bucketDurationMs) * bucketDurationMs
 			this.buckets.set(
@@ -49,7 +57,18 @@ export class CapabilityProxyCpuWindow {
 			)
 		}
 
-		return this.summarize(nowMs, limitMs, windowMs)
+		const status = this.summarize(nowMs, limitMs, windowMs)
+		if (input.reserveCacheWrite && status.exceeded) {
+			// All writers for this org share the resident meter. Space reservations
+			// by receipt time because samples can arrive late or out of order.
+			const receivedAtMs = Date.now()
+			status.cacheWriteReserved =
+				recorded && receivedAtMs >= this.nextCacheWriteMs
+			if (status.cacheWriteReserved) {
+				this.nextCacheWriteMs = receivedAtMs + cacheWriteSpacingMs
+			}
+		}
+		return status
 	}
 
 	check(input: {

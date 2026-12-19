@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	CapabilityProxyCpuWindow,
 	defaultCapabilityProxyCpuBudgetLimitMs,
@@ -61,4 +61,54 @@ test('ignores zero, negative, and non-finite CPU samples', () => {
 	const status = window.check({ nowMs: t0 + 1_000 })
 	expect(status.exceeded).toBe(false)
 	expect(status.cpuMsInWindow).toBe(0)
+})
+
+test('each org reserves cache writes by receipt time while counting every sample', () => {
+	const first = new CapabilityProxyCpuWindow()
+	const second = new CapabilityProxyCpuWindow()
+	const t = 1_700_000_000_000
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+	const sample = { nowMs: t, cpuMs: 5_000, reserveCacheWrite: true }
+	expect(first.record({ ...sample, cpuMs: 4_999 })).not.toHaveProperty(
+		'cacheWriteReserved',
+	)
+	expect(first.record({ ...sample, cpuMs: 1 })).toMatchObject({
+		cpuMsInWindow: 5_000,
+		exceeded: true,
+		cacheWriteReserved: true,
+	})
+	expect(second.record(sample).cacheWriteReserved).toBe(true)
+
+	// A future sample cannot move the write reservation forward. A late one
+	// cannot push it back. The original rolling window still uses sample time.
+	clock.mockReturnValue(t + 1_999)
+	expect(first.record({ ...sample, nowMs: t + 4_500, cpuMs: 1 })).toMatchObject(
+		{
+			cpuMsInWindow: 5_001,
+			cacheWriteReserved: false,
+		},
+	)
+	clock.mockReturnValue(t + 2_000)
+	expect(first.check({ nowMs: t + 2_000 })).not.toHaveProperty(
+		'cacheWriteReserved',
+	)
+	expect(first.record({ ...sample, cpuMs: 0 }).cacheWriteReserved).toBe(false)
+	expect(first.record({ ...sample, cpuMs: 2 })).toMatchObject({
+		cpuMsInWindow: 5_003,
+		cacheWriteReserved: true,
+	})
+	expect(first.check({ nowMs: t + 60_000 }).cpuMsInWindow).toBe(1)
+})
+
+test('previous callers and recorders without KV do not claim a cache update', () => {
+	const meter = new CapabilityProxyCpuWindow()
+	const sample = { nowMs: 1_700_000_000_000, cpuMs: 5000 }
+	expect(meter.record(sample)).not.toHaveProperty('cacheWriteReserved')
+	expect(
+		meter.record({ ...sample, reserveCacheWrite: false }),
+	).not.toHaveProperty('cacheWriteReserved')
+	expect(meter.record({ ...sample, reserveCacheWrite: true })).toMatchObject({
+		cpuMsInWindow: 15000,
+		cacheWriteReserved: true,
+	})
 })

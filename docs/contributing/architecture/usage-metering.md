@@ -89,7 +89,15 @@ Paths are under `packages/worker/src/`.
 
 Production sets `CAPABILITY_PROXY_CPU_BUDGET_MODE=shadow`. This overrides the
 per-org enforcement flag. The five CPU-seconds per rolling minute threshold is a
-measurement point. Crossing it logs a would-limit event and the call continues.
+measurement point. A request that sees an open breaker logs a would-limit event
+and continues. These observations can lag a crossing or miss it entirely. The
+per-org meter counts each positive CPU sample. For writers with KV, it reserves
+at most one cache update every two seconds across Worker instances while the
+meter stays resident. Each writer still skips a pending or recent local write. A
+later sample can retry a failed write. Older versions rely on the local checks
+alone during deployment. Meter eviction, network delays and KV visibility make
+this a best-effort signal outside the customer CPU ledger.
+
 Activating refusals or changing the customer policy requires a separate
 decision. The CLI retry path only applies to an explicit
 `org_cpu_budget_exceeded` response from a gated endpoint.
