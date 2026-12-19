@@ -23,6 +23,7 @@ const gate = vi.hoisted(() => ({
 	order: [] as Array<string>,
 	active: new Set<string>(),
 	role: 'member' as string | null,
+	dedicated: false,
 	finishRun: vi.fn(async (_input: unknown) => true),
 	refuse: false,
 }))
@@ -47,6 +48,12 @@ vi.mock('#worker/run-records/service.ts', () => ({
 vi.mock('#worker/orgs/repo.ts', () => ({
 	loadLiveOrgBindingForOrg: async () =>
 		gate.role ? { org: { id: 'org', slug: 'org' }, role: gate.role } : null,
+	loadOrgBindingsForSlugs: async () =>
+		gate.dedicated
+			? new Map()
+			: new Map([
+					['org', { org: { id: 'org', slug: 'org' }, role: gate.role }],
+				]),
 }))
 vi.mock('#worker/authorization/authorize.ts', () => ({
 	computeEffectivePermissions: async () => ({
@@ -98,6 +105,7 @@ function fixture(sqlite: DatabaseSync) {
 	gate.order.length = 0
 	gate.active.clear()
 	gate.role = 'member'
+	gate.dedicated = false
 	gate.refuse = false
 	gate.finishRun.mockClear()
 	let grantLive = true
@@ -291,6 +299,32 @@ test.each(['grant', 'membership'] as const)(
 		expect(gate.active.size).toBe(0)
 	},
 )
+
+test('a queued multi-workspace task rechecks the live dedicated connection policy', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	const f = fixture(sqlite)
+	const row = await startMcpExecuteTask(f.env, principal, {
+		...f.input,
+		invocation: {
+			...f.input.invocation,
+			callerContext: createMcpCallerContext({
+				...callerContext,
+				source: { kind: 'mcp-oauth' },
+				orgRouting: { mode: 'all', pinnedSlug: 'org' },
+			}),
+		},
+	})
+	gate.dedicated = true
+	const run = vi.fn(async () => terminal)
+	await dispatchMcpTaskWorkflow(
+		f.env,
+		`mcp-task-${row.task_id}`,
+		row.task_id,
+		run,
+	)
+	expect(run).not.toHaveBeenCalled()
+	expect(f.rows()[0]?.['terminal_error']).toBeTruthy()
+})
 
 test.each([
 	['activation read', 'SELECT activated_at', false],
