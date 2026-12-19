@@ -1,3 +1,7 @@
+import {
+	startRepoRead,
+	type RepoReadTrace,
+} from '#worker/usage/workload-trace.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	skillFileReadResource,
@@ -354,6 +358,7 @@ export function loadPublicTreeFiles(input: {
 	commit: string | null
 	pinnedCommit: string
 	allowGitFallback?: boolean
+	trace?: RepoReadTrace
 }) {
 	return recordServerTiming(
 		'files',
@@ -370,6 +375,7 @@ async function loadPublicTreeFilesUncached(input: {
 	commit: string | null
 	pinnedCommit: string
 	allowGitFallback?: boolean
+	trace?: RepoReadTrace
 }): Promise<{
 	files: Record<string, string>
 	fromPinnedSnapshot: boolean
@@ -387,6 +393,7 @@ async function loadPublicTreeFilesUncached(input: {
 				return { files: snapshot.files, fromPinnedSnapshot: false, found: true }
 			}
 		} catch (error) {
+			input.trace?.error()
 			reportHandledError(
 				'load-public-tree-files-published-snapshot-read',
 				error,
@@ -410,6 +417,7 @@ async function loadPublicTreeFilesUncached(input: {
 				}
 			}
 		} catch (error) {
+			input.trace?.error()
 			reportHandledError('load-public-tree-files-artifact-snapshot-read', error)
 		}
 		if (input.allowGitFallback) {
@@ -680,7 +688,9 @@ export async function loadPlainRepoFilesData(input: {
 		allowNamedRefFallback: input.viewerIsOwner === true,
 	})
 	if (!resolved) return null
+	const trace = startRepoRead(input.request, source.user_id, 'repo_browse')
 	const loaded = await loadPublicTreeFiles({
+		trace,
 		env: input.env,
 		request: input.request,
 		sourceId: source.id,
@@ -694,7 +704,9 @@ export async function loadPlainRepoFilesData(input: {
 	let foundTree = loaded.found
 	if (!foundTree && resolved.commit) {
 		try {
+			trace.phase('git')
 			const tree = await readArtifactTreeAtCommit({
+				trace,
 				env: input.env,
 				repoId: source.repo_id,
 				commit: resolved.commit,
@@ -704,16 +716,22 @@ export async function loadPlainRepoFilesData(input: {
 				foundTree = true
 			}
 		} catch (error) {
+			trace.error()
 			reportHandledError('load-plain-repo-files-artifact-tree-read', error)
 			files = {}
 		}
 	}
-	if (!foundTree && !isDefaultTreeRef(treeRef, resolved.defaultBranch))
+	if (!foundTree && !isDefaultTreeRef(treeRef, resolved.defaultBranch)) {
+		trace.finish('missing')
 		return null
+	}
 	const view = buildPackageFilesView({
 		files,
 		selectedPath: input.selectedPath,
 	})
+	trace.finish(
+		!view ? 'missing' : view.paths.length === 0 ? 'empty' : view.kind,
+	)
 	if (!view) return null
 
 	const urlRef = isPublicTreeDefaultRefAlias(treeRef)
@@ -1109,6 +1127,7 @@ async function loadOwnerPackageReadmeFromArtifactsHead(input: {
 	sourceId: string
 	source: NonNullable<Awaited<ReturnType<typeof getEntitySourceById>>>
 }): Promise<OwnerPackageReadme> {
+	let trace: RepoReadTrace | undefined
 	try {
 		const { source } = input
 		if (!source.repo_id || source.user_id !== input.userId) {
@@ -1125,7 +1144,9 @@ async function loadOwnerPackageReadmeFromArtifactsHead(input: {
 			allowNamedRefFallback: false,
 		})
 		if (!resolved?.commit) return { content: null, commit: null }
+		trace = startRepoRead(input.request, source.user_id, 'repo_readme')
 		const loaded = await loadPublicTreeFiles({
+			trace,
 			env: input.env,
 			request: input.request,
 			sourceId: source.id,
@@ -1135,18 +1156,23 @@ async function loadOwnerPackageReadmeFromArtifactsHead(input: {
 		})
 		let files = loaded.files
 		if (Object.keys(files).length === 0) {
+			trace.phase('git')
 			const tree = await readArtifactTreeAtCommit({
+				trace,
 				env: input.env,
 				repoId: source.repo_id,
 				commit: resolved.commit,
 			})
 			if (tree) files = tree
 		}
+		const content = readmeFromFiles(files)
+		trace.finish(content === null ? 'missing' : 'file')
 		return {
-			content: readmeFromFiles(files),
+			content,
 			commit: resolved.commit,
 		}
 	} catch (error) {
+		trace?.finish('error')
 		reportHandledError('load-owner-package-readme-from-artifacts-head', error)
 		return { content: null, commit: null }
 	}
@@ -1167,6 +1193,7 @@ export type PackageFileRawResult =
 	| { kind: 'too-large' }
 
 async function readPackageFileRawBytes(input: {
+	trace?: RepoReadTrace
 	env: Env
 	files: Record<string, string>
 	filePath: string
@@ -1181,6 +1208,7 @@ async function readPackageFileRawBytes(input: {
 	let bytes: Uint8Array | null = null
 	if (input.sourceRepoId && input.commit) {
 		try {
+			input.trace?.raw('artifact_file')
 			bytes = await withDeadline(
 				{
 					label: 'artifacts.read_file_at_commit',
@@ -1188,6 +1216,7 @@ async function readPackageFileRawBytes(input: {
 				},
 				() =>
 					readArtifactFileAtCommit({
+						onGitFetch: input.trace?.rawGitFetch,
 						env: input.env,
 						repoId: input.sourceRepoId!,
 						commit: input.commit!,
@@ -1195,6 +1224,7 @@ async function readPackageFileRawBytes(input: {
 					}),
 			)
 		} catch (error) {
+			input.trace?.error()
 			reportHandledError('read-package-file-raw-bytes-artifact-read', error)
 			bytes = null
 		}
@@ -1202,6 +1232,7 @@ async function readPackageFileRawBytes(input: {
 	if (!bytes) {
 		const snapshot = input.files[input.filePath]
 		if (snapshot == null) return { kind: 'not-found' }
+		input.trace?.raw('tree_value')
 		bytes = snapshotStringToBytes(snapshot, input.filePath)
 	}
 	if (bytes.byteLength > maxPackageFilePreviewBytes) {
@@ -1365,7 +1396,9 @@ async function loadPlainRepoFileRaw(input: {
 		allowNamedRefFallback: input.viewerIsOwner,
 	})
 	if (!resolved) return { kind: 'not-found' }
+	const trace = startRepoRead(input.request, source.user_id, 'repo_raw')
 	const loaded = await loadPublicTreeFiles({
+		trace,
 		env: input.env,
 		request: input.request,
 		sourceId: source.id,
@@ -1376,25 +1409,33 @@ async function loadPlainRepoFileRaw(input: {
 	let files = loaded.files
 	if (Object.keys(files).length === 0 && resolved.commit) {
 		try {
+			trace.phase('git')
 			const tree = await readArtifactTreeAtCommit({
+				trace,
 				env: input.env,
 				repoId: source.repo_id,
 				commit: resolved.commit,
 			})
 			if (tree) files = tree
 		} catch (error) {
+			trace.error()
 			reportHandledError('load-plain-repo-file-raw-artifact-tree-read', error)
 			files = {}
 		}
 	}
 	const raw = await readPackageFileRawBytes({
+		trace,
 		env: input.env,
 		files,
 		filePath: input.selectedPath,
 		sourceRepoId: source.repo_id,
 		commit: resolved.commit,
 	})
-	if (raw.kind !== 'ok') return raw
+	if (raw.kind !== 'ok') {
+		trace.finish(raw.kind === 'too-large' ? 'too_large' : 'missing')
+		return raw
+	}
+	trace.finish('file', raw.bytes.byteLength)
 	return { ...raw, isPrivate: input.isPrivate }
 }
 
