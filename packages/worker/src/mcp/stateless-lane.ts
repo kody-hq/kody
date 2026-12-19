@@ -50,6 +50,7 @@ export async function handleStatelessMcpRequest(input: {
 	parsedBody?: unknown
 	/** OAuth client the bearer grant was issued to (MCP Events principal). */
 	oauthClientId?: string | null
+	oauthGrantId?: string | null
 	taskGrant?: McpTaskGrant
 }): Promise<Response> {
 	const { request, env, ctx, callerContext } = input
@@ -100,7 +101,7 @@ export async function handleStatelessMcpRequest(input: {
 				callerContext,
 				parsedBody: input.parsedBody,
 				oauthClientId: input.oauthClientId ?? null,
-				oauthGrantId: input.taskGrant?.grantId ?? null,
+				oauthGrantId: input.oauthGrantId ?? null,
 			})
 			return server
 		},

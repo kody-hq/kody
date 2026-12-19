@@ -627,22 +627,21 @@ export async function handleMcpRequest({
 	// the same way browser cookies die — hosts then refresh, the revoked grant
 	// fails, and they start a new OAuth flow.
 	let tokenCreatedAtMs = tokenSummary.createdAt * 1000
-	let taskGrantId =
-		!providerAuth && tokenSummary.userId === mcpUser.userId
-			? tokenSummary.grantId
-			: null
+	let oauthGrantId = providerAuth ? null : tokenSummary.grantId
 	if (providerTokenPromise) {
 		const unwrapped = unsettle(await providerTokenPromise)
 		if (unwrapped) {
 			tokenCreatedAtMs = unwrapped.createdAt * 1000
 			if (
 				unwrapped.grant.clientId === providerAuth?.clientId &&
-				unwrapped.userId === mcpUser.userId
+				unwrapped.userId === tokenSummary.userId
 			) {
-				taskGrantId = unwrapped.grantId
+				oauthGrantId = unwrapped.grantId
 			}
 		}
 	}
+	const taskGrantId =
+		tokenSummary.userId === mcpUser.userId ? oauthGrantId : null
 	if (
 		isCredentialInvalidatedByStoredPasswordChange({
 			issuedAtMs: tokenCreatedAtMs,
@@ -807,6 +806,7 @@ export async function handleMcpRequest({
 							ctx,
 							callerContext,
 							oauthClientId: inboundClientId || null,
+							oauthGrantId,
 							...(taskGrantId && inboundClientId
 								? {
 										taskGrant: {
