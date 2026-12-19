@@ -21,15 +21,13 @@ import {
 	purgePersistedMcpAgentSession,
 	registerMcpAgentSession,
 } from './session-registry.ts'
-import { stampFirstMcpConnected } from '#worker/identity/activation-stamps.ts'
-import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
+import { recordFirstMcpConnection } from '#worker/identity/activation-stamps.ts'
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
 import {
 	getInboundRequestSignal,
 	runWithInboundRequestSignal,
 } from './inbound-request-signal.ts'
 
-import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { filePresenceClientForMcpName } from '#universal/file-presence-client.ts'
 import {
 	legacyMcpSessionBinding,
@@ -80,23 +78,11 @@ class MCPBase extends McpAgent<Env, State, Props> {
 		])
 		if (userId !== null) {
 			this.ctx.waitUntil(
-				(async () => {
-					const before = await this.env.APP_DB.prepare(
-						`SELECT first_mcp_connected_at FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-					)
-						.bind(userId)
-						.first<{ first_mcp_connected_at: string | null }>()
-					await stampFirstMcpConnected(this.env.APP_DB, {
-						stableUserId: userId,
-					})
-					if (!before?.first_mcp_connected_at) {
-						scheduleKitSubscriberSync({
-							env: this.env,
-							stableUserId: userId,
-							email: caller.user?.email,
-						})
-					}
-				})().catch((error) => {
+				recordFirstMcpConnection({
+					env: this.env,
+					stableUserId: userId,
+					email: caller.user?.email,
+				}).catch((error) => {
 					console.warn('mcp-first-connected-kit-sync-failed', error)
 				}),
 			)

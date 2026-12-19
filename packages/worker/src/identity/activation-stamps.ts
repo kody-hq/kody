@@ -9,6 +9,8 @@ import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import type { OnboardingFunnelStage } from '#universal/onboarding-funnel-point.ts'
 import type { OnboardingFunnelEnv } from './onboarding-funnel-event.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
+import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
 
 function nowIso(at?: string) {
 	return at ?? new Date().toISOString()
@@ -17,6 +19,8 @@ function nowIso(at?: string) {
 /**
  * Stamp first successful MCP/agent connection and optional client name.
  * Also refreshes last_active_at when the calendar day advances.
+ * Returns true only when this call successfully wrote the first transition
+ * (`first_mcp_connected_at` NULL -> non-null). Never throws.
  */
 export async function stampFirstMcpConnected(
 	db: D1Database,
@@ -25,47 +29,111 @@ export async function stampFirstMcpConnected(
 		clientName?: string | null
 		at?: string
 	},
-): Promise<void> {
+): Promise<boolean> {
 	try {
 		const at = nowIso(input.at)
 		const clientName =
 			typeof input.clientName === 'string' && input.clientName.trim()
 				? input.clientName.trim().slice(0, 200)
 				: null
-		await db
-			.prepare(
-				`UPDATE users
-				SET first_mcp_connected_at = COALESCE(first_mcp_connected_at, ?1),
-					mcp_client_name = CASE
-						WHEN mcp_client_name IS NULL AND ?2 IS NOT NULL THEN ?2
-						ELSE mcp_client_name
-					END,
-					last_active_at = CASE
-						WHEN last_active_at IS NULL THEN ?1
-						WHEN date(last_active_at) < date(?1) THEN ?1
-						ELSE last_active_at
-					END,
-					updated_at = CASE
-						WHEN first_mcp_connected_at IS NULL
-							OR (mcp_client_name IS NULL AND ?2 IS NOT NULL)
-							OR last_active_at IS NULL
-							OR date(last_active_at) < date(?1)
-						THEN ?3
-						ELSE updated_at
-					END
-				WHERE stable_user_id = ?4
-					AND (
-						first_mcp_connected_at IS NULL
-						OR (mcp_client_name IS NULL AND ?2 IS NOT NULL)
-						OR last_active_at IS NULL
-						OR date(last_active_at) < date(?1)
-					)${andLiveDeletedAtSql()}`,
-			)
-			.bind(at, clientName, utcSqliteTimestamp(), input.stableUserId)
-			.run()
+		const results = await runOnD1Primary(() =>
+			db.batch([
+				db
+					.prepare(
+						`SELECT first_mcp_connected_at
+						FROM users
+						WHERE stable_user_id = ?1${andLiveDeletedAtSql()}
+						LIMIT 1`,
+					)
+					.bind(input.stableUserId),
+				db
+					.prepare(
+						`UPDATE users
+						SET first_mcp_connected_at = COALESCE(first_mcp_connected_at, ?1),
+							mcp_client_name = CASE
+								WHEN mcp_client_name IS NULL AND ?2 IS NOT NULL THEN ?2
+								ELSE mcp_client_name
+							END,
+							last_active_at = CASE
+								WHEN last_active_at IS NULL THEN ?1
+								WHEN date(last_active_at) < date(?1) THEN ?1
+								ELSE last_active_at
+							END,
+							updated_at = CASE
+								WHEN first_mcp_connected_at IS NULL
+									OR (mcp_client_name IS NULL AND ?2 IS NOT NULL)
+									OR last_active_at IS NULL
+									OR date(last_active_at) < date(?1)
+								THEN ?3
+								ELSE updated_at
+							END
+						WHERE stable_user_id = ?4
+							AND (
+								first_mcp_connected_at IS NULL
+								OR (mcp_client_name IS NULL AND ?2 IS NOT NULL)
+								OR last_active_at IS NULL
+								OR date(last_active_at) < date(?1)
+							)${andLiveDeletedAtSql()}`,
+					)
+					.bind(at, clientName, utcSqliteTimestamp(), input.stableUserId),
+			]),
+		)
+		type BatchStatementResult<Row = unknown> = {
+			success?: boolean
+			results?: Array<Row>
+			meta?: { changes?: number }
+		}
+		const beforeResult = results[0] as
+			| BatchStatementResult<{ first_mcp_connected_at: string | null }>
+			| undefined
+		const updateResult = results[1] as BatchStatementResult | undefined
+		if (
+			!beforeResult ||
+			!updateResult ||
+			beforeResult.success === false ||
+			updateResult.success === false
+		) {
+			return false
+		}
+		const beforeRow = beforeResult.results?.[0]
+		if (!beforeRow || beforeRow.first_mcp_connected_at !== null) {
+			return false
+		}
+		return (updateResult.meta?.changes ?? 0) > 0
 	} catch (error) {
 		reportHandledError('activation-stamp-mcp-failed', error)
+		return false
 	}
+}
+
+/**
+ * Primary-safe, best-effort first-MCP-connection bookkeeping shared by bearer
+ * validation (`mcp-auth.ts`) and MCP Durable Object init (`mcp/index.ts`).
+ * Schedules the existing Kit subscriber sync only for the writer that
+ * transitioned `first_mcp_connected_at` from NULL to non-null.
+ */
+export async function recordFirstMcpConnection(input: {
+	env: Pick<Env, 'APP_DB' | 'KIT_API_KEY' | 'KIT_SIGNED_UP_TAG_ID'>
+	stableUserId: string
+	email?: string | null
+	clientName?: string | null
+	at?: string
+}): Promise<boolean> {
+	return runOnD1Primary(async () => {
+		const firstConnected = await stampFirstMcpConnected(input.env.APP_DB, {
+			stableUserId: input.stableUserId,
+			clientName: input.clientName,
+			at: input.at,
+		})
+		if (firstConnected) {
+			scheduleKitSubscriberSync({
+				env: input.env,
+				stableUserId: input.stableUserId,
+				email: input.email,
+			})
+		}
+		return firstConnected
+	})
 }
 
 export async function userHasFirstExecute(
