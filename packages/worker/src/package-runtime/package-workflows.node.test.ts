@@ -877,27 +877,10 @@ test('a durable publish that loses the HEAD race fails off Sentry and reopens re
 	expect(result.externalCheckUntil).not.toBeNull()
 })
 
-test('a durable publish refused by its checks fails once off Sentry', async () => {
+test('a durable publish with a missing export fails once off Sentry', async () => {
 	runRecordMocks.resetProjections()
+	const message = 'Package "library" does not define export "./missing".'
 	const result = await failDurablePublish('publish-checks-failed', {
-		result: {
-			status: 'checks_failed',
-			failed_checks: [{ kind: 'bundle', ok: false, message: 'too big' }],
-		},
-	})
-	expect(result.failure).toBeInstanceOf(NonRetryableError)
-	expect(sentryEventFor(result.failure)).toBeNull()
-	expect(result.attempts).toBe(1)
-	expect(result.run?.lastError).toContain(
-		'packagePublishExternalPush returned checks_failed: bundle: too big',
-	)
-})
-
-test('a missing export in an uploaded build is a non-retryable owner outcome', async () => {
-	runRecordMocks.resetProjections()
-	const message =
-		'Publish build rejected: Package "library" does not define export "./missing".'
-	const result = await failDurablePublish('publish-missing-export', {
 		result: {
 			status: 'checks_failed',
 			failed_checks: [{ kind: 'bundle', ok: false, message }],
@@ -907,7 +890,9 @@ test('a missing export in an uploaded build is a non-retryable owner outcome', a
 	expect(isMcpCallerError(result.failure)).toBe(true)
 	expect(sentryEventFor(result.failure)).toBeNull()
 	expect(result.attempts).toBe(1)
-	expect(result.run?.lastError).toContain(message)
+	expect(result.run?.lastError).toContain(
+		`packagePublishExternalPush returned checks_failed: bundle: ${message}`,
+	)
 })
 
 test('a durable publish refused by a check Kody itself failed still reaches Sentry', async () => {
