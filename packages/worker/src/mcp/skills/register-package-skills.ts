@@ -2,9 +2,14 @@ import {
 	catalogReadResource,
 	recordSkillRead,
 } from '#worker/package-registry/skill-read-events.ts'
-import type { McpServer } from '@modelcontextprotocol/server'
+import { ProtocolError, type McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import {
+	mcpWorkspaceField,
+	resolveMcpCallWorkspace,
+} from '#mcp/call-workspace.ts'
+import { ApiError } from '#worker/open-api/errors.ts'
 import {
 	listCatalogSkillResources,
 	buildSkillResourcesListResult,
@@ -18,8 +23,11 @@ import {
 	skillsExtensionId,
 } from './skills-extension.ts'
 
-const SkillsListParams = z.object({ cursor: z.string().optional() })
-const SkillsGetParams = z.object({ uri: z.string() })
+const SkillsListParams = z.object({
+	cursor: z.string().optional(),
+	org: mcpWorkspaceField,
+})
+const SkillsGetParams = z.object({ uri: z.string(), org: mcpWorkspaceField })
 
 /**
  * Registers the Skills-over-MCP (SEP-2640) surface on a per-request server:
@@ -36,9 +44,27 @@ function registerPackageSkillsExtension(input: {
 	callerContext: McpCallerContext
 }) {
 	const { server, env, callerContext } = input
-	let catalogPromise: ReturnType<typeof loadCallerSkillsCatalog> | null = null
-	const getCatalog = () => {
-		catalogPromise ??= loadCallerSkillsCatalog({ env, callerContext })
+	let catalogPromise: Promise<{
+		callerContext: McpCallerContext
+		catalog: Awaited<ReturnType<typeof loadCallerSkillsCatalog>>
+	}> | null = null
+	const getCatalog = (org?: string) => {
+		catalogPromise ??= (async () => {
+			let routedCaller: McpCallerContext
+			try {
+				routedCaller = await resolveMcpCallWorkspace(env, callerContext, org)
+			} catch (error) {
+				if (!(error instanceof ApiError)) throw error
+				throw new ProtocolError(-32602, error.message, error.toBody().error)
+			}
+			return {
+				callerContext: routedCaller,
+				catalog: await loadCallerSkillsCatalog({
+					env,
+					callerContext: routedCaller,
+				}),
+			}
+		})()
 		return catalogPromise
 	}
 
@@ -49,18 +75,20 @@ function registerPackageSkillsExtension(input: {
 	server.server.setRequestHandler(
 		'skills/list',
 		{ params: SkillsListParams },
-		async () => buildSkillsListResult(await getCatalog()),
+		async (params) =>
+			buildSkillsListResult((await getCatalog(params.org)).catalog),
 	)
 	server.server.setRequestHandler(
 		'skills/get',
 		{ params: SkillsGetParams },
-		async (params) => buildSkillsGetResult(await getCatalog(), params.uri),
+		async (params) =>
+			buildSkillsGetResult((await getCatalog(params.org)).catalog, params.uri),
 	)
 	server.server.setRequestHandler('resources/list', async () =>
-		buildSkillResourcesListResult(await getCatalog()),
+		buildSkillResourcesListResult((await getCatalog()).catalog),
 	)
 	server.server.setRequestHandler('resources/read', async (request) => {
-		const catalog = await getCatalog()
+		const { catalog, callerContext } = await getCatalog()
 		const result = await readCatalogSkillResource({
 			env,
 			callerContext,

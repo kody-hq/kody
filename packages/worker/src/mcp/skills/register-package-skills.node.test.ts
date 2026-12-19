@@ -7,6 +7,7 @@ import { McpServer, createMcpHandler } from '@modelcontextprotocol/server'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/validators/cf-worker'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
 import {
 	buildPackageSkillsIndex,
 	collectPackageSkills,
@@ -84,6 +85,7 @@ async function callModern(input: {
 	params?: Record<string, unknown>
 	extensions?: Record<string, unknown>
 	callerContext?: ReturnType<typeof createMcpCallerContext>
+	db?: D1Database
 }) {
 	const body = {
 		jsonrpc: '2.0',
@@ -114,7 +116,7 @@ async function callModern(input: {
 			)
 			await registerPackageSkillsExtensionWhenEnabled({
 				server,
-				env,
+				env: input.db ? { ...env, APP_DB: input.db } : env,
 				callerContext,
 				parsedBody: body,
 			})
@@ -202,6 +204,39 @@ test('skills/list returns the complete SEP shape', async () => {
 			},
 		],
 	})
+})
+
+test('skills/list requires a workspace on ambiguous connections and accepts an explicit workspace', async () => {
+	const { db, sqlite, userId } = await createOpenApiTestHarness()
+	sqlite.exec(
+		"INSERT INTO orgs (id, slug, created_at, updated_at) VALUES ('skills-team', 'skills-team', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+	)
+	sqlite
+		.prepare(
+			"INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES ('skills-team', ?, 'owner', CURRENT_TIMESTAMP)",
+		)
+		.run(userId)
+	const callerContext = createMcpCallerContext({
+		...signedInCaller,
+		source: { kind: 'mcp-oauth' },
+		user: { ...signedInCaller.user!, userId: personIdFromStored(userId) },
+		orgRouting: { mode: 'all' },
+	})
+	const input = {
+		method: 'skills/list',
+		extensions: supported,
+		db,
+		callerContext,
+	}
+	expect((await callModern(input)).error).toMatchObject({
+		code: -32602,
+		message: 'Specify a workspace to continue.',
+	})
+	expect(mocks.listOwn).not.toHaveBeenCalled()
+	expect(
+		(await callModern({ ...input, params: { org: 'skills-team' } })).error,
+	).toBeUndefined()
+	expect(mocks.listOwn).toHaveBeenCalledWith(db, { userId: 'skills-team' })
 })
 
 test('skills/get returns the skill and rejects unknown URIs with -32602', async () => {
