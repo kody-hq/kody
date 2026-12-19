@@ -1,19 +1,15 @@
--- The old column CHECK omits profile_inactive. Replace only this column
--- and copy every existing reason, including those retained on off rows.
-ALTER TABLE enablements ADD COLUMN paused_reason_next TEXT CHECK (
-	paused_reason_next IS NULL
-	OR paused_reason_next IN ('org_access', 'package_access', 'credential_access', 'profile_inactive')
-);
-UPDATE enablements SET paused_reason_next = paused_reason WHERE paused_reason IS NOT NULL;
-ALTER TABLE enablements DROP COLUMN paused_reason;
-ALTER TABLE enablements RENAME COLUMN paused_reason_next TO paused_reason;
+-- The existing paused_reason constraint covers the three original reasons.
+-- Leave those values and that constraint intact during a rolling deployment.
+-- A profile pause keeps state = 'paused' and records its detail separately.
+ALTER TABLE enablements ADD COLUMN profile_pause_reason TEXT
+	CHECK (profile_pause_reason IS NULL OR profile_pause_reason = 'profile_inactive');
 ALTER TABLE enablements ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
 
 -- A pause can change twice in one millisecond. Advance a revision even for
 -- legacy writers and same-time off/on cycles. The trigger's own update
 -- writes only revision and therefore never triggers another increment.
 CREATE TRIGGER enablements_advance_revision
-AFTER UPDATE OF state, paused_reason, paused_permission, paused_resource_type,
+AFTER UPDATE OF state, paused_reason, profile_pause_reason, paused_permission, paused_resource_type,
 	paused_resource_id, paused_credential_id, paused_at, enabled_at, disabled_at,
 	org_id, package_id, trigger_kind, trigger_name, instance_id, enabler_user_id,
 	enabler_scopes_json, enabler_profile_id, sender_kind, sender_value,

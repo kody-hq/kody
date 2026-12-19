@@ -255,6 +255,7 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				enabler_profile_id TEXT,
 				state TEXT NOT NULL DEFAULT 'on',
 				paused_reason TEXT,
+				profile_pause_reason TEXT,
 				paused_permission TEXT,
 				paused_resource_type TEXT,
 				paused_resource_id TEXT,
@@ -274,6 +275,7 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 		`ALTER TABLE enablements ADD COLUMN sender_kind TEXT`,
 		`ALTER TABLE enablements ADD COLUMN sender_value TEXT`,
 		`ALTER TABLE enablements ADD COLUMN revision INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE enablements ADD COLUMN profile_pause_reason TEXT`,
 	]) {
 		try {
 			await db.prepare(statement).run()
@@ -285,7 +287,7 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 	await db
 		.prepare(
 			`CREATE TRIGGER IF NOT EXISTS enablements_advance_revision
-			 AFTER UPDATE OF state, paused_reason, paused_permission, paused_resource_type,
+			 AFTER UPDATE OF state, paused_reason, profile_pause_reason, paused_permission, paused_resource_type,
 			   paused_resource_id, paused_credential_id, paused_at, enabled_at, disabled_at,
 			   org_id, package_id, trigger_kind, trigger_name, instance_id, enabler_user_id,
 			   enabler_scopes_json, enabler_profile_id, sender_kind, sender_value,

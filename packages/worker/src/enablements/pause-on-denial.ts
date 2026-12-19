@@ -58,7 +58,7 @@ export async function pauseEnablementOnDenial(input: {
 			db: input.db,
 			orgId: input.orgId,
 			id: input.enablementId,
-			// Leases and lineage saved before 0477 belong to the migrated
+			// Leases and lineage saved before 0479 belong to the migrated
 			// revision. Never let a late callback pause a later activation.
 			expectedRevision: input.expectedRevision ?? 0,
 			pause: enablementPauseForDenial(

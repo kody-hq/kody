@@ -172,6 +172,7 @@ async function setup(sessionUsername = 'owner') {
 			enabler_profile_id TEXT,
 			state TEXT NOT NULL DEFAULT 'on',
 			paused_reason TEXT,
+			profile_pause_reason TEXT,
 			paused_permission TEXT,
 			paused_resource_type TEXT,
 			paused_resource_id TEXT,

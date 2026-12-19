@@ -54,9 +54,12 @@ type EnablementRow = {
 	updated_at: string
 }
 
+// The existing reason wins if a Worker from the previous deployment
+// replaces a profile pause without knowing about its separate column.
+const pauseReasonSql = 'COALESCE(paused_reason, profile_pause_reason)'
 const enablementColumns = `id, org_id, package_id, trigger_kind, trigger_name,
 	instance_id, enabler_user_id, enabler_scopes_json,
-	enabler_profile_id, state, paused_reason, paused_permission,
+	enabler_profile_id, state, ${pauseReasonSql} AS paused_reason, paused_permission,
 	paused_resource_type, paused_resource_id, paused_credential_id, paused_at,
 	origin, sender_kind, sender_value, enabled_at, disabled_at, updated_at, revision`
 
@@ -730,14 +733,15 @@ export async function pauseEnablement(input: {
 	const result = await input.db
 		.prepare(
 			`UPDATE enablements
-			 SET state = 'paused', paused_reason = ?, paused_permission = ?,
+			 SET state = 'paused', paused_reason = ?, profile_pause_reason = ?, paused_permission = ?,
 			     paused_resource_type = ?, paused_resource_id = ?,
 			     paused_credential_id = ?, paused_at = ?, updated_at = ?
 			 WHERE id = ? AND org_id = ? AND state IN ${input.replace ? rewritePauseGuard : pauseEnablementGuard}
 			   AND revision = COALESCE(?, revision)`,
 		)
 		.bind(
-			input.pause.reason,
+			input.pause.reason === 'profile_inactive' ? null : input.pause.reason,
+			input.pause.reason === 'profile_inactive' ? input.pause.reason : null,
 			input.pause.permission ?? null,
 			input.pause.resourceType ?? null,
 			input.pause.resourceId ?? null,
@@ -805,12 +809,12 @@ export async function rebindProfilePausedEnablement(input: {
 		.prepare(
 			`UPDATE enablements
 			 SET state = 'on', enabler_scopes_json = ?,
-			     enabler_profile_id = ?, paused_reason = NULL,
+			     enabler_profile_id = ?, paused_reason = NULL, profile_pause_reason = NULL,
 			     paused_permission = NULL, paused_resource_type = NULL,
 			     paused_resource_id = NULL, paused_credential_id = NULL,
 			     paused_at = NULL, updated_at = ?
 			 WHERE id = ? AND org_id = ? AND state IN ${resumeEnablementGuard}
-			   AND paused_reason = 'profile_inactive' AND revision = ?`,
+			   AND ${pauseReasonSql} = 'profile_inactive' AND revision = ?`,
 		)
 		.bind(
 			enablerScopesJson(input),
@@ -836,7 +840,7 @@ export async function resumeEnablement(input: {
 	const result = await input.db
 		.prepare(
 			`UPDATE enablements
-			 SET state = 'on', paused_reason = NULL, paused_permission = NULL,
+			 SET state = 'on', paused_reason = NULL, profile_pause_reason = NULL, paused_permission = NULL,
 			     paused_resource_type = NULL, paused_resource_id = NULL,
 			     paused_credential_id = NULL, paused_at = NULL, updated_at = ?
 			 WHERE id = ? AND org_id = ? AND state IN ${resumeEnablementGuard}
@@ -976,7 +980,7 @@ export function buildReenableEnablementStatement(input: {
 		.prepare(
 			`UPDATE enablements
 			 SET state = 'on', disabled_at = NULL, enabled_at = ?, updated_at = ?,
-			     paused_reason = NULL, paused_permission = NULL,
+			     paused_reason = NULL, profile_pause_reason = NULL, paused_permission = NULL,
 			     paused_resource_type = NULL, paused_resource_id = NULL,
 			     paused_credential_id = NULL, paused_at = NULL
 			 WHERE id = ? AND org_id = ? AND state = 'off' AND revision = ?

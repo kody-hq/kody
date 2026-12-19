@@ -29,11 +29,14 @@ TRACE=1 bash docs/models/check.sh --both job-transfer
 The
 [activation tests](../../packages/worker/src/enablements/activation-races.node.test.ts)
 exercise batch conflicts, concurrent approvals, dispatch and delayed feedback.
-[Migration 0477](../../packages/worker/migrations/0477-enablement-revisions.sql)
-retains existing reasons, admits `profile_inactive` and increments revisions for
-changes to the trigger or its own mapping rows. The tests include a same-time
-off/on cycle. The final read is the scheduling decision. A later edit cannot
-recall a request that has already passed that read.
+[Migration 0479](../../packages/worker/migrations/0479-enablement-revisions.sql)
+leaves the original pause column and its constraint in place. A second column
+stores `profile_inactive`. Older readers can see that the trigger is paused,
+without the new detail. If an older writer sets an ordinary reason, that reason
+takes precedence. Revisions advance on changes to the trigger or its own mapping
+rows. The tests include a same-time off/on cycle. The final read is the
+scheduling decision. A later edit cannot recall a request that has already
+passed that read.
 
 ## Jobs and storage
 
