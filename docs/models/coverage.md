@@ -32,7 +32,7 @@ environment assumptions and the events each example admits.
 | `newsletter_signups.status`                  | Model | [ConfirmBatch](./newsletter/ConfirmBatch.tla)             | Confirmation, preference and outbox settlement            |
 | `publish_builds.status`                      | Model | [ProviderBuild](./provider-build/ProviderBuild.tla)       | Provider replies and build sealing                        |
 | `dead_letter_messages.status`                | Model | [DeadLetter](./dead-letter/DeadLetter.tla)                | Replay claims, cleanup and lease expiry                   |
-| `package_approval_requests.status`           | Model | [ApprovalRequest](./approval-request/ApprovalRequest.tla) | Approval ID reuse and competing requests                  |
+| `package_approval_requests.status`           | Model | [ApprovalRequest](./approval-request/ApprovalRequest.tla) | Approval ID reuse across duplicate requests               |
 | `org_plan_transfers.status`                  | Model | [PlanTransfer](./plan-transfer/PlanTransfer.tla)          | Reservation, expiry, retry and application                |
 | `org_transfer_staging.state`                 | Model | [StorageCutover](./resource-transfer/StorageCutover.tla)  | Copy and cutover, including a lost reply                  |
 | `package_codemod_runs.status`                | Model | [CodemodItem](./codemod-page/CodemodItem.tla)             | Interrupted and resumed item processing                   |

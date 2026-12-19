@@ -1,8 +1,7 @@
 ------------------------------ MODULE NightMode ------------------------------
-(* choosePacedD1NightMode. The operator and the first tick both read an
-   absent mode before either PUT arrives. The legacy request was absent
-   on this weekday. A successful response commits the choice for all
-   sources, even if a competing request spent a full lease in flight. *)
+(* choosePacedD1NightMode without a legacy request marker. The operator
+   and first tick both read an absent mode. The create-only PUT chooses one
+   daily mode for all sources, and the loser reads the winning decision. *)
 CONSTANTS CreateOnly, ReadWinner
 Actors == {"operator","tick"}
 Wants(w) == IF w = "operator" THEN "base" ELSE "normal"

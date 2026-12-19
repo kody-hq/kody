@@ -1,8 +1,7 @@
 ------------------------------ MODULE AvatarSwap ------------------------------
-(* swapAvatarKey: e.g. the user switches from A to B then uploads A again
-   before B's cleanup completes. Include both uploads, D1 swaps and R2
-   cleanup as separate operations. Readers address the public content hash
-   but each upload must have a private, never-reused object key. *)
+(* swapAvatarKey: re-uploading A can overlap cleanup from the swap to B.
+   The model separates the upload, D1 swap and cleanup. Each upload has a
+   fresh R2 key and its public URL includes the upload ID and content hash. *)
 CONSTANTS UniqueKey, ReadAtSwap
 Writers == {"reupload","replace"}
 Keys == {"original","newA","B"}

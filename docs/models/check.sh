@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from a clean copy because tla-ts writes trace files next to each spec.
+# See README.md for usage. Checker runs use a temporary copy.
 set -euo pipefail
 cd "$(dirname "$0")"
 usage='Usage: bash docs/models/check.sh [--list | --both] [directory] | bash docs/models/check.sh {--coverage | --replay}'
@@ -13,12 +13,9 @@ if [[ $mode == --replay ]]; then
 fi
 if [[ $mode == --coverage ]]; then
   if (( $# != 1 )); then echo "$usage" >&2; exit 2; fi
-  # Read the generated reference, including machines added after the map.
-  # New or removed machines are reported for triage without enforcing a quota.
   LC_ALL=C awk -F '|' '
     function clean(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
     FILENAME ~ /^expectations\// {
-      # Only an entry without an expected violation is a guarded example.
       if (split($0, fields, " ") == 3 && fields[1] !~ /^#/)
         registered["./" fields[1] "/" fields[2] ".tla"] = fields[2]
       next
@@ -42,7 +39,6 @@ if [[ $mode == --coverage ]]; then
       depth[id] = label; spec[id] = name
       next
     }
-    # Registered IDs are single-word headings in the generated reference.
     FILENAME != "coverage.md" && /^## [[:alnum:]_.-]+$/ {
       id = substr($0, 4)
       seen[id] = 1
@@ -129,8 +125,6 @@ check() {
   if [[ ${TRACE:-} == 1 ]]; then cat "$work/log"; fi
 }
 
-# Plain data keeps expectations reviewable independently of shell code.
-# The final field is the exact property that a negative control violates.
 for list in expectations/*.txt; do
   while read -r dir spec config property || [[ -n $dir ]]; do
     if [[ -z $dir || $dir == '#'* ]]; then continue; fi

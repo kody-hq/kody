@@ -1,7 +1,7 @@
 ------------------------------ MODULE AlertWindow ------------------------------
-(* package-owner-error-spike.ts: two distinct healthy hours are required
-   to rearm an alert. An ambiguous enqueue can replay either hour after
-   another one has run. This models sequential KV reads and writes only. *)
+(* evaluatePackageOwnerSpikeTransition counts two consecutive healthy
+   hourly samples to rearm. A repeated or older window cannot advance the
+   streak. This models sequential KV snapshots, not inactivity rearming. *)
 EXTENDS Naturals, FiniteSets
 CONSTANTS SkipReplay, SkipOlder
 Hours == {1,2}
