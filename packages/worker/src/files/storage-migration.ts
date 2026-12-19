@@ -295,15 +295,8 @@ export class FileStorageMigration {
 				settlesAt: Date.now() + copyGraceMs,
 			}
 			const stageKey = `${copyPrefix}${storageId}:${staged.key}`
-			const ready = await this.serial(async () => {
-				if (!(await this.canContinue(migration.runId))) return false
-				await this.storage.transaction(async (tx) => {
-					await tx.put(stageKey, staged)
-					await scheduleFileAlarm(tx, Date.now() + 100)
-				})
-				return true
-			})
-			if (!ready) return
+			await scheduleFileAlarm(this.storage, Date.now() + 100)
+			let hasStagedCopy = false
 			let failure: string | undefined
 			try {
 				target ??= await providerObjectStore(
@@ -311,6 +304,15 @@ export class FileStorageMigration {
 					owner,
 					await this.provider(storageId),
 				)
+				hasStagedCopy = await this.serial(async () => {
+					if (!(await this.canContinue(migration.runId))) return false
+					await this.storage.put(stageKey, {
+						...staged,
+						settlesAt: Date.now() + copyGraceMs,
+					})
+					return true
+				})
+				if (!hasStagedCopy) return
 				await this.copy(owner, target, stageKey, staged, revision)
 			} catch (error) {
 				failure =
@@ -326,6 +328,7 @@ export class FileStorageMigration {
 				if (!latest || latest.storageId) failure = undefined
 				await this.storage.transaction(async (tx) => {
 					const migrated =
+						hasStagedCopy &&
 						!failure &&
 						latest &&
 						!latest.storageId &&
@@ -337,7 +340,7 @@ export class FileStorageMigration {
 								(await tx.get<number>(`retried-upload:${fileId}`)) ?? 0,
 						} satisfies IncludedCleanup)
 						await tx.delete(stageKey)
-					} else {
+					} else if (hasStagedCopy) {
 						await tx.put(stageKey, {
 							...staged,
 							settlesAt: Date.now() + copyGraceMs,

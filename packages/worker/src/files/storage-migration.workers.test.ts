@@ -384,6 +384,33 @@ test('disconnecting during verification prevents a stale worker from swapping th
 	expect(await env.FILE_BLOBS.head(f.key)).not.toBeNull()
 })
 
+test('an unavailable storage credential leaves no staged copy and does not block purge', async () => {
+	silenceExpectedConsoleWarns(['file-store-migration-copy-failed'])
+	const f = await fixture()
+	await f.store.write(f.input)
+	await f.connect()
+	await env.APP_DB.prepare('DELETE FROM secret_entries WHERE id=?')
+		.bind(f.config.credentialId)
+		.run()
+	await f.store.startStorageMigration(f.owner)
+	await f.tick()
+	await f.tick()
+	expect(await f.store.storageMigrationStatus(f.owner)).toMatchObject({
+		state: 'failed',
+		failedRevisions: 1,
+		migratedRevisions: 0,
+		remainingRevisions: 1,
+		lastError: expect.stringContaining('Check the storage connection'),
+	})
+	expect(f.events).toEqual([])
+	expect(await env.FILE_BLOBS.head(f.key)).not.toBeNull()
+	await runInDurableObject(f.stub, async (_instance, { storage }) => {
+		expect((await storage.list({ prefix: 'migration-copy:' })).size).toBe(0)
+	})
+	expect(await f.store.purge(f.owner)).toEqual({ purged: true })
+	expect(await env.FILE_BLOBS.head(f.key)).toBeNull()
+})
+
 test('starting requires a connection and completes idempotently when included storage is empty', async () => {
 	const f = await fixture()
 	const message = await runInDurableObject(
