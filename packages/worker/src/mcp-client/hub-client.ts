@@ -1,4 +1,5 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import type { McpResultReadInput, McpResultSlice } from './large-result.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import { mcpClientHubDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
@@ -107,6 +108,7 @@ export async function callMcpServerTool(
 		serverId: string
 		toolName: string
 		args: Record<string, unknown>
+		packageId?: string | null
 	},
 ): Promise<CallToolResult> {
 	const stub = getMcpClientHubStub(input)
@@ -121,6 +123,7 @@ export async function callMcpServerTool(
 					serverId: input.serverId,
 					toolName: input.toolName,
 					args: input.args,
+					packageId: input.packageId ?? null,
 				}),
 		)) as CallToolResult
 		await saveReadSnapshot(input, stub)
@@ -132,6 +135,26 @@ export async function callMcpServerTool(
 		await emitPendingConnectionEvents(input, stub)
 		throw error
 	}
+}
+
+/** Only credential resolution may expose retained MCP data. */
+export async function readMcpServerToolResult(
+	input: McpClientHubClientInput & McpResultReadInput,
+): Promise<McpResultSlice> {
+	return await withDeadline(
+		{
+			label: 'stub.read_tool_result',
+			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+		},
+		() =>
+			getMcpClientHubStub(input).readToolResult({
+				serverId: input.serverId,
+				packageId: input.packageId,
+				handle: input.handle,
+				offset: input.offset,
+				length: input.length,
+			}),
+	)
 }
 
 async function saveReadSnapshot(

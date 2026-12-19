@@ -181,6 +181,22 @@ page (`setMcpServerOAuthClient` / `removeMcpServerOAuthClient`,
   ([raw MCP content blocks](../../use/raw-content-blocks.md)). Malformed blocks
   are rejected with a source-specific error; URL-only image/audio is not
   fetched.
+- **Large results**
+  ([`large-result.ts`](../../../packages/worker/src/mcp-client/large-result.ts)):
+  the hub prepares every result before it returns over Durable Object RPC, which
+  refuses values over 32 MiB. A successful result drops a `text` block only when
+  it is the same JSON as `structuredContent` (compact, pretty-printed or escaped
+  differently); distinct text, media and error results are kept. A result that
+  then fits (estimated clone size within 24 MiB and inside the downstream
+  content guards) returns whole, so execute code sees every field. Otherwise it
+  is saved whole, as `CallToolResult` JSON, in the hub's SQLite
+  (`kody_mcp_results`, scoped to the server and calling package, one hour, at
+  most four results and 128 MiB per hub, removed with the server and on account
+  purge). The call returns `_kodyLargeResult` (handle, bytes, expiry) and a
+  bounded head+tail `preview`, never a silently shortened value.
+  `mcpServerResultRead` reads 16 KiB UTF-16 slices through the same credential
+  door as `callTool`, without replaying the tool. Results over 64 MiB fail with
+  a narrowing hint.
 
 ## Management surfaces
 
@@ -189,7 +205,8 @@ page (`setMcpServerOAuthClient` / `removeMcpServerOAuthClient`,
   state, tools and mark.
 - **Capabilities** (`mcpServers`): `mcpServerAdd` (optional `bearerToken`),
   `mcpServerList`, `mcpServerReconnect` (explicit authorization restart),
-  `mcpServerRefresh`, `mcpServerRemove`, `mcpServerSetEnabled`.
+  `mcpServerRefresh`, `mcpServerRemove`, `mcpServerSetEnabled`,
+  `mcpServerResultRead` (saved large results).
   `resourceLock({ kind: 'mcp_server', server, package_id })` locks an
   any-context server to its first package; on a locked server it adds nothing
   and returns an owner `approval_url`. Unlock and extra grants are website-only

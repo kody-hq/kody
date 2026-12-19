@@ -218,6 +218,22 @@ export function untrustedContentLooksTextOnly(
 }
 
 /**
+ * True when `content` would fail the default pre-validation size caps in
+ * `validateDownstreamMcpContentBlocks` (and the structured text-only path of
+ * `wrapDownstreamMcpToolResult`). The MCP client hub uses it to save such a
+ * result instead of returning one the caller will reject.
+ */
+export function downstreamMcpContentExceedsSizeLimits(
+	content: ReadonlyArray<unknown>,
+): boolean {
+	if (content.length === 0) return false
+	const estimatedBytes = estimateUntrustedMcpContentPayloadBytes(content)
+	return untrustedContentLooksTextOnly(content)
+		? estimatedBytes > maxUntrustedMcpTextPayloadBytes
+		: estimatedBytes > defaultMcpContentLimitBytes
+}
+
+/**
  * Validate MCP content blocks from a downstream tool result or execute return.
  * Bounds block count and (for non-text) payload size before schema parse
  * (avoids unbounded `atob`); does not fetch URLs or rewrite shapes.

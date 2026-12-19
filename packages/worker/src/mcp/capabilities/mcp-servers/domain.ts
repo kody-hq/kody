@@ -4,6 +4,7 @@ import { mcpServerAddCapability } from './mcp-server-add.ts'
 import { mcpServerListCapability } from './mcp-server-list.ts'
 import { mcpServerReconnectCapability } from './mcp-server-reconnect.ts'
 import { mcpServerRefreshCapability } from './mcp-server-refresh.ts'
+import { mcpServerResultReadCapability } from './mcp-server-result-read.ts'
 import { mcpServerRemoveCapability } from './mcp-server-remove.ts'
 import { mcpServerSetEnabledCapability } from './mcp-server-set-enabled.ts'
 
@@ -27,6 +28,7 @@ export const mcpServersDomain = defineDomain({
 		mcpServerListCapability,
 		mcpServerReconnectCapability,
 		mcpServerRefreshCapability,
+		mcpServerResultReadCapability,
 		mcpServerRemoveCapability,
 		mcpServerSetEnabledCapability,
 	],
