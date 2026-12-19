@@ -140,12 +140,36 @@ export function canWriteCapabilityProxyCpuBudgetCache(
 	)
 }
 
+function checkCpuBudget(
+	input: { env: Pick<BreakerEnv, 'USER_METER'>; orgId: string },
+	nowMs: number,
+	cacheRecovery: CapabilityProxyCpuCheck['cacheRecovery'],
+) {
+	return withDeadline(
+		{
+			label: 'UserMeter.checkCapabilityProxyCpuBudget',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			userMeterRpc({
+				env: input.env,
+				userId: input.orgId as OwnerId,
+			}).checkCapabilityProxyCpuBudget({
+				nowMs,
+				limitMs: capabilityProxyCpuBudgetLimitMs,
+				windowMs: capabilityProxyCpuBudgetWindowMs,
+				cacheRecovery,
+			}),
+	)
+}
+
 /**
  * Open (or refresh) the per-org KV deny entry after `UserMeter` reports the
  * rolling 60s CPU window exceeded 5 CPU-seconds. Fail-open on KV errors.
  */
 export async function openCapabilityProxyCpuBudgetBreaker(input: {
-	env: Pick<BreakerEnv, 'BUNDLE_ARTIFACTS_KV'>
+	env: Pick<BreakerEnv, 'BUNDLE_ARTIFACTS_KV' | 'USER_METER'>
+	cacheWriteId?: string
 	orgId: string
 	cpuMsInWindow: number
 	retryAfterMs: number
@@ -178,7 +202,6 @@ export async function openCapabilityProxyCpuBudgetBreaker(input: {
 			entry,
 			expiresAt: now + Math.min(isolateStateTtlMs, cooldownMs),
 		})
-		return true
 	} catch (error) {
 		console.warn('capability-proxy-cpu-budget-write-failed', {
 			orgId: input.orgId,
@@ -188,6 +211,19 @@ export async function openCapabilityProxyCpuBudgetBreaker(input: {
 	} finally {
 		inFlightKvWrites.delete(input.orgId)
 	}
+	if (input.cacheWriteId) {
+		// Only a successful put can retire a pending recovery. Losing this
+		// confirmation can cause one extra refresh after the cooldown.
+		try {
+			await checkCpuBudget(input, now, { written: input.cacheWriteId })
+		} catch (error) {
+			console.warn('capability-proxy-cpu-budget-probe-failed', {
+				orgId: input.orgId,
+				error: error instanceof Error ? error.message : String(error),
+			})
+		}
+	}
+	return true
 }
 
 async function shouldEnforceCapabilityProxyCpuBudget(input: {
@@ -325,27 +361,7 @@ export async function gateCapabilityProxyCpuBudget(input: {
 	}
 	inFlightProbes.add(input.orgId)
 	try {
-		const check = (
-			nowMs: number,
-			cacheRecovery: CapabilityProxyCpuCheck['cacheRecovery'],
-		) =>
-			withDeadline(
-				{
-					label: 'UserMeter.checkCapabilityProxyCpuBudget',
-					timeoutMs: outboundTimeoutMs.durableObject,
-				},
-				() =>
-					userMeterRpc({
-						env: input.env as Pick<Env, 'USER_METER'>,
-						userId: input.orgId as OwnerId,
-					}).checkCapabilityProxyCpuBudget({
-						nowMs,
-						limitMs: capabilityProxyCpuBudgetLimitMs,
-						windowMs: capabilityProxyCpuBudgetWindowMs,
-						cacheRecovery,
-					}),
-			)
-		const status = await check(now, 'begin')
+		const status = await checkCpuBudget(input, now, 'begin')
 
 		if (!status.exceeded) {
 			setBounded(isolateState, input.orgId, {
@@ -374,7 +390,7 @@ export async function gateCapabilityProxyCpuBudget(input: {
 				// Report completion immediately and keep the delay off the API path.
 				// Advance explicit request times as the background work progresses.
 				const windowTime = () => now + (Date.now() - receivedAt)
-				const restore = check(windowTime(), {
+				const restore = checkCpuBudget(input, windowTime(), {
 					completed,
 					deletedAtMs,
 				}).then(async ({ cacheRefreshAfterMs }) => {
@@ -384,11 +400,12 @@ export async function gateCapabilityProxyCpuBudget(input: {
 					)
 					const at = windowTime()
 					if (!canWriteCapabilityProxyCpuBudgetCache(input.orgId, at)) return
-					const current = await check(at, 'refresh')
+					const current = await checkCpuBudget(input, at, 'refresh')
 					if (current.exceeded && current.cacheWriteReserved === true) {
 						await openCapabilityProxyCpuBudgetBreaker({
 							env: input.env,
 							orgId: input.orgId,
+							cacheWriteId: current.cacheWriteId,
 							cpuMsInWindow: current.cpuMsInWindow,
 							retryAfterMs: current.retryAfterMs,
 							now: at,

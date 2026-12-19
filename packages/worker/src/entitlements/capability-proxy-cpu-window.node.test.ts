@@ -77,7 +77,9 @@ test('each org reserves cache writes by receipt time while counting every sample
 		exceeded: true,
 		cacheWriteReserved: true,
 	})
-	expect(second.record(sample).cacheWriteReserved).toBe(true)
+	const ordinary = second.record(sample)
+	expect(ordinary.cacheWriteReserved).toBe(true)
+	expect(ordinary).not.toHaveProperty('cacheWriteId')
 
 	// A future sample cannot move the write reservation forward. A late one
 	// cannot push it back. The original rolling window still uses sample time.
@@ -114,7 +116,7 @@ test('previous callers and recorders without KV do not claim a cache update', ()
 })
 
 test.each([undefined, 1_900])(
-	'a missing or delayed delete confirmation (%s ms) preserves a newer reservation',
+	'a missing or delayed delete confirmation (%s ms) preserves a confirmed write',
 	(offset) => {
 		const t = 1_700_000_000_000
 		using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
@@ -127,7 +129,13 @@ test.each([undefined, 1_900])(
 		const sample = { nowMs: t, cpuMs: 5_000, reserveCacheWrite: true }
 		expect(window.record(sample).cacheWriteReserved).toBe(false)
 		clock.mockReturnValue(t + 2_000)
-		expect(window.record({ ...sample, cpuMs: 1 }).cacheWriteReserved).toBe(true)
+		const grant = window.record({ ...sample, cpuMs: 1 })
+		expect(grant.cacheWriteReserved).toBe(true)
+		if (!grant.cacheWriteId) throw new Error('Expected a write id')
+		window.check({
+			nowMs: Date.now(),
+			cacheRecovery: { written: grant.cacheWriteId },
+		})
 		expect(
 			window.check({
 				nowMs: t + 2_001,
@@ -292,3 +300,57 @@ test.each([1, 2])(
 		).toMatchObject({ cacheWriteReserved: true, cpuMsInWindow: 5_000 })
 	},
 )
+
+test('an older write confirmation cannot cancel recovery for a newer failed grant', () => {
+	const t = 1_700_000_000_000
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+	const meter = new CapabilityProxyCpuWindow()
+	const { cacheRecoveryId } = meter.check({ nowMs: t, cacheRecovery: 'begin' })
+	if (!cacheRecoveryId) throw new Error('Expected a recovery id')
+	const sample = (cpuMs: number) =>
+		meter.record({ nowMs: Date.now(), cpuMs, reserveCacheWrite: true })
+	expect(sample(5_000).cacheWriteReserved).toBe(false)
+	clock.mockReturnValue(t + 2_000)
+	const first = meter.check({ nowMs: Date.now(), cacheRecovery: 'refresh' })
+	if (!first.cacheWriteId) throw new Error('Expected a refresh write id')
+	clock.mockReturnValue(t + 4_000)
+	const second = sample(1)
+	expect(second.cacheWriteId).toEqual(expect.any(String))
+	expect(second.cacheWriteId).not.toBe(first.cacheWriteId)
+	meter.check({
+		nowMs: Date.now(),
+		cacheRecovery: { written: first.cacheWriteId },
+	})
+	expect(
+		meter.check({
+			nowMs: Date.now(),
+			cacheRecovery: { completed: cacheRecoveryId, deletedAtMs: t + 3_000 },
+		}),
+	).toMatchObject({
+		cpuMsInWindow: 5_001,
+		cacheRefreshAfterMs: 2_000,
+	})
+})
+
+test('a late put confirmation cannot retire another recovery', () => {
+	const t = 1_700_000_000_000
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+	const meter = new CapabilityProxyCpuWindow()
+	const begin = () =>
+		meter.check({ nowMs: Date.now(), cacheRecovery: 'begin' }).cacheRecoveryId
+	expect(begin()).toBeDefined()
+	const sample = () =>
+		meter.record({ nowMs: Date.now(), cpuMs: 5_000, reserveCacheWrite: true })
+	clock.mockReturnValue(t + 2_000)
+	const { cacheWriteId } = sample()
+	if (!cacheWriteId) throw new Error('Expected a write id')
+	clock.mockReturnValue(t + 62_000)
+	const current = begin()
+	if (!current) throw new Error('Expected a second recovery')
+	meter.check({ nowMs: Date.now(), cacheRecovery: { written: cacheWriteId } })
+	expect(sample().cacheWriteReserved).toBe(false)
+	expect(
+		meter.check({ nowMs: Date.now(), cacheRecovery: { completed: current } })
+			.cacheRefreshAfterMs,
+	).toBe(2_000)
+})

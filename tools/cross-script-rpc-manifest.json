@@ -2773,10 +2773,10 @@
 			"export type BudgetSpend = {\n    users: Record<string, number>;\n    automation: number;\n};"
 		],
 		"packages/worker/src/entitlements/capability-proxy-cpu-window.ts:CapabilityProxyCpuBudgetStatus": [
-			"export type CapabilityProxyCpuBudgetStatus = {\n    exceeded: boolean;\n    cpuMsInWindow: number;\n    limitMs: number;\n    windowMs: number;\n    retryAfterMs: number;\n    cacheWriteReserved?: boolean;\n    cacheRecoveryId?: string;\n    cacheRefreshAfterMs?: number;\n};"
+			"export type CapabilityProxyCpuBudgetStatus = {\n    exceeded: boolean;\n    cpuMsInWindow: number;\n    limitMs: number;\n    windowMs: number;\n    retryAfterMs: number;\n    cacheWriteReserved?: boolean;\n    cacheWriteId?: string;\n    cacheRecoveryId?: string;\n    cacheRefreshAfterMs?: number;\n};"
 		],
 		"packages/worker/src/entitlements/capability-proxy-cpu-window.ts:CapabilityProxyCpuCheck": [
-			"export type CapabilityProxyCpuCheck = {\n    nowMs: number;\n    limitMs?: number;\n    windowMs?: number;\n    cacheRecovery?: 'begin' | 'refresh' | {\n        completed: string;\n        deletedAtMs?: number;\n    };\n};"
+			"export type CapabilityProxyCpuCheck = {\n    nowMs: number;\n    limitMs?: number;\n    windowMs?: number;\n    cacheRecovery?: 'begin' | 'refresh' | {\n        written: string;\n    } | {\n        completed: string;\n        deletedAtMs?: number;\n    };\n};"
 		],
 		"packages/worker/src/entitlements/errors.ts:BudgetLimitErrorDetails": [
 			"export type BudgetLimitErrorDetails = {\n    code: typeof budgetLimitErrorCode;\n    kind: BudgetLimitKind;\n    orgSlug: string;\n    actorUsername?: string;\n    spentMicroUsd: number;\n    budgetMicroUsd: number;\n}; /* resolves: typeof packages/worker/src/entitlements/errors.ts:budgetLimitErrorCode, packages/worker/src/entitlements/errors.ts:BudgetLimitKind */"

@@ -106,11 +106,13 @@ after a new crossing. Once the interval ends, the background task checks the
 current rolling total and competes with ordinary samples for one reservation.
 The API response does not wait for this interval. Neither check adds CPU.
 
-Once a hold expires, writers may reserve again. Until a new recovery or
-reservation takes over, the meter remembers one recovery ID. A late completion
-can still arrange a refresh for a crossing the hold suppressed, even when the
-delete failed. A superseded cleanup can trigger a refresh only if its delete
-succeeded after the last cache attempt and no newer hold is active. Older
+After the hold expires, an eligible writer can reserve again. The meter
+remembers one pending recovery and the latest write ID. Only a successful put
+for that reservation confirms the handoff through the existing meter check.
+Ordinary updates need no extra call. If a writer skips or fails the put, the
+late cleanup can still arrange a refresh. Losing a confirmation can lead to one
+extra spaced update. A superseded cleanup can trigger a refresh only if its
+delete succeeded after the last cache attempt and no newer hold is active. Older
 versions rely on local checks alone during deployment. Meter eviction, clock
 skew, network delays, lost background work and KV visibility can affect this
 best-effort signal. These observations stay outside the customer CPU ledger.

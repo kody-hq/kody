@@ -5,6 +5,7 @@ import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	capabilityProxyCpuBudgetKey,
 	gateCapabilityProxyCpuBudget,
+	openCapabilityProxyCpuBudgetBreaker,
 	resetCapabilityProxyCpuBudgetIsolateState,
 } from '#worker/open-api/capability-proxy-cpu-budget.ts'
 import {
@@ -629,3 +630,103 @@ test('an explicit request time advances through a slow failed delete and a delay
 	})
 	expect(remote.calls).toHaveLength(1)
 })
+
+test.each(['failed', 'skipped', 'successful', 'unconfirmed'] as const)(
+	'a delayed cleanup preserves a crossing after a %s cache write',
+	async (result) => {
+		const t = 1_700_000_000_000
+		vi.useFakeTimers({ now: t })
+		consoleWarn.mockImplementation(() => {})
+		const window = new CapabilityProxyCpuWindow()
+		const { kv, store } = createFakeKv()
+		const put = vi.spyOn(kv, 'put')
+		const orgId = 'org-one'
+		const route = 'app_fetch' as const
+		const key = capabilityProxyCpuBudgetKey(orgId)
+		const complete = Promise.withResolvers<void>()
+		const release = Promise.withResolvers<void>()
+		let pendingWrite: Promise<boolean> | undefined
+		const meter = createFakeUserMeter(
+			async (input) => {
+				const status = window.record(input)
+				if (status.cacheWriteReserved && result === 'skipped') {
+					// An older writer starts a put while this RPC is returning.
+					put.mockImplementationOnce(async () => {
+						await release.promise
+						throw new Error('earlier write failed')
+					})
+					pendingWrite = openCapabilityProxyCpuBudgetBreaker({
+						env: { BUNDLE_ARTIFACTS_KV: kv },
+						orgId,
+						cpuMsInWindow: 5_000,
+						retryAfterMs: 1_000,
+					})
+				}
+				return status
+			},
+			async (input) => {
+				const recovery = input.cacheRecovery
+				if (typeof recovery === 'object') {
+					if ('completed' in recovery) await complete.promise
+					else if (result === 'unconfirmed')
+						throw new Error('confirmation lost')
+				}
+				return window.check(input)
+			},
+		)
+		const env = {
+			BUNDLE_ARTIFACTS_KV: kv,
+			USER_METER: meter.namespace,
+			CAPABILITY_PROXY_CPU_BUDGET_MODE: 'shadow',
+		}
+		const record = (cpuTime: number) =>
+			recordCapabilityProxyCpu({
+				env,
+				orgId,
+				route,
+				event: { cpuTime, wallTime: cpuTime + 5, outcome: 'ok' },
+			})
+		store.set(key, JSON.stringify({ retryAt: t, cpuMsInWindow: 5_000 }))
+		const pending: Array<Promise<unknown>> = []
+		await gateCapabilityProxyCpuBudget({
+			env,
+			orgId,
+			route,
+			waitUntil: (task) => pending.push(task),
+		})
+		expect(pending).toHaveLength(1)
+		expect(store.has(key)).toBe(false)
+		await vi.advanceTimersByTimeAsync(1_900)
+		await record(5_000)
+		expect(put).not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(200)
+		if (result === 'failed') {
+			put.mockRejectedValueOnce(new Error('KV unavailable'))
+		}
+		await record(1)
+		release.resolve()
+		if (result === 'skipped') expect(await pendingWrite).toBe(false)
+		expect(put).toHaveBeenCalledTimes(1)
+		expect(store.has(key)).toBe(
+			result === 'successful' || result === 'unconfirmed',
+		)
+		if (result === 'unconfirmed') {
+			expect(consoleWarn).toHaveBeenCalledExactlyOnceWith(
+				'capability-proxy-cpu-budget-probe-failed',
+				expect.objectContaining({ orgId, error: 'confirmation lost' }),
+			)
+		}
+		// The probe runs in a different isolate and cannot see local write state.
+		resetCapabilityProxyCpuBudgetIsolateState()
+		complete.resolve()
+		await vi.advanceTimersByTimeAsync(1_999)
+		expect(put).toHaveBeenCalledTimes(1)
+		await vi.advanceTimersByTimeAsync(1)
+		await Promise.all(pending)
+		expect(store.has(key)).toBe(true)
+		expect(JSON.parse(store.get(key)!)).toMatchObject({ cpuMsInWindow: 5_001 })
+		expect(put).toHaveBeenCalledTimes(result === 'successful' ? 1 : 2)
+		expect(meter.calls).toHaveLength(2)
+		expect(window.check({ nowMs: Date.now() }).cpuMsInWindow).toBe(5_001)
+	},
+)

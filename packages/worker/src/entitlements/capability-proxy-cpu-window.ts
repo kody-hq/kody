@@ -18,10 +18,11 @@ export type CapabilityProxyCpuCheck = {
 	nowMs: number
 	limitMs?: number
 	windowMs?: number
-	/** Only half-open probes that clear KV participate in recovery. */
+	/** Coordinate cleanup, delayed refreshes and post-expiry writes. */
 	cacheRecovery?:
 		| 'begin'
 		| 'refresh'
+		| { written: string }
 		| {
 				completed: string
 				/** Set only after KV confirms a delete. Older probes omit it. */
@@ -38,6 +39,8 @@ export type CapabilityProxyCpuBudgetStatus = {
 	retryAfterMs: number
 	/** Only participating recorders receive this hint. Older meters omit it. */
 	cacheWriteReserved?: boolean
+	/** Only a grant that overlaps an expired recovery needs confirmation. */
+	cacheWriteId?: string
 	/** Acknowledge this recovery after the existing KV delete settles. */
 	cacheRecoveryId?: string
 	/** The final recovery schedules a fresh budget check after KV has cooled. */
@@ -48,7 +51,12 @@ export class CapabilityProxyCpuWindow {
 	private readonly buckets = new Map<number, number>()
 	// Meter receipt time of a write reservation or a recovery completion.
 	private lastCacheAttemptMs?: number
-	private recovery?: { id: string; pending: number; expiresAt: number }
+	private recovery?: {
+		id: string
+		pending: number
+		expiresAt: number
+		writeId?: string
+	}
 
 	record(input: {
 		nowMs: number
@@ -80,12 +88,12 @@ export class CapabilityProxyCpuWindow {
 
 		const status = this.summarize(nowMs, limitMs, windowMs)
 		if (input.reserveCacheWrite && status.exceeded) {
-			status.cacheWriteReserved = recorded && this.reserveCacheWrite()
+			status.cacheWriteReserved = recorded && this.reserveCacheWrite(status)
 		}
 		return status
 	}
 
-	private reserveCacheWrite() {
+	private reserveCacheWrite(status: CapabilityProxyCpuBudgetStatus) {
 		// Space reservations by receipt time. Samples can arrive out of order.
 		const now = Date.now()
 		if (this.recovery && now < this.recovery.expiresAt) return false
@@ -95,9 +103,12 @@ export class CapabilityProxyCpuWindow {
 		) {
 			return false
 		}
-		// A grant after expiry takes responsibility for any crossing the
-		// recovery held back. A failed delete cannot displace this writer.
-		this.recovery = undefined
+		// A grant can still be skipped locally or fail at KV. Keep the late
+		// cleanup available until the latest writer confirms a successful put.
+		if (this.recovery) {
+			this.recovery.writeId = crypto.randomUUID()
+			status.cacheWriteId = this.recovery.writeId
+		}
 		this.lastCacheAttemptMs = now
 		return true
 	}
@@ -118,8 +129,7 @@ export class CapabilityProxyCpuWindow {
 		const now = Date.now()
 		const holding = this.recovery && now < this.recovery.expiresAt
 		if (recovery === 'begin' && !status.exceeded) {
-			// Expiry unblocks writers. Keep the old id until a new probe or
-			// writer takes over so a late failure can still arrange a refresh.
+			// A fresh probe after expiry starts its own recovery.
 			if (!this.recovery || !holding) {
 				this.recovery = { id: crypto.randomUUID(), pending: 0, expiresAt: 0 }
 			}
@@ -128,8 +138,17 @@ export class CapabilityProxyCpuWindow {
 			status.cacheRecoveryId = this.recovery.id
 		} else if (recovery === 'refresh') {
 			// Use the live total and compete with ordinary samples for one write.
-			if (status.exceeded) status.cacheWriteReserved = this.reserveCacheWrite()
+			if (status.exceeded) {
+				status.cacheWriteReserved = this.reserveCacheWrite(status)
+			}
 		} else if (typeof recovery === 'object') {
+			if ('written' in recovery) {
+				// A stale confirmation cannot clear a newer hold or grant.
+				if (this.recovery?.writeId === recovery.written) {
+					this.recovery = undefined
+				}
+				return status
+			}
 			if (this.recovery?.id === recovery.completed) {
 				// After expiry do not wait for another possibly lost completion.
 				if (--this.recovery.pending > 0 && holding) return status

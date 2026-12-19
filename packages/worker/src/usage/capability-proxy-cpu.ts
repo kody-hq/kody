@@ -138,6 +138,7 @@ export async function recordCapabilityProxyCpu(input: {
 			await openCapabilityProxyCpuBudgetBreaker({
 				env: input.env,
 				orgId: input.orgId,
+				cacheWriteId: status.cacheWriteId,
 				cpuMsInWindow: status.cpuMsInWindow,
 				retryAfterMs: status.retryAfterMs,
 				now,
