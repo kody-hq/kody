@@ -1,0 +1,6 @@
+{
+	"startedAt": "2026-11-07T16:55:45Z",
+	"endedAt": "2026-12-19T16:00:00Z",
+	"dualAccept": "The rebuild preserves every platform_feedback column, row, id, and existing index and only widens the status CHECK constraint to allow in_progress (plus adding the submitter_user_id/created_at/id index), so the Worker before it and the Worker after it read and write the exact same table shape. Every Worker deployed since 0257 last changed the platform_feedback columns already uses these exact columns, and none writes in_progress.",
+	"evidence": "https://github.com/kody-hq/kody/pull/6538"
+}
