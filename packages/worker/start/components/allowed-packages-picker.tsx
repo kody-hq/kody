@@ -222,6 +222,9 @@ export function AllowedPackagesPicker(props: {
 							placeholder={searchPlaceholder}
 							value={query}
 							disabled={props.disabled}
+							onKeyDown={(event) => {
+								if (event.key === 'Enter') event.preventDefault()
+							}}
 							onChange={(event) => {
 								setQuery(event.currentTarget.value)
 								setPage(1)

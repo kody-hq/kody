@@ -538,6 +538,9 @@ test('a bare create page leads with the agent prompt, and links open the form di
 	expect((await packageChoices).ok()).toBe(true)
 	const searchInput = access.getByRole('searchbox', { name: 'Search packages' })
 	await searchInput.fill('exam')
+	await searchInput.press('Enter')
+	await expect(page.getByTestId('connect-credential-saved')).toHaveCount(0)
+	await expect(page.getByTestId('connect-credential-message')).toHaveCount(0)
 	const selected = access.getByRole('list', { name: 'Allowed packages' })
 	await expect(selected).toContainText(created.packageId)
 	const exampleCheckbox = selected.getByRole('checkbox', {
