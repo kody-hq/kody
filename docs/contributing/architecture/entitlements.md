@@ -197,8 +197,9 @@ member's and automation's share of those totals. The sweep splits each meter's
 committed debits separately. The debit id ends in the starting past-include
 unit. Together with the ledger's unit count, it identifies the paid interval.
 All usage advances the org's shared include, but forgiven units carry no budget
-spend. On days with both paid and forgiven overage the sweep uses hourly shares,
-so a top-up does not assign later spend to an earlier member. If a later sample
+spend. A day with both paid and forgiven overage needs hourly shares. When
+funding changes within an hour, the sweep uses event order to keep earlier
+forgiven work out of later charges. If the order is ambiguous or the sample
 falls short of the last paid unit, the sweep keeps existing counters. Complete
 meters can still raise a member's or automation's minimum spend. The next
 complete replay replaces all counters from the ledger.

@@ -369,14 +369,19 @@ test('CPU debits and replays use the member and automation budgets even for one 
 	})
 })
 
-test('same-day top-ups leave forgiven CPU out of member and automation budgets on replay', async () => {
+test.each([false, true])(
+	'top-ups leave forgiven CPU out of budgets on replay (same hour: %s)',
+	checkForgivenCpuReplay,
+)
+
+async function checkForgivenCpuReplay(sameHour: boolean) {
 	const id = testStableUserIdFromEmail(
 		`cpu-top-up-${crypto.randomUUID()}@example.com`,
 	)
 	await insertPurchasableProOrg({
 		id,
-		slug: 'cpu-top-up',
-		stripeCustomerId: 'cus_cpu_top_up',
+		slug: `cpu-top-up-${sameHour}`,
+		stripeCustomerId: `cus_cpu_top_up_${sameHour}`,
 	})
 	await env.APP_DB.prepare(`INSERT INTO credit_wallets (user_id, notify_low_balance, created_at, updated_at)
 		VALUES (?, 0, ?, ?)`)
@@ -388,9 +393,13 @@ test('same-day top-ups leave forgiven CPU out of member and automation budgets o
 		meter: 'customer_code_cpu_ms' as const,
 		automationSource: '',
 	}
+	const timing = (period: number) =>
+		sameHour
+			? { hour: 7, firstMs: period * 60000, lastMs: period * 60000 + 100 }
+			: { hour: period }
 	const units = [
 		{ ...base, hour: 6, actorUserId: 'included', units: 50_000_000 },
-		{ ...base, hour: 7, actorUserId: 'forgiven', units: 1_000_000 },
+		{ ...base, ...timing(7), actorUserId: 'forgiven', units: 1_000_000 },
 	]
 	const days = {
 		...base,
@@ -432,15 +441,25 @@ test('same-day top-ups leave forgiven CPU out of member and automation budgets o
 		stripeReference: `cs_${crypto.randomUUID()}`,
 		now,
 	})
-	units.push({ ...base, hour: 8, actorUserId: 'alice', units: 1_000_000 })
+	units.push({
+		...base,
+		...timing(8),
+		actorUserId: 'alice',
+		units: 1_000_000,
+	})
 	expect((await settle()).users).toEqual({ alice: 40_000 })
 	expect(await balance(id)).toBe(0)
-	units.push({ ...base, hour: 9, actorUserId: 'forgiven', units: 2_000_000 })
+	units.push({
+		...base,
+		...timing(9),
+		actorUserId: 'forgiven',
+		units: 2_000_000,
+	})
 	expect((await settle()).users).toEqual({ alice: 40_000 })
 	const starting = await fund(id)
 	units.push({
 		...base,
-		hour: 10,
+		...timing(10),
 		actorUserId: '',
 		automationSource: 'schedule',
 		units: 500_000,
@@ -505,4 +524,4 @@ test('same-day top-ups leave forgiven CPU out of member and automation budgets o
 	).rejects.toMatchObject({
 		details: { code: 'org_budget_limit_exceeded', kind: 'user' },
 	})
-})
+}

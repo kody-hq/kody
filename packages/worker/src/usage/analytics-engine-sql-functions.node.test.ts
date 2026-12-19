@@ -13,6 +13,7 @@ import {
 	buildMonthToDateAggregateQuery,
 	buildUniqueWorkerDayBySurfaceQuery,
 } from './aggregate-rollups.ts'
+import { buildBudgetHourDetailQuery } from './budget-hour-detail.ts'
 import { buildConnectionUsageDailyQuery } from './connection-usage-rollup.ts'
 import {
 	buildRecapEventActivityQuery,
@@ -161,6 +162,12 @@ const queries: Record<string, string> = {
 			'kody_usage_events',
 			monthBounds,
 		),
+	budgetHourDetail: buildBudgetHourDetailQuery({
+		dataset: 'kody_usage_events',
+		meter: 'customer_code_cpu_ms',
+		hours: new Set(['2026-10-01T07']),
+		orgId: 'team',
+	})!,
 	monthToDateAggregate: buildMonthToDateAggregateQuery(
 		'kody_usage_events',
 		monthBounds,

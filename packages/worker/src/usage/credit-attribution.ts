@@ -23,6 +23,7 @@ import {
 import type { AccountUsageComputeOverage } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
 import {
+	attributionUnitsSql,
 	billableEventsSql,
 	usageRollupMetricSql,
 	filterLiveUsageRows,
@@ -62,14 +63,6 @@ ON CONFLICT (
 	updated_at = excluded.updated_at
 WHERE units IS NOT excluded.units
 `.trim()
-
-// CPU uses measured milliseconds, never tail deliveries or wall time. Keep
-// every if() branch a Float for Analytics Engine.
-const attributionUnitsSql = `sum(
-	if(blob2 = 'dynamic_worker_cpu', double2,
-		if(blob2 = 'durable_object_rows_read' AND double3 > 0, double3, 1.0)
-	) * _sample_interval
-)`
 
 /**
  * Group by package and subject so a shared package never names its

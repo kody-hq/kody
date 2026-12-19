@@ -8,6 +8,9 @@ export type BudgetSpendAttributionDailyUnit = {
 	day: string
 	/** UTC hour retained for hosted meters with prior progress. */
 	hour?: number
+	/** Observed time range in UTC epoch milliseconds for ordering a mixed hour. */
+	firstMs?: number
+	lastMs?: number
 	meter: CreditDebitMeter
 	actorUserId: string
 	automationSource: string
@@ -37,16 +40,57 @@ export type BudgetDebit = {
 	microUsd: number
 }
 
-// Only refine days that straddle a funding change. Forgiving later usage
-// must not change how members shared an earlier, fully paid day.
-function mixedFundingDays(
-	rows: ReadonlyArray<BudgetSpendAttributionDailyUnit>,
+type Unit = BudgetSpendAttributionDailyUnit
+
+function subjectKey(row: Unit) {
+	return row.automationSource
+		? 'automation:' + row.automationSource
+		: 'user:' + row.actorUserId
+}
+
+export function budgetHour(row: Unit) {
+	return row.day + 'T' + String(row.hour ?? 0).padStart(2, '0')
+}
+
+// Refine only periods that cross a funding change. Later forgiveness must
+// not change the proportional shares of a fully paid day or hour.
+function groupByPeriod(rows: ReadonlyArray<Unit>, key: (row: Unit) => string) {
+	const groups = new Map<string, Array<Unit>>()
+	for (const row of rows) {
+		const period = key(row)
+		const group = groups.get(period) ?? []
+		group.push(row)
+		groups.set(period, group)
+	}
+	return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))
+}
+
+function chronologicalGroups(hour: Array<Unit>) {
+	if (
+		hour.some(
+			(row) =>
+				row.firstMs == null ||
+				row.lastMs == null ||
+				!(row.firstMs <= row.lastMs),
+		)
+	)
+		return [hour]
+	const groups: Array<Array<Unit>> = []
+	let last = -Infinity
+	for (const row of hour.sort((a, b) => a.firstMs! - b.firstMs!)) {
+		if (row.firstMs! > last) groups.push([])
+		groups.at(-1)!.push(row)
+		last = Math.max(last, row.lastMs!)
+	}
+	return groups
+}
+
+function fundedPeriods(
+	rows: ReadonlyArray<Unit>,
 	paid: ReadonlyArray<BudgetDebit>,
 	include: number,
+	needsDetail: Set<string>,
 ) {
-	const totals = new Map<string, number>()
-	for (const row of rows)
-		totals.set(row.day, (totals.get(row.day) ?? 0) + row.units)
 	const boundaries: Array<number> = []
 	let end = 0
 	for (const debit of paid) {
@@ -54,33 +98,58 @@ function mixedFundingDays(
 		end = debit.to
 	}
 	boundaries.push(end)
-
-	const mixed = new Set<string>()
-	let offset = -include
-	for (const day of [...totals.keys()].sort()) {
-		const next = offset + totals.get(day)!
-		if (
-			boundaries.some(
-				(boundary) => boundary > Math.max(offset, 0) && boundary < next,
-			)
+	const debitEdges = paid.flatMap(({ from, to }) => [from, to])
+	const mixed = (start: number, group: Array<Unit>, edges = boundaries) => {
+		const next = start + group.reduce((sum, row) => sum + row.units, 0)
+		return edges.some(
+			(boundary) => boundary > Math.max(start, 0) && boundary < next,
 		)
-			mixed.add(day)
-		offset = next
 	}
-	return mixed
+
+	const periods: Array<Array<Unit>> = []
+	let offset = -include
+	const append = (group: Array<Unit>) => {
+		periods.push(group)
+		for (const row of group) offset += row.units
+	}
+	for (const [, day] of groupByPeriod(rows, (row) => row.day)) {
+		if (!mixed(offset, day)) {
+			append(day)
+			continue
+		}
+		for (const [key, hour] of groupByPeriod(day, budgetHour)) {
+			if (!mixed(offset, hour) || new Set(hour.map(subjectKey)).size === 1) {
+				append(hour)
+				continue
+			}
+			// Within a mixed hour, keep separate debits' rounding with the
+			// subjects that incurred them. An overlap wholly inside one
+			// interval can still share spend without a timing lookup.
+			for (const group of chronologicalGroups(hour)) {
+				if (
+					group.length > 1 &&
+					new Set(group.map(subjectKey)).size > 1 &&
+					mixed(offset, group, debitEdges)
+				)
+					needsDetail.add(key)
+				append(group)
+			}
+		}
+	}
+	return periods
 }
 
 /**
- * Walk a single meter in time order. Every unit advances the shared include
- * and offset, but only intersections with paid ledger intervals carry weight.
- * Keep daily sharing for continuously paid usage. An uncharged gap needs the
- * hourly split so an earlier member cannot absorb a later top-up's spend.
+ * Walk one meter in time order. All usage advances the shared include.
+ * Only intersections with paid ledger intervals carry budget weight.
  */
 export function buildBudgetSpendActorWeights(input: {
 	dailyUnits: ReadonlyArray<BudgetSpendAttributionDailyUnit>
 	meter: CreditDebitMeter
 	include: number
 	debits: ReadonlyArray<BudgetDebit>
+	/** Hosted callers can refine ambiguous hours and retry this pure replay. */
+	needsDetail?: Set<string>
 }): Array<BudgetSpendAttributionShare> {
 	const { meter, include } = input
 	const paid = [...input.debits].sort((a, b) => a.from - b.from)
@@ -88,31 +157,25 @@ export function buildBudgetSpendActorWeights(input: {
 	const rows = input.dailyUnits.filter(
 		(row) => row.meter === meter && row.units > 0,
 	)
-	const hourly = mixedFundingDays(rows, paid, include)
-	const periods = new Map<
-		string,
-		Map<string, BudgetSpendAttributionDailyUnit>
-	>()
-	for (const row of rows) {
-		const period = hourly.has(row.day)
-			? row.day + 'T' + String(row.hour ?? 0).padStart(2, '0')
-			: row.day
-		const subjects =
-			periods.get(period) ?? new Map<string, BudgetSpendAttributionDailyUnit>()
-		const key = row.automationSource
-			? 'automation:' + row.automationSource
-			: 'user:' + row.actorUserId
-		const prior = subjects.get(key)
-		if (prior) prior.units += row.units
-		else subjects.set(key, { ...row })
-		periods.set(period, subjects)
-	}
+	// A short sample cannot cover the final interval, even if rounding
+	// the missing tail to microdollars would give zero.
+	if (rows.reduce((sum, row) => sum + row.units, 0) - include < paid.at(-1)!.to)
+		return []
+	const needsDetail = input.needsDetail ?? new Set<string>()
+	const periods = fundedPeriods(rows, paid, include, needsDetail)
+	if (needsDetail.size) return []
 
 	const merged = new Map<string, BudgetSpendAttributionShare>()
 	let offset = -include
 	let nextDebit = 0
-	for (const period of [...periods.keys()].sort()) {
-		const subjects = periods.get(period)!
+	for (const period of periods) {
+		const subjects = new Map<string, Unit>()
+		for (const row of period) {
+			const key = subjectKey(row)
+			const prior = subjects.get(key)
+			if (prior) prior.units += row.units
+			else subjects.set(key, { ...row })
+		}
 		const total = [...subjects.values()].reduce(
 			(sum, row) => sum + row.units,
 			0,
@@ -154,8 +217,5 @@ export function buildBudgetSpendActorWeights(input: {
 			})
 		}
 	}
-	// Sampling can revise a month down after a debit was posted. A
-	// positive subtotal is not evidence that the final interval was seen.
-	// Compare units even if the missing tail costs less than a microdollar.
-	return nextDebit === paid.length ? [...merged.values()] : []
+	return [...merged.values()]
 }

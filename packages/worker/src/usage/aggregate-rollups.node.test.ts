@@ -782,6 +782,8 @@ test('the debit and member budgets use the same current-month sample, even when 
 		actor_user_id: actor,
 		budget_day: '3',
 		budget_hour: hour,
+		first_second: String(hour * 3600 + 1),
+		last_second: hour * 3600 + 120,
 	})
 	using fetchMock = fetchReplying(
 		dataReply(
@@ -812,6 +814,8 @@ test('the debit and member budgets use the same current-month sample, even when 
 	expect(query).toContain(
 		"AND blob1 IN ('team')), toHour(timestamp), 0) AS budget_hour",
 	)
+	expect(query).toContain('min(toUnixTimestamp(timestamp)) AS first_second')
+	expect(query).toContain('max(toUnixTimestamp(timestamp)) AS last_second')
 	expect(query).not.toContain("'old'")
 	expect(query).not.toContain("'other'")
 	expect(query).toContain(
@@ -824,6 +828,8 @@ test('the debit and member budgets use the same current-month sample, even when 
 		{
 			day,
 			hour: 7,
+			firstMs: 25201000,
+			lastMs: 25320999,
 			meter: metric,
 			actorUserId: 'alice',
 			automationSource: '',
@@ -832,6 +838,8 @@ test('the debit and member budgets use the same current-month sample, even when 
 		{
 			day,
 			hour: 8,
+			firstMs: 28801000,
+			lastMs: 28920999,
 			meter: metric,
 			actorUserId: 'bob',
 			automationSource: '',
@@ -840,6 +848,8 @@ test('the debit and member budgets use the same current-month sample, even when 
 		{
 			day,
 			hour: 9,
+			firstMs: 32401000,
+			lastMs: 32520999,
 			meter: metric,
 			actorUserId: '',
 			automationSource: 'schedule',

@@ -471,10 +471,18 @@ includes apply across the account. Worker ids stay in UserMeter and AE
 
    Budget reconciliation walks the shared include once per meter and matches the
    ledger's paid intervals. On days mixing paid and forgiven overage it uses the
-   hourly split. Within each bucket, actors share spend in proportion to sampled
-   usage. A revised sample can fall short of a prior paid interval. Discard that
-   meter's partial weights. Complete meters can raise UserMeter counters to a
-   known minimum until a complete replay replaces all counters.
+   hourly split. When several subjects share an hour that crosses a funding
+   change, the first and last observed seconds establish the order of disjoint
+   runs. For overlapping runs the sweep requests event times for just the
+   ambiguous hours of that org and meter. Use `blob5` for finer order only
+   within the observed second. Each subject's units must match the original
+   hourly sample. This lookup cannot change usage or the wallet debit.
+
+   Within a fully paid period, actors share spend in proportion to sampled
+   usage. If order remains ambiguous, detail exceeds 10,000 rows, or a revised
+   sample falls short of a paid interval, discard that meter's partial weights.
+   Complete meters can raise UserMeter counters to a known minimum until a
+   complete replay replaces all counters.
 
 3. **D1 `usage_attribution_daily`** (`/@<slug>/-/usage` breakdown): daily units
    per billing id, package and meter. Mixed package rows have no single actor.

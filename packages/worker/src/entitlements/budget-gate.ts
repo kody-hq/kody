@@ -6,12 +6,15 @@ import {
 	type BudgetSpendAttributionDailyUnit,
 	type BudgetSpendAttributionInclude,
 } from '#universal/budget-spend-attribution.ts'
+import { refineBudgetHours } from '#worker/usage/budget-hour-detail.ts'
+import type { UsageAggregationEnv } from '#worker/usage/aggregate-rollups.ts'
 import { creditDebitMeters, type CreditDebitMeter } from '#universal/credits.ts'
 import {
 	backgroundRunBilledActor,
 	type RequestSource,
 } from '#worker/request-context/request-context.ts'
 import type { TransactionalEmailEnv } from '#worker/email/sender-config.ts'
+import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { sendBudgetHitEmail } from '#worker/billing/org-budget-hit-emails.ts'
 import {
 	readOrgBudgetSettings,
@@ -293,7 +296,7 @@ export function orgBudgetFromGateContext(
  */
 export async function syncOrgBudgetSpendFromCreditLedger(input: {
 	db: D1Database
-	env: UserMeterEnv
+	env: UserMeterEnv & Partial<UsageAggregationEnv>
 	orgId: OwnerId
 	month: string
 	includes?: ReadonlyArray<BudgetSpendAttributionInclude>
@@ -316,12 +319,35 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 	let incomplete = false
 	for (const [meter, paid] of debits) {
 		const totalDebited = paid.reduce((sum, debit) => sum + debit.microUsd, 0)
-		const shares = buildBudgetSpendActorWeights({
+		const replay = {
 			dailyUnits,
 			meter,
 			include: input.includes?.find((row) => row.meter === meter)?.include ?? 0,
 			debits: paid,
-		})
+		}
+		const needsDetail = new Set<string>()
+		let shares = buildBudgetSpendActorWeights({ ...replay, needsDetail })
+		if (input.dailyUnits && needsDetail.size) {
+			const refined = await refineBudgetHours({
+				env: input.env,
+				orgId: input.orgId,
+				dailyUnits,
+				meter,
+				hours: needsDetail,
+			}).catch((error: unknown) => {
+				// Do not let a timing lookup block the other complete meters.
+				reportConsumerWarning('org-budget-hour-detail-failed', {
+					meter,
+					name: error instanceof Error ? error.name : 'unknown',
+				})
+				return null
+			})
+			if (refined)
+				shares = buildBudgetSpendActorWeights({
+					...replay,
+					dailyUnits: refined,
+				})
+		}
 		const totalWeight = shares.reduce((sum, share) => sum + share.weight, 0)
 		if (totalWeight <= 0) {
 			// A partial hosted meter cannot supply budget weights. Continue

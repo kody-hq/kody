@@ -165,3 +165,66 @@ test('funded intervals skip forgiven members between charges, across midnight an
 		{ actorUserId: 'paid', automationSource: null, weight: 2 },
 	])
 })
+
+test('a mixed hour preserves the rounding of each paid entry when automation runs on both sides of a member', () => {
+	const meter = 'durable_object_rows_read'
+	const hour = 7
+	const automated = {
+		day,
+		meter,
+		hour,
+		actorUserId: '',
+		automationSource: 'schedule',
+	} as const
+	const forgiven = {
+		...automated,
+		...member,
+		actorUserId: 'forgiven',
+		firstMs: 0,
+		lastMs: 999,
+		units: 1_050,
+	}
+	const human = {
+		...automated,
+		...member,
+		firstMs: 2_000,
+		lastMs: 2_999,
+		units: 8_692,
+	}
+	const debits = [
+		{ from: 1_050, to: 11_115, microUsd: 20 },
+		{ from: 11_115, to: 19_807, microUsd: 17 },
+		{ from: 19_807, to: 21_567, microUsd: 4 },
+	]
+	const needsDetail = new Set<string>()
+	expect(
+		buildBudgetSpendActorWeights({
+			meter,
+			include: 0,
+			debits,
+			needsDetail,
+			dailyUnits: [
+				forgiven,
+				human,
+				{ ...automated, firstMs: 1_000, lastMs: 3_999, units: 11_825 },
+			],
+		}),
+	).toEqual([])
+	expect([...needsDetail]).toEqual([day + 'T07'])
+	expect(
+		buildBudgetSpendActorWeights({
+			meter,
+			include: 0,
+			debits,
+			dailyUnits: [
+				forgiven,
+				human,
+				{ ...automated, firstMs: 3_000, lastMs: 3_999, units: 1_760 },
+				{ ...automated, firstMs: 1_000, lastMs: 1_999, units: 10_065 },
+			],
+		}),
+	).toEqual([
+		{ actorUserId: null, automationSource: 'schedule', weight: 24 },
+		{ actorUserId: 'member', automationSource: null, weight: 17 },
+	])
+})

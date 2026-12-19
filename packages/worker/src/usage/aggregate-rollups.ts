@@ -242,6 +242,14 @@ function utcMonthBounds(now: Date) {
 export const customerCpuSql = `blob2 = 'dynamic_worker_cpu' AND blob6 IN (${customerCpuSurfaces.map((source) => `'${source}'`).join(', ')})`
 export const usageRollupMetricSql = `if(${customerCpuSql}, 'customer_code_cpu_ms', blob2)`
 
+// CPU uses measured milliseconds, never tail deliveries or wall time. Keep
+// every if() branch a Float for Analytics Engine.
+export const attributionUnitsSql = `sum(
+	if(blob2 = 'dynamic_worker_cpu', double2,
+		if(blob2 = 'durable_object_rows_read' AND double3 > 0, double3, 1.0)
+	) * _sample_interval
+)`
+
 export const billableEventsSql = creditAttributionUsageEventTypes
 	.map((type) =>
 		type === 'dynamic_worker_cpu' ? `(${customerCpuSql})` : `blob2 = '${type}'`,
@@ -257,6 +265,14 @@ const maxHourlyBudgetPairs = 200
 
 type BudgetProgress = { user_id: string; meter: string }
 
+export function budgetMeterEventSql(
+	meter: (typeof creditAttributionMeters)[number],
+) {
+	return meter === 'customer_code_cpu_ms'
+		? customerCpuSql
+		: `blob2 = '${meter === 'unique_worker_days' ? 'dynamic_worker_day' : meter}'`
+}
+
 function budgetHourSql(progress: ReadonlyArray<BudgetProgress>) {
 	const allHours = `if(${billableEventsSql}, toHour(timestamp), 0)`
 	if (progress.length > maxHourlyBudgetPairs) return allHours
@@ -268,10 +284,7 @@ function budgetHourSql(progress: ReadonlyArray<BudgetProgress>) {
 		if (!owners.length) continue
 		if (owners.some((id) => !/^[A-Za-z0-9:._-]{1,128}$/.test(id)))
 			return allHours
-		const event =
-			meter === 'customer_code_cpu_ms'
-				? customerCpuSql
-				: `blob2 = '${meter === 'unique_worker_days' ? 'dynamic_worker_day' : meter}'`
+		const event = budgetMeterEventSql(meter)
 		conditions.push(
 			`(${event} AND blob1 IN (${owners.map((id) => `'${id}'`).join(', ')}))`,
 		)
@@ -305,6 +318,8 @@ export function buildMonthToDateAggregateQuery(
 		? `
 	if(${billableEventsSql}, toDayOfMonth(timestamp), 0) AS budget_day,
 	${budgetHourSql(progress)} AS budget_hour,
+	min(toUnixTimestamp(timestamp)) AS first_second,
+	max(toUnixTimestamp(timestamp)) AS last_second,
 	if(${billableEventsSql}, blob10, '') AS actor_user_id,
 	if(${billableEventsSql}, blob11, '') AS automation_source,`
 		: ''
@@ -346,6 +361,8 @@ FORMAT JSON
 type AnalyticsEngineSqlRow = {
 	budget_day?: number | string
 	budget_hour?: number | string
+	first_second?: number | string
+	last_second?: number | string
 	actor_user_id?: string | null
 	automation_source?: string | null
 	user_id: string
@@ -704,6 +721,12 @@ export async function aggregateUsageRollups(
 		budget.push({
 			day: month + '-' + String(day).padStart(2, '0'),
 			hour: Number(row.budget_hour ?? 0),
+			...(row.first_second != null && row.last_second != null
+				? {
+						firstMs: Number(row.first_second) * 1000,
+						lastMs: Number(row.last_second) * 1000 + 999,
+					}
+				: {}),
 			meter,
 			actorUserId: automationSource
 				? ''
