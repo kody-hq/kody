@@ -184,7 +184,7 @@ export async function readArtifactTreeAtCommit(input: {
 	repoId: string
 	commit: string
 	publishSourceRoot?: string
-	trace?: RepoReadTrace
+	trace?: Pick<RepoReadTrace, 'phase' | 'decoded'>
 }): Promise<Record<string, string> | null> {
 	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
 	if (!repo) {

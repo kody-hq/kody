@@ -327,7 +327,16 @@ async function openChunks(
 export async function readPublishedPayloadJson<T = unknown>(
 	kv: KVNamespace,
 	key: string,
-	{ maxBytes, cacheTtl }: { maxBytes?: number; cacheTtl?: number } = {},
+	{
+		maxBytes,
+		cacheTtl,
+		onChunked,
+	}: {
+		maxBytes?: number
+		cacheTtl?: number
+		/** For the unbounded JSON read, report manifest sizes before opening any chunks. */
+		onChunked?: (bytes: number, parts: number) => void
+	} = {},
 ): Promise<T | null> {
 	if (maxBytes !== undefined) {
 		if (typeof kv.getWithMetadata !== 'function') {
@@ -379,6 +388,13 @@ export async function readPublishedPayloadJson<T = unknown>(
 		? kv.get(key, 'json')
 		: kv.get(key, { type: 'json', cacheTtl }))
 	const manifest = chunkManifest(stored)
+	if (manifest && onChunked) {
+		try {
+			onChunked(manifest.byteLength, chunkCount(manifest))
+		} catch {
+			// Snapshot delivery is independent of diagnostics.
+		}
+	}
 	return manifest
 		? ((await new Response(
 				await openChunks(kv, key, manifest, cacheTtl),

@@ -1,11 +1,13 @@
 import { expect, test } from 'vitest'
-import { kvValueMaxBytes } from '#worker/chunked-kv.ts'
+import { kvValueMaxBytes, kvChunkMaxBytes } from '#worker/chunked-kv.ts'
 import {
 	pruneOrphanedPublishedPayloadChunks,
 	publishedPayloadOrphanChunkCursorKey,
 	publishedPayloadOrphanChunkGraceMs,
 	putPublishedPayload,
 	readPublishedPayloadText,
+	readPublishedPayloadJson,
+	PublishedPayloadIncompleteError,
 } from './published-payload-kv.ts'
 
 type Entry = {
@@ -287,4 +289,32 @@ test('pruneOrphanedPublishedPayloadChunks persists and clears the KV list cursor
 	for (const chunkKey of chunkKeys) {
 		expect(store.has(chunkKey)).toBe(false)
 	}
+})
+
+test('snapshot diagnostics report manifest sizes before missing chunks and leave inline reads alone', async () => {
+	const { kv } = createMemoryKv()
+	const key = 'published-source:test'
+	const bytes = kvValueMaxBytes + 1
+	const observed: Array<[number, number]> = []
+	const onChunked = (length: number, parts: number) => {
+		observed.push([length, parts])
+		throw new Error('diagnostic unavailable')
+	}
+	await kv.put(key, JSON.stringify({ version: 1 }))
+	expect(await readPublishedPayloadJson(kv, key, { onChunked })).toEqual({
+		version: 1,
+	})
+	expect(observed).toEqual([])
+	await kv.put(
+		key,
+		JSON.stringify({
+			publishedPayloadChunks: 1,
+			hash: 'b'.repeat(64),
+			byteLength: bytes,
+		}),
+	)
+	await expect(
+		readPublishedPayloadJson(kv, key, { onChunked }),
+	).rejects.toThrow(PublishedPayloadIncompleteError)
+	expect(observed).toEqual([[bytes, Math.ceil(bytes / kvChunkMaxBytes)]])
 })

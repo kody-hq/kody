@@ -1,3 +1,5 @@
+import { runWithRequestContext } from '#worker/request-context.ts'
+import { startFileRequest } from './file-request-trace.ts'
 import { channel } from 'node:diagnostics_channel'
 import { expect, test } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -343,4 +345,201 @@ test('a newer tail retains the read outcome from an older origin during rollout'
 		fetches: 1,
 		result: 'missing',
 	})
+})
+
+test('only canonical file GETs get a route trace, including early exits', () => {
+	const inputs = [
+		['GET', '/@private-owner/project/tree/main/private-file?ref=private-ref'],
+		['GET', '/@private-owner/project/files'],
+		['GET', '/@private-owner/project/raw/main/foo'],
+		['GET', '/@private-owner/project/rawdata'],
+		['GET', '/?to=/@private-owner/project/tree/main'],
+		['POST', '/@private-owner/project/tree/main'],
+		['HEAD', '/@private-owner/project/raw/main/foo'],
+	] as const
+	for (const [method, path] of inputs) {
+		const req = new Request('https://example.test' + path, { method })
+		const entries = capture(() =>
+			runWithRequestContext(req, () => {
+				const observation = startFileRequest(req)
+				expect(startFileRequest(req)).toBe(observation)
+				observation?.headers()
+			}),
+		)
+		logWorkloadTails([trace(entries)])
+	}
+	const rows = consoleInfo.mock.calls.map(([row]) => row)
+	expect(rows).toHaveLength(6)
+	const ends = rows.filter((row) => row.event === 'kody_workload_end')
+	expect(ends.map((row) => row.workload)).toEqual([
+		'file_browse',
+		'file_browse',
+		'file_raw',
+	])
+	for (const end of ends) {
+		expect(end).toMatchObject({
+			resourceOwnerId: null,
+			workspaceId: null,
+			fileSource: 'unresolved',
+			treeLoads: 0,
+			headersMs: expect.any(Number),
+		})
+	}
+	expect(JSON.stringify(rows)).not.toContain('private-')
+})
+
+test('a file GET and its repo attempt share CPU and keep the last valid per-request checkpoint', () => {
+	const req = new Request(
+		'https://example.test/@private-owner/project/tree/main',
+	)
+	const entries = capture(() =>
+		runWithRequestContext(req, () => {
+			const file = startFileRequest(req)!
+			file.select('plain', owner, false)
+			const read = startRepoRead(req, owner, 'repo_browse')
+			const hit = file.reader('native')
+			read.treeRead()
+			read.finish('directory', undefined, 8)
+			hit()
+			file.render('markdown', 8, 22)()
+			file.headers()
+			file.select('listing', workspace, true)
+		}),
+	)
+	expect(entries[1]!.message.fileProgress.fileSource).toBe('unresolved')
+	const final = entries.at(-1)!
+	final.message.fileProgress.extra = 'private-field'
+	const other = entries.find(({ message }) => message.treePhase)!
+	const malformed = {
+		...other,
+		message: { ...other.message, attemptId: final.message.attemptId },
+	}
+	consoleInfo.mockClear()
+	logWorkloadTails([trace([...entries, malformed])])
+	const [file, repo] = consoleInfo.mock.calls.map(([entry]) => entry)
+	expect(file).toMatchObject({
+		workload: 'file_browse',
+		resourceOwnerId: owner,
+		workspaceId: null,
+		treeLoads: 1,
+		fileSource: 'plain',
+		fileReader: 'native',
+		readerHit: true,
+		fileView: 'markdown',
+		viewPaths: 8,
+		viewBytes: 22,
+		highlightMs: expect.any(Number),
+		headersMs: expect.any(Number),
+		cpuMs: 4,
+		wallMs: 5000,
+	})
+	expect(file).not.toHaveProperty('treePhase')
+	expect(file).not.toHaveProperty('extra')
+	expect(repo).toMatchObject({
+		invocationId: file.attemptId,
+		workload: 'repo_browse',
+		result: 'directory',
+		treeReads: 1,
+		cpuMs: null,
+		wallMs: null,
+	})
+})
+
+test('a large named-ref walk has bounded checkpoints, ignores late callbacks and keeps exact final counts', () => {
+	const req = new Request('https://example.test/@a/b/raw/main')
+	const entries = capture(() =>
+		runWithRequestContext(req, () => {
+			const file = startFileRequest(req)!
+			file.select('package', owner, true)
+			file.reader('published')
+			file.chunked(30_000_000, 3)
+			const hit = file.reader('git')
+			const git = file.namedGit()
+			for (let i = 0; i < 20; i++) git.phase('git_fetch')
+			for (let i = 0; i < 10_000; i++) git.decoded(10_000)
+			git.close()
+			git.phase('git_fetch')
+			git.decoded(9999)
+			hit()
+			const read = file.rawRead()
+			read.onGitFetch()
+			read.close()
+			read.onGitFetch()
+			file.raw('artifact_file', 16)
+			file.headers()
+			file.headers()
+		}),
+	)
+	expect(entries).toHaveLength(14)
+	logWorkloadTails([trace(entries)])
+	expect(consoleInfo.mock.calls.at(-1)![0]).toMatchObject({
+		workload: 'file_raw',
+		fileSource: 'package',
+		fileReader: 'git',
+		namedRef: true,
+		readerHit: true,
+		namedGitFetches: 20,
+		namedGitFiles: 10000,
+		namedGitBytes: 100_000_000,
+		rawGitFetches: 1,
+		fileRawSource: 'artifact_file',
+		rawBytes: 16,
+		chunkedSnapshotBytes: 30_000_000,
+		snapshotChunks: 3,
+		headersMs: expect.any(Number),
+	})
+})
+
+test('unresolved or mixed owners stay anonymous and interrupted reads do not imply success', () => {
+	const req = new Request('https://example.test/@a/b/files')
+	const entries = capture(() =>
+		runWithRequestContext(req, () => {
+			const file = startFileRequest(req)!
+			file.select('listing', ownerIdFromStored('unknown-owner'), false)
+			file.select('listing', owner, false)
+			file.select('listing', owner, false)
+			file.reader('published')
+			file.chunked(50_000_000, 5)
+		}),
+	)
+	expect(JSON.stringify(entries)).not.toContain('unknown-owner')
+	logWorkloadTails([
+		trace(entries, { outcome: 'exceededMemory', truncated: true }),
+	])
+	const end = consoleInfo.mock.calls.at(-1)![0]
+	expect(end).toMatchObject({
+		resourceOwnerId: null,
+		fileSource: 'mixed',
+		treeLoads: 3,
+		readerHit: false,
+		snapshotChunks: 5,
+		truncated: true,
+	})
+	expect(end).not.toHaveProperty('headersMs')
+})
+
+test('older completions cannot mark later file reads or previews complete', () => {
+	const req = new Request('https://example.test/@a/b/tree/main')
+	const entries = capture(() =>
+		runWithRequestContext(req, () => {
+			const file = startFileRequest(req)!
+			file.select('listing', owner, false)
+			const hit = file.reader('published')
+			const highlighted = file.render('code', 2, 50)
+			file.reader('artifact')
+			file.render('markdown', 3, null)
+			hit()
+			highlighted()
+		}),
+	)
+	logWorkloadTails([trace(entries)])
+	const end = consoleInfo.mock.calls.at(-1)![0]
+	expect(end).toMatchObject({
+		fileReader: 'artifact',
+		readerHit: false,
+		fileView: 'markdown',
+		viewPaths: 3,
+	})
+	expect(end.highlightMs).toBeUndefined()
+	expect(end.viewBytes).toBeUndefined()
 })

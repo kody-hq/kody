@@ -666,8 +666,9 @@ ORDER BY executes DESC
 
 Use Workers Logs to compare memory outcomes on the same origin isolate. These
 traces stay outside Analytics Engine, credit calculations and admission. They
-cover authenticated MCP requests and plain repository reads after ref
-resolution. Other traffic can still share an isolate.
+cover authenticated MCP requests, canonical file GETs that enter document
+dispatch and plain repository reads after ref resolution. Other traffic can
+still share an isolate.
 
 1. Match `kody_workload_start` on origin to `kody_workload_end` on the platform
    tail by `attemptId`. Allow time for open streams to end. Count unmatched
@@ -696,6 +697,32 @@ resolution. Other traffic can still share an isolate.
    view. A workspace file preview can omit unrelated paths. Check for a
    successful result before treating a small count as an improvement. Earlier
    releases omit these fields.
+
+6. Compare `file_browse` and `file_raw` against origin GET outcomes for
+   `/@owner/repo/tree`, `/files` and `/raw`. Requests handled upstream and
+   server functions can bypass the markers. Starts are anonymous. A redirect or
+   early failure may leave `fileSource` unresolved. Resolution supplies the
+   stored owner and distinguishes listings, packages and plain repos. Different
+   sources or owners in one request produce `mixed` with no owner. `treeLoads`
+   counts resolutions and `namedRef` records any named-ref fallback. A plain
+   read still has its own `repo_*` attempt under that invocation.
+7. `fileReader` is the last tree reader attempted. `readerHit` means it supplied
+   a tree or a native result. Check status and outcome separately.
+   `snapshotChunks` and `chunkedSnapshotBytes` sum manifest sizes before
+   unbounded published snapshot reads open chunks. Inline sizes are unknown.
+   `namedGitFetches`, `namedGitFiles` and `namedGitBytes` cover package or
+   listing named-ref tree walks including retries. `rawGitFetches` counts
+   separate raw fetch attempts, also visible on the plain repo attempt.
+   `fileRawSource` and `rawBytes` describe bytes selected before the size check.
+   Avoid summing overlapping counters across attempts.
+8. `fileView`, `viewPaths` and `viewBytes` describe the last prepared preview
+   when available. `viewStartMs` and `headersMs` run from route dispatch to
+   preview preparation and the renderer returning a response, respectively.
+   `highlightMs` covers preparing highlighted text and fences. Worker clocks can
+   stand still during synchronous work. Use tail CPU for compute and tail wall
+   time for the full invocation. A request publishes up to twelve progress
+   updates plus the response checkpoint. A missing final checkpoint can leave
+   partial counts.
 
 Use stable workload and outcome categories for aggregate charts. Keep request
 and isolate labels in short-lived operational logs. Never attach names, paths,
