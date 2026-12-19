@@ -95,6 +95,7 @@ import {
 	useResendVerification,
 } from './email-verification-prompt.tsx'
 import { AuthorizeOrgField } from './oauth-authorize-org-picker.tsx'
+import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
 import {
 	OAuthAuthorizeConnectionHeader,
 	OAuthAuthorizeDisconnectFooter,
@@ -269,20 +270,25 @@ function renderOauthAuthorizeGrant(input: {
 	clientLabel: string
 	scopes: ReadonlyArray<string>
 	selectedOrgSlug: string | null
+	allWorkspaces: boolean
 }) {
 	return (
 		<section data-testid="oauth-authorize-grant" css={cardCss}>
 			<h2 css={sectionTitleCss}>
-				{oauthAuthorizeGrantHeading(input.selectedOrgSlug)}
+				{input.allWorkspaces
+					? `${input.clientLabel} gets full access at your role in each eligible workspace`
+					: oauthAuthorizeGrantHeading(input.selectedOrgSlug)}
 			</h2>
-			<p css={descriptionCss}>
-				Approving lets {input.clientLabel} use everything in this Kody
-				{input.selectedOrgSlug
-					? ` organization @${input.selectedOrgSlug}`
-					: ' account'}
-				: packages, memories, credentials, email, connected services, and
-				anything else your assistant can do.
-			</p>
+			{!input.allWorkspaces && (
+				<p css={descriptionCss}>
+					Approving lets {input.clientLabel} use everything in this Kody
+					{input.selectedOrgSlug
+						? ` organization @${input.selectedOrgSlug}`
+						: ' account'}
+					: packages, memories, credentials, email, connected services, and
+					anything else your assistant can do.
+				</p>
+			)}
 			{input.scopes.length > 0 ? (
 				<details
 					data-testid="oauth-authorize-oidc-scopes"
@@ -396,6 +402,10 @@ export function OAuthAuthorizeRoute({
 	>()
 	const requiredOrgSlug =
 		info && 'requiredOrgSlug' in info ? (info.requiredOrgSlug ?? null) : null
+	const workspaceAccess = info?.cliWorkspaceAccess
+	const [workspaceMode, setWorkspaceMode] = useState('all')
+	const workspaceTab = workspaceAccess?.included ? workspaceMode : 'single'
+	const allWorkspaces = !!workspaceAccess && workspaceTab === 'all'
 	const displayedOrgSlug = requiredOrgSlug
 		? requiredOrgSlug
 		: pickedOrgSlug === undefined
@@ -649,6 +659,8 @@ export function OAuthAuthorizeRoute({
 				const formData = new FormData(form)
 				const org = String(formData.get('org') ?? '').trim()
 				if (org) body.set('org', org)
+				const scope = formData.get('workspace_access')
+				if (typeof scope === 'string') body.set('workspace_access', scope)
 				const email = String(formData.get('email') ?? '').trim()
 				const password = String(formData.get('password') ?? '')
 				if (email || password) {
@@ -843,7 +855,7 @@ export function OAuthAuthorizeRoute({
 		requiredOrgSlug,
 	})
 	const actionsDisabled =
-		orgField.kind === 'missing' ||
+		(!allWorkspaces && orgField.kind === 'missing') ||
 		interaction.status === 'signing_in' ||
 		oauthAuthorizeActionsDisabled({
 			hydrated,
@@ -900,7 +912,8 @@ export function OAuthAuthorizeRoute({
 				? renderOauthAuthorizeGrant({
 						clientLabel,
 						scopes,
-						selectedOrgSlug: displayedOrgSlug,
+						selectedOrgSlug: allWorkspaces ? null : displayedOrgSlug,
+						allWorkspaces,
 					})
 				: null}
 			{isLoggedIn ? (
@@ -1052,13 +1065,59 @@ export function OAuthAuthorizeRoute({
 							value={info.expectedActor}
 						/>
 					) : null}
-					<AuthorizeOrgField
-						orgs={info?.orgs ?? []}
-						selectedOrgSlug={displayedOrgSlug}
-						signedIn={isLoggedIn}
-						requiredOrgSlug={requiredOrgSlug}
-						onChange={setPickedOrgSlug}
-					/>
+					{workspaceAccess ? (
+						<Tabs activeTab={workspaceTab} onActiveTabChange={setWorkspaceMode}>
+							<input
+								type="hidden"
+								name="workspace_access"
+								value={workspaceTab}
+							/>
+							<TabList
+								aria-label="Workspace access"
+								css={{
+									width: '100%',
+									'@media (max-width: 30rem)': { flexDirection: 'column' },
+								}}
+							>
+								<Tab
+									name="all"
+									disabled={!workspaceAccess.included}
+									css={{ flex: 1, justifyContent: 'center' }}
+								>
+									All workspaces
+								</Tab>
+								<Tab name="single" css={{ flex: 1, justifyContent: 'center' }}>
+									Single workspace
+								</Tab>
+							</TabList>
+							<TabPanel name="all">
+								<p css={descriptionCss}>
+									{workspaceAccess.included} workspaces included.
+									{workspaceAccess.excluded
+										? ` ${workspaceAccess.excluded} require a dedicated connection.`
+										: null}
+								</p>
+							</TabPanel>
+							<TabPanel name="single">
+								{!allWorkspaces && (
+									<AuthorizeOrgField
+										orgs={info?.orgs ?? []}
+										selectedOrgSlug={displayedOrgSlug}
+										signedIn={isLoggedIn}
+										onChange={setPickedOrgSlug}
+									/>
+								)}
+							</TabPanel>
+						</Tabs>
+					) : (
+						<AuthorizeOrgField
+							orgs={info?.orgs ?? []}
+							selectedOrgSlug={displayedOrgSlug}
+							signedIn={isLoggedIn}
+							requiredOrgSlug={requiredOrgSlug}
+							onChange={setPickedOrgSlug}
+						/>
+					)}
 					<Honeypot />
 					{!isLoggedIn && isSessionReady ? (
 						<>

@@ -28,6 +28,7 @@ import {
 	type ApiTokenRecord,
 } from '#worker/api-tokens/service.ts'
 import {
+	listOrgsForPerson,
 	loadOrgBindingForOrg,
 	loadOrgBindingsForSlugs,
 	type OrgBinding,
@@ -477,15 +478,34 @@ async function authenticateWithMcpOauth(input: {
 	if (!orgAccess) throw unauthorized('Invalid API token.', true)
 	const requestUrl = new URL(input.request.url)
 	const orgHint = requestUrl.searchParams.get('org')
-	if (
-		orgAccess.mode !== 'single' &&
+	if (orgAccess.mode === 'all' && requestUrl.pathname === '/v1/tokens/device') {
+		orgBinding = await runOnD1Primary(async () => {
+			const db = input.env.APP_DB
+			const personId = authContext.user.userId
+			const homeId = personalOrgIdForPerson(authContext.user)
+			const orgs = await listOrgsForPerson(db, personId)
+			const eligible = await loadOrgBindingsForSlugs(
+				db,
+				personId,
+				orgs.map((org) => org.slug),
+				{ excluded: new Set() },
+			)
+			const homeSlug = orgs.find((org) => org.id === homeId)?.slug
+			return (
+				(homeSlug ? eligible.get(homeSlug) : undefined) ??
+				eligible.values().next().value ??
+				null
+			)
+		})
+	} else if (
+		orgAccess.mode === 'selected' &&
 		requestUrl.pathname === '/v1/tokens/device'
 	) {
-		orgBinding = await loadOrgBindingForOrg(
-			input.env.APP_DB,
-			authContext.user.userId,
-			personalOrgIdForPerson(authContext.user),
-		)
+		throw new ApiError({
+			status: 400,
+			code: 'invalid_request',
+			message: 'This workspace connection cannot be exchanged for a CLI token.',
+		})
 	} else if (orgAccess.mode !== 'single' || orgHint) {
 		const result = await runOnD1Primary(() =>
 			resolveCallOrg({

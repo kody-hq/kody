@@ -167,7 +167,7 @@ const cliLoginDeviceTokenDefinition: NativeApiOperationDefinition = {
 			})
 			.nullable()
 			.describe(
-				'The workspace bound to a single-workspace grant, or the personal workspace for a user-owned token.',
+				'The workspace bound to a single-workspace grant, or an eligible initial workspace for a user-owned token.',
 			),
 	}),
 	readOnly: false,

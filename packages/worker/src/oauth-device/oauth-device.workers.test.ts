@@ -6,7 +6,13 @@ import {
 } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { afterEach, beforeAll, expect, test, vi } from 'vitest'
-import { buildCliClientIdMetadataDocument } from '#worker/cli-client-metadata.ts'
+import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
+import {
+	buildCliClientIdMetadataDocument,
+	cliOAuthCallbackUrl,
+} from '#worker/cli-client-metadata.ts'
+import { handleOpenApiRequest } from '#worker/open-api/http-handler.ts'
+import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { originWorkerHandler } from '../origin-handler.ts'
@@ -17,9 +23,11 @@ import {
 	lookupDeviceAuthorization,
 } from './verification.ts'
 
-vi.mock('../../start/server.ts', () => ({
-	renderNativeDocument: async () => new Response('not used', { status: 500 }),
+vi.mock('../../start/server.ts', async () => ({
+	renderNativeDocument: (await import('../../start/server/oauth-protocol.ts'))
+		.handleOAuthAuthorizePost,
 }))
+vi.mock('@tanstack/react-start/server', () => ({ setResponseStatus: vi.fn() }))
 
 const origin = 'https://heykody.dev'
 const cliClientId = `${origin}/oauth/cli-client-metadata.json`
@@ -29,6 +37,21 @@ const testEnv = env as Env & {
 	TEST_MIGRATIONS: Array<D1Migration>
 	TEST_AUDIT_MIGRATIONS: Array<D1Migration>
 }
+const unusedNamespace = {
+	idFromName: () => {
+		throw new Error('Unexpected Durable Object binding use')
+	},
+	get: () => {
+		throw new Error('Unexpected Durable Object binding use')
+	},
+} as unknown as DurableObjectNamespace
+const browserEnv = {
+	...env,
+	STORAGE_RUNNER: unusedNamespace,
+	PACKAGE_REALTIME_SESSION: unusedNamespace,
+	PACKAGE_APP_RATE_LIMIT_BUCKET: unusedNamespace,
+	MCP_CLIENT_HUB: unusedNamespace,
+} as Env
 
 beforeAll(async () => {
 	await applyD1Migrations(testEnv.APP_DB, testEnv.TEST_MIGRATIONS)
@@ -54,11 +77,11 @@ function serveCliMetadata() {
 	)
 }
 
-async function workerFetch(request: Request) {
+async function workerFetch(request: Request, bindings = env) {
 	const handleFetch = originWorkerHandler.fetch
 	if (!handleFetch) throw new Error('Expected the origin fetch handler.')
 	const ctx = createExecutionContext()
-	const response = await handleFetch(request, env, ctx)
+	const response = await handleFetch(request, bindings, ctx)
 	await waitOnExecutionContext(ctx)
 	return response
 }
@@ -148,6 +171,190 @@ test('discovery advertises the device endpoint and grant type', async () => {
 	expect(metadata.grant_types_supported).toContain(deviceCodeGrantType)
 	expect(metadata.token_endpoint).toBe(`${origin}/oauth/token`)
 })
+
+test.each([
+	'default',
+	'dedicated home',
+	'pinned',
+	'narrowed',
+	'third-party',
+] as const)(
+	'browser CLI login preserves %s workspace access in the Desktop handoff',
+	async (mode) => {
+		serveCliMetadata()
+		const person = await seedPerson()
+		const other = await seedPerson()
+		const all = mode === 'default' || mode === 'dedicated home'
+		const registration =
+			mode === 'third-party'
+				? await workerFetch(
+						new Request(`${origin}/oauth/register`, {
+							method: 'POST',
+							headers: { 'Content-Type': 'application/json' },
+							body: JSON.stringify({
+								client_name: 'Test MCP client',
+								redirect_uris: [cliOAuthCallbackUrl],
+								token_endpoint_auth_method: 'none',
+								grant_types: ['authorization_code', 'refresh_token'],
+								response_types: ['code'],
+							}),
+						}),
+					)
+				: null
+		if (registration) expect(registration.status).toBe(201)
+		const clientId = registration
+			? (await registration.json<{ client_id: string }>()).client_id
+			: cliClientId
+		const dedicatedId =
+			mode === 'dedicated home' ? person.personId : other.personId
+		await env.APP_DB.batch([
+			env.APP_DB.prepare(
+				'UPDATE orgs SET require_dedicated_connection = 1 WHERE id = ?',
+			).bind(dedicatedId),
+			env.APP_DB.prepare(
+				"INSERT INTO org_memberships (user_id, org_id, role, created_at) VALUES (?, ?, 'member', ?)",
+			).bind(person.personId, other.personId, new Date().toISOString()),
+		])
+		const dedicated = await env.APP_DB.prepare(
+			'SELECT slug FROM orgs WHERE id = ?',
+		)
+			.bind(dedicatedId)
+			.first<string>('slug')
+		if (!dedicated) throw new Error('Missing dedicated workspace')
+		setAuthSessionSecret(env.COOKIE_SECRET)
+		const cookie = (
+			await createAuthCookie(
+				{
+					stableUserId: person.personId,
+					email: person.email,
+					rememberMe: false,
+				},
+				true,
+			)
+		).split(';')[0]!
+		const verifier =
+			'test-cli-browser-pkce-verifier-with-more-than-43-characters'
+		const digest = await crypto.subtle.digest(
+			'SHA-256',
+			new TextEncoder().encode(verifier),
+		)
+		const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+			.replaceAll('+', '-')
+			.replaceAll('/', '_')
+			.replace(/=+$/, '')
+		const url = new URL('/oauth/authorize', origin)
+		url.search = new URLSearchParams({
+			client_id: clientId,
+			redirect_uri: cliOAuthCallbackUrl,
+			resource,
+			response_type: 'code',
+			scope: 'openid profile email',
+			state: 'cli-browser-test',
+			code_challenge: challenge,
+			code_challenge_method: 'S256',
+			...(mode === 'pinned' ? { org: dedicated } : {}),
+		}).toString()
+		const infoUrl = new URL(url)
+		infoUrl.pathname = '/oauth/authorize-info'
+		const info = await workerFetch(
+			new Request(infoUrl, { headers: { Cookie: cookie } }),
+			browserEnv,
+		)
+		expect(info.status).toBe(200)
+		const data = await info.json<{ cliWorkspaceAccess?: unknown }>()
+		expect(data.cliWorkspaceAccess).toEqual(
+			mode === 'pinned' || mode === 'third-party'
+				? undefined
+				: { included: 1, excluded: 1 },
+		)
+		const approved = await workerFetch(
+			new Request(url, {
+				method: 'POST',
+				headers: {
+					Cookie: cookie,
+					Accept: 'application/json',
+					'Content-Type': 'application/x-www-form-urlencoded',
+				},
+				body: new URLSearchParams({
+					decision: 'approve',
+					...(mode === 'narrowed' || mode === 'third-party'
+						? { workspace_access: 'single', org: dedicated }
+						: {}),
+				}),
+			}),
+			browserEnv,
+		)
+		expect(approved.status).toBe(200)
+		const { redirectTo } = await approved.json<{ redirectTo: string }>()
+		const code = new URL(redirectTo).searchParams.get('code')!
+		const exchanged = await postForm('/oauth/token', {
+			grant_type: 'authorization_code',
+			client_id: clientId,
+			redirect_uri: cliOAuthCallbackUrl,
+			code,
+			code_verifier: verifier,
+			resource,
+		})
+		expect(exchanged.status).toBe(200)
+		const oauth = await exchanged.json<{ access_token: string }>()
+		if (mode === 'third-party') {
+			const info = await workerFetch(
+				new Request(`${origin}/oauth/userinfo`, {
+					headers: { Authorization: `Bearer ${oauth.access_token}` },
+				}),
+			)
+			expect(info.status).toBe(200)
+			await expect(info.json()).resolves.toMatchObject({
+				sub: `org:${dedicatedId}:user:${person.personId}`,
+			})
+			return
+		}
+		const ctx = createExecutionContext()
+		const minted = await handleOpenApiRequest({
+			env: { ...env, ...createInMemoryUserMeterEnv().env },
+			appOrigin: origin,
+			waitUntil: (promise) => ctx.waitUntil(promise),
+			request: new Request('https://api.heykody.dev/v1/tokens/device', {
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${oauth.access_token}`,
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify({ name: 'kody-cli', lifetime: 'long' }),
+			}),
+		})
+		await waitOnExecutionContext(ctx)
+		expect(minted.status).toBe(200)
+		const token = await minted.json<{
+			org_binding: string
+			token: string
+			login_org: { slug: string }
+		}>()
+		expect(token.org_binding).toBe(all ? 'user' : 'org')
+		if (!all) expect(token.login_org.slug).toBe(dedicated)
+		if (mode === 'dedicated home')
+			expect(token.login_org.slug).not.toBe(dedicated)
+		const desktop = await workerFetch(
+			new Request(`${origin}/desktop/cli-grant`, {
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${token.token}`,
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify({ challenge }),
+			}),
+		)
+		if (all) {
+			expect(desktop.status).toBe(200)
+			await expect(desktop.json()).resolves.toMatchObject({
+				code: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+			})
+		} else {
+			expect(desktop.status).toBe(401)
+		}
+	},
+	60_000,
+)
 
 test('device authorization returns RFC 8628 fields with a readable user code', async () => {
 	const started = await startDevice()
