@@ -350,22 +350,26 @@ platform CPU or requests made while classification was unavailable.
 
 ### (e) The target predates multi-endpoint Key request profiles
 
-Releases before multi-endpoint support refuse to use Keys with saved `endpoints`
-profiles. They fail closed: no Key is sent to any endpoint until a release with
-multi-endpoint support is restored. Automatic post-promotion recovery can
-briefly put production in this state by restoring the starting Worker versions.
+Do not roll production back past the release containing the
+[fail-closed read guard in #6534](https://github.com/kody-hq/kody/pull/6534). A
+release with that guard but without multi-endpoint support refuses to use Keys
+with saved `endpoints` profiles. Those Keys remain unavailable until a
+compatible release is restored. Automatic post-promotion recovery can briefly
+put production in this state by restoring the starting Worker versions.
 
 The [inject write guards in #6532](https://github.com/kody-hq/kody/pull/6532)
-prevent unrelated writes from overwriting these profiles, but do not make the
-profiles usable on that release. Do not roll production back past the release
-containing those guards. If any `endpoints` profiles exist, prefer Path B so
-those Keys remain usable.
+protect unreadable profiles from unrelated writes; they do not make those
+profiles usable on older releases. If any `endpoints` profiles exist, prefer
+Path B and retain the `endpoints` reader so those Keys remain usable.
 
 ## 4. Path B — forward fix via `main`
 
 For unsafe Path A, schema or DO forward-fixes, or keeping Git and live aligned.
 
-1. Open a revert or fix PR against `main`.
+1. Open a revert or fix PR against `main`. If any saved Key profiles use
+   `endpoints`, do not ship a plain revert of multi-endpoint support. Fix
+   forward with a change that retains the `endpoints` reader, even if it reverts
+   other changes.
 2. ✅ Validate must pass on the `main` push (the `npm run validate` gate; jobs
    time out at 10 to 15 minutes).
 3. 🚀 Deploy runs from that Validate. Wait for Validate success on the merge SHA
