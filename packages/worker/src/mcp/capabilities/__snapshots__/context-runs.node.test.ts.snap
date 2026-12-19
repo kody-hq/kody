@@ -86,6 +86,7 @@ exports[`contextRuns allow list snapshot 1`] = `
   "mcpServerList",
   "mcpServerReconnect",
   "mcpServerRefresh",
+  "mcpServerResultRead",
   "metaGetCurrentUser",
   "metaGetMcpServerInstructions",
   "metaListCapabilities",

@@ -135,7 +135,7 @@ const storageRules: ReadonlyArray<StorageRule> = [
 	},
 	{
 		module: 'packages/worker/src/mcp-client/hub-client.ts',
-		symbols: ['callMcpServerTool'],
+		symbols: ['callMcpServerTool', 'readMcpServerToolResult'],
 		allowed: {},
 	},
 	// A resolver handle's `apply` reads credential material, so only the door

@@ -4,7 +4,10 @@
  * Each invocation of that handle writes one `mcp.call` audit row. The
  * connection decision stays on the door's single `credential.resolve` row.
  */
-import { callMcpServerTool } from '#worker/mcp-client/hub-client.ts'
+import {
+	callMcpServerTool,
+	readMcpServerToolResult,
+} from '#worker/mcp-client/hub-client.ts'
 import { assertCanUseMcpServer } from '#worker/mcp-client/package-access.ts'
 import {
 	mcpCallErrorClass,
@@ -41,6 +44,15 @@ export const mcpConnectionResolver: CredentialResolver<'mcp-connection'> = {
 			},
 			async apply() {
 				return {
+					async readResult(slice) {
+						return await readMcpServerToolResult({
+							env: input.env,
+							userId: input.orgId,
+							serverId: credential.serverId,
+							packageId: input.packageStamp?.packageId ?? null,
+							...slice,
+						})
+					},
 					async callTool(toolCall) {
 						const startedAt = performance.now()
 						const audit = (outcome: McpCallAuditOutcome) => {
@@ -64,6 +76,7 @@ export const mcpConnectionResolver: CredentialResolver<'mcp-connection'> = {
 								serverId: credential.serverId,
 								toolName: toolCall.toolName,
 								args: toolCall.args,
+								packageId: input.packageStamp?.packageId ?? null,
 							})
 							// A caller's accept() can still reject the payload
 							// (malformed or oversized content). That rejection

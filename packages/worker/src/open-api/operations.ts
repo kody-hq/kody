@@ -642,6 +642,7 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['PUT', '/v1/mcp-servers/{server}/enabled', 'mcpServerSetEnabled'],
 		['POST', '/v1/mcp-servers/{server}/reconnect', 'mcpServerReconnect'],
 		['POST', '/v1/mcp-servers/{server}/refresh', 'mcpServerRefresh'],
+		['GET', '/v1/mcp-servers/{server}/results/{handle}', 'mcpServerResultRead'],
 		[
 			'POST',
 			'/v1/mcp-servers/{server}/lock',

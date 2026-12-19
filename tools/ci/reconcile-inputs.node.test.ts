@@ -40,7 +40,11 @@ test('secret fingerprints detect rotation and state never stores raw payloads', 
 	const sealed = sealState(key, 'worker', desired)
 	expect(sealed).not.toContain(desired)
 	expect(openState(key, 'worker', sealed)).toBe(desired)
-	expect(() => openState(key, 'other-worker', sealed)).toThrow(/authenticate/i)
+	// OpenSSL 3 says "unable to authenticate data"; OpenSSL 4 (Node 26.13+)
+	// says "bad decrypt" for the same GCM tag failure.
+	expect(() => openState(key, 'other-worker', sealed)).toThrow(
+		/authenticate|bad decrypt/i,
+	)
 })
 
 test('a rejected reconcile-state push reports Git stderr and preserves the remote ref', async () => {

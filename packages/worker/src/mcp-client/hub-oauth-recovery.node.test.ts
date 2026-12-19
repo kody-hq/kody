@@ -371,6 +371,7 @@ function createHub() {
 	const state = {
 		storage: {
 			sql: { exec: vi.fn(() => []) },
+			transactionSync: <T>(run: () => T) => run(),
 			put: vi.fn(
 				async (
 					keyOrEntries: string | Record<string, unknown>,

@@ -34,6 +34,12 @@ paginate that response.
 
 ## Downstream MCP servers
 
+A downstream result too large to return whole (near the 32 MiB transport limit,
+or past the content caps above) returns `_kodyLargeResult` and a head+tail
+`preview` instead of the full value. Read the saved original with
+`kody.mcpServerResultRead({ server, handle, offset })`, following `nextOffset`;
+concatenated `text` slices are the original JSON. Handles expire after an hour.
+
 Return the `kody.mcp[...]` call result directly to preserve valid `image`,
 `audio`, `resource`, and `resource_link` blocks. Structured data stays in
 `structuredContent.result`. Image/audio need base64 `data` and `mimeType`; Kody
