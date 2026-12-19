@@ -1036,12 +1036,15 @@ test('durable re-entry rejects a Git HEAD different from the enqueued commit', a
 test.each([
 	'published',
 	'checks_failed',
+	'reconciled push',
 	'untrusted',
 	'moved HEAD',
 	'HEAD race',
 ])(
 	'approved external publish settles the approval only after its durable attempt (%s)',
 	async (scenario) => {
+		const reconciledPush = scenario === 'reconciled push'
+		const expectedStatus = reconciledPush ? 'published' : scenario
 		setupDefaultMocks({
 			head: scenario === 'moved HEAD' ? 'commit-other' : 'commit-new',
 			publish:
@@ -1054,7 +1057,10 @@ test.each([
 						}
 					: publishedResult(),
 		})
-		const ctx = createContext('background')
+		const ctx = createContext(
+			'background',
+			reconciledPush ? 'a'.repeat(64) : undefined,
+		)
 		if (scenario === 'HEAD race') {
 			mockModule.publishFromExternalRef.mockRejectedValueOnce(
 				new Error(
@@ -1079,8 +1085,9 @@ test.each([
 			requestedByUserId: 'person-publisher',
 			details: {
 				externalPublish: {
-					allowForce: true,
-					destructiveOverwriteConfirmed: true,
+					allowForce: !reconciledPush,
+					destructiveOverwriteConfirmed: !reconciledPush,
+					...(reconciledPush ? { reconciledPush: true } : {}),
 				},
 			},
 		})
@@ -1107,21 +1114,24 @@ test.each([
 				scenario === 'HEAD race' ? 1 : 0,
 			)
 		} else {
-			await expect(attempt).resolves.toMatchObject({ status: scenario })
+			await expect(attempt).resolves.toMatchObject({ status: expectedStatus })
 			expect(mockModule.publishFromExternalRef).toHaveBeenCalledWith(
 				expect.objectContaining({
 					expectedHead: 'commit-new',
 					expectedPublishedCommit: 'commit-old',
 					credentialNeedsApproved: true,
 					requestedByUserId: 'person-publisher',
-					allowForce: true,
-					destructiveOverwriteConfirmed: true,
+					allowForce: !reconciledPush,
+					destructiveOverwriteConfirmed: !reconciledPush,
+					...(reconciledPush
+						? { reconciledPush: true, assetsDigest: undefined }
+						: {}),
 					rebuildPackageArtifacts: false,
 				}),
 			)
 		}
 		if (
-			scenario === 'published' ||
+			expectedStatus === 'published' ||
 			scenario === 'moved HEAD' ||
 			scenario === 'HEAD race'
 		) {
@@ -1129,7 +1139,7 @@ test.each([
 				ctx.env.APP_DB,
 				{
 					id: 'approval-1',
-					status: scenario === 'published' ? 'approved' : 'superseded',
+					status: expectedStatus === 'published' ? 'approved' : 'superseded',
 					resolvedByUserId: 'user-1',
 				},
 			)
