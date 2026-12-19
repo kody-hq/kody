@@ -351,7 +351,8 @@ platform CPU or requests made while classification was unavailable.
 ### (e) The target predates the inject write guards
 
 After a Key has been approved with an `endpoints` array, do not roll production
-back past the release containing the inject write guards PR. Use Path B if
+back past the release containing the
+[inject write guards](https://github.com/kody-hq/kody/pull/6532). Use Path B if
 recovery would require an older version. Older writers can replace the saved
 profile with default header inject during an unrelated edit or sealed token
 replacement. Restoring newer code does not restore the approval data.
