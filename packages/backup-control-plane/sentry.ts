@@ -29,6 +29,9 @@ export function buildControlPlaneSentryOptions(
 		...(release ? { release } : {}),
 		tracesSampleRate: 0,
 		sendDefaultPii: false,
+		integrations: [
+			Sentry.httpServerIntegration({ maxRequestBodySize: 'none' }),
+		],
 		beforeSend: dropWorkflowStepException,
 	}
 }

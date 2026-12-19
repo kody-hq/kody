@@ -20,5 +20,12 @@ test('test-env config with a DSN present still yields no Sentry DSN', () => {
 		SENTRY_ENVIRONMENT: 'production',
 	} as JobsWorkerEnv
 	expect(resolveJobsWorkerSentryDsn(productionEnv)).toBe(testEnvDsn)
-	expect(buildSentryOptions(productionEnv).dsn).toBe(testEnvDsn)
+	const productionOptions = buildSentryOptions(productionEnv)
+	expect(productionOptions.dsn).toBe(testEnvDsn)
+	expect(productionOptions.integrations).toContainEqual(
+		expect.objectContaining({
+			name: 'HttpServer',
+			maxRequestBodySize: 'none',
+		}),
+	)
 })

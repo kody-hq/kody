@@ -1,4 +1,7 @@
-import type { CloudflareOptions } from '@sentry/cloudflare'
+import {
+	httpServerIntegration,
+	type CloudflareOptions,
+} from '@sentry/cloudflare'
 import type { ErrorEvent } from '@sentry/core'
 import { isRetryableD1LockSentryEvent } from './d1-retry.ts'
 import type { JobsWorkerEnv } from './env.ts'
@@ -40,6 +43,7 @@ export function buildSentryOptions(env: JobsWorkerEnv): CloudflareOptions {
 		...(release ? { release } : {}),
 		tracesSampleRate,
 		sendDefaultPii: false,
+		integrations: [httpServerIntegration({ maxRequestBodySize: 'none' })],
 		// Bare D1 platform blips (SQLITE_BUSY, long-running export, network
 		// lost, DB overloaded, internal error with reference) are dropped —
 		// same class as the main worker. JobManager DO alarms rethrow after
