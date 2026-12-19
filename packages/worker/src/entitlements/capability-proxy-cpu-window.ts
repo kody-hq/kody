@@ -21,9 +21,9 @@ export type CapabilityProxyCpuCheck = {
 	/** Only half-open probes that clear KV participate in recovery. */
 	cacheRecovery?:
 		| 'begin'
+		| 'refresh'
 		| {
 				completed: string
-				reserveCacheWrite: boolean
 				/** Set only after KV confirms a delete. Older probes omit it. */
 				deletedAtMs?: number
 		  }
@@ -40,11 +40,14 @@ export type CapabilityProxyCpuBudgetStatus = {
 	cacheWriteReserved?: boolean
 	/** Acknowledge this recovery after the existing KV delete settles. */
 	cacheRecoveryId?: string
+	/** The final recovery schedules a fresh budget check after KV has cooled. */
+	cacheRefreshAfterMs?: number
 }
 
 export class CapabilityProxyCpuWindow {
 	private readonly buckets = new Map<number, number>()
-	private lastReservationMs?: number
+	// Meter receipt time of a write reservation or a recovery completion.
+	private lastCacheAttemptMs?: number
 	private recovery?: { id: string; pending: number; expiresAt: number }
 
 	record(input: {
@@ -87,12 +90,12 @@ export class CapabilityProxyCpuWindow {
 		const now = Date.now()
 		if (this.recovery && now < this.recovery.expiresAt) return false
 		if (
-			this.lastReservationMs !== undefined &&
-			now - this.lastReservationMs < cacheWriteSpacingMs
+			this.lastCacheAttemptMs !== undefined &&
+			now - this.lastCacheAttemptMs < cacheWriteSpacingMs
 		) {
 			return false
 		}
-		this.lastReservationMs = now
+		this.lastCacheAttemptMs = now
 		return true
 	}
 
@@ -120,6 +123,9 @@ export class CapabilityProxyCpuWindow {
 			this.recovery.pending++
 			this.recovery.expiresAt = now + cacheWriteSpacingMs
 			status.cacheRecoveryId = this.recovery.id
+		} else if (recovery === 'refresh') {
+			// Use the live total and compete with ordinary samples for one write.
+			if (status.exceeded) status.cacheWriteReserved = this.reserveCacheWrite()
 		} else if (typeof recovery === 'object') {
 			if (this.recovery) {
 				if (this.recovery.id !== recovery.completed) return status
@@ -131,19 +137,17 @@ export class CapabilityProxyCpuWindow {
 				// A delayed message alone must not undo a newer reservation.
 				if (
 					recovery.deletedAtMs === undefined ||
-					(this.lastReservationMs !== undefined &&
-						recovery.deletedAtMs <= this.lastReservationMs)
+					(this.lastCacheAttemptMs !== undefined &&
+						recovery.deletedAtMs <= this.lastCacheAttemptMs)
 				) {
 					return status
 				}
 			}
-			this.lastReservationMs = undefined
-			if (status.exceeded && recovery.reserveCacheWrite) {
-				status.cacheWriteReserved = this.reserveCacheWrite()
-			}
-		} else if (!recovery && !status.exceeded && !this.recovery) {
-			// Older half-open callers do not send a completion.
-			this.lastReservationMs = undefined
+			// A slow delete can finish just after a crossing wrote the same
+			// key. Space the next attempt from this completion, even if that
+			// crossing has already aged out. Samples still count in the gap.
+			this.lastCacheAttemptMs = now
+			status.cacheRefreshAfterMs = cacheWriteSpacingMs
 		}
 		return status
 	}

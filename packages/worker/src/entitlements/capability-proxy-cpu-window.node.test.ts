@@ -133,11 +133,10 @@ test.each([undefined, 1_900])(
 				nowMs: t + 2_001,
 				cacheRecovery: {
 					completed: cacheRecoveryId,
-					reserveCacheWrite: true,
 					deletedAtMs: offset === undefined ? undefined : t + offset,
 				},
 			}),
-		).not.toHaveProperty('cacheWriteReserved')
+		).not.toHaveProperty('cacheRefreshAfterMs')
 		expect(window.record({ ...sample, cpuMs: 1 })).toMatchObject({
 			cacheWriteReserved: false,
 			cpuMsInWindow: 5_002,
@@ -160,12 +159,12 @@ test('an overlapping recovery keeps its full hold after the first deadline', () 
 	const finish = (completed: string) =>
 		window.check({
 			nowMs: Date.now(),
-			cacheRecovery: { completed, reserveCacheWrite: true },
+			cacheRecovery: { completed, deletedAtMs: Date.now() },
 		})
 	const first = begin()
 	clock.mockReturnValue(t + 1_950)
 	const second = begin()
-	finish(first)
+	expect(finish(first)).not.toHaveProperty('cacheRefreshAfterMs')
 	clock.mockReturnValue(t + 2_050)
 	const crossing = window.record({
 		nowMs: Date.now(),
@@ -176,8 +175,15 @@ test('an overlapping recovery keeps its full hold after the first deadline', () 
 	clock.mockReturnValue(t + 2_100)
 	expect(finish(second)).toMatchObject({
 		cpuMsInWindow: 5_000,
-		cacheWriteReserved: true,
+		cacheRefreshAfterMs: 2_000,
 	})
+	const refresh = () =>
+		window.check({ nowMs: Date.now(), cacheRecovery: 'refresh' })
+	clock.mockReturnValue(t + 4_099)
+	expect(refresh().cacheWriteReserved).toBe(false)
+	clock.mockReturnValue(t + 4_100)
+	expect(refresh().cacheWriteReserved).toBe(true)
+	expect(refresh().cacheWriteReserved).toBe(false)
 })
 
 test('an expired cleanup cannot release the hold for a newer delete', () => {
@@ -206,12 +212,41 @@ test('an expired cleanup cannot release the hold for a newer delete', () => {
 			nowMs: Date.now(),
 			cacheRecovery: {
 				completed,
-				reserveCacheWrite: true,
 				deletedAtMs: Date.now(),
 			},
 		})
 	clock.mockReturnValue(t + 2_200)
-	expect(complete(older)).not.toHaveProperty('cacheWriteReserved')
+	expect(complete(older)).not.toHaveProperty('cacheRefreshAfterMs')
 	clock.mockReturnValue(t + 2_300)
-	expect(complete(newer).cacheWriteReserved).toBe(true)
+	expect(complete(newer).cacheRefreshAfterMs).toBe(2_000)
+})
+
+test('a delayed refresh cannot spend a second reservation or revive expired CPU', () => {
+	const t = 1_700_000_000_000
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+	const meter = new CapabilityProxyCpuWindow()
+	const first = meter.check({ nowMs: t, cacheRecovery: 'begin' })
+	if (!first.cacheRecoveryId) throw new Error('Expected recovery id')
+	const sample = (cpuMs: number) =>
+		meter.record({ nowMs: Date.now(), cpuMs, reserveCacheWrite: true })
+	const refresh = () =>
+		meter.check({ nowMs: Date.now(), cacheRecovery: 'refresh' })
+	expect(sample(5_000).cacheWriteReserved).toBe(false)
+	expect(
+		meter.check({
+			nowMs: t,
+			cacheRecovery: { completed: first.cacheRecoveryId, deletedAtMs: t },
+		}).cacheRefreshAfterMs,
+	).toBe(2_000)
+	// A nonparticipating read and a new sample cannot shorten the delay.
+	clock.mockReturnValue(t + 1_999)
+	meter.check({ nowMs: Date.now() })
+	expect(sample(1).cacheWriteReserved).toBe(false)
+	clock.mockReturnValue(t + 2_000)
+	expect(sample(1).cacheWriteReserved).toBe(true)
+	expect(refresh().cacheWriteReserved).toBe(false)
+	clock.mockReturnValue(t + 60_000)
+	expect(refresh()).toMatchObject({ cpuMsInWindow: 2, exceeded: false })
+	expect(refresh()).not.toHaveProperty('cacheWriteReserved')
+	expect(sample(5_000).cacheWriteReserved).toBe(true)
 })

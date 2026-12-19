@@ -98,14 +98,19 @@ leaves the reservation available for another Worker. Writers recheck local
 eligibility after the meter call. A later sample can retry a failed write.
 
 On confirmed recovery the gate deletes the old entry. The meter continues
-counting CPU and holds writes until the last overlapping delete settles or two
-seconds after the most recent probe began. Each participating recovery reports
-completion through one background check. This adds no CPU sample. If the
-threshold is crossed during cleanup, the final check can restore the entry.
-After the hold expires, only a successful delete reported to have finished after
-the last reservation can trigger an early refresh. Older versions rely on local
-checks alone during deployment. Meter eviction, clock skew, network delays and
-KV visibility make this a best-effort signal outside the customer CPU ledger.
+counting CPU and holds new reservations until the last overlapping delete
+settles or two seconds after the most recent probe began. Each participating
+probe reports completion in the background. The last completion starts a fresh
+two-second interval so a slow delete cannot trigger a second write immediately
+after a new crossing. Once the interval ends, the background task checks the
+current rolling total and competes with ordinary samples for one reservation.
+The API response does not wait for this interval. Neither check adds CPU.
+
+If the hold expires, a delayed notification only schedules a refresh when the
+delete succeeded after the last reservation. Older versions rely on local checks
+alone during deployment. Meter eviction, clock skew, network delays, lost
+background work and KV visibility can affect this best-effort signal. These
+observations stay outside the customer CPU ledger.
 
 Activating refusals or changing the customer policy requires a separate
 decision. The CLI retry path only applies to an explicit

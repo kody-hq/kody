@@ -24,6 +24,7 @@ import { usageRollupMetric } from '#universal/usage-event-types.ts'
 import { creditAttributionMeterFromRollup } from '#universal/credit-attribution.ts'
 
 afterEach(() => {
+	vi.useRealTimers()
 	resetCapabilityProxyCpuBudgetIsolateState()
 	vi.restoreAllMocks()
 })
@@ -379,9 +380,9 @@ test('fresh tail isolates share one cache attempt per org and can retry a failed
 	expect(window.check({ nowMs: t + 2_000 }).cpuMsInWindow).toBe(5_081)
 })
 
-test('a recovery probe lets the next crossing recreate the cache entry inside two seconds', async () => {
+test('a recovery rechecks a new crossing during the KV cooldown without a further sample', async () => {
 	const t = 1_700_000_000_000
-	using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+	vi.useFakeTimers({ now: t })
 	const window = new CapabilityProxyCpuWindow()
 	const meter = createFakeUserMeter(
 		async (input) => window.record(input),
@@ -398,7 +399,7 @@ test('a recovery probe lets the next crossing recreate the cache entry inside tw
 		CAPABILITY_PROXY_CPU_BUDGET_MODE: 'shadow',
 	}
 	async function record(offset: number, cpuTime: number) {
-		clock.mockReturnValue(t + offset)
+		await vi.advanceTimersByTimeAsync(t + offset - Date.now())
 		resetCapabilityProxyCpuBudgetIsolateState()
 		await recordCapabilityProxyCpu({
 			env,
@@ -416,14 +417,28 @@ test('a recovery probe lets the next crossing recreate the cache entry inside tw
 	await record(59_200, 1)
 	expect(put).toHaveBeenCalledTimes(1)
 
-	clock.mockReturnValue(t + 60_000)
-	await gateCapabilityProxyCpuBudget({ env, orgId, route })
+	await vi.advanceTimersByTimeAsync(800)
+	const pending: Array<Promise<unknown>> = []
+	await gateCapabilityProxyCpuBudget({
+		env,
+		orgId,
+		route,
+		waitUntil: (task) => pending.push(task),
+	})
+	expect(pending).toHaveLength(1)
 	expect(store.has(key)).toBe(false)
 	await record(60_500, 4_998)
-	expect(store.has(key)).toBe(true)
-	await record(60_600, 1)
+	await vi.advanceTimersByTimeAsync(1_499)
+	expect(store.has(key)).toBe(false)
+	await vi.advanceTimersByTimeAsync(1)
+	await Promise.all(pending)
+	expect(JSON.parse(store.get(key)!)).toMatchObject({
+		openedAt: t + 62_000,
+		cpuMsInWindow: 5_000,
+	})
+	await record(62_100, 1)
 	expect(put).toHaveBeenCalledTimes(2)
-	expect(window.check({ nowMs: t + 60_600 }).cpuMsInWindow).toBe(5_001)
+	expect(window.check({ nowMs: t + 62_100 }).cpuMsInWindow).toBe(5_001)
 })
 
 test('pending and cooling writers leave cache reservations for a fresh isolate', async () => {
@@ -480,10 +495,10 @@ test.each([
 	{ crossing: 50, writes: 2 },
 	{ crossing: 2_050, writes: 3 },
 ])(
-	'a crossing $crossing ms into cleanup survives the older delete',
+	'a crossing $crossing ms into cleanup survives the older delete without a rate-limited rewrite',
 	async ({ crossing, writes }) => {
 		const t = 1_700_000_000_000
-		using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+		vi.useFakeTimers({ now: t })
 		const window = new CapabilityProxyCpuWindow()
 		const meter = createFakeUserMeter(
 			async (input) => window.record(input),
@@ -505,18 +520,27 @@ test.each([
 				route,
 				event: { cpuTime, wallTime: cpuTime + 5, outcome: 'ok' },
 			})
-		const put = vi.spyOn(kv, 'put')
+		consoleWarn.mockImplementation(() => {})
+		const attempts: Array<number> = []
+		const put = vi.spyOn(kv, 'put').mockImplementation(async (key, value) => {
+			const previous = attempts.at(-1)
+			attempts.push(Date.now() - t)
+			if (previous !== undefined && Date.now() - t - previous < 1_000) {
+				throw new Error('KV rate limit')
+			}
+			store.set(key, String(value))
+		})
 		const remove = vi
 			.spyOn(kv, 'delete')
 			.mockImplementationOnce(async (key) => {
 				// A new crossing reaches the shared meter before the old delete lands.
-				clock.mockReturnValue(t + 60_000 + crossing)
+				await vi.advanceTimersByTimeAsync(crossing)
 				await record(5_000)
-				clock.mockReturnValue(t + 60_010 + crossing)
+				await vi.advanceTimersByTimeAsync(10)
 				store.delete(key)
 			})
 		await record(5_000)
-		clock.mockReturnValue(t + 60_000)
+		await vi.advanceTimersByTimeAsync(60_000)
 		const pending: Array<Promise<unknown>> = []
 		await gateCapabilityProxyCpuBudget({
 			env,
@@ -525,17 +549,19 @@ test.each([
 			waitUntil: (task) => pending.push(task),
 		})
 		expect(pending).toHaveLength(1)
+		expect(Date.now()).toBe(t + 60_010 + crossing)
+		await vi.advanceTimersByTimeAsync(2_000)
 		await Promise.all(pending)
+		expect(consoleWarn).not.toHaveBeenCalled()
+		expect(attempts).toEqual(
+			crossing > 2_000 ? [0, 62_050, 64_060] : [0, 62_060],
+		)
 		expect(store.has(key)).toBe(true)
-		clock.mockReturnValue(t + 60_100 + crossing)
 		resetCapabilityProxyCpuBudgetIsolateState()
 		await record(1)
-
 		expect(remove).toHaveBeenCalledTimes(1)
-		expect(store.has(key)).toBe(true)
 		expect(put).toHaveBeenCalledTimes(writes)
-		expect(window.check({ nowMs: t + 60_100 + crossing }).cpuMsInWindow).toBe(
-			5_001,
-		)
+		expect(meter.calls).toHaveLength(3)
+		expect(window.check({ nowMs: Date.now() }).cpuMsInWindow).toBe(5_001)
 	},
 )

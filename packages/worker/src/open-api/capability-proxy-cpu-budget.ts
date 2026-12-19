@@ -369,18 +369,19 @@ export async function gateCapabilityProxyCpuBudget(input: {
 			}
 			const completed = status.cacheRecoveryId
 			if (completed) {
-				// Only a confirmed recovery needs this follow-up. Keep it off the
-				// request path and do not add another CPU sample.
-				const at = input.now ?? Date.now()
-				const reserveCacheWrite = canWriteCapabilityProxyCpuBudgetCache(
-					input.orgId,
-					at,
-				)
-				const restore = check(at, {
+				// Report the deletion immediately. Only the last overlapping
+				// cleanup schedules a recheck. Never sleep on the API request.
+				const restore = check(input.now ?? Date.now(), {
 					completed,
-					reserveCacheWrite,
 					deletedAtMs,
-				}).then(async (current) => {
+				}).then(async ({ cacheRefreshAfterMs }) => {
+					if (!cacheRefreshAfterMs) return
+					await new Promise((resolve) =>
+						setTimeout(resolve, cacheRefreshAfterMs),
+					)
+					const at = input.now ?? Date.now()
+					if (!canWriteCapabilityProxyCpuBudgetCache(input.orgId, at)) return
+					const current = await check(at, 'refresh')
 					if (current.exceeded && current.cacheWriteReserved === true) {
 						await openCapabilityProxyCpuBudgetBreaker({
 							env: input.env,

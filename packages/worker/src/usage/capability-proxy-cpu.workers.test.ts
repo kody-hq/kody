@@ -27,7 +27,7 @@ test('separate callers share a cache reservation through the same UserMeter RPC'
 	})
 })
 
-test('only the last overlapping recovery can refresh a crossing through UserMeter', async () => {
+test('only the last overlapping recovery schedules a refresh through UserMeter', async () => {
 	const userId = ownerIdFromStored('c'.repeat(64))
 	const meter = () => userMeterRpc({ env, userId })
 	const nowMs = Date.now()
@@ -42,18 +42,24 @@ test('only the last overlapping recovery can refresh a crossing through UserMete
 	const finish = (completed: string) =>
 		meter().checkCapabilityProxyCpuBudget({
 			nowMs,
-			cacheRecovery: { completed, reserveCacheWrite: true },
+			cacheRecovery: { completed, deletedAtMs: Date.now() },
 		})
 	const [first, second] = await Promise.all([begin(), begin()])
 	const record = (cpuMs: number) =>
 		meter().recordCapabilityProxyCpu({ nowMs, cpuMs, reserveCacheWrite: true })
 	expect((await record(5_000)).cacheWriteReserved).toBe(false)
-	expect((await finish(second)).cacheWriteReserved).toBeUndefined()
+	expect((await finish(second)).cacheRefreshAfterMs).toBeUndefined()
 	expect((await record(1)).cacheWriteReserved).toBe(false)
 	expect(await finish(first)).toMatchObject({
-		cacheWriteReserved: true,
+		cacheRefreshAfterMs: 2_000,
 		cpuMsInWindow: 5_001,
 	})
+	expect(
+		await meter().checkCapabilityProxyCpuBudget({
+			nowMs: Date.now(),
+			cacheRecovery: 'refresh',
+		}),
+	).toMatchObject({ cacheWriteReserved: false, cpuMsInWindow: 5_001 })
 	expect(await record(1)).toMatchObject({
 		cacheWriteReserved: false,
 		cpuMsInWindow: 5_002,
