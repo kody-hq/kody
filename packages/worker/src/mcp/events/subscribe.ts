@@ -180,16 +180,21 @@ export async function subscribeMcpEvent(
 		arguments: subscriptionArguments,
 		callbackUrl,
 	}
-	const id = await buildMcpEventSubscriptionId(key)
+	const [grantId, legacyId] = await Promise.all([
+		buildMcpEventSubscriptionId(key),
+		buildMcpEventSubscriptionId({ ...key, oauthGrantId: undefined }),
+	])
 	const { existing, livePrincipalSubscriptions } =
 		await loadMcpEventSubscriptionForSubscribe({
 			db,
 			env: principal.env,
 			key,
-			id,
+			id: grantId,
+			legacyId,
 			secret,
 			now,
 		})
+	const id = existing?.record.id ?? grantId
 	if (
 		!existing &&
 		livePrincipalSubscriptions >= mcpEventSubscriptionsPerPrincipalMax

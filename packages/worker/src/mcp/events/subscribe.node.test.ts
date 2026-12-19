@@ -14,7 +14,11 @@ import {
 	type McpEventsPrincipal,
 	type McpEventsSubscribeParams,
 } from './subscribe.ts'
-import { getMcpEventSubscription } from './subscriptions-repo.ts'
+import {
+	buildMcpEventSubscriptionId,
+	getMcpEventSubscription,
+	upsertMcpEventSubscription,
+} from './subscriptions-repo.ts'
 import { unsubscribeMcpEvent } from './unsubscribe.ts'
 
 const mocks = vi.hoisted(() => ({ listMcpEventSources: vi.fn() }))
@@ -532,3 +536,50 @@ test('subscriptions with identical callback keys are independent across OAuth gr
 		}),
 	).toBeNull()
 })
+
+test.each([false, true])(
+	'legacy subscriptions can be unsubscribed with refresh=%s',
+	async (refresh) => {
+		const { env, principal, sqlite } = createPrincipal()
+		const key = {
+			userId: ownerIdFromStored('user-1'),
+			oauthClientId: principal.oauthClientId,
+			eventName: topic,
+			arguments: {},
+			callbackUrl,
+		}
+		const id = await buildMcpEventSubscriptionId(key)
+		await upsertMcpEventSubscription({
+			db: env.APP_DB,
+			env,
+			id,
+			key,
+			secret,
+			now,
+			existing: null,
+			refreshBefore: new Date(now.getTime() + 60_000),
+			verifiedAt: now.toISOString(),
+		})
+		const unsubscribe = (caller: McpEventsPrincipal) =>
+			unsubscribeMcpEvent(caller, {
+				name: topic,
+				delivery: { mode: 'webhook', url: callbackUrl },
+			})
+		if (refresh) {
+			await expect(
+				subscribeMcpEvent(principal, params(), now),
+			).resolves.toMatchObject({ id })
+			await unsubscribe({ ...principal, oauthGrantId: 'grant-b' })
+			expect(
+				sqlite
+					.prepare('SELECT id, oauth_grant_id FROM mcp_event_subscriptions')
+					.all(),
+			).toEqual([{ id, oauth_grant_id: principal.oauthGrantId }])
+			expect(callbackRequests).toHaveLength(0)
+		}
+		await unsubscribe(principal)
+		expect(
+			sqlite.prepare('SELECT id FROM mcp_event_subscriptions').all(),
+		).toEqual([])
+	},
+)

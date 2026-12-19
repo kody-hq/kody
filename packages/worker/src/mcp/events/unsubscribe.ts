@@ -39,7 +39,7 @@ export async function unsubscribeMcpEvent(
 	} catch {
 		return {}
 	}
-	const id = await buildMcpEventSubscriptionId({
+	const key = {
 		userId,
 		teamOrgId,
 		oauthClientId: principal.oauthClientId,
@@ -48,7 +48,16 @@ export async function unsubscribeMcpEvent(
 		eventName: params.name,
 		arguments: params.arguments ?? {},
 		callbackUrl,
+	}
+	const [id, legacyId] = await Promise.all([
+		buildMcpEventSubscriptionId(key),
+		buildMcpEventSubscriptionId({ ...key, oauthGrantId: undefined }),
+	])
+	await deleteMcpEventSubscription({
+		db: principal.env.APP_DB,
+		userId,
+		id,
+		legacy: { id: legacyId, grantId: principal.oauthGrantId },
 	})
-	await deleteMcpEventSubscription({ db: principal.env.APP_DB, userId, id })
 	return {}
 }

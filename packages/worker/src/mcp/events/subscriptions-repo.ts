@@ -78,6 +78,7 @@ type McpEventSubscriptionRow = {
 	id: string
 	user_id: OwnerId
 	oauth_client_id: string
+	oauth_grant_id: string | null
 	profile_id: string | null
 	event_name: string
 	arguments_json: string
@@ -98,6 +99,7 @@ const columnNames = [
 	'id',
 	'user_id',
 	'oauth_client_id',
+	'oauth_grant_id',
 	'profile_id',
 	'event_name',
 	'arguments_json',
@@ -216,6 +218,7 @@ export async function loadMcpEventSubscriptionForSubscribe(input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	key: McpEventSubscriptionKey
 	id: string
+	legacyId?: string
 	secret: string
 	now: Date
 }): Promise<{
@@ -231,7 +234,22 @@ export async function loadMcpEventSubscriptionForSubscribe(input: {
 				 WHERE user_id = ? AND refresh_before IS NOT NULL AND refresh_before <= ?${andLiveDeletedAtSql()}`,
 			)
 			.bind(userId, nowIso),
-		input.db.prepare(selectByIdSql).bind(userId, input.id),
+		input.legacyId
+			? input.db
+					.prepare(
+						`SELECT ${selectColumns} FROM mcp_event_subscriptions
+						 WHERE user_id = ? AND (id = ? OR (id = ? AND
+						   (oauth_grant_id IS NULL OR oauth_grant_id = ?)))${andLiveDeletedAtSql()}
+						 ORDER BY (id = ?) DESC LIMIT 1`,
+					)
+					.bind(
+						userId,
+						input.id,
+						input.legacyId,
+						input.key.oauthGrantId ?? null,
+						input.id,
+					)
+			: input.db.prepare(selectByIdSql).bind(userId, input.id),
 		input.db
 			.prepare(
 				`SELECT COUNT(*) AS count FROM mcp_event_subscriptions
@@ -247,7 +265,9 @@ export async function loadMcpEventSubscriptionForSubscribe(input: {
 		(countResult?.results as Array<{ count: number }> | undefined)?.[0]
 			?.count ?? 0
 	return {
-		existing: row ? await toStoredSubscription(input, row) : null,
+		existing: row
+			? await toStoredSubscription({ ...input, id: row.id }, row)
+			: null,
 		livePrincipalSubscriptions,
 	}
 }
@@ -355,6 +375,8 @@ export async function upsertMcpEventSubscription(input: {
 			.prepare(selectByIdSql)
 			.bind(input.key.userId, input.id)
 			.first<McpEventSubscriptionRow>()
+		if (row?.oauth_grant_id && row.oauth_grant_id !== input.key.oauthGrantId)
+			break
 		existing = row ? await toStoredSubscription(input, row) : null
 	}
 	throw new Error(
@@ -403,6 +425,7 @@ async function writeMcpEventSubscription(input: {
 				refresh_before, verified_at, active, created_at, updated_at
 				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 1, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
+				oauth_grant_id = excluded.oauth_grant_id,
 				profile_id = excluded.profile_id,
 				secret_encrypted = excluded.secret_encrypted,
 				previous_secret_encrypted = ?,
@@ -412,6 +435,8 @@ async function writeMcpEventSubscription(input: {
 				active = 1,
 				updated_at = excluded.updated_at
 			WHERE mcp_event_subscriptions.secret_encrypted IS ?
+			  AND (mcp_event_subscriptions.oauth_grant_id IS NULL
+			   OR mcp_event_subscriptions.oauth_grant_id = excluded.oauth_grant_id)
 			RETURNING ${selectColumns}`,
 		)
 		.bind(
@@ -440,12 +465,19 @@ export async function deleteMcpEventSubscription(input: {
 	db: D1Database
 	userId: OwnerId
 	id: string
+	legacy?: { id: string; grantId: string }
 }): Promise<boolean> {
 	const result = await input.db
 		.prepare(
-			`DELETE FROM mcp_event_subscriptions WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
+			`DELETE FROM mcp_event_subscriptions WHERE user_id = ?
+			 AND (id = ? OR (id = ? AND (oauth_grant_id IS NULL OR oauth_grant_id = ?)))${andLiveDeletedAtSql()}`,
 		)
-		.bind(input.userId, input.id)
+		.bind(
+			input.userId,
+			input.id,
+			input.legacy?.id ?? null,
+			input.legacy?.grantId ?? null,
+		)
 		.run()
 	return (result.meta?.changes ?? 0) > 0
 }
