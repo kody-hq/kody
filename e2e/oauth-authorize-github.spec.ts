@@ -55,10 +55,8 @@ async function captureWorkspaceConsent(page: Page, name: string) {
 				.getByTestId('connected-agent-group')
 				.first()
 				.evaluate((group) => {
-					window.scrollTo(
-						0,
-						group.getBoundingClientRect().top + window.scrollY - 140,
-					)
+					group.style.scrollMarginBlockStart = '9rem'
+					group.scrollIntoView({ block: 'start', behavior: 'instant' })
 				})
 		await page.screenshot({
 			path: `${directory}/${name}-${theme}-${viewport}.png`,
