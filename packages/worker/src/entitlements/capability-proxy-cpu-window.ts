@@ -10,6 +10,24 @@
 export const defaultCapabilityProxyCpuBudgetLimitMs = 5_000
 export const defaultCapabilityProxyCpuBudgetWindowMs = 60_000
 const bucketDurationMs = 1_000
+// KV accepts one write per key per second. Leave a second for RPC and
+// delivery jitter across writers. A dropped write can retry on a later sample.
+const cacheWriteSpacingMs = 2_000
+
+export type CapabilityProxyCpuCheck = {
+	nowMs: number
+	limitMs?: number
+	windowMs?: number
+	/** Only half-open probes that clear KV participate in recovery. */
+	cacheRecovery?:
+		| 'begin'
+		| 'refresh'
+		| {
+				completed: string
+				/** Set only after KV confirms a delete. Older probes omit it. */
+				deletedAtMs?: number
+		  }
+}
 
 export type CapabilityProxyCpuBudgetStatus = {
 	exceeded: boolean
@@ -18,16 +36,26 @@ export type CapabilityProxyCpuBudgetStatus = {
 	windowMs: number
 	/** Milliseconds until the rolling sum drops below `limitMs` (0 when under budget). */
 	retryAfterMs: number
+	/** Only participating recorders receive this hint. Older meters omit it. */
+	cacheWriteReserved?: boolean
+	/** Acknowledge this recovery after the existing KV delete settles. */
+	cacheRecoveryId?: string
+	/** The final recovery schedules a fresh budget check after KV has cooled. */
+	cacheRefreshAfterMs?: number
 }
 
 export class CapabilityProxyCpuWindow {
 	private readonly buckets = new Map<number, number>()
+	// Meter receipt time of a write reservation or a recovery completion.
+	private lastCacheAttemptMs?: number
+	private recovery?: { id: string; pending: number; expiresAt: number }
 
 	record(input: {
 		nowMs: number
 		cpuMs: number
 		limitMs?: number
 		windowMs?: number
+		reserveCacheWrite?: boolean
 	}): CapabilityProxyCpuBudgetStatus {
 		const nowMs = sanitizeTimestamp(input.nowMs)
 		const limitMs = sanitizePositive(
@@ -40,7 +68,8 @@ export class CapabilityProxyCpuWindow {
 		)
 		this.prune(nowMs, windowMs)
 
-		if (Number.isFinite(input.cpuMs) && input.cpuMs > 0) {
+		const recorded = Number.isFinite(input.cpuMs) && input.cpuMs > 0
+		if (recorded) {
 			const bucketStart =
 				Math.floor(nowMs / bucketDurationMs) * bucketDurationMs
 			this.buckets.set(
@@ -49,14 +78,28 @@ export class CapabilityProxyCpuWindow {
 			)
 		}
 
-		return this.summarize(nowMs, limitMs, windowMs)
+		const status = this.summarize(nowMs, limitMs, windowMs)
+		if (input.reserveCacheWrite && status.exceeded) {
+			status.cacheWriteReserved = recorded && this.reserveCacheWrite()
+		}
+		return status
 	}
 
-	check(input: {
-		nowMs: number
-		limitMs?: number
-		windowMs?: number
-	}): CapabilityProxyCpuBudgetStatus {
+	private reserveCacheWrite() {
+		// Space reservations by receipt time. Samples can arrive out of order.
+		const now = Date.now()
+		if (this.recovery && now < this.recovery.expiresAt) return false
+		if (
+			this.lastCacheAttemptMs !== undefined &&
+			now - this.lastCacheAttemptMs < cacheWriteSpacingMs
+		) {
+			return false
+		}
+		this.lastCacheAttemptMs = now
+		return true
+	}
+
+	check(input: CapabilityProxyCpuCheck): CapabilityProxyCpuBudgetStatus {
 		const nowMs = sanitizeTimestamp(input.nowMs)
 		const limitMs = sanitizePositive(
 			input.limitMs,
@@ -67,7 +110,46 @@ export class CapabilityProxyCpuWindow {
 			defaultCapabilityProxyCpuBudgetWindowMs,
 		)
 		this.prune(nowMs, windowMs)
-		return this.summarize(nowMs, limitMs, windowMs)
+		const status = this.summarize(nowMs, limitMs, windowMs)
+		const recovery = input.cacheRecovery
+		const now = Date.now()
+		if (this.recovery && now >= this.recovery.expiresAt) {
+			this.recovery = undefined
+		}
+		if (recovery === 'begin' && !status.exceeded) {
+			// Each overlapping delete needs its full hold. A lost completion
+			// cannot block writes past the last probe's deadline.
+			this.recovery ??= { id: crypto.randomUUID(), pending: 0, expiresAt: 0 }
+			this.recovery.pending++
+			this.recovery.expiresAt = now + cacheWriteSpacingMs
+			status.cacheRecoveryId = this.recovery.id
+		} else if (recovery === 'refresh') {
+			// Use the live total and compete with ordinary samples for one write.
+			if (status.exceeded) status.cacheWriteReserved = this.reserveCacheWrite()
+		} else if (typeof recovery === 'object') {
+			if (this.recovery) {
+				if (this.recovery.id !== recovery.completed) return status
+				if (--this.recovery.pending > 0) return status
+				this.recovery = undefined
+			} else {
+				// A slow delete can erase a write made after the hold. Only
+				// restore if the delete finished after the last reservation.
+				// A delayed message alone must not undo a newer reservation.
+				if (
+					recovery.deletedAtMs === undefined ||
+					(this.lastCacheAttemptMs !== undefined &&
+						recovery.deletedAtMs <= this.lastCacheAttemptMs)
+				) {
+					return status
+				}
+			}
+			// A slow delete can finish just after a crossing wrote the same
+			// key. Space the next attempt from this completion, even if that
+			// crossing has already aged out. Samples still count in the gap.
+			this.lastCacheAttemptMs = now
+			status.cacheRefreshAfterMs = cacheWriteSpacingMs
+		}
+		return status
 	}
 
 	private prune(nowMs: number, windowMs: number): void {

@@ -6,6 +6,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import {
+	canWriteCapabilityProxyCpuBudgetCache,
 	capabilityProxyCpuBudgetLimitMs,
 	capabilityProxyCpuBudgetWindowMs,
 	openCapabilityProxyCpuBudgetBreaker,
@@ -107,6 +108,9 @@ export async function recordCapabilityProxyCpu(input: {
 
 	const now = input.now ?? Date.now()
 	try {
+		const reserveCacheWrite =
+			Boolean(input.env.BUNDLE_ARTIFACTS_KV) &&
+			canWriteCapabilityProxyCpuBudgetCache(input.orgId, now)
 		const status = await withDeadline(
 			{
 				label: 'UserMeter.recordCapabilityProxyCpu',
@@ -121,9 +125,16 @@ export async function recordCapabilityProxyCpu(input: {
 					cpuMs,
 					limitMs: capabilityProxyCpuBudgetLimitMs,
 					windowMs: capabilityProxyCpuBudgetWindowMs,
+					reserveCacheWrite,
 				}),
 		)
-		if (status.exceeded) {
+		// Older meters omit the hint. Only a writer that opted in can use
+		// that fallback, even if its local state changed during the RPC.
+		if (
+			reserveCacheWrite &&
+			status.exceeded &&
+			status.cacheWriteReserved !== false
+		) {
 			await openCapabilityProxyCpuBudgetBreaker({
 				env: input.env,
 				orgId: input.orgId,

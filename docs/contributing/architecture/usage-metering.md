@@ -89,7 +89,29 @@ Paths are under `packages/worker/src/`.
 
 Production sets `CAPABILITY_PROXY_CPU_BUDGET_MODE=shadow`. This overrides the
 per-org enforcement flag. The five CPU-seconds per rolling minute threshold is a
-measurement point. Crossing it logs a would-limit event and the call continues.
+measurement point. A request that sees an open breaker logs a would-limit event
+and continues. These observations can lag a crossing or miss it entirely. The
+per-org meter counts each positive CPU sample. For writers with KV, it spaces
+ordinary updates two seconds apart across Worker instances while the meter stays
+resident and over budget. A writer with a pending write or active local cooldown
+leaves the reservation available for another Worker. Writers recheck local
+eligibility after the meter call. A later sample can retry a failed write.
+
+On confirmed recovery the gate deletes the old entry. The meter continues
+counting CPU and holds new reservations until the last overlapping delete
+settles or two seconds after the most recent probe began. Each participating
+probe reports completion in the background. The last completion starts a fresh
+two-second interval so a slow delete cannot trigger a second write immediately
+after a new crossing. Once the interval ends, the background task checks the
+current rolling total and competes with ordinary samples for one reservation.
+The API response does not wait for this interval. Neither check adds CPU.
+
+If the hold expires, a delayed notification only schedules a refresh when the
+delete succeeded after the last reservation. Older versions rely on local checks
+alone during deployment. Meter eviction, clock skew, network delays, lost
+background work and KV visibility can affect this best-effort signal. These
+observations stay outside the customer CPU ledger.
+
 Activating refusals or changing the customer policy requires a separate
 decision. The CLI retry path only applies to an explicit
 `org_cpu_budget_exceeded` response from a gated endpoint.

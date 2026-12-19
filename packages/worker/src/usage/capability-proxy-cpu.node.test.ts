@@ -1,7 +1,10 @@
 import { afterEach, expect, test, vi } from 'vitest'
+import { CapabilityProxyCpuWindow } from '#worker/entitlements/capability-proxy-cpu-window.ts'
+import type { UserMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	capabilityProxyCpuBudgetKey,
+	gateCapabilityProxyCpuBudget,
 	resetCapabilityProxyCpuBudgetIsolateState,
 } from '#worker/open-api/capability-proxy-cpu-budget.ts'
 import {
@@ -21,6 +24,7 @@ import { usageRollupMetric } from '#universal/usage-event-types.ts'
 import { creditAttributionMeterFromRollup } from '#universal/credit-attribution.ts'
 
 afterEach(() => {
+	vi.useRealTimers()
 	resetCapabilityProxyCpuBudgetIsolateState()
 	vi.restoreAllMocks()
 })
@@ -58,18 +62,8 @@ function createFakeKv() {
 }
 
 function createFakeUserMeter(
-	recordImpl: (input: {
-		nowMs: number
-		cpuMs: number
-		limitMs?: number
-		windowMs?: number
-	}) => Promise<{
-		exceeded: boolean
-		cpuMsInWindow: number
-		limitMs: number
-		windowMs: number
-		retryAfterMs: number
-	}>,
+	recordImpl: UserMeterRpc['recordCapabilityProxyCpu'],
+	checkImpl?: UserMeterRpc['checkCapabilityProxyCpuBudget'],
 ) {
 	const calls: Array<{ orgId: string; cpuMs: number; nowMs: number }> = []
 	return {
@@ -80,12 +74,10 @@ function createFakeUserMeter(
 			},
 			get(id: DurableObjectId) {
 				return {
-					async recordCapabilityProxyCpu(input: {
-						nowMs: number
-						cpuMs: number
-						limitMs?: number
-						windowMs?: number
-					}) {
+					checkCapabilityProxyCpuBudget: checkImpl,
+					async recordCapabilityProxyCpu(
+						input: Parameters<typeof recordImpl>[0],
+					) {
 						calls.push({
 							orgId: String(id),
 							cpuMs: input.cpuMs,
@@ -340,3 +332,236 @@ test('separates proxy and org host CPU from billable sandbox and app CPU', async
 		}),
 	).toEqual([null, null, 'customer_code_cpu_ms', 'customer_code_cpu_ms'])
 })
+
+test('fresh tail isolates share one cache attempt per org and can retry a failed write', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const t = 1_700_000_000_000
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+	const window = new CapabilityProxyCpuWindow()
+	const meter = createFakeUserMeter(async (input) => window.record(input))
+	const { points, dataset } = createUsageDataset()
+	const { store, kv } = createFakeKv()
+	const put = vi
+		.spyOn(kv, 'put')
+		.mockRejectedValueOnce(new Error('temporarily unavailable'))
+	const record = async (cpuTime: number) => {
+		// Model separate Worker instances. Only the org's meter and KV survive.
+		resetCapabilityProxyCpuBudgetIsolateState()
+		await recordCapabilityProxyCpu({
+			env: {
+				BUNDLE_ARTIFACTS_KV: kv,
+				USER_METER: meter.namespace,
+				USAGE_EVENTS: dataset,
+			},
+			orgId: 'org-one',
+			route: 'capability_proxy_call',
+			event: { cpuTime, wallTime: cpuTime + 5, outcome: 'ok' },
+		})
+	}
+
+	await record(4_999)
+	for (let i = 0; i < 8; i++) await record(10)
+	expect(put).toHaveBeenCalledTimes(1)
+	expect(store.size).toBe(0)
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'capability-proxy-cpu-budget-write-failed',
+		expect.objectContaining({ orgId: 'org-one' }),
+	)
+	expect(meter.calls).toHaveLength(9)
+	expect(points).toHaveLength(9)
+	expect(window.check({ nowMs: t }).cpuMsInWindow).toBe(5_079)
+
+	clock.mockReturnValue(t + 2_000)
+	await record(1)
+	await record(1)
+	expect(put).toHaveBeenCalledTimes(2)
+	expect(store.has(capabilityProxyCpuBudgetKey('org-one'))).toBe(true)
+	expect(points).toHaveLength(11)
+	expect(window.check({ nowMs: t + 2_000 }).cpuMsInWindow).toBe(5_081)
+})
+
+test('a recovery rechecks a new crossing during the KV cooldown without a further sample', async () => {
+	const t = 1_700_000_000_000
+	vi.useFakeTimers({ now: t })
+	const window = new CapabilityProxyCpuWindow()
+	const meter = createFakeUserMeter(
+		async (input) => window.record(input),
+		async (input) => window.check(input),
+	)
+	const { store, kv } = createFakeKv()
+	const put = vi.spyOn(kv, 'put')
+	const orgId = 'org-one'
+	const key = capabilityProxyCpuBudgetKey(orgId)
+	const route = 'capability_proxy_call' as const
+	const env = {
+		USER_METER: meter.namespace,
+		BUNDLE_ARTIFACTS_KV: kv,
+		CAPABILITY_PROXY_CPU_BUDGET_MODE: 'shadow',
+	}
+	async function record(offset: number, cpuTime: number) {
+		await vi.advanceTimersByTimeAsync(t + offset - Date.now())
+		resetCapabilityProxyCpuBudgetIsolateState()
+		await recordCapabilityProxyCpu({
+			env,
+			orgId,
+			route,
+			event: { cpuTime, wallTime: cpuTime + 5, outcome: 'ok' },
+		})
+	}
+
+	await record(0, 4_999)
+	await record(59_000, 1)
+	expect(store.has(key)).toBe(true)
+	// A check while still over budget must not release the reservation.
+	expect(window.check({ nowMs: t + 59_100 }).exceeded).toBe(true)
+	await record(59_200, 1)
+	expect(put).toHaveBeenCalledTimes(1)
+
+	await vi.advanceTimersByTimeAsync(800)
+	const pending: Array<Promise<unknown>> = []
+	await gateCapabilityProxyCpuBudget({
+		env,
+		orgId,
+		route,
+		waitUntil: (task) => pending.push(task),
+	})
+	expect(pending).toHaveLength(1)
+	expect(store.has(key)).toBe(false)
+	await record(60_500, 4_998)
+	await vi.advanceTimersByTimeAsync(1_499)
+	expect(store.has(key)).toBe(false)
+	await vi.advanceTimersByTimeAsync(1)
+	await Promise.all(pending)
+	expect(JSON.parse(store.get(key)!)).toMatchObject({
+		openedAt: t + 62_000,
+		cpuMsInWindow: 5_000,
+	})
+	await record(62_100, 1)
+	expect(put).toHaveBeenCalledTimes(2)
+	expect(window.check({ nowMs: t + 62_100 }).cpuMsInWindow).toBe(5_001)
+})
+
+test('pending and cooling writers leave cache reservations for a fresh isolate', async () => {
+	const t = 1_700_000_000_000
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+	const window = new CapabilityProxyCpuWindow()
+	const requests: Array<boolean | undefined> = []
+	const meter = createFakeUserMeter(async (input) => {
+		requests.push(input.reserveCacheWrite)
+		return window.record(input)
+	})
+	const { points, dataset } = createUsageDataset()
+	const { kv } = createFakeKv()
+	const started = Promise.withResolvers<void>()
+	const release = Promise.withResolvers<void>()
+	const put = vi.spyOn(kv, 'put').mockImplementationOnce(async () => {
+		started.resolve()
+		await release.promise
+	})
+	function record(offset: number, cpuTime: number) {
+		clock.mockReturnValue(t + offset)
+		return recordCapabilityProxyCpu({
+			env: {
+				BUNDLE_ARTIFACTS_KV: kv,
+				USER_METER: meter.namespace,
+				USAGE_EVENTS: dataset,
+			},
+			orgId: 'org-one',
+			route: 'capability_proxy_call',
+			event: { cpuTime, wallTime: cpuTime + 5, outcome: 'ok' },
+		})
+	}
+
+	const first = record(0, 5_000)
+	try {
+		await started.promise
+		// The meter's two seconds have elapsed, but this write is pending.
+		await record(2_500, 1)
+	} finally {
+		release.resolve()
+		await first
+	}
+	await record(2_600, 1) // Local cooldown after a successful write.
+	resetCapabilityProxyCpuBudgetIsolateState()
+	await record(2_700, 1) // A fresh isolate can update KV immediately.
+
+	expect(put).toHaveBeenCalledTimes(2)
+	expect(requests).toEqual([true, false, false, true])
+	expect(points).toHaveLength(4)
+	expect(window.check({ nowMs: t + 2_700 }).cpuMsInWindow).toBe(5_003)
+})
+
+test.each([
+	{ crossing: 50, writes: 2 },
+	{ crossing: 2_050, writes: 3 },
+])(
+	'a crossing $crossing ms into cleanup survives the older delete without a rate-limited rewrite',
+	async ({ crossing, writes }) => {
+		const t = 1_700_000_000_000
+		vi.useFakeTimers({ now: t })
+		const window = new CapabilityProxyCpuWindow()
+		const meter = createFakeUserMeter(
+			async (input) => window.record(input),
+			async (input) => window.check(input),
+		)
+		const { kv, store } = createFakeKv()
+		const orgId = 'org-one'
+		const key = capabilityProxyCpuBudgetKey(orgId)
+		const route = 'capability_proxy_call' as const
+		const env = {
+			USER_METER: meter.namespace,
+			BUNDLE_ARTIFACTS_KV: kv,
+			CAPABILITY_PROXY_CPU_BUDGET_MODE: 'shadow',
+		}
+		const record = (cpuTime: number) =>
+			recordCapabilityProxyCpu({
+				env,
+				orgId,
+				route,
+				event: { cpuTime, wallTime: cpuTime + 5, outcome: 'ok' },
+			})
+		consoleWarn.mockImplementation(() => {})
+		const attempts: Array<number> = []
+		const put = vi.spyOn(kv, 'put').mockImplementation(async (key, value) => {
+			const previous = attempts.at(-1)
+			attempts.push(Date.now() - t)
+			if (previous !== undefined && Date.now() - t - previous < 1_000) {
+				throw new Error('KV rate limit')
+			}
+			store.set(key, String(value))
+		})
+		const remove = vi
+			.spyOn(kv, 'delete')
+			.mockImplementationOnce(async (key) => {
+				// A new crossing reaches the shared meter before the old delete lands.
+				await vi.advanceTimersByTimeAsync(crossing)
+				await record(5_000)
+				await vi.advanceTimersByTimeAsync(10)
+				store.delete(key)
+			})
+		await record(5_000)
+		await vi.advanceTimersByTimeAsync(60_000)
+		const pending: Array<Promise<unknown>> = []
+		await gateCapabilityProxyCpuBudget({
+			env,
+			orgId,
+			route,
+			waitUntil: (task) => pending.push(task),
+		})
+		expect(pending).toHaveLength(1)
+		expect(Date.now()).toBe(t + 60_010 + crossing)
+		await vi.advanceTimersByTimeAsync(2_000)
+		await Promise.all(pending)
+		expect(consoleWarn).not.toHaveBeenCalled()
+		expect(attempts).toEqual(
+			crossing > 2_000 ? [0, 62_050, 64_060] : [0, 62_060],
+		)
+		expect(store.has(key)).toBe(true)
+		resetCapabilityProxyCpuBudgetIsolateState()
+		await record(1)
+		expect(remove).toHaveBeenCalledTimes(1)
+		expect(put).toHaveBeenCalledTimes(writes)
+		expect(meter.calls).toHaveLength(3)
+		expect(window.check({ nowMs: Date.now() }).cpuMsInWindow).toBe(5_001)
+	},
+)
