@@ -8,7 +8,6 @@ import { SiteLink } from './site-link.tsx'
 import { Badge } from './badge.tsx'
 import { IdentityIconMark } from './identity-icon-mark.tsx'
 import {
-	fallbackDefaultBranchName,
 	getPackageSettingsHref,
 	getPackageTreeHref,
 } from '#universal/package-files.ts'
@@ -194,7 +193,7 @@ export function PackageRepoTabChrome({
 			username: shell.username,
 			kodyId: shell.kodyId,
 			listingId: shell.listingId,
-			ref: shell.defaultBranch || fallbackDefaultBranchName,
+			ref: shell.defaultBranch ?? undefined,
 		}),
 	})
 }

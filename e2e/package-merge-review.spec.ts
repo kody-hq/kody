@@ -104,6 +104,10 @@ export default async function main(input) {
 	await expect(page.getByTestId('package-merge-requests-empty')).toContainText(
 		"You're all caught up!",
 	)
+	const filesTab = nav.getByTestId('package-repo-nav-files')
+	await expect(filesTab).toHaveAttribute('href', `${repoHref}/tree/HEAD`)
+	await page.goto(`${repoHref}/forks`)
+	await expect(filesTab).toHaveAttribute('href', `${repoHref}/tree/HEAD`)
 	const installOrgQuery = '?org=example-team'
 	await page.goto(repoHref + installOrgQuery)
 	await expect(mergeRequestsTab).toHaveAttribute(
