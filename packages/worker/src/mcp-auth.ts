@@ -49,11 +49,10 @@ import {
 } from './mcp/sse-response-guard.ts'
 import { mcpOauthScopes } from '#worker/mcp-oauth-scopes.ts'
 import { mcpOAuthResourceUri } from '#worker/oauth-provider-options.ts'
-import { stampFirstMcpConnected } from '#worker/identity/activation-stamps.ts'
+import { recordFirstMcpConnection } from '#worker/identity/first-mcp-connection.ts'
 import { recordInboundMcpConnectionLastUsed } from '#worker/inbound-mcp-connection-last-used.ts'
 import { filePresenceClientForMcpName } from '#universal/file-presence-client.ts'
 import { readOrgSlugFromUrl } from '#universal/org-binding/url.ts'
-import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 import {
 	grantHasRetiredConnectionProfile,
@@ -65,7 +64,6 @@ import {
 	resolveCallOrg,
 } from '#worker/orgs/resolve-call-org.ts'
 import { resolveOAuthGrantProfile } from '#worker/profiles/oauth-binding.ts'
-import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
 import {
 	allowReplicaReads,
@@ -760,23 +758,11 @@ export async function handleMcpRequest({
 	// Connection bookkeeping reads and writes the primary, so it never sends
 	// a read-only call on a replica back to the primary.
 	ctx.waitUntil(
-		runOnD1Primary(async () => {
-			const before = await env.APP_DB.prepare(
-				`SELECT first_mcp_connected_at FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-			)
-				.bind(brandPersonKeyedOwner(mcpUser.userId))
-				.first<{ first_mcp_connected_at: string | null }>()
-			await stampFirstMcpConnected(env.APP_DB, {
-				stableUserId: brandPersonKeyedOwner(mcpUser.userId),
-				clientName: classification.clientName || null,
-			})
-			if (!before?.first_mcp_connected_at) {
-				scheduleKitSubscriberSync({
-					env,
-					stableUserId: brandPersonKeyedOwner(mcpUser.userId),
-					email: mcpUser.email,
-				})
-			}
+		recordFirstMcpConnection({
+			env,
+			stableUserId: brandPersonKeyedOwner(mcpUser.userId),
+			email: mcpUser.email,
+			clientName: classification.clientName || null,
 		}).catch((error) => {
 			console.warn('mcp-first-connected-kit-sync-failed', error)
 		}),
