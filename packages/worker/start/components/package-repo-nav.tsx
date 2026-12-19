@@ -270,12 +270,13 @@ function PackageRepoChrome(input: PackageRepoHeaderProps) {
 			: {}
 	const isListed = input.isListed === true
 	const hasPackage = input.hasPackage !== false
+	const filesHref =
+		input.filesHref ??
+		getPackageTreeHref({ ...input, ref: input.defaultBranch ?? undefined })
 	const nav = renderPackageRepoNav({
 		username: input.username,
 		kodyId: input.kodyId,
-		filesHref:
-			input.filesHref ??
-			getPackageTreeHref({ ...input, ref: input.defaultBranch ?? undefined }),
+		filesHref,
 		installOrg: input.installOrg,
 		viewerCanManage: input.viewerCanManage,
 		showCredentialTabs: input.viewerIsOwner && hasPackage,
@@ -288,7 +289,7 @@ function PackageRepoChrome(input: PackageRepoHeaderProps) {
 
 	return (
 		<div data-testid="package-repo-chrome" css={chromeCss}>
-			<PackageCommands {...input} />
+			<PackageCommands {...input} filesHref={filesHref} />
 			<SiteLink
 				{...rise('0')}
 				href={backHref}
