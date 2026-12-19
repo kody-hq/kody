@@ -1,6 +1,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import { findSecretForUse, resolveSecret } from '#worker/secrets/service.ts'
+import { findSecretForUse } from '#worker/secrets/service.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type { StorageContext } from '#worker/storage-context.ts'
@@ -591,7 +591,7 @@ export async function resolveProviderSecret(input: {
 			hosts: cached.hosts,
 		}
 	}
-	const doorSecret = await resolveSecret({
+	const doorSecretLookup = await findSecretForUse({
 		env: input.env,
 		userId: ownerUserId,
 		name: binding.doorSecretName,
@@ -599,6 +599,7 @@ export async function resolveProviderSecret(input: {
 		scope: 'user',
 		storageContext: null,
 	})
+	const doorSecret = await doorSecretLookup.readValue()
 	if (!doorSecret.found || typeof doorSecret.value !== 'string') {
 		throw new SecretProviderError(
 			createMissingProviderDoorSecretMessage({
@@ -663,7 +664,7 @@ async function resolveCanonicalProviderRef(input: {
 }) {
 	const local = tryCanonicalizeProviderRef(input.rawRef)
 	if (local) return local
-	const doorSecret = await resolveSecret({
+	const doorSecretLookup = await findSecretForUse({
 		env: input.env,
 		userId: input.ownerUserId,
 		name: input.binding.doorSecretName,
@@ -671,6 +672,7 @@ async function resolveCanonicalProviderRef(input: {
 		scope: 'user',
 		storageContext: null,
 	})
+	const doorSecret = await doorSecretLookup.readValue()
 	if (!doorSecret.found || typeof doorSecret.value !== 'string') {
 		throw new SecretProviderError(
 			createMissingProviderDoorSecretMessage({

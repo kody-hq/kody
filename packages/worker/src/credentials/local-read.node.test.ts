@@ -213,6 +213,23 @@ test('a kody login token reads a secret with local reads on; the read is listed 
 	).toBeTruthy()
 })
 
+test('local reads return no value for a Key with an unsupported inject', async () => {
+	const t = await setup()
+	await t.turnOn('databaseUrl')
+	await t.db
+		.prepare('UPDATE secret_entries SET inject_json = ? WHERE id = ?')
+		.bind(JSON.stringify({ kind: 'unsupported' }), await t.idOf('databaseUrl'))
+		.run()
+
+	const result = await t.read({
+		request: t.request(t.ownerStableId, 'owner', 'owner'),
+		token: token('cli-login'),
+		names: ['databaseUrl'],
+	})
+	expect(result.ok).toBe(false)
+	expect(JSON.stringify(result)).not.toContain(fixtureValue)
+})
+
 test('an agent-minted token needs secret:read_local', async () => {
 	const t = await setup()
 	await t.turnOn('databaseUrl')

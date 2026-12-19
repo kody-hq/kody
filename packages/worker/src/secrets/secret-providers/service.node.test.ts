@@ -321,6 +321,16 @@ test('provider resolve grants, hosts, cache, owner execute, share owner binding,
 	)
 })
 
+test('a provider does not receive a door Key with an unsupported inject', async () => {
+	const h = await createHarness()
+	h.sqlite
+		.prepare('UPDATE secret_entries SET inject_json = ? WHERE name = ?')
+		.run(JSON.stringify({ kind: 'unsupported' }), doorSecretName)
+
+	await expect(h.resolve()).rejects.toThrow('unsupported inject profile')
+	expect(h.invokeProvider).not.toHaveBeenCalled()
+})
+
 test('revoke drops a package grant before the next resolve', async () => {
 	const h = await createHarness()
 	await h.grant()
