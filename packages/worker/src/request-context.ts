@@ -1,3 +1,4 @@
+import type { FileRequestTrace } from '#worker/usage/file-request-trace.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import {
 	pushServerTiming,
@@ -24,6 +25,7 @@ export type RequestContext = {
 	receivedAt: number
 	serverTiming: Array<ServerTimingEntry>
 	memo: Map<string, Promise<unknown>>
+	fileRequest?: FileRequestTrace
 	/** Filled by `d1-round-trip-timing.ts` as the request reads D1. */
 	d1?: D1RoundTripTotals
 	/** Filled by `binding-round-trip-timing.ts` as the request waits on bindings. */

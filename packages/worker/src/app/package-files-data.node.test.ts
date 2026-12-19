@@ -1,3 +1,7 @@
+import { channel } from 'node:diagnostics_channel'
+import { runWithRequestContext } from '#worker/request-context.ts'
+import { startFileRequest } from '#worker/usage/file-request-trace.ts'
+import { workloadChannelName } from '#worker/usage/workload-trace.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -1469,4 +1473,111 @@ test('plain repo native reads never bypass loadPackagePage or named-ref access c
 		}),
 	).resolves.toEqual({ kind: 'not-found' })
 	expect(mockModule.readNativeArtifactRawFileAtCommit).not.toHaveBeenCalled()
+})
+
+async function observeFileLoad(
+	path: string,
+	load: (request: Request) => Promise<unknown>,
+) {
+	const request = new Request('https://example.test' + path)
+	const markers = channel(workloadChannelName)
+	const messages: Array<unknown> = []
+	const record = (message: unknown) => {
+		messages.push(message)
+	}
+	markers.subscribe(record)
+	try {
+		return await runWithRequestContext(request, async () => {
+			const trace = startFileRequest(request)!
+			const result = await load(request)
+			trace.headers()
+			return { result, messages, last: messages.at(-1) }
+		})
+	} finally {
+		markers.unsubscribe(record)
+	}
+}
+
+test('listing snapshots record the selected view without extra reads or file contents', async () => {
+	publishListing({
+		files: {
+			'README.md': '# Local sample',
+			'sibling.txt': 'additional content',
+		},
+	})
+	const { result, last, messages } = await observeFileLoad(
+		'/@kentcdodds/sentry/tree/main/README.md',
+		(request) =>
+			loadCommunityPackageFilesData({
+				env,
+				request,
+				listingId: 'listing-1',
+				selectedPath: 'README.md',
+				ref: 'main',
+			}),
+	)
+	expect(result).toMatchObject({ ok: true, content: '# Local sample' })
+	expect(mockModule.readPublishedSourceSnapshot).toHaveBeenCalledTimes(1)
+	expect(mockModule.readArtifactTreeAtCommit).not.toHaveBeenCalled()
+	expect(last).toMatchObject({
+		fileProgress: {
+			fileSource: 'listing',
+			fileReader: 'published',
+			readerHit: true,
+			fileView: 'markdown',
+			viewPaths: 2,
+			highlightMs: expect.any(Number),
+			namedRef: false,
+		},
+	})
+	expect(JSON.stringify(messages)).not.toMatch(
+		/README|sibling|Local sample|kentcdodds|additional content/,
+	)
+})
+
+test('named package refs separate tree retries, a second raw fetch and the bytes selected for download', async () => {
+	publishPrivateSkillsPackage()
+	mockModule.resolveArtifactSourceNamedRef.mockResolvedValue('release-commit')
+	mockModule.readPublishedSourceSnapshot.mockResolvedValue(null)
+	mockModule.readArtifactSourceSnapshot.mockResolvedValue(null)
+	mockModule.readArtifactTreeAtCommit.mockImplementation(async ({ trace }) => {
+		trace?.phase('git_fetch')
+		trace?.decoded(99)
+		trace?.phase('git_fetch')
+		trace?.decoded(1024)
+		return { 'src/skill-get.ts': 'tree fallback' }
+	})
+	mockModule.readArtifactFileAtCommit.mockImplementation(
+		async ({ onGitFetch }) => {
+			onGitFetch?.()
+			return new TextEncoder().encode('selected')
+		},
+	)
+	const { result, messages, last } = await observeFileLoad(
+		'/@kentcdodds/skills/raw/release/src/skill-get.ts',
+		(request) => loadSkillGetRaw({ request, ref: 'release' }),
+	)
+	expect(result).toMatchObject({
+		kind: 'ok',
+		bytes: new TextEncoder().encode('selected'),
+	})
+	expect(last).toMatchObject({
+		fileProgress: {
+			fileSource: 'package',
+			fileReader: 'git',
+			readerHit: true,
+			namedRef: true,
+			namedGitFetches: 2,
+			namedGitFiles: 2,
+			namedGitBytes: 1123,
+			rawGitFetches: 1,
+			fileRawSource: 'artifact_file',
+			rawBytes: 8,
+		},
+	})
+	expect(JSON.stringify(messages)).not.toMatch(
+		/release|skill-get|selected|tree fallback|kentcdodds/,
+	)
+	expect(mockModule.readArtifactFileAtCommit).toHaveBeenCalledTimes(1)
+	expect(mockModule.readArtifactTreeAtCommit).toHaveBeenCalledTimes(1)
 })

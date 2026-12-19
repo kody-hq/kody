@@ -1,4 +1,5 @@
 import { channel } from 'node:diagnostics_channel'
+import type { FileProgress } from './workload-tail.ts'
 import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpProtocolClassification } from '#mcp/protocol-metrics.ts'
@@ -30,6 +31,10 @@ type ReadResult =
 	| 'missing'
 	| 'error'
 
+export function workloadOwner(id: OwnerId | undefined | null) {
+	return typeof id === 'string' && /^[a-f0-9]{64}$/.test(id) ? id : null
+}
+
 function start(
 	request: Request,
 	scope:
@@ -38,14 +43,14 @@ function start(
 				workload: McpWorkload
 				lane: McpProtocolClassification['lane']
 		  }
-		| { resourceOwnerId: OwnerId; workload: RepoWorkload },
+		| { resourceOwnerId: OwnerId; workload: RepoWorkload }
+		| { resourceOwnerId: null; workload: 'file_browse' | 'file_raw' },
 ) {
 	try {
 		const colo = request.cf?.colo
 		const id =
 			'workspaceId' in scope ? scope.workspaceId : scope.resourceOwnerId
-		const orgId =
-			typeof id === 'string' && /^[a-f0-9]{64}$/.test(id) ? id : null
+		const orgId = workloadOwner(id)
 		const identity = {
 			attemptId: crypto.randomUUID(),
 			isolateId: (isolate.current ??= crypto.randomUUID()),
@@ -67,6 +72,21 @@ function start(
 	} catch {
 		// Best effort, including when diagnostics are unavailable.
 		return null
+	}
+}
+
+export function startFileWorkload(
+	request: Request,
+	workload: 'file_browse' | 'file_raw',
+) {
+	const attemptId = start(request, { resourceOwnerId: null, workload })
+	if (!attemptId) return
+	return (fileProgress: FileProgress) => {
+		try {
+			markers.publish({ attemptId, fileProgress })
+		} catch {
+			// The route must keep running if the diagnostics sink is unavailable.
+		}
 	}
 }
 

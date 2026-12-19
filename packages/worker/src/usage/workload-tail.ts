@@ -15,6 +15,8 @@ const start = z.object({
 		'mcp_session_get',
 		'mcp_tool',
 		'mcp_other',
+		'file_browse',
+		'file_raw',
 		'repo_browse',
 		'repo_raw',
 		'repo_readme',
@@ -45,6 +47,44 @@ const update = z.object({
 		.optional(),
 	returnedBytes: count.optional(),
 })
+const fileUpdate = z.object({
+	attemptId: id,
+	fileProgress: z.object({
+		fileSource: z.enum(['unresolved', 'listing', 'package', 'plain', 'mixed']),
+		resourceOwnerId: org,
+		treeLoads: count,
+		namedRef: z.boolean(),
+		snapshotChunks: count,
+		chunkedSnapshotBytes: count,
+		namedGitFetches: count,
+		namedGitBytes: count,
+		namedGitFiles: count,
+		rawGitFetches: count,
+		readerHit: z.boolean().optional(),
+		fileReader: z
+			.enum([
+				'published',
+				'pinned',
+				'artifact',
+				'git',
+				'package_source',
+				'native',
+			])
+			.optional(),
+		fileRawSource: z
+			.enum(['artifact_file', 'tree_value', 'native_blob'])
+			.optional(),
+		rawBytes: count.optional(),
+		fileView: z.enum(['code', 'markdown', 'other']).optional(),
+		viewPaths: count.optional(),
+		viewBytes: count.optional(),
+		viewStartMs: count.optional(),
+		highlightMs: count.optional(),
+		headersMs: count.optional(),
+	}),
+})
+export type FileProgress = z.infer<typeof fileUpdate>['fileProgress']
+
 const outcome = z.enum([
 	'ok',
 	'canceled',
@@ -70,6 +110,7 @@ type OriginTrace = Pick<
 type Attempt = {
 	identity: z.infer<typeof start>
 	read?: z.infer<typeof update>
+	file?: FileProgress
 }
 
 function duration(ms: number) {
@@ -91,11 +132,23 @@ function logTrace(event: OriginTrace) {
 			if (attempts.size < 8)
 				attempts.set(parsed.data.attemptId, { identity: parsed.data })
 			else omittedAttempts++
+		} else if (attempts && 'fileProgress' in message) {
+			const parsed = fileUpdate.safeParse(message)
+			if (!parsed.success) continue
+			const attempt = attempts.get(parsed.data.attemptId)
+			if (
+				attempt?.identity.workload === 'file_browse' ||
+				attempt?.identity.workload === 'file_raw'
+			) {
+				attempt.file = parsed.data.fileProgress
+			}
 		} else if (attempts) {
 			const parsed = update.safeParse(message)
 			if (!parsed.success) continue
 			const attempt = attempts.get(parsed.data.attemptId)
-			if (attempt) attempt.read = parsed.data
+			if (attempt?.identity.workload.startsWith('repo_')) {
+				attempt.read = parsed.data
+			}
 		}
 	}
 	if (!attempts) return
@@ -104,13 +157,14 @@ function logTrace(event: OriginTrace) {
 			? event.event.response?.status
 			: undefined
 	const invocationId = attempts.keys().next().value
-	for (const { identity, read } of attempts.values()) {
+	for (const { identity, read, file } of attempts.values()) {
 		// CPU belongs to the invocation. Several reads can share a page load.
 		const first = invocationId === identity.attemptId
 		console.info({
 			event: 'kody_workload_end',
 			...identity,
 			...read,
+			...file,
 			invocationId,
 			startedAt: event.eventTimestamp,
 			version: id.safeParse(event.scriptVersion?.id).data ?? null,
