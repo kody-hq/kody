@@ -120,6 +120,12 @@ export function startRepoRead(
 			rawSource = value
 			publish()
 		},
+		rawGitFetch() {
+			// A raw file can require a second fetch after a completed tree walk.
+			// Keep the tree phase so both operations remain visible.
+			fetches++
+			publish()
+		},
 		phase(value: Source) {
 			treePhase = value
 			if (value === 'git_fetch') fetches++

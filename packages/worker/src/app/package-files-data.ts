@@ -1216,6 +1216,7 @@ async function readPackageFileRawBytes(input: {
 				},
 				() =>
 					readArtifactFileAtCommit({
+						onGitFetch: input.trace?.rawGitFetch,
 						env: input.env,
 						repoId: input.sourceRepoId!,
 						commit: input.commit!,

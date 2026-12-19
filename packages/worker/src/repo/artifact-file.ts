@@ -30,12 +30,14 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 export async function readArtifactFileAtCommit(input: {
+	onGitFetch?: () => void
 	env: Env
 	repoId: string
 	commit: string
 	filePath: string
 }): Promise<Uint8Array | null> {
 	const found = await readFirstArtifactFileAtCommit({
+		onGitFetch: input.onGitFetch,
 		env: input.env,
 		repoId: input.repoId,
 		commit: input.commit,
@@ -46,6 +48,7 @@ export async function readArtifactFileAtCommit(input: {
 
 /** Probe well-known files (manifests, icons) without downloading the rest of the commit. */
 export async function readFirstArtifactFileAtCommit(input: {
+	onGitFetch?: () => void
 	env: Env
 	repoId: string
 	commit: string
@@ -120,6 +123,7 @@ export async function readFirstArtifactFileAtCommit(input: {
 				remote: 'origin',
 				url: remote,
 			})
+			input.onGitFetch?.()
 			await withDeadline(
 				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
 				() =>
@@ -233,7 +237,6 @@ export async function readArtifactTreeAtCommit(input: {
 	const { git, http } = await loadIsomorphicGit()
 	try {
 		return await runArtifactsGitWithRetry(async () => {
-			input.trace?.phase('git_fetch')
 			const workspace = createEphemeralGitWorkspace()
 			await git.init({
 				fs: workspace.fs,
@@ -245,6 +248,7 @@ export async function readArtifactTreeAtCommit(input: {
 				remote: 'origin',
 				url: remote,
 			})
+			input.trace?.phase('git_fetch')
 			await withDeadline(
 				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
 				() =>

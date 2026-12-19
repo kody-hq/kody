@@ -228,15 +228,17 @@ test('a large tree records a bounded number of progress checkpoints across retri
 		trace.phase('git_walk')
 		for (let i = 0; i < 200; i++) trace.decoded(1024 * 1024)
 		trace.raw('artifact_file')
+		trace.rawGitFetch()
 		trace.error()
 		trace.raw('tree_value')
 		trace.finish('file', 16)
 	})
-	expect(entries).toHaveLength(12)
+	expect(entries).toHaveLength(13)
 	logWorkloadTails([trace(entries)])
 	expect(consoleInfo.mock.calls.at(-1)![0]).toMatchObject({
 		treePhase: 'git_walk',
 		rawSource: 'tree_value',
+		fetches: 2,
 		upstreamError: true,
 		decodedBytes: 200 * 1024 * 1024,
 		decodedFiles: 200,
