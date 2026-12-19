@@ -310,6 +310,9 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 	await expect(
 		page.getByRole('heading', { name: `Changes from ${branch}` }),
 	).toBeVisible()
+	// The next visit holds the checks request. Finish this one first so the
+	// reopened review cannot reuse a request that started before page.route.
+	await expect(page.getByTestId('approve-publish-checks-passed')).toBeVisible()
 	await page
 		.getByTestId('package-merge-request-detail')
 		.getByRole('link', { name: 'Back to merge requests' })
