@@ -1020,7 +1020,10 @@ test.skipIf(!gitAvailable)(
 				'remote: Kody publishes main within about five minutes if its publish checks pass. A failed check leaves the live version unchanged: run kody package publish <package-id> to publish now and see the check results.',
 			)
 			expect(mainPush.stderr).toContain(
-				'run kody package publish --build local to upload them and publish',
+				'run kody package publish --build local if local builds are enabled',
+			)
+			expect(mainPush.stderr).toContain(
+				'kody package publish can upload already generated files',
 			)
 			expect(mainPush.stderr).not.toContain('Open a merge request')
 			expect(acceptedBodies).toHaveLength(2)

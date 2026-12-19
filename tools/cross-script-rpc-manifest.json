@@ -2506,7 +2506,7 @@
 			"type NeedShape = Pick<CredentialNeed, 'kind' | 'provider' | 'package' | 'multiple' | 'prefix' | 'ownerCredentialForVisitors' | 'supplier' | 'required'>; /* resolves: packages/worker/src/credentials/credential-needs.ts:CredentialNeed */"
 		],
 		"packages/worker/src/credentials/credential-needs-approval.ts:PausedExternalPublish": [
-			"export type PausedExternalPublish = {\n    allowForce: boolean;\n    destructiveOverwriteConfirmed: boolean;\n    uploadedBuildId?: string;\n};"
+			"export type PausedExternalPublish = {\n    allowForce: boolean;\n    destructiveOverwriteConfirmed: boolean;\n    reconciledPush?: boolean;\n    uploadedBuildId?: string;\n};"
 		],
 		"packages/worker/src/credentials/credential-needs-approval.ts:PausedSessionPublish": [
 			"export type PausedSessionPublish = {\n    sessionId: string;\n    force: boolean;\n    destructiveOverwriteConfirmed: boolean;\n    privateVisibilityChangeConfirmed: boolean;\n    expectedPackageScope?: string;\n};"

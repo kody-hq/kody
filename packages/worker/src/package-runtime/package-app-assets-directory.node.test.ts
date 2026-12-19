@@ -72,6 +72,9 @@ test('validatePackageAppAssetsDirectory accepts populated subdirectories and rej
 	expect(missing.ok).toBe(false)
 	expect(missing.message).toContain('no files exist under that directory')
 	expect(missing.message).toContain('kody package publish --build local')
+	expect(missing.message).toContain(
+		'generate the files first and run kody package publish',
+	)
 })
 
 test('validatePackageAppAssetsDirectory rejects root files the platform answers itself', () => {

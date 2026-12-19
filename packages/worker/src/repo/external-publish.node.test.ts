@@ -1796,8 +1796,14 @@ test('protected package finishes checks then withholds published_commit unless m
 })
 
 test('changed credential needs pause the publish unless the owner approved them', async () => {
-	setupPublish()
-	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+	setupPublish({
+		assets_manifest_digest: 'assets-old',
+		serving_commit: 'commit-old',
+	})
+	mockModule.runRepoChecks.mockResolvedValue({
+		...passingChecks,
+		manifest: assetAppManifest,
+	})
 	const approval = {
 		requestId: 'request-1',
 		packageId: 'package-1',
@@ -1815,7 +1821,7 @@ test('changed credential needs pause the publish unless the owner approved them'
 	}
 	mockModule.requireCredentialNeedsApproval.mockResolvedValue(approval)
 
-	await expect(publish()).resolves.toEqual({
+	await expect(publish({ reconciledPush: true })).resolves.toEqual({
 		status: 'approval_required',
 		previous_commit: 'commit-old',
 		pending_commit: 'commit-new',
@@ -1829,6 +1835,7 @@ test('changed credential needs pause the publish unless the owner approved them'
 			pausedExternalPublish: {
 				allowForce: false,
 				destructiveOverwriteConfirmed: false,
+				reconciledPush: true,
 			},
 		}),
 	)
@@ -1836,9 +1843,16 @@ test('changed credential needs pause the publish unless the owner approved them'
 	expect(mockModule.refreshSavedPackageProjection).not.toHaveBeenCalled()
 
 	mockModule.requireCredentialNeedsApproval.mockClear()
-	const approved = await publish({ credentialNeedsApproved: true })
+	const approved = await publish({
+		credentialNeedsApproved: true,
+		reconciledPush: true,
+	})
 	expect(approved.status).toBe('published')
 	expect(mockModule.requireCredentialNeedsApproval).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({ assetsDigest: '' }),
+	)
 })
 
 test('preview publish refuses changed credential needs without queuing approval or advancing main', async () => {

@@ -889,6 +889,7 @@ export async function publishFromExternalRef(input: {
 						allowForce: input.allowForce === true,
 						destructiveOverwriteConfirmed:
 							input.destructiveOverwriteConfirmed === true,
+						...(input.reconciledPush ? { reconciledPush: true } : {}),
 						...(input.uploadedBuildId
 							? { uploadedBuildId: input.uploadedBuildId }
 							: {}),
