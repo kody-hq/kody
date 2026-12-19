@@ -348,11 +348,30 @@ The normal recompute covers those two months only. Escalate older gaps for
 reconciliation. Never estimate missing charges from elapsed time, legacy traces,
 platform CPU or requests made while classification was unavailable.
 
+### (e) The target predates multi-endpoint Key request profiles
+
+Do not roll production back past the release containing the
+[fail-closed read guard in #6534](https://github.com/kody-hq/kody/pull/6534). A
+release with that guard but without multi-endpoint support refuses to use Keys
+with saved `endpoints` profiles. Those Keys remain unavailable until a
+compatible release is restored. Automatic post-promotion recovery can briefly
+put production in this state by restoring the starting Worker versions.
+
+The [inject write guards in #6532](https://github.com/kody-hq/kody/pull/6532)
+protect unreadable profiles from unrelated writes; they do not make those
+profiles usable on older releases. Once multi-endpoint support has shipped,
+prefer Path B and retain the `endpoints` reader, even if no such profiles exist
+when recovery starts.
+
 ## 4. Path B — forward fix via `main`
 
 For unsafe Path A, schema or DO forward-fixes, or keeping Git and live aligned.
 
-1. Open a revert or fix PR against `main`.
+1. Open a revert or fix PR against `main`. Once multi-endpoint support has
+   shipped, do not ship a plain revert that removes the `endpoints` reader, even
+   if there are no saved profiles using it. Owners can save new profiles while
+   the fix is being validated or deployed. Retain the reader so those Keys
+   remain usable.
 2. ✅ Validate must pass on the `main` push (the `npm run validate` gate; jobs
    time out at 10 to 15 minutes).
 3. 🚀 Deploy runs from that Validate. Wait for Validate success on the merge SHA

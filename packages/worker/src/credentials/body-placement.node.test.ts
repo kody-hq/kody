@@ -1,5 +1,11 @@
 import { expect, test } from 'vitest'
-import { bodyPlacementSchema, prepareBodyPlacement } from './body-placement.ts'
+import {
+	approvedBodyEndpoints,
+	bodyPlacementSchema,
+	prepareBodyPlacement,
+	prepareBodyPlacements,
+} from './body-placement.ts'
+import { readCredentialInject } from './credential-fields.ts'
 
 const endpoint = 'https://api.example.com/resources/approved'
 const config = {
@@ -23,6 +29,7 @@ const config = {
 const approved = bodyPlacementSchema.parse(config)
 const validBody =
 	'{"variables":{"resource":"approved-resource","updates":[{"name":"approved-field"}]}}'
+const otherEndpoint = 'https://api.example.com/resources/second'
 
 function outbound(
 	body: string,
@@ -46,6 +53,119 @@ test('fills only the pinned GraphQL field and uses the owner operation', async (
 		},
 	})
 	expect(wire.substitutedValues).toEqual([value])
+})
+
+const jsonProfile = {
+	kind: 'body',
+	packageId: 'approved-package',
+	method: 'PUT',
+	mediaType: 'application/json',
+	fields: [['token']],
+} as const
+
+test('reads a legacy stored body placement without changing its endpoint', async () => {
+	const stored = readCredentialInject(
+		JSON.stringify({ ...jsonProfile, endpoint }),
+	)
+	expect(stored).toEqual({
+		...jsonProfile,
+		endpoint,
+		selectors: [],
+		output: { format: 'plaintext' },
+	})
+	if (stored?.kind !== 'body') throw new Error('Expected a body placement.')
+	expect(approvedBodyEndpoints(stored)).toEqual([endpoint])
+	const apply = await prepareBodyPlacement(stored, outbound('{}'))
+	expect(JSON.parse(apply('synthetic').body)).toEqual({ token: 'synthetic' })
+	await expect(
+		prepareBodyPlacement(stored, outbound('{}', otherEndpoint)),
+	).rejects.toMatchObject({ code: 'invalid_request' })
+})
+
+test('fills the same JSON field at each exact approved endpoint and nowhere else', async () => {
+	const endpoints = [endpoint, otherEndpoint]
+	const stored = readCredentialInject(
+		JSON.stringify({ ...jsonProfile, endpoints }),
+	)
+	if (stored?.kind !== 'body') throw new Error('Expected a body placement.')
+	expect(approvedBodyEndpoints(stored)).toEqual(endpoints)
+	for (const url of endpoints) {
+		const apply = await prepareBodyPlacement(stored, outbound('{}', url))
+		expect(JSON.parse(apply('synthetic').body)).toEqual({ token: 'synthetic' })
+	}
+	for (const url of [
+		'https://other.example.com/resources/approved',
+		'https://api.example.com/resources/unlisted',
+		`${endpoint}/extra`,
+		`${endpoint}-extra`,
+		`${endpoint}?other=1`,
+		`${otherEndpoint}#fragment`,
+		otherEndpoint.replace('second', '%73econd'),
+	]) {
+		await expect(
+			prepareBodyPlacement(stored, outbound('{}', url)),
+		).rejects.toMatchObject({ code: 'invalid_request' })
+	}
+})
+
+test('each grouped body placement must approve the request endpoint', async () => {
+	const first = bodyPlacementSchema.parse({ ...jsonProfile, endpoint })
+	const second = bodyPlacementSchema.parse({
+		...jsonProfile,
+		endpoints: [endpoint, otherEndpoint],
+		fields: [['secondToken']],
+	})
+	const apply = await prepareBodyPlacements([first, second], outbound('{}'))
+	expect(JSON.parse(apply(['one', 'two']).body)).toEqual({
+		token: 'one',
+		secondToken: 'two',
+	})
+	for (const placements of [
+		[first, second],
+		[second, first],
+	]) {
+		await expect(
+			prepareBodyPlacements(placements, outbound('{}', otherEndpoint)),
+		).rejects.toMatchObject({ code: 'invalid_request' })
+	}
+})
+
+test.each([
+	['empty list', { endpoints: [] }],
+	['duplicate endpoint', { endpoints: [endpoint, endpoint] }],
+	[
+		'too many endpoints',
+		{
+			endpoints: Array.from(
+				{ length: 17 },
+				(_, index) => `${endpoint}/${index}`,
+			),
+		},
+	],
+	['both endpoint forms', { endpoint, endpoints: [endpoint] }],
+	['neither endpoint form', {}],
+	[
+		'non-HTTPS endpoint',
+		{ endpoints: [endpoint, 'http://api.example.com/resources/second'] },
+	],
+	[
+		'user info',
+		{ endpoints: [endpoint, 'https://user@api.example.com/resources/second'] },
+	],
+	['query', { endpoints: [endpoint, `${otherEndpoint}?query=1`] }],
+	['fragment', { endpoints: [endpoint, `${otherEndpoint}#fragment`] }],
+	[
+		'encoded segment',
+		{ endpoints: [endpoint, otherEndpoint.replace('second', '%73econd')] },
+	],
+	[
+		'double-slash path',
+		{ endpoints: [endpoint, otherEndpoint.replace('/second', '//second')] },
+	],
+])('rejects %s when approving body placement', (_, target) => {
+	expect(
+		bodyPlacementSchema.safeParse({ ...jsonProfile, ...target }).success,
+	).toBe(false)
 })
 
 test.each([

@@ -127,9 +127,12 @@ function CredentialRequestProfileEditor(props: {
 					<Textarea name="profile" rows={8} maxLength={65000} required />
 				</Field>
 				<p css={mutedCss}>
-					Use the package ID, destination, method, and approved locations. For
-					composed Keys, save the same profile on each Key. Do not include
-					secret values. Review Fill placement below to allow each request part.
+					Use the package ID, destination, method, and approved locations. A
+					JSON body profile takes one exact HTTPS endpoint in{' '}
+					<code>endpoint</code> or a list of exact HTTPS endpoints in{' '}
+					<code>endpoints</code>, not both. For composed Keys, save the same
+					single-endpoint profile on each Key. Do not include secret values.
+					Review Fill placement below to allow each request part.
 				</p>
 				<Button type="submit" disabled={mutation.isPending}>
 					Approve profile

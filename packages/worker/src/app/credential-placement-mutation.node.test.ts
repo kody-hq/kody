@@ -16,7 +16,10 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import { setCredentialPlacement } from '#app/credential-placement-mutation.ts'
+import {
+	setCredentialPlacement,
+	setCredentialRequestProfile,
+} from '#app/credential-placement-mutation.ts'
 import {
 	approveCredentialPlacement,
 	loadCredentialPlacementApprovalView,
@@ -29,6 +32,7 @@ import { credentialUpdateCapability } from '#mcp/capabilities/secrets/credential
 import { secretListCapability } from '#mcp/capabilities/secrets/secret-list.ts'
 import { secretSetCapability } from '#mcp/capabilities/secrets/secret-set.ts'
 import { getOrgCredential } from '#worker/credentials/credential-ids.ts'
+import type { CredentialInject } from '#worker/credentials/credential-fields.ts'
 import { enforceFillPlacement } from '#worker/credentials/fill-placement-enforcement.ts'
 import { SecretPlacementError } from '#worker/secrets/secret-placement.ts'
 
@@ -214,6 +218,52 @@ test('the MCP api tool and the website keep full placement and inject edits', as
 	await expect(
 		readFillPlacementOptIn(t.owner.env.APP_DB, credentialId),
 	).resolves.toEqual({ query: true, path: false, body: true })
+})
+
+test('only the website owner can save a multi-endpoint body profile', async () => {
+	const t = await setup()
+	await t.set({ name: 'apiKey', value: 'test-value' })
+	const credentialId = (await t.entry('apiKey'))!.id
+	const inject = {
+		kind: 'body',
+		packageId: 'test-package',
+		method: 'POST',
+		mediaType: 'application/json',
+		fields: [['token']],
+		endpoints: [
+			'https://api.example.com/first',
+			'https://api.example.com/second',
+		],
+		selectors: [],
+		output: { format: 'plaintext' },
+	} satisfies CredentialInject
+	const save = (actor: typeof t.owner, profile: object) =>
+		setCredentialRequestProfile({
+			env: actor.env,
+			user: {
+				request: actor.callerContext.request,
+				mcpUser: actor.callerContext.user,
+			} as never,
+			credentialId,
+			profile: JSON.stringify(profile),
+		})
+	await expect(save(t.member, inject)).resolves.toMatchObject({ status: 403 })
+	await expect(
+		credentialUpdateCapability.handler(
+			{ credential_id: credentialId, inject },
+			t.owner,
+		),
+	).rejects.toThrow(
+		'Only an organization owner can change a typed request placement',
+	)
+	await expect(save(t.owner, inject)).resolves.toMatchObject({
+		data: { ok: true },
+	})
+	expect(JSON.parse((await t.entry('apiKey'))!.inject_json)).toEqual(inject)
+	await expect(
+		save(t.owner, { ...inject, endpoint: inject.endpoints[0] }),
+	).resolves.toMatchObject({ status: 400 })
+	expect(JSON.parse((await t.entry('apiKey'))!.inject_json)).toEqual(inject)
 })
 
 test('an owner approval link widens a headers-only Key to the body in one click', async () => {

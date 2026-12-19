@@ -1,6 +1,7 @@
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { z } from 'zod'
 import {
+	approvedBodyEndpoints,
 	bodyPlacementSchema,
 	isCanonicalEndpoint,
 	prepareBodyPlacements,
@@ -124,17 +125,20 @@ export const credentialCompositionSchema = z
 						'A connection must occupy its own approved location. OAuth uses Authorization: Bearer.',
 				})
 			}
-			if (
-				site.kind === 'body' &&
-				(site.placement.endpoint !== profile.endpoint ||
+			if (site.kind === 'body') {
+				const endpoints = approvedBodyEndpoints(site.placement)
+				if (
+					endpoints.length !== 1 ||
+					endpoints[0] !== profile.endpoint ||
 					site.placement.method !== profile.method ||
-					site.placement.packageId !== profile.packageId)
-			) {
-				ctx.addIssue({
-					code: 'custom',
-					message:
-						'Every body placement must use the composition package, method, and endpoint.',
-				})
+					site.placement.packageId !== profile.packageId
+				) {
+					ctx.addIssue({
+						code: 'custom',
+						message:
+							'Every body placement must use the composition package, method, and endpoint.',
+					})
+				}
 			}
 		}
 	})

@@ -5,7 +5,12 @@ specific request. See
 [Approve an exact request](../guides/credentials.md#approve-an-exact-request)
 for the website flow. The profile JSON describes locations, not secret values.
 
-- **Body:** Pin the package, HTTPS endpoint, method, and JSON fields. The
+- **Body:** Pin the package, method, and JSON fields. Set `endpoint` to one
+  canonical HTTPS URL, or set `endpoints` to a list of 1 to 16 distinct
+  canonical HTTPS URLs, not both. Kody matches the whole URL exactly, not a
+  prefix or wildcard pattern. Do not include user info, queries, fragments, or
+  encoded or double-slash path segments. All listed URLs share the same method
+  and body settings, and each host still needs to be allowed on the Key. The
   [body schema and request preparation](../../packages/worker/src/credentials/body-placement.ts)
   check the caller's JSON and any resource selectors before resolving values. A
   GraphQL profile supplies the operation document and name; the caller supplies
@@ -24,8 +29,9 @@ for the website flow. The profile JSON describes locations, not secret values.
   endpoint. The
   [composition schema](../../packages/worker/src/credentials/credential-composition.ts)
   describes header, Basic auth, query, path, JSON body, and Login or OAuth
-  connection sites. Save the same profile on each participating Key and call the
-  need mapped to its entry Key.
+  connection sites. Each body site must pin only the composition's endpoint.
+  Save the same profile on each participating Key and call the need mapped to
+  its entry Key.
 
   To fill one secret path segment alongside another credential, put a literal
   `:credential` segment in the endpoint, for example
