@@ -2,7 +2,8 @@
 (* loadOrCreateNightMeta after choosePacedD1NightMode upgrades an
    unstarted night. A normal initial PUT left the previous holder before
    its lease expired. That holder cannot reserve a walk cursor anymore.
-   On a failed conditional create the next tick reads metadata again. *)
+   A losing conditional create fails the tick. A later walk of that
+   source reads the winner and may repair it if no cursor exists. *)
 CONSTANTS CreateOnly, RepairInitial
 VARIABLES metadata, pending, step, observed
 vars == <<metadata,pending,step,observed>>

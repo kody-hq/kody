@@ -2,8 +2,8 @@
 (* putStagingPart, readStagingTip and workSourceTick.completeTable.
    The base slot still has bytes X. A delayed writer wants Y. The new
    holder may reselect X or stage Y, and a manifest for an empty table
-   may arrive separately. Treat each immutable version as a single part.
-   A reset can occur between any two actions without losing these rows. *)
+   may arrive separately. The model treats each immutable version as
+   one part and carries the checkpoint's selection forward to resumption. *)
 CONSTANTS Immutable, CheckpointMarker, MatchDigest
 VARIABLES base, extra, selected, marker, step, delivered, result
 vars == <<base, extra, selected, marker, step, delivered, result>>

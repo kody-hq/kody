@@ -129,8 +129,10 @@ opt-in.
   `startPlanTransfer`. Two transfers sharing an organization in opposite roles
   can both start after separate checks. Checking both roles at insert passes.
 - [Approval request](./approval-request/ApprovalRequest.tla) checks duplicate
-  calls to `enqueuePackageApprovalRequest`. Blind replacement invalidates the
-  first ID. Comparing revisions inside the batch preserves it.
+  calls with the same package, owner, reason and commits. The
+  [D1 batch](../../packages/worker/src/package-capabilities/approval-requests-repo.ts)
+  reuses an existing pending request ID for a duplicate; the blind-replacement
+  control invalidates the first ID.
 
 These bounded models check specific orderings. The corresponding Worker and
 SQLite tests exercise the implementation.
