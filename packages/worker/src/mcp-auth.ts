@@ -1,3 +1,4 @@
+import { markMcpWorkload } from './usage/workload-trace.ts'
 import { acceptQuality } from '@kody-internal/shared/accept-header.ts'
 import {
 	guestClaimCapabilityName,
@@ -732,6 +733,9 @@ export async function handleMcpRequest({
 	)
 	if (workspaceRejection) return withMcpCors(request, workspaceRejection)
 	context.props = toMcpCallerContextWire(callerContext)
+	if (callerContext.request) {
+		markMcpWorkload(request, callerContext.request.org.id, classification)
+	}
 	recordMcpProtocolEvent(env, {
 		lane: classification.lane,
 		method: classification.method,

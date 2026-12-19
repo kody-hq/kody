@@ -1,3 +1,4 @@
+import type { RepoReadTrace } from '#worker/usage/workload-trace.ts'
 import {
 	buildArtifactsGitAuth,
 	buildAuthenticatedArtifactsRemote,
@@ -29,12 +30,14 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 export async function readArtifactFileAtCommit(input: {
+	onGitFetch?: () => void
 	env: Env
 	repoId: string
 	commit: string
 	filePath: string
 }): Promise<Uint8Array | null> {
 	const found = await readFirstArtifactFileAtCommit({
+		onGitFetch: input.onGitFetch,
 		env: input.env,
 		repoId: input.repoId,
 		commit: input.commit,
@@ -45,6 +48,7 @@ export async function readArtifactFileAtCommit(input: {
 
 /** Probe well-known files (manifests, icons) without downloading the rest of the commit. */
 export async function readFirstArtifactFileAtCommit(input: {
+	onGitFetch?: () => void
 	env: Env
 	repoId: string
 	commit: string
@@ -119,6 +123,7 @@ export async function readFirstArtifactFileAtCommit(input: {
 				remote: 'origin',
 				url: remote,
 			})
+			input.onGitFetch?.()
 			await withDeadline(
 				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
 				() =>
@@ -169,6 +174,7 @@ export async function readArtifactTreeAtCommit(input: {
 	repoId: string
 	commit: string
 	publishSourceRoot?: string
+	trace?: RepoReadTrace
 }): Promise<Record<string, string> | null> {
 	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
 	if (!repo) {
@@ -242,6 +248,7 @@ export async function readArtifactTreeAtCommit(input: {
 				remote: 'origin',
 				url: remote,
 			})
+			input.trace?.phase('git_fetch')
 			await withDeadline(
 				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
 				() =>
@@ -260,6 +267,7 @@ export async function readArtifactTreeAtCommit(input: {
 					}),
 			)
 			const files = Object.create(null) as Record<string, string>
+			input.trace?.phase('git_walk')
 			await git.walk({
 				fs: workspace.fs,
 				dir: workspace.dir,
@@ -269,6 +277,7 @@ export async function readArtifactTreeAtCommit(input: {
 					if ((await entry.type()) !== 'blob') return
 					const content = await entry.content()
 					if (content == null) return
+					input.trace?.decoded(content.byteLength)
 					files[filepath] = decodeArtifactBlob(content, filepath)
 				},
 			})
