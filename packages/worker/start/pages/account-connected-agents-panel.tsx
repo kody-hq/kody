@@ -222,7 +222,13 @@ export function useAccountConnectedAgents(
 														data-client-id={agent.clientId}
 														css={connectionRowCss}
 													>
-														<span css={{ display: 'grid', gap: spacing.xs }}>
+														<span
+															css={{
+																display: 'grid',
+																gridTemplateColumns: 'minmax(0, 1fr)',
+																gap: spacing.xs,
+															}}
+														>
 															<code
 																title={agent.clientId}
 																css={{
