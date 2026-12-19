@@ -12,28 +12,63 @@ import {
 
 type RenderedMarkdown = { html: string; text: string }
 
-type PreviewBudget = { remaining: number; truncated: boolean }
+type PreviewBudget = {
+	remaining: number
+	linePrefixLength: number
+	truncated: false | 'content' | 'structure'
+}
 
 function clipText(text: string, budget?: PreviewBudget): string {
 	if (!budget) return text
-	const characters = Array.from(text)
-	if (characters.length <= budget.remaining) {
-		budget.remaining -= characters.length
-		return text
+	let end = 0
+	for (const character of text) {
+		const cost = character === '\n' ? 1 + budget.linePrefixLength : 1
+		if (cost > budget.remaining) {
+			budget.truncated = 'content'
+			return text.slice(0, end).trimEnd() + '…'
+		}
+		budget.remaining -= cost
+		end += character.length
 	}
-	const preview = characters.slice(0, budget.remaining).join('').trimEnd()
-	budget.truncated = true
-	return preview + '…'
+	return text
+}
+
+function chargeStructure(text: string, budget?: PreviewBudget) {
+	if (!budget) return true
+	clipText(text, budget)
+	if (!budget.truncated) return true
+	budget.truncated = 'structure'
+	return false
+}
+
+function withLinePrefix(
+	length: number,
+	budget: PreviewBudget | undefined,
+	render: () => RenderedMarkdown,
+) {
+	if (!budget) return render()
+	budget.linePrefixLength += length
+	const child = render()
+	budget.linePrefixLength -= length
+	return child
 }
 
 function renderNodes<T>(
 	nodes: Array<T>,
 	budget: PreviewBudget | undefined,
 	render: (node: T, index: number) => RenderedMarkdown,
+	separator = '',
+	hasLeadingContent = false,
 ): Array<RenderedMarkdown> {
 	const rendered: Array<RenderedMarkdown> = []
 	for (const [index, node] of nodes.entries()) {
 		if (budget?.truncated) break
+		if (
+			(index > 0 || hasLeadingContent) &&
+			!chargeStructure(separator, budget)
+		) {
+			break
+		}
 		rendered.push(render(node, index))
 	}
 	return rendered
@@ -102,7 +137,7 @@ function inline(node: InlineNode, budget?: PreviewBudget): RenderedMarkdown {
 			if (showDestination && budget) {
 				const destination = Array.from(href).length + 3
 				if (destination > budget.remaining) {
-					budget.truncated = true
+					budget.truncated = 'content'
 					return joinContent([label, literal('…')])
 				}
 				budget.remaining -= destination
@@ -159,18 +194,17 @@ function block(node: BlockNode, budget?: PreviewBudget): RenderedMarkdown {
 		case 'list': {
 			const tag = node.ordered ? 'ol' : 'ul'
 			const start = node.start ?? 1
-			const items = renderNodes(node.items, budget, (item, index) => {
-				const marker = node.ordered ? `${start + index}. ` : '- '
-				const task =
-					typeof item.checked === 'boolean'
-						? `[${item.checked ? 'x' : ' '}] `
-						: ''
-				clipText(marker + task, budget)
-				if (budget?.truncated) {
-					return { html: '<li>…</li>', text: '…' }
-				}
-				const child = joinContent(
-					renderNodes(item.children, budget, (entry, entryIndex) => {
+			const items = renderNodes(
+				node.items,
+				budget,
+				(item, index) => {
+					const marker = node.ordered ? `${start + index}. ` : '- '
+					const task =
+						typeof item.checked === 'boolean'
+							? `[${item.checked ? 'x' : ' '}] `
+							: ''
+					if (!chargeStructure(marker + task, budget)) return literal('')
+					const renderEntry = (entry: BlockNode, entryIndex: number) => {
 						const taskMarker = entryIndex === 0 ? task : ''
 						if (entry.type === 'paragraph') {
 							const content = joinContent([
@@ -180,14 +214,20 @@ function block(node: BlockNode, budget?: PreviewBudget): RenderedMarkdown {
 							return node.loose ? paragraph(content) : content
 						}
 						return joinContent([literal(taskMarker), block(entry, budget)])
-					}),
-					'\n',
-				)
-				return {
-					html: `<li>${child.html}</li>`,
-					text: marker + indentLines(child.text, ' '.repeat(marker.length)),
-				}
-			})
+					}
+					const child = withLinePrefix(marker.length, budget, () =>
+						joinContent(
+							renderNodes(item.children, budget, renderEntry, '\n'),
+							'\n',
+						),
+					)
+					return {
+						html: `<li>${child.html}</li>`,
+						text: marker + indentLines(child.text, ' '.repeat(marker.length)),
+					}
+				},
+				'\n',
+			)
 			const joined = joinContent(items, '\n')
 			return {
 				html: `<${tag}${node.ordered && start !== 1 ? ` start="${start}"` : ''} class="kody-text" style="${bodyStyle} padding-left: 24px;">${joined.html}</${tag}>`,
@@ -195,7 +235,10 @@ function block(node: BlockNode, budget?: PreviewBudget): RenderedMarkdown {
 			}
 		}
 		case 'blockquote': {
-			const child = renderBlocks(node.children, budget)
+			if (!chargeStructure('> ', budget)) return literal('')
+			const child = withLinePrefix(2, budget, () =>
+				renderBlocks(node.children, budget),
+			)
 			return {
 				html: `<blockquote class="kody-text" style="${quoteStyle}">${child.html}</blockquote>`,
 				text: '> ' + indentLines(child.text, '> '),
@@ -218,52 +261,70 @@ function block(node: BlockNode, budget?: PreviewBudget): RenderedMarkdown {
 		}
 		case 'table': {
 			const row = (cells: typeof node.header, tag: 'th' | 'td') => {
-				const rendered = renderNodes(cells, budget, (cell, index) => {
-					const child = renderInlines(cell.children, budget)
-					const align = node.align[index] ?? 'left'
-					return {
-						html: `<${tag}${tag === 'th' ? ' scope="col"' : ''} class="kody-rule" style="border: 1px solid ${colors.border}; padding: 8px 12px; text-align: ${align}; vertical-align: top;">${child.html}</${tag}>`,
-						text: child.text,
-					}
-				})
+				const rendered = renderNodes(
+					cells,
+					budget,
+					(cell, index) => {
+						if (!cell.children.length && !chargeStructure(' ', budget)) {
+							return literal('')
+						}
+						const child = renderInlines(cell.children, budget)
+						const align = node.align[index] ?? 'left'
+						return {
+							html: `<${tag}${tag === 'th' ? ' scope="col"' : ''} class="kody-rule" style="border: 1px solid ${colors.border}; padding: 8px 12px; text-align: ${align}; vertical-align: top;">${child.html}</${tag}>`,
+							text: child.text,
+						}
+					},
+					' | ',
+				)
 				return {
 					html: `<tr>${rendered.map((cell) => cell.html).join('')}</tr>`,
 					text: rendered.map((cell) => cell.text).join(' | '),
 				}
 			}
-			const header = row(node.header, 'th')
-			const rows = renderNodes(node.rows, budget, (cells) => row(cells, 'td'))
-			const body = joinContent(rows, '\n')
+			const rows = renderNodes(
+				[node.header, ...node.rows],
+				budget,
+				(cells, index) => row(cells, index === 0 ? 'th' : 'td'),
+				'\n',
+			)
+			const [header, ...body] = rows
 			return {
-				html: `<table class="kody-text" style="${bodyStyle} width: 100%; border-collapse: collapse;"><thead>${header.html}</thead><tbody>${body.html}</tbody></table>`,
-				text: joinContent([header, ...rows], '\n').text,
+				html: `<table class="kody-text" style="${bodyStyle} width: 100%; border-collapse: collapse;"><thead>${header?.html ?? ''}</thead><tbody>${joinContent(body, '\n').html}</tbody></table>`,
+				text: joinContent(rows, '\n').text,
 			}
 		}
 		case 'footnotes':
 			return joinContent(
-				renderNodes(node.items, budget, (item) => {
-					const label = literal(clipText(`[${item.number}] `, budget))
-					const [first, ...rest] = item.children
-					return first?.type === 'paragraph'
-						? joinContent(
-								[
-									paragraph(
+				renderNodes(
+					node.items,
+					budget,
+					(item) => {
+						const label = literal(clipText(`[${item.number}] `, budget))
+						const [first, ...rest] = item.children
+						const lead =
+							first?.type === 'paragraph'
+								? paragraph(
 										joinContent([label, renderInlines(first.children, budget)]),
-									),
-									...renderNodes(rest, budget, (entry) => block(entry, budget)),
-								],
-								'\n\n',
-							)
-						: joinContent(
-								[
-									paragraph(label),
-									...renderNodes(item.children, budget, (entry) =>
-										block(entry, budget),
-									),
-								],
-								'\n\n',
-							)
-				}),
+									)
+								: paragraph(label)
+						const tail = first?.type === 'paragraph' ? rest : item.children
+						return joinContent(
+							[
+								lead,
+								...renderNodes(
+									tail,
+									budget,
+									(entry) => block(entry, budget),
+									'\n\n',
+									true,
+								),
+							],
+							'\n\n',
+						)
+					},
+					'\n\n',
+				),
 				'\n\n',
 			)
 		case 'callout':
@@ -274,7 +335,7 @@ function block(node: BlockNode, budget?: PreviewBudget): RenderedMarkdown {
 
 function renderBlocks(nodes: Array<BlockNode>, budget?: PreviewBudget) {
 	return joinContent(
-		renderNodes(nodes, budget, (node) => block(node, budget)),
+		renderNodes(nodes, budget, (node) => block(node, budget), '\n\n'),
 		'\n\n',
 	)
 }
@@ -285,10 +346,10 @@ export function renderEmailMarkdown(
 	maxCodePoints: number,
 ): RenderedMarkdown & { truncated: boolean }
 export function renderEmailMarkdown(markdown: string, maxCodePoints?: number) {
-	const budget =
+	const budget: PreviewBudget | undefined =
 		maxCodePoints === undefined
 			? undefined
-			: { remaining: maxCodePoints, truncated: false }
+			: { remaining: maxCodePoints, linePrefixLength: 0, truncated: false }
 	const rendered = renderBlocks(
 		parseMarkdown(markdown, {
 			allowHtml: true,
@@ -297,5 +358,13 @@ export function renderEmailMarkdown(markdown: string, maxCodePoints?: number) {
 		}).children,
 		budget,
 	)
-	return budget ? { ...rendered, truncated: budget.truncated } : rendered
+	if (!budget) return rendered
+	if (budget.truncated === 'structure') {
+		return {
+			html: rendered.html + paragraph(literal('…')).html,
+			text: rendered.text.trimEnd() + '…',
+			truncated: true,
+		}
+	}
+	return { ...rendered, truncated: Boolean(budget.truncated) }
 }
