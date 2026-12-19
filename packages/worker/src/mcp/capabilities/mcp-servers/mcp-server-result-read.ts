@@ -1,12 +1,14 @@
 import { z } from 'zod'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpRequest,
+	requireMcpUser,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { assertCredentialUsesDeclared } from '#worker/credentials/credential-need-enforcement.ts'
 import { attestedPackageStampFromCaller } from '#worker/credentials/package-stamp.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { mcpResultSliceMaxChars } from '#worker/mcp-client/large-result.ts'
 import { resolveMcpServerSetting } from './shared.ts'
 
@@ -43,7 +45,7 @@ export const mcpServerResultReadCapability = defineDomainCapability(
 		}),
 		async handler(args, ctx) {
 			requireMcpUser(ctx.callerContext)
-			const orgId = ownerIdFromCaller(ctx.callerContext)
+			const orgId = requireMcpRequest(ctx.callerContext).org.id
 			const setting = await resolveMcpServerSetting({
 				env: ctx.env,
 				userId: orgId,

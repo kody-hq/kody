@@ -1,13 +1,17 @@
 import type * as PackageAccessModule from '#worker/mcp-client/package-access.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	runWithCurrentSecretAuthority,
 	runWithSecretAuthorityScope,
-} from '#mcp/secrets/secret-authority.ts'
+} from '#worker/secrets/secret-authority.ts'
 import { McpServerPackageAccessDeniedError } from '#worker/mcp-client/package-access.ts'
+import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
+import * as stampPresence from '#worker/credentials/credential-stamp-presence.ts'
+import * as packageRepo from '#worker/package-registry/repo.ts'
+import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { personalOrgAccessD1 } from '#worker/test-support/org-binding-query.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -91,18 +95,63 @@ test('reads through the credential door scoped to the server and calling package
 			length: 4,
 		}),
 	)
+})
 
-	await runWithSecretAuthorityScope(new Set(['pkg-mail']), async () => {
-		await runWithCurrentSecretAuthority('pkg-mail', async () => {
-			await mcpServerResultReadCapability.handler(
-				{ server: 'mail', handle, offset: 4, length: 4 },
-				ctx(),
-			)
+test('a package reads only when it declares the server, and only its own results', async () => {
+	mocks.assertCanUseMcpServer.mockResolvedValue(undefined)
+	mocks.readResult.mockReset().mockResolvedValue(slice)
+	const stamp = vi
+		.spyOn(stampPresence, 'packageCarriesCredentialStamp')
+		.mockResolvedValue(true)
+	const saved = vi
+		.spyOn(packageRepo, 'getSavedPackageByIdInAnyOrg')
+		.mockResolvedValue({
+			id: 'pkg-mail',
+			userId: personIdFromStored('user-alice'),
+			name: '@alice/mail',
+			kodyId: 'mail',
+			lockedAt: null,
+		} as unknown as SavedPackageRecord)
+	const needs = vi
+		.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
+		.mockResolvedValue([])
+	const readAsPackage = (offset: number) =>
+		runWithSecretAuthorityScope(new Set(['pkg-mail']), () =>
+			runWithCurrentSecretAuthority('pkg-mail', () =>
+				mcpServerResultReadCapability.handler(
+					{ server: 'mail', handle, offset, length: 4 },
+					ctx(),
+				),
+			),
+		)
+	try {
+		await expect(readAsPackage(0)).rejects.toMatchObject({
+			code: 'credential_need_undeclared',
+			key: 'mail',
 		})
-	})
-	expect(mocks.readResult).toHaveBeenLastCalledWith(
-		expect.objectContaining({ packageId: 'pkg-mail' }),
-	)
+		expect(mocks.readResult).not.toHaveBeenCalled()
+
+		needs.mockResolvedValue([
+			{
+				key: 'mail',
+				kind: 'mcp',
+				provider: 'mail',
+				description: 'Mail',
+				multiple: false,
+			},
+		])
+		await expect(readAsPackage(4)).resolves.toEqual(slice)
+		expect(mocks.readResult).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				serverId: 'server-mail',
+				packageId: 'pkg-mail',
+			}),
+		)
+	} finally {
+		stamp.mockRestore()
+		saved.mockRestore()
+		needs.mockRestore()
+	}
 })
 
 test('package restrictions and disabled servers deny before any stored data is read', async () => {

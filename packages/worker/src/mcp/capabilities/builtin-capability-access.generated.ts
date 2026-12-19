@@ -2099,6 +2099,10 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		{ domain: 'mcpServers', readOnly: false, contextRuns: 'deny' },
 	],
 	[
+		'mcpServerResultRead',
+		{ domain: 'mcpServers', readOnly: true, contextRuns: 'allow' },
+	],
+	[
 		'mcpServerSetEnabled',
 		{ domain: 'mcpServers', readOnly: false, contextRuns: 'deny' },
 	],
