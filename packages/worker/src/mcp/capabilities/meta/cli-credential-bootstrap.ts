@@ -181,6 +181,9 @@ export const cliCredentialBootstrapCapability = defineDomainCapability(
 			// An org-bound parent token must not widen into a user-owned child.
 			const orgBoundParent =
 				parentToken?.org_binding === 'org' ? parentToken : undefined
+			const oauthMode = ctx.callerContext.orgAccessMode
+			const orgBound =
+				orgBoundParent || oauthMode === 'single' || oauthMode === 'selected'
 			return mintCliCredentialBootstrap({
 				db: ctx.env.APP_DB,
 				// person-keyed (not personal org): api_tokens.user_id is the person
@@ -188,7 +191,7 @@ export const cliCredentialBootstrapCapability = defineDomainCapability(
 				orgId: orgBoundParent
 					? orgBoundParent.org_id
 					: (ctx.callerContext.request?.org.id ?? personalOrgIdForPerson(user)),
-				...(orgBoundParent ? { orgBinding: 'org' as const } : {}),
+				...(orgBound ? { orgBinding: 'org' as const } : {}),
 				...(input.name === undefined ? {} : { name: input.name }),
 				...(input.scopes === undefined ? {} : { scopes: input.scopes }),
 				...(input.lifetime === undefined ? {} : { lifetime: input.lifetime }),

@@ -71,6 +71,7 @@ export async function handleDevicePost({ request }: { request: Request }) {
 		userCode,
 		decision: decisionValue,
 		orgSlug: orgValue || null,
+		requireSingleOrg: form.get('workspace_access') === 'single',
 		confirmFullAccount: form.get('confirm') === 'full_account',
 	})
 	if (result.kind === 'approved' || result.kind === 'denied') {

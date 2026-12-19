@@ -12,7 +12,10 @@ import {
 } from '#worker/identity/username.ts'
 import { pruneUserClientOAuthGrants } from '#worker/oauth-grant-prune.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
-import { grantBindingFields } from '#worker/orgs/oauth-grant.ts'
+import {
+	grantBindingFields,
+	parseOrgAccessClaim,
+} from '#worker/orgs/oauth-grant.ts'
 import { cliOAuthCallbackUrl } from '#worker/cli-client-metadata.ts'
 import { createServerPkcePair } from './device-grant.ts'
 import type { DeviceAuthorizationRow } from './store.ts'
@@ -69,9 +72,24 @@ export async function mintDeviceGrantTokens(input: {
 
 	const pkce = await createServerPkcePair()
 	const scope = row.scope.split(' ').filter(Boolean)
+	const orgAccess = row.org_access_json
+		? parseOrgAccessClaim(JSON.parse(row.org_access_json))
+		: { mode: 'single' as const, orgId: row.org_id }
+	if (
+		!orgAccess ||
+		orgAccess.mode === 'selected' ||
+		(orgAccess.mode === 'all' &&
+			(!!row.requested_org_slug || !!user.guest_expires_at)) ||
+		(orgAccess.mode === 'single' && orgAccess.orgId !== row.org_id)
+	) {
+		throw new DeviceGrantMintError(
+			'Approved device request has an invalid workspace claim.',
+		)
+	}
 	const bindingFields = grantBindingFields({
 		orgId: row.org_id,
 		personId: userId,
+		orgAccess,
 	})
 	const { redirectTo } = await helpers.completeAuthorization({
 		request: {
@@ -120,6 +138,7 @@ export async function mintDeviceGrantTokens(input: {
 		email,
 		ip: getRequestIp(input.request) ?? undefined,
 		clientId: row.client_id,
+		reason: `org_access:${orgAccess.mode}`,
 	})
 	const body = new URLSearchParams({
 		grant_type: 'authorization_code',

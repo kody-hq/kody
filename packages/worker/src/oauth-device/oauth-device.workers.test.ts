@@ -239,6 +239,8 @@ test('approved device gets provider tokens once; a reused device_code is refused
 			userCode: started.user_code,
 			clientName: '@kodycodes/cli',
 			scopes: ['profile', 'email'],
+			allOrgCount: 1,
+			selectedOrgSlug: null,
 		},
 	})
 	await expect(
@@ -257,12 +259,68 @@ test('approved device gets provider tokens once; a reused device_code is refused
 	expect(granted.body).toMatchObject({ token_type: 'bearer' })
 	expect(typeof granted.body.access_token).toBe('string')
 	expect(typeof granted.body.refresh_token).toBe('string')
+	const approved = await env.APP_DB.prepare(
+		'SELECT org_access_json FROM oauth_device_authorizations WHERE user_code = ?',
+	)
+		.bind(started.user_code.replace('-', ''))
+		.first<{ org_access_json: string }>()
+	expect(JSON.parse(approved?.org_access_json ?? 'null')).toEqual({
+		mode: 'all',
+	})
 
 	await allowNextPoll()
 	const reused = await poll(started.device_code)
 	expect(reused.status).toBe(400)
 	expect(reused.body.error).toBe('invalid_grant')
 }, 60_000)
+
+test('a workspace requiring a dedicated connection can only be approved singly', async () => {
+	const person = await seedPerson()
+	const started = await startDevice()
+	await env.APP_DB.prepare(
+		'UPDATE orgs SET require_dedicated_connection = 1 WHERE id = ?',
+	)
+		.bind(person.personId)
+		.run()
+	const input = {
+		request: verificationRequest(),
+		env,
+		user: person,
+		userCode: started.user_code,
+	}
+	const lookup = await lookupDeviceAuthorization(input)
+	expect(lookup).toMatchObject({
+		kind: 'found',
+		request: { allOrgCount: 0, excludedOrgCount: 1 },
+	})
+	if (lookup.kind !== 'found') throw new Error('Missing device authorization')
+	const slug = lookup.request.orgs[0]?.slug
+	expect(slug).toBeTruthy()
+	await expect(
+		decideDeviceAuthorizationForPerson({
+			...input,
+			decision: 'approve',
+			orgSlug: null,
+		}),
+	).resolves.toMatchObject({ kind: 'org_error' })
+	await expect(
+		decideDeviceAuthorizationForPerson({
+			...input,
+			decision: 'approve',
+			orgSlug: slug ?? null,
+			requireSingleOrg: true,
+		}),
+	).resolves.toEqual({ kind: 'approved' })
+	const approved = await env.APP_DB.prepare(
+		'SELECT org_access_json FROM oauth_device_authorizations WHERE user_code = ?',
+	)
+		.bind(started.user_code.replace('-', ''))
+		.first<{ org_access_json: string }>()
+	expect(JSON.parse(approved?.org_access_json ?? 'null')).toEqual({
+		mode: 'single',
+		orgId: person.personId,
+	})
+})
 
 test('user code guesses are rate limited per person, and misses keep their slot', async () => {
 	const person = await seedPerson()

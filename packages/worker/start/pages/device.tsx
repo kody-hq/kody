@@ -25,6 +25,7 @@ import { useState } from 'react'
 import { AuthorizeOrgField } from './oauth-authorize-org-picker.tsx'
 import { Input } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
+import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
 
 const deviceAntiPhishingMessage =
 	'Only continue if you started this sign-in yourself on a device you control.'
@@ -204,8 +205,12 @@ function ConsentCard(props: {
 }) {
 	const { request, account } = props.data
 	const [orgSlug, setOrgSlug] = useState<string | null>(request.selectedOrgSlug)
+	const [mode, setMode] = useState(request.allOrgCount > 0 ? 'all' : 'single')
+	const single = !!request.requestedOrgSlug || mode === 'single'
 	const error = deviceErrorText(props.data.error)
-	const orgMissing = request.orgs.length === 0
+	const orgMissing =
+		request.orgs.length === 0 ||
+		(single ? !orgSlug && request.orgs.length > 1 : request.allOrgCount === 0)
 	const orgUnavailableMessage = request.requestedOrgUnavailable
 		? `This sign-in was started for @${request.requestedOrgSlug}, which this account cannot use. Deny it, or sign in with an account in that organization.`
 		: null
@@ -213,16 +218,18 @@ function ConsentCard(props: {
 		<>
 			<section css={cardCss} data-testid="device-grant">
 				<h2 css={sectionTitleCss}>
-					{orgSlug
+					{single && orgSlug
 						? `${request.clientName} gets full access in @${orgSlug}`
-						: `${request.clientName} gets full access`}
+						: single
+							? `${request.clientName} gets full access in one workspace`
+							: `${request.clientName} gets full access at your role in each eligible workspace`}
 				</h2>
 				<p css={descriptionCss}>
 					Approving signs the Kody CLI on that device in to your Kody
-					{orgSlug ? ` organization @${orgSlug}` : ' account'}. It can use your
-					packages, memories, secrets, email, connected services, and anything
-					else your account can do, until you log out there or revoke it from
-					your account.
+					{single && orgSlug ? ` organization @${orgSlug}` : ' account'}. It can
+					use your packages, memories, secrets, email, connected services, and
+					anything else your account can do, until you log out there or revoke
+					it from your account.
 				</p>
 				<div css={codeMatchCss}>
 					<span css={fieldLabelCss}>Code on your device</span>
@@ -271,7 +278,12 @@ function ConsentCard(props: {
 				data-testid="device-consent-form"
 			>
 				<input type="hidden" name="user_code" value={request.userCode} />
-				{request.requestedOrgUnavailable ? null : (
+				<input
+					type="hidden"
+					name="workspace_access"
+					value={single ? 'single' : 'all'}
+				/>
+				{request.requestedOrgUnavailable ? null : request.requestedOrgSlug ? (
 					<AuthorizeOrgField
 						orgs={request.orgs}
 						selectedOrgSlug={orgSlug}
@@ -284,6 +296,45 @@ function ConsentCard(props: {
 						}
 						onChange={setOrgSlug}
 					/>
+				) : (
+					<Tabs activeTab={mode} onActiveTabChange={setMode}>
+						<TabList
+							aria-label="Workspace access"
+							css={{
+								width: '100%',
+								'@media (max-width: 30rem)': { flexDirection: 'column' },
+							}}
+						>
+							<Tab
+								name="all"
+								disabled={!request.allOrgCount}
+								css={{ flex: 1, justifyContent: 'center' }}
+							>
+								All workspaces
+							</Tab>
+							<Tab name="single" css={{ flex: 1, justifyContent: 'center' }}>
+								Single workspace
+							</Tab>
+						</TabList>
+						<TabPanel name="all">
+							<p css={descriptionCss}>
+								{request.allOrgCount} workspaces included.{' '}
+								{request.excludedOrgCount > 0
+									? `${request.excludedOrgCount} require a dedicated connection.`
+									: null}
+							</p>
+						</TabPanel>
+						<TabPanel name="single">
+							{single ? (
+								<AuthorizeOrgField
+									orgs={request.orgs}
+									selectedOrgSlug={orgSlug}
+									signedIn
+									onChange={setOrgSlug}
+								/>
+							) : null}
+						</TabPanel>
+					</Tabs>
 				)}
 				<div css={actionsCss}>
 					<Button

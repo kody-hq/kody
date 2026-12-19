@@ -21,6 +21,13 @@ export async function mintCliLoginDeviceToken(input: {
 			'POST /v1/tokens/device accepts the official CLI login OAuth access token. Send that bearer once; store the returned kody_at_ token.',
 		)
 	}
+	const { orgAccess, profileId } = input.ctx.principal
+	if (!orgAccess || orgAccess.mode === 'selected') {
+		throw invalidRequest(
+			'This workspace connection cannot be exchanged for a CLI token.',
+		)
+	}
+	const orgId = orgAccess.mode === 'single' ? orgAccess.orgId : undefined
 	let lifetime: ReturnType<typeof resolveApiTokenLifetime>
 	try {
 		lifetime = resolveApiTokenLifetime({
@@ -37,7 +44,9 @@ export async function mintCliLoginDeviceToken(input: {
 			db: input.ctx.env.APP_DB,
 			auditDb: input.ctx.env.AUDIT_DB,
 			userId: input.ctx.callerContext.user.userId,
-			orgBinding: 'user',
+			orgBinding: orgId ? 'org' : 'user',
+			orgId,
+			profileId,
 			name: input.name?.trim() || cliLoginDeviceTokenName,
 			idleTtlSeconds: lifetime.idleTtlSeconds,
 			maxLifetimeSeconds: lifetime.maxLifetimeSeconds,

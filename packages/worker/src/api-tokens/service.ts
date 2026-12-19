@@ -31,6 +31,8 @@ import {
 } from './scopes.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 export const apiTokenPolicy = {
 	minIdleTtlSeconds: 60,
 	/** ADR 0056: idle timeout at most 14 days. */
@@ -564,7 +566,12 @@ export async function mintApiToken(input: {
 	const orgBinding: ApiTokenOrgBinding =
 		input.orgBinding === 'user' ? 'user' : 'org'
 	const orgId =
-		orgBinding === 'user' ? input.userId : input.orgId?.trim() || input.userId
+		orgBinding === 'user'
+			? await loadPersonalOrgIdForPerson(
+					input.db,
+					personIdFromStored(input.userId),
+				)
+			: input.orgId?.trim() || input.userId
 	let scopes: Array<ApiTokenScope>
 	try {
 		scopes = normalizeApiTokenScopes(input.scopes)

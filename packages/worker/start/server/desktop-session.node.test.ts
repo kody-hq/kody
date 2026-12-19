@@ -112,6 +112,7 @@ function mint(createdVia: string, extra: Record<string, unknown> = {}) {
 		record: {
 			id: 'source-token',
 			created_via: createdVia,
+			org_binding: 'user',
 			user_id: 'b'.repeat(64),
 			created_at: new Date(Date.now() - 10_000).toISOString(),
 			expires_at: expiresAt,
@@ -143,6 +144,14 @@ test.each(['cli-bootstrap', 'oidc-exchange', 'api'])(
 				result: 'failure',
 			}),
 		)
+		db.close()
+	},
+)
+
+test.each([{ org_binding: 'org' }, { profile_id: 'profile-1' }])(
+	'a narrowed CLI credential cannot mint an unrestricted browser grant (%j)',
+	async (narrowing) => {
+		expect((await mint('cli-login', narrowing)).status).toBe(401)
 		db.close()
 	},
 )

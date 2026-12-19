@@ -28,6 +28,7 @@ export async function mintCliToken(input: {
 	userId: string
 	orgId?: string
 	orgBinding: ApiTokenOrgBinding
+	profileId?: string | null
 	name: string
 	scopes?: ReadonlyArray<unknown>
 	idleTtlSeconds: number
@@ -45,6 +46,7 @@ export async function mintCliToken(input: {
 		userId: input.userId,
 		...(input.orgId ? { orgId: input.orgId } : {}),
 		orgBinding: input.orgBinding,
+		profileId: input.profileId,
 		name: input.name,
 		scopes: input.scopes ?? cliTokenScopes,
 		idleTtlSeconds: input.idleTtlSeconds,
