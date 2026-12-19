@@ -40,6 +40,9 @@ export function AuthorizeProfileField(props: {
 					placeholder="Search profiles or workspaces"
 					value={query}
 					onChange={(event) => setQuery(event.currentTarget.value)}
+					onKeyDown={(event) => {
+						if (event.key === 'Enter') event.preventDefault()
+					}}
 				/>
 			</label>
 			<fieldset css={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>

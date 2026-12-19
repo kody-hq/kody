@@ -208,6 +208,9 @@ VALUES
 						name: new RegExp(`Demo workspace ${number}`),
 					})
 					.check()
+			const consentUrl = page.url()
+			await workspaceFilter.press('Enter')
+			await expect(page).toHaveURL(consentUrl)
 			await workspaceFilter.clear()
 			await workspaceFilter.blur()
 			await expect(
@@ -227,6 +230,9 @@ VALUES
 		await expect(page.getByRole('radio', { name: /Build/ })).toBeVisible()
 		await filter.clear()
 		await page.getByRole('radio', { name: /Release/ }).check()
+		const approvalUrl = page.url()
+		await filter.press('Enter')
+		await expect(page).toHaveURL(approvalUrl)
 		await expect(page.locator('input[name="org"]')).toHaveValue(user.username)
 		if (name === 'consent')
 			await captureWorkspaceConsent(page, 'oauth-consent-profile')

@@ -36,6 +36,9 @@ export function SpecificWorkspaces(props: {
 					placeholder="Filter workspaces..."
 					value={search}
 					onChange={(event) => setSearch(event.currentTarget.value)}
+					onKeyDown={(event) => {
+						if (event.key === 'Enter') event.preventDefault()
+					}}
 				/>
 			</label>
 			<div
