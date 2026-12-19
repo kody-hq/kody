@@ -340,6 +340,7 @@ test('ambiguous Tasks use the execute workspace and check live access on poll an
 	`)
 		.run(userId)
 	const callerContext = createMcpCallerContext({
+		baseUrl: 'http://localhost',
 		source: { kind: 'mcp-oauth' },
 		user: {
 			userId: personIdFromStored(userId),
