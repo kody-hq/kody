@@ -225,6 +225,44 @@ test('sanitizes non-Error throws and stream errors even when analytics is absent
 	}
 })
 
+test('records a late body failure separately from the completed RPC', async () => {
+	const { loader } = createLoader()
+	const { analytics, writeDataPoint } = captureAnalytics()
+	const host = (await proxyOrgHost(loader, 'org-a', analytics))!
+	const stream = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			controller.error(new Error('synthetic disconnect'))
+		},
+	})
+	const response = await host.redact(new Response(stream), [])
+	await expect(response.text()).rejects.toBeInstanceOf(OrgHostError)
+	expect(writeDataPoint.mock.calls.map(([point]) => point?.blobs)).toEqual([
+		['org_host', 'identity', 'ok', 'none'],
+		['org_host', 'redact', 'ok', 'none'],
+		['org_host_body', 'redact', 'infra_error', 'stream_error'],
+	])
+})
+
+test('cancelling while a response read is pending does not report an RPC failure', async () => {
+	const { loader } = createLoader()
+	const { analytics, expectPoints } = captureAnalytics()
+	const host = (await proxyOrgHost(loader, 'org-a', analytics))!
+	const cancel = vi.fn()
+	const response = await host.redact(
+		new Response(new ReadableStream<Uint8Array>({ cancel })),
+		[],
+	)
+	const reader = response.body!.getReader()
+	const pending = reader.read()
+	await reader.cancel()
+	await expect(pending).resolves.toMatchObject({ done: true })
+	expect(cancel).toHaveBeenCalledOnce()
+	expectPoints([
+		['identity', 'ok', 'none'],
+		['redact', 'ok', 'none'],
+	])
+})
+
 test('is optional and ignores analytics write failures', async () => {
 	const { loader } = createLoader()
 	for (const analytics of [

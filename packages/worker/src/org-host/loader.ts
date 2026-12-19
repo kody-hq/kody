@@ -25,28 +25,33 @@ function sanitizeOrgHostResponseStream(
 	const body = response.body
 	if (!body) return response
 	const reader = body.getReader()
+	const bodyStartedAt = analytics ? performance.now() : 0
+	let cancelled = false
 	const sanitizedBody = new ReadableStream<Uint8Array>({
 		async pull(controller) {
 			try {
 				const { done, value } = await reader.read()
+				if (cancelled) return
 				if (done) {
 					controller.close()
 					return
 				}
 				controller.enqueue(value)
 			} catch (error) {
+				if (cancelled) return
 				if (analytics) {
 					recordPlatformHostEvent(
 						analytics,
 						stage,
-						'rpc_error',
-						performance.now(),
+						'stream_error',
+						bodyStartedAt,
 					)
 				}
 				throw sanitizeOrgHostError(error, stage, 'rpc_error')
 			}
 		},
 		async cancel(reason) {
+			cancelled = true
 			// Best-effort stream cleanup on consumer cancel; errors must not leak.
 			await reader.cancel(reason).catch(() => {})
 		},
