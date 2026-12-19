@@ -25,7 +25,10 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OAuthGrantListHelpers } from '#worker/oauth-grants.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import { readEntitlementUsageSnapshot } from '#worker/entitlements/usage-snapshot.ts'
-import { getUserEntitlement } from '#worker/entitlements/service.ts'
+import {
+	getUserEntitlement,
+	readPastIncludeStop,
+} from '#worker/entitlements/service.ts'
 import {
 	loadSavedPackageViewerAccess,
 	savedPackageViewerAllows,
@@ -33,6 +36,7 @@ import {
 import { listHeldForApprovalPackages } from '#worker/package-capabilities/held-for-approval.ts'
 import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
 import { listPackageAppProfileReviews } from '#worker/package-runtime/package-app-profile.ts'
+import { packageAppUsageReachesBreakerThreshold } from '#worker/package-runtime/package-app-usage-breaker.ts'
 import { listJoinedIntegrations } from '#worker/integrations/service.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { listEnablementsForOrg } from '#worker/enablements/repo.ts'
@@ -40,6 +44,7 @@ import type { EnablementRecord } from '#worker/enablements/types.ts'
 import { readOfficialDiscordMembershipForUser } from '#worker/discord/guild-membership.ts'
 import { summarizeRunRecords } from '#worker/run-records/service.ts'
 import { accountActivitySummaryWindowMs } from '#universal/account-activity-filters.ts'
+import { computeOverageWarningResourceLabels } from '#universal/compute-overage.ts'
 import {
 	buildWaitingItems,
 	buildWaitingOnboardingItems,
@@ -990,22 +995,36 @@ async function collectEntitlementCaps(
 	user: DeriveWaitingUser,
 	now: Date,
 	scheduledJobCount: Promise<number>,
-) {
+): Promise<WaitingSignals['entitlementCaps']> {
 	try {
 		const entitlement = await getUserEntitlement(env.APP_DB, {
 			userId: user.stableUserId,
 			// stableUserId is always an org id, so the plan resolves from its row.
 			email: null,
 		})
-		const snapshot = await readEntitlementUsageSnapshot({
-			db: env.APP_DB,
-			env,
-			usageUserId: user.stableUserId,
-			entitlement,
-			scheduledJobCount,
-			now,
-		})
-		return snapshot.resources
+		const [snapshot, stop] = await Promise.all([
+			readEntitlementUsageSnapshot({
+				db: env.APP_DB,
+				env,
+				usageUserId: user.stableUserId,
+				entitlement,
+				scheduledJobCount,
+				now,
+			}).catch((error: unknown) => {
+				reportHandledError('collect-entitlement-caps-read', error)
+				return null
+			}),
+			readPastIncludeStop({
+				db: env.APP_DB,
+				userId: user.stableUserId,
+				entitlement,
+				now,
+			}).catch((error: unknown) => {
+				reportHandledError('collect-past-include-stop-read', error)
+				return null
+			}),
+		])
+		const caps: WaitingSignals['entitlementCaps'] = (snapshot?.resources ?? [])
 			.filter(
 				(row) =>
 					(row.percentOfLimit != null &&
@@ -1020,6 +1039,14 @@ async function collectEntitlementCaps(
 				resource: row.resource,
 				label: row.label,
 			}))
+		if (stop && packageAppUsageReachesBreakerThreshold(env, stop)) {
+			caps.push({
+				resource: stop.resource,
+				label: computeOverageWarningResourceLabels[stop.resource],
+				appsPaused: true,
+			})
+		}
+		return caps
 	} catch (error) {
 		reportHandledError('collect-entitlement-caps-read', error)
 		return []

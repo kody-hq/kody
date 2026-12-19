@@ -28,10 +28,15 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { accountActivitySummaryWindowMs } from '#universal/account-activity-filters.ts'
-import { buildWaitingItems, waitingFirstUseIds } from '#universal/waiting.ts'
+import {
+	buildWaitingItems,
+	buildWaitingStatusItems,
+	waitingFirstUseIds,
+} from '#universal/waiting.ts'
 import {
 	collectWaitingOnboardingItems,
 	collectWaitingSignals,
+	collectWaitingStatus,
 } from './derive-waiting.ts'
 
 type CountJobsForUser = ReturnType<
@@ -382,6 +387,101 @@ const apiKeySecret: ListedSecret = {
 function stubEnv(stamps?: Parameters<typeof createStubDb>[0]) {
 	return { APP_DB: createStubDb(stamps) } as Env
 }
+
+test.each([
+	{ name: 'under the include', usage: 349, balance: 0 },
+	{ name: 'at the include', usage: 350, balance: 0 },
+	{ name: 'over the include with credits', usage: 351, balance: 1_000_000 },
+	{
+		name: 'over the include without credits',
+		usage: 351,
+		balance: 0,
+		title: 'Worker compute monthly include used up',
+	},
+	{
+		name: 'over the rows read include without credits',
+		metric: 'durable_object_rows_read',
+		usage: 5_000_000_001,
+		balance: 0,
+		title: 'Rows read monthly include used up',
+	},
+	{
+		name: 'below the configured app pause threshold',
+		usage: 351,
+		balance: 0,
+		appThreshold: '110',
+	},
+	{
+		name: 'over the include without billing access',
+		usage: 351,
+		balance: 0,
+		mayReadBilling: false,
+	},
+])(
+	'waiting status shows the app pause only when applicable: $name',
+	async ({
+		usage,
+		balance,
+		title,
+		metric = 'dynamic_worker_day',
+		appThreshold,
+		mayReadBilling = true,
+	}) => {
+		using sqlite = new DatabaseSync(':memory:')
+		applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
+		const orgId = ownerIdFromStored('a'.repeat(64))
+		const now = new Date('2026-09-15T00:00:00.000Z')
+		const timestamp = now.toISOString()
+		sqlite
+			.prepare(
+				`INSERT INTO orgs (id, slug, plan, admin_credits_eligible, created_at, updated_at)
+			 VALUES (?, 'example-team', 'pro', 1, ?, ?)`,
+			)
+			.run(orgId, timestamp, timestamp)
+		sqlite
+			.prepare(
+				`INSERT INTO usage_rollups (user_id, metric, month, event_count)
+			 VALUES (?, ?, '2026-09', ?)`,
+			)
+			.run(orgId, metric, usage)
+		sqlite
+			.prepare(
+				`INSERT INTO credit_wallets (user_id, balance_micro_usd, created_at, updated_at)
+			 VALUES (?, ?, ?, ?)`,
+			)
+			.run(orgId, balance, timestamp, timestamp)
+		const status = await collectWaitingStatus({
+			env: {
+				...createInMemoryUserMeterEnv().env,
+				APP_DB: createD1FromSqlite(sqlite),
+				PACKAGE_APP_USAGE_BREAKER_LIMIT_PERCENT: appThreshold,
+			} as Env,
+			user: { ...user, stableUserId: orgId },
+			now,
+			access: Promise.resolve({
+				...ownerAccess,
+				orgId,
+				isOwner: false,
+				permissions: new Set(mayReadBilling ? ['billing:read'] : ['org:read']),
+			}),
+		})
+		const items = buildWaitingStatusItems(
+			{ ...status, firstUseMissing: [] },
+			'example-team',
+		).filter((item) => item.kind === 'entitlement' && item.severity === 'block')
+		if (title) {
+			expect(items).toEqual([
+				expect.objectContaining({
+					title,
+					why: expect.stringContaining('Package apps are paused'),
+					href: '/account/usage#credits',
+				}),
+			])
+		} else {
+			expect(items).toEqual([])
+		}
+	},
+)
 
 function mockFirstUseProbesPresent(discordMember: boolean) {
 	mockModule.listMemoriesByUserId.mockResolvedValue([commuteMemory])

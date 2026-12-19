@@ -2162,6 +2162,31 @@ async function throwDailyEntitlementDenial(input: {
 const cachedMonthlyComputeUsage =
 	createEntitlementLookupCache<MonthlyComputeUsage>()
 
+export async function readPastIncludeStop(input: {
+	db: D1Database
+	userId: OwnerId
+	entitlement: UserEntitlement
+	now: Date
+}) {
+	if (input.entitlement.creditWallet !== 'empty') return null
+	const month = utcMonthKey(input.now)
+	const usage = await cachedMonthlyComputeUsage.getOrCreate(
+		input.db,
+		`${input.userId}\n${month}`,
+		async () =>
+			await readMonthlyComputeUsage({
+				db: input.db,
+				stableUserId: input.userId,
+				month,
+			}),
+	)
+	return resolvePastIncludeStop({
+		...input.entitlement,
+		...usage,
+		now: input.now,
+	})
+}
+
 /**
  * Include → credits → stop for purchasable Pro: once this UTC month's
  * Worker compute or Rows read include is used up and the wallet is empty,
@@ -2183,41 +2208,22 @@ async function assertWithinPastIncludeCredits(input: {
 	orgBudget?: OrgBudgetGateContext
 }): Promise<UserEntitlement> {
 	let entitlement = input.entitlement
-	if (input.entitlement.creditWallet === 'empty') {
-		const month = utcMonthKey(input.now)
-		const usage = await cachedMonthlyComputeUsage.getOrCreate(
-			input.db,
-			`${input.userId}\n${month}`,
-			async () =>
-				await readMonthlyComputeUsage({
-					db: input.db,
-					stableUserId: input.userId,
-					month,
-				}),
-		)
-		const stop = resolvePastIncludeStop({
-			plan: input.entitlement.plan,
-			ladder: input.entitlement.ladder,
-			creditWallet: input.entitlement.creditWallet,
-			...usage,
-			limitOverrides: input.entitlement.limitOverrides,
-			now: input.now,
-		})
+	if (entitlement.creditWallet === 'empty') {
+		const stop = await readPastIncludeStop(input)
 		if (stop) {
-			const fresh = await getUserEntitlement(input.db, {
+			entitlement = await getUserEntitlement(input.db, {
 				userId: input.userId,
 				email: null,
 			})
-			if (fresh.creditWallet === 'empty') {
+			if (entitlement.creditWallet === 'empty') {
 				throw new ComputeOverageLimitError({
 					resource: stop.resource,
-					plan: fresh.plan,
+					plan: entitlement.plan,
 					limit: stop.limit,
 					current: stop.current,
 					creditsStatus: 'add_credits',
 				})
 			}
-			entitlement = fresh
 		}
 	}
 	const budget = orgBudgetFromGateContext(input.userId, input.orgBudget)
