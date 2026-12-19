@@ -105,8 +105,11 @@ import {
 import { isOrgAuthorizeError } from '#worker/orgs/authorize-error.ts'
 import {
 	grantBindingFields,
-	grantMatchesConsentOrg,
+	grantCoversConsent,
+	grantAccessAuditReason,
+	readGrantProfileId,
 } from '#worker/orgs/oauth-grant.ts'
+import { readEffectiveOrgAccess } from '#worker/orgs/oauth-org-access-lifecycle.ts'
 import {
 	parseScopedMcpResource,
 	readOrgSlugFromForm,
@@ -1648,16 +1651,30 @@ export async function tryHandleSilentOidcAuthorize(
 	// Consent is bound to the redirect URI it was given for; a legacy grant
 	// without one cannot vouch for any redirect URI. Permanent: consent for a
 	// web callback must not leak to another registered (e.g. loopback) URI.
-	const hasMatchingConsent = existingGrants.some(
-		(grant) =>
-			grant.redirectUri === authRequest.redirectUri &&
-			resolvedScopes.every((scope) => grant.scope.includes(scope)) &&
-			grantMatchesConsentOrg({
-				metadata: grant.metadata,
-				userId: approvedUserId,
-				orgId: authorizeOrg.orgId,
-			}),
-	)
+	const requestedAccess = { mode: 'single', orgId: authorizeOrg.orgId } as const
+	let hasMatchingConsent = false
+	for (const grant of existingGrants) {
+		if (
+			grant.redirectUri !== authRequest.redirectUri ||
+			!resolvedScopes.every((scope) => grant.scope.includes(scope))
+		)
+			continue
+		const orgAccess = await readEffectiveOrgAccess(
+			env.APP_DB,
+			approvedUserId,
+			grant.metadata,
+		)
+		if (!orgAccess) continue
+		if (
+			grantCoversConsent({
+				metadata: { orgAccess, profileId: readGrantProfileId(grant.metadata) },
+				orgAccess: requestedAccess,
+			})
+		) {
+			hasMatchingConsent = true
+			break
+		}
+	}
 	if (!hasMatchingConsent) {
 		const redirectTo = oidcClientErrorRedirect(
 			authRequest,
@@ -1726,6 +1743,7 @@ export async function tryHandleSilentOidcAuthorize(
 		email: approvedEmail,
 		ip: requestIp,
 		clientId: authRequest.clientId,
+		reason: grantAccessAuditReason(bindingFields.metadata),
 	})
 	recordMcpConnectFunnelEvent(env, {
 		stage: 'mcp_connect_succeeded',
@@ -1877,7 +1895,7 @@ async function completeGuestAuthorization(input: {
 		result: 'success',
 		ip: requestIp,
 		clientId: authRequest.clientId,
-		reason: 'guest_created',
+		reason: grantAccessAuditReason(bindingFields.metadata, 'guest_created'),
 	})
 	recordMcpConnectFunnelEvent(env, {
 		stage: 'mcp_connect_succeeded',
@@ -2421,6 +2439,7 @@ export async function decideOAuthAuthorization({
 			email: approvedEmail,
 			ip: requestIp,
 			clientId: authRequest.clientId,
+			reason: grantAccessAuditReason(bindingFields.metadata),
 		})
 		recordMcpConnectFunnelEvent(env, {
 			stage: 'mcp_connect_succeeded',

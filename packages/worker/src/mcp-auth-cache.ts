@@ -1,7 +1,7 @@
 /**
  * Per-isolate cache of the MCP auth decisions that cost extra D1 round trips
  * to derive (global RBAC roles/permissions and the grant's org binding),
- * keyed by bearer token.
+ * keyed by bearer token and org.
  *
  * The normalized tables stay the source of truth. An entry is only used when
  * the personal org's and the bound org's `access_epoch`, read in the same D1
@@ -40,21 +40,33 @@ export type OrgEpochRow = {
 const maxEntries = 2000
 const entries = isolateCollection(new Map<string, McpAuthCacheEntry>())
 
-export function readMcpAuthCache(token: string): McpAuthCacheEntry | null {
-	return entries.get(token) ?? null
+function cacheKey(token: string, orgId: string) {
+	return JSON.stringify([token, orgId])
+}
+
+export function readMcpAuthCache(
+	token: string,
+	orgId: string,
+): McpAuthCacheEntry | null {
+	return entries.get(cacheKey(token, orgId)) ?? null
 }
 
 export function writeMcpAuthCache(token: string, entry: McpAuthCacheEntry) {
-	entries.delete(token)
+	const key = cacheKey(token, entry.boundOrgId)
+	entries.delete(key)
 	if (entries.size >= maxEntries) {
 		const oldest = entries.keys().next()
 		if (!oldest.done) entries.delete(oldest.value)
 	}
-	entries.set(token, entry)
+	entries.set(key, entry)
 }
 
 export function evictMcpAuthCache(token: string | null | undefined) {
-	if (token) entries.delete(token)
+	if (!token) return
+	const prefix = JSON.stringify([token]).slice(0, -1) + ','
+	for (const key of entries.keys()) {
+		if (key.startsWith(prefix)) entries.delete(key)
+	}
 }
 
 export function orgEpochStatement(db: D1Database, orgId: string) {

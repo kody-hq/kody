@@ -55,7 +55,17 @@ import { filePresenceClientForMcpName } from '#universal/file-presence-client.ts
 import { readOrgSlugFromUrl } from '#universal/org-binding/url.ts'
 import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
-import { grantHasRetiredConnectionProfile } from '#worker/orgs/oauth-grant.ts'
+import {
+	grantHasRetiredConnectionProfile,
+	readGrantProfileId,
+	readOrgAccessClaim,
+} from '#worker/orgs/oauth-grant.ts'
+import { readEffectiveOrgAccess } from '#worker/orgs/oauth-org-access-lifecycle.ts'
+import { loadActiveGrantProfile } from '#worker/orgs/oauth-grant-profile.ts'
+import {
+	callOrgErrorMessages,
+	resolveCallOrg,
+} from '#worker/orgs/resolve-call-org.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
 import {
@@ -640,19 +650,68 @@ export async function handleMcpRequest({
 		return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
 	}
 
-	const { orgBinding } = authContext
-	if (!orgBinding || grantHasRetiredConnectionProfile(grantProps)) {
+	let { orgBinding } = authContext
+	const stampedClaim = readOrgAccessClaim(grantProps)
+	if (!stampedClaim || grantHasRetiredConnectionProfile(grantProps)) {
 		evictMcpAuthCache(accessToken)
 		await recordRejection('denied', mcpUser.email)
 		return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
 	}
-	if (requestedOrgSlug && requestedOrgSlug !== orgBinding.org.slug) {
+	if (stampedClaim.mode !== 'single') {
+		const claim = await runOnD1Primary(() =>
+			readEffectiveOrgAccess(env.APP_DB, mcpUser.userId, grantProps),
+		)
+		if (!claim)
+			return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
+		const resolved = await runOnD1Primary(() =>
+			resolveCallOrg({
+				db: env.APP_DB,
+				personId: mcpUser.userId,
+				claim,
+				pinnedSlug: requestedOrgSlug,
+			}),
+		)
+		if ('code' in resolved) {
+			return withMcpCors(
+				request,
+				Response.json(
+					{
+						error: {
+							code: resolved.code,
+							message: callOrgErrorMessages[resolved.code],
+							...('orgs' in resolved
+								? { details: { orgs: resolved.orgs } }
+								: {}),
+						},
+					},
+					{ status: 400 },
+				),
+			)
+		}
+		orgBinding = resolved.binding
+	}
+	if (
+		!orgBinding ||
+		(requestedOrgSlug && requestedOrgSlug !== orgBinding.org.slug)
+	) {
 		await recordRejection('denied', mcpUser.email)
 		return withMcpCors(
 			request,
 			createUnauthorizedResponse(origin, 'invalid_token', resourceSearch),
 		)
 	}
+	const profileId = readGrantProfileId(grantProps)
+	const profileChain = profileId
+		? await runOnD1Primary(() =>
+				loadActiveGrantProfile(env.APP_DB, {
+					personId: mcpUser.userId,
+					orgId: orgBinding.org.id,
+					profileId,
+				}),
+			)
+		: null
+	if (profileId && !profileChain)
+		return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
 	// Lane classification: 2025-era ("legacy") requests keep the sessionful
 	// Durable Object McpAgent lane; 2026-07-28 envelope requests are served
 	// by the stateless SDK v2 lane. Every authenticated request records a
@@ -666,6 +725,9 @@ export async function handleMcpRequest({
 		executionOrigin: 'interactive',
 		user: mcpUser,
 		oauthClientId: tokenSummary.grant.clientId,
+		orgAccessMode: stampedClaim.mode,
+		profileId,
+		profileChain,
 		clientKind: filePresenceClientForMcpName(classification.clientName),
 		orgBinding,
 	})

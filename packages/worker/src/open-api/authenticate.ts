@@ -28,9 +28,8 @@ import {
 	type ApiTokenRecord,
 } from '#worker/api-tokens/service.ts'
 import {
-	getOrgById,
-	getOrgBySlug,
 	loadOrgBindingForOrg,
+	loadOrgBindingsForSlugs,
 	type OrgBinding,
 } from '#worker/orgs/repo.ts'
 import { cliClientIdMetadataPath } from '#worker/cli-client-metadata.ts'
@@ -51,7 +50,17 @@ import {
 	parseClientVersion,
 	recordClientVersion,
 } from '#worker/usage/client-version-telemetry.ts'
-import { grantHasRetiredConnectionProfile } from '#worker/orgs/oauth-grant.ts'
+import {
+	grantHasRetiredConnectionProfile,
+	readGrantProfileId,
+} from '#worker/orgs/oauth-grant.ts'
+import { readEffectiveOrgAccess } from '#worker/orgs/oauth-org-access-lifecycle.ts'
+import { loadActiveGrantProfile } from '#worker/orgs/oauth-grant-profile.ts'
+import {
+	callOrgErrorMessages,
+	resolveCallOrg,
+} from '#worker/orgs/resolve-call-org.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import {
 	ecpRunHeader,
 	ecpSignatureHeader,
@@ -159,23 +168,33 @@ export async function resolveOrgBindingForUserOwnedToken(input: {
 	orgHint: string | null | undefined
 }): Promise<OrgBinding | null> {
 	const hint = input.orgHint?.trim() ?? ''
-	if (!hint) {
-		return loadOrgBindingForOrg(input.db, input.userId, input.personalOrgId)
+	const lookup = async (target: string, lookupById: boolean) => {
+		const excluded = new Set<string>()
+		const key = lookupById ? target : target.toLowerCase()
+		const binding = (
+			await loadOrgBindingsForSlugs(input.db, input.userId, [key], {
+				excluded,
+				lookupById,
+			})
+		).get(key)
+		if (excluded.has(key)) {
+			throw new ApiError({
+				status: 400,
+				code: 'org_requires_dedicated_connection',
+				message: callOrgErrorMessages.org_requires_dedicated_connection,
+			})
+		}
+		return binding ?? null
 	}
-	const bySlug = await getOrgBySlug(input.db, hint)
-	if (bySlug) {
-		return loadOrgBindingForOrg(input.db, input.userId, bySlug.id)
-	}
-	const byId = await getOrgById(input.db, hint)
-	if (byId) {
-		return loadOrgBindingForOrg(input.db, input.userId, byId.id)
-	}
+	if (!hint) return lookup(input.personalOrgId, true)
+	const direct = (await lookup(hint, false)) ?? (await lookup(hint, true))
+	if (direct) return direct
 	const claimedGuestOrgId = await readClaimedGuestOrgForSlug(input.db, {
 		slug: hint,
 		personId: input.userId,
 	})
 	if (claimedGuestOrgId) {
-		return loadOrgBindingForOrg(input.db, input.userId, claimedGuestOrgId)
+		return lookup(claimedGuestOrgId, true)
 	}
 	return null
 }
@@ -360,6 +379,7 @@ function recordKnownTokenDenial(
 
 async function authenticateWithMcpOauth(input: {
 	token: string
+	request: Request
 	env: Env
 	appOrigin: string
 	waitUntil: (promise: Promise<unknown>) => void
@@ -386,7 +406,8 @@ async function authenticateWithMcpOauth(input: {
 		evictMcpAuthCache(input.token)
 		throw unauthorized('Invalid API token.', true)
 	}
-	const { context: authContext, orgBinding } = authed
+	const { context: authContext } = authed
+	let { orgBinding } = authed
 	if (!authContext.emailVerified) {
 		recordKnownTokenDenial(
 			input,
@@ -446,6 +467,43 @@ async function authenticateWithMcpOauth(input: {
 			personalOrgIdForPerson(authContext.user),
 		)
 	}
+	const orgAccess = await runOnD1Primary(() =>
+		readEffectiveOrgAccess(
+			input.env.APP_DB,
+			authContext.user.userId,
+			tokenSummary.grant.props,
+		),
+	)
+	if (!orgAccess) throw unauthorized('Invalid API token.', true)
+	const requestUrl = new URL(input.request.url)
+	const orgHint = requestUrl.searchParams.get('org')
+	if (
+		orgAccess.mode !== 'single' &&
+		requestUrl.pathname === '/v1/tokens/device'
+	) {
+		orgBinding = await loadOrgBindingForOrg(
+			input.env.APP_DB,
+			authContext.user.userId,
+			personalOrgIdForPerson(authContext.user),
+		)
+	} else if (orgAccess.mode !== 'single' || orgHint) {
+		const result = await runOnD1Primary(() =>
+			resolveCallOrg({
+				db: input.env.APP_DB,
+				personId: authContext.user.userId,
+				claim: orgAccess,
+				explicitOrg: orgHint,
+			}),
+		)
+		if ('code' in result)
+			throw new ApiError({
+				status: 400,
+				code: result.code,
+				message: callOrgErrorMessages[result.code],
+				...('orgs' in result ? { details: { orgs: result.orgs } } : {}),
+			})
+		orgBinding = result.binding
+	}
 	if (!orgBinding) {
 		recordKnownTokenDenial(
 			input,
@@ -458,6 +516,18 @@ async function authenticateWithMcpOauth(input: {
 			personalOrgIdForPerson(authContext.user),
 		)
 	}
+	const profileId = readGrantProfileId(tokenSummary.grant.props)
+	const profileChain =
+		profileId && orgAccess.mode === 'single'
+			? await runOnD1Primary(() =>
+					loadActiveGrantProfile(input.env.APP_DB, {
+						personId: authContext.user.userId,
+						orgId: orgAccess.orgId,
+						profileId,
+					}),
+				)
+			: null
+	if (profileId && !profileChain) throw unauthorized('Invalid API token.', true)
 	return createApiInvocationContext({
 		env: input.env,
 		callerContext: {
@@ -467,12 +537,17 @@ async function authenticateWithMcpOauth(input: {
 				executionOrigin: 'interactive',
 				user: authContext.user,
 				oauthClientId: tokenSummary.grant.clientId,
+				orgAccessMode: orgAccess.mode,
+				profileId,
+				profileChain,
 				orgBinding,
 			}),
 			user: authContext.user,
 		},
 		principal: {
 			kind: 'mcp-oauth',
+			orgAccess,
+			profileId,
 			expiresAtUnix: tokenSummary.expiresAt,
 			grantScopes,
 		},
@@ -893,6 +968,7 @@ async function authenticateApiRequestInternal(input: {
 	if (input.allowMcpOauth) {
 		return authenticateWithMcpOauth({
 			token,
+			request: input.request,
 			env: input.env,
 			appOrigin: input.appOrigin,
 			waitUntil: input.waitUntil,

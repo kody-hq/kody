@@ -11,6 +11,7 @@ import {
 import { pinnedCimdDocument } from '#worker/oauth-known-cimd-clients.ts'
 import { mcpOauthScopes } from '#worker/mcp-oauth-scopes.ts'
 import { reportOAuthProviderError } from '#worker/oauth-provider-error-log.ts'
+import { readOrgAccessClaim } from '#worker/orgs/oauth-grant.ts'
 
 /**
  * MCP HTTP path and OAuthProvider `apiRoute`. v1 requires every protected route
@@ -83,6 +84,13 @@ export function createSharedOAuthProviderOptions(
 		// Explicit `undefined` disables those expiries (omitting the option keeps
 		// the defaults). Access tokens stay at the 1-hour default.
 		refreshTokenTTL: undefined,
+		tokenExchangeCallback: ({ grantType, props }) => {
+			const claim = readOrgAccessClaim(props)
+			if (!claim || claim.mode === 'single') return
+			const ttl = 30 * 24 * 60 * 60
+			if (grantType === 'authorization_code') return { refreshTokenTTL: ttl }
+			if (grantType === 'refresh_token') return { refreshTokenIdleTTL: ttl }
+		},
 		clientRegistrationTTL: undefined,
 		// v1 requires a canonical resource. It becomes every token's audience and
 		// the RFC 9728 `resource` field. Per-origin providers keep preview/local

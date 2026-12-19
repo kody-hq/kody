@@ -5,6 +5,12 @@ import type { OidcGrantProps } from '#worker/oidc/id-token.ts'
 import { oidcSubject } from '#worker/oidc/subject.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
 import { mediaType } from '@kody-internal/shared/media-type.ts'
+import {
+	grantHasRetiredConnectionProfile,
+	readGrantProfileId,
+	readOrgAccessClaim,
+} from '#worker/orgs/oauth-grant.ts'
+import { loadActiveGrantProfile } from '#worker/orgs/oauth-grant-profile.ts'
 
 type OidcUserinfoOAuthHelpers = {
 	unwrapToken: <T = OidcGrantProps>(
@@ -102,6 +108,20 @@ export async function handleOidcUserinfoRequest(request: Request, env: Env) {
 	}
 
 	const props = tokenSummary.grant.props
+	const profileId = readGrantProfileId(props)
+	const claim = readOrgAccessClaim(props)
+	if (
+		grantHasRetiredConnectionProfile(props) ||
+		(profileId &&
+			(claim?.mode !== 'single' ||
+				!(await loadActiveGrantProfile(env.APP_DB, {
+					personId: props.personId ?? props.userId,
+					orgId: claim.orgId,
+					profileId,
+				}))))
+	) {
+		return jsonResponse({ error: 'invalid_token' }, { status: 401 })
+	}
 	const emailVerified = await isAccountEmailVerified({
 		db: env.APP_DB,
 		email: props.email,

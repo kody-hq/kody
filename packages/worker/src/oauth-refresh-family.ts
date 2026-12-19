@@ -17,8 +17,13 @@ import { runSingleUseAuthorizationCodeExchange } from './oauth-authorization-cod
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { oauthErrorResponse } from '#worker/oauth-device/oauth-errors.ts'
 import { parseScopedMcpResource } from '#worker/orgs/oauth-authorize.ts'
-import { readOrgIdFromGrantMetadata } from '#worker/orgs/oauth-grant.ts'
-import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
+import { grantAccessAuditReason } from '#worker/orgs/oauth-grant.ts'
+import { readEffectiveOrgAccess } from '#worker/orgs/oauth-org-access-lifecycle.ts'
+import {
+	resolveCallOrg,
+	callOrgErrorMessages,
+} from '#worker/orgs/resolve-call-org.ts'
+import { auditDatabaseFromEnv, deferAuditEvent } from '#worker/audit-log.ts'
 import { discardUnreadRequestBody } from '#worker/request-body.ts'
 
 /**
@@ -61,6 +66,7 @@ export type RefreshFamilyAction = { kind: RefreshFamilyActionKind }
 
 export type RefreshFamilyGrantIds = {
 	clientId?: string
+	metadata?: unknown
 	currentRefreshTokenHash?: string
 	previousRefreshTokenHash?: string
 }
@@ -88,6 +94,7 @@ export type RefreshFamilySnapshot = {
 
 type StoredGrantRecord = {
 	clientId?: string
+	metadata?: unknown
 	refreshTokenId?: string
 	previousRefreshTokenId?: string
 }
@@ -440,9 +447,15 @@ async function routeMcpOAuthTokenRequest(
 					`grant:${parts.userId}:${parts.grantId}`,
 					{ type: 'json' },
 				))
-			const boundOrgId = readOrgIdFromGrantMetadata(grant?.metadata)
+			const claim =
+				parts &&
+				(await readEffectiveOrgAccess(
+					input.env.APP_DB,
+					parts.userId,
+					grant?.metadata,
+				))
 			await discardUnreadRequestBody(input.request)
-			if (!parts || !boundOrgId) {
+			if (!parts || !claim) {
 				return {
 					response: addOAuthTokenCorsHeaders(
 						oauthErrorResponse(
@@ -454,17 +467,20 @@ async function routeMcpOAuthTokenRequest(
 					grantType,
 				}
 			}
-			const requested = await loadOrgBindingForSlug(
-				input.env.APP_DB,
-				parts.userId,
-				scoped.orgSlug,
-			)
-			if (!requested || requested.org.id !== boundOrgId) {
+			const requested = await resolveCallOrg({
+				db: input.env.APP_DB,
+				personId: parts.userId,
+				claim,
+				pinnedSlug: scoped.orgSlug,
+			})
+			if ('code' in requested) {
 				return {
 					response: addOAuthTokenCorsHeaders(
 						oauthErrorResponse(
-							'invalid_target',
-							'The OAuth resource does not match the authorized organization.',
+							requested.code === 'org_requires_dedicated_connection'
+								? requested.code
+								: 'invalid_target',
+							callOrgErrorMessages[requested.code],
 						),
 						input.request,
 					),
@@ -695,6 +711,20 @@ async function tryRefreshFamilyReuse(input: {
 		client,
 		nowSeconds,
 	})
+	if (
+		action.kind === 'return-replay' ||
+		action.kind === 'return-snapshot' ||
+		action.kind === 'reject-consumed'
+	) {
+		deferAuditEvent({
+			db: auditDatabaseFromEnv(input.env),
+			category: 'oauth',
+			action: 'refresh_token_replay',
+			result: action.kind === 'reject-consumed' ? 'failure' : 'success',
+			clientId: grant?.clientId,
+			reason: grantAccessAuditReason(grant?.metadata, action.kind),
+		})
+	}
 	switch (action.kind) {
 		case 'return-replay':
 			return replay ? createFamilyTokenResponse(replay) : null
@@ -800,6 +830,7 @@ async function readGrantRefreshIds(
 	if (!grant) return null
 	return {
 		clientId: typeof grant.clientId === 'string' ? grant.clientId : undefined,
+		metadata: grant.metadata,
 		currentRefreshTokenHash:
 			typeof grant.refreshTokenId === 'string'
 				? grant.refreshTokenId

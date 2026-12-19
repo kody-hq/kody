@@ -184,6 +184,6 @@ test('org connections have distinct subjects that agree across token exchange, r
 		}
 	}
 	expect(subjects[0]).toBe('user-stable-id')
-	expect(subjects[1]).toBe(subjects[0])
+	expect(subjects[1]).toBe('org:user-stable-id:user:user-stable-id')
 	expect(new Set(subjects.slice(1)).size).toBe(4)
 })
