@@ -1,7 +1,7 @@
 ------------------------------ MODULE IndexRepair ------------------------------
-(* refreshPackageOwnerErrorSpikes. Episode write succeeded, the last
-   index PUT may have failed. Replaying the same sampled hour must repair
-   discoverability without sending or spending a second delivery attempt. *)
+(* refreshPackageOwnerErrorSpikes. A pending or alerted episode is saved
+   but the index PUT may fail. Replay adds the missing member to the next
+   index write without another delivery attempt. Assume that write succeeds. *)
 EXTENDS Naturals
 CONSTANTS Repair, SkipDelivery
 VARIABLES queued, indexed, attempts

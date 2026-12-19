@@ -1,8 +1,8 @@
 ------------------------- MODULE ApprovalRequest -------------------------
-(* package-capabilities/approval-requests-repo.ts:
-   enqueuePackageApprovalRequest for the same package, owner, reason,
-   commit and base. Both publishers can read an empty slot before either
-   batch runs. A guarded batch supersedes only a different revision. *)
+(* enqueuePackageApprovalRequest in approval-requests-repo.ts. Two
+   publishers submit the same package, owner, reason, pending commit and
+   base commit. Each production call compares revisions and returns the
+   pending row in one D1 batch; Read is only a model shortcut. *)
 CONSTANT CompareRevision
 Publishers == {"A","B"}
 VARIABLES slot, pc, reply
