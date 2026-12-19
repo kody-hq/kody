@@ -86,7 +86,11 @@ export class CapabilityProxyCpuWindow {
 			defaultCapabilityProxyCpuBudgetWindowMs,
 		)
 		this.prune(nowMs, windowMs)
-		return this.summarize(nowMs, limitMs, windowMs)
+		const status = this.summarize(nowMs, limitMs, windowMs)
+		// A recovered half-open probe clears the KV entry. Let a new crossing
+		// recreate it even when the previous reservation was very recent.
+		if (!status.exceeded) this.nextCacheWriteMs = 0
+		return status
 	}
 
 	private prune(nowMs: number, windowMs: number): void {

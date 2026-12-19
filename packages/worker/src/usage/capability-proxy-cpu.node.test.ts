@@ -4,6 +4,7 @@ import type { UserMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	capabilityProxyCpuBudgetKey,
+	gateCapabilityProxyCpuBudget,
 	resetCapabilityProxyCpuBudgetIsolateState,
 } from '#worker/open-api/capability-proxy-cpu-budget.ts'
 import {
@@ -61,6 +62,7 @@ function createFakeKv() {
 
 function createFakeUserMeter(
 	recordImpl: UserMeterRpc['recordCapabilityProxyCpu'],
+	checkImpl?: UserMeterRpc['checkCapabilityProxyCpuBudget'],
 ) {
 	const calls: Array<{ orgId: string; cpuMs: number; nowMs: number }> = []
 	return {
@@ -71,6 +73,7 @@ function createFakeUserMeter(
 			},
 			get(id: DurableObjectId) {
 				return {
+					checkCapabilityProxyCpuBudget: checkImpl,
 					async recordCapabilityProxyCpu(
 						input: Parameters<typeof recordImpl>[0],
 					) {
@@ -374,4 +377,51 @@ test('fresh tail isolates share one cache attempt per org and can retry a failed
 	expect(store.has(capabilityProxyCpuBudgetKey('org-one'))).toBe(true)
 	expect(points).toHaveLength(11)
 	expect(window.check({ nowMs: t + 2_000 }).cpuMsInWindow).toBe(5_081)
+})
+
+test('a recovery probe lets the next crossing recreate the cache entry inside two seconds', async () => {
+	const t = 1_700_000_000_000
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(t)
+	const window = new CapabilityProxyCpuWindow()
+	const meter = createFakeUserMeter(
+		async (input) => window.record(input),
+		async (input) => window.check(input),
+	)
+	const { store, kv } = createFakeKv()
+	const put = vi.spyOn(kv, 'put')
+	const orgId = 'org-one'
+	const key = capabilityProxyCpuBudgetKey(orgId)
+	const route = 'capability_proxy_call' as const
+	const env = {
+		USER_METER: meter.namespace,
+		BUNDLE_ARTIFACTS_KV: kv,
+		CAPABILITY_PROXY_CPU_BUDGET_MODE: 'shadow',
+	}
+	async function record(offset: number, cpuTime: number) {
+		clock.mockReturnValue(t + offset)
+		resetCapabilityProxyCpuBudgetIsolateState()
+		await recordCapabilityProxyCpu({
+			env,
+			orgId,
+			route,
+			event: { cpuTime, wallTime: cpuTime + 5, outcome: 'ok' },
+		})
+	}
+
+	await record(0, 4_999)
+	await record(59_000, 1)
+	expect(store.has(key)).toBe(true)
+	// A check while still over budget must not release the reservation.
+	expect(window.check({ nowMs: t + 59_100 }).exceeded).toBe(true)
+	await record(59_200, 1)
+	expect(put).toHaveBeenCalledTimes(1)
+
+	clock.mockReturnValue(t + 60_000)
+	await gateCapabilityProxyCpuBudget({ env, orgId, route })
+	expect(store.has(key)).toBe(false)
+	await record(60_500, 4_998)
+	expect(store.has(key)).toBe(true)
+	await record(60_600, 1)
+	expect(put).toHaveBeenCalledTimes(2)
+	expect(window.check({ nowMs: t + 60_600 }).cpuMsInWindow).toBe(5_001)
 })
