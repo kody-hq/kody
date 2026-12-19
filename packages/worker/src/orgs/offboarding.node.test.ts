@@ -4,6 +4,10 @@ import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { ensureOrgsTestSchema } from './orgs-test-schema.ts'
+import {
+	readEffectiveOrgAccess,
+	readOrgAccessLifecycleVersion,
+} from './oauth-org-access-lifecycle.ts'
 
 const updateJobIfCurrent = vi.fn(async () => true)
 const deleteJobIfCurrent = vi.fn(async () => true)
@@ -112,6 +116,10 @@ test('preview lists member jobs and own-login integrations', async () => {
 
 test('offboarding soft-deletes membership, disconnects integrations, applies job cancel', async () => {
 	const db = await createDb()
+	const previousGrant = {
+		orgAccess: { mode: 'selected', orgIds: ['org-1', 'org-2'] },
+		orgAccessVersion: await readOrgAccessLifecycleVersion(db),
+	}
 	const result = await offboardOrgMember({
 		appDb: db,
 		env: { APP_DB: db } as Env,
@@ -146,6 +154,21 @@ test('offboarding soft-deletes membership, disconnects integrations, applies job
 		)
 		.first<{ deleted_at: string | null }>()
 	expect(membership?.deleted_at).toBeTruthy()
+	await db
+		.prepare(
+			"UPDATE org_memberships SET deleted_at = NULL WHERE org_id = 'org-1' AND user_id = 'member-1'",
+		)
+		.run()
+	expect(await readEffectiveOrgAccess(db, 'member-1', previousGrant)).toEqual({
+		mode: 'selected',
+		orgIds: ['org-2'],
+	})
+	expect(
+		await readEffectiveOrgAccess(db, 'member-1', {
+			...previousGrant,
+			orgAccessVersion: await readOrgAccessLifecycleVersion(db),
+		}),
+	).toEqual(previousGrant.orgAccess)
 })
 
 test.each(['cancel', 'delete'] as const)(

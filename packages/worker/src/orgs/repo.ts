@@ -209,9 +209,20 @@ export async function loadOrgBindingsForSlugs(
 	db: D1Database,
 	personId: string,
 	slugs: ReadonlyArray<string>,
+	connection?: {
+		excluded: Set<string>
+		includes?: (orgId: string) => boolean
+		lookupById?: boolean
+	},
 ): Promise<Map<string, OrgBinding>> {
 	const normalized = [
-		...new Set(slugs.map((slug) => slug.trim().toLowerCase()).filter(Boolean)),
+		...new Set(
+			slugs
+				.map((slug) =>
+					connection?.lookupById ? slug.trim() : slug.trim().toLowerCase(),
+				)
+				.filter(Boolean),
+		),
 	]
 	const bindings = new Map<string, OrgBinding>()
 	if (normalized.length === 0) return bindings
@@ -224,6 +235,7 @@ export async function loadOrgBindingsForSlugs(
 				        o.slug AS org_slug,
 				        o.suspended_at AS suspended_at,
 				        o.deleted_at AS deleted_at,
+				        ${connection ? 'o.require_dedicated_connection,' : ''}
 				        m.role AS role,
 				        CASE WHEN m.role IS NULL AND EXISTS (${liveGrant.sql})
 				          THEN 1 ELSE 0 END AS live_grant
@@ -232,14 +244,26 @@ export async function loadOrgBindingsForSlugs(
 				   ON m.org_id = o.id
 				  AND m.user_id = ?
 				  AND m.deleted_at IS NULL
-				 WHERE o.slug IN (${chunk.map(() => '?').join(', ')})`,
+				 WHERE ${connection?.lookupById ? 'o.id' : 'o.slug'} IN (${chunk.map(() => '?').join(', ')})`,
 			)
 			.bind(...liveGrant.binds, personId, ...chunk)
-			.all<OrgAccessRow & { live_grant: number }>()
+			.all<
+				OrgAccessRow & {
+					live_grant: number
+					require_dedicated_connection?: number
+				}
+			>()
 		for (const row of result.results ?? []) {
 			if (!row.role && row.live_grant !== 1) continue
 			const binding = bindingFromAccessRow(row)
-			if (binding) bindings.set(row.org_slug, binding)
+			if (!binding) continue
+			if (connection?.includes && !connection.includes(binding.org.id)) continue
+			const key = connection?.lookupById ? row.org_id : row.org_slug
+			if (connection && row.require_dedicated_connection === 1) {
+				connection.excluded.add(key)
+				continue
+			}
+			bindings.set(key, binding)
 		}
 	}
 	return bindings

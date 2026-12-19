@@ -362,6 +362,13 @@ export async function softDeleteOrg(input: {
 						   )`,
 					)
 					.bind(stampAt, input.orgId, input.orgId, stampAt),
+				appDb
+					.prepare(
+						`INSERT OR IGNORE INTO oauth_org_access_lifecycle (person_id, org_id, at)
+						 SELECT user_id, org_id, deleted_at FROM org_memberships
+						 WHERE org_id = ? AND deleted_at = ?`,
+					)
+					.bind(input.orgId, stampAt),
 			])
 			return orgUpdate?.meta.changes ?? 0
 		},

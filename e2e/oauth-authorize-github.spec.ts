@@ -119,6 +119,13 @@ VALUES
 		await waitForClientHydration(page)
 		const org = page.getByTestId('oauth-authorize-org')
 		const profile = page.getByRole('combobox', { name: 'Connect as' })
+		if (name === 'device') {
+			await expect(
+				page.getByRole('tab', { name: 'All workspaces' }),
+			).toHaveAttribute('aria-selected', 'true')
+			await expect(profile).toHaveCount(0)
+			await page.getByRole('tab', { name: 'Single workspace' }).click()
+		}
 		await org.selectOption(user.username)
 		await expect(profile).toHaveValue('')
 		await expect(profile.locator('option')).toHaveText([

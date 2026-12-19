@@ -26,6 +26,13 @@ export async function mintCliLoginDeviceToken(input: {
 			'POST /v1/tokens/device accepts the official CLI login OAuth access token. Send that bearer once; store the returned kody_at_ token.',
 		)
 	}
+	const { orgAccess } = input.ctx.principal
+	if (!orgAccess || orgAccess.mode === 'selected') {
+		throw invalidRequest(
+			'This workspace connection cannot be exchanged for a CLI token.',
+		)
+	}
+	const orgId = orgAccess.mode === 'single' ? orgAccess.orgId : undefined
 	let lifetime: ReturnType<typeof resolveApiTokenLifetime>
 	try {
 		lifetime = resolveApiTokenLifetime({
@@ -40,6 +47,12 @@ export async function mintCliLoginDeviceToken(input: {
 	try {
 		const request = input.ctx.callerContext.request
 		const profileId = request?.credential.profileId
+		if (
+			(profileId ?? null) !== (input.ctx.principal.profileId ?? null) ||
+			(profileId && (!orgId || request?.org.id !== orgId))
+		) {
+			throw invalidRequest('Invalid profile binding for this CLI login.')
+		}
 		const target =
 			request && profileId
 				? await runOnD1Primary(() =>
@@ -54,10 +67,10 @@ export async function mintCliLoginDeviceToken(input: {
 			db: input.ctx.env.APP_DB,
 			auditDb: input.ctx.env.AUDIT_DB,
 			userId: input.ctx.callerContext.user.userId,
-			orgBinding: target ? 'org' : 'user',
+			orgBinding: orgId ? 'org' : 'user',
+			orgId,
 			...(request && profileId && target
 				? {
-						orgId: request.org.id,
 						profileId,
 						profileMaxExpiresAt: target.maxExpiresAt,
 					}

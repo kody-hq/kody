@@ -2,6 +2,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	type ConnectedMcpAgent,
+	type ConnectedMcpAgentGrantScope,
 	labelInboundMcpClient,
 	oauthGrantCreatedAtIso,
 } from '#universal/connected-mcp-agents.ts'
@@ -21,14 +22,54 @@ import {
 } from '#worker/oauth-grants.ts'
 import {
 	grantMatchesConsentOrg,
+	orgAccessIncludes,
 	readGrantProfileId,
+	readOrgAccessClaim,
 	readOrgIdFromGrantMetadata,
 } from '#worker/orgs/oauth-grant.ts'
+import { readEffectiveOrgAccess } from '#worker/orgs/oauth-org-access-lifecycle.ts'
+import { loadOrgBindingsForSlugs } from '#worker/orgs/repo.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { loadOAuthProfile } from '#worker/profiles/oauth-binding.ts'
 
 type ConnectedMcpAgentListItem = ConnectedMcpAgent & {
 	grantIds: Array<string>
+}
+
+async function grantsVisibleToOrg(
+	grants: Array<OAuthGrantListItem>,
+	userId: OwnerId,
+	options?: {
+		orgId?: OwnerId
+		orgSlug?: string | null
+		env?: UserMeterEnv & { APP_DB?: D1Database }
+	},
+) {
+	const orgId = options?.orgId
+	if (!orgId) return grants
+	const db = options?.env?.APP_DB
+	const slug = options?.orgSlug
+	let eligible: Promise<boolean> | undefined
+	return (
+		await mapWithConcurrency(grants, 6, async (grant) => {
+			const claim = readOrgAccessClaim(grant.metadata)
+			if (!claim) return null
+			if (claim.mode === 'single') {
+				if (claim.orgId !== orgId) return null
+				return grant
+			}
+			if (!db || !slug) return null
+			const effective = await readEffectiveOrgAccess(db, userId, grant.metadata)
+			if (!effective || !orgAccessIncludes(effective, orgId)) return null
+			eligible ??= loadOrgBindingsForSlugs(db, userId, [slug], {
+				excluded: new Set(),
+			}).then((bindings) => bindings.get(slug)?.org.id === orgId)
+			return (await eligible)
+				? { ...grant, metadata: { orgAccess: effective } }
+				: null
+		})
+	).filter((grant): grant is OAuthGrantListItem => grant !== null)
 }
 
 export type InboundMcpConnectionState = {
@@ -74,9 +115,10 @@ export async function loadInboundMcpConnectionState(
 	helpers: OAuthGrantListHelpers | undefined,
 	userId: OwnerId,
 	options?: {
-		env?: UserMeterEnv
+		env?: UserMeterEnv & { APP_DB?: D1Database }
 		/** Only agents whose grants are bound to this org. */
 		orgId?: OwnerId
+		orgSlug?: string | null
 		profileDb?: D1Database
 	},
 ): Promise<InboundMcpConnectionState> {
@@ -86,7 +128,7 @@ export async function loadInboundMcpConnectionState(
 	try {
 		const [grants, lastUsedByClientId] = await Promise.all([
 			listUserOAuthGrants(helpers, userId).then((all) =>
-				grantsBoundToOrg(all, userId, options?.orgId),
+				runOnD1Primary(() => grantsVisibleToOrg(all, userId, options)),
 			),
 			options?.env
 				? listInboundMcpConnectionLastUsed({
@@ -231,6 +273,26 @@ async function labelInboundMcpGrants(
 				clientUri: client?.clientUri,
 				grantRedirectUri: firstGrantRedirectUri(clientGrants),
 			})
+			const grantScopes = clientGrants.flatMap(
+				(grant): Array<ConnectedMcpAgentGrantScope> => {
+					const claim = readOrgAccessClaim(grant.metadata)
+					if (!claim) return []
+					switch (claim.mode) {
+						case 'all':
+							return [{ mode: 'all' }]
+						case 'selected':
+							return [{ mode: 'selected', count: claim.orgIds.length }]
+						case 'single':
+							return [
+								{
+									mode: 'single',
+									orgId: claim.orgId,
+									profileId: readGrantProfileId(grant.metadata),
+								},
+							]
+					}
+				},
+			)
 			return {
 				clientId,
 				grantIds: clientGrants.map((grant) => grant.id),
@@ -238,6 +300,7 @@ async function labelInboundMcpGrants(
 				kind: labeled.kind,
 				connectedAt: earliestGrantCreatedAt(clientGrants),
 				lastUsedAt: lastUsedByClientId.get(clientId) ?? null,
+				...(grantScopes.length ? { grantScopes } : {}),
 				...(profileBindings.length ? { profileBindings } : {}),
 			}
 		},

@@ -24,12 +24,18 @@ export type LabeledInboundMcpClient = {
 	label: string
 }
 
+export type ConnectedMcpAgentGrantScope =
+	| { mode: 'all' }
+	| { mode: 'selected'; count: number }
+	| { mode: 'single'; orgId: string; profileId: string | null }
+
 export type ConnectedMcpAgent = {
 	clientId: string
 	label: string
 	kind: McpClientKind | null
 	connectedAt: string | null
 	lastUsedAt: string | null
+	grantScopes?: Array<ConnectedMcpAgentGrantScope>
 	profileBindings?: Array<{
 		name: string
 		status: 'active' | 'expired' | 'revoked' | 'parent_inactive' | 'unavailable'

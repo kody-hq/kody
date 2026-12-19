@@ -61,6 +61,7 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 	}
 	for (const column of [
 		'members_can_create_packages INTEGER NOT NULL DEFAULT 0',
+		'require_dedicated_connection INTEGER NOT NULL DEFAULT 0',
 		'members_can_create_credentials INTEGER NOT NULL DEFAULT 1',
 		'usage_warnings_enabled INTEGER NOT NULL DEFAULT 1',
 		"session_analytics TEXT NOT NULL DEFAULT 'unset'",
@@ -75,6 +76,16 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 			if (!isDuplicateColumnError(error)) throw error
 		}
 	}
+	await db
+		.prepare(`CREATE TABLE IF NOT EXISTS oauth_org_access_lifecycle (
+		version INTEGER PRIMARY KEY AUTOINCREMENT,
+		person_id TEXT NOT NULL,
+		org_id TEXT NOT NULL,
+		at TEXT NOT NULL,
+		replacement_org_id TEXT,
+		UNIQUE (person_id, org_id, at)
+	)`)
+		.run()
 	try {
 		await db
 			.prepare(

@@ -4,7 +4,10 @@ import { oidcSubject } from '#worker/oidc/subject.ts'
 
 export type OidcGrantProps = {
 	userId: string
+	personId?: string
 	orgId?: string
+	orgAccess?: unknown
+	profileId?: string
 	email: string
 	username: string
 	displayName: string

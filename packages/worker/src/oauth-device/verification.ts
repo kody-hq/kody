@@ -11,15 +11,25 @@ import {
 	getRequestIp,
 	deferAuditEvent,
 } from '#worker/audit-log.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
+import {
+	grantAccessAuditReason,
+	type OrgAccessClaim,
+} from '#worker/orgs/oauth-grant.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { cliClientName } from '#worker/cli-client-metadata.ts'
+import { isGuestEmail } from '#worker/guest/guest-accounts.ts'
 import { isAccountEmailVerified } from '#worker/identity/email-verification-state.ts'
 import {
 	resolveAccessibleOrgBySlug,
+	selectConsentOrg,
 	selectConsentOrgsForLoader,
 } from '#worker/orgs/oauth-authorize.ts'
 import { isOrgAuthorizeError } from '#worker/orgs/authorize-error.ts'
-import { listOrgsForPerson } from '#worker/orgs/repo.ts'
+import {
+	listOrgsForPerson,
+	loadOrgBindingsForSlugs,
+} from '#worker/orgs/repo.ts'
 import {
 	addOAuthConsentProfiles,
 	canApproveOAuthProfile,
@@ -72,6 +82,8 @@ export type DeviceVerificationRequest = {
 	expiresAt: number
 	orgs: Array<OAuthAuthorizeConsentOrg>
 	selectedOrgSlug: string | null
+	allOrgCount: number
+	excludedOrgCount: number
 	requestedOrgSlug: string | null
 	/** The CLI asked for an org this person cannot use. */
 	requestedOrgUnavailable: boolean
@@ -227,9 +239,19 @@ export async function lookupDeviceAuthorization(input: {
 				accessible,
 				input.user.personId,
 			)
+	const excluded = new Set<string>()
+	const allBindings =
+		row.requested_org_slug || isGuestEmail(input.user.email)
+			? null
+			: await loadOrgBindingsForSlugs(
+					input.env.APP_DB,
+					input.user.personId,
+					orgs.map((org) => org.slug),
+					{ excluded },
+				)
 	const selectedOrgSlug = requestedOrgUnavailable
 		? null
-		: consent.selectedOrgSlug
+		: row.requested_org_slug
 	return {
 		kind: 'found',
 		request: {
@@ -240,6 +262,8 @@ export async function lookupDeviceAuthorization(input: {
 			expiresAt: row.expires_at,
 			orgs,
 			selectedOrgSlug,
+			allOrgCount: allBindings?.size ?? 0,
+			excludedOrgCount: excluded.size,
 			requestedOrgSlug: row.requested_org_slug,
 			requestedOrgUnavailable,
 		},
@@ -253,6 +277,7 @@ export async function decideDeviceAuthorizationForPerson(input: {
 	userCode: string | null
 	decision: 'approve' | 'deny'
 	orgSlug: string | null
+	requireSingleOrg?: boolean
 	profileId?: string | null
 	/** The approver ticked "I am signing a browser in to my full account". */
 	confirmFullAccount?: boolean
@@ -292,6 +317,7 @@ export async function decideDeviceAuthorizationForPerson(input: {
 	})
 	if (!verified) return { kind: 'email_unverified' }
 	let orgId: string
+	let orgAccess: Exclude<OrgAccessClaim, { mode: 'selected' }>
 	try {
 		const requested = input.orgSlug ?? row.requested_org_slug
 		if (requested) {
@@ -312,16 +338,36 @@ export async function decideDeviceAuthorizationForPerson(input: {
 					slug: requested,
 				})
 			).orgId
+			orgAccess = { mode: 'single', orgId }
+		} else if (input.profileId != null || isGuestEmail(input.user.email)) {
+			orgId = (
+				await selectConsentOrg({
+					db: input.env.APP_DB,
+					userId: personId,
+					formSlug: null,
+					urlOrg: null,
+				})
+			).orgId
+			orgAccess = { mode: 'single', orgId }
 		} else {
+			if (input.requireSingleOrg)
+				return { kind: 'org_error', message: 'Choose a workspace.' }
 			const orgs = await listOrgsForPerson(input.env.APP_DB, personId)
-			const sole = orgs.length === 1 ? orgs[0] : null
-			if (!sole) {
+			const allowed = await loadOrgBindingsForSlugs(
+				input.env.APP_DB,
+				personId,
+				orgs.map((org) => org.slug),
+				{ excluded: new Set() },
+			)
+			if (!allowed.size) {
 				return {
 					kind: 'org_error',
-					message: 'Choose the organization this sign-in is for.',
+					message:
+						'No workspace allows this connection. Choose a single workspace.',
 				}
 			}
-			orgId = sole.id
+			orgId = await loadPersonalOrgIdForPerson(input.env.APP_DB, personId)
+			orgAccess = { mode: 'all' }
 		}
 	} catch (error) {
 		if (isOrgAuthorizeError(error)) {
@@ -344,6 +390,7 @@ export async function decideDeviceAuthorizationForPerson(input: {
 		decision: 'approved',
 		userId: personId,
 		orgId,
+		orgAccess,
 		profileId: input.profileId ?? null,
 	})
 	deferAuditEvent({
@@ -354,7 +401,12 @@ export async function decideDeviceAuthorizationForPerson(input: {
 		email: input.user.email,
 		ip,
 		clientId: row.client_id,
-		...(approved ? {} : { reason: 'not_pending' }),
+		reason: approved
+			? grantAccessAuditReason({
+					orgAccess,
+					...(input.profileId ? { profileId: input.profileId } : {}),
+				})
+			: 'not_pending',
 	})
 	return approved ? { kind: 'approved' } : { kind: 'not_found' }
 }

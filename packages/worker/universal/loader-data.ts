@@ -3526,6 +3526,7 @@ export type OAuthAuthorizeLoaderData =
 			requireCredentials: boolean
 			expectedActor?: string
 			orgs: Array<OAuthAuthorizeConsentOrg>
+			cliWorkspaceAccess?: { included: number; excluded: number }
 			/** From `?org=`, the sole accessible org, or null when multi and unspecified. */
 			selectedOrgSlug: string | null
 			/**

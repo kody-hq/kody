@@ -2841,7 +2841,10 @@ test.each([
 		if (allowed) {
 			expect(completeAuthorization).toHaveBeenCalledWith(
 				expect.objectContaining({
-					props: expect.objectContaining({ profileId: requested }),
+					props: expect.objectContaining({
+						profileId: requested,
+						orgAccess: { mode: 'single', orgId: userId },
+					}),
 					metadata: expect.objectContaining({ profileId: requested }),
 				}),
 			)

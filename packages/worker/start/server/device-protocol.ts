@@ -73,6 +73,7 @@ export async function handleDevicePost({ request }: { request: Request }) {
 		userCode,
 		decision: decisionValue,
 		orgSlug: orgValue || null,
+		requireSingleOrg: form.get('workspace_access') === 'single',
 		profileId: readOAuthProfileForm(form),
 		confirmFullAccount: form.get('confirm') === 'full_account',
 	})
