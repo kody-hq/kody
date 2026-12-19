@@ -259,6 +259,9 @@ export async function chargeSystemInboundDeliveryOnce(input: {
 	}
 	if (existing) return { delivery: existing, overLimit: false as const }
 	const pointerId = systemInboundDedupePointerId(input.delivery.fingerprint)
+	// The delivery read and the charge are separate turns. A delete can
+	// remove that row and a rollover can replace its tombstone with a new
+	// pending window. Admit only the window's own delivery to the UPSERT.
 	const operationToken = crypto.randomUUID()
 	const operationTimestamp = input.now.toISOString()
 	try {
@@ -275,21 +278,16 @@ export async function chargeSystemInboundDeliveryOnce(input: {
 				WHERE NOT EXISTS (
 					SELECT 1 FROM system_email_delivery_events WHERE id = ?
 				)
-				AND NOT EXISTS (
+				AND EXISTS (
 					SELECT 1 FROM system_email_delivery_events
-					WHERE id = ? AND provider = ? AND state = 'rejected'
+					WHERE id = ? AND provider = ? AND state = 'pending'
+						AND json_extract(detail_json, '$.deliveryId') = ?
+						AND dedupe_expires_at > ?
 				)
 				ON CONFLICT(local_part, day) DO UPDATE SET
 					count = count + 1, updated_at = excluded.updated_at,
 					operation_token = excluded.operation_token
-				WHERE count + 1 <= ?
-					AND NOT EXISTS (
-						SELECT 1 FROM system_email_delivery_events WHERE id = ?
-					)
-					AND NOT EXISTS (
-						SELECT 1 FROM system_email_delivery_events
-						WHERE id = ? AND provider = ? AND state = 'rejected'
-					)`,
+				WHERE count + 1 <= ?`,
 					)
 					.bind(
 						input.localPart,
@@ -299,10 +297,9 @@ export async function chargeSystemInboundDeliveryOnce(input: {
 						input.delivery.deliveryId,
 						pointerId,
 						systemInboundDedupeProvider,
-						input.limit,
 						input.delivery.deliveryId,
-						pointerId,
-						systemInboundDedupeProvider,
+						operationTimestamp,
+						input.limit,
 					),
 			],
 			dedicated: input.db
@@ -360,7 +357,14 @@ export async function chargeSystemInboundDeliveryOnce(input: {
 		fingerprint: input.delivery.fingerprint,
 		now: input.now,
 	})
-	if (refused?.state === 'rejected') {
+	if (!refused || refused.deliveryId !== input.delivery.deliveryId) {
+		return {
+			delivery: null,
+			overLimit: false as const,
+			superseded: true as const,
+		}
+	}
+	if (refused.state === 'rejected') {
 		return { delivery: refused, overLimit: false as const }
 	}
 	return { delivery: null, overLimit: true as const }

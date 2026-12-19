@@ -1,4 +1,7 @@
 /** @jsxImportSource @emotion/react */
+import { submissionGateState } from '#client/routes/submission-gate-state.ts'
+import { sendUiEvent } from '#client/ui-actor.ts'
+import { useActorRef } from '@xstate/react'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -70,6 +73,7 @@ export function AdminCommunityReportsPage({
 		statusOptions.find((option) => option.value === requestedStatus)?.value ??
 		'open'
 	const invalidatePages = usePageInvalidation(mutationResources)
+	const actionGate = useActorRef(submissionGateState)
 	const mutation = useMutation({
 		mutationFn: ({
 			intent,
@@ -93,7 +97,13 @@ export function AdminCommunityReportsPage({
 			}
 		},
 		onMutate: () => invalidatePages,
-		onSettled: (_data, _error, _body, reconcile) => reconcile?.(),
+		onSettled: async (_data, _error, _body, reconcile) => {
+			try {
+				await reconcile?.()
+			} finally {
+				actionGate.send({ type: 'SETTLED' })
+			}
+		},
 		gcTime: 0,
 	})
 	const [message, setMessage] = useState<string | null>(null)
@@ -117,7 +127,8 @@ export function AdminCommunityReportsPage({
 		setNoteByReportId((previous) => new Map(previous).set(reportId, value))
 	}
 	function submitReportAction(reportId: string, intent: ReportIntent) {
-		if (mutation.isPending) return
+		if (mutation.isPending || !sendUiEvent(actionGate, { type: 'SUBMIT' }))
+			return
 		setMessage(null)
 		mutation.mutate(
 			{ intent, reportId, note: getNote(reportId) || undefined },
@@ -186,6 +197,15 @@ export function AdminCommunityReportsPage({
 								<p css={descriptionCss}>
 									<strong>Status:</strong> {report.status}
 								</p>
+								{report.pendingAction && (
+									<p css={descriptionCss}>
+										{report.awaitingRestoration
+											? `The listing was removed. Retry ${report.pendingAction === 'delist' ? 'Delist' : 'Delete'} after restoration or permanent deletion.`
+											: report.pendingAction === 'delist'
+												? 'Delisting started. If it was interrupted, choose Delist again to finish.'
+												: 'Deletion started. If it was interrupted, choose Delete again to finish.'}
+									</p>
+								)}
 								<p css={idLineCss}>
 									<strong>Reporter:</strong>
 									<IdValue
@@ -227,7 +247,11 @@ export function AdminCommunityReportsPage({
 									}}
 								>
 									<Button
-										disabled={isMutating}
+										disabled={
+											isMutating ||
+											report.status !== 'open' ||
+											report.pendingAction != null
+										}
 										onClick={() =>
 											void submitReportAction(report.id, 'dismiss')
 										}
@@ -236,7 +260,12 @@ export function AdminCommunityReportsPage({
 										Dismiss
 									</Button>
 									<Button
-										disabled={isMutating}
+										disabled={
+											isMutating ||
+											report.status !== 'open' ||
+											report.pendingAction === 'delete' ||
+											report.awaitingRestoration
+										}
 										{...{
 											onBlur: () => {
 												if (
@@ -269,7 +298,12 @@ export function AdminCommunityReportsPage({
 											: 'Delist'}
 									</Button>
 									<Button
-										disabled={isMutating}
+										disabled={
+											isMutating ||
+											report.status !== 'open' ||
+											report.pendingAction === 'delist' ||
+											report.awaitingRestoration
+										}
 										{...{
 											onBlur: () => {
 												if (

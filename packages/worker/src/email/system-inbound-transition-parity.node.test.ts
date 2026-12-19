@@ -58,6 +58,7 @@ test('a delayed system storage claim cannot adopt a retry’s lease', async () =
 	const db = createD1FromSqlite(sqlite)
 	const now = new Date('2026-08-03T00:00:00.000Z')
 	const target = delivery('reclaimed', now)
+	await claimSystemInboundDeliveryWindow({ db, delivery: target, now })
 	await chargeSystemInboundDeliveryOnce({
 		db,
 		delivery: target,
@@ -127,6 +128,7 @@ test('dedicated system inbound transitions stay behaviorally exhaustive', async 
 	})
 
 	const received = delivery('received', now)
+	await claimSystemInboundDeliveryWindow({ db, delivery: received, now })
 	const receivedClaim = await claim(await charge(received))
 	await insertSystemEmailMessage({
 		db,
@@ -153,6 +155,7 @@ test('dedicated system inbound transitions stay behaviorally exhaustive', async 
 
 	const staleNow = new Date('2026-07-01T00:00:00.000Z')
 	const stale = delivery('stale', staleNow)
+	await claimSystemInboundDeliveryWindow({ db, delivery: stale, now: staleNow })
 	await charge(stale, staleNow)
 	const reconciliation = await reconcileSystemStaleInboundDeliveries({
 		db,

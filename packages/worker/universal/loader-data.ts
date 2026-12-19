@@ -627,6 +627,8 @@ type AdminCommunityReportListItem = {
 	reporterUserId: string
 	reason: string
 	status: 'open' | 'resolved' | 'dismissed'
+	pendingAction: 'delist' | 'delete' | null
+	awaitingRestoration: boolean
 	createdAt: string
 	resolvedAt: string | null
 	resolutionNote: string | null

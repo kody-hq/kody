@@ -8,6 +8,8 @@ import {
 	type NotificationChannel,
 	type NotificationKind,
 } from '#universal/notification-catalog.ts'
+import { sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
+import { newsletterSignupState } from '#worker/newsletter/signup-state.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 export type NotificationPreferenceSource =
@@ -150,6 +152,49 @@ export type NotificationPreferenceChange = {
 	enabled: boolean
 }
 
+type EnqueueConsentChange = (outboxId: string, now: Date) => Promise<void>
+
+const replacePreferenceSql = `DO UPDATE SET
+	enabled = excluded.enabled,
+	source = excluded.source,
+	updated_at = excluded.updated_at`
+
+// Newsletter choices can arrive later than the event they describe. Check
+// ordering in the write itself. Equal timestamps retain last-write-wins.
+export const newsletterPreferenceConflictSql = `${replacePreferenceSql}
+	WHERE julianday(notification_preferences.updated_at) <= julianday(excluded.updated_at)`
+
+const unsubscribeGuard = sqlSourcesOf(newsletterSignupState, 'UNSUBSCRIBE')
+
+/** Apply the verified account's saved opt-out to its public signup, including
+ * when an email change would otherwise put that address back on the list.
+ * The signup's source vocabulary predates settings. Keep its provenance and
+ * leave the account's own source and the original confirmation time intact. */
+export function mirrorNewsletterOptOut(
+	db: D1Database,
+	match: { userId: string; updatedAt: string } | { email: string },
+) {
+	const byAccount = 'userId' in match
+	return db
+		.prepare(
+			`UPDATE newsletter_signups
+			 SET status = 'unsubscribed', updated_at = np.updated_at,
+			     source = CASE WHEN newsletter_signups.status = 'confirmed'
+			                        AND np.source IN ('admin', 'email_link')
+			                   THEN np.source ELSE newsletter_signups.source END
+			 FROM users u JOIN notification_preferences np ON np.user_id = u.stable_user_id
+			 WHERE u.email = newsletter_signups.email AND u.email_verified_at IS NOT NULL
+			   AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+			   AND np.kind = 'newsletter' AND np.channel = 'email' AND np.enabled = 0
+			   AND ${byAccount ? 'u.stable_user_id = ? AND np.updated_at = ?' : 'newsletter_signups.email = ?'}
+			   AND ((newsletter_signups.status IN ${unsubscribeGuard}
+			         AND julianday(newsletter_signups.updated_at) <= julianday(np.updated_at))
+			        OR (newsletter_signups.status = 'unsubscribed'
+			         AND julianday(newsletter_signups.updated_at) < julianday(np.updated_at)))`,
+		)
+		.bind(...(byAccount ? [match.userId, match.updatedAt] : [match.email]))
+}
+
 /**
  * Stores optional cells. Locked and unavailable cells are rejected, so a
  * caller can never turn off a required notice or open a channel a kind does
@@ -162,8 +207,7 @@ export async function setNotificationPreferences(
 		changes: ReadonlyArray<NotificationPreferenceChange>
 		source: NotificationPreferenceSource
 		now?: Date
-		/** Leave a cell the account already set; only fill missing rows. */
-		keepExisting?: boolean
+		enqueueConsentChange?: EnqueueConsentChange
 	},
 ): Promise<number> {
 	for (const change of input.changes) {
@@ -174,32 +218,63 @@ export async function setNotificationPreferences(
 		}
 	}
 	if (input.changes.length === 0) return 0
-	const updatedAt = (input.now ?? new Date()).toISOString()
-	const conflict = input.keepExisting
-		? 'DO NOTHING'
-		: `DO UPDATE SET
-						enabled = excluded.enabled,
-						source = excluded.source,
-						updated_at = excluded.updated_at`
-	const results = await db.batch(
-		input.changes.map((change) =>
-			db
-				.prepare(
-					`INSERT INTO notification_preferences (user_id, kind, channel, enabled, source, updated_at)
+	const now = input.now ?? new Date()
+	const updatedAt = now.toISOString()
+	const statements = input.changes.map((change) => {
+		const conflict =
+			change.kind === 'newsletter' && change.channel === 'email'
+				? newsletterPreferenceConflictSql
+				: replacePreferenceSql
+		return db
+			.prepare(
+				`INSERT INTO notification_preferences (user_id, kind, channel, enabled, source, updated_at)
 					 VALUES (?, ?, ?, ?, ?, ?)
 					 ON CONFLICT (user_id, kind, channel) ${conflict}`,
-				)
-				.bind(
-					input.userId,
-					change.kind,
-					change.channel,
-					change.enabled ? 1 : 0,
-					input.source,
-					updatedAt,
-				),
-		),
+			)
+			.bind(
+				input.userId,
+				change.kind,
+				change.channel,
+				change.enabled ? 1 : 0,
+				input.source,
+				updatedAt,
+			)
+	})
+	const newsletter = input.changes.findLast(
+		({ kind, channel }) => kind === 'newsletter' && channel === 'email',
 	)
-	return results.reduce((sum, result) => sum + (result.meta?.changes ?? 0), 0)
+	if (newsletter && !newsletter.enabled) {
+		statements.push(
+			mirrorNewsletterOptOut(db, { userId: input.userId, updatedAt }),
+		)
+	}
+	// A settings choice can supersede a queued verification announcement.
+	// Record its replacement in this batch only if the choice won the write.
+	const outboxId =
+		newsletter && input.source === 'settings' ? crypto.randomUUID() : null
+	if (outboxId) {
+		statements.push(
+			db
+				.prepare(
+					`INSERT INTO marketing_consent_outbox (id, recipient_id, opted_in, source, occurred_at, created_at)
+					 SELECT ?, u.stable_user_id, np.enabled, np.source, np.updated_at, ?
+					 FROM users u JOIN notification_preferences np ON np.user_id = u.stable_user_id
+					 WHERE u.stable_user_id = ? AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+					   AND u.email_verified_at IS NOT NULL
+					   AND np.kind = 'newsletter' AND np.channel = 'email'
+					   AND np.source = 'settings' AND np.updated_at = ?`,
+				)
+				.bind(outboxId, updatedAt, input.userId, updatedAt),
+		)
+	}
+	const results = await db.batch(statements)
+	if (outboxId && results.at(-1)?.meta.changes === 1) {
+		await input.enqueueConsentChange?.(outboxId, now)
+	}
+	// Count changed preference cells only, even when a signup was mirrored.
+	return results
+		.slice(0, input.changes.length)
+		.reduce((sum, result) => sum + (result.meta?.changes ?? 0), 0)
 }
 
 /** The category switch: sets every optional cell in the category. */
@@ -210,6 +285,7 @@ export async function setNotificationCategory(
 		categoryId: NotificationCategoryId
 		enabled: boolean
 		now?: Date
+		enqueueConsentChange?: EnqueueConsentChange
 	},
 ) {
 	await setNotificationPreferences(db, {
@@ -220,6 +296,7 @@ export async function setNotificationCategory(
 		})),
 		source: 'settings',
 		now: input.now,
+		enqueueConsentChange: input.enqueueConsentChange,
 	})
 }
 

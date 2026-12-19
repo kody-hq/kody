@@ -545,6 +545,7 @@ test('admin platform feedback resolve and dismiss email the submitter without fa
 	expect(mockModule.updatePlatformFeedbackForAdmin).toHaveBeenCalledWith({
 		db: expect.anything(),
 		feedbackId: 'feedback-1',
+		preflight: openFeedback,
 		reviewerUserId: 'admin-1',
 		action: 'resolve',
 		adminNote: 'Internal only.',
@@ -663,9 +664,7 @@ test('admin platform feedback follow_up stores and emails a new note on closed f
 		reachableContact,
 	)
 	mockModule.recordPlatformFeedbackFollowUpForAdmin.mockResolvedValue({
-		// A concurrent later follow-up may already show in the re-read record;
-		// the email must still carry the note this call wrote.
-		feedback: { ...followedUp, resolutionNote: 'A later admin note.' },
+		feedback: followedUp,
 		didChange: true,
 		followUp: {
 			note: 'Also fixed on mobile.',
@@ -686,6 +685,11 @@ test('admin platform feedback follow_up stores and emails a new note on closed f
 		adminContext,
 	)
 	expect(result.outcome_email).toEqual({ sent: true, reason: null })
+	expect(
+		mockModule.recordPlatformFeedbackFollowUpForAdmin,
+	).toHaveBeenCalledWith(
+		expect.objectContaining({ preflight: resolvedFeedback }),
+	)
 	expect(result.feedback).toMatchObject({
 		status: 'resolved',
 		resolution_history: [{ note: 'Shipped.', pr_urls: [] }],
@@ -713,6 +717,23 @@ test('admin platform feedback follow_up stores and emails a new note on closed f
 			adminContext,
 		),
 	).rejects.toThrow(/Stored the follow-up note.*email was not sent/)
+
+	mockModule.sendPlatformFeedbackOutcomeEmail.mockResolvedValueOnce({
+		sent: false,
+		reason: 'status_mismatch',
+	})
+	await expect(
+		adminPlatformFeedbackUpdateCapability.handler(
+			{
+				id: 'feedback-1',
+				action: 'follow_up',
+				user_message: 'Also fixed on mobile.',
+			},
+			adminContext,
+		),
+	).rejects.toThrow(
+		/Read the latest outcome before deciding whether to send another note\.$/,
+	)
 
 	mockModule.recordPlatformFeedbackFollowUpForAdmin.mockClear()
 	mockModule.readPlatformFeedbackSubmitterContact.mockResolvedValueOnce({

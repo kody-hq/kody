@@ -40,12 +40,12 @@ type AlarmSync = {
 async function rearmAlarmPreservingEarlier(
 	ctx: DurableObjectState,
 	atMs: number,
-): Promise<void> {
-	await ctx.blockConcurrencyWhile(async () => {
+): Promise<boolean> {
+	return ctx.blockConcurrencyWhile(async () => {
 		const currentAlarmAt = await ctx.storage.getAlarm()
-		if (currentAlarmAt == null || currentAlarmAt > atMs) {
-			await ctx.storage.setAlarm(atMs)
-		}
+		if (currentAlarmAt != null && currentAlarmAt <= atMs) return false
+		await ctx.storage.setAlarm(atMs)
+		return true
 	})
 }
 
@@ -139,11 +139,23 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 				}
 			}
 			const nextRunAtMs = new Date(nextJob.nextRunAt).valueOf()
-			const backlogRemains = nextRunAtMs <= Date.now()
-			const alarmAtMs = backlogRemains
-				? Date.now() + jobBacklogRearmDelayMs
-				: nextRunAtMs
-			await this.ctx.storage.setAlarm(alarmAtMs)
+			const now = Date.now()
+			let reason = 'alarm_unchanged'
+			if (nextRunAtMs <= now) {
+				// Repeated syncs must not keep pushing a due job out another
+				// second. The previous alarm may have fired during the D1 read.
+				if (
+					await rearmAlarmPreservingEarlier(
+						this.ctx,
+						now + jobBacklogRearmDelayMs,
+					)
+				) {
+					reason = 'backlog_rearmed'
+				}
+			} else {
+				await this.ctx.storage.setAlarm(nextRunAtMs)
+				if (currentAlarmAt !== nextRunAtMs) reason = 'alarm_armed'
+			}
 			logJobSchedulerEvent({
 				event: 'sync_alarm',
 				userId,
@@ -153,11 +165,7 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 						: new Date(currentAlarmAt).toISOString(),
 				nextJobId: nextJob.id,
 				nextRunAt: nextJob.nextRunAt,
-				reason: backlogRemains
-					? 'backlog_rearmed'
-					: currentAlarmAt === nextRunAtMs
-						? 'alarm_unchanged'
-						: 'alarm_armed',
+				reason,
 			})
 			return {
 				ok: true as const,
