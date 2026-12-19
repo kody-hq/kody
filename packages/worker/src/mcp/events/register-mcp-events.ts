@@ -71,9 +71,15 @@ export async function registerMcpEvents(input: {
 	env: Env
 	callerContext: McpCallerContext
 	oauthClientId: string | null
+	oauthGrantId: string | null
 	parsedBody: unknown
 }): Promise<boolean> {
-	if (!input.callerContext.user?.userId || !input.oauthClientId) return false
+	if (
+		!input.callerContext.user?.userId ||
+		!input.oauthClientId ||
+		!input.oauthGrantId
+	)
+		return false
 	const { parsedBody } = input
 	let callerContext = input.callerContext
 	if (
@@ -124,6 +130,7 @@ export async function registerMcpEvents(input: {
 		env: input.env,
 		callerContext,
 		oauthClientId: input.oauthClientId,
+		oauthGrantId: input.oauthGrantId,
 	}
 	const eventsCapability: Record<string, unknown> = { events: {} }
 	input.server.server.registerCapabilities(

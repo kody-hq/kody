@@ -68,6 +68,7 @@ export type McpEventsPrincipal = {
 	env: Env
 	callerContext: McpCallerContext
 	oauthClientId: string
+	oauthGrantId: string
 }
 
 /**
@@ -173,6 +174,7 @@ export async function subscribeMcpEvent(
 		userId,
 		teamOrgId,
 		oauthClientId: principal.oauthClientId,
+		oauthGrantId: principal.oauthGrantId,
 		profileId: principal.callerContext.request?.credential.profileId ?? null,
 		eventName: params.name,
 		arguments: subscriptionArguments,

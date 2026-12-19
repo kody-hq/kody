@@ -30,6 +30,7 @@ export type McpEventSubscriptionKey = {
 	userId: OwnerId
 	teamOrgId?: OwnerId | null
 	oauthClientId: string
+	oauthGrantId?: string
 	/** Profile (ADR 0092) of the subscribing credential; part of the id when set. */
 	profileId?: string | null
 	eventName: string
@@ -167,6 +168,7 @@ export async function buildMcpEventSubscriptionId(
 				userId: key.userId,
 				...(key.teamOrgId ? { teamOrgId: key.teamOrgId } : {}),
 				oauthClientId: key.oauthClientId,
+				...(key.oauthGrantId ? { oauthGrantId: key.oauthGrantId } : {}),
 				// Kept so ids minted before connection profiles were removed still match.
 				connectionProfileName: null,
 				...(key.profileId ? { profileId: key.profileId } : {}),
@@ -395,11 +397,11 @@ async function writeMcpEventSubscription(input: {
 	return input.db
 		.prepare(
 			`INSERT INTO mcp_event_subscriptions (
-					id, user_id, team_org_id, oauth_client_id, profile_id,
+					id, user_id, team_org_id, oauth_client_id, oauth_grant_id, profile_id,
 				event_name, arguments_json, callback_url, secret_encrypted,
 				previous_secret_encrypted, previous_secret_expires_at,
 				refresh_before, verified_at, active, created_at, updated_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 1, ?, ?)
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 1, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				profile_id = excluded.profile_id,
 				secret_encrypted = excluded.secret_encrypted,
@@ -417,6 +419,7 @@ async function writeMcpEventSubscription(input: {
 			input.key.userId,
 			input.key.teamOrgId ?? null,
 			input.key.oauthClientId,
+			input.key.oauthGrantId ?? null,
 			input.key.profileId ?? null,
 			input.key.eventName,
 			canonicalMcpEventArgumentsJson(input.key.arguments),
@@ -675,7 +678,22 @@ export async function deleteMcpEventSubscriptionsForOauthClient(input: {
 	return result.meta?.changes ?? 0
 }
 
-export async function deleteTeamMcpEventSubscriptionsForOauthClient(input: {
+export async function deleteMcpEventSubscriptionsForOauthGrant(input: {
+	db: D1Database
+	oauthClientId: string
+	userId: OwnerId
+	grantId: string
+}): Promise<void> {
+	await input.db
+		.prepare(
+			`DELETE FROM mcp_event_subscriptions
+			 WHERE user_id = ? AND oauth_client_id = ? AND oauth_grant_id = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(input.userId, input.oauthClientId, input.grantId)
+		.run()
+}
+
+export async function deleteLegacyTeamMcpEventSubscriptionsForOauthClient(input: {
 	db: D1Database
 	oauthClientId: string
 	userId: OwnerId
@@ -684,7 +702,8 @@ export async function deleteTeamMcpEventSubscriptionsForOauthClient(input: {
 	await input.db
 		.prepare(
 			`DELETE FROM mcp_event_subscriptions
-			 WHERE team_org_id = ? AND user_id = ? AND oauth_client_id = ?${andLiveDeletedAtSql()}`,
+			 WHERE team_org_id = ? AND user_id = ? AND oauth_client_id = ?
+			   AND oauth_grant_id IS NULL${andLiveDeletedAtSql()}`,
 		)
 		.bind(input.orgId, input.userId, input.oauthClientId)
 		.run()

@@ -100,6 +100,7 @@ export async function handleStatelessMcpRequest(input: {
 				callerContext,
 				parsedBody: input.parsedBody,
 				oauthClientId: input.oauthClientId ?? null,
+				oauthGrantId: input.taskGrant?.grantId ?? null,
 			})
 			return server
 		},

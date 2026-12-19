@@ -236,7 +236,7 @@ test('Connected Agents lists and revokes whole eligible multi-workspace grants',
 	).resolves.toEqual({
 		revoked: 2,
 		clientRemains: false,
-		revokedMultiWorkspace: true,
+		revokedGrantIds: ['all', 'selected'],
 	})
 	expect(revoked).toEqual(['all', 'selected'])
 	expect(grants).toEqual([])

@@ -43,6 +43,7 @@ export async function unsubscribeMcpEvent(
 		userId,
 		teamOrgId,
 		oauthClientId: principal.oauthClientId,
+		oauthGrantId: principal.oauthGrantId,
 		profileId: principal.callerContext.request?.credential.profileId ?? null,
 		eventName: params.name,
 		arguments: params.arguments ?? {},

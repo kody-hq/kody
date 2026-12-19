@@ -105,6 +105,7 @@ async function connectModernClient(input: {
 						env: { APP_DB: input.db ?? {} } as Env,
 						callerContext: input.callerContext ?? callerContext,
 						parsedBody,
+						oauthGrantId: 'grant-a',
 						oauthClientId:
 							input.oauthClientId === undefined
 								? 'client-a'

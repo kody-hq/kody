@@ -84,6 +84,7 @@ function createPrincipal(
 	const principal: McpEventsPrincipal = {
 		env,
 		oauthClientId: overrides.oauthClientId ?? 'client-a',
+		oauthGrantId: 'grant-a',
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://kody.example.com',
@@ -506,4 +507,28 @@ test('unsubscribe deletes by key and is idempotent', async () => {
 			delivery: { url: 'not a url' },
 		}),
 	).resolves.toEqual({})
+})
+
+test('subscriptions with identical callback keys are independent across OAuth grants', async () => {
+	const { env, principal, sqlite } = createPrincipal()
+	const otherGrant = { ...principal, oauthGrantId: 'grant-b' }
+	const first = await subscribeMcpEvent(principal, params(), now)
+	const second = await subscribeMcpEvent(otherGrant, params(), now)
+	expect(second.id).not.toBe(first.id)
+	await unsubscribeMcpEvent(principal, {
+		name: topic,
+		delivery: { mode: 'webhook', url: callbackUrl },
+	})
+	expect(
+		sqlite
+			.prepare('SELECT id, oauth_grant_id FROM mcp_event_subscriptions')
+			.all(),
+	).toEqual([{ id: second.id, oauth_grant_id: 'grant-b' }])
+	expect(
+		await getMcpEventSubscription({
+			db: env.APP_DB,
+			userId: ownerIdFromStored('user-1'),
+			id: first.id,
+		}),
+	).toBeNull()
 })

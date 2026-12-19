@@ -190,7 +190,12 @@ export async function revokeConnectedMcpAgent(input: {
 	orgSlug?: string | null
 	env?: UserMeterEnv & { APP_DB?: D1Database }
 }): Promise<
-	| { revoked: number; clientRemains: boolean; revokedMultiWorkspace?: true }
+	| {
+			revoked: number
+			clientRemains: boolean
+			revokedGrantIds: Array<string>
+			revokedSingleWorkspace?: true
+	  }
 	| { error: 'not_found'; clientRemains: boolean }
 > {
 	const clientGrants = await listUserOAuthGrantsForClient(
@@ -213,14 +218,16 @@ export async function revokeConnectedMcpAgent(input: {
 		)
 	}
 	const clientRemains = clientGrants.length > grants.length
-	const revokedMultiWorkspace = grants.some(({ metadata }) => {
-		const mode = readOrgAccessClaim(metadata)?.mode
-		return mode === 'all' || mode === 'selected'
-	})
+	const revokedSingleWorkspace = grants.some(
+		({ metadata }) => readOrgAccessClaim(metadata)?.mode === 'single',
+	)
 	const result = {
 		revoked: grants.length,
 		clientRemains,
-		...(revokedMultiWorkspace ? { revokedMultiWorkspace: true as const } : {}),
+		revokedGrantIds: grants.map(({ id }) => id),
+		...(revokedSingleWorkspace
+			? { revokedSingleWorkspace: true as const }
+			: {}),
 	}
 	if (clientRemains) return result
 	if (input.env) {
