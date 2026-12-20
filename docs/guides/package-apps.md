@@ -1323,9 +1323,9 @@ version endpoint are the same for router apps and fetch handlers.
 
 From a checkout of a saved package app, run `kody preview create <package-id>`
 to seal the current working tree and get a hosted preview. The default target
-uses your mocks. A preview created with `--target prod` requires an owner to
-approve that exact revision before it can run. Neither target shares storage or
-realtime with the live app.
+uses your mocks. A preview created with `--target prod` requires
+[owner approval for that revision](../../packages/worker/src/package-previews/prod-review.ts)
+before it can run. Neither target shares storage or realtime with the live app.
 
 Run `kody preview status <preview-id>` to get the artifact digest, then run
 `kody preview share <preview-id> create <artifact-digest>` to make an anonymous
@@ -1337,10 +1337,12 @@ link without deleting the preview, run
 `kody preview share <preview-id> revoke <share-id>`.
 
 Anyone with the link can open the app's public HTTP surface without signing in.
-The link grants no identity, capability or live credentials, including on a
-`prod` preview. It cannot open realtime connections or run preview agent
-operations. Treat it as a private link and revoke it if it reaches someone you
-did not intend to share it with.
+The
+[anonymous preview test](../../packages/worker/src/package-previews/origin.workers.test.ts)
+covers browser cookies and authorization being stripped, an empty visitor
+identity, blocked credentialed fetches, and WebSocket upgrades returning 404 on
+a `prod` share. Treat the URL as a private link and revoke it if it reaches
+someone you did not intend to share it with.
 
 On the package page, open **Previews** to see expiry times, create or revoke
 links, promote a reviewed revision, or delete a preview. From the CLI, run
@@ -1543,8 +1545,9 @@ launcher (confirm in Kody, or download it first). Optional `kody.app.desktop`:
   `{ "label": "Scores", "path": "/scores" }` to navigate inside the app,
   `{ "type": "separator" }` to group items, or `{ "role": "copy" }` for a
   built-in action. Roles are `undo`, `redo`, `cut`, `copy`, `paste`,
-  `selectAll`, `reload`, and `togglefullscreen`. The menu cannot run commands or
-  change Kody permissions.
+  `selectAll`, `reload`, and `togglefullscreen`. The
+  [desktop settings parser](../../packages/desktop/package-app-settings.cjs)
+  accepts only those roles, separators, and in-app paths.
 - `menuBar`: `{ "path": "/menubar", "tooltip": "Weather now" }`. The
   [desktop installer](https://github.com/kody-hq/kody/blob/main/packages/desktop/package-app-windows.cjs)
   asks for permission and adds the popover unless the app set its own item with

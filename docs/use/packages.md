@@ -787,10 +787,9 @@ the CLI follows the run.
 - **Listings** advance with publish or promote
   ([Listing vs publish and promote](./community-packages.md#listing-vs-publish-and-promote));
   `packagePublishExternalPush` may include a `listing` hint.
-- **Codemods.** `head-and-published` codemods still commit to locked HEAD
-  without moving `published_commit`. `applyMode: 'published-only'` (today
-  `0012`) finalizes even when locked (`allowLockedPublish`); a sibling pending
-  HEAD is still promotable (`allowForce`, the owner click confirms).
+- **Codemods.** See
+  [Codemod apply and revert](../contributing/package-codemods.md#modes) for how
+  codemods update the default branch and the served revision.
 - **Narrow grants.** When a token is coarser than the job, the lock is the real
   grant ([Gmail drafts without send](../guides/locked-gmail-drafts.md)). It does
   not narrow OAuth tokens or MCP connectors; for those,

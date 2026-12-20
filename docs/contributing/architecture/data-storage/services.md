@@ -95,12 +95,12 @@ columns may be renamed in place with `ALTER TABLE ... RENAME COLUMN`.
   `saved_package_search_index_debt`) are deleted by the
   `package_dependents_delete_on_saved_package_delete` trigger (0356) in the same
   statement as any hard delete; soft-deleted packages keep them until purge. The
-  `package_grants_revoke_on_saved_package_delete` trigger (0388) soft-deletes
-  the package's `package` and `app` grants, revokes its pending `package` and
-  `app` grant invites, and bumps the org `access_epoch` in that same statement,
-  so a grant-only outside collaborator is no longer bound to the org. Grant-only
-  org binding also counts a `package` or `app` grant only while its package is
-  live in that org.
+  [`package_grants_revoke_on_saved_package_delete` trigger](../../../../packages/worker/migrations/0430-grants-package-subject.sql)
+  soft-deletes active grants on the deleted package and grants held by it,
+  revokes pending `package` and `app` grant invites for it, and bumps the owning
+  org's `access_epoch` if it revokes active grants on the package. Grant-only
+  org binding
+  [counts package or app grants only for live packages in the org](../../../../packages/worker/src/orgs/package-delete-grant-binding.node.test.ts).
 - `mcp_event_subscriptions` (0083): MCP Events webhooks with encrypted `whsec_`
   secrets, redacted from export ([MCP Events](../../../guides/mcp-events.md),
   [0059](../../decisions/0059-mcp-events-extension-behind-flag.md),

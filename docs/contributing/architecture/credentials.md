@@ -3,9 +3,8 @@
 How credentials work in Kody: what a credential is, who may use one, how a
 package asks for one, and where a value may go in a request. The decision and
 its reasons are in
-[ADR 0068](../decisions/0068-credentials-own-placement-scoped-clients.md). This
-page is the specification that record used to carry, kept current as the model
-changes. The user-facing guide is [Credentials](../../guides/credentials.md).
+[ADR 0068](../decisions/0068-credentials-own-placement-scoped-clients.md). For
+setup and examples, see the [Credentials guide](../../guides/credentials.md).
 
 ## Identity
 

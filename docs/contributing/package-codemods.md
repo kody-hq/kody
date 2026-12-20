@@ -172,8 +172,7 @@ Abandoned and failed apply runs can hold `applied` items and can be reverted
 
 Drift means default-branch HEAD differs from `published_commit`. Scan skips
 drifted packages as `skipped_drift`; dry-run and apply always work on the
-published tree and apply takes the drifted lane above. There is no per-codemod
-`applyMode` any more: every codemod uses the branch lane
+published tree. Every codemod that writes changes uses the branch lane
 ([tests](../../packages/worker/src/package-codemods/engine.published-only.node.test.ts)).
 `kody-published` remains a Kody-reserved ref
 (`repo/package-push-ref-policy.ts`).

@@ -86,8 +86,6 @@ export const explicitWebhookUrlSecretVerificationCodemod = {
 	id: explicitWebhookUrlSecretVerificationCodemodId,
 	description:
 		'Detect-only: list package.json#kody.webhooks entries that declare no verification (they keep running on the URL secret) so owners can choose to declare one.',
-	// Earlier apply runs used the published-only lane; revert of those runs
-	// must take the same lane.
 	detect: detectExplicitWebhookUrlSecretVerification,
 	transform: transformExplicitWebhookUrlSecretVerification,
 } satisfies PackageCodemod

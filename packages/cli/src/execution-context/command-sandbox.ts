@@ -214,8 +214,8 @@ export function sandboxUnavailableMessage(platform: NodeJS.Platform) {
 }
 
 /**
- * Places a sandboxed command can never read or write, on top of the
- * credential denylist: browser profiles and the Kody desktop app's data.
+ * Browser profiles and Kody desktop data: masked by default and excluded
+ * from writable mounts, like credential paths.
  */
 function sandboxPrivateDataPaths(
 	home: string = homedir(),
