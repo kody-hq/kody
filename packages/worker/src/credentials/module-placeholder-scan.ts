@@ -122,7 +122,7 @@ const vaultProviderPattern = /^\{\{secret\/([a-zA-Z0-9._-]+):/
  * skipped; anything else that opens a placeholder but does not complete one
  * is `computed`.
  */
-export function findPlaceholderMatches(text: string) {
+export function findPlaceholderMatches(text: string, includeExamples = false) {
 	const matches: Array<PlaceholderMatch> = []
 	for (const match of text.matchAll(placeholderOpenerPattern)) {
 		const opener = match[1]!
@@ -130,7 +130,7 @@ export function findPlaceholderMatches(text: string) {
 		complete.pattern.lastIndex = match.index
 		const found = complete.pattern.exec(text)
 		if (found) {
-			if (isInertExamplePlaceholder(found[0]!)) continue
+			if (!includeExamples && isInertExamplePlaceholder(found[0]!)) continue
 			matches.push({
 				kind: placeholderMatchKindByOpener[opener]!,
 				names: complete.kind ? found.slice(1) : [],
@@ -145,7 +145,19 @@ export function findPlaceholderMatches(text: string) {
 			continue
 		}
 		prosePlaceholderPattern.lastIndex = match.index
-		if (prosePlaceholderPattern.test(text)) continue
+		if (prosePlaceholderPattern.test(text)) {
+			if (includeExamples) {
+				matches.push({
+					kind: 'computed',
+					names: [],
+					scope: null,
+					provider: null,
+					start: match.index,
+					end: prosePlaceholderPattern.lastIndex,
+				})
+			}
+			continue
+		}
 		matches.push({
 			kind: 'computed',
 			names: [],

@@ -18,9 +18,14 @@ import type {
 	PackageCredentialSlotKind,
 } from '#worker/package-registry/types.ts'
 import {
+	isPlainJavaScriptModule,
+	parseModuleSource,
+} from '#worker/module-source.ts'
+import {
 	type AstNode,
 	findPlaceholderMatches,
 	forEachScannableModule,
+	listScannableModulePaths,
 	getCalleeName,
 	getNodeName,
 	type PlaceholderMatch,
@@ -203,6 +208,7 @@ type VaultPlaceholderUse = {
 }
 
 export type PackageCredentialScan = {
+	placeholderUse?: { executable: number; inert: number }
 	/** Every placeholder occurrence, by kind, slot or no slot. */
 	placeholders: Record<PlaceholderMatchKind, number>
 	references: Array<CredentialReference>
@@ -352,8 +358,12 @@ export async function scanPackageCredentials(input: {
 	slots: Record<string, PackageCredentialSlot> | undefined
 	/** Record each reference's module path and line. */
 	sites?: boolean
+	classifyPlaceholderUse?: boolean
 }): Promise<PackageCredentialScan> {
 	const scan: PackageCredentialScan = {
+		...(input.classifyPlaceholderUse && {
+			placeholderUse: { executable: 0, inert: 0 },
+		}),
 		placeholders: emptyPlaceholderCounts(),
 		references: [],
 		vaultPlacements: [],
@@ -369,17 +379,35 @@ export async function scanPackageCredentials(input: {
 	}
 	await forEachScannableModule(
 		input.files,
-		(path, parsed, constants) => {
+		async (path, parsed, constants) => {
 			if (parsed) {
+				const source = input.files[path]!
+				let comments = parsed['comments']
+				if (
+					scan.placeholderUse &&
+					isPlainJavaScriptModule(path) &&
+					findPlaceholderMatches(source, true).length > 0
+				) {
+					const fullParse = await parseModuleSource(source, { filePath: path })
+						.then((ast) => ({ ok: true as const, comments: ast.comments }))
+						.catch(() => ({ ok: false as const }))
+					if (!fullParse.ok) {
+						scan.unparsedModules += 1
+						return
+					}
+					comments = fullParse.comments
+				}
 				const nodeLine = input.sites ? moduleNodeLine(input.files[path]!) : null
 				scanParsedModule(
 					parsed,
 					constants,
 					scan,
 					nodeLine ? (node) => ({ path, line: nodeLine(node) }) : null,
+					comments,
 				)
 			} else {
 				scan.unparsedModules += 1
+				if (scan.placeholderUse) return
 				recordPlaceholders(
 					input.files[path]!,
 					() => otherPlacement('unparsed'),
@@ -391,6 +419,14 @@ export async function scanPackageCredentials(input: {
 		},
 		{ sorted: true },
 	)
+	if (scan.placeholderUse) {
+		const runtimePaths = new Set(await listScannableModulePaths(input.files))
+		for (const [path, text] of Object.entries(input.files)) {
+			if (!runtimePaths.has(path)) {
+				scan.placeholderUse.inert += findPlaceholderMatches(text, true).length
+			}
+		}
+	}
 	return scan
 }
 
@@ -444,12 +480,23 @@ function recordPlaceholders(
 	counted: Record<PlaceholderMatchKind, number> = emptyPlaceholderCounts(),
 	site?: CredentialReferenceSite,
 ) {
+	if (scan.placeholderUse) {
+		scan.placeholderUse.inert +=
+			findPlaceholderMatches(text, true).length -
+			findPlaceholderMatches(text).length
+	}
 	const skip = { ...counted }
 	for (const match of findPlaceholderMatches(text)) {
 		if (skip[match.kind] > 0) skip[match.kind] -= 1
 		else scan.placeholders[match.kind] += 1
+		const sitePlacement = placementOf(match)
+		if (scan.placeholderUse && sitePlacement.type !== 'binding') {
+			if (isVaultCredentialUsePlacement(sitePlacement))
+				scan.placeholderUse.executable += 1
+			else scan.placeholderUse.inert += 1
+		}
 		if (match.kind === 'vault') {
-			const placement = placementOf(match)
+			const placement = sitePlacement
 			scan.vaultPlacements.push(placement)
 			if (match.provider != null) {
 				scan.vaultUses.push({ provider: match.provider, placement })
@@ -463,7 +510,7 @@ function recordPlaceholders(
 					? 'integration'
 					: null
 		if (!nameKind) continue
-		const placement = withoutCredentialNames(placementOf(match), match.names)
+		const placement = withoutCredentialNames(sitePlacement, match.names)
 		for (const name of match.names) {
 			scan.references.push({
 				nameKind,
@@ -760,7 +807,18 @@ function scanParsedModule(
 	constants: ReadonlyMap<string, string>,
 	scan: PackageCredentialScan,
 	siteOf: ((node: AstNode) => CredentialReferenceSite) | null,
+	comments: unknown,
 ) {
+	if (scan.placeholderUse && Array.isArray(comments)) {
+		for (const comment of comments) {
+			if (typeof comment?.value === 'string') {
+				scan.placeholderUse.inert += findPlaceholderMatches(
+					comment.value,
+					true,
+				).length
+			}
+		}
+	}
 	const scopes = collectScopes(parsed, constants)
 	const readCount = new Map<Binding, number>()
 	// Display functions the module itself reads or calls (`fetch(status())`,

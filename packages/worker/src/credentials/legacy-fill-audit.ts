@@ -39,6 +39,29 @@ export const legacyFillSurfaces = [
 type LegacyFillPlacement = (typeof legacyFillPlacements)[number]
 export type LegacyFillMode = (typeof legacyFillModes)[number]
 
+export function legacyFillCommitSha(input: {
+	packageStamp: PackageStamp | null
+	appRevision?: { packageId: string; publishedCommit: string | null } | null
+	executedPackages?: Readonly<
+		Record<string, { packageId: string; publishedCommit: string }>
+	>
+}) {
+	const stamp = input.packageStamp
+	if (!stamp || stamp.kind === 'claimed') return null
+	const revisions = new Set<string>()
+	if (
+		input.appRevision?.packageId === stamp.packageId &&
+		input.appRevision.publishedCommit
+	) {
+		revisions.add(input.appRevision.publishedCommit)
+	}
+	for (const pkg of Object.values(input.executedPackages ?? {})) {
+		if (pkg.packageId === stamp.packageId) revisions.add(pkg.publishedCommit)
+	}
+	const [sha] = revisions
+	return revisions.size === 1 && sha && /^[a-f0-9]{40}$/i.test(sha) ? sha : null
+}
+
 export function recordLegacyFill(input: {
 	env: Env
 	orgId: string | null
@@ -50,6 +73,8 @@ export function recordLegacyFill(input: {
 	>
 	mode: LegacyFillMode
 	surface?: (typeof legacyFillSurfaces)[number]
+	commitSha?: string | null
+	workflowStep?: boolean
 	result: (typeof legacyFillResults)[number]
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
@@ -85,6 +110,12 @@ export function recordLegacyFill(input: {
 			surface,
 			mode: input.mode,
 			counts,
+			commitSha: input.commitSha ?? null,
+			runKind: input.workflowStep
+				? 'workflow-step'
+				: input.request?.credential.kind === 'execution-context-run'
+					? 'execution-context-run'
+					: surface,
 			...(skipped && { outcome: 'skipped' }),
 		},
 	}).catch((error: unknown) => {

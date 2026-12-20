@@ -521,6 +521,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
+		'adminLegacyPlaceholderFleetAudit',
+		{
+			domain: 'admin',
+			readOnly: true,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
 		'adminListedPackageCredentialUseDetail',
 		{
 			domain: 'admin',
