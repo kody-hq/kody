@@ -12,6 +12,7 @@ import {
 	packageBoundRuntimeExportNames,
 } from './package-bound-runtime-exports.ts'
 import { gatewayRunLogWarningHeaderNames } from '#worker/secrets/path-segment-encoding-warning.ts'
+import { packageSecretGetWarningSource } from './package-secret-get-warning.ts'
 import { packageSpecifierPrefix } from './package-import-resolution.ts'
 import {
 	decodePathKey,
@@ -804,13 +805,17 @@ function __kodyResolvePackageSecrets(packageId) {
 // (surfaces that mint none) the run store's factory answers with the run's
 // own identity only.
 export function __kodyCreatePackageBoundSecrets(packageId) {
+	const warn = ${packageSecretGetWarningSource};
 	const call = async (method, alias) => {
 		const normalizedAlias = __kodyNormalizeSecretAlias(alias, method);
 		const binding = __kodyPackageBindingFor(packageId);
 		if (binding != null) {
-			return method === 'get'
-				? await binding.packageSecretGet(normalizedAlias)
-				: await binding.packageSecretHas(normalizedAlias);
+			if (method === 'get') {
+				const value = await binding.packageSecretGet(normalizedAlias);
+				warn();
+				return value;
+			}
+			return await binding.packageSecretHas(normalizedAlias);
 		}
 		const secrets = __kodyResolvePackageSecrets(packageId);
 		const fn = secrets[method];

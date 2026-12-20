@@ -12,6 +12,7 @@ import {
 } from '#mcp/execute-modules/kody-runtime-utils.ts'
 import { readIntegrationRuntimeConfig } from '#mcp/capabilities/integrations/integration-runtime-config.ts'
 import { attestedPackageStampFromCaller } from '#worker/credentials/package-stamp.ts'
+import { packageSecretGetWarningSource } from '#worker/package-runtime/package-secret-get-warning.ts'
 import type { Capability } from '#mcp/capabilities/types.ts'
 import {
 	createPackageStorageHelperPrelude,
@@ -234,6 +235,7 @@ function createPackageSecretsFactoryPrelude() {
 	return `
 const __kodyPsTrim = String.prototype.trim;
 const __kodyPsApply = Reflect.apply;
+const __kodyWarnPackageSecretGet = ${packageSecretGetWarningSource};
 const __kodyPackageSecrets = (packageId) => ({
   get: async (alias) => {
     const normalizedAlias = typeof alias === 'string' ? __kodyPsApply(__kodyPsTrim, alias, []) : '';
@@ -243,6 +245,7 @@ const __kodyPackageSecrets = (packageId) => ({
     const result = await ${kodyCallDispatcherName}('packageSecretGet', {
       alias: normalizedAlias,
     });
+    __kodyWarnPackageSecretGet();
     return typeof result?.value === 'string' ? result.value : '';
   },
   has: async (alias) => {
