@@ -1,8 +1,7 @@
-import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import v8 from 'node:v8'
 import vm from 'node:vm'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	pacedD1BackupSchemaVersion,
 	pacedD1RetentionTierForDay,
@@ -14,18 +13,26 @@ import {
 	type PacedD1NightManifest,
 	type PacedD1TableManifest,
 } from '@kody-internal/shared/backup-d1-paced.ts'
-import { sha256HexOfBytes } from '@kody-internal/shared/backup-d1-paced-encode.ts'
+import {
+	parsePacedD1DataLine,
+	sha256HexOfBytes,
+} from '@kody-internal/shared/backup-d1-paced-encode.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { DrBackupS3Client } from '#worker/dr/backup-s3.ts'
 import { runD1PacedRestoreDrillTick } from '#worker/dr/d1-paced-restore-drill.ts'
-import { readLatestD1PacedRestoreDrill } from '#worker/dr/d1-paced-restore-drill-progress.ts'
+import {
+	readD1PacedRestoreDrillSources,
+	readLatestD1PacedRestoreDrill,
+} from '#worker/dr/d1-paced-restore-drill-progress.ts'
+import { applyDrillProgressMigration } from '#worker/dr/d1-paced-backup.test-support.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { consoleError } from '#worker/test-support/console-spies.ts'
 
 /**
  * Realistic-size memory harness for the weekly drill. The Nov 1 2026 drill
  * OOMed (128 MB isolate) on APP_DB; this replays a ~150 MB parts-backed full
- * base plus a delta night and asserts retained heap stays bounded by one part
- * body plus the delta's touched rows, not the table size.
+ * base plus a delta night and asserts retained heap stays bounded by one part,
+ * not the table size.
  */
 
 v8.setFlagsFromString('--expose-gc')
@@ -108,9 +115,14 @@ function expectedTip() {
 type Generated = () => Uint8Array
 
 /** S3 whose large part bodies are generated on read (never stored). */
-async function createProceduralS3() {
+async function createProceduralS3(fixture?: {
+	base: Array<string>
+	delta: Array<string>
+	expected: { count: number; checksum: string }
+}) {
 	const objects = new Map<string, Generated>()
 	const heapSamples: Array<number> = []
+	const readParts: Array<{ day: string; part: number }> = []
 	const putStatic = (key: string, text: string) => {
 		const bytes = encoder.encode(text)
 		objects.set(key, () => bytes)
@@ -180,8 +192,11 @@ async function createProceduralS3() {
 			objects.set(
 				pacedD1SealedDataPartKey(tier, sourceId, input.day, table, index),
 				() => {
-					gc()
-					heapSamples.push(process.memoryUsage().heapUsed)
+					readParts.push({ day: input.day, part: index })
+					if (!fixture) {
+						gc()
+						heapSamples.push(process.memoryUsage().heapUsed)
+					}
 					return encoder.encode(part())
 				},
 			)
@@ -216,10 +231,12 @@ async function createProceduralS3() {
 
 	const base = await putPartsNight({
 		day: baseDay,
-		parts: Array.from(
-			{ length: partCount },
-			(_, index) => () => basePartText(index),
-		),
+		parts:
+			fixture?.base.map((text) => () => text) ??
+			Array.from(
+				{ length: partCount },
+				(_, index) => () => basePartText(index),
+			),
 	})
 	const baseManifest = JSON.stringify(
 		manifestFor(baseDay, null, null, {
@@ -234,12 +251,12 @@ async function createProceduralS3() {
 		),
 		baseManifest,
 	)
-	const deltaBody = deltaText()
+	const deltaBody = fixture ? '' : deltaText()
 	const delta = await putPartsNight({
 		day: tipDay,
-		parts: [() => deltaBody],
+		parts: fixture?.delta.map((text) => () => text) ?? [() => deltaBody],
 	})
-	const expected = expectedTip()
+	const expected = fixture?.expected ?? expectedTip()
 	putStatic(
 		pacedD1SealedManifestKey(
 			pacedD1RetentionTierForDay(tipDay),
@@ -280,21 +297,52 @@ async function createProceduralS3() {
 			return { etag: '"x"' }
 		},
 	}
-	return { client, heapSamples, expected }
+	return { client, heapSamples, expected, readParts }
 }
 
-function createProgressDb() {
+function createProgressDb(queries?: Array<string>) {
 	const sqlite = new DatabaseSync(':memory:')
-	sqlite.exec(
-		readFileSync(
-			new URL(
-				'../../migrations/0237-dr-paced-restore-drill-progress.sql',
-				import.meta.url,
-			),
-			'utf8',
-		),
-	)
-	return createD1FromSqlite(sqlite)
+	applyDrillProgressMigration(sqlite)
+	return createD1FromSqlite(sqlite, { queries })
+}
+
+async function scratchCount(db: D1Database) {
+	const row = await db
+		.prepare('SELECT COUNT(*) AS count FROM dr_paced_restore_drill_keys')
+		.first<{ count: number }>()
+	return row?.count
+}
+
+function replayChecksum(base: Array<string>, delta: Array<string>) {
+	const keys = new Map<number, bigint>()
+	for (const parts of [base, delta]) {
+		for (const line of parts.join('').split('\n').filter(Boolean)) {
+			const row = parsePacedD1DataLine(line)
+			const key = row.k[0] as number
+			if (row.kind === 'D') keys.delete(key)
+			else keys.set(key, BigInt(`0x${row.h.slice(0, 16)}`))
+		}
+	}
+	let sum = 0n
+	for (const hash of keys.values()) sum += hash
+	return {
+		count: keys.size,
+		checksum: (sum & mask).toString(16).padStart(16, '0'),
+	}
+}
+
+function drillEnv(appDb: D1Database) {
+	return {
+		DR_D1_PACED_RESTORE_DRILL_ENABLED: 'true',
+		DR_BACKUP_ACCOUNT_ID: 'acct',
+		DR_BACKUP_BUCKET_NAME: 'bucket',
+		DR_BACKUP_ACCESS_KEY_ID: 'key',
+		DR_BACKUP_SECRET_ACCESS_KEY: 'secret',
+		DR_D1_PACED_SOURCES: JSON.stringify([
+			{ binding: 'APP_DB', name: 'kody', id: sourceId },
+		]),
+		APP_DB: appDb,
+	} as unknown as Env
 }
 
 test(
@@ -303,26 +351,21 @@ test(
 	async () => {
 		const { client, heapSamples, expected } = await createProceduralS3()
 		const appDb = createProgressDb()
-		const env = {
-			DR_D1_PACED_RESTORE_DRILL_ENABLED: 'true',
-			DR_BACKUP_ACCOUNT_ID: 'acct',
-			DR_BACKUP_BUCKET_NAME: 'bucket',
-			DR_BACKUP_ACCESS_KEY_ID: 'key',
-			DR_BACKUP_SECRET_ACCESS_KEY: 'secret',
-			DR_D1_PACED_SOURCES: JSON.stringify([
-				{ binding: 'APP_DB', name: 'kody', id: sourceId },
-			]),
-			APP_DB: appDb,
-		} as unknown as Env
+		const env = drillEnv(appDb)
 
 		gc()
 		const baseline = process.memoryUsage().heapUsed
-		const drill = await runD1PacedRestoreDrillTick({
-			env,
-			now: new Date(`${tipDay}T07:05:00.000Z`),
-			s3: client,
-			day: tipDay,
-		})
+		const run = () =>
+			runD1PacedRestoreDrillTick({
+				env,
+				now: new Date(`${tipDay}T07:05:00.000Z`),
+				s3: client,
+				day: tipDay,
+			})
+		let drill = await run()
+		for (let tick = 1; !drill.complete && tick < 20; tick += 1) {
+			drill = await run()
+		}
 
 		expect(drill).toMatchObject({
 			complete: true,
@@ -352,3 +395,287 @@ test(
 		})
 	},
 )
+
+test('sorted base without deltas never writes per-key scratch', async () => {
+	const queries: Array<string> = []
+	const appDb = createProgressDb(queries)
+	const base = Array.from(
+		{ length: 8 },
+		(_, part) => basePartText(part) + (part === 7 ? '\n' : ''),
+	)
+	const expected = replayChecksum(base, [])
+	const { client } = await createProceduralS3({ base, delta: [''], expected })
+	const run = () =>
+		runD1PacedRestoreDrillTick({
+			env: drillEnv(appDb),
+			now: new Date(`${tipDay}T07:05:00.000Z`),
+			s3: client,
+			day: tipDay,
+			budgetRows: 1,
+		})
+	for (let i = 0; i < base.length; i++) {
+		expect(await run()).toMatchObject({ complete: false })
+		expect(await scratchCount(appDb)).toBe(0)
+	}
+	expect(await run()).toMatchObject({ complete: true, sourcesOk: 1 })
+	expect(
+		queries.some((query) =>
+			query.startsWith('INSERT INTO dr_paced_restore_drill_keys'),
+		),
+	).toBe(false)
+})
+
+test('resumes delta and base parts after a killed tick leaves an expired lease', async () => {
+	consoleError.mockImplementation(() => {})
+	const expectedRows = [
+		[1, 3],
+		[3, 2],
+		[5, 2],
+		[6, 1],
+	] as const
+	const expected = {
+		count: expectedRows.length,
+		checksum: (
+			expectedRows.reduce(
+				(sum, [row, version]) => sum + rowHash(row, version),
+				0n,
+			) & mask
+		)
+			.toString(16)
+			.padStart(16, '0'),
+	}
+	const fixture = {
+		expected,
+		base: [
+			`${upsertLine(1, 1)}\n${upsertLine(4, 1)}\n${upsertLine(3, 1)}`,
+			`\n${upsertLine(4, 2)}\n${upsertLine(3, 2)}\n${upsertLine(6, 1)}\n${upsertLine(6, 1)}`,
+		],
+		delta: [
+			`${upsertLine(1, 2)}\nD\t[4]\n`,
+			`${upsertLine(1, 3)}\n${upsertLine(5, 2)}\n`,
+		],
+	}
+	expect(replayChecksum(fixture.base, fixture.delta)).toEqual(expected)
+	const now = new Date(`${tipDay}T07:05:00.000Z`)
+	let clock = now.getTime()
+	const appDb = createProgressDb()
+	const env = drillEnv(appDb)
+	const { client, readParts } = await createProceduralS3(fixture)
+	const readSource = async () =>
+		(await readD1PacedRestoreDrillSources(appDb, tipDay))[0]
+	const run = () =>
+		runD1PacedRestoreDrillTick({
+			env,
+			now,
+			s3: client,
+			day: tipDay,
+			budgetBytes: 1,
+			budgetRows: 1,
+			clock: () => clock,
+		})
+
+	expect(await run()).toMatchObject({ complete: false })
+	expect(await readSource()).toMatchObject({
+		activePhase: null,
+		interruptedCount: 0,
+		tableCursor: { table, night: 0, part: 1 },
+	})
+	expect(await run()).toMatchObject({ complete: false })
+	expect(await run()).toMatchObject({ complete: false })
+	expect(await readSource()).toMatchObject({
+		activePhase: null,
+		interruptedCount: 0,
+		tableCursor: { table, night: 1, part: 1, tail: upsertLine(3, 1) },
+	})
+
+	const batch = appDb.batch.bind(appDb)
+	const interrupt = vi
+		.spyOn(appDb, 'batch')
+		.mockImplementation(async (statements) => {
+			if (
+				statements.some(
+					(statement) =>
+						'query' in statement &&
+						String(statement.query).includes(
+							'INSERT INTO dr_paced_restore_drill_keys',
+						),
+				)
+			) {
+				throw new Error('interrupted before part checkpoint')
+			}
+			return batch(statements)
+		})
+	await expect(run()).rejects.toThrow('interrupted before part checkpoint')
+	interrupt.mockRestore()
+	const leaseUntil = clock + 6 * 60_000
+	await appDb
+		.prepare(
+			`UPDATE dr_paced_restore_drill_runs SET lease_token = ?, lease_until = ? WHERE day = ?`,
+		)
+		.bind('killed-tick', leaseUntil, tipDay)
+		.run()
+	expect(await readSource()).toMatchObject({
+		activePhase: 'base',
+		tableCursor: { table, part: 1 },
+	})
+	expect(await run()).toMatchObject({ skipped: true, reason: 'lease-held' })
+	expect(consoleError).not.toHaveBeenCalled()
+	clock = leaseUntil + 1
+	expect(await run()).toMatchObject({ complete: false })
+	expect(consoleError).toHaveBeenCalledWith(
+		'dr_d1_paced_restore_drill_interrupted',
+		expect.objectContaining({ table, phase: 'base' }),
+	)
+	expect(await readSource()).toMatchObject({
+		activePhase: null,
+		interruptedCount: 1,
+		tableCursor: { table, night: 2, part: 0 },
+	})
+	expect(await scratchCount(appDb)).toBe(5)
+	expect(await run()).toMatchObject({ complete: false })
+	expect(await run()).toMatchObject({ complete: false })
+	expect(await run()).toMatchObject({ complete: false })
+	expect(await readSource()).toMatchObject({
+		activePhase: null,
+		tableCursor: {
+			sum: expected.checksum.replace(/^0+/, ''),
+			count: expected.count,
+		},
+	})
+	const resumed = await run()
+	expect(resumed).toMatchObject({ complete: true, sourcesOk: 1 })
+	expect(readParts).toEqual([
+		{ day: tipDay, part: 0 },
+		{ day: tipDay, part: 1 },
+		{ day: baseDay, part: 0 },
+		{ day: baseDay, part: 1 },
+		{ day: baseDay, part: 1 },
+		{ day: baseDay, part: 0 },
+		{ day: baseDay, part: 1 },
+	])
+	expect(await scratchCount(appDb)).toBe(0)
+	const single = await runD1PacedRestoreDrillTick({
+		env: drillEnv(createProgressDb()),
+		now,
+		s3: client,
+		day: tipDay,
+	})
+	expect(resumed).toEqual(single)
+	expect(resumed.sources[0]?.tables[0]).toMatchObject({
+		manifestCount: expected.count,
+		restoredCount: expected.count,
+		ok: true,
+	})
+})
+
+test.each(['artifact error', 'deadline', 'repeated interruption'] as const)(
+	'cleans terminal scratch in bounded pages after %s',
+	async (failure) => {
+		consoleError.mockImplementation(() => {})
+		const appDb = createProgressDb()
+		const base = [`${upsertLine(1, 1)}\n`]
+		const delta = [
+			Array.from({ length: 2_001 }, (_, i) => upsertLine(i + 1, 2)).join('\n') +
+				'\n',
+		]
+		const { client } = await createProceduralS3({
+			base,
+			delta,
+			expected: replayChecksum(base, delta),
+		})
+		const early = new Date(`${tipDay}T07:05:00.000Z`)
+		const scheduled = new Date('2026-11-01T08:50:00.000Z')
+		const run = (deadline = false) =>
+			runD1PacedRestoreDrillTick({
+				env: drillEnv(appDb),
+				now: deadline ? scheduled : early,
+				day: deadline ? undefined : tipDay,
+				s3: client,
+				budgetRows: 1,
+			})
+		expect(await run()).toMatchObject({ complete: false })
+		expect(await scratchCount(appDb)).toBe(2_001)
+		if (failure === 'artifact error') {
+			await client.put(
+				pacedD1SealedDataPartKey(
+					pacedD1RetentionTierForDay(baseDay),
+					sourceId,
+					baseDay,
+					table,
+					0,
+				),
+				'corrupt',
+			)
+		} else if (failure === 'repeated interruption') {
+			await appDb
+				.prepare(
+					`UPDATE dr_paced_restore_drill_sources
+				SET active_table = ?, active_phase = 'base', last_interrupted_table = ?, interrupted_count = 1
+				WHERE day = ?`,
+				)
+				.bind(table, table, tipDay)
+				.run()
+		}
+		await expect(run(failure === 'deadline')).rejects.toThrow(
+			'paced D1 restore drill failed',
+		)
+		expect(await scratchCount(appDb)).toBe(1)
+		expect(await run()).toMatchObject({
+			skipped: true,
+			reason: 'already-finished',
+		})
+		expect(await scratchCount(appDb)).toBe(0)
+	},
+)
+
+test('reaps abandoned scratch only after the old lease expires', async () => {
+	const appDb = createProgressDb()
+	const base = [`${upsertLine(1, 1)}\n`]
+	const delta = [`${upsertLine(1, 2)}\n`]
+	const { client } = await createProceduralS3({
+		base,
+		delta,
+		expected: replayChecksum(base, delta),
+	})
+	const now = new Date(`${tipDay}T07:05:00.000Z`)
+	let clock = now.getTime()
+	const run = (day: string) =>
+		runD1PacedRestoreDrillTick({
+			env: drillEnv(appDb),
+			now,
+			day,
+			s3: client,
+			budgetRows: 1,
+			clock: () => clock,
+		})
+	expect(await run(tipDay)).toMatchObject({ complete: false })
+	expect(await scratchCount(appDb)).toBe(1)
+	clock = new Date('2026-11-08T07:05:00.000Z').getTime()
+	const leaseUntil = clock + 60_000
+	await appDb
+		.prepare(
+			'UPDATE dr_paced_restore_drill_runs SET lease_token = ?, lease_until = ? WHERE day = ?',
+		)
+		.bind('old-tick', leaseUntil, tipDay)
+		.run()
+	const nextDay = '2026-11-07'
+	await expect(run(nextDay)).rejects.toThrow('paced D1 restore drill failed')
+	expect(await scratchCount(appDb)).toBe(1)
+	clock = leaseUntil + 1
+	expect(await run(nextDay)).toMatchObject({
+		skipped: true,
+		reason: 'already-finished',
+	})
+	expect(await scratchCount(appDb)).toBe(0)
+	expect(
+		(await readD1PacedRestoreDrillSources(appDb, tipDay))[0],
+	).toMatchObject({
+		status: 'failed',
+		error: 'deadline-exceeded',
+		tableCursor: null,
+	})
+	expect(await run(tipDay)).toMatchObject({
+		skipped: true,
+		reason: 'already-finished',
+	})
+})

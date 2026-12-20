@@ -253,26 +253,34 @@ export function formatPacedD1DeleteLine(
 	return `D\t${JSON.stringify(k)}\n`
 }
 
-export function parsePacedD1DataLine(line: string): PacedD1DataLine {
+export function parsePacedD1DataLine(line: string): PacedD1DataLine
+export function parsePacedD1DataLine(
+	line: string,
+	options: { omitRow: true },
+): PacedD1DataDeleteLine | Omit<PacedD1DataUpsertLine, 'row'>
+export function parsePacedD1DataLine(
+	line: string,
+	options?: { omitRow: true },
+): PacedD1DataLine | Omit<PacedD1DataUpsertLine, 'row'> {
 	if (line.startsWith('D\t')) {
 		const k = JSON.parse(line.slice(2)) as Array<PacedD1EncodedCell>
 		if (!Array.isArray(k)) throw new Error('invalid paced D1 delete line')
 		return { kind: 'D', k }
 	}
 	if (!line.startsWith('U\t')) throw new Error('invalid paced D1 data line')
-	const rest = line.slice(2)
-	const firstTab = rest.indexOf('\t')
-	const secondTab = rest.indexOf('\t', firstTab + 1)
+	const firstTab = line.indexOf('\t', 2)
+	const secondTab = line.indexOf('\t', firstTab + 1)
 	if (firstTab < 0 || secondTab < 0) {
 		throw new Error('invalid paced D1 upsert line')
 	}
-	const h = rest.slice(0, firstTab)
+	const h = line.slice(2, firstTab)
 	const k = JSON.parse(
-		rest.slice(firstTab + 1, secondTab),
+		line.slice(firstTab + 1, secondTab),
 	) as Array<PacedD1EncodedCell>
-	const row = rest.slice(secondTab + 1)
 	if (!Array.isArray(k)) throw new Error('invalid paced D1 upsert key')
-	return { kind: 'U', h, k, row }
+	return options?.omitRow
+		? { kind: 'U', h, k }
+		: { kind: 'U', h, k, row: line.slice(secondTab + 1) }
 }
 
 export async function sha256HexOfBytes(bytes: Uint8Array): Promise<string> {
