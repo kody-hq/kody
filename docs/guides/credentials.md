@@ -57,14 +57,11 @@ need key or add a matching `provider` to the need.
   app Use access; they pick their Key at consent before the app runs.
 
 Use the resulting client with `api.fetch(url)` on an approved HTTPS host.
-Executor needs declared this way already have a `need:<key>` scope; no
-`kody.app.visitorNeeds` entry is needed.
 
 **Direct run vs. app:** For the same executor need, a direct package run uses
 `credential("personal-api")`. In an app that call fails with
-`credential_denied`; use `credential.visitor("personal-api")`. The
-[visitor resolver](../../packages/worker/src/credentials/credential-client.ts)
-uses only the visitor's grant, not the publisher's Key.
+`credential_denied`; use `credential.visitor("personal-api")`. See
+[app supplier and consent rules](#choose-who-supplies-a-package-credential).
 
 ## The kinds
 
@@ -306,12 +303,13 @@ running as that person, except for personal MCP servers. See the
 and
 [resolver](../../packages/worker/src/credentials/resolve-declared-credential-need.ts).
 
-For setup, start with the [app recipes](#app-credential-recipes). App executor
-selection uses only the visitor's grant mapping and rechecks Use on each call.
-An absent grant mapping returns `credential_unbound`. Executor needs are
-required by default; direct runs without a required credential fail before
-execution with `credential_required`. Only executor slots accept
-`required: false`.
+For setup, start with the [app recipes](#app-credential-recipes).
+[App executor selection](../../packages/worker/src/credentials/credential-client-suppliers.node.test.ts)
+uses the visitor's grant mapping, not the publisher's Key, and checks for a live
+grant when using an already-open client. An absent grant mapping returns
+`credential_unbound`. Executor needs are required by default; direct runs
+without a required credential fail before execution with `credential_required`.
+Only executor slots accept `required: false`.
 
 Use `kody.app.visitorNeeds` for capability needs; a credential entry may alias
 an executor need, never a publisher need. Executor needs already get the consent

@@ -44,10 +44,10 @@ setup, see [Subscriptions and events](./package-subscriptions.md).
 
 The
 [dispatcher](../../packages/worker/src/package-invocations/admin-package-subscriptions.ts)
-reads site-admin roles at dispatch, across orgs. It runs only active enablements
-in scope, as their enabler, with live org and package access. Non-admin
-declarations are inert. Consent and D1 replica topics also include configured
-`FIRST_PARTY_ORG_IDS`. Enable only reviewed code.
+checks the enabler's site-admin role at dispatch across orgs. Consent and D1
+replica topics also include active enablers in configured `FIRST_PARTY_ORG_IDS`,
+whether or not they hold the site-admin role. Runs use the enabler's live org
+and package access. Enable only reviewed code.
 
 ## `email.system-message.received` (admins)
 
@@ -627,11 +627,10 @@ type UserEmailOutboundPausedEvent = {
 
 An hourly check alerts at 50 MCP token rejections or capability denials in the
 last 60 minutes, with a six-hour cooldown. Use `insights_url` and audit rows for
-triage. The topic sends metadata only: counts, reason labels, and aggregates
-computed from hashed sources and accounts. It never sends the hashes themselves,
-identities, client IDs, emails, request data, or capability names, and gives no
-authority to suspend an account. Best-effort; no Queue or DLQ.
-[Payload builder](../../packages/worker/src/app/auth-denial-subscription-event.ts).
+triage. The
+[event payload](../../packages/worker/src/app/auth-denial-alerts.node.test.ts)
+includes counts and reason labels, not individual audit rows or source, account,
+or client identifiers. Best-effort; no Queue or DLQ.
 
 ```ts
 type AuthDenialBurstEvent = {
@@ -674,8 +673,10 @@ An hourly check alerts at 50 failed password logins in the last 60 minutes. It
 has its own six-hour cooldown and no suppression based on denial reasons. It
 sends the same base fields as `auth.denial.burst`, plus `distinct_sources`,
 `distinct_accounts`, `max_source_count`, and `top3_source_share`. It uses the
-same source-bucket rules and sends no identities, hash values, client IDs,
-emails, or request data. Best-effort; no Queue or DLQ.
+same source-bucket rules. The
+[payload test](../../packages/worker/src/app/auth-denial-alerts.node.test.ts)
+checks the exact fields: it sends aggregate counts, not individual login records
+or identifiers. Best-effort; no Queue or DLQ.
 
 ## `d1.replica_reads.alert` (admins)
 

@@ -490,15 +490,19 @@ For `env`, use assignments, `-i` or `-u`. Other options such as `-S` and `-C`
 are refused. Keep scripts loaded through other wrappers, inline code or custom
 interpreters outside writable folders.
 
-A read-only folder inside a writable folder stays protected even if someone
-deletes it before the run. Linux refuses the run if it cannot mount a protected
-path read-only. It also hides host runtime sockets under `/run`, `/var/run` and
-`XDG_RUNTIME_DIR`.
+A
+[nested read-only restriction](../../packages/cli/test/command-sandbox.test.ts)
+still applies if its path is missing before launch. On Linux, the
+[sandbox setup](../../packages/cli/src/execution-context/command-sandbox.ts)
+refuses missing or symlinked protected paths inside writable folders and masks
+host runtime directories: `/run` and any existing absolute `/var/run` or
+`XDG_RUNTIME_DIR` targets outside it.
 
 - `network`: `"none"` (default), `"all"`, or host names (`"*.example.com"` for
   subdomains, `"host:8443"` for a port other than 80 and 443). Host names go
-  through a proxy in the daemon that never connects to private or local
-  addresses. Host names are macOS only; on Linux use `"none"` or `"all"`.
+  through a daemon proxy that
+  [rejects resolutions containing non-public addresses](../../packages/cli/src/execution-context/sandbox-proxy.ts).
+  Host names are macOS only; on Linux use `"none"` or `"all"`.
 - `localhost`: allow local servers on macOS. Linux ignores this setting. With
   network off it uses a private loopback. With all network access it shares host
   loopback.

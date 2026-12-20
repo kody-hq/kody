@@ -112,9 +112,10 @@ starter per topic; poll a `dispatched` publish to completion first.
 
 ## Package-emitted topics (`@scope/...`)
 
-A package can emit its own topics. By default only subscriptions in the same org
-are considered. To subscribe from another org, set `sourceOrg` to the source
-org's slug, without the `@`. It must match the scope of the topic:
+A package can emit its own topics. With no `sourceOrg`, the
+[dispatcher stays in the emitting org](../../packages/worker/src/package-invocations/cross-org-package-subscriptions.node.test.ts).
+To subscribe from another org, set `sourceOrg` to the source org's slug, without
+the `@`. It must match the scope of the topic:
 
 ```json
 {
@@ -132,10 +133,11 @@ org's slug, without the `@`. It must match the scope of the topic:
 Turn on the subscription in the destination org with `enablementEnable`. The
 handler runs as the person who enabled it, only while that person has access to
 run the package in the destination org and is a current member of the source
-org. Membership is checked for each delivery, including retries. The emitter and
-the subscription runner can be different people. A scoped topic without
-`sourceOrg` does not opt into cross-org delivery. Built-in platform topics do
-not use `sourceOrg`.
+org. The
+[cross-org dispatch tests](../../packages/worker/src/package-invocations/cross-org-package-subscriptions.node.test.ts)
+cover rechecking membership at delivery and on retry. The emitter and the
+subscription runner can be different people. Built-in platform topics do not use
+`sourceOrg`.
 
 Cross-org events do not wait in an offline execution context's queue. They still
 follow the configured routing and fallbacks; if no target can take the run now,
@@ -595,9 +597,10 @@ failures retry with the same delivery keys. After five failed attempts for one
 follow, Kody logs the failure and advances that window so later pushes can reach
 other subscribers. Failed handlers never create a Recent update.
 
-Package follows also need `package:read` on the package; repo follows need
-org-wide `package:read` in the owner org (package grants and preset names do not
-count). Disallowed pushes are skipped and the follow stays active for
+For push delivery, the
+[access check](../../packages/worker/src/follow/access.ts) requires
+`package:read` on the package or org-wide `package:read` in the repo's owner
+org. Disallowed pushes are skipped and the follow stays active for
 `follow.published`. Owners cannot disable push follows.
 
 ```ts

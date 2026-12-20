@@ -45,10 +45,13 @@ and `search({ entity })` calls keep resolving.
 
 Frontmatter `audience: agents` marks a playbook the connected agent follows step
 by step (the page shows an "Agent playbook" label); omit it for ordinary
-documentation. Frontmatter `adminOnly: true` plus a `docsNav` section with
-`adminOnly: true` hides the page from the public website, sitemap, `llms.txt`,
-and `guide:{id}` search; signed-in admins see the Admin sidebar and can search
-those pages. Non-admins get the same not-found response as a missing slug.
+documentation. For an admin guide, set `adminOnly: true` in frontmatter and
+place it in an admin-only `docsNav` section.
+[Website access tests](../../packages/worker/src/app/handlers/docs.node.test.ts)
+cover anonymous requests returning 404 and public indexes omitting the guide.
+The
+[guide search test](../../packages/worker/src/mcp/tools/search-entity-plugins/guide.node.test.ts)
+covers hiding it from search unless admin guides are enabled for that search.
 
 | Section            | Files                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
