@@ -1,7 +1,7 @@
 // soft-delete-read-filter: opt-out (account exports inventory retained sources)
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 
-export const transferArtifactPublicationCacheTtlMs = 15_000
+const transferArtifactPublicationCacheTtlMs = 15_000
 
 const transferArtifactPublicationCache = new PromiseLruCache<
 	string | undefined
