@@ -9,12 +9,10 @@ import {
 import {
 	legacyFillModes,
 	legacyFillPlacements,
+	legacyFillResults,
 	legacyFillSurfaces,
 } from '#worker/credentials/legacy-fill-audit.ts'
-import {
-	auditDatabaseFromEnvOrThrow,
-	orgAuditEventResults,
-} from '#worker/orgs/org-audit.ts'
+import { auditDatabaseFromEnvOrThrow } from '#worker/orgs/org-audit.ts'
 import {
 	adminCapabilityAccess,
 	auditAdminCapabilityInvocation,
@@ -25,7 +23,7 @@ const usageRow = z.object({
 	placement: z.enum(legacyFillPlacements),
 	surface: z.enum(legacyFillSurfaces),
 	mode: z.enum(legacyFillModes),
-	result: z.enum(orgAuditEventResults),
+	result: z.enum(legacyFillResults),
 	count: z.int().nonnegative(),
 })
 const inputSchema = z.object({
@@ -81,11 +79,13 @@ export const adminLegacyCredentialUsageCapability = defineDomainCapability(
 								`SELECT site.key AS placement,
 							json_extract(details_json, '$.surface') AS surface,
 							json_extract(details_json, '$.mode') AS mode,
-							result, sum(site.value) AS count
+							CASE WHEN json_extract(details_json, '$.outcome') = 'skipped'
+								THEN 'skipped' ELSE result END AS result,
+							sum(site.value) AS count
 						FROM org_audit_events, json_each(details_json, '$.counts') AS site
 						WHERE action = 'credential.legacy_fill' AND created_at >= ? AND created_at < ?
 							${orgClause}${packageClause}
-						GROUP BY placement, surface, mode, result
+						GROUP BY 1, 2, 3, 4
 						ORDER BY placement, surface, mode, result`,
 							)
 							.bind(from.toISOString(), to.toISOString(), ...filters)
@@ -97,19 +97,19 @@ export const adminLegacyCredentialUsageCapability = defineDomainCapability(
 							AND (${webhookLegacyHmacIdSql}) IS NULL${settingsFilter}`,
 						)
 							.bind(...filters)
-							.first<number>('count'),
+							.first<{ count: number }>(),
 						ctx.env.APP_DB.prepare(
 							`SELECT count(*) AS count FROM secret_provider_bindings
 						WHERE deleted_at IS NULL AND door_credential_id IS NULL${settingsFilter}`,
 						)
 							.bind(...filters)
-							.first<number>('count'),
+							.first<{ count: number }>(),
 					])
 					return {
 						fills: rows.results,
 						nameStoredSettings: {
-							webhookEndpoints: webhooks ?? 0,
-							providerBindings: providers ?? 0,
+							webhookEndpoints: webhooks?.count ?? 0,
+							providerBindings: providers?.count ?? 0,
 						},
 					}
 				},

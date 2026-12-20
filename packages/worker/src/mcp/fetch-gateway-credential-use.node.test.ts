@@ -12,7 +12,9 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import { bumpUsableCredentialsGeneration } from '#worker/credentials/credential-candidates.ts'
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
+import * as stampPresence from '#worker/credentials/credential-stamp-presence.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import {
 	buildWriteCredentialMappingStatement,
@@ -426,6 +428,7 @@ async function setupDeclaredPackage(input: {
 	username: string
 	packageName: string
 	auditDb?: D1Database
+	local?: boolean
 }) {
 	const db = await createOrgDb()
 	const ownerStableId = testStableUserIdFromEmail(
@@ -479,28 +482,36 @@ async function setupDeclaredPackage(input: {
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 		SENTRY_ENVIRONMENT: input.auditDb ? 'local' : 'test',
 	} as unknown as Env
-	const expandAsPackage = async (url: string, init: RequestInit = {}) => {
+	const expandAsPackage = async (
+		url: string,
+		init: RequestInit = {},
+		onFill?: (values: ReadonlyArray<string>) => void,
+	) => {
 		const auditWrites: Array<Promise<unknown>> = []
 		try {
-			const { request: expanded, bodyFillDone } =
-				await expandSecretPlaceholders({
-					request: new Request(url, init),
-					props: {
-						baseUrl: 'https://example.com',
-						userId: ownerId,
-						email: null,
-						request: ownerRequest,
-						storageContext: {
-							sessionId: null,
-							appId: packageId,
-							packageId,
-							storageId: packageId,
-						},
-						grantedSecretAuthorityPackageIds: [packageId],
+			const {
+				request: expanded,
+				bodyFillDone,
+				substitutedValues,
+			} = await expandSecretPlaceholders({
+				request: new Request(url, init),
+				props: {
+					baseUrl: 'https://example.com',
+					userId: ownerId,
+					email: null,
+					request: ownerRequest,
+					storageContext: {
+						sessionId: null,
+						appId: packageId,
+						packageId: input.local ? null : packageId,
+						storageId: packageId,
 					},
-					env,
-					waitUntil: (promise) => auditWrites.push(promise),
-				})
+					grantedSecretAuthorityPackageIds: [packageId],
+					claimedPackageId: input.local ? packageId : null,
+				},
+				env,
+				waitUntil: (promise) => auditWrites.push(promise),
+			})
 			// Body placeholders resolve while the body streams. Drain a clone so
 			// placement / host-denial errors surface here while the returned
 			// Request still has a readable body for assertions.
@@ -516,6 +527,7 @@ async function setupDeclaredPackage(input: {
 			} else {
 				await bodyFillDone
 			}
+			onFill?.(substitutedValues)
 			return expanded
 		} finally {
 			await Promise.all(auditWrites)
@@ -523,6 +535,169 @@ async function setupDeclaredPackage(input: {
 	}
 	return { expandAsPackage, env, db, ownerId, packageId, now }
 }
+
+test.each(['package', 'local'] as const)(
+	'%s: quoted and missing body placeholders stay literal while declared credentials fill',
+	async (surface) => {
+		vi.spyOn(stampPresence, 'packageCarriesCredentialStamp').mockResolvedValue(
+			true,
+		)
+		const key = (name: string) => ({
+			key: name,
+			kind: 'secret' as const,
+			provider: name,
+			description: 'Test API key.',
+			multiple: false,
+		})
+		mockPackageManifest('@ownera/requests', {
+			apiKey: key('apiKey'),
+			missingKey: key('missingKey'),
+		})
+		vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue([
+			key('apiKey'),
+			key('missingKey'),
+		])
+		vi.spyOn(
+			needsClosure,
+			'recomputeCredentialNeedsForEnforcementRetry',
+		).mockResolvedValue([key('apiKey'), key('missingKey')])
+		const auditDb = createAuditTestDb()
+		const { expandAsPackage, env, db, ownerId, packageId } =
+			await setupDeclaredPackage({
+				username: 'ownera',
+				packageName: '@ownera/requests',
+				auditDb,
+				local: surface === 'local',
+			})
+		const saveKey = async (name: string) => {
+			await secretService.saveSecret({
+				env,
+				userId: ownerId,
+				scope: 'user',
+				storageContext: null,
+				name,
+				value: 'test-value',
+				audit: null,
+				placementOnInsert: { headers: true, body: true },
+			})
+			await db
+				.prepare('UPDATE secret_entries SET allowed_hosts = ? WHERE name = ?')
+				.bind('["api.example.com"]', name)
+				.run()
+		}
+		await saveKey('apiKey')
+		await saveKey('notDeclared')
+		const pieces = [
+			'{"title":"Document credentials","body":"Example {{sec',
+			String.raw`ret:notDeclared}} {{secret-basic:username=reader,password=writer}} {{integration-token:connection}} {{secret/vault:item-1}} \u007b\u007bsecret:quoted\u007d\u007d %7B%7Bsecret%3Aencoded%7D%7D {{secret:missingKey}}"}`,
+		]
+		const encoder = new TextEncoder()
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				for (const piece of pieces) controller.enqueue(encoder.encode(piece))
+				controller.close()
+			},
+		})
+		const url = 'https://api.example.com/v1/requests'
+		const sent = await expandAsPackage(url, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body,
+			duplex: 'half',
+		} as RequestInit)
+		expect(new Uint8Array(await sent.arrayBuffer())).toEqual(
+			encoder.encode(pieces.join('')),
+		)
+		for (const [contentType, body] of [
+			[
+				'application/x-www-form-urlencoded',
+				'example=%7B%7Bsecret%3AnotDeclared%7D%7D',
+			],
+			[
+				'multipart/form-data; boundary=test-boundary',
+				'--test-boundary\r\nContent-Disposition: form-data; name="body"\r\n\r\n{{secret:notDeclared}}\r\n--test-boundary--\r\n',
+			],
+		]) {
+			const sent = await expandAsPackage(url, {
+				method: 'POST',
+				headers: { 'content-type': contentType! },
+				body,
+			})
+			expect(await sent.text()).toBe(body)
+		}
+
+		const mixed = await expandAsPackage(url, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: '{"token":"{{secret:apiKey}}","quoted":"{{secret:notDeclared}}"}',
+		})
+		expect(await mixed.text()).toBe(
+			'{"token":"test-value","quoted":"{{secret:notDeclared}}"}',
+		)
+		const incompleteBasic =
+			'{{secret-basic:username=apiKey,password=missingKey}}'
+		const basic = await expandAsPackage(
+			url,
+			{ method: 'POST', body: incompleteBasic },
+			(values) => expect(values).toEqual([]),
+		)
+		expect(await basic.text()).toBe(incompleteBasic)
+
+		for (const [strictUrl, headers] of [
+			[url, { 'x-key': '{{secret:notDeclared}}' }],
+			[`${url}/{{secret:notDeclared}}`, undefined],
+			[`${url}?key={{secret:notDeclared}}`, undefined],
+		] as const) {
+			await expect(
+				expandAsPackage(strictUrl, { headers }),
+			).rejects.toMatchObject({
+				code: 'credential_need_undeclared',
+			})
+		}
+		const usage = await auditDb
+			.prepare(
+				`SELECT result, details_json FROM org_audit_events
+		  WHERE action = 'credential.legacy_fill' AND resource_id = ?`,
+			)
+			.bind(packageId)
+			.all<{ result: string; details_json: string }>()
+		expect(
+			usage.results.map((row) => ({
+				result: row.result,
+				details: JSON.parse(row.details_json),
+			})),
+		).toEqual(
+			expect.arrayContaining([
+				{
+					result: 'denied',
+					details: {
+						surface,
+						mode: 'unknown',
+						counts: { body: 1 },
+						outcome: 'skipped',
+					},
+				},
+				{
+					result: 'denied',
+					details: {
+						surface,
+						mode: 'name',
+						counts: { body: 1 },
+						outcome: 'skipped',
+					},
+				},
+			]),
+		)
+		expect(usage.results).toContainEqual({
+			result: 'success',
+			details_json: JSON.stringify({
+				surface,
+				mode: 'name',
+				counts: { body: 1 },
+			}),
+		})
+	},
+)
 
 test.each(['user', 'package'] as const)(
 	'legacy %s references use the mapped ID after rename and never fall back after an explicit clear',
@@ -639,6 +814,27 @@ test.each(['user', 'package'] as const)(
 				details: { surface: 'package', mode: 'need', counts: { header: 1 } },
 			})),
 		)
+		await setMapping([row!.id])
+		await db
+			.prepare('UPDATE secret_entries SET expires_at = ? WHERE id = ?')
+			.bind('2000-01-01T00:00:00.000Z', row!.id)
+			.run()
+		bumpUsableCredentialsGeneration(db)
+		const placeholder =
+			scope === 'package'
+				? '{{secret:resend|scope=package}}'
+				: '{{secret:resend}}'
+		const expandBody = () =>
+			expandAsPackage('https://api.resend.com/emails', {
+				method: 'POST',
+				body: placeholder,
+			})
+		expect(await (await expandBody()).text()).toBe(placeholder)
+		await expect(expand()).rejects.toThrow(/requires one available Key mapping/)
+		await setMapping(['stale-id'])
+		await expect(expandBody()).rejects.toThrow(
+			/requires one available Key mapping/,
+		)
 	},
 )
 
@@ -696,6 +892,22 @@ test('leak: a declared package fills its credentials anywhere on an allowed host
 		body: 'grant_type=x&access_token={{integration-token:GOOGLE}}',
 	})
 	expect(await body.text()).toBe('grant_type=x&access_token=google-access')
+	vi.mocked(integrationService.getJoinedIntegration).mockResolvedValueOnce(null)
+	const missingBody = 'token={{integration-token:GOOGLE}}'
+	expect(
+		await (
+			await expandAsPackage('https://api.resend.com/oauth/token', {
+				method: 'POST',
+				body: missingBody,
+			})
+		).text(),
+	).toBe(missingBody)
+	vi.mocked(integrationService.getJoinedIntegration).mockResolvedValueOnce(null)
+	await expect(
+		expandAsPackage('https://api.resend.com/oauth/token', {
+			headers: { Authorization: 'Bearer {{integration-token:GOOGLE}}' },
+		}),
+	).rejects.toThrow(/does not have a stored access token/)
 	resolveSpy.mockClear()
 	tokenSpy.mockClear()
 

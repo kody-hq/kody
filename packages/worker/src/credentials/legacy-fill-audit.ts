@@ -1,12 +1,16 @@
 import { waitUntil } from 'cloudflare:workers'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
-import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
+import {
+	logOrgAuditEvent,
+	orgAuditEventResults,
+} from '#worker/orgs/org-audit.ts'
 import type { CredentialFillSite } from './fill-placement.ts'
 import type { PackageStamp } from './package-stamp.ts'
 import { reportOrgAuditWriteFailure } from './report-org-audit-write-failure.ts'
 
 const legacyFillAuditAction = 'credential.legacy_fill'
+export const legacyFillResults = [...orgAuditEventResults, 'skipped'] as const
 export const legacyFillPlacements = [
 	'header',
 	'query',
@@ -46,7 +50,7 @@ export function recordLegacyFill(input: {
 	>
 	mode: LegacyFillMode
 	surface?: (typeof legacyFillSurfaces)[number]
-	result: 'success' | 'failure' | 'denied'
+	result: (typeof legacyFillResults)[number]
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const { orgId } = input
@@ -67,12 +71,22 @@ export function recordLegacyFill(input: {
 					: input.packageStamp
 						? 'package'
 						: 'execute')
-	const event = { orgId, action: legacyFillAuditAction, result: input.result }
+	const skipped = input.result === 'skipped'
+	const event = {
+		orgId,
+		action: legacyFillAuditAction,
+		result: input.result === 'skipped' ? ('denied' as const) : input.result,
+	}
 	const work = logOrgAuditEvent({
 		...event,
 		db,
 		resourceId: input.packageStamp?.packageId ?? null,
-		details: { surface, mode: input.mode, counts },
+		details: {
+			surface,
+			mode: input.mode,
+			counts,
+			...(skipped && { outcome: 'skipped' }),
+		},
 	}).catch((error: unknown) => {
 		reportOrgAuditWriteFailure(
 			'Failed to record legacy credential placement:',

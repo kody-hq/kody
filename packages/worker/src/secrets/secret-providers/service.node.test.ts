@@ -25,6 +25,7 @@ import {
 	createMissingProviderDoorSecretMessage,
 	createProviderNoWebsitesMessage,
 	createProviderPackageNotGrantedMessage,
+	SecretProviderUnavailableError,
 } from './errors.ts'
 import {
 	bindSecretProvider,
@@ -319,6 +320,9 @@ test('provider resolve grants, hosts, cache, owner execute, share owner binding,
 	await expect(h.resolve()).rejects.toThrow(
 		createMissingProviderDoorSecretMessage({ providerId, doorSecretName }),
 	)
+	await expect(
+		h.resolve({ ref: 'op://Vault/Item/password' }),
+	).rejects.toBeInstanceOf(SecretProviderUnavailableError)
 })
 
 test('a provider does not receive a door Key with an unsupported inject', async () => {

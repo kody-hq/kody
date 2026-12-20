@@ -417,6 +417,7 @@ export async function assertCredentialUsesDeclared(input: {
 	orgId: string
 	packageId: string | null
 	references: ReadonlyArray<CredentialNeedReference>
+	onUndeclared?: (reference: CredentialNeedReference) => void
 }): Promise<ReadonlyMap<string, CredentialNeed>> {
 	const declared = new Map<string, CredentialNeed>()
 	if (!input.packageId || input.references.length === 0) return declared
@@ -444,6 +445,12 @@ export async function assertCredentialUsesDeclared(input: {
 	const missing = references.filter((reference) => !record(reference, stored))
 	if (missing.length === 0) return declared
 	const fresh = await enforced.dependencyRetry()
+	if (input.onUndeclared) {
+		for (const reference of missing) {
+			if (!record(reference, fresh)) input.onUndeclared(reference)
+		}
+		return declared
+	}
 	const undeclared = missing.find((reference) => !record(reference, fresh))
 	if (undeclared) {
 		const approvalUrl = await pendingCredentialApprovalUrl({
