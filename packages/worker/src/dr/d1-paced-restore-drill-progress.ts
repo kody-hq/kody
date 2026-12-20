@@ -4,6 +4,7 @@ import {
 } from '@kody-internal/shared/state-machine.ts'
 import type { D1PacedRestoreDrillSourceStatus } from './d1-paced-restore-drill-source-state.ts'
 import type { PacedRestoreDrillCheckpoint } from '@kody-internal/shared/backup-d1-paced-drill-alert.ts'
+import type { PacedD1EncodedCell } from '@kody-internal/shared/backup-d1-paced-encode.ts'
 import {
 	d1PacedRestoreDrillRunState,
 	type D1PacedRestoreDrillRunStatus,
@@ -25,6 +26,10 @@ export type D1PacedRestoreDrillTableCursor = {
 	tail: string
 	sum: string
 	count: number
+	lastKey: Array<PacedD1EncodedCell> | null
+	hasDeltas: boolean
+	hasExceptions: boolean
+	reconciled: boolean
 }
 
 export type D1PacedRestoreDrillRunRow = {
@@ -334,7 +339,7 @@ export async function checkpointD1PacedRestoreDrillPart(
 	input: DrillTableLease & {
 		cursor: D1PacedRestoreDrillTableCursor
 		nowIso: string
-		continuePhase?: 'deltas' | 'base' | 'checksum'
+		continuePhase?: 'deltas' | 'base' | 'reconcile' | 'checksum'
 		keys?: { kind: 'delta' | 'base'; batches: Array<string> }
 		drainPage?: boolean
 	},
@@ -352,7 +357,8 @@ export async function checkpointD1PacedRestoreDrillPart(
 			FROM json_each(?) WHERE ${guard}
 			ON CONFLICT (day, database_id, table_name, key) DO UPDATE
 			SET hash = excluded.hash
-			WHERE dr_paced_restore_drill_keys.kind = excluded.kind`,
+			WHERE dr_paced_restore_drill_keys.kind = excluded.kind
+			  AND dr_paced_restore_drill_keys.hash IS NOT excluded.hash`,
 			)
 			.bind(day, databaseId, cursor.table, input.keys!.kind, batch, day, token),
 	)
@@ -404,6 +410,30 @@ export async function checkpointD1PacedRestoreDrillPart(
 
 const d1PacedRestoreDrillChecksumPage = 2_000
 
+export async function readD1PacedRestoreDrillKeyMatches(
+	db: D1Database,
+	input: DrillTableLease & {
+		table: string
+		kind: 'delta' | 'base'
+		batches: Array<string>
+	},
+) {
+	const matches = new Set<string>()
+	for (const batch of input.batches) {
+		const result = await db
+			.prepare(
+				`SELECT k.key FROM json_each(?) AS candidate
+				CROSS JOIN dr_paced_restore_drill_keys AS k
+				WHERE k.day = ? AND k.database_id = ? AND k.table_name = ?
+				  AND k.key = candidate.value AND k.kind = ?`,
+			)
+			.bind(batch, input.day, input.databaseId, input.table, input.kind)
+			.all<{ key: string }>()
+		for (const { key } of result.results) matches.add(key)
+	}
+	return matches
+}
+
 export async function readD1PacedRestoreDrillChecksumPage(
 	db: D1Database,
 	input: DrillTableLease & { table: string },
@@ -426,21 +456,56 @@ export async function readD1PacedRestoreDrillChecksumPage(
 
 export async function pruneD1PacedRestoreDrillKeys(
 	db: D1Database,
-	day: string,
+	input: { day: string; expiredBefore: string; nowMs: number; nowIso: string },
 ) {
-	await db
-		.prepare(
-			`DELETE FROM dr_paced_restore_drill_keys WHERE (day, database_id, table_name, key) IN (
-			SELECT day, database_id, table_name, key FROM dr_paced_restore_drill_keys
-			WHERE day < ? AND EXISTS (
-				SELECT 1 FROM dr_paced_restore_drill_runs AS r
-				WHERE r.day = dr_paced_restore_drill_keys.day AND r.status <> 'running'
+	const abandonedDay = `SELECT day FROM dr_paced_restore_drill_runs
+		WHERE day < ? AND status = 'running'
+		  AND (lease_until IS NULL OR lease_until < ?)
+		ORDER BY day LIMIT 1`
+	await db.batch([
+		db
+			.prepare(
+				`UPDATE dr_paced_restore_drill_sources
+			SET status = 'failed', error = 'deadline-exceeded', finished_at = ?,
+				updated_at = ?, table_cursor = NULL, active_table = NULL, active_phase = NULL
+			WHERE day = (${abandonedDay}) AND status IN ('pending', 'running')`,
 			)
-			ORDER BY day, database_id, table_name, key LIMIT ?
-		)`,
-		)
-		.bind(day, d1PacedRestoreDrillChecksumPage)
-		.run()
+			.bind(input.nowIso, input.nowIso, input.expiredBefore, input.nowMs),
+		db
+			.prepare(
+				`UPDATE dr_paced_restore_drill_runs
+			SET status = 'failed', error = 'deadline-exceeded', finished_at = ?,
+				updated_at = ?, lease_token = NULL, lease_until = NULL
+			WHERE day = (${abandonedDay})`,
+			)
+			.bind(input.nowIso, input.nowIso, input.expiredBefore, input.nowMs),
+		db
+			.prepare(
+				`DELETE FROM dr_paced_restore_drill_keys WHERE (day, database_id, table_name, key) IN (
+				WITH sources AS (
+					SELECT s.day, s.database_id,
+						CASE WHEN r.status = 'running' AND s.status = 'running'
+							THEN json_extract(s.table_cursor, '$.table') END AS active
+					FROM dr_paced_restore_drill_sources AS s
+					JOIN dr_paced_restore_drill_runs AS r ON r.day = s.day
+					WHERE s.day <= ?
+				)
+				SELECT k.day, k.database_id, k.table_name, k.key
+				FROM sources AS s CROSS JOIN dr_paced_restore_drill_keys AS k
+				WHERE k.day = s.day AND k.database_id = s.database_id AND s.active IS NULL
+				UNION ALL
+				SELECT k.day, k.database_id, k.table_name, k.key
+				FROM sources AS s CROSS JOIN dr_paced_restore_drill_keys AS k
+				WHERE k.day = s.day AND k.database_id = s.database_id AND k.table_name < s.active
+				UNION ALL
+				SELECT k.day, k.database_id, k.table_name, k.key
+				FROM sources AS s CROSS JOIN dr_paced_restore_drill_keys AS k
+				WHERE k.day = s.day AND k.database_id = s.database_id AND k.table_name > s.active
+				LIMIT ?
+			)`,
+			)
+			.bind(input.day, d1PacedRestoreDrillChecksumPage),
+	])
 }
 
 export async function clearD1PacedRestoreDrillSourceActive(

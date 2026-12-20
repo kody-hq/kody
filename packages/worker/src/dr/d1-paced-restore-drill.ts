@@ -11,8 +11,10 @@ import {
 	type PacedRestoreDrillFailureKind,
 } from '@kody-internal/shared/backup-d1-paced-drill-alert.ts'
 import {
+	comparePacedD1Key,
 	pacedD1ArtifactKey,
 	parsePacedD1DataLine,
+	type PacedD1EncodedCell,
 } from '@kody-internal/shared/backup-d1-paced-encode.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { quoteSqlIdentifier } from '@kody-internal/shared/sql-literals.ts'
@@ -47,6 +49,7 @@ import {
 	finishD1PacedRestoreDrillSource,
 	pruneD1PacedRestoreDrillKeys,
 	readD1PacedRestoreDrillChecksumPage,
+	readD1PacedRestoreDrillKeyMatches,
 	readD1PacedRestoreDrillRun,
 	readD1PacedRestoreDrillSources,
 	recordD1PacedRestoreDrillInterruption,
@@ -130,11 +133,34 @@ const checksumMask = 0xffffffffffffffffn
 const defaultTickBytes = 64 * 1024 * 1024
 const defaultTickRows = 150_000
 const keyBatchMaxChars = 250_000
+const keyBatchMaxEntries = 2_000
+
+function keyBatches(values: Iterable<string>) {
+	const batches: Array<string> = []
+	let batch: Array<string> = []
+	let chars = 0
+	for (const value of values) {
+		if (
+			batch.length &&
+			(batch.length === keyBatchMaxEntries ||
+				chars + value.length > keyBatchMaxChars)
+		) {
+			batches.push(`[${batch.join(',')}]`)
+			batch = []
+			chars = 0
+		}
+		batch.push(value)
+		chars += value.length + 1
+	}
+	if (batch.length) batches.push(`[${batch.join(',')}]`)
+	return batches
+}
 
 type D1PacedRestoreDrillPhase =
 	| 'chain'
 	| 'deltas'
 	| 'base'
+	| 'reconcile'
 	| 'checksum'
 	| 'live-count'
 
@@ -191,6 +217,17 @@ async function drillOneTable(input: {
 			table: input.table,
 		}),
 	)
+	const matchKeys = trackProgress(
+		(kind: 'delta' | 'base', keys: Iterable<string>) =>
+			readD1PacedRestoreDrillKeyMatches(input.progressDb, {
+				...input.lease,
+				table: input.table,
+				kind,
+				batches: keyBatches(
+					Array.from(new Set(keys), (key) => JSON.stringify(key)),
+				),
+			}),
+	)
 
 	try {
 		// Only the nights since the last full base (or table recreation) apply.
@@ -211,19 +248,28 @@ async function drillOneTable(input: {
 			tail: '',
 			sum: '0',
 			count: 0,
+			lastKey: null,
+			hasDeltas: false,
+			hasExceptions: false,
+			reconciled: false,
 		}
-		while (cursor.night < nights.length) {
-			const night = nights[cursor.night]!
-			const kind = night === base ? 'base' : 'delta'
-			const phase = kind === 'base' ? 'base' : 'deltas'
+		while (
+			cursor.night < nights.length ||
+			(base && cursor.hasExceptions && !cursor.reconciled)
+		) {
+			const reconcile = cursor.night === nights.length
+			const night = reconcile ? base! : nights[cursor.night]!
+			const phase = reconcile ? 'reconcile' : night === base ? 'base' : 'deltas'
 			await onPhase(phase)
 			const manifest = night.manifest.tables[input.table]!
 			const primaryKey =
 				manifest.keyKind === 'primary' ? manifest.pk : undefined
 			const nightIndex = cursor.night
-			let batches: Array<string> = []
-			let batch = ''
-			let rows = 0
+			let records: Array<{
+				key: string
+				hash: string | null
+				cells: Array<PacedD1EncodedCell>
+			}> = []
 			let paused = false
 			await streamSealedPacedD1TableLines({
 				reader: input.s3,
@@ -233,7 +279,7 @@ async function drillOneTable(input: {
 				tableManifest: manifest,
 				onLine: (line) => {
 					const parsed = parsePacedD1DataLine(line, { omitRow: true })
-					if (kind === 'base' && parsed.kind === 'D') {
+					if (phase !== 'deltas' && parsed.kind === 'D') {
 						throw new Error(
 							`paced D1 unexpected delete line in full base for ${input.source.name}.${input.table}`,
 						)
@@ -243,49 +289,86 @@ async function drillOneTable(input: {
 						parsed.kind === 'D'
 							? null
 							: BigInt(`0x${parsed.h.slice(0, 16)}`).toString(16)
-					const entry = JSON.stringify([key, hash])
-					if (
-						batch.length > 0 &&
-						batch.length + entry.length > keyBatchMaxChars
-					) {
-						batches.push(`[${batch}]`)
-						batch = ''
-					}
-					batch += (batch ? ',' : '') + entry
-					rows += 1
+					records.push({ key, hash, cells: parsed.k })
 				},
 				resume: {
 					start: cursor.part,
 					tail: cursor.tail,
 					onPart: async (next, tail, done, bytes) => {
-						if (batch) batches.push(`[${batch}]`)
+						const writes = new Map<string, string | null>()
+						let { lastKey, count, hasDeltas, hasExceptions } = cursor
+						let sum = BigInt(`0x${cursor.sum}`)
+						if (phase === 'deltas') {
+							for (const { key, hash } of records) writes.set(key, hash)
+							hasDeltas ||= writes.size > 0
+						} else {
+							const matches =
+								reconcile || hasDeltas
+									? await matchKeys(
+											reconcile ? 'base' : 'delta',
+											records.map(({ key }) => key),
+										)
+									: new Set<string>()
+							for (const { key, hash, cells } of records) {
+								const increasing =
+									lastKey === null || comparePacedD1Key(cells, lastKey) > 0
+								if (increasing) lastKey = cells
+								if (reconcile) {
+									// Replay the high-water decisions to remove any original
+									// contribution before adding this key's final hash.
+									if (!matches.has(key)) continue
+									if (increasing) {
+										sum -= BigInt(`0x${hash}`)
+										count -= 1
+									}
+									writes.set(key, hash)
+								} else if (!matches.has(key)) {
+									if (increasing) {
+										sum += BigInt(`0x${hash}`)
+										count += 1
+									} else {
+										writes.set(key, hash)
+										hasExceptions = true
+									}
+								}
+							}
+						}
 						cursor = {
 							...cursor,
-							night: done ? nightIndex + 1 : nightIndex,
+							night: done && !reconcile ? nightIndex + 1 : nightIndex,
 							part: done ? 0 : next,
 							tail,
+							lastKey: done ? null : lastKey,
+							hasDeltas,
+							hasExceptions,
+							reconciled: reconcile && done,
+							sum: (sum & checksumMask).toString(16),
+							count,
 						}
-						paused = !input.hasBudget(bytes, rows)
+						paused = !input.hasBudget(bytes, records.length)
 						await checkpoint(cursor, {
-							keys: { kind, batches },
+							keys: {
+								kind: phase === 'deltas' ? 'delta' : 'base',
+								batches: keyBatches(
+									Array.from(writes, (entry) => JSON.stringify(entry)),
+								),
+							},
 							continuePhase: paused ? undefined : phase,
 						})
-						batches = []
-						batch = ''
-						rows = 0
+						records = []
 						return !paused
 					},
 				},
 			})
 			if (paused) return null
-			if (cursor.night === nightIndex)
+			if (!reconcile && cursor.night === nightIndex)
 				cursor = { ...cursor, night: nightIndex + 1 }
 		}
 
 		await onPhase('checksum')
 		let sum = BigInt(`0x${cursor.sum}`)
 		let restoredCount = cursor.count
-		for (;;) {
+		while (cursor.hasDeltas || cursor.hasExceptions) {
 			const keys = await readPage()
 			if (keys.length === 0) break
 			for (const { hash } of keys) {
@@ -624,6 +707,16 @@ export async function runD1PacedRestoreDrillTick(input: {
 	const s3 = input.s3 ?? createDrBackupS3Client(config)
 	const progressDb = input.env.APP_DB
 	const nowIso = () => new Date(clock()).toISOString()
+	const prune = () => {
+		const nowMs = clock()
+		const yesterday = utcDayMinus(formatUtcDay(new Date(nowMs)), 1)
+		return pruneD1PacedRestoreDrillKeys(progressDb, {
+			day,
+			expiredBefore: day < yesterday ? day : yesterday,
+			nowMs,
+			nowIso: new Date(nowMs).toISOString(),
+		})
+	}
 	await ensureD1PacedRestoreDrillRun(progressDb, {
 		day,
 		sources: bound.map(({ source }) => source),
@@ -651,6 +744,7 @@ export async function runD1PacedRestoreDrillTick(input: {
 
 	const run = await readD1PacedRestoreDrillRun(progressDb, day)
 	if (run && run.status !== 'running') {
+		await prune()
 		return summarize(await readD1PacedRestoreDrillSources(progressDb, day), {
 			skipped: true,
 			reason: 'already-finished',
@@ -685,7 +779,6 @@ export async function runD1PacedRestoreDrillTick(input: {
 	}
 
 	try {
-		await pruneD1PacedRestoreDrillKeys(progressDb, day)
 		let rows = await readD1PacedRestoreDrillSources(progressDb, day)
 		// An active marker under an expired lease means the previous tick died
 		// mid-phase (isolate OOM / CPU / wall limit). Report it with source and
@@ -811,5 +904,6 @@ export async function runD1PacedRestoreDrillTick(input: {
 		return drillResult
 	} finally {
 		await releaseD1PacedRestoreDrillLease(progressDb, { day, token })
+		await prune()
 	}
 }
