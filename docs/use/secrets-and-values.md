@@ -88,10 +88,12 @@ applies without a mapping.
 Without `x-kody-secret-resolution`, scoped fetch defaults to `on` and scans the
 serialized headers, URL, and body for placeholders, including tokens assembled
 by concatenation. An unknown name in a header or URL throws an error such as
-`Secret "foo" was not found.` Body references without a matching credential are
-sent as written. Where declarations are enforced, undeclared body references are
-also sent as written. A saved secret fills only where its placement allows;
-other placements are refused. New secrets allow only headers by default.
+`Secret "foo" was not found.` Over HTTPS, body references without a matching
+credential are sent as written. Where declarations are enforced, undeclared body
+references are also sent as written. Over plain HTTP, the gateway refuses
+credential references it detects in scanned URLs, headers, or bodies. A saved
+secret fills only where its placement allows; other placements are refused. New
+secrets allow only headers by default.
 
 - Write `<name>` for inert documentation.
 - When sending user-authored text in the URL or body, set
