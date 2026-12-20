@@ -74,6 +74,32 @@ test('JSON escape skips are counted once across chunk boundaries without changin
 	}
 })
 
+test('long escaped JSON placeholders count only after closing, without holding back body bytes', async () => {
+	const name = 'x'.repeat(5000)
+	const prefix = String.raw`{"body":"\u007b\u007bsecret:${name}`
+	const parts = [prefix, String.raw`\u007d\u0`, '07d"}']
+	let skips = 0
+	const fill = createPlaceholderFillStream({
+		source: chunkedStream(parts),
+		format: 'json',
+		replacements: new Map(),
+		resolve: async () => [],
+		onEncodedPlaceholderSkipped: () => skips++,
+	})
+	const reader = fill.stream.getReader()
+	expect(decode((await reader.read()).value!)).toBe(prefix)
+	expect(skips).toBe(0)
+	let suffix = ''
+	for (;;) {
+		const { done, value } = await reader.read()
+		if (done) break
+		suffix += decode(value)
+	}
+	await fill.done
+	expect(suffix).toBe(parts.slice(1).join(''))
+	expect(skips).toBe(1)
+})
+
 test('stream fill holds a later literal opener after an earlier percent fragment', async () => {
 	const replacements = new Map([['{{secret:token}}', 'ok']])
 	const fill = createPlaceholderFillStream({

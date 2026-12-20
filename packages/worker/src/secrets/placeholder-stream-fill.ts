@@ -47,6 +47,9 @@ function scanEscapedJsonPlaceholders(onSkipped: () => void) {
 	let span = ''
 	let escaped = false
 	let open = false
+	let previous = ''
+	let previousEscapedBrace = false
+	let oversized = false
 	return (chunk: string) => {
 		const text = carry + chunk
 		carry = ''
@@ -71,39 +74,32 @@ function scanEscapedJsonPlaceholders(onSkipped: () => void) {
 					index++
 				}
 			}
-			if (char === '{') {
-				if (span.endsWith('{')) {
-					span = '{{'
-					escaped ||= escapedBrace
-					open = true
-				} else {
-					if (open && span.length < placeholderStreamHoldLimitBytes) {
-						span += '{'
-						escaped ||= escapedBrace
-					} else {
-						span = '{'
-						escaped = escapedBrace
-						open = false
-					}
-				}
+			if (char === '"') {
+				open = false
+			} else if (char === '{' && previous === '{') {
+				span = '{{'
+				escaped = previousEscapedBrace || escapedBrace
+				open = true
+				oversized = false
 			} else if (open) {
-				span += char
 				escaped ||= escapedBrace
-				if (span.endsWith('}}')) {
+				if (span.length < placeholderStreamHoldLimitBytes) span += char
+				else oversized = true
+				if (char === '}' && previous === '}') {
 					if (
 						escaped &&
-						batchHasPlaceholders(collectLiteralPlaceholderReferences(span))
+						(oversized
+							? literalSecretStarters.some((starter) =>
+									span.startsWith(starter),
+								)
+							: batchHasPlaceholders(collectLiteralPlaceholderReferences(span)))
 					)
 						onSkipped()
-					span = ''
-					open = false
-				} else if (span.length > placeholderStreamHoldLimitBytes) {
-					span = ''
 					open = false
 				}
-			} else {
-				span = ''
 			}
+			previous = char
+			previousEscapedBrace = escapedBrace
 		}
 	}
 }
