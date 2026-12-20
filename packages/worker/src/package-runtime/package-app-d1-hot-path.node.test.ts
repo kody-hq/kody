@@ -271,10 +271,9 @@ test('cold app prefetches coalesce D1 reads but recover when the first request e
 			sql.includes('SELECT profile_grants_commit, profile_grants_json') &&
 			++profileReads === 1
 		) {
-			return {
-				...statement,
-				bind: () => ({ first: () => endedRead.promise }),
-			} as D1PreparedStatement
+			const bind = statement.bind.bind(statement)
+			statement.bind = (...params) =>
+				Object.assign(bind(...params), { first: () => endedRead.promise })
 		}
 		return statement
 	}
