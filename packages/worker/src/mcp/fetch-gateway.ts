@@ -62,6 +62,10 @@ import {
 } from '#worker/package-runtime/package-app-visit-ticket.ts'
 import { normalizeChangedIntrinsicNames } from '#worker/package-runtime/intrinsic-change-detector-source.ts'
 import { kodyDevOutboundFetch } from '#worker/package-runtime/kody-dev-simulation.ts'
+import {
+	matchPackageAppSelfAssetRequest,
+	servePackageAppSelfAssetRequest,
+} from '#worker/package-runtime/package-app-self-assets.ts'
 import { isPublicFetchHostname } from '#mcp/events/ssrf.ts'
 import { resolveGatewayPackageStamp } from '#worker/credentials/package-stamp.ts'
 import {
@@ -214,6 +218,25 @@ export async function runKodyGatewayFetch(input: {
 			const headers = new Headers(request.headers)
 			headers.delete(reportedCallerHeader)
 			request = new Request(request, { headers })
+		}
+		// An app reading its own platform assets never leaves Kody: no
+		// outbound quota, and no second public request back into app serving.
+		const selfAssets = props?.packageAppSelfAssets
+		const selfAssetPath = selfAssets
+			? matchPackageAppSelfAssetRequest(selfAssets, request)
+			: null
+		if (selfAssets && selfAssetPath !== null) {
+			try {
+				return await servePackageAppSelfAssetRequest({
+					env,
+					selfAssets,
+					request,
+					relativePath: selfAssetPath,
+				})
+			} catch (error) {
+				// Fall back to the public path below, as before this shortcut.
+				console.warn('package-app-self-asset-failed', error)
+			}
 		}
 		// Run code reaches this entrypoint. Only the per-package binding
 		// says which package's code is fetching.

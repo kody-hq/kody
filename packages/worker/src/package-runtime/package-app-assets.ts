@@ -412,6 +412,81 @@ async function findPreviouslyServedAsset(input: {
 }
 
 /**
+ * Positive live-audience checks, per isolate. Every anonymous `/_assets`
+ * read used to run this four-table join on APP_DB, so a burst of public
+ * page loads became a burst of D1 reads. A confirmed release is trusted for
+ * the same 15 s freshness tier the admission, slug and approval caches use;
+ * a denial is never cached. While D1 cannot answer (overload), a release
+ * confirmed in the last 10 minutes keeps serving instead of a 5xx.
+ */
+const assetAudienceFreshMs = 15_000
+const assetAudienceStaleIfErrorMs = 10 * 60_000
+const assetAudienceMaxEntries = 2_000
+const assetAudienceConfirmedAt = new Map<string, number>()
+
+async function isCurrentPublicAssetRelease(input: {
+	db: D1Database
+	packageId: string
+	ownerId: string
+	sourceId: string
+	publishedCommit: string | null
+	digest: string
+}): Promise<boolean> {
+	const key = [
+		input.packageId,
+		input.ownerId,
+		input.sourceId,
+		input.publishedCommit ?? '',
+		input.digest,
+	].join('\n')
+	const now = Date.now()
+	const confirmedAt = assetAudienceConfirmedAt.get(key)
+	if (confirmedAt !== undefined && now - confirmedAt < assetAudienceFreshMs)
+		return true
+	let current: unknown
+	try {
+		current = await input.db
+			.prepare(
+				`
+ SELECT 1 FROM saved_packages p
+ JOIN entity_sources s ON s.id=p.source_id AND s.entity_id=p.id AND s.user_id=p.user_id
+ JOIN package_capability_approvals a ON a.package_id=p.id AND a.owner_user_id=p.user_id AND a.published_commit=s.serving_commit
+ WHERE p.id=? AND p.user_id=? AND p.source_id=? AND p.deleted_at IS NULL
+ AND p.is_internet_visible=1 AND p.has_app=1 AND s.deleted_at IS NULL AND s.entity_kind='package'
+ AND s.serving_commit=? AND s.assets_manifest_digest=?`,
+			)
+			.bind(
+				input.packageId,
+				input.ownerId,
+				input.sourceId,
+				input.publishedCommit,
+				input.digest,
+			)
+			.first()
+	} catch (error) {
+		if (
+			confirmedAt !== undefined &&
+			now - confirmedAt < assetAudienceStaleIfErrorMs
+		) {
+			console.warn('package-app-asset-audience-stale', {
+				packageId: input.packageId,
+				error: error instanceof Error ? error.message : String(error),
+			})
+			return true
+		}
+		throw error
+	}
+	assetAudienceConfirmedAt.delete(key)
+	if (!current) return false
+	assetAudienceConfirmedAt.set(key, now)
+	if (assetAudienceConfirmedAt.size > assetAudienceMaxEntries) {
+		const oldest = assetAudienceConfirmedAt.keys().next().value
+		if (oldest !== undefined) assetAudienceConfirmedAt.delete(oldest)
+	}
+	return true
+}
+
+/**
  * Answer one `/_assets/<relativePath>` request for the owner's hosted app.
  * The caller has already authenticated the owner and resolved the saved
  * package; this only decides between the client bundle, a static asset, and
@@ -529,21 +604,14 @@ export async function servePackageAppAssetRequest(input: {
 	// Check the live audience before even looking in the shared cache. An
 	// earlier approval or another asset release can refer to the same commit.
 	if (digest && (input.publicHistoryOnly || input.publicImmutableAssets)) {
-		const current = await input.env.APP_DB.prepare(`
- SELECT 1 FROM saved_packages p
- JOIN entity_sources s ON s.id=p.source_id AND s.entity_id=p.id AND s.user_id=p.user_id
- JOIN package_capability_approvals a ON a.package_id=p.id AND a.owner_user_id=p.user_id AND a.published_commit=s.serving_commit
- WHERE p.id=? AND p.user_id=? AND p.source_id=? AND p.deleted_at IS NULL
- AND p.is_internet_visible=1 AND p.has_app=1 AND s.deleted_at IS NULL AND s.entity_kind='package'
- AND s.serving_commit=? AND s.assets_manifest_digest=?`)
-			.bind(
-				input.savedPackage.id,
-				input.userId,
-				input.savedPackage.sourceId,
-				publishedCommit,
-				digest,
-			)
-			.first()
+		const current = await isCurrentPublicAssetRelease({
+			db: input.env.APP_DB,
+			packageId: input.savedPackage.id,
+			ownerId: input.userId,
+			sourceId: input.savedPackage.sourceId,
+			publishedCommit,
+			digest,
+		})
 		if (!current) return assetNotFound()
 	}
 	let currentObject = false

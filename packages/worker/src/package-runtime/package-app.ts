@@ -76,6 +76,7 @@ import {
 	parseAuthoredPackageJson,
 } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import type { PackageAppSelfAssets } from './package-app-self-assets.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { collectPackageStorageGrantIds } from './package-storage-grants.ts'
 import {
@@ -1382,6 +1383,12 @@ async function buildPackageAppWorkerOptionsUncached(
 		grantedSecretAuthorityPackageIds: packageStorageGrantIds,
 		packageSecretRefKey,
 		visitAudience,
+		packageAppSelfAssets: packageAppSelfAssetsFor({
+			input,
+			manifest,
+			hostedUrl: publicContext.hostedUrl,
+			appBasePath: publicContext.appBasePath,
+		}),
 		packageAppAuthority: {
 			scope: {
 				orgId: input.userId,
@@ -1468,6 +1475,51 @@ async function buildPackageAppWorkerOptionsUncached(
 		},
 		gatewayProps,
 		billingWorkerId,
+	}
+}
+
+/**
+ * Published, hosted builds answer the app's own `<assetBasePath>/…` reads in
+ * process (see package-app-self-assets.ts). Previews keep the outbound path.
+ */
+function packageAppSelfAssetsFor(args: {
+	input: Parameters<typeof buildPackageAppWorkerOptionsUncached>[0]
+	manifest: AuthoredPackageJson
+	hostedUrl: string
+	appBasePath: string
+}): PackageAppSelfAssets | null {
+	const { input } = args
+	const publishedCommit = input.savedPackage.publishedCommit
+	if (
+		input.preview ||
+		input.anonymousPreviewShare ||
+		!publishedCommit ||
+		!input.source ||
+		input.source.published_commit !== publishedCommit
+	)
+		return null
+	let origin: string
+	try {
+		origin = new URL(args.hostedUrl).origin
+	} catch {
+		return null
+	}
+	if (origin === 'null') return null
+	return {
+		origin,
+		appBasePath: args.appBasePath,
+		ownerId: input.userId,
+		baseUrl: input.baseUrl,
+		savedPackage: {
+			id: input.savedPackage.id,
+			kodyId: input.savedPackage.kodyId,
+			sourceId: input.savedPackage.sourceId,
+			publishedCommit,
+			manifestPath: input.savedPackage.manifestPath,
+			sourceRoot: input.savedPackage.sourceRoot,
+			assetsDigest: input.source.assets_manifest_digest ?? null,
+		},
+		manifest: args.manifest,
 	}
 }
 
