@@ -3,6 +3,7 @@ import {
 	withKodyDevStorageLatency,
 } from '#worker/package-runtime/kody-dev-simulation.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { packageAppAnonymousVisitTicketPrefix } from './package-app-visit-ticket.ts'
 import { tracePackageAppPhase } from './package-app-tracing.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import { registerActivePreviewStorage } from '#worker/package-previews/repo.ts'
@@ -164,6 +165,12 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 
 	/** Facet storage meters to the visit's billed org (ADR 0095). */
 	protected async facetBilledOrgId(visitTicket?: string | null) {
+		if (
+			this.ctx.props.preview?.target !== 'prod' &&
+			visitTicket?.trim().startsWith(packageAppAnonymousVisitTicketPrefix)
+		) {
+			return undefined
+		}
 		return (await this.requireActingVisit(visitTicket))?.billing?.orgId
 	}
 
@@ -451,7 +458,11 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 		args: unknown,
 		visitTicket?: string | null,
 	) {
-		const visit = await this.requireActingVisit(visitTicket)
+		const visit =
+			this.ctx.props.preview?.target !== 'prod' &&
+			visitTicket?.trim().startsWith(packageAppAnonymousVisitTicketPrefix)
+				? null
+				: await this.requireActingVisit(visitTicket)
 		const packageAppVisitorUserId = visit?.visitor.userId ?? ''
 		const payload = (
 			args !== null && typeof args === 'object' && !Array.isArray(args)

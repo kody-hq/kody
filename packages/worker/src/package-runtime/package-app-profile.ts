@@ -964,6 +964,19 @@ export type PackageAppProfileState =
 	| { status: 'ready'; profileId: string; chain: Array<string> }
 	| { status: 'unavailable' }
 
+export type PrefetchedPackageAppProfile = {
+	profileId: string | null
+	profile: Pick<
+		ProfileRow,
+		| 'id'
+		| 'parent_profile_id'
+		| 'package_app_id'
+		| 'acting_user_id'
+		| 'revoked_at'
+		| 'expires_at'
+	> | null
+}
+
 /**
  * The live profile an app acts as for `publisherId`: recorded on the app,
  * marked for this package, in the owning org, acting for the publisher, and
@@ -975,7 +988,41 @@ export async function loadPackageAppProfile(input: {
 	packageId: string
 	publisherId: string
 	now?: string
+	prefetched?: PrefetchedPackageAppProfile
 }): Promise<PackageAppProfileState> {
+	const now = input.now ?? new Date().toISOString()
+	const isValidRootProfile = (
+		profileId: string,
+		self: Pick<
+			ProfileRow,
+			'id' | 'package_app_id' | 'acting_user_id' | 'revoked_at' | 'expires_at'
+		>,
+	) =>
+		self.id === profileId &&
+		self.package_app_id === input.packageId &&
+		self.acting_user_id === input.publisherId &&
+		!self.revoked_at &&
+		!(self.expires_at && self.expires_at <= now)
+	if (input.prefetched !== undefined) {
+		const profileId = input.prefetched.profileId?.trim()
+		if (!profileId) return { status: 'unavailable' }
+		const self = input.prefetched.profile
+		if (!self) return { status: 'unavailable' }
+		if (self.parent_profile_id == null) {
+			return isValidRootProfile(profileId, self)
+				? { status: 'ready', profileId, chain: [profileId] }
+				: { status: 'unavailable' }
+		}
+		const chain: Array<ProfileRow> = await loadProfileChain(input.db, {
+			orgId: input.orgId,
+			profileId,
+		})
+		const leaf = chain.at(-1)
+		if (chain.length !== 1 || !leaf || !isValidRootProfile(profileId, leaf)) {
+			return { status: 'unavailable' }
+		}
+		return { status: 'ready', profileId, chain: [profileId] }
+	}
 	const row = await input.db
 		.prepare(
 			`SELECT profile_id FROM package_app_authority
@@ -990,16 +1037,7 @@ export async function loadPackageAppProfile(input: {
 		profileId,
 	})
 	const self = chain.at(-1)
-	const now = input.now ?? new Date().toISOString()
-	if (
-		chain.length !== 1 ||
-		!self ||
-		self.id !== profileId ||
-		self.package_app_id !== input.packageId ||
-		self.acting_user_id !== input.publisherId ||
-		self.revoked_at ||
-		(self.expires_at && self.expires_at <= now)
-	) {
+	if (chain.length !== 1 || !self || !isValidRootProfile(profileId, self)) {
 		return { status: 'unavailable' }
 	}
 	return { status: 'ready', profileId, chain: [profileId] }

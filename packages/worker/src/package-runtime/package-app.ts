@@ -1,3 +1,4 @@
+import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 import {
 	captureReportedCallerSource,
 	reportedCallerHeader,
@@ -939,6 +940,10 @@ function loadPackageAppRootLocation(input: {
 	)
 }
 
+const inFlightPackageAppBuildPrefetches = isolateState(
+	() => new Map<string, PackageAppBuildRead>(),
+)
+
 /** Start request-independent package-app build reads before manifest work. */
 export function prefetchPackageAppBuild(input: {
 	env: Env
@@ -975,6 +980,32 @@ export function prefetchPackageAppBuild(input: {
 		baseUrl: input.baseUrl,
 	})
 	if (!cacheKey || packageAppWorkerOptionsCache.get(cacheKey)) return
+	const inFlight = inFlightPackageAppBuildPrefetches.current.get(cacheKey)
+	if (inFlight) return inFlight
+	const buildRead = startPrefetchPackageAppBuild(input, cacheKey)
+	inFlightPackageAppBuildPrefetches.current.set(cacheKey, buildRead)
+	const settle = Promise.allSettled([
+		buildRead.reads.capabilityAllowance,
+		buildRead.reads.readOnlyStorageIds,
+		...(buildRead.rootLocation ? [buildRead.rootLocation.pending] : []),
+	])
+	settle
+		.finally(() => {
+			if (
+				inFlightPackageAppBuildPrefetches.current.get(cacheKey) === buildRead
+			) {
+				inFlightPackageAppBuildPrefetches.current.delete(cacheKey)
+			}
+		})
+		// Cleanup only; callers observe the individual read promises.
+		.catch(() => {})
+	return buildRead
+}
+
+function startPrefetchPackageAppBuild(
+	input: Parameters<typeof prefetchPackageAppBuild>[0],
+	cacheKey: string,
+): PackageAppBuildRead {
 	const reads = startPackageAppBuildReads({
 		...input,
 		savedPackage: {

@@ -1,4 +1,5 @@
 import type { PackageAppOrgOwner } from '#app/package-app-owner.ts'
+import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { reportCredentialNeedsD1Failure } from '#worker/credentials/credential-needs-d1-telemetry.ts'
@@ -57,6 +58,10 @@ const sourceJsonFields = Object.keys(entitySourceRowSchema.shape)
 const packageOwnerRedirectTargetSql = `SELECT package_id FROM package_owner_redirects
 	WHERE old_owner_id = owner.id AND old_slug = ?2`
 
+const inFlightAdmissionReads = isolateState(
+	() => new Map<string, Promise<PackageAppAdmission | null>>(),
+)
+
 export async function readPackageAppAdmission(input: {
 	db: D1Database
 	handle: string
@@ -68,6 +73,38 @@ export async function readPackageAppAdmission(input: {
 	const handle = normalizeUsername(input.handle.trim())
 	if (!handle || getUsernameFormatValidationError(handle)) return null
 	const slug = input.slug.trim().toLowerCase()
+	const coalescingKey = JSON.stringify([
+		handle,
+		slug,
+		input.boundPackageId ?? null,
+		Boolean(input.preferAdmissionRecord),
+		Boolean(input.snapshotKv),
+	])
+	const inFlight = inFlightAdmissionReads.current.get(coalescingKey)
+	if (inFlight) return inFlight
+	const pending = readPackageAppAdmissionUncoalesced(input, handle, slug)
+	inFlightAdmissionReads.current.set(coalescingKey, pending)
+	try {
+		return await pending
+	} finally {
+		if (inFlightAdmissionReads.current.get(coalescingKey) === pending) {
+			inFlightAdmissionReads.current.delete(coalescingKey)
+		}
+	}
+}
+
+async function readPackageAppAdmissionUncoalesced(
+	input: {
+		db: D1Database
+		handle: string
+		slug: string
+		boundPackageId?: string
+		snapshotKv?: KVNamespace
+		preferAdmissionRecord?: boolean
+	},
+	handle: string,
+	slug: string,
+): Promise<PackageAppAdmission | null> {
 	const read = (
 		includeRevision: boolean,
 		record?: { key: string; projectArtifacts?: boolean },
@@ -80,7 +117,7 @@ export async function readPackageAppAdmission(input: {
 			FROM target LEFT JOIN package ON package.id = target.package_id
 			LEFT JOIN entity_sources source ON source.id = package.source_id
 				AND source.user_id = package.user_id${andLiveDeletedAtSql('source')}`
-		const statement = `WITH owner AS (
+		const statement = `WITH owner AS MATERIALIZED (
 					SELECT h.handle AS handle, o.id, o.slug, o.display_name, 0 AS priority
 					FROM handles h JOIN orgs o ON o.id = h.org_id
 					WHERE h.handle = ?1${andActiveOrgSql('o')}
@@ -98,7 +135,7 @@ export async function readPackageAppAdmission(input: {
 						AND keys.expires_at_ms > ?6 AND keys.admission_json IS NOT NULL
 				)`
 						: ''
-				}, target AS (
+				}, target AS MATERIALIZED (
 					SELECT owner.*, COALESCE(?3,
 						(SELECT saved_packages.id FROM saved_packages
 						 WHERE saved_packages.user_id = owner.id
@@ -109,7 +146,7 @@ export async function readPackageAppAdmission(input: {
 					) AS package_id
 					FROM owner
 					${record ? 'WHERE NOT EXISTS (SELECT 1 FROM cached)' : ''}
-				), package AS (
+				), package AS MATERIALIZED (
 					SELECT saved_packages.* FROM target
 					JOIN saved_packages ON saved_packages.id = target.package_id
 						AND (saved_packages.user_id = target.id

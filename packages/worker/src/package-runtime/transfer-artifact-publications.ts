@@ -1,18 +1,44 @@
 // soft-delete-read-filter: opt-out (account exports inventory retained sources)
+import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+
+export const transferArtifactPublicationCacheTtlMs = 15_000
+
+const transferArtifactPublicationCache = new PromiseLruCache<
+	string | undefined
+>({
+	ttlMs: transferArtifactPublicationCacheTtlMs,
+	limit: 500,
+})
+
+function publicationCacheKey(input: {
+	sourceId: string
+	publishedCommit: string
+}) {
+	return `${input.sourceId}\0${input.publishedCommit}`
+}
+
+export function clearTransferArtifactPublicationCache() {
+	transferArtifactPublicationCache.clear()
+}
 
 export async function readTransferArtifactPublication(
 	db: D1Database | undefined,
 	input: { sourceId: string; publishedCommit: string },
 ) {
 	if (!db) return undefined
-	const row = await db
-		.prepare(
-			`SELECT transfer_id FROM committed_org_transfer_artifact_publications
-		 WHERE source_id = ? AND published_commit = ?`,
-		)
-		.bind(input.sourceId, input.publishedCommit)
-		.first<{ transfer_id: string }>()
-	return row?.transfer_id
+	return transferArtifactPublicationCache.getOrCreate({
+		cacheKey: publicationCacheKey(input),
+		create: async () => {
+			const row = await db
+				.prepare(
+					`SELECT transfer_id FROM committed_org_transfer_artifact_publications
+				 WHERE source_id = ? AND published_commit = ?`,
+				)
+				.bind(input.sourceId, input.publishedCommit)
+				.first<{ transfer_id: string }>()
+			return row?.transfer_id
+		},
+	})
 }
 
 export async function listRetainedTransferArtifactPublications(

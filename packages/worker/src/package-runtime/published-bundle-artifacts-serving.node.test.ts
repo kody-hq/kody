@@ -3,7 +3,8 @@ import {
 	toServingSourceView,
 } from '#worker/repo/serving-commit.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
+import { clearTransferArtifactPublicationCache } from './transfer-artifact-publications.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
@@ -32,6 +33,10 @@ import {
 } from './published-runtime-artifacts.ts'
 
 import type { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
+
+afterEach(() => {
+	clearTransferArtifactPublicationCache()
+})
 
 vi.mock('#worker/package-capabilities/serving-commit-advance.ts', async () => {
 	const { advanceEntitySourceServingCommit } =
