@@ -1200,7 +1200,7 @@ function d1CanaryFailure() {
 }
 
 test.each([
-	['absent', () => undefined],
+	['absent', (): undefined => undefined],
 	[
 		'stale',
 		() => ({
