@@ -257,6 +257,36 @@ test('health components reuse a report across request proxies only for the same 
 	expect(prepareCalls).toBe(3)
 })
 
+test('fresh execute evidence sees a failure absent from the cached report without probing storage', async () => {
+	let prepares = 0
+	const at = Date.parse('2026-09-07T17:01:00.000Z')
+	let failure: string | null = null
+	const env = createHealthyBindings({
+		APP_DB: d1(healthyQuery, () => prepares++),
+		BUNDLE_ARTIFACTS_KV: kv(async (key) =>
+			key === fleetExecuteLastPlatformFailureKvKey ? failure : null,
+		),
+	})
+	await handleHealthComponentsRequest(env)
+	failure = JSON.stringify({ at, kind: 'd1_transient' })
+	const cached = await handleHealthComponentsRequest(env)
+	expect(await cached.json()).toMatchObject({
+		executeEvidence: { lastPlatformFailureAt: null },
+	})
+	const fresh = await handleHealthComponentsRequest(
+		env,
+		new Request('https://example.com/health/components?executeEvidence=fresh'),
+	)
+	expect(await fresh.json()).toEqual({
+		executeEvidence: {
+			lastSuccessAt: null,
+			lastPlatformFailureAt: new Date(at).toISOString(),
+			lastPlatformFailureKind: 'd1_transient',
+		},
+	})
+	expect(prepares).toBe(1)
+})
+
 test('hung execute-evidence KV read fails open as unknown and does not block components', async () => {
 	consoleWarn.mockImplementation(() => {})
 	const report = await collectHealthComponents(

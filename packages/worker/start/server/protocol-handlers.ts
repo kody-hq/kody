@@ -123,8 +123,8 @@ export const desktopDownloadHttp = async <T>({
 export const healthHttp = ({ request }: { request: Request; params: {} }) =>
 	createHealthHandler(getStartRequestEnv())({ request })
 
-export const healthComponentsHttp = () =>
-	handleHealthComponentsRequest(getStartRequestEnv())
+export const healthComponentsHttp = ({ request }: { request: Request }) =>
+	handleHealthComponentsRequest(getStartRequestEnv(), request)
 
 export const sentryTunnelHttp = ({
 	request,

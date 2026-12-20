@@ -373,16 +373,19 @@ async function fetchExecuteEvidence(input: {
 }): Promise<HealthComponentsBody['executeEvidence'] | null> {
 	const fetcher = input.fetcher ?? fetch
 	try {
-		const response = await fetcher(`${input.primaryOrigin}/health/components`, {
-			redirect: 'manual',
-			signal: AbortSignal.timeout(
-				input.timeoutMs ?? executeEvidenceRefreshTimeoutMs,
-			),
-			headers: {
-				'User-Agent': 'kody-status-prober',
-				'Cache-Control': 'no-cache',
+		const response = await fetcher(
+			`${input.primaryOrigin}/health/components?executeEvidence=fresh`,
+			{
+				redirect: 'manual',
+				signal: AbortSignal.timeout(
+					input.timeoutMs ?? executeEvidenceRefreshTimeoutMs,
+				),
+				headers: {
+					'User-Agent': 'kody-status-prober',
+					'Cache-Control': 'no-cache',
+				},
 			},
-		})
+		)
 		const body = await readJsonBody<HealthComponentsBody>(response)
 		return body?.executeEvidence ?? null
 	} catch {

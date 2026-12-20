@@ -236,7 +236,19 @@ const healthCollectors = new WeakMap<
 	}
 >()
 
-export function handleHealthComponentsRequest(env: HealthComponentsEnv) {
+export async function handleHealthComponentsRequest(
+	env: HealthComponentsEnv,
+	request?: Request,
+) {
+	if (
+		request &&
+		new URL(request.url).searchParams.get('executeEvidence') === 'fresh'
+	) {
+		return Response.json(
+			{ executeEvidence: await readExecuteEvidence(env) },
+			{ headers: { 'Cache-Control': 'no-store' } },
+		)
+	}
 	const bindings = {
 		APP_DB: env.APP_DB,
 		AUDIT_DB: env.AUDIT_DB,
