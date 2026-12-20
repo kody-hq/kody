@@ -81,6 +81,10 @@ test('fleet audit pages without hiding executable uses, bad parses, or missing b
 							'dist/lib/constants.test.js': {
 								js: "export const token = '{{secret:bundleCredential}}'",
 							},
+							'dist/example.txt': { text: '{{secret/provider:ref}}' },
+							'dist/example.json': {
+								json: { example: '{{secret/<provider>:<ref>}}' },
+							},
 						},
 					},
 				} as unknown as NonNullable<
@@ -110,7 +114,7 @@ test('fleet audit pages without hiding executable uses, bad parses, or missing b
 					{
 						commitSha: 'a'.repeat(40),
 						source: { executable: 3, inert: 2 },
-						artifacts: { executable: 2, inert: 2 },
+						artifacts: { executable: 2, inert: 6 },
 					},
 				],
 			},

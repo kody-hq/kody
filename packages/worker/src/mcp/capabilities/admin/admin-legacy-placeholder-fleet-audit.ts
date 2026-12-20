@@ -63,7 +63,7 @@ async function scanFiles(files: Record<string, string>) {
 
 async function scanArtifact(modules: WorkerLoaderModules) {
 	const files: Record<string, string> = Object.create(null)
-	let dataHits = 0
+	const dataCounts = emptyCounts()
 	let unscanned = false
 	for (const [name, module] of Object.entries(modules)) {
 		const path = name.replace(/^\.\//, '')
@@ -82,9 +82,10 @@ async function scanArtifact(modules: WorkerLoaderModules) {
 				unscanned = true
 			}
 		} else if (module.text !== undefined || module.json !== undefined) {
-			dataHits += findPlaceholderMatches(
-				module.text ?? JSON.stringify(module.json),
-			).length
+			const text = module.text ?? JSON.stringify(module.json)
+			const executable = findPlaceholderMatches(text).length
+			dataCounts.executable += executable
+			dataCounts.inert += findPlaceholderMatches(text, true).length - executable
 		} else {
 			unscanned = true
 		}
@@ -99,7 +100,7 @@ async function scanArtifact(modules: WorkerLoaderModules) {
 		),
 	})
 	const counts = await scanFiles(files)
-	counts.executable += dataHits
+	mergeCounts(counts, dataCounts)
 	counts.unscannedArtifacts = unscanned || !Object.keys(modules).length ? 1 : 0
 	return counts
 }
