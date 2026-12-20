@@ -487,9 +487,11 @@ export async function runExecuteToolCall(
 	return result
 }
 
+type FleetEvidenceSource = 'live' | 'synthetic' | 'unverified-canary'
+
 function fleetEvidenceSource(input: {
 	mcpAgent?: McpRegistrationAgent
-	fleetEvidenceSource?: 'live' | 'synthetic'
+	fleetEvidenceSource?: FleetEvidenceSource
 	args: ExecuteToolCallArgs
 }) {
 	if (!input.mcpAgent) return input.fleetEvidenceSource
@@ -504,7 +506,7 @@ async function runExecuteToolCallUnobserved(input: {
 	loopbackExports: Cloudflare.Exports
 	waitUntil?: (promise: Promise<unknown>) => void
 	mcpAgent?: McpRegistrationAgent
-	fleetEvidenceSource?: 'live' | 'synthetic'
+	fleetEvidenceSource?: FleetEvidenceSource
 	args: ExecuteToolCallArgs
 	extra?: McpToolCallExtra
 	/** Cheap display label for started_by (API token name). Never a secret. */

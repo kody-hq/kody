@@ -19,6 +19,8 @@ this fixture and credential use only for the mapped canary key.
    separate fixture key and token, and a non-production status Worker. For a
    custom export, configure the same `STATUS_INCIDENT_EVENT_SECRET` on the
    status and API origin workers so the origin can verify synthetic evidence.
+   Without verification, custom canary successes never count as live evidence,
+   but platform failures still count as live failures.
 
 When the status hostname changes, approve the new hostname for the key before
 changing the verifier URL. Do not follow a redirect with the credential.

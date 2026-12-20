@@ -2,11 +2,12 @@ import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import {
 	defaultPackageCanaryExport,
 	packageCanaryExecuteCode,
+	packageCanaryVerifyPath,
 	signPackageCanaryEvidence,
 } from '@kody-internal/shared/package-execution-canary.ts'
 import type { ProbeOutcome } from './status-types.ts'
 
-export const packageCanaryVerifyPath = '/__maintenance/package-canary-verify'
+export { packageCanaryVerifyPath } from '@kody-internal/shared/package-execution-canary.ts'
 const noncePattern = /^[a-f0-9]{32}$/
 const executeTimeoutMs = 30_000
 const callbackGraceMs = 2_000

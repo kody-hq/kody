@@ -1,9 +1,24 @@
 import { timingSafeEqualString } from './timing-safe.ts'
 
 export const defaultPackageCanaryExport = 'kody:@kody-ops/status-canary/check'
+export const packageCanaryVerifyPath = '/__maintenance/package-canary-verify'
 
 export function packageCanaryExecuteCode(packageExport: string) {
 	return `import check from ${JSON.stringify(packageExport)}; export default check;`
+}
+
+export function looksLikePackageCanary(
+	code: string,
+	params: Record<string, unknown> | undefined,
+) {
+	const { nonce, verifierUrl } = params ?? {}
+	return (
+		typeof nonce === 'string' &&
+		/^[a-f0-9]{32}$/.test(nonce) &&
+		typeof verifierUrl === 'string' &&
+		URL.parse(verifierUrl)?.pathname === packageCanaryVerifyPath &&
+		/^import check from "(?:[^"\\]|\\.)*"; export default check;$/.test(code)
+	)
 }
 
 export async function signPackageCanaryEvidence(

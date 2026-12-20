@@ -79,3 +79,13 @@ test('recognizes the reserved package canary code and authenticated custom canar
 		}),
 	)
 })
+
+test('an unsigned custom canary cannot contribute live success evidence', async () => {
+	await executeOperationDefinition.handler(
+		{ code: customCode, params: { nonce, verifierUrl } },
+		{ ...ctx, env: {} as ApiInvocationContext['env'] },
+	)
+	expect(runExecuteToolCall).toHaveBeenLastCalledWith(
+		expect.objectContaining({ fleetEvidenceSource: 'unverified-canary' }),
+	)
+})
