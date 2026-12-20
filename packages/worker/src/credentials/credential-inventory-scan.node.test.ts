@@ -99,6 +99,30 @@ test('interpolated status help text with a vault ref stays display-only', async 
 	expect(result.vaultPlacements).toEqual([other('display')])
 })
 
+test('the audit counts Basic Auth help as inert only when its return is display-only', async () => {
+	const basic = '{{secret-basic:username=reader,password=writer}}'
+	const source = `
+		export function help() { return 'Try ${basic}' }
+		export function docs(host) { return \`For \${host}, try ${basic}\` }
+		function status() { return '${basic}' }
+		export const run = () => fetch('https://example.com', {
+			headers: { authorization: status() },
+		})
+		export function usage() {
+			return fetch('https://example.com', { headers: { authorization: '${basic}' } })
+		}
+	`
+	const audit = await scanPackageCredentials({
+		files: { 'index.ts': source },
+		slots: undefined,
+		classifyPlaceholderUse: true,
+	})
+	expect(audit.placeholderUse).toEqual({ executable: 2, inert: 2 })
+	expect((await scan(source)).references.map((ref) => ref.placement)).toEqual(
+		Array.from({ length: 8 }, () => ({ type: 'basic' })),
+	)
+})
+
 test('status returns the module itself reads or calls are not display-only', async () => {
 	const vault =
 		'{{secret/bwvault:i/a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d/password}}'

@@ -888,6 +888,7 @@ function scanParsedModule(
 			classifyPlacement(text, match, node, ancestors, {
 				constants: constantsIn(ancestors),
 				referencedDisplayNames,
+				classifyPlaceholderUse: scan.placeholderUse !== undefined,
 				binding: (declarator) => {
 					const name = getNodeName(declarator.id)
 					const binding = bindingInScope(scopes, name, [
@@ -947,7 +948,7 @@ function scanParsedModule(
 				recordPlaceholders(
 					templateElementText(node),
 					(match) =>
-						match.kind === 'secret-basic'
+						match.kind === 'secret-basic' && (!scan.placeholderUse || !display)
 							? { type: 'basic' }
 							: (display ?? otherPlacement('template-computed')),
 					scan,
@@ -1026,6 +1027,7 @@ function safeIdentifier(value: string | null) {
 type ClassifyContext = {
 	constants: ReadonlyMap<string, string>
 	referencedDisplayNames: ReadonlySet<string>
+	classifyPlaceholderUse: boolean
 	/** Whether the variable a declarator binds is read, reassigned, or unused. */
 	binding: (declarator: AstNode) => 'read' | 'reassigned' | 'unused'
 }
@@ -1168,13 +1170,15 @@ function classifyPlacement(
 	ancestors: ReadonlyArray<AstNode>,
 	context: ClassifyContext,
 ): CredentialPlacement {
-	if (match.kind === 'secret-basic') return { type: 'basic' }
+	if (match.kind === 'secret-basic' && !context.classifyPlaceholderUse)
+		return { type: 'basic' }
 	const displayOnly = displayOnlyPlacement(
 		ancestors,
 		node,
 		context.referencedDisplayNames,
 	)
 	if (displayOnly) return displayOnly
+	if (match.kind === 'secret-basic') return { type: 'basic' }
 	const parent = parentOf(ancestors)
 	if (
 		parent?.node.type === 'VariableDeclarator' &&
