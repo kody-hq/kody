@@ -312,7 +312,7 @@ test('public execute-evidence refresh reads lastSuccessAt without following a fa
 	).resolves.toBe(Date.parse('2026-09-10T22:23:29.243Z'))
 	expect(requested).toEqual([
 		{
-			url: `${primaryOrigin}/health/components`,
+			url: `${primaryOrigin}/health/components?executeEvidence=fresh`,
 			cacheControl: 'no-cache',
 		},
 	])

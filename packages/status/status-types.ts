@@ -52,6 +52,8 @@ export type ProbeOutcome = {
 	detail: string | null
 	/** Independent success for this attempt despite a failed probe response. */
 	verifiedSuccess?: boolean
+	/** A live run contradicted this failure, without verifying the canary. */
+	maskedByLiveEvidence?: boolean
 	/**
 	 * Origin-level `/health/components` failure (unreachable or non-JSON).
 	 * Not per-component evidence — do not record a sample or move incident
@@ -115,7 +117,7 @@ export type StatusSnapshot = {
 	/** Latest `commit` from jobs-worker `GET /health`. */
 	jobsCommit: string | null
 	/**
-	 * Traffic-backed MCP execute evidence. Missing or stale telemetry is
+	 * Traffic-backed execute evidence. Missing or stale telemetry is
 	 * unknown, not an outage, and does not change overallStatus.
 	 */
 	executeHealth: ExecuteHealthSnapshot

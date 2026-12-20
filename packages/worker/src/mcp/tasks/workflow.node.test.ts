@@ -163,6 +163,7 @@ function fixture(sqlite: DatabaseSync) {
 		invocation: {
 			callerContext,
 			args: { conversationId: 'conversation' },
+			fleetEvidenceSource: 'unverified-canary',
 			runRecord: {
 				id: 'run',
 				userId: owner,
@@ -219,7 +220,8 @@ test('reserves, claims, persists the exact binary artifact and fences workflow r
 		'artifact',
 		'start',
 	])
-	const run = vi.fn(async (_invocation, module) => {
+	const run = vi.fn(async (invocation, module) => {
+		expect(invocation.fleetEvidenceSource).toBe('unverified-canary')
 		expect(module).toEqual(f.input.module)
 		return terminal
 	})

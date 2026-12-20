@@ -1,4 +1,8 @@
 import { executeRoutingInputFields } from '#worker/execution-contexts/execute-routing.ts'
+import {
+	looksLikePackageCanary,
+	verifyPackageCanaryEvidence,
+} from '@kody-internal/shared/package-execution-canary.ts'
 import { z } from 'zod'
 import { runExecuteToolCall } from '#mcp/tools/execute.ts'
 import {
@@ -61,6 +65,13 @@ export const executeOperationDefinition: NativeApiOperationDefinition = {
 	readOnly: false,
 	async handler(params, ctx) {
 		const args = parseNativeInput(executeHttpInputSchema, params)
+		const code = args.code ?? ''
+		const synthetic = await verifyPackageCanaryEvidence(
+			ctx.env.STATUS_INCIDENT_EVENT_SECRET?.trim(),
+			code,
+			args.params,
+		)
+		if (synthetic) delete args.params?.['statusCanaryEvidence']
 		const startedByLabel =
 			ctx.principal.kind === 'token' ? ctx.principal.token.name : null
 		const result = await runExecuteToolCall({
@@ -70,6 +81,11 @@ export const executeOperationDefinition: NativeApiOperationDefinition = {
 			waitUntil: ctx.waitUntil,
 			args,
 			startedByLabel,
+			fleetEvidenceSource: synthetic
+				? 'synthetic'
+				: looksLikePackageCanary(code, args.params)
+					? 'unverified-canary'
+					: 'live',
 			transportBudgetMs: openApiExecuteTransportBudgetMs,
 			detachedWorkLimitMs: detachedExecuteWorkLimitMs,
 		})

@@ -944,7 +944,7 @@ test('a delayed provider response cannot replace a newer empty incident list', a
 	})
 })
 
-function setupPackageCanary() {
+function setupPackageCanary(evidence?: () => unknown, componentsStatus = 200) {
 	const credential = 'fixture-credential'
 	const { db, env, store } = createStore({
 		STATUS_PACKAGE_EXECUTE_CANARY_TOKEN: 'fixture-token',
@@ -986,13 +986,17 @@ function setupPackageCanary() {
 				case '/health':
 					return Response.json({ ok: true })
 				case '/health/components':
-					return Response.json({
-						ok: true,
-						components: ['app_db', 'kv', 'assets'].map((id) => ({
-							id,
-							ok: true,
-						})),
-					})
+					return Response.json(
+						{
+							ok: componentsStatus === 200,
+							executeEvidence: evidence?.(),
+							components: [
+								...['app_db', 'kv', 'assets'].map((id) => ({ id, ok: true })),
+								{ id: 'audit_db', ok: componentsStatus === 200 },
+							],
+						},
+						{ status: componentsStatus },
+					)
 				case '/mcp':
 					return new Response(null, {
 						status: 401,
@@ -1183,6 +1187,185 @@ test.each(['rejected execution', 'transport outage'])(
 		expect(canary.failed()).toBe(1)
 	},
 )
+
+function d1CanaryFailure() {
+	return Response.json({
+		isError: true,
+		structuredContent: {
+			error: 'D1_ERROR: D1 DB is overloaded.',
+			executionFailure: {
+				started: true,
+				safe_to_retry: false,
+				kind: 'd1_transient',
+			},
+		},
+	})
+}
+
+test.each([
+	['absent', (): undefined => undefined],
+	[
+		'an unmarked legacy heartbeat',
+		() => ({
+			lastSuccessAt: new Date().toISOString(),
+			lastPlatformFailureAt: null,
+		}),
+	],
+	[
+		'stale',
+		() => ({
+			lastSuccessAt: new Date(Date.now() - 180_000).toISOString(),
+			lastSuccessIsLive: true,
+			lastPlatformFailureAt: null,
+		}),
+	],
+	[
+		'from the future',
+		() => ({
+			lastSuccessAt: new Date(Date.now() + 1_000).toISOString(),
+			lastSuccessIsLive: true,
+			lastPlatformFailureAt: null,
+		}),
+	],
+	[
+		'with a newer platform failure',
+		() => ({
+			lastSuccessAt: new Date(Date.now() - 10_000).toISOString(),
+			lastSuccessIsLive: true,
+			lastPlatformFailureAt: new Date().toISOString(),
+		}),
+	],
+	[
+		'with a platform failure close enough to hide a newer coalesced failure',
+		() => ({
+			lastSuccessAt: new Date(Date.now() - 10_000).toISOString(),
+			lastSuccessIsLive: true,
+			lastPlatformFailureAt: new Date(Date.now() - 30_000).toISOString(),
+		}),
+	],
+	[
+		'without a platform failure reading',
+		() => ({
+			lastSuccessAt: new Date().toISOString(),
+			lastSuccessIsLive: true,
+		}),
+	],
+	[
+		'unreadable',
+		() => {
+			throw new Error('evidence read failed')
+		},
+	],
+] as const)(
+	'canary failures still open and page when live evidence is %s',
+	async (_case, evidence) => {
+		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+		const canary = setupPackageCanary(evidence)
+		canary.execute.mockImplementation(async () => d1CanaryFailure())
+		for (let tick = 0; tick < 3; tick++) {
+			vi.setSystemTime(now + tick * 60_000)
+			await runThroughCallbackWindow(canary.store)
+		}
+		expect(canary.incidents()).toEqual([{ component: 'package_execution' }])
+		expect(canary.pages()).toHaveLength(1)
+		expect(canary.failed()).toBe(1)
+		expect(canary.samples()).toEqual([
+			{
+				ok: 0,
+				detail: 'Package execution check failed: D1 DB is overloaded.',
+				uptime_failed: 0,
+			},
+			{
+				ok: 0,
+				detail: 'Package execution check failed: D1 DB is overloaded.',
+				uptime_failed: 0,
+			},
+			{
+				ok: 0,
+				detail: 'Package execution check failed: D1 DB is overloaded.',
+				uptime_failed: 1,
+			},
+		])
+	},
+)
+
+test('a parseable 503 health report can corroborate working execute', async () => {
+	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+	vi.setSystemTime(now)
+	const canary = setupPackageCanary(
+		() => ({
+			lastSuccessAt: new Date(now).toISOString(),
+			lastSuccessIsLive: true,
+			lastPlatformFailureAt: null,
+		}),
+		503,
+	)
+	canary.execute.mockImplementation(async () => d1CanaryFailure())
+	await runThroughCallbackWindow(canary.store)
+	expect(canary.samples()).toEqual([
+		{
+			ok: 0,
+			detail:
+				'Package execution check failed: D1 DB is overloaded. Recent live execute success contradicted this check.',
+			uptime_failed: 0,
+		},
+	])
+})
+
+test('live successes break a failure streak but never recover an open package incident', async () => {
+	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+	let live = false
+	const canary = setupPackageCanary(() =>
+		live
+			? {
+					lastSuccessAt: new Date(Date.now() - 5_000).toISOString(),
+					lastSuccessIsLive: true,
+					lastPlatformFailureAt: new Date(Date.now() - 50_000).toISOString(),
+				}
+			: undefined,
+	)
+	canary.execute.mockImplementation(async () => d1CanaryFailure())
+	for (let tick = 0; tick < 8; tick++) {
+		live = tick === 2 || tick === 3 || tick === 7
+		vi.setSystemTime(now + tick * 60_000)
+		await runThroughCallbackWindow(canary.store)
+		if (tick < 6) {
+			expect(canary.incidents()).toEqual([])
+			expect(canary.pages()).toEqual([])
+			expect(canary.failed()).toBe(0)
+		}
+	}
+	const open = () =>
+		canary.db
+			.prepare(
+				"SELECT resolved_at FROM incidents WHERE component = 'package_execution'",
+			)
+			.get()
+	expect(open()).toEqual({ resolved_at: null })
+	expect(canary.pages()).toHaveLength(1)
+	expect(canary.failed()).toBe(1)
+	for (const index of [2, 3, 7]) {
+		expect(canary.samples()[index]).toEqual({
+			ok: 0,
+			detail:
+				'Package execution check failed: D1 DB is overloaded. Recent live execute success contradicted this check.',
+			uptime_failed: 0,
+		})
+	}
+	canary.execute.mockImplementation(async (verify) =>
+		Response.json({
+			isError: false,
+			structuredContent: { result: await (await verify()).text() },
+		}),
+	)
+	vi.setSystemTime(now + 8 * 60_000)
+	await canary.store.runProbes()
+	expect(open()).toEqual({ resolved_at: null })
+	vi.setSystemTime(now + 9 * 60_000)
+	await canary.store.runProbes()
+	expect(open()).toEqual({ resolved_at: now + 9 * 60_000 })
+	expect(canary.failed()).toBe(1)
+})
 
 test('deleting a package incident after sample expiry removes its exact failures on a shared UTC day', async () => {
 	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })

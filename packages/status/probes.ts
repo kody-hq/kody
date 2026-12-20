@@ -1,3 +1,4 @@
+import { fleetExecuteHeartbeatCoalesceMs } from '@kody-internal/shared/execute-evidence.ts'
 import {
 	statusComponentIds,
 	type ProbeOutcome,
@@ -15,8 +16,8 @@ import {
  * Only product-affecting bindings become public cards (`app_db`, `kv`,
  * `assets`), and only from a parseable `/health/components` JSON report.
  * An origin HTTP 503 or unreachable fetch is the App card, not a storage
- * outage. `/health/components` may also carry timestamp-only MCP execute
- * evidence; that field is observational and never starts a paid execute.
+ * outage. `/health/components` also carries live execute evidence and never
+ * starts a paid execute.
  * Jobs is reached over a service binding (or an optional
  * non-public origin fallback), never through the main app and never via a
  * user-facing jobs hostname.
@@ -48,6 +49,8 @@ type HealthComponentsBody = {
 	}>
 	executeEvidence?: {
 		lastSuccessAt?: string | null
+		lastSuccessIsLive?: true
+		lastPlatformFailureAt?: string | null
 	}
 }
 
@@ -297,6 +300,7 @@ async function probeStorageComponents(
 ): Promise<{
 	outcomes: Array<ProbeOutcome>
 	executeLastSuccessAt: number | null
+	executeLastSuccessIsLive?: true
 }> {
 	const result = await timedFetch(fetcher, `${primaryOrigin}/health/components`)
 	if (!result.response) {
@@ -329,15 +333,17 @@ async function probeStorageComponents(
 		executeLastSuccessAt: parseExecuteLastSuccessAt(
 			body.executeEvidence?.lastSuccessAt,
 		),
+		...(body.executeEvidence?.lastSuccessIsLive === true && {
+			executeLastSuccessIsLive: true,
+		}),
 	}
 }
 
 const executeEvidenceRefreshTimeoutMs = 2_000
+const packageExecutionEvidenceLookbackMs = 120_000
 
-function parseExecuteLastSuccessAt(
-	value: string | null | undefined,
-): number | null {
-	if (!value) return null
+function parseExecuteLastSuccessAt(value: unknown): number | null {
+	if (typeof value !== 'string' || !value) return null
 	const parsed = Date.parse(value)
 	return Number.isFinite(parsed) ? parsed : null
 }
@@ -351,23 +357,77 @@ export async function fetchExecuteEvidenceLastSuccessAt(input: {
 	primaryOrigin: string
 	fetcher?: typeof fetch
 	timeoutMs?: number
+	onLiveSuccess?: (at: number) => void
 }): Promise<number | null> {
+	const evidence = await fetchExecuteEvidence(input)
+	const at = parseExecuteLastSuccessAt(evidence?.lastSuccessAt)
+	if (at !== null && evidence?.lastSuccessIsLive === true)
+		input.onLiveSuccess?.(at)
+	return at
+}
+
+async function fetchExecuteEvidence(input: {
+	primaryOrigin: string
+	fetcher?: typeof fetch
+	timeoutMs?: number
+}): Promise<HealthComponentsBody['executeEvidence'] | null> {
 	const fetcher = input.fetcher ?? fetch
 	try {
-		const response = await fetcher(`${input.primaryOrigin}/health/components`, {
-			redirect: 'manual',
-			signal: AbortSignal.timeout(
-				input.timeoutMs ?? executeEvidenceRefreshTimeoutMs,
-			),
-			headers: {
-				'User-Agent': 'kody-status-prober',
-				'Cache-Control': 'no-cache',
+		const response = await fetcher(
+			`${input.primaryOrigin}/health/components?executeEvidence=fresh`,
+			{
+				redirect: 'manual',
+				signal: AbortSignal.timeout(
+					input.timeoutMs ?? executeEvidenceRefreshTimeoutMs,
+				),
+				headers: {
+					'User-Agent': 'kody-status-prober',
+					'Cache-Control': 'no-cache',
+				},
 			},
-		})
+		)
 		const body = await readJsonBody<HealthComponentsBody>(response)
-		return parseExecuteLastSuccessAt(body?.executeEvidence?.lastSuccessAt)
+		return body?.executeEvidence ?? null
 	} catch {
 		return null
+	}
+}
+
+async function probePackageExecutionWithEvidence(
+	fetcher: typeof fetch,
+	config: ProbeConfig,
+) {
+	const startedAt = Date.now()
+	const outcome = await probePackageExecution(fetcher, config.packageExecution)
+	if (outcome.ok || outcome.skip || outcome.verifiedSuccess) return outcome
+
+	const finishedAt = Date.now()
+	const evidence = await fetchExecuteEvidence({
+		fetcher,
+		primaryOrigin: config.primaryOrigin,
+	})
+	const successAt = parseExecuteLastSuccessAt(evidence?.lastSuccessAt)
+	if (
+		evidence?.lastSuccessIsLive !== true ||
+		successAt === null ||
+		successAt < startedAt - packageExecutionEvidenceLookbackMs ||
+		successAt > finishedAt
+	)
+		return outcome
+
+	const failureAt = parseExecuteLastSuccessAt(evidence?.lastPlatformFailureAt)
+	// A later failure may have coalesced into the last recorded failure.
+	if (
+		evidence?.lastPlatformFailureAt !== null &&
+		(failureAt === null ||
+			failureAt + fleetExecuteHeartbeatCoalesceMs > successAt)
+	)
+		return outcome
+
+	return {
+		...outcome,
+		maskedByLiveEvidence: true,
+		detail: `${outcome.detail} Recent live execute success contradicted this check.`,
 	}
 }
 
@@ -377,6 +437,7 @@ export type ProbeRunResult = {
 	runtimeCommitSha: string | null
 	jobsCommitSha: string | null
 	executeLastSuccessAt: number | null
+	executeLastSuccessIsLive?: true
 }
 
 export async function runAllProbes(
@@ -392,7 +453,7 @@ export async function runAllProbes(
 			probePackageRuntime(fetcher, config.packageAppOrigin),
 			probeJobs(jobsFetcher, jobsOrigin),
 			probeStorageComponents(fetcher, config.primaryOrigin),
-			probePackageExecution(fetcher, config.packageExecution),
+			probePackageExecutionWithEvidence(fetcher, config),
 		])
 	const outcomes = [
 		app.outcome,
@@ -419,5 +480,6 @@ export async function runAllProbes(
 		runtimeCommitSha: packageRuntime.runtimeCommitSha,
 		jobsCommitSha: jobs.jobsCommitSha,
 		executeLastSuccessAt: storage.executeLastSuccessAt,
+		...(storage.executeLastSuccessIsLive && { executeLastSuccessIsLive: true }),
 	}
 }

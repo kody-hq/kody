@@ -17,6 +17,7 @@ import {
 	guestResultOutputSchemaFields,
 } from '#worker/guest/guest-result-block.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import { looksLikePackageCanary } from '@kody-internal/shared/package-execution-canary.ts'
 import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
 import { planLimitAgentHeadsUpEnabled } from '#worker/notifications/plan-limit-heads-up.ts'
 import {
@@ -154,7 +155,11 @@ import {
 	type RunRecord,
 	type RunRecordHandle,
 } from '#worker/run-records/types.ts'
-import { scheduleFleetExecuteLastSuccess } from '#worker/execute-health-heartbeat.ts'
+import {
+	scheduleFleetExecuteLastPlatformFailure,
+	scheduleFleetExecuteLastSuccess,
+	syntheticMcpExecuteHealthCode,
+} from '#worker/execute-health-heartbeat.ts'
 import { recordApiRequestProgress } from '#worker/open-api/request-progress.ts'
 import { executeRunProgressStep } from '@kody-internal/shared/api-request-progress.ts'
 import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
@@ -452,7 +457,7 @@ export type ExecuteToolCallArgs = {
 export async function runExecuteToolCall(
 	input: Parameters<typeof runExecuteToolCallUnobserved>[0],
 ) {
-	return await observeSessionToolCall({
+	const result = await observeSessionToolCall({
 		env: input.env,
 		callerContext: input.callerContext,
 		tool: 'execute',
@@ -465,6 +470,49 @@ export async function runExecuteToolCall(
 				: [],
 		run: () => runExecuteToolCallUnobserved(input),
 	})
+	const content = result.structuredContent as
+		| Record<string, unknown>
+		| undefined
+	const source = fleetEvidenceSource(input)
+	if (source && result.isError && !content?.['replayed']) {
+		await trackExecutePlatformFailure(
+			input,
+			source,
+			readExecuteFailure(content),
+		)
+	}
+	return result
+}
+
+export type FleetEvidenceSource = 'live' | 'synthetic' | 'unverified-canary'
+
+async function trackExecutePlatformFailure(
+	input: Pick<
+		Parameters<typeof runExecuteToolCallUnobserved>[0],
+		'env' | 'waitUntil'
+	>,
+	source: FleetEvidenceSource | undefined,
+	failure: ReturnType<typeof classifyExecuteFailure>,
+) {
+	if (!source || !failure?.kind) return
+	await scheduleFleetExecuteLastPlatformFailure({
+		kind: failure.kind,
+		synthetic: source === 'synthetic',
+		waitUntil: input.waitUntil,
+		kv: input.env.BUNDLE_ARTIFACTS_KV,
+	})
+}
+
+function fleetEvidenceSource(input: {
+	mcpAgent?: McpRegistrationAgent
+	fleetEvidenceSource?: FleetEvidenceSource
+	args: ExecuteToolCallArgs
+}) {
+	if (!input.mcpAgent) return input.fleetEvidenceSource
+	if (input.args.code === syntheticMcpExecuteHealthCode) return 'synthetic'
+	return looksLikePackageCanary(input.args.code ?? '', input.args.params)
+		? 'unverified-canary'
+		: 'live'
 }
 
 async function runExecuteToolCallUnobserved(input: {
@@ -473,6 +521,7 @@ async function runExecuteToolCallUnobserved(input: {
 	loopbackExports: Cloudflare.Exports
 	waitUntil?: (promise: Promise<unknown>) => void
 	mcpAgent?: McpRegistrationAgent
+	fleetEvidenceSource?: FleetEvidenceSource
 	args: ExecuteToolCallArgs
 	extra?: McpToolCallExtra
 	/** Cheap display label for started_by (API token name). Never a secret. */
@@ -506,6 +555,7 @@ async function runExecuteToolCallUnobserved(input: {
 	// observability to the caller's waitUntil so they stop
 	// serializing the execute response they observe.
 	const waitUntil = input.waitUntil
+	const evidenceSource = fleetEvidenceSource(input)
 	const reportProgress = createProgressReporter(input.extra)
 	const callerContext = input.callerContext
 	const resolvedConversationId = resolveConversationId(conversationId)
@@ -708,6 +758,11 @@ async function runExecuteToolCallUnobserved(input: {
 				await abandonRunRecord({ env, handle: claimedHandle })
 			}
 			if (claimedHandle && taskDispatch) {
+				await trackExecutePlatformFailure(
+					input,
+					evidenceSource,
+					executionFailure,
+				)
 				recordExecuteFailure(claimedHandle, executionFailure)
 				await finishRunRecord({
 					env,
@@ -972,7 +1027,23 @@ async function runExecuteToolCallUnobserved(input: {
 		const credentialCallMapWarnings: Array<string> = []
 		transportSignal = createDetachableAbortSignal(getInboundRequestSignal())
 		const activeTransportSignal = transportSignal
+		let transportBudgetFollow = false
+		const followingRun = () => transportDetached || transportBudgetFollow
+		const detachedExecutionFailure = (cause: unknown) =>
+			readExecuteFailure(claimedRunHandle?.context.metadata) ??
+			classifyExecuteFailure(
+				startEvidence.started,
+				cause,
+				startEvidence.preparingArtifact,
+			)
+		const trackDetachedPlatformFailure = (cause: unknown) =>
+			trackExecutePlatformFailure(
+				input,
+				evidenceSource,
+				detachedExecutionFailure(cause),
+			)
 		const recordDetachedExecuteFailure = async (cause: unknown) => {
+			await trackDetachedPlatformFailure(cause)
 			if (!claimedRunHandle) return
 			try {
 				const current = await withDeadline(
@@ -994,10 +1065,7 @@ async function runExecuteToolCallUnobserved(input: {
 					return null
 				})
 				if (current && current.run.status !== 'running') return
-				recordExecuteFailure(
-					claimedRunHandle,
-					classifyExecuteFailure(startEvidence.started, cause),
-				)
+				recordExecuteFailure(claimedRunHandle, detachedExecutionFailure(cause))
 				// The caller already left with this run id. Persist the
 				// failure for runGet even if the running row is not
 				// readable yet. finish upserts the terminal row.
@@ -1240,6 +1308,7 @@ async function runExecuteToolCallUnobserved(input: {
 				await startExecuteTask({
 					invocation: {
 						callerContext,
+						fleetEvidenceSource: evidenceSource,
 						args: { ...input.args, conversationId: resolvedConversationId },
 						runRecord: claimedRunHandle,
 					},
@@ -1326,7 +1395,14 @@ async function runExecuteToolCallUnobserved(input: {
 						)
 						const settled = execution.then(
 							async (value) => {
-								if (input.mcpAgent && transportDetached && !value.error) {
+								if (followingRun() && value.error) {
+									await trackDetachedPlatformFailure(value.error)
+								}
+								if (
+									evidenceSource === 'live' &&
+									followingRun() &&
+									!value.error
+								) {
 									const { extractMcpPassthrough } =
 										await import('#mcp/downstream-mcp-result.ts')
 									const passthrough = extractMcpPassthrough(value.result)
@@ -1340,7 +1416,7 @@ async function runExecuteToolCallUnobserved(input: {
 								return value
 							},
 							async (cause: unknown) => {
-								if (transportDetached) {
+								if (followingRun()) {
 									await recordDetachedExecuteFailure(cause)
 								}
 								throw cause
@@ -1348,7 +1424,7 @@ async function runExecuteToolCallUnobserved(input: {
 						)
 						return await settled
 					} catch (cause) {
-						if (transportDetached && claimedRunHandle) {
+						if (followingRun() && claimedRunHandle) {
 							const idempotencyKey = runRowOwned
 								? (claimedRunHandle.context.idempotencyKey?.trim() ?? '')
 								: ''
@@ -1408,7 +1484,6 @@ async function runExecuteToolCallUnobserved(input: {
 				},
 			)
 		})()
-		let transportBudgetFollow = false
 		const observedAdmittedWork = admittedWork.then(
 			() => undefined,
 			async (cause: unknown) => {
@@ -1416,7 +1491,7 @@ async function runExecuteToolCallUnobserved(input: {
 				// response and before the sandbox promise exists. Record
 				// that on the run the caller is polling. `transportDetached`
 				// flips only after the usage read, which is too late.
-				if (!transportDetached && !transportBudgetFollow) return
+				if (!followingRun()) return
 				await recordDetachedExecuteFailure(cause)
 			},
 		)
@@ -1752,7 +1827,7 @@ async function runExecuteToolCallUnobserved(input: {
 							: companionLimited?.truncated
 								? companionLimited.note
 								: undefined
-				if (input.mcpAgent && !isError) {
+				if (evidenceSource === 'live' && !isError) {
 					await scheduleFleetExecuteLastSuccess({
 						waitUntil,
 						kv: env.BUNDLE_ARTIFACTS_KV,
@@ -1809,7 +1884,7 @@ async function runExecuteToolCallUnobserved(input: {
 					)
 				: limitedResult
 			const isError = markerOnlyPassthrough?.isError ?? false
-			if (input.mcpAgent && !isError) {
+			if (evidenceSource === 'live' && !isError) {
 				await scheduleFleetExecuteLastSuccess({
 					waitUntil,
 					kv: env.BUNDLE_ARTIFACTS_KV,

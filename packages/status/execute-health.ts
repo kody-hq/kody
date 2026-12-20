@@ -1,7 +1,7 @@
 /**
- * Traffic-backed MCP execute evidence for the public status page.
+ * Traffic-backed execute evidence for the public status page.
  *
- * Cheap per-minute probes stay as they are. A successful real MCP execute
+ * Cheap per-minute probes stay as they are. A successful live execute
  * completion in the previous minute is enough positive evidence to skip a
  * synthetic. Otherwise the status worker runs at most one authenticated
  * MCP execute per rolling hour. Failed attempts consume that budget.
@@ -33,6 +33,7 @@ export type ExecuteHealthSnapshot = {
 
 export type ExecuteHealthCoordinatorState = {
 	lastSuccessAt: number | null
+	lastKnownLiveSuccessAt?: number | null
 	lastSyntheticAttemptAt: number | null
 	lastSyntheticSuccessAt: number | null
 	lastSyntheticError: string | null
@@ -223,15 +224,16 @@ function newerTimestamp(
 function executeHealthSource(
 	input: Pick<
 		ExecuteHealthCoordinatorState,
-		'lastSuccessAt' | 'lastSyntheticSuccessAt'
+		'lastSuccessAt' | 'lastKnownLiveSuccessAt' | 'lastSyntheticSuccessAt'
 	>,
 	lastVerifiedAtMs: number | null,
 ): ExecuteHealthSource | null {
 	if (lastVerifiedAtMs === null) return null
+	if (lastVerifiedAtMs === input.lastKnownLiveSuccessAt) return 'organic'
 	if (input.lastSyntheticSuccessAt !== null) {
 		if (input.lastSyntheticSuccessAt === lastVerifiedAtMs) return 'synthetic'
-		// The canary execute also writes the fleet heartbeat a moment later.
-		// That echo is still the synthetic, not organic traffic.
+		// Older workers also wrote a fleet heartbeat for the hourly probe.
+		// That echo is still synthetic, not organic traffic.
 		if (
 			input.lastSuccessAt === lastVerifiedAtMs &&
 			lastVerifiedAtMs - input.lastSyntheticSuccessAt <
@@ -253,7 +255,7 @@ function executeHealthDetail(input: {
 	syntheticConfigured: boolean
 }): string {
 	if (input.recent && input.source === 'organic') {
-		return `Verified by organic MCP execute traffic ${formatFreshness(input.freshnessMs)}.`
+		return `Verified by organic execute traffic ${formatFreshness(input.freshnessMs)}.`
 	}
 	if (input.recent && input.source === 'synthetic') {
 		return `Verified by the hourly authenticated MCP execute probe ${formatFreshness(input.freshnessMs)}.`

@@ -62,7 +62,9 @@ test('authenticated probe uses the legacy MCP execute path and rejects caller er
 		onToolCall: (body) => {
 			expect(body.method).toBe('tools/call')
 			expect(body.params?.name).toBe('execute')
-			expect(body.params?.arguments?.code).toBe('export default async () => 1')
+			expect(body.params?.arguments?.code).toBe(
+				'/* Kody MCP execute health probe */ export default async () => 1',
+			)
 			return jsonRpcResult({ structuredContent: { result: 1 }, isError: false })
 		},
 	})

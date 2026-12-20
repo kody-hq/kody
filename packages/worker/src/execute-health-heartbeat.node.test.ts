@@ -1,11 +1,13 @@
 import { expect, test } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { fleetExecuteHeartbeatCoalesceMs } from '@kody-internal/shared/execute-evidence.ts'
 import {
-	fleetExecuteHeartbeatCoalesceMs,
 	fleetExecuteLastSuccessKvKey,
+	readFleetExecuteLastPlatformFailure,
 	readFleetExecuteLastSuccess,
 	recordFleetExecuteLastSuccess,
 	scheduleFleetExecuteLastSuccess,
+	scheduleFleetExecuteLastPlatformFailure,
 	type FleetExecuteHeartbeatKv,
 	type FleetExecuteHeartbeatMemory,
 } from './execute-health-heartbeat.ts'
@@ -56,6 +58,7 @@ test('heartbeat coalesces writes and stays fail-open so customer execute is not 
 	expect(writes).toHaveLength(2)
 	await expect(readFleetExecuteLastSuccess({ kv: store })).resolves.toEqual({
 		at: now + fleetExecuteHeartbeatCoalesceMs,
+		live: true,
 	})
 
 	consoleWarn.mockImplementation(() => {})
@@ -93,7 +96,24 @@ test('heartbeat coalesces writes and stays fail-open so customer execute is not 
 	})
 	await expect(
 		readFleetExecuteLastSuccess({ kv: fallbackStore }),
-	).resolves.toEqual({ at: fallbackNow })
+	).resolves.toEqual({ at: fallbackNow, live: true })
+})
+
+test('the first live success replaces an unmarked legacy heartbeat inside the coalescing window', async () => {
+	const at = Date.parse('2026-09-07T17:00:00.000Z')
+	const store = kv(JSON.stringify({ at }))
+	await expect(readFleetExecuteLastSuccess({ kv: store })).resolves.toEqual({
+		at,
+	})
+	await recordFleetExecuteLastSuccess({
+		kv: store,
+		now: at + 10_000,
+		memory: memory(),
+	})
+	await expect(readFleetExecuteLastSuccess({ kv: store })).resolves.toEqual({
+		at: at + 10_000,
+		live: true,
+	})
 })
 
 test('public evidence reads stay cheap and treat missing or invalid telemetry as unknown', async () => {
@@ -123,4 +143,51 @@ test('concurrent heartbeat calls in one isolate write once', async () => {
 		recordFleetExecuteLastSuccess({ kv: store, now, memory: shared }),
 	])
 	expect(puts).toBe(1)
+})
+
+test('platform failures coalesce separately from successful runs', async () => {
+	const store = kv()
+	const at = Date.parse('2026-09-07T17:00:00.000Z')
+	await recordFleetExecuteLastSuccess({ kv: store, now: at, memory: memory() })
+	const failureMemory = memory()
+	await scheduleFleetExecuteLastPlatformFailure({
+		kv: store,
+		now: at + 1_000,
+		memory: failureMemory,
+		kind: 'd1_transient',
+	})
+	await scheduleFleetExecuteLastPlatformFailure({
+		kv: store,
+		now: at + 2_000,
+		memory: failureMemory,
+		kind: 'durable_object_transient',
+	})
+	await expect(readFleetExecuteLastSuccess({ kv: store })).resolves.toEqual({
+		at,
+		live: true,
+	})
+	await expect(
+		readFleetExecuteLastPlatformFailure({ kv: store }),
+	).resolves.toEqual({
+		at: at + 1_000,
+		kind: 'd1_transient',
+	})
+})
+
+test('synthetic platform failures are recorded but never replace live failure evidence', async () => {
+	const store = kv()
+	const at = Date.parse('2026-09-07T17:00:00.000Z')
+	await scheduleFleetExecuteLastPlatformFailure({
+		kv: store,
+		now: at,
+		memory: memory(),
+		kind: 'd1_transient',
+		synthetic: true,
+	})
+	expect([...store.store.values()].map((value) => JSON.parse(value))).toEqual([
+		{ at, kind: 'd1_transient' },
+	])
+	await expect(
+		readFleetExecuteLastPlatformFailure({ kv: store }),
+	).resolves.toBeNull()
 })

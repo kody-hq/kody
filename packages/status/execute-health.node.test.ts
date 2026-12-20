@@ -192,6 +192,20 @@ test('synthetic success plus heartbeat echo stays synthetic; later organic is or
 	})
 })
 
+test('confirmed live heartbeat shortly after a synthetic success is organic', () => {
+	const liveAt = start + 10_000
+	expect(
+		view(liveAt + 1_000, {
+			lastSuccessAt: liveAt,
+			lastKnownLiveSuccessAt: liveAt,
+			lastSyntheticSuccessAt: start,
+		}),
+	).toMatchObject({
+		source: 'organic',
+		lastVerifiedAt: iso(liveAt),
+	})
+})
+
 test('ticks: unconfigured fallback skips without claiming budget; public reads never run; claimed ticks record failures', async () => {
 	let runs = 0
 	const runSynthetic = async () => {

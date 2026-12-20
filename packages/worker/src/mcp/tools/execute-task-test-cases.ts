@@ -61,6 +61,7 @@ export function testExecuteTasks({
 				module: artifact,
 				invocation: expect.objectContaining({
 					args: expect.objectContaining({ conversationId: 'conv-task' }),
+					fleetEvidenceSource: 'live',
 				}),
 			}),
 		)

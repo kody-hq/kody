@@ -12,7 +12,10 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { createMcpCallerContext, toMcpCallerContextWire } from '#mcp/context.ts'
 import type { ClaimWorkerDay } from '#mcp/executor.ts'
 import type { PreparedExecuteTaskModule } from '#mcp/run-kody-registry.ts'
-import type { ExecuteToolCallArgs } from '#mcp/tools/execute.ts'
+import type {
+	ExecuteToolCallArgs,
+	FleetEvidenceSource,
+} from '#mcp/tools/execute.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
 import { assertWithinEntitlement } from '#worker/entitlements/service.ts'
@@ -57,6 +60,7 @@ export type McpTaskWorkflowPayload = {
 type TaskInvocation = {
 	callerContext: McpCallerContext
 	args: ExecuteToolCallArgs
+	fleetEvidenceSource?: FleetEvidenceSource | undefined
 	runRecord: RunRecordHandle
 	workerDayCreated: boolean
 	permissionHash: string

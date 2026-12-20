@@ -101,6 +101,98 @@ test('rejects a redirect response without making another execute request', async
 	expect(fetcher).toHaveBeenCalledTimes(1)
 })
 
+test('retries a classified pre-start platform failure and shares the execute deadline', async () => {
+	const fetcher = vi
+		.fn<typeof fetch>()
+		.mockResolvedValueOnce(
+			Response.json({
+				isError: true,
+				structuredContent: {
+					executionFailure: {
+						started: false,
+						safe_to_retry: true,
+						kind: 'd1_transient',
+					},
+				},
+			}),
+		)
+		.mockImplementationOnce(async (_url, init) => {
+			const { params } = JSON.parse(String(init?.body))
+			const verified = await verifyPackageCanary(
+				new Request(params.verifierUrl, {
+					method: 'POST',
+					headers: {
+						Authorization: `Bearer ${config.credential}`,
+						'X-Canary-Nonce': params.nonce,
+					},
+				}),
+				config.credential,
+			)
+			return Response.json({
+				isError: false,
+				structuredContent: { result: await verified.text() },
+			})
+		})
+	expect(await probePackageExecution(fetcher, config)).toMatchObject({
+		ok: true,
+		detail: null,
+	})
+	expect(fetcher).toHaveBeenCalledTimes(2)
+	expect(fetcher.mock.calls[1]?.[1]?.signal).toBe(
+		fetcher.mock.calls[0]?.[1]?.signal,
+	)
+})
+
+test.each([true, null])(
+	'never retries D1 failures when started is %s',
+	async (started) => {
+		const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(
+			Response.json({
+				isError: true,
+				structuredContent: {
+					error: 'D1 DB is overloaded. Private details must not be returned.',
+					executionFailure: {
+						started,
+						safe_to_retry: false,
+						kind: 'd1_transient',
+					},
+				},
+			}),
+		)
+		expect(await probePackageExecution(fetcher, config)).toMatchObject({
+			ok: false,
+			detail: 'Package execution check failed: D1 DB is overloaded.',
+		})
+		expect(fetcher).toHaveBeenCalledTimes(1)
+	},
+)
+
+test('does not retry a pre-start failure when the shared deadline is too close', async () => {
+	const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+	try {
+		const fetcher = vi.fn<typeof fetch>().mockImplementationOnce(async () => {
+			clock.mockReturnValue(1_029_800)
+			return Response.json({
+				isError: true,
+				structuredContent: {
+					executionFailure: {
+						started: false,
+						safe_to_retry: true,
+						kind: 'd1_transient',
+					},
+				},
+			})
+		})
+		expect(await probePackageExecution(fetcher, config)).toMatchObject({
+			ok: false,
+			detail: 'Package execution check failed: d1_transient.',
+		})
+		expect(fetcher).toHaveBeenCalledTimes(1)
+	} finally {
+		clock.mockRestore()
+	}
+})
+
 test.each([
 	{},
 	{ Authorization: 'Bearer wrong' },

@@ -42,6 +42,7 @@ import type * as ExecuteTransportBudgetModule from '#mcp/execute-transport-budge
 import type { RunRecordHandle } from '#worker/run-records/types.ts'
 import type * as AuthorizationModule from '#worker/authorization/authorize.ts'
 import { testExecuteTasks } from './execute-task-test-cases.ts'
+import { testExecuteFollowEvidence } from './execute-follow-evidence.test-support.ts'
 
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof AuthorizationModule>()),
@@ -68,6 +69,8 @@ vi.mock(
 
 const heartbeatMock = vi.hoisted(() => ({
 	scheduleFleetExecuteLastSuccess: vi.fn(),
+	scheduleFleetExecuteLastPlatformFailure: vi.fn(),
+	syntheticMcpExecuteHealthCode: '/* synthetic */ export default async () => 1',
 }))
 
 vi.mock('#worker/execute-health-heartbeat.ts', () => heartbeatMock)
@@ -1264,7 +1267,34 @@ test('execute tool releases a keyed claim when a usage denial stops the load', a
 	}
 })
 
-test('successful OpenAPI execute does not update MCP execute evidence', async () => {
+test('MCP package canary requests omit success evidence but retain platform failures', async () => {
+	const handler = await getExecuteHandler()
+	const args = {
+		code: 'import check from "kody:@example/canary/check"; export default check;',
+		params: {
+			nonce: 'a'.repeat(32),
+			verifierUrl:
+				'https://status.example.com/__maintenance/package-canary-verify',
+		},
+		conversationId: 'conv-package-canary',
+	}
+	moduleReturns({ ok: true })
+	expect((await handler(args)).isError).toBe(false)
+	expect(heartbeatMock.scheduleFleetExecuteLastSuccess).not.toHaveBeenCalled()
+	moduleThrows(
+		new Error(
+			'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.',
+		),
+	)
+	expect((await handler(args)).isError).toBe(true)
+	expect(
+		heartbeatMock.scheduleFleetExecuteLastPlatformFailure,
+	).toHaveBeenCalledWith(
+		expect.objectContaining({ kind: 'd1_transient', synthetic: false }),
+	)
+})
+
+test('successful background execute does not update fleet execute evidence', async () => {
 	await getExecuteHandler()
 	moduleReturns({ ok: true })
 	const result = await runExecuteToolCall({
@@ -1934,42 +1964,13 @@ test('execute omits an unconfirmed idempotency key from the follow response', as
 	expect(mockModule.abandonRunRecord).not.toHaveBeenCalled()
 })
 
-test('execute finishes the run when setup fails after the follow response', async () => {
-	transportBudgetMock.remainingMs = 0
-	onTestFinished(() => {
-		transportBudgetMock.remainingMs = null
-	})
-	consoleWarn.mockImplementation(() => {})
-	const handle = transportFollowHandle('run-setup-failed', 'execute:setup-key')
-	const handler = await getExecuteHandler(transportCaller)
-	mockModule.beginRunRecord.mockReturnValueOnce(handle)
-	let rejectMemories: (error: Error) => void = () => {}
-	mockModule.surfaceToolMemories.mockImplementationOnce(
-		() =>
-			new Promise((_resolve, reject) => {
-				rejectMemories = reject
-			}),
-	)
-	const response = await handler({
-		code: okCode,
-		conversationId: 'conv-setup-failed',
-	})
-	expect(response.structuredContent).toMatchObject({
-		runId: 'run-setup-failed',
-		inProgress: true,
-	})
-	expect(mockModule.runModuleWithRegistry).not.toHaveBeenCalled()
-	rejectMemories(new Error('memory failed'))
-	await vi.waitFor(() => {
-		expect(mockModule.finishRunRecord).toHaveBeenCalled()
-	})
-	expect(mockModule.finishRunRecord).toHaveBeenCalledWith(
-		expect.objectContaining({
-			handle,
-			status: 'error',
-			error: expect.objectContaining({ message: 'memory failed' }),
-		}),
-	)
+testExecuteFollowEvidence({
+	getExecuteHandler: () => getExecuteHandler(transportCaller),
+	mockModule,
+	transportFollowHandle,
+	transportBudgetMock,
+	heartbeatMock,
+	okCode,
 })
 
 test('execute returns the run id when the caller cancels after the transport budget', async () => {
