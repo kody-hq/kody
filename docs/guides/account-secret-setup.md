@@ -2,9 +2,9 @@
 id: connect_secret
 title: Ask the user to save a secret, API key, or token
 summary:
-  Send the user a prefilled /connect/secret-set link when they must type a
-  secret value such as an API key, PAT, or token into Kody themselves. Covers
-  the link URL shape and its parameters (name, description, allowed hosts,
+  Send the user a prefilled secret setup link when they must type a secret value
+  such as an API key, PAT, or token into Kody themselves. Covers the
+  /connect/secret-set URL and its parameters (name, description, allowed hosts,
   expiry as expiresAt, scope), approval policy, and post-hoc package approval
   URLs including bulk approve.
 category: platform
@@ -17,15 +17,17 @@ an API key or personal access token. Both `/connect/credential?kind=secret` and
 `/connect/secret-set` open the same form. Send the URL and wait until the user
 confirms they saved the key.
 
-In-app "New secret" from `/@<slug>/-/secrets` opens `/@<slug>/-/secrets/new`
-without query params. Prefill links that include `name` redirect to
-`/connect/secret-set` so agent links do not land on the general secrets list.
-
 If the secret will power a downstream package or package app, open
 `search({ entity: "guide:integration_bootstrap" })` before building that
 package. For the common non-OAuth path after bootstrap, open
 `search({ entity: "guide:secret_backed_integration" })`. This guide covers the
 secret-collection step only.
+
+## Prefill the secret form with a setup link
+
+In-app "New secret" from `/@<slug>/-/secrets` opens `/@<slug>/-/secrets/new`
+without query params. Prefill links that include `name` redirect to
+`/connect/secret-set` so agent links do not land on the general secrets list.
 
 ## When to use `/connect/secret-set`
 
