@@ -1,6 +1,7 @@
 import {
 	armJobRowForEnablement,
 	claimJobRow,
+	clearJobRowLastRunStatus,
 	countJobRowsBySourceId,
 	countJobRowsForUser,
 	deleteJobRow,
@@ -159,6 +160,13 @@ export type JobsStore = {
 		callerContextJson: string
 		updatedAt: string
 	}): Promise<boolean>
+	clearJobLastRunStatus(input: {
+		userId: string
+		jobId: string
+		updatedAt: string
+		expectedLastRunAt: string | null
+		expectedLastRunStatus: string | null
+	}): Promise<{ matched: boolean; cleared: boolean }>
 	deleteJobIfCurrent(
 		input: Omit<Parameters<typeof deleteJobRow>[0], 'db'>,
 	): Promise<boolean>
@@ -261,6 +269,8 @@ export function createD1JobsStore(db: D1Database): JobsStore {
 			recordJobRunNowOutcomeRow({ db, ...input }),
 		recordDeferredJobTerminalStatus: (input) =>
 			recordDeferredJobTerminalStatusRow({ db, ...input }),
+		clearJobLastRunStatus: (input) =>
+			clearJobRowLastRunStatus({ db, ...input }),
 		repairPackageJobPublishedCommit: (input) =>
 			repairPackageJobRowPublishedCommit({ db, ...input }),
 		updateJobCallerContextJson: (input) =>

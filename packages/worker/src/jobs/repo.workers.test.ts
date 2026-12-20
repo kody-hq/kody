@@ -756,7 +756,7 @@ test('clearJobRowLastRunStatus clears only last_run_at and last_run_status on th
 			expectedLastRunAt: '2026-04-20T09:00:00.000Z',
 			expectedLastRunStatus: 'error',
 		}),
-	).toBe(false)
+	).toEqual({ matched: false, cleared: false })
 
 	expect(
 		await clearJobRowLastRunStatus({
@@ -767,15 +767,18 @@ test('clearJobRowLastRunStatus clears only last_run_at and last_run_status on th
 			expectedLastRunAt: '2026-04-20T10:00:00.000Z',
 			expectedLastRunStatus: 'error',
 		}),
-	).toBe(true)
+	).toEqual({ matched: true, cleared: true })
+	// Already clear: null/null expectation matches without writing.
 	expect(
 		await clearJobRowLastRunStatus({
 			db: env.APP_DB,
 			userId,
 			jobId: 'clear-target',
 			updatedAt: '2026-04-20T12:01:00.000Z',
+			expectedLastRunAt: null,
+			expectedLastRunStatus: null,
 		}),
-	).toBe(false)
+	).toEqual({ matched: true, cleared: false })
 
 	expect(await getJobRowById(env.APP_DB, userId, 'clear-target')).toMatchObject(
 		{

@@ -1,15 +1,15 @@
-import type * as JobsRepoModule from '@kody-internal/shared/jobs/repo.ts'
+import type { JobsStore } from '@kody-internal/shared/jobs/store.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type * as AuditLog from '#worker/audit-log.ts'
+import type * as JobsDataModule from '#worker/jobs/jobs-data.ts'
 import type * as RunRecordsModule from '#worker/run-records/service.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 const mocks = vi.hoisted(() => ({
-	getJobRowById: vi.fn<typeof JobsRepoModule.getJobRowById>(),
-	clearJobRowLastRunStatus:
-		vi.fn<typeof JobsRepoModule.clearJobRowLastRunStatus>(),
+	getJobById: vi.fn<JobsStore['getJobById']>(),
+	clearJobLastRunStatus: vi.fn<JobsStore['clearJobLastRunStatus']>(),
 	getJobRunObservability:
 		vi.fn<typeof RunRecordsModule.getJobRunObservability>(),
 	deleteJobRunObservability:
@@ -20,12 +20,15 @@ const mocks = vi.hoisted(() => ({
 	})),
 }))
 
-vi.mock('@kody-internal/shared/jobs/repo.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof JobsRepoModule>()
+vi.mock('#worker/jobs/jobs-data.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof JobsDataModule>()
 	return {
 		...actual,
-		getJobRowById: mocks.getJobRowById,
-		clearJobRowLastRunStatus: mocks.clearJobRowLastRunStatus,
+		jobsData: () =>
+			({
+				getJobById: mocks.getJobById,
+				clearJobLastRunStatus: mocks.clearJobLastRunStatus,
+			}) as unknown as JobsStore,
 	}
 })
 
@@ -84,8 +87,9 @@ beforeEach(() => {
 })
 
 test('dry_run inspects observability without deleting RunLog or clearing D1', async () => {
-	mocks.getJobRowById.mockResolvedValue({
+	mocks.getJobById.mockResolvedValue({
 		id: jobId,
+		claim_token: null,
 		last_run_at: '2026-12-19T12:00:00.000Z',
 		last_run_status: 'error',
 	} as never)
@@ -132,12 +136,13 @@ test('dry_run inspects observability without deleting RunLog or clearing D1', as
 		d1_cleared: false,
 	})
 	expect(mocks.deleteJobRunObservability).not.toHaveBeenCalled()
-	expect(mocks.clearJobRowLastRunStatus).not.toHaveBeenCalled()
+	expect(mocks.clearJobLastRunStatus).not.toHaveBeenCalled()
 })
 
-test('dry_run false deletes RunLog observability and clears D1 last_run fields', async () => {
-	mocks.getJobRowById.mockResolvedValue({
+test('dry_run false clears jobs store last_run fields and deletes RunLog observability', async () => {
+	mocks.getJobById.mockResolvedValue({
 		id: jobId,
+		claim_token: null,
 		last_run_at: '2026-12-19T12:00:00.000Z',
 		last_run_status: 'error',
 	} as never)
@@ -152,8 +157,11 @@ test('dry_run false deletes RunLog observability and clears D1 last_run fields',
 		errorCount: 50,
 		updatedAt: '2026-12-19T12:00:00.000Z',
 	})
+	mocks.clearJobLastRunStatus.mockResolvedValue({
+		matched: true,
+		cleared: true,
+	})
 	mocks.deleteJobRunObservability.mockResolvedValue({ deleted: true })
-	mocks.clearJobRowLastRunStatus.mockResolvedValue(true)
 
 	const result = await adminJobRunObservabilityResetCapability.handler(
 		{
@@ -179,7 +187,7 @@ test('dry_run false deletes RunLog observability and clears D1 last_run fields',
 			expectedRunCount: 50,
 		}),
 	)
-	expect(mocks.clearJobRowLastRunStatus).toHaveBeenCalledWith(
+	expect(mocks.clearJobLastRunStatus).toHaveBeenCalledWith(
 		expect.objectContaining({
 			userId: ownerId,
 			jobId,
@@ -190,8 +198,45 @@ test('dry_run false deletes RunLog observability and clears D1 last_run fields',
 	expect(mocks.logAuditEvent).toHaveBeenCalled()
 })
 
+test('validates null/null D1 snapshot before deleting RunLog observability', async () => {
+	mocks.getJobById.mockResolvedValue({
+		id: jobId,
+		claim_token: null,
+		last_run_at: null,
+		last_run_status: null,
+	} as never)
+	mocks.getJobRunObservability.mockResolvedValue({
+		jobId,
+		lastRunAt: '2026-12-19T12:00:00.000Z',
+		lastRunStatus: 'error',
+		lastRunError: 'Stale',
+		lastDurationMs: 12,
+		runCount: 1,
+		successCount: 0,
+		errorCount: 1,
+		updatedAt: '2026-12-19T12:00:00.000Z',
+	})
+	mocks.clearJobLastRunStatus.mockResolvedValue({
+		matched: false,
+		cleared: false,
+	})
+
+	await expect(
+		adminJobRunObservabilityResetCapability.handler(
+			{
+				stable_user_id: ownerId,
+				job_id: jobId,
+				dry_run: false,
+				reason,
+			},
+			createAdminCtx(),
+		),
+	).rejects.toThrow('Job run state changed concurrently')
+	expect(mocks.deleteJobRunObservability).not.toHaveBeenCalled()
+})
+
 test('refuses apply while the job is claimed/running', async () => {
-	mocks.getJobRowById.mockResolvedValue({
+	mocks.getJobById.mockResolvedValue({
 		id: jobId,
 		claim_token: 'claim-1',
 		last_run_at: '2026-12-19T12:00:00.000Z',
@@ -210,46 +255,12 @@ test('refuses apply while the job is claimed/running', async () => {
 			createAdminCtx(),
 		),
 	).rejects.toThrow('Job is currently claimed/running')
-	expect(mocks.clearJobRowLastRunStatus).not.toHaveBeenCalled()
-	expect(mocks.deleteJobRunObservability).not.toHaveBeenCalled()
-})
-
-test('refuses apply when D1 last_run state changes concurrently', async () => {
-	mocks.getJobRowById.mockResolvedValue({
-		id: jobId,
-		claim_token: null,
-		last_run_at: '2026-12-19T12:00:00.000Z',
-		last_run_status: 'error',
-	} as never)
-	mocks.getJobRunObservability.mockResolvedValue({
-		jobId,
-		lastRunAt: '2026-12-19T12:00:00.000Z',
-		lastRunStatus: 'error',
-		lastRunError: 'No enablement configured',
-		lastDurationMs: 12,
-		runCount: 50,
-		successCount: 0,
-		errorCount: 50,
-		updatedAt: '2026-12-19T12:00:00.000Z',
-	})
-	mocks.clearJobRowLastRunStatus.mockResolvedValue(false)
-
-	await expect(
-		adminJobRunObservabilityResetCapability.handler(
-			{
-				stable_user_id: ownerId,
-				job_id: jobId,
-				dry_run: false,
-				reason,
-			},
-			createAdminCtx(),
-		),
-	).rejects.toThrow('Job run state changed concurrently')
+	expect(mocks.clearJobLastRunStatus).not.toHaveBeenCalled()
 	expect(mocks.deleteJobRunObservability).not.toHaveBeenCalled()
 })
 
 test('throws McpCallerError when the job does not exist for that owner', async () => {
-	mocks.getJobRowById.mockResolvedValue(null)
+	mocks.getJobById.mockResolvedValue(null)
 
 	await expect(
 		adminJobRunObservabilityResetCapability.handler(
@@ -263,5 +274,5 @@ test('throws McpCallerError when the job does not exist for that owner', async (
 		),
 	).rejects.toThrow(`Job not found: stable_user_id=${ownerId};job_id=${jobId}.`)
 	expect(mocks.deleteJobRunObservability).not.toHaveBeenCalled()
-	expect(mocks.clearJobRowLastRunStatus).not.toHaveBeenCalled()
+	expect(mocks.clearJobLastRunStatus).not.toHaveBeenCalled()
 })

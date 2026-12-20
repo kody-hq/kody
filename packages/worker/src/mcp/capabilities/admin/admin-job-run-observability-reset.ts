@@ -1,9 +1,6 @@
-import {
-	clearJobRowLastRunStatus,
-	getJobRowById,
-} from '@kody-internal/shared/jobs/repo.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -103,7 +100,8 @@ export const adminJobRunObservabilityResetCapability = defineDomainCapability(
 				'adminJobRunObservabilityReset',
 				async () => {
 					const userId = adminStableOwnerId(args.stable_user_id)
-					const job = await getJobRowById(ctx.env.APP_DB, userId, args.job_id)
+					const jobs = jobsData(ctx.env)
+					const job = await jobs.getJobById({ userId, jobId: args.job_id })
 					if (!job) {
 						throw new McpCallerError(
 							`Job not found: stable_user_id=${args.stable_user_id};job_id=${args.job_id}.`,
@@ -138,19 +136,14 @@ export const adminJobRunObservabilityResetCapability = defineDomainCapability(
 							`Job is currently claimed/running; retry after it finishes: stable_user_id=${args.stable_user_id};job_id=${job.id}.`,
 						)
 					}
-					const hasD1LastRun =
-						job.last_run_at !== null || job.last_run_status !== null
-					const d1Cleared = hasD1LastRun
-						? await clearJobRowLastRunStatus({
-								db: ctx.env.APP_DB,
-								userId,
-								jobId: job.id,
-								updatedAt: new Date().toISOString(),
-								expectedLastRunAt: job.last_run_at,
-								expectedLastRunStatus: job.last_run_status,
-							})
-						: false
-					if (hasD1LastRun && !d1Cleared) {
+					const d1Result = await jobs.clearJobLastRunStatus({
+						userId,
+						jobId: job.id,
+						updatedAt: new Date().toISOString(),
+						expectedLastRunAt: job.last_run_at ?? null,
+						expectedLastRunStatus: job.last_run_status ?? null,
+					})
+					if (!d1Result.matched) {
 						throw new McpCallerError(
 							`Job run state changed concurrently while resetting; re-inspect and retry: stable_user_id=${args.stable_user_id};job_id=${job.id}.`,
 						)
@@ -176,7 +169,7 @@ export const adminJobRunObservabilityResetCapability = defineDomainCapability(
 						dry_run: false,
 						before,
 						run_log_deleted: runLogDeleted,
-						d1_cleared: d1Cleared,
+						d1_cleared: d1Result.cleared,
 					}
 				},
 				{
