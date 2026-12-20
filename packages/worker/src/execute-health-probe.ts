@@ -7,10 +7,9 @@ import {
 import { handleMcpRequest, mcpResourcePath } from './mcp-auth.ts'
 import { mediaType } from '@kody-internal/shared/media-type.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
-import { syntheticMcpExecuteHealthConversationId } from './execute-health-heartbeat.ts'
+import { syntheticMcpExecuteHealthCode } from './execute-health-heartbeat.ts'
 
 export const executeHealthMaintenancePath = '/__maintenance/mcp-execute-health'
-const executeHealthProbeCode = 'export default async () => 1'
 const executeHealthProbeClientName = 'kody-execute-health'
 export const executeHealthProbeScope = 'authenticated-mcp-execute' as const
 export const executeHealthProbeProves = 'platform-mcp-execute' as const
@@ -88,8 +87,7 @@ export async function runAuthenticatedMcpExecuteHealthProbe(input: {
 			params: {
 				name: 'execute',
 				arguments: {
-					code: executeHealthProbeCode,
-					conversationId: syntheticMcpExecuteHealthConversationId,
+					code: syntheticMcpExecuteHealthCode,
 				},
 			},
 		}),

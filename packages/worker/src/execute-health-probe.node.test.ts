@@ -19,10 +19,7 @@ function fakeMcp(options: {
 	initializedStatus?: number
 	onToolCall: (body: {
 		method?: string
-		params?: {
-			name?: string
-			arguments?: { code?: string; conversationId?: string }
-		}
+		params?: { name?: string; arguments?: { code?: string } }
 	}) => Response
 }) {
 	const requests: Array<Request> = []
@@ -65,9 +62,8 @@ test('authenticated probe uses the legacy MCP execute path and rejects caller er
 		onToolCall: (body) => {
 			expect(body.method).toBe('tools/call')
 			expect(body.params?.name).toBe('execute')
-			expect(body.params?.arguments?.code).toBe('export default async () => 1')
-			expect(body.params?.arguments?.conversationId).toBe(
-				'kody-execute-health-probe',
+			expect(body.params?.arguments?.code).toBe(
+				'/* Kody MCP execute health probe */ export default async () => 1',
 			)
 			return jsonRpcResult({ structuredContent: { result: 1 }, isError: false })
 		},

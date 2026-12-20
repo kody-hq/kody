@@ -1,4 +1,5 @@
 import { executeRoutingInputFields } from '#worker/execution-contexts/execute-routing.ts'
+import { verifyPackageCanaryEvidence } from '@kody-internal/shared/package-execution-canary.ts'
 import { z } from 'zod'
 import { runExecuteToolCall } from '#mcp/tools/execute.ts'
 import {
@@ -47,16 +48,6 @@ const executeHttpOutputSchema = z.object({
 	isError: z.boolean(),
 })
 
-function isPackageCanary(params: Record<string, unknown> | undefined) {
-	const { nonce, verifierUrl } = params ?? {}
-	return (
-		typeof nonce === 'string' &&
-		/^[a-f0-9]{32}$/.test(nonce) &&
-		typeof verifierUrl === 'string' &&
-		URL.parse(verifierUrl)?.pathname === '/__maintenance/package-canary-verify'
-	)
-}
-
 /**
  * Hosted execute over HTTP. Same runner as the MCP `execute` tool.
  * Module failures stay HTTP 200 with `isError: true` (the call itself
@@ -71,6 +62,12 @@ export const executeOperationDefinition: NativeApiOperationDefinition = {
 	readOnly: false,
 	async handler(params, ctx) {
 		const args = parseNativeInput(executeHttpInputSchema, params)
+		const synthetic = await verifyPackageCanaryEvidence(
+			ctx.env.STATUS_INCIDENT_EVENT_SECRET?.trim(),
+			args.code ?? '',
+			args.params,
+		)
+		if (synthetic) delete args.params?.['statusCanaryEvidence']
 		const startedByLabel =
 			ctx.principal.kind === 'token' ? ctx.principal.token.name : null
 		const result = await runExecuteToolCall({
@@ -80,7 +77,7 @@ export const executeOperationDefinition: NativeApiOperationDefinition = {
 			waitUntil: ctx.waitUntil,
 			args,
 			startedByLabel,
-			trackFleetEvidence: !isPackageCanary(args.params),
+			fleetEvidenceSource: synthetic ? 'synthetic' : 'live',
 			transportBudgetMs: openApiExecuteTransportBudgetMs,
 			detachedWorkLimitMs: detachedExecuteWorkLimitMs,
 		})

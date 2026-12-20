@@ -1197,6 +1197,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				token: this.env.STATUS_PACKAGE_EXECUTE_CANARY_TOKEN,
 				credential: this.env.STATUS_PACKAGE_CANARY_CREDENTIAL,
 				packageExport: this.env.STATUS_PACKAGE_EXECUTE_CANARY_EXPORT,
+				evidenceSecret: this.env.STATUS_INCIDENT_EVENT_SECRET,
 				verification: {
 					begin: (nonce, expiresAt) => {
 						sql.exec(

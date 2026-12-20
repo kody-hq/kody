@@ -154,3 +154,21 @@ test('platform failures coalesce separately from successful runs', async () => {
 		kind: 'd1_transient',
 	})
 })
+
+test('synthetic platform failures are recorded but never replace live failure evidence', async () => {
+	const store = kv()
+	const at = Date.parse('2026-09-07T17:00:00.000Z')
+	await scheduleFleetExecuteLastPlatformFailure({
+		kv: store,
+		now: at,
+		memory: memory(),
+		kind: 'd1_transient',
+		synthetic: true,
+	})
+	expect([...store.store.values()].map((value) => JSON.parse(value))).toEqual([
+		{ at, kind: 'd1_transient' },
+	])
+	await expect(
+		readFleetExecuteLastPlatformFailure({ kv: store }),
+	).resolves.toBeNull()
+})

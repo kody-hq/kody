@@ -1,8 +1,12 @@
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
+import {
+	defaultPackageCanaryExport,
+	packageCanaryExecuteCode,
+	signPackageCanaryEvidence,
+} from '@kody-internal/shared/package-execution-canary.ts'
 import type { ProbeOutcome } from './status-types.ts'
 
 export const packageCanaryVerifyPath = '/__maintenance/package-canary-verify'
-const defaultCanaryExport = 'kody:@kody-ops/status-canary/check'
 const noncePattern = /^[a-f0-9]{32}$/
 const executeTimeoutMs = 30_000
 const callbackGraceMs = 2_000
@@ -88,6 +92,7 @@ export type PackageExecutionProbeConfig = {
 	token?: string
 	credential?: string
 	packageExport?: string
+	evidenceSecret?: string
 	verification?: {
 		begin: (nonce: string, expiresAt: number) => void
 		succeeded: (nonce: string) => boolean
@@ -116,7 +121,14 @@ export async function probePackageExecution(
 		}
 	}
 	const nonce = crypto.randomUUID().replaceAll('-', '')
-	const packageExport = config.packageExport?.trim() || defaultCanaryExport
+	const packageExport =
+		config.packageExport?.trim() || defaultPackageCanaryExport
+	const code = packageCanaryExecuteCode(packageExport)
+	const evidenceSecret = config.evidenceSecret?.trim()
+	const statusCanaryEvidence =
+		evidenceSecret && packageExport !== defaultPackageCanaryExport
+			? await signPackageCanaryEvidence(evidenceSecret, code, nonce)
+			: undefined
 	const expected = await canaryMarker(secret, nonce)
 	const startedAt = Date.now()
 	const verificationDeadline = startedAt + executeTimeoutMs + callbackGraceMs
@@ -140,11 +152,12 @@ export async function probePackageExecution(
 							'Content-Type': 'application/json',
 						},
 						body: JSON.stringify({
-							code: `import check from ${JSON.stringify(packageExport)}; export default check;`,
+							code,
 							params: {
 								verifierUrl: new URL(packageCanaryVerifyPath, config.statusUrl)
 									.href,
 								nonce,
+								statusCanaryEvidence,
 							},
 						}),
 						redirect: 'manual',

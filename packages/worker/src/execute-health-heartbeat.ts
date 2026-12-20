@@ -12,8 +12,8 @@ export const fleetExecuteLastSuccessKvKey = 'fleet-execute-last-success:v1'
 export const fleetExecuteLastPlatformFailureKvKey =
 	'fleet-execute-last-platform-failure:v1'
 export const fleetExecuteHeartbeatCoalesceMs = 45_000
-export const syntheticMcpExecuteHealthConversationId =
-	'kody-execute-health-probe'
+export const syntheticMcpExecuteHealthCode =
+	'/* Kody MCP execute health probe */ export default async () => 1'
 
 export type FleetExecuteLastSuccess = {
 	at: number
@@ -25,6 +25,9 @@ export type FleetExecuteHeartbeatMemory = {
 
 const isolateMemory: FleetExecuteHeartbeatMemory = { lastWriteAt: 0 }
 const failureIsolateMemory: FleetExecuteHeartbeatMemory = { lastWriteAt: 0 }
+const syntheticFailureIsolateMemory: FleetExecuteHeartbeatMemory = {
+	lastWriteAt: 0,
+}
 
 type PlatformFailureKind = NonNullable<
 	NonNullable<ReturnType<typeof classifyExecuteFailure>>['kind']
@@ -142,14 +145,16 @@ export function scheduleFleetExecuteLastSuccess(input: ScheduleInput) {
 }
 
 export function scheduleFleetExecuteLastPlatformFailure(
-	input: ScheduleInput & { kind: PlatformFailureKind },
+	input: ScheduleInput & { kind: PlatformFailureKind; synthetic?: boolean },
 ) {
 	return scheduleHeartbeat(
 		input.waitUntil,
 		recordHeartbeat(
 			input,
-			fleetExecuteLastPlatformFailureKvKey,
-			failureIsolateMemory,
+			input.synthetic
+				? 'fleet-execute-last-synthetic-platform-failure:v1'
+				: fleetExecuteLastPlatformFailureKvKey,
+			input.synthetic ? syntheticFailureIsolateMemory : failureIsolateMemory,
 			input.kind,
 		),
 	)

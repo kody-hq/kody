@@ -69,7 +69,7 @@ vi.mock(
 const heartbeatMock = vi.hoisted(() => ({
 	scheduleFleetExecuteLastSuccess: vi.fn(),
 	scheduleFleetExecuteLastPlatformFailure: vi.fn(),
-	syntheticMcpExecuteHealthConversationId: 'kody-execute-health-probe',
+	syntheticMcpExecuteHealthCode: '/* synthetic */ export default async () => 1',
 }))
 
 vi.mock('#worker/execute-health-heartbeat.ts', () => heartbeatMock)
