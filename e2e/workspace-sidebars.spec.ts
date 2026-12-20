@@ -220,7 +220,11 @@ test('the rail collapses to icons, expands on focus and fills a mobile viewport'
 	await link.press('Escape')
 	await expect(rail).toHaveCSS('width', '52px')
 	await page.setViewportSize({ width: 390, height: 844 })
-	await expect(rail).toHaveCSS('width', '390px')
+	// The app reserves a gutter on platforms with classic scrollbars.
+	const availableWidth = await page.evaluate(
+		() => document.documentElement.offsetWidth,
+	)
+	await expect(rail).toHaveCSS('width', `${availableWidth}px`)
 	await expect(label).toHaveCSS('opacity', '1')
 })
 

@@ -62,7 +62,7 @@ test.beforeEach(async ({ page }) => {
 				? { contentType: 'application/javascript', body: script }
 				: {
 						contentType: 'text/html',
-						body: `<!doctype html><html><head><style>${fixtureCss()}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
+						body: `<!doctype html><html><head><style>${fixtureCss()}</style></head><body><div id="root" data-app-interface></div><script src="/app.js"></script></body></html>`,
 					},
 		),
 	)
@@ -180,26 +180,25 @@ test('TanStack view shortcuts are scoped to the browser and ignore text inputs',
 	await page.goto('https://browser.test/')
 	const button = page.getByRole('button', { name: 'Columns', exact: true })
 	await button.focus()
-	const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
-	await page.keyboard.press(`${mod}+Alt+2`)
+	await page.keyboard.press('ControlOrMeta+Alt+2')
 	await expect(
 		page.getByRole('button', { name: 'Icons', exact: true }),
 	).toHaveAttribute('aria-pressed', 'true')
 	await page.getByLabel('Browser search').focus()
-	await page.keyboard.press(`${mod}+Alt+3`)
+	await page.keyboard.press('ControlOrMeta+Alt+3')
 	await expect(
 		page.getByRole('button', { name: 'Icons', exact: true }),
 	).toHaveAttribute('aria-pressed', 'true')
 	await page.getByLabel('Outside browser').focus()
-	await page.keyboard.press(`${mod}+Alt+1`)
+	await page.keyboard.press('ControlOrMeta+Alt+1')
 	await expect(
 		page.getByRole('button', { name: 'Icons', exact: true }),
 	).toHaveAttribute('aria-pressed', 'true')
 	await button.focus()
-	await page.keyboard.press(`${mod}+Alt+3`)
+	await page.keyboard.press('ControlOrMeta+Alt+3')
 	await expect(page.getByText('Detailed list content')).toBeVisible()
 	await button.focus()
-	await page.keyboard.press(`${mod}+Alt+4`)
+	await page.keyboard.press('ControlOrMeta+Alt+4')
 	await expect(
 		page.getByRole('button', { name: 'Gallery', exact: true }),
 	).toHaveAttribute('aria-pressed', 'true')
