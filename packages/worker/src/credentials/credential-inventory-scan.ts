@@ -1102,10 +1102,11 @@ function enclosingFunctionName(
 			const holder = ancestors[index - 1]
 			if (
 				countUnresolvedMembersAsExecutable &&
-				holder?.type === 'ObjectProperty' &&
-				holder.value === ancestor
+				ancestor.type !== 'FunctionDeclaration'
 			) {
-				return null
+				return holder?.type === 'VariableDeclarator' && holder.init === ancestor
+					? getNodeName(holder.id)
+					: null
 			}
 			const own = getNodeName(ancestor.id) ?? getNodeName(ancestor.key) ?? null
 			if (own) return own

@@ -155,6 +155,24 @@ test('the audit counts Basic Auth help as inert only when its return is display-
 	)
 })
 
+test('the fleet audit classifies function expressions by their callable binding', async () => {
+	const basic = '{{secret-basic:username=reader,password=writer}}'
+	const audit = await scanPackageCredentials({
+		files: {
+			'index.ts': `
+				const getHeader = function help() { return '${basic}' }
+				export const docs = function examples() { return 'Try ${basic}' }
+				export const run = () => fetch('https://example.com', {
+					headers: { Authorization: getHeader() },
+				})
+			`,
+		},
+		slots: undefined,
+		classifyPlaceholderUse: true,
+	})
+	expect(audit.placeholderUse).toEqual({ executable: 1, inert: 1 })
+})
+
 test('the fleet audit counts help methods on unresolved receivers as executable', async () => {
 	const basic = '{{secret-basic:username=reader,password=writer}}'
 	const audit = await scanPackageCredentials({
