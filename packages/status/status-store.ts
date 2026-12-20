@@ -108,6 +108,8 @@ const productionCommitMetaKey = 'production_commit_sha'
 const runtimeCommitMetaKey = 'runtime_commit_sha'
 const jobsCommitMetaKey = 'jobs_commit_sha'
 const executeLastSuccessMetaKey = 'execute_health_last_success_at'
+const executeLastKnownLiveSuccessMetaKey =
+	'execute_health_last_known_live_success_at'
 const executeLastSyntheticAttemptMetaKey =
 	'execute_health_last_synthetic_attempt_at'
 const executeLastSyntheticSuccessMetaKey =
@@ -387,6 +389,9 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		const storedSuccessAt = this.readEpochMeta(executeLastSuccessMetaKey)
 		return {
 			lastSuccessAt: mergeExecuteLastSuccess(lastSuccessAt, storedSuccessAt),
+			lastKnownLiveSuccessAt: this.readEpochMeta(
+				executeLastKnownLiveSuccessMetaKey,
+			),
 			lastSyntheticAttemptAt: this.readEpochMeta(
 				executeLastSyntheticAttemptMetaKey,
 			),
@@ -397,6 +402,13 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			syntheticConfigured: Boolean(
 				this.env.STATUS_INCIDENT_EVENT_SECRET?.trim(),
 			),
+		}
+	}
+
+	private rememberLiveExecuteSuccess(at: number) {
+		const previous = this.readEpochMeta(executeLastKnownLiveSuccessMetaKey)
+		if (previous === null || at > previous) {
+			this.setMeta(executeLastKnownLiveSuccessMetaKey, String(at))
 		}
 	}
 
@@ -1184,6 +1196,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			runtimeCommitSha,
 			jobsCommitSha,
 			executeLastSuccessAt,
+			executeLastSuccessIsLive,
 		} = await runAllProbes({
 			primaryOrigin: this.env.PRIMARY_ORIGIN,
 			packageAppOrigin: this.env.PACKAGE_APP_ORIGIN,
@@ -1246,6 +1259,9 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		this.maybeWakeGrokBot(now)
 		this.maybeEnqueueReminder(now)
 		this.ctx.waitUntil(this.deliverOpsPages())
+		if (executeLastSuccessAt !== null && executeLastSuccessIsLive) {
+			this.rememberLiveExecuteSuccess(executeLastSuccessAt)
+		}
 		await this.refreshExecuteHealth(now, executeLastSuccessAt)
 		if (this.readEpochMeta(lastProbeScheduleMetaKey) !== scheduledTime) return
 		await this.refreshProviderIncidents(now, scheduledTime)
@@ -1384,6 +1400,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			fetchLive: () =>
 				fetchExecuteEvidenceLastSuccessAt({
 					primaryOrigin: this.env.PRIMARY_ORIGIN,
+					onLiveSuccess: (at) => this.rememberLiveExecuteSuccess(at),
 				}),
 			readStoredAfterFetch: () => this.readEpochMeta(executeLastSuccessMetaKey),
 		})

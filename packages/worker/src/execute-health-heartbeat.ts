@@ -17,6 +17,7 @@ export const syntheticMcpExecuteHealthCode =
 
 export type FleetExecuteLastSuccess = {
 	at: number
+	live?: true
 }
 
 export type FleetExecuteHeartbeatMemory = {
@@ -69,11 +70,18 @@ async function recordHeartbeat(
 		memory.lastWriteAt = now
 		try {
 			const existing = parseHeartbeat(await kv.get(key))
-			if (existing && now - existing.at < coalesceMs) {
+			if (
+				existing &&
+				(kind || existing.live) &&
+				now - existing.at < coalesceMs
+			) {
 				memory.lastWriteAt = existing.at
 				return
 			}
-			await kv.put(key, JSON.stringify({ at: now, kind }))
+			await kv.put(
+				key,
+				JSON.stringify(kind ? { at: now, kind } : { at: now, live: true }),
+			)
 		} catch (error) {
 			memory.lastWriteAt = reservedAt
 			throw error
@@ -93,7 +101,9 @@ export async function readFleetExecuteLastSuccess(input: {
 		const parsed = parseHeartbeat(
 			await input.kv?.get(fleetExecuteLastSuccessKvKey),
 		)
-		return parsed ? { at: parsed.at } : null
+		return parsed
+			? { at: parsed.at, ...(parsed.live === true && { live: true }) }
+			: null
 	} catch (error) {
 		reportHandledError('read-fleet-execute-last-success', error)
 		return null
@@ -102,7 +112,7 @@ export async function readFleetExecuteLastSuccess(input: {
 
 function parseHeartbeat(raw: string | null | undefined) {
 	if (!raw) return null
-	let parsed: { at?: unknown; kind?: unknown } | null
+	let parsed: { at?: unknown; kind?: unknown; live?: unknown } | null
 	try {
 		parsed = JSON.parse(raw) as typeof parsed
 	} catch {
@@ -114,7 +124,7 @@ function parseHeartbeat(raw: string | null | undefined) {
 	) {
 		return null
 	}
-	return { at: parsed.at, kind: parsed.kind }
+	return { at: parsed.at, kind: parsed.kind, live: parsed.live }
 }
 
 export async function readFleetExecuteLastPlatformFailure(input: {

@@ -51,6 +51,7 @@ type HealthComponentResult = {
 
 type HealthExecuteEvidence = {
 	lastSuccessAt: string | null
+	lastSuccessIsLive?: true
 	lastPlatformFailureAt?: string | null
 	lastPlatformFailureKind?: string | null
 }
@@ -192,6 +193,7 @@ async function readExecuteEvidence(
 		const [success, failure] = outcome
 		return {
 			lastSuccessAt: success ? new Date(success.at).toISOString() : null,
+			...(success?.live === true && { lastSuccessIsLive: true }),
 			...(failure !== undefined && {
 				lastPlatformFailureAt: failure
 					? new Date(failure.at).toISOString()

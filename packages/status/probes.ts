@@ -49,6 +49,7 @@ type HealthComponentsBody = {
 	}>
 	executeEvidence?: {
 		lastSuccessAt?: string | null
+		lastSuccessIsLive?: true
 		lastPlatformFailureAt?: string | null
 	}
 }
@@ -299,6 +300,7 @@ async function probeStorageComponents(
 ): Promise<{
 	outcomes: Array<ProbeOutcome>
 	executeLastSuccessAt: number | null
+	executeLastSuccessIsLive?: true
 }> {
 	const result = await timedFetch(fetcher, `${primaryOrigin}/health/components`)
 	if (!result.response) {
@@ -331,6 +333,9 @@ async function probeStorageComponents(
 		executeLastSuccessAt: parseExecuteLastSuccessAt(
 			body.executeEvidence?.lastSuccessAt,
 		),
+		...(body.executeEvidence?.lastSuccessIsLive === true && {
+			executeLastSuccessIsLive: true,
+		}),
 	}
 }
 
@@ -352,9 +357,13 @@ export async function fetchExecuteEvidenceLastSuccessAt(input: {
 	primaryOrigin: string
 	fetcher?: typeof fetch
 	timeoutMs?: number
+	onLiveSuccess?: (at: number) => void
 }): Promise<number | null> {
 	const evidence = await fetchExecuteEvidence(input)
-	return parseExecuteLastSuccessAt(evidence?.lastSuccessAt)
+	const at = parseExecuteLastSuccessAt(evidence?.lastSuccessAt)
+	if (at !== null && evidence?.lastSuccessIsLive === true)
+		input.onLiveSuccess?.(at)
+	return at
 }
 
 async function fetchExecuteEvidence(input: {
@@ -424,6 +433,7 @@ export type ProbeRunResult = {
 	runtimeCommitSha: string | null
 	jobsCommitSha: string | null
 	executeLastSuccessAt: number | null
+	executeLastSuccessIsLive?: true
 }
 
 export async function runAllProbes(
@@ -466,5 +476,6 @@ export async function runAllProbes(
 		runtimeCommitSha: packageRuntime.runtimeCommitSha,
 		jobsCommitSha: jobs.jobsCommitSha,
 		executeLastSuccessAt: storage.executeLastSuccessAt,
+		...(storage.executeLastSuccessIsLive && { executeLastSuccessIsLive: true }),
 	}
 }

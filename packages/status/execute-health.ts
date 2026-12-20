@@ -33,6 +33,7 @@ export type ExecuteHealthSnapshot = {
 
 export type ExecuteHealthCoordinatorState = {
 	lastSuccessAt: number | null
+	lastKnownLiveSuccessAt?: number | null
 	lastSyntheticAttemptAt: number | null
 	lastSyntheticSuccessAt: number | null
 	lastSyntheticError: string | null
@@ -223,11 +224,12 @@ function newerTimestamp(
 function executeHealthSource(
 	input: Pick<
 		ExecuteHealthCoordinatorState,
-		'lastSuccessAt' | 'lastSyntheticSuccessAt'
+		'lastSuccessAt' | 'lastKnownLiveSuccessAt' | 'lastSyntheticSuccessAt'
 	>,
 	lastVerifiedAtMs: number | null,
 ): ExecuteHealthSource | null {
 	if (lastVerifiedAtMs === null) return null
+	if (lastVerifiedAtMs === input.lastKnownLiveSuccessAt) return 'organic'
 	if (input.lastSyntheticSuccessAt !== null) {
 		if (input.lastSyntheticSuccessAt === lastVerifiedAtMs) return 'synthetic'
 		// Older workers also wrote a fleet heartbeat for the hourly probe.

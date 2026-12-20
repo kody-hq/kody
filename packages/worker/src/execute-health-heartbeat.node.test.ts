@@ -58,6 +58,7 @@ test('heartbeat coalesces writes and stays fail-open so customer execute is not 
 	expect(writes).toHaveLength(2)
 	await expect(readFleetExecuteLastSuccess({ kv: store })).resolves.toEqual({
 		at: now + fleetExecuteHeartbeatCoalesceMs,
+		live: true,
 	})
 
 	consoleWarn.mockImplementation(() => {})
@@ -95,7 +96,24 @@ test('heartbeat coalesces writes and stays fail-open so customer execute is not 
 	})
 	await expect(
 		readFleetExecuteLastSuccess({ kv: fallbackStore }),
-	).resolves.toEqual({ at: fallbackNow })
+	).resolves.toEqual({ at: fallbackNow, live: true })
+})
+
+test('the first live success replaces an unmarked legacy heartbeat inside the coalescing window', async () => {
+	const at = Date.parse('2026-09-07T17:00:00.000Z')
+	const store = kv(JSON.stringify({ at }))
+	await expect(readFleetExecuteLastSuccess({ kv: store })).resolves.toEqual({
+		at,
+	})
+	await recordFleetExecuteLastSuccess({
+		kv: store,
+		now: at + 10_000,
+		memory: memory(),
+	})
+	await expect(readFleetExecuteLastSuccess({ kv: store })).resolves.toEqual({
+		at: at + 10_000,
+		live: true,
+	})
 })
 
 test('public evidence reads stay cheap and treat missing or invalid telemetry as unknown', async () => {
@@ -146,6 +164,7 @@ test('platform failures coalesce separately from successful runs', async () => {
 	})
 	await expect(readFleetExecuteLastSuccess({ kv: store })).resolves.toEqual({
 		at,
+		live: true,
 	})
 	await expect(
 		readFleetExecuteLastPlatformFailure({ kv: store }),
