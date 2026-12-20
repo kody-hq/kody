@@ -977,6 +977,60 @@ export async function recordDeferredJobTerminalStatusRow(input: {
 }
 
 /**
+ * Clear D1 `last_run_at` / `last_run_status` for one live, unclaimed job row
+ * (used by `adminJobRunObservabilityReset` alongside deleting the RunLog
+ * `job_run_observability` row). Validates that the row is live, unclaimed,
+ * and still matches `expectedLastRunAt` / `expectedLastRunStatus` (including
+ * `null` / `null`, returning `{ matched: true, cleared: false }` when already
+ * clear and `{ matched: false, cleared: false }` if the row changed or was
+ * claimed concurrently). Does not touch enabled, schedule, params, claims,
+ * retries, or next_run_at.
+ */
+export async function clearJobRowLastRunStatus(input: {
+	db: D1Database
+	userId: string
+	jobId: string
+	updatedAt: string
+	expectedLastRunAt: string | null
+	expectedLastRunStatus: string | null
+}): Promise<{ matched: boolean; cleared: boolean }> {
+	if (
+		input.expectedLastRunAt === null &&
+		input.expectedLastRunStatus === null
+	) {
+		const row = await input.db
+			.prepare(
+				`SELECT 1 AS matched FROM jobs
+				WHERE id = ? AND user_id = ? AND deleted_at IS NULL
+					AND claim_token IS NULL
+					AND last_run_at IS NULL AND last_run_status IS NULL
+				LIMIT 1`,
+			)
+			.bind(input.jobId, input.userId)
+			.first<{ matched: number }>()
+		return { matched: Boolean(row), cleared: false }
+	}
+	const result = await input.db
+		.prepare(
+			`UPDATE jobs SET
+				last_run_at = NULL, last_run_status = NULL, updated_at = MAX(updated_at, ?)
+			WHERE id = ? AND user_id = ? AND deleted_at IS NULL
+				AND claim_token IS NULL
+				AND last_run_at IS ? AND last_run_status IS ?`,
+		)
+		.bind(
+			input.updatedAt,
+			input.jobId,
+			input.userId,
+			input.expectedLastRunAt,
+			input.expectedLastRunStatus,
+		)
+		.run()
+	const cleared = (result.meta.changes ?? 0) > 0
+	return { matched: cleared, cleared }
+}
+
+/**
  * Admin attribution repair: replace only `published_commit` (and
  * `updated_at`) when the row still records `expectedPublishedCommit` for
  * `sourceId`. Does not touch enabled, schedule, params, caller context,

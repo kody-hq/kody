@@ -2183,8 +2183,14 @@ export async function getJobRunObservability(input: {
 	env: Env
 	userId: OwnerId
 	jobId: string
+	strict?: boolean
 }): Promise<JobRunObservabilityRecord | null> {
-	if (!runLogBinding(input.env)) return null
+	if (!runLogBinding(input.env)) {
+		if (input.strict) {
+			throw new Error('RUN_LOG Durable Object binding is not configured.')
+		}
+		return null
+	}
 	try {
 		return await withDeadline(
 			{
@@ -2198,9 +2204,41 @@ export async function getJobRunObservability(input: {
 				}).getJobRunObservability({ jobId: input.jobId }),
 		)
 	} catch (error) {
+		if (input.strict) throw error
 		console.warn('job-run-observability-get-failed', error)
 		return null
 	}
+}
+
+export async function deleteJobRunObservability(input: {
+	env: Env
+	userId: OwnerId
+	jobId: string
+	expectedUpdatedAt?: string
+	expectedRunCount?: number
+}): Promise<{ deleted: boolean }> {
+	if (!runLogBinding(input.env)) {
+		throw new Error('RUN_LOG Durable Object binding is not configured.')
+	}
+	return await withDeadline(
+		{
+			label: 'run_log.delete_job_run_observability',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).deleteJobRunObservability({
+				jobId: input.jobId,
+				...(input.expectedUpdatedAt !== undefined
+					? { expectedUpdatedAt: input.expectedUpdatedAt }
+					: {}),
+				...(input.expectedRunCount !== undefined
+					? { expectedRunCount: input.expectedRunCount }
+					: {}),
+			}),
+	)
 }
 
 /**

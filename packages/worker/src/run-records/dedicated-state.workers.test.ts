@@ -19,6 +19,7 @@ import {
 	finishPackageInvocationRecord,
 	finishRunRecord,
 	getAdminInsightsSnapshot,
+	deleteJobRunObservability,
 	getJobRunObservability,
 	getJobRunObservabilityBatch,
 	getSqlBillingStats,
@@ -876,6 +877,35 @@ test('job run observability upserts terminal outcomes and supports batch reads',
 		jobIds: ['job-b', 'job-a', 'missing'],
 	})
 	expect(batch.map((row) => row.jobId)).toEqual(['job-a', 'job-b'])
+
+	const obsA = await getJobRunObservability({ env, userId, jobId: 'job-a' })
+	expect(
+		await deleteJobRunObservability({
+			env,
+			userId,
+			jobId: 'job-a',
+			expectedUpdatedAt: obsA?.updatedAt,
+			expectedRunCount: (obsA?.runCount ?? 0) + 1,
+		}),
+	).toEqual({ deleted: false })
+	expect(
+		await deleteJobRunObservability({
+			env,
+			userId,
+			jobId: 'job-a',
+			expectedUpdatedAt: obsA?.updatedAt,
+			expectedRunCount: obsA?.runCount,
+		}),
+	).toEqual({ deleted: true })
+	expect(
+		await deleteJobRunObservability({ env, userId, jobId: 'job-a' }),
+	).toEqual({ deleted: false })
+	expect(
+		await getJobRunObservability({ env, userId, jobId: 'job-a' }),
+	).toBeNull()
+	expect(
+		await getJobRunObservability({ env, userId, jobId: 'job-b' }),
+	).toMatchObject({ runCount: 1, successCount: 1 })
 })
 
 test('finishRun updates job observability for success/error and ignores replay', async () => {

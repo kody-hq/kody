@@ -4593,6 +4593,30 @@ class RunLogBase extends DurableObject<Env> {
 		return this.writeJobRunObservabilityOutcome(input, 'slot')
 	}
 
+	async deleteJobRunObservability(input: {
+		jobId: string
+		expectedUpdatedAt?: string
+		expectedRunCount?: number
+	}): Promise<{ deleted: boolean }> {
+		const jobId = input.jobId.trim()
+		if (!jobId) return { deleted: false }
+		const conditions = ['job_id = ?']
+		const params: Array<string | number> = [jobId]
+		if (input.expectedUpdatedAt !== undefined) {
+			conditions.push('updated_at = ?')
+			params.push(input.expectedUpdatedAt)
+		}
+		if (input.expectedRunCount !== undefined) {
+			conditions.push('run_count = ?')
+			params.push(input.expectedRunCount)
+		}
+		const deleted = this.sql.exec(
+			`DELETE FROM job_run_observability WHERE ${conditions.join(' AND ')}`,
+			...params,
+		).rowsWritten
+		return { deleted: deleted > 0 }
+	}
+
 	/**
 	 * Content-free admin-insights point-read. Workflow statuses, job outcome
 	 * counts, and activation milestone timestamps/ids needed for aggregate
@@ -6258,6 +6282,11 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 	upsertJobRunObservability: (
 		input: JobRunObservabilityUpsertInput,
 	) => Promise<JobRunObservabilityRecord>
+	deleteJobRunObservability: (input: {
+		jobId: string
+		expectedUpdatedAt?: string
+		expectedRunCount?: number
+	}) => Promise<{ deleted: boolean }>
 	getJobRunObservability: (input: {
 		jobId: string
 	}) => Promise<JobRunObservabilityRecord | null>
