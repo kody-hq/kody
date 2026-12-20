@@ -518,351 +518,367 @@ export function CommandDialog({
 			}}
 			closedby="any"
 		>
-			{confirmation ? (
-				<div css={[{ padding: spacing.lg }, stackCss('md')]}>
-					<h2
-						ref={confirmationHeadingRef}
-						tabIndex={-1}
-						css={{ fontSize: 18, margin: 0 }}
-					>
-						{confirmation.title}
-					</h2>
-					<p css={{ margin: 0 }}>{confirmation.confirm}</p>
-					<Inline gap="sm">
-						<Button
-							variant="secondary"
-							size="xs"
-
-							disabled={busy}
-							onClick={() => void execute(confirmation, true)}
+			{/* Native Enter submits Open; other controls are type=button. */}
+			<form
+				onSubmit={(event) => {
+					event.preventDefault()
+					void execute(confirmation ?? active, Boolean(confirmation))
+				}}
+				css={{ display: 'contents' }}
+			>
+				{confirmation ? (
+					<div css={[{ padding: spacing.lg }, stackCss('md')]}>
+						<h2
+							ref={confirmationHeadingRef}
+							tabIndex={-1}
+							css={{ fontSize: 18, margin: 0 }}
 						>
-							{busy ? 'Working…' : 'Confirm'}{' '}
-							{shortcutLabel('menu.confirm') ? (
-								<kbd>{shortcutLabel('menu.confirm')}</kbd>
-							) : null}
-						</Button>
-						<Button
-							variant="secondary"
-							size="xs"
-							disabled={busy}
-							onClick={back}
-						>
-							Cancel
-						</Button>
-					</Inline>
-				</div>
-			) : (
-				<>
-					<div
-						css={{
-							display: 'flex',
-							alignItems: 'center',
-							gap: spacing.md,
-							padding: `${spacing.md} ${spacing.lg}`,
-							borderBottom: `1px solid ${colors.border}`,
-						}}
-					>
-						{renderIcon('search', { size: '20px' })}
-						<Input
-							ref={inputRef}
-							value={query}
-							onChange={(event) => updateQuery(event.target.value)}
-							placeholder={
-								actions
-									? `Actions for ${actions.title}`
-									: (scopeLabel ?? 'Search Kody or type a command…')
-							}
-							aria-label={scopeLabel ?? 'Search Kody'}
-							role="combobox"
-							aria-expanded="true"
-							aria-controls={`${id}-results`}
-							aria-activedescendant={
-								active ? `${id}-${rows.indexOf(active)}` : undefined
-							}
-							aria-autocomplete="list"
-							autoComplete="off"
-							maxLength={200}
-						/>
-						<Button
-							variant="secondary"
-							size="xs"
-
-							onClick={back}
-							aria-label="Close commands"
-						>
-							Esc
-						</Button>
-					</div>
-					<div
-						css={{
-							display: 'flex',
-							gap: spacing.sm,
-							padding: `${spacing.sm} ${spacing.md}`,
-							flexWrap: 'wrap',
-							alignItems: 'center',
-							borderBottom: `1px solid ${colors.border}`,
-						}}
-					>
-						{actions ? (
+							{confirmation.title}
+						</h2>
+						<p css={{ margin: 0 }}>{confirmation.confirm}</p>
+						<Inline gap="sm">
 							<Button
+								type="submit"
 								variant="secondary"
 								size="xs"
-
-								onClick={() => {
-									setActions(null)
-									resetSelection()
-								}}
+								disabled={busy}
 							>
-								Back
+								{busy ? 'Working…' : 'Confirm'}{' '}
+								{shortcutLabel('menu.confirm') ? (
+									<kbd>{shortcutLabel('menu.confirm')}</kbd>
+								) : null}
 							</Button>
-						) : (
-							<>
-								<Select
-									aria-label="Search workspace"
-									value={slug ?? ''}
-									onChange={(event) => {
-										setSlug(event.target.value)
-										setSearchHistory(historyRef.current)
-										resetSelection()
-									}}
-									css={compactSelectCss}
-								>
-									{session?.organizations?.map((org) => (
-										<option key={org.slug} value={org.slug}>
-											@{org.slug}
-										</option>
-									))}
-									{!session ? <option value="">Kody</option> : null}
-								</Select>
+							<Button
+								type="button"
+								variant="secondary"
+								size="xs"
+								disabled={busy}
+								onClick={back}
+							>
+								Cancel
+							</Button>
+						</Inline>
+					</div>
+				) : (
+					<>
+						<div
+							css={{
+								display: 'flex',
+								alignItems: 'center',
+								gap: spacing.md,
+								padding: `${spacing.md} ${spacing.lg}`,
+								borderBottom: `1px solid ${colors.border}`,
+							}}
+						>
+							{renderIcon('search', { size: '20px' })}
+							<Input
+								ref={inputRef}
+								value={query}
+								onChange={(event) => updateQuery(event.target.value)}
+								placeholder={
+									actions
+										? `Actions for ${actions.title}`
+										: (scopeLabel ?? 'Search Kody or type a command…')
+								}
+								aria-label={scopeLabel ?? 'Search Kody'}
+								role="combobox"
+								aria-expanded="true"
+								aria-controls={`${id}-results`}
+								aria-activedescendant={
+									active ? `${id}-${rows.indexOf(active)}` : undefined
+								}
+								aria-autocomplete="list"
+								autoComplete="off"
+								maxLength={200}
+							/>
+							<Button
+								type="button"
+								variant="secondary"
+								size="xs"
+								onClick={back}
+								aria-label="Close commands"
+							>
+								Esc
+							</Button>
+						</div>
+						<div
+							css={{
+								display: 'flex',
+								gap: spacing.sm,
+								padding: `${spacing.sm} ${spacing.md}`,
+								flexWrap: 'wrap',
+								alignItems: 'center',
+								borderBottom: `1px solid ${colors.border}`,
+							}}
+						>
+							{actions ? (
 								<Button
+									type="button"
 									variant="secondary"
 									size="xs"
-									css={pressedCss}
-									aria-pressed={favorites}
 									onClick={() => {
-										setFavorites((value) => !value)
+										setActions(null)
 										resetSelection()
 									}}
 								>
-									Favorites
+									Back
 								</Button>
-								<Button
-									variant="secondary"
-									size="xs"
-									css={pressedCss}
-									aria-pressed={parsed.commandsOnly}
-									onClick={() =>
-										updateQuery(
-											parsed.commandsOnly
-												? query.replace(/^\s*>\s*/, '')
-												: `> ${query}`,
-										)
-									}
-								>
-									Commands
-								</Button>
-								{session && !scopeLabel ? (
+							) : (
+								<>
+									<Select
+										aria-label="Search workspace"
+										value={slug ?? ''}
+										onChange={(event) => {
+											setSlug(event.target.value)
+											setSearchHistory(historyRef.current)
+											resetSelection()
+										}}
+										css={compactSelectCss}
+									>
+										{session?.organizations?.map((org) => (
+											<option key={org.slug} value={org.slug}>
+												@{org.slug}
+											</option>
+										))}
+										{!session ? <option value="">Kody</option> : null}
+									</Select>
 									<Button
+										type="button"
 										variant="secondary"
 										size="xs"
 										css={pressedCss}
-										aria-pressed={includeCommunity}
+										aria-pressed={favorites}
 										onClick={() => {
-											const next = !includeCommunity
-											setIncludeCommunity(next)
-											saveIncludeCommunityPackages(session.username, next)
+											setFavorites((value) => !value)
 											resetSelection()
 										}}
 									>
-										Community packages
+										Favorites
 									</Button>
-								) : null}
-							</>
-						)}
-						<span
-							role="status"
-							css={{
-								marginLeft: 'auto',
-								fontSize: 12,
-								color: colors.textMuted,
-							}}
-						>
-							{loading
-								? 'Searching…'
-								: `${rows.length}${ranked.length > 60 ? '+' : ''} ${rows.length === 1 ? 'result' : 'results'}`}
-						</span>
-					</div>
-					<div
-						ref={list}
-						id={`${id}-results`}
-						role="listbox"
-						aria-label={actions ? 'Actions' : 'Results'}
-						css={{
-							overflowY: 'auto',
-							maxHeight: 'min(440px, 52dvh)',
-							minHeight: 160,
-							padding: spacing.sm,
-						}}
-					>
-						{renderResultGroups(
-							rows.map((command, i) => (
-								<div
-									key={command.id}
-									id={`${id}-${i}`}
-									role="option"
-									tabIndex={-1}
-									aria-selected={active?.id === command.id}
-									ref={
-										active?.id === command.id ? scrollIntoNearest : undefined
-									}
-									css={rowCss}
-									onMouseMove={() => selectIndex(i)}
-									onClick={() => void execute(command)}
-								>
-									<span
-										css={{
-											display: 'grid',
-											placeItems: 'center',
-											width: 34,
-											height: 34,
-											border: `1px solid ${colors.border}`,
-											borderRadius: 8,
-											flexShrink: 0,
-										}}
+									<Button
+										type="button"
+										variant="secondary"
+										size="xs"
+										css={pressedCss}
+										aria-pressed={parsed.commandsOnly}
+										onClick={() =>
+											updateQuery(
+												parsed.commandsOnly
+													? query.replace(/^\s*>\s*/, '')
+													: `> ${query}`,
+											)
+										}
 									>
-										{renderIcon(command.icon, { size: '17px' })}
-									</span>
-									<span css={{ minWidth: 0, flex: 1 }}>
-										<span
-											css={{
-												display: 'block',
-												fontWeight: 550,
-												overflowWrap: 'anywhere',
+										Commands
+									</Button>
+									{session && !scopeLabel ? (
+										<Button
+											type="button"
+											variant="secondary"
+											size="xs"
+											css={pressedCss}
+											aria-pressed={includeCommunity}
+											onClick={() => {
+												const next = !includeCommunity
+												setIncludeCommunity(next)
+												saveIncludeCommunityPackages(session.username, next)
+												resetSelection()
 											}}
 										>
-											{command.title}
-											{history[command.id]?.pinned ? (
-												<span
-													aria-label="Favorite"
-													css={{
-														marginLeft: spacing.sm,
-														color: colors.primary,
-													}}
-												>
-													★
-												</span>
-											) : null}
-										</span>
-										<span
-											css={{
-												display: 'block',
-												overflow: 'hidden',
-												textOverflow: 'ellipsis',
-												whiteSpace: 'nowrap',
-												fontSize: 12,
-												color: colors.textMuted,
-											}}
-										>
-											{command.subtitle ?? command.href ?? ''}
-										</span>
-									</span>
-									<span css={{ fontSize: 11, color: colors.textMuted }}>
-										{command.kind}
-									</span>
-									{resultShortcutLabels[i] ? (
-										<kbd
-											css={{
-												fontSize: 11,
-												color: colors.textMuted,
-												minWidth: 24,
-											}}
-										>
-											{resultShortcutLabels[i]}
-										</kbd>
+											Community packages
+										</Button>
 									) : null}
-								</div>
-							)),
-							actions ? rows.length : workspaceResults.length,
-						)}
-						{rows.length === 0 ? (
-							<p css={{ padding: spacing.lg, color: colors.textMuted }}>
-								{favorites
-									? 'No matching favorites. Select a result and use Favorite to save it.'
-									: loading
-										? 'Searching your workspace…'
-										: scopeLabel
-											? 'No matching tools.'
-											: 'No matches. Try a different name or switch workspaces.'}
-							</p>
-						) : null}
-					</div>
-					<div css={footerCss}>
-						<span css={keyboardOnlyCss}>
-							<Button variant="secondary" size="xs" onClick={onShortcuts}>
-								Keyboard shortcuts
-							</Button>
-						</span>
-						<span css={{ marginLeft: 'auto' }}>
-							{[shortcutLabel('menu.previous'), shortcutLabel('menu.next')]
-								.filter(Boolean)
-								.join(' ')}
-						</span>
-						<Button
-							variant="secondary"
-							size="xs"
-
-							disabled={!active || busy}
-							onClick={() => void execute(active)}
-						>
-							{busy ? 'Working…' : 'Open'} {shortcutLabel('menu.open')}
-						</Button>
-						{!actions ? (
-							<Button
-								variant="secondary"
-								size="xs"
-
-								disabled={!selected}
-								onClick={() => {
-									if (selected) {
-										setActions(selected)
-										resetSelection()
-									}
+								</>
+							)}
+							<span
+								role="status"
+								css={{
+									marginLeft: 'auto',
+									fontSize: 12,
+									color: colors.textMuted,
 								}}
 							>
-								Actions {shortcutLabel('menu.actions')}
+								{loading
+									? 'Searching…'
+									: `${rows.length}${ranked.length > 60 ? '+' : ''} ${rows.length === 1 ? 'result' : 'results'}`}
+							</span>
+						</div>
+						<div
+							ref={list}
+							id={`${id}-results`}
+							role="listbox"
+							aria-label={actions ? 'Actions' : 'Results'}
+							css={{
+								overflowY: 'auto',
+								maxHeight: 'min(440px, 52dvh)',
+								minHeight: 160,
+								padding: spacing.sm,
+							}}
+						>
+							{renderResultGroups(
+								rows.map((command, i) => (
+									<div
+										key={command.id}
+										id={`${id}-${i}`}
+										role="option"
+										tabIndex={-1}
+										aria-selected={active?.id === command.id}
+										ref={
+											active?.id === command.id ? scrollIntoNearest : undefined
+										}
+										css={rowCss}
+										onMouseMove={() => selectIndex(i)}
+										onClick={() => void execute(command)}
+									>
+										<span
+											css={{
+												display: 'grid',
+												placeItems: 'center',
+												width: 34,
+												height: 34,
+												border: `1px solid ${colors.border}`,
+												borderRadius: 8,
+												flexShrink: 0,
+											}}
+										>
+											{renderIcon(command.icon, { size: '17px' })}
+										</span>
+										<span css={{ minWidth: 0, flex: 1 }}>
+											<span
+												css={{
+													display: 'block',
+													fontWeight: 550,
+													overflowWrap: 'anywhere',
+												}}
+											>
+												{command.title}
+												{history[command.id]?.pinned ? (
+													<span
+														aria-label="Favorite"
+														css={{
+															marginLeft: spacing.sm,
+															color: colors.primary,
+														}}
+													>
+														★
+													</span>
+												) : null}
+											</span>
+											<span
+												css={{
+													display: 'block',
+													overflow: 'hidden',
+													textOverflow: 'ellipsis',
+													whiteSpace: 'nowrap',
+													fontSize: 12,
+													color: colors.textMuted,
+												}}
+											>
+												{command.subtitle ?? command.href ?? ''}
+											</span>
+										</span>
+										<span css={{ fontSize: 11, color: colors.textMuted }}>
+											{command.kind}
+										</span>
+										{resultShortcutLabels[i] ? (
+											<kbd
+												css={{
+													fontSize: 11,
+													color: colors.textMuted,
+													minWidth: 24,
+												}}
+											>
+												{resultShortcutLabels[i]}
+											</kbd>
+										) : null}
+									</div>
+								)),
+								actions ? rows.length : workspaceResults.length,
+							)}
+							{rows.length === 0 ? (
+								<p css={{ padding: spacing.lg, color: colors.textMuted }}>
+									{favorites
+										? 'No matching favorites. Select a result and use Favorite to save it.'
+										: loading
+											? 'Searching your workspace…'
+											: scopeLabel
+												? 'No matching tools.'
+												: 'No matches. Try a different name or switch workspaces.'}
+								</p>
+							) : null}
+						</div>
+						<div css={footerCss}>
+							<span css={keyboardOnlyCss}>
+								<Button
+									type="button"
+									variant="secondary"
+									size="xs"
+									onClick={onShortcuts}
+								>
+									Keyboard shortcuts
+								</Button>
+							</span>
+							<span css={{ marginLeft: 'auto' }}>
+								{[shortcutLabel('menu.previous'), shortcutLabel('menu.next')]
+									.filter(Boolean)
+									.join(' ')}
+							</span>
+							<Button
+								type="submit"
+								variant="secondary"
+								size="xs"
+								disabled={!active || busy}
+							>
+								{busy ? 'Working…' : 'Open'} {shortcutLabel('menu.open')}
 							</Button>
-						) : null}
-					</div>
-				</>
-			)}
-			{error ? (
-				<p
-					role="alert"
-					css={{ padding: `0 ${spacing.lg}`, color: colors.text }}
-				>
-					{error}
-				</p>
-			) : null}
-			{failures.length ? (
-				<div
-					role="status"
-					css={{ padding: `${spacing.sm} ${spacing.lg}`, fontSize: 12 }}
-				>
-					Could not search {failures.join(', ')}.{' '}
-					<Button
-						variant="secondary"
-						size="xs"
-
-						onClick={() => {
-							for (const search of searches)
-								if (search.isError) void search.refetch()
-							if (showCommunity && community.isError) void community.refetch()
-						}}
+							{!actions ? (
+								<Button
+									type="button"
+									variant="secondary"
+									size="xs"
+									disabled={!selected}
+									onClick={() => {
+										if (selected) {
+											setActions(selected)
+											resetSelection()
+										}
+									}}
+								>
+									Actions {shortcutLabel('menu.actions')}
+								</Button>
+							) : null}
+						</div>
+					</>
+				)}
+				{error ? (
+					<p
+						role="alert"
+						css={{ padding: `0 ${spacing.lg}`, color: colors.text }}
 					>
-						Retry
-					</Button>
-				</div>
-			) : null}
+						{error}
+					</p>
+				) : null}
+				{failures.length ? (
+					<div
+						role="status"
+						css={{ padding: `${spacing.sm} ${spacing.lg}`, fontSize: 12 }}
+					>
+						Could not search {failures.join(', ')}.{' '}
+						<Button
+							type="button"
+							variant="secondary"
+							size="xs"
+							onClick={() => {
+								for (const search of searches)
+									if (search.isError) void search.refetch()
+								if (showCommunity && community.isError) void community.refetch()
+							}}
+						>
+							Retry
+						</Button>
+					</div>
+				) : null}
+			</form>
 		</dialog>
 	)
 }
