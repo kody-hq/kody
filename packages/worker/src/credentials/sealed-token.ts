@@ -148,8 +148,13 @@ export function isSealedTokenName(name: string) {
 	return name.startsWith(sealedTokenNamePrefix)
 }
 
-/** Seals `value`; returns the placeholder code receives in its place. */
-export async function sealToken(input: {
+export const sealedTokenHandleSchema = z.object({
+	kind: z.literal('sealed-token'),
+	token: z.string().regex(/^kody-sealed\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/),
+})
+
+/** Seals a value into an opaque handle that can be passed to the gateway. */
+export async function sealTokenHandle(input: {
 	env: SealedTokenEnv
 	value: string
 	to: SealedTokenBinding
@@ -192,9 +197,18 @@ export async function sealToken(input: {
 		await sealingKey(input.env),
 		new TextEncoder().encode(JSON.stringify(payload)),
 	)
-	return buildIntegrationTokenPlaceholder(
-		`${sealedTokenNamePrefix}${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(sealed))}`,
-	)
+	return {
+		kind: 'sealed-token' as const,
+		token: `${sealedTokenNamePrefix}${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(sealed))}`,
+	}
+}
+
+/**
+ * Seals `value` and wraps the handle for legacy placeholder callers.
+ * Remove when: no supported callers consume sealed token placeholders.
+ */
+export async function sealToken(input: Parameters<typeof sealTokenHandle>[0]) {
+	return buildIntegrationTokenPlaceholder((await sealTokenHandle(input)).token)
 }
 
 const sealedTokenSlot = 'sealed token'
