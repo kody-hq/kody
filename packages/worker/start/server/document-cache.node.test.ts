@@ -122,6 +122,30 @@ test('native middleware never stores pending Start cookies or error pages', asyn
 	await Promise.all(state.pending)
 	expect(stored.size).toBe(0)
 })
+test('cached profile facets retain the Start indexing policy without affecting the clean URL', async () => {
+	state.policy = 'visibility'
+	const clean = new Request('https://kody.test/@owner')
+	const facet = new Request(`${clean.url}?listing=unpublished`)
+	const next = vi.fn(async () => {
+		state.headers.set('X-Robots-Tag', 'noindex, follow')
+		return new Response('<html></html>', {
+			headers: { 'Content-Type': 'text/html' },
+		})
+	})
+	const miss = await serveNativeDocument(facet, next)
+	expect(miss.headers.get('X-Robots-Tag')).toBe('noindex, follow')
+	await Promise.all(state.pending)
+	state.headers = new Headers()
+	const hit = await serveNativeDocument(
+		new Request(facet, { method: 'HEAD' }),
+		next,
+	)
+	expect(hit.headers.get('X-Kody-Cache')).toBe('HIT')
+	expect(hit.headers.get('X-Robots-Tag')).toBe('noindex, follow')
+	expect(next).toHaveBeenCalledTimes(1)
+	const cleanResponse = await serveNativeDocument(clean, async () => document())
+	expect(cleanResponse.headers.get('X-Robots-Tag')).toBeNull()
+})
 test('routes without explicit public policy and session requests always run the loader', async () => {
 	const next = vi.fn(async () => document())
 	state.policy = undefined

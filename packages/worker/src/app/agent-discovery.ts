@@ -1,3 +1,4 @@
+import { profilePackageClientFilterParams } from '#universal/profile-search.ts'
 import {
 	listPublicWebsitePages,
 	listPublicBlogPages,
@@ -72,6 +73,10 @@ const robotsDisallowPaths = [
 	// Unlisted shareable desktop install shortcut; keep crawlers on the
 	// public marketing pages instead of the GitHub redirect.
 	'/download',
+	...profilePackageClientFilterParams.flatMap((param) => [
+		`/@*?${param}=`,
+		`/@*?*&${param}=`,
+	]),
 ] as const
 
 export type AgentSkillDefinition = {

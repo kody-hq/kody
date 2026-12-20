@@ -74,7 +74,9 @@ vi.mock('#app/authenticated-user.ts', () => ({
 vi.mock('#worker/community/profile-service.ts', () => ({
 	prepareCommunityProfileByUsername: async (...args: Array<unknown>) => {
 		const profile = await mockModule.getCommunityProfileByUsername(...args)
-		return profile ? { ...profile, loadDetails: async () => profile } : null
+		return profile
+			? { ...profile, ownerOrgId: aliceOrgId, loadDetails: async () => profile }
+			: null
 	},
 	getCommunityTeamOrgProfileBySlug: (...args: Array<unknown>) =>
 		mockModule.getCommunityTeamOrgProfileBySlug(...args),
@@ -204,6 +206,7 @@ function setupPublicProfileMocks() {
 		handle: 'alice',
 		ownerId: ownerIdFromStored(aliceOrgId),
 	})
+	mockModule.findPublicOwnerIdentityByHandle.mockClear()
 	mockModule.loadOrgBindingForOrg.mockResolvedValue(null)
 	mockModule.computeEffectivePermissions.mockResolvedValue({
 		isOwner: false,
@@ -248,6 +251,7 @@ test('profile API respects visibility, ignores owner-only filters for guests, an
 	setupPublicProfileMocks()
 	const guest = await call('/profiles/alice.json')
 	expect(guest.status).toBe(200)
+	expect(mockModule.findPublicOwnerIdentityByHandle).not.toHaveBeenCalled()
 	expect(guest.body).toMatchObject({
 		ok: true,
 		profile: { displayName: 'Alice' },

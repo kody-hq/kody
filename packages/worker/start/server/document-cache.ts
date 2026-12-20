@@ -43,8 +43,11 @@ export async function serveNativeDocument(
 			)
 			// Event cookies are merged after route middleware. They disqualify every
 			// content type, including text indexes with an existing public policy.
-			if (getResponseHeaders().has('Set-Cookie'))
+			const eventHeaders = getResponseHeaders()
+			if (eventHeaders.has('Set-Cookie'))
 				response.headers.set('Cache-Control', 'no-store')
+			const robots = eventHeaders.get('X-Robots-Tag')
+			if (robots != null) response.headers.set('X-Robots-Tag', robots)
 			return response
 		},
 		{

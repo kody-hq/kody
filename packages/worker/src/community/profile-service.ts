@@ -10,8 +10,7 @@ import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import { loadTeamOrgProfileBySlug } from '#worker/orgs/org-public-profile.ts'
 import { CommunityActionError } from './errors.ts'
 import {
-	countActiveListingsForOwner,
-	countPublicSavedPackagesForUser,
+	countProfileInventory,
 	countWebhooksByPackageId,
 	getUserSocialRowByStableId,
 	getUserSocialRowByUsername,
@@ -62,19 +61,13 @@ function toCommunityProfileRecord(input: {
 async function loadCommunityProfileFromRow(input: {
 	env: Env
 	row: UserSocialRow
+	ownerOrgId: OwnerId
 }): Promise<CommunityProfileRecord> {
-	const stableUserId = resolveStableUserIdFromRow(input.row)
-	// Inventory is keyed by personal org id, not person id (ADR 0063 / #3053).
-	const ownerOrgId = personalOrgIdFromUserRow(input.row)
-	const [publicPackageCount, listingCount] = await Promise.all([
-		countPublicSavedPackagesForUser(input.env.APP_DB, ownerOrgId),
-		countActiveListingsForOwner(input.env.APP_DB, ownerOrgId),
-	])
+	const counts = await countProfileInventory(input.env.APP_DB, input.ownerOrgId)
 	return toCommunityProfileRecord({
 		row: input.row,
-		stableUserId,
-		publicPackageCount,
-		listingCount,
+		stableUserId: resolveStableUserIdFromRow(input.row),
+		...counts,
 	})
 }
 
@@ -96,11 +89,14 @@ export async function prepareCommunityProfileByUsername(input: {
 	const row = await getUserSocialRowByUsername(input.env.APP_DB, input.username)
 	if (!row || (row.profile_visibility === 'private' && !input.includePrivate))
 		return null
+	const ownerOrgId = personalOrgIdFromUserRow(row)
 	return {
 		username: row.username,
 		userId: personIdFromStored(row.stable_user_id),
+		ownerOrgId,
 		visibility: row.profile_visibility,
-		loadDetails: () => loadCommunityProfileFromRow({ env: input.env, row }),
+		loadDetails: () =>
+			loadCommunityProfileFromRow({ env: input.env, row, ownerOrgId }),
 	}
 }
 
@@ -118,6 +114,7 @@ export async function getCommunityProfileByStableId(input: {
 	return await loadCommunityProfileFromRow({
 		env: input.env,
 		row,
+		ownerOrgId: personalOrgIdFromUserRow(row),
 	})
 }
 
@@ -158,11 +155,7 @@ export async function getCommunityTeamOrgProfileBySlug(input: {
 	}
 	if (org.profile_visibility === 'private')
 		return { ...base, publicPackageCount: 0, listingCount: 0 }
-	const [publicPackageCount, listingCount] = await Promise.all([
-		countPublicSavedPackagesForUser(input.env.APP_DB, org.id),
-		countActiveListingsForOwner(input.env.APP_DB, org.id),
-	])
-	return { ...base, publicPackageCount, listingCount }
+	return { ...base, ...(await countProfileInventory(input.env.APP_DB, org.id)) }
 }
 
 export async function updateCommunityProfile(input: {

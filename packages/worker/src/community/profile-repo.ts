@@ -280,34 +280,24 @@ export async function listCommunityActivityForActors(
 	return items.slice(0, input.limit)
 }
 
-export async function countPublicSavedPackagesForUser(
+export async function countProfileInventory(
 	db: D1Database,
-	userId: string,
-): Promise<number> {
+	ownerOrgId: string,
+): Promise<{ publicPackageCount: number; listingCount: number }> {
 	const row = await db
 		.prepare(
-			`SELECT COUNT(*) AS count
-			FROM saved_packages
-			WHERE user_id = ? AND is_private = 0 AND hidden = 0${andLiveDeletedAtSql()}`,
+			`SELECT
+				(SELECT COUNT(*) FROM saved_packages
+				 WHERE user_id = ?1 AND is_private = 0 AND hidden = 0${andLiveDeletedAtSql()}) AS public_package_count,
+				(SELECT COUNT(*) FROM community_listings
+				 WHERE owner_user_id = ?1 AND status = 'active'${andLiveDeletedAtSql()}) AS listing_count`,
 		)
-		.bind(userId)
-		.first<{ count: number }>()
-	return Number(row?.count ?? 0)
-}
-
-export async function countActiveListingsForOwner(
-	db: D1Database,
-	ownerUserId: string,
-): Promise<number> {
-	const row = await db
-		.prepare(
-			`SELECT COUNT(*) AS count
-			FROM community_listings
-			WHERE owner_user_id = ? AND status = 'active'${andLiveDeletedAtSql()}`,
-		)
-		.bind(ownerUserId)
-		.first<{ count: number }>()
-	return Number(row?.count ?? 0)
+		.bind(ownerOrgId)
+		.first<{ public_package_count: number; listing_count: number }>()
+	return {
+		publicPackageCount: Number(row?.public_package_count ?? 0),
+		listingCount: Number(row?.listing_count ?? 0),
+	}
 }
 
 const publicPackageSearchColumns = [

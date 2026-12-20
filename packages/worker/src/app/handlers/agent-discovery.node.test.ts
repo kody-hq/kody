@@ -3,6 +3,7 @@ import {
 	agentSkills,
 	buildAgentSkillsIndex,
 	buildAuthMarkdown,
+	buildRobotsTxt,
 	getAgentSkill,
 	sha256Hex,
 } from '#app/agent-discovery.ts'
@@ -13,6 +14,31 @@ import {
 } from './agent-discovery.ts'
 
 const env = { APP_BASE_URL: 'https://kody.example' } as Env
+
+test('robots excludes profile facets in any query position, but not clean profiles', () => {
+	const blocks = buildRobotsTxt(env.APP_BASE_URL!)
+		.trim()
+		.split('\n\n')
+		.filter((block) => block.startsWith('User-agent:'))
+	expect(blocks).toHaveLength(2)
+	for (const block of blocks) {
+		const lines = block.split('\n')
+		expect(lines).not.toContain('Disallow: /@*')
+		for (const param of [
+			'q',
+			'visibility',
+			'listing',
+			'hidden',
+			'app',
+			'package',
+			'sort',
+			'dir',
+		]) {
+			expect(lines).toContain(`Disallow: /@*?${param}=`)
+			expect(lines).toContain(`Disallow: /@*?*&${param}=`)
+		}
+	}
+})
 
 /**
  * Independently pinned OpenAI Apps portal challenge value. Do not import the
