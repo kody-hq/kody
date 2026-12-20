@@ -75,6 +75,7 @@ export async function readPackageAppAdmission(input: {
 	const slug = input.slug.trim().toLowerCase()
 	const coalescingKey = JSON.stringify([
 		handle,
+		input.slug,
 		slug,
 		input.boundPackageId ?? null,
 		Boolean(input.preferAdmissionRecord),
