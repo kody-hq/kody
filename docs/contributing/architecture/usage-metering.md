@@ -770,14 +770,15 @@ resolution. Other traffic can still share an isolate.
     successful keyed claim (`claimed`) and reuse (`existing`). A local handle
     can precede persistence. For an eager hosted run, `executeRecorded` and
     `executeRecordedMs` surface a confirmed terminal run-log write and its
-    offset on the next checkpoint. Detached work can finish after the HTTP trace
-    ends. `executeDispatchMs` marks the first call into the hosted sandbox,
-    before code is known to have run. Routed execution contexts and replays can
-    skip that step. `executeReply` records the tool result category, including a
-    follow response while work continues. `executeSerializeMs` marks normal JSON
-    preparation and `executeResponseMs` includes HTTP error responses. Consult
-    the run log for terminal state. A missing checkpoint never makes replaying a
-    mutation safe.
+    offset. Errors publish immediately, including setup and bundling failures.
+    Success travels with the next checkpoint. Detached work can finish after the
+    HTTP trace ends. `executeDispatchMs` marks the first call into the hosted
+    sandbox, before code is known to have run. Routed execution contexts and
+    replays can skip that step. `executeReply` records the tool result category,
+    including a follow response while work continues. `executeSerializeMs` marks
+    normal JSON preparation and `executeResponseMs` includes HTTP error
+    responses. Consult the run log for terminal state. A missing checkpoint
+    never makes replaying a mutation safe.
 12. `requestBytes` measures a fully read body before decoding. `sourceChars`
     measures the submitted code. Dispatch reuses `moduleChars` and `paramsChars`
     from Dynamic Worker accounting (text modules including the harness, and

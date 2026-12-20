@@ -17,7 +17,7 @@ import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidenta
 import { workloadChannelName } from '#worker/usage/workload-trace.ts'
 import { handleOpenApiRequest } from './http-handler.ts'
 
-test('the hosted run records bounded dispatch sizes and a keyed replay skips dispatch', async () => {
+test('hosted runs trace bounded dispatch and saved outcomes once, including errors before dispatch', async () => {
 	silenceIncidentalRuntimeWarnings()
 	const bindings = env as Env & {
 		TEST_MIGRATIONS: Array<D1Migration>
@@ -41,7 +41,7 @@ test('the hosted run records bounded dispatch sizes and a keyed replay skips dis
 	const outputBytes = new TextEncoder().encode(params.value).length
 	const code = 'export default (params) => params.value'
 	const body = JSON.stringify({ code, params, idempotencyKey: 'fixture-run' })
-	async function call() {
+	async function call(requestBody = body) {
 		const entries: Array<unknown> = []
 		const record = (message: unknown) => entries.push(message)
 		const markers = channel(workloadChannelName)
@@ -51,7 +51,7 @@ test('the hosted run records bounded dispatch sizes and a keyed replay skips dis
 			const response = await handleOpenApiRequest({
 				request: new Request('https://api.kody.test/v1/execute', {
 					method: 'POST',
-					body,
+					body: requestBody,
 					headers: {
 						Authorization: `Bearer ${token}`,
 						'Content-Type': 'application/json',
@@ -64,19 +64,21 @@ test('the hosted run records bounded dispatch sizes and a keyed replay skips dis
 			})
 			await waitOnExecutionContext(ctx)
 			const result = await response.json()
-			expect(result).toMatchObject({
-				isError: false,
-				structuredContent: { result: params.value },
-			})
+			expect(response.status).toBe(200)
 			expect(JSON.stringify(entries)).not.toContain('fixture-')
 			expect(JSON.stringify(entries)).not.toContain(token)
 			expect(JSON.stringify(entries)).not.toContain(userId)
-			return entries.at(-1)
+			return { result, last: entries.at(-1) }
 		} finally {
 			markers.unsubscribe(record)
 		}
 	}
-	expect(await call()).toMatchObject({
+	const first = await call()
+	expect(first.result).toMatchObject({
+		isError: false,
+		structuredContent: { result: params.value },
+	})
+	expect(first.last).toMatchObject({
 		executeProgress: {
 			executeRun: 'claimed',
 			executeRecorded: 'success',
@@ -95,7 +97,11 @@ test('the hosted run records bounded dispatch sizes and a keyed replay skips dis
 			paramsChars: JSON.stringify(params).length,
 		},
 	})
-	const second = await call()
+	const { result, last: second } = await call()
+	expect(result).toMatchObject({
+		isError: false,
+		structuredContent: { result: params.value },
+	})
 	expect(second).toMatchObject({
 		executeProgress: { executeRun: 'existing', executeReply: 'replay' },
 	})
@@ -103,4 +109,26 @@ test('the hosted run records bounded dispatch sizes and a keyed replay skips dis
 	expect(second).not.toHaveProperty('executeProgress.executeLimitBytes')
 	expect(second).not.toHaveProperty('executeProgress.executeResultBytes')
 	expect(second).not.toHaveProperty('executeProgress.executeRecorded')
+
+	const invalid = JSON.stringify({
+		code: 'export default () => (',
+		idempotencyKey: 'fixture-invalid',
+	})
+	const failed = await call(invalid)
+	expect(failed.result).toMatchObject({ isError: true })
+	expect(failed.last).toMatchObject({
+		executeProgress: {
+			executeRun: 'claimed',
+			executeRecorded: 'error',
+			executeRecordedMs: expect.any(Number),
+			executeReply: 'error',
+		},
+	})
+	expect(failed.last).not.toHaveProperty('executeProgress.executeDispatchMs')
+	const replay = await call(invalid)
+	expect(replay.result).toMatchObject({ isError: true })
+	expect(replay.last).toMatchObject({
+		executeProgress: { executeRun: 'existing', executeReply: 'replay' },
+	})
+	expect(replay.last).not.toHaveProperty('executeProgress.executeRecorded')
 })

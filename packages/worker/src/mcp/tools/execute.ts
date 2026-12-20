@@ -742,12 +742,13 @@ async function runExecuteToolCallUnobserved(input: {
 				!taskDispatch
 			) {
 				recordExecuteFailure(claimedHandle, executionFailure)
-				await finishRunRecord({
+				const wrote = await finishRunRecord({
 					env,
 					handle: claimedHandle,
 					status: 'error',
 					error: cause,
 				})
+				input.executeTrace?.recorded('error', wrote, claimedHandle.persistence)
 			}
 			// Setup refusals without retained guidance release the key. A
 			// transport-budget detach already handed the caller this run,
@@ -1078,12 +1079,17 @@ async function runExecuteToolCallUnobserved(input: {
 				// The caller already left with this run id. Persist the
 				// failure for runGet even if the running row is not
 				// readable yet. finish upserts the terminal row.
-				await finishRunRecord({
+				const wrote = await finishRunRecord({
 					env,
 					handle: claimedRunHandle,
 					status: 'error',
 					error: cause,
 				})
+				input.executeTrace?.recorded(
+					'error',
+					wrote,
+					claimedRunHandle.persistence,
+				)
 			} catch (error) {
 				console.warn('execute-transport-budget-finish-failed', error)
 			}
@@ -1480,12 +1486,17 @@ async function runExecuteToolCallUnobserved(input: {
 									claimedRunHandle,
 									classifyExecuteFailure(startEvidence.started, cause),
 								)
-								await finishRunRecord({
+								const wrote = await finishRunRecord({
 									env,
 									handle: claimedRunHandle,
 									status: 'error',
 									error: cause,
 								})
+								input.executeTrace?.recorded(
+									'error',
+									wrote,
+									claimedRunHandle.persistence,
+								)
 							}
 						}
 						return {

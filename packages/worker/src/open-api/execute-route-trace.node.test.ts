@@ -1,5 +1,7 @@
 import { channel } from 'node:diagnostics_channel'
 import { expect, test, vi } from 'vitest'
+import * as memories from '#mcp/tools/memory-tool-context.ts'
+import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
 import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
 import { workloadChannelName } from '#worker/usage/workload-trace.ts'
 
@@ -28,8 +30,20 @@ vi.mock(import('#mcp/run-kody-registry.ts'), async (original) => ({
 	runModuleWithRegistry: run,
 }))
 
-async function call() {
+async function call(finishRun?: () => Promise<{ wrote: boolean }>) {
 	const api = await createOpenApiTestHarness()
+	if (finishRun) {
+		Object.assign(api.env, {
+			RUN_LOG: {
+				idFromName: (name: string) => name,
+				get: () => ({
+					startRun: async () => {},
+					getRun: async () => null,
+					finishRun,
+				}),
+			},
+		})
+	}
 	const token = await api.mint(['org:execute'])
 	const phases: Array<string> = []
 	let last: unknown
@@ -120,5 +134,59 @@ test.each([false, true])(
 				executeTruncated: oversize,
 			},
 		})
+	},
+)
+
+test.each([
+	{ failure: 'setup', write: 'saved' },
+	{ failure: 'execute', write: 'saved' },
+	{ failure: 'execute', write: 'fenced' },
+	{ failure: 'execute', write: 'unavailable' },
+])(
+	'a $failure failure confirms only a saved run ($write)',
+	async ({ failure, write }) => {
+		route.mockResolvedValueOnce({ kind: 'cloud' })
+		const finishRun = vi.fn(async () => {
+			if (write === 'unavailable') throw new Error('fixture-unavailable')
+			return { wrote: write === 'saved' }
+		})
+		if (write === 'unavailable')
+			silenceExpectedConsoleWarns(['run-record-finish-failed'])
+		const surface = vi.spyOn(memories, 'surfaceToolMemories')
+		if (failure === 'setup') {
+			surface.mockRejectedValueOnce(
+				new Error('Durable Object reset because its code was updated.'),
+			)
+		} else {
+			run.mockRejectedValueOnce(new Error('fixture-execution'))
+		}
+		try {
+			const { body, last } = await call(finishRun)
+			expect(body).toMatchObject({
+				isError: true,
+				structuredContent: { runId: expect.any(String) },
+			})
+			expect(finishRun).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({
+					run: expect.objectContaining({ status: 'error' }),
+				}),
+			)
+			expect(last).toMatchObject({
+				executeProgress: { executeRun: 'handle', executeReply: 'error' },
+			})
+			if (write === 'saved') {
+				expect(last).toMatchObject({
+					executeProgress: {
+						executeRecorded: 'error',
+						executeRecordedMs: expect.any(Number),
+					},
+				})
+			} else {
+				expect(last).not.toHaveProperty('executeProgress.executeRecorded')
+				expect(last).not.toHaveProperty('executeProgress.executeRecordedMs')
+			}
+		} finally {
+			surface.mockRestore()
+		}
 	},
 )

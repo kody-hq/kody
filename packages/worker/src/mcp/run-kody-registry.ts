@@ -1156,12 +1156,17 @@ export async function runModuleWithRegistry(
 					),
 				)
 			}
-			await finishRunRecord({
+			const wrote = await finishRunRecord({
 				env,
 				handle: runRecordHandle,
 				status: 'error',
 				error: recordedError,
 			})
+			options?.executeTrace?.recorded(
+				'error',
+				wrote,
+				runRecordHandle.persistence,
+			)
 			return {
 				result: undefined,
 				error: getErrorMessage(recordedError),
@@ -1613,9 +1618,11 @@ export async function runBundledModuleWithRegistry(
 				options?.taskModule && 'prepared' in options.taskModule,
 			),
 		})
-		if (wrote && runRecordHandle?.persistence === 'eager') {
-			options?.executeTrace?.recorded(input.status)
-		}
+		options?.executeTrace?.recorded(
+			input.status,
+			wrote,
+			runRecordHandle?.persistence,
+		)
 		runRecordFinished = true
 	}
 	/**

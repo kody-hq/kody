@@ -1,4 +1,5 @@
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
+import type { RunPersistence } from '#worker/run-records/types.ts'
 import type { ExecuteProgress } from './workload-tail.ts'
 import { startExecuteWorkload } from './workload-trace.ts'
 
@@ -67,12 +68,24 @@ export function startExecuteRequest(request: Request) {
 			progress.executeRunMs = elapsed()
 			publish()
 		},
-		recorded(status: NonNullable<ExecuteProgress['executeRecorded']>) {
-			// Attach the confirmed write to the next checkpoint without consuming
-			// another slot. A detached run cannot update a follow response.
-			if (finished || progress.executeReply) return
+		recorded(
+			status: NonNullable<ExecuteProgress['executeRecorded']>,
+			wrote: boolean,
+			persistence: RunPersistence | undefined,
+		) {
+			// An on-failure run can return true without writing on success.
+			if (
+				!wrote ||
+				persistence !== 'eager' ||
+				finished ||
+				progress.executeReply
+			)
+				return
 			progress.executeRecorded = status
 			progress.executeRecordedMs = elapsed()
+			// Errors can exit before formatting. Success uses the next checkpoint
+			// to leave room for both output limits and serialization.
+			if (status === 'error') publish()
 		},
 		dispatch(moduleChars: number, paramsChars: number) {
 			// Retries share the first dispatch checkpoint and leave room for the reply.

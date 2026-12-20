@@ -613,6 +613,26 @@ test('a memory interruption retains only valid execute checkpoints under the sam
 	expect(JSON.stringify(consoleInfo.mock.calls)).not.toContain('private-')
 })
 
+test('a confirmed error survives interruption before the next phase', () => {
+	const entries = capture(() => {
+		const execute = startExecuteRequest(request)!
+		execute.recorded('success', true, 'on-failure')
+		execute.recorded('error', false, 'eager')
+		execute.phase('bundle')
+		execute.recorded('error', true, 'eager')
+	})
+	resetIsolateState()
+	expect(entries).toHaveLength(4)
+	expect(entries.at(-2)!.message.executeProgress).not.toHaveProperty(
+		'executeRecorded',
+	)
+	expect(entries.at(-1)!.message.executeProgress).toMatchObject({
+		executePhase: 'bundle',
+		executeRecorded: 'error',
+		executeRecordedMs: expect.any(Number),
+	})
+})
+
 test('overlapping handlers keep separate sizes and a follow response freezes the last phase', () => {
 	const entries = capture(() => {
 		const first = startExecuteRequest(request)!
@@ -622,7 +642,8 @@ test('overlapping handlers keep separate sizes and a follow response freezes the
 		first.dispatch(1300, 100)
 		first.reply('follow', undefined)
 		first.phase('result')
-		first.recorded('success')
+		first.recorded('error', true, 'eager')
+		first.recorded('success', true, 'eager')
 		first.limit(500, 150)
 		first.limited(150, false)
 		first.serialize()
@@ -733,7 +754,7 @@ test('dispatch retries preserve the first sizes and leave room for output checkp
 		execute.dispatch(150, 20)
 		for (let i = 0; i < 3; i++) execute.dispatch(170, 40)
 		execute.phase('result')
-		execute.recorded('success')
+		execute.recorded('success', true, 'eager')
 		execute.phase('format')
 		execute.limit(100, 150)
 		execute.limited(250, true)
