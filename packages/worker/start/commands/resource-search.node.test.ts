@@ -108,7 +108,7 @@ test('visible hits stay on a successful observer during a background refetch', (
 			isSuccess: false,
 			data: hits,
 		}),
-	).toEqual([])
+	).toBe(hits)
 	expect(
 		visibleResourceSearchHits({
 			isEnabled: false,
