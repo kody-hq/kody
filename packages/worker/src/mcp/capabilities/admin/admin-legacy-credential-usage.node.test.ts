@@ -30,33 +30,37 @@ test('legacy usage separates skipped fills from denials and successful fills', a
 		].map(({ result, details }, index) =>
 			db
 				.prepare(
-					`INSERT INTO org_audit_events (id, org_id, action, result, details_json, created_at)
-					 VALUES (?, 'org-1', 'credential.legacy_fill', ?, ?, ?)`,
+					`INSERT INTO org_audit_events (id, org_id, action, result, details_json, created_at, resource_id)
+					 VALUES (?, ?, 'credential.legacy_fill', ?, ?, ?, ?)`,
 				)
 				.bind(
 					`fill-${index}`,
+					index === 3 ? 'org-2' : 'org-1',
 					result,
 					JSON.stringify({ surface: 'package', mode: 'name', ...details }),
 					createdAt,
+					index === 3 ? null : 'package-1',
 				),
 		),
 	)
+	const ctx = {
+		env: { APP_DB: appDb, AUDIT_DB: db } as Env,
+		callerContext: createMcpCallerContext({
+			source: { kind: 'mcp-oauth' },
+			baseUrl: 'https://example.com',
+			user: {
+				userId: actorId,
+				username: 'actor',
+				email: 'actor@example.com',
+				displayName: 'Actor',
+				roles: ['admin'],
+			},
+		}),
+	}
+	const window = { from: createdAt, to: '2026-11-11T00:00:00.000Z' }
 	const report = await adminLegacyCredentialUsageCapability.handler(
-		{ from: createdAt, to: '2026-10-12T00:00:00.000Z' },
-		{
-			env: { APP_DB: appDb, AUDIT_DB: db } as Env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://example.com',
-				user: {
-					userId: actorId,
-					username: 'actor',
-					email: 'actor@example.com',
-					displayName: 'Actor',
-					roles: ['admin'],
-				},
-			}),
-		},
+		{ ...window, includeSkipped: true },
+		ctx,
 	)
 	expect(report.fills).toEqual([
 		{
@@ -81,4 +85,34 @@ test('legacy usage separates skipped fills from denials and successful fills', a
 			count: 5,
 		},
 	])
+	expect(
+		(
+			await adminLegacyCredentialUsageCapability.handler(
+				{ ...window, groupBy: 'package', includeSkipped: false },
+				ctx,
+			)
+		).fills,
+	).toEqual([
+		{ ...report.fills[0], packageId: 'package-1' },
+		{ ...report.fills[2], packageId: null },
+	])
+	expect(
+		(
+			await adminLegacyCredentialUsageCapability.handler(
+				{ ...window, groupBy: 'org', includeSkipped: true },
+				ctx,
+			)
+		).fills,
+	).toEqual(
+		report.fills.map((row) => ({
+			...row,
+			orgId: row.result === 'success' ? 'org-2' : 'org-1',
+		})),
+	)
+	await expect(
+		adminLegacyCredentialUsageCapability.handler(
+			{ ...window, to: '2026-11-11T00:00:00.001Z', includeSkipped: true },
+			ctx,
+		),
+	).rejects.toThrow('no more than 31 days')
 })

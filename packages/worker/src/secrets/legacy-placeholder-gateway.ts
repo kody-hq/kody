@@ -95,6 +95,7 @@ import {
 import { IntegrationTokenUnavailableError } from '#worker/credentials/oauth-resolvers.ts'
 import { credentialResolutionOutcomeForError } from '#worker/credentials/credential-resolution-audit.ts'
 import {
+	legacyFillCommitSha,
 	recordLegacyFill,
 	type LegacyFillMode,
 } from '#worker/credentials/legacy-fill-audit.ts'
@@ -210,6 +211,11 @@ export async function expandSecretPlaceholders(input: {
 		throw new Error('Fetch gateway requires a non-empty baseUrl in props.')
 	}
 	const packageStamp = resolveGatewayPackageStamp(input.props)
+	const commitSha = legacyFillCommitSha({
+		packageStamp,
+		appRevision: input.props.visitAudience,
+		executedPackages: input.props.reportedCallerModules,
+	})
 	const storageContext = storageContextWithSecretAuthority(
 		input.props.storageContext,
 		packageStamp?.packageId ?? null,
@@ -271,6 +277,8 @@ export async function expandSecretPlaceholders(input: {
 			orgId: props.userId,
 			request: props.request,
 			packageStamp,
+			commitSha,
+			workflowStep: Boolean(props.workflowStepRunId),
 			packageApp: Boolean(props.packageAppAuthority),
 			sites,
 			mode,

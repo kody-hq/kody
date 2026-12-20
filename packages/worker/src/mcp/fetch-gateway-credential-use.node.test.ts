@@ -508,6 +508,13 @@ async function setupDeclaredPackage(input: {
 					},
 					grantedSecretAuthorityPackageIds: [packageId],
 					claimedPackageId: input.local ? packageId : null,
+					reportedCallerModules: {
+						'main.js': {
+							packageId,
+							sourceId: 'source',
+							publishedCommit: 'a'.repeat(40),
+						},
+					},
 				},
 				env,
 				waitUntil: (promise) => auditWrites.push(promise),
@@ -661,6 +668,10 @@ test.each(['package', 'local'] as const)(
 			)
 			.bind(packageId)
 			.all<{ result: string; details_json: string }>()
+		const attribution = {
+			commitSha: surface === 'local' ? null : 'a'.repeat(40),
+			runKind: surface,
+		}
 		expect(
 			usage.results.map((row) => ({
 				result: row.result,
@@ -674,6 +685,7 @@ test.each(['package', 'local'] as const)(
 						surface,
 						mode: 'unknown',
 						counts: { body: 1 },
+						...attribution,
 						outcome: 'skipped',
 					},
 				},
@@ -683,6 +695,7 @@ test.each(['package', 'local'] as const)(
 						surface,
 						mode: 'name',
 						counts: { body: 1 },
+						...attribution,
 						outcome: 'skipped',
 					},
 				},
@@ -694,6 +707,7 @@ test.each(['package', 'local'] as const)(
 				surface,
 				mode: 'name',
 				counts: { body: 1 },
+				...attribution,
 			}),
 		})
 	},
@@ -811,7 +825,13 @@ test.each(['user', 'package'] as const)(
 				result,
 				org_id: ownerId,
 				resource_id: packageId,
-				details: { surface: 'package', mode: 'need', counts: { header: 1 } },
+				details: {
+					surface: 'package',
+					mode: 'need',
+					counts: { header: 1 },
+					commitSha: 'a'.repeat(40),
+					runKind: 'package',
+				},
 			})),
 		)
 		await setMapping([row!.id])

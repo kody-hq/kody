@@ -122,7 +122,46 @@ const vaultProviderPattern = /^\{\{secret\/([a-zA-Z0-9._-]+):/
  * skipped; anything else that opens a placeholder but does not complete one
  * is `computed`.
  */
-export function findPlaceholderMatches(text: string) {
+export function findPlaceholderMatches(text: string, includeExamples = false) {
+	const literal = findLiteralPlaceholderMatches(text, includeExamples)
+	if (!text.includes('%') || !/\{|%7b/i.test(text)) {
+		return literal
+	}
+	const decodedOffsets: Array<number> = []
+	// Query decoding can expose encoded letters as well as punctuation. Match
+	// printable ASCII once, then translate positions back to the original text.
+	const decoded = text.replace(
+		/%([\da-f]{2})/gi,
+		(escape, hex: string, offset: number) => {
+			const code = Number.parseInt(hex, 16)
+			if (code < 0x20 || code > 0x7e) return escape
+			decodedOffsets.push(offset - 2 * decodedOffsets.length)
+			return String.fromCharCode(code)
+		},
+	)
+	const originalOffset = (offset: number) => {
+		let low = 0
+		let high = decodedOffsets.length
+		while (low < high) {
+			const middle = (low + high) >>> 1
+			if (decodedOffsets[middle]! < offset) low = middle + 1
+			else high = middle
+		}
+		return offset + 2 * low
+	}
+	if (decodedOffsets.length === 0) return literal
+	const matches = new Map(literal.map((match) => [match.start, match]))
+	for (const match of findLiteralPlaceholderMatches(decoded, includeExamples)) {
+		const start = originalOffset(match.start)
+		const existing = matches.get(start)
+		if (existing && (existing.kind !== 'computed' || match.kind === 'computed'))
+			continue
+		matches.set(start, { ...match, start, end: originalOffset(match.end) })
+	}
+	return [...matches.values()].sort((a, b) => a.start - b.start)
+}
+
+function findLiteralPlaceholderMatches(text: string, includeExamples: boolean) {
 	const matches: Array<PlaceholderMatch> = []
 	for (const match of text.matchAll(placeholderOpenerPattern)) {
 		const opener = match[1]!
@@ -130,7 +169,7 @@ export function findPlaceholderMatches(text: string) {
 		complete.pattern.lastIndex = match.index
 		const found = complete.pattern.exec(text)
 		if (found) {
-			if (isInertExamplePlaceholder(found[0]!)) continue
+			if (!includeExamples && isInertExamplePlaceholder(found[0]!)) continue
 			matches.push({
 				kind: placeholderMatchKindByOpener[opener]!,
 				names: complete.kind ? found.slice(1) : [],
@@ -145,7 +184,19 @@ export function findPlaceholderMatches(text: string) {
 			continue
 		}
 		prosePlaceholderPattern.lastIndex = match.index
-		if (prosePlaceholderPattern.test(text)) continue
+		if (prosePlaceholderPattern.test(text)) {
+			if (includeExamples) {
+				matches.push({
+					kind: 'computed',
+					names: [],
+					scope: null,
+					provider: null,
+					start: match.index,
+					end: prosePlaceholderPattern.lastIndex,
+				})
+			}
+			continue
+		}
 		matches.push({
 			kind: 'computed',
 			names: [],
