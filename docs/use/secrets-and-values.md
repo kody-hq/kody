@@ -92,10 +92,13 @@ by concatenation. An unknown name in a header or URL throws an error such as
 credential are sent as written. Where declarations are enforced, undeclared body
 references are also sent as written. An unclosed body reference is refused if it
 exceeds the 4096-byte streaming inspection window or remains unfinished at the
-end of the body. Over plain HTTP, the gateway refuses credential references it
-detects in scanned URLs, headers, or bodies. A saved secret fills only where its
-placement allows; other placements are refused. New secrets allow only headers
-by default.
+end of the body. Over plain HTTP, the gateway refuses references in scanned URLs
+and headers, and body references it would otherwise try to resolve: literal
+references and percent-encoded references in URL-encoded forms. JSON-escaped
+body references and percent-encoded references outside URL-encoded forms are
+forwarded as written without resolving a credential. A saved secret fills only
+where its placement allows; other placements are refused. New secrets allow only
+headers by default.
 
 - Write `<name>` for inert documentation.
 - When sending user-authored text in the URL or body, set
