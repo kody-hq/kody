@@ -3160,10 +3160,13 @@
 			"export type StartMcpExecuteTaskInput = {\n    invocation: Omit<TaskInvocation, 'workerDayCreated' | 'permissionHash'>;\n    ownerEmail: string | null;\n    module: PreparedExecuteTaskModule;\n    attribution: Parameters<ClaimWorkerDay>[1];\n    claimWorkerDay: ClaimWorkerDay;\n    signal: AbortSignal;\n    onWorkflowDispatch?: () => void;\n}; /* resolves: packages/worker/src/mcp/tasks/workflow.ts:TaskInvocation, packages/worker/src/mcp/run-kody-registry.ts:PreparedExecuteTaskModule, packages/worker/src/mcp/executor.ts:ClaimWorkerDay, packages/worker/src/mcp/executor.ts:ClaimWorkerDay */"
 		],
 		"packages/worker/src/mcp/tasks/workflow.ts:TaskInvocation": [
-			"type TaskInvocation = {\n    callerContext: McpCallerContext;\n    args: ExecuteToolCallArgs;\n    runRecord: RunRecordHandle;\n    workerDayCreated: boolean;\n    permissionHash: string;\n}; /* resolves: packages/shared/src/chat.ts:McpCallerContext, packages/worker/src/mcp/tools/execute.ts:ExecuteToolCallArgs, packages/worker/src/run-records/types.ts:RunRecordHandle */"
+			"type TaskInvocation = {\n    callerContext: McpCallerContext;\n    args: ExecuteToolCallArgs;\n    fleetEvidenceSource?: FleetEvidenceSource | undefined;\n    runRecord: RunRecordHandle;\n    workerDayCreated: boolean;\n    permissionHash: string;\n}; /* resolves: packages/shared/src/chat.ts:McpCallerContext, packages/worker/src/mcp/tools/execute.ts:ExecuteToolCallArgs, packages/worker/src/mcp/tools/execute.ts:FleetEvidenceSource, packages/worker/src/run-records/types.ts:RunRecordHandle */"
 		],
 		"packages/worker/src/mcp/tools/execute.ts:ExecuteToolCallArgs": [
 			"export type ExecuteToolCallArgs = {\n    code?: string;\n    params?: Record<string, unknown>;\n    responseLimit?: number;\n    conversationId?: string;\n    memoryContext?: z.infer<typeof memoryContextInputField>;\n    idempotencyKey?: string;\n    credentials?: CredentialCallMapInput;\n} & ExecuteRoutingArgs; /* resolves: typeof packages/worker/src/mcp/tools/tool-call-context.ts:memoryContextInputField, packages/worker/src/credentials/credential-call-map.ts:CredentialCallMapInput, packages/worker/src/execution-contexts/routing.ts:ExecuteRoutingArgs */"
+		],
+		"packages/worker/src/mcp/tools/execute.ts:FleetEvidenceSource": [
+			"export type FleetEvidenceSource = 'live' | 'synthetic' | 'unverified-canary';"
 		],
 		"packages/worker/src/oauth-purge.ts:OAuthPurgeResult": [
 			"export type OAuthPurgeResult = {\n    phase: PurgePhase;\n    checked: number;\n    grantsPurged: number;\n    tokensPurged: number;\n    phaseComplete: boolean;\n    budgetExhausted: boolean;\n}; /* resolves: packages/worker/src/oauth-purge.ts:PurgePhase */"
