@@ -484,6 +484,7 @@ export type PlaceholderStreamFill = {
 	done: Promise<void>
 	/** Values filled so far (grows until {@link done}). */
 	substitutedValues: Array<string>
+	didFill: () => boolean
 }
 
 /**
@@ -533,6 +534,7 @@ export function createPlaceholderFillStream(input: {
 
 	let carry = ''
 	let failed = false
+	let didFill = false
 
 	const fail = (error: unknown) => {
 		if (failed) return
@@ -568,16 +570,17 @@ export function createPlaceholderFillStream(input: {
 		for (const [placeholder, secretValue] of input.replacements) {
 			escaped.set(placeholder, escapedFillBinary(secretValue, input.format))
 		}
-		if (!input.allowPercentEncoded) {
-			return replaceSecretPlaceholders(text, escaped)
-		}
 		// Form bodies: fill literal and percent-encoded spans, same as the
 		// buffered form path's decode-then-replace per component.
-		return text.replaceAll(placeholderSpanPattern, (span) => {
-			const decoded = decodeSecretPlaceholderPunctuation(span)
-			const next = replaceSecretPlaceholders(decoded, escaped)
-			return next === decoded ? span : next
-		})
+		const filled = input.allowPercentEncoded
+			? text.replaceAll(placeholderSpanPattern, (span) => {
+					const decoded = decodeSecretPlaceholderPunctuation(span)
+					const next = replaceSecretPlaceholders(decoded, escaped)
+					return next === decoded ? span : next
+				})
+			: replaceSecretPlaceholders(text, escaped)
+		didFill ||= filled !== text
+		return filled
 	}
 
 	let sourceBytes = 0
@@ -670,5 +673,6 @@ export function createPlaceholderFillStream(input: {
 		stream,
 		done,
 		substitutedValues,
+		didFill: () => didFill,
 	}
 }

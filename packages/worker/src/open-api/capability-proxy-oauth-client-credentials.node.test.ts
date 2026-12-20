@@ -29,7 +29,8 @@ vi.mock(
 		expandAsPackageAppAuthority: async ({ request }: { request: Request }) => ({
 			request,
 			substitutedValues: ['Basic fixture-credentials'],
-			bodyFillDone: Promise.resolve(),
+			bodyFillDone: Promise.resolve(false),
+			bodyFillNeedsPreflight: false,
 			deferRedirectFollow: false,
 			pathSegmentEncodedNames: [],
 			mintedWith: [],

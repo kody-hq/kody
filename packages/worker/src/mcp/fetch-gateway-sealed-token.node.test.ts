@@ -551,9 +551,10 @@ test('a direct token exchange opts into structured output with the gateway marke
 	})
 })
 
-test.each([true, false])(
-	'a streamed body-only grant requires an actual credential fill (available: %s)',
-	async (available) => {
+test.each(['available', 'unavailable', 'absent', 'oversized'])(
+	'a streamed body-only grant requires a bounded, credential-filled body before dispatch (%s)',
+	async (scenario) => {
+		const available = scenario === 'available' || scenario === 'oversized'
 		const credential = userSecret('fixture-body-credential', [
 			'auth.example.com',
 		])
@@ -568,14 +569,23 @@ test.each([true, false])(
 			name: 'body-client-secret',
 			scope: null,
 		})
-		const wireBody = 'grant_type=example&client_secret=' + placeholder
+		const wireBody =
+			scenario === 'absent'
+				? 'grant_type=authorization_code&code=one-time-code'
+				: 'grant_type=authorization_code&code=one-time-code&client_secret=' +
+					placeholder +
+					(scenario === 'oversized' ? '&padding=' + 'x'.repeat(256 * 1024) : '')
 		const encoder = new TextEncoder()
 		const globalFetch = vi.fn(async (outbound: Request) => {
 			expect(outbound.headers.has(oauthGrantHeaderName)).toBe(false)
 			expect(outbound.redirect).toBe('manual')
 			expect(
-				new URLSearchParams(await outbound.text()).get('client_secret'),
-			).toBe(available ? 'fixture-body-credential' : placeholder)
+				Object.fromEntries(new URLSearchParams(await outbound.text())),
+			).toEqual({
+				grant_type: 'authorization_code',
+				code: 'one-time-code',
+				client_secret: 'fixture-body-credential',
+			})
 			return new Response('{"access_token":"fixture-exchanged-token"}')
 		})
 		const result = executeGatewayFetch({
@@ -600,7 +610,7 @@ test.each([true, false])(
 				duplex: 'half',
 			} as RequestInit),
 		})
-		if (available) {
+		if (scenario === 'available') {
 			const response = await result
 			expect(response.headers.get(oauthGrantHeaderName)).toBe(
 				oauthGrantStructuredMode,
@@ -611,10 +621,15 @@ test.each([true, false])(
 					token: expect.stringMatching(/^kody-sealed\./),
 				},
 			})
+			expect(globalFetch).toHaveBeenCalledTimes(1)
 		} else {
-			await expect(result).rejects.toThrow(oauthGrantSealingUnavailable)
+			await expect(result).rejects.toThrow(
+				scenario === 'oversized'
+					? 'limited to 256 KiB'
+					: oauthGrantSealingUnavailable,
+			)
+			expect(globalFetch).not.toHaveBeenCalled()
 		}
-		expect(globalFetch).toHaveBeenCalledTimes(1)
 	},
 )
 

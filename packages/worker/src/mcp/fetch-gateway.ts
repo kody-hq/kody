@@ -34,6 +34,10 @@ import { runInFeatureFlagExecution } from '#worker/feature-flags/execution-scope
 import { credentialClientHeaderName } from '#worker/credentials/credential-client-header.ts'
 import { sealTokenResponse } from '#worker/credentials/sealed-token.ts'
 import {
+	BoundedBodyTooLargeError,
+	readBoundedBodyBytes,
+} from '#mcp/capabilities/integrations/read-bounded-body.ts'
+import {
 	oauthGrantHeaderName,
 	oauthGrantResponseMode,
 	oauthGrantSealingUnavailable,
@@ -440,8 +444,8 @@ async function fetchThroughGateway(
 				? {
 						request: sealedToken?.request ?? codeRequest,
 						substitutedValues: sealedToken ? [sealedToken.value] : [],
-						bodyFillDone: Promise.resolve(),
-						bodyFillActive: false,
+						bodyFillDone: Promise.resolve(false),
+						bodyFillNeedsPreflight: false,
 						deferRedirectFollow: false,
 						pathSegmentEncodedNames: [],
 						mintedWith: sealedToken?.mintedWith ?? [],
@@ -475,13 +479,43 @@ async function fetchThroughGateway(
 		)
 		deadline ??= startDeadline(transformed.signal)
 		try {
-			if (
-				oauthGrant &&
-				(!input.props.userId ||
-					(substitutedValues.length === 0 && !expanded.bodyFillActive) ||
-					!input.env.SECRET_STORE_KEY)
-			) {
-				throw new McpCallerError(oauthGrantSealingUnavailable)
+			if (oauthGrant) {
+				if (!input.props.userId || !input.env.SECRET_STORE_KEY) {
+					throw new McpCallerError(oauthGrantSealingUnavailable)
+				}
+				if (
+					expanded.bodyFillNeedsPreflight &&
+					!credentialClient?.substitutedValues.length &&
+					transformed.body
+				) {
+					const body = transformed.body.pipeThrough(
+						new TransformStream<Uint8Array, Uint8Array>(),
+						{ signal: deadline.signal },
+					)
+					// Verify the filled upload before the issuer can consume a one-time grant.
+					const maxGrantBodyBytes = 256 * 1024
+					const bytes = await readBoundedBodyBytes(
+						new Response(body),
+						maxGrantBodyBytes,
+					).catch((error: unknown) => {
+						if (!(error instanceof BoundedBodyTooLargeError)) throw error
+						throw new McpCallerError(
+							'OAuth grants authenticated only by body credentials are limited to 256 KiB.',
+						)
+					})
+					if (
+						!(await bodyFillDone) ||
+						expanded.substitutedValues.length === 0
+					) {
+						throw new McpCallerError(oauthGrantSealingUnavailable)
+					}
+					substitutedValues = expanded.substitutedValues
+					transformed = new Request(transformed, {
+						body: new Uint8Array(bytes),
+					})
+				} else if (substitutedValues.length === 0) {
+					throw new McpCallerError(oauthGrantSealingUnavailable)
+				}
 			}
 			// Do not track until after optional redirect follow: cancelling a
 			// tracked 3xx body would settle the outbound deadline and leave
@@ -506,11 +540,6 @@ async function fetchThroughGateway(
 					...expanded.substitutedValues,
 					...credentialClient.substitutedValues,
 				]
-			}
-			if (oauthGrant && substitutedValues.length === 0) {
-				// An already closed upstream body does not change the refusal.
-				void upstream.body?.cancel().catch(() => {})
-				throw new McpCallerError(oauthGrantSealingUnavailable)
 			}
 			if (isApprovedRequestPlacement && credentialClient) {
 				if (isRedirectStatus(upstream.status)) {
