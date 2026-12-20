@@ -112,6 +112,35 @@ test('stream fill holds a later literal opener after an earlier percent fragment
 	await fill.done
 })
 
+test.each([
+	['secret:' + 'x'.repeat(5000) + '!', 0],
+	['secret:x|ref=' + 'a'.repeat(5000) + '.', 0],
+	['secret/provider:' + 'ref/'.repeat(1100) + 'field', 0],
+	['secret/provider:' + 'ref/'.repeat(1100) + 'actual-id', 1],
+	['secret/vault:' + 'x'.repeat(5000) + '%3Cfield%3E', 0],
+	['secret/vault:' + 'x'.repeat(5000), 1],
+] as const)(
+	'validates an oversized escaped JSON reference before counting it',
+	async (reference, expected) => {
+		const parts = [
+			String.raw`{"body":"\u007b\u007b`,
+			...reference.match(/.{1,256}/g)!,
+			String.raw`\u007d\u007d"}`,
+		]
+		let skips = 0
+		const fill = createPlaceholderFillStream({
+			source: chunkedStream(parts),
+			format: 'json',
+			replacements: new Map(),
+			resolve: async () => [],
+			onEncodedPlaceholderSkipped: () => skips++,
+		})
+		expect(decode(await readAll(fill.stream))).toBe(parts.join(''))
+		await fill.done
+		expect(skips).toBe(expected)
+	},
+)
+
 test('stream fill fills a multipart text part', async () => {
 	const boundary = '----Bound'
 	const replacements = new Map([['{{secret:token}}', 'filled-token']])

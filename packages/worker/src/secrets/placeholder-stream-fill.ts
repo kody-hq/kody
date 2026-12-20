@@ -20,6 +20,7 @@ import {
 } from './encoded-placeholder.ts'
 import {
 	decodeSecretPlaceholderPunctuation,
+	isInertExamplePlaceholder,
 	parseBasicAuthSecretPlaceholders,
 	parseIntegrationTokenPlaceholders,
 	parseProviderSecretPlaceholders,
@@ -42,14 +43,117 @@ export type PlaceholderStreamBodyFormat = 'text' | 'json' | 'form' | 'multipart'
  */
 const placeholderStreamHoldLimitBytes = 4096
 
+function escapedPlaceholderCandidate() {
+	let token = '{{'
+	let identifierRun = 0
+	let identifierHasDot = false
+	let tooLong = false
+	let providerRef: ReturnType<typeof escapedProviderReference> | undefined
+	return {
+		push(char: string) {
+			if (providerRef) {
+				providerRef.push(char)
+				return
+			}
+			if (tooLong) return
+			if (/^[A-Za-z0-9._-]$/.test(char)) {
+				identifierRun = Math.min(identifierRun + 1, 33)
+				// Preserve a dot even in a compacted run: refs do not allow dots.
+				if (identifierRun > 32 && (char !== '.' || identifierHasDot)) return
+				identifierHasDot ||= char === '.'
+			} else {
+				identifierRun = 0
+				identifierHasDot = false
+			}
+			token += char
+			tooLong = token.length > placeholderStreamHoldLimitBytes
+			if (char === ':') {
+				const provider = /^\{\{secret\/([A-Za-z0-9._-]+):$/.exec(token)?.[1]
+				if (provider) providerRef = escapedProviderReference(provider)
+			}
+		},
+		isReference: () =>
+			providerRef
+				? providerRef.isReference()
+				: !tooLong &&
+					batchHasPlaceholders(
+						collectLiteralPlaceholderReferences(token + '}}'),
+					),
+	}
+}
+
+function escapedProviderReference(provider: string) {
+	let hasRef = false
+	let concreteSegment = false
+	let hasSegment = false
+	let segment = ''
+	let trailingWhitespace = false
+	let angle = 0
+	let inertMarker = false
+	let percent = ''
+	const scanAngles = (char: string) => {
+		if (char === '<') angle = angle === 0 ? 1 : 2
+		else if (char === '>') {
+			inertMarker ||= angle === 2
+			angle = 0
+		} else if (angle) angle = 2
+	}
+	const finishSegment = () => {
+		if (segment) {
+			hasSegment = true
+			concreteSegment ||= !isInertExamplePlaceholder(
+				`{{secret/provider:${segment}}}`,
+			)
+		}
+		segment = ''
+		trailingWhitespace = false
+	}
+	return {
+		push(char: string) {
+			if (percent || char === '%') {
+				percent += char
+				const lowered = percent.toLowerCase()
+				if (lowered === '%3c' || lowered === '%3e') {
+					scanAngles(lowered === '%3c' ? '<' : '>')
+					percent = ''
+				} else if (lowered !== '%' && lowered !== '%3') {
+					for (const item of percent.slice(0, -1)) scanAngles(item)
+					percent = char === '%' ? '%' : ''
+					if (!percent) scanAngles(char)
+				}
+			} else scanAngles(char)
+			if (char === '/') {
+				// Only the whole reference is trimmed by the parser.
+				if (trailingWhitespace && hasRef) concreteSegment = true
+				finishSegment()
+			} else if (char.trim() === '') {
+				trailingWhitespace = true
+			} else {
+				if (trailingWhitespace && hasRef) concreteSegment = true
+				trailingWhitespace = false
+				if (segment.length < 32) segment += char
+			}
+			hasRef ||= char.trim().length > 0
+		},
+		isReference() {
+			finishSegment()
+			return (
+				hasRef &&
+				!inertMarker &&
+				(provider.toLowerCase() !== 'provider' ||
+					concreteSegment ||
+					!hasSegment)
+			)
+		},
+	}
+}
+
 function scanEscapedJsonPlaceholders(onSkipped: () => void) {
 	let carry = ''
-	let span = ''
 	let escaped = false
-	let open = false
+	let candidate: ReturnType<typeof escapedPlaceholderCandidate> | undefined
 	let previous = ''
 	let previousEscapedBrace = false
-	let oversized = false
 	return (chunk: string) => {
 		const text = carry + chunk
 		carry = ''
@@ -75,28 +179,17 @@ function scanEscapedJsonPlaceholders(onSkipped: () => void) {
 				}
 			}
 			if (char === '"') {
-				open = false
+				candidate = undefined
 			} else if (char === '{' && previous === '{') {
-				span = '{{'
+				candidate = escapedPlaceholderCandidate()
 				escaped = previousEscapedBrace || escapedBrace
-				open = true
-				oversized = false
-			} else if (open) {
+			} else if (candidate) {
 				escaped ||= escapedBrace
-				if (span.length < placeholderStreamHoldLimitBytes) span += char
-				else oversized = true
 				if (char === '}' && previous === '}') {
-					if (
-						escaped &&
-						(oversized
-							? literalSecretStarters.some((starter) =>
-									span.startsWith(starter),
-								)
-							: batchHasPlaceholders(collectLiteralPlaceholderReferences(span)))
-					)
-						onSkipped()
-					open = false
-				}
+					if (escaped && candidate.isReference()) onSkipped()
+					candidate = undefined
+				} else if (previous === '}') candidate = undefined
+				else if (char !== '}') candidate.push(char)
 			}
 			previous = char
 			previousEscapedBrace = escapedBrace
