@@ -682,6 +682,13 @@ test.each([
 			expect(data.getAll('note')).toEqual([literal, 'second'])
 			expect(data.getAll('credential')).toEqual([resendKey])
 			if (multipart) {
+				expect([...data.keys()]).toEqual([
+					'resource',
+					'note',
+					'note',
+					'credential',
+					'attachment',
+				])
 				const attachment = data.get('attachment')
 				expect(attachment).toBeInstanceOf(Blob)
 				expect(

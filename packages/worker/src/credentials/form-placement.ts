@@ -116,7 +116,22 @@ export async function prepareFormPlacement(
 	return (value: string) => {
 		if (multipart && /\r|\n/u.test(value))
 			refuse('The credential value is not valid for multipart field placement.')
-		for (const name of profile.fields) body.append(name, value)
-		return { body, sealed: false, substitutedValues: [value] }
+		let filledBody = body
+		if (body instanceof FormData) {
+			const ordered = new FormData()
+			let pendingFields = profile.fields
+			for (const [name, entry] of body) {
+				if (typeof entry !== 'string' && pendingFields.length > 0) {
+					for (const field of pendingFields) ordered.append(field, value)
+					pendingFields = []
+				}
+				ordered.append(name, entry)
+			}
+			for (const field of pendingFields) ordered.append(field, value)
+			filledBody = ordered
+		} else {
+			for (const name of profile.fields) body.append(name, value)
+		}
+		return { body: filledBody, sealed: false, substitutedValues: [value] }
 	}
 }
