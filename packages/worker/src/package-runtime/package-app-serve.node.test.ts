@@ -17,6 +17,10 @@ import {
 } from '#worker/test-support/console-spies.ts'
 import { ComputeOverageLimitError } from '#worker/entitlements/errors.ts'
 import { CredentialClientError } from '#worker/credentials/credential-client.ts'
+import {
+	transientDatabaseUnavailableMessage,
+	transientOverloadHeader,
+} from '#worker/d1-retry.ts'
 import { PackageSourceNotPublishedError } from '#worker/repo/source-not-published-error.ts'
 import { sandboxCpuLimitExecutionMessage } from '#mcp/sandbox-cpu-limit.ts'
 import {
@@ -1436,6 +1440,55 @@ test('synthetic host-setup failures return JSON with the underlying cause', asyn
 		request_path: '/@demo-user/packages/prep-fail-app',
 		cause: 'kody.app.runtime was removed; every package app is a fetch handler',
 	})
+})
+
+const d1OverloadMessage =
+	'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.'
+
+test.each([
+	{ method: 'POST', restPath: '/api/list', accept: 'application/json' },
+	{ method: 'GET', restPath: '/', accept: 'text/html' },
+])(
+	'D1 overload during host setup returns a retryable 503 for $method',
+	async ({ method, restPath, accept }) => {
+		seedFixture()
+		mockModule.buildPackageAppWorker.mockRejectedValueOnce(
+			new Error(d1OverloadMessage),
+		)
+
+		const response = await serveHelloWorld({
+			restPath,
+			init: { method, headers: { Accept: accept } },
+		})
+
+		expect(response.status).toBe(503)
+		expect(response.headers.get('Retry-After')).toBe('5')
+		expect(response.headers.get(transientOverloadHeader)).toBe('d1')
+		expect(response.headers.get('Content-Type')).toBe(
+			'text/plain; charset=utf-8',
+		)
+		expect(response.headers.get('Cache-Control')).toBe('no-store')
+		expect(await response.text()).toBe(transientDatabaseUnavailableMessage)
+		expect(mockModule.beginRunRecord).not.toHaveBeenCalled()
+		expect(consoleError).not.toHaveBeenCalled()
+	},
+)
+
+test('D1 overload during realtime connect returns a retryable 503', async () => {
+	seedFixture()
+	mockModule.packageRealtimeConnect.mockRejectedValueOnce(
+		new Error(d1OverloadMessage),
+	)
+	const response = await serveHelloWorld({
+		restPath: '/ws',
+		init: { headers: { Upgrade: 'websocket', Connection: 'Upgrade' } },
+	})
+
+	expect(response.status).toBe(503)
+	expect(response.headers.get('Retry-After')).toBe('5')
+	expect(response.headers.get(transientOverloadHeader)).toBe('d1')
+	expect(await response.text()).toBe(transientDatabaseUnavailableMessage)
+	expect(consoleError).not.toHaveBeenCalled()
 })
 
 test('an app past the monthly include with no credits gets a 429 pause page, not a reported failure', async () => {
