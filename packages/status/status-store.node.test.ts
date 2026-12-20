@@ -1205,9 +1205,17 @@ function d1CanaryFailure() {
 test.each([
 	['absent', (): undefined => undefined],
 	[
+		'an unmarked legacy heartbeat',
+		() => ({
+			lastSuccessAt: new Date().toISOString(),
+			lastPlatformFailureAt: null,
+		}),
+	],
+	[
 		'stale',
 		() => ({
 			lastSuccessAt: new Date(Date.now() - 180_000).toISOString(),
+			lastSuccessIsLive: true,
 			lastPlatformFailureAt: null,
 		}),
 	],
@@ -1215,6 +1223,7 @@ test.each([
 		'from the future',
 		() => ({
 			lastSuccessAt: new Date(Date.now() + 1_000).toISOString(),
+			lastSuccessIsLive: true,
 			lastPlatformFailureAt: null,
 		}),
 	],
@@ -1222,6 +1231,7 @@ test.each([
 		'with a newer platform failure',
 		() => ({
 			lastSuccessAt: new Date(Date.now() - 10_000).toISOString(),
+			lastSuccessIsLive: true,
 			lastPlatformFailureAt: new Date().toISOString(),
 		}),
 	],
@@ -1229,12 +1239,16 @@ test.each([
 		'with a platform failure close enough to hide a newer coalesced failure',
 		() => ({
 			lastSuccessAt: new Date(Date.now() - 10_000).toISOString(),
+			lastSuccessIsLive: true,
 			lastPlatformFailureAt: new Date(Date.now() - 30_000).toISOString(),
 		}),
 	],
 	[
 		'without a platform failure reading',
-		() => ({ lastSuccessAt: new Date().toISOString() }),
+		() => ({
+			lastSuccessAt: new Date().toISOString(),
+			lastSuccessIsLive: true,
+		}),
 	],
 	[
 		'unreadable',
@@ -1281,6 +1295,7 @@ test('a parseable 503 health report can corroborate working execute', async () =
 	const canary = setupPackageCanary(
 		() => ({
 			lastSuccessAt: new Date(now).toISOString(),
+			lastSuccessIsLive: true,
 			lastPlatformFailureAt: null,
 		}),
 		503,
@@ -1304,6 +1319,7 @@ test('live successes break a failure streak but never recover an open package in
 		live
 			? {
 					lastSuccessAt: new Date(Date.now() - 5_000).toISOString(),
+					lastSuccessIsLive: true,
 					lastPlatformFailureAt: new Date(Date.now() - 50_000).toISOString(),
 				}
 			: undefined,

@@ -29,7 +29,8 @@ deploys, code, or database are broken (see decision record 0004).
     live MCP or `/v1/execute` run must have finished between two minutes before
     the check started and the end of the check, at least 45 seconds after the
     latest recorded live platform failure, if any. This accounts for subsequent
-    failures that may coalesce into that record. The live evidence excludes both
+    failures that may coalesce into that record. Only confirmed live heartbeats
+    qualify; unmarked legacy heartbeats do not. The live evidence excludes both
     status probes and contains no caller or run data. The contradicted sample is
     stored as failed, with its reason and an evidence note, but does not count
     toward downtime or paging. It breaks the failure and recovery streaks

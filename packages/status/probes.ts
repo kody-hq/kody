@@ -408,6 +408,7 @@ async function probePackageExecutionWithEvidence(
 	})
 	const successAt = parseExecuteLastSuccessAt(evidence?.lastSuccessAt)
 	if (
+		evidence?.lastSuccessIsLive !== true ||
 		successAt === null ||
 		successAt < startedAt - packageExecutionEvidenceLookbackMs ||
 		successAt > finishedAt
