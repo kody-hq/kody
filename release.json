@@ -1,9 +1,9 @@
 {
-	"commit": "82e3e16d89468eb22a4cacf0c01db742a6d83b9f",
+	"commit": "e80b0abef52b4805a600f8fc57792ce60ced333f",
 	"versions": {
-		"platform": "0a401c5a-b1fd-413d-98d8-e584c71517fb",
-		"runtime": "d0455c76-28f2-4eba-bc6b-22875f4b503e",
-		"origin": "b3a6315a-765c-46a3-b340-6a5bdce52ed4"
+		"platform": "ff0128bf-7745-45ea-8f5b-8cc2c70bcb4c",
+		"runtime": "64d6d350-89f8-43e1-b8e3-64f0764a274a",
+		"origin": "29f5f223-479e-44a7-a953-e0f4748c5769"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "255174bba708d64f38ad66b7bc8fa1e1afd21115:0485-dr-paced-restore-drill-sweep-index.sql",
