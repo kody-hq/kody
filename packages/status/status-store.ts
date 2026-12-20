@@ -541,8 +541,21 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		if (outcome.skip) return
 		const verifiedOk = outcome.ok || outcome.verifiedSuccess === true
 		const previous = this.loadComponentState(outcome.component)
-		const { state, transition } = applyProbeResult(previous, verifiedOk)
-		const uptimeFailed = dailyFailedIncrement(verifiedOk, state.status)
+		const masked = outcome.maskedByLiveEvidence === true
+		const { state, transition } = masked
+			? {
+					state: {
+						...previous,
+						consecutiveFailures: 0,
+						consecutiveSuccesses: 0,
+					},
+					transition: null,
+				}
+			: applyProbeResult(previous, verifiedOk)
+		const uptimeFailed = dailyFailedIncrement(
+			verifiedOk || masked,
+			state.status,
+		)
 		this.ctx.storage.sql.exec(
 			`INSERT INTO samples (component, checked_at, ok, latency_ms, detail, uptime_failed)
 			VALUES (?, ?, ?, ?, ?, ?)`,

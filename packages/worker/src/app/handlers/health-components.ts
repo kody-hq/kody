@@ -1,6 +1,9 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
-import { readFleetExecuteLastSuccess } from '#worker/execute-health-heartbeat.ts'
+import {
+	readFleetExecuteLastPlatformFailure,
+	readFleetExecuteLastSuccess,
+} from '#worker/execute-health-heartbeat.ts'
 import type { AppEnv } from '#worker/env-schema.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 
@@ -9,8 +12,8 @@ import { PromiseLruCache } from '#worker/package-registry/published-package-cach
  * (`packages/status`). Each check is a cheap read against one storage binding.
  * The prober maps product-affecting bindings (`app_db`, `kv`, `assets`) onto
  * public cards; `audit_db` is on this endpoint for operators and is not a
- * public status card. `executeEvidence` is a cheap timestamp-only read of the
- * fleet last-success heartbeat; this handler never runs MCP execute. Results
+ * public status card. `executeEvidence` reads fleet heartbeats; this handler
+ * never runs execute. Results
  * are memoized briefly to reduce repeat probes of the underlying bindings.
  */
 
@@ -48,6 +51,8 @@ type HealthComponentResult = {
 
 type HealthExecuteEvidence = {
 	lastSuccessAt: string | null
+	lastPlatformFailureAt?: string | null
+	lastPlatformFailureKind?: string | null
 }
 
 export type HealthComponentsReport = {
@@ -115,7 +120,7 @@ export async function collectHealthComponents(
 	const auditDb = env.AUDIT_DB
 	const oauthKv = env.OAUTH_KV
 	const assets = env.COMMUNITY_ASSETS
-	const [components, lastSuccess] = await Promise.all([
+	const [components, executeEvidence] = await Promise.all([
 		Promise.all([
 			runComponentCheck(
 				'app_db',
@@ -153,7 +158,7 @@ export async function collectHealthComponents(
 		commitSha: env.APP_COMMIT_SHA ?? null,
 		checkedAt: new Date().toISOString(),
 		components,
-		executeEvidence: lastSuccess,
+		executeEvidence,
 	}
 }
 
@@ -168,17 +173,32 @@ async function readExecuteEvidence(
 		)
 	})
 	try {
+		const kv = env.BUNDLE_ARTIFACTS_KV
+		if (!kv) return { lastSuccessAt: null }
 		const outcome = await Promise.race([
-			readFleetExecuteLastSuccess({ kv: env.BUNDLE_ARTIFACTS_KV }),
+			Promise.all([
+				readFleetExecuteLastSuccess({ kv }),
+				readFleetExecuteLastPlatformFailure({ kv }).catch((error: unknown) => {
+					reportHandledError('read-fleet-execute-last-platform-failure', error)
+					return undefined
+				}),
+			]),
 			timeout,
 		])
-		if (outcome === 'timeout' || outcome === null) {
-			if (outcome === 'timeout') {
-				console.warn('health-execute-evidence-timeout')
-			}
+		if (outcome === 'timeout') {
+			console.warn('health-execute-evidence-timeout')
 			return { lastSuccessAt: null }
 		}
-		return { lastSuccessAt: new Date(outcome.at).toISOString() }
+		const [success, failure] = outcome
+		return {
+			lastSuccessAt: success ? new Date(success.at).toISOString() : null,
+			...(failure !== undefined && {
+				lastPlatformFailureAt: failure
+					? new Date(failure.at).toISOString()
+					: null,
+				lastPlatformFailureKind: failure?.kind ?? null,
+			}),
+		}
 	} catch (error) {
 		reportHandledError('read-execute-evidence', error)
 		return { lastSuccessAt: null }

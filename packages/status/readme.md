@@ -22,9 +22,22 @@ deploys, code, or database are broken (see decision record 0004).
     response fails, a matching callback within 32 seconds of the request start
     still counts as a successful check. A valid execute result also counts as
     success on its own. See [canary provisioning](./fixtures/canary/README.md).
-  -     MCP execute evidence: a successful authenticated execute completion in the
-    previous minute (read cheaply from `/health/components`) skips a synthetic.
-    Otherwise the worker runs at most one authenticated
+    A transient platform error is retried once only if execute confirms the
+    module never started and it is safe to retry. Both attempts share the
+    original 30-second execute deadline. When the canary still fails, a fresh
+    `/health/components` read can corroborate working execution. A successful
+    live MCP or `/v1/execute` run must have finished between two minutes before
+    the check started and the end of the check, with no platform failure as new
+    as that success. The coalesced fleet evidence excludes both status probes
+    and contains no caller or run data. The contradicted sample is stored as
+    failed, with its reason and an evidence note, but does not count toward
+    downtime or paging. It breaks the failure and recovery streaks without
+    changing the component state. Missing, stale, or unreadable evidence leaves
+    normal canary accounting in place. An open incident still needs two
+    successful canary checks to recover.
+  - Execute health: a successful live execute completion in the previous minute
+    (read from `/health/components`) skips the hourly MCP synthetic. Otherwise
+    the worker runs at most one authenticated
     `POST /__maintenance/mcp-execute-health` per rolling hour. Failed attempts
     consume that budget. Public `/` and `/status.json` never trigger that
     execute. When the Durable Object's last-success timestamp is already outside

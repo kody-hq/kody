@@ -6,6 +6,41 @@ const defaultCanaryExport = 'kody:@kody-ops/status-canary/check'
 const noncePattern = /^[a-f0-9]{32}$/
 const executeTimeoutMs = 30_000
 const callbackGraceMs = 2_000
+const retryDelayMs = 500
+
+type CanaryExecuteResult = {
+	isError?: unknown
+	structuredContent?: {
+		result?: unknown
+		error?: unknown
+		executionFailure?: {
+			started?: unknown
+			safe_to_retry?: unknown
+			kind?: unknown
+		}
+	}
+}
+
+function describeExecuteFailure(result: CanaryExecuteResult) {
+	const failure = result.structuredContent?.executionFailure
+	const kind = failure?.kind
+	const transient =
+		kind === 'd1_transient' ||
+		kind === 'durable_object_transient' ||
+		kind === 'artifact_preparation_failed'
+	const error = result.structuredContent?.error
+	const detail =
+		typeof error === 'string' && /D1 DB is overloaded/i.test(error)
+			? 'Package execution check failed: D1 DB is overloaded.'
+			: transient
+				? `Package execution check failed: ${kind}.`
+				: 'Package execution check failed: execute returned an error.'
+	return {
+		detail,
+		safeToRetry:
+			transient && failure?.started === false && failure.safe_to_retry === true,
+	}
+}
 
 async function canaryMarker(secret: string, nonce: string) {
 	const encode = new TextEncoder()
@@ -88,53 +123,78 @@ export async function probePackageExecution(
 	const verification = config.verification
 	verification?.begin(nonce, verificationDeadline)
 	try {
-		const signal = AbortSignal.timeout(executeTimeoutMs)
+		const signal = AbortSignal.timeout(
+			Math.max(1, startedAt + executeTimeoutMs - Date.now()),
+		)
 		let detail: string = outcome.detail
-		try {
-			const response = await fetcher(new URL('/v1/execute', config.apiOrigin), {
-				method: 'POST',
-				headers: {
-					Authorization: `Bearer ${token}`,
-					'Content-Type': 'application/json',
-				},
-				body: JSON.stringify({
-					code: `import check from ${JSON.stringify(packageExport)}; export default check;`,
-					params: {
-						verifierUrl: new URL(packageCanaryVerifyPath, config.statusUrl)
-							.href,
-						nonce,
+		let definitelyDidNotStart = false
+		for (let attempt = 0; attempt < 2; attempt++) {
+			definitelyDidNotStart = false
+			try {
+				const response = await fetcher(
+					new URL('/v1/execute', config.apiOrigin),
+					{
+						method: 'POST',
+						headers: {
+							Authorization: `Bearer ${token}`,
+							'Content-Type': 'application/json',
+						},
+						body: JSON.stringify({
+							code: `import check from ${JSON.stringify(packageExport)}; export default check;`,
+							params: {
+								verifierUrl: new URL(packageCanaryVerifyPath, config.statusUrl)
+									.href,
+								nonce,
+							},
+						}),
+						redirect: 'manual',
+						signal,
 					},
-				}),
-				redirect: 'manual',
-				signal,
-			})
-			const result = response.ok
-				? ((await response.json()) as {
-						isError?: unknown
-						structuredContent?: { result?: unknown }
-					})
-				: null
-			if (
-				result?.isError === false &&
-				result.structuredContent?.result === expected
-			) {
-				return {
-					...outcome,
-					ok: true,
-					latencyMs: Date.now() - startedAt,
-					detail: null,
+				)
+				const result = response.ok
+					? ((await response.json()) as CanaryExecuteResult | null)
+					: null
+				if (
+					result?.isError === false &&
+					result.structuredContent?.result === expected
+				) {
+					return {
+						...outcome,
+						ok: true,
+						latencyMs: Date.now() - startedAt,
+						detail: null,
+					}
 				}
+				if (result?.isError === true) {
+					const failure = describeExecuteFailure(result)
+					detail = failure.detail
+					definitelyDidNotStart = failure.safeToRetry
+				} else if (response.status >= 400) {
+					detail = `Package execution check failed: HTTP ${response.status}.`
+				}
+			} catch (error) {
+				const name = error instanceof Error ? error.name : null
+				detail =
+					signal.aborted || name === 'TimeoutError'
+						? 'Package execution probe timed out.'
+						: name === 'AbortError'
+							? 'Package execution probe was canceled.'
+							: 'Package execution check failed: invalid response or transport error.'
 			}
-		} catch (error) {
-			const name = error instanceof Error ? error.name : null
-			if (signal.aborted || name === 'TimeoutError')
-				detail = 'Package execution probe timed out.'
-			else if (name === 'AbortError')
-				detail = 'Package execution probe was canceled.'
+			if (
+				attempt !== 0 ||
+				!definitelyDidNotStart ||
+				verification?.succeeded(nonce) ||
+				startedAt + executeTimeoutMs - Date.now() <= retryDelayMs
+			)
+				break
+			await new Promise((resolve) => setTimeout(resolve, retryDelayMs))
+			if (signal.aborted || Date.now() >= startedAt + executeTimeoutMs) break
+			detail = outcome.detail
 		}
 		const failed = { ...outcome, latencyMs: Date.now() - startedAt, detail }
 		if (!verification) return failed
-		if (!verification.succeeded(nonce)) {
+		if (!definitelyDidNotStart && !verification.succeeded(nonce)) {
 			const remaining = verificationDeadline - Date.now()
 			if (remaining > 0)
 				await new Promise((resolve) => setTimeout(resolve, remaining))

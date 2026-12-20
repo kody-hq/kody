@@ -47,6 +47,16 @@ const executeHttpOutputSchema = z.object({
 	isError: z.boolean(),
 })
 
+function isPackageCanary(params: Record<string, unknown> | undefined) {
+	const { nonce, verifierUrl } = params ?? {}
+	return (
+		typeof nonce === 'string' &&
+		/^[a-f0-9]{32}$/.test(nonce) &&
+		typeof verifierUrl === 'string' &&
+		URL.parse(verifierUrl)?.pathname === '/__maintenance/package-canary-verify'
+	)
+}
+
 /**
  * Hosted execute over HTTP. Same runner as the MCP `execute` tool.
  * Module failures stay HTTP 200 with `isError: true` (the call itself
@@ -70,6 +80,7 @@ export const executeOperationDefinition: NativeApiOperationDefinition = {
 			waitUntil: ctx.waitUntil,
 			args,
 			startedByLabel,
+			trackFleetEvidence: !isPackageCanary(args.params),
 			transportBudgetMs: openApiExecuteTransportBudgetMs,
 			detachedWorkLimitMs: detachedExecuteWorkLimitMs,
 		})

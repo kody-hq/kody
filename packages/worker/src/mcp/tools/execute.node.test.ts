@@ -68,6 +68,8 @@ vi.mock(
 
 const heartbeatMock = vi.hoisted(() => ({
 	scheduleFleetExecuteLastSuccess: vi.fn(),
+	scheduleFleetExecuteLastPlatformFailure: vi.fn(),
+	syntheticMcpExecuteHealthConversationId: 'kody-execute-health-probe',
 }))
 
 vi.mock('#worker/execute-health-heartbeat.ts', () => heartbeatMock)
@@ -1264,7 +1266,7 @@ test('execute tool releases a keyed claim when a usage denial stops the load', a
 	}
 })
 
-test('successful OpenAPI execute does not update MCP execute evidence', async () => {
+test('successful background execute does not update fleet execute evidence', async () => {
 	await getExecuteHandler()
 	moduleReturns({ ok: true })
 	const result = await runExecuteToolCall({

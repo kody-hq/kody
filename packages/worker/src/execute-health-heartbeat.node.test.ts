@@ -3,9 +3,11 @@ import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	fleetExecuteHeartbeatCoalesceMs,
 	fleetExecuteLastSuccessKvKey,
+	readFleetExecuteLastPlatformFailure,
 	readFleetExecuteLastSuccess,
 	recordFleetExecuteLastSuccess,
 	scheduleFleetExecuteLastSuccess,
+	scheduleFleetExecuteLastPlatformFailure,
 	type FleetExecuteHeartbeatKv,
 	type FleetExecuteHeartbeatMemory,
 } from './execute-health-heartbeat.ts'
@@ -123,4 +125,32 @@ test('concurrent heartbeat calls in one isolate write once', async () => {
 		recordFleetExecuteLastSuccess({ kv: store, now, memory: shared }),
 	])
 	expect(puts).toBe(1)
+})
+
+test('platform failures coalesce separately from successful runs', async () => {
+	const store = kv()
+	const at = Date.parse('2026-09-07T17:00:00.000Z')
+	await recordFleetExecuteLastSuccess({ kv: store, now: at, memory: memory() })
+	const failureMemory = memory()
+	await scheduleFleetExecuteLastPlatformFailure({
+		kv: store,
+		now: at + 1_000,
+		memory: failureMemory,
+		kind: 'd1_transient',
+	})
+	await scheduleFleetExecuteLastPlatformFailure({
+		kv: store,
+		now: at + 2_000,
+		memory: failureMemory,
+		kind: 'durable_object_transient',
+	})
+	await expect(readFleetExecuteLastSuccess({ kv: store })).resolves.toEqual({
+		at,
+	})
+	await expect(
+		readFleetExecuteLastPlatformFailure({ kv: store }),
+	).resolves.toEqual({
+		at: at + 1_000,
+		kind: 'd1_transient',
+	})
 })

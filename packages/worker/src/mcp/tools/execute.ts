@@ -154,7 +154,11 @@ import {
 	type RunRecord,
 	type RunRecordHandle,
 } from '#worker/run-records/types.ts'
-import { scheduleFleetExecuteLastSuccess } from '#worker/execute-health-heartbeat.ts'
+import {
+	scheduleFleetExecuteLastPlatformFailure,
+	scheduleFleetExecuteLastSuccess,
+	syntheticMcpExecuteHealthConversationId,
+} from '#worker/execute-health-heartbeat.ts'
 import { recordApiRequestProgress } from '#worker/open-api/request-progress.ts'
 import { executeRunProgressStep } from '@kody-internal/shared/api-request-progress.ts'
 import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
@@ -452,7 +456,7 @@ export type ExecuteToolCallArgs = {
 export async function runExecuteToolCall(
 	input: Parameters<typeof runExecuteToolCallUnobserved>[0],
 ) {
-	return await observeSessionToolCall({
+	const result = await observeSessionToolCall({
 		env: input.env,
 		callerContext: input.callerContext,
 		tool: 'execute',
@@ -465,6 +469,36 @@ export async function runExecuteToolCall(
 				: [],
 		run: () => runExecuteToolCallUnobserved(input),
 	})
+	const content = result.structuredContent as
+		| Record<string, unknown>
+		| undefined
+	if (
+		tracksFleetExecuteEvidence(input) &&
+		result.isError &&
+		!content?.['replayed']
+	) {
+		const kind = readExecuteFailure(content)?.kind
+		if (kind) {
+			await scheduleFleetExecuteLastPlatformFailure({
+				kind,
+				waitUntil: input.waitUntil,
+				kv: input.env.BUNDLE_ARTIFACTS_KV,
+			})
+		}
+	}
+	return result
+}
+
+function tracksFleetExecuteEvidence(input: {
+	mcpAgent?: McpRegistrationAgent
+	trackFleetEvidence?: boolean
+	args: ExecuteToolCallArgs
+}) {
+	return (
+		input.trackFleetEvidence === true ||
+		(input.mcpAgent !== undefined &&
+			input.args.conversationId !== syntheticMcpExecuteHealthConversationId)
+	)
 }
 
 async function runExecuteToolCallUnobserved(input: {
@@ -473,6 +507,7 @@ async function runExecuteToolCallUnobserved(input: {
 	loopbackExports: Cloudflare.Exports
 	waitUntil?: (promise: Promise<unknown>) => void
 	mcpAgent?: McpRegistrationAgent
+	trackFleetEvidence?: boolean
 	args: ExecuteToolCallArgs
 	extra?: McpToolCallExtra
 	/** Cheap display label for started_by (API token name). Never a secret. */
@@ -506,6 +541,7 @@ async function runExecuteToolCallUnobserved(input: {
 	// observability to the caller's waitUntil so they stop
 	// serializing the execute response they observe.
 	const waitUntil = input.waitUntil
+	const trackFleetEvidence = tracksFleetExecuteEvidence(input)
 	const reportProgress = createProgressReporter(input.extra)
 	const callerContext = input.callerContext
 	const resolvedConversationId = resolveConversationId(conversationId)
@@ -972,7 +1008,19 @@ async function runExecuteToolCallUnobserved(input: {
 		const credentialCallMapWarnings: Array<string> = []
 		transportSignal = createDetachableAbortSignal(getInboundRequestSignal())
 		const activeTransportSignal = transportSignal
+		const trackDetachedPlatformFailure = async (cause: unknown) => {
+			if (!trackFleetEvidence) return
+			const kind = classifyExecuteFailure(startEvidence.started, cause)?.kind
+			if (kind) {
+				await scheduleFleetExecuteLastPlatformFailure({
+					kind,
+					waitUntil,
+					kv: env.BUNDLE_ARTIFACTS_KV,
+				})
+			}
+		}
 		const recordDetachedExecuteFailure = async (cause: unknown) => {
+			await trackDetachedPlatformFailure(cause)
 			if (!claimedRunHandle) return
 			try {
 				const current = await withDeadline(
@@ -1326,7 +1374,10 @@ async function runExecuteToolCallUnobserved(input: {
 						)
 						const settled = execution.then(
 							async (value) => {
-								if (input.mcpAgent && transportDetached && !value.error) {
+								if (trackFleetEvidence && transportDetached && value.error) {
+									await trackDetachedPlatformFailure(value.error)
+								}
+								if (trackFleetEvidence && transportDetached && !value.error) {
 									const { extractMcpPassthrough } =
 										await import('#mcp/downstream-mcp-result.ts')
 									const passthrough = extractMcpPassthrough(value.result)
@@ -1752,7 +1803,7 @@ async function runExecuteToolCallUnobserved(input: {
 							: companionLimited?.truncated
 								? companionLimited.note
 								: undefined
-				if (input.mcpAgent && !isError) {
+				if (trackFleetEvidence && !isError) {
 					await scheduleFleetExecuteLastSuccess({
 						waitUntil,
 						kv: env.BUNDLE_ARTIFACTS_KV,
@@ -1809,7 +1860,7 @@ async function runExecuteToolCallUnobserved(input: {
 					)
 				: limitedResult
 			const isError = markerOnlyPassthrough?.isError ?? false
-			if (input.mcpAgent && !isError) {
+			if (trackFleetEvidence && !isError) {
 				await scheduleFleetExecuteLastSuccess({
 					waitUntil,
 					kv: env.BUNDLE_ARTIFACTS_KV,

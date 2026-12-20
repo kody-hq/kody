@@ -6,7 +6,10 @@ import {
 	healthComponentIds,
 	type HealthComponentsReport,
 } from '#app/handlers/health-components.ts'
-import { fleetExecuteLastSuccessKvKey } from '#worker/execute-health-heartbeat.ts'
+import {
+	fleetExecuteLastPlatformFailureKvKey,
+	fleetExecuteLastSuccessKvKey,
+} from '#worker/execute-health-heartbeat.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 
 function d1(first: () => Promise<unknown>, onPrepare = () => {}) {
@@ -60,17 +63,27 @@ test('collectHealthComponents reports healthy, failed, and unavailable bindings'
 	}
 
 	const lastSuccessAt = '2026-09-07T17:00:00.000Z'
+	const lastPlatformFailureAt = '2026-09-07T17:01:00.000Z'
 	const evidenced = await collectHealthComponents(
 		createHealthyBindings({
 			BUNDLE_ARTIFACTS_KV: kv(async (key) =>
 				key === fleetExecuteLastSuccessKvKey
 					? JSON.stringify({ at: Date.parse(lastSuccessAt) })
-					: null,
+					: key === fleetExecuteLastPlatformFailureKvKey
+						? JSON.stringify({
+								at: Date.parse(lastPlatformFailureAt),
+								kind: 'd1_transient',
+							})
+						: null,
 			),
 		}),
 	)
 	expect(evidenced.ok).toBe(true)
-	expect(evidenced.executeEvidence).toEqual({ lastSuccessAt })
+	expect(evidenced.executeEvidence).toEqual({
+		lastSuccessAt,
+		lastPlatformFailureAt,
+		lastPlatformFailureKind: 'd1_transient',
+	})
 
 	consoleWarn.mockImplementation(() => {})
 	const failed = await collectHealthComponents(
@@ -254,4 +267,19 @@ test('hung execute-evidence KV read fails open as unknown and does not block com
 	expect(report.ok).toBe(true)
 	expect(report.executeEvidence).toEqual({ lastSuccessAt: null })
 	expect(consoleWarn).toHaveBeenCalledWith('health-execute-evidence-timeout')
+})
+
+test('a failed platform telemetry read is not reported as an absence of failures', async () => {
+	const lastSuccessAt = '2026-09-07T17:00:00.000Z'
+	const report = await collectHealthComponents(
+		createHealthyBindings({
+			BUNDLE_ARTIFACTS_KV: kv(async (key) => {
+				if (key === fleetExecuteLastPlatformFailureKvKey)
+					throw new Error('read failed')
+				return JSON.stringify({ at: Date.parse(lastSuccessAt) })
+			}),
+		}),
+	)
+	expect(report.ok).toBe(true)
+	expect(report.executeEvidence).toEqual({ lastSuccessAt })
 })
