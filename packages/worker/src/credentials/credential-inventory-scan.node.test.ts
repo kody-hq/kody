@@ -149,7 +149,7 @@ test('the audit counts Basic Auth help as inert only when its return is display-
 		slots: undefined,
 		classifyPlaceholderUse: true,
 	})
-	expect(audit.placeholderUse).toEqual({ executable: 2, inert: 2 })
+	expect(audit.placeholderUse).toEqual({ executable: 4, inert: 0 })
 	expect((await scan(source)).references.map((ref) => ref.placement)).toEqual(
 		Array.from({ length: 8 }, () => ({ type: 'basic' })),
 	)
@@ -161,7 +161,7 @@ test('the fleet audit classifies function expressions by their callable binding'
 		files: {
 			'index.ts': `
 				const getHeader = function help() { return '${basic}' }
-				export const docs = function examples() { return 'Try ${basic}' }
+				const docs = function examples() { return 'Try ${basic}' }
 				export const run = () => fetch('https://example.com', {
 					headers: { Authorization: getHeader() },
 				})
@@ -172,6 +172,31 @@ test('the fleet audit classifies function expressions by their callable binding'
 	})
 	expect(audit.placeholderUse).toEqual({ executable: 1, inert: 1 })
 })
+
+test.each([
+	['export const help = function makeHeader() { return token }', 'help'],
+	['export function help() { return token }', 'help'],
+	['const help = () => token; export { help as makeHeader }', 'makeHeader'],
+	['export default function help() { return token }', 'default'],
+])(
+	'the fleet audit counts exported help returns (%s)',
+	async (source, name) => {
+		const audit = await scanPackageCredentials({
+			files: {
+				'helpers.ts': source.replace('token', "'{{secret:fixture}}'"),
+				'index.ts': `
+				import { ${name} as makeHeader } from './helpers'
+				export const run = () => fetch('https://example.com', {
+					headers: { Authorization: makeHeader() },
+				})
+			`,
+			},
+			slots: undefined,
+			classifyPlaceholderUse: true,
+		})
+		expect(audit.placeholderUse).toEqual({ executable: 1, inert: 0 })
+	},
+)
 
 test('the fleet audit counts help methods on unresolved receivers as executable', async () => {
 	const basic = '{{secret-basic:username=reader,password=writer}}'

@@ -851,15 +851,30 @@ function scanParsedModule(
 		if (binding) readCount.set(binding, (readCount.get(binding) ?? 0) + 1)
 	})
 	const exportedNames = new Set<string>()
+	const recordExport = (name: string | null) => {
+		if (!name) return
+		exportedNames.add(name)
+		if (scan.placeholderUse) referencedDisplayNames.add(name.toLowerCase())
+	}
 	for (const statement of parsed.program?.body ?? []) {
+		if (scan.placeholderUse && statement.type === 'ExportDefaultDeclaration') {
+			const declaration = statement.declaration
+			if (declaration?.type === 'FunctionDeclaration') {
+				recordExport(getNodeName(declaration.id))
+			}
+		}
 		if (statement.type !== 'ExportNamedDeclaration') continue
+		if (
+			scan.placeholderUse &&
+			statement.declaration?.type === 'FunctionDeclaration'
+		) {
+			recordExport(getNodeName(statement.declaration.id))
+		}
 		for (const declarator of statement.declaration?.declarations ?? []) {
-			const name = getNodeName(declarator.id)
-			if (name) exportedNames.add(name)
+			recordExport(getNodeName(declarator.id))
 		}
 		for (const specifier of statement.specifiers ?? []) {
-			const name = getNodeName(specifier.local)
-			if (name) exportedNames.add(name)
+			recordExport(getNodeName(specifier.local))
 		}
 	}
 	const boundNamesInModule = new Set(
