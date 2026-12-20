@@ -11,6 +11,10 @@ export class SecretProviderError extends McpCallerError {
 	}
 }
 
+export class SecretProviderUnavailableError extends SecretProviderError {
+	override name = 'SecretProviderUnavailableError'
+}
+
 /** The package has no grant for this vault reference. */
 export class SecretProviderGrantDeniedError extends SecretProviderError {
 	constructor(message: string, options?: ErrorOptions) {

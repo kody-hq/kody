@@ -43,7 +43,10 @@ import { normalizeHost } from '#worker/secrets/allowed-hosts.ts'
 import type { ResolvedSecret } from '#worker/secrets/service.ts'
 import type { SecretScope } from '#worker/secrets/types.ts'
 import { secretPageOrgSlugFromCaller } from '#worker/secrets/package-approval-url.ts'
-import { SecretProviderHostDeniedError } from '#worker/secrets/secret-providers/errors.ts'
+import {
+	SecretProviderHostDeniedError,
+	SecretProviderUnavailableError,
+} from '#worker/secrets/secret-providers/errors.ts'
 import {
 	assertSecretPlacement,
 	SecretPlacementError,
@@ -62,7 +65,10 @@ import {
 	auditResolvedFetchPlacements,
 	resolveCredential,
 } from '#worker/credentials/resolve-credential.ts'
-import { assertCredentialUsesDeclared } from '#worker/credentials/credential-need-enforcement.ts'
+import {
+	assertCredentialUsesDeclared,
+	type CredentialNeedReference,
+} from '#worker/credentials/credential-need-enforcement.ts'
 import { credentialClientHeaderName } from '#worker/credentials/credential-client-header.ts'
 import {
 	isSealedTokenName,
@@ -375,6 +381,20 @@ export async function expandSecretPlaceholders(input: {
 		sources: ReadonlyArray<PlacedPlaceholderSource>,
 		batchProps: FetchGatewayProps = input.props,
 	): Promise<void> => {
+		const bodyOnly =
+			sources.length > 0 &&
+			sources.every((source) => source.placement.kind === 'body')
+		const skipMissing = (
+			placeholder: string,
+			sites: ReadonlyArray<CredentialFillSite>,
+			mode: LegacyFillMode,
+		) => {
+			if (!bodyOnly) return false
+			metric(batchProps, sites, mode, 'skipped')
+			replacements.delete(placeholder)
+			resolvedValues.delete(placeholder)
+			return true
+		}
 		const texts = sources.map((source) => source.text)
 		const placementsByPlaceholder = new Map<
 			string,
@@ -563,7 +583,6 @@ export async function expandSecretPlaceholders(input: {
 		) {
 			return
 		}
-		referencedAnyCredential = true
 		checkPlacement(sources, batchProps)
 		const callerUserId = requireFetchUserId(batchProps)
 		const resolveInput = {
@@ -603,31 +622,53 @@ export async function expandSecretPlaceholders(input: {
 				}
 				return []
 			})
-		const secretsToResolve = entriesToResolve(referencedSecrets)
-		const integrationTokensToResolve = entriesToResolve(
-			referencedIntegrationTokens,
-		)
-		const providerSecretsToResolve = entriesToResolve(referencedProviderSecrets)
+		const secretReference = ({
+			referenced,
+		}: (typeof referencedSecrets)[number]) => ({
+			use: 'secret' as const,
+			name: referenced.name,
+			scope: referenced.scope,
+		})
+		const integrationReference = ({
+			name,
+		}: (typeof referencedIntegrationTokens)[number]) => ({
+			use: 'integration' as const,
+			name,
+		})
+		const providerReference = ({
+			referenced,
+		}: (typeof referencedProviderSecrets)[number]) => ({
+			use: 'provider' as const,
+			provider: referenced.provider,
+		})
+		const declarationKey = (reference: CredentialNeedReference) => {
+			switch (reference.use) {
+				case 'secret':
+					return buildSecretPlaceholder(reference)
+				case 'integration':
+					return buildIntegrationTokenPlaceholder(reference.name)
+				case 'provider':
+					return `secret/${reference.provider}`
+				case 'key':
+					return reference.key
+			}
+		}
+		const undeclared = new Set<string>()
 		const declaredNeeds = await assertCredentialUsesDeclared({
 			env: input.env as Env,
 			request: batchProps.request,
 			orgId: callerUserId,
 			packageId: packageStamp?.packageId ?? null,
 			references: [
-				...referencedSecrets.map((entry) => ({
-					use: 'secret' as const,
-					name: entry.referenced.name,
-					scope: entry.referenced.scope,
-				})),
-				...referencedIntegrationTokens.map((entry) => ({
-					use: 'integration' as const,
-					name: entry.name,
-				})),
-				...referencedProviderSecrets.map((entry) => ({
-					use: 'provider' as const,
-					provider: entry.referenced.provider,
-				})),
+				...referencedSecrets.map(secretReference),
+				...referencedIntegrationTokens.map(integrationReference),
+				...referencedProviderSecrets.map(providerReference),
 			],
+			...(bodyOnly && {
+				onUndeclared: (reference: CredentialNeedReference) => {
+					undeclared.add(declarationKey(reference))
+				},
+			}),
 		}).catch((error: unknown) => {
 			metric(
 				batchProps,
@@ -639,6 +680,30 @@ export async function expandSecretPlaceholders(input: {
 			)
 			throw error
 		})
+		const declared = (
+			entry: {
+				placeholder: string
+				credential: { fillSites: Array<CredentialFillSite> }
+			},
+			reference: CredentialNeedReference,
+		) =>
+			!undeclared.has(declarationKey(reference)) ||
+			!skipMissing(entry.placeholder, entry.credential.fillSites, 'unknown')
+		const secretsToResolve = entriesToResolve(
+			referencedSecrets.filter((entry) =>
+				declared(entry, secretReference(entry)),
+			),
+		)
+		const integrationTokensToResolve = entriesToResolve(
+			referencedIntegrationTokens.filter((entry) =>
+				declared(entry, integrationReference(entry)),
+			),
+		)
+		const providerSecretsToResolve = entriesToResolve(
+			referencedProviderSecrets.filter((entry) =>
+				declared(entry, providerReference(entry)),
+			),
+		)
 		const declaredSavedNeeds = new Map(
 			savedCredentialNeeds([...declaredNeeds.values()]).map((need) => [
 				need.key,
@@ -646,7 +711,7 @@ export async function expandSecretPlaceholders(input: {
 			]),
 		)
 		const settledSecretResults = await Promise.allSettled(
-			secretsToResolve.map(async ({ referenced, credential }) => {
+			secretsToResolve.map(async ({ referenced, credential, placeholder }) => {
 				// Package-scoped placeholders issued by packageSecrets.get carry a
 				// per-run HMAC bound to the declaring package (GHSA-5fv3). A stolen
 				// placeholder cannot be filled under another package's authority.
@@ -715,6 +780,7 @@ export async function expandSecretPlaceholders(input: {
 					throw error
 				})
 				if (!resolved.found || typeof resolved.value !== 'string') {
+					if (skipMissing(placeholder, credential.fillSites, mode)) return null
 					metric(batchProps, credential.fillSites, mode, 'failure')
 					throw new McpCallerError(
 						await createUnresolvedSecretMessage({
@@ -738,58 +804,70 @@ export async function expandSecretPlaceholders(input: {
 			requestedHost: requestUrl.hostname,
 		})
 		const resolvedIntegrationTokens = await Promise.all(
-			integrationTokensToResolve.map(async ({ name, credential }) => {
-				const value = await resolveCredential({
-					...resolveInput,
-					credential,
-				}).catch((error: unknown) => {
-					metric(
-						batchProps,
-						credential.fillSites,
-						'integration',
-						credentialResolutionOutcomeForError(error).result,
-					)
-					throw error instanceof IntegrationHostNotAllowedError
-						? new SecretPlacementError(error.message, name)
-						: error
-				})
-				if (!value) {
-					metric(batchProps, credential.fillSites, 'integration', 'failure')
-					throw new GatewayCredentialUnavailableError(
-						createMissingIntegrationAccessTokenMessage(name),
-					)
-				}
-				metric(batchProps, credential.fillSites, 'integration', 'success')
-				return { name, value }
-			}),
+			integrationTokensToResolve.map(
+				async ({ name, credential, placeholder }) => {
+					const value = await resolveCredential({
+						...resolveInput,
+						credential,
+					}).catch((error: unknown) => {
+						metric(
+							batchProps,
+							credential.fillSites,
+							'integration',
+							credentialResolutionOutcomeForError(error).result,
+						)
+						throw error instanceof IntegrationHostNotAllowedError
+							? new SecretPlacementError(error.message, name)
+							: error
+					})
+					if (!value) {
+						if (skipMissing(placeholder, credential.fillSites, 'integration'))
+							return null
+						metric(batchProps, credential.fillSites, 'integration', 'failure')
+						throw new GatewayCredentialUnavailableError(
+							createMissingIntegrationAccessTokenMessage(name),
+						)
+					}
+					metric(batchProps, credential.fillSites, 'integration', 'success')
+					return { name, value }
+				},
+			),
 		)
 		const resolvedProviderSecrets = await Promise.all(
-			providerSecretsToResolve.map(async ({ referenced, credential }) => {
-				const request = batchProps.request
-				if (!request) {
-					metric(batchProps, credential.fillSites, 'provider', 'denied')
-					throw new GatewayCredentialUnavailableError(
-						fetchSecretAuthRequiredMessage,
-					)
-				}
-				const resolved = await resolveCredential({
-					...resolveInput,
-					actor: request,
-					credential,
-				}).catch((error: unknown) => {
-					metric(
-						batchProps,
-						credential.fillSites,
-						'provider',
-						credentialResolutionOutcomeForError(error).result,
-					)
-					throw error instanceof SecretProviderHostDeniedError
-						? new SecretPlacementError(error.message, null)
-						: error
-				})
-				metric(batchProps, credential.fillSites, 'provider', 'success')
-				return { referenced, resolved }
-			}),
+			providerSecretsToResolve.map(
+				async ({ referenced, credential, placeholder }) => {
+					const request = batchProps.request
+					if (!request) {
+						metric(batchProps, credential.fillSites, 'provider', 'denied')
+						throw new GatewayCredentialUnavailableError(
+							fetchSecretAuthRequiredMessage,
+						)
+					}
+					const resolved = await resolveCredential({
+						...resolveInput,
+						actor: request,
+						credential,
+					}).catch((error: unknown) => {
+						if (
+							error instanceof SecretProviderUnavailableError &&
+							skipMissing(placeholder, credential.fillSites, 'provider')
+						)
+							return null
+						metric(
+							batchProps,
+							credential.fillSites,
+							'provider',
+							credentialResolutionOutcomeForError(error).result,
+						)
+						throw error instanceof SecretProviderHostDeniedError
+							? new SecretPlacementError(error.message, null)
+							: error
+					})
+					if (!resolved) return null
+					metric(batchProps, credential.fillSites, 'provider', 'success')
+					return { referenced, resolved }
+				},
+			),
 		)
 		for (const { referenced, resolved, value } of resolvedSecretResults) {
 			mintedWith.push(
@@ -810,7 +888,9 @@ export async function expandSecretPlaceholders(input: {
 				resolvedValues.set(placeholder, value)
 			}
 		}
-		for (const { name, value } of resolvedIntegrationTokens) {
+		for (const result of resolvedIntegrationTokens) {
+			if (!result) continue
+			const { name, value } = result
 			const placeholder = buildIntegrationTokenPlaceholder(name)
 			credentialNamesByPlaceholder.set(placeholder, name)
 			if (!replacements.has(placeholder)) {
@@ -818,7 +898,9 @@ export async function expandSecretPlaceholders(input: {
 				substitutedValues.push(value)
 			}
 		}
-		for (const { referenced, resolved } of resolvedProviderSecrets) {
+		for (const result of resolvedProviderSecrets) {
+			if (!result) continue
+			const { referenced, resolved } = result
 			const placeholder = buildProviderSecretPlaceholder(referenced)
 			credentialNamesByPlaceholder.set(
 				placeholder,
@@ -829,7 +911,29 @@ export async function expandSecretPlaceholders(input: {
 				substitutedValues.push(resolved.value)
 			}
 		}
-		applyBasicAuthPlaceholders(pendingBasicAuth)
+		if (bodyOnly) {
+			for (const basic of basicAuthPlaceholders) {
+				if (
+					resolvedValues.has(buildSecretPlaceholder(basic.username)) &&
+					resolvedValues.has(buildSecretPlaceholder(basic.password))
+				)
+					continue
+				const placeholder = buildBasicAuthSecretPlaceholderFromReference(basic)
+				replacements.delete(placeholder)
+				for (const scheme of ['Basic', 'basic', 'BASIC']) {
+					replacements.delete(`${scheme} ${placeholder}`)
+				}
+			}
+		}
+		applyBasicAuthPlaceholders(
+			pendingBasicAuth.filter(
+				({ username, password }) =>
+					!bodyOnly ||
+					(resolvedValues.has(buildSecretPlaceholder(username)) &&
+						resolvedValues.has(buildSecretPlaceholder(password))),
+			),
+		)
+		referencedAnyCredential ||= replacements.size > 0
 	}
 
 	await resolvePlaceholderBatch(placeholderSources)
@@ -863,6 +967,8 @@ export async function expandSecretPlaceholders(input: {
 			format,
 			replacements,
 			allowPercentEncoded: format === 'form',
+			onEncodedPlaceholderSkipped: () =>
+				metric(input.props, [{ part: 'body' }], 'unknown', 'skipped'),
 			resolve: async (batch: PlaceholderReferenceBatch) => {
 				if (!batchHasPlaceholders(batch)) return []
 				const placement = { kind: 'body' as const }
@@ -1078,7 +1184,7 @@ type ResolvedSecretResult = {
  * approval is listed at once. Any other failure is rethrown first.
  */
 function readSettledSecretResults(input: {
-	settled: Array<PromiseSettledResult<ResolvedSecretResult>>
+	settled: Array<PromiseSettledResult<ResolvedSecretResult | null>>
 	props: FetchGatewayProps
 	storageContext: StorageContext
 	requestedHost: string
@@ -1087,7 +1193,7 @@ function readSettledSecretResults(input: {
 	const hostDenials: Array<SecretHostNotApprovedError> = []
 	for (const entry of input.settled) {
 		if (entry.status === 'fulfilled') {
-			results.push(entry.value)
+			if (entry.value) results.push(entry.value)
 		} else if (entry.reason instanceof SecretHostNotApprovedError) {
 			hostDenials.push(entry.reason)
 		} else {

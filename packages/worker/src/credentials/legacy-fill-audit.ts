@@ -46,7 +46,7 @@ export function recordLegacyFill(input: {
 	>
 	mode: LegacyFillMode
 	surface?: (typeof legacyFillSurfaces)[number]
-	result: 'success' | 'failure' | 'denied'
+	result: 'success' | 'failure' | 'denied' | 'skipped'
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const { orgId } = input

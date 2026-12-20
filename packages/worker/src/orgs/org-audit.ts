@@ -15,7 +15,12 @@ import {
 	type OrgAuditWriter,
 } from './org-audit-outbox.ts'
 
-export const orgAuditEventResults = ['success', 'failure', 'denied'] as const
+export const orgAuditEventResults = [
+	'success',
+	'failure',
+	'denied',
+	'skipped',
+] as const
 
 export type OrgAuditEventResult = (typeof orgAuditEventResults)[number]
 

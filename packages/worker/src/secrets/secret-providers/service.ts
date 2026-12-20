@@ -31,6 +31,7 @@ import {
 	createProviderPackageNotGrantedMessage,
 	SecretProviderError,
 	SecretProviderGrantDeniedError,
+	SecretProviderUnavailableError,
 } from './errors.ts'
 import { normalizeProviderHosts } from './hosts.ts'
 import {
@@ -528,7 +529,7 @@ export async function resolveProviderSecret(input: {
 	const ownerUserId = input.userId
 	const binding = input.binding
 	if (!binding || binding.providerId !== providerId) {
-		throw new SecretProviderError(
+		throw new SecretProviderUnavailableError(
 			createMissingProviderBindingMessage(providerId),
 		)
 	}
@@ -537,7 +538,7 @@ export async function resolveProviderSecret(input: {
 		packageId: binding.packageId,
 	})
 	if (!providerPackage) {
-		throw new SecretProviderError(
+		throw new SecretProviderUnavailableError(
 			createMissingProviderBindingMessage(providerId),
 		)
 	}
@@ -601,7 +602,7 @@ export async function resolveProviderSecret(input: {
 	})
 	const doorSecret = await doorSecretLookup.readValue()
 	if (!doorSecret.found || typeof doorSecret.value !== 'string') {
-		throw new SecretProviderError(
+		throw new SecretProviderUnavailableError(
 			createMissingProviderDoorSecretMessage({
 				providerId,
 				doorSecretName: binding.doorSecretName,

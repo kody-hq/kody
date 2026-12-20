@@ -32,6 +32,8 @@ import {
 
 /** Literal or percent-encoded `{{…}}` span (same idea as path fill). */
 const placeholderSpanPattern = /(?:\{|%7B){2}.*?(?:\}|%7D){2}/gi
+const jsonEscapedPlaceholderSpanPattern =
+	/(?:\{|\\u007b){2}(?:secret[:/-]|integration-token:).*?(?:\}|\\u007d){2}/gi
 
 /** Body formats the stream filler knows how to escape. */
 export type PlaceholderStreamBodyFormat = 'text' | 'json' | 'form' | 'multipart'
@@ -347,6 +349,7 @@ export function createPlaceholderFillStream(input: {
 	 * encoded forms are refused.
 	 */
 	allowPercentEncoded?: boolean
+	onEncodedPlaceholderSkipped?: () => void
 }): PlaceholderStreamFill {
 	const substitutedValues: Array<string> = []
 	const recorded = new Set<string>()
@@ -389,11 +392,27 @@ export function createPlaceholderFillStream(input: {
 			assertNoUnfilledBase64Placeholder(text)
 			return
 		}
-		assertNoUnfilledEncodedPlaceholder(text)
+		assertNoUnfilledEncodedPlaceholder(text, input.onEncodedPlaceholderSkipped)
 	}
 
 	const fillCompletePlaceholders = async (text: string) => {
 		refuseEncoded(text)
+		if (input.format === 'json' && input.onEncodedPlaceholderSkipped) {
+			for (const [span] of text.matchAll(jsonEscapedPlaceholderSpanPattern)) {
+				if (
+					/\\u007[bd]/i.test(span) &&
+					batchHasPlaceholders(
+						collectLiteralPlaceholderReferences(
+							span.replaceAll(/\\u007([bd])/gi, (_, hex: string) =>
+								hex.toLowerCase() === 'b' ? '{' : '}',
+							),
+						),
+					)
+				) {
+					input.onEncodedPlaceholderSkipped()
+				}
+			}
+		}
 		const batch = collectLiteralPlaceholderReferences(
 			input.allowPercentEncoded
 				? decodeSecretPlaceholderPunctuation(text)
@@ -447,8 +466,8 @@ export function createPlaceholderFillStream(input: {
 					const { done: sourceDone, value } = await reader.read()
 					if (sourceDone) {
 						if (carry.length > 0) {
-							refuseEncoded(carry)
 							if (eofHasUnresolvedSecret(carry)) {
+								refuseEncoded(carry)
 								throw new Error(
 									'The request body ends with an unclosed credential placeholder. Close the {{…}} form or remove it.',
 								)

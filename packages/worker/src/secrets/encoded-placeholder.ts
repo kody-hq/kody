@@ -10,7 +10,7 @@
  */
 
 const percentEncodedPlaceholderPattern =
-	/%7B%7B(?:secret(?:%3A|-basic%3A|%2F)|integration-token%3A)/i
+	/%7B%7B(?:secret(?:%3A|-basic%3A|%2F)|integration-token%3A)/gi
 
 /**
  * Base64 of common placeholder openers (`{{secret:`, `{{secret/`,
@@ -71,11 +71,16 @@ export function assertNoUnfilledBase64Placeholder(text: string) {
  * holds a percent-encoded or base64-encoded placeholder opener the caller
  * will not fill.
  */
-export function assertNoUnfilledEncodedPlaceholder(text: string) {
-	if (percentEncodedPlaceholderPattern.test(text)) {
-		throw new EncodedPlaceholderError(
-			encodedPlaceholderRefusalMessage('percent'),
-		)
+export function assertNoUnfilledEncodedPlaceholder(
+	text: string,
+	onPercentEncodedSkipped?: () => void,
+) {
+	for (const _ of text.matchAll(percentEncodedPlaceholderPattern)) {
+		if (onPercentEncodedSkipped) onPercentEncodedSkipped()
+		else
+			throw new EncodedPlaceholderError(
+				encodedPlaceholderRefusalMessage('percent'),
+			)
 	}
 	assertNoUnfilledBase64Placeholder(text)
 }
