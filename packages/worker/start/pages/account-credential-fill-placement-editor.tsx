@@ -1,8 +1,7 @@
-/** @jsxImportSource @emotion/react */
-
+import { css } from '@tokenami/css'
 import { useCredentialFragment } from './credential-presentation.tsx'
 import { Button } from '../components/button.tsx'
-import { css } from '@emotion/react'
+
 import { useState, type FormEvent } from 'react'
 import {
 	defaultFillPlacementDraft,
@@ -25,19 +24,19 @@ type Props = {
 	orgSlug: string
 }
 
-const summaryCss = css({
-	margin: 0,
-	fontFamily: 'monospace',
-	fontSize: typography.fontSize.sm,
-	overflowWrap: 'anywhere',
-	color: colors.text,
-})
+const summaryCss = {
+	'--margin': 0,
+	'--font-family': 'monospace',
+	'--font-size': typography.fontSize.sm,
+	'--overflow-wrap': 'anywhere',
+	'--color': colors.text,
+} as const
 
-const errorCss = css({
-	margin: 0,
-	color: colors.error,
-	fontSize: typography.fontSize.sm,
-})
+const errorCss = {
+	'--margin': 0,
+	'--color': colors.error,
+	'--font-size': typography.fontSize.sm,
+} as const
 
 export function CredentialFillPlacementEditor(props: Props) {
 	const anchored = useCredentialFragment() === fillPlacementAnchor
@@ -102,9 +101,11 @@ export function CredentialFillPlacementEditor(props: Props) {
 	}
 	if (!editing) {
 		return (
-			<div css={css({ display: 'grid', gap: spacing.sm })}>
-				<code css={summaryCss}>{formatFillPlacementSummary(placement)}</code>
-				<div css={accountActionsCss}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+				<code {...css(summaryCss)}>
+					{formatFillPlacementSummary(placement)}
+				</code>
+				<div {...css(accountActionsCss)}>
 					<Button
 						type="button"
 						size="sm"
@@ -122,7 +123,7 @@ export function CredentialFillPlacementEditor(props: Props) {
 			onSubmit={(event) => {
 				void onSave(event)
 			}}
-			css={css({ display: 'grid', gap: spacing.sm })}
+			{...css({ '--display': 'grid', '--gap': spacing.sm })}
 		>
 			<CredentialFillPlacementFields
 				draft={draft}
@@ -130,8 +131,8 @@ export function CredentialFillPlacementEditor(props: Props) {
 				disabled={saving}
 				hideLegend
 			/>
-			{error ? <p css={errorCss}>{error}</p> : null}
-			<div css={accountActionsCss}>
+			{error ? <p {...css(errorCss)}>{error}</p> : null}
+			<div {...css(accountActionsCss)}>
 				<Button type="submit" disabled={saving} variant="primary">
 					{saving ? 'Saving…' : 'Save'}
 				</Button>

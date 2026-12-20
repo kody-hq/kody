@@ -1,12 +1,12 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { consumerMedian } from '#client/routes/admin-insights-signals.ts'
 import { FunnelChart } from '../charts/funnel-chart.tsx'
 import { Table } from '../components/table.tsx'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
-import type { CSSObject } from '@emotion/react'
+
 import type { ReactNode } from 'react'
 import { SiteLink } from '../components/site-link.tsx'
-import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { cardCss } from '#universal/styles/style-primitives.ts'
 import { chartColor, formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import { formatDynamicWorkerUsd } from '#universal/dynamic-worker-cost.ts'
@@ -56,16 +56,26 @@ function renderConsumerTable(input: {
 }) {
 	const typical = consumerMedian(input.rows.map((row) => row.amount))
 	if (input.rows.length === 0) {
-		return <p css={{ margin: 0, color: colors.textMuted }}>{input.emptyText}</p>
+		return (
+			<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
+				{input.emptyText}
+			</p>
+		)
 	}
 	return (
 		<Table aria-label={input.ariaLabel}>
 			<thead>
 				<tr>
-					<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'left' }}>
+					<th
+						scope="col"
+						{...css(tableHeadCellCss, { '--text-align': 'left' })}
+					>
 						User
 					</th>
-					<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'right' }}>
+					<th
+						scope="col"
+						{...css(tableHeadCellCss, { '--text-align': 'right' })}
+					>
 						{input.valueHeader}
 					</th>
 				</tr>
@@ -74,30 +84,37 @@ function renderConsumerTable(input: {
 				{input.rows.map((row) => (
 					<tr key={row.key}>
 						<td
-							css={{
-								padding: `${spacing.xs} ${spacing.sm}`,
-								overflowWrap: 'anywhere',
-							}}
+							{...css({
+								'--padding': `${spacing.xs} ${spacing.sm}`,
+								'--overflow-wrap': 'anywhere',
+							})}
 						>
 							<SiteLink
 								href={adminUserDetailHref(row.stableUserId)}
-								css={{ color: colors.text, textDecoration: 'none' }}
+								{...css({
+									'--color': colors.text,
+									'--text-decoration': 'none',
+								})}
 							>
 								{row.username}
 							</SiteLink>
 						</td>
 						<td
-							css={{
-								...tableNumericCellCss,
+							{...css(tableNumericCellCss, {
 								// Multi-part values ("$1.20 (600) · underwater") may
 								// wrap at their separators on a phone.
-								whiteSpace: 'normal',
-								color: colors.textMuted,
-							}}
+								'--white-space': 'normal',
+								'--color': colors.textMuted,
+							})}
 						>
 							{row.value}
 							{typical > 0 && row.amount >= typical * 3 ? (
-								<strong css={{ display: 'block', color: colors.warningText }}>
+								<strong
+									{...css({
+										'--display': 'block',
+										'--color': colors.warningText,
+									})}
+								>
 									{(row.amount / typical).toFixed(1)}× list median
 								</strong>
 							) : null}
@@ -129,24 +146,24 @@ export function renderDurationConsumers(
 
 export function renderDynamicWorkerCost(cost: AdminInsightsDynamicWorkerCost) {
 	return (
-		<div css={{ display: 'grid', gap: spacing.md }}>
+		<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 			<div
-				css={{
-					display: 'flex',
-					justifyContent: 'space-between',
-					gap: spacing.sm,
-					flexWrap: 'wrap',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--justify-content': 'space-between',
+					'--gap': spacing.sm,
+					'--flex-wrap': 'wrap',
+				})}
 			>
-				<strong css={{ fontSize: typography.fontSize.sm }}>
+				<strong {...css({ '--font-size': typography.fontSize.sm })}>
 					{formatDynamicWorkerUsd(cost.estimatedGrossUsd)} gross
 				</strong>
 				<span
-					css={{
-						color: colors.textMuted,
-						fontSize: typography.fontSize.sm,
-						fontVariantNumeric: 'tabular-nums',
-					}}
+					{...css({
+						'--color': colors.textMuted,
+						'--font-size': typography.fontSize.sm,
+						'--font-variant-numeric': 'tabular-nums',
+					})}
 				>
 					{formatIntegerNumber(cost.uniqueWorkerDays)} unique worker-days ·{' '}
 					{formatIntegerNumber(cost.customerCodeCpuMs)} customer CPU-ms (
@@ -192,22 +209,25 @@ export function renderDurationByMetric(
 	const hasData = entries.some((entry) => entry.consumers.length > 0)
 	if (!hasData) {
 		return (
-			<p css={{ margin: 0, color: colors.textMuted }}>
+			<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 				No per-metric runtime leaders this month yet.
 			</p>
 		)
 	}
 	return (
-		<div css={{ display: 'grid', gap: spacing.md }}>
+		<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 			{entries.map((entry) => (
-				<div key={entry.metric} css={{ display: 'grid', gap: spacing.xs }}>
+				<div
+					key={entry.metric}
+					{...css({ '--display': 'grid', '--gap': spacing.xs })}
+				>
 					<h3
-						css={{
-							margin: 0,
-							fontSize: typography.fontSize.sm,
-							fontWeight: typography.fontWeight.semibold,
-							color: colors.text,
-						}}
+						{...css({
+							'--margin': 0,
+							'--font-size': typography.fontSize.sm,
+							'--font-weight': typography.fontWeight.semibold,
+							'--color': colors.text,
+						})}
 					>
 						{runtimeDurationMetricLabels[entry.metric]}
 					</h3>
@@ -226,59 +246,60 @@ export function renderEntitlementPressure(
 ) {
 	if (entries.length === 0) {
 		return (
-			<p css={{ margin: 0, color: colors.textMuted }}>
+			<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 				No accounts above 80% of a plan limit among the most active users this
 				month.
 			</p>
 		)
 	}
 	return (
-		<div css={{ display: 'grid', gap: spacing.md }}>
+		<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 			{entries.map((entry) => (
 				<div
 					key={entry.stableUserId}
-					css={{
-						display: 'grid',
-						gap: spacing.xs,
-						padding: spacing.sm,
-
-						...surfaceCardCss,
-					}}
+					{...css(
+						{
+							'--display': 'grid',
+							'--gap': spacing.xs,
+							'--padding': spacing.sm,
+						},
+						surfaceCardCss,
+					)}
 				>
 					<div
-						css={{
-							display: 'flex',
-							justifyContent: 'space-between',
-							gap: spacing.sm,
-							flexWrap: 'wrap',
-						}}
+						{...css({
+							'--display': 'flex',
+							'--justify-content': 'space-between',
+							'--gap': spacing.sm,
+							'--flex-wrap': 'wrap',
+						})}
 					>
 						<SiteLink
 							href={adminUserDetailHref(entry.stableUserId)}
-							css={{
-								color: colors.text,
-								fontWeight: typography.fontWeight.semibold,
-								textDecoration: 'none',
-							}}
+							{...css({
+								'--color': colors.text,
+								'--font-weight': typography.fontWeight.semibold,
+								'--text-decoration': 'none',
+							})}
 						>
 							{entry.username}
 						</SiteLink>
 						<span
-							css={{
-								color: colors.textMuted,
-								fontSize: typography.fontSize.sm,
-							}}
+							{...css({
+								'--color': colors.textMuted,
+								'--font-size': typography.fontSize.sm,
+							})}
 						>
 							{formatPlanLabel(entry.plan)} plan
 						</span>
 					</div>
 					<ul
-						css={{
-							margin: 0,
-							paddingLeft: spacing.lg,
-							color: colors.textMuted,
-							fontSize: typography.fontSize.sm,
-						}}
+						{...css({
+							'--margin': 0,
+							'--padding-left': spacing.lg,
+							'--color': colors.textMuted,
+							'--font-size': typography.fontSize.sm,
+						})}
 					>
 						{entry.pressuredResources.map((resource) => (
 							<li key={resource.resource}>
@@ -315,36 +336,33 @@ function renderPackageErrorRateSummary(input: {
 }) {
 	return (
 		<div
-			css={{
-				display: 'grid',
-				gap: spacing.xs,
-				padding: spacing.sm,
-
-				...surfaceCardCss,
-			}}
+			{...css(
+				{ '--display': 'grid', '--gap': spacing.xs, '--padding': spacing.sm },
+				surfaceCardCss,
+			)}
 		>
 			<span
-				css={{
-					color: colors.textMuted,
-					fontSize: typography.fontSize.sm,
-				}}
+				{...css({
+					'--color': colors.textMuted,
+					'--font-size': typography.fontSize.sm,
+				})}
 			>
 				{input.label}
 			</span>
 			<strong
-				css={{
-					fontSize: typography.fontSize.xl,
-					fontVariantNumeric: 'tabular-nums',
-				}}
+				{...css({
+					'--font-size': typography.fontSize.xl,
+					'--font-variant-numeric': 'tabular-nums',
+				})}
 			>
 				{formatErrorRate(input.counts)}
 			</strong>
 			<span
-				css={{
-					color: colors.textMuted,
-					fontSize: typography.fontSize.sm,
-					fontVariantNumeric: 'tabular-nums',
-				}}
+				{...css({
+					'--color': colors.textMuted,
+					'--font-size': typography.fontSize.sm,
+					'--font-variant-numeric': 'tabular-nums',
+				})}
 			>
 				{formatIntegerNumber(input.counts.errors)} /{' '}
 				{formatIntegerNumber(input.counts.events)}
@@ -356,7 +374,7 @@ function renderPackageErrorRateSummary(input: {
 export function renderPackageErrorRate(rate: AdminInsightsPackageErrorRate) {
 	if (!rate.available || !rate.day) {
 		return (
-			<p css={{ margin: 0, color: colors.textMuted }}>
+			<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 				Fleet package error rates are unavailable until the hourly usage
 				aggregation writes the Analytics Engine snapshot.
 			</p>
@@ -367,13 +385,14 @@ export function renderPackageErrorRate(rate: AdminInsightsPackageErrorRate) {
 		previous: rate.day?.previous.by_metric[index] ?? recent,
 	}))
 	return (
-		<div css={{ display: 'grid', gap: spacing.sm }}>
+		<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 			<div
-				css={{
-					display: 'grid',
-					gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 12rem), 1fr))',
-					gap: spacing.sm,
-				}}
+				{...css({
+					'--display': 'grid',
+					'--grid-template-columns':
+						'repeat(auto-fit,minmax(min(100%, 12rem), 1fr))',
+					'--gap': spacing.sm,
+				})}
 			>
 				{renderPackageErrorRateSummary({
 					label: 'Last 24h',
@@ -398,12 +417,12 @@ export function renderPackageErrorRate(rate: AdminInsightsPackageErrorRate) {
 			</div>
 			<Table>
 				<caption
-					css={{
-						captionSide: 'top',
-						textAlign: 'left',
-						color: colors.textMuted,
-						paddingBottom: spacing.xs,
-					}}
+					{...css({
+						'--caption-side': 'top',
+						'--text-align': 'left',
+						'--color': colors.textMuted,
+						'--padding-bottom': spacing.xs,
+					})}
 				>
 					Combined rates for package_export, package_static_call, job_run, and
 					workflow_run. Totals omit user ids and package UUIDs.
@@ -412,31 +431,31 @@ export function renderPackageErrorRate(rate: AdminInsightsPackageErrorRate) {
 					<tr>
 						<th
 							scope="col"
-							css={{
-								textAlign: 'left',
-								padding: spacing.xs,
-								whiteSpace: 'nowrap',
-							}}
+							{...css({
+								'--text-align': 'left',
+								'--padding': spacing.xs,
+								'--white-space': 'nowrap',
+							})}
 						>
 							Metric
 						</th>
 						<th
 							scope="col"
-							css={{
-								textAlign: 'right',
-								padding: spacing.xs,
-								whiteSpace: 'nowrap',
-							}}
+							{...css({
+								'--text-align': 'right',
+								'--padding': spacing.xs,
+								'--white-space': 'nowrap',
+							})}
 						>
 							Last 24h
 						</th>
 						<th
 							scope="col"
-							css={{
-								textAlign: 'right',
-								padding: spacing.xs,
-								whiteSpace: 'nowrap',
-							}}
+							{...css({
+								'--text-align': 'right',
+								'--padding': spacing.xs,
+								'--white-space': 'nowrap',
+							})}
 						>
 							Previous 24h
 						</th>
@@ -445,27 +464,27 @@ export function renderPackageErrorRate(rate: AdminInsightsPackageErrorRate) {
 				<tbody>
 					{rows.map(({ recent, previous }) => (
 						<tr key={recent.metric}>
-							<td css={{ padding: spacing.xs }}>
+							<td {...css({ '--padding': spacing.xs })}>
 								{packageErrorRateMetricLabels[recent.metric]}
 							</td>
 							<td
-								css={{
-									textAlign: 'right',
-									padding: spacing.xs,
-									whiteSpace: 'nowrap',
-									fontVariantNumeric: 'tabular-nums',
-								}}
+								{...css({
+									'--text-align': 'right',
+									'--padding': spacing.xs,
+									'--white-space': 'nowrap',
+									'--font-variant-numeric': 'tabular-nums',
+								})}
 							>
 								{formatErrorRate(recent)}
 							</td>
 							<td
-								css={{
-									textAlign: 'right',
-									padding: spacing.xs,
-									whiteSpace: 'nowrap',
-									fontVariantNumeric: 'tabular-nums',
-									color: colors.textMuted,
-								}}
+								{...css({
+									'--text-align': 'right',
+									'--padding': spacing.xs,
+									'--white-space': 'nowrap',
+									'--font-variant-numeric': 'tabular-nums',
+									'--color': colors.textMuted,
+								})}
 							>
 								{formatErrorRate(previous)}
 							</td>
@@ -474,12 +493,12 @@ export function renderPackageErrorRate(rate: AdminInsightsPackageErrorRate) {
 				</tbody>
 			</Table>
 			{rate.concentration ? (
-				<p css={{ margin: 0 }}>
+				<p {...css({ '--margin': 0 })}>
 					{formatFleetPackageErrorRateConcentration(rate.concentration)}
 				</p>
 			) : null}
 			{rate.lastAlertAt ? (
-				<p css={{ margin: 0, color: colors.textMuted }}>
+				<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 					Last elevation alert {rate.lastAlertAt}.
 				</p>
 			) : null}
@@ -544,16 +563,15 @@ export function renderActivationFunnel(activation: AdminInsightsActivation) {
 export function StatGrid(props: { children: ReactNode; columns?: 2 | 4 }) {
 	return (
 		<div
-			css={{
-				display: 'grid',
-				gap: spacing.md,
-				gridTemplateColumns: `repeat(${props.columns ?? 4}, minmax(0, 1fr))`,
-				[mq.tablet]: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' },
-				[mq.mobile]: {
-					gap: spacing.sm,
-					gridTemplateColumns: 'repeat(auto-fill, minmax(9.5rem, 1fr))',
-				},
-			}}
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.md,
+				'--grid-template-columns': `repeat(${props.columns ?? 4}, minmax(0, 1fr))`,
+				'--between-640-1024_grid-template-columns': 'repeat(2, minmax(0, 1fr))',
+				'--mobile_gap': spacing.sm,
+				'--mobile_grid-template-columns':
+					'repeat(auto-fill, minmax(9.5rem, 1fr))',
+			})}
 		>
 			{props.children}
 		</div>
@@ -569,15 +587,13 @@ export function StatGrid(props: { children: ReactNode; columns?: 2 | 4 }) {
 export function ChartGrid(props: { children: ReactNode }) {
 	return (
 		<div
-			css={{
-				display: 'grid',
-				gap: spacing.lg,
-				gridTemplateColumns: 'repeat(12, minmax(0, 1fr))',
-				[mq.mobile]: {
-					gap: spacing.md,
-					gridTemplateColumns: 'minmax(0, 1fr)',
-				},
-			}}
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.lg,
+				'--grid-template-columns': 'repeat(12, minmax(0, 1fr))',
+				'--mobile_gap': spacing.md,
+				'--mobile_grid-template-columns': 'minmax(0, 1fr)',
+			})}
 		>
 			{props.children}
 		</div>
@@ -592,12 +608,12 @@ export function ChartGrid(props: { children: ReactNode }) {
 export function TableScroller(props: { children: ReactNode }) {
 	return (
 		<div
-			css={{
-				minWidth: 0,
-				maxWidth: '100%',
-				overflowX: 'auto',
-				WebkitOverflowScrolling: 'touch',
-			}}
+			data-table-scroller
+			{...css({
+				'--min-width': '0',
+				'--max-width': '100%',
+				'--overflow-x': 'auto',
+			})}
 		>
 			{props.children}
 		</div>
@@ -606,19 +622,19 @@ export function TableScroller(props: { children: ReactNode }) {
 
 /** Header cell styles shared by the insight tables. */
 export const tableHeadCellCss = {
-	padding: `${spacing.xs} ${spacing.sm}`,
-	color: colors.textMuted,
-	fontWeight: typography.fontWeight.medium,
-	whiteSpace: 'nowrap' as const,
-} satisfies CSSObject
+	'--padding': `${spacing.xs} ${spacing.sm}`,
+	'--color': colors.textMuted,
+	'--font-weight': typography.fontWeight.medium,
+	'--white-space': 'nowrap',
+} satisfies TokenamiProperties
 
 /** Right-aligned numeric cell that never wraps mid-number. */
 export const tableNumericCellCss = {
-	padding: `${spacing.xs} ${spacing.sm}`,
-	textAlign: 'right' as const,
-	whiteSpace: 'nowrap' as const,
-	fontVariantNumeric: 'tabular-nums',
-} satisfies CSSObject
+	'--padding': `${spacing.xs} ${spacing.sm}`,
+	'--text-align': 'right',
+	'--white-space': 'nowrap',
+	'--font-variant-numeric': 'tabular-nums',
+} satisfies TokenamiProperties
 
 /**
  * Pins the first column while a `TableScroller` scrolls the numbers, so the
@@ -626,12 +642,12 @@ export const tableNumericCellCss = {
  * sliding underneath. A no-op when the table fits.
  */
 export const tableStickyColumnCss = {
-	position: 'sticky' as const,
-	left: 0,
-	zIndex: 1,
-	backgroundColor: colors.surface,
-	textAlign: 'left' as const,
-} satisfies CSSObject
+	'--position': 'sticky',
+	'--left': '0',
+	'--z-index': 1,
+	'--background-color': colors.surface,
+	'--text-align': 'left',
+} satisfies TokenamiProperties
 
 type ChartCardProps = {
 	id?: string
@@ -650,40 +666,38 @@ export function ChartCard(props: ChartCardProps) {
 			id={props.id}
 			tabIndex={props.id ? -1 : undefined}
 			aria-label={props.title}
-			css={{
-				...cardCss,
-				scrollMarginTop: '5.5rem',
-				gridColumn: `span ${span}`,
-				alignContent: 'start',
-				minWidth: 0,
+			{...css(cardCss, {
+				'--scroll-margin-top': '5.5rem',
+				'--grid-column': `span ${span}`,
+				'--align-content': 'start',
+				'--min-width': '0',
+
 				// Tablets keep a two-up rhythm: wide cards take the row, the
 				// rest pair off. Phones stack everything.
-				[mq.tablet]: { gridColumn: span >= 8 ? '1 / -1' : 'span 6' },
-				[mq.mobile]: {
-					gridColumn: '1 / -1',
-					padding: spacing.md,
-					gap: spacing.sm,
-				},
-			}}
+				'--between-640-1024_grid-column': span >= 8 ? '1 / -1' : 'span 6',
+				'--mobile_grid-column': '1 / -1',
+				'--mobile_padding': spacing.md,
+				'--mobile_gap': spacing.sm,
+			})}
 		>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 				<h2
-					css={{
-						margin: 0,
-						fontSize: typography.fontSize.base,
-						fontWeight: typography.fontWeight.semibold,
-						color: colors.text,
-					}}
+					{...css({
+						'--margin': 0,
+						'--font-size': typography.fontSize.base,
+						'--font-weight': typography.fontWeight.semibold,
+						'--color': colors.text,
+					})}
 				>
 					{props.title}
 				</h2>
 				{props.sub ? (
 					<p
-						css={{
-							margin: 0,
-							color: colors.textMuted,
-							fontSize: typography.fontSize.sm,
-						}}
+						{...css({
+							'--margin': 0,
+							'--color': colors.textMuted,
+							'--font-size': typography.fontSize.sm,
+						})}
 					>
 						{props.sub}
 					</p>

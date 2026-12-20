@@ -1,9 +1,9 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 import { Input } from '../components/input.tsx'
 import { useId, useMemo, useRef, useState } from 'react'
-import { getFieldControlCss } from '#universal/styles/style-primitives.ts'
+
 import { spacing, colors } from '#universal/styles/tokens.ts'
 import {
 	workbookPrintDocument,
@@ -308,14 +308,21 @@ export function WorkbookPrintDialog(props: {
 	}
 	return (
 		<ModalDialog label="Print spreadsheet" onClose={props.onClose} width={920}>
-			<div css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}>
-				<h2 css={{ margin: 0, fontSize: '1rem' }}>Print spreadsheet</h2>
+			<div
+				{...css({
+					'--display': 'grid',
+					'--gap': `calc(${spacing.xs} * 12 / 4)`,
+				})}
+			>
+				<h2 {...css({ '--margin': 0, '--font-size': '1rem' })}>
+					Print spreadsheet
+				</h2>
 				<div
-					css={{
-						display: 'grid',
-						gap: spacing.sm,
-						gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
-					}}
+					{...css({
+						'--display': 'grid',
+						'--gap': spacing.sm,
+						'--grid-template-columns': 'repeat(auto-fit, minmax(140px, 1fr))',
+					})}
 				>
 					<Combobox
 						id={id + '-scope'}
@@ -418,8 +425,14 @@ export function WorkbookPrintDialog(props: {
 					/>
 				</div>
 				{settings.scale === 'custom' && (
-					<div css={{ display: 'grid', gap: spacing.xs }}>
-						<label css={{ display: 'grid', gap: spacing.xs, maxWidth: 180 }}>
+					<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+						<label
+							{...css({
+								'--display': 'grid',
+								'--gap': spacing.xs,
+								'--max-width': '180px',
+							})}
+						>
 							Scale (%)
 							<Input
 								type="number"
@@ -428,12 +441,11 @@ export function WorkbookPrintDialog(props: {
 								step="any"
 								value={scaleDraft}
 								aria-invalid={!validScale}
-								css={getFieldControlCss()}
 								onChange={(event) => setScaleDraft(event.currentTarget.value)}
 							/>
 						</label>
 						{!validScale && (
-							<p role="alert" css={{ margin: 0 }}>
+							<p role="alert" {...css({ '--margin': 0 })}>
 								Enter a scale from 10% to 200%.
 							</p>
 						)}
@@ -441,20 +453,22 @@ export function WorkbookPrintDialog(props: {
 				)}
 				{customPaper && (
 					<div
-						css={{
-							display: 'grid',
-							gap: spacing.sm,
-							gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
-						}}
+						{...css({
+							'--display': 'grid',
+							'--gap': spacing.sm,
+							'--grid-template-columns': 'repeat(auto-fit, minmax(120px, 1fr))',
+						})}
 					>
 						{paperSides.map(([side, label]) => (
-							<label key={side} css={{ display: 'grid', gap: spacing.xs }}>
+							<label
+								key={side}
+								{...css({ '--display': 'grid', '--gap': spacing.xs })}
+							>
 								{label}
 								<Input
 									type="number"
 									step="any"
 									value={paperDraft[side]}
-									css={getFieldControlCss()}
 									onChange={(event) =>
 										setPaperDraft({
 											...paperDraft,
@@ -465,34 +479,39 @@ export function WorkbookPrintDialog(props: {
 							</label>
 						))}
 						{!validPaper && (
-							<p role="alert" css={{ gridColumn: '1 / -1', margin: 0 }}>
+							<p
+								role="alert"
+								{...css({ '--grid-column': '1 / -1', '--margin': 0 })}
+							>
 								Enter a width and height greater than zero.
 							</p>
 						)}
 					</div>
 				)}
 				{!custom && validPaper && !validMargins && (
-					<p role="alert" css={{ margin: 0 }}>
+					<p role="alert" {...css({ '--margin': 0 })}>
 						Choose smaller margins or a larger paper size.
 					</p>
 				)}
 				{custom && (
 					<div
-						css={{
-							display: 'grid',
-							gap: spacing.sm,
-							gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
-						}}
+						{...css({
+							'--display': 'grid',
+							'--gap': spacing.sm,
+							'--grid-template-columns': 'repeat(auto-fit, minmax(120px, 1fr))',
+						})}
 					>
 						{marginSides.map(([side, label]) => (
-							<label key={side} css={{ display: 'grid', gap: spacing.xs }}>
+							<label
+								key={side}
+								{...css({ '--display': 'grid', '--gap': spacing.xs })}
+							>
 								{label}
 								<Input
 									type="number"
 									min={0}
 									step="any"
 									value={marginDraft[side]}
-									css={getFieldControlCss()}
 									onChange={(event) =>
 										setMarginDraft({
 											...marginDraft,
@@ -503,22 +522,31 @@ export function WorkbookPrintDialog(props: {
 							</label>
 						))}
 						{!validMargins && (
-							<p role="alert" css={{ gridColumn: '1 / -1', margin: 0 }}>
+							<p
+								role="alert"
+								{...css({ '--grid-column': '1 / -1', '--margin': 0 })}
+							>
 								Enter nonnegative margins that leave room on the page.
 							</p>
 						)}
 					</div>
 				)}
-				<div css={{ display: 'flex', flexWrap: 'wrap', gap: spacing.md }}>
+				<div
+					{...css({
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.md,
+					})}
+				>
 					<label
-						css={{
-							display: 'flex',
-							alignItems: 'center',
-							gap: `calc(${spacing.xs} * 6 / 4)`,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': `calc(${spacing.xs} * 6 / 4)`,
+						})}
 					>
 						<Checkbox
-							css={{ accentColor: colors.primary }}
+							{...css({ '--accent-color': colors.primary })}
 							checked={settings.gridlines}
 							onChange={(event) =>
 								setSettings({
@@ -530,14 +558,14 @@ export function WorkbookPrintDialog(props: {
 						Show gridlines
 					</label>
 					<label
-						css={{
-							display: 'flex',
-							alignItems: 'center',
-							gap: `calc(${spacing.xs} * 6 / 4)`,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': `calc(${spacing.xs} * 6 / 4)`,
+						})}
 					>
 						<Checkbox
-							css={{ accentColor: colors.primary }}
+							{...css({ '--accent-color': colors.primary })}
 							checked={settings.sheetTitles !== false}
 							onChange={(event) =>
 								setSettings({
@@ -549,14 +577,14 @@ export function WorkbookPrintDialog(props: {
 						Show sheet titles
 					</label>
 					<label
-						css={{
-							display: 'flex',
-							alignItems: 'center',
-							gap: `calc(${spacing.xs} * 6 / 4)`,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': `calc(${spacing.xs} * 6 / 4)`,
+						})}
 					>
 						<Checkbox
-							css={{ accentColor: colors.primary }}
+							{...css({ '--accent-color': colors.primary })}
 							checked={settings.headings}
 							onChange={(event) =>
 								setSettings({
@@ -573,14 +601,14 @@ export function WorkbookPrintDialog(props: {
 							)
 						: props.sheet.frozenRow) && (
 						<label
-							css={{
-								display: 'flex',
-								alignItems: 'center',
-								gap: `calc(${spacing.xs} * 6 / 4)`,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': `calc(${spacing.xs} * 6 / 4)`,
+							})}
 						>
 							<Checkbox
-								css={{ accentColor: colors.primary }}
+								{...css({ '--accent-color': colors.primary })}
 								checked={Boolean(settings.repeatFrozenRows)}
 								onChange={(event) =>
 									setSettings({
@@ -598,14 +626,14 @@ export function WorkbookPrintDialog(props: {
 							)
 						: props.sheet.frozenColumn) && (
 						<label
-							css={{
-								display: 'flex',
-								alignItems: 'center',
-								gap: `calc(${spacing.xs} * 6 / 4)`,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': `calc(${spacing.xs} * 6 / 4)`,
+							})}
 						>
 							<Checkbox
-								css={{ accentColor: colors.primary }}
+								{...css({ '--accent-color': colors.primary })}
 								checked={Boolean(settings.repeatFrozenColumns)}
 								onChange={(event) =>
 									setSettings({
@@ -619,62 +647,65 @@ export function WorkbookPrintDialog(props: {
 					)}
 				</div>
 				<details>
-					<summary css={{ cursor: 'pointer' }}>Custom page breaks</summary>
+					<summary {...css({ '--cursor': 'pointer' })}>
+						Custom page breaks
+					</summary>
 					<div
-						css={{
-							display: 'grid',
-							gap: spacing.sm,
-							marginTop: spacing.sm,
-							gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-						}}
+						{...css({
+							'--display': 'grid',
+							'--gap': spacing.sm,
+							'--margin-top': spacing.sm,
+							'--grid-template-columns': 'repeat(auto-fit, minmax(160px, 1fr))',
+						})}
 					>
 						{scope === 'workbook' && (
 							<p
-								css={{
-									gridColumn: '1 / -1',
-									margin: 0,
-									color: colors.textMuted,
-								}}
+								{...css({
+									'--grid-column': '1 / -1',
+									'--margin': 0,
+									'--color': colors.textMuted,
+								})}
 							>
 								Page breaks for {props.sheet.name}
 							</p>
 						)}
-						<label css={{ display: 'grid', gap: spacing.xs }}>
+						<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 							Break before rows
 							<Input
-								css={getFieldControlCss()}
 								placeholder="10, 20"
 								value={breakRows}
 								onChange={(event) => setBreakRows(event.currentTarget.value)}
 							/>
 						</label>
-						<label css={{ display: 'grid', gap: spacing.xs }}>
+						<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 							Break before columns
 							<Input
-								css={getFieldControlCss()}
 								placeholder="D, H"
 								value={breakColumns}
 								onChange={(event) => setBreakColumns(event.currentTarget.value)}
 							/>
 						</label>
 						{printBreaks.error && (
-							<p role="alert" css={{ gridColumn: '1 / -1', margin: 0 }}>
+							<p
+								role="alert"
+								{...css({ '--grid-column': '1 / -1', '--margin': 0 })}
+							>
 								{printBreaks.error}
 							</p>
 						)}
 					</div>
 				</details>
 				<fieldset
-					css={{
-						border: 0,
-						padding: 0,
-						margin: 0,
-						display: 'flex',
-						flexWrap: 'wrap',
-						gap: spacing.md,
-					}}
+					{...css({
+						'--border': '0',
+						'--padding': 0,
+						'--margin': 0,
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.md,
+					})}
 				>
-					<legend css={{ padding: 0, marginBottom: spacing.xs }}>
+					<legend {...css({ '--padding': 0, '--margin-bottom': spacing.xs })}>
 						Printed headers and footers
 					</legend>
 					{(
@@ -687,14 +718,14 @@ export function WorkbookPrintDialog(props: {
 					).map(([key, label]) => (
 						<label
 							key={key}
-							css={{
-								display: 'flex',
-								alignItems: 'center',
-								gap: `calc(${spacing.xs} * 6 / 4)`,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': `calc(${spacing.xs} * 6 / 4)`,
+							})}
 						>
 							<Checkbox
-								css={{ accentColor: colors.primary }}
+								{...css({ '--accent-color': colors.primary })}
 								checked={Boolean(settings[key])}
 								onChange={(event) => {
 									const checked = event.currentTarget.checked
@@ -715,22 +746,24 @@ export function WorkbookPrintDialog(props: {
 					))}
 				</fieldset>
 				<details>
-					<summary css={{ cursor: 'pointer' }}>
+					<summary {...css({ '--cursor': 'pointer' })}>
 						Custom header and footer text
 					</summary>
 					<div
-						css={{
-							display: 'grid',
-							gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))',
-							gap: spacing.sm,
-							marginTop: spacing.sm,
-						}}
+						{...css({
+							'--display': 'grid',
+							'--grid-template-columns': 'repeat(auto-fit, minmax(130px, 1fr))',
+							'--gap': spacing.sm,
+							'--margin-top': spacing.sm,
+						})}
 					>
 						{workbookPrintMarginFields.map(([position, label]) => (
-							<label key={position} css={{ display: 'grid', gap: spacing.xs }}>
+							<label
+								key={position}
+								{...css({ '--display': 'grid', '--gap': spacing.xs })}
+							>
 								{label}
 								<Input
-									css={getFieldControlCss()}
 									maxLength={120}
 									value={settings.marginText?.[position] ?? ''}
 									onChange={(event) => {
@@ -755,20 +788,26 @@ export function WorkbookPrintDialog(props: {
 						if (document) fitPrintPages(document)
 						setLoaded(source)
 					}}
-					css={{
-						width: '100%',
-						height: 'min(54vh, 560px)',
-						border: `1px solid ${colors.borderSubtle}`,
-						borderRadius: 6,
-						background: '#fff',
-					}}
+					{...css({
+						'--width': '100%',
+						'--height': 'min(54vh, 560px)',
+						'--border': `1px solid ${colors.borderSubtle}`,
+						'--border-radius': '6px',
+						'--background': '#fff',
+					})}
 				/>
 				{error && (
-					<p role="alert" css={{ margin: 0 }}>
+					<p role="alert" {...css({ '--margin': 0 })}>
 						{error}
 					</p>
 				)}
-				<div css={{ display: 'flex', justifyContent: 'end', gap: spacing.sm }}>
+				<div
+					{...css({
+						'--display': 'flex',
+						'--justify-content': 'end',
+						'--gap': spacing.sm,
+					})}
+				>
 					<Button
 						type="button"
 						variant="ghost"

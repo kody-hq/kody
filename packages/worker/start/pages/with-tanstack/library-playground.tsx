@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { useState, type ReactNode } from 'react'
 import { Tab, TabList, TabPanel, Tabs } from '../../components/tabs.tsx'
 import {

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { createFileRoute } from '@tanstack/react-router'
 import { loadPublishReview } from '#start/server/package-review'
 import { AccountPackageApprovePublishRoute } from '../pages/account-package-approve-publish.tsx'
@@ -37,9 +37,9 @@ function Page() {
 		return (
 			<section
 				data-testid="approve-publish-commit-error"
-				css={illustratedErrorPageCss}
+				{...css(illustratedErrorPageCss)}
 			>
-				<h1 css={illustratedErrorHeadingCss}>{data.error}</h1>
+				<h1 {...css(illustratedErrorHeadingCss)}>{data.error}</h1>
 			</section>
 		)
 	}

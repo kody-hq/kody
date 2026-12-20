@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
 import { PasswordRevealInput } from '../components/password-reveal-input.tsx'
 import {
@@ -7,13 +7,13 @@ import {
 	loginFieldNames,
 } from '#client/routes/connect-credential-shared.ts'
 import { fieldCss, fieldLabelCss } from '#universal/styles/style-primitives.ts'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { Input, Select, Textarea } from '../components/input.tsx'
-const mutedCss = { margin: 0, color: colors.textMuted }
-const labelHintCss = {
-	fontWeight: typography.fontWeight.normal,
-	color: colors.textMuted,
-}
+const mutedCss = { '--margin': 0, '--color': colors.textMuted }
+const [labelHintClass] = css.compose({
+	'--font-weight': 'var(--weight_normal)',
+	'--color': 'var(--color_text-muted)',
+})()
 export function renderLoginFields(input: {
 	state: KeyFormState
 	update: (patch: Partial<KeyFormState>) => void
@@ -21,22 +21,22 @@ export function renderLoginFields(input: {
 	const { state, update } = input
 	return (
 		<fieldset
-			css={{
-				display: 'grid',
-				gap: spacing.sm,
-				border: 'none',
-				margin: 0,
-				padding: 0,
-			}}
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.sm,
+				'--border': 'none',
+				'--margin': 0,
+				'--padding': 0,
+			})}
 		>
-			<legend css={{ ...fieldLabelCss, padding: 0 }}>Login</legend>
+			<legend {...css(fieldLabelCss, { '--padding': 0 })}>Login</legend>
 			{loginFieldNames(state.loginExchange).map((field, index) => {
 				const id = `connect-credential-login-${field}`
 				const setField = (value: string) =>
 					update({ loginFields: { ...state.loginFields, [field]: value } })
 				return (
-					<div key={field} css={fieldCss}>
-						<label htmlFor={id} css={fieldLabelCss}>
+					<div key={field} {...css(fieldCss)}>
+						<label htmlFor={id} {...css(fieldLabelCss)}>
 							{field.charAt(0).toUpperCase() + field.slice(1)}
 						</label>
 						{isMaskedLoginField(field) ? (
@@ -61,7 +61,7 @@ export function renderLoginFields(input: {
 					</div>
 				)
 			})}
-			<span css={mutedCss}>
+			<span {...css(mutedCss)}>
 				Only Kody sees these. Agents and package code get a session token, never
 				your login.
 			</span>
@@ -86,7 +86,7 @@ export function renderLoginExchange(input: {
 		<details
 			open={state.loginExchangeOpen}
 			data-testid="connect-credential-login-exchange"
-			css={{ display: 'grid', gap: spacing.sm }}
+			{...css({ '--display': 'grid', '--gap': spacing.sm })}
 			onToggle={(event) => {
 				const open = event.currentTarget.open
 				if (open !== state.loginExchangeOpen) {
@@ -94,7 +94,7 @@ export function renderLoginExchange(input: {
 				}
 			}}
 		>
-			<summary css={{ cursor: 'pointer' }}>
+			<summary {...css({ '--cursor': 'pointer' })}>
 				{exchangeHost && exchange.tokenPath ? (
 					<>
 						Kody sends your login to <code>{exchangeHost}</code> and reads the
@@ -104,9 +104,18 @@ export function renderLoginExchange(input: {
 					'How Kody logs in'
 				)}
 			</summary>
-			<div css={{ display: 'grid', gap: spacing.md, paddingTop: spacing.sm }}>
-				<div css={fieldCss}>
-					<label htmlFor="connect-credential-exchange-url" css={fieldLabelCss}>
+			<div
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.md,
+					'--padding-top': spacing.sm,
+				})}
+			>
+				<div {...css(fieldCss)}>
+					<label
+						htmlFor="connect-credential-exchange-url"
+						{...css(fieldLabelCss)}
+					>
 						Login URL
 					</label>
 					<Input
@@ -120,10 +129,10 @@ export function renderLoginExchange(input: {
 						}
 					/>
 				</div>
-				<div css={fieldCss}>
+				<div {...css(fieldCss)}>
 					<label
 						htmlFor="connect-credential-exchange-format"
-						css={fieldLabelCss}
+						{...css(fieldLabelCss)}
 					>
 						Sent as
 					</label>
@@ -141,10 +150,13 @@ export function renderLoginExchange(input: {
 						<option value="form">Form fields</option>
 					</Select>
 				</div>
-				<div css={fieldCss}>
-					<label htmlFor="connect-credential-exchange-body" css={fieldLabelCss}>
+				<div {...css(fieldCss)}>
+					<label
+						htmlFor="connect-credential-exchange-body"
+						{...css(fieldLabelCss)}
+					>
 						Request body{' '}
-						<span css={labelHintCss}>
+						<span className={labelHintClass}>
 							(JSON; <code>{'{username}'}</code> is replaced by that login
 							field)
 						</span>
@@ -159,13 +171,15 @@ export function renderLoginExchange(input: {
 						}
 					/>
 				</div>
-				<div css={fieldCss}>
+				<div {...css(fieldCss)}>
 					<label
 						htmlFor="connect-credential-exchange-token"
-						css={fieldLabelCss}
+						{...css(fieldLabelCss)}
 					>
 						Token path{' '}
-						<span css={labelHintCss}>(where the response holds it)</span>
+						<span className={labelHintClass}>
+							(where the response holds it)
+						</span>
 					</label>
 					<Input
 						id="connect-credential-exchange-token"

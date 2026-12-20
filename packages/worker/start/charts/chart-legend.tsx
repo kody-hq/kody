@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-
+import { css } from '@tokenami/css'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 
 type ChartLegendItem = {
@@ -19,45 +18,45 @@ export function ChartLegend(props: ChartLegendProps) {
 	return (
 		<ul
 			aria-label="Chart legend"
-			css={{
-				listStyle: 'none',
-				margin: 0,
-				padding: 0,
-				display: 'flex',
-				flexDirection: props.vertical ? 'column' : 'row',
-				flexWrap: props.vertical ? 'nowrap' : 'wrap',
-				gap: `${spacing.xs} ${spacing.lg}`,
-			}}
+			{...css({
+				'--list-style': 'none',
+				'--margin': 0,
+				'--padding': 0,
+				'--display': 'flex',
+				'--flex-direction': props.vertical ? 'column' : 'row',
+				'--flex-wrap': props.vertical ? 'nowrap' : 'wrap',
+				'--gap': `${spacing.xs} ${spacing.lg}`,
+			})}
 		>
 			{props.items.map((item) => (
 				<li
 					key={item.id ?? item.label}
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						gap: spacing.sm,
-						fontSize: typography.fontSize.sm,
-						color: colors.textMuted,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--gap': spacing.sm,
+						'--font-size': typography.fontSize.sm,
+						'--color': colors.textMuted,
+					})}
 				>
 					<span
 						aria-hidden="true"
-						css={{
-							width: '0.625rem',
-							height: '0.625rem',
-							borderRadius: '999px',
-							backgroundColor: item.color,
-							flexShrink: 0,
-						}}
+						{...css({
+							'--width': '0.625rem',
+							'--height': '0.625rem',
+							'--border-radius': '999px',
+							'--background-color': item.color,
+							'--flex-shrink': 0,
+						})}
 					/>
-					<span css={{ overflowWrap: 'anywhere' }}>{item.label}</span>
+					<span {...css({ '--overflow-wrap': 'anywhere' })}>{item.label}</span>
 					{item.value ? (
 						<span
-							css={{
-								color: colors.text,
-								fontWeight: typography.fontWeight.medium,
-								fontVariantNumeric: 'tabular-nums',
-							}}
+							{...css({
+								'--color': colors.text,
+								'--font-weight': typography.fontWeight.medium,
+								'--font-variant-numeric': 'tabular-nums',
+							})}
 						>
 							{item.value}
 						</span>

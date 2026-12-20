@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useState } from 'react'

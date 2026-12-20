@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { usePageQuery } from '../page-query.ts'
 import { staticDocumentHead } from '../components/document-head.ts'

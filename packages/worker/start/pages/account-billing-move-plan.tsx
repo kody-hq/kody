@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { useRef, useState } from 'react'
@@ -17,14 +17,12 @@ import type {
 import { orgBillingPath } from '#universal/org-pages.ts'
 import {
 	colors,
+	layoutMaxWidths,
 	radius,
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
-import {
-	descriptionCss,
-	layoutMaxWidths,
-} from '#universal/styles/style-primitives.ts'
+import { descriptionCss } from '#universal/styles/style-primitives.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import {
@@ -123,7 +121,7 @@ export function AccountBillingMovePlanPage({
 					) : null}
 				</>
 			) : null}
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				<TextLink tone="muted" href={orgBillingPath(payload.source.slug)}>
 					Back to billing
 				</TextLink>
@@ -154,7 +152,7 @@ function TargetPicker({
 			title="Choose where the plan goes"
 			description="Organizations you own. Billing admins and members cannot receive a moved plan."
 		>
-			<ul css={optionListCss} aria-label="Organizations you own">
+			<ul {...css(optionListCss)} aria-label="Organizations you own">
 				{payload.targets.map((target) => {
 					const selected = target.slug === payload.selectedTargetSlug
 					return (
@@ -165,12 +163,14 @@ function TargetPicker({
 									interval: payload.interval,
 								})}
 								aria-current={selected ? 'true' : undefined}
-								css={optionCss(selected)}
+								{...css(optionCss(selected))}
 							>
-								<span css={{ fontWeight: typography.fontWeight.semibold }}>
+								<span
+									{...css({ '--font-weight': typography.fontWeight.semibold })}
+								>
 									{orgLabel(target)}
 								</span>
-								<span css={{ color: colors.textMuted }}>
+								<span {...css({ '--color': colors.textMuted })}>
 									{target.paid ? 'Paid plan' : 'Free'}
 									{target.personal ? ' · Personal' : ''}
 								</span>
@@ -237,11 +237,11 @@ function PreviewPanel({
 			title="Review the move"
 			description="Nothing changes until you confirm. Amounts come from Stripe and are before tax."
 		>
-			<section aria-label="Cost" css={blockCss}>
-				<h3 css={blockTitleCss}>Cost for {targetName}</h3>
+			<section aria-label="Cost" className={blockClass}>
+				<h3 className={blockTitleClass}>Cost for {targetName}</h3>
 				{target.mode === 'checkout' ? (
 					<>
-						<p css={paragraphCss}>
+						<p className={paragraphClass}>
 							{targetName} starts Pro {intervalLabel(target.interval)} at Stripe
 							Checkout: {formatMoney(target.pricePerSeatMinor, currency)} per
 							seat per {target.interval}, {target.seats}{' '}
@@ -259,7 +259,7 @@ function PreviewPanel({
 						/>
 					</>
 				) : (
-					<p css={paragraphCss}>
+					<p className={paragraphClass}>
 						{targetName} already pays for Pro {intervalLabel(target.interval)} (
 						{target.seats} {target.seats === 1 ? 'seat' : 'seats'},{' '}
 						{formatMoney(target.recurringMinor, currency)} per {target.interval}
@@ -290,17 +290,20 @@ function PreviewPanel({
 					},
 				]}
 			/>
-			<section aria-label="Access" css={blockCss}>
-				<h3 css={blockTitleCss}>Access</h3>
-				<p css={paragraphCss}>
+			<section aria-label="Access" className={blockClass}>
+				<h3 className={blockTitleClass}>Access</h3>
+				<p className={paragraphClass}>
 					Everyone in {targetName} gets Pro limits once the move finishes.
 					Members of {sourceName} keep their access to it, on Free limits.
 					Nobody is added to or removed from either organization.
 				</p>
 			</section>
-			<section aria-label={`What happens to @${source.slug}`} css={blockCss}>
-				<h3 css={blockTitleCss}>What happens to {sourceName}</h3>
-				<ul css={listCss}>
+			<section
+				aria-label={`What happens to @${source.slug}`}
+				className={blockClass}
+			>
+				<h3 className={blockTitleClass}>What happens to {sourceName}</h3>
+				<ul {...css(listCss)}>
 					<li>
 						Its Pro subscription is canceled now and it switches to Free. You
 						are not charged again for it.
@@ -327,7 +330,7 @@ function PreviewPanel({
 						{preview.freeOrgsAfter.max} Free organizations a person can own.
 					</li>
 				</ul>
-				<p css={paragraphCss}>Free limits for {sourceName}:</p>
+				<p className={paragraphClass}>Free limits for {sourceName}:</p>
 				<MetadataGrid
 					items={preview.freeLimits.map((limit) => ({
 						label: limit.label,
@@ -335,7 +338,7 @@ function PreviewPanel({
 					}))}
 				/>
 			</section>
-			<label css={checkboxRowCss}>
+			<label {...css(checkboxRowCss)}>
 				<Checkbox
 					checked={acknowledged}
 					onChange={(event) => setAcknowledged(event.currentTarget.checked)}
@@ -379,7 +382,7 @@ function IntervalSwitch({
 }) {
 	const other: Interval = current === 'year' ? 'month' : 'year'
 	return (
-		<p css={paragraphCss}>
+		<p className={paragraphClass}>
 			<TextLink
 				tone="muted"
 				href={movePlanHref(sourceSlug, { to: targetSlug, interval: other })}
@@ -437,7 +440,7 @@ function TransferStatusPanel({
 	if (transfer.status === 'completed') {
 		return (
 			<AccountManagementPanel title="Plan moved">
-				<p role="status" css={successCss}>
+				<p role="status" {...css(successCss)}>
 					Pro now lives in {target}. {source} is on Free with all of its data in
 					place.
 					{credit
@@ -482,7 +485,13 @@ function TransferStatusPanel({
 					{error}
 				</AccountManagementMessage>
 			) : null}
-			<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
+			<div
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.sm,
+					'--flex-wrap': 'wrap',
+				})}
+			>
 				<Button
 					type="button"
 					disabled={retry.isPending}
@@ -507,47 +516,53 @@ function TransferStatusPanel({
 }
 
 const optionListCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.sm,
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.sm,
 }
 
 function optionCss(selected: boolean) {
 	return {
-		display: 'flex',
-		justifyContent: 'space-between',
-		gap: spacing.md,
-		flexWrap: 'wrap' as const,
-		padding: spacing.md,
-		borderRadius: radius.md,
-		border: `1px solid ${selected ? colors.primary : colors.border}`,
-		background: selected ? colors.primarySoft : colors.surface,
-		color: colors.text,
-		textDecoration: 'none',
+		'--display': 'flex',
+		'--justify-content': 'space-between',
+		'--gap': spacing.md,
+		'--flex-wrap': 'wrap',
+		'--padding': spacing.md,
+		'--border-radius': radius.md,
+		'--border': `1px solid ${selected ? colors.primary : colors.border}`,
+		'--background': selected ? colors.primarySoft : colors.surface,
+		'--color': colors.text,
+		'--text-decoration': 'none',
 	}
 }
 
-const blockCss = { display: 'grid', gap: spacing.sm }
-const blockTitleCss = {
-	margin: 0,
-	fontSize: typography.fontSize.base,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-}
-const paragraphCss = { margin: 0, color: colors.text }
+const [blockClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+})()
+const [blockTitleClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_base)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--color': 'var(--color_text)',
+})()
+const [paragraphClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text)',
+})()
 const listCss = {
-	margin: 0,
-	paddingLeft: spacing.lg,
-	display: 'grid',
-	gap: spacing.xs,
-	color: colors.text,
+	'--margin': 0,
+	'--padding-left': spacing.lg,
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--color': colors.text,
 }
 const checkboxRowCss = {
-	display: 'flex',
-	gap: spacing.sm,
-	alignItems: 'flex-start',
-	color: colors.text,
+	'--display': 'flex',
+	'--gap': spacing.sm,
+	'--align-items': 'flex-start',
+	'--color': colors.text,
 }
-const successCss = { margin: 0, color: colors.text }
+const successCss = { '--margin': 0, '--color': colors.text }

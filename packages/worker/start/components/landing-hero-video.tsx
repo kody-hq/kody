@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { publicAsset } from '../public-assets.ts'
 import { useCallback, useRef, useState, type CSSProperties } from 'react'
 import { YouTubeLightPlayer } from './youtube-light-player.tsx'

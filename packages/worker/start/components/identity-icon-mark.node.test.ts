@@ -22,11 +22,11 @@ test.each([
 
 		expect(html).toContain(`data-testid="identity-icon-mark-${size}"`)
 		expect(html).toContain('src="/example-icon.webp" alt="" aria-hidden="true"')
-		expect(html).toContain(`width:${dimension};height:${dimension}`)
+		expect(html).toContain(`--width:${dimension};--height:${dimension}`)
 		expect(html).toContain('object-fit:contain')
 		expect(html).toContain('background-color:transparent')
 		expect(html).toContain(
-			`inset:1px;border-radius:calc(${radius} - 1px);background-color:${colors.logoWell}`,
+			`--before_inset:1px;--before_border-radius:calc(${radius} - 1px);--before_background-color:${colors.logoWell}`,
 		)
 		expect(html).toContain('box-shadow:inset')
 		expect(html).not.toContain('border:')
@@ -48,11 +48,11 @@ test.each([
 
 	expect(html).toContain('data-testid="package-icon"')
 	expect(html).toMatch(
-		new RegExp(`<span aria-hidden="true"[^>]*>${letter}</span>`),
+		new RegExp(`<span[^>]* aria-hidden="true"[^>]*>${letter}</span>`),
 	)
 	expect(html).toContain(`background-color:${colors.surface}`)
 	expect(html).toContain(`color:${colors.text}`)
 	expect(html).toContain('box-shadow:inset')
-	expect(html).not.toContain('::before')
+	expect(html).not.toContain('--before_')
 	expect(html).not.toContain('<img')
 })

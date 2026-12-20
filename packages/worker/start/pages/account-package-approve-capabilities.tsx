@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { routes } from '#universal/routes.ts'
 import { parseListingOwnerUsername } from '#universal/community-links.ts'
@@ -41,7 +41,7 @@ import {
 } from '../approval-request.ts'
 import { PackageSecurityAuditField } from './package-security-audit-field.tsx'
 import { Fragment, useState, type ReactNode } from 'react'
-import type { CSSObject } from '@emotion/react'
+
 import { useRouter } from '@tanstack/react-router'
 import { usePackageMutation } from '../package-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
@@ -534,7 +534,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 				eyebrow={
 					<p
 						data-testid="package-approve-capabilities-package"
-						css={packageContextCss}
+						{...css(packageContextCss)}
 					>
 						{payload.package.kodyId.replace(/[-_]+/g, ' ')}
 					</p>
@@ -567,25 +567,30 @@ export function AccountPackageApproveCapabilitiesRoute({
 					gap="sm"
 					aria-labelledby="package-capability-review-heading"
 				>
-					<h2 id="package-capability-review-heading" css={listHeadingCss}>
+					<h2
+						id="package-capability-review-heading"
+						className={listHeadingClass}
+					>
 						{firstApproval
 							? 'First approval'
 							: 'What changed since you last approved'}
 					</h2>
 					{firstApproval ? (
-						<p css={smallMutedCss}>
+						<p {...css(smallMutedCss)}>
 							There is no previously approved capability set to compare.
 						</p>
 					) : (
 						<>
-							{reviewReason ? <p css={smallMutedCss}>{reviewReason}</p> : null}
+							{reviewReason ? (
+								<p {...css(smallMutedCss)}>{reviewReason}</p>
+							) : null}
 							{payload.review.heldCredentialChangesUnavailable ? (
-								<p css={smallMutedCss}>
+								<p {...css(smallMutedCss)}>
 									Credential need changes could not be compared. Reload the
 									review before approving.
 								</p>
 							) : payload.review.declarationsUnavailable ? (
-								<p css={smallMutedCss}>
+								<p {...css(smallMutedCss)}>
 									Declared capabilities could not be compared. Review the full
 									capability set below.
 								</p>
@@ -611,13 +616,13 @@ export function AccountPackageApproveCapabilitiesRoute({
 											tone={change.change === 'added' ? 'accent' : 'neutral'}
 										>
 											{change.before ? (
-												<p css={smallMutedCss}>
+												<p {...css(smallMutedCss)}>
 													{change.change === 'changed' ? 'Before: ' : ''}
 													{change.before}
 												</p>
 											) : null}
 											{change.after ? (
-												<p css={smallMutedCss}>
+												<p {...css(smallMutedCss)}>
 													{change.change === 'changed' && change.before
 														? 'Now: '
 														: ''}
@@ -626,12 +631,12 @@ export function AccountPackageApproveCapabilitiesRoute({
 											) : null}
 											{change.beforeProviderPackage !==
 											change.afterProviderPackage ? (
-												<p css={smallMutedCss}>
+												<p {...css(smallMutedCss)}>
 													See Details for the credential provider package.
 												</p>
 											) : null}
 											{change.from ? (
-												<p css={smallMutedCss}>
+												<p {...css(smallMutedCss)}>
 													Declared by a dependency. See Details for its name.
 												</p>
 											) : null}
@@ -640,7 +645,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 								</Stack>
 							) : !payload.review.declarationsUnavailable &&
 							  !payload.review.heldCredentialChangesUnavailable ? (
-								<p css={smallMutedCss}>
+								<p {...css(smallMutedCss)}>
 									{payload.fingerprintMatchesApproval
 										? 'No capability changes to review.'
 										: 'No differences could be shown. Review the full capability set below.'}
@@ -654,10 +659,13 @@ export function AccountPackageApproveCapabilitiesRoute({
 			<section
 				data-testid="package-approve-decision"
 				aria-labelledby="package-approve-decision-heading"
-				css={decisionBarCss}
+				{...decisionBarProps}
 			>
 				<Inline gap="sm" align="center" justify="between">
-					<h2 id="package-approve-decision-heading" css={decisionHeadingCss}>
+					<h2
+						id="package-approve-decision-heading"
+						{...css(decisionHeadingCss)}
+					>
 						{alreadyApproved
 							? 'Already approved'
 							: decisionHeading(waitingCount)}
@@ -667,12 +675,15 @@ export function AccountPackageApproveCapabilitiesRoute({
 					</Badge>
 				</Inline>
 				{waitingCount > 0 ? (
-					<p data-testid="package-approve-waiting-summary" css={smallMutedCss}>
+					<p
+						data-testid="package-approve-waiting-summary"
+						{...css(smallMutedCss)}
+					>
 						{waitingSummary}
 					</p>
 				) : null}
 				{blocker ? (
-					<p data-testid="package-self-publish-blocker" css={smallMutedCss}>
+					<p data-testid="package-self-publish-blocker" {...css(smallMutedCss)}>
 						{blocker.reasons.length > 0 ? (
 							<>
 								Agents cannot make this internet-visible without you.{' '}
@@ -693,21 +704,21 @@ export function AccountPackageApproveCapabilitiesRoute({
 						)}
 					</p>
 				) : waitingLine ? (
-					<p css={smallMutedCss}>{waitingLine}</p>
+					<p {...css(smallMutedCss)}>{waitingLine}</p>
 				) : null}
 				{!payload.publishedCommit && pageCopy.mentionInternet ? (
-					<p css={smallMutedCss}>
+					<p {...css(smallMutedCss)}>
 						Publish this package before approving internet-visible capabilities.
 					</p>
 				) : null}
 				{hasCredentialNeedsPending && payload.package.isInternetVisible ? (
-					<p css={smallMutedCss}>
+					<p {...css(smallMutedCss)}>
 						This decision only approves the credential needs shown here. Any
 						wider app capabilities require a separate review and approval.
 					</p>
 				) : null}
 				{alreadyApproved ? (
-					<p css={smallMutedCss}>
+					<p {...css(smallMutedCss)}>
 						These capabilities are already approved for {payload.package.name}
 						{payload.latestApprovedAt ? ` (${payload.latestApprovedAt})` : ''}.
 					</p>
@@ -718,17 +729,19 @@ export function AccountPackageApproveCapabilitiesRoute({
 							<li
 								key={approval.id}
 								data-testid="package-pending-approval"
-								css={cardCss}
+								{...cardProps}
 							>
-								<strong css={cardTitleCss}>{approval.reasonLabel}</strong>
+								<strong className={cardTitleClass}>
+									{approval.reasonLabel}
+								</strong>
 								{separateCredentialApprovals.includes(approval) ? (
 									<>
-										<p css={smallMutedCss}>
+										<p {...css(smallMutedCss)}>
 											A later version is waiting to publish. These changes are
 											separate from the capability set above.
 										</p>
 										{approval.credentialChanges?.map((change) => (
-											<div key={change.key} css={smallMutedCss}>
+											<div key={change.key} {...css(smallMutedCss)}>
 												<strong>{change.key}</strong>{' '}
 												<Badge
 													tone={
@@ -762,7 +775,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 											(change) => `${change.key}: ${change.after}`,
 										) ?? approval.changes
 									).map((change) => (
-										<p key={change} css={smallMutedCss}>
+										<p key={change} {...css(smallMutedCss)}>
 											{change}
 										</p>
 									))
@@ -773,10 +786,10 @@ export function AccountPackageApproveCapabilitiesRoute({
 						{showCapabilityApprove ? (
 							<li
 								data-testid="package-approve-capabilities-decision"
-								css={cardCss}
+								{...cardProps}
 							>
-								<strong css={cardTitleCss}>Capability set</strong>
-								<p css={smallMutedCss}>
+								<strong className={cardTitleClass}>Capability set</strong>
+								<p {...css(smallMutedCss)}>
 									{goPublicRequestId
 										? 'Records the capability set below and turns on internet-visible serving.'
 										: 'Records the capability set below.'}
@@ -821,13 +834,13 @@ export function AccountPackageApproveCapabilitiesRoute({
 				>
 					<h2
 						id="package-approve-capabilities-list-heading"
-						css={listHeadingCss}
+						className={listHeadingClass}
 					>
 						What this package may do
 					</h2>
 					{hasCapabilities ? (
 						<>
-							<p css={smallMutedCss}>
+							<p {...css(smallMutedCss)}>
 								{capabilityListLede({
 									isInternetVisible: payload.package.isInternetVisible,
 									mentionInternet: pageCopy.mentionInternet,
@@ -846,11 +859,11 @@ export function AccountPackageApproveCapabilitiesRoute({
 											kind="Credential"
 											isNew={addedRows.has(capabilityReviewRowKey(entry))}
 										>
-											<p css={smallMutedCss}>{credentialSummary(entry)}</p>
+											<p {...css(smallMutedCss)}>{credentialSummary(entry)}</p>
 											{visitorsNote ? (
 												<p
 													data-testid="package-approve-capabilities-credential-visitors"
-													css={noteCss}
+													{...noteProps}
 												>
 													{visitorsNote}
 												</p>
@@ -867,14 +880,14 @@ export function AccountPackageApproveCapabilitiesRoute({
 										tone={need.invalid ? 'danger' : 'neutral'}
 										isNew={addedRows.has(`need:${need.needKey}`)}
 									>
-										<p css={smallMutedCss}>
+										<p {...css(smallMutedCss)}>
 											{unboundNeedSummary(need)}.{' '}
 											<span data-testid="package-approve-capabilities-unbound-need-state">
 												{unboundNeedState(need)}.
 											</span>
 										</p>
 										{need.description.trim() ? (
-											<p css={smallMutedCss}>{need.description}</p>
+											<p {...css(smallMutedCss)}>{need.description}</p>
 										) : null}
 									</CapabilityCard>
 								))}
@@ -888,7 +901,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 											entry.storageAccess === 'read' ? 'Read only' : 'Storage'
 										}
 									>
-										<p css={smallMutedCss}>{storageSummary(entry)}</p>
+										<p {...css(smallMutedCss)}>{storageSummary(entry)}</p>
 									</CapabilityCard>
 								))}
 								{realtimeEntries.map((entry) => (
@@ -899,7 +912,9 @@ export function AccountPackageApproveCapabilitiesRoute({
 										kind="Realtime"
 										isNew={addedRows.has(capabilityReviewRowKey(entry))}
 									>
-										<p css={smallMutedCss}>{anonymousRealtimeSummary(entry)}</p>
+										<p {...css(smallMutedCss)}>
+											{anonymousRealtimeSummary(entry)}
+										</p>
 									</CapabilityCard>
 								))}
 								{profileGrantEntries.map((entry) => (
@@ -910,7 +925,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 										kind="Access"
 										isNew={addedRows.has(capabilityReviewRowKey(entry))}
 									>
-										<p css={smallMutedCss}>
+										<p {...css(smallMutedCss)}>
 											{`${describeCapabilityReviewAppAccess(entry.profileGrant)}.`}
 										</p>
 									</CapabilityCard>
@@ -925,7 +940,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 											`field:${item.field}:${item.via.join('/')}`,
 										)}
 									>
-										<p css={smallMutedCss}>{declaredFieldSummary(item)}</p>
+										<p {...css(smallMutedCss)}>{declaredFieldSummary(item)}</p>
 									</CapabilityCard>
 								))}
 							</Stack>
@@ -933,7 +948,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 					) : (
 						<p
 							data-testid="package-approve-capabilities-empty"
-							css={smallMutedCss}
+							{...css(smallMutedCss)}
 						>
 							{noCapabilitiesMessage}
 						</p>
@@ -949,7 +964,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 			/>
 			<details
 				data-testid="package-approve-capabilities-details"
-				css={accountDisclosureCss}
+				{...css(accountDisclosureCss)}
 			>
 				<summary>Details for support and agents</summary>
 				<MetadataGrid items={approveCapabilitiesDetailItems(payload)} />
@@ -983,9 +998,9 @@ function CapabilityCard(props: {
 	children: ReactNode
 }) {
 	return (
-		<li data-testid={props.testId} css={cardCss}>
+		<li data-testid={props.testId} {...cardProps}>
 			<Inline gap="sm" align="baseline" justify="between">
-				<strong css={cardTitleCss}>{props.title}</strong>
+				<strong className={cardTitleClass}>{props.title}</strong>
 				<Inline gap="xs">
 					<Badge tone={props.tone}>{props.kind}</Badge>
 					{props.isNew ? <Badge tone="accent">New</Badge> : null}
@@ -996,65 +1011,62 @@ function CapabilityCard(props: {
 	)
 }
 
-const packageContextCss: CSSObject = {
-	margin: 0,
-	width: 'fit-content',
-	maxWidth: '100%',
-	overflowWrap: 'anywhere',
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-	textTransform: 'capitalize',
-	color: colors.primaryText,
-	backgroundColor: colors.primarySoft,
-	borderRadius: radius.full,
-	padding: `${spacing.xs} ${spacing.sm}`,
+const packageContextCss: TokenamiProperties = {
+	'--margin': 0,
+	'--width': 'fit-content',
+	'--max-width': '100%',
+	'--overflow-wrap': 'anywhere',
+	'--font-size': typography.fontSize.sm,
+	'--font-weight': typography.fontWeight.semibold,
+	'--text-transform': 'capitalize',
+	'--color': colors.primaryText,
+	'--background-color': colors.primarySoft,
+	'--border-radius': radius.full,
+	'--padding': `${spacing.xs} ${spacing.sm}`,
 }
 
-const smallMutedCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
+const smallMutedCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
 }
 
-const noteCss: CSSObject = {
-	...smallMutedCss,
-	color: colors.text,
-	fontWeight: typography.fontWeight.semibold,
+const noteProps = css(smallMutedCss, {
+	'--color': colors.text,
+	'--font-weight': typography.fontWeight.semibold,
+})
+
+const cardProps = css(stackCss('xs'), {
+	'--padding': spacing.md,
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.border}`,
+	'--background-color': colors.surface,
+	'--min-width': '0',
+})
+
+const decisionBarProps = css(stackCss('sm'), {
+	'--padding': spacing.md,
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.border}`,
+	'--background-color': colors.surface,
+})
+
+const decisionHeadingCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-size': typography.fontSize.base,
+	'--font-weight': typography.fontWeight.semibold,
+	'--color': colors.text,
 }
 
-const cardCss: CSSObject = {
-	...stackCss('xs'),
-	padding: spacing.md,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	minWidth: 0,
-}
+const [listHeadingClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_lg)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--color': 'var(--color_text)',
+})()
 
-const decisionBarCss: CSSObject = {
-	...stackCss('sm'),
-	padding: spacing.md,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-}
-
-const decisionHeadingCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.base,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-}
-
-const listHeadingCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.lg,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-}
-
-const cardTitleCss: CSSObject = {
-	color: colors.text,
-	fontWeight: typography.fontWeight.semibold,
-	overflowWrap: 'anywhere',
-}
+const [cardTitleClass] = css.compose({
+	'--color': 'var(--color_text)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--overflow-wrap': 'anywhere',
+})()

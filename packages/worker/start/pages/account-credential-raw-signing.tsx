@@ -1,7 +1,7 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Table } from '../components/table.tsx'
 import { Button } from '../components/button.tsx'
-import { css } from '@emotion/react'
+
 import { useState } from 'react'
 import { SiteLink } from '../components/site-link.tsx'
 import { TimestampValue } from './account-management-components.tsx'
@@ -14,16 +14,19 @@ import { Checkbox } from '../components/choice-controls.tsx'
 
 const rawSigningAnchor = 'raw-signing'
 
-const mutedCss = css({ margin: 0, color: colors.textMuted })
-const warningCss = css({
-	display: 'grid',
-	gap: spacing.xs,
-	margin: 0,
-	padding: spacing.sm,
-	border: `1px solid ${colors.danger}`,
-	borderRadius: radius.md,
-	color: colors.text,
-})
+const [mutedClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+})()
+const warningCss = {
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--margin': 0,
+	'--padding': spacing.sm,
+	'--border': `1px solid ${colors.danger}`,
+	'--border-radius': radius.md,
+	'--color': colors.text,
+} as const
 
 const warningText =
 	'This key can sign anything, including impersonating identities outside allowed-host restrictions.'
@@ -70,9 +73,9 @@ function useRawSigningSwitch(input: {
 /** Raw signing failed to load, which is not the same as "not supported". */
 export function CredentialRawSigningUnavailable() {
 	return (
-		<div css={fieldCss} id={rawSigningAnchor}>
-			<span css={fieldLabelCss}>Raw signing</span>
-			<p css={mutedCss} data-testid="raw-signing-unavailable">
+		<div {...css(fieldCss)} id={rawSigningAnchor}>
+			<span {...css(fieldLabelCss)}>Raw signing</span>
+			<p className={mutedClass} data-testid="raw-signing-unavailable">
 				Kody could not load raw signing right now. Reload to try again.
 			</p>
 		</div>
@@ -91,11 +94,11 @@ export function CredentialRawSigningSection(props: {
 	})
 	const [confirming, setConfirming] = useState(false)
 	return (
-		<div css={fieldCss} id={rawSigningAnchor}>
-			<span css={fieldLabelCss}>Raw signing</span>
-			<div css={{ display: 'grid', gap: spacing.sm }}>
+		<div {...css(fieldCss)} id={rawSigningAnchor}>
+			<span {...css(fieldLabelCss)}>Raw signing</span>
+			<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 				<p
-					css={{ margin: 0, color: colors.text }}
+					{...css({ '--margin': 0, '--color': colors.text })}
 					data-testid="raw-signing-state"
 				>
 					{toggle.enabled ? 'On.' : 'Off.'}{' '}
@@ -107,13 +110,13 @@ export function CredentialRawSigningSection(props: {
 						'Never used for a raw signature.'
 					)}
 				</p>
-				<p css={mutedCss}>
+				<p className={mutedClass}>
 					Request signing (http-signature) always works and covers only requests
 					to this credential&apos;s hosts. Raw signing lets code sign any string
 					with this key, for APIs whose signatures Kody cannot build for them.
 				</p>
-				<div css={warningCss} role="note" data-testid="raw-signing-warning">
-					<strong css={{ color: colors.danger }}>Warning</strong>
+				<div {...css(warningCss)} role="note" data-testid="raw-signing-warning">
+					<strong {...css({ '--color': colors.danger })}>Warning</strong>
 					<span>
 						{warningText} Anyone who can use this credential could get
 						signatures for any request or identity, not only for this
@@ -135,13 +138,13 @@ export function CredentialRawSigningSection(props: {
 							</Button>
 						</div>
 					) : (
-						<div css={{ display: 'grid', gap: spacing.xs }}>
+						<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 							<label
-								css={{
-									display: 'flex',
-									gap: spacing.xs,
-									alignItems: 'flex-start',
-								}}
+								{...css({
+									'--display': 'flex',
+									'--gap': spacing.xs,
+									'--align-items': 'flex-start',
+								})}
 							>
 								<Checkbox
 									checked={confirming}
@@ -167,7 +170,7 @@ export function CredentialRawSigningSection(props: {
 						</div>
 					)
 				) : view.manageHref ? (
-					<p css={mutedCss}>
+					<p className={mutedClass}>
 						This is your personal credential.{' '}
 						<SiteLink href={view.manageHref}>
 							Change raw signing on your own credentials page
@@ -175,17 +178,17 @@ export function CredentialRawSigningSection(props: {
 						.
 					</p>
 				) : (
-					<p css={mutedCss}>
+					<p className={mutedClass}>
 						Only an owner of this account or org can change raw signing, on the
 						website.
 					</p>
 				)}
 				{toggle.error ? (
-					<p role="alert" css={{ margin: 0, color: colors.danger }}>
+					<p role="alert" {...css({ '--margin': 0, '--color': colors.danger })}>
 						{toggle.error}
 					</p>
 				) : null}
-				<p css={mutedCss}>
+				<p className={mutedClass}>
 					Turning raw signing off stops new signatures right away. Signatures
 					already made stay valid wherever they were sent.
 				</p>
@@ -201,10 +204,10 @@ function RawSignaturesList(props: {
 	signatures: NonNullable<CredentialRawSigningView['signatures']>
 }) {
 	if (props.signatures.length === 0) {
-		return <p css={mutedCss}>No raw signatures in the last 90 days.</p>
+		return <p className={mutedClass}>No raw signatures in the last 90 days.</p>
 	}
 	return (
-		<div css={{ overflowX: 'auto' }}>
+		<div {...css({ '--overflow-x': 'auto' })}>
 			<Table aria-label="Raw signatures">
 				<thead>
 					<tr>
@@ -239,7 +242,7 @@ function RawSignaturesList(props: {
 					))}
 				</tbody>
 			</Table>
-			<p css={mutedCss}>
+			<p className={mutedClass}>
 				Kody keeps raw signatures for 90 days. Keys, messages, and signatures
 				are never recorded.
 			</p>

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useMemo } from 'react'
 import { defineChart, link, rect, text } from '@tanstack/charts'
 import { treeLayout } from '@tanstack/charts/hierarchy/tree'
@@ -136,8 +136,8 @@ export function OrganizationChart({
 		}
 	}, [layout, height])
 	return (
-		<div css={{ overflow: 'auto', maxHeight: height }}>
-			<div css={{ minWidth: width }}>
+		<div {...css({ '--overflow': 'auto', '--max-height': `${height}px` })}>
+			<div {...css({ '--min-width': `${width}px` })}>
 				<Chart
 					definition={definition}
 					height={contentHeight}

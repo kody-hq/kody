@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import {
@@ -241,57 +241,57 @@ export function useAccountConnections(
 				{connectionsMessage ? (
 					<p
 						role="status"
-						css={{
-							color:
+						{...css({
+							'--color':
 								connectionsMessage.tone === 'error'
 									? colors.error
 									: colors.text,
-							margin: 0,
-						}}
+							'--margin': 0,
+						})}
 					>
 						{connectionsMessage.text}
 					</p>
 				) : null}
-				<div css={{ display: 'grid', gap: spacing.md }}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 					{connections.length > 0 ? (
 						<ul
-							css={{
-								listStyle: 'none',
-								padding: 0,
-								margin: 0,
-								display: 'grid',
-								gap: spacing.md,
-							}}
+							{...css({
+								'--list-style': 'none',
+								'--padding': 0,
+								'--margin': 0,
+								'--display': 'grid',
+								'--gap': spacing.md,
+							})}
 						>
 							{connections.map((connection) => (
 								<li
 									key={connection.provider}
-									css={{
-										display: 'flex',
-										justifyContent: 'space-between',
-										alignItems: 'center',
-										gap: spacing.md,
-										flexWrap: 'wrap',
-									}}
+									{...css({
+										'--display': 'flex',
+										'--justify-content': 'space-between',
+										'--align-items': 'center',
+										'--gap': spacing.md,
+										'--flex-wrap': 'wrap',
+									})}
 								>
-									<span css={{ display: 'grid', gap: spacing.xs }}>
+									<span {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 										<span
-											css={{
-												display: 'inline-flex',
-												alignItems: 'center',
-												gap: spacing.sm,
-												fontWeight: typography.fontWeight.medium,
-												color: colors.text,
-											}}
+											{...css({
+												'--display': 'inline-flex',
+												'--align-items': 'center',
+												'--gap': spacing.sm,
+												'--font-weight': typography.fontWeight.medium,
+												'--color': colors.text,
+											})}
 										>
 											<ProviderIcon providerId={connection.provider} />
 											{connection.label}
 										</span>
 										<span
-											css={{
-												color: colors.textMuted,
-												fontSize: typography.fontSize.sm,
-											}}
+											{...css({
+												'--color': colors.textMuted,
+												'--font-size': typography.fontSize.sm,
+											})}
 										>
 											{connection.displayName
 												? `Connected as ${connection.displayName}`
@@ -309,11 +309,11 @@ export function useAccountConnections(
 										) : null}
 									</span>
 									<span
-										css={{
-											display: 'flex',
-											gap: spacing.sm,
-											flexWrap: 'wrap',
-										}}
+										{...css({
+											'--display': 'flex',
+											'--gap': spacing.sm,
+											'--flex-wrap': 'wrap',
+										})}
 									>
 										{connection.provider === 'discord' &&
 										canSyncDiscordRoles ? (
@@ -344,17 +344,17 @@ export function useAccountConnections(
 							))}
 						</ul>
 					) : (
-						<p css={{ color: colors.textMuted, margin: 0 }}>
+						<p {...css({ '--color': colors.textMuted, '--margin': 0 })}>
 							No accounts connected yet.
 						</p>
 					)}
 					{availableProviders.length > 0 ? (
 						<div
-							css={{
-								display: 'flex',
-								gap: spacing.md,
-								flexWrap: 'wrap',
-							}}
+							{...css({
+								'--display': 'flex',
+								'--gap': spacing.md,
+								'--flex-wrap': 'wrap',
+							})}
 						>
 							{availableProviders.map((provider) => (
 								<Button

@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { css } from '@tokenami/css'
 import { useServerFn } from '@tanstack/react-start'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -10,7 +9,6 @@ import {
 	type PickedSuggestion,
 } from '#client/verified-handle-suggestion.ts'
 import { checkWebsiteUsernameAvailability } from '#start/server/auth-mutations'
-import { colors, radius, typography } from '#universal/styles/tokens.ts'
 
 /**
  * The derived suggestion for `candidate`, or null until the availability
@@ -68,7 +66,7 @@ export function HandleSuggestion(props: {
 				aria-label={`Use ${suggestion}`}
 				disabled={props.disabled}
 				onClick={() => props.onApply(suggestion)}
-				css={suggestionLinkCss}
+				className={suggestionLinkClass}
 			>
 				{suggestion}
 			</button>
@@ -77,29 +75,24 @@ export function HandleSuggestion(props: {
 	)
 }
 
-const suggestionLinkCss: CSSObject = {
-	appearance: 'none',
-	display: 'inline',
-	margin: 0,
-	padding: 0,
-	border: 'none',
-	background: 'none',
-	font: 'inherit',
-	color: colors.primaryText,
-	fontWeight: typography.fontWeight.semibold,
-	textDecoration: 'underline',
-	textDecorationThickness: '1.5px',
-	textUnderlineOffset: '3px',
-	borderRadius: radius.sm,
-	cursor: 'pointer',
-	overflowWrap: 'anywhere',
-	'&:hover': { color: colors.text },
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
-	'&:disabled': {
-		opacity: 0.6,
-		cursor: 'not-allowed',
-	},
-}
+const [suggestionLinkClass] = css.compose({
+	'--appearance': 'none',
+	'--display': 'inline',
+	'--margin': 0,
+	'--padding': 0,
+	'--border': 'none',
+	'--background': 'none',
+	'--color': 'var(--color_primary-text)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--text-decoration': 'underline',
+	'--text-decoration-thickness': '1.5px',
+	'--text-underline-offset': '3px',
+	'--border-radius': 'var(--radius_sm)',
+	'--cursor': 'pointer',
+	'--overflow-wrap': 'anywhere',
+	'--hover_color': 'var(--color_text)',
+	'--focus-visible_outline': '2px solid var(--color_primary)',
+	'--focus-visible_outline-offset': '2px',
+	'--disabled_opacity': 0.6,
+	'--disabled_cursor': 'not-allowed',
+})()

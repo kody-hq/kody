@@ -1,10 +1,10 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { Stack } from '../components/layout.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { useDesktopMachine } from '../components/desktop-execution.tsx'
 import { DesktopMachinePanel } from '../components/desktop-machine-panel.tsx'
-import { css } from '@emotion/react'
+
 import { useRouter } from '@tanstack/react-router'
 import { createListDetailLinks } from '#client/list-detail-route.ts'
 import { registerCopy } from '#universal/execution-context-trust-copy.ts'
@@ -38,17 +38,20 @@ import {
 	RecordTableSelect,
 } from './record-table.tsx'
 
-const mutedCss = css({ color: colors.textMuted, margin: 0 })
-const codeCss = css({
-	margin: 0,
-	padding: spacing.sm,
-	borderRadius: radius.md,
-	background: colors.background,
-	border: `1px solid ${colors.borderSubtle}`,
-	whiteSpace: 'pre-wrap',
-	overflowWrap: 'anywhere',
-	fontSize: '0.9rem',
-})
+const [mutedClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+	'--margin': 0,
+})()
+const codeCss = {
+	'--margin': 0,
+	'--padding': spacing.sm,
+	'--border-radius': radius.md,
+	'--background': colors.background,
+	'--border': `1px solid ${colors.borderSubtle}`,
+	'--white-space': 'pre-wrap',
+	'--overflow-wrap': 'anywhere',
+	'--font-size': '0.9rem',
+} as const
 
 const statusFilters = [
 	{ id: '', label: 'Any status' },
@@ -109,7 +112,7 @@ export function ExecutionContextsRoute(props: {
 							data-testid="execution-contexts-flag-off"
 							data-flag="execution-contexts"
 						>
-							<p css={{ margin: 0 }}>
+							<p {...css({ '--margin': 0 })}>
 								Execution contexts are an experiment. Turn them on and run{' '}
 								<code>kody daemon</code> on a laptop or build server, and{' '}
 								<code>execute</code> and automations can run there with the
@@ -117,7 +120,7 @@ export function ExecutionContextsRoute(props: {
 								cloud and never reach the machine. When the machine is offline
 								or busy, runs fall back to Kody cloud.
 							</p>
-							<p css={{ margin: 0, color: colors.textMuted }}>
+							<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 								Read the{' '}
 								<TextLink
 									href={routes.docDetail.href({ slug: 'execution-contexts' })}
@@ -308,7 +311,11 @@ function EnabledPage(props: {
 				<nav
 					aria-label="Execution context pages"
 					data-testid="execution-contexts-pagination"
-					css={{ display: 'flex', gap: spacing.sm, justifyContent: 'flex-end' }}
+					{...css({
+						'--display': 'flex',
+						'--gap': spacing.sm,
+						'--justify-content': 'flex-end',
+					})}
 				>
 					{payload.cursor ? (
 						<Button href={pageHref(null)} variant="secondary" size="sm">
@@ -333,9 +340,9 @@ function EnabledPage(props: {
 				>
 					<div
 						data-testid="execution-contexts-register"
-						css={{ display: 'grid', gap: spacing.sm }}
+						{...css({ '--display': 'grid', '--gap': spacing.sm })}
 					>
-						<pre css={codeCss}>
+						<pre {...css(codeCss)}>
 							<code>{register.commands.join('\n')}</code>
 						</pre>
 						<div>
@@ -345,12 +352,12 @@ function EnabledPage(props: {
 							/>
 						</div>
 						{register.trust.map((line) => (
-							<p key={line} css={{ margin: 0 }}>
+							<p key={line} {...css({ '--margin': 0 })}>
 								{line}
 							</p>
 						))}
-						<p css={mutedCss}>{register.after}</p>
-						<p css={mutedCss}>{register.login}</p>
+						<p className={mutedClass}>{register.after}</p>
+						<p className={mutedClass}>{register.login}</p>
 					</div>
 				</AccountManagementPanel>
 			) : null}

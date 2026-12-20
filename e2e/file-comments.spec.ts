@@ -3,6 +3,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { build } from 'esbuild'
 import { peleAsset } from './pele-asset.ts'
 import { resolve } from 'node:path'
+import { fixtureCss } from './design-token-css.ts'
 
 let script: string
 test.beforeAll(async () => {
@@ -31,7 +32,6 @@ return <><header><output aria-label="Comment anchor">{anchor.kind}</output><butt
 		platform: 'browser',
 		format: 'iife',
 		jsx: 'automatic',
-		jsxImportSource: '@emotion/react',
 		alias: { '#universal': resolve('packages/worker/universal') },
 		define: { 'process.env.NODE_ENV': '"production"' },
 	})
@@ -44,7 +44,7 @@ test.beforeEach(async ({ page }) => {
 				? { contentType: 'application/javascript', body: script }
 				: {
 						contentType: 'text/html',
-						body: `<!doctype html><html lang="en"><head><title>Comment interaction fixture</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{--color-primary:#178b4a;--color-primary-text:#126835;--color-surface:#fff;--color-background:#fff;--color-text:#202124;--color-text-muted:#62676e;--color-border:#ddd;--color-danger:#b22;--font-family:system-ui;--font-family-mono:monospace;--font-size-xs:12px;--font-size-sm:14px}body{font:14px system-ui;margin:0}button,textarea,select{font:inherit}@media(max-width:760px){main{grid-template-columns:minmax(0,1fr)!important}}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
+						body: `<!doctype html><html lang="en"><head><title>Comment interaction fixture</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>${fixtureCss()}body{font:14px system-ui;margin:0}button,textarea,select{font:inherit}@media(max-width:760px){main{grid-template-columns:minmax(0,1fr)!important}}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
 					},
 		),
 	)

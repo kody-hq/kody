@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { PageSection } from '../components/page-section.tsx'
 import { PublishDiffList } from '../components/publish-diff-list.tsx'

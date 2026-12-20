@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
@@ -218,27 +218,27 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 		>
 			<div
 				ref={surface}
-				css={{
-					flex: 1,
-					minHeight: 0,
-					display: 'flex',
-					flexDirection: 'column',
-					background: colors.background,
-					height: '100%',
-				}}
+				{...css({
+					'--flex': 1,
+					'--min-height': '0',
+					'--display': 'flex',
+					'--flex-direction': 'column',
+					'--background': colors.background,
+					'--height': '100%',
+				})}
 			>
 				<div
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						justifyContent: 'center',
-						flexWrap: 'wrap',
-						gap: spacing.xs,
-						padding: `${spacing.xs} ${spacing.sm}`,
-						fontSize: typography.fontSize.xs,
-						borderBottom: `1px solid ${colors.borderSubtle}`,
-						flexShrink: 0,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--justify-content': 'center',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.xs,
+						'--padding': `${spacing.xs} ${spacing.sm}`,
+						'--font-size': typography.fontSize.xs,
+						'--border-bottom': `1px solid ${colors.borderSubtle}`,
+						'--flex-shrink': 0,
+					})}
 				>
 					{pins.size > 0 && (
 						<Button
@@ -263,12 +263,12 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 					</Button>
 					<output
 						aria-label="Zoom level"
-						css={{
-							minWidth: 47,
-							textAlign: 'center',
-							fontVariantNumeric: 'tabular-nums',
-							color: colors.textMuted,
-						}}
+						{...css({
+							'--min-width': '47px',
+							'--text-align': 'center',
+							'--font-variant-numeric': 'tabular-nums',
+							'--color': colors.textMuted,
+						})}
 					>
 						{Math.round(scale * 100)}%
 					</output>
@@ -330,7 +330,7 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 					</Button>
 				</div>
 				{error && (
-					<p role="status" css={{ margin: spacing.sm }}>
+					<p role="status" {...css({ '--margin': spacing.sm })}>
 						{error}
 					</p>
 				)}
@@ -340,20 +340,18 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 					aria-label="Image viewer"
 					// oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the scroll region needs focus for native keyboard panning.
 					tabIndex={0}
-					css={{
-						flex: 1,
-						minHeight: 0,
-						overflow: 'auto',
-						touchAction: 'none',
-						overscrollBehavior: 'contain',
-						cursor: 'grab',
-						'&:active': { cursor: 'grabbing' },
-						'&:focus-visible': {
-							outline: `2px solid ${colors.primary}`,
-							outlineOffset: -2,
-						},
-						userSelect: 'none',
-					}}
+					{...css({
+						'--flex': 1,
+						'--min-height': '0',
+						'--overflow': 'auto',
+						'--touch-action': 'none',
+						'--overscroll-behavior': 'contain',
+						'--cursor': 'grab',
+						'--active_cursor': 'grabbing',
+						'--focus-visible_outline': `2px solid ${colors.primary}`,
+						'--focus-visible_outline-offset': '-2px',
+						'--user-select': 'none',
+					})}
 					onDoubleClick={(event) => {
 						if (mode === 'fit') zoom(1, event.clientX, event.clientY)
 						else resetFit()
@@ -409,16 +407,17 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 					}
 				>
 					<div
-						css={{
-							display: 'grid',
-							placeItems: 'center',
-							width: `max(100%, ${size.width * scale + 48}px)`,
-							height: `max(100%, ${size.height * scale + 48}px)`,
-						}}
+						{...css({
+							'--display': 'grid',
+							'--place-items': 'center',
+							'--width': `max(100%, ${size.width * scale + 48}px)`,
+							'--height': `max(100%, ${size.height * scale + 48}px)`,
+						})}
 					>
-						<div css={{ position: 'relative' }}>
+						<div {...css({ '--position': 'relative' })}>
 							<img
 								ref={imageRef}
+								data-viewer-image
 								src={src}
 								alt={name}
 								draggable={false}
@@ -433,29 +432,31 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 										height: event.currentTarget.naturalHeight,
 									})
 								}
-								css={{
-									display: 'block',
-									width: size.width ? size.width * scale : undefined,
-									height: size.height ? size.height * scale : undefined,
-									maxWidth: 'none',
-									objectFit: 'contain',
-									WebkitTouchCallout: 'none',
-									boxShadow: '0 2px 14px #0001',
-								}}
+								{...css({
+									'--display': 'block',
+									'--width': size.width ? `${size.width * scale}px` : undefined,
+									'--height': size.height
+										? `${size.height * scale}px`
+										: undefined,
+									'--max-width': 'none',
+									'--object-fit': 'contain',
+									'--box-shadow': '0 2px 14px #0001',
+								})}
 							/>
 							{showMarkers &&
 								size.width > 0 &&
 								Array.from(pins, ([key, pin]) => (
 									<span
 										key={key}
-										css={{
-											position: 'absolute',
-											left: `${pin.x * 100}%`,
-											top: `${pin.y * 100}%`,
+										{...css({
+											'--position': 'absolute',
+											'--left': `${pin.x * 100}%`,
+											'--top': `${pin.y * 100}%`,
+
 											// Align the bubble’s tip at (5, 22) with the image point.
-											transform: 'translate(-5px, -22px)',
-											lineHeight: 0,
-										}}
+											'--transform': 'translate(-5px, -22px)',
+											'--line-height': 0,
+										})}
 									>
 										<FileAnchorMarker
 											imagePin
@@ -489,18 +490,18 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 				onClose={(event) => {
 					if (!event.currentTarget.open) setFullscreen(false)
 				}}
-				css={{
-					width: '100vw',
-					height: '100dvh',
-					maxWidth: '100vw',
-					maxHeight: '100dvh',
-					margin: 0,
-					padding: 0,
-					border: 0,
-					color: colors.text,
-					background: colors.background,
-					'&::backdrop': { background: colors.background },
-				}}
+				{...css({
+					'--width': '100vw',
+					'--height': '100dvh',
+					'--max-width': '100vw',
+					'--max-height': '100dvh',
+					'--margin': 0,
+					'--padding': 0,
+					'--border': '0',
+					'--color': colors.text,
+					'--background': colors.background,
+					'--backdrop_background': colors.background,
+				})}
 			/>
 			{fullscreen && dialog.current
 				? createPortal(viewer, dialog.current)

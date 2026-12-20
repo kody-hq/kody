@@ -1,8 +1,8 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { minPasswordLength } from '@kody-internal/shared/password-policy.ts'
 import { PasswordRevealInput } from '../components/password-reveal-input.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import type { CSSProperties, FormEvent } from 'react'
 import { KodyMark } from '../components/kody-mark.tsx'
 import { SiteLink } from '../components/site-link.tsx'
@@ -29,10 +29,8 @@ import {
 	fieldCss,
 	fieldLabelCss,
 	fieldLabelRowCss,
-	getFieldControlCss,
 	getLanternGlowCss,
-	getSwapLabelCss,
-	hoverMq,
+	swapLabelCss,
 	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
 import { UsernameChoiceField } from '../components/username-choice-field.tsx'
@@ -40,11 +38,8 @@ import type { AuthStatus } from './login.tsx'
 import { Input } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 
-const motionOk = '@media (prefers-reduced-motion: no-preference)'
-const mobileMq = '@media (max-width: 900px)'
-
 function renderBrand(
-	extraCss: CSSObject,
+	extraCss: TokenamiProperties,
 	options: { decorative?: boolean } = {},
 ) {
 	return (
@@ -54,7 +49,7 @@ function renderBrand(
 			// keeping it out of the tab order avoids focusing content that
 			// assistive tech cannot see.
 			tabIndex={options.decorative ? -1 : undefined}
-			css={extraCss}
+			{...css(extraCss)}
 		>
 			<KodyMark size={34} />
 			<span>Kody</span>
@@ -82,16 +77,16 @@ const authGreetings: Record<AuthVisitor, { title: string; body: string }> = {
 export function renderLoginVisualPanel(visitor: AuthVisitor = 'returning') {
 	const greeting = authGreetings[visitor]
 	return (
-		<aside data-parallax-scope aria-hidden="true" css={authVisualCss}>
+		<aside data-parallax-scope aria-hidden="true" className={authVisualClass}>
 			{renderBrand(authBrandCss, { decorative: true })}
-			<div css={authSceneCss}>
-				<div css={authStageWrapCss}>
+			<div {...css(authSceneCss)}>
+				<div {...authStageWrapProps}>
 					<HeroStage size="auth" alt="" />
 				</div>
-				<p css={authGreetingCss}>{greeting.title}</p>
-				<p css={authGreetingSubCss}>{greeting.body}</p>
+				<p {...css(authGreetingCss)}>{greeting.title}</p>
+				<p {...css(authGreetingSubCss)}>{greeting.body}</p>
 			</div>
-			<p css={authFactCss}>
+			<p {...css(authFactCss)}>
 				Fully isolated per user. Your capabilities are yours alone.
 			</p>
 		</aside>
@@ -124,7 +119,7 @@ function renderStatusMessage(
 			<p
 				id={`${handleId}-form-status`}
 				role={status === 'error' ? 'alert' : 'status'}
-				css={visuallyHiddenCss}
+				{...css(visuallyHiddenCss)}
 			>
 				{message ?? ''}
 			</p>
@@ -137,7 +132,7 @@ function renderStatusMessage(
 				aria-hidden="true"
 				data-tone={status === 'error' ? 'error' : 'info'}
 				hidden={message || reserve ? undefined : true}
-				css={[formMessageCss, reserve && { minBlockSize: '3lh' }]}
+				{...css(formMessageCss, reserve && { '--min-block-size': '3lh' })}
 			>
 				{message ?? ''}
 			</p>
@@ -190,8 +185,7 @@ export function AuthForm({
 			data-rise
 			method="post"
 			noValidate
-			style={{ '--rise': '1' } as CSSProperties}
-			css={authFormCss}
+			{...css(authFormCss, { '--rise': '1' } as CSSProperties)}
 			onSubmit={props.onSubmit}
 			onInput={(event) => {
 				if (isTextEntryTarget(event.target)) props.onFieldEdit()
@@ -204,13 +198,13 @@ export function AuthForm({
 				aria-hidden="true"
 				readOnly
 				{...passwordManagerIgnoreProps}
-				css={{
-					position: 'absolute',
-					left: '-10000px',
-					width: '1px',
-					height: '1px',
-					overflow: 'hidden',
-				}}
+				{...css({
+					'--position': 'absolute',
+					'--left': '-10000px',
+					'--width': '1px',
+					'--height': '1px',
+					'--overflow': 'hidden',
+				})}
 			/>
 			{props.isSignup ? (
 				<UsernameChoiceField
@@ -224,8 +218,8 @@ export function AuthForm({
 					statusId={statusId}
 				/>
 			) : null}
-			<div css={fieldCss}>
-				<label htmlFor={`${props.handleId}-email`} css={fieldLabelCss}>
+			<div {...css(fieldCss)}>
+				<label htmlFor={`${props.handleId}-email`} {...css(fieldLabelCss)}>
 					Email
 				</label>
 				{props.isSignup ? (
@@ -259,17 +253,24 @@ export function AuthForm({
 					/>
 				)}
 			</div>
-			<div css={fieldCss}>
+			<div {...css(fieldCss)}>
 				{props.isSignup ? (
-					<label htmlFor={`${props.handleId}-password`} css={fieldLabelCss}>
+					<label htmlFor={`${props.handleId}-password`} {...css(fieldLabelCss)}>
 						Password
 					</label>
 				) : (
-					<div css={fieldLabelRowCss}>
-						<label htmlFor={`${props.handleId}-password`} css={fieldLabelCss}>
+					<div {...css(fieldLabelRowCss)}>
+						<label
+							htmlFor={`${props.handleId}-password`}
+							{...css(fieldLabelCss)}
+						>
 							Password
 						</label>
-						<TextLink tone="prose" href="/reset-password" css={fieldAsideCss}>
+						<TextLink
+							tone="prose"
+							href="/reset-password"
+							{...css(fieldAsideCss)}
+						>
 							Forgot password?
 						</TextLink>
 					</div>
@@ -287,7 +288,7 @@ export function AuthForm({
 					}
 					data-field-ring
 					{...fieldErrorProps('password', invalidFields, statusId)}
-					css={authInputCss}
+					background="canvas"
 				/>
 			</div>
 			{props.turnstileSiteKey ? (
@@ -297,7 +298,7 @@ export function AuthForm({
 						className={turnstileWidgetClassName}
 						data-sitekey={props.turnstileSiteKey}
 					/>
-					<p role="status" css={formMessageCss}>
+					<p role="status" {...css(formMessageCss)}>
 						{props.isInteractive && props.turnstileStatus === 'loading'
 							? 'Loading the human check…'
 							: props.isInteractive && props.turnstileStatus === 'pending'
@@ -327,13 +328,17 @@ export function AuthForm({
 				</div>
 			) : null}
 			{props.isSignup ? (
-				<label css={rememberCss}>
-					<Checkbox name="marketingEmailOptIn" css={rememberInputCss} />
+				<label className={rememberClass}>
+					<Checkbox name="marketingEmailOptIn" {...css(rememberInputCss)} />
 					<span>Send me Kody marketing emails, like What's New in Kody</span>
 				</label>
 			) : (
-				<label css={rememberCss}>
-					<Checkbox name="rememberMe" defaultChecked css={rememberInputCss} />
+				<label className={rememberClass}>
+					<Checkbox
+						name="rememberMe"
+						defaultChecked
+						{...css(rememberInputCss)}
+					/>
 					<span>Remember me on this device</span>
 				</label>
 			)}
@@ -360,7 +365,7 @@ export function AuthForm({
 				}
 				variant="primary"
 				size="lg"
-				css={authSubmitCss}
+				{...authSubmit}
 			>
 				<span
 					data-swap-label
@@ -378,7 +383,7 @@ export function AuthForm({
 				</span>
 			</Button>
 			{props.isSignup ? (
-				<p css={signupConsentCss}>
+				<p {...css(signupConsentCss)}>
 					By creating an account you agree to the{' '}
 					<SiteLink href="/terms">Terms of Service</SiteLink> and acknowledge
 					the <SiteLink href="/privacy">Privacy Policy</SiteLink>.
@@ -404,192 +409,159 @@ export function AuthForm({
 
 /* Brand panel: same flat canvas, shirt fabric across the whole panel, the
    layered lantern stage doing the welcoming. */
-const authVisualCss: CSSObject = {
-	position: 'relative' as const,
-	display: 'flex',
-	flexDirection: 'column' as const,
-	justifyContent: 'space-between',
-	gap: spacing.xl,
-	padding: `clamp(${spacing.lg}, 3vw, ${spacing['2xl']})`,
-	borderRight: `1px solid ${colors.border}`,
-	backgroundColor: colors.background,
-	overflow: 'hidden',
+const [authVisualClass] = css.compose({
+	'--position': 'relative',
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_xl)',
+	'--padding': 'clamp(var(--space_lg), 3vw, var(--space_2xl))',
+	'--border-right': '1px solid var(--color_border)',
+	'--background-color': 'var(--color_background)',
+	'--overflow': 'hidden',
 	// See `pageHeadCss`: `isolate` keeps the fabric behind the panel content
 	// without dropping it behind this panel's own background.
-	isolation: 'isolate' as const,
-	'&::before': {
-		content: '""',
-		position: 'absolute' as const,
-		zIndex: -1,
-		inset: 0,
-		background: `radial-gradient(ellipse 70% 62% at 50% 52%, oklch(from ${colors.text} l c h / 0.06), transparent 78%)`,
-		maskImage: 'var(--kody-pattern)',
-		maskPosition: 'center',
-		maskSize: '340px',
-		maskRepeat: 'repeat',
-		WebkitMaskImage: 'var(--kody-pattern)',
-		WebkitMaskPosition: 'center',
-		WebkitMaskSize: '340px',
-		WebkitMaskRepeat: 'repeat',
-		pointerEvents: 'none' as const,
-	},
-	[mobileMq]: {
-		display: 'none',
-	},
+	'--isolation': 'isolate',
+	'--before_content': '""',
+	'--before_position': 'absolute',
+	'--before_z-index': -1,
+	'--before_inset': '0',
+	'--before_background':
+		'radial-gradient(ellipse 70% 62% at 50% 52%, oklch(from var(--color_text) l c h / 0.06), transparent 78%)',
+	'--before_mask-image': 'var(--kody-pattern)',
+	'--before_mask-position': 'center',
+	'--before_mask-size': '340px',
+	'--before_mask-repeat': 'repeat',
+	'--before_pointer-events': 'none',
+	'--max-900_display': 'none',
+})()
+
+const brandBaseCss: TokenamiProperties = {
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--font': `700 1.25rem/1 ${typography.fontFamilyDisplay}`,
+	'--color': colors.text,
+	'--text-decoration': 'none',
+	'--letter-spacing': '-0.01em',
+	'--hover_color': colors.text,
 }
 
-const brandBaseCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	font: `700 1.25rem/1 ${typography.fontFamilyDisplay}`,
-	color: colors.text,
-	textDecoration: 'none',
-	letterSpacing: '-0.01em',
-	'&:hover': { color: colors.text },
-}
-
-const authBrandCss: CSSObject = {
-	...brandBaseCss,
-	position: 'relative' as const,
-	alignSelf: 'flex-start',
-}
+const authBrandCss: TokenamiProperties = css(brandBaseCss, {
+	'--position': 'relative',
+	'--align-self': 'flex-start',
+}).style
 
 /* The brand only shows inside the form panel once the visual panel is gone. */
-const authBrandMobileCss: CSSObject = {
-	...brandBaseCss,
-	display: 'none',
-	[mobileMq]: {
-		display: 'inline-flex',
-		marginInline: 'auto',
-	},
-}
+const authBrandMobileCss: TokenamiProperties = css(brandBaseCss, {
+	'--display': 'none',
+	'--max-900_display': 'inline-flex',
+	'--max-900_margin-inline': 'auto',
+}).style
 
-const authSceneCss: CSSObject = {
-	position: 'relative' as const,
-	textAlign: 'center' as const,
-	marginInline: 'auto',
-	width: '100%',
+const authSceneCss: TokenamiProperties = {
+	'--position': 'relative',
+	'--text-align': 'center',
+	'--margin-inline': 'auto',
+	'--width': '100%',
 }
 
 /* The lantern casts its light here too. */
-const authStageWrapCss: CSSObject = {
-	position: 'relative' as const,
-	width: 'min(100%, 440px)',
-	marginInline: 'auto',
-	/* On short viewports the stage shrinks before anything clips. */
-	'@media (min-width: 901px) and (max-height: 820px)': {
-		width: 'min(100%, 340px)',
+const authStageWrapProps = css(
+	{
+		'--position': 'relative',
+		'--width': 'min(100%, 440px)',
+		'--margin-inline': 'auto',
+
+		/* On short viewports the stage shrinks before anything clips. */
+		'--short-screen_width': 'min(100%, 340px)',
 	},
-	...getLanternGlowCss({ maxWidth: '160px' }),
+	getLanternGlowCss({ maxWidth: '160px' }),
+)
+
+const authGreetingCss: TokenamiProperties = {
+	'--margin': `${spacing.lg} auto 0`,
+	'--font': `800 clamp(1.7rem, 2.4vw, 2.1rem)/1.1 ${typography.fontFamilyDisplay}`,
+	'--letter-spacing': '-0.02em',
+	'--color': colors.text,
 }
 
-const authGreetingCss: CSSObject = {
-	margin: `${spacing.lg} auto 0`,
-	font: `800 clamp(1.7rem, 2.4vw, 2.1rem)/1.1 ${typography.fontFamilyDisplay}`,
-	letterSpacing: '-0.02em',
-	color: colors.text,
+const authGreetingSubCss: TokenamiProperties = {
+	'--margin': `${spacing.sm} auto 0`,
+	'--color': colors.textMuted,
+	'--max-width': '34ch',
 }
 
-const authGreetingSubCss: CSSObject = {
-	margin: `${spacing.sm} auto 0`,
-	color: colors.textMuted,
-	maxWidth: '34ch',
+const authFactCss: TokenamiProperties = {
+	'--position': 'relative',
+	'--margin': 0,
+	'--text-align': 'center',
+	'--font-size': '0.92rem',
+	'--color': colors.textMuted,
 }
 
-const authFactCss: CSSObject = {
-	position: 'relative' as const,
-	margin: 0,
-	textAlign: 'center' as const,
-	fontSize: '0.92rem',
-	color: colors.textMuted,
+const authFormCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': spacing.md,
 }
 
-const authFormCss: CSSObject = {
-	display: 'flex',
-	flexDirection: 'column' as const,
-	gap: spacing.md,
+const fieldAsideCss: TokenamiProperties = { '--font-size': '0.88rem' }
+
+const signupConsentCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-size': '0.85rem',
+	'--line-height': 1.5,
+	'--color': colors.textMuted,
+	'--{&_a}_color': colors.textMuted,
+	'--{&_a}_text-decoration': 'underline',
+	'--{&_a}_text-decoration-thickness': '1.5px',
+	'--{&_a}_text-underline-offset': '3px',
+	'--{&_a:hover}_color': colors.text,
 }
 
-/* Fields sit on the lighter surface, so they take the canvas tone and read
-   as wells in both themes. */
-const authInputCss = getFieldControlCss({ background: 'canvas' })
+const [rememberClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--font-size': '0.95rem',
+	'--color': 'var(--color_text)',
+	'--cursor': 'pointer',
+	'--align-self': 'flex-start',
+})()
 
-const fieldAsideCss: CSSObject = {
-	fontSize: '0.88rem',
-}
-
-const signupConsentCss: CSSObject = {
-	margin: 0,
-	fontSize: '0.85rem',
-	lineHeight: 1.5,
-	color: colors.textMuted,
-	'& a': {
-		color: colors.textMuted,
-		textDecoration: 'underline',
-		textDecorationThickness: '1.5px',
-		textUnderlineOffset: '3px',
-	},
-	'& a:hover': { color: colors.text },
-}
-
-const rememberCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	fontSize: '0.95rem',
-	color: colors.text,
-	cursor: 'pointer',
-	alignSelf: 'flex-start',
-}
-
-const rememberInputCss: CSSObject = {
-	width: '1.1em',
-	height: '1.1em',
-	margin: 0,
-	accentColor: colors.primary,
-	cursor: 'pointer',
+const rememberInputCss: TokenamiProperties = {
+	'--width': '1.1em',
+	'--height': '1.1em',
+	'--margin': 0,
+	'--accent-color': colors.primary,
+	'--cursor': 'pointer',
 }
 
 /* Status/error line. The `success-in` keyframes live in public/styles.css
    inside the reduced-motion-gated block, so the entrance simply no-ops when
    motion is off. */
-export const formMessageCss: CSSObject = {
-	margin: 0,
-	fontSize: '0.95rem',
-	lineHeight: 1.5,
-	textAlign: 'left' as const,
-	color: colors.textMuted,
-	'& a': {
-		color: colors.primaryText,
-		textDecorationThickness: '1.5px',
-		textUnderlineOffset: '3px',
-	},
-	'& a:hover': { color: colors.text },
-	'&[data-tone="error"]': {
-		color: colors.error,
-	},
-	[motionOk]: {
-		'&:not([hidden])': {
-			animation: `success-in 250ms ${transitions.easeOut} both`,
-		},
-	},
+export const formMessageCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-size': '0.95rem',
+	'--line-height': 1.5,
+	'--text-align': 'left',
+	'--color': colors.textMuted,
+	'--{&_a}_color': colors.primaryText,
+	'--{&_a}_text-decoration-thickness': '1.5px',
+	'--{&_a}_text-underline-offset': '3px',
+	'--{&_a:hover}_color': colors.text,
+	'--{&[data-tone="error"]}_color': colors.error,
+	'--motion_{&:not([hidden])}_animation': `success-in 250ms ${transitions.easeOut} both`,
 }
 
-const authSubmitCss = [
-	getSwapLabelCss(),
-	{
-		marginTop: spacing.xs,
-		'&:disabled, &[aria-disabled="true"]': {
-			opacity: 0.7,
-			cursor: 'progress',
-			transform: 'none',
-		},
-		[hoverMq]: {
-			'&[aria-disabled="true"]:hover, &[aria-disabled="true"]:active': {
-				transform: 'none',
-				boxShadow: 'none',
-			},
-		},
-	},
-]
+const authSubmit = css(swapLabelCss, {
+	'--margin-top': spacing.xs,
+	'--unavailable_opacity': 0.7,
+	'--unavailable_cursor': 'progress',
+	'--unavailable_transform': 'none',
+	'--fine-pointer_{&[aria-disabled="true"]:hover,&[aria-disabled="true"]:active}_transform':
+		'none',
+	'--fine-pointer_{&[aria-disabled="true"]:hover,&[aria-disabled="true"]:active}_box-shadow':
+		'none',
+})

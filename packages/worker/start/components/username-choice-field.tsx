@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { useId, useRef, type ChangeEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { UsernameAvailabilityView as AvailabilityView } from '#client/routes/username-availability-state.ts'
@@ -16,15 +16,9 @@ import {
 import { permanentHandleInputProps } from '#client/handle-field.ts'
 import { checkWebsiteUsernameAvailability } from '#start/server/auth-mutations'
 import { waitForDebounce } from '#client/verified-handle-suggestion.ts'
-import {
-	colors,
-	radius,
-	shadows,
-	typography,
-	spacing,
-} from '#universal/styles/tokens.ts'
+import { colors, radius, shadows, spacing } from '#universal/styles/tokens.ts'
 import { fieldCss, fieldLabelCss } from '#universal/styles/style-primitives.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { Button } from './button.tsx'
 import { renderIcon } from './icon.tsx'
 import { Input } from './input.tsx'
@@ -194,9 +188,9 @@ export function UsernameChoiceField(props: {
 	}
 
 	return (
-		<div css={fieldCss}>
-			<div css={labelRowCss}>
-				<label htmlFor={inputId} css={fieldLabelCss}>
+		<div {...css(fieldCss)}>
+			<div className={labelRowClass}>
+				<label htmlFor={inputId} {...css(fieldLabelCss)}>
 					Username
 				</label>
 				<Button
@@ -207,7 +201,7 @@ export function UsernameChoiceField(props: {
 					popoverTarget={tipId}
 					aria-label="About this handle"
 					disabled={props.disabled}
-					css={{ anchorName: tipAnchor }}
+					{...css({ '--anchor-name': tipAnchor })}
 				>
 					{renderIcon('information', { size: '1.05rem' })}
 				</Button>
@@ -216,11 +210,11 @@ export function UsernameChoiceField(props: {
 					popover="auto"
 					role="dialog"
 					aria-label="About this handle"
-					css={{ ...tipPanelCss, positionAnchor: tipAnchor }}
+					{...css(tipPanelCss, { '--position-anchor': tipAnchor })}
 				>
-					<p css={tipBodyCss}>{signupUsernamePermanentNote}</p>
-					<p css={tipBodyCss}>{handleFormatHint}</p>
-					<p css={tipBodyCss}>
+					<p className={tipBodyClass}>{signupUsernamePermanentNote}</p>
+					<p className={tipBodyClass}>{handleFormatHint}</p>
+					<p className={tipBodyClass}>
 						Used for package names,{' '}
 						<strong>{handlePackageAppUrlPreview(preview)}</strong>,{' '}
 						<strong>{handleUrlPreview(preview)}</strong>, and{' '}
@@ -247,12 +241,12 @@ export function UsernameChoiceField(props: {
 				}
 				background="canvas"
 			/>
-			<div css={statusRowCss}>
+			<div className={statusRowClass}>
 				<p
 					id={availabilityId}
 					role="status"
 					aria-live="polite"
-					css={availabilityCss}
+					className={availabilityClass}
 					data-status={availability.status}
 				>
 					{availabilityMessage(availability)}
@@ -265,7 +259,10 @@ export function UsernameChoiceField(props: {
 					) : null}
 				</p>
 				{suggestions.length > 0 ? (
-					<ul css={suggestionsCss} aria-label="Available username suggestions">
+					<ul
+						className={suggestionsClass}
+						aria-label="Available username suggestions"
+					>
 						{suggestions.map((suggestion) => (
 							<li key={suggestion}>
 								<Button
@@ -284,7 +281,7 @@ export function UsernameChoiceField(props: {
 			</div>
 			<p
 				role="status"
-				css={confirmCss}
+				className={confirmClass}
 				data-testid="username-permanence-confirm"
 			>
 				{props.confirming ? (
@@ -321,83 +318,75 @@ function availabilityMessage(view: UsernameAvailabilityView) {
 	}
 }
 
-const labelRowCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	'& > label': {
-		margin: 0,
-	},
+const [labelRowClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_xs)',
+	'--{&>label}_margin': 0,
+})()
+
+const tipPanelCss: TokenamiProperties = {
+	'--position-area': 'bottom span-right',
+	'--position-try-fallbacks': 'flip-block, flip-inline',
+	'--inset': 'auto',
+	'--width': 'min(22rem, calc(100vw - 2.5rem))',
+	'--margin': spacing.xs,
+	'--padding': `${spacing.md} ${spacing.md}`,
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': radius.lg,
+	'--background': colors.surface,
+	'--color': colors.text,
+	'--box-shadow': shadows.md,
+	'--box-sizing': 'border-box',
+	'--gap': spacing.sm,
+	'--{&:popover-open}_display': 'grid',
 }
 
-const tipPanelCss: CSSObject = {
-	positionArea: 'bottom span-right',
-	positionTryFallbacks: 'flip-block, flip-inline',
-	inset: 'auto',
-	width: 'min(22rem, calc(100vw - 2.5rem))',
-	margin: spacing.xs,
-	padding: `${spacing.md} ${spacing.md}`,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.lg,
-	background: colors.surface,
-	color: colors.text,
-	boxShadow: shadows.md,
-	boxSizing: 'border-box' as const,
-	gap: spacing.sm,
-	'&:popover-open': {
-		display: 'grid',
-	},
-}
+const [tipBodyClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+	'--line-height': 1.45,
+	'--text-wrap': 'pretty',
+})()
 
-const tipBodyCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	lineHeight: 1.45,
-	textWrap: 'pretty' as const,
-}
+const [statusRowClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm) var(--space_sm)',
+	'--min-height': '1.7rem',
+})()
 
-const statusRowCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'center',
-	gap: `${spacing.sm} ${spacing.sm}`,
-	minHeight: '1.7rem',
-}
+const [availabilityClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_sm)',
+	'--line-height': 1.35,
+	'--color': 'var(--color_text-muted)',
+	'--flex': '1 1 8rem',
+	'--min-width': '0',
+	'--{&[data-status="available"]}_color': 'var(--color_primary-text)',
+	'--{&[data-status="taken"],&[data-status="reserved"],&[data-status="invalid"]}_color':
+		'var(--color_danger)',
+	'--{&[data-status="unknown"]}_color': 'var(--color_text-muted)',
+})()
 
-const availabilityCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	lineHeight: 1.35,
-	color: colors.textMuted,
-	flex: '1 1 8rem',
-	minWidth: 0,
-	'&[data-status="available"]': { color: colors.primaryText },
-	'&[data-status="taken"], &[data-status="reserved"], &[data-status="invalid"]':
-		{
-			color: colors.error,
-		},
-	'&[data-status="unknown"]': {
-		color: colors.textMuted,
-	},
-}
-
-const suggestionsCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'flex',
-	flexWrap: 'wrap',
-	gap: spacing.xs,
-	flex: '0 1 auto',
-}
+const [suggestionsClass] = css.compose({
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_xs)',
+	'--flex': '0 1 auto',
+})()
 
 // The live region stays mounted so screen readers announce the confirm
 // line; while empty it leaves the grid so it adds no gap.
-const confirmCss: CSSObject = {
-	margin: 0,
-	'&:empty': { position: 'absolute' },
-	fontSize: typography.fontSize.sm,
-	lineHeight: 1.4,
-	color: colors.textMuted,
-}
+const [confirmClass] = css.compose({
+	'--margin': 0,
+	'--empty_position': 'absolute',
+	'--font-size': 'var(--size_sm)',
+	'--line-height': 1.4,
+	'--color': 'var(--color_text-muted)',
+})()

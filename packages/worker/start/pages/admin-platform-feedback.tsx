@@ -1,7 +1,7 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
-import { css } from '@emotion/react'
+
 import { renderEmailMarkdown } from '@kody-internal/shared/email/markdown.ts'
 import { useRouter } from '@tanstack/react-router'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
@@ -48,20 +48,20 @@ const categoryOptions = [
 	{ value: 'cancellation', label: 'Cancellation' },
 	{ value: 'other', label: 'Other' },
 ] as const
-const summaryPreviewCss = css(recordCellClamp(32))
-const untrustedTextCss = css({
-	margin: 0,
-	whiteSpace: 'pre-wrap',
-	overflowWrap: 'anywhere',
-	fontFamily: 'inherit',
-})
-const feedbackMarkdownCss = css({
-	minWidth: 0,
-	overflowWrap: 'anywhere',
-	'& .kody-text': { color: `${colors.text} !important` },
-	'& .kody-link': { color: `${colors.primaryText} !important` },
-	'& > :last-child': { marginBottom: '0 !important' },
-})
+const summaryPreviewCss = recordCellClamp(32)
+const [untrustedTextClass] = css.compose({
+	'--font-family': 'var(--font_body)',
+	'--margin': 0,
+	'--white-space': 'pre-wrap',
+	'--overflow-wrap': 'anywhere',
+})()
+const feedbackMarkdownCss = {
+	'--min-width': '0',
+	'--overflow-wrap': 'anywhere',
+	'--{&_.kody-text}_color': `${colors.text}`,
+	'--{&_.kody-link}_color': `${colors.primaryText}`,
+	'--{&>:last-child}_margin-bottom': '0',
+} as const
 function readFilterState(href: string): FeedbackFilterState {
 	const url = new URL(href, 'http://localhost')
 	return {
@@ -236,7 +236,7 @@ export function AdminPlatformFeedbackPage({
 						cells: {
 							category: feedback.category,
 							summary: feedback.summary_untrusted ? (
-								<span css={summaryPreviewCss}>
+								<span {...css(summaryPreviewCss)}>
 									{feedback.summary_untrusted}
 								</span>
 							) : null,
@@ -246,17 +246,17 @@ export function AdminPlatformFeedbackPage({
 									: feedback.status,
 							id: (
 								<code
-									css={{
-										fontSize: '0.8rem',
-										color: colors.textMuted,
-										whiteSpace: 'nowrap',
-									}}
+									{...css({
+										'--font-size': '0.8rem',
+										'--color': colors.textMuted,
+										'--white-space': 'nowrap',
+									})}
 								>
 									{feedback.id}
 								</code>
 							),
 							created: (
-								<span css={recordStampCss}>
+								<span {...css(recordStampCss)}>
 									{formatTimestamp(feedback.created_at)}
 								</span>
 							),
@@ -266,28 +266,28 @@ export function AdminPlatformFeedbackPage({
 						totalPages > 1 ? (
 							<nav
 								aria-label="Feedback pages"
-								css={{
-									display: 'flex',
-									alignItems: 'center',
-									justifyContent: 'center',
-									gap: spacing.sm,
-									flexWrap: 'wrap',
-								}}
+								{...css({
+									'--display': 'flex',
+									'--align-items': 'center',
+									'--justify-content': 'center',
+									'--gap': spacing.sm,
+									'--flex-wrap': 'wrap',
+								})}
 							>
 								{data.page > 1 ? (
 									<Button
 										href={buildPageHref(currentHref, data.page - 1)}
 										variant="secondary"
-										css={{ textDecoration: 'none' }}
+										{...css({ '--text-decoration': 'none' })}
 									>
 										Previous
 									</Button>
 								) : null}
 								<span
-									css={{
-										color: colors.textMuted,
-										fontSize: typography.fontSize.xs,
-									}}
+									{...css({
+										'--color': colors.textMuted,
+										'--font-size': typography.fontSize.xs,
+									})}
 								>
 									Page {data.page} of {totalPages}
 								</span>
@@ -295,7 +295,7 @@ export function AdminPlatformFeedbackPage({
 									<Button
 										href={buildPageHref(currentHref, data.page + 1)}
 										variant="secondary"
-										css={{ textDecoration: 'none' }}
+										{...css({ '--text-decoration': 'none' })}
 									>
 										Next
 									</Button>
@@ -305,19 +305,19 @@ export function AdminPlatformFeedbackPage({
 					}
 					record={
 						selectedFeedback ? (
-							<div css={recordBodyCss}>
-								<div css={{ display: 'grid', gap: spacing.xs }}>
+							<div {...css(recordBodyCss)}>
+								<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 									<h2
-										css={{
-											margin: 0,
-											fontSize: typography.fontSize.lg,
-											fontWeight: typography.fontWeight.semibold,
-											color: colors.text,
-										}}
+										{...css({
+											'--margin': 0,
+											'--font-size': typography.fontSize.lg,
+											'--font-weight': typography.fontWeight.semibold,
+											'--color': colors.text,
+										})}
 									>
 										{feedbackTitle(selectedFeedback)}
 									</h2>
-									<p css={{ margin: 0, color: colors.textMuted }}>
+									<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 										This detail read is audit logged.
 									</p>
 								</div>
@@ -394,69 +394,69 @@ export function AdminPlatformFeedbackPage({
 									]}
 								/>
 
-								<section css={cardCss}>
+								<section {...css(cardCss)}>
 									<strong>Summary (untrusted)</strong>
-									<pre css={untrustedTextCss}>
+									<pre className={untrustedTextClass}>
 										{selectedFeedback.summary_untrusted}
 									</pre>
 								</section>
-								<section css={cardCss}>
+								<section {...css(cardCss)}>
 									<strong>Details (untrusted)</strong>
 									{detailsHtml ? (
 										<div
-											css={feedbackMarkdownCss}
+											{...css(feedbackMarkdownCss)}
 											dangerouslySetInnerHTML={{ __html: detailsHtml }}
 										/>
 									) : (
-										<pre css={untrustedTextCss}>
+										<pre className={untrustedTextClass}>
 											{selectedFeedback.details_untrusted}
 										</pre>
 									)}
 								</section>
-								<section css={cardCss}>
+								<section {...css(cardCss)}>
 									<strong>Admin note</strong>
 									{selectedFeedback.admin_note ? (
-										<pre css={untrustedTextCss}>
+										<pre className={untrustedTextClass}>
 											{selectedFeedback.admin_note}
 										</pre>
 									) : (
-										<p css={{ margin: 0, color: colors.textMuted }}>
+										<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 											No admin note.
 										</p>
 									)}
 								</section>
-								<section css={cardCss}>
+								<section {...css(cardCss)}>
 									<strong>Resolution note</strong>
 									<p
-										css={{
-											margin: 0,
-											color: colors.textMuted,
-											fontSize: typography.fontSize.sm,
-										}}
+										{...css({
+											'--margin': 0,
+											'--color': colors.textMuted,
+											'--font-size': typography.fontSize.sm,
+										})}
 									>
 										Shown to the submitter on resolve or dismiss. Separate from
 										the internal admin note.
 									</p>
 									{selectedFeedback.resolution_note ? (
-										<pre css={untrustedTextCss}>
+										<pre className={untrustedTextClass}>
 											{selectedFeedback.resolution_note}
 										</pre>
 									) : (
-										<p css={{ margin: 0, color: colors.textMuted }}>
+										<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 											No resolution note.
 										</p>
 									)}
 								</section>
-								<section css={cardCss}>
+								<section {...css(cardCss)}>
 									<strong>Resolution PR URLs</strong>
 									{selectedFeedback.resolution_pr_urls.length > 0 ? (
 										<ul
-											css={{
-												margin: 0,
-												paddingLeft: spacing.lg,
-												display: 'grid',
-												gap: spacing.xs,
-											}}
+											{...css({
+												'--margin': 0,
+												'--padding-left': spacing.lg,
+												'--display': 'grid',
+												'--gap': spacing.xs,
+											})}
 										>
 											{selectedFeedback.resolution_pr_urls.map((url) => (
 												<li key={url}>
@@ -464,10 +464,10 @@ export function AdminPlatformFeedbackPage({
 														href={url}
 														target="_blank"
 														rel="noreferrer"
-														css={{
-															color: colors.primaryText,
-															overflowWrap: 'anywhere',
-														}}
+														{...css({
+															'--color': colors.primaryText,
+															'--overflow-wrap': 'anywhere',
+														})}
 													>
 														{url}
 													</a>
@@ -475,7 +475,7 @@ export function AdminPlatformFeedbackPage({
 											))}
 										</ul>
 									) : (
-										<p css={{ margin: 0, color: colors.textMuted }}>
+										<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 											No resolution PR URLs.
 										</p>
 									)}

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { useRef, useState } from 'react'
 import { spacing, colors } from '#universal/styles/tokens.ts'
@@ -26,29 +26,38 @@ export function PagePrintDialog({
 	}
 	return (
 		<ModalDialog label="Print page" width={880} onClose={onClose}>
-			<div css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}>
-				<h2 css={{ margin: 0, fontSize: '1rem' }}>Print page</h2>
+			<div
+				{...css({
+					'--display': 'grid',
+					'--gap': `calc(${spacing.xs} * 12 / 4)`,
+				})}
+			>
+				<h2 {...css({ '--margin': 0, '--font-size': '1rem' })}>Print page</h2>
 				<iframe
 					ref={frame}
 					title="Page print preview"
 					srcDoc={source}
 					sandbox="allow-same-origin allow-modals"
 					onLoad={() => setReady(true)}
-					css={{
-						width: '100%',
-						height: 'min(65dvh, 640px)',
-						border: `1px solid ${colors.borderSubtle}`,
-						borderRadius: 6,
-						background: '#fff',
-					}}
+					{...css({
+						'--width': '100%',
+						'--height': 'min(65dvh, 640px)',
+						'--border': `1px solid ${colors.borderSubtle}`,
+						'--border-radius': '6px',
+						'--background': '#fff',
+					})}
 				/>
 				{error && (
-					<p role="alert" css={{ margin: 0 }}>
+					<p role="alert" {...css({ '--margin': 0 })}>
 						{error}
 					</p>
 				)}
 				<div
-					css={{ display: 'flex', justifyContent: 'flex-end', gap: spacing.sm }}
+					{...css({
+						'--display': 'flex',
+						'--justify-content': 'flex-end',
+						'--gap': spacing.sm,
+					})}
 				>
 					<Button type="button" variant="ghost" size="sm" onClick={onClose}>
 						Cancel

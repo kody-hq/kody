@@ -40,14 +40,12 @@ Routes can provide a `pageHeadSelection` component to derive the head from
 presentation state; Files uses it to reflect the active selection in the
 document title without reloading the route.
 
-Feature styles belong to the rendered `FeaturePage` through Emotion `Global`.
-The shared lazy feature component imports the stylesheet as raw CSS, so the
-content and styles commit together and remain together while another route
-loads. This moves 53,720 raw bytes (9,029 gzip before bundling) from a separate
-stylesheet into feature JavaScript, and includes the styles inline on server
-renders. It avoids a separate stylesheet request, at the cost of CSS in the
-JavaScript payload and inline server HTML. Router alone does not guarantee that
-an arbitrary external stylesheet has loaded before content paints.
+The root route imports the global stylesheet and the generated Tokenami sheet.
+Both travel with the app shell. A route can use its component classes before
+hydration, with no style insertion during rendering. The lazy `FeaturePage`
+imports its shared stylesheet through Vite so CSS loads with the route chunk.
+The document head also links the shared stylesheet and page-specific scene
+styles for standalone page loads.
 
 ## Motion and verification
 

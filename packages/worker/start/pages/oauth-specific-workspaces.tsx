@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useState } from 'react'
 import type { OAuthAuthorizeConsentOrg } from '#universal/loader-data.ts'
 import { maxSelectedOrgs } from '#worker/orgs/oauth-grant.ts'
@@ -28,9 +28,9 @@ export function SpecificWorkspaces(props: {
 			.includes(search.trim().toLowerCase()),
 	)
 	return (
-		<div css={{ display: 'grid', gap: spacing.sm }}>
-			<label css={fieldCss}>
-				<span css={visuallyHiddenCss}>Filter workspaces</span>
+		<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+			<label {...css(fieldCss)}>
+				<span {...css(visuallyHiddenCss)}>Filter workspaces</span>
 				<Input
 					type="search"
 					placeholder="Filter workspaces..."
@@ -42,14 +42,14 @@ export function SpecificWorkspaces(props: {
 				/>
 			</label>
 			<div
-				css={{
-					display: 'flex',
-					justifyContent: 'space-between',
-					alignItems: 'center',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--justify-content': 'space-between',
+					'--align-items': 'center',
+				})}
 				aria-live="polite"
 			>
-				<span css={descriptionCss}>Choose up to {maxSelectedOrgs}</span>
+				<span {...css(descriptionCss)}>Choose up to {maxSelectedOrgs}</span>
 				<Badge>
 					{props.selected.length} of {props.orgs.length} selected
 				</Badge>
@@ -58,22 +58,17 @@ export function SpecificWorkspaces(props: {
 				<input key={slug} type="hidden" name="workspace_org" value={slug} />
 			))}
 			{filtered.length ? (
-				<ul
-					css={{
-						...consentWorkspaceListCss,
-						alignContent: 'start',
-					}}
-				>
+				<ul {...css(consentWorkspaceListCss, { '--align-content': 'start' })}>
 					{filtered.map((org) => {
 						const checked = props.selected.includes(org.slug)
 						return (
 							<li key={org.slug}>
 								<label
-									css={{
-										display: 'flex',
-										alignItems: 'baseline',
-										gap: spacing.sm,
-									}}
+									{...css({
+										'--display': 'flex',
+										'--align-items': 'baseline',
+										'--gap': spacing.sm,
+									})}
 								>
 									<Checkbox
 										checked={checked}
@@ -95,7 +90,7 @@ export function SpecificWorkspaces(props: {
 					})}
 				</ul>
 			) : (
-				<p css={descriptionCss}>No matching eligible workspaces.</p>
+				<p {...css(descriptionCss)}>No matching eligible workspaces.</p>
 			)}
 		</div>
 	)

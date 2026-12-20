@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { xyChartDefaults } from './xy-chart-defaults.ts'
 import { categoryTrendline } from './chart-trendline.ts'
 import { tooltipRows } from './tooltip-content.ts'
@@ -418,8 +418,8 @@ export function AreaChart(props: AreaChartProps) {
 		pointRadius,
 	])
 	return (
-		<div css={chartScrollerNewestFirstCss}>
-			<div css={{ minWidth: 612, direction: 'ltr' }}>
+		<div {...css(chartScrollerNewestFirstCss)}>
+			<div {...css({ '--min-width': '612px', '--direction': 'ltr' })}>
 				<Chart
 					definition={definition}
 					height={props.height ?? 230}

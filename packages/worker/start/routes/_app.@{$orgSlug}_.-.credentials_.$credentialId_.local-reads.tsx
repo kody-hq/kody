@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { LocalReadsApprovalPage } from '../pages/account-credential-local-reads.tsx'
 import { loadLocalReadsApprovalPage } from '#start/server/credential-local-reads'

@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { linkNavigation } from '../link-navigation.ts'
 import { createLink, useRouter, useRouterState } from '@tanstack/react-router'
 import { forwardRef, type ComponentProps } from 'react'

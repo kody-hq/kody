@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import type { loadJobParams } from '#start/server/account-collections'
 import { PageSection } from '../components/page-section.tsx'
 import {
@@ -65,18 +65,18 @@ function packageValue(
 }
 export function renderJobDetailPlaceholder(title: string, body: string) {
 	return (
-		<div css={{ ...recordBodyCss, gap: spacing.sm }}>
+		<div {...css(recordBodyCss, { '--gap': spacing.sm })}>
 			<h2
-				css={{
-					margin: 0,
-					fontSize: typography.fontSize.lg,
-					fontWeight: typography.fontWeight.semibold,
-					color: colors.text,
-				}}
+				{...css({
+					'--margin': 0,
+					'--font-size': typography.fontSize.lg,
+					'--font-weight': typography.fontWeight.semibold,
+					'--color': colors.text,
+				})}
 			>
 				{title}
 			</h2>
-			<p css={{ margin: 0, color: colors.textMuted }}>{body}</p>
+			<p {...css({ '--margin': 0, '--color': colors.textMuted })}>{body}</p>
 		</div>
 	)
 }
@@ -103,10 +103,10 @@ export function renderAccountJobDetail(input: {
 		navigateToList,
 	} = input
 	return (
-		<section css={recordBodyCss}>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2 css={cardTitleCss}>{detail.name}</h2>
-				<p css={descriptionCss}>
+		<section {...css(recordBodyCss)}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+				<h2 {...css(cardTitleCss)}>{detail.name}</h2>
+				<p {...css(descriptionCss)}>
 					Package-owned job. Schedule and name are owned by package publish;
 					kill switch and run-now are available here. Use the kill switch to
 					stop it.
@@ -133,7 +133,7 @@ export function renderAccountJobDetail(input: {
 					{
 						label: 'Status',
 						value: (
-							<span css={{ color: statusColor(detail) }}>
+							<span {...css({ '--color': statusColor(detail) })}>
 								{statusLabel(detail)}
 							</span>
 						),
@@ -209,7 +209,7 @@ export function renderAccountJobDetail(input: {
 				</AccountManagementMessage>
 			) : null}
 
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				To change this job&apos;s schedule or name, update the package job
 				declaration and publish the package again.
 			</p>
@@ -249,11 +249,11 @@ export function renderAccountJobDetail(input: {
 			) : null}
 
 			<div
-				css={{
-					display: 'flex',
-					gap: spacing.sm,
-					flexWrap: 'wrap',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.sm,
+					'--flex-wrap': 'wrap',
+				})}
 			>
 				<Button
 					type="button"
@@ -300,19 +300,19 @@ function renderJobRecentRuns(
 	currentHref: string,
 ) {
 	return (
-		<div css={fieldCss}>
-			<span css={fieldLabelCss}>Recent runs</span>
+		<div {...css(fieldCss)}>
+			<span {...css(fieldLabelCss)}>Recent runs</span>
 			{runs.length === 0 ? (
-				<p css={{ margin: 0, color: colors.textMuted }}>
+				<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 					No runs recorded yet.
 				</p>
 			) : (
 				<div
-					css={{
-						overflowX: 'auto',
-						border: `1px solid ${colors.border}`,
-						borderRadius: radius.md,
-					}}
+					{...css({
+						'--overflow-x': 'auto',
+						'--border': `1px solid ${colors.border}`,
+						'--border-radius': radius.md,
+					})}
 				>
 					<Table>
 						<thead>
@@ -328,13 +328,13 @@ function renderJobRecentRuns(
 								].map((heading) => (
 									<th
 										key={heading || 'logs'}
-										css={{
-											textAlign: 'left',
-											padding: spacing.sm,
-											borderBottom: `1px solid ${colors.border}`,
-											color: colors.textMuted,
-											fontWeight: typography.fontWeight.medium,
-										}}
+										{...css({
+											'--text-align': 'left',
+											'--padding': spacing.sm,
+											'--border-bottom': `1px solid ${colors.border}`,
+											'--color': colors.textMuted,
+											'--font-weight': typography.fontWeight.medium,
+										})}
 									>
 										{heading}
 									</th>
@@ -345,67 +345,67 @@ function renderJobRecentRuns(
 							{runs.map((run) => (
 								<tr key={run.id}>
 									<td
-										css={{
-											padding: spacing.sm,
-											borderBottom: `1px solid ${colors.border}`,
-										}}
+										{...css({
+											'--padding': spacing.sm,
+											'--border-bottom': `1px solid ${colors.border}`,
+										})}
 									>
 										{formatTimestamp(run.startedAt)}
 									</td>
 									<td
-										css={{
-											padding: spacing.sm,
-											borderBottom: `1px solid ${colors.border}`,
-										}}
+										{...css({
+											'--padding': spacing.sm,
+											'--border-bottom': `1px solid ${colors.border}`,
+										})}
 									>
 										{formatTimestamp(run.finishedAt)}
 									</td>
 									<td
-										css={{
-											padding: spacing.sm,
-											borderBottom: `1px solid ${colors.border}`,
-											color:
+										{...css({
+											'--padding': spacing.sm,
+											'--border-bottom': `1px solid ${colors.border}`,
+											'--color':
 												run.status === 'error'
 													? colors.error
 													: run.status === 'running'
 														? colors.textMuted
 														: colors.primary,
-										}}
+										})}
 									>
 										{run.status}
 									</td>
 									<td
-										css={{
-											padding: spacing.sm,
-											borderBottom: `1px solid ${colors.border}`,
-										}}
+										{...css({
+											'--padding': spacing.sm,
+											'--border-bottom': `1px solid ${colors.border}`,
+										})}
 									>
 										{run.trigger}
 									</td>
 									<td
-										css={{
-											padding: spacing.sm,
-											borderBottom: `1px solid ${colors.border}`,
-										}}
+										{...css({
+											'--padding': spacing.sm,
+											'--border-bottom': `1px solid ${colors.border}`,
+										})}
 									>
 										{formatDurationMs(run.durationMs)}
 									</td>
 									<td
-										css={{
-											padding: spacing.sm,
-											borderBottom: `1px solid ${colors.border}`,
-											color: colors.textMuted,
-											maxWidth: '16rem',
-											overflowWrap: 'anywhere',
-										}}
+										{...css({
+											'--padding': spacing.sm,
+											'--border-bottom': `1px solid ${colors.border}`,
+											'--color': colors.textMuted,
+											'--max-width': '16rem',
+											'--overflow-wrap': 'anywhere',
+										})}
 									>
 										{run.error ?? '—'}
 									</td>
 									<td
-										css={{
-											padding: spacing.sm,
-											borderBottom: `1px solid ${colors.border}`,
-										}}
+										{...css({
+											'--padding': spacing.sm,
+											'--border-bottom': `1px solid ${colors.border}`,
+										})}
 									>
 										<TextLink
 											href={relocateAccountHref(
@@ -430,21 +430,19 @@ function renderJobParams(
 	result: NonNullable<Awaited<ReturnType<typeof loadJobParams>>>,
 ) {
 	return (
-		<div css={fieldCss}>
-			<span css={fieldLabelCss}>Params</span>
+		<div {...css(fieldCss)}>
+			<span {...css(fieldLabelCss)}>Params</span>
 			<div
-				css={{
-					'& pre': {
-						margin: 0,
-						padding: spacing.sm,
-						borderRadius: radius.md,
-						border: `1px solid ${colors.border}`,
-						fontFamily: 'monospace',
-						fontSize: typography.fontSize.sm,
-						overflowX: 'auto',
-						whiteSpace: 'pre-wrap',
-					},
-				}}
+				{...css({
+					'--{&_pre}_margin': 0,
+					'--{&_pre}_padding': spacing.sm,
+					'--{&_pre}_border-radius': radius.md,
+					'--{&_pre}_border': `1px solid ${colors.border}`,
+					'--{&_pre}_font-family': 'monospace',
+					'--{&_pre}_font-size': typography.fontSize.sm,
+					'--{&_pre}_overflow-x': 'auto',
+					'--{&_pre}_white-space': 'pre-wrap',
+				})}
 			>
 				{renderHighlightedCode(
 					result.highlighted ??

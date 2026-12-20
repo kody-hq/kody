@@ -1,9 +1,9 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import {
 	fieldLabelCss,
 	fieldDescriptionCss,
 } from '#universal/styles/style-primitives.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { spacing } from '#universal/styles/tokens.ts'
 import { Radio } from './choice-controls.tsx'
 
@@ -35,14 +35,14 @@ export function OrgVisibilityFieldset(props: {
 }) {
 	const baseId = props.testId ?? 'org-visibility'
 	return (
-		<fieldset css={fieldsetCss} data-testid={props.testId}>
-			<legend css={[fieldLabelCss, legendCss]}>Page visibility</legend>
+		<fieldset className={fieldsetClass} data-testid={props.testId}>
+			<legend {...css(fieldLabelCss, legendCss)}>Page visibility</legend>
 			{options.map((option) => {
 				// The note describes the radio instead of labelling it, so its
 				// copy ("name, photo") does not match label lookups like "Name".
 				const noteId = `${baseId}-${option.value}-note`
 				return (
-					<div key={option.value} css={optionCss}>
+					<div key={option.value} className={optionClass}>
 						<Radio
 							id={`${baseId}-${option.value}`}
 							name="profileVisibility"
@@ -52,14 +52,14 @@ export function OrgVisibilityFieldset(props: {
 							aria-describedby={noteId}
 							onChange={() => props.onChange(option.value)}
 						/>
-						<span css={optionTextCss}>
+						<span {...css(optionTextCss)}>
 							<label htmlFor={`${baseId}-${option.value}`}>
 								{option.label}
 							</label>
 							{/* Clicking the note picks the option like its label does; the radio stays the accessible control. */}
 							<span
 								id={noteId}
-								css={[fieldDescriptionCss, { cursor: 'pointer' }]}
+								{...css(fieldDescriptionCss, { '--cursor': 'pointer' })}
 								onClick={() => {
 									if (!props.disabled) props.onChange(option.value)
 								}}
@@ -70,7 +70,7 @@ export function OrgVisibilityFieldset(props: {
 					</div>
 				)
 			})}
-			<p css={fieldDescriptionCss}>
+			<p {...css(fieldDescriptionCss)}>
 				This controls kody.codes/@{props.handle || 'your-handle'}. Members are
 				never listed, and private packages never show there.
 			</p>
@@ -78,25 +78,27 @@ export function OrgVisibilityFieldset(props: {
 	)
 }
 
-const fieldsetCss = {
-	margin: 0,
-	padding: 0,
-	border: 'none',
-	display: 'grid',
-	gap: spacing.sm,
-} satisfies CSSObject
+const [fieldsetClass] = css.compose({
+	'--margin': 0,
+	'--padding': 0,
+	'--border': 'none',
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+})()
 
 // A legend is not a grid item, so the fieldset gap does not space it.
-const legendCss = { marginBlockEnd: spacing.sm } satisfies CSSObject
+const legendCss = {
+	'--margin-block-end': spacing.sm,
+} satisfies TokenamiProperties
 
-const optionCss = {
-	display: 'flex',
-	gap: spacing.sm,
-	alignItems: 'flex-start',
-	'& input': { marginTop: spacing.xs },
-} satisfies CSSObject
+const [optionClass] = css.compose({
+	'--display': 'flex',
+	'--gap': 'var(--space_sm)',
+	'--align-items': 'flex-start',
+	'--{&_input}_margin-top': 'var(--space_xs)',
+})()
 
 const optionTextCss = {
-	display: 'grid',
-	gap: spacing.xs,
-} satisfies CSSObject
+	'--display': 'grid',
+	'--gap': spacing.xs,
+} satisfies TokenamiProperties

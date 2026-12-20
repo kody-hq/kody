@@ -1,9 +1,9 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.tsx'
 import { buildHumanApprovalErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	type ApprovalAction,
 	type ApprovalView,
@@ -45,33 +45,33 @@ export function renderSecretApprovalCard(props: {
 		: null
 	return (
 		<section
-			css={{
-				display: 'grid',
-				gap: spacing.md,
-				padding: spacing.lg,
-				borderRadius: radius.lg,
-				border: `1px solid ${colors.primary}`,
-				backgroundColor: colors.primarySoftest,
-			}}
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.md,
+				'--padding': spacing.lg,
+				'--border-radius': radius.lg,
+				'--border': `1px solid ${colors.primary}`,
+				'--background-color': colors.primarySoftest,
+			})}
 		>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 				<h2
-					css={{
-						margin: 0,
-						fontSize: typography.fontSize.lg,
-						fontWeight: typography.fontWeight.semibold,
-						color: colors.text,
-					}}
+					{...css({
+						'--margin': 0,
+						'--font-size': typography.fontSize.lg,
+						'--font-weight': typography.fontWeight.semibold,
+						'--color': colors.text,
+					})}
 				>
 					{approvalCard.requestedPackageId
 						? 'Allow package access'
 						: 'Allow access'}
 				</h2>
 				{approvalCard.requestedPackageId ? (
-					<div css={{ display: 'grid', gap: spacing.xs }}>
-						<p css={{ margin: 0, color: colors.textMuted }}>
+					<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+						<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 							Allow package{' '}
-							<strong css={{ color: colors.text }}>
+							<strong {...css({ '--color': colors.text })}>
 								{requestedPackageMetadata?.kodyId ?? 'Unknown package'}
 							</strong>{' '}
 							{approvalCard.names.length > 1 ? (
@@ -86,17 +86,17 @@ export function renderSecretApprovalCard(props: {
 								</>
 							)}
 						</p>
-						<code css={{ color: colors.textMuted }}>
+						<code {...css({ '--color': colors.textMuted })}>
 							{approvalCard.requestedPackageId}
 						</code>
 						{approvalCard.names.length > 1 ? (
 							<ul
-								css={{
-									margin: 0,
-									paddingLeft: spacing.lg,
-									display: 'grid',
-									gap: spacing.xs,
-								}}
+								{...css({
+									'--margin': 0,
+									'--padding-left': spacing.lg,
+									'--display': 'grid',
+									'--gap': spacing.xs,
+								})}
 							>
 								{approvalCard.names.map((secretName) => (
 									<li key={secretName}>
@@ -107,56 +107,60 @@ export function renderSecretApprovalCard(props: {
 						) : null}
 					</div>
 				) : (
-					<div css={{ display: 'grid', gap: spacing.xs }}>
-						<p css={{ margin: 0, color: colors.textMuted }}>
+					<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+						<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 							{hosts.length > 1
 								? 'Let Kody use this secret at these hosts.'
 								: hosts.length === 1
 									? 'Let Kody use this connection at '
 									: 'This approval link did not include a valid host.'}
 							{hosts.length === 1 ? (
-								<strong css={{ color: colors.text }}>{hosts[0]}</strong>
+								<strong {...css({ '--color': colors.text })}>{hosts[0]}</strong>
 							) : null}
 							{hosts.length === 1 ? '.' : null}
 						</p>
 						{hosts.length > 1 ? (
 							<ul
-								css={{
-									margin: 0,
-									paddingLeft: spacing.lg,
-									display: 'grid',
-									gap: spacing.xs,
-								}}
+								{...css({
+									'--margin': 0,
+									'--padding-left': spacing.lg,
+									'--display': 'grid',
+									'--gap': spacing.xs,
+								})}
 							>
 								{hosts.map((host) => (
 									<li key={host}>
-										<strong css={{ color: colors.text }}>{host}</strong>
+										<strong {...css({ '--color': colors.text })}>{host}</strong>
 									</li>
 								))}
 							</ul>
 						) : null}
 						{rejectedHosts.length > 0 ? (
 							<div
-								css={getAccentCalloutCss({ accentColor: colors.danger })}
+								{...css(getAccentCalloutCss({ accentColor: colors.danger }))}
 								data-testid="secret-approval-rejected-hosts"
 							>
-								<span css={{ color: colors.danger, fontWeight: 600 }}>
+								<span
+									{...css({ '--color': colors.danger, '--font-weight': 600 })}
+								>
 									{rejectedHosts.length === 1
 										? 'This host is not valid'
 										: `${rejectedHosts.length} hosts are not valid`}
 								</span>
 								<ul
-									css={{
-										margin: 0,
-										paddingLeft: spacing.lg,
-										display: 'grid',
-										gap: spacing.xs,
-									}}
+									{...css({
+										'--margin': 0,
+										'--padding-left': spacing.lg,
+										'--display': 'grid',
+										'--gap': spacing.xs,
+									})}
 								>
 									{rejectedHosts.map((entry) => (
 										<li key={entry.host}>
-											<strong css={{ color: colors.text }}>{entry.host}</strong>
-											<span css={{ color: colors.textMuted }}>
+											<strong {...css({ '--color': colors.text })}>
+												{entry.host}
+											</strong>
+											<span {...css({ '--color': colors.textMuted })}>
 												: {entry.message}
 											</span>
 										</li>
@@ -168,24 +172,24 @@ export function renderSecretApprovalCard(props: {
 				)}
 				{approvalCard.requestedPackageId ? (
 					approvalCard.names.length > 1 ? null : (
-						<div css={{ display: 'grid', gap: spacing.xs }}>
-							<span css={{ color: colors.textMuted }}>
+						<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+							<span {...css({ '--color': colors.textMuted })}>
 								Current allowed packages:
 							</span>
 							{approvalCard.currentAllowedPackages.length > 0 ? (
 								<ul
-									css={{
-										margin: 0,
-										paddingLeft: spacing.lg,
-										display: 'grid',
-										gap: spacing.xs,
-									}}
+									{...css({
+										'--margin': 0,
+										'--padding-left': spacing.lg,
+										'--display': 'grid',
+										'--gap': spacing.xs,
+									})}
 								>
 									{approvalCard.currentAllowedPackages.map((packageId) => {
 										const metadata = packagesById.get(packageId)
 										return (
 											<li key={packageId}>
-												<span css={secretPackageIdentityCss}>
+												<span className={secretPackageIdentityClass}>
 													<strong>
 														{metadata?.kodyId ?? 'Unknown package'}
 													</strong>
@@ -196,17 +200,17 @@ export function renderSecretApprovalCard(props: {
 									})}
 								</ul>
 							) : (
-								<span css={{ color: colors.textMuted }}>None</span>
+								<span {...css({ '--color': colors.textMuted })}>None</span>
 							)}
 						</div>
 					)
 				) : (
 					<details
-						css={secretApprovalAdvancedCss}
+						{...secretApprovalAdvancedProps}
 						data-testid="secret-approval-advanced"
 					>
 						<summary>Advanced details</summary>
-						<p css={{ margin: 0, color: colors.textMuted }}>
+						<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 							Secret <code>{approvalCard.name}</code>
 							{approvalCard.currentAllowedHosts.length > 0
 								? ` · already allowed: ${approvalCard.currentAllowedHosts.join(', ')}`
@@ -215,7 +219,13 @@ export function renderSecretApprovalCard(props: {
 					</details>
 				)}
 			</div>
-			<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
+			<div
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.sm,
+					'--flex-wrap': 'wrap',
+				})}
+			>
 				{approvalCard.requestedPackageId || hosts.length > 0 ? (
 					<Button
 						type="button"
@@ -249,38 +259,38 @@ export function renderAlreadyAddedNotice(items: Array<string>) {
 	return (
 		<section
 			role="status"
-			css={{
-				display: 'grid',
-				gap: spacing.sm,
-				padding: spacing.lg,
-				borderRadius: radius.lg,
-				border: `1px solid ${colors.primary}`,
-				backgroundColor: colors.primarySoftest,
-			}}
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.sm,
+				'--padding': spacing.lg,
+				'--border-radius': radius.lg,
+				'--border': `1px solid ${colors.primary}`,
+				'--background-color': colors.primarySoftest,
+			})}
 		>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 				<h2
-					css={{
-						margin: 0,
-						fontSize: typography.fontSize.lg,
-						fontWeight: typography.fontWeight.semibold,
-						color: colors.text,
-					}}
+					{...css({
+						'--margin': 0,
+						'--font-size': typography.fontSize.lg,
+						'--font-weight': typography.fontWeight.semibold,
+						'--color': colors.text,
+					})}
 				>
 					Already added
 				</h2>
-				<p css={{ margin: 0, color: colors.textMuted }}>
+				<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 					This request is already complete for this secret.
 				</p>
 			</div>
 			<ul
-				css={{
-					margin: 0,
-					paddingLeft: spacing.lg,
-					color: colors.textMuted,
-					display: 'grid',
-					gap: spacing.xs,
-				}}
+				{...css({
+					'--margin': 0,
+					'--padding-left': spacing.lg,
+					'--color': colors.textMuted,
+					'--display': 'grid',
+					'--gap': spacing.xs,
+				})}
 			>
 				{items.map((item) => (
 					<li key={item}>{item}</li>
@@ -290,33 +300,28 @@ export function renderAlreadyAddedNotice(items: Array<string>) {
 	)
 }
 
-const secretPackageIdentityCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-	'& code': {
-		color: colors.textMuted,
-		overflowWrap: 'anywhere' as const,
-	},
-}
+const [secretPackageIdentityClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+	'--{&_code}_color': 'var(--color_text-muted)',
+	'--{&_code}_overflow-wrap': 'anywhere',
+})()
 
-const secretApprovalAdvancedCss: CSSObject = {
-	...accountDisclosureCss,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
+const secretApprovalAdvancedProps = css(accountDisclosureCss, {
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
+})
 
-const packageApprovalPageCss: CSSObject = {
-	...stackedPageCss,
-	maxWidth: '32rem',
-	margin: '0 auto',
-}
+const packageApprovalPageProps = css(stackedPageCss, {
+	'--max-width': '32rem',
+	'--margin': '0 auto',
+})
 
-const packageApprovalHeaderCss: CSSObject = {
-	...pageHeaderCss,
-	justifyItems: 'center',
-	textAlign: 'center' as const,
-}
+const packageApprovalHeaderProps = css(pageHeaderCss, {
+	'--justify-items': 'center',
+	'--text-align': 'center',
+})
 
 export function isPackageSecretApprovalAlreadyGranted(input: {
 	secrets: AccountSecretsLoaderData['secrets']
@@ -383,19 +388,19 @@ export function renderPackageSecretApprovalPage(props: {
 
 	return (
 		<section
-			css={packageApprovalPageCss}
+			{...packageApprovalPageProps}
 			data-testid="account-secrets-package-approval"
 		>
-			<header css={packageApprovalHeaderCss}>
-				<span css={pageEyebrowCss}>Allow secret packages</span>
-				<h1 css={pageTitleCss}>
+			<header {...packageApprovalHeaderProps}>
+				<span {...css(pageEyebrowCss)}>Allow secret packages</span>
+				<h1 {...css(pageTitleCss)}>
 					{view.fullyAllowed
 						? 'Access allowed'
 						: completed === 'reject'
 							? 'Request rejected'
 							: 'Allow this package to use these secrets'}
 				</h1>
-				<p css={pageDescriptionCss}>
+				<p {...css(pageDescriptionCss)}>
 					{view.fullyAllowed
 						? 'This package can use the saved secrets below.'
 						: completed === 'reject'
@@ -408,13 +413,12 @@ export function renderPackageSecretApprovalPage(props: {
 
 			{approvalError ? (
 				<section
-					css={{
-						...cardCss,
-						border: `1px solid ${colors.danger}`,
-					}}
+					{...css(cardCss, { '--border': `1px solid ${colors.danger}` })}
 					data-testid="account-secrets-package-approval-error"
 				>
-					<p css={{ margin: 0, color: colors.danger }}>{approvalError}</p>
+					<p {...css({ '--margin': 0, '--color': colors.danger })}>
+						{approvalError}
+					</p>
 					<ErrorAgentPromptButton
 						prompt={buildHumanApprovalErrorAgentPrompt({
 							activity:
@@ -432,7 +436,7 @@ export function renderPackageSecretApprovalPage(props: {
 
 			{message ? (
 				<>
-					<p css={{ margin: 0, color: colors.danger }}>{message}</p>
+					<p {...css({ '--margin': 0, '--color': colors.danger })}>{message}</p>
 					{approvalError ? null : (
 						<ErrorAgentPromptButton
 							prompt={buildHumanApprovalErrorAgentPrompt({
@@ -452,21 +456,21 @@ export function renderPackageSecretApprovalPage(props: {
 
 			{approval && packageId ? (
 				<section
-					css={cardCss}
+					{...css(cardCss)}
 					data-testid="account-secrets-package-approval-card"
 				>
-					<div css={{ display: 'grid', gap: spacing.sm }}>
-						<div css={{ display: 'grid', gap: spacing.xs }}>
-							<span css={{ color: colors.textMuted }}>
+					<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+						<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+							<span {...css({ '--color': colors.textMuted })}>
 								{names.length === 1 ? 'Secret' : 'Secrets'}
 							</span>
 							<ul
-								css={{
-									margin: 0,
-									paddingLeft: spacing.lg,
-									display: 'grid',
-									gap: spacing.xs,
-								}}
+								{...css({
+									'--margin': 0,
+									'--padding-left': spacing.lg,
+									'--display': 'grid',
+									'--gap': spacing.xs,
+								})}
 							>
 								{names.map((name) => (
 									<li key={name}>
@@ -475,9 +479,11 @@ export function renderPackageSecretApprovalPage(props: {
 								))}
 							</ul>
 						</div>
-						<div css={{ display: 'grid', gap: spacing.xs }}>
-							<span css={{ color: colors.textMuted }}>Package</span>
-							<strong css={{ color: colors.text }}>{packageLabel}</strong>
+						<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+							<span {...css({ '--color': colors.textMuted })}>Package</span>
+							<strong {...css({ '--color': colors.text })}>
+								{packageLabel}
+							</strong>
 						</div>
 					</div>
 					{view.showBackToSecrets ? (
@@ -490,11 +496,11 @@ export function renderPackageSecretApprovalPage(props: {
 						</Button>
 					) : (
 						<div
-							css={{
-								display: 'flex',
-								gap: spacing.sm,
-								flexWrap: 'wrap',
-							}}
+							{...css({
+								'--display': 'flex',
+								'--gap': spacing.sm,
+								'--flex-wrap': 'wrap',
+							})}
 						>
 							{completed !== 'approve' ? (
 								<Button

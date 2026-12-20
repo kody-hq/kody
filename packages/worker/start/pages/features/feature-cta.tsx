@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { Button } from '../../components/button.tsx'
 import type { ReactNode } from 'react'
 import { BuildWithAgentButton } from '../../components/build-with-agent-button.tsx'

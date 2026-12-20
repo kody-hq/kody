@@ -1,8 +1,8 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { Dialog } from '../components/dialog.tsx'
 import { useCallback, useState, useId } from 'react'
-import type { CSSObject } from '@emotion/react'
+
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import type { AccountPackageSecurityAudit } from '#universal/loader-data.ts'
@@ -11,7 +11,6 @@ import {
 	PackageSecurityAuditReport,
 	PackageSecurityAuditVerdictBadge,
 } from '../components/package-security-audit-report.tsx'
-import { hoverMq } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
 	radius,
@@ -60,13 +59,13 @@ export function PackageSecurityAuditField({
 			data-testid="package-security-audit"
 			data-audit-status={audit.status}
 			aria-labelledby="package-security-audit-heading"
-			css={fieldCss}
+			{...css(fieldCss)}
 		>
-			<h2 id="package-security-audit-heading" css={fieldLabelCss}>
+			<h2 id="package-security-audit-heading" {...css(fieldLabelCss)}>
 				Security audit
 			</h2>
 			{audit.status === 'unpublished' ? (
-				<p css={fieldValueCss}>
+				<p {...css(fieldValueCss)}>
 					No security audit performed. Publish this package to audit it.
 				</p>
 			) : audit.status === 'not_audited' ? (
@@ -75,20 +74,20 @@ export function PackageSecurityAuditField({
 					type="button"
 					data-testid="package-security-audit-open"
 					aria-haspopup="dialog"
-					css={linkButtonCss}
+					className={linkButtonClass}
 					onClick={openDialog}
 				>
 					No security audit performed
 				</button>
 			) : (
-				<p css={auditedRowCss}>
+				<p className={auditedRowClass}>
 					<PackageSecurityAuditVerdictBadge verdict={audit.verdict} />
 					<a
 						ref={openFromHash}
 						href={`#${packageSecurityAuditAnchor}`}
 						data-testid="package-security-audit-open"
 						aria-haspopup="dialog"
-						css={linkButtonCss}
+						className={linkButtonClass}
 						onClick={(event) => {
 							event.preventDefault()
 							openDialog()
@@ -99,12 +98,15 @@ export function PackageSecurityAuditField({
 				</p>
 			)}
 			{hasPausedPublish && audit.status !== 'unpublished' ? (
-				<p data-testid="package-security-audit-paused-note" css={fieldNoteCss}>
+				<p
+					data-testid="package-security-audit-paused-note"
+					className={fieldNoteClass}
+				>
 					Covers the published version only, not the paused publish waiting
 					above. Audit that one after it publishes.
 				</p>
 			) : null}
-			<p css={fieldNoteCss}>
+			<p className={fieldNoteClass}>
 				{audit.status === 'audited'
 					? 'Informational only. It covers this published version; a new publish or capability change needs a new audit.'
 					: 'Informational only. Have your agent review this version before you approve. It never approves anything for you.'}
@@ -123,24 +125,24 @@ export function PackageSecurityAuditField({
 					dismissOnOutsideClick
 					onClose={closeDialog}
 				>
-					<div css={dialogBodyCss}>
+					<div {...css(dialogBodyCss)}>
 						{audit.status === 'not_audited' ? (
 							<>
-								<h3 id={dialogTitleId} css={dialogTitleCss}>
+								<h3 id={dialogTitleId} className={dialogTitleClass}>
 									Ask your agent for a security audit
 								</h3>
-								<p css={dialogTextCss}>
+								<p className={dialogTextClass}>
 									Copy this prompt into your agent. It reviews this exact
 									version of {packageName} and records the result here. The
 									audit is informational; you still approve yourself.
 								</p>
 								<pre
 									data-testid="package-security-audit-prompt"
-									css={promptCss}
+									className={promptClass}
 								>
 									{audit.prompt}
 								</pre>
-								<div css={dialogActionsCss}>
+								<div className={dialogActionsClass}>
 									<CopyTextButton
 										value={audit.prompt}
 										idleLabel="Copy prompt"
@@ -160,12 +162,12 @@ export function PackageSecurityAuditField({
 							</>
 						) : (
 							<>
-								<h3 id={dialogTitleId} css={dialogTitleCss}>
+								<h3 id={dialogTitleId} className={dialogTitleClass}>
 									Security audit
 								</h3>
-								<p css={auditedRowCss}>
+								<p className={auditedRowClass}>
 									<PackageSecurityAuditVerdictBadge verdict={audit.verdict} />
-									<span css={dialogTextCss}>
+									<span className={dialogTextClass}>
 										{auditedLabel(audit)}
 										{audit.recordedBy
 											? ` · recorded by ${audit.recordedBy}`
@@ -174,17 +176,17 @@ export function PackageSecurityAuditField({
 								</p>
 								<p
 									data-testid="package-security-audit-summary"
-									css={summaryCss}
+									{...css(summaryCss)}
 								>
 									{audit.summary}
 								</p>
 								<PackageSecurityAuditReport audit={audit} detail />
 								{audit.reauditPrompt ? (
 									<details data-testid="package-security-audit-reaudit">
-										<summary css={linkButtonCss}>
+										<summary className={linkButtonClass}>
 											Re-audit for the full rubric
 										</summary>
-										<pre css={promptCss}>{audit.reauditPrompt}</pre>
+										<pre className={promptClass}>{audit.reauditPrompt}</pre>
 										<CopyTextButton
 											value={audit.reauditPrompt}
 											idleLabel="Copy prompt"
@@ -194,7 +196,7 @@ export function PackageSecurityAuditField({
 										/>
 									</details>
 								) : null}
-								<div css={dialogActionsCss}>
+								<div className={dialogActionsClass}>
 									<Button
 										type="button"
 										data-testid="package-security-audit-close"
@@ -213,115 +215,110 @@ export function PackageSecurityAuditField({
 	)
 }
 
-const fieldCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	padding: spacing.md,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	minWidth: 0,
+const fieldCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--padding': spacing.md,
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.border}`,
+	'--background-color': colors.surface,
+	'--min-width': '0',
 }
 
-const fieldLabelCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.textMuted,
-	letterSpacing: '0.01em',
+const fieldLabelCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-size': typography.fontSize.sm,
+	'--font-weight': typography.fontWeight.semibold,
+	'--color': colors.textMuted,
+	'--letter-spacing': '0.01em',
 }
 
-const fieldValueCss: CSSObject = {
-	margin: 0,
-	color: colors.text,
-	fontSize: typography.fontSize.base,
+const fieldValueCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.text,
+	'--font-size': typography.fontSize.base,
 }
 
-const fieldNoteCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
+const [fieldNoteClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
+
+const [linkButtonClass] = css.compose({
+	'--appearance': 'none',
+	'--justify-self': 'start',
+	'--padding': 0,
+	'--border': 'none',
+	'--background': 'none',
+	'--font-size': 'var(--size_base)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--color': 'var(--color_primary-text)',
+	'--text-align': 'start',
+	'--text-decoration': 'underline',
+	'--text-underline-offset': '0.2em',
+	'--cursor': 'pointer',
+	'--overflow-wrap': 'anywhere',
+	'--fine-pointer_hover_color': 'var(--color_primary-hover)',
+	'--focus-visible_outline': '2px solid var(--color_primary)',
+	'--focus-visible_outline-offset': '2px',
+	'--focus-visible_border-radius': 'var(--radius_sm)',
+})()
+
+const [auditedRowClass] = css.compose({
+	'--margin': 0,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--min-width': '0',
+})()
+
+const dialogBodyCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.md,
+	'--padding': spacing.lg,
+	'--min-width': '0',
 }
 
-const linkButtonCss: CSSObject = {
-	appearance: 'none' as const,
-	justifySelf: 'start',
-	padding: 0,
-	border: 'none',
-	background: 'none',
-	font: 'inherit',
-	fontSize: typography.fontSize.base,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.primaryText,
-	textAlign: 'start' as const,
-	textDecoration: 'underline',
-	textUnderlineOffset: '0.2em',
-	cursor: 'pointer',
-	overflowWrap: 'anywhere' as const,
-	[hoverMq]: {
-		'&:hover': { color: colors.primaryHover },
-	},
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-		borderRadius: radius.sm,
-	},
+const [dialogTitleClass] = css.compose({
+	'--margin': 0,
+	'--font-size': '1.2rem',
+	'--font-weight': 720,
+	'--letter-spacing': '-0.014em',
+	'--line-height': 1.2,
+})()
+
+const [dialogTextClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+})()
+
+const [promptClass] = css.compose({
+	'--margin': 0,
+	'--max-height': 'min(22rem, 45vh)',
+	'--overflow': 'auto',
+	'--padding': 'var(--space_md)',
+	'--border-radius': 'var(--radius_md)',
+	'--border': '1px solid var(--color_border)',
+	'--background-color': 'var(--color_background)',
+	'--font-family': 'var(--font_mono)',
+	'--font-size': 'var(--size_sm)',
+	'--line-height': 1.5,
+	'--white-space': 'pre-wrap',
+	'--overflow-wrap': 'anywhere',
+})()
+
+const summaryCss: TokenamiProperties = {
+	'--margin': 0,
+	'--white-space': 'pre-wrap',
+	'--overflow-wrap': 'anywhere',
+	'--line-height': 1.55,
 }
 
-const auditedRowCss: CSSObject = {
-	margin: 0,
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	gap: spacing.sm,
-	minWidth: 0,
-}
-
-const dialogBodyCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
-	padding: spacing.lg,
-	minWidth: 0,
-}
-
-const dialogTitleCss: CSSObject = {
-	margin: 0,
-	fontSize: '1.2rem',
-	fontWeight: 720,
-	letterSpacing: '-0.014em',
-	lineHeight: 1.2,
-}
-
-const dialogTextCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-}
-
-const promptCss: CSSObject = {
-	margin: 0,
-	maxHeight: 'min(22rem, 45vh)',
-	overflow: 'auto',
-	padding: spacing.md,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.background,
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.sm,
-	lineHeight: 1.5,
-	whiteSpace: 'pre-wrap' as const,
-	overflowWrap: 'anywhere' as const,
-}
-
-const summaryCss: CSSObject = {
-	margin: 0,
-	whiteSpace: 'pre-wrap' as const,
-	overflowWrap: 'anywhere' as const,
-	lineHeight: 1.55,
-}
-
-const dialogActionsCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-	alignItems: 'center',
-}
+const [dialogActionsClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_sm)',
+	'--align-items': 'center',
+})()

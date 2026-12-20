@@ -1,4 +1,5 @@
-/** @jsxImportSource @emotion/react */
+import { compactCorners } from './control-corners.ts'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { useState } from 'react'
 import { useQueries } from '@tanstack/react-query'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
@@ -9,8 +10,6 @@ import { Badge } from './badge.tsx'
 import { Button } from './button.tsx'
 import { TextLink } from './text-link.tsx'
 import { SiteLink } from './site-link.tsx'
-/** @jsxRuntime automatic */
-import type { CSSObject } from '@emotion/react'
 
 import {
 	communityActivityVerb,
@@ -43,19 +42,8 @@ import {
 } from '#universal/profile-search.ts'
 import { routes } from '#universal/routes.ts'
 import { UserAvatar } from './user-avatar.tsx'
-import {
-	colors,
-	radius,
-	spacing,
-	transitions,
-	typography,
-} from '#universal/styles/tokens.ts'
-import {
-	cardCss,
-	descriptionCss,
-	hoverMq,
-	getSquircleCss,
-} from '#universal/styles/style-primitives.ts'
+import { spacing } from '#universal/styles/tokens.ts'
+import { cardCss, descriptionCss } from '#universal/styles/style-primitives.ts'
 
 export type ProfileContentProps = {
 	basePath?: string
@@ -114,9 +102,9 @@ function renderProfileFilterNav<Filter extends string>(input: {
 		<nav
 			aria-label={input.ariaLabel}
 			data-testid={input.testId}
-			css={filterNavCss}
+			className={filterNavClass}
 		>
-			<span aria-hidden="true" css={filterNavLabelCss}>
+			<span aria-hidden="true" className={filterNavLabelClass}>
 				{input.label}
 			</span>
 			{input.choices.map((choice) => (
@@ -127,7 +115,7 @@ function renderProfileFilterNav<Filter extends string>(input: {
 					aria-current={input.selected === choice.value ? 'page' : undefined}
 					title={choice.title}
 					resetScroll={false}
-					css={filterLinkCss}
+					{...css(filterLinkCss)}
 				>
 					{choice.label}
 				</SiteLink>
@@ -170,10 +158,10 @@ function renderProfilePackageFilters(input: {
 		<details
 			data-testid="profile-package-filters"
 			open={input.filtersActive ? true : undefined}
-			css={filterDetailsCss}
+			{...css(filterDetailsCss)}
 		>
-			<summary css={filterSummaryCss}>Filters</summary>
-			<div css={filterToolbarCss}>
+			<summary className={filterSummaryClass}>Filters</summary>
+			<div className={filterToolbarClass}>
 				{isSelf
 					? renderProfileFilterNav<ProfilePackageVisibilityFilter>({
 							label: 'Visibility',
@@ -328,7 +316,10 @@ function renderProfilePackageSignifiers(pkg: PublicProfilePackageItem) {
 		{ name: 'globe', title: 'Has an app', show: pkg.hasApp },
 	]
 	return (
-		<span data-testid="profile-package-signifiers" css={packageSignifiersCss}>
+		<span
+			data-testid="profile-package-signifiers"
+			className={packageSignifiersClass}
+		>
 			{signifiers
 				.filter((signifier) => signifier.show)
 				.map((signifier) => (
@@ -336,7 +327,7 @@ function renderProfilePackageSignifiers(pkg: PublicProfilePackageItem) {
 						key={signifier.name}
 						title={signifier.title}
 						data-signifier={signifier.name}
-						css={packageSignifierCss}
+						className={packageSignifierClass}
 					>
 						{renderIcon(signifier.name, {
 							size: '0.95em',
@@ -418,8 +409,8 @@ export function ProfileContent(props: ProfileContentProps) {
 		isSelf || packages.length > 0 || Boolean(query) || toolbarActive
 
 	return (
-		<div data-testid="profile-frame" css={profileFrameCss}>
-			<section css={sectionCss} data-testid="profile-packages">
+		<div data-testid="profile-frame" {...css(profileFrameCss)}>
+			<section {...css(sectionCss)} data-testid="profile-packages">
 				{showFilters
 					? renderProfilePackageFilters({
 							username: profile.username,
@@ -430,7 +421,7 @@ export function ProfileContent(props: ProfileContentProps) {
 						})
 					: null}
 				{visiblePackages.length === 0 ? (
-					<p css={emptyCss} data-testid="profile-packages-empty">
+					<p className={emptyClass} data-testid="profile-packages-empty">
 						{renderProfilePackagesEmptyCopy({
 							query,
 							filtersActive,
@@ -439,7 +430,7 @@ export function ProfileContent(props: ProfileContentProps) {
 						})}
 					</p>
 				) : (
-					<ul css={packageListCss}>
+					<ul className={packageListClass}>
 						{shownPackages.map((pkg) => {
 							const openMergeRequestCount = pkg.hasPackage
 								? (props.openMergeRequestCounts?.get(pkg.kodyId) ?? 0)
@@ -459,28 +450,31 @@ export function ProfileContent(props: ProfileContentProps) {
 									})
 								: null
 							return (
-								<li key={pkg.kodyId} css={packageCardCss}>
-									<div css={packageHeadingCss}>
+								<li key={pkg.kodyId} {...packageCardProps}>
+									<div className={packageHeadingClass}>
 										<IdentityIconMark
 											name={pkg.name}
 											iconUrl={pkg.iconUrl}
 											size="card"
 											testId="profile-package-icon"
 										/>
-										<div css={packageTitleGroupCss}>
+										<div className={packageTitleGroupClass}>
 											{listingHref ? (
 												<SiteLink
 													href={listingHref}
 													title="fork"
 													aria-label="fork"
-													css={forkButtonCss}
+													className={forkButtonClass}
 												>
 													{renderIcon('git-fork', { size: '16px' })}
 												</SiteLink>
 											) : null}
-											<h3 css={packageNameCss} title={pkg.name}>
+											<h3 className={packageNameClass} title={pkg.name}>
 												{packageHref ? (
-													<SiteLink href={packageHref} css={packageNameLinkCss}>
+													<SiteLink
+														href={packageHref}
+														className={packageNameLinkClass}
+													>
 														{renderCommunityListingName(pkg.name)}
 													</SiteLink>
 												) : (
@@ -507,18 +501,18 @@ export function ProfileContent(props: ProfileContentProps) {
 										</div>
 									) : null}
 									{pkg.description ? (
-										<p css={descriptionCss}>{pkg.description}</p>
+										<p {...css(descriptionCss)}>{pkg.description}</p>
 									) : null}
 									{pkg.tags.length > 0 ? (
-										<ul css={tagListCss}>
+										<ul className={tagListClass}>
 											{pkg.tags.map((tag) => (
-												<li key={tag} css={tagPillCss}>
+												<li key={tag} className={tagPillClass}>
 													{tag}
 												</li>
 											))}
 										</ul>
 									) : null}
-									<p css={mutedCss}>
+									<p className={mutedClass}>
 										{renderProfilePackageDates(pkg, { isSelf })}
 									</p>
 								</li>
@@ -527,8 +521,8 @@ export function ProfileContent(props: ProfileContentProps) {
 					</ul>
 				)}
 				{hiddenPackageCount > 0 || showAllPackages ? (
-					<div css={packageMoreCss}>
-						<p css={mutedCss} data-testid="profile-packages-count">
+					<div className={packageMoreClass}>
+						<p className={mutedClass} data-testid="profile-packages-count">
 							Showing {shownPackages.length} of {visiblePackages.length}
 						</p>
 						{visiblePackages.length > profilePackagePageSize ? (
@@ -550,22 +544,22 @@ export function ProfileContent(props: ProfileContentProps) {
 			</section>
 
 			{activity !== null ? (
-				<section css={activitySectionCss} data-testid="profile-activity">
-					<h2 css={sectionTitleCss}>Recent activity</h2>
-					<p css={mutedCss} data-testid="profile-activity-hint">
+				<section {...css(activitySectionCss)} data-testid="profile-activity">
+					<h2 className={sectionTitleClass}>Recent activity</h2>
+					<p className={mutedClass} data-testid="profile-activity-hint">
 						Community publishes and forks. Editing a repository without
 						republishing it does not appear here.
 					</p>
 					{activity.length === 0 ? (
-						<p css={descriptionCss}>No public activity yet.</p>
+						<p {...css(descriptionCss)}>No public activity yet.</p>
 					) : (
-						<ul css={activityListCss}>
+						<ul className={activityListClass}>
 							{activity.map((item) => (
 								<li
 									key={`${item.type}:${item.listingId}:${item.createdAt}`}
-									css={activityItemCss}
+									className={activityItemClass}
 								>
-									<span css={activityActorCss}>
+									<span className={activityActorClass}>
 										<UserAvatar
 											displayName={item.actorDisplayName}
 											avatarUrl={item.actorAvatarUrl}
@@ -587,7 +581,7 @@ export function ProfileContent(props: ProfileContentProps) {
 									</span>
 									<time
 										dateTime={item.createdAt}
-										css={mutedCss}
+										className={mutedClass}
 										title={item.createdAt}
 									>
 										{formatCommunityActivityDate(item.createdAt)}
@@ -602,233 +596,221 @@ export function ProfileContent(props: ProfileContentProps) {
 	)
 }
 
-const activityActorCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-} satisfies CSSObject
+const [activityActorClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+})()
 
 const sectionCss = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr)',
-	gap: spacing.md,
-} satisfies CSSObject
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr)',
+	'--gap': spacing.md,
+} satisfies TokenamiProperties
 
-const filterDetailsCss = {
-	margin: 0,
-} satisfies CSSObject
+const filterDetailsCss = { '--margin': 0 } satisfies TokenamiProperties
 
-const filterSummaryCss = {
-	cursor: 'pointer',
-	color: colors.textMuted,
-	fontSize: '0.8rem',
-	fontWeight: 600,
-	textTransform: 'uppercase' as const,
-	letterSpacing: '0.04em',
-	width: 'fit-content',
-	lineHeight: '1.75rem',
-} satisfies CSSObject
+const [filterSummaryClass] = css.compose({
+	'--cursor': 'pointer',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.8rem',
+	'--font-weight': 600,
+	'--text-transform': 'uppercase',
+	'--letter-spacing': '0.04em',
+	'--width': 'fit-content',
+	'--line-height': '1.75rem',
+})()
 
-const filterToolbarCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	marginTop: spacing.sm,
-} satisfies CSSObject
+const [filterToolbarClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--margin-top': 'var(--space_sm)',
+})()
 
 /* Same bordered-pill grammar as the community category chips, sized down. */
-const filterNavCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	gap: spacing.xs,
-	'& a': {
-		display: 'inline-flex',
-		alignItems: 'center',
-		minHeight: '1.75rem',
-		backgroundColor: colors.surface,
-		border: `1px solid ${colors.border}`,
-		...getSquircleCss('xs'),
-		padding: `0.1rem ${spacing.sm}`,
-	},
-} satisfies CSSObject
+const [filterNavClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': 'var(--space_xs)',
+	'--{&_a}_display': 'inline-flex',
+	'--{&_a}_align-items': 'center',
+	'--{&_a}_min-height': '1.75rem',
+	'--{&_a}_background-color': 'var(--color_surface)',
+	'--{&_a}_border': '1px solid var(--color_border)',
+	'--{&_a}_border-radius': '0.375rem',
+	'--squircle_{&_a}_border-radius': '0.75rem',
+	'--squircle_{&_a}_corner-shape': 'squircle',
+	'--{&_a}_padding': '0.1rem var(--space_sm)',
+})()
 
-const filterNavLabelCss = {
-	color: colors.textMuted,
-	fontSize: '0.7rem',
-	fontWeight: 600,
-	textTransform: 'uppercase' as const,
-	letterSpacing: '0.04em',
-	minWidth: '4.5rem',
-} satisfies CSSObject
+const [filterNavLabelClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.7rem',
+	'--font-weight': 600,
+	'--text-transform': 'uppercase',
+	'--letter-spacing': '0.04em',
+	'--min-width': '4.5rem',
+})()
 
-const filterLinkCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	minHeight: '1.75rem',
-	padding: `0.1rem ${spacing.sm}`,
-	...getSquircleCss('xs'),
-	color: colors.textMuted,
-	fontSize: '0.75rem',
-	fontWeight: 650,
-	lineHeight: 1.2,
-	textDecoration: 'none',
-	'&:hover': {
-		color: colors.text,
-	},
-	'&[aria-current="page"]': {
-		backgroundColor: colors.primarySoft,
-		borderColor: colors.primarySoft,
-		color: colors.primaryText,
-	},
-} satisfies CSSObject
+const [, filterLinkCss] = css.compose({
+	includes: [compactCorners],
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--min-height': '1.75rem',
+	'--padding': '0.1rem var(--space_sm)',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.75rem',
+	'--font-weight': 650,
+	'--line-height': 1.2,
+	'--text-decoration': 'none',
+	'--hover_color': 'var(--color_text)',
+	'--current_background-color': 'var(--color_primary-soft)',
+	'--current_border-color': 'var(--color_primary-soft)',
+	'--current_color': 'var(--color_primary-text)',
+})()
 
 const profileFrameCss = stackCss('xl')
 
 const activitySectionCss = sectionCss
 
-const emptyCss = {
-	margin: 0,
-	color: colors.textMuted,
-	maxWidth: '42ch',
-	textWrap: 'pretty' as const,
-} satisfies CSSObject
+const [emptyClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--max-width': '42ch',
+	'--text-wrap': 'pretty',
+})()
 
-const sectionTitleCss = {
-	margin: 0,
-	fontSize: typography.fontSize.lg,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-} satisfies CSSObject
+const [sectionTitleClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_lg)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--color': 'var(--color_text)',
+})()
 
-const packageListCss = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr)',
-	gap: spacing.md,
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-} satisfies CSSObject
+const [packageListClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr)',
+	'--gap': 'var(--space_md)',
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+})()
 
-const packageCardCss = {
-	...cardCss,
-	gridTemplateColumns: 'minmax(0, 1fr)',
-} satisfies CSSObject
+const packageCardProps = css(cardCss, {
+	'--grid-template-columns': 'minmax(0, 1fr)',
+})
 
-const packageHeadingCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	flexWrap: 'wrap' as const,
-} satisfies CSSObject
+const [packageHeadingClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--flex-wrap': 'wrap',
+})()
 
-const packageTitleGroupCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	minWidth: 0,
-	flex: '1 1 auto',
-} satisfies CSSObject
+const [packageTitleGroupClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--min-width': '0',
+	'--flex': '1 1 auto',
+})()
 
-const packageSignifiersCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	flex: 'none',
-	color: colors.textMuted,
-} satisfies CSSObject
+const [packageSignifiersClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_xs)',
+	'--flex': 'none',
+	'--color': 'var(--color_text-muted)',
+})()
 
-const packageSignifierCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	lineHeight: 0,
-} satisfies CSSObject
+const [packageSignifierClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--line-height': 0,
+})()
 
-const packageNameCss = {
-	margin: 0,
-	fontSize: typography.fontSize.base,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-	minWidth: 0,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap' as const,
-} satisfies CSSObject
+const [packageNameClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_base)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--color': 'var(--color_text)',
+	'--min-width': '0',
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
+	'--white-space': 'nowrap',
+})()
 
-const packageMoreCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: spacing.sm,
-} satisfies CSSObject
+const [packageMoreClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_sm)',
+})()
 
-const packageNameLinkCss = {
-	color: 'inherit',
-	textDecoration: 'none',
-	'&:hover': {
-		color: colors.primaryText,
-	},
-} satisfies CSSObject
+const [packageNameLinkClass] = css.compose({
+	'--color': 'currentColor',
+	'--text-decoration': 'none',
+	'--hover_color': 'var(--color_primary-text)',
+})()
 
-const forkButtonCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	flex: 'none',
-	width: '1.75rem',
-	height: '1.75rem',
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: 'transparent',
-	color: colors.textMuted,
-	textDecoration: 'none',
-	transition: `color ${transitions.fast}, border-color ${transitions.fast}, background-color ${transitions.fast}`,
-	[hoverMq]: {
-		'&:hover': {
-			color: colors.primaryText,
-			borderColor: colors.primaryText,
-			backgroundColor: colors.primarySoftest,
-		},
-	},
-} satisfies CSSObject
+const [forkButtonClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--flex': 'none',
+	'--width': '1.75rem',
+	'--height': '1.75rem',
+	'--border-radius': 'var(--radius_md)',
+	'--border': '1px solid var(--color_border)',
+	'--background-color': 'transparent',
+	'--color': 'var(--color_text-muted)',
+	'--text-decoration': 'none',
+	'--transition':
+		'color var(--transition_fast), border-color var(--transition_fast), background-color var(--transition_fast)',
+	'--fine-pointer_hover_color': 'var(--color_primary-text)',
+	'--fine-pointer_hover_border-color': 'var(--color_primary-text)',
+	'--fine-pointer_hover_background-color': 'var(--color_primary-softest)',
+})()
 
-const tagListCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.xs,
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-} satisfies CSSObject
+const [tagListClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_xs)',
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+})()
 
-const tagPillCss = {
-	padding: `${spacing.xs} ${spacing.sm}`,
-	borderRadius: radius.full,
-	backgroundColor: colors.primarySoftest,
-	color: colors.primaryText,
-	fontSize: typography.fontSize.sm,
-} satisfies CSSObject
+const [tagPillClass] = css.compose({
+	'--padding': 'var(--space_xs) var(--space_sm)',
+	'--border-radius': 'var(--radius_full)',
+	'--background-color': 'var(--color_primary-softest)',
+	'--color': 'var(--color_primary-text)',
+	'--font-size': 'var(--size_sm)',
+})()
 
-const activityListCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-} satisfies CSSObject
+const [activityListClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+})()
 
-const activityItemCss = {
-	display: 'flex',
-	justifyContent: 'space-between',
-	gap: spacing.md,
-	flexWrap: 'wrap' as const,
-	fontSize: typography.fontSize.sm,
-	color: colors.text,
-} satisfies CSSObject
+const [activityItemClass] = css.compose({
+	'--display': 'flex',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_md)',
+	'--flex-wrap': 'wrap',
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text)',
+})()
 
-const mutedCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-} satisfies CSSObject
+const [mutedClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()

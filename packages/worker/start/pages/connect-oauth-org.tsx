@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { isConnectOauthCallbackUrl } from '#universal/oauth-connect.ts'
@@ -73,17 +73,19 @@ export function ConnectOauthOrgTarget(props: {
 }) {
 	const identity = orgIdentity(props.org, props.viewer)
 	return (
-		<div css={targetCss} data-testid="connect-oauth-org-target">
+		<div {...css(targetCss)} data-testid="connect-oauth-org-target">
 			<UserAvatar
 				displayName={identity.avatarName}
 				avatarUrl={identity.avatarUrl}
 				size={28}
 				variant="well"
 			/>
-			<p css={targetTextCss}>
-				<span css={mutedCss}>{props.pinned ? 'Use in' : 'Saving to'}</span>{' '}
-				<strong css={targetNameCss}>{identity.name}</strong>{' '}
-				<span css={mutedCss}>
+			<p {...css(targetTextCss)}>
+				<span className={mutedClass}>
+					{props.pinned ? 'Use in' : 'Saving to'}
+				</span>{' '}
+				<strong {...css(targetNameCss)}>{identity.name}</strong>{' '}
+				<span className={mutedClass}>
 					{props.org.personal
 						? `${identity.handle} · personal workspace`
 						: `${identity.handle} · team workspace`}
@@ -111,11 +113,11 @@ export function ConnectOauthOrgPicker(props: {
 		<form
 			method="get"
 			action={url.pathname}
-			css={cardCss}
+			{...css(cardCss)}
 			data-testid="connect-oauth-org-picker"
 		>
-			<h2 css={cardTitleCss}>Choose an organization</h2>
-			<p css={descriptionCss}>
+			<h2 {...css(cardTitleCss)}>Choose an organization</h2>
+			<p {...css(descriptionCss)}>
 				The OAuth app and connection are saved to this organization. Members
 				only see apps saved in their own organization.
 			</p>
@@ -145,20 +147,22 @@ export function ConnectOauthOrgPicker(props: {
 }
 
 const targetCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	minWidth: 0,
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--min-width': '0',
 }
 
 const targetTextCss = {
-	margin: 0,
-	minWidth: 0,
-	fontSize: typography.fontSize.sm,
-	color: colors.text,
-	overflowWrap: 'anywhere' as const,
+	'--margin': 0,
+	'--min-width': '0',
+	'--font-size': typography.fontSize.sm,
+	'--color': colors.text,
+	'--overflow-wrap': 'anywhere',
 }
 
-const mutedCss = { color: colors.textMuted }
+const [mutedClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+})()
 
-const targetNameCss = { fontWeight: typography.fontWeight.semibold }
+const targetNameCss = { '--font-weight': typography.fontWeight.semibold }

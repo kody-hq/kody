@@ -48,6 +48,8 @@ const usage = `Usage: npm run app-perf -- <command> [options]
             <path> --ready <selector> [--samples <count>]
   budget    Sequential round-trip depth per route against tools/app-perf/round-trip-budget.ts
             --org <slug> [--package <org>/<name>] [--routes <file>]
+  payload   HTML, CSS and JS bytes on a fresh page load in Chromium
+            <path> [<path> ...] [--signed-in] [--out <file>]  use a local production build
   bundle    Gzip size of what every page downloads, and what a route chunk adds
             [--assets dist/client/assets] [--max-entry-kb <n>] [chunk-name-part ...]
 
@@ -746,6 +748,13 @@ export async function main(argv = process.argv.slice(2)) {
 	if (command === 'compare') return compare(rest)
 	if (command === 'nav') return nav(options, rest)
 	if (command === 'reload') return reload(options, rest)
+	if (command === 'payload') {
+		const { runPayload } = await import('./payload.ts')
+		return runPayload(rest, {
+			origin: options.origin,
+			readCookie: () => readCookie(options.cookieFile, options.origin),
+		})
+	}
 	if (command === 'bundle') return bundle(rest)
 	if (command === 'budget') return budget(options, rest)
 	console.log(usage)

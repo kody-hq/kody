@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { loadMcpServerAuthorizePage } from '#start/server/mcp-server-authorize'

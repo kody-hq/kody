@@ -1,11 +1,40 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { publicAsset } from '../public-assets.ts'
 import { businessCloudMotion } from './business-hero-motion.ts'
+
+const [artClass] = css.compose({
+	'--grid-column': '2',
+	'--grid-row': '1 / 3',
+	'--margin': '0 calc(-1 * var(--space_lg)) 0 calc(-1 * var(--space_xl))',
+	'--align-self': 'center',
+	'--position': 'relative',
+	'--max-760_grid-column': '1',
+	'--max-760_grid-row': '3',
+	'--max-760_margin':
+		'calc(-1 * var(--space_md)) auto calc(-1 * var(--space_sm))',
+	'--max-760_width': '100%',
+	'--max-760_max-width': '450px',
+})()
+
+const [stageClass] = css.compose({
+	'--display': 'block',
+	'--width': '100%',
+	'--height': 'auto',
+})()
+
+const [toggleClass, toggleStyle] = css.compose({
+	'--position': 'absolute',
+	'--right': '10px',
+	'--bottom': '0',
+	'--hidden_display': 'none',
+})()
+
 export function BusinessHero() {
 	return (
-		<figure className="hero-art" ref={attachCloudMotion}>
+		<figure className={artClass} ref={attachCloudMotion}>
 			<svg
+				className={stageClass}
 				id="cloud-stage"
 				viewBox="0 0 1536 1024"
 				role="img"
@@ -139,6 +168,8 @@ export function BusinessHero() {
 			<Button
 				size="xs"
 				variant="secondary"
+				className={toggleClass}
+				style={toggleStyle}
 				id="toggle-cloud-motion"
 				type="button"
 				hidden

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from './button.tsx'
 import {
 	useCallback,
@@ -180,48 +180,38 @@ export function WorkspaceExplorerLayout({
 			ref={root}
 			data-explorer-hidden={hidden || undefined}
 			data-explorer-browsing={browsing || undefined}
-			css={{
-				position: 'relative',
+			{...css({
+				'--position': 'relative',
 				'--workspace-panel-gutter': 'clamp(18px, 3vw, 32px)',
-				'&:has(> [data-workspace-media])': {
-					'--workspace-panel-gutter': '12px',
-				},
-				display: 'grid',
-				gridTemplateColumns: `${hidden ? 0 : width}px minmax(0,1fr)`,
-				transition: 'grid-template-columns 240ms cubic-bezier(.22,1,.36,1)',
-				'@media(prefers-reduced-motion:reduce)': { transition: 'none' },
-				'& > [aria-label=Document], & > [data-workspace-background]': {
-					gridColumn: 2,
-				},
-				flex: 1,
-				minHeight: 0,
-				minWidth: 0,
-				overflow: 'hidden',
-				userSelect: dragWidth === null ? undefined : 'none',
-				'& [data-workspace-toolbar]': {
-					position: 'relative',
-					marginInline: 'calc(-1 * var(--workspace-panel-gutter, 0px))',
-					width: 'calc(100% + 2 * var(--workspace-panel-gutter, 0px))',
-					paddingInline: spacing.md,
-					borderBottom: 0,
-					'&::after': {
-						content: '""',
-						position: 'absolute',
-						bottom: 0,
-						left: 0,
-						right: 0,
-						height: 1,
-						background: colors.border,
-						pointerEvents: 'none',
-					},
-				},
-				'@media(max-width:600px)': {
-					gridTemplateColumns: 'minmax(0,1fr)',
-					'& > [aria-label=Document], & > [data-workspace-background]': {
-						gridColumn: 1,
-					},
-				},
-			}}
+				'--{&:has(>[data-workspace-media])}_workspace-panel-gutter': '12px',
+				'--display': 'grid',
+				'--grid-template-columns': `${hidden ? 0 : width}px minmax(0,1fr)`,
+				'--transition': 'grid-template-columns 240ms cubic-bezier(.22,1,.36,1)',
+				'--reduce-motion_transition': 'none',
+				'--{&>[aria-label=Document],&>[data-workspace-background]}_grid-column': 2,
+				'--flex': 1,
+				'--min-height': '0',
+				'--min-width': '0',
+				'--overflow': 'hidden',
+				'--user-select': dragWidth === null ? undefined : 'none',
+				'--{&_[data-workspace-toolbar]}_position': 'relative',
+				'--{&_[data-workspace-toolbar]}_margin-inline':
+					'calc(-1 * var(--_workspace-panel-gutter, 0px))',
+				'--{&_[data-workspace-toolbar]}_width':
+					'calc(100% + 2 * var(--_workspace-panel-gutter, 0px))',
+				'--{&_[data-workspace-toolbar]}_padding-inline': spacing.md,
+				'--{&_[data-workspace-toolbar]}_border-bottom': '0',
+				'--{&_[data-workspace-toolbar]::after}_content': '""',
+				'--{&_[data-workspace-toolbar]::after}_position': 'absolute',
+				'--{&_[data-workspace-toolbar]::after}_bottom': '0',
+				'--{&_[data-workspace-toolbar]::after}_left': '0',
+				'--{&_[data-workspace-toolbar]::after}_right': '0',
+				'--{&_[data-workspace-toolbar]::after}_height': '1px',
+				'--{&_[data-workspace-toolbar]::after}_background': colors.border,
+				'--{&_[data-workspace-toolbar]::after}_pointer-events': 'none',
+				'--max-600_grid-template-columns': 'minmax(0,1fr)',
+				'--max-600_{&>[aria-label=Document],&>[data-workspace-background]}_grid-column': 1,
+			})}
 			onKeyDown={(event) => {
 				if (
 					event.key === 'Escape' &&
@@ -243,14 +233,14 @@ export function WorkspaceExplorerLayout({
 							if (event.pointerType !== 'touch') reveal(true)
 						}}
 						onPointerLeave={dismiss}
-						css={{
-							position: 'absolute',
-							left: 0,
-							top: 0,
-							bottom: 0,
-							width: 8,
-							zIndex: 11,
-						}}
+						{...css({
+							'--position': 'absolute',
+							'--left': '0',
+							'--top': '0',
+							'--bottom': '0',
+							'--width': '8px',
+							'--z-index': 11,
+						})}
 					/>
 				</>
 			)}
@@ -266,56 +256,60 @@ export function WorkspaceExplorerLayout({
 				}}
 				onPointerLeave={dismiss}
 				onBlurCapture={closeOnExit}
-				css={{
-					position: hidden ? 'absolute' : 'relative',
-					width,
-					minWidth: 0,
-					minHeight: 0,
-					background: colors.background,
-					borderInlineEnd: `1px solid ${colors.border}`,
-					zIndex: hidden ? 20 : 1,
-					...(hidden
+				{...css(
+					{
+						'--position': hidden ? 'absolute' : 'relative',
+						'--width': `${width}px`,
+						'--min-width': '0',
+						'--min-height': '0',
+						'--background': colors.background,
+						'--border-inline-end': `1px solid ${colors.border}`,
+						'--z-index': hidden ? 20 : 1,
+					},
+					hidden
 						? {
-								left: 0,
-								top: 0,
-								bottom: 0,
-								width,
-								maxWidth: 'calc(100% - 8px)',
-								borderInlineEnd: `1px solid ${colors.border}`,
-								borderRadius: '0 8px 8px 0',
-								boxShadow: flyout ? '4px 0 16px #0000000d' : '4px 0 16px #0000',
-								'@media (prefers-color-scheme: dark)': {
-									boxShadow: flyout ? '12px 0 36px #0003' : '12px 0 36px #0000',
-								},
-								visibility: !browsing && flyout ? 'visible' : 'hidden',
-								pointerEvents: !browsing && flyout ? 'auto' : 'none',
-								transform: flyout
+								'--left': '0',
+								'--top': '0',
+								'--bottom': '0',
+								'--width': `${width}px`,
+								'--max-width': 'calc(100% - 8px)',
+								'--border-inline-end': `1px solid ${colors.border}`,
+								'--border-radius': '0 8px 8px 0',
+								'--box-shadow': flyout
+									? '4px 0 16px #0000000d'
+									: '4px 0 16px #0000',
+								'--dark_box-shadow': flyout
+									? '12px 0 36px #0003'
+									: '12px 0 36px #0000',
+								'--visibility': !browsing && flyout ? 'visible' : 'hidden',
+								'--pointer-events': !browsing && flyout ? 'auto' : 'none',
+								'--transform': flyout
 									? 'translateX(0)'
 									: 'translateX(calc(-100% - 8px))',
-								transition: `transform 240ms cubic-bezier(.22,1,.36,1), box-shadow 140ms ease, visibility 0s linear ${flyout ? 0 : 240}ms`,
-								'@media(prefers-reduced-motion:reduce)': { transition: 'none' },
+								'--transition': `transform 240ms cubic-bezier(.22,1,.36,1), box-shadow 140ms ease, visibility 0s linear ${flyout ? 0 : 240}ms`,
+								'--reduce-motion_transition': 'none',
 							}
-						: {}),
-					'@media(max-width:600px)': hidden
+						: {},
+					hidden
 						? {}
 						: {
-								width: '100%',
-								borderInlineEnd: 0,
-								borderBottom: `1px solid ${colors.border}`,
-								maxHeight: '40dvh',
+								'--max-600_width': '100%',
+								'--max-600_border-inline-end': '0',
+								'--max-600_border-bottom': `1px solid ${colors.border}`,
+								'--max-600_max-height': '40dvh',
 							},
-				}}
+				)}
 			>
 				<div
-					css={{
-						height: '100%',
-						boxSizing: 'border-box',
-						display: 'flex',
-						flexDirection: 'column',
-						overflow: 'auto',
-						padding: spacing.sm,
-						'& > div:first-of-type': { marginInlineEnd: spacing.lg },
-					}}
+					{...css({
+						'--height': '100%',
+						'--box-sizing': 'border-box',
+						'--display': 'flex',
+						'--flex-direction': 'column',
+						'--overflow': 'auto',
+						'--padding': spacing.sm,
+						'--{&>div:first-of-type}_margin-inline-end': spacing.lg,
+					})}
 				>
 					{sidebar}
 				</div>
@@ -323,7 +317,12 @@ export function WorkspaceExplorerLayout({
 					variant="ghost"
 					size="xs"
 					iconOnly
-					css={{ position: 'absolute', right: 7, top: 10, zIndex: 1 }}
+					{...css({
+						'--position': 'absolute',
+						'--right': '7px',
+						'--top': '10px',
+						'--z-index': 1,
+					})}
 					aria-label={hidden ? 'Keep file explorer open' : 'Hide file explorer'}
 					title={hidden ? 'Keep file explorer open' : 'Hide file explorer'}
 					onClick={() => {
@@ -345,14 +344,14 @@ export function WorkspaceExplorerLayout({
 					reset={() => 232}
 					onDrag={(value) => setDragWidth(value)}
 					onResize={(value) => update({ width: value })}
-					css={{
-						position: 'absolute',
-						right: -3,
-						top: 0,
-						bottom: 0,
-						width: 6,
-						'@media(max-width:600px)': { display: 'none' },
-					}}
+					{...css({
+						'--position': 'absolute',
+						'--right': '-3px',
+						'--top': '0',
+						'--bottom': '0',
+						'--width': '6px',
+						'--max-600_display': 'none',
+					})}
 				/>
 			</aside>
 			{children(
@@ -362,7 +361,7 @@ export function WorkspaceExplorerLayout({
 						variant="ghost"
 						size="xs"
 						iconOnly
-						css={{ flexShrink: 0, background: colors.background }}
+						{...css({ '--flex-shrink': 0, '--background': colors.background })}
 						aria-label="Show file explorer"
 						title="Show file explorer"
 						aria-expanded={flyout}

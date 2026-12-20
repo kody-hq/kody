@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Alert } from '../components/alert.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
@@ -69,51 +69,51 @@ function StarterPreview(props: {
 	const height = size === 'sm' ? 48 : 100
 	const chrome = size === 'sm' ? 6 : 10
 	const dot = {
-		width: size === 'sm' ? 3 : 6,
-		height: size === 'sm' ? 3 : 6,
-		borderRadius: radius.full,
-		backgroundColor: colors.primary,
+		'--width': size === 'sm' ? '3px' : '6px',
+		'--height': size === 'sm' ? '3px' : '6px',
+		'--border-radius': radius.full,
+		'--background-color': colors.primary,
 	} as const
 	return (
 		<div
 			aria-hidden="true"
-			css={{
-				width,
-				height,
-				flex: 'none',
-				borderRadius: radius.sm,
-				border: `1px solid ${colors.border}`,
-				backgroundColor: colors.background,
-				overflow: 'hidden',
-				display: 'grid',
-				gridTemplateRows: 'auto 1fr',
-				boxShadow: `inset 0 0 0 1px ${colors.borderSubtle}`,
-			}}
+			{...css({
+				'--width': `${width}px`,
+				'--height': `${height}px`,
+				'--flex': 'none',
+				'--border-radius': radius.sm,
+				'--border': `1px solid ${colors.border}`,
+				'--background-color': colors.background,
+				'--overflow': 'hidden',
+				'--display': 'grid',
+				'--grid-template-rows': 'auto 1fr',
+				'--box-shadow': `inset 0 0 0 1px ${colors.borderSubtle}`,
+			})}
 		>
 			<div
-				css={{
-					height: chrome,
-					backgroundColor: colors.primarySoft,
-					display: 'flex',
-					alignItems: 'center',
-					gap: size === 'sm' ? 2 : 4,
-					padding: `0 ${size === 'sm' ? 4 : 8}px`,
-				}}
+				{...css({
+					'--height': `${chrome}px`,
+					'--background-color': colors.primarySoft,
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--gap': size === 'sm' ? 0.5 : 1,
+					'--padding-inline': size === 'sm' ? 1 : 2,
+				})}
 			>
-				<span css={dot} />
-				<span css={dot} />
-				<span css={dot} />
+				<span {...css(dot)} />
+				<span {...css(dot)} />
+				<span {...css(dot)} />
 			</div>
 			{props.missing ? (
 				<div
-					css={{
-						display: 'grid',
-						placeItems: 'center',
-						color: colors.danger,
-						fontSize: typography.fontSize.xs,
-						backgroundColor:
+					{...css({
+						'--display': 'grid',
+						'--place-items': 'center',
+						'--color': colors.danger,
+						'--font-size': typography.fontSize.xs,
+						'--background-color':
 							'color-mix(in srgb, var(--color-danger) 8%, var(--color-surface))',
-					}}
+					})}
 				>
 					Missing
 				</div>
@@ -122,16 +122,16 @@ function StarterPreview(props: {
 					src={props.url}
 					alt=""
 					loading="lazy"
-					css={{
-						width: '100%',
-						height: '100%',
-						objectFit: 'cover',
-						objectPosition: 'top',
-						backgroundColor: colors.surface,
-					}}
+					{...css({
+						'--width': '100%',
+						'--height': '100%',
+						'--object-fit': 'cover',
+						'--object-position': 'top',
+						'--background-color': colors.surface,
+					})}
 				/>
 			) : (
-				<div css={{ backgroundColor: colors.surface }} />
+				<div {...css({ '--background-color': colors.surface })} />
 			)}
 		</div>
 	)
@@ -146,18 +146,22 @@ function RankControls(props: {
 }) {
 	return (
 		<div
-			css={{ display: 'inline-flex', alignItems: 'center', gap: spacing.xs }}
+			{...css({
+				'--display': 'inline-flex',
+				'--align-items': 'center',
+				'--gap': spacing.xs,
+			})}
 		>
 			<span
-				css={{
-					fontVariantNumeric: 'tabular-nums',
-					fontWeight: typography.fontWeight.semibold,
-					minWidth: '1.2ch',
-				}}
+				{...css({
+					'--font-variant-numeric': 'tabular-nums',
+					'--font-weight': typography.fontWeight.semibold,
+					'--min-width': '1.2ch',
+				})}
 			>
 				{props.rank}
 			</span>
-			<span css={{ display: 'grid', gap: 1 }}>
+			<span {...css({ '--display': 'grid', '--gap': '1px' })}>
 				<Button
 					type="button"
 					variant="ghost"
@@ -196,43 +200,43 @@ function StatusBadge(props: { status: AdminStarterTemplate['status'] }) {
 function CheckRow(props: { check: AdminStarterTemplateCheck }) {
 	return (
 		<div
-			css={{
-				display: 'grid',
-				gridTemplateColumns: 'auto minmax(0, 1fr)',
-				columnGap: spacing.sm,
-				rowGap: 2,
-				padding: `${spacing.xs} 0`,
-				borderTop: `1px solid ${colors.borderSubtle}`,
-			}}
+			{...css({
+				'--display': 'grid',
+				'--grid-template-columns': 'auto minmax(0, 1fr)',
+				'--column-gap': spacing.sm,
+				'--row-gap': '2px',
+				'--padding': `${spacing.xs} 0`,
+				'--border-top': `1px solid ${colors.borderSubtle}`,
+			})}
 		>
 			<span
-				css={{
-					display: 'inline-flex',
-					alignItems: 'center',
-					gap: spacing.xs,
-					color: props.check.ok ? colors.primaryText : colors.danger,
-					fontWeight: typography.fontWeight.semibold,
-					fontSize: typography.fontSize.sm,
-					paddingTop: 1,
-				}}
+				{...css({
+					'--display': 'inline-flex',
+					'--align-items': 'center',
+					'--gap': spacing.xs,
+					'--color': props.check.ok ? colors.primaryText : colors.danger,
+					'--font-weight': typography.fontWeight.semibold,
+					'--font-size': typography.fontSize.sm,
+					'--padding-top': '1px',
+				})}
 			>
 				{renderIcon(props.check.ok ? 'check' : 'close', { size: '0.95rem' })}
 				<code
-					css={{
-						fontFamily: typography.fontFamilyMono,
-						fontSize: typography.fontSize.xs,
-					}}
+					{...css({
+						'--font-family': typography.fontFamilyMono,
+						'--font-size': typography.fontSize.xs,
+					})}
 				>
 					{props.check.label}
 				</code>
 			</span>
 			<p
-				css={{
-					margin: 0,
-					gridColumn: '2',
-					color: props.check.ok ? colors.textMuted : colors.danger,
-					fontSize: typography.fontSize.sm,
-				}}
+				{...css({
+					'--margin': 0,
+					'--grid-column': '2',
+					'--color': props.check.ok ? colors.textMuted : colors.danger,
+					'--font-size': typography.fontSize.sm,
+				})}
 			>
 				{props.check.detail}
 			</p>
@@ -246,7 +250,7 @@ function ManifestPreview(props: { candidate: AdminStarterTemplateCandidate }) {
 		(check) => check.id === 'preview',
 	)
 	return (
-		<div css={{ display: 'grid', gap: spacing.md }}>
+		<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 			{failed.length === 0 ? (
 				<Alert tone="info">
 					This package is ready to add. Agents will see the name, description,
@@ -260,29 +264,37 @@ function ManifestPreview(props: { candidate: AdminStarterTemplateCandidate }) {
 				</Alert>
 			)}
 			<div
-				css={{
-					display: 'grid',
-					gridTemplateColumns: 'auto minmax(0, 1fr)',
-					gap: spacing.md,
-					alignItems: 'start',
-				}}
+				{...css({
+					'--display': 'grid',
+					'--grid-template-columns': 'auto minmax(0, 1fr)',
+					'--gap': spacing.md,
+					'--align-items': 'start',
+				})}
 			>
 				<StarterPreview
 					url={props.candidate.previewUrl}
 					missing={previewCheck ? !previewCheck.ok : true}
 					size="md"
 				/>
-				<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
-					<h3 css={{ ...cardTitleCss, fontSize: typography.fontSize.base }}>
+				<div
+					{...css({
+						'--display': 'grid',
+						'--gap': spacing.xs,
+						'--min-width': '0',
+					})}
+				>
+					<h3
+						{...css(cardTitleCss, { '--font-size': typography.fontSize.base })}
+					>
 						Validated starter manifest
 					</h3>
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						Read from the kody.starter key in package.json, plus the starter
 						conventions. These fields are not edited here. Fix them in the
 						package, then add it again.
 					</p>
 					{previewCheck ? (
-						<p css={{ ...descriptionCss, margin: 0 }}>
+						<p {...css(descriptionCss, { '--margin': 0 })}>
 							Preview path: {previewCheck.detail}
 						</p>
 					) : null}
@@ -343,16 +355,16 @@ function AddStarterForm(props: {
 		})
 	}
 	return (
-		<form css={recordBodyCss} onSubmit={handleSubmit}>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2 css={cardTitleCss}>Add starter</h2>
-				<p css={descriptionCss}>
+		<form {...css(recordBodyCss)} onSubmit={handleSubmit}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+				<h2 {...css(cardTitleCss)}>Add starter</h2>
+				<p {...css(descriptionCss)}>
 					Pick an existing package from the Kody org. This does not create a
 					package. Kody reads the kody.starter key and checks the starter
 					conventions before you can add it to the list.
 				</p>
 			</div>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 				<Combobox
 					id="starter-package"
 					label="Kody org package"
@@ -370,7 +382,7 @@ function AddStarterForm(props: {
 					}
 					onChange={props.onPick}
 				/>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Search packages in the Kody org. Packages already on this list are
 					omitted.
 				</p>
@@ -379,11 +391,11 @@ function AddStarterForm(props: {
 			{candidate ? <ManifestPreview candidate={candidate} /> : null}
 			{candidate && canAdd ? (
 				<div
-					css={{
-						display: 'grid',
-						gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-						gap: spacing.md,
-					}}
+					{...css({
+						'--display': 'grid',
+						'--grid-template-columns': 'repeat(2, minmax(0, 1fr))',
+						'--gap': spacing.md,
+					})}
 				>
 					<Field
 						label="Rank"
@@ -406,12 +418,12 @@ function AddStarterForm(props: {
 				</div>
 			) : null}
 			<div
-				css={{
-					display: 'flex',
-					flexWrap: 'wrap',
-					gap: spacing.sm,
-					alignItems: 'center',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--flex-wrap': 'wrap',
+					'--gap': spacing.sm,
+					'--align-items': 'center',
+				})}
 			>
 				<Button
 					type="submit"
@@ -425,7 +437,10 @@ function AddStarterForm(props: {
 				</Button>
 				{candidate && !canAdd ? (
 					<span
-						css={{ color: colors.danger, fontSize: typography.fontSize.sm }}
+						{...css({
+							'--color': colors.danger,
+							'--font-size': typography.fontSize.sm,
+						})}
 					>
 						Add is blocked until every check passes.
 					</span>
@@ -454,19 +469,25 @@ function EditStarterForm(props: {
 		})
 	}
 	return (
-		<form css={recordBodyCss} onSubmit={handleSubmit}>
+		<form {...css(recordBodyCss)} onSubmit={handleSubmit}>
 			<div
-				css={{
-					display: 'flex',
-					justifyContent: 'space-between',
-					gap: spacing.md,
-					flexWrap: 'wrap',
-					alignItems: 'flex-start',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--justify-content': 'space-between',
+					'--gap': spacing.md,
+					'--flex-wrap': 'wrap',
+					'--align-items': 'flex-start',
+				})}
 			>
-				<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
-					<h2 css={cardTitleCss}>Edit list settings</h2>
-					<p css={descriptionCss}>
+				<div
+					{...css({
+						'--display': 'grid',
+						'--gap': spacing.xs,
+						'--min-width': '0',
+					})}
+				>
+					<h2 {...css(cardTitleCss)}>Edit list settings</h2>
+					<p {...css(descriptionCss)}>
 						These settings belong to the recommended list, not to the package.
 						To change the name, description, or preview, update the package and
 						publish it.
@@ -475,41 +496,47 @@ function EditStarterForm(props: {
 				<StatusBadge status={props.starter.status} />
 			</div>
 			<div
-				css={{
-					display: 'grid',
-					gridTemplateColumns: 'auto minmax(0, 1fr)',
-					gap: spacing.md,
-					alignItems: 'start',
-				}}
+				{...css({
+					'--display': 'grid',
+					'--grid-template-columns': 'auto minmax(0, 1fr)',
+					'--gap': spacing.md,
+					'--align-items': 'start',
+				})}
 			>
 				<StarterPreview
 					url={props.starter.previewUrl}
 					missing={!props.starter.previewUrl}
 					size="md"
 				/>
-				<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
+				<div
+					{...css({
+						'--display': 'grid',
+						'--gap': spacing.xs,
+						'--min-width': '0',
+					})}
+				>
 					<strong>{props.starter.name}</strong>
 					<code
-						css={{
-							fontFamily: typography.fontFamilyMono,
-							fontSize: typography.fontSize.sm,
-							color: colors.textMuted,
-						}}
+						{...css({
+							'--font-family': typography.fontFamilyMono,
+							'--font-size': typography.fontSize.sm,
+							'--color': colors.textMuted,
+						})}
 					>
 						{props.starter.packageName}
 					</code>
-					<p css={{ margin: 0, color: colors.textMuted }}>
+					<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 						{props.starter.description}
 					</p>
 					<RecordChips items={props.starter.tags} />
 				</div>
 			</div>
 			<div
-				css={{
-					display: 'grid',
-					gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-					gap: spacing.md,
-				}}
+				{...css({
+					'--display': 'grid',
+					'--grid-template-columns': 'repeat(2, minmax(0, 1fr))',
+					'--gap': spacing.md,
+				})}
 			>
 				<Field label="Rank" description="Lower numbers are recommended first.">
 					<Input
@@ -539,12 +566,12 @@ function EditStarterForm(props: {
 				/>
 			</Field>
 			<div
-				css={{
-					display: 'flex',
-					flexWrap: 'wrap',
-					gap: spacing.sm,
-					alignItems: 'center',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--flex-wrap': 'wrap',
+					'--gap': spacing.sm,
+					'--align-items': 'center',
+				})}
 			>
 				<Button type="submit" variant="primary" disabled={props.disabled}>
 					Save changes
@@ -554,17 +581,17 @@ function EditStarterForm(props: {
 				</Button>
 			</div>
 			<div
-				css={{
-					display: 'grid',
-					gap: spacing.sm,
-					paddingTop: spacing.md,
-					borderTop: `1px solid ${colors.borderSubtle}`,
-				}}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.sm,
+					'--padding-top': spacing.md,
+					'--border-top': `1px solid ${colors.borderSubtle}`,
+				})}
 			>
-				<h3 css={{ ...cardTitleCss, fontSize: typography.fontSize.base }}>
+				<h3 {...css(cardTitleCss, { '--font-size': typography.fontSize.base })}>
 					Remove from starters
 				</h3>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Removes this package from the recommended list. The package itself is
 					not deleted.
 				</p>
@@ -589,51 +616,54 @@ function StarterNameCell(props: {
 }) {
 	return (
 		<div
-			css={{
-				display: 'grid',
-				gridTemplateColumns: 'auto minmax(0, 1fr)',
-				gap: spacing.sm,
-				alignItems: 'start',
-				opacity: props.starter.enabled ? 1 : 0.72,
-			}}
+			{...css({
+				'--display': 'grid',
+				'--grid-template-columns': 'auto minmax(0, 1fr)',
+				'--gap': spacing.sm,
+				'--align-items': 'start',
+				'--opacity': props.starter.enabled ? 1 : 0.72,
+			})}
 		>
 			<StarterPreview
 				url={props.starter.previewUrl}
 				missing={!props.starter.previewUrl}
 			/>
-			<div css={{ display: 'grid', gap: 2, minWidth: 0 }}>
+			<div
+				{...css({ '--display': 'grid', '--gap': '2px', '--min-width': '0' })}
+			>
 				<span
-					css={{
-						display: 'flex',
-						flexWrap: 'wrap',
-						gap: spacing.xs,
-						alignItems: 'center',
-					}}
+					{...css({
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.xs,
+						'--align-items': 'center',
+					})}
 				>
-					<span css={{ fontWeight: typography.fontWeight.semibold }}>
+					<span {...css({ '--font-weight': typography.fontWeight.semibold })}>
 						{props.starter.name}
 					</span>
 					{props.moved ? <Badge tone="accent">Moved</Badge> : null}
 				</span>
 				<code
-					css={{
-						fontFamily: typography.fontFamilyMono,
-						fontSize: typography.fontSize.xs,
-						color: colors.textMuted,
-						...recordCellClamp(36),
-					}}
+					{...css(
+						{
+							'--font-family': typography.fontFamilyMono,
+							'--font-size': typography.fontSize.xs,
+							'--color': colors.textMuted,
+						},
+						recordCellClamp(36),
+					)}
 				>
 					{props.starter.packageName}
 				</code>
 				<span
-					css={{
-						color: colors.textMuted,
-						fontSize: typography.fontSize.sm,
-						display: '-webkit-box',
-						WebkitLineClamp: 2,
-						WebkitBoxOrient: 'vertical',
-						overflow: 'hidden',
-					}}
+					data-clamp-lines="2"
+					{...css({
+						'--color': colors.textMuted,
+						'--font-size': typography.fontSize.sm,
+						'--display': '-webkit-box',
+						'--overflow': 'hidden',
+					})}
 				>
 					{props.starter.description}
 				</span>
@@ -650,24 +680,30 @@ function SaveOrderBar(props: {
 }) {
 	return (
 		<div
-			css={{
-				display: 'flex',
-				flexWrap: 'wrap',
-				alignItems: 'center',
-				justifyContent: 'space-between',
-				gap: spacing.md,
-				padding: spacing.md,
-				border: `1px solid ${colors.border}`,
-				borderRadius: radius.md,
-				backgroundColor: colors.primarySoftest,
-				boxShadow: shadows.sm,
-			}}
+			{...css({
+				'--display': 'flex',
+				'--flex-wrap': 'wrap',
+				'--align-items': 'center',
+				'--justify-content': 'space-between',
+				'--gap': spacing.md,
+				'--padding': spacing.md,
+				'--border': `1px solid ${colors.border}`,
+				'--border-radius': radius.md,
+				'--background-color': colors.primarySoftest,
+				'--box-shadow': shadows.sm,
+			})}
 		>
-			<p css={{ margin: 0 }}>
+			<p {...css({ '--margin': 0 })}>
 				Starter order has changed. Save to update what agents are recommended
 				first.
 			</p>
-			<div css={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
+			<div
+				{...css({
+					'--display': 'flex',
+					'--flex-wrap': 'wrap',
+					'--gap': spacing.sm,
+				})}
+			>
 				<Button type="button" variant="secondary" onClick={props.onDiscard}>
 					Discard
 				</Button>
@@ -685,24 +721,18 @@ function SaveOrderBar(props: {
 }
 
 const startersTableCss = {
-	'@container (min-width: 621px)': {
-		'& thead th:nth-child(1), & tbody tr:not([data-record-row]) > td:nth-child(1)':
-			{ width: '4.75rem' },
-		'& thead th:nth-child(3), & tbody tr:not([data-record-row]) > td:nth-child(3)':
-			{ width: '7rem' },
-		'& thead th:nth-child(4), & tbody tr:not([data-record-row]) > td:nth-child(4)':
-			{ width: '7rem' },
-		'& thead th:nth-child(5), & tbody tr:not([data-record-row]) > td:nth-child(5)':
-			{ width: '7.5rem' },
-		'& td[data-primary]': {
-			whiteSpace: 'normal',
-			overflow: 'visible',
-		},
-	},
-	'& td[data-primary] a': {
-		display: 'block',
-		whiteSpace: 'normal',
-	},
+	'--container-wide_{&_thead_th:nth-child(1),&_tbody_tr:not([data-record-row])>td:nth-child(1)}_width':
+		'4.75rem',
+	'--container-wide_{&_thead_th:nth-child(3),&_tbody_tr:not([data-record-row])>td:nth-child(3)}_width':
+		'7rem',
+	'--container-wide_{&_thead_th:nth-child(4),&_tbody_tr:not([data-record-row])>td:nth-child(4)}_width':
+		'7rem',
+	'--container-wide_{&_thead_th:nth-child(5),&_tbody_tr:not([data-record-row])>td:nth-child(5)}_width':
+		'7.5rem',
+	'--container-wide_{&_td[data-primary]}_white-space': 'normal',
+	'--container-wide_{&_td[data-primary]}_overflow': 'visible',
+	'--{&_td[data-primary]_a}_display': 'block',
+	'--{&_td[data-primary]_a}_white-space': 'normal',
 } as const
 
 export function AdminStarterTemplatesPage(props: {
@@ -833,7 +863,9 @@ export function AdminStarterTemplatesPage(props: {
 			/>
 			{feedback?.message ? (
 				<AccountManagementMessage tone={feedback.tone}>
-					<span css={{ whiteSpace: 'pre-line' }}>{feedback.message}</span>
+					<span {...css({ '--white-space': 'pre-line' })}>
+						{feedback.message}
+					</span>
 				</AccountManagementMessage>
 			) : null}
 			{pendingOrder ? (
@@ -850,7 +882,7 @@ export function AdminStarterTemplatesPage(props: {
 					}
 				/>
 			) : null}
-			<div css={startersTableCss}>
+			<div {...css(startersTableCss)}>
 				<RecordTable
 					mode="expand"
 					stackWhenNarrow
@@ -942,7 +974,7 @@ export function AdminStarterTemplatesPage(props: {
 							),
 							status: <StatusBadge status={starter.status} />,
 							updated: (
-								<span css={recordStampCss}>
+								<span {...css(recordStampCss)}>
 									{starter.updatedAt
 										? formatTimestampDate(starter.updatedAt)
 										: ''}

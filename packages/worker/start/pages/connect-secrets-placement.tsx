@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
@@ -23,12 +23,7 @@ import {
 	approvalRejectedHosts,
 	approvalRequestedHosts,
 } from '#client/routes/account-approval-shared.ts'
-import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 import {
 	cardCss,
 	getAccentCalloutCss,
@@ -43,50 +38,53 @@ import {
 	connectSecretsCredentialsHref,
 } from './connect-secrets-org.tsx'
 
-const pageCss: CSSObject = {
-	...stackedPageCss,
-	maxWidth: '32rem',
-	margin: '0 auto',
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '32rem',
+	'--margin': '0 auto',
+})
 
-const headerCss: CSSObject = {
-	...pageHeaderCss,
-	justifyItems: 'center',
-	textAlign: 'center' as const,
-}
+const headerProps = css(pageHeaderCss, {
+	'--justify-items': 'center',
+	'--text-align': 'center',
+})
 
-const sectionCss: CSSObject = { display: 'grid', gap: spacing.xs }
-const labelCss: CSSObject = { color: colors.textMuted }
-const listCss: CSSObject = {
-	margin: 0,
-	paddingLeft: spacing.lg,
-	display: 'grid',
-	gap: spacing.xs,
-}
-const rowCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'baseline',
-	columnGap: spacing.sm,
-	rowGap: spacing.xs,
-}
-const statusCss: CSSObject = {
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
-const summaryCss: CSSObject = {
-	fontFamily: 'monospace',
-	fontSize: typography.fontSize.sm,
-	overflowWrap: 'anywhere',
-}
-const warningCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	padding: spacing.md,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.warning}`,
-	background: `color-mix(in srgb, ${colors.warning} 10%, transparent)`,
-	color: colors.warningText,
+const [sectionClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+})()
+const [labelClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+})()
+const [listClass] = css.compose({
+	'--margin': 0,
+	'--padding-left': 'var(--space_lg)',
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+})()
+const [rowClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'baseline',
+	'--column-gap': 'var(--space_sm)',
+	'--row-gap': 'var(--space_xs)',
+})()
+const [statusClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
+const [summaryClass] = css.compose({
+	'--font-family': 'monospace',
+	'--font-size': 'var(--size_sm)',
+	'--overflow-wrap': 'anywhere',
+})()
+const warningCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--padding': spacing.md,
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.warning}`,
+	'--background': `color-mix(in srgb, ${colors.warning} 10%, transparent)`,
+	'--color': colors.warningText,
 }
 
 type Step = 'approve' | 'reject'
@@ -272,21 +270,25 @@ export function ConnectSecretsPlacementApproval({
 					: 'Open a placement approval link from Kody to allow a credential in the query, URL path, or body.'
 
 	return (
-		<section css={pageCss} data-testid="connect-secrets-placement">
-			<header css={headerCss}>
-				<span css={pageEyebrowCss}>Credential placement</span>
-				<h1 css={{ ...pageTitleCss, overflowWrap: 'anywhere' }}>{title}</h1>
-				<p css={pageDescriptionCss}>{description}</p>
+		<section {...pageProps} data-testid="connect-secrets-placement">
+			<header {...headerProps}>
+				<span {...css(pageEyebrowCss)}>Credential placement</span>
+				<h1 {...css(pageTitleCss, { '--overflow-wrap': 'anywhere' })}>
+					{title}
+				</h1>
+				<p {...css(pageDescriptionCss)}>{description}</p>
 			</header>
 
 			{completed ? null : <ConnectSecretsOrg data={data} href={href} />}
 
 			{message || (error && !data.approvalOtherOrgs?.length) ? (
 				<section
-					css={{ ...cardCss, border: `1px solid ${colors.danger}` }}
+					{...css(cardCss, { '--border': `1px solid ${colors.danger}` })}
 					data-testid="connect-secrets-placement-error"
 				>
-					<p css={{ margin: 0, color: colors.danger }}>{message ?? error}</p>
+					<p {...css({ '--margin': 0, '--color': colors.danger })}>
+						{message ?? error}
+					</p>
 					<ErrorAgentPromptButton
 						prompt={buildHumanApprovalErrorAgentPrompt({
 							activity:
@@ -299,26 +301,26 @@ export function ConnectSecretsPlacementApproval({
 			) : null}
 
 			{view && (credentials.length > 0 || missingNames.length > 0) ? (
-				<section css={cardCss} data-testid="connect-secrets-placement-card">
-					<div css={{ display: 'grid', gap: spacing.md }}>
+				<section {...css(cardCss)} data-testid="connect-secrets-placement-card">
+					<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 						{credentials.length > 0 ? (
-							<div css={sectionCss}>
-								<span css={labelCss}>
+							<div className={sectionClass}>
+								<span className={labelClass}>
 									{credentials.length === 1 ? 'Credential' : 'Credentials'}
 								</span>
-								<ul css={listCss}>
+								<ul className={listClass}>
 									{credentials.map((credential) => (
 										<li key={credential.name}>
-											<div css={rowCss}>
-												<code css={{ overflowWrap: 'anywhere' }}>
+											<div className={rowClass}>
+												<code {...css({ '--overflow-wrap': 'anywhere' })}>
 													{credential.name}
 												</code>
 											</div>
-											<div css={statusCss}>
+											<div className={statusClass}>
 												{credential.pendingParts.length === 0 || done ? (
 													<>
 														Fills{' '}
-														<span css={summaryCss}>
+														<span className={summaryClass}>
 															{formatFillPlacementSummary(
 																done && credential.placementAfter
 																	? credential.placementAfter
@@ -329,11 +331,11 @@ export function ConnectSecretsPlacementApproval({
 												) : (
 													<>
 														Now{' '}
-														<span css={summaryCss}>
+														<span className={summaryClass}>
 															{formatFillPlacementSummary(credential.placement)}
 														</span>
 														{' → after approval '}
-														<span css={summaryCss}>
+														<span className={summaryClass}>
 															{formatFillPlacementSummary(
 																credential.placementAfter,
 															)}
@@ -347,12 +349,12 @@ export function ConnectSecretsPlacementApproval({
 							</div>
 						) : null}
 
-						<div css={sectionCss}>
-							<span css={labelCss}>Request part</span>
-							<ul css={listCss}>
+						<div className={sectionClass}>
+							<span className={labelClass}>Request part</span>
+							<ul className={listClass}>
 								{parts.map((part) => (
 									<li key={part}>
-										<strong css={{ color: colors.text }}>
+										<strong {...css({ '--color': colors.text })}>
 											{formatPlacementApprovalParts([part])}
 										</strong>
 									</li>
@@ -361,20 +363,23 @@ export function ConnectSecretsPlacementApproval({
 						</div>
 
 						{requestedHosts.length > 0 ? (
-							<div css={sectionCss}>
-								<span css={labelCss}>
+							<div className={sectionClass}>
+								<span className={labelClass}>
 									{requestedHosts.length === 1 ? 'Host' : 'Hosts'}
 								</span>
-								<ul css={listCss}>
+								<ul className={listClass}>
 									{requestedHosts.map((host) => (
 										<li key={host}>
-											<div css={rowCss}>
+											<div className={rowClass}>
 												<strong
-													css={{ color: colors.text, overflowWrap: 'anywhere' }}
+													{...css({
+														'--color': colors.text,
+														'--overflow-wrap': 'anywhere',
+													})}
 												>
 													{host}
 												</strong>
-												<span css={statusCss}>
+												<span className={statusClass}>
 													{pendingHosts.includes(host) && !done
 														? 'Will be allowed'
 														: 'Allowed'}
@@ -388,19 +393,23 @@ export function ConnectSecretsPlacementApproval({
 
 						{rejectedHosts.length > 0 ? (
 							<div
-								css={getAccentCalloutCss({ accentColor: colors.danger })}
+								{...css(getAccentCalloutCss({ accentColor: colors.danger }))}
 								data-testid="connect-secrets-placement-rejected-hosts"
 							>
-								<span css={{ color: colors.danger, fontWeight: 600 }}>
+								<span
+									{...css({ '--color': colors.danger, '--font-weight': 600 })}
+								>
 									{rejectedHosts.length === 1
 										? 'This host is not valid'
 										: `${rejectedHosts.length} hosts are not valid`}
 								</span>
-								<ul css={listCss}>
+								<ul className={listClass}>
 									{rejectedHosts.map((entry) => (
 										<li key={entry.host}>
-											<strong css={{ color: colors.text }}>{entry.host}</strong>
-											<span css={{ color: colors.textMuted }}>
+											<strong {...css({ '--color': colors.text })}>
+												{entry.host}
+											</strong>
+											<span {...css({ '--color': colors.textMuted })}>
 												: {entry.message}
 											</span>
 										</li>
@@ -411,22 +420,24 @@ export function ConnectSecretsPlacementApproval({
 
 						{unsavedNames.length > 0 ? (
 							<div
-								css={getAccentCalloutCss({ accentColor: colors.danger })}
+								{...css(getAccentCalloutCss({ accentColor: colors.danger }))}
 								data-testid="connect-secrets-placement-missing"
 							>
-								<span css={{ color: colors.danger, fontWeight: 600 }}>
+								<span
+									{...css({ '--color': colors.danger, '--font-weight': 600 })}
+								>
 									{unsavedNames.length === 1
 										? 'No saved credential with this name'
 										: 'No saved credentials with these names'}
 								</span>
-								<ul css={listCss}>
+								<ul className={listClass}>
 									{unsavedNames.map((name) => (
 										<li key={name}>
 											<code>{name}</code>
 										</li>
 									))}
 								</ul>
-								<span css={{ color: colors.textMuted }}>
+								<span {...css({ '--color': colors.textMuted })}>
 									Save the credential first, then open this link again.
 								</span>
 							</div>
@@ -435,7 +446,7 @@ export function ConnectSecretsPlacementApproval({
 						{canApprove &&
 						(pendingParts.length > 0 || pendingHosts.length > 0) ? (
 							<div
-								css={warningCss}
+								{...css(warningCss)}
 								role="note"
 								data-testid="connect-secrets-placement-warning"
 							>
@@ -451,7 +462,13 @@ export function ConnectSecretsPlacementApproval({
 					</div>
 
 					{canApprove ? (
-						<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
+						<div
+							{...css({
+								'--display': 'flex',
+								'--gap': spacing.sm,
+								'--flex-wrap': 'wrap',
+							})}
+						>
 							<Button
 								type="button"
 								disabled={submitting}

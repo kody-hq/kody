@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { nativeDisclosureCss } from '#universal/styles/style-primitives.ts'
 import {
 	type PackageCollaboratorPermission,
@@ -13,7 +12,6 @@ import {
 } from '#universal/package-collaborators.ts'
 import {
 	colors,
-	mq,
 	radius,
 	spacing,
 	typography,
@@ -74,21 +72,24 @@ export function AdvancedPermissionsField(props: {
 	testId: string
 }) {
 	return (
-		<details css={nativeDisclosureCss} data-testid={props.testId}>
+		<details {...css(nativeDisclosureCss)} data-testid={props.testId}>
 			<summary>Advanced: choose permissions</summary>
-			<fieldset css={advancedFieldsetCss} disabled={props.disabled}>
-				<legend css={mutedCopyCss}>
+			<fieldset {...css(advancedFieldsetCss)} disabled={props.disabled}>
+				<legend {...css(mutedCopyCss)}>
 					Checking any permission replaces the preset. Leave all unchecked to
 					use the preset.
 				</legend>
 				{packageCollaboratorPermissionOptions.map((option) => {
 					const checked = props.value.includes(option.permission)
 					return (
-						<label key={option.permission} css={advancedOptionCss}>
+						<label key={option.permission} className={advancedOptionClass}>
 							<Checkbox
 								checked={checked}
 								value={option.permission}
-								css={{ marginTop: spacing.xs, accentColor: colors.primary }}
+								{...css({
+									'--margin-top': spacing.xs,
+									'--accent-color': colors.primary,
+								})}
 								onChange={() => {
 									props.onChange(
 										checked
@@ -105,9 +106,9 @@ export function AdvancedPermissionsField(props: {
 									)
 								}}
 							/>
-							<span css={{ display: 'grid', gap: '0.1rem' }}>
-								<span css={{ fontWeight: 600 }}>{option.label}</span>
-								<span css={rowDetailCss}>{option.description}</span>
+							<span {...css({ '--display': 'grid', '--gap': '0.1rem' })}>
+								<span {...css({ '--font-weight': 600 })}>{option.label}</span>
+								<span {...css(rowDetailCss)}>{option.description}</span>
 							</span>
 						</label>
 					)
@@ -127,133 +128,121 @@ export function presetOrPermissions(
 		: { preset, permissions: undefined }
 }
 
-const advancedFieldsetCss: CSSObject = {
-	margin: 0,
-	marginTop: spacing.sm,
-	padding: 0,
-	border: 'none',
-	display: 'grid',
-	gap: spacing.sm,
-	minWidth: 0,
+const advancedFieldsetCss: TokenamiProperties = {
+	'--margin': 0,
+	'--margin-top': spacing.sm,
+	'--padding': 0,
+	'--border': 'none',
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--min-width': '0',
 }
 
-const advancedOptionCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.sm,
-	cursor: 'pointer',
+const [advancedOptionClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': 'var(--space_sm)',
+	'--cursor': 'pointer',
+})()
+
+export const mutedCopyCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.textMuted,
 }
 
-export const mutedCopyCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
+export const listCss: TokenamiProperties = {
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.sm,
 }
 
-export const listCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.sm,
+export const rowCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.md,
+	'--min-width': '0',
+	'--padding': `${spacing.md} ${spacing.md}`,
+	'--border-radius': radius.card,
+	'--border': `1.5px solid ${colors.border}`,
+	'--background-color': colors.surface,
+	'--mobile_flex-wrap': 'wrap',
+	'--mobile_align-items': 'flex-start',
 }
 
-export const rowCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
-	minWidth: 0,
-	padding: `${spacing.md} ${spacing.md}`,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	[mq.mobile]: {
-		flexWrap: 'wrap',
-		alignItems: 'flex-start',
-	},
+export const rowTextCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--min-width': '0',
+	'--flex': '1 1 auto',
+	'--mobile_flex': '1 1 0%',
+	'--mobile_max-width': '100%',
 }
 
-export const rowTextCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-	flex: '1 1 auto',
-	[mq.mobile]: {
-		flex: '1 1 0%',
-		maxWidth: '100%',
-	},
+export const rowNameCss: TokenamiProperties = {
+	'--font-weight': 650,
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
+	'--white-space': 'nowrap',
+	'--mobile_white-space': 'normal',
+	'--mobile_overflow-wrap': 'anywhere',
 }
 
-export const rowNameCss: CSSObject = {
-	fontWeight: 650,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap' as const,
-	[mq.mobile]: {
-		whiteSpace: 'normal',
-		overflowWrap: 'anywhere',
-	},
+export const rowDetailCss: TokenamiProperties = {
+	'--font-size': typography.fontSize.sm,
+	'--color': colors.textMuted,
+	'--min-width': '0',
+	'--mobile_overflow-wrap': 'anywhere',
 }
 
-export const rowDetailCss: CSSObject = {
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-	minWidth: 0,
-	[mq.mobile]: {
-		overflowWrap: 'anywhere',
-	},
+export const rowActionsCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
+	'--align-items': 'center',
+	'--flex-shrink': 0,
+	'--mobile_flex': '1 0 100%',
+	'--mobile_max-width': '100%',
+	'--mobile_min-width': '0',
 }
 
-export const rowActionsCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-	alignItems: 'center',
-	flexShrink: 0,
-	[mq.mobile]: {
-		flex: '1 0 100%',
-		maxWidth: '100%',
-		minWidth: 0,
-	},
+export const selectCss: TokenamiProperties = {
+	'--width': 'auto',
+	'--min-width': '8rem',
+	'--padding': `${spacing.sm} ${spacing.sm}`,
+	'--mobile_min-width': 'min(100%, 8rem)',
+	'--mobile_max-width': '100%',
 }
 
-export const selectCss: CSSObject = {
-	width: 'auto',
-	minWidth: '8rem',
-	padding: `${spacing.sm} ${spacing.sm}`,
-	[mq.mobile]: {
-		minWidth: 'min(100%, 8rem)',
-		maxWidth: '100%',
-	},
+export const formCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.lg,
 }
 
-export const formCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.lg,
+export const iconWellCss: TokenamiProperties = {
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--width': '2.75rem',
+	'--height': '2.75rem',
+	'--flex-shrink': 0,
+	'--border-radius': radius.full,
+	'--color': colors.textMuted,
+	'--background-color': colors.background,
 }
 
-export const iconWellCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '2.75rem',
-	height: '2.75rem',
-	flexShrink: 0,
-	borderRadius: radius.full,
-	color: colors.textMuted,
-	backgroundColor: colors.background,
+export const unmappableWarningCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.warningText,
+	'--font-size': '0.875rem',
+	'--line-height': 1.45,
 }
 
-export const unmappableWarningCss: CSSObject = {
-	margin: 0,
-	color: colors.warningText,
-	fontSize: '0.875rem',
-	lineHeight: 1.45,
-}
-
-export const unmappableAllowCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	fontSize: '0.875rem',
-	color: colors.text,
+export const unmappableAllowCss: TokenamiProperties = {
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--font-size': '0.875rem',
+	'--color': colors.text,
 }

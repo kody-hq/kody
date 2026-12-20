@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useMemo } from 'react'
 import { barX, defineChart } from '@tanstack/charts'
 import { decorative } from '@tanstack/charts/mark/decorative'
@@ -25,7 +25,7 @@ export function FunnelChart({
 		<div
 			aria-label={ariaLabel}
 			role="group"
-			css={{ display: 'grid', gap: spacing.sm }}
+			{...css({ '--display': 'grid', '--gap': spacing.sm })}
 		>
 			{steps.map((step) => (
 				<FunnelRow key={step.key} step={step} total={total} />
@@ -67,23 +67,23 @@ function FunnelRow({ step, total }: { step: FunnelStep; total: number }) {
 		[step, total],
 	)
 	return (
-		<div css={{ display: 'grid', gap: spacing.xs }}>
+		<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 			<div
-				css={{
-					display: 'flex',
-					justifyContent: 'space-between',
-					gap: spacing.sm,
-					fontSize: typography.fontSize.sm,
-					color: colors.text,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--justify-content': 'space-between',
+					'--gap': spacing.sm,
+					'--font-size': typography.fontSize.sm,
+					'--color': colors.text,
+				})}
 			>
 				<span>{step.label}</span>
 				<span
-					css={{
-						color: colors.textMuted,
-						whiteSpace: 'nowrap',
-						fontVariantNumeric: 'tabular-nums',
-					}}
+					{...css({
+						'--color': colors.textMuted,
+						'--white-space': 'nowrap',
+						'--font-variant-numeric': 'tabular-nums',
+					})}
 				>
 					{formatIntegerNumber(step.users)} · {formatPercentShare(share)}
 				</span>

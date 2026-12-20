@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Badge } from '../components/badge.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { SiteLink } from '../components/site-link.tsx'
 import { AccountManagementPanel } from './account-management-components.tsx'
 import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
@@ -37,7 +37,7 @@ export function PackageForksRoute({
 	const { shell, forks, total } = payload
 	const hidden = total - forks.length
 	return (
-		<article css={detailArticleCss} data-testid="package-forks">
+		<article {...css(detailArticleCss)} data-testid="package-forks">
 			<PackageRepoHeader {...shell} active="forks" />
 			<PackageRepoTabPanel>
 				<AccountManagementPanel
@@ -50,18 +50,18 @@ export function PackageForksRoute({
 					}
 				>
 					{forks.length === 0 ? (
-						<p css={mutedCopyCss} data-testid="package-forks-empty">
+						<p {...css(mutedCopyCss)} data-testid="package-forks-empty">
 							{shell.isListed
 								? 'No forks you can see yet. Public forks show up here once someone forks this package.'
 								: 'This package is not listed publicly, so it has no forks yet.'}
 						</p>
 					) : (
-						<ul css={listCss} data-testid="package-forks-list">
+						<ul {...css(listCss)} data-testid="package-forks-list">
 							{forks.map(renderFork)}
 						</ul>
 					)}
 					{hidden > 0 ? (
-						<p css={mutedCopyCss} data-testid="package-forks-more">
+						<p {...css(mutedCopyCss)} data-testid="package-forks-more">
 							Showing the newest {forks.length} of {total}.
 						</p>
 					) : null}
@@ -78,17 +78,17 @@ function renderFork(fork: PackageForkView) {
 			key={fork.id}
 			data-testid="package-fork"
 			data-private={fork.isPrivate ? 'true' : undefined}
-			css={rowCss}
+			{...css(rowCss)}
 		>
 			<IdentityIconMark name={fork.name} iconUrl={fork.iconUrl} size="card" />
-			<span css={rowTextCss}>
-				<span css={rowNameCss}>
-					<SiteLink href={fork.href} css={forkNameLinkCss}>
+			<span {...css(rowTextCss)}>
+				<span {...css(rowNameCss)}>
+					<SiteLink href={fork.href} {...css(forkNameLinkCss)}>
 						{fork.name}
 					</SiteLink>
 					{fork.isPrivate ? (
 						<Badge
-							css={{ marginInlineStart: spacing.sm }}
+							{...css({ '--margin-inline-start': spacing.sm })}
 							data-testid="package-fork-private"
 						>
 							{renderIcon('lock', { size: '0.85em' })}
@@ -97,9 +97,9 @@ function renderFork(fork: PackageForkView) {
 					) : null}
 				</span>
 				{fork.description ? (
-					<span css={rowDetailCss}>{fork.description}</span>
+					<span {...css(rowDetailCss)}>{fork.description}</span>
 				) : null}
-				<span css={rowDetailCss}>
+				<span {...css(rowDetailCss)}>
 					{renderIcon('git-fork', { size: '0.9em' })} Forked by {owner} on{' '}
 					{formatCommunityPublishedDate(fork.createdAt)}
 				</span>
@@ -108,12 +108,10 @@ function renderFork(fork: PackageForkView) {
 	)
 }
 
-const forkNameLinkCss: CSSObject = {
-	color: colors.text,
-	textDecoration: 'none',
-	'&:hover': {
-		color: colors.primaryText,
-		textDecoration: 'underline',
-		textUnderlineOffset: '0.18em',
-	},
+const forkNameLinkCss: TokenamiProperties = {
+	'--color': colors.text,
+	'--text-decoration': 'none',
+	'--hover_color': colors.primaryText,
+	'--hover_text-decoration': 'underline',
+	'--hover_text-underline-offset': '0.18em',
 }

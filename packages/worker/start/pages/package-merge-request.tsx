@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Popover } from '@base-ui/react/popover'
 import {
@@ -49,7 +49,7 @@ import type {
 } from '#universal/loader-data.ts'
 import {
 	inlineSpinnerCss,
-	visuallyHiddenCss,
+	visuallyHiddenClass,
 } from '#universal/styles/style-primitives.ts'
 import {
 	PublishChecksPanel,
@@ -104,7 +104,7 @@ export function PackageMergeRequestListRoute(props: {
 		(request) => request.status !== 'open',
 	)
 	return (
-		<article css={detailArticleCss}>
+		<article {...css(detailArticleCss)}>
 			<PackageRepoHeader
 				{...props.data.shell}
 				active="merge-requests"
@@ -114,28 +114,33 @@ export function PackageMergeRequestListRoute(props: {
 				<section
 					aria-labelledby="package-merge-requests"
 					data-testid="package-merge-requests-list"
-					css={listCss}
+					{...css(listCss)}
 				>
 					<header>
-						<h2 id="package-merge-requests" css={sectionHeadingCss}>
+						<h2 id="package-merge-requests" {...css(sectionHeadingCss)}>
 							Merge requests
 						</h2>
-						<p css={mutedTextCss}>
+						<p {...css(mutedTextCss)}>
 							Review changes proposed for {props.data.package.name}.
 						</p>
 					</header>
-					<section aria-labelledby="open-merge-requests" css={openWorkspaceCss}>
-						<h3 id="open-merge-requests" css={sectionHeadingCss}>
+					<section
+						aria-labelledby="open-merge-requests"
+						{...css(openWorkspaceCss)}
+					>
+						<h3 id="open-merge-requests" {...css(sectionHeadingCss)}>
 							Open
 						</h3>
 						{openRequests.length === 0 ? (
 							<div
 								data-testid="package-merge-requests-empty"
-								css={emptyWorkspaceCss}
+								{...css(emptyWorkspaceCss)}
 							>
-								<span css={emptyWorkspaceIconCss}>{renderIcon('check')}</span>
-								<p css={sectionHeadingCss}>You're all caught up!</p>
-								<p css={mutedTextCss}>There are no open merge requests.</p>
+								<span {...css(emptyWorkspaceIconCss)}>
+									{renderIcon('check')}
+								</span>
+								<p {...css(sectionHeadingCss)}>You're all caught up!</p>
+								<p {...css(mutedTextCss)}>There are no open merge requests.</p>
 							</div>
 						) : (
 							openRequests.map((request) => (
@@ -151,8 +156,11 @@ export function PackageMergeRequestListRoute(props: {
 						)}
 					</section>
 					{resolvedRequests.length > 0 ? (
-						<section aria-labelledby="resolved-merge-requests" css={historyCss}>
-							<h3 id="resolved-merge-requests" css={historyHeadingCss}>
+						<section
+							aria-labelledby="resolved-merge-requests"
+							{...css(historyCss)}
+						>
+							<h3 id="resolved-merge-requests" {...css(historyHeadingCss)}>
 								Recently resolved
 							</h3>
 							{resolvedRequests.map((request) => (
@@ -168,8 +176,8 @@ export function PackageMergeRequestListRoute(props: {
 						</section>
 					) : null}
 					{props.data.branchesWithoutRequests.length > 0 ? (
-						<div css={pendingBranchesCss}>
-							<h3 css={sectionHeadingCss}>Branches without a request</h3>
+						<div {...css(pendingBranchesCss)}>
+							<h3 {...css(sectionHeadingCss)}>Branches without a request</h3>
 							{props.data.branchesWithoutRequests.map((branch) => (
 								<PendingBranchRequestForm
 									key={branch.branch}
@@ -189,7 +197,10 @@ export function PackageMergeRequestListRoute(props: {
 							installOrg,
 						)}
 						variant="secondary"
-						css={{ display: 'inline-flex', textDecoration: 'none' }}
+						{...css({
+							'--display': 'inline-flex',
+							'--text-decoration': 'none',
+						})}
 					>
 						Back to package
 					</Button>
@@ -250,7 +261,7 @@ function PendingBranchRequestForm(props: {
 			<summary>
 				<code>{props.branch}</code> at <code>{props.commit.slice(0, 12)}</code>
 			</summary>
-			<form onSubmit={(event) => void open(event)} css={branchFormCss}>
+			<form onSubmit={(event) => void open(event)} {...css(branchFormCss)}>
 				<label htmlFor={`merge-request-title-${props.branch}`}>Title</label>
 				<Input
 					id={`merge-request-title-${props.branch}`}
@@ -321,9 +332,11 @@ function MergeRequestListItem(props: {
 		<article
 			data-testid="package-merge-request-item"
 			data-status={props.request.status}
-			css={props.request.status === 'open' ? requestItemCss : historyItemCss}
+			{...css(
+				props.request.status === 'open' ? requestItemCss : historyItemCss,
+			)}
 		>
-			<div css={requestItemTitleCss}>
+			<div {...css(requestItemTitleCss)}>
 				<SiteLink href={props.href}>{props.request.title}</SiteLink>
 				{merging ? (
 					<Badge
@@ -350,7 +363,7 @@ function MergeRequestListItem(props: {
 					>
 						{checkStatus === 'running' ? (
 							<>
-								<span css={inlineSpinnerCss} aria-hidden="true" />
+								<span aria-hidden="true" {...css(inlineSpinnerCss)} />
 								Checks running
 							</>
 						) : checkStatus === 'passed' ? (
@@ -366,7 +379,7 @@ function MergeRequestListItem(props: {
 					</Badge>
 				) : null}
 			</div>
-			<p css={mutedTextCss}>
+			<p {...css(mutedTextCss)}>
 				Opened by {props.request.requestedByLabel} ·{' '}
 				{mergeRequestDateFormat.format(new Date(props.request.createdAt))}
 			</p>
@@ -535,6 +548,14 @@ export function PackageMergeRequestDetailRoute(props: {
 		}
 	}
 
+	const mergeStatus = merging ? (
+		<Alert>
+			<MergingLabel />
+		</Alert>
+	) : mergeResult?.status === 'merged' ? (
+		<MergeResultNotice result={mergeResult} />
+	) : null
+
 	return (
 		<AccountManagementShell
 			layout="detail"
@@ -543,7 +564,7 @@ export function PackageMergeRequestDetailRoute(props: {
 		>
 			<AccountPageHeader
 				eyebrow={
-					<SiteLink href={listHref} css={backLinkCss}>
+					<SiteLink href={listHref} {...css(backLinkCss)}>
 						{renderIcon('arrow-left')}
 						Back to merge requests
 					</SiteLink>
@@ -552,23 +573,26 @@ export function PackageMergeRequestDetailRoute(props: {
 				description={`Merge request for ${data.package.name}.`}
 				currentHref={currentHref}
 			/>
-			<div data-testid="package-merge-request-detail" css={detailCss}>
+			<div data-testid="package-merge-request-detail" {...css(detailCss)}>
 				{request.kody_migration ? (
 					<Badge data-testid="package-merge-request-kody-migration-badge">
 						Kody migration
 					</Badge>
 				) : null}
 				<MetadataGrid items={detailItems} />
-				<section data-testid="package-merge-request-description" css={panelCss}>
-					<h2 css={sectionHeadingCss}>Description</h2>
+				<section
+					data-testid="package-merge-request-description"
+					{...css(panelCss)}
+				>
+					<h2 {...css(sectionHeadingCss)}>Description</h2>
 					{request.canEditDescription && request.status === 'open' ? (
 						<form
 							onSubmit={(event) => void submitDescription(event)}
-							css={formCss}
+							{...css(formCss)}
 						>
 							<label
 								htmlFor="package-merge-request-description-input"
-								css={visuallyHiddenCss}
+								className={visuallyHiddenClass}
 							>
 								Description
 							</label>
@@ -589,7 +613,7 @@ export function PackageMergeRequestDetailRoute(props: {
 					) : (
 						<p
 							data-testid="package-merge-request-description-text"
-							css={plainTextCss}
+							className={plainTextClass}
 						>
 							{request.description || 'No description provided.'}
 						</p>
@@ -598,20 +622,20 @@ export function PackageMergeRequestDetailRoute(props: {
 				{request.rejectReason ? (
 					<section
 						data-testid="package-merge-request-reject-reason"
-						css={panelCss}
+						{...css(panelCss)}
 					>
-						<h2 css={sectionHeadingCss}>Reason</h2>
-						<p css={plainTextCss}>{request.rejectReason}</p>
+						<h2 {...css(sectionHeadingCss)}>Reason</h2>
+						<p className={plainTextClass}>{request.rejectReason}</p>
 					</section>
 				) : null}
 				<section
 					id={publishChecksId}
 					data-testid={publishChecksId}
-					css={[panelCss, checksRunning && runningChecksCss]}
+					{...css(panelCss, checksRunning && runningChecksCss)}
 				>
-					<h2 css={[sectionHeadingCss, mergingLabelCss]}>
+					<h2 {...css(sectionHeadingCss, mergingLabelCss)}>
 						{checksRunning ? (
-							<span css={inlineSpinnerCss} aria-hidden="true" />
+							<span aria-hidden="true" {...css(inlineSpinnerCss)} />
 						) : null}
 						Publish checks
 					</h2>
@@ -625,15 +649,9 @@ export function PackageMergeRequestDetailRoute(props: {
 				<div
 					role="status"
 					data-testid="package-merge-request-status"
-					css={{ '&:empty': visuallyHiddenCss }}
+					className={mergeStatus ? undefined : visuallyHiddenClass}
 				>
-					{merging ? (
-						<Alert>
-							<MergingLabel />
-						</Alert>
-					) : mergeResult?.status === 'merged' ? (
-						<MergeResultNotice result={mergeResult} />
-					) : null}
+					{mergeStatus}
 				</div>
 				{!merging && mergeResult && mergeResult.status !== 'merged' ? (
 					<MergeResultNotice result={mergeResult} />
@@ -650,9 +668,9 @@ export function PackageMergeRequestDetailRoute(props: {
 				{request.status === 'open' ? (
 					<>
 						{data.viewerCanPublish || data.viewerCanReject ? (
-							<div css={reviewActionsCss}>
+							<div {...reviewActionsProps}>
 								{data.viewerCanPublish ? (
-									<div css={mergeActionCss}>
+									<div {...mergeActionProps}>
 										<Button
 											type="button"
 											data-testid="package-merge-request-merge"
@@ -670,14 +688,17 @@ export function PackageMergeRequestDetailRoute(props: {
 										{checksRunning || checksFailed ? (
 											<p
 												id="package-merge-request-checks-hint"
-												css={checksHintCss}
+												{...css(checksHintCss)}
 											>
 												<SiteLink
 													href={`#${publishChecksId}`}
-													css={checksHintLinkCss}
+													{...checksHintLinkProps}
 												>
 													{checksRunning ? (
-														<span css={inlineSpinnerCss} aria-hidden="true" />
+														<span
+															{...css(inlineSpinnerCss)}
+															aria-hidden="true"
+														/>
 													) : null}
 													{checksRunning
 														? 'Publish checks running...'
@@ -702,11 +723,11 @@ export function PackageMergeRequestDetailRoute(props: {
 						) : null}
 						{data.viewerCanPublish &&
 						(showCredentialApproval || showFinishPublishing) ? (
-							<div css={actionsCss}>
+							<div {...css(actionsCss)}>
 								{showCredentialApproval ? (
 									<section
 										data-testid="package-merge-request-credential-confirm"
-										css={panelCss}
+										{...css(panelCss)}
 									>
 										{credentialApproval ? (
 											<>
@@ -760,7 +781,7 @@ export function PackageMergeRequestDetailRoute(props: {
 				<Button
 					href={listHref}
 					variant="secondary"
-					css={{ display: 'inline-flex', textDecoration: 'none' }}
+					{...css({ '--display': 'inline-flex', '--text-decoration': 'none' })}
 				>
 					Back to merge requests
 				</Button>
@@ -817,17 +838,17 @@ function RejectRequestPopover(props: {
 				<Popover.Positioner
 					align="start"
 					sideOffset={8}
-					css={overlayPositionerCss}
+					{...css(overlayPositionerCss)}
 				>
 					<Popover.Popup
 						data-testid="package-merge-request-reject-popover"
 						finalFocus={trigger}
-						css={rejectPopoverCss}
+						{...css(overlayPopupCss, rejectPopoverCss)}
 					>
-						<Popover.Title css={sectionHeadingCss}>
+						<Popover.Title {...css(sectionHeadingCss)}>
 							Reject merge request?
 						</Popover.Title>
-						<Popover.Description css={mutedTextCss}>
+						<Popover.Description {...css(mutedTextCss)}>
 							Rejecting deletes the branch <code>{props.branch}</code>.
 						</Popover.Description>
 						<Field label="Optional reason">
@@ -850,7 +871,7 @@ function RejectRequestPopover(props: {
 								{error}
 							</Alert>
 						) : null}
-						<div css={rejectPopoverActionsCss}>
+						<div {...rejectPopoverActionsProps}>
 							<Popover.Close
 								render={<Button variant="secondary" />}
 								disabled={props.rejecting}
@@ -878,8 +899,8 @@ function RejectRequestPopover(props: {
 
 function MergingLabel() {
 	return (
-		<span css={mergingLabelCss}>
-			<span css={inlineSpinnerCss} aria-hidden="true" />
+		<span {...css(mergingLabelCss)}>
+			<span aria-hidden="true" {...css(inlineSpinnerCss)} />
 			Merging...
 		</span>
 	)
@@ -937,7 +958,7 @@ function MergeResultNotice(props: { result: MergeResult }) {
 				props.result.status === 'merged' || needsFollowUp ? 'info' : 'error'
 			}
 		>
-			<p css={{ margin: 0 }}>{message}</p>
+			<p {...css({ '--margin': 0 })}>{message}</p>
 			{props.result.status === 'merged' &&
 			props.result.upstream_absorb_warning ? (
 				<Alert tone="error" role="alert">
@@ -961,181 +982,157 @@ function errorMessage(error: unknown, fallback: string) {
 	return error instanceof Error ? error.message : fallback
 }
 
-const listCss = {
-	display: 'grid',
-	gap: spacing.xl,
-}
+const listCss = { '--display': 'grid', '--gap': spacing.xl }
 
 const openWorkspaceCss = {
-	display: 'grid',
-	gap: spacing.md,
-	padding: spacing.lg,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	backgroundColor: colors.primarySoftest,
+	'--display': 'grid',
+	'--gap': spacing.md,
+	'--padding': spacing.lg,
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': radius.md,
+	'--background-color': colors.primarySoftest,
 }
 
 const emptyWorkspaceCss = {
-	display: 'grid',
-	justifyItems: 'center',
-	gap: spacing.xs,
-	paddingBlock: spacing.lg,
-	textAlign: 'center' as const,
+	'--display': 'grid',
+	'--justify-items': 'center',
+	'--gap': spacing.xs,
+	'--padding-block': spacing.lg,
+	'--text-align': 'center',
 }
 
 const emptyWorkspaceIconCss = {
-	display: 'grid',
-	placeItems: 'center',
-	padding: spacing.sm,
-	marginBlockEnd: spacing.xs,
-	borderRadius: radius.full,
-	color: colors.primaryText,
-	backgroundColor: colors.primarySoft,
+	'--display': 'grid',
+	'--place-items': 'center',
+	'--padding': spacing.sm,
+	'--margin-block-end': spacing.xs,
+	'--border-radius': radius.full,
+	'--color': colors.primaryText,
+	'--background-color': colors.primarySoft,
 }
 
-const historyCss = {
-	display: 'grid',
-}
+const historyCss = { '--display': 'grid' }
 
 const historyHeadingCss = {
-	margin: 0,
-	marginBlockEnd: spacing.xs,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.textMuted,
+	'--margin': 0,
+	'--margin-block-end': spacing.xs,
+	'--font-size': typography.fontSize.sm,
+	'--font-weight': typography.fontWeight.semibold,
+	'--color': colors.textMuted,
 }
 
 const historyItemCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	padding: `${spacing.xs} ${spacing.sm}`,
-	borderBlockStart: `1px solid ${colors.border}`,
-	fontSize: typography.fontSize.sm,
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--padding': `${spacing.xs} ${spacing.sm}`,
+	'--border-block-start': `1px solid ${colors.border}`,
+	'--font-size': typography.fontSize.sm,
 }
 
-const pendingBranchesCss = {
-	display: 'grid',
-	gap: spacing.xs,
-}
+const pendingBranchesCss = { '--display': 'grid', '--gap': spacing.xs }
 
 const branchFormCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	padding: spacing.sm,
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--padding': spacing.sm,
 }
 
-const detailCss = {
-	display: 'grid',
-	gap: spacing.md,
-}
+const detailCss = { '--display': 'grid', '--gap': spacing.md }
 
 const panelCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	padding: spacing.sm,
-	border: `1px solid ${colors.border}`,
-	borderRadius: '0.55rem',
-	backgroundColor: colors.surface,
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--padding': spacing.sm,
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': '0.55rem',
+	'--background-color': colors.surface,
 }
 
 const runningChecksCss = {
-	borderColor: colors.primary,
-	backgroundColor: colors.primarySoft,
+	'--border-color': colors.primary,
+	'--background-color': colors.primarySoft,
 }
 
-const formCss = {
-	display: 'grid',
-	gap: spacing.xs,
-}
+const formCss = { '--display': 'grid', '--gap': spacing.xs }
 
-const plainTextCss = {
-	margin: 0,
-	color: colors.text,
-	whiteSpace: 'pre-wrap' as const,
-}
+const [plainTextClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text)',
+	'--white-space': 'pre-wrap',
+})()
 
 const actionsCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.xs,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.xs,
 }
 
-const reviewActionsCss = {
-	...actionsCss,
-	alignItems: 'flex-end',
-	gap: spacing.lg,
-}
+const reviewActionsProps = css(actionsCss, {
+	'--align-items': 'flex-end',
+	'--gap': spacing.lg,
+})
 
-const mergeActionCss = {
-	...actionsCss,
-	alignItems: 'center',
-}
+const mergeActionProps = css(actionsCss, { '--align-items': 'center' })
 
 const checksHintCss = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
+	'--margin': 0,
+	'--font-size': typography.fontSize.sm,
+	'--color': colors.textMuted,
 }
 
 const rejectPopoverCss = {
-	...overlayPopupCss,
-	display: 'grid',
-	gap: spacing.sm,
-	padding: spacing.md,
-	width: '22rem',
-	maxHeight: 'var(--available-height)',
-	overflowWrap: 'anywhere' as const,
-	fontSize: typography.fontSize.sm,
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--padding': spacing.md,
+	'--width': '22rem',
+	'--max-height': 'var(--available-height)',
+	'--overflow-wrap': 'anywhere',
+	'--font-size': typography.fontSize.sm,
 }
 
-const rejectPopoverActionsCss = {
-	...actionsCss,
-	justifyContent: 'flex-end',
-}
+const rejectPopoverActionsProps = css(actionsCss, {
+	'--justify-content': 'flex-end',
+})
 
 const mergingLabelCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': spacing.xs,
 }
 
-const checksHintLinkCss = {
-	...mergingLabelCss,
-	color: colors.primaryText,
-}
+const checksHintLinkProps = css(mergingLabelCss, {
+	'--color': colors.primaryText,
+})
 
 const backLinkCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifySelf: 'start',
-	gap: spacing.xs,
-	fontSize: typography.fontSize.sm,
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-self': 'start',
+	'--gap': spacing.xs,
+	'--font-size': typography.fontSize.sm,
 }
 
 const sectionHeadingCss = {
-	margin: 0,
-	fontSize: typography.fontSize.base,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
+	'--margin': 0,
+	'--font-size': typography.fontSize.base,
+	'--font-weight': typography.fontWeight.semibold,
+	'--color': colors.text,
 }
 
-const mutedTextCss = {
-	margin: 0,
-	color: colors.textMuted,
-}
+const mutedTextCss = { '--margin': 0, '--color': colors.textMuted }
 
 const requestItemCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	padding: spacing.sm,
-	border: `1px solid ${colors.border}`,
-	borderRadius: '0.55rem',
-	backgroundColor: colors.surface,
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--padding': spacing.sm,
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': '0.55rem',
+	'--background-color': colors.surface,
 }
 
 const requestItemTitleCss = {
-	display: 'flex',
-	alignItems: 'center',
-	flexWrap: 'wrap' as const,
-	gap: spacing.xs,
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.xs,
 }

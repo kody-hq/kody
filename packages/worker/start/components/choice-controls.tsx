@@ -1,8 +1,10 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useCallback, type ComponentProps, type Ref } from 'react'
 import { useFieldControl } from './field.tsx'
-import { colors, radius } from '#universal/styles/tokens.ts'
 import { choiceControlCss } from '#universal/styles/style-primitives.ts'
+
+const choiceControl = css(choiceControlCss)
+const choiceCss = css.compose({ includes: [choiceControl] })
 
 export type CheckboxProps = Omit<
 	ComponentProps<'input'>,
@@ -20,14 +22,16 @@ export function Checkbox({ checked, ref, ...props }: CheckboxProps) {
 		[checked],
 	)
 	const fieldProps = useFieldControl(props)
+	const [className, style] = choiceCss(props)
 	return (
 		<input
 			ref={mergeRefs(syncIndeterminate, ref)}
 			type="checkbox"
-			css={choiceControlCss}
 			checked={checked === undefined ? undefined : checked === true}
 			{...props}
 			{...fieldProps}
+			className={className}
+			style={style}
 		/>
 	)
 }
@@ -36,8 +40,15 @@ export type RadioProps = Omit<ComponentProps<'input'>, 'type'>
 
 export function Radio(props: RadioProps) {
 	const fieldProps = useFieldControl(props)
+	const [className, style] = choiceCss(props)
 	return (
-		<input type="radio" css={choiceControlCss} {...props} {...fieldProps} />
+		<input
+			type="radio"
+			{...props}
+			{...fieldProps}
+			className={className}
+			style={style}
+		/>
 	)
 }
 
@@ -65,19 +76,21 @@ export function Switch({
 	...props
 }: SwitchProps) {
 	const fieldProps = useFieldControl(props)
+	const [className, style] = switchCss({ checked }, props)
 	return (
 		// oxlint-disable-next-line kody-custom/prefer-shared-button -- switch primitive owns its element and track style
 		<button
 			type="button"
 			role={checked === 'mixed' ? 'checkbox' : 'switch'}
 			aria-checked={checked}
-			css={switchCss}
 			onClick={(event) => {
 				onClick?.(event)
 				if (!event.defaultPrevented) onCheckedChange(checked !== true)
 			}}
 			{...props}
 			{...fieldProps}
+			className={className}
+			style={style}
 		/>
 	)
 }
@@ -91,52 +104,47 @@ function mergeRefs<T>(...refs: Array<Ref<T> | undefined>) {
 	}
 }
 
-const switchCss = {
-	appearance: 'none' as const,
-	flex: 'none',
-	width: '2.75rem',
-	height: '1.55rem',
-	padding: 0,
+const switchCss = css.compose({
+	'--appearance': 'none',
+	'--flex': 'none',
+	'--width': '2.75rem',
+	'--height': '1.55rem',
+	'--padding': 0,
 	// oxlint-disable-next-line kody-custom/no-raw-button-style -- a switch track is a pill by convention, not a button shape
-	borderRadius: radius.full,
-	border: `1px solid ${colors.border}`,
-	background: colors.surface,
-	position: 'relative' as const,
-	cursor: 'pointer',
-	transition: 'background-color 120ms ease, border-color 120ms ease',
-	'&::after': {
-		content: '""',
-		position: 'absolute' as const,
-		top: '0.15rem',
-		left: '0.15rem',
-		width: '1.15rem',
-		height: '1.15rem',
-		borderRadius: radius.full,
-		background: colors.textMuted,
-		transition: 'transform 120ms ease, background-color 120ms ease',
+	'--border-radius': 'var(--radius_full)',
+	'--border': '1px solid var(--color_border)',
+	'--background': 'var(--color_surface)',
+	'--position': 'relative',
+	'--cursor': 'pointer',
+	'--transition': 'background-color 120ms ease, border-color 120ms ease',
+	'--after_content': '""',
+	'--after_position': 'absolute',
+	'--after_top': '0.15rem',
+	'--after_left': '0.15rem',
+	'--after_width': '1.15rem',
+	'--after_height': '1.15rem',
+	'--after_border-radius': 'var(--radius_full)',
+	'--after_background': 'var(--color_text-muted)',
+	'--after_transition': 'transform 120ms ease, background-color 120ms ease',
+	'--disabled_opacity': 0.55,
+	'--disabled_cursor': 'not-allowed',
+	'--reduce-motion_transition': 'none',
+	'--reduce-motion_after_transition': 'none',
+	variants: {
+		checked: {
+			true: {
+				'--background': 'var(--color_primary-soft)',
+				'--border-color': 'var(--color_primary)',
+				'--after_transform': 'translateX(1.15rem)',
+				'--after_background': 'var(--color_primary)',
+			},
+			mixed: {
+				'--background':
+					'linear-gradient(to right, var(--color_primary-soft) 50%, var(--color_surface) 50%)',
+				'--border-color': 'var(--color_primary)',
+				'--after_transform': 'translateX(0.575rem)',
+				'--after_background': 'var(--color_primary)',
+			},
+		},
 	},
-	'&[aria-checked="true"]': {
-		background: colors.primarySoft,
-		borderColor: colors.primary,
-	},
-	'&[aria-checked="true"]::after': {
-		transform: 'translateX(1.15rem)',
-		background: colors.primary,
-	},
-	'&[aria-checked="mixed"]': {
-		borderColor: colors.primary,
-		background: `linear-gradient(to right, ${colors.primarySoft} 50%, ${colors.surface} 50%)`,
-	},
-	'&[aria-checked="mixed"]::after': {
-		transform: 'translateX(0.575rem)',
-		background: colors.primary,
-	},
-	'&:disabled': {
-		opacity: 0.55,
-		cursor: 'not-allowed',
-	},
-	'@media (prefers-reduced-motion: reduce)': {
-		transition: 'none',
-		'&::after': { transition: 'none' },
-	},
-}
+})

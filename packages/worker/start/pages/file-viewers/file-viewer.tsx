@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
 import { Component, lazy, Suspense, type ReactNode } from 'react'

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from './button.tsx'
 import { LoadingIndicator } from './loading-indicator.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -39,12 +39,7 @@ import {
 } from '#universal/package-repo-actions.ts'
 import { orgResourcePath } from '#universal/org-pages.ts'
 import { renderIcon } from './icon.tsx'
-import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { Select } from './input.tsx'
 import { Checkbox } from './choice-controls.tsx'
 
@@ -222,10 +217,10 @@ function FollowProvider({
 				tabIndex={-1}
 				aria-labelledby="package-follow-title"
 				data-testid="package-follow-panel"
-				css={panelCss}
+				className={panelClass}
 			>
-				<div css={panelHeadCss}>
-					<h2 id="package-follow-title" css={panelTitleCss}>
+				<div className={panelHeadClass}>
+					<h2 id="package-follow-title" className={panelTitleClass}>
 						{state ? `Follow ${state.target.name}` : 'Follow'}
 					</h2>
 					<Button
@@ -242,7 +237,7 @@ function FollowProvider({
 					<LoadingIndicator label="Loading follow options…" />
 				) : null}
 				{read.isError ? (
-					<p role="alert" css={errorCss}>
+					<p role="alert" {...css(errorCss)}>
 						{isNotFound(read.error)
 							? 'You can’t follow this. You need access to it first.'
 							: 'Unable to load follow options. Close and try again.'}
@@ -250,7 +245,7 @@ function FollowProvider({
 				) : null}
 				{state && workspace ? renderPanelBody({ state, workspace }) : null}
 				{state && !workspace ? (
-					<p css={mutedCss}>
+					<p {...css(mutedCss)}>
 						You need to be a member of a workspace to follow this.
 					</p>
 				) : null}
@@ -288,8 +283,8 @@ function FollowProvider({
 		return (
 			<>
 				{current.workspaces.length > 1 ? (
-					<label css={fieldCss}>
-						<span css={labelCss}>Follow in</span>
+					<label className={fieldClass}>
+						<span className={labelClass}>Follow in</span>
 						<Select
 							data-testid="package-follow-workspace"
 							disabled={submitting}
@@ -309,16 +304,16 @@ function FollowProvider({
 						</Select>
 					</label>
 				) : (
-					<p css={mutedCss}>Events go to {workspaceLabel(workspace)}.</p>
+					<p {...css(mutedCss)}>Events go to {workspaceLabel(workspace)}.</p>
 				)}
-				<p data-testid="package-follow-status" css={statusCss}>
+				<p data-testid="package-follow-status" {...css(statusCss)}>
 					{follow
 						? follow.status === 'paused'
 							? paused
 							: `Following. ${describeFollowEvents(follow.events)} go to this workspace.`
 						: 'Not following in this workspace.'}
 				</p>
-				{skipped ? <p css={statusCss}>{skipped}</p> : null}
+				{skipped ? <p {...css(statusCss)}>{skipped}</p> : null}
 				{follow ? (
 					<FollowUnhandledNotice
 						events={followUnhandledEvents(follow, workspace.unhandledEvents)}
@@ -326,8 +321,8 @@ function FollowProvider({
 					/>
 				) : null}
 				{follow && workspace.recentUpdates.length > 0 ? (
-					<div css={recentUpdatesCss} data-testid="package-follow-recent">
-						<span css={labelCss}>Recent updates</span>
+					<div {...css(recentUpdatesCss)} data-testid="package-follow-recent">
+						<span className={labelClass}>Recent updates</span>
 						<FollowRecentUpdatesList
 							updates={workspace.recentUpdates}
 							showName={false}
@@ -335,8 +330,8 @@ function FollowProvider({
 						/>
 					</div>
 				) : null}
-				<fieldset css={fieldsetCss}>
-					<legend css={labelCss}>Send events for</legend>
+				<fieldset className={fieldsetClass}>
+					<legend className={labelClass}>Send events for</legend>
 					{eventOptions.map((option) => {
 						const disabled = Boolean(option.disabledReason)
 						const checked =
@@ -346,7 +341,7 @@ function FollowProvider({
 							<label
 								key={option.event}
 								data-testid={`package-follow-event-${option.event}`}
-								css={optionCss}
+								className={optionClass}
 							>
 								<Checkbox
 									name="events"
@@ -362,13 +357,13 @@ function FollowProvider({
 										)
 									}}
 								/>
-								<span css={optionTextCss}>
-									<span css={optionLabelCss}>{option.label}</span>
-									<span css={mutedSmallCss}>{option.description}</span>
+								<span className={optionTextClass}>
+									<span {...css(optionLabelCss)}>{option.label}</span>
+									<span {...mutedSmallProps}>{option.description}</span>
 									{option.disabledReason ? (
 										<span
 											data-testid={`package-follow-event-${option.event}-gated`}
-											css={gatedCss}
+											className={gatedClass}
 										>
 											{option.disabledReason}
 										</span>
@@ -379,13 +374,13 @@ function FollowProvider({
 					})}
 				</fieldset>
 				{blocked && !follow ? (
-					<p data-testid="package-follow-blocked" css={statusCss}>
+					<p data-testid="package-follow-blocked" {...css(statusCss)}>
 						{current.target.kind === 'repo'
 							? 'Repositories only send pushes, so you can’t follow this one until you have read access.'
 							: 'There is nothing you can follow here yet.'}
 					</p>
 				) : null}
-				<div css={actionsCss}>
+				<div className={actionsClass}>
 					<Button
 						type="button"
 						data-testid="package-follow-submit"
@@ -415,14 +410,14 @@ function FollowProvider({
 					) : null}
 				</div>
 				{nothingChosen && !blocked ? (
-					<p data-testid="package-follow-choose" css={mutedSmallCss}>
+					<p data-testid="package-follow-choose" {...mutedSmallProps}>
 						{chosenEvents.length > 0
 							? 'Nothing checked here can reach this workspace without read access. Choose another event, or unfollow.'
 							: 'Choose at least one. To stop everything, unfollow.'}
 					</p>
 				) : null}
 				{submission.dropsGated && !nothingChosen ? (
-					<p data-testid="package-follow-drops-gated" css={gatedCss}>
+					<p data-testid="package-follow-drops-gated" className={gatedClass}>
 						Saving turns off pushes for this workspace. Pushes need read access,
 						which you don’t have.
 					</p>
@@ -431,12 +426,12 @@ function FollowProvider({
 					<p
 						data-testid="package-follow-message"
 						role={messageTone === 'error' ? 'alert' : 'status'}
-						css={messageTone === 'error' ? errorCss : statusCss}
+						{...css(messageTone === 'error' ? errorCss : statusCss)}
 					>
 						{message}
 					</p>
 				) : null}
-				<p css={mutedSmallCss}>
+				<p {...mutedSmallProps}>
 					{followDeliveryNote}{' '}
 					<SiteLink
 						href={orgResourcePath(workspace.slug, 'follows')}
@@ -466,90 +461,105 @@ function workspaceOptionLabel(workspace: WorkspaceName) {
 	return workspaceLabel(workspace)
 }
 
-const panelCss = {
-	display: 'grid',
-	gap: spacing.md,
-	padding: spacing.lg,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	'&:focus': { outline: 'none' },
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
+const [panelClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_md)',
+	'--padding': 'var(--space_lg)',
+	'--border-radius': 'var(--radius_card)',
+	'--border': '1.5px solid var(--color_border)',
+	'--background-color': 'var(--color_surface)',
+	'--focus_outline': 'none',
+	'--focus-visible_outline': '2px solid var(--color_primary)',
+	'--focus-visible_outline-offset': '2px',
+})()
+
+const [panelHeadClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_md)',
+})()
+
+const [panelTitleClass] = css.compose({
+	'--margin': 0,
+	'--font-size': '1.05rem',
+	'--font-weight': 700,
+	'--letter-spacing': '-0.01em',
+	'--overflow-wrap': 'anywhere',
+})()
+
+const mutedCss = {
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--line-height': 1.5,
 }
 
-const panelHeadCss = {
-	display: 'flex',
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: spacing.md,
+const mutedSmallProps = css(mutedCss, { '--font-size': typography.fontSize.sm })
+
+const statusCss = {
+	'--margin': 0,
+	'--color': colors.text,
+	'--line-height': 1.5,
 }
 
-const panelTitleCss = {
-	margin: 0,
-	fontSize: '1.05rem',
-	fontWeight: 700,
-	letterSpacing: '-0.01em',
-	overflowWrap: 'anywhere' as const,
+const recentUpdatesCss = { '--display': 'grid', '--gap': spacing.xs }
+
+const errorCss = {
+	'--margin': 0,
+	'--color': colors.error,
+	'--line-height': 1.5,
 }
 
-const mutedCss = { margin: 0, color: colors.textMuted, lineHeight: 1.5 }
+const [gatedClass] = css.compose({
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_warning-text)',
+	'--line-height': 1.45,
+})()
 
-const mutedSmallCss = {
-	...mutedCss,
-	fontSize: typography.fontSize.sm,
-}
+const [fieldClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--max-width': '24rem',
+})()
 
-const statusCss = { margin: 0, color: colors.text, lineHeight: 1.5 }
+const [labelClass] = css.compose({
+	'--color': 'var(--color_text)',
+	'--font-weight': 'var(--weight_medium)',
+	'--font-size': 'var(--size_sm)',
+	'--padding': 0,
+})()
 
-const recentUpdatesCss = { display: 'grid', gap: spacing.xs }
+const [fieldsetClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--margin': 0,
+	'--padding': 0,
+	'--border': 'none',
+	'--min-width': '0',
+})()
 
-const errorCss = { margin: 0, color: colors.error, lineHeight: 1.5 }
+const [optionClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': 'var(--space_sm)',
+	'--cursor': 'pointer',
+	'--{&_input}_margin-top': 'var(--space_xs)',
+	'--{&:has(input:disabled)}_cursor': 'not-allowed',
+})()
 
-const gatedCss = {
-	fontSize: typography.fontSize.sm,
-	color: colors.warningText,
-	lineHeight: 1.45,
-}
+const [optionTextClass] = css.compose({
+	'--display': 'grid',
+	'--gap': '0.1rem',
+	'--min-width': '0',
+})()
 
-const fieldCss = { display: 'grid', gap: spacing.xs, maxWidth: '24rem' }
+const optionLabelCss = { '--font-weight': 650 }
 
-const labelCss = {
-	color: colors.text,
-	fontWeight: typography.fontWeight.medium,
-	fontSize: typography.fontSize.sm,
-	padding: 0,
-}
-
-const fieldsetCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	margin: 0,
-	padding: 0,
-	border: 'none',
-	minWidth: 0,
-}
-
-const optionCss = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.sm,
-	cursor: 'pointer',
-	'& input': { marginTop: spacing.xs },
-	'&:has(input:disabled)': { cursor: 'not-allowed' },
-}
-
-const optionTextCss = { display: 'grid', gap: '0.1rem', minWidth: 0 }
-
-const optionLabelCss = { fontWeight: 650 }
-
-const actionsCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-}
+const [actionsClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_sm)',
+})()
 
 function focusPanel(node: HTMLElement | null) {
 	node?.focus()

@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute, stripSearchParams } from '@tanstack/react-router'
 import {
 	AccountEmailMissingGrant,

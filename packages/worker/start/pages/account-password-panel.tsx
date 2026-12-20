@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { fieldDescriptionCss } from '#universal/styles/style-primitives.ts'
 import { Button } from '../components/button.tsx'
@@ -150,20 +150,20 @@ export function AccountPasswordPanel(props: {
 				title="Sign-in"
 				description="Change your password, add two-factor authentication, or sign in with passkeys."
 			>
-				<details css={accountDisclosureCss}>
+				<details {...css(accountDisclosureCss)}>
 					<summary>{title}</summary>
 					<form
 						aria-busy={isSaving}
 						method="post"
 						data-testid="account-password-form"
-						css={{
-							display: 'grid',
-							gap: spacing.md,
-							maxWidth: '26rem',
-						}}
+						{...css({
+							'--display': 'grid',
+							'--gap': spacing.md,
+							'--max-width': '26rem',
+						})}
 						onSubmit={handleSubmit}
 					>
-						<p css={fieldDescriptionCss}>
+						<p {...css(fieldDescriptionCss)}>
 							{hasUsablePassword
 								? 'Other browser sessions and connected MCP hosts will need to sign in again.'
 								: 'This account signs in with a connected provider or passkey. Setting a password lets you also sign in with email.'}
@@ -219,17 +219,18 @@ export function AccountPasswordPanel(props: {
 						{message ? (
 							<p
 								role="status"
-								css={{
-									color: messageTone === 'error' ? colors.error : colors.text,
-									margin: 0,
-								}}
+								{...css({
+									'--color':
+										messageTone === 'error' ? colors.error : colors.text,
+									'--margin': 0,
+								})}
 							>
 								{message}
 							</p>
 						) : null}
 					</form>
 				</details>
-				<div css={accountActionsCss}>
+				<div {...css(accountActionsCss)}>
 					<Button href="/account/two-factor" variant="secondary">
 						Two-factor authentication
 					</Button>

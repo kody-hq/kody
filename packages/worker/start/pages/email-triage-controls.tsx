@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { Badge } from '../components/badge.tsx'
 import {
 	emailMessageViewLabel,

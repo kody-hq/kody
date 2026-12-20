@@ -1,8 +1,9 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Select } from '@base-ui/react/select'
 import { ComboboxField, type ComboboxFieldProps } from './combobox-field.tsx'
 import { spacing } from '#universal/styles/tokens.ts'
-import { getSelectControlCss } from '#universal/styles/style-primitives.ts'
+import { selectControlCss } from './field-control-styles.ts'
+
 import { renderIcon } from './icon.tsx'
 import {
 	overlayItemCss,
@@ -13,10 +14,9 @@ import {
 export function SelectCombobox(props: ComboboxFieldProps) {
 	const selected =
 		props.options.find((option) => option.id === props.value) ?? null
-	const popupCss = {
-		...overlayPopupCss,
-		width: `max(var(--anchor-width), ${props.minListWidth ?? 0}px)`,
-	}
+	const popup = css(overlayPopupCss, {
+		'--width': `max(var(--anchor-width), ${props.minListWidth ?? 0}px)`,
+	})
 	return (
 		<ComboboxField
 			id={props.id}
@@ -37,11 +37,10 @@ export function SelectCombobox(props: ComboboxFieldProps) {
 						id={props.id}
 						aria-labelledby={labelId}
 						data-field-ring
-						css={{
-							...getSelectControlCss(),
-							textAlign: 'left',
-							userSelect: 'none',
-						}}
+						{...css(selectControlCss, {
+							'--text-align': 'left',
+							'--user-select': 'none',
+						})}
 					>
 						<Select.Value placeholder={props.placeholder} />
 					</Select.Trigger>
@@ -49,11 +48,11 @@ export function SelectCombobox(props: ComboboxFieldProps) {
 						<Select.Positioner
 							alignItemWithTrigger={false}
 							sideOffset={4}
-							css={overlayPositionerCss}
+							{...css(overlayPositionerCss)}
 						>
-							<Select.Popup css={popupCss}>
+							<Select.Popup {...popup}>
 								{props.optionsStatus ? (
-									<div role="status" css={{ padding: spacing.sm }}>
+									<div role="status" {...css({ '--padding': spacing.sm })}>
 										{props.optionsStatus}
 									</div>
 								) : null}
@@ -62,9 +61,9 @@ export function SelectCombobox(props: ComboboxFieldProps) {
 										<Select.Item
 											key={option.id}
 											value={option.id}
-											css={overlayItemCss}
+											{...css(overlayItemCss)}
 										>
-											<span css={{ width: '1rem' }}>
+											<span {...css({ '--width': '1rem' })}>
 												<Select.ItemIndicator>
 													{renderIcon('check', { size: '1rem' })}
 												</Select.ItemIndicator>

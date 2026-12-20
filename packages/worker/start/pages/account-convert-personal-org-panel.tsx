@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import {
 	fieldCss,
 	fieldLabelCss,
@@ -79,7 +79,7 @@ export function AccountConvertPersonalOrgPanel({
 			) : (
 				<form
 					data-testid="account-convert-personal-org-form"
-					css={{ display: 'grid', gap: spacing.md }}
+					{...css({ '--display': 'grid', '--gap': spacing.md })}
 					onSubmit={async (event) => {
 						event.preventDefault()
 						if (!ready) return
@@ -132,19 +132,19 @@ export function AccountConvertPersonalOrgPanel({
 					}}
 				>
 					<p
-						css={{
-							margin: 0,
-							color: colors.textMuted,
-							fontSize: typography.fontSize.sm,
-							maxWidth: '60ch',
-						}}
+						{...css({
+							'--margin': 0,
+							'--color': colors.textMuted,
+							'--font-size': typography.fontSize.sm,
+							'--max-width': '60ch',
+						})}
 					>
 						@{current} stays as a team organization you own. Packages, webhooks,
 						email, and billing stay there. Your new personal organization starts
 						from your current name and avatar.
 					</p>
-					<div css={fieldCss}>
-						<label htmlFor="convert-new-handle" css={fieldLabelCss}>
+					<div {...css(fieldCss)}>
+						<label htmlFor="convert-new-handle" {...css(fieldLabelCss)}>
 							New personal handle
 						</label>
 						<Input
@@ -168,11 +168,11 @@ export function AccountConvertPersonalOrgPanel({
 								id="convert-new-handle-error"
 								aria-live="polite"
 								data-testid="account-convert-personal-org-handle-error"
-								css={{
-									margin: 0,
-									color: colors.danger,
-									fontSize: typography.fontSize.sm,
-								}}
+								{...css({
+									'--margin': 0,
+									'--color': colors.danger,
+									'--font-size': typography.fontSize.sm,
+								})}
 							>
 								{handleProblem.message}
 								<HandleSuggestion
@@ -185,13 +185,13 @@ export function AccountConvertPersonalOrgPanel({
 								/>
 							</p>
 						) : null}
-						<p css={fieldDescriptionCss}>
+						<p {...css(fieldDescriptionCss)}>
 							This becomes your username and the handle of your new personal
 							organization. Choose carefully, handles stay put after this.
 						</p>
 					</div>
-					<div css={fieldCss}>
-						<label htmlFor="convert-confirm" css={fieldLabelCss}>
+					<div {...css(fieldCss)}>
+						<label htmlFor="convert-confirm" {...css(fieldLabelCss)}>
 							Type {expected} to confirm
 						</label>
 						<Input
@@ -209,16 +209,16 @@ export function AccountConvertPersonalOrgPanel({
 						<p
 							role="alert"
 							data-testid="account-convert-personal-org-error"
-							css={{
-								margin: 0,
-								color: colors.danger,
-								fontSize: typography.fontSize.sm,
-							}}
+							{...css({
+								'--margin': 0,
+								'--color': colors.danger,
+								'--font-size': typography.fontSize.sm,
+							})}
 						>
 							{error}
 						</p>
 					) : null}
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						<Button
 							type="button"
 							variant="secondary"

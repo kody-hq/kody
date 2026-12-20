@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from './button.tsx'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
@@ -25,7 +25,7 @@ export function ExperimentOptIn({
 		},
 	})
 	return (
-		<div css={{ margin: `${spacing.md} 0 0` }}>
+		<div {...css({ '--margin': `${spacing.md} 0 0` })}>
 			<Button
 				type="button"
 				data-testid={`${experiment}-flag-opt-in`}

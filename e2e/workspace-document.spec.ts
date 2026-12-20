@@ -3,7 +3,7 @@ import { build } from 'esbuild'
 import { peleAsset } from './pele-asset.ts'
 import { resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
-import { spacingTokenCss } from './design-token-css.ts'
+import { fixtureCss } from './design-token-css.ts'
 
 let script: string
 test.beforeAll(async () => {
@@ -19,7 +19,6 @@ test.beforeAll(async () => {
 		format: 'iife',
 		platform: 'browser',
 		jsx: 'automatic',
-		jsxImportSource: '@emotion/react',
 		alias: { '#universal': resolve('packages/worker/universal') },
 		define: { 'process.env.NODE_ENV': '"production"' },
 	})
@@ -41,7 +40,7 @@ test.beforeEach(async ({ page }) => {
 							'content-security-policy':
 								"default-src 'self'; script-src 'self' 'nonce-fixture'; frame-src 'self'; style-src 'unsafe-inline'",
 						},
-						body: `<html><head><meta property="csp-nonce" content="fixture"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${spacingTokenCss}:root{--color-border:#cbd5e1;--color-border-subtle:#f1f5f9;--font-size-sm:14px}*,*::before,*::after{box-sizing:border-box}body{font:16px system-ui;margin:0;padding:0 clamp(18px,3vw,32px)}output{display:none}</style></head><body><div id="root"></div><script src="/editor.js"></script></body></html>`,
+						body: `<html><head><meta property="csp-nonce" content="fixture"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${fixtureCss()}*,*::before,*::after{box-sizing:border-box}body{font:16px system-ui;margin:0;padding:0 clamp(18px,3vw,32px)}output{display:none}</style></head><body><div id="root"></div><script src="/editor.js"></script></body></html>`,
 					},
 		),
 	)

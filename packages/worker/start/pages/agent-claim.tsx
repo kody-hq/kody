@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Alert } from '../components/alert.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
@@ -22,7 +22,7 @@ import {
 	sectionTitleCss,
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, typography } from '#universal/styles/tokens.ts'
 import { useState } from 'react'
 import { AuthorizeOrgField } from './oauth-authorize-org-picker.tsx'
 import { Input } from '../components/input.tsx'
@@ -52,11 +52,11 @@ function agentClaimErrorText(error: AgentClaimPageError | null) {
 export function AgentClaimRoute(props: { data: AgentClaimPageData }) {
 	const { data } = props
 	return (
-		<section css={pageCss}>
-			<header css={pageHeaderCss}>
-				<span css={pageEyebrowCss}>Kody agent connection</span>
-				<h1 css={pageTitleCss}>{agentClaimTitle(data)}</h1>
-				<p css={pageDescriptionCss}>{agentClaimLead(data)}</p>
+		<section {...pageProps}>
+			<header {...css(pageHeaderCss)}>
+				<span {...css(pageEyebrowCss)}>Kody agent connection</span>
+				<h1 {...css(pageTitleCss)}>{agentClaimTitle(data)}</h1>
+				<p {...css(pageDescriptionCss)}>{agentClaimLead(data)}</p>
 			</header>
 			{renderAgentClaimBody(data)}
 			<TextLink tone="muted" href="/">
@@ -111,7 +111,7 @@ function renderAgentClaimBody(data: AgentClaimPageData) {
 			return <ConsentCard data={data} />
 		case 'email_unverified':
 			return (
-				<section css={cardCss}>
+				<section {...css(cardCss)}>
 					<Button
 						href="/pending-verification"
 						variant="primary"
@@ -134,9 +134,9 @@ function SignedOutCard(props: {
 }) {
 	const { data } = props
 	return (
-		<section css={cardCss} data-testid="agent-claim-signed-out">
-			<p css={descriptionCss}>{agentClaimAntiPhishingMessage}</p>
-			<div css={actionsCss}>
+		<section {...css(cardCss)} data-testid="agent-claim-signed-out">
+			<p {...css(descriptionCss)}>{agentClaimAntiPhishingMessage}</p>
+			<div className={actionsClass}>
 				<Button
 					href={buildAuthLink('/login', data.redirectTo)}
 					variant="primary"
@@ -167,13 +167,13 @@ function ConsentCard(props: {
 	const orgMissing = request.orgs.length === 0
 	return (
 		<>
-			<section css={cardCss} data-testid="agent-claim-grant">
-				<h2 css={sectionTitleCss}>
+			<section {...css(cardCss)} data-testid="agent-claim-grant">
+				<h2 {...css(sectionTitleCss)}>
 					{orgSlug
 						? `The agent gets a Kody API token for @${orgSlug}`
 						: 'The agent gets a Kody API token'}
 				</h2>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Approving gives that agent a token for the Kody API and CLI. It can
 					run code and use your packages, memories, credentials, email, and jobs
 					until the token expires or you revoke it under{' '}
@@ -193,9 +193,9 @@ function ConsentCard(props: {
 			<Alert role="note" tone="error" data-testid="agent-claim-anti-phishing">
 				{agentClaimAntiPhishingMessage}
 			</Alert>
-			<section css={insetCardCss}>
-				<p css={signedInCss}>Signed in as {account.displayName}</p>
-				<p css={descriptionCss}>{account.email}</p>
+			<section {...css(insetCardCss)}>
+				<p {...css(signedInCss)}>Signed in as {account.displayName}</p>
+				<p {...css(descriptionCss)}>{account.email}</p>
 			</section>
 			{error ? (
 				<Alert role="alert" tone="error">
@@ -205,7 +205,7 @@ function ConsentCard(props: {
 			<form
 				method="post"
 				action="/agent/claim"
-				css={cardCss}
+				{...css(cardCss)}
 				data-testid="agent-claim-form"
 			>
 				<input type="hidden" name="claim_attempt_token" value={attemptToken} />
@@ -220,7 +220,7 @@ function ConsentCard(props: {
 						spellCheck={false}
 						maxLength={12}
 						placeholder="BCDF-GHJK"
-						css={codeInputCss}
+						{...css(codeInputCss)}
 					/>
 				</Field>
 				<AuthorizeOrgField
@@ -229,7 +229,7 @@ function ConsentCard(props: {
 					signedIn
 					onChange={setOrgSlug}
 				/>
-				<div css={actionsCss}>
+				<div className={actionsClass}>
 					<Button
 						type="submit"
 						name="decision"
@@ -256,24 +256,23 @@ function ConsentCard(props: {
 	)
 }
 
-const pageCss = {
-	...stackedPageCss,
-	maxWidth: '28rem',
-	margin: '0 auto',
-}
-const actionsCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '28rem',
+	'--margin': '0 auto',
+})
+const [actionsClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_sm)',
+})()
 const codeInputCss = {
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.lg,
-	letterSpacing: '0.12em',
-	textTransform: 'uppercase' as const,
+	'--font-family': typography.fontFamilyMono,
+	'--font-size': typography.fontSize.lg,
+	'--letter-spacing': '0.12em',
+	'--text-transform': 'uppercase',
 }
 const signedInCss = {
-	margin: 0,
-	fontWeight: typography.fontWeight.medium,
-	color: colors.text,
+	'--margin': 0,
+	'--font-weight': typography.fontWeight.medium,
+	'--color': colors.text,
 }

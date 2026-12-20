@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useState } from 'react'
 import FileStorageSettings from '../pages/file-storage-settings.tsx'
 import { Button } from './button.tsx'
@@ -45,7 +45,7 @@ export function WorkspaceCreateMenu({
 					aria-label="Create"
 					title="Create"
 					render={
-						<Button variant="ghost" size="xs" iconOnly css={denseIconCss} />
+						<Button variant="ghost" size="xs" iconOnly {...css(denseIconCss)} />
 					}
 				>
 					{renderIcon('plus', { size: '16px' })}
@@ -94,6 +94,7 @@ export function WorkspaceCreateMenu({
 
 // Sits in 28px explorer rows, so touch keeps the same size.
 const denseIconCss = {
-	color: colors.textMuted,
-	'@media (any-pointer: coarse)': { minHeight: 28, minWidth: 28 },
+	'--color': colors.textMuted,
+	'--touch_min-height': '28px',
+	'--touch_min-width': '28px',
 }

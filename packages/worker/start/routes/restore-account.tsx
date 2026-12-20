@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { restoreAccountDocumentPost } from '#start/server/auth-document-protocol'
 import { loadRestoreAccountPage } from '#start/server/restore-account'

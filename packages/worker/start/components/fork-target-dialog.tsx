@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from './button.tsx'
 import { useState } from 'react'
 import type { ForkTargetChoice } from '../fork-target.ts'
@@ -41,7 +41,7 @@ function ForkTargetForm(props: {
 	const [selected, setSelected] = useState(props.choice.selected)
 	return (
 		<form
-			css={formCss}
+			{...css(formCss)}
 			onSubmit={(event) => {
 				event.preventDefault()
 				props.onConfirm(selected)
@@ -84,4 +84,4 @@ function ForkTargetForm(props: {
 	)
 }
 
-const formCss = { display: 'grid', gap: spacing.md } as const
+const formCss = { '--display': 'grid', '--gap': spacing.md } as const

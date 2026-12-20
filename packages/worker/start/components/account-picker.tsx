@@ -1,7 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
-import { spacing } from '#universal/styles/tokens.ts'
 import { createContext, useContext, type ReactNode, type Ref } from 'react'
 import {
 	loadAccountPicker,
@@ -48,7 +47,7 @@ export function PickerButton(props: {
 		<button
 			ref={props.buttonRef}
 			type="button"
-			css={pickerButtonCss}
+			{...css(pickerButtonCss)}
 			disabled={props.disabled}
 			aria-current={props.current ? 'true' : undefined}
 			aria-label={props.label}
@@ -80,7 +79,7 @@ function PickerIdentity({
 }) {
 	return (
 		<>
-			<span css={switcherLeadingCss}>
+			<span {...css(switcherLeadingCss)}>
 				<UserAvatar
 					displayName={row.name}
 					avatarUrl={row.avatarUrl}
@@ -88,13 +87,13 @@ function PickerIdentity({
 					variant="well"
 				/>
 			</span>
-			<span css={switcherRowTextCss}>
-				<span css={switcherRowLabelCss}>
+			<span {...css(switcherRowTextCss)}>
+				<span {...css(switcherRowLabelCss)}>
 					{continuing ? `Continue as ${row.name}` : row.name}
 				</span>
-				<span css={switcherRowDetailCss}>{`@${row.username}`}</span>
+				<span {...css(switcherRowDetailCss)}>{`@${row.username}`}</span>
 				{row.status === 'sign-in-again' ? (
-					<span css={switcherRowDetailCss}>Sign in again</span>
+					<span {...css(switcherRowDetailCss)}>Sign in again</span>
 				) : null}
 			</span>
 			{row.status === 'current' ? renderIcon('check', { size: '1rem' }) : null}
@@ -180,12 +179,12 @@ export function AccountsPicker({
 			aria-busy={pending || actions.isPending}
 		>
 			<PickerButton menu={menu} onClick={onBack} label="Back to your account">
-				<span css={switcherLeadingCss}>
+				<span {...css(switcherLeadingCss)}>
 					{renderIcon('arrow-left', { size: '1rem' })}
 				</span>
-				<span css={switcherEyebrowCss}>Accounts</span>
+				<span {...css(switcherEyebrowCss)}>Accounts</span>
 			</PickerButton>
-			<div css={{ position: 'relative', minHeight: '3rem' }}>
+			<div {...css({ '--position': 'relative', '--min-height': '3rem' })}>
 				{rows?.map((row) => (
 					<PickerButton
 						menu={menu}
@@ -208,12 +207,12 @@ export function AccountsPicker({
 					</PickerButton>
 				))}
 				{pending ? (
-					<span role="status" css={pickerStatusCss}>
+					<span role="status" className={pickerStatusClass}>
 						Loading accounts…
 					</span>
 				) : null}
 			</div>
-			<div css={switcherActionsCss}>
+			<div {...css(switcherActionsCss)}>
 				<PickerButton
 					menu={menu}
 					onClick={() => dispatch({ type: 'add' })}
@@ -224,11 +223,11 @@ export function AccountsPicker({
 							: undefined
 					}
 				>
-					<span css={switcherLeadingCss}>{renderIconWell('plus')}</span>
-					<span css={switcherRowTextCss}>
-						<span css={switcherRowLabelCss}>Add account</span>
+					<span {...css(switcherLeadingCss)}>{renderIconWell('plus')}</span>
+					<span {...css(switcherRowTextCss)}>
+						<span {...css(switcherRowLabelCss)}>Add account</span>
 						{atCapacity ? (
-							<span css={switcherRowDetailCss}>Account limit reached</span>
+							<span {...css(switcherRowDetailCss)}>Account limit reached</span>
 						) : null}
 					</span>
 				</PickerButton>
@@ -238,8 +237,8 @@ export function AccountsPicker({
 						disabled={actions.isPending}
 						onClick={() => dispatch({ type: 'sign-out' })}
 					>
-						<span css={switcherLeadingCss}>{renderIconWell('lock')}</span>
-						<span css={switcherRowLabelCss}>Sign out of all accounts</span>
+						<span {...css(switcherLeadingCss)}>{renderIconWell('lock')}</span>
+						<span {...css(switcherRowLabelCss)}>Sign out of all accounts</span>
 					</PickerButton>
 				) : null}
 			</div>
@@ -279,19 +278,17 @@ export function ContinueBrowserAccounts({
 	)
 }
 
-const pickerButtonCss = {
-	...switcherRowCss,
-	font: 'inherit',
-	textAlign: 'start',
-	width: '100%',
-	background: 'transparent',
-	border: 0,
-	cursor: 'pointer',
-	'&:disabled': { cursor: 'default' },
-} as const
+const pickerButtonCss = css(switcherRowCss, {
+	'--text-align': 'start',
+	'--width': '100%',
+	'--background': 'transparent',
+	'--border': '0',
+	'--cursor': 'pointer',
+	'--disabled_cursor': 'default',
+}).style
 
-const pickerStatusCss = {
-	position: 'absolute',
-	inset: 0,
-	padding: spacing.sm,
-} as const
+const [pickerStatusClass] = css.compose({
+	'--position': 'absolute',
+	'--inset': '0',
+	'--padding': 'var(--space_sm)',
+})()

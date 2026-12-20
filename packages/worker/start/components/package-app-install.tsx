@@ -1,10 +1,7 @@
-/** @jsxImportSource @emotion/react */
-/** @jsxRuntime automatic */
-import { keyframes } from '@emotion/react'
+import { controlCorners } from './control-corners.ts'
+import { css } from '@tokenami/css'
 import { useState, useSyncExternalStore } from 'react'
 import type { PackageAppInstallTarget } from '#universal/package-repo-actions.ts'
-import { colors, typography, spacing } from '#universal/styles/tokens.ts'
-import { getSquircleCss } from '#universal/styles/style-primitives.ts'
 import type { DesktopAppsBridge } from '../desktop-shell.ts'
 import { Button } from './button.tsx'
 import { Dialog, DialogActions } from './dialog.tsx'
@@ -31,7 +28,8 @@ type InstallState = 'idle' | 'installing' | 'installed' | 'error'
 export function PackageAppInstallControl(props: {
 	install: PackageAppInstallTarget
 	openHref: string
-	css?: unknown
+	className?: string
+	style?: React.CSSProperties
 }) {
 	const apps = useSyncExternalStore(
 		subscribeNever,
@@ -61,7 +59,8 @@ export function PackageAppInstallControl(props: {
 				type="button"
 				data-testid="install-package-app"
 				variant="secondary"
-				css={props.css as never}
+				className={props.className}
+				style={props.style}
 				onClick={() => setChoice(true)}
 			>
 				{renderIcon('monitor', { size: '1.1em' })}
@@ -125,7 +124,7 @@ export function PackageAppInstallDialog(props: {
 		>
 			<InstallStage install={install} state={state} />
 			{error ? (
-				<p role="alert" css={errorCss}>
+				<p role="alert" className={errorClass}>
 					{error}
 				</p>
 			) : null}
@@ -208,91 +207,68 @@ function InstallStage(props: {
 }) {
 	const { install, state } = props
 	return (
-		<div css={stageCss} data-state={state} aria-hidden>
-			<div css={tileCss} data-state={state}>
+		<div className={stageClass} data-state={state} aria-hidden>
+			<div {...css(tileCss)} data-state={state}>
 				{install.iconUrl ? (
-					<img src={install.iconUrl} alt="" css={iconCss} />
+					<img src={install.iconUrl} alt="" className={iconClass} />
 				) : (
-					<span css={iconFallbackCss}>
+					<span className={iconFallbackClass}>
 						{install.name.slice(0, 1).toUpperCase()}
 					</span>
 				)}
 			</div>
-			<div css={dockCss} data-state={state} />
+			<div {...css(dockCss)} data-state={state} />
 		</div>
 	)
 }
 
-const drop = keyframes`
-	0% { transform: translateY(0) scale(1); }
-	45% { transform: translateY(-10px) scale(1.04); }
-	80% { transform: translateY(34px) scale(0.62); }
-	100% { transform: translateY(30px) scale(0.66); }
-`
-const settle = keyframes`
-	0% { transform: scaleX(1); }
-	70% { transform: scaleX(1); }
-	85% { transform: scaleX(1.08); }
-	100% { transform: scaleX(1); }
-`
-const bob = keyframes`
-	0%, 100% { transform: translateY(0); }
-	50% { transform: translateY(-4px); }
-`
-
-const stageCss = {
-	position: 'relative',
-	height: 132,
-	display: 'grid',
-	placeItems: 'center',
-	marginBlock: spacing.sm,
-} as const
-const tileCss = {
-	width: 72,
-	height: 72,
-	display: 'grid',
-	placeItems: 'center',
-	overflow: 'hidden',
-	background: colors.surface,
-	border: `1px solid ${colors.border}`,
-	...getSquircleCss('lg'),
-	zIndex: 1,
-	'@media (prefers-reduced-motion: no-preference)': {
-		'&[data-state="installing"]': {
-			animation: `${bob} 900ms ease-in-out infinite`,
-		},
-		'&[data-state="installed"]': {
-			animation: `${drop} 700ms cubic-bezier(0.3, 0.7, 0.4, 1) forwards`,
-		},
-	},
-	'@media (prefers-reduced-motion: reduce)': {
-		'&[data-state="installed"]': {
-			transform: 'translateY(30px) scale(0.66)',
-		},
-	},
-} as const
-const dockCss = {
-	position: 'absolute',
-	insetInline: '22%',
-	bottom: 8,
-	height: 28,
-	background: colors.primarySoft,
-	border: `1px solid ${colors.border}`,
-	...getSquircleCss('md'),
-	'@media (prefers-reduced-motion: no-preference)': {
-		'&[data-state="installed"]': {
-			animation: `${settle} 700ms ease-out forwards`,
-		},
-	},
-} as const
-const iconCss = { width: '100%', height: '100%', objectFit: 'cover' } as const
-const iconFallbackCss = {
-	fontSize: typography.fontSize.xl,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-} as const
-const errorCss = {
-	margin: 0,
-	color: colors.danger,
-	fontSize: typography.fontSize.sm,
-} as const
+const [stageClass] = css.compose({
+	'--position': 'relative',
+	'--height': '132px',
+	'--display': 'grid',
+	'--place-items': 'center',
+	'--margin-block': 'var(--space_sm)',
+})()
+const [, tileCss] = css.compose({
+	includes: [controlCorners],
+	'--width': '72px',
+	'--height': '72px',
+	'--display': 'grid',
+	'--place-items': 'center',
+	'--overflow': 'hidden',
+	'--background': 'var(--color_surface)',
+	'--border': '1px solid var(--color_border)',
+	'--z-index': 1,
+	'--motion_{&[data-state="installing"]}_animation':
+		'var(--anim_install-bob) 900ms ease-in-out infinite',
+	'--motion_{&[data-state="installed"]}_animation':
+		'var(--anim_install-drop) 700ms cubic-bezier(0.3, 0.7, 0.4, 1) forwards',
+	'--reduce-motion_{&[data-state="installed"]}_transform':
+		'translateY(30px) scale(0.66)',
+})()
+const [, dockCss] = css.compose({
+	includes: [controlCorners],
+	'--position': 'absolute',
+	'--inset-inline': '22%',
+	'--bottom': '8px',
+	'--height': '28px',
+	'--background': 'var(--color_primary-soft)',
+	'--border': '1px solid var(--color_border)',
+	'--motion_{&[data-state="installed"]}_animation':
+		'var(--anim_install-settle) 700ms ease-out forwards',
+})()
+const [iconClass] = css.compose({
+	'--width': '100%',
+	'--height': '100%',
+	'--object-fit': 'cover',
+})()
+const [iconFallbackClass] = css.compose({
+	'--font-size': 'var(--size_xl)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--color': 'var(--color_text)',
+})()
+const [errorClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_danger)',
+	'--font-size': 'var(--size_sm)',
+})()

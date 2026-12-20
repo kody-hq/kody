@@ -1,9 +1,9 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Table } from '../components/table.tsx'
 import { Button } from '../components/button.tsx'
 import { Dialog, DialogActions } from '../components/dialog.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
-import { css } from '@emotion/react'
+
 import { useQuery } from '@tanstack/react-query'
 import {
 	executionContextMachineAccessQuery,
@@ -101,28 +101,34 @@ import {
 import { Input, Select } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 
-const sectionCss = css({ display: 'grid', gap: spacing.sm })
-const mutedCss = css({ color: colors.textMuted, margin: 0 })
-const subheadingCss = css({
-	margin: 0,
-	fontSize: typography.fontSize.base,
-	fontWeight: typography.fontWeight.semibold,
-})
-const smallMutedCss = css({
-	color: colors.textMuted,
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-})
-const target = css({ minHeight: 44 })
-const calloutCss = css({
-	display: 'grid',
-	gap: spacing.sm,
-	padding: `${spacing.sm} ${spacing.md}`,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	background: colors.primarySoftest,
-	'& p, & ul': { margin: 0 },
-})
+const [sectionClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+})()
+const [mutedClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+	'--margin': 0,
+})()
+const [subheadingClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_base)',
+	'--font-weight': 'var(--weight_semibold)',
+})()
+const [smallMutedClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+	'--margin': 0,
+	'--font-size': 'var(--size_sm)',
+})()
+const target = { '--min-height': '44px' } as const
+const [calloutClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--padding': 'var(--space_sm) var(--space_md)',
+	'--border': '1px solid var(--color_border)',
+	'--border-radius': 'var(--radius_md)',
+	'--background': 'var(--color_primary-softest)',
+	'--{&_p,&_ul}_margin': 0,
+})()
 
 type Failure = { ok: false; error: string; message: string }
 
@@ -206,11 +212,11 @@ export function ExecutionContextDetailPage(props: {
 						</Badge>
 					) : null}
 					{context.status === 'revoked' && context.revokedAt ? (
-						<span css={smallMutedCss}>
+						<span className={smallMutedClass}>
 							Revoked {formatTimestampDate(context.revokedAt)}
 						</span>
 					) : context.lastSeenAt ? (
-						<span css={smallMutedCss}>
+						<span className={smallMutedClass}>
 							Last seen {formatTimestamp(context.lastSeenAt)}
 						</span>
 					) : null}
@@ -227,7 +233,7 @@ export function ExecutionContextDetailPage(props: {
 				) : null}
 				<NoticesPanel orgSlug={orgSlug} context={context} onChanged={refresh} />
 				<AccountManagementPanel title="Overview">
-					<dl css={factGridCss}>
+					<dl {...css(factGridCss)}>
 						<Fact label="Operator">
 							{context.isOperator ? 'You' : `@${context.operator.handle}`}
 						</Fact>
@@ -288,7 +294,7 @@ export function ExecutionContextDetailPage(props: {
 					<Stack gap="lg">
 						<div
 							ref={runHistory.observeSection}
-							css={{ minBlockSize: 1 }}
+							{...css({ '--min-block-size': '1px' })}
 							data-testid="context-run-history-section"
 						>
 							{runHistory.shouldLoad ? (
@@ -300,7 +306,7 @@ export function ExecutionContextDetailPage(props: {
 							) : null}
 						</div>
 						<details
-							css={accountDisclosureCss}
+							{...css(accountDisclosureCss)}
 							onToggle={(event) => {
 								if (event.currentTarget.open) setAuditOpened(true)
 							}}
@@ -322,28 +328,28 @@ export function ExecutionContextDetailPage(props: {
 	)
 }
 
-const factGridCss = css({
-	display: 'grid',
-	gridTemplateColumns: 'repeat(auto-fit, minmax(10rem, 1fr))',
-	alignItems: 'start',
-	gap: spacing.md,
-	margin: 0,
-})
+const factGridCss = {
+	'--display': 'grid',
+	'--grid-template-columns': 'repeat(auto-fit, minmax(10rem, 1fr))',
+	'--align-items': 'start',
+	'--gap': spacing.md,
+	'--margin': 0,
+} as const
 
 function Fact(props: { label: string; testId?: string; children: ReactNode }) {
 	return (
 		<div
-			css={{
-				display: 'grid',
-				gap: spacing.xs,
-				alignContent: 'start',
-				minWidth: 0,
-			}}
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.xs,
+				'--align-content': 'start',
+				'--min-width': '0',
+			})}
 		>
-			<dt css={smallMutedCss}>{props.label}</dt>
+			<dt className={smallMutedClass}>{props.label}</dt>
 			<dd
 				data-testid={props.testId}
-				css={{ margin: 0, overflowWrap: 'anywhere' }}
+				{...css({ '--margin': 0, '--overflow-wrap': 'anywhere' })}
 			>
 				{props.children}
 			</dd>
@@ -472,14 +478,14 @@ function ShellUse(props: { use: ExecutionContextShellUse }) {
 	const times = (count: number) => `${count} command${count === 1 ? '' : 's'}`
 	if (use.commands === 0) {
 		return (
-			<p css={{ margin: 0 }} data-testid="context-shell-use">
+			<p {...css({ '--margin': 0 })} data-testid="context-shell-use">
 				No run used the shell in the last 30 days.
 			</p>
 		)
 	}
 	return (
 		<div data-testid="context-shell-use">
-			<p css={{ margin: 0 }}>
+			<p {...css({ '--margin': 0 })}>
 				{use.more
 					? `The newest ${times(use.commands)} the shell ran in the last 30 days are counted here; older ones are not. Of these`
 					: `In the last 30 days the shell ran ${times(use.commands)}`}
@@ -489,8 +495,8 @@ function ShellUse(props: { use: ExecutionContextShellUse }) {
 			</p>
 			{use.packages.length > 0 ? (
 				<>
-					<p css={{ margin: 0 }}>Packages to list for the shell:</p>
-					<ul css={{ margin: 0 }}>
+					<p {...css({ '--margin': 0 })}>Packages to list for the shell:</p>
+					<ul {...css({ '--margin': 0 })}>
 						{use.packages.map((entry) => (
 							<li key={entry.id}>
 								{entry.name} (<code>{entry.id}</code>), {times(entry.commands)}
@@ -499,8 +505,8 @@ function ShellUse(props: { use: ExecutionContextShellUse }) {
 					</ul>
 				</>
 			) : null}
-			<p css={{ margin: 0 }}>Programs to define as named commands:</p>
-			<ul css={{ margin: 0 }}>
+			<p {...css({ '--margin': 0 })}>Programs to define as named commands:</p>
+			<ul {...css({ '--margin': 0 })}>
 				{use.programs.map((entry) => (
 					<li key={entry.program}>
 						<code>{entry.program}</code>, {times(entry.commands)}
@@ -511,7 +517,7 @@ function ShellUse(props: { use: ExecutionContextShellUse }) {
 				))}
 			</ul>
 			{use.morePrograms > 0 ? (
-				<p css={{ margin: 0 }}>And {use.morePrograms} more.</p>
+				<p {...css({ '--margin': 0 })}>And {use.morePrograms} more.</p>
 			) : null}
 		</div>
 	)
@@ -552,14 +558,18 @@ function NoticesPanel(props: {
 
 	return (
 		<section
-			css={sectionCss}
+			className={sectionClass}
 			data-testid="context-notices"
 			aria-label="Notices"
 		>
 			{misconfigurations.length > 0 ? (
-				<div role="alert" data-testid="context-misconfigured" css={calloutCss}>
+				<div
+					role="alert"
+					data-testid="context-misconfigured"
+					className={calloutClass}
+				>
 					<strong>This machine needs fixing</strong>
-					<ul css={{ margin: 0 }}>
+					<ul {...css({ '--margin': 0 })}>
 						{misconfigurations.map((code) => (
 							<li key={code}>{misconfigurationText[code] ?? code}</li>
 						))}
@@ -567,8 +577,12 @@ function NoticesPanel(props: {
 				</div>
 			) : null}
 			{openShell ? (
-				<div role="status" data-testid="context-open-shell" css={calloutCss}>
-					<p css={{ margin: 0 }}>
+				<div
+					role="status"
+					data-testid="context-open-shell"
+					className={calloutClass}
+				>
+					<p {...css({ '--margin': 0 })}>
 						<strong>This machine has an unrestricted shell.</strong> By default,
 						a run can use it only if every saved package it loads belongs to the
 						context's org. This applies to ad hoc code and includes transitive
@@ -591,8 +605,12 @@ function NoticesPanel(props: {
 				</div>
 			) : null}
 			{elevation ? (
-				<div role="status" data-testid="context-elevation" css={calloutCss}>
-					<p css={{ margin: 0 }}>
+				<div
+					role="status"
+					data-testid="context-elevation"
+					className={calloutClass}
+				>
+					<p {...css({ '--margin': 0 })}>
 						<strong>
 							{context.name} can do {elevation.entries.length} thing
 							{elevation.entries.length === 1 ? '' : 's'} you can't.
@@ -600,7 +618,7 @@ function NoticesPanel(props: {
 						Your runs here use only your own access, but anyone with host access
 						on this machine acts with its login.
 					</p>
-					<ul css={{ margin: 0 }}>
+					<ul {...css({ '--margin': 0 })}>
 						{elevation.entries.map((entry) => (
 							<li key={entryText(entry)}>{entryText(entry)}</li>
 						))}
@@ -619,13 +637,13 @@ function NoticesPanel(props: {
 				</div>
 			) : null}
 			{review.length > 0 ? (
-				<details data-testid="context-access-review" css={calloutCss}>
+				<details data-testid="context-access-review" className={calloutClass}>
 					<summary>
 						Access review: {review.length}{' '}
 						{review.length === 1 ? 'person has' : 'people have'} less access
 						than this machine's login
 					</summary>
-					<ul css={{ margin: 0 }}>
+					<ul {...css({ '--margin': 0 })}>
 						{review.map((person, index) => (
 							<li key={person.handle ?? index}>
 								@{person.handle ?? 'unknown'}:{' '}
@@ -800,7 +818,13 @@ function useDaemonControls(props: {
 
 	const pauseForm = showPauseForm ? (
 		<Inline gap="sm" align="end">
-			<label css={{ display: 'grid', gap: spacing.xs, flex: '1 1 16rem' }}>
+			<label
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.xs,
+					'--flex': '1 1 16rem',
+				})}
+			>
 				<span>Reason (optional, shown on the context)</span>
 				<Input
 					value={reason}
@@ -872,7 +896,7 @@ function useDaemonControls(props: {
 			<Stack gap="sm" data-testid="context-daemon">
 				<HopRecordingControl {...props} />
 				{paused ? (
-					<p css={mutedCss} data-testid="context-daemon-paused">
+					<p className={mutedClass} data-testid="context-daemon-paused">
 						Paused {formatTimestamp(paused.at)}
 						{paused.by ? ` by @${paused.by}` : ''}
 						{paused.reason ? `: ${paused.reason}` : ''}. Chains skip{' '}
@@ -904,18 +928,18 @@ function useDaemonControls(props: {
 				{logLines ? (
 					<pre
 						data-testid="context-daemon-log"
-						css={{
-							margin: 0,
-							maxHeight: '16rem',
-							overflow: 'auto',
-							padding: spacing.sm,
-							borderRadius: radius.md,
-							border: `1px solid ${colors.border}`,
-							background: colors.surface,
-							fontSize: typography.fontSize.xs,
-							whiteSpace: 'pre-wrap',
-							wordBreak: 'break-word',
-						}}
+						{...css({
+							'--margin': 0,
+							'--max-height': '16rem',
+							'--overflow': 'auto',
+							'--padding': spacing.sm,
+							'--border-radius': radius.md,
+							'--border': `1px solid ${colors.border}`,
+							'--background': colors.surface,
+							'--font-size': typography.fontSize.xs,
+							'--white-space': 'pre-wrap',
+							'--word-break': 'break-word',
+						})}
 					>
 						{logLines.length ? logLines.join('\n') : 'No log lines yet.'}
 					</pre>
@@ -971,12 +995,14 @@ function HopRecordingControl(props: {
 	return (
 		<Stack gap="xs" data-testid="context-hop-recording">
 			<strong>Hop recording</strong>
-			<p css={mutedCss} aria-live="polite">
+			<p className={mutedClass} aria-live="polite">
 				{enabled
 					? `On · ${Math.floor(minutes / 60)}h ${minutes % 60}m left`
 					: 'Off'}
 			</p>
-			<p css={mutedCss}>Save full hop timings for up to 24 hours of runs.</p>
+			<p className={mutedClass}>
+				Save full hop timings for up to 24 hours of runs.
+			</p>
 			{context.isOperator && context.status !== 'revoked' ? (
 				<div>
 					<Button
@@ -1031,16 +1057,16 @@ function DaemonHints(props: {
 	if (!context.isOperator || context.status === 'revoked') return null
 	const autoUpdate = context.capabilities?.autoUpdate
 	return (
-		<details css={accountDisclosureCss} data-testid="context-daemon-hints">
+		<details {...css(accountDisclosureCss)} data-testid="context-daemon-hints">
 			<summary>Install, auto-update, and CLI hints</summary>
 			<Stack gap="sm">
 				{context.status === 'offline' ? (
-					<p css={smallMutedCss}>
+					<p className={smallMutedClass}>
 						Start it on the machine with <code>kody daemon start</code>.
 					</p>
 				) : null}
 				{!context.capabilities?.service ? (
-					<p css={smallMutedCss} data-testid="context-daemon-service">
+					<p className={smallMutedClass} data-testid="context-daemon-service">
 						{context.status === 'offline' ? (
 							<>
 								Run <code>kody daemon install --context {context.id}</code> to
@@ -1055,7 +1081,7 @@ function DaemonHints(props: {
 						)}
 					</p>
 				) : null}
-				<p css={smallMutedCss} data-testid="context-daemon-auto-update">
+				<p className={smallMutedClass} data-testid="context-daemon-auto-update">
 					{autoUpdate === 'on' ? (
 						<>
 							Auto-update moves onto new CLI versions after runs finish. Turn it
@@ -1081,7 +1107,7 @@ function DaemonHints(props: {
 					) : null}
 				</p>
 				{context.canReadDaemonLogs ? (
-					<p css={smallMutedCss}>
+					<p className={smallMutedClass}>
 						Only you see the log. Or run{' '}
 						<code>kody daemon logs --context {context.name}</code>.
 					</p>
@@ -1154,7 +1180,7 @@ function CommandsPanel(props: {
 		>
 			<Stack gap="sm" data-testid="context-commands">
 				{on ? (
-					<p css={smallMutedCss}>
+					<p className={smallMutedClass}>
 						Runs with the command grant can run any shell command as{' '}
 						{context.isOperator ? 'your' : `@${context.operator.handle}'s`}{' '}
 						account on this machine, with no approval per command. Every command
@@ -1164,7 +1190,7 @@ function CommandsPanel(props: {
 							: 'You do not have the command grant here.'}
 					</p>
 				) : (
-					<p css={smallMutedCss}>
+					<p className={smallMutedClass}>
 						Runs here cannot run shell commands.
 						{context.isOperator ? (
 							<>
@@ -1312,7 +1338,7 @@ function OptInControls(props: {
 	})
 	if (control.leftLocally !== leftLocally) setLeftLocally(control.leftLocally)
 	return (
-		<section css={sectionCss} aria-label="Your access">
+		<section className={sectionClass} aria-label="Your access">
 			{error ? (
 				<AccountManagementMessage tone="error">
 					{error}
@@ -1320,17 +1346,17 @@ function OptInControls(props: {
 			) : null}
 			{control.kind === 'opted-in' ? (
 				<div
-					css={{
-						display: 'flex',
-						flexWrap: 'wrap',
-						gap: spacing.sm,
-						alignItems: 'center',
-					}}
+					{...css({
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.sm,
+						'--align-items': 'center',
+					})}
 				>
 					<span>You are opted in.</span>
 					{confirmLeave ? (
 						<>
-							<span css={mutedCss}>
+							<span className={mutedClass}>
 								{inChain
 									? 'This also removes it from your chain.'
 									: 'Your runs stop using it.'}
@@ -1359,7 +1385,7 @@ function OptInControls(props: {
 					)}
 				</div>
 			) : control.kind === 'leaving' ? (
-				<p css={mutedCss} role="status">
+				<p className={mutedClass} role="status">
 					Leaving {context.name}…
 				</p>
 			) : control.kind === 'opt-in' ? (
@@ -1420,18 +1446,18 @@ function AccessRosterPanel(props: {
 	return (
 		<div
 			data-testid="context-access-roster"
-			css={{ display: 'grid', gap: spacing.xs }}
+			{...css({ '--display': 'grid', '--gap': spacing.xs })}
 		>
-			<p css={{ margin: 0, fontWeight: 600 }}>
+			<p {...css({ '--margin': 0, '--font-weight': 600 })}>
 				Who has access in @{roster.orgSlug}
 			</p>
 			<ul
-				css={{
-					margin: 0,
-					paddingLeft: spacing.md,
-					display: 'grid',
-					gap: spacing.xs,
-				}}
+				{...css({
+					'--margin': 0,
+					'--padding-left': spacing.md,
+					'--display': 'grid',
+					'--gap': spacing.xs,
+				})}
 			>
 				<li>
 					Machine operator @{roster.operator.handle}:{' '}
@@ -1455,16 +1481,16 @@ function AccessRosterPanel(props: {
 			</ul>
 			{roster.noAccess.length > 0 ? (
 				<>
-					<p css={{ margin: 0, fontWeight: 600 }}>
+					<p {...css({ '--margin': 0, '--font-weight': 600 })}>
 						Members without access in @{roster.orgSlug}
 					</p>
 					<ul
-						css={{
-							margin: 0,
-							paddingLeft: spacing.md,
-							display: 'grid',
-							gap: spacing.xs,
-						}}
+						{...css({
+							'--margin': 0,
+							'--padding-left': spacing.md,
+							'--display': 'grid',
+							'--gap': spacing.xs,
+						})}
 					>
 						{(showAllNoAccess
 							? roster.noAccess
@@ -1478,7 +1504,7 @@ function AccessRosterPanel(props: {
 							type="button"
 							variant="ghost"
 							size="xs"
-							css={{ justifySelf: 'start' }}
+							{...css({ '--justify-self': 'start' })}
 							onClick={() => setShowAllNoAccess(true)}
 						>
 							Show all ({roster.noAccess.length})
@@ -1486,7 +1512,7 @@ function AccessRosterPanel(props: {
 					) : null}
 				</>
 			) : (
-				<p css={mutedCss}>
+				<p className={mutedClass}>
 					Every listed member of @{roster.orgSlug} has access, or this org has
 					no other members.
 				</p>
@@ -1591,14 +1617,16 @@ function SharingPanel(props: {
 
 	return (
 		<section
-			css={sectionCss}
+			className={sectionClass}
 			aria-labelledby="context-sharing-title"
 			data-testid="context-sharing"
 		>
-			<h3 id="context-sharing-title" css={subheadingCss}>
+			<h3 id="context-sharing-title" className={subheadingClass}>
 				Who can use it
 			</h3>
-			<p css={smallMutedCss}>{sharingSummary(sharing, props.orgSlug)}</p>
+			<p className={smallMutedClass}>
+				{sharingSummary(sharing, props.orgSlug)}
+			</p>
 			{sharing.accessRoster ? (
 				<AccessRosterPanel roster={sharing.accessRoster} />
 			) : null}
@@ -1608,11 +1636,11 @@ function SharingPanel(props: {
 				</AccountManagementMessage>
 			) : null}
 			{sharing.allMembers ? (
-				<p css={{ margin: 0 }}>
+				<p {...css({ '--margin': 0 })}>
 					Everyone in @{props.orgSlug}, {presetLabels.use}{' '}
 					{!canAdd ? null : confirmRemove === allMembersKey ? (
 						<>
-							<span css={mutedCss}>
+							<span className={mutedClass}>
 								{stopSharingConfirm(`everyone in @${props.orgSlug}`)}
 							</span>{' '}
 							<Button
@@ -1646,12 +1674,12 @@ function SharingPanel(props: {
 			) : null}
 			{sharing.grants.length > 0 ? (
 				<ul
-					css={{
-						margin: 0,
-						paddingLeft: spacing.md,
-						display: 'grid',
-						gap: spacing.xs,
-					}}
+					{...css({
+						'--margin': 0,
+						'--padding-left': spacing.md,
+						'--display': 'grid',
+						'--gap': spacing.xs,
+					})}
 				>
 					{sharing.grants.map((grant) => (
 						<li key={grant.grantId}>
@@ -1659,7 +1687,7 @@ function SharingPanel(props: {
 							{grant.commands ? ' (host commands off: operator only)' : ''}{' '}
 							{confirmRemove === grant.grantId ? (
 								<>
-									<span css={mutedCss}>
+									<span className={mutedClass}>
 										{stopSharingConfirm(subjectLabel(grant))}
 									</span>{' '}
 									<Button
@@ -1694,38 +1722,41 @@ function SharingPanel(props: {
 				</ul>
 			) : null}
 			{canAdd ? (
-				<details css={accountDisclosureCss} data-testid="context-share-form">
+				<details
+					{...css(accountDisclosureCss)}
+					data-testid="context-share-form"
+				>
 					<summary>Share {context.name}</summary>
 					<form
-						css={{ display: 'grid', gap: spacing.sm }}
+						{...css({ '--display': 'grid', '--gap': spacing.sm })}
 						onSubmit={(event) => {
 							event.preventDefault()
 							void share()
 						}}
 					>
 						{copy.paragraphs.map((paragraph) => (
-							<p key={paragraph} css={{ margin: 0 }}>
+							<p key={paragraph} {...css({ '--margin': 0 })}>
 								{paragraph}
 							</p>
 						))}
-						{copy.lan ? <p css={{ margin: 0 }}>{copy.lan}</p> : null}
+						{copy.lan ? <p {...css({ '--margin': 0 })}>{copy.lan}</p> : null}
 						{sharing.grants.length === 0 ? (
-							<p css={mutedCss}>{copy.firstShareRuntimeNote}</p>
+							<p className={mutedClass}>{copy.firstShareRuntimeNote}</p>
 						) : null}
-						<p css={mutedCss}>{copy.noInviteLinksNote}</p>
+						<p className={mutedClass}>{copy.noInviteLinksNote}</p>
 						<div
-							css={{
-								display: 'flex',
-								flexWrap: 'wrap',
-								gap: spacing.sm,
-								alignItems: 'end',
-							}}
+							{...css({
+								'--display': 'flex',
+								'--flex-wrap': 'wrap',
+								'--gap': spacing.sm,
+								'--align-items': 'end',
+							})}
 						>
-							<label css={{ display: 'grid', gap: 2 }}>
+							<label {...css({ '--display': 'grid', '--gap': '2px' })}>
 								Share with
 								<Select
 									value={kind}
-									css={[target, selectCss]}
+									{...css(target, selectCss)}
 									onChange={(event) =>
 										setKind(event.target.value as typeof kind)
 									}
@@ -1736,21 +1767,21 @@ function SharingPanel(props: {
 								</Select>
 							</label>
 							{kind === 'org' ? null : (
-								<label css={{ display: 'grid', gap: 2 }}>
+								<label {...css({ '--display': 'grid', '--gap': '2px' })}>
 									{kind === 'user' ? 'Username' : 'Team slug'}
 									<Input
 										value={value}
 										required
-										css={target}
+										{...css(target)}
 										onChange={(event) => setValue(event.target.value)}
 									/>
 								</label>
 							)}
-							<label css={{ display: 'grid', gap: 2 }}>
+							<label {...css({ '--display': 'grid', '--gap': '2px' })}>
 								Access
 								<Select
 									value={preset}
-									css={[target, selectCss]}
+									{...css(target, selectCss)}
 									onChange={(event) =>
 										setPreset(event.target.value as ExecutionContextPreset)
 									}
@@ -1772,7 +1803,7 @@ function SharingPanel(props: {
 							<p
 								role="alert"
 								data-testid="context-share-excess-warning"
-								css={{ margin: 0 }}
+								{...css({ '--margin': 0 })}
 							>
 								{context.name} is logged in as an account that can do things{' '}
 								{kind === 'team' ? 'some members of this team' : 'this person'}{' '}
@@ -1788,7 +1819,7 @@ function SharingPanel(props: {
 					</form>
 				</details>
 			) : (
-				<p css={mutedCss}>{copy.ownerWithoutManageNote}</p>
+				<p className={mutedClass}>{copy.ownerWithoutManageNote}</p>
 			)}
 		</section>
 	)
@@ -1827,14 +1858,14 @@ function MachineAccessPanel(props: {
 
 	return (
 		<section
-			css={sectionCss}
+			className={sectionClass}
 			aria-labelledby="context-machine-access-title"
 			data-testid="context-machine-access"
 		>
-			<h3 id="context-machine-access-title" css={subheadingCss}>
+			<h3 id="context-machine-access-title" className={subheadingClass}>
 				What runs may do on the machine
 			</h3>
-			<p css={mutedCss}>
+			<p className={mutedClass}>
 				{access.canGrant
 					? `What ${context.name} lets a run do on the machine itself. The machine defines each entry; you choose who else can use it. Your own runs can use all of them.`
 					: `What your profiles can use on ${context.name}.`}
@@ -1845,7 +1876,7 @@ function MachineAccessPanel(props: {
 				</AccountManagementMessage>
 			) : null}
 			{access.capabilities.length === 0 ? (
-				<p css={mutedCss} data-testid="context-machine-access-empty">
+				<p className={mutedClass} data-testid="context-machine-access-empty">
 					This machine defines no named commands or local network destinations
 					yet. Add one on the machine with{' '}
 					<code>kody context capability add</code>.
@@ -1857,42 +1888,47 @@ function MachineAccessPanel(props: {
 				)
 				if (entries.length === 0) return null
 				return (
-					<div key={kind} css={{ display: 'grid', gap: spacing.sm }}>
-						<h4 css={{ margin: 0, fontSize: typography.fontSize.sm }}>
+					<div
+						key={kind}
+						{...css({ '--display': 'grid', '--gap': spacing.sm })}
+					>
+						<h4
+							{...css({ '--margin': 0, '--font-size': typography.fontSize.sm })}
+						>
 							{machineAccessKindLabels[kind]}
 						</h4>
 						{kind === 'shell' ? (
-							<p css={mutedCss}>
+							<p className={mutedClass}>
 								Any command, as the machine's user. It is for the operator's
 								runs only and is never shared.
 							</p>
 						) : null}
 						{kind === 'fs' ? (
-							<p css={mutedCss}>
+							<p className={mutedClass}>
 								Host folders are for the operator's runs only and are never
 								shared.
 							</p>
 						) : null}
 						<ul
-							css={{
-								margin: 0,
-								padding: 0,
-								listStyle: 'none',
-								display: 'grid',
-								gap: spacing.sm,
-							}}
+							{...css({
+								'--margin': 0,
+								'--padding': 0,
+								'--list-style': 'none',
+								'--display': 'grid',
+								'--gap': spacing.sm,
+							})}
 						>
 							{entries.map((entry) => (
 								<li
 									key={entry.id}
 									data-testid="context-machine-access-entry"
-									css={{
-										border: `1px solid ${colors.border}`,
-										borderRadius: radius.lg,
-										padding: spacing.md,
-										display: 'grid',
-										gap: spacing.xs,
-									}}
+									{...css({
+										'--border': `1px solid ${colors.border}`,
+										'--border-radius': radius.lg,
+										'--padding': spacing.md,
+										'--display': 'grid',
+										'--gap': spacing.xs,
+									})}
 								>
 									<strong>
 										{entry.kind === 'lan' && entry.name === '*'
@@ -1900,11 +1936,11 @@ function MachineAccessPanel(props: {
 											: entry.name}
 									</strong>
 									{entry.description ? (
-										<span css={mutedCss}>{entry.description}</span>
+										<span className={mutedClass}>{entry.description}</span>
 									) : null}
 									{entry.allowedPackages?.length ? (
 										<span
-											css={mutedCss}
+											className={mutedClass}
 											title={entry.allowedPackages
 												.map((item) => item.name)
 												.join(', ')}
@@ -1916,15 +1952,15 @@ function MachineAccessPanel(props: {
 										</span>
 									) : null}
 									{!entry.shareable ? null : entry.grants.length === 0 ? (
-										<span css={mutedCss}>Only the operator</span>
+										<span className={mutedClass}>Only the operator</span>
 									) : (
 										<ul
-											css={{
-												margin: 0,
-												paddingLeft: spacing.md,
-												display: 'grid',
-												gap: spacing.xs,
-											}}
+											{...css({
+												'--margin': 0,
+												'--padding-left': spacing.md,
+												'--display': 'grid',
+												'--gap': spacing.xs,
+											})}
 										>
 											{entry.grants.map((grant) => {
 												const label = machineAccessSubjectLabel(
@@ -1936,7 +1972,7 @@ function MachineAccessPanel(props: {
 														{label}{' '}
 														{confirmRemove === grant.grantId ? (
 															<>
-																<span css={mutedCss}>
+																<span className={mutedClass}>
 																	{label} stops being able to use {entry.name}{' '}
 																	on the next call.
 																</span>{' '}
@@ -2041,25 +2077,25 @@ function MachineAccessGrantForm(props: {
 
 	return (
 		<form
-			css={{ display: 'grid', gap: spacing.xs }}
+			{...css({ '--display': 'grid', '--gap': spacing.xs })}
 			onSubmit={(event) => {
 				event.preventDefault()
 				void grant()
 			}}
 		>
 			<div
-				css={{
-					display: 'flex',
-					flexWrap: 'wrap',
-					gap: spacing.sm,
-					alignItems: 'end',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--flex-wrap': 'wrap',
+					'--gap': spacing.sm,
+					'--align-items': 'end',
+				})}
 			>
-				<label css={{ display: 'grid', gap: 2 }}>
+				<label {...css({ '--display': 'grid', '--gap': '2px' })}>
 					Let {entry.name} be used by
 					<Select
 						value={kind}
-						css={[target, selectCss]}
+						{...css(target, selectCss)}
 						onChange={(event) =>
 							setKind(event.target.value as MachineAccessSubjectKind)
 						}
@@ -2078,11 +2114,11 @@ function MachineAccessGrantForm(props: {
 					</Select>
 				</label>
 				{kind === 'org' ? null : kind === 'profile' ? (
-					<label css={{ display: 'grid', gap: 2 }}>
+					<label {...css({ '--display': 'grid', '--gap': '2px' })}>
 						Profile
 						<Select
 							value={profileId}
-							css={[target, selectCss]}
+							{...css(target, selectCss)}
 							onChange={(event) => setProfileId(event.target.value)}
 						>
 							{access.profiles.map((profile) => (
@@ -2093,12 +2129,12 @@ function MachineAccessGrantForm(props: {
 						</Select>
 					</label>
 				) : (
-					<label css={{ display: 'grid', gap: 2 }}>
+					<label {...css({ '--display': 'grid', '--gap': '2px' })}>
 						{kind === 'user' ? 'Username' : 'Team slug'}
 						<Input
 							value={value}
 							required
-							css={target}
+							{...css(target)}
 							onChange={(event) => setValue(event.target.value)}
 						/>
 					</label>
@@ -2108,12 +2144,12 @@ function MachineAccessGrantForm(props: {
 				</Button>
 			</div>
 			{kind === 'profile' ? (
-				<p css={mutedCss}>
+				<p className={mutedClass}>
 					A profile can use it only when you can, and its parent profiles need
 					it first.
 				</p>
 			) : kind === 'org' ? null : (
-				<p css={mutedCss}>
+				<p className={mutedClass}>
 					They also need {context.name} itself shared with them under Sharing.
 				</p>
 			)}
@@ -2196,21 +2232,27 @@ function RunHistory(props: {
 	}
 	return (
 		<section
-			css={sectionCss}
+			className={sectionClass}
 			aria-labelledby="context-runs-title"
 			data-testid="context-runs"
 		>
-			<h3 id="context-runs-title" css={subheadingCss}>
+			<h3 id="context-runs-title" className={subheadingClass}>
 				Runs
 			</h3>
 			{manager ? (
-				<div css={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
-					<label css={{ display: 'grid', gap: 2 }}>
+				<div
+					{...css({
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.sm,
+					})}
+				>
+					<label {...css({ '--display': 'grid', '--gap': '2px' })}>
 						Requester
 						<Input
 							value={requesterDraft}
 							placeholder="username"
-							css={target}
+							{...css(target)}
 							onChange={(event) => setRequesterDraft(event.target.value)}
 							onBlur={applyRequester}
 							onKeyDown={(event) => {
@@ -2218,11 +2260,11 @@ function RunHistory(props: {
 							}}
 						/>
 					</label>
-					<label css={{ display: 'grid', gap: 2 }}>
+					<label {...css({ '--display': 'grid', '--gap': '2px' })}>
 						Outcome
 						<Select
 							value={outcome}
-							css={[target, selectCss]}
+							{...css(target, selectCss)}
 							onChange={(event) => {
 								setOutcome(event.target.value)
 								setCursors([undefined])
@@ -2238,10 +2280,10 @@ function RunHistory(props: {
 					</label>
 				</div>
 			) : ok.length > 0 ? (
-				<p css={mutedCss}>You see your own runs on this context.</p>
+				<p className={mutedClass}>You see your own runs on this context.</p>
 			) : null}
 			{failed?.error === 'not_granted' ? (
-				<p css={mutedCss}>{failureText(failed)}</p>
+				<p className={mutedClass}>{failureText(failed)}</p>
 			) : failed ? (
 				<AccountManagementMessage tone="error">
 					{failureText(failed)}
@@ -2255,9 +2297,9 @@ function RunHistory(props: {
 			{pages.isPending ? (
 				<LoadingIndicator label="Loading runs…" />
 			) : runs.length === 0 && !failed ? (
-				<p css={mutedCss}>No runs yet.</p>
+				<p className={mutedClass}>No runs yet.</p>
 			) : runs.length > 0 ? (
-				<div css={{ overflowX: 'auto' }}>
+				<div {...css({ '--overflow-x': 'auto' })}>
 					<Table>
 						<thead>
 							<tr>
@@ -2279,12 +2321,12 @@ function RunHistory(props: {
 											runOutcomeLabels[run.outcome]
 										) : (
 											<span
-												css={{
-													display: 'flex',
-													flexWrap: 'wrap',
-													alignItems: 'center',
-													gap: spacing.sm,
-												}}
+												{...css({
+													'--display': 'flex',
+													'--flex-wrap': 'wrap',
+													'--align-items': 'center',
+													'--gap': spacing.sm,
+												})}
 											>
 												In progress
 												<RunCancelControl
@@ -2338,7 +2380,7 @@ function RunCancelControl(props: {
 	onConfirm: () => void
 	onKeep: () => void
 }) {
-	if (props.cancelling) return <span css={mutedCss}>Cancelling…</span>
+	if (props.cancelling) return <span className={mutedClass}>Cancelling…</span>
 	if (props.confirming) {
 		return (
 			<>
@@ -2411,15 +2453,15 @@ function AuditLog(props: {
 	const last = ok.at(-1)
 	return (
 		<section
-			css={sectionCss}
+			className={sectionClass}
 			aria-labelledby="context-audit-title"
 			data-testid="context-audit"
 		>
-			<h3 id="context-audit-title" css={subheadingCss}>
+			<h3 id="context-audit-title" className={subheadingClass}>
 				Audit log
 			</h3>
 			{failed?.error === 'not_granted' ? (
-				<p css={mutedCss}>{failureText(failed)}</p>
+				<p className={mutedClass}>{failureText(failed)}</p>
 			) : failed ? (
 				<AccountManagementMessage tone="error">
 					{failureText(failed)}
@@ -2428,15 +2470,15 @@ function AuditLog(props: {
 			{pages.isPending ? (
 				<LoadingIndicator label="Loading audit log…" />
 			) : events.length === 0 && !failed ? (
-				<p css={mutedCss}>No audit events yet.</p>
+				<p className={mutedClass}>No audit events yet.</p>
 			) : (
 				<ul
-					css={{
-						margin: 0,
-						paddingLeft: spacing.md,
-						display: 'grid',
-						gap: spacing.xs,
-					}}
+					{...css({
+						'--margin': 0,
+						'--padding-left': spacing.md,
+						'--display': 'grid',
+						'--gap': spacing.xs,
+					})}
 				>
 					{events.map((event) => (
 						<li key={event.id}>
@@ -2446,7 +2488,7 @@ function AuditLog(props: {
 							{commandAuditSummary(event.detail) ? (
 								<>
 									{': '}
-									<code css={{ overflowWrap: 'anywhere' }}>
+									<code {...css({ '--overflow-wrap': 'anywhere' })}>
 										{commandAuditSummary(event.detail)}
 									</code>
 								</>
@@ -2489,14 +2531,14 @@ function ContextOptInForm(props: {
 				<p key={paragraph}>{paragraph}</p>
 			))}
 			{props.copy.lan ? <p data-testid="opt-in-lan">{props.copy.lan}</p> : null}
-			<p css={mutedCss}>{props.copy.managersNote}</p>
+			<p className={mutedClass}>{props.copy.managersNote}</p>
 			<label
-				css={{
-					display: 'flex',
-					gap: spacing.sm,
-					alignItems: 'center',
-					minHeight: 44,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.sm,
+					'--align-items': 'center',
+					'--min-height': '44px',
+				})}
 			>
 				<Checkbox
 					checked={props.addToChain && !props.chainFull}
@@ -2506,7 +2548,7 @@ function ContextOptInForm(props: {
 				{props.copy.checkboxLabel}
 			</label>
 			{props.chainFull ? (
-				<p css={mutedCss}>{props.copy.chainFullNote}</p>
+				<p className={mutedClass}>{props.copy.chainFullNote}</p>
 			) : null}
 			{props.error ? (
 				<AccountManagementMessage tone="error">

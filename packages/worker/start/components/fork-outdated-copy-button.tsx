@@ -1,13 +1,11 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Tooltip } from './tooltip.tsx'
-import { mergeCss } from './merge-css.ts'
+
 import { SiteLink } from './site-link.tsx'
-/** @jsxRuntime automatic */
-import type { CSSObject } from '@emotion/react'
+
 import { useCallback, useState, useRef } from 'react'
 import { writeClipboardText } from '#client/clipboard.ts'
 import { getBadgeCss } from './badge.tsx'
-import { hoverMq } from '#universal/styles/style-primitives.ts'
 import { colors } from '#universal/styles/tokens.ts'
 export const FORK_OUTDATED_COPY_TOOLTIP = 'Click to copy an update prompt'
 export const FORKED_COPY_TOOLTIP =
@@ -106,7 +104,7 @@ function CopyPromptPill(input: CopyPromptPillInput) {
 				ref={trackMounted}
 				href={input.href}
 				{...copyAttrs}
-				css={copyMix}
+				{...css(copyMix)}
 				onClick={copy}
 			>
 				{children}
@@ -119,7 +117,7 @@ function CopyPromptPill(input: CopyPromptPillInput) {
 			ref={trackMounted}
 			type="button"
 			{...copyAttrs}
-			css={copyMix}
+			{...css(copyMix)}
 			onClick={copy}
 		>
 			{children}
@@ -152,7 +150,7 @@ export function ForkAheadLink(props: ForkAheadLinkProps) {
 			href={props.href}
 			data-testid={props.testId}
 			title={FORK_AHEAD_TOOLTIP}
-			css={forkAheadLinkCss}
+			{...css(forkAheadLinkCss)}
 		>
 			Fork ahead
 		</SiteLink>
@@ -165,7 +163,7 @@ export function renderForkAheadPill(input: { href: string; testId: string }) {
 			href={input.href}
 			data-testid={input.testId}
 			title={FORK_AHEAD_TOOLTIP}
-			css={forkAheadLinkCss}
+			{...css(forkAheadLinkCss)}
 		>
 			Fork ahead
 		</SiteLink>
@@ -173,12 +171,12 @@ export function renderForkAheadPill(input: { href: string; testId: string }) {
 }
 
 const copyPromptButtonBaseCss = {
-	position: 'relative' as const,
-	zIndex: 1,
-	appearance: 'none' as const,
-	cursor: 'pointer',
-	textDecoration: 'none',
-} satisfies CSSObject
+	'--position': 'relative',
+	'--z-index': 1,
+	'--appearance': 'none',
+	'--cursor': 'pointer',
+	'--text-decoration': 'none',
+} satisfies TokenamiProperties
 
 /*
  * Shared Badge box (`getBadgeCss`) plus the shared Tooltip. A top-layer
@@ -187,51 +185,33 @@ const copyPromptButtonBaseCss = {
  * stretched name-link overlay so the click hits the button instead of the
  * card.
  */
-const forkOutdatedCopyButtonCss = mergeCss(
+const forkOutdatedCopyButtonCss = css(
 	getBadgeCss('warning'),
 	copyPromptButtonBaseCss,
 	{
-		[hoverMq]: {
-			'&:hover': {
-				backgroundColor:
-					'color-mix(in srgb, var(--color-warning) 28%, transparent)',
-			},
-		},
-		'&:focus-visible': {
-			outline: `2px solid ${colors.warning}`,
-			outlineOffset: '2px',
-		},
+		'--fine-pointer_hover_background-color':
+			'color-mix(in srgb, var(--color-warning) 28%, transparent)',
+		'--focus-visible_outline': `2px solid ${colors.warning}`,
+		'--focus-visible_outline-offset': '2px',
 	},
-)
+).style
 
-const badgeCopyPromptButtonCss = mergeCss(
+const badgeCopyPromptButtonCss = css(
 	getBadgeCss('accent'),
 	copyPromptButtonBaseCss,
 	{
-		[hoverMq]: {
-			'&:hover': {
-				backgroundColor: `oklch(from ${colors.primary} l c h / 0.2)`,
-			},
-		},
-		'&:focus-visible': {
-			outline: `2px solid ${colors.primary}`,
-			outlineOffset: '2px',
-		},
+		'--fine-pointer_hover_background-color': `oklch(from ${colors.primary} l c h / 0.2)`,
+		'--focus-visible_outline': `2px solid ${colors.primary}`,
+		'--focus-visible_outline-offset': '2px',
 	},
-)
+).style
 
-const forkAheadLinkCss = mergeCss(getBadgeCss('neutral'), {
-	position: 'relative' as const,
-	zIndex: 1,
-	textDecoration: 'none',
-	[hoverMq]: {
-		'&:hover': {
-			color: colors.text,
-			borderColor: colors.textMuted,
-		},
-	},
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
-})
+const forkAheadLinkCss = css(getBadgeCss('neutral'), {
+	'--position': 'relative',
+	'--z-index': 1,
+	'--text-decoration': 'none',
+	'--fine-pointer_hover_color': colors.text,
+	'--fine-pointer_hover_border-color': colors.textMuted,
+	'--focus-visible_outline': `2px solid ${colors.primary}`,
+	'--focus-visible_outline-offset': '2px',
+}).style

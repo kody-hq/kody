@@ -1,8 +1,7 @@
-/** @jsxImportSource @emotion/react */
-
+import { css } from '@tokenami/css'
 import { SiteLink } from '../components/site-link.tsx'
 import { Table } from '../components/table.tsx'
-import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import {
 	costVsPayFootnote,
@@ -81,12 +80,12 @@ function renderRiskBadge(row: AdminInsightsDynamicWorkerCostConsumer) {
 	if (!label) return null
 	return (
 		<span
-			css={{
-				display: 'inline-block',
-				marginLeft: spacing.xs,
-				color: riskInk(row.risk),
-				fontSize: typography.fontSize.xs,
-			}}
+			{...css({
+				'--display': 'inline-block',
+				'--margin-left': spacing.xs,
+				'--color': riskInk(row.risk),
+				'--font-size': typography.fontSize.xs,
+			})}
 		>
 			{label}
 		</span>
@@ -99,26 +98,36 @@ function renderCostVsPayTable(input: {
 	rows: Array<AdminInsightsDynamicWorkerCostConsumer>
 }) {
 	if (input.rows.length === 0) {
-		return <p css={{ margin: 0, color: colors.textMuted }}>{input.emptyText}</p>
+		return (
+			<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
+				{input.emptyText}
+			</p>
+		)
 	}
 	return (
 		<TableScroller>
 			<Table aria-label={input.ariaLabel}>
 				<thead>
 					<tr>
-						<th
-							scope="col"
-							css={{ ...tableHeadCellCss, ...tableStickyColumnCss }}
-						>
+						<th scope="col" {...css(tableHeadCellCss, tableStickyColumnCss)}>
 							User
 						</th>
-						<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'right' }}>
+						<th
+							scope="col"
+							{...css(tableHeadCellCss, { '--text-align': 'right' })}
+						>
 							Est. cost
 						</th>
-						<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'right' }}>
+						<th
+							scope="col"
+							{...css(tableHeadCellCss, { '--text-align': 'right' })}
+						>
 							Paid
 						</th>
-						<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'right' }}>
+						<th
+							scope="col"
+							{...css(tableHeadCellCss, { '--text-align': 'right' })}
+						>
 							Margin
 						</th>
 					</tr>
@@ -127,43 +136,47 @@ function renderCostVsPayTable(input: {
 					{input.rows.map((row) => (
 						<tr key={row.stableUserId}>
 							<td
-								css={{
-									...tableStickyColumnCss,
-									padding: `${spacing.xs} ${spacing.sm}`,
+								{...css(tableStickyColumnCss, {
+									'--padding': `${spacing.xs} ${spacing.sm}`,
+
 									// Long usernames wrap inside a bounded column instead
 									// of pushing every number off a phone screen.
-									minWidth: '7rem',
-									maxWidth: '12rem',
-									overflowWrap: 'anywhere',
-								}}
+									'--min-width': '7rem',
+									'--max-width': '12rem',
+									'--overflow-wrap': 'anywhere',
+								})}
 							>
 								<SiteLink
 									href={adminUserDetailHref(row.stableUserId)}
-									css={{ color: colors.text, textDecoration: 'none' }}
+									{...css({
+										'--color': colors.text,
+										'--text-decoration': 'none',
+									})}
 								>
 									{row.username}
 								</SiteLink>
 								{renderRiskBadge(row)}
 							</td>
-							<td css={tableNumericCellCss}>
+							<td {...css(tableNumericCellCss)}>
 								{formatDynamicWorkerUsd(row.estimatedGrossUsd)}
-								<span css={{ color: colors.textMuted }}>
+								<span {...css({ '--color': colors.textMuted })}>
 									{' '}
 									({formatIntegerNumber(row.uniqueWorkerDays)} days ·{' '}
 									{formatIntegerNumber(row.customerCodeCpuMs)} CPU-ms)
 								</span>
 							</td>
-							<td css={{ ...tableNumericCellCss, color: colors.textMuted }}>
+							<td
+								{...css(tableNumericCellCss, { '--color': colors.textMuted })}
+							>
 								{formatUsdFromCents(row.estimatedPaidUsdCents)}
 							</td>
 							<td
-								css={{
-									...tableNumericCellCss,
-									color:
+								{...css(tableNumericCellCss, {
+									'--color':
 										row.risk === 'paid_underwater'
 											? colors.danger
 											: colors.textMuted,
-								}}
+								})}
 							>
 								{formatMarginUsd(row.estimatedMarginUsd)}
 							</td>
@@ -181,24 +194,27 @@ function renderRiskBuckets(
 	const hasRisk = consumers.some((row) => row.risk !== 'none')
 	if (!hasRisk) {
 		return (
-			<p css={{ margin: 0, color: colors.textMuted }}>
+			<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 				No scanned users are past a cost-risk threshold this month.
 			</p>
 		)
 	}
 	return (
-		<div css={{ display: 'grid', gap: spacing.md }}>
+		<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 			{riskBucketOrder.map((bucket) => {
 				const rows = consumers.filter((row) => row.risk === bucket)
 				return (
-					<div key={bucket} css={{ display: 'grid', gap: spacing.xs }}>
+					<div
+						key={bucket}
+						{...css({ '--display': 'grid', '--gap': spacing.xs })}
+					>
 						<h4
-							css={{
-								margin: 0,
-								fontSize: typography.fontSize.sm,
-								fontWeight: typography.fontWeight.semibold,
-								color: riskInk(bucket),
-							}}
+							{...css({
+								'--margin': 0,
+								'--font-size': typography.fontSize.sm,
+								'--font-weight': typography.fontWeight.semibold,
+								'--color': riskInk(bucket),
+							})}
 						>
 							{riskBucketCopy[bucket].title}
 						</h4>
@@ -223,22 +239,17 @@ export function renderCostVsPay(cost: AdminInsightsDynamicWorkerCost) {
 			span={12}
 		>
 			<div
-				css={{
-					display: 'grid',
-					gap: spacing.lg,
-					gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-					alignItems: 'start',
-					[mq.tablet]: {
-						gridTemplateColumns: 'minmax(0, 1fr)',
-					},
-				}}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.lg,
+					'--grid-template-columns': 'repeat(2, minmax(0, 1fr))',
+					'--align-items': 'start',
+					'--tablet_grid-template-columns': 'minmax(0, 1fr)',
+				})}
 			>
-				<div css={{ display: 'grid', gap: spacing.sm }}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 					<h3
-						css={{
-							margin: 0,
-							fontSize: typography.fontSize.base,
-						}}
+						{...css({ '--margin': 0, '--font-size': typography.fontSize.base })}
 					>
 						Highest estimated cost
 					</h3>
@@ -248,12 +259,9 @@ export function renderCostVsPay(cost: AdminInsightsDynamicWorkerCost) {
 						rows: cost.topConsumers,
 					})}
 				</div>
-				<div css={{ display: 'grid', gap: spacing.sm }}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 					<h3
-						css={{
-							margin: 0,
-							fontSize: typography.fontSize.base,
-						}}
+						{...css({ '--margin': 0, '--font-size': typography.fontSize.base })}
 					>
 						Risk
 					</h3>

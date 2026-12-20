@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { PackageCustomDomainsSection } from '../components/custom-domain-status.tsx'
@@ -9,7 +9,7 @@ import {
 	setPackageRedirectToApp,
 } from '#start/server/package-mutations'
 import { buildPackageAppOpenPath } from '@kody-internal/shared/public-urls.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { type ReactNode, useState } from 'react'
 import { usePackageMutation } from '../package-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
@@ -22,7 +22,6 @@ import {
 
 import {
 	colors,
-	mq,
 	radius,
 	spacing,
 	typography,
@@ -61,7 +60,7 @@ function PackageAppLinks(props: { openHref: string | null }) {
 		<a
 			href={props.openHref}
 			data-testid="open-package-app"
-			css={packageAppLinkCss}
+			{...css(packageAppLinkCss)}
 		>
 			{renderIcon('share', { size: '1em' })} Open Package App
 		</a>
@@ -69,13 +68,13 @@ function PackageAppLinks(props: { openHref: string | null }) {
 }
 
 const packageAppLinkCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	color: colors.primaryText,
-	fontWeight: typography.fontWeight.semibold,
-	textDecoration: 'none',
-	'&:hover': { color: colors.text },
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': spacing.xs,
+	'--color': colors.primaryText,
+	'--font-weight': typography.fontWeight.semibold,
+	'--text-decoration': 'none',
+	'--hover_color': colors.text,
 } as const
 
 function isPackageLocked(lockedAt: string | null | undefined) {
@@ -327,7 +326,7 @@ export function AccountPackageOwnerDetails(props: {
 							onClick={() => onToggleLock()}
 						>
 							{packageLockGlyph(locked)}
-							<span css={visuallyHiddenCss}>
+							<span {...css(visuallyHiddenCss)}>
 								{locked
 									? `Unlock publishes for ${packageDetail.name}`
 									: `Lock publishes for ${packageDetail.name}`}
@@ -336,7 +335,7 @@ export function AccountPackageOwnerDetails(props: {
 					</>
 				}
 			>
-				<div css={badgeRowCss}>
+				<div {...css(badgeRowCss)}>
 					{packageDetail.hidden ? <Badge>Hidden</Badge> : null}
 					{!packageDetail.isPrivate ? (
 						<Badge tone="accent">Forkable</Badge>
@@ -419,24 +418,30 @@ export function AccountPackageOwnerDetails(props: {
 					/>
 				) : null}
 				{packageDetail.searchText ? (
-					<details css={accountDisclosureCss}>
+					<details {...css(accountDisclosureCss)}>
 						<summary>Search text</summary>
-						<p css={searchTextCss}>{packageDetail.searchText}</p>
+						<p {...css(searchTextCss)}>{packageDetail.searchText}</p>
 					</details>
 				) : null}
 			</AccountManagementPanel>
 			{props.usage}
 			{props.viewerCanPublish ? (
-				<div css={settingsStackCss} data-testid="package-settings-sections">
-					<div css={settingsStackCss} data-testid="package-visibility-controls">
+				<div
+					className={settingsStackClass}
+					data-testid="package-settings-sections"
+				>
+					<div
+						className={settingsStackClass}
+						data-testid="package-visibility-controls"
+					>
 						<p
-							css={independentNoteCss}
+							{...css(independentNoteCss)}
 							data-testid="package-settings-independent-note"
 						>
 							Visibility and Source sharing are separate settings. Changing one
 							never changes the other.
 						</p>
-						<div css={independentGridCss}>
+						<div {...css(independentGridCss)}>
 							<AccountManagementPanel
 								testId="package-settings-visibility"
 								headingId="package-visibility-heading"
@@ -450,25 +455,25 @@ export function AccountPackageOwnerDetails(props: {
 									'package-visibility-status',
 								)}
 								<div
-									css={settingBodyCss}
+									className={settingBodyClass}
 									data-testid="package-internet-visible-controls"
 								>
-									<p css={mutedTextCss}>
+									<p className={mutedTextClass}>
 										{packageDetail.isInternetVisible
 											? 'Turning off internet-visible returns the app to signed-in owner serving. Community listing stays unchanged.'
 											: 'Host the app at a public URL anyone can open without signing in. Separate from community listing. Do not use this for apps that show private data.'}
 									</p>
 									{packageDetail.hasApp ? null : (
-										<p css={mutedTextCss}>
+										<p className={mutedTextClass}>
 											This package has no app yet. You can still review
 											credentials after publish; serving stays inactive until an
 											app exists.
 										</p>
 									)}
-									<label css={confirmFieldCss}>
-										<span css={confirmLabelCss}>
+									<label className={confirmFieldClass}>
+										<span className={confirmLabelClass}>
 											Type <code>{packageDetail.kodyId}</code> to confirm
-											<span css={visuallyHiddenCss}>
+											<span {...css(visuallyHiddenCss)}>
 												{' '}
 												the internet-visible change
 											</span>
@@ -498,7 +503,7 @@ export function AccountPackageOwnerDetails(props: {
 											onConfirmedChange={setOwnerDataConfirmed}
 										/>
 									) : null}
-									<div css={settingActionsCss}>
+									<div className={settingActionsClass}>
 										<Button
 											type="button"
 											disabled={
@@ -536,7 +541,7 @@ export function AccountPackageOwnerDetails(props: {
 										</Button>
 									</div>
 									{internetVisibleMessage ? (
-										<p css={errorTextCss} role="alert">
+										<p className={errorTextClass} role="alert">
 											{internetVisibleMessage}
 											{internetVisibleApprovalUrl ? (
 												<>
@@ -563,10 +568,10 @@ export function AccountPackageOwnerDetails(props: {
 									visibilityAudienceCopy(packageDetail),
 									'package-source-sharing-status',
 								)}
-								<div css={settingBodyCss}>
+								<div className={settingBodyClass}>
 									{packageDetail.isPrivate ? (
 										<p
-											css={mutedTextCss}
+											className={mutedTextClass}
 											data-testid="package-make-public-warning"
 										>
 											Public makes the default branch readable and forkable by
@@ -578,16 +583,16 @@ export function AccountPackageOwnerDetails(props: {
 											instead.
 										</p>
 									) : (
-										<p css={mutedTextCss}>
+										<p className={mutedTextClass}>
 											Turn off public community listing. Public source URLs will
 											404; existing forks keep their copies. Does not change
 											whether the app is internet-visible.
 										</p>
 									)}
-									<label css={confirmFieldCss}>
-										<span css={confirmLabelCss}>
+									<label className={confirmFieldClass}>
+										<span className={confirmLabelClass}>
 											Type <code>{packageDetail.kodyId}</code> to confirm
-											<span css={visuallyHiddenCss}>
+											<span {...css(visuallyHiddenCss)}>
 												{' '}
 												who can see the source
 											</span>
@@ -600,7 +605,7 @@ export function AccountPackageOwnerDetails(props: {
 													? 'package-make-public-confirm'
 													: 'package-make-private-confirm'
 											}
-											css={{ minWidth: 0 }}
+											{...css({ '--min-width': '0' })}
 											onChange={(event) => {
 												if (
 													!(event.currentTarget instanceof HTMLInputElement)
@@ -611,7 +616,7 @@ export function AccountPackageOwnerDetails(props: {
 											}}
 										/>
 									</label>
-									<div css={settingActionsCss}>
+									<div className={settingActionsClass}>
 										<Button
 											type="button"
 											disabled={visibilityPending}
@@ -636,7 +641,7 @@ export function AccountPackageOwnerDetails(props: {
 										</Button>
 									</div>
 									{visibilityMessage ? (
-										<p css={errorTextCss} role="alert">
+										<p className={errorTextClass} role="alert">
 											{visibilityMessage}
 										</p>
 									) : null}
@@ -649,13 +654,13 @@ export function AccountPackageOwnerDetails(props: {
 									title="Kody migrations"
 									description="Control package migration proposals."
 								>
-									<div css={settingBodyCss}>
-										<p css={mutedTextCss}>
+									<div className={settingBodyClass}>
+										<p className={mutedTextClass}>
 											{codemodsOptedOut
 												? 'Kody migrations are off for this package.'
 												: 'Turn off to stop Kody migrations for this package.'}
 										</p>
-										<div css={settingActionsCss}>
+										<div className={settingActionsClass}>
 											<Button
 												type="button"
 												disabled={codemodsPending}
@@ -673,7 +678,7 @@ export function AccountPackageOwnerDetails(props: {
 											</Button>
 										</div>
 										{codemodsMessage ? (
-											<p css={errorTextCss} role="alert">
+											<p className={errorTextClass} role="alert">
 												{codemodsMessage}
 											</p>
 										) : null}
@@ -693,8 +698,8 @@ export function AccountPackageOwnerDetails(props: {
 											: 'Visitors see this package page.',
 										'package-redirect-to-app-status',
 									)}
-									<div css={settingBodyCss}>
-										<p css={mutedTextCss}>
+									<div className={settingBodyClass}>
+										<p className={mutedTextClass}>
 											When on, browser visitors to /@{props.ownerUsername}/
 											{packageDetail.kodyId} land in the app. People who can
 											manage this package still see the page. Add ?stay to the
@@ -702,7 +707,7 @@ export function AccountPackageOwnerDetails(props: {
 											the app is internet-visible, signed-out visitors land in
 											the app without seeing this package.
 										</p>
-										<div css={settingActionsCss}>
+										<div className={settingActionsClass}>
 											<Button
 												type="button"
 												disabled={redirectPending}
@@ -720,7 +725,7 @@ export function AccountPackageOwnerDetails(props: {
 											</Button>
 										</div>
 										{redirectMessage ? (
-											<p css={errorTextCss} role="alert">
+											<p className={errorTextClass} role="alert">
 												{redirectMessage}
 											</p>
 										) : null}
@@ -760,8 +765,8 @@ export function AccountPackageOwnerDetails(props: {
 
 function renderSettingStatus(status: string, testId: string) {
 	return (
-		<p css={settingStatusCss} data-testid={testId}>
-			<span css={settingStatusLabelCss}>Now</span>
+		<p {...css(settingStatusCss)} data-testid={testId}>
+			<span {...css(settingStatusLabelCss)}>Now</span>
 			{status}
 		</p>
 	)
@@ -775,14 +780,17 @@ function PackageOwnerDataWarning(props: {
 	const { exposure, listedOnCommunity } = props.step
 	return (
 		<div
-			css={ownerDataWarningCss}
+			{...css(ownerDataWarningCss)}
 			role="group"
 			aria-label="Before you make this app internet-visible"
 			data-testid="package-internet-visible-owner-data-warning"
 		>
 			{listedOnCommunity ? (
 				<p
-					css={{ margin: 0, fontWeight: typography.fontWeight.semibold }}
+					{...css({
+						'--margin': 0,
+						'--font-weight': typography.fontWeight.semibold,
+					})}
 					data-testid="package-internet-visible-listed-warning"
 				>
 					This package is listed on Community, which only shares its source.
@@ -792,10 +800,15 @@ function PackageOwnerDataWarning(props: {
 			) : null}
 			{exposure?.known ? (
 				<>
-					<p css={{ margin: 0, fontWeight: typography.fontWeight.semibold }}>
+					<p
+						{...css({
+							'--margin': 0,
+							'--font-weight': typography.fontWeight.semibold,
+						})}
+					>
 						Anyone with the URL could use these as the person this app runs as:
 					</p>
-					<ul css={{ margin: 0, paddingInlineStart: spacing.lg }}>
+					<ul {...css({ '--margin': 0, '--padding-inline-start': spacing.lg })}>
 						{exposure.items.map((item) => (
 							<li
 								key={`${item.kind}:${item.name}:${item.detail ?? ''}`}
@@ -809,13 +822,24 @@ function PackageOwnerDataWarning(props: {
 					</ul>
 				</>
 			) : exposure ? (
-				<p css={{ margin: 0, fontWeight: typography.fontWeight.semibold }}>
+				<p
+					{...css({
+						'--margin': 0,
+						'--font-weight': typography.fontWeight.semibold,
+					})}
+				>
 					Kody could not check which credentials and connectors this app uses.
 					Anyone with the URL could use whatever it runs as. Review credentials
 					first.
 				</p>
 			) : null}
-			<label css={{ display: 'flex', gap: spacing.xs, alignItems: 'start' }}>
+			<label
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.xs,
+					'--align-items': 'start',
+				})}
+			>
 				<Checkbox
 					checked={props.confirmed}
 					data-testid="package-internet-visible-owner-data-confirm"
@@ -838,112 +862,112 @@ function packageLockGlyph(locked: boolean) {
 }
 
 /** Same rhythm as the tab panel, so nested groups line up with top-level cards. */
-const settingsStackCss = {
-	display: 'grid',
-	gap: spacing.lg,
-	minWidth: 0,
-	[mq.mobile]: { gap: spacing.md },
-} satisfies CSSObject
+const [settingsStackClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_lg)',
+	'--min-width': '0',
+	'--mobile_gap': 'var(--space_md)',
+})()
 
 const independentNoteCss = {
-	margin: 0,
-	color: colors.textMuted,
-	maxWidth: '68ch',
-} satisfies CSSObject
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--max-width': '68ch',
+} satisfies TokenamiProperties
 
 const independentGridCss = {
-	display: 'grid',
-	gap: spacing.lg,
-	gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 20rem), 1fr))',
-	alignItems: 'stretch',
-	[mq.mobile]: { gap: spacing.md },
-} satisfies CSSObject
+	'--display': 'grid',
+	'--gap': spacing.lg,
+	'--grid-template-columns': 'repeat(auto-fit, minmax(min(100%, 20rem), 1fr))',
+	'--align-items': 'stretch',
+	'--mobile_gap': spacing.md,
+} satisfies TokenamiProperties
 
 const badgeRowCss = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	gap: spacing.xs,
-} satisfies CSSObject
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.xs,
+} satisfies TokenamiProperties
 
-const mutedTextCss = {
-	margin: 0,
-	color: colors.textMuted,
-} satisfies CSSObject
+const [mutedTextClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+})()
 
-const errorTextCss = {
-	margin: 0,
-	color: colors.danger,
-} satisfies CSSObject
+const [errorTextClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_danger)',
+})()
 
 /** Body under a setting's status: copy, confirm field, then actions. */
-const settingBodyCss = {
-	display: 'grid',
-	gap: spacing.md,
-	minWidth: 0,
-	alignContent: 'start',
-} satisfies CSSObject
+const [settingBodyClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_md)',
+	'--min-width': '0',
+	'--align-content': 'start',
+})()
 
-const settingActionsCss = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	gap: spacing.sm,
-} satisfies CSSObject
+const [settingActionsClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_sm)',
+})()
 
 const settingStatusCss = {
-	margin: 0,
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'baseline',
-	gap: spacing.sm,
-	padding: `${spacing.sm} ${spacing.md}`,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.borderSubtle}`,
-	backgroundColor: colors.background,
-	color: colors.text,
-	fontSize: typography.fontSize.sm,
-} satisfies CSSObject
+	'--margin': 0,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'baseline',
+	'--gap': spacing.sm,
+	'--padding': `${spacing.sm} ${spacing.md}`,
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.borderSubtle}`,
+	'--background-color': colors.background,
+	'--color': colors.text,
+	'--font-size': typography.fontSize.sm,
+} satisfies TokenamiProperties
 
 const settingStatusLabelCss = {
-	color: colors.textMuted,
-	fontSize: typography.fontSize.xs,
-	fontWeight: typography.fontWeight.semibold,
-	letterSpacing: '0.08em',
-	textTransform: 'uppercase',
-} satisfies CSSObject
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.xs,
+	'--font-weight': typography.fontWeight.semibold,
+	'--letter-spacing': '0.08em',
+	'--text-transform': 'uppercase',
+} satisfies TokenamiProperties
 
-const confirmFieldCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-} satisfies CSSObject
+const [confirmFieldClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+})()
 
-const confirmLabelCss = {
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	'& code': { color: colors.text },
-} satisfies CSSObject
+const [confirmLabelClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+	'--{&_code}_color': 'var(--color_text)',
+})()
 
 const searchTextCss = {
-	margin: 0,
-	maxHeight: '12rem',
-	overflowY: 'auto',
-	padding: spacing.sm,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.background,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	overflowWrap: 'anywhere',
-} satisfies CSSObject
+	'--margin': 0,
+	'--max-height': '12rem',
+	'--overflow-y': 'auto',
+	'--padding': spacing.sm,
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.border}`,
+	'--background-color': colors.background,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
+	'--overflow-wrap': 'anywhere',
+} satisfies TokenamiProperties
 
 const ownerDataWarningCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	padding: spacing.sm,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.danger}`,
-	borderInlineStartWidth: '4px',
-	backgroundColor: `color-mix(in srgb, ${colors.danger} 8%, ${colors.surface})`,
-	color: colors.text,
-	'& code': { overflowWrap: 'anywhere' },
-} satisfies CSSObject
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--padding': spacing.sm,
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.danger}`,
+	'--border-inline-start-width': '4px',
+	'--background-color': `color-mix(in srgb, ${colors.danger} 8%, ${colors.surface})`,
+	'--color': colors.text,
+	'--{&_code}_overflow-wrap': 'anywhere',
+} satisfies TokenamiProperties

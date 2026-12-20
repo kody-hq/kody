@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import {
 	formatDurationMs,
 	logLevelColor,
@@ -13,7 +13,6 @@ import {
 } from './account-activity-shared.ts'
 import { renderInlineWorkflowNameSubtitle } from './workflow-name-display.tsx'
 import {
-	accountManagementNarrowMq,
 	AccountManagementMessage,
 	IdValue,
 	MetadataGrid,
@@ -40,20 +39,19 @@ export function renderActivityRunDetail(detail: AccountActivityRunDetail) {
 	const attribution = runAttributionSubtitle(detail)
 	return (
 		<section
-			css={{
-				...recordBodyCss,
-				overflowWrap: 'anywhere',
-				'& > *': { minWidth: 0 },
-			}}
+			{...css(recordBodyCss, {
+				'--overflow-wrap': 'anywhere',
+				'--{&>*}_min-width': '0',
+			})}
 		>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2 css={cardTitleCss}>{runDisplayName(detail)}</h2>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+				<h2 {...css(cardTitleCss)}>{runDisplayName(detail)}</h2>
 				{renderInlineWorkflowNameSubtitle({
 					displayedName: runDisplayName(detail),
 					idempotencyKey: detail.idempotencyKey,
 				})}
-				{attribution ? <p css={descriptionCss}>{attribution}</p> : null}
-				<p css={descriptionCss}>
+				{attribution ? <p {...css(descriptionCss)}>{attribution}</p> : null}
+				<p {...css(descriptionCss)}>
 					{surfaceLabel(detail.surface)} run with{' '}
 					{detail.logCount === 1
 						? '1 captured log line'
@@ -67,7 +65,7 @@ export function renderActivityRunDetail(detail: AccountActivityRunDetail) {
 					{
 						label: 'Status',
 						value: (
-							<span css={{ color: statusColor(detail.status) }}>
+							<span {...css({ '--color': statusColor(detail.status) })}>
 								{statusLabel(detail.status)}
 							</span>
 						),
@@ -190,51 +188,49 @@ export function renderActivityRunDetail(detail: AccountActivityRunDetail) {
 				</AccountManagementMessage>
 			) : null}
 
-			<div css={fieldCss}>
-				<span css={fieldLabelCss}>Logs</span>
+			<div {...css(fieldCss)}>
+				<span {...css(fieldLabelCss)}>Logs</span>
 				{detail.logs.length === 0 ? (
-					<p css={{ margin: 0, color: colors.textMuted }}>
+					<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 						No log lines were captured for this run.
 					</p>
 				) : (
 					<pre
-						css={{
-							margin: 0,
-							padding: spacing.md,
-							borderRadius: radius.md,
-							border: `1px solid ${colors.border}`,
-							backgroundColor: colors.background,
-							color: colors.text,
-							fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-							fontSize: typography.fontSize.sm,
-							overflowX: 'auto',
-							whiteSpace: 'pre-wrap',
-							overflowWrap: 'anywhere',
-							display: 'grid',
-							gap: spacing.xs,
-						}}
+						{...css({
+							'--margin': 0,
+							'--padding': spacing.md,
+							'--border-radius': radius.md,
+							'--border': `1px solid ${colors.border}`,
+							'--background-color': colors.background,
+							'--color': colors.text,
+							'--font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace',
+							'--font-size': typography.fontSize.sm,
+							'--overflow-x': 'auto',
+							'--white-space': 'pre-wrap',
+							'--overflow-wrap': 'anywhere',
+							'--display': 'grid',
+							'--gap': spacing.xs,
+						})}
 					>
 						{detail.logs.map((entry) => (
 							<span
 								key={`${entry.sequence}-${entry.level}`}
-								css={{
-									display: 'grid',
-									gridTemplateColumns: '4.5rem minmax(0, 1fr)',
-									gap: spacing.sm,
-									color: logLevelColor(entry.level),
-									[accountManagementNarrowMq]: {
-										gridTemplateColumns: 'minmax(0, 1fr)',
-										gap: spacing.xs,
-									},
-								}}
+								{...css({
+									'--display': 'grid',
+									'--grid-template-columns': '4.5rem minmax(0, 1fr)',
+									'--gap': spacing.sm,
+									'--color': logLevelColor(entry.level),
+									'--max-600_grid-template-columns': 'minmax(0, 1fr)',
+									'--max-600_gap': spacing.xs,
+								})}
 							>
 								<span
-									css={{
-										color: colors.textMuted,
-										textTransform: 'uppercase',
-										fontSize: typography.fontSize.xs,
-										lineHeight: '1.5rem',
-									}}
+									{...css({
+										'--color': colors.textMuted,
+										'--text-transform': 'uppercase',
+										'--font-size': typography.fontSize.xs,
+										'--line-height': '1.5rem',
+									})}
 								>
 									{entry.level}
 								</span>
@@ -246,23 +242,22 @@ export function renderActivityRunDetail(detail: AccountActivityRunDetail) {
 			</div>
 
 			{Object.keys(detail.metadata).length > 0 ? (
-				<div css={fieldCss}>
-					<span css={fieldLabelCss}>Metadata</span>
+				<div {...css(fieldCss)}>
+					<span {...css(fieldLabelCss)}>Metadata</span>
 					<div
-						css={{
-							minWidth: 0,
-							'& pre': {
-								margin: 0,
-								padding: spacing.sm,
-								borderRadius: radius.md,
-								border: `1px solid ${colors.border}`,
-								fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-								fontSize: typography.fontSize.sm,
-								overflowX: 'auto',
-								whiteSpace: 'pre-wrap',
-								overflowWrap: 'anywhere',
-							},
-						}}
+						{...css({
+							'--min-width': '0',
+							'--{&_pre}_margin': 0,
+							'--{&_pre}_padding': spacing.sm,
+							'--{&_pre}_border-radius': radius.md,
+							'--{&_pre}_border': `1px solid ${colors.border}`,
+							'--{&_pre}_font-family':
+								'ui-monospace, SFMono-Regular, Menlo, monospace',
+							'--{&_pre}_font-size': typography.fontSize.sm,
+							'--{&_pre}_overflow-x': 'auto',
+							'--{&_pre}_white-space': 'pre-wrap',
+							'--{&_pre}_overflow-wrap': 'anywhere',
+						})}
 					>
 						{renderHighlightedCode(
 							detail.metadataHighlighted ??

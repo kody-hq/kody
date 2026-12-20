@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { publicAsset } from '../public-assets.ts'
 import type { JSX } from 'react'
 import { getLogoWellCss } from '#universal/styles/style-primitives.ts'
@@ -456,15 +456,17 @@ export function ProviderMark(props: {
 			aria-hidden="true"
 			data-testid="provider-mark"
 			data-source={source}
-			css={{
-				...getLogoWellCss({
+			{...css(
+				getLogoWellCss({
 					size: wellSize,
 					radius: '0',
 				}),
-				fontWeight: 700,
-				fontSize: `calc(${wellSize} * 0.42)`,
-				lineHeight: 1,
-			}}
+				{
+					'--font-weight': 700,
+					'--font-size': `calc(${wellSize} * 0.42)`,
+					'--line-height': 1,
+				},
+			)}
 		>
 			{source === 'letter' ? (
 				letter
@@ -474,12 +476,12 @@ export function ProviderMark(props: {
 					alt=""
 					width={40}
 					height={40}
-					css={{
-						display: 'block',
-						width: '70%',
-						height: '70%',
-						objectFit: 'contain' as const,
-					}}
+					{...css({
+						'--display': 'block',
+						'--width': '70%',
+						'--height': '70%',
+						'--object-fit': 'contain',
+					})}
 				/>
 			)}
 		</span>

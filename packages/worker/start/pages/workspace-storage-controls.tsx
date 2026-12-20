@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import type { z } from 'zod'
 import type { fileStorageUsageSchema } from '#universal/file-storage.ts'
 import { colors, radius, spacing } from '#universal/styles/tokens.ts'
@@ -66,12 +66,12 @@ export function WorkspaceStorageControls({
 	})
 	return (
 		<div
-			css={{
-				display: 'inline-flex',
-				alignItems: 'center',
-				gap: spacing.xs,
-				flexShrink: 0,
-			}}
+			{...css({
+				'--display': 'inline-flex',
+				'--align-items': 'center',
+				'--gap': spacing.xs,
+				'--flex-shrink': 0,
+			})}
 		>
 			<span
 				role="meter"
@@ -83,43 +83,41 @@ export function WorkspaceStorageControls({
 				aria-valuenow={fraction}
 				aria-valuetext={label}
 				aria-describedby={storageTooltipId}
-				css={{
-					display: 'inline-flex',
-					alignItems: 'center',
-					height: 28,
-					paddingInline: spacing.xs,
-					borderRadius: radius.sm,
-					outlineOffset: 1,
+				{...css({
+					'--display': 'inline-flex',
+					'--align-items': 'center',
+					'--height': '28px',
+					'--padding-inline': spacing.xs,
+					'--border-radius': radius.sm,
+					'--outline-offset': '1px',
+
 					// Touch taps focus without :focus-visible, so show the totals on focus.
-					'@media (hover: none)': {
-						'&:focus:not([data-tooltip-dismissed]) > [role="tooltip"]': {
-							opacity: 1,
-							visibility: 'visible',
-						},
-					},
-				}}
+					'--no-hover_{&:focus:not([data-tooltip-dismissed])>[role="tooltip"]}_opacity': 1,
+					'--no-hover_{&:focus:not([data-tooltip-dismissed])>[role="tooltip"]}_visibility':
+						'visible',
+				})}
 			>
 				<span
 					aria-hidden="true"
-					css={{
-						display: 'block',
-						width: 36,
-						height: 6,
-						borderRadius: radius.full,
-						background: colors.border,
-						overflow: 'hidden',
-					}}
+					{...css({
+						'--display': 'block',
+						'--width': '36px',
+						'--height': '6px',
+						'--border-radius': radius.full,
+						'--background': colors.border,
+						'--overflow': 'hidden',
+					})}
 				>
 					<span
 						data-storage-fill=""
-						css={{
-							display: 'block',
-							height: '100%',
-							width: `${fraction * 100}%`,
-							minWidth: fraction > 0 ? 2 : 0,
-							borderRadius: radius.full,
-							background: blocked ? colors.danger : colors.primary,
-						}}
+						{...css({
+							'--display': 'block',
+							'--height': '100%',
+							'--width': `${fraction * 100}%`,
+							'--min-width': fraction > 0 ? '2px' : '0',
+							'--border-radius': radius.full,
+							'--background': blocked ? colors.danger : colors.primary,
+						})}
 					/>
 				</span>
 				<Tooltip id={storageTooltipId} side="bottom" align="end">

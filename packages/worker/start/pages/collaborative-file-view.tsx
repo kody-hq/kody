@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { stackCss } from '../components/layout.tsx'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import {
@@ -23,8 +23,7 @@ import { ContextMenuSurface } from '../components/context-menu-surface.tsx'
 import { Popover } from '@base-ui/react/popover'
 import { renderIcon } from '../components/icon.tsx'
 import { filePresenceMark } from '#universal/file-presence-client.ts'
-import { Button } from '../components/button.tsx'
-import { getButtonCss } from '#universal/styles/style-primitives.ts'
+import { Button, getButtonCss } from '../components/button.tsx'
 import {
 	overlayPopupCss,
 	overlayPositionerCss,
@@ -95,16 +94,16 @@ import {
 	type CommentCommand,
 } from '#universal/file-collaboration.ts'
 import type { FileMetadata } from '#universal/files.ts'
-import { colors, mq, typography, spacing } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { fileAssetUrl } from '#universal/file-assets.ts'
 import { fileViewerKind } from '#universal/file-viewers.ts'
 import { VideoCommentPlayer } from './file-viewers/video-comment-player.tsx'
-import { workspaceProse } from './workspace-prose.ts'
+import { workspaceColumnClass } from './workspace-prose.ts'
 import FileStorageSettings from './file-storage-settings.tsx'
 
 const commentsSlideMs = 220
-const pageColumn = { maxWidth: workspaceProse.width, marginInline: 'auto' }
+const [contentsClass] = css.compose({ '--display': 'contents' })()
 const avatarSize = 26
 const desktopAvatarLimit = 4
 const mobileAvatarLimit = 1
@@ -113,19 +112,17 @@ function presenceOverflowLabel(count: number, visible: number) {
 	return count > visible ? `+${count - visible}` : '⋯'
 }
 
-const avatarButtonCss = {
-	position: 'relative',
-	display: 'inline-flex',
-	padding: 0,
-	border: 0,
-	borderRadius: '50%',
-	background: 'transparent',
-	cursor: 'pointer',
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: 2,
-	},
-} as const
+const [avatarButtonClass] = css.compose({
+	'--position': 'relative',
+	'--display': 'inline-flex',
+	'--padding': 0,
+	'--border': '0',
+	'--border-radius': '50%',
+	'--background': 'transparent',
+	'--cursor': 'pointer',
+	'--focus-visible_outline': '2px solid var(--color_primary)',
+	'--focus-visible_outline-offset': '2px',
+})()
 const ghostXsCss = getButtonCss({ variant: 'ghost', size: 'xs' })
 const time = (value: number) => {
 	const minutes = Math.max(0, Math.floor((Date.now() - value) / 60000))
@@ -791,27 +788,25 @@ function CollaborationView({
 					<div
 						data-file-presence=""
 						data-portal-mounted={!!toolbarHost}
-						css={{
-							display: 'flex',
-							alignItems: 'center',
-							gap: spacing.sm,
-							position: 'relative',
-						}}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': spacing.sm,
+							'--position': 'relative',
+						})}
 					>
 						<div
-							css={{
-								display: 'flex',
-								justifyContent: 'flex-end',
-								alignItems: 'center',
-								gap: spacing.sm,
-								flexShrink: 0,
-								width: `calc(${(desktopAvatarLimit + 1) * avatarSize}px + ${desktopAvatarLimit} * ${spacing.sm})`,
-								[mq.mobile]: {
-									width: `calc(${(mobileAvatarLimit + 1) * avatarSize}px + ${mobileAvatarLimit} * ${spacing.sm})`,
-									[`& > [data-presence-avatar]:nth-of-type(n+${mobileAvatarLimit + 1})`]:
-										{ display: 'none' },
-								},
-							}}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'flex-end',
+								'--align-items': 'center',
+								'--gap': spacing.sm,
+								'--flex-shrink': 0,
+								'--width': `calc(${(desktopAvatarLimit + 1) * avatarSize}px + ${desktopAvatarLimit} * ${spacing.sm})`,
+								'--mobile_width': `calc(${(mobileAvatarLimit + 1) * avatarSize}px + ${mobileAvatarLimit} * ${spacing.sm})`,
+								'--mobile_{&>[data-presence-avatar]:nth-of-type(n+2)}_display':
+									'none',
+							})}
 						>
 							{sortedActors.slice(0, desktopAvatarLimit).map((p) => {
 								const canJump = participantCanJump(p.id)
@@ -829,23 +824,25 @@ function CollaborationView({
 										data-presence-avatar=""
 										aria-label={canJump ? `Jump to ${label}` : label}
 										title={canJump ? `Jump to ${name}` : label}
-										css={avatarButtonCss}
+										className={avatarButtonClass}
 										onClick={() => {
 											if (canJump && jumpToParticipant(p.id)) setPeople(false)
 											else setPeople(!people)
 										}}
 									>
 										<span
-											css={{
-												width: avatarSize,
-												height: avatarSize,
-												borderRadius: '50%',
-												display: 'grid',
-												placeItems: 'center',
-												background: colors.borderSubtle,
-												border: `1px solid ${active ? actorColor(p.id) : colors.border}`,
-												opacity: active ? 1 : participantOpacity(p.lastSeen),
-											}}
+											{...css({
+												'--width': `${avatarSize}px`,
+												'--height': `${avatarSize}px`,
+												'--border-radius': '50%',
+												'--display': 'grid',
+												'--place-items': 'center',
+												'--background': colors.borderSubtle,
+												'--border': `1px solid ${active ? actorColor(p.id) : colors.border}`,
+												'--opacity': active
+													? 1
+													: participantOpacity(p.lastSeen),
+											})}
 										>
 											{mark
 												? renderIcon(mark.icon, { size: '1rem' })
@@ -853,15 +850,15 @@ function CollaborationView({
 										</span>
 										{active && (
 											<span
-												css={{
-													position: 'absolute',
-													bottom: 0,
-													right: 0,
-													width: 6,
-													height: 6,
-													borderRadius: '50%',
-													background: colors.primary,
-												}}
+												{...css({
+													'--position': 'absolute',
+													'--bottom': '0',
+													'--right': '0',
+													'--width': '6px',
+													'--height': '6px',
+													'--border-radius': '50%',
+													'--background': colors.primary,
+												})}
 											/>
 										)}
 									</button>
@@ -875,21 +872,21 @@ function CollaborationView({
 									aria-label="People and agents"
 									aria-expanded={people}
 									title="People and agents"
-									css={{
-										width: avatarSize,
-										minWidth: avatarSize,
-										paddingInline: 0,
-									}}
+									{...css({
+										'--width': `${avatarSize}px`,
+										'--min-width': `${avatarSize}px`,
+										'--padding-inline': 0,
+									})}
 									onClick={() => setPeople(!people)}
 								>
-									<span css={{ [mq.mobile]: { display: 'none' } }}>
+									<span {...css({ '--mobile_display': 'none' })}>
 										{presenceOverflowLabel(actors.length, desktopAvatarLimit)}
 									</span>
 									<span
-										css={{
-											display: 'none',
-											[mq.mobile]: { display: 'inline' },
-										}}
+										{...css({
+											'--display': 'none',
+											'--mobile_display': 'inline',
+										})}
 									>
 										{presenceOverflowLabel(actors.length, mobileAvatarLimit)}
 									</span>
@@ -898,14 +895,16 @@ function CollaborationView({
 						</div>
 						<span
 							role="status"
-							css={{
-								fontSize: typography.fontSize.xs,
-								color: colors.textMuted,
-							}}
+							{...css({
+								'--font-size': typography.fontSize.xs,
+								'--color': colors.textMuted,
+							})}
 						>
 							{state.message ? (
 								<Popover.Root>
-									<Popover.Trigger css={[ghostXsCss, { color: colors.danger }]}>
+									<Popover.Trigger
+										{...css(ghostXsCss.style, { '--color': colors.danger })}
+									>
 										{renderIcon('warning-triangle', { size: '1rem' })}
 										{state.status === 'forbidden'
 											? 'Access changed'
@@ -915,24 +914,22 @@ function CollaborationView({
 										<Popover.Positioner
 											align="end"
 											sideOffset={6}
-											css={overlayPositionerCss}
+											{...css(overlayPositionerCss)}
 										>
 											<Popover.Popup
 												aria-label="File sync details"
-												css={{
-													...overlayPopupCss,
-													...stackCss('sm'),
-													width: 320,
-													padding: spacing.md,
-												}}
+												{...css(overlayPopupCss, stackCss('sm'), {
+													'--width': '320px',
+													'--padding': spacing.md,
+												})}
 											>
-												<p css={{ margin: 0 }}>{state.message}</p>
+												<p {...css({ '--margin': 0 })}>{state.message}</p>
 												<div
-													css={{
-														display: 'flex',
-														flexWrap: 'wrap',
-														gap: spacing.xs,
-													}}
+													{...css({
+														'--display': 'flex',
+														'--flex-wrap': 'wrap',
+														'--gap': spacing.xs,
+													})}
 												>
 													<Button
 														variant="ghost"
@@ -946,7 +943,7 @@ function CollaborationView({
 															state.message,
 														) && (
 															<Popover.Close
-																css={ghostXsCss}
+																{...ghostXsCss}
 																onClick={() => setStorageOpen(true)}
 															>
 																Storage settings
@@ -1006,26 +1003,30 @@ function CollaborationView({
 						</Button>
 						{people && (
 							<div
-								css={{
-									position: 'absolute',
-									top: '100%',
-									right: 0,
-									zIndex: 40,
-									...stackCss('sm'),
-									width: 260,
-									padding: spacing.md,
-									border: `1px solid ${colors.border}`,
-									borderRadius: 8,
-									background: colors.surface,
-									boxShadow: '0 5px 18px #0002',
-								}}
+								{...css(
+									{
+										'--position': 'absolute',
+										'--top': '100%',
+										'--right': '0',
+										'--z-index': 40,
+									},
+									stackCss('sm'),
+									{
+										'--width': '260px',
+										'--padding': spacing.md,
+										'--border': `1px solid ${colors.border}`,
+										'--border-radius': '8px',
+										'--background': colors.surface,
+										'--box-shadow': '0 5px 18px #0002',
+									},
+								)}
 							>
 								<div
-									css={{
-										display: 'flex',
-										justifyContent: 'space-between',
-										alignItems: 'center',
-									}}
+									{...css({
+										'--display': 'flex',
+										'--justify-content': 'space-between',
+										'--align-items': 'center',
+									})}
 								>
 									<strong>People & agents</strong>
 									<Button
@@ -1042,12 +1043,12 @@ function CollaborationView({
 								{sortedActors.map((p) => (
 									<div
 										key={p.id}
-										css={{
-											display: 'flex',
-											justifyContent: 'space-between',
-											gap: spacing.sm,
-											paddingBlock: spacing.xs,
-										}}
+										{...css({
+											'--display': 'flex',
+											'--justify-content': 'space-between',
+											'--gap': spacing.sm,
+											'--padding-block': spacing.xs,
+										})}
 									>
 										<span>
 											{p.actor.kind === 'agent'
@@ -1055,7 +1056,10 @@ function CollaborationView({
 												: p.actor.name}
 											{p.actor.kind === 'agent' && (
 												<small
-													css={{ display: 'block', color: colors.textMuted }}
+													{...css({
+														'--display': 'block',
+														'--color': colors.textMuted,
+													})}
 												>
 													For{' '}
 													{p.actor.personId === state.snapshot?.actor.personId
@@ -1065,13 +1069,13 @@ function CollaborationView({
 											)}
 										</span>
 										<div
-											css={{
-												display: 'flex',
-												alignItems: 'center',
-												gap: spacing.sm,
-											}}
+											{...css({
+												'--display': 'flex',
+												'--align-items': 'center',
+												'--gap': spacing.sm,
+											})}
 										>
-											<small css={{ color: colors.textMuted }}>
+											<small {...css({ '--color': colors.textMuted })}>
 												{isActive(p.id)
 													? (live.get(p.id)?.state ?? 'working')
 													: time(p.lastSeen)}
@@ -1121,22 +1125,22 @@ function CollaborationView({
 				/>
 			)}
 			<div
-				css={{
-					display: 'grid',
-					gridTemplateColumns: open
+				{...css({
+					'--display': 'grid',
+					'--grid-template-columns': open
 						? 'minmax(0,1fr) minmax(0,300px)'
 						: 'minmax(0,1fr) minmax(0,0px)',
-					gridTemplateRows:
+					'--grid-template-rows':
 						isImage || fillDocument ? 'minmax(0, 1fr)' : undefined,
-					columnGap: open ? 24 : 0,
-					transition: `grid-template-columns ${commentsSlideMs}ms ease, column-gap ${commentsSlideMs}ms ease`,
-					'@media(prefers-reduced-motion:reduce)': { transition: 'none' },
-					alignItems: 'stretch',
-					minHeight: 0,
-					height: fillDocument ? undefined : '100%',
-					flex: fillDocument ? 1 : undefined,
-					'@media(max-width:760px)': { gridTemplateColumns: 'minmax(0,1fr)' },
-				}}
+					'--column-gap': open ? spacing.lg : 0,
+					'--transition': `grid-template-columns ${commentsSlideMs}ms ease, column-gap ${commentsSlideMs}ms ease`,
+					'--reduce-motion_transition': 'none',
+					'--align-items': 'stretch',
+					'--min-height': '0',
+					'--height': fillDocument ? undefined : '100%',
+					'--flex': fillDocument ? 1 : undefined,
+					'--max-760_grid-template-columns': 'minmax(0,1fr)',
+				})}
 			>
 				<FileAnchorContext value={anchorContext}>
 					<ContextMenuSurface
@@ -1155,23 +1159,27 @@ function CollaborationView({
 					>
 						<div
 							ref={documentRoot}
-							css={{
-								minWidth: 0,
-								width: '100%',
-								marginInline: 'auto',
-								position: 'relative',
-								...((isImage || fillDocument) && {
-									minHeight: 0,
-									display: 'flex',
-									flexDirection: 'column',
-								}),
-							}}
+							{...css(
+								{
+									'--min-width': '0',
+									'--width': '100%',
+									'--margin-inline': 'auto',
+									'--position': 'relative',
+								},
+								isImage || fillDocument
+									? {
+											'--min-height': '0',
+											'--display': 'flex',
+											'--flex-direction': 'column',
+										}
+									: {},
+							)}
 						>
 							{props.title && (
 								<div
-									css={
+									className={
 										props.mediaType === workspacePageMediaType
-											? pageColumn
+											? workspaceColumnClass
 											: undefined
 									}
 								>
@@ -1627,10 +1635,10 @@ function CollaborationView({
 								))
 							)}
 							<div
-								css={
+								className={
 									props.mediaType === workspacePageMediaType
-										? pageColumn
-										: { display: 'contents' }
+										? workspaceColumnClass
+										: contentsClass
 								}
 							>
 								{props.mediaType === workspacePageMediaType &&
@@ -1639,7 +1647,7 @@ function CollaborationView({
 									<Button
 										variant="ghost"
 										size="xs"
-										css={{ alignSelf: 'start', flexShrink: 0 }}
+										{...css({ '--align-self': 'start', '--flex-shrink': 0 })}
 										onClick={() => startComment({ kind: 'file' })}
 									>
 										<CommentIcon /> Comment
@@ -1652,25 +1660,25 @@ function CollaborationView({
 				{(open || closingComments) && state.snapshot && (
 					<div
 						inert={!open}
-						css={{
-							minWidth: 0,
-							overflowX: 'clip',
-							'& > aside': {
-								minWidth: 300,
-								height: '100%',
-								transition: `transform ${commentsSlideMs}ms ease`,
-								transform: open ? 'translateX(0)' : 'translateX(100%)',
-								'@starting-style': { transform: 'translateX(100%)' },
-								'@media(prefers-reduced-motion:reduce)': { transition: 'none' },
-								'@media(max-width:760px)': {
-									minWidth: 0,
-									height: 'auto',
-									transform: open ? 'translateY(0)' : 'translateY(100%)',
-									'@starting-style': { transform: 'translateY(100%)' },
-								},
-							},
-							'@media(max-width:760px)': { display: 'contents' },
-						}}
+						{...css({
+							'--min-width': '0',
+							'--overflow-x': 'clip',
+							'--{&>aside}_min-width': '300px',
+							'--{&>aside}_height': '100%',
+							'--{&>aside}_transition': `transform ${commentsSlideMs}ms ease`,
+							'--{&>aside}_transform': open
+								? 'translateX(0)'
+								: 'translateX(100%)',
+							'--starting_{&>aside}_transform': 'translateX(100%)',
+							'--reduce-motion_{&>aside}_transition': 'none',
+							'--max-760_{&>aside}_min-width': '0',
+							'--max-760_{&>aside}_height': 'auto',
+							'--max-760_{&>aside}_transform': open
+								? 'translateY(0)'
+								: 'translateY(100%)',
+							'--max-760_enter-aside_transform': 'translateY(100%)',
+							'--max-760_display': 'contents',
+						})}
 					>
 						<FileComments
 							threads={commentThreads}

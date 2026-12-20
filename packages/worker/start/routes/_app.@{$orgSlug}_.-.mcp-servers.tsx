@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { credentialRedirectFor } from '#universal/credential-redirects.ts'
 import { textSearch } from '../filter-search.ts'
 import { loadPageQuery, usePageQuery } from '../page-query.ts'

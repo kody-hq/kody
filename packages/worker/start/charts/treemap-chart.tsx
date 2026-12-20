@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { spacing } from '#universal/styles/tokens.ts'
 import { useId, useMemo, useState } from 'react'
@@ -190,31 +190,31 @@ export function TreemapChart({
 		<div>
 			{hasNavigation && (
 				<div
-					css={{
-						display: 'flex',
-						flexWrap: 'wrap',
-						alignItems: 'center',
-						gap: `calc(${spacing.xs} * 6 / 4)`,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--align-items': 'center',
+						'--gap': `calc(${spacing.xs} * 6 / 4)`,
+					})}
 				>
 					<nav
 						aria-label="Treemap path"
-						css={{
-							display: 'flex',
-							flexWrap: 'wrap',
-							alignItems: 'center',
-							gap: spacing.xs,
-							fontSize: '0.8125rem',
-						}}
+						{...css({
+							'--display': 'flex',
+							'--flex-wrap': 'wrap',
+							'--align-items': 'center',
+							'--gap': spacing.xs,
+							'--font-size': '0.8125rem',
+						})}
 					>
 						{navigation.path.map((id, index) => (
 							<span
 								key={id}
-								css={{
-									display: 'inline-flex',
-									alignItems: 'center',
-									gap: spacing.xs,
-								}}
+								{...css({
+									'--display': 'inline-flex',
+									'--align-items': 'center',
+									'--gap': spacing.xs,
+								})}
 							>
 								{index > 0 && renderIcon('chevron-right', { size: '12px' })}
 								{index === navigation.path.length - 1 ? (

@@ -1,7 +1,5 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import createCache from '@emotion/cache'
-import { CacheProvider } from '@emotion/react'
 import {
 	createMemoryHistory,
 	createRootRoute,
@@ -40,13 +38,7 @@ export function render(markdown, fences) {
 			fences,
 		}),
 	)
-	return renderToStaticMarkup(
-		createElement(
-			CacheProvider,
-			{ value: createCache({ key: 'perf' }) },
-			createElement(RouterProvider, { router }),
-		),
-	)
+	return renderToStaticMarkup(createElement(RouterProvider, { router }))
 }
 export function pipeline(markdown) {
 	return render(markdown, highlight(parse(markdown)))

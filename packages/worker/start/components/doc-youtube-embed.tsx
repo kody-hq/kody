@@ -1,6 +1,4 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
-
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { YouTubeLightPlayer } from './youtube-light-player.tsx'
 import { docYoutubeWatchUrl } from '#universal/doc-youtube.ts'
 import { colors, radius, spacing } from '#universal/styles/tokens.ts'
@@ -27,16 +25,16 @@ export function DocYoutubeEmbed({
 		<figure
 			data-doc-youtube=""
 			data-doc-youtube-vertical={vertical ? '' : undefined}
-			css={[figureCss, vertical ? verticalFigureCss : null]}
+			{...css(figureCss, vertical ? verticalFigureCss : undefined)}
 		>
-			<div css={[stageCss, vertical ? verticalStageCss : null]}>
+			<div {...css(stageCss, vertical ? verticalStageCss : undefined)}>
 				<YouTubeLightPlayer
 					videoId={videoId}
 					title={title}
 					playTestId="doc-youtube-play"
 				/>
 			</div>
-			<figcaption css={captionCss}>
+			<figcaption className={captionClass}>
 				<a
 					href={docYoutubeWatchUrl(videoId)}
 					target="_blank"
@@ -50,36 +48,34 @@ export function DocYoutubeEmbed({
 }
 
 const figureCss = {
-	margin: `${spacing.md} 0 0`,
-} satisfies CSSObject
+	'--margin': `${spacing.md} 0 0`,
+} satisfies TokenamiProperties
 
 const stageCss = {
-	position: 'relative' as const,
-	width: '100%',
-	aspectRatio: '16 / 9',
-	backgroundColor: '#000',
-	borderRadius: radius.md,
-	overflow: 'hidden' as const,
-	border: `1px solid ${colors.border}`,
-} satisfies CSSObject
+	'--position': 'relative',
+	'--width': '100%',
+	'--aspect-ratio': '16 / 9',
+	'--background-color': '#000',
+	'--border-radius': radius.md,
+	'--overflow': 'hidden',
+	'--border': `1px solid ${colors.border}`,
+} satisfies TokenamiProperties
 
 const verticalFigureCss = {
-	maxWidth: '22rem',
-	marginInline: 'auto',
-	textAlign: 'center' as const,
-} satisfies CSSObject
+	'--max-width': '22rem',
+	'--margin-inline': 'auto',
+	'--text-align': 'center',
+} satisfies TokenamiProperties
 
 const verticalStageCss = {
-	aspectRatio: '9 / 16',
-} satisfies CSSObject
+	'--aspect-ratio': '9 / 16',
+} satisfies TokenamiProperties
 
-const captionCss = {
-	margin: `${spacing.sm} 0 0`,
-	maxWidth: '62ch',
-	color: colors.textMuted,
-	fontSize: '0.95rem',
-	lineHeight: 1.45,
-	'& a': {
-		color: colors.primaryText,
-	},
-} satisfies CSSObject
+const [captionClass] = css.compose({
+	'--margin': 'var(--space_sm) 0 0',
+	'--max-width': '62ch',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.95rem',
+	'--line-height': 1.45,
+	'--{&_a}_color': 'var(--color_primary-text)',
+})()

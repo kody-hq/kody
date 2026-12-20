@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import type { ReactNode, CSSProperties } from 'react'
 import type { LandingPrimitiveId } from '#universal/landing-lantern.ts'
 import { at, icon, wires, wire, choice } from './primitive-widget-parts.tsx'

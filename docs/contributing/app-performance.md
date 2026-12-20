@@ -190,3 +190,33 @@ npm run app-perf -- bundle execution-contexts credentials
 Prints gzip sizes of chunks every page needs, largest first, and what each named
 route adds. A library only one route needs belongs behind that route.
 `--max-entry-kb <n>` exits non-zero when the every-page download is larger.
+
+### Page payloads
+
+Serve a production build locally and run the same route list against each build.
+
+```bash
+npm run app-perf -- payload --origin http://127.0.0.1:3857 --out /tmp/payload.json / /docs /login
+```
+
+For a signed-in comparison, seed identical local accounts in both builds. Use a
+separate [control-kody](./control-kody.md) session for each origin.
+
+```bash
+npm run control-kody -- login --origin http://127.0.0.1:3857 --cookie-file .tmp/test-session
+npm run app-perf -- payload --origin http://127.0.0.1:3857 --signed-in \
+  --cookie-file .tmp/test-session --out /tmp/account.json /account /account/security
+```
+
+The command reads a session only with `--signed-in`. It rejects cross-origin
+routes, document redirects and unexpected document errors. A 404 is valid so the
+error page can be measured. Check the route status in each result.
+
+Each route gets a fresh Chromium context at 1440 × 900, with reduced motion,
+light mode, and third-party requests blocked. The total includes the median HTML
+response by gzip size across five requests and each distinct same-origin JS or
+CSS URL requested through hydration and network idle. The JSON records raw, gzip
+level 6, and Brotli quality 6 bytes, with each response compressed separately.
+Inspect the document status and errors before comparing runs. These are
+estimates for an empty browser cache. They exclude images, fonts, data requests,
+and transport overhead. Use the navigation and reload probes for timing.

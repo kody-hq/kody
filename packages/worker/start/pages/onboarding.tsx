@@ -1,7 +1,7 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	useState,
 	useRef,
@@ -269,11 +269,11 @@ export function OnboardingRoute({
 
 	return (
 		<section
-			css={onboardCss}
+			{...css(onboardCss)}
 			ref={sectionRef}
 			onClick={noteOnboardingConnectAction}
 		>
-			<header css={onboardHeadCss}>
+			<header {...css(onboardHeadCss)}>
 				<h1 data-rise style={{ '--rise': '0' } as CSSProperties}>
 					Get started with <em>Kody</em>
 				</h1>
@@ -356,13 +356,12 @@ export function OnboardingRoute({
 
 			<p
 				data-rise
-				style={{ '--rise': '1' } as CSSProperties}
-				css={discordInviteWrapCss}
+				{...css(discordInviteWrapCss, { '--rise': '1' } as CSSProperties)}
 			>
 				<Button
 					href={routes.discord.href()}
 					variant="secondary"
-					css={discordInviteLinkCss}
+					{...css(discordInviteLinkCss)}
 					data-testid="onboarding-join-discord"
 				>
 					<ProviderIcon providerId="discord" size="1.1em" />
@@ -373,54 +372,45 @@ export function OnboardingRoute({
 	)
 }
 
-const onboardCss: CSSObject = {
-	maxWidth: '56rem',
-	marginInline: 'auto',
-	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.lg})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl}))`,
+const onboardCss: TokenamiProperties = {
+	'--max-width': '56rem',
+	'--margin-inline': 'auto',
+	'--padding': `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.lg})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl}))`,
 }
 
 /* The shirt fabric welcomes you in, same whisper as the landing close. */
-const onboardHeadCss: CSSObject = {
-	position: 'relative' as const,
+const onboardHeadCss: TokenamiProperties = {
+	'--position': 'relative',
+
 	/* See `pageHeadCss`: the fabric is a backdrop, so it paints under the head. */
-	isolation: 'isolate' as const,
-	'&::before': {
-		content: '""',
-		position: 'absolute' as const,
-		zIndex: -1,
-		inset: '-60% -12% -140%',
-		background: `radial-gradient(ellipse 42% 58% at 68% 40%, oklch(from ${colors.text} l c h / 0.05), transparent 72%)`,
-		maskImage: 'var(--kody-pattern)',
-		maskPosition: 'center',
-		maskSize: '340px',
-		maskRepeat: 'repeat',
-		WebkitMaskImage: 'var(--kody-pattern)',
-		WebkitMaskPosition: 'center',
-		WebkitMaskSize: '340px',
-		WebkitMaskRepeat: 'repeat',
-		pointerEvents: 'none' as const,
-	},
-	'& h1': {
-		margin: 0,
-		fontSize: 'clamp(2.2rem, 4.5vw, 3.2rem)',
-		fontWeight: 760,
-		letterSpacing: '-0.028em',
-		lineHeight: 1.04,
-	},
-	'& h1 em': {
-		fontStyle: 'normal',
-		color: colors.primaryText,
-	},
+	'--isolation': 'isolate',
+	'--before_content': '""',
+	'--before_position': 'absolute',
+	'--before_z-index': -1,
+	'--before_inset': '-60% -12% -140%',
+	'--before_background': `radial-gradient(ellipse 42% 58% at 68% 40%, oklch(from ${colors.text} l c h / 0.05), transparent 72%)`,
+	'--before_mask-image': 'var(--kody-pattern)',
+	'--before_mask-position': 'center',
+	'--before_mask-size': '340px',
+	'--before_mask-repeat': 'repeat',
+	'--before_pointer-events': 'none',
+	'--{&_h1}_margin': 0,
+	'--{&_h1}_font-size': 'clamp(2.2rem, 4.5vw, 3.2rem)',
+	'--{&_h1}_font-weight': 760,
+	'--{&_h1}_letter-spacing': '-0.028em',
+	'--{&_h1}_line-height': 1.04,
+	'--{&_h1_em}_font-style': 'normal',
+	'--{&_h1_em}_color': colors.primaryText,
 }
 
 /* Nested surfaces step down to the page ground so they read as wells. */
-const discordInviteWrapCss: CSSObject = {
-	margin: `clamp(${spacing.xl}, 4.5vw, ${spacing['2xl']}) 0 0`,
+const discordInviteWrapCss: TokenamiProperties = {
+	'--margin': `clamp(${spacing.xl}, 4.5vw, ${spacing['2xl']}) 0 0`,
 }
 
-const discordInviteLinkCss: CSSObject = {
-	width: 'fit-content',
-	gap: spacing.sm,
-	padding: `${spacing.sm} ${spacing.md} ${spacing.sm} ${spacing.sm}`,
-	font: `600 0.92rem/1 ${typography.fontFamilyBody}`,
+const discordInviteLinkCss: TokenamiProperties = {
+	'--width': 'fit-content',
+	'--gap': spacing.sm,
+	'--padding': `${spacing.sm} ${spacing.md} ${spacing.sm} ${spacing.sm}`,
+	'--font': `600 0.92rem/1 ${typography.fontFamilyBody}`,
 }

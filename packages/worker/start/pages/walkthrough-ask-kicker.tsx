@@ -1,7 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { publicAsset } from '../public-assets.ts'
 
-import type { CSSObject } from '@emotion/react'
 import type { ReactNode, CSSProperties } from 'react'
 import {
 	joinWalkthroughHostLabels,
@@ -72,14 +71,11 @@ function walkthroughKickerSlot(
 
 function renderWalkthroughHostName(host: WalkthroughHost) {
 	return (
-		<span key={host.id} css={kickerHostCss}>
+		<span key={host.id} {...css(kickerHostCss)}>
 			<span
-				css={titleMarkCss}
-				style={
-					{
-						'--chip-icon': `url("${publicAsset(walkthroughHostMarkUrl(host))}")`,
-					} as CSSProperties
-				}
+				{...css(titleMarkCss, {
+					'--chip-icon': `url("${publicAsset(walkthroughHostMarkUrl(host))}")`,
+				} as CSSProperties)}
 				aria-hidden="true"
 			></span>
 			{host.label}
@@ -100,12 +96,9 @@ function renderJoinedWalkthroughHostMarks(
 						: ', and '
 					: ', '}
 			<span
-				css={titleMarkCss}
-				style={
-					{
-						'--chip-icon': `url("${publicAsset(walkthroughHostMarkUrl(host))}")`,
-					} as CSSProperties
-				}
+				{...css(titleMarkCss, {
+					'--chip-icon': `url("${publicAsset(walkthroughHostMarkUrl(host))}")`,
+				} as CSSProperties)}
 				title={host.label}
 			></span>
 		</span>
@@ -113,26 +106,22 @@ function renderJoinedWalkthroughHostMarks(
 }
 
 const titleMarkCss = {
-	width: '0.85em',
-	height: '0.85em',
-	flex: 'none',
-	display: 'inline-block' as const,
-	verticalAlign: '-0.05em' as const,
-	background: 'currentColor',
-	maskImage: 'var(--chip-icon)',
-	maskPosition: 'center',
-	maskSize: 'contain',
-	maskRepeat: 'no-repeat',
-	WebkitMaskImage: 'var(--chip-icon)',
-	WebkitMaskPosition: 'center',
-	WebkitMaskSize: 'contain',
-	WebkitMaskRepeat: 'no-repeat',
-} satisfies CSSObject
+	'--width': '0.85em',
+	'--height': '0.85em',
+	'--flex': 'none',
+	'--display': 'inline-block',
+	'--vertical-align': '-0.05em',
+	'--background': 'currentColor',
+	'--mask-image': 'var(--chip-icon)',
+	'--mask-position': 'center',
+	'--mask-size': 'contain',
+	'--mask-repeat': 'no-repeat',
+} satisfies TokenamiProperties
 
 const kickerHostCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	whiteSpace: 'nowrap' as const,
-	verticalAlign: '-0.12em' as const,
-} satisfies CSSObject
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': spacing.xs,
+	'--white-space': 'nowrap',
+	'--vertical-align': '-0.12em',
+} satisfies TokenamiProperties

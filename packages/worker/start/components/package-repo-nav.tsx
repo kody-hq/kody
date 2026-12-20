@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-/** @jsxRuntime automatic */
+import { css } from '@tokenami/css'
 import { revealCurrentTab } from './reveal-current-tab.ts'
 import { useContext, type CSSProperties, type ReactNode } from 'react'
 import { PackageCommands } from '../commands/package-commands.tsx'
@@ -37,7 +36,7 @@ import {
 import { orgResourcePath } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 import { withInstallOrg } from '#universal/community-search.ts'
-import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 
 type PackageRepoNavActive =
 	| 'repo'
@@ -85,13 +84,13 @@ function renderPackageRepoNav(input: {
 			aria-label="Repository"
 			data-testid="package-repo-nav"
 			ref={revealCurrentTab}
-			css={underlineLinkTabsCss}
+			{...css(underlineLinkTabsCss)}
 		>
 			<SiteLink
 				href={repoHref}
 				aria-current={input.active === 'repo' ? 'page' : undefined}
 				data-testid="package-repo-nav-repo"
-				css={underlineLinkTabCss}
+				{...css(underlineLinkTabCss)}
 			>
 				Repo
 			</SiteLink>
@@ -100,7 +99,7 @@ function renderPackageRepoNav(input: {
 					href={withInstallOrg(input.filesHref, input.installOrg)}
 					aria-current={input.active === 'files' ? 'page' : undefined}
 					data-testid="package-repo-nav-files"
-					css={underlineLinkTabCss}
+					{...css(underlineLinkTabCss)}
 				>
 					Files
 				</SiteLink>
@@ -113,7 +112,7 @@ function renderPackageRepoNav(input: {
 					)}
 					data-testid="package-repo-nav-merge-requests"
 					aria-current={input.active === 'merge-requests' ? 'page' : undefined}
-					css={underlineLinkTabCss}
+					{...css(underlineLinkTabCss)}
 				>
 					Merge requests
 					{openMergeRequestCount > 0 ? (
@@ -122,7 +121,7 @@ function renderPackageRepoNav(input: {
 							role="img"
 							aria-label={`${openMergeRequestCount} open merge request${openMergeRequestCount === 1 ? '' : 's'}`}
 							data-testid="package-open-merge-request-count"
-							css={{ marginInlineStart: spacing.xs }}
+							{...css({ '--margin-inline-start': spacing.xs })}
 						>
 							{openMergeRequestCount}
 						</Badge>
@@ -140,7 +139,7 @@ function renderPackageRepoNav(input: {
 							})}
 							aria-current={input.active === tab ? 'page' : undefined}
 							data-testid={`package-repo-nav-${tab}`}
-							css={underlineLinkTabCss}
+							{...css(underlineLinkTabCss)}
 						>
 							{packageCredentialsTabLabel(tab)}
 						</SiteLink>
@@ -154,7 +153,7 @@ function renderPackageRepoNav(input: {
 					})}
 					aria-current={input.active === 'collaborators' ? 'page' : undefined}
 					data-testid="package-repo-nav-collaborators"
-					css={underlineLinkTabCss}
+					{...css(underlineLinkTabCss)}
 				>
 					Collaborators
 				</SiteLink>
@@ -169,7 +168,7 @@ function renderPackageRepoNav(input: {
 						input.active === 'connected-people' ? 'page' : undefined
 					}
 					data-testid="package-repo-nav-connected-people"
-					css={underlineLinkTabCss}
+					{...css(underlineLinkTabCss)}
 				>
 					Connected people
 				</SiteLink>
@@ -179,7 +178,7 @@ function renderPackageRepoNav(input: {
 					href={settingsHref}
 					aria-current={input.active === 'settings' ? 'page' : undefined}
 					data-testid="package-repo-nav-settings"
-					css={underlineLinkTabCss}
+					{...css(underlineLinkTabCss)}
 				>
 					Settings
 				</SiteLink>
@@ -262,12 +261,7 @@ function PackageRepoChrome(input: PackageRepoHeaderProps) {
 			? null
 			: routes.profile.href({ username: input.username })
 	const rise = (step: string) =>
-		input.animate
-			? ({
-					'data-rise': true,
-					style: { '--rise': step } as CSSProperties & { '--rise': string },
-				} as const)
-			: {}
+		input.animate ? ({ '--rise': step } as CSSProperties) : undefined
 	const isListed = input.isListed === true
 	const hasPackage = input.hasPackage !== false
 	const filesHref =
@@ -288,17 +282,20 @@ function PackageRepoChrome(input: PackageRepoHeaderProps) {
 	})
 
 	return (
-		<div data-testid="package-repo-chrome" css={chromeCss}>
+		<div data-testid="package-repo-chrome" className={chromeClass}>
 			<PackageCommands {...input} filesHref={filesHref} />
 			<SiteLink
-				{...rise('0')}
+				data-rise={input.animate || undefined}
 				href={backHref}
 				data-testid="package-repo-back"
-				css={backLinkCss}
+				{...css(backLinkCss, rise('0'))}
 			>
 				← {backLabel}
 			</SiteLink>
-			<header {...rise('1')} css={headCss}>
+			<header
+				data-rise={input.animate || undefined}
+				{...css(headCss, rise('1'))}
+			>
 				<IdentityIconMark
 					name={input.iconName ?? input.kodyId}
 					iconUrl={input.iconUrl ?? null}
@@ -310,9 +307,9 @@ function PackageRepoChrome(input: PackageRepoHeaderProps) {
 							: 'package-identity-icon-detail')
 					}
 				/>
-				<h1 css={titleCss}>
+				<h1 className={titleClass}>
 					{profileHref ? (
-						<SiteLink href={profileHref} css={ownerLinkCss}>
+						<SiteLink href={profileHref} className={ownerLinkClass}>
 							@{input.username}
 						</SiteLink>
 					) : (
@@ -320,9 +317,9 @@ function PackageRepoChrome(input: PackageRepoHeaderProps) {
 							@{input.username}
 						</span>
 					)}
-					<span css={slashCss}>/</span>
-					<span data-testid="package-title-name" css={titleNameCss}>
-						<span css={titleLeafCss}>{input.kodyId}</span>
+					<span {...css(slashCss)}>/</span>
+					<span data-testid="package-title-name" className={titleNameClass}>
+						<span {...css(titleLeafCss)}>{input.kodyId}</span>
 						{renderPackageStatusSignifiers({
 							isPrivate: input.isPrivate,
 							isListed,
@@ -332,29 +329,35 @@ function PackageRepoChrome(input: PackageRepoHeaderProps) {
 				</h1>
 			</header>
 			{input.description ? (
-				<p {...rise('2')} css={descriptionCss}>
+				<p
+					data-rise={input.animate || undefined}
+					{...css(descriptionCss, rise('2'))}
+				>
 					{input.description}
 				</p>
 			) : null}
 			{actions ? (
-				<div {...rise('3')} css={[navRowCss, narrowNavRowCss]}>
+				<div
+					data-rise={input.animate || undefined}
+					{...css(navRowCss, narrowNavRowCss, rise('3'))}
+				>
 					{nav}
 				</div>
 			) : null}
 			{actions ? (
 				<div
-					{...rise('2')}
+					data-rise={input.animate || undefined}
 					role="group"
 					aria-label="Repository actions"
 					data-testid="package-repo-actions"
-					css={actionsCss}
+					{...css(actionsCss, rise('2'))}
 				>
 					{actions}
 				</div>
 			) : null}
 			<div
-				{...rise('3')}
-				css={[navRowCss, actions ? wideNavRowCss : undefined]}
+				data-rise={input.animate || undefined}
+				{...css(navRowCss, actions ? wideNavRowCss : undefined, rise('3'))}
 			>
 				{nav}
 			</div>
@@ -363,97 +366,85 @@ function PackageRepoChrome(input: PackageRepoHeaderProps) {
 }
 
 const backLinkCss = {
-	gridArea: 'back',
-	justifySelf: 'start',
-	display: 'inline-flex',
-	alignItems: 'center',
-	minHeight: '1.5rem',
-	gap: spacing.sm,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.primaryText,
-	textDecoration: 'none',
-	'&:hover': {
-		color: colors.text,
-	},
+	'--grid-area': 'back',
+	'--justify-self': 'start',
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--min-height': '1.5rem',
+	'--gap': spacing.sm,
+	'--font-size': typography.fontSize.sm,
+	'--font-weight': typography.fontWeight.semibold,
+	'--color': colors.primaryText,
+	'--text-decoration': 'none',
+	'--hover_color': colors.text,
 }
 
 /**
  * Title with labeled actions at its end on wide screens. On narrow screens
  * the actions go after the tabs so they do not shift repository navigation.
  */
-const chromeCss = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) auto',
-	gridTemplateAreas:
+const [chromeClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr) auto',
+	'--grid-template-areas':
 		'"back back" "head actions" "description description" "nav nav"',
-	columnGap: spacing.lg,
-	alignItems: 'center',
-	[mq.tablet]: {
-		gridTemplateColumns: 'minmax(0, 1fr)',
-		gridTemplateAreas: '"back" "head" "description" "nav" "actions"',
-	},
-}
+	'--column-gap': 'var(--space_lg)',
+	'--align-items': 'center',
+	'--tablet_grid-template-columns': 'minmax(0, 1fr)',
+	'--tablet_grid-template-areas': '"back" "head" "description" "nav" "actions"',
+})()
 
 const headCss = {
-	gridArea: 'head',
-	marginTop: spacing.lg,
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
-	minWidth: 0,
+	'--grid-area': 'head',
+	'--margin-top': spacing.lg,
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.md,
+	'--min-width': '0',
 }
 
-const titleCss = {
-	margin: 0,
-	display: 'flex',
-	alignItems: 'center',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-	fontSize: 'clamp(1.5rem, 3.6vw, 2rem)',
-	fontWeight: 760,
-	letterSpacing: '-0.024em',
-	lineHeight: 1.15,
-	overflowWrap: 'anywhere' as const,
-	minWidth: 0,
-}
+const [titleClass] = css.compose({
+	'--margin': 0,
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_sm)',
+	'--font-size': 'clamp(1.5rem, 3.6vw, 2rem)',
+	'--font-weight': 760,
+	'--letter-spacing': '-0.024em',
+	'--line-height': 1.15,
+	'--overflow-wrap': 'anywhere',
+	'--min-width': '0',
+})()
 
 // Keep the leaf name with its status icons. A wrap between them parks the
 // verify/fork control on the package mark, where it reads as a badge.
-const titleNameCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.md,
-	flexWrap: 'nowrap' as const,
-	minWidth: 0,
-	maxWidth: '100%',
-}
+const [titleNameClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_md)',
+	'--flex-wrap': 'nowrap',
+	'--min-width': '0',
+	'--max-width': '100%',
+})()
 
-const titleLeafCss = {
-	minWidth: 0,
-	overflowWrap: 'anywhere' as const,
-}
+const titleLeafCss = { '--min-width': '0', '--overflow-wrap': 'anywhere' }
 
-const slashCss = {
-	color: colors.textMuted,
-	fontWeight: 500,
-}
+const slashCss = { '--color': colors.textMuted, '--font-weight': 500 }
 
-const ownerLinkCss = {
-	color: colors.text,
-	fontWeight: 550,
-	textDecoration: 'none',
-	'&:hover': {
-		color: colors.primaryText,
-	},
-}
+const [ownerLinkClass] = css.compose({
+	'--color': 'var(--color_text)',
+	'--font-weight': 550,
+	'--text-decoration': 'none',
+	'--hover_color': 'var(--color_primary-text)',
+})()
 
 const descriptionCss = {
-	gridArea: 'description',
-	margin: `${spacing.sm} 0 0`,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.base,
-	maxWidth: '62ch',
+	'--grid-area': 'description',
+	'--margin': `${spacing.sm} 0 0`,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.base,
+	'--max-width': '62ch',
 }
 
 /**
@@ -462,47 +453,40 @@ const descriptionCss = {
  */
 export function PackageRepoTabPanel(props: { children: ReactNode }) {
 	return (
-		<div data-package-tab-panel css={packageRepoTabPanelCss}>
+		<div data-package-tab-panel className={packageRepoTabPanelClass}>
 			{props.children}
 		</div>
 	)
 }
 
-const packageRepoTabPanelCss = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr)',
-	alignContent: 'start',
-	gap: spacing.lg,
-	marginTop: spacing.xl,
-	minWidth: 0,
-	'& > *': { marginBlock: 0 },
-	[mq.mobile]: {
-		gap: spacing.md,
-		marginTop: spacing.lg,
-	},
-}
+const [packageRepoTabPanelClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr)',
+	'--align-content': 'start',
+	'--gap': 'var(--space_lg)',
+	'--margin-top': 'var(--space_xl)',
+	'--min-width': '0',
+	'--{&>*}_margin-block': 0,
+	'--mobile_gap': 'var(--space_md)',
+	'--mobile_margin-top': 'var(--space_lg)',
+})()
 
 const navRowCss = {
-	gridArea: 'nav',
-	marginTop: spacing.lg,
-	minWidth: 0,
+	'--grid-area': 'nav',
+	'--margin-top': spacing.lg,
+	'--min-width': '0',
 }
 
-const narrowNavRowCss = {
-	display: 'none',
-	[mq.tablet]: { display: 'block' },
-}
+const narrowNavRowCss = { '--display': 'none', '--tablet_display': 'block' }
 
-const wideNavRowCss = {
-	[mq.tablet]: { display: 'none' },
-}
+const wideNavRowCss = { '--tablet_display': 'none' }
 
 const actionsCss = {
-	gridArea: 'actions',
-	position: 'relative' as const,
-	marginTop: spacing.lg,
-	display: 'flex',
-	alignItems: 'center',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
+	'--grid-area': 'actions',
+	'--position': 'relative',
+	'--margin-top': spacing.lg,
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
 }

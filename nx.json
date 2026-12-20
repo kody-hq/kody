@@ -6,6 +6,7 @@
 	},
 	"namedInputs": {
 		"sharedGlobals": [
+			"{workspaceRoot}/.tokenami/**/*",
 			"{workspaceRoot}/package.json",
 			"{workspaceRoot}/package-lock.json",
 			"{workspaceRoot}/tsconfig*.json"

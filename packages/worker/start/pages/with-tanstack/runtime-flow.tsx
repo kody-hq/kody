@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { usePrimitiveWidgetMotion } from '../../components/primitive-widget-motion.ts'
 

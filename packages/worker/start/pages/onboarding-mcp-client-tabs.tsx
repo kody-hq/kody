@@ -1,7 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { publicAsset } from '../public-assets.ts'
-import type { CSSObject } from '@emotion/react'
-import {} from 'react'
+
 import { SiteLink } from '../components/site-link.tsx'
 import {
 	type McpClientKind,
@@ -31,7 +30,6 @@ import {
 	typography,
 	spacing,
 } from '#universal/styles/tokens.ts'
-import { hoverMq } from '#universal/styles/style-primitives.ts'
 import type { HighlightedCode } from '#universal/highlighted-code.ts'
 import { AgentAuthCallout } from './onboarding-agent-auth-callout.tsx'
 import {
@@ -72,7 +70,7 @@ function AgentMarkIcon(props: {
 			alt=""
 			width={inline ? undefined : 28}
 			height={inline ? undefined : 28}
-			css={inline ? pickerIconImgInlineCss : pickerIconImgCss}
+			{...css(inline ? pickerIconImgInlineCss : pickerIconImgCss)}
 		/>
 	)
 }
@@ -87,7 +85,7 @@ export function AgentPickerMark(props: {
 	const size = props.size ?? 'picker'
 	return (
 		<span
-			css={size === 'inline' ? pickerMarkInlineCss : pickerMarkCss}
+			{...css(size === 'inline' ? pickerMarkInlineCss : pickerMarkCss)}
 			aria-hidden="true"
 			data-testid={props.testId}
 			data-mark-size={size}
@@ -97,17 +95,21 @@ export function AgentPickerMark(props: {
 			) : (
 				<>
 					<span
-						css={onboardingViewportCss(
-							'desktop-only',
-							size === 'inline' ? 'inline-block' : 'grid',
+						{...css(
+							onboardingViewportCss(
+								'desktop-only',
+								size === 'inline' ? 'inline-block' : 'grid',
+							),
 						)}
 					>
 						<AgentMarkIcon icon={desktopIcon} size={size} />
 					</span>
 					<span
-						css={onboardingViewportCss(
-							'mobile-only',
-							size === 'inline' ? 'inline-block' : 'grid',
+						{...css(
+							onboardingViewportCss(
+								'mobile-only',
+								size === 'inline' ? 'inline-block' : 'grid',
+							),
 						)}
 					>
 						<AgentMarkIcon icon={mobileIcon} size={size} />
@@ -124,10 +126,12 @@ function AgentSurfaceLabel(props: { agent: McpClientKind }) {
 	if (desktop === mobile) return desktop
 	return (
 		<>
-			<span css={onboardingViewportCss('desktop-only', 'inline')}>
+			<span {...css(onboardingViewportCss('desktop-only', 'inline'))}>
 				{desktop}
 			</span>
-			<span css={onboardingViewportCss('mobile-only', 'inline')}>{mobile}</span>
+			<span {...css(onboardingViewportCss('mobile-only', 'inline'))}>
+				{mobile}
+			</span>
 		</>
 	)
 }
@@ -138,7 +142,7 @@ function AgentHelpLink(props: {
 }) {
 	const help = onboardingAgentHelp(props.agent, props.surface)
 	return (
-		<p css={agentHelpCss}>
+		<p {...css(agentHelpCss)}>
 			Need help?{' '}
 			<SiteLink
 				href={help.href}
@@ -174,13 +178,16 @@ export function OnboardingMcpClientTabs(props: OnboardingMcpClientTabsProps) {
 			<div
 				data-testid="onboarding-agent-picker"
 				data-picker="ecosystem"
-				css={installLayoutCss}
+				className={installLayoutClass}
 			>
-				<p css={pickerLedeCss} id="onboarding-agent-picker-label">
+				<p className={pickerLedeClass} id="onboarding-agent-picker-label">
 					{props.pickerLede ??
 						'Choose the agent you want to connect first. You can add others later.'}
 				</p>
-				<div data-testid="onboarding-ecosystem-picker" css={ecosystemPickerCss}>
+				<div
+					data-testid="onboarding-ecosystem-picker"
+					{...css(ecosystemPickerCss)}
+				>
 					{ecosystemGroups.map((group) => {
 						const labelId = `onboarding-ecosystem-${group.id}-label`
 						return (
@@ -188,9 +195,9 @@ export function OnboardingMcpClientTabs(props: OnboardingMcpClientTabsProps) {
 								key={group.id}
 								data-testid={`onboarding-ecosystem-${group.id}`}
 								aria-labelledby={labelId}
-								css={ecosystemGroupCss}
+								{...css(ecosystemGroupCss)}
 							>
-								<h3 id={labelId} css={ecosystemLabelCss}>
+								<h3 id={labelId} className={ecosystemLabelClass}>
 									{group.label}
 								</h3>
 								<AgentPickerGrid
@@ -215,8 +222,8 @@ export function OnboardingMcpClientTabs(props: OnboardingMcpClientTabsProps) {
 	}
 	if (!selectedAgent) {
 		return (
-			<div data-testid="onboarding-agent-picker" css={installLayoutCss}>
-				<p css={pickerLedeCss} id="onboarding-agent-picker-label">
+			<div data-testid="onboarding-agent-picker" className={installLayoutClass}>
+				<p className={pickerLedeClass} id="onboarding-agent-picker-label">
 					{props.pickerLede ??
 						'Choose the agent you want to connect first. You can add others later.'}
 				</p>
@@ -235,8 +242,11 @@ export function OnboardingMcpClientTabs(props: OnboardingMcpClientTabsProps) {
 	}
 	if (selectedAgent === 'other') {
 		return (
-			<div data-testid="onboarding-agent-not-listed" css={installLayoutCss}>
-				<p css={pickerLedeCss} id="onboarding-agent-not-listed-label">
+			<div
+				data-testid="onboarding-agent-not-listed"
+				className={installLayoutClass}
+			>
+				<p className={pickerLedeClass} id="onboarding-agent-not-listed-label">
 					Any of these what you're looking for?
 				</p>
 				<AgentPickerGrid
@@ -249,13 +259,13 @@ export function OnboardingMcpClientTabs(props: OnboardingMcpClientTabsProps) {
 					greyedTitles={greyedTitles}
 					greyedReason={props.greyedReason ?? null}
 				/>
-				<p css={pickerLedeCss} id="onboarding-agent-not-listed-generic">
+				<p className={pickerLedeClass} id="onboarding-agent-not-listed-generic">
 					Or, connect any agent that speaks MCP
 				</p>
 				<div
 					data-testid="onboarding-agent-instructions"
 					data-agent="other"
-					css={installLayoutCss}
+					className={installLayoutClass}
 				>
 					<AgentSurfaceInstructions
 						agent="other"
@@ -270,7 +280,7 @@ export function OnboardingMcpClientTabs(props: OnboardingMcpClientTabsProps) {
 		<div
 			data-testid="onboarding-agent-instructions"
 			data-agent={selectedAgent}
-			css={installLayoutCss}
+			className={installLayoutClass}
 		>
 			<AgentSurfaceInstructions
 				agent={selectedAgent}
@@ -296,12 +306,12 @@ export function AgentSurfaceInstructions(props: {
 		<>
 			<div
 				data-surface="desktop"
-				css={[
+				{...css(
 					onboardingViewportCss('desktop-only', 'grid'),
 					agentSurfaceStackCss,
-				]}
+				)}
 			>
-				<div css={selectedPanelCss}>
+				<div className={selectedPanelClass}>
 					{renderPanelContent(
 						props.agent,
 						props.mcpServerUrl,
@@ -319,12 +329,12 @@ export function AgentSurfaceInstructions(props: {
 			</div>
 			<div
 				data-surface="mobile"
-				css={[
+				{...css(
 					onboardingViewportCss('mobile-only', 'grid'),
 					agentSurfaceStackCss,
-				]}
+				)}
 			>
-				<div css={selectedPanelCss}>
+				<div className={selectedPanelClass}>
 					{renderPanelContent(
 						props.agent,
 						props.mcpServerUrl,
@@ -369,7 +379,7 @@ export function AgentPickerGrid(props: {
 	greyedReason?: string | null
 }) {
 	return (
-		<ul aria-labelledby={props.labelledBy} css={pickerGridCss}>
+		<ul aria-labelledby={props.labelledBy} {...css(pickerGridCss)}>
 			{props.ids.map((entry) => {
 				const id = typeof entry === 'string' ? entry : entry.id
 				const viewport =
@@ -385,21 +395,23 @@ export function AgentPickerGrid(props: {
 				const reason = greyedReasons[id] ?? 'connected'
 				const title = greyedTitles[id] ?? props.greyedReason ?? null
 				return (
-					<li key={id} css={onboardingViewportCss(shown, 'list-item')}>
+					<li key={id} {...css(onboardingViewportCss(shown, 'list-item'))}>
 						<SiteLink
 							href={props.agentHref(id, search)}
 							data-testid={`onboarding-agent-${id}`}
 							data-greyed={connectedMark ? 'true' : undefined}
 							data-greyed-reason={connectedMark ? reason : undefined}
 							title={connectedMark ? (title ?? undefined) : undefined}
-							css={connectedMark ? pickerCardConnectedMarkCss : pickerCardCss}
+							{...css(
+								connectedMark ? pickerCardConnectedMarkCss : pickerCardCss,
+							)}
 						>
 							<AgentPickerMark agent={id} />
 							<strong>
 								<AgentSurfaceLabel agent={id} />
 							</strong>
 							{connectedMark ? (
-								<span css={connectedMarkHintCss}>
+								<span className={connectedMarkHintClass}>
 									{onboardingSecondAgentDisableHint(reason)}
 								</span>
 							) : null}
@@ -411,180 +423,152 @@ export function AgentPickerGrid(props: {
 	)
 }
 
-const installLayoutCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
-}
+const [installLayoutClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_md)',
+})()
 
 /* Warning and authenticate callouts are siblings of the instruction
    stack. Without a gap they sit flush and read as one block. */
-const agentSurfaceStackCss: CSSObject = {
-	gap: spacing.md,
-	alignContent: 'start' as const,
+const agentSurfaceStackCss: TokenamiProperties = {
+	'--gap': spacing.md,
+	'--align-content': 'start',
 }
 
-const pickerLedeCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	maxWidth: '72ch',
+const [pickerLedeClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--max-width': '72ch',
+})()
+
+const ecosystemPickerCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.lg,
 }
 
-const ecosystemPickerCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.lg,
+const ecosystemGroupCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.sm,
 }
 
-const ecosystemGroupCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.sm,
+const [ecosystemLabelClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--letter-spacing': '0.04em',
+	'--text-transform': 'uppercase',
+})()
+
+const pickerGridCss: TokenamiProperties = {
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--align-items': 'stretch',
+	'--grid-template-columns':
+		'repeat(auto-fill, minmax(min(10.5rem, 100%), 1fr))',
+	'--gap': spacing.md,
 }
 
-const ecosystemLabelCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-	letterSpacing: '0.04em',
-	textTransform: 'uppercase' as const,
+const pickerCardCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--justify-items': 'center',
+	'--align-content': 'center',
+	'--gap': spacing.sm,
+	'--width': '100%',
+	'--height': '100%',
+	'--min-width': '0',
+	'--padding': `${spacing.md} ${spacing.md}`,
+	'--background-color': colors.background,
+	'--border': `1.5px solid ${colors.border}`,
+	'--border-radius': radius.card,
+	'--color': colors.text,
+	'--cursor': 'pointer',
+	'--text-decoration': 'none',
+	'--box-sizing': 'border-box',
+	'--text-align': 'center',
+	'--font': `650 0.98rem/1.25 ${typography.fontFamilyBody}`,
+	'--transition': `border-color 160ms ${transitions.easeOut}, transform 160ms ${transitions.easeOut}`,
+	'--fine-pointer_hover_border-color': colors.primary,
+	'--fine-pointer_hover_transform': 'translateY(-2px)',
+	'--active_transform': 'translateY(0)',
+	'--reduce-motion_transition': `border-color 160ms ${transitions.easeOut}`,
+	'--reduce-motion_hover_transform': 'none',
+	'--reduce-motion_active_transform': 'none',
 }
 
-const pickerGridCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	alignItems: 'stretch',
-	gridTemplateColumns: 'repeat(auto-fill, minmax(min(10.5rem, 100%), 1fr))',
-	gap: spacing.md,
+const pickerCardConnectedMarkCss: TokenamiProperties = css(pickerCardCss, {
+	'--border-style': 'dashed',
+}).style
+
+const [connectedMarkHintClass] = css.compose({
+	'--font': '550 0.72rem/1 var(--font_body)',
+	'--letter-spacing': '0.04em',
+	'--text-transform': 'uppercase',
+	'--color': 'var(--color_text-muted)',
+})()
+
+const pickerMarkCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--place-items': 'center',
+	'--flex': 'none',
+	'--width': '1.75rem',
+	'--height': '1.75rem',
+	'--color': colors.text,
 }
 
-const pickerCardCss: CSSObject = {
-	display: 'grid',
-	justifyItems: 'center',
-	alignContent: 'center',
-	gap: spacing.sm,
-	width: '100%',
-	height: '100%',
-	minWidth: 0,
-	padding: `${spacing.md} ${spacing.md}`,
-	backgroundColor: colors.background,
-	border: `1.5px solid ${colors.border}`,
-	borderRadius: radius.card,
-	color: colors.text,
-	cursor: 'pointer',
-	textDecoration: 'none',
-	boxSizing: 'border-box' as const,
-	textAlign: 'center' as const,
-	font: `650 0.98rem/1.25 ${typography.fontFamilyBody}`,
-	transition: `border-color 160ms ${transitions.easeOut}, transform 160ms ${transitions.easeOut}`,
-	[hoverMq]: {
-		'&:hover': {
-			borderColor: colors.primary,
-			transform: 'translateY(-2px)',
-		},
-	},
-	'&:active': { transform: 'translateY(0)' },
-	'@media (prefers-reduced-motion: reduce)': {
-		transition: `border-color 160ms ${transitions.easeOut}`,
-		'&:hover': { transform: 'none' },
-		'&:active': { transform: 'none' },
-	},
+const pickerMarkInlineCss: TokenamiProperties = {
+	'--display': 'inline-block',
+	'--width': '1cap',
+	'--height': '1cap',
+	'--overflow': 'hidden',
+	'--vertical-align': 'baseline',
+	'--margin-inline-end': spacing.xs,
+	'--color': colors.text,
 }
 
-const pickerCardConnectedMarkCss: CSSObject = {
-	...pickerCardCss,
-	borderStyle: 'dashed' as const,
+const pickerIconImgCss: TokenamiProperties = {
+	'--display': 'block',
+	'--width': '1.75rem',
+	'--height': '1.75rem',
+	'--object-fit': 'contain',
+	'--dark_filter': 'invert(1)',
 }
 
-const connectedMarkHintCss: CSSObject = {
-	font: `550 0.72rem/1 ${typography.fontFamilyBody}`,
-	letterSpacing: '0.04em',
-	textTransform: 'uppercase' as const,
-	color: colors.textMuted,
+const pickerIconImgInlineCss: TokenamiProperties = {
+	'--display': 'block',
+	'--width': '1cap',
+	'--height': '1cap',
+	'--object-fit': 'contain',
+	'--dark_filter': 'invert(1)',
 }
 
-const pickerMarkCss: CSSObject = {
-	display: 'grid',
-	placeItems: 'center',
-	flex: 'none',
-	width: '1.75rem',
-	height: '1.75rem',
-	color: colors.text,
-}
+const [selectedPanelClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_md)',
+	'--min-width': '0',
+	'--color': 'var(--color_text)',
+	'--motion_transition':
+		'opacity 240ms var(--ease_out), translate 240ms var(--ease_out)',
+	'--starting_opacity': 0,
+	'--starting_translate': '0 6px',
+	'--{&>p}_margin': 0,
+	'--{&>p}_color': 'var(--color_text-muted)',
+	'--{&>p}_max-width': '72ch',
+	'--{&>p_a}_color': 'var(--color_primary-text)',
+	'--{&_code:not(pre_code)}_font':
+		'500 0.88em ui-monospace, "SF Mono", Menlo, monospace',
+	'--{&_code:not(pre_code)}_color': 'var(--color_text)',
+	'--{&_code:not(pre_code)}_background-color': 'var(--color_background)',
+	'--{&_code:not(pre_code)}_border': '1px solid var(--color_border)',
+	'--{&_code:not(pre_code)}_border-radius': '6px',
+	'--{&_code:not(pre_code)}_padding': '0.1em var(--space_sm)',
+})()
 
-const pickerMarkInlineCss: CSSObject = {
-	display: 'inline-block',
-	width: '1cap',
-	height: '1cap',
-	overflow: 'hidden',
-	verticalAlign: 'baseline',
-	marginInlineEnd: spacing.xs,
-	color: colors.text,
-}
-
-const pickerIconImgCss: CSSObject = {
-	display: 'block',
-	width: '1.75rem',
-	height: '1.75rem',
-	objectFit: 'contain' as const,
-	'@media (prefers-color-scheme: dark)': {
-		filter: 'invert(1)',
-	},
-}
-
-const pickerIconImgInlineCss: CSSObject = {
-	display: 'block',
-	width: '1cap',
-	height: '1cap',
-	objectFit: 'contain' as const,
-	'@media (prefers-color-scheme: dark)': {
-		filter: 'invert(1)',
-	},
-}
-
-const selectedPanelCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
-	minWidth: 0,
-	color: colors.text,
-	'@media (prefers-reduced-motion: no-preference)': {
-		transition: `opacity 240ms ${transitions.easeOut}, translate 240ms ${transitions.easeOut}`,
-	},
-	'@starting-style': {
-		opacity: 0,
-		translate: '0 6px',
-	},
-	'& > p': {
-		margin: 0,
-		color: colors.textMuted,
-		maxWidth: '72ch',
-	},
-	'& > p a': {
-		color: colors.primaryText,
-	},
-	'& code': {
-		font: '500 0.88em ui-monospace, "SF Mono", Menlo, monospace',
-		color: colors.text,
-		backgroundColor: colors.background,
-		border: `1px solid ${colors.border}`,
-		borderRadius: '6px',
-		padding: `0.1em ${spacing.sm}`,
-	},
-	'& pre code': {
-		font: 'inherit',
-		color: 'inherit',
-		backgroundColor: 'transparent',
-		border: 'none',
-		borderRadius: 0,
-		padding: 0,
-	},
-}
-
-const agentHelpCss: CSSObject = {
+const agentHelpCss: TokenamiProperties = {
 	// Beat `selectedPanelCss` `& > p { margin: 0 }` so this sits off the
 	// authenticate banner.
-	'&&': {
-		margin: `0 0 ${spacing.md}`,
-	},
-	fontSize: typography.fontSize.sm,
+	'--{&&}_margin': `0 0 ${spacing.md}`,
+	'--font-size': typography.fontSize.sm,
 }

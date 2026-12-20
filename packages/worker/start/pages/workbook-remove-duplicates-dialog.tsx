@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 import { useState } from 'react'
@@ -34,7 +34,10 @@ export function WorkbookRemoveDuplicatesDialog(props: {
 			width={440}
 		>
 			<form
-				css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
+				{...css({
+					'--display': 'grid',
+					'--gap': `calc(${spacing.xs} * 12 / 4)`,
+				})}
 				onSubmit={async (event) => {
 					event.preventDefault()
 					if (!columns.length || pending) return
@@ -47,39 +50,43 @@ export function WorkbookRemoveDuplicatesDialog(props: {
 					}
 				}}
 			>
-				<h2 css={{ margin: 0, fontSize: '1rem' }}>{title}</h2>
+				<h2 {...css({ '--margin': 0, '--font-size': '1rem' })}>{title}</h2>
 				{removed === undefined ? (
 					<>
 						<label
-							css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}
+							{...css({
+								'--display': 'flex',
+								'--gap': spacing.sm,
+								'--align-items': 'center',
+							})}
 						>
 							<Checkbox
 								checked={header}
 								onChange={(event) => setHeader(event.currentTarget.checked)}
-								css={{ accentColor: colors.primary }}
+								{...css({ '--accent-color': colors.primary })}
 							/>
 							First row is a header
 						</label>
 						<fieldset
-							css={{
-								display: 'grid',
-								gap: `calc(${spacing.xs} * 6 / 4)`,
-								margin: 0,
-								maxHeight: 240,
-								overflow: 'auto',
-								border: 0,
-								padding: 0,
-							}}
+							{...css({
+								'--display': 'grid',
+								'--gap': `calc(${spacing.xs} * 6 / 4)`,
+								'--margin': 0,
+								'--max-height': '240px',
+								'--overflow': 'auto',
+								'--border': '0',
+								'--padding': 0,
+							})}
 						>
 							<legend>Columns to compare</legend>
 							{props.columns.map(({ id, label, header: heading }) => (
 								<label
 									key={id}
-									css={{
-										display: 'flex',
-										gap: spacing.sm,
-										alignItems: 'center',
-									}}
+									{...css({
+										'--display': 'flex',
+										'--gap': spacing.sm,
+										'--align-items': 'center',
+									})}
 								>
 									<Checkbox
 										checked={columns.includes(id)}
@@ -91,7 +98,7 @@ export function WorkbookRemoveDuplicatesDialog(props: {
 													: current.filter((column) => column !== id),
 											)
 										}}
-										css={{ accentColor: colors.primary }}
+										{...css({ '--accent-color': colors.primary })}
 									/>
 									{header && heading ? label + ' · ' + heading : label}
 								</label>
@@ -99,7 +106,7 @@ export function WorkbookRemoveDuplicatesDialog(props: {
 						</fieldset>
 					</>
 				) : (
-					<p role="status" css={{ margin: 0 }}>
+					<p role="status" {...css({ '--margin': 0 })}>
 						{removed === 0
 							? 'No duplicate rows found.'
 							: 'Removed ' +
@@ -108,11 +115,20 @@ export function WorkbookRemoveDuplicatesDialog(props: {
 					</p>
 				)}
 				{props.error && removed === undefined && (
-					<p role="alert" css={{ margin: 0, color: colors.textMuted }}>
+					<p
+						role="alert"
+						{...css({ '--margin': 0, '--color': colors.textMuted })}
+					>
 						{props.error}
 					</p>
 				)}
-				<div css={{ display: 'flex', justifyContent: 'end', gap: spacing.sm }}>
+				<div
+					{...css({
+						'--display': 'flex',
+						'--justify-content': 'end',
+						'--gap': spacing.sm,
+					})}
+				>
 					<Button
 						type="button"
 						variant="ghost"

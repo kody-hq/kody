@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { FileAnchorMarker } from '../file-anchor-markers.tsx'
 import { parseCsvPreview } from '#universal/csv-preview.ts'
 import { colors, typography, spacing } from '#universal/styles/tokens.ts'
@@ -9,14 +9,14 @@ export function CsvPreview({ content }: { content: string }) {
 	if (!rows)
 		return (
 			<pre
-				css={{
-					margin: 0,
-					padding: `${spacing.md} ${spacing.md}`,
-					fontFamily: typography.fontFamilyMono,
-					fontSize: typography.fontSize.sm,
-					whiteSpace: 'pre-wrap',
-					overflowWrap: 'anywhere',
-				}}
+				{...css({
+					'--margin': 0,
+					'--padding': `${spacing.md} ${spacing.md}`,
+					'--font-family': typography.fontFamilyMono,
+					'--font-size': typography.fontSize.sm,
+					'--white-space': 'pre-wrap',
+					'--overflow-wrap': 'anywhere',
+				})}
 			>
 				{content}
 			</pre>
@@ -25,30 +25,30 @@ export function CsvPreview({ content }: { content: string }) {
 	if (!header) return <WorkspaceFileStatus message="This CSV is empty." />
 	return (
 		<div
-			css={{
-				overflow: 'auto',
-				maxHeight: '60vh',
-				border: `1px solid ${colors.border}`,
-				borderRadius: 6,
-			}}
+			{...css({
+				'--overflow': 'auto',
+				'--max-height': '60vh',
+				'--border': `1px solid ${colors.border}`,
+				'--border-radius': '6px',
+			})}
 		>
 			{/* oxlint-disable-next-line kody-custom/no-raw-table -- dense file preview with a sticky header and hover rows. */}
 			<table
 				aria-label="CSV preview"
-				css={{
-					width: '100%',
-					borderSpacing: 0,
-					fontSize: typography.fontSize.xs,
-					'& th, & td': {
-						textAlign: 'start',
-						padding: `${spacing.xs} ${spacing.sm}`,
-						whiteSpace: 'pre-wrap',
-						borderBottom: `1px solid ${colors.borderSubtle}`,
-					},
-					'& th': { position: 'sticky', top: 0, background: colors.background },
-					'& tr:last-child td': { borderBottom: 0 },
-					'& tbody tr:hover': { background: hover },
-				}}
+				{...css({
+					'--width': '100%',
+					'--border-spacing': '0',
+					'--font-size': typography.fontSize.xs,
+					'--{&_th,&_td}_text-align': 'start',
+					'--{&_th,&_td}_padding': `${spacing.xs} ${spacing.sm}`,
+					'--{&_th,&_td}_white-space': 'pre-wrap',
+					'--{&_th,&_td}_border-bottom': `1px solid ${colors.borderSubtle}`,
+					'--{&_th}_position': 'sticky',
+					'--{&_th}_top': '0',
+					'--{&_th}_background': colors.background,
+					'--{&_tr:last-child_td}_border-bottom': '0',
+					'--{&_tbody_tr:hover}_background': hover,
+				})}
 			>
 				<thead>
 					<tr>

@@ -200,8 +200,8 @@ export function mountAgentEditOverlay(
 }
 
 export const agentEditLayerStyle = {
-	position: 'absolute',
-	inset: 0,
-	pointerEvents: 'none',
-	zIndex: 2,
+	'--position': 'absolute',
+	'--inset': '0',
+	'--pointer-events': 'none',
+	'--z-index': 2,
 } as const

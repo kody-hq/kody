@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { Button } from '../../components/button.tsx'
 import { useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'

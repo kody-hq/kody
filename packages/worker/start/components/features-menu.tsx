@@ -1,25 +1,22 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { publicAsset } from '../public-assets.ts'
 import {
 	dismissOpenPopoverPanel,
 	isPopoverOpen,
 	showPopoverPanel,
 } from '#client/popover-open.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { useCallback, useRef, useState } from 'react'
 import { useCloseOnNavigation } from './close-on-navigation.ts'
 import { SiteLink } from './site-link.tsx'
 import { renderIcon } from './icon.tsx'
 import {
 	colors,
+	layoutMaxWidths,
+	pageGutter,
 	shadows,
-	typography,
 	spacing,
 } from '#universal/styles/tokens.ts'
-import {
-	pageGutter,
-	layoutMaxWidths,
-} from '#universal/styles/style-primitives.ts'
 
 export const featureMenuItems = [
 	{
@@ -125,12 +122,12 @@ export function FeaturesMenu(props: Props) {
 					aria-current={
 						props.currentPathname === '/features' ? 'page' : undefined
 					}
-					css={overviewCss}
+					className={overviewClass}
 				>
 					<span>Explore all features</span>
 					<span aria-hidden="true">↗</span>
 				</SiteLink>
-				<div css={gridCss}>
+				<div className={gridClass}>
 					{featureMenuItems.map((feature) => (
 						<SiteLink
 							key={feature.id}
@@ -140,7 +137,7 @@ export function FeaturesMenu(props: Props) {
 									? 'page'
 									: undefined
 							}
-							css={featureCss}
+							className={featureClass}
 						>
 							<img
 								src={publicAsset(`/images/features/${feature.id}.svg`)}
@@ -162,7 +159,11 @@ export function FeaturesMenu(props: Props) {
 		)
 	}
 	return props.mobile ? (
-		<details ref={mobileRef} id="features-navigation-mobile" css={mobileCss}>
+		<details
+			ref={mobileRef}
+			id="features-navigation-mobile"
+			className={mobileClass}
+		>
 			<summary>
 				Features{' '}
 				<span aria-hidden="true">
@@ -214,15 +215,15 @@ export function FeaturesMenu(props: Props) {
 				data-current={
 					props.currentPathname.startsWith('/features') ? '' : undefined
 				}
-				css={triggerCss}
+				className={triggerClass}
 			>
 				Features{' '}
 				<span
 					aria-hidden="true"
-					css={{
-						display: 'inline-flex',
-						rotate: open ? '180deg' : '0deg',
-					}}
+					{...css({
+						'--display': 'inline-flex',
+						'--rotate': open ? '180deg' : '0deg',
+					})}
 				>
 					{renderIcon('chevron-down', { size: '0.85rem' })}
 				</span>
@@ -232,7 +233,7 @@ export function FeaturesMenu(props: Props) {
 				ref={panelRef}
 				popover="auto"
 				aria-label="Features"
-				css={panelCss}
+				{...css(panelCss)}
 				onToggle={(event) => setOpen(event.nativeEvent.newState === 'open')}
 			>
 				{links()}
@@ -241,119 +242,114 @@ export function FeaturesMenu(props: Props) {
 	)
 }
 
-const triggerCss: CSSObject = {
-	anchorName: '--features-navigation',
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	padding: 0,
-	minHeight: '44px',
-	border: 0,
-	background: 'none',
-	cursor: 'pointer',
-	font: `500 .98rem/1 ${typography.fontFamily}`,
-	color: colors.textMuted,
-	'&:hover, &[aria-expanded="true"], &[data-current]': { color: colors.text },
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primaryText}`,
-		outlineOffset: '5px',
-		borderRadius: '.2rem',
-	},
+const [triggerClass] = css.compose({
+	'--anchor-name': '--features-navigation',
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--padding': 0,
+	'--min-height': '44px',
+	'--border': '0',
+	'--background': 'none',
+	'--cursor': 'pointer',
+	'--font': '500 .98rem/1 var(--font_body)',
+	'--color': 'var(--color_text-muted)',
+	'--{&:hover,&[aria-expanded="true"],&[data-current]}_color':
+		'var(--color_text)',
+	'--focus-visible_outline': '2px solid var(--color_primary-text)',
+	'--focus-visible_outline-offset': '5px',
+	'--focus-visible_border-radius': '.2rem',
+})()
+const panelCss: TokenamiProperties = {
+	'--position': 'fixed',
+	'--inset': 'auto',
+	'--top': '4.5rem',
+	'--left': `max(${pageGutter}, calc((100% - ${layoutMaxWidths.extended}) / 2 + ${pageGutter}))`,
+	'--width': 'min(36rem, calc(100vw - 2.5rem))',
+	'--max-height': 'calc(100dvh - 6rem)',
+	'--overflow-y': 'auto',
+	'--margin': 0,
+	'--padding': spacing.sm,
+	'--box-sizing': 'border-box',
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': '1rem',
+	'--background': colors.surface,
+	'--color': colors.text,
+	'--box-shadow': shadows.md,
+	'--anchor_position-anchor': '--features-navigation',
+	'--anchor_top': 'anchor(bottom)',
+	'--anchor_left': 'anchor(start)',
+	'--anchor_margin-top': spacing.md,
+	'--anchor_position-try-fallbacks': 'flip-inline',
+	'--{&:popover-open}_display': 'block',
+	'--max-820_display': 'none',
+	'--max-820_{&:popover-open}_display': 'none',
+	'--{&_a:focus-visible}_outline': `2px solid ${colors.primaryText}`,
+	'--{&_a:focus-visible}_outline-offset': '-2px',
 }
-const panelCss: CSSObject = {
-	position: 'fixed' as const,
-	inset: 'auto',
-	top: '4.5rem',
-	left: `max(${pageGutter}, calc((100% - ${layoutMaxWidths.extended}) / 2 + ${pageGutter}))`,
-	width: 'min(36rem, calc(100vw - 2.5rem))',
-	maxHeight: 'calc(100dvh - 6rem)',
-	overflowY: 'auto' as const,
-	margin: 0,
-	padding: spacing.sm,
-	boxSizing: 'border-box' as const,
-	border: `1px solid ${colors.border}`,
-	borderRadius: '1rem',
-	background: colors.surface,
-	color: colors.text,
-	boxShadow: shadows.md,
-	'@supports (anchor-name: --a)': {
-		positionAnchor: '--features-navigation',
-		top: 'anchor(bottom)',
-		left: 'anchor(start)',
-		marginTop: spacing.md,
-		positionTryFallbacks: 'flip-inline',
-	},
-	'&:popover-open': { display: 'block' },
-	'@media(max-width:820px)': {
-		display: 'none',
-		'&:popover-open': { display: 'none' },
-	},
-	'& a:focus-visible': {
-		outline: `2px solid ${colors.primaryText}`,
-		outlineOffset: '-2px',
-	},
-}
-const overviewCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: spacing.md,
-	padding: spacing.md,
-	textDecoration: 'none',
-	color: colors.text,
-	fontWeight: 600,
-	borderRadius: '.6rem',
-	'&:hover, &[aria-current]': {
-		background: colors.primarySoftest,
-		color: colors.primaryText,
-	},
-}
-const gridCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: '1fr 1fr',
-	gap: spacing.xs,
-	borderTop: `1px solid ${colors.border}`,
-	paddingTop: spacing.sm,
-	marginTop: spacing.xs,
-}
-const featureCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	padding: spacing.md,
-	borderRadius: '.6rem',
-	textDecoration: 'none',
-	color: colors.text,
-	'& > span': { display: 'grid', gap: spacing.xs },
+const [overviewClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_md)',
+	'--padding': 'var(--space_md)',
+	'--text-decoration': 'none',
+	'--color': 'var(--color_text)',
+	'--font-weight': 600,
+	'--border-radius': '.6rem',
+	'--{&:hover,&[aria-current]}_background': 'var(--color_primary-softest)',
+	'--{&:hover,&[aria-current]}_color': 'var(--color_primary-text)',
+})()
+const [gridClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': '1fr 1fr',
+	'--gap': 'var(--space_xs)',
+	'--border-top': '1px solid var(--color_border)',
+	'--padding-top': 'var(--space_sm)',
+	'--margin-top': 'var(--space_xs)',
+})()
+const [featureClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--padding': 'var(--space_md)',
+	'--border-radius': '.6rem',
+	'--text-decoration': 'none',
+	'--color': 'var(--color_text)',
+	'--{&>span}_display': 'grid',
+	'--{&>span}_gap': 'var(--space_xs)',
 	// Full orbs need room for the white glyph; keep a 16px floor.
-	'& img': { flexShrink: 0, minWidth: 16, minHeight: 16 },
-	'& strong': { fontWeight: 600, fontSize: '.95rem' },
-	'& small': { fontSize: '.8rem', lineHeight: 1.4, color: colors.textMuted },
-	'&:hover, &[aria-current]': {
-		background: colors.primarySoftest,
-		color: colors.primaryText,
-	},
-}
-const mobileCss: CSSObject = {
-	'& summary': {
-		display: 'flex',
-		alignItems: 'center',
-		justifyContent: 'space-between',
-		minHeight: '44px',
-		padding: `0 ${spacing.md}`,
-		fontWeight: 550,
-		cursor: 'pointer',
-		listStyle: 'none',
-	},
-	'& summary::-webkit-details-marker': { display: 'none' },
-	'& summary > span': { display: 'inline-flex' },
-	'&[open] summary > span': { rotate: '180deg' },
-	'& small': { display: 'none' },
-	'& img': { width: '32px', height: '32px', minWidth: 16, minHeight: 16 },
-	'& a': { fontSize: '.9rem', minHeight: '44px' },
-	'& summary:focus-visible': {
-		outline: `2px solid ${colors.primaryText}`,
-		outlineOffset: '-2px',
-		borderRadius: '.5rem',
-	},
-}
+	'--{&_img}_flex-shrink': 0,
+	'--{&_img}_min-width': '16px',
+	'--{&_img}_min-height': '16px',
+	'--{&_strong}_font-weight': 600,
+	'--{&_strong}_font-size': '.95rem',
+	'--{&_small}_font-size': '.8rem',
+	'--{&_small}_line-height': 1.4,
+	'--{&_small}_color': 'var(--color_text-muted)',
+	'--{&:hover,&[aria-current]}_background': 'var(--color_primary-softest)',
+	'--{&:hover,&[aria-current]}_color': 'var(--color_primary-text)',
+})()
+const [mobileClass] = css.compose({
+	'--{&_summary}_display': 'flex',
+	'--{&_summary}_align-items': 'center',
+	'--{&_summary}_justify-content': 'space-between',
+	'--{&_summary}_min-height': '44px',
+	'--{&_summary}_padding': '0 var(--space_md)',
+	'--{&_summary}_font-weight': 550,
+	'--{&_summary}_cursor': 'pointer',
+	'--{&_summary}_list-style': 'none',
+	'--{&_summary::-webkit-details-marker}_display': 'none',
+	'--{&_summary>span}_display': 'inline-flex',
+	'--{&[open]_summary>span}_rotate': '180deg',
+	'--{&_small}_display': 'none',
+	'--{&_img}_width': '32px',
+	'--{&_img}_height': '32px',
+	'--{&_img}_min-width': '16px',
+	'--{&_img}_min-height': '16px',
+	'--{&_a}_font-size': '.9rem',
+	'--{&_a}_min-height': '44px',
+	'--{&_summary:focus-visible}_outline': '2px solid var(--color_primary-text)',
+	'--{&_summary:focus-visible}_outline-offset': '-2px',
+	'--{&_summary:focus-visible}_border-radius': '.5rem',
+})()

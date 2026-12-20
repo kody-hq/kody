@@ -1,10 +1,10 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import {
 	useResourceLifetime,
 	useExternalInstanceSync,
 } from '../lib/primitives.ts'
 import { Button } from '../components/button.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { downloadBlob } from '#client/download-blob.ts'
 import {
 	hasPowerPointSlideFrames,
@@ -21,7 +21,6 @@ import {
 	useState,
 	type ReactNode,
 } from 'react'
-import { getButtonCss } from '#universal/styles/style-primitives.ts'
 import type {
 	CommentAnchor,
 	FilePresence,
@@ -61,30 +60,24 @@ const PresentationPrintDialog = lazy(() =>
 	),
 )
 
-const controlCss: CSSObject = {
-	...getButtonCss({ variant: 'ghost', size: 'sm' }),
-	height: 32,
-	minHeight: 32,
-	boxSizing: 'border-box',
-	flexShrink: 0,
-	boxShadow: 'none',
-	'@media (hover: hover)': {
-		'&:not(:disabled):hover': { background: colors.borderSubtle },
-	},
-	'&[aria-pressed="true"]': {
-		background: colors.primarySoft,
-		color: colors.primaryText,
-	},
+const controlCss: TokenamiProperties = {
+	'--height': '32px',
+	'--min-height': '32px',
+	'--box-sizing': 'border-box',
+	'--flex-shrink': 0,
+	'--box-shadow': 'none',
+	'--can-hover_enabled-hover_background': colors.borderSubtle,
+	'--pressed_background': colors.primarySoft,
+	'--pressed_color': colors.primaryText,
 }
 
-const iconControlCss: CSSObject = {
-	...controlCss,
-	width: 32,
-	padding: 0,
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-}
+const iconControlCss: TokenamiProperties = css(controlCss, {
+	'--width': '32px',
+	'--padding': 0,
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+}).style
 
 function PresentationAction({
 	label,
@@ -108,20 +101,22 @@ function PresentationAction({
 	pressed?: boolean
 }) {
 	const trigger = href ? (
-		<a
-			css={[iconControlCss, alignEnd && { marginLeft: 'auto' }]}
+		<Button
+			variant="ghost"
+			reloadDocument
+			{...css(iconControlCss, alignEnd && { '--margin-left': 'auto' })}
 			aria-label={label}
 			href={href}
 			target="_blank"
 			rel="noopener noreferrer"
 		>
 			{children}
-		</a>
+		</Button>
 	) : (
 		<Button
 			variant="ghost"
 			type="button"
-			css={[iconControlCss, alignEnd && { marginLeft: 'auto' }]}
+			{...css(iconControlCss, alignEnd && { '--margin-left': 'auto' })}
 			aria-label={label}
 			aria-pressed={pressed}
 			disabled={disabled}
@@ -703,32 +698,30 @@ export function WorkspacePresentationView({
 			ref={stage}
 			role="region"
 			aria-label="Presentation"
-			css={{
-				display: 'flex',
-				flexDirection: 'column',
-				height: showNotes ? '100%' : undefined,
-				minHeight: notesVisible
-					? minNotesHeight + minSlideHeight + resizeHandleHeight + 36
+			{...css({
+				'--display': 'flex',
+				'--flex-direction': 'column',
+				'--height': showNotes ? '100%' : undefined,
+				'--min-height': notesVisible
+					? `${minNotesHeight + minSlideHeight + resizeHandleHeight + 36}px`
 					: undefined,
-				background: colors.background,
-				color: colors.text,
-				'&:fullscreen': {
-					justifyContent: notesVisible ? undefined : 'center',
-					alignItems: 'center',
-					background: colors.background,
-					'& [data-slide-stage]': {
-						width: notesVisible
-							? '100%'
-							: `min(100%, calc((100dvh - 80px) * ${stageRatio}))`,
-					},
-					'& [data-slide-controls]': {
-						background: colors.surface,
-						borderRadius: 8,
-						marginBottom: notesVisible ? 0 : 8,
-						width: notesVisible ? '100%' : undefined,
-					},
-				},
-			}}
+				'--background': colors.background,
+				'--color': colors.text,
+				'--{&:fullscreen}_justify-content': notesVisible ? undefined : 'center',
+				'--{&:fullscreen}_align-items': 'center',
+				'--{&:fullscreen}_background': colors.background,
+				'--{&:fullscreen_[data-slide-stage]}_width': notesVisible
+					? '100%'
+					: `min(100%, calc((100dvh - 80px) * ${stageRatio}))`,
+				'--{&:fullscreen_[data-slide-controls]}_background': colors.surface,
+				'--{&:fullscreen_[data-slide-controls]}_border-radius': '8px',
+				'--{&:fullscreen_[data-slide-controls]}_margin-bottom': notesVisible
+					? 0
+					: spacing.sm,
+				'--{&:fullscreen_[data-slide-controls]}_width': notesVisible
+					? '100%'
+					: undefined,
+			})}
 		>
 			<div
 				ref={toolbar}
@@ -750,20 +743,19 @@ export function WorkspacePresentationView({
 					else return
 					event.preventDefault()
 				}}
-
-				css={{
-					display: 'flex',
-					alignItems: 'center',
-					justifyContent: 'flex-start',
-					gap: `calc(${spacing.xs} * 3 / 4)`,
-					flexShrink: 0,
-					boxSizing: 'border-box',
-					flexWrap: 'wrap',
-					padding: `${spacing.xs} calc(${spacing.xs} * 10 / 4)`,
-					borderBottom: `1px solid ${colors.borderSubtle}`,
-					background: colors.surface,
-					fontSize: typography.fontSize.sm,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--justify-content': 'flex-start',
+					'--gap': `calc(${spacing.xs} * 3 / 4)`,
+					'--flex-shrink': 0,
+					'--box-sizing': 'border-box',
+					'--flex-wrap': 'wrap',
+					'--padding': `${spacing.xs} calc(${spacing.xs} * 10 / 4)`,
+					'--border-bottom': `1px solid ${colors.borderSubtle}`,
+					'--background': colors.surface,
+					'--font-size': typography.fontSize.sm,
+				})}
 			>
 				{canShowRail && (
 					<PresentationAction
@@ -785,11 +777,11 @@ export function WorkspacePresentationView({
 				</PresentationAction>
 				<span
 					aria-live="polite"
-					css={{
-						fontVariantNumeric: 'tabular-nums',
-						color: colors.textMuted,
-						paddingInline: spacing.xs,
-					}}
+					{...css({
+						'--font-variant-numeric': 'tabular-nums',
+						'--color': colors.textMuted,
+						'--padding-inline': spacing.xs,
+					})}
 				>
 					{index + 1} / {presentation.slides.length}
 					{lastFragment > 0 &&
@@ -844,7 +836,7 @@ export function WorkspacePresentationView({
 					</PresentationAction>
 				)}
 				{revealNotice && (
-					<small role="status" css={{ color: colors.textMuted }}>
+					<small role="status" {...css({ '--color': colors.textMuted })}>
 						{revealNotice}
 					</small>
 				)}
@@ -879,10 +871,10 @@ export function WorkspacePresentationView({
 					<Button
 						variant="ghost"
 						type="button"
-						css={[
-							controlCss,
-							{ paddingInline: spacing.sm, gap: `calc(${spacing.xs} * 5 / 4)` },
-						]}
+						{...css(controlCss, {
+							'--padding-inline': spacing.sm,
+							'--gap': `calc(${spacing.xs} * 5 / 4)`,
+						})}
 						disabled={startingLive}
 						onClick={() => void toggleLive()}
 					>
@@ -894,7 +886,11 @@ export function WorkspacePresentationView({
 					<div
 						role="group"
 						aria-label="Audience links"
-						css={{ display: 'flex', alignItems: 'center', gap: 2 }}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': '2px',
+						})}
 					>
 						{audienceLink ? (
 							<>
@@ -918,13 +914,13 @@ export function WorkspacePresentationView({
 								{copied && (
 									<span
 										role="status"
-										css={{
-											position: 'absolute',
-											width: 1,
-											height: 1,
-											overflow: 'hidden',
-											clipPath: 'inset(50%)',
-										}}
+										{...css({
+											'--position': 'absolute',
+											'--width': '1px',
+											'--height': '1px',
+											'--overflow': 'hidden',
+											'--clip-path': 'inset(50%)',
+										})}
 									>
 										Audience link copied.
 									</span>
@@ -984,7 +980,7 @@ export function WorkspacePresentationView({
 						<Button
 							variant="ghost"
 							type="button"
-							css={controlCss}
+							{...css(controlCss)}
 							key={person.sessionId}
 							onClick={() => {
 								setFollowing(presenter ? undefined : person.sessionId)
@@ -1109,12 +1105,12 @@ export function WorkspacePresentationView({
 			</div>
 			{showNotes && presentation.importDiagnostics?.length ? (
 				<details
-					css={{
-						padding: `calc(${spacing.xs} * 6 / 4) calc(${spacing.xs} * 12 / 4)`,
-						maxHeight: 120,
-						overflow: 'auto',
-						flexShrink: 0,
-					}}
+					{...css({
+						'--padding': `calc(${spacing.xs} * 6 / 4) calc(${spacing.xs} * 12 / 4)`,
+						'--max-height': '120px',
+						'--overflow': 'auto',
+						'--flex-shrink': 0,
+					})}
 				>
 					<summary>
 						Import issues ({presentation.importDiagnostics.length})
@@ -1128,22 +1124,22 @@ export function WorkspacePresentationView({
 			) : null}
 			<div
 				data-slide-stage=""
-				css={{
-					display: 'flex',
-					background: colors.background,
-					width: '100%',
-					aspectRatio:
+				{...css({
+					'--display': 'flex',
+					'--background': colors.background,
+					'--width': '100%',
+					'--aspect-ratio':
 						notesVisible && requestedNotesHeight !== undefined
 							? undefined
 							: stageRatio,
-					flex: notesVisible
+					'--flex': notesVisible
 						? requestedNotesHeight === undefined
 							? '0 1 auto'
 							: '1 1 0'
 						: undefined,
-					minHeight: notesVisible ? minSlideHeight : undefined,
-					maxHeight: 'calc(100dvh - 64px)',
-				}}
+					'--min-height': notesVisible ? `${minSlideHeight}px` : undefined,
+					'--max-height': 'calc(100dvh - 64px)',
+				})}
 			>
 				{showRail && (
 					<PresentationSlideRail
@@ -1236,7 +1232,13 @@ export function WorkspacePresentationView({
 						}
 					/>
 				)}
-				<div css={{ display: 'flex', flex: '1 1 0', minWidth: 0 }}>
+				<div
+					{...css({
+						'--display': 'flex',
+						'--flex': '1 1 0',
+						'--min-width': '0',
+					})}
+				>
 					{composition ? (
 						<HyperframesPlayback
 							key={JSON.stringify([
@@ -1351,26 +1353,23 @@ export function WorkspacePresentationView({
 						else return
 						event.preventDefault()
 					}}
-					css={{
-						display: 'grid',
-						placeItems: 'center',
-						width: '100%',
-						flex: `0 0 ${resizeHandleHeight}px`,
-						cursor: 'row-resize',
-						touchAction: 'none',
-						userSelect: 'none',
-						background: colors.surface,
-						'&::after': {
-							content: '""',
-							width: 26,
-							height: 3,
-							borderRadius: 3,
-							background: colors.border,
-						},
-						'&:hover::after, &:focus-visible::after': {
-							background: colors.primary,
-						},
-					}}
+					{...css({
+						'--display': 'grid',
+						'--place-items': 'center',
+						'--width': '100%',
+						'--flex': `0 0 ${resizeHandleHeight}px`,
+						'--cursor': 'row-resize',
+						'--touch-action': 'none',
+						'--user-select': 'none',
+						'--background': colors.surface,
+						'--after_content': '""',
+						'--after_width': '26px',
+						'--after_height': '3px',
+						'--after_border-radius': '3px',
+						'--after_background': colors.border,
+						'--{&:hover::after,&:focus-visible::after}_background':
+							colors.primary,
+					})}
 				/>
 			)}
 			{showNotes && (
@@ -1378,14 +1377,14 @@ export function WorkspacePresentationView({
 					id={notesId}
 					ref={notesPane}
 					hidden={!notesVisible}
-					css={{
-						width: '100%',
-						minHeight: minNotesHeight,
-						flex:
+					{...css({
+						'--width': '100%',
+						'--min-height': `${minNotesHeight}px`,
+						'--flex':
 							requestedNotesHeight === undefined
 								? `1 0 ${minNotesHeight}px`
 								: `0 0 ${Math.min(requestedNotesHeight, notesSize.max)}px`,
-					}}
+					})}
 				>
 					<PresentationSpeakerNotes
 						slides={presentation.slides}

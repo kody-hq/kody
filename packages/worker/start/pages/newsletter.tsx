@@ -1,8 +1,8 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Alert } from '../components/alert.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	readPublicFormProtection,
 	renderTurnstileWidgets,
@@ -38,7 +38,7 @@ import { Input } from '../components/input.tsx'
 
 // Keeps the card's grid spacing while letting the no-JavaScript note hide
 // every control at once.
-const fieldsCss: CSSObject = { display: 'contents' }
+const fieldsCss: TokenamiProperties = { '--display': 'contents' }
 
 function newsletterErrorText(error: NewsletterPageError) {
 	switch (error) {
@@ -63,11 +63,11 @@ function newsletterErrorText(error: NewsletterPageError) {
 export function NewsletterRoute(props: { data: NewsletterPageData }) {
 	const { data } = props
 	return (
-		<section css={pageCss}>
-			<header css={pageHeaderCss}>
-				<span css={pageEyebrowCss}>Newsletter</span>
-				<h1 css={pageTitleCss}>What&apos;s New in Kody</h1>
-				<p css={pageDescriptionCss}>
+		<section {...pageProps}>
+			<header {...css(pageHeaderCss)}>
+				<span {...css(pageEyebrowCss)}>Newsletter</span>
+				<h1 {...css(pageTitleCss)}>What&apos;s New in Kody</h1>
+				<p {...css(pageDescriptionCss)}>
 					One short email every other week about what shipped in Kody: new
 					capabilities, packages worth trying, and what is coming next. It goes
 					to the Kody marketing email list. No account needed, and you can
@@ -77,16 +77,16 @@ export function NewsletterRoute(props: { data: NewsletterPageData }) {
 
 			{data.status === 'confirmed' ? (
 				<Alert tone="info" role="status">
-					<h2 css={sectionTitleCss}>You are subscribed</h2>
-					<p css={statusTextCss}>
+					<h2 {...css(sectionTitleCss)}>You are subscribed</h2>
+					<p className={statusTextClass}>
 						Thanks for confirming. What&apos;s New in Kody will show up in your
 						inbox every other week.
 					</p>
 				</Alert>
 			) : data.status === 'sent' ? (
 				<Alert tone="info" role="status">
-					<h2 css={sectionTitleCss}>Check your inbox</h2>
-					<p css={statusTextCss}>
+					<h2 {...css(sectionTitleCss)}>Check your inbox</h2>
+					<p className={statusTextClass}>
 						If that address can get the newsletter, a confirmation link is on
 						its way. You are not subscribed until you open it and confirm. The
 						link works for 7 days.
@@ -100,14 +100,14 @@ export function NewsletterRoute(props: { data: NewsletterPageData }) {
 			)}
 
 			{data.latest ? (
-				<article css={cardCss} aria-labelledby="newsletter-latest-title">
-					<span css={pageEyebrowCss}>Latest from the blog</span>
-					<h2 css={sectionTitleCss} id="newsletter-latest-title">
+				<article {...css(cardCss)} aria-labelledby="newsletter-latest-title">
+					<span {...css(pageEyebrowCss)}>Latest from the blog</span>
+					<h2 {...css(sectionTitleCss)} id="newsletter-latest-title">
 						<SiteLink href={`/blog/${data.latest.slug}`}>
 							{data.latest.title}
 						</SiteLink>
 					</h2>
-					<p css={descriptionCss}>{data.latest.description}</p>
+					<p {...css(descriptionCss)}>{data.latest.description}</p>
 					<TextLink tone="muted" href="/blog">
 						All posts
 					</TextLink>
@@ -169,7 +169,7 @@ function SignupForm(props: {
 		<form
 			method="post"
 			action="/newsletter"
-			css={cardCss}
+			{...css(cardCss)}
 			data-testid="newsletter-signup-form"
 			aria-busy={pending}
 			// The post is a normal form submission; the button shows progress
@@ -200,7 +200,10 @@ function SignupForm(props: {
 				// The human check needs JavaScript, so without it the fields
 				// are replaced by this note instead of a form that cannot work.
 				<noscript>
-					<p css={descriptionCss} data-testid="newsletter-no-javascript-note">
+					<p
+						{...css(descriptionCss)}
+						data-testid="newsletter-no-javascript-note"
+					>
 						Signing up needs JavaScript for a quick human check. Turn on
 						JavaScript and reload this page to subscribe.
 					</p>
@@ -211,7 +214,7 @@ function SignupForm(props: {
 					/>
 				</noscript>
 			) : null}
-			<div data-newsletter-fields css={fieldsCss}>
+			<div data-newsletter-fields {...css(fieldsCss)}>
 				<Input
 					type="text"
 					name={honeypotFieldName}
@@ -219,7 +222,7 @@ function SignupForm(props: {
 					aria-hidden="true"
 					defaultValue=""
 					{...passwordManagerIgnoreProps}
-					css={honeypotCss}
+					{...css(honeypotCss)}
 				/>
 				<Field label="Email address">
 					<Input
@@ -256,7 +259,7 @@ function SignupForm(props: {
 					{pending ? 'Sending confirmation link...' : 'Subscribe'}
 				</Button>
 			</div>
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				We email a confirmation link first. Nothing is sent until you confirm.
 				See the <SiteLink href="/privacy">privacy policy</SiteLink>.
 			</p>
@@ -268,11 +271,11 @@ function SignupForm(props: {
 export function NewsletterConfirmRoute(props: { token: string }) {
 	const { pending, onSubmit, formRef } = useNativeSubmitGate()
 	return (
-		<section css={pageCss}>
-			<header css={pageHeaderCss}>
-				<span css={pageEyebrowCss}>Newsletter</span>
-				<h1 css={pageTitleCss}>Confirm your subscription</h1>
-				<p css={pageDescriptionCss}>
+		<section {...pageProps}>
+			<header {...css(pageHeaderCss)}>
+				<span {...css(pageEyebrowCss)}>Newsletter</span>
+				<h1 {...css(pageTitleCss)}>Confirm your subscription</h1>
+				<p {...css(pageDescriptionCss)}>
 					One short email every other week about what is new in Kody, sent to
 					the Kody marketing email list.
 				</p>
@@ -281,7 +284,7 @@ export function NewsletterConfirmRoute(props: { token: string }) {
 				<form
 					method="post"
 					action="/newsletter/confirm"
-					css={cardCss}
+					{...css(cardCss)}
 					data-testid="newsletter-confirm-form"
 					aria-busy={pending}
 					ref={formRef}
@@ -297,7 +300,7 @@ export function NewsletterConfirmRoute(props: { token: string }) {
 					>
 						{pending ? 'Confirming...' : 'Yes, subscribe me'}
 					</Button>
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						Did not ask for this? Close this page and nothing will be sent.
 					</p>
 				</form>
@@ -311,18 +314,19 @@ export function NewsletterConfirmRoute(props: { token: string }) {
 	)
 }
 
-const pageCss: CSSObject = {
-	...stackedPageCss,
-	maxWidth: '36rem',
-	margin: '0 auto',
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '36rem',
+	'--margin': '0 auto',
+})
 
-const statusTextCss: CSSObject = { margin: 0 }
+const [statusTextClass] = css.compose({
+	'--margin': 0,
+})()
 
-const honeypotCss: CSSObject = {
-	position: 'absolute',
-	left: '-10000px',
-	width: '1px',
-	height: '1px',
-	overflow: 'hidden',
+const honeypotCss: TokenamiProperties = {
+	'--position': 'absolute',
+	'--left': '-10000px',
+	'--width': '1px',
+	'--height': '1px',
+	'--overflow': 'hidden',
 }

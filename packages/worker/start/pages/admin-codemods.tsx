@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -34,7 +34,7 @@ import type {
 	AdminCodemodRunListItem,
 	AdminCodemodsLoaderData,
 } from '#universal/loader-data.ts'
-import { colors, mq, spacing } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import {
 	runAndRefreshCodemods,
@@ -380,7 +380,7 @@ export function AdminCodemodsPage(props: {
 					{message}
 				</AccountManagementMessage>
 			) : null}
-			<div css={{ display: 'grid', gap: spacing.lg }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.lg })}>
 				{renderRegisteredCodemodsPanel(codemods)}
 
 				<AccountManagementPanel
@@ -391,20 +391,15 @@ export function AdminCodemodsPage(props: {
 						aria-busy={isRunning}
 						method="post"
 						onSubmit={handleRunSubmit}
-						css={{
-							display: 'grid',
-							gap: spacing.md,
-						}}
+						{...css({ '--display': 'grid', '--gap': spacing.md })}
 					>
 						<div
-							css={{
-								display: 'grid',
-								gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-								gap: spacing.md,
-								[mq.mobile]: {
-									gridTemplateColumns: 'minmax(0, 1fr)',
-								},
-							}}
+							{...css({
+								'--display': 'grid',
+								'--grid-template-columns': 'repeat(2, minmax(0, 1fr))',
+								'--gap': spacing.md,
+								'--mobile_grid-template-columns': 'minmax(0, 1fr)',
+							})}
 						>
 							<Field label="Codemod">
 								<Select
@@ -495,12 +490,12 @@ export function AdminCodemodsPage(props: {
 							) : null}
 						</div>
 						<div
-							css={{
-								display: 'flex',
-								gap: spacing.sm,
-								flexWrap: 'wrap',
-								alignItems: 'center',
-							}}
+							{...css({
+								'--display': 'flex',
+								'--gap': spacing.sm,
+								'--flex-wrap': 'wrap',
+								'--align-items': 'center',
+							})}
 						>
 							{selectedMode === 'apply' ? (
 								<Button
@@ -607,7 +602,7 @@ export function AdminCodemodsPage(props: {
 								</Button>
 							) : null}
 							{liveRunId ? (
-								<p css={{ margin: 0, color: colors.textMuted }}>
+								<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 									Run {liveRunId} · {formatSummaryCounts(liveSummary)}
 								</p>
 							) : null}

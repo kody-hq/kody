@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import { AccountManagementPanel } from './account-management-components.tsx'
 import { recordStampCss } from './record-table.tsx'
@@ -67,23 +67,23 @@ export function AccountActivityToggleChanges({
 		>
 			{changes.length === 0 ? (
 				<p
-					css={{
-						margin: 0,
-						color: colors.textMuted,
-						fontSize: typography.fontSize.sm,
-					}}
+					{...css({
+						'--margin': 0,
+						'--color': colors.textMuted,
+						'--font-size': typography.fontSize.sm,
+					})}
 				>
 					No jobs or enablements were turned on or off in the last 7 days.
 				</p>
 			) : (
 				<ul
-					css={{
-						listStyle: 'none',
-						margin: 0,
-						padding: 0,
-						display: 'grid',
-						gap: spacing.xs,
-					}}
+					{...css({
+						'--list-style': 'none',
+						'--margin': 0,
+						'--padding': 0,
+						'--display': 'grid',
+						'--gap': spacing.xs,
+					})}
 				>
 					{changes.map((change) => {
 						const subject = toggleChangeSubject(change)
@@ -91,59 +91,59 @@ export function AccountActivityToggleChanges({
 						return (
 							<li
 								key={change.id}
-								css={{
-									display: 'grid',
-									gap: spacing.xs,
-									padding: `${spacing.sm} ${spacing.md}`,
-									border: `1px solid ${colors.border}`,
-									borderRadius: radius.md,
-									backgroundColor: colors.surface,
-								}}
+								{...css({
+									'--display': 'grid',
+									'--gap': spacing.xs,
+									'--padding': `${spacing.sm} ${spacing.md}`,
+									'--border': `1px solid ${colors.border}`,
+									'--border-radius': radius.md,
+									'--background-color': colors.surface,
+								})}
 							>
 								<span
-									css={{
-										display: 'flex',
-										flexWrap: 'wrap',
-										alignItems: 'baseline',
-										gap: spacing.sm,
-										minWidth: 0,
-									}}
+									{...css({
+										'--display': 'flex',
+										'--flex-wrap': 'wrap',
+										'--align-items': 'baseline',
+										'--gap': spacing.sm,
+										'--min-width': '0',
+									})}
 								>
 									<strong
-										css={{
-											fontWeight: typography.fontWeight.semibold,
-											color: colors.text,
-											overflowWrap: 'anywhere',
-										}}
+										{...css({
+											'--font-weight': typography.fontWeight.semibold,
+											'--color': colors.text,
+											'--overflow-wrap': 'anywhere',
+										})}
 									>
 										{subject.name}
 									</strong>
 									<span
-										css={{
-											color: colors.textMuted,
-											fontSize: typography.fontSize.sm,
-										}}
+										{...css({
+											'--color': colors.textMuted,
+											'--font-size': typography.fontSize.sm,
+										})}
 									>
 										{subject.kind}
 									</span>
 									<span
-										css={{
-											fontSize: typography.fontSize.sm,
-											fontWeight: typography.fontWeight.semibold,
-											color: turnedOn ? colors.primary : colors.warningText,
-										}}
+										{...css({
+											'--font-size': typography.fontSize.sm,
+											'--font-weight': typography.fontWeight.semibold,
+											'--color': turnedOn ? colors.primary : colors.warningText,
+										})}
 									>
 										{toggleChangeLabel(change)}
 									</span>
-									<span css={[recordStampCss, { marginLeft: 'auto' }]}>
+									<span {...css(recordStampCss, { '--margin-left': 'auto' })}>
 										{formatTimestamp(change.createdAt)}
 									</span>
 								</span>
 								<span
-									css={{
-										color: colors.textMuted,
-										fontSize: typography.fontSize.sm,
-									}}
+									{...css({
+										'--color': colors.textMuted,
+										'--font-size': typography.fontSize.sm,
+									})}
 								>
 									{toggleChangeActor(change)}
 									{change.reason ? `: ${change.reason}` : null}

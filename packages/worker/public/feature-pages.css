@@ -49,16 +49,20 @@
 .feature-detail .apps {
 	--hue: 300;
 }
-:where(.feature-detail) button {
+:where(.feature-detail) button:where(:not([data-button])) {
 	color: inherit;
 }
 /* Shared Button picks up each page's accent instead of the brand color. */
 .feature-detail,
 .feature-overview .demo-controls {
 	--color-primary: var(--accent);
+	--color_primary: var(--color-primary);
 	--color-primary-hover: color-mix(in oklab, var(--accent) 86%, var(--text));
+	--color_primary-hover: var(--color-primary-hover);
 	--color-primary-active: color-mix(in oklab, var(--accent) 78%, var(--text));
+	--color_primary-active: var(--color-primary-active);
 	--color-on-primary: var(--on-accent, #fff);
+	--color_on-primary: var(--color-on-primary);
 }
 .feature-detail * {
 	box-sizing: border-box;
@@ -75,7 +79,7 @@
 .feature-detail a {
 	touch-action: manipulation;
 }
-:where(.feature-detail) button {
+:where(.feature-detail) button:where(:not([data-button])) {
 	font: inherit;
 	cursor: pointer;
 }
@@ -1172,7 +1176,8 @@
 		system-ui;
 }
 /* Zero specificity so shared components keep their own typography. */
-:where(.feature-overview) :is(button, input, select) {
+:where(.feature-overview)
+	:is(button, input, select):where(:not([data-button])) {
 	font: inherit;
 	color: inherit;
 }
@@ -1184,7 +1189,7 @@
 .feature-overview button {
 	cursor: pointer;
 }
-.feature-overview a:not(.feature-cta) {
+.feature-overview a:not(.feature-cta, [data-button]) {
 	color: var(--accent);
 }
 .feature-overview :focus-visible {
@@ -1422,7 +1427,8 @@
 .feature-detail a:not(.feature-cta) {
 	color: var(--accent);
 }
-:where(.feature-detail) :is(button, input, select, textarea) {
+:where(.feature-detail)
+	:is(button, input, select, textarea):where(:not([data-button])) {
 	font: inherit;
 }
 @media (max-width: 800px) {

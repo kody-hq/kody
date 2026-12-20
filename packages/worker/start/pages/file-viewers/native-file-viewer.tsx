@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
 import { useState } from 'react'
 export default function NativeFileViewer({
@@ -27,15 +27,15 @@ export default function NativeFileViewer({
 			<iframe
 				title={name}
 				src={src + '#toolbar=1'}
-				css={{
-					display: 'block',
-					width: '100%',
-					height: inline ? 420 : '100%',
-					minHeight: inline ? 420 : 0,
-					flex: 1,
-					border: 0,
-					background: 'white',
-				}}
+				{...css({
+					'--display': 'block',
+					'--width': '100%',
+					'--height': inline ? '420px' : '100%',
+					'--min-height': inline ? '420px' : '0',
+					'--flex': 1,
+					'--border': '0',
+					'--background': 'white',
+				})}
 			/>
 		)
 	// Uploaded media may have no captions; native controls expose any embedded tracks.
@@ -49,20 +49,25 @@ export default function NativeFileViewer({
 				playsInline
 				preload="metadata"
 				onError={() => setError(true)}
-				css={{
-					display: 'block',
-					width: '100%',
-					height: inline ? 360 : '100%',
-					minHeight: 0,
-					flex: 1,
-					objectFit: 'contain',
-					background: '#151515',
-				}}
+				{...css({
+					'--display': 'block',
+					'--width': '100%',
+					'--height': inline ? '360px' : '100%',
+					'--min-height': '0',
+					'--flex': 1,
+					'--object-fit': 'contain',
+					'--background': '#151515',
+				})}
 			/>
 		)
 	return (
 		<div
-			css={{ display: 'grid', placeItems: 'center', minHeight: 180, flex: 1 }}
+			{...css({
+				'--display': 'grid',
+				'--place-items': 'center',
+				'--min-height': '180px',
+				'--flex': 1,
+			})}
 		>
 			{/* oxlint-disable-next-line jsx-a11y/media-has-caption -- Uploaded media may not contain captions. */}
 			<audio
@@ -71,7 +76,7 @@ export default function NativeFileViewer({
 				controls
 				preload="metadata"
 				onError={() => setError(true)}
-				css={{ width: 'min(100%, 600px)' }}
+				{...css({ '--width': 'min(100%, 600px)' })}
 			/>
 		</div>
 	)

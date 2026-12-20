@@ -1,8 +1,7 @@
-/** @jsxImportSource @emotion/react */
-import { mergeCss } from './merge-css.ts'
+import { controlCorners } from './control-corners.ts'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { SiteLink } from './site-link.tsx'
-/** @jsxRuntime automatic */
-import type { CSSObject } from '@emotion/react'
+
 import type { CSSProperties } from 'react'
 import type { PublicCommunityListing } from '#universal/community-public-types.ts'
 import {
@@ -33,11 +32,10 @@ import {
 	type CommunityListingSort,
 } from '#universal/community-search.ts'
 import type { CommunityIndexGroup } from '#universal/loader-data.ts'
-import { colors, transitions, spacing } from '#universal/styles/tokens.ts'
+import { colors, transitions } from '#universal/styles/tokens.ts'
 import {
 	getSurfaceCardCss,
 	visuallyHiddenCss,
-	getSquircleCss,
 } from '#universal/styles/style-primitives.ts'
 
 /**
@@ -89,12 +87,12 @@ function renderCommunityBrowseToolbar(input: {
 }) {
 	if (!input.showCategoryNav && !input.showSort) return null
 	return (
-		<div css={browseToolbarCss}>
+		<div className={browseToolbarClass}>
 			{input.showCategoryNav ? (
 				<nav
 					aria-label="Filter public packages by category"
 					data-testid="community-listings-categories"
-					css={categoryNavCss}
+					className={categoryNavClass}
 				>
 					<SiteLink
 						href={buildCommunityIndexHref({
@@ -103,7 +101,7 @@ function renderCommunityBrowseToolbar(input: {
 							sort: input.sort,
 						})}
 						aria-current={input.category == null ? 'page' : undefined}
-						css={sortLinkCss}
+						{...css(sortLinkCss)}
 					>
 						All
 					</SiteLink>
@@ -118,7 +116,7 @@ function renderCommunityBrowseToolbar(input: {
 							})}
 							aria-current={input.category === category ? 'page' : undefined}
 							title={communityPackageCategoryCopy[category].description}
-							css={sortLinkCss}
+							{...css(sortLinkCss)}
 						>
 							{communityPackageCategoryCopy[category].label}
 						</SiteLink>
@@ -129,10 +127,10 @@ function renderCommunityBrowseToolbar(input: {
 				<nav
 					aria-label="Sort public packages"
 					data-testid="community-listings-sort"
-					css={sortToolbarCss}
+					className={sortToolbarClass}
 				>
-					<p css={sortHintCss}>{communitySortHint(input.sort)}</p>
-					<div role="group" aria-label="Sort order" css={sortGroupCss}>
+					<p className={sortHintClass}>{communitySortHint(input.sort)}</p>
+					<div role="group" aria-label="Sort order" {...css(sortGroupCss)}>
 						<SiteLink
 							href={buildCommunityIndexHref({
 								installOrg: input.installOrg,
@@ -141,7 +139,7 @@ function renderCommunityBrowseToolbar(input: {
 								category: input.category,
 							})}
 							aria-current={input.sort === 'best' ? 'page' : undefined}
-							css={sortLinkCss}
+							{...css(sortLinkCss)}
 						>
 							Best
 						</SiteLink>
@@ -154,7 +152,7 @@ function renderCommunityBrowseToolbar(input: {
 							})}
 							aria-current={input.sort === 'newest' ? 'page' : undefined}
 							title="Last published first, including republished updates"
-							css={sortLinkCss}
+							{...css(sortLinkCss)}
 						>
 							Newest
 						</SiteLink>
@@ -178,34 +176,33 @@ function renderCommunityListingCard(
 	return (
 		<li
 			key={listing.id}
-			style={
-				{ '--reveal-delay': `${Math.min(index, 5) * 60}ms` } as CSSProperties
-			}
-			css={listingCardCss}
+			{...css(listingCardCss, {
+				'--reveal-delay': `${Math.min(index, 5) * 60}ms`,
+			} as CSSProperties)}
 		>
-			<div css={listingHeadCss}>
+			<div className={listingHeadClass}>
 				<CommunityListingIcon listing={listing} size="card" />
-				<div css={listingTitleBlockCss}>
-					<h2 css={listingNameCss}>
+				<div className={listingTitleBlockClass}>
+					<h2 className={listingNameClass}>
 						<SiteLink
 							href={
 								options?.installOrg
 									? `${href}?${new URLSearchParams({ org: options.installOrg })}`
 									: href
 							}
-							css={listingLinkCss}
+							className={listingLinkClass}
 						>
 							{renderCommunityListingName(listing.name)}
 						</SiteLink>
 					</h2>
 					{listing.trusted || listing.viewerInstall ? (
-						<span css={listingBadgeGroupCss}>
+						<span className={listingBadgeGroupClass}>
 							{listing.trusted ? (
 								<Badge
 									tone="accent"
 									data-testid={`community-listing-trusted-${listing.id}`}
 									title="An admin reviewed this exact version and marked it trusted."
-									css={{ cursor: 'help' }}
+									{...css({ '--cursor': 'help' })}
 								>
 									Trusted
 								</Badge>
@@ -216,29 +213,29 @@ function renderCommunityListingCard(
 				</div>
 			</div>
 			<p
-				css={listingDescriptionCss}
+				className={listingDescriptionClass}
 				data-testid={`community-listing-description-${listing.id}`}
 			>
 				{listing.description}
 			</p>
 			{listing.tags.length > 0 || options?.showCategory ? (
-				<ul aria-label="Tags" css={communityTagListCss}>
+				<ul aria-label="Tags" className={communityTagListClass}>
 					{options?.showCategory ? (
 						<li
 							data-testid={`community-listing-category-${listing.id}`}
-							css={communityTagPillCss}
+							{...css(communityTagPillCss)}
 						>
 							{communityPackageCategoryCopy[listing.category].label}
 						</li>
 					) : null}
 					{listing.tags.map((tag) => (
-						<li key={tag} css={communityTagPillCss}>
+						<li key={tag} {...css(communityTagPillCss)}>
 							{tag}
 						</li>
 					))}
 				</ul>
 			) : null}
-			<p css={statsCss}>
+			<p className={statsClass}>
 				{listing.ratingCount > 0 ? (
 					/*
 					 * Every other stat in this row says what it is
@@ -247,11 +244,11 @@ function renderCommunityListingCard(
 					 * announced as "black star 4.5 (12)". The glyph is
 					 * decorative and the numbers get a spoken label.
 					 */
-					<span css={ratingCss}>
-						<span aria-hidden="true" css={ratingStarCss}>
+					<span {...css(ratingCss)}>
+						<span aria-hidden="true" {...css(ratingStarCss)}>
 							★
 						</span>
-						<span css={visuallyHiddenCss}>
+						<span {...css(visuallyHiddenCss)}>
 							{listing.averageStars == null
 								? `not yet rated, ${formatCount(listing.ratingCount, 'rating')}`
 								: `rated ${listing.averageStars.toFixed(1)} out of 5 from ${formatCount(listing.ratingCount, 'rating')}`}
@@ -272,7 +269,7 @@ function renderCommunityListingCard(
 				</span>
 				{listing.version ? (
 					<span data-testid={`community-listing-version-${listing.id}`}>
-						<span css={visuallyHiddenCss}>Version </span>
+						<span {...css(visuallyHiddenCss)}>Version </span>
 						{listing.version}
 					</span>
 				) : null}
@@ -280,7 +277,7 @@ function renderCommunityListingCard(
 					data-testid={`community-listing-published-${listing.id}`}
 					title={`Last published ${formatCommunityPublishedDate(listing.publishedAt)}`}
 				>
-					<span css={visuallyHiddenCss}>Published </span>
+					<span {...css(visuallyHiddenCss)}>Published </span>
 					{formatCommunityPublishedDate(listing.publishedAt)}
 				</span>
 				{listing.averageAdaptationEffort == null ? null : (
@@ -299,7 +296,7 @@ function renderCommunityListingGrid(
 	options?: { showCategory?: boolean; installOrg?: string | null },
 ) {
 	return (
-		<ul css={listingGridCss}>
+		<ul className={listingGridClass}>
 			{listings.map((listing, index) =>
 				renderCommunityListingCard(listing, index, options),
 			)}
@@ -385,7 +382,10 @@ export function CommunityListingsContent(props: CommunityListingsContentProps) {
 					createPromptOrg: props.createPromptOrg,
 				})
 			) : groups != null && groups.length > 0 ? (
-				<div data-testid="community-listings-overview" css={overviewCss}>
+				<div
+					data-testid="community-listings-overview"
+					className={overviewClass}
+				>
 					{groups.map((group) => {
 						const label = communityPackageCategoryCopy[group.category].label
 						const hasMore = group.total > group.listings.length
@@ -393,17 +393,17 @@ export function CommunityListingsContent(props: CommunityListingsContentProps) {
 							<section
 								key={group.category}
 								aria-labelledby={`community-category-${group.category}`}
-								css={overviewSectionCss}
+								{...css(overviewSectionCss)}
 							>
-								<header css={overviewHeadCss}>
+								<header className={overviewHeadClass}>
 									<div>
 										<h2
 											id={`community-category-${group.category}`}
-											css={overviewTitleCss}
+											className={overviewTitleClass}
 										>
 											{label}
 										</h2>
-										<p css={overviewHintCss}>
+										<p className={overviewHintClass}>
 											{communityPackageCategoryCopy[group.category].description}
 										</p>
 									</div>
@@ -415,7 +415,7 @@ export function CommunityListingsContent(props: CommunityListingsContentProps) {
 												category: group.category,
 												installOrg,
 											})}
-											css={overviewSeeAllCss}
+											className={overviewSeeAllClass}
 										>
 											See all {label}
 										</SiteLink>
@@ -438,227 +438,214 @@ export function CommunityListingsContent(props: CommunityListingsContentProps) {
 
 /* ---------- styles ---------- */
 
-const browseToolbarCss = {
-	margin: `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.sm})) 0 0`,
-	display: 'flex',
-	flexDirection: 'column' as const,
-	gap: spacing.md,
-} satisfies CSSObject
+const [browseToolbarClass] = css.compose({
+	'--margin':
+		'clamp(var(--space_xl), 5vw, calc(var(--space_2xl) + var(--space_sm))) 0 0',
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': 'var(--space_md)',
+})()
 
-const categoryNavCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	gap: spacing.sm,
-	'& a': {
-		display: 'inline-flex',
-		alignItems: 'center',
-		minHeight: '44px',
-		backgroundColor: colors.surface,
-		border: `1.5px solid ${colors.border}`,
-		...getSquircleCss('sm'),
-		padding: `${spacing.xs} ${spacing.md}`,
-	},
-} satisfies CSSObject
+const [categoryNavClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--{&_a}_display': 'inline-flex',
+	'--{&_a}_align-items': 'center',
+	'--{&_a}_min-height': '44px',
+	'--{&_a}_background-color': 'var(--color_surface)',
+	'--{&_a}_border': '1.5px solid var(--color_border)',
+	'--{&_a}_border-radius': '0.625rem',
+	'--squircle_{&_a}_border-radius': '1.125rem',
+	'--squircle_{&_a}_corner-shape': 'squircle',
+	'--{&_a}_padding': 'var(--space_xs) var(--space_md)',
+})()
 
-const sortToolbarCss = {
-	display: 'flex',
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: `${spacing.md} ${spacing.md}`,
-	flexWrap: 'wrap' as const,
-} satisfies CSSObject
+const [sortToolbarClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_md) var(--space_md)',
+	'--flex-wrap': 'wrap',
+})()
 
-const overviewCss = {
-	display: 'flex',
-	flexDirection: 'column' as const,
-	gap: `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
-	marginTop: spacing.md,
-} satisfies CSSObject
+const [overviewClass] = css.compose({
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': 'clamp(var(--space_xl), 4vw, var(--space_2xl))',
+	'--margin-top': 'var(--space_md)',
+})()
 
-const overviewSectionCss = {
-	minWidth: 0,
-} satisfies CSSObject
+const overviewSectionCss = { '--min-width': '0' } satisfies TokenamiProperties
 
-const overviewHeadCss = {
-	display: 'flex',
-	alignItems: 'flex-end',
-	justifyContent: 'space-between',
-	gap: `${spacing.md} ${spacing.md}`,
-	flexWrap: 'wrap' as const,
-	marginBottom: spacing.md,
-} satisfies CSSObject
+const [overviewHeadClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'flex-end',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_md) var(--space_md)',
+	'--flex-wrap': 'wrap',
+	'--margin-bottom': 'var(--space_md)',
+})()
 
-const overviewTitleCss = {
-	margin: 0,
-	fontSize: '1.15rem',
-	fontWeight: 720,
-	letterSpacing: '-0.014em',
-} satisfies CSSObject
+const [overviewTitleClass] = css.compose({
+	'--margin': 0,
+	'--font-size': '1.15rem',
+	'--font-weight': 720,
+	'--letter-spacing': '-0.014em',
+})()
 
-const overviewHintCss = {
-	margin: `${spacing.xs} 0 0`,
-	color: colors.textMuted,
-	fontSize: '0.88rem',
-} satisfies CSSObject
+const [overviewHintClass] = css.compose({
+	'--margin': 'var(--space_xs) 0 0',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.88rem',
+})()
 
-const overviewSeeAllCss = {
-	color: colors.primaryText,
-	fontSize: '0.9rem',
-	fontWeight: 650,
-	textUnderlineOffset: '0.18em',
-	whiteSpace: 'nowrap' as const,
-} satisfies CSSObject
+const [overviewSeeAllClass] = css.compose({
+	'--color': 'var(--color_primary-text)',
+	'--font-size': '0.9rem',
+	'--font-weight': 650,
+	'--text-underline-offset': '0.18em',
+	'--white-space': 'nowrap',
+})()
 
-const sortHintCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: '0.88rem',
-} satisfies CSSObject
+const [sortHintClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.88rem',
+})()
 
-const sortGroupCss = {
-	display: 'inline-flex',
-	alignItems: 'stretch',
-	backgroundColor: colors.surface,
-	border: `1.5px solid ${colors.border}`,
-	...getSquircleCss('md'),
-	padding: spacing.xs,
-} satisfies CSSObject
+const [, sortGroupCss] = css.compose({
+	includes: [controlCorners],
+	'--display': 'inline-flex',
+	'--align-items': 'stretch',
+	'--background-color': 'var(--color_surface)',
+	'--border': '1.5px solid var(--color_border)',
+	'--padding': 'var(--space_xs)',
+})()
 
-const sortLinkCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	minHeight: '44px',
-	padding: `${spacing.xs} ${spacing.md}`,
-	...getSquircleCss('sm'),
-	color: colors.textMuted,
-	fontSize: '0.88rem',
-	fontWeight: 650,
-	lineHeight: 1.2,
-	textDecoration: 'none',
-	transition: `background-color 140ms ${transitions.easeOut}, color 140ms ${transitions.easeOut}`,
-	'&:hover': {
-		color: colors.text,
-	},
-	'&[aria-current="page"]': {
-		backgroundColor: colors.primarySoft,
-		color: colors.primaryText,
-	},
-} satisfies CSSObject
+const [, sortLinkCss] = css.compose({
+	includes: [controlCorners],
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--min-height': '44px',
+	'--padding': 'var(--space_xs) var(--space_md)',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.88rem',
+	'--font-weight': 650,
+	'--line-height': 1.2,
+	'--text-decoration': 'none',
+	'--transition':
+		'background-color 140ms var(--ease_out), color 140ms var(--ease_out)',
+	'--hover_color': 'var(--color_text)',
+	'--current_background-color': 'var(--color_primary-soft)',
+	'--current_color': 'var(--color_primary-text)',
+})()
 
-const listingGridCss = {
-	listStyle: 'none',
-	margin: `${spacing.md} 0 0`,
-	padding: 0,
-	display: 'grid',
-	gridTemplateColumns: 'repeat(auto-fill, minmax(min(19rem, 100%), 1fr))',
-	gap: spacing.md,
-} satisfies CSSObject
+const [listingGridClass] = css.compose({
+	'--list-style': 'none',
+	'--margin': 'var(--space_md) 0 0',
+	'--padding': 0,
+	'--display': 'grid',
+	'--grid-template-columns': 'repeat(auto-fill, minmax(min(19rem, 100%), 1fr))',
+	'--gap': 'var(--space_md)',
+})()
 
 /* Surface card with green hover border + lift; whole card is the target via
    the stretched name link. Entrance reuses the shared `card-in` keyframes
    from public/styles.css (declared inside the same reduced-motion media
    block), staggered by the inline `--reveal-delay`. */
-const listingCardCss = mergeCss(getSurfaceCardCss({ interactive: true }), {
-	position: 'relative' as const,
-	display: 'flex',
-	flexDirection: 'column' as const,
-	gap: '0.8rem',
-	padding: '1.3rem 1.4rem',
-	'@media (prefers-reduced-motion: no-preference)': {
-		':root.js &': {
-			animation: `card-in 600ms ${transitions.easeOut} var(--reveal-delay, 0ms) backwards`,
-		},
-	},
-})
+const listingCardCss = css(getSurfaceCardCss({ interactive: true }), {
+	'--position': 'relative',
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': 3.2,
+	'--padding-block': 5.2,
+	'--padding-inline': 5.6,
+	'--motion_has-js_animation': `card-in 600ms ${transitions.easeOut} var(--reveal-delay, 0ms) backwards`,
+}).style
 
-const listingHeadCss = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.sm,
-} satisfies CSSObject
+const [listingHeadClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': 'var(--space_sm)',
+})()
 
-const listingTitleBlockCss = {
-	minWidth: 0,
-	flex: 1,
-	display: 'flex',
-	flexDirection: 'column' as const,
-	gap: spacing.sm,
-} satisfies CSSObject
+const [listingTitleBlockClass] = css.compose({
+	'--min-width': '0',
+	'--flex': 1,
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': 'var(--space_sm)',
+})()
 
-const listingNameCss = {
-	margin: 0,
-	fontSize: '1.12rem',
-	fontWeight: 720,
-	letterSpacing: '-0.012em',
-	lineHeight: 1.2,
-	overflowWrap: 'anywhere' as const,
-	minWidth: 0,
-} satisfies CSSObject
+const [listingNameClass] = css.compose({
+	'--margin': 0,
+	'--font-size': '1.12rem',
+	'--font-weight': 720,
+	'--letter-spacing': '-0.012em',
+	'--line-height': 1.2,
+	'--overflow-wrap': 'anywhere',
+	'--min-width': '0',
+})()
 
 /* The whole card is the target; the link just names it. */
-const listingLinkCss = {
-	color: colors.text,
-	textDecoration: 'none',
-	transition: `color 140ms ${transitions.easeOut}`,
-	'&:hover': {
-		color: colors.primaryText,
-	},
-	'&::after': {
-		content: '""',
-		position: 'absolute' as const,
-		inset: 0,
-	},
-} satisfies CSSObject
+const [listingLinkClass] = css.compose({
+	'--color': 'var(--color_text)',
+	'--text-decoration': 'none',
+	'--transition': 'color 140ms var(--ease_out)',
+	'--hover_color': 'var(--color_primary-text)',
+	'--after_content': '""',
+	'--after_position': 'absolute',
+	'--after_inset': '0',
+})()
 
-const listingBadgeGroupCss = {
-	display: 'flex',
-	alignItems: 'center',
-	flexWrap: 'wrap' as const,
-	gap: spacing.xs,
-} satisfies CSSObject
+const [listingBadgeGroupClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_xs)',
+})()
 
-const listingDescriptionCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: '0.95rem',
-	lineHeight: 1.55,
-	textWrap: 'balance' as const,
-} satisfies CSSObject
+const [listingDescriptionClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.95rem',
+	'--line-height': 1.55,
+	'--text-wrap': 'balance',
+})()
 
 /* Hairline tag chips (`.pkg-tags`), shared with the detail head. */
-const communityTagListCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.xs,
-} satisfies CSSObject
+const [communityTagListClass] = css.compose({
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_xs)',
+})()
 
 const communityTagPillCss = getBadgeCss('neutral')
 
 /* Stats sit on the card floor, over a top hairline. */
-const statsCss = {
-	margin: 'auto 0 0',
-	paddingTop: spacing.md,
-	borderTop: `1px solid ${colors.border}`,
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: `${spacing.xs} ${spacing.md}`,
-	fontSize: '0.88rem',
-	color: colors.textMuted,
-	'& span': {
-		whiteSpace: 'nowrap' as const,
-	},
-} satisfies CSSObject
+const [statsClass] = css.compose({
+	'--margin': 'auto 0 0',
+	'--padding-top': 'var(--space_md)',
+	'--border-top': '1px solid var(--color_border)',
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_xs) var(--space_md)',
+	'--font-size': '0.88rem',
+	'--color': 'var(--color_text-muted)',
+	'--{&_span}_white-space': 'nowrap',
+})()
 
 const ratingCss = {
-	color: colors.text,
-	fontWeight: 600,
-} satisfies CSSObject
+	'--color': colors.text,
+	'--font-weight': 600,
+} satisfies TokenamiProperties
 
 const ratingStarCss = {
-	color: colors.primaryText,
-} satisfies CSSObject
+	'--color': colors.primaryText,
+} satisfies TokenamiProperties

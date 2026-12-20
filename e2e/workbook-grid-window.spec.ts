@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { build } from 'esbuild'
 import { resolve } from 'node:path'
-import { spacingTokenCss } from './design-token-css.ts'
+import { fixtureCss } from './design-token-css.ts'
 
 let script: string
 
@@ -47,7 +47,6 @@ test.beforeAll(async () => {
 		platform: 'browser',
 		format: 'iife',
 		jsx: 'automatic',
-		jsxImportSource: '@emotion/react',
 		define: {
 			'process.env.NODE_ENV': '"production"',
 			'import.meta.env.BASE_URL': '"/"',
@@ -81,7 +80,7 @@ test.beforeEach(async ({ page }) => {
 					contentType: 'text/html',
 					body:
 						'<!doctype html><html lang="en"><style>' +
-						spacingTokenCss +
+						fixtureCss() +
 						'body{margin:0;font:16px Arial}*,*:before,*:after{box-sizing:border-box}</style><div id="root"></div></html>',
 				})
 			: route.abort(),

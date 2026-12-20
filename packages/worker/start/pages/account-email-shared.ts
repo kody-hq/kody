@@ -1,4 +1,4 @@
-import type { CSSObject } from '@emotion/react'
+import type { TokenamiProperties } from '@tokenami/css'
 import { createListDetailLinks } from '#client/list-detail-route.ts'
 import { spacing } from '#universal/styles/tokens.ts'
 import type { AccountEmailMessageListItem } from '#universal/loader-data.ts'
@@ -25,11 +25,11 @@ export function senderClassificationLabel(
 	}
 }
 
-export const truncatedTextCss: CSSObject = {
-	minWidth: 0,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap',
+export const truncatedTextCss: TokenamiProperties = {
+	'--min-width': '0',
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
+	'--white-space': 'nowrap',
 } as const
 
 /**
@@ -39,14 +39,15 @@ export const truncatedTextCss: CSSObject = {
  * never drops and the one that becomes the card heading, so a warning put
  * anywhere else can vanish at exactly the width where it matters most.
  */
-export const subjectCellCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
+export const subjectCellCss: TokenamiProperties = {
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': spacing.xs,
+
 	// `min()` for the same reason as `recordCellClamp`: below 620px this sits
 	// in a card that can be narrower than the clamp.
-	maxWidth: 'min(34ch, 100%)',
-	minWidth: 0,
+	'--max-width': 'min(34ch, 100%)',
+	'--min-width': '0',
 } as const
 
 export function messageDate(message: AccountEmailMessageListItem) {

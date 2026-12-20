@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute, notFound } from '@tanstack/react-router'
 import { staticDocumentHead } from '../components/document-head.ts'
 import { WithAgentRoute } from '../pages/with-agent.tsx'

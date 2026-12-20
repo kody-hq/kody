@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { NotFoundPage } from '../../components/not-found-page.tsx'
 import type { Mockup } from '../mockup.ts'
 

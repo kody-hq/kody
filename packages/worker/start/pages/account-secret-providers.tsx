@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { SelectCombobox } from '../components/select-combobox.tsx'
 import { createPageQuery } from '../page-query.ts'
 import { loadSecretProviderBindingOptions } from '#start/server/account-collections'
@@ -59,7 +59,6 @@ function ProviderBindingPicker(props: {
 			id={`provider-bind-${props.kind}`}
 			label={props.label}
 			placeholder={props.placeholder}
-
 			value={props.value}
 			onChange={props.onChange}
 			onOpenChange={setOpen}
@@ -217,31 +216,32 @@ export function AccountSecretProvidersPage({
 			) : null}
 			{approval ? (
 				<section
-					css={{
-						...getAccentCalloutCss(),
-						display: 'grid',
-						gap: spacing.sm,
-						padding: spacing.lg,
-					}}
+					{...css(getAccentCalloutCss(), {
+						'--display': 'grid',
+						'--gap': spacing.sm,
+						'--padding': spacing.lg,
+					})}
 				>
 					<h2
-						css={{
-							margin: 0,
-							fontSize: typography.fontSize.lg,
-							color: colors.text,
-						}}
+						{...css({
+							'--margin': 0,
+							'--font-size': typography.fontSize.lg,
+							'--color': colors.text,
+						})}
 					>
 						{approval.alreadyGranted
 							? 'Package already granted'
 							: 'Allow package access'}
 					</h2>
-					<p css={pageDescriptionCss}>
+					<p {...css(pageDescriptionCss)}>
 						Provider <strong>{approval.provider}</strong>, ref{' '}
 						<code>{approval.canonicalRef}</code>, package{' '}
 						<strong>{approval.kodyId}</strong>.
 					</p>
 					{approval.error ? (
-						<p css={{ margin: 0, color: colors.error }}>{approval.error}</p>
+						<p {...css({ '--margin': 0, '--color': colors.error })}>
+							{approval.error}
+						</p>
 					) : null}
 					{approval.error ? null : approval.alreadyGranted ? (
 						<Button
@@ -297,27 +297,26 @@ export function AccountSecretProvidersPage({
 				description="Each provider connection uses an unlock token to access the external vault. The binding's fill placement settings under Credentials are vault-wide defaults for values fetched directly from that vault."
 			>
 				{payload.bindings.length === 0 ? (
-					<p css={pageDescriptionCss}>No providers are bound yet.</p>
+					<p {...css(pageDescriptionCss)}>No providers are bound yet.</p>
 				) : (
 					<ul
-						css={{
-							listStyle: 'none',
-							margin: 0,
-							padding: 0,
-							display: 'grid',
-							gap: spacing.md,
-						}}
+						{...css({
+							'--list-style': 'none',
+							'--margin': 0,
+							'--padding': 0,
+							'--display': 'grid',
+							'--gap': spacing.md,
+						})}
 					>
 						{payload.bindings.map((binding) => (
 							<li
 								key={binding.provider}
-								css={{
-									display: 'grid',
-									gap: spacing.xs,
-								}}
+								{...css({ '--display': 'grid', '--gap': spacing.xs })}
 							>
-								<strong css={{ color: colors.text }}>{binding.provider}</strong>
-								<p css={pageDescriptionCss}>
+								<strong {...css({ '--color': colors.text })}>
+									{binding.provider}
+								</strong>
+								<p {...css(pageDescriptionCss)}>
 									Package {binding.kodyId}. Unlock token{' '}
 									{binding.doorSecretName}.
 								</p>
@@ -352,19 +351,19 @@ export function AccountSecretProvidersPage({
 					id="create-vault-key"
 					title="Create a vault-backed Key"
 				>
-					<p css={pageDescriptionCss}>
+					<p {...css(pageDescriptionCss)}>
 						Choose a binding, enter one vault item ID and field, and list the
 						approved hosts. After creating the Key, open its detail page under
 						Credentials and edit Fill placement in Advanced settings. This
 						changes placement for the Key only, not the vault-wide defaults.
 					</p>
-					<p css={pageDescriptionCss}>
+					<p {...css(pageDescriptionCss)}>
 						The saved Key can be mapped by ID. Each package using it also needs
 						a grant for the specific vault item field, which an owner can allow
 						from the package's approval link.
 					</p>
 					<form
-						css={{ display: 'grid', gap: spacing.md }}
+						{...css({ '--display': 'grid', '--gap': spacing.md })}
 						onSubmit={(event) => {
 							event.preventDefault()
 							const form = event.currentTarget
@@ -427,29 +426,28 @@ export function AccountSecretProvidersPage({
 			) : null}
 			<AccountManagementPanel title="Package grants">
 				{payload.grants.length === 0 ? (
-					<p css={pageDescriptionCss}>
+					<p {...css(pageDescriptionCss)}>
 						No package grants yet. Allow a package from an approval link.
 					</p>
 				) : (
 					<ul
-						css={{
-							listStyle: 'none',
-							margin: 0,
-							padding: 0,
-							display: 'grid',
-							gap: spacing.md,
-						}}
+						{...css({
+							'--list-style': 'none',
+							'--margin': 0,
+							'--padding': 0,
+							'--display': 'grid',
+							'--gap': spacing.md,
+						})}
 					>
 						{payload.grants.map((grant) => (
 							<li
 								key={grantKey(grant)}
-								css={{
-									display: 'grid',
-									gap: spacing.xs,
-								}}
+								{...css({ '--display': 'grid', '--gap': spacing.xs })}
 							>
-								<strong css={{ color: colors.text }}>{grant.provider}</strong>
-								<p css={pageDescriptionCss}>
+								<strong {...css({ '--color': colors.text })}>
+									{grant.provider}
+								</strong>
+								<p {...css(pageDescriptionCss)}>
 									<code>{grant.canonicalRef}</code> · package {grant.kodyId}
 								</p>
 								<Button
@@ -561,7 +559,7 @@ export function AccountSecretProvidersPage({
 					variant="primary"
 					size="md"
 					mobileFullWidth
-					css={{ justifySelf: 'start' }}
+					{...css({ '--justify-self': 'start' })}
 				>
 					Bind provider
 				</Button>

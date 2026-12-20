@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { docMarkdown } from '#start/server/markdown'
 import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
 import { NotFoundPage } from '../components/not-found-page.tsx'

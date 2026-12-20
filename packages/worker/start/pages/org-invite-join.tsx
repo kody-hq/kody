@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import {
@@ -8,7 +8,7 @@ import {
 import { captureClientException } from '#client/sentry-client.ts'
 import { inviteLinkOfferCopy } from '#universal/invite-link-offer-copy.ts'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { isRedirect, useRouter, useRouteContext } from '@tanstack/react-router'
 import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.tsx'
@@ -87,17 +87,17 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 	}
 	if (!data.ok)
 		return (
-			<section css={pageCss}>
-				<header css={pageHeaderCss}>
-					<h1 css={pageTitleCss}>Invite link</h1>
-					<p css={pageDescriptionCss}>This invite link cannot be used.</p>
+			<section {...pageProps}>
+				<header {...css(pageHeaderCss)}>
+					<h1 {...css(pageTitleCss)}>Invite link</h1>
+					<p {...css(pageDescriptionCss)}>This invite link cannot be used.</p>
 				</header>
-				<div css={[cardCss, stackCss('lg')]}>
-					<p role="alert" css={bodyCss}>
+				<div {...css(cardCss, stackCss('lg'))}>
+					<p role="alert" {...css(bodyCss)}>
 						{data.error}
 					</p>
 					<ErrorAgentPromptButton prompt={inviteErrorPrompt(data.error)} />
-					<p css={footerCss}>
+					<p className={footerClass}>
 						<TextLink tone="muted" href="/">
 							Go home
 						</TextLink>
@@ -120,31 +120,31 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 			: null)
 	return (
 		<section
-			css={pageCss}
+			{...pageProps}
 			data-testid="org-invite-join"
 			data-invite-kind={data.offer.kind}
 		>
-			<header css={pageHeaderCss}>
-				<h1 css={pageTitleCss}>{copy.title}</h1>
-				<p css={pageDescriptionCss}>
+			<header {...css(pageHeaderCss)}>
+				<h1 {...css(pageTitleCss)}>{copy.title}</h1>
+				<p {...css(pageDescriptionCss)}>
 					{data.alreadyMember ? copy.satisfied : copy.description}
 				</p>
 			</header>
-			<div css={[cardCss, stackCss('lg')]}>
-				<div css={orgRowCss}>
+			<div {...css(cardCss, stackCss('lg'))}>
+				<div {...css(orgRowCss)}>
 					<UserAvatar
 						displayName={name}
 						avatarUrl={data.org.avatarUrl}
 						size={56}
 						variant="well"
 					/>
-					<div css={orgTextCss}>
-						<p css={orgNameCss}>{copy.subject}</p>
-						<p css={orgDetailCss}>{copy.subjectDetail}</p>
+					<div {...css(orgTextCss)}>
+						<p {...css(orgNameCss)}>{copy.subject}</p>
+						<p {...css(orgDetailCss)}>{copy.subjectDetail}</p>
 					</div>
 				</div>
 				{copy.notice && !data.alreadyMember ? (
-					<p css={noticeCss} data-testid="org-invite-join-notice">
+					<p {...css(noticeCss)} data-testid="org-invite-join-notice">
 						{copy.notice}
 					</p>
 				) : null}
@@ -152,7 +152,7 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 					<>
 						<p
 							role={mutation.error ? 'alert' : 'status'}
-							css={mutation.error ? errorMessageCss : infoMessageCss}
+							{...css(mutation.error ? errorMessageCss : infoMessageCss)}
 						>
 							{message}
 						</p>
@@ -164,25 +164,25 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 					</>
 				) : null}
 				{data.alreadyMember ? (
-					<p css={footerCss}>
+					<p className={footerClass}>
 						<Button
 							href={copy.openHref}
 							variant="primary"
 							size="md"
-							css={linkButtonCss}
+							{...css(linkButtonCss)}
 						>
 							{copy.openLabel}
 						</Button>
 					</p>
 				) : data.authenticated ? (
-					<div css={actionsCss}>
+					<div className={actionsClass}>
 						<Button
 							type="button"
 							disabled={mutation.isPending || mutation.isSuccess}
 							data-testid="org-invite-join-confirm"
 							variant="primary"
 							size="md"
-							css={iconButtonCss}
+							{...css(iconButtonCss)}
 							onClick={() => {
 								const active = capture()
 								mutation.mutate(
@@ -232,12 +232,12 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 						</Button>
 					</div>
 				) : (
-					<div css={actionsCss}>
+					<div className={actionsClass}>
 						<Button
 							href={loginHref}
 							variant="primary"
 							size="md"
-							css={linkButtonCss}
+							{...css(linkButtonCss)}
 						>
 							Sign in to accept
 						</Button>
@@ -245,18 +245,18 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 							href={signupHref}
 							variant="secondary"
 							size="md"
-							css={linkSecondaryButtonCss}
+							{...css(linkSecondaryButtonCss)}
 						>
 							Create an account
 						</Button>
 					</div>
 				)}
 				<details
-					css={nativeDisclosureCss}
+					{...css(nativeDisclosureCss)}
 					data-testid="org-invite-join-details"
 				>
 					<summary>Details</summary>
-					<dl css={detailListCss}>
+					<dl {...css(detailListCss)}>
 						<div>
 							<dt>Organization</dt>
 							<dd>
@@ -279,110 +279,103 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 		</section>
 	)
 }
-const pageCss: CSSObject = {
-	...stackedPageCss,
+const pageProps = css(stackedPageCss, {
 	// Same centered reading column as other public pages (support, verify-email).
-	width: '100%',
-	maxWidth: '36rem',
-	marginInline: 'auto',
+	'--width': '100%',
+	'--max-width': '36rem',
+	'--margin-inline': 'auto',
+})
+
+const bodyCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.text,
+	'--font-size': typography.fontSize.base,
+	'--line-height': 1.5,
 }
 
-const bodyCss: CSSObject = {
-	margin: 0,
-	color: colors.text,
-	fontSize: typography.fontSize.base,
-	lineHeight: 1.5,
+const [footerClass] = css.compose({
+	'--margin': 0,
+})()
+
+const orgRowCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.md,
 }
 
-const footerCss: CSSObject = {
-	margin: 0,
+const orgTextCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--min-width': '0',
 }
 
-const orgRowCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
+const orgNameCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-weight': 650,
+	'--font-size': typography.fontSize.lg,
 }
 
-const orgTextCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
+const orgDetailCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
 }
 
-const orgNameCss: CSSObject = {
-	margin: 0,
-	fontWeight: 650,
-	fontSize: typography.fontSize.lg,
+const [actionsClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_sm)',
+	'--align-items': 'center',
+})()
+
+const infoMessageCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.text,
 }
 
-const orgDetailCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
-
-const actionsCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-	alignItems: 'center',
-}
-
-const infoMessageCss: CSSObject = {
-	margin: 0,
-	color: colors.text,
-}
-
-const errorMessageCss: CSSObject = {
-	margin: 0,
-	color: colors.danger,
+const errorMessageCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.danger,
 }
 
 const noticeCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	lineHeight: 1.5,
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
+	'--line-height': 1.5,
 }
 
 const detailListCss = {
-	margin: 0,
-	display: 'grid',
-	gap: spacing.sm,
-	'& dt': {
-		fontSize: typography.fontSize.sm,
-		color: colors.textMuted,
-	},
-	'& dd': {
-		margin: 0,
-		color: colors.text,
-		overflowWrap: 'anywhere' as const,
-	},
+	'--margin': 0,
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--{&_dt}_font-size': typography.fontSize.sm,
+	'--{&_dt}_color': colors.textMuted,
+	'--{&_dd}_margin': 0,
+	'--{&_dd}_color': colors.text,
+	'--{&_dd}_overflow-wrap': 'anywhere',
 }
 
 const iconButtonCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': spacing.xs,
 }
 
 const linkButtonCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	textDecoration: 'none',
-	'&:link, &:visited, &:hover, &:active, &:focus, &:focus-visible': {
-		textDecoration: 'none',
-	},
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--text-decoration': 'none',
+	'--{&:link,&:visited,&:hover,&:active,&:focus,&:focus-visible}_text-decoration':
+		'none',
 }
 
 const linkSecondaryButtonCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	textDecoration: 'none',
-	'&:link, &:visited, &:hover, &:active, &:focus, &:focus-visible': {
-		textDecoration: 'none',
-	},
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--text-decoration': 'none',
+	'--{&:link,&:visited,&:hover,&:active,&:focus,&:focus-visible}_text-decoration':
+		'none',
 }

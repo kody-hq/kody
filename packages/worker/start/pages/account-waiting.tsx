@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useQuery } from '@tanstack/react-query'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { createPageQuery } from '../page-query.ts'
@@ -118,7 +118,7 @@ function renderWaitingBody(
 				title="Nothing is waiting on you"
 				description="Connections are healthy, no invites are waiting, and no publishes or grants need a click."
 			>
-				<p css={{ margin: 0, color: colors.textMuted }}>
+				<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 					<SiteLink
 						href={relocateAccountHref('/account/activity', currentHref)}
 					>
@@ -135,39 +135,34 @@ function renderWaitingBody(
 	}
 
 	return (
-		<div
-			css={{
-				display: 'grid',
-				gap: spacing.md,
-			}}
-		>
+		<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 			{data.invites.map((invite) => (
 				<section
 					key={`invite:${invite.source}:${invite.id}`}
 					data-testid="waiting-invite"
-					css={{
-						...noticeCardCss,
-						...getAccentCalloutCss({ accentColor: colors.primary }),
-					}}
+					{...css(
+						noticeCardCss,
+						getAccentCalloutCss({ accentColor: colors.primary }),
+					)}
 				>
 					<h2
-						css={{
-							margin: 0,
-							fontSize: '1.05rem',
-							fontWeight: 700,
-							letterSpacing: '-0.01em',
-							lineHeight: 1.3,
-						}}
+						{...css({
+							'--margin': 0,
+							'--font-size': '1.05rem',
+							'--font-weight': 700,
+							'--letter-spacing': '-0.01em',
+							'--line-height': 1.3,
+						})}
 					>
 						{invite.label}
 					</h2>
 					<p
-						css={{
-							margin: 0,
-							color: colors.textMuted,
-							fontSize: '0.95rem',
-							lineHeight: 1.5,
-						}}
+						{...css({
+							'--margin': 0,
+							'--color': colors.textMuted,
+							'--font-size': '0.95rem',
+							'--line-height': 1.5,
+						})}
 					>
 						Invite from {invite.orgDisplayName?.trim() || `@${invite.orgSlug}`}{' '}
 						· Expires {formatTimestampDate(invite.expiresAt)}
@@ -179,31 +174,31 @@ function renderWaitingBody(
 				<section
 					key={item.id}
 					data-testid={`waiting-item-${item.kind}`}
-					css={{
-						...noticeCardCss,
-						...getAccentCalloutCss({
+					{...css(
+						noticeCardCss,
+						getAccentCalloutCss({
 							accentColor: severityAccent[item.severity],
 						}),
-					}}
+					)}
 				>
 					<h2
-						css={{
-							margin: 0,
-							fontSize: '1.05rem',
-							fontWeight: 700,
-							letterSpacing: '-0.01em',
-							lineHeight: 1.3,
-						}}
+						{...css({
+							'--margin': 0,
+							'--font-size': '1.05rem',
+							'--font-weight': 700,
+							'--letter-spacing': '-0.01em',
+							'--line-height': 1.3,
+						})}
 					>
 						{item.title}
 					</h2>
 					<p
-						css={{
-							margin: 0,
-							color: colors.textMuted,
-							fontSize: '0.95rem',
-							lineHeight: 1.5,
-						}}
+						{...css({
+							'--margin': 0,
+							'--color': colors.textMuted,
+							'--font-size': '0.95rem',
+							'--line-height': 1.5,
+						})}
 					>
 						{item.why}
 					</p>
@@ -218,7 +213,7 @@ function renderWaitingBody(
 							}).catch(() => {})
 						}}
 						variant="primary"
-						css={{ width: 'fit-content', textDecoration: 'none' }}
+						{...css({ '--width': 'fit-content', '--text-decoration': 'none' })}
 					>
 						{item.doLabel}
 					</Button>

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { WorkspaceEmptyFolder } from '../workspace-empty-folder.tsx'
 import { Button } from '../../components/button.tsx'
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
@@ -72,31 +72,31 @@ export default function ZipFileViewer({
 	return (
 		<section
 			aria-label="Archive contents"
-			css={{
-				flex: 1,
-				minHeight: 0,
-				overflow: 'auto',
-				color: colors.text,
-				background: colors.background,
-				padding: `0 ${spacing.md} ${spacing.md}`,
-			}}
+			{...css({
+				'--flex': 1,
+				'--min-height': '0',
+				'--overflow': 'auto',
+				'--color': colors.text,
+				'--background': colors.background,
+				'--padding': `0 ${spacing.md} ${spacing.md}`,
+			})}
 		>
 			<nav
 				aria-label="Archive folders"
-				css={{
-					display: 'flex',
-					alignItems: 'center',
-					gap: spacing.sm,
-					position: 'sticky',
-					top: 0,
-					zIndex: 1,
-					minHeight: 44,
-					background: colors.background,
-					borderBottom: `1px solid ${colors.border}`,
-					marginInline: `calc(-1 * ${spacing.md})`,
-					paddingInline: spacing.md,
-					overflowX: 'auto',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--gap': spacing.sm,
+					'--position': 'sticky',
+					'--top': '0',
+					'--z-index': 1,
+					'--min-height': '44px',
+					'--background': colors.background,
+					'--border-bottom': `1px solid ${colors.border}`,
+					'--margin-inline': `calc(-1 * ${spacing.md})`,
+					'--padding-inline': spacing.md,
+					'--overflow-x': 'auto',
+				})}
 			>
 				<Button
 					variant="secondary"
@@ -123,25 +123,25 @@ export default function ZipFileViewer({
 				{parts.map((part, index) => (
 					<span
 						key={index}
-						css={{
-							display: 'inline-flex',
-							alignItems: 'center',
-							gap: 2,
-							flexShrink: 0,
-						}}
+						{...css({
+							'--display': 'inline-flex',
+							'--align-items': 'center',
+							'--gap': '2px',
+							'--flex-shrink': 0,
+						})}
 					>
-						<span aria-hidden css={{ color: colors.textMuted }}>
+						<span aria-hidden {...css({ '--color': colors.textMuted })}>
 							{renderIcon('chevron-right', { size: '12px' })}
 						</span>
 						<Button
 							variant="secondary"
 							size="xs"
-							css={{
-								display: 'block',
-								maxWidth: 180,
-								overflow: 'hidden',
-								textOverflow: 'ellipsis',
-							}}
+							{...css({
+								'--display': 'block',
+								'--max-width': '180px',
+								'--overflow': 'hidden',
+								'--text-overflow': 'ellipsis',
+							})}
 							title={part}
 							aria-current={index === parts.length - 1 ? 'page' : undefined}
 							onClick={() =>
@@ -157,7 +157,7 @@ export default function ZipFileViewer({
 					reloadDocument
 					variant="secondary"
 					size="xs"
-					css={{ marginLeft: 'auto' }}
+					{...css({ '--margin-left': 'auto' })}
 				>
 					Download ZIP
 				</Button>
@@ -165,53 +165,41 @@ export default function ZipFileViewer({
 			{rows.size ? (
 				// oxlint-disable-next-line kody-custom/no-raw-table -- dense archive listing with full-row buttons.
 				<table
-					css={{
-						width: '100%',
-						borderCollapse: 'collapse',
-						tableLayout: 'fixed',
-						fontSize: 13,
-						textAlign: 'left',
-						'th,td': {
-							padding: `0 ${spacing.sm}`,
-							height: 38,
-							borderBottom: `1px solid ${colors.borderSubtle}`,
-						},
-						th: {
-							color: colors.textMuted,
-							fontSize: 11,
-							fontWeight: 500,
-							height: 32,
-						},
-						'tbody tr:hover': { background: colors.primarySoftest },
-						'td:last-child': {
-							color: colors.textMuted,
-							fontVariantNumeric: 'tabular-nums',
-							fontSize: 12,
-						},
-						'th:last-child,td:last-child': {
-							textAlign: 'right',
-							width: 'clamp(60px, 20%, 110px)',
-						},
-						button: {
-							color: 'inherit',
-							cursor: 'pointer',
-							background: 'none',
-							border: 0,
-							padding: 0,
-							width: '100%',
-							minHeight: 38,
-							display: 'flex',
-							alignItems: 'center',
-							gap: spacing.sm,
-							textAlign: 'left',
-							font: 'inherit',
-							'&:focus-visible': {
-								outline: `2px solid ${colors.primary}`,
-								outlineOffset: -2,
-								borderRadius: 4,
-							},
-						},
-					}}
+					{...css({
+						'--width': '100%',
+						'--border-collapse': 'collapse',
+						'--table-layout': 'fixed',
+						'--font-size': '13px',
+						'--text-align': 'left',
+						'--{&_th,&_td}_padding': `0 ${spacing.sm}`,
+						'--{&_th,&_td}_height': '38px',
+						'--{&_th,&_td}_border-bottom': `1px solid ${colors.borderSubtle}`,
+						'--{&_th}_color': colors.textMuted,
+						'--{&_th}_font-size': '11px',
+						'--{&_th}_font-weight': 500,
+						'--{&_th}_height': '32px',
+						'--{&_tbody_tr:hover}_background': colors.primarySoftest,
+						'--{&_td:last-child}_color': colors.textMuted,
+						'--{&_td:last-child}_font-variant-numeric': 'tabular-nums',
+						'--{&_td:last-child}_font-size': '12px',
+						'--{&_th:last-child,&_td:last-child}_text-align': 'right',
+						'--{&_th:last-child,&_td:last-child}_width':
+							'clamp(60px, 20%, 110px)',
+						'--{&_button}_color': 'currentColor',
+						'--{&_button}_cursor': 'pointer',
+						'--{&_button}_background': 'none',
+						'--{&_button}_border': '0',
+						'--{&_button}_padding': 0,
+						'--{&_button}_width': '100%',
+						'--{&_button}_min-height': '38px',
+						'--{&_button}_display': 'flex',
+						'--{&_button}_align-items': 'center',
+						'--{&_button}_gap': spacing.sm,
+						'--{&_button}_text-align': 'left',
+						'--{&_button:focus-visible}_outline': `2px solid ${colors.primary}`,
+						'--{&_button:focus-visible}_outline-offset': '-2px',
+						'--{&_button:focus-visible}_border-radius': '4px',
+					})}
 				>
 					<thead>
 						<tr>
@@ -237,52 +225,58 @@ export default function ZipFileViewer({
 											>
 												<span
 													aria-hidden
-													css={{ color: colors.textMuted, display: 'flex' }}
+													{...css({
+														'--color': colors.textMuted,
+														'--display': 'flex',
+													})}
 												>
 													{renderIcon('folder', { size: '16px' })}
 												</span>
 												<span
 													title={row.name.slice(0, -1)}
-													css={{
-														overflow: 'hidden',
-														textOverflow: 'ellipsis',
-														whiteSpace: 'nowrap',
-													}}
+													{...css({
+														'--overflow': 'hidden',
+														'--text-overflow': 'ellipsis',
+														'--white-space': 'nowrap',
+													})}
 												>
 													{row.name.slice(0, -1)}
 												</span>
 												<span
 													aria-hidden
-													css={{ marginLeft: 'auto', color: colors.textMuted }}
+													{...css({
+														'--margin-left': 'auto',
+														'--color': colors.textMuted,
+													})}
 												>
 													{renderIcon('chevron-right', { size: '12px' })}
 												</span>
 											</button>
 										) : (
 											<span
-												css={{
-													display: 'flex',
-													alignItems: 'center',
-													gap: spacing.sm,
-													minWidth: 0,
-												}}
+												{...css({
+													'--display': 'flex',
+													'--align-items': 'center',
+													'--gap': spacing.sm,
+													'--min-width': '0',
+												})}
 											>
 												<span
 													aria-hidden
-													css={{
-														color: colors.textMuted,
-														display: 'flex',
-														flexShrink: 0,
-													}}
+													{...css({
+														'--color': colors.textMuted,
+														'--display': 'flex',
+														'--flex-shrink': 0,
+													})}
 												>
 													{renderIcon('file', { size: '16px' })}
 												</span>
 												<span
-													css={{
-														overflow: 'hidden',
-														textOverflow: 'ellipsis',
-														whiteSpace: 'nowrap',
-													}}
+													{...css({
+														'--overflow': 'hidden',
+														'--text-overflow': 'ellipsis',
+														'--white-space': 'nowrap',
+													})}
 												>
 													{row.name}
 												</span>

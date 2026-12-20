@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { EmailMessageBody } from '../components/email-message-body.tsx'
 import {
@@ -20,7 +20,7 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
-import { css } from '@emotion/react'
+
 import { useMutation } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -48,29 +48,29 @@ import {
 	recordCellClamp,
 	recordStampCss,
 } from './record-table.tsx'
-const clampedCellCss = css(recordCellClamp(30))
-const subjectCellCss = css({
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	minWidth: 0,
-})
-const actionRowCss = css({
-	display: 'flex',
-	flexWrap: 'wrap',
-	gap: spacing.xs,
-	alignItems: 'center',
-})
-const blockOfferCss = css({
-	display: 'flex',
-	flexWrap: 'wrap',
-	gap: spacing.sm,
-	alignItems: 'center',
-	padding: spacing.sm,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	background: colors.primarySoftest,
-})
+const clampedCellCss = recordCellClamp(30)
+const [subjectCellClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+})()
+const actionRowCss = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.xs,
+	'--align-items': 'center',
+} as const
+const blockOfferCss = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
+	'--align-items': 'center',
+	'--padding': spacing.sm,
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': radius.md,
+	'--background': colors.primarySoftest,
+} as const
 function formatByteCount(value: number) {
 	return new Intl.NumberFormat().format(value)
 }
@@ -284,8 +284,8 @@ export function AdminSystemEmailPage({
 								href: systemEmailHref({ view, messageId: systemMessage.id }),
 								cells: {
 									subject: (
-										<span css={subjectCellCss}>
-											<span css={clampedCellCss}>
+										<span className={subjectCellClass}>
+											<span {...css(clampedCellCss)}>
 												{systemMessage.subject || '(no subject)'}
 											</span>
 											<EmailTriageBadges
@@ -299,12 +299,12 @@ export function AdminSystemEmailPage({
 									),
 									inbox: systemMessage.inbox_local_part,
 									to: (
-										<span css={clampedCellCss}>
+										<span {...css(clampedCellCss)}>
 											{systemMessage.to_addresses.join(', ') || 'None'}
 										</span>
 									),
 									from: (
-										<span css={clampedCellCss}>
+										<span {...css(clampedCellCss)}>
 											{systemMessage.from_address ??
 												systemMessage.envelope_from ??
 												'Unknown'}
@@ -312,7 +312,7 @@ export function AdminSystemEmailPage({
 									),
 									bytes: formatByteCount(systemMessage.raw_size),
 									received: (
-										<span css={recordStampCss}>
+										<span {...css(recordStampCss)}>
 											{formatNullableTimestamp(
 												systemMessage.received_at ?? systemMessage.created_at,
 												'Unknown',
@@ -324,12 +324,12 @@ export function AdminSystemEmailPage({
 							footer={
 								totalPages > 1 ? (
 									<p
-										css={{
-											margin: 0,
-											textAlign: 'center',
-											color: colors.textMuted,
-											fontSize: typography.fontSize.xs,
-										}}
+										{...css({
+											'--margin': 0,
+											'--text-align': 'center',
+											'--color': colors.textMuted,
+											'--font-size': typography.fontSize.xs,
+										})}
 									>
 										Page {data.page} of {totalPages}
 									</p>
@@ -337,28 +337,28 @@ export function AdminSystemEmailPage({
 							}
 							record={
 								selectedMessage ? (
-									<div css={recordBodyCss}>
-										<div css={{ display: 'grid', gap: spacing.xs }}>
+									<div {...css(recordBodyCss)}>
+										<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 											<div
-												css={{
-													display: 'flex',
-													flexWrap: 'wrap',
-													gap: spacing.sm,
-													alignItems: 'center',
-													justifyContent: 'space-between',
-												}}
+												{...css({
+													'--display': 'flex',
+													'--flex-wrap': 'wrap',
+													'--gap': spacing.sm,
+													'--align-items': 'center',
+													'--justify-content': 'space-between',
+												})}
 											>
 												<h2
-													css={{
-														margin: 0,
-														fontSize: typography.fontSize.lg,
-														fontWeight: typography.fontWeight.semibold,
-														color: colors.text,
-													}}
+													{...css({
+														'--margin': 0,
+														'--font-size': typography.fontSize.lg,
+														'--font-weight': typography.fontWeight.semibold,
+														'--color': colors.text,
+													})}
 												>
 													{selectedMessage.subject || '(no subject)'}
 												</h2>
-												<div css={actionRowCss}>
+												<div {...css(actionRowCss)}>
 													<EmailTriageBadges
 														classification={selectedMessage.classification}
 														classificationReason={
@@ -438,10 +438,7 @@ export function AdminSystemEmailPage({
 												</div>
 											</div>
 											<p
-												css={{
-													margin: 0,
-													color: colors.textMuted,
-												}}
+												{...css({ '--margin': 0, '--color': colors.textMuted })}
 											>
 												Admin reads, spam and archive changes, and deletes of
 												message content are audit logged. Spam and archive never
@@ -451,7 +448,7 @@ export function AdminSystemEmailPage({
 											blockOfferId === selectedMessage.id &&
 											selectedMessage.classification === 'spam' &&
 											selectedMessage.from_address ? (
-												<div css={blockOfferCss} role="status">
+												<div {...css(blockOfferCss)} role="status">
 													<span>
 														Also block future mail from{' '}
 														<code>{selectedMessage.from_address}</code>?
@@ -536,12 +533,12 @@ export function AdminSystemEmailPage({
 												},
 											]}
 										/>
-										<section css={cardCss}>
+										<section {...css(cardCss)}>
 											<h3
-												css={{
-													margin: 0,
-													fontSize: typography.fontSize.base,
-												}}
+												{...css({
+													'--margin': 0,
+													'--font-size': typography.fontSize.base,
+												})}
 											>
 												Message body
 											</h3>

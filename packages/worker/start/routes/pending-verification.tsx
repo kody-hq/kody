@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { loadPendingVerification } from '#start/server/pending-verification'
 import { PendingVerificationPage } from '../pages/pending-verification.tsx'

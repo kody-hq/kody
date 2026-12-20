@@ -1,4 +1,5 @@
-/** @jsxImportSource @emotion/react */
+import { mergeProps } from '@base-ui/react/merge-props'
+import { css } from '@tokenami/css'
 import { Tooltip, type TooltipProps } from './tooltip.tsx'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import { useCallback, useRef, type ReactNode } from 'react'
@@ -9,11 +10,12 @@ import {
 	type CopyState,
 } from '#client/routes/clipboard-feedback-state.ts'
 import { renderIcon } from './icon.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { writeClipboardText } from '#client/clipboard.ts'
 import { Button } from './button.tsx'
 import {
-	getSwapLabelCss,
+	swapLabelCss,
+	visuallyHiddenClass,
 	type ButtonStyleOptions,
 } from '#universal/styles/style-primitives.ts'
 export const onboardingCopiedConnectActionEvent =
@@ -52,18 +54,6 @@ type CopyTextButtonProps = {
 	signalsConnectAction?: boolean
 }
 
-const visuallyHiddenCss = {
-	position: 'absolute' as const,
-	width: '1px',
-	height: '1px',
-	padding: 0,
-	margin: '-1px',
-	overflow: 'hidden',
-	clip: 'rect(0 0 0 0)',
-	whiteSpace: 'nowrap' as const,
-	border: 0,
-} satisfies CSSObject
-
 const copyButtonStyleByVariant = {
 	primary: { variant: 'primary', size: 'md' },
 	secondary: { variant: 'secondary', size: 'md' },
@@ -86,8 +76,6 @@ function getCopyButtonStyle(
 	}
 	return copyButtonStyleByVariant[variant]
 }
-
-const swapLabelCss = getSwapLabelCss()
 
 /**
  * Button that copies `value` to the clipboard and shows transient
@@ -180,7 +168,6 @@ function CopyTextForValue(props: CopyTextButtonProps) {
 			aria-busy={copyFlow.status === 'copying'}
 			disabled={copyFlow.status === 'copying'}
 			type="button"
-			className={props.class}
 			aria-label={props.ariaLabel}
 			aria-describedby={props.tooltip?.id}
 			title={
@@ -188,7 +175,10 @@ function CopyTextForValue(props: CopyTextButtonProps) {
 				(props.iconOnly ? (props.ariaLabel ?? 'Copy') : undefined)
 			}
 			{...getCopyButtonStyle(props)}
-			css={props.iconOnly ? undefined : swapLabelCss}
+			{...mergeProps(
+				{ className: props.class },
+				css(props.iconOnly ? undefined : swapLabelCss),
+			)}
 			onClick={(event) => {
 				const source = event.currentTarget
 				void copyValue(source instanceof EventTarget ? source : null)
@@ -205,7 +195,7 @@ function CopyTextForValue(props: CopyTextButtonProps) {
 			)}
 			{/* Live region, not a useId described-by target. Tree-position IDs
 			    shift when client-only useId calls land earlier and fail SSR. */}
-			<span role="status" css={visuallyHiddenCss}>
+			<span role="status" className={visuallyHiddenClass}>
 				{copyState === 'copied'
 					? (props.copiedLabel ?? 'Copied')
 					: copyState === 'error'

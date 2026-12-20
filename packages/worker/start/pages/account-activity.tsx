@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -271,21 +271,21 @@ export function AccountActivityPage({
 				currentHref={currentHref}
 			/>
 			<figure
-				css={{
-					display: 'grid',
-					gap: spacing.sm,
-					justifyItems: 'start',
-					margin: 0,
-					maxWidth: '46rem',
-				}}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.sm,
+					'--justify-items': 'start',
+					'--margin': 0,
+					'--max-width': '46rem',
+				})}
 			>
 				<blockquote
-					css={{
-						margin: 0,
-						color: colors.textMuted,
-						fontSize: typography.fontSize.sm,
-						lineHeight: 1.5,
-					}}
+					{...css({
+						'--margin': 0,
+						'--color': colors.textMuted,
+						'--font-size': typography.fontSize.sm,
+						'--line-height': 1.5,
+					})}
 				>
 					{reviewPrompt}
 				</blockquote>
@@ -306,11 +306,11 @@ export function AccountActivityPage({
 			{summary ? (
 				<>
 					<div
-						css={{
-							display: 'grid',
-							gap: spacing.md,
-							gridTemplateColumns: 'repeat(auto-fit, minmax(10rem, 1fr))',
-						}}
+						{...css({
+							'--display': 'grid',
+							'--gap': spacing.md,
+							'--grid-template-columns': 'repeat(auto-fit, minmax(10rem, 1fr))',
+						})}
 					>
 						{[
 							{ label: 'Runs (7 days)', value: String(summary.total) },
@@ -323,30 +323,32 @@ export function AccountActivityPage({
 						].map((item) => (
 							<div
 								key={item.label}
-								css={{
-									display: 'grid',
-									gap: spacing.xs,
-									padding: spacing.md,
-									...surfaceCardCss,
-								}}
+								{...css(
+									{
+										'--display': 'grid',
+										'--gap': spacing.xs,
+										'--padding': spacing.md,
+									},
+									surfaceCardCss,
+								)}
 							>
 								<span
-									css={{
-										color: colors.textMuted,
-										fontSize: typography.fontSize.sm,
-									}}
+									{...css({
+										'--color': colors.textMuted,
+										'--font-size': typography.fontSize.sm,
+									})}
 								>
 									{item.label}
 								</span>
 								<strong
-									css={{
-										fontSize: typography.fontSize.xl,
-										fontWeight: typography.fontWeight.semibold,
-										color:
+									{...css({
+										'--font-size': typography.fontSize.xl,
+										'--font-weight': typography.fontWeight.semibold,
+										'--color':
 											item.label === 'Open errors' && summary.errors > 0
 												? colors.error
 												: colors.text,
-									}}
+									})}
 								>
 									{item.value}
 								</strong>
@@ -355,11 +357,11 @@ export function AccountActivityPage({
 					</div>
 
 					<p
-						css={{
-							margin: 0,
-							color: colors.textMuted,
-							fontSize: typography.fontSize.sm,
-						}}
+						{...css({
+							'--margin': 0,
+							'--color': colors.textMuted,
+							'--font-size': typography.fontSize.sm,
+						})}
 					>
 						Ad-hoc execute runs are kept on success and on failure, the same as
 						jobs and webhooks. Run records are kept for about {retentionDays}{' '}
@@ -498,40 +500,40 @@ export function AccountActivityPage({
 								cells: {
 									name: (
 										<span
-											css={{
-												display: 'grid',
-												gap: '0.125rem',
-												minWidth: 0,
-											}}
+											{...css({
+												'--display': 'grid',
+												'--gap': '0.125rem',
+												'--min-width': '0',
+											})}
 										>
 											{renderWorkflowNameCell({
 												name: runDisplayName(item),
 												idempotencyKey: item.idempotencyKey,
 											})}
 											{attribution ? (
-												<span css={recordStampCss}>{attribution}</span>
+												<span {...css(recordStampCss)}>{attribution}</span>
 											) : null}
 										</span>
 									),
 									surface: surfaceLabel(item.surface),
 									status: (
-										<span css={{ color: statusColor(item.status) }}>
+										<span {...css({ '--color': statusColor(item.status) })}>
 											{statusLabel(item.status)}
 										</span>
 									),
 									ranOn: item.ranOn.name,
 									error: item.errorMessage ? (
-										<span css={[clampedCellCss, { color: colors.error }]}>
+										<span {...css(clampedCellCss, { '--color': colors.error })}>
 											{item.errorMessage}
 										</span>
 									) : null,
 									started: (
-										<span css={recordStampCss}>
+										<span {...css(recordStampCss)}>
 											{formatTimestamp(item.startedAt)}
 										</span>
 									),
 									duration: (
-										<span css={recordStampCss}>
+										<span {...css(recordStampCss)}>
 											{formatDurationMs(item.durationMs)}
 										</span>
 									),
@@ -545,7 +547,7 @@ export function AccountActivityPage({
 									disabled={loadingMore}
 									onClick={() => void loadMoreRuns()}
 									variant="secondary"
-									css={{ width: '100%' }}
+									{...css({ '--width': '100%' })}
 								>
 									{loadingMore ? (
 										<LoadingIndicator inline label="Loading more…" />
@@ -567,7 +569,13 @@ export function AccountActivityPage({
 						loadWhenVisible
 					>
 						{({ packageAppPerformance, toggleChanges }) => (
-							<div css={{ display: 'grid', gap: spacing.md, minWidth: 0 }}>
+							<div
+								{...css({
+									'--display': 'grid',
+									'--gap': spacing.md,
+									'--min-width': '0',
+								})}
+							>
 								{packageAppPerformance ? (
 									<AccountActivityAppPerformance
 										performance={packageAppPerformance}

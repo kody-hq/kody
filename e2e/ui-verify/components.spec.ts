@@ -396,11 +396,106 @@ test.describe('Tooltip', () => {
 	})
 })
 
+type Rgb = [number, number, number]
+
+function rgb(color: string): Rgb {
+	const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color)
+	if (!match) throw new Error(`Expected an opaque sRGB tab color, got ${color}`)
+	return [Number(match[1]), Number(match[2]), Number(match[3])]
+}
+
+function blendOver(overlay: Rgb, alpha: number, base: Rgb): Rgb {
+	return [
+		overlay[0] * alpha + base[0] * (1 - alpha),
+		overlay[1] * alpha + base[1] * (1 - alpha),
+		overlay[2] * alpha + base[2] * (1 - alpha),
+	]
+}
+
+function contrastRatio(foreground: Rgb, background: Rgb) {
+	const luminance = ([r, g, b]: Rgb) => {
+		const linear = [r, g, b].map((channel) => {
+			const normalized = channel / 255
+			return normalized <= 0.03928
+				? normalized / 12.92
+				: ((normalized + 0.055) / 1.055) ** 2.4
+		})
+		return 0.2126 * linear[0]! + 0.7152 * linear[1]! + 0.0722 * linear[2]!
+	}
+	const l1 = luminance(foreground)
+	const l2 = luminance(background)
+	return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+}
+
 test.describe('Tabs', () => {
 	test.beforeEach(async ({ page }) => {
 		await page.goto('/dev/ui#tabs')
 		await waitForClientHydration(page)
 	})
+
+	for (const theme of themes) {
+		test(`tab colors meet 4.5:1 contrast and use semantic text colors in ${theme} mode`, async ({
+			page,
+		}) => {
+			await page.emulateMedia({ colorScheme: theme })
+			const list = page.getByRole('tablist', { name: 'Email body' })
+			const active = list.getByRole('tab', { name: 'HTML' })
+			const idle = list.getByRole('tab', { name: 'Text' })
+			const dark = theme === 'dark'
+			// Account for the darkest/lightest stop of each translucent gradient.
+			const overlay: Rgb = dark ? [255, 255, 255] : [0, 0, 0]
+			const track = rgb(
+				await list.evaluate((el) => getComputedStyle(el).backgroundColor),
+			)
+			const trackTop = blendOver(overlay, dark ? 0.08 : 0.06, track)
+			const selected = rgb(
+				await active.evaluate((el) => getComputedStyle(el).backgroundColor),
+			)
+			const selectedBottom = blendOver(overlay, dark ? 0.08 : 0.04, selected)
+			const inactive = rgb(
+				await idle.evaluate((el) => getComputedStyle(el).color),
+			)
+			const foreground = await active.evaluate(
+				(el) => getComputedStyle(el).color,
+			)
+			for (const ground of [track, trackTop]) {
+				expect(contrastRatio(inactive, ground)).toBeGreaterThanOrEqual(4.5)
+			}
+			for (const ground of [selected, selectedBottom]) {
+				expect(contrastRatio(rgb(foreground), ground)).toBeGreaterThanOrEqual(
+					4.5,
+				)
+			}
+			await idle.hover()
+			await expect(idle).toHaveCSS('color', foreground)
+			await page.mouse.down()
+			await expect(idle).toHaveCSS('color', foreground)
+			await page.mouse.up()
+
+			const underline = page.getByRole('tablist', { name: 'File settings' })
+			const [text, muted] = await underline.evaluate((el) => {
+				const probe = document.createElement('span')
+				el.appendChild(probe)
+				const colors = ['var(--color_text)', 'var(--color_text-muted)'].map(
+					(value) => {
+						probe.style.color = value
+						return getComputedStyle(probe).color
+					},
+				)
+				probe.remove()
+				return colors
+			})
+			expect(text).not.toBe(muted)
+			await expect(underline.getByRole('tab', { name: 'Sharing' })).toHaveCSS(
+				'color',
+				text!,
+			)
+			await expect(underline.getByRole('tab', { name: 'Details' })).toHaveCSS(
+				'color',
+				muted!,
+			)
+		})
+	}
 
 	test('arrow keys, Home, and End select tabs and skip disabled ones', async ({
 		page,

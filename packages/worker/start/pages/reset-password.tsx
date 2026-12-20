@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
@@ -171,16 +171,16 @@ export function ResetPasswordRoute() {
 			: 'We will send a reset link to your email.'
 
 	return (
-		<section css={pageCss}>
-			<header css={pageHeaderCss}>
-				<h1 css={pageTitleCss}>{title}</h1>
-				<p css={pageDescriptionCss}>{description}</p>
+		<section {...pageProps}>
+			<header {...css(pageHeaderCss)}>
+				<h1 {...css(pageTitleCss)}>{title}</h1>
+				<p {...css(pageDescriptionCss)}>{description}</p>
 			</header>
 			<form
 				aria-busy={isSubmitting}
 				method="post"
 				{...passwordManagerIgnoreProps}
-				css={cardCss}
+				{...css(cardCss)}
 				onSubmit={(event) =>
 					mode === 'confirm'
 						? submitResetConfirm(event, token)
@@ -229,16 +229,16 @@ export function ResetPasswordRoute() {
 				{message ? (
 					<p
 						aria-live="polite"
-						css={{
-							color: status === 'error' ? colors.error : colors.text,
-							fontSize: typography.fontSize.sm,
-						}}
+						{...css({
+							'--color': status === 'error' ? colors.error : colors.text,
+							'--font-size': typography.fontSize.sm,
+						})}
 					>
 						{message}
 					</p>
 				) : null}
 			</form>
-			<div css={{ display: 'grid', gap: spacing.sm }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 				<TextLink href="/login">Back to sign in</TextLink>
 				<TextLink tone="muted" href="/">
 					Back home
@@ -248,8 +248,7 @@ export function ResetPasswordRoute() {
 	)
 }
 
-const pageCss = {
-	...stackedPageCss,
-	maxWidth: '28rem',
-	margin: '0 auto',
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '28rem',
+	'--margin': '0 auto',
+})

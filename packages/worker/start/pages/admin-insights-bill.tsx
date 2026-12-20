@@ -1,7 +1,7 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useRouter } from '@tanstack/react-router'
 import type { AdminCloudflareBill } from '#universal/loader-data.ts'
-import { colors, spacing, typography, mq } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
 import {
 	billBreakdown,
@@ -27,25 +27,23 @@ const precise = new Intl.NumberFormat('en-US', {
 })
 const money = currency.format
 const secondary = {
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	margin: 0,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
+	'--margin': 0,
 }
 const row = {
-	display: 'flex',
-	gap: spacing.sm,
-	alignItems: 'baseline',
-	justifyContent: 'space-between',
-	fontVariantNumeric: 'tabular-nums',
+	'--display': 'flex',
+	'--gap': spacing.sm,
+	'--align-items': 'baseline',
+	'--justify-content': 'space-between',
+	'--font-variant-numeric': 'tabular-nums',
 } as const
 const summary = {
-	cursor: 'pointer',
-	color: colors.primaryText,
-	fontWeight: typography.fontWeight.medium,
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: 2,
-	},
+	'--cursor': 'pointer',
+	'--color': colors.primaryText,
+	'--font-weight': typography.fontWeight.medium,
+	'--focus-visible_outline': `2px solid ${colors.primary}`,
+	'--focus-visible_outline-offset': '2px',
 } as const
 
 // Match areas across periods even when they swap rank. The contrasting
@@ -83,12 +81,12 @@ function UsageDonut({
 		<svg
 			aria-hidden="true"
 			viewBox="-140 -140 280 280"
-			css={{
-				width: '100%',
-				maxWidth: 292,
-				justifySelf: 'center',
-				display: 'block',
-			}}
+			{...css({
+				'--width': '100%',
+				'--max-width': '292px',
+				'--justify-self': 'center',
+				'--display': 'block',
+			})}
 		>
 			{slices.map(({ area, usd }, index) => {
 				const length = (usd / sum) * 100
@@ -156,13 +154,14 @@ function BillSummary({ period }: { period: BillPeriod }) {
 		: 'Workers Paid fee'
 	return (
 		<div
-			css={{
-				display: 'grid',
-				gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 17rem), 1fr))',
-				alignItems: 'center',
-				gap: spacing.lg,
-				fontSize: typography.fontSize.sm,
-			}}
+			{...css({
+				'--display': 'grid',
+				'--grid-template-columns':
+					'repeat(auto-fit,minmax(min(100%, 17rem), 1fr))',
+				'--align-items': 'center',
+				'--gap': spacing.lg,
+				'--font-size': typography.fontSize.sm,
+			})}
 		>
 			<UsageDonut
 				slices={slices}
@@ -172,38 +171,38 @@ function BillSummary({ period }: { period: BillPeriod }) {
 			<div>
 				<ol
 					aria-label="Usage by architecture area"
-					css={{
-						display: 'grid',
-						gap: spacing.sm,
-						padding: 0,
-						margin: 0,
-						listStyle: 'none',
-					}}
+					{...css({
+						'--display': 'grid',
+						'--gap': spacing.sm,
+						'--padding': 0,
+						'--margin': 0,
+						'--list-style': 'none',
+					})}
 				>
 					{slices.map(({ area, usd }, i) => (
 						<li
 							key={area}
-							css={{
-								display: 'grid',
-								gridTemplateColumns: '1.4rem 1fr auto',
-								gap: spacing.sm,
-								alignItems: 'center',
-								fontVariantNumeric: 'tabular-nums',
-							}}
+							{...css({
+								'--display': 'grid',
+								'--grid-template-columns': '1.4rem 1fr auto',
+								'--gap': spacing.sm,
+								'--align-items': 'center',
+								'--font-variant-numeric': 'tabular-nums',
+							})}
 						>
 							<span
 								aria-hidden="true"
-								css={{
-									display: 'grid',
-									placeItems: 'center',
-									background: ink(area),
-									color: colors.surface,
-									borderRadius: '50%',
-									width: '1.4rem',
-									height: '1.4rem',
-									fontSize: typography.fontSize.xs,
-									fontWeight: 700,
-								}}
+								{...css({
+									'--display': 'grid',
+									'--place-items': 'center',
+									'--background': ink(area),
+									'--color': colors.surface,
+									'--border-radius': '50%',
+									'--width': '1.4rem',
+									'--height': '1.4rem',
+									'--font-size': typography.fontSize.xs,
+									'--font-weight': 700,
+								})}
 							>
 								{i + 1}
 							</span>
@@ -215,20 +214,19 @@ function BillSummary({ period }: { period: BillPeriod }) {
 				{largestOther ? (
 					<>
 						<div
-							css={{
-								...secondary,
-								marginLeft: spacing.xl,
-								marginTop: spacing.xs,
-							}}
+							{...css(secondary, {
+								'--margin-left': spacing.xl,
+								'--margin-top': spacing.xs,
+							})}
 						>
 							Includes {largestOther.area} ({money(largestOther.usd)})
 						</div>
-						<details css={{ marginTop: spacing.sm }}>
-							<summary css={summary}>
+						<details {...css({ '--margin-top': spacing.sm })}>
+							<summary {...css(summary)}>
 								See all {other.length} smaller areas
 							</summary>
 							{other.map((a) => (
-								<div key={a.area} css={{ ...row, marginTop: spacing.xs }}>
+								<div key={a.area} {...css(row, { '--margin-top': spacing.xs })}>
 									<span>{a.area}</span>
 									<span>{money(a.usd)}</span>
 								</div>
@@ -238,42 +236,41 @@ function BillSummary({ period }: { period: BillPeriod }) {
 				) : null}
 			</div>
 			<div
-				css={{
-					...surfaceCardCss,
-					padding: spacing.lg,
-					display: 'grid',
-					gap: spacing.md,
-				}}
+				{...css(surfaceCardCss, {
+					'--padding': spacing.lg,
+					'--display': 'grid',
+					'--gap': spacing.md,
+				})}
 			>
 				<div>
-					<strong css={{ fontSize: typography.fontSize.base }}>
+					<strong {...css({ '--font-size': typography.fontSize.base })}>
 						{invoiced ? 'Invoice total' : 'Estimated total so far'}
 					</strong>
 					<div
-						css={{
-							fontSize: typography.fontSize.xl,
-							lineHeight: 1.25,
-							marginBlock: spacing.xs,
-							fontWeight: 650,
-							fontVariantNumeric: 'tabular-nums',
-						}}
+						{...css({
+							'--font-size': typography.fontSize.xl,
+							'--line-height': 1.25,
+							'--margin-block': spacing.xs,
+							'--font-weight': 650,
+							'--font-variant-numeric': 'tabular-nums',
+						})}
 					>
 						{money(total)}
 					</div>
-					<div css={secondary}>
+					<div {...css(secondary)}>
 						{invoiced
 							? `${period.invoice.receipt} · Issued ${period.invoice.issued}`
 							: 'In progress · Not invoiced'}
 					</div>
 				</div>
-				<div css={{ display: 'grid', gap: spacing.sm }}>
-					<div css={row}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+					<div {...css(row)}>
 						<span>Billable usage</span>
 						<span>{money(period.usageApiUsd)}</span>
 					</div>
-					<div css={row}>
+					<div {...css(row)}>
 						<span>
-							<span aria-hidden="true" css={{ color: adjustmentInk }}>
+							<span aria-hidden="true" {...css({ '--color': adjustmentInk })}>
 								●{' '}
 							</span>
 							{adjustmentLabel}
@@ -284,7 +281,7 @@ function BillSummary({ period }: { period: BillPeriod }) {
 						</strong>
 					</div>
 				</div>
-				<p css={secondary}>
+				<p {...css(secondary)}>
 					{invoiced
 						? 'The inner ring shows the net adjustment. Cloudflare’s API omits invoice line items, so this includes the $5 Workers Paid fee plus any credits, unbilled beta items or rounding.'
 						: 'The inner ring shows the $5 monthly fee added to usage. The final invoice may include credits or other adjustments.'}
@@ -299,12 +296,15 @@ function BillLines({ period }: { period: BillPeriod }) {
 		<TableScroller>
 			<Table
 				aria-label="Cloudflare billable line items"
-				css={{ minWidth: '42rem', '& td, & th': { paddingBlock: spacing.sm } }}
+				{...css({
+					'--min-width': '42rem',
+					'--{&_td,&_th}_padding-block': spacing.sm,
+				})}
 			>
 				<thead>
 					<tr>
 						<th scope="col">Billable line item</th>
-						<th scope="col" css={tableNumericCellCss}>
+						<th scope="col" {...css(tableNumericCellCss)}>
 							Usage cost
 						</th>
 						<th scope="col">Architecture areas</th>
@@ -318,24 +318,29 @@ function BillLines({ period }: { period: BillPeriod }) {
 							<tr key={line.lineItem}>
 								<th
 									scope="row"
-									css={{
-										width: '32%',
-										fontWeight: typography.fontWeight.medium,
-									}}
+									{...css({
+										'--width': '32%',
+										'--font-weight': typography.fontWeight.medium,
+									})}
 								>
 									{line.lineItem}
 								</th>
-								<td css={tableNumericCellCss}>{precise.format(line.usd)}</td>
-								<td css={{ width: '30%' }}>
+								<td {...css(tableNumericCellCss)}>
+									{precise.format(line.usd)}
+								</td>
+								<td {...css({ '--width': '30%' })}>
 									{entries.length === 1 ? (
 										entries[0]?.[0]
 									) : (
 										<details>
-											<summary css={summary}>
+											<summary {...css(summary)}>
 												{entries.length} areas · estimated
 											</summary>
 											{entries.map(([area, amount]) => (
-												<div key={area} css={{ ...row, marginTop: spacing.sm }}>
+												<div
+													key={area}
+													{...css(row, { '--margin-top': spacing.sm })}
+												>
 													<span>{area}</span>
 													<span>{precise.format(amount)}</span>
 												</div>
@@ -351,7 +356,7 @@ function BillLines({ period }: { period: BillPeriod }) {
 				<tfoot>
 					<tr>
 						<th scope="row">Billable usage</th>
-						<td css={tableNumericCellCss}>{money(period.usageApiUsd)}</td>
+						<td {...css(tableNumericCellCss)}>{money(period.usageApiUsd)}</td>
 						<td colSpan={2}>After included amounts</td>
 					</tr>
 				</tfoot>
@@ -387,20 +392,19 @@ export function CloudflareBill({ bill }: { bill: AdminCloudflareBill }) {
 			>
 				<TabList
 					aria-label="Billing period"
-					css={{ [mq.mobile]: { width: '100%' } }}
+					{...css({ '--mobile_width': '100%' })}
 				>
 					{keys.map((key) => (
 						<Tab
 							key={key}
 							name={key}
-							css={{
-								color: colors.text,
-								[mq.mobile]: { flex: 1, paddingInline: spacing.xs },
-								'&:focus-visible': {
-									outline: `2px solid ${colors.primary}`,
-									outlineOffset: -2,
-								},
-							}}
+							{...css({
+								'--color': colors.text,
+								'--mobile_flex': 1,
+								'--mobile_padding-inline': spacing.xs,
+								'--focus-visible_outline': `2px solid ${colors.primary}`,
+								'--focus-visible_outline-offset': '-2px',
+							})}
 						>
 							{key === 'lastFull' ? 'Last invoice' : 'Current period'}
 						</Tab>
@@ -410,30 +414,38 @@ export function CloudflareBill({ bill }: { bill: AdminCloudflareBill }) {
 					<TabPanel
 						key={key}
 						name={key}
-						css={{
-							'&:focus-visible': {
-								outline: `2px solid ${colors.primary}`,
-								outlineOffset: 2,
-							},
-						}}
+						{...css({
+							'--focus-visible_outline': `2px solid ${colors.primary}`,
+							'--focus-visible_outline-offset': '2px',
+						})}
 					>
 						{key === active ? (
 							<div
-								css={{
-									display: 'grid',
-									gridTemplateColumns: 'minmax(0,1fr)',
-									gap: spacing.lg,
-								}}
+								{...css({
+									'--display': 'grid',
+									'--grid-template-columns': 'minmax(0,1fr)',
+									'--gap': spacing.lg,
+								})}
 							>
-								<h3 css={{ margin: 0, fontSize: typography.fontSize.base }}>
+								<h3
+									{...css({
+										'--margin': 0,
+										'--font-size': typography.fontSize.base,
+									})}
+								>
 									{period.label}
 								</h3>
 								<BillSummary period={period} />
 								<div>
-									<h3 css={{ fontSize: typography.fontSize.base, margin: 0 }}>
+									<h3
+										{...css({
+											'--font-size': typography.fontSize.base,
+											'--margin': 0,
+										})}
+									>
 										Billable usage by line item
 									</h3>
-									<p css={secondary}>
+									<p {...css(secondary)}>
 										Expand estimated splits to see amounts by area. Sub-cent
 										precision can cause small differences between splits and
 										totals.

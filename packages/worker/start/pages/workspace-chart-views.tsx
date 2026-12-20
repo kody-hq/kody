@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { xyChartDefaults } from '../charts/xy-chart-defaults.ts'
 import { Table } from '../components/table.tsx'
 import { tooltipRows } from '../charts/tooltip-content.ts'
@@ -14,7 +14,6 @@ import { chartColor } from '#client/charts/chart-theme.ts'
 import type { WorkspaceRunCharts } from '#universal/workspace-charts.ts'
 import { formatOnCreditsMicroUsd } from '#universal/usage-presentation.ts'
 import { SiteLink } from '../components/site-link.tsx'
-import { colors, spacing } from '#universal/styles/tokens.ts'
 
 const statusColors = {
 	Success: chartColor.emerald,
@@ -90,7 +89,7 @@ export function ExecutionHistoryChart({
 				idPrefix="workspace-execution-history"
 				ariaLabel="Daily top-level executions by outcome over the last seven UTC days"
 			/>
-			<details css={detailsCss}>
+			<details className={detailsClass}>
 				<summary>Daily values</summary>
 				<Table>
 					<thead>
@@ -208,7 +207,7 @@ export function WorkspaceRankingChart({
 					if (point) void router.navigate({ href: point.datum.href })
 				}}
 			/>
-			<details css={detailsCss}>
+			<details className={detailsClass}>
 				<summary>Values and details</summary>
 				<ul>
 					{rows.map((row) => (
@@ -225,18 +224,16 @@ export function WorkspaceRankingChart({
 	)
 }
 
-const detailsCss = {
-	fontSize: '0.75rem',
-	color: colors.textMuted,
-	marginTop: spacing.sm,
-	'& summary': { cursor: 'pointer' },
-	'& table': {
-		width: '100%',
-		textAlign: 'left' as const,
-		marginTop: spacing.sm,
-	},
-	'& th, & td': { padding: spacing.xs },
-}
+const [detailsClass] = css.compose({
+	'--font-size': '0.75rem',
+	'--color': 'var(--color_text-muted)',
+	'--margin-top': 'var(--space_sm)',
+	'--{&_summary}_cursor': 'pointer',
+	'--{&_table}_width': '100%',
+	'--{&_table}_text-align': 'left',
+	'--{&_table}_margin-top': 'var(--space_sm)',
+	'--{&_th,&_td}_padding': 'var(--space_xs)',
+})()
 
 function countTicks(max: number) {
 	const step = Math.max(1, Math.ceil(max / 4))

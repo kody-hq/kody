@@ -1,11 +1,11 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import {
 	proCreditRatesSummary,
 	customerCpuDescription,
 } from '#universal/credits.ts'
 import { stackCss } from '../components/layout.tsx'
 import { Button } from '../components/button.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { SiteLink } from '../components/site-link.tsx'
 import { revealRef } from '../components/reveal.ts'
 import { useShellData } from '../routes/__root.tsx'
@@ -28,13 +28,13 @@ import { docHref } from '#universal/docs-nav.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import {
 	colors,
+	layoutMaxWidths,
 	radius,
-	typography,
 	spacing,
+	typography,
 } from '#universal/styles/tokens.ts'
 import {
 	getSurfaceCardCss,
-	layoutMaxWidths,
 	pageHeadCss,
 	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
@@ -154,9 +154,9 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 	const { session } = useShellData()
 	const signedOutCta = publicSignupPrimaryCta()
 	return (
-		<section css={pricingCss}>
-			<header css={pageHeadCss}>
-				<h1 data-rise css={{ '--rise': '0' }}>
+		<section {...css(pricingCss)}>
+			<header {...css(pageHeadCss)}>
+				<h1 data-rise style={{ '--rise': '0' } as React.CSSProperties}>
 					Start free.
 					<br />
 					Pay when Kody <em>earns it</em>.
@@ -168,17 +168,17 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 				</p>
 			</header>
 
-			<div css={plansCss}>
+			<div {...css(plansCss)}>
 				<section
 					aria-labelledby="plan-free"
-					css={planPanelCss}
+					{...css(planPanelCss)}
 					ref={revealRef()}
 				>
-					<h2 id="plan-free" css={planTitleCss}>
+					<h2 id="plan-free" className={planTitleClass}>
 						Free
 					</h2>
-					<p css={planPriceCss}>$0</p>
-					<p css={planCopyCss}>
+					<p {...css(planPriceCss)}>$0</p>
+					<p className={planCopyClass}>
 						The whole {factoryGuideLink()}. 5 jobs, no faster than every 15
 						minutes.
 					</p>
@@ -187,7 +187,7 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 							href="/account"
 							variant="primary"
 							size="lg"
-							css={planPillButtonCss}
+							{...planPillButtonProps}
 						>
 							Open your account
 						</Button>
@@ -196,7 +196,7 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 							href={signedOutCta.href}
 							variant="primary"
 							size="lg"
-							css={planPillButtonCss}
+							{...planPillButtonProps}
 						>
 							{signedOutCta.label}
 						</Button>
@@ -205,17 +205,17 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 
 				<section
 					aria-labelledby="plan-pro"
-					css={featuredPlanPanelCss}
+					{...featuredPlanPanelProps}
 					ref={revealRef(90)}
 				>
-					<h2 id="plan-pro" css={planTitleCss}>
+					<h2 id="plan-pro" className={planTitleClass}>
 						Pro
 					</h2>
-					<p css={featuredPlanPriceCss}>
-						$12<small css={planPriceUnitCss}>/month</small>
+					<p {...featuredPlanPriceProps}>
+						$12<small {...css(planPriceUnitCss)}>/month</small>
 					</p>
-					<p css={planPriceNoteCss}>or $120/year</p>
-					<p css={planCopyCss}>
+					<p {...css(planPriceNoteCss)}>or $120/year</p>
+					<p className={planCopyClass}>
 						Same {factoryGuideLink()}. More room for jobs, workflows, and daily
 						volume. Create organizations and invite team members.
 					</p>
@@ -227,17 +227,17 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 				</section>
 			</div>
 
-			<section aria-labelledby="limits-title" css={limitsCss}>
-				<h2 id="limits-title" css={limitsTitleCss}>
+			<section aria-labelledby="limits-title" {...limitsProps}>
+				<h2 id="limits-title" {...css(limitsTitleCss)}>
 					Here&rsquo;s what you get
 				</h2>
-				<div css={limitsScrollCss}>
+				<div {...css(limitsScrollCss)}>
 					{/* oxlint-disable-next-line kody-custom/no-raw-table -- the pricing comparison has its own marketing typography and column widths. */}
-					<table css={limitsTableCss}>
+					<table className={limitsTableClass}>
 						<thead>
 							<tr>
 								<th scope="col">
-									<span css={visuallyHiddenCss}>Resource</span>
+									<span {...css(visuallyHiddenCss)}>Resource</span>
 								</th>
 								{pricingLimitColumns.map((column) => (
 									<th scope="col" key={column.id}>
@@ -278,27 +278,27 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 						</tbody>
 					</table>
 				</div>
-				<h3 id="credits-title" css={creditsTitleCss}>
+				<h3 id="credits-title" {...css(creditsTitleCss)}>
 					Prepaid credits
 				</h3>
-				<p css={limitsFootnoteCss} data-credits-story>
+				<p className={limitsFootnoteClass} data-credits-story>
 					{proCreditRatesSummary} Free stops at its execute caps and other hard
 					limits (fetches, job runs, email, and storage).
 				</p>
-				<p css={limitsFootnoteCss}>{customerCpuDescription}</p>
-				<p css={limitsFootnoteCss} data-credits-small-print>
+				<p className={limitsFootnoteClass}>{customerCpuDescription}</p>
+				<p className={limitsFootnoteClass} data-credits-small-print>
 					The &ldquo;Pro + credits&rdquo; column shows daily and weekly caps (up
 					to {creditsUnlockMultiplier}× the Pro include). When credits run out,
 					usage past the include stops. No overage invoices.
 				</p>
-				<p css={limitsFootnoteCss} data-credits-seats>
+				<p className={limitsFootnoteClass} data-credits-seats>
 					In an organization, daily and weekly limits are one shared pool for
 					everyone. Each paid seat adds to the pool. Credits come from one
 					organization wallet.
 				</p>
 			</section>
 
-			<p css={limitsCtaCss}>
+			<p {...css(limitsCtaCss)}>
 				{isSignedIn ? (
 					<Button href="/account" variant="primary" size="lg">
 						Open your account
@@ -337,7 +337,7 @@ function renderPaidPlanCta(
 				href={signedInBillingHref}
 				variant="secondary"
 				size="lg"
-				css={planGhostButtonCss}
+				{...planGhostButtonProps}
 			>
 				Upgrade in billing
 			</Button>
@@ -348,7 +348,7 @@ function renderPaidPlanCta(
 			href={signedOutCta.href}
 			variant="secondary"
 			size="lg"
-			css={planGhostButtonCss}
+			{...planGhostButtonProps}
 		>
 			{signedOutCta.label}
 		</Button>
@@ -374,7 +374,7 @@ function renderLimitCell(row: LimitRow, column: PricingLimitColumn) {
 	return (
 		<td key={column.id}>
 			{cell.muted ? (
-				<span css={{ color: colors.textMuted }}>{text}</span>
+				<span {...css({ '--color': colors.textMuted })}>{text}</span>
 			) : (
 				text
 			)}
@@ -394,237 +394,193 @@ function formatLimitBytes(value: number): string {
 	return `${size.format(value / kibibyte)}\u00A0KiB`
 }
 
-const pricingCss: CSSObject = {
-	maxWidth: layoutMaxWidths.extended,
-	marginInline: 'auto',
-	padding: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
+const pricingCss: TokenamiProperties = {
+	'--max-width': layoutMaxWidths.extended,
+	'--margin-inline': 'auto',
+	'--padding': `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 }
 
 /* The prototype's two-up measure; one column once the cards would squeeze. */
-const plansCss: CSSObject = {
-	width: 'min(100%, 44rem)',
-	margin: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) auto 0`,
-	display: 'grid',
-	gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-	gap: spacing.md,
-	'@media (max-width: 680px)': {
-		gridTemplateColumns: '1fr',
-	},
+const plansCss: TokenamiProperties = {
+	'--width': 'min(100%, 44rem)',
+	'--margin': `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) auto 0`,
+	'--display': 'grid',
+	'--grid-template-columns': 'repeat(2, minmax(0, 1fr))',
+	'--gap': spacing.md,
+	'--max-680_grid-template-columns': '1fr',
 }
 
-const planPanelCss: CSSObject = {
-	...getSurfaceCardCss(),
-	display: 'flex',
-	flexDirection: 'column' as const,
-	alignItems: 'flex-start',
-	gap: spacing.md,
-	textAlign: 'left' as const,
+const planPanelCss: TokenamiProperties = css(getSurfaceCardCss(), {
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--align-items': 'flex-start',
+	'--gap': spacing.md,
+	'--text-align': 'left',
+
 	/* Prototype `.plan` sits one step above the base card radius. */
-	borderRadius: `calc(${radius.card} + 4px)`,
-	padding: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
-	'@media (max-width: 680px)': {
-		alignItems: 'stretch',
-		textAlign: 'center' as const,
-	},
-}
+	'--border-radius': `calc(${radius.card} + 4px)`,
+	'--padding': `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
+	'--max-680_align-items': 'stretch',
+	'--max-680_text-align': 'center',
+}).style
 
 /*
  * The featured plan carries the accent; the border is the only loud thing on
  * the page.
  */
-const featuredPlanPanelCss: CSSObject = {
-	...planPanelCss,
-	borderColor: `oklch(from ${colors.primary} l c h / 0.6)`,
+const featuredPlanPanelProps = css(planPanelCss, {
+	'--border-color': `oklch(from ${colors.primary} l c h / 0.6)`,
+})
+
+const [planTitleClass] = css.compose({
+	'--margin': 0,
+	'--font-size': '1.15rem',
+	'--font-weight': 720,
+	'--letter-spacing': '-0.012em',
+})()
+
+const planPriceCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-family': typography.fontFamilyDisplay,
+	'--font-weight': 760,
+	'--font-size': 'clamp(2.1rem, 4vw, 2.6rem)',
+	'--line-height': 1,
+	'--letter-spacing': '-0.025em',
 }
 
-const planTitleCss: CSSObject = {
-	margin: 0,
-	fontSize: '1.15rem',
-	fontWeight: 720,
-	letterSpacing: '-0.012em',
+const featuredPlanPriceProps = css(planPriceCss, {
+	'--color': colors.primaryText,
+})
+
+const planPriceUnitCss: TokenamiProperties = {
+	'--font': `550 1rem/1 ${typography.fontFamilyBody}`,
+	'--color': colors.textMuted,
+	'--letter-spacing': '0',
+	'--margin-left': spacing.xs,
 }
 
-const planPriceCss: CSSObject = {
-	margin: 0,
-	fontFamily: typography.fontFamilyDisplay,
-	fontWeight: 760,
-	fontSize: 'clamp(2.1rem, 4vw, 2.6rem)',
-	lineHeight: 1,
-	letterSpacing: '-0.025em',
+const planPriceNoteCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--font-size': '0.92rem',
 }
 
-const featuredPlanPriceCss: CSSObject = {
-	...planPriceCss,
-	color: colors.primaryText,
+const [planCopyClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.98rem',
+	'--max-width': '34ch',
+	'--text-wrap': 'pretty',
+	'--{&_a}_color': 'var(--color_primary-text)',
+	'--{&_a}_text-decoration': 'underline',
+	'--{&_a}_text-underline-offset': '0.15em',
+	'--max-680_margin-inline': 'auto',
+})()
+
+const planButtonSizeCss: TokenamiProperties = {
+	'--margin-top': 'auto',
+	'--font-size': '0.95rem',
+	'--padding': `${spacing.md} ${spacing.lg}`,
+	'--max-width': '100%',
+	'--box-sizing': 'border-box',
+	'--max-680_margin-top': spacing.sm,
 }
 
-const planPriceUnitCss: CSSObject = {
-	font: `550 1rem/1 ${typography.fontFamilyBody}`,
-	color: colors.textMuted,
-	letterSpacing: 0,
-	marginLeft: spacing.xs,
-}
+const planPillButtonProps = css(planButtonSizeCss)
 
-const planPriceNoteCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: '0.92rem',
-}
-
-const planCopyCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: '0.98rem',
-	maxWidth: '34ch',
-	textWrap: 'pretty' as const,
-	'& a': {
-		color: colors.primaryText,
-		textDecoration: 'underline',
-		textUnderlineOffset: '0.15em',
-	},
-	'@media (max-width: 680px)': {
-		marginInline: 'auto',
-	},
-}
-
-const planButtonSizeCss: CSSObject = {
-	marginTop: 'auto',
-	fontSize: '0.95rem',
-	padding: `${spacing.md} ${spacing.lg}`,
-	maxWidth: '100%',
-	boxSizing: 'border-box' as const,
-	'@media (max-width: 680px)': {
-		marginTop: spacing.sm,
-	},
-}
-
-const planPillButtonCss: CSSObject = {
-	...planButtonSizeCss,
-}
-
-const planGhostButtonCss: CSSObject = {
-	...planButtonSizeCss,
-}
+const planGhostButtonProps = css(planButtonSizeCss)
 
 /* One honest table, no marketing checkmarks. Spec-sheet measure - narrow
    enough that the eye never loses the row between label and value. */
-const limitsCss: CSSObject = {
-	...stackCss('lg'),
-	width: 'min(100%, 44rem)',
-	margin: `clamp(calc(${spacing['2xl']} + ${spacing.sm}), 8vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) auto 0`,
+const limitsProps = css(stackCss('lg'), {
+	'--width': 'min(100%, 44rem)',
+	'--margin': `clamp(calc(${spacing['2xl']} + ${spacing.sm}), 8vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) auto 0`,
+})
+
+const limitsTitleCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-size': 'clamp(1.5rem, 2.6vw, 1.9rem)',
+	'--font-weight': 720,
+	'--letter-spacing': '-0.018em',
+	'--text-align': 'center',
 }
 
-const limitsTitleCss: CSSObject = {
-	margin: 0,
-	fontSize: 'clamp(1.5rem, 2.6vw, 1.9rem)',
-	fontWeight: 720,
-	letterSpacing: '-0.018em',
-	textAlign: 'center' as const,
+const limitsScrollCss: TokenamiProperties = { '--overflow-x': 'auto' }
+
+const limitsCtaCss: TokenamiProperties = {
+	'--margin': `${spacing.xl} 0 0`,
+	'--text-align': 'center',
 }
 
-const limitsScrollCss: CSSObject = {
-	overflowX: 'auto' as const,
+const [limitsFootnoteClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font': '450 0.88rem/1.45 var(--font_body)',
+})()
+
+const creditsTitleCss: TokenamiProperties = {
+	'--margin': `${spacing.xl} 0 0`,
+	'--font': `700 1.05rem/1.2 ${typography.fontFamilyDisplay}`,
+	'--letter-spacing': '-0.01em',
+	'--color': colors.text,
 }
 
-const limitsCtaCss: CSSObject = {
-	margin: `${spacing.xl} 0 0`,
-	textAlign: 'center' as const,
-}
-
-const limitsFootnoteCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	font: `450 0.88rem/1.45 ${typography.fontFamilyBody}`,
-}
-
-const creditsTitleCss: CSSObject = {
-	margin: `${spacing.xl} 0 0`,
-	font: `700 1.05rem/1.2 ${typography.fontFamilyDisplay}`,
-	letterSpacing: '-0.01em',
-	color: colors.text,
-}
-
-const limitsTableCss: CSSObject = {
-	width: '100%',
-	borderCollapse: 'collapse' as const,
-	fontSize: '0.98rem',
-	'& th, & td': {
-		padding: `${spacing.sm} ${spacing.md}`,
-		borderBottom: `1px solid ${colors.border}`,
-	},
+const [limitsTableClass] = css.compose({
+	'--width': '100%',
+	'--border-collapse': 'collapse',
+	'--font-size': '0.98rem',
+	'--{&_th,&_td}_padding': 'var(--space_sm) var(--space_md)',
+	'--{&_th,&_td}_border-bottom': '1px solid var(--color_border)',
 	/* Labels and values sit flush with the hairline edges; the plan columns
 	   share one width so the tiers compare down a steady axis. */
-	'& th:first-of-type, & tr[data-note] td': {
-		paddingLeft: spacing.xs,
-	},
-	'& th:last-child, & td:last-child': {
-		paddingRight: spacing.xs,
-	},
-	'& thead th:not(:first-of-type), & td': {
-		width: '7.5rem',
-	},
-	'& thead th': {
-		font: `600 0.82rem/1.2 ${typography.fontFamilyBody}`,
-		letterSpacing: '0.07em',
-		textTransform: 'uppercase' as const,
-		color: colors.textMuted,
-		textAlign: 'left' as const,
-		verticalAlign: 'bottom',
-		borderBottomColor: colors.textMuted,
-	},
+	'--{&_th:first-of-type,&_tr[data-note]_td}_padding-left': 'var(--space_xs)',
+	'--{&_th:last-child,&_td:last-child}_padding-right': 'var(--space_xs)',
+	'--{&_thead_th:not(:first-of-type),&_td}_width': '7.5rem',
+	'--{&_thead_th}_font': '600 0.82rem/1.2 var(--font_body)',
+	'--{&_thead_th}_letter-spacing': '0.07em',
+	'--{&_thead_th}_text-transform': 'uppercase',
+	'--{&_thead_th}_color': 'var(--color_text-muted)',
+	'--{&_thead_th}_text-align': 'left',
+	'--{&_thead_th}_vertical-align': 'bottom',
+	'--{&_thead_th}_border-bottom-color': 'var(--color_text-muted)',
 	/* Plan header carries its price, so the table answers "which $?" alone. */
-	'& [data-limits-plan]': {
-		display: 'block',
-		color: colors.text,
-	},
+	'--{&_[data-limits-plan]}_display': 'block',
+	'--{&_[data-limits-plan]}_color': 'var(--color_text)',
 	/* Pro columns are the featured plan - the accent follows its panel. */
-	'& thead th:nth-of-type(n + 3) [data-limits-plan]': {
-		color: colors.primaryText,
-	},
-	'& [data-limits-price]': {
-		display: 'block',
-		marginTop: '0.1rem',
-		font: `500 0.8rem/1.2 ${typography.fontFamilyBody}`,
-		letterSpacing: 0,
-		textTransform: 'none' as const,
-		color: colors.textMuted,
-	},
-	'& [data-limits-annual]': {
-		display: 'block',
-		marginTop: spacing.xs,
-		font: `500 0.72rem/1.25 ${typography.fontFamilyBody}`,
-		letterSpacing: 0,
-		textTransform: 'none' as const,
-		color: colors.textMuted,
-		whiteSpace: 'normal' as const,
-	},
+	'--{&_thead_th:nth-of-type(n+3)_[data-limits-plan]}_color':
+		'var(--color_primary-text)',
+	'--{&_[data-limits-price]}_display': 'block',
+	'--{&_[data-limits-price]}_margin-top': '0.1rem',
+	'--{&_[data-limits-price]}_font': '500 0.8rem/1.2 var(--font_body)',
+	'--{&_[data-limits-price]}_letter-spacing': '0',
+	'--{&_[data-limits-price]}_text-transform': 'none',
+	'--{&_[data-limits-price]}_color': 'var(--color_text-muted)',
+	'--{&_[data-limits-annual]}_display': 'block',
+	'--{&_[data-limits-annual]}_margin-top': 'var(--space_xs)',
+	'--{&_[data-limits-annual]}_font': '500 0.72rem/1.25 var(--font_body)',
+	'--{&_[data-limits-annual]}_letter-spacing': '0',
+	'--{&_[data-limits-annual]}_text-transform': 'none',
+	'--{&_[data-limits-annual]}_color': 'var(--color_text-muted)',
+	'--{&_[data-limits-annual]}_white-space': 'normal',
 	/* Group titles are the table's spine: display face, extra air above. */
-	'& tr[data-group] th': {
-		padding: `${spacing.xl} ${spacing.xs} ${spacing.sm}`,
-		font: `700 1.05rem/1.2 ${typography.fontFamilyDisplay}`,
-		letterSpacing: '-0.01em',
-		textTransform: 'none' as const,
-		color: colors.text,
-	},
-	'& tbody tr:first-of-type th': {
-		paddingTop: spacing.md,
-	},
-	'& tbody th': {
-		fontWeight: 450,
-		color: colors.text,
-		textAlign: 'left' as const,
-	},
-	'& tr[data-note] td': {
-		padding: `${spacing.sm} ${spacing.xs} ${spacing.md}`,
-		color: colors.textMuted,
-		fontSize: '0.88rem',
-		whiteSpace: 'normal' as const,
-		borderBottom: `1px solid ${colors.border}`,
-	},
-	'& td': {
-		textAlign: 'left' as const,
-		whiteSpace: 'nowrap' as const,
-		fontVariantNumeric: 'tabular-nums',
-		color: colors.text,
-	},
-}
+	'--{&_tr[data-group]_th}_padding':
+		'var(--space_xl) var(--space_xs) var(--space_sm)',
+	'--{&_tr[data-group]_th}_font': '700 1.05rem/1.2 var(--font_display)',
+	'--{&_tr[data-group]_th}_letter-spacing': '-0.01em',
+	'--{&_tr[data-group]_th}_text-transform': 'none',
+	'--{&_tr[data-group]_th}_color': 'var(--color_text)',
+	'--{&_tbody_tr:first-of-type_th}_padding-top': 'var(--space_md)',
+	'--{&_tbody_th}_font-weight': 450,
+	'--{&_tbody_th}_color': 'var(--color_text)',
+	'--{&_tbody_th}_text-align': 'left',
+	'--{&_tr[data-note]_td}_padding':
+		'var(--space_sm) var(--space_xs) var(--space_md)',
+	'--{&_tr[data-note]_td}_color': 'var(--color_text-muted)',
+	'--{&_tr[data-note]_td}_font-size': '0.88rem',
+	'--{&_tr[data-note]_td}_white-space': 'normal',
+	'--{&_tr[data-note]_td}_border-bottom': '1px solid var(--color_border)',
+	'--{&_td}_text-align': 'left',
+	'--{&_td}_white-space': 'nowrap',
+	'--{&_td}_font-variant-numeric': 'tabular-nums',
+	'--{&_td}_color': 'var(--color_text)',
+})()

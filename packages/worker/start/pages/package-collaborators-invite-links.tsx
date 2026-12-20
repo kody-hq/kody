@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -242,13 +242,13 @@ function PackageInviteLinksContent({
 
 	function renderLink(link: ScopedInviteLinkView) {
 		return (
-			<li key={link.id} css={rowCss} data-testid="package-invite-link">
-				<span aria-hidden="true" css={iconWellCss}>
+			<li key={link.id} {...css(rowCss)} data-testid="package-invite-link">
+				<span aria-hidden="true" {...css(iconWellCss)}>
 					{renderIcon('link', { size: '1.25rem' })}
 				</span>
-				<span css={rowTextCss}>
-					<span css={rowNameCss}>{link.label} link</span>
-					<span css={rowDetailCss}>
+				<span {...css(rowTextCss)}>
+					<span {...css(rowNameCss)}>{link.label} link</span>
+					<span {...css(rowDetailCss)}>
 						<DetailParts
 							parts={[
 								`${link.useCount}${link.maxUses != null ? ` / ${link.maxUses}` : ''} uses`,
@@ -258,7 +258,7 @@ function PackageInviteLinksContent({
 						/>
 					</span>
 				</span>
-				<span css={rowActionsCss}>
+				<span {...css(rowActionsCss)}>
 					<Button
 						type="button"
 						disabled={busy !== null}
@@ -283,7 +283,7 @@ function PackageInviteLinksContent({
 		>
 			<form
 				data-testid="package-invite-link-form"
-				css={formCss}
+				{...css(formCss)}
 				onSubmit={create}
 			>
 				<Field
@@ -293,7 +293,7 @@ function PackageInviteLinksContent({
 					<Select
 						aria-label="Access for the invite link"
 						value={preset}
-						css={selectCss}
+						{...css(selectCss)}
 						onChange={(event) => {
 							const next = readPreset(event)
 							if (next) setPreset(next)
@@ -324,7 +324,7 @@ function PackageInviteLinksContent({
 						onChange={(event) => setExpiresInDays(event.currentTarget.value)}
 					/>
 				</Field>
-				<div css={accountActionsCss}>
+				<div {...css(accountActionsCss)}>
 					<Button
 						type="submit"
 						disabled={busy !== null}
@@ -340,7 +340,7 @@ function PackageInviteLinksContent({
 				<p
 					key={warning}
 					role="status"
-					css={unmappableWarningCss}
+					{...css(unmappableWarningCss)}
 					data-testid="package-invite-link-warning"
 				>
 					{warning}
@@ -349,14 +349,14 @@ function PackageInviteLinksContent({
 			{message ? (
 				<p
 					role={messageTone === 'error' ? 'alert' : 'status'}
-					css={messageTone === 'error' ? errorCss : statusCss}
+					{...css(messageTone === 'error' ? errorCss : statusCss)}
 				>
 					{message}
 				</p>
 			) : null}
 			{createdUrl ? (
-				<div css={createdCss} data-testid="package-invite-link-url">
-					<code css={createdCodeCss}>{createdUrl}</code>
+				<div {...css(createdCss)} data-testid="package-invite-link-url">
+					<code {...css(createdCodeCss)}>{createdUrl}</code>
 					<Button
 						type="button"
 						variant="primary"
@@ -368,11 +368,11 @@ function PackageInviteLinksContent({
 				</div>
 			) : null}
 			{links.length > 0 ? (
-				<ul css={listCss} data-testid="package-invite-links">
+				<ul {...css(listCss)} data-testid="package-invite-links">
 					{links.map(renderLink)}
 				</ul>
 			) : (
-				<p css={mutedCopyCss}>No active invite links.</p>
+				<p {...css(mutedCopyCss)}>No active invite links.</p>
 			)}
 		</AccountManagementPanel>
 	)
@@ -385,48 +385,40 @@ export function PackageInviteLinksPlaceholder() {
 			description="Anyone who accepts the link gets this access to the package."
 		>
 			<div
-				css={{
-					display: 'grid',
-					gap: spacing.md,
-					'& > span': {
-						height: '2.5rem',
-						borderRadius: radius.card,
-						background: colors.borderSubtle,
-					},
-				}}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.md,
+					'--{&>span}_height': '2.5rem',
+					'--{&>span}_border-radius': radius.card,
+					'--{&>span}_background': colors.borderSubtle,
+				})}
 				aria-hidden="true"
 			>
 				<span />
 				<span />
-				<span css={{ width: '45%' }} />
-				<span css={{ height: '3rem', width: '12rem' }} />
-				<span css={{ height: '5rem' }} />
+				<span {...css({ '--width': '45%' })} />
+				<span {...css({ '--height': '3rem', '--width': '12rem' })} />
+				<span {...css({ '--height': '5rem' })} />
 			</div>
 		</AccountManagementPanel>
 	)
 }
 
-const statusCss = {
-	margin: 0,
-	color: colors.text,
-}
+const statusCss = { '--margin': 0, '--color': colors.text }
 
-const errorCss = {
-	margin: 0,
-	color: colors.danger,
-}
+const errorCss = { '--margin': 0, '--color': colors.danger }
 
 const createdCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	padding: spacing.md,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.background,
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--padding': spacing.md,
+	'--border-radius': radius.card,
+	'--border': `1.5px solid ${colors.border}`,
+	'--background-color': colors.background,
 }
 
 const createdCodeCss = {
-	fontSize: typography.fontSize.sm,
-	overflowWrap: 'anywhere' as const,
-	color: colors.text,
+	'--font-size': typography.fontSize.sm,
+	'--overflow-wrap': 'anywhere',
+	'--color': colors.text,
 }

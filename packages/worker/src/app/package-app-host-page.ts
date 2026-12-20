@@ -1,29 +1,6 @@
+import { pageGutter } from '#universal/styles/tokens.ts'
 import { html, type SafeHtml } from 'remix/html-template'
 import { createHtmlResponse } from 'remix/response/html'
-import {
-	pageGutter,
-	renderButtonStylesheet,
-	renderStaticCss,
-} from '#universal/styles/style-primitives.ts'
-import { surfaceCardCss } from '#universal/styles/surface.ts'
-
-const hostPageButtonStyles = renderButtonStylesheet({
-	'.kody-host-page a[data-variant="primary"]': {
-		variant: 'primary',
-		size: 'lg',
-		mobileFullWidth: true,
-	},
-	'.kody-host-page a[data-variant="secondary"]': {
-		variant: 'secondary',
-		size: 'lg',
-		mobileFullWidth: true,
-	},
-})
-
-const hostPageCardStyles = renderStaticCss(
-	'.kody-host-page .card',
-	surfaceCardCss,
-)
 
 export type KodyHostPageAction = {
 	href: string
@@ -38,7 +15,7 @@ export type KodyHostPageAction = {
  * the open-the-app landing). These pages may be served on a package-app
  * host, so they link Kody's own stylesheet from `appBaseUrl`: the same design
  * tokens, fonts, and light/dark palette as the website, plus the shared
- * squircle button look from `renderButtonStylesheet`. No script runs here.
+ * action and card rules for standalone documents. No script runs here.
  */
 export function renderKodyHostPage(input: {
 	env: { APP_COMMIT_SHA?: string }
@@ -103,7 +80,6 @@ export function renderKodyHostPage(input: {
 							gap: var(--spacing-md);
 							padding: clamp(1.5rem, 5vw, 2.5rem);
 						}
-						${html.raw`${hostPageCardStyles}`}
 						.kody-host-page h1 {
 							margin: 0;
 							font: 700 clamp(1.6rem, 4vw, 2.1rem) / 1.15 var(--font-display);
@@ -127,7 +103,6 @@ export function renderKodyHostPage(input: {
 							border-top: 1px solid var(--color-border);
 							font-size: var(--font-size-sm);
 						}
-						${html.raw`${hostPageButtonStyles}`}
 					</style>
 				</head>
 				<body>

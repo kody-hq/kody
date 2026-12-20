@@ -1,11 +1,15 @@
-/** @jsxImportSource @emotion/react */
+import {
+	compactCorners,
+	controlCorners,
+} from '../components/control-corners.ts'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Table } from '../components/table.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { Dialog, DialogActions } from '../components/dialog.tsx'
 import { useQuery } from '@tanstack/react-query'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	type FormEvent,
 	type KeyboardEvent,
@@ -49,7 +53,6 @@ import {
 import { orgResourcePath } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 import {
-	getSquircleCss,
 	visuallyHiddenCss,
 	fieldLabelCss,
 	fieldDescriptionCss,
@@ -168,25 +171,25 @@ function EnabledPage(props: { payload: EnabledData; currentHref: string }) {
 				</AccountManagementPanel>
 			) : null}
 			{showMembersToggle ? (
-				<nav aria-label="Whose profiles" css={segmentedCss}>
+				<nav aria-label="Whose profiles" {...css(segmentedCss)}>
 					<SiteLink
 						href={base}
 						aria-current={payload.allMembers ? undefined : 'page'}
-						css={segmentCss(!payload.allMembers)}
+						{...segmentProps(!payload.allMembers)}
 					>
 						Your profiles
 					</SiteLink>
 					<SiteLink
 						href={`${base}?members=all`}
 						aria-current={payload.allMembers ? 'page' : undefined}
-						css={segmentCss(payload.allMembers)}
+						{...segmentProps(payload.allMembers)}
 					>
 						Every member (Owner)
 					</SiteLink>
 				</nav>
 			) : null}
 			{payload.allMembers ? (
-				<p css={{ margin: 0, color: colors.textMuted }}>
+				<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 					As an Owner you can see and revoke every member’s profiles here. Only
 					the person a profile acts for can edit it or add sub-profiles.
 				</p>
@@ -227,7 +230,7 @@ function EnabledPage(props: { payload: EnabledData; currentHref: string }) {
 					/>
 				)
 			) : tree.length > 0 ? (
-				<div css={layoutCss}>
+				<div {...css(layoutCss)}>
 					<AccountManagementPanel title="Hierarchy">
 						<ProfileTree
 							tree={tree}
@@ -274,9 +277,9 @@ function EmptyState(props: { allMembers: boolean; onCreate: () => void }) {
 		>
 			<div
 				data-testid="profiles-empty"
-				css={{ display: 'grid', gap: spacing.md }}
+				{...css({ '--display': 'grid', '--gap': spacing.md })}
 			>
-				<p css={{ margin: 0 }}>
+				<p {...css({ '--margin': 0 })}>
 					A profile is a scoped identity for one agent or bot you run. It starts
 					with only the grants you pick, each one a subset of what you hold, and
 					it never gains access later. Make sub-profiles under it for helpers,
@@ -284,17 +287,17 @@ function EmptyState(props: { allMembers: boolean; onCreate: () => void }) {
 					parent.
 				</p>
 				<ul
-					css={{
-						margin: 0,
-						paddingInlineStart: spacing.md,
-						color: colors.textMuted,
-					}}
+					{...css({
+						'--margin': 0,
+						'--padding-inline-start': spacing.md,
+						'--color': colors.textMuted,
+					})}
 				>
 					<li>Set an expiry. It can only move earlier.</li>
 					<li>Mint a token bound to the profile for the agent to use.</li>
 					<li>Revoke it, and every sub-profile below stops working too.</li>
 				</ul>
-				<div css={accountActionsCss}>
+				<div {...css(accountActionsCss)}>
 					<Button type="button" variant="primary" onClick={props.onCreate}>
 						Create your first profile
 					</Button>
@@ -307,27 +310,27 @@ function EmptyState(props: { allMembers: boolean; onCreate: () => void }) {
 	)
 }
 
-const statusTone: Record<ProfileStatus, CSSObject> = {
+const statusTone: Record<ProfileStatus, TokenamiProperties> = {
 	active: {
-		color: colors.primary,
-		borderColor: colors.primary,
-		backgroundColor: colors.primarySoft,
+		'--color': colors.primary,
+		'--border-color': colors.primary,
+		'--background-color': colors.primarySoft,
 	},
 	expired: {
-		color: colors.warningText,
-		borderColor: colors.warning,
-		backgroundColor: `color-mix(in srgb, ${colors.warning} 14%, transparent)`,
+		'--color': colors.warningText,
+		'--border-color': colors.warning,
+		'--background-color': `color-mix(in srgb, ${colors.warning} 14%, transparent)`,
 	},
 	revoked: {
-		color: colors.danger,
-		borderColor: colors.danger,
-		backgroundColor: `color-mix(in srgb, ${colors.danger} 12%, transparent)`,
+		'--color': colors.danger,
+		'--border-color': colors.danger,
+		'--background-color': `color-mix(in srgb, ${colors.danger} 12%, transparent)`,
 	},
 	parent_inactive: {
-		color: colors.textMuted,
-		borderColor: colors.border,
-		borderStyle: 'dashed',
-		backgroundColor: 'transparent',
+		'--color': colors.textMuted,
+		'--border-color': colors.border,
+		'--border-style': 'dashed',
+		'--background-color': 'transparent',
 	},
 }
 
@@ -335,17 +338,19 @@ function ProfileStatusBadge(props: { status: ProfileStatus }) {
 	return (
 		<span
 			data-profile-status={props.status}
-			css={{
-				display: 'inline-flex',
-				alignItems: 'center',
-				padding: `0.05rem ${spacing.sm}`,
-				borderRadius: radius.full,
-				border: '1px solid',
-				fontSize: typography.fontSize.xs,
-				fontWeight: typography.fontWeight.semibold,
-				whiteSpace: 'nowrap',
-				...statusTone[props.status],
-			}}
+			{...css(
+				{
+					'--display': 'inline-flex',
+					'--align-items': 'center',
+					'--padding': `0.05rem ${spacing.sm}`,
+					'--border-radius': radius.full,
+					'--border': '1px solid',
+					'--font-size': typography.fontSize.xs,
+					'--font-weight': typography.fontWeight.semibold,
+					'--white-space': 'nowrap',
+				},
+				statusTone[props.status],
+			)}
 		>
 			{profileStatusLabel(props.status)}
 		</span>
@@ -361,18 +366,32 @@ function StatusLegend() {
 	]
 	return (
 		<details
-			css={{ fontSize: typography.fontSize.sm, color: colors.textMuted }}
+			{...css({
+				'--font-size': typography.fontSize.sm,
+				'--color': colors.textMuted,
+			})}
 		>
-			<summary css={{ cursor: 'pointer' }}>What the statuses mean</summary>
+			<summary {...css({ '--cursor': 'pointer' })}>
+				What the statuses mean
+			</summary>
 			<dl
-				css={{ margin: `${spacing.sm} 0 0`, display: 'grid', gap: spacing.sm }}
+				{...css({
+					'--margin': `${spacing.sm} 0 0`,
+					'--display': 'grid',
+					'--gap': spacing.sm,
+				})}
 			>
 				{statuses.map((status) => (
-					<div key={status} css={{ display: 'flex', gap: spacing.sm }}>
+					<div
+						key={status}
+						{...css({ '--display': 'flex', '--gap': spacing.sm })}
+					>
 						<dt>
 							<ProfileStatusBadge status={status} />
 						</dt>
-						<dd css={{ margin: 0 }}>{profileStatusExplanation(status)}</dd>
+						<dd {...css({ '--margin': 0 })}>
+							{profileStatusExplanation(status)}
+						</dd>
 					</div>
 				))}
 			</dl>
@@ -490,10 +509,10 @@ function ProfileTree(props: {
 						setFocusedId(id)
 						props.onSelect(id)
 					}}
-					css={treeItemCss}
+					className={treeItemClass}
 				>
 					<div
-						css={rowCss(props.selectedId === id, inactive)}
+						{...css(rowCss(props.selectedId === id, inactive))}
 						data-parent-inactive={
 							node.profile.status === 'parent_inactive' ? '' : undefined
 						}
@@ -501,7 +520,7 @@ function ProfileTree(props: {
 						{hasChildren ? (
 							<span
 								aria-hidden="true"
-								css={toggleCss}
+								className={toggleClass}
 								onClick={(event) => {
 									event.stopPropagation()
 									toggle(id)
@@ -510,24 +529,24 @@ function ProfileTree(props: {
 								{open ? '▾' : '▸'}
 							</span>
 						) : (
-							<span aria-hidden="true" css={toggleCss}>
+							<span aria-hidden="true" className={toggleClass}>
 								•
 							</span>
 						)}
 						<span
-							css={{
-								fontWeight: typography.fontWeight.semibold,
-								textDecoration:
+							{...css({
+								'--font-weight': typography.fontWeight.semibold,
+								'--text-decoration':
 									node.profile.status === 'revoked' ? 'line-through' : 'none',
-								minWidth: 0,
-								overflow: 'hidden',
-								textOverflow: 'ellipsis',
-							}}
+								'--min-width': '0',
+								'--overflow': 'hidden',
+								'--text-overflow': 'ellipsis',
+							})}
 						>
 							{node.profile.name}
 						</span>
 						<ProfileStatusBadge status={node.profile.status} />
-						<span css={rowMetaCss}>
+						<span className={rowMetaClass}>
 							{props.showOwner && node.profile.actingHandle
 								? `@${node.profile.actingHandle} · `
 								: ''}
@@ -539,7 +558,7 @@ function ProfileTree(props: {
 						</span>
 					</div>
 					{hasChildren && open ? (
-						<ul role="group" css={groupCss}>
+						<ul role="group" className={groupClass}>
 							{renderNodes(node.children)}
 						</ul>
 					) : null}
@@ -554,7 +573,7 @@ function ProfileTree(props: {
 			aria-label="Agent profiles hierarchy"
 			data-testid="profiles-tree"
 			onKeyDown={onKeyDown}
-			css={treeCss}
+			{...css(treeCss)}
 		>
 			{renderNodes(props.tree)}
 		</ul>
@@ -626,21 +645,21 @@ function ProfileDetail(props: {
 		<AccountManagementPanel ariaLabel={`Profile ${profile.name}`}>
 			<div
 				data-testid="profile-detail"
-				css={{ display: 'grid', gap: spacing.md }}
+				{...css({ '--display': 'grid', '--gap': spacing.md })}
 			>
-				<div css={{ display: 'grid', gap: spacing.xs }}>
-					<nav aria-label="Parent chain" css={chainCss}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+					<nav aria-label="Parent chain" {...css(chainCss)}>
 						{profile.chain.map((link, index) => (
 							<span key={link.id}>
 								{index > 0 ? <span aria-hidden="true"> › </span> : null}
 								<span
 									aria-current={link.id === profile.id ? 'true' : undefined}
-									css={{
-										fontWeight:
+									{...css({
+										'--font-weight':
 											link.id === profile.id
 												? typography.fontWeight.semibold
 												: undefined,
-									}}
+									})}
 								>
 									{link.name}
 								</span>
@@ -648,19 +667,21 @@ function ProfileDetail(props: {
 						))}
 					</nav>
 					<div
-						css={{
-							display: 'flex',
-							gap: spacing.sm,
-							alignItems: 'center',
-							flexWrap: 'wrap',
-						}}
+						{...css({
+							'--display': 'flex',
+							'--gap': spacing.sm,
+							'--align-items': 'center',
+							'--flex-wrap': 'wrap',
+						})}
 					>
-						<h2 css={{ margin: 0, fontSize: typography.fontSize.lg }}>
+						<h2
+							{...css({ '--margin': 0, '--font-size': typography.fontSize.lg })}
+						>
 							{profile.name}
 						</h2>
 						<ProfileStatusBadge status={profile.status} />
 					</div>
-					<p css={{ margin: 0, color: colors.textMuted }}>
+					<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 						{profileStatusExplanation(profile.status)}
 					</p>
 				</div>
@@ -734,7 +755,7 @@ function ProfileDetail(props: {
 				) : editable && grantFormOpen ? (
 					<p role="status">Loading grant options…</p>
 				) : null}
-				<div css={accountActionsCss}>
+				<div {...css(accountActionsCss)}>
 					{block === null ? (
 						<Button
 							type="button"
@@ -754,7 +775,7 @@ function ProfileDetail(props: {
 					) : null}
 				</div>
 				{block && block !== 'inactive' && profile.status === 'active' ? (
-					<p css={fieldDescriptionCss}>{subProfileBlockMessage(block)}</p>
+					<p {...css(fieldDescriptionCss)}>{subProfileBlockMessage(block)}</p>
 				) : null}
 				{editable ? (
 					<ShortenExpiryForm
@@ -764,7 +785,7 @@ function ProfileDetail(props: {
 						onDone={refresh}
 					/>
 				) : profile.actingUserId !== viewer.userId ? (
-					<p css={fieldDescriptionCss}>
+					<p {...css(fieldDescriptionCss)}>
 						Owners can revoke this profile but not edit it.
 					</p>
 				) : null}
@@ -823,10 +844,13 @@ function GrantsList(props: {
 	}
 
 	return (
-		<section aria-label="Grants" css={{ display: 'grid', gap: spacing.sm }}>
-			<h3 css={subheadCss}>What it can reach</h3>
+		<section
+			aria-label="Grants"
+			{...css({ '--display': 'grid', '--gap': spacing.sm })}
+		>
+			<h3 className={subheadClass}>What it can reach</h3>
 			{props.grants.length === 0 ? (
-				<p css={{ margin: 0, color: colors.textMuted }}>
+				<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 					No grants. Requests as this profile reach only what is shared with it
 					directly, such as packages shared with the profile on their
 					Collaborators tab.
@@ -840,7 +864,7 @@ function GrantsList(props: {
 							<th scope="col">Permissions</th>
 							{removable ? (
 								<th scope="col">
-									<span css={visuallyHiddenCss}>Actions</span>
+									<span {...css(visuallyHiddenCss)}>Actions</span>
 								</th>
 							) : null}
 						</tr>
@@ -863,14 +887,14 @@ function GrantsList(props: {
 									<td>{grantResourceLabel(grant.resourceType)}</td>
 									<td>
 										<span
-											css={{
-												display: 'flex',
-												flexWrap: 'wrap',
-												gap: spacing.xs,
-											}}
+											{...css({
+												'--display': 'flex',
+												'--flex-wrap': 'wrap',
+												'--gap': spacing.xs,
+											})}
 										>
 											{grant.permissions.map((permission) => (
-												<code key={permission} css={chipCss}>
+												<code key={permission} className={chipClass}>
 													{permission}
 												</code>
 											))}
@@ -970,11 +994,11 @@ function AddProfileGrantForm(props: {
 			onSubmit={submit}
 			noValidate
 			data-testid="profile-add-grant"
-			css={{ display: 'grid', gap: spacing.sm }}
+			{...css({ '--display': 'grid', '--gap': spacing.sm })}
 		>
-			<h3 css={subheadCss}>Give access</h3>
+			<h3 className={subheadClass}>Give access</h3>
 			{props.options.length === 0 ? (
-				<p css={{ margin: 0, color: colors.textMuted }}>
+				<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 					{props.parentName
 						? `${props.parentName} holds no grants, so this sub-profile cannot get any.`
 						: 'Nothing you can grant yet.'}
@@ -1007,17 +1031,17 @@ function AddProfileGrantForm(props: {
 						</Select>
 					</Field>
 					{option ? (
-						<fieldset css={fieldsetCss}>
-							<legend css={fieldLabelCss}>Permissions</legend>
+						<fieldset className={fieldsetClass}>
+							<legend {...css(fieldLabelCss)}>Permissions</legend>
 							<span
-								css={{
-									display: 'flex',
-									flexWrap: 'wrap',
-									gap: `${spacing.xs} ${spacing.md}`,
-								}}
+								{...css({
+									'--display': 'flex',
+									'--flex-wrap': 'wrap',
+									'--gap': `${spacing.xs} ${spacing.md}`,
+								})}
 							>
 								{option.permissions.map((permission) => (
-									<label key={permission} css={checkLabelCss}>
+									<label key={permission} className={checkLabelClass}>
 										<Checkbox
 											checked={picked.has(permission)}
 											onChange={(event) =>
@@ -1037,12 +1061,12 @@ function AddProfileGrantForm(props: {
 									</label>
 								))}
 							</span>
-							<span css={fieldDescriptionCss}>
+							<span {...css(fieldDescriptionCss)}>
 								Kody refuses any permission you do not hold on that resource.
 							</span>
 						</fieldset>
 					) : null}
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						<Button
 							type="submit"
 							disabled={pending || !option}
@@ -1105,9 +1129,9 @@ function ShortenExpiryForm(props: {
 		<form
 			onSubmit={submit}
 			noValidate
-			css={{ display: 'grid', gap: spacing.sm }}
+			{...css({ '--display': 'grid', '--gap': spacing.sm })}
 		>
-			<h3 css={subheadCss}>Expiry</h3>
+			<h3 className={subheadClass}>Expiry</h3>
 			<Field
 				label="Stops working at"
 				description={
@@ -1125,7 +1149,7 @@ function ShortenExpiryForm(props: {
 					onChange={(event) => setValue(event.target.value)}
 				/>
 			</Field>
-			<div css={accountActionsCss}>
+			<div {...css(accountActionsCss)}>
 				<Button type="submit" disabled={pending} variant="secondary">
 					{pending ? 'Saving…' : 'Shorten expiry'}
 				</Button>
@@ -1178,7 +1202,7 @@ function RevokeProfileButton(props: {
 				role="alertdialog"
 				title={`Revoke ${props.profile.name}?`}
 			>
-				<p css={{ margin: 0 }}>
+				<p {...css({ '--margin': 0 })}>
 					Revoking is final and cannot be undone. Requests and tokens acting as
 					this profile stop working right away
 					{props.descendants
@@ -1280,9 +1304,9 @@ function ProfileTokens(props: {
 	return (
 		<section
 			aria-label="Profile tokens"
-			css={{ display: 'grid', gap: spacing.sm }}
+			{...css({ '--display': 'grid', '--gap': spacing.sm })}
 		>
-			<h3 css={subheadCss}>Tokens</h3>
+			<h3 className={subheadClass}>Tokens</h3>
 			{props.tokens === undefined ? (
 				props.retryTokens ? (
 					<Button onClick={props.retryTokens}>Retry loading tokens</Button>
@@ -1290,7 +1314,7 @@ function ProfileTokens(props: {
 					<p role="status">Loading tokens…</p>
 				)
 			) : props.tokens.length === 0 ? (
-				<p css={{ margin: 0, color: colors.textMuted }}>
+				<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 					No tokens act as this profile yet.
 				</p>
 			) : (
@@ -1302,13 +1326,13 @@ function ProfileTokens(props: {
 							<th scope="col">Expires</th>
 							<th scope="col">
 								<span
-									css={{
-										position: 'absolute',
-										width: 1,
-										height: 1,
-										overflow: 'hidden',
-										clip: 'rect(0 0 0 0)',
-									}}
+									{...css({
+										'--position': 'absolute',
+										'--width': '1px',
+										'--height': '1px',
+										'--overflow': 'hidden',
+										'--clip': 'rect(0 0 0 0)',
+									})}
 								>
 									Actions
 								</span>
@@ -1343,10 +1367,14 @@ function ProfileTokens(props: {
 				</Table>
 			)}
 			{secret ? (
-				<div role="status" css={secretCss} data-testid="profile-token-secret">
+				<div
+					role="status"
+					{...css(secretCss)}
+					data-testid="profile-token-secret"
+				>
 					<strong>Copy this token now. Kody will not show it again.</strong>
-					<code css={{ overflowWrap: 'anywhere' }}>{secret}</code>
-					<div css={accountActionsCss}>
+					<code {...css({ '--overflow-wrap': 'anywhere' })}>{secret}</code>
+					<div {...css(accountActionsCss)}>
 						<CopyTextButton
 							value={secret}
 							variant="secondary"
@@ -1365,7 +1393,7 @@ function ProfileTokens(props: {
 				<form
 					onSubmit={mint}
 					noValidate
-					css={{ display: 'grid', gap: spacing.sm }}
+					{...css({ '--display': 'grid', '--gap': spacing.sm })}
 				>
 					<Field label="Token name">
 						<Input
@@ -1388,10 +1416,10 @@ function ProfileTokens(props: {
 							<option value="long">Long: 14 days idle, 3 months max</option>
 						</Select>
 					</Field>
-					<fieldset css={fieldsetCss}>
-						<legend css={fieldLabelCss}>Scopes</legend>
+					<fieldset className={fieldsetClass}>
+						<legend {...css(fieldLabelCss)}>Scopes</legend>
 						{scopeChoices.map((scope) => (
-							<label key={scope} css={checkLabelCss}>
+							<label key={scope} className={checkLabelClass}>
 								<Checkbox
 									checked={scopes.has(scope)}
 									onChange={(event) =>
@@ -1407,7 +1435,7 @@ function ProfileTokens(props: {
 							</label>
 						))}
 					</fieldset>
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						<Button type="submit" disabled={pending} variant="secondary">
 							{pending ? 'Creating…' : 'Create profile token'}
 						</Button>
@@ -1534,7 +1562,7 @@ function CreateProfilePanel(props: {
 		>
 			<div
 				data-testid="profile-create"
-				css={{ display: 'grid', gap: spacing.md }}
+				{...css({ '--display': 'grid', '--gap': spacing.md })}
 			>
 				<Field
 					label="Name"
@@ -1567,32 +1595,39 @@ function CreateProfilePanel(props: {
 						onChange={(event) => setExpiry(event.target.value)}
 					/>
 				</Field>
-				<fieldset css={fieldsetCss}>
-					<legend css={fieldLabelCss}>Grants</legend>
+				<fieldset className={fieldsetClass}>
+					<legend {...css(fieldLabelCss)}>Grants</legend>
 					{props.grantOptions.length === 0 ? (
-						<p css={{ margin: 0, color: colors.textMuted }}>
+						<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 							{parent
 								? `${parent.name} holds no grants, so this sub-profile cannot hold any either.`
 								: 'Nothing to grant yet. You can still create the profile and share packages with it later.'}
 						</p>
 					) : (
 						props.grantOptions.map((option) => (
-							<div key={keyOf(option)} css={grantOptionCss}>
-								<span css={{ fontWeight: typography.fontWeight.semibold }}>
+							<div key={keyOf(option)} className={grantOptionClass}>
+								<span
+									{...css({ '--font-weight': typography.fontWeight.semibold })}
+								>
 									{option.label}{' '}
-									<span css={{ color: colors.textMuted, fontWeight: 'normal' }}>
+									<span
+										{...css({
+											'--color': colors.textMuted,
+											'--font-weight': 'normal',
+										})}
+									>
 										{grantResourceLabel(option.resourceType)}
 									</span>
 								</span>
 								<span
-									css={{
-										display: 'flex',
-										flexWrap: 'wrap',
-										gap: `${spacing.xs} ${spacing.md}`,
-									}}
+									{...css({
+										'--display': 'flex',
+										'--flex-wrap': 'wrap',
+										'--gap': `${spacing.xs} ${spacing.md}`,
+									})}
 								>
 									{option.permissions.map((permission) => (
-										<label key={permission} css={checkLabelCss}>
+										<label key={permission} className={checkLabelClass}>
 											<Checkbox
 												checked={
 													picked.get(keyOf(option))?.has(permission) ?? false
@@ -1616,7 +1651,7 @@ function CreateProfilePanel(props: {
 							</div>
 						))
 					)}
-					<span css={fieldDescriptionCss}>
+					<span {...css(fieldDescriptionCss)}>
 						{parent
 							? 'Only grants every parent still holds are offered. Kody checks again when you save.'
 							: 'Kody refuses any permission you do not hold on that resource.'}
@@ -1627,7 +1662,7 @@ function CreateProfilePanel(props: {
 						{message}
 					</AccountManagementMessage>
 				) : null}
-				<div css={accountActionsCss}>
+				<div {...css(accountActionsCss)}>
 					<Button type="submit" disabled={pending} variant="primary">
 						{pending
 							? 'Creating…'
@@ -1651,184 +1686,201 @@ function AgentHints(props: {
 }) {
 	const hints = profileAgentHints(props)
 	return (
-		<details css={hintsCss} data-testid="profiles-agent-hints">
+		<details {...css(hintsCss)} data-testid="profiles-agent-hints">
 			<summary
-				css={{ cursor: 'pointer', fontWeight: typography.fontWeight.semibold }}
+				{...css({
+					'--cursor': 'pointer',
+					'--font-weight': typography.fontWeight.semibold,
+				})}
 			>
 				Do this from an agent (MCP or CLI)
 			</summary>
-			<p css={{ margin: `${spacing.sm} 0 0`, color: colors.textMuted }}>
+			<p
+				{...css({
+					'--margin': `${spacing.sm} 0 0`,
+					'--color': colors.textMuted,
+				})}
+			>
 				Every action here is the same capability agents call. Through Kody MCP{' '}
 				<code>execute</code>:
 			</p>
-			<pre css={preCss}>{hints.mcp.join('\n')}</pre>
-			<p css={{ margin: 0, color: colors.textMuted }}>
+			<pre className={preClass}>{hints.mcp.join('\n')}</pre>
+			<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 				Or with <code>npx @kodycodes/cli</code>:
 			</p>
-			<pre css={preCss}>{hints.cli.join('\n')}</pre>
+			<pre className={preClass}>{hints.cli.join('\n')}</pre>
 		</details>
 	)
 }
 
-const layoutCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.lg,
-	gridTemplateColumns: 'repeat(auto-fit, minmax(min(22rem, 100%), 1fr))',
-	alignItems: 'start',
+const layoutCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.lg,
+	'--grid-template-columns': 'repeat(auto-fit, minmax(min(22rem, 100%), 1fr))',
+	'--align-items': 'start',
 }
 
-const segmentedCss: CSSObject = {
-	display: 'inline-flex',
-	gap: spacing.xs,
-	padding: spacing.xs,
-	border: `1px solid ${colors.border}`,
-	...getSquircleCss('sm'),
-	width: 'fit-content',
-}
+const [, segmentedCss] = css.compose({
+	includes: [controlCorners],
+	'--display': 'inline-flex',
+	'--gap': 'var(--space_xs)',
+	'--padding': 'var(--space_xs)',
+	'--border': '1px solid var(--color_border)',
+	'--width': 'fit-content',
+})()
 
-function segmentCss(active: boolean): CSSObject {
-	return {
-		padding: `${spacing.xs} ${spacing.md}`,
-		...getSquircleCss('xs'),
-		textDecoration: 'none',
-		fontSize: typography.fontSize.sm,
-		color: active ? colors.onPrimary : colors.text,
-		backgroundColor: active ? colors.primary : 'transparent',
-	}
-}
-
-const treeCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.xs,
-}
-
-const groupCss: CSSObject = {
-	listStyle: 'none',
-	margin: `${spacing.xs} 0 0 ${spacing.md}`,
-	padding: `0 0 0 ${spacing.md}`,
-	borderInlineStart: `1px solid ${colors.border}`,
-	display: 'grid',
-	gap: spacing.xs,
-}
-
-const treeItemCss: CSSObject = {
-	position: 'relative',
-	outline: 'none',
-	'ul[role="group"] > &::before': {
-		content: '""',
-		position: 'absolute',
-		insetInlineStart: '-0.9rem',
-		top: '1.05rem',
-		width: '0.8rem',
-		borderTop: `1px solid ${colors.border}`,
-	},
-	'&:focus-visible > div': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: 1,
-	},
-}
-
-function rowCss(selected: boolean, inactive: boolean): CSSObject {
-	return {
-		display: 'flex',
-		alignItems: 'center',
-		gap: spacing.sm,
-		minHeight: '2.1rem',
-		padding: `${spacing.xs} ${spacing.sm}`,
-		borderRadius: radius.md,
-		cursor: 'pointer',
-		border: `1px solid ${selected ? colors.primary : 'transparent'}`,
-		backgroundColor: selected ? colors.primarySoftest : 'transparent',
-		opacity: inactive ? 0.72 : 1,
-		'&[data-parent-inactive]': {
-			borderStyle: 'dashed',
-			borderColor: selected ? colors.primary : colors.border,
+const segment = css.compose({
+	includes: [compactCorners],
+	'--padding': 'var(--space_xs) var(--space_md)',
+	'--text-decoration': 'none',
+	'--font-size': 'var(--size_sm)',
+	variants: {
+		active: {
+			true: {
+				'--color': 'var(--color_on-primary)',
+				'--background-color': 'var(--color_primary)',
+			},
+			false: {
+				'--color': 'var(--color_text)',
+				'--background-color': 'transparent',
+			},
 		},
-		':hover': { backgroundColor: colors.primarySoftest },
+	},
+})
+
+function segmentProps(active: boolean) {
+	const [className, style] = segment({ active })
+	return { className, style }
+}
+
+const treeCss: TokenamiProperties = {
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.xs,
+}
+
+const [groupClass] = css.compose({
+	'--list-style': 'none',
+	'--margin': 'var(--space_xs) 0 0 var(--space_md)',
+	'--padding': '0 0 0 var(--space_md)',
+	'--border-inline-start': '1px solid var(--color_border)',
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+})()
+
+const [treeItemClass] = css.compose({
+	'--position': 'relative',
+	'--outline': 'none',
+	'--{ul[role="group"]>&::before}_content': '""',
+	'--{ul[role="group"]>&::before}_position': 'absolute',
+	'--{ul[role="group"]>&::before}_inset-inline-start': '-0.9rem',
+	'--{ul[role="group"]>&::before}_top': '1.05rem',
+	'--{ul[role="group"]>&::before}_width': '0.8rem',
+	'--{ul[role="group"]>&::before}_border-top': '1px solid var(--color_border)',
+	'--{&:focus-visible>div}_outline': '2px solid var(--color_primary)',
+	'--{&:focus-visible>div}_outline-offset': '1px',
+})()
+
+function rowCss(selected: boolean, inactive: boolean): TokenamiProperties {
+	return {
+		'--display': 'flex',
+		'--align-items': 'center',
+		'--gap': spacing.sm,
+		'--min-height': '2.1rem',
+		'--padding': `${spacing.xs} ${spacing.sm}`,
+		'--border-radius': radius.md,
+		'--cursor': 'pointer',
+		'--border': `1px solid ${selected ? colors.primary : 'transparent'}`,
+		'--background-color': selected ? colors.primarySoftest : 'transparent',
+		'--opacity': inactive ? 0.72 : 1,
+		'--{&[data-parent-inactive]}_border-style': 'dashed',
+		'--{&[data-parent-inactive]}_border-color': selected
+			? colors.primary
+			: colors.border,
+		'--hover_background-color': colors.primarySoftest,
 	}
 }
 
-const toggleCss: CSSObject = {
-	width: '1rem',
-	flexShrink: 0,
-	textAlign: 'center',
-	color: colors.textMuted,
+const [toggleClass] = css.compose({
+	'--width': '1rem',
+	'--flex-shrink': 0,
+	'--text-align': 'center',
+	'--color': 'var(--color_text-muted)',
+})()
+
+const [rowMetaClass] = css.compose({
+	'--margin-inline-start': 'auto',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_xs)',
+	'--white-space': 'nowrap',
+})()
+
+const chainCss: TokenamiProperties = {
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
 }
 
-const rowMetaCss: CSSObject = {
-	marginInlineStart: 'auto',
-	color: colors.textMuted,
-	fontSize: typography.fontSize.xs,
-	whiteSpace: 'nowrap',
+const [subheadClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_base)',
+})()
+
+const [chipClass] = css.compose({
+	'--font-size': 'var(--size_xs)',
+	'--padding': '0.05rem var(--space_xs)',
+	'--border-radius': 'var(--radius_sm)',
+	'--border': '1px solid var(--color_border)',
+	'--background-color': 'var(--color_background)',
+})()
+
+const [fieldsetClass] = css.compose({
+	'--border': '1px solid var(--color_border)',
+	'--border-radius': 'var(--radius_md)',
+	'--padding': 'var(--space_sm) var(--space_md)',
+	'--margin': 0,
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+})()
+
+const [grantOptionClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--padding-bottom': 'var(--space_sm)',
+	'--border-bottom': '1px solid var(--color_border-subtle)',
+})()
+
+const [checkLabelClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_xs)',
+	'--font-size': 'var(--size_sm)',
+})()
+
+const secretCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--padding': spacing.md,
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.warning}`,
+	'--background-color': `color-mix(in srgb, ${colors.warning} 10%, transparent)`,
 }
 
-const chainCss: CSSObject = {
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
+const hintsCss: TokenamiProperties = {
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': radius.md,
+	'--padding': `${spacing.md} ${spacing.md}`,
+	'--display': 'grid',
+	'--gap': spacing.sm,
 }
 
-const subheadCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.base,
-}
-
-const chipCss: CSSObject = {
-	fontSize: typography.fontSize.xs,
-	padding: `0.05rem ${spacing.xs}`,
-	borderRadius: radius.sm,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.background,
-}
-
-const fieldsetCss: CSSObject = {
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	padding: `${spacing.sm} ${spacing.md}`,
-	margin: 0,
-	display: 'grid',
-	gap: spacing.sm,
-}
-
-const grantOptionCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	paddingBottom: spacing.sm,
-	borderBottom: `1px solid ${colors.borderSubtle}`,
-}
-
-const checkLabelCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	fontSize: typography.fontSize.sm,
-}
-
-const secretCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.sm,
-	padding: spacing.md,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.warning}`,
-	backgroundColor: `color-mix(in srgb, ${colors.warning} 10%, transparent)`,
-}
-
-const hintsCss: CSSObject = {
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	padding: `${spacing.md} ${spacing.md}`,
-	display: 'grid',
-	gap: spacing.sm,
-}
-
-const preCss: CSSObject = {
-	margin: 0,
-	padding: `${spacing.sm} ${spacing.md}`,
-	borderRadius: radius.sm,
-	backgroundColor: colors.background,
-	border: `1px solid ${colors.border}`,
-	overflowX: 'auto',
-	fontSize: typography.fontSize.xs,
-}
+const [preClass] = css.compose({
+	'--margin': 0,
+	'--padding': 'var(--space_sm) var(--space_md)',
+	'--border-radius': 'var(--radius_sm)',
+	'--background-color': 'var(--color_background)',
+	'--border': '1px solid var(--color_border)',
+	'--overflow-x': 'auto',
+	'--font-size': 'var(--size_xs)',
+})()

@@ -1,15 +1,12 @@
-/** @jsxImportSource @emotion/react */
-import { useState, type ReactElement, type ReactNode } from 'react'
+import { css } from '@tokenami/css'
+import {
+	useState,
+	type CSSProperties,
+	type ReactElement,
+	type ReactNode,
+} from 'react'
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip'
 import { overlayPopupCss, overlayPositionerCss } from './overlay-styles.ts'
-import {
-	colors,
-	radius,
-	shadows,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
-import { hoverMq } from '#universal/styles/style-primitives.ts'
 
 export type TooltipProps = {
 	/**
@@ -23,6 +20,7 @@ export type TooltipProps = {
 	align?: 'center' | 'start' | 'end'
 	/** Layout overrides only, such as a different edge on mobile. */
 	className?: string
+	style?: CSSProperties
 	children: ReactNode
 }
 
@@ -36,9 +34,10 @@ export function Tooltip({
 	id,
 	side = 'top',
 	align = 'center',
-	className,
 	children,
+	...props
 }: TooltipProps) {
+	const [className, style] = tooltipCss({ side, align }, props)
 	return (
 		<span
 			ref={attachTooltipDismiss}
@@ -47,73 +46,68 @@ export function Tooltip({
 			// Read through the trigger's aria-describedby, not as page text.
 			aria-hidden="true"
 			className={className}
-			css={[tooltipCss, sideCss[side], alignCss[align]]}
+			style={style}
+			data-kody-tooltip=""
 		>
 			{children}
 		</span>
 	)
 }
 
-const shownCss = { opacity: 1, visibility: 'visible' as const }
-
-const tooltipCss = {
-	position: 'absolute' as const,
-	zIndex: 2,
-	width: 'max-content',
-	maxWidth: 'min(16rem, calc(100vw - 2rem))',
-	padding: `${spacing.xs} ${spacing.sm}`,
-	boxSizing: 'border-box' as const,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	boxShadow: shadows.md,
-	color: colors.text,
-	fontSize: typography.fontSize.sm,
-	fontWeight: 400,
-	lineHeight: 1.4,
-	textAlign: 'left' as const,
-	whiteSpace: 'normal' as const,
-	pointerEvents: 'none' as const,
-	opacity: 0,
-	visibility: 'hidden' as const,
-	'&::after': {
-		content: '""',
-		position: 'absolute' as const,
-		border: '6px solid transparent',
+// The global trigger rule anchors this span without overriding a trigger's
+// own positioning. Both activation selectors exclude dismissed triggers.
+const tooltipCss = css.compose({
+	'--position': 'absolute',
+	'--z-index': 2,
+	'--width': 'max-content',
+	'--max-width': 'min(16rem, calc(100vw - 2rem))',
+	'--padding': 'var(--space_xs) var(--space_sm)',
+	'--box-sizing': 'border-box',
+	'--border-radius': 'var(--radius_md)',
+	'--border': '1px solid var(--color_border)',
+	'--background-color': 'var(--color_surface)',
+	'--box-shadow': 'var(--shadow_md)',
+	'--color': 'var(--color_text)',
+	'--font-size': 'var(--size_sm)',
+	'--font-weight': 'var(--weight_normal)',
+	'--line-height': 1.4,
+	'--text-align': 'left',
+	'--white-space': 'normal',
+	'--pointer-events': 'none',
+	'--opacity': 0,
+	'--visibility': 'hidden',
+	'--after_content': '""',
+	'--after_position': 'absolute',
+	'--after_border': '6px solid transparent',
+	'--fine-pointer_tip-hover_opacity': 1,
+	'--fine-pointer_tip-hover_visibility': 'visible',
+	'--tip-focus_opacity': 1,
+	'--tip-focus_visibility': 'visible',
+	variants: {
+		side: {
+			top: {
+				'--bottom': 'calc(100% + 0.45rem)',
+				'--after_top': '100%',
+				'--after_border-top-color': 'var(--color_surface)',
+			},
+			bottom: {
+				'--top': 'calc(100% + 0.45rem)',
+				'--after_bottom': '100%',
+				'--after_border-bottom-color': 'var(--color_surface)',
+			},
+		},
+		align: {
+			center: {
+				'--left': '50%',
+				'--transform': 'translateX(-50%)',
+				'--after_left': '50%',
+				'--after_transform': 'translateX(-50%)',
+			},
+			start: { '--left': '0px', '--after_left': '1rem' },
+			end: { '--right': '0px', '--after_right': '1rem' },
+		},
 	},
-	// A leading `*` stops Emotion from reading `:` as a pseudo of `&`.
-	[hoverMq]: { '*:hover > &': shownCss },
-	'*:focus-visible > &': shownCss,
-	'[data-tooltip-dismissed] > &': { opacity: 0, visibility: 'hidden' as const },
-	// Anchor to the trigger without outranking a trigger's own `position`.
-	// A universal `*:has()` subject breaks Chrome scroll anchoring page-wide.
-	// One key per tag: Emotion splits commas inside `:where()` and prefixes
-	// keys that start with `:`.
-	'a:where(:has(> &))': { position: 'relative' as const },
-	'button:where(:has(> &))': { position: 'relative' as const },
-	'span:where(:has(> &))': { position: 'relative' as const },
-}
-
-const sideCss = {
-	top: {
-		bottom: 'calc(100% + 0.45rem)',
-		'&::after': { top: '100%', borderTopColor: colors.surface },
-	},
-	bottom: {
-		top: 'calc(100% + 0.45rem)',
-		'&::after': { bottom: '100%', borderBottomColor: colors.surface },
-	},
-}
-
-const alignCss = {
-	center: {
-		left: '50%',
-		transform: 'translateX(-50%)',
-		'&::after': { left: '50%', transform: 'translateX(-50%)' },
-	},
-	start: { left: 0, '&::after': { left: '1rem' } },
-	end: { right: 0, '&::after': { right: '1rem' } },
-}
+})
 
 function attachTooltipDismiss(node: HTMLSpanElement | null) {
 	const trigger = node?.parentElement
@@ -167,15 +161,14 @@ export function ControlTooltip({
 				<BaseTooltip.Positioner
 					side="bottom"
 					sideOffset={6}
-					css={overlayPositionerCss}
+					{...css(overlayPositionerCss)}
 				>
 					<BaseTooltip.Popup
-						css={{
-							...overlayPopupCss,
-							padding: `${spacing.xs} ${spacing.sm}`,
-							fontSize: 12,
-							color: colors.text,
-						}}
+						{...css(overlayPopupCss, {
+							'--padding': 'var(--space_xs) var(--space_sm)',
+							'--font-size': '12px',
+							'--color': 'var(--color_text)',
+						})}
 					>
 						{children}
 					</BaseTooltip.Popup>

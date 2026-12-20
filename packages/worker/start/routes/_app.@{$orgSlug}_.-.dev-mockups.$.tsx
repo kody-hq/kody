@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { DevMockupPage } from '../pages/dev-mockups.tsx'
 import { loadDevMockups } from '#start/server/dev-mockups'

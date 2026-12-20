@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { updateOrganizationMemberCreation } from '#start/server/org-settings-mutations'
@@ -94,7 +94,7 @@ export function OrgSettingsMemberCreation({
 		>
 			{data.canManage ? (
 				<form
-					css={formCss}
+					{...css(formCss)}
 					data-testid="org-settings-member-creation"
 					onSubmit={(event) => {
 						event.preventDefault()
@@ -124,19 +124,19 @@ export function OrgSettingsMemberCreation({
 						)
 					}}
 				>
-					<fieldset css={fieldsetCss} disabled={mutation.isPending}>
-						<legend css={visuallyHiddenCss}>Member permissions</legend>
+					<fieldset {...css(fieldsetCss)} disabled={mutation.isPending}>
+						<legend {...css(visuallyHiddenCss)}>Member permissions</legend>
 						{memberCreationOptions.map((option) => (
 							<label
 								key={option.key}
-								css={checkRowCss}
+								{...css(checkRowCss)}
 								data-testid="org-settings-member-creation-option"
 								data-setting={option.key}
 							>
 								<Checkbox
 									name={option.key}
 									checked={draft[option.key]}
-									css={checkboxCss}
+									{...css(checkboxCss)}
 									onChange={(event) => {
 										const checked = event.currentTarget.checked
 										setMessage(null)
@@ -145,14 +145,16 @@ export function OrgSettingsMemberCreation({
 										)
 									}}
 								/>
-								<span css={checkTextCss}>
-									<span css={checkLabelCss}>{option.label}</span>
-									<span css={fieldDescriptionCss}>{option.description}</span>
+								<span {...css(checkTextCss)}>
+									<span {...css(checkLabelCss)}>{option.label}</span>
+									<span {...css(fieldDescriptionCss)}>
+										{option.description}
+									</span>
 								</span>
 							</label>
 						))}
 					</fieldset>
-					<p css={fieldDescriptionCss}>
+					<p {...css(fieldDescriptionCss)}>
 						To let only some people or teams create, leave a setting off and add
 						create access on{' '}
 						<TextLink href={orgGrantsPath(data.org.slug)}>Grants</TextLink>.
@@ -162,7 +164,7 @@ export function OrgSettingsMemberCreation({
 							{message.text}
 						</AccountManagementMessage>
 					) : null}
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						<Button
 							type="submit"
 							data-testid="org-settings-member-creation-save"
@@ -176,77 +178,70 @@ export function OrgSettingsMemberCreation({
 				</form>
 			) : (
 				<ul
-					css={summaryListCss}
+					{...css(summaryListCss)}
 					data-testid="org-settings-member-creation-value"
 				>
 					{memberCreationOptions.map((option) => (
-						<li key={option.key} css={mutedCopyCss}>
+						<li key={option.key} {...css(mutedCopyCss)}>
 							{option.label}: {saved[option.key] ? 'On' : 'Off'}
 						</li>
 					))}
-					<li css={mutedCopyCss}>Only an owner can change these.</li>
+					<li {...css(mutedCopyCss)}>Only an owner can change these.</li>
 				</ul>
 			)}
 		</AccountManagementPanel>
 	)
 }
 
-export const formCss = {
-	display: 'grid',
-	gap: spacing.lg,
-}
+export const formCss = { '--display': 'grid', '--gap': spacing.lg }
 
 export const fieldsetCss = {
-	border: 0,
-	margin: 0,
-	padding: 0,
-	minWidth: 0,
-	display: 'grid',
-	gap: spacing.sm,
-	'&:disabled': { opacity: 0.6 },
+	'--border': '0',
+	'--margin': 0,
+	'--padding': 0,
+	'--min-width': '0',
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--disabled_opacity': 0.6,
 }
 
 export const checkRowCss = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.sm,
-	padding: `${spacing.sm} ${spacing.md}`,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	cursor: 'pointer',
-	'&:has(input:checked)': {
-		borderColor: colors.primary,
-		backgroundColor: colors.primarySoftest,
-	},
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': spacing.sm,
+	'--padding': `${spacing.sm} ${spacing.md}`,
+	'--border-radius': radius.card,
+	'--border': `1.5px solid ${colors.border}`,
+	'--background-color': colors.surface,
+	'--cursor': 'pointer',
+	'--{&:has(input:checked)}_border-color': colors.primary,
+	'--{&:has(input:checked)}_background-color': colors.primarySoftest,
 }
 
 export const checkboxCss = {
-	marginTop: spacing.xs,
-	accentColor: colors.primary,
-	flexShrink: 0,
+	'--margin-top': spacing.xs,
+	'--accent-color': colors.primary,
+	'--flex-shrink': 0,
 }
 
 export const checkTextCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--min-width': '0',
 }
 
-export const checkLabelCss = {
-	fontWeight: 600,
-}
+export const checkLabelCss = { '--font-weight': 600 }
 
 const summaryListCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.xs,
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.xs,
 }
 
 export const mutedCopyCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
 }

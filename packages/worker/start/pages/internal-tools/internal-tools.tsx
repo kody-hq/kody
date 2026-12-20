@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { useCallback, useState, type CSSProperties } from 'react'
 import { KodyMark } from '../../components/kody-mark.tsx'
 import { SiteLink } from '../../components/site-link.tsx'

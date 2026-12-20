@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Table } from '../components/table.tsx'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import {
@@ -20,6 +20,7 @@ import {
 	type ReactNode,
 	type RefObject,
 } from 'react'
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { Plugin, TextSelection, type Command } from '@tiptap/pm/state'
 import {
 	Node,
@@ -113,7 +114,7 @@ import {
 	type ContextAction,
 } from '../components/context-menu-surface.tsx'
 import { BlockPicker, type BlockChoice } from './block-picker.tsx'
-import { getFieldControlCss } from '#universal/styles/style-primitives.ts'
+
 import { Combobox } from '../components/combobox.tsx'
 import { ControlTooltip } from '../components/control-tooltip.tsx'
 import { ModalDialog } from '../components/modal-dialog.tsx'
@@ -121,8 +122,12 @@ import {
 	WorkspacePageFind,
 	WorkspacePageFindExtension,
 } from './workspace-page-find.tsx'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-import { workspaceProse } from './workspace-prose.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
+import {
+	workspaceColumn,
+	workspaceProse,
+	workspaceText,
+} from './workspace-prose.ts'
 import { Textarea, Input } from '../components/input.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
@@ -189,19 +194,25 @@ const shortcuts: Record<string, Extract<PageBlock, { text: string }>['kind']> =
 		'> ': 'quote',
 		'```': 'code',
 	}
-const control = {
-	font: 'inherit',
-	fontSize: typography.fontSize.xs,
-	color: colors.textMuted,
-	background: 'transparent',
-	border: 0,
-	borderRadius: 4,
-	padding: `${spacing.xs} ${spacing.xs}`,
-	cursor: 'pointer',
-	'&:hover': {
-		background: `color-mix(in srgb, ${colors.text} 7%, transparent)`,
-	},
-}
+const editorControl = css.compose({
+	'--font-size': 'var(--size_xs)',
+	'--color': 'var(--color_text-muted)',
+	'--background': 'transparent',
+	'--border': '0',
+	'--border-radius': '4px',
+	'--padding': 'var(--space_xs)',
+	'--cursor': 'pointer',
+	'--hover_background': 'color-mix(in srgb, var(--color_text) 7%, transparent)',
+})
+const [controlClass, control] = editorControl()
+const [, toolbarControl] = css.compose({
+	includes: [editorControl],
+	'--min-width': '28px',
+	'--min-height': '30px',
+	'--pressed_background': 'var(--color_primary-soft)',
+	'--pressed_color': 'var(--color_primary-text)',
+})()
+
 function isolateEditorControl(event: { stopPropagation(): void }) {
 	event.stopPropagation()
 }
@@ -337,7 +348,7 @@ export function WorkspacePageEditor({
 		text?: string
 		from: number
 		to: number
-		doc: import('@tiptap/pm/model').Node
+		doc: ProseMirrorNode
 	}>()
 	const linkEditorOpen = linkDraft !== undefined
 	const pageLinkOptions = useMemo(() => {
@@ -1289,15 +1300,7 @@ export function WorkspacePageEditor({
 									type="button"
 									aria-label={item.label}
 									aria-pressed={editor.isActive(style)}
-									css={{
-										...control,
-										minWidth: 28,
-										minHeight: 30,
-										'&[aria-pressed=true]': {
-											background: colors.primarySoft,
-											color: colors.primaryText,
-										},
-									}}
+									{...css(toolbarControl)}
 									onMouseDown={(event) => event.preventDefault()}
 									onClick={() => editor.chain().focus().toggleMark(style).run()}
 								>
@@ -1313,7 +1316,7 @@ export function WorkspacePageEditor({
 										aria-label={
 											editor.isActive('link') ? 'Edit link' : 'Add link'
 										}
-										css={{ ...control, minWidth: 28, minHeight: 30 }}
+										{...css(toolbarControl)}
 										onMouseDown={(event) => event.preventDefault()}
 										onClick={openLinkEditor}
 									>
@@ -1343,7 +1346,7 @@ export function WorkspacePageEditor({
 											variant="ghost"
 											type="button"
 											aria-label={'Move selected blocks ' + label}
-											css={{ ...control, minWidth: 28, minHeight: 30 }}
+											{...css(toolbarControl)}
 											disabled={!moveSelectedBlocks(direction)(editor.state)}
 											onMouseDown={(event) => event.preventDefault()}
 											onClick={() => {
@@ -1379,7 +1382,7 @@ export function WorkspacePageEditor({
 											variant="ghost"
 											type="button"
 											aria-label="Suggest an edit"
-											css={{ ...control, minWidth: 28 }}
+											{...css(control, { '--min-width': '28px' })}
 											onMouseDown={(event) => event.preventDefault()}
 											onClick={suggestSelection}
 										>
@@ -1410,8 +1413,10 @@ export function WorkspacePageEditor({
 						/>
 					)}
 					{!embedded && headings.length > 0 && (
-						<details css={{ marginBlockEnd: spacing.md }}>
-							<summary css={{ color: colors.textMuted, cursor: 'pointer' }}>
+						<details {...css({ '--margin-block-end': spacing.md })}>
+							<summary
+								{...css({ '--color': colors.textMuted, '--cursor': 'pointer' })}
+							>
 								Outline
 							</summary>
 							<PageHeadingLinks label="Page outline" headings={headings} />
@@ -1424,10 +1429,9 @@ export function WorkspacePageEditor({
 								<div
 									ref={editLayer}
 									aria-hidden="true"
-									css={{
-										...agentEditLayerStyle,
-										marginInline: tableBreakoutMargin,
-									}}
+									{...css(agentEditLayerStyle, {
+										'--margin-inline': 'var(---table-breakout)',
+									})}
 								/>
 							)}
 						</>
@@ -1438,13 +1442,11 @@ export function WorkspacePageEditor({
 								id={embedded ? undefined : 'block-' + block.id}
 								data-page-block-id={embedded ? undefined : block.id}
 								data-kind={block.kind}
-								data-list-depth={
-									isPageListKind(block.kind) && 'listDepth' in block
-										? (block.listDepth ?? 0)
-										: undefined
-								}
+								{...pageBlockProps(
+									block.kind,
+									'listDepth' in block ? block.listDepth : undefined,
+								)}
 								hidden={hiddenBlocks.has(block.id)}
-								className="workspace-block"
 							>
 								{block.kind === 'file' ? (
 									renderFile(block.fileId, block)
@@ -1520,7 +1522,7 @@ export function WorkspacePageEditor({
 							type="button"
 							variant="ghost"
 							size="xs"
-							css={{ marginTop: spacing.sm }}
+							{...css({ '--margin-top': spacing.sm })}
 							aria-label="Add block"
 							onClick={(event) =>
 								setPicker({
@@ -1549,7 +1551,7 @@ export function WorkspacePageEditor({
 					<Button
 						variant="ghost"
 						type="button"
-						css={control}
+						{...css(control)}
 						onClick={showWordCount}
 					>
 						Word count
@@ -1558,7 +1560,7 @@ export function WorkspacePageEditor({
 						<Button
 							variant="ghost"
 							type="button"
-							css={control}
+							{...css(control)}
 							onClick={() => openFind(false)}
 						>
 							Find in page
@@ -1572,7 +1574,7 @@ export function WorkspacePageEditor({
 							onClose={() => setCount(null)}
 							width={320}
 						>
-							<h2 css={{ marginTop: 0 }}>
+							<h2 {...css({ '--margin-top': 0 })}>
 								{count.selected ? 'Selection word count' : 'Page word count'}
 							</h2>
 							<p>{count.words.toLocaleString()} words</p>
@@ -1580,7 +1582,7 @@ export function WorkspacePageEditor({
 							<Button
 								variant="ghost"
 								type="button"
-								css={control}
+								{...css(control)}
 								onClick={() => setCount(null)}
 							>
 								Done
@@ -1594,7 +1596,10 @@ export function WorkspacePageEditor({
 							onClose={() => setLinkDraft(undefined)}
 						>
 							<form
-								css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
+								{...css({
+									'--display': 'grid',
+									'--gap': `calc(${spacing.xs} * 12 / 4)`,
+								})}
 								onSubmit={(event) => {
 									event.preventDefault()
 									let href = linkDraft.href.trim()
@@ -1641,10 +1646,9 @@ export function WorkspacePageEditor({
 								}}
 							>
 								{linkDraft.text !== undefined && (
-									<label css={{ display: 'grid', gap: spacing.xs }}>
+									<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 										Link text
 										<Input
-											css={getFieldControlCss()}
 											value={linkDraft.text}
 											onChange={(event) =>
 												setLinkDraft({ ...linkDraft, text: event.target.value })
@@ -1652,12 +1656,12 @@ export function WorkspacePageEditor({
 										/>
 									</label>
 								)}
-								<label css={{ display: 'grid', gap: spacing.xs }}>
+								<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 									Link address
 									<Input
 										type="text"
 										inputMode="url"
-										css={getFieldControlCss()}
+
 										value={linkDraft.href}
 										placeholder="https://example.com"
 										onChange={(event) =>
@@ -1691,16 +1695,16 @@ export function WorkspacePageEditor({
 									/>
 								)}
 								<div
-									css={{
-										display: 'flex',
-										justifyContent: 'end',
-										gap: spacing.sm,
-									}}
+									{...css({
+										'--display': 'flex',
+										'--justify-content': 'end',
+										'--gap': spacing.sm,
+									})}
 								>
 									{isPageLink(linkDraft.href.trim()) && (
 										<Button
 											variant="ghost"
-											css={{ marginInlineEnd: 'auto' }}
+											{...css({ '--margin-inline-end': 'auto' })}
 											href={linkDraft.href.trim()}
 											reloadDocument
 											target={
@@ -1717,7 +1721,7 @@ export function WorkspacePageEditor({
 									{editor.isActive('link') && (
 										<Button
 											variant="ghost"
-											css={control}
+											{...css(control)}
 											type="button"
 											onClick={() => {
 												if (editor.state.doc === linkDraft.doc)
@@ -1742,7 +1746,7 @@ export function WorkspacePageEditor({
 									)}
 									<Button
 										variant="ghost"
-										css={control}
+										{...css(control)}
 										type="button"
 										onClick={() => setLinkDraft(undefined)}
 									>
@@ -1773,7 +1777,10 @@ export function WorkspacePageEditor({
 							}}
 						>
 							<form
-								css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
+								{...css({
+									'--display': 'grid',
+									'--gap': `calc(${spacing.xs} * 12 / 4)`,
+								})}
 								onSubmit={async (event) => {
 									event.preventDefault()
 									if (
@@ -1797,21 +1804,20 @@ export function WorkspacePageEditor({
 									}
 								}}
 							>
-								<h2 css={{ margin: 0 }}>Suggest an edit</h2>
+								<h2 {...css({ '--margin': 0 })}>Suggest an edit</h2>
 								<blockquote
-									css={{
-										margin: 0,
-										overflowWrap: 'anywhere',
-										whiteSpace: 'pre-wrap',
-										color: colors.textMuted,
-									}}
+									{...css({
+										'--margin': 0,
+										'--overflow-wrap': 'anywhere',
+										'--white-space': 'pre-wrap',
+										'--color': colors.textMuted,
+									})}
 								>
 									{suggestion.anchor.quote}
 								</blockquote>
 								<label>
 									Replacement
 									<Textarea
-										css={getFieldControlCss()}
 										value={suggestion.replacement}
 										rows={3}
 										maxLength={8000}
@@ -1827,11 +1833,11 @@ export function WorkspacePageEditor({
 								</label>
 								{suggestionError && <p role="alert">{suggestionError}</p>}
 								<div
-									css={{
-										display: 'flex',
-										gap: spacing.sm,
-										justifyContent: 'flex-end',
-									}}
+									{...css({
+										'--display': 'flex',
+										'--gap': spacing.sm,
+										'--justify-content': 'flex-end',
+									})}
 								>
 									<Button
 										type="button"
@@ -1873,8 +1879,8 @@ function WorkspacePageCanvas({
 	children: ReactNode
 }) {
 	return (
-		<div css={documentCss}>
-			<div ref={canvas} css={pageColumn}>
+		<div className={documentClass} style={documentStyle}>
+			<div ref={canvas} className={pageColumnClass}>
 				{children}
 			</div>
 		</div>
@@ -1929,7 +1935,7 @@ function PageHeadingLinks({
 					))}
 				</ul>
 			) : (
-				<p css={{ color: colors.textMuted }}>No headings yet</p>
+				<p {...css({ '--color': colors.textMuted })}>No headings yet</p>
 			)}
 		</nav>
 	)
@@ -1949,12 +1955,11 @@ function SectionToggle({ id, text }: { id: string; text: string }) {
 			aria-label={
 				(collapsed ? 'Expand ' : 'Collapse ') + (text.trim() || 'section')
 			}
-			css={{
-				...control,
-				flexShrink: 0,
-				alignSelf: 'flex-start',
-				marginTop: `calc(${spacing.xs} * 14 / 4)`,
-			}}
+			{...css(control, {
+				'--flex-shrink': 0,
+				'--align-self': 'flex-start',
+				'--margin-top': `calc(${spacing.xs} * 14 / 4)`,
+			})}
 			onClick={() => toggleSection(id)}
 		>
 			{renderIcon(collapsed ? 'chevron-right' : 'chevron-down', {
@@ -2136,11 +2141,8 @@ function WorkspaceBlockView({
 	}
 	return (
 		<NodeViewWrapper
-			className="workspace-block"
 			data-kind={kind}
-			data-list-depth={
-				isPageListKind(kind) ? (node.attrs.listDepth ?? 0) : undefined
-			}
+			{...pageBlockProps(kind, node.attrs.listDepth)}
 			hidden={hiddenBlocks.has(node.attrs.id)}
 			data-page-block-id={embedded ? undefined : node.attrs.id}
 			id={embedded ? undefined : `block-${node.attrs.id}`}
@@ -2154,7 +2156,7 @@ function WorkspaceBlockView({
 					{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- block gutter handle sized by the gutter stylesheet */}
 					<button
 						type="button"
-						css={control}
+						className={controlClass}
 						aria-label={`Insert after block ${index + 1}`}
 						onClick={(event) =>
 							openPicker({
@@ -2176,7 +2178,7 @@ function WorkspaceBlockView({
 									node.attrs.id,
 								)
 							}}
-							css={control}
+							className={controlClass}
 						>
 							<span aria-hidden="true">⠿</span>
 						</ContextMenuButton>
@@ -2631,186 +2633,171 @@ const documentExtensions = [
 	StableBlockIds,
 	WorkspacePageFindExtension,
 ]
+const [pageColumnClass] = css.compose({
+	includes: [workspaceColumn],
+	'--position': 'relative',
+})()
+
 const listCounters = Array.from(
 	{ length: maxPageListDepth + 1 },
 	(_, index) => 'page-list-' + index,
 )
-const resetListCounters = listCounters.map((name) => name + ' 0')
-const pageColumn = {
-	maxWidth: workspaceProse.width,
-	marginInline: 'auto',
-	position: 'relative',
-} as const
-const tableBreakoutMargin = 'calc((100% - 100cqi) / 2)'
-const commentMarkerWidth = 23
-const commentMarkerGutter = commentMarkerWidth + 4
-const documentCss: import('@emotion/react').CSSObject = {
-	...workspaceProse.body,
-	containerType: 'inline-size',
-	minWidth: 0,
-	'& a': {
-		color: colors.primary,
-		textDecoration: 'underline',
-		textUnderlineOffset: 3,
-	},
-	'& .block-table-actions': {
-		display: 'flex',
-		flexWrap: 'wrap',
-		gap: spacing.xs,
-	},
-	'& .workspace-table-scroll': { overflowX: 'auto', maxWidth: '100%' },
-	'& .workspace-table-scroll table': {
-		borderCollapse: 'collapse',
-		width: 'max-content',
-		minWidth: 'min(100%, 15rem)',
-	},
-	'& .workspace-table-scroll th, & .workspace-table-scroll td': {
-		position: 'relative',
-		border: `1px solid ${colors.border}`,
-		padding: `calc(${spacing.xs} * 5 / 4) calc(${spacing.xs} * 9 / 4)`,
-		minWidth: '6rem',
-		verticalAlign: 'top',
-	},
-	'& .workspace-table-scroll th': {
-		background: colors.borderSubtle,
-		textAlign: 'start',
-	},
-	'& .workspace-table-scroll p': { margin: 0 },
-	'& .workspace-table-scroll .selectedCell::after': {
-		content: '""',
-		position: 'absolute',
-		inset: 0,
-		pointerEvents: 'none',
-		background: colors.primarySoft,
-	},
-	'& .page-find-match': {
-		background: `color-mix(in srgb, ${colors.primary} 23%, transparent)`,
-	},
-	'& .page-find-current': {
-		background: `color-mix(in srgb, ${colors.primary} 48%, transparent)`,
-	},
-	'& .collaboration-carets__caret': {
-		borderLeft: '2px solid',
-		position: 'relative',
-		marginInline: '-1px',
-		'&::before': {
-			content: '""',
-			position: 'absolute',
-			inset: '0 -3px',
-		},
-	},
-	'& .collaboration-carets__selection': { opacity: 0.25 },
-	'& .workspace-block[hidden]': { display: 'none' },
-	'& .workspace-block': {
-		position: 'relative' as const,
-		...workspaceProse.block,
-	},
-	'& .workspace-block[data-kind="table"]': {
-		marginInline: tableBreakoutMargin,
-		[`@container (width > ${workspaceProse.width}px)`]: {
-			'& > .block-gutter': { insetInlineStart: -24, flexDirection: 'column' },
-		},
-		'&:has(.workspace-comment-marker)': {
-			paddingInlineEnd: commentMarkerGutter,
-		},
-		'& .workspace-comment-marker': { insetInlineEnd: 0 },
-	},
-	'& .block-row': {
-		display: 'flex',
-		alignItems: 'baseline',
-		gap: spacing.sm,
-		minWidth: 0,
-	},
-	'& .block-text': {
-		font: 'inherit',
-		color: 'inherit',
-		lineHeight: workspaceProse.body.lineHeight,
-		width: '100%',
-		minWidth: 0,
-		...workspaceProse.text,
-		whiteSpace: 'pre-wrap' as const,
-		overflowWrap: 'anywhere' as const,
-	},
-	'& [data-kind="heading"] .block-text': workspaceProse.heading,
-	'& [data-kind="quote"] .block-text': workspaceProse.quote,
-	'& [data-kind="callout"] .block-row': {
-		background: colors.primarySoft,
-		borderInlineStart: '3px solid ' + colors.primary,
-		borderRadius: 6,
-		padding: `calc(${spacing.xs} * 6 / 4) calc(${spacing.xs} * 10 / 4)`,
-	},
-	'& [data-kind="code"] .block-text': workspaceProse.code,
-	'& .block-gutter': {
-		position: 'absolute' as const,
-		insetInlineStart: -49,
-		top: 0,
-		display: 'flex',
-		gap: 1,
-		opacity: 0,
-		userSelect: 'none' as const,
-	},
-	'& [data-kind="heading"] > .block-gutter': { top: 13 },
-	'& .workspace-block:hover > .block-gutter, & .workspace-block:focus-within > .block-gutter':
-		{ opacity: 1 },
-	'& .block-gutter button': { width: 23, height: 26 },
-	counterReset: listCounters.join(' '),
-	'& .tiptap': { outline: 'none', counterReset: listCounters.join(' ') },
-	'& .workspace-block:not([data-list-depth])': {
-		counterSet: resetListCounters.join(' '),
-	},
-	...Object.fromEntries(
-		listCounters.map((counter, depth) => [
-			'& .workspace-block[data-list-depth="' + depth + '"]',
-			{
-				marginInlineStart: depth
-					? `min(${depth * 24}px, ${depth * 4}%)`
-					: undefined,
-				counterSet: resetListCounters.slice(depth).join(' '),
-				'&:is([data-kind="ordered"], [data-kind="numbered"])': {
-					counterIncrement: counter,
-					counterSet: resetListCounters.slice(depth + 1).join(' ') || 'none',
-				},
-				'& .block-number::before': { content: 'counter(' + counter + ') "."' },
-			},
-		]),
-	),
-	'& .block-bullet, & .block-number': { userSelect: 'none' as const },
-	'& input[type="checkbox"]': { accentColor: colors.primary, flexShrink: 0 },
-	'& .workspace-comment-anchor': {
-		background: '#c4922330',
-		boxShadow: 'inset 0 -1px #c4922380',
-		cursor: 'pointer',
-	},
-	'& .workspace-comment-active': {
-		background: '#c492234d',
-		boxShadow: 'inset 0 -2px #c49223b0',
-	},
-	'& .workspace-comment-marker': {
-		position: 'absolute',
-		insetInlineEnd: -commentMarkerGutter,
-		top: 3,
-		width: commentMarkerWidth,
-		height: 22,
-		display: 'grid',
-		placeItems: 'center',
-		border: `1px solid ${colors.border}`,
-		borderRadius: '5px 5px 5px 1px',
-		background: colors.surface,
-		color: '#bd8b27',
-		fontSize: 10,
-		cursor: 'pointer',
-		zIndex: 2,
-		'&:hover': { background: '#c4922330' },
-		'&:focus-visible': { outline: `2px solid ${colors.primary}` },
-	},
-	'& .ProseMirror-selectednode': {
-		outline: `1px solid ${colors.primary}`,
-		borderRadius: 4,
-	},
-	'@media (hover: none)': { '& .block-gutter': { opacity: 1 } },
-	'@media (max-width:760px)': {
-		paddingInlineStart: spacing.xl,
-		'& .block-gutter': { insetInlineStart: -30, gap: 0 },
-		'& .block-gutter button': { width: 15 },
-	},
+
+// Blocks are siblings, even for nested lists. Keep each parent counter alive
+// and restart deeper lists whenever we return to a shallower item.
+function pageBlockProps(kind: string, listDepth?: number | null) {
+	if (!isPageListKind(kind)) return { className: 'workspace-block' }
+	const depth = listDepth ?? 0
+	const numbered = kind === 'ordered' || kind === 'numbered'
+	const counter = listCounters[depth]
+	const { className, style } = css({
+		'--margin-inline-start': depth
+			? `min(${depth * 24}px, ${depth * 4}%)`
+			: undefined,
+		'--counter-set':
+			listCounters.slice(numbered ? depth + 1 : depth).join(' ') || 'none',
+		'--counter-increment': numbered ? counter : undefined,
+		'--{&_.block-number::before}_content': numbered
+			? `counter(${counter}) "."`
+			: undefined,
+	})
+	return {
+		className: `workspace-block ${className}`,
+		style,
+		'data-list-depth': depth,
+	}
 }
+
+const pageTables = css.compose({
+	'---table-breakout': 'calc((100% - 100cqi) / 2)',
+	'--{&_.block-table-actions}_display': 'flex',
+	'--{&_.block-table-actions}_flex-wrap': 'wrap',
+	'--{&_.block-table-actions}_gap': 'var(--space_xs)',
+	'--{&_.workspace-table-scroll}_overflow-x': 'auto',
+	'--{&_.workspace-table-scroll}_max-width': '100%',
+	'--{&_.workspace-table-scroll_table}_border-collapse': 'collapse',
+	'--{&_.workspace-table-scroll_table}_width': 'max-content',
+	'--{&_.workspace-table-scroll_table}_min-width': 'min(100%, 15rem)',
+	'--{&_.workspace-table-scroll_:is(th,td)}_position': 'relative',
+	'--{&_.workspace-table-scroll_:is(th,td)}_border':
+		'1px solid var(--color_border)',
+	'--{&_.workspace-table-scroll_:is(th,td)}_padding':
+		'calc(var(--space_xs) * 1.25) calc(var(--space_xs) * 2.25)',
+	'--{&_.workspace-table-scroll_:is(th,td)}_min-width': '6rem',
+	'--{&_.workspace-table-scroll_:is(th,td)}_vertical-align': 'top',
+	'--{&_.workspace-table-scroll_th}_background': 'var(--color_border-subtle)',
+	'--{&_.workspace-table-scroll_th}_text-align': 'start',
+	'--{&_.workspace-table-scroll_p}_margin': 0,
+	'--{&_.workspace-table-scroll_.selectedCell::after}_content': '""',
+	'--{&_.workspace-table-scroll_.selectedCell::after}_position': 'absolute',
+	'--{&_.workspace-table-scroll_.selectedCell::after}_inset': '0',
+	'--{&_.workspace-table-scroll_.selectedCell::after}_pointer-events': 'none',
+	'--{&_.workspace-table-scroll_.selectedCell::after}_background':
+		'var(--color_primary-soft)',
+	'--{&_.workspace-block[data-kind=table]}_margin-inline':
+		'var(---table-breakout)',
+	'--prose-wide_{&_.workspace-block[data-kind=table]>.block-gutter}_inset-inline-start':
+		'-24px',
+	'--prose-wide_{&_.workspace-block[data-kind=table]>.block-gutter}_flex-direction':
+		'column',
+})
+
+const pageCollaboration = css.compose({
+	'--caret_border-left': '2px solid',
+	'--caret_position': 'relative',
+	'--caret_margin-inline': '-1px',
+	'--caret-before_content': '""',
+	'--caret-before_position': 'absolute',
+	'--caret-before_inset': '0 -3px',
+	'--caret-selection_opacity': 0.25,
+	'--{&_.workspace-comment-anchor}_background': '#c4922330',
+	'--{&_.workspace-comment-anchor}_box-shadow': 'inset 0 -1px #c4922380',
+	'--{&_.workspace-comment-anchor}_cursor': 'pointer',
+	'--{&_.workspace-comment-anchor.workspace-comment-active}_background':
+		'#c492234d',
+	'--{&_.workspace-comment-anchor.workspace-comment-active}_box-shadow':
+		'inset 0 -2px #c49223b0',
+	'---comment-marker-width': '23px',
+	'---comment-marker-gutter': 'calc(var(---comment-marker-width) + 4px)',
+	'--{&_.workspace-comment-marker}_position': 'absolute',
+	'--{&_.workspace-comment-marker}_inset-inline-end':
+		'calc(-1 * var(---comment-marker-gutter))',
+	'--{&_.workspace-comment-marker}_top': '3px',
+	'--{&_.workspace-comment-marker}_width': 'var(---comment-marker-width)',
+	'--{&_.workspace-comment-marker}_height': '22px',
+	'--{&_.workspace-comment-marker}_display': 'grid',
+	'--{&_.workspace-comment-marker}_place-items': 'center',
+	'--{&_.workspace-comment-marker}_border': '1px solid var(--color_border)',
+	'--{&_.workspace-comment-marker}_border-radius': '5px 5px 5px 1px',
+	'--{&_.workspace-comment-marker}_background': 'var(--color_surface)',
+	'--{&_.workspace-comment-marker}_color': '#bd8b27',
+	'--{&_.workspace-comment-marker}_font': 'small-caption',
+	'--{&_.workspace-comment-marker}_font-size': '10px',
+	'--{&_.workspace-comment-marker}_cursor': 'pointer',
+	'--{&_.workspace-comment-marker}_z-index': 2,
+	'--{&_.workspace-comment-marker:hover}_background': '#c4922330',
+	'--{&_.workspace-comment-marker:focus-visible}_outline':
+		'2px solid var(--color_primary)',
+	'--{&_.workspace-block[data-kind=table]:has(.workspace-comment-marker)}_padding-inline-end':
+		'var(---comment-marker-gutter)',
+	'--{&_.workspace-block[data-kind=table]_.workspace-comment-marker}_inset-inline-end':
+		'0',
+})
+
+const pageDocument = css.compose({
+	includes: [workspaceProse, workspaceText, pageTables, pageCollaboration],
+	'--container-type': 'inline-size',
+	'--min-width': '0',
+	'--{&_a}_text-decoration': 'underline',
+	'--{&_.page-find-match}_background':
+		'color-mix(in srgb, var(--color_primary) 23%, transparent)',
+	'--{&_.page-find-current}_background':
+		'color-mix(in srgb, var(--color_primary) 48%, transparent)',
+	'--counter-reset': 'var(---page-counters)',
+	'--{&_.tiptap}_outline': 'none',
+	'--{&_.tiptap}_counter-reset': 'var(---page-counters)',
+	'--{&_.workspace-block:not([data-list-depth])}_counter-set':
+		'var(---page-counters)',
+	'--{&_.workspace-block[hidden]}_display': 'none',
+	'--{&_.workspace-block}_position': 'relative',
+	'--{&_.block-row}_display': 'flex',
+	'--{&_.block-row}_align-items': 'baseline',
+	'--{&_.block-row}_gap': 'var(--space_sm)',
+	'--{&_.block-row}_min-width': '0',
+	'--{&_.block-text}_width': '100%',
+	'--{&_.block-text}_min-width': '0',
+	'--{&_.block-text}_white-space': 'pre-wrap',
+	'--{&_.block-text}_overflow-wrap': 'anywhere',
+	'--{&_[data-kind=callout]_.block-row}_background':
+		'var(--color_primary-soft)',
+	// oxlint-disable-next-line kody-custom/no-rounded-accent-edge -- Preserve the rounded callout in authored pages across editing and reading.
+	'--{&_[data-kind=callout]_.block-row}_border-inline-start':
+		'3px solid var(--color_primary)',
+	'--{&_[data-kind=callout]_.block-row}_border-radius': '6px',
+	'--{&_[data-kind=callout]_.block-row}_padding':
+		'calc(var(--space_xs) * 1.5) calc(var(--space_xs) * 2.5)',
+	'--{&_.block-gutter}_position': 'absolute',
+	'--{&_.block-gutter}_inset-inline-start': '-49px',
+	'--{&_.block-gutter}_top': '0',
+	'--{&_.block-gutter}_display': 'flex',
+	'--{&_.block-gutter}_gap': '1px',
+	'--{&_.block-gutter}_opacity': 0,
+	'--{&_.block-gutter}_user-select': 'none',
+	'--{&_[data-kind=heading]>.block-gutter}_top': '13px',
+	'--{&_.workspace-block:is(:hover,:focus-within)>.block-gutter}_opacity': 1,
+	'--{&_.block-gutter_button}_width': '23px',
+	'--{&_.block-gutter_button}_height': '26px',
+	'--{&_:is(.block-bullet,.block-number)}_user-select': 'none',
+	'--{&_input[type=checkbox]}_accent-color': 'var(--color_primary)',
+	'--{&_input[type=checkbox]}_flex-shrink': 0,
+	'--{&_.ProseMirror-selectednode}_outline': '1px solid var(--color_primary)',
+	'--{&_.ProseMirror-selectednode}_border-radius': '4px',
+	'--no-hover_{&_.block-gutter}_opacity': 1,
+	'--max-760_padding-inline-start': 'var(--space_xl)',
+	'--max-760_{&_.block-gutter}_inset-inline-start': '-30px',
+	'--max-760_{&_.block-gutter}_gap': 0,
+	'--max-760_{&_.block-gutter_button}_width': '15px',
+})
+const [documentClass, documentStyle] = pageDocument({
+	style: { '---page-counters': listCounters.join(' ') },
+})

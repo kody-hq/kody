@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { build } from 'esbuild'
 import { resolve } from 'node:path'
+import { fixtureCss } from './design-token-css.ts'
 import AxeBuilder from '@axe-core/playwright'
 let script: string
 const root = '11111111-1111-4111-8111-111111111111',
@@ -17,7 +18,6 @@ test.beforeAll(async () => {
 		platform: 'browser',
 		format: 'iife',
 		jsx: 'automatic',
-		jsxImportSource: '@emotion/react',
 		alias: { '#universal': resolve('packages/worker/universal') },
 		define: { 'process.env.NODE_ENV': '"production"' },
 		plugins: [
@@ -48,7 +48,7 @@ test.beforeEach(async ({ page }) => {
 				? { contentType: 'application/javascript', body: script }
 				: {
 						contentType: 'text/html',
-						body: `<!doctype html><html lang="en"><head><title>Shared Launch</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{--color-text:#17191d;--color-text-muted:#555b66;--color-background:#fff;--color-surface:#f7f8fa;--color-border:#d9dce1;--color-border-subtle:#eceef1;--color-primary:#126835;--color-on-primary:#fff;--color-primary-hover:#0e5229;--color-primary-text:#126835;--color-primary-softest:#e4f2e9;--color-danger:#b42318}body{margin:0;font-family:Arial,sans-serif}button{font:inherit}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
+						body: `<!doctype html><html lang="en"><head><title>Shared Launch</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${fixtureCss()}body{margin:0;font-family:Arial,sans-serif}button{font:inherit}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
 					},
 		),
 	)

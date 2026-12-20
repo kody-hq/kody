@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { useLayoutMeasure } from '../lib/primitives.ts'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
@@ -143,13 +143,13 @@ export function VirtualCollection({
 			ref={rootRef}
 			aria-label={label}
 			data-virtual-collection
-			css={{
-				minHeight: 0,
-				minWidth: 0,
-				flex: 1,
-				height: '100%',
-				overflow: 'auto',
-			}}
+			{...css({
+				'--min-height': '0',
+				'--min-width': '0',
+				'--flex': 1,
+				'--height': '100%',
+				'--overflow': 'auto',
+			})}
 			onFocusCapture={(event) => {
 				const item = (event.target as Element).closest<HTMLElement>(
 					'[data-browser-item]',
@@ -199,11 +199,11 @@ export function VirtualCollection({
 			}}
 		>
 			<div
-				css={{
-					position: 'relative',
-					height: virtual.getTotalSize(),
-					width: '100%',
-				}}
+				{...css({
+					'--position': 'relative',
+					'--height': `${virtual.getTotalSize()}px`,
+					'--width': '100%',
+				})}
 			>
 				{virtual.getVirtualItems().flatMap((row) =>
 					Array.from(
@@ -213,15 +213,15 @@ export function VirtualCollection({
 							return (
 								<div
 									key={keys[index]}
-									css={{
-										position: 'absolute',
-										top: 0,
-										left: `calc(${(lane * 100) / columns}% + ${((grid ? 12 : 0) * lane) / columns}px)`,
-										width: `calc((100% - ${(grid ? 12 : 0) * (columns - 1)}px) / ${columns})`,
-										minWidth: 0,
-										height: rowHeight,
-										transform: `translateY(${row.start}px)`,
-									}}
+									{...css({
+										'--position': 'absolute',
+										'--top': '0',
+										'--left': `calc(${(lane * 100) / columns}% + ${((grid ? 12 : 0) * lane) / columns}px)`,
+										'--width': `calc((100% - ${(grid ? 12 : 0) * (columns - 1)}px) / ${columns})`,
+										'--min-width': '0',
+										'--height': `${rowHeight}px`,
+										'--transform': `translateY(${row.start}px)`,
+									})}
 								>
 									{renderItem(index)}
 								</div>

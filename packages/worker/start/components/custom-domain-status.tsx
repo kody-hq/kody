@@ -1,8 +1,8 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Table } from './table.tsx'
 import { Badge } from './badge.tsx'
 import { TextLink } from './text-link.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import type {
 	PackageAppCustomDomainRecordView,
 	PackageAppCustomDomainStatus,
@@ -45,12 +45,12 @@ export function CustomDomainRecords({
 }) {
 	if (!records.length) return null
 	return (
-		<div css={recordsWrapCss}>
-			<p css={recordsNoteCss}>
+		<div className={recordsWrapClass}>
+			<p className={recordsNoteClass}>
 				Add these records at your DNS provider. Set each one to{' '}
 				<strong>DNS only</strong> (proxy off, grey cloud in Cloudflare).
 			</p>
-			<Table css={recordsTableCss}>
+			<Table {...css(recordsTableCss)}>
 				<thead>
 					<tr>
 						<th scope="col">Type</th>
@@ -65,7 +65,7 @@ export function CustomDomainRecords({
 							<td>
 								<code>{record.relativeName}</code>
 								{record.name !== record.relativeName ? (
-									<span css={recordFullNameCss}>
+									<span className={recordFullNameClass}>
 										Full name: <code>{record.name}</code>
 									</span>
 								) : null}
@@ -77,7 +77,7 @@ export function CustomDomainRecords({
 					))}
 				</tbody>
 			</Table>
-			<p css={recordsNoteCss}>
+			<p className={recordsNoteClass}>
 				Names are shown without your domain. Some providers want the full name
 				instead, shown under each name.
 			</p>
@@ -104,12 +104,12 @@ function CustomDomainSummary({
 	const active = domain.status.state === 'active'
 	const checkedAt = formatCheckedAt(domain.lastCheckedAt)
 	return (
-		<li css={domainRowCss} data-testid={`custom-domain-${domain.id}`}>
-			<div css={domainHeadCss}>
+		<li className={domainRowClass} data-testid={`custom-domain-${domain.id}`}>
+			<div className={domainHeadClass}>
 				{active ? (
 					<TextLink
 						reloadDocument
-						css={hostnameCss}
+						{...css(hostnameCss)}
 						href={`https://${domain.hostname}/`}
 						target="_blank"
 						rel="noreferrer"
@@ -117,24 +117,24 @@ function CustomDomainSummary({
 						{domain.hostname}
 					</TextLink>
 				) : (
-					<span css={hostnameCss}>{domain.hostname}</span>
+					<span {...css(hostnameCss)}>{domain.hostname}</span>
 				)}
 				<CustomDomainStatusBadge status={domain.status} />
 			</div>
 			{domain.status.reason ? (
 				<p
-					css={
+					{...css(
 						domain.status.state === 'needs_attention'
 							? attentionReasonCss
-							: reasonCss
-					}
+							: reasonCss,
+					)}
 				>
 					{domain.status.reason}
 				</p>
 			) : null}
 			{active ? null : <CustomDomainRecords records={domain.records} />}
 			{checkedAt ? (
-				<p css={checkedCss}>
+				<p className={checkedClass}>
 					{active ? 'Last checked' : 'Kody last checked'} {checkedAt}
 				</p>
 			) : null}
@@ -152,19 +152,19 @@ export function PackageCustomDomainsSection({
 	if (!domains.length) return null
 	return (
 		<section
-			css={sectionCss}
+			{...css(sectionCss)}
 			data-testid="package-custom-domains"
 			aria-labelledby="package-custom-domains-heading"
 		>
-			<h3 id="package-custom-domains-heading" css={headingCss}>
+			<h3 id="package-custom-domains-heading" className={headingClass}>
 				Custom domain
 			</h3>
-			<ul css={listCss}>
+			<ul className={listClass}>
 				{domains.map((domain) => (
 					<CustomDomainSummary key={domain.id} domain={domain} />
 				))}
 			</ul>
-			<p css={checkedCss}>
+			<p className={checkedClass}>
 				Kody checks pending domains every few minutes and emails the owners when
 				one goes live.{' '}
 				{manageHref ? (
@@ -177,85 +177,85 @@ export function PackageCustomDomainsSection({
 	)
 }
 
-const sectionCss: CSSObject = { display: 'grid', gap: spacing.md }
-
-const headingCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.base,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
+const sectionCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.md,
 }
 
-const listCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.md,
+const [headingClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_base)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--color': 'var(--color_text)',
+})()
+
+const [listClass] = css.compose({
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': 'var(--space_md)',
+})()
+
+const [domainRowClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+})()
+
+const [domainHeadClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+})()
+
+const hostnameCss: TokenamiProperties = {
+	'--font-family': typography.fontFamilyMono,
+	'--color': colors.text,
+	'--overflow-wrap': 'anywhere',
 }
 
-const domainRowCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
+const reasonCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-size': typography.fontSize.sm,
+	'--color': colors.textMuted,
+	'--line-height': 1.5,
 }
 
-const domainHeadCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'center',
-	gap: spacing.sm,
-}
+const attentionReasonCss: TokenamiProperties = css(reasonCss, {
+	'--color': colors.warningText,
+}).style
 
-const hostnameCss: CSSObject = {
-	fontFamily: typography.fontFamilyMono,
-	color: colors.text,
-	overflowWrap: 'anywhere',
-}
+const [checkedClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_xs)',
+	'--color': 'var(--color_text-muted)',
+})()
 
-const reasonCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-	lineHeight: 1.5,
-}
+const [recordsWrapClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+	'--overflow-x': 'auto',
+})()
 
-const attentionReasonCss: CSSObject = {
-	...reasonCss,
-	color: colors.warningText,
-}
+const [recordsNoteClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text-muted)',
+})()
 
-const checkedCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.xs,
-	color: colors.textMuted,
-}
+const [recordFullNameClass] = css.compose({
+	'--display': 'block',
+	'--margin-top': '0.125rem',
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text-muted)',
+	'--overflow-wrap': 'anywhere',
+})()
 
-const recordsWrapCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-	overflowX: 'auto',
-}
-
-const recordsNoteCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-}
-
-const recordFullNameCss: CSSObject = {
-	display: 'block',
-	marginTop: '0.125rem',
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-	overflowWrap: 'anywhere',
-}
-
-const recordsTableCss: CSSObject = {
-	code: {
-		fontFamily: typography.fontFamilyMono,
-		color: colors.text,
-		overflowWrap: 'anywhere',
-	},
+const recordsTableCss: TokenamiProperties = {
+	'--{&_code}_font-family': typography.fontFamilyMono,
+	'--{&_code}_color': colors.text,
+	'--{&_code}_overflow-wrap': 'anywhere',
 }

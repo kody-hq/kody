@@ -1,19 +1,19 @@
-/** @jsxImportSource @emotion/react */
+import { proseCss } from './prose.ts'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from './button.tsx'
 import type { FormFlowState } from '#client/ui-actor.ts'
-import { mergeCss } from './merge-css.ts'
+
 import { SiteLink } from './site-link.tsx'
 import { TextLink } from './text-link.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import type { ReactNode } from 'react'
 import { CopyTextButton } from './copy-text-button.tsx'
 import { routes } from '#universal/routes.ts'
 
-import { colors, transitions, spacing } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	getSurfaceCardCss,
 	packageDetailPageCss,
-	proseCss,
 	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
 import type { CommunityInstallOutcome } from '../community-types.ts'
@@ -21,11 +21,11 @@ import { Textarea } from './input.tsx'
 
 export function renderMissingListing(title: string, message: string) {
 	return (
-		<article css={detailArticleCss}>
-			<SiteLink href={routes.community.href()} css={backLinkCss}>
+		<article {...css(detailArticleCss)}>
+			<SiteLink href={routes.community.href()} className={backLinkClass}>
 				← Public packages
 			</SiteLink>
-			<header css={missingHeadCss}>
+			<header className={missingHeadClass}>
 				<h1>{title}</h1>
 				<p>{message}</p>
 			</header>
@@ -52,18 +52,21 @@ export function renderInstallStrip(props: InstallStripProps) {
 	return (
 		<div
 			data-testid="community-install"
-			css={hasVisibleContent ? installStripCss : liveRegionOnlyCss}
+			{...css(hasVisibleContent ? installStripCss : liveRegionOnlyCss)}
 		>
-			<p role="status" css={visuallyHiddenCss}>
+			<p role="status" {...css(visuallyHiddenCss)}>
 				{installAnnouncement}
 			</p>
 			{props.installOutcome ? (
-				<div data-testid="community-install-next-steps" css={nextStepsCardCss}>
-					<p css={{ margin: 0 }} aria-hidden="true">
+				<div
+					data-testid="community-install-next-steps"
+					{...css(nextStepsCardCss)}
+				>
+					<p {...css({ '--margin': 0 })} aria-hidden="true">
 						{installAnnouncement}
 					</p>
 					{props.installOutcome.status === 'installed' ? (
-						<div css={buttonRowCss}>
+						<div className={buttonRowClass}>
 							<CopyTextButton
 								value={props.installOutcome.agentPrompt}
 								idleLabel="Use in agent"
@@ -75,7 +78,7 @@ export function renderInstallStrip(props: InstallStripProps) {
 				</div>
 			) : null}
 			{props.installMessage ? (
-				<p css={errorTextCss} role="alert">
+				<p {...css(errorTextCss)} role="alert">
 					{props.installMessage}
 				</p>
 			) : null}
@@ -85,13 +88,13 @@ export function renderInstallStrip(props: InstallStripProps) {
 
 function renderReadmeHeading(agentsDocsHref?: string | null) {
 	return (
-		<div css={readmeHeadingRowCss}>
+		<div className={readmeHeadingRowClass}>
 			<h2 id="readme-title">README</h2>
 			{agentsDocsHref ? (
 				<SiteLink
 					href={agentsDocsHref}
 					data-testid="community-agents-docs-link"
-					css={agentsDocsLinkCss}
+					className={agentsDocsLinkClass}
 				>
 					Agent docs
 				</SiteLink>
@@ -105,9 +108,9 @@ export function renderReadmeSection(
 	agentsDocsHref?: string | null,
 ) {
 	return (
-		<section aria-labelledby="readme-title" css={readmeSectionCss}>
+		<section aria-labelledby="readme-title" {...css(readmeSectionCss)}>
 			{renderReadmeHeading(agentsDocsHref)}
-			<div data-testid="community-readme" css={readmeProseCss}>
+			<div data-testid="community-readme" {...css(readmeProseCss)}>
 				{readme}
 			</div>
 		</section>
@@ -116,9 +119,9 @@ export function renderReadmeSection(
 
 export function renderEmptyReadme(agentsDocsHref?: string | null) {
 	return (
-		<section aria-labelledby="readme-title" css={readmeSectionCss}>
+		<section aria-labelledby="readme-title" {...css(readmeSectionCss)}>
 			{renderReadmeHeading(agentsDocsHref)}
-			<p data-testid="community-readme-empty" css={mutedTextCss}>
+			<p data-testid="community-readme-empty" {...css(mutedTextCss)}>
 				This package has no README yet.
 			</p>
 		</section>
@@ -135,7 +138,7 @@ export function renderAdminFeatureSection(props: AdminFeatureSectionProps) {
 	return (
 		<section
 			aria-labelledby="admin-feature-title"
-			css={detailSectionCss}
+			className={detailSectionClass}
 			data-testid="community-admin-feature"
 		>
 			<h2 id="admin-feature-title">Admin: onboarding</h2>
@@ -144,7 +147,7 @@ export function renderAdminFeatureSection(props: AdminFeatureSectionProps) {
 					? 'This listing is featured as an onboarding starter package. Removing it hides it from onboarding immediately.'
 					: 'Featuring offers this listing during onboarding. Featured is editorial placement, not a safety review.'}
 			</p>
-			<div css={sectionActionCss}>
+			<div {...css(sectionActionCss)}>
 				<Button
 					disabled={props.featureState.status === 'submitting'}
 					aria-busy={props.featureState.status === 'submitting'}
@@ -159,7 +162,7 @@ export function renderAdminFeatureSection(props: AdminFeatureSectionProps) {
 				</Button>
 			</div>
 			{('message' in props.featureState ? props.featureState.message : null) ? (
-				<p css={errorTextCss} role="alert">
+				<p {...css(errorTextCss)} role="alert">
 					{'message' in props.featureState ? props.featureState.message : null}
 				</p>
 			) : null}
@@ -177,11 +180,11 @@ export type ReportDisclosureProps = {
 
 export function renderReportDisclosure(props: ReportDisclosureProps) {
 	return (
-		<details id="report" css={reportDisclosureCss}>
+		<details id="report" className={reportDisclosureClass}>
 			<summary>Report this listing</summary>
 			{props.loggedIn ? (
-				<div css={reportFormCss}>
-					<label css={reportFieldCss}>
+				<div className={reportFormClass}>
+					<label className={reportFieldClass}>
 						<span>Reason</span>
 						<Textarea
 							value={props.reportReason}
@@ -210,11 +213,11 @@ export function renderReportDisclosure(props: ReportDisclosureProps) {
 						'message' in props.reportState ? props.reportState.message : null
 					) ? (
 						<p
-							css={
+							{...css(
 								props.reportState.status === 'error'
 									? errorTextCss
-									: mutedTextCss
-							}
+									: mutedTextCss,
+							)}
 							role={props.reportState.status === 'error' ? 'alert' : 'status'}
 						>
 							{'message' in props.reportState
@@ -224,7 +227,7 @@ export function renderReportDisclosure(props: ReportDisclosureProps) {
 					) : null}
 				</div>
 			) : (
-				<p css={reportLoginNoteCss}>
+				<p className={reportLoginNoteClass}>
 					<TextLink tone="prose" href="/login">
 						Log in
 					</TextLink>{' '}
@@ -242,178 +245,150 @@ export function renderReportDisclosure(props: ReportDisclosureProps) {
    blog post head's fabric. */
 export const detailArticleCss = packageDetailPageCss
 
-const backLinkCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	fontSize: '0.95rem',
-	fontWeight: 550,
-	color: colors.primaryText,
-	textDecoration: 'none',
-	'&:hover': {
-		color: colors.text,
-	},
-} satisfies CSSObject
+const [backLinkClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--font-size': '0.95rem',
+	'--font-weight': 550,
+	'--color': 'var(--color_primary-text)',
+	'--text-decoration': 'none',
+	'--hover_color': 'var(--color_text)',
+})()
 
-const missingHeadCss = {
-	marginTop: spacing.xl,
-	'& h1': {
-		margin: 0,
-		fontSize: 'clamp(1.7rem, 4vw, 2.4rem)',
-		fontWeight: 760,
-		letterSpacing: '-0.024em',
-		lineHeight: 1.05,
-	},
-	'& p': {
-		margin: `${spacing.md} 0 0`,
-		color: colors.textMuted,
-	},
-} satisfies CSSObject
+const [missingHeadClass] = css.compose({
+	'--margin-top': 'var(--space_xl)',
+	'--{&_h1}_margin': 0,
+	'--{&_h1}_font-size': 'clamp(1.7rem, 4vw, 2.4rem)',
+	'--{&_h1}_font-weight': 760,
+	'--{&_h1}_letter-spacing': '-0.024em',
+	'--{&_h1}_line-height': 1.05,
+	'--{&_p}_margin': 'var(--space_md) 0 0',
+	'--{&_p}_color': 'var(--color_text-muted)',
+})()
 
 /* Quiet sections in the `.pkg-fork` voice: display-face h2, muted lede. */
-const detailSectionCss = {
-	'& h2': {
-		margin: 0,
-		fontSize: 'clamp(1.4rem, 2.4vw, 1.65rem)',
-		fontWeight: 720,
-		letterSpacing: '-0.016em',
-	},
-	'& > p': {
-		margin: `${spacing.sm} 0 0`,
-		color: colors.textMuted,
-		fontSize: '0.98rem',
-		maxWidth: '56ch',
-		textWrap: 'balance' as const,
-	},
+const [detailSectionClass] = css.compose({
+	'--{&_h2}_margin': 0,
+	'--{&_h2}_font-size': 'clamp(1.4rem, 2.4vw, 1.65rem)',
+	'--{&_h2}_font-weight': 720,
+	'--{&_h2}_letter-spacing': '-0.016em',
+	'--{&>p}_margin': 'var(--space_sm) 0 0',
+	'--{&>p}_color': 'var(--color_text-muted)',
+	'--{&>p}_font-size': '0.98rem',
+	'--{&>p}_max-width': '56ch',
+	'--{&>p}_text-wrap': 'balance',
 	// Error lines must out-rank the muted `& > p` default above.
-	'& > p[role="alert"]': {
-		color: colors.error,
-	},
-} satisfies CSSObject
+	'--{&>p[role="alert"]}_color': 'var(--color_danger)',
+})()
 
 const sectionActionCss = {
-	marginTop: spacing.md,
-} satisfies CSSObject
+	'--margin-top': spacing.md,
+} satisfies TokenamiProperties
 
 /** Keeps the hidden status region out of the parent grid until there is content. */
-const liveRegionOnlyCss = { display: 'contents' } satisfies CSSObject
+const liveRegionOnlyCss = {
+	'--display': 'contents',
+} satisfies TokenamiProperties
 
 const installStripCss = {
-	display: 'grid',
-	gap: spacing.md,
-} satisfies CSSObject
+	'--display': 'grid',
+	'--gap': spacing.md,
+} satisfies TokenamiProperties
 
-const nextStepsCardCss = mergeCss(getSurfaceCardCss(), {
-	marginTop: '1.2rem',
-	padding: '1.1rem 1.3rem',
-	display: 'grid',
-	gap: '0.9rem',
-	'& p': {
-		fontSize: '0.95rem',
-	},
-})
+const nextStepsCardCss = css(getSurfaceCardCss(), {
+	'--margin-top': 4.8,
+	'--padding-block': 4.4,
+	'--padding-inline': 5.2,
+	'--display': 'grid',
+	'--gap': 3.6,
+	'--{&_p}_font-size': '0.95rem',
+}).style
 
-const buttonRowCss = {
-	display: 'flex',
-	gap: spacing.sm,
-	flexWrap: 'wrap' as const,
-} satisfies CSSObject
+const [buttonRowClass] = css.compose({
+	'--display': 'flex',
+	'--gap': 'var(--space_sm)',
+	'--flex-wrap': 'wrap',
+})()
 
 const errorTextCss = {
-	margin: `${spacing.md} 0 0`,
-	color: colors.error,
-	fontSize: '0.95rem',
-} satisfies CSSObject
+	'--margin': `${spacing.md} 0 0`,
+	'--color': colors.error,
+	'--font-size': '0.95rem',
+} satisfies TokenamiProperties
 
 const mutedTextCss = {
-	margin: `${spacing.md} 0 0`,
-	color: colors.textMuted,
-	fontSize: '0.95rem',
-} satisfies CSSObject
+	'--margin': `${spacing.md} 0 0`,
+	'--color': colors.textMuted,
+	'--font-size': '0.95rem',
+} satisfies TokenamiProperties
 
 /* README as real prose (no scroll box), h3 subheads per DESIGN.md. */
-const readmeSectionCss = {} satisfies CSSObject
+const readmeSectionCss = {} satisfies TokenamiProperties
 
-const readmeHeadingRowCss = {
-	display: 'flex',
-	alignItems: 'baseline',
-	justifyContent: 'space-between',
-	gap: spacing.md,
-	paddingBottom: spacing.md,
-	borderBottom: `1px solid ${colors.border}`,
-	'& > h2': {
-		margin: 0,
-		fontSize: 'clamp(1.4rem, 2.4vw, 1.65rem)',
-		fontWeight: 720,
-		letterSpacing: '-0.016em',
-	},
-} satisfies CSSObject
+const [readmeHeadingRowClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'baseline',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_md)',
+	'--padding-bottom': 'var(--space_md)',
+	'--border-bottom': '1px solid var(--color_border)',
+	'--{&>h2}_margin': 0,
+	'--{&>h2}_font-size': 'clamp(1.4rem, 2.4vw, 1.65rem)',
+	'--{&>h2}_font-weight': 720,
+	'--{&>h2}_letter-spacing': '-0.016em',
+})()
 
-const agentsDocsLinkCss = {
-	color: colors.textMuted,
-	fontSize: '0.95rem',
-	textDecorationThickness: '1.5px',
-	textUnderlineOffset: '3px',
-	flexShrink: 0,
-} satisfies CSSObject
+const [agentsDocsLinkClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.95rem',
+	'--text-decoration-thickness': '1.5px',
+	'--text-underline-offset': '3px',
+	'--flex-shrink': 0,
+})()
 
-const readmeProseCss = mergeCss(proseCss, {
-	marginTop: '1.4rem',
-	'& h3': {
-		margin: `${spacing.xl} 0 0`,
-		fontSize: '1.15rem',
-		fontWeight: 720,
-		letterSpacing: '-0.01em',
-	},
-})
+const readmeProseCss = css(proseCss, {
+	'--margin-top': 5.6,
+	'--{&_h3}_margin': `${spacing.xl} 0 0`,
+	'--{&_h3}_font-size': '1.15rem',
+	'--{&_h3}_font-weight': 720,
+	'--{&_h3}_letter-spacing': '-0.01em',
+}).style
 
 /* "Report this listing" tucked in a details disclosure. */
-const reportDisclosureCss = {
-	'& summary': {
-		cursor: 'pointer',
-		fontWeight: 600,
-		color: colors.textMuted,
-		width: 'fit-content',
-		transition: `color ${transitions.fast}`,
-	},
-	'& summary:hover': {
-		color: colors.text,
-	},
-	'&[open] summary': {
-		color: colors.text,
-	},
-	'& > :not(summary)': {
-		'@media (prefers-reduced-motion: no-preference)': {
-			transition: `opacity 200ms ${transitions.easeOut}, translate 200ms ${transitions.easeOut}`,
-		},
-		'@starting-style': {
-			opacity: 0,
-			translate: '0 4px',
-		},
-	},
-} satisfies CSSObject
+const [reportDisclosureClass] = css.compose({
+	'--{&_summary}_cursor': 'pointer',
+	'--{&_summary}_font-weight': 600,
+	'--{&_summary}_color': 'var(--color_text-muted)',
+	'--{&_summary}_width': 'fit-content',
+	'--{&_summary}_transition': 'color var(--transition_fast)',
+	'--{&_summary:hover}_color': 'var(--color_text)',
+	'--{&[open]_summary}_color': 'var(--color_text)',
+	'--motion_{&>:not(summary)}_transition':
+		'opacity 200ms var(--ease_out), translate 200ms var(--ease_out)',
+	'--starting_{&>:not(summary)}_opacity': 0,
+	'--starting_{&>:not(summary)}_translate': '0 4px',
+})()
 
-const reportFormCss = {
-	marginTop: spacing.lg,
-	maxWidth: '34rem',
-	display: 'grid',
-	gap: spacing.md,
-	justifyItems: 'start',
-} satisfies CSSObject
+const [reportFormClass] = css.compose({
+	'--margin-top': 'var(--space_lg)',
+	'--max-width': '34rem',
+	'--display': 'grid',
+	'--gap': 'var(--space_md)',
+	'--justify-items': 'start',
+})()
 
-const reportFieldCss = {
-	width: '100%',
-	display: 'grid',
-	gap: spacing.sm,
-	'& > span': {
-		fontSize: '0.92rem',
-		fontWeight: 600,
-		color: colors.text,
-	},
-} satisfies CSSObject
+const [reportFieldClass] = css.compose({
+	'--width': '100%',
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--{&>span}_font-size': '0.92rem',
+	'--{&>span}_font-weight': 600,
+	'--{&>span}_color': 'var(--color_text)',
+})()
 
-const reportLoginNoteCss = {
-	margin: `${spacing.lg} 0 0`,
-	color: colors.textMuted,
-	fontSize: '0.98rem',
-} satisfies CSSObject
+const [reportLoginNoteClass] = css.compose({
+	'--margin': 'var(--space_lg) 0 0',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.98rem',
+})()

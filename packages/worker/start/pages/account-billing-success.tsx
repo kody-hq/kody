@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { kodyDiscordInviteUrl } from '#universal/community-links.ts'
@@ -27,24 +27,24 @@ export function AccountBillingSuccessPage({
 	if (data.planTransfer) {
 		const completed = data.planTransfer.status === 'completed'
 		return (
-			<section css={pageCss}>
-				<header css={pageHeaderCss}>
-					<h1 css={pageTitleCss}>
+			<section {...pageProps}>
+				<header {...css(pageHeaderCss)}>
+					<h1 {...css(pageTitleCss)}>
 						{completed ? 'Plan moved' : 'Finishing your plan move'}
 					</h1>
-					<p css={pageDescriptionCss}>
+					<p {...css(pageDescriptionCss)}>
 						{completed
 							? 'Pro is active here. The other organization switched to Free and the unused value from its plan is now a credit on this organization. Nothing was deleted or moved between them.'
 							: 'Pro is active here. Kody is still switching the other organization to Free and crediting its unused value. This page and the billing page retry automatically.'}
 					</p>
 				</header>
-				<div css={cardCss}>
-					<div css={ctaRowCss}>
+				<div {...css(cardCss)}>
+					<div className={ctaRowClass}>
 						<Button
 							href={billingPath}
 							variant="primary"
 							size="md"
-							css={primaryCtaCss}
+							{...css(primaryCtaCss)}
 						>
 							View billing
 						</Button>
@@ -54,29 +54,29 @@ export function AccountBillingSuccessPage({
 		)
 	}
 	return (
-		<section css={pageCss}>
-			<header css={pageHeaderCss}>
-				<h1 css={pageTitleCss}>You&rsquo;re in</h1>
-				<p css={pageDescriptionCss}>
+		<section {...pageProps}>
+			<header {...css(pageHeaderCss)}>
+				<h1 {...css(pageTitleCss)}>You&rsquo;re in</h1>
+				<p {...css(pageDescriptionCss)}>
 					{data.giftTrialFirstChargeAt
 						? 'Your Pro subscription is set up.'
 						: 'Your paid plan is active. Same factory, more room for jobs, workflows, and daily volume.'}
 				</p>
 			</header>
-			<div css={cardCss}>
-				<p css={statusCss} role="status">
+			<div {...css(cardCss)}>
+				<p {...css(statusCss)} role="status">
 					{data.giftTrialFirstChargeAt
 						? giftTrialFirstChargeCopy(data.giftTrialFirstChargeAt)
 						: data.giftTrialSingleInvoicePromo
 							? giftTrialSingleInvoicePromoCopy
 							: 'Thanks for paying for the volume you actually use.'}
 				</p>
-				<div css={ctaRowCss}>
+				<div className={ctaRowClass}>
 					<Button
 						href={kodyDiscordInviteUrl}
 						variant="primary"
 						size="md"
-						css={primaryCtaCss}
+						{...css(primaryCtaCss)}
 					>
 						Join the Kody Discord
 					</Button>
@@ -85,7 +85,7 @@ export function AccountBillingSuccessPage({
 							href={onboardingPath}
 							variant="secondary"
 							size="lg"
-							css={secondaryCtaCss}
+							{...css(secondaryCtaCss)}
 						>
 							Connect your agent
 						</Button>
@@ -98,32 +98,31 @@ export function AccountBillingSuccessPage({
 		</section>
 	)
 }
-const pageCss = {
-	...stackedPageCss,
-	maxWidth: '36rem',
-	margin: '0 auto',
-	gap: spacing.lg,
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '36rem',
+	'--margin': '0 auto',
+	'--gap': spacing.lg,
+})
 
 const statusCss = {
-	color: colors.text,
-	fontSize: typography.fontSize.base,
-	margin: 0,
+	'--color': colors.text,
+	'--font-size': typography.fontSize.base,
+	'--margin': 0,
 }
 
-const ctaRowCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
-	flexWrap: 'wrap' as const,
-}
+const [ctaRowClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_md)',
+	'--flex-wrap': 'wrap',
+})()
 
 const primaryCtaCss = {
-	display: 'inline-flex',
-	textDecoration: 'none',
+	'--display': 'inline-flex',
+	'--text-decoration': 'none',
 }
 
 const secondaryCtaCss = {
-	display: 'inline-flex',
-	textDecoration: 'none',
+	'--display': 'inline-flex',
+	'--text-decoration': 'none',
 }

@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute, stripSearchParams } from '@tanstack/react-router'
 import { AccountJobsPage } from '../pages/account-jobs.tsx'
 import { documentHead } from '../components/document-head.ts'

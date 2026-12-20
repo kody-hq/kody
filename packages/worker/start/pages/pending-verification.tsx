@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import { useCallback, useState } from 'react'
 import { useActor } from '@xstate/react'
@@ -18,8 +18,8 @@ import { resolvePostVerificationRedirect } from '#client/routes/pending-verifica
 import { buildAuthLink } from '#client/auth-links.ts'
 import { acceptedEmailVerificationDelivery } from '#universal/email-verification-delivery.ts'
 import type { PendingVerificationLoaderData } from '#universal/loader-data.ts'
-import { mq, spacing } from '#universal/styles/tokens.ts'
-import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
+import { layoutMaxWidths, spacing } from '#universal/styles/tokens.ts'
+
 import {
 	AccountManagementHeader,
 	AccountManagementShell,
@@ -182,16 +182,16 @@ export function PendingVerificationPage({
 		>
 			<div
 				data-testid="pending-verification-page"
-				css={pendingVerificationLayoutCss}
+				{...css(pendingVerificationLayoutCss)}
 			>
 				<img
 					src={publicAsset('/images/kody-envelope.png')}
 					alt="Kody holding a sealed envelope with a green wax K stamp"
 					width={686}
 					height={1305}
-					css={pendingVerificationImageCss}
+					{...css(pendingVerificationImageCss)}
 				/>
-				<div css={pendingVerificationCopyCss}>
+				<div {...css(pendingVerificationCopyCss)}>
 					<AccountManagementHeader
 						title="Check your email"
 						description="Your Kody account is ready. Verify your email before connecting an AI agent or using MCP."
@@ -222,34 +222,30 @@ export function PendingVerificationPage({
 }
 
 const pendingVerificationLayoutCss = {
-	display: 'grid',
-	gridTemplateColumns: 'auto minmax(0, 1fr)',
-	gap: spacing.xl,
-	alignItems: 'center',
-	[mq.mobile]: {
-		gridTemplateColumns: 'minmax(0, 1fr)',
-		justifyItems: 'center',
-		gap: spacing.lg,
-	},
+	'--display': 'grid',
+	'--grid-template-columns': 'auto minmax(0, 1fr)',
+	'--gap': spacing.xl,
+	'--align-items': 'center',
+	'--mobile_grid-template-columns': 'minmax(0, 1fr)',
+	'--mobile_justify-items': 'center',
+	'--mobile_gap': spacing.lg,
 }
 
 const pendingVerificationImageCss = {
-	width: 'min(16rem, 36vw)',
-	maxHeight: 'min(28rem, 70vh)',
-	height: 'auto',
-	objectFit: 'contain' as const,
-	display: 'block',
-	[mq.mobile]: {
-		width: 'min(12rem, 58vw)',
-		maxHeight: 'min(18rem, 38vh)',
-	},
+	'--width': 'min(16rem, 36vw)',
+	'--max-height': 'min(28rem, 70vh)',
+	'--height': 'auto',
+	'--object-fit': 'contain',
+	'--display': 'block',
+	'--mobile_width': 'min(12rem, 58vw)',
+	'--mobile_max-height': 'min(18rem, 38vh)',
 }
 
 const pendingVerificationCopyCss = {
-	display: 'grid',
-	gap: spacing.lg,
-	minWidth: 0,
-	width: '100%',
+	'--display': 'grid',
+	'--gap': spacing.lg,
+	'--min-width': '0',
+	'--width': '100%',
 }
 
 const mutationResources = ['loadAccountPage'] as const

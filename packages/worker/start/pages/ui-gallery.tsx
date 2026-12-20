@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useState, type ReactNode } from 'react'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
 import { Alert } from '../components/alert.tsx'
@@ -66,7 +66,12 @@ import {
 } from '../components/workspace-uploads.tsx'
 import { WorkspaceSwitcher } from '../components/workspace-switcher.tsx'
 import { AccountSectionTabs } from './account-section-tabs.tsx'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	layoutMaxWidths,
+	spacing,
+	typography,
+} from '#universal/styles/tokens.ts'
 import {
 	gradePackageSecurityAuditCriteria,
 	packageSecurityAuditCriterionIds,
@@ -77,7 +82,6 @@ import {
 	getAccentCalloutCss,
 	getCardCss,
 	getInsetCardCss,
-	layoutMaxWidths,
 	type ButtonSize,
 	type ButtonVariant,
 	visuallyHiddenCss,
@@ -349,8 +353,8 @@ const uiGallerySections: ReadonlyArray<{
 			<Stack gap="lg">
 				<GalleryRow label="Stack gap md">
 					<Stack>
-						<p css={{ margin: 0 }}>First sibling</p>
-						<p css={{ margin: 0 }}>Second sibling</p>
+						<p {...css({ '--margin': 0 })}>First sibling</p>
+						<p {...css({ '--margin': 0 })}>Second sibling</p>
 					</Stack>
 				</GalleryRow>
 				<GalleryRow label="Inline">
@@ -396,7 +400,7 @@ const uiGallerySections: ReadonlyArray<{
 		id: 'field',
 		title: 'Field, Input, Textarea, Select',
 		render: () => (
-			<div css={fieldGridCss}>
+			<div className={fieldGridClass}>
 				<Field label="Default">
 					<Input name="gallery-default" placeholder="Placeholder" />
 				</Field>
@@ -446,7 +450,7 @@ const uiGallerySections: ReadonlyArray<{
 		id: 'input-group',
 		title: 'InputGroup, InputAddon',
 		render: () => (
-			<div css={fieldGridCss}>
+			<div className={fieldGridClass}>
 				<Field label="Handle">
 					<InputGroup>
 						<InputAddon aria-hidden="true">kody.codes/@</InputAddon>
@@ -507,7 +511,9 @@ const uiGallerySections: ReadonlyArray<{
 					aria-label="Quick look"
 					dismissOnOutsideClick
 				>
-					<p css={{ margin: 0 }}>Click outside or press Escape to close.</p>
+					<p {...css({ '--margin': 0 })}>
+						Click outside or press Escape to close.
+					</p>
 				</DialogDemo>
 				<DialogDemo
 					trigger="Delete file"
@@ -522,7 +528,7 @@ const uiGallerySections: ReadonlyArray<{
 					size="md"
 					title="Details"
 				>
-					<p css={{ margin: 0 }}>Slides in from the inline end.</p>
+					<p {...css({ '--margin': 0 })}>Slides in from the inline end.</p>
 				</DialogDemo>
 			</GalleryRow>
 		),
@@ -691,12 +697,12 @@ const uiGallerySections: ReadonlyArray<{
 		render: () => (
 			<>
 				<GalleryRow label="after a link label">
-					<a href="#experiment-badge" css={{ color: colors.text }}>
+					<a href="#experiment-badge" {...css({ '--color': colors.text })}>
 						Files <ExperimentBadge id="gallery-experiment-badge" />
 					</a>
 				</GalleryRow>
 				<GalleryRow label="superscript">
-					<a href="#experiment-badge" css={{ color: colors.text }}>
+					<a href="#experiment-badge" {...css({ '--color': colors.text })}>
 						Execution contexts
 						<ExperimentBadge
 							id="gallery-experiment-badge-superscript"
@@ -732,16 +738,22 @@ const uiGallerySections: ReadonlyArray<{
 							<Tab name="sharing">Sharing</Tab>
 							<Tab name="details">Details</Tab>
 						</TabList>
-						<TabPanel name="sharing" css={{ paddingBlock: spacing.sm }}>
+						<TabPanel
+							name="sharing"
+							{...css({ '--padding-block': spacing.sm })}
+						>
 							People and teams with access.
 						</TabPanel>
-						<TabPanel name="details" css={{ paddingBlock: spacing.sm }}>
+						<TabPanel
+							name="details"
+							{...css({ '--padding-block': spacing.sm })}
+						>
 							Type, modified date, and location.
 						</TabPanel>
 					</Tabs>
 				</GalleryRow>
 				<GalleryRow label="link row, overflowing">
-					<div css={{ width: '15rem', maxWidth: '100%' }}>
+					<div {...css({ '--width': '15rem', '--max-width': '100%' })}>
 						<AccountSectionTabs
 							label="Gallery"
 							tabs={[
@@ -792,17 +804,17 @@ const uiGallerySections: ReadonlyArray<{
 		render: () => (
 			<>
 				<GalleryRow label="approval page">
-					<div css={{ width: '100%' }}>
+					<div {...css({ '--width': '100%' })}>
 						<PackageSecurityAuditReport audit={galleryAudit} detail />
 					</div>
 				</GalleryRow>
 				<GalleryRow label="public package page">
-					<div css={{ width: '100%' }}>
+					<div {...css({ '--width': '100%' })}>
 						<PublicPackageSecurityAuditSection audit={galleryAudit} />
 					</div>
 				</GalleryRow>
 				<GalleryRow label="before the rubric">
-					<div css={{ width: '100%' }}>
+					<div {...css({ '--width': '100%' })}>
 						<PackageSecurityAuditReport
 							audit={{ ...galleryAudit, rubricVersion: null, criteria: null }}
 						/>
@@ -836,7 +848,9 @@ const uiGallerySections: ReadonlyArray<{
 					{accentEdgeSides.map((side) => (
 						<div
 							key={side}
-							css={getInsetCardCss({ accentEdge: { side, tone: 'accent' } })}
+							{...css(
+								getInsetCardCss({ accentEdge: { side, tone: 'accent' } }),
+							)}
 						>
 							{side}
 						</div>
@@ -846,16 +860,18 @@ const uiGallerySections: ReadonlyArray<{
 					{accentEdgeTones.map((tone) => (
 						<div
 							key={tone}
-							css={getCardCss({
-								accentEdge: { side: 'left', tone, width: 'lg' },
-							})}
+							{...css(
+								getCardCss({
+									accentEdge: { side: 'left', tone, width: 'lg' },
+								}),
+							)}
 						>
 							{tone}
 						</div>
 					))}
 				</GalleryRow>
 				<GalleryRow label="callout">
-					<div css={getAccentCalloutCss()}>
+					<div {...css(getAccentCalloutCss())}>
 						Kody saves every change below at once.
 					</div>
 				</GalleryRow>
@@ -982,7 +998,7 @@ function MenuDemo() {
 					</MenuItem>
 				</MenuContent>
 			</Menu>
-			<span role="status" css={{ color: colors.textMuted }}>
+			<span role="status" {...css({ '--color': colors.textMuted })}>
 				{last}
 			</span>
 		</>
@@ -1085,7 +1101,7 @@ function ComboboxDemo() {
 		: []
 	return (
 		<GalleryRow label="searchable">
-			<div css={{ minWidth: '18rem' }}>
+			<div {...css({ '--min-width': '18rem' })}>
 				<Combobox
 					id="gallery-combobox"
 					label="Add people"
@@ -1113,7 +1129,7 @@ function ChoiceControlsDemo() {
 	return (
 		<>
 			<GalleryRow label="checkbox">
-				<label css={choiceLabelCss}>
+				<label className={choiceLabelClass}>
 					<Checkbox
 						checked={all}
 						onChange={() => setItems(items.map(() => all !== true))}
@@ -1121,7 +1137,7 @@ function ChoiceControlsDemo() {
 					Select all
 				</label>
 				{items.map((checked, index) => (
-					<label key={index} css={choiceLabelCss}>
+					<label key={index} className={choiceLabelClass}>
 						<Checkbox
 							checked={checked}
 							onChange={(event) =>
@@ -1135,16 +1151,16 @@ function ChoiceControlsDemo() {
 						{`Item ${index + 1}`}
 					</label>
 				))}
-				<label css={choiceLabelCss}>
+				<label className={choiceLabelClass}>
 					<Checkbox disabled />
 					Disabled
 				</label>
 			</GalleryRow>
 			<GalleryRow label="radio">
-				<fieldset css={fieldsetCss}>
-					<legend css={visuallyHiddenCss}>Plan</legend>
+				<fieldset {...css(fieldsetCss)}>
+					<legend {...css(visuallyHiddenCss)}>Plan</legend>
 					{['Free', 'Team', 'Enterprise'].map((plan) => (
-						<label key={plan} css={choiceLabelCss}>
+						<label key={plan} className={choiceLabelClass}>
 							<Radio
 								name="gallery-plan"
 								value={plan}
@@ -1157,7 +1173,7 @@ function ChoiceControlsDemo() {
 				</fieldset>
 			</GalleryRow>
 			<GalleryRow label="switch">
-				<label css={choiceLabelCss}>
+				<label className={choiceLabelClass}>
 					<Switch checked={enabled} onCheckedChange={setEnabled} />
 					Email notifications
 				</label>
@@ -1185,19 +1201,24 @@ function ChoiceControlsDemo() {
 
 export function UiGalleryPage() {
 	return (
-		<main css={pageCss}>
-			<header css={{ display: 'grid', gap: spacing.xs }}>
-				<h1 css={{ margin: 0, fontFamily: typography.fontFamilyDisplay }}>
+		<main {...css(pageCss)}>
+			<header {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+				<h1
+					{...css({
+						'--margin': 0,
+						'--font-family': typography.fontFamilyDisplay,
+					})}
+				>
 					UI gallery
 				</h1>
-				<p css={{ margin: 0, color: colors.textMuted }}>
+				<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 					Every shared component in every variant, size, and state. Dev and
 					preview only. The color scheme follows your system setting;{' '}
 					<code>npm run ui:verify</code> renders both.
 				</p>
 			</header>
 			<nav aria-label="Components">
-				<ul css={tocCss}>
+				<ul {...css(tocCss)}>
 					{uiGallerySections.map((section) => (
 						<li key={section.id}>
 							<a href={`#${section.id}`}>{section.title}</a>
@@ -1211,9 +1232,9 @@ export function UiGalleryPage() {
 					id={section.id}
 					data-ui-gallery-section={section.id}
 					aria-labelledby={`${section.id}-title`}
-					css={sectionCss}
+					className={sectionClass}
 				>
-					<h2 id={`${section.id}-title`} css={{ margin: 0 }}>
+					<h2 id={`${section.id}-title`} {...css({ '--margin': 0 })}>
 						{section.title}
 					</h2>
 					{section.render()}
@@ -1225,80 +1246,80 @@ export function UiGalleryPage() {
 
 function GalleryRow(props: { label: string; children: ReactNode }) {
 	return (
-		<div css={rowCss}>
-			<span css={rowLabelCss}>{props.label}</span>
-			<div css={rowItemsCss}>{props.children}</div>
+		<div className={rowClass}>
+			<span className={rowLabelClass}>{props.label}</span>
+			<div className={rowItemsClass}>{props.children}</div>
 		</div>
 	)
 }
 
 const pageCss = {
-	display: 'grid',
-	gap: spacing.xl,
-	maxWidth: layoutMaxWidths.extended,
-	margin: '0 auto',
-	padding: `${spacing.xl} 0`,
+	'--display': 'grid',
+	'--gap': spacing.xl,
+	'--max-width': layoutMaxWidths.extended,
+	'--margin': '0 auto',
+	'--padding': `${spacing.xl} 0`,
 }
 
-const fieldGridCss = {
-	display: 'grid',
-	gridTemplateColumns: 'repeat(auto-fill, minmax(16rem, 1fr))',
-	gap: spacing.lg,
-}
+const [fieldGridClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'repeat(auto-fill, minmax(16rem, 1fr))',
+	'--gap': 'var(--space_lg)',
+})()
 
-const choiceLabelCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-}
+const [choiceLabelClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+})()
 
 const fieldsetCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.md,
-	margin: 0,
-	padding: 0,
-	border: 'none',
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.md,
+	'--margin': 0,
+	'--padding': 0,
+	'--border': 'none',
 }
 
 const tocCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.md,
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.md,
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
 }
 
-const sectionCss = {
-	display: 'grid',
-	gap: spacing.md,
-	padding: spacing.lg,
-	border: `1px solid ${colors.border}`,
-	borderRadius: '16px',
-	backgroundColor: colors.surface,
-}
+const [sectionClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_md)',
+	'--padding': 'var(--space_lg)',
+	'--border': '1px solid var(--color_border)',
+	'--border-radius': '16px',
+	'--background-color': 'var(--color_surface)',
+})()
 
-const rowCss = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(6rem, max-content) 1fr',
-	alignItems: 'center',
-	gap: spacing.md,
-	'@media (max-width: 640px)': { gridTemplateColumns: '1fr' },
-}
+const [rowClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(6rem, max-content) 1fr',
+	'--align-items': 'center',
+	'--gap': 'var(--space_md)',
+	'--mobile_grid-template-columns': '1fr',
+})()
 
-const rowLabelCss = {
-	fontSize: '0.85rem',
-	fontFamily: typography.fontFamilyMono,
-	color: colors.textMuted,
-}
+const [rowLabelClass] = css.compose({
+	'--font-size': '0.85rem',
+	'--font-family': 'var(--font_mono)',
+	'--color': 'var(--color_text-muted)',
+})()
 
-const rowItemsCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	gap: spacing.sm,
-}
+const [rowItemsClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+})()
 
 function GalleryHandleSuggestion() {
 	const [applied, setApplied] = useState<string | null>(null)

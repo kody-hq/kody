@@ -1,6 +1,5 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
-import { stackCss } from '../components/layout.tsx'
+import { css, type TokenamiProperties } from '@tokenami/css'
+import { Stack, stackCss } from '../components/layout.tsx'
 import { formatBlogPostDate } from '#universal/blog-display.ts'
 import { getBlogCategory } from '#universal/blog-taxonomy.ts'
 import type {
@@ -8,12 +7,7 @@ import type {
 	BlogPostSummaryLoaderData,
 } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
-import {
-	colors,
-	radius,
-	transitions,
-	spacing,
-} from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { pageHeadCss } from '#universal/styles/style-primitives.ts'
 import { revealRef } from '../components/reveal.ts'
 import { SiteLink } from '../components/site-link.tsx'
@@ -54,13 +48,13 @@ export function BlogCategoryNav({
 	return (
 		<nav
 			aria-label="Blog categories"
-			css={categoryNavCss}
+			{...css(categoryNavCss)}
 			ref={scrollActiveTabIntoView}
 		>
 			<SiteLink
 				href={routes.blog.href()}
 				aria-current={active === 'all' ? 'page' : undefined}
-				css={categoryTabCss}
+				{...css(categoryTabCss)}
 			>
 				All
 			</SiteLink>
@@ -69,14 +63,13 @@ export function BlogCategoryNav({
 					key={category.slug}
 					href={routes.blogCategory.href({ category: category.slug })}
 					aria-current={active === category.slug ? 'page' : undefined}
-					css={
-						isTechnicalBlogCategory(category.slug)
-							? [categoryTabCss, blogTechnicalTabCss]
-							: categoryTabCss
-					}
+					{...css(
+						categoryTabCss,
+						isTechnicalBlogCategory(category.slug) && blogTechnicalTabCss,
+					)}
 				>
 					{category.label}
-					<span css={categoryCountCss}>{category.count}</span>
+					<span className={categoryCountClass}>{category.count}</span>
 				</SiteLink>
 			))}
 		</nav>
@@ -105,30 +98,30 @@ export function BlogPostList({
 	eyebrow?: (post: BlogPostSummaryLoaderData, index: number) => string
 }) {
 	return (
-		<ul css={postListCss}>
+		<ul {...css(postListCss)}>
 			{posts.map((post, index) => (
 				<li
 					key={post.slug}
-					css={postItemCss}
+					className={postItemClass}
 					ref={revealRef(Math.min(index, 3) * 60, 'reveal-card')}
 				>
 					<SiteLink
 						href={routes.blogPost.href({ slug: post.slug })}
-						css={
+						className={
 							post.image && post.imageAlt
-								? [postLinkCss, postLinkWithThumbnailCss]
-								: postLinkCss
+								? postWithThumbnailClass
+								: postLinkClass
 						}
 					>
-						<div css={blogPostTextCss}>
-							<p css={blogMetaCss}>
+						<Stack gap="xs">
+							<p className={blogMetaClass}>
 								{eyebrow
 									? `${eyebrow(post, index)} · ${blogPostMetaText(post, { category: false })}`
 									: blogPostMetaText(post, { category: showCategory })}
 							</p>
-							<h3 css={postTitleCss}>{post.title}</h3>
-							<p css={postDescriptionCss}>{post.description}</p>
-						</div>
+							<h3 className={postTitleClass}>{post.title}</h3>
+							<p className={postDescriptionClass}>{post.description}</p>
+						</Stack>
 						{post.image && post.imageAlt ? (
 							<img
 								src={publicAsset(post.image)}
@@ -137,7 +130,7 @@ export function BlogPostList({
 								height={THUMBNAIL_SIZE}
 								loading="lazy"
 								decoding="async"
-								css={postThumbnailCss}
+								className={postThumbnailClass}
 							/>
 						) : null}
 					</SiteLink>
@@ -147,173 +140,163 @@ export function BlogPostList({
 	)
 }
 
-export const blogMetaCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: '0.88rem',
-} satisfies CSSObject
+export const [blogMetaClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.88rem',
+})()
 
 export const blogPageStackCss = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr)',
-	gap: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
-} satisfies CSSObject
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr)',
+	'--gap': `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
+} satisfies TokenamiProperties
 
 export const blogSectionCss = stackCss('md')
 
-export const blogPostTextCss = stackCss('xs')
-
-export const blogSectionTitleCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: '0.82rem',
-	fontWeight: 650,
-	letterSpacing: '0.08em',
-	textTransform: 'uppercase' as const,
-} satisfies CSSObject
+export const [blogSectionTitleClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.82rem',
+	'--font-weight': 650,
+	'--letter-spacing': '0.08em',
+	'--text-transform': 'uppercase',
+})()
 
 export const blogInlineLinkCss = {
-	display: 'inline-flex',
-	justifySelf: 'start',
-	fontSize: '0.95rem',
-	fontWeight: 550,
-} satisfies CSSObject
+	'--display': 'inline-flex',
+	'--justify-self': 'start',
+	'--font-size': '0.95rem',
+	'--font-weight': 550,
+} satisfies TokenamiProperties
 
 /* One row that scrolls sideways on narrow screens instead of wrapping. */
 const categoryNavCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.lg,
-	borderBottom: `1px solid ${colors.border}`,
-	overflowX: 'auto' as const,
-	scrollbarWidth: 'none' as const,
-	whiteSpace: 'nowrap' as const,
-	'&::-webkit-scrollbar': {
-		display: 'none',
-	},
-} satisfies CSSObject
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.lg,
+	'--border-bottom': `1px solid ${colors.border}`,
+	'--overflow-x': 'auto',
+	'--scrollbar-width': 'none',
+	'--white-space': 'nowrap',
+	'--{&::-webkit-scrollbar}_display': 'none',
+} satisfies TokenamiProperties
 
-const categoryTabCss = {
-	display: 'inline-flex',
-	alignItems: 'baseline',
-	gap: spacing.sm,
-	flex: 'none',
-	padding: `${spacing.sm} 0.1rem`,
-	borderBottom: '2px solid transparent',
-	color: colors.textMuted,
-	fontSize: '0.95rem',
-	fontWeight: 550,
-	textDecoration: 'none',
-	transition: `color ${transitions.fast}`,
-	'&:hover': {
-		color: colors.text,
-	},
-	'&[aria-current="page"]': {
-		color: colors.text,
-		borderBottomColor: colors.primary,
-	},
-} satisfies CSSObject
+const [, categoryTabCss] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'baseline',
+	'--gap': 'var(--space_sm)',
+	'--flex': 'none',
+	'--padding': 'var(--space_sm) 0.1rem',
+	'--border-bottom': '2px solid transparent',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.95rem',
+	'--font-weight': 550,
+	'--text-decoration': 'none',
+	'--transition': 'color var(--transition_fast)',
+	'--hover_color': 'var(--color_text)',
+	'--current_color': 'var(--color_text)',
+	'--current_border-bottom-color': 'var(--color_primary)',
+})()
 
-const categoryCountCss = {
-	color: colors.textMuted,
-	fontSize: '0.8rem',
-	fontWeight: 500,
-	fontVariantNumeric: 'tabular-nums' as const,
-} satisfies CSSObject
+const [categoryCountClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.8rem',
+	'--font-weight': 500,
+	'--font-variant-numeric': 'tabular-nums',
+})()
 
 const postListCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-} satisfies CSSObject
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+} satisfies TokenamiProperties
 
-const postItemCss = {
-	borderBottom: `1px solid ${colors.border}`,
-	'&:first-of-type': {
-		borderTop: `1px solid ${colors.border}`,
-	},
-} satisfies CSSObject
+const [postItemClass] = css.compose({
+	'--border-bottom': '1px solid var(--color_border)',
+	'--{&:first-of-type}_border-top': '1px solid var(--color_border)',
+})()
 
-const postLinkCss = {
-	display: 'block',
-	padding: `${spacing.lg} ${spacing.xs}`,
-	textDecoration: 'none',
-	color: 'inherit',
-	'&:hover h3': {
-		color: colors.primaryText,
-	},
-} satisfies CSSObject
+const postLink = css.compose({
+	'--padding': 'var(--space_lg) var(--space_xs)',
+	'--text-decoration': 'none',
+	'--color': 'currentColor',
+	'--{&:hover_h3}_color': 'var(--color_primary-text)',
+})
+
+const [postLinkClass] = css.compose({
+	includes: [postLink],
+	'--display': 'block',
+})()
 
 /* Text first, art on the right, like the featured hero above the list. */
-const postLinkWithThumbnailCss = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) auto',
-	gap: `clamp(${spacing.md}, 3vw, ${spacing.lg})`,
-	alignItems: 'center',
-	'@media (max-width: 560px)': {
-		alignItems: 'start',
-	},
-} satisfies CSSObject
+const [postWithThumbnailClass] = css.compose({
+	includes: [postLink],
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr) auto',
+	'--gap': 'clamp(var(--space_md), 3vw, var(--space_lg))',
+	'--align-items': 'center',
+	'--max-560_align-items': 'start',
+})()
 
-const postThumbnailCss = {
-	display: 'block',
-	width: `clamp(64px, 16vw, ${THUMBNAIL_SIZE}px)`,
-	height: 'auto',
-	aspectRatio: '1 / 1',
-	objectFit: 'cover' as const,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	background: colors.surface,
-	'@media (max-width: 560px)': {
-		marginTop: spacing.xs,
-	},
-} satisfies CSSObject
+const [postThumbnailClass] = css.compose({
+	'--display': 'block',
+	'--width': 'clamp(64px, 16vw, 112px)',
+	'--height': 'auto',
+	'--aspect-ratio': '1 / 1',
+	'--object-fit': 'cover',
+	'--border-radius': 'var(--radius_md)',
+	'--border': '1px solid var(--color_border)',
+	'--background': 'var(--color_surface)',
+	'--max-560_margin-top': 'var(--space_xs)',
+})()
 
-export const postTitleCss = {
-	margin: 0,
-	fontSize: '1.3rem',
-	fontWeight: 720,
-	letterSpacing: '-0.016em',
-	lineHeight: 1.2,
-	textWrap: 'balance' as const,
-	transition: `color ${transitions.fast}`,
-} satisfies CSSObject
+const title = css.compose({
+	'--margin': 0,
 
-export const postDescriptionCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: '0.98rem',
-	maxWidth: '58ch',
-	textWrap: 'pretty' as const,
-} satisfies CSSObject
+	'--font-weight': 720,
+	'--letter-spacing': '-0.016em',
+	'--line-height': 1.2,
+	'--text-wrap': 'balance',
+	'--transition': 'color var(--transition_fast)',
+})
+
+export const [postTitleClass] = css.compose({
+	includes: [title],
+	'--font-size': '1.3rem',
+})()
+
+export const [featuredTitleClass] = css.compose({
+	includes: [title],
+	'--font-size': 'clamp(1.6rem, 3.2vw, 2rem)',
+})()
+
+export const [postDescriptionClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.98rem',
+	'--max-width': '58ch',
+	'--text-wrap': 'pretty',
+})()
 
 export const blogBackLinkCss = {
-	display: 'inline-flex',
-	justifySelf: 'start',
-	alignItems: 'center',
-	gap: spacing.sm,
-	fontSize: '0.95rem',
-	fontWeight: 550,
-	color: colors.primaryText,
-	textDecoration: 'none',
-	'&:hover': {
-		color: colors.text,
-	},
-} satisfies CSSObject
+	'--display': 'inline-flex',
+	'--justify-self': 'start',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--font-size': '0.95rem',
+	'--font-weight': 550,
+	'--color': colors.primaryText,
+	'--text-decoration': 'none',
+	'--hover_color': colors.text,
+} satisfies TokenamiProperties
 
 /* Category and series heads: the shared page-head scaffold, left-aligned. */
-export const blogListingHeadCss = {
-	...pageHeadCss,
-	textAlign: 'left' as const,
-	display: 'grid',
-	justifyItems: 'start',
-	gap: spacing.md,
-	'& h1': {
-		...pageHeadCss['& h1'],
-		fontSize: 'clamp(2.1rem, 5vw, 3rem)',
-	},
-	'& > p': {
-		...pageHeadCss['& > p'],
-		margin: 0,
-	},
-} satisfies CSSObject
+export const blogListingHeadCss = css(pageHeadCss, {
+	'--text-align': 'left',
+	'--display': 'grid',
+	'--justify-items': 'start',
+	'--gap': spacing.md,
+	'--{&_h1}_font-size': 'clamp(2.1rem, 5vw, 3rem)',
+	'--{&>p}_margin': 0,
+}).style

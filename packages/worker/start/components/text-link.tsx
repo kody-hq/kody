@@ -1,6 +1,5 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import type { ComponentProps } from 'react'
-import { colors, radius, typography } from '#universal/styles/tokens.ts'
 import { SiteLink } from './site-link.tsx'
 
 type TextLinkTone = 'primary' | 'muted' | 'prose'
@@ -9,43 +8,45 @@ export type TextLinkProps = ComponentProps<typeof SiteLink> & {
 	tone?: TextLinkTone
 }
 
-const baseCss = {
-	textDecoration: 'none',
-	borderRadius: radius.sm,
-	'&:hover': { textDecoration: 'underline' },
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
-}
-
 const toneCss = {
 	primary: {
-		color: colors.primaryText,
-		fontWeight: typography.fontWeight.medium,
+		'--color': 'var(--color_primary-text)',
+		'--font-weight': 'var(--weight_medium)',
 	},
 	muted: {
-		color: colors.textMuted,
-		fontSize: typography.fontSize.sm,
+		'--color': 'var(--color_text-muted)',
+		'--font-size': 'var(--size_sm)',
 	},
 	prose: {
-		color: colors.primaryText,
-		textDecoration: 'underline',
-		textDecorationThickness: '1.5px',
-		textUnderlineOffset: '3px',
-		'&:hover': { color: colors.text },
+		'--color': 'var(--color_primary-text)',
+		'--text-decoration': 'underline',
+		'--text-decoration-thickness': '1.5px',
+		'--text-underline-offset': '3px',
+		'--hover_color': 'var(--color_text)',
 	},
-} satisfies Record<TextLinkTone, object>
+} satisfies Record<TextLinkTone, TokenamiProperties>
+
+const textLink = css.compose({
+	'--text-decoration': 'none',
+	'--border-radius': 'var(--radius_sm)',
+	'--hover_text-decoration': 'underline',
+	'--focus-visible_outline': '2px solid var(--color_primary)',
+	'--focus-visible_outline-offset': '2px',
+	variants: { tone: toneCss },
+})
 
 /**
  * An inline text link. Routes through `SiteLink`, so app paths navigate
  * client side and everything else is a plain anchor.
  */
 export function TextLink({ tone = 'primary', ...props }: TextLinkProps) {
-	return <SiteLink {...props} css={textLinkCss(tone)} />
+	const [className, style] = textLink({ tone }, props)
+	return <SiteLink {...props} className={className} style={style} />
 }
 
 /** The text-link look, for a `<button>` that has to read as a link. */
-export function textLinkCss(tone: TextLinkTone = 'primary') {
-	return [baseCss, toneCss[tone]]
+export function textLinkCss(
+	tone: TextLinkTone = 'primary',
+): TokenamiProperties {
+	return textLink({ tone })[1]
 }

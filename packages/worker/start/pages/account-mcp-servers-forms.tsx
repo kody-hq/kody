@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { recordBodyCss } from './record-table.tsx'
@@ -15,14 +15,13 @@ import {
 	sectionTitleCss,
 } from '#universal/styles/style-primitives.ts'
 
-const callbackValueCss = {
-	...mcpCodeCss,
-	display: 'block',
-	padding: `${spacing.xs} ${spacing.sm}`,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.borderSubtle}`,
-	backgroundColor: colors.surface,
-} as const
+const callbackValueProps = css(mcpCodeCss, {
+	'--display': 'block',
+	'--padding': `${spacing.xs} ${spacing.sm}`,
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.borderSubtle}`,
+	'--background-color': colors.surface,
+})
 import { Input } from '../components/input.tsx'
 
 export type OauthCallbackSectionProps = {
@@ -36,13 +35,13 @@ export function renderOauthCallbackSection(props: OauthCallbackSectionProps) {
 	return (
 		<section
 			aria-labelledby="mcp-oauth-redirect-heading"
-			css={{ ...insetCardCss, gap: spacing.sm, minWidth: 0 }}
+			{...css(insetCardCss, { '--gap': spacing.sm, '--min-width': '0' })}
 		>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2 id="mcp-oauth-redirect-heading" css={sectionTitleCss}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+				<h2 id="mcp-oauth-redirect-heading" {...css(sectionTitleCss)}>
 					OAuth redirect URI
 				</h2>
-				<p css={fieldDescriptionCss}>
+				<p {...css(fieldDescriptionCss)}>
 					If a server&apos;s identity provider allowlists client origins or
 					redirect URIs (for example FusionAuth), add
 					{oauthClientOrigin ? ` ${oauthClientOrigin} and` : ''} this exact
@@ -52,14 +51,14 @@ export function renderOauthCallbackSection(props: OauthCallbackSectionProps) {
 						: ''}
 				</p>
 			</div>
-			<code css={callbackValueCss}>{oauthCallbackUrl}</code>
+			<code {...callbackValueProps}>{oauthCallbackUrl}</code>
 			{oauthClientMetadataUrl ? (
-				<div css={fieldCss}>
-					<span css={fieldLabelCss}>OAuth client metadata URL</span>
-					<code css={callbackValueCss}>{oauthClientMetadataUrl}</code>
+				<div {...css(fieldCss)}>
+					<span {...css(fieldLabelCss)}>OAuth client metadata URL</span>
+					<code {...callbackValueProps}>{oauthClientMetadataUrl}</code>
 				</div>
 			) : null}
-			<div css={accountActionsCss}>
+			<div {...css(accountActionsCss)}>
 				<CopyTextButton
 					value={oauthCallbackUrl}
 					idleLabel="Copy redirect URI"
@@ -113,18 +112,18 @@ export function renderAddMcpServerForm(props: AddMcpServerFormProps) {
 					onSubmit(event.currentTarget)
 				}
 			}}
-			css={recordBodyCss}
+			{...css(recordBodyCss)}
 		>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2 css={cardTitleCss}>Add MCP server</h2>
-				<p css={descriptionCss}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+				<h2 {...css(cardTitleCss)}>Add MCP server</h2>
+				<p {...css(descriptionCss)}>
 					Name the server and paste its MCP endpoint. Remote servers use https,
 					and Kody discovers their tools as soon as it connects.
 				</p>
 			</div>
 
-			<label css={fieldCss}>
-				<span css={fieldLabelCss}>Server name</span>
+			<label {...css(fieldCss)}>
+				<span {...css(fieldLabelCss)}>Server name</span>
 				<Input
 					name="name"
 					type="text"
@@ -137,14 +136,14 @@ export function renderAddMcpServerForm(props: AddMcpServerFormProps) {
 						onNameInput(event.currentTarget.value)
 					}}
 				/>
-				<span css={fieldDescriptionCss}>
+				<span {...css(fieldDescriptionCss)}>
 					Lowercase letters, numbers, and dashes. Used as the
 					kody.mcp[&quot;name&quot;] namespace.
 				</span>
 			</label>
 
-			<label css={fieldCss}>
-				<span css={fieldLabelCss}>Server URL</span>
+			<label {...css(fieldCss)}>
+				<span {...css(fieldLabelCss)}>Server URL</span>
 				<Input
 					name="url"
 					type="url"
@@ -157,15 +156,16 @@ export function renderAddMcpServerForm(props: AddMcpServerFormProps) {
 						onUrlInput(event.currentTarget.value)
 					}}
 				/>
-				<span css={fieldDescriptionCss}>
+				<span {...css(fieldDescriptionCss)}>
 					Use the MCP endpoint path, not the vendor&apos;s marketing site.
 					PostHog is https://mcp.posthog.com/mcp.
 				</span>
 			</label>
 
-			<label css={fieldCss}>
-				<span css={fieldLabelCss}>
-					Bearer token <span css={{ color: colors.textMuted }}>(optional)</span>
+			<label {...css(fieldCss)}>
+				<span {...css(fieldLabelCss)}>
+					Bearer token{' '}
+					<span {...css({ '--color': colors.textMuted })}>(optional)</span>
 				</span>
 				<Input
 					name="bearerToken"
@@ -178,7 +178,7 @@ export function renderAddMcpServerForm(props: AddMcpServerFormProps) {
 						onBearerTokenInput(event.currentTarget.value)
 					}}
 				/>
-				<span css={fieldDescriptionCss}>
+				<span {...css(fieldDescriptionCss)}>
 					Sent as Authorization: Bearer &lt;token&gt; on every request. You can
 					paste a bare token, a scheme-prefixed value (Bearer, token, etc.), or
 					a full Authorization header line. Leave blank for OAuth or

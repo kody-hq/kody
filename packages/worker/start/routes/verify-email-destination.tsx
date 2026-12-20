@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { verifyEmailDestinationHead } from '#start/server/action-page-http'
 import { createFileRoute } from '@tanstack/react-router'
 import { loadVerifyEmailDestination } from '#start/server/action-page'

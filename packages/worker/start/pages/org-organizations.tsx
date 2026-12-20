@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { permanentHandleInputProps } from '#client/handle-field.ts'
 import { submissionGateState } from '#client/routes/submission-gate-state.ts'
 import { sendUiEvent } from '#client/ui-actor.ts'
@@ -23,7 +23,7 @@ import {
 	type PendingInviteActions,
 } from './pending-invite-actions.tsx'
 import { useRef, useState, type ReactNode } from 'react'
-import type { CSSObject } from '@emotion/react'
+
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
@@ -67,7 +67,6 @@ import {
 	noticeCardCss,
 } from './account-management-components.tsx'
 import {
-	hoverMq,
 	fieldCss,
 	fieldLabelCss,
 	fieldDescriptionCss,
@@ -118,7 +117,7 @@ export function OrganizationsPage({
 							{restore.error.message}
 						</AccountManagementMessage>
 					) : null}
-					<ul css={orgListCss} data-testid="restorable-organizations">
+					<ul className={orgListClass} data-testid="restorable-organizations">
 						{data.restorableOrganizations.map((org) =>
 							renderOrgRow({
 								key: org.slug,
@@ -289,7 +288,7 @@ function CreateOrganizationForm() {
 				</AccountManagementMessage>
 			) : null}
 			{restorableSlug ? (
-				<div css={accountActionsCss} data-testid="create-org-restore">
+				<div {...css(accountActionsCss)} data-testid="create-org-restore">
 					<Button
 						type="button"
 						disabled={pending}
@@ -351,7 +350,7 @@ function CreateOrganizationForm() {
 							},
 						)
 					}}
-					css={formCss}
+					{...css(formCss)}
 				>
 					<Field
 						label="Name"
@@ -376,8 +375,8 @@ function CreateOrganizationForm() {
 							}}
 						/>
 					</Field>
-					<label css={fieldCss}>
-						<span css={fieldLabelCss}>Handle</span>
+					<label {...css(fieldCss)}>
+						<span {...css(fieldLabelCss)}>Handle</span>
 						<InputGroup>
 							<InputAddon aria-hidden="true">kody.codes/@</InputAddon>
 							<Input
@@ -401,7 +400,7 @@ function CreateOrganizationForm() {
 								required
 							/>
 						</InputGroup>
-						<p id="create-organization-slug-note" css={fieldDescriptionCss}>
+						<p id="create-organization-slug-note" {...css(fieldDescriptionCss)}>
 							{handleFormatHint} {handlePermanentNote} Your organization's URL
 							will be{' '}
 							<strong data-testid="create-organization-url-preview">
@@ -422,7 +421,7 @@ function CreateOrganizationForm() {
 					/>
 					{confirming ? (
 						<p
-							css={fieldDescriptionCss}
+							{...css(fieldDescriptionCss)}
 							role="status"
 							data-testid="create-organization-confirm"
 						>
@@ -431,7 +430,7 @@ function CreateOrganizationForm() {
 							Create it?
 						</p>
 					) : null}
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						<Button type="submit" disabled={pending} variant="primary">
 							{mutation.isPending
 								? 'Creating…'
@@ -489,12 +488,12 @@ function renderOrgRow(input: {
 				size={44}
 				variant="well"
 			/>
-			<span css={orgRowTextCss}>
-				<span css={orgRowNameCss}>{identity.name}</span>
-				{detail ? <span css={orgRowDetailCss}>{detail}</span> : null}
+			<span {...css(orgRowTextCss)}>
+				<span {...css(orgRowNameCss)}>{identity.name}</span>
+				{detail ? <span {...css(orgRowDetailCss)}>{detail}</span> : null}
 			</span>
 			{input.pills.length > 0 ? (
-				<span css={orgRowPillsCss}>
+				<span {...css(orgRowPillsCss)}>
 					{input.pills.map((pill) => (
 						<Badge
 							key={pill.label}
@@ -509,16 +508,16 @@ function renderOrgRow(input: {
 		</>
 	)
 	return (
-		<li key={input.key} data-testid={input.testId} css={orgRowItemCss}>
+		<li key={input.key} data-testid={input.testId} {...css(orgRowItemCss)}>
 			{input.href ? (
-				<SiteLink href={input.href} css={[orgRowCss, orgRowLinkCss]}>
+				<SiteLink href={input.href} {...css(orgRowCss, orgRowLinkCss)}>
 					{body}
-					<span aria-hidden="true" css={orgRowChevronCss}>
+					<span aria-hidden="true" {...css(orgRowChevronCss)}>
 						{renderIcon('chevron-right', { size: '1.1rem' })}
 					</span>
 				</SiteLink>
 			) : (
-				<div css={orgRowCss}>{body}</div>
+				<div {...css(orgRowCss)}>{body}</div>
 			)}
 		</li>
 	)
@@ -532,7 +531,7 @@ function renderOrganizationList(data: AccountOrganizationsLoaderData) {
 		}),
 	)
 	return (
-		<ul css={orgListCss} data-testid="account-organizations">
+		<ul className={orgListClass} data-testid="account-organizations">
 			{organizations.map((org) =>
 				renderOrgRow({
 					key: org.slug,
@@ -560,13 +559,13 @@ function renderInvites(
 ) {
 	if (invites.length === 0) {
 		return (
-			<div css={emptyStateCss} data-testid="invites-empty">
-				<span aria-hidden="true" css={emptyIconCss}>
+			<div {...emptyStateProps} data-testid="invites-empty">
+				<span aria-hidden="true" {...css(emptyIconCss)}>
 					{renderIcon('inbox', { size: '1.5rem' })}
 				</span>
-				<div css={{ display: 'grid', gap: spacing.xs }}>
-					<p css={emptyTitleCss}>No invites waiting</p>
-					<p css={mutedCopyCss}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+					<p {...css(emptyTitleCss)}>No invites waiting</p>
+					<p {...css(mutedCopyCss)}>
 						When someone invites you to an organization, team, or package, it
 						shows up here.
 					</p>
@@ -575,7 +574,7 @@ function renderInvites(
 		)
 	}
 	return (
-		<ul css={orgListCss} data-testid="invites-list">
+		<ul className={orgListClass} data-testid="invites-list">
 			{invites.map((invite) =>
 				renderOrgRow({
 					key: `${invite.source}:${invite.id}`,
@@ -597,112 +596,103 @@ function renderInvites(
 	)
 }
 
-const orgListCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.sm,
+const [orgListClass] = css.compose({
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+})()
+
+const orgRowItemCss: TokenamiProperties = { '--min-width': '0' }
+
+const orgRowCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.md,
+	'--min-width': '0',
+	'--padding': `${spacing.md} ${spacing.md}`,
+	'--border-radius': radius.card,
+	'--border': `1.5px solid ${colors.border}`,
+	'--background-color': colors.surface,
+	'--color': colors.text,
+	'--text-decoration': 'none',
 }
 
-const orgRowItemCss: CSSObject = {
-	minWidth: 0,
+const orgRowLinkCss: TokenamiProperties = {
+	'--transition': `border-color ${transitions.fast}, transform ${transitions.fast}`,
+	'--active_transform': 'scale(0.995)',
+	'--fine-pointer_hover_border-color': colors.textMuted,
+	'--fine-pointer_hover_color': colors.text,
+	'--reduce-motion_active_transform': 'none',
 }
 
-const orgRowCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
-	minWidth: 0,
-	padding: `${spacing.md} ${spacing.md}`,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	color: colors.text,
-	textDecoration: 'none',
+const orgRowTextCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--min-width': '0',
+	'--flex': '1 1 auto',
 }
 
-const orgRowLinkCss: CSSObject = {
-	transition: `border-color ${transitions.fast}, transform ${transitions.fast}`,
-	'&:active': { transform: 'scale(0.995)' },
-	[hoverMq]: {
-		'&:hover': { borderColor: colors.textMuted, color: colors.text },
-	},
-	'@media (prefers-reduced-motion: reduce)': {
-		'&:active': { transform: 'none' },
-	},
+const orgRowNameCss: TokenamiProperties = {
+	'--font-weight': 650,
+	'--font-size': '1rem',
+	'--line-height': 1.25,
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
+	'--white-space': 'nowrap',
 }
 
-const orgRowTextCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-	flex: '1 1 auto',
+const orgRowDetailCss: TokenamiProperties = {
+	'--font-size': typography.fontSize.sm,
+	'--color': colors.textMuted,
+	'--line-height': 1.3,
+	'--overflow-wrap': 'anywhere',
 }
 
-const orgRowNameCss: CSSObject = {
-	fontWeight: 650,
-	fontSize: '1rem',
-	lineHeight: 1.25,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap' as const,
+const orgRowPillsCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--justify-content': 'flex-end',
+	'--gap': spacing.xs,
+	'--flex-shrink': 0,
 }
 
-const orgRowDetailCss: CSSObject = {
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-	lineHeight: 1.3,
-	overflowWrap: 'anywhere' as const,
+const orgRowChevronCss: TokenamiProperties = {
+	'--display': 'inline-flex',
+	'--flex-shrink': 0,
+	'--color': colors.textMuted,
 }
 
-const orgRowPillsCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	justifyContent: 'flex-end',
-	gap: spacing.xs,
-	flexShrink: 0,
+const formCss: TokenamiProperties = { '--display': 'grid', '--gap': spacing.lg }
+
+const mutedCopyCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.textMuted,
 }
 
-const orgRowChevronCss: CSSObject = {
-	display: 'inline-flex',
-	flexShrink: 0,
-	color: colors.textMuted,
+const emptyStateProps = css(noticeCardCss, {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.md,
+})
+
+const emptyIconCss: TokenamiProperties = {
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--flex-shrink': 0,
+	'--width': '3rem',
+	'--height': '3rem',
+	'--border-radius': radius.full,
+	'--border': `1px dashed ${colors.border}`,
+	'--color': colors.textMuted,
 }
 
-const formCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.lg,
-}
-
-const mutedCopyCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-}
-
-const emptyStateCss: CSSObject = {
-	...noticeCardCss,
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
-}
-
-const emptyIconCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	flexShrink: 0,
-	width: '3rem',
-	height: '3rem',
-	borderRadius: radius.full,
-	border: `1px dashed ${colors.border}`,
-	color: colors.textMuted,
-}
-
-const emptyTitleCss: CSSObject = {
-	margin: 0,
-	fontWeight: 650,
-	color: colors.text,
+const emptyTitleCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-weight': 650,
+	'--color': colors.text,
 }
 
 function useOrganizationRestore() {

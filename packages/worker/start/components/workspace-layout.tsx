@@ -1,5 +1,7 @@
-/** @jsxImportSource @emotion/react */
+import { mergeProps } from '@base-ui/react/merge-props'
+import { css } from '@tokenami/css'
 import { WorkspaceUploads } from './workspace-uploads.tsx'
+import { compactControlCss } from './field-control-styles.ts'
 import { Button } from './button.tsx'
 import { useWorkspaceRail } from './use-workspace-rail.ts'
 import { CommandTrigger } from '../commands/provider.tsx'
@@ -11,7 +13,6 @@ import {
 	ShellNavigation,
 	ShellWorkspaceSwitcher,
 } from '../pages/account-management-components.tsx'
-import { accountManagementNarrowMq } from '../pages/account-management-link-nav.tsx'
 import { BrandContextMenu } from './brand-context-menu.tsx'
 import { DemoIndicator } from './demo-indicator.tsx'
 import { GuestBanner } from '../pages/guest-banner.tsx'
@@ -34,38 +35,34 @@ export function WorkspaceLayout() {
 	const resources = (
 		<nav
 			aria-label="Resources"
-			css={{
-				display: 'grid',
-				gap: spacing.xs,
-				borderTop: `1px solid ${colors.border}`,
-				paddingTop: spacing.md,
-				fontSize: '0.875rem',
-				'& a': {
-					display: 'flex',
-					alignItems: 'center',
-					gap: spacing.sm,
-					padding: `${spacing.sm} ${spacing.sm}`,
-					borderRadius: '0.5rem',
-					color: colors.textMuted,
-					textDecoration: 'none',
-					'&:hover': {
-						background: colors.primarySoftest,
-						color: colors.text,
-					},
-				},
-			}}
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.xs,
+				'--border-top': `1px solid ${colors.border}`,
+				'--padding-top': spacing.md,
+				'--font-size': '0.875rem',
+				'--{&_a}_display': 'flex',
+				'--{&_a}_align-items': 'center',
+				'--{&_a}_gap': spacing.sm,
+				'--{&_a}_padding': `${spacing.sm} ${spacing.sm}`,
+				'--{&_a}_border-radius': '0.5rem',
+				'--{&_a}_color': colors.textMuted,
+				'--{&_a}_text-decoration': 'none',
+				'--{&_a:hover}_background': colors.primarySoftest,
+				'--{&_a:hover}_color': colors.text,
+			})}
 		>
 			<h2
 				data-rail-label
-				css={{
-					margin: `0 0 ${spacing.xs}`,
-					paddingInline: spacing.sm,
-					fontSize: '0.7rem',
-					fontWeight: 600,
-					letterSpacing: '0.06em',
-					textTransform: 'uppercase',
-					color: colors.textMuted,
-				}}
+				{...css({
+					'--margin': `0 0 ${spacing.xs}`,
+					'--padding-inline': spacing.sm,
+					'--font-size': '0.7rem',
+					'--font-weight': 600,
+					'--letter-spacing': '0.06em',
+					'--text-transform': 'uppercase',
+					'--color': colors.textMuted,
+				})}
 			>
 				Resources
 			</h2>
@@ -77,28 +74,26 @@ export function WorkspaceLayout() {
 	)
 	const adminLink = session.roles.includes('admin') ? (
 		<div
-			css={{
-				flexShrink: 0,
-				padding: `${spacing.md} ${spacing.md}`,
-				borderTop: `1px solid ${colors.border}`,
-			}}
+			{...css({
+				'--flex-shrink': 0,
+				'--padding': `${spacing.md} ${spacing.md}`,
+				'--border-top': `1px solid ${colors.border}`,
+			})}
 		>
 			<SiteLink
 				href="/admin/users"
-				css={{
-					display: 'flex',
-					alignItems: 'center',
-					gap: spacing.sm,
-					padding: `${spacing.sm} ${spacing.sm}`,
-					borderRadius: '0.5rem',
-					color: colors.textMuted,
-					textDecoration: 'none',
-					fontSize: '0.875rem',
-					'&:hover': {
-						background: colors.primarySoftest,
-						color: colors.text,
-					},
-				}}
+				{...css({
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--gap': spacing.sm,
+					'--padding': `${spacing.sm} ${spacing.sm}`,
+					'--border-radius': '0.5rem',
+					'--color': colors.textMuted,
+					'--text-decoration': 'none',
+					'--font-size': '0.875rem',
+					'--hover_background': colors.primarySoftest,
+					'--hover_color': colors.text,
+				})}
 			>
 				<span aria-hidden="true">{renderIcon('shield', { size: '1rem' })}</span>
 				<span data-rail-label>Admin</span>
@@ -111,18 +106,17 @@ export function WorkspaceLayout() {
 				<div
 					data-workspace-layout
 					data-workspace-files={fullPanel || undefined}
-					css={{
-						display: 'grid',
-						gridTemplateColumns: `${rail.compact ? 52 : 248}px minmax(0, 1fr)`,
-						transition: 'grid-template-columns 240ms cubic-bezier(.22,1,.36,1)',
-						'@media(prefers-reduced-motion:reduce)': { transition: 'none' },
-						minHeight: 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
-						width: '100%',
-						[accountManagementNarrowMq]: {
-							gridTemplateColumns: 'minmax(0, 1fr)',
-							gridTemplateRows: 'auto 1fr',
-						},
-					}}
+					{...css({
+						'--display': 'grid',
+						'--grid-template-columns': `${rail.compact ? 52 : 248}px minmax(0, 1fr)`,
+						'--transition':
+							'grid-template-columns 240ms cubic-bezier(.22,1,.36,1)',
+						'--reduce-motion_transition': 'none',
+						'--min-height': 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
+						'--width': '100%',
+						'--max-600_grid-template-columns': 'minmax(0, 1fr)',
+						'--max-600_grid-template-rows': 'auto 1fr',
+					})}
 				>
 					<aside
 						aria-label="Workspace navigation"
@@ -131,219 +125,55 @@ export function WorkspaceLayout() {
 						{...rail.behavior}
 						data-rail-compact={rail.compact || undefined}
 						data-rail-expanded={rail.expanded || undefined}
-						css={{
-							position: 'sticky',
-							width: rail.expanded ? 248 : 52,
-							overflow: 'clip',
-							transition:
-								'width 240ms cubic-bezier(.22,1,.36,1), box-shadow 240ms ease',
-							// Keep the icon column centered in the narrow rail, including its flyout.
-							'@media (min-width: 601px)': {
-								'&[data-rail-compact] > div': {
-									transform: 'translateX(-8px)',
-									width: 264,
-								},
-								'&[data-rail-compact] [data-rail-mode-bar]': {
-									paddingInline: spacing.md,
-								},
-								'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-switcher]':
-									{ paddingBottom: spacing.xs },
-								'&[data-rail-compact]:not([data-rail-expanded]) [data-account-nav-heading]':
-									{ paddingBottom: 0 },
-								'&[data-rail-compact]:not([data-rail-expanded]) [data-workspace-scroll]':
-									{ gap: 0 },
-								'&[data-rail-compact]:not([data-rail-expanded]) [aria-label="Resources"]':
-									{ paddingTop: 0, borderTop: 0 },
-								'&[data-rail-compact]:not([data-rail-expanded]) [aria-label="Resources"] a':
-									{
-										width: 36,
-										boxSizing: 'border-box',
-										paddingInline: spacing.sm,
-										'& > span:first-of-type': {
-											display: 'flex',
-											flex: '0 0 16px',
-											justifyContent: 'center',
-										},
-									},
-								'&[data-rail-compact]:not([data-rail-expanded]) [aria-label="Resources"] h2':
-									{ maxHeight: 0, margin: 0, overflow: 'hidden' },
-								'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-header]':
-									{ paddingBlock: spacing.xs },
-								'&[data-rail-compact]:not([data-rail-expanded]) [data-account-nav-heading] button':
-									{
-										width: 36,
-										minHeight: 36,
-										padding: 2,
-										borderColor: 'transparent',
-										background: 'transparent',
-										borderRadius: 10,
-										'& > :first-child': { width: 30, height: 30, fontSize: 12 },
-									},
-								'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-section]':
-									{ maxHeight: 0, paddingTop: 0, paddingBottom: 0, opacity: 0 },
-								'&[data-rail-compact]:not([data-rail-expanded]) [data-account-nav] a':
-									{
-										width: 36,
-										boxSizing: 'border-box',
-										padding: `${spacing.sm} ${spacing.sm}`,
-									},
-								'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-mark] > svg':
-									{
-										width: 26,
-										height: 19.1,
-										marginLeft: 0,
-									},
-							},
-							'& > div': {
-								transition: 'transform 240ms cubic-bezier(.22,1,.36,1)',
-							},
-							'& [data-rail-section]': {
-								maxHeight: 48,
-								overflow: 'hidden',
-								transition:
-									'max-height 240ms cubic-bezier(.22,1,.36,1), padding 240ms cubic-bezier(.22,1,.36,1), opacity 140ms ease',
-							},
-							'& [data-rail-mark] > svg': {
-								width: 33,
-								height: 24,
-								marginLeft: 0,
-								transition:
-									'width 240ms cubic-bezier(.22,1,.36,1), height 240ms cubic-bezier(.22,1,.36,1), margin 240ms cubic-bezier(.22,1,.36,1)',
-							},
-							'& [data-account-nav-heading] button': {
-								paddingLeft: spacing.xs,
-								'& > :first-child': {
-									transition:
-										'width 240ms cubic-bezier(.22,1,.36,1), height 240ms cubic-bezier(.22,1,.36,1), font-size 240ms ease',
-								},
-								transition:
-									'width 240ms cubic-bezier(.22,1,.36,1), min-height 240ms cubic-bezier(.22,1,.36,1), padding 240ms cubic-bezier(.22,1,.36,1), border-radius 240ms ease',
-							},
-							'& [data-account-nav] a': {
-								paddingInline: spacing.sm,
-								'& [data-icon]': { width: 16, height: 16 },
-								whiteSpace: 'nowrap',
-								minHeight: 34,
-								boxSizing: 'border-box',
-								transition:
-									'padding 240ms cubic-bezier(.22,1,.36,1), width 240ms cubic-bezier(.22,1,.36,1), background-color 140ms ease, color 140ms ease',
-								'&:hover': {
-									transition:
-										'padding 240ms cubic-bezier(.22,1,.36,1), width 240ms cubic-bezier(.22,1,.36,1)',
-								},
-							},
-							'& [data-rail-label]': {
-								transition:
-									'opacity 140ms ease, transform 220ms cubic-bezier(.22,1,.36,1)',
-							},
-							'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-mode-bar]':
-								{ opacity: 0, visibility: 'hidden', pointerEvents: 'none' },
-							'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-label]':
-								{
-									opacity: 0,
-									transform: 'translateX(-4px)',
-									pointerEvents: 'none',
-								},
-							'@media(prefers-reduced-motion:reduce)': {
-								transition: 'none',
-								'& [data-rail-header], & [data-rail-switcher], & [data-account-nav-heading] button > :first-child, & [data-rail-label], & [data-rail-section], & [data-account-nav] a, & [data-account-nav] a:hover, & [data-account-nav-heading] button, & > div, & [data-rail-mark] > svg':
-									{ transition: 'none' },
-							},
-							top: 'var(--desktop-toolbar-height, 0px)',
-							height: 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
-							boxSizing: 'border-box',
-							display: 'flex',
-							flexDirection: 'column',
-							fontSize: '0.9375rem',
-							lineHeight: 1.5,
-							background: `color-mix(in srgb, ${colors.background} 40%, ${colors.surface})`,
-							'@media (prefers-color-scheme: dark)': {
-								background: `color-mix(in srgb, ${colors.background} 60%, ${colors.surface})`,
-							},
-							borderRight: `1px solid ${colors.borderSubtle}`,
-							zIndex: rail.compact && rail.expanded ? 40 : 10,
-							'& [data-account-navigation]': {
-								minHeight: 0,
-								paddingTop: 0,
-							},
-							'& [data-account-nav]': { width: '100%', height: 'auto' },
-							'& [data-account-nav] > div': {
-								position: 'static',
-								paddingTop: 0,
-							},
-							[accountManagementNarrowMq]: {
-								'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-label]':
-									{ opacity: 1, transform: 'none', pointerEvents: 'auto' },
-								width: '100%',
-								overflow: 'visible',
-								'& [data-rail-label]': {
-									opacity: 1,
-									transform: 'none',
-									pointerEvents: 'auto',
-								},
-								position: 'relative',
-								top: 0,
-								height: 'auto',
-								borderRight: 0,
-								boxShadow: `0 4px 18px color-mix(in srgb, ${colors.text} 3%, transparent)`,
-								'@media (prefers-color-scheme: dark)': {
-									boxShadow: 'none',
-									borderBottom: `1px solid ${colors.borderSubtle}`,
-								},
-								'& [data-account-navigation]': {
-									overflow: 'visible',
-									paddingTop: 0,
-								},
-							},
-						}}
+						className={workspaceRailClass}
 					>
 						<div
-							css={{
-								width: 248,
-								height: '100%',
-								minHeight: 0,
-								display: 'flex',
-								flexDirection: 'column',
-								flexShrink: 0,
-								boxSizing: 'border-box',
-								[accountManagementNarrowMq]: { width: '100%' },
-							}}
+							{...css({
+								'--width': '248px',
+								'--height': '100%',
+								'--min-height': '0',
+								'--display': 'flex',
+								'--flex-direction': 'column',
+								'--flex-shrink': 0,
+								'--box-sizing': 'border-box',
+								'--max-600_width': '100%',
+							})}
 						>
 							<div
 								data-rail-header
-								css={{
-									transition: 'padding 240ms cubic-bezier(.22,1,.36,1)',
-									padding: spacing.md,
-									flexShrink: 0,
-									display: 'flex',
-									alignItems: 'center',
-									justifyContent: 'space-between',
-								}}
+								{...css({
+									'--transition': 'padding 240ms cubic-bezier(.22,1,.36,1)',
+									'--padding': spacing.md,
+									'--flex-shrink': 0,
+									'--display': 'flex',
+									'--align-items': 'center',
+									'--justify-content': 'space-between',
+								})}
 							>
 								<BrandContextMenu>
 									<SiteLink
 										href="/"
 										aria-label="Kody home"
-										css={{
-											display: 'inline-flex',
-											alignItems: 'center',
-											gap: spacing.xs,
-											color: colors.text,
-											textDecoration: 'none',
-											font: `700 1.5rem/1 ${typography.fontFamilyDisplay}`,
-											letterSpacing: '-0.01em',
-										}}
+										{...css({
+											'--display': 'inline-flex',
+											'--align-items': 'center',
+											'--gap': spacing.xs,
+											'--color': colors.text,
+											'--text-decoration': 'none',
+											'--font': `700 1.5rem/1 ${typography.fontFamilyDisplay}`,
+											'--letter-spacing': '-0.01em',
+										})}
 									>
 										<span
 											data-rail-mark
-											css={{
-												display: 'flex',
-												alignItems: 'center',
-												justifyContent: 'center',
-												width: 36,
-												height: 28,
-												flexShrink: 0,
-											}}
+											{...css({
+												'--display': 'flex',
+												'--align-items': 'center',
+												'--justify-content': 'center',
+												'--width': '36px',
+												'--height': '28px',
+												'--flex-shrink': 0,
+											})}
 										>
 											<KodyMark size={24} />
 										</span>
@@ -352,11 +182,11 @@ export function WorkspaceLayout() {
 								</BrandContextMenu>
 								<div
 									data-rail-label
-									css={{
-										display: 'flex',
-										alignItems: 'center',
-										gap: spacing.xs,
-									}}
+									{...css({
+										'--display': 'flex',
+										'--align-items': 'center',
+										'--gap': spacing.xs,
+									})}
 								>
 									<CommandTrigger />
 									<AccountMenu
@@ -370,23 +200,23 @@ export function WorkspaceLayout() {
 							</div>
 							<ShellWorkspaceSwitcher navigation={navigation} />
 							<div
-								className="fade-y fade-size-xs"
 								data-workspace-scroll
-								css={{
-									flex: 1,
-									minHeight: 0,
-									overflowY: 'auto',
-									padding: `0 ${spacing.md} ${spacing.md}`,
-									display: 'flex',
-									flexDirection: 'column',
-									gap: spacing.md,
-									'& > *': { flexShrink: 0 },
-									[accountManagementNarrowMq]: {
-										overflow: 'visible',
-										maskImage: 'none',
-										flex: 'none',
-									},
-								}}
+								{...mergeProps(
+									{ className: 'fade-y fade-size-xs' },
+									css({
+										'--flex': 1,
+										'--min-height': '0',
+										'--overflow-y': 'auto',
+										'--padding': `0 ${spacing.md} ${spacing.md}`,
+										'--display': 'flex',
+										'--flex-direction': 'column',
+										'--gap': spacing.md,
+										'--{&>*}_flex-shrink': 0,
+										'--max-600_overflow': 'visible',
+										'--max-600_mask-image': 'none',
+										'--max-600_flex': 'none',
+									}),
+								)}
 							>
 								{session.featureFlags['demo-indicator'] ? (
 									<DemoIndicator />
@@ -401,44 +231,36 @@ export function WorkspaceLayout() {
 									}
 									separateWorkspaceSwitcher
 								/>
-								<div css={{ [accountManagementNarrowMq]: { display: 'none' } }}>
-									{resources}
-								</div>
+								<div {...css({ '--max-600_display': 'none' })}>{resources}</div>
 							</div>
-							<div css={{ [accountManagementNarrowMq]: { display: 'none' } }}>
-								{adminLink}
-							</div>
+							<div {...css({ '--max-600_display': 'none' })}>{adminLink}</div>
 							<div
 								data-rail-mode-bar
-								css={{
-									padding: spacing.sm,
-									transition: 'opacity 140ms ease, visibility 140ms',
-									flexShrink: 0,
-									borderTop: `1px solid ${colors.borderSubtle}`,
-									[accountManagementNarrowMq]: { display: 'none' },
-								}}
+								{...css({
+									'--padding': spacing.sm,
+									'--transition': 'opacity 140ms ease, visibility 140ms',
+									'--flex-shrink': 0,
+									'--border-top': `1px solid ${colors.borderSubtle}`,
+									'--max-600_display': 'none',
+								})}
 							>
 								<div
 									role="group"
 									aria-label="Sidebar mode"
-									css={{
-										opacity: 0.7,
-										transition: 'opacity 180ms ease',
-										'&:hover, &:focus-within': {
-											opacity: 1,
-											transitionDuration: '0ms',
-										},
-										'@media (hover: none)': { opacity: 1 },
-										'@media (prefers-reduced-motion: reduce)': {
-											transition: 'none',
-										},
-										display: 'grid',
-										gridTemplateColumns:
+									{...css({
+										'--opacity': 0.7,
+										'--transition': 'opacity 180ms ease',
+										'--{&:hover,&:focus-within}_opacity': 1,
+										'--{&:hover,&:focus-within}_transition-duration': '0ms',
+										'--no-hover_opacity': 1,
+										'--reduce-motion_transition': 'none',
+										'--display': 'grid',
+										'--grid-template-columns':
 											'minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.3fr)',
-										gap: 2,
-										width: '100%',
-										boxSizing: 'border-box',
-									}}
+										'--gap': '2px',
+										'--width': '100%',
+										'--box-sizing': 'border-box',
+									})}
 								>
 									<Button
 										variant="ghost"
@@ -448,7 +270,7 @@ export function WorkspaceLayout() {
 										aria-label="Hide sidebar"
 										title="Keep sidebar compact"
 										aria-pressed={rail.mode === 'compact'}
-										css={sidebarModeButton}
+										{...css(sidebarModeButton)}
 									>
 										{renderIcon('sidebar-collapse', { size: '12px' })}
 										<span data-rail-label>Hide</span>
@@ -456,7 +278,7 @@ export function WorkspaceLayout() {
 									<Button
 										variant="ghost"
 										size="xs"
-										css={sidebarModeButton}
+										{...css(sidebarModeButton)}
 										onClick={() => rail.setMode('auto')}
 										aria-label="Automatic sidebar"
 										aria-pressed={rail.mode === 'auto'}
@@ -473,7 +295,7 @@ export function WorkspaceLayout() {
 										aria-pressed={rail.mode === 'show'}
 										title="Keep sidebar open until mobile"
 										data-rail-label
-										css={sidebarModeButton}
+										{...css(sidebarModeButton)}
 									>
 										{renderIcon('lock', { size: '12px' })}
 										Keep open
@@ -486,44 +308,39 @@ export function WorkspaceLayout() {
 						id="main"
 						tabIndex={-1}
 						data-workspace-panel
-						css={{
-							isolation: 'isolate',
-							zIndex: 0,
-							minWidth: 0,
-							position: 'relative',
-							background: colors.background,
-							'&::before': workspaceTextureCss,
-							'@media (min-width: 601px) and (prefers-color-scheme: light)': {
-								'&::after': {
-									content: '""',
-									position: 'absolute',
-									insetBlock: 0,
-									insetInlineStart:
-										rail.compact && rail.expanded ? 248 - 52 : 0,
-									transition:
-										'inset-inline-start 240ms cubic-bezier(.22,1,.36,1)',
-									'@media (prefers-reduced-motion: reduce)': {
-										transition: 'none',
-									},
-									width: 24,
-									zIndex: 2,
-									pointerEvents: 'none',
-									background: `linear-gradient(90deg, color-mix(in srgb, ${colors.text} 3%, transparent), transparent)`,
-								},
+						{...css(
+							{
+								'--isolation': 'isolate',
+								'--z-index': 0,
+								'--min-width': '0',
+								'--position': 'relative',
+								'--background': colors.background,
 							},
-							fontSize: '0.875rem',
-							lineHeight: 1.5,
-							'--control-font-size': '0.875rem',
-							'--control-line-height': '1.5',
-							'--control-padding-y': '0.375rem',
-							'--control-padding-x': '0.625rem',
-							'@media (pointer: coarse)': {
-								'--control-font-size': '1rem',
-								'--control-min-height': '44px',
+							workspaceTextureCss,
+							compactControlCss,
+							{
+								'--wide-light_after_content': '""',
+								'--wide-light_after_position': 'absolute',
+								'--wide-light_after_inset-block': '0',
+								'--wide-light_after_inset-inline-start':
+									rail.compact && rail.expanded ? `${248 - 52}px` : '0',
+								'--wide-light_after_transition':
+									'inset-inline-start 240ms cubic-bezier(.22,1,.36,1)',
+								'--wide-light-still_after_transition': 'none',
+								'--wide-light_after_width': '24px',
+								'--wide-light_after_z-index': 2,
+								'--wide-light_after_pointer-events': 'none',
+								'--wide-light_after_background': `linear-gradient(90deg, color-mix(in srgb, ${colors.text} 3%, transparent), transparent)`,
+								'--font-size': '0.875rem',
+								'--line-height': 1.5,
+								'--coarse_control-font-size': '1rem',
+								'--coarse_control-min-height': '44px',
+								'--padding': fullPanel
+									? 0
+									: 'clamp(var(--space_md), 3vw, calc(var(--space_xl) + var(--space_sm)))',
+								'--display': fullPanel ? 'flex' : undefined,
 							},
-							padding: fullPanel ? 0 : 'clamp(1rem, 3vw, 2.5rem)',
-							display: fullPanel ? 'flex' : undefined,
-						}}
+						)}
 					>
 						{session.guest ? <GuestBanner guest={session.guest} /> : null}
 						<Outlet />
@@ -535,7 +352,125 @@ export function WorkspaceLayout() {
 }
 
 const sidebarModeButton = {
-	minWidth: 0,
-	paddingInline: spacing.sm,
-	'&[aria-pressed=true]': { background: colors.primarySoft },
+	'--min-width': '0',
+	'--padding-inline': spacing.sm,
+	'--{&[aria-pressed=true]}_background': colors.primarySoft,
 } as const
+
+const [workspaceRailClass] = css.compose({
+	'--position': 'sticky',
+	'--width': '52px',
+	'--min-601_{&[data-rail-expanded]}_width': '248px',
+	'--overflow': 'clip',
+	'--transition':
+		'width 240ms cubic-bezier(.22,1,.36,1), box-shadow 240ms ease',
+
+	// Keep the icon column centered in the narrow rail, including its flyout.
+	'--min-601_rail-shift_transform': 'translateX(-8px)',
+	'--min-601_rail-shift_width': '264px',
+	'--min-601_rail-modes_padding-inline': 'var(--space_md)',
+	'--min-601_collapsed-switcher_padding-bottom': 'var(--space_xs)',
+	'--min-601_collapsed-heading_padding-bottom': 0,
+	'--min-601_collapsed-scroll_gap': 0,
+	'--min-601_collapsed-resources_padding-top': 0,
+	'--min-601_collapsed-resources_border-top': '0',
+	'--min-601_collapsed-resource_width': '36px',
+	'--min-601_collapsed-resource_box-sizing': 'border-box',
+	'--min-601_collapsed-resource_padding-inline': 'var(--space_sm)',
+	'--min-601_collapsed-resource-icon_display': 'flex',
+	'--min-601_collapsed-resource-icon_flex': '0 0 16px',
+	'--min-601_collapsed-resource-icon_justify-content': 'center',
+	'--min-601_collapsed-resource-heading_max-height': '0',
+	'--min-601_collapsed-resource-heading_margin': 0,
+	'--min-601_collapsed-resource-heading_overflow': 'hidden',
+	'--min-601_collapsed-header_padding-block': 'var(--space_xs)',
+	'--min-601_collapsed-button_width': '36px',
+	'--min-601_collapsed-button_min-height': '36px',
+	'--min-601_collapsed-button_padding': '2px',
+	'--min-601_collapsed-button_border-color': 'transparent',
+	'--min-601_collapsed-button_background': 'transparent',
+	'--min-601_collapsed-button_border-radius': '10px',
+	'--min-601_collapsed-avatar_width': '30px',
+	'--min-601_collapsed-avatar_height': '30px',
+	'--min-601_collapsed-avatar_font-size': '12px',
+	'--min-601_collapsed-section_max-height': '0',
+	'--min-601_collapsed-section_padding-top': 0,
+	'--min-601_collapsed-section_padding-bottom': 0,
+	'--min-601_collapsed-section_opacity': 0,
+	'--min-601_collapsed-link_width': '36px',
+	'--min-601_collapsed-link_box-sizing': 'border-box',
+	'--min-601_collapsed-link_padding': 'var(--space_sm) var(--space_sm)',
+	'--min-601_collapsed-mark_width': '26px',
+	'--min-601_collapsed-mark_height': '19.1px',
+	'--min-601_collapsed-mark_margin-left': 0,
+	'--{&>div}_transition': 'transform 240ms cubic-bezier(.22,1,.36,1)',
+	'--rail-section_max-height': '48px',
+	'--rail-section_overflow': 'hidden',
+	'--rail-section_transition':
+		'max-height 240ms cubic-bezier(.22,1,.36,1), padding 240ms cubic-bezier(.22,1,.36,1), opacity 140ms ease',
+	'--rail-mark_width': '33px',
+	'--rail-mark_height': '24px',
+	'--rail-mark_margin-left': 0,
+	'--rail-mark_transition':
+		'width 240ms cubic-bezier(.22,1,.36,1), height 240ms cubic-bezier(.22,1,.36,1), margin 240ms cubic-bezier(.22,1,.36,1)',
+	'--rail-button_padding-left': 'var(--space_xs)',
+	'--rail-avatar_transition':
+		'width 240ms cubic-bezier(.22,1,.36,1), height 240ms cubic-bezier(.22,1,.36,1), font-size 240ms ease',
+	'--rail-button_transition':
+		'width 240ms cubic-bezier(.22,1,.36,1), min-height 240ms cubic-bezier(.22,1,.36,1), padding 240ms cubic-bezier(.22,1,.36,1), border-radius 240ms ease',
+	'--rail-link_padding-inline': 'var(--space_sm)',
+	'--rail-icon_width': '16px',
+	'--rail-icon_height': '16px',
+	'--rail-link_white-space': 'nowrap',
+	'--rail-link_min-height': '34px',
+	'--rail-link_box-sizing': 'border-box',
+	'--rail-link_transition':
+		'padding 240ms cubic-bezier(.22,1,.36,1), width 240ms cubic-bezier(.22,1,.36,1), background-color 140ms ease, color 140ms ease',
+	'--{&_[data-account-nav]_a:hover}_transition':
+		'padding 240ms cubic-bezier(.22,1,.36,1), width 240ms cubic-bezier(.22,1,.36,1)',
+	'--rail-label_transition':
+		'opacity 140ms ease, transform 220ms cubic-bezier(.22,1,.36,1)',
+	'--collapsed-modes_opacity': 0,
+	'--collapsed-modes_visibility': 'hidden',
+	'--collapsed-modes_pointer-events': 'none',
+	'--min-601_collapsed-label_opacity': 0,
+	'--min-601_collapsed-label_transform': 'translateX(-4px)',
+	'--min-601_collapsed-label_pointer-events': 'none',
+	'--reduce-motion_transition': 'none',
+	'--reduce-motion_rail-motion_transition': 'none',
+	'--top': 'var(--desktop-toolbar-height, 0px)',
+	'--height': 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
+	'--box-sizing': 'border-box',
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--font-size': '0.9375rem',
+	'--line-height': 1.5,
+	'--background':
+		'color-mix(in srgb, var(--color_background) 40%, var(--color_surface))',
+	'--dark_background':
+		'color-mix(in srgb, var(--color_background) 60%, var(--color_surface))',
+	'--border-right': '1px solid var(--color_border-subtle)',
+	'--z-index': 10,
+	'--{&[data-rail-compact][data-rail-expanded]}_z-index': 40,
+	'--{&_[data-account-navigation]}_min-height': '0',
+	'--{&_[data-account-navigation]}_padding-top': 0,
+	'--{&_[data-account-nav]}_width': '100%',
+	'--{&_[data-account-nav]}_height': 'auto',
+	'--{&_[data-account-nav]>div}_position': 'static',
+	'--{&_[data-account-nav]>div}_padding-top': 0,
+	'--max-600_width': '100%',
+	'--max-600_overflow': 'visible',
+	'--max-600_rail-label_opacity': 1,
+	'--max-600_rail-label_transform': 'none',
+	'--max-600_rail-label_pointer-events': 'auto',
+	'--max-600_position': 'relative',
+	'--max-600_top': '0',
+	'--max-600_height': 'auto',
+	'--max-600_border-right': '0',
+	'--max-600_box-shadow':
+		'0 4px 18px color-mix(in srgb, var(--color_text) 3%, transparent)',
+	'--compact-dark_box-shadow': 'none',
+	'--compact-dark_border-bottom': '1px solid var(--color_border-subtle)',
+	'--max-600_{&_[data-account-navigation]}_overflow': 'visible',
+	'--max-600_{&_[data-account-navigation]}_padding-top': 0,
+})()

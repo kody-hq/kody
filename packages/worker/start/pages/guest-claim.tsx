@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { AuthLayout } from '../components/auth-layout.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Alert } from '../components/alert.tsx'
@@ -62,11 +62,11 @@ function ComesWithYou(props: { counts: GuestComesWithCounts }) {
 	})
 	if (pills.length === 0) return null
 	return (
-		<section aria-label="Comes with you" css={comesWithCss}>
-			<h2 css={sectionLabelCss}>Comes with you</h2>
-			<ul css={pillListCss}>
+		<section aria-label="Comes with you" {...css(comesWithCss)}>
+			<h2 {...css(sectionLabelCss)}>Comes with you</h2>
+			<ul {...css(pillListCss)}>
 				{pills.map((label) => (
-					<li key={label} css={pillCss}>
+					<li key={label} className={pillClass}>
 						{label}
 					</li>
 				))}
@@ -87,7 +87,7 @@ export function GuestClaimRoute(props: { data: GuestClaimPageData }) {
 					href="/login"
 					variant="primary"
 					size="md"
-					css={primaryButtonCss}
+					{...css(primaryButtonCss)}
 				>
 					Log in
 				</Button>
@@ -113,13 +113,13 @@ function GuestClaimed(props: {
 						: 'Your guest work is now yours to keep.'
 			}
 		>
-			<div css={stackCss}>
-				<span css={checkBadgeCss} aria-hidden="true">
+			<div className={stackClass}>
+				<span {...css(checkBadgeCss)} aria-hidden="true">
 					{renderIcon('check', { size: '1.4rem' })}
 				</span>
 				<ComesWithYou counts={data.comesWith} />
-				<ul css={checkListCss}>
-					<li css={checkItemCss}>
+				<ul {...css(checkListCss)}>
+					<li className={checkItemClass}>
 						{renderIcon('check', { size: '1rem' })}
 						<span>
 							Your connected agents keep working. No need to reconnect or log in
@@ -127,7 +127,7 @@ function GuestClaimed(props: {
 						</span>
 					</li>
 					{data.mode === 'merge' ? null : (
-						<li css={checkItemCss}>
+						<li className={checkItemClass}>
 							{renderIcon('check', { size: '1rem' })}
 							<span>Your $5 welcome credits are on the account.</span>
 						</li>
@@ -137,7 +137,7 @@ function GuestClaimed(props: {
 					href="/account"
 					variant="primary"
 					size="md"
-					css={primaryButtonCss}
+					{...css(primaryButtonCss)}
 				>
 					Go to your account
 				</Button>
@@ -158,9 +158,9 @@ function GuestClaimForms(props: {
 			: `Full access ended, so this account is read-only. It will be deleted on ${formatGuestDate(data.deleteAt)} MT unless you claim it.`
 	return (
 		<AuthLayout title="Claim your guest account" description={status}>
-			<div css={stackCss}>
+			<div className={stackClass}>
 				{data.phase === 'hold' ? (
-					<p role="status" css={holdNoticeCss}>
+					<p role="status" {...css(holdNoticeCss)}>
 						Read-only hold. Delete date: {formatGuestDate(data.deleteAt)} MT
 					</p>
 				) : null}
@@ -171,10 +171,10 @@ function GuestClaimForms(props: {
 				) : null}
 				<ComesWithYou counts={data.comesWith} />
 				{data.step === 'code' ? (
-					<form method="post" action={action} css={formCss}>
+					<form method="post" action={action} className={formClass}>
 						<input type="hidden" name="action" value="email_finish" />
 						<input type="hidden" name="email" value={data.codeEmail ?? ''} />
-						<label css={labelCss}>
+						<label className={labelClass}>
 							<span>
 								Enter the code sent to {data.codeEmail || 'your email'}
 							</span>
@@ -192,14 +192,14 @@ function GuestClaimForms(props: {
 							type="submit"
 							variant="primary"
 							size="md"
-							css={primaryButtonCss}
+							{...css(primaryButtonCss)}
 						>
 							Finish claiming
 						</Button>
 						<TextLink
 							tone="muted"
 							href={action}
-							css={{ justifySelf: 'center', lineHeight: 1.5 }}
+							{...css({ '--justify-self': 'center', '--line-height': 1.5 })}
 						>
 							Use a different email
 						</TextLink>
@@ -207,12 +207,12 @@ function GuestClaimForms(props: {
 				) : (
 					<>
 						{data.signedInAccount ? (
-							<form method="post" action={action} css={cardCss}>
+							<form method="post" action={action} className={cardClass}>
 								<input type="hidden" name="action" value="merge_signed_in" />
-								<h2 css={sectionTitleCss}>
+								<h2 className={sectionTitleClass}>
 									Move it into {data.signedInAccount.username}
 								</h2>
-								<p css={mutedCss}>
+								<p className={mutedClass}>
 									Packages, memories, jobs, and run history move into your
 									account. Name clashes get a new name. The agent connection
 									that created this guest keeps working and will act as{' '}
@@ -223,17 +223,22 @@ function GuestClaimForms(props: {
 									type="submit"
 									variant="primary"
 									size="md"
-									css={primaryButtonCss}
+									{...css(primaryButtonCss)}
 								>
 									Move everything into this account
 								</Button>
 							</form>
 						) : null}
-						<section css={cardCss} aria-labelledby="claim-new">
-							<h2 id="claim-new" css={sectionTitleCss}>
+						<section className={cardClass} aria-labelledby="claim-new">
+							<h2 id="claim-new" className={sectionTitleClass}>
 								Make a new account
 							</h2>
-							<form method="post" action={action} css={formCss} noValidate>
+							<form
+								method="post"
+								action={action}
+								className={formClass}
+								noValidate
+							>
 								<input type="hidden" name="action" value="email_start" />
 								<input type="hidden" name="mode" value="new" />
 								<UsernameChoiceField
@@ -241,7 +246,7 @@ function GuestClaimForms(props: {
 									value={username}
 									onChange={setUsername}
 								/>
-								<label css={labelCss}>
+								<label className={labelClass}>
 									<span>Email</span>
 									<Input
 										name="email"
@@ -254,21 +259,21 @@ function GuestClaimForms(props: {
 									type="submit"
 									variant="primary"
 									size="md"
-									css={primaryButtonCss}
+									{...css(primaryButtonCss)}
 								>
 									Email me a code
 								</Button>
 							</form>
 							<ProviderButtons action={action} providers={data.providers} />
 						</section>
-						<section css={cardCss} aria-labelledby="claim-existing">
-							<h2 id="claim-existing" css={sectionTitleCss}>
+						<section className={cardClass} aria-labelledby="claim-existing">
+							<h2 id="claim-existing" className={sectionTitleClass}>
 								I already have an account
 							</h2>
-							<form method="post" action={action} css={formCss}>
+							<form method="post" action={action} className={formClass}>
 								<input type="hidden" name="action" value="email_start" />
 								<input type="hidden" name="mode" value="merge" />
-								<label css={labelCss}>
+								<label className={labelClass}>
 									<span>Account email</span>
 									<Input
 										name="email"
@@ -281,14 +286,14 @@ function GuestClaimForms(props: {
 									type="submit"
 									variant="secondary"
 									size="md"
-									css={secondaryButtonCss}
+									{...css(secondaryButtonCss)}
 								>
 									Email me a code
 								</Button>
 							</form>
 							<ProviderButtons action={action} providers={data.providers} />
 						</section>
-						<p css={mutedCss}>
+						<p className={mutedClass}>
 							Claiming keeps your connected agents working. No need to reconnect
 							or log in again.
 						</p>
@@ -309,7 +314,7 @@ function ProviderButtons(props: {
 	].filter((value) => value !== null)
 	if (options.length === 0) return null
 	return (
-		<div css={providerRowCss}>
+		<div {...css(providerRowCss)}>
 			{options.map(([provider, label]) => (
 				<form key={provider} method="post" action={props.action}>
 					<input type="hidden" name="action" value="provider" />
@@ -318,7 +323,7 @@ function ProviderButtons(props: {
 						type="submit"
 						variant="secondary"
 						size="md"
-						css={providerButtonCss}
+						{...css(providerButtonCss)}
 					>
 						Continue with {label}
 					</Button>
@@ -328,101 +333,108 @@ function ProviderButtons(props: {
 	)
 }
 
-const primaryButtonCss = {
-	width: '100%',
+const primaryButtonCss = { '--width': '100%' }
+const secondaryButtonCss = { '--width': '100%' }
+const providerButtonCss = { '--width': '100%' }
+const [stackClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_lg)',
+})()
+const [formClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+})()
+const [cardClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_md)',
+	'--padding': 'var(--space_lg)',
+	'--border': '1px solid var(--color_border)',
+	'--border-radius': 'var(--radius_lg)',
+	'--background': 'var(--color_background)',
+})()
+const [sectionTitleClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_base)',
+	'--font-weight': 'var(--weight_semibold)',
+})()
+const sectionLabelCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-size': typography.fontSize.sm,
+	'--font-weight': typography.fontWeight.semibold,
+	'--color': colors.textMuted,
 }
-const secondaryButtonCss = {
-	width: '100%',
+const [labelClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--font-size': 'var(--size_sm)',
+	'--font-weight': 'var(--weight_medium)',
+})()
+const [mutedClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+	'--line-height': 1.5,
+})()
+const holdNoticeCss: TokenamiProperties = {
+	'--margin': 0,
+	'--padding': spacing.md,
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.warning}`,
+	'--color': colors.warningText,
+	'--font-size': typography.fontSize.sm,
+	'--font-weight': typography.fontWeight.semibold,
 }
-const providerButtonCss = { width: '100%' }
-const stackCss: CSSObject = { display: 'grid', gap: spacing.lg }
-const formCss: CSSObject = { display: 'grid', gap: spacing.sm }
-const cardCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
-	padding: spacing.lg,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.lg,
-	background: colors.background,
+const comesWithCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.sm,
 }
-const sectionTitleCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.base,
-	fontWeight: typography.fontWeight.semibold,
+const pillListCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
 }
-const sectionLabelCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.textMuted,
+const [pillClass] = css.compose({
+	'--padding': 'var(--space_xs) var(--space_md)',
+	'--border-radius': 'var(--radius_full)',
+	'--background': 'var(--color_primary-softest)',
+	'--color': 'var(--color_primary-text)',
+	'--border': '1px solid var(--color_primary-soft)',
+	'--font-size': 'var(--size_sm)',
+	'--font-weight': 'var(--weight_medium)',
+})()
+const providerRowCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--grid-template-columns': 'repeat(auto-fit, minmax(10rem, 1fr))',
+	'--gap': spacing.sm,
 }
-const labelCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.medium,
+const checkBadgeCss: TokenamiProperties = {
+	'--justify-self': 'center',
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--width': '2.75rem',
+	'--height': '2.75rem',
+	'--border-radius': radius.full,
+	'--background': colors.primarySoft,
+	'--color': colors.primaryText,
 }
-const mutedCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	lineHeight: 1.5,
+const checkListCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
 }
-const holdNoticeCss: CSSObject = {
-	margin: 0,
-	padding: spacing.md,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.warning}`,
-	color: colors.warningText,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-}
-const comesWithCss: CSSObject = { display: 'grid', gap: spacing.sm }
-const pillListCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	gap: spacing.sm,
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-}
-const pillCss: CSSObject = {
-	padding: `${spacing.xs} ${spacing.md}`,
-	borderRadius: radius.full,
-	background: colors.primarySoftest,
-	color: colors.primaryText,
-	border: `1px solid ${colors.primarySoft}`,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.medium,
-}
-const providerRowCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'repeat(auto-fit, minmax(10rem, 1fr))',
-	gap: spacing.sm,
-}
-const checkBadgeCss: CSSObject = {
-	justifySelf: 'center',
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '2.75rem',
-	height: '2.75rem',
-	borderRadius: radius.full,
-	background: colors.primarySoft,
-	color: colors.primaryText,
-}
-const checkListCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.sm,
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-}
-const checkItemCss: CSSObject = {
-	display: 'flex',
-	gap: spacing.sm,
-	alignItems: 'flex-start',
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	'& svg': { color: colors.primary, flex: 'none', marginTop: spacing.xs },
-}
+const [checkItemClass] = css.compose({
+	'--display': 'flex',
+	'--gap': 'var(--space_sm)',
+	'--align-items': 'flex-start',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+	'--{&_svg}_color': 'var(--color_primary)',
+	'--{&_svg}_flex': 'none',
+	'--{&_svg}_margin-top': 'var(--space_xs)',
+})()

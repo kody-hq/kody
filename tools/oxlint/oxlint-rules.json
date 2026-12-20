@@ -50,6 +50,7 @@
 		"kody-custom/no-raw-button-style": "error",
 		"kody-custom/prefer-shared-button": "error",
 		"kody-custom/prefer-spacing-tokens": "error",
+		"kody-custom/static-tokenami-base": "error",
 		"kody-custom/no-bare-effect": "error",
 		"kody-custom/no-raw-dialog": "error",
 		"kody-custom/no-raw-overlay": "error",

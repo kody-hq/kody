@@ -1,7 +1,8 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import type { RepositoryOwnerOption } from '#universal/repository-create.ts'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 import type { CommunityInstallOrgPicker } from '../use-community-install-org.ts'
+import { compactControlCss } from './field-control-styles.ts'
 import { Select } from './input.tsx'
 
 export function installOrgOptionLabel(owner: RepositoryOwnerOption) {
@@ -23,8 +24,8 @@ export function CommunityInstallOrgSelect(props: {
 	const personal = owners.find((owner) => owner.personal)
 	const value = selected ?? personal?.slug ?? owners[0]?.slug ?? ''
 	return (
-		<label css={props.compact ? [fieldCss, compactControlCss] : fieldCss}>
-			<span css={labelCss}>Fork into</span>
+		<label {...css(fieldCss, props.compact && compactControlCss)}>
+			<span className={labelClass}>Fork into</span>
 			<Select
 				data-testid="community-install-org"
 				disabled={props.disabled}
@@ -42,22 +43,14 @@ export function CommunityInstallOrgSelect(props: {
 }
 
 const fieldCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.sm,
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
 }
 
-/** Same compact control tokens the workspace panel sets for its fields. */
-const compactControlCss = {
-	'--control-font-size': '0.875rem',
-	'--control-line-height': '1.5',
-	'--control-padding-y': '0.375rem',
-	'--control-padding-x': '0.625rem',
-}
-
-const labelCss = {
-	color: colors.text,
-	fontWeight: typography.fontWeight.medium,
-	fontSize: typography.fontSize.sm,
-	whiteSpace: 'nowrap' as const,
-}
+const [labelClass] = css.compose({
+	'--color': 'var(--color_text)',
+	'--font-weight': 'var(--weight_medium)',
+	'--font-size': 'var(--size_sm)',
+	'--white-space': 'nowrap',
+})()

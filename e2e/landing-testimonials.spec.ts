@@ -282,9 +282,7 @@ for (const interaction of ['scroll', 'focus'] as const) {
 			const request = route.request()
 			if (
 				request.resourceType() === 'script' &&
-				!/\/(?:page-init|emotion-style-hoist)\.js$/.test(
-					new URL(request.url()).pathname,
-				)
+				!new URL(request.url()).pathname.endsWith('/page-init.js')
 			)
 				await held
 			return route.continue()

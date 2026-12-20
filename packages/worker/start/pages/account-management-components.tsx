@@ -1,10 +1,10 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { Inline, Stack } from '../components/layout.tsx'
 import { useMatches, useRouteContext } from '@tanstack/react-router'
 import type { MatchedPageNavigation } from '../page-navigation.ts'
 import { appShellForMatches } from '../app-shell.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { useContext, type ReactNode, type FormEvent, type Ref } from 'react'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
 import { WorkspaceSwitcher } from '../components/workspace-switcher.tsx'
@@ -15,17 +15,14 @@ import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { formatNullableTimestamp } from '../components/local-timestamp.tsx'
 import {
 	colors,
+	layoutMaxWidths,
+	pageGutter,
 	radius,
 	spacing,
 	transitions,
 	typography,
 } from '#universal/styles/tokens.ts'
-import {
-	fieldLabelCss,
-	hoverMq,
-	layoutMaxWidths,
-	pageGutter,
-} from '#universal/styles/style-primitives.ts'
+import { fieldLabelCss } from '#universal/styles/style-primitives.ts'
 import { useShellData } from '../routes/__root.tsx'
 import { getSessionDisplayName, type SessionInfo } from '#client/session.ts'
 import { isFeatureFlagEnabled } from '#client/feature-flags.ts'
@@ -44,15 +41,9 @@ import {
 	type EntityExplainerId,
 } from './entity-explainer.tsx'
 import { AccountSectionTabs } from './account-section-tabs.tsx'
-import {
-	AccountManagementLinkNav,
-	accountManagementNarrowMq,
-} from './account-management-link-nav.tsx'
+import { AccountManagementLinkNav } from './account-management-link-nav.tsx'
 
-export {
-	AccountManagementInlineLinkNav,
-	accountManagementNarrowMq,
-} from './account-management-link-nav.tsx'
+export { AccountManagementInlineLinkNav } from './account-management-link-nav.tsx'
 
 /*
  * Account-area visual language, ported from the redesign prototype
@@ -63,70 +54,59 @@ export {
  */
 
 /** Shared account section card. */
-const accountSectionCss: CSSObject = {
-	...surfaceCardCss,
-	padding: `clamp(${spacing.md}, 2vw, ${spacing.lg})`,
-	scrollMarginTop: '5.5rem',
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr)',
-	gap: spacing.md,
-}
+const accountSectionCss: TokenamiProperties = css(surfaceCardCss, {
+	'--padding': `clamp(${spacing.md}, 2vw, ${spacing.lg})`,
+	'--scroll-margin-top': '5.5rem',
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr)',
+	'--gap': spacing.md,
+}).style
 
 /** `.account-section h2` — display face, quiet weight. */
-const accountSectionTitleCss: CSSObject = {
-	margin: 0,
-	minWidth: 0,
-	overflowWrap: 'anywhere',
-	fontSize: typography.fontSize.lg,
-	fontWeight: typography.fontWeight.semibold,
-	letterSpacing: '-0.014em',
-	color: colors.text,
-	lineHeight: 1.2,
+const accountSectionTitleCss: TokenamiProperties = {
+	'--margin': 0,
+	'--min-width': '0',
+	'--overflow-wrap': 'anywhere',
+	'--font-size': typography.fontSize.lg,
+	'--font-weight': typography.fontWeight.semibold,
+	'--letter-spacing': '-0.014em',
+	'--color': colors.text,
+	'--line-height': 1.2,
 }
 
 /** `.account-section > p` — muted lede with a reading measure. */
-const accountSectionLedeCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.base,
-	maxWidth: '60ch',
-	textWrap: 'balance' as const,
+const accountSectionLedeCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.base,
+	'--max-width': '60ch',
+	'--text-wrap': 'balance',
 }
 
 /** `.verified` — the little green status pill next to the account email. */
 
 /** `.account-actions` — wrapping row of small pill/ghost actions. */
-export const accountActionsCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
+export const accountActionsCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
 }
 
 /** `.account-more` — quiet green disclosure ("Change email"). */
-export const accountDisclosureCss: CSSObject = {
-	'& > summary': {
-		cursor: 'pointer',
-		fontWeight: 600,
-		color: colors.primaryText,
-		width: 'fit-content',
-		minHeight: '44px',
-		boxSizing: 'border-box' as const,
-		paddingBlock: spacing.sm,
-		transition: `color ${transitions.fast}`,
-	},
-	[hoverMq]: {
-		'& > summary:hover': { color: colors.text },
-	},
-	'&[open] > summary': { marginBottom: spacing.sm },
-	'& > :not(summary)': {
-		'@media (prefers-reduced-motion: no-preference)': {
-			transition: `opacity 200ms ${transitions.easeOut}, translate 200ms ${transitions.easeOut}`,
-		},
-		'@starting-style': {
-			opacity: 0,
-			translate: '0 4px',
-		},
-	},
+export const accountDisclosureCss: TokenamiProperties = {
+	'--{&>summary}_cursor': 'pointer',
+	'--{&>summary}_font-weight': 600,
+	'--{&>summary}_color': colors.primaryText,
+	'--{&>summary}_width': 'fit-content',
+	'--{&>summary}_min-height': '44px',
+	'--{&>summary}_box-sizing': 'border-box',
+	'--{&>summary}_padding-block': spacing.sm,
+	'--{&>summary}_transition': `color ${transitions.fast}`,
+	'--fine-pointer_{&>summary:hover}_color': colors.text,
+	'--{&[open]>summary}_margin-bottom': spacing.sm,
+	'--motion_{&>:not(summary)}_transition': `opacity 200ms ${transitions.easeOut}, translate 200ms ${transitions.easeOut}`,
+	'--starting_{&>:not(summary)}_opacity': 0,
+	'--starting_{&>:not(summary)}_translate': '0 4px',
 }
 
 type AccountManagementSlot = ReactNode
@@ -181,53 +161,61 @@ export function AccountManagementShell(props: AccountManagementShellProps) {
 				sharedLayout ? (props.layout ?? 'detail') : undefined
 			}
 			aria-busy={props.busy ? 'true' : undefined}
-			css={{
-				width: '100%',
-				maxWidth: sharedLayout
-					? props.maxWidth &&
-						(props.layout === 'form' || props.layout === 'detail')
-						? `min(${previousContentWidth}, ${props.maxWidth})`
-						: workspacePageWidths[props.layout ?? 'detail']
-					: hasNavigation
-						? layoutMaxWidths.extended
-						: (props.maxWidth ?? layoutMaxWidths.extended),
-				margin: sharedLayout ? 0 : '0 auto',
-				flexGrow: 1,
-				boxSizing: 'border-box',
-				display: 'grid',
-				alignContent: 'start',
-				padding: sharedLayout ? 0 : `0 ${pageGutter} clamp(3rem, 7vw, 5rem)`,
-				...(hasNavigation
+			{...css(
+				{
+					'--width': '100%',
+					'--max-width': sharedLayout
+						? props.maxWidth &&
+							(props.layout === 'form' || props.layout === 'detail')
+							? `min(${previousContentWidth}, ${props.maxWidth})`
+							: workspacePageWidths[props.layout ?? 'detail']
+						: hasNavigation
+							? layoutMaxWidths.extended
+							: (props.maxWidth ?? layoutMaxWidths.extended),
+					'--margin': sharedLayout ? 0 : '0 auto',
+					'--flex-grow': 1,
+					'--box-sizing': 'border-box',
+					'--display': 'grid',
+					'--align-content': 'start',
+					'--padding': sharedLayout
+						? 0
+						: `0 ${pageGutter} clamp(var(--space_2xl), 7vw, calc(var(--space_2xl) + var(--space_xl)))`,
+				},
+				hasNavigation
 					? {
-							gridTemplateColumns: '200px minmax(0, 1fr)',
-							columnGap: `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.lg}))`,
+							'--grid-template-columns': '200px minmax(0, 1fr)',
+							'--column-gap': `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.lg}))`,
 						}
-					: {}),
-				[accountManagementNarrowMq]: { gridTemplateColumns: 'minmax(0, 1fr)' },
-			}}
+					: {},
+				{ '--max-600_grid-template-columns': 'minmax(0, 1fr)' },
+			)}
 		>
 			{hasNavigation && props.currentHref ? <ShellNavigation /> : null}
 			<div
 				data-account-content
-				css={{
-					minWidth: 0,
-					paddingTop: sharedLayout ? 0 : 'clamp(2rem, 5vw, 3.5rem)',
-					display: 'grid',
-					alignContent: 'start',
-					alignItems: 'start',
-					gap: hasNavigation ? accountSectionGap : spacing.xl,
-					...(!sharedLayout && props.maxWidth
-						? { '& > *': { maxWidth: props.maxWidth } }
-						: {}),
-					[accountManagementNarrowMq]: {
-						gap: spacing.xl,
-						paddingTop: sharedLayout
+				{...css(
+					{
+						'--min-width': '0',
+						'--padding-top': sharedLayout
+							? 0
+							: 'clamp(var(--space_xl), 5vw, calc(var(--space_2xl) + var(--space_sm)))',
+						'--display': 'grid',
+						'--align-content': 'start',
+						'--align-items': 'start',
+						'--gap': hasNavigation ? accountSectionGap : spacing.xl,
+					},
+					!sharedLayout && props.maxWidth
+						? { '--{&>*}_max-width': props.maxWidth }
+						: {},
+					{
+						'--max-600_gap': spacing.xl,
+						'--max-600_padding-top': sharedLayout
 							? 0
 							: hasNavigation
 								? spacing.xl
-								: 'clamp(2rem, 5vw, 3.5rem)',
+								: 'clamp(var(--space_xl), 5vw, calc(var(--space_2xl) + var(--space_sm)))',
 					},
-				}}
+				)}
 			>
 				{props.busy ? <LoadingIndicator label="Loading…" overlay /> : null}
 				{props.children}
@@ -247,13 +235,14 @@ export function ShellWorkspaceSwitcher({
 	return (
 		<div
 			data-rail-switcher
-			css={{
-				flexShrink: 0,
-				padding: `0 ${spacing.md} ${spacing.md}`,
-				transition: 'padding 240ms cubic-bezier(.22,1,.36,1)',
+			{...css({
+				'--flex-shrink': 0,
+				'--padding': `0 ${spacing.md} ${spacing.md}`,
+				'--transition': 'padding 240ms cubic-bezier(.22,1,.36,1)',
+
 				// Narrow layouts use the drawer switcher inside the mobile menu.
-				[accountManagementNarrowMq]: { display: 'none' },
-			}}
+				'--max-600_display': 'none',
+			})}
 		>
 			<WorkspaceSwitcher {...rail.workspaceSwitcher} placement="rail" />
 		</div>
@@ -277,12 +266,10 @@ export function ShellNavigation({
 	return (
 		<div
 			data-account-navigation
-			css={{
-				minWidth: 0,
-				[accountManagementNarrowMq]: {
-					paddingTop: `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
-				},
-			}}
+			{...css({
+				'--min-width': '0',
+				'--max-600_padding-top': `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
+			})}
 		>
 			<AccountManagementLinkNav
 				mobileFooter={mobileFooter}
@@ -326,33 +313,33 @@ type AccountManagementHeaderProps = {
 export function AccountManagementHeader(props: AccountManagementHeaderProps) {
 	return (
 		<header
-			css={{
-				display: 'flex',
-				justifyContent: 'space-between',
-				alignItems: 'flex-start',
-				gap: spacing.md,
-				flexWrap: 'wrap',
-			}}
+			{...css({
+				'--display': 'flex',
+				'--justify-content': 'space-between',
+				'--align-items': 'flex-start',
+				'--gap': spacing.md,
+				'--flex-wrap': 'wrap',
+			})}
 		>
-			<Stack gap="sm" css={{ minWidth: 0 }}>
+			<Stack gap="sm" {...css({ '--min-width': '0' })}>
 				{props.eyebrow ?? null}
 				<Inline gap="xs" wrap={false}>
 					<h1
-						css={{
-							fontSize: 'clamp(1.75rem, 3vw, 2rem)',
-							fontWeight: 650,
-							letterSpacing: '-0.026em',
-							lineHeight: 1.08,
-							color: colors.text,
-							margin: 0,
-						}}
+						{...css({
+							'--font-size': 'clamp(1.75rem, 3vw, 2rem)',
+							'--font-weight': 650,
+							'--letter-spacing': '-0.026em',
+							'--line-height': 1.08,
+							'--color': colors.text,
+							'--margin': 0,
+						})}
 					>
 						{props.title}
 					</h1>
 					{props.titleAside ?? null}
 				</Inline>
 				{props.description ? (
-					<p css={{ color: colors.textMuted, margin: 0 }}>
+					<p {...css({ '--color': colors.textMuted, '--margin': 0 })}>
 						{props.description}
 					</p>
 				) : null}
@@ -605,10 +592,10 @@ export function AccountManagementMessage(props: AccountManagementMessageProps) {
 		<p
 			role={props.tone === 'error' ? 'alert' : 'status'}
 			aria-live={props.tone === 'error' ? 'assertive' : 'polite'}
-			css={{
-				color: props.tone === 'error' ? colors.error : colors.text,
-				margin: 0,
-			}}
+			{...css({
+				'--color': props.tone === 'error' ? colors.error : colors.text,
+				'--margin': 0,
+			})}
 		>
 			{props.children}
 		</p>
@@ -636,7 +623,7 @@ type AccountManagementPanelProps = {
 
 export function AccountManagementPanel(props: AccountManagementPanelProps) {
 	const title = props.title ? (
-		<h2 id={props.headingId} css={accountSectionTitleCss}>
+		<h2 id={props.headingId} {...css(accountSectionTitleCss)}>
 			{props.title}
 		</h2>
 	) : null
@@ -653,24 +640,24 @@ export function AccountManagementPanel(props: AccountManagementPanelProps) {
 						title
 					)}
 					{props.description ? (
-						<p css={accountSectionLedeCss}>{props.description}</p>
+						<p {...css(accountSectionLedeCss)}>{props.description}</p>
 					) : null}
 				</Stack>
 			) : null}
 			{props.children}
 		</>
 	)
-	const sectionCss =
-		props.tone === 'attention'
-			? [accountSectionCss, accountSectionAttentionCss]
-			: accountSectionCss
+	const sectionProps = css(
+		accountSectionCss,
+		props.tone === 'attention' && accountSectionAttentionCss,
+	)
 
 	return props.asForm ? (
 		<form
 			id={props.id}
 			method="post"
 			noValidate
-			css={sectionCss}
+			{...sectionProps}
 			data-testid={props.testId}
 			data-account-section=""
 			onSubmit={props.onSubmit}
@@ -685,7 +672,7 @@ export function AccountManagementPanel(props: AccountManagementPanelProps) {
 			aria-busy={props.busy || undefined}
 			data-testid={props.testId}
 			data-account-section=""
-			css={sectionCss}
+			{...sectionProps}
 		>
 			{content()}
 		</section>
@@ -693,12 +680,10 @@ export function AccountManagementPanel(props: AccountManagementPanelProps) {
 }
 
 /** Warning edge on the shared card; the copy carries the message. */
-const accountSectionAttentionCss: CSSObject = {
-	borderColor: `color-mix(in srgb, ${colors.warning} 55%, ${colors.borderSubtle})`,
-	boxShadow: `inset 3px 0 0 ${colors.warning}`,
-	'@media (prefers-color-scheme: dark)': {
-		boxShadow: `inset 3px 0 0 ${colors.warning}`,
-	},
+const accountSectionAttentionCss: TokenamiProperties = {
+	'--border-color': `color-mix(in srgb, ${colors.warning} 55%, ${colors.borderSubtle})`,
+	'--box-shadow': `inset 3px 0 0 ${colors.warning}`,
+	'--dark_box-shadow': `inset 3px 0 0 ${colors.warning}`,
 }
 
 type MetadataGridProps = {
@@ -713,8 +698,9 @@ type MetadataGridProps = {
 export function MetadataGrid(props: MetadataGridProps) {
 	return (
 		<dl
-			css={{
-				display: 'grid',
+			{...css({
+				'--display': 'grid',
+
 				// Columns come from the room available rather than a per-page
 				// count. A declared `columns={3}` divided the 376px detail pane
 				// into 115px columns, which is a third of a UUID. The 14rem floor
@@ -723,21 +709,22 @@ export function MetadataGrid(props: MetadataGridProps) {
 				// without a breakpoint having to guess the container's width.
 				// The `min()` keeps the floor from overflowing a container
 				// narrower than the floor itself.
-				gridTemplateColumns: 'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))',
-				gap: spacing.md,
-				margin: 0,
-			}}
+				'--grid-template-columns':
+					'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))',
+				'--gap': spacing.md,
+				'--margin': 0,
+			})}
 		>
 			{props.items.map((item) => (
-				<div key={item.key ?? item.label} css={{ minWidth: 0 }}>
-					<dt css={fieldLabelCss}>{item.label}</dt>
+				<div key={item.key ?? item.label} {...css({ '--min-width': '0' })}>
+					<dt {...css(fieldLabelCss)}>{item.label}</dt>
 					<dd
-						css={{
-							margin: 0,
-							color: colors.text,
-							minWidth: 0,
-							overflowWrap: 'anywhere',
-						}}
+						{...css({
+							'--margin': 0,
+							'--color': colors.text,
+							'--min-width': '0',
+							'--overflow-wrap': 'anywhere',
+						})}
 					>
 						{item.value}
 					</dd>
@@ -766,40 +753,40 @@ export function IdValue(props: {
 }) {
 	return (
 		<span
-			css={{
-				display: 'flex',
-				alignItems: 'center',
-				gap: spacing.xs,
-				minWidth: 0,
-			}}
+			{...css({
+				'--display': 'flex',
+				'--align-items': 'center',
+				'--gap': spacing.xs,
+				'--min-width': '0',
+			})}
 		>
 			<code
 				title={props.value}
-				css={{
-					minWidth: 0,
-					overflow: 'hidden',
-					textOverflow: 'ellipsis',
-					whiteSpace: 'nowrap',
-					userSelect: 'all',
-					fontFamily: 'monospace',
-					fontSize: typography.fontSize.sm,
-					padding: `${spacing.xs} ${spacing.sm}`,
-					borderRadius: radius.sm,
-					border: `1px solid ${colors.border}`,
-					backgroundColor: colors.background,
-					color: colors.text,
-				}}
+				{...css({
+					'--min-width': '0',
+					'--overflow': 'hidden',
+					'--text-overflow': 'ellipsis',
+					'--white-space': 'nowrap',
+					'--user-select': 'all',
+					'--font-family': 'monospace',
+					'--font-size': typography.fontSize.sm,
+					'--padding': `${spacing.xs} ${spacing.sm}`,
+					'--border-radius': radius.sm,
+					'--border': `1px solid ${colors.border}`,
+					'--background-color': colors.background,
+					'--color': colors.text,
+				})}
 			>
 				{props.visibleCharacters === undefined ? (
 					props.value
 				) : (
 					<span
-						css={{
-							display: 'block',
-							overflow: 'hidden',
-							textOverflow: 'ellipsis',
-							maxWidth: `${props.visibleCharacters + 1}ch`,
-						}}
+						{...css({
+							'--display': 'block',
+							'--overflow': 'hidden',
+							'--text-overflow': 'ellipsis',
+							'--max-width': `${props.visibleCharacters + 1}ch`,
+						})}
 					>
 						{props.value}
 					</span>
@@ -825,10 +812,10 @@ export function TimestampValue(props: {
 }) {
 	return (
 		<span
-			css={{
-				whiteSpace: 'nowrap',
-				fontVariantNumeric: 'tabular-nums',
-			}}
+			{...css({
+				'--white-space': 'nowrap',
+				'--font-variant-numeric': 'tabular-nums',
+			})}
 		>
 			{formatNullableTimestamp(props.value, props.fallback ?? '—')}
 		</span>
@@ -840,9 +827,11 @@ export function TimestampValue(props: {
  * The redesign never uses green as a background wash — emphasis lives in the
  * callout's copy and action, not its border.
  */
-export const noticeCardCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
-	padding: spacing.lg,
-	...surfaceCardCss,
-}
+export const noticeCardCss: TokenamiProperties = css(
+	{
+		'--display': 'grid',
+		'--gap': spacing.md,
+		'--padding': spacing.lg,
+	},
+	surfaceCardCss,
+).style

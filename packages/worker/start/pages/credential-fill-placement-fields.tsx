@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-import { css } from '@emotion/react'
+import { css } from '@tokenami/css'
 import {
 	type FillPlacementDraft,
 	fillPlacementPartIds,
@@ -22,37 +21,37 @@ const partsLabel: Record<FillPlacementPartId, string> = {
 	body: 'Body',
 }
 
-const listCss = css({
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-	display: 'grid',
-	gap: spacing.xs,
-})
+const listCss = {
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+	'--display': 'grid',
+	'--gap': spacing.xs,
+} as const
 
-const rowCss = css({
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.sm,
-	color: colors.text,
-	fontSize: typography.fontSize.sm,
-})
+const [rowClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': 'var(--space_sm)',
+	'--color': 'var(--color_text)',
+	'--font-size': 'var(--size_sm)',
+})()
 
-const hintCss = css({
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-})
+const [hintClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
 
-const warningCss = css({
-	margin: 0,
-	padding: spacing.sm,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.warning}`,
-	background: `color-mix(in srgb, ${colors.warning} 10%, transparent)`,
-	color: colors.warningText,
-	fontSize: typography.fontSize.sm,
-})
+const warningCss = {
+	'--margin': 0,
+	'--padding': spacing.sm,
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.warning}`,
+	'--background': `color-mix(in srgb, ${colors.warning} 10%, transparent)`,
+	'--color': colors.warningText,
+	'--font-size': typography.fontSize.sm,
+} as const
 
 type CredentialFillPlacementFieldsProps = {
 	draft: FillPlacementDraft
@@ -75,18 +74,18 @@ export function CredentialFillPlacementFields(
 ) {
 	const { draft, onChange, disabled } = props
 	return (
-		<div css={fieldCss}>
+		<div {...css(fieldCss)}>
 			{props.hideLegend ? null : (
-				<span css={fieldLabelCss}>Fill placement</span>
+				<span {...css(fieldLabelCss)}>Fill placement</span>
 			)}
-			<p css={hintCss}>
+			<p className={hintClass}>
 				Choose where Kody may place this credential on an outbound request. New
 				credentials default to headers only.
 			</p>
-			<ul css={listCss}>
+			<ul {...css(listCss)}>
 				{fillPlacementPartIds.map((part) => (
 					<li key={part}>
-						<label css={rowCss}>
+						<label className={rowClass}>
 							<Checkbox
 								checked={draft[part]}
 								disabled={disabled}
@@ -100,15 +99,15 @@ export function CredentialFillPlacementFields(
 				))}
 			</ul>
 			{draft.query || draft.path || draft.body ? (
-				<p css={warningCss} role="note">
+				<p {...css(warningCss)} role="note">
 					The host may store a value sent in the query, URL path, or body (for
 					example in access logs or a saved record). Allow these only when the
 					host needs the credential there. Saving here is your opt-in.
 				</p>
 			) : null}
 			{draft.headers ? (
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Named headers (optional)</span>
+				<label {...css(fieldCss)}>
+					<span {...css(fieldLabelCss)}>Named headers (optional)</span>
 					<Input
 						type="text"
 						value={draft.namedHeaders}
@@ -121,7 +120,7 @@ export function CredentialFillPlacementFields(
 							})
 						}}
 					/>
-					<p css={hintCss}>
+					<p className={hintClass}>
 						Leave empty to allow any header name. Comma-separated list limits
 						fill to those names.
 					</p>

@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
 import { PageSection } from '../components/page-section.tsx'
 import { createPageQuery } from '../page-query.ts'

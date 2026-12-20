@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import type { OAuthAuthorizeConsentOrg } from '#universal/loader-data.ts'
 import {
 	descriptionCss,
@@ -14,19 +14,19 @@ export function ConsentWorkspaceLabel({
 }) {
 	return (
 		<span
-			css={{
-				display: 'flex',
-				flexWrap: 'wrap',
-				alignItems: 'baseline',
-				columnGap: spacing.sm,
-				rowGap: spacing.xs,
-				minWidth: 0,
-				overflowWrap: 'anywhere',
-			}}
+			{...css({
+				'--display': 'flex',
+				'--flex-wrap': 'wrap',
+				'--align-items': 'baseline',
+				'--column-gap': spacing.sm,
+				'--row-gap': spacing.xs,
+				'--min-width': '0',
+				'--overflow-wrap': 'anywhere',
+			})}
 		>
 			<strong>@{org.slug}</strong>
 			{org.displayName ? (
-				<span css={descriptionCss}>{org.displayName}</span>
+				<span {...css(descriptionCss)}>{org.displayName}</span>
 			) : null}
 			{org.role ? <Badge>{org.role}</Badge> : null}
 		</span>
@@ -34,33 +34,27 @@ export function ConsentWorkspaceLabel({
 }
 
 export const consentWorkspaceListCss = {
-	maxHeight: '13.5rem',
-	overflowY: 'auto' as const,
-	listStyle: 'none',
-	margin: 0,
-	padding: spacing.xs,
-	display: 'grid',
-	gap: spacing.xs,
+	'--max-height': '13.5rem',
+	'--overflow-y': 'auto',
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': spacing.xs,
+	'--display': 'grid',
+	'--gap': spacing.xs,
 }
 
-export const consentDisclosureCss = {
-	...nativeDisclosureCss,
-	'& > summary': {
-		...nativeDisclosureCss['& > summary'],
-		minHeight: 0,
-		paddingBlock: spacing.xs,
-		fontSize: typography.fontSize.sm,
-		color: colors.textMuted,
-	},
-}
+export const consentDisclosureCss = css(nativeDisclosureCss, {
+	'--{&>summary}_min-height': '0',
+	'--{&>summary}_padding-block': spacing.xs,
+	'--{&>summary}_font-size': typography.fontSize.sm,
+	'--{&>summary}_color': colors.textMuted,
+}).style
 
 export const consentWorkspaceTabsCss = {
-	width: '100%',
-	'& > [role="tab"]': { flex: 1 },
-	'@media (max-width: 30rem)': {
-		flexDirection: 'column' as const,
-		'& > [role="tab"]': { width: '100%' },
-	},
+	'--width': '100%',
+	'--{&>[role="tab"]}_flex': 1,
+	'--max-30rem_flex-direction': 'column',
+	'--max-30rem_{&>[role="tab"]}_width': '100%',
 }
 
 function ConsentWorkspaceList({
@@ -69,7 +63,7 @@ function ConsentWorkspaceList({
 	orgs: ReadonlyArray<OAuthAuthorizeConsentOrg>
 }) {
 	return (
-		<ul css={consentWorkspaceListCss}>
+		<ul {...css(consentWorkspaceListCss)}>
 			{orgs.map((org) => (
 				<li key={org.slug}>
 					<ConsentWorkspaceLabel org={org} />
@@ -85,7 +79,7 @@ export function ConsentWorkspaceDisclosure(props: {
 }) {
 	if (props.orgs.length === 0) return null
 	return (
-		<details css={consentDisclosureCss}>
+		<details {...css(consentDisclosureCss)}>
 			<summary>{props.summary}</summary>
 			<DedicatedConnectionHelp />
 			<ConsentWorkspaceList orgs={props.orgs} />
@@ -95,7 +89,7 @@ export function ConsentWorkspaceDisclosure(props: {
 
 function DedicatedConnectionHelp() {
 	return (
-		<p css={descriptionCss}>
+		<p {...css(descriptionCss)}>
 			Connect separately with <code>/mcp?org=&lt;slug&gt;</code>.
 		</p>
 	)
@@ -106,22 +100,20 @@ export function AllConsentWorkspaces(props: {
 	excluded: ReadonlyArray<OAuthAuthorizeConsentOrg>
 }) {
 	return (
-		<details css={consentDisclosureCss}>
+		<details {...css(consentDisclosureCss)}>
 			<summary>
 				{props.included.length} workspaces included · {props.excluded.length}{' '}
 				excluded
 			</summary>
 			<div
-				css={{
-					display: 'grid',
-					gap: spacing.sm,
-					gridTemplateColumns: props.excluded.length
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.sm,
+					'--grid-template-columns': props.excluded.length
 						? 'repeat(2, minmax(0, 1fr))'
 						: undefined,
-					'@media (max-width: 30rem)': {
-						gridTemplateColumns: 'minmax(0, 1fr)',
-					},
-				}}
+					'--max-30rem_grid-template-columns': 'minmax(0, 1fr)',
+				})}
 			>
 				<div>
 					<p>Included workspaces</p>
@@ -141,7 +133,7 @@ export function AllConsentWorkspaces(props: {
 
 export function LockedConsentWorkspace({ slug }: { slug: string }) {
 	return (
-		<p css={descriptionCss} data-testid="oauth-authorize-org-locked">
+		<p {...css(descriptionCss)} data-testid="oauth-authorize-org-locked">
 			Workspace <Badge>@{slug}</Badge>{' '}
 			<span data-testid="oauth-authorize-org-locked-reason">
 				Locked by the connection link

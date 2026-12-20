@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const { build } = require('esbuild')
-const { mkdirSync, readFileSync } = require('node:fs')
+const { mkdirSync } = require('node:fs')
 const { chromium, expect } = require('@playwright/test')
 const { resolve } = require('node:path')
 
@@ -80,12 +80,16 @@ window.remountPanel();
 		const page = await browser.newPage({
 			viewport: { width: 1000, height: 800 },
 		})
+		// Switching color schemes transitions control colors. Capture the final frame.
+		const screenshot = (filename) =>
+			page.screenshot({
+				animations: 'disabled',
+				path: resolve(root, 'artifacts', filename),
+			})
 		const errors = []
 		page.on('pageerror', (error) => errors.push(error.message))
-		const styles = readFileSync(
-			resolve(root, 'packages/worker/public/styles.css'),
-			'utf8',
-		)
+		const { fixtureCss } = await import('../../../e2e/design-token-css.ts')
+		const styles = fixtureCss()
 		async function prepareFixture(
 			native,
 			needsOnboarding = false,
@@ -361,12 +365,7 @@ window.remountPanel();
 		await expect(stage('attach')).toHaveCount(0)
 		for (const colorScheme of ['light', 'dark']) {
 			await page.emulateMedia({ colorScheme })
-			await page.screenshot({
-				path: resolve(
-					root,
-					`artifacts/desktop-setup-stage-overview-${colorScheme}.png`,
-				),
-			})
+			await screenshot(`desktop-setup-stage-overview-${colorScheme}.png`)
 		}
 		await page.emulateMedia({ colorScheme: 'light' })
 		await page
@@ -378,17 +377,10 @@ window.remountPanel();
 		await expect(stage('attach')).toHaveCount(0)
 		for (const colorScheme of ['light', 'dark']) {
 			await page.emulateMedia({ colorScheme })
-			await page.screenshot({
-				path: resolve(
-					root,
-					`artifacts/desktop-setup-stage-register-${colorScheme}.png`,
-				),
-			})
+			await screenshot(`desktop-setup-stage-register-${colorScheme}.png`)
 		}
 		await page.emulateMedia({ colorScheme: 'light' })
-		await page.screenshot({
-			path: resolve(root, 'artifacts/desktop-machine-wizard.png'),
-		})
+		await screenshot('desktop-machine-wizard.png')
 		await page
 			.getByRole('button', { name: 'Register this device', exact: true })
 			.click()
@@ -397,12 +389,7 @@ window.remountPanel();
 		).toBeVisible()
 		for (const colorScheme of ['light', 'dark']) {
 			await page.emulateMedia({ colorScheme })
-			await page.screenshot({
-				path: resolve(
-					root,
-					`artifacts/desktop-setup-stage-done-${colorScheme}.png`,
-				),
-			})
+			await screenshot(`desktop-setup-stage-done-${colorScheme}.png`)
 		}
 		await page.emulateMedia({ colorScheme: 'light' })
 		assert.deepEqual(await page.evaluate(() => window.fixture.puts), [
@@ -532,12 +519,9 @@ window.remountPanel();
 		await expect(page.getByLabel('Machine name')).toHaveCount(0)
 		for (const colorScheme of ['light', 'dark']) {
 			await page.emulateMedia({ colorScheme })
-			await page.screenshot({
-				path: resolve(
-					root,
-					`artifacts/desktop-machine-existing-registration-${colorScheme}.png`,
-				),
-			})
+			await screenshot(
+				`desktop-machine-existing-registration-${colorScheme}.png`,
+			)
 		}
 		await page
 			.getByRole('dialog')
@@ -617,35 +601,18 @@ window.remountPanel();
 		await expect(
 			servicePanel.getByRole('button', { name: 'Pause', exact: true }),
 		).toBeEnabled()
-		const settled = (locator) =>
-			locator.evaluate((element) =>
-				Promise.all(
-					element
-						.getAnimations({ subtree: true })
-						.map((animation) => animation.finished),
-				),
-			)
 		for (const colorScheme of ['light', 'dark']) {
 			await page.emulateMedia({ colorScheme })
-			await settled(servicePanel)
-			await page.screenshot({
-				path: resolve(
-					root,
-					`artifacts/desktop-machine-card-closed-${colorScheme}.png`,
-				),
-			})
+			await screenshot(`desktop-machine-card-closed-${colorScheme}.png`)
 			await serviceMore.click()
-			await expect(page.getByRole('menu')).toBeVisible()
+			const menu = page.getByRole('menu')
+			await expect(menu).toBeVisible()
 			await expect(
-				page.getByRole('menuitem', { name: 'Update runner now' }),
+				menu.getByRole('menuitem', { name: 'Update runner now' }),
 			).toHaveCount(0)
-			await settled(page.getByRole('menu'))
-			await page.screenshot({
-				path: resolve(
-					root,
-					`artifacts/desktop-machine-card-menu-${colorScheme}.png`,
-				),
-			})
+			// The popup can have a bounding box before its opening transition starts.
+			await expect(menu).toHaveCSS('opacity', '1')
+			await screenshot(`desktop-machine-card-menu-${colorScheme}.png`)
 			await page.keyboard.press('Escape')
 			await expect(page.getByRole('menu')).toHaveCount(0)
 		}
@@ -873,18 +840,8 @@ window.remountPanel();
 		)
 		for (const colorScheme of ['light', 'dark']) {
 			await page.emulateMedia({ colorScheme })
-			await page.screenshot({
-				path: resolve(
-					root,
-					`artifacts/desktop-setup-stage-attach-${colorScheme}.png`,
-				),
-			})
-			await page.screenshot({
-				path: resolve(
-					root,
-					`artifacts/desktop-machine-attach-org-${colorScheme}.png`,
-				),
-			})
+			await screenshot(`desktop-setup-stage-attach-${colorScheme}.png`)
+			await screenshot(`desktop-machine-attach-org-${colorScheme}.png`)
 		}
 		await page.emulateMedia({ colorScheme: 'light' })
 		await page

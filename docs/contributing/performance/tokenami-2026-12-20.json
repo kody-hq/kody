@@ -1,0 +1,3109 @@
+{
+	"baselineCommit": "c84a0e84a3a6b71f3c2037d3cd588602715c1a3f",
+	"measuredAt": "2026-12-20T20:01:45.915Z",
+	"machine": {
+		"node": "v26.5.0",
+		"platform": "darwin",
+		"arch": "arm64",
+		"osRelease": "25.6.0",
+		"cpu": "Apple M4 Max",
+		"logicalCpus": 16,
+		"memoryBytes": 137438953472
+	},
+	"corpus": [
+		{
+			"path": "readme.md",
+			"sha256": "65a72f794635f0cef19496f13ac6998de765c57effc4aa855622f2eaec4af936",
+			"bytes": 2752
+		},
+		{
+			"path": "docs/guides/package-lifecycle.md",
+			"sha256": "301bc839f1c4f393ad82371014adab24a41ccd362df2ebd5359a30e55a5bd894",
+			"bytes": 16507
+		},
+		{
+			"path": "docs/guides/package-authoring.md",
+			"sha256": "29eb3a43238bcba9c7c45c7c2c5cea6924adc22537a8a45f4768d81778743619",
+			"bytes": 14149
+		},
+		{
+			"path": "docs/guides/credentials.md",
+			"sha256": "8b9ae1ecc702b0e12ab65d1a280f5b8c64cffd6ad69b9e77f1b1e9b38d4ccb1d",
+			"bytes": 38879
+		}
+	],
+	"browser": "Chromium, 1440 x 900, light, reduced motion, no third-party requests",
+	"compression": {
+		"gzip": 6,
+		"br": 6
+	},
+	"base": {
+		"sharedJs": {
+			"chunks": 308,
+			"bytes": 1460580,
+			"gzip": 554964,
+			"br": 525928
+		},
+		"routes": [
+			{
+				"path": "/",
+				"status": 200,
+				"html": {
+					"bytes": 198378,
+					"gzip": 43866,
+					"br": 30214
+				},
+				"styleTags": 49,
+				"samplesGzip": [43857, 43859, 43866, 43874, 43888],
+				"scripts": {
+					"bytes": 1559044,
+					"gzip": 592377,
+					"br": 561431
+				},
+				"jsCount": 323,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 1916351,
+					"gzip": 658826,
+					"br": 612309
+				},
+				"errors": []
+			},
+			{
+				"path": "/docs",
+				"status": 200,
+				"html": {
+					"bytes": 141531,
+					"gzip": 36471,
+					"br": 24272
+				},
+				"styleTags": 47,
+				"samplesGzip": [36467, 36467, 36471, 36474, 36479],
+				"scripts": {
+					"bytes": 1594124,
+					"gzip": 608097,
+					"br": 576005
+				},
+				"jsCount": 340,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 1894584,
+					"gzip": 667151,
+					"br": 620941
+				},
+				"errors": []
+			},
+			{
+				"path": "/login",
+				"status": 200,
+				"html": {
+					"bytes": 131583,
+					"gzip": 27933,
+					"br": 22118
+				},
+				"styleTags": 55,
+				"samplesGzip": [27932, 27932, 27933, 27935, 27936],
+				"scripts": {
+					"bytes": 1601623,
+					"gzip": 613532,
+					"br": 581184
+				},
+				"jsCount": 348,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 1892135,
+					"gzip": 664048,
+					"br": 623966
+				},
+				"errors": []
+			},
+			{
+				"path": "/pricing",
+				"status": 200,
+				"html": {
+					"bytes": 129651,
+					"gzip": 32700,
+					"br": 21540
+				},
+				"styleTags": 57,
+				"samplesGzip": [32698, 32698, 32700, 32702, 32705],
+				"scripts": {
+					"bytes": 1478939,
+					"gzip": 562900,
+					"br": 533309
+				},
+				"jsCount": 315,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 1767519,
+					"gzip": 618183,
+					"br": 575513
+				},
+				"errors": []
+			},
+			{
+				"path": "/features",
+				"status": 200,
+				"html": {
+					"bytes": 184820,
+					"gzip": 42076,
+					"br": 29562
+				},
+				"styleTags": 48,
+				"samplesGzip": [42076, 42076, 42076, 42079, 42079],
+				"scripts": {
+					"bytes": 1535941,
+					"gzip": 579303,
+					"br": 548861
+				},
+				"jsCount": 317,
+				"css": {
+					"bytes": 196596,
+					"gzip": 30029,
+					"br": 27779
+				},
+				"stylesheets": {
+					"/feature-pages.css": {
+						"bytes": 37667,
+						"gzip": 7446,
+						"br": 7115
+					},
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 1917357,
+					"gzip": 651408,
+					"br": 606202
+				},
+				"errors": []
+			},
+			{
+				"path": "/for/business",
+				"status": 200,
+				"html": {
+					"bytes": 162941,
+					"gzip": 42616,
+					"br": 24912
+				},
+				"styleTags": 43,
+				"samplesGzip": [42615, 42616, 42616, 42617, 42620],
+				"scripts": {
+					"bytes": 1496546,
+					"gzip": 566489,
+					"br": 536745
+				},
+				"jsCount": 312,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 1818416,
+					"gzip": 631688,
+					"br": 582321
+				},
+				"errors": []
+			},
+			{
+				"path": "/integrations/gmail",
+				"status": 200,
+				"html": {
+					"bytes": 131946,
+					"gzip": 33144,
+					"br": 22002
+				},
+				"styleTags": 39,
+				"samplesGzip": [33142, 33143, 33144, 33144, 33144],
+				"scripts": {
+					"bytes": 1481938,
+					"gzip": 562545,
+					"br": 532954
+				},
+				"jsCount": 312,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 1772813,
+					"gzip": 618272,
+					"br": 575620
+				},
+				"errors": []
+			},
+			{
+				"path": "/integrations/claude",
+				"status": 200,
+				"html": {
+					"bytes": 132452,
+					"gzip": 32694,
+					"br": 21550
+				},
+				"styleTags": 40,
+				"samplesGzip": [32694, 32694, 32694, 32694, 32694],
+				"scripts": {
+					"bytes": 1479954,
+					"gzip": 562008,
+					"br": 532411
+				},
+				"jsCount": 312,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 1771335,
+					"gzip": 617285,
+					"br": 574625
+				},
+				"errors": []
+			},
+			{
+				"path": "/use-cases",
+				"status": 200,
+				"html": {
+					"bytes": 118733,
+					"gzip": 31370,
+					"br": 20493
+				},
+				"styleTags": 33,
+				"samplesGzip": [31368, 31369, 31370, 31370, 31370],
+				"scripts": {
+					"bytes": 1475336,
+					"gzip": 560432,
+					"br": 530893
+				},
+				"jsCount": 312,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 1752998,
+					"gzip": 614385,
+					"br": 572050
+				},
+				"errors": []
+			},
+			{
+				"path": "/dev/ui",
+				"status": 200,
+				"html": {
+					"bytes": 388168,
+					"gzip": 58444,
+					"br": 40528
+				},
+				"styleTags": 253,
+				"samplesGzip": [58442, 58443, 58444, 58445, 58449],
+				"scripts": {
+					"bytes": 1710700,
+					"gzip": 655879,
+					"br": 621430
+				},
+				"jsCount": 358,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 2257797,
+					"gzip": 736906,
+					"br": 682622
+				},
+				"errors": []
+			},
+			{
+				"path": "/blog",
+				"status": 200,
+				"html": {
+					"bytes": 135785,
+					"gzip": 36459,
+					"br": 23542
+				},
+				"styleTags": 58,
+				"samplesGzip": [36455, 36458, 36459, 36460, 36460],
+				"scripts": {
+					"bytes": 1478233,
+					"gzip": 563496,
+					"br": 533775
+				},
+				"jsCount": 318,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 1772947,
+					"gzip": 622538,
+					"br": 577981
+				},
+				"errors": [
+					"404 /images/blog/kody-weekly-2026-12-18/pr-6276-072b4a64ba17.png",
+					"404 /images/blog/kody-weekly-2026-12-11/pr-6222-1c55be13e187.png"
+				]
+			},
+			{
+				"path": "/no-such-page-for-our-experiment",
+				"status": 404,
+				"html": {
+					"bytes": 118326,
+					"gzip": 29897,
+					"br": 19144
+				},
+				"styleTags": 43,
+				"samplesGzip": [29895, 29897, 29897, 29898, 29899],
+				"scripts": {
+					"bytes": 1463527,
+					"gzip": 556560,
+					"br": 527338
+				},
+				"jsCount": 310,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 1740782,
+					"gzip": 609040,
+					"br": 567146
+				},
+				"errors": []
+			}
+		],
+		"signedRoutes": [
+			{
+				"path": "/account",
+				"status": 200,
+				"html": {
+					"bytes": 152809,
+					"gzip": 31941,
+					"br": 25780
+				},
+				"styleTags": 83,
+				"samplesGzip": [31941, 31941, 31941, 31946, 31947],
+				"scripts": {
+					"bytes": 1706005,
+					"gzip": 653076,
+					"br": 618377
+				},
+				"jsCount": 371,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 2017743,
+					"gzip": 707600,
+					"br": 664821
+				},
+				"errors": []
+			},
+			{
+				"path": "/account/security",
+				"status": 200,
+				"html": {
+					"bytes": 144570,
+					"gzip": 31772,
+					"br": 25804
+				},
+				"styleTags": 61,
+				"samplesGzip": [31772, 31772, 31772, 31772, 31775],
+				"scripts": {
+					"bytes": 1706066,
+					"gzip": 653096,
+					"br": 618388
+				},
+				"jsCount": 371,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 2009565,
+					"gzip": 707451,
+					"br": 664856
+				},
+				"errors": []
+			},
+			{
+				"path": "/account/organizations",
+				"status": 200,
+				"html": {
+					"bytes": 136199,
+					"gzip": 29274,
+					"br": 23579
+				},
+				"styleTags": 62,
+				"samplesGzip": [29272, 29274, 29274, 29276, 29276],
+				"scripts": {
+					"bytes": 1627845,
+					"gzip": 623751,
+					"br": 590508
+				},
+				"jsCount": 354,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 1922973,
+					"gzip": 675608,
+					"br": 634751
+				},
+				"errors": []
+			},
+			{
+				"path": "/@jane/-/overview",
+				"status": 200,
+				"html": {
+					"bytes": 199716,
+					"gzip": 36047,
+					"br": 28823
+				},
+				"styleTags": 110,
+				"samplesGzip": [36045, 36045, 36047, 36048, 36053],
+				"scripts": {
+					"bytes": 1959930,
+					"gzip": 734275,
+					"br": 694734
+				},
+				"jsCount": 358,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 2318575,
+					"gzip": 792905,
+					"br": 744221
+				},
+				"errors": []
+			},
+			{
+				"path": "/@jane/-/repositories",
+				"status": 200,
+				"html": {
+					"bytes": 194365,
+					"gzip": 34981,
+					"br": 27945
+				},
+				"styleTags": 98,
+				"samplesGzip": [34979, 34980, 34981, 34983, 34988],
+				"scripts": {
+					"bytes": 1644519,
+					"gzip": 627581,
+					"br": 594260
+				},
+				"jsCount": 350,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 1997813,
+					"gzip": 685145,
+					"br": 642869
+				},
+				"errors": []
+			},
+			{
+				"path": "/@jane/-/files",
+				"status": 200,
+				"html": {
+					"bytes": 188041,
+					"gzip": 35172,
+					"br": 26983
+				},
+				"styleTags": 77,
+				"samplesGzip": [35163, 35165, 35172, 35172, 35172],
+				"scripts": {
+					"bytes": 2108847,
+					"gzip": 787858,
+					"br": 747414
+				},
+				"jsCount": 372,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 2455817,
+					"gzip": 845613,
+					"br": 795061
+				},
+				"errors": []
+			},
+			{
+				"path": "/@jane/-/waiting",
+				"status": 200,
+				"html": {
+					"bytes": 171585,
+					"gzip": 32627,
+					"br": 26054
+				},
+				"styleTags": 72,
+				"samplesGzip": [32625, 32626, 32627, 32635, 32636],
+				"scripts": {
+					"bytes": 1617923,
+					"gzip": 618907,
+					"br": 586143
+				},
+				"jsCount": 347,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 1948437,
+					"gzip": 674117,
+					"br": 632861
+				},
+				"errors": []
+			},
+			{
+				"path": "/@jane/-/members",
+				"status": 200,
+				"html": {
+					"bytes": 169746,
+					"gzip": 32402,
+					"br": 25644
+				},
+				"styleTags": 74,
+				"samplesGzip": [32400, 32400, 32402, 32402, 32405],
+				"scripts": {
+					"bytes": 1880343,
+					"gzip": 706367,
+					"br": 669939
+				},
+				"jsCount": 365,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 2209018,
+					"gzip": 761352,
+					"br": 716247
+				},
+				"errors": []
+			},
+			{
+				"path": "/@jane/-/settings",
+				"status": 200,
+				"html": {
+					"bytes": 178732,
+					"gzip": 34001,
+					"br": 27289
+				},
+				"styleTags": 83,
+				"samplesGzip": [33995, 33995, 34001, 34004, 34006],
+				"scripts": {
+					"bytes": 1880352,
+					"gzip": 706373,
+					"br": 669940
+				},
+				"jsCount": 365,
+				"css": {
+					"bytes": 158929,
+					"gzip": 22583,
+					"br": 20664
+				},
+				"stylesheets": {
+					"/assets/__root-CXUf2SvO.css": {
+						"bytes": 158929,
+						"gzip": 22583,
+						"br": 20664
+					}
+				},
+				"cold": {
+					"bytes": 2218013,
+					"gzip": 762957,
+					"br": 717893
+				},
+				"errors": []
+			}
+		],
+		"markdown": {
+			"versions": {
+				"@tokenami/css": null,
+				"tokenami": null,
+				"vite": "8.4.4",
+				"wrangler": "4.171.0",
+				"esbuild": "0.28.2"
+			},
+			"lockSha256": "f0fd10c9dac896fcceda013e6476d4b3dc0b3a4168ad44836013404033b123d2",
+			"originStartupMs": [51.3, 52.2, 52.2, 52.4, 52.4],
+			"serverJs": {
+				"files": 1947,
+				"bytes": 36692960,
+				"gzipBytes": 9997950
+			},
+			"documents": [
+				{
+					"path": "readme.md",
+					"html": 15673,
+					"gzip9": 3276,
+					"renderMs": [
+						0.2900223402061854, 0.28187017894736793, 0.28268069387755135,
+						0.2864596526315788, 0.2846527708333338
+					],
+					"pipelineMs": [
+						0.3280598807947015, 0.3218619591836744, 0.3286595394736839,
+						0.3301399189189185, 0.3268956870748301
+					],
+					"styleTags": 5
+				},
+				{
+					"path": "docs/guides/package-lifecycle.md",
+					"html": 63262,
+					"gzip9": 10389,
+					"renderMs": [
+						0.9031404259259219, 0.9019627659574442, 0.902498517857144,
+						0.9388769090909054, 0.9094292452830145
+					],
+					"pipelineMs": [
+						1.1959077380952403, 1.1875523255813953, 1.1992342666666647,
+						1.20705113636363, 1.208759674418605
+					],
+					"styleTags": 23
+				},
+				{
+					"path": "docs/guides/package-authoring.md",
+					"html": 71793,
+					"gzip9": 9977,
+					"renderMs": [
+						0.9919238846153943, 0.9631110980392217, 0.9637723703703732,
+						0.9971402307692363, 0.9738073962264265
+					],
+					"pipelineMs": [
+						1.2528392857142794, 1.235612804878057, 1.235376999999993,
+						1.2929274193548412, 1.2644324482758622
+					],
+					"styleTags": 31
+				},
+				{
+					"path": "docs/guides/credentials.md",
+					"html": 143946,
+					"gzip9": 19143,
+					"renderMs": [
+						2.0152936666666696, 2.062256423076948, 2.0041314230769296,
+						2.0278174761904753, 2.0235766400000283
+					],
+					"pipelineMs": [
+						2.6709768333333463, 2.6590153684210236, 2.6328223684211385,
+						2.654281250000031, 2.6789999999999963
+					],
+					"styleTags": 55
+				}
+			]
+		},
+		"markdownControl": [
+			{
+				"path": "readme.md",
+				"html": 15711,
+				"gzip9": 3277,
+				"renderMs": [
+					0.2882249032258045, 0.28489183838383847, 0.28736868686868744,
+					0.2868279021739125, 0.2900270799999998
+				],
+				"pipelineMs": [
+					0.32989950980392196, 0.3330050000000013, 0.33079818367346875,
+					0.33158212318840574, 0.32845376712328767
+				],
+				"styleTags": 5
+			},
+			{
+				"path": "docs/guides/package-lifecycle.md",
+				"html": 51710,
+				"gzip9": 10165,
+				"renderMs": [
+					0.9037704545454538, 0.9124174444444398, 0.8957201086956522,
+					0.9137677407407375, 0.9077321428571417
+				],
+				"pipelineMs": [
+					1.208510904761895, 1.2021117804877954, 1.19116205555555,
+					1.1975852272727252, 1.1969525116279054
+				],
+				"styleTags": 11
+			},
+			{
+				"path": "docs/guides/package-authoring.md",
+				"html": 52469,
+				"gzip9": 9629,
+				"renderMs": [
+					0.9768231132075531, 0.9782500000000003, 0.962216145833338,
+					0.9659444583333349, 0.9702003269230772
+				],
+				"pipelineMs": [
+					1.254321428571421, 1.2471434186046428, 1.2464087142857134,
+					1.2376532258064594, 1.2395660487804778
+				],
+				"styleTags": 11
+			},
+			{
+				"path": "docs/guides/credentials.md",
+				"html": 101470,
+				"gzip9": 18141,
+				"renderMs": [
+					1.988522423076924, 1.9840381666666644, 1.976899038461537,
+					1.9819233600000006, 1.9546363636363822
+				],
+				"pipelineMs": [
+					2.732458285714269, 2.612391650000018, 2.5920749999999773,
+					2.5982187499999783, 2.595807523809526
+				],
+				"styleTags": 11
+			}
+		]
+	},
+	"tokenami": {
+		"sharedJs": {
+			"chunks": 312,
+			"bytes": 1446171,
+			"gzip": 549528,
+			"br": 520593
+		},
+		"routes": [
+			{
+				"path": "/",
+				"status": 200,
+				"html": {
+					"bytes": 174154,
+					"gzip": 40731,
+					"br": 28122
+				},
+				"styleTags": 0,
+				"samplesGzip": [40726, 40730, 40731, 40740, 40747],
+				"scripts": {
+					"bytes": 1543980,
+					"gzip": 586496,
+					"br": 555719
+				},
+				"jsCount": 326,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2244458,
+					"gzip": 714695,
+					"br": 660228
+				},
+				"errors": []
+			},
+			{
+				"path": "/docs",
+				"status": 200,
+				"html": {
+					"bytes": 123013,
+					"gzip": 34315,
+					"br": 22464
+				},
+				"styleTags": 0,
+				"samplesGzip": [34311, 34313, 34315, 34315, 34322],
+				"scripts": {
+					"bytes": 1583857,
+					"gzip": 602748,
+					"br": 570790
+				},
+				"jsCount": 343,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2233194,
+					"gzip": 724531,
+					"br": 669641
+				},
+				"errors": []
+			},
+			{
+				"path": "/login",
+				"status": 200,
+				"html": {
+					"bytes": 107510,
+					"gzip": 25591,
+					"br": 20202
+				},
+				"styleTags": 0,
+				"samplesGzip": [25590, 25591, 25591, 25594, 25596],
+				"scripts": {
+					"bytes": 1586788,
+					"gzip": 607000,
+					"br": 574886
+				},
+				"jsCount": 351,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2220622,
+					"gzip": 720059,
+					"br": 671475
+				},
+				"errors": []
+			},
+			{
+				"path": "/pricing",
+				"status": 200,
+				"html": {
+					"bytes": 105775,
+					"gzip": 30210,
+					"br": 19617
+				},
+				"styleTags": 0,
+				"samplesGzip": [30209, 30210, 30210, 30210, 30213],
+				"scripts": {
+					"bytes": 1462875,
+					"gzip": 556680,
+					"br": 527263
+				},
+				"jsCount": 318,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2094974,
+					"gzip": 674358,
+					"br": 623267
+				},
+				"errors": []
+			},
+			{
+				"path": "/features",
+				"status": 200,
+				"html": {
+					"bytes": 119123,
+					"gzip": 32562,
+					"br": 21589
+				},
+				"styleTags": 0,
+				"samplesGzip": [32560, 32562, 32562, 32564, 32565],
+				"scripts": {
+					"bytes": 1489081,
+					"gzip": 566996,
+					"br": 537046
+				},
+				"jsCount": 320,
+				"css": {
+					"bytes": 597329,
+					"gzip": 101377,
+					"br": 89623
+				},
+				"stylesheets": {
+					"/feature-pages.css": {
+						"bytes": 37984,
+						"gzip": 7495,
+						"br": 7168
+					},
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					},
+					"/assets/feature-cta-D_LsXnif.css": {
+						"bytes": 33021,
+						"gzip": 6414,
+						"br": 6068
+					}
+				},
+				"cold": {
+					"bytes": 2205533,
+					"gzip": 700935,
+					"br": 648258
+				},
+				"errors": []
+			},
+			{
+				"path": "/for/business",
+				"status": 200,
+				"html": {
+					"bytes": 119354,
+					"gzip": 25942,
+					"br": 20482
+				},
+				"styleTags": 0,
+				"samplesGzip": [25940, 25942, 25942, 25943, 25946],
+				"scripts": {
+					"bytes": 1473948,
+					"gzip": 559226,
+					"br": 529702
+				},
+				"jsCount": 315,
+				"css": {
+					"bytes": 624820,
+					"gzip": 107616,
+					"br": 94546
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					},
+					"/assets/tokenami-marketing-uaCvIERh.css": {
+						"bytes": 98496,
+						"gzip": 20148,
+						"br": 18159
+					}
+				},
+				"cold": {
+					"bytes": 2218122,
+					"gzip": 692784,
+					"br": 644730
+				},
+				"errors": []
+			},
+			{
+				"path": "/integrations/gmail",
+				"status": 200,
+				"html": {
+					"bytes": 103428,
+					"gzip": 24672,
+					"br": 19523
+				},
+				"styleTags": 0,
+				"samplesGzip": [24667, 24669, 24672, 24672, 24672],
+				"scripts": {
+					"bytes": 1461892,
+					"gzip": 555535,
+					"br": 526151
+				},
+				"jsCount": 315,
+				"css": {
+					"bytes": 624820,
+					"gzip": 107616,
+					"br": 94546
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					},
+					"/assets/tokenami-marketing-uaCvIERh.css": {
+						"bytes": 98496,
+						"gzip": 20148,
+						"br": 18159
+					}
+				},
+				"cold": {
+					"bytes": 2190140,
+					"gzip": 687823,
+					"br": 640220
+				},
+				"errors": []
+			},
+			{
+				"path": "/integrations/claude",
+				"status": 200,
+				"html": {
+					"bytes": 103297,
+					"gzip": 24317,
+					"br": 19190
+				},
+				"styleTags": 0,
+				"samplesGzip": [24315, 24317, 24317, 24317, 24317],
+				"scripts": {
+					"bytes": 1460986,
+					"gzip": 555136,
+					"br": 525742
+				},
+				"jsCount": 315,
+				"css": {
+					"bytes": 624820,
+					"gzip": 107616,
+					"br": 94546
+				},
+				"stylesheets": {
+					"/assets/tokenami-marketing-uaCvIERh.css": {
+						"bytes": 98496,
+						"gzip": 20148,
+						"br": 18159
+					},
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2189103,
+					"gzip": 687069,
+					"br": 639478
+				},
+				"errors": []
+			},
+			{
+				"path": "/use-cases",
+				"status": 200,
+				"html": {
+					"bytes": 99839,
+					"gzip": 23601,
+					"br": 18485
+				},
+				"styleTags": 0,
+				"samplesGzip": [23601, 23601, 23601, 23602, 23602],
+				"scripts": {
+					"bytes": 1455351,
+					"gzip": 553501,
+					"br": 524212
+				},
+				"jsCount": 315,
+				"css": {
+					"bytes": 624820,
+					"gzip": 107616,
+					"br": 94546
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					},
+					"/assets/tokenami-marketing-uaCvIERh.css": {
+						"bytes": 98496,
+						"gzip": 20148,
+						"br": 18159
+					}
+				},
+				"cold": {
+					"bytes": 2180010,
+					"gzip": 684718,
+					"br": 637243
+				},
+				"errors": []
+			},
+			{
+				"path": "/dev/ui",
+				"status": 200,
+				"html": {
+					"bytes": 309861,
+					"gzip": 46977,
+					"br": 32804
+				},
+				"styleTags": 0,
+				"samplesGzip": [46975, 46976, 46977, 46977, 46978],
+				"scripts": {
+					"bytes": 1693233,
+					"gzip": 648146,
+					"br": 614029
+				},
+				"jsCount": 361,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2529418,
+					"gzip": 782591,
+					"br": 723220
+				},
+				"errors": []
+			},
+			{
+				"path": "/blog",
+				"status": 200,
+				"html": {
+					"bytes": 120329,
+					"gzip": 34558,
+					"br": 21924
+				},
+				"styleTags": 0,
+				"samplesGzip": [34556, 34557, 34558, 34558, 34558],
+				"scripts": {
+					"bytes": 1464527,
+					"gzip": 557701,
+					"br": 528127
+				},
+				"jsCount": 321,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2111180,
+					"gzip": 679727,
+					"br": 626438
+				},
+				"errors": [
+					"404 /images/blog/kody-weekly-2026-12-18/pr-6276-072b4a64ba17.png",
+					"404 /images/blog/kody-weekly-2026-12-11/pr-6222-1c55be13e187.png"
+				]
+			},
+			{
+				"path": "/no-such-page-for-our-experiment",
+				"status": 404,
+				"html": {
+					"bytes": 95047,
+					"gzip": 22391,
+					"br": 17381
+				},
+				"styleTags": 0,
+				"samplesGzip": [22390, 22391, 22391, 22391, 22392],
+				"scripts": {
+					"bytes": 1448233,
+					"gzip": 550584,
+					"br": 521537
+				},
+				"jsCount": 313,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2069604,
+					"gzip": 660443,
+					"br": 615305
+				},
+				"errors": []
+			}
+		],
+		"signedRoutes": [
+			{
+				"path": "/account",
+				"status": 200,
+				"html": {
+					"bytes": 123938,
+					"gzip": 29018,
+					"br": 23254
+				},
+				"styleTags": 0,
+				"samplesGzip": [29014, 29015, 29018, 29020, 29024],
+				"scripts": {
+					"bytes": 1690971,
+					"gzip": 646428,
+					"br": 612024
+				},
+				"jsCount": 374,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2341233,
+					"gzip": 762914,
+					"br": 711665
+				},
+				"errors": []
+			},
+			{
+				"path": "/account/security",
+				"status": 200,
+				"html": {
+					"bytes": 123501,
+					"gzip": 29252,
+					"br": 23571
+				},
+				"styleTags": 0,
+				"samplesGzip": [29251, 29251, 29252, 29253, 29254],
+				"scripts": {
+					"bytes": 1691032,
+					"gzip": 646450,
+					"br": 612041
+				},
+				"jsCount": 374,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2340857,
+					"gzip": 763170,
+					"br": 711999
+				},
+				"errors": []
+			},
+			{
+				"path": "/account/organizations",
+				"status": 200,
+				"html": {
+					"bytes": 114521,
+					"gzip": 27050,
+					"br": 21550
+				},
+				"styleTags": 0,
+				"samplesGzip": [27043, 27049, 27050, 27051, 27053],
+				"scripts": {
+					"bytes": 1611294,
+					"gzip": 616981,
+					"br": 583997
+				},
+				"jsCount": 357,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2252139,
+					"gzip": 731499,
+					"br": 681934
+				},
+				"errors": []
+			},
+			{
+				"path": "/@jane/-/overview",
+				"status": 200,
+				"html": {
+					"bytes": 188344,
+					"gzip": 32917,
+					"br": 26233
+				},
+				"styleTags": 0,
+				"samplesGzip": [32915, 32915, 32917, 32919, 32922],
+				"scripts": {
+					"bytes": 1944461,
+					"gzip": 727712,
+					"br": 688451
+				},
+				"jsCount": 361,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2659129,
+					"gzip": 848097,
+					"br": 791071
+				},
+				"errors": []
+			},
+			{
+				"path": "/@jane/-/repositories",
+				"status": 200,
+				"html": {
+					"bytes": 162406,
+					"gzip": 30717,
+					"br": 24590
+				},
+				"styleTags": 0,
+				"samplesGzip": [30717, 30717, 30717, 30718, 30719],
+				"scripts": {
+					"bytes": 1626784,
+					"gzip": 620926,
+					"br": 587840
+				},
+				"jsCount": 353,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2315514,
+					"gzip": 739111,
+					"br": 688817
+				},
+				"errors": []
+			},
+			{
+				"path": "/@jane/-/files",
+				"status": 200,
+				"html": {
+					"bytes": 156800,
+					"gzip": 31917,
+					"br": 24432
+				},
+				"styleTags": 0,
+				"samplesGzip": [31913, 31915, 31917, 31919, 31921],
+				"scripts": {
+					"bytes": 2106596,
+					"gzip": 782697,
+					"br": 742417
+				},
+				"jsCount": 375,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2789720,
+					"gzip": 902082,
+					"br": 843236
+				},
+				"errors": []
+			},
+			{
+				"path": "/@jane/-/waiting",
+				"status": 200,
+				"html": {
+					"bytes": 157671,
+					"gzip": 29902,
+					"br": 23858
+				},
+				"styleTags": 0,
+				"samplesGzip": [29899, 29901, 29902, 29903, 29910],
+				"scripts": {
+					"bytes": 1601220,
+					"gzip": 612371,
+					"br": 579818
+				},
+				"jsCount": 350,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2285215,
+					"gzip": 729741,
+					"br": 680063
+				},
+				"errors": []
+			},
+			{
+				"path": "/@jane/-/members",
+				"status": 200,
+				"html": {
+					"bytes": 147524,
+					"gzip": 29383,
+					"br": 23178
+				},
+				"styleTags": 0,
+				"samplesGzip": [29382, 29383, 29383, 29387, 29394],
+				"scripts": {
+					"bytes": 1867957,
+					"gzip": 700225,
+					"br": 664063
+				},
+				"jsCount": 368,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2541805,
+					"gzip": 817076,
+					"br": 763628
+				},
+				"errors": []
+			},
+			{
+				"path": "/@jane/-/settings",
+				"status": 200,
+				"html": {
+					"bytes": 156021,
+					"gzip": 30955,
+					"br": 24760
+				},
+				"styleTags": 0,
+				"samplesGzip": [30954, 30955, 30955, 30963, 30964],
+				"scripts": {
+					"bytes": 1867966,
+					"gzip": 700239,
+					"br": 664066
+				},
+				"jsCount": 368,
+				"css": {
+					"bytes": 526324,
+					"gzip": 87468,
+					"br": 76387
+				},
+				"stylesheets": {
+					"/assets/__root-CKX3sjA_.css": {
+						"bytes": 526324,
+						"gzip": 87468,
+						"br": 76387
+					}
+				},
+				"cold": {
+					"bytes": 2550311,
+					"gzip": 818662,
+					"br": 765213
+				},
+				"errors": []
+			}
+		],
+		"markdown": {
+			"versions": {
+				"@tokenami/css": "0.0.108",
+				"tokenami": "0.0.108",
+				"vite": "8.4.4",
+				"wrangler": "4.171.0",
+				"esbuild": "0.28.2"
+			},
+			"lockSha256": "c2851f3b2b8e2a672eaa6689b15f8023bd979fd9ca6a1b9f0f541805e9473839",
+			"originStartupMs": [49.6, 51.1, 51.5, 52.5, 53.5],
+			"serverJs": {
+				"files": 1946,
+				"bytes": 36626007,
+				"gzipBytes": 9972363
+			},
+			"documents": [
+				{
+					"path": "readme.md",
+					"html": 12165,
+					"gzip9": 2567,
+					"renderMs": [
+						0.2762545454545468, 0.27088608256880803, 0.2641396396396402,
+						0.26846363636363696, 0.26687351190476316
+					],
+					"pipelineMs": [
+						0.3085440379746842, 0.31840980921052614, 0.3040638000000001,
+						0.30746645283019, 0.31404166265060285
+					],
+					"styleTags": 0
+				},
+				{
+					"path": "docs/guides/package-lifecycle.md",
+					"html": 48676,
+					"gzip9": 9274,
+					"renderMs": [
+						0.8183382711864412, 0.8342959827586254, 0.8243256999999934,
+						0.8156738653846193, 0.8281206896551715
+					],
+					"pipelineMs": [
+						1.1252018437500055, 1.0977269361702053, 1.0978505000000094,
+						1.1154009333333408, 1.120075195652174
+					],
+					"styleTags": 0
+				},
+				{
+					"path": "docs/guides/package-authoring.md",
+					"html": 50711,
+					"gzip9": 8772,
+					"renderMs": [
+						0.8581427540983613, 0.862037645161279, 0.8649303103448205,
+						0.8594388833333293, 0.8819347166666679
+					],
+					"pipelineMs": [
+						1.1279698723404354, 1.1231787419355017, 1.1268932926829243,
+						1.138347222222223, 1.1392282608695574
+					],
+					"styleTags": 0
+				},
+				{
+					"path": "docs/guides/credentials.md",
+					"html": 102556,
+					"gzip9": 17329,
+					"renderMs": [
+						1.7424642857143096, 1.7703379629629463, 1.7335791666666713,
+						1.7369041666666514, 1.7755371785714422
+					],
+					"pipelineMs": [
+						2.3430322272726944, 2.368014478260865, 2.3326630434782563,
+						2.3533844545454485, 2.386123090909099
+					],
+					"styleTags": 0
+				}
+			]
+		},
+		"markdownControl": [
+			{
+				"path": "readme.md",
+				"html": 12165,
+				"gzip9": 2567,
+				"renderMs": [
+					0.270111241071429, 0.2672771607142863, 0.2680869423076921,
+					0.26738213513513565, 0.26799082999999996
+				],
+				"pipelineMs": [
+					0.31129526543209823, 0.31157548701298765, 0.3132256711409394,
+					0.3107117834394911, 0.3095920119047616
+				],
+				"styleTags": 0
+			},
+			{
+				"path": "docs/guides/package-lifecycle.md",
+				"html": 48676,
+				"gzip9": 9274,
+				"renderMs": [
+					0.8363647924528314, 0.8186839137931029, 0.8281933114754106,
+					0.8243828965517281, 0.8166057692307661
+				],
+				"pipelineMs": [
+					1.1115035319148967, 1.1075833404255273, 1.1269131276595796,
+					1.1173541562499878, 1.118331521739136
+				],
+				"styleTags": 0
+			},
+			{
+				"path": "docs/guides/package-authoring.md",
+				"html": 50711,
+				"gzip9": 8772,
+				"renderMs": [
+					0.8759784666666747, 0.8697229729729795, 0.8606532372881456,
+					0.8824378644067881, 0.8722326499999933
+				],
+				"pipelineMs": [
+					1.1373769302325707, 1.1465899210526291, 1.1335344130434746,
+					1.136729173913053, 1.1469673913043548
+				],
+				"styleTags": 0
+			},
+			{
+				"path": "docs/guides/credentials.md",
+				"html": 102556,
+				"gzip9": 17329,
+				"renderMs": [
+					1.7593860999999984, 1.776719827586209, 1.7654239130434966,
+					1.782162214285693, 1.7635238214285696
+				],
+				"pipelineMs": [
+					2.3701325909090967, 2.386212136363652, 2.3820909090908655,
+					2.4033977272726834, 2.4179345238095005
+				],
+				"styleTags": 0
+			}
+		]
+	},
+	"signedScreenshotChecks": {
+		"browser": "Chromium, full page at 1280 x 720, by last path segment and color scheme",
+		"comparisons": {
+			"account-dark": {
+				"pixels": 1946880,
+				"differentPixels": 0
+			},
+			"account-light": {
+				"pixels": 1946880,
+				"differentPixels": 0
+			},
+			"files-dark": {
+				"pixels": 921600,
+				"differentPixels": 0
+			},
+			"files-light": {
+				"pixels": 921600,
+				"differentPixels": 0
+			},
+			"members-dark": {
+				"pixels": 921600,
+				"differentPixels": 0
+			},
+			"members-light": {
+				"pixels": 921600,
+				"differentPixels": 0
+			},
+			"organizations-dark": {
+				"pixels": 921600,
+				"differentPixels": 0
+			},
+			"organizations-light": {
+				"pixels": 921600,
+				"differentPixels": 0
+			},
+			"overview-dark": {
+				"pixels": 3517440,
+				"differentPixels": 0
+			},
+			"overview-light": {
+				"pixels": 3517440,
+				"differentPixels": 0
+			},
+			"repositories-dark": {
+				"pixels": 1221120,
+				"differentPixels": 0
+			},
+			"repositories-light": {
+				"pixels": 1221120,
+				"differentPixels": 0
+			},
+			"security-dark": {
+				"pixels": 1493760,
+				"differentPixels": 0
+			},
+			"security-light": {
+				"pixels": 1493760,
+				"differentPixels": 0
+			},
+			"settings-dark": {
+				"pixels": 1747200,
+				"differentPixels": 0
+			},
+			"settings-light": {
+				"pixels": 1747200,
+				"differentPixels": 0
+			},
+			"waiting-dark": {
+				"pixels": 1397760,
+				"differentPixels": 0
+			},
+			"waiting-light": {
+				"pixels": 1397760,
+				"differentPixels": 0
+			}
+		}
+	},
+	"repeatability": {
+		"measuredAt": "2026-12-20T18:31:13.852Z",
+		"baselineRoundMedians": [
+			{
+				"path": "readme.md",
+				"html": 15673,
+				"gzip9": 3276,
+				"renderMs": [
+					0.303757978723406, 0.3044825612244898, 0.30724742268041116,
+					0.3047641914893628, 0.30765163953488484
+				],
+				"pipelineMs": [
+					0.3455751393442623, 0.34242253521126775, 0.3481421125827818,
+					0.3515486725663709, 0.3559540479452047
+				]
+			},
+			{
+				"path": "docs/guides/package-lifecycle.md",
+				"html": 63262,
+				"gzip9": 10389,
+				"renderMs": [
+					0.9828232758620664, 0.9680704999999972, 0.9952183793103547,
+					0.9865884489795926, 0.9757978723404197
+				],
+				"pipelineMs": [
+					1.2798293571428574, 1.2601, 1.2916321428571402, 1.2874471463414587,
+					1.2943038780487834
+				]
+			},
+			{
+				"path": "docs/guides/package-authoring.md",
+				"html": 71793,
+				"gzip9": 9977,
+				"renderMs": [
+					1.0403276590909007, 1.0605526315789575, 1.0526658431372555,
+					1.0417975000000115, 1.0432215609756141
+				],
+				"pipelineMs": [
+					1.347171428571424, 1.3272753902439014, 1.3654967105263065,
+					1.3437353999999915, 1.3413354615384565
+				]
+			},
+			{
+				"path": "docs/guides/credentials.md",
+				"html": 143946,
+				"gzip9": 19143,
+				"renderMs": [
+					2.1675238095238107, 2.1215482631579157, 2.166816680000011,
+					2.1796704545454304, 2.1772035384615265
+				],
+				"pipelineMs": [
+					2.8025219473684047, 2.8350755625000374, 2.869794250000041,
+					2.920293894736843, 2.85511842105265
+				]
+			}
+		],
+		"tokenamiBeforeHelperCleanup": [
+			{
+				"path": "readme.md",
+				"html": 12377,
+				"gzip9": 2658,
+				"renderMs": [
+					0.27437463063063106, 0.2734513888888896, 0.2754448198198191,
+					0.27913651315789495, 0.28045538938053005
+				],
+				"pipelineMs": [
+					0.3182768987341784, 0.3353359254658388, 0.7655667941176469,
+					0.3210091698113204, 0.3227772733812949
+				]
+			},
+			{
+				"path": "docs/guides/package-lifecycle.md",
+				"html": 49524,
+				"gzip9": 9351,
+				"renderMs": [
+					0.8619788135593207, 0.8585482456140342, 2.4375461621621564,
+					0.8641473214285692, 0.8900744848484795
+				],
+				"pipelineMs": [
+					1.1765159574468156, 1.164656021276603, 3.1346093750000135,
+					1.1977092444444477, 1.2362829534883721
+				]
+			},
+			{
+				"path": "docs/guides/package-authoring.md",
+				"html": 51983,
+				"gzip9": 8850,
+				"renderMs": [
+					0.9450502931034517, 0.9020061475409913, 0.9625491600000169,
+					0.9250787818181958, 0.9504194333333241
+				],
+				"pipelineMs": [
+					1.2380405405405377, 1.1945700681818296, 1.251322931818198,
+					1.2093231707317167, 1.2388708333333247
+				]
+			},
+			{
+				"path": "docs/guides/credentials.md",
+				"html": 105100,
+				"gzip9": 17422,
+				"renderMs": [
+					1.8630603448275687, 1.9241562499999938, 1.9057330370370538,
+					1.8749246923076988, 1.900722730769233
+				],
+				"pipelineMs": [
+					2.5313812499999586, 2.634366263157924, 2.574166666666705,
+					2.5329606111111187, 2.610543749999988
+				]
+			}
+		],
+		"beforeFinalLayouts": {
+			"measuredAt": "2026-12-20T18:43:42.798Z",
+			"baselineRoundMedians": [
+				{
+					"path": "readme.md",
+					"html": 15673,
+					"gzip9": 3276,
+					"renderMs": [
+						0.291534729166667, 0.31323958695652165, 0.2952312959183677,
+						0.30991667021276575, 0.287070010309278
+					],
+					"pipelineMs": [
+						0.33262903731343246, 0.3600914429530196, 0.3342821428571402,
+						0.36064107189542566, 0.3330619658119669
+					]
+				},
+				{
+					"path": "docs/guides/package-lifecycle.md",
+					"html": 63262,
+					"gzip9": 10389,
+					"renderMs": [
+						0.9283929803921583, 1.024042499999996, 0.9219256470588227,
+						1.0284960000000007, 0.9232005208333381
+					],
+					"pipelineMs": [
+						1.2311401515151539, 1.3703058780487836, 1.224113372093016,
+						1.3735198571428533, 1.2316819024390164
+					]
+				},
+				{
+					"path": "docs/guides/package-authoring.md",
+					"html": 71793,
+					"gzip9": 9977,
+					"renderMs": [
+						0.9976620370370323, 1.0768949791666766, 0.9835361698113322,
+						1.0940571764705929, 0.9851257884615384
+					],
+					"pipelineMs": [
+						1.2740666749999945, 1.4149989756097723, 1.2755714285714195,
+						1.4292763157894737, 1.2740182926829176
+					]
+				},
+				{
+					"path": "docs/guides/credentials.md",
+					"html": 143946,
+					"gzip9": 19143,
+					"renderMs": [
+						2.0795079523809146, 2.036925333333329, 2.041756423076934,
+						2.1713926153846, 2.0568214285714412
+					],
+					"pipelineMs": [
+						2.6728640526315233, 2.7008270500000435, 2.9052148947368166,
+						2.7078449444444335, 2.660377049999988
+					]
+				}
+			],
+			"tokenamiRoundMedians": [
+				{
+					"path": "readme.md",
+					"html": 12377,
+					"gzip9": 2658,
+					"renderMs": [
+						0.2664882636363638, 0.28865654205607494, 0.2810585841584162,
+						0.2891918207547165, 0.2676230917431185
+					],
+					"pipelineMs": [
+						0.31388701840490874, 0.3350846883116895, 0.31900371974522274,
+						0.3337876964285713, 0.313159588235294
+					]
+				},
+				{
+					"path": "docs/guides/package-lifecycle.md",
+					"html": 49524,
+					"gzip9": 9351,
+					"renderMs": [
+						0.8323615762711921, 0.9014770833333311, 0.9179053559322001,
+						0.9093891186440733, 0.8236325245901619
+					],
+					"pipelineMs": [
+						1.1258179347826072, 1.226559382978723, 1.178323155555548,
+						1.2604683599999953, 1.1232681304347907
+					]
+				},
+				{
+					"path": "docs/guides/package-authoring.md",
+					"html": 51983,
+					"gzip9": 8850,
+					"renderMs": [
+						0.8967759672131266, 0.9817971086956633, 0.9605666666666669,
+						0.9492652115384667, 0.9117924107142861
+					],
+					"pipelineMs": [
+						1.2172657555555513, 1.274297086956524, 1.290065666666647,
+						1.2859232954545363, 1.1555663333333035
+					]
+				},
+				{
+					"path": "docs/guides/credentials.md",
+					"html": 105100,
+					"gzip9": 17422,
+					"renderMs": [
+						1.9367916521739417, 1.9668595555555537, 1.9439008095238197,
+						1.9077400000000124, 1.7922652666666485
+					],
+					"pipelineMs": [
+						2.603983833333283, 2.6028706315790164, 2.7271365555555653,
+						2.7211961176470356, 2.392768909090881
+					]
+				}
+			]
+		},
+		"beforeTypeAnnotations": {
+			"measuredAt": "2026-12-20T19:44:08.101Z",
+			"sourceDiffSha256": "1d76a206195311b9e0595b9b70c757de72d197c31348cfdae250b4fd9934f81c",
+			"base": {
+				"versions": {
+					"@tokenami/css": null,
+					"tokenami": null,
+					"vite": "8.4.4",
+					"wrangler": "4.171.0",
+					"esbuild": "0.28.2"
+				},
+				"lockSha256": "f0fd10c9dac896fcceda013e6476d4b3dc0b3a4168ad44836013404033b123d2",
+				"originStartupMs": [51, 51.4, 51, 51, 52.6],
+				"serverJs": {
+					"files": 1947,
+					"bytes": 36692960,
+					"gzipBytes": 9997950
+				},
+				"documents": [
+					{
+						"path": "readme.md",
+						"html": 15673,
+						"gzip9": 3276,
+						"renderMs": [
+							0.3088202065217383, 0.29830468749999994, 0.2903788659793824,
+							0.2905437959183675, 0.2901308888888884
+						],
+						"pipelineMs": [
+							0.34807464028776913, 0.35364638157894707, 0.3355807671232874,
+							0.33343046496815265, 0.3349928684210532
+						],
+						"styleTags": 5
+					},
+					{
+						"path": "docs/guides/package-lifecycle.md",
+						"html": 63262,
+						"gzip9": 10389,
+						"renderMs": [
+							0.9740259333333294, 1.0097187500000018, 0.92144871153846,
+							0.9257597333333252, 0.9419991923076885
+						],
+						"pipelineMs": [
+							1.3166399487179496, 1.321975214285712, 1.2599177631578928,
+							1.2244425172413747, 1.2296735952380957
+						],
+						"styleTags": 23
+					},
+					{
+						"path": "docs/guides/package-authoring.md",
+						"html": 71793,
+						"gzip9": 9977,
+						"renderMs": [
+							1.0446250000000081, 1.043924741935488, 0.9898621730769194,
+							0.993924673076925, 1.012588760869577
+						],
+						"pipelineMs": [
+							1.3277610294117574, 1.3396140263158056, 1.2607662439024307,
+							1.2583871951219407, 1.2790916749999952
+						],
+						"styleTags": 31
+					},
+					{
+						"path": "docs/guides/credentials.md",
+						"html": 143946,
+						"gzip9": 19143,
+						"renderMs": [
+							2.1717003076922854, 2.1260815833333404, 2.03991664000001,
+							2.0171682692307513, 2.039440692307695
+						],
+						"pipelineMs": [
+							2.896768499999982, 2.952600894736861, 2.666232421052643,
+							2.6580082999999832, 2.683662263157921
+						],
+						"styleTags": 55
+					}
+				]
+			},
+			"tokenami": {
+				"versions": {
+					"@tokenami/css": "0.0.108",
+					"tokenami": "0.0.108",
+					"vite": "8.4.4",
+					"wrangler": "4.171.0",
+					"esbuild": "0.28.2"
+				},
+				"lockSha256": "c2851f3b2b8e2a672eaa6689b15f8023bd979fd9ca6a1b9f0f541805e9473839",
+				"originStartupMs": [50, 51.3, 51.2, 53.7, 48.8],
+				"serverJs": {
+					"files": 1946,
+					"bytes": 36626007,
+					"gzipBytes": 9973120
+				},
+				"documents": [
+					{
+						"path": "readme.md",
+						"html": 12165,
+						"gzip9": 2567,
+						"renderMs": [
+							0.2798163716814156, 0.2822748965517239, 0.27467484821428706,
+							0.2636103771929819, 0.26586440350877183
+						],
+						"pipelineMs": [
+							0.33225362111801254, 0.3210376878980899, 0.31166027607361874,
+							0.3164825123456798, 0.3121502323943662
+						],
+						"styleTags": 0
+					},
+					{
+						"path": "docs/guides/package-lifecycle.md",
+						"html": 48676,
+						"gzip9": 9274,
+						"renderMs": [
+							0.872506465517243, 0.8480173666666663, 0.8340677966101624,
+							0.8242874999999988, 0.8288296666666627
+						],
+						"pipelineMs": [
+							1.1974397234042606, 1.1795361111111056, 1.1639122340425565,
+							1.123717212765962, 1.1221559032258102
+						],
+						"styleTags": 0
+					},
+					{
+						"path": "docs/guides/package-authoring.md",
+						"html": 50711,
+						"gzip9": 8772,
+						"renderMs": [
+							0.9287624210526286, 0.9118554489796039, 0.8908847333333294,
+							0.8778472166666689, 0.8737951333333361
+						],
+						"pipelineMs": [
+							1.2372013750000026, 1.2476768444444437, 1.138874999999987,
+							1.155272965517254, 1.1422305555555592
+						],
+						"styleTags": 0
+					},
+					{
+						"path": "docs/guides/credentials.md",
+						"html": 102556,
+						"gzip9": 17329,
+						"renderMs": [
+							1.8710358965517084, 1.9142930333333426, 1.7761451034482512,
+							1.7825848214285998, 1.750295833333348
+						],
+						"pipelineMs": [
+							2.5086369047619104, 2.607414772727266, 2.3904190000000907,
+							2.376398565217365, 2.409277800000018
+						],
+						"styleTags": 0
+					}
+				]
+			},
+			"pairedStartup": [
+				{
+					"base": {
+						"activeMs": 51.3,
+						"gcMs": 17.6
+					},
+					"tokenami": {
+						"activeMs": 51.3,
+						"gcMs": 17.4
+					},
+					"deltaMs": 0.0
+				},
+				{
+					"tokenami": {
+						"activeMs": 50.2,
+						"gcMs": 16.3
+					},
+					"base": {
+						"activeMs": 52.5,
+						"gcMs": 18.7
+					},
+					"deltaMs": -2.3
+				},
+				{
+					"base": {
+						"activeMs": 52.4,
+						"gcMs": 18.7
+					},
+					"tokenami": {
+						"activeMs": 51.3,
+						"gcMs": 17.4
+					},
+					"deltaMs": -1.1
+				},
+				{
+					"tokenami": {
+						"activeMs": 51.2,
+						"gcMs": 17.4
+					},
+					"base": {
+						"activeMs": 51.4,
+						"gcMs": 18.7
+					},
+					"deltaMs": -0.2
+				},
+				{
+					"base": {
+						"activeMs": 52.2,
+						"gcMs": 17.4
+					},
+					"tokenami": {
+						"activeMs": 50.0,
+						"gcMs": 17.6
+					},
+					"deltaMs": -2.2
+				},
+				{
+					"tokenami": {
+						"activeMs": 52.4,
+						"gcMs": 18.9
+					},
+					"base": {
+						"activeMs": 50.5,
+						"gcMs": 17.3
+					},
+					"deltaMs": 1.9
+				},
+				{
+					"base": {
+						"activeMs": 53.6,
+						"gcMs": 18.6
+					},
+					"tokenami": {
+						"activeMs": 51.3,
+						"gcMs": 17.6
+					},
+					"deltaMs": -2.3
+				},
+				{
+					"tokenami": {
+						"activeMs": 52.6,
+						"gcMs": 18.7
+					},
+					"base": {
+						"activeMs": 51.3,
+						"gcMs": 17.4
+					},
+					"deltaMs": 1.3
+				},
+				{
+					"base": {
+						"activeMs": 51.5,
+						"gcMs": 17.6
+					},
+					"tokenami": {
+						"activeMs": 50.9,
+						"gcMs": 18.7
+					},
+					"deltaMs": -0.6
+				},
+				{
+					"tokenami": {
+						"activeMs": 51.3,
+						"gcMs": 18.8
+					},
+					"base": {
+						"activeMs": 51.2,
+						"gcMs": 17.4
+					},
+					"deltaMs": 0.1
+				},
+				{
+					"base": {
+						"activeMs": 50.1,
+						"gcMs": 16.3
+					},
+					"tokenami": {
+						"activeMs": 52.4,
+						"gcMs": 18.7
+					},
+					"deltaMs": 2.3
+				},
+				{
+					"tokenami": {
+						"activeMs": 53.8,
+						"gcMs": 18.8
+					},
+					"base": {
+						"activeMs": 52.4,
+						"gcMs": 17.6
+					},
+					"deltaMs": 1.4
+				}
+			]
+		}
+	},
+	"intermediateOptimizations": {
+		"serverJsBytesBeforeClassFolding": 36818142,
+		"serverJsBytesAfterClassFolding": 36647325,
+		"railFirstVisitGzip": [
+			{
+				"path": "/account",
+				"before": 766504,
+				"after": 763428
+			},
+			{
+				"path": "/account/security",
+				"before": 766733,
+				"after": 763635
+			},
+			{
+				"path": "/account/organizations",
+				"before": 735030,
+				"after": 731930
+			},
+			{
+				"path": "/@jane/-/overview",
+				"before": 854851,
+				"after": 848524
+			},
+			{
+				"path": "/@jane/-/repositories",
+				"before": 745901,
+				"after": 739541
+			},
+			{
+				"path": "/@jane/-/files",
+				"before": 908937,
+				"after": 902558
+			},
+			{
+				"path": "/@jane/-/waiting",
+				"before": 736472,
+				"after": 730171
+			},
+			{
+				"path": "/@jane/-/members",
+				"before": 823935,
+				"after": 817567
+			},
+			{
+				"path": "/@jane/-/settings",
+				"before": 825539,
+				"after": 819155
+			}
+		],
+		"startupBeforeTokenSplit": {
+			"tree": "74a7d4eb83133c7e56b1160436c97a57ae2e5192",
+			"sourceDiffSha256": "1aaf499a58563e1978bf672f2f0b21d1c855112d0c592424de9f4a38b268e247",
+			"baselineMs": [52.4, 52.8, 52.4, 53.1, 55],
+			"tokenamiMs": [60.8, 64.6, 61.1, 63.7, 59.8],
+			"pairs": [
+				{
+					"base": {
+						"activeMs": 54.0,
+						"gcMs": 18.8
+					},
+					"tokenami": {
+						"activeMs": 60.9,
+						"gcMs": 19.9
+					},
+					"deltaMs": 6.9
+				},
+				{
+					"tokenami": {
+						"activeMs": 61.5,
+						"gcMs": 20.1
+					},
+					"base": {
+						"activeMs": 54.8,
+						"gcMs": 18.8
+					},
+					"deltaMs": 6.7
+				},
+				{
+					"base": {
+						"activeMs": 55.9,
+						"gcMs": 19.9
+					},
+					"tokenami": {
+						"activeMs": 61.4,
+						"gcMs": 18.9
+					},
+					"deltaMs": 5.5
+				},
+				{
+					"tokenami": {
+						"activeMs": 61.2,
+						"gcMs": 20.1
+					},
+					"base": {
+						"activeMs": 56.4,
+						"gcMs": 20.1
+					},
+					"deltaMs": 4.8
+				},
+				{
+					"base": {
+						"activeMs": 56.2,
+						"gcMs": 18.7
+					},
+					"tokenami": {
+						"activeMs": 62.6,
+						"gcMs": 21.4
+					},
+					"deltaMs": 6.4
+				},
+				{
+					"tokenami": {
+						"activeMs": 61.8,
+						"gcMs": 19.8
+					},
+					"base": {
+						"activeMs": 55.7,
+						"gcMs": 18.7
+					},
+					"deltaMs": 6.1
+				},
+				{
+					"base": {
+						"activeMs": 56.0,
+						"gcMs": 18.7
+					},
+					"tokenami": {
+						"activeMs": 61.3,
+						"gcMs": 18.7
+					},
+					"deltaMs": 5.3
+				},
+				{
+					"tokenami": {
+						"activeMs": 60.8,
+						"gcMs": 18.7
+					},
+					"base": {
+						"activeMs": 56.4,
+						"gcMs": 20.1
+					},
+					"deltaMs": 4.4
+				},
+				{
+					"base": {
+						"activeMs": 56.2,
+						"gcMs": 19.9
+					},
+					"tokenami": {
+						"activeMs": 61.8,
+						"gcMs": 21.3
+					},
+					"deltaMs": 5.6
+				},
+				{
+					"tokenami": {
+						"activeMs": 61.3,
+						"gcMs": 18.9
+					},
+					"base": {
+						"activeMs": 54.8,
+						"gcMs": 18.7
+					},
+					"deltaMs": 6.5
+				},
+				{
+					"base": {
+						"activeMs": 56.3,
+						"gcMs": 20.0
+					},
+					"tokenami": {
+						"activeMs": 62.1,
+						"gcMs": 19.9
+					},
+					"deltaMs": 5.8
+				},
+				{
+					"tokenami": {
+						"activeMs": 62.1,
+						"gcMs": 19.9
+					},
+					"base": {
+						"activeMs": 57.2,
+						"gcMs": 20.1
+					},
+					"deltaMs": 4.9
+				}
+			]
+		}
+	},
+	"pairedStartup": [
+		{
+			"base": {
+				"activeMs": 52.1,
+				"gcMs": 17.4
+			},
+			"tokenami": {
+				"activeMs": 51.4,
+				"gcMs": 17.6
+			},
+			"deltaMs": -0.7
+		},
+		{
+			"tokenami": {
+				"activeMs": 51.0,
+				"gcMs": 17.4
+			},
+			"base": {
+				"activeMs": 52.2,
+				"gcMs": 17.4
+			},
+			"deltaMs": -1.2
+		},
+		{
+			"base": {
+				"activeMs": 52.6,
+				"gcMs": 18.8
+			},
+			"tokenami": {
+				"activeMs": 53.9,
+				"gcMs": 18.6
+			},
+			"deltaMs": 1.3
+		},
+		{
+			"tokenami": {
+				"activeMs": 51.3,
+				"gcMs": 17.4
+			},
+			"base": {
+				"activeMs": 52.1,
+				"gcMs": 18.5
+			},
+			"deltaMs": -0.8
+		},
+		{
+			"base": {
+				"activeMs": 53.2,
+				"gcMs": 18.4
+			},
+			"tokenami": {
+				"activeMs": 52.4,
+				"gcMs": 18.7
+			},
+			"deltaMs": -0.8
+		},
+		{
+			"tokenami": {
+				"activeMs": 52.4,
+				"gcMs": 17.4
+			},
+			"base": {
+				"activeMs": 52.7,
+				"gcMs": 18.8
+			},
+			"deltaMs": -0.3
+		},
+		{
+			"base": {
+				"activeMs": 52.3,
+				"gcMs": 17.6
+			},
+			"tokenami": {
+				"activeMs": 52.1,
+				"gcMs": 18.5
+			},
+			"deltaMs": -0.2
+		},
+		{
+			"tokenami": {
+				"activeMs": 51.5,
+				"gcMs": 18.8
+			},
+			"base": {
+				"activeMs": 51.3,
+				"gcMs": 17.4
+			},
+			"deltaMs": 0.2
+		},
+		{
+			"base": {
+				"activeMs": 51.0,
+				"gcMs": 18.7
+			},
+			"tokenami": {
+				"activeMs": 52.3,
+				"gcMs": 18.7
+			},
+			"deltaMs": 1.3
+		},
+		{
+			"tokenami": {
+				"activeMs": 51.1,
+				"gcMs": 17.5
+			},
+			"base": {
+				"activeMs": 52.6,
+				"gcMs": 18.8
+			},
+			"deltaMs": -1.5
+		},
+		{
+			"base": {
+				"activeMs": 52.5,
+				"gcMs": 18.7
+			},
+			"tokenami": {
+				"activeMs": 51.3,
+				"gcMs": 17.6
+			},
+			"deltaMs": -1.2
+		},
+		{
+			"tokenami": {
+				"activeMs": 52.6,
+				"gcMs": 19.9
+			},
+			"base": {
+				"activeMs": 53.8,
+				"gcMs": 21.2
+			},
+			"deltaMs": -1.2
+		}
+	],
+	"startupStaticImports": {
+		"base": {
+			"jsFiles": 488,
+			"bytes": 8213420,
+			"tokenamiRuntime": [],
+			"stylePrimitives": [
+				[
+					"index.js",
+					"assets/worker-entry-BaQlUjUS.js",
+					"assets/style-primitives-BSy4s4sK.js"
+				]
+			]
+		},
+		"intermediate": {
+			"jsFiles": 489,
+			"bytes": 8214492,
+			"tokenamiRuntime": [
+				[
+					"index.js",
+					"assets/worker-entry-BSgpURr-.js",
+					"assets/style-primitives-fifgpqMK.js",
+					"assets/dist-CBByaQys.js"
+				]
+			],
+			"stylePrimitives": [
+				[
+					"index.js",
+					"assets/worker-entry-BSgpURr-.js",
+					"assets/style-primitives-fifgpqMK.js"
+				]
+			]
+		},
+		"tokenami": {
+			"jsFiles": 487,
+			"bytes": 8188760,
+			"tokenamiRuntime": [],
+			"stylePrimitives": []
+		}
+	},
+	"layoutShift": [
+		{
+			"path": "/",
+			"viewport": "desktop",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/docs",
+			"viewport": "desktop",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/login",
+			"viewport": "desktop",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/pricing",
+			"viewport": "desktop",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/features",
+			"viewport": "desktop",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/for/business",
+			"viewport": "desktop",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/integrations/gmail",
+			"viewport": "desktop",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/integrations/claude",
+			"viewport": "desktop",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/use-cases",
+			"viewport": "desktop",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/dev/ui",
+			"viewport": "desktop",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/blog",
+			"viewport": "desktop",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/",
+			"viewport": "mobile",
+			"group": "public",
+			"base": 0.0006,
+			"tokenami": 0.0006
+		},
+		{
+			"path": "/docs",
+			"viewport": "mobile",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/login",
+			"viewport": "mobile",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/pricing",
+			"viewport": "mobile",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/features",
+			"viewport": "mobile",
+			"group": "public",
+			"base": 0.0012,
+			"tokenami": 0.0012
+		},
+		{
+			"path": "/for/business",
+			"viewport": "mobile",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/integrations/gmail",
+			"viewport": "mobile",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/integrations/claude",
+			"viewport": "mobile",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/use-cases",
+			"viewport": "mobile",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/dev/ui",
+			"viewport": "mobile",
+			"group": "public",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/blog",
+			"viewport": "mobile",
+			"group": "public",
+			"base": 0.0114,
+			"tokenami": 0.0114
+		},
+		{
+			"path": "/account",
+			"viewport": "desktop",
+			"group": "signed",
+			"base": 0.0029,
+			"tokenami": 0.0029
+		},
+		{
+			"path": "/account/security",
+			"viewport": "desktop",
+			"group": "signed",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/account/organizations",
+			"viewport": "desktop",
+			"group": "signed",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/@jane/-/overview",
+			"viewport": "desktop",
+			"group": "signed",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/@jane/-/repositories",
+			"viewport": "desktop",
+			"group": "signed",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/@jane/-/files",
+			"viewport": "desktop",
+			"group": "signed",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/@jane/-/waiting",
+			"viewport": "desktop",
+			"group": "signed",
+			"base": 0.052,
+			"tokenami": 0.052
+		},
+		{
+			"path": "/@jane/-/members",
+			"viewport": "desktop",
+			"group": "signed",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/@jane/-/settings",
+			"viewport": "desktop",
+			"group": "signed",
+			"base": 0.0209,
+			"tokenami": 0.0103
+		},
+		{
+			"path": "/account",
+			"viewport": "mobile",
+			"group": "signed",
+			"base": 0.0054,
+			"tokenami": 0.0054
+		},
+		{
+			"path": "/account/security",
+			"viewport": "mobile",
+			"group": "signed",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/account/organizations",
+			"viewport": "mobile",
+			"group": "signed",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/@jane/-/overview",
+			"viewport": "mobile",
+			"group": "signed",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/@jane/-/repositories",
+			"viewport": "mobile",
+			"group": "signed",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/@jane/-/files",
+			"viewport": "mobile",
+			"group": "signed",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/@jane/-/waiting",
+			"viewport": "mobile",
+			"group": "signed",
+			"base": 0.0323,
+			"tokenami": 0.0323
+		},
+		{
+			"path": "/@jane/-/members",
+			"viewport": "mobile",
+			"group": "signed",
+			"base": 0.0,
+			"tokenami": 0.0
+		},
+		{
+			"path": "/@jane/-/settings",
+			"viewport": "mobile",
+			"group": "signed",
+			"base": 0.0118,
+			"tokenami": 0.0118
+		}
+	],
+	"signedLayoutShiftRepeats": [
+		{
+			"path": "/@jane/-/waiting",
+			"viewport": "desktop",
+			"base": [0.052, 0.052, 0.052],
+			"tokenami": [0.052, 0.052, 0.052]
+		},
+		{
+			"path": "/@jane/-/settings",
+			"viewport": "desktop",
+			"base": [0.0209, 0.0209, 0.0103],
+			"tokenami": [0.0103, 0.0209, 0.0209]
+		},
+		{
+			"path": "/@jane/-/waiting",
+			"viewport": "mobile",
+			"base": [0.0323, 0.0323, 0.0323],
+			"tokenami": [0.0323, 0.0323, 0.0323]
+		},
+		{
+			"path": "/@jane/-/settings",
+			"viewport": "mobile",
+			"base": [0.0118, 0.0203, 0.0203],
+			"tokenami": [0.0118, 0.0118, 0.0203]
+		}
+	],
+	"blogMobileDiagnostic": {
+		"note": "The two thumbnails returned 404 on both builds. The diagnostic reserves their square height.",
+		"baseline": {
+			"control": 0.0114,
+			"reservedHeight": 0
+		},
+		"tokenami": {
+			"control": 0.0114,
+			"reservedHeight": 0
+		}
+	},
+	"sourceDiffSha256": "c6fc35c598ee87c3490ff29b7828515eec41117dbb6b74e28ff3b97798fd52ad",
+	"preReportTree": "c475890d6f4ce83ef309826ad5df2d6103c68326"
+}

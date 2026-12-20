@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { primitiveFeatureHref } from '#universal/primitive-cards.ts'
 import { useReducer, type CSSProperties } from 'react'
 import { SiteLink } from './site-link.tsx'

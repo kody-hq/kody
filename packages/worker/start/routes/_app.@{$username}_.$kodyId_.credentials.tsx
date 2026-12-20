@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { PackageNoAccessPage } from '../components/package-no-access-page.tsx'
 import { createFileRoute } from '@tanstack/react-router'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'

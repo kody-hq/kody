@@ -1,10 +1,10 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import type { FormEvent } from 'react'
 import { formatNullableTimestamp } from '../components/local-timestamp.tsx'
-import { colors, mq, spacing } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import type { AdminCreatedUserSetup } from '#universal/loader-data.ts'
 import {
 	AccountManagementPanel,
@@ -26,16 +26,14 @@ export function AdminCreateUserPanel(input: {
 			onSubmit={input.onSubmit}
 		>
 			<div
-				css={{
-					display: 'grid',
-					gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto',
-					gap: spacing.md,
-					alignItems: 'end',
-					[mq.mobile]: {
-						gridTemplateColumns: 'minmax(0, 1fr)',
-						alignItems: 'stretch',
-					},
-				}}
+				{...css({
+					'--display': 'grid',
+					'--grid-template-columns': 'minmax(0, 1fr) minmax(0, 1fr) auto',
+					'--gap': spacing.md,
+					'--align-items': 'end',
+					'--mobile_grid-template-columns': 'minmax(0, 1fr)',
+					'--mobile_align-items': 'stretch',
+				})}
 			>
 				<Field label="User email">
 					<Input
@@ -59,8 +57,8 @@ export function AdminCreateUserPanel(input: {
 				</Button>
 			</div>
 			{input.createdUser ? (
-				<div css={noticeCardCss}>
-					<p css={{ margin: 0 }}>
+				<div {...css(noticeCardCss)}>
+					<p {...css({ '--margin': 0 })}>
 						Setup link for <strong>{input.createdUser.email}</strong>:
 					</p>
 					<Input
@@ -70,11 +68,11 @@ export function AdminCreateUserPanel(input: {
 					/>
 					<SiteLink
 						href={input.createdUser.setupLink}
-						css={{ color: colors.primary }}
+						{...css({ '--color': colors.primary })}
 					>
 						Open setup link
 					</SiteLink>
-					<p css={{ margin: 0, color: colors.textMuted }}>
+					<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 						Expires{' '}
 						{formatNullableTimestamp(
 							new Date(input.createdUser.setupTokenExpiresAt).toISOString(),

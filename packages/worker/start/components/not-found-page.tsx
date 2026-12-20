@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from './button.tsx'
 import { publicAsset } from '../public-assets.ts'
 import { ErrorAgentPromptButton } from './error-agent-prompt-button.tsx'
@@ -24,20 +24,20 @@ const notFoundPageImageSrc = '/images/kody-404-disappointed.png'
 export function NotFoundPage() {
 	const path = useLocation({ select: (location) => location.pathname })
 	return (
-		<section data-testid="not-found-page" css={illustratedErrorPageCss}>
+		<section data-testid="not-found-page" {...css(illustratedErrorPageCss)}>
 			<img
 				src={publicAsset(notFoundPageImageSrc)}
 				alt="Kody looking disappointed, holding an Ethernet plug and a USB-C cable that do not match"
 				width={1254}
 				height={1254}
-				css={illustratedErrorImageCss}
+				{...css(illustratedErrorImageCss)}
 			/>
-			<h1 css={illustratedErrorHeadingCss}>{notFoundPageHeading}</h1>
-			<p css={illustratedErrorCopyCss}>
+			<h1 {...css(illustratedErrorHeadingCss)}>{notFoundPageHeading}</h1>
+			<p {...css(illustratedErrorCopyCss)}>
 				That address isn't a page we have. It may have moved, never existed, or
 				the package was unpublished.
 			</p>
-			<nav aria-label="What to try next" css={illustratedErrorActionsCss}>
+			<nav aria-label="What to try next" {...css(illustratedErrorActionsCss)}>
 				<Button href={routes.home.href()} variant="primary" size="lg">
 					Go home
 				</Button>

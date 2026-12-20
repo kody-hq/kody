@@ -1,5 +1,3 @@
-/** @jsxImportSource react */
-/** @jsxRuntime automatic */
 import type { ReactNode } from 'react'
 
 /**

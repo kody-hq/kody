@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { connectWebhookInput } from '../connect-input.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { connectWebhookApplyQuery } from '../connect-approval-queries.ts'

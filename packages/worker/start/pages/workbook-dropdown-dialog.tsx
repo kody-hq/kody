@@ -1,13 +1,10 @@
-/** @jsxImportSource @emotion/react */
-import { Button } from '../components/button.tsx'
+import { css } from '@tokenami/css'
+import { Button, getButtonCss } from '../components/button.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 import { Input, Textarea } from '../components/input.tsx'
 import { spacing } from '#universal/styles/tokens.ts'
 import { useState } from 'react'
-import {
-	getButtonCss,
-	getFieldControlCss,
-} from '#universal/styles/style-primitives.ts'
+
 import {
 	workbookDropdownSchema,
 	workbookValidationNeedsUpper,
@@ -146,13 +143,16 @@ export function WorkbookDropdownDialog(props: {
 	return (
 		<ModalDialog label={title} onClose={props.onClose} width={440}>
 			<form
-				css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
+				{...css({
+					'--display': 'grid',
+					'--gap': `calc(${spacing.xs} * 12 / 4)`,
+				})}
 				onSubmit={(event) => {
 					event.preventDefault()
 					if (rule.success) props.onSave(rule.data)
 				}}
 			>
-				<h2 css={{ margin: 0, fontSize: '1rem' }}>{title}</h2>
+				<h2 {...css({ '--margin': 0, '--font-size': '1rem' })}>{title}</h2>
 				<Combobox
 					id={title + '-source'}
 					label={validationMode ? 'Criteria' : 'Options source'}
@@ -189,11 +189,11 @@ export function WorkbookDropdownDialog(props: {
 							}}
 						/>
 						<div
-							css={{
-								display: 'grid',
-								gridTemplateColumns: needsUpper ? '1fr 1fr' : '1fr',
-								gap: spacing.sm,
-							}}
+							{...css({
+								'--display': 'grid',
+								'--grid-template-columns': needsUpper ? '1fr 1fr' : '1fr',
+								'--gap': spacing.sm,
+							})}
 						>
 							{(
 								[
@@ -221,11 +221,13 @@ export function WorkbookDropdownDialog(props: {
 							).map(([label, value, setValue]) => (
 								<label
 									key={label}
-									css={{ display: 'grid', gap: `calc(${spacing.xs} * 6 / 4)` }}
+									{...css({
+										'--display': 'grid',
+										'--gap': `calc(${spacing.xs} * 6 / 4)`,
+									})}
 								>
 									{label}
 									<Input
-										css={getFieldControlCss()}
 										type={mode === 'date' ? 'date' : 'number'}
 										step={
 											mode === 'textLength'
@@ -259,11 +261,13 @@ export function WorkbookDropdownDialog(props: {
 						/>
 						{needsTextValue && (
 							<label
-								css={{ display: 'grid', gap: `calc(${spacing.xs} * 6 / 4)` }}
+								{...css({
+									'--display': 'grid',
+									'--gap': `calc(${spacing.xs} * 6 / 4)`,
+								})}
 							>
 								Text to match
 								<Input
-									css={getFieldControlCss()}
 									value={validationText}
 									maxLength={250}
 									onChange={(event) =>
@@ -274,20 +278,29 @@ export function WorkbookDropdownDialog(props: {
 						)}
 					</>
 				) : mode === 'validDate' ? null : mode === 'range' ? (
-					<label css={{ display: 'grid', gap: `calc(${spacing.xs} * 6 / 4)` }}>
+					<label
+						{...css({
+							'--display': 'grid',
+							'--gap': `calc(${spacing.xs} * 6 / 4)`,
+						})}
+					>
 						Source range
 						<Input
-							css={getFieldControlCss()}
 							placeholder="A1:A10 or a named range"
 							value={source}
 							onChange={(event) => setSource(event.currentTarget.value)}
 						/>
 					</label>
 				) : (
-					<label css={{ display: 'grid', gap: `calc(${spacing.xs} * 6 / 4)` }}>
+					<label
+						{...css({
+							'--display': 'grid',
+							'--gap': `calc(${spacing.xs} * 6 / 4)`,
+						})}
+					>
 						Options, one per line
 						<Textarea
-							css={{ ...getFieldControlCss(), resize: 'vertical' }}
+							{...css({ '--resize': 'vertical' })}
 							rows={5}
 							maxLength={3100}
 							value={text}
@@ -314,15 +327,15 @@ export function WorkbookDropdownDialog(props: {
 				)}
 				{activeColorOption && (
 					<details>
-						<summary css={{ cursor: 'pointer' }}>Option colors</summary>
+						<summary {...css({ '--cursor': 'pointer' })}>Option colors</summary>
 						<div
-							css={{
-								display: 'grid',
-								gridTemplateColumns: 'minmax(0, 1fr) auto',
-								alignItems: 'end',
-								gap: spacing.sm,
-								marginTop: spacing.sm,
-							}}
+							{...css({
+								'--display': 'grid',
+								'--grid-template-columns': 'minmax(0, 1fr) auto',
+								'--align-items': 'end',
+								'--gap': spacing.sm,
+								'--margin-top': spacing.sm,
+							})}
 						>
 							<Combobox
 								id={title + '-color-option'}
@@ -357,7 +370,13 @@ export function WorkbookDropdownDialog(props: {
 						</div>
 					</details>
 				)}
-				<label css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
+				<label
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--gap': spacing.sm,
+					})}
+				>
 					<Checkbox
 						checked={allowInvalid}
 						onChange={(event) => setAllowInvalid(event.currentTarget.checked)}
@@ -365,7 +384,11 @@ export function WorkbookDropdownDialog(props: {
 					Warn instead of rejecting other values
 				</label>
 				<div
-					css={{ display: 'flex', justifyContent: 'flex-end', gap: spacing.xs }}
+					{...css({
+						'--display': 'flex',
+						'--justify-content': 'flex-end',
+						'--gap': spacing.xs,
+					})}
 				>
 					{props.editing && (
 						<Button

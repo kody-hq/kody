@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
@@ -33,44 +33,46 @@ import {
 } from '#universal/styles/style-primitives.ts'
 import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 const kindGridCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	gridTemplateColumns: 'repeat(auto-fill, minmax(14rem, 1fr))',
-	margin: 0,
-	padding: 0,
-	border: 'none',
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--grid-template-columns': 'repeat(auto-fill, minmax(14rem, 1fr))',
+	'--margin': 0,
+	'--padding': 0,
+	'--border': 'none',
 }
 const kindOptionCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	padding: spacing.md,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	color: colors.text,
-	textDecoration: 'none',
-	'&:hover': { borderColor: colors.primary },
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--padding': spacing.md,
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.border}`,
+	'--color': colors.text,
+	'--text-decoration': 'none',
+	'--hover_border-color': colors.primary,
 }
-const kindOptionSelectedCss = {
-	...kindOptionCss,
-	borderColor: colors.primary,
-	boxShadow: `inset 0 0 0 1px ${colors.primary}`,
-}
-const mutedCss = { margin: 0, color: colors.textMuted }
+const kindOptionSelectedCss = css(kindOptionCss, {
+	'--border-color': colors.primary,
+	'--box-shadow': `inset 0 0 0 1px ${colors.primary}`,
+}).style
+const [mutedClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+})()
 function renderKindOption(input: {
 	kind: CredentialKind
 	selected: boolean
 	href: string
 }) {
 	return (
-		<li key={input.kind} css={{ listStyle: 'none' }}>
+		<li key={input.kind} {...css({ '--list-style': 'none' })}>
 			<SiteLink
 				href={input.href}
 				aria-current={input.selected ? 'true' : undefined}
 				data-testid={`credential-kind-${input.kind}`}
-				css={input.selected ? kindOptionSelectedCss : kindOptionCss}
+				{...css(input.selected ? kindOptionSelectedCss : kindOptionCss)}
 			>
 				<strong>{credentialKindLabel(input.kind)}</strong>
-				<span css={{ color: colors.textMuted }}>
+				<span {...css({ '--color': colors.textMuted })}>
 					{credentialCreateKindSummary(input.kind)}
 				</span>
 			</SiteLink>
@@ -83,15 +85,15 @@ export function renderMatches(input: {
 }) {
 	if (input.matches.length === 0) return null
 	return (
-		<section css={cardCss} data-testid="connect-credential-matches">
-			<p css={{ margin: 0 }}>
+		<section {...css(cardCss)} data-testid="connect-credential-matches">
+			<p {...css({ '--margin': 0 })}>
 				You already have{' '}
 				{input.matches.length === 1
 					? 'a credential'
 					: `${input.matches.length} credentials`}{' '}
 				from this provider. If one fits, you do not need a new one.
 			</p>
-			<ul css={{ margin: 0, paddingLeft: spacing.lg }}>
+			<ul {...css({ '--margin': 0, '--padding-left': spacing.lg })}>
 				{input.matches.map((credential) => (
 					<li key={credential.id}>
 						<SiteLink
@@ -103,7 +105,7 @@ export function renderMatches(input: {
 						>
 							{credential.name}
 						</SiteLink>{' '}
-						<span css={{ color: colors.textMuted }}>
+						<span {...css({ '--color': colors.textMuted })}>
 							({credentialKindLabel(credential.kind)})
 						</span>
 					</li>
@@ -119,7 +121,7 @@ function renderKindList(input: {
 	href: string
 }) {
 	return (
-		<ul css={kindGridCss}>
+		<ul {...css(kindGridCss)}>
 			{input.kinds.map((kind) =>
 				renderKindOption({
 					kind,
@@ -143,7 +145,7 @@ export function renderKindChooser(input: {
 	if (kindLocked) {
 		return (
 			<>
-				<p css={mutedCss}>
+				<p className={mutedClass}>
 					{`This link asks for a ${credentialKindLabel(selected)} credential.`}
 				</p>
 				{renderKindList({ kinds: [selected], selected, href: input.href })}
@@ -153,10 +155,10 @@ export function renderKindChooser(input: {
 	if (kind) {
 		return (
 			<>
-				<p css={mutedCss}>Suggested by the link.</p>
+				<p className={mutedClass}>Suggested by the link.</p>
 				{renderKindList({ kinds: [kind], selected, href: input.href })}
 				<details
-					css={accountDisclosureCss}
+					{...css(accountDisclosureCss)}
 					data-testid="connect-credential-other-kinds"
 				>
 					<summary>Use a different kind</summary>
@@ -171,7 +173,7 @@ export function renderKindChooser(input: {
 	}
 	return (
 		<>
-			<p css={mutedCss}>
+			<p className={mutedClass}>
 				A key fits most credentials. Pick another kind if it fits better.
 			</p>
 			{renderKindList({ kinds: credentialKinds, selected, href: input.href })}
@@ -201,9 +203,9 @@ export function PackageAccessField(input: {
 	if (packageKeys && state.packageScope === 'package') {
 		const owner = packages.find((entry) => entry.id === state.packageId)
 		return (
-			<div data-testid="connect-credential-package-access" css={fieldCss}>
-				<span css={fieldLabelCss}>Which packages can read it</span>
-				<p css={mutedCss} data-testid="connect-credential-package-key">
+			<div data-testid="connect-credential-package-access" {...css(fieldCss)}>
+				<span {...css(fieldLabelCss)}>Which packages can read it</span>
+				<p className={mutedClass} data-testid="connect-credential-package-key">
 					{owner ? (
 						<>
 							Only <code>{owner.kodyId}</code> can read this key. No other
@@ -235,7 +237,12 @@ export function PackageAccessField(input: {
 					<>
 						Package{' '}
 						{!state.replaceExisting || choices.data ? (
-							<span css={{ color: colors.textMuted, fontWeight: 'normal' }}>
+							<span
+								{...css({
+									'--color': colors.textMuted,
+									'--font-weight': 'normal',
+								})}
+							>
 								(not found in this org)
 							</span>
 						) : null}
@@ -267,7 +274,7 @@ export function PackageAccessField(input: {
 				}
 				onChange={(allowedPackages) => update({ allowedPackages })}
 			/>
-			<span css={mutedCss}>
+			<span className={mutedClass}>
 				{state.allowedPackages.length > 0
 					? 'Only the packages you select can read it. Switch to "Any package in this org" to remove all locks.'
 					: 'Any package in this org can use it. Choose "Only selected packages" to lock it to specific packages.'}

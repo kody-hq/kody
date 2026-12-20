@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { build } from 'esbuild'
 import { resolve } from 'node:path'
-import { spacingTokenCss } from './design-token-css.ts'
+import { fixtureCss } from './design-token-css.ts'
 
 let script: string
 test.beforeAll(async () => {
@@ -28,7 +28,6 @@ export async function setFilePublicLink({data}){state.publicLinkEnabled=data.ena
 		platform: 'browser',
 		format: 'iife',
 		jsx: 'automatic',
-		jsxImportSource: '@emotion/react',
 		alias: {
 			'#universal': resolve('packages/worker/universal'),
 			'#client': resolve('packages/worker/client'),
@@ -40,8 +39,7 @@ export async function setFilePublicLink({data}){state.publicLinkEnabled=data.ena
 				setup(builder) {
 					builder.onResolve(
 						{
-							filter:
-								/^#start\/server\/|account-management-components\.tsx$|site-link\.tsx$/,
+							filter: /^#start\/server\/|site-link\.tsx$/,
 						},
 						(args) => ({
 							path: args.path.startsWith('#start/server/')
@@ -56,9 +54,7 @@ export async function setFilePublicLink({data}){state.publicLinkEnabled=data.ena
 						contents:
 							args.path === 'server'
 								? mock
-								: args.path.includes('site-link')
-									? 'export function SiteLink({href,children,...props}){return <a href={href} {...props}>{children}</a>}'
-									: 'export const accountInputCss={width:"100%",boxSizing:"border-box"}',
+								: 'export function SiteLink({href,children,...props}){return <a href={href} {...props}>{children}</a>}',
 					}))
 				},
 			},
@@ -73,7 +69,7 @@ test.beforeEach(async ({ page }) => {
 				? { contentType: 'application/javascript', body: script }
 				: {
 						contentType: 'text/html',
-						body: `<!doctype html><html><head><style>${spacingTokenCss}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
+						body: `<!doctype html><html><head><style>${fixtureCss()}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
 					},
 		),
 	)

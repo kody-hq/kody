@@ -6,7 +6,6 @@
 
 import { orgScopedKodyCommand } from './org-copy.ts'
 import { stripOrgFromResourceUri } from './org-binding/url.ts'
-import { breakpoints } from '#universal/styles/tokens.ts'
 
 export type McpClientKind =
 	| 'cursor'
@@ -125,11 +124,6 @@ export const onboardingMobileFeaturedAgentIds = [
 	'grok',
 	'grok-bot',
 ] as const satisfies ReadonlyArray<McpClientKind>
-
-/** Narrow viewport or a coarse phone-like pointer. */
-const onboardingMobileAgentMediaQuery = `(max-width: ${breakpoints.mobile}), (hover: none) and (pointer: coarse)`
-
-export const onboardingMobileAgentMq = `@media ${onboardingMobileAgentMediaQuery}`
 
 function onboardingFeaturedAgentIdsFor(
 	surface: OnboardingAgentSurface,
@@ -287,17 +281,11 @@ export function onboardingViewportCss(
 	viewport: OnboardingAgentViewport,
 	shownDisplay: string,
 ) {
-	if (viewport === 'both') return { display: shownDisplay }
+	if (viewport === 'both') return { '--display': shownDisplay }
 	if (viewport === 'desktop-only') {
-		return {
-			display: shownDisplay,
-			[onboardingMobileAgentMq]: { display: 'none' },
-		}
+		return { '--display': shownDisplay, '--phone_display': 'none' }
 	}
-	return {
-		display: 'none',
-		[onboardingMobileAgentMq]: { display: shownDisplay },
-	}
+	return { '--display': 'none', '--phone_display': shownDisplay }
 }
 
 export function onboardingAgentLabel(

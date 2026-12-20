@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import {
 	pageDescriptionCss,
 	pageEyebrowCss,
@@ -16,15 +16,18 @@ export function ConnectSecretsOrgChooserPage(props: {
 }) {
 	return (
 		<section
-			css={{ ...stackedPageCss, maxWidth: '32rem', margin: '0 auto' }}
+			{...css(stackedPageCss, { '--max-width': '32rem', '--margin': '0 auto' })}
 			data-testid="connect-secrets-org-chooser-page"
 		>
 			<header
-				css={{ ...pageHeaderCss, justifyItems: 'center', textAlign: 'center' }}
+				{...css(pageHeaderCss, {
+					'--justify-items': 'center',
+					'--text-align': 'center',
+				})}
 			>
-				<span css={pageEyebrowCss}>Allow secret hosts</span>
-				<h1 css={pageTitleCss}>Choose an organization</h1>
-				<p css={pageDescriptionCss}>
+				<span {...css(pageEyebrowCss)}>Allow secret hosts</span>
+				<h1 {...css(pageTitleCss)}>Choose an organization</h1>
+				<p {...css(pageDescriptionCss)}>
 					Approval links now name the organization that owns the secret.
 				</p>
 			</header>

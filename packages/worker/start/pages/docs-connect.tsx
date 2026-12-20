@@ -1,13 +1,9 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import type { CSSProperties } from 'react'
 import type { DocsConnectLoaderData } from '#universal/loader-data.ts'
 import { docHref } from '#universal/docs-nav.ts'
-import { colors, spacing } from '#universal/styles/tokens.ts'
-import {
-	articleMeasure,
-	pageHeadCss,
-} from '#universal/styles/style-primitives.ts'
+import { articleMeasure, colors, spacing } from '#universal/styles/tokens.ts'
+import { pageHeadCss } from '#universal/styles/style-primitives.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import {
 	docListCss,
@@ -28,8 +24,8 @@ export function DocsConnectRoute({
 		current: 'connect',
 		isAdmin,
 		children: (
-			<section css={connectPageCss}>
-				<header css={connectHeadCss}>
+			<section {...css(connectPageCss)}>
+				<header {...connectHeadProps}>
 					<p data-rise style={{ '--rise': '0' } as CSSProperties}>
 						Docs
 					</p>
@@ -65,22 +61,22 @@ export function DocsConnectRoute({
 
 				{guides !== null ? (
 					<>
-						<section css={docsGroupCss}>
-							<h2 css={docsGroupHeadingCss}>Providers</h2>
-							<ul css={docListCss}>
+						<section {...css(docsGroupCss)}>
+							<h2 {...css(docsGroupHeadingCss)}>Providers</h2>
+							<ul {...css(docListCss)}>
 								{guides.map((guide, index) => renderDocListItem(guide, index))}
 							</ul>
 						</section>
-						<section css={docsGroupCss}>
-							<h2 css={docsGroupHeadingCss}>Related</h2>
-							<ul css={docListCss}>
+						<section {...css(docsGroupCss)}>
+							<h2 {...css(docsGroupHeadingCss)}>Related</h2>
+							<ul {...css(docListCss)}>
 								<li data-rise style={{ '--rise': '2' } as CSSProperties}>
 									<SiteLink
 										href={docHref('local-mcp-tunnels')}
-										css={relatedLinkCss}
+										className={relatedLinkClass}
 									>
 										<strong>Connect a home MCP server</strong>
-										<span css={relatedSummaryCss}>
+										<span className={relatedSummaryClass}>
 											Run a local MCP process (vault, CLI, or home devices) and
 											connect it to Kody.
 										</span>
@@ -89,10 +85,10 @@ export function DocsConnectRoute({
 								<li data-rise style={{ '--rise': '3' } as CSSProperties}>
 									<SiteLink
 										href={docHref('locked-mcp-server')}
-										css={relatedLinkCss}
+										className={relatedLinkClass}
 									>
 										<strong>Lock an MCP server to a package</strong>
-										<span css={relatedSummaryCss}>
+										<span className={relatedSummaryClass}>
 											Keep a connected server's tools off execute and other
 											packages.
 										</span>
@@ -108,69 +104,71 @@ export function DocsConnectRoute({
 }
 
 const connectPageCss = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr)',
-	gap: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
-	maxWidth: articleMeasure,
-	minWidth: 0,
-	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) 0 clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
-} satisfies CSSObject
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr)',
+	'--gap': `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
+	'--max-width': articleMeasure,
+	'--min-width': '0',
+	'--padding': `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) 0 clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
+} satisfies TokenamiProperties
 
 const connectEyebrowCss = {
-	fontSize: '0.8rem',
-	fontWeight: 650,
-	letterSpacing: '0.08em',
-	textTransform: 'uppercase' as const,
-	color: colors.primaryText,
-} satisfies CSSObject
+	'--font-size': '0.8rem',
+	'--font-weight': 650,
+	'--letter-spacing': '0.08em',
+	'--text-transform': 'uppercase',
+	'--color': colors.primaryText,
+} satisfies TokenamiProperties
 
 const connectHintCss = {
-	fontSize: '0.95rem',
-	color: colors.textMuted,
-	maxWidth: '58ch',
-} satisfies CSSObject
+	'--font-size': '0.95rem',
+	'--color': colors.textMuted,
+	'--max-width': '58ch',
+} satisfies TokenamiProperties
 
-const connectHeadCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	...pageHeadCss,
-	textAlign: 'left' as const,
-	'& h1': {
-		...pageHeadCss['& h1'],
-		margin: 0,
-		fontSize: 'clamp(2.1rem, 5vw, 3rem)',
+const connectHeadProps = css(
+	{
+		'--display': 'grid',
+		'--gap': spacing.sm,
 	},
-	'& > p': {
-		...pageHeadCss['& > p'],
-		margin: 0,
+	pageHeadCss,
+	{
+		'--text-align': 'left',
+		'--{&_h1}_margin': 0,
+		'--{&_h1}_font-size': 'clamp(2.1rem, 5vw, 3rem)',
+		'--{&>p}_margin': 0,
+		'--{&>p:first-of-type}_font-size': connectEyebrowCss['--font-size'],
+		'--{&>p:first-of-type}_font-weight': connectEyebrowCss['--font-weight'],
+		'--{&>p:first-of-type}_letter-spacing':
+			connectEyebrowCss['--letter-spacing'],
+		'--{&>p:first-of-type}_text-transform':
+			connectEyebrowCss['--text-transform'],
+		'--{&>p:first-of-type}_color': connectEyebrowCss['--color'],
+		'--{&>p:last-of-type}_font-size': connectHintCss['--font-size'],
+		'--{&>p:last-of-type}_color': connectHintCss['--color'],
+		'--{&>p:last-of-type}_max-width': connectHintCss['--max-width'],
+		'--{&_a}_color': colors.primaryText,
+		'--{&_a}_text-decoration': 'underline',
+		'--{&_a}_text-underline-offset': '0.15em',
 	},
-	'& > p:first-of-type': connectEyebrowCss,
-	'& > p:last-of-type': connectHintCss,
-	'& a': {
-		color: colors.primaryText,
-		textDecoration: 'underline',
-		textUnderlineOffset: '0.15em',
-	},
-} satisfies CSSObject
+)
 
-const relatedLinkCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	padding: `${spacing.md} 0`,
-	textDecoration: 'none',
-	color: 'inherit',
-	'& strong': {
-		fontSize: '1.08rem',
-		fontWeight: 700,
-		letterSpacing: '-0.012em',
-		color: colors.primaryText,
-	},
-} satisfies CSSObject
+const [relatedLinkClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--padding': 'var(--space_md) 0',
+	'--text-decoration': 'none',
+	'--color': 'currentColor',
+	'--{&_strong}_font-size': '1.08rem',
+	'--{&_strong}_font-weight': 700,
+	'--{&_strong}_letter-spacing': '-0.012em',
+	'--{&_strong}_color': 'var(--color_primary-text)',
+})()
 
-const relatedSummaryCss = {
-	display: 'block',
-	color: colors.textMuted,
-	fontSize: '0.95rem',
-	lineHeight: 1.5,
-	maxWidth: '62ch',
-} satisfies CSSObject
+const [relatedSummaryClass] = css.compose({
+	'--display': 'block',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.95rem',
+	'--line-height': 1.5,
+	'--max-width': '62ch',
+})()

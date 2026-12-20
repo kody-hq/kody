@@ -1,10 +1,5 @@
-/** @jsxImportSource @emotion/react */
-
-/** @jsxRuntime automatic */
-import type { CSSObject } from '@emotion/react'
-
+import { css } from '@tokenami/css'
 import { renderIcon, type IconName } from './icon.tsx'
-import { colors, spacing } from '#universal/styles/tokens.ts'
 
 export type PackageStatusSignifier = {
 	kind: 'package' | 'repo' | 'private' | 'unpublished'
@@ -58,14 +53,14 @@ export function renderPackageStatusSignifiers(
 		<span
 			data-testid="package-visibility-badge"
 			data-visibility={input.isPrivate ? 'private' : 'public'}
-			css={signifiersCss}
+			className={signifiersClass}
 		>
 			{signifiers.map((signifier) => (
 				<span
 					key={signifier.kind}
 					title={signifier.title}
 					data-signifier={signifier.kind}
-					css={signifierCss}
+					className={signifierClass}
 				>
 					{renderIcon(signifier.name, {
 						size: '0.95em',
@@ -77,16 +72,16 @@ export function renderPackageStatusSignifiers(
 	)
 }
 
-const signifiersCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	flex: 'none',
-	color: colors.textMuted,
-} satisfies CSSObject
+const [signifiersClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_xs)',
+	'--flex': 'none',
+	'--color': 'var(--color_text-muted)',
+})()
 
-const signifierCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	lineHeight: 0,
-} satisfies CSSObject
+const [signifierClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--line-height': 0,
+})()

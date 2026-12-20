@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { cardCss } from '#universal/styles/style-primitives.ts'
 import { Table } from '../components/table.tsx'
 
@@ -89,7 +89,7 @@ function renderPlanTable(input: {
 	const columns = plans.filter((plan) => present.has(plan))
 	const descriptionId = 'admin-insights-plan-sources-description'
 	return (
-		<div css={{ display: 'grid', gap: spacing.xs }}>
+		<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 			{/*
 			 * Kept outside the table (not a <caption>) so it wraps at the card
 			 * width instead of stretching with the table when the plan
@@ -97,11 +97,11 @@ function renderPlanTable(input: {
 			 */}
 			<p
 				id={descriptionId}
-				css={{
-					margin: 0,
-					color: colors.textMuted,
-					fontSize: typography.fontSize.sm,
-				}}
+				{...css({
+					'--margin': 0,
+					'--color': colors.textMuted,
+					'--font-size': typography.fontSize.sm,
+				})}
 			>
 				Manual `plan` is the admin grant. `stripePlan` is the paid Stripe
 				subscription. `effectivePlan` is the entitlement after overlays.
@@ -110,17 +110,14 @@ function renderPlanTable(input: {
 				<Table aria-label={input.ariaLabel} aria-describedby={descriptionId}>
 					<thead>
 						<tr>
-							<th
-								scope="col"
-								css={{ ...tableHeadCellCss, ...tableStickyColumnCss }}
-							>
+							<th scope="col" {...css(tableHeadCellCss, tableStickyColumnCss)}>
 								Source
 							</th>
 							{columns.map((plan) => (
 								<th
 									key={plan}
 									scope="col"
-									css={{ ...tableHeadCellCss, textAlign: 'right' }}
+									{...css(tableHeadCellCss, { '--text-align': 'right' })}
 								>
 									{formatPlanLabel(plan)}
 								</th>
@@ -136,22 +133,20 @@ function renderPlanTable(input: {
 								<tr key={row.label}>
 									<th
 										scope="row"
-										css={{
-											...tableStickyColumnCss,
-											padding: `${spacing.xs} ${spacing.sm}`,
-											fontWeight: typography.fontWeight.medium,
-											whiteSpace: 'nowrap',
-										}}
+										{...css(tableStickyColumnCss, {
+											'--padding': `${spacing.xs} ${spacing.sm}`,
+											'--font-weight': typography.fontWeight.medium,
+											'--white-space': 'nowrap',
+										})}
 									>
 										{row.label}
 									</th>
 									{columns.map((plan) => (
 										<td
 											key={plan}
-											css={{
-												...tableNumericCellCss,
-												color: colors.textMuted,
-											}}
+											{...css(tableNumericCellCss, {
+												'--color': colors.textMuted,
+											})}
 										>
 											{formatIntegerNumber(byPlan.get(plan) ?? 0)}
 										</td>
@@ -250,7 +245,7 @@ export function renderLaunchSignals(signals: AdminInsightsLaunchSignals) {
 					span={6}
 				>
 					{signals.paidSlices.length === 0 ? (
-						<p css={{ margin: 0, color: colors.textMuted }}>
+						<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 							No paid Stripe subscriptions yet.
 						</p>
 					) : (
@@ -259,19 +254,19 @@ export function renderLaunchSignals(signals: AdminInsightsLaunchSignals) {
 								<tr>
 									<th
 										scope="col"
-										css={{ ...tableHeadCellCss, textAlign: 'left' }}
+										{...css(tableHeadCellCss, { '--text-align': 'left' })}
 									>
 										Plan
 									</th>
 									<th
 										scope="col"
-										css={{ ...tableHeadCellCss, textAlign: 'right' }}
+										{...css(tableHeadCellCss, { '--text-align': 'right' })}
 									>
 										Subs
 									</th>
 									<th
 										scope="col"
-										css={{ ...tableHeadCellCss, textAlign: 'right' }}
+										{...css(tableHeadCellCss, { '--text-align': 'right' })}
 									>
 										MRR
 									</th>
@@ -280,17 +275,18 @@ export function renderLaunchSignals(signals: AdminInsightsLaunchSignals) {
 							<tbody>
 								{signals.paidSlices.map((slice) => (
 									<tr key={`${slice.plan}-${slice.interval}`}>
-										<td css={{ padding: `${spacing.xs} ${spacing.sm}` }}>
+										<td
+											{...css({ '--padding': `${spacing.xs} ${spacing.sm}` })}
+										>
 											{formatPlanLabel(slice.plan)} · {slice.interval}
 										</td>
-										<td css={tableNumericCellCss}>
+										<td {...css(tableNumericCellCss)}>
 											{formatIntegerNumber(slice.subscribers)}
 										</td>
 										<td
-											css={{
-												...tableNumericCellCss,
-												color: colors.textMuted,
-											}}
+											{...css(tableNumericCellCss, {
+												'--color': colors.textMuted,
+											})}
 										>
 											{formatUsdFromCents(slice.mrrUsdCents)}
 										</td>
@@ -377,23 +373,23 @@ export function renderOnboardingFunnelSummary(
 		funnel.windows.days28.steps.map((step) => [step.stage, step.users]),
 	)
 	return (
-		<section aria-label="Onboarding funnel" css={cardCss}>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
+		<section aria-label="Onboarding funnel" {...css(cardCss)}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 				<h2
-					css={{
-						margin: 0,
-						fontSize: typography.fontSize.lg,
-						fontWeight: 700,
-					}}
+					{...css({
+						'--margin': 0,
+						'--font-size': typography.fontSize.lg,
+						'--font-weight': 700,
+					})}
 				>
 					Onboarding funnel
 				</h2>
 				<p
-					css={{
-						margin: 0,
-						color: colors.textMuted,
-						fontSize: typography.fontSize.sm,
-					}}
+					{...css({
+						'--margin': 0,
+						'--color': colors.textMuted,
+						'--font-size': typography.fontSize.sm,
+					})}
 				>
 					{funnel.available
 						? 'Unique users per stage from Analytics Engine. Sampled, so treat the count as a floor.'
@@ -404,13 +400,22 @@ export function renderOnboardingFunnelSummary(
 				<Table aria-label="Unique users by onboarding stage">
 					<thead>
 						<tr>
-							<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'left' }}>
+							<th
+								scope="col"
+								{...css(tableHeadCellCss, { '--text-align': 'left' })}
+							>
 								Stage
 							</th>
-							<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'right' }}>
+							<th
+								scope="col"
+								{...css(tableHeadCellCss, { '--text-align': 'right' })}
+							>
 								7 days
 							</th>
-							<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'right' }}>
+							<th
+								scope="col"
+								{...css(tableHeadCellCss, { '--text-align': 'right' })}
+							>
 								28 days
 							</th>
 						</tr>
@@ -420,18 +425,17 @@ export function renderOnboardingFunnelSummary(
 							<tr key={step.stage}>
 								<th
 									scope="row"
-									css={{
-										...tableStickyColumnCss,
-										textAlign: 'left',
-										fontWeight: 600,
-									}}
+									{...css(tableStickyColumnCss, {
+										'--text-align': 'left',
+										'--font-weight': 600,
+									})}
 								>
 									{onboardingFunnelStageLabels[step.stage]}
 								</th>
-								<td css={{ ...tableNumericCellCss }}>
+								<td {...css(tableNumericCellCss)}>
 									{formatIntegerNumber(days7.get(step.stage) ?? 0)}
 								</td>
-								<td css={{ ...tableNumericCellCss }}>
+								<td {...css(tableNumericCellCss)}>
 									{formatIntegerNumber(days28.get(step.stage) ?? 0)}
 								</td>
 							</tr>

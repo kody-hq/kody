@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { build } from 'esbuild'
 import { resolve } from 'node:path'
-import { spacingTokenCss } from './design-token-css.ts'
+import { fixtureCss } from './design-token-css.ts'
 let script: string
 const stubs: Record<string, string> = {
 	'../commands/provider.tsx': `export function CommandTrigger(){return null}`,
@@ -30,7 +30,6 @@ test.beforeAll(async () => {
 		platform: 'browser',
 		format: 'iife',
 		jsx: 'automatic',
-		jsxImportSource: '@emotion/react',
 		alias: { '#universal': resolve('packages/worker/universal') },
 		define: { 'process.env.NODE_ENV': '"production"' },
 		plugins: [
@@ -65,7 +64,7 @@ test.beforeEach(async ({ page }) => {
 				? { contentType: 'application/javascript', body: script }
 				: {
 						contentType: 'text/html',
-						body: `<!doctype html><html><head><style>${spacingTokenCss}body{margin:0;font:14px system-ui}button{font:inherit}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
+						body: `<!doctype html><html><head><style>${fixtureCss()}body{margin:0;font:14px system-ui}button{font:inherit}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
 					},
 		),
 	)
@@ -203,6 +202,28 @@ test('sidebar modes persist and Keep open overrides responsive collapse', async 
 	await expect(rail).not.toHaveAttribute('data-rail-compact', 'true')
 })
 
+test('the rail collapses to icons, expands on focus and fills a mobile viewport', async ({
+	page,
+}) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' })
+	await page.setViewportSize({ width: 900, height: 880 })
+	await page.goto('https://sidebars.test/?outer')
+	const rail = page.getByRole('complementary', { name: 'Workspace navigation' })
+	const link = rail.getByRole('link', { name: 'Overview' })
+	const label = link.getByText('Overview')
+	await expect(rail).toHaveCSS('width', '52px')
+	await expect(label).toHaveCSS('opacity', '0')
+	await link.focus()
+	await expect(rail).toHaveCSS('width', '248px')
+	await expect(rail).toHaveCSS('z-index', '40')
+	await expect(label).toHaveCSS('opacity', '1')
+	await link.press('Escape')
+	await expect(rail).toHaveCSS('width', '52px')
+	await page.setViewportSize({ width: 390, height: 844 })
+	await expect(rail).toHaveCSS('width', '390px')
+	await expect(label).toHaveCSS('opacity', '1')
+})
+
 test('responsive collapse restores the wide-window preferences', async ({
 	page,
 }) => {
@@ -283,7 +304,6 @@ test('saved sidebar preferences are present in server markup and survive hydrati
 		platform: 'browser',
 		format: 'iife',
 		jsx: 'automatic',
-		jsxImportSource: '@emotion/react',
 		alias: { '#universal': resolve('packages/worker/universal') },
 		define: { 'process.env.NODE_ENV': '"production"' },
 	})
@@ -311,7 +331,7 @@ test('saved sidebar preferences are present in server markup and survive hydrati
 					}
 				: {
 						contentType: 'text/html',
-						body: '<!doctype html><html><body><div id="root"></div><script src="/app.js"></script></body></html>',
+						body: `<!doctype html><html><head><style>${fixtureCss()}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
 					},
 		),
 	)

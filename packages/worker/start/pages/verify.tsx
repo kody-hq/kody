@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
@@ -193,10 +193,10 @@ export function VerifyRoute({
 	const isSubmitting = status === 'submitting'
 
 	return (
-		<section css={pageCss}>
-			<header css={pageHeaderCss}>
-				<h1 css={pageTitleCss}>Two-factor authentication</h1>
-				<p css={pageDescriptionCss}>
+		<section {...pageProps}>
+			<header {...css(pageHeaderCss)}>
+				<h1 {...css(pageTitleCss)}>Two-factor authentication</h1>
+				<p {...css(pageDescriptionCss)}>
 					Enter the 6-digit code from your authenticator app to finish signing
 					in.
 				</p>
@@ -204,7 +204,7 @@ export function VerifyRoute({
 			<form
 				method="post"
 				aria-busy={isSubmitting}
-				css={cardCss}
+				{...css(cardCss)}
 				onSubmit={handleSubmit}
 			>
 				<Honeypot />
@@ -239,11 +239,11 @@ export function VerifyRoute({
 				{(restartError ?? message ?? formErrorMessage) || addExpectedActor ? (
 					<p
 						aria-live="polite"
-						css={{
-							color: colors.error,
-							fontSize: typography.fontSize.sm,
-							minBlockSize: addExpectedActor ? '3lh' : undefined,
-						}}
+						{...css({
+							'--color': colors.error,
+							'--font-size': typography.fontSize.sm,
+							'--min-block-size': addExpectedActor ? '3lh' : undefined,
+						})}
 					>
 						{restartError ?? message ?? formErrorMessage}
 					</p>
@@ -272,7 +272,7 @@ export function VerifyRoute({
 						: 'JavaScript is off, so this form submits as a plain page. Enter your code and press Verify.'
 				}
 			/>
-			<div css={{ display: 'grid', gap: spacing.sm }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 				<TextLink tone="muted" href={buildLoginHref(getRedirectTo())}>
 					Back to login
 				</TextLink>
@@ -281,8 +281,7 @@ export function VerifyRoute({
 	)
 }
 
-const pageCss = {
-	...stackedPageCss,
-	maxWidth: '28rem',
-	margin: '0 auto',
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '28rem',
+	'--margin': '0 auto',
+})

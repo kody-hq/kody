@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import {
 	useLayoutMeasure,
 	useResourceLifetime,
@@ -9,7 +9,7 @@ import { useWorkbookGridWindow } from './workbook-grid-window.ts'
 import { Table } from '../components/table.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 import { Input, Textarea } from '../components/input.tsx'
-import { Button } from '../components/button.tsx'
+import { Button, getButtonCss } from '../components/button.tsx'
 import { downloadBlob } from '#client/download-blob.ts'
 import type {
 	WorkbookCellBatch,
@@ -42,7 +42,7 @@ import { WorkbookPlacedChart } from './workbook-placed-chart.tsx'
 import { WorkbookFilterValues } from './workbook-filter-values.tsx'
 import { z } from 'zod'
 import { Autocomplete } from '@base-ui/react/autocomplete'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	detectPlatform,
 	HotkeysProvider,
@@ -181,11 +181,8 @@ import {
 	type WorkbookRowResize,
 } from '#universal/workspace-workbook.ts'
 import { parseWorkbookRangeLink } from '#universal/workbook-range-link.ts'
-import {
-	visuallyHiddenCss,
-	getButtonCss,
-	getFieldControlCss,
-} from '#universal/styles/style-primitives.ts'
+import { fieldControlCss } from '../components/field-control-styles.ts'
+import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
 import { spacing, colors } from '#universal/styles/tokens.ts'
 import {
 	ContextMenuSurface,
@@ -371,11 +368,11 @@ function WorkbookCurrencyDialog(props: {
 					onChange={setCurrency}
 				/>
 				<div
-					css={{
-						display: 'flex',
-						justifyContent: 'flex-end',
-						marginTop: `calc(${spacing.xs} * 12 / 4)`,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--justify-content': 'flex-end',
+						'--margin-top': `calc(${spacing.xs} * 12 / 4)`,
+					})}
 				>
 					<Button type="submit" variant="primary" size="sm">
 						Apply
@@ -401,17 +398,18 @@ const arrowOffsets = {
 	ArrowRight: [0, 1],
 } as const
 
-const sheetButtonCss: CSSObject = {
-	...getButtonCss({ variant: 'ghost', size: 'sm' }),
-	display: 'inline-grid',
-	placeItems: 'center',
-	width: 32,
-	height: 32,
-	minHeight: 32,
-	padding: 0,
-	flexShrink: 0,
-	boxShadow: 'none',
+const sheetButtonCss: TokenamiProperties = {
+	'--display': 'inline-grid',
+	'--place-items': 'center',
+	'--width': '32px',
+	'--height': '32px',
+	'--min-height': '32px',
+	'--padding': 0,
+	'--flex-shrink': 0,
+	'--box-shadow': 'none',
 }
+
+const sheetTrigger = getButtonCss({ variant: 'ghost' }, css(sheetButtonCss))
 
 function sheetName(name: string) {
 	return name.trim().slice(0, 100) || 'Imported sheet'
@@ -2693,6 +2691,9 @@ function WorkbookGrid(props: {
 
 	if (!workbook || !currentSheet) return <p>Workbook content is unavailable.</p>
 	const sheet = currentSheet
+	// Set each cell edge once. A separate border-color utility can lose
+	// to the gridline shorthand in another cascade layer.
+	const cellGridline = `1px solid ${sheet.hideGridlines ? 'transparent' : colors.border}`
 	function setRange(
 		update:
 			| WorkbookSelection
@@ -3274,14 +3275,14 @@ function WorkbookGrid(props: {
 			(group.collapsed ? 'Expand ' : 'Collapse ') + groupName(group, start, end)
 		return (
 			<span
-				css={{
-					position: 'absolute',
-					insetInlineStart: 1,
-					top: '50%',
-					transform: 'translateY(-50%)',
-					display: 'flex',
-					zIndex: 1,
-				}}
+				{...css({
+					'--position': 'absolute',
+					'--inset-inline-start': '1px',
+					'--top': '50%',
+					'--transform': 'translateY(-50%)',
+					'--display': 'flex',
+					'--z-index': 1,
+				})}
 			>
 				<Button
 					variant="ghost"
@@ -3289,14 +3290,13 @@ function WorkbookGrid(props: {
 					aria-label={label}
 					title={label}
 					aria-expanded={!group.collapsed}
-					css={{
-						...getButtonCss({ variant: 'ghost', size: 'sm' }),
-						minWidth: 0,
-						width: 14,
-						height: 18,
-						padding: 0,
-						fontSize: 13,
-					}}
+					{...css({
+						'--min-width': '0',
+						'--width': '14px',
+						'--height': '18px',
+						'--padding': 0,
+						'--font-size': '13px',
+					})}
 					onClick={() => toggleLineGroup(group)}
 				>
 					<span aria-hidden="true">{group.collapsed ? '+' : '−'}</span>
@@ -3923,13 +3923,13 @@ function WorkbookGrid(props: {
 		const label = 'Edit filter for column ' + columnLabel(index)
 		return (
 			<span
-				css={{
-					position: 'absolute',
-					insetInlineEnd: 6,
-					top: '50%',
-					transform: 'translateY(-50%)',
-					display: 'flex',
-				}}
+				{...css({
+					'--position': 'absolute',
+					'--inset-inline-end': '6px',
+					'--top': '50%',
+					'--transform': 'translateY(-50%)',
+					'--display': 'flex',
+				})}
 			>
 				<ControlTooltip
 					trigger={
@@ -3937,14 +3937,15 @@ function WorkbookGrid(props: {
 							variant="ghost"
 							type="button"
 							aria-label={filtered ? label + ', filter active' : label}
-							css={{
-								...getButtonCss({ variant: 'ghost', size: 'sm' }),
-								width: 24,
-								height: 24,
-								padding: 0,
-								color: filtered ? colors.primary : colors.textMuted,
-								background: filtered ? colors.primarySoftest : 'transparent',
-							}}
+							{...css({
+								'--width': '24px',
+								'--height': '24px',
+								'--padding': 0,
+								'--color': filtered ? colors.primary : colors.textMuted,
+								'--background': filtered
+									? colors.primarySoftest
+									: 'transparent',
+							})}
 							onClick={() => openFilter(index)}
 						>
 							{renderIcon('filter', { size: '13px' })}
@@ -8058,13 +8059,13 @@ function WorkbookGrid(props: {
 
 	if (embeddedFilterId && !embeddedFilter)
 		return (
-			<p css={{ paddingInline: `calc(${spacing.xs} * 12 / 4)` }}>
+			<p {...css({ '--padding-inline': `calc(${spacing.xs} * 12 / 4)` })}>
 				This filter view is unavailable.
 			</p>
 		)
 	if (embeddedRangeLink && !embeddedRange)
 		return (
-			<p css={{ paddingInline: `calc(${spacing.xs} * 12 / 4)` }}>
+			<p {...css({ '--padding-inline': `calc(${spacing.xs} * 12 / 4)` })}>
 				This workbook range is unavailable.
 			</p>
 		)
@@ -8074,7 +8075,7 @@ function WorkbookGrid(props: {
 			hiddenColumns.size === sheet.columns.length)
 	)
 		return (
-			<p css={{ paddingInline: `calc(${spacing.xs} * 12 / 4)` }}>
+			<p {...css({ '--padding-inline': `calc(${spacing.xs} * 12 / 4)` })}>
 				The cells in this range are hidden.
 			</p>
 		)
@@ -8094,22 +8095,20 @@ function WorkbookGrid(props: {
 				setFindIndex(0)
 			}}
 			ref={workbookSurface}
-			css={{
-				'&&': {
-					display: 'flex',
-					flexDirection: 'column',
-					gap: 0,
-					flex: props.fill ? 1 : undefined,
-					minHeight: 0,
-					minWidth: 0,
-					maxHeight: props.fill
-						? undefined
-						: props.embedded
-							? 'min(360px, 60dvh)'
-							: '75dvh',
-					background: colors.background,
-				},
-			}}
+			{...css({
+				'--{&&}_display': 'flex',
+				'--{&&}_flex-direction': 'column',
+				'--{&&}_gap': 0,
+				'--{&&}_flex': props.fill ? 1 : undefined,
+				'--{&&}_min-height': '0',
+				'--{&&}_min-width': '0',
+				'--{&&}_max-height': props.fill
+					? undefined
+					: props.embedded
+						? 'min(360px, 60dvh)'
+						: '75dvh',
+				'--{&&}_background': colors.background,
+			})}
 		>
 			<PageCommands
 				scope={workbookToolsScope}
@@ -8278,18 +8277,20 @@ function WorkbookGrid(props: {
 				role="group"
 				aria-label="Workbook actions"
 				ref={workbookActions}
-				css={{
-					display: props.embedded ? 'none' : 'flex',
-					alignItems: 'center',
-					gap: `calc(${spacing.xs} * 3 / 4)`,
-					padding: `${spacing.xs} ${spacing.sm}`,
-					flexShrink: 0,
-					background: colors.surface,
-					borderBottom: `1px solid ${colors.borderSubtle}`,
-					...(compactControls && {
-						'& > :not([data-workbook-compact-control])': { display: 'none' },
-					}),
-				}}
+				{...css(
+					{
+						'--display': props.embedded ? 'none' : 'flex',
+						'--align-items': 'center',
+						'--gap': `calc(${spacing.xs} * 3 / 4)`,
+						'--padding': `${spacing.xs} ${spacing.sm}`,
+						'--flex-shrink': 0,
+						'--background': colors.surface,
+						'--border-bottom': `1px solid ${colors.borderSubtle}`,
+					},
+					compactControls
+						? { '--{&>:not([data-workbook-compact-control])}_display': 'none' }
+						: {},
+				)}
 			>
 				{props.history &&
 					(['undo', 'redo'] as const).map((action) => {
@@ -8305,16 +8306,17 @@ function WorkbookGrid(props: {
 									<Button
 										variant="ghost"
 										type="button"
-										css={sheetButtonCss}
+										{...css(sheetButtonCss)}
 										aria-label={label}
 										disabled={!enabled}
 										onClick={props.history?.[action]}
 									>
 										<span
-											css={{
-												display: 'inline-flex',
-												transform: action === 'undo' ? 'scaleX(-1)' : undefined,
-											}}
+											{...css({
+												'--display': 'inline-flex',
+												'--transform':
+													action === 'undo' ? 'scaleX(-1)' : undefined,
+											})}
 										>
 											{renderIcon('redo', { size: '16px' })}
 										</span>
@@ -8334,7 +8336,7 @@ function WorkbookGrid(props: {
 									variant="ghost"
 									type="button"
 									aria-label="Import spreadsheet"
-									css={sheetButtonCss}
+									{...css(sheetButtonCss)}
 									onClick={() => importInput.current?.click()}
 								>
 									{renderIcon('inbox', { size: '16px' })}
@@ -8380,7 +8382,7 @@ function WorkbookGrid(props: {
 					<ControlTooltip
 						trigger={
 							<MenuTrigger
-								css={sheetButtonCss}
+								{...sheetTrigger}
 								aria-label="Export spreadsheet"
 								ref={exportButton}
 							>
@@ -8394,9 +8396,7 @@ function WorkbookGrid(props: {
 						scopeHotkeys
 						align="start"
 						sideOffset={4}
-
 						aria-label="Export spreadsheet"
-						css={overlayPopupCss}
 					>
 						{(
 							[
@@ -8414,7 +8414,6 @@ function WorkbookGrid(props: {
 						).map(({ extension, delimiter, mediaType }) => (
 							<MenuItem
 								key={extension}
-								css={overlayItemCss}
 								disabled={Boolean(hasFormulas && !computed)}
 								onClick={() => exportDelimited(extension, delimiter, mediaType)}
 							>
@@ -8425,7 +8424,6 @@ function WorkbookGrid(props: {
 							<>
 								<MenuSeparator />
 								<MenuItem
-									css={overlayItemCss}
 									disabled={Boolean(hasFormulas && !computed)}
 									onClick={() =>
 										exportDelimited('csv', 'comma', 'text/csv', selection)
@@ -8434,7 +8432,6 @@ function WorkbookGrid(props: {
 									Export selection as CSV
 								</MenuItem>
 								<MenuItem
-									css={overlayItemCss}
 									disabled={Boolean(hasFormulas && !computed)}
 									onClick={() =>
 										exportDelimited(
@@ -8451,7 +8448,6 @@ function WorkbookGrid(props: {
 							</>
 						)}
 						<MenuItem
-							css={overlayItemCss}
 							onClick={async () => {
 								try {
 									const { workbookToXlsx } =
@@ -8479,7 +8475,6 @@ function WorkbookGrid(props: {
 						</MenuItem>
 						<MenuSeparator />
 						<MenuItem
-							css={overlayItemCss}
 							disabled={Boolean(hasFormulas && !computed)}
 							onClick={() => setPrintOpen(true)}
 						>
@@ -8494,7 +8489,7 @@ function WorkbookGrid(props: {
 							type="button"
 							aria-label="Workbook keyboard shortcuts"
 							aria-keyshortcuts="Control+/ Meta+/"
-							css={sheetButtonCss}
+							{...css(sheetButtonCss)}
 							onClick={() => setShortcutsOpen(true)}
 						>
 							{renderIcon('information', { size: '16px' })}
@@ -8509,7 +8504,7 @@ function WorkbookGrid(props: {
 							variant="ghost"
 							ref={findButton}
 							type="button"
-							css={sheetButtonCss}
+							{...css(sheetButtonCss)}
 							aria-label="Find in sheet"
 							aria-expanded={findOpen}
 							onClick={() => {
@@ -8528,7 +8523,7 @@ function WorkbookGrid(props: {
 					<Menu modal={false}>
 						<ControlTooltip
 							trigger={
-								<MenuTrigger css={sheetButtonCss} aria-label="Number format">
+								<MenuTrigger {...sheetTrigger} aria-label="Number format">
 									123
 								</MenuTrigger>
 							}
@@ -8539,9 +8534,7 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Number format"
-							css={overlayPopupCss}
 						>
 							<MenuRadioGroup
 								value={
@@ -8576,7 +8569,7 @@ function WorkbookGrid(props: {
 												? 'Control+Shift+' + option.shortcut
 												: undefined
 										}
-										css={overlayItemCss}
+										{...css(overlayItemCss)}
 									>
 										{option.label}
 										<MenuRadioItemIndicator>
@@ -8589,7 +8582,7 @@ function WorkbookGrid(props: {
 										key={value}
 										value={value}
 										closeOnClick
-										css={overlayItemCss}
+										{...css(overlayItemCss)}
 									>
 										{label}
 										<MenuRadioItemIndicator>
@@ -8600,27 +8593,21 @@ function WorkbookGrid(props: {
 							</MenuRadioGroup>
 							<MenuSeparator />
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!multipleSelected && !decimalFormat(activeKey, 1)}
 								onClick={() => changeDecimalPlaces(1)}
 							>
 								Increase decimal places
 							</MenuItem>
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!multipleSelected && !decimalFormat(activeKey, -1)}
 								onClick={() => changeDecimalPlaces(-1)}
 							>
 								Decrease decimal places
 							</MenuItem>
-							<MenuItem
-								css={overlayItemCss}
-								onClick={() => setCurrencyFormatOpen(true)}
-							>
+							<MenuItem onClick={() => setCurrencyFormatOpen(true)}>
 								Choose currency
 							</MenuItem>
 							<MenuItem
-								css={overlayItemCss}
 								onClick={() => {
 									setNumberFormatMode('number')
 									setNumberFormatDraft(
@@ -8631,7 +8618,6 @@ function WorkbookGrid(props: {
 								Custom number format
 							</MenuItem>
 							<MenuItem
-								css={overlayItemCss}
 								onClick={() => {
 									setNumberFormatMode('date')
 									setNumberFormatDraft(
@@ -8647,11 +8633,7 @@ function WorkbookGrid(props: {
 								Custom date and time
 							</MenuItem>
 							<MenuSeparator />
-							<MenuItem
-								css={overlayItemCss}
-								aria-keyshortcuts="Control+\"
-								onClick={clearFormatting}
-							>
+							<MenuItem aria-keyshortcuts="Control+\" onClick={clearFormatting}>
 								Clear formatting
 							</MenuItem>
 						</MenuContent>
@@ -8663,25 +8645,24 @@ function WorkbookGrid(props: {
 							trigger={
 								<MenuTrigger
 									aria-label="Font"
-									css={{
-										...sheetButtonCss,
-										width: 'auto',
-										maxWidth: '9rem',
-										paddingInline: `calc(${spacing.xs} * 6 / 4)`,
-										gap: spacing.xs,
-									}}
+									{...css(sheetTrigger.style, {
+										'--width': 'auto',
+										'--max-width': '9rem',
+										'--padding-inline': `calc(${spacing.xs} * 6 / 4)`,
+										'--gap': spacing.xs,
+									})}
 								>
 									<span
-										css={{
-											maxWidth: '7rem',
-											overflow: 'hidden',
-											textOverflow: 'ellipsis',
-											whiteSpace: 'nowrap',
-											fontFamily:
+										{...css({
+											'--max-width': '7rem',
+											'--overflow': 'hidden',
+											'--text-overflow': 'ellipsis',
+											'--white-space': 'nowrap',
+											'--font-family':
 												!mixedFontFamilies && selectedFontFamily
 													? workbookFontFamilyCss(selectedFontFamily)
 													: undefined,
-										}}
+										})}
 									>
 										{mixedFontFamilies
 											? 'Mixed fonts'
@@ -8697,8 +8678,6 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
-							css={overlayPopupCss}
 							aria-label="Font"
 						>
 							<MenuRadioGroup
@@ -8720,13 +8699,12 @@ function WorkbookGrid(props: {
 										key={family}
 										value={family}
 										closeOnClick
-										css={{
-											...overlayItemCss,
-											fontFamily:
+										{...css(overlayItemCss, {
+											'--font-family':
 												family === 'default'
 													? undefined
 													: workbookFontFamilyCss(family),
-										}}
+										})}
 									>
 										{family === 'default' ? 'Default font' : family}
 										<MenuRadioItemIndicator>
@@ -8750,13 +8728,12 @@ function WorkbookGrid(props: {
 									fontSizeDraft ??
 									(mixedFontSizes ? '' : (selectedFontSize ?? ''))
 								}
-								css={{
-									...getFieldControlCss(),
-									width: '4.25rem',
-									height: 28,
-									padding: `0 calc(${spacing.xs} * 6 / 4)`,
-									textAlign: 'center',
-								}}
+								{...css({
+									'--width': '4.25rem',
+									'--height': '28px',
+									'--padding': `0 calc(${spacing.xs} * 6 / 4)`,
+									'--text-align': 'center',
+								})}
 								onFocus={(event) => event.currentTarget.select()}
 								onChange={(event) =>
 									setFontSizeDraft(event.currentTarget.value)
@@ -8788,7 +8765,7 @@ function WorkbookGrid(props: {
 							trigger={
 								<MenuTrigger
 									aria-label="Horizontal alignment"
-									css={sheetButtonCss}
+									{...sheetTrigger}
 								>
 									{renderIcon('text-align', { size: '16px' })}
 								</MenuTrigger>
@@ -8800,9 +8777,7 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Horizontal alignment"
-							css={overlayPopupCss}
 						>
 							<MenuRadioGroup
 								value={
@@ -8824,7 +8799,7 @@ function WorkbookGrid(props: {
 											key={value}
 											closeOnClick
 											value={value}
-											css={overlayItemCss}
+											{...css(overlayItemCss)}
 										>
 											{value === 'default'
 												? 'Default'
@@ -8843,12 +8818,14 @@ function WorkbookGrid(props: {
 					<Menu modal={false}>
 						<ControlTooltip
 							trigger={
-								<MenuTrigger
-									aria-label="Vertical alignment"
-									css={sheetButtonCss}
-								>
+								<MenuTrigger aria-label="Vertical alignment" {...sheetTrigger}>
 									{
-										<span css={{ display: 'flex', transform: 'rotate(90deg)' }}>
+										<span
+											{...css({
+												'--display': 'flex',
+												'--transform': 'rotate(90deg)',
+											})}
+										>
 											{renderIcon('text-align', { size: '16px' })}
 										</span>
 									}
@@ -8861,9 +8838,7 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Vertical alignment"
-							css={overlayPopupCss}
 						>
 							<MenuRadioGroup
 								value={
@@ -8890,7 +8865,7 @@ function WorkbookGrid(props: {
 											key={value}
 											closeOnClick
 											value={value}
-											css={overlayItemCss}
+											{...css(overlayItemCss)}
 										>
 											{value === 'default'
 												? 'Default'
@@ -8919,12 +8894,12 @@ function WorkbookGrid(props: {
 											: 'Copy cell formatting'
 								}
 								aria-pressed={Boolean(paintMode)}
-								css={{
-									...sheetButtonCss,
-									...(copiedFormatting && {
-										background: colors.primarySoftest,
-									}),
-								}}
+								{...css(
+									sheetButtonCss,
+									copiedFormatting
+										? { '--background': colors.primarySoftest }
+										: {},
+								)}
 								onClick={() => {
 									if (paintMode) cancelFormatPainter()
 									else if (copiedFormatting) applyCopiedFormatting()
@@ -8961,7 +8936,7 @@ function WorkbookGrid(props: {
 					<Menu>
 						<ControlTooltip
 							trigger={
-								<MenuTrigger aria-label="Text wrapping" css={sheetButtonCss}>
+								<MenuTrigger aria-label="Text wrapping" {...sheetTrigger}>
 									{renderIcon('text-wrap', { size: '16px' })}
 								</MenuTrigger>
 							}
@@ -8972,9 +8947,7 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Text wrapping"
-							css={overlayPopupCss}
 						>
 							<MenuRadioGroup
 								value={wrappingMode}
@@ -8994,7 +8967,7 @@ function WorkbookGrid(props: {
 										key={label}
 										value={label.toLowerCase()}
 										closeOnClick
-										css={overlayItemCss}
+										{...css(overlayItemCss)}
 									>
 										{label}
 										<MenuRadioItemIndicator>
@@ -9010,8 +8983,13 @@ function WorkbookGrid(props: {
 					<Menu>
 						<ControlTooltip
 							trigger={
-								<MenuTrigger aria-label="Text rotation" css={sheetButtonCss}>
-									<span css={{ display: 'flex', transform: 'rotate(-30deg)' }}>
+								<MenuTrigger aria-label="Text rotation" {...sheetTrigger}>
+									<span
+										{...css({
+											'--display': 'flex',
+											'--transform': 'rotate(-30deg)',
+										})}
+									>
 										{renderIcon('text-align', { size: '16px' })}
 									</span>
 								</MenuTrigger>
@@ -9023,9 +9001,7 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Text rotation"
-							css={overlayPopupCss}
 						>
 							<MenuRadioGroup
 								value={rotationMode}
@@ -9053,7 +9029,7 @@ function WorkbookGrid(props: {
 										key={value}
 										value={value}
 										closeOnClick
-										css={overlayItemCss}
+										{...css(overlayItemCss)}
 									>
 										{label}
 										<MenuRadioItemIndicator>
@@ -9063,7 +9039,6 @@ function WorkbookGrid(props: {
 								))}
 							</MenuRadioGroup>
 							<MenuItem
-								css={overlayItemCss}
 								onClick={() => {
 									const angle = sheet.cells[activeKey]?.rotation
 									setRotationDraft(
@@ -9087,7 +9062,7 @@ function WorkbookGrid(props: {
 								value={
 									multipleSelected ? '' : sheet.cells[activeKey]?.[property]
 								}
-								buttonCss={sheetButtonCss}
+								buttonCss={sheetTrigger}
 								onChange={(color) =>
 									writeCells(
 										sheet.id,
@@ -9101,7 +9076,7 @@ function WorkbookGrid(props: {
 					<Menu modal={false}>
 						<ControlTooltip
 							trigger={
-								<MenuTrigger aria-label="Borders" css={sheetButtonCss}>
+								<MenuTrigger aria-label="Borders" {...sheetTrigger}>
 									{renderIcon('cell-borders', { size: '16px' })}
 								</MenuTrigger>
 							}
@@ -9112,26 +9087,20 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Borders"
-							css={overlayPopupCss}
 						>
 							{(
 								Object.keys(borderPresets) as Array<keyof typeof borderPresets>
 							).map((preset) => (
 								<MenuItem
 									key={preset}
-									css={overlayItemCss}
 									onClick={() => setSelectionBorders(preset)}
 								>
 									{borderPresets[preset]}
 								</MenuItem>
 							))}
 							<MenuSeparator />
-							<MenuItem
-								css={overlayItemCss}
-								onClick={() => setSelectionBorders('none')}
-							>
+							<MenuItem onClick={() => setSelectionBorders('none')}>
 								Clear borders
 							</MenuItem>
 						</MenuContent>
@@ -9148,18 +9117,17 @@ function WorkbookGrid(props: {
 									type="button"
 									aria-label={label}
 									aria-pressed={active}
-									css={{
-										...sheetButtonCss,
-										background: active ? colors.primarySoftest : undefined,
-										fontWeight: style === 'bold' ? 700 : undefined,
-										fontStyle: style === 'italic' ? 'italic' : undefined,
-										textDecoration:
+									{...css(sheetButtonCss, {
+										'--background': active ? colors.primarySoftest : undefined,
+										'--font-weight': style === 'bold' ? 700 : undefined,
+										'--font-style': style === 'italic' ? 'italic' : undefined,
+										'--text-decoration':
 											style === 'underline'
 												? 'underline'
 												: style === 'strikethrough'
 													? 'line-through'
 													: undefined,
-									}}
+									})}
 									onClick={() => toggleTextStyle(style)}
 								>
 									{label[0]}
@@ -9174,7 +9142,7 @@ function WorkbookGrid(props: {
 						<ControlTooltip
 							trigger={
 								<MenuTrigger
-									css={sheetButtonCss}
+									{...sheetTrigger}
 									aria-label="Paste special"
 									disabled={!activeKey}
 								>
@@ -9188,12 +9156,9 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
-							css={overlayPopupCss}
 							aria-label="Paste special"
 						>
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!activeKey}
 								onClick={() =>
 									void pasteClipboardValues(activeRow, activeColumn)
@@ -9202,7 +9167,6 @@ function WorkbookGrid(props: {
 								Paste values only
 							</MenuItem>
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!activeKey}
 								onClick={() =>
 									void pasteClipboardSpecial(
@@ -9215,7 +9179,6 @@ function WorkbookGrid(props: {
 								Paste formulas only
 							</MenuItem>
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!activeKey}
 								onClick={() =>
 									void pasteClipboardSpecial(
@@ -9228,7 +9191,6 @@ function WorkbookGrid(props: {
 								Paste formatting only
 							</MenuItem>
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!activeKey}
 								onClick={() =>
 									void pasteClipboardSpecial(
@@ -9242,7 +9204,6 @@ function WorkbookGrid(props: {
 							</MenuItem>
 							{props.onColumnResize && (
 								<MenuItem
-									css={overlayItemCss}
 									disabled={!activeKey}
 									onClick={() =>
 										void pasteClipboardSpecial(
@@ -9257,7 +9218,6 @@ function WorkbookGrid(props: {
 							)}
 							{props.onPasteDropdowns && (
 								<MenuItem
-									css={overlayItemCss}
 									disabled={!activeKey}
 									onClick={() =>
 										void pasteClipboardSpecial(
@@ -9272,7 +9232,6 @@ function WorkbookGrid(props: {
 							)}
 							{props.onPasteConditionalFormats && (
 								<MenuItem
-									css={overlayItemCss}
 									disabled={!activeKey}
 									onClick={() =>
 										void pasteClipboardSpecial(
@@ -9286,7 +9245,6 @@ function WorkbookGrid(props: {
 								</MenuItem>
 							)}
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!activeKey}
 								onClick={() =>
 									void pasteClipboardSpecial(
@@ -9299,7 +9257,6 @@ function WorkbookGrid(props: {
 								Paste transposed cells
 							</MenuItem>
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!activeKey}
 								onClick={() =>
 									void pasteClipboardValues(
@@ -9319,7 +9276,7 @@ function WorkbookGrid(props: {
 						<ControlTooltip
 							trigger={
 								<MenuTrigger
-									css={sheetButtonCss}
+									{...sheetTrigger}
 									aria-label="Edit cells"
 									ref={editCellsButton}
 									disabled={!activeKey}
@@ -9334,12 +9291,9 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
-							css={overlayPopupCss}
 							aria-label="Edit cells"
 						>
 							<MenuItem
-								css={overlayItemCss}
 								aria-keyshortcuts="Control+Shift+8 Meta+Shift+8"
 								onClick={selectDataRegion}
 							>
@@ -9356,7 +9310,6 @@ function WorkbookGrid(props: {
 							).map(([field, label]) => (
 								<MenuItem
 									key={field}
-									css={overlayItemCss}
 									disabled={
 										!selectedKeys.some((key) => sheet.cells[key]?.[field])
 									}
@@ -9367,7 +9320,6 @@ function WorkbookGrid(props: {
 							))}
 							<MenuSeparator />
 							<MenuItem
-								css={overlayItemCss}
 								aria-keyshortcuts="Control+Alt+Enter Meta+Alt+Enter"
 								disabled={!autofillSelectionTarget()}
 								onClick={() => {
@@ -9386,7 +9338,6 @@ function WorkbookGrid(props: {
 							{(['down', 'right', 'up', 'left'] as const).map((direction) => (
 								<MenuItem
 									key={direction}
-									css={overlayItemCss}
 									disabled={!canFill(direction)}
 									onClick={() => void fillSelection(direction)}
 								>
@@ -9395,7 +9346,6 @@ function WorkbookGrid(props: {
 							))}
 							<MenuSeparator />
 							<MenuItem
-								css={overlayItemCss}
 								disabled={
 									!selection ||
 									(!multipleSelected &&
@@ -9417,17 +9367,13 @@ function WorkbookGrid(props: {
 								Remove duplicates
 							</MenuItem>
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!activeColumnId}
 								onClick={() => setStatsColumn(activeColumnId)}
 							>
 								Column stats
 							</MenuItem>
-							<MenuItem css={overlayItemCss} onClick={trimWhitespace}>
-								Trim whitespace
-							</MenuItem>
+							<MenuItem onClick={trimWhitespace}>Trim whitespace</MenuItem>
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!activeColumnId}
 								onClick={() => {
 									setError('')
@@ -9440,7 +9386,6 @@ function WorkbookGrid(props: {
 								!multipleSelected &&
 								!sheet.cells[activeKey]?.checkbox && (
 									<MenuItem
-										css={overlayItemCss}
 										onClick={() =>
 											openMultilineEditor(activeKey, activeRow, activeColumn)
 										}
@@ -9450,7 +9395,6 @@ function WorkbookGrid(props: {
 								)}
 							{activeKey && !multipleSelected && (
 								<MenuItem
-									css={overlayItemCss}
 									onClick={() =>
 										openCellNote(activeKey, activeRow, activeColumn)
 									}
@@ -9460,7 +9404,6 @@ function WorkbookGrid(props: {
 							)}
 							{activeKey && !multipleSelected && (
 								<MenuItem
-									css={overlayItemCss}
 									onClick={() =>
 										openCellLink(activeKey, activeRow, activeColumn)
 									}
@@ -9469,7 +9412,6 @@ function WorkbookGrid(props: {
 								</MenuItem>
 							)}
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!selection || selection.left !== selection.right}
 								onClick={() => {
 									setCustomSeparator('')
@@ -9489,7 +9431,7 @@ function WorkbookGrid(props: {
 							<Button
 								variant="ghost"
 								type="button"
-								css={sheetButtonCss}
+								{...css(sheetButtonCss)}
 								aria-label="Checkbox"
 								aria-pressed={checkboxSelected}
 								onClick={toggleCheckboxes}
@@ -9508,7 +9450,7 @@ function WorkbookGrid(props: {
 								<MenuTrigger
 									aria-label="Sort range"
 									ref={sortButton}
-									css={sheetButtonCss}
+									{...sheetTrigger}
 									disabled={!selection || selection.top === selection.bottom}
 								>
 									{renderIcon('menu', { size: '16px' })}
@@ -9521,9 +9463,7 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Sort range"
-							css={overlayPopupCss}
 						>
 							<MenuGroup
 								label={
@@ -9534,7 +9474,6 @@ function WorkbookGrid(props: {
 								}
 							>
 								<MenuItem
-									css={overlayItemCss}
 									onClick={() => {
 										const column = selection && sheet.columns[selection.left]
 										if (column)
@@ -9546,7 +9485,6 @@ function WorkbookGrid(props: {
 									Ascending
 								</MenuItem>
 								<MenuItem
-									css={overlayItemCss}
 									onClick={() => {
 										const column = selection && sheet.columns[selection.left]
 										if (column)
@@ -9559,16 +9497,10 @@ function WorkbookGrid(props: {
 								</MenuItem>
 							</MenuGroup>
 							<MenuSeparator />
-							<MenuItem
-								css={overlayItemCss}
-								onClick={() => setAdvancedSort(true)}
-							>
+							<MenuItem onClick={() => setAdvancedSort(true)}>
 								Advanced sort
 							</MenuItem>
-							<MenuItem
-								css={overlayItemCss}
-								onClick={() => void randomizeSelection()}
-							>
+							<MenuItem onClick={() => void randomizeSelection()}>
 								Randomize rows
 							</MenuItem>
 						</MenuContent>
@@ -9581,7 +9513,7 @@ function WorkbookGrid(props: {
 								variant="ghost"
 								ref={filterButton}
 								type="button"
-								css={sheetButtonCss}
+								{...css(sheetButtonCss)}
 								aria-label="Filter rows"
 								aria-expanded={Boolean(filter)}
 								onClick={() => openFilter()}
@@ -9597,7 +9529,7 @@ function WorkbookGrid(props: {
 					<Menu modal={false}>
 						<ControlTooltip
 							trigger={
-								<MenuTrigger aria-label="Filter views" css={sheetButtonCss}>
+								<MenuTrigger aria-label="Filter views" {...sheetTrigger}>
 									{renderIcon(
 										filterLinkCopied &&
 											filterLinkCopied === currentFilterView?.id
@@ -9614,9 +9546,7 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Filter views"
-							css={overlayPopupCss}
 						>
 							{sheetsWithFilterViews.map((source) => (
 								<MenuGroup
@@ -9631,7 +9561,6 @@ function WorkbookGrid(props: {
 									{source.filterViews?.map((view) => (
 										<MenuItem
 											key={view.id}
-											css={overlayItemCss}
 											onClick={() => openSavedFilter(view, source)}
 										>
 											{view.name}
@@ -9643,13 +9572,10 @@ function WorkbookGrid(props: {
 								</MenuGroup>
 							))}
 							{currentFilterView && (
-								<MenuItem css={overlayItemCss} onClick={closeFilter}>
-									Close filter view
-								</MenuItem>
+								<MenuItem onClick={closeFilter}>Close filter view</MenuItem>
 							)}
 							{currentFilterView && props.workbookHref && (
 								<MenuItem
-									css={overlayItemCss}
 									onClick={() => void copyFilterViewLink(currentFilterView)}
 								>
 									Copy filter view link
@@ -9660,20 +9586,16 @@ function WorkbookGrid(props: {
 									{sheetsWithFilterViews.length ? <MenuSeparator /> : null}
 									{currentFilterView && (
 										<MenuItem
-											css={overlayItemCss}
 											onClick={() => openFilterViewDraft(currentFilterView)}
 										>
 											Update filter view
 										</MenuItem>
 									)}
-									<MenuItem
-										css={overlayItemCss}
-										onClick={() => openFilterViewDraft()}
-									>
+									<MenuItem onClick={() => openFilterViewDraft()}>
 										{filter ? 'Save as filter view' : 'New filter view'}
 									</MenuItem>
 									{currentFilterView && (
-										<MenuItem css={overlayItemCss} onClick={removeFilterView}>
+										<MenuItem onClick={removeFilterView}>
 											Remove current filter view
 										</MenuItem>
 									)}
@@ -9686,7 +9608,7 @@ function WorkbookGrid(props: {
 					<Menu modal={false}>
 						<ControlTooltip
 							trigger={
-								<MenuTrigger aria-label="Charts" css={sheetButtonCss}>
+								<MenuTrigger aria-label="Charts" {...sheetTrigger}>
 									{renderIcon('chart', { size: '16px' })}
 								</MenuTrigger>
 							}
@@ -9697,30 +9619,22 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Charts"
-							css={overlayPopupCss}
 						>
 							{props.onCellsChange && (
-								<MenuItem
-									css={overlayItemCss}
-									disabled={!selection}
-									onClick={openSparklineDialog}
-								>
+								<MenuItem disabled={!selection} onClick={openSparklineDialog}>
 									Add sparkline
 								</MenuItem>
 							)}
 							{props.onChartChange && (
 								<>
 									<MenuItem
-										css={overlayItemCss}
 										disabled={!activeKey}
 										onClick={() => addChart('scorecard')}
 									>
 										Add scorecard
 									</MenuItem>
 									<MenuItem
-										css={overlayItemCss}
 										disabled={!multipleSelected}
 										onClick={() => addChart('column')}
 									>
@@ -9748,51 +9662,41 @@ function WorkbookGrid(props: {
 											['table', 'Add table chart'],
 										] as const
 									).map(([kind, label]) => (
-										<MenuItem
-											key={kind}
-											css={overlayItemCss}
-											onClick={() => addChart(kind)}
-										>
+										<MenuItem key={kind} onClick={() => addChart(kind)}>
 											{label}
 										</MenuItem>
 									))}
 									<MenuItem
-										css={overlayItemCss}
 										disabled={!multipleSelected}
 										onClick={() => addChart('area')}
 									>
 										Add area chart
 									</MenuItem>
 									<MenuItem
-										css={overlayItemCss}
 										disabled={!multipleSelected}
 										onClick={() => addChart('line')}
 									>
 										Add line chart
 									</MenuItem>
 									<MenuItem
-										css={overlayItemCss}
 										disabled={!multipleSelected}
 										onClick={() => addChart('doughnut')}
 									>
 										Add doughnut chart
 									</MenuItem>
 									<MenuItem
-										css={overlayItemCss}
 										disabled={!multipleSelected}
 										onClick={() => addChart('pie')}
 									>
 										Add pie chart
 									</MenuItem>
 									<MenuItem
-										css={overlayItemCss}
 										disabled={!multipleSelected}
 										onClick={() => addChart('scatter')}
 									>
 										Add scatter chart
 									</MenuItem>
 									<MenuItem
-										css={overlayItemCss}
 										disabled={!multipleSelected}
 										onClick={() => addChart('histogram')}
 									>
@@ -9803,7 +9707,6 @@ function WorkbookGrid(props: {
 							{sheet.charts?.map((chart) => (
 								<MenuItem
 									key={chart.id}
-									css={overlayItemCss}
 									onClick={() => setActiveChartId(chart.id)}
 								>
 									{workbookChartTitle(sheet, chart)}
@@ -9818,7 +9721,7 @@ function WorkbookGrid(props: {
 							trigger={
 								<MenuTrigger
 									aria-label="Conditional formatting"
-									css={sheetButtonCss}
+									{...sheetTrigger}
 								>
 									{renderIcon('target', { size: '16px' })}
 								</MenuTrigger>
@@ -9830,32 +9733,20 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Conditional formatting"
-							css={overlayPopupCss}
 						>
-							<MenuItem css={overlayItemCss} onClick={() => createCondition()}>
-								Add rule
-							</MenuItem>
+							<MenuItem onClick={() => createCondition()}>Add rule</MenuItem>
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!multipleSelected}
 								onClick={() => createCondition('duplicates')}
 							>
 								Highlight duplicates
 							</MenuItem>
-							<MenuItem
-								css={overlayItemCss}
-								onClick={() => createCondition('bandedRows')}
-							>
+							<MenuItem onClick={() => createCondition('bandedRows')}>
 								Alternating colors
 							</MenuItem>
 							{orderedRules.map((rule) => (
-								<MenuItem
-									key={rule.id}
-									css={overlayItemCss}
-									onClick={() => setCondition(rule)}
-								>
+								<MenuItem key={rule.id} onClick={() => setCondition(rule)}>
 									{conditionAddress(rule)} ·{' '}
 									{workbookConditionalKinds[rule.kind].label}
 									{rule.value ? ' ' + rule.value : ''}
@@ -9869,7 +9760,7 @@ function WorkbookGrid(props: {
 					<Menu modal={false}>
 						<ControlTooltip
 							trigger={
-								<MenuTrigger aria-label="Data validation" css={sheetButtonCss}>
+								<MenuTrigger aria-label="Data validation" {...sheetTrigger}>
 									{renderIcon('chevron-down', { size: '16px' })}
 								</MenuTrigger>
 							}
@@ -9880,49 +9771,26 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Data validation"
-							css={overlayPopupCss}
 						>
-							<MenuItem css={overlayItemCss} onClick={() => createDropdown()}>
-								Add dropdown
-							</MenuItem>
-							<MenuItem
-								css={overlayItemCss}
-								onClick={() => createDropdown('status')}
-							>
+							<MenuItem onClick={() => createDropdown()}>Add dropdown</MenuItem>
+							<MenuItem onClick={() => createDropdown('status')}>
 								Status dropdown
 							</MenuItem>
-							<MenuItem
-								css={overlayItemCss}
-								onClick={() => createDropdown('priority')}
-							>
+							<MenuItem onClick={() => createDropdown('priority')}>
 								Priority dropdown
 							</MenuItem>
-							<MenuItem
-								css={overlayItemCss}
-								onClick={() => createDropdown('number')}
-							>
+							<MenuItem onClick={() => createDropdown('number')}>
 								Add number validation
 							</MenuItem>
-							<MenuItem
-								css={overlayItemCss}
-								onClick={() => createDropdown('date')}
-							>
+							<MenuItem onClick={() => createDropdown('date')}>
 								Add date validation
 							</MenuItem>
-							<MenuItem
-								css={overlayItemCss}
-								onClick={() => createDropdown('text')}
-							>
+							<MenuItem onClick={() => createDropdown('text')}>
 								Add text validation
 							</MenuItem>
 							{sheet.dropdowns?.map((rule) => (
-								<MenuItem
-									key={rule.id}
-									css={overlayItemCss}
-									onClick={() => setDropdownDraft(rule)}
-								>
+								<MenuItem key={rule.id} onClick={() => setDropdownDraft(rule)}>
 									{conditionAddress(rule)}
 									{rule.source
 										? ' · ' +
@@ -9940,7 +9808,7 @@ function WorkbookGrid(props: {
 					<Menu modal={false}>
 						<ControlTooltip
 							trigger={
-								<MenuTrigger aria-label="Pivot tables" css={sheetButtonCss}>
+								<MenuTrigger aria-label="Pivot tables" {...sheetTrigger}>
 									{renderIcon('apps', { size: '16px' })}
 								</MenuTrigger>
 							}
@@ -9951,13 +9819,10 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Pivot tables"
-							css={overlayPopupCss}
 						>
 							{props.onPivotChange && (
 								<MenuItem
-									css={overlayItemCss}
 									disabled={
 										!selection ||
 										selection.bottom <= selection.top ||
@@ -9969,11 +9834,7 @@ function WorkbookGrid(props: {
 								</MenuItem>
 							)}
 							{sheet.pivots?.map((pivot) => (
-								<MenuItem
-									key={pivot.id}
-									css={overlayItemCss}
-									onClick={() => setPivotDraft(pivot)}
-								>
+								<MenuItem key={pivot.id} onClick={() => setPivotDraft(pivot)}>
 									Pivot · {conditionAddress(pivot)}
 								</MenuItem>
 							))}
@@ -9984,7 +9845,7 @@ function WorkbookGrid(props: {
 					<Menu modal={false}>
 						<ControlTooltip
 							trigger={
-								<MenuTrigger aria-label="Insert function" css={sheetButtonCss}>
+								<MenuTrigger aria-label="Insert function" {...sheetTrigger}>
 									<span aria-hidden="true">Σ</span>
 								</MenuTrigger>
 							}
@@ -9995,20 +9856,14 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Insert function"
-							css={overlayPopupCss}
 						>
 							{(
 								Object.keys(rangeFunctions) as Array<
 									keyof typeof rangeFunctions
 								>
 							).map((name) => (
-								<MenuItem
-									key={name}
-									css={overlayItemCss}
-									onClick={() => insertRangeFunction(name)}
-								>
+								<MenuItem key={name} onClick={() => insertRangeFunction(name)}>
 									{rangeFunctions[name]}
 								</MenuItem>
 							))}
@@ -10036,7 +9891,7 @@ function WorkbookGrid(props: {
 								<MenuTrigger
 									ref={insertCellsButton}
 									aria-label="Insert cells"
-									css={sheetButtonCss}
+									{...sheetTrigger}
 								>
 									{renderIcon('plus', { size: '16px' })}
 								</MenuTrigger>
@@ -10048,13 +9903,10 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Insert cells"
-							css={overlayPopupCss}
 						>
 							{props.onImportData && (
 								<MenuItem
-									css={overlayItemCss}
 									disabled={!activeKey}
 									onClick={() => importRangeInput.current?.click()}
 								>
@@ -10065,26 +9917,21 @@ function WorkbookGrid(props: {
 								timestampActions.map(({ format, label }) => (
 									<MenuItem
 										key={format}
-										css={overlayItemCss}
 										disabled={!activeKey}
 										onClick={() => insertTimestamp(format)}
 									>
 										{label}
 									</MenuItem>
 								))}
-							<MenuItem css={overlayItemCss} onClick={() => appendLine('rows')}>
+							<MenuItem onClick={() => appendLine('rows')}>
 								Add row at bottom
 							</MenuItem>
-							<MenuItem
-								css={overlayItemCss}
-								onClick={() => appendLine('columns')}
-							>
+							<MenuItem onClick={() => appendLine('columns')}>
 								Add column at right
 							</MenuItem>
 							{(['rows', 'columns'] as const).map((axis) => (
 								<MenuItem
 									key={axis}
-									css={overlayItemCss}
 									onClick={() => {
 										setError('')
 										setAppendDraft({ axis, count: '' })
@@ -10104,7 +9951,7 @@ function WorkbookGrid(props: {
 							trigger={
 								<MenuTrigger
 									aria-label="Merge cells"
-									css={sheetButtonCss}
+									{...sheetTrigger}
 									disabled={!multipleSelected && !overlappingMerges.length}
 								>
 									{renderIcon('cell-merge', { size: '16px' })}
@@ -10117,12 +9964,9 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Merge cells"
-							css={overlayPopupCss}
 						>
 							<MenuItem
-								css={overlayItemCss}
 								disabled={
 									!multipleSelected || Boolean(overlappingMerges.length)
 								}
@@ -10131,7 +9975,6 @@ function WorkbookGrid(props: {
 								Merge all
 							</MenuItem>
 							<MenuItem
-								css={overlayItemCss}
 								disabled={
 									mergeScope.left === mergeScope.right ||
 									Boolean(overlappingMerges.length)
@@ -10141,7 +9984,6 @@ function WorkbookGrid(props: {
 								Merge horizontally
 							</MenuItem>
 							<MenuItem
-								css={overlayItemCss}
 								disabled={
 									mergeScope.top === mergeScope.bottom ||
 									Boolean(overlappingMerges.length)
@@ -10151,7 +9993,6 @@ function WorkbookGrid(props: {
 								Merge vertically
 							</MenuItem>
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!overlappingMerges.length}
 								onClick={() => updateMerges('remove')}
 							>
@@ -10166,7 +10007,7 @@ function WorkbookGrid(props: {
 							trigger={
 								<MenuTrigger
 									aria-label="Row and column visibility"
-									css={sheetButtonCss}
+									{...sheetTrigger}
 								>
 									{renderIcon('eye-off', { size: '16px' })}
 								</MenuTrigger>
@@ -10178,32 +10019,22 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Row and column visibility"
-							css={overlayPopupCss}
 						>
-							<MenuItem
-								css={overlayItemCss}
-								onClick={() => changeLineVisibility('row', true)}
-							>
+							<MenuItem onClick={() => changeLineVisibility('row', true)}>
 								Hide selected rows
 							</MenuItem>
-							<MenuItem
-								css={overlayItemCss}
-								onClick={() => changeLineVisibility('column', true)}
-							>
+							<MenuItem onClick={() => changeLineVisibility('column', true)}>
 								Hide selected columns
 							</MenuItem>
 							<MenuSeparator />
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!sheet.hiddenRows?.length}
 								onClick={() => changeLineVisibility('row', false)}
 							>
 								Show all hidden rows
 							</MenuItem>
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!sheet.hiddenColumns?.length}
 								onClick={() => changeLineVisibility('column', false)}
 							>
@@ -10213,21 +10044,18 @@ function WorkbookGrid(props: {
 								<>
 									<MenuSeparator />
 									<MenuItem
-										css={overlayItemCss}
 										disabled={!selection || selection.top === selection.bottom}
 										onClick={() => createLineGroup('row')}
 									>
 										Group selected rows
 									</MenuItem>
 									<MenuItem
-										css={overlayItemCss}
 										disabled={!selection || selection.left === selection.right}
 										onClick={() => createLineGroup('column')}
 									>
 										Group selected columns
 									</MenuItem>
 									<MenuItem
-										css={overlayItemCss}
 										disabled={!rowGroups.length && !columnGroups.length}
 										onClick={() => {
 											setError('')
@@ -10247,7 +10075,7 @@ function WorkbookGrid(props: {
 							trigger={
 								<MenuTrigger
 									aria-label="Freeze rows and columns"
-									css={sheetButtonCss}
+									{...sheetTrigger}
 								>
 									{renderIcon('lock', { size: '16px' })}
 								</MenuTrigger>
@@ -10259,9 +10087,7 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Freeze rows and columns"
-							css={overlayPopupCss}
 						>
 							{(['row', 'column'] as const).flatMap((axis) => {
 								const isRow = axis === 'row'
@@ -10287,7 +10113,6 @@ function WorkbookGrid(props: {
 									.map(({ value, label }) => (
 										<MenuCheckboxItem
 											key={axis + value}
-											css={overlayItemCss}
 											checked={value === count}
 											onClick={() => props.onFreeze?.(sheet.id, axis, value)}
 										>
@@ -10305,7 +10130,7 @@ function WorkbookGrid(props: {
 								variant="ghost"
 								type="button"
 								data-workbook-compact-control
-								css={sheetButtonCss}
+								{...css(sheetButtonCss)}
 								aria-label="Find workbook tools"
 								aria-keyshortcuts="Alt+/"
 								onClick={openWorkbookTools}
@@ -10324,7 +10149,7 @@ function WorkbookGrid(props: {
 							type="button"
 							ref={compactControlsButton}
 							data-workbook-compact-control
-							css={sheetButtonCss}
+							{...css(sheetButtonCss)}
 							aria-label="Compact controls"
 							aria-pressed={compactControls}
 							aria-keyshortcuts="Control+Shift+F Meta+Shift+F"
@@ -10341,29 +10166,28 @@ function WorkbookGrid(props: {
 				{activeKey && (
 					<div
 						data-workbook-compact-control
-						css={{
-							display: 'flex',
-							alignItems: 'center',
-							gap: spacing.sm,
-							flex: 1,
-							minWidth: 0,
-							paddingInlineStart: spacing.sm,
-							borderInlineStart: `1px solid ${colors.borderSubtle}`,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': spacing.sm,
+							'--flex': 1,
+							'--min-width': '0',
+							'--padding-inline-start': spacing.sm,
+							'--border-inline-start': `1px solid ${colors.borderSubtle}`,
+						})}
 					>
 						<Input
 							ref={addressInput}
 							aria-label="Cell address"
 							aria-description="Enter a cell or range to navigate, or a new name to label the selection."
-							css={{
-								...getFieldControlCss(),
-								width: '12ch',
-								height: 32,
-								padding: `0 calc(${spacing.xs} * 6 / 4)`,
-								fontSize: '0.75rem',
-								background: 'transparent',
-								borderColor: 'transparent',
-							}}
+							{...css({
+								'--width': '12ch',
+								'--height': '32px',
+								'--padding': `0 calc(${spacing.xs} * 6 / 4)`,
+								'--font-size': '0.75rem',
+								'--background': 'transparent',
+								'--border-color': 'transparent',
+							})}
 							value={addressDraft ?? address}
 							spellCheck={false}
 							onFocus={(event) => event.currentTarget.select()}
@@ -10386,7 +10210,7 @@ function WorkbookGrid(props: {
 							<Menu modal={false}>
 								<ControlTooltip
 									trigger={
-										<MenuTrigger css={sheetButtonCss} aria-label="Named ranges">
+										<MenuTrigger {...sheetTrigger} aria-label="Named ranges">
 											{renderIcon('chevron-down', { size: '14px' })}
 										</MenuTrigger>
 									}
@@ -10397,24 +10221,18 @@ function WorkbookGrid(props: {
 									scopeHotkeys
 									align="start"
 									sideOffset={4}
-
 									aria-label="Named ranges"
-									css={overlayPopupCss}
 								>
 									{workbook.namedRanges.map((range) => (
 										<MenuItem
 											key={range.name}
-											css={overlayItemCss}
 											onClick={() => goToNamedRange(range)}
 										>
 											{range.name}
 										</MenuItem>
 									))}
 									{props.onChangeNamedRange && (
-										<MenuItem
-											css={overlayItemCss}
-											onClick={() => setNamedRangesOpen(true)}
-										>
+										<MenuItem onClick={() => setNamedRangesOpen(true)}>
 											Manage named ranges
 										</MenuItem>
 									)}
@@ -10426,12 +10244,11 @@ function WorkbookGrid(props: {
 								<Button
 									variant="ghost"
 									type="button"
-									css={{
-										...sheetButtonCss,
-										background: showFormulas
+									{...css(sheetButtonCss, {
+										'--background': showFormulas
 											? colors.primarySoftest
 											: undefined,
-									}}
+									})}
 									aria-label="Show formulas"
 									aria-pressed={showFormulas}
 									onClick={() => setShowFormulas((current) => !current)}
@@ -10502,13 +10319,12 @@ function WorkbookGrid(props: {
 										: undefined
 								}
 								readOnly={!props.onCellsChange}
-								css={{
-									...getFieldControlCss(),
-									height: 32,
-									background: 'transparent',
-									borderColor: 'transparent',
-									paddingBlock: 0,
-								}}
+								{...css(fieldControlCss, {
+									'--height': '32px',
+									'--background': 'transparent',
+									'--border-color': 'transparent',
+									'--padding-block': 0,
+								})}
 								onBlur={(event) => {
 									const intoTab =
 										event.relatedTarget instanceof HTMLElement &&
@@ -10592,9 +10408,9 @@ function WorkbookGrid(props: {
 								<Autocomplete.Positioner
 									sideOffset={4}
 									align="start"
-									css={overlayPositionerCss}
+									{...css(overlayPositionerCss)}
 								>
-									<Autocomplete.Popup css={overlayPopupCss}>
+									<Autocomplete.Popup {...css(overlayPopupCss)}>
 										<Autocomplete.List aria-label="Formula functions">
 											{(name: string) => {
 												const args = formulaArguments[name]
@@ -10608,20 +10424,19 @@ function WorkbookGrid(props: {
 																? name + '(' + args + ')'
 																: undefined
 														}
-														css={{
-															...overlayItemCss,
-															flexWrap: 'wrap',
-															columnGap: spacing.xs,
-														}}
+														{...css(overlayItemCss, {
+															'--flex-wrap': 'wrap',
+															'--column-gap': spacing.xs,
+														})}
 													>
 														<span>{name}</span>
 														{args && (
 															<span
 																aria-hidden="true"
-																css={{
-																	color: colors.textMuted,
-																	fontSize: '0.75rem',
-																}}
+																{...css({
+																	'--color': colors.textMuted,
+																	'--font-size': '0.75rem',
+																})}
 															>
 																({args})
 															</span>
@@ -10642,21 +10457,24 @@ function WorkbookGrid(props: {
 					id={formulaArgumentsId}
 					role="note"
 					aria-label="Formula arguments"
-					css={{
-						flexShrink: 0,
-						padding: `${spacing.xs} ${spacing.sm}`,
-						color: colors.textMuted,
-						background: colors.surface,
-						fontSize: '0.75rem',
-						overflowWrap: 'anywhere',
-					}}
+					{...css({
+						'--flex-shrink': 0,
+						'--padding': `${spacing.xs} ${spacing.sm}`,
+						'--color': colors.textMuted,
+						'--background': colors.surface,
+						'--font-size': '0.75rem',
+						'--overflow-wrap': 'anywhere',
+					})}
 				>
 					{activeFormula.name}(
 					{activeArguments?.split(', ').map((argument, index) => (
 						<span key={index}>
 							{index > 0 ? ', ' : ''}
 							{argument && index === activeFormula.argument ? (
-								<strong aria-current="true" css={{ color: colors.text }}>
+								<strong
+									aria-current="true"
+									{...css({ '--color': colors.text })}
+								>
 									{argument}
 								</strong>
 							) : (
@@ -10671,22 +10489,22 @@ function WorkbookGrid(props: {
 				<div
 					role="search"
 					aria-label="Filter rows"
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						gap: spacing.sm,
-						minWidth: 0,
-						padding: `${spacing.xs} ${spacing.sm}`,
-						background: colors.surface,
-						flexShrink: 0,
-						borderBottom: `1px solid ${colors.borderSubtle}`,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--gap': spacing.sm,
+						'--min-width': '0',
+						'--padding': `${spacing.xs} ${spacing.sm}`,
+						'--background': colors.surface,
+						'--flex-shrink': 0,
+						'--border-bottom': `1px solid ${colors.borderSubtle}`,
+					})}
 				>
 					{filter.left !== filter.right && (
 						<Menu modal={false}>
 							<MenuTrigger
 								aria-label="Filter column"
-								css={getButtonCss({ variant: 'ghost', size: 'sm' })}
+								{...getButtonCss({ variant: 'ghost', size: 'sm' })}
 							>
 								{'Column ' + columnLabel(filter.column)}
 								{renderIcon('chevron-down', { size: '14px' })}
@@ -10695,9 +10513,7 @@ function WorkbookGrid(props: {
 								scopeHotkeys
 								align="start"
 								sideOffset={4}
-
 								aria-label="Filter column"
-								css={overlayPopupCss}
 							>
 								<MenuRadioGroup
 									value={String(filter.column)}
@@ -10717,13 +10533,13 @@ function WorkbookGrid(props: {
 													key={id}
 													closeOnClick
 													value={String(column)}
-													css={overlayItemCss}
+													{...css(overlayItemCss)}
 												>
 													{'Column ' + columnLabel(column)}
 													{sheetFilters.get(sheet.id)?.columns.has(column) && (
 														<span
 															aria-hidden="true"
-															css={{ color: colors.textMuted }}
+															{...css({ '--color': colors.textMuted })}
 														>
 															{filter.conditions[column]?.excludedValues?.length
 																? 'Filtered'
@@ -10744,7 +10560,7 @@ function WorkbookGrid(props: {
 						<MenuTrigger
 							ref={filterConditionButton}
 							aria-label="Filter condition"
-							css={getButtonCss({ variant: 'ghost', size: 'sm' })}
+							{...getButtonCss({ variant: 'ghost', size: 'sm' })}
 						>
 							{filter.left === filter.right &&
 								'Column ' + columnLabel(filter.column) + ' · '}
@@ -10755,9 +10571,7 @@ function WorkbookGrid(props: {
 							scopeHotkeys
 							align="start"
 							sideOffset={4}
-
 							aria-label="Filter condition"
-							css={overlayPopupCss}
 						>
 							<MenuRadioGroup
 								value={conditionForColumn.mode}
@@ -10782,7 +10596,7 @@ function WorkbookGrid(props: {
 										key={mode}
 										closeOnClick
 										value={mode}
-										css={overlayItemCss}
+										{...css(overlayItemCss)}
 									>
 										{filterModes[mode]}
 										<MenuRadioItemIndicator>
@@ -10793,7 +10607,6 @@ function WorkbookGrid(props: {
 							</MenuRadioGroup>
 							<MenuSeparator />
 							<MenuItem
-								css={overlayItemCss}
 								disabled={!filter.conditions[filter.column]}
 								onClick={() => setFilterCondition(undefined)}
 							>
@@ -10805,7 +10618,7 @@ function WorkbookGrid(props: {
 						<Menu modal={false}>
 							<MenuTrigger
 								aria-label="Date period"
-								css={getButtonCss({ variant: 'ghost', size: 'sm' })}
+								{...getButtonCss({ variant: 'ghost', size: 'sm' })}
 							>
 								{workbookDatePeriods[
 									conditionForColumn.query as keyof typeof workbookDatePeriods
@@ -10816,9 +10629,7 @@ function WorkbookGrid(props: {
 								scopeHotkeys
 								align="start"
 								sideOffset={4}
-
 								aria-label="Date period"
-								css={overlayPopupCss}
 							>
 								<MenuRadioGroup
 									value={conditionForColumn.query}
@@ -10832,7 +10643,7 @@ function WorkbookGrid(props: {
 												key={value}
 												value={value}
 												closeOnClick
-												css={overlayItemCss}
+												{...css(overlayItemCss)}
 											>
 												{label}
 												<MenuRadioItemIndicator>
@@ -10849,7 +10660,7 @@ function WorkbookGrid(props: {
 						<Menu modal={false}>
 							<MenuTrigger
 								aria-label="Filter color"
-								css={getButtonCss({ variant: 'ghost', size: 'sm' })}
+								{...getButtonCss({ variant: 'ghost', size: 'sm' })}
 							>
 								{filterColors.get(conditionForColumn.query) ?? 'Choose color'}
 								{renderIcon('chevron-down', { size: '14px' })}
@@ -10858,9 +10669,7 @@ function WorkbookGrid(props: {
 								scopeHotkeys
 								align="start"
 								sideOffset={4}
-
 								aria-label="Filter color"
-								css={overlayPopupCss}
 							>
 								<MenuRadioGroup
 									value={conditionForColumn.query}
@@ -10868,7 +10677,7 @@ function WorkbookGrid(props: {
 										setFilterCondition({ ...conditionForColumn, query })
 									}
 								>
-									<MenuRadioItem value="" closeOnClick css={overlayItemCss}>
+									<MenuRadioItem value="" closeOnClick {...css(overlayItemCss)}>
 										All colors
 									</MenuRadioItem>
 									{Array.from(filterColors, ([color, label]) => (
@@ -10876,17 +10685,18 @@ function WorkbookGrid(props: {
 											key={color}
 											value={color}
 											closeOnClick
-											css={overlayItemCss}
+											{...css(overlayItemCss)}
 										>
 											<span
 												aria-hidden="true"
-												css={{
-													width: 14,
-													height: 14,
-													borderRadius: 3,
-													border: `1px solid ${colors.border}`,
-													background: color === 'none' ? 'transparent' : color,
-												}}
+												{...css({
+													'--width': '14px',
+													'--height': '14px',
+													'--border-radius': '3px',
+													'--border': `1px solid ${colors.border}`,
+													'--background':
+														color === 'none' ? 'transparent' : color,
+												})}
 											/>
 											{label}
 											<MenuRadioItemIndicator>
@@ -10934,13 +10744,12 @@ function WorkbookGrid(props: {
 												: 'Filter text'
 								}
 								inputMode={numericFilter ? 'decimal' : undefined}
-								css={{
-									...getFieldControlCss(),
-									flex: 1,
-									minWidth: 0,
-									height: 32,
-									paddingBlock: 0,
-								}}
+								{...css({
+									'--flex': 1,
+									'--min-width': '0',
+									'--height': '32px',
+									'--padding-block': 0,
+								})}
 								value={conditionForColumn[field] ?? ''}
 								onChange={(event) =>
 									setFilterCondition({
@@ -10964,7 +10773,7 @@ function WorkbookGrid(props: {
 						<Menu modal={false}>
 							<MenuTrigger
 								aria-label="Sort by color"
-								css={getButtonCss({ variant: 'ghost', size: 'sm' })}
+								{...getButtonCss({ variant: 'ghost', size: 'sm' })}
 							>
 								Sort by color
 								{renderIcon('chevron-down', { size: '14px' })}
@@ -10973,28 +10782,25 @@ function WorkbookGrid(props: {
 								scopeHotkeys
 								align="start"
 								sideOffset={4}
-
 								aria-label="Sort by color"
-								css={overlayPopupCss}
 							>
 								{sortColors.map(({ mode, label, colors: swatches }) => (
 									<MenuGroup key={mode} aria-label={label} label={<>{label}</>}>
 										{Array.from(swatches, ([color, name]) => (
 											<MenuItem
 												key={color}
-												css={overlayItemCss}
 												onClick={() => void sortFilterByColor(mode, color)}
 											>
 												<span
 													aria-hidden="true"
-													css={{
-														width: 14,
-														height: 14,
-														borderRadius: 3,
-														border: `1px solid ${colors.border}`,
-														background:
+													{...css({
+														'--width': '14px',
+														'--height': '14px',
+														'--border-radius': '3px',
+														'--border': `1px solid ${colors.border}`,
+														'--background':
 															color === 'none' ? 'transparent' : color,
-													}}
+													})}
 												/>
 												{name}
 											</MenuItem>
@@ -11007,7 +10813,7 @@ function WorkbookGrid(props: {
 					<Popover.Root>
 						<Popover.Trigger
 							aria-label="Filter by value"
-							css={getButtonCss({ variant: 'ghost', size: 'sm' })}
+							{...getButtonCss({ variant: 'ghost', size: 'sm' })}
 							disabled={!filterValues.length}
 						>
 							{excludedValues.size
@@ -11022,11 +10828,14 @@ function WorkbookGrid(props: {
 							<Popover.Positioner
 								align="start"
 								sideOffset={4}
-								css={overlayPositionerCss}
+								{...css(overlayPositionerCss)}
 							>
 								<Popover.Popup
 									aria-label="Filter by value"
-									css={{ ...overlayPopupCss, padding: spacing.sm, width: 260 }}
+									{...css(overlayPopupCss, {
+										'--padding': spacing.sm,
+										'--width': '260px',
+									})}
 									render={(elementProps, { open }) => (
 										<div {...elementProps}>
 											<HotkeysProvider
@@ -11078,29 +10887,29 @@ function WorkbookGrid(props: {
 					{currentFilterView && (
 						<span
 							title={currentFilterView.name}
-							css={{
-								maxWidth: 144,
-								overflow: 'hidden',
-								textOverflow: 'ellipsis',
-								whiteSpace: 'nowrap',
-								fontSize: '0.75rem',
-							}}
+							{...css({
+								'--max-width': '144px',
+								'--overflow': 'hidden',
+								'--text-overflow': 'ellipsis',
+								'--white-space': 'nowrap',
+								'--font-size': '0.75rem',
+							})}
 						>
 							{currentFilterView.name}
 						</span>
 					)}
 					{filterLinkCopied === currentFilterView?.id && filterLinkCopied && (
-						<span role="status" css={visuallyHiddenCss}>
+						<span role="status" {...css(visuallyHiddenCss)}>
 							Filter view link copied
 						</span>
 					)}
 					<output
 						aria-label="Visible rows"
-						css={{
-							fontSize: '0.75rem',
-							color: colors.textMuted,
-							whiteSpace: 'nowrap',
-						}}
+						{...css({
+							'--font-size': '0.75rem',
+							'--color': colors.textMuted,
+							'--white-space': 'nowrap',
+						})}
 					>
 						{
 							sheet.rows
@@ -11116,7 +10925,7 @@ function WorkbookGrid(props: {
 								variant="ghost"
 								type="button"
 								aria-label="Close filter"
-								css={sheetButtonCss}
+								{...css(sheetButtonCss)}
 								onClick={closeFilter}
 							>
 								{renderIcon('close', { size: '16px' })}
@@ -11132,17 +10941,17 @@ function WorkbookGrid(props: {
 					ref={findSurface}
 					role="search"
 					aria-label="Find in sheet"
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						flexWrap: 'wrap',
-						gap: spacing.xs,
-						minWidth: 0,
-						padding: `${spacing.xs} ${spacing.sm}`,
-						background: colors.surface,
-						flexShrink: 0,
-						borderBottom: `1px solid ${colors.borderSubtle}`,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.xs,
+						'--min-width': '0',
+						'--padding': `${spacing.xs} ${spacing.sm}`,
+						'--background': colors.surface,
+						'--flex-shrink': 0,
+						'--border-bottom': `1px solid ${colors.borderSubtle}`,
+					})}
 				>
 					<HotkeysProvider scope={'workbook-find-' + findScope}>
 						<WorkbookFindHotkeys target={findSurface} onClose={closeFind} />
@@ -11153,12 +10962,11 @@ function WorkbookGrid(props: {
 						aria-label="Find cells"
 						aria-invalid={invalidFindPattern}
 						placeholder={replaceOpen ? 'Find cell text' : 'Find cells'}
-						css={{
-							...getFieldControlCss(),
-							flex: 1,
-							height: 32,
-							paddingBlock: 0,
-						}}
+						{...css({
+							'--flex': 1,
+							'--height': '32px',
+							'--padding-block': 0,
+						})}
 						value={findQuery}
 						onChange={(event) => {
 							const query = event.currentTarget.value
@@ -11176,11 +10984,11 @@ function WorkbookGrid(props: {
 					/>
 					<span
 						role="status"
-						css={{
-							color: colors.textMuted,
-							fontSize: '0.75rem',
-							whiteSpace: 'nowrap',
-						}}
+						{...css({
+							'--color': colors.textMuted,
+							'--font-size': '0.75rem',
+							'--white-space': 'nowrap',
+						})}
 					>
 						{invalidFindRange
 							? 'Enter a valid search range'
@@ -11248,10 +11056,9 @@ function WorkbookGrid(props: {
 									type="button"
 									aria-label={label}
 									aria-pressed={active}
-									css={{
-										...sheetButtonCss,
-										background: active ? colors.primarySoftest : undefined,
-									}}
+									{...css(sheetButtonCss, {
+										'--background': active ? colors.primarySoftest : undefined,
+									})}
 									onClick={() => {
 										set(!active)
 										setFindIndex(0)
@@ -11272,10 +11079,9 @@ function WorkbookGrid(props: {
 								aria-label="Search selected range"
 								aria-pressed={Boolean(findRange)}
 								disabled={!selection && !findRange}
-								css={{
-									...sheetButtonCss,
-									background: findRange ? colors.primarySoftest : undefined,
-								}}
+								{...css(sheetButtonCss, {
+									'--background': findRange ? colors.primarySoftest : undefined,
+								})}
 								onClick={() => {
 									setFindRangeDraft(undefined)
 									if (findRange) setFindRange(undefined)
@@ -11303,12 +11109,11 @@ function WorkbookGrid(props: {
 							aria-label="Search range"
 							aria-invalid={invalidFindRange}
 							placeholder="A1:B10"
-							css={{
-								...getFieldControlCss(),
-								width: 116,
-								height: 32,
-								paddingBlock: 0,
-							}}
+							{...css({
+								'--width': '116px',
+								'--height': '32px',
+								'--padding-block': 0,
+							})}
 							value={findRangeDraft ?? workbookRangeLabel(findRange) ?? ''}
 							onChange={(event) => {
 								const value = event.currentTarget.value
@@ -11343,7 +11148,7 @@ function WorkbookGrid(props: {
 										variant="ghost"
 										type="button"
 										aria-label={label}
-										css={sheetButtonCss}
+										{...css(sheetButtonCss)}
 										disabled={!matches.length}
 										onClick={() => stepMatch(direction)}
 									>
@@ -11364,7 +11169,7 @@ function WorkbookGrid(props: {
 								<Button
 									variant="ghost"
 									type="button"
-									css={sheetButtonCss}
+									{...css(sheetButtonCss)}
 									aria-label="Find and replace"
 									aria-expanded={replaceOpen}
 									onClick={() => {
@@ -11385,7 +11190,7 @@ function WorkbookGrid(props: {
 								variant="ghost"
 								type="button"
 								aria-label="Close find"
-								css={sheetButtonCss}
+								{...css(sheetButtonCss)}
 								onClick={closeFind}
 							>
 								{renderIcon('close', { size: '16px' })}
@@ -11396,24 +11201,23 @@ function WorkbookGrid(props: {
 					</ControlTooltip>
 					{replaceOpen && props.onCellsChange && (
 						<div
-							css={{
-								display: 'flex',
-								alignItems: 'center',
-								gap: spacing.xs,
-								width: '100%',
-								minWidth: 0,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': spacing.xs,
+								'--width': '100%',
+								'--min-width': '0',
+							})}
 						>
 							<Input
 								aria-label="Replace with"
 								placeholder="Replace with"
 								value={replacement}
-								css={{
-									...getFieldControlCss(),
-									flex: 1,
-									height: 32,
-									paddingBlock: 0,
-								}}
+								{...css({
+									'--flex': 1,
+									'--height': '32px',
+									'--padding-block': 0,
+								})}
 								onChange={(event) => setReplacement(event.currentTarget.value)}
 								onKeyDown={(event) => {
 									if (event.nativeEvent.isComposing) return
@@ -11465,7 +11269,11 @@ function WorkbookGrid(props: {
 							})
 						}
 					}}
-					css={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto' }}
+					{...css({
+						'--flex': '1 1 auto',
+						'--min-height': '0',
+						'--overflow': 'auto',
+					})}
 				>
 					{item.id === sheet.id &&
 						withCellMenu(
@@ -11485,55 +11293,45 @@ function WorkbookGrid(props: {
 								}}
 								onCopy={(event) => copySelection(event)}
 								onCut={(event) => copySelection(event, true)}
-								css={{
-									borderCollapse: 'separate',
-									borderSpacing: 0,
-									...(paintMode && {
-										'& td, & td input': { cursor: 'cell' },
-									}),
-									'& th, & td': {
-										borderInlineEnd: `1px solid ${colors.border}`,
-										borderBottom: `1px solid ${colors.border}`,
+								{...css(
+									{ '--border-collapse': 'separate', '--border-spacing': '0' },
+									paintMode ? { '--{&_td,&_td_input}_cursor': 'cell' } : {},
+									{
+										'--{&_th}_border-inline-end': `1px solid ${colors.border}`,
+										'--{&_th}_border-bottom': `1px solid ${colors.border}`,
+										'--{&_td}_border-inline-end': cellGridline,
+										'--{&_td}_border-bottom': cellGridline,
+										'--{&_th}_position': 'sticky',
+										'--{&_th}_padding': `${spacing.xs} ${spacing.sm}`,
+										'--{&_th}_background': colors.surface,
+										'--{&_th}_z-index': 1,
+										'--{&_th>button}_padding': 0,
+										'--{&_th>button}_display': 'block',
+										'--{&_th>button}_width': '100%',
+										'--{&_th>button}_height': '100%',
+										'--{&_th>button}_border': '0',
+										'--{&_th>button}_background': 'transparent',
+										'--{&_th>button}_color': 'currentColor',
+										'--{&_th>button}_cursor': 'pointer',
+										'--{&_th>button:hover,&_th>button[aria-pressed="true"]}_background':
+											colors.primarySoftest,
+										'--{&_thead_th}_top': '0',
+										'--{&_thead_th}_height': '32px',
+										'--{&_thead_th}_padding-block': 0,
+										'--{&_thead_th}_box-sizing': 'border-box',
+										'--{&_thead_th}_z-index': 5,
+										'--{&_th[aria-label="Row_numbers"],&_th[scope="row"]}_inset-inline-start':
+											'0',
+										'--{&_th[aria-label="Row_numbers"],&_th[scope="row"]}_width':
+											'44px',
+										'--{&_th[aria-label="Row_numbers"],&_th[scope="row"]}_min-width':
+											'44px',
+										'--{&_th[aria-label="Row_numbers"],&_th[scope="row"]}_box-sizing':
+											'border-box',
+										'--{&_th[scope="row"]}_z-index': 4,
+										'--{&_th[aria-label="Row_numbers"]}_z-index': 6,
 									},
-									...(sheet.hideGridlines && {
-										'& td': { borderColor: 'transparent' },
-									}),
-									'& th': {
-										position: 'sticky',
-										padding: `${spacing.xs} ${spacing.sm}`,
-										background: colors.surface,
-										zIndex: 1,
-									},
-									'& th > button': {
-										padding: 0,
-										display: 'block',
-										width: '100%',
-										height: '100%',
-										border: 0,
-										background: 'transparent',
-										color: 'inherit',
-										font: 'inherit',
-										cursor: 'pointer',
-										'&:hover, &[aria-pressed="true"]': {
-											background: colors.primarySoftest,
-										},
-									},
-									'& thead th': {
-										top: 0,
-										height: 32,
-										paddingBlock: 0,
-										boxSizing: 'border-box',
-										zIndex: 5,
-									},
-									'& th[aria-label="Row numbers"], & th[scope="row"]': {
-										insetInlineStart: 0,
-										width: 44,
-										minWidth: 44,
-										boxSizing: 'border-box',
-									},
-									'& th[scope="row"]': { zIndex: 4 },
-									'& th[aria-label="Row numbers"]': { zIndex: 6 },
-								}}
+								)}
 							>
 								<thead>
 									<tr>
@@ -11566,13 +11364,13 @@ function WorkbookGrid(props: {
 											>
 												<span
 													aria-hidden="true"
-													css={{
-														display: 'inline-block',
-														width: 0,
-														height: 0,
-														borderInlineStart: '8px solid transparent',
-														borderBottom: `8px solid ${colors.textMuted}`,
-													}}
+													{...css({
+														'--display': 'inline-block',
+														'--width': '0',
+														'--height': '0',
+														'--border-inline-start': '8px solid transparent',
+														'--border-bottom': `8px solid ${colors.textMuted}`,
+													})}
 												/>
 											</Button>
 										</th>
@@ -11583,14 +11381,18 @@ function WorkbookGrid(props: {
 												data-workbook-heading="column"
 												data-workbook-line={column}
 												hidden={hiddenColumns.has(index)}
-												css={{
-													minWidth:
-														columnWidth(column) ?? (viewport ? 112 : undefined),
-													insetInlineStart:
+												{...css({
+													'--min-width':
+														columnWidth(column) === undefined
+															? viewport
+																? '112px'
+																: undefined
+															: `${columnWidth(column)}px`,
+													'--inset-inline-start':
 														index < frozenColumns
 															? 'var(--frozen-column-' + index + ')'
 															: undefined,
-												}}
+												})}
 											>
 												<Button
 													variant="ghost"
@@ -11662,22 +11464,31 @@ function WorkbookGrid(props: {
 											<tr
 												key={row}
 												aria-rowindex={viewport ? rowIndex + 2 : undefined}
-												css={{ height: rowHeight(row) }}
+												{...css({
+													'--height':
+														rowHeight(row) === undefined
+															? undefined
+															: `${rowHeight(row)}px`,
+												})}
 											>
 												<th
 													scope="row"
 													data-workbook-heading="row"
 													data-workbook-line={row}
-													css={{
-														top:
-															rowIndex < frozenRows
-																? 'var(--frozen-row-top)'
-																: undefined,
-														...(rowGroupAnchors?.has(rowIndex) && {
-															paddingInlineStart: `calc(${spacing.xs} * 14 / 4)`,
-															paddingInlineEnd: `calc(${spacing.xs} * 3 / 4)`,
-														}),
-													}}
+													{...css(
+														{
+															'--top':
+																rowIndex < frozenRows
+																	? 'var(--frozen-row-top)'
+																	: undefined,
+														},
+														rowGroupAnchors?.has(rowIndex)
+															? {
+																	'--padding-inline-start': `calc(${spacing.xs} * 14 / 4)`,
+																	'--padding-inline-end': `calc(${spacing.xs} * 3 / 4)`,
+																}
+															: {},
+													)}
 												>
 													<Button
 														variant="ghost"
@@ -11828,22 +11639,22 @@ function WorkbookGrid(props: {
 														columnIndex,
 														key,
 													)
-													const cellTextCss: CSSObject = {
-														textAlign: cell?.alignment,
-														fontFamily: cell?.fontFamily
+													const cellTextCss: TokenamiProperties = {
+														'--text-align': cell?.alignment,
+														'--font-family': cell?.fontFamily
 															? workbookFontFamilyCss(cell.fontFamily)
 															: undefined,
-														fontSize:
+														'--font-size':
 															cell?.fontSize === undefined
 																? undefined
 																: cell.fontSize + 'pt',
-														fontWeight:
+														'--font-weight':
 															conditional?.bold || cell?.bold ? 700 : undefined,
-														fontStyle:
+														'--font-style':
 															conditional?.italic || cell?.italic
 																? 'italic'
 																: undefined,
-														textDecoration:
+														'--text-decoration':
 															[
 																(conditional?.underline || cell?.underline) &&
 																	'underline',
@@ -11853,11 +11664,11 @@ function WorkbookGrid(props: {
 															]
 																.filter(Boolean)
 																.join(' ') || undefined,
-														padding: `${spacing.xs} calc(${spacing.xs} * 6 / 4)`,
-														paddingInlineStart:
-															cell?.note && !checkbox ? 15 : undefined,
-														paddingInlineEnd: accessoryCount
-															? 4 + accessoryCount * 22
+														'--padding': `${spacing.xs} calc(${spacing.xs} * 6 / 4)`,
+														'--padding-inline-start':
+															cell?.note && !checkbox ? 3.75 : undefined,
+														'--padding-inline-end': accessoryCount
+															? `${4 + accessoryCount * 22}px`
 															: undefined,
 													}
 													const baseFill =
@@ -11974,20 +11785,20 @@ function WorkbookGrid(props: {
 													const cutBorder = `2px dashed ${colors.primary}`
 													const cutEdges = inCutRange
 														? {
-																borderBlockStart:
+																'--border-block-start':
 																	rowIndex === cutBounds.top
 																		? cutBorder
 																		: undefined,
-																borderBlockEnd:
+																'--border-block-end':
 																	(merge?.bottom ?? rowIndex) ===
 																	cutBounds.bottom
 																		? cutBorder
 																		: undefined,
-																borderInlineStart:
+																'--border-inline-start':
 																	columnIndex === cutBounds.left
 																		? cutBorder
 																		: undefined,
-																borderInlineEnd:
+																'--border-inline-end':
 																	(merge?.right ?? columnIndex) ===
 																	cutBounds.right
 																		? cutBorder
@@ -12021,96 +11832,110 @@ function WorkbookGrid(props: {
 															data-workbook-sheet={sheet.id}
 															data-workbook-row={row}
 															data-workbook-column={column}
-															css={{
-																...(dropdownChip && {
-																	'&::before': {
-																		content: '""',
-																		position: 'absolute',
-																		insetInlineStart: cell?.note ? 12 : 3,
-																		insetInlineEnd:
-																			3 +
-																			(accessoryCount -
-																				Number(
-																					Boolean(
-																						dropdown && props.onCellsChange,
-																					),
-																				)) *
-																				22,
-																		insetBlockStart: '50%',
-																		height: 22,
-																		transform: 'translateY(-50%)',
-																		borderRadius: 999,
-																		background: chipColor ?? colors.surface,
-																		border: `1px solid ${colors.borderSubtle}`,
-																		pointerEvents: 'none',
-																	},
-																}),
-																...(dropdown?.displayStyle === 'plain' && {
-																	'&:not(:hover):not(:focus-within) [data-workbook-dropdown-trigger]:not([aria-expanded="true"])':
-																		{ opacity: 0 },
-																}),
-																...(cutEdges && {
-																	'&::after': {
-																		content: '""',
-																		position: 'absolute',
-																		inset: 0,
-																		pointerEvents: 'none',
-																		zIndex: 1,
-																		...cutEdges,
-																	},
-																}),
-																verticalAlign:
-																	cell?.verticalAlignment === 'center'
-																		? 'middle'
-																		: cell?.verticalAlignment,
-																position:
-																	freezeRow || freezeColumn
-																		? 'sticky'
-																		: 'relative',
-																top: freezeRow
-																	? 'var(--frozen-row-top)'
-																	: undefined,
-																insetInlineStart: freezeColumn
-																	? 'var(--frozen-column-' + columnIndex + ')'
-																	: undefined,
-																zIndex:
-																	freezeRow && freezeColumn
-																		? 3
-																		: freezeRow || freezeColumn
-																			? 2
-																			: undefined,
-																scrollMarginBlockStart: freezeRow
-																	? undefined
-																	: 'var(--frozen-rows-height)',
-																scrollMarginInlineStart: freezeColumn
-																	? undefined
-																	: 'var(--frozen-columns-width)',
-																boxShadow: shadows.length
-																	? shadows.join(', ')
-																	: undefined,
-																color:
-																	(chipColor
-																		? workbookContrastTextColor(chipColor)
-																		: undefined) ??
-																	conditional?.textColor ??
-																	(!editing && !showFormulas
-																		? formattedCellColor(sheet, key)
-																		: undefined) ??
-																	cell?.textColor ??
-																	(fill?.startsWith('#')
-																		? workbookContrastTextColor(fill)
-																		: undefined),
-																background: inMoveTarget
-																	? colors.primarySoft
-																	: selectedCell
-																		? fill
-																			? `color-mix(in srgb, ${fill} 90%, ${colors.primary})`
-																			: colors.primarySoftest
-																		: (fill ??
-																			(freezeRow || freezeColumn
-																				? colors.background
-																				: undefined)),
-															}}
+															{...css(
+																dropdownChip
+																	? {
+																			'--before_content': '""',
+																			'--before_position': 'absolute',
+																			'--before_inset-inline-start': cell?.note
+																				? '12px'
+																				: '3px',
+																			'--before_inset-inline-end': `${
+																				3 +
+																				(accessoryCount -
+																					Number(
+																						Boolean(
+																							dropdown && props.onCellsChange,
+																						),
+																					)) *
+																					22
+																			}px`,
+																			'--before_inset-block-start': '50%',
+																			'--before_height': '22px',
+																			'--before_transform': 'translateY(-50%)',
+																			'--before_border-radius': '999px',
+																			'--before_background':
+																				chipColor ?? colors.surface,
+																			'--before_border': `1px solid ${colors.borderSubtle}`,
+																			'--before_pointer-events': 'none',
+																		}
+																	: {},
+																dropdown?.displayStyle === 'plain'
+																	? {
+																			'--{&:not(:hover):not(:focus-within)_[data-workbook-dropdown-trigger]:not([aria-expanded="true"])}_opacity': 0,
+																		}
+																	: {},
+																cutEdges
+																	? {
+																			'--after_content': '""',
+																			'--after_position': 'absolute',
+																			'--after_inset': '0',
+																			'--after_pointer-events': 'none',
+																			'--after_z-index': 1,
+																			'--after_border-block-start':
+																				cutEdges['--border-block-start'],
+																			'--after_border-block-end':
+																				cutEdges['--border-block-end'],
+																			'--after_border-inline-start':
+																				cutEdges['--border-inline-start'],
+																			'--after_border-inline-end':
+																				cutEdges['--border-inline-end'],
+																		}
+																	: {},
+																{
+																	'--vertical-align':
+																		cell?.verticalAlignment === 'center'
+																			? 'middle'
+																			: cell?.verticalAlignment,
+																	'--position':
+																		freezeRow || freezeColumn
+																			? 'sticky'
+																			: 'relative',
+																	'--top': freezeRow
+																		? 'var(--frozen-row-top)'
+																		: undefined,
+																	'--inset-inline-start': freezeColumn
+																		? 'var(--frozen-column-' + columnIndex + ')'
+																		: undefined,
+																	'--z-index':
+																		freezeRow && freezeColumn
+																			? 3
+																			: freezeRow || freezeColumn
+																				? 2
+																				: undefined,
+																	'--scroll-margin-block-start': freezeRow
+																		? undefined
+																		: 'var(--frozen-rows-height)',
+																	'--scroll-margin-inline-start': freezeColumn
+																		? undefined
+																		: 'var(--frozen-columns-width)',
+																	'--box-shadow': shadows.length
+																		? shadows.join(', ')
+																		: undefined,
+																	'--color':
+																		(chipColor
+																			? workbookContrastTextColor(chipColor)
+																			: undefined) ??
+																		conditional?.textColor ??
+																		(!editing && !showFormulas
+																			? formattedCellColor(sheet, key)
+																			: undefined) ??
+																		cell?.textColor ??
+																		(fill?.startsWith('#')
+																			? workbookContrastTextColor(fill)
+																			: undefined),
+																	'--background': inMoveTarget
+																		? colors.primarySoft
+																		: selectedCell
+																			? fill
+																				? `color-mix(in srgb, ${fill} 90%, ${colors.primary})`
+																				: colors.primarySoftest
+																			: (fill ??
+																				(freezeRow || freezeColumn
+																					? colors.background
+																					: undefined)),
+																},
+															)}
 														>
 															{props.onMoveRange && (
 																<span
@@ -12127,17 +11952,17 @@ function WorkbookGrid(props: {
 																		void finishRangeDrag(event)
 																	}
 																	onLostPointerCapture={cancelRangeDrag}
-																	css={{
-																		position: 'absolute',
-																		insetInline: 0,
-																		insetBlockStart: 0,
-																		height: 5,
-																		zIndex: 2,
-																		cursor: 'grab',
-																		pointerEvents:
+																	{...css({
+																		'--position': 'absolute',
+																		'--inset-inline': '0',
+																		'--inset-block-start': '0',
+																		'--height': '5px',
+																		'--z-index': 2,
+																		'--cursor': 'grab',
+																		'--pointer-events':
 																			draft || formulaDraft ? 'none' : 'auto',
-																		touchAction: 'none',
-																	}}
+																		'--touch-action': 'none',
+																	})}
 																/>
 															)}
 															{props.onCellsChange && (
@@ -12161,21 +11986,21 @@ function WorkbookGrid(props: {
 																		void finishRangeDrag(event)
 																	}
 																	onLostPointerCapture={cancelRangeDrag}
-																	css={{
-																		position: 'absolute',
-																		insetInlineEnd: 0,
-																		insetBlockEnd: 0,
-																		width: 8,
-																		height: 8,
-																		background: colors.primary,
-																		zIndex: 2,
-																		cursor: 'crosshair',
-																		touchAction: 'none',
-																		visibility:
+																	{...css({
+																		'--position': 'absolute',
+																		'--inset-inline-end': '0',
+																		'--inset-block-end': '0',
+																		'--width': '8px',
+																		'--height': '8px',
+																		'--background': colors.primary,
+																		'--z-index': 2,
+																		'--cursor': 'crosshair',
+																		'--touch-action': 'none',
+																		'--visibility':
 																			draft || formulaDraft
 																				? 'hidden'
 																				: 'visible',
-																	}}
+																	})}
 																/>
 															)}
 															{sparkline && (
@@ -12188,54 +12013,60 @@ function WorkbookGrid(props: {
 																<span
 																	aria-hidden="true"
 																	data-workbook-overflow=""
-																	css={{
-																		position: 'absolute',
-																		insetBlock: 0,
-																		display: 'grid',
-																		gridTemplateColumns: 'minmax(0, 1fr)',
-																		alignItems:
-																			cell?.verticalAlignment === 'top'
-																				? 'start'
-																				: cell?.verticalAlignment === 'bottom'
-																					? 'end'
-																					: 'center',
-																		pointerEvents: 'none',
-																		overflow: 'hidden',
-																		zIndex: 1,
-																	}}
-																	style={{
-																		left: 'calc(0px - (' + leftOverflow + '))',
-																		right:
-																			'calc(0px - (' + rightOverflow + '))',
-																	}}
+																	{...css(
+																		{
+																			'--position': 'absolute',
+																			'--inset-block': '0',
+																			'--display': 'grid',
+																			'--grid-template-columns':
+																				'minmax(0, 1fr)',
+																			'--align-items':
+																				cell?.verticalAlignment === 'top'
+																					? 'start'
+																					: cell?.verticalAlignment === 'bottom'
+																						? 'end'
+																						: 'center',
+																			'--pointer-events': 'none',
+																			'--overflow': 'hidden',
+																			'--z-index': 1,
+																		},
+																		{
+																			'--left':
+																				'calc(0px - (' + leftOverflow + '))',
+																			'--right':
+																				'calc(0px - (' + rightOverflow + '))',
+																		},
+																	)}
 																>
 																	<span
-																		css={{
-																			...cellTextCss,
-																			position: 'relative',
-																			width: 'max-content',
-																			whiteSpace: 'pre',
-																		}}
-																		style={{
-																			left:
-																				cell?.alignment === 'right'
-																					? 'calc(100% - (' +
-																						rightOverflow +
-																						'))'
-																					: cell?.alignment === 'center'
-																						? 'calc(50% + ((' +
-																							leftOverflow +
-																							') - (' +
+																		{...css(
+																			cellTextCss,
+																			{
+																				'--position': 'relative',
+																				'--width': 'max-content',
+																				'--white-space': 'pre',
+																			},
+																			{
+																				'--left':
+																					cell?.alignment === 'right'
+																						? 'calc(100% - (' +
 																							rightOverflow +
-																							')) / 2)'
-																						: 'calc(' + leftOverflow + ')',
-																			transform:
-																				cell?.alignment === 'right'
-																					? 'translateX(-100%)'
-																					: cell?.alignment === 'center'
-																						? 'translateX(-50%)'
-																						: undefined,
-																		}}
+																							'))'
+																						: cell?.alignment === 'center'
+																							? 'calc(50% + ((' +
+																								leftOverflow +
+																								') - (' +
+																								rightOverflow +
+																								')) / 2)'
+																							: 'calc(' + leftOverflow + ')',
+																				'--transform':
+																					cell?.alignment === 'right'
+																						? 'translateX(-100%)'
+																						: cell?.alignment === 'center'
+																							? 'translateX(-50%)'
+																							: undefined,
+																			},
+																		)}
 																	>
 																		{cellDisplay}
 																	</span>
@@ -12260,20 +12091,21 @@ function WorkbookGrid(props: {
 																<div
 																	aria-hidden="true"
 																	data-workbook-wrapped-content=""
-																	css={{
-																		...cellTextCss,
-																		boxSizing: 'border-box',
-																		width: merge
+																	{...css(cellTextCss, {
+																		'--box-sizing': 'border-box',
+																		'--width': merge
 																			? '100%'
 																			: width === undefined
-																				? workbookColumnWidth.default
-																				: width - 1,
-																		minHeight: 28,
-																		whiteSpace: 'pre-wrap',
-																		overflowWrap: 'anywhere',
-																		pointerEvents: 'none',
-																		visibility: editing ? 'hidden' : undefined,
-																	}}
+																				? `${workbookColumnWidth.default}px`
+																				: `${width - 1}px`,
+																		'--min-height': '28px',
+																		'--white-space': 'pre-wrap',
+																		'--overflow-wrap': 'anywhere',
+																		'--pointer-events': 'none',
+																		'--visibility': editing
+																			? 'hidden'
+																			: undefined,
+																	})}
 																>
 																	{cellDisplay}
 																</div>
@@ -12307,48 +12139,58 @@ function WorkbookGrid(props: {
 																		: undefined
 																}
 																aria-description={issue}
-																css={{
-																	width: checkbox
-																		? 16
-																		: merge
-																			? '100%'
-																			: width !== undefined
-																				? width - 1
-																				: accessoryCount
-																					? 124
-																					: 112,
-																	boxSizing:
-																		merge ||
-																		accessoryCount ||
-																		width !== undefined
-																			? 'border-box'
+																{...css(
+																	{
+																		'--width': checkbox
+																			? '16px'
+																			: merge
+																				? '100%'
+																				: width !== undefined
+																					? `${width - 1}px`
+																					: accessoryCount
+																						? '124px'
+																						: '112px',
+																		'--box-sizing':
+																			merge ||
+																			accessoryCount ||
+																			width !== undefined
+																				? 'border-box'
+																				: undefined,
+																		'--height': checkbox ? '16px' : undefined,
+																		'--display': checkbox ? 'block' : undefined,
+																		'--margin': checkbox ? 'auto' : undefined,
+																		'--accent-color': checkbox
+																			? colors.primary
 																			: undefined,
-																	height: checkbox ? 16 : undefined,
-																	display: checkbox ? 'block' : undefined,
-																	margin: checkbox ? 'auto' : undefined,
-																	accentColor: checkbox
-																		? colors.primary
-																		: undefined,
-																	...cellTextCss,
-																	...(dropdownChip && {
-																		position: 'relative',
-																		paddingInlineStart: cell?.note ? 17 : 9,
-																	}),
-																	...((wrapped || rotated) && {
-																		position: 'absolute',
-																		inset: 0,
-																		width: '100%',
-																		height: '100%',
-																		boxSizing: 'border-box',
-																	}),
-																	border: 0,
-																	background: 'transparent',
-																	color:
-																		(wrapped || overflowing || rotated) &&
-																		!editing
-																			? 'transparent'
-																			: 'inherit',
-																}}
+																	},
+																	cellTextCss,
+																	dropdownChip
+																		? {
+																				'--position': 'relative',
+																				'--padding-inline-start': cell?.note
+																					? 4.25
+																					: 2.25,
+																			}
+																		: {},
+																	wrapped || rotated
+																		? {
+																				'--position': 'absolute',
+																				'--inset': '0',
+																				'--width': '100%',
+																				'--height': '100%',
+																				'--box-sizing': 'border-box',
+																			}
+																		: {},
+																	{
+																		'--border': '0',
+																		'--background': 'transparent',
+																		'--color':
+																			(wrapped || overflowing || rotated) &&
+																			!editing
+																				? 'transparent'
+																				: 'currentColor',
+																	},
+																)}
 																value={
 																	checkbox
 																		? undefined
@@ -12794,16 +12636,15 @@ function WorkbookGrid(props: {
 																	<MenuTrigger
 																		aria-label={`Options for ${formatAddress(rowIndex, columnIndex)}`}
 																		data-workbook-dropdown-trigger
-																		css={{
-																			...sheetButtonCss,
-																			position: 'absolute',
-																			insetInlineEnd: 2,
-																			top: '50%',
-																			transform: 'translateY(-50%)',
-																			width: 22,
-																			height: 22,
-																			minHeight: 22,
-																		}}
+																		{...css(sheetTrigger.style, {
+																			'--position': 'absolute',
+																			'--inset-inline-end': '2px',
+																			'--top': '50%',
+																			'--transform': 'translateY(-50%)',
+																			'--width': '22px',
+																			'--height': '22px',
+																			'--min-height': '22px',
+																		})}
 																	>
 																		{renderIcon('chevron-down', {
 																			size: '12px',
@@ -12813,7 +12654,6 @@ function WorkbookGrid(props: {
 																		scopeHotkeys
 																		align="end"
 																		sideOffset={4}
-
 																		aria-label="Cell options"
 																		finalFocus={() => {
 																			// Only return focus that is still in this menu. A choice
@@ -12832,10 +12672,9 @@ function WorkbookGrid(props: {
 																				`[data-workbook-cell="${formatAddress(rowIndex, columnIndex)}"] input`,
 																			)
 																		}}
-																		css={overlayPopupCss}
 																	>
 																		{!choices.length && (
-																			<MenuItem disabled css={overlayItemCss}>
+																			<MenuItem disabled>
 																				No options in the source range
 																			</MenuItem>
 																		)}
@@ -12846,7 +12685,6 @@ function WorkbookGrid(props: {
 																			return (
 																				<MenuItem
 																					key={option}
-																					css={overlayItemCss}
 																					onClick={() => {
 																						writeCells(sheet.id, [
 																							{ key, input: option },
@@ -12857,13 +12695,13 @@ function WorkbookGrid(props: {
 																					{color && (
 																						<span
 																							aria-hidden="true"
-																							css={{
-																								width: 12,
-																								height: 12,
-																								borderRadius: 3,
-																								background: color,
-																								border: `1px solid ${colors.borderSubtle}`,
-																							}}
+																							{...css({
+																								'--width': '12px',
+																								'--height': '12px',
+																								'--border-radius': '3px',
+																								'--background': color,
+																								'--border': `1px solid ${colors.borderSubtle}`,
+																							})}
 																						/>
 																					)}
 																					{option}
@@ -12874,7 +12712,9 @@ function WorkbookGrid(props: {
 																</Menu>
 															)}
 															{cellLink && (
-																<a
+																<Button
+																	variant="ghost"
+																	reloadDocument
 																	aria-label={
 																		'Open link on ' +
 																		formatAddress(rowIndex, columnIndex)
@@ -12884,23 +12724,23 @@ function WorkbookGrid(props: {
 																	data-workbook-cell-link
 																	target="_blank"
 																	rel="noopener noreferrer"
-																	css={{
-																		...sheetButtonCss,
-																		position: 'absolute',
-																		insetInlineEnd:
+																	{...css(sheetButtonCss, {
+																		'--position': 'absolute',
+																		'--inset-inline-end': `${
 																			2 +
 																			22 *
 																				(Number(Boolean(dropdown)) +
-																					Number(hasComment)),
-																		top: '50%',
-																		transform: 'translateY(-50%)',
-																		width: 22,
-																		height: 22,
-																		minHeight: 22,
-																	}}
+																					Number(hasComment))
+																		}px`,
+																		'--top': '50%',
+																		'--transform': 'translateY(-50%)',
+																		'--width': '22px',
+																		'--height': '22px',
+																		'--min-height': '22px',
+																	})}
 																>
 																	{renderIcon('link', { size: '14px' })}
-																</a>
+																</Button>
 															)}
 															{warning && (
 																<ControlTooltip
@@ -12916,18 +12756,16 @@ function WorkbookGrid(props: {
 																						: 'Dropdown warning on ') +
 																				formatAddress(rowIndex, columnIndex)
 																			}
-																			css={{
-																				...sheetButtonCss,
-																				position: 'absolute',
-																				insetInlineEnd:
-																					2 + normalAccessories * 22,
-																				top: '50%',
-																				transform: 'translateY(-50%)',
-																				width: 22,
-																				height: 22,
-																				minHeight: 22,
-																				color: colors.danger,
-																			}}
+																			{...css(sheetButtonCss, {
+																				'--position': 'absolute',
+																				'--inset-inline-end': `${2 + normalAccessories * 22}px`,
+																				'--top': '50%',
+																				'--transform': 'translateY(-50%)',
+																				'--width': '22px',
+																				'--height': '22px',
+																				'--min-height': '22px',
+																				'--color': colors.danger,
+																			})}
 																		>
 																			{renderIcon('warning-triangle', {
 																				size: '14px',
@@ -12949,38 +12787,39 @@ function WorkbookGrid(props: {
 																	onClick={() =>
 																		openCellNote(key, rowIndex, columnIndex)
 																	}
-																	css={{
-																		position: 'absolute',
-																		insetInlineStart: 0,
-																		top: 0,
-																		width: 14,
-																		height: 16,
-																		padding: 0,
-																		border: 0,
-																		background: 'transparent',
-																		cursor: 'pointer',
-																		'&::before': {
-																			content: '""',
-																			position: 'absolute',
-																			top: 2,
-																			insetInlineStart: 2,
-																			width: 0,
-																			height: 0,
-																			borderTop: `8px solid ${colors.textMuted}`,
-																			borderInlineEnd: '8px solid transparent',
-																		},
-																	}}
+																	{...css({
+																		'--position': 'absolute',
+																		'--inset-inline-start': '0',
+																		'--top': '0',
+																		'--width': '14px',
+																		'--height': '16px',
+																		'--padding': 0,
+																		'--border': '0',
+																		'--background': 'transparent',
+																		'--cursor': 'pointer',
+																		'--before_content': '""',
+																		'--before_position': 'absolute',
+																		'--before_top': '2px',
+																		'--before_inset-inline-start': '2px',
+																		'--before_width': '0',
+																		'--before_height': '0',
+																		'--before_border-top': `8px solid ${colors.textMuted}`,
+																		'--before_border-inline-end':
+																			'8px solid transparent',
+																	})}
 																/>
 															)}
 															{hasComment && (
 																<span
-																	css={{
-																		display: 'inline-flex',
-																		position: 'absolute',
-																		insetInlineEnd: dropdown ? 24 : 2,
-																		top: '50%',
-																		transform: 'translateY(-50%)',
-																	}}
+																	{...css({
+																		'--display': 'inline-flex',
+																		'--position': 'absolute',
+																		'--inset-inline-end': dropdown
+																			? '24px'
+																			: '2px',
+																		'--top': '50%',
+																		'--transform': 'translateY(-50%)',
+																	})}
 																>
 																	<FileAnchorMarker
 																		label={`Open comment on ${formatAddress(rowIndex, columnIndex)}`}
@@ -13033,16 +12872,16 @@ function WorkbookGrid(props: {
 				</TabPanel>
 			))}
 			<footer
-				css={{
-					display: 'flex',
-					alignItems: 'center',
-					minWidth: 0,
-					flexShrink: 0,
-					paddingInline: spacing.sm,
-					gap: spacing.xs,
-					borderTop: `1px solid ${colors.borderSubtle}`,
-					background: colors.surface,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--min-width': '0',
+					'--flex-shrink': 0,
+					'--padding-inline': spacing.sm,
+					'--gap': spacing.xs,
+					'--border-top': `1px solid ${colors.borderSubtle}`,
+					'--background': colors.surface,
+				})}
 			>
 				{props.onAddSheets && (
 					<ControlTooltip
@@ -13051,7 +12890,7 @@ function WorkbookGrid(props: {
 								variant="ghost"
 								type="button"
 								aria-label="Add sheet"
-								css={sheetButtonCss}
+								{...css(sheetButtonCss)}
 								onClick={addBlankSheet}
 							>
 								{renderIcon('plus', { size: '16px' })}
@@ -13069,7 +12908,7 @@ function WorkbookGrid(props: {
 									ref={sheetListButton}
 									aria-label="All sheets"
 									aria-keyshortcuts="Alt+Shift+K"
-									css={sheetButtonCss}
+									{...sheetTrigger}
 								>
 									{renderIcon('menu', { size: '16px' })}
 								</MenuTrigger>
@@ -13082,9 +12921,7 @@ function WorkbookGrid(props: {
 							side="top"
 							align="start"
 							sideOffset={4}
-
 							aria-label="All sheets"
-							css={overlayPopupCss}
 						>
 							<MenuRadioGroup
 								value={sheet.id}
@@ -13098,7 +12935,7 @@ function WorkbookGrid(props: {
 										key={item.id}
 										value={item.id}
 										closeOnClick
-										css={overlayItemCss}
+										{...css(overlayItemCss)}
 									>
 										{item.name}
 										<MenuRadioItemIndicator>
@@ -13122,42 +12959,39 @@ function WorkbookGrid(props: {
 				>
 					<TabList
 						aria-label="Sheets"
-						css={{
-							'&&': {
-								width: 'auto',
-								minWidth: 0,
-								padding: 0,
-								gap: 0,
-								background: 'transparent',
-								boxShadow: 'none',
-								borderRadius: 0,
-							},
-							'&& [role="tab"]': {
-								flexShrink: 0,
-								minHeight: 32,
-								borderRadius: 0,
-								boxShadow: 'none',
-								borderBottom: '2px solid transparent',
-								position: 'relative',
-								'&[data-drop-side]::after': {
-									content: '""',
-									position: 'absolute',
-									insetBlock: 4,
-									width: 2,
-									borderRadius: 2,
-									background: colors.primary,
-									pointerEvents: 'none',
-								},
-								'&[data-drop-side="before"]::after': { insetInlineStart: 0 },
-								'&[data-drop-side="after"]::after': { insetInlineEnd: 0 },
-								paddingInline: `calc(${spacing.xs} * 12 / 4)`,
-							},
-							'&& [aria-selected="true"]': {
-								background: colors.background,
-								color: colors.primaryText,
-								borderBottomColor: colors.primary,
-							},
-						}}
+						{...css({
+							'--{&&}_width': 'auto',
+							'--{&&}_min-width': '0',
+							'--{&&}_padding': 0,
+							'--{&&}_gap': 0,
+							'--{&&}_background': 'transparent',
+							'--{&&}_box-shadow': 'none',
+							'--{&&}_border-radius': '0',
+							'--{&&_[role="tab"]}_flex-shrink': 0,
+							'--{&&_[role="tab"]}_min-height': '32px',
+							'--{&&_[role="tab"]}_border-radius': '0',
+							'--{&&_[role="tab"]}_box-shadow': 'none',
+							'--{&&_[role="tab"]}_border-bottom': '2px solid transparent',
+							'--{&&_[role="tab"]}_position': 'relative',
+							'--{&&_[role="tab"][data-drop-side]::after}_content': '""',
+							'--{&&_[role="tab"][data-drop-side]::after}_position': 'absolute',
+							'--{&&_[role="tab"][data-drop-side]::after}_inset-block': '4px',
+							'--{&&_[role="tab"][data-drop-side]::after}_width': '2px',
+							'--{&&_[role="tab"][data-drop-side]::after}_border-radius': '2px',
+							'--{&&_[role="tab"][data-drop-side]::after}_background':
+								colors.primary,
+							'--{&&_[role="tab"][data-drop-side]::after}_pointer-events':
+								'none',
+							'--{&&_[role="tab"][data-drop-side="before"]::after}_inset-inline-start':
+								'0',
+							'--{&&_[role="tab"][data-drop-side="after"]::after}_inset-inline-end':
+								'0',
+							'--{&&_[role="tab"]}_padding-inline': `calc(${spacing.xs} * 12 / 4)`,
+							'--{&&_[aria-selected="true"]}_background': colors.background,
+							'--{&&_[aria-selected="true"]}_color': colors.primaryText,
+							'--{&&_[aria-selected="true"]}_border-bottom-color':
+								colors.primary,
+						})}
 					>
 						{visibleSheets.map((item) => (
 							<Tab
@@ -13245,7 +13079,7 @@ function WorkbookGrid(props: {
 					<WorkbookColorMenu
 						kind="tab"
 						value={sheet.tabColor}
-						buttonCss={sheetButtonCss}
+						buttonCss={sheetTrigger}
 						onChange={(color) => {
 							try {
 								props.onSheetTabColor?.(sheet.id, color)
@@ -13267,7 +13101,7 @@ function WorkbookGrid(props: {
 								ref={sheetOptionsButton}
 								aria-label="Sheet options"
 								aria-keyshortcuts="Alt+Shift+S"
-								css={sheetButtonCss}
+								{...sheetTrigger}
 							>
 								{renderIcon('dots-horizontal', { size: '16px' })}
 							</MenuTrigger>
@@ -13280,14 +13114,11 @@ function WorkbookGrid(props: {
 						side="top"
 						align="start"
 						sideOffset={4}
-
 						aria-label="Sheet options"
-						css={overlayPopupCss}
 					>
 						{sheetActions(sheet).map((action) => (
 							<MenuItem
 								key={action.id}
-								css={overlayItemCss}
 								disabled={action.disabled}
 								onClick={() => void action.run()}
 							>
@@ -13306,23 +13137,22 @@ function WorkbookGrid(props: {
 								' ' +
 								summaryNumber.format(summaryValues[visibleSummary])
 							}
-							css={{
-								...sheetButtonCss,
-								marginInlineStart: 'auto',
-								minWidth: 0,
-								maxWidth: '45%',
-								flexShrink: 0,
-								gap: spacing.xs,
-								fontSize: '0.75rem',
-								fontVariantNumeric: 'tabular-nums',
-							}}
+							{...css(sheetTrigger.style, {
+								'--margin-inline-start': 'auto',
+								'--min-width': '0',
+								'--max-width': '45%',
+								'--flex-shrink': 0,
+								'--gap': spacing.xs,
+								'--font-size': '0.75rem',
+								'--font-variant-numeric': 'tabular-nums',
+							})}
 						>
 							<span
-								css={{
-									overflow: 'hidden',
-									textOverflow: 'ellipsis',
-									whiteSpace: 'nowrap',
-								}}
+								{...css({
+									'--overflow': 'hidden',
+									'--text-overflow': 'ellipsis',
+									'--white-space': 'nowrap',
+								})}
 							>
 								{summaryLabels[visibleSummary]}{' '}
 								{summaryNumber.format(summaryValues[visibleSummary])}
@@ -13334,9 +13164,7 @@ function WorkbookGrid(props: {
 							side="top"
 							align="end"
 							sideOffset={4}
-
 							aria-label="Selection summary"
-							css={overlayPopupCss}
 						>
 							<MenuRadioGroup
 								value={visibleSummary}
@@ -13345,7 +13173,11 @@ function WorkbookGrid(props: {
 								}
 							>
 								{summaryOptions.map((kind) => (
-									<MenuRadioItem key={kind} value={kind} css={overlayItemCss}>
+									<MenuRadioItem
+										key={kind}
+										value={kind}
+										{...css(overlayItemCss)}
+									>
 										<span>
 											{summaryLabels[kind]}{' '}
 											{summaryNumber.format(summaryValues[kind])}
@@ -13367,35 +13199,35 @@ function WorkbookGrid(props: {
 					width={460}
 				>
 					<div
-						css={{
-							display: 'flex',
-							alignItems: 'center',
-							justifyContent: 'space-between',
-							gap: `calc(${spacing.xs} * 12 / 4)`,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--justify-content': 'space-between',
+							'--gap': `calc(${spacing.xs} * 12 / 4)`,
+						})}
 					>
-						<h2 css={{ margin: 0, fontSize: '1rem' }}>
+						<h2 {...css({ '--margin': 0, '--font-size': '1rem' })}>
 							Workbook keyboard shortcuts
 						</h2>
 						<Button
 							variant="ghost"
 							type="button"
 							aria-label="Close keyboard shortcuts"
-							css={sheetButtonCss}
+							{...css(sheetButtonCss)}
 							onClick={() => setShortcutsOpen(false)}
 						>
 							{renderIcon('close', { size: '16px' })}
 						</Button>
 					</div>
 					<dl
-						css={{
-							display: 'grid',
-							gridTemplateColumns: 'minmax(0, 1fr) auto',
-							alignItems: 'baseline',
-							gap: `${spacing.sm} calc(${spacing.xs} * 12 / 4)`,
-							fontSize: '0.875rem',
-							marginBlock: `${spacing.md} 0`,
-						}}
+						{...css({
+							'--display': 'grid',
+							'--grid-template-columns': 'minmax(0, 1fr) auto',
+							'--align-items': 'baseline',
+							'--gap': `${spacing.sm} calc(${spacing.xs} * 12 / 4)`,
+							'--font-size': '0.875rem',
+							'--margin-block': `${spacing.md} 0`,
+						})}
 					>
 						{[
 							['Find', 'Ctrl / ⌘ + F'],
@@ -13522,9 +13354,9 @@ function WorkbookGrid(props: {
 									]
 								: []),
 						].map(([action, keys]) => (
-							<div key={action} css={{ display: 'contents' }}>
+							<div key={action} {...css({ '--display': 'contents' })}>
 								<dt>{action}</dt>
-								<dd css={{ margin: 0, color: colors.textMuted }}>
+								<dd {...css({ '--margin': 0, '--color': colors.textMuted })}>
 									<kbd>{keys}</kbd>
 								</dd>
 							</div>
@@ -13557,7 +13389,10 @@ function WorkbookGrid(props: {
 					onClose={() => setRotationDraft(undefined)}
 				>
 					<form
-						css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
+						{...css({
+							'--display': 'grid',
+							'--gap': `calc(${spacing.xs} * 12 / 4)`,
+						})}
 						onSubmit={(event) => {
 							event.preventDefault()
 							if (!customRotation?.success) return
@@ -13566,7 +13401,10 @@ function WorkbookGrid(props: {
 						}}
 					>
 						<label
-							css={{ display: 'grid', gap: `calc(${spacing.xs} * 6 / 4)` }}
+							{...css({
+								'--display': 'grid',
+								'--gap': `calc(${spacing.xs} * 6 / 4)`,
+							})}
 						>
 							Angle in degrees
 							<Input
@@ -13578,15 +13416,14 @@ function WorkbookGrid(props: {
 								onChange={(event) =>
 									setRotationDraft(event.currentTarget.value)
 								}
-								css={getFieldControlCss()}
 							/>
 						</label>
 						<div
-							css={{
-								display: 'flex',
-								justifyContent: 'flex-end',
-								gap: `calc(${spacing.xs} * 6 / 4)`,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'flex-end',
+								'--gap': `calc(${spacing.xs} * 6 / 4)`,
+							})}
 						>
 							<Button
 								type="button"
@@ -13623,7 +13460,9 @@ function WorkbookGrid(props: {
 						}}
 					>
 						{dateTimeDraft && (
-							<div css={{ marginBottom: `calc(${spacing.xs} * 10 / 4)` }}>
+							<div
+								{...css({ '--margin-bottom': `calc(${spacing.xs} * 10 / 4)` })}
+							>
 								<Combobox
 									id="workbook-date-time-format"
 									label="Date and time format"
@@ -13642,11 +13481,13 @@ function WorkbookGrid(props: {
 							</div>
 						)}
 						<label
-							css={{ display: 'grid', gap: `calc(${spacing.xs} * 6 / 4)` }}
+							{...css({
+								'--display': 'grid',
+								'--gap': `calc(${spacing.xs} * 6 / 4)`,
+							})}
 						>
 							Format code
 							<Input
-								css={getFieldControlCss()}
 								value={numberFormatDraft}
 								maxLength={255}
 								placeholder="0000"
@@ -13657,26 +13498,26 @@ function WorkbookGrid(props: {
 						</label>
 						{validNumberFormatDraft ? (
 							<div
-								css={{
-									display: 'flex',
-									gap: spacing.sm,
-									marginTop: spacing.sm,
-									color: colors.textMuted,
-								}}
+								{...css({
+									'--display': 'flex',
+									'--gap': spacing.sm,
+									'--margin-top': spacing.sm,
+									'--color': colors.textMuted,
+								})}
 							>
 								<span>Preview</span>
 								<output
 									aria-label="Format preview"
-									css={{
-										color:
+									{...css({
+										'--color':
 											workbookNumberFormatColor(
 												numberFormatDraft,
 												numberFormatSample,
 												customNumberFormatType(numberFormatDraft) ?? undefined,
 												numberFormatter?.formatColor,
 											) ?? colors.text,
-										overflowWrap: 'anywhere',
-									}}
+										'--overflow-wrap': 'anywhere',
+									})}
 								>
 									{previewNumberFormat(numberFormatDraft, numberFormatSample)}
 								</output>
@@ -13684,7 +13525,10 @@ function WorkbookGrid(props: {
 						) : numberFormatter && numberFormatDraft.trim() ? (
 							<p
 								role="status"
-								css={{ margin: `${spacing.sm} 0 0`, color: colors.textMuted }}
+								{...css({
+									'--margin': `${spacing.sm} 0 0`,
+									'--color': colors.textMuted,
+								})}
 							>
 								{dateTimeDraft
 									? 'Enter a valid date or time format code.'
@@ -13692,11 +13536,11 @@ function WorkbookGrid(props: {
 							</p>
 						) : null}
 						<div
-							css={{
-								display: 'flex',
-								justifyContent: 'flex-end',
-								marginTop: `calc(${spacing.xs} * 12 / 4)`,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'flex-end',
+								'--margin-top': `calc(${spacing.xs} * 12 / 4)`,
+							})}
 						>
 							<Button
 								type="submit"
@@ -13758,14 +13602,22 @@ function WorkbookGrid(props: {
 					onClose={() => setLineGroupsOpen(false)}
 					width={460}
 				>
-					<div css={{ display: 'grid', gap: spacing.sm }}>
-						<h2 css={{ margin: 0, fontSize: '1rem' }}>Row and column groups</h2>
+					<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+						<h2 {...css({ '--margin': 0, '--font-size': '1rem' })}>
+							Row and column groups
+						</h2>
 						{[...rowGroups, ...columnGroups].map(({ group, start, end }) => (
 							<div
 								key={group.id}
-								css={{ display: 'flex', gap: spacing.xs, alignItems: 'center' }}
+								{...css({
+									'--display': 'flex',
+									'--gap': spacing.xs,
+									'--align-items': 'center',
+								})}
 							>
-								<span css={{ flex: 1, textTransform: 'capitalize' }}>
+								<span
+									{...css({ '--flex': 1, '--text-transform': 'capitalize' })}
+								>
 									{groupName(group, start, end)}
 								</span>
 								<Button
@@ -13792,17 +13644,16 @@ function WorkbookGrid(props: {
 							</div>
 						))}
 						{error && (
-							<p role="alert" css={{ margin: 0 }}>
+							<p role="alert" {...css({ '--margin': 0 })}>
 								{error}
 							</p>
 						)}
 						<Button
 							variant="ghost"
 							type="button"
-							css={{
-								...getButtonCss({ variant: 'ghost', size: 'sm' }),
-								justifySelf: 'end',
-							}}
+							{...css({
+								'--justify-self': 'end',
+							})}
 							onClick={() => setLineGroupsOpen(false)}
 						>
 							Done
@@ -13823,27 +13674,29 @@ function WorkbookGrid(props: {
 					}}
 				>
 					<h2
-						css={{
-							margin: `0 0 calc(${spacing.xs} * 12 / 4)`,
-							fontSize: '1rem',
-						}}
+						{...css({
+							'--margin': `0 0 calc(${spacing.xs} * 12 / 4)`,
+							'--font-size': '1rem',
+						})}
 					>
 						{sheetCopy.destination === undefined
 							? 'Copy to new workbook'
 							: 'Copy to existing workbook'}
 					</h2>
 					<form
-						css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
+						{...css({
+							'--display': 'grid',
+							'--gap': `calc(${spacing.xs} * 12 / 4)`,
+						})}
 						onSubmit={(event) => {
 							event.preventDefault()
 							void copySheetToWorkbook()
 						}}
 					>
 						{sheetCopy.destination === undefined ? (
-							<label css={{ display: 'grid', gap: spacing.xs }}>
+							<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 								Workbook name
 								<Input
-									css={getFieldControlCss()}
 									required
 									maxLength={200}
 									disabled={copyingSheet}
@@ -13880,14 +13733,24 @@ function WorkbookGrid(props: {
 							/>
 						)}
 						{workbook.sheets.length > 1 && (
-							<p css={{ color: colors.textMuted, fontSize: 12, margin: 0 }}>
+							<p
+								{...css({
+									'--color': colors.textMuted,
+									'--font-size': '12px',
+									'--margin': 0,
+								})}
+							>
 								Formulas that refer to other tabs may need new references in the
 								copy.
 							</p>
 						)}
 						{sheetCopy.error && <div role="alert">{sheetCopy.error}</div>}
 						<div
-							css={{ display: 'flex', justifyContent: 'end', gap: spacing.sm }}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'end',
+								'--gap': spacing.sm,
+							})}
 						>
 							<Button
 								type="button"
@@ -13922,25 +13785,30 @@ function WorkbookGrid(props: {
 					onClose={() => setSparklineDraft(undefined)}
 				>
 					<h2
-						css={{
-							margin: `0 0 calc(${spacing.xs} * 12 / 4)`,
-							fontSize: '1rem',
-						}}
+						{...css({
+							'--margin': `0 0 calc(${spacing.xs} * 12 / 4)`,
+							'--font-size': '1rem',
+						})}
 					>
 						Add sparkline
 					</h2>
 					<form
-						css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
+						{...css({
+							'--display': 'grid',
+							'--gap': `calc(${spacing.xs} * 12 / 4)`,
+						})}
 						onSubmit={(event) => {
 							event.preventDefault()
 							insertSparkline()
 						}}
 					>
 						{(['source', 'destination'] as const).map((field) => (
-							<label key={field} css={{ display: 'grid', gap: spacing.xs }}>
+							<label
+								key={field}
+								{...css({ '--display': 'grid', '--gap': spacing.xs })}
+							>
 								{field === 'source' ? 'Data range' : 'Destination cell'}
 								<Input
-									css={getFieldControlCss()}
 									value={sparklineDraft[field]}
 									onChange={(event) =>
 										setSparklineDraft({
@@ -14005,7 +13873,11 @@ function WorkbookGrid(props: {
 							<div role="alert">{sparklineDraft.error}</div>
 						)}
 						<div
-							css={{ display: 'flex', justifyContent: 'end', gap: spacing.sm }}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'end',
+								'--gap': spacing.sm,
+							})}
 						>
 							<Button
 								type="button"
@@ -14030,16 +13902,20 @@ function WorkbookGrid(props: {
 					width={400}
 				>
 					<form
-						css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
+						{...css({
+							'--display': 'grid',
+							'--gap': `calc(${spacing.xs} * 12 / 4)`,
+						})}
 						onSubmit={(event) => {
 							event.preventDefault()
 							saveFilterView()
 						}}
 					>
-						<h2 css={{ margin: 0, fontSize: '1rem' }}>Save filter view</h2>
+						<h2 {...css({ '--margin': 0, '--font-size': '1rem' })}>
+							Save filter view
+						</h2>
 						<Input
 							aria-label="Filter view name"
-							css={getFieldControlCss()}
 							maxLength={100}
 							value={filterViewDraft.name}
 							onChange={(event) =>
@@ -14050,10 +13926,9 @@ function WorkbookGrid(props: {
 								})
 							}
 						/>
-						<label css={{ display: 'grid', gap: spacing.xs }}>
+						<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 							Filter range
 							<Input
-								css={getFieldControlCss()}
 								value={filterViewDraft.address}
 								aria-invalid={
 									!resolveWorkbookAddress(sheet, filterViewDraft.address)
@@ -14068,7 +13943,11 @@ function WorkbookGrid(props: {
 							/>
 						</label>
 						<label
-							css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': spacing.sm,
+							})}
 						>
 							<Checkbox
 								checked={filterViewDraft.header}
@@ -14082,12 +13961,16 @@ function WorkbookGrid(props: {
 							Header row
 						</label>
 						{filterViewDraft.error && (
-							<p role="alert" css={{ margin: 0 }}>
+							<p role="alert" {...css({ '--margin': 0 })}>
 								{filterViewDraft.error}
 							</p>
 						)}
 						<div
-							css={{ display: 'flex', justifyContent: 'end', gap: spacing.sm }}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'end',
+								'--gap': spacing.sm,
+							})}
 						>
 							<Button
 								type="button"
@@ -14214,15 +14097,18 @@ function WorkbookGrid(props: {
 					width={340}
 				>
 					<h2
-						css={{
-							margin: `0 0 calc(${spacing.xs} * 12 / 4)`,
-							fontSize: '1rem',
-						}}
+						{...css({
+							'--margin': `0 0 calc(${spacing.xs} * 12 / 4)`,
+							'--font-size': '1rem',
+						})}
 					>
 						{resizeDraft.label}
 					</h2>
 					<form
-						css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
+						{...css({
+							'--display': 'grid',
+							'--gap': `calc(${spacing.xs} * 12 / 4)`,
+						})}
 						onSubmit={(event) => {
 							event.preventDefault()
 							const size = Number(resizeDraft.size)
@@ -14233,7 +14119,7 @@ function WorkbookGrid(props: {
 							if (saved) setResizeDraft(undefined)
 						}}
 					>
-						<label css={{ display: 'grid', gap: spacing.xs }}>
+						<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 							{resizeDraft.axis === 'row'
 								? 'Row height in pixels'
 								: 'Column width in pixels'}
@@ -14251,7 +14137,6 @@ function WorkbookGrid(props: {
 								}
 								step={1}
 								required
-								css={getFieldControlCss()}
 								value={resizeDraft.size}
 								onChange={(event) =>
 									setResizeDraft({
@@ -14262,20 +14147,24 @@ function WorkbookGrid(props: {
 							/>
 						</label>
 						{error && (
-							<p role="alert" css={{ margin: 0 }}>
+							<p role="alert" {...css({ '--margin': 0 })}>
 								{error}
 							</p>
 						)}
 						<div
-							css={{ display: 'flex', justifyContent: 'end', gap: spacing.sm }}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'end',
+								'--gap': spacing.sm,
+							})}
 						>
 							<Button
 								variant="ghost"
 								type="button"
-								css={{
-									...getButtonCss({ variant: 'ghost', size: 'md' }),
-									marginInlineEnd: 'auto',
-								}}
+								size="md"
+								{...css({
+									'--margin-inline-end': 'auto',
+								})}
 								onClick={() => {
 									const saved =
 										resizeDraft.axis === 'row'
@@ -14318,20 +14207,22 @@ function WorkbookGrid(props: {
 					width={340}
 				>
 					<form
-						css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
+						{...css({
+							'--display': 'grid',
+							'--gap': `calc(${spacing.xs} * 12 / 4)`,
+						})}
 						onSubmit={(event) => {
 							event.preventDefault()
 							appendLine(appendDraft.axis, Number(appendDraft.count))
 						}}
 					>
-						<label css={{ display: 'grid', gap: spacing.xs }}>
+						<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 							Number of {appendDraft.axis} to add
 							<Input
 								type="number"
 								min={1}
 								step={1}
 								required
-								css={getFieldControlCss()}
 								value={appendDraft.count}
 								onChange={(event) =>
 									setAppendDraft({
@@ -14342,12 +14233,16 @@ function WorkbookGrid(props: {
 							/>
 						</label>
 						{error && (
-							<p role="alert" css={{ margin: 0 }}>
+							<p role="alert" {...css({ '--margin': 0 })}>
 								{error}
 							</p>
 						)}
 						<div
-							css={{ display: 'flex', justifyContent: 'end', gap: spacing.sm }}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'end',
+								'--gap': spacing.sm,
+							})}
 						>
 							<Button
 								type="button"
@@ -14376,10 +14271,10 @@ function WorkbookGrid(props: {
 					width={380}
 				>
 					<h2
-						css={{
-							margin: `0 0 calc(${spacing.xs} * 12 / 4)`,
-							fontSize: '1rem',
-						}}
+						{...css({
+							'--margin': `0 0 calc(${spacing.xs} * 12 / 4)`,
+							'--font-size': '1rem',
+						})}
 					>
 						Rename sheet
 					</h2>
@@ -14394,11 +14289,10 @@ function WorkbookGrid(props: {
 							onFocus={(event) => event.currentTarget.select()}
 							value={renameDraft.name}
 							maxLength={100}
-							css={{
-								...getFieldControlCss(),
-								width: '100%',
-								boxSizing: 'border-box',
-							}}
+							{...css({
+								'--width': '100%',
+								'--box-sizing': 'border-box',
+							})}
 							onChange={(event) =>
 								setRenameDraft({
 									...renameDraft,
@@ -14408,12 +14302,12 @@ function WorkbookGrid(props: {
 						/>
 						{error && <p role="alert">{error}</p>}
 						<div
-							css={{
-								display: 'flex',
-								justifyContent: 'end',
-								gap: spacing.sm,
-								marginTop: `calc(${spacing.xs} * 12 / 4)`,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'end',
+								'--gap': spacing.sm,
+								'--margin-top': `calc(${spacing.xs} * 12 / 4)`,
+							})}
 						>
 							<Button
 								type="button"
@@ -14473,10 +14367,10 @@ function WorkbookGrid(props: {
 					width={440}
 				>
 					<h2
-						css={{
-							margin: `0 0 calc(${spacing.xs} * 12 / 4)`,
-							fontSize: '1rem',
-						}}
+						{...css({
+							'--margin': `0 0 calc(${spacing.xs} * 12 / 4)`,
+							'--font-size': '1rem',
+						})}
 					>
 						Link on {linkDraft.address}
 					</h2>
@@ -14495,23 +14389,22 @@ function WorkbookGrid(props: {
 							}
 							maxLength={2048}
 							value={linkDraft.url}
-							css={{
-								...getFieldControlCss(),
-								width: '100%',
-								boxSizing: 'border-box',
-							}}
+							{...css({
+								'--width': '100%',
+								'--box-sizing': 'border-box',
+							})}
 							onChange={(event) =>
 								setLinkDraft({ ...linkDraft, url: event.currentTarget.value })
 							}
 						/>
 						{error && <p role="alert">{error}</p>}
 						<div
-							css={{
-								display: 'flex',
-								justifyContent: 'end',
-								gap: spacing.sm,
-								marginTop: `calc(${spacing.xs} * 12 / 4)`,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'end',
+								'--gap': spacing.sm,
+								'--margin-top': `calc(${spacing.xs} * 12 / 4)`,
+							})}
 						>
 							<Button
 								type="button"
@@ -14537,10 +14430,10 @@ function WorkbookGrid(props: {
 					width={460}
 				>
 					<h2
-						css={{
-							margin: `0 0 calc(${spacing.xs} * 12 / 4)`,
-							fontSize: '1rem',
-						}}
+						{...css({
+							'--margin': `0 0 calc(${spacing.xs} * 12 / 4)`,
+							'--font-size': '1rem',
+						})}
 					>
 						Edit cell {multilineDraft.address}
 					</h2>
@@ -14566,12 +14459,11 @@ function WorkbookGrid(props: {
 							aria-label="Cell text"
 							value={multilineDraft.input}
 							rows={6}
-							css={{
-								...getFieldControlCss(),
-								width: '100%',
-								resize: 'vertical',
-								boxSizing: 'border-box',
-							}}
+							{...css({
+								'--width': '100%',
+								'--resize': 'vertical',
+								'--box-sizing': 'border-box',
+							})}
 							onChange={(event) =>
 								setMultilineDraft({
 									...multilineDraft,
@@ -14581,12 +14473,12 @@ function WorkbookGrid(props: {
 						/>
 						{error && <p role="alert">{error}</p>}
 						<div
-							css={{
-								display: 'flex',
-								justifyContent: 'end',
-								gap: spacing.sm,
-								marginTop: `calc(${spacing.xs} * 12 / 4)`,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'end',
+								'--gap': spacing.sm,
+								'--margin-top': `calc(${spacing.xs} * 12 / 4)`,
+							})}
 						>
 							<Button
 								type="button"
@@ -14616,11 +14508,13 @@ function WorkbookGrid(props: {
 						}}
 					>
 						<label
-							css={{ display: 'grid', gap: `calc(${spacing.xs} * 6 / 4)` }}
+							{...css({
+								'--display': 'grid',
+								'--gap': `calc(${spacing.xs} * 6 / 4)`,
+							})}
 						>
 							Date
 							<Input
-								css={getFieldControlCss()}
 								type="date"
 								required
 								value={cellDateDraft.value}
@@ -14634,12 +14528,12 @@ function WorkbookGrid(props: {
 						</label>
 						{error && <p role="alert">{error}</p>}
 						<div
-							css={{
-								display: 'flex',
-								justifyContent: 'end',
-								gap: spacing.sm,
-								marginTop: `calc(${spacing.xs} * 12 / 4)`,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'end',
+								'--gap': spacing.sm,
+								'--margin-top': `calc(${spacing.xs} * 12 / 4)`,
+							})}
 						>
 							<Button
 								type="button"
@@ -14670,10 +14564,10 @@ function WorkbookGrid(props: {
 					width={440}
 				>
 					<h2
-						css={{
-							margin: `0 0 calc(${spacing.xs} * 12 / 4)`,
-							fontSize: '1rem',
-						}}
+						{...css({
+							'--margin': `0 0 calc(${spacing.xs} * 12 / 4)`,
+							'--font-size': '1rem',
+						})}
 					>
 						Note on {noteDraft.address}
 					</h2>
@@ -14694,12 +14588,11 @@ function WorkbookGrid(props: {
 								value={noteDraft.text}
 								maxLength={workbookNoteMaxLength}
 								rows={5}
-								css={{
-									...getFieldControlCss(),
-									width: '100%',
-									resize: 'vertical',
-									boxSizing: 'border-box',
-								}}
+								{...css({
+									'--width': '100%',
+									'--resize': 'vertical',
+									'--box-sizing': 'border-box',
+								})}
 								onChange={(event) =>
 									setNoteDraft({
 										...noteDraft,
@@ -14709,12 +14602,12 @@ function WorkbookGrid(props: {
 							/>
 							{error && <p role="alert">{error}</p>}
 							<div
-								css={{
-									display: 'flex',
-									justifyContent: 'end',
-									gap: spacing.sm,
-									marginTop: `calc(${spacing.xs} * 12 / 4)`,
-								}}
+								{...css({
+									'--display': 'flex',
+									'--justify-content': 'end',
+									'--gap': spacing.sm,
+									'--margin-top': `calc(${spacing.xs} * 12 / 4)`,
+								})}
 							>
 								<Button
 									type="button"
@@ -14731,11 +14624,11 @@ function WorkbookGrid(props: {
 						</form>
 					) : (
 						<p
-							css={{
-								margin: 0,
-								whiteSpace: 'pre-wrap',
-								overflowWrap: 'anywhere',
-							}}
+							{...css({
+								'--margin': 0,
+								'--white-space': 'pre-wrap',
+								'--overflow-wrap': 'anywhere',
+							})}
 						>
 							{noteDraft.text}
 						</p>
@@ -14752,22 +14645,31 @@ function WorkbookGrid(props: {
 					width={420}
 				>
 					<form
-						css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
+						{...css({
+							'--display': 'grid',
+							'--gap': `calc(${spacing.xs} * 12 / 4)`,
+						})}
 						onSubmit={(event) => {
 							event.preventDefault()
 							importData()
 						}}
 					>
-						<h2 css={{ margin: 0, fontSize: '1rem', overflowWrap: 'anywhere' }}>
+						<h2
+							{...css({
+								'--margin': 0,
+								'--font-size': '1rem',
+								'--overflow-wrap': 'anywhere',
+							})}
+						>
 							{importRangeDraft.name}
 						</h2>
 						{importRangeDraft.placement !== 'new-sheet' && (
 							<p
-								css={{
-									margin: 0,
-									color: colors.textMuted,
-									fontSize: '0.875rem',
-								}}
+								{...css({
+									'--margin': 0,
+									'--color': colors.textMuted,
+									'--font-size': '0.875rem',
+								})}
 							>
 								Destination: {importRangeDraft.sheetName}
 								{importRangeDraft.placement === 'cell'
@@ -14806,11 +14708,11 @@ function WorkbookGrid(props: {
 						/>
 						{importRangeDraft.placement === 'replace' && (
 							<p
-								css={{
-									margin: 0,
-									color: colors.textMuted,
-									fontSize: '0.875rem',
-								}}
+								{...css({
+									'--margin': 0,
+									'--color': colors.textMuted,
+									'--font-size': '0.875rem',
+								})}
 							>
 								Clears this sheet’s values and formulas, then imports from A1.
 								Formatting and notes stay in place.
@@ -14834,10 +14736,9 @@ function WorkbookGrid(props: {
 							}}
 						/>
 						{importRangeDraft.separator === 'custom' && (
-							<label css={{ display: 'grid', gap: spacing.xs }}>
+							<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 								Custom separator
 								<Input
-									css={getFieldControlCss()}
 									value={importRangeDraft.customSeparator}
 									onChange={(event) =>
 										setImportRangeDraft({
@@ -14849,7 +14750,11 @@ function WorkbookGrid(props: {
 							</label>
 						)}
 						<label
-							css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}
+							{...css({
+								'--display': 'flex',
+								'--gap': spacing.sm,
+								'--align-items': 'center',
+							})}
 						>
 							<Checkbox
 								checked={importRangeDraft.plainText}
@@ -14864,44 +14769,47 @@ function WorkbookGrid(props: {
 						</label>
 						{importPreview?.rows && (
 							<div
-								css={{
-									display: 'grid',
-									minWidth: 0,
-									gap: `calc(${spacing.xs} * 5 / 4)`,
-								}}
+								{...css({
+									'--display': 'grid',
+									'--min-width': '0',
+									'--gap': `calc(${spacing.xs} * 5 / 4)`,
+								})}
 							>
-								<div css={{ color: colors.textMuted, fontSize: '0.75rem' }}>
+								<div
+									{...css({
+										'--color': colors.textMuted,
+										'--font-size': '0.75rem',
+									})}
+								>
 									{importPreview.rows.length}{' '}
 									{importPreview.rows.length === 1 ? 'row' : 'rows'} ·{' '}
 									{importPreview.columns}{' '}
 									{importPreview.columns === 1 ? 'column' : 'columns'}
 								</div>
 								<div
-									css={{
-										overflow: 'auto',
-										border: `1px solid ${colors.borderSubtle}`,
-										borderRadius: 6,
-									}}
+									{...css({
+										'--overflow': 'auto',
+										'--border': `1px solid ${colors.borderSubtle}`,
+										'--border-radius': '6px',
+									})}
 								>
 									<Table
 										aria-label="Data preview"
-										css={{
-											minWidth: '100%',
-											borderCollapse: 'collapse',
-											fontSize: '0.75rem',
-											'& td': {
-												borderBottom: `1px solid ${colors.borderSubtle}`,
-												borderInlineEnd: `1px solid ${colors.borderSubtle}`,
-												padding: `${spacing.xs} ${spacing.sm}`,
-												minWidth: '5ch',
-												maxWidth: '20ch',
-												overflow: 'hidden',
-												textOverflow: 'ellipsis',
-												whiteSpace: 'nowrap',
-											},
-											'& tr:last-child td': { borderBottom: 0 },
-											'& td:last-child': { borderInlineEnd: 0 },
-										}}
+										{...css({
+											'--min-width': '100%',
+											'--border-collapse': 'collapse',
+											'--font-size': '0.75rem',
+											'--{&_td}_border-bottom': `1px solid ${colors.borderSubtle}`,
+											'--{&_td}_border-inline-end': `1px solid ${colors.borderSubtle}`,
+											'--{&_td}_padding': `${spacing.xs} ${spacing.sm}`,
+											'--{&_td}_min-width': '5ch',
+											'--{&_td}_max-width': '20ch',
+											'--{&_td}_overflow': 'hidden',
+											'--{&_td}_text-overflow': 'ellipsis',
+											'--{&_td}_white-space': 'nowrap',
+											'--{&_tr:last-child_td}_border-bottom': '0',
+											'--{&_td:last-child}_border-inline-end': '0',
+										})}
 									>
 										<tbody>
 											{importPreview.rows.slice(0, 5).map((row, rowIndex) => (
@@ -14922,12 +14830,16 @@ function WorkbookGrid(props: {
 							</div>
 						)}
 						{(importPreview?.error || error) && (
-							<p role="alert" css={{ margin: 0 }}>
+							<p role="alert" {...css({ '--margin': 0 })}>
 								{importPreview?.error ?? error}
 							</p>
 						)}
 						<div
-							css={{ display: 'flex', justifyContent: 'end', gap: spacing.sm }}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'end',
+								'--gap': spacing.sm,
+							})}
 						>
 							<Button
 								type="button"
@@ -14959,17 +14871,21 @@ function WorkbookGrid(props: {
 					width={380}
 				>
 					<h2
-						css={{
-							margin: `0 0 calc(${spacing.xs} * 12 / 4)`,
-							fontSize: '1rem',
-						}}
+						{...css({
+							'--margin': `0 0 calc(${spacing.xs} * 12 / 4)`,
+							'--font-size': '1rem',
+						})}
 					>
 						Split text to columns
 					</h2>
 					<div
 						role="group"
 						aria-label="Separator"
-						css={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}
+						{...css({
+							'--display': 'flex',
+							'--flex-wrap': 'wrap',
+							'--gap': spacing.sm,
+						})}
 					>
 						<Button
 							type="button"
@@ -14999,23 +14915,28 @@ function WorkbookGrid(props: {
 						))}
 					</div>
 					<form
-						css={{
-							display: 'flex',
-							alignItems: 'end',
-							gap: spacing.sm,
-							marginTop: `calc(${spacing.xs} * 12 / 4)`,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'end',
+							'--gap': spacing.sm,
+							'--margin-top': `calc(${spacing.xs} * 12 / 4)`,
+						})}
 						onSubmit={(event) => {
 							event.preventDefault()
 							splitTextToColumns(customSeparator)
 						}}
 					>
 						<label
-							css={{ display: 'grid', gap: spacing.xs, flex: 1, minWidth: 0 }}
+							{...css({
+								'--display': 'grid',
+								'--gap': spacing.xs,
+								'--flex': 1,
+								'--min-width': '0',
+							})}
 						>
 							Custom separator
 							<Input
-								css={{ ...getFieldControlCss(), width: '100%' }}
+								{...css({ '--width': '100%' })}
 								value={customSeparator}
 								onChange={(event) =>
 									setCustomSeparator(event.currentTarget.value)
@@ -15035,7 +14956,7 @@ function WorkbookGrid(props: {
 						</Button>
 					</form>
 					{separatorError && (
-						<p role="alert" css={{ margin: `${spacing.sm} 0 0` }}>
+						<p role="alert" {...css({ '--margin': `${spacing.sm} 0 0` })}>
 							{separatorError}
 						</p>
 					)}
@@ -15160,7 +15081,6 @@ function WorkbookGrid(props: {
 							? () => placeChart(activeChart)
 							: undefined
 					}
-
 					onRemove={
 						props.onChartChange
 							? () => {

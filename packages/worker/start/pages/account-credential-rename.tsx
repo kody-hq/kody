@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useState } from 'react'
 import { Button } from '../components/button.tsx'
 import { Field } from '../components/field.tsx'
@@ -34,7 +34,11 @@ export function CredentialRenameEditor(props: {
 		<details>
 			<summary>Rename</summary>
 			<form
-				css={{ display: 'grid', gap: spacing.sm, justifyItems: 'start' }}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.sm,
+					'--justify-items': 'start',
+				})}
 				onSubmit={async (event) => {
 					event.preventDefault()
 					setError(null)

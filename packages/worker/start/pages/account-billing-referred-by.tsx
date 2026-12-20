@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { useState } from 'react'
 import type { ReferredByState } from '#universal/referral-program.ts'
@@ -38,7 +38,7 @@ export function ReferredByPanel(props: {
 			: 'Another Kody user'
 		return (
 			<AccountManagementPanel title="Referred by">
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					{state.status === 'rewarded'
 						? `${who} referred you. You both received one month of Pro.`
 						: `${who} referred you. Once both of your emails are verified and your first invoice is paid, you each get one month of Pro.`}
@@ -73,23 +73,23 @@ export function ReferredByPanel(props: {
 			description="Did someone send you to Kody? Add their username, organization handle, or referral link within 72 hours of signing up, before your first paid invoice. Once you both verify your email and that invoice is paid, you get one month of Pro on your personal account, and so does the referrer: a username credits that person's personal account, an organization handle credits that organization. It is not a promo code and takes nothing off your price. It can be set once."
 		>
 			<form
-				css={{ display: 'grid', gap: spacing.sm }}
+				{...css({ '--display': 'grid', '--gap': spacing.sm })}
 				onSubmit={(event) => {
 					event.preventDefault()
 					void submit()
 				}}
 			>
-				<div css={fieldCss}>
-					<label htmlFor="referred-by" css={fieldLabelCss}>
+				<div {...css(fieldCss)}>
+					<label htmlFor="referred-by" {...css(fieldLabelCss)}>
 						Referrer's username, organization, or link
 					</label>
 					<div
-						css={{
-							display: 'flex',
-							flexWrap: 'wrap',
-							gap: spacing.sm,
-							alignItems: 'center',
-						}}
+						{...css({
+							'--display': 'flex',
+							'--flex-wrap': 'wrap',
+							'--gap': spacing.sm,
+							'--align-items': 'center',
+						})}
 					>
 						<Input
 							id="referred-by"
@@ -100,7 +100,7 @@ export function ReferredByPanel(props: {
 							maxLength={256}
 							placeholder="@username or kody.codes/?ref=username"
 							value={referrer}
-							css={{ flex: '1 1 16rem' }}
+							{...css({ '--flex': '1 1 16rem' })}
 							onChange={(event) => setReferrer(event.currentTarget.value)}
 						/>
 						<Button

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { Button } from '../components/button.tsx'
 import { Select } from '../components/input.tsx'
@@ -39,12 +39,12 @@ import {
 	renderStored,
 } from './package-credentials-tabs.tsx'
 import { Checkbox, Radio } from '../components/choice-controls.tsx'
-const optionCss = {
-	display: 'flex',
-	gap: spacing.xs,
-	alignItems: 'baseline',
-	fontSize: typography.fontSize.sm,
-}
+const [optionClass] = css.compose({
+	'--display': 'flex',
+	'--gap': 'var(--space_xs)',
+	'--align-items': 'baseline',
+	'--font-size': 'var(--size_sm)',
+})()
 type EditorMessage = {
 	text: string
 	createUrl?: string
@@ -227,10 +227,17 @@ export function usePackageMappingEditor(
 			<div
 				role="alert"
 				data-testid="package-mapping-error"
-				css={{ display: 'grid', gap: spacing.xs, justifyItems: 'start' }}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.xs,
+					'--justify-items': 'start',
+				})}
 			>
 				{state.messages.map((message) => (
-					<p key={message.text} css={{ margin: 0, color: colors.danger }}>
+					<p
+						key={message.text}
+						{...css({ '--margin': 0, '--color': colors.danger })}
+					>
 						{message.text}
 						{message.createUrl ? (
 							<>
@@ -270,7 +277,7 @@ export function usePackageMappingEditor(
 		const Choice = multiple ? Checkbox : Radio
 		const draft = state.draft
 		const radio = (mode: 'inherit' | 'none', label: string) => (
-			<label css={optionCss}>
+			<label className={optionClass}>
 				<Radio
 					name={group}
 					value={mode}
@@ -284,28 +291,30 @@ export function usePackageMappingEditor(
 		return (
 			<form
 				data-testid="package-mapping-editor"
-				css={{ display: 'grid', gap: spacing.sm }}
+				{...css({ '--display': 'grid', '--gap': spacing.sm })}
 				onSubmit={(event) => {
 					event.preventDefault()
 					void save(input)
 				}}
 			>
 				<fieldset
-					css={{
-						margin: 0,
-						padding: 0,
-						border: 'none',
-						display: 'grid',
-						gap: spacing.xs,
-					}}
+					{...css({
+						'--margin': 0,
+						'--padding': 0,
+						'--border': 'none',
+						'--display': 'grid',
+						'--gap': spacing.xs,
+					})}
 				>
-					<legend css={{ padding: 0, fontSize: typography.fontSize.sm }}>
+					<legend
+						{...css({ '--padding': 0, '--font-size': typography.fontSize.sm })}
+					>
 						{multiple
 							? `Credentials for ${input.need.key}`
 							: `Credential for ${input.need.key}`}
 					</legend>
 					{choices.map((choice) => (
-						<label key={choice.id} css={optionCss}>
+						<label key={choice.id} className={optionClass}>
 							<Choice
 								name={group}
 								value={choice.id}
@@ -325,17 +334,17 @@ export function usePackageMappingEditor(
 						</label>
 					))}
 					{choices.length === 0 ? (
-						<p css={{ margin: 0, color: colors.textMuted }}>
+						<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 							No credential you can map matches this need.{' '}
 							<TextLink href={input.need.createUrl}>Add a credential</TextLink>
 						</p>
 					) : (
 						<p
-							css={{
-								margin: 0,
-								color: colors.textMuted,
-								fontSize: typography.fontSize.sm,
-							}}
+							{...css({
+								'--margin': 0,
+								'--color': colors.textMuted,
+								'--font-size': typography.fontSize.sm,
+							})}
 							data-testid="package-mapping-bound-keys-note"
 						>
 							{packageBoundKeysPickerNote}
@@ -346,7 +355,7 @@ export function usePackageMappingEditor(
 				</fieldset>
 				{input.trigger &&
 				triggerWillEnable(input.trigger, draft, input.target) ? (
-					<p css={{ margin: 0, color: colors.warningText }}>
+					<p {...css({ '--margin': 0, '--color': colors.warningText })}>
 						{input.target.type === 'trigger' && input.target.createInstance
 							? 'Saving turns on another instance for you.'
 							: 'Saving turns this trigger on for you.'}
@@ -354,7 +363,7 @@ export function usePackageMappingEditor(
 				) : null}
 				{input.stored && input.stored.unusableIds.length > 0 ? (
 					<p
-						css={{ margin: 0, color: colors.warningText }}
+						{...css({ '--margin': 0, '--color': colors.warningText })}
 						data-testid="package-mapping-drops-unusable"
 					>
 						{input.stored.unusableIds.length === 1
@@ -363,7 +372,13 @@ export function usePackageMappingEditor(
 					</p>
 				) : null}
 				{renderMessages(input, state)}
-				<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
+				<div
+					{...css({
+						'--display': 'flex',
+						'--gap': spacing.sm,
+						'--flex-wrap': 'wrap',
+					})}
+				>
 					<Button
 						type="submit"
 						disabled={state.saving}
@@ -396,7 +411,11 @@ export function usePackageMappingEditor(
 		const saving = open?.saving === true
 		return (
 			<form
-				css={{ display: 'grid', gap: spacing.sm, justifyItems: 'start' }}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.sm,
+					'--justify-items': 'start',
+				})}
 				onSubmit={(event) => {
 					event.preventDefault()
 					if (selected) void save(input)
@@ -436,7 +455,13 @@ export function usePackageMappingEditor(
 					))}
 				</Select>
 				{state && renderMessages(input, state)}
-				<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
+				<div
+					{...css({
+						'--display': 'flex',
+						'--gap': spacing.sm,
+						'--flex-wrap': 'wrap',
+					})}
+				>
 					<Button type="submit" size="sm" disabled={saving || !selected}>
 						{state?.saving ? 'Saving…' : 'Save mapping'}
 					</Button>
@@ -467,17 +492,21 @@ export function usePackageMappingEditor(
 			return (
 				<form
 					data-testid="package-mapping-clear-form"
-					css={{ display: 'grid', gap: spacing.sm, justifyItems: 'start' }}
+					{...css({
+						'--display': 'grid',
+						'--gap': spacing.sm,
+						'--justify-items': 'start',
+					})}
 					onSubmit={(event) => {
 						event.preventDefault()
 						void save(input)
 					}}
 				>
-					<p css={{ margin: 0, color: colors.textMuted }}>
+					<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 						Clear this saved mapping so the default can be used.
 					</p>
 					{renderMessages(input, open)}
-					<div css={{ display: 'flex', gap: spacing.sm }}>
+					<div {...css({ '--display': 'flex', '--gap': spacing.sm })}>
 						<Button
 							type="submit"
 							disabled={open.saving}
@@ -521,12 +550,12 @@ export function usePackageMappingEditor(
 		const page = options.readPage()
 		return (
 			<span
-				css={{
-					display: 'flex',
-					flexWrap: 'wrap',
-					gap: spacing.sm,
-					alignItems: 'baseline',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--flex-wrap': 'wrap',
+					'--gap': spacing.sm,
+					'--align-items': 'baseline',
+				})}
 			>
 				{renderStored(page.orgSlug, input.stored, input.inheritLabel)}
 				{input.editable || input.clearable ? (

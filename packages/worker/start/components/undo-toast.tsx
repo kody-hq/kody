@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from './button.tsx'
 import {
 	colors,
@@ -20,30 +20,30 @@ export function UndoToast(props: UndoToastProps) {
 			role="status"
 			aria-live="polite"
 			data-testid="undo-toast"
-			css={{
-				position: 'fixed',
-				left: '50%',
-				bottom: spacing.xl,
-				transform: 'translateX(-50%)',
-				zIndex: 1000,
-				display: 'flex',
-				alignItems: 'center',
-				gap: spacing.md,
-				padding: `${spacing.sm} ${spacing.md}`,
-				backgroundColor: colors.surface,
-				color: colors.text,
-				boxShadow: shadows.md,
-				borderRadius: radius.lg,
-				border: `1px solid ${colors.border}`,
-				maxWidth: 'min(36rem, calc(100vw - 2rem))',
-			}}
+			{...css({
+				'--position': 'fixed',
+				'--left': '50%',
+				'--bottom': spacing.xl,
+				'--transform': 'translateX(-50%)',
+				'--z-index': 1000,
+				'--display': 'flex',
+				'--align-items': 'center',
+				'--gap': spacing.md,
+				'--padding': `${spacing.sm} ${spacing.md}`,
+				'--background-color': colors.surface,
+				'--color': colors.text,
+				'--box-shadow': shadows.md,
+				'--border-radius': radius.lg,
+				'--border': `1px solid ${colors.border}`,
+				'--max-width': 'min(36rem, calc(100vw - 2rem))',
+			})}
 		>
 			<p
-				css={{
-					margin: 0,
-					fontSize: typography.fontSize.sm,
-					minWidth: 0,
-				}}
+				{...css({
+					'--margin': 0,
+					'--font-size': typography.fontSize.sm,
+					'--min-width': '0',
+				})}
 			>
 				{props.message}
 			</p>

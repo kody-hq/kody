@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -78,7 +78,7 @@ export function AdminAccountDeletionApprovalPage(props: {
 				) : null}
 				{summary && !mutation.isSuccess ? (
 					<form
-						css={{ display: 'grid', gap: spacing.md }}
+						{...css({ '--display': 'grid', '--gap': spacing.md })}
 						onSubmit={(event) => {
 							event.preventDefault()
 							if (!canApprove) return
@@ -86,18 +86,18 @@ export function AdminAccountDeletionApprovalPage(props: {
 						}}
 					>
 						<AdminAccountDeletionSummaryList summary={summary} />
-						<p css={{ margin: 0, color: colors.textMuted }}>
+						<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 							Deleting removes this person, their personal organization, and the
 							handle. Organizations they do not solely own stay, including other
 							members and their data.
 						</p>
 						{summary.acknowledgementRequired ? (
 							<label
-								css={{
-									display: 'flex',
-									gap: spacing.sm,
-									alignItems: 'flex-start',
-								}}
+								{...css({
+									'--display': 'flex',
+									'--gap': spacing.sm,
+									'--align-items': 'flex-start',
+								})}
 							>
 								<Checkbox
 									data-testid="admin-account-deletion-acknowledge"
@@ -116,7 +116,7 @@ export function AdminAccountDeletionApprovalPage(props: {
 									: 'Unable to delete the account.'}
 							</AccountManagementMessage>
 						) : null}
-						<div css={accountActionsCss}>
+						<div {...css(accountActionsCss)}>
 							<Button href={routes.adminUsers.href()} variant="secondary">
 								Cancel
 							</Button>

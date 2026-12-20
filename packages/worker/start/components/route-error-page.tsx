@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from './button.tsx'
 import { useLocation, useParams } from '@tanstack/react-router'
 import { buildPermissionDeniedErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
@@ -48,12 +48,15 @@ function PermissionDeniedPage({
 }) {
 	const path = useLocation({ select: (location) => location.pathname })
 	return (
-		<section data-testid="permission-denied-page" css={illustratedErrorPageCss}>
-			<h1 css={illustratedErrorHeadingCss}>
+		<section
+			data-testid="permission-denied-page"
+			{...css(illustratedErrorPageCss)}
+		>
+			<h1 {...css(illustratedErrorHeadingCss)}>
 				You do not have access to this page
 			</h1>
-			<p css={illustratedErrorCopyCss}>{message}</p>
-			<p css={illustratedErrorCopyCss}>
+			<p {...css(illustratedErrorCopyCss)}>{message}</p>
+			<p {...css(illustratedErrorCopyCss)}>
 				{!orgSlug ? (
 					'Ask an owner for access, then try again.'
 				) : permission ? (
@@ -65,7 +68,7 @@ function PermissionDeniedPage({
 					'Access comes from your role in this org. Ask an org Owner to change it.'
 				)}
 			</p>
-			<nav aria-label="What to try next" css={illustratedErrorActionsCss}>
+			<nav aria-label="What to try next" {...css(illustratedErrorActionsCss)}>
 				{orgSlug ? (
 					permission ? (
 						<Button href={orgGrantsPath(orgSlug)} variant="primary">

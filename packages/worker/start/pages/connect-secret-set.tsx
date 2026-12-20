@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { connectSecretsInput } from '../connect-input.ts'
 import { saveSecret as saveSecretRecord } from '#start/server/account-mutations'
@@ -33,23 +33,20 @@ import {
 	cardCss,
 	fieldCss,
 	fieldLabelCss,
-	getFieldControlCss,
 	pageDescriptionCss,
 	pageEyebrowCss,
 	pageHeaderCss,
 	pageTitleCss,
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
-const pageCss = {
-	...stackedPageCss,
-	maxWidth: '32rem',
-	margin: '0 auto',
-}
-const headerCss = {
-	...pageHeaderCss,
-	justifyItems: 'center',
-	textAlign: 'center' as const,
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '32rem',
+	'--margin': '0 auto',
+})
+const headerProps = css(pageHeaderCss, {
+	'--justify-items': 'center',
+	'--text-align': 'center',
+})
 export function ConnectSecretSetRoute({
 	actorKey,
 	currentHref,
@@ -188,17 +185,17 @@ export function ConnectSecretSetRoute({
 	const setupError =
 		readInvalidExpiresAtQuery(currentHref) ?? packageResolution.error ?? null
 	return (
-		<section css={pageCss} data-testid="connect-secret-set">
-			<header css={headerCss}>
-				<span css={pageEyebrowCss}>Set secret</span>
-				<h1 css={pageTitleCss}>
+		<section {...pageProps} data-testid="connect-secret-set">
+			<header {...headerProps}>
+				<span {...css(pageEyebrowCss)}>Set secret</span>
+				<h1 {...css(pageTitleCss)}>
 					{view.saved
 						? 'Secret saved'
 						: view.hasName
 							? 'Set this secret'
 							: 'Open a secret setup link'}
 				</h1>
-				<p css={pageDescriptionCss}>
+				<p {...css(pageDescriptionCss)}>
 					{view.saved
 						? 'This secret is saved. Return to your agent and continue.'
 						: view.hasName
@@ -209,13 +206,12 @@ export function ConnectSecretSetRoute({
 
 			{setupError ? (
 				<section
-					css={{
-						...cardCss,
-						border: `1px solid ${colors.danger}`,
-					}}
+					{...css(cardCss, { '--border': `1px solid ${colors.danger}` })}
 					data-testid="connect-secret-set-error"
 				>
-					<p css={{ margin: 0, color: colors.danger }}>{setupError}</p>
+					<p {...css({ '--margin': 0, '--color': colors.danger })}>
+						{setupError}
+					</p>
 					<ErrorAgentPromptButton
 						prompt={buildHumanApprovalErrorAgentPrompt({
 							activity:
@@ -230,7 +226,7 @@ export function ConnectSecretSetRoute({
 			{message ? (
 				<>
 					<p
-						css={{ margin: 0, color: colors.danger }}
+						{...css({ '--margin': 0, '--color': colors.danger })}
 						data-testid="connect-secret-set-message"
 					>
 						{message}
@@ -252,29 +248,33 @@ export function ConnectSecretSetRoute({
 			) : null}
 
 			{view.showForm && !setupError ? (
-				<section css={cardCss} data-testid="connect-secret-set-card">
+				<section {...css(cardCss)} data-testid="connect-secret-set-card">
 					<form
 						{...passwordManagerIgnoreProps}
-						css={{ display: 'grid', gap: spacing.md }}
+						{...css({ '--display': 'grid', '--gap': spacing.md })}
 						onSubmit={(event) => {
 							void saveSecret(event)
 						}}
 					>
-						<div css={{ display: 'grid', gap: spacing.sm }}>
-							<div css={{ display: 'grid', gap: spacing.xs }}>
-								<span css={{ color: colors.textMuted }}>Secret</span>
+						<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+							<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+								<span {...css({ '--color': colors.textMuted })}>Secret</span>
 								<code data-testid="connect-secret-set-name">{state.name}</code>
 							</div>
 							{state.description.trim() ? (
-								<div css={{ display: 'grid', gap: spacing.xs }}>
-									<span css={{ color: colors.textMuted }}>Description</span>
-									<span css={{ color: colors.text }}>{state.description}</span>
+								<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+									<span {...css({ '--color': colors.textMuted })}>
+										Description
+									</span>
+									<span {...css({ '--color': colors.text })}>
+										{state.description}
+									</span>
 								</div>
 							) : null}
 							{state.scope === 'package' ? (
-								<div css={{ display: 'grid', gap: spacing.xs }}>
-									<span css={{ color: colors.textMuted }}>Scope</span>
-									<span css={{ color: colors.text }}>
+								<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+									<span {...css({ '--color': colors.textMuted })}>Scope</span>
+									<span {...css({ '--color': colors.text })}>
 										Package
 										{state.packageId ? (
 											<>
@@ -286,21 +286,23 @@ export function ConnectSecretSetRoute({
 								</div>
 							) : null}
 							{hosts.length > 0 ? (
-								<div css={{ display: 'grid', gap: spacing.xs }}>
-									<span css={{ color: colors.textMuted }}>
+								<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+									<span {...css({ '--color': colors.textMuted })}>
 										{hosts.length === 1 ? 'Host' : 'Hosts'}
 									</span>
 									<ul
-										css={{
-											margin: 0,
-											paddingLeft: spacing.lg,
-											display: 'grid',
-											gap: spacing.xs,
-										}}
+										{...css({
+											'--margin': 0,
+											'--padding-left': spacing.lg,
+											'--display': 'grid',
+											'--gap': spacing.xs,
+										})}
 									>
 										{hosts.map((host) => (
 											<li key={host}>
-												<strong css={{ color: colors.text }}>{host}</strong>
+												<strong {...css({ '--color': colors.text })}>
+													{host}
+												</strong>
 											</li>
 										))}
 									</ul>
@@ -308,31 +310,31 @@ export function ConnectSecretSetRoute({
 							) : null}
 							{packageGrants.length > 0 ? (
 								<div
-									css={{ display: 'grid', gap: spacing.xs }}
+									{...css({ '--display': 'grid', '--gap': spacing.xs })}
 									data-testid="connect-secret-set-packages"
 								>
-									<span css={{ color: colors.textMuted }}>
+									<span {...css({ '--color': colors.textMuted })}>
 										{packageGrants.length === 1
 											? 'Allowed package'
 											: 'Allowed packages'}
 									</span>
 									<ul
-										css={{
-											margin: 0,
-											paddingLeft: spacing.lg,
-											display: 'grid',
-											gap: spacing.xs,
-										}}
+										{...css({
+											'--margin': 0,
+											'--padding-left': spacing.lg,
+											'--display': 'grid',
+											'--gap': spacing.xs,
+										})}
 									>
 										{packageGrants.map((packageId) => {
 											const metadata = packagesById.get(packageId)
 											return (
 												<li key={packageId}>
-													<strong css={{ color: colors.text }}>
+													<strong {...css({ '--color': colors.text })}>
 														{metadata?.kodyId ?? packageId}
 													</strong>
 													{metadata ? (
-														<span css={{ color: colors.textMuted }}>
+														<span {...css({ '--color': colors.textMuted })}>
 															{' '}
 															<code>{packageId}</code>
 														</span>
@@ -344,9 +346,11 @@ export function ConnectSecretSetRoute({
 								</div>
 							) : null}
 							{state.expiresAt.trim() ? (
-								<div css={{ display: 'grid', gap: spacing.xs }}>
-									<span css={{ color: colors.textMuted }}>Expires</span>
-									<span css={{ color: colors.text }}>{state.expiresAt}</span>
+								<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+									<span {...css({ '--color': colors.textMuted })}>Expires</span>
+									<span {...css({ '--color': colors.text })}>
+										{state.expiresAt}
+									</span>
 								</div>
 							) : null}
 						</div>
@@ -357,8 +361,8 @@ export function ConnectSecretSetRoute({
 							disabled={saving || saved}
 						/>
 
-						<div css={fieldCss}>
-							<label htmlFor="connect-secret-set-value" css={fieldLabelCss}>
+						<div {...css(fieldCss)}>
+							<label htmlFor="connect-secret-set-value" {...css(fieldLabelCss)}>
 								Secret value
 							</label>
 							<PasswordRevealInput
@@ -376,7 +380,6 @@ export function ConnectSecretSetRoute({
 									setShowSecretValue(next)
 								}}
 								onInput={(event) => setValue(event.currentTarget.value)}
-								css={getFieldControlCss()}
 							/>
 						</div>
 
@@ -394,19 +397,19 @@ export function ConnectSecretSetRoute({
 			) : null}
 
 			{view.saved && view.hasName ? (
-				<section css={cardCss} data-testid="connect-secret-set-saved-card">
+				<section {...css(cardCss)} data-testid="connect-secret-set-saved-card">
 					{saveWarning ? (
 						<p
-							css={{ margin: 0, color: colors.warningText }}
+							{...css({ '--margin': 0, '--color': colors.warningText })}
 							role="status"
 							data-testid="connect-secret-set-save-warning"
 						>
 							{saveWarning}
 						</p>
 					) : null}
-					<div css={{ display: 'grid', gap: spacing.sm }}>
-						<div css={{ display: 'grid', gap: spacing.xs }}>
-							<span css={{ color: colors.textMuted }}>Secret</span>
+					<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+						<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+							<span {...css({ '--color': colors.textMuted })}>Secret</span>
 							<code>{state.name}</code>
 						</div>
 					</div>

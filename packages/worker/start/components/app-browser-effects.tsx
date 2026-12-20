@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useRef, useState } from 'react'
 import { useRouterState } from '@tanstack/react-router'
 import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
@@ -29,7 +29,7 @@ function PendingPageFade() {
 	}, [faded])
 	// The dimming is visual only; this announces the same wait.
 	return (
-		<span role="status" css={visuallyHiddenCss}>
+		<span role="status" {...css(visuallyHiddenCss)}>
 			{faded ? 'Loading' : ''}
 		</span>
 	)
@@ -100,33 +100,32 @@ function NavigationProgress() {
 		<div
 			aria-hidden="true"
 			data-navigation-progress
-			css={{
-				position: 'fixed',
-				top: 0,
-				left: 0,
-				width: '100%',
-				height: '3px',
-				zIndex: 9999,
-				pointerEvents: 'none',
-				backgroundColor: 'transparent',
-			}}
+			{...css({
+				'--position': 'fixed',
+				'--top': '0',
+				'--left': '0',
+				'--width': '100%',
+				'--height': '3px',
+				'--z-index': 9999,
+				'--pointer-events': 'none',
+				'--background-color': 'transparent',
+			})}
 		>
 			<div
-				css={{
-					height: '100%',
-					width: '100%',
-					transform: loading ? 'scaleX(0.92)' : 'scaleX(1)',
-					transformOrigin: 'left',
-					backgroundColor: colors.primary,
-					opacity: phase === 'fading' ? 0 : 1,
-					transition: loading
+				{...css({
+					'--height': '100%',
+					'--width': '100%',
+					'--transform': loading ? 'scaleX(0.92)' : 'scaleX(1)',
+					'--transform-origin': 'left',
+					'--background-color': colors.primary,
+					'--opacity': phase === 'fading' ? 0 : 1,
+					'--transition': loading
 						? `transform 12s cubic-bezier(0.08, 0.65, 0.2, 1), opacity 400ms ${transitions.easeOut}`
 						: `transform 200ms ${transitions.easeOut}, opacity 200ms ${transitions.easeOut}`,
-					'@starting-style': { transform: 'scaleX(0)', opacity: 0 },
-					'@media (prefers-reduced-motion: reduce)': {
-						transition: 'none',
-					},
-				}}
+					'--starting_transform': 'scaleX(0)',
+					'--starting_opacity': 0,
+					'--reduce-motion_transition': 'none',
+				})}
 			/>
 		</div>
 	)

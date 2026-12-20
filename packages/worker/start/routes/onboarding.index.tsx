@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { redirectOnboardingEntry } from '#start/server/onboarding'
 

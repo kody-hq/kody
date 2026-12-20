@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { createListDetailLinks } from '#client/list-detail-route.ts'
@@ -286,11 +286,11 @@ export function AccountMemoriesPage({
 			{!legacyReadOnly ? (
 				<>
 					<p
-						css={{
-							margin: 0,
-							color: colors.textMuted,
-							fontSize: typography.fontSize.sm,
-						}}
+						{...css({
+							'--margin': 0,
+							'--color': colors.textMuted,
+							'--font-size': typography.fontSize.sm,
+						})}
 					>
 						Showing up to the 100 most recent personal memories.
 					</p>
@@ -320,15 +320,15 @@ export function AccountMemoriesPage({
 									}}
 								/>
 								<label
-									css={{
-										display: 'flex',
-										alignItems: 'center',
-										gap: spacing.xs,
-										flex: 'none',
-										color: colors.textMuted,
-										fontSize: typography.fontSize.sm,
-										whiteSpace: 'nowrap',
-									}}
+									{...css({
+										'--display': 'flex',
+										'--align-items': 'center',
+										'--gap': spacing.xs,
+										'--flex': 'none',
+										'--color': colors.textMuted,
+										'--font-size': typography.fontSize.sm,
+										'--white-space': 'nowrap',
+									})}
 								>
 									<Checkbox
 										checked={includeDeleted}
@@ -369,23 +369,23 @@ export function AccountMemoriesPage({
 										currentHref,
 									),
 							cells: {
-								subject: <span css={clampedCellCss}>{item.subject}</span>,
+								subject: <span {...css(clampedCellCss)}>{item.subject}</span>,
 								status: (
-									<span css={{ color: statusColor(item.status) }}>
+									<span {...css({ '--color': statusColor(item.status) })}>
 										{statusLabel(item.status)}
 									</span>
 								),
 								category: item.category ?? '—',
 								tags: <RecordChips items={item.tags} empty="—" />,
-								summary: <span css={clampedCellCss}>{item.summary}</span>,
+								summary: <span {...css(clampedCellCss)}>{item.summary}</span>,
 							},
 						}))}
 						record={
 							detailMemory ? (
-								<section css={recordBodyCss}>
-									<div css={{ display: 'grid', gap: spacing.xs }}>
-										<h2 css={cardTitleCss}>{detailMemory.subject}</h2>
-										<p css={descriptionCss}>{detailMemory.summary}</p>
+								<section {...css(recordBodyCss)}>
+									<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+										<h2 {...css(cardTitleCss)}>{detailMemory.subject}</h2>
+										<p {...css(descriptionCss)}>{detailMemory.summary}</p>
 									</div>
 
 									<MetadataGrid
@@ -394,9 +394,9 @@ export function AccountMemoriesPage({
 												label: 'Status',
 												value: (
 													<span
-														css={{
-															color: statusColor(detailMemory.status),
-														}}
+														{...css({
+															'--color': statusColor(detailMemory.status),
+														})}
 													>
 														{statusLabel(detailMemory.status)}
 													</span>
@@ -444,36 +444,40 @@ export function AccountMemoriesPage({
 										]}
 									/>
 
-									<div css={fieldCss}>
-										<span css={fieldLabelCss}>Details</span>
+									<div {...css(fieldCss)}>
+										<span {...css(fieldLabelCss)}>Details</span>
 										<p
-											css={{
-												margin: 0,
-												padding: spacing.sm,
-												borderRadius: radius.md,
-												border: `1px solid ${colors.border}`,
-												backgroundColor: colors.background,
-												color: colors.text,
-												whiteSpace: 'pre-wrap',
-												overflowWrap: 'anywhere',
-											}}
+											{...css({
+												'--margin': 0,
+												'--padding': spacing.sm,
+												'--border-radius': radius.md,
+												'--border': `1px solid ${colors.border}`,
+												'--background-color': colors.background,
+												'--color': colors.text,
+												'--white-space': 'pre-wrap',
+												'--overflow-wrap': 'anywhere',
+											})}
 										>
 											{detailMemory.details.trim() ? detailMemory.details : '—'}
 										</p>
 									</div>
 
-									<div css={fieldCss}>
-										<span css={fieldLabelCss}>Source URIs</span>
+									<div {...css(fieldCss)}>
+										<span {...css(fieldLabelCss)}>Source URIs</span>
 										{detailMemory.sourceUris.length === 0 ? (
-											<p css={{ margin: 0, color: colors.textMuted }}>—</p>
+											<p
+												{...css({ '--margin': 0, '--color': colors.textMuted })}
+											>
+												—
+											</p>
 										) : (
 											<ul
-												css={{
-													margin: 0,
-													paddingLeft: spacing.lg,
-													display: 'grid',
-													gap: spacing.xs,
-												}}
+												{...css({
+													'--margin': 0,
+													'--padding-left': spacing.lg,
+													'--display': 'grid',
+													'--gap': spacing.xs,
+												})}
 											>
 												{detailMemory.sourceUris.map((uri) => (
 													<li key={uri}>
@@ -481,10 +485,10 @@ export function AccountMemoriesPage({
 															href={uri}
 															target="_blank"
 															rel="noreferrer"
-															css={{
-																color: colors.primary,
-																overflowWrap: 'anywhere',
-															}}
+															{...css({
+																'--color': colors.primary,
+																'--overflow-wrap': 'anywhere',
+															})}
 														>
 															{uri}
 														</SiteLink>
@@ -495,18 +499,18 @@ export function AccountMemoriesPage({
 									</div>
 
 									{legacyReadOnly ? (
-										<p css={{ margin: 0, color: colors.textMuted }}>
+										<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 											Read-only legacy row. Manage personal memories on your
 											personal org.
 										</p>
 									) : (
 										<div
-											css={{
-												display: 'flex',
-												gap: spacing.sm,
-												flexWrap: 'wrap',
-												alignItems: 'center',
-											}}
+											{...css({
+												'--display': 'flex',
+												'--gap': spacing.sm,
+												'--flex-wrap': 'wrap',
+												'--align-items': 'center',
+											})}
 										>
 											<Button
 												type="button"
@@ -568,18 +572,18 @@ export function AccountMemoriesPage({
 									)}
 								</section>
 							) : showMemoryNotFound ? (
-								<div css={{ ...recordBodyCss, gap: spacing.sm }}>
+								<div {...css(recordBodyCss, { '--gap': spacing.sm })}>
 									<h2
-										css={{
-											margin: 0,
-											fontSize: typography.fontSize.lg,
-											fontWeight: typography.fontWeight.semibold,
-											color: colors.text,
-										}}
+										{...css({
+											'--margin': 0,
+											'--font-size': typography.fontSize.lg,
+											'--font-weight': typography.fontWeight.semibold,
+											'--color': colors.text,
+										})}
 									>
 										Memory not found
 									</h2>
-									<p css={{ margin: 0, color: colors.textMuted }}>
+									<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 										This memory does not exist for this account or is
 										unavailable.
 									</p>

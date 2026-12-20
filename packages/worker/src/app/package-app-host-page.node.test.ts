@@ -1,6 +1,14 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { html } from 'remix/html-template'
+import { layoutMaxWidths, pageGutter } from '#universal/styles/tokens.ts'
 import { renderKodyHostPage } from './package-app-host-page.ts'
+import { renderInternalServerErrorPage } from './internal-error-page.ts'
+
+// Both documents load with the Worker entry, even for requests that never
+// render the app. Reading the gutter must not initialize component styles.
+vi.mock('@tokenami/css', () => {
+	throw new Error('Standalone documents must only import layout tokens.')
+})
 
 async function renderPage(env: { APP_COMMIT_SHA?: string } = {}) {
 	const response = renderKodyHostPage({
@@ -51,4 +59,14 @@ test('the continue action escapes its URL and the page escapes the footnote', as
 		/<a\s+data-variant="primary"\s+href="https:\/\/kody\.example\/@kody\/packages\/demo\/open\?a=1&amp;b=&lt;2&gt;"\s+data-testid="package-app-continue"\s*>Continue to this app<\/a\s*>/,
 	)
 	expect(body).toContain('Allow cookies for this domain &lt;and&gt; try again.')
+})
+
+test('the internal error page renders with just the public sheet and layout tokens', async () => {
+	const response = renderInternalServerErrorPage()
+	const body = await response.text()
+	expect(response.status).toBe(500)
+	expect(body).toContain('href="/styles.css"')
+	expect(body).toContain(`max-width: ${layoutMaxWidths.narrow}`)
+	expect(body).toContain(pageGutter)
+	expect(body).not.toContain('/assets/')
 })

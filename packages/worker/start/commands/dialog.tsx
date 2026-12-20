@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Inline, stackCss } from '../components/layout.tsx'
 import { orgSlugFromPathname } from '#universal/org-pages.ts'
 import { type ReactNode, useCallback, useId, useRef, useState } from 'react'
@@ -511,7 +511,7 @@ export function CommandDialog({
 		<dialog
 			ref={dialogRef}
 			aria-label={scopeLabel ?? 'Search and commands'}
-			css={dialogCss}
+			{...css(dialogCss)}
 			onCancel={(event) => {
 				event.preventDefault()
 				back()
@@ -524,18 +524,18 @@ export function CommandDialog({
 					event.preventDefault()
 					void execute(confirmation ?? active, Boolean(confirmation))
 				}}
-				css={{ display: 'contents' }}
+				{...css({ '--display': 'contents' })}
 			>
 				{confirmation ? (
-					<div css={[{ padding: spacing.lg }, stackCss('md')]}>
+					<div {...css({ '--padding': spacing.lg }, stackCss('md'))}>
 						<h2
 							ref={confirmationHeadingRef}
 							tabIndex={-1}
-							css={{ fontSize: 18, margin: 0 }}
+							{...css({ '--font-size': '18px', '--margin': 0 })}
 						>
 							{confirmation.title}
 						</h2>
-						<p css={{ margin: 0 }}>{confirmation.confirm}</p>
+						<p {...css({ '--margin': 0 })}>{confirmation.confirm}</p>
 						<Inline gap="sm">
 							<Button
 								type="submit"
@@ -562,13 +562,13 @@ export function CommandDialog({
 				) : (
 					<>
 						<div
-							css={{
-								display: 'flex',
-								alignItems: 'center',
-								gap: spacing.md,
-								padding: `${spacing.md} ${spacing.lg}`,
-								borderBottom: `1px solid ${colors.border}`,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': spacing.md,
+								'--padding': `${spacing.md} ${spacing.lg}`,
+								'--border-bottom': `1px solid ${colors.border}`,
+							})}
 						>
 							{renderIcon('search', { size: '20px' })}
 							<Input
@@ -602,14 +602,14 @@ export function CommandDialog({
 							</Button>
 						</div>
 						<div
-							css={{
-								display: 'flex',
-								gap: spacing.sm,
-								padding: `${spacing.sm} ${spacing.md}`,
-								flexWrap: 'wrap',
-								alignItems: 'center',
-								borderBottom: `1px solid ${colors.border}`,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--gap': spacing.sm,
+								'--padding': `${spacing.sm} ${spacing.md}`,
+								'--flex-wrap': 'wrap',
+								'--align-items': 'center',
+								'--border-bottom': `1px solid ${colors.border}`,
+							})}
 						>
 							{actions ? (
 								<Button
@@ -633,7 +633,7 @@ export function CommandDialog({
 											setSearchHistory(historyRef.current)
 											resetSelection()
 										}}
-										css={compactSelectCss}
+										{...css(compactSelectCss)}
 									>
 										{session?.organizations?.map((org) => (
 											<option key={org.slug} value={org.slug}>
@@ -646,7 +646,7 @@ export function CommandDialog({
 										type="button"
 										variant="secondary"
 										size="xs"
-										css={pressedCss}
+										{...css(pressedCss)}
 										aria-pressed={favorites}
 										onClick={() => {
 											setFavorites((value) => !value)
@@ -659,7 +659,7 @@ export function CommandDialog({
 										type="button"
 										variant="secondary"
 										size="xs"
-										css={pressedCss}
+										{...css(pressedCss)}
 										aria-pressed={parsed.commandsOnly}
 										onClick={() =>
 											updateQuery(
@@ -676,7 +676,7 @@ export function CommandDialog({
 											type="button"
 											variant="secondary"
 											size="xs"
-											css={pressedCss}
+											{...css(pressedCss)}
 											aria-pressed={includeCommunity}
 											onClick={() => {
 												const next = !includeCommunity
@@ -692,11 +692,11 @@ export function CommandDialog({
 							)}
 							<span
 								role="status"
-								css={{
-									marginLeft: 'auto',
-									fontSize: 12,
-									color: colors.textMuted,
-								}}
+								{...css({
+									'--margin-left': 'auto',
+									'--font-size': '12px',
+									'--color': colors.textMuted,
+								})}
 							>
 								{loading
 									? 'Searching…'
@@ -708,12 +708,12 @@ export function CommandDialog({
 							id={`${id}-results`}
 							role="listbox"
 							aria-label={actions ? 'Actions' : 'Results'}
-							css={{
-								overflowY: 'auto',
-								maxHeight: 'min(440px, 52dvh)',
-								minHeight: 160,
-								padding: spacing.sm,
-							}}
+							{...css({
+								'--overflow-y': 'auto',
+								'--max-height': 'min(440px, 52dvh)',
+								'--min-height': '160px',
+								'--padding': spacing.sm,
+							})}
 						>
 							{renderResultGroups(
 								rows.map((command, i) => (
@@ -726,67 +726,72 @@ export function CommandDialog({
 										ref={
 											active?.id === command.id ? scrollIntoNearest : undefined
 										}
-										css={rowCss}
+										{...css(rowCss)}
 										onMouseMove={() => selectIndex(i)}
 										onClick={() => void execute(command)}
 									>
 										<span
-											css={{
-												display: 'grid',
-												placeItems: 'center',
-												width: 34,
-												height: 34,
-												border: `1px solid ${colors.border}`,
-												borderRadius: 8,
-												flexShrink: 0,
-											}}
+											{...css({
+												'--display': 'grid',
+												'--place-items': 'center',
+												'--width': '34px',
+												'--height': '34px',
+												'--border': `1px solid ${colors.border}`,
+												'--border-radius': '8px',
+												'--flex-shrink': 0,
+											})}
 										>
 											{renderIcon(command.icon, { size: '17px' })}
 										</span>
-										<span css={{ minWidth: 0, flex: 1 }}>
+										<span {...css({ '--min-width': '0', '--flex': 1 })}>
 											<span
-												css={{
-													display: 'block',
-													fontWeight: 550,
-													overflowWrap: 'anywhere',
-												}}
+												{...css({
+													'--display': 'block',
+													'--font-weight': 550,
+													'--overflow-wrap': 'anywhere',
+												})}
 											>
 												{command.title}
 												{history[command.id]?.pinned ? (
 													<span
 														aria-label="Favorite"
-														css={{
-															marginLeft: spacing.sm,
-															color: colors.primary,
-														}}
+														{...css({
+															'--margin-left': spacing.sm,
+															'--color': colors.primary,
+														})}
 													>
 														★
 													</span>
 												) : null}
 											</span>
 											<span
-												css={{
-													display: 'block',
-													overflow: 'hidden',
-													textOverflow: 'ellipsis',
-													whiteSpace: 'nowrap',
-													fontSize: 12,
-													color: colors.textMuted,
-												}}
+												{...css({
+													'--display': 'block',
+													'--overflow': 'hidden',
+													'--text-overflow': 'ellipsis',
+													'--white-space': 'nowrap',
+													'--font-size': '12px',
+													'--color': colors.textMuted,
+												})}
 											>
 												{command.subtitle ?? command.href ?? ''}
 											</span>
 										</span>
-										<span css={{ fontSize: 11, color: colors.textMuted }}>
+										<span
+											{...css({
+												'--font-size': '11px',
+												'--color': colors.textMuted,
+											})}
+										>
 											{command.kind}
 										</span>
 										{resultShortcutLabels[i] ? (
 											<kbd
-												css={{
-													fontSize: 11,
-													color: colors.textMuted,
-													minWidth: 24,
-												}}
+												{...css({
+													'--font-size': '11px',
+													'--color': colors.textMuted,
+													'--min-width': '24px',
+												})}
 											>
 												{resultShortcutLabels[i]}
 											</kbd>
@@ -796,7 +801,12 @@ export function CommandDialog({
 								actions ? rows.length : workspaceResults.length,
 							)}
 							{rows.length === 0 ? (
-								<p css={{ padding: spacing.lg, color: colors.textMuted }}>
+								<p
+									{...css({
+										'--padding': spacing.lg,
+										'--color': colors.textMuted,
+									})}
+								>
 									{favorites
 										? 'No matching favorites. Select a result and use Favorite to save it.'
 										: loading
@@ -807,8 +817,8 @@ export function CommandDialog({
 								</p>
 							) : null}
 						</div>
-						<div css={footerCss}>
-							<span css={keyboardOnlyCss}>
+						<div {...css(footerCss)}>
+							<span {...css(keyboardOnlyCss)}>
 								<Button
 									type="button"
 									variant="secondary"
@@ -818,7 +828,7 @@ export function CommandDialog({
 									Keyboard shortcuts
 								</Button>
 							</span>
-							<span css={{ marginLeft: 'auto' }}>
+							<span {...css({ '--margin-left': 'auto' })}>
 								{[shortcutLabel('menu.previous'), shortcutLabel('menu.next')]
 									.filter(Boolean)
 									.join(' ')}
@@ -853,7 +863,7 @@ export function CommandDialog({
 				{error ? (
 					<p
 						role="alert"
-						css={{ padding: `0 ${spacing.lg}`, color: colors.text }}
+						{...css({ '--padding': `0 ${spacing.lg}`, '--color': colors.text })}
 					>
 						{error}
 					</p>
@@ -861,7 +871,10 @@ export function CommandDialog({
 				{failures.length ? (
 					<div
 						role="status"
-						css={{ padding: `${spacing.sm} ${spacing.lg}`, fontSize: 12 }}
+						{...css({
+							'--padding': `${spacing.sm} ${spacing.lg}`,
+							'--font-size': '12px',
+						})}
 					>
 						Could not search {failures.join(', ')}.{' '}
 						<Button
@@ -891,13 +904,13 @@ function renderResultGroups(options: Array<ReactNode>, workspaceCount: number) {
 			<div role="group" aria-label="Community">
 				<div
 					aria-hidden="true"
-					css={{
-						padding: `${spacing.sm} ${spacing.md}`,
-						borderTop: `1px solid ${colors.border}`,
-						color: colors.textMuted,
-						fontSize: 12,
-						fontWeight: 600,
-					}}
+					{...css({
+						'--padding': `${spacing.sm} ${spacing.md}`,
+						'--border-top': `1px solid ${colors.border}`,
+						'--color': colors.textMuted,
+						'--font-size': '12px',
+						'--font-weight': 600,
+					})}
 				>
 					Community
 				</div>
@@ -913,6 +926,6 @@ function scrollIntoNearest(node: HTMLElement | null) {
 
 /** Hidden on touch-only devices, where there is no keyboard to use. */
 const keyboardOnlyCss = {
-	display: 'contents',
-	'@media (hover: none) and (pointer: coarse)': { display: 'none' },
+	'--display': 'contents',
+	'--phone-touch_display': 'none',
 } as const

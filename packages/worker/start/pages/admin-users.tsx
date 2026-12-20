@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { useActorRef } from '@xstate/react'
@@ -588,7 +588,7 @@ export function AdminUsersPage(props: {
 					href: isMutating ? undefined : buildUserDetailHref(user.stableUserId),
 					cells: {
 						username: user.username,
-						email: <span css={clampedCellCss}>{user.email}</span>,
+						email: <span {...css(clampedCellCss)}>{user.email}</span>,
 						roles: <RecordChips items={user.roles} empty="No roles" />,
 					},
 				}))}
@@ -600,7 +600,7 @@ export function AdminUsersPage(props: {
 								disabled={isLoadingMore}
 								onClick={() => void loadMoreUsers()}
 								variant="secondary"
-								css={{ width: '100%' }}
+								{...css({ '--width': '100%' })}
 							>
 								{isLoadingMore ? (
 									<LoadingIndicator inline label="Loading more…" />

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { useInviteHandoff } from '../use-invite-handoff.ts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -156,11 +156,11 @@ export function OrgTeamInviteLinks({
 	return (
 		<div
 			ref={observeSection}
-			css={sectionCss}
+			{...css(sectionCss)}
 			data-testid="org-team-invite-links"
 		>
-			<div css={headerCss}>
-				<span css={detailCss}>
+			<div {...css(headerCss)}>
+				<span className={detailClass}>
 					Invite link: whoever accepts joins this team, and the organization as
 					Member if they are not in it yet.
 				</span>
@@ -179,15 +179,19 @@ export function OrgTeamInviteLinks({
 				<p role="status">Existing invite links could not load.</p>
 			) : null}
 			{createdUrl ? (
-				<div css={createdCss} data-testid="org-team-invite-link-url">
-					<code css={codeCss}>{createdUrl}</code>
+				<div {...css(createdCss)} data-testid="org-team-invite-link-url">
+					<code {...css(codeCss)}>{createdUrl}</code>
 				</div>
 			) : null}
 			{teamLinks.length > 0 ? (
-				<ul css={listCss}>
+				<ul {...css(listCss)}>
 					{teamLinks.map((link) => (
-						<li key={link.id} css={rowCss} data-testid="org-team-invite-link">
-							<span css={detailCss}>
+						<li
+							key={link.id}
+							className={rowClass}
+							data-testid="org-team-invite-link"
+						>
+							<span className={detailClass}>
 								<DetailParts
 									parts={[
 										`${link.useCount}${link.maxUses != null ? ` / ${link.maxUses}` : ''} uses`,
@@ -213,51 +217,51 @@ export function OrgTeamInviteLinks({
 }
 
 const sectionCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	paddingTop: spacing.sm,
-	borderTop: `1px solid ${colors.border}`,
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--padding-top': spacing.sm,
+	'--border-top': `1px solid ${colors.border}`,
 }
 
 const headerCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: spacing.sm,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--gap': spacing.sm,
 }
 
-const detailCss = {
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-	minWidth: 0,
-}
+const [detailClass] = css.compose({
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text-muted)',
+	'--min-width': '0',
+})()
 
 const createdCss = {
-	padding: spacing.sm,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.background,
+	'--padding': spacing.sm,
+	'--border-radius': radius.card,
+	'--border': `1.5px solid ${colors.border}`,
+	'--background-color': colors.background,
 }
 
 const codeCss = {
-	fontSize: typography.fontSize.sm,
-	overflowWrap: 'anywhere' as const,
-	color: colors.text,
+	'--font-size': typography.fontSize.sm,
+	'--overflow-wrap': 'anywhere',
+	'--color': colors.text,
 }
 
 const listCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.xs,
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.xs,
 }
 
-const rowCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: spacing.sm,
-}
+const [rowClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_sm)',
+})()

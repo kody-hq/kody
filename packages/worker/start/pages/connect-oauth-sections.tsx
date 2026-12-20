@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
@@ -119,14 +119,20 @@ export function renderLiveAppReplaceWarning(input: {
 	const { connectionName, existingConnection, state } = input
 	return (
 		<section
-			css={{ ...insetCardCss, display: 'grid', gap: spacing.sm }}
+			{...css(insetCardCss, { '--display': 'grid', '--gap': spacing.sm })}
 			role="alert"
 			data-testid="connect-live-replace-warning"
 		>
-			<p css={{ margin: 0, color: colors.text, fontWeight: 600 }}>
+			<p
+				{...css({
+					'--margin': 0,
+					'--color': colors.text,
+					'--font-weight': 600,
+				})}
+			>
 				This replaces the OAuth app your {connectionName} connection uses.
 			</p>
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				{connectionName} is connected through the{' '}
 				<strong>{existingConnection.appName}</strong> app. Saving a different
 				client ID rewrites that app: the existing connection stops working until
@@ -135,12 +141,12 @@ export function renderLiveAppReplaceWarning(input: {
 			</p>
 			{state.mode === 'choose' ? (
 				<div
-					css={{
-						display: 'flex',
-						flexWrap: 'wrap',
-						gap: spacing.sm,
-						alignItems: 'center',
-					}}
+					{...css({
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.sm,
+						'--align-items': 'center',
+					})}
 				>
 					<Button
 						type="button"
@@ -174,7 +180,7 @@ export function renderLiveAppReplaceWarning(input: {
 				</div>
 			) : (
 				<form
-					css={{ display: 'grid', gap: spacing.sm }}
+					{...css({ '--display': 'grid', '--gap': spacing.sm })}
 					onSubmit={input.onSaveAsNew}
 					data-testid="connect-live-replace-new-form"
 				>
@@ -195,22 +201,22 @@ export function renderLiveAppReplaceWarning(input: {
 					{state.nameError ? (
 						<p
 							id="connect-new-name-error"
-							css={{ ...descriptionCss, color: colors.danger }}
+							{...css(descriptionCss, { '--color': colors.danger })}
 						>
 							{state.nameError}
 						</p>
 					) : (
-						<p css={descriptionCss}>
+						<p {...css(descriptionCss)}>
 							{connectionName} keeps its current app and tokens.
 						</p>
 					)}
 					<div
-						css={{
-							display: 'flex',
-							flexWrap: 'wrap',
-							gap: spacing.sm,
-							alignItems: 'center',
-						}}
+						{...css({
+							'--display': 'flex',
+							'--flex-wrap': 'wrap',
+							'--gap': spacing.sm,
+							'--align-items': 'center',
+						})}
 					>
 						<Button
 							type="submit"
@@ -266,22 +272,28 @@ export function renderReplaceConfirmation(input: {
 			? `the built-in ${input.existingConnection.appSlug} integration`
 			: 'your own OAuth app'
 	return (
-		<div css={insetCardCss}>
-			<p css={{ margin: 0, color: colors.text, fontWeight: 600 }}>
+		<div {...css(insetCardCss)}>
+			<p
+				{...css({
+					'--margin': 0,
+					'--color': colors.text,
+					'--font-weight': 600,
+				})}
+			>
 				You already have a {input.config.providerKey} connection using{' '}
 				{existingLabel}.
 			</p>
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				Continuing replaces its tokens and scopes. You can also keep it and
 				connect under a different name.
 			</p>
 			<div
-				css={{
-					display: 'flex',
-					flexWrap: 'wrap',
-					gap: spacing.sm,
-					alignItems: 'center',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--flex-wrap': 'wrap',
+					'--gap': spacing.sm,
+					'--align-items': 'center',
+				})}
 			>
 				<Button
 					type="button"
@@ -302,8 +314,10 @@ export function renderReplaceConfirmation(input: {
 
 export function renderCallbackPending() {
 	return (
-		<section css={cardCss} data-testid="connect-oauth-callback">
-			<p css={{ margin: 0, color: colors.text }}>Finishing the connection…</p>
+		<section {...css(cardCss)} data-testid="connect-oauth-callback">
+			<p {...css({ '--margin': 0, '--color': colors.text })}>
+				Finishing the connection…
+			</p>
 		</section>
 	)
 }
@@ -325,8 +339,8 @@ export function renderChooser(input: {
 			)
 		: input.chooserOptions
 	return (
-		<section css={cardCss} data-testid="connect-oauth-chooser">
-			<p css={{ margin: 0, color: colors.text }}>
+		<section {...css(cardCss)} data-testid="connect-oauth-chooser">
+			<p {...css({ '--margin': 0, '--color': colors.text })}>
 				{input.pinnedOnly
 					? 'Choose an organization app to connect your own account.'
 					: 'Pick a service to connect. Saved integrations start from a name alone.'}
@@ -348,30 +362,28 @@ export function renderChooser(input: {
 				visibleOptions.length > 0 ? (
 					<ul
 						data-testid="connect-oauth-chooser-list"
-						css={{
-							...listCss,
-							listStyle: 'none',
-							paddingLeft: 0,
-							margin: 0,
-							display: 'grid',
-							gap: spacing.sm,
-							maxHeight: connectOauthChooserListMaxHeight,
-							overflowY: 'auto',
-						}}
+						{...css(listCss, {
+							'--list-style': 'none',
+							'--padding-left': 0,
+							'--margin': 0,
+							'--display': 'grid',
+							'--gap': spacing.sm,
+							'--max-height': connectOauthChooserListMaxHeight,
+							'--overflow-y': 'auto',
+						})}
 					>
 						{visibleOptions.map((option) => (
 							<li key={option.id}>
 								<SiteLink
 									href={option.href}
-									css={{
-										...insetCardCss,
-										display: 'grid',
-										gridTemplateColumns: 'auto 1fr',
-										gap: spacing.sm,
-										alignItems: 'center',
-										textDecoration: 'none',
-										color: 'inherit',
-									}}
+									{...css(insetCardCss, {
+										'--display': 'grid',
+										'--grid-template-columns': 'auto 1fr',
+										'--gap': spacing.sm,
+										'--align-items': 'center',
+										'--text-decoration': 'none',
+										'--color': 'currentColor',
+									})}
 								>
 									<ProviderMark
 										providerKey={option.providerKey}
@@ -381,22 +393,24 @@ export function renderChooser(input: {
 										catalogLogoPath={option.catalogLogoPath}
 										size={connectOauthChooserOptionMarkSize}
 									/>
-									<span css={{ display: 'grid', gap: spacing.xs }}>
-										<strong css={{ color: colors.text }}>{option.label}</strong>
-										<span css={descriptionCss}>{option.detail}</span>
+									<span {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+										<strong {...css({ '--color': colors.text })}>
+											{option.label}
+										</strong>
+										<span {...css(descriptionCss)}>{option.detail}</span>
 									</span>
 								</SiteLink>
 							</li>
 						))}
 					</ul>
 				) : (
-					<p css={descriptionCss}>No services match that filter.</p>
+					<p {...css(descriptionCss)}>No services match that filter.</p>
 				)
 			) : (
-				<p css={descriptionCss}>No saved connections are ready yet.</p>
+				<p {...css(descriptionCss)}>No saved connections are ready yet.</p>
 			)}
 			{input.pinnedOnly ? null : (
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Need a service that is not listed?{' '}
 					<TextLink href={docHref('oauth')}>Bring your own OAuth app</TextLink>.
 				</p>
@@ -410,12 +424,12 @@ export function renderIncompleteConfig(
 	orgSlug: string | null | undefined,
 ) {
 	return (
-		<section css={cardCss} data-testid="connect-oauth-incomplete">
-			<p css={{ margin: 0, color: colors.text }}>
+		<section {...css(cardCss)} data-testid="connect-oauth-incomplete">
+			<p {...css({ '--margin': 0, '--color': colors.text })}>
 				Kody does not have enough OAuth configuration to connect {provider} from
 				this URL.
 			</p>
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				Copy this prompt for your agent so it can fill in the authorize and
 				token URLs and send you a complete link.
 			</p>
@@ -423,7 +437,7 @@ export function renderIncompleteConfig(
 				prompt={buildIncompleteConnectOauthPrompt({ provider, orgSlug })}
 				variant="primary"
 			/>
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				Or start from a known service on the{' '}
 				<TextLink href="/connect/oauth">connect page</TextLink>.
 			</p>
@@ -449,11 +463,15 @@ export function renderStatusCallout(input: {
 		return (
 			<div
 				role="alert"
-				css={getAccentCalloutCss({
-					accentColor: colors.error,
-				})}
+				{...css(
+					getAccentCalloutCss({
+						accentColor: colors.error,
+					}),
+				)}
 			>
-				<p css={{ margin: 0, color: colors.error }}>{input.statusMessage}</p>
+				<p {...css({ '--margin': 0, '--color': colors.error })}>
+					{input.statusMessage}
+				</p>
 				{input.includePrompt === false ? null : (
 					<ErrorAgentPromptButton
 						prompt={buildConnectOauthFailureAgentPrompt({
@@ -468,7 +486,7 @@ export function renderStatusCallout(input: {
 		)
 	}
 	if (input.currentStep === 'callback') {
-		return <p css={pageDescriptionCss}>{input.statusMessage}</p>
+		return <p {...css(pageDescriptionCss)}>{input.statusMessage}</p>
 	}
 	return null
 }
@@ -481,9 +499,14 @@ export function renderPinnedConnectNotice(input: {
 }) {
 	const appName = input.pinnedConnect.appLabel || input.pinnedConnect.appSlug
 	return (
-		<div role="note" css={getAccentCalloutCss({ accentColor: colors.primary })}>
-			<p css={{ margin: 0, fontWeight: 600 }}>Connect your own account</p>
-			<p css={{ margin: 0 }}>
+		<div
+			role="note"
+			{...css(getAccentCalloutCss({ accentColor: colors.primary }))}
+		>
+			<p {...css({ '--margin': 0, '--font-weight': 600 })}>
+				Connect your own account
+			</p>
+			<p {...css({ '--margin': 0 })}>
 				You are connecting your own account through the {appName} OAuth app of
 				the {input.pinnedConnect.orgSlug} org.{' '}
 				{input.pinnedConnect.connectionName ? (
@@ -539,15 +562,21 @@ export function PinnedConnectionActions({
 		}
 	}
 	return (
-		<section css={cardCss} data-testid="pinned-connection-actions">
+		<section {...css(cardCss)} data-testid="pinned-connection-actions">
 			<p>
 				Your account{accountLabel ? ` (${accountLabel})` : ''} is already
 				connected.
 			</p>
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				Use this credential as it is, or reconnect to sign in again.
 			</p>
-			<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
+			<div
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.sm,
+					'--flex-wrap': 'wrap',
+				})}
+			>
 				<Button
 					type="button"
 					variant="primary"
@@ -583,7 +612,7 @@ export function PinnedConnectionActions({
 				</Button>
 			</div>
 			{message ? (
-				<p role="status" css={descriptionCss}>
+				<p role="status" {...css(descriptionCss)}>
 					{message}
 				</p>
 			) : null}
@@ -594,8 +623,11 @@ export function PinnedConnectionActions({
 /** Why `mode=personal` cannot connect on this page. */
 export function renderPinnedConnectError(message: string) {
 	return (
-		<div role="alert" css={getAccentCalloutCss({ accentColor: colors.error })}>
-			<p css={{ margin: 0, color: colors.error }}>{message}</p>
+		<div
+			role="alert"
+			{...css(getAccentCalloutCss({ accentColor: colors.error }))}
+		>
+			<p {...css({ '--margin': 0, '--color': colors.error })}>{message}</p>
 		</div>
 	)
 }

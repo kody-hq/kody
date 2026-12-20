@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
@@ -22,6 +22,7 @@ import {
 } from './account-management-components.tsx'
 import {
 	colors,
+	layoutMaxWidths,
 	radius,
 	spacing,
 	typography,
@@ -30,7 +31,6 @@ import {
 	cardCss,
 	cardTitleCss,
 	descriptionCss,
-	layoutMaxWidths,
 } from '#universal/styles/style-primitives.ts'
 import { Input } from '../components/input.tsx'
 
@@ -275,15 +275,15 @@ export function AccountTwoFactorPage({
 			) : null}
 
 			{enabled ? (
-				<section css={cardCss}>
-					<h2 css={cardTitleCss}>Two-factor authentication is enabled</h2>
-					<p css={descriptionCss}>
+				<section {...css(cardCss)}>
+					<h2 {...css(cardTitleCss)}>Two-factor authentication is enabled</h2>
+					<p {...css(descriptionCss)}>
 						Signing in requires your password and a one-time code from your
 						authenticator app. To disable it, confirm a current code below.
 					</p>
 					<form
 						method="post"
-						css={{ display: 'grid', gap: spacing.md }}
+						{...css({ '--display': 'grid', '--gap': spacing.md })}
 						onSubmit={handleDisable}
 					>
 						<Field label="Verification code">
@@ -309,9 +309,9 @@ export function AccountTwoFactorPage({
 			) : null}
 
 			{!enabled && !setup ? (
-				<section css={cardCss}>
-					<h2 css={cardTitleCss}>Two-factor authentication is disabled</h2>
-					<p css={descriptionCss}>
+				<section {...css(cardCss)}>
+					<h2 {...css(cardTitleCss)}>Two-factor authentication is disabled</h2>
+					<p {...css(descriptionCss)}>
 						Two-factor authentication adds an extra layer of security to your
 						account. You will need to enter a code from an authenticator app
 						like 1Password or Google Authenticator each time you sign in.
@@ -330,9 +330,9 @@ export function AccountTwoFactorPage({
 			) : null}
 
 			{!enabled && setup ? (
-				<section css={cardCss}>
-					<h2 css={cardTitleCss}>Scan this QR code</h2>
-					<p css={descriptionCss}>
+				<section {...css(cardCss)}>
+					<h2 {...css(cardTitleCss)}>Scan this QR code</h2>
+					<p {...css(descriptionCss)}>
 						Scan the QR code with your authenticator app, or enter the setup key
 						manually, then confirm with a generated code. Two-factor
 						authentication stays off until you confirm.
@@ -343,28 +343,28 @@ export function AccountTwoFactorPage({
 							alt="Two-factor authentication QR code"
 							width={240}
 							height={240}
-							css={{
-								borderRadius: radius.md,
-								border: `1px solid ${colors.border}`,
-								backgroundColor: '#fff',
-							}}
+							{...css({
+								'--border-radius': radius.md,
+								'--border': `1px solid ${colors.border}`,
+								'--background-color': '#fff',
+							})}
 						/>
 					) : null}
-					<p css={{ color: colors.textMuted, margin: 0 }}>
+					<p {...css({ '--color': colors.textMuted, '--margin': 0 })}>
 						Setup key:{' '}
 						<code
 							data-testid="totp-secret"
-							css={{
-								fontSize: typography.fontSize.sm,
-								overflowWrap: 'anywhere',
-							}}
+							{...css({
+								'--font-size': typography.fontSize.sm,
+								'--overflow-wrap': 'anywhere',
+							})}
 						>
 							{setup.secret}
 						</code>
 					</p>
 					<form
 						method="post"
-						css={{ display: 'grid', gap: spacing.md }}
+						{...css({ '--display': 'grid', '--gap': spacing.md })}
 						onSubmit={handleConfirmSetup}
 					>
 						<Field label="Verification code">
@@ -380,7 +380,7 @@ export function AccountTwoFactorPage({
 								onInput={updateConfirmCode}
 							/>
 						</Field>
-						<div css={{ display: 'flex', gap: spacing.sm }}>
+						<div {...css({ '--display': 'flex', '--gap': spacing.sm })}>
 							<Button type="submit" disabled={isBusy} variant="primary">
 								{isBusy ? 'Working...' : 'Confirm'}
 							</Button>
@@ -397,7 +397,7 @@ export function AccountTwoFactorPage({
 				</section>
 			) : null}
 
-			<p css={{ margin: 0 }}>
+			<p {...css({ '--margin': 0 })}>
 				<TextLink href="/account">Back to account</TextLink>
 			</p>
 		</AccountManagementShell>

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import type {
 	useRecordTableModel,
 	RecordTableOptions,
@@ -51,7 +51,13 @@ export function RecordTableDataControls({
 		.map(([id]) => id)
 	const selected = model.getSelectedRowModel().rows.map((row) => row.original)
 	return (
-		<div css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}>
+		<div
+			{...css({
+				'--display': 'flex',
+				'--gap': spacing.sm,
+				'--align-items': 'center',
+			})}
+		>
 			{options.selection && selectedIds.length ? (
 				<>
 					<span>{selectedIds.length} selected</span>
@@ -67,10 +73,11 @@ export function RecordTableDataControls({
 							variant={iconOnly ? 'ghost' : 'secondary'}
 							size="xs"
 							iconOnly={iconOnly}
-							css={{
-								marginLeft: 'auto',
-								'@media (any-pointer: coarse)': { minHeight: 28, minWidth: 28 },
-							}}
+							{...css({
+								'--margin-left': 'auto',
+								'--touch_min-height': '28px',
+								'--touch_min-width': '28px',
+							})}
 						/>
 					}
 				>
@@ -94,7 +101,7 @@ export function RecordTableDataControls({
 				<MenuContent
 					align="end"
 					aria-label="Choose columns"
-					css={{ width: '13rem' }}
+					{...css({ '--width': '13rem' })}
 				>
 					{columns.map((column) => {
 						const modelColumn = model.getColumn(column.key)!
@@ -121,18 +128,18 @@ export function RecordTablePagination({ model }: { model: Model }) {
 	const total = model.getRowCount()
 	return (
 		<div
-			css={{
-				display: 'flex',
-				flexWrap: 'wrap',
-				alignItems: 'center',
-				justifyContent: 'flex-end',
-				gap: spacing.sm,
-				padding: `${spacing.sm} ${spacing.sm}`,
-				fontSize: '0.75rem',
-				borderTop: `1px solid ${colors.border}`,
-			}}
+			{...css({
+				'--display': 'flex',
+				'--flex-wrap': 'wrap',
+				'--align-items': 'center',
+				'--justify-content': 'flex-end',
+				'--gap': spacing.sm,
+				'--padding': `${spacing.sm} ${spacing.sm}`,
+				'--font-size': '0.75rem',
+				'--border-top': `1px solid ${colors.border}`,
+			})}
 		>
-			<span css={{ marginRight: 'auto' }}>
+			<span {...css({ '--margin-right': 'auto' })}>
 				{total ? pageIndex * pageSize + 1 : 0}–
 				{Math.min(
 					pageIndex * pageSize + model.getRowModel().rows.length,

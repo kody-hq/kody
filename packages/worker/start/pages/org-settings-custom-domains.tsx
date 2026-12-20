@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
@@ -7,7 +7,7 @@ import {
 	syncOrganizationDomain,
 	deleteOrganizationDomain,
 } from '#start/server/org-settings-mutations'
-import type { CSSObject } from '@emotion/react'
+
 import { useCallback, useState } from 'react'
 import { orgDomainMutationOptions } from './org-domain-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
@@ -28,7 +28,7 @@ import {
 	CustomDomainRecords,
 	CustomDomainStatusBadge,
 } from '../components/custom-domain-status.tsx'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { Input, Select } from '../components/input.tsx'
 
 export function OrgSettingsCustomDomains({
@@ -91,7 +91,7 @@ export function OrgSettingsCustomDomains({
 	}
 	return (
 		<AccountManagementPanel title="Custom domains">
-			<p css={fieldDescriptionCss}>
+			<p {...css(fieldDescriptionCss)}>
 				Add a hostname you own (not under Kody&apos;s own domains), then publish
 				the DNS records shown for it at your DNS provider, set to DNS only. Kody
 				checks pending domains every few minutes and emails org owners when one
@@ -101,23 +101,25 @@ export function OrgSettingsCustomDomains({
 				</TextLink>
 			</p>
 			{domains.hostnames.length ? (
-				<ul data-testid="org-custom-hostnames" css={hostnameListCss}>
+				<ul data-testid="org-custom-hostnames" {...css(hostnameListCss)}>
 					{domains.hostnames.map((row) => {
 						const active = row.status.state === 'active'
 						return (
-							<li key={row.id} css={hostnameRowCss}>
-								<div css={hostnameMetaCss}>
-									<div css={hostnameHeadCss}>
-										<strong css={handleValueCss}>{row.hostname}</strong>
+							<li key={row.id} className={hostnameRowClass}>
+								<div className={hostnameMetaClass}>
+									<div className={hostnameHeadClass}>
+										<strong className={handleValueClass}>{row.hostname}</strong>
 										<CustomDomainStatusBadge status={row.status} />
 									</div>
-									<span css={identityDetailCss}>
+									<span className={identityDetailClass}>
 										{row.bindingKind === 'app'
 											? 'One app at /'
 											: 'Private apps at /packages/…'}
 									</span>
 									{row.status.reason ? (
-										<span css={identityDetailCss}>{row.status.reason}</span>
+										<span className={identityDetailClass}>
+											{row.status.reason}
+										</span>
 									) : null}
 									{active ? null : (
 										<div
@@ -127,7 +129,7 @@ export function OrgSettingsCustomDomains({
 										</div>
 									)}
 								</div>
-								<div css={hostnameActionsCss}>
+								<div className={hostnameActionsClass}>
 									<Button
 										type="button"
 										variant="secondary"
@@ -172,10 +174,13 @@ export function OrgSettingsCustomDomains({
 					})}
 				</ul>
 			) : (
-				<p css={mutedCopyCss}>No custom domains yet.</p>
+				<p {...css(mutedCopyCss)}>No custom domains yet.</p>
 			)}
 			{!domains.canAdd ? (
-				<p data-testid="org-custom-domains-paid-only" css={fieldDescriptionCss}>
+				<p
+					data-testid="org-custom-domains-paid-only"
+					{...css(fieldDescriptionCss)}
+				>
 					Custom domains need a paid plan.{' '}
 					<TextLink reloadDocument href={orgBillingPath(slug)}>
 						See plans
@@ -184,7 +189,7 @@ export function OrgSettingsCustomDomains({
 			) : null}
 			{domains.canAdd ? (
 				<form
-					css={formCss}
+					{...css(formCss)}
 					onSubmit={(event) => {
 						event.preventDefault()
 						if (isPending) return
@@ -248,7 +253,7 @@ export function OrgSettingsCustomDomains({
 							<option value="http">HTTP</option>
 						</Select>
 					</Field>
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						<Button type="submit" variant="primary" disabled={isPending}>
 							{add.isPending ? 'Adding…' : 'Add domain'}
 						</Button>
@@ -266,61 +271,56 @@ export function OrgSettingsCustomDomains({
 	)
 }
 
-const mutedCopyCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
+const mutedCopyCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.textMuted,
 }
 
-const formCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.lg,
+const formCss: TokenamiProperties = { '--display': 'grid', '--gap': spacing.lg }
+
+const [handleValueClass] = css.compose({
+	'--margin': 0,
+	'--font-family': 'var(--font_mono)',
+	'--color': 'var(--color_text)',
+})()
+
+const [identityDetailClass] = css.compose({
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text-muted)',
+})()
+
+const hostnameListCss: TokenamiProperties = {
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.md,
 }
 
-const handleValueCss: CSSObject = {
-	margin: 0,
-	fontFamily: typography.fontFamilyMono,
-	color: colors.text,
-}
+const [hostnameRowClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--padding-bottom': 'var(--space_md)',
+	'--border-bottom': '1px solid var(--color_border)',
+	'--last-child_border-bottom': 'none',
+	'--last-child_padding-bottom': 0,
+})()
 
-const identityDetailCss: CSSObject = {
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-}
+const [hostnameMetaClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+})()
 
-const hostnameListCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.md,
-}
+const [hostnameActionsClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_sm)',
+})()
 
-const hostnameRowCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.sm,
-	paddingBottom: spacing.md,
-	borderBottom: `1px solid ${colors.border}`,
-	'&:last-child': {
-		borderBottom: 'none',
-		paddingBottom: 0,
-	},
-}
-
-const hostnameMetaCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-}
-
-const hostnameActionsCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-}
-
-const hostnameHeadCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	gap: spacing.sm,
-}
+const [hostnameHeadClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+})()

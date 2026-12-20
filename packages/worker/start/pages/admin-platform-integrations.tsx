@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -21,7 +21,7 @@ import type {
 	AdminPlatformIntegrationsLoaderData,
 } from '#universal/loader-data.ts'
 import { colors, typography } from '#universal/styles/tokens.ts'
-import { css } from '@emotion/react'
+
 import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import { useRouter } from '@tanstack/react-router'
 import {
@@ -48,7 +48,7 @@ import {
 	recordCellClamp,
 	recordStampCss,
 } from './record-table.tsx'
-const clampedCellCss = css(recordCellClamp(28))
+const clampedCellCss = recordCellClamp(28)
 export function AdminPlatformIntegrationsPage(props: {
 	payload: AdminPlatformIntegrationsLoaderData
 	currentHref: string
@@ -490,16 +490,18 @@ export function AdminPlatformIntegrationsPage(props: {
 						cells: {
 							slug: (
 								<code
-									css={{
-										fontSize: typography.fontSize.sm,
-										...recordCellClamp(24),
-									}}
+									{...css(
+										{ '--font-size': typography.fontSize.sm },
+										recordCellClamp(24),
+									)}
 								>
 									{app.slug}
 								</code>
 							),
-							provider: <span css={clampedCellCss}>{app.provider || '—'}</span>,
-							label: <span css={clampedCellCss}>{app.label || '—'}</span>,
+							provider: (
+								<span {...css(clampedCellCss)}>{app.provider || '—'}</span>
+							),
+							label: <span {...css(clampedCellCss)}>{app.label || '—'}</span>,
 							enabled: (
 								<RecordDot
 									active={app.enabled}
@@ -515,7 +517,7 @@ export function AdminPlatformIntegrationsPage(props: {
 							),
 							connections: String(app.connectionCount),
 							updated: (
-								<span css={recordStampCss}>
+								<span {...css(recordStampCss)}>
 									{formatTimestampDate(app.updatedAt)}
 								</span>
 							),
@@ -545,7 +547,7 @@ export function AdminPlatformIntegrationsPage(props: {
 								}}
 							/>
 						) : showNotFound ? (
-							<p css={{ margin: 0, color: colors.textMuted }}>
+							<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 								Platform integration not found.
 							</p>
 						) : null

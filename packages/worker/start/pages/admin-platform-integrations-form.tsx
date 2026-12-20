@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { publicAsset } from '../public-assets.ts'
@@ -9,15 +9,15 @@ import {
 	type ActionState,
 } from '#client/routes/admin-platform-integrations-shared.ts'
 import type { AdminPlatformIntegrationApp } from '#universal/loader-data.ts'
+import { fieldControlCss } from '../components/field-control-styles.ts'
 import {
 	cardTitleCss,
 	descriptionCss,
 	fieldCss,
 	fieldLabelCss,
 	getLogoWellCss,
-	getFieldControlCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors, mq, spacing } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import type { ChangeEvent, FormEvent } from 'react'
 import { recordBodyCss } from './record-table.tsx'
 import { Input, Select, Textarea } from '../components/input.tsx'
@@ -54,27 +54,33 @@ export function IntegrationForm(input: {
 			method="post"
 			noValidate
 			onSubmit={input.onSubmit}
-			css={recordBodyCss}
+			{...css(recordBodyCss)}
 		>
 			<div
-				css={{
-					display: 'flex',
-					justifyContent: 'space-between',
-					gap: spacing.md,
-					flexWrap: 'wrap',
-					alignItems: 'flex-start',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--justify-content': 'space-between',
+					'--gap': spacing.md,
+					'--flex-wrap': 'wrap',
+					'--align-items': 'flex-start',
+				})}
 			>
-				<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
-					<h2 css={cardTitleCss}>
+				<div
+					{...css({
+						'--display': 'grid',
+						'--gap': spacing.xs,
+						'--min-width': '0',
+					})}
+				>
+					<h2 {...css(cardTitleCss)}>
 						{isEditing ? 'Edit integration' : 'Create integration'}
 					</h2>
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						Save creates or updates a platform OAuth app. Omitted write-only
 						fields retain stored values.
 					</p>
 					{isEditing && editingApp ? (
-						<p css={descriptionCss}>
+						<p {...css(descriptionCss)}>
 							{editingApp.visibility === 'published'
 								? editingApp.enabled
 									? 'Published: offered on onboarding, account integrations, and the connect chooser.'
@@ -85,11 +91,11 @@ export function IntegrationForm(input: {
 				</div>
 				{isEditing && editingApp ? (
 					<div
-						css={{
-							display: 'flex',
-							flexWrap: 'wrap',
-							gap: spacing.sm,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--flex-wrap': 'wrap',
+							'--gap': spacing.sm,
+						})}
 					>
 						<Button
 							type="button"
@@ -132,16 +138,14 @@ export function IntegrationForm(input: {
 				) : null}
 			</div>
 
-			<div css={{ display: 'grid', gap: spacing.md }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 				<div
-					css={{
-						display: 'grid',
-						gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-						gap: spacing.md,
-						[mq.mobile]: {
-							gridTemplateColumns: 'minmax(0, 1fr)',
-						},
-					}}
+					{...css({
+						'--display': 'grid',
+						'--grid-template-columns': 'repeat(2, minmax(0, 1fr))',
+						'--gap': spacing.md,
+						'--mobile_grid-template-columns': 'minmax(0, 1fr)',
+					})}
 				>
 					<Field
 						label={
@@ -323,8 +327,8 @@ export function IntegrationForm(input: {
 						)}
 					/>
 				</Field>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Logo</span>
+				<label {...css(fieldCss)}>
+					<span {...css(fieldLabelCss)}>Logo</span>
 					<input
 						data-field-ring
 						name="logo"
@@ -332,40 +336,39 @@ export function IntegrationForm(input: {
 						accept="image/svg+xml,image/png,image/jpeg,image/webp"
 						disabled={actionState !== 'idle'}
 						onChange={input.onLogoFileChange}
-						css={getFieldControlCss()}
+						{...css(fieldControlCss)}
 					/>
 				</label>
 				{isEditing && editingApp?.logoPath ? (
 					<div
-						css={{
-							display: 'flex',
-							alignItems: 'center',
-							gap: spacing.md,
-							flexWrap: 'wrap',
-						}}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': spacing.md,
+							'--flex-wrap': 'wrap',
+						})}
 					>
-						<span css={getLogoWellCss({ size: '2.5rem', radius: '10px' })}>
+						<span {...css(getLogoWellCss({ size: '2.5rem', radius: '10px' }))}>
 							<img
 								src={publicAsset(editingApp.logoPath)}
 								alt=""
 								width={32}
 								height={32}
-								css={{
-									display: 'block',
-									width: '1.75rem',
-									height: '1.75rem',
-									objectFit: 'contain',
-								}}
+								{...css({
+									'--display': 'block',
+									'--width': '1.75rem',
+									'--height': '1.75rem',
+									'--object-fit': 'contain',
+								})}
 							/>
 						</span>
 						<label
-							css={{
-								...fieldCss,
-								display: 'flex',
-								flexDirection: 'row',
-								alignItems: 'center',
-								gap: spacing.sm,
-							}}
+							{...css(fieldCss, {
+								'--display': 'flex',
+								'--flex-direction': 'row',
+								'--align-items': 'center',
+								'--gap': spacing.sm,
+							})}
 						>
 							<Checkbox
 								name="removeLogo"
@@ -376,44 +379,43 @@ export function IntegrationForm(input: {
 									if (!(checkbox instanceof HTMLInputElement)) return
 									input.onRemoveLogoChange(checkbox.checked)
 								}}
-								css={{
-									width: '1.25rem',
-									height: '1.25rem',
-									accentColor: colors.primary,
-								}}
+								{...css({
+									'--width': '1.25rem',
+									'--height': '1.25rem',
+									'--accent-color': colors.primary,
+								})}
 							/>
-							<span css={fieldLabelCss}>Remove logo</span>
+							<span {...css(fieldLabelCss)}>Remove logo</span>
 						</label>
 					</div>
 				) : null}
 				<label
-					css={{
-						...fieldCss,
-						display: 'flex',
-						flexDirection: 'row',
-						alignItems: 'center',
-						gap: spacing.sm,
-					}}
+					{...css(fieldCss, {
+						'--display': 'flex',
+						'--flex-direction': 'row',
+						'--align-items': 'center',
+						'--gap': spacing.sm,
+					})}
 				>
 					<Checkbox
 						name="enabled"
 						defaultChecked={editingApp?.enabled ?? true}
 						disabled={actionState !== 'idle'}
-						css={{
-							width: '1.25rem',
-							height: '1.25rem',
-							accentColor: colors.primary,
-						}}
+						{...css({
+							'--width': '1.25rem',
+							'--height': '1.25rem',
+							'--accent-color': colors.primary,
+						})}
 					/>
-					<span css={fieldLabelCss}>Enabled</span>
+					<span {...css(fieldLabelCss)}>Enabled</span>
 				</label>
 				<div
-					css={{
-						display: 'flex',
-						flexWrap: 'wrap',
-						gap: spacing.sm,
-						alignItems: 'center',
-					}}
+					{...css({
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.sm,
+						'--align-items': 'center',
+					})}
 				>
 					<Button
 						type="submit"

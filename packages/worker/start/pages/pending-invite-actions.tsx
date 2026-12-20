@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouteContext } from '@tanstack/react-router'
@@ -83,12 +83,12 @@ export function renderPendingInviteActions(
 	const busy = actions.busyKey === `${invite.source}:${invite.id}`
 	return (
 		<span
-			css={{
-				display: 'flex',
-				flexWrap: 'wrap',
-				gap: spacing.sm,
-				flexShrink: 0,
-			}}
+			{...css({
+				'--display': 'flex',
+				'--flex-wrap': 'wrap',
+				'--gap': spacing.sm,
+				'--flex-shrink': 0,
+			})}
 		>
 			<Button
 				type="button"

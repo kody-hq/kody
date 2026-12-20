@@ -28,7 +28,6 @@ import {
 	onboardingDesktopFeaturedAgentIds,
 	onboardingMobileFeaturedAgentIds,
 	onboardingMoreAgentIdsFor,
-	onboardingMobileAgentMq,
 	onboardingViewportCss,
 	pickOnboardingAgentChooser,
 } from './onboarding-mcp-clients.ts'
@@ -55,12 +54,12 @@ test('onboarding MCP client builders emit the structured configs each host expec
 		'/onboarding',
 	)
 	expect(onboardingViewportCss('desktop-only', 'list-item')).toEqual({
-		display: 'list-item',
-		[onboardingMobileAgentMq]: { display: 'none' },
+		'--display': 'list-item',
+		'--phone_display': 'none',
 	})
 	expect(onboardingViewportCss('mobile-only', 'list-item')).toEqual({
-		display: 'none',
-		[onboardingMobileAgentMq]: { display: 'list-item' },
+		'--display': 'none',
+		'--phone_display': 'list-item',
 	})
 
 	expect(isDefaultKodyMcpUrl(`${mcpServerUrl}/`)).toBe(true)

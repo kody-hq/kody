@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from './button.tsx'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import { useCallback, useRef } from 'react'
@@ -8,7 +8,7 @@ import {
 	type ClipboardFeedbackState,
 	type CopyState,
 } from '#client/routes/clipboard-feedback-state.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { writeClipboardText } from '#client/clipboard.ts'
 import { renderHighlightedCode } from './syntax-highlight.tsx'
 import {
@@ -17,7 +17,7 @@ import {
 } from '#universal/highlighted-code.ts'
 import { renderIcon, type IconName } from './icon.tsx'
 import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
-import { colors, spacing } from '#universal/styles/tokens.ts'
+import { colors } from '#universal/styles/tokens.ts'
 export type CopyCodeBlockProps = {
 	code: string
 	lang?: string | null
@@ -34,7 +34,7 @@ export type CopyCodeBlockProps = {
 export function CopyCodeBlock(props: CopyCodeBlockProps) {
 	const showCopy = props.copy !== false
 	return (
-		<div data-copy-code={showCopy ? '' : undefined} css={wrapperCss}>
+		<div data-copy-code={showCopy ? '' : undefined} className={wrapperClass}>
 			{renderHighlightedCode(
 				props.highlighted ?? plainHighlightedCode(props.code, props.lang),
 			)}
@@ -106,12 +106,12 @@ function CopyCodeAction(props: { code: string }) {
 				type="button"
 				data-copy-state={copyState}
 				aria-label="Copy code to clipboard"
-				css={copyButtonCss}
+				{...css(copyButtonCss)}
 				onClick={() => void copy()}
 			>
 				{renderIcon(copyButtonIcon(copyState), { size: '1rem' })}
 			</Button>
-			<span role="status" css={visuallyHiddenCss}>
+			<span role="status" {...css(visuallyHiddenCss)}>
 				{copyStatusText(copyState)}
 			</span>
 		</>
@@ -148,37 +148,31 @@ function copyStatusText(state: CopyState) {
 	}
 }
 
-const wrapperCss = {
-	position: 'relative' as const,
-	minWidth: 0,
-	maxWidth: '100%',
-	'& pre': {
-		margin: 0,
-		padding: `${spacing.sm} ${spacing.md}`,
-		overflowX: 'auto' as const,
-		maxWidth: '100%',
-	},
+const [wrapperClass] = css.compose({
+	'--position': 'relative',
+	'--min-width': '0',
+	'--max-width': '100%',
+	'--{&_pre}_margin': 0,
+	'--{&_pre}_padding': 'var(--space_sm) var(--space_md)',
+	'--{&_pre}_overflow-x': 'auto',
+	'--{&_pre}_max-width': '100%',
 	// The icon sits in the corner of the card. Scroll the snippet in a box
 	// that stops before that column so a long line never runs underneath it.
-	'&[data-copy-code] pre': {
-		paddingInlineEnd: spacing.sm,
-		overflowX: 'hidden' as const,
-	},
-	'&[data-copy-code] pre code': {
-		display: 'block',
-		minWidth: 0,
-		overflowX: 'auto' as const,
-		marginInlineEnd: spacing.xl,
-	},
-} satisfies CSSObject
+	'--{&[data-copy-code]_pre}_padding-inline-end': 'var(--space_sm)',
+	'--{&[data-copy-code]_pre}_overflow-x': 'hidden',
+	'--{&[data-copy-code]_pre_code}_display': 'block',
+	'--{&[data-copy-code]_pre_code}_min-width': '0',
+	'--{&[data-copy-code]_pre_code}_overflow-x': 'auto',
+	'--{&[data-copy-code]_pre_code}_margin-inline-end': 'var(--space_xl)',
+})()
 
 // Always visible (quiet at rest): hover-reveal would hide the affordance on
 // touch devices, and guide snippets exist to be copied.
 const copyButtonCss = {
-	position: 'absolute' as const,
-	zIndex: 1,
-	top: '0.45rem',
-	right: '0.45rem',
-	'&[data-copy-state="copied"]': { color: colors.primaryText },
-	'&[data-copy-state="error"]': { color: colors.danger },
-} satisfies CSSObject
+	'--position': 'absolute',
+	'--z-index': 1,
+	'--top': '0.45rem',
+	'--right': '0.45rem',
+	'--{&[data-copy-state="copied"]}_color': colors.primaryText,
+	'--{&[data-copy-state="error"]}_color': colors.danger,
+} satisfies TokenamiProperties

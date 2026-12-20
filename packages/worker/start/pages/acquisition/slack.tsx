@@ -1,11 +1,12 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
+import * as styles from './slack-styles.ts'
 import { Button } from '../../components/button.tsx'
 import { useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
 import { slack } from '#universal/acquisition/slack.ts'
 import { acquisitionPageMeta } from '#universal/acquisition/metadata.ts'
-import { colors, typography, spacing } from '#universal/styles/tokens.ts'
+
 const releases = [
 	{
 		repo: 'acme/web',
@@ -26,42 +27,72 @@ const releases = [
 		id: 'release_106',
 	},
 ]
+
 export function SlackPage() {
 	const [selected, setSelected] = useState([true, true, false])
 	const [repeated, setRepeated] = useState(false)
 	const included = releases.filter((_, index) => selected[index])
 	return (
-		<article css={pageCss}>
-			<header className="hero">
-				<h1>{slack.title}</h1>
-				<div className="hero-copy">
-					<p>
+		<article className={styles.page}>
+			<header
+				{...css({
+					'--display': 'grid',
+					'--gap': 'var(--space_xl)',
+					'--padding-bottom': 'var(--space_2xl)',
+				})}
+			>
+				<h1 className={styles.title}>{slack.title}</h1>
+				<div className={styles.heroCopy}>
+					<p className={styles.heroText}>
 						Put the update together once, then let your saved workflow handle
 						the next one. Include the source links and keep track of what’s
 						already been posted.
 					</p>
-					<Button href="#try-it" variant="primary" size="lg">
+					<Button
+						{...css({ '--flex-shrink': 0 })}
+						href="#try-it"
+						variant="primary"
+						size="lg"
+					>
 						Build your Slack workflow
 					</Button>
 				</div>
 			</header>
-			<section className="digest" aria-label="Example GitHub release digest">
-				<div className="demo-heading">
+			<section
+				className={styles.digest}
+				aria-label="Example GitHub release digest"
+			>
+				<div className={styles.demoHeading}>
 					<strong>Example release digest</strong>
 					<span>Sample data. Nothing is sent.</span>
 				</div>
-				<div className="digest-layout">
-					<div className="sources">
-						<h2>Choose the sources</h2>
-						<p>Include a repository in the channel preview.</p>
+				<div
+					{...css({
+						'--display': 'grid',
+						'--grid-template-columns': '300px minmax(0, 1fr)',
+						'--max-760_grid-template-columns': '1fr',
+						'--max-760_gap': 'var(--space_xl)',
+					})}
+				>
+					<div className={styles.sources}>
+						<h2 className={styles.sourceHeading}>Choose the sources</h2>
+						<p className={styles.sourceNote}>
+							Include a repository in the channel preview.
+						</p>
 						<div
-							className="source-list"
+							{...css({
+								'--display': 'grid',
+								'--gap': 'var(--space_sm)',
+								'--max-760_grid-template-columns': 'repeat(3, minmax(0, 1fr))',
+								'--max-760_gap': 'var(--space_xs)',
+							})}
 							role="group"
 							aria-label="Repositories in the digest"
 						>
 							{releases.map((release, index) => (
 								// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable release row
 								<button
+									className={styles.sourceButton}
 									key={release.id}
 									type="button"
 									aria-pressed={selected[index] ? 'true' : 'false'}
@@ -74,45 +105,70 @@ export function SlackPage() {
 										setRepeated(false)
 									}}
 								>
-									<span className="selection" aria-hidden="true">
+									<span className={styles.selection} aria-hidden="true">
 										{selected[index] ? '✓' : '+'}
 									</span>
 									<span>
 										<strong>{release.repo}</strong>
-										<small>{release.version}</small>
+										<small className={styles.version}>{release.version}</small>
 									</span>
 								</button>
 							))}
 						</div>
-						<p className="rule">
+						<p className={styles.sourceNote}>
 							Published releases only
 							<br />
 							Already handled items excluded
 						</p>
 					</div>
-					<div className="channel" aria-live="polite">
-						<div className="channel-heading">
+					<div
+						{...css({
+							'--min-width': '0px',
+							'--display': 'flex',
+							'--flex-direction': 'column',
+						})}
+						aria-live="polite"
+					>
+						<div className={styles.channelHeading}>
 							<strong># engineering-updates</strong>
-							<span>Message preview</span>
+							<span
+								{...css({
+									'--font-size': '0.8rem',
+									'--color': '#62716c',
+									'--dark_color': 'var(--color_text-muted)',
+								})}
+							>
+								Message preview
+							</span>
 						</div>
-						<div className="message">
-							<span className="avatar" aria-hidden="true">
+						<div className={styles.message}>
+							<span className={styles.avatar} aria-hidden="true">
 								k
 							</span>
-							<div className="message-content">
+							<div className={styles.messageContent}>
 								<strong>
-									Kody <span className="app-label">APP</span>
+									Kody <span className={styles.appLabel}>APP</span>
 								</strong>
-								<p className="message-title">Release roundup</p>
+								<p
+									{...css({
+										'--margin': 0,
+										'--line-height': 1.75,
+										'--font-weight': 'var(--weight_semibold)',
+									})}
+								>
+									Release roundup
+								</p>
 								{included.length ? (
-									<ul>
+									<ul className={styles.releaseList}>
 										{included.map((release) => (
-											<li key={release.id}>
+											<li className={styles.releaseItem} key={release.id}>
 												<strong>
 													{release.repo} · {release.version}
 												</strong>
-												<p>{release.summary}</p>
-												<span className="source-reference">
+												<p className={styles.releaseSummary}>
+													{release.summary}
+												</p>
+												<span className={styles.sourceReference}>
 													github.com/{release.repo}/releases/tag/
 													{release.version}
 												</span>
@@ -120,24 +176,28 @@ export function SlackPage() {
 										))}
 									</ul>
 								) : (
-									<p>Select a repository to prepare a digest.</p>
+									<p {...css({ '--margin': 0, '--line-height': 1.75 })}>
+										Select a repository to prepare a digest.
+									</p>
 								)}
 							</div>
 						</div>
-						<div className="preview-footer">
+						<div className={styles.previewFooter}>
 							Source links travel with each release.
 						</div>
 					</div>
 				</div>
 			</section>
-			<section className="checkpoint">
-				<div className="checkpoint-copy">
-					<h2>The second run matters, too.</h2>
-					<p>
+			<section className={styles.checkpoint}>
+				<div className={styles.sectionCopy}>
+					<h2 className={styles.sectionHeading}>
+						The second run matters, too.
+					</h2>
+					<p className={styles.paragraph}>
 						Save which releases you’ve already posted in the package, then try
 						running it again with the same releases.
 					</p>
-					<p>
+					<p className={styles.paragraph}>
 						This example assumes the first message was sent and its release IDs
 						were saved successfully.
 					</p>
@@ -154,21 +214,42 @@ export function SlackPage() {
 						<span aria-hidden="true">↗</span>
 					</Button>
 				</div>
-				<div className="run-log" aria-live="polite">
-					<div className="log-row">
-						<span>Stored release IDs</span>
-						<code>
+				<div
+					{...css({
+						'--border-top': '2px solid var(--color_text)',
+						'--padding-top': 'var(--space_sm)',
+					})}
+					aria-live="polite"
+				>
+					<div className={styles.logRow}>
+						<span className={styles.logLabel}>Stored release IDs</span>
+						<code
+							{...css({
+								'--white-space': 'pre-wrap',
+								'--font-size': '0.85rem',
+								'--line-height': 1.7,
+							})}
+						>
 							{included.length
 								? included.map((release) => release.id).join('\n')
 								: 'none selected'}
 						</code>
 					</div>
-					<div className="log-row">
-						<span>Next input</span>
+					<div className={styles.logRow}>
+						<span className={styles.logLabel}>Next input</span>
 						<strong>The same selected releases</strong>
 					</div>
-					<div className="log-result">
-						<span>{repeated ? 'Next run result' : 'Ready to simulate'}</span>
+					<div
+						{...css({
+							'--padding': 'var(--space_lg) 0',
+							'--border-bottom': '0px',
+							'--display': 'grid',
+							'--gap': 'var(--space_sm)',
+						})}
+					>
+						<span className={styles.logLabel}>
+							{repeated ? 'Next run result' : 'Ready to simulate'}
+						</span>
 						<strong>
 							{repeated
 								? 'No new releases. No message.'
@@ -176,47 +257,63 @@ export function SlackPage() {
 						</strong>
 					</div>
 				</div>
-				<p className="failure-note">
+				<p className={styles.failureNote}>
 					<strong>What if the message sends but saving progress fails?</strong>{' '}
 					Decide how the package should check for a previous post before trying
 					again. Saving progress alone won’t prevent every duplicate.
 				</p>
 			</section>
-			<section className="build">
-				<h2>Get your release digest running.</h2>
-				<ol>
-					<li>
+			<section
+				{...css({
+					'--display': 'grid',
+					'--gap': 'var(--space_xl)',
+					'--border-top': '1px solid var(--color_border)',
+					'--padding-block': 'var(--space_2xl)',
+				})}
+			>
+				<h2 className={styles.sectionHeading}>
+					Get your release digest running.
+				</h2>
+				<ol
+					{...css({
+						'--list-style': 'none',
+						'--counter-reset': 'step',
+						'--padding': 0,
+						'--margin': 0,
+					})}
+				>
+					<li className={styles.buildStep}>
 						<strong>Connect the accounts</strong>
-						<p>
+						<p className={styles.buildStepCopy}>
 							Choose repositories and a channel your accounts can access. Kody
 							doesn’t expand your Slack permissions.
 						</p>
 					</li>
-					<li>
+					<li className={styles.buildStep}>
 						<strong>Review one message</strong>
-						<p>
+						<p className={styles.buildStepCopy}>
 							Return a preview first. Check the time window, source links, and
 							exclusions, then approve one test send.
 						</p>
 					</li>
-					<li>
+					<li className={styles.buildStep}>
 						<strong>Give the package a schedule</strong>
-						<p>
+						<p className={styles.buildStepCopy}>
 							After testing retries and empty results, add a package-owned job.
 							Use run history to investigate connection and service failures.
 						</p>
 					</li>
 				</ol>
 			</section>
-			<section className="choice">
-				<h2>Already using Slack MCP?</h2>
-				<div>
-					<p>
+			<section className={styles.choice}>
+				<h2 className={styles.sectionHeading}>Already using Slack MCP?</h2>
+				<div className={styles.sectionCopy}>
+					<p className={styles.paragraph}>
 						Direct Slack MCP access can give one agent the service’s tools. A
 						Kody package adds your saved selection rules, other services’ data,
 						and saved progress.
 					</p>
-					<p>
+					<p className={styles.paragraph}>
 						Connecting Slack as an integration and adding a remote MCP server
 						are separate setups. Choose the connection your workflow needs.
 					</p>
@@ -225,10 +322,12 @@ export function SlackPage() {
 					</SiteLink>
 				</div>
 			</section>
-			<section id="try-it" className="start">
-				<div>
-					<h2>Try it with your Slack channel.</h2>
-					<p>
+			<section id="try-it" className={styles.start}>
+				<div className={styles.sectionCopy}>
+					<h2 className={styles.sectionHeading}>
+						Try it with your Slack channel.
+					</h2>
+					<p className={styles.paragraph}>
 						Connect your agent to Kody, then use this prompt to start building
 						the package.
 					</p>
@@ -236,8 +335,10 @@ export function SlackPage() {
 						Connect your agent
 					</Button>
 				</div>
-				<div className="prompt">
-					<blockquote>{slack.prompt}</blockquote>
+				<div className={styles.prompt}>
+					<blockquote {...css({ '--margin': 0, '--line-height': 1.75 })}>
+						{slack.prompt}
+					</blockquote>
 					<CopyTextButton
 						value={slack.prompt}
 						idleLabel="Copy prompt"
@@ -245,7 +346,7 @@ export function SlackPage() {
 					/>
 				</div>
 			</section>
-			<nav className="reading" aria-label="Slack workflow resources">
+			<nav className={styles.reading} aria-label="Slack workflow resources">
 				{slack.sources.map((source) => (
 					<SiteLink key={source.href} href={source.href}>
 						{source.label} ↗
@@ -263,328 +364,4 @@ export function SlackPage() {
 			</nav>
 		</article>
 	)
-}
-const pageCss = {
-	maxWidth: '1180px',
-	margin: '0 auto',
-	padding: `calc(${spacing['2xl']} + ${spacing.md}) ${spacing.xl} calc(${spacing['2xl']} + ${spacing.xl})`,
-	color: colors.text,
-	'& *': { boxSizing: 'border-box' as const },
-	'& h1, & h2, & h3, & p': { margin: 0 },
-	'& h1, & h2': { fontFamily: typography.fontFamilyDisplay, fontWeight: 500 },
-	'& h1': { fontSize: '4.5rem', lineHeight: 1.06, maxWidth: '820px' },
-	'& h2': { fontSize: '2.4rem', lineHeight: 1.15 },
-	'& p': { lineHeight: 1.75 },
-	'& button:focus-visible, & a:focus-visible': {
-		outline: '3px solid light-dark(#b87930, var(--color-field-border))',
-		outlineOffset: '4px',
-	},
-	'& .hero': {
-		display: 'grid',
-		gap: spacing.xl,
-		paddingBottom: spacing['2xl'],
-	},
-	'& .hero-copy': {
-		display: 'flex',
-		alignItems: 'center',
-		justifyContent: 'space-between',
-		gap: spacing['2xl'],
-	},
-	'& .hero-copy p': {
-		maxWidth: '620px',
-		fontSize: '1.12rem',
-		color: colors.textMuted,
-	},
-	'& .hero-copy a': { flexShrink: 0 },
-	'& .digest': {
-		border: '1px solid light-dark(#ccd5d2, var(--color-border))',
-		borderRadius: '10px',
-		overflow: 'hidden',
-		color: 'light-dark(#243632, var(--color-text))',
-		background: 'light-dark(#fffefa, var(--color-surface))',
-	},
-	'& .demo-heading': {
-		padding: `${spacing.md} ${spacing.lg}`,
-		display: 'flex',
-		justifyContent: 'space-between',
-		gap: spacing.md,
-		background: 'light-dark(#233e36, var(--color-surface))',
-		color: 'light-dark(#f4f5e9, var(--color-text))',
-		fontSize: '0.85rem',
-	},
-	'& .digest-layout': {
-		display: 'grid',
-		gridTemplateColumns: '300px minmax(0, 1fr)',
-	},
-	'& .sources': {
-		display: 'grid',
-		alignContent: 'start',
-		gap: spacing.md,
-		padding: spacing.lg,
-		background: 'light-dark(#edf0e9, var(--color-surface))',
-		borderRight: '1px solid light-dark(#ccd5d2, var(--color-border))',
-	},
-	'& .sources h2': { fontSize: '1.25rem' },
-	'& .sources p': {
-		fontSize: '0.85rem',
-		color: 'light-dark(#51645d, var(--color-text-muted))',
-	},
-	'& .source-list': { display: 'grid', gap: spacing.sm },
-	'& .source-list button': {
-		display: 'flex',
-		alignItems: 'center',
-		gap: spacing.md,
-		padding: spacing.md,
-		border: '1px solid light-dark(#c4cfc5, var(--color-border))',
-		borderRadius: '4px',
-		textAlign: 'left' as const,
-		font: 'inherit',
-		color: 'light-dark(#243632, var(--color-text))',
-		background: 'transparent',
-		cursor: 'pointer',
-	},
-	'& .source-list button[aria-pressed="true"]': {
-		background:
-			'light-dark(#fffefa, color-mix(in srgb, var(--color-primary) 12%, var(--color-surface)))',
-		borderColor: 'light-dark(#315c4d, var(--color-border))',
-	},
-	'& .source-list small': {
-		display: 'block',
-		color: 'light-dark(#51645d, var(--color-text-muted))',
-		marginTop: spacing.xs,
-	},
-	'& .selection': {
-		width: '22px',
-		height: '22px',
-		border: '1px solid light-dark(#a8baad, var(--color-border))',
-		display: 'grid',
-		placeItems: 'center',
-		borderRadius: '3px',
-	},
-	'& .channel': {
-		minWidth: 0,
-		display: 'flex',
-		flexDirection: 'column' as const,
-	},
-	'& .channel-heading': {
-		display: 'flex',
-		flexWrap: 'wrap' as const,
-		justifyContent: 'space-between',
-		gap: spacing.sm,
-		padding: `${spacing.md} ${spacing.lg}`,
-		borderBottom: '1px solid light-dark(#e3e5de, var(--color-border))',
-	},
-	'& .channel-heading span': {
-		fontSize: '0.8rem',
-		color: 'light-dark(#62716c, var(--color-text-muted))',
-	},
-	'& .message': {
-		display: 'flex',
-		gap: spacing.md,
-		padding: spacing.lg,
-		minHeight: '340px',
-	},
-	'& .avatar': {
-		flexShrink: 0,
-		width: '36px',
-		height: '36px',
-		display: 'grid',
-		placeItems: 'center',
-		borderRadius: '7px',
-		color: 'light-dark(#edf7c0, var(--color-text))',
-		background: 'light-dark(#315c4d, var(--color-surface))',
-		fontSize: '1.5rem',
-		fontWeight: 700,
-	},
-	'& .message-content': {
-		display: 'grid',
-		alignContent: 'start',
-		gap: spacing.md,
-		minWidth: 0,
-		fontSize: '0.9rem',
-	},
-	'& .app-label': {
-		fontSize: '0.65rem',
-		background: 'light-dark(#e7eae4, var(--color-background))',
-		padding: `2px ${spacing.xs}`,
-		marginLeft: spacing.sm,
-		borderRadius: '3px',
-	},
-	'& .message-title': { fontWeight: 600 },
-	'& .message ul': {
-		display: 'grid',
-		gap: spacing.lg,
-		padding: 0,
-		listStyle: 'none',
-		margin: 0,
-	},
-	'& .message li': {
-		paddingLeft: spacing.md,
-		borderLeft: '3px solid light-dark(#bad480, var(--color-border))',
-		display: 'grid',
-		gap: spacing.xs,
-	},
-	'& .message li p': { lineHeight: 1.5 },
-	'& .source-reference': {
-		display: 'block',
-		color: 'light-dark(#31695c, var(--color-text-muted))',
-		fontSize: '0.75rem',
-		overflowWrap: 'anywhere' as const,
-	},
-	'& .preview-footer': {
-		padding: `${spacing.md} ${spacing.lg}`,
-		marginTop: 'auto',
-		borderTop: '1px solid light-dark(#e3e5de, var(--color-border))',
-		fontSize: '0.8rem',
-		color: 'light-dark(#62716c, var(--color-text-muted))',
-	},
-	'& .checkpoint': {
-		display: 'grid',
-		gridTemplateColumns: '1fr 1fr',
-		gap: `${spacing.xl} calc(${spacing['2xl']} + ${spacing.md})`,
-		paddingBlock: `calc(${spacing['2xl']} + ${spacing.xl})`,
-	},
-	'& .checkpoint-copy': {
-		display: 'grid',
-		gap: spacing.md,
-		alignContent: 'start',
-		justifyItems: 'start',
-	},
-	'& .checkpoint-copy > *': { margin: 0 },
-	'& .checkpoint-copy p': { color: colors.textMuted },
-	'& .run-log': {
-		borderTop: `2px solid ${colors.text}`,
-		paddingTop: spacing.sm,
-	},
-	'& .log-row, & .log-result': {
-		padding: `${spacing.lg} 0`,
-		borderBottom: `1px solid ${colors.border}`,
-		display: 'grid',
-		gap: spacing.sm,
-	},
-	'& .log-row span, & .log-result span': {
-		fontSize: '0.8rem',
-		color: colors.textMuted,
-	},
-	'& .log-row code': {
-		whiteSpace: 'pre-wrap' as const,
-		fontSize: '0.85rem',
-		lineHeight: 1.7,
-	},
-	'& .log-result': { borderBottom: 0 },
-	'& .failure-note': {
-		gridColumn: '1 / -1',
-		fontSize: '0.88rem',
-		paddingLeft: spacing.md,
-		borderLeft: '3px solid light-dark(#b87930, var(--color-border))',
-		color: colors.textMuted,
-	},
-	'& .build': {
-		display: 'grid',
-		gap: spacing.xl,
-		borderTop: `1px solid ${colors.border}`,
-		paddingBlock: spacing['2xl'],
-	},
-	'& .build ol': {
-		listStyle: 'none',
-		counterReset: 'step',
-		padding: 0,
-		margin: 0,
-	},
-	'& .build li': {
-		counterIncrement: 'step',
-		display: 'grid',
-		gridTemplateColumns: '2rem 240px 1fr',
-		alignItems: 'baseline',
-		gap: spacing.lg,
-		paddingBlock: spacing.lg,
-		borderBottom: `1px solid ${colors.border}`,
-	},
-	'& .build li::before': {
-		content: 'counter(step)',
-		fontFamily: typography.fontFamilyDisplay,
-		fontSize: '1.5rem',
-		color: colors.textMuted,
-	},
-	'& .build li p': { color: colors.textMuted },
-	'& .choice': {
-		display: 'grid',
-		gridTemplateColumns: '1fr 1fr',
-		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
-		paddingBlock: `${spacing.xl} calc(${spacing['2xl']} + ${spacing.md})`,
-	},
-	'& .choice > div, & .start > div:first-of-type': {
-		display: 'grid',
-		gap: spacing.md,
-		alignContent: 'start',
-		justifyItems: 'start',
-	},
-	'& .choice p': { color: colors.textMuted },
-	'& .start': {
-		display: 'grid',
-		gridTemplateColumns: '1fr 1fr',
-		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
-		paddingTop: spacing['2xl'],
-		borderTop: `1px solid ${colors.border}`,
-		scrollMarginTop: '6rem',
-	},
-	'& .start p': {
-		color: colors.textMuted,
-	},
-	'& .prompt': {
-		display: 'grid',
-		gap: spacing.lg,
-		justifyItems: 'start',
-		borderLeft: '3px solid light-dark(#315c4d, var(--color-border))',
-		paddingLeft: spacing.lg,
-	},
-	'& blockquote': { margin: 0, lineHeight: 1.75 },
-	'& .reading': {
-		display: 'flex',
-		flexWrap: 'wrap' as const,
-		gap: `${spacing.md} ${spacing.xl}`,
-		marginTop: spacing['2xl'],
-		fontSize: '0.85rem',
-	},
-	'@media (max-width: 760px)': {
-		padding: `${spacing.xl} ${spacing.lg} ${spacing['2xl']}`,
-		'& h1': { fontSize: '2.8rem' },
-		'& h2': { fontSize: '2rem' },
-		'& .hero-copy': {
-			flexDirection: 'column' as const,
-			alignItems: 'start',
-			gap: spacing.lg,
-		},
-		'& .demo-heading': { flexDirection: 'column' as const, gap: spacing.xs },
-		'& .digest-layout, & .checkpoint, & .choice, & .start': {
-			gridTemplateColumns: '1fr',
-			gap: spacing.xl,
-		},
-		'& .sources': {
-			borderRight: 0,
-			borderBottom: '1px solid light-dark(#ccd5d2, var(--color-border))',
-			padding: spacing.lg,
-		},
-		'& .source-list': {
-			gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-			gap: spacing.xs,
-		},
-		'& .source-list button': {
-			flexDirection: 'column' as const,
-			alignItems: 'start',
-			fontSize: '0.7rem',
-			padding: spacing.sm,
-			gap: spacing.sm,
-		},
-		'& .message': { padding: spacing.lg, gap: spacing.sm },
-		'& .message-content': { fontSize: '0.8rem' },
-		'& .channel-heading': { padding: `${spacing.md} ${spacing.lg}` },
-		'& .checkpoint': { paddingBlock: spacing['2xl'] },
-		'& .build li': {
-			gridTemplateColumns: '1.5rem 1fr',
-			gap: `${spacing.sm} ${spacing.md}`,
-		},
-		'& .build li p': { gridColumn: '2' },
-		'& .choice': { paddingBlock: `${spacing.md} ${spacing['2xl']}` },
-	},
 }

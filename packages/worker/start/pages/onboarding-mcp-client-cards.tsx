@@ -1,8 +1,8 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { publicAsset } from '../public-assets.ts'
-import type { CSSObject } from '@emotion/react'
+
 import type { ReactNode } from 'react'
 import { SiteLink } from '../components/site-link.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
@@ -42,10 +42,10 @@ type CopyCardProps = {
  */
 export function CopyCard(props: CopyCardProps) {
 	return (
-		<div css={snippetCss}>
-			<div css={snippetHeadCss}>
-				<span css={snippetLabelCss}>{props.label}</span>
-				<div css={snippetActionCss}>
+		<div className={snippetClass}>
+			<div {...css(snippetHeadCss)}>
+				<span {...css(snippetLabelCss)}>{props.label}</span>
+				<div {...css(snippetActionCss)}>
 					<CopyTextButton
 						value={props.value}
 						idleLabel={props.copyLabel}
@@ -55,7 +55,7 @@ export function CopyCard(props: CopyCardProps) {
 					/>
 				</div>
 			</div>
-			<div css={snippetPreCss}>
+			<div {...css(snippetPreCss)}>
 				{renderHighlightedCode(
 					props.highlights?.[
 						highlightSnippetKey({
@@ -86,7 +86,10 @@ type OnboardingManualDetailsProps = {
  */
 export function OnboardingManualDetails(props: OnboardingManualDetailsProps) {
 	return (
-		<details data-testid="onboarding-mcp-manual-json" css={nativeDisclosureCss}>
+		<details
+			data-testid="onboarding-mcp-manual-json"
+			{...css(nativeDisclosureCss)}
+		>
 			<summary>
 				{props.summaryLead}
 				{props.summaryCode ? (
@@ -136,19 +139,19 @@ type AppIconCardProps = {
  */
 export function AppIconCard(props: AppIconCardProps) {
 	return (
-		<div data-testid="onboarding-mcp-app-icon" css={snippetCss}>
-			<div css={appIconBodyCss}>
+		<div data-testid="onboarding-mcp-app-icon" className={snippetClass}>
+			<div {...css(appIconBodyCss)}>
 				<img
 					src={publicAsset(props.src)}
 					alt="Kody app icon"
 					width={256}
 					height={256}
-					css={appIconImgCss}
+					{...css(appIconImgCss)}
 				/>
 				<TextLink tone="muted" href={props.src} download={props.downloadName}>
 					Download App Icon
 				</TextLink>
-				<p css={appIconHintCss}>
+				<p {...css(appIconHintCss)}>
 					Right-click the icon and choose Save as (on a phone, long-press), then
 					upload it in ChatGPT. Icons over 10 KB are rejected.
 				</p>
@@ -164,7 +167,11 @@ type ClientWarningProps = {
 /** Quiet danger note — red accent, not the green authenticate well. */
 export function ClientWarning(props: ClientWarningProps) {
 	return (
-		<p css={clientDangerCss} role="note" data-testid="onboarding-agent-warning">
+		<p
+			{...css(clientDangerCss)}
+			role="note"
+			data-testid="onboarding-agent-warning"
+		>
 			{props.children}
 		</p>
 	)
@@ -185,18 +192,18 @@ type McpSetupNoteProps = {
 export function McpSetupNote(props: McpSetupNoteProps) {
 	return (
 		<div
-			css={clientCautionCss}
+			{...css(clientCautionCss)}
 			role="note"
 			data-testid="onboarding-mcp-setup-note"
 		>
-			<p css={mcpSetupNoteParagraphCss}>
+			<p className={mcpSetupNoteParagraphClass}>
 				{props.availability} See{' '}
 				<SiteLink href={props.href} target="_blank" rel="noreferrer noopener">
 					{props.linkLabel}
 				</SiteLink>
 				.
 			</p>
-			<p css={mcpSetupNoteParagraphCss}>{props.directoryListing}</p>
+			<p className={mcpSetupNoteParagraphClass}>{props.directoryListing}</p>
 		</div>
 	)
 }
@@ -211,7 +218,7 @@ export function McpSetupSteps(props: {
 		<ol
 			data-testid="onboarding-mcp-setup-steps"
 			start={props.start}
-			css={mcpSetupStepsCss}
+			{...css(mcpSetupStepsCss)}
 		>
 			{props.steps.map((step) => (
 				<li key={step}>{step}</li>
@@ -226,7 +233,7 @@ export function PrimaryActionLink(props: {
 	external?: boolean
 }) {
 	return (
-		<div css={deepLinkCss}>
+		<div className={deepLinkClass}>
 			<Button
 				href={props.href}
 				target={props.external ? '_blank' : undefined}
@@ -246,7 +253,7 @@ export function InstallDeepLink(props: {
 	label: 'Add to Cursor' | 'Add to VS Code'
 }) {
 	return (
-		<div css={deepLinkCss}>
+		<div className={deepLinkClass}>
 			<Button
 				href={props.href}
 				data-onboarding-connect-action="true"
@@ -255,7 +262,7 @@ export function InstallDeepLink(props: {
 			>
 				{props.label}
 			</Button>
-			<small css={deepLinkNoteCss}>
+			<small className={deepLinkNoteClass}>
 				Your client will still ask you to authorize access afterwards.
 			</small>
 		</div>
@@ -269,7 +276,7 @@ export function PluginPrimaryInstall(props: {
 	alternativeCopyLabel?: string
 }) {
 	return (
-		<div data-testid="onboarding-mcp-plugin-primary" css={deepLinkCss}>
+		<div data-testid="onboarding-mcp-plugin-primary" className={deepLinkClass}>
 			<Button
 				href={props.href}
 				data-onboarding-connect-action="true"
@@ -281,7 +288,7 @@ export function PluginPrimaryInstall(props: {
 			{props.alternativeValue ? (
 				<p
 					data-testid="onboarding-mcp-plugin-alternative"
-					css={pluginAlternativeCss}
+					{...css(pluginAlternativeCss)}
 				>
 					Or do this: <code>{props.alternativeValue}</code>
 					<CopyTextButton
@@ -293,157 +300,143 @@ export function PluginPrimaryInstall(props: {
 					/>
 				</p>
 			) : null}
-			<small css={deepLinkNoteCss}>
+			<small className={deepLinkNoteClass}>
 				Your client will still ask you to authorize access afterwards.
 			</small>
 		</div>
 	)
 }
 
-const deepLinkCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.sm,
-	justifyItems: 'start',
-}
+const [deepLinkClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--justify-items': 'start',
+})()
 
-const deepLinkNoteCss: CSSObject = {
-	color: colors.textMuted,
-	fontSize: '0.88rem',
-}
+const [deepLinkNoteClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.88rem',
+})()
 
-const pluginAlternativeCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	gap: `${spacing.xs} ${spacing.sm}`,
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: '0.88rem',
-	maxWidth: '72ch',
-	'& code': {
-		overflowWrap: 'anywhere' as const,
-	},
+const pluginAlternativeCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': `${spacing.xs} ${spacing.sm}`,
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--font-size': '0.88rem',
+	'--max-width': '72ch',
+	'--{&_code}_overflow-wrap': 'anywhere',
 }
 
 /* Config snippets: labeled wells with their copy button in the header. */
-const snippetCss: CSSObject = {
-	border: `1px solid color-mix(in srgb, ${colors.border} 65%, ${colors.surface})`,
-	borderRadius: radius.card,
-	backgroundColor: colors.background,
-	overflow: 'hidden' as const,
-	minWidth: 0,
-	width: '100%',
+const [snippetClass] = css.compose({
+	'--border':
+		'1px solid color-mix(in srgb, var(--color_border) 65%, var(--color_surface))',
+	'--border-radius': 'var(--radius_card)',
+	'--background-color': 'var(--color_background)',
+	'--overflow': 'hidden',
+	'--min-width': '0',
+	'--width': '100%',
+})()
+
+const snippetHeadCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--justify-content': 'space-between',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--padding': `${spacing.sm} ${spacing.sm} ${spacing.sm} ${spacing.md}`,
+	'--border-bottom': `1px solid color-mix(in srgb, ${colors.border} 65%, ${colors.surface})`,
+	'--max-720_flex-wrap': 'wrap',
 }
 
-const snippetHeadCss: CSSObject = {
-	display: 'flex',
-	justifyContent: 'space-between',
-	alignItems: 'center',
-	gap: spacing.sm,
-	padding: `${spacing.sm} ${spacing.sm} ${spacing.sm} ${spacing.md}`,
-	borderBottom: `1px solid color-mix(in srgb, ${colors.border} 65%, ${colors.surface})`,
-	'@media (max-width: 720px)': {
-		flexWrap: 'wrap' as const,
-	},
-}
-
-const snippetLabelCss: CSSObject = {
-	font: `700 0.75rem/1 ${typography.fontFamilyDisplay}`,
-	textTransform: 'uppercase' as const,
-	letterSpacing: '0.09em',
-	color: colors.textMuted,
+const snippetLabelCss: TokenamiProperties = {
+	'--font': `700 0.75rem/1 ${typography.fontFamilyDisplay}`,
+	'--text-transform': 'uppercase',
+	'--letter-spacing': '0.09em',
+	'--color': colors.textMuted,
 }
 
 /* Header copy buttons run one size down from the standalone pills. */
-const snippetActionCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	justifyContent: 'flex-end',
-	gap: spacing.sm,
-	'& > button, & > a': {
-		fontSize: '0.88rem',
-		padding: `${spacing.sm} ${spacing.md}`,
-	},
+const snippetActionCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--justify-content': 'flex-end',
+	'--gap': spacing.sm,
+	'--{&>button,&>a}_font-size': '0.88rem',
+	'--{&>button,&>a}_padding': `${spacing.sm} ${spacing.md}`,
 }
 
-const appIconBodyCss: CSSObject = {
-	display: 'grid',
-	justifyItems: 'start',
-	gap: spacing.md,
-	padding: `${spacing.md} ${spacing.md}`,
+const appIconBodyCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--justify-items': 'start',
+	'--gap': spacing.md,
+	'--padding': `${spacing.md} ${spacing.md}`,
 }
 
-const appIconImgCss: CSSObject = {
-	display: 'block',
-	width: 'min(256px, 100%)',
-	height: 'auto',
-	aspectRatio: '1',
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
+const appIconImgCss: TokenamiProperties = {
+	'--display': 'block',
+	'--width': 'min(256px, 100%)',
+	'--height': 'auto',
+	'--aspect-ratio': '1',
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.border}`,
 }
 
-const appIconHintCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: '0.88rem',
-	maxWidth: '48ch',
+const appIconHintCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--font-size': '0.88rem',
+	'--max-width': '48ch',
 }
 
-const snippetPreCss: CSSObject = {
-	'& pre': {
-		margin: 0,
-		padding: `${spacing.md} ${spacing.md}`,
-		font: '500 0.92rem/1.6 ui-monospace, "SF Mono", Menlo, monospace',
-		whiteSpace: 'pre-wrap' as const,
-		wordBreak: 'break-word' as const,
-		backgroundColor: 'transparent',
-		overflow: 'visible' as const,
-	},
-	'& pre code': {
-		font: 'inherit',
-		color: 'inherit',
-		backgroundColor: 'transparent',
-		border: 'none',
-		borderRadius: 0,
-		padding: 0,
-	},
+const snippetPreCss: TokenamiProperties = {
+	'--{&_pre}_margin': 0,
+	'--{&_pre}_padding': `${spacing.md} ${spacing.md}`,
+	'--{&_:is(pre,pre_code)}_font':
+		'500 0.92rem/1.6 ui-monospace, "SF Mono", Menlo, monospace',
+	'--{&_pre}_white-space': 'pre-wrap',
+	'--{&_pre}_word-break': 'break-word',
+	'--{&_pre}_background-color': 'transparent',
+	'--{&_pre}_overflow': 'visible',
+	'--{&_pre_code}_color': 'currentColor',
+	'--{&_pre_code}_background-color': 'transparent',
+	'--{&_pre_code}_border': 'none',
+	'--{&_pre_code}_border-radius': '0',
+	'--{&_pre_code}_padding': 0,
 }
 
 /** Gold/amber already used for caution chrome (fork-outdated copy). */
 const warningAccent = 'oklch(0.72 0.14 85)'
 
 function getClientNoteCss(accentColor: string) {
-	return {
-		...getAccentCalloutCss({ accentColor }),
-		margin: 0,
-		padding: `${spacing.sm} ${spacing.md}`,
-		backgroundColor: `oklch(from ${accentColor} l c h / 0.08)`,
-		color: colors.textMuted,
-		fontSize: typography.fontSize.sm,
-		maxWidth: '72ch',
-		'& a': {
-			color: colors.primaryText,
-		},
-	}
+	return css(getAccentCalloutCss({ accentColor }), {
+		'--margin': 0,
+		'--padding': `${spacing.sm} ${spacing.md}`,
+		'--background-color': `oklch(from ${accentColor} l c h / 0.08)`,
+		'--color': colors.textMuted,
+		'--font-size': typography.fontSize.sm,
+		'--max-width': '72ch',
+		'--{&_a}_color': colors.primaryText,
+	}).style
 }
 
 const clientDangerCss = getClientNoteCss(colors.danger)
 const clientCautionCss = getClientNoteCss(warningAccent)
 
-const mcpSetupNoteParagraphCss: CSSObject = {
-	margin: 0,
-	'& + &': {
-		marginTop: spacing.sm,
-	},
-}
+const [mcpSetupNoteParagraphClass] = css.compose({
+	'--margin': 0,
+	'--siblings_margin-top': 'var(--space_sm)',
+})()
 
-const mcpSetupStepsCss: CSSObject = {
-	margin: 0,
-	paddingLeft: spacing.lg,
-	display: 'grid',
-	gap: spacing.xs,
-	color: colors.text,
-	lineHeight: 1.5,
-	maxWidth: '72ch',
+const mcpSetupStepsCss: TokenamiProperties = {
+	'--margin': 0,
+	'--padding-left': spacing.lg,
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--color': colors.text,
+	'--line-height': 1.5,
+	'--max-width': '72ch',
 }

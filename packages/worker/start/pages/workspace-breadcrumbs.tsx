@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-import { Global } from '@emotion/react'
+import { css } from '@tokenami/css'
 import { useRef, useState } from 'react'
 import { useLayoutMeasure } from '../lib/primitives.ts'
 import { SiteLink } from '../components/site-link.tsx'
@@ -15,12 +14,12 @@ const separator = (
 		height="14"
 		viewBox="0 0 16 16"
 		fill="none"
-		css={{
-			display: 'block',
-			alignSelf: 'center',
-			flexShrink: 0,
-			color: colors.textMuted,
-		}}
+		{...css({
+			'--display': 'block',
+			'--align-self': 'center',
+			'--flex-shrink': 0,
+			'--color': colors.textMuted,
+		})}
 	>
 		<path
 			d="m6 3.5 4.5 4.5L6 12.5"
@@ -110,62 +109,51 @@ export function WorkspaceBreadcrumbs({
 		<nav
 			ref={host}
 			aria-label="Folder path"
-			css={{
-				position: 'relative',
-				maxWidth: '50%',
-				minWidth: 0,
-				flexShrink: 1,
-				fontSize: 16,
-				fontWeight: 650,
-				lineHeight: 1.25,
-			}}
+			data-workspace-breadcrumbs
+			{...css({
+				'--position': 'relative',
+				'--max-width': '50%',
+				'--min-width': '0',
+				'--flex-shrink': 1,
+				'--font-size': '16px',
+				'--font-weight': 650,
+				'--line-height': 1.25,
+			})}
 		>
-			<Global
-				styles={{
-					'::view-transition-group(*)': {
-						animationDuration: '240ms',
-						animationTimingFunction: 'cubic-bezier(.2,.8,.2,1)',
-					},
-					'@media (prefers-reduced-motion: reduce)': {
-						'::view-transition-group(*)': { animationDuration: '0s' },
-					},
-				}}
-			/>
 			<span
 				ref={measure}
 				aria-hidden
-				css={{
-					position: 'absolute',
-					visibility: 'hidden',
-					pointerEvents: 'none',
-					whiteSpace: 'nowrap',
-					display: 'flex',
-				}}
+				{...css({
+					'--position': 'absolute',
+					'--visibility': 'hidden',
+					'--pointer-events': 'none',
+					'--white-space': 'nowrap',
+					'--display': 'flex',
+				})}
 			>
 				{crumbs.map((crumb) => (
 					<span key={crumb.id}>{crumb.name}</span>
 				))}
 			</span>
 			<h1
-				css={{
-					margin: 0,
-					font: 'inherit',
-					display: 'flex',
-					alignItems: 'baseline',
-					minWidth: 0,
-					gap: spacing.sm,
-				}}
+				{...css({
+					'--margin': 0,
+					'--display': 'flex',
+					'--align-items': 'baseline',
+					'--min-width': '0',
+					'--gap': spacing.sm,
+				})}
 			>
 				{visible.map((crumb, index) => (
 					<span
 						key={crumb.id}
-						css={{
-							display: 'flex',
-							alignItems: 'baseline',
-							gap: spacing.sm,
-							minWidth: 0,
-							flexShrink: index === visible.length - 1 ? 1 : 0,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'baseline',
+							'--gap': spacing.sm,
+							'--min-width': '0',
+							'--flex-shrink': index === visible.length - 1 ? 1 : 0,
+						})}
 					>
 						{index > 0 && separator}
 						{index === 1 && start > 1 && (
@@ -175,7 +163,7 @@ export function WorkspaceBreadcrumbs({
 										.slice(1, start)
 										.map((item) => item.name)
 										.join(' / ')}
-									css={{ color: colors.textMuted }}
+									{...css({ '--color': colors.textMuted })}
 								>
 									…
 								</span>
@@ -183,13 +171,13 @@ export function WorkspaceBreadcrumbs({
 							</>
 						)}
 						<span
-							css={{
-								minWidth: 0,
-								overflow: 'hidden',
-								textOverflow: 'ellipsis',
-								whiteSpace: 'nowrap',
-								viewTransitionName: `folder-crumb-${crumb.id}`,
-							}}
+							{...css({
+								'--min-width': '0',
+								'--overflow': 'hidden',
+								'--text-overflow': 'ellipsis',
+								'--white-space': 'nowrap',
+								'--view-transition-name': `folder-crumb-${crumb.id}`,
+							})}
 						>
 							{crumb.id ===
 							(directory?.id ?? (collection ? 'collection' : 'root')) ? (
@@ -201,13 +189,13 @@ export function WorkspaceBreadcrumbs({
 							) : (
 								<SiteLink
 									href={crumb.href}
-									css={{
-										color: colors.text,
-										textDecoration: 'underline',
-										textUnderlineOffset: 3,
-										textDecorationColor: colors.textMuted,
-										'&:hover': { textDecorationColor: 'currentColor' },
-									}}
+									{...css({
+										'--color': colors.text,
+										'--text-decoration': 'underline',
+										'--text-underline-offset': '3px',
+										'--text-decoration-color': colors.textMuted,
+										'--hover_text-decoration-color': 'currentColor',
+									})}
 								>
 									{crumb.name}
 								</SiteLink>

@@ -1,15 +1,9 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import {
 	workspaceScopeActionLabel,
 	workspaceScopeKind,
 	type WorkspaceScopeKind,
 } from '#universal/workspace-scope.ts'
-import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
 
 export type WorkspaceScopeNoticeProps = {
 	action: 'Creating in' | 'Saving to' | 'Running as' | 'Connecting in'
@@ -28,43 +22,43 @@ export function WorkspaceScopeNotice(props: WorkspaceScopeNoticeProps) {
 	const kind: WorkspaceScopeKind = workspaceScopeKind(props.personal)
 	return (
 		<div
-			css={noticeCss}
+			className={noticeClass}
 			data-testid={props.testId ?? 'workspace-scope-notice'}
 			data-workspace-kind={kind}
 			data-workspace-slug={props.slug}
 		>
-			<p css={labelCss}>
+			<p className={labelClass}>
 				{workspaceScopeActionLabel(props.action, {
 					slug: props.slug,
 					kind,
 				})}
 			</p>
-			{props.detail ? <p css={detailCss}>{props.detail}</p> : null}
+			{props.detail ? <p className={detailClass}>{props.detail}</p> : null}
 		</div>
 	)
 }
 
-const noticeCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	padding: `${spacing.sm} ${spacing.md}`,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	background: colors.primarySoftest,
-	minWidth: 0,
-}
+const [noticeClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--padding': 'var(--space_sm) var(--space_md)',
+	'--border-radius': 'var(--radius_md)',
+	'--border': '1px solid var(--color_border)',
+	'--background': 'var(--color_primary-softest)',
+	'--min-width': '0',
+})()
 
-const labelCss = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-	overflowWrap: 'anywhere' as const,
-}
+const [labelClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_sm)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--color': 'var(--color_text)',
+	'--overflow-wrap': 'anywhere',
+})()
 
-const detailCss = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-	overflowWrap: 'anywhere' as const,
-}
+const [detailClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text-muted)',
+	'--overflow-wrap': 'anywhere',
+})()

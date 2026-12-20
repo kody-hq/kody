@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { Button } from './button.tsx'
 import {
 	useCallback,

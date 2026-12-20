@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { useNow } from '../lib/use-now.ts'
 import { sessionGuestClaimPath } from '#universal/guest-claim-link.ts'
@@ -48,37 +48,39 @@ export function GuestBanner(props: { guest: GuestBannerInfo }) {
 		<section
 			aria-label="Guest account"
 			data-guest-banner={active ? 'active' : 'hold'}
-			css={{
-				...noticeCardCss,
-				display: 'flex',
-				alignItems: 'center',
-				flexWrap: 'wrap',
-				gap: `${spacing.md} ${spacing.md}`,
-				padding: `${spacing.md} ${spacing.md}`,
-				marginBottom: spacing.lg,
-				...(active ? null : { borderColor: colors.warning }),
-			}}
+			{...css(
+				noticeCardCss,
+				{
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--flex-wrap': 'wrap',
+					'--gap': `${spacing.md} ${spacing.md}`,
+					'--padding': `${spacing.md} ${spacing.md}`,
+					'--margin-bottom': spacing.lg,
+				},
+				active ? undefined : { '--border-color': colors.warning },
+			)}
 		>
-			<div css={{ flex: 1, minWidth: '14rem' }}>
+			<div {...css({ '--flex': 1, '--min-width': '14rem' })}>
 				<h2
 					suppressHydrationWarning
-					css={{
-						margin: 0,
-						fontSize: '1rem',
-						fontWeight: 700,
-						lineHeight: 1.35,
-					}}
+					{...css({
+						'--margin': 0,
+						'--font-size': '1rem',
+						'--font-weight': 700,
+						'--line-height': 1.35,
+					})}
 				>
 					{title}
 				</h2>
 				<p
 					suppressHydrationWarning
-					css={{
-						margin: `${spacing.xs} 0 0`,
-						color: colors.textMuted,
-						fontSize: '0.9rem',
-						lineHeight: 1.5,
-					}}
+					{...css({
+						'--margin': `${spacing.xs} 0 0`,
+						'--color': colors.textMuted,
+						'--font-size': '0.9rem',
+						'--line-height': 1.5,
+					})}
 				>
 					{body}
 				</p>

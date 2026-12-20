@@ -1,5 +1,3 @@
-/** @jsxImportSource @emotion/react */
-
 import { SiteLink } from '../components/site-link.tsx'
 import {
 	buildClaudeCodeAddCommand,

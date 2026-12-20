@@ -1,11 +1,7 @@
-/** @jsxImportSource @emotion/react */
-import { Global } from '@emotion/react'
-import featureStyles from '../../public/feature-pages.css?raw'
+import { layoutMaxWidths, pageGutter } from '#universal/styles/tokens.ts'
+import '../../public/feature-pages.css'
 import type { ReactNode } from 'react'
-import {
-	layoutMaxWidths,
-	pageGutter,
-} from '#universal/styles/style-primitives.ts'
+
 export function FeaturePage({
 	children,
 	overview = false,
@@ -14,17 +10,16 @@ export function FeaturePage({
 	overview?: boolean
 }) {
 	return (
-		<>
-			<Global styles={featureStyles} />
-			<div
-				className={overview ? 'feature-overview' : 'feature-detail'}
-				css={{
+		<div
+			className={overview ? 'feature-overview' : 'feature-detail'}
+			style={
+				{
 					'--feature-max-width': layoutMaxWidths.extended,
 					'--feature-gutter': pageGutter,
-				}}
-			>
-				{children}
-			</div>
-		</>
+				} as React.CSSProperties
+			}
+		>
+			{children}
+		</div>
 	)
 }

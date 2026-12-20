@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import {
@@ -23,14 +23,14 @@ export function OAuthCallbackRoute() {
 	const detail = isError ? message : code
 
 	return (
-		<section css={pageCss}>
-			<header css={headerCss}>
-				<span css={eyebrowCss}>Kody secure connection</span>
-				<h1 css={pageTitleCss}>OAuth callback</h1>
-				<p css={pageDescriptionCss}>{title}.</p>
+		<section {...pageProps}>
+			<header {...css(headerCss)}>
+				<span {...css(eyebrowCss)}>Kody secure connection</span>
+				<h1 {...css(pageTitleCss)}>OAuth callback</h1>
+				<p {...css(pageDescriptionCss)}>{title}.</p>
 			</header>
-			{detail ? <pre css={detailCardCss}>{detail}</pre> : null}
-			{state ? <p css={pageDescriptionCss}>State: {state}</p> : null}
+			{detail ? <pre {...detailCardProps}>{detail}</pre> : null}
+			{state ? <p {...css(pageDescriptionCss)}>State: {state}</p> : null}
 			<TextLink tone="muted" href="/">
 				Back home
 			</TextLink>
@@ -38,16 +38,14 @@ export function OAuthCallbackRoute() {
 	)
 }
 
-const pageCss = {
-	...stackedPageCss,
-	maxWidth: '32rem',
-	margin: '0 auto',
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '32rem',
+	'--margin': '0 auto',
+})
 
 const headerCss = pageHeaderCss
 const eyebrowCss = pageEyebrowCss
-const detailCardCss = {
-	...cardCss,
-	margin: 0,
-	whiteSpace: 'pre-wrap' as const,
-}
+const detailCardProps = css(cardCss, {
+	'--margin': 0,
+	'--white-space': 'pre-wrap',
+})

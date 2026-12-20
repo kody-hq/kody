@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { describeFollowEvents } from '#client/routes/follows-shared.ts'
 import { docHref } from '#universal/docs-nav.ts'
 import {
@@ -6,12 +6,7 @@ import {
 	type FollowEvent,
 	type FollowRecentUpdate,
 } from '#universal/follows.ts'
-import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+import { colors, typography } from '#universal/styles/tokens.ts'
 import { formatNullableTimestamp } from './local-timestamp.tsx'
 import { renderIcon } from './icon.tsx'
 import { SiteLink } from './site-link.tsx'
@@ -26,8 +21,8 @@ export function FollowUnhandledNotice(props: {
 }) {
 	if (props.events.length === 0) return null
 	return (
-		<p data-testid="follow-unhandled-notice" css={noticeCss}>
-			<span aria-hidden="true" css={noticeIconCss}>
+		<p data-testid="follow-unhandled-notice" className={noticeClass}>
+			<span aria-hidden="true" className={noticeIconClass}>
 				{renderIcon('information', { size: '1.05rem' })}
 			</span>
 			<span>
@@ -52,35 +47,35 @@ export function FollowRecentUpdatesList(props: {
 }) {
 	if (props.updates.length === 0) {
 		return (
-			<p data-testid="follow-recent-updates-empty" css={mutedCss}>
+			<p data-testid="follow-recent-updates-empty" className={mutedClass}>
 				{props.emptyCopy}
 			</p>
 		)
 	}
 	return (
-		<ul data-testid="follow-recent-updates" css={listCss}>
+		<ul data-testid="follow-recent-updates" className={listClass}>
 			{props.updates.map((update) => (
 				<li
 					key={update.id}
 					data-testid="follow-recent-update"
 					data-follow-event={update.event}
-					css={itemCss}
+					className={itemClass}
 				>
-					<span aria-hidden="true" css={iconCss}>
+					<span aria-hidden="true" className={iconClass}>
 						{renderIcon(update.event === 'published' ? 'box' : 'git-fork', {
 							size: '1rem',
 						})}
 					</span>
-					<span css={textCss}>
-						<span css={summaryCss}>
+					<span className={textClass}>
+						<span className={summaryClass}>
 							{props.showName ? (
 								<>
 									{update.href ? (
-										<SiteLink href={update.href} css={nameCss}>
+										<SiteLink href={update.href} className={nameClass}>
 											{update.name}
 										</SiteLink>
 									) : (
-										<span css={nameCss}>{update.name}</span>
+										<span className={nameClass}>{update.name}</span>
 									)}
 									{' · '}
 								</>
@@ -91,7 +86,7 @@ export function FollowRecentUpdatesList(props: {
 								update.summary
 							)}
 						</span>
-						<span css={metaCss}>
+						<span {...css(metaCss)}>
 							{update.event === 'published' ? 'New version' : 'Push'} ·{' '}
 							<time dateTime={update.occurredAt}>
 								{formatNullableTimestamp(update.occurredAt, '—')}
@@ -104,74 +99,74 @@ export function FollowRecentUpdatesList(props: {
 	)
 }
 
-const mutedCss = {
-	margin: 0,
-	color: colors.textMuted,
-	lineHeight: 1.5,
-	fontSize: typography.fontSize.sm,
-}
+const [mutedClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--line-height': 1.5,
+	'--font-size': 'var(--size_sm)',
+})()
 
-const noticeCss = {
-	margin: 0,
-	display: 'flex',
-	gap: spacing.sm,
-	alignItems: 'flex-start',
-	padding: `${spacing.sm} ${spacing.md}`,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.background,
-	color: colors.text,
-	lineHeight: 1.5,
-	fontSize: typography.fontSize.sm,
-}
+const [noticeClass] = css.compose({
+	'--margin': 0,
+	'--display': 'flex',
+	'--gap': 'var(--space_sm)',
+	'--align-items': 'flex-start',
+	'--padding': 'var(--space_sm) var(--space_md)',
+	'--border-radius': 'var(--radius_card)',
+	'--border': '1.5px solid var(--color_border)',
+	'--background-color': 'var(--color_background)',
+	'--color': 'var(--color_text)',
+	'--line-height': 1.5,
+	'--font-size': 'var(--size_sm)',
+})()
 
-const noticeIconCss = {
-	display: 'inline-flex',
-	paddingTop: spacing.xs,
-	color: colors.textMuted,
-	flexShrink: 0,
-}
+const [noticeIconClass] = css.compose({
+	'--display': 'inline-flex',
+	'--padding-top': 'var(--space_xs)',
+	'--color': 'var(--color_text-muted)',
+	'--flex-shrink': 0,
+})()
 
-const listCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.xs,
-}
+const [listClass] = css.compose({
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+})()
 
-const itemCss = {
-	display: 'flex',
-	gap: spacing.sm,
-	alignItems: 'flex-start',
-	minWidth: 0,
-}
+const [itemClass] = css.compose({
+	'--display': 'flex',
+	'--gap': 'var(--space_sm)',
+	'--align-items': 'flex-start',
+	'--min-width': '0',
+})()
 
-const iconCss = {
-	display: 'inline-flex',
-	paddingTop: spacing.xs,
-	color: colors.textMuted,
-	flexShrink: 0,
-}
+const [iconClass] = css.compose({
+	'--display': 'inline-flex',
+	'--padding-top': 'var(--space_xs)',
+	'--color': 'var(--color_text-muted)',
+	'--flex-shrink': 0,
+})()
 
-const textCss = {
-	display: 'grid',
-	gap: '0.1rem',
-	minWidth: 0,
-}
+const [textClass] = css.compose({
+	'--display': 'grid',
+	'--gap': '0.1rem',
+	'--min-width': '0',
+})()
 
-const summaryCss = {
-	color: colors.text,
-	lineHeight: 1.45,
-	overflowWrap: 'anywhere' as const,
-}
+const [summaryClass] = css.compose({
+	'--color': 'var(--color_text)',
+	'--line-height': 1.45,
+	'--overflow-wrap': 'anywhere',
+})()
 
-const nameCss = {
-	fontWeight: 650,
-	color: colors.text,
-}
+const [nameClass] = css.compose({
+	'--font-weight': 650,
+	'--color': 'var(--color_text)',
+})()
 
 const metaCss = {
-	fontSize: typography.fontSize.xs,
-	color: colors.textMuted,
+	'--font-size': typography.fontSize.xs,
+	'--color': colors.textMuted,
 }

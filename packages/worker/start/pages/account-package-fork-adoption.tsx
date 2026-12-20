@@ -1,8 +1,8 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { adoptPackageFork } from '#start/server/package-mutations'
-import type { CSSObject } from '@emotion/react'
+
 import { useState, type FormEvent } from 'react'
 import { usePackageMutation } from '../package-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
@@ -75,14 +75,14 @@ export function AccountPackageForkAdoption(props: {
 			title="Community fork"
 		>
 			{communityFork.adoptedAt ? (
-				<div css={getAccentCalloutCss()}>
-					<p css={{ margin: 0 }}>
+				<div {...css(getAccentCalloutCss())}>
+					<p {...css({ '--margin': 0 })}>
 						Adopted <TimestampValue value={communityFork.adoptedAt} />. This
 						fork of {upstream} can read and use your user secrets like a package
 						you wrote.
 					</p>
 					{communityFork.adoptionNote ? (
-						<p css={fieldDescriptionCss}>
+						<p {...css(fieldDescriptionCss)}>
 							Review note: {communityFork.adoptionNote}
 						</p>
 					) : null}
@@ -90,10 +90,10 @@ export function AccountPackageForkAdoption(props: {
 			) : (
 				<form
 					method="post"
-					css={{ display: 'grid', gap: spacing.sm }}
+					{...css({ '--display': 'grid', '--gap': spacing.sm })}
 					onSubmit={submitAdoption}
 				>
-					<p css={fieldDescriptionCss}>
+					<p {...css(fieldDescriptionCss)}>
 						This package is a fork of {upstream}. Until you adopt it, it can
 						only read user secrets you allow one at a time. Adopting lets it
 						read and use your user secrets like a package you wrote. Review the
@@ -116,11 +116,11 @@ export function AccountPackageForkAdoption(props: {
 						/>
 					</Field>
 					{error ? (
-						<p role="alert" css={errorTextCss}>
+						<p role="alert" {...css(errorTextCss)}>
 							{error}
 						</p>
 					) : null}
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						<Button
 							type="submit"
 							data-testid="community-fork-adopt"
@@ -141,7 +141,7 @@ export function AccountPackageForkAdoption(props: {
 }
 
 const errorTextCss = {
-	margin: 0,
-	color: colors.error,
-	fontSize: typography.fontSize.sm,
-} satisfies CSSObject
+	'--margin': 0,
+	'--color': colors.error,
+	'--font-size': typography.fontSize.sm,
+} satisfies TokenamiProperties

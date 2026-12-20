@@ -1,7 +1,7 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { useCallback, useRef, useState, type CSSProperties } from 'react'
 import { useServerFn } from '@tanstack/react-start'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	leaveAccountRecovery,
 	restoreDeletedAccount,
@@ -91,15 +91,14 @@ export function RestoreAccountPage(props: {
 	}
 
 	return (
-		<div ref={trackLifecycle} css={layoutCss}>
+		<div ref={trackLifecycle} {...css(layoutCss)}>
 			{renderLoginVisualPanel('returning')}
-			<div css={panelCss}>
+			<div {...css(panelCss)}>
 				{renderMobileBrand()}
-				<div css={cardCss}>
+				<div {...css(cardCss)}>
 					<header
 						data-rise
-						style={{ '--rise': '0' } as CSSProperties}
-						css={headCss}
+						{...css(headCss, { '--rise': '0' } as CSSProperties)}
 					>
 						<h1>Restore your account?</h1>
 						<p data-testid="restore-account-summary">
@@ -123,8 +122,7 @@ export function RestoreAccountPage(props: {
 						method="post"
 						action="/restore-account"
 						data-rise
-						style={{ '--rise': '1' } as CSSProperties}
-						css={actionsCss}
+						{...css(actionsCss, { '--rise': '1' } as CSSProperties)}
 						onSubmit={(event) => {
 							event.preventDefault()
 							const submitter = (event.nativeEvent as SubmitEvent).submitter
@@ -138,7 +136,7 @@ export function RestoreAccountPage(props: {
 					>
 						<input type="hidden" name="csrf" value={props.csrf} />
 						{error ? (
-							<p role="alert" data-tone="error" css={formMessageCss}>
+							<p role="alert" data-tone="error" {...css(formMessageCss)}>
 								{error}
 							</p>
 						) : null}
@@ -169,8 +167,7 @@ export function RestoreAccountPage(props: {
 					{props.canStartNewAccount ? (
 						<footer
 							data-rise
-							style={{ '--rise': '2' } as CSSProperties}
-							css={footCss}
+							{...css(footCss, { '--rise': '2' } as CSSProperties)}
 						>
 							{!hydrated ? (
 								// Without the page JavaScript the confirm step is a
@@ -200,7 +197,7 @@ export function RestoreAccountPage(props: {
 										Starting a new account gives up @{props.username} and
 										everything in it for good. This cannot be undone.
 									</p>
-									<div css={confirmRowCss}>
+									<div {...css(confirmRowCss)}>
 										<Button
 											type="button"
 											variant="danger"
@@ -231,7 +228,7 @@ export function RestoreAccountPage(props: {
 									<button
 										type="button"
 										disabled={busy}
-										css={linkButtonCss}
+										{...css(linkButtonCss)}
 										onClick={() => setConfirmingNewAccount(true)}
 									>
 										Start a new account
@@ -242,7 +239,7 @@ export function RestoreAccountPage(props: {
 						</footer>
 					) : null}
 				</div>
-				<div css={cornerCss}>
+				<div {...css(cornerCss)}>
 					<SiteLink href="/">&larr; Back to Kody</SiteLink>
 				</div>
 			</div>
@@ -250,108 +247,97 @@ export function RestoreAccountPage(props: {
 	)
 }
 
-const mobileMq = '@media (max-width: 900px)'
-
-const layoutCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
-	width: '100%',
-	[mobileMq]: { gridTemplateColumns: '1fr' },
+const layoutCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr) minmax(0, 1fr)',
+	'--width': '100%',
+	'--max-900_grid-template-columns': '1fr',
 }
 
-const panelCss: CSSObject = {
-	display: 'flex',
-	flexDirection: 'column',
-	justifyContent: 'center',
-	gap: spacing.xl,
-	padding: `clamp(${spacing.lg}, 4vw, ${spacing['2xl']})`,
-	position: 'relative',
-	backgroundColor: colors.surface,
-	[mobileMq]: {
-		justifyContent: 'flex-start',
-		paddingTop: `clamp(${spacing.xl}, 6vw, ${spacing['2xl']})`,
-	},
+const panelCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--justify-content': 'center',
+	'--gap': spacing.xl,
+	'--padding': `clamp(${spacing.lg}, 4vw, ${spacing['2xl']})`,
+	'--position': 'relative',
+	'--background-color': colors.surface,
+	'--max-900_justify-content': 'flex-start',
+	'--max-900_padding-top': `clamp(${spacing.xl}, 6vw, ${spacing['2xl']})`,
 }
 
-const cardCss: CSSObject = {
-	width: 'min(100%, 400px)',
-	marginInline: 'auto',
-	display: 'flex',
-	flexDirection: 'column',
-	gap: spacing.lg,
+const cardCss: TokenamiProperties = {
+	'--width': 'min(100%, 400px)',
+	'--margin-inline': 'auto',
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': spacing.lg,
 }
 
-const headCss: CSSObject = {
-	...stackCss('md'),
-	'& h1': {
-		margin: 0,
-		fontSize: 'clamp(1.9rem, 3vw, 2.3rem)',
-		fontWeight: 760,
-		letterSpacing: '-0.025em',
-		lineHeight: 1.05,
-	},
-	'& p': { margin: 0, color: colors.textMuted },
-	'& strong': { color: colors.text, overflowWrap: 'anywhere' },
-	[mobileMq]: { textAlign: 'center' },
+const headCss: TokenamiProperties = css(stackCss('md'), {
+	'--{&_h1}_margin': 0,
+	'--{&_h1}_font-size': 'clamp(1.9rem, 3vw, 2.3rem)',
+	'--{&_h1}_font-weight': 760,
+	'--{&_h1}_letter-spacing': '-0.025em',
+	'--{&_h1}_line-height': 1.05,
+	'--{&_p}_margin': 0,
+	'--{&_p}_color': colors.textMuted,
+	'--{&_strong}_color': colors.text,
+	'--{&_strong}_overflow-wrap': 'anywhere',
+	'--max-900_text-align': 'center',
+}).style
+
+const actionsCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': spacing.md,
 }
 
-const actionsCss: CSSObject = {
-	display: 'flex',
-	flexDirection: 'column',
-	gap: spacing.md,
+const footCss: TokenamiProperties = css(stackCss('md'), {
+	'--border-top': `1px solid ${colors.border}`,
+	'--padding-top': spacing.lg,
+	'--{&_p}_margin': 0,
+	'--{&_p}_font-size': '0.95rem',
+	'--{&_p}_color': colors.textMuted,
+	'--{&_p}_text-align': 'center',
+	'--{&_summary}_font-size': '0.95rem',
+	'--{&_summary}_color': colors.textMuted,
+	'--{&_summary}_text-align': 'center',
+	'--{&_summary}_cursor': 'pointer',
+	'--{&_details_p}_margin-top': spacing.md,
+	'--{&_details_form}_display': 'flex',
+	'--{&_details_form}_justify-content': 'center',
+	'--{&_details_form}_margin-top': spacing.md,
+}).style
+
+const confirmRowCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--justify-content': 'center',
+	'--gap': spacing.sm,
 }
 
-const footCss: CSSObject = {
-	...stackCss('md'),
-	borderTop: `1px solid ${colors.border}`,
-	paddingTop: spacing.lg,
-	'& p': {
-		margin: 0,
-		fontSize: '0.95rem',
-		color: colors.textMuted,
-		textAlign: 'center',
-	},
-	'& summary': {
-		fontSize: '0.95rem',
-		color: colors.textMuted,
-		textAlign: 'center',
-		cursor: 'pointer',
-	},
-	'& details p': { marginTop: spacing.md },
-	'& details form': {
-		display: 'flex',
-		justifyContent: 'center',
-		marginTop: spacing.md,
-	},
+const linkButtonCss: TokenamiProperties = {
+	'--appearance': 'none',
+	'--border': '0',
+	'--padding': 0,
+	'--background': 'none',
+	'--color': colors.primaryText,
+	'--text-decoration': 'underline',
+	'--text-decoration-thickness': '1.5px',
+	'--text-underline-offset': '3px',
+	'--cursor': 'pointer',
+	'--disabled_cursor': 'default',
+	'--disabled_opacity': 0.7,
 }
 
-const confirmRowCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	justifyContent: 'center',
-	gap: spacing.sm,
-}
-
-const linkButtonCss: CSSObject = {
-	appearance: 'none',
-	border: 0,
-	padding: 0,
-	background: 'none',
-	font: 'inherit',
-	color: colors.primaryText,
-	textDecoration: 'underline',
-	textDecorationThickness: '1.5px',
-	textUnderlineOffset: '3px',
-	cursor: 'pointer',
-	'&:disabled': { cursor: 'default', opacity: 0.7 },
-}
-
-const cornerCss: CSSObject = {
-	position: 'absolute',
-	top: 'clamp(1rem, 2.5vw, 1.8rem)',
-	right: 'clamp(1rem, 2.5vw, 1.8rem)',
-	fontSize: '0.92rem',
-	'& > a': { color: colors.textMuted, textDecoration: 'none' },
-	'& > a:hover': { color: colors.text },
-	[mobileMq]: { display: 'none' },
+const cornerCss: TokenamiProperties = {
+	'--position': 'absolute',
+	'--top': 'clamp(1rem, 2.5vw, 1.8rem)',
+	'--right': 'clamp(1rem, 2.5vw, 1.8rem)',
+	'--font-size': '0.92rem',
+	'--{&>a}_color': colors.textMuted,
+	'--{&>a}_text-decoration': 'none',
+	'--{&>a:hover}_color': colors.text,
+	'--max-900_display': 'none',
 }

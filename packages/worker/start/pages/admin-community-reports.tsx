@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { submissionGateState } from '#client/routes/submission-gate-state.ts'
 import { sendUiEvent } from '#client/ui-actor.ts'
 import { useActorRef } from '@xstate/react'
@@ -32,13 +32,12 @@ import { Input } from '../components/input.tsx'
  * `IdValue` is a flex row (value plus copy control), so the label beside it
  * needs a flex line of its own rather than the default text flow.
  */
-const idLineCss = {
-	...descriptionCss,
-	display: 'flex',
-	alignItems: 'center',
-	flexWrap: 'wrap' as const,
-	gap: spacing.xs,
-}
+const idLineProps = css(descriptionCss, {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.xs,
+})
 type ReportIntent =
 	| 'dismiss'
 	| 'delist'
@@ -170,35 +169,35 @@ export function AdminCommunityReportsPage({
 				</AccountManagementMessage>
 			) : null}
 
-			<div css={{ display: 'grid', gap: spacing.lg }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.lg })}>
 				{status === 'ready' && reports.length === 0 ? (
-					<p css={descriptionCss}>No reports in this view.</p>
+					<p {...css(descriptionCss)}>No reports in this view.</p>
 				) : null}
 				{status === 'ready'
 					? reports.map((report) => (
-							<article key={report.id} css={cardCss}>
+							<article key={report.id} {...css(cardCss)}>
 								<h2
-									css={{
-										margin: 0,
-										fontSize: typography.fontSize.lg,
-										fontWeight: typography.fontWeight.semibold,
-									}}
+									{...css({
+										'--margin': 0,
+										'--font-size': typography.fontSize.lg,
+										'--font-weight': typography.fontWeight.semibold,
+									})}
 								>
 									<SiteLink
 										href={`/community/${report.listingId}`}
-										css={{
-											color: colors.primaryText,
-											textDecoration: 'none',
-										}}
+										{...css({
+											'--color': colors.primaryText,
+											'--text-decoration': 'none',
+										})}
 									>
 										{report.listingName}
 									</SiteLink>
 								</h2>
-								<p css={descriptionCss}>
+								<p {...css(descriptionCss)}>
 									<strong>Status:</strong> {report.status}
 								</p>
 								{report.pendingAction && (
-									<p css={descriptionCss}>
+									<p {...css(descriptionCss)}>
 										{report.awaitingRestoration
 											? `The listing was removed. Retry ${report.pendingAction === 'delist' ? 'Delist' : 'Delete'} after restoration or permanent deletion.`
 											: report.pendingAction === 'delist'
@@ -206,24 +205,24 @@ export function AdminCommunityReportsPage({
 												: 'Deletion started. If it was interrupted, choose Delete again to finish.'}
 									</p>
 								)}
-								<p css={idLineCss}>
+								<p {...idLineProps}>
 									<strong>Reporter:</strong>
 									<IdValue
 										value={report.reporterUserId}
 										label="reporter user id"
 									/>
 								</p>
-								<p css={idLineCss}>
+								<p {...idLineProps}>
 									<strong>Owner:</strong>
 									<IdValue
 										value={report.listingOwnerUserId}
 										label="listing owner user id"
 									/>
 								</p>
-								<p css={descriptionCss}>
+								<p {...css(descriptionCss)}>
 									<strong>Created:</strong> {formatTimestamp(report.createdAt)}
 								</p>
-								<p css={descriptionCss}>{report.reason}</p>
+								<p {...css(descriptionCss)}>{report.reason}</p>
 
 								<Field label="Moderation note">
 									<Input
@@ -240,11 +239,11 @@ export function AdminCommunityReportsPage({
 								</Field>
 
 								<div
-									css={{
-										display: 'flex',
-										gap: spacing.sm,
-										flexWrap: 'wrap',
-									}}
+									{...css({
+										'--display': 'flex',
+										'--gap': spacing.sm,
+										'--flex-wrap': 'wrap',
+									})}
 								>
 									<Button
 										disabled={

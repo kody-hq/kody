@@ -1,7 +1,7 @@
 import { test, expect, type Locator } from '@playwright/test'
 import { build } from 'esbuild'
-import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { fixtureCss } from './design-token-css.ts'
 
 let script: string
 test.beforeAll(async () => {
@@ -27,7 +27,6 @@ test.beforeAll(async () => {
 		platform: 'browser',
 		format: 'iife',
 		jsx: 'automatic',
-		jsxImportSource: '@emotion/react',
 		alias: { '#universal': resolve('packages/worker/universal') },
 		define: {
 			'process.env.NODE_ENV': '"production"',
@@ -60,10 +59,10 @@ for (const { layout, width, height } of [
 				body: '<!doctype html><html><head><link rel="stylesheet" href="/styles.css"></head><body><div id="root"></div><script src="/app.js"></script></body></html>',
 			}),
 		)
-		await page.route('https://image.test/styles.css', async (route) =>
+		await page.route('https://image.test/styles.css', (route) =>
 			route.fulfill({
 				contentType: 'text/css',
-				body: await readFile('packages/worker/public/styles.css'),
+				body: fixtureCss(),
 			}),
 		)
 		await page.route('https://image.test/app.js', (route) =>

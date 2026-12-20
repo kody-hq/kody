@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { useLayoutMeasure } from '../lib/primitives.ts'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
@@ -91,28 +91,28 @@ export function WorkspaceGallery({
 	return (
 		<section
 			aria-label="Workspace gallery"
-			css={{
-				display: 'flex',
-				flexDirection: 'column',
-				minHeight: 0,
-				minWidth: 0,
-				flex: 1,
-				marginInline: 'calc(-1 * var(--workspace-panel-gutter, 0px))',
-			}}
+			{...css({
+				'--display': 'flex',
+				'--flex-direction': 'column',
+				'--min-height': '0',
+				'--min-width': '0',
+				'--flex': 1,
+				'--margin-inline': 'calc(-1 * var(--_workspace-panel-gutter, 0px))',
+			})}
 		>
 			<div
 				aria-label={
 					selected ? `Gallery preview ${selected.name}` : 'Gallery preview'
 				}
 				data-workspace-item={selected?.id}
-				css={{
-					display: 'flex',
-					flexDirection: 'column',
-					flex: 1,
-					minHeight: 0,
-					overflow: 'hidden',
-					background: colors.background,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--flex-direction': 'column',
+					'--flex': 1,
+					'--min-height': '0',
+					'--overflow': 'hidden',
+					'--background': colors.background,
+				})}
 			>
 				{selected &&
 					(selected.mediaType === workspaceDirectoryMediaType ? (
@@ -121,17 +121,18 @@ export function WorkspaceGallery({
 								itemHref?.(selected.id) ??
 								`/@${orgSlug}/-/files?file=${selected.id}`
 							}
-							css={{
-								display: 'flex',
-								flex: 1,
-								flexDirection: 'column',
-								alignItems: 'center',
-								justifyContent: 'center',
-								gap: spacing.md,
-								color: colors.text,
-								textDecoration: 'none',
-								'& svg': { width: 72, height: 72 },
-							}}
+							{...css({
+								'--display': 'flex',
+								'--flex': 1,
+								'--flex-direction': 'column',
+								'--align-items': 'center',
+								'--justify-content': 'center',
+								'--gap': spacing.md,
+								'--color': colors.text,
+								'--text-decoration': 'none',
+								'--{&_svg}_width': '72px',
+								'--{&_svg}_height': '72px',
+							})}
 						>
 							{renderIcon(selected)}
 							<span>{selected.name}</span>
@@ -144,15 +145,15 @@ export function WorkspaceGallery({
 				ref={stripRef}
 				role="group"
 				aria-label="Gallery filmstrip"
-				css={{
-					height: 120,
-					flexShrink: 0,
-					minWidth: 0,
-					overflowX: 'auto',
-					overflowY: 'hidden',
-					borderTop: `1px solid ${colors.border}`,
-					background: colors.surface,
-				}}
+				{...css({
+					'--height': '120px',
+					'--flex-shrink': 0,
+					'--min-width': '0',
+					'--overflow-x': 'auto',
+					'--overflow-y': 'hidden',
+					'--border-top': `1px solid ${colors.border}`,
+					'--background': colors.surface,
+				})}
 				onKeyDownCapture={(event) => {
 					if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
 						return
@@ -196,12 +197,12 @@ export function WorkspaceGallery({
 				}}
 			>
 				<div
-					css={{
-						height: 104,
-						width: virtual.getTotalSize(),
-						minWidth: '100%',
-						position: 'relative',
-					}}
+					{...css({
+						'--height': '104px',
+						'--width': `${virtual.getTotalSize()}px`,
+						'--min-width': '100%',
+						'--position': 'relative',
+					})}
 				>
 					{virtual.getVirtualItems().map((item) => {
 						const file = files[item.index]!
@@ -219,71 +220,72 @@ export function WorkspaceGallery({
 								tabIndex={active || (!selected && item.index === 0) ? 0 : -1}
 								onFocus={() => select(file)}
 								onClick={() => select(file)}
-								css={{
-									position: 'absolute',
-									left: '50%',
-									top: 8,
-									transform: `translateX(${item.start + 6 - virtual.getTotalSize() / 2}px)`,
-									width: 92,
-									height: 96,
-									padding: spacing.xs,
-									display: 'flex',
-									flexDirection: 'column',
-									alignItems: 'center',
-									gap: spacing.xs,
-									font: 'inherit',
-									color: colors.text,
-									background: active ? colors.primarySoft : 'transparent',
-									border: `1px solid ${active ? colors.primary : 'transparent'}`,
-									borderRadius: 5,
-									cursor: 'pointer',
-									outline: 'none',
-									'&:hover': pointerHover
+								{...css(
+									{
+										'--position': 'absolute',
+										'--left': '50%',
+										'--top': '8px',
+										'--transform': `translateX(${item.start + 6 - virtual.getTotalSize() / 2}px)`,
+										'--width': '92px',
+										'--height': '96px',
+										'--padding': spacing.xs,
+										'--display': 'flex',
+										'--flex-direction': 'column',
+										'--align-items': 'center',
+										'--gap': spacing.xs,
+										'--color': colors.text,
+										'--background': active ? colors.primarySoft : 'transparent',
+										'--border': `1px solid ${active ? colors.primary : 'transparent'}`,
+										'--border-radius': '5px',
+										'--cursor': 'pointer',
+										'--outline': 'none',
+									},
+									pointerHover
 										? {
-												background: active
+												'--hover_background': active
 													? colors.primarySoft
 													: colors.borderSubtle,
 											}
 										: {},
-								}}
+								)}
 							>
 								<span
 									aria-hidden
-									css={{
-										height: 56,
-										flexShrink: 0,
-										display: 'grid',
-										placeItems: 'center',
-										width: '100%',
-										'& svg': { width: 28, height: 28 },
-									}}
+									{...css({
+										'--height': '56px',
+										'--flex-shrink': 0,
+										'--display': 'grid',
+										'--place-items': 'center',
+										'--width': '100%',
+										'--{&_svg}_width': '28px',
+										'--{&_svg}_height': '28px',
+									})}
 								>
 									{!itemHref && file.mediaType.startsWith('image/') ? (
 										<img
 											loading="lazy"
 											src={fileAssetUrl(orgSlug, file.id, file.revisionId)}
 											alt=""
-											css={{
-												maxWidth: '100%',
-												maxHeight: 56,
-												objectFit: 'contain',
-											}}
+											{...css({
+												'--max-width': '100%',
+												'--max-height': '56px',
+												'--object-fit': 'contain',
+											})}
 										/>
 									) : (
 										renderIcon(file)
 									)}
 								</span>
 								<span
-									css={{
-										width: '100%',
-										fontSize: 10,
-										lineHeight: 1.3,
-										display: '-webkit-box',
-										WebkitLineClamp: 2,
-										WebkitBoxOrient: 'vertical',
-										overflow: 'hidden',
-										overflowWrap: 'anywhere',
-									}}
+									data-clamp-lines="2"
+									{...css({
+										'--width': '100%',
+										'--font-size': '10px',
+										'--line-height': 1.3,
+										'--display': '-webkit-box',
+										'--overflow': 'hidden',
+										'--overflow-wrap': 'anywhere',
+									})}
 								>
 									{file.name}
 								</span>

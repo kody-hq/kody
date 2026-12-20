@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import {
 	useQueryClient,
 	hashKey,

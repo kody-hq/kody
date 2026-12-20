@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Table } from '../components/table.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { AccountManagementPanel } from './account-management-components.tsx'
@@ -71,19 +71,19 @@ export function renderMappingCell(
 		? context.renderMappingCell(input)
 		: renderStored(context.orgSlug, input.stored, input.inheritLabel)
 }
-export const mutedCss = { margin: 0, color: colors.textMuted }
+export const mutedCss = { '--margin': 0, '--color': colors.textMuted }
 const listCss = {
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-	display: 'grid',
-	gap: spacing.sm,
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+	'--display': 'grid',
+	'--gap': spacing.sm,
 }
 export const rowCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'baseline',
-	gap: spacing.sm,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'baseline',
+	'--gap': spacing.sm,
 }
 function toneColor(tone: MappingStatusTone) {
 	switch (tone) {
@@ -135,25 +135,31 @@ function renderStatusBadge(
 		<span
 			data-mapping-status={data.mappingStatus}
 			data-credential-supplier={data.supplier}
-			css={{
-				display: 'inline-flex',
-				padding: `0 ${spacing.sm}`,
-				borderRadius: radius.full,
-				border: `1px solid ${tone === 'ok' ? colors.border : toneColor(tone)}`,
-				color: toneColor(tone),
-				fontSize: typography.fontSize.xs,
-				fontWeight: typography.fontWeight.semibold,
-				whiteSpace: 'nowrap',
-			}}
+			{...css({
+				'--display': 'inline-flex',
+				'--padding': `0 ${spacing.sm}`,
+				'--border-radius': radius.full,
+				'--border': `1px solid ${tone === 'ok' ? colors.border : toneColor(tone)}`,
+				'--color': toneColor(tone),
+				'--font-size': typography.fontSize.xs,
+				'--font-weight': typography.fontWeight.semibold,
+				'--white-space': 'nowrap',
+			})}
 		>
 			{label}
 		</span>
 	)
 }
 function renderRefs(orgSlug: string, refs: ReadonlyArray<CredentialRef>) {
-	if (refs.length === 0) return <span css={mutedCss}>—</span>
+	if (refs.length === 0) return <span {...css(mutedCss)}>—</span>
 	return (
-		<span css={{ display: 'inline-flex', flexWrap: 'wrap', gap: spacing.xs }}>
+		<span
+			{...css({
+				'--display': 'inline-flex',
+				'--flex-wrap': 'wrap',
+				'--gap': spacing.xs,
+			})}
+		>
 			{refs.map((ref, index) => (
 				<span key={ref.id}>
 					<TextLink tone="prose" href={credentialRefHref(orgSlug, ref)}>
@@ -189,9 +195,9 @@ export function renderEffective(
 					</span>
 				)
 			}
-			return <span css={mutedCss}>Expired</span>
+			return <span {...css(mutedCss)}>Expired</span>
 		case 'none':
-			return <span css={mutedCss}>Nothing, on purpose</span>
+			return <span {...css(mutedCss)}>Nothing, on purpose</span>
 		case 'unbound':
 			if (mapping.candidates.length > 0) {
 				return (
@@ -204,12 +210,12 @@ export function renderEffective(
 								<TextLink href={pickHref}>Link it in Mappings</TextLink>
 							</>
 						) : pickHref === null ? (
-							<span css={mutedCss}> A package manager can link it.</span>
+							<span {...css(mutedCss)}> A package manager can link it.</span>
 						) : null}
 					</span>
 				)
 			}
-			return <span css={mutedCss}>No matching credential</span>
+			return <span {...css(mutedCss)}>No matching credential</span>
 		case 'ambiguous':
 			return (
 				<span>
@@ -220,13 +226,13 @@ export function renderEffective(
 							<TextLink href={pickHref}>Choose in Default mappings</TextLink>
 						</>
 					) : pickHref === null ? (
-						<span css={mutedCss}> Ask a package manager to choose.</span>
+						<span {...css(mutedCss)}> Ask a package manager to choose.</span>
 					) : null}
 				</span>
 			)
 		case 'unusable':
 			return (
-				<span css={{ color: colors.danger }}>
+				<span {...css({ '--color': colors.danger })}>
 					A mapped credential can no longer be used
 				</span>
 			)
@@ -241,20 +247,20 @@ export function renderStored(
 	stored: StoredCredentialMapping | null,
 	inheritLabel: string,
 ) {
-	if (!stored) return <span css={mutedCss}>{inheritLabel}</span>
+	if (!stored) return <span {...css(mutedCss)}>{inheritLabel}</span>
 	if (stored.credentials.length === 0 && stored.unusableIds.length === 0) {
-		return <span css={mutedCss}>None on purpose</span>
+		return <span {...css(mutedCss)}>None on purpose</span>
 	}
 	return (
-		<span css={rowCss}>
+		<span {...css(rowCss)}>
 			{renderRefs(orgSlug, stored.credentials)}
 			{stored.unusableIds.length > 0 ? (
-				<span css={{ color: colors.danger }}>
+				<span {...css({ '--color': colors.danger })}>
 					({stored.unusableIds.length} can no longer be used)
 				</span>
 			) : null}
 			{stored.updatedBy ? (
-				<span css={mutedCss}>set by @{stored.updatedBy.username}</span>
+				<span {...css(mutedCss)}>set by @{stored.updatedBy.username}</span>
 			) : null}
 		</span>
 	)
@@ -299,7 +305,7 @@ export function renderIncomplete(
 					: `${actionableItems.length} mappings need attention`
 			}
 		>
-			<ul css={attentionListCss}>
+			<ul {...css(attentionListCss)}>
 				{actionableItems.map((item) => {
 					const need = needs.get(item.needKey)
 					const tab = incompleteMappingTab(item, need?.supplier)
@@ -308,14 +314,14 @@ export function renderIncomplete(
 					const mappingsAnchor = `#package-mapping-${item.needKey}`
 					const key = `${item.needKey}:${item.where.type === 'trigger' ? `${item.where.trigger.kind}:${item.where.trigger.name}` : 'default'}`
 					return (
-						<li key={key} css={attentionItemCss}>
-							<span css={{ minWidth: 0 }}>
+						<li key={key} className={attentionItemClass}>
+							<span {...css({ '--min-width': '0' })}>
 								{describeIncompleteMapping(item, {
 									canLink,
 									supplier: need?.supplier,
 								})}
 							</span>
-							<span css={attentionActionsCss}>
+							<span className={attentionActionsClass}>
 								{tab === 'mappings' && currentTab === 'mappings' && need ? (
 									<TextLink href={mappingsAnchor}>
 										Go to {item.needKey} mapping
@@ -357,12 +363,12 @@ export function renderCredentialsTab(context: PackageTabContext): ReactNode {
 				title="Used by this package"
 			>
 				{needs.length === 0 ? (
-					<p css={mutedCss}>
+					<p {...css(mutedCss)}>
 						This package declares no credentials. A package lists what it needs
 						in <code>kody.credentials</code>.
 					</p>
 				) : (
-					<div css={{ overflowX: 'auto' }}>
+					<div {...css({ '--overflow-x': 'auto' })}>
 						<Table>
 							<thead>
 								<tr>
@@ -377,20 +383,20 @@ export function renderCredentialsTab(context: PackageTabContext): ReactNode {
 									<tr key={need.key} data-testid={`package-need-${need.key}`}>
 										<td>
 											<strong>{need.key}</strong>
-											<div css={mutedCss}>{needSummary(need)}</div>
+											<div {...css(mutedCss)}>{needSummary(need)}</div>
 											{need.supplier === 'publisher' ? (
-												<div css={mutedCss}>
+												<div {...css(mutedCss)}>
 													Publisher credentials:{' '}
 													{need.defaults.org ? 'Set' : 'Not set'}
 												</div>
 											) : null}
 											{need.description ? (
-												<div css={mutedCss}>{need.description}</div>
+												<div {...css(mutedCss)}>{need.description}</div>
 											) : null}
 										</td>
 										<td>
 											{need.supplier === 'executor' ? (
-												<span css={mutedCss}>
+												<span {...css(mutedCss)}>
 													Each person who runs it supplies their own
 												</span>
 											) : (
@@ -420,7 +426,7 @@ export function renderCredentialsTab(context: PackageTabContext): ReactNode {
 					</div>
 				)}
 				{view.triggers.length > 0 ? (
-					<p css={mutedCss}>
+					<p {...css(mutedCss)}>
 						Triggers can map their own credentials. See{' '}
 						<TextLink
 							tone="prose"
@@ -442,14 +448,14 @@ export function renderCredentialsTab(context: PackageTabContext): ReactNode {
 				title="Locked to this package"
 			>
 				{view.locked.length === 0 ? (
-					<p css={mutedCss}>
+					<p {...css(mutedCss)}>
 						No credential is locked to this package. Locking one from its detail
 						pane keeps every other package from using it.
 					</p>
 				) : (
-					<ul css={listCss}>
+					<ul {...css(listCss)}>
 						{view.locked.map((credential) => (
-							<li key={credential.id} css={rowCss}>
+							<li key={credential.id} {...css(rowCss)}>
 								<TextLink
 									href={credentialRefHref(orgSlug, {
 										id: credential.id,
@@ -460,7 +466,7 @@ export function renderCredentialsTab(context: PackageTabContext): ReactNode {
 								>
 									{credential.name}
 								</TextLink>
-								<span css={mutedCss}>
+								<span {...css(mutedCss)}>
 									{credentialKindLabel(credential.kind)}
 									{credential.packageId ? ' · package Key' : ''}
 									{credential.hosts.length > 0
@@ -493,7 +499,7 @@ export function renderMappingsTab(context: PackageTabContext): ReactNode {
 	if (view.needs.length === 0) {
 		return (
 			<AccountManagementPanel>
-				<p css={mutedCss}>
+				<p {...css(mutedCss)}>
 					This package declares no credentials, so it has no default mappings.
 				</p>
 			</AccountManagementPanel>
@@ -502,7 +508,7 @@ export function renderMappingsTab(context: PackageTabContext): ReactNode {
 	return (
 		<>
 			{renderIncomplete(context, 'mappings')}
-			<p css={tabLedeCss}>
+			<p {...css(tabLedeCss)}>
 				Default mappings pick the credential each need uses when you run the
 				package yourself. Your default wins over the org default; with neither,
 				Kody picks a credential automatically when it can.
@@ -525,10 +531,10 @@ export function renderMappingsTab(context: PackageTabContext): ReactNode {
 						</>
 					}
 				>
-					<dl css={mappingLayersCss}>
-						<div css={insetCardCss}>
-							<dt css={sectionTitleCss}>Org default</dt>
-							<dd css={{ margin: 0 }}>
+					<dl className={mappingLayersClass}>
+						<div {...css(insetCardCss)}>
+							<dt {...css(sectionTitleCss)}>Org default</dt>
+							<dd {...css({ '--margin': 0 })}>
 								{renderMappingCell(context, {
 									target: { type: 'default', layer: 'org' },
 									need,
@@ -545,9 +551,9 @@ export function renderMappingsTab(context: PackageTabContext): ReactNode {
 								})}
 							</dd>
 						</div>
-						<div css={insetCardCss}>
-							<dt css={sectionTitleCss}>Your default</dt>
-							<dd css={{ margin: 0 }}>
+						<div {...css(insetCardCss)}>
+							<dt {...css(sectionTitleCss)}>Your default</dt>
+							<dd {...css({ '--margin': 0 })}>
 								{renderMappingCell(context, {
 									target: { type: 'default', layer: 'mine' },
 									need,
@@ -567,9 +573,9 @@ export function renderMappingsTab(context: PackageTabContext): ReactNode {
 								})}
 							</dd>
 						</div>
-						<div css={insetCardCss}>
-							<dt css={sectionTitleCss}>Your runs use</dt>
-							<dd css={{ ...rowCss, margin: 0 }}>
+						<div {...css(insetCardCss)}>
+							<dt {...css(sectionTitleCss)}>Your runs use</dt>
+							<dd {...css(rowCss, { '--margin': 0 })}>
 								{renderEffective(
 									orgSlug,
 									need.effective,
@@ -578,7 +584,7 @@ export function renderMappingsTab(context: PackageTabContext): ReactNode {
 										? null
 										: undefined,
 								)}
-								<span css={mutedCss}>
+								<span {...css(mutedCss)}>
 									{effectiveSourceLabel(need.effective)}
 								</span>
 								{renderStatus(need.effective)}
@@ -586,7 +592,10 @@ export function renderMappingsTab(context: PackageTabContext): ReactNode {
 						</div>
 					</dl>
 					{hasPossibleMatch(need.effective) ? null : (
-						<TextLink href={need.createUrl} css={{ justifySelf: 'start' }}>
+						<TextLink
+							href={need.createUrl}
+							{...css({ '--justify-self': 'start' })}
+						>
 							Add a credential for {need.key}
 						</TextLink>
 					)}
@@ -598,36 +607,37 @@ export function renderMappingsTab(context: PackageTabContext): ReactNode {
 
 /** Muted intro above a tab's sections, on the account lede measure. */
 export const tabLedeCss = {
-	margin: 0,
-	color: colors.textMuted,
-	maxWidth: '68ch',
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--max-width': '68ch',
 }
 const attentionListCss = {
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-	display: 'grid',
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+	'--display': 'grid',
 }
-const attentionItemCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'baseline',
-	justifyContent: 'space-between',
-	gap: `${spacing.xs} ${spacing.md}`,
-	paddingBlock: spacing.sm,
-	borderTop: `1px solid ${colors.borderSubtle}`,
-	'&:first-of-type': { borderTop: 'none', paddingTop: 0 },
-	'&:last-of-type': { paddingBottom: 0 },
-}
-const attentionActionsCss = {
-	display: 'inline-flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.md,
-	whiteSpace: 'nowrap' as const,
-}
-const mappingLayersCss = {
-	margin: 0,
-	display: 'grid',
-	gap: spacing.sm,
-	gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 14rem), 1fr))',
-}
+const [attentionItemClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'baseline',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_xs) var(--space_md)',
+	'--padding-block': 'var(--space_sm)',
+	'--border-top': '1px solid var(--color_border-subtle)',
+	'--{&:first-of-type}_border-top': 'none',
+	'--{&:first-of-type}_padding-top': 0,
+	'--{&:last-of-type}_padding-bottom': 0,
+})()
+const [attentionActionsClass] = css.compose({
+	'--display': 'inline-flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_md)',
+	'--white-space': 'nowrap',
+})()
+const [mappingLayersClass] = css.compose({
+	'--margin': 0,
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--grid-template-columns': 'repeat(auto-fit, minmax(min(100%, 14rem), 1fr))',
+})()

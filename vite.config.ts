@@ -15,6 +15,9 @@ import { cloudflare } from '@cloudflare/vite-plugin'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import { redact } from '@tanstack/redact/vite'
 import react from '@vitejs/plugin-react'
+import * as tokenami from '@tokenami/unplugin'
+import { tokenamiClasses } from './tools/vite-tokenami-classes.ts'
+import { verifyTokenami } from './tools/verify-tokenami.ts'
 import { defineConfig, normalizePath } from 'vite'
 import {
 	collectLocalOriginDevVars,
@@ -272,7 +275,22 @@ export default defineConfig(async ({ command }) => {
 						},
 					},
 				},
-				optimizeDeps: { noDiscovery: true, include: [] },
+				// Cloudflare enables dependency discovery in the dev worker. Discovering
+				// an editor dependency during streamed SSR reloads the module graph
+				// mid-render and can register the same ProseMirror selection twice.
+				optimizeDeps: {
+					noDiscovery: true,
+					include: [
+						'@tokenami/css',
+						'@tanstack/react-table',
+						'@tanstack/react-virtual',
+						'@tiptap/core',
+						'@tiptap/pm/state',
+						'@tiptap/pm/tables',
+						'@tiptap/react',
+						'@tiptap/starter-kit',
+					],
+				},
 				resolve: { noExternal: ['@tanstack/redact'] },
 			},
 		},
@@ -325,6 +343,22 @@ export default defineConfig(async ({ command }) => {
 			harfbuzzWorker(),
 			markdownAsText(),
 			inlineCssText(),
+			tokenamiClasses(),
+			tokenami.vite({ output: 'packages/worker/.generated/tokenami.css' }),
+			tokenami.vite({
+				config: '.tokenami/marketing.config.ts',
+				output: 'packages/worker/.generated/tokenami-marketing.css',
+			}),
+			{
+				name: 'verify-tokenami',
+				enforce: 'pre',
+				transform: {
+					filter: { id: /\/\.generated\/tokenami(?:-marketing)?\.css$/ },
+					handler(source, id) {
+						verifyTokenami(source, id.endsWith('tokenami-marketing.css'))
+					},
+				},
+			},
 			cloudflare({
 				configPath: serveWranglerConfigPath,
 				viteEnvironment: { name: 'ssr' },
@@ -372,7 +406,6 @@ export default defineConfig(async ({ command }) => {
 			),
 			react({
 				include: /\/start\/.*\.[jt]sx?$/,
-				jsxImportSource: '@emotion/react',
 			}),
 		],
 		resolve: {
@@ -395,7 +428,7 @@ export default defineConfig(async ({ command }) => {
 			],
 		},
 		oxc: {
-			jsx: { runtime: 'automatic' as const, importSource: '@emotion/react' },
+			jsx: { runtime: 'automatic' as const },
 		},
 	}
 })

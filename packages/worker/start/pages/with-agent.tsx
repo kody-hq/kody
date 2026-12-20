@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { stackCss } from '../components/layout.tsx'
 import { publicAsset } from '../public-assets.ts'
@@ -10,8 +10,13 @@ import { YouTubeLightPlayer } from '../components/youtube-light-player.tsx'
 import { docHref } from '#universal/docs-nav.ts'
 import { landingHomePrimitives } from '#universal/landing-home-copy.ts'
 import { primitiveFeatureHref } from '#universal/primitive-cards.ts'
-import { pageGutter, pageHeadCss } from '#universal/styles/style-primitives.ts'
-import { colors, typography, spacing } from '#universal/styles/tokens.ts'
+import { pageHeadCss } from '#universal/styles/style-primitives.ts'
+import {
+	colors,
+	pageGutter,
+	spacing,
+	typography,
+} from '#universal/styles/tokens.ts'
 import {
 	withAgentHref,
 	withAgentIconSrc,
@@ -28,16 +33,13 @@ import {
 export function WithAgentRoute({ agent }: { agent: WithAgent }) {
 	const others = withAgents.filter((other) => other.slug !== agent.slug)
 	return (
-		<article css={pageCss}>
-			<header css={headCss}>
+		<article {...css(pageCss)}>
+			<header {...headProps}>
 				<span
 					aria-hidden="true"
-					css={heroIconCss}
-					style={
-						{
-							'--agent-icon': `url(${publicAsset(withAgentIconSrc(agent))})`,
-						} as CSSProperties
-					}
+					{...css(heroIconCss, {
+						'--agent-icon': `url(${publicAsset(withAgentIconSrc(agent))})`,
+					} as CSSProperties)}
 				></span>
 				<h1>
 					Kody for <em>{agent.name}</em>
@@ -46,7 +48,7 @@ export function WithAgentRoute({ agent }: { agent: WithAgent }) {
 			</header>
 
 			{agent.youtubeVideoId ? (
-				<div css={videoCss} data-testid="with-agent-video">
+				<div {...css(videoCss)} data-testid="with-agent-video">
 					<YouTubeLightPlayer
 						videoId={agent.youtubeVideoId}
 						title={`Kody with ${agent.name}`}
@@ -55,10 +57,10 @@ export function WithAgentRoute({ agent }: { agent: WithAgent }) {
 				</div>
 			) : null}
 
-			<section aria-labelledby="with-connect-title" css={connectCss}>
+			<section aria-labelledby="with-connect-title" {...connectProps}>
 				<h2 id="with-connect-title">Connect {agent.name}</h2>
 				{agent.official ? null : (
-					<p css={genericNoteCss}>
+					<p {...css(genericNoteCss)}>
 						{agent.note ?? (
 							<>
 								{agent.name} doesn&rsquo;t have an official Kody setup yet. It
@@ -69,14 +71,17 @@ export function WithAgentRoute({ agent }: { agent: WithAgent }) {
 					</p>
 				)}
 				{agent.primaryAction ? (
-					<div css={primaryActionCss} data-testid="with-agent-primary-action">
+					<div
+						{...css(primaryActionCss)}
+						data-testid="with-agent-primary-action"
+					>
 						<Button
 							href={agent.primaryAction.href}
 							target="_blank"
 							rel="noreferrer noopener"
 							variant="primary"
 							size="lg"
-							css={primaryActionButtonCss}
+							{...css(primaryActionButtonCss)}
 						>
 							{agent.primaryAction.label}
 						</Button>
@@ -84,27 +89,27 @@ export function WithAgentRoute({ agent }: { agent: WithAgent }) {
 					</div>
 				) : null}
 				{agent.primaryAction ? (
-					<h3 css={alternativeTitleCss}>
+					<h3 {...css(alternativeTitleCss)}>
 						{agent.primaryAction.alternativeTitle}
 					</h3>
 				) : null}
 				<ol>{agent.steps.map((step, index) => renderStep(step, index))}</ol>
 				{agent.official ? (
-					<div css={promptCss}>
+					<div {...css(promptCss)}>
 						<p>Rather let {agent.name} handle it? Paste this setup prompt.</p>
 						{renderPromptButton()}
 					</div>
 				) : null}
-				<p css={moreCss}>
+				<p {...css(moreCss)}>
 					<SiteLink href={docHref('connect-your-agent')}>
 						More ways to connect
 					</SiteLink>
 				</p>
 			</section>
 
-			<section aria-labelledby="with-gets-title" css={sectionCss}>
+			<section aria-labelledby="with-gets-title" {...sectionProps}>
 				<h2 id="with-gets-title">What {agent.name} gets from Kody</h2>
-				<ul css={primitivesCss}>
+				<ul {...css(primitivesCss)}>
 					{landingHomePrimitives.map((primitive) => (
 						<li key={primitive.id}>
 							<SiteLink href={primitiveFeatureHref(primitive.id)}>
@@ -116,13 +121,13 @@ export function WithAgentRoute({ agent }: { agent: WithAgent }) {
 				</ul>
 			</section>
 
-			<section aria-labelledby="with-team-title" css={sectionCss}>
+			<section aria-labelledby="with-team-title" {...sectionProps}>
 				<h2 id="with-team-title">The rest of your team can join from</h2>
-				<p css={teamLeadCss}>
+				<p {...css(teamLeadCss)}>
 					Everyone keeps the agent they like. They all reach the same
 					credentials, packages, and workflows.
 				</p>
-				<ul css={othersCss}>{others.map((other) => renderOther(other))}</ul>
+				<ul {...css(othersCss)}>{others.map((other) => renderOther(other))}</ul>
 			</section>
 		</article>
 	)
@@ -131,16 +136,16 @@ export function WithAgentRoute({ agent }: { agent: WithAgent }) {
 function renderStep(step: WithAgentStep, index: number) {
 	return (
 		<li key={index}>
-			<div css={stepBodyCss}>
+			<div {...css(stepBodyCss)}>
 				<p>{step.text}</p>
 				{step.prompt ? <div>{renderPromptButton()}</div> : null}
 				{step.link ? (
-					<SiteLink href={step.link.href} css={stepLinkCss}>
+					<SiteLink href={step.link.href} {...css(stepLinkCss)}>
 						{step.link.label} <span aria-hidden="true">↗</span>
 					</SiteLink>
 				) : null}
 				{step.code ? (
-					<div css={codeRowCss}>
+					<div {...css(codeRowCss)}>
 						<pre>
 							<code>{step.code}</code>
 						</pre>
@@ -189,223 +194,216 @@ function renderOther(agent: WithAgent) {
 }
 
 const agentMaskCss = {
-	display: 'block',
-	backgroundColor: 'currentColor',
-	mask: 'var(--agent-icon) center / contain no-repeat',
-	WebkitMask: 'var(--agent-icon) center / contain no-repeat',
+	'--display': 'block',
+	'--background-color': 'currentColor',
+	'--mask': 'var(--agent-icon) center / contain no-repeat',
 }
 
 const pageCss = {
-	maxWidth: '50rem',
-	marginInline: 'auto',
-	display: 'grid',
-	gap: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
-	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
+	'--max-width': '50rem',
+	'--margin-inline': 'auto',
+	'--display': 'grid',
+	'--gap': `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
+	'--padding': `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 }
 
-const headCss = {
-	...pageHeadCss,
-	display: 'grid',
-	justifyItems: 'center',
-	gap: spacing.lg,
-	'& h1': {
-		margin: 0,
-		fontSize: 'clamp(2.1rem, 5vw, 3.2rem)',
-		fontWeight: 760,
-		letterSpacing: '-0.028em',
-		lineHeight: 1.06,
-		textWrap: 'balance' as const,
-	},
-	'& h1 em': { fontStyle: 'normal', color: colors.primaryText },
-	'& > p': {
-		margin: 0,
-		maxWidth: '38rem',
-		fontSize: '1.1rem',
-		lineHeight: 1.55,
-		color: colors.textMuted,
-		textWrap: 'pretty' as const,
-	},
-}
+const headProps = css(pageHeadCss, {
+	'--display': 'grid',
+	'--justify-items': 'center',
+	'--gap': spacing.lg,
+	'--{&_h1}_margin': 0,
+	'--{&_h1}_font-size': 'clamp(2.1rem, 5vw, 3.2rem)',
+	'--{&_h1}_font-weight': 760,
+	'--{&_h1}_letter-spacing': '-0.028em',
+	'--{&_h1}_line-height': 1.06,
+	'--{&_h1}_text-wrap': 'balance',
+	'--{&_h1_em}_font-style': 'normal',
+	'--{&_h1_em}_color': colors.primaryText,
+	'--{&>p}_margin': 0,
+	'--{&>p}_max-width': '38rem',
+	'--{&>p}_font-size': '1.1rem',
+	'--{&>p}_line-height': 1.55,
+	'--{&>p}_color': colors.textMuted,
+	'--{&>p}_text-wrap': 'pretty',
+})
 
-const heroIconCss = {
-	...agentMaskCss,
-	width: '96px',
-	height: '96px',
-	color: colors.text,
-}
+const heroIconCss = css(agentMaskCss, {
+	'--width': '96px',
+	'--height': '96px',
+	'--color': colors.text,
+}).style
 
 const videoCss = {
-	position: 'relative' as const,
-	width: '100%',
-	aspectRatio: '16 / 9',
-	backgroundColor: '#000',
-	border: `1px solid ${colors.border}`,
-	borderRadius: '1.25rem',
-	overflow: 'hidden' as const,
+	'--position': 'relative',
+	'--width': '100%',
+	'--aspect-ratio': '16 / 9',
+	'--background-color': '#000',
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': '1.25rem',
+	'--overflow': 'hidden',
 }
 
 const sectionHeadingCss = {
-	margin: 0,
-	fontSize: '1.6rem',
-	fontWeight: 720,
-	letterSpacing: '-0.02em',
-	lineHeight: 1.2,
+	'--margin': 0,
+	'--font-size': '1.6rem',
+	'--font-weight': 720,
+	'--letter-spacing': '-0.02em',
+	'--line-height': 1.2,
 }
 
-const sectionCss = {
-	...stackCss('lg'),
-	'& h2': sectionHeadingCss,
-}
+const sectionProps = css(stackCss('lg'), {
+	'--{&_h2}_margin': sectionHeadingCss['--margin'],
+	'--{&_h2}_font-size': sectionHeadingCss['--font-size'],
+	'--{&_h2}_font-weight': sectionHeadingCss['--font-weight'],
+	'--{&_h2}_letter-spacing': sectionHeadingCss['--letter-spacing'],
+	'--{&_h2}_line-height': sectionHeadingCss['--line-height'],
+})
 
-const connectCss = {
-	...stackCss('lg'),
-	padding: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
-	border: `1px solid ${colors.border}`,
-	borderRadius: '1.25rem',
-	background: colors.surface,
-	'& h2': sectionHeadingCss,
-	'& ol': {
-		margin: 0,
-		paddingLeft: spacing.lg,
-		display: 'grid',
-		// An auto track sizes to the longest command, so the field and Copy
-		// spill past the card on every /with page that shares this list.
-		gridTemplateColumns: 'minmax(0, 1fr)',
-		gap: spacing.md,
-		minWidth: 0,
-	},
-	'& li': {
-		minWidth: 0,
-	},
-	'& li::marker': { fontWeight: 700, color: colors.primaryText },
-	'& li > p': { margin: 0, lineHeight: 1.55 },
-}
+const connectProps = css(stackCss('lg'), {
+	'--padding': `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': '1.25rem',
+	'--background': colors.surface,
+	'--{&_h2}_margin': sectionHeadingCss['--margin'],
+	'--{&_h2}_font-size': sectionHeadingCss['--font-size'],
+	'--{&_h2}_font-weight': sectionHeadingCss['--font-weight'],
+	'--{&_h2}_letter-spacing': sectionHeadingCss['--letter-spacing'],
+	'--{&_h2}_line-height': sectionHeadingCss['--line-height'],
+	'--{&_ol}_margin': 0,
+	'--{&_ol}_padding-left': spacing.lg,
+	'--{&_ol}_display': 'grid',
+
+	// An auto track sizes to the longest command, so the field and Copy
+	// spill past the card on every /with page that shares this list.
+	'--{&_ol}_grid-template-columns': 'minmax(0, 1fr)',
+	'--{&_ol}_gap': spacing.md,
+	'--{&_ol}_min-width': '0',
+	'--{&_li}_min-width': '0',
+	'--{&_li::marker}_font-weight': 700,
+	'--{&_li::marker}_color': colors.primaryText,
+	'--{&_li>p}_margin': 0,
+	'--{&_li>p}_line-height': 1.55,
+})
 
 const primaryActionCss = {
-	display: 'grid',
-	justifyItems: 'start',
-	gap: spacing.md,
-	'& p': {
-		margin: 0,
-		maxWidth: '38rem',
-		lineHeight: 1.55,
-		color: colors.textMuted,
-		textWrap: 'pretty' as const,
-	},
+	'--display': 'grid',
+	'--justify-items': 'start',
+	'--gap': spacing.md,
+	'--{&_p}_margin': 0,
+	'--{&_p}_max-width': '38rem',
+	'--{&_p}_line-height': 1.55,
+	'--{&_p}_color': colors.textMuted,
+	'--{&_p}_text-wrap': 'pretty',
 }
 
-const primaryActionButtonCss = {
-	textDecoration: 'none',
-}
+const primaryActionButtonCss = { '--text-decoration': 'none' }
 
 const alternativeTitleCss = {
-	margin: 0,
-	paddingTop: spacing.lg,
-	borderTop: `1px solid ${colors.border}`,
-	fontSize: '1rem',
-	fontWeight: 650,
-	lineHeight: 1.4,
+	'--margin': 0,
+	'--padding-top': spacing.lg,
+	'--border-top': `1px solid ${colors.border}`,
+	'--font-size': '1rem',
+	'--font-weight': 650,
+	'--line-height': 1.4,
 }
 
 const stepLinkCss = {
-	display: 'inline-block',
-	fontWeight: 600,
-	color: colors.primaryText,
-	textDecoration: 'none',
-	'&:hover': { textDecoration: 'underline' },
+	'--display': 'inline-block',
+	'--font-weight': 600,
+	'--color': colors.primaryText,
+	'--text-decoration': 'none',
+	'--hover_text-decoration': 'underline',
 }
 
 const codeRowCss = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) auto',
-	alignItems: 'start',
-	gap: spacing.sm,
-	justifySelf: 'stretch',
-	minWidth: 0,
-	'& pre': {
-		minWidth: 0,
-		margin: 0,
-		padding: `${spacing.sm} ${spacing.md}`,
-		overflowX: 'auto' as const,
-		border: `1px solid ${colors.border}`,
-		borderRadius: '0.6rem',
-		fontFamily: typography.fontFamilyMono,
-		fontSize: '0.85rem',
-		lineHeight: 1.5,
-	},
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr) auto',
+	'--align-items': 'start',
+	'--gap': spacing.sm,
+	'--justify-self': 'stretch',
+	'--min-width': '0',
+	'--{&_pre}_min-width': '0',
+	'--{&_pre}_margin': 0,
+	'--{&_pre}_padding': `${spacing.sm} ${spacing.md}`,
+	'--{&_pre}_overflow-x': 'auto',
+	'--{&_pre}_border': `1px solid ${colors.border}`,
+	'--{&_pre}_border-radius': '0.6rem',
+	'--{&_pre}_font-family': typography.fontFamilyMono,
+	'--{&_pre}_font-size': '0.85rem',
+	'--{&_pre}_line-height': 1.5,
 }
 
 const stepBodyCss = stackCss('sm', 'start')
 
 const genericNoteCss = {
-	margin: 0,
-	color: colors.textMuted,
-	lineHeight: 1.55,
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--line-height': 1.55,
 }
 
 const promptCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	gap: `${spacing.md} ${spacing.md}`,
-	paddingTop: spacing.lg,
-	borderTop: `1px solid ${colors.border}`,
-	'& p': { margin: 0, color: colors.textMuted },
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': `${spacing.md} ${spacing.md}`,
+	'--padding-top': spacing.lg,
+	'--border-top': `1px solid ${colors.border}`,
+	'--{&_p}_margin': 0,
+	'--{&_p}_color': colors.textMuted,
 }
 
 const moreCss = {
-	margin: 0,
-	fontSize: '0.95rem',
-	'& a': { color: colors.primaryText, fontWeight: 550 },
+	'--margin': 0,
+	'--font-size': '0.95rem',
+	'--{&_a}_color': colors.primaryText,
+	'--{&_a}_font-weight': 550,
 }
 
 const primitivesCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: `${spacing.md} ${spacing.lg}`,
-	gridTemplateColumns: 'repeat(auto-fit, minmax(14rem, 1fr))',
-	'& a': {
-		fontWeight: 700,
-		fontSize: '1.05rem',
-		textTransform: 'capitalize' as const,
-		color: colors.text,
-		textDecoration: 'none',
-		'&:hover': { color: colors.primaryText },
-	},
-	'& li': stackCss('xs'),
-	'& p': {
-		margin: 0,
-		color: colors.textMuted,
-		lineHeight: 1.5,
-	},
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': `${spacing.md} ${spacing.lg}`,
+	'--grid-template-columns': 'repeat(auto-fit, minmax(14rem, 1fr))',
+	'--{&_a}_font-weight': 700,
+	'--{&_a}_font-size': '1.05rem',
+	'--{&_a}_text-transform': 'capitalize',
+	'--{&_a}_color': colors.text,
+	'--{&_a}_text-decoration': 'none',
+	'--{&_a:hover}_color': colors.primaryText,
+	'--{&_li}_display': 'grid',
+	'--{&_li}_grid-template-columns': 'minmax(0, 1fr)',
+	'--{&_li}_align-content': 'start',
+	'--{&_li}_gap': spacing['xs'],
+	'--{&_p}_margin': 0,
+	'--{&_p}_color': colors.textMuted,
+	'--{&_p}_line-height': 1.5,
 }
 
-const teamLeadCss = {
-	margin: 0,
-	color: colors.textMuted,
-}
+const teamLeadCss = { '--margin': 0, '--color': colors.textMuted }
 
 const othersCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-	'& a': {
-		display: 'inline-flex',
-		alignItems: 'center',
-		gap: spacing.sm,
-		minHeight: '44px',
-		padding: `0 ${spacing.md}`,
-		border: `1px solid ${colors.border}`,
-		borderRadius: '999px',
-		color: colors.text,
-		textDecoration: 'none',
-		fontWeight: 550,
-		'&:hover': { borderColor: colors.primaryText },
-	},
-	'& a > span': { ...agentMaskCss, width: '20px', height: '20px' },
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
+	'--{&_a}_display': 'inline-flex',
+	'--{&_a}_align-items': 'center',
+	'--{&_a}_gap': spacing.sm,
+	'--{&_a}_min-height': '44px',
+	'--{&_a}_padding': `0 ${spacing.md}`,
+	'--{&_a}_border': `1px solid ${colors.border}`,
+	'--{&_a}_border-radius': '999px',
+	'--{&_a}_color': colors.text,
+	'--{&_a}_text-decoration': 'none',
+	'--{&_a}_font-weight': 550,
+	'--{&_a:hover}_border-color': colors.primaryText,
+	'--{&_a>span}_display': agentMaskCss['--display'],
+	'--{&_a>span}_background-color': agentMaskCss['--background-color'],
+	'--{&_a>span}_mask': agentMaskCss['--mask'],
+	'--{&_a>span}_width': '20px',
+	'--{&_a>span}_height': '20px',
 }

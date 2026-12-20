@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { loadAccountOnboardingBanner } from '#start/server/account-page'
 import { createPageQuery } from '../page-query.ts'
@@ -541,33 +541,33 @@ export function AccountPage({
 				<div
 					role="status"
 					data-testid="account-avatar-drop-overlay"
-					css={{
-						position: 'fixed',
-						inset: 0,
-						zIndex: 2000,
-						display: 'grid',
-						placeItems: 'center',
-						backgroundColor:
+					{...css({
+						'--position': 'fixed',
+						'--inset': '0',
+						'--z-index': 2000,
+						'--display': 'grid',
+						'--place-items': 'center',
+						'--background-color':
 							'color-mix(in srgb, var(--color-background) 72%, transparent)',
-						pointerEvents: 'none',
-					}}
+						'--pointer-events': 'none',
+					})}
 				>
 					<p
-						css={{
-							margin: 0,
-							padding: `${spacing.md} ${spacing.lg}`,
-							border: `2px dashed ${colors.primary}`,
-							borderRadius: radius.lg,
-							backgroundColor: colors.surface,
-							color: colors.text,
-							fontWeight: typography.fontWeight.semibold,
-						}}
+						{...css({
+							'--margin': 0,
+							'--padding': `${spacing.md} ${spacing.lg}`,
+							'--border': `2px dashed ${colors.primary}`,
+							'--border-radius': radius.lg,
+							'--background-color': colors.surface,
+							'--color': colors.text,
+							'--font-weight': typography.fontWeight.semibold,
+						})}
 					>
 						Drop to set your avatar
 					</p>
 				</div>
 			) : null}
-			<p css={{ margin: 0 }}>
+			<p {...css({ '--margin': 0 })}>
 				<TextLink tone="muted" href="/privacy">
 					Privacy
 				</TextLink>

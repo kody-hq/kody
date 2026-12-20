@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Alert } from '../components/alert.tsx'
 import {
 	oauthAuthorizeOrgField,
@@ -37,7 +37,7 @@ export function AuthorizeOrgField(props: {
 			: `@${field.slug}`
 		return (
 			<div
-				css={{ display: 'grid', gap: spacing.sm }}
+				{...css({ '--display': 'grid', '--gap': spacing.sm })}
 				data-testid="oauth-authorize-org-locked"
 			>
 				<input
@@ -46,16 +46,15 @@ export function AuthorizeOrgField(props: {
 					value={field.slug}
 					data-testid="oauth-authorize-org"
 				/>
-				<div css={fieldCss}>
-					<span css={fieldLabelCss}>Organization</span>
+				<div {...css(fieldCss)}>
+					<span {...css(fieldLabelCss)}>Organization</span>
 					<span>{label}</span>
 				</div>
 				<p
-					css={{
-						...descriptionCss,
-						margin: 0,
-						color: colors.textMuted,
-					}}
+					{...css(descriptionCss, {
+						'--margin': 0,
+						'--color': colors.textMuted,
+					})}
 					data-testid="oauth-authorize-org-locked-reason"
 				>
 					{field.reason}
@@ -75,9 +74,9 @@ export function AuthorizeOrgField(props: {
 		)
 	if (field.kind === 'pending') return null
 	return (
-		<div css={fieldCss} data-testid="oauth-authorize-org-picker">
-			<label css={labelBlockCss}>
-				<span css={fieldLabelCss}>Organization</span>
+		<div {...css(fieldCss)} data-testid="oauth-authorize-org-picker">
+			<label {...css(labelBlockCss)}>
+				<span {...css(fieldLabelCss)}>Organization</span>
 				<Select
 					name="org"
 					required
@@ -101,7 +100,7 @@ export function AuthorizeOrgField(props: {
 					))}
 				</Select>
 			</label>
-			<p css={hintCss}>
+			<p {...css(hintCss)}>
 				The agent runs as this workspace. Local compute is separate from which
 				workspace it acts in.
 			</p>
@@ -109,13 +108,10 @@ export function AuthorizeOrgField(props: {
 	)
 }
 
-const labelBlockCss = {
-	display: 'grid',
-	gap: spacing.xs,
-}
+const labelBlockCss = { '--display': 'grid', '--gap': spacing.xs }
 
 const hintCss = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
+	'--margin': 0,
+	'--font-size': typography.fontSize.sm,
+	'--color': colors.textMuted,
 }

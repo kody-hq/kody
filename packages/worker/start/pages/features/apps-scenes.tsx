@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import type { ReactNode } from 'react'
 import {
 	icon,
@@ -317,7 +316,7 @@ export function AppsShareScene(props: {
 					<span
 						className="pw-apx-track-fill"
 						aria-hidden="true"
-						css={{ '--pw-apx-fill': fillFor(role) }}
+						style={{ '--pw-apx-fill': fillFor(role) } as React.CSSProperties}
 					></span>
 					<span className="pw-apx-step" data-on="">
 						<span className="pw-apx-dot" aria-hidden="true"></span>

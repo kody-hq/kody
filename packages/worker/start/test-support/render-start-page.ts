@@ -2,8 +2,6 @@ import { routeTree } from '../routeTree.gen.ts'
 import { pageNavigationForMatches } from '../page-navigation.ts'
 import type { AppShell } from '../app-shell.ts'
 import type { SessionInfo } from '#client/session.ts'
-import createCache from '@emotion/cache'
-import { CacheProvider } from '@emotion/react'
 import { createElement, type ReactNode } from 'react'
 import { renderToString } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -24,7 +22,6 @@ export async function renderStartPage(
 	shell?: Partial<AppShell>,
 	routeStaticData?: Record<string, unknown>,
 ) {
-	const cache = createCache({ key: 'native-test' })
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	})
@@ -75,13 +72,9 @@ export async function renderStartPage(
 	try {
 		const html = renderToString(
 			createElement(
-				CacheProvider,
-				{ value: cache },
-				createElement(
-					QueryClientProvider,
-					{ client: queryClient },
-					createElement(RouterProvider, { router }),
-				),
+				QueryClientProvider,
+				{ client: queryClient },
+				createElement(RouterProvider, { router }),
 			),
 		)
 		if (html.includes('Switched to client rendering'))

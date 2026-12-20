@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { spacing } from '#universal/styles/tokens.ts'
 import { lazy, Suspense, useRef, useState } from 'react'
@@ -94,9 +94,11 @@ export function SyncedPageBlock({
 	}
 
 	return (
-		<div css={{ padding: `${spacing.sm} calc(${spacing.xs} * 12 / 4)` }}>
+		<div
+			{...css({ '--padding': `${spacing.sm} calc(${spacing.xs} * 12 / 4)` })}
+		>
 			{source?.revisionId && preview && (
-				<div css={{ display: 'flex', justifyContent: 'end' }}>
+				<div {...css({ '--display': 'flex', '--justify-content': 'end' })}>
 					<Button
 						type="button"
 						ref={trigger}
@@ -156,12 +158,12 @@ export function SyncedPageBlock({
 					</Suspense>
 					{message && <p role="alert">{message}</p>}
 					<div
-						css={{
-							display: 'flex',
-							justifyContent: 'end',
-							gap: spacing.sm,
-							marginTop: `calc(${spacing.xs} * 12 / 4)`,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--justify-content': 'end',
+							'--gap': spacing.sm,
+							'--margin-top': `calc(${spacing.xs} * 12 / 4)`,
+						})}
 					>
 						<Button
 							type="button"

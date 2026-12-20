@@ -67,6 +67,7 @@ const applicationPaths = [
 	'packages/worker/universal/markdown-first-party.ts',
 	'packages/worker/universal/highlighted-code.ts',
 	'packages/worker/public/styles.css',
+	'.tokenami/tokenami.config.ts',
 	'packages/highlight-worker/src/tokenize.ts',
 ]
 async function sourceHashes(root) {
@@ -129,7 +130,6 @@ for (const [name, root] of [
 		minify: true,
 		define: { 'process.env.NODE_ENV': '"production"' },
 		jsx: 'automatic',
-		jsxImportSource: '@emotion/react',
 		alias: {
 			react: path.join(
 				root,
@@ -190,6 +190,8 @@ for (const [name, root] of [
 				'shiki',
 				'@tanstack/markdown',
 				'@tanstack/highlight',
+				'@tokenami/css',
+				'tokenami',
 				'vite',
 				'esbuild',
 				'wrangler',

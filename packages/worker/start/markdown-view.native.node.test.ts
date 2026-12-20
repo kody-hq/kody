@@ -481,8 +481,7 @@ test('centered HTML block README markup renders safely with CSP-compatible cente
 	expect(html).not.toContain('&lt;h1')
 	expect(html).not.toContain('style=')
 	expect(html).toContain('data-markdown-align="center"')
-	expect(html).toContain('text-align:center')
-	expect(html).toContain('margin-inline:auto')
+	expect(html).toMatch(/data-markdown-align="center"[^>]*class="t-[^"]+"/)
 	expect(html).toContain('<h2 data-markdown-align="center"')
 	expect(html).not.toContain('<h1')
 	expect(html).toContain(
@@ -542,8 +541,7 @@ test('sanitized HTML supports GitHub-style formatting, tables, lists, details, i
 	expect(html).toContain('H<sub>2</sub>O')
 	expect(html).toContain('x<sup>2</sup>')
 	expect(html).toContain('<br/>')
-	expect(html).toContain('data-markdown-align="right"')
-	expect(html).toContain('text-align:right')
+	expect(html).toMatch(/data-markdown-align="right"[^>]*class="t-[^"]+"/)
 	expect(html).toContain('<h3>Markdown heading inside div</h3>')
 	expect(html).toContain('<details open=""')
 	expect(html).toContain('<summary>More details</summary>')
@@ -680,7 +678,7 @@ test('HTML sanitizer handles disclosures without blank lines, list disclosures, 
 		].join('\n'),
 	)
 	expect(listDetails).toMatch(
-		/<li><style[^>]*>[\s\S]*?<\/style><details[^>]*>\s*<summary>List toggle<\/summary><p>Body in list<\/p><\/details><\/li>/,
+		/<li><details[^>]*>\s*<summary>List toggle<\/summary><p>Body in list<\/p><\/details><\/li>/,
 	)
 
 	// 3. Remote HTML badge inside a markdown link keeps the outer link destination (no nested <a>).

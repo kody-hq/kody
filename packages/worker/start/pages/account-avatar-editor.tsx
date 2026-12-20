@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
@@ -10,7 +10,7 @@ import {
 	avatarCropState,
 	type AvatarCropState,
 } from '#client/routes/avatar-crop-state.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { useCallback, useRef, useState } from 'react'
 import { useResourceLifetime } from '../lib/primitives.ts'
 import {
@@ -38,7 +38,6 @@ import {
 } from '#universal/user-avatar-limits.ts'
 import {
 	colors,
-	mq,
 	radius,
 	shadows,
 	spacing,
@@ -411,25 +410,25 @@ export function AccountAvatarEditor({
 			ref={dialog}
 			aria-labelledby="avatar-editor-title"
 			data-testid="account-avatar-editor"
-			css={editorDialogCss}
+			{...css(editorDialogCss)}
 			onCancel={(event) => {
 				event.preventDefault()
 				close()
 			}}
 		>
 			<ShortcutContext id="avatar" />
-			<div css={editorShellCss}>
-				<div css={editorCopyCss}>
-					<h3 id="avatar-editor-title" css={editorTitleCss}>
+			<div {...css(editorShellCss)}>
+				<div {...css(editorCopyCss)}>
+					<h3 id="avatar-editor-title" {...css(editorTitleCss)}>
 						Crop your avatar
 					</h3>
-					<p css={fieldDescriptionCss}>
+					<p {...css(fieldDescriptionCss)}>
 						Drag to reposition. Pinch, scroll, or use the slider to zoom. The
 						circle is how your avatar will look.
 					</p>
 				</div>
 				{status === 'decoding' ? (
-					<p css={fieldDescriptionCss}>Reading photo…</p>
+					<p {...css(fieldDescriptionCss)}>Reading photo…</p>
 				) : null}
 				{status === 'ready' && previewUrl ? (
 					<div
@@ -437,30 +436,29 @@ export function AccountAvatarEditor({
 						data-testid="account-avatar-editor-stage"
 						role="img"
 						aria-label="Avatar crop preview"
-						css={editorStageCss}
+						{...css(editorStageCss)}
 					>
 						<img
 							src={previewUrl}
 							alt=""
 							draggable={false}
-							css={editorImageCss}
-							style={{
-								width: imageSize.width * transform.scale,
-								height: imageSize.height * transform.scale,
-								transform: `translate(${transform.offsetX}px, ${transform.offsetY}px)`,
-							}}
+							{...css(editorImageCss, {
+								'--width': `${imageSize.width * transform.scale}px`,
+								'--height': `${imageSize.height * transform.scale}px`,
+								'--transform': `translate(${transform.offsetX}px, ${transform.offsetY}px)`,
+							})}
 						/>
-						<div css={editorCircleMaskCss} />
+						<div {...css(editorCircleMaskCss)} />
 					</div>
 				) : null}
 				{status === 'ready' ? (
-					<div css={editorZoomRowCss}>
+					<div {...css(editorZoomRowCss)}>
 						<Button
 							type="button"
 							aria-label="Zoom out"
 							disabled={!canZoom || transform.scale <= cover}
 							variant="secondary"
-							css={editorZoomButtonCss}
+							{...css(editorZoomButtonCss)}
 							onClick={() => zoom(transform.scale / zoomStep)}
 						>
 							−
@@ -474,7 +472,7 @@ export function AccountAvatarEditor({
 							disabled={!canZoom}
 							aria-label="Zoom"
 							data-testid="account-avatar-editor-zoom"
-							css={editorZoomSliderCss}
+							{...css(editorZoomSliderCss)}
 							onChange={(event) => zoom(Number(event.currentTarget.value))}
 						/>
 						<Button
@@ -482,7 +480,7 @@ export function AccountAvatarEditor({
 							aria-label="Zoom in"
 							disabled={!canZoom || transform.scale >= maximum}
 							variant="secondary"
-							css={editorZoomButtonCss}
+							{...css(editorZoomButtonCss)}
 							onClick={() => zoom(transform.scale * zoomStep)}
 						>
 							+
@@ -492,21 +490,21 @@ export function AccountAvatarEditor({
 				{error ? (
 					<p
 						role="alert"
-						css={{
-							margin: 0,
-							color: colors.error,
-							fontSize: typography.fontSize.sm,
-						}}
+						{...css({
+							'--margin': 0,
+							'--color': colors.error,
+							'--font-size': typography.fontSize.sm,
+						})}
 					>
 						{error}
 					</p>
 				) : null}
-				<div css={editorActionsCss}>
+				<div {...css(editorActionsCss)}>
 					<Button
 						type="button"
 						disabled={status === 'applying'}
 						variant="secondary"
-						css={editorGhostButtonCss}
+						{...css(editorGhostButtonCss)}
 						onClick={close}
 					>
 						Cancel
@@ -515,7 +513,7 @@ export function AccountAvatarEditor({
 						type="button"
 						disabled={busy || status !== 'ready'}
 						variant="primary"
-						css={editorApplyButtonCss}
+						{...css(editorApplyButtonCss)}
 						onClick={() => void apply()}
 					>
 						{status === 'applying' ? 'Preparing…' : 'Use photo'}
@@ -567,159 +565,139 @@ async function createPreviewObjectUrl(
 	}
 }
 
-const editorDialogCss: CSSObject = {
-	width: 'min(28rem, calc(100vw - 1.5rem))',
-	maxWidth: '100vw',
-	maxHeight: '100dvh',
-	margin: 'auto',
-	padding: 0,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.lg,
-	boxShadow: shadows.md,
-	backgroundColor: colors.surface,
-	color: colors.text,
-	overflow: 'auto',
-	overscrollBehavior: 'contain',
-	'&::backdrop': {
-		backgroundColor: 'oklch(0 0 0 / 0.55)',
-	},
-	[mq.mobile]: {
-		width: '100vw',
-		height: '100dvh',
-		maxHeight: '100dvh',
-		margin: 0,
-		border: 'none',
-		borderRadius: 0,
-	},
+const editorDialogCss: TokenamiProperties = {
+	'--width': 'min(28rem, calc(100vw - 1.5rem))',
+	'--max-width': '100vw',
+	'--max-height': '100dvh',
+	'--margin': 'auto',
+	'--padding': 0,
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': radius.lg,
+	'--box-shadow': shadows.md,
+	'--background-color': colors.surface,
+	'--color': colors.text,
+	'--overflow': 'auto',
+	'--overscroll-behavior': 'contain',
+	'--backdrop_background-color': 'oklch(0 0 0 / 0.55)',
+	'--mobile_width': '100vw',
+	'--mobile_height': '100dvh',
+	'--mobile_max-height': '100dvh',
+	'--mobile_margin': 0,
+	'--mobile_border': 'none',
+	'--mobile_border-radius': '0',
 }
 
-const editorShellCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
-	minHeight: 0,
-	padding: spacing.lg,
-	paddingBottom: `max(${spacing.lg}, env(safe-area-inset-bottom))`,
-	paddingLeft: `max(${spacing.md}, env(safe-area-inset-left))`,
-	paddingRight: `max(${spacing.md}, env(safe-area-inset-right))`,
-	[mq.mobile]: {
-		minHeight: '100dvh',
-		gridTemplateRows: 'auto auto 1fr auto auto',
-		alignContent: 'start',
-	},
+const editorShellCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.md,
+	'--min-height': '0',
+	'--padding': spacing.lg,
+	'--padding-bottom': `max(${spacing.lg}, env(safe-area-inset-bottom))`,
+	'--padding-left': `max(${spacing.md}, env(safe-area-inset-left))`,
+	'--padding-right': `max(${spacing.md}, env(safe-area-inset-right))`,
+	'--mobile_min-height': '100dvh',
+	'--mobile_grid-template-rows': 'auto auto 1fr auto auto',
+	'--mobile_align-content': 'start',
 }
 
-const editorCopyCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.sm,
+const editorCopyCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.sm,
 }
 
-const editorTitleCss: CSSObject = {
-	margin: 0,
-	fontSize: '1.2rem',
-	fontWeight: 720,
-	letterSpacing: '-0.014em',
-	lineHeight: 1.2,
+const editorTitleCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-size': '1.2rem',
+	'--font-weight': 720,
+	'--letter-spacing': '-0.014em',
+	'--line-height': 1.2,
 }
 
-const editorStageCss: CSSObject = {
-	position: 'relative' as const,
-	width: 'min(22rem, 100%)',
-	aspectRatio: '1',
-	marginInline: 'auto',
-	overflow: 'hidden',
-	borderRadius: radius.md,
-	backgroundColor: colors.background,
-	touchAction: 'none',
-	cursor: 'grab',
-	userSelect: 'none',
-	outline: 'none',
-	'&:focus-visible': {
-		boxShadow: `0 0 0 3px ${colors.primarySoft}`,
-	},
-	[mq.mobile]: {
-		width: 'min(22rem, calc(100vw - 2rem))',
-		maxHeight: 'min(22rem, calc(100dvh - 16rem))',
-	},
+const editorStageCss: TokenamiProperties = {
+	'--position': 'relative',
+	'--width': 'min(22rem, 100%)',
+	'--aspect-ratio': '1',
+	'--margin-inline': 'auto',
+	'--overflow': 'hidden',
+	'--border-radius': radius.md,
+	'--background-color': colors.background,
+	'--touch-action': 'none',
+	'--cursor': 'grab',
+	'--user-select': 'none',
+	'--outline': 'none',
+	'--focus-visible_box-shadow': `0 0 0 3px ${colors.primarySoft}`,
+	'--mobile_width': 'min(22rem, calc(100vw - 2rem))',
+	'--mobile_max-height': 'min(22rem, calc(100dvh - 16rem))',
 }
 
-const editorImageCss: CSSObject = {
-	position: 'absolute' as const,
-	top: 0,
-	left: 0,
-	maxWidth: 'none',
-	maxHeight: 'none',
-	pointerEvents: 'none',
-	userSelect: 'none',
+const editorImageCss: TokenamiProperties = {
+	'--position': 'absolute',
+	'--top': '0',
+	'--left': '0',
+	'--max-width': 'none',
+	'--max-height': 'none',
+	'--pointer-events': 'none',
+	'--user-select': 'none',
 }
 
-const editorCircleMaskCss: CSSObject = {
-	position: 'absolute' as const,
-	inset: 0,
-	borderRadius: '50%',
-	border: `2px solid ${colors.onPrimary}`,
-	boxShadow: `0 0 0 999px color-mix(in srgb, ${colors.background} 58%, transparent)`,
-	pointerEvents: 'none',
+const editorCircleMaskCss: TokenamiProperties = {
+	'--position': 'absolute',
+	'--inset': '0',
+	'--border-radius': '50%',
+	'--border': `2px solid ${colors.onPrimary}`,
+	'--box-shadow': `0 0 0 999px color-mix(in srgb, ${colors.background} 58%, transparent)`,
+	'--pointer-events': 'none',
 }
 
-const editorZoomRowCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'auto 1fr auto',
-	alignItems: 'center',
-	gap: spacing.sm,
+const editorZoomRowCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--grid-template-columns': 'auto 1fr auto',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
 }
 
 const editorZoomButtonCss = {
-	minWidth: '2.75rem',
-	minHeight: '2.75rem',
-	padding: 0,
-	fontSize: '1.25rem',
-	lineHeight: 1,
-	touchAction: 'manipulation',
+	'--min-width': '2.75rem',
+	'--min-height': '2.75rem',
+	'--padding': 0,
+	'--font-size': '1.25rem',
+	'--line-height': 1,
+	'--touch-action': 'manipulation',
 }
 
-const editorZoomSliderCss: CSSObject = {
-	width: '100%',
-	height: '2.75rem',
-	margin: 0,
-	accentColor: colors.primary,
-	touchAction: 'none',
-	'&::-webkit-slider-thumb': {
-		width: '1.5rem',
-		height: '1.5rem',
-	},
-	'&::-moz-range-thumb': {
-		width: '1.5rem',
-		height: '1.5rem',
-	},
+const editorZoomSliderCss: TokenamiProperties = {
+	'--width': '100%',
+	'--height': '2.75rem',
+	'--margin': 0,
+	'--accent-color': colors.primary,
+	'--touch-action': 'none',
+	'--{&::-webkit-slider-thumb}_width': '1.5rem',
+	'--{&::-webkit-slider-thumb}_height': '1.5rem',
+	'--{&::-moz-range-thumb}_width': '1.5rem',
+	'--{&::-moz-range-thumb}_height': '1.5rem',
 }
 
-const editorActionsCss: CSSObject = {
-	display: 'flex',
-	justifyContent: 'flex-end',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-	[mq.mobile]: {
-		display: 'grid',
-		gridTemplateColumns: '1fr 1fr',
-		position: 'sticky' as const,
-		bottom: 0,
-		paddingTop: spacing.sm,
-		backgroundColor: colors.surface,
-	},
+const editorActionsCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--justify-content': 'flex-end',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
+	'--mobile_display': 'grid',
+	'--mobile_grid-template-columns': '1fr 1fr',
+	'--mobile_position': 'sticky',
+	'--mobile_bottom': '0',
+	'--mobile_padding-top': spacing.sm,
+	'--mobile_background-color': colors.surface,
 }
 
 const editorGhostButtonCss = {
-	touchAction: 'manipulation',
-	[mq.mobile]: {
-		minHeight: '2.75rem',
-		width: '100%',
-	},
+	'--touch-action': 'manipulation',
+	'--mobile_min-height': '2.75rem',
+	'--mobile_width': '100%',
 }
 
 const editorApplyButtonCss = {
-	touchAction: 'manipulation',
-	[mq.mobile]: {
-		minHeight: '2.75rem',
-		width: '100%',
-	},
+	'--touch-action': 'manipulation',
+	'--mobile_min-height': '2.75rem',
+	'--mobile_width': '100%',
 }

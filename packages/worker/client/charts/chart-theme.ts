@@ -1,3 +1,4 @@
+import { css } from '@tokenami/css'
 /**
  * Chart series palette. Mid-lightness hues chosen to stay legible on both
  * the light and dark surface colors.
@@ -19,17 +20,15 @@ export const chartEmptyFill =
 	'color-mix(in srgb, var(--color-border) 45%, transparent)'
 
 export const chartScrollerCss = {
-	minWidth: 0,
-	maxWidth: '100%',
-	overflowX: 'auto' as const,
-	WebkitOverflowScrolling: 'touch' as const,
+	'--min-width': '0',
+	'--max-width': '100%',
+	'--overflow-x': 'auto',
 } as const
 
 // Start time series at the newest values. The chart content restores ltr.
-export const chartScrollerNewestFirstCss = {
-	...chartScrollerCss,
-	direction: 'rtl' as const,
-} as const
+export const chartScrollerNewestFirstCss = css(chartScrollerCss, {
+	'--direction': 'rtl',
+}).style
 
 export function softColor(color: string, percent: number) {
 	return `color-mix(in srgb, ${color} ${percent}%, transparent)`

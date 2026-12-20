@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useRef } from 'react'
 import {
 	workbookColumnWidth,
@@ -36,14 +36,26 @@ export function WorkbookResizeHandle(props: {
 			tabIndex={0}
 			aria-keyshortcuts={props.onAutoFit ? 'Enter Delete' : 'Delete'}
 			onDoubleClick={props.onAutoFit}
-			css={{
-				position: 'absolute',
-				...(column
-					? { insetBlock: 0, insetInlineEnd: 0, width: 8, cursor: 'col-resize' }
-					: { insetInline: 0, bottom: 0, height: 7, cursor: 'row-resize' }),
-				touchAction: 'none',
-				'&:hover, &:focus-visible': { background: colors.primarySoftest },
-			}}
+			{...css(
+				{ '--position': 'absolute' },
+				column
+					? {
+							'--inset-block': '0',
+							'--inset-inline-end': '0',
+							'--width': '8px',
+							'--cursor': 'col-resize',
+						}
+					: {
+							'--inset-inline': '0',
+							'--bottom': '0',
+							'--height': '7px',
+							'--cursor': 'row-resize',
+						},
+				{
+					'--touch-action': 'none',
+					'--{&:hover,&:focus-visible}_background': colors.primarySoftest,
+				},
+			)}
 			onPointerDown={(event) => {
 				if (event.button !== 0 || !event.isPrimary) return
 				const direction =

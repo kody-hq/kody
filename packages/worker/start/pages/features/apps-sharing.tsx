@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'
 import type { Brief } from './apps-intake.tsx'

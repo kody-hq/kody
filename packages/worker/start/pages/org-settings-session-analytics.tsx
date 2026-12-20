@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { updateOrganizationSessionAnalytics } from '#start/server/org-settings-mutations'
@@ -88,20 +88,20 @@ export function OrgSettingsSessionAnalytics({
 			title="Session analytics"
 			description="Help improve Kody by letting it count how agent sessions go. Off until an Owner or Admin turns it on."
 		>
-			<div css={formCss} data-testid="org-settings-session-analytics">
+			<div {...css(formCss)} data-testid="org-settings-session-analytics">
 				<p
-					css={mutedCopyCss}
+					{...css(mutedCopyCss)}
 					data-testid="org-settings-session-analytics-state"
 				>
 					<strong>Session analytics: {stateLabels[state]}</strong>
 				</p>
 				{sessionAnalyticsAskParagraphs(orgName).map((paragraph) => (
-					<p key={paragraph} css={fieldDescriptionCss}>
+					<p key={paragraph} {...css(fieldDescriptionCss)}>
 						{paragraph}
 					</p>
 				))}
 				{state === 'enabled' ? (
-					<p css={fieldDescriptionCss}>
+					<p {...css(fieldDescriptionCss)}>
 						See what is counted, and delete any entry, on{' '}
 						<TextLink href={orgSessionInsightsPath(data.org.slug)}>
 							Session insights
@@ -115,13 +115,13 @@ export function OrgSettingsSessionAnalytics({
 					</AccountManagementMessage>
 				) : null}
 				{!canChange ? (
-					<p css={mutedCopyCss}>Only an Owner or Admin can change this.</p>
+					<p {...css(mutedCopyCss)}>Only an Owner or Admin can change this.</p>
 				) : confirmingOff ? (
 					<>
 						<AccountManagementMessage tone="error">
 							{sessionAnalyticsOffConfirmation(orgName)}
 						</AccountManagementMessage>
-						<div css={accountActionsCss}>
+						<div {...css(accountActionsCss)}>
 							<Button
 								type="button"
 								variant="danger"
@@ -143,7 +143,7 @@ export function OrgSettingsSessionAnalytics({
 						</div>
 					</>
 				) : (
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						{state === 'enabled' ? (
 							<Button
 								type="button"

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { appHotkeys } from '../commands/hotkeys.ts'
@@ -42,7 +42,7 @@ export function WorkspaceViewControls({
 		<div
 			role="group"
 			aria-label="View mode"
-			css={{ display: 'flex', gap: 1, flexShrink: 0 }}
+			{...css({ '--display': 'flex', '--gap': '1px', '--flex-shrink': 0 })}
 		>
 			<ShortcutContext id="files" />
 			{(['columns', 'icons', 'list', 'gallery'] as const).map((mode) => (
@@ -139,13 +139,13 @@ export function ThumbnailSizeControl({
 	return (
 		<label
 			title="Thumbnail size"
-			css={{
-				display: 'inline-flex',
-				alignItems: 'center',
-				gap: spacing.sm,
-				color: colors.textMuted,
-				flexShrink: 0,
-			}}
+			{...css({
+				'--display': 'inline-flex',
+				'--align-items': 'center',
+				'--gap': spacing.sm,
+				'--color': colors.textMuted,
+				'--flex-shrink': 0,
+			})}
 		>
 			<svg
 				aria-hidden="true"
@@ -166,13 +166,13 @@ export function ThumbnailSizeControl({
 				value={size}
 				aria-valuetext={`${size} pixels`}
 				onChange={(event) => onChange(Number(event.target.value))}
-				css={{
-					width: 80,
-					height: 24,
-					margin: 0,
-					accentColor: colors.primary,
-					cursor: 'pointer',
-				}}
+				{...css({
+					'--width': '80px',
+					'--height': '24px',
+					'--margin': 0,
+					'--accent-color': colors.primary,
+					'--cursor': 'pointer',
+				})}
 			/>
 			<svg
 				aria-hidden="true"

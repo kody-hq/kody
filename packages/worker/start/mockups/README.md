@@ -8,7 +8,6 @@ Proposed UI built from real components, rendered by the local dev server at
 Add `<name>.mockup.tsx` anywhere in this folder. Default-export a `Mockup`:
 
 ```tsx
-/** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
 import type { Mockup } from './mockup.ts'
 
@@ -23,8 +22,8 @@ export default {
 ```
 
 Compose shared components from `../components` and page pieces from `../pages`,
-and style new elements with the tokens in `#universal/styles/tokens.ts` so both
-color schemes follow. Pass fixture data as props.
+and use [Tokenami](../../../../docs/contributing/ui-components.md#tokenami) for
+layout and theme-aware styles. Pass fixture data as props.
 
 ## View it
 

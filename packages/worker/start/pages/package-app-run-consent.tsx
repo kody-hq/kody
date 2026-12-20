@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import {
 	AccountManagementHeader,
@@ -47,30 +47,36 @@ export function PackageAppRunConsentPage({
 				action={formAction}
 				method="post"
 				data-testid="run-as-me"
-				css={{ display: 'grid', gap: spacing.lg }}
+				{...css({ '--display': 'grid', '--gap': spacing.lg })}
 			>
 				<input type="hidden" name="packageId" value={packageId} />
 				<input type="hidden" name="publisherId" value={publisherId} />
 				<input type="hidden" name="personId" value={personId} />
-				<div css={identityRowCss}>
-					<span aria-hidden="true" css={iconFallbackCss}>
+				<div {...css(identityRowCss)}>
+					<span aria-hidden="true" {...css(iconFallbackCss)}>
 						{appName.slice(0, 1)}
 					</span>
-					<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
-						<strong css={nameCss}>{appName}</strong>
-						<p css={mutedCss}>
+					<div
+						{...css({
+							'--display': 'grid',
+							'--gap': spacing.xs,
+							'--min-width': '0',
+						})}
+					>
+						<strong {...css(nameCss)}>{appName}</strong>
+						<p className={mutedClass}>
 							Shared by {publisherName} (@{publisherUsername})
 						</p>
-						<p css={mutedCss}>Signed in as {viewerName}</p>
+						<p className={mutedClass}>Signed in as {viewerName}</p>
 					</div>
 				</div>
 				{declined ? null : (
-					<p css={mutedCss}>
+					<p className={mutedClass}>
 						We will remember this for {appName}. You can change it anytime in
 						Connected apps.
 					</p>
 				)}
-				<div css={accountActionsCss}>
+				<div {...css(accountActionsCss)}>
 					<Button
 						type="submit"
 						name="decision"
@@ -106,35 +112,35 @@ export function PackageAppRunConsentPage({
 }
 
 const identityRowCss = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.md,
-	minWidth: 0,
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': spacing.md,
+	'--min-width': '0',
 }
 
 const iconFallbackCss = {
-	width: '3rem',
-	height: '3rem',
-	borderRadius: radius.md,
-	flexShrink: 0,
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.primaryText,
-	backgroundColor: colors.primarySoft,
+	'--width': '3rem',
+	'--height': '3rem',
+	'--border-radius': radius.md,
+	'--flex-shrink': 0,
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--font-weight': typography.fontWeight.semibold,
+	'--color': colors.primaryText,
+	'--background-color': colors.primarySoft,
 }
 
 const nameCss = {
-	margin: 0,
-	fontSize: typography.fontSize.lg,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-	overflowWrap: 'anywhere' as const,
+	'--margin': 0,
+	'--font-size': typography.fontSize.lg,
+	'--font-weight': typography.fontWeight.semibold,
+	'--color': colors.text,
+	'--overflow-wrap': 'anywhere',
 }
 
-const mutedCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
+const [mutedClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()

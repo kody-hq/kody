@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -131,29 +131,28 @@ export function OrgAppMemberConnections(props: {
 		return (
 			<li
 				key={connection.credentialId}
-				css={{
-					...insetCardCss,
-					display: 'flex',
-					flexWrap: 'wrap',
-					alignItems: 'center',
-					justifyContent: 'space-between',
-					gap: spacing.sm,
-					listStyle: 'none',
-				}}
+				{...css(insetCardCss, {
+					'--display': 'flex',
+					'--flex-wrap': 'wrap',
+					'--align-items': 'center',
+					'--justify-content': 'space-between',
+					'--gap': spacing.sm,
+					'--list-style': 'none',
+				})}
 			>
-				<div css={{ display: 'grid', gap: spacing.xs }}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 					<strong>
 						{connection.yours ? 'You' : memberName(connection)}
 						{connection.memberUsername && !connection.yours
 							? ` (@${connection.memberUsername})`
 							: null}
 					</strong>
-					<span css={descriptionCss}>
+					<span {...css(descriptionCss)}>
 						{connection.accountLabel ? `${connection.accountLabel} · ` : null}
 						Connected {formatTimestampDate(connection.connectedAt)}
 					</span>
-					<span css={descriptionCss}>Connection: {connection.name}</span>
-					<span css={descriptionCss}>
+					<span {...css(descriptionCss)}>Connection: {connection.name}</span>
+					<span {...css(descriptionCss)}>
 						Allowed hosts: {connection.hosts.join(', ') || 'None'}
 					</span>
 					{connection.yours ? (
@@ -176,18 +175,25 @@ export function OrgAppMemberConnections(props: {
 	const others = data.connections.filter((connection) => !connection.yours)
 	return (
 		<section
-			css={{ display: 'grid', gap: spacing.sm }}
+			{...css({ '--display': 'grid', '--gap': spacing.sm })}
 			data-testid="org-app-member-connections"
 		>
-			<h3 css={sectionTitleCss}>Members' own accounts</h3>
-			<p css={descriptionCss}>
+			<h3 {...css(sectionTitleCss)}>Members' own accounts</h3>
+			<p {...css(descriptionCss)}>
 				Members can connect their own {title} account through this app. Each
 				connection belongs to the member and works only in this org, only in
 				their own runs. Admins can see and revoke it, but never use it or read
 				its tokens. Leaving the org removes it.
 			</p>
 			{data.own ? (
-				<ul css={{ display: 'grid', gap: spacing.sm, margin: 0, padding: 0 }}>
+				<ul
+					{...css({
+						'--display': 'grid',
+						'--gap': spacing.sm,
+						'--margin': 0,
+						'--padding': 0,
+					})}
+				>
 					{row(data.own)}
 				</ul>
 			) : null}
@@ -200,23 +206,28 @@ export function OrgAppMemberConnections(props: {
 						mode: 'personal',
 					})}
 					variant="primary"
-					css={{
-						display: 'inline-flex',
-						justifySelf: 'start',
-						textDecoration: 'none',
-					}}
+					{...css({
+						'--display': 'inline-flex',
+						'--justify-self': 'start',
+						'--text-decoration': 'none',
+					})}
 				>
 					{data.own ? 'Reconnect your account' : 'Connect your own account'}
 				</Button>
 			) : null}
 			{data.canManage ? (
 				others.length === 0 ? (
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						No other member has connected their own account yet.
 					</p>
 				) : (
 					<ul
-						css={{ display: 'grid', gap: spacing.sm, margin: 0, padding: 0 }}
+						{...css({
+							'--display': 'grid',
+							'--gap': spacing.sm,
+							'--margin': 0,
+							'--padding': 0,
+						})}
 						aria-label="Members' own connections"
 					>
 						{others.map(row)}
@@ -224,7 +235,7 @@ export function OrgAppMemberConnections(props: {
 				)
 			) : null}
 			{message ? (
-				<p role="status" css={{ ...descriptionCss, color: colors.text }}>
+				<p role="status" {...css(descriptionCss, { '--color': colors.text })}>
 					{message}
 				</p>
 			) : null}

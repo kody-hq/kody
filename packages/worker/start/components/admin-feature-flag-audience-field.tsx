@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { Field } from './field.tsx'
 import {
 	defaultFeatureFlagAudience,

@@ -1,6 +1,4 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
-
+import { css } from '@tokenami/css'
 import {
 	type McpClientKind,
 	type OnboardingAgentSurface,
@@ -20,7 +18,7 @@ export function AgentAuthCallout(props: {
 }) {
 	return (
 		<div
-			css={authNoteCss}
+			{...authNoteProps}
 			role="note"
 			data-testid="onboarding-authenticate-callout"
 		>
@@ -199,22 +197,18 @@ function renderAgentAuthHint(
 	}
 }
 
-const authNoteCss: CSSObject = {
-	...getAccentCalloutCss({ accentColor: colors.primary }),
-	gap: spacing.sm,
-	padding: `${spacing.md} ${spacing.lg}`,
-	borderLeftWidth: '6px',
-	backgroundColor: `oklch(from ${colors.primary} l c h / 0.14)`,
-	boxShadow: `0 10px 28px oklch(from ${colors.primary} l c h / 0.12)`,
-	'& > strong': {
-		font: `750 1.2rem/1.15 ${typography.fontFamilyDisplay}`,
-		color: colors.primaryText,
+const authNoteProps = css(
+	getAccentCalloutCss({ accentColor: colors.primary }),
+	{
+		'--gap': spacing.sm,
+		'--padding': `${spacing.md} ${spacing.lg}`,
+		'--border-left-width': '6px',
+		'--background-color': `oklch(from ${colors.primary} l c h / 0.14)`,
+		'--box-shadow': `0 10px 28px oklch(from ${colors.primary} l c h / 0.12)`,
+		'--{&>strong}_font': `750 1.2rem/1.15 ${typography.fontFamilyDisplay}`,
+		'--{&>strong}_color': colors.primaryText,
+		'--{&>span}_color': colors.text,
+		'--{&>span}_line-height': 1.5,
+		'--{&_code}_font': '600 0.9em ui-monospace, "SF Mono", Menlo, monospace',
 	},
-	'& > span': {
-		color: colors.text,
-		lineHeight: 1.5,
-	},
-	'& code': {
-		font: '600 0.9em ui-monospace, "SF Mono", Menlo, monospace',
-	},
-}
+)

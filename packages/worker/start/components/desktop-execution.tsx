@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from './button.tsx'
 import { Dialog } from './dialog.tsx'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
@@ -71,28 +71,29 @@ function SetupStageList({
 	return (
 		<ol
 			data-testid="desktop-setup-stages"
-			css={{
-				margin: `0 0 ${spacing.md}`,
-				padding: 0,
-				listStyle: 'none',
-				display: 'grid',
-				gap: spacing.xs,
-			}}
+			{...css({
+				'--margin': `0 0 ${spacing.md}`,
+				'--padding': 0,
+				'--list-style': 'none',
+				'--display': 'grid',
+				'--gap': spacing.xs,
+			})}
 		>
 			{stages.map((stage, index) => (
 				<li
 					key={stage.id}
 					data-stage={stage.id}
 					data-status={stage.status}
-					css={{
-						display: 'flex',
-						gap: spacing.sm,
-						alignItems: 'baseline',
-						color: stage.status === 'upcoming' ? colors.textMuted : colors.text,
-						fontWeight: stage.status === 'current' ? 600 : undefined,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--gap': spacing.sm,
+						'--align-items': 'baseline',
+						'--color':
+							stage.status === 'upcoming' ? colors.textMuted : colors.text,
+						'--font-weight': stage.status === 'current' ? 600 : undefined,
+					})}
 				>
-					<span aria-hidden css={{ minWidth: '1.5rem' }}>
+					<span aria-hidden {...css({ '--min-width': '1.5rem' })}>
 						{stage.status === 'complete'
 							? '✓'
 							: stage.status === 'current'
@@ -102,7 +103,7 @@ function SetupStageList({
 					<span>
 						{stage.label}
 						{stage.status === 'current' ? (
-							<span css={{ color: colors.textMuted }}> (current)</span>
+							<span {...css({ '--color': colors.textMuted })}> (current)</span>
 						) : null}
 					</span>
 				</li>
@@ -570,7 +571,7 @@ export function DesktopExecutionProvider({
 							<Button
 								type="button"
 								variant="secondary"
-								css={{ marginLeft: spacing.sm }}
+								{...css({ '--margin-left': spacing.sm })}
 								disabled={busy}
 								onClick={() => setOpened(false)}
 							>
@@ -628,7 +629,7 @@ export function DesktopExecutionProvider({
 									}.`}
 								</p>
 							) : (
-								<label css={{ display: 'grid', gap: spacing.sm }}>
+								<label {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 									Machine name
 									<Input
 										value={name}
@@ -652,7 +653,7 @@ export function DesktopExecutionProvider({
 								</p>
 							)}
 							{!target && needsReplacement ? (
-								<label css={{ display: 'grid', gap: spacing.sm }}>
+								<label {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 									Your chain is full. Replace an entry
 									<Select
 										value={replace}
@@ -702,7 +703,7 @@ export function DesktopExecutionProvider({
 								{`${name} will be first in your execution chain in @${target}. It keeps its personal setup, and your other entries in @${target} stay in their current order.`}
 							</p>
 							{needsReplacement ? (
-								<label css={{ display: 'grid', gap: spacing.sm }}>
+								<label {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 									Your chain is full. Replace an entry
 									<Select
 										value={replace}
@@ -754,7 +755,7 @@ export function DesktopExecutionProvider({
 						<Button
 							type="button"
 							variant="secondary"
-							css={{ marginLeft: spacing.sm }}
+							{...css({ '--margin-left': spacing.sm })}
 							disabled={busy}
 							onClick={() => void close()}
 						>

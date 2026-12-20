@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-import { css } from '@emotion/react'
+import { css } from '@tokenami/css'
 import { Badge } from './badge.tsx'
 import { Button } from './button.tsx'
 import { Switch } from './choice-controls.tsx'
@@ -269,44 +268,44 @@ export function DesktopMachineCard({
 		<section
 			aria-label="This machine"
 			data-testid="desktop-machine"
-			css={{
-				marginBottom: spacing.lg,
-				background: colors.surface,
-				border: `1px solid ${colors.border}`,
-				borderRadius: radius.lg,
-				boxShadow: shadows.sm,
-			}}
+			{...css({
+				'--margin-bottom': spacing.lg,
+				'--background': colors.surface,
+				'--border': `1px solid ${colors.border}`,
+				'--border-radius': radius.lg,
+				'--box-shadow': shadows.sm,
+			})}
 		>
-			<div css={headCss}>
+			<div className={headClass}>
 				<div
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						gap: spacing.md,
-						minWidth: 0,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--gap': spacing.md,
+						'--min-width': '0',
+					})}
 				>
-					<span aria-hidden="true" css={iconWellCss}>
+					<span aria-hidden="true" className={iconWellClass}>
 						{renderIcon('monitor', { size: '1.375rem' })}
 					</span>
-					<div css={{ minWidth: 0 }}>
-						<h2 css={nameCss}>
+					<div {...css({ '--min-width': '0' })}>
+						<h2 className={nameClass}>
 							{state?.name || 'This machine'}
 							{state?.name ? <Badge>This machine</Badge> : null}
 						</h2>
 						<p
 							data-testid="desktop-machine-status"
 							title={state?.runner?.label || undefined}
-							css={statusCss}
+							className={statusClass}
 						>
 							{status.tone ? (
-								<span aria-hidden="true" css={dotCss(status.tone)} />
+								<span aria-hidden="true" {...css(dotCss(status.tone))} />
 							) : null}
 							{status.label}
 						</p>
 					</div>
 				</div>
-				<div css={actionsCss}>
+				<div className={actionsClass}>
 					{ready && state?.contextId ? (
 						<Button
 							type="button"
@@ -357,7 +356,7 @@ export function DesktopMachineCard({
 							<MenuContent
 								align="end"
 								aria-label="Machine actions"
-								css={{ minWidth: '14rem' }}
+								{...css({ '--min-width': '14rem' })}
 							>
 								{canReadLogs ? (
 									<MenuItem
@@ -406,7 +405,7 @@ export function DesktopMachineCard({
 				</div>
 			</div>
 			{showRouting || showCommands || showAutoUpdate ? (
-				<div css={{ borderTop: `1px solid ${colors.borderSubtle}` }}>
+				<div {...css({ '--border-top': `1px solid ${colors.borderSubtle}` })}>
 					{showRouting ? (
 						<SettingRow
 							id={routingLabel}
@@ -493,18 +492,18 @@ export function DesktopMachineCard({
 			machine.error ||
 			routingError ? (
 				<div
-					css={{
-						display: 'grid',
-						gap: spacing.sm,
-						padding: `${spacing.md} ${spacing.lg}`,
-						borderTop: `1px solid ${colors.borderSubtle}`,
-						'& > p': { margin: 0 },
-					}}
+					{...css({
+						'--display': 'grid',
+						'--gap': spacing.sm,
+						'--padding': `${spacing.md} ${spacing.lg}`,
+						'--border-top': `1px solid ${colors.borderSubtle}`,
+						'--{&>p}_margin': 0,
+					})}
 				>
 					{ready && panelAction.kind === 'unavailable' ? (
 						<p
 							data-testid="desktop-setup-unavailable"
-							css={{ color: colors.textMuted }}
+							{...css({ '--color': colors.textMuted })}
 						>
 							{panelAction.reason}
 						</p>
@@ -513,17 +512,17 @@ export function DesktopMachineCard({
 					{logLines ? (
 						<pre
 							data-testid="desktop-machine-log"
-							css={{
-								margin: 0,
-								maxHeight: '16rem',
-								overflow: 'auto',
-								padding: spacing.sm,
-								background: colors.background,
-								border: `1px solid ${colors.border}`,
-								borderRadius: radius.sm,
-								fontSize: '0.8125rem',
-								whiteSpace: 'pre-wrap',
-							}}
+							{...css({
+								'--margin': 0,
+								'--max-height': '16rem',
+								'--overflow': 'auto',
+								'--padding': spacing.sm,
+								'--background': colors.background,
+								'--border': `1px solid ${colors.border}`,
+								'--border-radius': radius.sm,
+								'--font-size': '0.8125rem',
+								'--white-space': 'pre-wrap',
+							})}
 						>
 							{logLines.length ? logLines.join('\n') : 'No log lines yet.'}
 						</pre>
@@ -533,7 +532,7 @@ export function DesktopMachineCard({
 				</div>
 			) : null}
 			{showFooter ? (
-				<p data-testid="desktop-machine-runner-note" css={footerCss}>
+				<p data-testid="desktop-machine-runner-note" className={footerClass}>
 					{runnerMode === 'external' ? (
 						<>
 							{oneRunnerCopy} It was started with <code>kody daemon</code>{' '}
@@ -632,36 +631,36 @@ function SettingRow({
 }) {
 	return (
 		<div
-			css={{
-				display: 'flex',
-				alignItems: 'center',
-				justifyContent: 'space-between',
-				gap: spacing.md,
-				padding: `${spacing.md} ${spacing.lg}`,
-				'& + &': { borderTop: `1px solid ${colors.borderSubtle}` },
-			}}
+			{...css({
+				'--display': 'flex',
+				'--align-items': 'center',
+				'--justify-content': 'space-between',
+				'--gap': spacing.md,
+				'--padding': `${spacing.md} ${spacing.lg}`,
+				'--siblings_border-top': `1px solid ${colors.borderSubtle}`,
+			})}
 		>
-			<div css={{ minWidth: 0 }}>
-				<p id={id} css={{ margin: 0, fontWeight: 600 }}>
+			<div {...css({ '--min-width': '0' })}>
+				<p id={id} {...css({ '--margin': 0, '--font-weight': 600 })}>
 					{label}
 				</p>
 				<p
-					css={{
-						margin: 0,
-						color: colors.textMuted,
-						fontSize: typography.fontSize.sm,
-					}}
+					{...css({
+						'--margin': 0,
+						'--color': colors.textMuted,
+						'--font-size': typography.fontSize.sm,
+					})}
 				>
 					{description}
 				</p>
 			</div>
 			<div
-				css={{
-					display: 'flex',
-					alignItems: 'center',
-					gap: spacing.md,
-					flex: 'none',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--gap': spacing.md,
+					'--flex': 'none',
+				})}
 			>
 				{children}
 			</div>
@@ -669,45 +668,45 @@ function SettingRow({
 	)
 }
 
-const headCss = css({
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: spacing.md,
-	padding: `${spacing.lg} ${spacing.lg} ${spacing.md}`,
-})
+const [headClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_md)',
+	'--padding': 'var(--space_lg) var(--space_lg) var(--space_md)',
+})()
 
-const iconWellCss = css({
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	flex: 'none',
-	width: '2.5rem',
-	height: '2.5rem',
-	borderRadius: radius.md,
-	background: colors.primarySoft,
-	color: colors.primaryText,
-})
+const [iconWellClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--flex': 'none',
+	'--width': '2.5rem',
+	'--height': '2.5rem',
+	'--border-radius': 'var(--radius_md)',
+	'--background': 'var(--color_primary-soft)',
+	'--color': 'var(--color_primary-text)',
+})()
 
-const nameCss = css({
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'center',
-	gap: spacing.sm,
-	margin: 0,
-	fontSize: typography.fontSize.lg,
-	overflowWrap: 'anywhere',
-})
+const [nameClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--margin': 0,
+	'--font-size': 'var(--size_lg)',
+	'--overflow-wrap': 'anywhere',
+})()
 
-const statusCss = css({
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	margin: `${spacing.xs} 0 0`,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-})
+const [statusClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--margin': 'var(--space_xs) 0 0',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
 
 const toneColor: Record<StatusTone, string> = {
 	ok: colors.primary,
@@ -716,29 +715,29 @@ const toneColor: Record<StatusTone, string> = {
 }
 
 function dotCss(tone: StatusTone) {
-	return css({
-		flex: 'none',
-		width: '0.5rem',
-		height: '0.5rem',
-		borderRadius: radius.full,
-		background: toneColor[tone],
-		boxShadow: `0 0 0 3px color-mix(in srgb, ${toneColor[tone]} 20%, transparent)`,
-	})
+	return {
+		'--flex': 'none',
+		'--width': '0.5rem',
+		'--height': '0.5rem',
+		'--border-radius': radius.full,
+		'--background': toneColor[tone],
+		'--box-shadow': `0 0 0 3px color-mix(in srgb, ${toneColor[tone]} 20%, transparent)`,
+	} as const
 }
 
-const actionsCss = css({
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'center',
-	gap: spacing.sm,
-})
+const [actionsClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+})()
 
-const footerCss = css({
-	margin: 0,
-	padding: `${spacing.md} ${spacing.lg}`,
-	borderTop: `1px solid ${colors.borderSubtle}`,
-	background: colors.background,
-	borderRadius: `0 0 ${radius.lg} ${radius.lg}`,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-})
+const [footerClass] = css.compose({
+	'--margin': 0,
+	'--padding': 'var(--space_md) var(--space_lg)',
+	'--border-top': '1px solid var(--color_border-subtle)',
+	'--background': 'var(--color_background)',
+	'--border-radius': '0 0 var(--radius_lg) var(--radius_lg)',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()

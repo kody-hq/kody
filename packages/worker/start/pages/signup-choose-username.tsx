@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import {
@@ -17,9 +17,9 @@ import {
 import { useServerFn } from '@tanstack/react-start'
 import { signupConfirmSubmitAgainMessage } from '@kody-internal/shared/handle-permanence.ts'
 import { completeOauthPendingSignup } from '#start/server/auth-mutations'
-import type { CSSObject } from '@emotion/react'
+
 import { colors, spacing } from '#universal/styles/tokens.ts'
-import { getSwapLabelCss, hoverMq } from '#universal/styles/style-primitives.ts'
+import { swapLabelCss } from '#universal/styles/style-primitives.ts'
 import { buildAuthLink } from '#client/auth-links.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
 import { SiteLink } from '../components/site-link.tsx'
@@ -205,15 +205,14 @@ export function SignupChooseUsernamePage(props: {
 	}
 
 	return (
-		<div ref={trackLifecycle} css={authLayoutCss}>
+		<div ref={trackLifecycle} {...css(authLayoutCss)}>
 			{renderLoginVisualPanel('new')}
-			<div css={authPanelCss}>
+			<div {...css(authPanelCss)}>
 				{renderMobileBrand()}
-				<div css={authCardCss}>
+				<div {...css(authCardCss)}>
 					<header
 						data-rise
-						style={{ '--rise': '0' } as CSSProperties}
-						css={authHeadCss}
+						{...css(authHeadCss, { '--rise': '0' } as CSSProperties)}
 					>
 						<h1>Choose your username</h1>
 						<p>
@@ -229,8 +228,7 @@ export function SignupChooseUsernamePage(props: {
 					<form
 						aria-busy={isSubmitting}
 						data-rise
-						style={{ '--rise': '1' } as CSSProperties}
-						css={formCss}
+						{...css(formCss, { '--rise': '1' } as CSSProperties)}
 						onSubmit={handleSubmit}
 						noValidate
 					>
@@ -263,7 +261,7 @@ export function SignupChooseUsernamePage(props: {
 							<p
 								aria-live="polite"
 								data-tone={status === 'error' ? 'error' : 'info'}
-								css={formMessageCss}
+								{...css(formMessageCss)}
 							>
 								{message}
 							</p>
@@ -279,7 +277,7 @@ export function SignupChooseUsernamePage(props: {
 							}
 							variant="primary"
 							size="lg"
-							css={authSubmitCss}
+							{...authSubmit}
 						>
 							<span
 								data-swap-label
@@ -300,8 +298,7 @@ export function SignupChooseUsernamePage(props: {
 
 					<footer
 						data-rise
-						style={{ '--rise': '2' } as CSSProperties}
-						css={authFootCss}
+						{...css(authFootCss, { '--rise': '2' } as CSSProperties)}
 					>
 						<p>
 							Wrong account?{' '}
@@ -309,7 +306,7 @@ export function SignupChooseUsernamePage(props: {
 						</p>
 					</footer>
 				</div>
-				<div css={authCornerCss}>
+				<div {...css(authCornerCss)}>
 					<SiteLink href="/">&larr; Back to Kody</SiteLink>
 				</div>
 			</div>
@@ -317,105 +314,80 @@ export function SignupChooseUsernamePage(props: {
 	)
 }
 
-const mobileMq = '@media (max-width: 900px)'
-
-const authLayoutCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
-	width: '100%',
-	[mobileMq]: {
-		gridTemplateColumns: '1fr',
-	},
+const authLayoutCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr) minmax(0, 1fr)',
+	'--width': '100%',
+	'--max-900_grid-template-columns': '1fr',
 }
 
-const authPanelCss: CSSObject = {
-	display: 'flex',
-	flexDirection: 'column',
-	justifyContent: 'center',
-	gap: spacing.xl,
-	padding: `clamp(${spacing.lg}, 4vw, ${spacing['2xl']})`,
-	position: 'relative',
-	backgroundColor: colors.surface,
-	[mobileMq]: {
-		justifyContent: 'flex-start',
-		paddingTop: `clamp(${spacing.xl}, 6vw, ${spacing['2xl']})`,
-	},
+const authPanelCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--justify-content': 'center',
+	'--gap': spacing.xl,
+	'--padding': `clamp(${spacing.lg}, 4vw, ${spacing['2xl']})`,
+	'--position': 'relative',
+	'--background-color': colors.surface,
+	'--max-900_justify-content': 'flex-start',
+	'--max-900_padding-top': `clamp(${spacing.xl}, 6vw, ${spacing['2xl']})`,
 }
 
-const authCardCss: CSSObject = {
-	width: 'min(100%, 400px)',
-	marginInline: 'auto',
-	display: 'flex',
-	flexDirection: 'column',
-	gap: spacing.lg,
+const authCardCss: TokenamiProperties = {
+	'--width': 'min(100%, 400px)',
+	'--margin-inline': 'auto',
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': spacing.lg,
 }
 
-const authHeadCss: CSSObject = {
-	'& h1': {
-		margin: 0,
-		fontSize: 'clamp(1.9rem, 3vw, 2.3rem)',
-		fontWeight: 760,
-		letterSpacing: '-0.025em',
-		lineHeight: 1.05,
-	},
-	'& p': {
-		margin: `${spacing.sm} 0 0`,
-		color: colors.textMuted,
-	},
-	[mobileMq]: {
-		textAlign: 'center',
-	},
+const authHeadCss: TokenamiProperties = {
+	'--{&_h1}_margin': 0,
+	'--{&_h1}_font-size': 'clamp(1.9rem, 3vw, 2.3rem)',
+	'--{&_h1}_font-weight': 760,
+	'--{&_h1}_letter-spacing': '-0.025em',
+	'--{&_h1}_line-height': 1.05,
+	'--{&_p}_margin': `${spacing.sm} 0 0`,
+	'--{&_p}_color': colors.textMuted,
+	'--max-900_text-align': 'center',
 }
 
-const formCss: CSSObject = {
-	display: 'flex',
-	flexDirection: 'column',
-	gap: spacing.md,
+const formCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': spacing.md,
 }
 
-const authSubmitCss = [
-	getSwapLabelCss(),
-	{
-		marginTop: spacing.xs,
-		'&:disabled, &[aria-disabled="true"]': {
-			opacity: 0.7,
-			cursor: 'progress',
-			transform: 'none',
-		},
-		[hoverMq]: {
-			'&[aria-disabled="true"]:hover, &[aria-disabled="true"]:active': {
-				transform: 'none',
-				boxShadow: 'none',
-			},
-		},
-	},
-]
+const authSubmit = css(swapLabelCss, {
+	'--margin-top': spacing.xs,
+	'--unavailable_opacity': 0.7,
+	'--unavailable_cursor': 'progress',
+	'--unavailable_transform': 'none',
+	'--fine-pointer_{&[aria-disabled="true"]:hover,&[aria-disabled="true"]:active}_transform':
+		'none',
+	'--fine-pointer_{&[aria-disabled="true"]:hover,&[aria-disabled="true"]:active}_box-shadow':
+		'none',
+})
 
-const authFootCss: CSSObject = {
-	borderTop: `1px solid ${colors.border}`,
-	paddingTop: spacing.lg,
-	'& p': {
-		margin: 0,
-		fontSize: '0.95rem',
-		color: colors.textMuted,
-		textAlign: 'center',
-	},
-	'& a': {
-		color: colors.primaryText,
-		textDecorationThickness: '1.5px',
-		textUnderlineOffset: '3px',
-	},
+const authFootCss: TokenamiProperties = {
+	'--border-top': `1px solid ${colors.border}`,
+	'--padding-top': spacing.lg,
+	'--{&_p}_margin': 0,
+	'--{&_p}_font-size': '0.95rem',
+	'--{&_p}_color': colors.textMuted,
+	'--{&_p}_text-align': 'center',
+	'--{&_a}_color': colors.primaryText,
+	'--{&_a}_text-decoration-thickness': '1.5px',
+	'--{&_a}_text-underline-offset': '3px',
 }
 
-const authCornerCss: CSSObject = {
-	position: 'absolute',
-	top: 'clamp(1rem, 2.5vw, 1.8rem)',
-	right: 'clamp(1rem, 2.5vw, 1.8rem)',
-	fontSize: '0.92rem',
-	'& > a': {
-		color: colors.textMuted,
-		textDecoration: 'none',
-	},
-	'& > a:hover': { color: colors.text },
-	[mobileMq]: { display: 'none' },
+const authCornerCss: TokenamiProperties = {
+	'--position': 'absolute',
+	'--top': 'clamp(1rem, 2.5vw, 1.8rem)',
+	'--right': 'clamp(1rem, 2.5vw, 1.8rem)',
+	'--font-size': '0.92rem',
+	'--{&>a}_color': colors.textMuted,
+	'--{&>a}_text-decoration': 'none',
+	'--{&>a:hover}_color': colors.text,
+	'--max-900_display': 'none',
 }

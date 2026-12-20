@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { formatMicroUsd } from '#universal/credits.ts'
 import {
 	describeAdminAccountDeletionAcknowledgement,
@@ -30,7 +30,7 @@ export function AdminAccountDeletionSummaryList(props: {
 	return (
 		<div
 			data-testid="admin-account-deletion-summary"
-			css={{ display: 'grid', gap: spacing.md }}
+			{...css({ '--display': 'grid', '--gap': spacing.md })}
 		>
 			<MetadataGrid
 				items={[
@@ -53,19 +53,24 @@ export function AdminAccountDeletionSummaryList(props: {
 			/>
 			{summary.acknowledgementReasons.length > 0 ? (
 				<div
-					css={getAccentCalloutCss({ accentColor: colors.danger })}
+					{...css(getAccentCalloutCss({ accentColor: colors.danger }))}
 					data-testid="admin-account-deletion-acknowledgement"
 				>
-					<p css={{ margin: 0, fontWeight: typography.fontWeight.semibold }}>
+					<p
+						{...css({
+							'--margin': 0,
+							'--font-weight': typography.fontWeight.semibold,
+						})}
+					>
 						Approve only after acknowledging:
 					</p>
 					<ul
-						css={{
-							margin: 0,
-							paddingLeft: spacing.lg,
-							display: 'grid',
-							gap: spacing.xs,
-						}}
+						{...css({
+							'--margin': 0,
+							'--padding-left': spacing.lg,
+							'--display': 'grid',
+							'--gap': spacing.xs,
+						})}
 					>
 						{summary.acknowledgementReasons.map((reason) => (
 							<li key={reason}>
@@ -76,7 +81,7 @@ export function AdminAccountDeletionSummaryList(props: {
 				</div>
 			) : null}
 			{summary.deletionBlocked ? (
-				<p role="alert" css={{ margin: 0, color: colors.danger }}>
+				<p role="alert" {...css({ '--margin': 0, '--color': colors.danger })}>
 					{summary.deletionBlocked}
 				</p>
 			) : null}

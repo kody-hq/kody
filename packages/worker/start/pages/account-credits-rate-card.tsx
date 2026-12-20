@@ -1,13 +1,12 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Table } from '../components/table.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { chartColor, formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import { accountDisclosureCss } from './account-management-components.tsx'
 import { formatLedgerMicroUsd } from '#universal/credits.ts'
 import type { AccountCreditsDebitMeter } from '#universal/loader-data.ts'
 import {
 	colors,
-	mq,
 	radius,
 	spacing,
 	typography,
@@ -23,25 +22,24 @@ export function renderCreditsDebitRateCard(
 	return (
 		<details
 			data-credits-rate-card
-			css={{
-				...accountDisclosureCss,
-				borderTop: `1px solid ${colors.border}`,
-				paddingTop: `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
-				minWidth: 0,
-				maxWidth: '100%',
-			}}
+			{...css(accountDisclosureCss, {
+				'--border-top': `1px solid ${colors.border}`,
+				'--padding-top': `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
+				'--min-width': '0',
+				'--max-width': '100%',
+			})}
 		>
 			<summary>How credits are charged</summary>
 			<p
 				data-credits-rate-card-path
-				css={{
-					margin: `0 0 ${spacing.sm}`,
-					fontSize: typography.fontSize.sm,
-					color: colors.textMuted,
-					textWrap: 'pretty' as const,
-					overflowWrap: 'anywhere' as const,
-					maxWidth: '100%',
-				}}
+				{...css({
+					'--margin': `0 0 ${spacing.sm}`,
+					'--font-size': typography.fontSize.sm,
+					'--color': colors.textMuted,
+					'--text-wrap': 'pretty',
+					'--overflow-wrap': 'anywhere',
+					'--max-width': '100%',
+				})}
 			>
 				Usage within the monthly include is free. Past it, credits pay these
 				rates until they run out. Then usage beyond your included amount stops.
@@ -50,7 +48,7 @@ export function renderCreditsDebitRateCard(
 			<ul
 				data-credits-rate-card-stack
 				aria-label="Credit debit rates and usage this period"
-				css={debitRateStackCss}
+				{...css(debitRateStackCss)}
 			>
 				{meters.map((meter) => {
 					const barPercent = includeBarPercent(meter.percentOfInclude)
@@ -60,18 +58,22 @@ export function renderCreditsDebitRateCard(
 						<li
 							key={meter.meter}
 							data-credits-debit-meter={meter.meter}
-							css={debitRateStackItemCss}
+							className={debitRateStackItemClass}
 						>
-							<div css={debitRateMeterCellCss}>
+							<div className={debitRateMeterCellClass}>
 								<span>{meter.label}</span>
 								{renderIncludeBar({ barPercent, attention })}
 							</div>
-							<p css={debitRateStackRateCss}>{meter.unitRateLabel}</p>
-							<dl css={debitRateStackFactsCss}>
+							<p className={debitRateStackRateClass}>{meter.unitRateLabel}</p>
+							<dl className={debitRateStackFactsClass}>
 								{stackFacts(meter).map((fact) => (
-									<div key={fact.label} css={debitRateStackFactCss}>
-										<dt css={debitRateStackFactLabelCss}>{fact.label}</dt>
-										<dd css={debitRateStackFactValueCss}>{fact.value}</dd>
+									<div key={fact.label} className={debitRateStackFactClass}>
+										<dt className={debitRateStackFactLabelClass}>
+											{fact.label}
+										</dt>
+										<dd className={debitRateStackFactValueClass}>
+											{fact.value}
+										</dd>
 									</div>
 								))}
 							</dl>
@@ -80,25 +82,25 @@ export function renderCreditsDebitRateCard(
 				})}
 			</ul>
 			{/* Wider viewports: readable multi-column table. */}
-			<div css={debitRateTableScrollCss}>
+			<div {...css(debitRateTableScrollCss)}>
 				<Table
 					aria-label="Credit debit rates and usage this period"
-					css={{ '& th, & td': { verticalAlign: 'middle' } }}
+					{...css({ '--{&_th,&_td}_vertical-align': 'middle' })}
 				>
 					<thead>
 						<tr>
 							<th scope="col">Meter</th>
 							<th scope="col">Unit rate</th>
-							<th scope="col" css={debitRateNumericCss}>
+							<th scope="col" className={debitRateNumericClass}>
 								Monthly include
 							</th>
-							<th scope="col" css={debitRateNumericCss}>
+							<th scope="col" className={debitRateNumericClass}>
 								Used this period
 							</th>
-							<th scope="col" css={debitRateNumericCss}>
+							<th scope="col" className={debitRateNumericClass}>
 								Past include
 							</th>
-							<th scope="col" css={debitRateNumericCss}>
+							<th scope="col" className={debitRateNumericClass}>
 								Est. credits this period
 							</th>
 						</tr>
@@ -111,22 +113,22 @@ export function renderCreditsDebitRateCard(
 							return (
 								<tr key={meter.meter} data-credits-debit-meter={meter.meter}>
 									<th scope="row">
-										<div css={debitRateMeterCellCss}>
+										<div className={debitRateMeterCellClass}>
 											<span>{meter.label}</span>
 											{renderIncludeBar({ barPercent, attention })}
 										</div>
 									</th>
 									<td>{meter.unitRateLabel}</td>
-									<td css={debitRateNumericCss}>
+									<td className={debitRateNumericClass}>
 										{formatIntegerNumber(meter.include)}
 									</td>
-									<td css={debitRateNumericCss}>
+									<td className={debitRateNumericClass}>
 										{formatIntegerNumber(meter.used)}
 									</td>
-									<td css={debitRateNumericCss}>
+									<td className={debitRateNumericClass}>
 										{formatIntegerNumber(meter.pastInclude)}
 									</td>
-									<td css={debitRateNumericCss}>
+									<td className={debitRateNumericClass}>
 										{formatLedgerMicroUsd(meter.estCreditsMicroUsd)}
 									</td>
 								</tr>
@@ -153,117 +155,106 @@ function stackFacts(meter: AccountCreditsDebitMeter) {
 
 function renderIncludeBar(input: { barPercent: number; attention: boolean }) {
 	return (
-		<div aria-hidden="true" css={debitRateBarTrackCss}>
+		<div aria-hidden="true" {...css(debitRateBarTrackCss)}>
 			<div
-				css={{
-					...debitRateBarFillCss,
-					width: `${input.barPercent}%`,
-					background: input.attention ? chartColor.amber : chartColor.blue,
-				}}
+				{...css(debitRateBarFillCss, {
+					'--width': `${input.barPercent}%`,
+					'--background': input.attention ? chartColor.amber : chartColor.blue,
+				})}
 			/>
 		</div>
 	)
 }
 
-const debitRateStackCss: CSSObject = {
-	display: 'none',
-	margin: 0,
-	padding: 0,
-	listStyle: 'none' as const,
-	gap: spacing.md,
-	minWidth: 0,
-	maxWidth: '100%',
-	[mq.mobile]: {
-		display: 'grid',
-	},
+const debitRateStackCss: TokenamiProperties = {
+	'--display': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+	'--gap': spacing.md,
+	'--min-width': '0',
+	'--max-width': '100%',
+	'--mobile_display': 'grid',
 }
 
-const debitRateStackItemCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.sm,
-	minWidth: 0,
-	paddingBottom: spacing.md,
-	borderBottom: `1px solid ${colors.border}`,
-	'&:last-child': {
-		paddingBottom: 0,
-		borderBottom: 'none',
-	},
+const [debitRateStackItemClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--min-width': '0',
+	'--padding-bottom': 'var(--space_md)',
+	'--border-bottom': '1px solid var(--color_border)',
+	'--last-child_padding-bottom': 0,
+	'--last-child_border-bottom': 'none',
+})()
+
+const [debitRateStackRateClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text)',
+	'--overflow-wrap': 'anywhere',
+})()
+
+const [debitRateStackFactsClass] = css.compose({
+	'--margin': 0,
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+})()
+
+const [debitRateStackFactClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr) auto',
+	'--gap': 'var(--space_sm)',
+	'--align-items': 'baseline',
+	'--min-width': '0',
+})()
+
+const [debitRateStackFactLabelClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text-muted)',
+	'--min-width': '0',
+})()
+
+const [debitRateStackFactValueClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_sm)',
+	'--font-variant-numeric': 'tabular-nums',
+	'--color': 'var(--color_text)',
+	'--text-align': 'end',
+	'--white-space': 'nowrap',
+})()
+
+const debitRateTableScrollCss: TokenamiProperties = {
+	'--display': 'block',
+	'--min-width': '0',
+	'--max-width': '100%',
+	'--overflow-x': 'auto',
+	'--mobile_display': 'none',
 }
 
-const debitRateStackRateCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	color: colors.text,
-	overflowWrap: 'anywhere' as const,
+const [debitRateNumericClass] = css.compose({
+	'--text-align': 'end',
+	'--font-variant-numeric': 'tabular-nums',
+	'--white-space': 'nowrap',
+})()
+
+const [debitRateMeterCellClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+	'--font-weight': 'var(--weight_semibold)',
+	'--color': 'var(--color_text)',
+})()
+
+const debitRateBarTrackCss: TokenamiProperties = {
+	'--height': '8px',
+	'--border-radius': radius.md,
+	'--background': colors.border,
+	'--overflow': 'hidden',
+	'--width': '100%',
+	'--max-width': '10rem',
+	'--mobile_max-width': 'none',
 }
 
-const debitRateStackFactsCss: CSSObject = {
-	margin: 0,
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-}
-
-const debitRateStackFactCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) auto',
-	gap: spacing.sm,
-	alignItems: 'baseline' as const,
-	minWidth: 0,
-}
-
-const debitRateStackFactLabelCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-	minWidth: 0,
-}
-
-const debitRateStackFactValueCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	fontVariantNumeric: 'tabular-nums' as const,
-	color: colors.text,
-	textAlign: 'end' as const,
-	whiteSpace: 'nowrap' as const,
-}
-
-const debitRateTableScrollCss: CSSObject = {
-	display: 'block',
-	minWidth: 0,
-	maxWidth: '100%',
-	overflowX: 'auto' as const,
-	[mq.mobile]: {
-		display: 'none',
-	},
-}
-
-const debitRateNumericCss: CSSObject = {
-	textAlign: 'end' as const,
-	fontVariantNumeric: 'tabular-nums' as const,
-	whiteSpace: 'nowrap' as const,
-}
-
-const debitRateMeterCellCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-}
-
-const debitRateBarTrackCss: CSSObject = {
-	height: '8px',
-	borderRadius: radius.md,
-	background: colors.border,
-	overflow: 'hidden',
-	width: '100%',
-	maxWidth: '10rem',
-	[mq.mobile]: {
-		maxWidth: 'none',
-	},
-}
-
-const debitRateBarFillCss: CSSObject = {
-	height: '100%',
-}
+const debitRateBarFillCss: TokenamiProperties = { '--height': '100%' }

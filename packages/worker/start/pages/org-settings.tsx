@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
-import { Button } from '../components/button.tsx'
+import { Button, getButtonCss } from '../components/button.tsx'
 import { Dialog, DialogActions } from '../components/dialog.tsx'
 import {
 	updateOrganizationProfile,
@@ -8,7 +8,7 @@ import {
 	removeOrganizationPhoto,
 	saveOrganizationAvatar,
 } from '#start/server/org-settings-mutations'
-import type { CSSObject } from '@emotion/react'
+
 import { useState } from 'react'
 import {
 	hashKey,
@@ -25,7 +25,6 @@ import type { OrgSettingsLoaderData } from '#universal/loader-data.ts'
 import { orgIdentity } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 import {
-	getButtonCss,
 	fieldCss,
 	fieldLabelCss,
 	fieldDescriptionCss,
@@ -226,7 +225,7 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 			{data.org.personal ? (
 				<>
 					<AccountManagementPanel title="Identity">
-						<p css={mutedCopyCss}>
+						<p className={mutedCopyClass}>
 							This is your personal organization. Your name, photo, and handle
 							come from your{' '}
 							<TextLink tone="prose" href={routes.account.href()}>
@@ -255,21 +254,21 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 			) : (
 				<>
 					<AccountManagementPanel title="Profile">
-						<div css={identityRowCss} data-testid="org-settings-identity">
+						<div {...css(identityRowCss)} data-testid="org-settings-identity">
 							<UserAvatar
 								displayName={identity.avatarName}
 								avatarUrl={identity.avatarUrl}
 								size={44}
 								variant="well"
 							/>
-							<span css={identityTextCss}>
-								<span css={identityNameCss}>{identity.name}</span>
-								<span css={identityDetailCss}>{identity.handle}</span>
+							<span {...css(identityTextCss)}>
+								<span {...css(identityNameCss)}>{identity.name}</span>
+								<span {...css(identityDetailCss)}>{identity.handle}</span>
 							</span>
 						</div>
 						{data.canManage ? (
-							<div css={avatarActionsCss}>
-								<label css={getButtonCss({ variant: 'secondary' })}>
+							<div {...css(avatarActionsCss)}>
+								<label {...getButtonCss({ variant: 'secondary' })}>
 									{renderIcon('photo', { size: '1.05rem' })}
 									{identity.avatarUrl ? 'Change photo' : 'Add photo'}
 									<input
@@ -312,7 +311,7 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 						) : null}
 						{data.canManage ? (
 							<form
-								css={formCss}
+								{...css(formCss)}
 								onSubmit={(event) => {
 									event.preventDefault()
 									void submit(
@@ -339,15 +338,18 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 										}
 									/>
 								</Field>
-								<div css={fieldCss}>
-									<span css={fieldLabelCss}>Handle</span>
+								<div {...css(fieldCss)}>
+									<span {...css(fieldLabelCss)}>Handle</span>
 									<p
 										aria-describedby="org-settings-handle-note"
-										css={handleValueCss}
+										{...css(handleValueCss)}
 									>
 										{handleUrlPreview(data.org.slug)}
 									</p>
-									<p id="org-settings-handle-note" css={fieldDescriptionCss}>
+									<p
+										id="org-settings-handle-note"
+										{...css(fieldDescriptionCss)}
+									>
 										{handlePermanentNote} Change the name above to change how
 										the organization appears.
 									</p>
@@ -359,7 +361,7 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 									disabled={isPending}
 									testId="org-settings-visibility"
 								/>
-								<div css={accountActionsCss}>
+								<div {...css(accountActionsCss)}>
 									<Button type="submit" disabled={isPending} variant="primary">
 										{profile.isPending ? 'Saving…' : 'Save changes'}
 									</Button>
@@ -368,7 +370,7 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 						) : (
 							<>
 								<p
-									css={mutedCopyCss}
+									className={mutedCopyClass}
 									data-testid="org-settings-visibility-value"
 								>
 									Page visibility:{' '}
@@ -376,7 +378,7 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 										? 'Public. Anyone can open its page.'
 										: 'Private. Only members can open its page.'}
 								</p>
-								<p css={mutedCopyCss}>
+								<p className={mutedCopyClass}>
 									Only an owner can change this organization's profile.
 								</p>
 							</>
@@ -401,12 +403,12 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 					/>
 					{data.canDelete ? (
 						<AccountManagementPanel title="Delete organization">
-							<p css={fieldDescriptionCss}>
+							<p {...css(fieldDescriptionCss)}>
 								This soft-deletes the organization. Members lose access
 								immediately. Owners can restore it for 30 days from Account →
 								Organizations.
 							</p>
-							<div css={accountActionsCss}>
+							<div {...css(accountActionsCss)}>
 								<Button
 									type="button"
 									data-testid="delete-org"
@@ -434,7 +436,7 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 								data-testid="delete-org-dialog"
 							>
 								<form
-									css={deleteDialogFormCss}
+									{...css(deleteDialogFormCss)}
 									onSubmit={(event) => {
 										event.preventDefault()
 										void submit(
@@ -490,50 +492,45 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 	)
 }
 
-const mutedCopyCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
+const [mutedCopyClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+})()
+
+const formCss: TokenamiProperties = { '--display': 'grid', '--gap': spacing.lg }
+
+const identityRowCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.md,
 }
 
-const formCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.lg,
+const identityTextCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--min-width': '0',
 }
 
-const identityRowCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
+const identityNameCss: TokenamiProperties = { '--font-weight': 650 }
+
+const handleValueCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-family': typography.fontFamilyMono,
+	'--color': colors.text,
 }
 
-const identityTextCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
+const identityDetailCss: TokenamiProperties = {
+	'--font-size': typography.fontSize.sm,
+	'--color': colors.textMuted,
 }
 
-const identityNameCss: CSSObject = {
-	fontWeight: 650,
+const avatarActionsCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
 }
 
-const handleValueCss: CSSObject = {
-	margin: 0,
-	fontFamily: typography.fontFamilyMono,
-	color: colors.text,
-}
-
-const identityDetailCss: CSSObject = {
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-}
-
-const avatarActionsCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-}
-
-const deleteDialogFormCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
+const deleteDialogFormCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.md,
 }

@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { useRef, useState } from 'react'
 import { Button } from '../../components/button.tsx'
 import { useResourceLifetime } from '../../lib/primitives.ts'

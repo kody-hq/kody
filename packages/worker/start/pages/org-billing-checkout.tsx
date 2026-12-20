@@ -1,15 +1,12 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { startCheckoutFromLink } from '#start/server/billing-mutations'
 import type { OrgBillingCheckoutLoaderData } from '#universal/loader-data.ts'
 import { giftTrialCheckoutCopy } from './gift-trial-checkout-copy.tsx'
 import { orgBillingPath } from '#universal/org-pages.ts'
-import { colors } from '#universal/styles/tokens.ts'
-import {
-	descriptionCss,
-	layoutMaxWidths,
-} from '#universal/styles/style-primitives.ts'
+import { colors, layoutMaxWidths } from '#universal/styles/tokens.ts'
+import { descriptionCss } from '#universal/styles/style-primitives.ts'
 import { Button } from '../components/button.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import {
@@ -52,7 +49,7 @@ export function OrgBillingCheckoutPage({
 					</AccountManagementMessage>
 				</AccountManagementPanel>
 			)}
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				<TextLink
 					tone="muted"
 					href={orgBillingPath(payload.ok ? payload.org.slug : payload.orgSlug)}
@@ -101,7 +98,7 @@ function ConfirmPanel({
 			description={`Billed ${interval === 'year' ? 'annually' : 'monthly'}, for every owner and member of the organization.`}
 		>
 			{giftTrialCheckout ? (
-				<p css={{ margin: 0, color: colors.text }}>
+				<p {...css({ '--margin': 0, '--color': colors.text })}>
 					{giftTrialCheckoutCopy(giftTrialCheckout)}
 				</p>
 			) : null}

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import {
 	useMutation,
 	useQueryClient,
@@ -15,7 +15,7 @@ import {
 	sessionInsightsMinSessions,
 	sessionStuckKindLabels,
 } from '#universal/session-analytics.ts'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 import { Button } from '../components/button.tsx'
 import { Table } from '../components/table.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
@@ -27,17 +27,20 @@ import {
 	MetadataGrid,
 } from './account-management-components.tsx'
 
-const mutedCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
-const numberCellCss = {
-	textAlign: 'end' as const,
-	fontVariantNumeric: 'tabular-nums',
-	whiteSpace: 'nowrap' as const,
-}
-const tableScrollCss = { overflowX: 'auto' as const, minWidth: 0 }
+const [mutedClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
+const [numberCellClass] = css.compose({
+	'--text-align': 'end',
+	'--font-variant-numeric': 'tabular-nums',
+	'--white-space': 'nowrap',
+})()
+const [tableScrollClass] = css.compose({
+	'--overflow-x': 'auto',
+	'--min-width': '0',
+})()
 
 function percent(value: number | null) {
 	return value === null ? 'Not enough data' : `${Math.round(value * 100)}%`
@@ -129,21 +132,23 @@ export function AdminSessionInsightsRoute({
 				description="Ranked by sessions. Mark a pattern fixed to compare the share stuck before and after."
 			>
 				{data.patterns.length === 0 ? (
-					<p css={mutedCss}>No stuck pattern is over the minimum yet.</p>
+					<p className={mutedClass}>
+						No stuck pattern is over the minimum yet.
+					</p>
 				) : (
-					<div css={tableScrollCss}>
+					<div className={tableScrollClass}>
 						<Table aria-label="Stuck patterns">
 							<thead>
 								<tr>
 									<th scope="col">Category</th>
 									<th scope="col">Stuck on</th>
-									<th scope="col" css={numberCellCss}>
+									<th scope="col" className={numberCellClass}>
 										Sessions
 									</th>
-									<th scope="col" css={numberCellCss}>
+									<th scope="col" className={numberCellClass}>
 										Organizations
 									</th>
-									<th scope="col" css={numberCellCss}>
+									<th scope="col" className={numberCellClass}>
 										Share of category
 									</th>
 									<th scope="col">Fix</th>
@@ -154,18 +159,23 @@ export function AdminSessionInsightsRoute({
 									<tr
 										key={`${pattern.categoryId}|${pattern.stuckKind}|${pattern.stuckTool}`}
 									>
-										<th scope="row" css={{ fontWeight: 'inherit' }}>
+										<th
+											scope="row"
+											{...css({ '--font-weight': 'var(--weight_normal)' })}
+										>
 											{pattern.categoryName}
 										</th>
 										<td>
 											{sessionStuckKindLabels[pattern.stuckKind]} (
 											{pattern.stuckTool})
 										</td>
-										<td css={numberCellCss}>
+										<td className={numberCellClass}>
 											{pattern.sessions.toLocaleString()}
 										</td>
-										<td css={numberCellCss}>{pattern.orgs.toLocaleString()}</td>
-										<td css={numberCellCss}>
+										<td className={numberCellClass}>
+											{pattern.orgs.toLocaleString()}
+										</td>
+										<td className={numberCellClass}>
 											{Math.round(pattern.share * 100)}%
 										</td>
 										<td>
@@ -207,20 +217,20 @@ export function AdminSessionInsightsRoute({
 				description="Clients over the minimum."
 			>
 				{data.clients.length === 0 ? (
-					<p css={mutedCss}>No client is over the minimum yet.</p>
+					<p className={mutedClass}>No client is over the minimum yet.</p>
 				) : (
-					<div css={tableScrollCss}>
+					<div className={tableScrollClass}>
 						<Table aria-label="Sessions by client">
 							<thead>
 								<tr>
 									<th scope="col">Client</th>
-									<th scope="col" css={numberCellCss}>
+									<th scope="col" className={numberCellClass}>
 										Sessions
 									</th>
-									<th scope="col" css={numberCellCss}>
+									<th scope="col" className={numberCellClass}>
 										Ended without errors
 									</th>
-									<th scope="col" css={numberCellCss}>
+									<th scope="col" className={numberCellClass}>
 										Ended stuck
 									</th>
 								</tr>
@@ -228,14 +238,19 @@ export function AdminSessionInsightsRoute({
 							<tbody>
 								{data.clients.map((row) => (
 									<tr key={row.clientName}>
-										<th scope="row" css={{ fontWeight: 'inherit' }}>
+										<th
+											scope="row"
+											{...css({ '--font-weight': 'var(--weight_normal)' })}
+										>
 											{row.clientName}
 										</th>
-										<td css={numberCellCss}>{row.sessions.toLocaleString()}</td>
-										<td css={numberCellCss}>
+										<td className={numberCellClass}>
+											{row.sessions.toLocaleString()}
+										</td>
+										<td className={numberCellClass}>
 											{share(row.endedWithoutErrors, row.sessions)}
 										</td>
-										<td css={numberCellCss}>
+										<td className={numberCellClass}>
 											{share(row.stuck, row.sessions)}
 										</td>
 									</tr>
@@ -295,19 +310,24 @@ export function AdminSessionInsightsRoute({
 				description="Names the model proposed and both checks accepted. Retire one to remove the name and every count stored under it."
 			>
 				{data.categories.length === 0 ? (
-					<p css={mutedCss}>No categories yet.</p>
+					<p className={mutedClass}>No categories yet.</p>
 				) : (
-					<div css={tableScrollCss}>
+					<div className={tableScrollClass}>
 						<Table aria-label="Categories">
 							<thead>
 								<tr>
 									<th scope="col">Name</th>
 									<th scope="col">Status</th>
-									<th scope="col" css={numberCellCss}>
+									<th scope="col" className={numberCellClass}>
 										Sessions
 									</th>
 									<th scope="col">
-										<span css={{ position: 'absolute', left: '-9999px' }}>
+										<span
+											{...css({
+												'--position': 'absolute',
+												'--left': '-9999px',
+											})}
+										>
 											Retire
 										</span>
 									</th>
@@ -316,16 +336,24 @@ export function AdminSessionInsightsRoute({
 							<tbody>
 								{data.categories.map((category) => (
 									<tr key={category.id}>
-										<th scope="row" css={{ fontWeight: 'inherit' }}>
+										<th
+											scope="row"
+											{...css({ '--font-weight': 'var(--weight_normal)' })}
+										>
 											{category.name}
 										</th>
 										<td>{category.status}</td>
-										<td css={numberCellCss}>
+										<td className={numberCellClass}>
 											{category.sessions === null
 												? 'Under minimum'
 												: category.sessions.toLocaleString()}
 										</td>
-										<td css={{ textAlign: 'end', paddingBlock: spacing.xs }}>
+										<td
+											{...css({
+												'--text-align': 'end',
+												'--padding-block': spacing.xs,
+											})}
+										>
 											{category.status === 'active' ? (
 												<Button
 													type="button"

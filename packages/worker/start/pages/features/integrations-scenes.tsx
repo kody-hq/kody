@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import {
 	at,
 	PrimitiveWidgetFrame,

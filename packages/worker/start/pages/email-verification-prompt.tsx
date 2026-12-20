@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { useServerFn } from '@tanstack/react-start'
@@ -92,30 +92,30 @@ function renderDeliveryIndicator(
 			role="status"
 			data-testid="email-verification-delivery-indicator"
 			data-indicator={indicator}
-			css={{
-				display: 'flex',
-				alignItems: 'center',
-				gap: spacing.sm,
-				margin: 0,
-				color: iconColor,
-				fontSize: '0.95rem',
-			}}
+			{...css({
+				'--display': 'flex',
+				'--align-items': 'center',
+				'--gap': spacing.sm,
+				'--margin': 0,
+				'--color': iconColor,
+				'--font-size': '0.95rem',
+			})}
 		>
 			<span
 				aria-hidden="true"
-				css={
+				{...css(
 					indicator === 'waiting'
 						? deliverySpinnerCss
 						: {
-								display: 'inline-flex',
-								alignItems: 'center',
-								justifyContent: 'center',
-								width: '1.1rem',
-								height: '1.1rem',
-								fontWeight: 700,
-								lineHeight: 1,
-							}
-				}
+								'--display': 'inline-flex',
+								'--align-items': 'center',
+								'--justify-content': 'center',
+								'--width': '1.1rem',
+								'--height': '1.1rem',
+								'--font-weight': 700,
+								'--line-height': 1,
+							},
+				)}
 			>
 				{indicator === 'waiting'
 					? null
@@ -146,37 +146,37 @@ export function renderEmailVerificationPrompt(
 	return (
 		<section
 			aria-label="Email verification status"
-			css={{
-				...cardCss,
-				borderColor: delivery.tone === 'error' ? colors.danger : colors.primary,
-				backgroundColor:
+			{...css(cardCss, {
+				'--border-color':
+					delivery.tone === 'error' ? colors.danger : colors.primary,
+				'--background-color':
 					delivery.tone === 'error'
 						? 'color-mix(in srgb, var(--color-danger) 6%, transparent)'
 						: colors.primarySoftest,
-			}}
+			})}
 		>
-			<h2 css={cardTitleCss}>{promptTitle}</h2>
+			<h2 {...css(cardTitleCss)}>{promptTitle}</h2>
 			{renderDeliveryIndicator(delivery.indicator)}
-			<p css={descriptionCss}>{promptDescription}</p>
+			<p {...css(descriptionCss)}>{promptDescription}</p>
 			{delivery.helpHref && delivery.helpLabel ? (
-				<p css={{ ...descriptionCss, margin: 0 }}>
+				<p {...css(descriptionCss, { '--margin': 0 })}>
 					<TextLink tone="muted" href={delivery.helpHref}>
 						{delivery.helpLabel}
 					</TextLink>
 				</p>
 			) : null}
 			{options.email ? (
-				<p css={{ ...descriptionCss, margin: 0 }}>
+				<p {...css(descriptionCss, { '--margin': 0 })}>
 					Sent to <strong>{options.email}</strong>
 				</p>
 			) : null}
 			<div
-				css={{
-					display: 'flex',
-					gap: spacing.sm,
-					flexWrap: 'wrap',
-					alignItems: 'center',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.sm,
+					'--flex-wrap': 'wrap',
+					'--align-items': 'center',
+				})}
 			>
 				<Button
 					type="button"
@@ -215,10 +215,11 @@ export function renderEmailVerificationPrompt(
 			{options.resendMessage ? (
 				<p
 					role="status"
-					css={{
-						color: options.resendTone === 'error' ? colors.error : colors.text,
-						margin: 0,
-					}}
+					{...css({
+						'--color':
+							options.resendTone === 'error' ? colors.error : colors.text,
+						'--margin': 0,
+					})}
 				>
 					{options.resendMessage}
 				</p>
@@ -228,14 +229,11 @@ export function renderEmailVerificationPrompt(
 }
 
 const deliverySpinnerCss = {
-	display: 'inline-block',
-	width: '1.1rem',
-	height: '1.1rem',
-	borderRadius: '999px',
-	border: `2px solid color-mix(in srgb, ${colors.primary} 30%, transparent)`,
-	borderTopColor: colors.primary,
-	animation: 'kody-email-delivery-spin 0.8s linear infinite',
-	'@keyframes kody-email-delivery-spin': {
-		to: { transform: 'rotate(360deg)' },
-	},
+	'--display': 'inline-block',
+	'--width': '1.1rem',
+	'--height': '1.1rem',
+	'--border-radius': '999px',
+	'--border': `2px solid color-mix(in srgb, ${colors.primary} 30%, transparent)`,
+	'--border-top-color': colors.primary,
+	'--animation': 'var(--anim_kody-email-delivery-spin) 0.8s linear infinite',
 }

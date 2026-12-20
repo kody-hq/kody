@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { PageSection } from '../components/page-section.tsx'
@@ -120,13 +120,13 @@ export function AccountEmailMissingGrant({
 			/>
 			<div
 				data-testid="email-missing-grant"
-				css={{ display: 'grid', gap: spacing.sm }}
+				{...css({ '--display': 'grid', '--gap': spacing.sm })}
 			>
 				<AccountManagementMessage tone="info">
 					You need the <code>email:read</code> grant to read this workspace's
 					inbox. An org Owner can grant it org-wide on the Grants page.
 				</AccountManagementMessage>
-				<p css={{ margin: 0 }}>
+				<p {...css({ '--margin': 0 })}>
 					<Button href={orgGrantsPath(orgSlug)} variant="secondary">
 						Open Grants
 					</Button>
@@ -518,17 +518,17 @@ export function AccountEmailPage({
 				<>
 					{data.outboundDeliveryPausedAt ? (
 						<div
-							css={{
-								display: 'grid',
-								gap: spacing.sm,
-								padding: spacing.md,
-								border: `1px solid ${colors.border}`,
-								borderRadius: '8px',
-								background: colors.primarySoftest,
-							}}
+							{...css({
+								'--display': 'grid',
+								'--gap': spacing.sm,
+								'--padding': spacing.md,
+								'--border': `1px solid ${colors.border}`,
+								'--border-radius': '8px',
+								'--background': colors.primarySoftest,
+							})}
 							data-testid="outbound-email-paused"
 						>
-							<p css={{ margin: 0 }}>
+							<p {...css({ '--margin': 0 })}>
 								Outbound email is paused after repeated delivery failures.
 								Resume once the destination can receive mail from kody.codes
 								again.
@@ -547,9 +547,9 @@ export function AccountEmailPage({
 						</div>
 					) : null}
 					{data.inboxAddress ? (
-						<p css={{ margin: 0, color: colors.text }}>
+						<p {...css({ '--margin': 0, '--color': colors.text })}>
 							Inbox address:{' '}
-							<code css={{ overflowWrap: 'anywhere' }}>
+							<code {...css({ '--overflow-wrap': 'anywhere' })}>
 								{data.inboxAddress}
 							</code>
 						</p>
@@ -611,8 +611,8 @@ export function AccountEmailPage({
 							),
 							cells: {
 								subject: (
-									<span css={subjectCellCss}>
-										<span css={truncatedTextCss}>
+									<span {...css(subjectCellCss)}>
+										<span {...css(truncatedTextCss)}>
 											{emailMessage.subject || '(no subject)'}
 										</span>
 										<EmailTriageBadges
@@ -623,8 +623,8 @@ export function AccountEmailPage({
 									</span>
 								),
 								from: (
-									<span css={subjectCellCss}>
-										<span css={truncatedTextCss}>
+									<span {...css(subjectCellCss)}>
+										<span {...css(truncatedTextCss)}>
 											{emailMessage.from_address ??
 												emailMessage.envelope_from ??
 												'Unknown sender'}
@@ -647,7 +647,7 @@ export function AccountEmailPage({
 								direction: directionLabel(emailMessage.direction),
 								status: statusLabel(emailMessage),
 								date: (
-									<span css={recordStampCss}>
+									<span {...css(recordStampCss)}>
 										{formatNullableTimestamp(
 											messageDate(emailMessage),
 											'Unknown',
@@ -659,12 +659,12 @@ export function AccountEmailPage({
 						footer={
 							totalPages > 1 ? (
 								<div
-									css={{
-										display: 'flex',
-										gap: spacing.sm,
-										alignItems: 'center',
-										justifyContent: 'center',
-									}}
+									{...css({
+										'--display': 'flex',
+										'--gap': spacing.sm,
+										'--align-items': 'center',
+										'--justify-content': 'center',
+									})}
 								>
 									<Button
 										type="button"
@@ -677,11 +677,11 @@ export function AccountEmailPage({
 										Previous
 									</Button>
 									<p
-										css={{
-											margin: 0,
-											color: colors.textMuted,
-											fontSize: typography.fontSize.xs,
-										}}
+										{...css({
+											'--margin': 0,
+											'--color': colors.textMuted,
+											'--font-size': typography.fontSize.xs,
+										})}
 									>
 										Page {currentPage} of {totalPages}
 									</p>
@@ -770,11 +770,11 @@ export function AccountEmailPage({
 						{(usage) =>
 							usage && !('missingGrant' in usage) ? (
 								<p
-									css={{
-										margin: 0,
-										color: colors.textMuted,
-										fontSize: typography.fontSize.sm,
-									}}
+									{...css({
+										'--margin': 0,
+										'--color': colors.textMuted,
+										'--font-size': typography.fontSize.sm,
+									})}
 								>
 									Plan {usage.plan}: {usage.stored_messages.count}/
 									{usage.stored_messages.limit} stored ·{' '}
@@ -805,7 +805,7 @@ export function AccountEmailPage({
 			{showUnverified ? (
 				<>
 					{data.inboxAddress ? (
-						<p css={{ margin: 0 }}>
+						<p {...css({ '--margin': 0 })}>
 							Your inbox address will be <code>{data.inboxAddress}</code> after
 							verification.
 						</p>

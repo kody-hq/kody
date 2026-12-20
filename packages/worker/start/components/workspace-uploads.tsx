@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { stackCss } from './layout.tsx'
 import { Button } from './button.tsx'
 import {
@@ -161,36 +161,36 @@ export function WorkspaceUploads({
 			{!!jobs.length && (
 				<section
 					aria-label="Uploads"
-					css={{
-						position: preview ? 'relative' : 'fixed',
-						right: preview ? undefined : 16,
-						bottom: preview
+					{...css({
+						'--position': preview ? 'relative' : 'fixed',
+						'--right': preview ? undefined : '16px',
+						'--bottom': preview
 							? undefined
 							: 'max(16px, env(safe-area-inset-bottom))',
-						width: 'min(360px, calc(100vw - 32px))',
-						zIndex: 80,
-						background: colors.surface,
-						border: `1px solid ${colors.border}`,
-						borderRadius: 10,
-						boxShadow: '0 4px 24px #00000012',
-						overflow: 'hidden',
-						fontSize: 12,
-						color: colors.text,
-					}}
+						'--width': 'min(360px, calc(100vw - 32px))',
+						'--z-index': 80,
+						'--background': colors.surface,
+						'--border': `1px solid ${colors.border}`,
+						'--border-radius': '10px',
+						'--box-shadow': '0 4px 24px #00000012',
+						'--overflow': 'hidden',
+						'--font-size': '12px',
+						'--color': colors.text,
+					})}
 				>
 					<div
-						css={{
-							display: 'flex',
-							alignItems: 'center',
-							gap: spacing.sm,
-							padding: `${spacing.sm} ${spacing.sm}`,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': spacing.sm,
+							'--padding': `${spacing.sm} ${spacing.sm}`,
+						})}
 					>
 						<Button
 							type="button"
 							variant="ghost"
 							size="sm"
-							css={{ flex: 1, justifyContent: 'space-between' }}
+							{...css({ '--flex': 1, '--justify-content': 'space-between' })}
 							aria-label={open ? 'Minimize uploads' : 'Show uploads'}
 							aria-expanded={open}
 							onClick={() => setOpen(!open)}
@@ -221,41 +221,45 @@ export function WorkspaceUploads({
 					</div>
 					{open && (
 						<div
-							css={{
-								maxHeight: 'min(320px, 50dvh)',
-								overflow: 'auto',
-								borderTop: `1px solid ${colors.borderSubtle}`,
-							}}
+							{...css({
+								'--max-height': 'min(320px, 50dvh)',
+								'--overflow': 'auto',
+								'--border-top': `1px solid ${colors.borderSubtle}`,
+							})}
 						>
 							{jobs.map((job) => (
 								<div
 									key={job.id}
-									css={{
-										...stackCss('xs'),
-										padding: `${spacing.sm} ${spacing.md}`,
-										'& + &': { borderTop: `1px solid ${colors.borderSubtle}` },
-									}}
+									{...css(stackCss('xs'), {
+										'--padding': `${spacing.sm} ${spacing.md}`,
+										'--siblings_border-top': `1px solid ${colors.borderSubtle}`,
+									})}
 								>
 									<div
-										css={{
-											display: 'flex',
-											gap: spacing.sm,
-											alignItems: 'center',
-										}}
+										{...css({
+											'--display': 'flex',
+											'--gap': spacing.sm,
+											'--align-items': 'center',
+										})}
 									>
-										<div css={{ minWidth: 0, flex: 1 }}>
+										<div {...css({ '--min-width': '0', '--flex': 1 })}>
 											<div
-												css={{
-													overflow: 'hidden',
-													textOverflow: 'ellipsis',
-													whiteSpace: 'nowrap',
-													fontWeight: 550,
-												}}
+												{...css({
+													'--overflow': 'hidden',
+													'--text-overflow': 'ellipsis',
+													'--white-space': 'nowrap',
+													'--font-weight': 550,
+												})}
 												title={job.name}
 											>
 												{job.name}
 											</div>
-											<div css={{ fontSize: 11, color: colors.textMuted }}>
+											<div
+												{...css({
+													'--font-size': '11px',
+													'--color': colors.textMuted,
+												})}
+											>
 												{job.destination} ·{' '}
 												{job.status === 'uploading'
 													? `${Math.round(job.progress * 100)}%`
@@ -315,7 +319,6 @@ export function WorkspaceUploads({
 												reloadDocument
 												variant="ghost"
 												size="xs"
-
 												href={`/@${job.org}/-/files?file=${job.id}`}
 												onClick={(event) => {
 													if (
@@ -338,11 +341,11 @@ export function WorkspaceUploads({
 									</div>
 									{job.status === 'failed' && job.error && (
 										<p
-											css={{
-												margin: 0,
-												color: colors.danger,
-												overflowWrap: 'anywhere',
-											}}
+											{...css({
+												'--margin': 0,
+												'--color': colors.danger,
+												'--overflow-wrap': 'anywhere',
+											})}
 										>
 											{job.error}
 										</p>
@@ -352,11 +355,11 @@ export function WorkspaceUploads({
 											aria-label={`Uploading ${job.name}`}
 											value={job.progress}
 											max={1}
-											css={{
-												width: '100%',
-												height: 4,
-												accentColor: colors.primary,
-											}}
+											{...css({
+												'--width': '100%',
+												'--height': '4px',
+												'--accent-color': colors.primary,
+											})}
 										/>
 									)}
 								</div>

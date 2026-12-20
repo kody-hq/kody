@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Alert } from '../components/alert.tsx'
 import { stackCss } from '../components/layout.tsx'
 import { Button } from '../components/button.tsx'
@@ -35,11 +35,11 @@ export function AccountDeviceSignInPage(props: {
 }) {
 	const { data } = props
 	return (
-		<section css={pageCss} data-testid="account-device-sign-in">
-			<header css={pageHeaderCss}>
-				<span css={pageEyebrowCss}>Sign in to Kody</span>
-				<h1 css={pageTitleCss}>{titleFor(data)}</h1>
-				<p css={pageDescriptionCss}>{leadFor(data)}</p>
+		<section {...pageProps} data-testid="account-device-sign-in">
+			<header {...css(pageHeaderCss)}>
+				<span {...css(pageEyebrowCss)}>Sign in to Kody</span>
+				<h1 {...css(pageTitleCss)}>{titleFor(data)}</h1>
+				<p {...css(pageDescriptionCss)}>{leadFor(data)}</p>
 			</header>
 			{renderBody(data)}
 		</section>
@@ -81,7 +81,7 @@ function renderBody(data: AccountDeviceSignInView) {
 		case 'denied':
 		case 'expired':
 			return (
-				<div css={actionsCss}>
+				<div className={actionsClass}>
 					<Button
 						href={data.startAgainUrl}
 						variant="primary"
@@ -95,7 +95,7 @@ function renderBody(data: AccountDeviceSignInView) {
 			)
 		case 'none':
 			return (
-				<div css={actionsCss}>
+				<div className={actionsClass}>
 					<Button href="/login" variant="primary" size="md" reloadDocument>
 						Go to sign in
 					</Button>
@@ -110,12 +110,12 @@ function PendingCard(props: {
 	const { data } = props
 	return (
 		<>
-			<section css={cardCss}>
-				<ol css={stepsCss}>
+			<section {...css(cardCss)}>
+				<ol {...css(stepsCss)}>
 					<li>
 						On your other device, open{' '}
-						<strong css={urlCss}>{displayUrl(data.verificationUri)}</strong> or
-						scan the QR code.
+						<strong {...css(urlCss)}>{displayUrl(data.verificationUri)}</strong>{' '}
+						or scan the QR code.
 					</li>
 					<li>Sign in to Kody there if you are not already.</li>
 					<li>
@@ -123,13 +123,13 @@ function PendingCard(props: {
 						browser in to your account.
 					</li>
 				</ol>
-				<div css={codeRowCss}>
-					<div css={codeBlockCss}>
-						<span css={fieldLabelCss}>Your code</span>
-						<code css={bigCodeCss} data-testid="account-device-user-code">
+				<div {...css(codeRowCss)}>
+					<div {...css(codeBlockCss)}>
+						<span {...css(fieldLabelCss)}>Your code</span>
+						<code {...css(bigCodeCss)} data-testid="account-device-user-code">
 							{data.userCode}
 						</code>
-						<span css={descriptionCss}>
+						<span {...css(descriptionCss)}>
 							Expires in about {data.minutesLeft}{' '}
 							{data.minutesLeft === 1 ? 'minute' : 'minutes'}.
 						</span>
@@ -141,7 +141,7 @@ function PendingCard(props: {
 						width="168"
 						height="168"
 						shapeRendering="crispEdges"
-						css={qrCss}
+						{...css(qrCss)}
 						data-testid="account-device-qr"
 					>
 						<rect width={data.qr.size} height={data.qr.size} fill="#ffffff" />
@@ -153,11 +153,11 @@ function PendingCard(props: {
 				method="post"
 				action={accountDeviceSignInPath}
 				data-save-on-change=""
-				css={rememberFormCss}
+				{...css(rememberFormCss)}
 				data-testid="account-device-remember"
 			>
 				<input type="hidden" name="intent" value="remember" />
-				<label css={rememberLabelCss}>
+				<label {...css(rememberLabelCss)}>
 					<Checkbox
 						name="rememberMe"
 						defaultChecked={data.rememberMe}
@@ -171,17 +171,17 @@ function PendingCard(props: {
 					variant="secondary"
 					size="sm"
 					data-save-on-change-submit=""
-					css={rememberSaveCss}
+					{...css(rememberSaveCss)}
 				>
 					Save
 				</Button>
 			</form>
-			<section css={[insetCardCss, stackCss('sm')]}>
-				<p css={descriptionCss}>
+			<section {...css(insetCardCss, stackCss('sm'))}>
+				<p {...css(descriptionCss)}>
 					This page checks for your approval every {data.refreshSeconds} seconds
 					and signs you in on its own.
 				</p>
-				<div css={actionsCss}>
+				<div className={actionsClass}>
 					<Button
 						href={accountDeviceSignInPath}
 						variant="secondary"
@@ -211,63 +211,57 @@ function displayUrl(href: string) {
 	}
 }
 
-const pageCss = {
-	...stackedPageCss,
-	maxWidth: '32rem',
-	margin: '0 auto',
-}
-const actionsCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '32rem',
+	'--margin': '0 auto',
+})
+const [actionsClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_sm)',
+})()
 const stepsCss = {
-	margin: 0,
-	paddingLeft: spacing.lg,
-	display: 'grid',
-	gap: spacing.xs,
-	color: colors.text,
+	'--margin': 0,
+	'--padding-left': spacing.lg,
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--color': colors.text,
 }
 const urlCss = {
-	fontFamily: typography.fontFamilyMono,
-	overflowWrap: 'anywhere' as const,
+	'--font-family': typography.fontFamilyMono,
+	'--overflow-wrap': 'anywhere',
 }
 const codeRowCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: spacing.lg,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--gap': spacing.lg,
 }
-const codeBlockCss = {
-	display: 'grid',
-	gap: spacing.xs,
-}
+const codeBlockCss = { '--display': 'grid', '--gap': spacing.xs }
 const bigCodeCss = {
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.xl,
-	fontWeight: typography.fontWeight.semibold,
-	letterSpacing: '0.12em',
-	color: colors.text,
+	'--font-family': typography.fontFamilyMono,
+	'--font-size': typography.fontSize.xl,
+	'--font-weight': typography.fontWeight.semibold,
+	'--letter-spacing': '0.12em',
+	'--color': colors.text,
 }
 const qrCss = {
-	display: 'block',
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: '#ffffff',
+	'--display': 'block',
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.border}`,
+	'--background-color': 'var(--color_white)',
 }
 const rememberFormCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	gap: spacing.sm,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
 }
 const rememberLabelCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	color: colors.text,
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.xs,
+	'--color': colors.text,
 }
-const rememberSaveCss = {
-	'html.js &': { display: 'none' },
-}
+const rememberSaveCss = { '--{html.js_&}_display': 'none' }

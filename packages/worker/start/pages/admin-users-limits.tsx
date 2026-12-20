@@ -1,10 +1,10 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Table } from '../components/table.tsx'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { useState, useRef, type FormEvent } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
@@ -24,7 +24,7 @@ import {
 	type LimitOverrideKey,
 	type LimitOverrideValue,
 } from '#universal/plans.ts'
-import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	AccountManagementMessage,
 	AccountManagementPanel,
@@ -140,14 +140,14 @@ export function AdminOrgLimitsPanel({
 	function renderRow(row: AdminOrgLimitRow) {
 		return (
 			<tr key={row.key} data-admin-org-limit={row.key}>
-				<td css={cellCss}>{row.label}</td>
-				<td css={numberCellCss}>{formatLimit(row.planLimit)}</td>
-				<td css={numberCellCss} data-admin-org-limit-effective>
+				<td {...css(cellCss)}>{row.label}</td>
+				<td {...numberCellProps}>{formatLimit(row.planLimit)}</td>
+				<td {...numberCellProps} data-admin-org-limit-effective>
 					{formatLimit(row.effectiveLimit)}
 				</td>
-				<td css={cellCss}>
+				<td {...css(cellCss)}>
 					{row.override ? (
-						<span css={{ display: 'grid', gap: spacing.xs }}>
+						<span {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 							<span>
 								{formatOverrideValue(row.override.value)}
 								{row.override.active ? '' : ' (expired)'}
@@ -155,14 +155,14 @@ export function AdminOrgLimitsPanel({
 									<> until {formatTimestampDate(row.override.expiresAt)}</>
 								) : null}
 							</span>
-							<span css={{ color: colors.textMuted }}>
+							<span {...css({ '--color': colors.textMuted })}>
 								{row.override.reason}
 							</span>
 							<Button
 								type="button"
 								disabled={saving}
 								variant="secondary"
-								css={removeButtonCss}
+								{...css(removeButtonCss)}
 								onClick={() =>
 									void save({ key: row.key, value: null, expiresAt: null })
 								}
@@ -171,7 +171,7 @@ export function AdminOrgLimitsPanel({
 							</Button>
 						</span>
 					) : (
-						<span css={{ color: colors.textMuted }}>None</span>
+						<span {...css({ '--color': colors.textMuted })}>None</span>
 					)}
 				</td>
 			</tr>
@@ -210,14 +210,14 @@ export function AdminOrgLimitsPanel({
 			) : null}
 			{limits ? (
 				<>
-					<div css={{ overflowX: 'auto' }}>
+					<div {...css({ '--overflow-x': 'auto' })}>
 						<Table aria-label="Org limits">
 							<thead>
 								<tr>
-									<th css={headCss}>Limit</th>
-									<th css={headCss}>Plan</th>
-									<th css={headCss}>Effective</th>
-									<th css={headCss}>Override</th>
+									<th className={headClass}>Limit</th>
+									<th className={headClass}>Plan</th>
+									<th className={headClass}>Effective</th>
+									<th className={headClass}>Override</th>
 								</tr>
 							</thead>
 							<tbody>{limits.limits.map(renderRow)}</tbody>
@@ -226,13 +226,13 @@ export function AdminOrgLimitsPanel({
 					<form
 						noValidate
 						aria-label="Set limit override"
-						css={{
-							display: 'grid',
-							gap: spacing.md,
-							gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-							alignItems: 'end',
-							[mq.mobile]: { gridTemplateColumns: '1fr' },
-						}}
+						{...css({
+							'--display': 'grid',
+							'--gap': spacing.md,
+							'--grid-template-columns': 'repeat(2, minmax(0, 1fr))',
+							'--align-items': 'end',
+							'--mobile_grid-template-columns': '1fr',
+						})}
 						onSubmit={submit}
 					>
 						<Field label="Limit">
@@ -293,21 +293,18 @@ export function AdminOrgLimitsPanel({
 	)
 }
 
-const removeButtonCss: CSSObject = {
-	justifySelf: 'start',
-}
-const headCss: CSSObject = {
-	textAlign: 'left',
-	padding: `${spacing.xs} ${spacing.sm}`,
-	color: colors.textMuted,
-	fontWeight: typography.fontWeight.medium,
+const removeButtonCss: TokenamiProperties = { '--justify-self': 'start' }
+const [headClass] = css.compose({
+	'--text-align': 'left',
+	'--padding': 'var(--space_xs) var(--space_sm)',
+	'--color': 'var(--color_text-muted)',
+	'--font-weight': 'var(--weight_medium)',
+})()
+const cellCss: TokenamiProperties = {
+	'--padding': `${spacing.xs} ${spacing.sm}`,
+	'--vertical-align': 'top',
+	'--border-top': `1px solid ${colors.border}`,
 } as const
-const cellCss: CSSObject = {
-	padding: `${spacing.xs} ${spacing.sm}`,
-	verticalAlign: 'top',
-	borderTop: `1px solid ${colors.border}`,
-} as const
-const numberCellCss: CSSObject = {
-	...cellCss,
-	fontVariantNumeric: 'tabular-nums',
-} as const
+const numberCellProps = css(cellCss, {
+	'--font-variant-numeric': 'tabular-nums',
+})

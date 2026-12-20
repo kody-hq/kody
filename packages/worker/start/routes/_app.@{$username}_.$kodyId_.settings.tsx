@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useState } from 'react'
 import { accountDisclosureCss } from '../pages/account-management-components.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -95,7 +95,7 @@ function PackageUsage({
 	const [open, setOpen] = useState(false)
 	return (
 		<details
-			css={accountDisclosureCss}
+			{...css(accountDisclosureCss)}
 			onToggle={(event) => setOpen(event.currentTarget.open)}
 		>
 			<summary>Package usage</summary>

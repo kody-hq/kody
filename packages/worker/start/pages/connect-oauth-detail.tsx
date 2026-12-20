@@ -1,6 +1,5 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
-import type { CSSObject } from '@emotion/react'
 
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
@@ -27,7 +26,7 @@ import {
 	connectOauthRedirectUriValueCss,
 } from './connect-oauth-shared.ts'
 
-const detailValueCss = sourceDetailValueCss as CSSObject
+const detailValueCss = sourceDetailValueCss as TokenamiProperties
 
 export function renderRedirectUriCard(input: {
 	config: ConnectOauthConfig | null
@@ -39,13 +38,13 @@ export function renderRedirectUriCard(input: {
 	if (!input.redirectUri) return null
 	const providerName = input.config?.provider ?? 'your provider'
 	return (
-		<section css={connectOauthRedirectUriCardCss}>
-			<h2 css={cardTitleCss}>Redirect URL</h2>
-			<p css={{ margin: 0, color: colors.text }}>
+		<section {...css(connectOauthRedirectUriCardCss)}>
+			<h2 {...css(cardTitleCss)}>Redirect URL</h2>
+			<p {...css({ '--margin': 0, '--color': colors.text })}>
 				Paste this exact URL into {providerName}&apos;s OAuth app settings as
 				the redirect (callback) URL.
 			</p>
-			<pre css={connectOauthRedirectUriValueCss}>{input.redirectUri}</pre>
+			<pre {...css(connectOauthRedirectUriValueCss)}>{input.redirectUri}</pre>
 			<div>
 				<CopyTextButton
 					value={input.redirectUri}
@@ -64,7 +63,7 @@ export function renderProviderInstructions(input: {
 	const instructions = input.config.providerSetupInstructions
 	return (
 		<>
-			<ol css={listCss}>
+			<ol {...css(listCss)}>
 				<li>Create an OAuth app in your provider&apos;s developer console.</li>
 				<li>Register the exact redirect URI shown above.</li>
 				<li>Enable any APIs and scopes the integration needs.</li>
@@ -77,7 +76,9 @@ export function renderProviderInstructions(input: {
 				</li>
 			</ol>
 			{instructions && instructions.trim() ? (
-				<p css={{ ...insetCardCss, margin: 0, whiteSpace: 'pre-wrap' }}>
+				<p
+					{...css(insetCardCss, { '--margin': 0, '--white-space': 'pre-wrap' })}
+				>
 					{instructions}
 				</p>
 			) : null}
@@ -97,13 +98,13 @@ export function renderProviderInstructions(input: {
 
 function renderAllowedHosts(config: ConnectOauthConfig) {
 	return (
-		<section css={insetCardCss}>
-			<h3 css={sectionTitleCss}>Allowed hosts</h3>
-			<p css={descriptionCss}>
+		<section {...css(insetCardCss)}>
+			<h3 {...css(sectionTitleCss)}>Allowed hosts</h3>
+			<p {...css(descriptionCss)}>
 				Kody only sends this connection&apos;s tokens to these API hosts.
 				Approvals are never automatic.
 			</p>
-			<ul css={listCss}>
+			<ul {...css(listCss)}>
 				{config.allowedHosts.map((host) => (
 					<li key={host}>{host}</li>
 				))}
@@ -114,36 +115,40 @@ function renderAllowedHosts(config: ConnectOauthConfig) {
 
 function renderProviderDetails(config: ConnectOauthConfig) {
 	return (
-		<section css={insetCardCss}>
-			<h3 css={sectionTitleCss}>Provider details</h3>
-			<div css={detailGridCss}>
+		<section {...css(insetCardCss)}>
+			<h3 {...css(sectionTitleCss)}>Provider details</h3>
+			<div {...css(detailGridCss)}>
 				{config.authorizeUrl ? (
-					<div css={detailItemCss}>
-						<span css={detailLabelCss}>Authorize URL</span>
-						<code css={detailValueCss}>{config.authorizeUrl}</code>
+					<div {...css(detailItemCss)}>
+						<span {...css(detailLabelCss)}>Authorize URL</span>
+						<code {...css(detailValueCss)}>{config.authorizeUrl}</code>
 					</div>
 				) : null}
 				{config.deviceAuthorizationUrl ? (
-					<div css={detailItemCss}>
-						<span css={detailLabelCss}>Device authorization URL</span>
-						<code css={detailValueCss}>{config.deviceAuthorizationUrl}</code>
+					<div {...css(detailItemCss)}>
+						<span {...css(detailLabelCss)}>Device authorization URL</span>
+						<code {...css(detailValueCss)}>
+							{config.deviceAuthorizationUrl}
+						</code>
 					</div>
 				) : null}
-				<div css={detailItemCss}>
-					<span css={detailLabelCss}>Token URL</span>
-					<code css={detailValueCss}>{config.tokenUrl}</code>
+				<div {...css(detailItemCss)}>
+					<span {...css(detailLabelCss)}>Token URL</span>
+					<code {...css(detailValueCss)}>{config.tokenUrl}</code>
 				</div>
-				<div css={detailItemCss}>
-					<span css={detailLabelCss}>Flow</span>
-					<span css={detailValueCss}>{config.flow}</span>
+				<div {...css(detailItemCss)}>
+					<span {...css(detailLabelCss)}>Flow</span>
+					<span {...css(detailValueCss)}>{config.flow}</span>
 				</div>
-				<div css={detailItemCss}>
-					<span css={detailLabelCss}>PKCE</span>
-					<span css={detailValueCss}>{config.usePkce ? 'S256' : 'off'}</span>
+				<div {...css(detailItemCss)}>
+					<span {...css(detailLabelCss)}>PKCE</span>
+					<span {...css(detailValueCss)}>
+						{config.usePkce ? 'S256' : 'off'}
+					</span>
 				</div>
-				<div css={detailItemCss}>
-					<span css={detailLabelCss}>Scopes</span>
-					<span css={detailValueCss}>
+				<div {...css(detailItemCss)}>
+					<span {...css(detailLabelCss)}>Scopes</span>
+					<span {...css(detailValueCss)}>
 						{config.scopes.length ? config.scopes.join(' ') : 'None'}
 					</span>
 				</div>
@@ -157,36 +162,40 @@ function renderExistingIntegrationConfig(
 ) {
 	if (!existingIntegrationConfig) return null
 	return (
-		<section css={cardCss}>
-			<h2 css={cardTitleCss}>Existing integration config</h2>
-			<p css={descriptionCss}>
+		<section {...css(cardCss)}>
+			<h2 {...css(cardTitleCss)}>Existing integration config</h2>
+			<p {...css(descriptionCss)}>
 				Loaded your saved connection{' '}
 				<code>{existingIntegrationConfig.name}</code>.
 			</p>
-			<div css={detailGridCss}>
-				<div css={detailItemCss}>
-					<span css={detailLabelCss}>Flow</span>
-					<span css={detailValueCss}>{existingIntegrationConfig.flow}</span>
+			<div {...css(detailGridCss)}>
+				<div {...css(detailItemCss)}>
+					<span {...css(detailLabelCss)}>Flow</span>
+					<span {...css(detailValueCss)}>{existingIntegrationConfig.flow}</span>
 				</div>
-				<div css={detailItemCss}>
-					<span css={detailLabelCss}>Token URL</span>
-					<code css={detailValueCss}>{existingIntegrationConfig.tokenUrl}</code>
+				<div {...css(detailItemCss)}>
+					<span {...css(detailLabelCss)}>Token URL</span>
+					<code {...css(detailValueCss)}>
+						{existingIntegrationConfig.tokenUrl}
+					</code>
 				</div>
 				{existingIntegrationConfig.apiBaseUrl ? (
-					<div css={detailItemCss}>
-						<span css={detailLabelCss}>API base URL</span>
-						<code css={detailValueCss}>
+					<div {...css(detailItemCss)}>
+						<span {...css(detailLabelCss)}>API base URL</span>
+						<code {...css(detailValueCss)}>
 							{existingIntegrationConfig.apiBaseUrl}
 						</code>
 					</div>
 				) : null}
-				<div css={detailItemCss}>
-					<span css={detailLabelCss}>Client ID</span>
-					<code css={detailValueCss}>{existingIntegrationConfig.clientId}</code>
+				<div {...css(detailItemCss)}>
+					<span {...css(detailLabelCss)}>Client ID</span>
+					<code {...css(detailValueCss)}>
+						{existingIntegrationConfig.clientId}
+					</code>
 				</div>
-				<div css={detailItemCss}>
-					<span css={detailLabelCss}>Client secret</span>
-					<code css={detailValueCss}>
+				<div {...css(detailItemCss)}>
+					<span {...css(detailLabelCss)}>Client secret</span>
+					<code {...css(detailValueCss)}>
 						{existingIntegrationConfig.hasClientSecret
 							? 'Stored'
 							: 'Not stored'}
@@ -194,18 +203,18 @@ function renderExistingIntegrationConfig(
 				</div>
 			</div>
 			{existingIntegrationConfig.authorization ? (
-				<div css={insetCardCss}>
-					<strong css={sectionTitleCss}>Authorization metadata</strong>
-					<div css={detailGridCss}>
-						<div css={detailItemCss}>
-							<span css={detailLabelCss}>Authorize URL</span>
-							<code css={detailValueCss}>
+				<div {...css(insetCardCss)}>
+					<strong {...css(sectionTitleCss)}>Authorization metadata</strong>
+					<div {...css(detailGridCss)}>
+						<div {...css(detailItemCss)}>
+							<span {...css(detailLabelCss)}>Authorize URL</span>
+							<code {...css(detailValueCss)}>
 								{existingIntegrationConfig.authorization.authorizeUrl}
 							</code>
 						</div>
-						<div css={detailItemCss}>
-							<span css={detailLabelCss}>Scopes</span>
-							<span css={detailValueCss}>
+						<div {...css(detailItemCss)}>
+							<span {...css(detailLabelCss)}>Scopes</span>
+							<span {...css(detailValueCss)}>
 								{existingIntegrationConfig.authorization.scopes.length
 									? existingIntegrationConfig.authorization.scopes.join(' ')
 									: 'None'}
@@ -214,16 +223,16 @@ function renderExistingIntegrationConfig(
 					</div>
 				</div>
 			) : null}
-			<div css={insetCardCss}>
-				<strong css={sectionTitleCss}>Required hosts</strong>
+			<div {...css(insetCardCss)}>
+				<strong {...css(sectionTitleCss)}>Required hosts</strong>
 				{existingIntegrationConfig.requiredHosts.length > 0 ? (
-					<ul css={listCss}>
+					<ul {...css(listCss)}>
 						{existingIntegrationConfig.requiredHosts.map((host) => (
 							<li key={host}>{host}</li>
 						))}
 					</ul>
 				) : (
-					<p css={descriptionCss}>None configured.</p>
+					<p {...css(descriptionCss)}>None configured.</p>
 				)}
 			</div>
 		</section>
@@ -236,11 +245,11 @@ export function renderAdvancedDetails(input: {
 }) {
 	return (
 		<details
-			css={connectOauthAdvancedDetailsCss}
+			{...css(connectOauthAdvancedDetailsCss)}
 			data-testid="connect-oauth-advanced"
 		>
 			<summary>Advanced details</summary>
-			<div css={{ display: 'grid', gap: spacing.md }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 				{renderProviderDetails(input.config)}
 				{renderAllowedHosts(input.config)}
 				{renderExistingIntegrationConfig(input.existingIntegrationConfig)}
@@ -256,21 +265,21 @@ export function renderSuccessAdvancedDetails(input: {
 }) {
 	return (
 		<details
-			css={connectOauthAdvancedDetailsCss}
+			{...css(connectOauthAdvancedDetailsCss)}
 			data-testid="connect-oauth-advanced"
 		>
 			<summary>Advanced details</summary>
-			<div css={{ display: 'grid', gap: spacing.md }}>
-				<div css={detailGridCss}>
-					<div css={detailItemCss}>
-						<span css={detailLabelCss}>Access token saved</span>
-						<strong css={detailValueCss}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
+				<div {...css(detailGridCss)}>
+					<div {...css(detailItemCss)}>
+						<span {...css(detailLabelCss)}>Access token saved</span>
+						<strong {...css(detailValueCss)}>
 							{input.accessTokenSaved ? 'Yes' : 'No'}
 						</strong>
 					</div>
-					<div css={detailItemCss}>
-						<span css={detailLabelCss}>Refresh token saved</span>
-						<strong css={detailValueCss}>
+					<div {...css(detailItemCss)}>
+						<span {...css(detailLabelCss)}>Refresh token saved</span>
+						<strong {...css(detailValueCss)}>
 							{input.refreshTokenSaved ? 'Yes' : 'No'}
 						</strong>
 					</div>

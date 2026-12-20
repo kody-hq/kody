@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { textSearch } from '../filter-search.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { AccountIntegrationsPage } from '../pages/account-integrations.tsx'

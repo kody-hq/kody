@@ -20,7 +20,14 @@ test('an agent edit appears next to the page sync status', async ({
 	await login({ ...owner, mode: 'login' })
 	await page.goto(`/@${owner.username}/-/files?new=true&page=true`)
 	await waitForClientHydration(page)
-	await page.getByRole('textbox', { name: 'Page title' }).fill('Project notes')
+	const title = page.getByRole('textbox', { name: 'Page title' })
+	await title.fill('Project notes')
+	await expect(title).toHaveCSS(
+		'font',
+		await title.evaluate(
+			(field) => getComputedStyle(field.parentElement!).font,
+		),
+	)
 	const editor = page.getByLabel('Page content', { exact: true })
 	await editor.pressSequentially('Shared notes')
 	await expect(page).toHaveURL(/\?file=/)

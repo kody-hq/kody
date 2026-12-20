@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { adminPageNumber } from '../admin-read-input.ts'
 import {
 	loadPageQuery,

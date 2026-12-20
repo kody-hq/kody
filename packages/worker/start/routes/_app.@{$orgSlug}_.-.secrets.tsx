@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { secretsSearch, withoutTextSearch } from '../filter-search.ts'
 import { secretsInput } from '../secrets-input.ts'
 import { credentialRedirectFor } from '#universal/credential-redirects.ts'

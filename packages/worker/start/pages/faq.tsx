@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { SiteLink } from '../components/site-link.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { revealRef } from '../components/reveal.ts'
 import type { ReactNode, CSSProperties } from 'react'
 import { formatMinJobInterval, planLimits } from '#universal/plans.ts'
@@ -8,12 +8,14 @@ import { publicSignupHref } from '#universal/public-signup-copy.ts'
 import { routes } from '#universal/routes.ts'
 import { docHref } from '#universal/docs-nav.ts'
 import {
-	layoutMaxWidths,
 	nativeDisclosureCss,
-	pageGutter,
 	pageHeadCss,
 } from '#universal/styles/style-primitives.ts'
-import { spacing } from '#universal/styles/tokens.ts'
+import {
+	layoutMaxWidths,
+	pageGutter,
+	spacing,
+} from '#universal/styles/tokens.ts'
 
 type FaqItem = {
 	id: string
@@ -264,8 +266,8 @@ function getFaqItems(): ReadonlyArray<FaqItem> {
 
 export function FaqRoute() {
 	return (
-		<section css={faqCss}>
-			<header css={pageHeadCss}>
+		<section {...css(faqCss)}>
+			<header {...css(pageHeadCss)}>
 				<h1 data-rise style={{ '--rise': '0' } as CSSProperties}>
 					Questions
 					<br />
@@ -274,12 +276,12 @@ export function FaqRoute() {
 				<p>Straight answers about what Kody is and what it is not.</p>
 			</header>
 
-			<div css={faqListCss}>
+			<div {...css(faqListCss)}>
 				{getFaqItems().map((item, index) => (
 					<details
 						key={item.id}
 						data-faq={item.id}
-						css={nativeDisclosureCss}
+						{...css(nativeDisclosureCss)}
 						ref={revealRef(index * 40)}
 					>
 						<summary>{item.question}</summary>
@@ -291,15 +293,15 @@ export function FaqRoute() {
 	)
 }
 
-const faqCss: CSSObject = {
-	maxWidth: layoutMaxWidths.extended,
-	marginInline: 'auto',
-	padding: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
+const faqCss: TokenamiProperties = {
+	'--max-width': layoutMaxWidths.extended,
+	'--margin-inline': 'auto',
+	'--padding': `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 }
 
-const faqListCss: CSSObject = {
-	width: 'min(100%, 44rem)',
-	margin: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) auto 0`,
-	display: 'grid',
-	gap: spacing.lg,
+const faqListCss: TokenamiProperties = {
+	'--width': 'min(100%, 44rem)',
+	'--margin': `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) auto 0`,
+	'--display': 'grid',
+	'--gap': spacing.lg,
 }

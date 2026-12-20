@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import {
 	AccountManagementShell,
@@ -70,18 +70,22 @@ export function AccountWebhooksPage({
 							endpointId: webhook.endpointId,
 						}),
 						cells: {
-							name: <span css={clampedCellCss}>{webhook.name}</span>,
-							package: <span css={clampedCellCss}>{webhook.packageName}</span>,
+							name: <span {...css(clampedCellCss)}>{webhook.name}</span>,
+							package: (
+								<span {...css(clampedCellCss)}>{webhook.packageName}</span>
+							),
 							status: (
-								<span css={{ color: webhookStatusColor(webhook) }}>
+								<span {...css({ '--color': webhookStatusColor(webhook) })}>
 									{webhookStatusLabel(webhook)}
 								</span>
 							),
 							mode: (
-								<span css={clampedCellCss}>{webhookModeLabel(webhook)}</span>
+								<span {...css(clampedCellCss)}>
+									{webhookModeLabel(webhook)}
+								</span>
 							),
 							verification: (
-								<span css={clampedCellCss}>
+								<span {...css(clampedCellCss)}>
 									{webhookVerificationLabel(webhook)}
 								</span>
 							),
@@ -91,7 +95,7 @@ export function AccountWebhooksPage({
 			}
 
 			{
-				<p css={{ color: colors.textMuted, margin: 0 }}>
+				<p {...css({ '--color': colors.textMuted, '--margin': 0 })}>
 					Webhooks are declared in <code>package.json#kody.webhooks</code>; each
 					name binds one export and its URL is managed from the owning package's
 					settings.{' '}

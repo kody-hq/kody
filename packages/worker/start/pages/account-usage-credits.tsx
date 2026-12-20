@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -49,7 +49,7 @@ import type {
 	GiftTrialCheckout,
 } from '#universal/loader-data.ts'
 import { orgCreditsPath } from '#universal/org-pages.ts'
-import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	descriptionCss,
 	fieldCss,
@@ -276,22 +276,26 @@ export function AccountUsageCreditsSection(
 
 	function renderSwitchToProChoices() {
 		return (
-			<div css={{ display: 'grid', gap: spacing.sm }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 				<fieldset
-					css={{
-						border: 0,
-						margin: 0,
-						padding: 0,
-						display: 'flex',
-						flexWrap: 'wrap',
-						gap: spacing.md,
-					}}
+					{...css({
+						'--border': '0',
+						'--margin': 0,
+						'--padding': 0,
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.md,
+					})}
 				>
-					<legend css={fieldLabelCss}>Billing</legend>
+					<legend {...css(fieldLabelCss)}>Billing</legend>
 					{(['month', 'year'] as const).map((interval) => (
 						<label
 							key={interval}
-							css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}
+							{...css({
+								'--display': 'flex',
+								'--gap': spacing.sm,
+								'--align-items': 'center',
+							})}
 						>
 							<Radio
 								name="switch-to-pro-interval"
@@ -304,8 +308,8 @@ export function AccountUsageCreditsSection(
 					))}
 				</fieldset>
 				{props.newSubscription ? (
-					<div css={fieldCss}>
-						<label htmlFor="switch-to-pro-promo-code" css={fieldLabelCss}>
+					<div {...css(fieldCss)}>
+						<label htmlFor="switch-to-pro-promo-code" {...css(fieldLabelCss)}>
 							Promo code (optional)
 						</label>
 						<Input
@@ -321,7 +325,7 @@ export function AccountUsageCreditsSection(
 									(event.currentTarget as HTMLInputElement).value,
 								)
 							}}
-							css={{ maxWidth: '16rem' }}
+							{...css({ '--max-width': '16rem' })}
 						/>
 					</div>
 				) : null}
@@ -349,8 +353,8 @@ export function AccountUsageCreditsSection(
 		onInput: (value: string) => void
 	}) {
 		return (
-			<div css={fieldCss}>
-				<label htmlFor={input.id} css={fieldLabelCss}>
+			<div {...css(fieldCss)}>
+				<label htmlFor={input.id} {...css(fieldLabelCss)}>
 					{input.label}
 				</label>
 				<Input
@@ -363,7 +367,7 @@ export function AccountUsageCreditsSection(
 					onInput={(event) => {
 						input.onInput((event.currentTarget as HTMLInputElement).value)
 					}}
-					css={{ maxWidth: '10rem' }}
+					{...css({ '--max-width': '10rem' })}
 				/>
 			</div>
 		)
@@ -376,12 +380,12 @@ export function AccountUsageCreditsSection(
 	}) {
 		return (
 			<label
-				css={{
-					display: 'flex',
-					gap: spacing.sm,
-					alignItems: 'center',
-					color: colors.text,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.sm,
+					'--align-items': 'center',
+					'--color': colors.text,
+				})}
 			>
 				<Checkbox
 					checked={input.checked}
@@ -389,11 +393,11 @@ export function AccountUsageCreditsSection(
 					onChange={(event) => {
 						input.onChange((event.currentTarget as HTMLInputElement).checked)
 					}}
-					css={{
-						width: '1.1rem',
-						height: '1.1rem',
-						accentColor: colors.primary,
-					}}
+					{...css({
+						'--width': '1.1rem',
+						'--height': '1.1rem',
+						'--accent-color': colors.primary,
+					})}
 				/>
 				<span>{input.label}</span>
 			</label>
@@ -402,7 +406,7 @@ export function AccountUsageCreditsSection(
 
 	function renderLedgerLink(label: string) {
 		return props.orgSlug ? (
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				<TextLink href={orgCreditsPath(props.orgSlug)} data-credits-ledger-link>
 					{label}
 				</TextLink>
@@ -419,17 +423,17 @@ export function AccountUsageCreditsSection(
 				title="Credits"
 				description="Credits are available on Pro. Pro usage past its monthly include runs on prepaid credits and stops when they run out."
 			>
-				<p css={descriptionCss}>{proCreditRatesSummary}</p>
+				<p {...css(descriptionCss)}>{proCreditRatesSummary}</p>
 				{credits.canSwitchToPro ? renderSwitchToProChoices() : null}
 				{credits.canSwitchToPro && props.giftTrialCheckout ? (
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						{giftTrialCheckoutCopy(
 							props.giftTrialCheckout,
 							switchInterval === 'year' || Boolean(switchPromoCode.trim()),
 						)}
 					</p>
 				) : null}
-				<div css={accountActionsCss}>
+				<div {...css(accountActionsCss)}>
 					{credits.canSwitchToPro ? (
 						renderSwitchToProButton('Switch to Pro')
 					) : (
@@ -456,7 +460,7 @@ export function AccountUsageCreditsSection(
 							Billing is not configured on this deployment.
 						</AccountManagementMessage>
 					) : null}
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						{credits.packsCents.map((cents) => (
 							<Button
 								key={cents}
@@ -478,15 +482,15 @@ export function AccountUsageCreditsSection(
 							event.preventDefault()
 							void startTopUp(customCents ?? Number.NaN)
 						}}
-						css={{
-							display: 'flex',
-							flexWrap: 'wrap',
-							gap: spacing.sm,
-							alignItems: 'end',
-						}}
+						{...css({
+							'--display': 'flex',
+							'--flex-wrap': 'wrap',
+							'--gap': spacing.sm,
+							'--align-items': 'end',
+						})}
 					>
-						<div css={fieldCss}>
-							<label htmlFor="credits-custom-amount" css={fieldLabelCss}>
+						<div {...css(fieldCss)}>
+							<label htmlFor="credits-custom-amount" {...css(fieldLabelCss)}>
 								Custom amount ($)
 							</label>
 							<Input
@@ -502,7 +506,7 @@ export function AccountUsageCreditsSection(
 										(event.currentTarget as HTMLInputElement).value,
 									)
 								}}
-								css={{ maxWidth: '10rem' }}
+								{...css({ '--max-width': '10rem' })}
 							/>
 						</div>
 						<Button
@@ -534,12 +538,13 @@ export function AccountUsageCreditsSection(
 					{settings.autoRefillEnabled ? (
 						<>
 							<div
-								css={{
-									display: 'grid',
-									gridTemplateColumns: 'repeat(3, minmax(0, max-content))',
-									gap: spacing.md,
-									[mq.mobile]: { gridTemplateColumns: '1fr' },
-								}}
+								{...css({
+									'--display': 'grid',
+									'--grid-template-columns':
+										'repeat(3, minmax(0, max-content))',
+									'--gap': spacing.md,
+									'--mobile_grid-template-columns': '1fr',
+								})}
 							>
 								{renderAmountField({
 									id: 'credits-refill-threshold',
@@ -560,29 +565,29 @@ export function AccountUsageCreditsSection(
 									onInput: (value) => updateDraft({ monthlyCapText: value }),
 								})}
 							</div>
-							<p css={fieldDescriptionCss}>
+							<p {...css(fieldDescriptionCss)}>
 								Threshold at least{' '}
 								{formatWholeDollars(credits.autoRefill.minThresholdCents)}.
 								Refilled this month:{' '}
 								{formatCents(credits.autoRefill.refilledThisMonthCents)}.
 							</p>
 							{!credits.autoRefill.hasPaymentMethod ? (
-								<p css={fieldDescriptionCss}>
+								<p {...css(fieldDescriptionCss)}>
 									Auto-refill starts after your first top-up saves a card.
 								</p>
 							) : null}
 						</>
 					) : null}
 					<fieldset
-						css={{
-							margin: 0,
-							padding: 0,
-							border: 'none',
-							display: 'grid',
-							gap: spacing.xs,
-						}}
+						{...css({
+							'--margin': 0,
+							'--padding': 0,
+							'--border': 'none',
+							'--display': 'grid',
+							'--gap': spacing.xs,
+						})}
 					>
-						<legend css={{ ...fieldLabelCss, marginBottom: spacing.xs }}>
+						<legend {...css(fieldLabelCss, { '--margin-bottom': spacing.xs })}>
 							Email me when
 						</legend>
 						{settings.autoRefillEnabled ? (
@@ -627,25 +632,25 @@ export function AccountUsageCreditsSection(
 				: 'A plan grant covers Pro limits and an eligible wallet, but not self-serve top-ups or auto-refill.'
 		return (
 			<AccountManagementPanel title="Add credits">
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					{unavailable} {detail}
 				</p>
 				{credits.configured &&
 				!credits.hasPaidProSubscription &&
 				credits.canSwitchToPro ? (
 					<>
-						<p css={descriptionCss}>
+						<p {...css(descriptionCss)}>
 							Start a Pro subscription if you want to buy credits yourself.
 						</p>
 						{props.giftTrialCheckout ? (
-							<p css={descriptionCss}>
+							<p {...css(descriptionCss)}>
 								{giftTrialCheckoutCopy(
 									props.giftTrialCheckout,
 									switchInterval === 'year' || Boolean(switchPromoCode.trim()),
 								)}
 							</p>
 						) : null}
-						<div css={accountActionsCss}>
+						<div {...css(accountActionsCss)}>
 							{renderSwitchToProButton('Start a Pro subscription')}
 						</div>
 					</>
@@ -668,18 +673,19 @@ export function AccountUsageCreditsSection(
 					{renderMessage()}
 					<p
 						data-credits-balance
-						css={{
-							margin: 0,
-							fontSize: 'clamp(2rem, 4vw, 2.6rem)',
-							fontWeight: 760,
-							letterSpacing: '-0.02em',
-							fontVariantNumeric: 'tabular-nums',
-							color: credits.balanceMicroUsd < 0 ? colors.error : colors.text,
-						}}
+						{...css({
+							'--margin': 0,
+							'--font-size': 'clamp(2rem, 4vw, 2.6rem)',
+							'--font-weight': 760,
+							'--letter-spacing': '-0.02em',
+							'--font-variant-numeric': 'tabular-nums',
+							'--color':
+								credits.balanceMicroUsd < 0 ? colors.error : colors.text,
+						})}
 					>
 						{formatMicroUsd(credits.balanceMicroUsd)}
 					</p>
-					<p css={descriptionCss} data-credits-balance-note>
+					<p {...css(descriptionCss)} data-credits-balance-note>
 						{credits.hasCredits
 							? 'Usage past your monthly include is charged from these credits.'
 							: credits.canBuyCredits
@@ -693,7 +699,7 @@ export function AccountUsageCreditsSection(
 					: renderPurchaseUnavailable(credits)}
 
 				<AccountManagementPanel title="How far credits go">
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						Pro includes the first column. Past it, usage runs on credits up to
 						the second column, and stops when credits run out.
 					</p>
@@ -717,14 +723,14 @@ export function AccountUsageCreditsSection(
 								included: formatIntegerNumber(limit.included),
 								creditsCeiling: (
 									<span
-										css={
+										{...css(
 											credits.hasCredits
 												? {
-														color: colors.primaryText,
-														fontWeight: typography.fontWeight.semibold,
+														'--color': colors.primaryText,
+														'--font-weight': typography.fontWeight.semibold,
 													}
-												: {}
-										}
+												: {},
+										)}
 									>
 										{formatIntegerNumber(limit.creditsCeiling)}
 									</span>
@@ -741,49 +747,51 @@ export function AccountUsageCreditsSection(
 				<AccountManagementPanel title="Credit history">
 					{renderLedgerLink('View the full ledger')}
 					{credits.recent.length === 0 ? (
-						<p css={descriptionCss}>No credit activity yet.</p>
+						<p {...css(descriptionCss)}>No credit activity yet.</p>
 					) : (
 						<ul
-							css={{
-								margin: 0,
-								padding: 0,
-								listStyle: 'none',
-								display: 'grid',
-								gap: spacing.xs,
-							}}
+							{...css({
+								'--margin': 0,
+								'--padding': 0,
+								'--list-style': 'none',
+								'--display': 'grid',
+								'--gap': spacing.xs,
+							})}
 						>
 							{credits.recent.map((item) => (
 								<li
 									key={item.id}
 									data-credits-ledger-kind={item.kind}
-									css={{
-										display: 'grid',
-										gridTemplateColumns: 'minmax(0, 1fr) auto auto',
-										gap: spacing.md,
-										alignItems: 'baseline',
-										fontSize: typography.fontSize.sm,
-									}}
+									{...css({
+										'--display': 'grid',
+										'--grid-template-columns': 'minmax(0, 1fr) auto auto',
+										'--gap': spacing.md,
+										'--align-items': 'baseline',
+										'--font-size': typography.fontSize.sm,
+									})}
 								>
-									<span css={{ color: colors.text, minWidth: 0 }}>
+									<span
+										{...css({ '--color': colors.text, '--min-width': '0' })}
+									>
 										{item.description}
 									</span>
 									<span
-										css={{
-											fontVariantNumeric: 'tabular-nums',
-											color:
+										{...css({
+											'--font-variant-numeric': 'tabular-nums',
+											'--color':
 												item.amountMicroUsd > 0
 													? colors.primaryText
 													: colors.text,
-										}}
+										})}
 									>
 										{formatLedgerAmount(item.amountMicroUsd)}
 									</span>
 									<span
-										css={{
-											color: colors.textMuted,
-											fontVariantNumeric: 'tabular-nums',
-											whiteSpace: 'nowrap',
-										}}
+										{...css({
+											'--color': colors.textMuted,
+											'--font-variant-numeric': 'tabular-nums',
+											'--white-space': 'nowrap',
+										})}
 									>
 										{formatTimestampDate(item.createdAt)}
 									</span>

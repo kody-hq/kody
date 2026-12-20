@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { useCallback } from 'react'
 import type { OnboardingLocation } from '#universal/onboarding-process.ts'
 import { staticDocumentHead } from '../components/document-head.ts'

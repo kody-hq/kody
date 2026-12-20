@@ -1,5 +1,5 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { visuallyHiddenClass } from '#universal/styles/style-primitives.ts'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import {
 	Children,
 	isValidElement,
@@ -65,28 +65,27 @@ export function RecordTableSearch(props: {
 			placeholder={props.placeholder}
 			aria-label={props.label}
 			onChange={(event) => update(event.currentTarget.value)}
-			css={{
-				appearance: 'none',
-				WebkitAppearance: 'none',
-				flex: '1 1 12rem',
-				minWidth: '7rem',
-				width: 'auto',
-				...(props.variant === 'plain'
+			{...css(
+				{
+					'--appearance': 'none',
+					'--flex': '1 1 12rem',
+					'--min-width': '7rem',
+					'--width': 'auto',
+				},
+				props.variant === 'plain'
 					? {
-							background: 'transparent',
-							border: 0,
-							borderRadius: 0,
-							boxShadow: 'none',
-							outline: 'none',
-							padding: `${spacing.xs} ${spacing.sm}`,
-							minHeight: 28,
-							fontSize: 13,
-							'&:focus-visible': {
-								boxShadow: `inset 0 -1px ${colors.primary}`,
-							},
+							'--background': 'transparent',
+							'--border': '0',
+							'--border-radius': '0',
+							'--box-shadow': 'none',
+							'--outline': 'none',
+							'--padding': `${spacing.xs} ${spacing.sm}`,
+							'--min-height': '28px',
+							'--font-size': '13px',
+							'--focus-visible_box-shadow': `inset 0 -1px ${colors.primary}`,
 						}
-					: {}),
-			}}
+					: {},
+			)}
 		/>
 	)
 }
@@ -112,11 +111,11 @@ export function RecordTableSelect(props: {
 	})
 	return (
 		<div
-			css={{
-				width: `${Math.min(24, Math.max(12, ...options.map((option) => option.label.length))) + 3}ch`,
-				flex: 'none',
-				'@container (max-width: 620px)': { flex: '1 1 8rem' },
-			}}
+			{...css({
+				'--width': `${Math.min(24, Math.max(12, ...options.map((option) => option.label.length))) + 3}ch`,
+				'--flex': 'none',
+				'--container-620_flex': '1 1 8rem',
+			})}
 		>
 			<Combobox
 				id={id}
@@ -141,38 +140,26 @@ export function RecordTableSelect(props: {
  */
 export function recordCellClamp(ch: number) {
 	return {
-		display: 'block',
-		minWidth: 0,
-		maxWidth: `min(${ch}ch, 100%)`,
-		overflow: 'hidden',
-		textOverflow: 'ellipsis',
-		whiteSpace: 'nowrap' as const,
+		'--display': 'block',
+		'--min-width': '0',
+		'--max-width': `min(${ch}ch, 100%)`,
+		'--overflow': 'hidden',
+		'--text-overflow': 'ellipsis',
+		'--white-space': 'nowrap',
 	}
 }
 
 /** Date/duration cell: one token, aligned figures, quieter than the name. */
-export const recordStampCss: CSSObject = {
-	display: 'block',
-	minWidth: 0,
-	maxWidth: '100%',
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap' as const,
-	fontVariantNumeric: 'tabular-nums',
-	color: colors.textMuted,
-	fontSize: '0.84rem',
-}
-
-export const visuallyHiddenCss: CSSObject = {
-	position: 'absolute' as const,
-	width: '1px',
-	height: '1px',
-	padding: 0,
-	margin: '-1px',
-	overflow: 'hidden',
-	clip: 'rect(0 0 0 0)',
-	whiteSpace: 'nowrap' as const,
-	border: 0,
+export const recordStampCss: TokenamiProperties = {
+	'--display': 'block',
+	'--min-width': '0',
+	'--max-width': '100%',
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
+	'--white-space': 'nowrap',
+	'--font-variant-numeric': 'tabular-nums',
+	'--color': colors.textMuted,
+	'--font-size': '0.84rem',
 }
 
 /**
@@ -183,42 +170,41 @@ export function RecordDot(props: { active: boolean; title: string }) {
 	return (
 		<span
 			title={props.title}
-			css={{
-				display: 'inline-grid',
-				placeContent: 'center',
-				width: '1.2rem',
-				height: '1.2rem',
-				borderRadius: radius.full,
-				border: `1px solid ${props.active ? colors.primary : colors.border}`,
-				backgroundColor: props.active ? colors.primarySoft : 'transparent',
-				color: props.active ? colors.primaryText : colors.textMuted,
-				fontSize: '0.68rem',
-			}}
+			{...css({
+				'--display': 'inline-grid',
+				'--place-content': 'center',
+				'--width': '1.2rem',
+				'--height': '1.2rem',
+				'--border-radius': radius.full,
+				'--border': `1px solid ${props.active ? colors.primary : colors.border}`,
+				'--background-color': props.active ? colors.primarySoft : 'transparent',
+				'--color': props.active ? colors.primaryText : colors.textMuted,
+				'--font-size': '0.68rem',
+			})}
 		>
 			<span aria-hidden="true">{props.active ? '●' : '–'}</span>
-			<span css={visuallyHiddenCss}>{props.title}</span>
+			<span className={visuallyHiddenClass}>{props.title}</span>
 		</span>
 	)
 }
 
-const chipCss: CSSObject = {
-	display: 'inline-block',
-	padding: `0 ${spacing.sm}`,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.xs,
-	lineHeight: '1.5rem',
-	whiteSpace: 'nowrap' as const,
+const chipCss: TokenamiProperties = {
+	'--display': 'inline-block',
+	'--padding': `0 ${spacing.sm}`,
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.border}`,
+	'--background-color': colors.surface,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.xs,
+	'--line-height': '1.5rem',
+	'--white-space': 'nowrap',
 }
 
-const activeChipCss: CSSObject = {
-	...chipCss,
-	borderColor: colors.primary,
-	color: colors.primaryText,
-	backgroundColor: colors.primarySoft,
-}
+const activeChipCss: TokenamiProperties = css(chipCss, {
+	'--border-color': colors.primary,
+	'--color': colors.primaryText,
+	'--background-color': colors.primarySoft,
+}).style
 
 /** Tags, roles, scopes — a short set of labels in one cell or one band field. */
 export function RecordChips(props: {
@@ -231,7 +217,7 @@ export function RecordChips(props: {
 	{
 		if (props.items.length === 0) {
 			return props.empty ? (
-				<span css={{ color: colors.textMuted }}>{props.empty}</span>
+				<span {...css({ '--color': colors.textMuted })}>{props.empty}</span>
 			) : null
 		}
 		const shown =
@@ -239,20 +225,20 @@ export function RecordChips(props: {
 		const hidden = props.items.slice(shown.length)
 		return (
 			<span
-				css={{
-					display: 'flex',
-					gap: spacing.xs,
-					flexWrap: 'wrap',
-					overflow: 'hidden',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.xs,
+					'--flex-wrap': 'wrap',
+					'--overflow': 'hidden',
+				})}
 			>
 				{shown.map((item) => (
-					<span key={item} css={props.active ? activeChipCss : chipCss}>
+					<span key={item} {...css(props.active ? activeChipCss : chipCss)}>
 						{item}
 					</span>
 				))}
 				{hidden.length ? (
-					<span css={chipCss} title={hidden.join(', ')}>
+					<span {...css(chipCss)} title={hidden.join(', ')}>
 						+{hidden.length} more
 					</span>
 				) : null}

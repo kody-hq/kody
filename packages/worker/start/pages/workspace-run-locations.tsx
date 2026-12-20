@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { useState } from 'react'
-import type { CSSObject } from '@emotion/react'
+
 import { buildActivitySearch } from '#universal/account-activity-filters.ts'
 import { routes } from '#universal/routes.ts'
 import {
@@ -96,8 +96,8 @@ function LocationRow({
 	const note = rowNote(row)
 	return (
 		<li data-run-location={row.kind}>
-			<SiteLink href={rowHref(row, orgSlug)} css={rowCss}>
-				<span aria-hidden="true" css={iconCss}>
+			<SiteLink href={rowHref(row, orgSlug)} {...css(rowCss)}>
+				<span aria-hidden="true" {...iconProps}>
 					{renderIcon(
 						row.kind === 'cloud'
 							? 'cloud'
@@ -107,44 +107,43 @@ function LocationRow({
 						{ size: '1.1rem' },
 					)}
 				</span>
-				<span css={rowBodyCss}>
-					<span css={rowTopCss}>
-						<span css={nameCss}>
+				<span {...css(rowBodyCss)}>
+					<span {...css(rowTopCss)}>
+						<span {...css(nameCss)}>
 							<strong title={row.name}>{row.name}</strong>
 							{row.kind === 'context' && row.offline ? (
 								<Badge tone="warning">Offline</Badge>
 							) : null}
 						</span>
-						<span css={countsCss}>
+						<span {...css(countsCss)}>
 							<strong>{row.runs.toLocaleString('en-US')}</strong>
-							<span css={mutedCss}>{`${share}%`}</span>
+							<span {...css(mutedCss)}>{`${share}%`}</span>
 						</span>
 					</span>
-					<span css={trackCss} aria-hidden="true">
+					<span {...css(trackCss)} aria-hidden="true">
 						<span
 							data-run-location-bar=""
-							css={[
-								fillCss,
-								{
-									width: `${width}%`,
-									background:
-										row.kind === 'cloud' ? colors.textMuted : colors.primary,
-								},
-							]}
+							{...css(fillCss, {
+								'--width': `${width}%`,
+								'--background':
+									row.kind === 'cloud' ? colors.textMuted : colors.primary,
+							})}
 						/>
 					</span>
-					<span css={metaCss}>
+					<span {...css(metaCss)}>
 						{row.runs > 0 ? (
 							<span
 								data-error-rate={danger ? 'danger' : 'muted'}
-								css={{ color: danger ? colors.danger : colors.textMuted }}
+								{...css({
+									'--color': danger ? colors.danger : colors.textMuted,
+								})}
 							>
 								{`${Math.floor(errorRate * 100)}% errors`}
 							</span>
 						) : (
-							<span css={mutedCss}>No runs</span>
+							<span {...css(mutedCss)}>No runs</span>
 						)}
-						{note ? <span css={mutedCss}>{note}</span> : null}
+						{note ? <span {...css(mutedCss)}>{note}</span> : null}
 					</span>
 				</span>
 			</SiteLink>
@@ -162,14 +161,14 @@ function NoContextsCallout({
 	const guide = routes.docDetail.href({ slug: 'execution-contexts' })
 	return (
 		<div
-			css={calloutCss}
+			{...css(calloutCss)}
 			data-run-locations-callout={desktop ? 'desktop' : 'web'}
 		>
-			<p css={calloutTextCss}>
+			<p {...css(calloutTextCss)}>
 				<strong>Add an execution context.</strong> Run execute on a machine of
 				yours, like a laptop or build server, instead of only on Kody cloud.
 			</p>
-			<div css={calloutActionsCss}>
+			<div {...css(calloutActionsCss)}>
 				{desktop ? (
 					<>
 						<Button href={routes.orgExecutionContexts.href({ orgSlug })}>
@@ -190,8 +189,8 @@ function NoContextsCallout({
 
 function LocalCallout() {
 	return (
-		<li css={localCalloutCss} data-run-locations-local-callout="">
-			<span aria-hidden="true" css={smallIconCss}>
+		<li {...css(localCalloutCss)} data-run-locations-local-callout="">
+			<span aria-hidden="true" {...smallIconProps}>
 				{renderIcon('code', { size: '1rem' })}
 			</span>
 			<span>
@@ -207,8 +206,8 @@ function LocalCallout() {
 
 function RunLocationsHeader() {
 	return (
-		<div css={dashboardHeaderCss}>
-			<h2 id="where-runs-happened" css={dashboardHeadingCss}>
+		<div {...css(dashboardHeaderCss)}>
+			<h2 id="where-runs-happened" {...css(dashboardHeadingCss)}>
 				{renderIcon('server')} Where runs happened
 				<Button
 					type="button"
@@ -224,7 +223,7 @@ function RunLocationsHeader() {
 					</Tooltip>
 				</Button>
 			</h2>
-			<span css={mutedCss}>Last 7 days · UTC</span>
+			<span {...css(mutedCss)}>Last 7 days · UTC</span>
 		</div>
 	)
 }
@@ -238,9 +237,12 @@ export function WorkspaceRunLocations(props: {
 	const desktop = useDesktopMachine() != null
 	if (!props.locations) {
 		return (
-			<section css={dashboardPanelCss} aria-labelledby="where-runs-happened">
+			<section
+				{...css(dashboardPanelCss)}
+				aria-labelledby="where-runs-happened"
+			>
 				<RunLocationsHeader />
-				<p css={captionCss} data-run-locations-unavailable="">
+				<p {...captionProps} data-run-locations-unavailable="">
 					Run locations could not load. Refresh to try again.
 				</p>
 			</section>
@@ -278,14 +280,14 @@ export function RunLocationsPanel({
 		maxRuns: locations.maxRuns,
 	}
 	return (
-		<section css={dashboardPanelCss} aria-labelledby="where-runs-happened">
+		<section {...css(dashboardPanelCss)} aria-labelledby="where-runs-happened">
 			<RunLocationsHeader />
-			<div css={bodyCss}>
+			<div {...css(bodyCss)}>
 				{locations.hasContexts || locations.contextsUnavailable ? null : (
 					<NoContextsCallout orgSlug={orgSlug} desktop={desktop} />
 				)}
 				{visible.length ? (
-					<ul css={listCss} aria-label="Execution contexts">
+					<ul {...css(listCss)} aria-label="Execution contexts">
 						{visible.map((row) => (
 							<LocationRow key={row.id} row={row} {...rowProps} />
 						))}
@@ -304,7 +306,7 @@ export function RunLocationsPanel({
 						</Button>
 					</div>
 				) : null}
-				<ul css={[listCss, footerCss]} aria-label="Kody cloud and Local CLI">
+				<ul {...css(listCss, footerCss)} aria-label="Kody cloud and Local CLI">
 					{locations.local.runs > 0 ? (
 						<LocationRow row={locations.local} {...rowProps} />
 					) : (
@@ -312,130 +314,135 @@ export function RunLocationsPanel({
 					)}
 					<LocationRow row={locations.cloud} {...rowProps} />
 				</ul>
-				<p css={captionCss}>{runLocationsCaption(locations)}</p>
+				<p {...captionProps}>{runLocationsCaption(locations)}</p>
 			</div>
 		</section>
 	)
 }
 
-const mutedCss: CSSObject = { fontSize: '0.8rem', color: colors.textMuted }
-const bodyCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr)',
-	gap: spacing.md,
-	padding: `0 ${spacing.lg} ${spacing.lg}`,
+const mutedCss: TokenamiProperties = {
+	'--font-size': '0.8rem',
+	'--color': colors.textMuted,
 }
-const listCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.xs,
+const bodyCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr)',
+	'--gap': spacing.md,
+	'--padding': `0 ${spacing.lg} ${spacing.lg}`,
 }
-const footerCss: CSSObject = {
-	borderTop: `1px solid ${colors.borderSubtle}`,
-	paddingTop: spacing.md,
+const listCss: TokenamiProperties = {
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.xs,
 }
-const rowCss: CSSObject = {
-	display: 'flex',
-	gap: spacing.md,
-	alignItems: 'flex-start',
-	padding: `${spacing.sm} ${spacing.sm}`,
-	margin: `0 calc(-1 * ${spacing.sm})`,
-	borderRadius: '0.75rem',
-	color: colors.text,
-	textDecoration: 'none',
-	'&:hover': { background: colors.primarySoftest },
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: 2,
-	},
+const footerCss: TokenamiProperties = {
+	'--border-top': `1px solid ${colors.borderSubtle}`,
+	'--padding-top': spacing.md,
 }
-const iconCss: CSSObject = {
-	...dashboardIconCss,
-	width: '2.25rem',
-	height: '2.25rem',
+const rowCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--gap': spacing.md,
+	'--align-items': 'flex-start',
+	'--padding': `${spacing.sm} ${spacing.sm}`,
+	'--margin': `0 calc(-1 * ${spacing.sm})`,
+	'--border-radius': '0.75rem',
+	'--color': colors.text,
+	'--text-decoration': 'none',
+	'--hover_background': colors.primarySoftest,
+	'--focus-visible_outline': `2px solid ${colors.primary}`,
+	'--focus-visible_outline-offset': '2px',
 }
-const smallIconCss: CSSObject = {
-	...dashboardIconCss,
-	width: '1.75rem',
-	height: '1.75rem',
-	borderRadius: '0.6rem',
+const iconProps = css(dashboardIconCss, {
+	'--width': '2.25rem',
+	'--height': '2.25rem',
+})
+const smallIconProps = css(dashboardIconCss, {
+	'--width': '1.75rem',
+	'--height': '1.75rem',
+	'--border-radius': '0.6rem',
+})
+const rowBodyCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--flex': 1,
+	'--min-width': '0',
 }
-const rowBodyCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	flex: 1,
-	minWidth: 0,
+const rowTopCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--justify-content': 'space-between',
+	'--align-items': 'baseline',
+	'--gap': spacing.md,
+	'--font-size': '0.875rem',
 }
-const rowTopCss: CSSObject = {
-	display: 'flex',
-	justifyContent: 'space-between',
-	alignItems: 'baseline',
-	gap: spacing.md,
-	fontSize: '0.875rem',
+const nameCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--min-width': '0',
+	'--{&_strong}_font-weight': 600,
+	'--{&_strong}_overflow': 'hidden',
+	'--{&_strong}_text-overflow': 'ellipsis',
+	'--{&_strong}_white-space': 'nowrap',
 }
-const nameCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	minWidth: 0,
-	'& strong': {
-		fontWeight: 600,
-		overflow: 'hidden',
-		textOverflow: 'ellipsis',
-		whiteSpace: 'nowrap',
-	},
+const countsCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--gap': spacing.sm,
+	'--align-items': 'baseline',
+	'--flex-shrink': 0,
+	'--font-variant-numeric': 'tabular-nums',
 }
-const countsCss: CSSObject = {
-	display: 'flex',
-	gap: spacing.sm,
-	alignItems: 'baseline',
-	flexShrink: 0,
-	fontVariantNumeric: 'tabular-nums',
+const trackCss: TokenamiProperties = {
+	'--display': 'block',
+	'--height': '7px',
+	'--border-radius': '4px',
+	'--overflow': 'hidden',
+	'--background': colors.border,
 }
-const trackCss: CSSObject = {
-	display: 'block',
-	height: 7,
-	borderRadius: 4,
-	overflow: 'hidden',
-	background: colors.border,
+const fillCss: TokenamiProperties = {
+	'--display': 'block',
+	'--height': '100%',
+	'--border-radius': '4px',
 }
-const fillCss: CSSObject = { display: 'block', height: '100%', borderRadius: 4 }
-const metaCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	columnGap: spacing.md,
-	rowGap: spacing.xs,
-	fontSize: '0.8rem',
+const metaCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--column-gap': spacing.md,
+	'--row-gap': spacing.xs,
+	'--font-size': '0.8rem',
 }
-const calloutCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
-	padding: spacing.md,
-	borderRadius: '0.9rem',
-	background: colors.primarySoftest,
-	border: `1px solid ${colors.borderSubtle}`,
+const calloutCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.md,
+	'--padding': spacing.md,
+	'--border-radius': '0.9rem',
+	'--background': colors.primarySoftest,
+	'--border': `1px solid ${colors.borderSubtle}`,
 }
-const calloutTextCss: CSSObject = {
-	margin: 0,
-	fontSize: '0.875rem',
-	lineHeight: 1.45,
+const calloutTextCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-size': '0.875rem',
+	'--line-height': 1.45,
 }
-const calloutActionsCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'center',
-	gap: spacing.md,
+const calloutActionsCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': spacing.md,
 }
-const localCalloutCss: CSSObject = {
-	display: 'flex',
-	gap: spacing.md,
-	alignItems: 'center',
-	padding: `${spacing.xs} 0`,
-	fontSize: '0.8rem',
-	lineHeight: 1.45,
-	color: colors.textMuted,
-	'& code': { fontSize: '0.78rem', color: colors.text },
+const localCalloutCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--gap': spacing.md,
+	'--align-items': 'center',
+	'--padding': `${spacing.xs} 0`,
+	'--font-size': '0.8rem',
+	'--line-height': 1.45,
+	'--color': colors.textMuted,
+	'--{&_code}_font-size': '0.78rem',
+	'--{&_code}_color': colors.text,
 }
-const captionCss: CSSObject = { ...mutedCss, margin: 0, lineHeight: 1.4 }
+const captionProps = css(mutedCss, {
+	'--margin': 0,
+	'--line-height': 1.4,
+})

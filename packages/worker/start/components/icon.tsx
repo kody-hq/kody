@@ -1,5 +1,3 @@
-/** @jsxImportSource react */
-/** @jsxRuntime automatic */
 import type { ReactNode } from 'react'
 import { iconBrandAssets, iconGlyphs, type IconName } from './icon-glyphs.tsx'
 import { publicAsset } from '../public-assets.ts'

@@ -1,9 +1,9 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import type { FormEvent } from 'react'
 import { SiteLink } from '../components/site-link.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
@@ -61,7 +61,7 @@ function renderScopePicker(input: {
 	)
 	return (
 		<details
-			css={connectOauthAdvancedDetailsCss}
+			{...css(connectOauthAdvancedDetailsCss)}
 			data-testid="connect-oauth-scopes"
 		>
 			<summary>
@@ -70,35 +70,35 @@ function renderScopePicker(input: {
 					menuCount: menu.length,
 				})}
 			</summary>
-			<div css={{ display: 'grid', gap: spacing.sm }}>
-				<p css={descriptionCss}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+				<p {...css(descriptionCss)}>
 					Unchecked scopes are not requested. Defaults stay selected unless you
 					change them.
 				</p>
-				<ul css={{ ...listCss, listStyle: 'none', paddingLeft: 0 }}>
+				<ul {...css(listCss, { '--list-style': 'none', '--padding-left': 0 })}>
 					{menu.map((scope) => (
 						<li key={scope}>
 							<label
-								css={{
-									display: 'flex',
-									alignItems: 'flex-start',
-									gap: spacing.sm,
-									color: colors.text,
-									fontSize: typography.fontSize.sm,
-								}}
+								{...css({
+									'--display': 'flex',
+									'--align-items': 'flex-start',
+									'--gap': spacing.sm,
+									'--color': colors.text,
+									'--font-size': typography.fontSize.sm,
+								})}
 							>
 								<Checkbox
 									checked={currentConfig.scopes.includes(scope)}
 									onChange={() => input.onToggleScope(scope)}
 								/>
-								<code css={detailValueCss}>{scope}</code>
+								<code {...css(detailValueCss)}>{scope}</code>
 							</label>
 						</li>
 					))}
 				</ul>
 				{!canAddFromMenu || currentConfig.platformAllowedScopes.length === 0 ? (
-					<div css={{ display: 'grid', gap: spacing.sm }}>
-						<p css={descriptionCss}>
+					<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+						<p {...css(descriptionCss)}>
 							Need access that is not listed? Copy this prompt for your agent.
 							{currentConfig.pinnedAppSlug
 								? ' It prepares a link to request more scopes for your connection only.'
@@ -125,7 +125,7 @@ function renderScopePicker(input: {
 	)
 }
 
-const detailValueCss = sourceDetailValueCss as CSSObject
+const detailValueCss = sourceDetailValueCss as TokenamiProperties
 
 export function ConnectOauthCredentialsForm(props: {
 	config: ConnectOauthConfig
@@ -142,8 +142,8 @@ export function ConnectOauthCredentialsForm(props: {
 	onSubmit: (event: FormEvent<HTMLFormElement>) => void
 }) {
 	return (
-		<section css={cardCss}>
-			<h2 css={cardTitleCss}>
+		<section {...css(cardCss)}>
+			<h2 {...css(cardTitleCss)}>
 				{props.existingIntegrationConfig
 					? 'Confirm your app credentials'
 					: 'Enter your app credentials'}
@@ -155,7 +155,7 @@ export function ConnectOauthCredentialsForm(props: {
 			<form
 				method="post"
 				{...passwordManagerIgnoreProps}
-				css={{ display: 'grid', gap: spacing.md }}
+				{...css({ '--display': 'grid', '--gap': spacing.md })}
 				onSubmit={props.onSubmit}
 			>
 				<Field label="Client ID">
@@ -169,7 +169,7 @@ export function ConnectOauthCredentialsForm(props: {
 						}}
 					/>
 				</Field>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					{props.hasStoredClientId
 						? 'Stored on the OAuth app for this connection.'
 						: 'Saved on the OAuth app when you finish connecting.'}
@@ -177,11 +177,11 @@ export function ConnectOauthCredentialsForm(props: {
 				{props.config.flow === 'confidential' ? (
 					props.hasStoredClientSecret &&
 					!props.revealStoredClientSecretField ? (
-						<section css={insetCardCss}>
-							<p css={{ margin: 0, color: colors.text }}>
+						<section {...css(insetCardCss)}>
+							<p {...css({ '--margin': 0, '--color': colors.text })}>
 								Using the stored client secret.
 							</p>
-							<p css={descriptionCss}>
+							<p {...css(descriptionCss)}>
 								You can continue without re-entering it.
 							</p>
 							<Button
@@ -242,7 +242,7 @@ export function renderConnectStep(input: {
 	connectLabel?: string
 }) {
 	return (
-		<section css={cardCss}>
+		<section {...css(cardCss)}>
 			{renderReplaceConfirmation({
 				config: input.config,
 				existingConnection: input.existingConnection,
@@ -250,7 +250,7 @@ export function renderConnectStep(input: {
 				submitting: input.submitting,
 				onConfirm: input.onConfirmReplace,
 			})}
-			<p css={{ margin: 0, color: colors.text }}>
+			<p {...css({ '--margin': 0, '--color': colors.text })}>
 				Connecting authorizes your agent, and any code you run or install, to
 				act as you on {input.config.provider} with the access you grant. See the{' '}
 				<SiteLink href="/terms" target="_blank" rel="noreferrer noopener">
@@ -322,10 +322,12 @@ export function renderDeviceStep(input: {
 				? `${minutes}m ${seconds.toString().padStart(2, '0')}s`
 				: `${seconds}s`
 	return (
-		<section css={cardCss} data-testid="connect-oauth-device-step">
+		<section {...css(cardCss)} data-testid="connect-oauth-device-step">
 			{input.errorMessage ? (
-				<div css={{ display: 'grid', gap: spacing.md }}>
-					<p css={{ margin: 0, color: colors.text }}>{input.errorMessage}</p>
+				<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
+					<p {...css({ '--margin': 0, '--color': colors.text })}>
+						{input.errorMessage}
+					</p>
 					<Button
 						type="button"
 						variant="primary"
@@ -338,28 +340,26 @@ export function renderDeviceStep(input: {
 					</Button>
 				</div>
 			) : (
-				<div css={{ display: 'grid', gap: spacing.md }}>
-					<p css={{ margin: 0, color: colors.text }}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
+					<p {...css({ '--margin': 0, '--color': colors.text })}>
 						Enter this code at {input.config.provider} to authorize access.
 					</p>
 					<div
-						css={{
-							...insetCardCss,
-							display: 'grid',
-							gap: spacing.sm,
-							justifyItems: 'center',
-							textAlign: 'center',
-						}}
+						{...css(insetCardCss, {
+							'--display': 'grid',
+							'--gap': spacing.sm,
+							'--justify-items': 'center',
+							'--text-align': 'center',
+						})}
 					>
-						<span css={fieldLabelCss}>Your code</span>
+						<span {...css(fieldLabelCss)}>Your code</span>
 						<code
 							data-testid="connect-oauth-user-code"
-							css={{
-								...detailValueCss,
-								fontSize: typography.fontSize.xl,
-								letterSpacing: '0.08em',
-								fontWeight: typography.fontWeight.semibold,
-							}}
+							{...css(detailValueCss, {
+								'--font-size': typography.fontSize.xl,
+								'--letter-spacing': '0.08em',
+								'--font-weight': typography.fontWeight.semibold,
+							})}
 						>
 							{input.userCode}
 						</code>
@@ -369,7 +369,7 @@ export function renderDeviceStep(input: {
 							variant="secondary"
 						/>
 					</div>
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						{input.polling
 							? 'Waiting for approval…'
 							: 'Checking authorization status…'}{' '}
@@ -406,13 +406,15 @@ export function renderSuccessCard(input: {
 	orgSlug: string | null | undefined
 }) {
 	return (
-		<section css={cardCss}>
+		<section {...css(cardCss)}>
 			<div
 				data-testid="connect-oauth-whats-next"
-				css={{ ...insetCardCss, display: 'grid', gap: spacing.sm }}
+				{...css(insetCardCss, { '--display': 'grid', '--gap': spacing.sm })}
 			>
-				<h2 css={cardTitleCss}>What's next?</h2>
-				<p css={descriptionCss}>Not sure what to do next? Ask your agent:</p>
+				<h2 {...css(cardTitleCss)}>What's next?</h2>
+				<p {...css(descriptionCss)}>
+					Not sure what to do next? Ask your agent:
+				</p>
 				<CopyCard
 					label="Prompt"
 					value={orgScopedAgentPrompt(

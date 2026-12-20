@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { useState } from 'react'
 import {
 	useMutation,
@@ -13,7 +12,7 @@ import {
 	type readBuildProviders,
 } from '#start/server/build-providers'
 import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { Alert } from '../components/alert.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
@@ -156,11 +155,11 @@ export function OrgSettingsBuildProviders({
 							}
 						>
 							{bindings.length === 0 ? (
-								<p css={mutedCss}>
+								<p {...css(mutedCss)}>
 									No providers. Apps build on execution contexts or Kody Cloud.
 								</p>
 							) : (
-								<div css={{ overflowX: 'auto' }}>
+								<div {...css({ '--overflow-x': 'auto' })}>
 									<Table aria-label={`${targetLabel(target)} build providers`}>
 										<thead>
 											<tr>
@@ -169,7 +168,7 @@ export function OrgSettingsBuildProviders({
 												<th scope="col">Commit</th>
 												<th scope="col">Approved</th>
 												<th scope="col">
-													<span css={visuallyHiddenCss}>Actions</span>
+													<span {...css(visuallyHiddenCss)}>Actions</span>
 												</th>
 											</tr>
 										</thead>
@@ -180,16 +179,16 @@ export function OrgSettingsBuildProviders({
 														<Badge>{binding.priority}</Badge>
 													</td>
 													<td>
-														<span css={blockCss}>
+														<span {...css(blockCss)}>
 															<strong>{binding.provider_id}</strong>
 														</span>
-														<span css={[blockCss, mutedCss]}>
+														<span {...css(blockCss, mutedCss)}>
 															{packageName(binding.provider_package_id)}
 														</span>
 													</td>
 													<td>
 														<code
-															css={commitCss}
+															className={commitClass}
 															title={binding.provider_commit}
 														>
 															{binding.provider_commit.slice(0, 12)}
@@ -385,7 +384,7 @@ function AddProviderDialog({
 			description="Pick a published package that declares kody.buildProvider, then review the exact commit you are approving."
 		>
 			<form
-				css={formCss}
+				{...css(formCss)}
 				onSubmit={(event) => {
 					event.preventDefault()
 					setError(null)
@@ -493,17 +492,17 @@ function AddProviderDialog({
 				</Field>
 				{review ? (
 					<Stack gap="sm" data-testid="build-providers-review">
-						<dl css={reviewListCss}>
+						<dl {...css(reviewListCss)}>
 							<dt>Provider</dt>
 							<dd>
 								{review.providerId}{' '}
-								<span css={mutedCss}>
+								<span {...css(mutedCss)}>
 									({providerName}, version {review.version})
 								</span>
 							</dd>
 							<dt>Commit</dt>
 							<dd>
-								<code css={commitCss}>{review.commit}</code>
+								<code className={commitClass}>{review.commit}</code>
 							</dd>
 							<dt>Declines jobs</dt>
 							<dd>
@@ -519,7 +518,7 @@ function AddProviderDialog({
 							code and credentials you have reviewed. Changing the provider
 							later needs a new approval.
 						</Alert>
-						<label css={checkRowCss}>
+						<label {...css(checkRowCss)}>
 							<Checkbox
 								checked={approved}
 								disabled={pending}
@@ -546,7 +545,11 @@ function AddProviderDialog({
 					</Alert>
 				) : null}
 				{error ? (
-					<Alert tone="error" role="alert" css={{ overflowWrap: 'anywhere' }}>
+					<Alert
+						tone="error"
+						role="alert"
+						{...css({ '--overflow-wrap': 'anywhere' })}
+					>
 						{error}
 					</Alert>
 				) : null}
@@ -582,25 +585,29 @@ function AddProviderDialog({
 	)
 }
 
-const mutedCss: CSSObject = { margin: 0, color: colors.textMuted }
-const blockCss: CSSObject = { display: 'block' }
-const commitCss: CSSObject = {
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.sm,
-	overflowWrap: 'anywhere',
+const mutedCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.textMuted,
 }
-const formCss: CSSObject = { display: 'grid', gap: spacing.md }
-const checkRowCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.sm,
+const blockCss: TokenamiProperties = { '--display': 'block' }
+const [commitClass] = css.compose({
+	'--font-family': 'var(--font_mono)',
+	'--font-size': 'var(--size_sm)',
+	'--overflow-wrap': 'anywhere',
+})()
+const formCss: TokenamiProperties = { '--display': 'grid', '--gap': spacing.md }
+const checkRowCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': spacing.sm,
 }
-const reviewListCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'max-content 1fr',
-	columnGap: spacing.md,
-	rowGap: spacing.sm,
-	margin: 0,
-	'& dt': { color: colors.textMuted },
-	'& dd': { margin: 0, minWidth: 0 },
+const reviewListCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--grid-template-columns': 'max-content 1fr',
+	'--column-gap': spacing.md,
+	'--row-gap': spacing.sm,
+	'--margin': 0,
+	'--{&_dt}_color': colors.textMuted,
+	'--{&_dd}_margin': 0,
+	'--{&_dd}_min-width': '0',
 }

@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { loadSignupChooseUsernamePage } from '#start/server/signup-choose-username'
 import { SignupChooseUsernamePage } from '../pages/signup-choose-username.tsx'

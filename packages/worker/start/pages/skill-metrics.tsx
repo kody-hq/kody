@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Table } from '../components/table.tsx'
 import type {
 	SkillReadChannel,
@@ -30,54 +30,54 @@ const skillColors = [
 export function SkillMetricsPlaceholder() {
 	return (
 		<section
-			css={{ ...dashboardPanelCss, height: '100%' }}
+			{...css(dashboardPanelCss, { '--height': '100%' })}
 			aria-label="Skills overview"
 		>
-			<div css={dashboardHeaderCss}>
-				<h2 css={dashboardHeadingCss}>{renderIcon('chart')} Skills</h2>
-				<span css={dashboardLinkCss}>View all</span>
+			<div {...css(dashboardHeaderCss)}>
+				<h2 {...css(dashboardHeadingCss)}>{renderIcon('chart')} Skills</h2>
+				<span {...css(dashboardLinkCss)}>View all</span>
 			</div>
 			<div
-				css={{ padding: `0 ${spacing.lg} ${spacing.md}` }}
+				{...css({ '--padding': `0 ${spacing.lg} ${spacing.md}` })}
 				aria-hidden="true"
 			>
 				<div
-					css={{
-						display: 'flex',
-						gap: spacing.lg,
-						marginBottom: spacing.md,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--gap': spacing.lg,
+						'--margin-bottom': spacing.md,
+					})}
 				>
 					{Array.from({ length: 3 }, (_, index) => (
 						<div key={index}>
 							<span
-								css={{
-									display: 'block',
-									width: '4.5rem',
-									height: '0.75rem',
-									marginBottom: spacing.xs,
-									borderRadius: '999px',
-									background: colors.borderSubtle,
-								}}
+								{...css({
+									'--display': 'block',
+									'--width': '4.5rem',
+									'--height': '0.75rem',
+									'--margin-bottom': spacing.xs,
+									'--border-radius': '999px',
+									'--background': colors.borderSubtle,
+								})}
 							/>
 							<span
-								css={{
-									display: 'block',
-									width: '2.5rem',
-									height: '1.75rem',
-									borderRadius: '0.25rem',
-									background: colors.borderSubtle,
-								}}
+								{...css({
+									'--display': 'block',
+									'--width': '2.5rem',
+									'--height': '1.75rem',
+									'--border-radius': '0.25rem',
+									'--background': colors.borderSubtle,
+								})}
 							/>
 						</div>
 					))}
 				</div>
 				<div
-					css={{
-						height: 100,
-						borderRadius: '0.5rem',
-						background: colors.borderSubtle,
-					}}
+					{...css({
+						'--height': '100px',
+						'--border-radius': '0.5rem',
+						'--background': colors.borderSubtle,
+					})}
 				/>
 			</div>
 		</section>
@@ -136,25 +136,25 @@ export function SkillMetricsPanel({
 	}
 	if (compact) {
 		return (
-			<section css={dashboardPanelCss} aria-label="Skills overview">
-				<div css={dashboardHeaderCss}>
-					<h2 css={dashboardHeadingCss}>{renderIcon('chart')} Skills</h2>
+			<section {...css(dashboardPanelCss)} aria-label="Skills overview">
+				<div {...css(dashboardHeaderCss)}>
+					<h2 {...css(dashboardHeadingCss)}>{renderIcon('chart')} Skills</h2>
 					<SiteLink
 						href={href}
-						css={dashboardLinkCss}
+						{...css(dashboardLinkCss)}
 						aria-label="View all skills"
 					>
 						View all
 					</SiteLink>
 				</div>
-				<div css={{ padding: `0 ${spacing.lg} ${spacing.md}` }}>
+				<div {...css({ '--padding': `0 ${spacing.lg} ${spacing.md}` })}>
 					<dl
-						css={{
-							display: 'flex',
-							gap: spacing.lg,
-							margin: `0 0 ${spacing.md}`,
-							fontVariantNumeric: 'tabular-nums',
-						}}
+						{...css({
+							'--display': 'flex',
+							'--gap': spacing.lg,
+							'--margin': `0 0 ${spacing.md}`,
+							'--font-variant-numeric': 'tabular-nums',
+						})}
 					>
 						{[
 							['Published', metrics.skillCount],
@@ -162,16 +162,21 @@ export function SkillMetricsPanel({
 							['Readers · 30d', metrics.readers],
 						].map(([label, value]) => (
 							<div key={label}>
-								<dt css={{ fontSize: '0.75rem', color: colors.textMuted }}>
+								<dt
+									{...css({
+										'--font-size': '0.75rem',
+										'--color': colors.textMuted,
+									})}
+								>
 									{label}
 								</dt>
 								<dd
-									css={{
-										margin: `${spacing.xs} 0 0`,
-										fontSize: '1.4rem',
-										fontWeight: 650,
-										lineHeight: 1.2,
-									}}
+									{...css({
+										'--margin': `${spacing.xs} 0 0`,
+										'--font-size': '1.4rem',
+										'--font-weight': 650,
+										'--line-height': 1.2,
+									})}
 								>
 									{value?.toLocaleString('en-US')}
 								</dd>
@@ -195,32 +200,32 @@ export function SkillMetricsPanel({
 	return (
 		<section
 			aria-label="Skill metrics"
-			css={{
-				border: `1px solid ${colors.border}`,
-				borderRadius: '0.5rem',
-				padding: spacing.md,
-				marginBottom: spacing.md,
-			}}
+			{...css({
+				'--border': `1px solid ${colors.border}`,
+				'--border-radius': '0.5rem',
+				'--padding': spacing.md,
+				'--margin-bottom': spacing.md,
+			})}
 		>
 			<div
-				css={{
-					display: 'flex',
-					justifyContent: 'space-between',
-					gap: spacing.md,
-					alignItems: 'baseline',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--justify-content': 'space-between',
+					'--gap': spacing.md,
+					'--align-items': 'baseline',
+				})}
 			>
-				<h2 css={{ fontSize: '1.1rem', margin: 0 }}>
+				<h2 {...css({ '--font-size': '1.1rem', '--margin': 0 })}>
 					{compact ? <SiteLink href={href}>Skills</SiteLink> : 'Reads'}
 				</h2>
-				<span css={{ color: colors.textMuted }}>Last 30 days</span>
+				<span {...css({ '--color': colors.textMuted })}>Last 30 days</span>
 			</div>
 			<dl
-				css={{
-					display: 'grid',
-					gridTemplateColumns: 'repeat(auto-fit, minmax(8rem, 1fr))',
-					gap: spacing.md,
-				}}
+				{...css({
+					'--display': 'grid',
+					'--grid-template-columns': 'repeat(auto-fit, minmax(8rem, 1fr))',
+					'--gap': spacing.md,
+				})}
 			>
 				{[
 					['Published skills', metrics.skillCount],
@@ -237,15 +242,20 @@ export function SkillMetricsPanel({
 					)
 					.map(([label, value]) => (
 						<div key={label}>
-							<dt css={{ color: colors.textMuted, fontSize: '0.85rem' }}>
+							<dt
+								{...css({
+									'--color': colors.textMuted,
+									'--font-size': '0.85rem',
+								})}
+							>
 								{label}
 							</dt>
 							<dd
-								css={{
-									margin: `${spacing.xs} 0 0`,
-									fontSize: '1.4rem',
-									fontWeight: 600,
-								}}
+								{...css({
+									'--margin': `${spacing.xs} 0 0`,
+									'--font-size': '1.4rem',
+									'--font-weight': 600,
+								})}
 							>
 								{value?.toLocaleString('en-US')}
 							</dd>
@@ -253,21 +263,21 @@ export function SkillMetricsPanel({
 					))}
 			</dl>
 			<div
-				css={{
-					display: 'grid',
-					gridTemplateColumns: compact
+				{...css({
+					'--display': 'grid',
+					'--grid-template-columns': compact
 						? '1fr'
 						: 'repeat(auto-fit, minmax(min(100%, 20rem), 1fr))',
-					gap: spacing.lg,
-				}}
+					'--gap': spacing.lg,
+				})}
 			>
 				{!compact ? (
-					<div css={{ minWidth: 0 }}>
+					<div {...css({ '--min-width': '0' })}>
 						<h3
-							css={{
-								fontSize: '0.9rem',
-								margin: `${spacing.md} 0 ${spacing.sm}`,
-							}}
+							{...css({
+								'--font-size': '0.9rem',
+								'--margin': `${spacing.md} 0 ${spacing.sm}`,
+							})}
 						>
 							Daily skill reads (UTC)
 						</h3>
@@ -286,15 +296,19 @@ export function SkillMetricsPanel({
 				{metrics.topSkills.length > 0 ? (
 					<div>
 						<h3
-							css={{
-								fontSize: '0.9rem',
-								margin: `${spacing.md} 0 ${spacing.sm}`,
-							}}
+							{...css({
+								'--font-size': '0.9rem',
+								'--margin': `${spacing.md} 0 ${spacing.sm}`,
+							})}
 						>
 							Most read
 						</h3>
 						<div
-							css={{ display: 'flex', alignItems: 'center', gap: spacing.md }}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': spacing.md,
+							})}
 						>
 							{!compact ? (
 								<DonutChart
@@ -310,52 +324,52 @@ export function SkillMetricsPanel({
 								/>
 							) : null}
 							<ul
-								css={{
-									padding: 0,
-									margin: 0,
-									listStyle: 'none',
-									flex: 1,
-									minWidth: 0,
-								}}
+								{...css({
+									'--padding': 0,
+									'--margin': 0,
+									'--list-style': 'none',
+									'--flex': 1,
+									'--min-width': '0',
+								})}
 							>
 								{metrics.topSkills
 									.slice(0, compact ? 3 : 5)
 									.map((skill, index) => (
 										<li
 											key={skill.uri}
-											css={{
-												display: 'flex',
-												gap: spacing.sm,
-												justifyContent: 'space-between',
-												padding: `${spacing.xs} 0`,
-												position: 'relative',
-												flexWrap: 'wrap',
-											}}
+											{...css({
+												'--display': 'flex',
+												'--gap': spacing.sm,
+												'--justify-content': 'space-between',
+												'--padding': `${spacing.xs} 0`,
+												'--position': 'relative',
+												'--flex-wrap': 'wrap',
+											})}
 										>
 											{!compact ? (
 												<span
 													aria-hidden="true"
-													css={{
-														width: '0.5rem',
-														height: '0.5rem',
-														borderRadius: '50%',
-														flexShrink: 0,
-														marginTop: spacing.sm,
-														background: skillColors[index],
-													}}
+													{...css({
+														'--width': '0.5rem',
+														'--height': '0.5rem',
+														'--border-radius': '50%',
+														'--flex-shrink': 0,
+														'--margin-top': spacing.sm,
+														'--background': skillColors[index],
+													})}
 												/>
 											) : null}
 											<SiteLink
 												href={`${href}?skill=${encodeURIComponent(skill.uri)}`}
-												css={{ overflowWrap: 'anywhere', flex: 1 }}
+												{...css({ '--overflow-wrap': 'anywhere', '--flex': 1 })}
 											>
 												{skill.name}{' '}
-												<span css={{ color: colors.textMuted }}>
+												<span {...css({ '--color': colors.textMuted })}>
 													{' '}
 													· {skill.packageName}
 												</span>
 											</SiteLink>
-											<span css={{ whiteSpace: 'nowrap' }}>
+											<span {...css({ '--white-space': 'nowrap' })}>
 												{skill.reads} {skill.reads === 1 ? 'read' : 'reads'}
 											</span>
 										</li>
@@ -364,26 +378,30 @@ export function SkillMetricsPanel({
 						</div>
 					</div>
 				) : (
-					<p css={{ color: colors.textMuted, marginBottom: 0 }}>
+					<p {...css({ '--color': colors.textMuted, '--margin-bottom': 0 })}>
 						No skill reads recorded in the last 30 days.
 					</p>
 				)}
 			</div>
 			{!compact ? (
 				<>
-					<p css={{ color: colors.textMuted, fontSize: '0.85rem' }}>
+					<p
+						{...css({ '--color': colors.textMuted, '--font-size': '0.85rem' })}
+					>
 						Reads record files opened in Kody or fetched by connected agents,
 						not confirmed execution. Cached and offline reads aren't visible.
 					</p>
 					{metrics.recentReads.length > 0 ? (
 						<details>
-							<summary css={{ cursor: 'pointer' }}>Recent reads</summary>
-							<div css={{ overflowX: 'auto' }}>
+							<summary {...css({ '--cursor': 'pointer' })}>
+								Recent reads
+							</summary>
+							<div {...css({ '--overflow-x': 'auto' })}>
 								<Table
-									css={{
-										fontSize: '0.85rem',
-										'& th, & td': { padding: spacing.sm },
-									}}
+									{...css({
+										'--font-size': '0.85rem',
+										'--{&_th,&_td}_padding': spacing.sm,
+									})}
 								>
 									<thead>
 										<tr>
@@ -411,7 +429,7 @@ export function SkillMetricsPanel({
 													</SiteLink>
 												</td>
 												<td>{channelLabels[read.channel]}</td>
-												<td css={{ whiteSpace: 'nowrap' }}>
+												<td {...css({ '--white-space': 'nowrap' })}>
 													{formatTimestamp(read.occurredAt)}
 												</td>
 											</tr>

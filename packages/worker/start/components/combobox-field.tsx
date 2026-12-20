@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useState, type ReactNode } from 'react'
 import { spacing } from '#universal/styles/tokens.ts'
 import {
@@ -53,12 +53,12 @@ export function ComboboxField({
 						),
 					)
 			}}
-			css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}
+			{...css({ '--display': 'grid', '--gap': spacing.xs, '--min-width': '0' })}
 		>
 			<label
 				id={labelId}
 				htmlFor={id}
-				css={hideLabel ? visuallyHiddenCss : fieldLabelCss}
+				{...css(hideLabel ? visuallyHiddenCss : fieldLabelCss)}
 			>
 				{label}
 			</label>

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { useState } from 'react'
@@ -50,16 +50,16 @@ export function McpServerOAuthClientSection({
 		<section
 			data-testid="mcp-server-oauth-client"
 			aria-labelledby={headingId}
-			css={mcpDetailSectionCss}
+			{...css(mcpDetailSectionCss)}
 		>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h3 id={headingId} css={sectionTitleCss}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+				<h3 id={headingId} {...css(sectionTitleCss)}>
 					OAuth client{' '}
-					<span css={{ color: colors.textMuted, fontWeight: 400 }}>
+					<span {...css({ '--color': colors.textMuted, '--font-weight': 400 })}>
 						(optional)
 					</span>
 				</h3>
-				<p css={{ ...descriptionCss, fontSize: typography.fontSize.sm }}>
+				<p {...css(descriptionCss, { '--font-size': typography.fontSize.sm })}>
 					Kody registers itself with most servers. Add a client only when the
 					server supports neither Client ID Metadata Documents nor dynamic
 					client registration (for example GitHub), or when you must use your
@@ -69,21 +69,21 @@ export function McpServerOAuthClientSection({
 			{configured ? (
 				<div
 					data-testid="mcp-server-oauth-client-configured"
-					css={{ display: 'grid', gap: spacing.xs }}
+					{...css({ '--display': 'grid', '--gap': spacing.xs })}
 				>
 					<p
-						css={{
-							margin: 0,
-							color: colors.text,
-							fontSize: typography.fontSize.sm,
-						}}
+						{...css({
+							'--margin': 0,
+							'--color': colors.text,
+							'--font-size': typography.fontSize.sm,
+						})}
 					>
 						<strong>Configured.</strong> Client ID{' '}
-						<code css={mcpCodeCss}>{server.oauthClientId}</code>. The secret is
-						stored sealed and is not shown again.
+						<code {...css(mcpCodeCss)}>{server.oauthClientId}</code>. The secret
+						is stored sealed and is not shown again.
 					</p>
 					{!editing ? (
-						<div css={accountActionsCss}>
+						<div {...css(accountActionsCss)}>
 							<Button
 								type="button"
 								mobileFullWidth
@@ -122,7 +122,7 @@ export function McpServerOAuthClientSection({
 					method="post"
 					noValidate
 					data-testid="mcp-server-oauth-client-form"
-					css={{ display: 'grid', gap: spacing.sm }}
+					{...css({ '--display': 'grid', '--gap': spacing.sm })}
 					onSubmit={async (event) => {
 						event.preventDefault()
 						const saved = await onSave({
@@ -143,8 +143,8 @@ export function McpServerOAuthClientSection({
 							onChange={(event) => setClientId(event.currentTarget.value)}
 						/>
 					</Field>
-					<div css={fieldCss}>
-						<label htmlFor={secretId} css={fieldLabelCss}>
+					<div {...css(fieldCss)}>
+						<label htmlFor={secretId} {...css(fieldLabelCss)}>
 							Client secret
 						</label>
 						<PasswordRevealInput
@@ -161,7 +161,7 @@ export function McpServerOAuthClientSection({
 							onChange={(event) => setClientSecret(event.currentTarget.value)}
 						/>
 					</div>
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						<Button
 							type="submit"
 							mobileFullWidth

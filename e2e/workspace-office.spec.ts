@@ -715,6 +715,14 @@ test('creates a workbook from Files and reopens it', async ({
 		.click()
 	const gridCell = inputs.locator('[data-workbook-cell="A1"]')
 	await expect(gridCell).toHaveCSS('border-bottom-color', 'rgba(0, 0, 0, 0)')
+	await expect(gridCell).toHaveCSS(
+		'border-inline-end-color',
+		'rgba(0, 0, 0, 0)',
+	)
+	await expect(inputs.getByRole('columnheader').first()).not.toHaveCSS(
+		'border-bottom-color',
+		'rgba(0, 0, 0, 0)',
+	)
 	await expect(gridCell).not.toHaveCSS('box-shadow', 'none')
 	const frozenDownload = page.waitForEvent('download')
 	await page
@@ -5574,9 +5582,17 @@ test('groups pivot dates by month and keeps the grouping when reopened', async (
 	await calendarPivot
 		.getByRole('checkbox', { name: 'Compact row layout', exact: true })
 		.check()
-	await expect(
-		calendarPivot.getByRole('rowheader', { name: '2025-01 · 3', exact: true }),
-	).toHaveCSS('padding-inline-start', '20px')
+	const stickyLabel = calendarPivot.getByRole('rowheader', {
+		name: '2025-01 · 3',
+		exact: true,
+	})
+	await expect(stickyLabel).toHaveCSS('padding-inline-start', '20px')
+	await expect(stickyLabel).toHaveCSS(
+		'background-color',
+		await stickyLabel.evaluate(
+			(label) => getComputedStyle(label.parentElement!).backgroundColor,
+		),
+	)
 	await calendarPivot
 		.getByRole('button', { name: 'Create results sheet', exact: true })
 		.click()
@@ -8731,7 +8747,15 @@ test('organizes and reopens presentation slides', async ({
 		.getByRole('menuitem', { name: 'Add two columns', exact: true })
 		.click()
 	const layout = page.getByRole('dialog', { name: 'Add two columns' })
-	await layout.getByRole('textbox', { name: 'Slide title' }).fill('Tradeoffs')
+	const title = layout.getByRole('textbox', { name: 'Slide title' })
+	await title.fill('Tradeoffs')
+	// The editable field must use the same typography as the sizing element.
+	await expect(title).toHaveCSS(
+		'font',
+		await title.evaluate(
+			(field) => getComputedStyle(field.parentElement!).font,
+		),
+	)
 	await layout.getByRole('textbox', { name: 'Left column' }).fill('Fast setup')
 	await layout
 		.getByRole('textbox', { name: 'Right column' })

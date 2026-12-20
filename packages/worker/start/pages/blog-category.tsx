@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import type { CSSProperties } from 'react'
 import type {
 	BlogCategoryLoaderData,
@@ -16,7 +15,7 @@ import {
 	blogListingHeadCss,
 	blogPageStackCss,
 	blogSectionCss,
-	blogSectionTitleCss,
+	blogSectionTitleClass,
 } from './blog-parts.tsx'
 import {
 	BlogTechnicalBreadcrumb,
@@ -30,20 +29,16 @@ export function BlogCategoryRoute({ data }: { data: BlogCategoryLoaderData }) {
 	const technical = isTechnicalBlogCategory(data.slug)
 	return (
 		<section
-			css={
-				technical
-					? [pageCss, blogPageStackCss, blogTechnicalThemeCss]
-					: [pageCss, blogPageStackCss]
-			}
+			{...css(pageCss, blogPageStackCss, technical && blogTechnicalThemeCss)}
 		>
 			{technical ? (
 				<BlogTechnicalBreadcrumb current="archive" />
 			) : (
-				<SiteLink href={routes.blog.href()} css={blogBackLinkCss}>
+				<SiteLink href={routes.blog.href()} {...css(blogBackLinkCss)}>
 					← Blog
 				</SiteLink>
 			)}
-			<header css={blogListingHeadCss}>
+			<header {...css(blogListingHeadCss)}>
 				<h1 data-rise style={{ '--rise': '0' } as CSSProperties}>
 					{data.label}
 				</h1>
@@ -54,7 +49,7 @@ export function BlogCategoryRoute({ data }: { data: BlogCategoryLoaderData }) {
 					tone="prose"
 					href={routes.blogCategoryRss.href({ category: data.slug })}
 					reloadDocument
-					css={blogInlineLinkCss}
+					{...css(blogInlineLinkCss)}
 				>
 					Subscribe to {data.label.toLowerCase()} via RSS
 				</TextLink>
@@ -66,9 +61,9 @@ export function BlogCategoryRoute({ data }: { data: BlogCategoryLoaderData }) {
 				<section
 					key={year}
 					aria-labelledby={`blog-year-${year}`}
-					css={blogSectionCss}
+					{...css(blogSectionCss)}
 				>
-					<h2 id={`blog-year-${year}`} css={blogSectionTitleCss}>
+					<h2 id={`blog-year-${year}`} className={blogSectionTitleClass}>
 						{year}
 					</h2>
 					<BlogPostList posts={posts} showCategory={false} />
@@ -88,7 +83,7 @@ function groupByYear(posts: ReadonlyArray<BlogPostSummaryLoaderData>) {
 }
 
 const pageCss = {
-	maxWidth: '46rem',
-	marginInline: 'auto',
-	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
-} satisfies CSSObject
+	'--max-width': '46rem',
+	'--margin-inline': 'auto',
+	'--padding': `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
+} satisfies TokenamiProperties

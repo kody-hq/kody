@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-import { Global, type CSSObject } from '@emotion/react'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { useState, useSyncExternalStore } from 'react'
 import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { toast } from '#client/toast.ts'
@@ -7,8 +6,6 @@ import type { DesktopNavigationState, DesktopShell } from '../desktop-shell.ts'
 import { renderIcon } from './icon.tsx'
 import { Input } from './input.tsx'
 import { Button } from './button.tsx'
-
-const toolbarHeight = 32
 
 export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 	const { shell, state } = useSyncExternalStore(
@@ -32,187 +29,144 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 		}
 	}
 	return (
-		<>
-			<Global
-				styles={{
-					':root': {
-						'--desktop-toolbar-height': `${toolbarHeight}px`,
-						'--app-frame-min-height': '0px',
-					},
-					body: {
-						display: 'flex',
-						flexDirection: 'column',
-						minHeight: '100dvh',
-					},
-					'body:has([data-workspace-files])': {
-						height: '100dvh',
-						'& [data-workspace-content]': {
-							display: 'flex',
-							flexDirection: 'column',
-							minHeight: 0,
-						},
-						'& [data-workspace-files]': {
-							flex: 1,
-							minHeight: 0,
-							gridTemplateRows: 'minmax(0, 1fr)',
-							'@media (max-width: 600px)': {
-								gridTemplateRows: 'auto minmax(0, 1fr)',
-							},
-							'& > aside': { height: 'auto' },
-							'& > [data-workspace-panel]': {
-								minHeight: 0,
-								flexDirection: 'column',
-								'&::before': { maxHeight: 'calc(100% + 3rem)' },
-							},
-						},
-						'& [data-workspace-files-content]': {
-							height: 'auto',
-							minHeight: 0,
-							flex: 1,
-						},
-					},
+		<nav
+			aria-label="App navigation"
+			data-desktop-navigation
+			{...css({
+				'--position': 'sticky',
+				'--top': '0',
+				'--height': 'var(--desktop-toolbar-height)',
+				'--flex-shrink': 0,
+				'--z-index': 100,
+				'--display': 'flex',
+				'--align-items': 'center',
+				'--gap': spacing.xs,
+				'--padding-inline': 4,
+				'--padding-inline-start': integratedTitlebar ? 22 : 4,
+				'--background': colors.surface,
+				'--border-bottom': `1px solid ${colors.borderSubtle}`,
+				'--color': colors.textMuted,
+				'--box-sizing': 'border-box',
+				'--font-family': typography.fontFamily,
+				'--app-region': integratedTitlebar ? 'drag' : undefined,
+				'--user-select': 'none',
+			})}
+		>
+			<Button
+				type="button"
+				aria-label="Back"
+				title="Back"
+				disabled={!state?.canGoBack}
+				variant="ghost"
+				size="xs"
+				iconOnly
+				{...css(noDragCss)}
+				onClick={() => void navigate('back')}
+			>
+				{renderIcon('arrow-left', { size: '12px' })}
+			</Button>
+			<Button
+				type="button"
+				aria-label="Forward"
+				title="Forward"
+				disabled={!state?.canGoForward}
+				variant="ghost"
+				size="xs"
+				iconOnly
+				{...css(noDragCss)}
+				onClick={() => void navigate('forward')}
+			>
+				<span
+					{...css({ '--display': 'flex', '--transform': 'rotate(180deg)' })}
+				>
+					{renderIcon('arrow-left', { size: '12px' })}
+				</span>
+			</Button>
+			<Button
+				href={homeHref}
+				aria-label="Home"
+				title="Home"
+				variant="ghost"
+				size="xs"
+				iconOnly
+				{...css(noDragCss)}
+			>
+				{renderIcon('home', { size: '12px' })}
+			</Button>
+			<div
+				onKeyDown={(event) => {
+					if (event.key === 'Escape') setAddressOpen(false)
 				}}
-			/>
-			<nav
-				aria-label="App navigation"
-				data-desktop-navigation
-				css={{
-					position: 'sticky',
-					top: 0,
-					height: toolbarHeight,
-					flexShrink: 0,
-					zIndex: 100,
-					display: 'flex',
-					alignItems: 'center',
-					gap: spacing.xs,
-					paddingInline: integratedTitlebar ? '88px 16px' : '16px',
-					background: colors.surface,
-					borderBottom: `1px solid ${colors.borderSubtle}`,
-					color: colors.textMuted,
-					boxSizing: 'border-box',
-					fontFamily: typography.fontFamily,
-					WebkitAppRegion: integratedTitlebar ? 'drag' : undefined,
-					userSelect: 'none',
-				}}
+				{...css({ '--app-region': 'no-drag' })}
 			>
 				<Button
 					type="button"
-					aria-label="Back"
-					title="Back"
-					disabled={!state?.canGoBack}
+					aria-label="Page address"
+					title="Page address"
+					aria-expanded={addressOpen}
 					variant="ghost"
 					size="xs"
 					iconOnly
-					css={noDragCss}
-					onClick={() => void navigate('back')}
+					{...css(noDragCss)}
+					onClick={() => setAddressOpen(!addressOpen)}
 				>
-					{renderIcon('arrow-left', { size: '12px' })}
+					{renderIcon('link', { size: '12px' })}
 				</Button>
-				<Button
-					type="button"
-					aria-label="Forward"
-					title="Forward"
-					disabled={!state?.canGoForward}
-					variant="ghost"
-					size="xs"
-					iconOnly
-					css={noDragCss}
-					onClick={() => void navigate('forward')}
-				>
-					<span css={{ display: 'flex', transform: 'rotate(180deg)' }}>
-						{renderIcon('arrow-left', { size: '12px' })}
-					</span>
-				</Button>
-				<Button
-					href={homeHref}
-					aria-label="Home"
-					title="Home"
-					variant="ghost"
-					size="xs"
-					iconOnly
-					css={noDragCss}
-				>
-					{renderIcon('home', { size: '12px' })}
-				</Button>
-				<div
-					onKeyDown={(event) => {
-						if (event.key === 'Escape') setAddressOpen(false)
-					}}
-					css={{
-						WebkitAppRegion: 'no-drag',
-					}}
-				>
-					<Button
-						type="button"
-						aria-label="Page address"
-						title="Page address"
-						aria-expanded={addressOpen}
-						variant="ghost"
-						size="xs"
-						iconOnly
-						css={noDragCss}
-						onClick={() => setAddressOpen(!addressOpen)}
+				{addressOpen ? (
+					<div
+						onKeyDown={(event) => {
+							if (event.key === 'Escape') setAddressOpen(false)
+						}}
+						{...css({
+							'--position': 'absolute',
+							'--left': '16px',
+							'--top': '100%',
+							'--width': 'min(420px, calc(100vw - 32px))',
+							'--box-sizing': 'border-box',
+							'--background': colors.surface,
+							'--border': `1px solid ${colors.border}`,
+							'--border-radius': '12px',
+							'--box-shadow': '0 8px 28px #0002',
+							'--padding': spacing.md,
+							'--display': 'flex',
+							'--gap': spacing.sm,
+							'--flex-wrap': 'wrap',
+						})}
 					>
-						{renderIcon('link', { size: '12px' })}
-					</Button>
-					{addressOpen ? (
-						<div
-							onKeyDown={(event) => {
-								if (event.key === 'Escape') setAddressOpen(false)
-							}}
-							css={{
-								position: 'absolute',
-								left: 16,
-								top: '100%',
-								width: 'min(420px, calc(100vw - 32px))',
-								boxSizing: 'border-box',
-								background: colors.surface,
-								border: `1px solid ${colors.border}`,
-								borderRadius: 12,
-								boxShadow: '0 8px 28px #0002',
-								padding: spacing.md,
-								display: 'flex',
-								gap: spacing.sm,
-								flexWrap: 'wrap',
-							}}
+						<Input
+							size="sm"
+							background="canvas"
+							aria-label="Page address"
+							readOnly
+							value={state?.url ?? window.location.href}
+							onFocus={(event) => event.currentTarget.select()}
+							{...css({ '--width': '100%' })}
+						/>
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							{...css(noDragCss)}
+							onClick={() => void navigate('copyAddress')}
 						>
-							<Input
-								size="sm"
-								background="canvas"
-								aria-label="Page address"
-								readOnly
-								value={state?.url ?? window.location.href}
-								onFocus={(event) => event.currentTarget.select()}
-								css={{
-									width: '100%',
-								}}
-							/>
-							<Button
-								type="button"
-								variant="ghost"
-								size="xs"
-								css={noDragCss}
-								onClick={() => void navigate('copyAddress')}
-							>
-								Copy
-							</Button>
-							<Button
-								type="button"
-								variant="ghost"
-								size="xs"
-								css={noDragCss}
-								onClick={() => void navigate('openInBrowser')}
-							>
-								Open in browser
-							</Button>
-						</div>
-					) : null}
-				</div>
-			</nav>
-		</>
+							Copy
+						</Button>
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							{...css(noDragCss)}
+							onClick={() => void navigate('openInBrowser')}
+						>
+							Open in browser
+						</Button>
+					</div>
+				) : null}
+			</div>
+		</nav>
 	)
 }
-const noDragCss: CSSObject = { WebkitAppRegion: 'no-drag' }
+const noDragCss: TokenamiProperties = { '--app-region': 'no-drag' }
 
 type NavigationSnapshot = {
 	shell: DesktopShell | null

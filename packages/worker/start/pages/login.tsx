@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { uiState, sendUiEvent } from '#client/ui-actor.ts'
 import {
@@ -36,7 +36,7 @@ import { authFormErrorMessage } from '#universal/auth-form-errors.ts'
 import { packageAppDeviceSignInTarget } from '#universal/package-app-oauth-paths.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { signupConfirmSubmitAgainMessage } from '@kody-internal/shared/handle-permanence.ts'
 import {
 	startAuthentication,
@@ -564,12 +564,12 @@ export function LoginPage({
 			visitor={isSignup ? 'new' : 'returning'}
 		>
 			{providerError ? (
-				<p aria-live="polite" data-tone="error" css={formMessageCss}>
+				<p aria-live="polite" data-tone="error" {...css(formMessageCss)}>
 					{providerError}
 				</p>
 			) : oauthErrorMessage ? (
 				<>
-					<p aria-live="polite" data-tone="error" css={formMessageCss}>
+					<p aria-live="polite" data-tone="error" {...css(formMessageCss)}>
 						{oauthErrorMessage}
 					</p>
 					{!isAdding ? (
@@ -647,17 +647,15 @@ export function LoginPage({
 				<>
 					<div
 						data-rise
-						style={{ '--rise': '3' } as CSSProperties}
 						role="separator"
 						aria-label="or continue with"
-						css={authDividerCss}
+						{...css(authDividerCss, { '--rise': '3' } as CSSProperties)}
 					>
 						<span>or continue with</span>
 					</div>
 					<div
 						data-rise
-						style={{ '--rise': '4' } as CSSProperties}
-						css={authOauthCss}
+						{...css(authOauthCss, { '--rise': '4' } as CSSProperties)}
 					>
 						{authProviders.map((provider) => (
 							<Button
@@ -668,7 +666,7 @@ export function LoginPage({
 								data-testid={`social-sign-in-${provider.id}`}
 								variant="secondary"
 								size="lg"
-								css={oauthButtonCss}
+								{...css(oauthButtonCss)}
 								onClick={() => handleProviderSignIn(provider.id)}
 							>
 								<ProviderIcon providerId={provider.id} size="1.4rem" />
@@ -701,8 +699,7 @@ export function LoginPage({
 
 			<footer
 				data-rise
-				style={{ '--rise': '5' } as CSSProperties}
-				css={authFootCss}
+				{...css(authFootCss, { '--rise': '5' } as CSSProperties)}
 			>
 				{addExpectedActor ? (
 					<>
@@ -730,7 +727,7 @@ export function LoginPage({
 						.
 					</p>
 				)}
-				<p css={authLegalCss}>
+				<p {...css(authLegalCss)}>
 					<SiteLink href="/privacy">Privacy</SiteLink>
 					<SiteLink href="/terms">Terms</SiteLink>
 				</p>
@@ -743,73 +740,62 @@ function isSignupMode(mode: 'login' | 'signup') {
 	return mode === 'signup'
 }
 
-const authDividerCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
-	color: colors.textMuted,
-	fontSize: '0.88rem',
-	'&::before': {
-		content: '""',
-		flex: 1,
-		height: '1px',
-		background: colors.border,
-	},
-	'&::after': {
-		content: '""',
-		flex: 1,
-		height: '1px',
-		background: colors.border,
-	},
+const authDividerCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.md,
+	'--color': colors.textMuted,
+	'--font-size': '0.88rem',
+	'--before_content': '""',
+	'--before_flex': 1,
+	'--before_height': '1px',
+	'--before_background': colors.border,
+	'--after_content': '""',
+	'--after_flex': 1,
+	'--after_height': '1px',
+	'--after_background': colors.border,
 }
 
-const authOauthCss: CSSObject = {
-	display: 'flex',
-	justifyContent: 'center',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
+const authOauthCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--justify-content': 'center',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
 }
 
-const oauthButtonCss: CSSObject = {
-	flex: '0 0 auto',
-	width: '3rem',
-	height: '3rem',
-	minWidth: '3rem',
-	padding: 0,
-	'& svg': {
-		display: 'block',
-		flexShrink: 0,
-	},
+const oauthButtonCss: TokenamiProperties = {
+	'--flex': '0 0 auto',
+	'--width': '3rem',
+	'--height': '3rem',
+	'--min-width': '3rem',
+	'--padding': 0,
+	'--{&_svg}_display': 'block',
+	'--{&_svg}_flex-shrink': 0,
 }
 
-const authFootCss: CSSObject = {
-	borderTop: `1px solid ${colors.border}`,
-	paddingTop: spacing.lg,
-	display: 'grid',
-	gap: spacing.sm,
-	'& p': {
-		margin: 0,
-		fontSize: '0.95rem',
-		color: colors.textMuted,
-		textAlign: 'center' as const,
-		marginInline: 'auto',
-	},
-	'& a': {
-		color: colors.primaryText,
-		textDecorationThickness: '1.5px',
-		textUnderlineOffset: '3px',
-	},
-	'& a:hover': { color: colors.text },
+const authFootCss: TokenamiProperties = {
+	'--border-top': `1px solid ${colors.border}`,
+	'--padding-top': spacing.lg,
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--{&_p}_margin': 0,
+	'--{&_p}_font-size': '0.95rem',
+	'--{&_p}_color': colors.textMuted,
+	'--{&_p}_text-align': 'center',
+	'--{&_p}_margin-inline': 'auto',
+	'--{&_a}_color': colors.primaryText,
+	'--{&_a}_text-decoration-thickness': '1.5px',
+	'--{&_a}_text-underline-offset': '3px',
+	'--{&_a:hover}_color': colors.text,
 }
 
-const authLegalCss: CSSObject = {
-	display: 'flex',
-	justifyContent: 'center',
-	gap: spacing.md,
-	fontSize: '0.85rem',
-	'& a': {
-		color: colors.textMuted,
-		textDecoration: 'none',
-	},
-	'& a:hover': { textDecoration: 'underline', color: colors.text },
+const authLegalCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--justify-content': 'center',
+	'--gap': spacing.md,
+	'--font-size': '0.85rem',
+	'--{&_a}_color': colors.textMuted,
+	'--{&_a}_text-decoration': 'none',
+	'--{&_a:hover}_text-decoration': 'underline',
+	'--{&_a:hover}_color': colors.text,
 }

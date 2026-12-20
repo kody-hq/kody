@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { loadWorkflowsQuery, useWorkflowsPage } from '../workflows-query.ts'
 import { collectionSearch } from '../filter-search.ts'
 import { createFileRoute, stripSearchParams } from '@tanstack/react-router'

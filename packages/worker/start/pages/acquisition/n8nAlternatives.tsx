@@ -1,10 +1,11 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
+import * as styles from './n8nAlternatives-styles.ts'
 import { useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
 import { n8nAlternatives as page } from '#universal/acquisition/n8nAlternatives.ts'
 import { routes } from '#universal/routes.ts'
-import { colors, typography, spacing } from '#universal/styles/tokens.ts'
+
 const approaches = [
 	{
 		name: 'A visual workflow',
@@ -47,33 +48,62 @@ const approaches = [
 		],
 	},
 ] as const
+
 export function N8nAlternativesPage() {
 	const [selected, setSelected] = useState(1)
 	const approach = approaches[selected]!
 	return (
-		<article css={styles}>
-			<header className="opening">
-				<h1>{page.title}</h1>
-				<div className="opening-copy">
-					<p>Build it with your agent, keep it in Kody.</p>
-					<p>
+		<article className={styles.page}>
+			<header className={styles.opening}>
+				<h1 className={styles.title}>{page.title}</h1>
+				<div>
+					<p className={styles.lead}>
+						Build it with your agent, keep it in Kody.
+					</p>
+					<p
+						{...css({
+							'--line-height': 1.7,
+							'--color': 'var(--color_text-muted)',
+							'--font-size': '1.1rem',
+							'--max-width': '32rem',
+						})}
+					>
 						Describe the job, let your agent build the code, and keep the
 						workflow ready for next time. Your connected accounts, saved
 						progress, and schedule stay with it.
 					</p>
-					<SiteLink href="#choose">
+					<SiteLink
+						{...css({
+							'--color': 'var(--color_primary-text)',
+							'--display': 'inline-block',
+							'--margin-top': 'var(--space_md)',
+						})}
+						href="#choose"
+					>
 						Find your approach <span aria-hidden="true">↓</span>
 					</SiteLink>
 				</div>
 			</header>
 
-			<section className="decision" id="choose" aria-labelledby="choose-title">
-				<div className="decision-controls">
-					<h2 id="choose-title">What are you building?</h2>
+			<section
+				className={styles.decision}
+				id="choose"
+				aria-labelledby="choose-title"
+			>
+				<div
+					{...css({
+						'--padding': 'var(--space_2xl) var(--space_2xl) var(--space_2xl) 0',
+						'--max-760_padding': 'var(--space_lg) 0',
+					})}
+				>
+					<h2 className={styles.decisionHeading} id="choose-title">
+						What are you building?
+					</h2>
 					<div role="group" aria-label="Choose what you want to maintain">
 						{approaches.map((item, index) => (
 							// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable decision row
 							<button
+								className={styles.decisionButton}
 								key={item.name}
 								type="button"
 								aria-pressed={selected === index ? 'true' : 'false'}
@@ -87,33 +117,70 @@ export function N8nAlternativesPage() {
 						))}
 					</div>
 				</div>
-				<div className="recommendation" aria-live="polite">
+				<div className={styles.recommendation} aria-live="polite">
 					<div
-						className="artifact"
+						{...css({
+							'--margin-bottom': 'var(--space_xl)',
+							'--font-family': 'var(--font_mono)',
+							'--font-size': '0.8rem',
+						})}
 						aria-label={`${approach.artifact} example structure`}
 					>
-						<span className="artifact-name">{approach.artifact}</span>
-						<ol>
+						<span
+							{...css({
+								'--display': 'block',
+								'--padding-bottom': 'var(--space_md)',
+								'--color': 'var(--color_primary-text)',
+							})}
+						>
+							{approach.artifact}
+						</span>
+						<ol className={styles.artifactSteps}>
 							{approach.steps.map((step) => (
-								<li key={step}>{step}</li>
+								<li className={styles.artifactStep} key={step}>
+									{step}
+								</li>
 							))}
 						</ol>
 					</div>
-					<h3>{approach.product}</h3>
-					<p>{approach.reason}</p>
-					<p className="check">{approach.check}</p>
+					<h3 className={styles.subheading}>{approach.product}</h3>
+					<p className={styles.stepCopy}>{approach.reason}</p>
+					<p className={styles.check}>{approach.check}</p>
 				</div>
 			</section>
 
-			<section className="shortlist" aria-labelledby="shortlist-title">
-				<h2 id="shortlist-title">Compare the tradeoffs.</h2>
-				<div className="comparison">
-					{/* oxlint-disable-next-line kody-custom/no-raw-table -- the landing page styles its comparison table through the page stylesheet. */}
-					<table>
+			<section
+				{...css({
+					'--padding-block': 'calc(var(--space_2xl) + var(--space_md))',
+					'--max-760_padding-block': 'var(--space_2xl)',
+				})}
+				aria-labelledby="shortlist-title"
+			>
+				<h2 className={styles.shortlistHeading} id="shortlist-title">
+					Compare the tradeoffs.
+				</h2>
+				<div
+					{...css({
+						'--overflow-x': 'auto',
+						'--margin-top': 'var(--space_xl)',
+					})}
+				>
+					{/* oxlint-disable-next-line kody-custom/no-raw-table -- the landing page uses custom widths and spacing for the comparison table. */}
+					<table
+						{...css({
+							'--width': '100%',
+							'--border-collapse': 'collapse',
+							'--line-height': 1.6,
+						})}
+					>
 						<thead>
 							<tr>
 								{page.sections[0]!.table!.headers.map((heading) => (
-									<th scope="col" key={heading}>
+									<th
+										className={styles.columnHeading}
+										scope="col"
+										key={heading}
+									>
 										{heading}
 									</th>
 								))}
@@ -124,11 +191,13 @@ export function N8nAlternativesPage() {
 								<tr key={row[0]}>
 									{row.map((cell, index) =>
 										index === 0 ? (
-											<th scope="row" key={cell}>
+											<th className={styles.rowHeading} scope="row" key={cell}>
 												{cell}
 											</th>
 										) : (
-											<td key={cell}>{cell}</td>
+											<td className={styles.comparisonCell} key={cell}>
+												{cell}
+											</td>
 										),
 									)}
 								</tr>
@@ -136,76 +205,105 @@ export function N8nAlternativesPage() {
 						</tbody>
 					</table>
 				</div>
-				<p className="notice">
+				<p className={styles.notice}>
 					<strong>Evaluating Pipedream?</strong> Workflows is closed to new
 					signups and is scheduled to shut down March 31, 2027. Connect is
 					unaffected.{' '}
-					<SiteLink href="https://pipedream.com/docs/workflows">
+					<SiteLink
+						className={styles.link}
+						href="https://pipedream.com/docs/workflows"
+					>
 						Read the shutdown notice
 					</SiteLink>
 					.
 				</p>
 			</section>
 
-			<section className="trial" aria-labelledby="trial-title">
-				<div className="trial-brief">
-					<h2 id="trial-title">Build your release digest in Kody.</h2>
-					<p>
+			<section className={styles.trial} aria-labelledby="trial-title">
+				<div>
+					<h2 className={styles.trialHeading} id="trial-title">
+						Build your release digest in Kody.
+					</h2>
+					<p className={styles.paragraph}>
 						Collect GitHub releases, group them by project, and put together a
 						Slack digest with links.
 					</p>
-					<p>
+					<p className={styles.paragraph}>
 						Start with a preview, then ask your agent to add a repository or
 						change the channel. Save the working version as a package and give
 						it a schedule.
 					</p>
-					<div className="brief-output">
-						<strong>Release digest</strong>
-						<dl>
-							<div>
-								<dt>Read from</dt>
-								<dd>Selected GitHub repositories</dd>
+					<div
+						{...css({
+							'--margin-top': 'var(--space_xl)',
+							'--border': '1px solid var(--color_border)',
+							'--padding': 'var(--space_lg)',
+							'--background': 'var(--color_surface)',
+						})}
+					>
+						<strong
+							{...css({
+								'--font-family': 'var(--font_mono)',
+								'--font-weight': 'var(--weight_medium)',
+							})}
+						>
+							Release digest
+						</strong>
+						<dl {...css({ '--margin-bottom': 0, '--font-size': '0.9rem' })}>
+							<div className={styles.outputRow}>
+								<dt className={styles.outputLabel}>Read from</dt>
+								<dd className={styles.outputValue}>
+									Selected GitHub repositories
+								</dd>
 							</div>
-							<div>
-								<dt>Return first</dt>
-								<dd>A preview, without posting</dd>
+							<div className={styles.outputRow}>
+								<dt className={styles.outputLabel}>Return first</dt>
+								<dd className={styles.outputValue}>
+									A preview, without posting
+								</dd>
 							</div>
-							<div>
-								<dt>Track in package storage</dt>
-								<dd>Releases already handled</dd>
+							<div className={styles.outputRow}>
+								<dt className={styles.outputLabel}>Track in package storage</dt>
+								<dd className={styles.outputValue}>Releases already handled</dd>
 							</div>
-							<div>
-								<dt>Enable last</dt>
-								<dd>The recurring schedule</dd>
+							<div className={styles.outputRow}>
+								<dt className={styles.outputLabel}>Enable last</dt>
+								<dd className={styles.outputValue}>The recurring schedule</dd>
 							</div>
 						</dl>
 					</div>
 				</div>
-				<ol className="evaluation">
-					<li>
-						<h3>Check the first result.</h3>
-						<p>
+				<ol
+					{...css({
+						'--list-style': 'decimal-leading-zero',
+						'--padding-left': 'var(--space_xl)',
+						'--margin': 0,
+					})}
+				>
+					<li className={styles.evaluationStep}>
+						<h3 className={styles.subheading}>Check the first result.</h3>
+						<p className={styles.stepCopy}>
 							Run manually without posting. Verify the repositories, time
 							window, and source links.
 						</p>
 					</li>
-					<li>
-						<h3>Run it again.</h3>
-						<p>
+					<li className={styles.evaluationStep}>
+						<h3 className={styles.subheading}>Run it again.</h3>
+						<p className={styles.stepCopy}>
 							Can it recognize releases already handled? Decide what happens to
 							that progress when a Slack post fails.
 						</p>
 					</li>
-					<li>
-						<h3>Change the request.</h3>
-						<p>
+					<li className={styles.evaluationStep}>
+						<h3 className={styles.subheading}>Change the request.</h3>
+						<p className={styles.stepCopy}>
 							Exclude prereleases, add a repository, and change the destination.
 							Review what needs editing.
 						</p>
 					</li>
-					<li>
-						<h3>Break a connection.</h3>
-						<p>
+					<li className={styles.evaluationStep}>
+						<h3 className={styles.subheading}>Break a connection.</h3>
+						<p className={styles.stepCopy}>
 							Test an expired connection before enabling the schedule. Check how
 							much work it takes to recover, too.
 						</p>
@@ -213,36 +311,52 @@ export function N8nAlternativesPage() {
 				</ol>
 			</section>
 
-			<section className="verdict">
+			<section className={styles.verdict}>
 				<div>
-					<h2>Keep the useful work.</h2>
+					<h2 className={styles.verdictHeading}>Keep the useful work.</h2>
 					{page.sections[2]!.paragraphs.map((text) => (
-						<p key={text}>{text}</p>
+						<p className={styles.paragraph} key={text}>
+							{text}
+						</p>
 					))}
 				</div>
 				<div>
-					<h2>Keep improving the same workflow.</h2>
+					<h2 className={styles.verdictHeading}>
+						Keep improving the same workflow.
+					</h2>
 					{page.sections[3]!.paragraphs.map((text) => (
-						<p key={text}>{text}</p>
+						<p className={styles.paragraph} key={text}>
+							{text}
+						</p>
 					))}
 				</div>
 			</section>
-			<section className="start" id="try-it">
+			<section className={styles.start} id="try-it">
 				<div>
-					<h2>Try the release digest in Kody.</h2>
-					<p>
+					<h2 className={styles.startHeading}>
+						Try the release digest in Kody.
+					</h2>
+					<p className={styles.paragraph}>
 						Connect your agent, then give it this brief. Review the setup and
 						permissions before running it.
 					</p>
-					<SiteLink className="primary" href={routes.onboarding.href()}>
+					<SiteLink className={styles.primary} href={routes.onboarding.href()}>
 						Connect your agent <span aria-hidden="true">↗</span>
 					</SiteLink>
-					<SiteLink className="pricing" href={routes.pricing.href()}>
+					<SiteLink className={styles.pricing} href={routes.pricing.href()}>
 						Check pricing and limits
 					</SiteLink>
 				</div>
-				<div className="prompt">
-					<blockquote>{page.prompt}</blockquote>
+				<div>
+					<blockquote
+						{...css({
+							'--margin': '0 0 var(--space_lg)',
+							'--font-size': '1.05rem',
+							'--line-height': 1.7,
+						})}
+					>
+						{page.prompt}
+					</blockquote>
 					<CopyTextButton
 						value={page.prompt}
 						idleLabel="Copy prompt"
@@ -250,23 +364,36 @@ export function N8nAlternativesPage() {
 					/>
 				</div>
 			</section>
-			<footer className="reading">
-				<h2>Documentation</h2>
-				<div>
+			<footer {...css({ '--padding-top': 'var(--space_2xl)' })}>
+				<h2 className={styles.readingHeading}>Documentation</h2>
+				<div className={styles.sources}>
 					{page.sources.map((source) => (
-						<SiteLink key={source.href} href={source.href}>
+						<SiteLink
+							className={styles.link}
+							key={source.href}
+							href={source.href}
+						>
 							{source.label} <span aria-hidden="true">↗</span>
 						</SiteLink>
 					))}
 				</div>
-				<nav aria-label="Related workflows">
-					<SiteLink href="/use-cases/scheduled-workflows">
+				<nav className={styles.relatedLinks} aria-label="Related workflows">
+					<SiteLink
+						className={styles.link}
+						href="/use-cases/scheduled-workflows"
+					>
 						Scheduling a reusable workflow
 					</SiteLink>
-					<SiteLink href="/use-cases/claude-code-custom-tools">
+					<SiteLink
+						className={styles.link}
+						href="/use-cases/claude-code-custom-tools"
+					>
 						Building custom agent tools
 					</SiteLink>
-					<SiteLink href="/use-cases/ai-workflow-automation">
+					<SiteLink
+						className={styles.link}
+						href="/use-cases/ai-workflow-automation"
+					>
 						AI workflow automation
 					</SiteLink>
 				</nav>
@@ -274,239 +401,3 @@ export function N8nAlternativesPage() {
 		</article>
 	)
 }
-const styles = {
-	maxWidth: '1200px',
-	marginInline: 'auto',
-	padding: `calc(${spacing['2xl']} + ${spacing.lg}) ${spacing.xl} calc(${spacing['2xl']} + ${spacing.xl})`,
-	color: colors.text,
-	'& *': { boxSizing: 'border-box' },
-	'& h1, & h2, & h3': {
-		fontFamily: typography.fontFamilyDisplay,
-		fontWeight: 600,
-		margin: 0,
-		textWrap: 'balance',
-	},
-	'& h1': { fontSize: '4.7rem', lineHeight: 1.02, maxWidth: '12ch' },
-	'& h2': { fontSize: '2.35rem', lineHeight: 1.12 },
-	'& h3': { fontSize: '1.4rem', lineHeight: 1.2 },
-	'& p': { lineHeight: 1.7, color: colors.textMuted },
-	'& button:focus-visible, & a:focus-visible': {
-		outline: `3px solid ${colors.primaryText}`,
-		outlineOffset: '5px',
-	},
-	'& .opening': {
-		display: 'grid',
-		gridTemplateColumns: '1.15fr 1fr',
-		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
-		alignItems: 'end',
-		paddingBottom: `calc(${spacing['2xl']} + ${spacing.sm})`,
-	},
-	'& .opening-copy > p:first-child': {
-		color: colors.text,
-		fontSize: '1.55rem',
-		lineHeight: 1.3,
-		marginTop: 0,
-	},
-	'& .opening-copy > p': { fontSize: '1.1rem', maxWidth: '32rem' },
-	'& .opening-copy > a': { display: 'inline-block', marginTop: spacing.md },
-	'& .decision': {
-		scrollMarginTop: '6rem',
-		display: 'grid',
-		gridTemplateColumns: '0.85fr 1.3fr',
-		borderBlock: `1px solid ${colors.border}`,
-	},
-	'& .decision-controls': {
-		padding: `${spacing['2xl']} ${spacing['2xl']} ${spacing['2xl']} 0`,
-	},
-	'& .decision-controls h2': { fontSize: '1.65rem', marginBottom: spacing.xl },
-	'& .decision-controls button': {
-		display: 'flex',
-		justifyContent: 'space-between',
-		gap: spacing.md,
-		width: '100%',
-		textAlign: 'left',
-		background: 'transparent',
-		color: colors.textMuted,
-		border: 0,
-		borderBottom: `1px solid ${colors.border}`,
-		padding: `${spacing.md} ${spacing.md}`,
-		font: 'inherit',
-		cursor: 'pointer',
-	},
-	'& .decision-controls button[aria-pressed="true"]': {
-		background: colors.primarySoft,
-		color: colors.primaryText,
-		fontWeight: 600,
-	},
-	'& .recommendation': {
-		padding: spacing['2xl'],
-		background: colors.surface,
-		borderLeft: `1px solid ${colors.border}`,
-	},
-	'& .recommendation p': { marginBottom: 0 },
-	'& .recommendation .check': {
-		fontSize: '0.9rem',
-		borderTop: `1px solid ${colors.border}`,
-		paddingTop: spacing.md,
-	},
-	'& .artifact': {
-		marginBottom: spacing.xl,
-		fontFamily: typography.fontFamilyMono,
-		fontSize: '0.8rem',
-	},
-	'& .artifact-name': {
-		display: 'block',
-		paddingBottom: spacing.md,
-		color: colors.primaryText,
-	},
-	'& .artifact ol': {
-		display: 'grid',
-		gridTemplateColumns: '1fr 1fr',
-		gap: '1px',
-		background: colors.border,
-		border: `1px solid ${colors.border}`,
-		listStyle: 'none',
-		padding: 0,
-		margin: 0,
-	},
-	'& .artifact li': { padding: spacing.md, background: colors.background },
-	'& .shortlist': { paddingBlock: `calc(${spacing['2xl']} + ${spacing.md})` },
-	'& .comparison': { overflowX: 'auto', marginTop: spacing.xl },
-	'& table': { width: '100%', borderCollapse: 'collapse', lineHeight: 1.6 },
-	'& th, & td': {
-		textAlign: 'left',
-		verticalAlign: 'top',
-		padding: `${spacing.lg} ${spacing.lg} ${spacing.lg} 0`,
-		borderBottom: `1px solid ${colors.border}`,
-	},
-	'& thead th': {
-		fontSize: '0.85rem',
-		color: colors.textMuted,
-		fontWeight: 500,
-	},
-	'& tbody th': { minWidth: '10rem', fontSize: '1.1rem' },
-	'& td': { minWidth: '13rem', color: colors.textMuted },
-	'& .notice': {
-		borderLeft: `3px solid ${colors.warningText}`,
-		paddingLeft: spacing.md,
-		fontSize: '0.9rem',
-		marginTop: spacing.lg,
-		maxWidth: '55rem',
-	},
-	'& .trial': {
-		display: 'grid',
-		gridTemplateColumns: '1fr 1fr',
-		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
-		paddingBlock: spacing['2xl'],
-		borderBlock: `1px solid ${colors.border}`,
-	},
-	'& .trial-brief h2': { maxWidth: '15ch' },
-	'& .brief-output': {
-		marginTop: spacing.xl,
-		border: `1px solid ${colors.border}`,
-		padding: spacing.lg,
-		background: colors.surface,
-	},
-	'& .brief-output > strong': {
-		fontFamily: typography.fontFamilyMono,
-		fontWeight: 500,
-	},
-	'& dl': { marginBottom: 0, fontSize: '0.9rem' },
-	'& dl > div': {
-		display: 'grid',
-		gridTemplateColumns: '6rem 1fr',
-		gap: spacing.md,
-		paddingBlock: spacing.sm,
-	},
-	'& dt': { color: colors.textMuted },
-	'& dd': { margin: 0 },
-	'& .evaluation': {
-		listStyle: 'decimal-leading-zero',
-		paddingLeft: spacing.xl,
-		margin: 0,
-	},
-	'& .evaluation li': { padding: `0 0 ${spacing.lg} ${spacing.md}` },
-	'& .evaluation li::marker': {
-		fontFamily: typography.fontFamilyMono,
-		color: colors.primaryText,
-	},
-	'& .evaluation p': { marginBottom: 0 },
-	'& .verdict': {
-		display: 'grid',
-		gridTemplateColumns: '1fr 1fr',
-		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
-		paddingBlock: `calc(${spacing['2xl']} + ${spacing.md})`,
-	},
-	'& .verdict h2': { fontSize: '1.9rem' },
-	'& .start': {
-		display: 'grid',
-		gridTemplateColumns: '1fr 1.15fr',
-		gap: spacing['2xl'],
-		padding: spacing['2xl'],
-		background: colors.primarySoftest,
-		borderBlock: `1px solid ${colors.border}`,
-	},
-	'& .start h2': { fontSize: '2rem' },
-	'& .primary': {
-		display: 'inline-flex',
-		gap: spacing.md,
-		background: colors.primary,
-		color: colors.onPrimary,
-		padding: `${spacing.md} ${spacing.md}`,
-		borderRadius: '0.4rem',
-		textDecoration: 'none',
-		fontWeight: 600,
-	},
-	'& .pricing': {
-		display: 'block',
-		width: 'fit-content',
-		marginTop: spacing.md,
-		fontSize: '0.9rem',
-	},
-	'& blockquote': {
-		margin: `0 0 ${spacing.lg}`,
-		fontSize: '1.05rem',
-		lineHeight: 1.7,
-	},
-	'& .reading': { paddingTop: spacing['2xl'] },
-	'& .reading h2': { fontSize: '1.4rem', marginBottom: spacing.md },
-	'& .reading > div, & .reading nav': {
-		display: 'flex',
-		flexWrap: 'wrap',
-		columnGap: spacing.lg,
-		rowGap: spacing.md,
-		fontSize: '0.9rem',
-	},
-	'& .reading nav': {
-		marginTop: spacing.xl,
-		borderTop: `1px solid ${colors.border}`,
-		paddingTop: spacing.lg,
-	},
-	'@media (max-width: 760px)': {
-		padding: `${spacing['2xl']} ${spacing.lg} ${spacing['2xl']}`,
-		'& h1': { fontSize: '3.1rem' },
-		'& h2': { fontSize: '2rem' },
-		'& .opening': {
-			gridTemplateColumns: '1fr',
-			gap: spacing.lg,
-			paddingBottom: spacing.xl,
-		},
-		'& .opening-copy > p:first-child': { fontSize: '1.3rem' },
-		'& .decision, & .trial, & .verdict, & .start': {
-			gridTemplateColumns: '1fr',
-			gap: spacing.xl,
-		},
-		'& .decision': { gap: 0 },
-		'& .decision-controls': { padding: `${spacing.lg} 0` },
-		'& .decision-controls h2': { marginBottom: spacing.md },
-		'& .recommendation': {
-			padding: spacing.lg,
-			borderLeft: 0,
-			borderTop: `1px solid ${colors.border}`,
-		},
-		'& .shortlist, & .verdict': { paddingBlock: spacing['2xl'] },
-		'& .start': { padding: spacing.lg },
-		'& .trial': { paddingBlock: spacing['2xl'] },
-		'& .trial-brief h2': { maxWidth: 'none' },
-	},
-} as const

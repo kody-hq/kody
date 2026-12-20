@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test'
 import { build } from 'esbuild'
 import { resolve } from 'node:path'
-import { readFileSync } from 'node:fs'
-const styles = readFileSync('packages/worker/public/styles.css', 'utf8')
+import { fixtureCss } from './design-token-css.ts'
+
 let app: string, worker: string
 const data = {
 	name: 'Launch',
@@ -39,7 +39,6 @@ test.beforeAll(async () => {
 		},
 		format: 'iife',
 		jsx: 'automatic',
-		jsxImportSource: '@emotion/react',
 		define: {
 			...shared.define,
 			'import.meta.url': '"https://json.test/app.js"',
@@ -64,7 +63,7 @@ test.beforeEach(async ({ page }) => {
 							}
 						: {
 								contentType: 'text/html',
-								body: `<!doctype html><html><head><style>${styles}html,body,#root{height:100%;margin:0}#root{display:flex}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
+								body: `<!doctype html><html><head><style>${fixtureCss()}html,body,#root{height:100%;margin:0}#root{display:flex}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
 							},
 		)
 	})

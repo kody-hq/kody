@@ -1,6 +1,16 @@
-/** @jsxImportSource @emotion/react */
-import { useCallback, useRef } from 'react'
-import { colors } from '#universal/styles/tokens.ts'
+import { css } from '@tokenami/css'
+import { useCallback, useRef, type CSSProperties } from 'react'
+
+const separatorCss = css.compose({
+	'--cursor': 'col-resize',
+	'--touch-action': 'none',
+	'--hover_background':
+		'color-mix(in srgb, var(--color_text) 20%, transparent)',
+	'--focus-visible_background':
+		'color-mix(in srgb, var(--color_text) 20%, transparent)',
+	'--active_background':
+		'color-mix(in srgb, var(--color_text) 20%, transparent)',
+})
 
 /**
  * A vertical splitter that resizes the panel before it: pointer drag with
@@ -18,7 +28,7 @@ export function ResizeSeparator({
 	reset,
 	onDrag,
 	onResize,
-	className,
+	...props
 }: {
 	label: string
 	value: number
@@ -28,7 +38,9 @@ export function ResizeSeparator({
 	onDrag: (width: number | null, all: boolean) => void
 	onResize: (width: number, all: boolean) => void
 	className?: string
+	style?: CSSProperties
 }) {
+	const [className, style] = separatorCss(props)
 	const drag = useRef<{
 		id: number
 		x: number
@@ -60,13 +72,7 @@ export function ResizeSeparator({
 			aria-valuenow={value}
 			tabIndex={0}
 			className={className}
-			css={{
-				cursor: 'col-resize',
-				touchAction: 'none',
-				'&:hover, &:focus-visible, &:active': {
-					background: `color-mix(in srgb, ${colors.text} 20%, transparent)`,
-				},
-			}}
+			style={style}
 			onDoubleClick={() => onResize(clamp(reset()), false)}
 			onKeyDown={(event) => {
 				const next =

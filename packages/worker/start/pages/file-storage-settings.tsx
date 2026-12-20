@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { stackCss } from '../components/layout.tsx'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { filesAccessResources } from '../files-query.ts'
@@ -132,13 +132,16 @@ export default function FileStorageSettings({
 			aria-label="File storage"
 			onClose={onClose}
 			size="md"
-			css={{ height: '40rem', scrollbarGutter: 'stable' }}
+			{...css({ '--height': '40rem', '--scrollbar-gutter': 'stable' })}
 		>
 			<form
-				css={[
+				{...css(
 					stackCss('md'),
-					pending && { minHeight: '100%', gridTemplateRows: 'auto 1fr' },
-				]}
+					pending && {
+						'--min-height': '100%',
+						'--grid-template-rows': 'auto 1fr',
+					},
+				)}
 				onSubmit={async (event) => {
 					event.preventDefault()
 					setBusy(true)
@@ -172,13 +175,13 @@ export default function FileStorageSettings({
 				}}
 			>
 				<div
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						justifyContent: 'space-between',
-					}}
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--justify-content': 'space-between',
+					})}
 				>
-					<h2 css={{ margin: 0 }}>File storage</h2>
+					<h2 {...css({ '--margin': 0 })}>File storage</h2>
 					<Button
 						variant="secondary"
 						size="sm"
@@ -193,13 +196,15 @@ export default function FileStorageSettings({
 				{status && !pending && (
 					<>
 						{status.active && (
-							<p css={{ margin: 0 }}>
+							<p {...css({ '--margin': 0 })}>
 								{status.active.bucket} ·{' '}
 								{new URL(status.active.endpoint).hostname}
 							</p>
 						)}
 						{status.active && (
-							<p css={{ fontSize: 12, color: colors.textMuted }}>
+							<p
+								{...css({ '--font-size': '12px', '--color': colors.textMuted })}
+							>
 								New revisions use this connection. Moving existing revisions
 								from included storage is optional.
 							</p>
@@ -208,12 +213,15 @@ export default function FileStorageSettings({
 							(status.active && status.includedStorage.revisionCount > 0)) && (
 							<section
 								aria-labelledby="file-storage-migration-title"
-								css={stackCss('xs')}
+								{...css(stackCss('xs'))}
 							>
-								<h3 id="file-storage-migration-title" css={{ margin: 0 }}>
+								<h3
+									id="file-storage-migration-title"
+									{...css({ '--margin': 0 })}
+								>
 									Included storage migration
 								</h3>
-								<p css={{ margin: 0 }}>
+								<p {...css({ '--margin': 0 })}>
 									{status.includedStorage.revisionCount.toLocaleString()}{' '}
 									{status.includedStorage.revisionCount === 1
 										? 'revision'
@@ -225,7 +233,7 @@ export default function FileStorageSettings({
 								<div role="status">
 									{migration?.state === 'running' && (
 										<>
-											<p css={{ margin: 0 }}>
+											<p {...css({ '--margin': 0 })}>
 												{migration.migratedRevisions.toLocaleString()} of{' '}
 												{migration.totalRevisions.toLocaleString()} revisions
 												moved
@@ -233,7 +241,7 @@ export default function FileStorageSettings({
 												{formatSize(migration.migratedBytes)} of{' '}
 												{formatSize(migration.totalBytes)}
 											</p>
-											<p css={{ margin: 0 }}>
+											<p {...css({ '--margin': 0 })}>
 												{migration.remainingRevisions === 0
 													? 'Finishing included storage cleanup.'
 													: 'Migration runs in the background. You can close this window.'}
@@ -247,10 +255,10 @@ export default function FileStorageSettings({
 										</>
 									)}
 									{migration?.state === 'completed' && (
-										<p css={{ margin: 0 }}>Migration complete.</p>
+										<p {...css({ '--margin': 0 })}>Migration complete.</p>
 									)}
 									{migration?.lastError && (
-										<p css={{ margin: 0 }}>{migration.lastError}</p>
+										<p {...css({ '--margin': 0 })}>{migration.lastError}</p>
 									)}
 								</div>
 								{migration?.state === 'failed' &&
@@ -322,18 +330,17 @@ export default function FileStorageSettings({
 						)}
 						{status.providers.length > 0 && (
 							<div
-								css={{
-									display: 'flex',
-									gap: spacing.sm,
-									flexWrap: 'wrap',
-								}}
+								{...css({
+									'--display': 'flex',
+									'--gap': spacing.sm,
+									'--flex-wrap': 'wrap',
+								})}
 							>
 								{status.providers.map((provider) => (
 									<Button
 										variant="secondary"
 										size="sm"
 										type="button"
-
 										key={provider.id}
 										onClick={() => {
 											operation.current = provider.id
@@ -352,7 +359,6 @@ export default function FileStorageSettings({
 										variant="secondary"
 										size="sm"
 										type="button"
-
 										onClick={() => {
 											operation.current = crypto.randomUUID()
 											setReconnecting(false)
@@ -367,11 +373,11 @@ export default function FileStorageSettings({
 							</div>
 						)}
 						<div
-							css={{
-								display: 'flex',
-								flexWrap: 'wrap',
-								gap: spacing.sm,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--flex-wrap': 'wrap',
+								'--gap': spacing.sm,
+							})}
 						>
 							{(
 								Object.keys(bucketSetupPrompts) as Array<
@@ -383,7 +389,6 @@ export default function FileStorageSettings({
 									size="sm"
 									key={provider}
 									type="button"
-
 									onClick={() => void copySetup(provider)}
 								>
 									Copy {provider === 'Cloudflare R2' ? 'R2' : 'S3'} setup prompt
@@ -391,7 +396,7 @@ export default function FileStorageSettings({
 							))}
 						</div>
 						{copyStatus && <p role="status">{copyStatus}</p>}
-						<div css={stackCss('md')}>
+						<div {...css(stackCss('md'))}>
 							<label>
 								R2 or S3 endpoint
 								<Input
@@ -434,7 +439,7 @@ export default function FileStorageSettings({
 								</Select>
 							</label>
 						</div>
-						<p css={{ fontSize: 12, color: colors.textMuted }}>
+						<p {...css({ '--font-size': '12px', '--color': colors.textMuted })}>
 							Use a dedicated credential with JSON accessKeyId and
 							secretAccessKey, approved for this endpoint.{' '}
 							<a
@@ -458,11 +463,11 @@ export default function FileStorageSettings({
 							</Button>
 						)}
 						<div
-							css={{
-								display: 'flex',
-								justifyContent: 'flex-end',
-								gap: spacing.sm,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'flex-end',
+								'--gap': spacing.sm,
+							})}
 						>
 							<Button
 								variant="secondary"
@@ -480,7 +485,7 @@ export default function FileStorageSettings({
 					</>
 				)}
 				{error && (
-					<p role="alert" css={{ color: colors.danger }}>
+					<p role="alert" {...css({ '--color': colors.danger })}>
 						{error}
 					</p>
 				)}

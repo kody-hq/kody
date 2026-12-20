@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { PageSection } from '../components/page-section.tsx'
 import { createPageQuery } from '../page-query.ts'
 import { Field } from '../components/field.tsx'
@@ -322,7 +322,7 @@ export function PackageCollaboratorsRoute({
 				description="A profile is an agent identity you control. It can only use what you can, and a sub-profile only what its parent holds here too."
 			>
 				{profiles.length === 0 ? (
-					<p css={mutedCopyCss}>
+					<p {...css(mutedCopyCss)}>
 						You have no active profiles in this organization.{' '}
 						<TextLink tone="prose" href="/docs/profiles">
 							Learn about profiles
@@ -332,7 +332,7 @@ export function PackageCollaboratorsRoute({
 				) : (
 					<form
 						data-testid="package-collaborators-add-profile"
-						css={formCss}
+						{...css(formCss)}
 						onSubmit={(event) => void addProfile(event, profiles)}
 					>
 						<Field label="Profile">
@@ -340,7 +340,7 @@ export function PackageCollaboratorsRoute({
 								aria-label="Profile"
 								value={profileId}
 								required
-								css={selectCss}
+								{...css(selectCss)}
 								onChange={(event) => {
 									setProfileId((event.currentTarget as HTMLSelectElement).value)
 								}}
@@ -362,7 +362,7 @@ export function PackageCollaboratorsRoute({
 								setProfilePreset(preset)
 							},
 						})}
-						<div css={accountActionsCss}>
+						<div {...css(accountActionsCss)}>
 							<Button
 								type="submit"
 								disabled={busy !== null || profileId === ''}
@@ -413,13 +413,13 @@ export function PackageCollaboratorsRoute({
 		return (
 			<>
 				<span
-					css={unmappableWarningCss}
+					{...css(unmappableWarningCss)}
 					data-testid="package-collaborator-unmappable-warning"
 				>
 					{collaborator.unmappableCredentialWarning}
 				</span>
 				{canAllow ? (
-					<label css={unmappableAllowCss}>
+					<label {...css(unmappableAllowCss)}>
 						<Checkbox
 							data-testid="package-collaborator-allow-unmappable"
 							checked={collaborator.allowUnmappableCredentialChanges === true}
@@ -446,10 +446,10 @@ export function PackageCollaboratorsRoute({
 				key={collaborator.grantId}
 				data-testid="package-collaborator"
 				data-subject={collaborator.subjectId}
-				css={rowCss}
+				{...css(rowCss)}
 			>
 				{collaborator.subjectType !== 'user' ? (
-					<span aria-hidden="true" css={iconWellCss}>
+					<span aria-hidden="true" {...css(iconWellCss)}>
 						{renderIcon(
 							collaborator.subjectType === 'org' ? 'globe' : 'users',
 							{
@@ -465,14 +465,14 @@ export function PackageCollaboratorsRoute({
 						variant="well"
 					/>
 				)}
-				<span css={rowTextCss}>
-					<span css={rowNameCss}>{name}</span>
-					<span css={rowDetailCss}>{collaboratorDetail(collaborator)}</span>
+				<span {...css(rowTextCss)}>
+					<span {...css(rowNameCss)}>{name}</span>
+					<span {...css(rowDetailCss)}>{collaboratorDetail(collaborator)}</span>
 					{renderUnmappableAllow(collaborator)}
 				</span>
-				<span css={rowActionsCss}>
+				<span {...css(rowActionsCss)}>
 					{collaborator.kind === 'outside' ? (
-						<span css={rowDetailCss}>
+						<span {...css(rowDetailCss)}>
 							{collaborator.preset
 								? packageCollaboratorPresetLabel(collaborator.preset)
 								: `Custom (${collaborator.permissions.length} permissions)`}
@@ -482,7 +482,7 @@ export function PackageCollaboratorsRoute({
 							aria-label={`Access for ${name}`}
 							value={collaborator.preset ?? ''}
 							disabled={busy !== null}
-							css={selectCss}
+							{...css(selectCss)}
 							onChange={(event) => {
 								const preset = readPreset(event)
 								if (!preset) return
@@ -548,7 +548,7 @@ export function PackageCollaboratorsRoute({
 					<Select
 						aria-label={input.label}
 						value={input.value}
-						css={selectCss}
+						{...css(selectCss)}
 						onChange={(event) => {
 							const preset = readPreset(event)
 							if (!preset) return
@@ -578,14 +578,14 @@ export function PackageCollaboratorsRoute({
 				description="Every current member, and anyone who joins later. Someone who leaves the organization loses access right away. The package stays private to everyone else."
 			>
 				{everyone === null ? (
-					<p css={mutedCopyCss}>
+					<p {...css(mutedCopyCss)}>
 						Everyone in this organization already has access. Change or remove
 						it under Who has access.
 					</p>
 				) : (
 					<form
 						data-testid="package-collaborators-add-everyone"
-						css={formCss}
+						{...css(formCss)}
 						onSubmit={(event) => void addEveryone(event, options)}
 					>
 						{renderPresetField({
@@ -600,7 +600,7 @@ export function PackageCollaboratorsRoute({
 								testId: 'package-collaborators-advanced-everyone',
 							},
 						})}
-						<div css={accountActionsCss}>
+						<div {...css(accountActionsCss)}>
 							<Button type="submit" disabled={busy !== null} variant="primary">
 								{renderIcon('plus', { size: '1.05rem' })}
 								{busy === 'add-everyone'
@@ -619,7 +619,7 @@ export function PackageCollaboratorsRoute({
 		return (
 			<AccountManagementPanel title="Add a team">
 				{options.teams.length === 0 ? (
-					<p css={mutedCopyCss}>
+					<p {...css(mutedCopyCss)}>
 						Every team in this organization already has access, or there are no
 						teams yet.{' '}
 						<TextLink tone="prose" href={teamsHref}>
@@ -630,7 +630,7 @@ export function PackageCollaboratorsRoute({
 				) : (
 					<form
 						data-testid="package-collaborators-add-team"
-						css={formCss}
+						{...css(formCss)}
 						onSubmit={(event) => void addTeam(event, options)}
 					>
 						<Field label="Team">
@@ -638,7 +638,7 @@ export function PackageCollaboratorsRoute({
 								aria-label="Team"
 								value={teamId}
 								required
-								css={selectCss}
+								{...css(selectCss)}
 								onChange={(event) => {
 									setTeamId((event.currentTarget as HTMLSelectElement).value)
 								}}
@@ -664,7 +664,7 @@ export function PackageCollaboratorsRoute({
 								testId: 'package-collaborators-advanced-team',
 							},
 						})}
-						<div css={accountActionsCss}>
+						<div {...css(accountActionsCss)}>
 							<Button
 								type="submit"
 								disabled={busy !== null || teamId === ''}
@@ -684,11 +684,11 @@ export function PackageCollaboratorsRoute({
 		return (
 			<AccountManagementPanel title="Add an org member">
 				{options.members.length === 0 ? (
-					<p css={mutedCopyCss}>No members left to add.</p>
+					<p {...css(mutedCopyCss)}>No members left to add.</p>
 				) : (
 					<form
 						data-testid="package-collaborators-add-member"
-						css={formCss}
+						{...css(formCss)}
 						onSubmit={(event) => void addMember(event, options)}
 					>
 						<Field label="Member">
@@ -696,7 +696,7 @@ export function PackageCollaboratorsRoute({
 								aria-label="Member"
 								value={memberId}
 								required
-								css={selectCss}
+								{...css(selectCss)}
 								onChange={(event) => {
 									setMemberId((event.currentTarget as HTMLSelectElement).value)
 								}}
@@ -722,7 +722,7 @@ export function PackageCollaboratorsRoute({
 								testId: 'package-collaborators-advanced-member',
 							},
 						})}
-						<div css={accountActionsCss}>
+						<div {...css(accountActionsCss)}>
 							<Button
 								type="submit"
 								disabled={busy !== null || memberId === ''}
@@ -740,7 +740,7 @@ export function PackageCollaboratorsRoute({
 
 	return (
 		<article
-			css={detailArticleCss}
+			{...css(detailArticleCss)}
 			data-testid="package-collaborators"
 			aria-busy={busy !== null || undefined}
 		>
@@ -755,7 +755,7 @@ export function PackageCollaboratorsRoute({
 					<p
 						key={warning}
 						role="status"
-						css={unmappableWarningCss}
+						{...css(unmappableWarningCss)}
 						data-testid="package-collaborators-share-warning"
 					>
 						{warning}
@@ -767,7 +767,7 @@ export function PackageCollaboratorsRoute({
 						description="This package has unmappable credentials."
 					>
 						<p
-							css={unmappableWarningCss}
+							{...css(unmappableWarningCss)}
 							data-testid="package-unmappable-credentials-notice"
 						>
 							{view.unmappableCredentials.notice}
@@ -786,7 +786,7 @@ export function PackageCollaboratorsRoute({
 						>
 							{view.package.hasApp && !view.package.internetVisible ? (
 								<p
-									css={mutedCopyCss}
+									{...css(mutedCopyCss)}
 									data-testid="package-collaborators-who-pays"
 								>
 									Who pays: when someone outside this organization opens this
@@ -796,11 +796,14 @@ export function PackageCollaboratorsRoute({
 								</p>
 							) : null}
 							{view.collaborators.length === 0 ? (
-								<p css={mutedCopyCss} data-testid="package-collaborators-empty">
+								<p
+									{...css(mutedCopyCss)}
+									data-testid="package-collaborators-empty"
+								>
 									Nobody else has been given access to this package yet.
 								</p>
 							) : (
-								<ul css={listCss} data-testid="package-collaborators-list">
+								<ul {...css(listCss)} data-testid="package-collaborators-list">
 									{(showAllCollaborators
 										? view.collaborators
 										: view.collaborators.slice(0, collaboratorPreviewCount)
@@ -813,7 +816,7 @@ export function PackageCollaboratorsRoute({
 									type="button"
 									variant="ghost"
 									size="sm"
-									css={{ justifySelf: 'start' }}
+									{...css({ '--justify-self': 'start' })}
 									data-testid="package-collaborators-show-all"
 									onClick={() => setShowAllCollaborators(true)}
 								>
@@ -830,7 +833,7 @@ export function PackageCollaboratorsRoute({
 								placeholder={null}
 							>
 								{(options) => (
-									<div css={{ display: 'grid', gap: spacing.lg }}>
+									<div {...css({ '--display': 'grid', '--gap': spacing.lg })}>
 										{renderAddEveryone(options)}
 										{renderAddTeam(options)}
 										{renderAddMember(options)}

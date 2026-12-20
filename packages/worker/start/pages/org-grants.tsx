@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { orgRoleAccessSummary } from '#universal/org-roles.ts'
 import { Field } from '../components/field.tsx'
 import {
@@ -23,7 +23,7 @@ import {
 	orgWideManageAccessOptions,
 	orgWideManagePermissionsFor,
 } from '#universal/org-wide-manage-access.ts'
-import { colors, radius, spacing } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { useQuery, type QueryKey } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { renderIcon } from '../components/icon.tsx'
@@ -363,7 +363,7 @@ function OrgWideAccessSection({
 	return (
 		<div
 			ref={observeSection}
-			css={{ minBlockSize: 1 }}
+			{...css({ '--min-block-size': '1px' })}
 			data-testid="org-wide-access-section"
 		>
 			{access.isError ? (
@@ -411,7 +411,7 @@ function GiveAccessPicker({
 			title="Give someone access"
 			description="Open one person's access page to see everything they can use here, add packages and credentials in one go, or trim what they have."
 		>
-			<div css={formCss} data-testid="org-give-access">
+			<div className={formClass} data-testid="org-give-access">
 				<Field
 					label="Person"
 					description="Someone new? Invite them on Members first. Owners already have full access."
@@ -419,7 +419,7 @@ function GiveAccessPicker({
 					<Select
 						value={userId}
 						data-testid="org-give-access-person"
-						css={selectCss}
+						{...css(selectCss)}
 						onChange={(event) => setUserId(event.currentTarget.value)}
 					>
 						<option value="">Choose a member or collaborator…</option>
@@ -443,7 +443,7 @@ function GiveAccessPicker({
 						) : null}
 					</Select>
 				</Field>
-				<div css={accountActionsCss}>
+				<div {...css(accountActionsCss)}>
 					{userId ? (
 						<Button
 							href={orgGrantAccessPath(orgSlug, userId)}
@@ -557,14 +557,14 @@ function OrgWideAccessForm({
 	return (
 		<AccountManagementPanel title={form.title} description={form.description}>
 			{subjects.length === 0 ? (
-				<p css={mutedCopyCss} data-testid={`${form.testId}-empty`}>
+				<p {...css(mutedCopyCss)} data-testid={`${form.testId}-empty`}>
 					Add members or teams to this organization first. Owners already have
 					full access.
 				</p>
 			) : (
 				<form
 					data-testid={`${form.testId}-form`}
-					css={formCss}
+					className={formClass}
 					onSubmit={(event) => {
 						event.preventDefault()
 						if (!subject) return
@@ -599,7 +599,7 @@ function OrgWideAccessForm({
 						<Select
 							name="subject"
 							value={subjectKey}
-							css={selectCss}
+							{...css(selectCss)}
 							onChange={(event) => {
 								const next = event.currentTarget.value
 								setSubjectKey(next)
@@ -634,16 +634,16 @@ function OrgWideAccessForm({
 						</Select>
 					</Field>
 					<fieldset
-						css={fieldsetCss}
+						{...css(fieldsetCss)}
 						disabled={!canEdit || !subject || mutation.isPending}
 					>
-						<legend css={fieldLabelCss}>{form.legend}</legend>
+						<legend {...css(fieldLabelCss)}>{form.legend}</legend>
 						{form.options.map((option) => {
 							const checked = selected.includes(option.permission)
 							return (
 								<label
 									key={option.permission}
-									css={checkRowCss}
+									className={checkRowClass}
 									data-testid={`${form.testId}-option`}
 									data-permission={option.permission}
 								>
@@ -651,7 +651,7 @@ function OrgWideAccessForm({
 										name="permissions"
 										value={option.permission}
 										checked={checked}
-										css={checkboxCss}
+										{...css(checkboxCss)}
 										onChange={() =>
 											setSelected((current) =>
 												checked
@@ -662,9 +662,11 @@ function OrgWideAccessForm({
 											)
 										}
 									/>
-									<span css={checkTextCss}>
-										<span css={checkLabelCss}>{option.label}</span>
-										<span css={fieldDescriptionCss}>{option.description}</span>
+									<span className={checkTextClass}>
+										<span {...css(checkLabelCss)}>{option.label}</span>
+										<span {...css(fieldDescriptionCss)}>
+											{option.description}
+										</span>
 									</span>
 								</label>
 							)
@@ -672,7 +674,7 @@ function OrgWideAccessForm({
 					</fieldset>
 					{!canEdit && form.authorityNote ? (
 						<p
-							css={fieldDescriptionCss}
+							{...css(fieldDescriptionCss)}
 							data-testid={`${form.testId}-owner-only`}
 						>
 							{form.authorityNote}
@@ -683,7 +685,7 @@ function OrgWideAccessForm({
 							{message.text}
 						</AccountManagementMessage>
 					) : null}
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						<Button
 							type="submit"
 							data-testid={`${form.testId}-save`}
@@ -700,57 +702,51 @@ function OrgWideAccessForm({
 	)
 }
 const mutedCopyCss = {
-	margin: 0,
-	color: colors.textMuted,
-	lineHeight: 1.5,
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--line-height': 1.5,
 }
 
-const formCss = {
-	display: 'grid',
-	gap: spacing.lg,
-}
+const [formClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_lg)',
+})()
 
-const selectCss = {
-	padding: `${spacing.sm} ${spacing.sm}`,
-}
+const selectCss = { '--padding': `${spacing.sm} ${spacing.sm}` }
 
 const fieldsetCss = {
-	border: 0,
-	margin: 0,
-	padding: 0,
-	minWidth: 0,
-	display: 'grid',
-	gap: spacing.sm,
-	'&:disabled': { opacity: 0.6 },
+	'--border': '0',
+	'--margin': 0,
+	'--padding': 0,
+	'--min-width': '0',
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--disabled_opacity': 0.6,
 }
 
-const checkRowCss = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.sm,
-	padding: `${spacing.sm} ${spacing.md}`,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	cursor: 'pointer',
-	'&:has(input:checked)': {
-		borderColor: colors.primary,
-		backgroundColor: colors.primarySoftest,
-	},
-}
+const [checkRowClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': 'var(--space_sm)',
+	'--padding': 'var(--space_sm) var(--space_md)',
+	'--border-radius': 'var(--radius_card)',
+	'--border': '1.5px solid var(--color_border)',
+	'--background-color': 'var(--color_surface)',
+	'--cursor': 'pointer',
+	'--{&:has(input:checked)}_border-color': 'var(--color_primary)',
+	'--{&:has(input:checked)}_background-color': 'var(--color_primary-softest)',
+})()
 
 const checkboxCss = {
-	marginTop: spacing.xs,
-	accentColor: colors.primary,
-	flexShrink: 0,
+	'--margin-top': spacing.xs,
+	'--accent-color': colors.primary,
+	'--flex-shrink': 0,
 }
 
-const checkTextCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-}
+const [checkTextClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+})()
 
-const checkLabelCss = {
-	fontWeight: 600,
-}
+const checkLabelCss = { '--font-weight': 600 }

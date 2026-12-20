@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useCallback, useRef, useState } from 'react'
 import { useRouteContext } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
@@ -36,7 +36,6 @@ import {
 	typography,
 	spacing,
 } from '#universal/styles/tokens.ts'
-import { hoverMq } from '#universal/styles/style-primitives.ts'
 import { UserAvatar } from './user-avatar.tsx'
 
 export type WorkspaceSwitcherData = {
@@ -203,7 +202,11 @@ export function WorkspaceSwitcher(
 		: null
 	const label = identity?.handle ?? `@${props.currentSlug}`
 	return (
-		<div ref={closeOnNavigation} data-account-nav-heading css={headingCss}>
+		<div
+			ref={closeOnNavigation}
+			data-account-nav-heading
+			className={headingClass}
+		>
 			<Menu
 				key={props.placement}
 				actionsRef={menuActions}
@@ -215,7 +218,7 @@ export function WorkspaceSwitcher(
 					aria-label={`${label}: switch organization`}
 					title={current?.displayName ?? undefined}
 					data-testid={triggerTestId(placement)}
-					css={triggerCss}
+					{...css(triggerCss)}
 				>
 					<UserAvatar
 						displayName={identity?.avatarName ?? label}
@@ -223,10 +226,10 @@ export function WorkspaceSwitcher(
 						size={24}
 						variant="well"
 					/>
-					<span data-rail-label css={triggerLabelCss}>
+					<span data-rail-label className={triggerLabelClass}>
 						{label}
 					</span>
-					<span data-rail-label aria-hidden="true" css={chevronCss}>
+					<span data-rail-label aria-hidden="true" className={chevronClass}>
 						{renderIcon('chevron-down', { size: '1rem' })}
 					</span>
 				</MenuTrigger>
@@ -246,12 +249,16 @@ export function WorkspaceSwitcher(
 							: undefined
 					}
 				>
-					<p css={switcherEyebrowCss}>Organizations</p>
-					<div role="group" aria-label="Organizations" css={switcherListCss}>
+					<p {...css(switcherEyebrowCss)}>Organizations</p>
+					<div
+						role="group"
+						aria-label="Organizations"
+						{...css(switcherListCss)}
+					>
 						{orgRows.map((row) => renderSwitcherRow(row, true))}
 					</div>
 					{actionRows.length > 0 ? (
-						<div css={switcherActionsCss}>
+						<div {...css(switcherActionsCss)}>
 							{actionRows.map((row) => renderSwitcherRow(row, true))}
 						</div>
 					) : null}
@@ -261,63 +268,56 @@ export function WorkspaceSwitcher(
 	)
 }
 
-const headingCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	padding: `0 0 ${spacing.sm}`,
-	margin: 0,
-	minWidth: 0,
-}
+const [headingClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--padding': '0 0 var(--space_sm)',
+	'--margin': 0,
+	'--min-width': '0',
+})()
 
 const triggerCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	width: '100%',
-	minWidth: 0,
-	minHeight: '44px',
-	padding: `${spacing.xs} ${spacing.sm} ${spacing.xs} ${spacing.sm}`,
-	boxSizing: 'border-box' as const,
-	borderRadius: '12px',
-	border: `1px solid color-mix(in srgb, ${colors.border} 30%, ${colors.surface})`,
-	background: colors.surface,
-	color: colors.text,
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--width': '100%',
+	'--min-width': '0',
+	'--min-height': '44px',
+	'--padding': `${spacing.xs} ${spacing.sm} ${spacing.xs} ${spacing.sm}`,
+	'--box-sizing': 'border-box',
+	'--border-radius': '12px',
+	'--border': `1px solid color-mix(in srgb, ${colors.border} 30%, ${colors.surface})`,
+	'--background': colors.surface,
+	'--color': colors.text,
+
 	// Buttons do not inherit the page face on their own.
-	font: `650 0.875rem/1 ${typography.fontFamily}`,
-	textAlign: 'start' as const,
-	cursor: 'pointer',
-	transition: `border-color ${transitions.fast}, background-color ${transitions.fast}`,
-	'&[data-popup-open]': {
-		borderColor: `color-mix(in srgb, ${colors.border} 65%, ${colors.surface})`,
-		backgroundColor: colors.surface,
-	},
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: 3,
-	},
-	[hoverMq]: {
-		'&:hover': {
-			borderColor: `color-mix(in srgb, ${colors.border} 65%, ${colors.surface})`,
-		},
-	},
+	'--font': `650 0.875rem/1 ${typography.fontFamily}`,
+	'--text-align': 'start',
+	'--cursor': 'pointer',
+	'--transition': `border-color ${transitions.fast}, background-color ${transitions.fast}`,
+	'--{&[data-popup-open]}_border-color': `color-mix(in srgb, ${colors.border} 65%, ${colors.surface})`,
+	'--{&[data-popup-open]}_background-color': colors.surface,
+	'--focus-visible_outline': `2px solid ${colors.primary}`,
+	'--focus-visible_outline-offset': '3px',
+	'--fine-pointer_hover_border-color': `color-mix(in srgb, ${colors.border} 65%, ${colors.surface})`,
 }
 
-const triggerLabelCss = {
-	flex: '1 1 auto',
-	minWidth: 0,
+const [triggerLabelClass] = css.compose({
+	'--flex': '1 1 auto',
+	'--min-width': '0',
 	// The font shorthand is line-height 1; overflow on that line box would
 	// clip descenders and the @.
-	lineHeight: 1.25,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap' as const,
-}
+	'--line-height': 1.25,
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
+	'--white-space': 'nowrap',
+})()
 
-const chevronCss = {
-	display: 'inline-flex',
-	flexShrink: 0,
-	color: colors.textMuted,
-	transition: `rotate 180ms ${transitions.easeOut}`,
-	'[data-popup-open] > &': { rotate: '180deg' },
-	'@media (prefers-reduced-motion: reduce)': { transition: 'none' },
-}
+const [chevronClass] = css.compose({
+	'--display': 'inline-flex',
+	'--flex-shrink': 0,
+	'--color': 'var(--color_text-muted)',
+	'--transition': 'rotate 180ms var(--ease_out)',
+	'--{[data-popup-open]>&}_rotate': '180deg',
+	'--reduce-motion_transition': 'none',
+})()

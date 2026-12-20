@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Alert } from '../components/alert.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
@@ -67,12 +67,12 @@ function deviceErrorText(error: DevicePageError | null) {
 export function DeviceRoute(props: { data: DevicePageData }) {
 	const { data } = props
 	return (
-		<section css={pageCss}>
+		<section {...pageProps}>
 			{data.kind === 'consent' ? null : (
-				<header css={pageHeaderCss}>
-					<span css={pageEyebrowCss}>Kody device sign-in</span>
-					<h1 css={pageTitleCss}>{deviceTitle(data)}</h1>
-					<p css={pageDescriptionCss}>{deviceLead(data)}</p>
+				<header {...css(pageHeaderCss)}>
+					<span {...css(pageEyebrowCss)}>Kody device sign-in</span>
+					<h1 {...css(pageTitleCss)}>{deviceTitle(data)}</h1>
+					<p {...css(pageDescriptionCss)}>{deviceLead(data)}</p>
 				</header>
 			)}
 			{renderDeviceBody(data)}
@@ -142,15 +142,15 @@ function SignedOutCard(props: {
 }) {
 	const { data } = props
 	return (
-		<section css={cardCss} data-testid="device-signed-out">
+		<section {...css(cardCss)} data-testid="device-signed-out">
 			{data.userCode ? (
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Code from your device:{' '}
-					<code css={inlineCodeCss}>{data.userCode}</code>
+					<code {...css(inlineCodeCss)}>{data.userCode}</code>
 				</p>
 			) : null}
-			<p css={descriptionCss}>{deviceAntiPhishingMessage}</p>
-			<div css={actionsCss}>
+			<p {...css(descriptionCss)}>{deviceAntiPhishingMessage}</p>
+			<div className={actionsClass}>
 				<Button
 					href={buildAuthLink('/login', data.redirectTo)}
 					variant="primary"
@@ -187,7 +187,7 @@ function CodeEntryCard(props: {
 			<form
 				method="get"
 				action="/device"
-				css={cardCss}
+				{...css(cardCss)}
 				data-testid="device-code-form"
 			>
 				<Field label="Device code">
@@ -202,7 +202,7 @@ function CodeEntryCard(props: {
 						spellCheck={false}
 						maxLength={12}
 						placeholder="BCDF-GHJK"
-						css={codeInputCss}
+						{...css(codeInputCss)}
 					/>
 				</Field>
 				<Button type="submit" variant="primary" size="md">
@@ -250,23 +250,22 @@ function ConsentCard(props: {
 		<form
 			method="post"
 			action="/device"
-			css={{ ...cardCss, gap: spacing.sm }}
+			{...css(cardCss, { '--gap': spacing.sm })}
 			data-testid="device-consent-form"
 		>
-			<header css={pageHeaderCss}>
-				<span css={pageEyebrowCss}>Kody device sign-in</span>
-				<h1 css={pageTitleCss}>{deviceTitle(props.data)}</h1>
+			<header {...css(pageHeaderCss)}>
+				<span {...css(pageEyebrowCss)}>Kody device sign-in</span>
+				<h1 {...css(pageTitleCss)}>{deviceTitle(props.data)}</h1>
 			</header>
 			<div
 				data-testid="device-grant"
-				css={{ display: 'grid', gap: spacing.xs }}
+				{...css({ '--display': 'grid', '--gap': spacing.xs })}
 			>
 				<p
-					css={{
-						...descriptionCss,
-						color: colors.text,
-						fontWeight: typography.fontWeight.semibold,
-					}}
+					{...css(descriptionCss, {
+						'--color': colors.text,
+						'--font-weight': typography.fontWeight.semibold,
+					})}
 				>
 					{mode === 'profile'
 						? `${request.clientName} acts only as the profile you pick, in that profile's workspace.`
@@ -276,21 +275,21 @@ function ConsentCard(props: {
 								? `${request.clientName} gets full access in one workspace.`
 								: `${request.clientName} gets your level of access in each workspace.`}
 				</p>
-				<div css={codeMatchCss}>
-					<span css={fieldLabelCss}>Code on your device</span>
-					<code css={bigCodeCss} data-testid="device-user-code">
+				<div className={codeMatchClass}>
+					<span {...css(fieldLabelCss)}>Code on your device</span>
+					<code className={bigCodeClass} data-testid="device-user-code">
 						{request.userCode}
 					</code>
 				</div>
 				{request.scopes.length > 0 ? (
-					<details css={consentDisclosureCss} data-testid="device-scopes">
+					<details {...css(consentDisclosureCss)} data-testid="device-scopes">
 						<summary>Details</summary>
 						<div>
-							<p css={descriptionCss}>
+							<p {...css(descriptionCss)}>
 								These OAuth scopes are identity claims. They do not limit what
 								the CLI can do.
 							</p>
-							<p css={scopeListCss}>
+							<p {...scopeListProps}>
 								{request.scopes.map((scope) => (
 									<code key={scope}>{scope}</code>
 								))}
@@ -303,11 +302,14 @@ function ConsentCard(props: {
 				role="note"
 				tone="error"
 				data-testid="device-anti-phishing"
-				css={{ paddingBlock: spacing.xs, paddingInline: spacing.sm }}
+				{...css({
+					'--padding-block': spacing.xs,
+					'--padding-inline': spacing.sm,
+				})}
 			>
 				{deviceAntiPhishingMessage}
 			</Alert>
-			<p css={descriptionCss}>Signed in as {account.displayName}</p>
+			<p {...css(descriptionCss)}>Signed in as {account.displayName}</p>
 			{request.requestedOrgSlug && !request.requestedOrgUnavailable ? (
 				<LockedConsentWorkspace slug={request.requestedOrgSlug} />
 			) : null}
@@ -333,7 +335,10 @@ function ConsentCard(props: {
 					activeTab={mode}
 					onActiveTabChange={setMode}
 				>
-					<TabList aria-label="Workspace access" css={consentWorkspaceTabsCss}>
+					<TabList
+						aria-label="Workspace access"
+						{...css(consentWorkspaceTabsCss)}
+					>
 						{request.requestedOrgSlug ? null : (
 							<Tab name="all" disabled={!request.allOrgCount}>
 								All workspaces
@@ -393,7 +398,7 @@ function ConsentCard(props: {
 					</TabPanel>
 				</Tabs>
 			)}
-			<div css={actionsCss}>
+			<div className={actionsClass}>
 				<Button
 					type="submit"
 					name="decision"
@@ -435,21 +440,23 @@ function AccountConsentCard(props: {
 	const error = deviceErrorText(props.data.error)
 	return (
 		<>
-			<section css={cardCss} data-testid="account-device-grant">
-				<h2 css={sectionTitleCss}>This gives a browser your full account</h2>
-				<p css={descriptionCss}>
+			<section {...css(cardCss)} data-testid="account-device-grant">
+				<h2 {...css(sectionTitleCss)}>
+					This gives a browser your full account
+				</h2>
+				<p {...css(descriptionCss)}>
 					Approving signs the browser below in to your Kody account as you, just
 					like signing in there with your password. It can use your packages,
 					memories, secrets, email, connected services, billing, and account
 					settings until it signs out or you reset your password.
 				</p>
-				<div css={codeMatchCss}>
-					<span css={fieldLabelCss}>Code on that browser</span>
-					<code css={bigCodeCss} data-testid="device-user-code">
+				<div className={codeMatchClass}>
+					<span {...css(fieldLabelCss)}>Code on that browser</span>
+					<code className={bigCodeClass} data-testid="device-user-code">
 						{request.userCode}
 					</code>
 				</div>
-				<dl css={factsCss} data-testid="account-device-request">
+				<dl {...css(factsCss)} data-testid="account-device-request">
 					<dt>Browser</dt>
 					<dd data-testid="account-device-requester">{request.requester}</dd>
 					<dt>Approximate location</dt>
@@ -462,7 +469,7 @@ function AccountConsentCard(props: {
 						{formatMinutesAgo(request.requestedMinutesAgo)})
 					</dd>
 				</dl>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Location comes from the browser's network address and can be off by a
 					city or more. The browser name is what that browser says it is.
 				</p>
@@ -482,9 +489,9 @@ function AccountConsentCard(props: {
 				approve a code someone sent you, read to you, or showed you on a
 				website.
 			</Alert>
-			<section css={insetCardCss}>
-				<p css={signedInCss}>Signed in as {account.displayName}</p>
-				<p css={descriptionCss}>{account.email}</p>
+			<section {...css(insetCardCss)}>
+				<p {...css(signedInCss)}>Signed in as {account.displayName}</p>
+				<p {...css(descriptionCss)}>{account.email}</p>
 			</section>
 			{error ? (
 				<Alert role="alert" tone="error">
@@ -494,11 +501,11 @@ function AccountConsentCard(props: {
 			<form
 				method="post"
 				action="/device"
-				css={cardCss}
+				{...css(cardCss)}
 				data-testid="account-device-consent-form"
 			>
 				<input type="hidden" name="user_code" value={request.userCode} />
-				<label css={confirmCss}>
+				<label {...css(confirmCss)}>
 					<Checkbox
 						name="confirm"
 						value="full_account"
@@ -509,7 +516,7 @@ function AccountConsentCard(props: {
 						I understand: I am signing a browser in to my full Kody account.
 					</span>
 				</label>
-				<div css={actionsCss}>
+				<div className={actionsClass}>
 					<Button
 						type="submit"
 						name="decision"
@@ -535,66 +542,65 @@ function AccountConsentCard(props: {
 	)
 }
 
-const pageCss = {
-	...stackedPageCss,
-	maxWidth: '36rem',
-	width: '100%',
-	margin: '0 auto',
-}
-const actionsCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '36rem',
+	'--width': '100%',
+	'--margin': '0 auto',
+})
+const [actionsClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_sm)',
+})()
 const inlineCodeCss = {
-	fontFamily: typography.fontFamilyMono,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
+	'--font-family': typography.fontFamilyMono,
+	'--font-weight': typography.fontWeight.semibold,
+	'--color': colors.text,
 }
 const codeInputCss = {
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.lg,
-	letterSpacing: '0.12em',
-	textTransform: 'uppercase' as const,
+	'--font-family': typography.fontFamilyMono,
+	'--font-size': typography.fontSize.lg,
+	'--letter-spacing': '0.12em',
+	'--text-transform': 'uppercase',
 }
-const codeMatchCss = {
-	display: 'grid',
-	gap: spacing.xs,
-}
-const bigCodeCss = {
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.xl,
-	fontWeight: typography.fontWeight.semibold,
-	letterSpacing: '0.12em',
-	color: colors.text,
-}
-const scopeListCss = {
-	...descriptionCss,
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	columnGap: spacing.md,
-	rowGap: spacing.xs,
-	alignItems: 'baseline',
-}
+const [codeMatchClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+})()
+const [bigCodeClass] = css.compose({
+	'--font-family': 'var(--font_mono)',
+	'--font-size': 'var(--size_xl)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--letter-spacing': '0.12em',
+	'--color': 'var(--color_text)',
+})()
+const scopeListProps = css(descriptionCss, {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--column-gap': spacing.md,
+	'--row-gap': spacing.xs,
+	'--align-items': 'baseline',
+})
 const signedInCss = {
-	margin: 0,
-	fontWeight: typography.fontWeight.medium,
-	color: colors.text,
+	'--margin': 0,
+	'--font-weight': typography.fontWeight.medium,
+	'--color': colors.text,
 }
 const factsCss = {
-	margin: 0,
-	display: 'grid',
-	gridTemplateColumns: 'auto 1fr',
-	columnGap: spacing.md,
-	rowGap: spacing.xs,
-	color: colors.text,
-	'& dt': { color: colors.textMuted },
-	'& dd': { margin: 0, overflowWrap: 'anywhere' as const },
+	'--margin': 0,
+	'--display': 'grid',
+	'--grid-template-columns': 'auto 1fr',
+	'--column-gap': spacing.md,
+	'--row-gap': spacing.xs,
+	'--color': colors.text,
+	'--{&_dt}_color': colors.textMuted,
+	'--{&_dd}_margin': 0,
+	'--{&_dd}_overflow-wrap': 'anywhere',
 }
 const confirmCss = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.sm,
-	color: colors.text,
-	fontWeight: typography.fontWeight.medium,
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': spacing.sm,
+	'--color': colors.text,
+	'--font-weight': typography.fontWeight.medium,
 }

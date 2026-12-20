@@ -1,8 +1,12 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from './button.tsx'
+import { Input, type InputProps } from './input.tsx'
 import { useState } from 'react'
 import { spacing } from '#universal/styles/tokens.ts'
-import { Input, type InputProps } from './input.tsx'
+
+const passwordInput = css.compose({
+	'--padding-right': 'calc(var(--space_2xl) + var(--space_lg))',
+})
 
 type PasswordRevealInputProps = Omit<InputProps, 'type'> & {
 	revealNoun?: string
@@ -17,25 +21,27 @@ export function PasswordRevealInput({
 	...props
 }: PasswordRevealInputProps) {
 	const [internal, setInternal] = useState(false)
+	const [className, style] = passwordInput(props)
 	const revealed = controlled ?? internal
 	const label = `${revealed ? 'Hide' : 'Show'} ${revealNoun}`
 	return (
 		<div
-			css={{
-				position: 'relative',
-				display: 'flex',
-				alignItems: 'center',
-				width: '100%',
-				minWidth: 0,
-			}}
+			{...css({
+				'--position': 'relative',
+				'--display': 'flex',
+				'--align-items': 'center',
+				'--width': '100%',
+				'--min-width': '0',
+			})}
 		>
 			<Input
-				{...props}
 				type={revealed ? 'text' : 'password'}
 				autoCorrect="off"
 				spellCheck={false}
 				autoCapitalize="off"
-				css={{ paddingRight: `calc(${spacing['2xl']} + ${spacing.lg})` }}
+				{...props}
+				className={className}
+				style={style}
 			/>
 			<Button
 				variant="ghost"
@@ -44,14 +50,14 @@ export function PasswordRevealInput({
 				aria-label={label}
 				aria-pressed={revealed}
 				title={label}
-				css={{
-					position: 'absolute',
-					right: spacing.sm,
-					insetBlock: 0,
-					marginBlock: 'auto',
-					height: 'fit-content',
-					width: '3.5rem',
-				}}
+				{...css({
+					'--position': 'absolute',
+					'--right': spacing.sm,
+					'--inset-block': '0',
+					'--margin-block': 'auto',
+					'--height': 'fit-content',
+					'--width': '3.5rem',
+				})}
 				onClick={() => {
 					onRevealedChange?.(!revealed)
 					if (controlled === undefined) setInternal(!revealed)

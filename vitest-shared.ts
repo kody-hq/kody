@@ -29,6 +29,12 @@ export const sharedProjectConfig = {
 	plugins: [suppressThirdPartySourcemapWarnings(), markdownAsText()],
 	resolve: {
 		alias: [
+			// Vitest strips side-effect CSS imports, but still resolves each file.
+			// Direct SSR tests can run before Vite generates this stylesheet.
+			{
+				find: /^\.\.\/\.\.\/\.generated\/tokenami(?:-marketing)?\.css$/,
+				replacement: 'data:text/javascript,',
+			},
 			{
 				find: /^#app\//,
 				replacement: `${resolve(rootDir, 'packages/worker/src/app')}/`,
@@ -53,10 +59,7 @@ export const sharedProjectConfig = {
 	},
 	oxc: {
 		target: 'es2023',
-		jsx: {
-			runtime: 'automatic',
-			importSource: '@emotion/react',
-		},
+		jsx: { runtime: 'automatic' },
 	},
 	test: {
 		testTimeout,

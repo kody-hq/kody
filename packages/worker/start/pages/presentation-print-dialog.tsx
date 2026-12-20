@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useResourceLifetime } from '../lib/primitives.ts'
 import { Button } from '../components/button.tsx'
 import { useId, useRef, useState } from 'react'
@@ -82,17 +82,24 @@ export function PresentationPrintDialog({
 	}
 	return (
 		<ModalDialog label="Print presentation" width={880} onClose={onClose}>
-			<div css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}>
+			<div
+				{...css({
+					'--display': 'grid',
+					'--gap': `calc(${spacing.xs} * 12 / 4)`,
+				})}
+			>
 				<div
-					css={{
-						display: 'flex',
-						flexWrap: 'wrap',
-						alignItems: 'center',
-						justifyContent: 'space-between',
-						gap: spacing.sm,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--align-items': 'center',
+						'--justify-content': 'space-between',
+						'--gap': spacing.sm,
+					})}
 				>
-					<h2 css={{ margin: 0, fontSize: '1rem' }}>Print presentation</h2>
+					<h2 {...css({ '--margin': 0, '--font-size': '1rem' })}>
+						Print presentation
+					</h2>
 					<Combobox
 						id={id}
 						label="Reveal to print"
@@ -119,12 +126,12 @@ export function PresentationPrintDialog({
 						if (doc) doc.title = name
 						if (root) setContainer(root)
 					}}
-					css={{
-						width: '100%',
-						height: 'min(65dvh, 620px)',
-						border: `1px solid ${colors.borderSubtle}`,
-						borderRadius: 6,
-					}}
+					{...css({
+						'--width': '100%',
+						'--height': 'min(65dvh, 620px)',
+						'--border': `1px solid ${colors.borderSubtle}`,
+						'--border-radius': '6px',
+					})}
 				/>
 				{container &&
 					createPortal(
@@ -179,20 +186,20 @@ export function PresentationPrintDialog({
 						container,
 					)}
 				{error && (
-					<p role="alert" css={{ margin: 0 }}>
+					<p role="alert" {...css({ '--margin': 0 })}>
 						{error}
 					</p>
 				)}
 				<div
-					css={{
-						display: 'flex',
-						gap: spacing.sm,
-						justifyContent: 'flex-end',
-						alignItems: 'center',
-					}}
+					{...css({
+						'--display': 'flex',
+						'--gap': spacing.sm,
+						'--justify-content': 'flex-end',
+						'--align-items': 'center',
+					})}
 				>
 					{!complete && !error && (
-						<span role="status" css={{ color: colors.textMuted }}>
+						<span role="status" {...css({ '--color': colors.textMuted })}>
 							{ready.size} of {deck.slides.length} slides ready
 						</span>
 					)}

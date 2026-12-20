@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { Button } from '../../components/button.tsx'
 import { PrimitiveWidgetFrame } from '../../components/primitive-widget-parts.tsx'
 import { useState, type ReactNode } from 'react'

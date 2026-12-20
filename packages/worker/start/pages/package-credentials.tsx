@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { useServerFn } from '@tanstack/react-start'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -66,16 +66,15 @@ function renderViewError(input: {
 		<section
 			role="alert"
 			data-testid="package-credentials-error"
-			css={{
-				...getCardCss({
+			{...css(
+				getCardCss({
 					accentEdge: { side: 'left', tone: 'danger', width: 'lg' },
 				}),
-				justifyItems: 'start',
-				gap: spacing.sm,
-			}}
+				{ '--justify-items': 'start', '--gap': spacing.sm },
+			)}
 		>
-			<h2 css={cardTitleCss}>Kody could not load these credentials</h2>
-			<p css={{ margin: 0 }}>{input.error}</p>
+			<h2 {...css(cardTitleCss)}>Kody could not load these credentials</h2>
+			<p {...css({ '--margin': 0 })}>{input.error}</p>
 			<CopyTextButton
 				value={orgScopedAgentPrompt(
 					packageCredentialsAgentPrompt(input),
@@ -168,7 +167,7 @@ export function PackageCredentialsRoute({
 	const view = data.view
 	const pageUrl = currentHref
 	return (
-		<article css={detailArticleCss} data-testid={`package-${path.tab}`}>
+		<article {...css(detailArticleCss)} data-testid={`package-${path.tab}`}>
 			<PackageRepoHeader {...data.shell} active={path.tab} />
 			<PackageRepoTabPanel>
 				{view

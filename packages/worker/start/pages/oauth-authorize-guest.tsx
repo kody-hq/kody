@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import {
 	descriptionCss,
@@ -44,20 +44,20 @@ export function OAuthAuthorizeConnectionHeader(props: {
 }) {
 	const initial = props.clientLabel.trim().charAt(0).toUpperCase() || '?'
 	return (
-		<header css={headerCss}>
-			<div css={iconRowCss} data-testid="oauth-authorize-icons">
-				<span css={clientIconCss} aria-hidden="true">
+		<header {...css(headerCss)}>
+			<div {...css(iconRowCss)} data-testid="oauth-authorize-icons">
+				<span {...clientIconProps} aria-hidden="true">
 					{initial}
 				</span>
-				<span css={linkGlyphCss} aria-hidden="true">
+				<span {...css(linkGlyphCss)} aria-hidden="true">
 					{renderIcon('link', { size: '1.1rem' })}
 				</span>
-				<SiteLink href="/" css={kodyIconCss} aria-label="Kody home">
+				<SiteLink href="/" {...kodyIconProps} aria-label="Kody home">
 					<KodyMark size={30} title="" />
 				</SiteLink>
 			</div>
-			<span css={pageEyebrowCss}>Kody secure connection</span>
-			<h1 css={titleCss}>
+			<span {...css(pageEyebrowCss)}>Kody secure connection</span>
+			<h1 {...titleProps}>
 				{props.heading ??
 					`${props.clientLabel} wants to connect to your Kody account`}
 			</h1>
@@ -74,12 +74,12 @@ export function OAuthAuthorizeSignedOutChoices(props: {
 	onTryItOut?: (() => void) | undefined
 }) {
 	return (
-		<section css={choicesCss} data-testid="oauth-authorize-choices">
+		<section {...css(choicesCss)} data-testid="oauth-authorize-choices">
 			<Button
 				href={props.loginHref}
 				variant="primary"
 				size="md"
-				css={fullWidthLinkCss}
+				{...css(fullWidthLinkCss)}
 				data-testid="oauth-authorize-login"
 			>
 				Log in
@@ -88,17 +88,17 @@ export function OAuthAuthorizeSignedOutChoices(props: {
 				href={props.signupHref}
 				variant="secondary"
 				size="md"
-				css={fullWidthLinkCss}
+				{...css(fullWidthLinkCss)}
 				data-testid="oauth-authorize-signup"
 			>
 				Sign up
 			</Button>
 			{props.onTryItOut ? (
 				<>
-					<div role="separator" css={dividerCss}>
+					<div role="separator" {...css(dividerCss)}>
 						<span>or</span>
 					</div>
-					<div css={tryBoxCss}>
+					<div {...css(tryBoxCss)}>
 						<Button
 							type="button"
 							data-testid="oauth-authorize-try-it-out"
@@ -106,17 +106,17 @@ export function OAuthAuthorizeSignedOutChoices(props: {
 							onClick={props.onTryItOut}
 							variant="secondary"
 							size="md"
-							css={tryButtonCss}
+							{...css(tryButtonCss)}
 						>
 							{props.tryingOut ? 'Setting up...' : 'Try it out'}
 						</Button>
-						<p css={tryLineCss}>
+						<p {...css(tryLineCss)}>
 							No account needed. Full access for 24 hours, then claim it to keep
 							everything.
 						</p>
 					</div>
-					<p css={mutedLineCss}>
-						<span css={inlineIconCss}>{renderIcon('message')}</span>
+					<p className={mutedLineClass}>
+						<span {...css(inlineIconCss)}>{renderIcon('message')}</span>
 						<span>
 							When you're ready to keep it, just tell {props.clientLabel} to
 							claim your account.
@@ -134,25 +134,31 @@ export function OAuthAuthorizeGuestConnected(props: {
 }) {
 	const deadline = formatGuestDeadline(props.connection.expiresAt)
 	return (
-		<section css={connectedCss} data-testid="oauth-authorize-guest-connected">
-			<span css={checkBadgeCss} aria-hidden="true">
+		<section
+			{...css(connectedCss)}
+			data-testid="oauth-authorize-guest-connected"
+		>
+			<span {...css(checkBadgeCss)} aria-hidden="true">
 				{renderIcon('check', { size: '1.6rem' })}
 			</span>
-			<h1 css={titleCss}>You're connected</h1>
+			<h1 {...titleProps}>You're connected</h1>
 			<Button
 				href={props.connection.redirectTo}
 				variant="primary"
 				size="md"
 				reloadDocument
-				css={fullWidthLinkCss}
+				{...css(fullWidthLinkCss)}
 				data-testid="oauth-authorize-guest-return"
 			>
 				Return to {props.clientLabel}
 			</Button>
-			<div css={claimBoxCss} data-guest-claim-link="">
-				<span css={claimLabelCss}>Your claim link</span>
-				<div css={claimRowCss}>
-					<code css={claimUrlCss} data-testid="oauth-authorize-guest-claim-url">
+			<div {...css(claimBoxCss)} data-guest-claim-link="">
+				<span {...css(claimLabelCss)}>Your claim link</span>
+				<div {...css(claimRowCss)}>
+					<code
+						{...css(claimUrlCss)}
+						data-testid="oauth-authorize-guest-claim-url"
+					>
 						{displayClaimUrl(props.connection.claimUrl)}
 					</code>
 					<CopyTextButton
@@ -163,22 +169,22 @@ export function OAuthAuthorizeGuestConnected(props: {
 						ariaLabel="Copy claim link"
 					/>
 				</div>
-				<p css={deadlineCss}>Full access until {deadline}</p>
-				<p css={mutedLineCss}>
-					<span css={inlineIconCss}>{renderIcon('message')}</span>
+				<p {...css(deadlineCss)}>Full access until {deadline}</p>
+				<p className={mutedLineClass}>
+					<span {...css(inlineIconCss)}>{renderIcon('message')}</span>
 					<span>
 						Or just tell {props.clientLabel} when you're ready to claim your
 						account.
 					</span>
 				</p>
 			</div>
-			<ul css={checkListCss}>
-				<li css={checkItemCss}>
-					<span css={checkItemIconCss}>{renderIcon('check')}</span>
+			<ul {...css(checkListCss)}>
+				<li className={checkItemClass}>
+					<span {...checkItemIconProps}>{renderIcon('check')}</span>
 					<span>Claim before {deadline} to keep everything you make.</span>
 				</li>
-				<li css={checkItemCss}>
-					<span css={checkItemIconCss}>{renderIcon('check')}</span>
+				<li className={checkItemClass}>
+					<span {...checkItemIconProps}>{renderIcon('check')}</span>
 					<span>
 						Claiming keeps this same connection. No need to reconnect or log in
 						again.
@@ -191,167 +197,160 @@ export function OAuthAuthorizeGuestConnected(props: {
 
 export function OAuthAuthorizeDisconnectFooter(props: { clientLabel: string }) {
 	return (
-		<p css={footerCss} data-testid="oauth-authorize-footer">
+		<p {...footerProps} data-testid="oauth-authorize-footer">
 			You can disconnect {props.clientLabel} anytime from your Kody account.
 		</p>
 	)
 }
 
 const headerCss = {
-	display: 'grid',
-	justifyItems: 'center',
-	gap: spacing.sm,
-	textAlign: 'center' as const,
+	'--display': 'grid',
+	'--justify-items': 'center',
+	'--gap': spacing.sm,
+	'--text-align': 'center',
 }
 const iconRowCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	marginBottom: spacing.xs,
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--margin-bottom': spacing.xs,
 }
 const iconWellCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '3rem',
-	height: '3rem',
-	borderRadius: radius.lg,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	color: colors.text,
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--width': '3rem',
+	'--height': '3rem',
+	'--border-radius': radius.lg,
+	'--border': `1px solid ${colors.border}`,
+	'--background-color': colors.surface,
+	'--color': colors.text,
 }
-const clientIconCss = {
-	...iconWellCss,
-	fontWeight: typography.fontWeight.semibold,
-	fontSize: typography.fontSize.lg,
-}
-const kodyIconCss = {
-	...iconWellCss,
-	textDecoration: 'none',
-	'&:hover': { textDecoration: 'none', borderColor: colors.primary },
-}
-const linkGlyphCss = { display: 'inline-flex', color: colors.textMuted }
-const titleCss = { ...pageTitleCss, textAlign: 'center' as const }
-const choicesCss = { display: 'grid', gap: spacing.sm }
-const fullWidthLinkCss = { width: '100%' }
+const clientIconProps = css(iconWellCss, {
+	'--font-weight': typography.fontWeight.semibold,
+	'--font-size': typography.fontSize.lg,
+})
+const kodyIconProps = css(iconWellCss, {
+	'--text-decoration': 'none',
+	'--hover_text-decoration': 'none',
+	'--hover_border-color': colors.primary,
+})
+const linkGlyphCss = { '--display': 'inline-flex', '--color': colors.textMuted }
+const titleProps = css(pageTitleCss, { '--text-align': 'center' })
+const choicesCss = { '--display': 'grid', '--gap': spacing.sm }
+const fullWidthLinkCss = { '--width': '100%' }
 const dividerCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	'&::before, &::after': {
-		content: '""',
-		flex: 1,
-		borderTop: `1px solid ${colors.border}`,
-	},
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
+	'--{&::before,&::after}_content': '""',
+	'--{&::before,&::after}_flex': 1,
+	'--{&::before,&::after}_border-top': `1px solid ${colors.border}`,
 }
 const tryBoxCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	padding: spacing.md,
-	borderRadius: radius.lg,
-	border: `1px solid ${colors.primarySoft}`,
-	backgroundColor: colors.primarySoftest,
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--padding': spacing.md,
+	'--border-radius': radius.lg,
+	'--border': `1px solid ${colors.primarySoft}`,
+	'--background-color': colors.primarySoftest,
 }
-const tryButtonCss = { width: '100%' }
+const tryButtonCss = { '--width': '100%' }
 const tryLineCss = {
-	margin: 0,
-	color: colors.text,
-	fontSize: typography.fontSize.sm,
-	textAlign: 'center' as const,
+	'--margin': 0,
+	'--color': colors.text,
+	'--font-size': typography.fontSize.sm,
+	'--text-align': 'center',
 }
-const mutedLineCss = {
-	margin: 0,
-	display: 'flex',
-	alignItems: 'flex-start',
-	justifyContent: 'center',
-	gap: spacing.xs,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
+const [mutedLineClass] = css.compose({
+	'--margin': 0,
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--justify-content': 'center',
+	'--gap': 'var(--space_xs)',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
 const inlineIconCss = {
-	display: 'inline-flex',
-	flexShrink: 0,
-	marginTop: spacing.xs,
+	'--display': 'inline-flex',
+	'--flex-shrink': 0,
+	'--margin-top': spacing.xs,
 }
 const connectedCss = {
-	display: 'grid',
-	justifyItems: 'center',
-	gap: spacing.md,
-	textAlign: 'center' as const,
+	'--display': 'grid',
+	'--justify-items': 'center',
+	'--gap': spacing.md,
+	'--text-align': 'center',
 }
 const checkBadgeCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '3rem',
-	height: '3rem',
-	borderRadius: '999px',
-	backgroundColor: colors.primarySoft,
-	color: colors.primary,
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--width': '3rem',
+	'--height': '3rem',
+	'--border-radius': '999px',
+	'--background-color': colors.primarySoft,
+	'--color': colors.primary,
 }
 const claimBoxCss = {
-	width: '100%',
-	display: 'grid',
-	gap: spacing.sm,
-	padding: spacing.md,
-	borderRadius: radius.lg,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	textAlign: 'left' as const,
+	'--width': '100%',
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--padding': spacing.md,
+	'--border-radius': radius.lg,
+	'--border': `1px solid ${colors.border}`,
+	'--background-color': colors.surface,
+	'--text-align': 'left',
 }
 const claimLabelCss = {
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.medium,
-	color: colors.text,
+	'--font-size': typography.fontSize.sm,
+	'--font-weight': typography.fontWeight.medium,
+	'--color': colors.text,
 }
 const claimRowCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	minWidth: 0,
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--min-width': '0',
 }
 const claimUrlCss = {
-	flex: 1,
-	minWidth: 0,
-	padding: `${spacing.xs} ${spacing.sm}`,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.sm,
-	overflowWrap: 'anywhere' as const,
+	'--flex': 1,
+	'--min-width': '0',
+	'--padding': `${spacing.xs} ${spacing.sm}`,
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.border}`,
+	'--font-family': typography.fontFamilyMono,
+	'--font-size': typography.fontSize.sm,
+	'--overflow-wrap': 'anywhere',
 }
 const deadlineCss = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.medium,
-	color: colors.text,
+	'--margin': 0,
+	'--font-size': typography.fontSize.sm,
+	'--font-weight': typography.fontWeight.medium,
+	'--color': colors.text,
 }
 const checkListCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.xs,
-	width: '100%',
-	textAlign: 'left' as const,
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--width': '100%',
+	'--text-align': 'left',
 }
-const checkItemCss = {
-	display: 'flex',
-	gap: spacing.sm,
-	alignItems: 'flex-start',
-	color: colors.text,
-	fontSize: typography.fontSize.sm,
-}
-const checkItemIconCss = {
-	...inlineIconCss,
-	color: colors.primary,
-}
-const footerCss = {
-	...descriptionCss,
-	margin: 0,
-	textAlign: 'center' as const,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
+const [checkItemClass] = css.compose({
+	'--display': 'flex',
+	'--gap': 'var(--space_sm)',
+	'--align-items': 'flex-start',
+	'--color': 'var(--color_text)',
+	'--font-size': 'var(--size_sm)',
+})()
+const checkItemIconProps = css(inlineIconCss, { '--color': colors.primary })
+const footerProps = css(descriptionCss, {
+	'--margin': 0,
+	'--text-align': 'center',
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
+})
