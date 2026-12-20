@@ -1,5 +1,8 @@
 import { expect, test, vi } from 'vitest'
-import { transientDatabaseUnavailableMessage } from '#worker/d1-retry.ts'
+import {
+	transientDatabaseUnavailableMessage,
+	transientOverloadHeader,
+} from '#worker/d1-retry.ts'
 import { respondToRuntimeStorageUnavailable } from '#worker/runtime-worker-storage-unavailable.ts'
 
 const reportInfraHiccup = vi.hoisted(() => vi.fn())
@@ -13,6 +16,7 @@ test('a D1 overload while serving a runtime request answers 503 instead of throw
 	})
 	expect(response.status).toBe(503)
 	expect(response.headers.get('Retry-After')).toBe('5')
+	expect(response.headers.get(transientOverloadHeader)).toBe('d1')
 	expect(response.headers.get('Cache-Control')).toBe('no-store')
 	expect(await response.text()).toBe(transientDatabaseUnavailableMessage)
 	expect(reportInfraHiccup).toHaveBeenCalledWith({

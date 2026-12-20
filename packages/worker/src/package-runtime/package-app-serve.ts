@@ -182,6 +182,7 @@ import {
 	hasLocalPackageAppRuntimeBridge,
 	packageAppRuntimeForwardUnavailableMessage,
 } from '#worker/runtime-worker-service.ts'
+import { resolveRuntimeStorageUnavailable } from '#worker/runtime-worker-storage-unavailable.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -540,7 +541,7 @@ function resolveExpectedPackageAppHostSetupFailure(input: {
 			cause: input.error.message,
 		})
 	}
-	return null
+	return resolveRuntimeStorageUnavailable(input.error)
 }
 
 type PackageAppFailureKind =
@@ -1719,6 +1720,10 @@ async function servePackageAppRequestWithId(input: {
 			})
 			return attachPackageAppServerTiming(filtered.response, serverTiming)
 		} catch (error) {
+			const unavailable = resolveRuntimeStorageUnavailable(error)
+			if (unavailable) {
+				return attachPackageAppServerTiming(unavailable, serverTiming)
+			}
 			console.error('Package realtime handler failed:', error)
 			reportPackageAppFailure({
 				error,

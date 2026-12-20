@@ -1,6 +1,7 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
+import { runD1WithRetry } from '#worker/d1-retry.ts'
 import {
 	deleteLinkedArtifactGroups,
 	linkedArtifactSourceKvPrefix,
@@ -78,6 +79,7 @@ export type LoadedPublishedBundleArtifact = {
  * half without reopening the session-DO memory failure in kody-hq/kody#987.
  */
 const publishedPackageArtifactRebuildConcurrency = 2
+const publishedBundleIndexRetryOptions = { maxAttempts: 3, jitter: true }
 
 export function publishedBundleLoadIdentityKey(input: {
 	sourceId: string
@@ -168,13 +170,17 @@ export async function loadPublishedBundleArtifactByIdentity(input: {
 }): Promise<LoadedPublishedBundleArtifact | null> {
 	const artifactName = normalizeArtifactName(input.artifactName)
 	const entryPoint = normalizeEntryPoint(input.entryPoint)
-	const row = await getPublishedBundleArtifactByIdentity(input.env.APP_DB, {
-		userId: input.userId,
-		sourceId: input.sourceId,
-		artifactKind: input.kind,
-		artifactName,
-		entryPoint,
-	})
+	const row = await runD1WithRetry(
+		() =>
+			getPublishedBundleArtifactByIdentity(input.env.APP_DB, {
+				userId: input.userId,
+				sourceId: input.sourceId,
+				artifactKind: input.kind,
+				artifactName,
+				entryPoint,
+			}),
+		publishedBundleIndexRetryOptions,
+	)
 	if (!row) return null
 	return await hydratePublishedBundleArtifactRow({
 		env: input.env,
@@ -192,9 +198,9 @@ export function prefetchPublishedPackageAppTemplateIndex(input: {
 	sourceId: string
 	publishedCommit: string
 }) {
-	const pending = listPublishedPackageAppTemplateIndexRows(
-		input.env.APP_DB,
-		input,
+	const pending = runD1WithRetry(
+		() => listPublishedPackageAppTemplateIndexRows(input.env.APP_DB, input),
+		publishedBundleIndexRetryOptions,
 	)
 	pending.catch(() => {}) // The template verifier awaits this if it needs the index.
 	return {
@@ -238,10 +244,14 @@ export async function loadPublishedPackageAppWorkerTemplate(
 		prefetch.sourceId === input.sourceId &&
 		prefetch.publishedCommit === input.publishedCommit
 			? prefetch.pending
-			: listPublishedBundleArtifactsByIdentities(input.env.APP_DB, {
-					userId: input.userId,
-					identities: client ? [app, client] : [app],
-				})
+			: runD1WithRetry(
+					() =>
+						listPublishedBundleArtifactsByIdentities(input.env.APP_DB, {
+							userId: input.userId,
+							identities: client ? [app, client] : [app],
+						}),
+					publishedBundleIndexRetryOptions,
+				)
 	index.catch(() => {}) // Observed by verification when either payload exists.
 	async function indexed(identity: PublishedBundleArtifactIdentity) {
 		return (await index).get(publishedBundleArtifactIdentityKey(identity))

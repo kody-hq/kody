@@ -571,6 +571,64 @@ test('a missing server template falls back with a client pointer and a pending i
 	}
 })
 
+test.each(['identity', 'template', 'prefetched template'] as const)(
+	'published app %s index reads retry a transient D1 overload',
+	async (read) => {
+		const { env, source } = await setUp()
+		const identity = { env, userId, sourceId, publishedCommit: 'commit-1' }
+		await persistPublishedBundleArtifact({
+			...identity,
+			source: await source(),
+			kind: 'app',
+			entryPoint: 'app.ts',
+			packageContext: null,
+			...(await bundleFor('app')()),
+		})
+		const originalPrepare = env.APP_DB.prepare.bind(env.APP_DB)
+		let indexReads = 0
+		const prepare = vi
+			.spyOn(env.APP_DB, 'prepare')
+			.mockImplementation((sql) => {
+				if (
+					sql.includes('FROM published_bundle_artifacts') &&
+					++indexReads === 1
+				) {
+					throw new Error(
+						'D1_ERROR: D1 DB is overloaded. Too many requests queued.',
+					)
+				}
+				return originalPrepare(sql)
+			})
+		try {
+			const artifact =
+				read === 'identity'
+					? (
+							await loadPublishedBundleArtifactByIdentity({
+								...identity,
+								kind: 'app',
+								entryPoint: 'app.ts',
+								commit: identity.publishedCommit,
+							})
+						)?.artifact
+					: (
+							await loadPublishedPackageAppWorkerTemplate({
+								...identity,
+								appEntry: 'app.ts',
+								clientEntry: null,
+								prefetchedIndex:
+									read === 'prefetched template'
+										? prefetchPublishedPackageAppTemplateIndex(identity)
+										: undefined,
+							})
+						).app
+			expect(artifact?.mainModule).toBe('dist/entry.js')
+			expect(indexReads).toBe(2)
+		} finally {
+			prepare.mockRestore()
+		}
+	},
+)
+
 test('an index failure only rejects a template that needs verification', async () => {
 	const { env, source } = await setUp()
 	const identity = { env, userId, sourceId, publishedCommit: 'commit-1' }
