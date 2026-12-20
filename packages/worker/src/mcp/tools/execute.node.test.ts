@@ -1281,7 +1281,11 @@ test('MCP package canary requests omit success evidence but retain platform fail
 	moduleReturns({ ok: true })
 	expect((await handler(args)).isError).toBe(false)
 	expect(heartbeatMock.scheduleFleetExecuteLastSuccess).not.toHaveBeenCalled()
-	moduleThrows(new Error('D1_ERROR: D1 DB is overloaded.'))
+	moduleThrows(
+		new Error(
+			'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.',
+		),
+	)
 	expect((await handler(args)).isError).toBe(true)
 	expect(
 		heartbeatMock.scheduleFleetExecuteLastPlatformFailure,
