@@ -361,7 +361,6 @@ async function fetchExecuteEvidence(input: {
 	primaryOrigin: string
 	fetcher?: typeof fetch
 	timeoutMs?: number
-	requireHealthyResponse?: boolean
 }): Promise<HealthComponentsBody['executeEvidence'] | null> {
 	const fetcher = input.fetcher ?? fetch
 	try {
@@ -375,7 +374,6 @@ async function fetchExecuteEvidence(input: {
 				'Cache-Control': 'no-cache',
 			},
 		})
-		if (input.requireHealthyResponse && !response.ok) return null
 		const body = await readJsonBody<HealthComponentsBody>(response)
 		return body?.executeEvidence ?? null
 	} catch {
@@ -395,7 +393,6 @@ async function probePackageExecutionWithEvidence(
 	const evidence = await fetchExecuteEvidence({
 		fetcher,
 		primaryOrigin: config.primaryOrigin,
-		requireHealthyResponse: true,
 	})
 	const successAt = parseExecuteLastSuccessAt(evidence?.lastSuccessAt)
 	if (

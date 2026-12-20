@@ -944,7 +944,7 @@ test('a delayed provider response cannot replace a newer empty incident list', a
 	})
 })
 
-function setupPackageCanary(evidence?: () => unknown) {
+function setupPackageCanary(evidence?: () => unknown, componentsStatus = 200) {
 	const credential = 'fixture-credential'
 	const { db, env, store } = createStore({
 		STATUS_PACKAGE_EXECUTE_CANARY_TOKEN: 'fixture-token',
@@ -986,14 +986,17 @@ function setupPackageCanary(evidence?: () => unknown) {
 				case '/health':
 					return Response.json({ ok: true })
 				case '/health/components':
-					return Response.json({
-						ok: true,
-						executeEvidence: evidence?.(),
-						components: ['app_db', 'kv', 'assets'].map((id) => ({
-							id,
-							ok: true,
-						})),
-					})
+					return Response.json(
+						{
+							ok: componentsStatus === 200,
+							executeEvidence: evidence?.(),
+							components: [
+								...['app_db', 'kv', 'assets'].map((id) => ({ id, ok: true })),
+								{ id: 'audit_db', ok: componentsStatus === 200 },
+							],
+						},
+						{ status: componentsStatus },
+					)
 				case '/mcp':
 					return new Response(null, {
 						status: 401,
@@ -1271,6 +1274,28 @@ test.each([
 		])
 	},
 )
+
+test('a parseable 503 health report can corroborate working execute', async () => {
+	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+	vi.setSystemTime(now)
+	const canary = setupPackageCanary(
+		() => ({
+			lastSuccessAt: new Date(now).toISOString(),
+			lastPlatformFailureAt: null,
+		}),
+		503,
+	)
+	canary.execute.mockImplementation(async () => d1CanaryFailure())
+	await runThroughCallbackWindow(canary.store)
+	expect(canary.samples()).toEqual([
+		{
+			ok: 0,
+			detail:
+				'Package execution check failed: D1 DB is overloaded. Recent live execute success contradicted this check.',
+			uptime_failed: 0,
+		},
+	])
+})
 
 test('live successes break a failure streak but never recover an open package incident', async () => {
 	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
