@@ -381,6 +381,37 @@ test('front admission retries when a coalesced request ends', async () => {
 	expect(first).toHaveBeenCalledTimes(2)
 })
 
+test('front admission propagates a shared D1 failure without starting more queries', async () => {
+	const pending = Promise.withResolvers<never>()
+	const error = new Error('D1_ERROR: no such table: handles')
+	const first = vi
+		.fn()
+		.mockReturnValueOnce(pending.promise)
+		.mockRejectedValue(error)
+	const db = {
+		prepare: () => ({ bind: () => ({ first }) }),
+	} as unknown as D1Database
+	const input = {
+		db,
+		handle: 'demo-org',
+		slug: 'demo-app',
+		preferAdmissionRecord: true,
+	}
+
+	const reads = Promise.allSettled(
+		Array.from({ length: 10 }, () => readPackageAppAdmission(input)),
+	)
+	pending.reject(error)
+	expect(await reads).toEqual(
+		Array.from({ length: 10 }, () => ({ status: 'rejected', reason: error })),
+	)
+	expect(first).toHaveBeenCalledTimes(1)
+
+	first.mockResolvedValueOnce(null)
+	await expect(readPackageAppAdmission(input)).resolves.toBeNull()
+	expect(first).toHaveBeenCalledTimes(2)
+})
+
 test('storageGet with a lazy anonymous visit ticket skips package_app_visits D1 primary verification', async () => {
 	const { db } = createMigratedDb()
 	const { db: countedDb, queries } = wrapCountingDb(db)

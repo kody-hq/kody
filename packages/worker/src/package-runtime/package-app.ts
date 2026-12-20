@@ -884,7 +884,10 @@ async function loadPackageAppReadOnlyStorageIds(input: {
 }
 
 const inFlightPackageAppBuildReads = isolateState(() =>
-	createPromiseLruCacheByBinding<Array<string>>({ retainSettled: false }),
+	createPromiseLruCacheByBinding<Array<string>>({
+		retainSettled: false,
+		retryInFlightRejection: 'ended-request',
+	}),
 )
 
 function startPackageAppBuildReads(input: {

@@ -62,6 +62,7 @@ const packageOwnerRedirectTargetSql = `SELECT package_id FROM package_owner_redi
 const inFlightAdmissionReads = isolateState(() =>
 	createPromiseLruCacheByBinding<PackageAppAdmission | null>({
 		retainSettled: false,
+		retryInFlightRejection: 'ended-request',
 	}),
 )
 

@@ -3,7 +3,10 @@ import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 
 const inFlightTransferArtifactPublications = isolateState(() =>
-	createPromiseLruCacheByBinding<string | undefined>({ retainSettled: false }),
+	createPromiseLruCacheByBinding<string | undefined>({
+		retainSettled: false,
+		retryInFlightRejection: 'ended-request',
+	}),
 )
 
 function publicationCacheKey(input: {
