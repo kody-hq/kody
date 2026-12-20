@@ -441,6 +441,7 @@ async function fetchThroughGateway(
 						request: sealedToken?.request ?? codeRequest,
 						substitutedValues: sealedToken ? [sealedToken.value] : [],
 						bodyFillDone: Promise.resolve(),
+						bodyFillActive: false,
 						deferRedirectFollow: false,
 						pathSegmentEncodedNames: [],
 						mintedWith: sealedToken?.mintedWith ?? [],
@@ -477,7 +478,7 @@ async function fetchThroughGateway(
 			if (
 				oauthGrant &&
 				(!input.props.userId ||
-					substitutedValues.length === 0 ||
+					(substitutedValues.length === 0 && !expanded.bodyFillActive) ||
 					!input.env.SECRET_STORE_KEY)
 			) {
 				throw new McpCallerError(oauthGrantSealingUnavailable)
@@ -505,6 +506,11 @@ async function fetchThroughGateway(
 					...expanded.substitutedValues,
 					...credentialClient.substitutedValues,
 				]
+			}
+			if (oauthGrant && substitutedValues.length === 0) {
+				// An already closed upstream body does not change the refusal.
+				void upstream.body?.cancel().catch(() => {})
+				throw new McpCallerError(oauthGrantSealingUnavailable)
 			}
 			if (isApprovedRequestPlacement && credentialClient) {
 				if (isRedirectStatus(upstream.status)) {

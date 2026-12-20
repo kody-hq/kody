@@ -177,6 +177,7 @@ export async function expandSecretPlaceholders(input: {
 	request: Request
 	substitutedValues: Array<string>
 	bodyFillDone: Promise<void>
+	bodyFillActive: boolean
 	/**
 	 * True when the caller asked for `redirect: 'follow'` but the expanded
 	 * request uses `manual` so a mid-stream body credential can keep redirects
@@ -245,6 +246,7 @@ export async function expandSecretPlaceholders(input: {
 			}),
 			substitutedValues: [],
 			bodyFillDone: Promise.resolve(),
+			bodyFillActive: false,
 			deferRedirectFollow: false,
 			pathSegmentEncodedNames: [],
 			mintedWith: [],
@@ -1110,6 +1112,7 @@ export async function expandSecretPlaceholders(input: {
 		}),
 		substitutedValues,
 		bodyFillDone,
+		bodyFillActive,
 		deferRedirectFollow,
 		pathSegmentEncodedNames,
 		mintedWith,

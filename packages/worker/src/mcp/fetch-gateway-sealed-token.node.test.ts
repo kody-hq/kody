@@ -7,6 +7,7 @@ import {
 } from '#mcp/execute-modules/kody-runtime-utils.ts'
 import {
 	oauthGrantHeaderName,
+	oauthGrantSealingUnavailable,
 	oauthGrantStructuredMode,
 } from '#mcp/oauth-grant-response.ts'
 import { createGatewayResponseUnwrapSource } from '#mcp/sandbox-rpc-outcome.ts'
@@ -36,6 +37,14 @@ const env = {
 							return { meta: { changes: 1 } }
 						},
 						async first() {
+							if (
+								normalizedQuery.includes(
+									'from credential_fill_placement_opt_ins',
+								) &&
+								params[0] === 'cred-fixture-body-credential'
+							) {
+								return { query: 0, path: 0, body: 1 }
+							}
 							if (isActiveOrgQuery(normalizedQuery)) return { ok: 1 }
 							if (isOrgBindingMembershipQuery(normalizedQuery)) {
 								return mockPersonalOrgBindingRow(String(params[1]), 'ada')
@@ -541,6 +550,73 @@ test('a direct token exchange opts into structured output with the gateway marke
 		},
 	})
 })
+
+test.each([true, false])(
+	'a streamed body-only grant requires an actual credential fill (available: %s)',
+	async (available) => {
+		const credential = userSecret('fixture-body-credential', [
+			'auth.example.com',
+		])
+		vi.spyOn(secretService, 'resolveSecret').mockResolvedValue({
+			...credential,
+			found: available,
+			value: available ? credential.value : null,
+			credentialId: available ? credential.credentialId : null,
+			placement: { body: true },
+		})
+		const placeholder = buildSecretPlaceholder({
+			name: 'body-client-secret',
+			scope: null,
+		})
+		const wireBody = 'grant_type=example&client_secret=' + placeholder
+		const encoder = new TextEncoder()
+		const globalFetch = vi.fn(async (outbound: Request) => {
+			expect(outbound.headers.has(oauthGrantHeaderName)).toBe(false)
+			expect(outbound.redirect).toBe('manual')
+			expect(
+				new URLSearchParams(await outbound.text()).get('client_secret'),
+			).toBe(available ? 'fixture-body-credential' : placeholder)
+			return new Response('{"access_token":"fixture-exchanged-token"}')
+		})
+		const result = executeGatewayFetch({
+			env,
+			props: structuredProps,
+			globalFetch: globalFetch as typeof fetch,
+			request: new Request('https://auth.example.com/token', {
+				method: 'POST',
+				redirect: available ? 'manual' : 'follow',
+				headers: {
+					'content-type': 'application/x-www-form-urlencoded',
+					[oauthGrantHeaderName]: oauthGrantStructuredMode,
+				},
+				body: new ReadableStream({
+					start(controller) {
+						const split = wireBody.indexOf(placeholder) + 3
+						controller.enqueue(encoder.encode(wireBody.slice(0, split)))
+						controller.enqueue(encoder.encode(wireBody.slice(split)))
+						controller.close()
+					},
+				}),
+				duplex: 'half',
+			} as RequestInit),
+		})
+		if (available) {
+			const response = await result
+			expect(response.headers.get(oauthGrantHeaderName)).toBe(
+				oauthGrantStructuredMode,
+			)
+			expect(await response.json()).toEqual({
+				access_token: {
+					kind: 'sealed-token',
+					token: expect.stringMatching(/^kody-sealed\./),
+				},
+			})
+		} else {
+			await expect(result).rejects.toThrow(oauthGrantSealingUnavailable)
+		}
+		expect(globalFetch).toHaveBeenCalledTimes(1)
+	},
+)
 
 test('structured handles refuse plain HTTP, another host, or another run before egress', async () => {
 	const handle = await structuredHandle()
