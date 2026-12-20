@@ -1,14 +1,9 @@
 // soft-delete-read-filter: opt-out (account exports inventory retained sources)
-import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 
-const transferArtifactPublicationCacheTtlMs = 15_000
-
-const transferArtifactPublicationCache = new PromiseLruCache<
-	string | undefined
->({
-	ttlMs: transferArtifactPublicationCacheTtlMs,
-	limit: 500,
-})
+const inFlightTransferArtifactPublications = isolateState(
+	() => new WeakMap<D1Database, Map<string, Promise<string | undefined>>>(),
+)
 
 function publicationCacheKey(input: {
 	sourceId: string
@@ -17,28 +12,35 @@ function publicationCacheKey(input: {
 	return `${input.sourceId}\0${input.publishedCommit}`
 }
 
-export function clearTransferArtifactPublicationCache() {
-	transferArtifactPublicationCache.clear()
-}
-
 export async function readTransferArtifactPublication(
 	db: D1Database | undefined,
 	input: { sourceId: string; publishedCommit: string },
 ) {
 	if (!db) return undefined
-	return transferArtifactPublicationCache.getOrCreate({
-		cacheKey: publicationCacheKey(input),
-		create: async () => {
-			const row = await db
-				.prepare(
-					`SELECT transfer_id FROM committed_org_transfer_artifact_publications
-				 WHERE source_id = ? AND published_commit = ?`,
-				)
-				.bind(input.sourceId, input.publishedCommit)
-				.first<{ transfer_id: string }>()
-			return row?.transfer_id
-		},
-	})
+	let byKey = inFlightTransferArtifactPublications.current.get(db)
+	if (!byKey) {
+		byKey = new Map()
+		inFlightTransferArtifactPublications.current.set(db, byKey)
+	}
+	const key = publicationCacheKey(input)
+	const existing = byKey.get(key)
+	if (existing) return existing
+	const pending = db
+		.prepare(
+			`SELECT transfer_id FROM committed_org_transfer_artifact_publications
+			 WHERE source_id = ? AND published_commit = ?`,
+		)
+		.bind(input.sourceId, input.publishedCommit)
+		.first<{ transfer_id: string }>()
+		.then((row) => row?.transfer_id)
+	byKey.set(key, pending)
+	try {
+		return await pending
+	} finally {
+		if (byKey.get(key) === pending) {
+			byKey.delete(key)
+		}
+	}
 }
 
 export async function listRetainedTransferArtifactPublications(

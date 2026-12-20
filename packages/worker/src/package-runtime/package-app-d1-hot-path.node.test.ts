@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { afterEach, expect, test, vi } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { readPackageAppAdmission } from '#app/package-app-admission.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -11,10 +11,7 @@ import {
 	readPackageAppRunsAs,
 	recordPackageAppPublisher,
 } from './package-app-authority.ts'
-import {
-	clearTransferArtifactPublicationCache,
-	readTransferArtifactPublication,
-} from './transfer-artifact-publications.ts'
+import { readTransferArtifactPublication } from './transfer-artifact-publications.ts'
 import { prefetchPackageAppBuild } from './package-app.ts'
 import { PackageAppRuntimeBridge } from './package-app-bridge.ts'
 import {
@@ -31,10 +28,6 @@ vi.mock(
 )
 
 const now = '2026-12-20T05:00:00.000Z'
-
-afterEach(() => {
-	clearTransferArtifactPublicationCache()
-})
 
 function createMigratedDb() {
 	const sqlite = new DatabaseSync(':memory:')
@@ -229,7 +222,7 @@ test('readPackageAppRunsAs resolves publisher, membership, and root profile in o
 	})
 })
 
-test('readTransferArtifactPublication caches and coalesces per isolate and refreshes after clear', async () => {
+test('readTransferArtifactPublication coalesces concurrent bursts and observes committed transfers immediately', async () => {
 	let currentRow: { transfer_id: string } | null = null
 	const queries: Array<string> = []
 	const mockDb = {
@@ -257,14 +250,8 @@ test('readTransferArtifactPublication caches and coalesces per isolate and refre
 	expect(burst).toEqual(Array(10).fill(undefined))
 	expect(queries).toHaveLength(1)
 
-	// Warm hit within TTL does zero D1 queries.
-	expect(
-		await readTransferArtifactPublication(mockDb, identity),
-	).toBeUndefined()
-	expect(queries).toHaveLength(1)
-
+	// Immediately observes a newly committed transfer after the burst settles.
 	currentRow = { transfer_id: 'tr-1' }
-	clearTransferArtifactPublicationCache()
 	expect(await readTransferArtifactPublication(mockDb, identity)).toBe('tr-1')
 	expect(queries).toHaveLength(2)
 })
