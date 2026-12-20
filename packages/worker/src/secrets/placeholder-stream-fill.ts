@@ -32,8 +32,6 @@ import {
 
 /** Literal or percent-encoded `{{…}}` span (same idea as path fill). */
 const placeholderSpanPattern = /(?:\{|%7B){2}.*?(?:\}|%7D){2}/gi
-const jsonEscapedPlaceholderSpanPattern =
-	/(?:\{|\\u007b){2}(?:secret[:/-]|integration-token:).*?(?:\}|\\u007d){2}/gi
 
 /** Body formats the stream filler knows how to escape. */
 export type PlaceholderStreamBodyFormat = 'text' | 'json' | 'form' | 'multipart'
@@ -43,6 +41,72 @@ export type PlaceholderStreamBodyFormat = 'text' | 'json' | 'form' | 'multipart'
  * past this an unclosed `{{secret…` prefix fails closed.
  */
 const placeholderStreamHoldLimitBytes = 4096
+
+function scanEscapedJsonPlaceholders(onSkipped: () => void) {
+	let carry = ''
+	let span = ''
+	let escaped = false
+	let open = false
+	return (chunk: string) => {
+		const text = carry + chunk
+		carry = ''
+		for (let index = 0; index < text.length; index++) {
+			let char = text[index]!
+			let escapedBrace = false
+			if (char === '\\') {
+				if (
+					index + 1 === text.length ||
+					(index + 6 > text.length &&
+						'\\u007'.startsWith(text.slice(index).toLowerCase()))
+				) {
+					carry = text.slice(index)
+					break
+				}
+				const escape = text.slice(index, index + 6).toLowerCase()
+				if (escape === '\\u007b' || escape === '\\u007d') {
+					char = escape.endsWith('b') ? '{' : '}'
+					escapedBrace = true
+					index += 5
+				} else {
+					index++
+				}
+			}
+			if (char === '{') {
+				if (span.endsWith('{')) {
+					span = '{{'
+					escaped ||= escapedBrace
+					open = true
+				} else {
+					if (open && span.length < placeholderStreamHoldLimitBytes) {
+						span += '{'
+						escaped ||= escapedBrace
+					} else {
+						span = '{'
+						escaped = escapedBrace
+						open = false
+					}
+				}
+			} else if (open) {
+				span += char
+				escaped ||= escapedBrace
+				if (span.endsWith('}}')) {
+					if (
+						escaped &&
+						batchHasPlaceholders(collectLiteralPlaceholderReferences(span))
+					)
+						onSkipped()
+					span = ''
+					open = false
+				} else if (span.length > placeholderStreamHoldLimitBytes) {
+					span = ''
+					open = false
+				}
+			} else {
+				span = ''
+			}
+		}
+	}
+}
 
 const literalSecretStarters = [
 	'{{secret:',
@@ -394,25 +458,13 @@ export function createPlaceholderFillStream(input: {
 		}
 		assertNoUnfilledEncodedPlaceholder(text, input.onEncodedPlaceholderSkipped)
 	}
+	const scanEscaped =
+		input.format === 'json' && input.onEncodedPlaceholderSkipped
+			? scanEscapedJsonPlaceholders(input.onEncodedPlaceholderSkipped)
+			: null
 
 	const fillCompletePlaceholders = async (text: string) => {
 		refuseEncoded(text)
-		if (input.format === 'json' && input.onEncodedPlaceholderSkipped) {
-			for (const [span] of text.matchAll(jsonEscapedPlaceholderSpanPattern)) {
-				if (
-					/\\u007[bd]/i.test(span) &&
-					batchHasPlaceholders(
-						collectLiteralPlaceholderReferences(
-							span.replaceAll(/\\u007([bd])/gi, (_, hex: string) =>
-								hex.toLowerCase() === 'b' ? '{' : '}',
-							),
-						),
-					)
-				) {
-					input.onEncodedPlaceholderSkipped()
-				}
-			}
-		}
 		const batch = collectLiteralPlaceholderReferences(
 			input.allowPercentEncoded
 				? decodeSecretPlaceholderPunctuation(text)
@@ -487,7 +539,9 @@ export function createPlaceholderFillStream(input: {
 					// holdback would re-scan credential text on the next chunk
 					// when a value ends with an unclosed `{{secret…` opener.
 					sourceBytes += value.byteLength
-					const text = carry + bytesToBinary(value)
+					const chunk = bytesToBinary(value)
+					scanEscaped?.(chunk)
+					const text = carry + chunk
 					carry = ''
 					const hold = streamingHoldBytes(text)
 					if (hold.reject === 'window') {

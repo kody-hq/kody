@@ -675,7 +675,7 @@ async function resolveCanonicalProviderRef(input: {
 	})
 	const doorSecret = await doorSecretLookup.readValue()
 	if (!doorSecret.found || typeof doorSecret.value !== 'string') {
-		throw new SecretProviderError(
+		throw new SecretProviderUnavailableError(
 			createMissingProviderDoorSecretMessage({
 				providerId: input.providerId,
 				doorSecretName: input.binding.doorSecretName,

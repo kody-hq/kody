@@ -2,10 +2,7 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { enablementIdOf } from '#worker/request-context/request-context.ts'
 import type { SecretScope } from '#worker/secrets/types.ts'
 import type { CredentialCallMapJson } from './credential-call-map.ts'
-import {
-	listUsableCredentials,
-	liveUsableCredentials,
-} from './credential-candidates.ts'
+import { listUsableCredentials } from './credential-candidates.ts'
 import { loadCredentialMappings } from './credential-mappings.ts'
 import {
 	loadPackageNeeds,
@@ -14,6 +11,8 @@ import {
 import type { SavedCredentialNeed } from './credential-needs.ts'
 import { CredentialRequestRefusedError } from './credential-request.ts'
 import { isRecordedCredentialPublisher } from './resolve-declared-credential-need.ts'
+
+export class LegacyMappedKeyExpiredError extends CredentialRequestRefusedError {}
 
 export async function pickLegacyMappedKey(input: {
 	env: Env
@@ -88,12 +87,12 @@ export async function pickLegacyMappedKey(input: {
 	const id = ids.length === 1 ? ids[0] : null
 	const selected =
 		id &&
-		liveUsableCredentials(
+		(
 			await listUsableCredentials({
 				env,
 				request,
 				packageId,
-			}),
+			})
 		).find(
 			(credential) =>
 				credential.id === id &&
@@ -114,6 +113,12 @@ export async function pickLegacyMappedKey(input: {
 				}))))
 	) {
 		throw new CredentialRequestRefusedError(
+			'invalid_request',
+			'This credential need requires one available Key mapping. Review the mapping or use credential(key).',
+		)
+	}
+	if (selected.expired) {
+		throw new LegacyMappedKeyExpiredError(
 			'invalid_request',
 			'This credential need requires one available Key mapping. Review the mapping or use credential(key).',
 		)

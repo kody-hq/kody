@@ -55,6 +55,25 @@ test('stream fill joins a placeholder split across chunks', async () => {
 	expect(fill.substitutedValues).toContain('s3cret')
 })
 
+test('JSON escape skips are counted once across chunk boundaries without changing bytes', async () => {
+	const body =
+		String.raw`{"body":"\u007b\u007bsecret:ignored ` +
+		String.raw`\u007b\u007bsecret:quoted\u007d\u007d"}`
+	for (const parts of [[body], [...body]]) {
+		let skips = 0
+		const fill = createPlaceholderFillStream({
+			source: chunkedStream(parts),
+			format: 'json',
+			replacements: new Map(),
+			resolve: async () => [],
+			onEncodedPlaceholderSkipped: () => skips++,
+		})
+		expect(decode(await readAll(fill.stream))).toBe(body)
+		await fill.done
+		expect(skips).toBe(1)
+	}
+})
+
 test('stream fill holds a later literal opener after an earlier percent fragment', async () => {
 	const replacements = new Map([['{{secret:token}}', 'ok']])
 	const fill = createPlaceholderFillStream({

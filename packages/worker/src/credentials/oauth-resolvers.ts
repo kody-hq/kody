@@ -33,6 +33,8 @@ import {
 import { loadPinnedOrgId } from './personal-credentials.ts'
 import { resolveOAuthHostEditHref } from './oauth-host-edit-href.ts'
 
+export class IntegrationTokenUnavailableError extends Error {}
+
 export type IntegrationNameLookup = {
 	owner: 'org' | 'personal'
 	ownerId: OwnerId
@@ -239,7 +241,7 @@ export const integrationTokenResolver: CredentialResolver<'integration-token'> =
 						name: credential.name,
 					})
 					if (!joined) {
-						throw new Error(
+						throw new IntegrationTokenUnavailableError(
 							createMissingIntegrationAccessTokenMessage(credential.name),
 						)
 					}
