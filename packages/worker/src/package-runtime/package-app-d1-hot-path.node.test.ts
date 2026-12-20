@@ -287,8 +287,8 @@ test('prefetchPackageAppBuild coalesces concurrent cold build reads for the same
 	})
 	const source = {
 		id: 'src-build-1',
-		user_id: 'org-build-1',
-		entity_kind: 'package',
+		user_id: ownerIdFromStored('org-build-1'),
+		entity_kind: 'package' as const,
 		entity_id: 'pkg-build-1',
 		repo_id: 'repo-build-1',
 		published_commit: 'commit-build-1',
