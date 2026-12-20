@@ -746,12 +746,26 @@ test('clearJobRowLastRunStatus clears only last_run_at and last_run_status on th
 		})
 	}
 
+	// Mismatched expectedLastRunAt does not clear.
 	expect(
 		await clearJobRowLastRunStatus({
 			db: env.APP_DB,
 			userId,
 			jobId: 'clear-target',
 			updatedAt: '2026-04-20T12:00:00.000Z',
+			expectedLastRunAt: '2026-04-20T09:00:00.000Z',
+			expectedLastRunStatus: 'error',
+		}),
+	).toBe(false)
+
+	expect(
+		await clearJobRowLastRunStatus({
+			db: env.APP_DB,
+			userId,
+			jobId: 'clear-target',
+			updatedAt: '2026-04-20T12:00:00.000Z',
+			expectedLastRunAt: '2026-04-20T10:00:00.000Z',
+			expectedLastRunStatus: 'error',
 		}),
 	).toBe(true)
 	expect(

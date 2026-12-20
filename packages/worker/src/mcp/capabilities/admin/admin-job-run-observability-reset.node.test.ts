@@ -168,13 +168,83 @@ test('dry_run false deletes RunLog observability and clears D1 last_run fields',
 	expect(result.dry_run).toBe(false)
 	expect(result.run_log_deleted).toBe(true)
 	expect(result.d1_cleared).toBe(true)
+	expect(mocks.getJobRunObservability).toHaveBeenCalledWith(
+		expect.objectContaining({ userId: ownerId, jobId, strict: true }),
+	)
 	expect(mocks.deleteJobRunObservability).toHaveBeenCalledWith(
-		expect.objectContaining({ userId: ownerId, jobId }),
+		expect.objectContaining({
+			userId: ownerId,
+			jobId,
+			expectedUpdatedAt: '2026-12-19T12:00:00.000Z',
+		}),
 	)
 	expect(mocks.clearJobRowLastRunStatus).toHaveBeenCalledWith(
-		expect.objectContaining({ userId: ownerId, jobId }),
+		expect.objectContaining({
+			userId: ownerId,
+			jobId,
+			expectedLastRunAt: '2026-12-19T12:00:00.000Z',
+			expectedLastRunStatus: 'error',
+		}),
 	)
 	expect(mocks.logAuditEvent).toHaveBeenCalled()
+})
+
+test('refuses apply while the job is claimed/running', async () => {
+	mocks.getJobRowById.mockResolvedValue({
+		id: jobId,
+		claim_token: 'claim-1',
+		last_run_at: '2026-12-19T12:00:00.000Z',
+		last_run_status: 'error',
+	} as never)
+	mocks.getJobRunObservability.mockResolvedValue(null)
+
+	await expect(
+		adminJobRunObservabilityResetCapability.handler(
+			{
+				stable_user_id: ownerId,
+				job_id: jobId,
+				dry_run: false,
+				reason,
+			},
+			createAdminCtx(),
+		),
+	).rejects.toThrow('Job is currently claimed/running')
+	expect(mocks.clearJobRowLastRunStatus).not.toHaveBeenCalled()
+	expect(mocks.deleteJobRunObservability).not.toHaveBeenCalled()
+})
+
+test('refuses apply when D1 last_run state changes concurrently', async () => {
+	mocks.getJobRowById.mockResolvedValue({
+		id: jobId,
+		claim_token: null,
+		last_run_at: '2026-12-19T12:00:00.000Z',
+		last_run_status: 'error',
+	} as never)
+	mocks.getJobRunObservability.mockResolvedValue({
+		jobId,
+		lastRunAt: '2026-12-19T12:00:00.000Z',
+		lastRunStatus: 'error',
+		lastRunError: 'No enablement configured',
+		lastDurationMs: 12,
+		runCount: 50,
+		successCount: 0,
+		errorCount: 50,
+		updatedAt: '2026-12-19T12:00:00.000Z',
+	})
+	mocks.clearJobRowLastRunStatus.mockResolvedValue(false)
+
+	await expect(
+		adminJobRunObservabilityResetCapability.handler(
+			{
+				stable_user_id: ownerId,
+				job_id: jobId,
+				dry_run: false,
+				reason,
+			},
+			createAdminCtx(),
+		),
+	).rejects.toThrow('Job run state changed concurrently')
+	expect(mocks.deleteJobRunObservability).not.toHaveBeenCalled()
 })
 
 test('throws McpCallerError when the job does not exist for that owner', async () => {

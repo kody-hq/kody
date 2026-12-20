@@ -113,6 +113,7 @@ export const adminJobRunObservabilityResetCapability = defineDomainCapability(
 						env: ctx.env,
 						userId,
 						jobId: job.id,
+						strict: true,
 					})
 					const before = {
 						d1_last_run_at: job.last_run_at,
@@ -132,17 +133,43 @@ export const adminJobRunObservabilityResetCapability = defineDomainCapability(
 							d1_cleared: false,
 						}
 					}
-					const { deleted: runLogDeleted } = await deleteJobRunObservability({
-						env: ctx.env,
-						userId,
-						jobId: job.id,
-					})
-					const d1Cleared = await clearJobRowLastRunStatus({
-						db: ctx.env.APP_DB,
-						userId,
-						jobId: job.id,
-						updatedAt: new Date().toISOString(),
-					})
+					if (job.claim_token != null) {
+						throw new McpCallerError(
+							`Job is currently claimed/running; retry after it finishes: stable_user_id=${args.stable_user_id};job_id=${job.id}.`,
+						)
+					}
+					const hasD1LastRun =
+						job.last_run_at !== null || job.last_run_status !== null
+					const d1Cleared = hasD1LastRun
+						? await clearJobRowLastRunStatus({
+								db: ctx.env.APP_DB,
+								userId,
+								jobId: job.id,
+								updatedAt: new Date().toISOString(),
+								expectedLastRunAt: job.last_run_at,
+								expectedLastRunStatus: job.last_run_status,
+							})
+						: false
+					if (hasD1LastRun && !d1Cleared) {
+						throw new McpCallerError(
+							`Job run state changed concurrently while resetting; re-inspect and retry: stable_user_id=${args.stable_user_id};job_id=${job.id}.`,
+						)
+					}
+					const runLogDeleted = observability
+						? (
+								await deleteJobRunObservability({
+									env: ctx.env,
+									userId,
+									jobId: job.id,
+									expectedUpdatedAt: observability.updatedAt,
+								})
+							).deleted
+						: false
+					if (observability && !runLogDeleted) {
+						throw new McpCallerError(
+							`Job run observability changed concurrently while resetting; re-inspect and retry: stable_user_id=${args.stable_user_id};job_id=${job.id}.`,
+						)
+					}
 					return {
 						job_id: job.id,
 						dry_run: false,

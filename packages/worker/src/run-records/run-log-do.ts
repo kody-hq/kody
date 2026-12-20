@@ -4595,13 +4595,21 @@ class RunLogBase extends DurableObject<Env> {
 
 	async deleteJobRunObservability(input: {
 		jobId: string
+		expectedUpdatedAt?: string
 	}): Promise<{ deleted: boolean }> {
 		const jobId = input.jobId.trim()
 		if (!jobId) return { deleted: false }
-		const deleted = this.sql.exec(
-			`DELETE FROM job_run_observability WHERE job_id = ?`,
-			jobId,
-		).rowsWritten
+		const deleted =
+			input.expectedUpdatedAt !== undefined
+				? this.sql.exec(
+						`DELETE FROM job_run_observability WHERE job_id = ? AND updated_at = ?`,
+						jobId,
+						input.expectedUpdatedAt,
+					).rowsWritten
+				: this.sql.exec(
+						`DELETE FROM job_run_observability WHERE job_id = ?`,
+						jobId,
+					).rowsWritten
 		return { deleted: deleted > 0 }
 	}
 
@@ -6272,6 +6280,7 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 	) => Promise<JobRunObservabilityRecord>
 	deleteJobRunObservability: (input: {
 		jobId: string
+		expectedUpdatedAt?: string
 	}) => Promise<{ deleted: boolean }>
 	getJobRunObservability: (input: {
 		jobId: string

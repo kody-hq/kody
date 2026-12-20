@@ -878,8 +878,22 @@ test('job run observability upserts terminal outcomes and supports batch reads',
 	})
 	expect(batch.map((row) => row.jobId)).toEqual(['job-a', 'job-b'])
 
+	const obsA = await getJobRunObservability({ env, userId, jobId: 'job-a' })
 	expect(
-		await deleteJobRunObservability({ env, userId, jobId: 'job-a' }),
+		await deleteJobRunObservability({
+			env,
+			userId,
+			jobId: 'job-a',
+			expectedUpdatedAt: '1999-01-01T00:00:00.000Z',
+		}),
+	).toEqual({ deleted: false })
+	expect(
+		await deleteJobRunObservability({
+			env,
+			userId,
+			jobId: 'job-a',
+			expectedUpdatedAt: obsA?.updatedAt,
+		}),
 	).toEqual({ deleted: true })
 	expect(
 		await deleteJobRunObservability({ env, userId, jobId: 'job-a' }),
