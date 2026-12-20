@@ -495,8 +495,11 @@ function recordPlaceholders(
 		if (skip[match.kind] > 0) skip[match.kind] -= 1
 		else scan.placeholders[match.kind] += 1
 		const sitePlacement = placementOf(match)
-		if (scan.placeholderUse && sitePlacement.type !== 'binding') {
-			if (isVaultCredentialUsePlacement(sitePlacement))
+		if (scan.placeholderUse) {
+			if (
+				sitePlacement.type === 'binding' ||
+				isVaultCredentialUsePlacement(sitePlacement)
+			)
 				scan.placeholderUse.executable += 1
 			else scan.placeholderUse.inert += 1
 		}

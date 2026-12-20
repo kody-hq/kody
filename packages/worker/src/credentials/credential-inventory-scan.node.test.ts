@@ -114,6 +114,23 @@ test('the fleet audit treats concrete JSON references as potential runtime uses'
 	expect(audit.placeholderUse).toEqual({ executable: 1, inert: 2 })
 })
 
+test('the fleet audit counts placeholder bindings whose cross-module reads are unresolved', async () => {
+	const audit = await scanPackageCredentials({
+		files: {
+			'tokens.js': "export const token = '{{secret:fixture}}'",
+			'index.js': `
+				import * as credentials from './tokens.js'
+				export const run = () => fetch('https://example.com', {
+					headers: { Authorization: credentials.token },
+				})
+			`,
+		},
+		slots: undefined,
+		classifyPlaceholderUse: true,
+	})
+	expect(audit.placeholderUse).toEqual({ executable: 1, inert: 0 })
+})
+
 test('the audit counts Basic Auth help as inert only when its return is display-only', async () => {
 	const basic = '{{secret-basic:username=reader,password=writer}}'
 	const source = `
