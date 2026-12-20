@@ -182,6 +182,7 @@ export async function expandSecretPlaceholders(input: {
 	 */
 	mintedWith: Array<SealedTokenMinter>
 	usedLegacyPlaceholders: () => boolean
+	skippedLegacyBodyCredential: () => boolean
 }> {
 	const headers = new Headers(input.request.headers)
 	// A client handle is for the gateway only; it never leaves.
@@ -230,6 +231,7 @@ export async function expandSecretPlaceholders(input: {
 			pathSegmentEncodedNames: [],
 			mintedWith: [],
 			usedLegacyPlaceholders: () => false,
+			skippedLegacyBodyCredential: () => false,
 		}
 	}
 
@@ -301,6 +303,7 @@ export async function expandSecretPlaceholders(input: {
 	const substitutedValues: Array<string> = []
 	const mintedWith: Array<SealedTokenMinter> = []
 	let referencedAnyCredential = false
+	let skippedLegacyBodyCredential = false
 
 	const requestHost = normalizeHost(requestUrl.hostname)
 	const auditedPlacementKeys = new Set<string>()
@@ -390,6 +393,7 @@ export async function expandSecretPlaceholders(input: {
 			mode: LegacyFillMode,
 		) => {
 			if (!bodyOnly) return false
+			skippedLegacyBodyCredential = true
 			metric(batchProps, sites, mode, 'skipped')
 			replacements.delete(placeholder)
 			resolvedValues.delete(placeholder)
@@ -1045,6 +1049,7 @@ export async function expandSecretPlaceholders(input: {
 		pathSegmentEncodedNames,
 		mintedWith,
 		usedLegacyPlaceholders: () => referencedAnyCredential,
+		skippedLegacyBodyCredential: () => skippedLegacyBodyCredential,
 	}
 }
 

@@ -426,6 +426,7 @@ async function fetchThroughGateway(
 					pathSegmentEncodedNames: [],
 					mintedWith: [],
 					usedLegacyPlaceholders: () => false,
+					skippedLegacyBodyCredential: () => false,
 				}
 			: await expandAsPackageAppAuthority({
 					request: codeRequest,
@@ -578,8 +579,14 @@ async function fetchThroughGateway(
 				})
 			}
 			response = deadline.track(upstream)
-			// A token minted with a credential comes back sealed (ADR 0068).
-			if (substitutedValues.length > 0 && input.props.userId) {
+			// A token response still needs sealing when a legacy credential
+			// reference was forwarded unchanged (ADR 0068).
+			// Remove when: the legacy placeholder gateway is retired.
+			if (
+				(substitutedValues.length > 0 ||
+					expanded.skippedLegacyBodyCredential()) &&
+				input.props.userId
+			) {
 				response = await sealTokenResponse({
 					env: input.env,
 					response,
