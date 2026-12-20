@@ -645,13 +645,30 @@ test.each(['package', 'local'] as const)(
 			.bind(packageId)
 			.all<{ result: string; details_json: string }>()
 		expect(
-			usage.results
-				.filter((row) => row.result === 'skipped')
-				.map((row) => JSON.parse(row.details_json)),
+			usage.results.map((row) => ({
+				result: row.result,
+				details: JSON.parse(row.details_json),
+			})),
 		).toEqual(
 			expect.arrayContaining([
-				{ surface, mode: 'unknown', counts: { body: 1 } },
-				{ surface, mode: 'name', counts: { body: 1 } },
+				{
+					result: 'denied',
+					details: {
+						surface,
+						mode: 'unknown',
+						counts: { body: 1 },
+						outcome: 'skipped',
+					},
+				},
+				{
+					result: 'denied',
+					details: {
+						surface,
+						mode: 'name',
+						counts: { body: 1 },
+						outcome: 'skipped',
+					},
+				},
 			]),
 		)
 		expect(usage.results).toContainEqual({
