@@ -874,7 +874,7 @@ async function runExecuteToolCallUnobserved(input: {
 		// Registry assembly starts before quota to overlap the quota check.
 		// It is awaited only after quota and a fresh idempotency claim, so a
 		// denied call does not run bundled package code.
-		input.executeTrace?.phase('admission')
+		input.executeTrace?.phase('registry_start')
 		const registryPromise = getCapabilityRegistryForContext({
 			env,
 			callerContext,
@@ -923,26 +923,27 @@ async function runExecuteToolCallUnobserved(input: {
 		// when routing is possible admission waits until routing picks cloud.
 		const deferAdmission =
 			Boolean(claimWorkerDay) && liveFlags[executionContextsFlagKey] === true
-		const startAdmission = async () =>
-			claimWorkerDay && storageOwnerId
-				? admitHostedExecuteCall({
-						env,
-						ownerId: storageOwnerId,
-						email: entitlementEmail,
-						actorUserId: walletGuardActorUserId(callerContext.request),
-						repeatKey: await executeRepeatKey({
-							credential: callerContext.request?.credential ?? null,
-							actorUserId:
-								callerContext.request?.actor?.userId ??
-								callerContext.user?.userId ??
-								null,
-							conversationId,
-							code: moduleCode,
-							params,
-							credentials: normalizedCallMap,
-						}),
-					})
-				: null
+		const startAdmission = async () => {
+			if (!claimWorkerDay || !storageOwnerId) return null
+			input.executeTrace?.phase('admission')
+			return admitHostedExecuteCall({
+				env,
+				ownerId: storageOwnerId,
+				email: entitlementEmail,
+				actorUserId: walletGuardActorUserId(callerContext.request),
+				repeatKey: await executeRepeatKey({
+					credential: callerContext.request?.credential ?? null,
+					actorUserId:
+						callerContext.request?.actor?.userId ??
+						callerContext.user?.userId ??
+						null,
+					conversationId,
+					code: moduleCode,
+					params,
+					credentials: normalizedCallMap,
+				}),
+			})
+		}
 		let admissionPromise = deferAdmission ? null : startAdmission()
 		// Marks the early start handled; admissionPromise is awaited before the run.
 		void admissionPromise?.catch(() => {})
@@ -1245,7 +1246,6 @@ async function runExecuteToolCallUnobserved(input: {
 			}
 		}
 		if (deferAdmission) {
-			input.executeTrace?.phase('admission')
 			admissionPromise = startAdmission()
 			await admissionPromise
 		}
@@ -1753,6 +1753,10 @@ async function runExecuteToolCallUnobserved(input: {
 			})
 			const responseLimitBytes =
 				responseLimit ?? defaultExecutionResponseLimitBytes
+			input.executeTrace?.limit(
+				responseLimitBytes,
+				typeof result.result === 'string' ? result.result.length : undefined,
+			)
 			const {
 				defaultMcpContentLimitBytes,
 				extractMcpPassthrough,
@@ -1833,6 +1837,12 @@ async function runExecuteToolCallUnobserved(input: {
 								passthrough.structuredResult,
 								responseLimitBytes,
 							)
+				const returnedBytes =
+					contentLimited.returnedBytes + (companionLimited?.returnedBytes ?? 0)
+				input.executeTrace?.limited(
+					returnedBytes,
+					contentLimited.truncated || !!companionLimited?.truncated,
+				)
 				const isError = passthrough?.isError ?? false
 				const truncationNote =
 					contentLimited.truncated && companionLimited?.truncated
@@ -1860,9 +1870,7 @@ async function runExecuteToolCallUnobserved(input: {
 						conversationId: resolvedConversationId,
 						timing,
 						...follow,
-						returnedBytes:
-							contentLimited.returnedBytes +
-							(companionLimited?.returnedBytes ?? 0),
+						returnedBytes,
 						...(truncationNote
 							? {
 									truncated: true,
@@ -1898,6 +1906,10 @@ async function runExecuteToolCallUnobserved(input: {
 						responseLimitBytes,
 					)
 				: limitedResult
+			input.executeTrace?.limited(
+				structuredResultValue.returnedBytes,
+				structuredResultValue.truncated,
+			)
 			const isError = markerOnlyPassthrough?.isError ?? false
 			if (evidenceSource === 'live' && !isError) {
 				await scheduleFleetExecuteLastSuccess({

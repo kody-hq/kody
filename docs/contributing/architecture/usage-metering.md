@@ -758,12 +758,14 @@ resolution. Other traffic can still share an isolate.
    can leave no start. Overlap alone cannot identify the allocator.
 10. `executePhase` is the last work checkpoint. `executeAtMs` records the first
     observed offset of each phase, `executePhaseMs` the latest phase offset.
-    Times are milliseconds since route match. Some work overlaps. Registry
-    assembly begins during admission and `registry` marks the wait for it.
-    `executeActiveStart` and `executeActiveMax` estimate local execute handlers
-    including this one at entry and at the busiest observed checkpoint. Slots
-    end at handler exit, exclude detached work, cap at 256 and age out after
-    three minutes on a new start. Cancellations can leave stale slots.
+    Times are milliseconds since route match. Some work overlaps.
+    `registry_start` marks the start of registry assembly, `registry` the wait
+    for it. Only hosted requests that start admission have an `admission`
+    checkpoint. `executeActiveStart` and `executeActiveMax` estimate local
+    execute handlers including this one at entry and at the busiest observed
+    checkpoint. Slots end at handler exit, exclude detached work, cap at 256 and
+    age out after three minutes on a new start. Cancellations can leave stale
+    slots.
 11. `executeRun` and `executeRunMs` distinguish a new local handle (`handle`), a
     successful keyed claim (`claimed`) and reuse (`existing`). A local handle
     can precede persistence. `executeDispatchMs` marks the first call into the
@@ -776,11 +778,16 @@ resolution. Other traffic can still share an isolate.
 12. `requestBytes` measures a fully read body before decoding. `sourceChars`
     measures the submitted code. Dispatch reuses `moduleChars` and `paramsChars`
     from Dynamic Worker accounting (text modules including the harness, and
-    canonical parameters, in UTF-16 code units). `executeResultBytes` uses the
-    result limiter's byte count before truncation when available on a fresh
-    success. These sizes exclude HTTP framing and do not measure heap use or
-    delivery. A maximum of 24 progress updates and one exit checkpoint are
-    published per handler.
+    canonical parameters, in UTF-16 code units) at first dispatch.
+13. On hosted success, `limit` starts output preparation after the tool event.
+    `executeLimitBytes` is the response budget and `executeStringChars` the
+    UTF-16 length for a string result. `limited` records `executeTruncated` and
+    the limiter's `executeResultBytes` before building the final envelope. The
+    latter uses the same count as the tool, including the original size of a
+    truncated value. A fresh reply from another execution context can supply
+    this count without hosted limiting. These sizes exclude HTTP framing and do
+    not measure heap use or delivery. A maximum of 24 progress updates and one
+    exit checkpoint are published per handler.
 
 Use stable workload and outcome categories for aggregate charts. Keep request
 and isolate labels in short-lived operational logs. Never attach names, paths,

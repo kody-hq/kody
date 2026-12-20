@@ -37,7 +37,8 @@ test('the hosted run records bounded dispatch sizes and a keyed replay skips dis
 		maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
 		createdVia: 'api',
 	})
-	const params = { value: 'fixture-output' }
+	const params = { value: 'fixture-output-☀' }
+	const outputBytes = new TextEncoder().encode(params.value).length
 	const code = 'export default (params) => params.value'
 	const body = JSON.stringify({ code, params, idempotencyKey: 'fixture-run' })
 	async function call() {
@@ -79,11 +80,14 @@ test('the hosted run records bounded dispatch sizes and a keyed replay skips dis
 		executeProgress: {
 			executeRun: 'claimed',
 			executeReply: 'result',
-			executePhase: 'format',
-			requestBytes: body.length,
+			executePhase: 'limited',
+			executeLimitBytes: 102_400,
+			executeStringChars: params.value.length,
+			executeTruncated: false,
+			requestBytes: new TextEncoder().encode(body).length,
 			executeDispatchMs: expect.any(Number),
 			executeResponseMs: expect.any(Number),
-			executeResultBytes: params.value.length,
+			executeResultBytes: outputBytes,
 			sourceChars: code.length,
 			moduleChars: expect.any(Number),
 			paramsChars: JSON.stringify(params).length,
@@ -94,4 +98,6 @@ test('the hosted run records bounded dispatch sizes and a keyed replay skips dis
 		executeProgress: { executeRun: 'existing', executeReply: 'replay' },
 	})
 	expect(second).not.toHaveProperty('executeProgress.executeDispatchMs')
+	expect(second).not.toHaveProperty('executeProgress.executeLimitBytes')
+	expect(second).not.toHaveProperty('executeProgress.executeResultBytes')
 })

@@ -559,8 +559,9 @@ test('a memory interruption retains only valid execute checkpoints under the sam
 		execute.run('handle')
 		execute.phase('bundle')
 		execute.phase('hydrate')
-		execute.finish(false)
+		// A lost isolate never reaches handler cleanup.
 	})
+	resetIsolateState()
 	expect(entries[1]!.message.executeProgress).not.toHaveProperty('requestBytes')
 	expect(entries[0]!.message.isolateId).toBe(mcp[0]!.message.isolateId)
 	const last = entries.at(-1)!
@@ -621,6 +622,8 @@ test('overlapping handlers keep separate sizes and a follow response freezes the
 		first.dispatch(1300, 100)
 		first.reply('follow', undefined)
 		first.phase('result')
+		first.limit(500, 150)
+		first.limited(150, false)
 		first.serialize()
 		first.finish(true)
 		first.finish(false)
@@ -644,6 +647,8 @@ test('overlapping handlers keep separate sizes and a follow response freezes the
 		executeResponseMs: expect.any(Number),
 		executeSerializeMs: expect.any(Number),
 	})
+	expect(first).not.toHaveProperty('executeLimitBytes')
+	expect(first).not.toHaveProperty('executeResultBytes')
 	expect(second).toMatchObject({
 		executeActiveStart: 2,
 		executeRun: 'existing',
@@ -663,7 +668,8 @@ test('execute updates are bounded and a failing sink does not strand a handler',
 				throw new Error('closed')
 			})
 			execute.phase('body')
-			for (let i = 0; i < 1000; i++) execute.dispatch(3_000_000_000, NaN)
+			execute.dispatch(3_000_000_000, NaN)
+			for (let i = 0; i < 1000; i++) execute.phase('bundle')
 			execute.reply('result', 'private-value')
 			execute.finish(true)
 			execute.phase('format')
@@ -681,4 +687,84 @@ test('execute updates are bounded and a failing sink does not strand a handler',
 	expect(JSON.stringify(entries)).not.toContain('private-')
 	const next = capture(() => startExecuteRequest(request)!.finish(true))
 	expect(next.at(-1)!.message.executeProgress.executeActiveStart).toBe(1)
+})
+
+test('abandoned execute slots age out and late cleanup cannot remove another request', () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const abandoned = startExecuteRequest(request)!
+		vi.setSystemTime(Date.now() + 180_001)
+		const entries = capture(() => {
+			const current = startExecuteRequest(request)!
+			abandoned.finish(false)
+			const overlapping = startExecuteRequest(request)!
+			current.finish(true)
+			overlapping.finish(true)
+		})
+		expect(entries[1]!.message.executeProgress.executeActiveStart).toBe(1)
+		expect(entries.at(-1)!.message.executeProgress.executeActiveStart).toBe(2)
+	} finally {
+		vi.useRealTimers()
+		resetIsolateState()
+	}
+})
+
+test('dispatch retries preserve the first sizes and leave room for output checkpoints through serialization', () => {
+	const entries = capture(() => {
+		const execute = startExecuteRequest(request)!
+		execute.phase('body')
+		execute.parse(80)
+		execute.phase('prepare')
+		execute.preflight(40)
+		execute.phase('registry_start')
+		execute.phase('admission')
+		execute.phase('run_record')
+		execute.run('claimed')
+		execute.phase('route')
+		execute.phase('registry')
+		execute.phase('memories')
+		execute.phase('classify')
+		execute.phase('bundle')
+		execute.phase('hydrate')
+		execute.phase('provider-assembly')
+		execute.phase('sandbox')
+		execute.dispatch(150, 20)
+		for (let i = 0; i < 3; i++) execute.dispatch(170, 40)
+		execute.phase('result')
+		execute.phase('format')
+		execute.limit(100, 150)
+		execute.limited(250, true)
+		execute.reply('result', 250)
+		execute.serialize()
+		execute.finish(true)
+	})
+	expect(entries).toHaveLength(26)
+	const pending = entries.slice(0, -1)
+	expect(pending.at(-1)?.message.executeProgress).toMatchObject({
+		executeSerializeMs: expect.any(Number),
+		moduleChars: 150,
+		paramsChars: 20,
+	})
+	const limiting = entries.findIndex(
+		(e) => e.message.executeProgress?.executePhase === 'limit',
+	)
+	expect(limiting).toBeGreaterThan(0)
+	consoleInfo.mockClear()
+	logWorkloadTails([
+		trace(entries.slice(0, limiting + 1), { outcome: 'exceededMemory' }),
+		trace(entries),
+	])
+	const [interruption, done] = consoleInfo.mock.calls.map(([row]) => row)
+	expect(interruption).toMatchObject({
+		executePhase: 'limit',
+		executeLimitBytes: 100,
+		executeStringChars: 150,
+	})
+	expect(interruption).not.toHaveProperty('executeResultBytes')
+	expect(done).toMatchObject({
+		executePhase: 'limited',
+		executeResultBytes: 250,
+		executeTruncated: true,
+		executeAtMs: { limit: expect.any(Number), limited: expect.any(Number) },
+	})
 })

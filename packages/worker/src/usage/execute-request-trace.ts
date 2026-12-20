@@ -68,18 +68,36 @@ export function startExecuteRequest(request: Request) {
 			publish()
 		},
 		dispatch(moduleChars: number, paramsChars: number) {
-			if (finished || progress.executeReply) return
+			// Retries share the first dispatch checkpoint and leave room for the reply.
+			if (
+				finished ||
+				progress.executeReply ||
+				progress.executeDispatchMs !== undefined
+			)
+				return
 			progress.moduleChars = bounded(moduleChars)
 			progress.paramsChars = bounded(paramsChars)
-			progress.executeDispatchMs ??= elapsed()
+			progress.executeDispatchMs = elapsed()
 			phase('dispatch')
+		},
+		limit(bytes: number, stringChars: number | undefined) {
+			if (finished || progress.executeReply) return
+			progress.executeLimitBytes = bounded(bytes)
+			progress.executeStringChars = bounded(stringChars)
+			phase('limit')
+		},
+		limited(bytes: number, truncated: boolean) {
+			if (finished || progress.executeReply) return
+			progress.executeResultBytes = bounded(bytes)
+			progress.executeTruncated = truncated
+			phase('limited')
 		},
 		reply(kind: NonNullable<ExecuteProgress['executeReply']>, bytes: unknown) {
 			// The handler can return a follow response with work still in flight.
 			// Freeze the last work phase independently of response preparation.
 			if (finished || progress.executeReply) return
 			progress.executeReply = kind
-			if (kind === 'result') progress.executeResultBytes = bounded(bytes)
+			if (kind === 'result') progress.executeResultBytes ??= bounded(bytes)
 			publish()
 		},
 		serialize() {
