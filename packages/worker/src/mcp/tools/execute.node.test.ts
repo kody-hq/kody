@@ -42,7 +42,7 @@ import type * as ExecuteTransportBudgetModule from '#mcp/execute-transport-budge
 import type { RunRecordHandle } from '#worker/run-records/types.ts'
 import type * as AuthorizationModule from '#worker/authorization/authorize.ts'
 import { testExecuteTasks } from './execute-task-test-cases.ts'
-import { testExecuteFollowEvidence } from './execute-follow-evidence-test-cases.ts'
+import { testExecuteFollowEvidence } from './execute-follow-evidence.test-support.ts'
 
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof AuthorizationModule>()),
