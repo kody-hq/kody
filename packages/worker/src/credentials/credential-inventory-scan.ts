@@ -423,7 +423,12 @@ export async function scanPackageCredentials(input: {
 		const runtimePaths = new Set(await listScannableModulePaths(input.files))
 		for (const [path, text] of Object.entries(input.files)) {
 			if (!runtimePaths.has(path)) {
-				scan.placeholderUse.inert += findPlaceholderMatches(text, true).length
+				const total = findPlaceholderMatches(text, true).length
+				const executable = /\.json$/i.test(path)
+					? findPlaceholderMatches(text).length
+					: 0
+				scan.placeholderUse.executable += executable
+				scan.placeholderUse.inert += total - executable
 			}
 		}
 	}

@@ -99,6 +99,21 @@ test('interpolated status help text with a vault ref stays display-only', async 
 	expect(result.vaultPlacements).toEqual([other('display')])
 })
 
+test('the fleet audit treats concrete JSON references as potential runtime uses', async () => {
+	const audit = await scanPackageCredentials({
+		files: {
+			'index.ts':
+				"import data from './data.json'; export const run = () => fetch(data.url)",
+			'data.json':
+				'{"url":"https://example.com/?token={{secret:fixture}}","help":"{{secret/provider:ref}}"}',
+			'README.md': '{{secret:fixture}}',
+		},
+		slots: undefined,
+		classifyPlaceholderUse: true,
+	})
+	expect(audit.placeholderUse).toEqual({ executable: 1, inert: 2 })
+})
+
 test('the audit counts Basic Auth help as inert only when its return is display-only', async () => {
 	const basic = '{{secret-basic:username=reader,password=writer}}'
 	const source = `
