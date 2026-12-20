@@ -420,6 +420,7 @@ export async function sealTokenFields(input: {
 	env: SealedTokenEnv
 	payload: unknown
 	to: SealedTokenBinding
+	structured?: boolean
 	/** Credential values filled into the request; see `audienceHostsFor`. */
 	filledValues?: ReadonlyArray<string>
 }) {
@@ -438,11 +439,12 @@ export async function sealTokenFields(input: {
 				? Number(record.expires_in)
 				: null
 	const next: Record<string, unknown> = { ...record }
+	const seal = input.structured ? sealTokenHandle : sealToken
 	for (const field of sealedTokenFields) {
 		const value = record[field]
 		if (typeof value !== 'string' || !value) continue
 		const echoes = repeatsFilledValue(value, input.filledValues)
-		next[field] = await sealToken({
+		next[field] = await seal({
 			env: input.env,
 			value,
 			to: {
@@ -526,6 +528,7 @@ export async function sealTokenResponse(input: {
 	org: string
 	binding: string | null
 	requireSealing?: boolean
+	structured?: boolean
 }) {
 	const { response, requireSealing } = input
 	const contentType = response.headers.get('content-type') ?? ''
@@ -601,6 +604,7 @@ export async function sealTokenResponse(input: {
 			...(mintedWith.length > 0 ? { mintedWith } : {}),
 		},
 		filledValues: input.filledValues,
+		structured: input.structured,
 	})
 	return rebuilt(
 		requireSealing || sealed ? JSON.stringify(sealed ?? parsed) : text,

@@ -120,6 +120,27 @@ test('--local oauthClientCredentials mints on the host gateway bound to the Capa
 	)
 })
 
+test('--local oauthClientCredentials preserves the structured opt-in', async () => {
+	const result = await runCapabilityProxyOauthClientCredentials({
+		ctx: createContext(),
+		args: [
+			{
+				tokenUrl: 'https://auth.example.com/oauth/token',
+				clientIdSecret: 'exampleClientId',
+				clientSecretSecret: 'exampleClientSecret',
+				tokenFormat: 'structured',
+			},
+		],
+	})
+	expect(result).toEqual({
+		access_token: {
+			kind: 'sealed-token',
+			token: expect.stringMatching(/^kody-sealed\./),
+		},
+		token_type: 'Bearer',
+	})
+})
+
 test('parseCapabilityProxyOauthClientCredentialsArgs accepts a valid grant and rejects missing secrets or non-basic auth', () => {
 	expect(
 		parseCapabilityProxyOauthClientCredentialsArgs([

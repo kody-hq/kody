@@ -488,9 +488,10 @@ const { jwt_handle } = await kody.secretJwtSign({
 	private_key_secret_name: 'example-signing-key',
 	claims: { iss: 'example-client', aud: 'https://auth.example.com/token' },
 })
-await fetch('https://auth.example.com/token', {
+const grantResponse = await fetch('https://auth.example.com/token', {
 	method: 'POST',
 	headers: {
+		'x-kody-oauth-grant': 'structured',
 		'x-kody-credential-client': JSON.stringify({
 			handle: jwt_handle,
 			placement: { kind: 'form', field: 'assertion' },
@@ -500,6 +501,13 @@ await fetch('https://auth.example.com/token', {
 		grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
 	}),
 })
+if (
+	!grantResponse.ok ||
+	grantResponse.headers.get('x-kody-oauth-grant') !== 'structured'
+) {
+	throw new Error('Token exchange did not return a sealed grant.')
+}
+const { access_token } = await grantResponse.json()
 ```
 
 For an Authorization header, use `placement: { kind: 'bearer' }`. Kody replaces
@@ -508,6 +516,15 @@ and does not follow redirects. Use an uncompressed URL-encoded form of up to 64
 KiB. The handle is for the Kody gateway only. Use HTTPS and a destination
 allowed by the JWT's seal. Existing callers can continue to use the legacy `jwt`
 field.
+
+For a credential-bearing token exchange, set `x-kody-oauth-grant: structured`
+and check that the response echoes that header before consuming it. The gateway
+replaces non-empty `access_token`, `refresh_token`, and `id_token` fields with
+opaque handles. Pass one back to scoped fetch in the same
+`x-kody-credential-client` envelope. When using the `oauthClientCredentials`
+runtime helper, pass `tokenFormat: 'structured'`; the helper checks the gateway
+acknowledgment for you. Existing callers without the opt-in still receive the
+sealed strings.
 
 For APIs that want a signed JWT, an HMAC, or an RSA-signed HTTP request. Code
 gets the signature, never the key. Declare `kind: "signing"` for JWT key

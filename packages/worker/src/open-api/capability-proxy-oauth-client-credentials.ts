@@ -65,6 +65,16 @@ export function parseCapabilityProxyOauthClientCredentialsArgs(
 			`Unsupported OAuth client_credentials authStyle "${String(authStyle)}".`,
 		)
 	}
+	const tokenFormat = record.tokenFormat
+	if (
+		tokenFormat !== undefined &&
+		tokenFormat !== 'legacy' &&
+		tokenFormat !== 'structured'
+	) {
+		throw invalidRequest(
+			'OAuth client_credentials tokenFormat must be "legacy" or "structured".',
+		)
+	}
 	const scope =
 		typeof record.scope === 'string' || record.scope == null
 			? (record.scope as OAuthClientCredentialsInput['scope'])
@@ -100,6 +110,7 @@ export function parseCapabilityProxyOauthClientCredentialsArgs(
 		clientIdSecret,
 		clientSecretSecret,
 		...(authStyle === 'basic' ? { authStyle: 'basic' as const } : {}),
+		...(tokenFormat !== undefined ? { tokenFormat } : {}),
 		...(scope !== undefined ? { scope } : {}),
 		...(body ? { body } : {}),
 		...(headers ? { headers } : {}),

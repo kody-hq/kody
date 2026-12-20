@@ -35,7 +35,9 @@ import { credentialClientHeaderName } from '#worker/credentials/credential-clien
 import { sealTokenResponse } from '#worker/credentials/sealed-token.ts'
 import {
 	oauthGrantHeaderName,
+	oauthGrantResponseMode,
 	oauthGrantSealingUnavailable,
+	oauthGrantStructuredMode,
 } from '#mcp/oauth-grant-response.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { withPathSegmentEncodingWarning } from '#worker/secrets/path-segment-encoding-warning.ts'
@@ -360,7 +362,7 @@ async function fetchThroughGateway(
 	let streamingResponse = false
 	let meteredEntityId = readMeteredRequestHostname(resolved.request.url, null)
 	input = resolved
-	const oauthGrant = input.request.headers.get(oauthGrantHeaderName) === '1'
+	const oauthGrant = oauthGrantResponseMode(input.request.headers)
 	if (oauthGrant) {
 		const headers = new Headers(input.request.headers)
 		headers.delete(oauthGrantHeaderName)
@@ -609,7 +611,8 @@ async function fetchThroughGateway(
 					filledValues: substitutedValues,
 					org: input.props.userId,
 					binding: input.props.credentialClientBinding ?? null,
-					requireSealing: oauthGrant,
+					requireSealing: oauthGrant !== null,
+					structured: oauthGrant === oauthGrantStructuredMode,
 				})
 			}
 		} catch (error) {
@@ -626,7 +629,7 @@ async function fetchThroughGateway(
 		)
 		if (oauthGrant) {
 			const headers = new Headers(redacted.headers)
-			headers.set(oauthGrantHeaderName, '1')
+			headers.set(oauthGrantHeaderName, oauthGrant)
 			redacted = withResponseHeaders(redacted, headers)
 		}
 		const legacyWarningHeader = 'x-kody-legacy-credential-warning'

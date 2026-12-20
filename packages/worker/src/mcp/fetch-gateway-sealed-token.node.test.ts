@@ -5,7 +5,10 @@ import {
 	createExecuteHelperPrelude,
 	type oauthClientCredentials,
 } from '#mcp/execute-modules/kody-runtime-utils.ts'
-import { oauthGrantHeaderName } from '#mcp/oauth-grant-response.ts'
+import {
+	oauthGrantHeaderName,
+	oauthGrantStructuredMode,
+} from '#mcp/oauth-grant-response.ts'
 import { createGatewayResponseUnwrapSource } from '#mcp/sandbox-rpc-outcome.ts'
 import { buildSecretPlaceholder } from '#worker/secrets/placeholders.ts'
 import { credentialClientHeaderName } from '#worker/credentials/credential-client-header.ts'
@@ -104,6 +107,7 @@ function sandboxGrant(input: {
 	gatewayEnv?: Env
 	tokenUrl?: string
 	boundPackageId?: string
+	tokenFormat?: 'structured'
 }) {
 	if (input.boundPackageId)
 		mockPackageNeeds(
@@ -136,6 +140,7 @@ function sandboxGrant(input: {
 		tokenUrl: input.tokenUrl ?? 'https://auth.example.com/token',
 		clientIdSecret: 'clientId',
 		clientSecretSecret: 'clientSecret',
+		tokenFormat: input.tokenFormat,
 	}).finally(() => vi.unstubAllGlobals())
 }
 
@@ -329,6 +334,53 @@ function structuredHandle() {
 	})
 }
 
+test('structured OAuth helper tokens can be sent through the explicit bearer gateway path', async () => {
+	const upstream = vi.fn<typeof fetch>(async (resource) => {
+		expect(new Request(resource).headers.has(oauthGrantHeaderName)).toBe(false)
+		return new Response(
+			JSON.stringify({
+				access_token: 'fixture-access',
+				refresh_token: 'fixture-refresh',
+				id_token: 'fixture-id',
+				token_type: 'Bearer',
+			}),
+			{ headers: { 'content-type': 'text/plain' } },
+		)
+	})
+	const grant = await sandboxGrant({ upstream, tokenFormat: 'structured' })
+	expect(upstream).toHaveBeenCalledTimes(1)
+	const handle = {
+		kind: 'sealed-token',
+		token: expect.stringMatching(/^kody-sealed\./),
+	}
+	expect(grant).toEqual({
+		access_token: handle,
+		refresh_token: handle,
+		id_token: handle,
+		token_type: 'Bearer',
+	})
+	expect(JSON.stringify(grant)).not.toMatch(/fixture-(access|refresh|id)/)
+	const response = await executeGatewayFetch({
+		env,
+		props: { ...props, credentialClientBinding: 'run-a' },
+		request: new Request('https://auth.example.com/resource', {
+			headers: {
+				[credentialClientHeaderName]: JSON.stringify({
+					handle: grant.access_token,
+					placement: { kind: 'bearer' },
+				}),
+			},
+		}),
+		globalFetch: async (resource) => {
+			const request = new Request(resource)
+			expect(request.headers.has(credentialClientHeaderName)).toBe(false)
+			expect(request.headers.get('authorization')).toBe('Bearer fixture-access')
+			return new Response(null, { status: 204 })
+		},
+	})
+	expect(response.status).toBe(204)
+})
+
 test('structured handles fill a bearer header without scanning or replaying a redirect', async () => {
 	const handle = await structuredHandle()
 	const literal = buildSecretPlaceholder({
@@ -454,6 +506,42 @@ test.each([
 	},
 )
 
+test('a direct token exchange opts into structured output with the gateway marker', async () => {
+	const handle = await structuredHandle()
+	const response = await executeGatewayFetch({
+		env,
+		props: structuredProps,
+		request: new Request('https://auth.example.com/token', {
+			method: 'POST',
+			body: new URLSearchParams({ grant_type: 'example' }),
+			headers: {
+				[oauthGrantHeaderName]: oauthGrantStructuredMode,
+				[credentialClientHeaderName]: JSON.stringify({
+					handle,
+					placement: { kind: 'form', field: 'assertion' },
+				}),
+			},
+		}),
+		globalFetch: async (resource) => {
+			const outbound = new Request(resource)
+			expect(outbound.headers.has(oauthGrantHeaderName)).toBe(false)
+			expect(new URLSearchParams(await outbound.text()).get('assertion')).toBe(
+				structuredToken,
+			)
+			return new Response('{"access_token":"fixture-exchanged-token"}')
+		},
+	})
+	expect(response.headers.get(oauthGrantHeaderName)).toBe(
+		oauthGrantStructuredMode,
+	)
+	expect(await response.json()).toEqual({
+		access_token: {
+			kind: 'sealed-token',
+			token: expect.stringMatching(/^kody-sealed\./),
+		},
+	})
+})
+
 test('structured handles refuse plain HTTP, another host, or another run before egress', async () => {
 	const handle = await structuredHandle()
 	const globalFetch = vi.fn<typeof fetch>()
@@ -483,6 +571,37 @@ test('structured handles refuse plain HTTP, another host, or another run before 
 	await expect(send('https://auth.example.com/', 'run:other')).rejects.toThrow(
 		/belongs to another run/,
 	)
+	expect(globalFetch).not.toHaveBeenCalled()
+})
+
+test('a token that cannot be placed in a Bearer header is refused without exposing it', async () => {
+	const value = 'fixture-invalid-token\r\n'
+	const handle = await sealTokenHandle({
+		env,
+		value,
+		to: {
+			org: structuredProps.userId,
+			binding: structuredProps.credentialClientBinding,
+			domains: ['example.com'],
+			source: 'token-response',
+		},
+	})
+	const globalFetch = vi.fn<typeof fetch>()
+	const error = await executeGatewayFetch({
+		env,
+		props: structuredProps,
+		globalFetch,
+		request: new Request('https://auth.example.com/', {
+			headers: {
+				[credentialClientHeaderName]: JSON.stringify({
+					handle,
+					placement: { kind: 'bearer' },
+				}),
+			},
+		}),
+	}).catch((error: unknown) => error)
+	expect(String(error)).toMatch(/not valid for Bearer authorization/)
+	expect(String(error)).not.toContain('fixture-invalid-token')
 	expect(globalFetch).not.toHaveBeenCalled()
 })
 
