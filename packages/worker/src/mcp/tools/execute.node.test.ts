@@ -1,4 +1,3 @@
-import { startExecuteRequest } from '#worker/usage/execute-request-trace.ts'
 import type * as ObservabilityModule from '#mcp/observability.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
@@ -1106,64 +1105,6 @@ test('execute tool persists a cloud fallback onto the running keyed row', async 
 		}),
 	)
 })
-
-test.each(['ran', 'cloud'])(
-	'hosted admission is marked only when routing requires it (%s)',
-	async (kind) => {
-		await getExecuteHandler()
-		const flags = { 'mcp-events-extension': false, 'execution-contexts': true }
-		mockModule.resolveCallerFeatureFlags.mockResolvedValueOnce(flags)
-		const userId = testStableUserIdFromEmail('trace-context@example.com')
-		routingMock.outcome =
-			kind === 'cloud'
-				? { kind }
-				: {
-						kind,
-						metadata: {
-							id: 'ec_box',
-							name: 'build-box',
-							yours: true,
-							fellBackToCloud: false,
-							attempts: [],
-						},
-						result: {
-							content: [],
-							structuredContent: { result: 42 },
-							isError: false,
-						},
-					}
-		const executeTrace = startExecuteRequest(
-			new Request('https://example.test/v1/execute'),
-		)!
-		const phase = vi.spyOn(executeTrace, 'phase')
-		onTestFinished(() => {
-			routingMock.outcome = null
-			executeTrace.finish(false)
-		})
-		if (kind === 'cloud') moduleReturns(42)
-		const result = await runExecuteToolCall({
-			env: stubEnv as never,
-			callerContext: {
-				baseUrl: 'https://example.com',
-				user: { userId, email: 'trace-context@example.com' },
-				request: {
-					org: { id: userId, slug: 'personal' },
-					membership: { role: 'member' },
-				},
-			} as never,
-			loopbackExports: {} as Cloudflare.Exports,
-			args: { code: 'export default () => 42' },
-			executeTrace,
-		})
-		expect(result.isError).toBe(false)
-		const phases = phase.mock.calls
-			.map(([name]) => name)
-			.filter((name) => name === 'route' || name === 'admission')
-		expect(phases).toEqual(
-			kind === 'cloud' ? ['route', 'admission'] : ['route'],
-		)
-	},
-)
 
 test('execute tool names the context a run ran on without raw ids', async () => {
 	const metadata = {

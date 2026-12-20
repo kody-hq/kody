@@ -622,6 +622,7 @@ test('overlapping handlers keep separate sizes and a follow response freezes the
 		first.dispatch(1300, 100)
 		first.reply('follow', undefined)
 		first.phase('result')
+		first.recorded('success')
 		first.limit(500, 150)
 		first.limited(150, false)
 		first.serialize()
@@ -647,6 +648,7 @@ test('overlapping handlers keep separate sizes and a follow response freezes the
 		executeResponseMs: expect.any(Number),
 		executeSerializeMs: expect.any(Number),
 	})
+	expect(first).not.toHaveProperty('executeRecorded')
 	expect(first).not.toHaveProperty('executeLimitBytes')
 	expect(first).not.toHaveProperty('executeResultBytes')
 	expect(second).toMatchObject({
@@ -731,6 +733,7 @@ test('dispatch retries preserve the first sizes and leave room for output checkp
 		execute.dispatch(150, 20)
 		for (let i = 0; i < 3; i++) execute.dispatch(170, 40)
 		execute.phase('result')
+		execute.recorded('success')
 		execute.phase('format')
 		execute.limit(100, 150)
 		execute.limited(250, true)
@@ -757,6 +760,7 @@ test('dispatch retries preserve the first sizes and leave room for output checkp
 	const [interruption, done] = consoleInfo.mock.calls.map(([row]) => row)
 	expect(interruption).toMatchObject({
 		executePhase: 'limit',
+		executeRecorded: 'success',
 		executeLimitBytes: 100,
 		executeStringChars: 150,
 	})

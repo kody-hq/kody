@@ -67,6 +67,13 @@ export function startExecuteRequest(request: Request) {
 			progress.executeRunMs = elapsed()
 			publish()
 		},
+		recorded(status: NonNullable<ExecuteProgress['executeRecorded']>) {
+			// Attach the confirmed write to the next checkpoint without consuming
+			// another slot. A detached run cannot update a follow response.
+			if (finished || progress.executeReply) return
+			progress.executeRecorded = status
+			progress.executeRecordedMs = elapsed()
+		},
 		dispatch(moduleChars: number, paramsChars: number) {
 			// Retries share the first dispatch checkpoint and leave room for the reply.
 			if (
@@ -86,10 +93,12 @@ export function startExecuteRequest(request: Request) {
 			progress.executeStringChars = bounded(stringChars)
 			phase('limit')
 		},
-		limited(bytes: number, truncated: boolean) {
+		limited(bytes: number, truncated: boolean, contentLimitBytes?: number) {
 			if (finished || progress.executeReply) return
 			progress.executeResultBytes = bounded(bytes)
 			progress.executeTruncated = truncated
+			if (contentLimitBytes !== undefined)
+				progress.executeContentLimitBytes = bounded(contentLimitBytes)
 			phase('limited')
 		},
 		reply(kind: NonNullable<ExecuteProgress['executeReply']>, bytes: unknown) {

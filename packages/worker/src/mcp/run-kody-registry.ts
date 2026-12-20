@@ -1601,7 +1601,7 @@ export async function runBundledModuleWithRegistry(
 				),
 			}
 		}
-		await finishRunRecord({
+		const wrote = await finishRunRecord({
 			env,
 			handle: runRecordHandle,
 			status: input.status,
@@ -1613,6 +1613,9 @@ export async function runBundledModuleWithRegistry(
 				options?.taskModule && 'prepared' in options.taskModule,
 			),
 		})
+		if (wrote && runRecordHandle?.persistence === 'eager') {
+			options?.executeTrace?.recorded(input.status)
+		}
 		runRecordFinished = true
 	}
 	/**

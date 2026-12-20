@@ -1804,6 +1804,11 @@ async function runExecuteToolCallUnobserved(input: {
 					defaultMcpContentLimitBytes,
 				)
 				if (!contentLimited.ok) {
+					input.executeTrace?.limited(
+						contentLimited.returnedBytes,
+						true,
+						defaultMcpContentLimitBytes,
+					)
 					return {
 						content: prependToolMetadataContent(resolvedConversationId, [
 							{
@@ -1842,6 +1847,7 @@ async function runExecuteToolCallUnobserved(input: {
 				input.executeTrace?.limited(
 					returnedBytes,
 					contentLimited.truncated || !!companionLimited?.truncated,
+					defaultMcpContentLimitBytes,
 				)
 				const isError = passthrough?.isError ?? false
 				const truncationNote =

@@ -79,6 +79,8 @@ test('the hosted run records bounded dispatch sizes and a keyed replay skips dis
 	expect(await call()).toMatchObject({
 		executeProgress: {
 			executeRun: 'claimed',
+			executeRecorded: 'success',
+			executeRecordedMs: expect.any(Number),
 			executeReply: 'result',
 			executePhase: 'limited',
 			executeLimitBytes: 102_400,
@@ -100,4 +102,5 @@ test('the hosted run records bounded dispatch sizes and a keyed replay skips dis
 	expect(second).not.toHaveProperty('executeProgress.executeDispatchMs')
 	expect(second).not.toHaveProperty('executeProgress.executeLimitBytes')
 	expect(second).not.toHaveProperty('executeProgress.executeResultBytes')
+	expect(second).not.toHaveProperty('executeProgress.executeRecorded')
 })

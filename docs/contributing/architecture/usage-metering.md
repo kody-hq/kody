@@ -768,26 +768,32 @@ resolution. Other traffic can still share an isolate.
     slots.
 11. `executeRun` and `executeRunMs` distinguish a new local handle (`handle`), a
     successful keyed claim (`claimed`) and reuse (`existing`). A local handle
-    can precede persistence. `executeDispatchMs` marks the first call into the
-    hosted sandbox, before code is known to have run. Routed execution contexts
-    and replays can skip that step. `executeReply` records the tool result
-    category, including a follow response while work continues.
-    `executeSerializeMs` marks normal JSON preparation and `executeResponseMs`
-    includes HTTP error responses. Consult the run log for terminal state. A
-    missing checkpoint never makes replaying a mutation safe.
+    can precede persistence. For an eager hosted run, `executeRecorded` and
+    `executeRecordedMs` surface a confirmed terminal run-log write and its
+    offset on the next checkpoint. Detached work can finish after the HTTP trace
+    ends. `executeDispatchMs` marks the first call into the hosted sandbox,
+    before code is known to have run. Routed execution contexts and replays can
+    skip that step. `executeReply` records the tool result category, including a
+    follow response while work continues. `executeSerializeMs` marks normal JSON
+    preparation and `executeResponseMs` includes HTTP error responses. Consult
+    the run log for terminal state. A missing checkpoint never makes replaying a
+    mutation safe.
 12. `requestBytes` measures a fully read body before decoding. `sourceChars`
     measures the submitted code. Dispatch reuses `moduleChars` and `paramsChars`
     from Dynamic Worker accounting (text modules including the harness, and
     canonical parameters, in UTF-16 code units) at first dispatch.
 13. On hosted success, `limit` starts output preparation after the tool event.
-    `executeLimitBytes` is the response budget and `executeStringChars` the
+    `executeLimitBytes` is the JSON result budget and `executeStringChars` the
     UTF-16 length for a string result. `limited` records `executeTruncated` and
     the limiter's `executeResultBytes` before building the final envelope. The
     latter uses the same count as the tool, including the original size of a
-    truncated value. A fresh reply from another execution context can supply
-    this count without hosted limiting. These sizes exclude HTTP framing and do
-    not measure heap use or delivery. A maximum of 24 progress updates and one
-    exit checkpoint are published per handler.
+    truncated value. MCP blocks have a separate `executeContentLimitBytes`
+    budget. The reported size combines block and companion JSON bytes, so the
+    sum can exceed the JSON budget without truncation. Rejected oversized blocks
+    report their measured bytes and an error reply. A fresh reply from another
+    execution context can supply this count without hosted limiting. These sizes
+    exclude HTTP framing and do not measure heap use or delivery. A maximum of
+    24 progress updates and one exit checkpoint are published per handler.
 
 Use stable workload and outcome categories for aggregate charts. Keep request
 and isolate labels in short-lived operational logs. Never attach names, paths,
