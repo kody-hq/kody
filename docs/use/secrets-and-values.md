@@ -90,15 +90,19 @@ serialized headers, URL, and body for placeholders, including tokens assembled
 by concatenation. An unknown name in a header or URL throws an error such as
 `Secret "foo" was not found.` Over HTTPS, body references without a matching
 credential are sent as written. Where declarations are enforced, undeclared body
-references are also sent as written. An unclosed body reference is refused if it
-exceeds the 4096-byte streaming inspection window or remains unfinished at the
-end of the body. Over plain HTTP, the gateway refuses references in scanned URLs
-and headers, and body references it would otherwise try to resolve: literal
-references and percent-encoded references in URL-encoded forms. JSON-escaped
-body references and percent-encoded references outside URL-encoded forms are
-forwarded as written without resolving a credential. A saved secret fills only
-where its placement allows; other placements are refused. New secrets allow only
-headers by default.
+references are also sent as written. The streaming scanner can refuse a
+reference with a literal or percent-encoded opener if it exceeds the 4096-byte
+inspection window or is still unclosed at the end of the body. JSON-escaped
+openers do not trigger those checks. JSON-escaped closing braces do not close a
+literal opener for these checks, so mixed encodings can still be refused.
+
+Over plain HTTP, the gateway refuses references in scanned URLs and headers, and
+body references it would otherwise try to resolve: literal references and
+percent-encoded references in URL-encoded forms. Subject to the streaming checks
+above, JSON-escaped body references and percent-encoded references outside
+URL-encoded forms are forwarded as written without resolving a credential. A
+saved secret fills only where its placement allows; other placements are
+refused. New secrets allow only headers by default.
 
 - Write `<name>` for inert documentation.
 - When sending user-authored text in the URL or body, set
