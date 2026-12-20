@@ -588,6 +588,8 @@ export async function verifyStagedPackageTransferCommit(input: {
 	await confirmRemoteRefAtCommit({ ...access, ...input, delaysMs: [] })
 }
 
+export class PackageTransferGitPreconditionError extends Error {}
+
 export async function stagePackageTransferCommit(input: {
 	env: Env
 	repoId: string
@@ -604,16 +606,22 @@ export async function stagePackageTransferCommit(input: {
 	}) => Promise<void>
 }): Promise<{ ref: string; commit: string; branch: string }> {
 	if (!/^[0-9a-f]{64}$/u.test(input.contentHash)) {
-		throw new Error('The staged transfer must have a SHA-256 content hash.')
+		throw new PackageTransferGitPreconditionError(
+			'The staged transfer must have a SHA-256 content hash.',
+		)
 	}
 	if (
 		input.credentialNeedsDigest !== undefined &&
 		!/^[0-9a-f]{64}$/u.test(input.credentialNeedsDigest)
 	)
-		throw new Error('The staged credential needs must have a SHA-256 digest.')
+		throw new PackageTransferGitPreconditionError(
+			'The staged credential needs must have a SHA-256 digest.',
+		)
 	const access = await ensureWriteAccess(input)
 	if (isSnapshotOnlyArtifactsRemote(input.env, access.remote)) {
-		throw new Error('Staging a transfer requires an Artifacts Git remote.')
+		throw new PackageTransferGitPreconditionError(
+			'Staging a transfer requires an Artifacts Git remote.',
+		)
 	}
 	const mainRef = `refs/heads/${access.defaultBranch}`
 	const refs = await listArtifactServerRefs({
@@ -622,7 +630,7 @@ export async function stagePackageTransferCommit(input: {
 		prefix: mainRef,
 	})
 	if (refs.find((ref) => ref.ref === mainRef)?.oid !== input.publishedCommit) {
-		throw new Error(
+		throw new PackageTransferGitPreconditionError(
 			'Publish or reconcile the source branch before staging a transfer.',
 		)
 	}

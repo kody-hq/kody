@@ -58,7 +58,10 @@ import {
 import { runPackageCheckArtifactBuild } from '#worker/repo/package-check-artifact-build.ts'
 import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 import { listPublishedBundleArtifactsBySourceId } from '#worker/repo/published-bundle-artifacts-repo.ts'
-import { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
+import {
+	PackageTransferGitPreconditionError,
+	stagePackageTransferCommit,
+} from '#worker/repo/published-source-sync.ts'
 import type { VerifiedDependencyRewrite } from './dependency-rewrites.ts'
 import type { TransferStagingFailure } from './approval-disposition.ts'
 import {
@@ -844,7 +847,17 @@ async function stageRelease(
 						)
 						.run()
 				},
+			}).catch((error: unknown): TransferStageFailure => {
+				if (error instanceof PackageTransferGitPreconditionError)
+					return { failure: 'staged_git_ref_unavailable' }
+				if (error instanceof UnresolvedStagedCredentialDependencyError)
+					return {
+						failure: 'staged_credential_needs_unavailable',
+						message: error.message,
+					}
+				throw error
 			})
+			if ('failure' in git) return git
 			return {
 				stage: {
 					packageId: input.packageId,
@@ -879,10 +892,7 @@ async function stageRelease(
 				? (summarizeInvocationError(error) ?? 'The artifact builder failed.')
 				: error,
 		)
-		if (
-			error instanceof StagedTransferCredentialNeedsUnavailable ||
-			error instanceof UnresolvedStagedCredentialDependencyError
-		)
+		if (error instanceof StagedTransferCredentialNeedsUnavailable)
 			return {
 				failure: 'staged_credential_needs_unavailable',
 				message: error.message,
