@@ -17,7 +17,13 @@ import {
 	workflowCredentialUsePageSize,
 } from './credential-use.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
-import { dst, pkgA, seed, src } from '#worker/test-support/org-transfer.ts'
+import { dst, now, pkgA, seed, src } from '#worker/test-support/org-transfer.ts'
+import {
+	listArtifactServerRefs,
+	resolveArtifactSourceRepo,
+} from '#worker/repo/artifacts.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { reviewFilesInventory } from '#worker/org-transfer/files-inventory.ts'
 import { runScheduledLane } from '#worker/scheduled/scheduled-lanes.ts'
 import { sweepOrgTransferStaging } from '#worker/org-transfer/staging-janitor.ts'
@@ -76,6 +82,14 @@ vi.mock(
 		reconcileStagedPackageTransferBranch: async () => 'fast_forwarded' as const,
 	}),
 )
+vi.mock(import('#worker/repo/artifacts.ts'), async (importOriginal) => {
+	const original = await importOriginal()
+	return {
+		...original,
+		listArtifactServerRefs: vi.fn(original.listArtifactServerRefs),
+		resolveArtifactSourceRepo: vi.fn(original.resolveArtifactSourceRepo),
+	}
+})
 const { listJobsForUser } = vi.hoisted(() => ({
 	listJobsForUser: vi.fn<() => Promise<Array<unknown>>>(async () => []),
 }))
@@ -265,6 +279,140 @@ test('oversized checkpoint results replay from a bounded reference and determini
 		refused: expect.stringContaining('No fingerprint'),
 	})
 })
+
+test.each(['branch mismatch', 'snapshot-only remote', 'transient Git error'])(
+	'workflow dry run handles a release checkpoint with %s',
+	async (scenario) => {
+		const { db, sqlite } = await seed()
+		const { kv } = createMemoryKvNamespace()
+		const event = dryRunEvent()
+		event.payload.fromOrgId = src
+		event.payload.toOrgId = dst
+		event.payload.packageIds = [pkgA]
+		for (const org of [src, dst]) {
+			sqlite
+				.prepare(
+					"INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)",
+				)
+				.run(org, event.payload.actor.userId, now)
+		}
+		sqlite
+			.prepare('UPDATE saved_packages SET is_internet_visible = 1 WHERE id = ?')
+			.run(pkgA)
+		const sourceId = 'src-alpha'
+		sqlite
+			.prepare(
+				"UPDATE entity_sources SET manifest_path = 'package.json' WHERE id = ?",
+			)
+			.run(sourceId)
+		const env = {
+			APP_DB: db,
+			BUNDLE_ARTIFACTS_KV: kv,
+			CLOUDFLARE_API_BASE_URL: 'http://localhost:8790',
+			REPO_SESSION: {},
+			STORAGE_RUNNER: {
+				idFromName: (name: string) => name,
+				get: () => ({ isEmptyForTransfer: async () => true }),
+			},
+		} as Env
+		await writePublishedSourceSnapshot({
+			env,
+			source: (await getEntitySourceById(db, sourceId))!,
+			files: {
+				'package.json': JSON.stringify({
+					name: '@bradhave/alpha',
+					kody: { id: 'alpha', description: 'Fixture package' },
+				}),
+			},
+		})
+		vi.mocked(resolveArtifactSourceRepo).mockResolvedValue({
+			info: async () => ({
+				remote:
+					scenario === 'snapshot-only remote'
+						? 'http://localhost:8790/repo.git'
+						: 'https://artifacts.example.test/repo.git',
+				defaultBranch: 'main',
+			}),
+			createToken: async () => ({ plaintext: 'fixture' }),
+		} as Awaited<ReturnType<typeof resolveArtifactSourceRepo>>)
+		const gitError = new Error('Git service temporarily unavailable')
+		const refs = vi.mocked(listArtifactServerRefs)
+		refs.mockClear()
+		if (scenario === 'branch mismatch')
+			refs.mockResolvedValueOnce([
+				{ ref: 'refs/heads/main', oid: 'other-commit' },
+			])
+		if (scenario === 'transient Git error') refs.mockRejectedValue(gitError)
+		const releaseErrors: Array<unknown> = []
+		const releaseResults: Array<unknown> = []
+		const step = {
+			do: async (
+				name: string,
+				config: { retries?: { limit: number } },
+				work: () => Promise<unknown>,
+			) => {
+				if (!name.endsWith('-release')) return await work()
+				for (let retries = 0; ; retries++) {
+					try {
+						const value = await work()
+						releaseResults.push(value)
+						return value
+					} catch (error) {
+						releaseErrors.push(error)
+						if (retries >= (config.retries?.limit ?? 0)) throw error
+					}
+				}
+			},
+		} as WorkflowStep
+		const realRun = await vi.importActual<{
+			runPackageTransfer: typeof runPackageTransfer
+		}>('./run.ts')
+		vi.mocked(runPackageTransfer).mockImplementationOnce(
+			realRun.runPackageTransfer,
+		)
+		try {
+			const result = await new OrgTransferApplyWorkflow(
+				{} as ExecutionContext,
+				env,
+			).run(event, step)
+			if (scenario === 'transient Git error') {
+				expect(result).toMatchObject({ outcome: 'refused', plan: null })
+				expect(releaseErrors).toEqual([gitError, gitError, gitError])
+				expect(releaseResults).toEqual([])
+				return
+			}
+			const failure = 'staged_git_ref_unavailable'
+			expect(releaseErrors).toEqual([])
+			expect(releaseResults).toEqual([
+				{ completed: JSON.stringify({ failure }) },
+			])
+			expect(refs).toHaveBeenCalledTimes(scenario === 'branch mismatch' ? 1 : 0)
+			expect(result).toMatchObject({
+				plan: {
+					summary: {
+						package_releases: [
+							{
+								id: pkgA,
+								staging: { failure },
+								approvals: expect.arrayContaining([
+									expect.objectContaining({
+										kind: 'internet_visibility',
+										action: 'reset',
+										reason: 'release_cannot_be_staged',
+										staging_failure: failure,
+									}),
+								]),
+							},
+						],
+					},
+				},
+			})
+		} finally {
+			refs.mockReset()
+			vi.mocked(resolveArtifactSourceRepo).mockReset()
+		}
+	},
+)
 
 test('workflow deadline refusal preserves staged package and current wave progress without a fingerprint', async () => {
 	vi.mocked(runPackageTransfer).mockImplementationOnce(

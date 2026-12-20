@@ -33,7 +33,7 @@ import {
 } from '#worker/test-support/org-transfer.ts'
 import {
 	prepareTransferReleaseCutover,
-	stageOrgTransferArtifacts,
+	type stageOrgTransferArtifacts,
 } from './release-cutover.ts'
 import {
 	applyStagedArtifacts,
@@ -84,12 +84,16 @@ vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
 		listServerIdsForTransfer: async () => (userId === src ? ['server-1'] : []),
 	}),
 }))
-vi.mock('#worker/repo/published-source-sync.ts', () => ({
-	verifyStagedPackageTransferCommit: git.verify,
-	reconcileStagedPackageTransferBranch: git.reconcile,
-	deleteStagedPackageTransferRef: git.delete,
-	stagePackageTransferCommit: git.stage,
-}))
+vi.mock(
+	import('#worker/repo/published-source-sync.ts'),
+	async (importOriginal) => ({
+		...(await importOriginal()),
+		verifyStagedPackageTransferCommit: git.verify,
+		reconcileStagedPackageTransferBranch: git.reconcile,
+		deleteStagedPackageTransferRef: git.delete,
+		stagePackageTransferCommit: git.stage,
+	}),
+)
 vi.mock(
 	'#worker/repo/isolated-artifact-rebuild.ts',
 	async (importOriginal) => ({
