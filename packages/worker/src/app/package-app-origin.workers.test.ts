@@ -1602,6 +1602,150 @@ test('anonymous package-app routing reuses a registered admission snapshot', asy
 	}
 })
 
+test('anonymous custom-hostname routing reuses an admission snapshot keyed by its bound package', async () => {
+	await seedPackageAppAccessFixture()
+	await applyAdmissionMigration()
+	const fixture = await seedAdmissionRefreshFixture()
+	const { db, orgSlug, publicApp, asset } = fixture
+	const commit = await publishAdmissionRefreshFixture(fixture)
+	const customHostname = 'bound-snapshot.customer-test.example'
+	await db
+		.prepare(
+			`INSERT INTO package_app_custom_hostnames (
+				id, hostname, binding_kind, package_id, hostname_status, ssl_status,
+				created_at, updated_at
+			) VALUES ('bound-snapshot-host', ?, 'app', ?, 'active', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		)
+		.bind(customHostname, publicApp.id)
+		.run()
+	const key = packageAppAdmissionSnapshotKey({
+		handle: orgSlug,
+		slug: publicApp.slug,
+		boundPackageId: publicApp.id,
+	})
+	expect(key).not.toBe(
+		packageAppAdmissionSnapshotKey({ handle: orgSlug, slug: publicApp.slug }),
+	)
+	const fetchAsset = async (bindings: Env) => {
+		const work: Array<Promise<unknown>> = []
+		const response = await handlePackageAppOriginRequest(
+			new Request(`https://${customHostname}${asset}`),
+			bindings,
+			{ waitUntil: (promise) => work.push(promise) },
+			{ useEdgeAdmission: true },
+		)
+		await Promise.all(work)
+		expect(response?.status).toBe(200)
+		await expect(response?.json()).resolves.toMatchObject({
+			publishedCommit: commit,
+		})
+	}
+	try {
+		await fetchAsset(env)
+		expect(await env.BUNDLE_ARTIFACTS_KV.get(key)).not.toBeNull()
+		expect(
+			await db
+				.prepare(
+					'SELECT package_id, invalidated FROM package_app_admission_cache_keys WHERE cache_key = ?',
+				)
+				.bind(key)
+				.first(),
+		).toEqual({ package_id: publicApp.id, invalidated: 0 })
+
+		// A burst on a cold isolate: the in-memory admission caches are empty,
+		// and the KV snapshot answers without the admission D1 read.
+		const counted = createCountingD1(db)
+		fixture.invalidate()
+		await fetchAsset({ ...env, APP_DB: counted.db })
+		expect(
+			counted.statements.filter((query) => query.includes('WITH owner AS')),
+		).toEqual([])
+
+		// Revoking the approval marks the bound key for purge like any other.
+		await db
+			.prepare('DELETE FROM package_capability_approvals WHERE package_id = ?')
+			.bind(publicApp.id)
+			.run()
+		expect(
+			await db
+				.prepare(
+					'SELECT invalidated FROM package_app_admission_cache_keys WHERE cache_key = ?',
+				)
+				.bind(key)
+				.first(),
+		).toEqual({ invalidated: 1 })
+	} finally {
+		await env.BUNDLE_ARTIFACTS_KV.delete(key)
+		await db
+			.prepare(
+				"DELETE FROM package_app_custom_hostnames WHERE id = 'bound-snapshot-host'",
+			)
+			.run()
+		fixture.invalidate()
+	}
+})
+
+test('a bound admission record is keyed apart from the slug record and reused', async () => {
+	const fixture = await seedAdmissionRefreshFixture()
+	const { db, orgId, orgSlug, publicApp } = fixture
+	await applyAdmissionMigration()
+	const { TEST_MIGRATIONS } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(
+		db,
+		TEST_MIGRATIONS.filter(
+			({ name }) =>
+				name.endsWith('-package-app-admission-record.sql') ||
+				name.endsWith('-package-app-credential-needs.sql'),
+		),
+	)
+	const request = {
+		db,
+		handle: orgSlug,
+		slug: publicApp.slug,
+		boundPackageId: publicApp.id,
+		preferAdmissionRecord: true,
+	}
+	const work: Array<Promise<unknown>> = []
+	expect(
+		await runWithDeferredWork(
+			(promise) => work.push(promise),
+			() => readPackageAppAdmission(request),
+		),
+	).toMatchObject({ approvedCommit: publicApp.approvedCommit })
+	await Promise.all(work)
+
+	const key = packageAppAdmissionRecordKey(
+		orgSlug,
+		publicApp.slug,
+		publicApp.id,
+	)
+	expect(key).not.toBe(packageAppAdmissionRecordKey(orgSlug, publicApp.slug))
+	expect(
+		await db
+			.prepare(
+				'SELECT host_org_id, package_id FROM package_app_admission_cache_keys WHERE cache_key = ? AND admission_json IS NOT NULL',
+			)
+			.bind(key)
+			.first(),
+	).toEqual({ host_org_id: orgId, package_id: publicApp.id })
+
+	const lookedUp: Array<unknown> = []
+	expect(
+		await readPackageAppAdmission({
+			...request,
+			db: interceptAdmission(db, (row) => {
+				lookedUp.push(row?.['cached_admission'])
+			}),
+		}),
+	).toMatchObject({
+		approvedCommit: publicApp.approvedCommit,
+		lookup: { savedPackage: { id: publicApp.id } },
+	})
+	expect(lookedUp).toEqual([expect.any(String)])
+})
+
 test('the primary admission record is owner scoped and falls back in one read after a revocation', async () => {
 	const fixture = await seedAdmissionRefreshFixture()
 	const { db, orgId, orgSlug, publicApp } = fixture

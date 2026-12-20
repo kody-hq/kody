@@ -4,13 +4,16 @@ export const packageAppAdmissionSnapshotMaxAgeMs = 60_000
 const snapshotFillDeadlineMs = 1_000
 const snapshotRepurgeDelayMs = 5_000
 
+/** A custom hostname pins its package, so its admission is keyed apart. */
 export function packageAppAdmissionSnapshotKey(input: {
 	handle: string
 	slug: string
+	boundPackageId?: string
 }) {
 	return `package-app-admission:v1:${JSON.stringify([
 		input.handle,
 		input.slug,
+		...(input.boundPackageId ? [input.boundPackageId] : []),
 	])}`
 }
 

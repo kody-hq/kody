@@ -217,12 +217,9 @@ async function readPackageAppAdmissionUncoalesced(
 				return load(false)
 			throw error
 		})
-	if (
-		input.preferAdmissionRecord &&
-		!input.boundPackageId &&
-		slug === input.slug
-	) {
-		const key = packageAppAdmissionRecordKey(handle, slug)
+	const boundPackageId = input.boundPackageId || undefined
+	if (input.preferAdmissionRecord && slug === input.slug) {
+		const key = packageAppAdmissionRecordKey(handle, slug, boundPackageId)
 		const readStartedAt = Date.now()
 		const record = { key }
 		const row = await read(true, { ...record, projectArtifacts: true })
@@ -304,11 +301,12 @@ async function readPackageAppAdmissionUncoalesced(
 		}
 		return withLiveArtifacts(admission, row)
 	}
-	if (!input.snapshotKv || input.boundPackageId || slug !== input.slug)
+	if (!input.snapshotKv || slug !== input.slug)
 		return mapAdmission(await load(false), input.slug)
 	const key = packageAppAdmissionSnapshotKey({
 		handle,
 		slug,
+		...(boundPackageId && { boundPackageId }),
 	})
 	const snapshot = await readPackageAppAdmissionSnapshot({
 		kv: input.snapshotKv,

@@ -2144,6 +2144,7 @@ async function handleCustomHostnameRequest(input: {
 	env: Env
 	url: URL
 	mapping: VerifiedAppCustomHostname
+	useEdgeAdmission?: boolean
 }) {
 	const { request, env, url, mapping } = input
 	// VCS / scanner probes on a bound custom host never reach the app. Refuse
@@ -2179,6 +2180,7 @@ async function handleCustomHostnameRequest(input: {
 			env,
 			packagePath,
 			boundPackageId: mapping.packageId,
+			useEdgeAdmission: input.useEdgeAdmission,
 		}),
 	})
 }
@@ -2420,6 +2422,7 @@ async function dispatchPackageAppOriginRequest(
 				env,
 				url,
 				mapping: customHostname,
+				useEdgeAdmission,
 			})
 		}
 	}
