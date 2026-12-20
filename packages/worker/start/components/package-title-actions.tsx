@@ -1,7 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Tooltip } from './tooltip.tsx'
 import { Button } from './button.tsx'
-/** @jsxRuntime automatic */
 import {
 	type ReactNode,
 	type ContextType,
@@ -26,7 +25,7 @@ import {
 	inlineSpinnerCss,
 	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors, mq, typography, spacing } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 
 const OTHER_ACCOUNT_FORK_TOOLTIP =
 	'This was built by another user. Verify it before using.'
@@ -85,7 +84,7 @@ export function renderPackageRepoActions(
 					data-testid="community-detail-source-ahead-badge"
 					aria-describedby="package-repo-publish-tooltip"
 					variant={publishIsPrimary ? 'primary' : 'secondary'}
-					css={packageActionCss}
+					{...css(packageActionCss)}
 				>
 					{renderIcon('arrow-up-right', { size: actionIconSize })}
 					<span>Publish changes</span>
@@ -103,7 +102,7 @@ export function renderPackageRepoActions(
 					data-testid="community-detail-listing-fork-ahead-badge"
 					aria-describedby="package-repo-fork-ahead-tooltip"
 					variant="secondary"
-					css={packageActionCss}
+					{...css(packageActionCss)}
 				>
 					{renderIcon('git-fork', { size: actionIconSize })}
 					<span>Fork ahead</span>
@@ -117,7 +116,7 @@ export function renderPackageRepoActions(
 				<PackageAppInstallControl
 					install={actions.packageAppInstall}
 					openHref={actions.packageAppHref}
-					css={packageActionCss}
+					{...css(packageActionCss)}
 				/>
 			) : null}
 			{actions.packageAppHref ? (
@@ -126,7 +125,7 @@ export function renderPackageRepoActions(
 					data-testid="open-package-app"
 					reloadDocument
 					variant="primary"
-					css={packageActionCss}
+					{...css(packageActionCss)}
 				>
 					{renderIcon('share', { size: actionIconSize })}
 					<span>Open app</span>
@@ -178,7 +177,7 @@ function FollowControl({ follow }: { follow: PackageRepoFollowAction }) {
 			}
 			aria-describedby="package-follow-tooltip"
 			variant="secondary"
-			css={packageActionCss}
+			{...css(packageActionCss)}
 		>
 			{renderIcon(following ? 'check' : 'eye', {
 				size: actionIconSize,
@@ -335,12 +334,16 @@ function InstallControl({
 			<span data-title-status-icon hidden={spinning}>
 				{renderIcon(input.icon, { size: actionIconSize })}
 			</span>
-			<span data-title-status-spinner hidden={!spinning} css={spinnerCss} />
+			<span data-title-status-spinner hidden={!spinning} {...spinnerProps} />
 			<span data-title-status-label>{label}</span>
 			<Tooltip id={statusTooltipId} {...edgeTooltipProps}>
 				{tooltip}
 			</Tooltip>
-			<span data-title-status-live aria-live="polite" css={visuallyHiddenCss}>
+			<span
+				data-title-status-live
+				aria-live="polite"
+				{...css(visuallyHiddenCss)}
+			>
 				{inProgress ? FORK_IN_PROGRESS_TOOLTIP : ''}
 			</span>
 		</>
@@ -351,7 +354,7 @@ function InstallControl({
 				href={input.loginHref}
 				{...shared}
 				variant="primary"
-				css={packageActionCss}
+				{...css(packageActionCss)}
 			>
 				{children}
 			</Button>
@@ -364,7 +367,7 @@ function InstallControl({
 				{...shared}
 				aria-haspopup={install.choosesForkTarget ? 'dialog' : undefined}
 				variant="primary"
-				css={packageActionCss}
+				{...css(packageActionCss)}
 				disabled={spinning}
 				onClick={install.onInstall}
 			>
@@ -461,7 +464,7 @@ function IconControl({
 			<Tooltip id={tooltipId} {...edgeTooltipProps}>
 				{feedback ?? input.tooltip}
 			</Tooltip>
-			<span role="status" css={visuallyHiddenCss}>
+			<span role="status" {...css(visuallyHiddenCss)}>
 				{feedback ?? ''}
 			</span>
 		</>
@@ -474,7 +477,7 @@ function IconControl({
 				href={input.href}
 				{...shared}
 				variant={variant}
-				css={packageActionCss}
+				{...css(packageActionCss)}
 				onClick={copy}
 			>
 				{children}
@@ -487,7 +490,7 @@ function IconControl({
 			type="button"
 			{...shared}
 			variant={variant}
-			css={packageActionCss}
+			{...css(packageActionCss)}
 			onClick={copy}
 		>
 			{children}
@@ -503,13 +506,11 @@ function IconControl({
  */
 const edgeTooltipProps = {
 	align: 'end',
-	css: {
-		[mq.mobile]: {
-			left: 0,
-			right: 'auto',
-			'&::after': { display: 'none' },
-		},
-	},
+	...css({
+		'--mobile_left': '0',
+		'--mobile_right': 'auto',
+		'--mobile_after_display': 'none',
+	}),
 } as const
 
 /**
@@ -518,36 +519,27 @@ const edgeTooltipProps = {
  * status badges never use these.
  */
 const packageActionCss = {
-	position: 'relative' as const,
+	'--position': 'relative',
+
 	// A transform would make the control the tooltip's containing block again.
-	[mq.mobile]: {
-		position: 'static' as const,
-		'&:not(:disabled):hover, &:not(:disabled):active': { transform: 'none' },
-	},
-	minHeight: '1.875rem',
-	padding: `${spacing.sm} ${spacing.md}`,
-	font: `650 0.875rem/1 ${typography.fontFamilyDisplay}`,
-	'& > span:not([role="tooltip"])': {
-		color: 'inherit',
-	},
-	'& > svg': {
-		color: 'inherit',
-	},
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
+	'--mobile_position': 'static',
+	'--mobile_{&:not(:disabled):hover,&:not(:disabled):active}_transform': 'none',
+	'--min-height': '1.875rem',
+	'--padding': `${spacing.sm} ${spacing.md}`,
+	'--font': `650 0.875rem/1 ${typography.fontFamilyDisplay}`,
+	'--{&>span:not([role="tooltip"])}_color': 'currentColor',
+	'--{&>svg}_color': 'currentColor',
+	'--focus-visible_outline': `2px solid ${colors.primary}`,
+	'--focus-visible_outline-offset': '2px',
 }
 
-const spinnerCss = {
-	...inlineSpinnerCss,
-	display: 'inline-block',
-	width: actionIconSize,
-	height: actionIconSize,
-	border: '1.5px solid oklch(from currentColor l c h / 0.35)',
-	borderTopColor: 'currentColor',
+const spinnerProps = css(inlineSpinnerCss, {
+	'--display': 'inline-block',
+	'--width': actionIconSize,
+	'--height': actionIconSize,
+	'--border': '1.5px solid oklch(from currentColor l c h / 0.35)',
+	'--border-top-color': 'currentColor',
+
 	// `inline-block` would otherwise beat the `hidden` attribute in idle.
-	'&[hidden]': {
-		display: 'none',
-	},
-}
+	'--hidden_display': 'none',
+})

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { publicAsset } from '../public-assets.ts'
 /**
  * Safe markdown rendering for untrusted, third-party authored content
@@ -56,7 +56,7 @@ import type {
 	TableCellNode,
 } from '@tanstack/markdown'
 type MarkdownNode = BlockNode | InlineNode
-import type { CSSObject } from '@emotion/react'
+
 import type { ReactNode } from 'react'
 import { CopyCodeBlock } from './copy-code-block.tsx'
 import { DocYoutubeEmbed } from './doc-youtube-embed.tsx'
@@ -348,7 +348,7 @@ function renderTableCell(
 ): ReactNode {
 	const Tag = tag
 	return (
-		<Tag key={key} css={align ? { textAlign: align } : undefined}>
+		<Tag key={key} {...css(align ? { '--text-align': align } : undefined)}>
 			{renderTokens(cell.children, options, true)}
 		</Tag>
 	)
@@ -378,7 +378,7 @@ function renderToken(
 		options.linkPolicy === 'first-party'
 	) {
 		return (
-			<details key={key} data-doc-disclosure="" css={firstPartyDetailsCss}>
+			<details key={key} data-doc-disclosure="" {...firstPartyDetailsProps}>
 				<summary>{token.attributes.summary}</summary>
 				<div>{renderTokens(token.children, options)}</div>
 			</details>
@@ -450,10 +450,10 @@ function renderToken(
 						<aside
 							key={key}
 							data-doc-callout={alertKind.toLowerCase()}
-							css={{
-								...getAccentCalloutCss({ accentColor }),
-								...firstPartyCalloutBoxCss,
-							}}
+							{...css(
+								getAccentCalloutCss({ accentColor }),
+								firstPartyCalloutBoxCss,
+							)}
 						>
 							<strong>{firstPartyAlertLabel(alertKind)}</strong>
 							{renderTokens(
@@ -790,7 +790,7 @@ function renderTokens(
 			const resolvedKey = typeof key === 'number' ? key : slotIndex
 			if (token.type === 'paragraph' && state.insideParagraph) {
 				return (
-					<span key={resolvedKey} css={inlineParagraphBlockCss}>
+					<span key={resolvedKey} {...css(inlineParagraphBlockCss)}>
 						{renderTokens(
 							token.children,
 							options,
@@ -838,24 +838,19 @@ export function renderMarkdownNodes(
 }
 
 const firstPartyCalloutBoxCss = {
-	margin: `0 0 ${spacing.lg}`,
-	maxWidth: '62ch',
-	'& > strong': {
-		fontSize: '0.92rem',
-		color: colors.text,
-	},
-	'& > p': {
-		margin: 0,
-		color: colors.text,
-	},
-} satisfies CSSObject
+	'--margin': `0 0 ${spacing.lg}`,
+	'--max-width': '62ch',
+	'--{&>strong}_font-size': '0.92rem',
+	'--{&>strong}_color': colors.text,
+	'--{&>p}_margin': 0,
+	'--{&>p}_color': colors.text,
+} satisfies TokenamiProperties
 
-const firstPartyDetailsCss = {
-	...nativeDisclosureCss,
-	margin: `${spacing.lg} 0 0`,
-	maxWidth: '62ch',
-} satisfies CSSObject
+const firstPartyDetailsProps = css(nativeDisclosureCss, {
+	'--margin': `${spacing.lg} 0 0`,
+	'--max-width': '62ch',
+})
 
 const inlineParagraphBlockCss = {
-	display: 'block',
-} satisfies CSSObject
+	'--display': 'block',
+} satisfies TokenamiProperties

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useRef, type KeyboardEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { spacing, colors } from '#universal/styles/tokens.ts'
@@ -83,23 +83,21 @@ export function WorkbookPivotMatrix({
 	const columns = horizontal.getVirtualItems()
 	const width = horizontal.getTotalSize()
 	const cellCss = {
-		boxSizing: 'border-box',
-		height: '100%',
-		padding: `calc(${spacing.xs} * 6 / 4) ${spacing.sm}`,
-		overflow: 'hidden',
-		textOverflow: 'ellipsis',
-		whiteSpace: 'nowrap',
-		borderBottom: `1px solid ${colors.borderSubtle}`,
+		'--box-sizing': 'border-box',
+		'--height': '100%',
+		'--padding': `calc(${spacing.xs} * 6 / 4) ${spacing.sm}`,
+		'--overflow': 'hidden',
+		'--text-overflow': 'ellipsis',
+		'--white-space': 'nowrap',
+		'--border-bottom': `1px solid ${colors.borderSubtle}`,
 	} as const
-	const labelCss = {
-		...cellCss,
-		position: 'sticky',
-		left: 0,
-		zIndex: 1,
-		width: rowLabelWidth,
-		background: 'inherit',
-		borderInlineEnd: `1px solid ${colors.borderSubtle}`,
-	} as const
+	const labelCss = css(cellCss, {
+		'--position': 'sticky',
+		'--left': '0',
+		'--z-index': 1,
+		'--width': `${rowLabelWidth}px`,
+		'--border-inline-end': `1px solid ${colors.borderSubtle}`,
+	}).style
 	return (
 		<div
 			ref={scroll}
@@ -107,32 +105,41 @@ export function WorkbookPivotMatrix({
 			aria-label="Scrollable pivot results"
 			// oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users need to scroll the virtualized pivot results.
 			tabIndex={0}
-			css={{ overflow: 'auto', maxHeight: 'min(45vh, 440px)', minWidth: 0 }}
+			{...css({
+				'--overflow': 'auto',
+				'--max-height': 'min(45vh, 440px)',
+				'--min-width': '0',
+			})}
 		>
 			<div
 				role="table"
 				aria-label="Pivot results"
 				aria-colcount={columnCount + 1}
 				aria-rowcount={rowCount + 1}
-				css={{ position: 'relative' }}
-				style={{ height: vertical.getTotalSize(), width }}
+				{...css(
+					{ '--position': 'relative' },
+					{
+						'--height': `${vertical.getTotalSize()}px`,
+						'--width': `${width}px`,
+					},
+				)}
 			>
 				<div
 					role="row"
 					aria-rowindex={1}
-					css={{
-						position: 'sticky',
-						top: 0,
-						zIndex: 2,
-						height: headerHeight,
-						background: colors.surface,
-						fontWeight: 600,
-					}}
+					{...css({
+						'--position': 'sticky',
+						'--top': '0',
+						'--z-index': 2,
+						'--height': `${headerHeight}px`,
+						'--background': colors.surface,
+						'--font-weight': 600,
+					})}
 				>
 					<div
 						role="columnheader"
 						aria-colindex={1}
-						css={labelCss}
+						{...css(labelCss, { '--background': colors.surface })}
 						title={rowHeading}
 					>
 						{rowHeading}
@@ -150,8 +157,14 @@ export function WorkbookPivotMatrix({
 								role="columnheader"
 								aria-colindex={column.index + 2}
 								title={heading}
-								css={{ ...cellCss, position: 'absolute', top: 0 }}
-								style={{ left: column.start, width: column.size }}
+								{...css(
+									cellCss,
+									{ '--position': 'absolute', '--top': '0' },
+									{
+										'--left': `${column.start}px`,
+										'--width': `${column.size}px`,
+									},
+								)}
 							>
 								{heading}
 							</div>
@@ -160,6 +173,8 @@ export function WorkbookPivotMatrix({
 				</div>
 				{vertical.getVirtualItems().map((item) => {
 					const row = result.rows[item.index]
+					const background =
+						!row || row.subtotal ? colors.surface : colors.background
 					const label = workbookPivotRowLabel(
 						row,
 						result.rows[item.index - 1],
@@ -170,27 +185,32 @@ export function WorkbookPivotMatrix({
 							key={item.key}
 							role="row"
 							aria-rowindex={item.index + 2}
-							css={{
-								position: 'absolute',
-								left: 0,
-								background:
-									!row || row.subtotal ? colors.surface : colors.background,
-								fontWeight: !row || row.subtotal ? 600 : undefined,
-							}}
-							style={{ top: item.start, height: item.size, width }}
+							{...css(
+								{
+									'--position': 'absolute',
+									'--left': '0',
+									'--background': background,
+									'--font-weight': !row || row.subtotal ? 600 : undefined,
+								},
+								{
+									'--top': `${item.start}px`,
+									'--height': `${item.size}px`,
+									'--width': `${width}px`,
+								},
+							)}
 						>
 							<div
 								role="rowheader"
 								aria-colindex={1}
-								css={labelCss}
-								style={
+								{...css(
+									labelCss,
+									{ '--background': background },
 									compactRows && row
 										? {
-												paddingInlineStart:
-													8 + Math.min(row.labels.length - 1, 6) * 12,
+												'--padding-inline-start': `${8 + Math.min(row.labels.length - 1, 6) * 12}px`,
 											}
-										: undefined
-								}
+										: undefined,
+								)}
 								title={workbookPivotRowLabel(row)}
 								aria-label={workbookPivotRowLabel(row)}
 							>
@@ -219,14 +239,19 @@ export function WorkbookPivotMatrix({
 												? () => onDetails(row?.labels, group?.labels)
 												: undefined,
 										)}
-										css={{
-											...cellCss,
-											position: 'absolute',
-											top: 0,
-											textAlign: 'end',
-											fontVariantNumeric: 'tabular-nums',
-										}}
-										style={{ left: column.start, width: column.size }}
+										{...css(
+											cellCss,
+											{
+												'--position': 'absolute',
+												'--top': '0',
+												'--text-align': 'end',
+												'--font-variant-numeric': 'tabular-nums',
+											},
+											{
+												'--left': `${column.start}px`,
+												'--width': `${column.size}px`,
+											},
+										)}
 									>
 										{number(
 											values?.[index],

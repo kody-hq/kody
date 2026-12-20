@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
-import { css } from '@emotion/react'
+
 import { CredentialSection } from './credential-presentation.tsx'
 import { CredentialDirectGrantsSection } from './account-credential-direct-grants.tsx'
 
@@ -23,9 +23,12 @@ import {
 	fieldCss,
 	fieldLabelCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors, spacing } from '#universal/styles/tokens.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 
-const mutedCss = css({ margin: 0, color: colors.textMuted })
+const [mutedClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+})()
 
 /** A custom secret provider (vault) credential: who unlocks it and where its values may be sent. */
 export function renderVaultCredentialDetail(input: {
@@ -44,11 +47,17 @@ export function renderVaultCredentialDetail(input: {
 	const localReads =
 		input.localReads?.credentialId === binding.id ? input.localReads : null
 	return (
-		<section aria-label={`${name} details`} css={{ minWidth: 0 }}>
-			<div css={{ display: 'grid', gap: spacing.md, marginBottom: spacing.lg }}>
-				<p css={mutedCss}>Custom secret provider · Org</p>
-				<h1 css={pageTitleCss}>{name}</h1>
-				<p css={descriptionCss}>
+		<section aria-label={`${name} details`} {...css({ '--min-width': '0' })}>
+			<div
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.md,
+					'--margin-bottom': spacing.lg,
+				})}
+			>
+				<p className={mutedClass}>Custom secret provider · Org</p>
+				<h1 {...css(pageTitleCss)}>{name}</h1>
+				<p {...css(descriptionCss)}>
 					Provider connection: The unlock token{' '}
 					<strong>{binding.doorSecretName}</strong> in {input.packageName}{' '}
 					unlocks access to the external vault.
@@ -61,15 +70,15 @@ export function renderVaultCredentialDetail(input: {
 			</div>
 			<CredentialDirectGrantsSection grants={input.directGrants} />
 			<CredentialSection title="Advanced settings">
-				<div css={fieldCss} id={fillPlacementAnchor}>
-					<span css={fieldLabelCss}>Fill placement</span>
-					<div css={{ display: 'grid', gap: spacing.xs }}>
-						<p css={mutedCss}>
+				<div {...css(fieldCss)} id={fillPlacementAnchor}>
+					<span {...css(fieldLabelCss)}>Fill placement</span>
+					<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+						<p className={mutedClass}>
 							<strong>Vault-wide defaults:</strong> Widening fill placement here
 							widens permissions for every value fetched directly from this
 							vault. Only an owner can widen it here; code can only narrow it.
 						</p>
-						<p css={mutedCss}>
+						<p className={mutedClass}>
 							<strong>Individual vault-backed Keys:</strong> If only one item
 							needs a different placement, such as request body fill, create a
 							Key instead. A Key pins one vault item field to approved hosts and

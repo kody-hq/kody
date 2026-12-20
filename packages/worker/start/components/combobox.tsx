@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Combobox as BaseCombobox } from '@base-ui/react/combobox'
 import {
 	ComboboxField,
@@ -7,7 +7,8 @@ import {
 } from './combobox-field.tsx'
 import { SelectCombobox } from './select-combobox.tsx'
 import { spacing } from '#universal/styles/tokens.ts'
-import { getSelectControlCss } from '#universal/styles/style-primitives.ts'
+import { selectControlCss } from './field-control-styles.ts'
+
 import { renderIcon } from './icon.tsx'
 import {
 	overlayItemCss,
@@ -37,10 +38,9 @@ export function Combobox(props: ComboboxProps) {
 	if (props.selectOnly) return <SelectCombobox {...props} />
 	const selected =
 		props.options.find((option) => option.id === props.value) ?? null
-	const popupCss = {
-		...overlayPopupCss,
-		width: `max(var(--anchor-width), ${props.minListWidth ?? 0}px)`,
-	}
+	const popup = css(overlayPopupCss, {
+		'--width': `max(var(--anchor-width), ${props.minListWidth ?? 0}px)`,
+	})
 	return (
 		<ComboboxField
 			id={props.id}
@@ -56,7 +56,6 @@ export function Combobox(props: ComboboxProps) {
 					onValueChange={(option) => {
 						if (option) props.onChange(option.id)
 					}}
-
 					itemToStringLabel={(option) => option.label}
 					itemToStringValue={(option) => option.id}
 					isItemEqualToValue={(option, value) => option.id === value.id}
@@ -71,17 +70,20 @@ export function Combobox(props: ComboboxProps) {
 						id={props.id}
 						data-field-ring
 						placeholder={props.placeholder}
-						css={{ ...getSelectControlCss(), cursor: 'text' }}
+						{...css(selectControlCss, { '--cursor': 'text' })}
 					/>
 					<BaseCombobox.Portal container={portalContainer}>
-						<BaseCombobox.Positioner sideOffset={4} css={overlayPositionerCss}>
-							<BaseCombobox.Popup css={popupCss}>
+						<BaseCombobox.Positioner
+							sideOffset={4}
+							{...css(overlayPositionerCss)}
+						>
+							<BaseCombobox.Popup {...popup}>
 								{props.optionsStatus ? (
-									<div role="status" css={{ padding: spacing.sm }}>
+									<div role="status" {...css({ '--padding': spacing.sm })}>
 										{props.optionsStatus}
 									</div>
 								) : null}
-								<BaseCombobox.Empty css={{ padding: spacing.sm }}>
+								<BaseCombobox.Empty {...css({ '--padding': spacing.sm })}>
 									No results
 								</BaseCombobox.Empty>
 								<BaseCombobox.List>
@@ -89,9 +91,9 @@ export function Combobox(props: ComboboxProps) {
 										<BaseCombobox.Item
 											key={option.id}
 											value={option}
-											css={overlayItemCss}
+											{...css(overlayItemCss)}
 										>
-											<span css={{ width: '1rem' }}>
+											<span {...css({ '--width': '1rem' })}>
 												<BaseCombobox.ItemIndicator>
 													{renderIcon('check', { size: '1rem' })}
 												</BaseCombobox.ItemIndicator>

@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { build } from 'esbuild'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { fixtureCss } from './design-token-css.ts'
 import { buildOfficeViewerAssets } from '../tools/vite-office-viewers.ts'
 import {
 	officePreviewHtml,
@@ -50,7 +51,6 @@ test.beforeAll(async () => {
 		format: 'iife',
 		platform: 'browser',
 		jsx: 'automatic',
-		jsxImportSource: '@emotion/react',
 		alias: { '#universal': resolve('packages/worker/universal') },
 		define: { 'process.env.NODE_ENV': '"production"' },
 		plugins: [
@@ -142,7 +142,7 @@ for (const kind of Object.keys(formats) as Array<keyof typeof formats>)
 			}
 			return route.fulfill({
 				contentType: 'text/html',
-				body: '<html><head><style>html,body,#root{margin:0;height:100%;font:14px system-ui}#root{display:flex;flex-direction:column}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>',
+				body: `<html><head><style>${fixtureCss()}html,body,#root{margin:0;height:100%;font:14px system-ui}#root{display:flex;flex-direction:column}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
 			})
 		})
 		await page.goto('https://viewers.test/?kind=' + kind)

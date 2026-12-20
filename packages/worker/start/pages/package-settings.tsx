@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { lockPackage, unlockPackage } from '#start/server/package-mutations'
 import { usePackageMutation } from '../package-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
@@ -69,7 +69,7 @@ export function PackageSettingsRoute({
 	if (!ownerPackage)
 		return renderMissingListing('Not found', 'This package is not available.')
 	return (
-		<article css={detailArticleCss} data-testid="package-settings">
+		<article {...css(detailArticleCss)} data-testid="package-settings">
 			<PackageRepoHeader
 				username={username}
 				kodyId={kodyId}

@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { unsubscribeTipsPost } from '#start/server/action-page-http'
 import { rejectActionPageHead } from '../action-page-method.ts'
 import { createFileRoute } from '@tanstack/react-router'

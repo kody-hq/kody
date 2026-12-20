@@ -1,8 +1,8 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { credentialEditHostsAnchor } from '#universal/credential-host-link.ts'
 import { fieldDescriptionCss } from '#universal/styles/style-primitives.ts'
 import { Button } from '../components/button.tsx'
-import { css } from '@emotion/react'
+
 import { useState, type FormEvent } from 'react'
 import { accountActionsCss } from './account-management-components.tsx'
 import { saveCredentialHosts } from '#start/server/credential-hosts'
@@ -16,45 +16,45 @@ type CredentialHostsEditorProps = {
 	settings: CredentialHostSettings
 	orgSlug: string
 }
-const listCss = css({
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-	display: 'grid',
-	gap: spacing.xs,
-})
+const listCss = {
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+	'--display': 'grid',
+	'--gap': spacing.xs,
+} as const
 
-const rowCss = css({
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'center',
-	gap: spacing.sm,
-})
+const [rowClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+})()
 
-const hostCss = css({
-	fontFamily: 'monospace',
-	fontSize: typography.fontSize.sm,
-	overflowWrap: 'anywhere',
-	color: colors.text,
-})
+const [hostClass] = css.compose({
+	'--font-family': 'monospace',
+	'--font-size': 'var(--size_sm)',
+	'--overflow-wrap': 'anywhere',
+	'--color': 'var(--color_text)',
+})()
 
-const fixedNoteCss = css({
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-})
+const fixedNoteCss = {
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
+} as const
 
-const addFormCss = css({
-	display: 'flex',
-	flexWrap: 'wrap',
-	gap: spacing.sm,
-	alignItems: 'center',
-})
+const addFormCss = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
+	'--align-items': 'center',
+} as const
 
-const errorCss = css({
-	margin: 0,
-	color: colors.error,
-	fontSize: typography.fontSize.sm,
-})
+const errorCss = {
+	'--margin': 0,
+	'--color': colors.error,
+	'--font-size': typography.fontSize.sm,
+} as const
 
 /** Lowercases and drops `https://` and a trailing slash; the server validates. */
 function normalizeTypedHost(raw: string) {
@@ -148,7 +148,7 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 		return (
 			<div
 				id={credentialEditHostsAnchor}
-				css={css({ display: 'grid', gap: spacing.xs })}
+				{...css({ '--display': 'grid', '--gap': spacing.xs })}
 			>
 				<div>
 					<Button
@@ -162,7 +162,7 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 					</Button>
 				</div>
 				{status ? (
-					<p role="status" css={css(fieldDescriptionCss)}>
+					<p role="status" {...css(fieldDescriptionCss)}>
 						{status}
 					</p>
 				) : null}
@@ -173,28 +173,28 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 		<div
 			id={credentialEditHostsAnchor}
 			data-testid="credential-hosts-editor"
-			css={css({
-				display: 'grid',
-				gap: spacing.sm,
-				flexBasis: '100%',
-				minWidth: 0,
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.sm,
+				'--flex-basis': '100%',
+				'--min-width': '0',
 			})}
 		>
-			<p css={css(fieldDescriptionCss)}>
+			<p {...css(fieldDescriptionCss)}>
 				Only add sites you trust. Kody can send this credential to each site you
 				allow. Enter the exact address, like api.example.com, without https://
 				or anything after the first slash.
 			</p>
-			<ul aria-label={`Allowed sites for ${credentialName}`} css={listCss}>
+			<ul aria-label={`Allowed sites for ${credentialName}`} {...css(listCss)}>
 				{settings.fixedHosts.map((host) => (
-					<li key={`fixed:${host}`} css={rowCss}>
-						<span css={hostCss}>{host}</span>
-						<span css={fixedNoteCss}>Always allowed</span>
+					<li key={`fixed:${host}`} className={rowClass}>
+						<span className={hostClass}>{host}</span>
+						<span {...css(fixedNoteCss)}>Always allowed</span>
 					</li>
 				))}
 				{draft.map((host) => (
-					<li key={host} css={rowCss}>
-						<span css={hostCss}>{host}</span>
+					<li key={host} className={rowClass}>
+						<span className={hostClass}>{host}</span>
 						<Button
 							type="button"
 							aria-label={`Remove ${host}`}
@@ -206,7 +206,7 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 					</li>
 				))}
 			</ul>
-			<form css={addFormCss} onSubmit={addTyped}>
+			<form {...css(addFormCss)} onSubmit={addTyped}>
 				<Input
 					type="text"
 					name="host"
@@ -223,11 +223,11 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 				</Button>
 			</form>
 			{error ? (
-				<p role="alert" css={errorCss}>
+				<p role="alert" {...css(errorCss)}>
 					{error}
 				</p>
 			) : null}
-			<div css={css(accountActionsCss)}>
+			<div {...css(accountActionsCss)}>
 				<Button
 					type="button"
 					data-testid="credential-hosts-save"

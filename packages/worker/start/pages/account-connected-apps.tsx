@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { toast } from '#client/toast.ts'
@@ -20,14 +20,9 @@ import type {
 } from '#universal/loader-data.ts'
 import {
 	getLogoWellCss,
-	getSwapLabelCss,
+	swapLabelCss,
 } from '#universal/styles/style-primitives.ts'
-import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+import { radius, spacing } from '#universal/styles/tokens.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { publicAsset } from '../public-assets.ts'
@@ -266,13 +261,13 @@ export function AccountConnectedAppsPage({
 				ariaLabel="Apps allowed to run as you"
 			>
 				{payload.runApprovals.length > 0 ? (
-					<ul css={listCss}>
+					<ul className={listClass}>
 						{payload.runApprovals.map((app) => (
-							<li key={app.packageId} css={rowCss}>
+							<li key={app.packageId} className={rowClass}>
 								<AppMark iconUrl={null} />
-								<div css={rowBodyCss}>
-									<span css={rowTitleCss}>{app.appName}</span>
-									<span css={mutedCss}>
+								<div className={rowBodyClass}>
+									<span className={rowTitleClass}>{app.appName}</span>
+									<span className={mutedClass}>
 										By {app.publisherName} (@{app.publisher})
 									</span>
 								</div>
@@ -292,7 +287,9 @@ export function AccountConnectedAppsPage({
 						))}
 					</ul>
 				) : (
-					<p css={emptyCss}>You have no approvals to run apps as you.</p>
+					<p className={emptyClass}>
+						You have no approvals to run apps as you.
+					</p>
 				)}
 			</AccountManagementPanel>
 			<div ref={signInsVisibility.observeSection}>
@@ -302,31 +299,38 @@ export function AccountConnectedAppsPage({
 					ariaLabel="Apps you signed in to"
 				>
 					{signIns.isError ? (
-						<p role="status" css={emptyCss}>
+						<p role="status" className={emptyClass}>
 							Signed-in apps could not load.
 						</p>
 					) : !signInRows ? (
-						<p role="status" css={emptyCss}>
+						<p role="status" className={emptyClass}>
 							Loading signed-in apps…
 						</p>
 					) : apps.length > 0 ? (
-						<ul css={listCss} data-testid="connected-apps-list">
+						<ul className={listClass} data-testid="connected-apps-list">
 							{apps.map((app) => {
 								const armKey = `app:${app.appKey}`
 								return (
-									<li key={app.appKey} css={rowCss} data-testid="connected-app">
+									<li
+										key={app.appKey}
+										className={rowClass}
+										data-testid="connected-app"
+									>
 										<AppMark iconUrl={app.iconUrl} />
-										<div css={rowBodyCss}>
-											<span css={rowTitleCss}>{app.appName}</span>
-											<span css={mutedCss}>By {app.publisherName}</span>
-											<ul css={allowsCss} aria-label={`${app.appName} can`}>
+										<div className={rowBodyClass}>
+											<span className={rowTitleClass}>{app.appName}</span>
+											<span className={mutedClass}>By {app.publisherName}</span>
+											<ul
+												className={allowsClass}
+												aria-label={`${app.appName} can`}
+											>
 												{app.allows.map((allow, index) => {
 													const scope = allow.scope
 													const scopeArmKey = `scope:${app.appKey}:${scope}`
 													return (
 														<li
 															key={scope ?? `${allow.label}:${index}`}
-															css={scope ? scopeRowCss : undefined}
+															{...css(scope ? scopeRowCss : undefined)}
 														>
 															<span>{allow.label}</span>
 															{scope ? (
@@ -349,7 +353,7 @@ export function AccountConnectedAppsPage({
 													)
 												})}
 											</ul>
-											<span css={mutedCss}>
+											<span className={mutedClass}>
 												Last used{' '}
 												<TimestampValue
 													value={app.lastUsedAt}
@@ -372,7 +376,7 @@ export function AccountConnectedAppsPage({
 							})}
 						</ul>
 					) : (
-						<p css={emptyCss}>
+						<p className={emptyClass}>
 							You have not signed in to any package apps with Kody.
 						</p>
 					)}
@@ -385,32 +389,32 @@ export function AccountConnectedAppsPage({
 					ariaLabel="Connected agents"
 				>
 					{agentData?.agentsUnavailable || agents.isError ? (
-						<p css={emptyCss}>
+						<p className={emptyClass}>
 							Connected agents could not load. Try again soon.
 						</p>
 					) : !agentRows ? (
-						<p role="status" css={emptyCss}>
+						<p role="status" className={emptyClass}>
 							Loading agents…
 						</p>
 					) : agentGroups.length > 0 ? (
-						<ul css={listCss} data-testid="connected-app-agents-list">
+						<ul className={listClass} data-testid="connected-app-agents-list">
 							{agentGroups.map((group) => {
 								const armKey = `agent:${group.label}`
 								return (
 									<li
 										key={group.label}
-										css={rowCss}
+										className={rowClass}
 										data-testid="connected-app-agent"
 									>
 										<AgentMark icon={group.icon} />
-										<div css={rowBodyCss}>
-											<span css={rowTitleCss}>
+										<div className={rowBodyClass}>
+											<span className={rowTitleClass}>
 												{group.label}
 												{group.members.length > 1
 													? ` (${group.members.length} connections)`
 													: ''}
 											</span>
-											<span css={mutedCss}>
+											<span className={mutedClass}>
 												Last used{' '}
 												<TimestampValue
 													value={group.lastUsedAt}
@@ -428,7 +432,7 @@ export function AccountConnectedAppsPage({
 													group.members.flatMap(connectedAgentProfileLabels),
 												),
 											].map((profile) => (
-												<span key={profile} css={mutedCss}>
+												<span key={profile} className={mutedClass}>
 													{profile}
 												</span>
 											))}
@@ -450,7 +454,9 @@ export function AccountConnectedAppsPage({
 							})}
 						</ul>
 					) : (
-						<p css={emptyCss}>No agents are connected to your Kody account.</p>
+						<p className={emptyClass}>
+							No agents are connected to your Kody account.
+						</p>
 					)}
 				</AccountManagementPanel>
 			</div>
@@ -471,14 +477,14 @@ function RevokeButton(props: {
 		() => new Set(),
 	)
 	return (
-		<div css={revokeActionsCss}>
+		<div {...css(revokeActionsCss)}>
 			<Button
 				type="button"
 				aria-label={
 					props.armed ? `Confirm revoke ${props.name}` : `Revoke ${props.name}`
 				}
 				variant="danger"
-				css={dangerButtonCss}
+				{...css(swapLabelCss)}
 				disabled={options.loading}
 				onClick={() => {
 					if (props.armed)
@@ -511,7 +517,7 @@ function RevokeButton(props: {
 			{props.armed ? (
 				<>
 					{options.loading || options.failed ? (
-						<p role="status" css={emptyCss}>
+						<p role="status" className={emptyClass}>
 							{options.loading
 								? 'Loading credentials…'
 								: 'Credentials could not load. You can still revoke access.'}
@@ -544,9 +550,9 @@ function ScopeRevokeButton(props: {
 		() => new Set(),
 	)
 	return props.armed ? (
-		<div css={scopeRevokeActionsCss}>
+		<div {...css(scopeRevokeActionsCss)}>
 			{options.loading || options.failed ? (
-				<p role="status" css={emptyCss}>
+				<p role="status" className={emptyClass}>
 					{options.loading
 						? 'Loading credentials…'
 						: 'Credentials could not load. You can still revoke access.'}
@@ -561,7 +567,7 @@ function ScopeRevokeButton(props: {
 				type="button"
 				aria-label={`Confirm revoke ${props.label}`}
 				variant="danger"
-				css={dangerButtonCss}
+				{...css(swapLabelCss)}
 				disabled={options.loading}
 				onClick={() =>
 					props.onConfirm(
@@ -582,7 +588,7 @@ function ScopeRevokeButton(props: {
 			type="button"
 			aria-label={`Revoke ${props.label}`}
 			variant="danger"
-			css={dangerButtonCss}
+			{...css(swapLabelCss)}
 			onClick={() => {
 				setSelectedIds(new Set())
 				props.onArm()
@@ -597,10 +603,16 @@ function AppMark({ iconUrl }: { iconUrl: string | null }) {
 	return (
 		<span
 			aria-hidden="true"
-			css={getLogoWellCss({ size: '2.25rem', radius: radius.md })}
+			{...css(getLogoWellCss({ size: '2.25rem', radius: radius.md }))}
 		>
 			{iconUrl ? (
-				<img src={iconUrl} alt="" width={24} height={24} css={markImageCss} />
+				<img
+					src={iconUrl}
+					alt=""
+					width={24}
+					height={24}
+					className={markImageClass}
+				/>
 			) : (
 				renderIcon('box', { size: '18' })
 			)}
@@ -612,7 +624,7 @@ function AgentMark({ icon }: { icon: string | null }) {
 	return (
 		<span
 			aria-hidden="true"
-			css={getLogoWellCss({ size: '2.25rem', radius: radius.md })}
+			{...css(getLogoWellCss({ size: '2.25rem', radius: radius.md }))}
 		>
 			{icon ? (
 				<img
@@ -620,7 +632,7 @@ function AgentMark({ icon }: { icon: string | null }) {
 					alt=""
 					width={20}
 					height={20}
-					css={markImageCss}
+					className={markImageClass}
 				/>
 			) : (
 				renderIcon('dots-horizontal', { size: '18' })
@@ -629,73 +641,74 @@ function AgentMark({ icon }: { icon: string | null }) {
 	)
 }
 
-const listCss: CSSObject = {
-	listStyle: 'none',
-	padding: 0,
-	margin: 0,
-	display: 'grid',
-	gap: spacing.lg,
+const [listClass] = css.compose({
+	'--list-style': 'none',
+	'--padding': 0,
+	'--margin': 0,
+	'--display': 'grid',
+	'--gap': 'var(--space_lg)',
+})()
+
+const [rowClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'auto minmax(0, 1fr) auto',
+	'--align-items': 'start',
+	'--gap': 'var(--space_md)',
+})()
+
+const [rowBodyClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+})()
+
+const [rowTitleClass] = css.compose({
+	'--color': 'var(--color_text)',
+	'--font-weight': 'var(--weight_medium)',
+	'--overflow-wrap': 'anywhere',
+})()
+
+const [mutedClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
+
+const [allowsClass] = css.compose({
+	'--margin': 0,
+	'--padding-inline-start': 'var(--space_lg)',
+	'--color': 'var(--color_text)',
+	'--font-size': 'var(--size_sm)',
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+})()
+
+const scopeRowCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--gap': spacing.sm,
 }
 
-const rowCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'auto minmax(0, 1fr) auto',
-	alignItems: 'start',
-	gap: spacing.md,
+const revokeActionsCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--justify-items': 'end',
+	'--gap': spacing.xs,
 }
 
-const rowBodyCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
+const scopeRevokeActionsCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--justify-items': 'end',
+	'--gap': spacing.xs,
 }
 
-const rowTitleCss: CSSObject = {
-	color: colors.text,
-	fontWeight: typography.fontWeight.medium,
-	overflowWrap: 'anywhere',
-}
+const [emptyClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+	'--margin': 0,
+})()
 
-const mutedCss: CSSObject = {
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
-
-const allowsCss: CSSObject = {
-	margin: 0,
-	paddingInlineStart: spacing.lg,
-	color: colors.text,
-	fontSize: typography.fontSize.sm,
-	display: 'grid',
-	gap: spacing.xs,
-}
-
-const scopeRowCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: spacing.sm,
-}
-
-const revokeActionsCss: CSSObject = {
-	display: 'grid',
-	justifyItems: 'end',
-	gap: spacing.xs,
-}
-
-const scopeRevokeActionsCss: CSSObject = {
-	display: 'grid',
-	justifyItems: 'end',
-	gap: spacing.xs,
-}
-
-const emptyCss: CSSObject = { color: colors.textMuted, margin: 0 }
-
-const markImageCss: CSSObject = {
-	display: 'block',
-	width: '1.35rem',
-	height: '1.35rem',
-	objectFit: 'contain',
-}
-
-const dangerButtonCss = getSwapLabelCss()
+const [markImageClass] = css.compose({
+	'--display': 'block',
+	'--width': '1.35rem',
+	'--height': '1.35rem',
+	'--object-fit': 'contain',
+})()

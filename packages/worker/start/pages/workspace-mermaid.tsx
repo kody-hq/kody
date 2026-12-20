@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useCallback, useRef, useState } from 'react'
 import { useResourceLifetime } from '../lib/primitives.ts'
 import peleScriptUrl from 'pele/global?url'
@@ -89,14 +89,14 @@ export default function WorkspaceMermaid({ source }: { source: string }) {
 			loading="lazy"
 			sandbox="allow-scripts"
 			referrerPolicy="no-referrer"
-			css={{
-				display: 'block',
-				width: '100%',
-				height,
-				border: 0,
-				background: 'white',
-				borderRadius: 6,
-			}}
+			{...css({
+				'--display': 'block',
+				'--width': '100%',
+				'--height': `${height}px`,
+				'--border': '0',
+				'--background': 'white',
+				'--border-radius': '6px',
+			})}
 		/>
 	)
 }

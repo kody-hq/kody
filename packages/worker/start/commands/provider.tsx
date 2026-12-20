@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
 import { orgSlugFromPathname } from '#universal/org-pages.ts'
 import {

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { Dialog } from '../components/dialog.tsx'
 import { useCallback, useRef, useState } from 'react'
@@ -13,28 +13,26 @@ import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { useHydrated } from '../components/use-hydrated.ts'
 
 export const shareActionCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	gap: spacing.sm,
-	minHeight: 34,
-	padding: `${spacing.sm} ${spacing.sm}`,
-	border: 0,
-	borderRadius: 6,
-	font: 'inherit',
-	fontSize: 13,
-	color: colors.text,
-	background: 'transparent',
-	textDecoration: 'none',
-	cursor: 'pointer',
-	whiteSpace: 'nowrap',
-	'&:hover': { background: colors.borderSubtle },
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: 2,
-	},
-	'&:disabled': { opacity: 0.5, cursor: 'default' },
-	'@media(pointer:coarse)': { minHeight: 42 },
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--gap': spacing.sm,
+	'--min-height': '34px',
+	'--padding': `${spacing.sm} ${spacing.sm}`,
+	'--border': '0',
+	'--border-radius': '6px',
+	'--font-size': '13px',
+	'--color': colors.text,
+	'--background': 'transparent',
+	'--text-decoration': 'none',
+	'--cursor': 'pointer',
+	'--white-space': 'nowrap',
+	'--hover_background': colors.borderSubtle,
+	'--focus-visible_outline': `2px solid ${colors.primary}`,
+	'--focus-visible_outline-offset': '2px',
+	'--disabled_opacity': 0.5,
+	'--disabled_cursor': 'default',
+	'--coarse_min-height': '42px',
 } as const
 export function ShareIcon({
 	kind,
@@ -181,11 +179,11 @@ export function PublicShareActions({
 				disabled={!hydrated}
 				variant="primary"
 				size="lg"
-				css={{
-					fontSize: 13,
-					padding: `${spacing.sm} ${spacing.md}`,
-					whiteSpace: 'nowrap',
-				}}
+				{...css({
+					'--font-size': '13px',
+					'--padding': `${spacing.sm} ${spacing.md}`,
+					'--white-space': 'nowrap',
+				})}
 				onClick={() => {
 					setMessage('')
 					setOpen(true)
@@ -202,15 +200,18 @@ export function PublicShareActions({
 					onClose={closeDialog}
 				>
 					<header
-						css={{
-							display: 'flex',
-							alignItems: 'center',
-							gap: spacing.md,
-							padding: `${spacing.md} ${spacing.lg}`,
-							borderBottom: `1px solid ${colors.border}`,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': spacing.md,
+							'--padding': `${spacing.md} ${spacing.lg}`,
+							'--border-bottom': `1px solid ${colors.border}`,
+						})}
 					>
-						<h2 id="use-kody-title" css={{ fontSize: 17, margin: 0, flex: 1 }}>
+						<h2
+							id="use-kody-title"
+							{...css({ '--font-size': '17px', '--margin': 0, '--flex': 1 })}
+						>
 							Use in Kody
 						</h2>
 						<Button
@@ -225,27 +226,29 @@ export function PublicShareActions({
 						</Button>
 					</header>
 					<div
-						css={{
-							padding: spacing.lg,
-							display: 'grid',
-							gap: spacing.md,
-							fontSize: 13,
-						}}
+						{...css({
+							'--padding': spacing.lg,
+							'--display': 'grid',
+							'--gap': spacing.md,
+							'--font-size': '13px',
+						})}
 					>
 						<div
-							css={{
-								display: 'flex',
-								gap: spacing.md,
-								alignItems: 'center',
-								minWidth: 0,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--gap': spacing.md,
+								'--align-items': 'center',
+								'--min-width': '0',
+							})}
 						>
 							<ShareIcon kind="file" />
-							<strong css={{ overflowWrap: 'anywhere' }}>{name}</strong>
+							<strong {...css({ '--overflow-wrap': 'anywhere' })}>
+								{name}
+							</strong>
 						</div>
 						{done && plan ? (
 							<>
-								<p role="status" css={{ margin: 0 }}>
+								<p role="status" {...css({ '--margin': 0 })}>
 									Saved {plan.count === 1 ? 'a copy' : `${plan.count} items`} to
 									your files.
 								</p>
@@ -262,11 +265,11 @@ export function PublicShareActions({
 								<div>
 									<strong>Save a copy</strong>
 									<p
-										css={{
-											margin: `${spacing.sm} 0 ${spacing.md}`,
-											color: colors.textMuted,
-											lineHeight: 1.5,
-										}}
+										{...css({
+											'--margin': `${spacing.sm} 0 ${spacing.md}`,
+											'--color': colors.textMuted,
+											'--line-height': 1.5,
+										})}
 									>
 										Edit your own copy with your agents. Includes shared
 										contents and page embeds, without comments or collaborators.
@@ -315,18 +318,21 @@ export function PublicShareActions({
 											value={completed}
 											max={plan.count}
 											aria-label="Copy progress"
-											css={{
-												display: 'block',
-												width: '100%',
-												marginTop: spacing.sm,
-												accentColor: colors.primary,
-											}}
+											{...css({
+												'--display': 'block',
+												'--width': '100%',
+												'--margin-top': spacing.sm,
+												'--accent-color': colors.primary,
+											})}
 										/>
 									)}
 									{error && (
 										<p
 											role="alert"
-											css={{ color: colors.danger, lineHeight: 1.5 }}
+											{...css({
+												'--color': colors.danger,
+												'--line-height': 1.5,
+											})}
 										>
 											{completed > 0
 												? `${completed} ${completed === 1 ? 'item' : 'items'} saved. `
@@ -336,10 +342,10 @@ export function PublicShareActions({
 									)}
 								</div>
 								<div
-									css={{
-										borderTop: `1px solid ${colors.border}`,
-										paddingTop: spacing.md,
-									}}
+									{...css({
+										'--border-top': `1px solid ${colors.border}`,
+										'--padding-top': spacing.md,
+									})}
 								>
 									<Button
 										variant="ghost"
@@ -350,11 +356,11 @@ export function PublicShareActions({
 										Copy agent prompt
 									</Button>
 									<p
-										css={{
-											margin: `${spacing.xs} 0 0`,
-											fontSize: 12,
-											color: colors.textMuted,
-										}}
+										{...css({
+											'--margin': `${spacing.xs} 0 0`,
+											'--font-size': '12px',
+											'--color': colors.textMuted,
+										})}
 									>
 										Use these files in another agent. No account needed.
 									</p>
@@ -362,7 +368,7 @@ export function PublicShareActions({
 							</>
 						)}
 						{message && (
-							<span role="status" css={{ color: colors.primaryText }}>
+							<span role="status" {...css({ '--color': colors.primaryText })}>
 								{message}
 							</span>
 						)}

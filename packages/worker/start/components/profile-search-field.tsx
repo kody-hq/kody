@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'

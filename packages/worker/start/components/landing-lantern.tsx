@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { publicAsset, publicAssetSrcSet } from '../public-assets.ts'
 import { useEffectEvent, useRef, type CSSProperties } from 'react'
 import { useResourceLifetime } from '../lib/primitives.ts'

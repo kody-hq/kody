@@ -1,6 +1,5 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { publicAsset } from '../public-assets.ts'
-/** @jsxRuntime automatic */
 import { identityIconMonogramLetter } from '#universal/identity-icon-leaf.ts'
 import { colors } from '#universal/styles/tokens.ts'
 
@@ -30,34 +29,36 @@ export function IdentityIconMark(props: IdentityIconMarkProps) {
 	const isDetail = size === 'detail' || size === 'app'
 	return (
 		<span
-			css={{
-				position: 'relative',
-				display: 'block',
-				flex: 'none',
-				boxSizing: 'border-box',
-				width: well.size,
-				height: well.size,
-				borderRadius: well.radius,
-				overflow: 'hidden',
-				backgroundColor: iconUrl ? 'transparent' : colors.surface,
-				...(iconUrl && {
-					'&::before': {
-						content: '""',
-						position: 'absolute',
-						inset: '1px',
-						borderRadius: `calc(${well.radius} - 1px)`,
-						backgroundColor: colors.logoWell,
-					},
-				}),
-				'&::after': {
-					content: '""',
-					position: 'absolute',
-					inset: 0,
-					borderRadius: 'inherit',
-					boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${colors.text} 10%, transparent), inset 0 1px 0 rgb(255 255 255 / 8%)`,
-					pointerEvents: 'none',
+			{...css(
+				{
+					'--position': 'relative',
+					'--display': 'block',
+					'--flex': 'none',
+					'--box-sizing': 'border-box',
+					'--width': well.size,
+					'--height': well.size,
+					'--border-radius': well.radius,
+					'--overflow': 'hidden',
+					'--background-color': iconUrl ? 'transparent' : colors.surface,
 				},
-			}}
+				iconUrl
+					? {
+							'--before_content': '""',
+							'--before_position': 'absolute',
+							'--before_inset': '1px',
+							'--before_border-radius': `calc(${well.radius} - 1px)`,
+							'--before_background-color': colors.logoWell,
+						}
+					: {},
+				{
+					'--after_content': '""',
+					'--after_position': 'absolute',
+					'--after_inset': '0',
+					'--after_border-radius': well.radius,
+					'--after_box-shadow': `inset 0 0 0 1px color-mix(in srgb, ${colors.text} 10%, transparent), inset 0 1px 0 rgb(255 255 255 / 8%)`,
+					'--after_pointer-events': 'none',
+				},
+			)}
 			data-testid={testId ?? `identity-icon-mark-${size}`}
 		>
 			{iconUrl ? (
@@ -68,26 +69,26 @@ export function IdentityIconMark(props: IdentityIconMarkProps) {
 					width={isDetail ? 88 : 56}
 					height={isDetail ? 88 : 56}
 					loading={size === 'detail' ? 'eager' : 'lazy'}
-					css={{
-						position: 'relative',
-						display: 'block',
-						width: '100%',
-						height: '100%',
-						objectFit: 'contain',
-					}}
+					{...css({
+						'--position': 'relative',
+						'--display': 'block',
+						'--width': '100%',
+						'--height': '100%',
+						'--object-fit': 'contain',
+					})}
 				/>
 			) : (
 				<span
-					css={{
-						display: 'grid',
-						placeItems: 'center',
-						width: '100%',
-						height: '100%',
-						color: colors.text,
-						fontWeight: 700,
-						fontSize: isDetail ? '1.35rem' : '1rem',
-						lineHeight: 1,
-					}}
+					{...css({
+						'--display': 'grid',
+						'--place-items': 'center',
+						'--width': '100%',
+						'--height': '100%',
+						'--color': colors.text,
+						'--font-weight': 700,
+						'--font-size': isDetail ? '1.35rem' : '1rem',
+						'--line-height': 1,
+					})}
 					aria-hidden="true"
 				>
 					{identityIconMonogramLetter(name)}

@@ -1,8 +1,8 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useRouter } from '@tanstack/react-router'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import type { AdminInsightsLoaderData } from '#universal/loader-data.ts'
-import { colors, spacing, typography, mq } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	insightSignals,
 	insightTab,
@@ -33,13 +33,13 @@ export function AdminInsightsRoute({
 			maxWidth="min(100%, 92rem)"
 		>
 			<div
-				css={{
-					display: 'flex',
-					alignItems: 'center',
-					justifyContent: 'space-between',
-					flexWrap: 'wrap',
-					gap: spacing.md,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--justify-content': 'space-between',
+					'--flex-wrap': 'wrap',
+					'--gap': spacing.md,
+				})}
 			>
 				<AdminPageHeader
 					title="Admin insights"
@@ -48,11 +48,11 @@ export function AdminInsightsRoute({
 				/>
 				<nav
 					aria-label="Related insights"
-					css={{
-						display: 'flex',
-						gap: spacing.lg,
-						fontSize: typography.fontSize.sm,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--gap': spacing.lg,
+						'--font-size': typography.fontSize.sm,
+					})}
 				>
 					<TextLink href="/admin/insights/sessions">Session insights</TextLink>
 					<TextLink href="/admin/insights/client-versions">
@@ -67,26 +67,26 @@ export function AdminInsightsRoute({
 			>
 				{items.length ? (
 					<ul
-						css={{
-							listStyle: 'none',
-							overflowWrap: 'anywhere',
-							margin: 0,
-							padding: 0,
-							display: 'grid',
-							gap: spacing.md,
-							fontSize: typography.fontSize.sm,
-						}}
+						{...css({
+							'--list-style': 'none',
+							'--overflow-wrap': 'anywhere',
+							'--margin': 0,
+							'--padding': 0,
+							'--display': 'grid',
+							'--gap': spacing.md,
+							'--font-size': typography.fontSize.sm,
+						})}
 					>
 						{items.map((item) => (
 							<li
 								key={item.target}
-								css={{
-									display: 'flex',
-									flexWrap: 'wrap',
-									alignItems: 'baseline',
-									columnGap: spacing.md,
-									rowGap: spacing.xs,
-								}}
+								{...css({
+									'--display': 'flex',
+									'--flex-wrap': 'wrap',
+									'--align-items': 'baseline',
+									'--column-gap': spacing.md,
+									'--row-gap': spacing.xs,
+								})}
 							>
 								<span>{item.reason}</span>
 								<TextLink
@@ -98,7 +98,7 @@ export function AdminInsightsRoute({
 						))}
 					</ul>
 				) : (
-					<p css={{ margin: 0, color: colors.textMuted }}>
+					<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 						No issues detected in the available data.
 					</p>
 				)}
@@ -116,19 +116,21 @@ export function AdminInsightsRoute({
 			>
 				<TabList
 					aria-label="Insight categories"
-					css={{
-						gap: spacing.xl,
-						[mq.mobile]: { gap: spacing.md, flexWrap: 'wrap', rowGap: 0 },
-					}}
+					{...css({
+						'--gap': spacing.xl,
+						'--mobile_gap': spacing.md,
+						'--mobile_flex-wrap': 'wrap',
+						'--mobile_row-gap': 0,
+					})}
 				>
 					{Object.entries(insightTabs).map(([key, label]) => (
 						<Tab
 							key={key}
 							name={key}
-							css={{
-								fontWeight: typography.fontWeight.medium,
-								'&:focus-visible': { outlineOffset: -2 },
-							}}
+							{...css({
+								'--font-weight': typography.fontWeight.medium,
+								'--focus-visible_outline-offset': '-2px',
+							})}
 						>
 							{label}
 						</Tab>
@@ -138,21 +140,19 @@ export function AdminInsightsRoute({
 					<TabPanel
 						key={key}
 						name={key}
-						css={{
-							'&:focus-visible': {
-								outline: `2px solid ${colors.primary}`,
-								outlineOffset: 2,
-							},
-						}}
+						{...css({
+							'--focus-visible_outline': `2px solid ${colors.primary}`,
+							'--focus-visible_outline-offset': '2px',
+						})}
 					>
 						{tab === key ? (
 							<div
-								css={{
-									display: 'grid',
-									gridTemplateColumns: 'minmax(0,1fr)',
-									gap: spacing.lg,
-									paddingTop: spacing.lg,
-								}}
+								{...css({
+									'--display': 'grid',
+									'--grid-template-columns': 'minmax(0,1fr)',
+									'--gap': spacing.lg,
+									'--padding-top': spacing.lg,
+								})}
 							>
 								{renderDashboard(data, tab, trends)}
 							</div>

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { stackCss } from '../components/layout.tsx'
 import {
 	closeDetails,
@@ -6,8 +6,7 @@ import {
 	useCloseOnNavigation,
 } from '../components/close-on-navigation.ts'
 import { SiteLink } from '../components/site-link.tsx'
-import type { CSSObject } from '@emotion/react'
-import { mergeCss } from '../components/merge-css.ts'
+
 import type { ReactNode, CSSProperties } from 'react'
 import type { DocSummaryLoaderData } from '#universal/loader-data.ts'
 import {
@@ -20,12 +19,13 @@ import {
 } from '#universal/docs-nav.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { routes } from '#universal/routes.ts'
-import { colors, mq, transitions, spacing } from '#universal/styles/tokens.ts'
 import {
-	hoverMq,
+	colors,
 	layoutMaxWidths,
 	pageGutter,
-} from '#universal/styles/style-primitives.ts'
+	spacing,
+	transitions,
+} from '#universal/styles/tokens.ts'
 
 /**
  * Two-column docs shell: a sticky sidebar with the whole reading order
@@ -54,29 +54,29 @@ function DocsShell(input: {
 	const isAdmin = input.isAdmin === true
 	const currentSection = resolveDocsNavSection(current)
 	return (
-		<div data-docs-shell css={docsLayoutCss}>
-			<aside data-docs-nav css={docsSidebarCss}>
-				<nav aria-label="Docs" css={docsSidebarNavCss}>
+		<div data-docs-shell {...css(docsLayoutCss)}>
+			<aside data-docs-nav {...css(docsSidebarCss)}>
+				<nav aria-label="Docs" className={docsSidebarNavClass}>
 					{renderDocsNavSections(current, currentSection, isAdmin)}
 				</nav>
 			</aside>
 			<details
-				css={docsMobileMenuCss}
+				{...css(docsMobileMenuCss)}
 				ref={closeOnNavigation}
 				onClickCapture={closeDetailsOnLinkClick}
 			>
 				<summary>
 					{renderIcon('menu', { size: '1.05em' })}
 					<span>Docs</span>
-					<span css={docsMobileMenuCurrentCss}>
+					<span {...css(docsMobileMenuCurrentCss)}>
 						{docsCurrentPageLabel(current)}
 					</span>
 				</summary>
-				<nav aria-label="Docs" css={docsSidebarNavCss}>
+				<nav aria-label="Docs" className={docsSidebarNavClass}>
 					{renderDocsNavSections(current, currentSection, isAdmin)}
 				</nav>
 			</details>
-			<div css={docsMainCss}>{children}</div>
+			<div {...css(docsMainCss)}>{children}</div>
 		</div>
 	)
 }
@@ -89,7 +89,7 @@ function renderDocsNavSections(
 	return visibleDocsNav(isAdmin).map((section) => (
 		<section
 			key={section.id}
-			css={docsNavSectionCss}
+			className={docsNavSectionClass}
 			data-docs-admin-nav={section.adminOnly ? 'true' : undefined}
 		>
 			<h2>
@@ -130,12 +130,12 @@ export function renderDocsPager(slug: string, isAdmin = false) {
 	const { prev, next } = findDocsNavNeighbors(slug, { includeAdmin: isAdmin })
 	if (!prev && !next) return null
 	return (
-		<nav aria-label="Docs order" css={docsPagerCss}>
+		<nav aria-label="Docs order" {...css(docsPagerCss)}>
 			{prev ? (
 				<SiteLink
 					preload="render"
 					href={docHref(prev.slug)}
-					css={docsPagerLinkCss}
+					{...css(docsPagerLinkCss)}
 				>
 					<span>Previous</span>
 					<strong>{prev.label}</strong>
@@ -145,7 +145,7 @@ export function renderDocsPager(slug: string, isAdmin = false) {
 				<SiteLink
 					preload="render"
 					href={docHref(next.slug)}
-					css={docsPagerNextLinkCss}
+					{...css(docsPagerNextLinkCss)}
 				>
 					<span>Next</span>
 					<strong>{next.label}</strong>
@@ -184,14 +184,18 @@ export function renderDocListItem(doc: DocSummaryLoaderData, index: number) {
 			data-rise
 			style={{ '--rise': String(index + 2) } as CSSProperties}
 		>
-			<SiteLink preload="render" href={docHref(doc.slug)} css={docListLinkCss}>
+			<SiteLink
+				preload="render"
+				href={docHref(doc.slug)}
+				{...css(docListLinkCss)}
+			>
 				<strong>{doc.title}</strong>
 				{doc.lastVerified ? (
-					<span css={docListMetaCss}>
+					<span {...css(docListMetaCss)}>
 						Verified {formatLastVerified(doc.lastVerified)}
 					</span>
 				) : null}
-				<span css={docListSummaryCss}>{doc.summary}</span>
+				<span {...css(docListSummaryCss)}>{doc.summary}</span>
 			</SiteLink>
 		</li>
 	)
@@ -199,7 +203,7 @@ export function renderDocListItem(doc: DocSummaryLoaderData, index: number) {
 
 const sidebarWidth = '15.5rem'
 /** Hang so nav-link pills sit left of the section heading text. */
-const docsNavLinkHang = '0.6rem'
+const docsNavLinkHang = 'var(---docs-nav-link-hang)'
 /**
  * Global `:focus-visible` is 2.5px outline + 3px offset. `overflow-y: auto`
  * on the sidebar computes overflow-x to auto, which would clip that ring and
@@ -209,257 +213,211 @@ const docsNavFocusGutter = '8px'
 const docsNavScrollerInset = `calc(${docsNavLinkHang} + ${docsNavFocusGutter})`
 
 const docsLayoutCss = {
-	display: 'grid',
-	gridTemplateColumns: `${sidebarWidth} minmax(0, 1fr)`,
-	columnGap: `clamp(${spacing.xl}, 4vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
-	alignItems: 'start',
-	maxWidth: layoutMaxWidths.extended,
-	marginInline: 'auto',
-	paddingInline: pageGutter,
+	'---docs-nav-link-hang': '0.6rem',
+	'--display': 'grid',
+	'--grid-template-columns': `${sidebarWidth} minmax(0, 1fr)`,
+	'--column-gap': `clamp(${spacing.xl}, 4vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
+	'--align-items': 'start',
+	'--max-width': layoutMaxWidths.extended,
+	'--margin-inline': 'auto',
+	'--padding-inline': pageGutter,
+
 	// Clicked sidebar links would otherwise become the scroll anchor; replacing
 	// the article then fights scroll restoration and the rail/content bump.
-	overflowAnchor: 'none' as const,
-	[mq.tablet]: {
-		display: 'block',
-	},
-} satisfies CSSObject
+	'--overflow-anchor': 'none',
+	'--tablet_display': 'block',
+} satisfies TokenamiProperties
 
 const docsSidebarCss = {
-	position: 'sticky' as const,
+	'--position': 'sticky',
+
 	// The sticky site header is ~4rem tall; keep the sidebar just under it.
-	top: '4.5rem',
-	maxHeight: 'calc(100vh - 5.5rem)',
-	overflowY: 'auto' as const,
-	overflowAnchor: 'none' as const,
-	paddingBlock: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) ${spacing.xl}`,
-	paddingLeft: docsNavScrollerInset,
-	paddingRight: spacing.sm,
-	borderRight: `1px solid ${colors.border}`,
-	scrollbarWidth: 'thin' as const,
+	'--top': '4.5rem',
+	'--max-height': 'calc(100vh - 5.5rem)',
+	'--overflow-y': 'auto',
+	'--overflow-anchor': 'none',
+	'--padding-block': `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) ${spacing.xl}`,
+	'--padding-left': docsNavScrollerInset,
+	'--padding-right': spacing.sm,
+	'--border-right': `1px solid ${colors.border}`,
+	'--scrollbar-width': 'thin',
+
 	// Lift out of `<main>` / `page` if a view transition still starts.
 	// Intra-docs clicks skip VT; leaving docs fades this name (styles.css).
-	[mq.tablet]: {
-		display: 'none',
-	},
-} satisfies CSSObject
+	'--tablet_display': 'none',
+} satisfies TokenamiProperties
 
-const docsSidebarNavCss = {
-	display: 'grid',
-	gap: spacing.lg,
-	fontSize: '0.92rem',
-} satisfies CSSObject
+const [docsSidebarNavClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_lg)',
+	'--font-size': '0.92rem',
+})()
 
-const docsNavSectionCss = {
-	'& h2': {
-		margin: `0 0 ${spacing.sm}`,
-		fontSize: '0.74rem',
-		fontWeight: 700,
-		letterSpacing: '0.08em',
-		textTransform: 'uppercase' as const,
-		color: colors.textMuted,
-	},
-	'& h2 a': {
-		color: 'inherit',
-		textDecoration: 'none',
-	},
-	'& h2 a[aria-current="page"]': {
-		color: colors.primaryText,
-	},
-	'&:has(a[data-section-current]) h2': {
-		color: colors.text,
-	},
-	'& ul': {
-		listStyle: 'none',
-		margin: 0,
-		padding: 0,
-		display: 'grid',
-		gap: '0.1rem',
-	},
-	'& li a': {
-		display: 'block',
-		padding: `${spacing.xs} ${docsNavLinkHang}`,
-		marginLeft: `-${docsNavLinkHang}`,
-		borderRadius: '0.45rem',
-		color: colors.textMuted,
-		textDecoration: 'none',
-		lineHeight: 1.35,
-		// Same weight for every item so the active highlight cannot reflow
-		// the rail when aria-current moves.
-		fontWeight: 650,
-		overflowAnchor: 'none' as const,
-		transition: `color ${transitions.fast}, background ${transitions.fast}`,
-	},
-	'& li a[aria-current="page"]': {
-		color: colors.primaryText,
-		background: colors.primarySoftest,
-	},
-	[hoverMq]: {
-		'& li a:hover': {
-			color: colors.text,
-			background: colors.primarySoftest,
-		},
-	},
-} satisfies CSSObject
+const [docsNavSectionClass] = css.compose({
+	'--{&_h2}_margin': '0 0 var(--space_sm)',
+	'--{&_h2}_font-size': '0.74rem',
+	'--{&_h2}_font-weight': 700,
+	'--{&_h2}_letter-spacing': '0.08em',
+	'--{&_h2}_text-transform': 'uppercase',
+	'--{&_h2}_color': 'var(--color_text-muted)',
+	'--{&_h2_a}_color': 'currentColor',
+	'--{&_h2_a}_text-decoration': 'none',
+	'--{&_h2_a[aria-current="page"]}_color': 'var(--color_primary-text)',
+	'--{&:has(a[data-section-current])_h2}_color': 'var(--color_text)',
+	'--{&_ul}_list-style': 'none',
+	'--{&_ul}_margin': 0,
+	'--{&_ul}_padding': 0,
+	'--{&_ul}_display': 'grid',
+	'--{&_ul}_gap': '0.1rem',
+	'--{&_li_a}_display': 'block',
+	'--{&_li_a}_padding': 'var(--space_xs) var(---docs-nav-link-hang)',
+	'--{&_li_a}_margin-left': 'calc(-1 * var(---docs-nav-link-hang))',
+	'--{&_li_a}_border-radius': '0.45rem',
+	'--{&_li_a}_color': 'var(--color_text-muted)',
+	'--{&_li_a}_text-decoration': 'none',
+	'--{&_li_a}_line-height': 1.35,
+
+	// Same weight for every item so the active highlight cannot reflow
+	// the rail when aria-current moves.
+	'--{&_li_a}_font-weight': 650,
+	'--{&_li_a}_overflow-anchor': 'none',
+	'--{&_li_a}_transition':
+		'color var(--transition_fast), background var(--transition_fast)',
+	'--{&_li_a[aria-current="page"]}_color': 'var(--color_primary-text)',
+	'--{&_li_a[aria-current="page"]}_background': 'var(--color_primary-softest)',
+	'--fine-pointer_{&_li_a:hover}_color': 'var(--color_text)',
+	'--fine-pointer_{&_li_a:hover}_background': 'var(--color_primary-softest)',
+})()
 
 const docsMobileMenuCss = {
-	display: 'none',
-	position: 'relative',
-	margin: `clamp(${spacing.lg}, 4vw, ${spacing.xl}) 0 0`,
-	border: `1px solid ${colors.border}`,
-	borderRadius: '0.75rem',
-	background: colors.surface,
-	'& > summary': {
-		display: 'flex',
-		alignItems: 'center',
-		gap: spacing.sm,
-		minHeight: '44px',
-		padding: `${spacing.sm} ${spacing.md}`,
-		cursor: 'pointer',
-		fontWeight: 650,
-		color: colors.text,
-		listStyle: 'none',
-	},
-	'& > summary::-webkit-details-marker': { display: 'none' },
-	'& > summary::marker': { content: '""' },
-	'& > summary [data-icon]': {
-		flex: 'none',
-		color: colors.textMuted,
-	},
-	overflow: 'visible' as const,
-	'& > nav': {
-		position: 'absolute',
-		top: '100%',
-		insetInline: 0,
-		zIndex: 1,
-		maxHeight: '65dvh',
-		overflowY: 'auto',
-		border: `1px solid ${colors.border}`,
-		borderRadius: '0.75rem',
-		background: colors.surface,
-		paddingBlock: `${spacing.sm} ${spacing.sm}`,
-		paddingRight: spacing.sm,
-		paddingLeft: docsNavScrollerInset,
-	},
-	'& h2 a': {
-		display: 'inline-flex',
-		alignItems: 'center',
-		minHeight: '44px',
-	},
-	'& li a': {
-		display: 'flex',
-		alignItems: 'center',
-		minHeight: '44px',
-		paddingBlock: spacing.sm,
-	},
-	[mq.tablet]: {
-		display: 'block',
-	},
-} satisfies CSSObject
+	'--display': 'none',
+	'--position': 'relative',
+	'--margin': `clamp(${spacing.lg}, 4vw, ${spacing.xl}) 0 0`,
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': '0.75rem',
+	'--background': colors.surface,
+	'--{&>summary}_display': 'flex',
+	'--{&>summary}_align-items': 'center',
+	'--{&>summary}_gap': spacing.sm,
+	'--{&>summary}_min-height': '44px',
+	'--{&>summary}_padding': `${spacing.sm} ${spacing.md}`,
+	'--{&>summary}_cursor': 'pointer',
+	'--{&>summary}_font-weight': 650,
+	'--{&>summary}_color': colors.text,
+	'--{&>summary}_list-style': 'none',
+	'--{&>summary::-webkit-details-marker}_display': 'none',
+	'--{&>summary::marker}_content': '""',
+	'--{&>summary_[data-icon]}_flex': 'none',
+	'--{&>summary_[data-icon]}_color': colors.textMuted,
+	'--overflow': 'visible',
+	'--{&>nav}_position': 'absolute',
+	'--{&>nav}_top': '100%',
+	'--{&>nav}_inset-inline': '0',
+	'--{&>nav}_z-index': 1,
+	'--{&>nav}_max-height': '65dvh',
+	'--{&>nav}_overflow-y': 'auto',
+	'--{&>nav}_border': `1px solid ${colors.border}`,
+	'--{&>nav}_border-radius': '0.75rem',
+	'--{&>nav}_background': colors.surface,
+	'--{&>nav}_padding-block': `${spacing.sm} ${spacing.sm}`,
+	'--{&>nav}_padding-right': spacing.sm,
+	'--{&>nav}_padding-left': docsNavScrollerInset,
+	'--{&>nav_h2_a}_display': 'inline-flex',
+	'--{&>nav_h2_a}_align-items': 'center',
+	'--{&>nav_h2_a}_min-height': '44px',
+	'--{&>nav_li_a}_display': 'flex',
+	'--{&>nav_li_a}_align-items': 'center',
+	'--{&>nav_li_a}_min-height': '44px',
+	'--{&>nav_li_a}_padding-block': spacing.sm,
+	'--tablet_display': 'block',
+} satisfies TokenamiProperties
 
 const docsMobileMenuCurrentCss = {
-	color: colors.textMuted,
-	fontWeight: 500,
-	fontSize: '0.9rem',
-} satisfies CSSObject
+	'--color': colors.textMuted,
+	'--font-weight': 500,
+	'--font-size': '0.9rem',
+} satisfies TokenamiProperties
 
 const docsMainCss = {
-	minWidth: 0,
-	overflowAnchor: 'none' as const,
-} satisfies CSSObject
+	'--min-width': '0',
+	'--overflow-anchor': 'none',
+} satisfies TokenamiProperties
 
 const docsPagerCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	justifyContent: 'space-between',
-	gap: spacing.md,
-	marginTop: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
-	[mq.mobile]: {
-		flexDirection: 'column' as const,
-	},
-} satisfies CSSObject
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--justify-content': 'space-between',
+	'--gap': spacing.md,
+	'--margin-top': `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
+	'--mobile_flex-direction': 'column',
+} satisfies TokenamiProperties
 
 const docsPagerLinkCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	padding: `${spacing.md} ${spacing.md}`,
-	border: `1px solid ${colors.border}`,
-	borderRadius: '0.75rem',
-	textDecoration: 'none',
-	color: colors.text,
-	transition: `border-color ${transitions.fast}`,
-	'& span': {
-		fontSize: '0.78rem',
-		letterSpacing: '0.06em',
-		textTransform: 'uppercase' as const,
-		color: colors.textMuted,
-	},
-	'& strong': {
-		fontWeight: 650,
-		color: colors.primaryText,
-	},
-	[hoverMq]: {
-		'&:hover': { borderColor: colors.primary },
-	},
-} satisfies CSSObject
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--padding': `${spacing.md} ${spacing.md}`,
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': '0.75rem',
+	'--text-decoration': 'none',
+	'--color': colors.text,
+	'--transition': `border-color ${transitions.fast}`,
+	'--{&_span}_font-size': '0.78rem',
+	'--{&_span}_letter-spacing': '0.06em',
+	'--{&_span}_text-transform': 'uppercase',
+	'--{&_span}_color': colors.textMuted,
+	'--{&_strong}_font-weight': 650,
+	'--{&_strong}_color': colors.primaryText,
+	'--fine-pointer_hover_border-color': colors.primary,
+} satisfies TokenamiProperties
 
-const docsPagerNextLinkCss = mergeCss(docsPagerLinkCss, {
-	marginInlineStart: 'auto',
-	textAlign: 'right' as const,
-	[mq.mobile]: {
-		marginInlineStart: 0,
-		textAlign: 'left' as const,
-	},
-})
+const docsPagerNextLinkCss = css(docsPagerLinkCss, {
+	'--margin-inline-start': 'auto',
+	'--text-align': 'right',
+	'--mobile_margin-inline-start': 0,
+	'--mobile_text-align': 'left',
+}).style
 
 export const docListCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	'& li + li': {
-		borderTop: `1px solid ${colors.border}`,
-	},
-} satisfies CSSObject
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--{&_li+li}_border-top': `1px solid ${colors.border}`,
+} satisfies TokenamiProperties
 
 const docListLinkCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	padding: `${spacing.md} 0`,
-	textDecoration: 'none',
-	color: 'inherit',
-	'& strong': {
-		fontSize: '1.08rem',
-		fontWeight: 700,
-		letterSpacing: '-0.012em',
-		transition: `color ${transitions.fast}`,
-	},
-	[hoverMq]: {
-		'&:hover strong': {
-			color: colors.primaryText,
-		},
-	},
-} satisfies CSSObject
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--padding': `${spacing.md} 0`,
+	'--text-decoration': 'none',
+	'--color': 'currentColor',
+	'--{&_strong}_font-size': '1.08rem',
+	'--{&_strong}_font-weight': 700,
+	'--{&_strong}_letter-spacing': '-0.012em',
+	'--{&_strong}_transition': `color ${transitions.fast}`,
+	'--fine-pointer_{&:hover_strong}_color': colors.primaryText,
+} satisfies TokenamiProperties
 
 const docListMetaCss = {
-	marginLeft: spacing.sm,
-	color: colors.textMuted,
-	fontSize: '0.82rem',
-} satisfies CSSObject
+	'--margin-left': spacing.sm,
+	'--color': colors.textMuted,
+	'--font-size': '0.82rem',
+} satisfies TokenamiProperties
 
 const docListSummaryCss = {
-	display: 'block',
-	color: colors.textMuted,
-	fontSize: '0.95rem',
-	lineHeight: 1.5,
-	maxWidth: '62ch',
-} satisfies CSSObject
+	'--display': 'block',
+	'--color': colors.textMuted,
+	'--font-size': '0.95rem',
+	'--line-height': 1.5,
+	'--max-width': '62ch',
+} satisfies TokenamiProperties
 
 export const docsGroupCss = stackCss('sm')
 
 export const docsGroupHeadingCss = {
-	margin: 0,
-	fontSize: '1.05rem',
-	fontWeight: 720,
-	letterSpacing: '0.04em',
-	textTransform: 'uppercase' as const,
-	color: colors.textMuted,
-} satisfies CSSObject
+	'--margin': 0,
+	'--font-size': '1.05rem',
+	'--font-weight': 720,
+	'--letter-spacing': '0.04em',
+	'--text-transform': 'uppercase',
+	'--color': colors.textMuted,
+} satisfies TokenamiProperties

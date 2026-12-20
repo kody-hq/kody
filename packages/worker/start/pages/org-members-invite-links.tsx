@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
@@ -28,12 +28,11 @@ import {
 } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
-	mq,
 	radius,
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { useQuery, type QueryKey } from '@tanstack/react-query'
 import { useRef, useState, type ReactNode } from 'react'
 import { useInviteHandoff } from '../use-invite-handoff.ts'
@@ -252,11 +251,11 @@ export function OrgMembersInviteLinks({
 					<Tab name="link">Invite link</Tab>
 					<Tab name="email">Email or username</Tab>
 				</TabList>
-				<TabPanel name="link" css={tabPanelCss} ref={observeSection}>
+				<TabPanel name="link" {...tabPanelProps} ref={observeSection}>
 					{copiedLink ? (
 						<Stack gap="xs">
-							<div css={copiedLinkCss} data-testid="invite-link-url">
-								<code css={copiedLinkCodeCss}>{copiedLink.url}</code>
+							<div {...css(copiedLinkCss)} data-testid="invite-link-url">
+								<code {...css(copiedLinkCodeCss)}>{copiedLink.url}</code>
 								<Button
 									type="button"
 									variant="primary"
@@ -286,7 +285,7 @@ export function OrgMembersInviteLinks({
 									Copy again
 								</Button>
 							</div>
-							<p css={smallMutedCss}>
+							<p className={smallMutedClass}>
 								{copiedLink.copied ? 'Copied just now. ' : ''}Kody only stores a
 								hash, so copy it before you leave this page.
 							</p>
@@ -298,19 +297,19 @@ export function OrgMembersInviteLinks({
 							<p role="status">Invite links could not load.</p>
 						) : null
 					) : links.length > 0 ? (
-						<ul css={listCss} data-testid="org-invite-links">
+						<ul {...css(listCss)} data-testid="org-invite-links">
 							{links.map((link, index) => (
 								<li
 									key={link.id}
-									css={[rowCss, index === 0 ? firstRowCss : null]}
+									{...css(rowCss, index === 0 ? firstRowCss : undefined)}
 									data-testid="org-invite-link"
 									data-invite-link-id={link.id}
 								>
-									<span css={rowTextCss}>
-										<span css={rowNameCss}>
+									<span className={rowTextClass}>
+										<span {...css(rowNameCss)}>
 											{link.label?.trim() || `${link.roleLabel} link`}
 										</span>
-										<span css={smallMutedCss}>
+										<span className={smallMutedClass}>
 											{`${link.roleLabel}${link.teamNames.length > 0 ? ` · ${link.teamNames.join(', ')}` : ''} · ${link.useCount}${link.maxUses != null ? ` / ${link.maxUses}` : ''} uses`}
 											{link.lastUsedAt ? (
 												<> · Last used {formatTimestampDate(link.lastUsedAt)}</>
@@ -318,7 +317,7 @@ export function OrgMembersInviteLinks({
 											{' · '}Expires {formatTimestampDate(link.expiresAt)}
 										</span>
 										{link.allowedEmailDomains.length > 0 ? (
-											<span css={smallMutedCss}>
+											<span className={smallMutedClass}>
 												{`Domains ${link.allowedEmailDomains.join(', ')}`}
 											</span>
 										) : null}
@@ -342,7 +341,7 @@ export function OrgMembersInviteLinks({
 							))}
 						</ul>
 					) : (
-						<p css={smallMutedCss} data-testid="org-invite-links-empty">
+						<p className={smallMutedClass} data-testid="org-invite-links-empty">
 							No active invite links.
 						</p>
 					)}
@@ -350,7 +349,7 @@ export function OrgMembersInviteLinks({
 					{formOpen ? (
 						<form
 							data-testid="org-invite-link-form"
-							css={stackCss('md')}
+							{...css(stackCss('md'))}
 							onSubmit={(event) => {
 								event.preventDefault()
 								void createLink()
@@ -367,7 +366,7 @@ export function OrgMembersInviteLinks({
 										}}
 										value={role}
 										aria-label="Invite link role"
-										css={roleSelectCss}
+										{...css(roleSelectCss)}
 										onChange={(event) =>
 											setRole(event.currentTarget.value as typeof role)
 										}
@@ -379,7 +378,7 @@ export function OrgMembersInviteLinks({
 										))}
 									</Select>
 								</Field>
-								<Field label="Label (optional)" css={labelFieldCss}>
+								<Field label="Label (optional)" {...css(labelFieldCss)}>
 									<Input
 										value={label}
 										autoComplete="off"
@@ -392,7 +391,7 @@ export function OrgMembersInviteLinks({
 										value={days}
 										inputMode="numeric"
 										autoComplete="off"
-										css={daysInputCss}
+										{...css(daysInputCss)}
 										onChange={(event) => setDays(event.currentTarget.value)}
 									/>
 								</Field>
@@ -401,26 +400,26 @@ export function OrgMembersInviteLinks({
 								open={advancedOpen}
 								onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
 							>
-								<summary css={summaryCss}>
+								<summary {...css(summaryCss)}>
 									Teams, domains, and use limit
 								</summary>
-								<Stack gap="md" css={detailsBodyCss}>
+								<Stack gap="md" {...css(detailsBodyCss)}>
 									{teamOptions.isError ? (
 										<p role="status">Teams could not load.</p>
 									) : null}
 									{teams.length > 0 ? (
-										<fieldset css={teamFieldsetCss}>
-											<span css={fieldLabelCss}>Default teams</span>
-											<p css={fieldDescriptionCss}>
+										<fieldset {...teamFieldsetProps}>
+											<span {...css(fieldLabelCss)}>Default teams</span>
+											<p {...css(fieldDescriptionCss)}>
 												People who join with this link are also added to these
 												teams.
 											</p>
-											<ul css={teamListCss}>
+											<ul {...css(teamListCss)}>
 												{teams.map((team) => {
 													const checked = selectedTeamIds.includes(team.id)
 													return (
 														<li key={team.id}>
-															<label css={teamOptionCss}>
+															<label className={teamOptionClass}>
 																<Checkbox
 																	checked={checked}
 																	onChange={() => toggleTeam(team.id)}
@@ -459,11 +458,11 @@ export function OrgMembersInviteLinks({
 									</Field>
 								</Stack>
 							</details>
-							<p css={fieldDescriptionCss}>
+							<p {...css(fieldDescriptionCss)}>
 								Copy the link now. Kody only stores a hash, so you can&apos;t
 								see it again later.
 							</p>
-							<div css={accountActionsCss}>
+							<div {...css(accountActionsCss)}>
 								<Button
 									type="submit"
 									disabled={pending}
@@ -485,7 +484,7 @@ export function OrgMembersInviteLinks({
 						</form>
 					) : null}
 				</TabPanel>
-				<TabPanel name="email" css={tabPanelCss}>
+				<TabPanel name="email" {...tabPanelProps}>
 					{emailTabContent}
 				</TabPanel>
 			</Tabs>
@@ -493,122 +492,112 @@ export function OrgMembersInviteLinks({
 	)
 }
 
-const tabPanelCss: CSSObject = {
-	...stackCss('md'),
-	paddingTop: spacing.md,
+const tabPanelProps = css(stackCss('md'), {
+	'--padding-top': spacing.md,
+})
+
+const [smallMutedClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+	'--overflow-wrap': 'anywhere',
+})()
+
+const listCss: TokenamiProperties = {
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': 0,
+	'--border': `1px solid ${colors.borderSubtle}`,
+	'--border-radius': radius.md,
+	'--overflow': 'hidden',
 }
 
-const smallMutedCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	overflowWrap: 'anywhere',
+const rowCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--padding': `${spacing.sm} ${spacing.md}`,
+	'--border-top': `1px solid ${colors.borderSubtle}`,
+	'--min-width': '0',
 }
 
-const listCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: 0,
-	border: `1px solid ${colors.borderSubtle}`,
-	borderRadius: radius.md,
-	overflow: 'hidden',
+const firstRowCss: TokenamiProperties = { '--border-top': '0' }
+
+const [rowTextClass] = css.compose({
+	'--flex': '1 1 12rem',
+	'--min-width': '0',
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+})()
+
+const rowNameCss: TokenamiProperties = {
+	'--font-weight': typography.fontWeight.semibold,
+	'--overflow-wrap': 'anywhere',
 }
 
-const rowCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'center',
-	gap: spacing.sm,
-	padding: `${spacing.sm} ${spacing.md}`,
-	borderTop: `1px solid ${colors.borderSubtle}`,
-	minWidth: 0,
+const roleSelectCss: TokenamiProperties = {
+	'--width': 'auto',
+	'--min-width': '8rem',
+	'--mobile_min-width': 'min(100%, 8rem)',
+	'--mobile_max-width': '100%',
 }
 
-const firstRowCss: CSSObject = {
-	borderTop: 0,
+const labelFieldCss: TokenamiProperties = {
+	'--flex': '1 1 12rem',
+	'--min-width': '0',
 }
 
-const rowTextCss: CSSObject = {
-	flex: '1 1 12rem',
-	minWidth: 0,
-	display: 'grid',
-	gap: spacing.xs,
+const daysInputCss: TokenamiProperties = { '--width': '6rem' }
+
+const summaryCss: TokenamiProperties = {
+	'--cursor': 'pointer',
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
+	'--width': 'fit-content',
 }
 
-const rowNameCss: CSSObject = {
-	fontWeight: typography.fontWeight.semibold,
-	overflowWrap: 'anywhere',
+const detailsBodyCss: TokenamiProperties = { '--padding-top': spacing.md }
+
+const teamFieldsetProps = css(fieldCss, {
+	'--border': '0',
+	'--margin': 0,
+	'--padding': 0,
+	'--min-width': '0',
+})
+
+const teamListCss: TokenamiProperties = {
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.xs,
 }
 
-const roleSelectCss: CSSObject = {
-	width: 'auto',
-	minWidth: '8rem',
-	[mq.mobile]: {
-		minWidth: 'min(100%, 8rem)',
-		maxWidth: '100%',
-	},
+const [teamOptionClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--font-size': 'var(--size_sm)',
+})()
+
+const copiedLinkCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--flex-wrap': 'wrap',
+	'--padding': spacing.md,
+	'--border-radius': radius.card,
+	'--border': `1.5px solid ${colors.border}`,
+	'--background-color': colors.surface,
 }
 
-const labelFieldCss: CSSObject = {
-	flex: '1 1 12rem',
-	minWidth: 0,
-}
-
-const daysInputCss: CSSObject = {
-	width: '6rem',
-}
-
-const summaryCss: CSSObject = {
-	cursor: 'pointer',
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	width: 'fit-content',
-}
-
-const detailsBodyCss: CSSObject = {
-	paddingTop: spacing.md,
-}
-
-const teamFieldsetCss: CSSObject = {
-	...fieldCss,
-	border: 0,
-	margin: 0,
-	padding: 0,
-	minWidth: 0,
-}
-
-const teamListCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.xs,
-}
-
-const teamOptionCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	fontSize: typography.fontSize.sm,
-}
-
-const copiedLinkCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	flexWrap: 'wrap',
-	padding: spacing.md,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-}
-
-const copiedLinkCodeCss: CSSObject = {
-	flex: '1 1 12rem',
-	minWidth: 0,
-	overflowWrap: 'anywhere',
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.sm,
+const copiedLinkCodeCss: TokenamiProperties = {
+	'--flex': '1 1 12rem',
+	'--min-width': '0',
+	'--overflow-wrap': 'anywhere',
+	'--font-family': typography.fontFamilyMono,
+	'--font-size': typography.fontSize.sm,
 }

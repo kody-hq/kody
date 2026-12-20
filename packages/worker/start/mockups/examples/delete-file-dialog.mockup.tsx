@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { Button } from '../../components/button.tsx'
 import { Dialog, DialogActions } from '../../components/dialog.tsx'
 import { Field } from '../../components/field.tsx'

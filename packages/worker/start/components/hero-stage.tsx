@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { publicAsset, publicAssetSrcSet } from '../public-assets.ts'
-import type { CSSObject } from '@emotion/react'
+
 import type { CSSProperties, RefCallback } from 'react'
 import { heroBaseImage } from '#universal/landing-images.ts'
 
@@ -17,8 +17,6 @@ import { heroBaseImage } from '#universal/landing-images.ts'
  * differ per surface.
  */
 
-const motionOk = '@media (prefers-reduced-motion: no-preference)'
-
 const stageProps = [
 	{
 		src: 'prop-1',
@@ -30,9 +28,9 @@ const stageProps = [
 			'--x': '11.4%',
 			'--y': '17.38%',
 			'--w': '20.49%',
-			'--dur': '8s',
-			'--del': '-2s',
-			'--in': '250ms',
+			'---dur': '8s',
+			'---del': '-2s',
+			'---in': '250ms',
 		},
 	},
 	{
@@ -45,10 +43,10 @@ const stageProps = [
 			'--x': '13.32%',
 			'--y': '47.93%',
 			'--w': '3.83%',
-			'--amt': '-14px',
-			'--dur': '6s',
-			'--del': '-1s',
-			'--in': '320ms',
+			'---amt': '-14px',
+			'---dur': '6s',
+			'---del': '-1s',
+			'---in': '320ms',
 		},
 	},
 	{
@@ -61,9 +59,9 @@ const stageProps = [
 			'--x': '16.75%',
 			'--y': '54.31%',
 			'--w': '13.96%',
-			'--dur': '9s',
-			'--del': '-4s',
-			'--in': '390ms',
+			'---dur': '9s',
+			'---del': '-4s',
+			'---in': '390ms',
 		},
 	},
 	{
@@ -76,9 +74,9 @@ const stageProps = [
 			'--x': '22.25%',
 			'--y': '36.52%',
 			'--w': '8.61%',
-			'--dur': '7s',
-			'--del': '-3s',
-			'--in': '460ms',
+			'---dur': '7s',
+			'---del': '-3s',
+			'---in': '460ms',
 		},
 	},
 	{
@@ -91,10 +89,10 @@ const stageProps = [
 			'--x': '29.11%',
 			'--y': '71.85%',
 			'--w': '3.75%',
-			'--amt': '-12px',
-			'--dur': '5.5s',
-			'--del': '-2.5s',
-			'--in': '530ms',
+			'---amt': '-12px',
+			'---dur': '5.5s',
+			'---del': '-2.5s',
+			'---in': '530ms',
 		},
 	},
 	{
@@ -107,10 +105,10 @@ const stageProps = [
 			'--x': '67.46%',
 			'--y': '36.68%',
 			'--w': '3.27%',
-			'--amt': '-13px',
-			'--dur': '6.5s',
-			'--del': '-5s',
-			'--in': '600ms',
+			'---amt': '-13px',
+			'---dur': '6.5s',
+			'---del': '-5s',
+			'---in': '600ms',
 		},
 	},
 	{
@@ -123,9 +121,9 @@ const stageProps = [
 			'--x': '68.58%',
 			'--y': '58.61%',
 			'--w': '15.95%',
-			'--dur': '8.5s',
-			'--del': '-1.5s',
-			'--in': '670ms',
+			'---dur': '8.5s',
+			'---del': '-1.5s',
+			'---in': '670ms',
 		},
 	},
 	{
@@ -138,9 +136,9 @@ const stageProps = [
 			'--x': '72.01%',
 			'--y': '40.35%',
 			'--w': '12.2%',
-			'--dur': '7.5s',
-			'--del': '-6s',
-			'--in': '740ms',
+			'---dur': '7.5s',
+			'---del': '-6s',
+			'---in': '740ms',
 		},
 	},
 	{
@@ -153,9 +151,9 @@ const stageProps = [
 			'--x': '74.72%',
 			'--y': '22.41%',
 			'--w': '12.84%',
-			'--dur': '9.5s',
-			'--del': '-3.5s',
-			'--in': '810ms',
+			'---dur': '9.5s',
+			'---del': '-3.5s',
+			'---in': '810ms',
 		},
 	},
 ] as const
@@ -248,7 +246,7 @@ export type HeroStageProps = {
 export function HeroStage(props: HeroStageProps) {
 	return (
 		<div
-			css={props.size === 'auth' ? authStageCss : landingStageCss}
+			{...css(props.size === 'auth' ? authStageCss : landingStageCss)}
 			ref={stageParallaxRef}
 		>
 			<img
@@ -261,7 +259,11 @@ export function HeroStage(props: HeroStageProps) {
 				decoding="async"
 				data-depth="-0.06"
 				alt={props.alt}
-				css={{ width: '100%', height: 'auto', display: 'block' }}
+				{...css({
+					'--width': '100%',
+					'--height': 'auto',
+					'--display': 'block',
+				})}
 			/>
 			{stageProps.map((prop) => (
 				<img
@@ -273,70 +275,48 @@ export function HeroStage(props: HeroStageProps) {
 					loading="lazy"
 					decoding="async"
 					data-depth={String(prop.depth)}
-					style={prop.vars as CSSProperties}
-					css={prop.tilt ? stagePropTiltCss : stagePropCss}
+					{...css(
+						prop.tilt ? stagePropTiltCss : stagePropCss,
+						prop.vars as CSSProperties,
+					)}
 				/>
 			))}
 		</div>
 	)
 }
 
-const stageBaseCss: CSSObject = {
-	position: 'relative' as const,
-	aspectRatio: '1',
-	marginInline: 'auto',
-	'@keyframes prop-in': {
-		from: { opacity: 0 },
-		to: { opacity: 1 },
-	},
-	'@keyframes prop-drift': {
-		from: { translate: '0 0' },
-		to: { translate: '0 var(--amt, -9px)' },
-	},
-	'@keyframes prop-drift-tilt': {
-		from: { translate: '0 0', rotate: '0deg' },
-		to: { translate: '0 var(--amt, -9px)', rotate: '2deg' },
-	},
+const stageBaseCss: TokenamiProperties = {
+	'--position': 'relative',
+	'--aspect-ratio': '1',
+	'--margin-inline': 'auto',
 }
 
-const landingStageCss: CSSObject = {
-	...stageBaseCss,
-	width: 'min(100%, 640px)',
-}
+const landingStageCss: TokenamiProperties = css(stageBaseCss, {
+	'--width': 'min(100%, 640px)',
+}).style
 
 /* The login panel's wrapper owns the stage width (440px, shrinking on short
    viewports) so its lantern glow stays aligned with the art. */
-const authStageCss: CSSObject = {
-	...stageBaseCss,
-	width: '100%',
-}
+const authStageCss: TokenamiProperties = css(stageBaseCss, {
+	'--width': '100%',
+}).style
 
-const stagePropBaseCss: CSSObject = {
-	position: 'absolute' as const,
-	left: 'var(--x)',
-	top: 'var(--y)',
-	width: 'var(--w)',
-	height: 'auto',
+const stagePropBaseCss: TokenamiProperties = {
+	'--position': 'absolute',
+	'--left': 'var(--x)',
+	'--top': 'var(--y)',
+	'--width': 'var(--w)',
+	'--height': 'auto',
 }
 
 /* Each prop drifts on its own period; negative delays desync the field.
    Entrance fade is staggered outward from Kody. Enhance-only. */
-const stagePropCss: CSSObject = {
-	...stagePropBaseCss,
-	[motionOk]: {
-		':root.js &': {
-			animation:
-				'prop-in 600ms var(--ease-out) var(--in, 300ms) both, prop-drift var(--dur, 7s) ease-in-out var(--del, 0s) infinite alternate',
-		},
-	},
-}
+const stagePropCss: TokenamiProperties = css(stagePropBaseCss, {
+	'--motion_has-js_animation':
+		'var(--anim_prop-in) 600ms var(--ease-out) var(---in, 300ms) both, var(--anim_prop-drift) var(---dur, 7s) ease-in-out var(---del, 0s) infinite alternate',
+}).style
 
-const stagePropTiltCss: CSSObject = {
-	...stagePropBaseCss,
-	[motionOk]: {
-		':root.js &': {
-			animation:
-				'prop-in 600ms var(--ease-out) var(--in, 300ms) both, prop-drift-tilt var(--dur, 7s) ease-in-out var(--del, 0s) infinite alternate',
-		},
-	},
-}
+const stagePropTiltCss: TokenamiProperties = css(stagePropBaseCss, {
+	'--motion_has-js_animation':
+		'var(--anim_prop-in) 600ms var(--ease-out) var(---in, 300ms) both, var(--anim_prop-drift-tilt) var(---dur, 7s) ease-in-out var(---del, 0s) infinite alternate',
+}).style

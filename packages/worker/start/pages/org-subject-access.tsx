@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import {
 	orgRoleAccessDescription,
 	orgRoleHasFullAccess,
@@ -259,14 +259,14 @@ function OrgSubjectAccessContent({
 				description={`What ${subject.kind === 'org' ? 'every member' : label} can use in @${data.org.slug}. Grants apply only inside this organization, and credentials stay here.`}
 				currentHref={href}
 			/>
-			<p css={backCss}>
+			<p {...css(backCss)}>
 				<SiteLink href={orgGrantsPath(data.org.slug)} data-testid="access-back">
 					{renderIcon('arrow-left', { size: '1rem' })}
 					All grants
 				</SiteLink>
 			</p>
 			<div
-				css={personCss}
+				{...css(personCss)}
 				data-testid="access-subject"
 				data-subject-kind={subject.kind}
 			>
@@ -288,15 +288,17 @@ function OrgSubjectAccessContent({
 						variant="well"
 					/>
 				) : (
-					<span aria-hidden="true" css={iconCss}>
+					<span aria-hidden="true" {...css(iconCss)}>
 						{renderIcon(subject.kind === 'team' ? 'users' : 'globe', {
 							size: '1.25rem',
 						})}
 					</span>
 				)}
-				<span css={rowTextCss}>
-					<span css={rowNameCss}>{label}</span>
-					<span css={rowDetailCss}>{subjectNote(subject, data.org.slug)}</span>
+				<span {...css(rowTextCss)}>
+					<span {...css(rowNameCss)}>{label}</span>
+					<span className={rowDetailClass}>
+						{subjectNote(subject, data.org.slug)}
+					</span>
 				</span>
 			</div>
 			{message ? (
@@ -349,7 +351,7 @@ function OrgSubjectAccessContent({
 			{canAddAccess ? (
 				<div
 					ref={observeSection}
-					css={{ minBlockSize: 1 }}
+					{...css({ '--min-block-size': '1px' })}
 					data-testid="access-options-section"
 				>
 					{accessOptions.isError ? (
@@ -430,13 +432,13 @@ function AccessGrantTable(props: {
 		cells: {
 			resource: (
 				<span
-					css={cellTextCss}
+					className={cellTextClass}
 					data-testid="access-grant"
 					data-grant-id={grant.id}
 					data-via={grant.via}
 				>
-					<span css={cellNameCss}>{grant.resourceLabel}</span>
-					<span css={rowDetailCss}>
+					<span {...css(cellNameCss)}>{grant.resourceLabel}</span>
+					<span className={rowDetailClass}>
 						{resourceTypeLabel(grant.resourceType)}
 					</span>
 				</span>
@@ -451,7 +453,7 @@ function AccessGrantTable(props: {
 	}))
 	if (props.grants.length === 0) {
 		return (
-			<p css={mutedCopyCss} data-testid={`${props.testId}-empty`}>
+			<p className={mutedCopyClass} data-testid={`${props.testId}-empty`}>
 				{props.emptyLabel}
 			</p>
 		)
@@ -459,7 +461,7 @@ function AccessGrantTable(props: {
 	const filtered = Boolean(query || type)
 	const canBulk = !inherited && data.canManage
 	return (
-		<div data-testid={props.testId} css={accessTableCss}>
+		<div data-testid={props.testId} {...css(accessTableCss)}>
 			<RecordTable
 				mode="none"
 				dense
@@ -635,7 +637,7 @@ function GrantAccessCell({
 						: (grant.preset ?? '')
 				}
 				disabled={change.isPending}
-				css={selectCss}
+				{...css(selectCss)}
 				onChange={(event) => {
 					const preset = event.currentTarget.value as Preset
 					const isCurrent = capture()
@@ -680,9 +682,12 @@ function GrantAccessCell({
 	const summary = grantAccessSummary(grant)
 	if (groups.length === 0) return <span>{summary}</span>
 	return (
-		<details css={permissionDetailsCss} data-testid="access-grant-permissions">
+		<details
+			{...css(permissionDetailsCss)}
+			data-testid="access-grant-permissions"
+		>
 			<summary>{summary}</summary>
-			<dl css={permissionListCss}>
+			<dl {...css(permissionListCss)}>
 				{groups.map((group) => (
 					<div key={group.label}>
 						<dt>{group.label}</dt>
@@ -817,12 +822,12 @@ function AddAccessForm({
 			description={`Pick the packages and credentials ${label} should be able to use. Each one is its own grant, so you can trim it later.`}
 		>
 			{nothingToGrant ? (
-				<p css={mutedCopyCss} data-testid="access-add-empty">
+				<p className={mutedCopyClass} data-testid="access-add-empty">
 					There is nothing else here you can share with {label}.
 				</p>
 			) : (
 				<form
-					css={formCss}
+					{...css(formCss)}
 					data-testid="access-add-form"
 					onSubmit={(event) => {
 						event.preventDefault()
@@ -873,7 +878,7 @@ function AddAccessForm({
 							</>
 						}
 					>
-						<Select disabled value={data.org.slug} css={selectCss}>
+						<Select disabled value={data.org.slug} {...css(selectCss)}>
 							<option value={data.org.slug}>@{data.org.slug}</option>
 						</Select>
 					</Field>
@@ -887,30 +892,32 @@ function AddAccessForm({
 						/>
 					</Field>
 					{options.packages.length > 0 ? (
-						<fieldset css={fieldsetCss} disabled={mutation.isPending}>
-							<legend css={fieldLabelCss}>Packages</legend>
-							<div css={checkListCss}>
+						<fieldset className={fieldsetClass} disabled={mutation.isPending}>
+							<legend {...css(fieldLabelCss)}>Packages</legend>
+							<div className={checkListClass}>
 								{options.packages.filter(matches).map((option) => {
 									const checked = packageIds.includes(option.resourceId)
 									return (
-										<div key={option.resourceId} css={checkGroupCss}>
+										<div key={option.resourceId} {...css(checkGroupCss)}>
 											<label
-												css={checkRowCss}
+												{...css(checkRowCss)}
 												data-testid="access-add-package"
 												data-resource-id={option.resourceId}
 											>
 												<Checkbox
 													checked={checked}
-													css={checkboxCss}
+													{...css(checkboxCss)}
 													onChange={() =>
 														toggle(setPackageIds, option.resourceId)
 													}
 												/>
-												<span css={checkTextCss}>
-													<span css={checkLabelCss}>{option.label}</span>
+												<span className={checkTextClass}>
+													<span className={checkLabelClass}>
+														{option.label}
+													</span>
 													{option.detail &&
 													!option.label.includes(option.detail) ? (
-														<span css={fieldDescriptionCss}>
+														<span {...css(fieldDescriptionCss)}>
 															{option.detail}
 														</span>
 													) : null}
@@ -918,17 +925,17 @@ function AddAccessForm({
 											</label>
 											{checked && option.appGrantable ? (
 												<label
-													css={[checkRowCss, nestedCheckCss]}
+													{...css(checkRowCss, nestedCheckCss)}
 													data-testid="access-add-app"
 												>
 													<Checkbox
 														checked={appIds.includes(option.resourceId)}
-														css={checkboxCss}
+														{...css(checkboxCss)}
 														onChange={() =>
 															toggle(setAppIds, option.resourceId)
 														}
 													/>
-													<span css={checkLabelCss}>
+													<span className={checkLabelClass}>
 														Also let them open its app
 													</span>
 												</label>
@@ -949,7 +956,7 @@ function AddAccessForm({
 								<Select
 									value={packagePreset}
 									data-testid="access-add-package-preset"
-									css={selectCss}
+									{...css(selectCss)}
 									onChange={(event) =>
 										setPackagePreset(event.currentTarget.value as Preset)
 									}
@@ -964,28 +971,30 @@ function AddAccessForm({
 						</fieldset>
 					) : null}
 					{options.credentials.length > 0 ? (
-						<fieldset css={fieldsetCss} disabled={mutation.isPending}>
-							<legend css={fieldLabelCss}>Credentials</legend>
-							<div css={checkListCss}>
+						<fieldset className={fieldsetClass} disabled={mutation.isPending}>
+							<legend {...css(fieldLabelCss)}>Credentials</legend>
+							<div className={checkListClass}>
 								{options.credentials.filter(matches).map((option) => (
 									<label
 										key={option.resourceId}
-										css={checkRowCss}
+										{...css(checkRowCss)}
 										data-testid="access-add-credential"
 										data-resource-id={option.resourceId}
 									>
 										<Checkbox
 											checked={credentialIds.includes(option.resourceId)}
-											css={checkboxCss}
+											{...css(checkboxCss)}
 											onChange={() =>
 												toggle(setCredentialIds, option.resourceId)
 											}
 										/>
-										<span css={checkTextCss}>
-											<span css={checkLabelCss}>{option.label}</span>
+										<span className={checkTextClass}>
+											<span className={checkLabelClass}>{option.label}</span>
 											{option.detail &&
 											!option.label.includes(option.detail) ? (
-												<span css={fieldDescriptionCss}>{option.detail}</span>
+												<span {...css(fieldDescriptionCss)}>
+													{option.detail}
+												</span>
 											) : null}
 										</span>
 									</label>
@@ -995,7 +1004,7 @@ function AddAccessForm({
 								<Select
 									value={credentialPreset}
 									data-testid="access-add-credential-preset"
-									css={selectCss}
+									{...css(selectCss)}
 									onChange={(event) =>
 										setCredentialPreset(event.currentTarget.value as Preset)
 									}
@@ -1014,7 +1023,7 @@ function AddAccessForm({
 							{message.text}
 						</AccountManagementMessage>
 					) : null}
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						<Button
 							type="submit"
 							data-testid="access-add-save"
@@ -1037,166 +1046,143 @@ function AddAccessForm({
 
 /** Phone cards: name on top, then access with Remove beside it. */
 const accessTableCss = {
-	'@container (max-width: 620px)': {
-		'& tbody tr:has(> td[data-primary])': {
-			gridTemplateColumns: 'auto minmax(0, 1fr) auto',
-		},
-		'& td[data-primary], & td[data-label="From"]': { gridColumn: '2 / -1' },
-		'& td[data-label="Actions"]': { gridColumn: 3, gridRow: 2 },
-		'& td[data-label="Access"]::before, & td[data-label="Actions"]::before': {
-			content: 'none',
-		},
-	},
+	'--container-620_{&_tbody_tr:has(>td[data-primary])}_grid-template-columns':
+		'auto minmax(0, 1fr) auto',
+	'--container-620_{&_td[data-primary],&_td[data-label="From"]}_grid-column':
+		'2 / -1',
+	'--container-620_{&_td[data-label="Actions"]}_grid-column': 3,
+	'--container-620_{&_td[data-label="Actions"]}_grid-row': 2,
+	'--container-620_{&_td[data-label="Access"]::before,&_td[data-label="Actions"]::before}_content':
+		'none',
 } as const
 
-const mutedCopyCss = {
-	margin: 0,
-	color: colors.textMuted,
-	lineHeight: 1.5,
-}
+const [mutedCopyClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--line-height': 1.5,
+})()
 
 const backCss = {
-	margin: 0,
-	'& a': {
-		display: 'inline-flex',
-		alignItems: 'center',
-		gap: spacing.xs,
-		fontWeight: 600,
-	},
+	'--margin': 0,
+	'--{&_a}_display': 'inline-flex',
+	'--{&_a}_align-items': 'center',
+	'--{&_a}_gap': spacing.xs,
+	'--{&_a}_font-weight': 600,
 }
 
 const personCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
-	minWidth: 0,
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.md,
+	'--min-width': '0',
 }
 
 const rowTextCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-	flex: '1 1 12rem',
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--min-width': '0',
+	'--flex': '1 1 12rem',
 }
 
 const rowNameCss = {
-	fontWeight: 650,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap' as const,
+	'--font-weight': 650,
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
+	'--white-space': 'nowrap',
 }
 
-const cellTextCss = {
-	display: 'grid',
-	gap: '0.1rem',
-	minWidth: 0,
-}
+const [cellTextClass] = css.compose({
+	'--display': 'grid',
+	'--gap': '0.1rem',
+	'--min-width': '0',
+})()
 
-const cellNameCss = {
-	fontWeight: 650,
-	overflowWrap: 'anywhere' as const,
-}
+const cellNameCss = { '--font-weight': 650, '--overflow-wrap': 'anywhere' }
 
 const permissionDetailsCss = {
-	minWidth: 0,
-	'& > summary': {
-		cursor: 'pointer',
-		overflowWrap: 'anywhere' as const,
-	},
+	'--min-width': '0',
+	'--{&>summary}_cursor': 'pointer',
+	'--{&>summary}_overflow-wrap': 'anywhere',
 }
 
 const permissionListCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	margin: `${spacing.xs} 0 0`,
-	fontSize: typography.fontSize.sm,
-	'& dt': { fontWeight: 650 },
-	'& dd': {
-		margin: 0,
-		color: colors.textMuted,
-		overflowWrap: 'anywhere' as const,
-	},
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--margin': `${spacing.xs} 0 0`,
+	'--font-size': typography.fontSize.sm,
+	'--{&_dt}_font-weight': 650,
+	'--{&_dd}_margin': 0,
+	'--{&_dd}_color': colors.textMuted,
+	'--{&_dd}_overflow-wrap': 'anywhere',
 }
 
-const rowDetailCss = {
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-}
+const [rowDetailClass] = css.compose({
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text-muted)',
+})()
 
 const iconCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '2.75rem',
-	height: '2.75rem',
-	borderRadius: radius.full,
-	color: colors.textMuted,
-	backgroundColor: colors.background,
-	flexShrink: 0,
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--width': '2.75rem',
+	'--height': '2.75rem',
+	'--border-radius': radius.full,
+	'--color': colors.textMuted,
+	'--background-color': colors.background,
+	'--flex-shrink': 0,
 }
 
-const formCss = {
-	display: 'grid',
-	gap: spacing.lg,
-}
+const formCss = { '--display': 'grid', '--gap': spacing.lg }
 
-const selectCss = {
-	padding: `${spacing.sm} ${spacing.sm}`,
-}
+const selectCss = { '--padding': `${spacing.sm} ${spacing.sm}` }
 
-const fieldsetCss = {
-	border: 0,
-	margin: 0,
-	padding: 0,
-	minWidth: 0,
-	display: 'grid',
-	gap: spacing.sm,
-	'&:disabled': { opacity: 0.6 },
-}
+const [fieldsetClass] = css.compose({
+	'--border': '0',
+	'--margin': 0,
+	'--padding': 0,
+	'--min-width': '0',
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--disabled_opacity': 0.6,
+})()
 
-const checkListCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	maxHeight: '22rem',
-	overflowY: 'auto' as const,
-}
+const [checkListClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--max-height': '22rem',
+	'--overflow-y': 'auto',
+})()
 
-const checkGroupCss = {
-	display: 'grid',
-	gap: spacing.xs,
-}
+const checkGroupCss = { '--display': 'grid', '--gap': spacing.xs }
 
 const checkRowCss = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.sm,
-	padding: `${spacing.sm} ${spacing.md}`,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	cursor: 'pointer',
-	'&:has(input:checked)': {
-		borderColor: colors.primary,
-		backgroundColor: colors.primarySoftest,
-	},
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': spacing.sm,
+	'--padding': `${spacing.sm} ${spacing.md}`,
+	'--border-radius': radius.card,
+	'--border': `1.5px solid ${colors.border}`,
+	'--background-color': colors.surface,
+	'--cursor': 'pointer',
+	'--{&:has(input:checked)}_border-color': colors.primary,
+	'--{&:has(input:checked)}_background-color': colors.primarySoftest,
 }
 
-const nestedCheckCss = {
-	marginLeft: spacing.lg,
-}
+const nestedCheckCss = { '--margin-left': spacing.lg }
 
 const checkboxCss = {
-	marginTop: spacing.xs,
-	accentColor: colors.primary,
-	flexShrink: 0,
+	'--margin-top': spacing.xs,
+	'--accent-color': colors.primary,
+	'--flex-shrink': 0,
 }
 
-const checkTextCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-}
+const [checkTextClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+})()
 
-const checkLabelCss = {
-	fontWeight: 600,
-}
+const [checkLabelClass] = css.compose({
+	'--font-weight': 600,
+})()

@@ -1,34 +1,33 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useState } from 'react'
 import type { QueryKey, UseQueryOptions } from '@tanstack/react-query'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	buildAdminEmailHtmlPreviewDocument,
 	emailHtmlPreviewSandbox,
 } from '#client/email-html-preview.ts'
-import { colors, radius } from '#universal/styles/tokens.ts'
 import { PageSection } from './page-section.tsx'
 import { Tab, TabList, TabPanel, Tabs } from './tabs.tsx'
 
-const emailBodyPreCss: CSSObject = {
-	margin: 0,
-	whiteSpace: 'pre-wrap',
-	overflowX: 'auto',
-}
+const [emailBodyPreClass] = css.compose({
+	'--margin': 0,
+	'--white-space': 'pre-wrap',
+	'--overflow-x': 'auto',
+})()
 
-const emailBodyEmptyCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-}
+const [emailBodyEmptyClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+})()
 
-const emailHtmlPreviewIframeCss: CSSObject = {
-	display: 'block',
-	width: '100%',
-	minHeight: '24rem',
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	background: colors.surface,
-}
+const [emailHtmlPreviewIframeClass] = css.compose({
+	'--display': 'block',
+	'--width': '100%',
+	'--min-height': '24rem',
+	'--border': '1px solid var(--color_border)',
+	'--border-radius': 'var(--radius_md)',
+	'--background': 'var(--color_surface)',
+})()
 
 export function EmailMessageBody<TKey extends QueryKey>({
 	html,
@@ -52,10 +51,12 @@ export function EmailMessageBody<TKey extends QueryKey>({
 						sandbox={emailHtmlPreviewSandbox}
 						referrerPolicy="no-referrer"
 						srcDoc={buildAdminEmailHtmlPreviewDocument(html)}
-						css={emailHtmlPreviewIframeCss}
+						className={emailHtmlPreviewIframeClass}
 					/>
 				) : (
-					<p css={emailBodyEmptyCss}>No HTML body exists for this message.</p>
+					<p className={emailBodyEmptyClass}>
+						No HTML body exists for this message.
+					</p>
 				)}
 			</TabPanel>
 			<TabPanel name="text">
@@ -68,9 +69,9 @@ export function EmailMessageBody<TKey extends QueryKey>({
 					>
 						{(text) =>
 							text ? (
-								<pre css={emailBodyPreCss}>{text}</pre>
+								<pre className={emailBodyPreClass}>{text}</pre>
 							) : (
-								<p css={emailBodyEmptyCss}>
+								<p className={emailBodyEmptyClass}>
 									No text body exists for this message.
 								</p>
 							)
@@ -81,9 +82,11 @@ export function EmailMessageBody<TKey extends QueryKey>({
 			<TabPanel name="source">
 				{tab === 'source' ? (
 					html ? (
-						<pre css={emailBodyPreCss}>{html}</pre>
+						<pre className={emailBodyPreClass}>{html}</pre>
 					) : (
-						<p css={emailBodyEmptyCss}>No HTML body exists for this message.</p>
+						<p className={emailBodyEmptyClass}>
+							No HTML body exists for this message.
+						</p>
 					)
 				) : null}
 			</TabPanel>

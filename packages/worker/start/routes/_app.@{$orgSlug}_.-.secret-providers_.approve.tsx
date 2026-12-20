@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { AccountSecretProvidersPage } from '../pages/account-secret-providers.tsx'
 import { loadSecretProvidersPage } from '#start/server/account-collections'

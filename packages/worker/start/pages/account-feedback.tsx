@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { proseCss } from '../components/prose.ts'
+import { css } from '@tokenami/css'
 import { routes } from '#universal/routes.ts'
-import { proseCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import type {
 	PlatformFeedbackSubmitterListItem,
@@ -21,11 +21,11 @@ const dateFormat = new Intl.DateTimeFormat('en-US', {
 	dateStyle: 'medium',
 	timeZone: 'UTC',
 })
-const plainFeedbackTextCss = {
-	margin: 0,
-	whiteSpace: 'pre-wrap',
-	overflowWrap: 'anywhere',
-} as const
+const [plainFeedbackTextClass] = css.compose({
+	'--margin': 0,
+	'--white-space': 'pre-wrap',
+	'--overflow-wrap': 'anywhere',
+})()
 
 function FeedbackMetadata({
 	feedback,
@@ -33,9 +33,11 @@ function FeedbackMetadata({
 	feedback: PlatformFeedbackSubmitterListItem
 }) {
 	return (
-		<Inline gap="sm" align="center" css={{ color: colors.textMuted }}>
-			<span css={{ textTransform: 'capitalize' }}>{feedback.category}</span>
-			<Badge css={{ textTransform: 'capitalize' }}>
+		<Inline gap="sm" align="center" {...css({ '--color': colors.textMuted })}>
+			<span {...css({ '--text-transform': 'capitalize' })}>
+				{feedback.category}
+			</span>
+			<Badge {...css({ '--text-transform': 'capitalize' })}>
 				{feedback.status.replace('_', ' ')}
 			</Badge>
 			<span>
@@ -83,7 +85,7 @@ export function AccountFeedbackList({
 					<Stack
 						as="ul"
 						gap="sm"
-						css={{ listStyle: 'none', margin: 0, padding: 0 }}
+						{...css({ '--list-style': 'none', '--margin': 0, '--padding': 0 })}
 					>
 						{items.map((feedback) => (
 							<li key={feedback.id}>
@@ -93,7 +95,7 @@ export function AccountFeedbackList({
 											href={routes.accountFeedbackDetail.href({
 												feedbackId: feedback.id,
 											})}
-											css={{ overflowWrap: 'anywhere' }}
+											{...css({ '--overflow-wrap': 'anywhere' })}
 										>
 											{feedback.summary}
 										</SiteLink>
@@ -145,7 +147,7 @@ export function AccountFeedbackDetail({
 	}).filter(Boolean)
 	return (
 		<AccountManagementShell currentHref={currentHref}>
-			<div css={{ overflowWrap: 'anywhere' }}>
+			<div {...css({ '--overflow-wrap': 'anywhere' })}>
 				<AccountPageHeader
 					eyebrow="Feedback"
 					title={feedback.summary}
@@ -158,11 +160,11 @@ export function AccountFeedbackDetail({
 				</div>
 				<FeedbackMetadata feedback={feedback} />
 				<AccountManagementPanel title="Details" headingId="feedback-details">
-					<div css={[proseCss, { overflowWrap: 'anywhere', minWidth: 0 }]}>
+					<div {...css(proseCss)}>
 						{details.length > 0 ? (
 							details
 						) : (
-							<p css={plainFeedbackTextCss}>{feedback.details}</p>
+							<p className={plainFeedbackTextClass}>{feedback.details}</p>
 						)}
 					</div>
 				</AccountManagementPanel>
@@ -172,17 +174,19 @@ export function AccountFeedbackDetail({
 						headingId="feedback-resolution"
 					>
 						{feedback.resolutionNote ? (
-							<p css={plainFeedbackTextCss}>{feedback.resolutionNote}</p>
+							<p className={plainFeedbackTextClass}>
+								{feedback.resolutionNote}
+							</p>
 						) : null}
 						{prUrls.length > 0 ? (
 							<Stack
 								as="ul"
 								gap="xs"
-								css={{
-									margin: 0,
-									paddingInlineStart: spacing.lg,
-									overflowWrap: 'anywhere',
-								}}
+								{...css({
+									'--margin': 0,
+									'--padding-inline-start': spacing.lg,
+									'--overflow-wrap': 'anywhere',
+								})}
 							>
 								{prUrls.map((url) => (
 									<li key={url}>

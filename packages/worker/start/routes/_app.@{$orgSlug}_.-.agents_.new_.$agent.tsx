@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { isAccountConnectionAgent } from '#universal/account-connections.ts'

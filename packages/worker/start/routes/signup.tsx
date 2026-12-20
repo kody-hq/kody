@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { staticDocumentHead } from '../components/document-head.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { NativeAuth } from '../components/native-auth.tsx'

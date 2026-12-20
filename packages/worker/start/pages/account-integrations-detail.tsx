@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { stackCss } from '../components/layout.tsx'
 import { Tooltip } from '../components/tooltip.tsx'
 import { Button } from '../components/button.tsx'
@@ -8,7 +8,7 @@ import type {
 	AccountOauthAppListItem,
 } from '#universal/loader-data.ts'
 import type { ReactNode } from 'react'
-import type { CSSObject } from '@emotion/react'
+
 import { OrgAppMemberConnections } from './account-integrations-member-connections.tsx'
 import { RecordCloseAction } from './record-close-action.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
@@ -32,7 +32,6 @@ import {
 import {
 	colors,
 	radius,
-	shadows,
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
@@ -44,7 +43,6 @@ import {
 	detailLabelCss,
 	detailValueCss,
 	getAccentCalloutCss,
-	hoverMq,
 	insetCardCss,
 	sectionTitleCss,
 } from '#universal/styles/style-primitives.ts'
@@ -74,15 +72,14 @@ const clampedCellCss = recordCellClamp(26)
 
 function renderIntegrationDetail(label: string, value: ReactNode) {
 	return (
-		<div css={detailItemCss}>
-			<span css={detailLabelCss}>{label}</span>
+		<div {...css(detailItemCss)}>
+			<span {...css(detailLabelCss)}>{label}</span>
 			<span
-				css={{
-					...detailValueCss,
-					display: 'block',
-					overflowWrap: 'anywhere',
-					whiteSpace: 'normal',
-				}}
+				{...css(detailValueCss, {
+					'--display': 'block',
+					'--overflow-wrap': 'anywhere',
+					'--white-space': 'normal',
+				})}
 			>
 				{value}
 			</span>
@@ -103,7 +100,7 @@ function renderBuiltInIndicator(input?: { tooltipId?: string }) {
 				role="img"
 				aria-label="Provided by Kody"
 				title="Provided by Kody"
-				css={builtInBadgeCss}
+				{...css(builtInBadgeCss)}
 			>
 				{BuiltInIcon()}
 			</span>
@@ -115,7 +112,7 @@ function renderBuiltInIndicator(input?: { tooltipId?: string }) {
 			type="button"
 			data-testid="built-in-indicator"
 			aria-label="Provided by Kody"
-			css={builtInIndicatorCss}
+			{...css(builtInIndicatorCss)}
 		>
 			{BuiltInIcon()}
 			<Tooltip id={tooltipId}>Provided by Kody</Tooltip>
@@ -134,12 +131,12 @@ export function renderNamedProvider(input: {
 }) {
 	return (
 		<span
-			css={{
-				display: 'inline-flex',
-				alignItems: 'center',
-				gap: spacing.sm,
-				minWidth: 0,
-			}}
+			{...css({
+				'--display': 'inline-flex',
+				'--align-items': 'center',
+				'--gap': spacing.sm,
+				'--min-width': '0',
+			})}
 		>
 			<ProviderMark
 				providerKey={input.providerKey}
@@ -150,7 +147,7 @@ export function renderNamedProvider(input: {
 				host={input.host}
 				size="1.75rem"
 			/>
-			<span css={clampedCellCss}>{input.label}</span>
+			<span {...css(clampedCellCss)}>{input.label}</span>
 			{input.builtIn ? renderBuiltInIndicator() : null}
 		</span>
 	)
@@ -158,70 +155,69 @@ export function renderNamedProvider(input: {
 
 function renderAdvancedDetails(body: ReactNode) {
 	return (
-		<details css={advancedDetailsCss} data-testid="integration-advanced">
+		<details {...css(advancedDetailsCss)} data-testid="integration-advanced">
 			<summary>Advanced details</summary>
-			<div css={{ display: 'grid', gap: spacing.md }}>{body}</div>
+			<div {...css({ '--display': 'grid', '--gap': spacing.md })}>{body}</div>
 		</details>
 	)
 }
 
-export const advancedDetailsCss: CSSObject = {
-	...accountDisclosureCss,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
+export const advancedDetailsCss: TokenamiProperties = css(
+	accountDisclosureCss,
+	{
+		'--color': colors.textMuted,
+		'--font-size': typography.fontSize.sm,
+	},
+).style
+
+const builtInBadgeCss: TokenamiProperties = {
+	'--display': 'inline-grid',
+	'--place-content': 'center',
+	'--box-sizing': 'border-box',
+	'--width': '1.35rem',
+	'--height': '1.35rem',
+	'--padding': spacing.xs,
+	'--overflow': 'hidden',
+	'--flex': 'none',
+	'--border-radius': radius.full,
+	'--border': `1px solid ${colors.primary}`,
+	'--background-color': colors.primarySoft,
+	'--color': colors.primaryText,
 }
 
-const builtInBadgeCss: CSSObject = {
-	display: 'inline-grid',
-	placeContent: 'center',
-	boxSizing: 'border-box' as const,
-	width: '1.35rem',
-	height: '1.35rem',
-	padding: spacing.xs,
-	overflow: 'hidden',
-	flex: 'none',
-	borderRadius: radius.full,
-	border: `1px solid ${colors.primary}`,
-	backgroundColor: colors.primarySoft,
-	color: colors.primaryText,
+const builtInIndicatorCss: TokenamiProperties = {
+	'--position': 'relative',
+	'--display': 'inline-grid',
+	'--place-content': 'center',
+	'--box-sizing': 'border-box',
+	'--width': '1.35rem',
+	'--height': '1.35rem',
+	'--padding': spacing.xs,
+	'--appearance': 'none',
+	'--flex': 'none',
+	'--border-radius': radius.full,
+	'--border': `1px solid ${colors.primary}`,
+	'--background-color': colors.primarySoft,
+	'--color': colors.primaryText,
+	'--cursor': 'help',
 }
 
-const builtInIndicatorCss: CSSObject = {
-	position: 'relative' as const,
-	display: 'inline-grid',
-	placeContent: 'center',
-	boxSizing: 'border-box' as const,
-	width: '1.35rem',
-	height: '1.35rem',
-	padding: spacing.xs,
-	appearance: 'none' as const,
-	font: 'inherit',
-	flex: 'none',
-	borderRadius: radius.full,
-	border: `1px solid ${colors.primary}`,
-	backgroundColor: colors.primarySoft,
-	color: colors.primaryText,
-	cursor: 'help',
+const connectionCardCss: TokenamiProperties = css(insetCardCss, {
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--padding': spacing.md,
+}).style
+
+const connectionNameCss: TokenamiProperties = {
+	'--font-weight': typography.fontWeight.semibold,
+	'--color': colors.text,
 }
 
-const connectionCardCss: CSSObject = {
-	...insetCardCss,
-	display: 'grid',
-	gap: spacing.sm,
-	padding: spacing.md,
-}
-
-const connectionNameCss: CSSObject = {
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-}
-
-const managedConnectionCardCss: CSSObject = {
-	...connectionCardCss,
-	borderColor: colors.primary,
-	boxShadow: `inset 3px 0 0 ${colors.primary}`,
-	borderRadius: `0 ${radius.lg} ${radius.lg} 0`,
-}
+const managedConnectionCardCss: TokenamiProperties = css(connectionCardCss, {
+	'--border-color': colors.primary,
+	'--box-shadow': `inset 3px 0 0 ${colors.primary}`,
+	'--border-radius': `0 ${radius.lg} ${radius.lg} 0`,
+}).style
 
 export type IntegrationRecordProps = {
 	canWriteShared: boolean
@@ -283,13 +279,13 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 		canWriteShared,
 	} = props
 	return (
-		<section css={recordBodyCss}>
+		<section {...css(recordBodyCss)}>
 			<header
-				css={{
-					display: 'grid',
-					justifyItems: 'start',
-					gap: spacing.sm,
-				}}
+				{...css({
+					'--display': 'grid',
+					'--justify-items': 'start',
+					'--gap': spacing.sm,
+				})}
 			>
 				<ProviderMark
 					providerKey={selectedApp.provider || selectedApp.slug}
@@ -299,14 +295,13 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 					catalogLogoPath={selectedApp.catalogLogoPath}
 					host={hostFromUrl(selectedApp.authorizeUrl ?? selectedApp.tokenUrl)}
 				/>
-				<div css={{ display: 'grid', gap: spacing.xs }}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 					<h2
-						css={{
-							...cardTitleCss,
-							display: 'flex',
-							alignItems: 'center',
-							gap: spacing.sm,
-						}}
+						{...css(cardTitleCss, {
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': spacing.sm,
+						})}
 					>
 						{oauthAppTitle(selectedApp)}
 						{isBuiltInApp(selectedApp)
@@ -315,7 +310,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 								})
 							: null}
 					</h2>
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						{accountsConnectedCopy(selectedApp.connections.length)}
 					</p>
 					{!canWriteShared || isBuiltInApp(selectedApp) ? null : (
@@ -352,17 +347,17 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 				<OrgAppMemberConnections app={selectedApp} />
 			)}
 			{canWriteShared ? (
-				<section css={{ display: 'grid', gap: spacing.sm }}>
-					<h3 css={sectionTitleCss}>Connections</h3>
+				<section {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+					<h3 {...css(sectionTitleCss)}>Connections</h3>
 					{selectedApp.connections.length === 0 ? (
 						<div
-							css={{
-								display: 'grid',
-								gap: spacing.sm,
-								justifyItems: 'start',
-							}}
+							{...css({
+								'--display': 'grid',
+								'--gap': spacing.sm,
+								'--justify-items': 'start',
+							})}
 						>
-							<p css={descriptionCss}>No accounts connected yet.</p>
+							<p {...css(descriptionCss)}>No accounts connected yet.</p>
 							<Button
 								href={buildConnectOauthHref({
 									name: selectedApp.slug,
@@ -370,18 +365,16 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 									orgSlug,
 								})}
 								variant="primary"
-								css={{ display: 'inline-flex', textDecoration: 'none' }}
+								{...css({
+									'--display': 'inline-flex',
+									'--text-decoration': 'none',
+								})}
 							>
 								Connect
 							</Button>
 						</div>
 					) : (
-						<div
-							css={{
-								display: 'grid',
-								gap: spacing.sm,
-							}}
-						>
+						<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 							{selectedApp.connections.map((connectionRef) => {
 								const connection = integrations.find(
 									(entry) => entry.name === connectionRef.name,
@@ -419,26 +412,18 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 										aria-label={disconnectLabel}
 										data-testid="integration-connection"
 										data-managed={managed ? 'true' : undefined}
-										css={managed ? managedConnectionCardCss : connectionCardCss}
+										{...css(
+											managed ? managedConnectionCardCss : connectionCardCss,
+										)}
 									>
-										<div
-											css={{
-												display: 'grid',
-												gap: spacing.xs,
-											}}
-										>
-											<span css={connectionNameCss}>
+										<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+											<span {...css(connectionNameCss)}>
 												{connection
 													? integrationDisplayName(connection)
 													: connectionRef.accountLabel?.trim() ||
 														connectionRef.name}
 											</span>
-											<p
-												css={{
-													...descriptionCss,
-													margin: 0,
-												}}
-											>
+											<p {...css(descriptionCss, { '--margin': 0 })}>
 												<code>{connectionRef.name}</code>
 												{' · '}
 												{status}
@@ -463,19 +448,21 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 											</p>
 											{connection?.lastAuthFailure ? (
 												<p
-													css={{
-														...getAccentCalloutCss({
+													{...css(
+														getAccentCalloutCss({
 															accentColor:
 																connection.lastAuthFailure.who === 'you'
 																	? colors.danger
 																	: colors.border,
 														}),
-														margin: 0,
-														padding: spacing.sm,
-														color: colors.textMuted,
-														fontSize: '0.95rem',
-														lineHeight: 1.5,
-													}}
+														{
+															'--margin': 0,
+															'--padding': spacing.sm,
+															'--color': colors.textMuted,
+															'--font-size': '0.95rem',
+															'--line-height': 1.5,
+														},
+													)}
 												>
 													{connection.lastAuthFailure.why}
 												</p>
@@ -493,11 +480,11 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 											/>
 										) : null}
 										<div
-											css={{
-												display: 'flex',
-												flexWrap: 'wrap',
-												gap: spacing.xs,
-											}}
+											{...css({
+												'--display': 'flex',
+												'--flex-wrap': 'wrap',
+												'--gap': spacing.xs,
+											})}
 										>
 											{managed ? (
 												<>
@@ -505,10 +492,10 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 														<Button
 															href={connectHref}
 															variant="primary"
-															css={{
-																display: 'inline-flex',
-																textDecoration: 'none',
-															}}
+															{...css({
+																'--display': 'inline-flex',
+																'--text-decoration': 'none',
+															})}
 														>
 															{connectActionLabel(status)}
 														</Button>
@@ -596,7 +583,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 			{canWriteShared &&
 				renderAdvancedDetails(
 					<>
-						<section css={detailGridCss}>
+						<section {...css(detailGridCss)}>
 							{renderIntegrationDetail('Provider', selectedApp.provider)}
 							{renderIntegrationDetail('Slug', selectedApp.slug)}
 							{renderIntegrationDetail(
@@ -642,9 +629,9 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 							)}
 						</section>
 						{managedConnection ? (
-							<section css={[insetCardCss, stackCss('sm')]}>
-								<h3 css={sectionTitleCss}>Selected connection</h3>
-								<div css={detailGridCss}>
+							<section {...css(insetCardCss, stackCss('sm'))}>
+								<h3 {...css(sectionTitleCss)}>Selected connection</h3>
+								<div {...css(detailGridCss)}>
 									{renderIntegrationDetail(
 										'Connection key',
 										managedConnection.name,
@@ -676,7 +663,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 									extra: managedConnection.grantedScopes.extra,
 								}) ? (
 									<p
-										css={descriptionCss}
+										{...css(descriptionCss)}
 										data-testid="integration-scope-grant-mismatch"
 									>
 										{formatScopeGrantNotice({
@@ -687,7 +674,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 										Reconnect to request the current list again.
 									</p>
 								) : null}
-								<p css={descriptionCss}>
+								<p {...css(descriptionCss)}>
 									Need different access? Copy this prompt for your agent. It
 									explains how to add or remove scopes on this connection and
 									reconnect so the token matches.
@@ -707,22 +694,22 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 							</section>
 						) : null}
 						{isBuiltInApp(selectedApp) ? null : (
-							<section css={[insetCardCss, stackCss('sm')]}>
-								<h3 css={sectionTitleCss}>Rotate client credentials</h3>
-								<p css={descriptionCss}>
+							<section {...css(insetCardCss, stackCss('sm'))}>
+								<h3 {...css(sectionTitleCss)}>Rotate client credentials</h3>
+								<p {...css(descriptionCss)}>
 									Rotating credentials updates this shared registration once.
 									Every connection below will use the new client id and client
 									secret on the next authorize or token exchange.
 								</p>
 								{selectedApp.connections.length > 0 ? (
 									<ul
-										css={{
-											margin: 0,
-											paddingLeft: spacing.lg,
-											display: 'grid',
-											gap: spacing.xs,
-											color: colors.text,
-										}}
+										{...css({
+											'--margin': 0,
+											'--padding-left': spacing.lg,
+											'--display': 'grid',
+											'--gap': spacing.xs,
+											'--color': colors.text,
+										})}
 									>
 										{selectedApp.connections.map((connection) => (
 											<li key={`rotate-${connection.name}`}>
@@ -732,7 +719,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 										))}
 									</ul>
 								) : (
-									<p css={descriptionCss}>
+									<p {...css(descriptionCss)}>
 										No connections currently share these credentials.
 									</p>
 								)}

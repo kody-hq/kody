@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import {
 	useCallback,
 	useState,
@@ -14,7 +14,6 @@ import {
 import { isNotFound, isRedirect } from '@tanstack/react-router'
 import { isPermissionDeniedError } from '#universal/permission-denied.ts'
 import { Button } from './button.tsx'
-import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 
 export function usePageSectionVisibility(loadWhenVisible = true) {
 	const [hasBeenVisible, setHasBeenVisible] = useState(false)
@@ -76,18 +75,24 @@ export function PageSection<TData, TKey extends QueryKey>({
 		<div
 			id={id}
 			ref={observeSection}
-			css={{
-				display: 'flex',
-				minBlockSize,
-				minWidth: 0,
-				'& > *': { flex: 1, minWidth: 0 },
-			}}
+			{...css({
+				'--display': 'flex',
+				'--min-block-size':
+					typeof minBlockSize === 'number' ? `${minBlockSize}px` : minBlockSize,
+				'--min-width': '0',
+				'--{&>*}_flex': 1,
+				'--{&>*}_min-width': '0',
+			})}
 			aria-busy={showPlaceholder || undefined}
 			data-page-section={label}
 		>
 			{showPlaceholder ? placeholder : null}
 			{showError ? (
-				<section css={errorCss} aria-label={`${label} error`} role="alert">
+				<section
+					className={errorClass}
+					aria-label={`${label} error`}
+					role="alert"
+				>
 					<p>{label} could not load.</p>
 					<Button
 						type="button"
@@ -105,15 +110,15 @@ export function PageSection<TData, TKey extends QueryKey>({
 	)
 }
 
-const errorCss = {
-	display: 'grid',
-	alignContent: 'center',
-	justifyItems: 'start',
-	gap: spacing.sm,
-	padding: spacing.lg,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.card,
-	backgroundColor: colors.background,
-	color: colors.text,
-	'& p': { margin: 0 },
-}
+const [errorClass] = css.compose({
+	'--display': 'grid',
+	'--align-content': 'center',
+	'--justify-items': 'start',
+	'--gap': 'var(--space_sm)',
+	'--padding': 'var(--space_lg)',
+	'--border': '1px solid var(--color_border)',
+	'--border-radius': 'var(--radius_card)',
+	'--background-color': 'var(--color_background)',
+	'--color': 'var(--color_text)',
+	'--{&_p}_margin': 0,
+})()

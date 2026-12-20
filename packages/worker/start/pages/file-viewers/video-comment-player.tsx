@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
 import { useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { useHotkeys } from '@tanstack/react-hotkeys'
@@ -10,18 +10,18 @@ import { CommentIcon } from '../file-comments.tsx'
 import { Button } from '../../components/button.tsx'
 
 const markerButtonCss = {
-	background: 'transparent',
-	border: 0,
-	borderRadius: 5,
-	padding: `${spacing.xs} ${spacing.sm}`,
-	color: 'inherit',
-	cursor: 'pointer',
-	font: 'inherit',
-	minHeight: 28,
-	whiteSpace: 'nowrap' as const,
-	'&:not(:disabled):hover': { background: colors.borderSubtle },
-	'&:focus-visible': { outline: `2px solid ${colors.primary}` },
-	'&:disabled': { opacity: 0.45, cursor: 'default' },
+	'--background': 'transparent',
+	'--border': '0',
+	'--border-radius': '5px',
+	'--padding': `${spacing.xs} ${spacing.sm}`,
+	'--color': 'currentColor',
+	'--cursor': 'pointer',
+	'--min-height': '28px',
+	'--white-space': 'nowrap',
+	'--enabled-hover_background': colors.borderSubtle,
+	'--focus-visible_outline': `2px solid ${colors.primary}`,
+	'--disabled_opacity': 0.45,
+	'--disabled_cursor': 'default',
 }
 
 const rates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
@@ -255,17 +255,17 @@ export function VideoCommentPlayer({
 			<div
 				ref={player}
 				tabIndex={-1}
-				css={{
-					outline: 'none',
-					'&:fullscreen': {
-						display: 'flex',
-						flexDirection: 'column',
-						'& video': { flex: 1, minHeight: 0, maxHeight: 'none' },
-					},
-					borderBottom: `1px solid ${colors.border}`,
-					overflow: 'hidden',
-					background: colors.surface,
-				}}
+				{...css({
+					'--outline': 'none',
+					'--{&:fullscreen}_display': 'flex',
+					'--{&:fullscreen}_flex-direction': 'column',
+					'--{&:fullscreen_video}_flex': 1,
+					'--{&:fullscreen_video}_min-height': '0',
+					'--{&:fullscreen_video}_max-height': 'none',
+					'--border-bottom': `1px solid ${colors.border}`,
+					'--overflow': 'hidden',
+					'--background': colors.surface,
+				})}
 			>
 				<Media
 					ref={(element) => {
@@ -289,23 +289,25 @@ export function VideoCommentPlayer({
 							Number.isFinite(seconds) ? Math.floor(seconds * 1000) : 0,
 						)
 					}}
-					css={{
-						display: audio ? 'none' : 'block',
-						width: '100%',
-						maxHeight: '65vh',
-						aspectRatio: '16 / 9',
-						objectFit: 'contain',
-						background: '#101114',
-					}}
+					{...css({
+						'--display': audio ? 'none' : 'block',
+						'--width': '100%',
+						'--max-height': '65vh',
+						'--aspect-ratio': '16 / 9',
+						'--object-fit': 'contain',
+						'--background': '#101114',
+					})}
 				/>
-				<div css={{ padding: `${spacing.sm} ${spacing.md} ${spacing.sm}` }}>
+				<div
+					{...css({ '--padding': `${spacing.sm} ${spacing.md} ${spacing.sm}` })}
+				>
 					<div
-						css={{
-							position: 'relative',
-							display: 'grid',
-							marginInline: spacing.sm,
-							paddingTop: spacing.lg,
-						}}
+						{...css({
+							'--position': 'relative',
+							'--display': 'grid',
+							'--margin-inline': spacing.sm,
+							'--padding-top': spacing.lg,
+						})}
 					>
 						<input
 							type="range"
@@ -321,13 +323,13 @@ export function VideoCommentPlayer({
 								if (video.current) video.current.currentTime = next / 1000
 								setTime(next)
 							}}
-							css={{
-								width: 'calc(100% + 14px)',
-								margin: `0 calc(-1 * ${spacing.sm})`,
-								height: 20,
-								accentColor: colors.primary,
-								cursor: 'pointer',
-							}}
+							{...css({
+								'--width': 'calc(100% + 14px)',
+								'--margin': `0 calc(-1 * ${spacing.sm})`,
+								'--height': '20px',
+								'--accent-color': colors.primary,
+								'--cursor': 'pointer',
+							})}
 						/>
 						{showMarkers &&
 							[...markers.entries()]
@@ -351,22 +353,22 @@ export function VideoCommentPlayer({
 													void document.exitFullscreen().catch(() => {})
 												onSelect(thread)
 											}}
-											css={{
-												...markerButtonCss,
-												position: 'absolute',
-												top: 0,
-												left: `${(at / duration) * 100}%`,
-												transform: 'translateX(-50%)',
-												width: 22,
-												height: 20,
-												minHeight: 0,
-												padding: 0,
-												zIndex: index >= 0 ? 1 : undefined,
-												'&:hover, &:focus-visible': { zIndex: 2 },
-												display: 'grid',
-												placeItems: 'center',
-												color: index >= 0 ? colors.primary : colors.textMuted,
-											}}
+											{...css(markerButtonCss, {
+												'--position': 'absolute',
+												'--top': '0',
+												'--left': `${(at / duration) * 100}%`,
+												'--transform': 'translateX(-50%)',
+												'--width': '22px',
+												'--height': '20px',
+												'--min-height': '0',
+												'--padding': 0,
+												'--z-index': index >= 0 ? 1 : undefined,
+												'--{&:hover,&:focus-visible}_z-index': 2,
+												'--display': 'grid',
+												'--place-items': 'center',
+												'--color':
+													index >= 0 ? colors.primary : colors.textMuted,
+											})}
 										>
 											<CommentIcon />
 										</button>
@@ -374,13 +376,13 @@ export function VideoCommentPlayer({
 								})}
 					</div>
 					<div
-						css={{
-							display: 'flex',
-							alignItems: 'center',
-							gap: spacing.xs,
-							flexWrap: 'wrap',
-							fontSize: 12,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': spacing.xs,
+							'--flex-wrap': 'wrap',
+							'--font-size': '12px',
+						})}
 					>
 						<Button
 							type="button"
@@ -398,7 +400,7 @@ export function VideoCommentPlayer({
 								height="15"
 								viewBox="0 0 16 16"
 								fill="currentColor"
-								css={{ display: 'block' }}
+								{...css({ '--display': 'block' })}
 							>
 								<path
 									d={playing ? 'M4 3h3v10H4zm5 0h3v10H9z' : 'M5 3l8 5-8 5z'}
@@ -406,22 +408,22 @@ export function VideoCommentPlayer({
 							</svg>
 						</Button>
 						<span
-							css={{
-								color: colors.textMuted,
-								fontVariantNumeric: 'tabular-nums',
-							}}
+							{...css({
+								'--color': colors.textMuted,
+								'--font-variant-numeric': 'tabular-nums',
+							})}
 						>
 							{videoTime(time)} / {videoTime(duration)}
 						</span>
 						{rate !== 1 && (
 							<span
 								aria-label={`Playback speed ${rate}x`}
-								css={{ color: colors.textMuted }}
+								{...css({ '--color': colors.textMuted })}
 							>
 								{rate}x
 							</span>
 						)}
-						<div css={{ flex: 1 }} />
+						<div {...css({ '--flex': 1 })} />
 						<Button
 							type="button"
 							variant="ghost"
@@ -444,7 +446,7 @@ export function VideoCommentPlayer({
 							<Button
 								type="button"
 								size="xs"
-								css={{ fontVariantNumeric: 'tabular-nums' }}
+								{...css({ '--font-variant-numeric': 'tabular-nums' })}
 								disabled={!duration}
 								onClick={comment}
 							>
@@ -465,11 +467,11 @@ export function VideoCommentPlayer({
 					{error && (
 						<p
 							role="status"
-							css={{
-								color: colors.danger,
-								margin: `${spacing.sm} ${spacing.sm} 0`,
-								fontSize: 12,
-							}}
+							{...css({
+								'--color': colors.danger,
+								'--margin': `${spacing.sm} ${spacing.sm} 0`,
+								'--font-size': '12px',
+							})}
 						>
 							{error}
 						</p>

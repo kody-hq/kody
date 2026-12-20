@@ -1,10 +1,8 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import type { ReactNode } from 'react'
-import type { CSSObject } from '@emotion/react'
+
 import {
-	breakpoints,
 	colors,
-	mq,
 	radius,
 	spacing,
 	typography,
@@ -29,18 +27,17 @@ export function renderDocDiagram(input: {
 	const draw = docDiagrams.get(input.id)
 	if (!draw) return null
 	return (
-		<figure key={input.key} data-doc-diagram={input.id} css={figureCss}>
-			<label css={pauseCss}>
-				<Checkbox css={pauseInputCss} />
+		<figure key={input.key} data-doc-diagram={input.id} className={figureClass}>
+			<label className={pauseClass}>
+				<Checkbox {...css(pauseInputCss)} />
 				Pause animation
 			</label>
 			{draw()}
-			<figcaption css={captionCss}>{input.caption}</figcaption>
+			<figcaption className={captionClass}>{input.caption}</figcaption>
 		</figure>
 	)
 }
 
-const motionOk = '@media (prefers-reduced-motion: no-preference)'
 /**
  * Ten seconds, so a keyframe at N% happens N/10 s into the cycle: the
  * request leaves at 0.8 s, the gateway checks run 2–3.2 s, the filled request
@@ -52,305 +49,237 @@ const motionOk = '@media (prefers-reduced-motion: no-preference)'
 const cycleSeconds = 10
 const cycles = 3
 
-const dim = { opacity: 0.28 }
-const lit = { opacity: 1 }
-
 function animated(name: string) {
 	return {
-		[motionOk]: {
-			animation: `${name} ${cycleSeconds}s linear ${cycles} both`,
-		},
+		'--motion_animation': `${name} ${cycleSeconds}s linear ${cycles} both`,
 	}
 }
 
 /** Stacked cards run the wire top to bottom, so the dot travels on y. */
-const stackedMotionOk = `@media (max-width: ${breakpoints.tablet}) and (prefers-reduced-motion: no-preference)`
-
-function renderWire(input: { name: string; label: string }) {
+function renderWire(input: { name: string; stacked: string; label: string }) {
 	return (
-		<div css={wireCss}>
-			<span css={wireLineCss} />
+		<div {...css(wireCss)}>
+			<span className={wireLineClass} />
 			<span
-				css={{
-					...wireDotCss,
-					...animated(input.name),
-					[stackedMotionOk]: { animationName: `${input.name}-y` },
-				}}
+				{...css(wireDotCss, animated(input.name), {
+					'--stacked-motion_animation-name': input.stacked,
+				})}
 			/>
-			<span css={wireLabelCss}>{input.label}</span>
+			<span className={wireLabelClass}>{input.label}</span>
 		</div>
 	)
 }
 
 function renderPlaceholderFillDiagram() {
 	return (
-		<div css={stageCss} aria-hidden="true">
-			<section css={cardCss}>
-				<p css={cardTitleCss}>Your code</p>
-				<div css={codeCss}>
+		<div className={stageClass} aria-hidden="true">
+			<section {...css(cardCss)}>
+				<p className={cardTitleClass}>Your code</p>
+				<div className={codeClass}>
 					{`const github = await `}
-					<mark css={placeholderCss}>{`credential('github')`}</mark>
+					<mark className={placeholderClass}>{`credential('github')`}</mark>
 					{`\nawait github.fetch(reposUrl)`}
 				</div>
-				<p
-					css={{
-						...replyCss,
-						...animated('kody-diagram-reveal-reply'),
-					}}
-				>
+				<p {...css(replyCss, animated('var(--anim_reveal-reply)'))}>
 					An echoed value comes back as <code>[REDACTED SECRET]</code>
 				</p>
 			</section>
 
 			{renderWire({
-				name: 'kody-diagram-travel-to-gateway',
+				name: 'var(--anim_travel-to-gateway)',
+				stacked: 'var(--anim_travel-to-gateway-y)',
 				label: 'request',
 			})}
 
-			<section css={{ ...cardCss, ...gatewayCardCss }}>
-				<p css={cardTitleCss}>Kody gateway</p>
-				<ul css={checkListCss}>
-					<li css={animated('kody-diagram-reveal-https')}>HTTPS request</li>
-					<li css={animated('kody-diagram-reveal-host')}>
+			<section {...css(cardCss, gatewayCardCss)}>
+				<p className={cardTitleClass}>Kody gateway</p>
+				<ul className={checkListClass}>
+					<li {...css(animated('var(--anim_reveal-https)'))}>HTTPS request</li>
+					<li {...css(animated('var(--anim_reveal-host)'))}>
 						api.github.com is an allowed host for <code>github</code>
 					</li>
-					<li css={animated('kody-diagram-reveal-fill')}>Value filled in</li>
-					<li css={animated('kody-diagram-reveal-echo')}>
+					<li {...css(animated('var(--anim_reveal-fill)'))}>Value filled in</li>
+					<li {...css(animated('var(--anim_reveal-echo)'))}>
 						Echoed value redacted
 					</li>
 				</ul>
 			</section>
 
 			{renderWire({
-				name: 'kody-diagram-travel-to-service',
+				name: 'var(--anim_travel-to-service)',
+				stacked: 'var(--anim_travel-to-service-y)',
 				label: 'filled',
 			})}
 
-			<section css={{ ...cardCss, ...animated('kody-diagram-reveal-service') }}>
-				<p css={cardTitleCss}>api.github.com</p>
-				<div css={codeCss}>
+			<section {...css(cardCss, animated('var(--anim_reveal-service)'))}>
+				<p className={cardTitleClass}>api.github.com</p>
+				<div className={codeClass}>
 					{'Authorization:\n  Bearer '}
-					<span css={maskCss}>{'••••••••••'}</span>
+					<span className={maskClass}>{'••••••••••'}</span>
 				</div>
-				<p css={noteCss}>Only the service sees the value.</p>
+				<p className={noteClass}>Only the service sees the value.</p>
 			</section>
 		</div>
 	)
 }
 
-const figureCss: CSSObject = {
-	margin: `0 0 ${spacing.lg}`,
-	display: 'grid',
-	gap: spacing.sm,
-	'@keyframes kody-diagram-reveal-https': {
-		'0%, 20%': dim,
-		'24%, 100%': lit,
-	},
-	'@keyframes kody-diagram-reveal-host': {
-		'0%, 26%': dim,
-		'30%, 100%': lit,
-	},
-	'@keyframes kody-diagram-reveal-fill': {
-		'0%, 32%': dim,
-		'36%, 100%': lit,
-	},
-	'@keyframes kody-diagram-reveal-service': {
-		'0%, 50%': dim,
-		'54%, 100%': lit,
-	},
-	'@keyframes kody-diagram-reveal-echo': {
-		'0%, 66%': dim,
-		'70%, 100%': lit,
-	},
-	'@keyframes kody-diagram-reveal-reply': {
-		'0%, 74%': dim,
-		'78%, 100%': lit,
-	},
-	'@keyframes kody-diagram-travel-to-gateway': {
-		'0%, 8%': { opacity: 0, left: '0%', top: '50%' },
-		'9.5%': { opacity: 1, left: '0%', top: '50%' },
-		'18%': { opacity: 1, left: '100%', top: '50%' },
-		'19.5%, 100%': { opacity: 0, left: '100%', top: '50%' },
-	},
-	'@keyframes kody-diagram-travel-to-service': {
-		'0%, 38%': { opacity: 0, left: '0%', top: '50%' },
-		'39.5%': { opacity: 1, left: '0%', top: '50%' },
-		'48%': { opacity: 1, left: '100%', top: '50%' },
-		'49.5%, 100%': { opacity: 0, left: '100%', top: '50%' },
-	},
-	'@keyframes kody-diagram-travel-to-gateway-y': {
-		'0%, 8%': { opacity: 0, top: '0%', left: '50%' },
-		'9.5%': { opacity: 1, top: '0%', left: '50%' },
-		'18%': { opacity: 1, top: '100%', left: '50%' },
-		'19.5%, 100%': { opacity: 0, top: '100%', left: '50%' },
-	},
-	'@keyframes kody-diagram-travel-to-service-y': {
-		'0%, 38%': { opacity: 0, top: '0%', left: '50%' },
-		'39.5%': { opacity: 1, top: '0%', left: '50%' },
-		'48%': { opacity: 1, top: '100%', left: '50%' },
-		'49.5%, 100%': { opacity: 0, top: '100%', left: '50%' },
-	},
-	'&:hover *, &:has(input:checked) *': { animationPlayState: 'paused' },
+const [figureClass] = css.compose({
+	'--margin': '0 0 var(--space_lg)',
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--{&:hover_*,&:has(input:checked)_*}_animation-play-state': 'paused',
+})()
+
+const [pauseClass] = css.compose({
+	'--display': 'none',
+	'--justify-self': 'end',
+	'--align-items': 'center',
+	'--gap': 'var(--space_xs)',
+	'--font-size': 'var(--size_xs)',
+	'--color': 'var(--color_text-muted)',
+	'--cursor': 'pointer',
+	'--motion_display': 'inline-flex',
+})()
+
+const pauseInputCss: TokenamiProperties = {
+	'--margin': 0,
+	'--accent-color': colors.primary,
 }
 
-const pauseCss: CSSObject = {
-	display: 'none',
-	justifySelf: 'end',
-	alignItems: 'center',
-	gap: spacing.xs,
-	fontSize: typography.fontSize.xs,
-	color: colors.textMuted,
-	cursor: 'pointer',
-	[motionOk]: { display: 'inline-flex' },
-}
-
-const pauseInputCss: CSSObject = {
-	margin: 0,
-	accentColor: colors.primary,
-}
-
-const stageCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns:
+const [stageClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns':
 		'minmax(0, 1.25fr) 3.5rem minmax(0, 1fr) 3.5rem minmax(0, 1fr)',
-	alignItems: 'stretch',
-	padding: spacing.md,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.lg,
-	background: colors.surface,
-	[mq.tablet]: {
-		gridTemplateColumns: 'minmax(0, 1fr)',
-	},
+	'--align-items': 'stretch',
+	'--padding': 'var(--space_md)',
+	'--border': '1px solid var(--color_border)',
+	'--border-radius': 'var(--radius_lg)',
+	'--background': 'var(--color_surface)',
+	'--tablet_grid-template-columns': 'minmax(0, 1fr)',
+})()
+
+const cardCss: TokenamiProperties = {
+	'--margin': 0,
+	'--padding': spacing.sm,
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': radius.md,
+	'--background': colors.background,
+	'--display': 'grid',
+	'--align-content': 'start',
+	'--gap': spacing.xs,
+	'--min-width': '0',
 }
 
-const cardCss: CSSObject = {
-	margin: 0,
-	padding: spacing.sm,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	background: colors.background,
-	display: 'grid',
-	alignContent: 'start',
-	gap: spacing.xs,
-	minWidth: 0,
+const gatewayCardCss: TokenamiProperties = {
+	'--border-color': colors.primary,
+	'--background': colors.primarySoftest,
 }
 
-const gatewayCardCss: CSSObject = {
-	borderColor: colors.primary,
-	background: colors.primarySoftest,
+const [cardTitleClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_xs)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--letter-spacing': '0.04em',
+	'--text-transform': 'uppercase',
+	'--color': 'var(--color_text-muted)',
+})()
+
+const [codeClass] = css.compose({
+	'--font-family': 'var(--font_mono)',
+	'--font-size': '0.78rem',
+	'--line-height': 1.5,
+	'--white-space': 'pre-wrap',
+	'--overflow-wrap': 'anywhere',
+})()
+
+const [placeholderClass] = css.compose({
+	'--padding': '0 var(--space_xs)',
+	'--border-radius': 'var(--radius_sm)',
+	'--background': 'var(--color_primary-soft-strong)',
+	'--color': 'var(--color_text)',
+})()
+
+const [maskClass] = css.compose({
+	'--padding': '0 var(--space_xs)',
+	'--border-radius': 'var(--radius_sm)',
+	'--background': 'var(--color_text)',
+	'--color': 'var(--color_text)',
+	'--letter-spacing': '-0.05em',
+})()
+
+const [checkListClass] = css.compose({
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--font-size': 'var(--size_sm)',
+	'--{&>li::before}_content': '"✓ "',
+	'--{&>li::before}_color': 'var(--color_primary)',
+	'--{&>li::before}_font-weight': 'var(--weight_bold)',
+})()
+
+const replyCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-size': typography.fontSize.xs,
+	'--color': colors.textMuted,
 }
 
-const cardTitleCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.xs,
-	fontWeight: typography.fontWeight.semibold,
-	letterSpacing: '0.04em',
-	textTransform: 'uppercase' as const,
-	color: colors.textMuted,
+const [noteClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_xs)',
+	'--color': 'var(--color_text-muted)',
+})()
+
+const wireCss: TokenamiProperties = {
+	'--position': 'relative',
+	'--min-height': '2.5rem',
 }
 
-const codeCss: CSSObject = {
-	fontFamily: typography.fontFamilyMono,
-	fontSize: '0.78rem',
-	lineHeight: 1.5,
-	whiteSpace: 'pre-wrap' as const,
-	overflowWrap: 'anywhere' as const,
+const [wireLineClass] = css.compose({
+	'--position': 'absolute',
+	'--left': '0.25rem',
+	'--right': '0.25rem',
+	'--top': '50%',
+	'--border-top': '2px dashed var(--color_border)',
+	'--tablet_left': '50%',
+	'--tablet_right': 'auto',
+	'--tablet_top': '0.25rem',
+	'--tablet_bottom': '0.25rem',
+	'--tablet_border-top': 'none',
+	'--tablet_border-left': '2px dashed var(--color_border)',
+})()
+
+const wireDotCss: TokenamiProperties = {
+	'--position': 'absolute',
+	'--left': '0%',
+	'--top': '50%',
+	'--width': '0.7rem',
+	'--height': '0.7rem',
+	'--margin-left': `calc(-1 * ${spacing.xs})`,
+	'--margin-top': `calc(-1 * ${spacing.xs})`,
+	'--border-radius': radius.full,
+	'--background': colors.primary,
+	'--opacity': 0,
 }
 
-const placeholderCss: CSSObject = {
-	padding: `0 ${spacing.xs}`,
-	borderRadius: radius.sm,
-	background: colors.primarySoftStrong,
-	color: colors.text,
-}
+const [wireLabelClass] = css.compose({
+	'--position': 'absolute',
+	'--left': '0',
+	'--right': '0',
+	'--top': 'calc(50% + 0.4rem)',
+	'--text-align': 'center',
+	'--font-size': '0.68rem',
+	'--color': 'var(--color_text-muted)',
+	'--tablet_top': '50%',
+	'--tablet_left': 'calc(50% + 0.6rem)',
+	'--tablet_right': 'auto',
+	'--tablet_transform': 'translateY(-50%)',
+})()
 
-const maskCss: CSSObject = {
-	padding: `0 ${spacing.xs}`,
-	borderRadius: radius.sm,
-	background: colors.text,
-	color: colors.text,
-	letterSpacing: '-0.05em',
-}
-
-const checkListCss: CSSObject = {
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-	display: 'grid',
-	gap: spacing.xs,
-	fontSize: typography.fontSize.sm,
-	'& > li::before': {
-		content: '"✓ "',
-		color: colors.primary,
-		fontWeight: typography.fontWeight.bold,
-	},
-}
-
-const replyCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.xs,
-	color: colors.textMuted,
-}
-
-const noteCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.xs,
-	color: colors.textMuted,
-}
-
-const wireCss: CSSObject = {
-	position: 'relative' as const,
-	minHeight: '2.5rem',
-}
-
-const wireLineCss: CSSObject = {
-	position: 'absolute' as const,
-	left: '0.25rem',
-	right: '0.25rem',
-	top: '50%',
-	borderTop: `2px dashed ${colors.border}`,
-	[mq.tablet]: {
-		left: '50%',
-		right: 'auto',
-		top: '0.25rem',
-		bottom: '0.25rem',
-		borderTop: 'none',
-		borderLeft: `2px dashed ${colors.border}`,
-	},
-}
-
-const wireDotCss: CSSObject = {
-	position: 'absolute' as const,
-	left: '0%',
-	top: '50%',
-	width: '0.7rem',
-	height: '0.7rem',
-	marginLeft: `calc(-1 * ${spacing.xs})`,
-	marginTop: `calc(-1 * ${spacing.xs})`,
-	borderRadius: radius.full,
-	background: colors.primary,
-	opacity: 0,
-}
-
-const wireLabelCss: CSSObject = {
-	position: 'absolute' as const,
-	left: 0,
-	right: 0,
-	top: 'calc(50% + 0.4rem)',
-	textAlign: 'center' as const,
-	fontSize: '0.68rem',
-	color: colors.textMuted,
-	[mq.tablet]: {
-		top: '50%',
-		left: 'calc(50% + 0.6rem)',
-		right: 'auto',
-		transform: 'translateY(-50%)',
-	},
-}
-
-const captionCss: CSSObject = {
-	maxWidth: '62ch',
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-	'& > p': { margin: 0 },
-}
+const [captionClass] = css.compose({
+	'--max-width': '62ch',
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text-muted)',
+	'--{&>p}_margin': 0,
+})()

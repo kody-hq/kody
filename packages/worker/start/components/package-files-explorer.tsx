@@ -1,4 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { compactCorners } from './control-corners.ts'
+import { proseCss } from './prose.ts'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { Button } from './button.tsx'
@@ -11,7 +13,7 @@ import { detectFileMediaType } from '#universal/file-viewers.ts'
 import { FileGlyph } from './file-glyph.tsx'
 import { workspaceDirectoryMediaType } from '#universal/workspace-page.ts'
 import { SkillReadAcknowledgement } from './skill-read-acknowledgement.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	type ReactNode,
 	useId,
@@ -51,16 +53,11 @@ import { renderIcon } from './icon.tsx'
 import type { PackageFilesLoaderData } from '#universal/loader-data.ts'
 import {
 	colors,
-	mq,
 	radius,
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
-import {
-	getSquircleCss,
-	packageDetailPageCss,
-	proseCss,
-} from '#universal/styles/style-primitives.ts'
+import { packageDetailPageCss } from '#universal/styles/style-primitives.ts'
 import { Input } from './input.tsx'
 
 function formatBytes(bytes: number) {
@@ -260,7 +257,7 @@ function PackageFilesExplorerContent({
 
 	const preview = (
 		<section
-			css={fullView || hideExplorer ? contentCss : { minWidth: 0 }}
+			{...css(fullView || hideExplorer ? contentCss : { '--min-width': '0' })}
 			aria-label="Selected file"
 			ref={fileView}
 			tabIndex={fullView ? -1 : undefined}
@@ -269,7 +266,7 @@ function PackageFilesExplorerContent({
 			<div
 				key={data.contentPath ?? data.selectedPath}
 				ref={resetPreviewScroll}
-				css={{ display: 'contents' }}
+				{...css({ '--display': 'contents' })}
 			>
 				<FileContent
 					data={data}
@@ -295,7 +292,7 @@ function PackageFilesExplorerContent({
 								ref={viewToggle}
 								type="button"
 								variant="secondary"
-								css={[rawLinkCss, openButtonCss]}
+								{...css(rawLinkCss, openButtonCss)}
 								onClick={() => setFullPath(data.selectedPath)}
 							>
 								Open
@@ -309,17 +306,17 @@ function PackageFilesExplorerContent({
 
 	return (
 		<article
-			css={
+			{...css(
 				embedded
 					? {
-							minWidth: 0,
-							minHeight: 0,
-							display: 'flex',
-							flexDirection: 'column',
-							flex: 1,
+							'--min-width': '0',
+							'--min-height': '0',
+							'--display': 'flex',
+							'--flex-direction': 'column',
+							'--flex': 1,
 						}
-					: articleCss
-			}
+					: articleCss,
+			)}
 			data-testid="package-files"
 			// The previous file stays on screen while the next one loads, so
 			// assistive tech is told the region is mid-update.
@@ -349,12 +346,12 @@ function PackageFilesExplorerContent({
 				<>
 					<SiteLink
 						href={withInstallOrg(data.backHref, installOrg)}
-						css={backLinkCss}
+						className={backLinkClass}
 					>
 						{arrowLeftIcon()} {data.backLabel}
 					</SiteLink>
-					<header css={headCss}>
-						<h1 css={titleCss}>{data.title}</h1>
+					<header className={headClass}>
+						<h1 className={titleClass}>{data.title}</h1>
 					</header>
 				</>
 			)}
@@ -362,11 +359,11 @@ function PackageFilesExplorerContent({
 				{installStrip}
 				<div
 					ref={explorerRef}
-					css={[
+					{...css(
 						layoutCss,
-						embedded && { marginTop: 0 },
-						fillHeight && { flex: 1, minHeight: 0 },
-					]}
+						embedded && { '--margin-top': 0 },
+						fillHeight && { '--flex': 1, '--min-height': '0' },
+					)}
 				>
 					<ShortcutContext id="files" />
 					{!hideExplorer && (
@@ -375,19 +372,19 @@ function PackageFilesExplorerContent({
 							role="region"
 							aria-label="Files"
 							inert={fullView}
-							css={[
+							{...css(
 								treeCss,
 								fullView && {
-									position: 'absolute',
-									insetInline: 0,
-									visibility: 'hidden',
+									'--position': 'absolute',
+									'--inset-inline': '0',
+									'--visibility': 'hidden',
 								},
-							]}
+							)}
 						>
-							<div css={treeHeadCss}>
-								<h2 css={treeHeadingCss}>Files</h2>
-								<div css={filterFieldCss}>
-									<span css={filterIconCss}>{searchIcon()}</span>
+							<div className={treeHeadClass}>
+								<h2 className={treeHeadingClass}>Files</h2>
+								<div className={filterFieldClass}>
+									<span className={filterIconClass}>{searchIcon()}</span>
 									<Input
 										type="text"
 										role="searchbox"
@@ -395,19 +392,22 @@ function PackageFilesExplorerContent({
 										autoComplete="off"
 										placeholder="Go to file"
 										aria-label="Filter files"
-										css={filterInputCss}
+										{...css(filterInputCss)}
 										value={query}
 										onChange={(event) => setQuery(event.currentTarget.value)}
 									/>
 								</div>
 							</div>
 							{query.trim() ? (
-								<div css={treeScrollCss}>
+								<div className={treeScrollClass}>
 									{renderMatches(data, query, hrefForFile)}
 								</div>
 							) : entries.length ? (
 								<div
-									css={{ display: 'flex', height: 'max(24rem, 58dvh)' }}
+									{...css({
+										'--display': 'flex',
+										'--height': 'max(24rem, 58dvh)',
+									})}
 									onKeyDownCapture={(event) => {
 										if (
 											[
@@ -457,11 +457,11 @@ function PackageFilesExplorerContent({
 																			// reader has left.
 																			inert: true,
 																		})}
-																css={
+																{...css(
 																	file.id === data.selectedPath
-																		? { display: 'contents' }
-																		: stalePreviewCss
-																}
+																		? { '--display': 'contents' }
+																		: stalePreviewCss,
+																)}
 															>
 																{preview}
 															</div>
@@ -485,7 +485,7 @@ function PackageFilesExplorerContent({
 									/>
 								</div>
 							) : (
-								<p css={emptyCss}>No published files.</p>
+								<p className={emptyClass}>No published files.</p>
 							)}
 						</div>
 					)}
@@ -504,14 +504,14 @@ function resetPreviewScroll(node: HTMLElement | null) {
 	node?.closest('[data-workspace-item]')?.scrollTo({ top: 0, left: 0 })
 }
 
-const stalePreviewCss: CSSObject = {
-	display: 'flex',
-	flexDirection: 'column',
-	flex: 1,
-	minWidth: 0,
-	minHeight: 0,
-	animation: 'stale-preview-dim 0.2s ease 300ms forwards',
-	'@media (prefers-reduced-motion: reduce)': { animationDuration: '0s' },
+const stalePreviewCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--flex': 1,
+	'--min-width': '0',
+	'--min-height': '0',
+	'--animation': 'stale-preview-dim 0.2s ease 300ms forwards',
+	'--reduce-motion_animation-duration': '0s',
 }
 
 const maxFilterMatches = 100
@@ -523,11 +523,11 @@ function renderMatches(
 ): ReactNode {
 	const matches = data.paths.filter((path) => matchesSearchQuery(query, [path]))
 	if (matches.length === 0) {
-		return <p css={emptyCss}>No file matches that filter.</p>
+		return <p className={emptyClass}>No file matches that filter.</p>
 	}
 	const overflow = matches.length - maxFilterMatches
 	return (
-		<ul css={treeListCss}>
+		<ul className={treeListClass}>
 			{matches.slice(0, maxFilterMatches).map((path) => {
 				const slash = path.lastIndexOf('/')
 				const name = slash === -1 ? path : path.slice(slash + 1)
@@ -538,23 +538,27 @@ function renderMatches(
 							href={fileHref(path)}
 							resetScroll={false}
 							aria-current={data.selectedPath === path ? 'page' : undefined}
-							css={data.selectedPath === path ? rowCurrentCss : rowCss}
+							{...css(data.selectedPath === path ? rowCurrentCss : rowCss)}
 						>
-							<span css={rowIconCss}>
+							<span className={rowIconClass}>
 								<FileGlyph
 									mediaType={detectFileMediaType(path, '')}
 									name={name}
 								/>
 							</span>
-							<span css={rowNameCss}>{name}</span>
-							{directory ? <span css={rowMetaCss}>{directory}</span> : null}
+							<span className={rowNameClass}>{name}</span>
+							{directory ? (
+								<span className={rowMetaClass}>{directory}</span>
+							) : null}
 						</SiteLink>
 					</li>
 				)
 			})}
 			{overflow > 0 ? (
 				<li>
-					<p css={emptyCss}>…and {overflow} more. Keep typing to narrow.</p>
+					<p className={emptyClass}>
+						…and {overflow} more. Keep typing to narrow.
+					</p>
 				</li>
 			) : null}
 		</ul>
@@ -583,28 +587,28 @@ function FileContent({
 		return (
 			<div>
 				<div
-					css={[
-						contentToolbarCss,
-						{ padding: `${spacing.sm} ${spacing.sm}`, flexShrink: 0 },
-					]}
+					{...css(contentToolbarCss, {
+						'--padding': `${spacing.sm} ${spacing.sm}`,
+						'--flex-shrink': 0,
+					})}
 				>
-					<div css={contentHeadingWrapCss}>
-						<span css={headingIconCss}>
+					<div {...css(contentHeadingWrapCss)}>
+						<span className={headingIconClass}>
 							<FileGlyph mediaType={workspaceDirectoryMediaType} />
 						</span>
-						<h2 css={contentHeadingCss}>
+						<h2 className={contentHeadingClass}>
 							{data.selectedPath ? data.selectedPath : 'Package root'}
 						</h2>
 					</div>
 				</div>
 				{data.children.length === 0 ? (
-					<p css={emptyCss}>This folder is empty.</p>
+					<p className={emptyClass}>This folder is empty.</p>
 				) : (
-					<ul css={dirListCss}>
+					<ul className={dirListClass}>
 						{data.children.map((child) => (
 							<li key={child.path}>
-								<SiteLink href={fileHref(child.path)} css={dirLinkCss}>
-									<span css={rowIconCss}>
+								<SiteLink href={fileHref(child.path)} className={dirLinkClass}>
+									<span className={rowIconClass}>
 										<FileGlyph
 											mediaType={
 												child.kind === 'directory'
@@ -614,7 +618,7 @@ function FileContent({
 											name={child.name}
 										/>
 									</span>
-									<span css={rowNameCss}>{child.name}</span>
+									<span className={rowNameClass}>{child.name}</span>
 								</SiteLink>
 							</li>
 						))}
@@ -643,64 +647,66 @@ function FileContent({
 		data.contentKind === null
 	return (
 		<div
-			css={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}
+			{...css({
+				'--display': 'flex',
+				'--flex-direction': 'column',
+				'--min-height': '0',
+				'--flex': 1,
+			})}
 		>
 			<div
-				css={[
-					contentToolbarCss,
-					{ padding: `${spacing.sm} ${spacing.sm}`, flexShrink: 0 },
-				]}
+				{...css(contentToolbarCss, {
+					'--padding': `${spacing.sm} ${spacing.sm}`,
+					'--flex-shrink': 0,
+				})}
 			>
 				{viewAction}
 				<div
-					css={[
+					{...css(
 						contentHeadingWrapCss,
 						Boolean(fullBreadcrumbs) && {
-							flex: '1 1 22rem',
-							alignItems: 'baseline',
+							'--flex': '1 1 22rem',
+							'--align-items': 'baseline',
 						},
-					]}
+					)}
 				>
 					{fullBreadcrumbs ? (
 						fullBreadcrumbs
 					) : (
 						<>
-							<span css={headingIconCss}>
+							<span className={headingIconClass}>
 								<FileGlyph
 									mediaType={detectFileMediaType(heading, '')}
 									name={heading}
 								/>
 							</span>
-							<h2 css={contentHeadingCss} title={heading}>
+							<h2 className={contentHeadingClass} title={heading}>
 								{packageFileBaseName(heading)}
 							</h2>
 						</>
 					)}
 					{byteLength > 0 || kindLabel ? (
-						<span css={contentMetaCss}>
+						<span className={contentMetaClass}>
 							{showTextMeta ? `${countLines(body)} lines · ` : ''}
 							{byteLength > 0 ? formatBytes(byteLength) : ''}
 							{kindLabel ? `${byteLength > 0 ? ' · ' : ''}${kindLabel}` : ''}
 						</span>
 					) : null}
 				</div>
-				<div css={{ display: 'flex', gap: spacing.xs }}>
+				<div {...css({ '--display': 'flex', '--gap': spacing.xs })}>
 					{data.contentKind === 'markdown' ? (
 						<div
-							css={{
-								width: raw ? '4.75rem' : '6.75rem',
-								flexShrink: 0,
-								'& button[data-field-ring]': {
-									borderColor: 'transparent',
-									backgroundColor: 'transparent',
-									boxShadow: 'none',
-								},
-							}}
+							{...css({
+								'--width': raw ? '4.75rem' : '6.75rem',
+								'--flex-shrink': 0,
+								'--{&_button[data-field-ring]}_border-color': 'transparent',
+								'--{&_button[data-field-ring]}_background-color': 'transparent',
+								'--{&_button[data-field-ring]}_box-shadow': 'none',
+							})}
 						>
 							<SelectCombobox
 								id={displayId}
 								label="File display"
-
 								minListWidth={144}
 								hideLabel
 								value={raw ? 'raw' : 'formatted'}
@@ -714,7 +720,7 @@ function FileContent({
 					) : null}
 					{(data.rawHref || canCopy) && (
 						<div
-							css={[contentActionsCss, { border: 0 }]}
+							{...css(contentActionsCss, { '--border': '0' })}
 							role="group"
 							aria-label="File actions"
 						>
@@ -732,7 +738,7 @@ function FileContent({
 									aria-describedby="package-files-raw-tooltip"
 									variant="secondary"
 									reloadDocument
-									css={rawLinkCss}
+									{...css(rawLinkCss)}
 								>
 									{renderIcon('arrow-up-right', { size: '14' })}
 									<Tooltip
@@ -768,14 +774,11 @@ function FileContent({
 								type="button"
 								aria-label="Preview options"
 								title="Preview options"
-								css={[
-									openButtonCss,
-									{
-										width: '2rem',
-										padding: 0,
-										border: 0,
-									},
-								]}
+								{...css(openButtonCss, {
+									'--width': '2rem',
+									'--padding': 0,
+									'--border': '0',
+								})}
 							>
 								{renderIcon('dots-horizontal', { size: '16px' })}
 							</MenuTrigger>
@@ -791,7 +794,14 @@ function FileContent({
 					)}
 				</div>
 			</div>
-			<div css={{ overflow: 'auto', minWidth: 0, minHeight: 0, flex: 1 }}>
+			<div
+				{...css({
+					'--overflow': 'auto',
+					'--min-width': '0',
+					'--min-height': '0',
+					'--flex': 1,
+				})}
+			>
 				{renderFilePreview(
 					raw ? { ...data, contentKind: 'code' } : data,
 					heading,
@@ -815,7 +825,7 @@ function renderFilePreview(
 	switch (contentKind) {
 		case 'markdown':
 			return (
-				<div css={markdownCss} data-testid="package-files-markdown">
+				<div {...css(markdownCss)} data-testid="package-files-markdown">
 					{renderMarkdownNodes(body, {
 						fences: data.contentFences,
 						imageBaseHref: data.imageBaseHref ?? undefined,
@@ -829,10 +839,10 @@ function renderFilePreview(
 			}
 			const name = packageFileBaseName(heading)
 			return (
-				<div css={mediaPreviewCss} data-testid="package-files-image">
+				<div className={mediaPreviewClass} data-testid="package-files-image">
 					{/* SVG is XSS-sensitive: preview only via <img src> to the
 					    allowlisted /raw/ route. Never inject SVG markup. */}
-					<img src={data.mediaHref} alt={name} css={mediaImageCss} />
+					<img src={data.mediaHref} alt={name} className={mediaImageClass} />
 				</div>
 			)
 		}
@@ -841,14 +851,14 @@ function renderFilePreview(
 				throw new Error(`Video preview is missing a raw href for ${heading}.`)
 			}
 			return (
-				<div css={mediaPreviewCss} data-testid="package-files-video">
+				<div className={mediaPreviewClass} data-testid="package-files-video">
 					{/* oxlint-disable-next-line jsx-a11y/media-has-caption -- repo videos have no sidecar captions; filename is the accessible name */}
 					<video
 						src={data.mediaHref}
 						controls
 						preload="metadata"
 						aria-label={packageFileBaseName(heading)}
-						css={mediaVideoCss}
+						className={mediaVideoClass}
 					>
 						Your browser cannot play this video.
 					</video>
@@ -860,14 +870,14 @@ function renderFilePreview(
 				throw new Error(`Audio preview is missing a raw href for ${heading}.`)
 			}
 			return (
-				<div css={mediaPreviewCss} data-testid="package-files-audio">
+				<div className={mediaPreviewClass} data-testid="package-files-audio">
 					{/* oxlint-disable-next-line jsx-a11y/media-has-caption -- repo audio has no sidecar captions; filename is the accessible name */}
 					<audio
 						src={data.mediaHref}
 						controls
 						preload="metadata"
 						aria-label={packageFileBaseName(heading)}
-						css={mediaAudioCss}
+						{...css(mediaAudioCss)}
 					>
 						Your browser cannot play this audio.
 					</audio>
@@ -876,7 +886,7 @@ function renderFilePreview(
 		}
 		case 'binary':
 			return (
-				<p css={binaryCss} data-testid="package-files-binary">
+				<p className={binaryClass} data-testid="package-files-binary">
 					This is a binary file and cannot be previewed.
 				</p>
 			)
@@ -885,7 +895,7 @@ function renderFilePreview(
 		case null:
 			return (
 				<div
-					css={[codeCss, wrapLines && wrappedCodeCss]}
+					{...css(codeCss, wrapLines && wrappedCodeCss)}
 					data-testid="package-files-code"
 				>
 					{renderHighlightedCode(
@@ -916,333 +926,302 @@ function searchIcon() {
 // the same box as the site header lines the two up at every width.
 const articleCss = packageDetailPageCss
 
-const backLinkCss = {
+const [backLinkClass] = css.compose({
 	// Pinned out of the `page` transition with the rest of the explorer chrome.
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.medium,
-	color: colors.primaryText,
-	textDecoration: 'none',
-	'&:hover': { color: colors.text },
-} satisfies CSSObject
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_xs)',
+	'--font-size': 'var(--size_sm)',
+	'--font-weight': 'var(--weight_medium)',
+	'--color': 'var(--color_primary-text)',
+	'--text-decoration': 'none',
+	'--hover_color': 'var(--color_text)',
+})()
 
-const headCss = {
+const [headClass] = css.compose({
 	// Lifted out of the `page` view transition (see `public/styles.css`) so the
 	// title does not slide on every in-explorer file switch.
 	// The back link reads as part of this head, so it sits tight to the title.
-	marginTop: spacing.sm,
-	display: 'grid',
-	gap: spacing.xs,
-} satisfies CSSObject
+	'--margin-top': 'var(--space_sm)',
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+})()
 
-const titleCss = {
-	margin: 0,
-	fontSize: typography.fontSize['2xl'],
-	fontWeight: typography.fontWeight.semibold,
-	overflowWrap: 'anywhere' as const,
-} satisfies CSSObject
+const [titleClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_2xl)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--overflow-wrap': 'anywhere',
+})()
 
 const layoutCss = {
-	position: 'relative',
-	display: 'flex',
-	flexDirection: 'column',
-	gap: spacing.md,
-} satisfies CSSObject
+	'--position': 'relative',
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': spacing.md,
+} satisfies TokenamiProperties
 
 const treeCss = {
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	backgroundColor: colors.surface,
-	minWidth: 0,
-	overflow: 'hidden',
-} satisfies CSSObject
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': radius.md,
+	'--background-color': colors.surface,
+	'--min-width': '0',
+	'--overflow': 'hidden',
+} satisfies TokenamiProperties
 
-const treeHeadCss = {
-	display: 'flex',
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: spacing.sm,
-	padding: spacing.sm,
-	paddingInlineStart: spacing.md,
-} satisfies CSSObject
+const [treeHeadClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_sm)',
+	'--padding': 'var(--space_sm)',
+	'--padding-inline-start': 'var(--space_md)',
+})()
 
-const treeHeadingCss = {
-	margin: 0,
-	fontSize: typography.fontSize.lg,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-} satisfies CSSObject
+const [treeHeadingClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_lg)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--color': 'var(--color_text)',
+})()
 
 // The icon is positioned against the input, not the padded wrapper around it —
 // anchoring it to the wrapper puts it outside the field by the padding.
-const filterFieldCss = {
-	width: 'min(100%, 22rem)',
-	minWidth: 0,
-	position: 'relative' as const,
-	display: 'flex',
-	alignItems: 'center',
-} satisfies CSSObject
+const [filterFieldClass] = css.compose({
+	'--width': 'min(100%, 22rem)',
+	'--min-width': '0',
+	'--position': 'relative',
+	'--display': 'flex',
+	'--align-items': 'center',
+})()
 
-const filterIconCss = {
-	position: 'absolute' as const,
-	left: '0.625rem',
-	top: '50%',
-	translate: '0 -50%',
-	display: 'inline-flex',
-	color: colors.textMuted,
-	pointerEvents: 'none' as const,
-} satisfies CSSObject
+const [filterIconClass] = css.compose({
+	'--position': 'absolute',
+	'--left': '0.625rem',
+	'--top': '50%',
+	'--translate': '0 -50%',
+	'--display': 'inline-flex',
+	'--color': 'var(--color_text-muted)',
+	'--pointer-events': 'none',
+})()
 
 const filterInputCss = {
-	width: '100%',
-	minWidth: 0,
-	height: '2.25rem',
-	padding: `0 ${spacing.sm} 0 ${spacing.xl}`,
-} satisfies CSSObject
+	'--width': '100%',
+	'--min-width': '0',
+	'--height': '2.25rem',
+	'--padding': `0 ${spacing.sm} 0 ${spacing.xl}`,
+} satisfies TokenamiProperties
 
-const treeScrollCss = {
-	maxHeight: '38rem',
-	overflowY: 'auto' as const,
-	padding: `0 ${spacing.sm} ${spacing.sm}`,
+const [treeScrollClass] = css.compose({
+	'--max-height': '38rem',
+	'--overflow-y': 'auto',
+	'--padding': '0 var(--space_sm) var(--space_sm)',
 	// Stacked above the file, the tree must not push the content off-screen.
-	[mq.tablet]: {
-		maxHeight: '18rem',
-	},
-} satisfies CSSObject
+	'--tablet_max-height': '18rem',
+})()
 
-const treeListCss = {
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-	'& ul': {
-		margin: 0,
-		padding: 0,
-		listStyle: 'none',
-	},
-} satisfies CSSObject
+const [treeListClass] = css.compose({
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+	'--{&_ul}_margin': 0,
+	'--{&_ul}_padding': 0,
+	'--{&_ul}_list-style': 'none',
+})()
 
 const rowCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	flex: 1,
-	minWidth: 0,
-	height: '2rem',
-	padding: `0 ${spacing.sm}`,
-	borderRadius: radius.sm,
-	color: colors.text,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.medium,
-	textDecoration: 'none',
-	'&:hover': {
-		backgroundColor: colors.primarySoftest,
-		color: colors.primaryText,
-	},
-} satisfies CSSObject
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--flex': 1,
+	'--min-width': '0',
+	'--height': '2rem',
+	'--padding': `0 ${spacing.sm}`,
+	'--border-radius': radius.sm,
+	'--color': colors.text,
+	'--font-size': typography.fontSize.sm,
+	'--font-weight': typography.fontWeight.medium,
+	'--text-decoration': 'none',
+	'--hover_background-color': colors.primarySoftest,
+	'--hover_color': colors.primaryText,
+} satisfies TokenamiProperties
 
-const rowCurrentCss = {
-	...rowCss,
-	backgroundColor: colors.primarySoft,
-	color: colors.primaryText,
-	fontWeight: typography.fontWeight.semibold,
-} satisfies CSSObject
+const rowCurrentCss = css(rowCss, {
+	'--background-color': colors.primarySoft,
+	'--color': colors.primaryText,
+	'--font-weight': typography.fontWeight.semibold,
+}).style
 
-const rowIconCss = {
-	display: 'inline-flex',
-	flex: 'none',
-	color: colors.textMuted,
-} satisfies CSSObject
+const [rowIconClass] = css.compose({
+	'--display': 'inline-flex',
+	'--flex': 'none',
+	'--color': 'var(--color_text-muted)',
+})()
 
-const rowNameCss = {
-	flex: 1,
-	minWidth: 0,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap' as const,
-} satisfies CSSObject
+const [rowNameClass] = css.compose({
+	'--flex': 1,
+	'--min-width': '0',
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
+	'--white-space': 'nowrap',
+})()
 
-const rowMetaCss = {
-	flex: 'none',
-	fontSize: typography.fontSize.xs,
-	fontWeight: typography.fontWeight.normal,
-	color: colors.textMuted,
-} satisfies CSSObject
+const [rowMetaClass] = css.compose({
+	'--flex': 'none',
+	'--font-size': 'var(--size_xs)',
+	'--font-weight': 'var(--weight_normal)',
+	'--color': 'var(--color_text-muted)',
+})()
 
 const contentCss = {
 	// Named so the file pane cross-fades in place instead of sliding up with
 	// the page; its group is pinned so the box does not morph between the
 	// old and new file's heights.
-	minWidth: 0,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	backgroundColor: colors.surface,
-	overflow: 'hidden',
-} satisfies CSSObject
+	'--min-width': '0',
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': radius.md,
+	'--background-color': colors.surface,
+	'--overflow': 'hidden',
+} satisfies TokenamiProperties
 
 const contentToolbarCss = {
-	display: 'flex',
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-	padding: `${spacing.sm} ${spacing.md}`,
-	borderBottom: `1px solid ${colors.border}`,
-} satisfies CSSObject
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
+	'--padding': `${spacing.sm} ${spacing.md}`,
+	'--border-bottom': `1px solid ${colors.border}`,
+} satisfies TokenamiProperties
 
 const contentActionsCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	flexShrink: 0,
-	height: '2rem',
-	boxSizing: 'border-box',
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.sm,
-	'& button, & a': {
-		minHeight: 0,
-		height: '1.875rem',
-		boxSizing: 'border-box',
-		border: 0,
-		borderRadius: radius.sm,
-		boxShadow: 'none',
-		'&:not(:disabled):hover, &:not(:disabled):active': {
-			boxShadow: 'none',
-			transform: 'none',
-		},
-		'&:focus-visible': {
-			outline: `2px solid ${colors.primary}`,
-			outlineOffset: '-2px',
-		},
-	},
-	'& > span > button, & > span > a': {
-		width: '1.875rem',
-		padding: 0,
-	},
-} satisfies CSSObject
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--flex-shrink': 0,
+	'--height': '2rem',
+	'--box-sizing': 'border-box',
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': radius.sm,
+	'--{&_button,&_a}_min-height': '0',
+	'--{&_button,&_a}_height': '1.875rem',
+	'--{&_button,&_a}_box-sizing': 'border-box',
+	'--{&_button,&_a}_border': '0',
+	'--{&_button,&_a}_border-radius': radius.sm,
+	'--{&_button,&_a}_box-shadow': 'none',
+	'--{&_button:not(:disabled):hover,&_a:not(:disabled):hover,&_button:not(:disabled):active,&_a:not(:disabled):active}_box-shadow':
+		'none',
+	'--{&_button:not(:disabled):hover,&_a:not(:disabled):hover,&_button:not(:disabled):active,&_a:not(:disabled):active}_transform':
+		'none',
+	'--{&_button:focus-visible,&_a:focus-visible}_outline': `2px solid ${colors.primary}`,
+	'--{&_button:focus-visible,&_a:focus-visible}_outline-offset': '-2px',
+	'--{&>span>button,&>span>a}_width': '1.875rem',
+	'--{&>span>button,&>span>a}_padding': 0,
+} satisfies TokenamiProperties
 
-const rawLinkCss = {
-	textDecoration: 'none',
-}
+const rawLinkCss = { '--text-decoration': 'none' }
 
-const openButtonCss = {
-	height: '2rem',
-	minHeight: 0,
-	boxSizing: 'border-box',
-	padding: `0 ${spacing.sm}`,
-	...getSquircleCss('xs'),
-	border: 0,
-	boxShadow: 'none',
-	'&:not(:disabled):hover, &:not(:disabled):active': {
-		boxShadow: 'none',
-		transform: 'none',
-	},
-} satisfies CSSObject
+const [, openButtonCss] = css.compose({
+	includes: [compactCorners],
+	'--height': '2rem',
+	'--min-height': '0',
+	'--box-sizing': 'border-box',
+	'--padding': '0 var(--space_sm)',
+	'--border': '0',
+	'--box-shadow': 'none',
+	'--{&:not(:disabled):hover,&:not(:disabled):active}_box-shadow': 'none',
+	'--{&:not(:disabled):hover,&:not(:disabled):active}_transform': 'none',
+})()
 
 const contentHeadingWrapCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	minWidth: 0,
-	color: colors.textMuted,
-} satisfies CSSObject
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--min-width': '0',
+	'--color': colors.textMuted,
+} satisfies TokenamiProperties
 
-const headingIconCss = {
-	display: 'inline-flex',
-	flex: 'none',
-} satisfies CSSObject
+const [headingIconClass] = css.compose({
+	'--display': 'inline-flex',
+	'--flex': 'none',
+})()
 
 // `overflow-wrap: anywhere` broke the path one character per line as soon as
 // the toolbar squeezed it; the path truncates instead, with the full location
 // in the title tooltip and the tree alongside.
-const contentHeadingCss = {
-	margin: 0,
-	minWidth: 0,
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap' as const,
-} satisfies CSSObject
+const [contentHeadingClass] = css.compose({
+	'--margin': 0,
+	'--min-width': '0',
+	'--font-family': 'var(--font_mono)',
+	'--font-size': 'var(--size_sm)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--color': 'var(--color_text)',
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
+	'--white-space': 'nowrap',
+})()
 
-const contentMetaCss = {
-	flex: 'none',
-	fontSize: typography.fontSize.xs,
-	lineHeight: 1.25,
-	color: colors.textMuted,
-	[mq.mobile]: {
-		display: 'none',
-	},
-} satisfies CSSObject
+const [contentMetaClass] = css.compose({
+	'--flex': 'none',
+	'--font-size': 'var(--size_xs)',
+	'--line-height': 1.25,
+	'--color': 'var(--color_text-muted)',
+	'--mobile_display': 'none',
+})()
 
 // Rendered markdown is prose, so it gets the reading inset the code view gets
 // from its own gutter and `pre` padding.
-const markdownCss = {
-	...proseCss,
-	padding: spacing.lg,
+const markdownCss = css(proseCss, {
+	'--padding': spacing.lg,
+
 	// The panel supplies the inset, so the prose block adds none of its own and
 	// the first block — a heading here, which `proseCss` only zeroes for a
 	// leading paragraph — starts flush with the padding.
-	marginTop: 0,
-	'& > :first-child': {
-		marginTop: 0,
-	},
+	'--margin-top': 0,
+	'--{&>:first-child}_margin-top': 0,
+
 	// Guide/blog `proseCss` tables keep real column layout. README files
 	// sit in a narrower explorer column, so this view still sizes to
 	// `max-content` and scrolls instead of wrapping every cell.
-	'& table': {
-		display: 'block',
-		width: 'max-content',
-		maxWidth: '100%',
-		overflowX: 'auto',
-		margin: `${spacing.md} 0 0`,
-		borderCollapse: 'collapse',
-		fontSize: typography.fontSize.sm,
-	},
-	'& th, & td': {
-		padding: `${spacing.sm} ${spacing.md}`,
-		border: `1px solid ${colors.border}`,
-		textAlign: 'left' as const,
-		verticalAlign: 'top' as const,
-	},
-	'& th': {
-		fontWeight: typography.fontWeight.semibold,
-		backgroundColor: colors.background,
-		whiteSpace: 'nowrap' as const,
-	},
-	'& td code': {
-		whiteSpace: 'nowrap' as const,
-	},
-	'& img': {
-		display: 'block',
-		maxWidth: '100%',
-		height: 'auto',
-		margin: `${spacing.md} 0 0`,
-		borderRadius: radius.md,
-		border: `1px solid ${colors.border}`,
-	},
-} satisfies CSSObject
+	'--{&_table}_display': 'block',
+	'--{&_table}_width': 'max-content',
+	'--{&_table}_max-width': '100%',
+	'--{&_table}_overflow-x': 'auto',
+	'--{&_table}_margin': `${spacing.md} 0 0`,
+	'--{&_table}_border-collapse': 'collapse',
+	'--{&_table}_font-size': typography.fontSize.sm,
+	'--{&_th,&_td}_padding': `${spacing.sm} ${spacing.md}`,
+	'--{&_th,&_td}_border': `1px solid ${colors.border}`,
+	'--{&_th,&_td}_text-align': 'left',
+	'--{&_th,&_td}_vertical-align': 'top',
+	'--{&_th}_font-weight': typography.fontWeight.semibold,
+	'--{&_th}_background-color': colors.background,
+	'--{&_th}_white-space': 'nowrap',
+	'--{&_td_code}_white-space': 'nowrap',
+	'--{&_img}_display': 'block',
+	'--{&_img}_max-width': '100%',
+	'--{&_img}_height': 'auto',
+	'--{&_img}_margin': `${spacing.md} 0 0`,
+	'--{&_img}_border-radius': radius.md,
+	'--{&_img}_border': `1px solid ${colors.border}`,
+}).style
 
 // Line numbers ride Shiki's own `.line` spans as a CSS counter, so the
 // highlighter keeps emitting one flat token tree.
 const packageFileLineNumberWidth = '2.5rem'
 
 const codeCss = {
-	width: '100%',
-	minWidth: 0,
-	overflow: 'hidden',
-	'& pre': {
-		maxWidth: '100%',
-		boxSizing: 'border-box',
-		margin: 0,
-		padding: `${spacing.md} 0`,
-		overflowX: 'auto' as const,
-		fontFamily: typography.fontFamilyMono,
-		fontSize: '0.8125rem',
-		lineHeight: 1.55,
-	},
+	'--width': '100%',
+	'--min-width': '0',
+	'--overflow': 'hidden',
+	'--{&_pre}_max-width': '100%',
+	'--{&_pre}_box-sizing': 'border-box',
+	'--{&_pre}_margin': 0,
+	'--{&_pre}_padding': `${spacing.md} 0`,
+	'--{&_pre}_overflow-x': 'auto',
+	'--{&_pre}_font-family': typography.fontFamilyMono,
+	'--{&_pre}_font-size': '0.8125rem',
+	'--{&_pre}_line-height': 1.55,
+
 	// Padding lives on `code`, not the .line spans, so the fallback output
 	// (plaintext before the Shiki chunk resolves, or an oversized file) gets
 	// the same gutters as highlighted lines.
@@ -1250,110 +1229,99 @@ const codeCss = {
 	// `fit-content` + min-width: 100% sizes `code` to the longest line (and
 	// at least the pane). Block `.line` children stretch to that box so
 	// hover paint covers the full scroll width, not just the tokens.
-	'& code': {
-		display: 'block',
-		width: 'fit-content',
-		minWidth: '100%',
-		boxSizing: 'border-box',
-		paddingInline: spacing.md,
-		counterReset: 'package-file-line',
-	},
-	'& .line': {
-		display: 'block',
-		position: 'relative' as const,
-		// Tab stops start at the content edge. An in-flow number + gap ate
-		// into the first tab stop, so a leading tab was shorter than later
-		// tabs on the same line. Keep the gutter as padding and paint the
-		// number on top so every tab is a full `tab-size`.
-		paddingInlineStart: `calc(${packageFileLineNumberWidth} + ${spacing.md})`,
-		minHeight: '1.55em',
-		counterIncrement: 'package-file-line',
-	},
-	'& .line:hover': {
-		backgroundColor: colors.primarySoftest,
-	},
-	'& .line::before': {
-		content: 'counter(package-file-line)',
-		position: 'absolute' as const,
-		insetInlineStart: 0,
-		width: packageFileLineNumberWidth,
-		textAlign: 'right' as const,
-		color: colors.textMuted,
-		opacity: 0.65,
-		userSelect: 'none' as const,
-	},
-} satisfies CSSObject
+	'--{&_code}_display': 'block',
+	'--{&_code}_width': 'fit-content',
+	'--{&_code}_min-width': '100%',
+	'--{&_code}_box-sizing': 'border-box',
+	'--{&_code}_padding-inline': spacing.md,
+	'--{&_code}_counter-reset': 'package-file-line',
+	'--{&_.line}_display': 'block',
+	'--{&_.line}_position': 'relative',
+
+	// Tab stops start at the content edge. An in-flow number + gap ate
+	// into the first tab stop, so a leading tab was shorter than later
+	// tabs on the same line. Keep the gutter as padding and paint the
+	// number on top so every tab is a full `tab-size`.
+	'--{&_.line}_padding-inline-start': `calc(${packageFileLineNumberWidth} + ${spacing.md})`,
+	'--{&_.line}_min-height': '1.55em',
+	'--{&_.line}_counter-increment': 'package-file-line',
+	'--{&_.line:hover}_background-color': colors.primarySoftest,
+	'--{&_.line::before}_content': 'counter(package-file-line)',
+	'--{&_.line::before}_position': 'absolute',
+	'--{&_.line::before}_inset-inline-start': '0',
+	'--{&_.line::before}_width': packageFileLineNumberWidth,
+	'--{&_.line::before}_text-align': 'right',
+	'--{&_.line::before}_color': colors.textMuted,
+	'--{&_.line::before}_opacity': 0.65,
+	'--{&_.line::before}_user-select': 'none',
+} satisfies TokenamiProperties
 
 const wrappedCodeCss = {
-	'& code': {
-		width: '100%',
-		whiteSpace: 'pre-wrap',
-		overflowWrap: 'anywhere',
-	},
-} satisfies CSSObject
+	'--{&_code}_width': '100%',
+	'--{&_code}_white-space': 'pre-wrap',
+	'--{&_code}_overflow-wrap': 'anywhere',
+} satisfies TokenamiProperties
 
-const mediaPreviewCss = {
-	display: 'flex',
-	justifyContent: 'center',
-	alignItems: 'center',
-	padding: spacing.lg,
-	minHeight: '12rem',
-	backgroundColor: colors.background,
-} satisfies CSSObject
+const [mediaPreviewClass] = css.compose({
+	'--display': 'flex',
+	'--justify-content': 'center',
+	'--align-items': 'center',
+	'--padding': 'var(--space_lg)',
+	'--min-height': '12rem',
+	'--background-color': 'var(--color_background)',
+})()
 
-const mediaImageCss = {
-	display: 'block',
-	maxWidth: '100%',
-	maxHeight: '36rem',
-	height: 'auto',
-	borderRadius: radius.sm,
-} satisfies CSSObject
+const [mediaImageClass] = css.compose({
+	'--display': 'block',
+	'--max-width': '100%',
+	'--max-height': '36rem',
+	'--height': 'auto',
+	'--border-radius': 'var(--radius_sm)',
+})()
 
-const mediaVideoCss = {
-	display: 'block',
-	width: '100%',
-	maxWidth: '40rem',
-	maxHeight: '36rem',
-	backgroundColor: colors.surface,
-} satisfies CSSObject
+const [mediaVideoClass] = css.compose({
+	'--display': 'block',
+	'--width': '100%',
+	'--max-width': '40rem',
+	'--max-height': '36rem',
+	'--background-color': 'var(--color_surface)',
+})()
 
 const mediaAudioCss = {
-	width: '100%',
-	maxWidth: '28rem',
-} satisfies CSSObject
+	'--width': '100%',
+	'--max-width': '28rem',
+} satisfies TokenamiProperties
 
-const binaryCss = {
-	margin: 0,
-	padding: spacing.lg,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-} satisfies CSSObject
+const [binaryClass] = css.compose({
+	'--margin': 0,
+	'--padding': 'var(--space_lg)',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
 
-const emptyCss = {
-	margin: `${spacing.sm} ${spacing.sm}`,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-} satisfies CSSObject
+const [emptyClass] = css.compose({
+	'--margin': 'var(--space_sm) var(--space_sm)',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
 
-const dirListCss = {
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-} satisfies CSSObject
+const [dirListClass] = css.compose({
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+})()
 
-const dirLinkCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	padding: `0 ${spacing.md}`,
-	height: '2.75rem',
-	borderBottom: `1px solid ${colors.border}`,
-	color: colors.text,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.medium,
-	textDecoration: 'none',
-	'&:hover': {
-		backgroundColor: colors.primarySoftest,
-		color: colors.primaryText,
-	},
-} satisfies CSSObject
+const [dirLinkClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--padding': '0 var(--space_md)',
+	'--height': '2.75rem',
+	'--border-bottom': '1px solid var(--color_border)',
+	'--color': 'var(--color_text)',
+	'--font-size': 'var(--size_sm)',
+	'--font-weight': 'var(--weight_medium)',
+	'--text-decoration': 'none',
+	'--hover_background-color': 'var(--color_primary-softest)',
+	'--hover_color': 'var(--color_primary-text)',
+})()

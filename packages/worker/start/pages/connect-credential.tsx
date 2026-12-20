@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { Button } from '../components/button.tsx'
 import type { SaveSecretInput } from '#universal/secret-mutations.ts'
@@ -72,19 +72,23 @@ import {
 	pageTitleCss,
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { Input, Textarea } from '../components/input.tsx'
 import { Field } from '../components/field.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
-const primaryButtonCss = {
-	justifySelf: 'start',
-}
-const mutedCss = { margin: 0, color: colors.textMuted }
-const errorCss = { margin: 0, color: colors.danger }
-const labelHintCss = {
-	fontWeight: typography.fontWeight.normal,
-	color: colors.textMuted,
-}
+const primaryButtonCss = { '--justify-self': 'start' }
+const [mutedClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+})()
+const [errorClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_danger)',
+})()
+const [labelHintClass] = css.compose({
+	'--font-weight': 'var(--weight_normal)',
+	'--color': 'var(--color_text-muted)',
+})()
 /**
  * `/connect/credential` has no org; the worker redirects it to the signup
  * org's `/@slug/-/credentials/new`, so leave the SPA and let it.
@@ -266,22 +270,22 @@ export function ConnectCredentialRoute({
 					})
 				: null
 			return (
-				<section css={cardCss} data-testid="connect-credential-saved">
+				<section {...css(cardCss)} data-testid="connect-credential-saved">
 					{savedWarning ? (
 						<p
-							css={{ margin: 0, color: colors.warningText }}
+							{...css({ '--margin': 0, '--color': colors.warningText })}
 							role="status"
 							data-testid="connect-credential-save-warning"
 						>
 							{savedWarning}
 						</p>
 					) : null}
-					<p css={{ margin: 0 }}>
+					<p {...css({ '--margin': 0 })}>
 						<strong>{saved.name}</strong> is saved. Return to your agent and
 						continue.
 					</p>
 					{approvalHref && input.forNeed ? (
-						<p css={{ margin: 0 }}>
+						<p {...css({ '--margin': 0 })}>
 							If <code>{input.forNeed.packageKodyId}</code> should always use it
 							for <code>{input.forNeed.needKey}</code>,{' '}
 							<SiteLink
@@ -308,16 +312,16 @@ export function ConnectCredentialRoute({
 			)
 		}
 		return (
-			<section css={cardCss} data-testid="connect-credential-key-form">
+			<section {...css(cardCss)} data-testid="connect-credential-key-form">
 				<form
 					{...passwordManagerIgnoreProps}
-					css={{ display: 'grid', gap: spacing.md }}
+					{...css({ '--display': 'grid', '--gap': spacing.md })}
 					onSubmit={(event) => {
 						void saveKey(event, kind, { ...state, hosts })
 					}}
 				>
-					<div css={fieldCss}>
-						<label htmlFor="connect-credential-name" css={fieldLabelCss}>
+					<div {...css(fieldCss)}>
+						<label htmlFor="connect-credential-name" {...css(fieldLabelCss)}>
 							Name
 						</label>
 						<Input
@@ -334,7 +338,7 @@ export function ConnectCredentialRoute({
 								})
 							}}
 						/>
-						<span css={mutedCss}>
+						<span className={mutedClass}>
 							{isKey ? (
 								<>
 									Packages declare a need and use it through{' '}
@@ -346,16 +350,19 @@ export function ConnectCredentialRoute({
 						</span>
 					</div>
 					{kindConflict ? (
-						<p css={errorCss} data-testid="connect-credential-kind-conflict">
+						<p
+							className={errorClass}
+							data-testid="connect-credential-kind-conflict"
+						>
 							{kindConflict}
 						</p>
 					) : existing ? (
 						<label
-							css={{
-								display: 'flex',
-								gap: spacing.sm,
-								alignItems: 'center',
-							}}
+							{...css({
+								'--display': 'flex',
+								'--gap': spacing.sm,
+								'--align-items': 'center',
+							})}
 						>
 							<Checkbox
 								checked={state.replaceExisting}
@@ -427,8 +434,8 @@ export function ConnectCredentialRoute({
 					{kind === 'login' ? (
 						renderLoginFields({ state, update })
 					) : (
-						<div css={fieldCss}>
-							<label htmlFor="connect-credential-value" css={fieldLabelCss}>
+						<div {...css(fieldCss)}>
+							<label htmlFor="connect-credential-value" {...css(fieldLabelCss)}>
 								Value
 							</label>
 							<PasswordRevealInput
@@ -447,15 +454,15 @@ export function ConnectCredentialRoute({
 									update({ value: event.currentTarget.value })
 								}
 							/>
-							<span css={mutedCss}>
+							<span className={mutedClass}>
 								Only Kody sees the value. Agents and package code never do.
 							</span>
 						</div>
 					)}
 					{isKey ? null : (
-						<div css={fieldCss}>
-							<label htmlFor="connect-credential-hosts" css={fieldLabelCss}>
-								Hosts <span css={labelHintCss}>(one per line)</span>
+						<div {...css(fieldCss)}>
+							<label htmlFor="connect-credential-hosts" {...css(fieldLabelCss)}>
+								Hosts <span className={labelHintClass}>(one per line)</span>
 							</label>
 							<Textarea
 								id="connect-credential-hosts"
@@ -467,13 +474,16 @@ export function ConnectCredentialRoute({
 									update({ hosts: event.currentTarget.value })
 								}
 							/>
-							<span css={mutedCss}>{hostsHint(kind)}</span>
+							<span className={mutedClass}>{hostsHint(kind)}</span>
 						</div>
 					)}
 					{kind === 'login' ? renderLoginExchange({ state, update }) : null}
-					<div css={fieldCss}>
-						<label htmlFor="connect-credential-provider" css={fieldLabelCss}>
-							Provider <span css={labelHintCss}>(optional)</span>
+					<div {...css(fieldCss)}>
+						<label
+							htmlFor="connect-credential-provider"
+							{...css(fieldLabelCss)}
+						>
+							Provider <span className={labelHintClass}>(optional)</span>
 						</label>
 						<Input
 							id="connect-credential-provider"
@@ -484,9 +494,12 @@ export function ConnectCredentialRoute({
 							}
 						/>
 					</div>
-					<div css={fieldCss}>
-						<label htmlFor="connect-credential-description" css={fieldLabelCss}>
-							Description <span css={labelHintCss}>(optional)</span>
+					<div {...css(fieldCss)}>
+						<label
+							htmlFor="connect-credential-description"
+							{...css(fieldLabelCss)}
+						>
+							Description <span className={labelHintClass}>(optional)</span>
 						</label>
 						<Input
 							id="connect-credential-description"
@@ -503,9 +516,9 @@ export function ConnectCredentialRoute({
 						packageKeys={isKey}
 						update={update}
 					/>
-					<div css={fieldCss}>
-						<label htmlFor="connect-credential-expires" css={fieldLabelCss}>
-							Expires <span css={labelHintCss}>(optional)</span>
+					<div {...css(fieldCss)}>
+						<label htmlFor="connect-credential-expires" {...css(fieldLabelCss)}>
+							Expires <span className={labelHintClass}>(optional)</span>
 						</label>
 						<Input
 							id="connect-credential-expires"
@@ -517,7 +530,7 @@ export function ConnectCredentialRoute({
 						/>
 						{expiresAtHasTime(state.expiresAt) ? (
 							<span
-								css={mutedCss}
+								className={mutedClass}
 								data-testid="connect-credential-expires-time"
 							>
 								The link sets {state.expiresAt} (UTC). Pick a date to change it.
@@ -526,26 +539,32 @@ export function ConnectCredentialRoute({
 						{existing?.expiresAt &&
 						state.replaceExisting &&
 						!state.expiresAt ? (
-							<span css={mutedCss}>
+							<span className={mutedClass}>
 								Leave empty to keep its current expiry.
 							</span>
 						) : null}
 					</div>
 					{input.linkProblem ? (
-						<p css={errorCss} data-testid="connect-credential-link-problem">
+						<p
+							className={errorClass}
+							data-testid="connect-credential-link-problem"
+						>
 							{input.linkProblem}
 						</p>
 					) : null}
 					{message ? (
 						<div
 							role="alert"
-							css={{
-								display: 'grid',
-								gap: spacing.sm,
-								justifyItems: 'start',
-							}}
+							{...css({
+								'--display': 'grid',
+								'--gap': spacing.sm,
+								'--justify-items': 'start',
+							})}
 						>
-							<p css={errorCss} data-testid="connect-credential-message">
+							<p
+								className={errorClass}
+								data-testid="connect-credential-message"
+							>
 								{message}
 							</p>
 							<CopyTextButton
@@ -569,7 +588,7 @@ export function ConnectCredentialRoute({
 						variant="primary"
 						size="md"
 						mobileFullWidth
-						css={primaryButtonCss}
+						{...css(primaryButtonCss)}
 					>
 						{saving ? 'Saving…' : isKey ? 'Save key' : 'Save credential'}
 					</Button>
@@ -602,15 +621,15 @@ export function ConnectCredentialRoute({
 			: new URL(href, window.location.origin).toString()
 	return (
 		<AccountManagementShell layout="form">
-			<section css={stackedPageCss} data-testid="connect-credential">
-				<header css={pageHeaderCss}>
-					<span css={pageEyebrowCss}>Add a credential</span>
-					<h1 css={pageTitleCss}>
+			<section {...css(stackedPageCss)} data-testid="connect-credential">
+				<header {...css(pageHeaderCss)}>
+					<span {...css(pageEyebrowCss)}>Add a credential</span>
+					<h1 {...css(pageTitleCss)}>
 						{query.kind
 							? credentialCreateTitle(query.kind)
 							: 'Add a credential'}
 					</h1>
-					<p css={pageDescriptionCss}>
+					<p {...css(pageDescriptionCss)}>
 						{query.packageKodyId && query.needKey ? (
 							<>
 								For <code>{query.packageKodyId}</code>, which needs{' '}
@@ -640,26 +659,29 @@ export function ConnectCredentialRoute({
 
 				{agentFirst ? (
 					<section
-						css={{ ...cardCss, display: 'grid', gap: spacing.md }}
+						{...css(cardCss, { '--display': 'grid', '--gap': spacing.md })}
 						aria-labelledby="connect-credential-agent-first-title"
 						data-testid="connect-credential-agent-first"
 					>
-						<h2 id="connect-credential-agent-first-title" css={cardTitleCss}>
+						<h2
+							id="connect-credential-agent-first-title"
+							{...css(cardTitleCss)}
+						>
 							Let your agent set it up
 						</h2>
-						<p css={mutedCss}>
+						<p className={mutedClass}>
 							The easiest way to add a credential is to ask your agent. It uses
 							Kody to work out the kind, name, and allowed hosts, then hands you
 							a prefilled link. You paste the secret value into Kody yourself,
 							never into chat.
 						</p>
 						<div
-							css={{
-								display: 'flex',
-								flexWrap: 'wrap',
-								gap: spacing.sm,
-								alignItems: 'center',
-							}}
+							{...css({
+								'--display': 'flex',
+								'--flex-wrap': 'wrap',
+								'--gap': spacing.sm,
+								'--align-items': 'center',
+							})}
 						>
 							<CopyTextButton
 								value={orgScopedAgentPrompt(
@@ -686,7 +708,11 @@ export function ConnectCredentialRoute({
 							ref={manualFormFocusRef}
 							tabIndex={-1}
 							aria-label="Credential kind"
-							css={{ display: 'grid', gap: spacing.sm, outline: 'none' }}
+							{...css({
+								'--display': 'grid',
+								'--gap': spacing.sm,
+								'--outline': 'none',
+							})}
 						>
 							{renderKindChooser({ query, href })}
 						</section>
@@ -741,8 +767,8 @@ function renderKindBody(input: {
 			const kind = input.kind === 'oauth' ? 'oauth' : 'mcp'
 			const provider = input.search.get('provider')?.trim()
 			return (
-				<section css={cardCss} data-testid="connect-credential-handoff">
-					<p css={{ margin: 0 }}>
+				<section {...css(cardCss)} data-testid="connect-credential-handoff">
+					<p {...css({ '--margin': 0 })}>
 						{kind === 'oauth'
 							? `Kody sends you to ${provider ? `${provider}'s` : 'the provider’s'} sign-in, then brings you back.`
 							: 'Add the server’s URL. Kody connects to it and asks you to sign in when the server needs it.'}
@@ -757,7 +783,7 @@ function renderKindBody(input: {
 						variant="primary"
 						size="md"
 						mobileFullWidth
-						css={primaryButtonCss}
+						{...css(primaryButtonCss)}
 						data-testid="connect-credential-continue"
 						onClick={() => {
 							if (kind === 'oauth') persistConnectOauthOrgSlug(input.orgSlug)

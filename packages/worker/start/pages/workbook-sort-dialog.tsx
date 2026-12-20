@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 import { useId, useState, type RefObject } from 'react'
@@ -40,25 +40,36 @@ export function WorkbookSortDialog(props: {
 			finalFocus={props.returnFocus}
 			width={520}
 		>
-			<div css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}>
-				<h2 css={{ margin: 0, fontSize: '1rem' }}>{title}</h2>
-				<label css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
+			<div
+				{...css({
+					'--display': 'grid',
+					'--gap': `calc(${spacing.xs} * 12 / 4)`,
+				})}
+			>
+				<h2 {...css({ '--margin': 0, '--font-size': '1rem' })}>{title}</h2>
+				<label
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--gap': spacing.sm,
+					})}
+				>
 					<Checkbox
 						checked={header}
 						onChange={(event) => setHeader(event.currentTarget.checked)}
-						css={{ accentColor: colors.primary }}
+						{...css({ '--accent-color': colors.primary })}
 					/>
 					First row is a header
 				</label>
 				{rules.map((rule, index) => (
 					<div
 						key={index}
-						css={{
-							display: 'grid',
-							gridTemplateColumns: '1fr 1fr auto',
-							gap: spacing.sm,
-							alignItems: 'end',
-						}}
+						{...css({
+							'--display': 'grid',
+							'--grid-template-columns': '1fr 1fr auto',
+							'--gap': spacing.sm,
+							'--align-items': 'end',
+						})}
 					>
 						<Combobox
 							id={id + '-column-' + index}
@@ -105,12 +116,12 @@ export function WorkbookSortDialog(props: {
 					</div>
 				))}
 				<div
-					css={{
-						display: 'flex',
-						justifyContent: 'space-between',
-						flexWrap: 'wrap',
-						gap: spacing.sm,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--justify-content': 'space-between',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.sm,
+					})}
 				>
 					<Button
 						type="button"
@@ -128,7 +139,7 @@ export function WorkbookSortDialog(props: {
 					>
 						Add sort column
 					</Button>
-					<div css={{ display: 'flex', gap: spacing.xs }}>
+					<div {...css({ '--display': 'flex', '--gap': spacing.xs })}>
 						<Button
 							type="button"
 							variant="ghost"

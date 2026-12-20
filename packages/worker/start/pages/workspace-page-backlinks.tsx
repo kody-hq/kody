@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { useRef, useState } from 'react'
 import { readPageBacklinks } from '#start/server/files'
@@ -33,21 +33,21 @@ export function PageBacklinks({
 	}
 	return (
 		<details
-			css={{ marginTop: `calc(${spacing.xs} * 12 / 4)` }}
+			{...css({ '--margin-top': `calc(${spacing.xs} * 12 / 4)` })}
 			onToggle={(event) => {
 				if (event.currentTarget.open && !result) void load()
 			}}
 		>
-			<summary css={{ color: colors.textMuted, cursor: 'pointer' }}>
+			<summary {...css({ '--color': colors.textMuted, '--cursor': 'pointer' })}>
 				Linked from
 			</summary>
 			{result && result.pages.length > 0 && (
 				<ul
 					aria-label="Linked from"
-					css={{
-						margin: `calc(${spacing.xs} * 6 / 4) 0`,
-						paddingInlineStart: `calc(${spacing.xs} * 18 / 4)`,
-					}}
+					{...css({
+						'--margin': `calc(${spacing.xs} * 6 / 4) 0`,
+						'--padding-inline-start': `calc(${spacing.xs} * 18 / 4)`,
+					})}
 				>
 					{result.pages.map(({ id, name }) => (
 						<li key={id}>
@@ -63,10 +63,12 @@ export function PageBacklinks({
 				result &&
 				!result.pages.length &&
 				!result.nextCursor && (
-					<div css={{ color: colors.textMuted }}>No links to this Page</div>
+					<div {...css({ '--color': colors.textMuted })}>
+						No links to this Page
+					</div>
 				)}
 			{loading && (
-				<div role="status" css={{ color: colors.textMuted }}>
+				<div role="status" {...css({ '--color': colors.textMuted })}>
 					Finding links…
 				</div>
 			)}

@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
-import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
+
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { SiteLink } from '../components/site-link.tsx'
@@ -19,7 +19,6 @@ import {
 } from '../credentials-query.ts'
 import { docHref } from '#universal/docs-nav.ts'
 
-import { css } from '@emotion/react'
 import { useRouter } from '@tanstack/react-router'
 import { Combobox, type ComboboxOption } from '../components/combobox.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
@@ -55,39 +54,36 @@ import {
 import { orgResourcePath } from '#universal/org-pages.ts'
 import {
 	colors,
+	layoutMaxWidths,
+	radius,
 	spacing,
 	typography,
-	radius,
 } from '#universal/styles/tokens.ts'
-const rowCss = css({
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
-	padding: spacing.md,
-	color: colors.text,
-	borderBottom: `1px solid ${colors.borderSubtle}`,
-	textDecoration: 'none',
-	'&:hover, &:focus-visible': {
-		background: colors.primarySoftest,
-		color: colors.primaryText,
-	},
-	'@container (max-width: 520px)': {
-		gap: spacing.sm,
-		paddingInline: spacing.xs,
-	},
-})
-const secondaryCss = css({
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	overflowWrap: 'anywhere',
-})
+const [rowClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_md)',
+	'--padding': 'var(--space_md)',
+	'--color': 'var(--color_text)',
+	'--border-bottom': '1px solid var(--color_border-subtle)',
+	'--text-decoration': 'none',
+	'--{&:hover,&:focus-visible}_background': 'var(--color_primary-softest)',
+	'--{&:hover,&:focus-visible}_color': 'var(--color_primary-text)',
+	'--container-520_gap': 'var(--space_sm)',
+	'--container-520_padding-inline': 'var(--space_xs)',
+})()
+const secondaryCss = {
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
+	'--overflow-wrap': 'anywhere',
+} as const
 function LocalReadsBadge(props: {
 	badge: CredentialLocalReadBadge | undefined
 }) {
 	if (!props.badge) return null
 	return (
 		<span
-			css={{ marginLeft: spacing.xs, color: colors.textMuted }}
+			{...css({ '--margin-left': spacing.xs, '--color': colors.textMuted })}
 			title={
 				props.badge.lastReadAt
 					? `Last local read ${new Date(props.badge.lastReadAt).toLocaleString()}`
@@ -100,15 +96,15 @@ function LocalReadsBadge(props: {
 	)
 }
 const packageFilterSlotCss = {
-	flex: '0 1 15rem',
-	minWidth: '9rem',
-	'@container (max-width: 620px)': { flex: '1 1 100%' },
+	'--flex': '0 1 15rem',
+	'--min-width': '9rem',
+	'--container-620_flex': '1 1 100%',
 }
-const headerActionsCss = css({
-	display: 'flex',
-	flexWrap: 'wrap',
-	gap: spacing.sm,
-})
+const headerActionsCss = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
+} as const
 function credentialsAgentPrompt(input: { pageUrl: string; message: string }) {
 	return [
 		`I opened my credentials on Kody: ${input.pageUrl}`,
@@ -124,7 +120,11 @@ function renderCredentialsError(input: {
 	return (
 		<div
 			data-testid="credentials-error"
-			css={{ display: 'grid', justifyItems: 'start', gap: spacing.sm }}
+			{...css({
+				'--display': 'grid',
+				'--justify-items': 'start',
+				'--gap': spacing.sm,
+			})}
 		>
 			<AccountManagementMessage tone="error">
 				{input.message}
@@ -320,17 +320,20 @@ export function AccountCredentialsRoute({
 				maxWidth={layoutMaxWidths.narrow}
 				currentHref={currentHref}
 			>
-				<div key={selectedId} css={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+				<div
+					key={selectedId}
+					{...css({ '--min-width': '0', '--overflow-wrap': 'anywhere' })}
+				>
 					<SiteLink
 						href={credentialsRoute.buildListHref(search, currentHref)}
-						css={{
-							display: 'inline-flex',
-							alignItems: 'center',
-							gap: spacing.xs,
-							color: colors.textMuted,
-							fontSize: typography.fontSize.sm,
-							marginBottom: spacing.lg,
-						}}
+						{...css({
+							'--display': 'inline-flex',
+							'--align-items': 'center',
+							'--gap': spacing.xs,
+							'--color': colors.textMuted,
+							'--font-size': typography.fontSize.sm,
+							'--margin-bottom': spacing.lg,
+						})}
 					>
 						{renderIcon('chevron-left')} Back to credentials
 					</SiteLink>
@@ -447,9 +450,9 @@ export function AccountCredentialsRoute({
 				: null}
 			<section
 				aria-label="Credentials"
-				css={{ containerType: 'inline-size', minWidth: 0 }}
+				{...css({ '--container-type': 'inline-size', '--min-width': '0' })}
 			>
-				<div css={headerActionsCss}>
+				<div {...css(headerActionsCss)}>
 					<RecordTableSearch
 						label="Search credentials"
 						placeholder="Search by name, service, or site"
@@ -482,7 +485,7 @@ export function AccountCredentialsRoute({
 					) : null}
 				</div>
 				{filtersOpen ? (
-					<div css={[headerActionsCss, { marginTop: spacing.sm }]}>
+					<div {...css(headerActionsCss, { '--margin-top': spacing.sm })}>
 						<RecordTableSelect
 							label="Filter credentials by kind"
 							value={
@@ -548,7 +551,7 @@ export function AccountCredentialsRoute({
 						{credentials.length > 0 ||
 						shownProviders.length > 0 ||
 						lockedPackageId ? (
-							<span css={packageFilterSlotCss}>
+							<span {...css(packageFilterSlotCss)}>
 								<Combobox
 									key={`credential-package-filter:${lockedPackageId}`}
 									id="credential-package-filter"
@@ -577,25 +580,25 @@ export function AccountCredentialsRoute({
 					</div>
 				) : null}
 				<div
-					css={{
-						marginTop: spacing.lg,
-						borderTop: `1px solid ${colors.borderSubtle}`,
-					}}
+					{...css({
+						'--margin-top': spacing.lg,
+						'--border-top': `1px solid ${colors.borderSubtle}`,
+					})}
 				>
 					{empty ? (
 						<div
-							css={{
-								display: 'grid',
-								justifyItems: 'start',
-								gap: spacing.md,
-								paddingBlock: spacing.lg,
-							}}
+							{...css({
+								'--display': 'grid',
+								'--justify-items': 'start',
+								'--gap': spacing.md,
+								'--padding-block': spacing.lg,
+							})}
 						>
 							<strong>Connect your first service</strong>
-							<p css={{ margin: 0, color: colors.textMuted }}>
+							<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 								Sign in to a service or add a key to let Kody connect for you.
 							</p>
-							<div css={headerActionsCss}>
+							<div {...css(headerActionsCss)}>
 								<Button
 									href={orgCredentialCreatePath(orgSlug)}
 									variant="primary"
@@ -623,36 +626,36 @@ export function AccountCredentialsRoute({
 								search,
 								currentHref,
 							)}
-							css={rowCss}
+							className={rowClass}
 						>
 							<span
-								css={{
-									display: 'grid',
-									placeItems: 'center',
-									width: '2.4rem',
-									height: '2.4rem',
-									flexShrink: 0,
-									borderRadius: radius.md,
-									background: colors.primarySoftest,
-									color: colors.primaryText,
-								}}
+								{...css({
+									'--display': 'grid',
+									'--place-items': 'center',
+									'--width': '2.4rem',
+									'--height': '2.4rem',
+									'--flex-shrink': 0,
+									'--border-radius': radius.md,
+									'--background': colors.primarySoftest,
+									'--color': colors.primaryText,
+								})}
 							>
 								{renderIcon(credentialIcons[credential.kind], {
 									size: '1.15rem',
 								})}
 							</span>
 							<span
-								css={{
-									display: 'grid',
-									gap: spacing.xs,
-									flex: 1,
-									minWidth: 0,
-								}}
+								{...css({
+									'--display': 'grid',
+									'--gap': spacing.xs,
+									'--flex': 1,
+									'--min-width': '0',
+								})}
 							>
-								<strong css={{ overflowWrap: 'anywhere' }}>
+								<strong {...css({ '--overflow-wrap': 'anywhere' })}>
 									{credential.name}
 								</strong>
-								<span css={secondaryCss}>
+								<span {...css(secondaryCss)}>
 									{[
 										kindCellLabel(credential),
 										teamOrg ? scopeLabel(credential) : null,
@@ -690,15 +693,15 @@ export function AccountCredentialsRoute({
 									search,
 									currentHref,
 								)}
-								css={rowCss}
+								className={rowClass}
 							>
 								{renderIcon('lock')}
-								<span css={{ flex: 1, overflowWrap: 'anywhere' }}>
+								<span {...css({ '--flex': 1, '--overflow-wrap': 'anywhere' })}>
 									<strong>{binding.provider ?? binding.providerId}</strong>
 									<LocalReadsBadge
 										badge={payload.localReadBadges?.[binding.id]}
 									/>
-									<span css={[secondaryCss, { display: 'block' }]}>
+									<span {...css(secondaryCss, { '--display': 'block' })}>
 										Unlocked by {binding.doorSecretName} in{' '}
 										{packagesById.get(binding.packageId)?.kodyId ?? 'a package'}
 									</span>
@@ -710,13 +713,13 @@ export function AccountCredentialsRoute({
 				) : null}
 			</section>
 			<div
-				css={{
-					display: 'flex',
-					flexWrap: 'wrap',
-					gap: spacing.lg,
-					fontSize: typography.fontSize.sm,
-					'& a': { color: colors.textMuted },
-				}}
+				{...css({
+					'--display': 'flex',
+					'--flex-wrap': 'wrap',
+					'--gap': spacing.lg,
+					'--font-size': typography.fontSize.sm,
+					'--{&_a}_color': colors.textMuted,
+				})}
 			>
 				{orgSlug ? (
 					<SiteLink href={orgResourcePath(orgSlug, 'secret-providers')}>

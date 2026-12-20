@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { oauthCallbackDocument } from '#start/server/oauth-protocol'
 import { staticDocumentHead } from '../components/document-head.ts'
 import { createFileRoute } from '@tanstack/react-router'

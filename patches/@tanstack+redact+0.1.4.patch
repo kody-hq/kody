@@ -203,10 +203,10 @@ index b843e2e..de87bc8 100644
   * Hydration cursor: walks existing DOM children in document order so we can
   * adopt them during fiber tree construction. One cursor per host parent.
 diff --git a/node_modules/@tanstack/redact/dist/dom/features/hydration/full.js b/node_modules/@tanstack/redact/dist/dom/features/hydration/full.js
-index 3be9db0..b843076 100644
+index 3be9db0..5686acc 100644
 --- a/node_modules/@tanstack/redact/dist/dom/features/hydration/full.js
 +++ b/node_modules/@tanstack/redact/dist/dom/features/hydration/full.js
-@@ -1,49 +1,22 @@
+@@ -1,49 +1,15 @@
 -// src/dom/features/hydration/full.ts
  import {
    FiberTag,
@@ -261,35 +261,11 @@ index 3be9db0..b843076 100644
 +import { discardPendingWork, discardPendingEffects, findRoot, flushSyncWork, renderRoot, scheduleRootRender, recoverRootError, unmountFiber } from "../../reconcile";
 +import { attachRootFiber, createFiberRoot } from "../../root-internal";
 +import { componentStack } from "../../error-info";
-+function isEmotionSsrStyle(node) {
-+  if (node.nodeType !== 1) return false;
-+  const el = node;
-+  if (el.tagName !== "STYLE") return false;
-+  const emotion = el.getAttribute("data-emotion");
-+  return typeof emotion === "string" && emotion.includes(" ");
-+}
 +class HydrationCursor {
    n;
    p;
    e;
-@@ -59,6 +32,10 @@ var HydrationCursor = class {
-         this.n = n.nextSibling;
-         continue;
-       }
-+      if (isEmotionSsrStyle(n)) {
-+        this.n = n.nextSibling;
-+        continue;
-+      }
-       this.n = n.nextSibling;
-       return n;
-     }
-@@ -87,15 +64,15 @@ var HydrationCursor = class {
-   has() {
-     let n = this.n;
-     while (n && n !== this.e) {
--      if (n.nodeType === 1 || n.nodeType === 3) return true;
-+      if ((n.nodeType === 1 || n.nodeType === 3) && !isEmotionSsrStyle(n)) return true;
-       n = n.nextSibling;
+@@ -92,10 +58,10 @@ var HydrationCursor = class {
      }
      return false;
    }
@@ -304,7 +280,7 @@ index 3be9db0..b843076 100644
  function isHydrationBailout(error) {
    return !!error && error.f !== void 0;
  }
-@@ -108,7 +85,6 @@ function hydrateRootImpl(container, initialChildren, options) {
+@@ -108,7 +74,6 @@ function hydrateRootImpl(container, initialChildren, options) {
    const target = container;
    const isDocument = container.nodeType === 9;
    const root = createFiberRoot(target, options);
@@ -312,7 +288,7 @@ index 3be9db0..b843076 100644
    const normalizedInitialChildren = isDocument ? normalizeDocumentChildren(initialChildren) : initialChildren;
    let hydrationError = null;
    beginHydration(root);
-@@ -136,14 +112,14 @@ function hydrateRootImpl(container, initialChildren, options) {
+@@ -136,14 +101,14 @@ function hydrateRootImpl(container, initialChildren, options) {
      }
    };
  }
@@ -330,7 +306,7 @@ index 3be9db0..b843076 100644
  function headAttrsMatch(el, props, keys) {
    if (CLAIMED.has(el)) return false;
    if (!keys) return true;
-@@ -244,10 +220,10 @@ function adoptHostDom(fiber, parent) {
+@@ -244,10 +209,10 @@ function adoptHostDom(fiber, parent) {
    const props = fiber.pp ?? {};
    const isSvg = tag === "svg" || candidate.namespaceURI === "http://www.w3.org/2000/svg" && tag !== "foreignobject";
    const syncHydrationProps = !props.suppressHydrationWarning && canRecoverHydrationPropMismatch(candidate, tag);
@@ -343,7 +319,7 @@ index 3be9db0..b843076 100644
    }
    if (recoveryContainers.get(fiber.root) !== candidate) {
      hydrationCursors.set(fiber, new HydrationCursor(candidate));
-@@ -502,8 +478,18 @@ function createHostElement(type, props) {
+@@ -502,8 +467,18 @@ function createHostElement(type, props) {
  function isHydrationFormProp(tag, key) {
    return (tag === "input" || tag === "textarea" || tag === "select") && (key === "value" || key === "defaultValue") || tag === "input" && (key === "checked" || key === "defaultChecked") || tag === "option" && key === "selected";
  }
@@ -363,7 +339,7 @@ index 3be9db0..b843076 100644
    const recoverInPlace = canRecoverHydrationPropMismatch(el, tag);
    let expected;
    for (const k in props) {
-@@ -513,11 +499,12 @@ function validateHydrationProps(fiber, el, props, tag, isSvg) {
+@@ -513,11 +488,12 @@ function validateHydrationProps(fiber, el, props, tag, isSvg) {
        let html = value?.__html;
        if (html == null) continue;
        if (tag !== "script" && tag !== "style") {
@@ -377,7 +353,7 @@ index 3be9db0..b843076 100644
          failHydration(
            fiber,
            process.env.NODE_ENV !== "production" ? new Error(`Hydration HTML mismatch inside <${tag}>.`) : void 0,
-@@ -528,7 +515,7 @@ function validateHydrationProps(fiber, el, props, tag, isSvg) {
+@@ -528,7 +504,7 @@ function validateHydrationProps(fiber, el, props, tag, isSvg) {
      }
      if (isHydrationFormProp(tag, k)) continue;
      if (k === "style") {
@@ -386,7 +362,7 @@ index 3be9db0..b843076 100644
        setProp(expected, k, value, void 0, isSvg);
        if (!hydrationStylesMatch(
          el.style,
-@@ -552,7 +539,7 @@ function validateHydrationProps(fiber, el, props, tag, isSvg) {
+@@ -552,7 +528,7 @@ function validateHydrationProps(fiber, el, props, tag, isSvg) {
      } else if (stringifiedBoolean && k.length > 5) {
        expectedValue = "" + value;
      } else {
@@ -395,7 +371,7 @@ index 3be9db0..b843076 100644
        setProp(expected, k, value, void 0, isSvg);
        expectedValue = expected.getAttribute(attr);
      }
-@@ -567,6 +554,7 @@ function validateHydrationProps(fiber, el, props, tag, isSvg) {
+@@ -567,6 +543,7 @@ function validateHydrationProps(fiber, el, props, tag, isSvg) {
        );
      }
    }
@@ -403,7 +379,7 @@ index 3be9db0..b843076 100644
  }
  function hydrationStylesMatch(actual, expected) {
    for (let index = 0; index < expected.length; index++) {
-@@ -593,7 +581,6 @@ export {
+@@ -593,7 +570,6 @@ export {
    findHostParent,
    getHydrationCursor,
    hydrateRootImpl,
@@ -858,7 +834,7 @@ index c60af04..d5a8f3d 100644
        catch (callbackError) { setTimeout(() => { throw callbackError }) }
        instance.componentDidCatch?.(error, info)
 diff --git a/node_modules/@tanstack/redact/src/dom/features/hydration/full.ts b/node_modules/@tanstack/redact/src/dom/features/hydration/full.ts
-index d55f9ea..f82264a 100644
+index d55f9ea..b177330 100644
 --- a/node_modules/@tanstack/redact/src/dom/features/hydration/full.ts
 +++ b/node_modules/@tanstack/redact/src/dom/features/hydration/full.ts
 @@ -7,7 +7,7 @@ import {
@@ -924,44 +900,7 @@ index d55f9ea..f82264a 100644
  /**
   * Hydration cursor: walks existing DOM children in document order so we can
   * adopt them during fiber tree construction. One cursor per host parent.
-@@ -72,6 +25,15 @@ export function installHydrationScrollGuard(): void {
-  * `endBefore` scopes the cursor to a subrange — used by rehydrateBoundary()
-  * so we only adopt DOM up to the closing `/$` marker for that boundary.
-  */
-+/** Emotion SSR emits these as Insertion siblings; client Insertion is null. */
-+function isEmotionSsrStyle(node: ChildNode): boolean {
-+  if (node.nodeType !== 1) return false
-+  const el = node as Element
-+  if (el.tagName !== 'STYLE') return false
-+  const emotion = el.getAttribute('data-emotion')
-+  return typeof emotion === 'string' && emotion.includes(' ')
-+}
-+
- export class HydrationCursor {
-   n: ChildNode | null
-   p: Node
-@@ -90,6 +52,11 @@ export class HydrationCursor {
-         this.n = n.nextSibling
-         continue
-       }
-+      // Skip Emotion SSR style tags that are not part of the client tree.
-+      if (isEmotionSsrStyle(n)) {
-+        this.n = n.nextSibling
-+        continue
-+      }
-       this.n = n.nextSibling
-       return n
-     }
-@@ -122,7 +89,7 @@ export class HydrationCursor {
-   has(): boolean {
-     let n = this.n
-     while (n && n !== this.e) {
--      if (n.nodeType === 1 || n.nodeType === 3) return true
-+      if ((n.nodeType === 1 || n.nodeType === 3) && !isEmotionSsrStyle(n)) return true
-       n = n.nextSibling
-     }
-     return false
-@@ -168,8 +135,6 @@ export function hydrateRootImpl(
+@@ -168,8 +121,6 @@ export function hydrateRootImpl(
    const isDocument = (container as Node).nodeType === 9
    const root = createFiberRoot(target, options)
  
@@ -970,7 +909,7 @@ index d55f9ea..f82264a 100644
    const normalizedInitialChildren =
      isDocument ? normalizeDocumentChildren(initialChildren) : initialChildren
    let hydrationError: unknown = null
-@@ -367,7 +332,7 @@ export function adoptHostDom(fiber: Fiber, parent: Fiber): boolean {
+@@ -367,7 +318,7 @@ export function adoptHostDom(fiber: Fiber, parent: Fiber): boolean {
    const syncHydrationProps =
      !props.suppressHydrationWarning &&
      canRecoverHydrationPropMismatch(candidate, tag)
@@ -979,7 +918,7 @@ index d55f9ea..f82264a 100644
    // Form state can change between server paint and hydration. Initialize reset
    // defaults without treating the live value or selection as a mismatch.
    if (tag === 'input' || tag === 'textarea') queueHydrationFormState(candidate as Element, props, tag)
-@@ -375,6 +340,7 @@ export function adoptHostDom(fiber: Fiber, parent: Fiber): boolean {
+@@ -375,6 +326,7 @@ export function adoptHostDom(fiber: Fiber, parent: Fiber): boolean {
      if (
        (syncHydrationProps &&
          k !== 'children' && k !== 'key' && k !== 'ref' &&
@@ -987,7 +926,7 @@ index d55f9ea..f82264a 100644
          (k !== 'nonce' || hydrationAttribute(candidate as Element, k) !== props[k]) &&
          k !== 'suppressHydrationWarning' && k !== 'suppressContentEditableWarning' &&
          !isHydrationFormProp(tag, k)) ||
-@@ -707,15 +673,32 @@ function isHydrationFormProp(tag: string, key: string): boolean {
+@@ -707,15 +659,32 @@ function isHydrationFormProp(tag: string, key: string): boolean {
    )
  }
  
@@ -1022,7 +961,7 @@ index d55f9ea..f82264a 100644
    const recoverInPlace = canRecoverHydrationPropMismatch(el, tag)
    let expected: Element | undefined
  
-@@ -734,11 +717,12 @@ function validateHydrationProps(
+@@ -734,11 +703,12 @@ function validateHydrationProps(
        let html = value?.__html
        if (html == null) continue
        if (tag !== 'script' && tag !== 'style') {
@@ -1036,7 +975,7 @@ index d55f9ea..f82264a 100644
          failHydration(
            fiber,
            process.env.NODE_ENV !== 'production'
-@@ -753,7 +737,7 @@ function validateHydrationProps(
+@@ -753,7 +723,7 @@ function validateHydrationProps(
      if (isHydrationFormProp(tag, k)) continue
  
      if (k === 'style') {
@@ -1045,7 +984,7 @@ index d55f9ea..f82264a 100644
        setProp(expected, k, value, undefined, isSvg)
        if (
          !hydrationStylesMatch(
-@@ -786,7 +770,7 @@ function validateHydrationProps(
+@@ -786,7 +756,7 @@ function validateHydrationProps(
        // These attributes use setAttribute string coercion, not DOM property normalization.
        expectedValue = '' + value
      } else {
@@ -1054,7 +993,7 @@ index d55f9ea..f82264a 100644
        setProp(expected, k, value, undefined, isSvg)
        expectedValue = expected.getAttribute(attr)
      }
-@@ -804,6 +788,7 @@ function validateHydrationProps(
+@@ -804,6 +774,7 @@ function validateHydrationProps(
        )
      }
    }

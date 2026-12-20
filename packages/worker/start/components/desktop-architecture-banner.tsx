@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useSyncExternalStore } from 'react'
 import { colors, radius, shadows, spacing } from '#universal/styles/tokens.ts'
 import type { DesktopArchitectureState } from '../desktop-shell.ts'
@@ -25,29 +25,29 @@ export function DesktopArchitectureBanner() {
 	const native = architectureName(state.platform, state.native)
 	return (
 		<div
-			css={{
-				position: 'fixed',
-				insetInline: spacing.md,
-				bottom: spacing.md,
-				zIndex: 100,
-				maxWidth: '40rem',
-				marginInline: 'auto',
-				borderRadius: radius.md,
-				backgroundColor: colors.surface,
-				boxShadow: shadows.md,
-			}}
+			{...css({
+				'--position': 'fixed',
+				'--inset-inline': spacing.md,
+				'--bottom': spacing.md,
+				'--z-index': 100,
+				'--max-width': '40rem',
+				'--margin-inline': 'auto',
+				'--border-radius': radius.md,
+				'--background-color': colors.surface,
+				'--box-shadow': shadows.md,
+			})}
 		>
 			<Alert
 				role="status"
 				data-testid="desktop-architecture-banner"
-				css={{
-					display: 'flex',
-					flexWrap: 'wrap',
-					alignItems: 'center',
-					gap: spacing.sm,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--flex-wrap': 'wrap',
+					'--align-items': 'center',
+					'--gap': spacing.sm,
+				})}
 			>
-				<span css={{ flex: '1 1 16rem' }}>
+				<span {...css({ '--flex': '1 1 16rem' })}>
 					This is the {running} build of Kody, and this computer runs {native}{' '}
 					apps natively. Install the {native} build to run at full speed.
 				</span>

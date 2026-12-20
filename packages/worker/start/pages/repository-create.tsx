@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { SelectCombobox } from '../components/select-combobox.tsx'
 import {
 	fieldCss,
@@ -6,7 +6,7 @@ import {
 	fieldDescriptionCss,
 } from '#universal/styles/style-primitives.ts'
 import { Button } from '../components/button.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import { useId, useState } from 'react'
@@ -150,7 +150,7 @@ function RepositoryCreateForm(props: {
 			<form
 				data-testid="repository-create-form"
 				noValidate
-				css={formCss}
+				{...css(formCss)}
 				onSubmit={(event) => {
 					event.preventDefault()
 					if (mutation.isPending || !owner) return
@@ -182,7 +182,6 @@ function RepositoryCreateForm(props: {
 					id={`${ids}-owner`}
 					label="Owner"
 					placeholder="Choose an owner"
-
 					value={owner}
 					disabled={mutation.isPending}
 					options={owners.map((option) => ({
@@ -204,10 +203,10 @@ function RepositoryCreateForm(props: {
 						setServerError(null)
 					}}
 				/>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Repository name</span>
+				<label {...css(fieldCss)}>
+					<span {...css(fieldLabelCss)}>Repository name</span>
 					<InputGroup>
-						<InputAddon css={namePrefixCss} aria-hidden="true">
+						<InputAddon {...css(namePrefixCss)} aria-hidden="true">
 							{owner ? `@${owner}/` : null}
 						</InputAddon>
 						<Input
@@ -236,17 +235,17 @@ function RepositoryCreateForm(props: {
 					{nameError ? (
 						<span
 							id={nameErrorId}
-							css={nameErrorCss}
+							{...css(nameErrorCss)}
 							data-testid="repository-name-error"
 						>
 							{nameError}
 						</span>
 					) : null}
-					<span id={nameNoteId} css={fieldDescriptionCss}>
+					<span id={nameNoteId} {...css(fieldDescriptionCss)}>
 						{repositoryNameHint} New repositories are private.
 					</span>
 				</label>
-				<div css={accountActionsCss}>
+				<div {...css(accountActionsCss)}>
 					<Button
 						type="submit"
 						disabled={mutation.isPending || !owner}
@@ -278,10 +277,10 @@ function RepositoryCreatedView(props: {
 				title="Start building with your agent"
 				description="Copy this prompt into your coding agent. It explains how to clone the repository and work with it through the Kody CLI or the Kody MCP server. It contains no credentials; your agent signs in on its own."
 			>
-				<pre css={promptCss} data-testid="repository-start-prompt">
+				<pre {...css(promptCss)} data-testid="repository-start-prompt">
 					<code>{created.prompt}</code>
 				</pre>
-				<div css={accountActionsCss}>
+				<div {...css(accountActionsCss)}>
 					<CopyTextButton
 						value={created.prompt}
 						variant="pill"
@@ -306,32 +305,27 @@ function RepositoryCreatedView(props: {
 	)
 }
 
-const formCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.lg,
+const formCss: TokenamiProperties = { '--display': 'grid', '--gap': spacing.lg }
+
+const namePrefixCss: TokenamiProperties = { '--max-width': '50%' }
+
+const nameErrorCss: TokenamiProperties = {
+	'--color': colors.error,
+	'--font-size': typography.fontSize.sm,
 }
 
-const namePrefixCss: CSSObject = {
-	maxWidth: '50%',
-}
-
-const nameErrorCss: CSSObject = {
-	color: colors.error,
-	fontSize: typography.fontSize.sm,
-}
-
-const promptCss: CSSObject = {
-	margin: 0,
-	padding: spacing.md,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	background: colors.surface,
-	color: colors.text,
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.sm,
-	lineHeight: 1.5,
-	whiteSpace: 'pre-wrap',
-	overflowWrap: 'anywhere',
-	maxHeight: '28rem',
-	overflowY: 'auto',
+const promptCss: TokenamiProperties = {
+	'--margin': 0,
+	'--padding': spacing.md,
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': radius.md,
+	'--background': colors.surface,
+	'--color': colors.text,
+	'--font-family': typography.fontFamilyMono,
+	'--font-size': typography.fontSize.sm,
+	'--line-height': 1.5,
+	'--white-space': 'pre-wrap',
+	'--overflow-wrap': 'anywhere',
+	'--max-height': '28rem',
+	'--overflow-y': 'auto',
 }

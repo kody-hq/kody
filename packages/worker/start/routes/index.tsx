@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { publicAsset, publicAssetSrcSet } from '../public-assets.ts'
 import { homeMarkdown } from '#start/server/markdown'
 import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'

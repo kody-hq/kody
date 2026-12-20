@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useRef } from 'react'
 import { Combobox } from '@base-ui/react/combobox'
 import {
@@ -159,71 +159,81 @@ export function BlockPicker({
 					anchor={{ getBoundingClientRect: () => anchor }}
 					align="start"
 					sideOffset={4}
-					css={overlayPositionerCss}
+					{...css(overlayPositionerCss)}
 				>
 					<Combobox.Popup
 						aria-label="Choose a block"
 						initialFocus={input}
 						finalFocus={false}
-						css={{ ...overlayPopupCss, width: 284 }}
+						{...css(overlayPopupCss, { '--width': '284px' })}
 					>
 						<Combobox.Input
 							ref={input}
 							aria-label="Search blocks and files"
 							placeholder="Search blocks and files…"
-							css={{
-								width: '100%',
-								boxSizing: 'border-box',
-								border: 0,
-								borderBottom: `1px solid ${colors.borderSubtle}`,
-								padding: `${spacing.sm} ${spacing.sm}`,
-								background: 'transparent',
-								color: 'inherit',
-								font: 'inherit',
-								fontSize: typography.fontSize.xs,
-							}}
+							{...css({
+								'--width': '100%',
+								'--box-sizing': 'border-box',
+								'--border': '0',
+								'--border-bottom': `1px solid ${colors.borderSubtle}`,
+								'--padding': `${spacing.sm} ${spacing.sm}`,
+								'--background': 'transparent',
+								'--color': 'currentColor',
+								'--font-size': typography.fontSize.xs,
+							})}
 						/>
 						<Combobox.List
 							aria-label="Block types and files"
-							css={{ paddingTop: spacing.xs }}
+							{...css({ '--padding-top': spacing.xs })}
 						>
 							{(entry: (typeof choices)[number]) => (
 								<Combobox.Item
 									key={entry.id}
 									value={entry}
 									aria-label={entry.label}
-									css={overlayItemCss}
+									{...css(overlayItemCss)}
 								>
 									<span
 										aria-hidden="true"
-										css={{
-											width: 32,
-											height: 32,
-											border: `1px solid ${colors.border}`,
-											borderRadius: 5,
-											display: 'grid',
-											placeItems: 'center',
-											background: colors.background,
-											fontSize: entry.icon.length > 1 ? 11 : 20,
-											fontWeight: 550,
-											flexShrink: 0,
-										}}
+										{...css({
+											'--width': '32px',
+											'--height': '32px',
+											'--border': `1px solid ${colors.border}`,
+											'--border-radius': '5px',
+											'--display': 'grid',
+											'--place-items': 'center',
+											'--background': colors.background,
+											'--font-size': entry.icon.length > 1 ? '11px' : '20px',
+											'--font-weight': 550,
+											'--flex-shrink': 0,
+										})}
 									>
 										{entry.icon}
 									</span>
-									<span css={{ display: 'grid', gap: 1, minWidth: 0 }}>
+									<span
+										{...css({
+											'--display': 'grid',
+											'--gap': '1px',
+											'--min-width': '0',
+										})}
+									>
 										<span
-											css={{
-												fontSize: typography.fontSize.xs,
-												fontWeight: 550,
-												overflow: 'hidden',
-												textOverflow: 'ellipsis',
-												whiteSpace: 'nowrap',
-											}}
+											{...css({
+												'--font-size': typography.fontSize.xs,
+												'--font-weight': 550,
+												'--overflow': 'hidden',
+												'--text-overflow': 'ellipsis',
+												'--white-space': 'nowrap',
+											})}
 										>
 											{entry.label}
 										</span>
-										<span css={{ fontSize: 11, color: colors.textMuted }}>
+										<span
+											{...css({
+												'--font-size': '11px',
+												'--color': colors.textMuted,
+											})}
+										>
 											{entry.description}
 										</span>
 									</span>
@@ -231,7 +241,7 @@ export function BlockPicker({
 							)}
 						</Combobox.List>
 						<Combobox.Empty
-							css={{ padding: spacing.sm, color: colors.textMuted }}
+							{...css({ '--padding': spacing.sm, '--color': colors.textMuted })}
 						>
 							No matching blocks or files.
 						</Combobox.Empty>

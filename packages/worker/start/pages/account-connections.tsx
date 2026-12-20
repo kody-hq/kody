@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { PageSection } from '../components/page-section.tsx'
 import { orgScopedMcpUrl } from '#universal/org-copy.ts'
 import { Button } from '../components/button.tsx'
@@ -11,7 +11,7 @@ import {
 	ConnectionUsageDetails,
 	type ConnectionUsageState,
 } from './account-connection-usage-panel.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { SiteLink } from '../components/site-link.tsx'
 import { useAccountConnectedAgents } from './account-connected-agents-panel.tsx'
 import {
@@ -128,7 +128,7 @@ function renderBackToConnections(currentHref: string) {
 		<SiteLink
 			href={accountConnectionsListHref(currentHref)}
 			data-testid="account-connections-back"
-			css={backLinkCss}
+			{...css(backLinkCss)}
 		>
 			← back to agents
 		</SiteLink>
@@ -162,7 +162,7 @@ function renderReadyView(input: {
 								href={accountConnectionsNewHref(null, input.currentHref)}
 								data-testid="account-connections-add"
 								variant="primary"
-								css={primaryButtonCss}
+								{...css(primaryButtonCss)}
 							>
 								Connect an agent
 							</Button>
@@ -226,7 +226,7 @@ function renderAdvancedPanel() {
 			title="Advanced"
 			description="Optional tools for hosts that cannot finish dynamic OAuth on their own. This is not the list of agents already connected to your account."
 		>
-			<div css={accountActionsCss}>
+			<div {...css(accountActionsCss)}>
 				<Button href={routes.accountMcpOauthClients.href()} variant="secondary">
 					MCP OAuth clients
 				</Button>
@@ -239,7 +239,7 @@ function renderVerifyNote() {
 	return (
 		<p
 			data-testid="account-connections-verify-note"
-			css={{ color: colors.textMuted, margin: 0 }}
+			{...css({ '--color': colors.textMuted, '--margin': 0 })}
 		>
 			Verify your email to get this deployment&apos;s MCP URL. MCP access stays
 			locked until the account email is verified.{' '}
@@ -267,7 +267,7 @@ function renderMcpUrlPanel(input: { mcpServerUrl: string }) {
 			) : (
 				renderVerifyNote()
 			)}
-			<div css={accountActionsCss}>
+			<div {...css(accountActionsCss)}>
 				<Button href={connectYourAgentDocHref} variant="secondary">
 					Connect your agent docs
 				</Button>
@@ -293,7 +293,7 @@ function renderAgentGrid(input: {
 			{input.mcpServerUrl ? (
 				<div
 					data-testid="account-connections-agent-grid"
-					css={{ display: 'grid', gap: spacing.lg }}
+					{...css({ '--display': 'grid', '--gap': spacing.lg })}
 				>
 					<span className="visually-hidden" id="account-connections-add-title">
 						Agents you can connect
@@ -311,8 +311,8 @@ function renderAgentGrid(input: {
 						greyedReasons={connectedMark.greyedReasons}
 						greyedTitles={connectedMark.greyedTitles}
 					/>
-					<div css={{ display: 'grid', gap: spacing.sm }}>
-						<p css={{ color: colors.textMuted, margin: 0 }}>
+					<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+						<p {...css({ '--color': colors.textMuted, '--margin': 0 })}>
 							Using something else? Any agent that speaks MCP connects with this
 							URL. Approve the Kody OAuth window when the host opens it.
 						</p>
@@ -342,7 +342,7 @@ function renderAgentInstructions(input: {
 			description="Follow the steps for this host, then approve the Kody OAuth window when it opens. The new connection appears on the Agents list once the host authorizes."
 			ariaLabel={`Connect ${label}`}
 		>
-			<div css={accountActionsCss}>
+			<div {...css(accountActionsCss)}>
 				<Button
 					href={accountConnectionsNewHref(null, input.currentHref)}
 					data-testid="account-connections-change-agent"
@@ -355,7 +355,7 @@ function renderAgentInstructions(input: {
 				<div
 					data-testid="account-connections-agent-instructions"
 					data-agent={input.agent}
-					css={{ display: 'grid', gap: spacing.lg }}
+					{...css({ '--display': 'grid', '--gap': spacing.lg })}
 				>
 					<AgentSurfaceInstructions
 						agent={input.agent}
@@ -375,7 +375,7 @@ function renderUnknownAgent(currentHref: string) {
 			title="Unknown agent"
 			description="That agent is not one Kody knows how to connect. Pick one from the list, or use the MCP URL with any host that speaks MCP."
 		>
-			<div css={accountActionsCss}>
+			<div {...css(accountActionsCss)}>
 				<Button
 					href={accountConnectionsNewHref(null, currentHref)}
 					variant="secondary"
@@ -387,21 +387,19 @@ function renderUnknownAgent(currentHref: string) {
 	)
 }
 
-const primaryButtonCss: CSSObject = {
-	textDecoration: 'none',
-	width: 'fit-content',
+const primaryButtonCss: TokenamiProperties = {
+	'--text-decoration': 'none',
+	'--width': 'fit-content',
 }
 
-const backLinkCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	width: 'fit-content',
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.medium,
-	color: colors.primaryText,
-	textDecoration: 'none',
-	'&:hover': {
-		color: colors.text,
-	},
+const backLinkCss: TokenamiProperties = {
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': spacing.xs,
+	'--width': 'fit-content',
+	'--font-size': typography.fontSize.sm,
+	'--font-weight': typography.fontWeight.medium,
+	'--color': colors.primaryText,
+	'--text-decoration': 'none',
+	'--hover_color': colors.text,
 }

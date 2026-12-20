@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { loadPageQuery, createPageQuery } from '../page-query.ts'
 import { creditTopUpHead } from '../credit-top-up-head.ts'
 import { createFileRoute } from '@tanstack/react-router'

@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { UiGalleryPage } from '../pages/ui-gallery.tsx'
 import { loadUiGallery } from '#start/server/ui-gallery'

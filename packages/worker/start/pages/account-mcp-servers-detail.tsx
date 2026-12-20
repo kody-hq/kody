@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useId, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { loadMcpServerUsagePackages } from '#start/server/account-collections'
@@ -64,35 +64,35 @@ function McpServerUsageForm(props: {
 	})
 	const savedPackages = packages.data ?? []
 	const choiceCss = {
-		display: 'flex',
-		gap: spacing.xs,
-		alignItems: 'flex-start',
-		minWidth: 0,
-		color: colors.text,
-		fontSize: typography.fontSize.sm,
-		overflowWrap: 'anywhere',
+		'--display': 'flex',
+		'--gap': spacing.xs,
+		'--align-items': 'flex-start',
+		'--min-width': '0',
+		'--color': colors.text,
+		'--font-size': typography.fontSize.sm,
+		'--overflow-wrap': 'anywhere',
 	} as const
 	const headingId = `mcp-server-usage-heading-${server.id}`
 	return (
 		<section
 			data-testid="mcp-server-usage"
 			aria-labelledby={headingId}
-			css={mcpDetailSectionCss}
+			{...css(mcpDetailSectionCss)}
 		>
-			<h3 id={headingId} css={sectionTitleCss}>
+			<h3 id={headingId} {...css(sectionTitleCss)}>
 				Usage
 			</h3>
-			<p css={{ ...descriptionCss, fontSize: typography.fontSize.sm }}>
+			<p {...css(descriptionCss, { '--font-size': typography.fontSize.sm })}>
 				Choose who can call{' '}
-				<code css={mcpCodeCss}>kody.mcp[&quot;{server.name}&quot;]</code>.
+				<code {...css(mcpCodeCss)}>kody.mcp[&quot;{server.name}&quot;]</code>.
 				Limiting it to packages keeps execute and other packages out.
 			</p>
 			<div
 				role="radiogroup"
 				aria-labelledby={headingId}
-				css={{ display: 'grid', gap: spacing.xs }}
+				{...css({ '--display': 'grid', '--gap': spacing.xs })}
 			>
-				<label css={choiceCss}>
+				<label {...css(choiceCss)}>
 					<Radio
 						name={`mcp-usage-mode-${server.id}`}
 						checked={draft.usageMode === 'any'}
@@ -106,7 +106,7 @@ function McpServerUsageForm(props: {
 					/>
 					<span>Any context (execute and every package)</span>
 				</label>
-				<label css={choiceCss}>
+				<label {...css(choiceCss)}>
 					<Radio
 						name={`mcp-usage-mode-${server.id}`}
 						checked={draft.usageMode === 'packages'}
@@ -123,35 +123,37 @@ function McpServerUsageForm(props: {
 			</div>
 			{draft.usageMode === 'packages' ? (
 				packages.isError ? (
-					<p role="alert" css={descriptionCss}>
+					<p role="alert" {...css(descriptionCss)}>
 						Couldn’t load packages.{' '}
 						<Button type="button" onClick={() => void packages.refetch()}>
 							Retry
 						</Button>
 					</p>
 				) : packages.isPending ? (
-					<p role="status" css={descriptionCss}>
+					<p role="status" {...css(descriptionCss)}>
 						Loading packages…
 					</p>
 				) : savedPackages.length === 0 ? (
-					<p css={{ ...descriptionCss, fontSize: typography.fontSize.sm }}>
+					<p
+						{...css(descriptionCss, { '--font-size': typography.fontSize.sm })}
+					>
 						Save a package first, then approve it here. Execute cannot use this
 						server while it is limited to specific packages.
 					</p>
 				) : (
 					<div
-						css={{
-							display: 'grid',
-							gap: spacing.xs,
-							paddingLeft: spacing.lg,
-						}}
+						{...css({
+							'--display': 'grid',
+							'--gap': spacing.xs,
+							'--padding-left': spacing.lg,
+						})}
 					>
 						{savedPackages.map((savedPackage) => {
 							const checked = draft.allowedPackageIds.includes(savedPackage.id)
 							return (
 								<label
 									key={savedPackage.id}
-									css={{ ...choiceCss, alignItems: 'center' }}
+									{...css(choiceCss, { '--align-items': 'center' })}
 								>
 									<Checkbox
 										checked={checked}
@@ -206,14 +208,24 @@ function McpServerPackageApprovalCard(props: {
 	return (
 		<section
 			data-testid="mcp-server-approval-card"
-			css={{ ...getAccentCalloutCss(), gap: spacing.sm }}
+			{...css(getAccentCalloutCss(), { '--gap': spacing.sm })}
 		>
-			<p css={{ ...sectionTitleCss, margin: 0 }}>Approve MCP server access</p>
-			<p css={{ margin: 0, color: colors.text, overflowWrap: 'anywhere' }}>
+			<p {...css(sectionTitleCss, { '--margin': 0 })}>
+				Approve MCP server access
+			</p>
+			<p
+				{...css({
+					'--margin': 0,
+					'--color': colors.text,
+					'--overflow-wrap': 'anywhere',
+				})}
+			>
 				{approval.alreadyGranted ? 'Package ' : 'Allow package '}
-				<strong css={{ color: colors.text }}>{approval.packageName}</strong>
+				<strong {...css({ '--color': colors.text })}>
+					{approval.packageName}
+				</strong>
 				{approval.alreadyGranted ? ' can already call ' : ' to call '}
-				<code css={mcpCodeCss}>kody.mcp[&quot;{server.name}&quot;]</code>.
+				<code {...css(mcpCodeCss)}>kody.mcp[&quot;{server.name}&quot;]</code>.
 			</p>
 			{approval.alreadyGranted ? null : (
 				<div>
@@ -262,8 +274,8 @@ function McpServerDiscoveredTools({ tools }: { tools: Array<string> }) {
 	const headingId = `${id}-heading`
 	const listId = `${id}-tools`
 	return (
-		<section aria-labelledby={headingId} css={mcpDetailSectionCss}>
-			<h3 id={headingId} css={sectionTitleCss}>
+		<section aria-labelledby={headingId} {...css(mcpDetailSectionCss)}>
+			<h3 id={headingId} {...css(sectionTitleCss)}>
 				<Button
 					type="button"
 					variant="ghost"
@@ -278,27 +290,29 @@ function McpServerDiscoveredTools({ tools }: { tools: Array<string> }) {
 			<div id={listId} hidden={!expanded}>
 				{expanded ? (
 					<ul
-						css={{
-							margin: 0,
-							padding: 0,
-							listStyle: 'none',
-							display: 'flex',
-							flexWrap: 'wrap',
-							gap: spacing.xs,
-							minWidth: 0,
-						}}
+						{...css({
+							'--margin': 0,
+							'--padding': 0,
+							'--list-style': 'none',
+							'--display': 'flex',
+							'--flex-wrap': 'wrap',
+							'--gap': spacing.xs,
+							'--min-width': '0',
+						})}
 					>
 						{tools.map((tool) => (
-							<li key={tool} css={{ minWidth: 0, maxWidth: '100%' }}>
+							<li
+								key={tool}
+								{...css({ '--min-width': '0', '--max-width': '100%' })}
+							>
 								<code
-									css={{
-										...mcpCodeCss,
-										display: 'block',
-										padding: `${spacing.xs} ${spacing.sm}`,
-										borderRadius: radius.sm,
-										border: `1px solid ${colors.borderSubtle}`,
-										backgroundColor: colors.background,
-									}}
+									{...css(mcpCodeCss, {
+										'--display': 'block',
+										'--padding': `${spacing.xs} ${spacing.sm}`,
+										'--border-radius': radius.sm,
+										'--border': `1px solid ${colors.borderSubtle}`,
+										'--background-color': colors.background,
+									})}
 								>
 									{tool}
 								</code>
@@ -334,14 +348,14 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 	} = props
 	const host = hostFromUrl(server.url)
 	return (
-		<section aria-label={`${server.name} details`} css={recordBodyCss}>
+		<section aria-label={`${server.name} details`} {...css(recordBodyCss)}>
 			<header
-				css={{
-					display: 'flex',
-					alignItems: 'center',
-					gap: spacing.md,
-					minWidth: 0,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--gap': spacing.md,
+					'--min-width': '0',
+				})}
 			>
 				<ProviderMark
 					providerKey={server.name}
@@ -350,11 +364,17 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 					catalogLogoPath={server.catalogLogoPath}
 					host={host}
 				/>
-				<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
-					<h2 css={{ ...cardTitleCss, overflowWrap: 'anywhere' }}>
+				<div
+					{...css({
+						'--display': 'grid',
+						'--gap': spacing.xs,
+						'--min-width': '0',
+					})}
+				>
+					<h2 {...css(cardTitleCss, { '--overflow-wrap': 'anywhere' })}>
 						{server.name}
 					</h2>
-					<p css={{ ...descriptionCss, overflowWrap: 'anywhere' }}>
+					<p {...css(descriptionCss, { '--overflow-wrap': 'anywhere' })}>
 						{host ?? 'MCP server'}
 					</p>
 				</div>
@@ -367,7 +387,10 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 						value: (
 							<span
 								data-testid="mcp-server-status"
-								css={{ color: stateColor(server), fontWeight: 600 }}
+								{...css({
+									'--color': stateColor(server),
+									'--font-weight': 600,
+								})}
 							>
 								{props.statusPending && server.enabled
 									? 'Checking…'
@@ -389,19 +412,20 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 
 			{server.error ? (
 				<div
-					css={{
-						...getAccentCalloutCss({ accentColor: colors.error }),
-						backgroundColor: `color-mix(in srgb, ${colors.error} 6%, transparent)`,
-					}}
+					{...css(getAccentCalloutCss({ accentColor: colors.error }), {
+						'--background-color': `color-mix(in srgb, ${colors.error} 6%, transparent)`,
+					})}
 				>
 					<AccountManagementMessage tone="error">
-						<span css={{ overflowWrap: 'anywhere' }}>{server.error}</span>
+						<span {...css({ '--overflow-wrap': 'anywhere' })}>
+							{server.error}
+						</span>
 					</AccountManagementMessage>
 				</div>
 			) : null}
 
 			{server.state === 'authenticating' && !server.authUrl ? (
-				<div css={getAccentCalloutCss()}>
+				<div {...css(getAccentCalloutCss())}>
 					<AccountManagementMessage tone="info">
 						Authorization needed. Click Reconnect to create a new authorization
 						link. You may need to approve access once more.
@@ -410,8 +434,8 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 			) : null}
 
 			{server.authUrl && server.state === 'authenticating' ? (
-				<div css={{ ...getAccentCalloutCss(), gap: spacing.sm }}>
-					<p css={{ margin: 0, color: colors.text }}>
+				<div {...css(getAccentCalloutCss(), { '--gap': spacing.sm })}>
+					<p {...css({ '--margin': 0, '--color': colors.text })}>
 						Authorization needed. Approve access before this server&apos;s tools
 						become available.
 					</p>
@@ -421,7 +445,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 							rel="noopener noreferrer"
 							variant="primary"
 							mobileFullWidth
-							css={{ textDecoration: 'none' }}
+							{...css({ '--text-decoration': 'none' })}
 						>
 							Authorize {server.name}
 						</Button>
@@ -438,28 +462,26 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 				/>
 			) : null}
 
-			<div css={fieldCss}>
-				<span css={fieldLabelCss}>Server URL</span>
+			<div {...css(fieldCss)}>
+				<span {...css(fieldLabelCss)}>Server URL</span>
 				<code
-					css={{
-						...mcpCodeCss,
-						padding: `${spacing.xs} ${spacing.sm}`,
-						borderRadius: radius.md,
-						border: `1px solid ${colors.borderSubtle}`,
-						backgroundColor: colors.background,
-					}}
+					{...css(mcpCodeCss, {
+						'--padding': `${spacing.xs} ${spacing.sm}`,
+						'--border-radius': radius.md,
+						'--border': `1px solid ${colors.borderSubtle}`,
+						'--background-color': colors.background,
+					})}
 				>
 					{server.url}
 				</code>
 				<p
-					css={{
-						...descriptionCss,
-						display: 'flex',
-						flexWrap: 'wrap',
-						columnGap: spacing.md,
-						rowGap: spacing.xs,
-						fontSize: typography.fontSize.sm,
-					}}
+					{...css(descriptionCss, {
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--column-gap': spacing.md,
+						'--row-gap': spacing.xs,
+						'--font-size': typography.fontSize.sm,
+					})}
 				>
 					<span>
 						Added <TimestampValue value={server.createdAt} />
@@ -490,7 +512,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 				onRemove={onOAuthClientRemove}
 			/>
 
-			<div css={{ ...mcpDetailSectionCss, ...accountActionsCss }}>
+			<div {...css(mcpDetailSectionCss, accountActionsCss)}>
 				<Button
 					type="button"
 					disabled={isMutating}

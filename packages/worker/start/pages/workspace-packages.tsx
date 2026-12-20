@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { WorkspaceFileStatus } from './workspace-file-status.tsx'
 import { isNotFound } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
@@ -80,25 +80,31 @@ export function WorkspacePackages({
 			/>
 		)
 	return (
-		<div css={{ display: 'grid', gap: 2, paddingLeft: spacing.lg }}>
+		<div
+			{...css({
+				'--display': 'grid',
+				'--gap': '2px',
+				'--padding-left': spacing.lg,
+			})}
+		>
 			{items.map((item) => (
 				<SiteLink
 					key={item.kodyId}
 					href={repoWorkspaceHref(orgSlug, item.kodyId)}
 					aria-current={item.kodyId === activeRepo ? 'page' : undefined}
-					css={{
-						padding: `${spacing.xs} ${spacing.sm}`,
-						fontSize: 12,
-						overflow: 'hidden',
-						textOverflow: 'ellipsis',
-						whiteSpace: 'nowrap',
-						color: colors.text,
-						textDecoration: 'none',
-						borderRadius: 5,
-						background:
+					{...css({
+						'--padding': `${spacing.xs} ${spacing.sm}`,
+						'--font-size': '12px',
+						'--overflow': 'hidden',
+						'--text-overflow': 'ellipsis',
+						'--white-space': 'nowrap',
+						'--color': colors.text,
+						'--text-decoration': 'none',
+						'--border-radius': '5px',
+						'--background':
 							item.kodyId === activeRepo ? colors.borderSubtle : undefined,
-						'&:hover': { background: colors.borderSubtle },
-					}}
+						'--hover_background': colors.borderSubtle,
+					})}
 				>
 					{item.name}
 				</SiteLink>

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useContext } from 'react'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import type { CommentAnchor } from '#universal/file-collaboration.ts'
@@ -44,26 +44,25 @@ export function FileAnchorMarker({
 				context.onSelect(threads[(active + 1) % threads.length]!)
 			}}
 			onKeyDown={(event) => event.stopPropagation()}
-			css={{
-				display: 'inline-flex',
-				alignItems: 'center',
-				gap: spacing.xs,
-				verticalAlign: 'middle',
-				marginInlineStart: imagePin ? 0 : 4,
-				padding: imagePin ? 0 : 3,
-				border: imagePin ? 0 : `1px solid ${colors.borderSubtle}`,
-				borderRadius: 5,
-				background: imagePin
+			{...css({
+				'--display': 'inline-flex',
+				'--align-items': 'center',
+				'--gap': spacing.xs,
+				'--vertical-align': 'middle',
+				'--margin-inline-start': imagePin ? 0 : 1,
+				'--padding': imagePin ? 0 : 0.75,
+				'--border': imagePin ? '0' : `1px solid ${colors.borderSubtle}`,
+				'--border-radius': '5px',
+				'--background': imagePin
 					? 'transparent'
 					: active >= 0
 						? colors.primarySoft
 						: colors.surface,
-				color: active >= 0 ? colors.primary : colors.textMuted,
-				font: 'inherit',
-				lineHeight: 1,
-				cursor: 'pointer',
-				'&:hover': { color: colors.primary },
-			}}
+				'--color': active >= 0 ? colors.primary : colors.textMuted,
+				'--line-height': 1,
+				'--cursor': 'pointer',
+				'--hover_color': colors.primary,
+			})}
 		>
 			{imagePin ? (
 				<svg
@@ -71,11 +70,11 @@ export function FileAnchorMarker({
 					width="24"
 					height="24"
 					viewBox="0 0 24 24"
-					css={{
-						color: active >= 0 ? colors.primaryActive : colors.primary,
-						filter: 'drop-shadow(0 1px 2px rgb(0 0 0 / 65%))',
-						'button:hover &': { color: colors.primaryHover },
-					}}
+					{...css({
+						'--color': active >= 0 ? colors.primaryActive : colors.primary,
+						'--filter': 'drop-shadow(0 1px 2px rgb(0 0 0 / 65%))',
+						'--{button:hover_&}_color': colors.primaryHover,
+					})}
 				>
 					<path
 						d="M5 22V7a4 4 0 0 1 4-4h9a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4h-7z"

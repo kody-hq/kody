@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import {
 	Component,
 	Suspense,
@@ -137,7 +137,7 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 			ref={rootRef}
 			onContextMenu={onContextMenu}
 			onKeyDown={onKeyDown}
-			css={{ display: 'inline-flex' }}
+			{...css({ '--display': 'inline-flex' })}
 		>
 			{children}
 			{open ? (

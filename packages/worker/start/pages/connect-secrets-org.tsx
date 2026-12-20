@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { Select } from '../components/input.tsx'
@@ -83,15 +83,15 @@ export function ConnectSecretsOrg(props: {
 	const currentName = orgIdentity(currentOrg, viewer).name
 	if (otherOrgs.length > 0) {
 		return (
-			<section css={cardCss} data-testid="connect-secrets-other-org">
-				<h2 css={cardTitleCss}>Saved in another organization</h2>
+			<section {...css(cardCss)} data-testid="connect-secrets-other-org">
+				<h2 {...css(cardTitleCss)}>Saved in another organization</h2>
 				{otherOrgs.map((org) => (
 					<div
 						key={org.slug}
-						css={{ display: 'grid', gap: spacing.sm }}
+						{...css({ '--display': 'grid', '--gap': spacing.sm })}
 						data-testid="connect-secrets-other-org-match"
 					>
-						<p css={descriptionCss}>
+						<p {...css(descriptionCss)}>
 							{org.names.map((name, index) => (
 								<span key={name}>
 									{index > 0 ? ', ' : null}
@@ -119,7 +119,7 @@ export function ConnectSecretsOrg(props: {
 	}
 	if (current.fromLink) {
 		return (
-			<section css={cardCss} data-testid="connect-secrets-org">
+			<section {...css(cardCss)} data-testid="connect-secrets-org">
 				<Field
 					label="Organization"
 					description="This link names the organization that owns the secret, so the approval stays in it."
@@ -160,10 +160,10 @@ export function ConnectSecretsOrgChooser(props: {
 		<form
 			method="get"
 			action={routes.connectSecrets.href()}
-			css={cardCss}
+			{...css(cardCss)}
 			data-testid="connect-secrets-org-chooser"
 		>
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				This link does not name an organization, and the secrets it names are
 				saved in more than one of yours. Choose the organization this approval
 				is for.

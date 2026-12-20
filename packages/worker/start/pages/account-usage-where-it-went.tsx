@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { whereItWentSectionId } from '#universal/org-pages.ts'
@@ -46,10 +46,10 @@ function formatDayLabel(day: string) {
 
 function renderMeterSplit(row: CreditAttributionRow) {
 	if (row.meters.length === 0) {
-		return <p css={descriptionCss}>No billable compute this month.</p>
+		return <p {...css(descriptionCss)}>No billable compute this month.</p>
 	}
 	return (
-		<p css={descriptionCss} data-where-it-went-split>
+		<p {...css(descriptionCss)} data-where-it-went-split>
 			{row.meters
 				.map(
 					(meter) =>
@@ -117,21 +117,21 @@ export function WhereItWentPanel({
 			}
 		>
 			{rows.length === 0 ? (
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					No credits beyond your included amount this period.
 				</p>
 			) : (
-				<ul data-where-it-went css={listCss}>
+				<ul data-where-it-went {...css(listCss)}>
 					{rows.map((row) => (
 						<li
 							key={row.isAdHoc ? 'adhoc' : row.packageId}
 							data-where-it-went-row={row.isAdHoc ? 'adhoc' : row.packageId}
-							css={rowCss}
+							className={rowClass}
 						>
-							<details css={detailsCss}>
-								<summary css={summaryCss}>
-									<span css={nameCss}>{row.name}</span>
-									<span css={metaCss}>
+							<details {...css(detailsCss)}>
+								<summary className={summaryClass}>
+									<span {...css(nameCss)}>{row.name}</span>
+									<span className={metaClass}>
 										<span data-where-it-went-credits>
 											{formatOnCreditsMicroUsd(row.creditsMicroUsd)}
 										</span>
@@ -140,11 +140,11 @@ export function WhereItWentPanel({
 										</span>
 									</span>
 								</summary>
-								<div css={expandCss}>
+								<div className={expandClass}>
 									{renderMeterSplit(row)}
 									{row.isAdHoc ? (
 										<>
-											<p css={descriptionCss}>
+											<p {...css(descriptionCss)}>
 												Direct execute and any debit we cannot tie to a package.
 											</p>
 											{breakdown.adHocConnections &&
@@ -170,7 +170,7 @@ export function WhereItWentPanel({
 												/>
 											) : null}
 											{row.href ? (
-												<p css={{ margin: 0 }}>
+												<p {...css({ '--margin': 0 })}>
 													<TextLink href={row.href}>Open package</TextLink>
 												</p>
 											) : null}
@@ -205,12 +205,12 @@ function AdHocConnectionList({
 }) {
 	return (
 		<section data-where-it-went-adhoc-connections>
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				Ad hoc workers started by each connection since{' '}
 				{formatDayLabel(connections.sinceDay)} (unique worker-days, inside and
 				beyond your included amount):
 			</p>
-			<ul css={{ margin: 0, paddingLeft: spacing.lg }}>
+			<ul {...css({ '--margin': 0, '--padding-left': spacing.lg })}>
 				{connections.rows.map((row) => (
 					<li key={row.id} data-where-it-went-adhoc-connection>
 						{row.label}: {formatIntegerNumber(row.workerUnits)}
@@ -256,7 +256,7 @@ function PackageVisitorsTable({
 			<Toolbar
 				aria-label="Visitor search and sort"
 				search={
-					<label css={stackCss('xs')}>
+					<label {...css(stackCss('xs'))}>
 						Search visitors
 						<Input
 							type="search"
@@ -303,7 +303,7 @@ function PackageVisitorsTable({
 				}
 			/>
 			{rows.some((row) => row.billedToVisitorOrg) ? (
-				<p css={descriptionCss} data-visitors-billed-elsewhere>
+				<p {...css(descriptionCss)} data-visitors-billed-elsewhere>
 					Visitors marked "their org pays" came from another organization. Their
 					org pays for the metered work their visits cause, so those units carry
 					no credits here. You still pay the app's unique worker-days.
@@ -381,13 +381,13 @@ export function PackageCreditAttributionPanel({
 		>
 			<p
 				data-package-credits-total
-				css={{
-					margin: 0,
-					fontSize: typography.fontSize.lg,
-					fontWeight: typography.fontWeight.semibold,
-					color: colors.text,
-					fontVariantNumeric: 'tabular-nums',
-				}}
+				{...css({
+					'--margin': 0,
+					'--font-size': typography.fontSize.lg,
+					'--font-weight': typography.fontWeight.semibold,
+					'--color': colors.text,
+					'--font-variant-numeric': 'tabular-nums',
+				})}
 			>
 				{formatOnCreditsMicroUsd(row.creditsMicroUsd)}
 			</p>
@@ -409,52 +409,51 @@ export function PackageCreditAttributionPanel({
 }
 
 const listCss = {
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr)',
-	gap: spacing.sm,
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr)',
+	'--gap': spacing.sm,
 }
 
-const rowCss = {
-	borderTop: `1px solid ${colors.border}`,
-	paddingTop: spacing.sm,
-	'&:first-of-type': { borderTop: 'none', paddingTop: 0 },
-}
+const [rowClass] = css.compose({
+	'--border-top': '1px solid var(--color_border)',
+	'--padding-top': 'var(--space_sm)',
+	'--{&:first-of-type}_border-top': 'none',
+	'--{&:first-of-type}_padding-top': 0,
+})()
 
-const detailsCss = {
-	margin: 0,
-}
+const detailsCss = { '--margin': 0 }
 
-const summaryCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	justifyContent: 'space-between',
-	alignItems: 'baseline',
-	gap: spacing.sm,
-	cursor: 'pointer',
-	listStyle: 'none',
-	'&::-webkit-details-marker': { display: 'none' },
-}
+const [summaryClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--justify-content': 'space-between',
+	'--align-items': 'baseline',
+	'--gap': 'var(--space_sm)',
+	'--cursor': 'pointer',
+	'--list-style': 'none',
+	'--{&::-webkit-details-marker}_display': 'none',
+})()
 
 const nameCss = {
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
+	'--font-weight': typography.fontWeight.semibold,
+	'--color': colors.text,
 }
 
-const metaCss = {
-	display: 'inline-flex',
-	gap: spacing.md,
-	fontVariantNumeric: 'tabular-nums' as const,
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-}
+const [metaClass] = css.compose({
+	'--display': 'inline-flex',
+	'--gap': 'var(--space_md)',
+	'--font-variant-numeric': 'tabular-nums',
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text-muted)',
+})()
 
-const expandCss = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr)',
-	gap: spacing.sm,
-	paddingTop: spacing.sm,
-	paddingBottom: spacing.xs,
-}
+const [expandClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr)',
+	'--gap': 'var(--space_sm)',
+	'--padding-top': 'var(--space_sm)',
+	'--padding-bottom': 'var(--space_xs)',
+})()

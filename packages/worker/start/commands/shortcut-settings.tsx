@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { stackCss } from '../components/layout.tsx'
 import { useState } from 'react'
 import { Button } from '../components/button.tsx'
@@ -97,21 +97,22 @@ export function ShortcutSettings({
 	})
 	return (
 		<section
-			css={[{ padding: spacing.lg }, stackCss('sm')]}
+			{...css({ '--padding': spacing.lg }, stackCss('sm'))}
 			aria-label="Customize shortcuts"
 		>
 			<div
-				css={{
-					display: 'flex',
-					alignItems: 'center',
-					justifyContent: 'space-between',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--justify-content': 'space-between',
+				})}
 			>
-				<h2 css={{ fontSize: 18, margin: 0 }}>Customize shortcuts</h2>
+				<h2 {...css({ '--font-size': '18px', '--margin': 0 })}>
+					Customize shortcuts
+				</h2>
 				<Button
 					variant="secondary"
 					size="xs"
-
 					onClick={() => {
 						recorder.cancelRecording()
 						onBack()
@@ -120,45 +121,50 @@ export function ShortcutSettings({
 					{backLabel}
 				</Button>
 			</div>
-			<p css={{ margin: 0, fontSize: 12, color: colors.textMuted }}>
+			<p
+				{...css({
+					'--margin': 0,
+					'--font-size': '12px',
+					'--color': colors.textMuted,
+				})}
+			>
 				Record a shortcut or a two-key sequence. Enter saves, Escape cancels,
 				Backspace clears.
 			</p>
 			{error ? (
-				<p role="alert" css={{ margin: 0 }}>
+				<p role="alert" {...css({ '--margin': 0 })}>
 					{error}
 				</p>
 			) : null}
 			<div
-				css={{
-					display: 'grid',
-					gap: spacing.md,
-					maxHeight: '50dvh',
-					overflowY: 'auto',
-				}}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.md,
+					'--max-height': '50dvh',
+					'--overflow-y': 'auto',
+				})}
 			>
 				{groups.map((group) => (
 					<section
 						key={group.title}
 						aria-label={group.title}
-						css={stackCss('xs')}
+						{...css(stackCss('xs'))}
 					>
-						<h3 css={groupTitleCss}>{group.title}</h3>
+						<h3 className={groupTitleClass}>{group.title}</h3>
 						{group.items.map(({ appHotkey, isCustom }) => (
 							<div
 								key={appHotkey.id}
-								css={{
-									display: 'flex',
-									gap: spacing.sm,
-									alignItems: 'center',
-									minHeight: 32,
-								}}
+								{...css({
+									'--display': 'flex',
+									'--gap': spacing.sm,
+									'--align-items': 'center',
+									'--min-height': '32px',
+								})}
 							>
-								<span css={{ flex: 1 }}>{appHotkey.meta?.name}</span>
+								<span {...css({ '--flex': 1 })}>{appHotkey.meta?.name}</span>
 								<Button
 									variant="secondary"
 									size="xs"
-
 									aria-label={`Change ${appHotkey.meta?.name} shortcut`}
 									onClick={() => {
 										setRecordingId(appHotkey.id)
@@ -178,7 +184,6 @@ export function ShortcutSettings({
 									<Button
 										variant="secondary"
 										size="xs"
-
 										aria-label={`Reset ${appHotkey.meta?.name} shortcut`}
 										onClick={() => {
 											const [conflict] = resolveHotkeys(
@@ -206,11 +211,11 @@ export function ShortcutSettings({
 	)
 }
 
-const groupTitleCss = {
-	margin: 0,
-	fontSize: 12,
-	fontWeight: 600,
-	letterSpacing: '0.04em',
-	textTransform: 'uppercase',
-	color: colors.textMuted,
-} as const
+const [groupTitleClass] = css.compose({
+	'--margin': 0,
+	'--font-size': '12px',
+	'--font-weight': 600,
+	'--letter-spacing': '0.04em',
+	'--text-transform': 'uppercase',
+	'--color': 'var(--color_text-muted)',
+})()

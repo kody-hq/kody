@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { capabilityAllowanceExample } from '#worker/package-runtime/package-app-capability-allowances.ts'
 import { getAccentCalloutCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
@@ -10,7 +10,7 @@ export function PackageCapabilityAllowanceCallout(props: {
 	return (
 		<aside
 			data-testid="package-capability-allowance"
-			css={calloutCss}
+			{...calloutProps}
 			aria-labelledby="package-capability-allowance-heading"
 		>
 			<h3 id="package-capability-allowance-heading">
@@ -23,7 +23,7 @@ export function PackageCapabilityAllowanceCallout(props: {
 				The allowance does not carry over: once you publish a new version
 				without them, these calls fail.
 			</p>
-			<ul css={listCss}>
+			<ul {...css(listCss)}>
 				{props.capabilities.map((name) => (
 					<li key={name}>
 						<code>{name}</code>
@@ -31,46 +31,39 @@ export function PackageCapabilityAllowanceCallout(props: {
 				))}
 			</ul>
 			<p>Add them to package.json, for example</p>
-			<code css={exampleCss}>
+			<code {...css(exampleCss)}>
 				{capabilityAllowanceExample(props.capabilities)}
 			</code>
-			<p css={footerCss}>
+			<p {...css(footerCss)}>
 				Publish and <code>kody dev check</code> list the same names.
 			</p>
 		</aside>
 	)
 }
 
-const calloutCss = {
-	...getAccentCalloutCss(),
-	margin: 0,
-	display: 'grid',
-	gap: spacing.sm,
-	maxWidth: '62ch',
-	'& h3': {
-		margin: 0,
-		fontSize: typography.fontSize.base,
-		fontWeight: typography.fontWeight.semibold,
-		color: colors.text,
-	},
-	'& p': {
-		margin: 0,
-		color: colors.text,
-	},
-}
+const calloutProps = css(getAccentCalloutCss(), {
+	'--margin': 0,
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--max-width': '62ch',
+	'--{&_h3}_margin': 0,
+	'--{&_h3}_font-size': typography.fontSize.base,
+	'--{&_h3}_font-weight': typography.fontWeight.semibold,
+	'--{&_h3}_color': colors.text,
+	'--{&_p}_margin': 0,
+	'--{&_p}_color': colors.text,
+})
 
 const listCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	margin: 0,
-	paddingLeft: spacing.lg,
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--margin': 0,
+	'--padding-left': spacing.lg,
 }
 
 const exampleCss = {
-	overflowWrap: 'anywhere',
-	color: colors.text,
+	'--overflow-wrap': 'anywhere',
+	'--color': colors.text,
 } as const
 
-const footerCss = {
-	color: colors.textMuted,
-}
+const footerCss = { '--color': colors.textMuted }

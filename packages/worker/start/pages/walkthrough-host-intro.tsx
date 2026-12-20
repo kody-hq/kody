@@ -1,7 +1,8 @@
-/** @jsxImportSource @emotion/react */
+import { compactCorners } from '../components/control-corners.ts'
+import { mergeProps } from '@base-ui/react/merge-props'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { publicAsset } from '../public-assets.ts'
 
-import type { CSSObject } from '@emotion/react'
 import type { CSSProperties } from 'react'
 import {
 	listWalkthroughHostOptions,
@@ -12,7 +13,6 @@ import {
 	type WalkthroughHostSlot,
 } from '#universal/walkthrough-hosts.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
-import { getSquircleCss } from '#universal/styles/style-primitives.ts'
 
 /**
  * Story setup for the How Kody works transcript and the homepage loop.
@@ -38,9 +38,12 @@ export function WalkthroughHostIntro(props: {
 	const hosts = props.hosts
 	if (props.variant === 'picker') {
 		return (
-			<div translate="no" className="notranslate" css={pickerCss}>
-				<p css={pickerLeadCss}>Choose three agents you use:</p>
-				<p css={pickerSentenceCss}>
+			<div
+				translate="no"
+				{...mergeProps({ className: 'notranslate' }, css(pickerCss))}
+			>
+				<p {...css(pickerLeadCss)}>Choose three agents you use:</p>
+				<p {...css(pickerSentenceCss)}>
 					I use {renderHostSelect(hosts, 'coding', changeSlot)} for daily
 					coding, {renderHostSelect(hosts, 'invoke', changeSlot)} for phone
 					chat, and sometimes {renderHostSelect(hosts, 'notify', changeSlot)}{' '}
@@ -71,28 +74,30 @@ function renderHostSelect(
 	const options = listWalkthroughHostOptions(hosts, slot)
 	return (
 		<span
-			css={{
-				display: 'inline-block',
-				position: 'relative',
-				verticalAlign: 'middle',
-				maxWidth: '100%',
-			}}
+			{...css({
+				'--display': 'inline-block',
+				'--position': 'relative',
+				'--vertical-align': 'middle',
+				'--max-width': '100%',
+			})}
 		>
 			<span
-				css={{
-					...optionMarkCss,
-					position: 'absolute',
-					left: '0.65em',
-					top: '50%',
-					transform: 'translateY(-50%)',
-					pointerEvents: 'none',
-				}}
-				className="walkthrough-host-mark"
-				style={
-					{
-						'--chip-icon': `url("${publicAsset(walkthroughHostMarkUrl(selected))}")`,
-					} as CSSProperties
-				}
+				{...mergeProps(
+					{ className: 'walkthrough-host-mark' },
+					css(
+						optionMarkCss,
+						{
+							'--position': 'absolute',
+							'--left': '0.65em',
+							'--top': '50%',
+							'--transform': 'translateY(-50%)',
+							'--pointer-events': 'none',
+						},
+						{
+							'--chip-icon': `url("${publicAsset(walkthroughHostMarkUrl(selected))}")`,
+						} as CSSProperties,
+					),
+				)}
 				aria-hidden="true"
 			/>
 			{/* oxlint-disable-next-line kody-custom/no-raw-form-control -- inline select set in running prose */}
@@ -100,8 +105,8 @@ function renderHostSelect(
 				aria-label={label}
 				value={selected.id}
 				translate="no"
-				className="notranslate"
-				css={selectCss}
+
+				{...mergeProps({ className: 'notranslate' }, css(selectCss))}
 				onChange={(event) => onChange(slot, event.currentTarget.value)}
 			>
 				{options.map((host) => (
@@ -115,64 +120,53 @@ function renderHostSelect(
 }
 
 const pickerCss = {
-	display: 'grid',
-	gap: spacing.sm,
-} satisfies CSSObject
+	'--display': 'grid',
+	'--gap': spacing.sm,
+} satisfies TokenamiProperties
 
 const pickerLeadCss = {
-	margin: 0,
-	color: colors.text,
-	fontWeight: 650,
-} satisfies CSSObject
+	'--margin': 0,
+	'--color': colors.text,
+	'--font-weight': 650,
+} satisfies TokenamiProperties
 
 const pickerSentenceCss = {
-	margin: 0,
-	lineHeight: 1.7,
-} satisfies CSSObject
-
-const nativeSelectCss = {
-	appearance: 'none' as const,
-	WebkitAppearance: 'none' as const,
-	backgroundImage: 'var(--select-caret)',
-	backgroundRepeat: 'no-repeat',
-	backgroundPosition: 'right 0.5em center',
-	backgroundSize: '8px 5px',
-} satisfies CSSObject
+	'--margin': 0,
+	'--line-height': 1.7,
+} satisfies TokenamiProperties
 
 const optionMarkCss = {
-	width: '0.85em',
-	height: '0.85em',
-	flex: 'none',
-	background: 'currentColor',
-	maskImage: 'var(--chip-icon)',
-	maskPosition: 'center',
-	maskSize: 'contain',
-	maskRepeat: 'no-repeat',
-	WebkitMaskImage: 'var(--chip-icon)',
-	WebkitMaskPosition: 'center',
-	WebkitMaskSize: 'contain',
-	WebkitMaskRepeat: 'no-repeat',
-} satisfies CSSObject
+	'--width': '0.85em',
+	'--height': '0.85em',
+	'--flex': 'none',
+	'--background': 'currentColor',
+	'--mask-image': 'var(--chip-icon)',
+	'--mask-position': 'center',
+	'--mask-size': 'contain',
+	'--mask-repeat': 'no-repeat',
+} satisfies TokenamiProperties
 
 // Keep the select native, including in browsers that support customizable selects.
-const selectCss = {
-	...nativeSelectCss,
-	display: 'inline-block',
-	verticalAlign: 'middle' as const,
-	maxWidth: '100%',
-	minHeight: '24px',
-	margin: `0 ${spacing.xs}`,
-	padding: `${spacing.xs} calc(${spacing.sm} + ${spacing.md}) ${spacing.xs} ${spacing.lg}`,
-	border: `1px solid ${colors.border}`,
-	...getSquircleCss('xs'),
-	backgroundColor: colors.surface,
-	color: colors.text,
-	font: 'inherit',
-	fontWeight: 650,
-	lineHeight: 1,
-	cursor: 'pointer',
-	'&:hover, &:focus-visible': {
-		borderColor: colors.primary,
-		color: colors.primaryText,
-	},
-} satisfies CSSObject
+const [, selectCss] = css.compose({
+	includes: [compactCorners],
+	'--appearance': 'none',
+	'--background-image': 'var(--select-caret)',
+	'--background-repeat': 'no-repeat',
+	'--background-position': 'right 0.5em center',
+	'--background-size': '8px 5px',
+	'--display': 'inline-block',
+	'--vertical-align': 'middle',
+	'--max-width': '100%',
+	'--min-height': '24px',
+	'--margin': '0 var(--space_xs)',
+	'--padding':
+		'var(--space_xs) calc(var(--space_sm) + var(--space_md)) var(--space_xs) var(--space_lg)',
+	'--border': '1px solid var(--color_border)',
+	'--background-color': 'var(--color_surface)',
+	'--color': 'var(--color_text)',
+	'--font-weight': 650,
+	'--line-height': 1,
+	'--cursor': 'pointer',
+	'--{&:hover,&:focus-visible}_border-color': 'var(--color_primary)',
+	'--{&:hover,&:focus-visible}_color': 'var(--color_primary-text)',
+})()

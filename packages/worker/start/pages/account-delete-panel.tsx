@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { loadAccountDeleteConfirmation } from '#start/server/account-page'
 import { createPageQuery } from '../page-query.ts'
@@ -7,7 +7,7 @@ import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { Dialog } from '../components/dialog.tsx'
 import { PasswordRevealInput } from '../components/password-reveal-input.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { useState, type FormEvent } from 'react'
 import {
 	accountDeletedHomePath,
@@ -111,13 +111,19 @@ export function AccountDeletePanel() {
 
 		return (
 			<>
-				<div css={{ display: 'grid', gap: spacing.md, maxWidth: '36rem' }}>
-					<p css={fieldDescriptionCss}>
+				<div
+					{...css({
+						'--display': 'grid',
+						'--gap': spacing.md,
+						'--max-width': '36rem',
+					})}
+				>
+					<p {...css(fieldDescriptionCss)}>
 						This permanently deletes your account, packages, jobs, email,
 						secrets, and stored data. Download an export first if you want a
 						copy.
 					</p>
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						<Button
 							type="button"
 							data-testid="delete-account"
@@ -138,16 +144,18 @@ export function AccountDeletePanel() {
 						data-testid="delete-account-dialog"
 						onClose={closeDialog}
 					>
-						<form css={deleteDialogFormCss} onSubmit={handleDeleteSubmit}>
-							<h3 id="delete-account-title" css={deleteDialogTitleCss}>
+						<form {...css(deleteDialogFormCss)} onSubmit={handleDeleteSubmit}>
+							<h3 id="delete-account-title" {...css(deleteDialogTitleCss)}>
 								Delete your Kody account?
 							</h3>
 							<div
-								css={getAccentCalloutCss({
-									accentColor: colors.error,
-								})}
+								{...css(
+									getAccentCalloutCss({
+										accentColor: colors.error,
+									}),
+								)}
 							>
-								<p css={{ margin: 0 }}>
+								<p {...css({ '--margin': 0 })}>
 									This cannot be undone. Type{' '}
 									<strong>{accountDeletionConfirmationPhrase}</strong> to
 									confirm.
@@ -179,10 +187,10 @@ export function AccountDeletePanel() {
 								/>
 							</Field>
 							{hasUsablePassword ? (
-								<div css={fieldCss}>
+								<div {...css(fieldCss)}>
 									<label
 										htmlFor="delete-account-current-password"
-										css={fieldLabelCss}
+										{...css(fieldLabelCss)}
 									>
 										Current password
 									</label>
@@ -201,16 +209,16 @@ export function AccountDeletePanel() {
 							{error ? (
 								<p
 									role="alert"
-									css={{
-										margin: 0,
-										color: colors.error,
-										fontSize: typography.fontSize.sm,
-									}}
+									{...css({
+										'--margin': 0,
+										'--color': colors.error,
+										'--font-size': typography.fontSize.sm,
+									})}
 								>
 									{error}
 								</p>
 							) : null}
-							<div css={accountActionsCss}>
+							<div {...css(accountActionsCss)}>
 								<Button
 									type="button"
 									disabled={isDeleting}
@@ -236,16 +244,16 @@ export function AccountDeletePanel() {
 	}
 }
 
-const deleteDialogFormCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
-	padding: spacing.lg,
+const deleteDialogFormCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.md,
+	'--padding': spacing.lg,
 }
 
-const deleteDialogTitleCss: CSSObject = {
-	margin: 0,
-	fontSize: '1.2rem',
-	fontWeight: 720,
-	letterSpacing: '-0.014em',
-	lineHeight: 1.2,
+const deleteDialogTitleCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-size': '1.2rem',
+	'--font-weight': 720,
+	'--letter-spacing': '-0.014em',
+	'--line-height': 1.2,
 }

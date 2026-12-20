@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../../components/button.tsx'
 import { FileAnchorContext } from '../file-anchor-context.ts'
 import { FileAnchorMarker } from '../file-anchor-markers.tsx'
@@ -19,7 +19,8 @@ import type {
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
 const pressedCss = {
-	'&[aria-pressed=true]': { background: colors.primarySoft, fontWeight: 600 },
+	'--{&[aria-pressed=true]}_background': colors.primarySoft,
+	'--{&[aria-pressed=true]}_font-weight': 600,
 } as const
 const syntax = {
 	key: 'light-dark(#7b2480, #d9a5e8)',
@@ -255,34 +256,34 @@ export default function JsonFileViewer({
 	return (
 		<section
 			aria-label="JSON viewer"
-			css={{
-				display: 'flex',
-				flexDirection: 'column',
-				flex: 1,
-				minWidth: 0,
-				minHeight: inline ? 280 : 0,
-				height: inline ? 420 : undefined,
-				overflow: 'hidden',
-				background: colors.background,
-			}}
+			{...css({
+				'--display': 'flex',
+				'--flex-direction': 'column',
+				'--flex': 1,
+				'--min-width': '0',
+				'--min-height': inline ? '280px' : '0',
+				'--height': inline ? '420px' : undefined,
+				'--overflow': 'hidden',
+				'--background': colors.background,
+			})}
 		>
 			<div
-				css={{
-					display: 'flex',
-					alignItems: 'center',
-					gap: spacing.xs,
-					flexWrap: 'wrap',
-					flexShrink: 0,
-					padding: `${spacing.xs} ${spacing.md}`,
-					borderBottom: `1px solid ${colors.borderSubtle}`,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--gap': spacing.xs,
+					'--flex-wrap': 'wrap',
+					'--flex-shrink': 0,
+					'--padding': `${spacing.xs} ${spacing.md}`,
+					'--border-bottom': `1px solid ${colors.borderSubtle}`,
+				})}
 			>
 				{(['tree', 'raw'] as const).map((value) => (
 					<Button
 						key={value}
 						variant="secondary"
 						size="xs"
-						css={pressedCss}
+						{...css(pressedCss)}
 						aria-pressed={mode === value}
 						disabled={value === 'tree' && !!invalid}
 						onClick={() => {
@@ -293,7 +294,7 @@ export default function JsonFileViewer({
 						{value === 'tree' ? 'Tree' : 'Raw'}
 					</Button>
 				))}
-				<span css={{ flex: 1 }} />
+				<span {...css({ '--flex': 1 })} />
 				<Button variant="secondary" size="xs" href={download} download>
 					Download
 				</Button>
@@ -301,15 +302,15 @@ export default function JsonFileViewer({
 			{invalid && (
 				<p
 					role="alert"
-					css={{
-						fontSize: 12,
-						margin: `${spacing.sm} ${spacing.md}`,
-						padding: `${spacing.sm} ${spacing.sm}`,
-						border: `1px solid ${colors.border}`,
-						borderRadius: 6,
-						color: colors.danger,
-						overflowWrap: 'anywhere',
-					}}
+					{...css({
+						'--font-size': '12px',
+						'--margin': `${spacing.sm} ${spacing.md}`,
+						'--padding': `${spacing.sm} ${spacing.sm}`,
+						'--border': `1px solid ${colors.border}`,
+						'--border-radius': '6px',
+						'--color': colors.danger,
+						'--overflow-wrap': 'anywhere',
+					})}
 				>
 					Invalid JSON: {invalid}
 				</p>
@@ -319,22 +320,22 @@ export default function JsonFileViewer({
 				role={mode === 'tree' ? 'tree' : 'region'}
 				aria-label={mode === 'tree' ? 'JSON tree' : 'JSON source'}
 				tabIndex={mode === 'raw' ? 0 : undefined}
-				css={{
-					flex: 1,
-					minHeight: 0,
-					overflow: 'auto',
-					fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-					fontSize: 12,
-					lineHeight: '26px',
-				}}
+				{...css({
+					'--flex': 1,
+					'--min-height': '0',
+					'--overflow': 'auto',
+					'--font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace',
+					'--font-size': '12px',
+					'--line-height': '26px',
+				})}
 			>
 				<div
-					css={{
-						height: virtual.getTotalSize(),
-						position: 'relative',
-						minWidth: '100%',
-						width: 'max-content',
-					}}
+					{...css({
+						'--height': `${virtual.getTotalSize()}px`,
+						'--position': 'relative',
+						'--min-width': '100%',
+						'--width': 'max-content',
+					})}
 				>
 					{virtual.getVirtualItems().map((item) => {
 						if (mode === 'raw') {
@@ -343,25 +344,25 @@ export default function JsonFileViewer({
 								<div
 									key={item.key}
 									data-json-line={item.index}
-									css={{
-										position: 'absolute',
-										top: 0,
-										transform: `translateY(${item.start}px)`,
-										height: 26,
-										whiteSpace: 'pre',
-										paddingRight: spacing.md,
-									}}
+									{...css({
+										'--position': 'absolute',
+										'--top': '0',
+										'--transform': `translateY(${item.start}px)`,
+										'--height': '26px',
+										'--white-space': 'pre',
+										'--padding-right': spacing.md,
+									})}
 								>
 									<span
 										aria-hidden
-										css={{
-											display: 'inline-block',
-											width: 56,
-											textAlign: 'right',
-											paddingRight: spacing.md,
-											color: colors.textMuted,
-											userSelect: 'none',
-										}}
+										{...css({
+											'--display': 'inline-block',
+											'--width': '56px',
+											'--text-align': 'right',
+											'--padding-right': spacing.md,
+											'--color': colors.textMuted,
+											'--user-select': 'none',
+										})}
 									>
 										{line.continuation ? '↳' : line.number}
 									</span>
@@ -382,11 +383,11 @@ export default function JsonFileViewer({
 									key={item.key}
 									variant="secondary"
 									size="xs"
-									css={{
-										position: 'absolute',
-										top: item.start,
-										left: depth * 18 + 12,
-									}}
+									{...css({
+										'--position': 'absolute',
+										'--top': `${item.start}px`,
+										'--left': `${depth * 18 + 12}px`,
+									})}
 									onClick={() =>
 										load(node.id, children.get(node.id)?.length ?? 0)
 									}
@@ -462,36 +463,36 @@ export default function JsonFileViewer({
 										focus(index)
 									}
 								}}
-								css={{
-									position: 'absolute',
-									top: 0,
-									transform: `translateY(${item.start}px)`,
-									height: 26,
-									paddingLeft: 12 + depth * 18,
-									paddingRight: spacing.md,
-									minWidth: '100%',
-									boxSizing: 'border-box',
-									whiteSpace: 'pre',
-									outline: 'none',
-									cursor: node.count ? 'pointer' : 'default',
-									'&:focus-visible': { background: colors.primarySoft },
-									'&:hover': { background: colors.borderSubtle },
-								}}
+								{...css({
+									'--position': 'absolute',
+									'--top': '0',
+									'--transform': `translateY(${item.start}px)`,
+									'--height': '26px',
+									'--padding-left': `${12 + depth * 18}px`,
+									'--padding-right': spacing.md,
+									'--min-width': '100%',
+									'--box-sizing': 'border-box',
+									'--white-space': 'pre',
+									'--outline': 'none',
+									'--cursor': node.count ? 'pointer' : 'default',
+									'--focus-visible_background': colors.primarySoft,
+									'--hover_background': colors.borderSubtle,
+								})}
 							>
 								<span
 									aria-hidden
-									css={{
-										display: 'inline-block',
-										width: 18,
-										color: colors.textMuted,
-									}}
+									{...css({
+										'--display': 'inline-block',
+										'--width': '18px',
+										'--color': colors.textMuted,
+									})}
 								>
 									{node.count ? (open ? '⌄' : '›') : ''}
 								</span>
-								<span css={{ color: syntax.key }}>{node.name}</span>
+								<span {...css({ '--color': syntax.key })}>{node.name}</span>
 								<span>: </span>
 								{node.kind === 'object' || node.kind === 'array' ? (
-									<span css={{ color: colors.textMuted }}>
+									<span {...css({ '--color': colors.textMuted })}>
 										{node.kind === 'array'
 											? `[${node.count}]`
 											: `{${node.count}}`}

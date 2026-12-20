@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { Badge } from '../components/badge.tsx'
 import { publicAsset } from '../public-assets.ts'
@@ -17,7 +17,7 @@ import {
 	type ConnectedAgentTokenRevoke,
 } from '../connected-agent-mutation.ts'
 import { useState, type ReactNode } from 'react'
-import type { CSSObject } from '@emotion/react'
+
 import { SiteLink } from '../components/site-link.tsx'
 import {
 	AccountManagementPanel,
@@ -47,7 +47,7 @@ import {
 } from '#universal/styles/tokens.ts'
 import {
 	getLogoWellCss,
-	getSwapLabelCss,
+	swapLabelCss,
 } from '#universal/styles/style-primitives.ts'
 
 export function useAccountConnectedAgents(
@@ -136,29 +136,29 @@ export function useAccountConnectedAgents(
 				>
 					{groups.length > 0 ? (
 						<ul
-							css={{
-								listStyle: 'none',
-								padding: 0,
-								margin: 0,
-								display: 'grid',
-								gap: spacing.md,
-							}}
+							{...css({
+								'--list-style': 'none',
+								'--padding': 0,
+								'--margin': 0,
+								'--display': 'grid',
+								'--gap': spacing.md,
+							})}
 						>
 							{groups.map((group) => (
 								<li
 									key={group.label}
 									data-testid="connected-agent-group"
 									data-agent-label={group.label}
-									css={groupItemCss}
+									className={groupItemClass}
 								>
-									<details css={groupDetailsCss}>
-										<summary css={groupSummaryCss}>
+									<details className={groupDetailsClass}>
+										<summary className={groupSummaryClass}>
 											<ConnectedAgentMark icon={group.icon} />
 											<span
-												css={{
-													fontWeight: typography.fontWeight.medium,
-													color: colors.text,
-												}}
+												{...css({
+													'--font-weight': typography.fontWeight.medium,
+													'--color': colors.text,
+												})}
 											>
 												{group.label}
 											</span>
@@ -166,10 +166,10 @@ export function useAccountConnectedAgents(
 												<>
 													<span
 														aria-hidden="true"
-														css={{
-															color: colors.textMuted,
-															fontSize: typography.fontSize.sm,
-														}}
+														{...css({
+															'--color': colors.textMuted,
+															'--font-size': typography.fontSize.sm,
+														})}
 													>
 														({group.members.length})
 													</span>
@@ -179,10 +179,10 @@ export function useAccountConnectedAgents(
 												</>
 											) : null}
 											<span
-												css={{
-													color: colors.textMuted,
-													fontSize: typography.fontSize.sm,
-												}}
+												{...css({
+													'--color': colors.textMuted,
+													'--font-size': typography.fontSize.sm,
+												})}
 											>
 												Last used{' '}
 												<TimestampValue
@@ -198,13 +198,13 @@ export function useAccountConnectedAgents(
 											</span>
 										</summary>
 										<ul
-											css={{
-												listStyle: 'none',
-												padding: 0,
-												margin: 0,
-												display: 'grid',
-												gap: spacing.sm,
-											}}
+											{...css({
+												'--list-style': 'none',
+												'--padding': 0,
+												'--margin': 0,
+												'--display': 'grid',
+												'--gap': spacing.sm,
+											})}
 										>
 											{group.members.map((agent) => {
 												const revokeIsArmed = revokeArmed === agent.clientId
@@ -225,35 +225,38 @@ export function useAccountConnectedAgents(
 														key={agent.clientId}
 														data-testid="connected-agent-connection"
 														data-client-id={agent.clientId}
-														css={connectionRowCss}
+														className={connectionRowClass}
 													>
 														<span
-															css={{
-																display: 'grid',
-																gridTemplateColumns: 'minmax(0, 1fr)',
-																gap: spacing.xs,
-															}}
+															{...css({
+																'--display': 'grid',
+																'--grid-template-columns': 'minmax(0, 1fr)',
+																'--gap': spacing.xs,
+															})}
 														>
 															<code
 																title={agent.clientId}
-																css={{
-																	color: colors.text,
-																	fontSize: typography.fontSize.sm,
-																	overflowWrap: 'anywhere',
-																}}
+																{...css({
+																	'--color': colors.text,
+																	'--font-size': typography.fontSize.sm,
+																	'--overflow-wrap': 'anywhere',
+																})}
 															>
 																{connectionLabel}
 															</code>
 															<div
-																css={{
-																	display: 'flex',
-																	flexWrap: 'wrap',
-																	gap: spacing.xs,
-																}}
+																{...css({
+																	'--display': 'flex',
+																	'--flex-wrap': 'wrap',
+																	'--gap': spacing.xs,
+																})}
 															>
 																{connectedAgentScopeLabels(agent, orgSlug).map(
 																	(scope) => (
-																		<Badge key={scope} css={connectionBadgeCss}>
+																		<Badge
+																			key={scope}
+																			{...css(connectionBadgeCss)}
+																		>
 																			{scope}
 																		</Badge>
 																	),
@@ -262,7 +265,7 @@ export function useAccountConnectedAgents(
 																	(profile) => (
 																		<Badge
 																			key={profile}
-																			css={connectionBadgeCss}
+																			{...css(connectionBadgeCss)}
 																		>
 																			{profile}
 																		</Badge>
@@ -270,10 +273,10 @@ export function useAccountConnectedAgents(
 																)}
 															</div>
 															<span
-																css={{
-																	color: colors.textMuted,
-																	fontSize: typography.fontSize.sm,
-																}}
+																{...css({
+																	'--color': colors.textMuted,
+																	'--font-size': typography.fontSize.sm,
+																})}
 															>
 																Last used{' '}
 																<TimestampValue
@@ -282,10 +285,10 @@ export function useAccountConnectedAgents(
 																/>
 															</span>
 															<span
-																css={{
-																	color: colors.textMuted,
-																	fontSize: typography.fontSize.sm,
-																}}
+																{...css({
+																	'--color': colors.textMuted,
+																	'--font-size': typography.fontSize.sm,
+																})}
 															>
 																Connected{' '}
 																<TimestampValue
@@ -302,15 +305,13 @@ export function useAccountConnectedAgents(
 																	: `Revoke ${revokeName}${revokeScope}`
 															}
 															variant="danger"
-															css={[
-																dangerButtonCss,
-																revokeScope && {
-																	maxWidth: '10rem',
-																	'& > [data-swap-label]': {
-																		whiteSpace: 'normal',
-																	},
+															{...css(
+																swapLabelCss,
+																Boolean(revokeScope) && {
+																	'--max-width': '10rem',
+																	'--swap-label_white-space': 'normal',
 																},
-															]}
+															)}
 															onBlur={() => setRevokeArmed(null)}
 															onClick={() => {
 																if (revokeIsArmed) {
@@ -345,7 +346,7 @@ export function useAccountConnectedAgents(
 											data-testid="connected-agent-view-steps"
 											data-agent-kind={group.kind}
 											resetScroll={false}
-											css={viewStepsLinkCss}
+											className={viewStepsLinkClass}
 										>
 											View connect steps
 										</SiteLink>
@@ -354,7 +355,7 @@ export function useAccountConnectedAgents(
 							))}
 						</ul>
 					) : agentTokens.length > 0 ? null : (
-						<p css={{ color: colors.textMuted, margin: 0 }}>
+						<p {...css({ '--color': colors.textMuted, '--margin': 0 })}>
 							No agents have authorized yet. Connect one from onboarding or your
 							MCP host.
 						</p>
@@ -368,7 +369,7 @@ export function useAccountConnectedAgents(
 						/>
 					) : null}
 					{options?.actions ? (
-						<div css={accountActionsCss}>{options.actions}</div>
+						<div {...css(accountActionsCss)}>{options.actions}</div>
 					) : null}
 				</AccountManagementPanel>
 			)
@@ -396,36 +397,36 @@ function AgentApiTokenList({
 		<section
 			aria-label="Agent API tokens"
 			data-testid="connected-agent-tokens"
-			css={{ display: 'grid', gap: spacing.sm }}
+			{...css({ '--display': 'grid', '--gap': spacing.sm })}
 		>
 			<h3
-				css={{
-					margin: 0,
-					fontSize: typography.fontSize.sm,
-					fontWeight: typography.fontWeight.medium,
-					color: colors.text,
-				}}
+				{...css({
+					'--margin': 0,
+					'--font-size': typography.fontSize.sm,
+					'--font-weight': typography.fontWeight.medium,
+					'--color': colors.text,
+				})}
 			>
 				Agent API tokens
 			</h3>
 			<p
-				css={{
-					margin: 0,
-					color: colors.textMuted,
-					fontSize: typography.fontSize.sm,
-				}}
+				{...css({
+					'--margin': 0,
+					'--color': colors.textMuted,
+					'--font-size': typography.fontSize.sm,
+				})}
 			>
 				Tokens you approved for agents that connected with a code. Revoking one
 				stops that agent on its next request.
 			</p>
 			<ul
-				css={{
-					listStyle: 'none',
-					padding: 0,
-					margin: 0,
-					display: 'grid',
-					gap: spacing.sm,
-				}}
+				{...css({
+					'--list-style': 'none',
+					'--padding': 0,
+					'--margin': 0,
+					'--display': 'grid',
+					'--gap': spacing.sm,
+				})}
 			>
 				{tokens.map((token) => {
 					const armKey = `token:${token.id}`
@@ -436,31 +437,31 @@ function AgentApiTokenList({
 							key={token.id}
 							data-testid="connected-agent-token"
 							data-token-id={token.id}
-							css={tokenRowCss}
+							className={tokenRowClass}
 						>
-							<span css={{ display: 'grid', gap: spacing.xs }}>
+							<span {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 								<span
-									css={{
-										fontWeight: typography.fontWeight.medium,
-										color: colors.text,
-									}}
+									{...css({
+										'--font-weight': typography.fontWeight.medium,
+										'--color': colors.text,
+									})}
 								>
 									{token.name}
 								</span>
 								<code
-									css={{
-										color: colors.textMuted,
-										fontSize: typography.fontSize.sm,
-										overflowWrap: 'anywhere',
-									}}
+									{...css({
+										'--color': colors.textMuted,
+										'--font-size': typography.fontSize.sm,
+										'--overflow-wrap': 'anywhere',
+									})}
 								>
 									{token.id}
 								</code>
 								<span
-									css={{
-										color: colors.textMuted,
-										fontSize: typography.fontSize.sm,
-									}}
+									{...css({
+										'--color': colors.textMuted,
+										'--font-size': typography.fontSize.sm,
+									})}
 								>
 									Last used{' '}
 									<TimestampValue value={token.lastUsedAt} fallback="never" />
@@ -483,7 +484,7 @@ function AgentApiTokenList({
 										: `Revoke ${revokeName}`
 								}
 								variant="danger"
-								css={dangerButtonCss}
+								{...css(swapLabelCss)}
 								onBlur={() => setRevokeArmed(null)}
 								onClick={() => {
 									if (revokeIsArmed) onRevoke(token.id)
@@ -519,14 +520,14 @@ function ConnectedAgentMark({ icon }: { icon: string | null }) {
 			<span
 				aria-hidden="true"
 				data-testid="connected-agent-mark-fallback"
-				css={{
-					display: 'grid',
-					placeItems: 'center',
-					flex: 'none',
-					width: '1.75rem',
-					height: '1.75rem',
-					color: colors.textMuted,
-				}}
+				{...css({
+					'--display': 'grid',
+					'--place-items': 'center',
+					'--flex': 'none',
+					'--width': '1.75rem',
+					'--height': '1.75rem',
+					'--color': colors.textMuted,
+				})}
 			>
 				{renderIcon('dots-horizontal', { size: '18' })}
 			</span>
@@ -535,76 +536,72 @@ function ConnectedAgentMark({ icon }: { icon: string | null }) {
 	return (
 		<span
 			aria-hidden="true"
-			css={getLogoWellCss({ size: '1.75rem', radius: radius.md })}
+			{...css(getLogoWellCss({ size: '1.75rem', radius: radius.md }))}
 		>
 			<img
 				src={publicAsset(`/images/icons/${icon}.svg`)}
 				alt=""
 				width={20}
 				height={20}
-				css={{
-					display: 'block',
-					width: '1.15rem',
-					height: '1.15rem',
-					objectFit: 'contain',
-				}}
+				{...css({
+					'--display': 'block',
+					'--width': '1.15rem',
+					'--height': '1.15rem',
+					'--object-fit': 'contain',
+				})}
 			/>
 		</span>
 	)
 }
 
-const groupItemCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) auto',
-	alignItems: 'start',
-	gap: spacing.sm,
-	columnGap: spacing.md,
+const [groupItemClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr) auto',
+	'--align-items': 'start',
+	'--gap': 'var(--space_sm)',
+	'--column-gap': 'var(--space_md)',
+})()
+
+const [groupDetailsClass] = css.compose({
+	'--min-width': '0',
+	'--{&[open]>summary}_margin-bottom': 'var(--space_sm)',
+})()
+
+const [groupSummaryClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--cursor': 'pointer',
+	'--flex-wrap': 'wrap',
+})()
+
+const [viewStepsLinkClass] = css.compose({
+	'--color': 'var(--color_primary-text)',
+	'--font-size': 'var(--size_sm)',
+	'--font-weight': 'var(--weight_medium)',
+	'--text-decoration': 'none',
+	'--white-space': 'nowrap',
+	'--padding-block': 'var(--space_xs)',
+	'--hover_color': 'var(--color_text)',
+})()
+
+const [connectionRowClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr) auto',
+	'--align-items': 'start',
+	'--gap': 'var(--space_md)',
+	'--padding-inline-start': 'var(--space_lg)',
+})()
+
+const connectionBadgeCss: TokenamiProperties = {
+	'--max-width': '100%',
+	'--white-space': 'normal',
+	'--overflow-wrap': 'anywhere',
 }
 
-const groupDetailsCss: CSSObject = {
-	minWidth: 0,
-	'&[open] > summary': { marginBottom: spacing.sm },
-}
-
-const groupSummaryCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	cursor: 'pointer',
-	flexWrap: 'wrap' as const,
-}
-
-const viewStepsLinkCss: CSSObject = {
-	color: colors.primaryText,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.medium,
-	textDecoration: 'none',
-	whiteSpace: 'nowrap' as const,
-	paddingBlock: spacing.xs,
-	'&:hover': {
-		color: colors.text,
-	},
-}
-
-const connectionRowCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) auto',
-	alignItems: 'start',
-	gap: spacing.md,
-	paddingInlineStart: spacing.lg,
-}
-
-const connectionBadgeCss: CSSObject = {
-	maxWidth: '100%',
-	whiteSpace: 'normal',
-	overflowWrap: 'anywhere',
-}
-
-const tokenRowCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) auto',
-	alignItems: 'start',
-	gap: spacing.md,
-}
-
-const dangerButtonCss = getSwapLabelCss()
+const [tokenRowClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr) auto',
+	'--align-items': 'start',
+	'--gap': 'var(--space_md)',
+})()

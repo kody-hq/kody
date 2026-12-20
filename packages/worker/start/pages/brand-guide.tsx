@@ -1,20 +1,17 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { compactCorners } from '../components/control-corners.ts'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { publicAsset } from '../public-assets.ts'
 import { kodyBrandAssets } from '../brand/kody-mark-path.ts'
 import {
 	colors,
+	layoutMaxWidths,
+	pageGutter,
 	radius,
-	transitions,
 	spacing,
 } from '#universal/styles/tokens.ts'
 import {
-	hoverMq,
-	layoutMaxWidths,
 	pageEyebrowCss,
-	pageGutter,
 	pageHeadCss,
-	getSquircleCss,
 } from '#universal/styles/style-primitives.ts'
 
 type PlateTone = 'light' | 'dark'
@@ -202,9 +199,9 @@ const usageRules = [
  */
 export function BrandGuideRoute() {
 	return (
-		<article css={pageCss}>
-			<header css={headCss}>
-				<div css={eyebrowCss}>Brand guide</div>
+		<article {...css(pageCss)}>
+			<header {...headProps}>
+				<div {...eyebrowProps}>Brand guide</div>
 				<h1>
 					One koala.
 					<br />
@@ -220,17 +217,17 @@ export function BrandGuideRoute() {
 				<section
 					key={section.id}
 					aria-labelledby={`${section.id}-heading`}
-					css={sectionCss}
+					className={sectionClass}
 				>
-					<header css={sectionHeadCss}>
+					<header className={sectionHeadClass}>
 						<h2 id={`${section.id}-heading`}>{section.title}</h2>
 						<p>{section.note}</p>
 					</header>
-					<div css={[splitCss, splitShapeCss[section.shape]]}>
+					<div {...css(splitCss, splitShapeCss[section.shape])}>
 						{section.previews.map((preview) => (
 							<figure
 								key={preview.tone}
-								css={[plateCss, plateShapeCss[section.shape]]}
+								{...css(plateCss, plateShapeCss[section.shape])}
 								data-tone={preview.tone}
 							>
 								<img
@@ -239,14 +236,14 @@ export function BrandGuideRoute() {
 									loading="lazy"
 								/>
 								<figcaption>{preview.caption}</figcaption>
-								<div css={downloadsCss}>
+								<div className={downloadsClass}>
 									{preview.files.map((file) => (
 										<a
 											key={file.href}
 											href={publicAsset(file.href)}
 											download={file.filename}
 											aria-label={file.label}
-											css={downloadCss}
+											{...css(downloadCss)}
 										>
 											<span aria-hidden="true">↓</span> {file.format}
 										</a>
@@ -258,11 +255,11 @@ export function BrandGuideRoute() {
 				</section>
 			))}
 
-			<section aria-labelledby="usage-heading" css={sectionCss}>
-				<header css={sectionHeadCss}>
+			<section aria-labelledby="usage-heading" className={sectionClass}>
+				<header className={sectionHeadClass}>
 					<h2 id="usage-heading">Usage</h2>
 				</header>
-				<ul css={usageListCss}>
+				<ul {...css(usageListCss)}>
 					{usageRules.map((rule) => (
 						<li key={rule.title}>
 							<strong>{rule.title}</strong> {rule.body}
@@ -276,179 +273,170 @@ export function BrandGuideRoute() {
 
 /* The route owns its gutters: the app shell leaves `gutters: 'page'` routes
    unpadded. */
-const pageCss: CSSObject = {
-	maxWidth: layoutMaxWidths.extended,
-	marginInline: 'auto',
-	padding: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
-	display: 'grid',
-	gap: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl}))`,
+const pageCss: TokenamiProperties = {
+	'--max-width': layoutMaxWidths.extended,
+	'--margin-inline': 'auto',
+	'--padding': `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
+	'--display': 'grid',
+	'--gap': `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl}))`,
 }
 
-const headCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
-	...pageHeadCss,
-	'& > p': {
-		...pageHeadCss['& > p'],
-		margin: '0 auto',
-		maxWidth: '44ch',
+const headProps = css(
+	{
+		'--display': 'grid',
+		'--gap': spacing.md,
 	},
-}
-
-const eyebrowCss: CSSObject = {
-	...pageEyebrowCss,
-}
-
-const sectionCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.lg,
-}
-
-const sectionHeadCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'baseline',
-	justifyContent: 'space-between',
-	gap: `${spacing.xs} ${spacing.xl}`,
-	'& h2': {
-		margin: 0,
-		fontSize: 'clamp(1.4rem, 2.6vw, 1.8rem)',
-		fontWeight: 720,
-		letterSpacing: '-0.02em',
-		lineHeight: 1.1,
+	pageHeadCss,
+	{
+		'--{&>p}_margin': '0 auto',
+		'--{&>p}_max-width': '44ch',
 	},
-	'& p': {
-		margin: 0,
-		color: colors.textMuted,
-		fontSize: '0.95rem',
-		maxWidth: '52ch',
-		textWrap: 'pretty',
-	},
-}
+)
 
-const splitCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	overflow: 'hidden',
-	'@media (max-width: 640px)': {
-		gridTemplateColumns: '1fr',
-	},
+const eyebrowProps = css(pageEyebrowCss)
+
+const [sectionClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_lg)',
+})()
+
+const [sectionHeadClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'baseline',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_xs) var(--space_xl)',
+	'--{&_h2}_margin': 0,
+	'--{&_h2}_font-size': 'clamp(1.4rem, 2.6vw, 1.8rem)',
+	'--{&_h2}_font-weight': 720,
+	'--{&_h2}_letter-spacing': '-0.02em',
+	'--{&_h2}_line-height': 1.1,
+	'--{&_p}_margin': 0,
+	'--{&_p}_color': 'var(--color_text-muted)',
+	'--{&_p}_font-size': '0.95rem',
+	'--{&_p}_max-width': '52ch',
+	'--{&_p}_text-wrap': 'pretty',
+})()
+
+const splitCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--grid-template-columns': 'repeat(2, minmax(0, 1fr))',
+	'--border-radius': radius.card,
+	'--border': `1.5px solid ${colors.border}`,
+	'--overflow': 'hidden',
+	'--mobile_grid-template-columns': '1fr',
 }
 
 /* App icons are their own squares, so they sit side by side as separate
    tiles instead of halves of one frame. */
-const splitShapeCss: Record<BrandSection['shape'], CSSObject> = {
+const splitShapeCss: Record<BrandSection['shape'], TokenamiProperties> = {
 	logo: {},
 	mark: {},
 	tile: {
-		gridTemplateColumns: 'repeat(2, minmax(0, 15rem))',
-		gap: `clamp(${spacing.md}, 2.5vw, ${spacing.lg})`,
-		border: 0,
-		borderRadius: 0,
-		overflow: 'visible',
-		'@media (max-width: 640px)': {
-			gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-		},
+		'--grid-template-columns': 'repeat(2, minmax(0, 15rem))',
+		'--gap': `clamp(${spacing.md}, 2.5vw, ${spacing.lg})`,
+		'--border': '0',
+		'--border-radius': '0',
+		'--overflow': 'visible',
+		'--mobile_grid-template-columns': 'repeat(2, minmax(0, 1fr))',
 	},
 }
 
-const downloadsCss: CSSObject = {
-	position: 'absolute',
-	right: '0.9rem',
-	bottom: '0.85rem',
-	display: 'flex',
-	gap: spacing.sm,
+const [downloadsClass] = css.compose({
+	'--position': 'absolute',
+	'--right': '0.9rem',
+	'--bottom': '0.85rem',
+	'--display': 'flex',
+	'--gap': 'var(--space_sm)',
 	/* Hidden until the preview is hovered or a link inside it has focus.
 	   Touch screens can't hover, so they always show. */
-	opacity: 0,
-	transform: 'translateY(4px)',
-	transition: `opacity 160ms ${transitions.easeOut}, transform 160ms ${transitions.easeOut}`,
-	'@media (hover: none)': { opacity: 1, transform: 'none' },
-	'@media (prefers-reduced-motion: reduce)': { transform: 'none' },
+	'--opacity': 0,
+	'--transform': 'translateY(4px)',
+	'--transition':
+		'opacity 160ms var(--ease_out), transform 160ms var(--ease_out)',
+	'--no-hover_opacity': 1,
+	'--no-hover_transform': 'none',
+	'--reduce-motion_transform': 'none',
+})()
+
+const plateCss: TokenamiProperties = {
+	'--position': 'relative',
+	'--margin': 0,
+	'--display': 'grid',
+	'--place-items': 'center',
+	'--{&[data-tone="light"]}_background': 'var(--color_white)',
+	'--{&[data-tone="light"]}_color': 'var(--color_black)',
+	'--{&[data-tone="dark"]}_background': 'var(--color_black)',
+	'--{&[data-tone="dark"]}_color': 'var(--color_white)',
+	'--{&>img}_display': 'block',
+	'--{&>img}_height': 'auto',
+	'--{&>figcaption}_position': 'absolute',
+	'--{&>figcaption}_left': '1.1rem',
+	'--{&>figcaption}_bottom': '1rem',
+	'--{&>figcaption}_font-size': '0.8rem',
+	'--{&>figcaption}_letter-spacing': '0.01em',
+	'--{&>figcaption}_opacity': 0.6,
+	'--{&:hover>div,&:focus-within>div}_opacity': 1,
+	'--{&:hover>div,&:focus-within>div}_transform': 'none',
 }
 
-const plateCss: CSSObject = {
-	position: 'relative',
-	margin: 0,
-	display: 'grid',
-	placeItems: 'center',
-	'&[data-tone="light"]': { background: '#ffffff', color: '#000000' },
-	'&[data-tone="dark"]': { background: '#000000', color: '#ffffff' },
-	'& > img': { display: 'block', height: 'auto' },
-	'& > figcaption': {
-		position: 'absolute',
-		left: '1.1rem',
-		bottom: '1rem',
-		fontSize: '0.8rem',
-		letterSpacing: '0.01em',
-		opacity: 0.6,
-	},
-	'&:hover > div, &:focus-within > div': { opacity: 1, transform: 'none' },
-}
-
-const plateShapeCss: Record<BrandSection['shape'], CSSObject> = {
+const plateShapeCss: Record<BrandSection['shape'], TokenamiProperties> = {
 	logo: {
-		minHeight: 'clamp(10rem, 22vw, 15rem)',
-		padding: `${spacing['2xl']} ${spacing.lg} calc(${spacing['2xl']} + ${spacing.sm})`,
-		'& > img': { width: 'clamp(10rem, 24vw, 16rem)' },
+		'--min-height': 'clamp(10rem, 22vw, 15rem)',
+		'--padding': `${spacing['2xl']} ${spacing.lg} calc(${spacing['2xl']} + ${spacing.sm})`,
+		'--{&>img}_width': 'clamp(10rem, 24vw, 16rem)',
 	},
 	mark: {
-		minHeight: 'clamp(12rem, 26vw, 18rem)',
-		padding: `${spacing['2xl']} ${spacing.lg} calc(${spacing['2xl']} + ${spacing.sm})`,
-		'& > img': { width: 'clamp(7rem, 16vw, 10rem)' },
+		'--min-height': 'clamp(12rem, 26vw, 18rem)',
+		'--padding': `${spacing['2xl']} ${spacing.lg} calc(${spacing['2xl']} + ${spacing.sm})`,
+		'--{&>img}_width': 'clamp(7rem, 16vw, 10rem)',
 	},
 	tile: {
-		aspectRatio: '1',
-		borderRadius: radius.card,
-		overflow: 'hidden',
-		boxShadow: `0 0 0 1.5px ${colors.border}`,
-		'& > img': { position: 'absolute', inset: 0, width: '100%' },
+		'--aspect-ratio': '1',
+		'--border-radius': radius.card,
+		'--overflow': 'hidden',
+		'--box-shadow': `0 0 0 1.5px ${colors.border}`,
+		'--{&>img}_position': 'absolute',
+		'--{&>img}_inset': '0',
+		'--{&>img}_width': '100%',
 	},
 }
 
-const downloadCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	padding: `${spacing.sm} ${spacing.sm}`,
-	...getSquircleCss('xs'),
-	font: '600 0.72rem/1 ui-monospace, "SF Mono", Menlo, monospace',
-	letterSpacing: '0.04em',
-	textDecoration: 'none',
-	transition: `background-color 160ms ${transitions.easeOut}`,
-	'[data-tone="light"] &': {
-		color: '#000000',
-		backgroundColor: 'rgb(0 0 0 / 0.06)',
-		boxShadow: 'inset 0 0 0 1px rgb(0 0 0 / 0.14)',
-	},
-	'[data-tone="dark"] &': {
-		color: '#ffffff',
-		backgroundColor: 'rgb(255 255 255 / 0.08)',
-		boxShadow: 'inset 0 0 0 1px rgb(255 255 255 / 0.2)',
-	},
-	[hoverMq]: {
-		'[data-tone="light"] &:hover': { backgroundColor: 'rgb(0 0 0 / 0.12)' },
-		'[data-tone="dark"] &:hover': {
-			backgroundColor: 'rgb(255 255 255 / 0.18)',
-		},
-	},
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
-}
+const [, downloadCss] = css.compose({
+	includes: [compactCorners],
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_xs)',
+	'--padding': 'var(--space_sm) var(--space_sm)',
+	'--font': '600 0.72rem/1 ui-monospace, "SF Mono", Menlo, monospace',
+	'--letter-spacing': '0.04em',
+	'--text-decoration': 'none',
+	'--transition': 'background-color 160ms var(--ease_out)',
+	'--{[data-tone="light"]_&}_color': 'var(--color_black)',
+	'--{[data-tone="light"]_&}_background-color': 'rgb(0 0 0 / 0.06)',
+	'--{[data-tone="light"]_&}_box-shadow': 'inset 0 0 0 1px rgb(0 0 0 / 0.14)',
+	'--{[data-tone="dark"]_&}_color': 'var(--color_white)',
+	'--{[data-tone="dark"]_&}_background-color': 'rgb(255 255 255 / 0.08)',
+	'--{[data-tone="dark"]_&}_box-shadow':
+		'inset 0 0 0 1px rgb(255 255 255 / 0.2)',
+	'--fine-pointer_{[data-tone="light"]_&:hover}_background-color':
+		'rgb(0 0 0 / 0.12)',
+	'--fine-pointer_{[data-tone="dark"]_&:hover}_background-color':
+		'rgb(255 255 255 / 0.18)',
+	'--focus-visible_outline': '2px solid var(--color_primary)',
+	'--focus-visible_outline-offset': '2px',
+})()
 
-const usageListCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-	gap: `${spacing.md} clamp(${spacing.lg}, 5vw, calc(${spacing['2xl']} + ${spacing.md}))`,
-	color: colors.textMuted,
-	lineHeight: 1.55,
-	'& strong': { color: colors.text, fontWeight: 650 },
-	'@media (max-width: 640px)': { gridTemplateColumns: '1fr' },
+const usageListCss: TokenamiProperties = {
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--grid-template-columns': 'repeat(2, minmax(0, 1fr))',
+	'--gap': `${spacing.md} clamp(${spacing.lg}, 5vw, calc(${spacing['2xl']} + ${spacing.md}))`,
+	'--color': colors.textMuted,
+	'--line-height': 1.55,
+	'--{&_strong}_color': colors.text,
+	'--{&_strong}_font-weight': 650,
+	'--mobile_grid-template-columns': '1fr',
 }

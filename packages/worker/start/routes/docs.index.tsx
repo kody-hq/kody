@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { docsMarkdown } from '#start/server/markdown'
 import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
 import { negotiatedDocument } from '../document-negotiation.ts'

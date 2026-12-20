@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useState } from 'react'
 import { spacing } from '#universal/styles/tokens.ts'
 import { useMutation, useQuery } from '@tanstack/react-query'
@@ -13,13 +13,13 @@ import { TextLink } from '../components/text-link.tsx'
 
 type Action = Parameters<typeof changeAppPreview>[0]['data']
 type Preview = Awaited<ReturnType<typeof readAppPreviews>>[number]
-const stack = { display: 'grid', gap: spacing.sm }
-const row = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'center',
-	gap: spacing.xs,
-} as const
+const stack = { '--display': 'grid', '--gap': spacing.sm }
+const [rowClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': 'var(--space_xs)',
+})()
 
 function expiry(value: string) {
 	return (
@@ -47,7 +47,7 @@ export function PackagePreviews({
 		queryFn: () => readAppPreviews({ data: scope }),
 	})
 	return (
-		<section css={stack} aria-label="Hosted previews">
+		<section {...css(stack)} aria-label="Hosted previews">
 			<h2>Hosted previews</h2>
 			<p>
 				Review an isolated build before publishing it. Create a preview with{' '}
@@ -122,16 +122,15 @@ function PreviewCard({
 	)
 	return (
 		<article
-			css={{
-				...stack,
-				borderTop: '1px solid var(--border)',
-				paddingBlock: spacing.sm,
-			}}
+			{...css(stack, {
+				'--border-top': '1px solid var(--border)',
+				'--padding-block': spacing.sm,
+			})}
 		>
 			<h3>
 				{preview.target === 'mock' ? 'Mock preview' : 'Connected preview'}
 			</h3>
-			<div css={row}>
+			<div className={rowClass}>
 				{preview.url ? (
 					<TextLink href={preview.url}>Open preview</TextLink>
 				) : null}
@@ -151,7 +150,7 @@ function PreviewCard({
 					<span>Owner approval rejected</span>
 				) : null}
 			</div>
-			<div css={row}>
+			<div className={rowClass}>
 				<Button
 					type="button"
 					disabled={!canShare || mutation.isPending}
@@ -183,7 +182,7 @@ function PreviewCard({
 				</Button>
 			</div>
 			{typeof confirm === 'string' ? (
-				<div css={row}>
+				<div className={rowClass}>
 					<span>
 						{confirm === 'delete'
 							? 'Delete this preview and revoke its share links?'
@@ -206,7 +205,7 @@ function PreviewCard({
 				</div>
 			) : null}
 			{created ? (
-				<p css={row}>
+				<p className={rowClass}>
 					Copy this anonymous link now.{' '}
 					<CopyTextButton value={created.url} idleLabel="Copy share link" />
 				</p>
@@ -227,7 +226,7 @@ function PreviewCard({
 								Revoke link
 							</Button>
 							{typeof confirm === 'object' && confirm?.shareId === share.id ? (
-								<div css={row}>
+								<div className={rowClass}>
 									<span>
 										Revoke this share link? Anyone using it will lose access.
 									</span>

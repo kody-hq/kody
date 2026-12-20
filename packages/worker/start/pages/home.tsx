@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { useState, type CSSProperties } from 'react'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { revealRef } from '../components/reveal.ts'

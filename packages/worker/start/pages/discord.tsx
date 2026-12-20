@@ -1,10 +1,10 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.tsx'
 import { buildErrorAgentPrompt } from '#universal/error-agent-prompt.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { useState } from 'react'
 import { useSocialSignIn } from '../social-sign-in.ts'
 import { syncDiscordMemberRole } from '#start/server/account-mutations'
@@ -154,13 +154,13 @@ export function DiscordPage({
 		(!page.signedIn || !page.discordConnected)
 
 	return (
-		<section css={pageCss}>
-			<header css={pageHeaderCss}>
-				<h1 css={titleCss}>
+		<section {...pageProps}>
+			<header {...css(pageHeaderCss)}>
+				<h1 {...titleProps}>
 					{renderDiscordIcon('1em')}
 					Discord
 				</h1>
-				<p css={pageDescriptionCss}>
+				<p {...css(pageDescriptionCss)}>
 					Connect Discord to join the official Kody server and get the member
 					role, plus a plan role if you subscribe.
 				</p>
@@ -170,11 +170,10 @@ export function DiscordPage({
 				<>
 					<p
 						role={message.tone === 'error' ? 'alert' : 'status'}
-						css={{
-							...descriptionCss,
-							color:
+						{...css(descriptionCss, {
+							'--color':
 								message.tone === 'error' ? colors.danger : colors.textMuted,
-						}}
+						})}
 					>
 						{message.text}
 					</p>
@@ -189,10 +188,10 @@ export function DiscordPage({
 				</>
 			) : null}
 
-			<section css={cardCss}>
+			<section {...css(cardCss)}>
 				{page?.signedIn && page.discordConnected ? (
 					<>
-						<p css={descriptionCss}>
+						<p {...css(descriptionCss)}>
 							Your Kody account is already connected
 							{page.discordDisplayName ? ` as ${page.discordDisplayName}` : ''}.
 							You can manage connections from{' '}
@@ -207,7 +206,7 @@ export function DiscordPage({
 								disabled={busy}
 								variant="secondary"
 								size="lg"
-								css={{ justifySelf: 'start' }}
+								{...css({ '--justify-self': 'start' })}
 								onClick={handleSyncRoles}
 							>
 								Sync Discord roles
@@ -218,19 +217,19 @@ export function DiscordPage({
 				{page?.signedIn &&
 				!page.discordConnected &&
 				page.discordProviderAvailable ? (
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						Connect Discord to join the official server and link it to this Kody
 						account.
 					</p>
 				) : null}
 				{page && !page.signedIn && page.discordProviderAvailable ? (
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						Connect Discord to create or match your Kody account and join the
 						official server in one step.
 					</p>
 				) : null}
 				{page && !page.discordProviderAvailable ? (
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						Discord login is not configured on this deployment yet.
 					</p>
 				) : null}
@@ -240,7 +239,7 @@ export function DiscordPage({
 						disabled={busy}
 						variant="primary"
 						size="md"
-						css={connectButtonCss}
+						{...css(connectButtonCss)}
 						onClick={handleConnectDiscord}
 					>
 						Connect Discord
@@ -251,22 +250,18 @@ export function DiscordPage({
 	)
 }
 
-const pageCss: CSSObject = {
-	...stackedPageCss,
-	maxWidth: '28rem',
-	margin: '0 auto',
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '28rem',
+	'--margin': '0 auto',
+})
 
-const titleCss: CSSObject = {
-	...pageTitleCss,
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-}
+const titleProps = css(pageTitleCss, {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.xs,
+})
 
-const connectButtonCss: CSSObject = {
-	justifySelf: 'start' as const,
-}
+const connectButtonCss: TokenamiProperties = { '--justify-self': 'start' }
 
 function renderDiscordIcon(size: string) {
 	// Clyde sits with more padding than the other 24×24 marks, so crop the

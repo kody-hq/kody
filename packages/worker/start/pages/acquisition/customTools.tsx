@@ -1,9 +1,10 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
+import * as styles from './customTools-styles.ts'
 import { useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
 import { customTools } from '#universal/acquisition/customTools.ts'
-import { spacing } from '#universal/styles/tokens.ts'
+
 const cases = {
 	release: {
 		input: 'acme/website',
@@ -21,88 +22,142 @@ const cases = {
 			'{\n  "repository": "acme/private-project",\n  "status": "access_unavailable",\n  "version": null,\n  "url": null\n}',
 	},
 } as const
+
 export function CustomToolsPage() {
 	const [selected, setSelected] = useState<keyof typeof cases>('release')
 	const [caller, setCaller] = useState<'Claude Code' | 'Codex'>('Claude Code')
 	const example = cases[selected]
 	return (
-		<div css={toolCss}>
-			<div className="tool-wrap">
-				<header className="tool-hero">
+		<div className={styles.page}>
+			<div
+				{...css({
+					'--max-width': '1200px',
+					'--margin': 'auto',
+					'--padding':
+						'calc(var(--space_2xl) + var(--space_md)) var(--space_2xl) var(--space_2xl)',
+					'--max-800_padding': 'var(--space_2xl) var(--space_lg)',
+				})}
+			>
+				<header className={styles.hero}>
 					<div>
-						<h1>{customTools.title}</h1>
-						<p className="tool-lead">
+						<h1 className={styles.title}>{customTools.title}</h1>
+						<p
+							{...css({
+								'--margin': 'var(--space_xl) 0 var(--space_md)',
+								'--font-size': '23px',
+								'--line-height': '1.45',
+								'--max-width': '470px',
+							})}
+						>
 							Got a tool working in Claude Code? Keep it.
 						</p>
-						<p>
+						<p {...css({ '--margin': 0, '--max-width': '490px' })}>
 							Build a tool with Claude Code and save it as a Kody package, then
 							use it again in your next session or from another connected agent.
 						</p>
-						<div className="tool-actions">
-							<SiteLink className="tool-button" href="/onboarding">
+						<div className={styles.actions}>
+							<SiteLink className={styles.button} href="/onboarding">
 								Connect Claude Code ↗
 							</SiteLink>
 							<SiteLink href="#workbench">Explore a saved tool ↓</SiteLink>
 						</div>
 					</div>
 					<div
-						className="tool-sketch"
+						{...css({
+							'--padding-top': 'var(--space_xl)',
+							'--max-800_max-width': '480px',
+							'--max-800_padding-top': 0,
+						})}
 						aria-label="A conversation becomes a reusable package"
 					>
-						<p className="tool-request">
+						<p className={styles.request}>
 							“Check the latest release for these repositories.”
 						</p>
-						<div className="tool-connector" aria-hidden="true">
+						<div className={styles.connector} aria-hidden="true">
 							↓
 						</div>
-						<div className="tool-package">
-							<span>release-lookup</span>
-							<code>repositories → release results</code>
+						<div className={styles.packageCard}>
+							<span
+								{...css({
+									'--font-size': '24px',
+									'--font-weight': 'var(--weight_semibold)',
+								})}
+							>
+								release-lookup
+							</span>
+							<code className={styles.code}>
+								repositories → release results
+							</code>
 						</div>
-						<div className="tool-connector" aria-hidden="true">
+						<div className={styles.connector} aria-hidden="true">
 							↓
 						</div>
-						<div className="tool-callers">
-							<span>Claude Code</span>
-							<span>Codex</span>
-							<span>Other connected agents</span>
+						<div
+							{...css({
+								'--display': 'flex',
+								'--gap': 'var(--space_sm)',
+								'--flex-wrap': 'wrap',
+							})}
+						>
+							<span className={styles.caller}>Claude Code</span>
+							<span className={styles.caller}>Codex</span>
+							<span className={styles.caller}>Other connected agents</span>
 						</div>
-						<p className="tool-caption">
+						<p className={styles.caption}>
 							Your connected agents can all use the same saved tool.
 						</p>
 					</div>
 				</header>
 				<section
 					id="workbench"
-					className="tool-workbench"
+					{...css({ '--scroll-margin-top': '40px' })}
 					aria-labelledby="workbench-heading"
 				>
-					<div className="tool-workbench-heading">
-						<h2 id="workbench-heading">
+					<div className={styles.workbenchHeading}>
+						<h2 className={styles.sectionHeading} id="workbench-heading">
 							Give the next agent
 							<br />a tool it can call.
 						</h2>
-						<p>
+						<p className={styles.workbenchIntro}>
 							Try the sample lookup below. It uses example data and won’t call
 							GitHub or create a package.
 						</p>
 					</div>
-					<div className="tool-editor">
-						<div className="tool-editor-bar">
-							<span>release-lookup</span>
+					<div className={styles.editor}>
+						<div className={styles.editorBar}>
+							<span
+								{...css({
+									'--color': '#d3e990',
+									'--dark_color': 'var(--color_text)',
+									'--font-family': 'monospace',
+								})}
+							>
+								release-lookup
+							</span>
 							<span>Reads data without changing it</span>
 						</div>
-						<div className="tool-editor-grid">
-							<div className="tool-input">
-								<h3>Input</h3>
+						<div
+							{...css({
+								'--display': 'grid',
+								'--grid-template-columns': '0.8fr 1.2fr',
+								'--max-800_grid-template-columns': '1fr',
+							})}
+						>
+							<div className={styles.input}>
+								<h3 className={styles.subheading}>Input</h3>
 								<div
-									className="tool-options"
+									{...css({
+										'--display': 'grid',
+										'--gap': 'var(--space_sm)',
+										'--margin': 'var(--space_md) 0 var(--space_xl)',
+									})}
 									role="group"
 									aria-label="Choose an example repository"
 								>
 									{(['release', 'empty', 'access'] as const).map((key) => (
 										// oxlint-disable-next-line kody-custom/prefer-shared-button -- option inside the dark editor mock
 										<button
+											className={styles.editorButton}
 											key={key}
 											type="button"
 											aria-pressed={selected === key ? 'true' : 'false'}
@@ -114,15 +169,21 @@ export function CustomToolsPage() {
 										</button>
 									))}
 								</div>
-								<h3>Caller</h3>
+								<h3 className={styles.subheading}>Caller</h3>
 								<div
-									className="tool-call-options"
+									{...css({
+										'--display': 'flex',
+										'--gap': 'var(--space_sm)',
+										'--margin-top': 'var(--space_md)',
+										'--flex-wrap': 'wrap',
+									})}
 									role="group"
 									aria-label="Choose a calling agent"
 								>
 									{(['Claude Code', 'Codex'] as const).map((agent) => (
 										// oxlint-disable-next-line kody-custom/prefer-shared-button -- option inside the dark editor mock
 										<button
+											className={styles.editorButton}
 											key={agent}
 											type="button"
 											aria-pressed={caller === agent ? 'true' : 'false'}
@@ -134,18 +195,32 @@ export function CustomToolsPage() {
 										</button>
 									))}
 								</div>
-								<p className="tool-call-message">
+								<p className={styles.callerMessage}>
 									{caller === 'Claude Code'
 										? 'Find my saved release lookup and check this repository.'
 										: 'Use my release lookup package for this repository. Keep the same output format.'}
 								</p>
 							</div>
-							<div className="tool-output" aria-live="polite">
-								<h3>{caller} receives</h3>
-								<pre>
-									<code>{example.output}</code>
+							<div
+								{...css({
+									'--padding': 'var(--space_xl)',
+									'--min-width': '0px',
+									'--max-800_padding': 'var(--space_lg)',
+								})}
+								aria-live="polite"
+							>
+								<h3 className={styles.subheading}>{caller} receives</h3>
+								<pre className={styles.outputCode}>
+									<code className={styles.code}>{example.output}</code>
 								</pre>
-								<p>
+								<p
+									{...css({
+										'--margin': 0,
+										'--font-size': '14px',
+										'--color': '#c3cfc3',
+										'--dark_color': 'var(--color_text)',
+									})}
+								>
 									{selected === 'access'
 										? 'You couldn’t access the repository, so you don’t know whether it has releases.'
 										: selected === 'empty'
@@ -156,10 +231,17 @@ export function CustomToolsPage() {
 						</div>
 					</div>
 				</section>
-				<section className="tool-contract">
+				<section className={styles.contract}>
 					<div>
-						<h2>Give your agent code it can run again.</h2>
-						<p>
+						<h2 className={styles.sectionHeading}>
+							Give your agent code it can run again.
+						</h2>
+						<p
+							{...css({
+								'--margin': 'var(--space_lg) 0',
+								'--max-width': '460px',
+							})}
+						>
 							Keep your agent instructions for choosing the tool. Save the
 							repeatable work in a package and explain what the tool accepts and
 							what it returns.
@@ -168,57 +250,63 @@ export function CustomToolsPage() {
 							Read the package-authoring guide ↗
 						</SiteLink>
 					</div>
-					<dl>
-						<div>
-							<dt>Inputs</dt>
-							<dd>
+					<dl {...css({ '--margin': 0 })}>
+						<div className={styles.contractRow}>
+							<dt className={styles.contractTerm}>Inputs</dt>
+							<dd className={styles.contractDefinition}>
 								Decide which repositories to accept and how to handle an empty
 								list.
 							</dd>
 						</div>
-						<div>
-							<dt>Results</dt>
-							<dd>
+						<div className={styles.contractRow}>
+							<dt className={styles.contractTerm}>Results</dt>
+							<dd className={styles.contractDefinition}>
 								Return the repository, version, release URL, and publication
 								time. Separate missing access from no releases.
 							</dd>
 						</div>
-						<div>
-							<dt>State and access</dt>
-							<dd>
+						<div className={styles.contractRow}>
+							<dt className={styles.contractTerm}>State and access</dt>
+							<dd className={styles.contractDefinition}>
 								Keep credentials in account integrations or secrets. Keep track
 								of the last completed step in package storage.
 							</dd>
 						</div>
 					</dl>
 				</section>
-				<section className="tool-lifecycle">
-					<h2>Test it in a fresh conversation.</h2>
-					<ol>
-						<li>
-							<h3>Get one task working</h3>
-							<p>
+				<section
+					{...css({
+						'--padding': 'calc(var(--space_2xl) + var(--space_md)) 0',
+					})}
+				>
+					<h2 className={styles.sectionHeading}>
+						Test it in a fresh conversation.
+					</h2>
+					<ol className={styles.lifecycleSteps}>
+						<li className={styles.lifecycleStep}>
+							<h3 className={styles.subheading}>Get one task working</h3>
+							<p className={styles.stepCopy}>
 								Connect Claude Code, load the authoring guide, and explore a
 								small read-only task through search and execute.
 							</p>
 						</li>
-						<li>
-							<h3>Save and publish</h3>
-							<p>
+						<li className={styles.lifecycleStep}>
+							<h3 className={styles.subheading}>Save and publish</h3>
+							<p className={styles.stepCopy}>
 								Describe what goes in and what comes back. Check pagination,
 								prereleases, and unavailable services before depending on it.
 							</p>
 						</li>
-						<li>
-							<h3>Try a fresh conversation</h3>
-							<p>
+						<li className={styles.lifecycleStep}>
+							<h3 className={styles.subheading}>Try a fresh conversation</h3>
+							<p className={styles.stepCopy}>
 								Find and call the package from a second connected agent. Review
 								and publish later changes, using owner approval if the package
 								is locked.
 							</p>
 						</li>
 					</ol>
-					<p className="tool-runtime">
+					<p className={styles.runtimeNote}>
 						Kody has runtime and usage limits. A saved package doesn’t make
 						every local binary or long-running server portable.{' '}
 						<SiteLink href="/docs/package-lifecycle">
@@ -226,27 +314,31 @@ export function CustomToolsPage() {
 						</SiteLink>
 					</p>
 				</section>
-				<section id="try-it" className="tool-start">
+				<section id="try-it" className={styles.start}>
 					<div>
-						<h2>
+						<h2 className={styles.sectionHeading}>
 							Build your first
 							<br />
 							reusable tool.
 						</h2>
-						<p>Connect your agent, then give it this starting prompt.</p>
-						<SiteLink className="tool-button" href="/onboarding">
+						<p {...css({ '--margin': 'var(--space_lg) 0' })}>
+							Connect your agent, then give it this starting prompt.
+						</p>
+						<SiteLink className={styles.button} href="/onboarding">
 							Get started with Kody ↗
 						</SiteLink>
 					</div>
-					<div className="tool-prompt">
-						<p>{customTools.prompt}</p>
+					<div className={styles.prompt}>
+						<p {...css({ '--margin': 'var(--space_lg) 0', '--margin-top': 0 })}>
+							{customTools.prompt}
+						</p>
 						<CopyTextButton
 							value={customTools.prompt}
 							idleLabel="Copy prompt"
 						/>
 					</div>
 				</section>
-				<nav className="tool-next" aria-label="Custom tool resources">
+				<nav className={styles.next} aria-label="Custom tool resources">
 					<SiteLink href="/docs/connect-your-agent">
 						Connect your agent ↗
 					</SiteLink>
@@ -267,266 +359,3 @@ export function CustomToolsPage() {
 		</div>
 	)
 }
-const toolCss = {
-	background: 'light-dark(#f5f3ed, var(--color-surface))',
-	color: 'light-dark(#222e2b, var(--color-text))',
-	fontFamily: 'var(--font-family)',
-	lineHeight: '1.6',
-	'& *': { boxSizing: 'border-box' },
-	'& .tool-wrap': {
-		maxWidth: '1200px',
-		margin: 'auto',
-		padding: `calc(${spacing['2xl']} + ${spacing.md}) ${spacing['2xl']} ${spacing['2xl']}`,
-	},
-	'& h1, & h2, & h3, & p': { margin: 0 },
-	'& h1, & h2, & h3': { fontFamily: 'var(--font-display)' },
-	'& h1': {
-		fontSize: '56px',
-		lineHeight: '1.07',
-		maxWidth: '670px',
-		fontWeight: 600,
-	},
-	'& h2': { fontSize: '38px', lineHeight: '1.15', fontWeight: 600 },
-	'& h3': { fontSize: '18px' },
-	'& button, & a': { WebkitTapHighlightColor: 'transparent' },
-	'& a:focus-visible, & button:focus-visible': {
-		outline: '3px solid light-dark(#b54b27, var(--color-field-border))',
-		outlineOffset: '5px',
-	},
-	'& .tool-hero': {
-		display: 'grid',
-		gridTemplateColumns: '1.25fr 1fr',
-		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
-		alignItems: 'center',
-		paddingBottom: `calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})`,
-	},
-	'& .tool-lead': {
-		fontSize: '23px',
-		lineHeight: '1.45',
-		margin: `${spacing.xl} 0 ${spacing.md}`,
-		maxWidth: '470px',
-	},
-	'& .tool-hero p:not(.tool-lead)': { maxWidth: '490px' },
-	'& .tool-actions': {
-		display: 'flex',
-		gap: spacing.lg,
-		flexWrap: 'wrap',
-		alignItems: 'center',
-		marginTop: spacing.xl,
-	},
-	'& .tool-button': {
-		display: 'inline-flex',
-		background: 'light-dark(#244638, var(--color-primary))',
-		color: 'light-dark(#fff, var(--color-on-primary))',
-		textDecoration: 'none',
-		padding: `${spacing.md} ${spacing.lg}`,
-		borderRadius: '5px',
-		fontWeight: 600,
-	},
-	'& .tool-sketch': { paddingTop: spacing.xl },
-	'& .tool-request': {
-		borderLeft: '3px solid light-dark(#bf633f, var(--color-border))',
-		padding: `${spacing.md} ${spacing.lg}`,
-		fontSize: '21px',
-	},
-	'& .tool-connector': {
-		textAlign: 'center',
-		fontSize: '29px',
-		padding: spacing.sm,
-	},
-	'& .tool-package': {
-		background: 'light-dark(#e0e7cc, var(--color-background))',
-		border: '1px solid light-dark(#abbc96, var(--color-border))',
-		padding: spacing.lg,
-		display: 'grid',
-		gap: spacing.md,
-		borderRadius: '5px',
-	},
-	'& .tool-package span': { fontSize: '24px', fontWeight: 600 },
-	'& code': { fontFamily: 'var(--font-mono, monospace)', fontSize: '13px' },
-	'& .tool-callers': { display: 'flex', gap: spacing.sm, flexWrap: 'wrap' },
-	'& .tool-callers span': {
-		padding: `${spacing.sm} ${spacing.md}`,
-		border: '1px solid light-dark(#c8ccc0, var(--color-border))',
-		borderRadius: '4px',
-		fontSize: '13px',
-	},
-	'& .tool-caption': {
-		fontSize: '13px',
-		color: 'light-dark(#58655b, var(--color-text-muted))',
-		marginTop: spacing.md,
-	},
-	'& .tool-workbench': { scrollMarginTop: '40px' },
-	'& .tool-workbench-heading': {
-		display: 'flex',
-		alignItems: 'end',
-		justifyContent: 'space-between',
-		gap: spacing['2xl'],
-		marginBottom: spacing.xl,
-	},
-	'& .tool-workbench-heading p': {
-		maxWidth: '370px',
-		fontSize: '14px',
-		color: 'light-dark(#596258, var(--color-text-muted))',
-	},
-	'& .tool-editor': {
-		background: 'light-dark(#202d2a, var(--color-surface))',
-		color: 'light-dark(#f1f4e9, var(--color-text))',
-		borderRadius: '8px',
-		overflow: 'hidden',
-	},
-	'& .tool-editor-bar': {
-		display: 'flex',
-		justifyContent: 'space-between',
-		gap: spacing.md,
-		padding: `${spacing.md} ${spacing.lg}`,
-		borderBottom: '1px solid light-dark(#46534c, var(--color-border))',
-		fontSize: '13px',
-	},
-	'& .tool-editor-bar span:first-child': {
-		color: 'light-dark(#d3e990, var(--color-text))',
-		fontFamily: 'monospace',
-	},
-	'& .tool-editor-grid': {
-		display: 'grid',
-		gridTemplateColumns: '0.8fr 1.2fr',
-	},
-	'& .tool-input': {
-		padding: spacing.xl,
-		borderRight: '1px solid light-dark(#46534c, var(--color-border))',
-	},
-	'& .tool-options': {
-		display: 'grid',
-		gap: spacing.sm,
-		margin: `${spacing.md} 0 ${spacing.xl}`,
-	},
-	'& .tool-editor button': {
-		font: 'inherit',
-		fontSize: '13px',
-		color: 'light-dark(#eff3e9, var(--color-text))',
-		background: 'transparent',
-		padding: `${spacing.sm} ${spacing.md}`,
-		border: '1px solid light-dark(#718074, var(--color-border))',
-		borderRadius: '4px',
-		cursor: 'pointer',
-		textAlign: 'left',
-	},
-	'& .tool-editor button[aria-pressed="true"]': {
-		background: 'light-dark(#d3e990, var(--color-primary))',
-		color: 'light-dark(#1d3025, var(--color-on-primary))',
-		borderColor: 'light-dark(#d3e990, var(--color-border))',
-	},
-	'& .tool-call-options': {
-		display: 'flex',
-		gap: spacing.sm,
-		marginTop: spacing.md,
-		flexWrap: 'wrap',
-	},
-	'& .tool-call-message': {
-		marginTop: spacing.md,
-		fontSize: '13px',
-		color: 'light-dark(#c3cfc3, var(--color-text))',
-	},
-	'& .tool-output': { padding: spacing.xl, minWidth: 0 },
-	'& .tool-output pre': {
-		margin: `${spacing.lg} 0`,
-		whiteSpace: 'pre-wrap',
-		overflowWrap: 'anywhere',
-		lineHeight: '1.9',
-		color: 'light-dark(#d3e990, var(--color-text))',
-		minHeight: '180px',
-	},
-	'& .tool-output p': {
-		fontSize: '14px',
-		color: 'light-dark(#c3cfc3, var(--color-text))',
-	},
-	'& .tool-contract': {
-		display: 'grid',
-		gridTemplateColumns: '1fr 1fr',
-		gap: `calc(${spacing['2xl']} + ${spacing.xl})`,
-		padding: `calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm}) 0`,
-		borderBottom: '1px solid light-dark(#cbd0c3, var(--color-border))',
-	},
-	'& .tool-contract p': { margin: `${spacing.lg} 0`, maxWidth: '460px' },
-	'& dl': { margin: 0 },
-	'& dl > div': {
-		padding: `${spacing.md} 0`,
-		borderTop: '1px solid light-dark(#cbd0c3, var(--color-border))',
-	},
-	'& dt': { fontWeight: 700, fontSize: '16px' },
-	'& dd': {
-		margin: `${spacing.sm} 0 0`,
-		color: 'light-dark(#4b594f, var(--color-text-muted))',
-		fontSize: '15px',
-	},
-	'& .tool-lifecycle': { padding: `calc(${spacing['2xl']} + ${spacing.md}) 0` },
-	'& .tool-lifecycle ol': {
-		display: 'grid',
-		gridTemplateColumns: 'repeat(3, 1fr)',
-		gap: spacing.xl,
-		padding: 0,
-		listStyle: 'none',
-		margin: `${spacing.xl} 0`,
-	},
-	'& .tool-lifecycle li': {
-		borderTop: '3px solid light-dark(#8b9c73, var(--color-border))',
-		paddingTop: spacing.lg,
-	},
-	'& .tool-lifecycle li p': { marginTop: spacing.md, fontSize: '15px' },
-	'& .tool-runtime': {
-		maxWidth: '760px',
-		fontSize: '14px',
-		color: 'light-dark(#596258, var(--color-text-muted))',
-	},
-	'& .tool-start': {
-		display: 'grid',
-		gridTemplateColumns: '0.8fr 1.2fr',
-		gap: spacing['2xl'],
-		background: 'light-dark(#e0e7cc, var(--color-background))',
-		padding: spacing['2xl'],
-		borderRadius: '6px',
-		scrollMarginTop: '40px',
-	},
-	'& .tool-start p': { margin: `${spacing.lg} 0` },
-	'& .tool-prompt': {
-		borderLeft: '1px solid light-dark(#a5b28f, var(--color-border))',
-		paddingLeft: spacing.xl,
-	},
-	'& .tool-prompt p': { marginTop: 0 },
-	'& .tool-next': {
-		display: 'flex',
-		gap: `${spacing.lg} ${spacing.xl}`,
-		flexWrap: 'wrap',
-		paddingTop: spacing.xl,
-		fontSize: '14px',
-	},
-	'@media (max-width: 800px)': {
-		'& .tool-wrap': { padding: `${spacing['2xl']} ${spacing.lg}` },
-		'& h1': { fontSize: '40px' },
-		'& h2': { fontSize: '30px' },
-		'& .tool-hero, & .tool-contract, & .tool-start': {
-			gridTemplateColumns: '1fr',
-			gap: spacing.xl,
-		},
-		'& .tool-hero': { paddingBottom: spacing['2xl'] },
-		'& .tool-sketch': { maxWidth: '480px', paddingTop: 0 },
-		'& .tool-workbench-heading': { display: 'block' },
-		'& .tool-workbench-heading p': { marginTop: spacing.lg },
-		'& .tool-editor-grid': { gridTemplateColumns: '1fr' },
-		'& .tool-input': {
-			borderRight: 0,
-			borderBottom: '1px solid light-dark(#46534c, var(--color-border))',
-			padding: spacing.lg,
-		},
-		'& .tool-output': { padding: spacing.lg },
-		'& .tool-contract': { padding: `${spacing['2xl']} 0` },
-		'& .tool-lifecycle ol': { gridTemplateColumns: '1fr', gap: spacing.lg },
-		'& .tool-start': { padding: spacing.lg },
-		'& .tool-prompt': {
-			borderLeft: 0,
-			borderTop: '1px solid light-dark(#a5b28f, var(--color-border))',
-			paddingLeft: 0,
-			paddingTop: spacing.lg,
-		},
-	},
-} as const

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import {
 	createContext,
 	useContext,
@@ -6,6 +6,7 @@ import {
 	useRef,
 	useState,
 	type ReactNode,
+	type CSSProperties,
 	type DragEventHandler,
 } from 'react'
 import { createTouchHold } from './touch-hold.ts'
@@ -27,6 +28,7 @@ export function ContextMenuButton({
 	label,
 	children,
 	className,
+	style,
 	disabled,
 	onDragStart,
 	onDragEnd,
@@ -34,6 +36,7 @@ export function ContextMenuButton({
 	label: string
 	children: ReactNode
 	className?: string
+	style?: CSSProperties
 	disabled?: boolean
 	onDragStart?: DragEventHandler<HTMLButtonElement>
 	onDragEnd?: DragEventHandler<HTMLButtonElement>
@@ -45,6 +48,7 @@ export function ContextMenuButton({
 			type="button"
 			disabled={disabled}
 			className={className}
+			style={style}
 			aria-label={label}
 			title={label}
 			aria-haspopup="menu"
@@ -138,16 +142,8 @@ export function ContextMenuSurface({
 		>
 			<div
 				ref={cancelHoldOnDetach}
-				css={{
-					display: 'contents',
-					'& [data-workspace-item], & [data-page-block-id], & input[data-context-menu-input]':
-						{
-							WebkitTouchCallout: 'none',
-						},
-					'& input, & textarea, & select, & [contenteditable="true"]': {
-						WebkitTouchCallout: 'default',
-					},
-				}}
+				data-context-menu-surface
+				{...css({ '--display': 'contents' })}
 				onContextMenu={(event) => {
 					const actions = actionsAt(event.target, true, {
 						x: event.clientX,
@@ -226,7 +222,7 @@ export function ContextMenuSurface({
 						finalFocus={(type) =>
 							type === 'keyboard' ? trigger.current : false
 						}
-						css={{ minWidth: 180 }}
+						{...css({ '--min-width': '180px' })}
 					>
 						{open?.actions.map((action) => (
 							<MenuItem

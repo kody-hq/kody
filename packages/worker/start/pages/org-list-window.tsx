@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useState, type ReactNode } from 'react'
 import { Button } from '../components/button.tsx'
 import { Input } from '../components/input.tsx'
@@ -71,7 +71,7 @@ export function ListWindowMore(props: { window: ListWindow }): ReactNode {
 				type="button"
 				variant="secondary"
 				size="sm"
-				css={{ justifySelf: 'start' }}
+				{...css({ '--justify-self': 'start' })}
 				onClick={() => list.setShowAll(true)}
 			>
 				Show all ({list.matched.length})
@@ -84,7 +84,7 @@ export function ListWindowMore(props: { window: ListWindow }): ReactNode {
 				type="button"
 				variant="ghost"
 				size="sm"
-				css={{ justifySelf: 'start' }}
+				{...css({ '--justify-self': 'start' })}
 				onClick={() => list.setShowAll(false)}
 			>
 				Show fewer

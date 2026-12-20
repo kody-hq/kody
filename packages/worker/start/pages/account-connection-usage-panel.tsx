@@ -1,9 +1,9 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Table } from '../components/table.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import type { ReactNode } from 'react'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	AccountManagementPanel,
 	TimestampValue,
@@ -30,7 +30,7 @@ import {
 } from '#universal/connection-usage-presentation.ts'
 import type { ConnectedMcpAgent } from '#universal/connected-mcp-agents.ts'
 import { descriptionCss } from '#universal/styles/style-primitives.ts'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { typography } from '#universal/styles/tokens.ts'
 type Agents = Array<ConnectedMcpAgent>
 const summaryRowLimit = 6
 export type ConnectionUsageState =
@@ -119,14 +119,14 @@ function UsageTable(props: {
 }) {
 	const { capCountKey } = props
 	return (
-		<div css={tableScrollCss}>
+		<div className={tableScrollClass}>
 			<Table data-testid={props.testId}>
 				<caption>{props.caption}</caption>
 				<thead>
 					<tr>
 						<th scope="col">{props.rowHeader}</th>
 						{connectionUsageWindowKeys.map((key) => (
-							<th key={key} scope="col" css={numericCss}>
+							<th key={key} scope="col" className={numericClass}>
 								{connectionUsageWindowLabels[key]}
 							</th>
 						))}
@@ -136,19 +136,21 @@ function UsageTable(props: {
 					{props.rows.map((row) => (
 						<tr key={row.id} data-connection-usage-row={row.id}>
 							<th scope="row">
-								<span css={rowHeaderCss}>
+								<span className={rowHeaderClass}>
 									{row.href ? (
 										<TextLink href={row.href}>{row.name}</TextLink>
 									) : (
 										<span>{row.name}</span>
 									)}
-									<span css={rowDetailCss}>{rowDetail(row, capCountKey)}</span>
+									<span className={rowDetailClass}>
+										{rowDetail(row, capCountKey)}
+									</span>
 								</span>
 							</th>
 							{connectionUsageWindowKeys.map((key) => (
 								<td
 									key={key}
-									css={numericCss}
+									className={numericClass}
 									data-connection-usage-window={key}
 								>
 									{formatConnectionUsageCount(row.totals[key][capCountKey])}
@@ -170,14 +172,14 @@ function RawCountsTable(props: {
 	totals: ConnectionUsageTotals
 }) {
 	return (
-		<div css={tableScrollCss}>
+		<div className={tableScrollClass}>
 			<Table data-testid="connection-usage-raw-counts">
 				<caption>{props.caption}</caption>
 				<thead>
 					<tr>
 						<th scope="col">Count</th>
 						{connectionUsageWindowKeys.map((key) => (
-							<th key={key} scope="col" css={numericCss}>
+							<th key={key} scope="col" className={numericClass}>
 								{connectionUsageWindowLabels[key]}
 							</th>
 						))}
@@ -186,11 +188,11 @@ function RawCountsTable(props: {
 				<tbody>
 					{connectionUsageCountKeys.map((countKey) => (
 						<tr key={countKey} data-connection-usage-count={countKey}>
-							<th scope="row" css={rawCountHeaderCss}>
+							<th scope="row" {...css(rawCountHeaderCss)}>
 								{capitalize(connectionUsageCountNoun(countKey))}
 							</th>
 							{connectionUsageWindowKeys.map((key) => (
-								<td key={key} css={numericCss}>
+								<td key={key} className={numericClass}>
 									{formatConnectionUsageCount(props.totals[key][countKey])}
 								</td>
 							))}
@@ -209,7 +211,7 @@ function capUnitSentence(usage: AccountConnectionUsageLoaderData) {
 }
 function renderUpdated(usage: AccountConnectionUsageLoaderData) {
 	return (
-		<p css={updatedCss} data-testid="connection-usage-updated">
+		<p {...updatedProps} data-testid="connection-usage-updated">
 			{usage.updatedAt ? (
 				<>
 					Updated <TimestampValue value={usage.updatedAt} />. Usage refreshes
@@ -227,7 +229,7 @@ function renderState(state: ConnectionUsageState, ready: () => ReactNode) {
 			return <LoadingIndicator label="Loading usage…" />
 		case 'error':
 			return (
-				<p role="alert" css={descriptionCss}>
+				<p role="alert" {...css(descriptionCss)}>
 					{state.message}
 				</p>
 			)
@@ -252,7 +254,7 @@ export function ConnectionUsageSummaryPanel(props: {
 			description="Which agents, CLI logins, API tokens, and automations ran code here, so you can see what is using your execute cap."
 			ariaLabel="Usage by connection"
 		>
-			<div data-testid="connection-usage-summary" css={stackCss}>
+			<div data-testid="connection-usage-summary" className={stackClass}>
 				{renderState(state, () => {
 					if (state.kind !== 'ready') return null
 					const rows = usageRows({
@@ -263,7 +265,7 @@ export function ConnectionUsageSummaryPanel(props: {
 					return (
 						<>
 							{rows.length === 0 ? (
-								<p css={descriptionCss}>
+								<p {...css(descriptionCss)}>
 									No usage through these connections in the last 7 days.
 								</p>
 							) : (
@@ -279,7 +281,7 @@ export function ConnectionUsageSummaryPanel(props: {
 						</>
 					)
 				})}
-				<p css={{ margin: 0 }}>
+				<p {...css({ '--margin': 0 })}>
 					<TextLink
 						href={accountConnectionsUsageHref(props.pathname)}
 						data-testid="connection-usage-details-link"
@@ -333,10 +335,10 @@ export function ConnectionUsageDetails(props: {
 				description={`${capUnitSentence(usage)} ${windowsText}.`}
 				ariaLabel="Connection usage"
 			>
-				<div css={stackCss}>
+				<div className={stackClass}>
 					{renderUpdated(usage)}
 					{focus ? (
-						<p css={{ margin: 0 }}>
+						<p {...css({ '--margin': 0 })}>
 							<TextLink
 								href={accountConnectionsUsageHref(props.pathname)}
 								data-testid="connection-usage-show-all"
@@ -346,12 +348,12 @@ export function ConnectionUsageDetails(props: {
 						</p>
 					) : null}
 					{focusMissing ? (
-						<p css={descriptionCss}>
+						<p {...css(descriptionCss)}>
 							No usage for that connection in the last 7 days.
 						</p>
 					) : null}
 					{usage.automations === null ? (
-						<p css={descriptionCss} data-testid="connection-usage-own-only">
+						<p {...css(descriptionCss)} data-testid="connection-usage-own-only">
 							You see usage for your own connections. Owners and billing admins
 							also see automations and teammates.
 						</p>
@@ -363,7 +365,7 @@ export function ConnectionUsageDetails(props: {
 					title="Your connections"
 					ariaLabel="Your connections"
 				>
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						No usage through your connections in the last 7 days.
 					</p>
 				</AccountManagementPanel>
@@ -380,7 +382,7 @@ export function ConnectionUsageDetails(props: {
 						<div
 							data-testid="connection-usage-entry"
 							data-connection-usage-entry={entry.id}
-							css={stackCss}
+							className={stackClass}
 						>
 							<RawCountsTable
 								caption={`${name}: all counts`}
@@ -402,7 +404,9 @@ export function ConnectionUsageDetails(props: {
 					ariaLabel="Automations"
 				>
 					{automations.length === 0 ? (
-						<p css={descriptionCss}>No automation usage in the last 7 days.</p>
+						<p {...css(descriptionCss)}>
+							No automation usage in the last 7 days.
+						</p>
 					) : (
 						<UsageTable
 							caption={`Automation usage, in ${connectionUsageCountNoun(usage.capCountKey)}`}
@@ -423,7 +427,7 @@ export function ConnectionUsageDetails(props: {
 								<div
 									key={automation.id}
 									data-testid="connection-usage-automation-entry"
-									css={stackCss}
+									className={stackClass}
 								>
 									<RawCountsTable
 										caption={`${automation.label}: all counts`}
@@ -446,7 +450,9 @@ export function ConnectionUsageDetails(props: {
 					ariaLabel="Teammates"
 				>
 					{usage.people.length === 0 ? (
-						<p css={descriptionCss}>No teammate usage in the last 7 days.</p>
+						<p {...css(descriptionCss)}>
+							No teammate usage in the last 7 days.
+						</p>
 					) : (
 						<UsageTable
 							caption={`Teammate usage, in ${connectionUsageCountNoun(usage.capCountKey)}`}
@@ -467,7 +473,7 @@ export function ConnectionUsageDetails(props: {
 			{usage.unattributed &&
 			!focus &&
 			connectionUsageHasActivity(usage.unattributed) ? (
-				<p css={descriptionCss} data-testid="connection-usage-unattributed">
+				<p {...css(descriptionCss)} data-testid="connection-usage-unattributed">
 					{`${unattributedQuantity(usage.unattributed, usage.capCountKey)} in the last 7 days were recorded before connection tracking started and are not tied to a connection.`}
 				</p>
 			) : null}
@@ -521,38 +527,37 @@ function connectionUsageAutomationDetail(
 		.map((caller) => caller.label)
 	return packages.length > 0 ? `Runs ${packages.join(', ')}` : 'Automation'
 }
-const updatedCss: CSSObject = {
-	...descriptionCss,
-	fontSize: typography.fontSize.sm,
+const updatedProps = css(descriptionCss, {
+	'--font-size': typography.fontSize.sm,
+})
+const [stackClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_md)',
+	'--min-width': '0',
+})()
+const [tableScrollClass] = css.compose({
+	'--display': 'block',
+	'--min-width': '0',
+	'--max-width': '100%',
+	'--overflow-x': 'auto',
+})()
+const [numericClass] = css.compose({
+	'--text-align': 'end',
+	'--font-variant-numeric': 'tabular-nums',
+	'--white-space': 'nowrap',
+})()
+const [rowHeaderClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--font-weight': 'var(--weight_medium)',
+	'--min-width': '10rem',
+})()
+const rawCountHeaderCss: TokenamiProperties = {
+	'--font-weight': typography.fontWeight.medium,
+	'--white-space': 'nowrap',
 }
-const stackCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
-	minWidth: 0,
-}
-const tableScrollCss: CSSObject = {
-	display: 'block',
-	minWidth: 0,
-	maxWidth: '100%',
-	overflowX: 'auto' as const,
-}
-const numericCss: CSSObject = {
-	textAlign: 'end' as const,
-	fontVariantNumeric: 'tabular-nums' as const,
-	whiteSpace: 'nowrap' as const,
-}
-const rowHeaderCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	fontWeight: typography.fontWeight.medium,
-	minWidth: '10rem',
-}
-const rawCountHeaderCss: CSSObject = {
-	fontWeight: typography.fontWeight.medium,
-	whiteSpace: 'nowrap' as const,
-}
-const rowDetailCss: CSSObject = {
-	color: colors.textMuted,
-	fontWeight: typography.fontWeight.normal,
-	fontSize: typography.fontSize.xs,
-}
+const [rowDetailClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+	'--font-weight': 'var(--weight_normal)',
+	'--font-size': 'var(--size_xs)',
+})()

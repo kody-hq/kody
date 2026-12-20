@@ -1,13 +1,12 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import {
 	landingArtAttrs,
 	publicAsset,
 	publicAssetSrcSet,
 } from '../public-assets.ts'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	colors,
-	mq,
 	radius,
 	spacing,
 	typography,
@@ -29,33 +28,33 @@ const kodyImages = {
 	},
 } as const
 
-const chipCss: CSSObject = {
-	padding: `${spacing.xs} ${spacing.sm}`,
-	borderRadius: radius.full,
-	border: `1px solid ${colors.border}`,
-	fontSize: typography.fontSize.sm,
-	whiteSpace: 'nowrap' as const,
+const chipCss: TokenamiProperties = {
+	'--padding': `${spacing.xs} ${spacing.sm}`,
+	'--border-radius': radius.full,
+	'--border': `1px solid ${colors.border}`,
+	'--font-size': typography.fontSize.sm,
+	'--white-space': 'nowrap',
 }
 
-const diagramRowCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	flexWrap: 'wrap' as const,
-	margin: 0,
-}
+const [diagramRowClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_xs)',
+	'--flex-wrap': 'wrap',
+	'--margin': 0,
+})()
 
-const diagramLabelCss: CSSObject = {
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.medium,
-	color: colors.textMuted,
-	minWidth: '6.5rem',
-}
+const [diagramLabelClass] = css.compose({
+	'--font-size': 'var(--size_sm)',
+	'--font-weight': 'var(--weight_medium)',
+	'--color': 'var(--color_text-muted)',
+	'--min-width': '6.5rem',
+})()
 
-const diagramArrowCss: CSSObject = {
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
+const [diagramArrowClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
 
 function renderDiagramChip(
 	label: string,
@@ -63,24 +62,24 @@ function renderDiagramChip(
 ) {
 	return (
 		<span
-			css={{
-				...chipCss,
-				...(tone === 'their'
+			{...css(
+				chipCss,
+				tone === 'their'
 					? {
-							textDecoration: 'line-through',
-							color: colors.textMuted,
-							borderStyle: 'dashed',
+							'--text-decoration': 'line-through',
+							'--color': colors.textMuted,
+							'--border-style': 'dashed',
 						}
-					: {}),
-				...(tone === 'yours'
+					: {},
+				tone === 'yours'
 					? {
-							borderColor: colors.primary,
-							backgroundColor: colors.primarySoftest,
-							color: colors.primaryText,
-							fontWeight: typography.fontWeight.medium,
+							'--border-color': colors.primary,
+							'--background-color': colors.primarySoftest,
+							'--color': colors.primaryText,
+							'--font-weight': typography.fontWeight.medium,
 						}
-					: {}),
-			}}
+					: {},
+			)}
 		>
 			{label}
 		</span>
@@ -97,18 +96,16 @@ export function renderByokExplainer(options?: {
 	const image = kodyImages[options?.image ?? 'keys']
 
 	return (
-		<section aria-label="Bring your own keys" css={cardCss}>
+		<section aria-label="Bring your own keys" {...css(cardCss)}>
 			<div
-				css={{
-					display: 'grid',
-					gridTemplateColumns: 'minmax(8rem, 11rem) minmax(0, 1fr)',
-					gap: spacing.lg,
-					alignItems: 'start',
-					[mq.mobile]: {
-						gridTemplateColumns: '1fr',
-						justifyItems: 'center',
-					},
-				}}
+				{...css({
+					'--display': 'grid',
+					'--grid-template-columns': 'minmax(8rem, 11rem) minmax(0, 1fr)',
+					'--gap': spacing.lg,
+					'--align-items': 'start',
+					'--mobile_grid-template-columns': '1fr',
+					'--mobile_justify-items': 'center',
+				})}
 			>
 				<img
 					src={publicAsset(image.src)}
@@ -121,57 +118,57 @@ export function renderByokExplainer(options?: {
 					alt={image.alt}
 					width={640}
 					height={640}
-					css={{
-						width: '100%',
-						maxWidth: '11rem',
-						height: 'auto',
-						borderRadius: radius.lg,
-						border: `1px solid ${colors.border}`,
-					}}
+					{...css({
+						'--width': '100%',
+						'--max-width': '11rem',
+						'--height': 'auto',
+						'--border-radius': radius.lg,
+						'--border': `1px solid ${colors.border}`,
+					})}
 				/>
-				<div css={{ display: 'grid', gap: spacing.md }}>
-					<div css={{ display: 'grid', gap: spacing.xs }}>
-						<h2 css={cardTitleCss}>Bring your own keys</h2>
-						<p css={descriptionCss}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
+					<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+						<h2 {...css(cardTitleCss)}>Bring your own keys</h2>
+						<p {...css(descriptionCss)}>
 							You create the connection yourself, and your agent walks you
 							through it, so it is completely yours: your app, your scopes, no
 							middleman.
 						</p>
 					</div>
-					<div css={{ display: 'grid', gap: spacing.xs }}>
-						<p css={diagramRowCss}>
-							<span css={diagramLabelCss}>Typical apps</span>
+					<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+						<p className={diagramRowClass}>
+							<span className={diagramLabelClass}>Typical apps</span>
 							{renderDiagramChip('You')}
-							<span aria-hidden="true" css={diagramArrowCss}>
+							<span aria-hidden="true" className={diagramArrowClass}>
 								→
 							</span>
 							{renderDiagramChip('Their shared app', 'their')}
-							<span aria-hidden="true" css={diagramArrowCss}>
+							<span aria-hidden="true" className={diagramArrowClass}>
 								→
 							</span>
 							{renderDiagramChip('GitHub')}
 						</p>
-						<p css={diagramRowCss}>
-							<span css={diagramLabelCss}>Kody (BYO)</span>
+						<p className={diagramRowClass}>
+							<span className={diagramLabelClass}>Kody (BYO)</span>
 							{renderDiagramChip('You')}
-							<span aria-hidden="true" css={diagramArrowCss}>
+							<span aria-hidden="true" className={diagramArrowClass}>
 								→
 							</span>
 							{renderDiagramChip('Your own app', 'yours')}
-							<span aria-hidden="true" css={diagramArrowCss}>
+							<span aria-hidden="true" className={diagramArrowClass}>
 								→
 							</span>
 							{renderDiagramChip('GitHub')}
 						</p>
 					</div>
 					<ul
-						css={{
-							margin: 0,
-							paddingLeft: spacing.lg,
-							display: 'grid',
-							gap: spacing.xs,
-							color: colors.text,
-						}}
+						{...css({
+							'--margin': 0,
+							'--padding-left': spacing.lg,
+							'--display': 'grid',
+							'--gap': spacing.xs,
+							'--color': colors.text,
+						})}
 					>
 						<li>
 							<strong>Your keys, your scopes.</strong> You decide exactly what
@@ -186,7 +183,7 @@ export function renderByokExplainer(options?: {
 							learn to use it.
 						</li>
 					</ul>
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						Bring-your-own takes a few minutes of setup; your agent does the
 						tedious parts.
 					</p>

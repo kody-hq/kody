@@ -1,31 +1,13 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { css } from '@tokenami/css'
 import type { ComponentProps } from 'react'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 
-const tableCss = {
-	width: '100%',
-	borderCollapse: 'collapse',
-	fontSize: typography.fontSize.sm,
-	color: colors.text,
-	// Zero specificity so a cell's own css always wins over these defaults.
-	':where(&) :where(th, td)': {
-		textAlign: 'start',
-		verticalAlign: 'top',
-		padding: `${spacing.xs} ${spacing.sm}`,
-		borderBottom: `1px solid ${colors.border}`,
-	},
-	':where(&) :where(thead th)': {
-		color: colors.textMuted,
-		fontWeight: typography.fontWeight.semibold,
-	},
-	':where(&) :where(caption)': {
-		captionSide: 'top',
-		textAlign: 'start',
-		color: colors.textMuted,
-		paddingBottom: spacing.xs,
-	},
-} satisfies CSSObject
+// Cell and caption defaults live in the global layer so a cell's own styles win.
+const tableCss = css.compose({
+	'--width': '100%',
+	'--border-collapse': 'collapse',
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text)',
+})
 
 export type TableProps = ComponentProps<'table'>
 
@@ -35,6 +17,9 @@ export type TableProps = ComponentProps<'table'>
  * with a `caption`, `aria-label`, or `aria-labelledby`.
  */
 export function Table(props: TableProps) {
-	// oxlint-disable-next-line kody-custom/no-raw-table -- this is the shared Table.
-	return <table {...props} css={tableCss} />
+	const [className, style] = tableCss(props)
+	return (
+		// oxlint-disable-next-line kody-custom/no-raw-table -- this is the shared Table.
+		<table {...props} data-kody-table="" className={className} style={style} />
+	)
 }

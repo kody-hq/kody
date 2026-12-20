@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useResourceLifetime } from '../lib/primitives.ts'
 import { Button } from '../components/button.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -205,15 +205,15 @@ export function WorkspacePageFind({
 	return (
 		<section
 			aria-label="Find in page"
-			css={{
-				position: 'sticky',
-				top: 0,
-				zIndex: 2,
-				containerType: 'inline-size',
-				marginBlockEnd: spacing.md,
-				paddingBlock: spacing.xs,
-				background: colors.surface,
-			}}
+			{...css({
+				'--position': 'sticky',
+				'--top': '0',
+				'--z-index': 2,
+				'--container-type': 'inline-size',
+				'--margin-block-end': spacing.md,
+				'--padding-block': spacing.xs,
+				'--background': colors.surface,
+			})}
 			onKeyDownCapture={(event) => {
 				if (event.nativeEvent.isComposing) return
 				if (event.key === 'Escape') onClose()
@@ -233,27 +233,25 @@ export function WorkspacePageFind({
 			}}
 		>
 			<div
-				css={{
-					display: 'grid',
-					gridTemplateColumns: 'auto minmax(0,1fr) auto auto',
-					gridTemplateAreas:
+				{...css({
+					'--display': 'grid',
+					'--grid-template-columns': 'auto minmax(0,1fr) auto auto',
+					'--grid-template-areas':
 						'"toggle find tools close"' +
 						(expanded ? ' " . replace actions actions"' : ''),
-					alignItems: 'center',
-					gap: spacing.xs,
-					rowGap: spacing.sm,
-					maxWidth: '38rem',
-					padding: spacing.sm,
-					border: `1px solid ${colors.border}`,
-					borderRadius: radius.lg,
-					background: colors.surface,
-					boxShadow: shadows.sm,
-					'@container (max-width: 29rem)': {
-						gridTemplateAreas:
-							'"toggle find find close" "tools tools tools tools"' +
-							(expanded ? ' "replace replace actions actions"' : ''),
-					},
-				}}
+					'--align-items': 'center',
+					'--gap': spacing.xs,
+					'--row-gap': spacing.sm,
+					'--max-width': '38rem',
+					'--padding': spacing.sm,
+					'--border': `1px solid ${colors.border}`,
+					'--border-radius': radius.lg,
+					'--background': colors.surface,
+					'--box-shadow': shadows.sm,
+					'--container-29rem_grid-template-areas':
+						'"toggle find find close" "tools tools tools tools"' +
+						(expanded ? ' "replace replace actions actions"' : ''),
+				})}
 			>
 				{editable && (
 					<IconButton
@@ -266,7 +264,11 @@ export function WorkspacePageFind({
 				)}
 				<InputGroup
 					size="sm"
-					css={{ gridArea: 'find', height: 32, alignItems: 'stretch' }}
+					{...css({
+						'--grid-area': 'find',
+						'--height': '32px',
+						'--align-items': 'stretch',
+					})}
 				>
 					<Input
 						ref={input}
@@ -274,11 +276,11 @@ export function WorkspacePageFind({
 						aria-label="Find text"
 						placeholder="Find in page"
 						value={result.query}
-						css={{
-							minWidth: 0,
-							paddingBlock: 0,
-							'&::-webkit-search-cancel-button': { display: 'none' },
-						}}
+						{...css({
+							'--min-width': '0',
+							'--padding-block': 0,
+							'--{&::-webkit-search-cancel-button}_display': 'none',
+						})}
 						onChange={(event) =>
 							changeSearch({ query: event.target.value, index: 0 })
 						}
@@ -294,13 +296,15 @@ export function WorkspacePageFind({
 							size="xs"
 							type="button"
 							aria-label="Clear search"
-							style={{ outlineOffset: '-3px' }}
-							css={{
-								color: colors.textMuted,
-								marginInlineEnd: 1,
-								alignSelf: 'center',
-								'&&': { minHeight: 28 },
-							}}
+							{...css(
+								{
+									'--color': colors.textMuted,
+									'--margin-inline-end': '1px',
+									'--align-self': 'center',
+									'--{&&}_min-height': '28px',
+								},
+								{ '--outline-offset': '-3px' },
+							)}
 							onClick={() => {
 								changeSearch({ query: '', index: 0 })
 								input.current?.focus()
@@ -311,16 +315,14 @@ export function WorkspacePageFind({
 					)}
 				</InputGroup>
 				<div
-					css={{
-						gridArea: 'tools',
-						display: 'flex',
-						alignItems: 'center',
-						'@container (max-width: 29rem)': {
-							justifyContent: 'space-between',
-						},
-					}}
+					{...css({
+						'--grid-area': 'tools',
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--container-29rem_justify-content': 'space-between',
+					})}
 				>
-					<div css={{ display: 'flex' }}>
+					<div {...css({ '--display': 'flex' })}>
 						<IconButton
 							label="Match case"
 							hint="Alt+C"
@@ -337,14 +339,14 @@ export function WorkspacePageFind({
 						>
 							<span
 								aria-hidden="true"
-								css={{
-									paddingInline: 2,
-									lineHeight: 1,
-									borderBottom: '1.5px solid currentColor',
-									borderInline: '1.5px solid currentColor',
-									borderEndStartRadius: 2,
-									borderEndEndRadius: 2,
-								}}
+								{...css({
+									'--padding-inline': '2px',
+									'--line-height': 1,
+									'--border-bottom': '1.5px solid currentColor',
+									'--border-inline': '1.5px solid currentColor',
+									'--border-end-start-radius': '2px',
+									'--border-end-end-radius': '2px',
+								})}
 							>
 								ab
 							</span>
@@ -352,19 +354,20 @@ export function WorkspacePageFind({
 					</div>
 					<span
 						role="status"
-						css={{
-							minWidth: '5rem',
-							paddingInline: spacing.xs,
-							textAlign: 'center',
-							fontSize: typography.fontSize.xs,
-							fontVariantNumeric: 'tabular-nums',
-							whiteSpace: 'nowrap',
-							color: result.query && !active ? colors.danger : colors.textMuted,
-						}}
+						{...css({
+							'--min-width': '5rem',
+							'--padding-inline': spacing.xs,
+							'--text-align': 'center',
+							'--font-size': typography.fontSize.xs,
+							'--font-variant-numeric': 'tabular-nums',
+							'--white-space': 'nowrap',
+							'--color':
+								result.query && !active ? colors.danger : colors.textMuted,
+						})}
 					>
 						{status}
 					</span>
-					<div css={{ display: 'flex' }}>
+					<div {...css({ '--display': 'flex' })}>
 						<IconButton
 							label="Previous match"
 							hint="Shift+Enter"
@@ -383,7 +386,7 @@ export function WorkspacePageFind({
 						</IconButton>
 					</div>
 				</div>
-				<div css={{ gridArea: 'close', display: 'flex' }}>
+				<div {...css({ '--grid-area': 'close', '--display': 'flex' })}>
 					<IconButton label="Close find" hint="Escape" onClick={onClose}>
 						{renderIcon('close')}
 					</IconButton>
@@ -396,25 +399,23 @@ export function WorkspacePageFind({
 							aria-label="Replace with"
 							placeholder="Replace with"
 							value={replacement}
-							css={{
-								gridArea: 'replace',
-								height: 32,
-								minWidth: 0,
-								paddingBlock: 0,
-							}}
+							{...css({
+								'--grid-area': 'replace',
+								'--height': '32px',
+								'--min-width': '0',
+								'--padding-block': 0,
+							})}
 							onChange={(event) => setReplacement(event.target.value)}
 						/>
 						<div
-							css={{
-								gridArea: 'actions',
-								display: 'flex',
-								gap: spacing.xs,
-								'& button': { minHeight: 30 },
-								'@container (max-width:29rem)': {
-									gap: 0,
-									'& button': { paddingInline: spacing.xs },
-								},
-							}}
+							{...css({
+								'--grid-area': 'actions',
+								'--display': 'flex',
+								'--gap': spacing.xs,
+								'--{&_button}_min-height': '30px',
+								'--container-29rem_gap': 0,
+								'--container-29rem_{&_button}_padding-inline': spacing.xs,
+							})}
 						>
 							<Button
 								variant="ghost"
@@ -442,6 +443,20 @@ export function WorkspacePageFind({
 	)
 }
 
+const iconButton = css.compose({
+	'--{&&}_min-height': '30px',
+	'--{&&}_min-width': '30px',
+	'--width': '30px',
+	'--height': '30px',
+	'--color': 'var(--color_text-muted)',
+	'--font-family': 'var(--font_body)',
+	'--font-size': 'var(--size_sm)',
+	'--{&[aria-pressed=true],&[aria-pressed=true]:hover}_background':
+		'var(--color_primary-soft)',
+	'--{&[aria-pressed=true],&[aria-pressed=true]:hover}_color':
+		'var(--color_primary-text)',
+})
+
 function IconButton({
 	label,
 	hint,
@@ -451,6 +466,7 @@ function IconButton({
 	label: string
 	hint?: string
 }) {
+	const [className, style] = iconButton(props)
 	return (
 		<ControlTooltip
 			trigger={
@@ -460,19 +476,9 @@ function IconButton({
 					iconOnly
 					type="button"
 					aria-label={label}
-					css={{
-						'&&': { minHeight: 30, minWidth: 30 },
-						width: 30,
-						height: 30,
-						color: colors.textMuted,
-						fontFamily: typography.fontFamilyBody,
-						fontSize: typography.fontSize.sm,
-						'&[aria-pressed=true], &[aria-pressed=true]:hover': {
-							background: colors.primarySoft,
-							color: colors.primaryText,
-						},
-					}}
 					{...props}
+					className={className}
+					style={style}
 				>
 					{children}
 				</Button>

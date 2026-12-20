@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from './button.tsx'
 import { publicAsset } from '../public-assets.ts'
 import { ErrorAgentPromptButton } from './error-agent-prompt-button.tsx'
@@ -31,17 +31,20 @@ export function InternalErrorPage() {
 		'/'
 
 	return (
-		<section data-testid="internal-error-page" css={illustratedErrorPageCss}>
+		<section
+			data-testid="internal-error-page"
+			{...css(illustratedErrorPageCss)}
+		>
 			<img
 				src={publicAsset(internalErrorPageImageSrc)}
 				alt={internalErrorPageImageAlt}
 				width={1024}
 				height={1536}
-				css={illustratedErrorTallImageCss}
+				{...css(illustratedErrorTallImageCss)}
 			/>
-			<h1 css={illustratedErrorHeadingCss}>{internalErrorPageHeading}</h1>
-			<p css={illustratedErrorCopyCss}>{internalErrorPageCopy}</p>
-			<nav aria-label="What to try next" css={illustratedErrorActionsCss}>
+			<h1 {...css(illustratedErrorHeadingCss)}>{internalErrorPageHeading}</h1>
+			<p {...css(illustratedErrorCopyCss)}>{internalErrorPageCopy}</p>
+			<nav aria-label="What to try next" {...css(illustratedErrorActionsCss)}>
 				<Button href={retryHref} variant="primary" size="lg" reloadDocument>
 					Try again
 				</Button>

@@ -1,9 +1,7 @@
-/** @jsxImportSource react */
 import { StrictMode, startTransition } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { hydrateStart } from '@tanstack/react-start/client'
 import { RouterProvider, type AnyRouter } from '@tanstack/react-router'
-import { documentHydrationDiagnostics } from './document-hydration-diagnostics.ts'
 import { documentMetaDiagnostics } from './document-meta-diagnostics.ts'
 import { armNavigationLoads } from '#client/navigation-load.ts'
 import {
@@ -121,12 +119,6 @@ hydrateStart()
 								document,
 								router.state.matches[0]?.loaderData,
 							),
-						}
-					} else {
-						// Structural mismatch (reconcile leftover / adoptHostDom).
-						enriched = {
-							...context,
-							documentHydration: documentHydrationDiagnostics(document),
 						}
 					}
 				} catch {

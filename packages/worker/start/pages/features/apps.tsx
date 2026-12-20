@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { Button } from '../../components/button.tsx'
 import { publicAsset } from '../../public-assets.ts'
 import { useCallback, useRef, useState } from 'react'

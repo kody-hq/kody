@@ -1,11 +1,11 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { customerCpuDescription } from '#universal/credits.ts'
 import { TextLink } from '../components/text-link.tsx'
 import {
 	surfaceCardCss,
 	nestedSurfaceDarkCss,
 } from '#universal/styles/surface.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { chartColor, formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import { AccountManagementPanel } from './account-management-components.tsx'
 import {
@@ -14,13 +14,7 @@ import {
 	type CreditsAlarm,
 	type IncludedComputeMeter,
 } from '#universal/usage-presentation.ts'
-import {
-	colors,
-	mq,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	descriptionCss,
 	getAccentCalloutCss,
@@ -50,22 +44,24 @@ export function renderCreditsAlarm(
 		<div
 			role={alarm.tone === 'warn' ? 'alert' : 'status'}
 			data-credits-alarm={alarm.kind}
-			css={getAccentCalloutCss({
-				accentColor: alarm.tone === 'warn' ? chartColor.amber : undefined,
-			})}
+			{...css(
+				getAccentCalloutCss({
+					accentColor: alarm.tone === 'warn' ? chartColor.amber : undefined,
+				}),
+			)}
 		>
 			<p
-				css={{
-					margin: 0,
-					fontWeight: typography.fontWeight.semibold,
-					color: colors.text,
-				}}
+				{...css({
+					'--margin': 0,
+					'--font-weight': typography.fontWeight.semibold,
+					'--color': colors.text,
+				})}
 			>
 				{alarm.title}
 			</p>
-			<p css={descriptionCss}>{alarm.body}</p>
+			<p {...css(descriptionCss)}>{alarm.body}</p>
 			{options.showAction ? (
-				<p css={{ margin: 0 }}>
+				<p {...css({ '--margin': 0 })}>
 					<TextLink href={alarm.action.href}>{alarm.action.label}</TextLink>
 				</p>
 			) : null}
@@ -82,20 +78,22 @@ export function renderActivityPanel(
 			title="Activity this month"
 			description={`Code executions and runs in ${formatActivityMonth(activity.month)} (UTC). Updated hourly.`}
 		>
-			<dl data-account-activity css={activityGridCss}>
+			<dl data-account-activity {...css(activityGridCss)}>
 				{activity.metrics.map((item) => (
 					<div
 						key={item.metric}
 						data-account-activity-metric={item.metric}
-						css={activityTileCss}
+						{...activityTileProps}
 					>
-						<dt css={activityLabelCss}>{item.label}</dt>
-						<dd css={activityValueCss}>{formatIntegerNumber(item.count)}</dd>
+						<dt {...css(activityLabelCss)}>{item.label}</dt>
+						<dd className={activityValueClass}>
+							{formatIntegerNumber(item.count)}
+						</dd>
 					</div>
 				))}
 			</dl>
-			{options.note ? <p css={descriptionCss}>{options.note}</p> : null}
-			<p css={nudgeCss}>{warmWorkNudge}</p>
+			{options.note ? <p {...css(descriptionCss)}>{options.note}</p> : null}
+			<p {...css(nudgeCss)}>{warmWorkNudge}</p>
 		</AccountManagementPanel>
 	)
 }
@@ -111,36 +109,36 @@ export function renderIncludedComputePanel(input: {
 			title={informational ? 'Behind the scenes' : 'Monthly includes'}
 			description={input.summary}
 		>
-			<ul data-included-compute css={meterListCss}>
+			<ul data-included-compute {...css(meterListCss)}>
 				{input.meters.map((meter) => (
 					<li
 						key={meter.resource}
 						data-included-compute-meter={meter.resource}
 						data-included-compute-tone={meter.tone}
-						css={meterRowCss}
+						{...css(meterRowCss)}
 					>
-						<div css={meterHeadCss}>
+						<div className={meterHeadClass}>
 							<span
-								css={{
-									fontWeight: typography.fontWeight.semibold,
-									color: colors.text,
-								}}
+								{...css({
+									'--font-weight': typography.fontWeight.semibold,
+									'--color': colors.text,
+								})}
 							>
 								{meter.label}
 							</span>
 							<span
 								data-included-compute-status
-								css={{
-									fontSize: typography.fontSize.sm,
-									color:
+								{...css({
+									'--font-size': typography.fontSize.sm,
+									'--color':
 										meter.tone === 'attention'
 											? colors.warningText
 											: colors.textMuted,
-									fontWeight:
+									'--font-weight':
 										meter.tone === 'attention'
 											? typography.fontWeight.semibold
 											: typography.fontWeight.normal,
-								}}
+								})}
 							>
 								{meter.status}
 							</span>
@@ -149,28 +147,28 @@ export function renderIncludedComputePanel(input: {
 							<div
 								role="img"
 								aria-label={`${meter.label}: ${meter.status}`}
-								css={meterTrackCss}
+								className={meterTrackClass}
 							>
 								<div
 									data-included-compute-bar={meter.barPercent}
-									css={{
-										height: '100%',
-										width: `${meter.barPercent}%`,
-										background:
+									{...css({
+										'--height': '100%',
+										'--width': `${meter.barPercent}%`,
+										'--background':
 											meter.tone === 'attention'
 												? chartColor.amber
 												: chartColor.blue,
-									}}
+									})}
 								/>
 							</div>
 						)}
-						<p css={meterCountsCss}>
+						<p className={meterCountsClass}>
 							{meter.informational
 								? `${formatIntegerNumber(meter.current)} ${meter.unitLabel} this month`
 								: `${formatIntegerNumber(meter.current)} of ${formatIntegerNumber(meter.include)} ${meter.unitLabel} included`}
 						</p>
 						{meter.resource === 'customer_code_cpu_ms' ? (
-							<p css={meterCountsCss}>{customerCpuDescription}</p>
+							<p className={meterCountsClass}>{customerCpuDescription}</p>
 						) : null}
 					</li>
 				))}
@@ -179,78 +177,76 @@ export function renderIncludedComputePanel(input: {
 	)
 }
 
-const activityGridCss: CSSObject = {
-	margin: 0,
-	display: 'grid',
-	gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-	gap: spacing.md,
-	[mq.mobile]: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' },
+const activityGridCss: TokenamiProperties = {
+	'--margin': 0,
+	'--display': 'grid',
+	'--grid-template-columns': 'repeat(4, minmax(0, 1fr))',
+	'--gap': spacing.md,
+	'--mobile_grid-template-columns': 'repeat(2, minmax(0, 1fr))',
 }
 
-const activityTileCss: CSSObject = {
-	...surfaceCardCss,
-	'@media (prefers-color-scheme: dark)': {
-		...nestedSurfaceDarkCss,
-		boxShadow: 'none',
-	},
-	display: 'grid',
-	gap: spacing.xs,
-	padding: `${spacing.sm} ${spacing.md}`,
-	minWidth: 0,
+const activityTileProps = css(surfaceCardCss, {
+	'--dark_background': nestedSurfaceDarkCss['--background'],
+	'--dark_border-color': nestedSurfaceDarkCss['--border-color'],
+	'--dark_box-shadow': 'none',
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--padding': `${spacing.sm} ${spacing.md}`,
+	'--min-width': '0',
+})
+
+const activityLabelCss: TokenamiProperties = {
+	'--font-size': typography.fontSize.sm,
+	'--color': colors.textMuted,
 }
 
-const activityLabelCss: CSSObject = {
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
+const [activityValueClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'clamp(1.5rem, 3vw, 2rem)',
+	'--font-weight': 760,
+	'--letter-spacing': '-0.02em',
+	'--font-variant-numeric': 'tabular-nums',
+	'--color': 'var(--color_text)',
+})()
+
+const nudgeCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-size': typography.fontSize.sm,
+	'--color': colors.textMuted,
+	'--text-wrap': 'pretty',
 }
 
-const activityValueCss: CSSObject = {
-	margin: 0,
-	fontSize: 'clamp(1.5rem, 3vw, 2rem)',
-	fontWeight: 760,
-	letterSpacing: '-0.02em',
-	fontVariantNumeric: 'tabular-nums' as const,
-	color: colors.text,
+const meterListCss: TokenamiProperties = {
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+	'--display': 'grid',
+	'--gap': spacing.md,
 }
 
-const nudgeCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-	textWrap: 'pretty' as const,
+const meterRowCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.sm,
 }
 
-const meterListCss: CSSObject = {
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-	display: 'grid',
-	gap: spacing.md,
-}
+const [meterHeadClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--justify-content': 'space-between',
+	'--align-items': 'baseline',
+	'--gap': 'var(--space_sm)',
+})()
 
-const meterRowCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.sm,
-}
+const [meterTrackClass] = css.compose({
+	'--height': '8px',
+	'--border-radius': 'var(--radius_md)',
+	'--background': 'var(--color_border)',
+	'--overflow': 'hidden',
+})()
 
-const meterHeadCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	justifyContent: 'space-between',
-	alignItems: 'baseline',
-	gap: spacing.sm,
-}
-
-const meterTrackCss: CSSObject = {
-	height: '8px',
-	borderRadius: radius.md,
-	background: colors.border,
-	overflow: 'hidden',
-}
-
-const meterCountsCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-	fontVariantNumeric: 'tabular-nums' as const,
-}
+const [meterCountsClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text-muted)',
+	'--font-variant-numeric': 'tabular-nums',
+})()

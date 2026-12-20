@@ -1,8 +1,8 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
-import { css } from '@emotion/react'
+
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import {
@@ -84,18 +84,18 @@ function renderBalance(wallet: NonNullable<OrgCreditsLoaderData['wallet']>) {
 		>
 			<p
 				data-org-credits-balance
-				css={css({
-					margin: 0,
-					fontSize: 'clamp(2rem, 4vw, 2.6rem)',
-					fontWeight: 760,
-					letterSpacing: '-0.02em',
-					fontVariantNumeric: 'tabular-nums',
-					color: wallet.balanceMicroUsd < 0 ? colors.error : colors.text,
+				{...css({
+					'--margin': 0,
+					'--font-size': 'clamp(2rem, 4vw, 2.6rem)',
+					'--font-weight': 760,
+					'--letter-spacing': '-0.02em',
+					'--font-variant-numeric': 'tabular-nums',
+					'--color': wallet.balanceMicroUsd < 0 ? colors.error : colors.text,
 				})}
 			>
 				{formatLedgerMicroUsd(wallet.balanceMicroUsd)}
 			</p>
-			<p css={css(descriptionCss)}>
+			<p {...css(descriptionCss)}>
 				Auto-refill is {wallet.autoRefillEnabled ? 'on' : 'off'}.{' '}
 				<TextLink href={wallet.manageHref}>
 					Add credits or change auto-refill
@@ -126,10 +126,10 @@ function renderLedgerTable(entries: Array<OrgCreditsLedgerEntry>) {
 							{entry.description}
 							{entry.detail ? (
 								<span
-									css={css({
-										display: 'block',
-										color: colors.textMuted,
-										fontSize: '0.85em',
+									{...css({
+										'--display': 'block',
+										'--color': colors.textMuted,
+										'--font-size': '0.85em',
 									})}
 								>
 									{entry.detail}
@@ -141,8 +141,8 @@ function renderLedgerTable(entries: Array<OrgCreditsLedgerEntry>) {
 					date: formatTimestamp(entry.createdAt),
 					amount: (
 						<span
-							css={css({
-								color:
+							{...css({
+								'--color':
 									entry.amountMicroUsd > 0 ? colors.primaryText : colors.text,
 							})}
 						>
@@ -200,7 +200,7 @@ export function OrgCreditsPage({
 			{payload.wallet ? renderBalance(payload.wallet) : null}
 			{renderBudgets(payload)}
 			{payload.access === 'member' ? (
-				<p css={descriptionCss} data-org-credits-member-note>
+				<p {...css(descriptionCss)} data-org-credits-member-note>
 					Owners and billing admins see the balance and ledger.
 				</p>
 			) : null}
@@ -210,7 +210,7 @@ export function OrgCreditsPage({
 					description="Every change to the balance, newest first: purchases, auto-refills, grants, and usage charges."
 				>
 					{entries.length === 0 ? (
-						<p css={descriptionCss}>No credit activity yet.</p>
+						<p {...css(descriptionCss)}>No credit activity yet.</p>
 					) : (
 						renderLedgerTable(entries)
 					)}
@@ -220,12 +220,12 @@ export function OrgCreditsPage({
 						</AccountManagementMessage>
 					) : null}
 					<div
-						css={{
-							display: 'flex',
-							flexWrap: 'wrap',
-							gap: spacing.md,
-							alignItems: 'center',
-						}}
+						{...css({
+							'--display': 'flex',
+							'--flex-wrap': 'wrap',
+							'--gap': spacing.md,
+							'--align-items': 'center',
+						})}
 					>
 						{hasOlder ? (
 							<Button

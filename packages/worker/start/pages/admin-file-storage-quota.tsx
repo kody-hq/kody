@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import {
@@ -54,12 +54,12 @@ export function AdminFileStorageQuota({ orgId }: { orgId?: string }) {
 							? 'Organization file storage quota'
 							: 'Default file storage quota'
 					}
-					css={{
-						display: 'flex',
-						flexWrap: 'wrap',
-						alignItems: 'end',
-						gap: spacing.md,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--align-items': 'end',
+						'--gap': spacing.md,
+					})}
 					onSubmit={(event) => {
 						event.preventDefault()
 						const value = new FormData(event.currentTarget).get('quota')
@@ -75,8 +75,8 @@ export function AdminFileStorageQuota({ orgId }: { orgId?: string }) {
 						save.mutate(bytes)
 					}}
 				>
-					<label css={fieldCss}>
-						<span css={fieldLabelCss}>Included storage (MiB)</span>
+					<label {...css(fieldCss)}>
+						<span {...css(fieldLabelCss)}>Included storage (MiB)</span>
 						<Input
 							ref={quotaInput}
 							key={data.includedBytes}
@@ -90,8 +90,8 @@ export function AdminFileStorageQuota({ orgId }: { orgId?: string }) {
 							defaultValue={data.includedBytes / bytesPerMiB}
 						/>
 					</label>
-					<label css={fieldCss}>
-						<span css={fieldLabelCss}>Reason</span>
+					<label {...css(fieldCss)}>
+						<span {...css(fieldLabelCss)}>Reason</span>
 						<Input
 							required
 							maxLength={500}
@@ -112,7 +112,6 @@ export function AdminFileStorageQuota({ orgId }: { orgId?: string }) {
 							variant="secondary"
 							size="sm"
 							type="button"
-
 							disabled={save.isPending || !reason.trim()}
 							onClick={() => save.mutate(null)}
 						>

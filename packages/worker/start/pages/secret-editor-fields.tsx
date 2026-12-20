@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { normalizeAllowedHosts } from '#universal/allowed-hosts.ts'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
@@ -6,10 +6,10 @@ import {
 	fromDatetimeLocalValue,
 	toDatetimeLocalValue,
 } from '@kody-internal/shared/secret-expires-at.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { useCallback, useRef, useId } from 'react'
 import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
-import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { accountDisclosureCss } from './account-management-components.tsx'
 import {
 	fieldCss,
@@ -99,7 +99,7 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 				<Textarea
 					value={props.description}
 					rows={props.compact ? 2 : 3}
-					css={props.compact && { minHeight: 'auto' }}
+					{...css(props.compact && { '--min-height': 'auto' })}
 					placeholder="What this secret is used for"
 					onInput={(event) => {
 						props.onDescriptionChange(event.currentTarget.value)
@@ -114,7 +114,7 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 			>
 				<Input
 					type="datetime-local"
-					css={{ width: 'fit-content', justifySelf: 'start' }}
+					{...css({ '--width': 'fit-content', '--justify-self': 'start' })}
 					value={toDatetimeLocalValue(props.expiresAt || null)}
 					onInput={(event) => {
 						try {
@@ -128,17 +128,17 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 				/>
 			</Field>
 
-			<div css={fieldCss}>
-				<label htmlFor={valueId} css={fieldLabelCss}>
+			<div {...css(fieldCss)}>
+				<label htmlFor={valueId} {...css(fieldLabelCss)}>
 					Secret value
 				</label>
 				<div
 					ref={valueFieldRef}
-					css={{
-						position: 'relative',
-						display: 'flex',
-						alignItems: 'center',
-					}}
+					{...css({
+						'--position': 'relative',
+						'--display': 'flex',
+						'--align-items': 'center',
+					})}
 				>
 					{props.showSecretValue ? (
 						<Input
@@ -153,9 +153,9 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 							onInput={(event) => {
 								props.onValueChange(event.currentTarget.value)
 							}}
-							css={{
-								paddingRight: `calc(${spacing['2xl']} + ${spacing.lg})`,
-							}}
+							{...css({
+								'--padding-right': `calc(${spacing['2xl']} + ${spacing.lg})`,
+							})}
 						/>
 					) : (
 						<Input
@@ -170,9 +170,9 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 							onInput={(event) => {
 								props.onValueChange(event.currentTarget.value)
 							}}
-							css={{
-								paddingRight: `calc(${spacing['2xl']} + ${spacing.lg})`,
-							}}
+							{...css({
+								'--padding-right': `calc(${spacing['2xl']} + ${spacing.lg})`,
+							})}
 						/>
 					)}
 					<Button
@@ -186,35 +186,37 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 							props.showSecretValue ? 'Hide secret value' : 'Show secret value'
 						}
 						onClick={() => props.onToggleShowSecretValue()}
-						css={iconButtonCss}
+						{...css(iconButtonCss)}
 					>
 						{props.showSecretValue ? 'Hide' : 'Show'}
 					</Button>
 				</div>
 			</div>
 
-			<details css={advancedDetailsCss} data-testid="secret-editor-advanced">
+			<details {...advancedDetailsProps} data-testid="secret-editor-advanced">
 				<summary>
 					{props.compact && !props.sitesBoundToValue
 						? 'Allowed sites and advanced settings'
 						: 'Advanced details'}
 				</summary>
-				<div css={{ display: 'grid', gap: spacing.lg }}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.lg })}>
 					{props.sitesBoundToValue ? (
-						<p css={{ margin: 0 }}>
+						<p {...css({ '--margin': 0 })}>
 							To change sites, use Add credential and replace this credential
 							with the same name. You’ll need to enter its value again.
 						</p>
 					) : (
 						<div
 							ref={hostsSectionRef}
-							css={{ display: 'grid', gap: spacing.sm }}
+							{...css({ '--display': 'grid', '--gap': spacing.sm })}
 						>
-							<div css={{ display: 'grid', gap: spacing.xs }}>
-								<span css={fieldLabelCss}>Where this secret can be sent</span>
+							<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+								<span {...css(fieldLabelCss)}>
+									Where this secret can be sent
+								</span>
 								<p
 									id={hostsDescriptionId}
-									css={{ margin: 0, color: colors.textMuted }}
+									{...css({ '--margin': 0, '--color': colors.textMuted })}
 								>
 									Enter only sites you trust, one address at a time. Leave this
 									empty to require approval first.
@@ -222,7 +224,7 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 							</div>
 							<div
 								data-repeat-list={props.allowedHostsListName}
-								css={{ display: 'grid', gap: spacing.sm }}
+								{...css({ '--display': 'grid', '--gap': spacing.sm })}
 							>
 								{props.allowedHosts.map((host, index) => {
 									const hostValue = typeof host === 'string' ? host : ''
@@ -238,11 +240,11 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 										.filter(Boolean)
 										.join(' ')
 									return (
-										<div key={index} css={fieldCss}>
-											<label htmlFor={inputId} css={fieldLabelCss}>
+										<div key={index} {...css(fieldCss)}>
+											<label htmlFor={inputId} {...css(fieldLabelCss)}>
 												{label}
 											</label>
-											<div css={repeatedRowCss}>
+											<div className={repeatedRowClass}>
 												<Input
 													id={inputId}
 													data-allowed-host-input=""
@@ -272,7 +274,7 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 												</Button>
 											</div>
 											{error ? (
-												<p id={errorId} css={fieldErrorCss}>
+												<p id={errorId} {...css(fieldErrorCss)}>
 													{error}
 												</p>
 											) : null}
@@ -302,26 +304,23 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 	)
 }
 
-const advancedDetailsCss: CSSObject = {
-	...accountDisclosureCss,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
+const advancedDetailsProps = css(accountDisclosureCss, {
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
+})
+
+const iconButtonCss: TokenamiProperties = {
+	'--position': 'absolute',
+	'--right': spacing.sm,
+	'--inset-block': '0',
+	'--margin-block': 'auto',
+	'--height': 'fit-content',
+	'--width': '3.5rem',
 }
 
-const iconButtonCss: CSSObject = {
-	position: 'absolute' as const,
-	right: spacing.sm,
-	insetBlock: 0,
-	marginBlock: 'auto',
-	height: 'fit-content',
-	width: '3.5rem',
-}
-
-const repeatedRowCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) auto',
-	gap: spacing.sm,
-	[mq.mobile]: {
-		gridTemplateColumns: '1fr',
-	},
-}
+const [repeatedRowClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr) auto',
+	'--gap': 'var(--space_sm)',
+	'--mobile_grid-template-columns': '1fr',
+})()

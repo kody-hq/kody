@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { loadVerifyPage } from '#start/server/verify'
 import { verifyDocumentPost } from '#start/server/auth-document-protocol'

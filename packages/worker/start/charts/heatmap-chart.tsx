@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { xyChartDefaults } from './xy-chart-defaults.ts'
 import { tooltipRows } from './tooltip-content.ts'
 import { useMemo } from 'react'
@@ -106,8 +106,8 @@ export function HeatmapChart({
 		})
 	}, [cells, color, unitLabel])
 	return (
-		<div css={chartScrollerCss}>
-			<div css={{ minWidth: 580 }}>
+		<div {...css(chartScrollerCss)}>
+			<div {...css({ '--min-width': '580px' })}>
 				<Chart
 					definition={definition}
 					height={166}

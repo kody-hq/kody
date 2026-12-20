@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import type { CSSProperties, ReactNode } from 'react'
 import { accountDeviceSignInPath } from '#universal/oauth-paths.ts'
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
@@ -58,19 +57,19 @@ function DeviceSignInLinkForm(props: {
 			method="post"
 			action={props.action}
 			data-rise={props.rise === undefined ? undefined : ''}
-			style={
+			{...css(
+				deviceSignInCss,
 				props.rise === undefined
 					? undefined
-					: ({ '--rise': String(props.rise) } as CSSProperties)
-			}
-			css={deviceSignInCss}
+					: ({ '--rise': String(props.rise) } as CSSProperties),
+			)}
 			data-testid={props.testId}
 		>
 			{props.children}
 			<p>
 				Using an e-reader or older browser?{' '}
 				{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- inline text link inside a sentence */}
-				<button type="submit" css={[linkButtonResetCss, textLinkCss()]}>
+				<button type="submit" {...css(linkButtonResetCss, textLinkCss())}>
 					Sign in with another device
 				</button>
 				.
@@ -92,7 +91,7 @@ export function HumanCheckHelp(props: {
 			hidden={props.hidden ?? true}
 			data-human-check-help=""
 			role="status"
-			css={helpCss}
+			className={helpClass}
 		>
 			{props.deviceSignIn
 				? 'The human check could not run. Reload the page to retry, or use Sign in with another device below.'
@@ -101,30 +100,27 @@ export function HumanCheckHelp(props: {
 	)
 }
 
-const deviceSignInCss: CSSObject = {
-	margin: 0,
-	'& p': {
-		margin: 0,
-		fontSize: '0.88rem',
-		lineHeight: 1.5,
-		color: colors.textMuted,
-		textAlign: 'center',
-	},
+const deviceSignInCss: TokenamiProperties = {
+	'--margin': 0,
+	'--{&_p}_margin': 0,
+	'--{&_p}_font-size': '0.88rem',
+	'--{&_p}_line-height': 1.5,
+	'--{&_p}_color': colors.textMuted,
+	'--{&_p}_text-align': 'center',
 }
 
-const linkButtonResetCss: CSSObject = {
-	display: 'inline',
-	padding: 0,
-	border: 0,
-	background: 'none',
-	font: 'inherit',
-	cursor: 'pointer',
+const linkButtonResetCss: TokenamiProperties = {
+	'--display': 'inline',
+	'--padding': 0,
+	'--border': '0',
+	'--background': 'none',
+	'--cursor': 'pointer',
 }
 
-const helpCss: CSSObject = {
-	margin: 0,
-	fontSize: '0.9rem',
-	lineHeight: 1.5,
-	color: colors.error,
-	textAlign: 'center',
-}
+const [helpClass] = css.compose({
+	'--margin': 0,
+	'--font-size': '0.9rem',
+	'--line-height': 1.5,
+	'--color': 'var(--color_danger)',
+	'--text-align': 'center',
+})()

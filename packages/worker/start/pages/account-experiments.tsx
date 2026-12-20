@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { stackCss } from '../components/layout.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -115,13 +115,12 @@ export function AccountExperimentsPage({
 					description="Join to be included when Kody rolls an experiment out to people who opted in. A rollout can turn on experiments above that you have not switched yourself."
 				>
 					<label
-						css={{
-							...fieldCss,
-							display: 'grid',
-							gridTemplateColumns: 'auto 1fr',
-							gap: spacing.md,
-							alignItems: 'start',
-						}}
+						{...css(fieldCss, {
+							'--display': 'grid',
+							'--grid-template-columns': 'auto 1fr',
+							'--gap': spacing.md,
+							'--align-items': 'start',
+						})}
 					>
 						<Checkbox
 							checked={optedIn}
@@ -132,23 +131,22 @@ export function AccountExperimentsPage({
 								}
 								void saveOptIn(event.currentTarget.checked)
 							}}
-							css={{
-								width: '1.25rem',
-								height: '1.25rem',
-								marginTop: spacing.xs,
-								accentColor: colors.primary,
-							}}
+							{...css({
+								'--width': '1.25rem',
+								'--height': '1.25rem',
+								'--margin-top': spacing.xs,
+								'--accent-color': colors.primary,
+							})}
 						/>
-						<span css={stackCss('xs')}>
+						<span {...css(stackCss('xs'))}>
 							<span
-								css={{
-									...fieldLabelCss,
-									fontSize: typography.fontSize.base,
-								}}
+								{...css(fieldLabelCss, {
+									'--font-size': typography.fontSize.base,
+								})}
 							>
 								Opt into experiments
 							</span>
-							<span css={fieldDescriptionCss}>
+							<span {...css(fieldDescriptionCss)}>
 								Expect unfinished UI, changing behavior, and occasional rough
 								edges. Opt out here whenever you want to leave the audience.
 							</span>
@@ -156,12 +154,12 @@ export function AccountExperimentsPage({
 					</label>
 					{optedIn ? (
 						<p
-							css={{
-								margin: 0,
-								color: colors.textMuted,
-								fontSize: typography.fontSize.sm,
-								maxWidth: '60ch',
-							}}
+							{...css({
+								'--margin': 0,
+								'--color': colors.textMuted,
+								'--font-size': typography.fontSize.sm,
+								'--max-width': '60ch',
+							})}
 						>
 							You are in the experiments audience. Individual flags still need
 							to be enabled (globally, by percentage, or by override) before you
@@ -169,12 +167,12 @@ export function AccountExperimentsPage({
 						</p>
 					) : (
 						<p
-							css={{
-								margin: 0,
-								color: colors.textMuted,
-								fontSize: typography.fontSize.sm,
-								maxWidth: '60ch',
-							}}
+							{...css({
+								'--margin': 0,
+								'--color': colors.textMuted,
+								'--font-size': typography.fontSize.sm,
+								'--max-width': '60ch',
+							})}
 						>
 							No experiments are targeted at you while this is off. When
 							something is ready for a wider dogfood, it can use this audience.
@@ -183,11 +181,11 @@ export function AccountExperimentsPage({
 					)}
 					{saving ? (
 						<p
-							css={{
-								margin: 0,
-								color: colors.textMuted,
-								fontSize: typography.fontSize.sm,
-							}}
+							{...css({
+								'--margin': 0,
+								'--color': colors.textMuted,
+								'--font-size': typography.fontSize.sm,
+							})}
 						>
 							Saving…
 						</p>
@@ -242,7 +240,7 @@ function ExperimentCatalog({
 		}
 	}
 	return (
-		<ul css={catalogListCss} data-testid="experiment-catalog">
+		<ul {...css(catalogListCss)} data-testid="experiment-catalog">
 			{experiments.map((experiment) => {
 				const pending =
 					mutation.isPending && mutation.variables?.experiment === experiment.id
@@ -253,7 +251,7 @@ function ExperimentCatalog({
 				return (
 					<li
 						key={experiment.id}
-						css={catalogItemCss}
+						className={catalogItemClass}
 						data-experiment={experiment.id}
 						data-enabled={enabled ? 'true' : 'false'}
 					>
@@ -265,24 +263,30 @@ function ExperimentCatalog({
 							onChange={(event) =>
 								void toggle(experiment, event.currentTarget.checked)
 							}
-							css={checkboxCss}
+							{...css(checkboxCss)}
 						/>
-						<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
-							<div css={catalogHeadingCss}>
-								<label htmlFor={inputId} css={catalogTitleCss}>
+						<div
+							{...css({
+								'--display': 'grid',
+								'--gap': spacing.xs,
+								'--min-width': '0',
+							})}
+						>
+							<div className={catalogHeadingClass}>
+								<label htmlFor={inputId} {...catalogTitleProps}>
 									{experiment.title}
 								</label>
 								<span
-									css={enabled ? statusOnCss : statusOffCss}
+									{...css(enabled ? statusOnCss : statusOffCss)}
 									data-testid={`${experiment.id}-status`}
 								>
 									{pending ? 'Saving…' : enabled ? 'On' : 'Off'}
 								</span>
 							</div>
-							<p id={`${inputId}-summary`} css={catalogSummaryCss}>
+							<p id={`${inputId}-summary`} className={catalogSummaryClass}>
 								{experiment.summary}
 							</p>
-							<p css={catalogMetaCss}>
+							<p className={catalogMetaClass}>
 								{experiment.stage}{' '}
 								{experiment.choice === 'kody' && enabled
 									? 'Kody turned this on for you. '
@@ -298,68 +302,62 @@ function ExperimentCatalog({
 }
 
 const catalogListCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.lg,
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.lg,
 }
 
-const catalogItemCss = {
-	display: 'grid',
-	gridTemplateColumns: 'auto 1fr',
-	gap: spacing.md,
-	alignItems: 'start',
-	paddingTop: spacing.lg,
-	borderTop: `1px solid ${colors.border}`,
-	'&:first-of-type': { paddingTop: 0, borderTop: 'none' },
-}
+const [catalogItemClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'auto 1fr',
+	'--gap': 'var(--space_md)',
+	'--align-items': 'start',
+	'--padding-top': 'var(--space_lg)',
+	'--border-top': '1px solid var(--color_border)',
+	'--{&:first-of-type}_padding-top': 0,
+	'--{&:first-of-type}_border-top': 'none',
+})()
 
-const checkboxCss = {
-	marginTop: spacing.xs,
-}
+const checkboxCss = { '--margin-top': spacing.xs }
 
-const catalogHeadingCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	gap: spacing.sm,
-}
+const [catalogHeadingClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+})()
 
-const catalogTitleCss = {
-	...fieldLabelCss,
-	fontSize: typography.fontSize.base,
-	cursor: 'pointer',
-}
+const catalogTitleProps = css(fieldLabelCss, {
+	'--font-size': typography.fontSize.base,
+	'--cursor': 'pointer',
+})
 
 const statusBaseCss = {
-	padding: `0.05rem ${spacing.sm}`,
-	borderRadius: '999px',
-	fontSize: typography.fontSize.xs,
-	fontWeight: 600,
-	border: `1px solid ${colors.border}`,
+	'--padding': `0.05rem ${spacing.sm}`,
+	'--border-radius': '999px',
+	'--font-size': typography.fontSize.xs,
+	'--font-weight': 600,
+	'--border': `1px solid ${colors.border}`,
 }
 
-const statusOnCss = {
-	...statusBaseCss,
-	color: colors.primary,
-	borderColor: colors.primary,
-}
+const statusOnCss = css(statusBaseCss, {
+	'--color': colors.primary,
+	'--border-color': colors.primary,
+}).style
 
-const statusOffCss = {
-	...statusBaseCss,
-	color: colors.textMuted,
-}
+const statusOffCss = css(statusBaseCss, { '--color': colors.textMuted }).style
 
-const catalogSummaryCss = {
-	margin: 0,
-	color: colors.text,
-	maxWidth: '62ch',
-}
+const [catalogSummaryClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text)',
+	'--max-width': '62ch',
+})()
 
-const catalogMetaCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	maxWidth: '62ch',
-}
+const [catalogMetaClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+	'--max-width': '62ch',
+})()

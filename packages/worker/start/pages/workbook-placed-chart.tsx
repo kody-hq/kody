@@ -1,8 +1,7 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { useRef, useState, type PointerEvent } from 'react'
 import { spacing, colors } from '#universal/styles/tokens.ts'
-import { getButtonCss } from '#universal/styles/style-primitives.ts'
 import {
 	workbookChartSize,
 	type WorkbookChart,
@@ -130,32 +129,34 @@ export function WorkbookPlacedChart({
 	return (
 		<section
 			aria-label={'On-sheet chart: ' + title}
-			css={{
-				position: 'absolute',
-				insetBlockStart: 3,
-				insetInlineStart: 3,
-				zIndex: preview ? 7 : 4,
-				boxSizing: 'border-box',
-				padding: spacing.sm,
-				border: `1px solid ${colors.border}`,
-				borderRadius: 8,
-				background: colors.surface,
-				boxShadow: '0 2px 10px rgb(0 0 0 / 0.12)',
-			}}
-			style={{
-				width: size.width,
-				transform: preview
-					? `translate(${preview.delta.x}px, ${preview.delta.y}px)`
-					: undefined,
-			}}
+			{...css(
+				{
+					'--position': 'absolute',
+					'--inset-block-start': '3px',
+					'--inset-inline-start': '3px',
+					'--z-index': preview ? 7 : 4,
+					'--box-sizing': 'border-box',
+					'--padding': spacing.sm,
+					'--border': `1px solid ${colors.border}`,
+					'--border-radius': '8px',
+					'--background': colors.surface,
+					'--box-shadow': '0 2px 10px rgb(0 0 0 / 0.12)',
+				},
+				{
+					'--width': `${size.width}px`,
+					'--transform': preview
+						? `translate(${preview.delta.x}px, ${preview.delta.y}px)`
+						: undefined,
+				},
+			)}
 		>
 			<div
-				css={{
-					display: 'flex',
-					alignItems: 'center',
-					gap: spacing.xs,
-					marginBottom: spacing.xs,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--gap': spacing.xs,
+					'--margin-bottom': spacing.xs,
+				})}
 			>
 				{onMove && (
 					<ControlTooltip
@@ -165,11 +166,10 @@ export function WorkbookPlacedChart({
 								type="button"
 								id={'move-chart-' + chart.id}
 								aria-label={'Move chart: ' + title}
-								css={{
-									...getButtonCss({ variant: 'ghost', size: 'sm' }),
-									touchAction: 'none',
-									cursor: 'grab',
-								}}
+								{...css({
+									'--touch-action': 'none',
+									'--cursor': 'grab',
+								})}
 								{...pointerHandlers}
 								onPointerDown={(event) => begin(event, 'move')}
 								onKeyDown={(event) => {
@@ -190,13 +190,12 @@ export function WorkbookPlacedChart({
 					variant="ghost"
 					type="button"
 					aria-label={'Open ' + title}
-					css={{
-						...getButtonCss({ variant: 'ghost', size: 'sm' }),
-						minWidth: 0,
-						overflow: 'hidden',
-						textOverflow: 'ellipsis',
-						whiteSpace: 'nowrap',
-					}}
+					{...css({
+						'--min-width': '0',
+						'--overflow': 'hidden',
+						'--text-overflow': 'ellipsis',
+						'--white-space': 'nowrap',
+					})}
 					onClick={onOpen}
 				>
 					{title}
@@ -216,14 +215,13 @@ export function WorkbookPlacedChart({
 							variant="ghost"
 							type="button"
 							aria-label={'Resize chart: ' + title}
-							css={{
-								...getButtonCss({ variant: 'ghost', size: 'sm' }),
-								position: 'absolute',
-								insetBlockEnd: 0,
-								insetInlineEnd: 0,
-								touchAction: 'none',
-								cursor: 'nwse-resize',
-							}}
+							{...css({
+								'--position': 'absolute',
+								'--inset-block-end': '0',
+								'--inset-inline-end': '0',
+								'--touch-action': 'none',
+								'--cursor': 'nwse-resize',
+							})}
 							{...pointerHandlers}
 							onPointerDown={(event) => begin(event, 'resize')}
 							onKeyDown={(event) => {
@@ -239,7 +237,12 @@ export function WorkbookPlacedChart({
 								)
 							}}
 						>
-							<span css={{ display: 'flex', transform: 'rotate(90deg)' }}>
+							<span
+								{...css({
+									'--display': 'flex',
+									'--transform': 'rotate(90deg)',
+								})}
+							>
 								{renderIcon('arrow-up-right', { size: '13px' })}
 							</span>
 						</Button>

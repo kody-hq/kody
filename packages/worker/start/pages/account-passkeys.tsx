@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { useActorRef, useActor } from '@xstate/react'
@@ -20,9 +20,13 @@ import {
 	cardCss,
 	cardTitleCss,
 	descriptionCss,
-	layoutMaxWidths,
 } from '#universal/styles/style-primitives.ts'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	layoutMaxWidths,
+	spacing,
+	typography,
+} from '#universal/styles/tokens.ts'
 import {
 	startRegistration,
 	WebAuthnAbortService,
@@ -330,9 +334,9 @@ export function AccountPasskeysPage({
 
 			{
 				<>
-					<section css={cardCss}>
-						<h2 css={cardTitleCss}>Register a passkey</h2>
-						<p css={descriptionCss}>
+					<section {...css(cardCss)}>
+						<h2 {...css(cardTitleCss)}>Register a passkey</h2>
+						<p {...css(descriptionCss)}>
 							Your browser will prompt you to create a passkey with your device.
 							Passkey sign-in skips the two-factor code because the passkey
 							itself already satisfies multi-factor authentication.
@@ -350,60 +354,60 @@ export function AccountPasskeysPage({
 					</section>
 
 					{passkeys.length === 0 ? (
-						<section css={cardCss}>
-							<h2 css={cardTitleCss}>No passkeys yet</h2>
-							<p css={descriptionCss}>
+						<section {...css(cardCss)}>
+							<h2 {...css(cardTitleCss)}>No passkeys yet</h2>
+							<p {...css(descriptionCss)}>
 								Registered passkeys appear here. You can sign in with a passkey
 								from the login page.
 							</p>
 						</section>
 					) : (
-						<section css={cardCss} aria-label="Registered passkeys">
-							<h2 css={cardTitleCss}>Registered passkeys</h2>
+						<section {...css(cardCss)} aria-label="Registered passkeys">
+							<h2 {...css(cardTitleCss)}>Registered passkeys</h2>
 							<ul
-								css={{
-									listStyle: 'none',
-									padding: 0,
-									margin: 0,
-									display: 'grid',
-									gap: spacing.md,
-								}}
+								{...css({
+									'--list-style': 'none',
+									'--padding': 0,
+									'--margin': 0,
+									'--display': 'grid',
+									'--gap': spacing.md,
+								})}
 							>
 								{passkeys.map((passkey) => {
 									const isRenaming = renamingPasskeyId === passkey.id
 									return (
 										<li
 											key={passkey.id}
-											css={{
-												display: 'flex',
-												justifyContent: 'space-between',
-												alignItems: 'flex-start',
-												gap: spacing.md,
-												flexWrap: 'wrap',
-												paddingBottom: spacing.md,
-												borderBottom: `1px solid ${colors.borderSubtle}`,
-											}}
+											{...css({
+												'--display': 'flex',
+												'--justify-content': 'space-between',
+												'--align-items': 'flex-start',
+												'--gap': spacing.md,
+												'--flex-wrap': 'wrap',
+												'--padding-bottom': spacing.md,
+												'--border-bottom': `1px solid ${colors.borderSubtle}`,
+											})}
 										>
 											<div
-												css={{
-													display: 'grid',
-													gap: spacing.xs,
-													flex: '1 1 16rem',
-													minWidth: 0,
-												}}
+												{...css({
+													'--display': 'grid',
+													'--gap': spacing.xs,
+													'--flex': '1 1 16rem',
+													'--min-width': '0',
+												})}
 											>
 												{isRenaming ? (
 													<label
-														css={{
-															display: 'grid',
-															gap: spacing.xs,
-														}}
+														{...css({
+															'--display': 'grid',
+															'--gap': spacing.xs,
+														})}
 													>
 														<span
-															css={{
-																fontSize: typography.fontSize.sm,
-																color: colors.textMuted,
-															}}
+															{...css({
+																'--font-size': typography.fontSize.sm,
+																'--color': colors.textMuted,
+															})}
 														>
 															Nickname
 														</span>
@@ -423,46 +427,46 @@ export function AccountPasskeysPage({
 													</label>
 												) : (
 													<span
-														css={{
-															fontWeight: typography.fontWeight.medium,
-															color: colors.text,
-														}}
+														{...css({
+															'--font-weight': typography.fontWeight.medium,
+															'--color': colors.text,
+														})}
 													>
 														{passkey.name}
 													</span>
 												)}
 												<span
-													css={{
-														color: colors.textMuted,
-														fontSize: typography.fontSize.sm,
-													}}
+													{...css({
+														'--color': colors.textMuted,
+														'--font-size': typography.fontSize.sm,
+													})}
 												>
 													{describeDeviceType(passkey.deviceType)}
 												</span>
 												<span
-													css={{
-														color: colors.textMuted,
-														fontSize: typography.fontSize.sm,
-													}}
+													{...css({
+														'--color': colors.textMuted,
+														'--font-size': typography.fontSize.sm,
+													})}
 												>
 													Created {formatTimestamp(passkey.createdAt)}
 												</span>
 												<span
-													css={{
-														color: colors.textMuted,
-														fontSize: typography.fontSize.sm,
-													}}
+													{...css({
+														'--color': colors.textMuted,
+														'--font-size': typography.fontSize.sm,
+													})}
 												>
 													Last used{' '}
 													{formatNullableTimestamp(passkey.lastUsedAt, 'Never')}
 												</span>
 											</div>
 											<div
-												css={{
-													display: 'flex',
-													gap: spacing.sm,
-													flexWrap: 'wrap',
-												}}
+												{...css({
+													'--display': 'flex',
+													'--gap': spacing.sm,
+													'--flex-wrap': 'wrap',
+												})}
 											>
 												{isRenaming ? (
 													<>
@@ -511,7 +515,7 @@ export function AccountPasskeysPage({
 				</>
 			}
 
-			<p css={{ margin: 0 }}>
+			<p {...css({ '--margin': 0 })}>
 				<TextLink href="/account">Back to account</TextLink>
 			</p>
 		</AccountManagementShell>

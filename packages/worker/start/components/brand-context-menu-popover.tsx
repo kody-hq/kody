@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import {
 	useCallback,
 	useId,
@@ -23,7 +22,6 @@ import {
 	transitions,
 	spacing,
 } from '#universal/styles/tokens.ts'
-import { hoverMq } from '#universal/styles/style-primitives.ts'
 
 type PlateTone = 'light' | 'dark'
 
@@ -368,30 +366,29 @@ export function BrandContextMenuPopover({
 			role="menu"
 			aria-label="Kody brand"
 			popover="manual"
-			css={menuCss}
-			style={{ left: coords.x, top: coords.y }}
+			{...css(menuCss, { '--left': `${coords.x}px`, '--top': `${coords.y}px` })}
 		>
 			{copyItems.map((item) => (
 				// oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu
-				<button key={item.id} {...itemProps(item)} css={textItemCss}>
+				<button key={item.id} {...itemProps(item)} {...textItemProps}>
 					{item.label}
 				</button>
 			))}
-			<div role="separator" css={separatorCss} />
+			<div role="separator" className={separatorClass} />
 			{variantItems.map(({ variant, format, row, chip }) => (
-				<div key={variant.id} css={variantRowCss}>
+				<div key={variant.id} className={variantRowClass}>
 					{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu */}
 					<button
 						{...itemProps(row)}
 						aria-label={row.label}
-						css={variantItemCss}
+						{...variantItemProps}
 					>
-						<span css={variantLabelCss}>
+						<span className={variantLabelClass}>
 							{variant.label}
 							<span>{format}</span>
 						</span>
 						<span
-							css={[plateCss, plateShapeCss[variant.shape]]}
+							{...css(plateCss, plateShapeCss[variant.shape])}
 							data-tone={variant.tone}
 						>
 							<img src={publicAsset(variant.preview)} alt="" />
@@ -399,149 +396,146 @@ export function BrandContextMenuPopover({
 					</button>
 					{chip ? (
 						// oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu
-						<button {...itemProps(chip)} aria-label={chip.label} css={chipCss}>
+						<button {...itemProps(chip)} aria-label={chip.label} {...chipProps}>
 							PNG
 						</button>
 					) : (
-						<span css={chipSpacerCss} />
+						<span {...css(chipSpacerCss)} />
 					)}
 				</div>
 			))}
-			<div role="separator" css={separatorCss} />
+			<div role="separator" className={separatorClass} />
 			{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu */}
-			<button {...itemProps(guideItem)} css={textItemCss}>
+			<button {...itemProps(guideItem)} {...textItemProps}>
 				{guideItem.label}
 			</button>
 		</div>
 	)
 }
 
-const menuCss: CSSObject = {
-	position: 'fixed',
+const menuCss: TokenamiProperties = {
+	'--position': 'fixed',
+
 	// Top layer ignores this; it still lifts the non-popover fallback.
-	zIndex: 1000,
+	'--z-index': 1000,
+
 	// Reset the UA popover centering; inline left/top place it at the pointer.
-	inset: 'auto',
-	width: 'min(21rem, calc(100vw - 1rem))',
-	margin: 0,
-	padding: spacing.xs,
+	'--inset': 'auto',
+	'--width': 'min(21rem, calc(100vw - 1rem))',
+	'--margin': 0,
+	'--padding': spacing.xs,
+
 	// Only rendered while open, and shown before paint, so a base `display`
 	// never exposes a closed popover; it also keeps the non-popover fallback.
-	display: 'grid',
-	gap: '0.1rem',
-	border: `1.5px solid ${colors.border}`,
-	borderRadius: '12px',
-	backgroundColor: colors.surface,
-	boxShadow: shadows.md,
-	color: colors.text,
+	'--display': 'grid',
+	'--gap': '0.1rem',
+	'--border': `1.5px solid ${colors.border}`,
+	'--border-radius': '12px',
+	'--background-color': colors.surface,
+	'--box-shadow': shadows.md,
+	'--color': colors.text,
+
 	/* Short viewports (landscape phones, zoomed desktops): scroll rather
 	   than push the last rows off-screen. */
-	maxHeight: 'calc(100dvh - 16px)',
-	overflowY: 'auto',
-	overscrollBehavior: 'contain',
+	'--max-height': 'calc(100dvh - 16px)',
+	'--overflow-y': 'auto',
+	'--overscroll-behavior': 'contain',
 }
 
-const activeItemCss: CSSObject = {
-	'&[data-active], &:focus-visible': {
-		backgroundColor: colors.primarySoftest,
-		outline: 'none',
+const activeItemCss: TokenamiProperties = {
+	'--{&[data-active],&:focus-visible}_background-color': colors.primarySoftest,
+	'--{&[data-active],&:focus-visible}_outline': 'none',
+	'--fine-pointer_hover_background-color': colors.primarySoftest,
+}
+
+const baseItemCss: TokenamiProperties = css(
+	{
+		'--border': '0',
+		'--border-radius': '8px',
+		'--background': 'transparent',
+		'--color': colors.text,
+		'--font-size': '0.92rem',
+		'--font-weight': 550,
+		'--text-align': 'left',
+		'--cursor': 'pointer',
+		'--transition': `background-color ${transitions.fast}`,
 	},
-	[hoverMq]: {
-		'&:hover': { backgroundColor: colors.primarySoftest },
-	},
+	activeItemCss,
+).style
+
+const textItemProps = css(baseItemCss, {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--min-height': '2.25rem',
+	'--padding': `0 ${spacing.md}`,
+})
+
+const [separatorClass] = css.compose({
+	'--height': '1px',
+	'--margin': 'var(--space_xs) var(--space_sm)',
+	'--background-color': 'var(--color_border)',
+})()
+
+const [variantRowClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr) auto',
+	'--align-items': 'center',
+	'--gap': 'var(--space_xs)',
+})()
+
+const variantItemProps = css(baseItemCss, {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--gap': spacing.md,
+	'--min-height': '3rem',
+	'--padding': `${spacing.xs} ${spacing.sm} ${spacing.xs} ${spacing.md}`,
+})
+
+const [variantLabelClass] = css.compose({
+	'--display': 'grid',
+	'--gap': '0.1rem',
+	'--{&>span}_font': '600 0.68rem/1 ui-monospace, "SF Mono", Menlo, monospace',
+	'--{&>span}_letter-spacing': '0.06em',
+	'--{&>span}_color': 'var(--color_text-muted)',
+})()
+
+const plateCss: TokenamiProperties = {
+	'--flex': 'none',
+	'--display': 'grid',
+	'--place-items': 'center',
+	'--height': '2.25rem',
+	'--box-shadow': `0 0 0 1px ${colors.border}`,
+	'--{&[data-tone="light"]}_background-color': 'var(--color_white)',
+	'--{&[data-tone="dark"]}_background-color': 'var(--color_black)',
+	'--{&_img}_display': 'block',
+	'--{&_img}_height': '1.35rem',
+	'--{&_img}_width': 'auto',
 }
 
-const baseItemCss: CSSObject = {
-	border: 0,
-	borderRadius: '8px',
-	background: 'transparent',
-	color: colors.text,
-	font: 'inherit',
-	fontSize: '0.92rem',
-	fontWeight: 550,
-	textAlign: 'left',
-	cursor: 'pointer',
-	transition: `background-color ${transitions.fast}`,
-	...activeItemCss,
-}
-
-const textItemCss: CSSObject = {
-	...baseItemCss,
-	display: 'flex',
-	alignItems: 'center',
-	minHeight: '2.25rem',
-	padding: `0 ${spacing.md}`,
-}
-
-const separatorCss: CSSObject = {
-	height: '1px',
-	margin: `${spacing.xs} ${spacing.sm}`,
-	backgroundColor: colors.border,
-}
-
-const variantRowCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) auto',
-	alignItems: 'center',
-	gap: spacing.xs,
-}
-
-const variantItemCss: CSSObject = {
-	...baseItemCss,
-	display: 'flex',
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: spacing.md,
-	minHeight: '3rem',
-	padding: `${spacing.xs} ${spacing.sm} ${spacing.xs} ${spacing.md}`,
-}
-
-const variantLabelCss: CSSObject = {
-	display: 'grid',
-	gap: '0.1rem',
-	'& > span': {
-		font: '600 0.68rem/1 ui-monospace, "SF Mono", Menlo, monospace',
-		letterSpacing: '0.06em',
-		color: colors.textMuted,
-	},
-}
-
-const plateCss: CSSObject = {
-	flex: 'none',
-	display: 'grid',
-	placeItems: 'center',
-	height: '2.25rem',
-	boxShadow: `0 0 0 1px ${colors.border}`,
-	'&[data-tone="light"]': { backgroundColor: '#ffffff' },
-	'&[data-tone="dark"]': { backgroundColor: '#000000' },
-	'& img': { display: 'block', height: '1.35rem', width: 'auto' },
-}
-
-const plateShapeCss: Record<BrandVariant['shape'], CSSObject> = {
-	logo: { padding: `0 ${spacing.md}`, borderRadius: '999px' },
-	mark: { padding: `0 ${spacing.sm}`, borderRadius: '999px' },
+const plateShapeCss: Record<BrandVariant['shape'], TokenamiProperties> = {
+	logo: { '--padding': `0 ${spacing.md}`, '--border-radius': '999px' },
+	mark: { '--padding': `0 ${spacing.sm}`, '--border-radius': '999px' },
 	tile: {
-		width: '2.25rem',
-		borderRadius: '9px',
-		'& img': { height: 'auto', width: '1.55rem' },
+		'--width': '2.25rem',
+		'--border-radius': '9px',
+		'--{&_img}_height': 'auto',
+		'--{&_img}_width': '1.55rem',
 	},
 }
 
-const chipCss: CSSObject = {
-	...baseItemCss,
-	minWidth: '2.75rem',
-	height: '2rem',
-	padding: `0 ${spacing.sm}`,
-	textAlign: 'center',
-	font: '600 0.7rem/1 ui-monospace, "SF Mono", Menlo, monospace',
-	letterSpacing: '0.06em',
-	color: colors.textMuted,
-	boxShadow: `inset 0 0 0 1px ${colors.border}`,
-}
+const chipProps = css(baseItemCss, {
+	'--min-width': '2.75rem',
+	'--height': '2rem',
+	'--padding': `0 ${spacing.sm}`,
+	'--text-align': 'center',
+	'--font': '600 0.7rem/1 ui-monospace, "SF Mono", Menlo, monospace',
+	'--letter-spacing': '0.06em',
+	'--color': colors.textMuted,
+	'--box-shadow': `inset 0 0 0 1px ${colors.border}`,
+})
 
-const chipSpacerCss: CSSObject = {
-	minWidth: '2.75rem',
-}
+const chipSpacerCss: TokenamiProperties = { '--min-width': '2.75rem' }
 
 // Without the Popover API (Safari < 17) it stays a plain fixed menu.
 function showMenuPopover(menu: HTMLDivElement) {

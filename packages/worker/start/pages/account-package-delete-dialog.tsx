@@ -1,11 +1,11 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { Dialog } from '../components/dialog.tsx'
 import { deletePackage } from '#start/server/package-mutations'
 import { usePackageMutation } from '../package-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	useState,
 	useRef,
@@ -150,15 +150,15 @@ export function AccountPackageDeleteDialog(props: {
 		<>
 			<div
 				ref={trackMounted}
-				css={{ display: 'grid', gap: spacing.sm }}
+				{...css({ '--display': 'grid', '--gap': spacing.sm })}
 				data-testid="package-delete-controls"
 			>
-				<p css={fieldDescriptionCss}>
+				<p {...css(fieldDescriptionCss)}>
 					Permanently delete this package, its jobs, storage, secrets, tokens,
 					and public listing if it has one. Existing forks keep their copies.
 					This cannot be undone.
 				</p>
-				<div css={accountActionsCss}>
+				<div {...css(accountActionsCss)}>
 					<Button
 						type="button"
 						data-testid="package-delete"
@@ -179,8 +179,8 @@ export function AccountPackageDeleteDialog(props: {
 					data-testid="package-delete-dialog"
 					onClose={closeDialog}
 				>
-					<form css={deleteDialogFormCss} onSubmit={handleDeleteSubmit}>
-						<h3 id="delete-package-title" css={deleteDialogTitleCss}>
+					<form {...css(deleteDialogFormCss)} onSubmit={handleDeleteSubmit}>
+						<h3 id="delete-package-title" {...css(deleteDialogTitleCss)}>
 							Delete {packageName}
 							<Button
 								type="button"
@@ -194,7 +194,7 @@ export function AccountPackageDeleteDialog(props: {
 								data-copy-tooltip={copyFeedback ?? packageDeleteCopyTooltip}
 								aria-label="Copy package name"
 								aria-describedby={packageDeleteCopyTooltipId}
-								css={packageDeleteCopyButtonCss}
+								{...css(packageDeleteCopyButtonCss)}
 								onClick={() => void copyName()}
 							>
 								{renderIcon('copy', { size: '0.85em' })}
@@ -205,11 +205,13 @@ export function AccountPackageDeleteDialog(props: {
 							?
 						</h3>
 						<div
-							css={getAccentCalloutCss({
-								accentColor: colors.error,
-							})}
+							{...css(
+								getAccentCalloutCss({
+									accentColor: colors.error,
+								}),
+							)}
 						>
-							<p css={{ margin: 0 }}>
+							<p {...css({ '--margin': 0 })}>
 								This cannot be undone. Type <strong>{packageName}</strong> to
 								confirm.
 							</p>
@@ -230,16 +232,16 @@ export function AccountPackageDeleteDialog(props: {
 						{error ? (
 							<p
 								role="alert"
-								css={{
-									margin: 0,
-									color: colors.error,
-									fontSize: typography.fontSize.sm,
-								}}
+								{...css({
+									'--margin': 0,
+									'--color': colors.error,
+									'--font-size': typography.fontSize.sm,
+								})}
 							>
 								{error}
 							</p>
 						) : null}
-						<div css={accountActionsCss}>
+						<div {...css(accountActionsCss)}>
 							<Button
 								type="button"
 								disabled={isDeleting}
@@ -265,22 +267,22 @@ export function AccountPackageDeleteDialog(props: {
 }
 
 const deleteDialogFormCss = {
-	display: 'grid',
-	gap: spacing.md,
-	padding: spacing.lg,
-} satisfies CSSObject
+	'--display': 'grid',
+	'--gap': spacing.md,
+	'--padding': spacing.lg,
+} satisfies TokenamiProperties
 
 const deleteDialogTitleCss = {
-	margin: 0,
-	fontSize: '1.2rem',
-	fontWeight: 720,
-	letterSpacing: '-0.014em',
-	lineHeight: 1.2,
-	overflowWrap: 'anywhere',
-} satisfies CSSObject
+	'--margin': 0,
+	'--font-size': '1.2rem',
+	'--font-weight': 720,
+	'--letter-spacing': '-0.014em',
+	'--line-height': 1.2,
+	'--overflow-wrap': 'anywhere',
+} satisfies TokenamiProperties
 
 const packageDeleteCopyButtonCss = {
-	position: 'relative' as const,
-	verticalAlign: 'middle',
-	marginInlineStart: spacing.xs,
-} satisfies CSSObject
+	'--position': 'relative',
+	'--vertical-align': 'middle',
+	'--margin-inline-start': spacing.xs,
+} satisfies TokenamiProperties

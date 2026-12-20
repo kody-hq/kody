@@ -1,41 +1,32 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
-
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { SiteLink } from '../components/site-link.tsx'
 import { ProviderMark } from '../components/provider-icons.tsx'
 import type { PlatformIntegrationCatalogItem } from '#universal/oauth-connect.ts'
-import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 
-const catalogListCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))',
-	gap: spacing.sm,
+const catalogListCss: TokenamiProperties = {
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--grid-template-columns': 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))',
+	'--gap': spacing.sm,
 }
 
-const catalogLinkCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
-	padding: spacing.md,
-	borderRadius: radius.lg,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	color: colors.text,
-	textDecoration: 'none',
-	'&:hover': { borderColor: colors.primary },
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
-}
+const [catalogLinkClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_md)',
+	'--padding': 'var(--space_md)',
+	'--border-radius': 'var(--radius_lg)',
+	'--border': '1px solid var(--color_border)',
+	'--background-color': 'var(--color_surface)',
+	'--color': 'var(--color_text)',
+	'--text-decoration': 'none',
+	'--hover_border-color': 'var(--color_primary)',
+	'--focus-visible_outline': '2px solid var(--color_primary)',
+	'--focus-visible_outline-offset': '2px',
+})()
 
 /**
  * One-click connect links for discoverable (enabled + published) built-ins.
@@ -47,10 +38,10 @@ export function renderPlatformIntegrationCatalog(input: {
 	testId: string
 }) {
 	return (
-		<ul css={catalogListCss} data-testid={input.testId}>
+		<ul {...css(catalogListCss)} data-testid={input.testId}>
 			{input.items.map((item) => (
 				<li key={item.slug} data-testid={`platform-integration-${item.slug}`}>
-					<SiteLink href={item.connectHref} css={catalogLinkCss}>
+					<SiteLink href={item.connectHref} className={catalogLinkClass}>
 						<ProviderMark
 							providerKey={item.provider}
 							label={item.label}
@@ -58,20 +49,24 @@ export function renderPlatformIntegrationCatalog(input: {
 							catalogLogoPath={item.catalogLogoPath}
 							size="2.25rem"
 						/>
-						<span css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
+						<span
+							{...css({
+								'--display': 'grid',
+								'--gap': spacing.xs,
+								'--min-width': '0',
+							})}
+						>
 							<span
-								css={{
-									fontWeight: typography.fontWeight.semibold,
-								}}
+								{...css({ '--font-weight': typography.fontWeight.semibold })}
 							>
 								Connect {item.label}
 							</span>
 							{item.description ? (
 								<span
-									css={{
-										color: colors.textMuted,
-										fontSize: typography.fontSize.sm,
-									}}
+									{...css({
+										'--color': colors.textMuted,
+										'--font-size': typography.fontSize.sm,
+									})}
 								>
 									{item.description}
 								</span>

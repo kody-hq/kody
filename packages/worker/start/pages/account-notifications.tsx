@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { useState, type ReactNode } from 'react'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
@@ -40,7 +39,7 @@ import {
 	type NotificationKindDefinition,
 } from '#universal/notification-catalog.ts'
 import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
-import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import type { AccountNotificationsData } from '#app/account-notifications.ts'
 
 type Settings = AccountNotificationsData['settings']
@@ -48,29 +47,32 @@ type Device = AccountNotificationsData['devices'][number]
 type CategoryState = 'on' | 'off' | 'mixed' | 'locked'
 type Category = (typeof notificationCategories)[number]
 
-const muted: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	lineHeight: 1.45,
+const muted: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
+	'--line-height': 1.45,
 }
 
-const desktopGrid: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(12rem, 1fr) repeat(4, 5.75rem)',
-	columnGap: spacing.xs,
-	alignItems: 'center',
-	[mq.tablet]: { display: 'none' },
+const desktopGrid: TokenamiProperties = {
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(12rem, 1fr) repeat(4, 5.75rem)',
+	'--column-gap': spacing.xs,
+	'--align-items': 'center',
+	'--tablet_display': 'none',
 }
 
-const mobileStack: CSSObject = {
-	display: 'none',
-	[mq.tablet]: stackCss('sm'),
+const mobileStack: TokenamiProperties = {
+	'--display': 'none',
+	'--tablet_display': 'grid',
+	'--tablet_grid-template-columns': 'minmax(0, 1fr)',
+	'--tablet_align-content': 'start',
+	'--tablet_gap': spacing['sm'],
 }
 
-const rowCss: CSSObject = {
-	padding: `${spacing.sm} 0`,
-	borderTop: `1px solid ${colors.borderSubtle}`,
+const rowCss: TokenamiProperties = {
+	'--padding': `${spacing.sm} 0`,
+	'--border-top': `1px solid ${colors.borderSubtle}`,
 }
 
 const dateFormat = new Intl.DateTimeFormat('en-US', {
@@ -132,21 +134,21 @@ function ChannelCell(props: {
 	if (props.value === 'na') {
 		return (
 			<span
-				css={{
-					display: 'flex',
-					justifyContent: 'center',
-					alignItems: 'center',
-					minHeight: '1.55rem',
-					color: colors.textMuted,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--justify-content': 'center',
+					'--align-items': 'center',
+					'--min-height': '1.55rem',
+					'--color': colors.textMuted,
+				})}
 			>
 				<span aria-hidden="true">–</span>
-				<span css={visuallyHiddenCss}>{name}: not available</span>
+				<span {...css(visuallyHiddenCss)}>{name}: not available</span>
 			</span>
 		)
 	}
 	return (
-		<span css={{ display: 'flex', justifyContent: 'center' }}>
+		<span {...css({ '--display': 'flex', '--justify-content': 'center' })}>
 			<Switch
 				checked={props.value === 'on' || props.value === 'locked'}
 				onCheckedChange={props.onChange}
@@ -163,9 +165,9 @@ function KindLabel(props: {
 }) {
 	const tip = props.kind.tip ?? props.kind.lockedReason
 	return (
-		<div css={{ minWidth: 0, ...stackCss('xs') }}>
+		<div {...css({ '--min-width': '0' }, stackCss('xs'))}>
 			<Inline gap="xs" align="center" wrap={false}>
-				<span css={{ fontWeight: typography.fontWeight.medium }}>
+				<span {...css({ '--font-weight': typography.fontWeight.medium })}>
 					{props.kind.label}
 				</span>
 				{tip ? (
@@ -179,7 +181,7 @@ function KindLabel(props: {
 					</InfoTip>
 				) : null}
 			</Inline>
-			<p css={muted}>{props.kind.hint}</p>
+			<p {...css(muted)}>{props.kind.hint}</p>
 		</div>
 	)
 }
@@ -187,27 +189,26 @@ function KindLabel(props: {
 function ChannelHeaders(props: { categoryId: string }) {
 	return (
 		<div
-			css={{
-				...desktopGrid,
-				padding: `${spacing.xs} 0`,
-				borderBottom: `1px solid ${colors.borderSubtle}`,
-				color: colors.textMuted,
-				fontSize: typography.fontSize.xs,
-				fontWeight: typography.fontWeight.semibold,
-				letterSpacing: '0.02em',
-				textTransform: 'uppercase',
-			}}
+			{...css(desktopGrid, {
+				'--padding': `${spacing.xs} 0`,
+				'--border-bottom': `1px solid ${colors.borderSubtle}`,
+				'--color': colors.textMuted,
+				'--font-size': typography.fontSize.xs,
+				'--font-weight': typography.fontWeight.semibold,
+				'--letter-spacing': '0.02em',
+				'--text-transform': 'uppercase',
+			})}
 		>
 			<span aria-hidden="true" />
 			{notificationChannels.map((channel) => (
 				<span
 					key={channel}
-					css={{
-						display: 'flex',
-						justifyContent: 'center',
-						alignItems: 'center',
-						gap: 2,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--justify-content': 'center',
+						'--align-items': 'center',
+						'--gap': '2px',
+					})}
 				>
 					<span>{notificationChannelDetails[channel].label}</span>
 					<InfoTip
@@ -229,8 +230,8 @@ function KindRow(props: {
 	onChange: (channel: NotificationChannel, enabled: boolean) => void
 }) {
 	return (
-		<div css={rowCss} data-notification-kind={props.kind.id}>
-			<div css={desktopGrid}>
+		<div {...css(rowCss)} data-notification-kind={props.kind.id}>
+			<div {...css(desktopGrid)}>
 				<KindLabel kind={props.kind} idSuffix="desktop" />
 				{notificationChannels.map((channel) => (
 					<ChannelCell
@@ -242,22 +243,25 @@ function KindRow(props: {
 					/>
 				))}
 			</div>
-			<div css={mobileStack}>
+			<div {...css(mobileStack)}>
 				<KindLabel kind={props.kind} idSuffix="mobile" />
 				<ul
-					css={{ ...stackCss('xs'), listStyle: 'none', margin: 0, padding: 0 }}
+					{...css(stackCss('xs'), {
+						'--list-style': 'none',
+						'--margin': 0,
+						'--padding': 0,
+					})}
 				>
 					{notificationChannels
 						.filter((channel) => props.cells[channel] !== 'na')
 						.map((channel) => (
 							<li
 								key={channel}
-								css={{
-									...inlineCss('sm', 'center', 'between', false),
-									minHeight: '2.75rem',
-								}}
+								{...css(inlineCss('sm', 'center', 'between', false), {
+									'--min-height': '2.75rem',
+								})}
 							>
-								<span css={{ color: colors.textMuted }}>
+								<span {...css({ '--color': colors.textMuted })}>
 									{notificationChannelDetails[channel].label}
 								</span>
 								<ChannelCell
@@ -512,7 +516,9 @@ export function AccountNotificationsPage({
 							testId={`notifications-category-${category.id}`}
 							actions={
 								<Inline gap="xs" align="center" wrap={false}>
-									<span css={{ ...muted, fontSize: typography.fontSize.xs }}>
+									<span
+										{...css(muted, { '--font-size': typography.fontSize.xs })}
+									>
 										{categoryStateLabel[state]}
 									</span>
 									{'masterTip' in category && category.masterTip ? (
@@ -567,21 +573,22 @@ export function AccountNotificationsPage({
 							<div
 								key={device.id}
 								data-browser-device={device.id}
-								css={{
-									...inlineCss('md', 'center', 'between', true),
-									...rowCss,
-								}}
+								{...css(inlineCss('md', 'center', 'between', true), rowCss)}
 							>
-								<div css={stackCss('xs')}>
+								<div {...css(stackCss('xs'))}>
 									<Inline gap="sm" align="center">
-										<span css={{ fontWeight: typography.fontWeight.medium }}>
+										<span
+											{...css({
+												'--font-weight': typography.fontWeight.medium,
+											})}
+										>
 											{device.label}
 										</span>
 										{device.endpoint === currentEndpoint ? (
 											<Badge>This device</Badge>
 										) : null}
 									</Inline>
-									<p css={muted}>{describeDevice(device)}</p>
+									<p {...css(muted)}>{describeDevice(device)}</p>
 								</div>
 								<Switch
 									checked={device.enabled}
@@ -594,22 +601,19 @@ export function AccountNotificationsPage({
 							</div>
 						))}
 						{devices.length === 0 ? (
-							<p css={{ ...muted, ...rowCss }}>
+							<p {...css(muted, rowCss)}>
 								No browsers are allowed to get notifications yet.
 							</p>
 						) : null}
 						{!thisBrowserListed && support === 'supported' ? (
-							<div
-								css={{
-									...inlineCss('md', 'center', 'between', true),
-									...rowCss,
-								}}
-							>
-								<div css={stackCss('xs')}>
-									<span css={{ fontWeight: typography.fontWeight.medium }}>
+							<div {...css(inlineCss('md', 'center', 'between', true), rowCss)}>
+								<div {...css(stackCss('xs'))}>
+									<span
+										{...css({ '--font-weight': typography.fontWeight.medium })}
+									>
 										This browser
 									</span>
-									<p css={muted}>
+									<p {...css(muted)}>
 										Your browser asks for permission before Kody can send
 										notifications here.
 									</p>
@@ -630,7 +634,7 @@ export function AccountNotificationsPage({
 							</div>
 						) : null}
 						{support === 'denied' && !thisBrowserListed ? (
-							<p css={{ ...muted, ...rowCss }}>
+							<p {...css(muted, rowCss)}>
 								Notifications are blocked for this site in this browser. Allow
 								them in your browser settings to turn this browser on.
 							</p>

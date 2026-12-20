@@ -1,8 +1,9 @@
-/** @jsxImportSource @emotion/react */
+import { mergeProps } from '@base-ui/react/merge-props'
+import { css } from '@tokenami/css'
 import { useResourceLifetime } from '../lib/primitives.ts'
 import { Checkbox } from '../components/choice-controls.tsx'
 import { Input } from '../components/input.tsx'
-import { Button } from '../components/button.tsx'
+import { Button, getButtonCss } from '../components/button.tsx'
 import { chartColor, formatPercentShare } from '#client/charts/chart-theme.ts'
 import { useRef, useState } from 'react'
 import {
@@ -11,11 +12,7 @@ import {
 	MenuItem,
 	MenuTrigger,
 } from '../components/menu.tsx'
-import {
-	visuallyHiddenCss,
-	getButtonCss,
-	getFieldControlCss,
-} from '#universal/styles/style-primitives.ts'
+import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
 import {
 	resolveWorkbookAddress,
 	workbookHistogram,
@@ -58,10 +55,6 @@ import { Combobox } from '../components/combobox.tsx'
 import { ControlTooltip } from '../components/control-tooltip.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { ShareIcon } from './public-share-actions.tsx'
-import {
-	overlayItemCss,
-	overlayPopupCss,
-} from '../components/overlay-styles.ts'
 import { ModalDialog } from '../components/modal-dialog.tsx'
 import { WorkbookColorMenu } from './workbook-color-menu.tsx'
 import {
@@ -806,18 +799,18 @@ function WorkbookAnnotatedTimeline({
 				<div
 					role="group"
 					aria-label="Timeline date range"
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						flexWrap: 'wrap',
-						gap: spacing.sm,
-						padding: `${spacing.xs} calc(${spacing.xs} * 12 / 4) ${spacing.sm}`,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.sm,
+						'--padding': `${spacing.xs} calc(${spacing.xs} * 12 / 4) ${spacing.sm}`,
+					})}
 				>
 					<div
 						role="group"
 						aria-label="Zoom presets"
-						css={{ display: 'flex', gap: 2 }}
+						{...css({ '--display': 'flex', '--gap': '2px' })}
 					>
 						{[1, 5, 30, 90, 365]
 							.filter((days) => days <= lastDay - firstDay)
@@ -832,14 +825,9 @@ function WorkbookAnnotatedTimeline({
 											days === 1 ? 'Latest day' : 'Last ' + days + ' days'
 										}
 										aria-pressed={start === presetStart && end === lastDay}
-										css={[
-											getButtonCss({ variant: 'ghost', size: 'sm' }),
-											{
-												'&[aria-pressed="true"]': {
-													background: colors.primarySoft,
-												},
-											},
-										]}
+										{...css({
+											'--pressed_background': colors.primarySoft,
+										})}
 										onClick={() => setZoom([presetStart, lastDay])}
 									>
 										{days}d
@@ -850,12 +838,12 @@ function WorkbookAnnotatedTimeline({
 					{(['From', 'To'] as const).map((label, index) => (
 						<label
 							key={label}
-							css={{
-								display: 'flex',
-								alignItems: 'center',
-								gap: `calc(${spacing.xs} * 6 / 4)`,
-								fontSize: 12,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': `calc(${spacing.xs} * 6 / 4)`,
+								'--font-size': '12px',
+							})}
 						>
 							{label}
 							<Input
@@ -863,12 +851,11 @@ function WorkbookAnnotatedTimeline({
 								aria-label={
 									label === 'From' ? 'Timeline start date' : 'Timeline end date'
 								}
-								css={{
-									...getFieldControlCss(),
-									height: 28,
-									padding: `0 calc(${spacing.xs} * 6 / 4)`,
-									width: 'auto',
-								}}
+								{...css({
+									'--height': '28px',
+									'--padding': `0 calc(${spacing.xs} * 6 / 4)`,
+									'--width': 'auto',
+								})}
 								value={timelineDateInput(index === 0 ? start : end)}
 								min={timelineDateInput(index === 0 ? firstDay : start)}
 								max={timelineDateInput(index === 0 ? end : lastDay)}
@@ -899,23 +886,23 @@ function WorkbookAnnotatedTimeline({
 			{annotations.length > 0 && (
 				<ul
 					aria-label="Timeline annotations"
-					css={{
-						maxHeight: 112,
-						overflowY: 'auto',
-						listStyle: 'none',
-						margin: 0,
-						padding: `${spacing.sm} calc(${spacing.xs} * 12 / 4)`,
-						borderTop: `1px solid ${colors.borderSubtle}`,
-						fontSize: 12,
-					}}
+					{...css({
+						'--max-height': '112px',
+						'--overflow-y': 'auto',
+						'--list-style': 'none',
+						'--margin': 0,
+						'--padding': `${spacing.sm} calc(${spacing.xs} * 12 / 4)`,
+						'--border-top': `1px solid ${colors.borderSubtle}`,
+						'--font-size': '12px',
+					})}
 				>
 					{annotations.map(({ id, x, annotation, series }) => (
 						<li
 							key={id}
-							css={{
-								paddingBlock: `calc(${spacing.xs} * 3 / 4)`,
-								overflowWrap: 'anywhere',
-							}}
+							{...css({
+								'--padding-block': `calc(${spacing.xs} * 3 / 4)`,
+								'--overflow-wrap': 'anywhere',
+							})}
 						>
 							<strong>{formatTimelineDate(x)}</strong>{' '}
 							{model.timelineSeries.length > 1 && <>{series} · </>}
@@ -978,11 +965,17 @@ function WorkbookChartGraphic({
 						formatSliceValue(baseline)
 		return (
 			<svg
-				className="ts-chart"
 				viewBox="0 0 440 154"
 				role="img"
 				aria-label={[title, value, comparison].filter(Boolean).join(', ')}
-				css={{ display: 'block', width: '100%', maxHeight: chartProps.height }}
+				{...mergeProps(
+					{ className: 'ts-chart' },
+					css({
+						'--display': 'block',
+						'--width': '100%',
+						'--max-height': `${chartProps.height}px`,
+					}),
+				)}
 			>
 				<text
 					x="20"
@@ -1262,21 +1255,23 @@ function WorkbookChartGraphic({
 	const vertical = position === 'left' || position === 'right'
 	return (
 		<div
-			css={{
-				display: 'flex',
-				gap: `calc(${spacing.xs} * 12 / 4)`,
-				flexDirection: vertical ? 'row' : 'column',
-			}}
+			{...css({
+				'--display': 'flex',
+				'--gap': `calc(${spacing.xs} * 12 / 4)`,
+				'--flex-direction': vertical ? 'row' : 'column',
+			})}
 		>
-			<div css={{ minWidth: 0, flex: vertical ? 1 : undefined }}>{plot}</div>
+			<div {...css({ '--min-width': '0', '--flex': vertical ? 1 : undefined })}>
+				{plot}
+			</div>
 			<div
-				css={{
-					order: position === 'left' || position === 'top' ? -1 : 0,
-					maxWidth: vertical ? '40%' : undefined,
-					overflow: 'auto',
-					maxHeight: vertical ? chartProps.height : undefined,
-					alignSelf: vertical ? 'center' : undefined,
-				}}
+				{...css({
+					'--order': position === 'left' || position === 'top' ? -1 : 0,
+					'--max-width': vertical ? '40%' : undefined,
+					'--overflow': 'auto',
+					'--max-height': vertical ? `${chartProps.height}px` : undefined,
+					'--align-self': vertical ? 'center' : undefined,
+				})}
 			>
 				<ChartLegend items={legend} vertical={vertical} />
 			</div>
@@ -1517,15 +1512,15 @@ export function WorkbookChartView(props: {
 	return (
 		<ModalDialog label={title} onClose={props.onClose} width={720}>
 			<div
-				css={{
-					display: 'flex',
-					alignItems: 'center',
-					justifyContent: 'space-between',
-					gap: spacing.sm,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--justify-content': 'space-between',
+					'--gap': spacing.sm,
+				})}
 			>
-				<h2 css={{ fontSize: '1rem', margin: 0 }}>{title}</h2>
-				<div css={{ display: 'flex', gap: spacing.xs }}>
+				<h2 {...css({ '--font-size': '1rem', '--margin': 0 })}>{title}</h2>
+				<div {...css({ '--display': 'flex', '--gap': spacing.xs })}>
 					{canDownload && (
 						<ControlTooltip
 							forceOpen={copied}
@@ -1545,7 +1540,7 @@ export function WorkbookChartView(props: {
 							{copied ? 'Chart image copied' : 'Copy chart image'}
 						</ControlTooltip>
 					)}
-					<span role="status" css={visuallyHiddenCss}>
+					<span role="status" {...css(visuallyHiddenCss)}>
 						{copied ? 'Chart image copied' : ''}
 					</span>
 					{canDownload && (
@@ -1555,7 +1550,7 @@ export function WorkbookChartView(props: {
 									<MenuTrigger
 										aria-label="Download chart"
 										disabled={exporting}
-										css={getButtonCss({ variant: 'ghost', size: 'sm' })}
+										{...getButtonCss({ variant: 'ghost', size: 'sm' })}
 									>
 										<ShareIcon kind="download" />
 									</MenuTrigger>
@@ -1567,20 +1562,12 @@ export function WorkbookChartView(props: {
 								scopeHotkeys
 								align="end"
 								sideOffset={4}
-
 								aria-label="Download chart"
-								css={overlayPopupCss}
 							>
-								<MenuItem
-									css={overlayItemCss}
-									onClick={() => void exportImage('png')}
-								>
+								<MenuItem onClick={() => void exportImage('png')}>
 									PNG image
 								</MenuItem>
-								<MenuItem
-									css={overlayItemCss}
-									onClick={() => void exportImage('svg')}
-								>
+								<MenuItem onClick={() => void exportImage('svg')}>
 									SVG image
 								</MenuItem>
 							</MenuContent>
@@ -1694,11 +1681,11 @@ export function WorkbookChartView(props: {
 			</div>
 			{settings && props.onEdit && (
 				<form
-					css={{
-						display: 'grid',
-						gap: spacing.sm,
-						marginBlock: `calc(${spacing.xs} * 12 / 4)`,
-					}}
+					{...css({
+						'--display': 'grid',
+						'--gap': spacing.sm,
+						'--margin-block': `calc(${spacing.xs} * 12 / 4)`,
+					})}
 					onSubmit={(event) => {
 						event.preventDefault()
 						try {
@@ -1909,10 +1896,9 @@ export function WorkbookChartView(props: {
 						}
 					}}
 				>
-					<label css={{ display: 'grid', gap: spacing.xs }}>
+					<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 						Chart title
 						<Input
-							css={getFieldControlCss()}
 							value={settings.title}
 							maxLength={120}
 							onChange={(event) =>
@@ -1929,11 +1915,12 @@ export function WorkbookChartView(props: {
 						settings.kind !== 'table' &&
 						settings.kind !== 'doughnut' && (
 							<div
-								css={{
-									display: 'grid',
-									gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-									gap: spacing.sm,
-								}}
+								{...css({
+									'--display': 'grid',
+									'--grid-template-columns':
+										'repeat(auto-fit, minmax(180px, 1fr))',
+									'--gap': spacing.sm,
+								})}
 							>
 								{(
 									[
@@ -1941,10 +1928,12 @@ export function WorkbookChartView(props: {
 										['yAxisTitle', 'Vertical axis title'],
 									] as const
 								).map(([key, label]) => (
-									<label key={key} css={{ display: 'grid', gap: spacing.xs }}>
+									<label
+										key={key}
+										{...css({ '--display': 'grid', '--gap': spacing.xs })}
+									>
 										{label}
 										<Input
-											css={getFieldControlCss()}
 											value={settings[key]}
 											maxLength={120}
 											onChange={(event) =>
@@ -1968,11 +1957,11 @@ export function WorkbookChartView(props: {
 									settings.kind,
 								) && (
 									<div
-										css={{
-											display: 'grid',
-											gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-											gap: spacing.sm,
-										}}
+										{...css({
+											'--display': 'grid',
+											'--grid-template-columns': 'repeat(2, minmax(0, 1fr))',
+											'--gap': spacing.sm,
+										})}
 									>
 										{(
 											[
@@ -2004,7 +1993,7 @@ export function WorkbookChartView(props: {
 										).map(([key, label]) => (
 											<label
 												key={key}
-												css={{ display: 'grid', gap: spacing.xs }}
+												{...css({ '--display': 'grid', '--gap': spacing.xs })}
 											>
 												{label}
 												<Input
@@ -2019,7 +2008,6 @@ export function WorkbookChartView(props: {
 																	: 'Optional'
 															: 'Automatic'
 													}
-													css={getFieldControlCss()}
 													value={settings[key]}
 													onChange={(event) =>
 														setSettings({
@@ -2041,11 +2029,11 @@ export function WorkbookChartView(props: {
 									).map(([key, label]) => (
 										<label
 											key={key}
-											css={{
-												display: 'flex',
-												alignItems: 'center',
-												gap: spacing.sm,
-											}}
+											{...css({
+												'--display': 'flex',
+												'--align-items': 'center',
+												'--gap': spacing.sm,
+											})}
 										>
 											<Checkbox
 												checked={Boolean(settings[key])}
@@ -2064,11 +2052,11 @@ export function WorkbookChartView(props: {
 								{settings.kind !== 'gauge' && (
 									<>
 										<label
-											css={{
-												display: 'flex',
-												alignItems: 'center',
-												gap: spacing.sm,
-											}}
+											{...css({
+												'--display': 'flex',
+												'--align-items': 'center',
+												'--gap': spacing.sm,
+											})}
 										>
 											<Checkbox
 												checked={Boolean(settings.reverseDomain)}
@@ -2086,11 +2074,11 @@ export function WorkbookChartView(props: {
 												: 'Reverse category order'}
 										</label>
 										<label
-											css={{
-												display: 'flex',
-												alignItems: 'center',
-												gap: spacing.sm,
-											}}
+											{...css({
+												'--display': 'flex',
+												'--align-items': 'center',
+												'--gap': spacing.sm,
+											})}
 										>
 											<Checkbox
 												checked={!settings.hideGridlines}
@@ -2123,10 +2111,9 @@ export function WorkbookChartView(props: {
 								})
 						}}
 					/>
-					<label css={{ display: 'grid', gap: spacing.xs }}>
+					<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 						Data range
 						<Input
-							css={getFieldControlCss()}
 							value={settings.range}
 							onChange={(event) =>
 								setSettings({ ...settings, range: event.currentTarget.value })
@@ -2134,7 +2121,11 @@ export function WorkbookChartView(props: {
 						/>
 					</label>
 					<label
-						css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': spacing.sm,
+						})}
 					>
 						<Checkbox
 							checked={settings.header}
@@ -2150,7 +2141,11 @@ export function WorkbookChartView(props: {
 							: 'Use first row as headers'}
 					</label>
 					<label
-						css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': spacing.sm,
+						})}
 					>
 						<Checkbox
 							checked={settings.transpose}
@@ -2172,7 +2167,11 @@ export function WorkbookChartView(props: {
 						settings.kind !== 'table' &&
 						!usesNumericAxes(settings.kind) && (
 							<label
-								css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+								{...css({
+									'--display': 'flex',
+									'--align-items': 'center',
+									'--gap': spacing.sm,
+								})}
 							>
 								<Checkbox
 									checked={settings.firstFieldAsLabels}
@@ -2189,7 +2188,7 @@ export function WorkbookChartView(props: {
 							</label>
 						)}
 					{settings.kind === 'scorecard' && (
-						<div css={{ display: 'grid', gap: spacing.sm }}>
+						<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 							<Combobox
 								id={chart.id + '-scorecard-aggregation'}
 								label="Summarize values by"
@@ -2207,10 +2206,9 @@ export function WorkbookChartView(props: {
 										})
 								}}
 							/>
-							<label css={{ display: 'grid', gap: spacing.xs }}>
+							<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 								Baseline range
 								<Input
-									css={getFieldControlCss()}
 									placeholder="Optional, e.g. C1:C4"
 									value={settings.baselineAddress}
 									onChange={(event) =>
@@ -2223,11 +2221,11 @@ export function WorkbookChartView(props: {
 							</label>
 							{settings.baselineAddress.trim() && (
 								<label
-									css={{
-										display: 'flex',
-										alignItems: 'center',
-										gap: spacing.sm,
-									}}
+									{...css({
+										'--display': 'flex',
+										'--align-items': 'center',
+										'--gap': spacing.sm,
+									})}
 								>
 									<Checkbox
 										checked={Boolean(settings.scorecardPercent)}
@@ -2276,7 +2274,11 @@ export function WorkbookChartView(props: {
 						settings.kind !== 'table' &&
 						settings.kind !== 'gauge' && (
 							<label
-								css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+								{...css({
+									'--display': 'flex',
+									'--align-items': 'center',
+									'--gap': spacing.sm,
+								})}
 							>
 								<Checkbox
 									checked={!settings.hideLegend}
@@ -2328,12 +2330,12 @@ export function WorkbookChartView(props: {
 						settings.kind !== 'table' &&
 						activeMark && (
 							<div
-								css={{
-									display: 'grid',
-									gridTemplateColumns: 'minmax(0, 1fr) auto',
-									alignItems: 'end',
-									gap: spacing.sm,
-								}}
+								{...css({
+									'--display': 'grid',
+									'--grid-template-columns': 'minmax(0, 1fr) auto',
+									'--align-items': 'end',
+									'--gap': spacing.sm,
+								})}
 							>
 								<Combobox
 									id={'chart-color-' + chart.id}
@@ -2365,22 +2367,22 @@ export function WorkbookChartView(props: {
 						editedFields.length > 0 &&
 						editedSource && (
 							<fieldset
-								css={{
-									display: 'grid',
-									gap: spacing.xs,
-									maxHeight: 180,
-									overflow: 'auto',
-								}}
+								{...css({
+									'--display': 'grid',
+									'--gap': spacing.xs,
+									'--max-height': '180px',
+									'--overflow': 'auto',
+								})}
 							>
 								<legend>Show as line</legend>
 								{editedFields.map((field) => (
 									<label
 										key={field}
-										css={{
-											display: 'flex',
-											alignItems: 'center',
-											gap: spacing.sm,
-										}}
+										{...css({
+											'--display': 'flex',
+											'--align-items': 'center',
+											'--gap': spacing.sm,
+										})}
 									>
 										<Checkbox
 											checked={editedLineFields.includes(field)}
@@ -2419,7 +2421,11 @@ export function WorkbookChartView(props: {
 						] as const
 					).some((kind) => kind === settings.kind) && (
 						<label
-							css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': spacing.sm,
+							})}
 						>
 							<Checkbox
 								checked={Boolean(settings.showDataLabels)}
@@ -2437,7 +2443,11 @@ export function WorkbookChartView(props: {
 					)}
 					{settings.kind === 'waterfall' && (
 						<label
-							css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': spacing.sm,
+							})}
 						>
 							<Checkbox
 								checked={!settings.hideWaterfallTotal}
@@ -2454,7 +2464,13 @@ export function WorkbookChartView(props: {
 						</label>
 					)}
 					{settings.kind === 'waterfall' && (
-						<fieldset css={{ display: 'grid', gap: spacing.sm, margin: 0 }}>
+						<fieldset
+							{...css({
+								'--display': 'grid',
+								'--gap': spacing.sm,
+								'--margin': 0,
+							})}
+						>
 							<legend>Subtotals</legend>
 							{settings.waterfallSubtotals.map((subtotal, index) => {
 								const update = (change: Partial<typeof subtotal>) =>
@@ -2466,30 +2482,35 @@ export function WorkbookChartView(props: {
 										),
 									})
 								return (
-									<div key={index} css={{ display: 'grid', gap: spacing.sm }}>
+									<div
+										key={index}
+										{...css({ '--display': 'grid', '--gap': spacing.sm })}
+									>
 										<div
-											css={{
-												display: 'grid',
-												gridTemplateColumns:
+											{...css({
+												'--display': 'grid',
+												'--grid-template-columns':
 													'minmax(70px, 1fr) minmax(100px, 2fr) auto',
-												gap: spacing.sm,
-												alignItems: 'end',
-											}}
+												'--gap': spacing.sm,
+												'--align-items': 'end',
+											})}
 										>
-											<label css={{ display: 'grid', gap: spacing.xs }}>
+											<label
+												{...css({ '--display': 'grid', '--gap': spacing.xs })}
+											>
 												Value cell
 												<Input
-													css={getFieldControlCss()}
 													value={subtotal.address}
 													onChange={(event) =>
 														update({ address: event.currentTarget.value })
 													}
 												/>
 											</label>
-											<label css={{ display: 'grid', gap: spacing.xs }}>
+											<label
+												{...css({ '--display': 'grid', '--gap': spacing.xs })}
+											>
 												Subtotal label
 												<Input
-													css={getFieldControlCss()}
 													value={subtotal.label}
 													maxLength={120}
 													onChange={(event) =>
@@ -2516,11 +2537,11 @@ export function WorkbookChartView(props: {
 											</Button>
 										</div>
 										<label
-											css={{
-												display: 'flex',
-												gap: spacing.sm,
-												alignItems: 'center',
-											}}
+											{...css({
+												'--display': 'flex',
+												'--gap': spacing.sm,
+												'--align-items': 'center',
+											})}
 										>
 											<Checkbox
 												checked={Boolean(subtotal.useCellValue)}
@@ -2611,7 +2632,11 @@ export function WorkbookChartView(props: {
 					)}
 					{settings.kind === 'line' && (
 						<label
-							css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': spacing.sm,
+							})}
 						>
 							<Checkbox
 								checked={Boolean(settings.smoothLines)}
@@ -2627,7 +2652,11 @@ export function WorkbookChartView(props: {
 					)}
 					{canConnectMissingValues(settings.kind) && (
 						<label
-							css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': spacing.sm,
+							})}
 						>
 							<Checkbox
 								checked={Boolean(settings.connectMissingValues)}
@@ -2662,7 +2691,11 @@ export function WorkbookChartView(props: {
 					)}
 					{canShowTrendline(settings.kind) && (
 						<label
-							css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': spacing.sm,
+							})}
 						>
 							<Checkbox
 								checked={Boolean(settings.showTrendline)}
@@ -2724,10 +2757,9 @@ export function WorkbookChartView(props: {
 								/>
 							)}
 							{settings.trendlineType === 'moving-average' && (
-								<label css={{ display: 'grid', gap: spacing.xs }}>
+								<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 									Moving average period
 									<Input
-										css={getFieldControlCss()}
 										type="number"
 										min={2}
 										max={1000}
@@ -2744,12 +2776,11 @@ export function WorkbookChartView(props: {
 						</>
 					)}
 					{settings.kind === 'histogram' && (
-						<label css={{ display: 'grid', gap: spacing.xs }}>
+						<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 							Bucket size
 							<Input
 								type="number"
 								step="any"
-								css={getFieldControlCss()}
 								placeholder="Automatic"
 								value={settings.bucketSize}
 								onChange={(event) =>
@@ -2763,11 +2794,11 @@ export function WorkbookChartView(props: {
 					)}
 					{error && <div role="alert">{error}</div>}
 					<div
-						css={{
-							display: 'flex',
-							justifyContent: 'flex-end',
-							gap: spacing.xs,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--justify-content': 'flex-end',
+							'--gap': spacing.xs,
+						})}
 					>
 						<Button
 							type="button"

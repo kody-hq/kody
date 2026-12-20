@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { usePageCommands } from '../commands/context.tsx'
@@ -482,7 +482,7 @@ export function AccountMcpServersPage({
 						cells: {
 							name: renderNamedServer(item),
 							state: (
-								<span css={{ color: stateColor(item) }}>
+								<span {...css({ '--color': stateColor(item) })}>
 									{statusPending && item.enabled
 										? 'Checking…'
 										: stateLabel(item)}
@@ -494,7 +494,7 @@ export function AccountMcpServersPage({
 									title={item.enabled ? 'Enabled' : 'Disabled'}
 								/>
 							),
-							url: <span css={clampedCellCss}>{item.url}</span>,
+							url: <span {...css(clampedCellCss)}>{item.url}</span>,
 							tools: item.connected ? String(item.toolCount) : '—',
 						},
 					}))}
@@ -670,9 +670,9 @@ export function AccountMcpServersPage({
 								},
 							})
 						) : showServerNotFound ? (
-							<div css={{ ...recordBodyCss, gap: spacing.sm }}>
-								<h2 css={cardTitleCss}>Server not found</h2>
-								<p css={{ margin: 0, color: colors.textMuted }}>
+							<div {...css(recordBodyCss, { '--gap': spacing.sm })}>
+								<h2 {...css(cardTitleCss)}>Server not found</h2>
+								<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 									This MCP server does not exist for this account or is
 									unavailable.
 								</p>

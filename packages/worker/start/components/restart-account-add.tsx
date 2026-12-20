@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from './button.tsx'
 
 export function RestartAccountAdd(props: {
@@ -12,7 +12,7 @@ export function RestartAccountAdd(props: {
 			variant="secondary"
 			size="md"
 			disabled={!props.visible || props.disabled}
-			css={{ visibility: props.visible ? 'visible' : 'hidden' }}
+			{...css({ '--visibility': props.visible ? 'visible' : 'hidden' })}
 			onClick={props.onClick}
 		>
 			Start again

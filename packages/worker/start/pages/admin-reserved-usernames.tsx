@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -9,7 +9,7 @@ import {
 } from '#start/server/admin-mutations'
 import type { AdminReservedUsernamesLoaderData } from '#universal/loader-data.ts'
 import { cardCss, descriptionCss } from '#universal/styles/style-primitives.ts'
-import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { useState, type FormEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { usePageInvalidation } from '../page-invalidation.ts'
@@ -154,48 +154,49 @@ export function AdminReservedUsernamesPage(props: {
 					type="submit"
 					disabled={isMutating}
 					variant="primary"
-					css={{ justifySelf: 'start' }}
+					{...css({ '--justify-self': 'start' })}
 				>
 					{actionState === 'adding' ? 'Adding…' : 'Add'}
 				</Button>
 			</AccountManagementPanel>
-			<section css={cardCss}>
+			<section {...css(cardCss)}>
 				<h2
-					css={{
-						fontSize: typography.fontSize.lg,
-						fontWeight: typography.fontWeight.semibold,
-						margin: 0,
-					}}
+					{...css({
+						'--font-size': typography.fontSize.lg,
+						'--font-weight': typography.fontWeight.semibold,
+						'--margin': 0,
+					})}
 				>
 					Conflicts
 				</h2>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Registered accounts whose username is in the effective reserved set.
 					Resolve these in production before expanding the built-in list.
 				</p>
 				{status === 'ready' && conflicts.length === 0 ? (
-					<p css={{ color: colors.textMuted, margin: 0 }}>
+					<p {...css({ '--color': colors.textMuted, '--margin': 0 })}>
 						No registered usernames collide with the effective reserved set.
 					</p>
 				) : null}
 				<div
-					css={{
-						display: 'grid',
-						gridTemplateColumns: 'minmax(0, 1fr)',
-						gap: spacing.sm,
-					}}
+					{...css({
+						'--display': 'grid',
+						'--grid-template-columns': 'minmax(0, 1fr)',
+						'--gap': spacing.sm,
+					})}
 				>
 					{conflicts.map((conflict) => (
 						<div
 							key={conflict.stableUserId}
-							css={{
-								display: 'flex',
-								justifyContent: 'space-between',
-								gap: spacing.md,
-								flexWrap: 'wrap',
-								minWidth: 0,
-								'& > *': { minWidth: 0, maxWidth: '100%' },
-							}}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'space-between',
+								'--gap': spacing.md,
+								'--flex-wrap': 'wrap',
+								'--min-width': '0',
+								'--{&>*}_min-width': '0',
+								'--{&>*}_max-width': '100%',
+							})}
 						>
 							<strong>{conflict.username}</strong>
 							<IdValue value={conflict.stableUserId} label="stable user id" />
@@ -203,35 +204,35 @@ export function AdminReservedUsernamesPage(props: {
 					))}
 				</div>
 			</section>
-			<section css={cardCss}>
+			<section {...css(cardCss)}>
 				<h2
-					css={{
-						fontSize: typography.fontSize.lg,
-						fontWeight: typography.fontWeight.semibold,
-						margin: 0,
-					}}
+					{...css({
+						'--font-size': typography.fontSize.lg,
+						'--font-weight': typography.fontWeight.semibold,
+						'--margin': 0,
+					})}
 				>
 					Custom additions
 				</h2>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Runtime names stored in platform KV. Removing one makes it available
 					again.
 				</p>
 				{status === 'ready' && added.length === 0 ? (
-					<p css={{ color: colors.textMuted, margin: 0 }}>
+					<p {...css({ '--color': colors.textMuted, '--margin': 0 })}>
 						No custom reserved usernames.
 					</p>
 				) : null}
-				<div css={{ display: 'grid', gap: spacing.sm }}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 					{added.map((username) => (
 						<div
 							key={username}
-							css={{
-								display: 'flex',
-								justifyContent: 'space-between',
-								alignItems: 'center',
-								gap: spacing.md,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'space-between',
+								'--align-items': 'center',
+								'--gap': spacing.md,
+							})}
 						>
 							<code>{username}</code>
 							<Button
@@ -256,35 +257,35 @@ export function AdminReservedUsernamesPage(props: {
 					))}
 				</div>
 			</section>
-			<section css={cardCss}>
+			<section {...css(cardCss)}>
 				<h2
-					css={{
-						fontSize: typography.fontSize.lg,
-						fontWeight: typography.fontWeight.semibold,
-						margin: 0,
-					}}
+					{...css({
+						'--font-size': typography.fontSize.lg,
+						'--font-weight': typography.fontWeight.semibold,
+						'--margin': 0,
+					})}
 				>
 					Unreserved built-ins
 				</h2>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Built-in names that operators have explicitly made available. Restore
 					puts them back on the reserved list.
 				</p>
 				{status === 'ready' && removed.length === 0 ? (
-					<p css={{ color: colors.textMuted, margin: 0 }}>
+					<p {...css({ '--color': colors.textMuted, '--margin': 0 })}>
 						No built-in names are currently unreserved.
 					</p>
 				) : null}
-				<div css={{ display: 'grid', gap: spacing.sm }}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 					{removed.map((username) => (
 						<div
 							key={username}
-							css={{
-								display: 'flex',
-								justifyContent: 'space-between',
-								alignItems: 'center',
-								gap: spacing.md,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'space-between',
+								'--align-items': 'center',
+								'--gap': spacing.md,
+							})}
 						>
 							<code>{username}</code>
 							<Button
@@ -309,17 +310,17 @@ export function AdminReservedUsernamesPage(props: {
 					))}
 				</div>
 			</section>
-			<section css={cardCss}>
+			<section {...css(cardCss)}>
 				<h2
-					css={{
-						fontSize: typography.fontSize.lg,
-						fontWeight: typography.fontWeight.semibold,
-						margin: 0,
-					}}
+					{...css({
+						'--font-size': typography.fontSize.lg,
+						'--font-weight': typography.fontWeight.semibold,
+						'--margin': 0,
+					})}
 				>
 					Built-in names
 				</h2>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Code-defined denylist. Search to filter. These stay reserved unless
 					moved to Unreserved built-ins.
 				</p>
@@ -336,24 +337,21 @@ export function AdminReservedUsernamesPage(props: {
 						}}
 					/>
 				</Field>
-				<p css={{ color: colors.textMuted, margin: 0 }}>
+				<p {...css({ '--color': colors.textMuted, '--margin': 0 })}>
 					{matchingBuiltIn.length} of {builtIn.length} names
 				</p>
 				<ul
-					css={{
-						display: 'grid',
-						gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-						gap: spacing.sm,
-						listStyle: 'none',
-						margin: 0,
-						padding: 0,
-						[mq.tablet]: {
-							gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-						},
-						[mq.mobile]: {
-							gridTemplateColumns: 'minmax(0, 1fr)',
-						},
-					}}
+					{...css({
+						'--display': 'grid',
+						'--grid-template-columns': 'repeat(4, minmax(0, 1fr))',
+						'--gap': spacing.sm,
+						'--list-style': 'none',
+						'--margin': 0,
+						'--padding': 0,
+						'--between-640-1024_grid-template-columns':
+							'repeat(2, minmax(0, 1fr))',
+						'--mobile_grid-template-columns': 'minmax(0, 1fr)',
+					})}
 				>
 					{visibleBuiltIn.map((username) => (
 						<li key={username}>

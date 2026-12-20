@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import {
 	useExternalInstanceSync,
 	useResourceLifetime,
@@ -249,7 +249,7 @@ export function HyperframesPlayback({
 			}
 			onLoad={() => void load()}
 			referrerPolicy="no-referrer"
-			css={{ width: '100%', height: '100%', border: 0 }}
+			{...css({ '--width': '100%', '--height': '100%', '--border': '0' })}
 		/>
 	)
 }

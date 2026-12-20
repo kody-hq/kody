@@ -1,11 +1,11 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { useRouteContext } from '@tanstack/react-router'
 import { AdminUserDestinationPanel } from './admin-users-destination-panel.tsx'
 import { useState } from 'react'
-import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	AccountManagementMessage,
 	AccountManagementPanel,
@@ -150,7 +150,7 @@ function AdminDeletedUserDetail({
 		? softDeleteRestoreDeadlineIso(selectedUser.deleted_at)
 		: null
 	return (
-		<div css={recordBodyCss}>
+		<div {...css(recordBodyCss)}>
 			<AccountManagementMessage tone="error">
 				{selectedUser.username} is deleted.{' '}
 				{selectedUser.deleted_at &&
@@ -203,18 +203,18 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 		)
 	}
 	return (
-		<div css={recordBodyCss}>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
+		<div {...css(recordBodyCss)}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 				<h2
-					css={{
-						margin: 0,
-						fontSize: typography.fontSize.lg,
-						fontWeight: typography.fontWeight.semibold,
-					}}
+					{...css({
+						'--margin': 0,
+						'--font-size': typography.fontSize.lg,
+						'--font-weight': typography.fontWeight.semibold,
+					})}
 				>
 					{selectedUser.username}
 				</h2>
-				<p css={{ margin: 0, color: colors.textMuted }}>
+				<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 					Account metadata only, no credentials, packages, or other user content
 					appears on this page.
 				</p>
@@ -324,13 +324,13 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 			<AdminUserOrganizationsPanel orgs={props.orgs} />
 			<AccountManagementPanel title="Manage roles">
 				<div
-					css={{
-						display: 'grid',
-						gap: spacing.md,
-						gridTemplateColumns: 'minmax(0, 1fr) auto auto',
-						alignItems: 'end',
-						[mq.mobile]: { gridTemplateColumns: '1fr' },
-					}}
+					{...css({
+						'--display': 'grid',
+						'--gap': spacing.md,
+						'--grid-template-columns': 'minmax(0, 1fr) auto auto',
+						'--align-items': 'end',
+						'--mobile_grid-template-columns': '1fr',
+					})}
 				>
 					<Field label="Role">
 						<Select
@@ -378,15 +378,15 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 				>
 					{selectedUser.email_verification_delivery ? (
 						<p
-							css={{
-								margin: 0,
-								color:
+							{...css({
+								'--margin': 0,
+								'--color':
 									describeEmailVerificationDelivery(
 										selectedUser.email_verification_delivery,
 									).tone === 'error'
 										? colors.error
 										: colors.textMuted,
-							}}
+							})}
 						>
 							{describeEmailVerificationDelivery(
 								selectedUser.email_verification_delivery,
@@ -397,11 +397,11 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 						</p>
 					) : null}
 					<div
-						css={{
-							display: 'flex',
-							gap: spacing.md,
-							flexWrap: 'wrap',
-						}}
+						{...css({
+							'--display': 'flex',
+							'--gap': spacing.md,
+							'--flex-wrap': 'wrap',
+						})}
 					>
 						<Button
 							type="button"
@@ -441,10 +441,10 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 								readOnly
 								value={props.mintedVerifyUrl}
 								aria-label="One-time verify URL"
-								css={{
-									width: '100%',
-									fontFamily: typography.fontFamilyMono,
-								}}
+								{...css({
+									'--width': '100%',
+									'--font-family': typography.fontFamilyMono,
+								})}
 							/>
 						</Field>
 					) : null}
@@ -490,15 +490,15 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 								},
 							]}
 						/>
-						<div css={{ display: 'grid', gap: spacing.sm }}>
-							<p css={{ margin: 0, color: colors.textMuted }}>
+						<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+							<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 								<a
 									href={`/admin/orgs/${encodeURIComponent(personalOrganization.slug)}`}
 								>
 									Open personal organization
 								</a>
 							</p>
-							<p css={{ margin: 0, color: colors.textMuted }}>
+							<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 								Team organizations are listed in the Organizations panel.
 							</p>
 						</div>
@@ -538,7 +538,7 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 				{selectedUsage ? (
 					<>
 						{selectedUsage.warnings.length > 0 ? (
-							<div css={noticeCardCss}>
+							<div {...css(noticeCardCss)}>
 								<strong>Quota watch:</strong>{' '}
 								{selectedUsage.warnings
 									.map(
@@ -548,21 +548,21 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 									.join(', ')}
 							</div>
 						) : null}
-						<div css={{ display: 'grid', gap: spacing.sm }}>
+						<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 							<h3
-								css={{
-									margin: 0,
-									fontSize: typography.fontSize.base,
-								}}
+								{...css({
+									'--margin': 0,
+									'--font-size': typography.fontSize.base,
+								})}
 							>
 								Cloudflare Dynamic Worker cost
 							</h3>
 							<p
-								css={{
-									margin: 0,
-									fontSize: typography.fontSize.sm,
-									fontVariantNumeric: 'tabular-nums',
-								}}
+								{...css({
+									'--margin': 0,
+									'--font-size': typography.fontSize.sm,
+									'--font-variant-numeric': 'tabular-nums',
+								})}
 							>
 								{formatDynamicWorkerUsd(
 									selectedUsage.costVsPay.estimatedGrossUsd,
@@ -573,14 +573,14 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 								)}{' '}
 								list pay ·{' '}
 								<span
-									css={{
-										color:
+									{...css({
+										'--color':
 											selectedUsage.costVsPay.risk === 'paid_underwater'
 												? colors.danger
 												: selectedUsage.costVsPay.risk === 'free_near_allotment'
 													? colors.warningText
 													: colors.textMuted,
-									}}
+									})}
 								>
 									{formatAdminCostRiskStatus({
 										risk: selectedUsage.costVsPay.risk,
@@ -600,30 +600,30 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 								)
 							</p>
 							<p
-								css={{
-									margin: 0,
-									color: colors.textMuted,
-									fontSize: typography.fontSize.xs,
-								}}
+								{...css({
+									'--margin': 0,
+									'--color': colors.textMuted,
+									'--font-size': typography.fontSize.xs,
+								})}
 							>
 								{costVsPayFootnote}
 							</p>
 						</div>
-						<div css={{ display: 'grid', gap: spacing.sm }}>
+						<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 							<h3
-								css={{
-									margin: 0,
-									fontSize: typography.fontSize.base,
-								}}
+								{...css({
+									'--margin': 0,
+									'--font-size': typography.fontSize.base,
+								})}
 							>
 								Durable Object duration
 							</h3>
 							<p
-								css={{
-									margin: 0,
-									fontSize: typography.fontSize.sm,
-									fontVariantNumeric: 'tabular-nums',
-								}}
+								{...css({
+									'--margin': 0,
+									'--font-size': typography.fontSize.sm,
+									'--font-variant-numeric': 'tabular-nums',
+								})}
 							>
 								{formatDurableObjectGbSeconds(
 									selectedUsage.durableObjectDuration.gbSeconds,
@@ -635,20 +635,20 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 								RPCs)
 							</p>
 							<p
-								css={{
-									margin: 0,
-									color: colors.textMuted,
-									fontSize: typography.fontSize.xs,
-								}}
+								{...css({
+									'--margin': 0,
+									'--color': colors.textMuted,
+									'--font-size': typography.fontSize.xs,
+								})}
 							>
 								{durableObjectDurationFootnote}
 							</p>
 							<p
-								css={{
-									margin: 0,
-									fontSize: typography.fontSize.sm,
-									fontVariantNumeric: 'tabular-nums',
-								}}
+								{...css({
+									'--margin': 0,
+									'--font-size': typography.fontSize.sm,
+									'--font-variant-numeric': 'tabular-nums',
+								})}
 							>
 								Cloudflare-measured:{' '}
 								{formatDurableObjectGbSeconds(
@@ -666,11 +666,11 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 							{selectedUsage.durableObjectDuration.measured.byClass.length >
 							0 ? (
 								<p
-									css={{
-										margin: 0,
-										fontSize: typography.fontSize.xs,
-										fontVariantNumeric: 'tabular-nums',
-									}}
+									{...css({
+										'--margin': 0,
+										'--font-size': typography.fontSize.xs,
+										'--font-variant-numeric': 'tabular-nums',
+									})}
 								>
 									{selectedUsage.durableObjectDuration.measured.byClass
 										.map(
@@ -681,21 +681,21 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 								</p>
 							) : null}
 							<p
-								css={{
-									margin: 0,
-									color: colors.textMuted,
-									fontSize: typography.fontSize.xs,
-								}}
+								{...css({
+									'--margin': 0,
+									'--color': colors.textMuted,
+									'--font-size': typography.fontSize.xs,
+								})}
 							>
 								{measuredDurableObjectDurationFootnote}
 							</p>
 						</div>
-						<div css={{ display: 'grid', gap: spacing.md }}>
+						<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 							<h3
-								css={{
-									margin: 0,
-									fontSize: typography.fontSize.base,
-								}}
+								{...css({
+									'--margin': 0,
+									'--font-size': typography.fontSize.base,
+								})}
 							>
 								Monthly activity
 							</h3>
@@ -728,22 +728,22 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 								}))}
 							/>
 							<p
-								css={{
-									margin: 0,
-									color: colors.textMuted,
-									fontSize: typography.fontSize.xs,
-								}}
+								{...css({
+									'--margin': 0,
+									'--color': colors.textMuted,
+									'--font-size': typography.fontSize.xs,
+								})}
 							>
 								Legend values are for the current month (
 								{selectedUsage.currentMonth}).
 							</p>
 						</div>
-						<div css={{ display: 'grid', gap: spacing.md }}>
+						<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 							<h3
-								css={{
-									margin: 0,
-									fontSize: typography.fontSize.base,
-								}}
+								{...css({
+									'--margin': 0,
+									'--font-size': typography.fontSize.base,
+								})}
 							>
 								Entitlements
 							</h3>
@@ -775,14 +775,14 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 										limit: formatUsageLimit(item.limit),
 										used: (
 											<span
-												css={
+												{...css(
 													item.overEightyPercent
 														? {
-																color: chartColor.amber,
-																fontWeight: typography.fontWeight.semibold,
+																'--color': chartColor.amber,
+																'--font-weight': typography.fontWeight.semibold,
 															}
-														: {}
-												}
+														: {},
+												)}
 											>
 												{formatUsagePercent(item.percentOfLimit)}
 											</span>

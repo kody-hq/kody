@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { workspaceHomeHref } from '#client/routes/account-rail.ts'
 import { isPlainDocumentSearch } from '#universal/limited-browser.ts'
 import { homeSoftwareApplicationJsonLdScriptText } from '#universal/home-json-ld.ts'
@@ -80,7 +80,7 @@ import { shellQuery, ensureShellQuery } from '../shell-query.ts'
 import { NOT_FOUND_DOCUMENT_TITLE } from '#universal/document-head.ts'
 import { SiteHeader } from '../components/site-header.tsx'
 import { SiteFooter } from '../components/site-footer.tsx'
-import { visuallyHiddenUntilFocusedCss } from '#universal/styles/style-primitives.ts'
+import { skipLinkClass } from '#universal/styles/style-primitives.ts'
 import { PageHead } from '../components/page-head.tsx'
 import { buildAuthLink } from '#client/auth-links.ts'
 import {
@@ -91,6 +91,7 @@ import {
 import { AppBrowserEffects } from '../components/app-browser-effects.tsx'
 import 'tw-fade/dist/tw-fade.css'
 import '../../public/styles.css'
+import '../../.generated/tokenami.css'
 
 export const Route = createRootRouteWithContext<{
 	queryClient: QueryClient
@@ -230,7 +231,7 @@ export const Route = createRootRouteWithContext<{
 	errorComponent: ({ error }) => (
 		<main id="main">
 			{error instanceof Error && error.message === documentForbiddenMessage ? (
-				<section data-testid="unauthorized-page" css={mainGutterPaddingCss}>
+				<section data-testid="unauthorized-page" {...css(mainGutterPaddingCss)}>
 					<h1>Unauthorized</h1>
 					<p>{documentForbiddenMessage}</p>
 					<UnauthorizedAgentPrompt />
@@ -328,14 +329,14 @@ function LoadedAppLayout() {
 				<div
 					data-app-frame
 					data-app-interface={pageNavigation ? '' : undefined}
-					css={[
+					{...css(
 						appFrameCss,
 						standalone && {
-							minHeight: 'var(--app-frame-min-height, 100dvh)',
+							'--min-height': 'var(--app-frame-min-height, 100dvh)',
 						},
-					]}
+					)}
 				>
-					<a href="#main" css={visuallyHiddenUntilFocusedCss}>
+					<a href="#main" className={skipLinkClass}>
 						Skip to content
 					</a>
 					{authShell || standalone || workspace ? null : (
@@ -358,11 +359,11 @@ function LoadedAppLayout() {
 						data-workspace-content={workspace || undefined}
 						id={workspace ? undefined : 'main'}
 						tabIndex={-1}
-						css={
+						{...css(
 							workspace
-								? { width: '100%', flex: 1 }
-								: appMainCss(appShell, illustratedError)
-						}
+								? { '--width': '100%', '--flex': 1 }
+								: appMainCss(appShell, illustratedError),
+						)}
 					>
 						<Outlet />
 					</Content>
@@ -542,8 +543,6 @@ function DocumentShell({ children }: { children: ReactNode }) {
 				<AppBrowserEffects />
 				{children}
 				<Toaster />
-				{/* Classic script: hoist Emotion SSR styles before module hydrate. */}
-				<script src={publicAsset('/emotion-style-hoist.js')} />
 				{plainDocument ? null : <Scripts />}
 			</body>
 		</html>

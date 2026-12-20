@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import type { ReactNode, CSSProperties, Ref } from 'react'
-import type { CSSObject } from '@emotion/react'
+
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	renderLoginVisualPanel,
@@ -22,95 +22,82 @@ export function AuthLayout({
 	visitor?: AuthVisitor
 }) {
 	return (
-		<div ref={ref} css={authLayoutCss}>
+		<div ref={ref} className={authLayoutClass}>
 			{renderLoginVisualPanel(visitor)}
-			<div css={authPanelCss}>
+			<div className={authPanelClass}>
 				{renderMobileBrand()}
-				<div css={authCardCss}>
+				<div className={authCardClass}>
 					<header
 						data-rise
-						style={{ '--rise': '0' } as CSSProperties}
-						css={authHeadCss}
+						{...css(authHeadCss, { '--rise': '0' } as CSSProperties)}
 					>
 						<h1>{title}</h1>
 						{description && <p>{description}</p>}
 					</header>
 					{children}
 				</div>
-				<div css={authCornerCss}>
+				<div className={authCornerClass}>
 					<SiteLink href="/">&larr; Back to Kody</SiteLink>
 				</div>
 			</div>
 		</div>
 	)
 }
-const mobileMq = '@media (max-width: 900px)'
-const authLayoutCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
-	width: '100%',
-	[mobileMq]: {
-		gridTemplateColumns: '1fr',
-	},
-}
+const [authLayoutClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr) minmax(0, 1fr)',
+	'--width': '100%',
+	'--max-900_grid-template-columns': '1fr',
+})()
 
-const authPanelCss: CSSObject = {
-	display: 'flex',
-	flexDirection: 'column' as const,
-	justifyContent: 'center',
-	gap: spacing.xl,
-	padding: `clamp(${spacing.lg}, 4vw, ${spacing['2xl']})`,
-	position: 'relative' as const,
-	backgroundColor: colors.surface,
-	[mobileMq]: {
-		justifyContent: 'flex-start',
-		/* Was clamp(4.5rem, 12vw, 6rem) to clear the absolutely positioned
+const [authPanelClass] = css.compose({
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--justify-content': 'center',
+	'--gap': 'var(--space_xl)',
+	'--padding': 'clamp(var(--space_lg), 4vw, var(--space_2xl))',
+	'--position': 'relative',
+	'--background-color': 'var(--color_surface)',
+	'--max-900_justify-content': 'flex-start',
+	/* Was clamp(4.5rem, 12vw, 6rem) to clear the absolutely positioned
 		   corner. The corner is hidden at this breakpoint now, so the panel only
 		   needs its own breathing room. */
-		paddingTop: `clamp(${spacing.xl}, 6vw, ${spacing['2xl']})`,
-	},
-}
+	'--max-900_padding-top': 'clamp(var(--space_xl), 6vw, var(--space_2xl))',
+})()
 
-const authCardCss: CSSObject = {
-	width: 'min(100%, 400px)',
-	marginInline: 'auto',
-	display: 'flex',
-	flexDirection: 'column' as const,
-	gap: spacing.lg,
-}
+const [authCardClass] = css.compose({
+	'--width': 'min(100%, 400px)',
+	'--margin-inline': 'auto',
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': 'var(--space_lg)',
+})()
 
-const authHeadCss: CSSObject = {
-	'& h1': {
-		margin: 0,
-		fontSize: 'clamp(1.9rem, 3vw, 2.3rem)',
-		fontWeight: 760,
-		letterSpacing: '-0.025em',
-		lineHeight: 1.05,
-	},
-	'& p': {
-		margin: `${spacing.sm} 0 0`,
-		color: colors.textMuted,
-	},
+const authHeadCss: TokenamiProperties = {
+	'--{&_h1}_margin': 0,
+	'--{&_h1}_font-size': 'clamp(1.9rem, 3vw, 2.3rem)',
+	'--{&_h1}_font-weight': 760,
+	'--{&_h1}_letter-spacing': '-0.025em',
+	'--{&_h1}_line-height': 1.05,
+	'--{&_p}_margin': `${spacing.sm} 0 0`,
+	'--{&_p}_color': colors.textMuted,
+
 	/* Centred on phones to sit under the centred brand mark; the two-panel
 	   desktop layout keeps the heading left-aligned with the form below it. */
-	[mobileMq]: {
-		textAlign: 'center' as const,
-	},
+	'--max-900_text-align': 'center',
 }
 
-const authCornerCss: CSSObject = {
-	position: 'absolute' as const,
-	top: 'clamp(1rem, 2.5vw, 1.8rem)',
-	right: 'clamp(1rem, 2.5vw, 1.8rem)',
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
-	fontSize: '0.92rem',
-	'& > a': {
-		color: colors.textMuted,
-		textDecoration: 'none',
-	},
-	'& > a:hover': { color: colors.text },
+const [authCornerClass] = css.compose({
+	'--position': 'absolute',
+	'--top': 'clamp(1rem, 2.5vw, 1.8rem)',
+	'--right': 'clamp(1rem, 2.5vw, 1.8rem)',
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_md)',
+	'--font-size': '0.92rem',
+	'--{&>a}_color': 'var(--color_text-muted)',
+	'--{&>a}_text-decoration': 'none',
+	'--{&>a:hover}_color': 'var(--color_text)',
 	/*
 	 * Gone on phones, where this floated over the top of the card and crowded
 	 * the brand. The "back" link is redundant there because `authBrandMobileCss`
@@ -120,5 +107,5 @@ const authCornerCss: CSSObject = {
 	 * panel at `tabIndex={-1}`. Hiding it there would leave no reachable way
 	 * home.
 	 */
-	[mobileMq]: { display: 'none' },
-}
+	'--max-900_display': 'none',
+})()

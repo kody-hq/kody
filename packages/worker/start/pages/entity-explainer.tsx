@@ -1,8 +1,8 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { useCloseOnNavigation } from '../components/close-on-navigation.ts'
 import { dismissOpenPopoverPanel } from '#client/popover-open.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { SiteLink } from '../components/site-link.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { docHref } from '#universal/docs-nav.ts'
@@ -429,7 +429,7 @@ export function EntityExplainer(props: EntityExplainerProps) {
 					popoverTarget={panelId}
 					aria-label={copy.question}
 					data-entity-explainer-trigger={copy.id}
-					css={entityExplainerButtonCss}
+					{...css(entityExplainerButtonCss)}
 				>
 					{renderIcon('information', { size: '1.35rem' })}
 				</Button>
@@ -440,13 +440,13 @@ export function EntityExplainer(props: EntityExplainerProps) {
 					role="dialog"
 					aria-labelledby={titleId}
 					data-entity-explainer={copy.id}
-					css={entityExplainerPanelCss}
+					{...css(entityExplainerPanelCss)}
 				>
-					<p id={titleId} css={entityExplainerTitleCss}>
+					<p id={titleId} {...css(entityExplainerTitleCss)}>
 						{copy.question}
 					</p>
 					{copy.paragraphs.map((paragraph) => (
-						<p key={paragraph} css={entityExplainerBodyCss}>
+						<p key={paragraph} className={entityExplainerBodyClass}>
 							{paragraph}
 						</p>
 					))}
@@ -454,7 +454,7 @@ export function EntityExplainer(props: EntityExplainerProps) {
 						<SiteLink
 							key={link.href}
 							href={link.href}
-							css={entityExplainerLinkCss}
+							className={entityExplainerLinkClass}
 						>
 							{link.label}
 						</SiteLink>
@@ -465,56 +465,54 @@ export function EntityExplainer(props: EntityExplainerProps) {
 	}
 }
 
-const entityExplainerButtonCss: CSSObject = {
-	marginInline: `calc(-1 * ${spacing.xs})`,
-	anchorName: entityExplainerAnchor,
+const entityExplainerButtonCss: TokenamiProperties = {
+	'--margin-inline': `calc(-1 * ${spacing.xs})`,
+	'--anchor-name': entityExplainerAnchor,
 }
 
-const entityExplainerPanelCss: CSSObject = {
+const entityExplainerPanelCss: TokenamiProperties = {
 	// Leave `display` unset so a closed popover keeps the UA `display: none`.
-	positionAnchor: entityExplainerAnchor,
-	positionArea: 'bottom span-right',
-	positionTryFallbacks: 'flip-block, flip-inline',
-	inset: 'auto',
-	width: 'min(28rem, calc(100vw - 2.5rem))',
-	maxHeight: 'min(70dvh, 24rem)',
-	overflow: 'auto',
-	gap: spacing.sm,
-	margin: spacing.sm,
-	padding: `${spacing.md} ${spacing.md}`,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.lg,
-	background: colors.surface,
-	color: colors.text,
-	boxShadow: shadows.md,
-	boxSizing: 'border-box' as const,
-	'&:popover-open': {
-		display: 'grid',
-	},
+	'--position-anchor': entityExplainerAnchor,
+	'--position-area': 'bottom span-right',
+	'--position-try-fallbacks': 'flip-block, flip-inline',
+	'--inset': 'auto',
+	'--width': 'min(28rem, calc(100vw - 2.5rem))',
+	'--max-height': 'min(70dvh, 24rem)',
+	'--overflow': 'auto',
+	'--gap': spacing.sm,
+	'--margin': spacing.sm,
+	'--padding': `${spacing.md} ${spacing.md}`,
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': radius.lg,
+	'--background': colors.surface,
+	'--color': colors.text,
+	'--box-shadow': shadows.md,
+	'--box-sizing': 'border-box',
+	'--{&:popover-open}_display': 'grid',
 }
 
-const entityExplainerTitleCss: CSSObject = {
-	margin: 0,
-	fontWeight: typography.fontWeight.bold,
-	fontSize: '1.05rem',
-	letterSpacing: '-0.02em',
-	lineHeight: 1.25,
+const entityExplainerTitleCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-weight': typography.fontWeight.bold,
+	'--font-size': '1.05rem',
+	'--letter-spacing': '-0.02em',
+	'--line-height': 1.25,
 }
 
-const entityExplainerBodyCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: '0.98rem',
-	lineHeight: 1.5,
-	textWrap: 'pretty' as const,
-}
+const [entityExplainerBodyClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.98rem',
+	'--line-height': 1.5,
+	'--text-wrap': 'pretty',
+})()
 
-const entityExplainerLinkCss: CSSObject = {
-	color: colors.primaryText,
-	fontWeight: typography.fontWeight.semibold,
-	fontSize: typography.fontSize.sm,
-	width: 'fit-content',
-	minHeight: '44px',
-	display: 'inline-flex',
-	alignItems: 'center',
-}
+const [entityExplainerLinkClass] = css.compose({
+	'--color': 'var(--color_primary-text)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--font-size': 'var(--size_sm)',
+	'--width': 'fit-content',
+	'--min-height': '44px',
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+})()

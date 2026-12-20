@@ -62,10 +62,10 @@ test('the error state keeps its reserved size and Try again refetches', async ()
 	renderToStaticMarkup(createElement(CaptureSection))
 	if (!element) throw new Error('Section did not render.')
 	const props = element.props as {
-		css: { minBlockSize: string }
+		style: { '--min-block-size': string }
 		children: ReactNode
 	}
-	expect(props.css.minBlockSize).toBe('12rem')
+	expect(props.style['--min-block-size']).toBe('12rem')
 	const retryButton = elementsWithClickHandlers(props.children)[0]
 	if (!retryButton) throw new Error('Try again button is missing.')
 	await (retryButton.props.onClick as () => void)()

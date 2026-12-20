@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { publicAsset } from '../public-assets.ts'
 import { useCallback, useMemo, type CSSProperties } from 'react'
 import { stageParallaxRef } from './hero-stage.tsx'

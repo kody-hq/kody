@@ -1,5 +1,3 @@
-/** @jsxImportSource @emotion/react */
-
 import type { ReactNode } from 'react'
 import { renderIcon } from './icon.tsx'
 

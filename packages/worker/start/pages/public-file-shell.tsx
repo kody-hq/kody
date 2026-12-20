@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { stackCss } from '../components/layout.tsx'
 import { Button } from '../components/button.tsx'
 import { WorkspaceEmptyFolder } from './workspace-empty-folder.tsx'
@@ -58,38 +58,44 @@ export function PublicFileShell({
 	const directory = file.mediaType === workspaceDirectoryMediaType
 	return (
 		<div
-			css={{
-				height: 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
-				display: 'flex',
-				flexDirection: 'column',
-				background: colors.background,
-				color: colors.text,
-			}}
+			{...css({
+				'--height': 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
+				'--display': 'flex',
+				'--flex-direction': 'column',
+				'--background': colors.background,
+				'--color': colors.text,
+			})}
 		>
 			<header
-				css={{
-					display: 'flex',
-					alignItems: 'center',
-					gap: spacing.md,
-					padding: `${spacing.sm} ${spacing.lg}`,
-					borderBottom: `1px solid ${colors.border}`,
-					flexShrink: 0,
-					minWidth: 0,
-					'@media(max-width:600px)': {
-						padding: `${spacing.sm} ${spacing.md}`,
-						gap: spacing.sm,
-						flexWrap: 'wrap',
-					},
-				}}
+				{...css({
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--gap': spacing.md,
+					'--padding': `${spacing.sm} ${spacing.lg}`,
+					'--border-bottom': `1px solid ${colors.border}`,
+					'--flex-shrink': 0,
+					'--min-width': '0',
+					'--max-600_padding': `${spacing.sm} ${spacing.md}`,
+					'--max-600_gap': spacing.sm,
+					'--max-600_flex-wrap': 'wrap',
+				})}
 			>
 				<SiteLink
 					href="/"
 					aria-label="Kody"
-					css={{ display: 'flex', color: colors.text, flexShrink: 0 }}
+					{...css({
+						'--display': 'flex',
+						'--color': colors.text,
+						'--flex-shrink': 0,
+					})}
 				>
 					<span
 						aria-hidden="true"
-						css={{ display: 'block', width: 83, height: 24 }}
+						{...css({
+							'--display': 'block',
+							'--width': '83px',
+							'--height': '24px',
+						})}
 						dangerouslySetInnerHTML={{
 							__html: kodyLogoOutlinedSvgMarkup('currentColor'),
 						}}
@@ -97,49 +103,50 @@ export function PublicFileShell({
 				</SiteLink>
 				<nav
 					aria-label="Shared file path"
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						gap: spacing.sm,
-						minWidth: 0,
-						flex: 1,
-						overflowX: 'auto',
-						fontSize: 13,
-						'& a': {
-							color: colors.text,
-							textUnderlineOffset: 3,
-							textDecorationColor: colors.border,
-						},
-						'& a:hover': { textDecorationColor: 'currentColor' },
-						'@media(max-width:600px)': { order: 3, flexBasis: '100%' },
-					}}
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--gap': spacing.sm,
+						'--min-width': '0',
+						'--flex': 1,
+						'--overflow-x': 'auto',
+						'--font-size': '13px',
+						'--{&_a}_color': colors.text,
+						'--{&_a}_text-underline-offset': '3px',
+						'--{&_a}_text-decoration-color': colors.border,
+						'--{&_a:hover}_text-decoration-color': 'currentColor',
+						'--max-600_order': 3,
+						'--max-600_flex-basis': '100%',
+					})}
 				>
 					{chain.map((item, index) => (
 						<span
 							key={item.id}
-							css={{
-								display: 'inline-flex',
-								gap: spacing.sm,
-								alignItems: 'center',
-								minWidth: 0,
-								maxWidth:
+							{...css({
+								'--display': 'inline-flex',
+								'--gap': spacing.sm,
+								'--align-items': 'center',
+								'--min-width': '0',
+								'--max-width':
 									index === chain.length - 1 ? '100%' : 'min(180px, 45vw)',
-								flexShrink: index === chain.length - 1 ? 1 : 0,
-							}}
+								'--flex-shrink': index === chain.length - 1 ? 1 : 0,
+							})}
 						>
 							{index > 0 && (
-								<span css={{ color: colors.textMuted, display: 'flex' }}>
+								<span
+									{...css({ '--color': colors.textMuted, '--display': 'flex' })}
+								>
 									<ShareIcon kind="chevron" />
 								</span>
 							)}
 							{index === chain.length - 1 ? (
 								<span
 									aria-current="page"
-									css={{
-										whiteSpace: 'nowrap',
-										overflow: 'hidden',
-										textOverflow: 'ellipsis',
-									}}
+									{...css({
+										'--white-space': 'nowrap',
+										'--overflow': 'hidden',
+										'--text-overflow': 'ellipsis',
+									})}
 								>
 									{item.name}
 								</span>
@@ -147,12 +154,12 @@ export function PublicFileShell({
 								<SiteLink
 									href={href(item.id)}
 									title={item.name}
-									css={{
-										minWidth: 0,
-										whiteSpace: 'nowrap',
-										overflow: 'hidden',
-										textOverflow: 'ellipsis',
-									}}
+									{...css({
+										'--min-width': '0',
+										'--white-space': 'nowrap',
+										'--overflow': 'hidden',
+										'--text-overflow': 'ellipsis',
+									})}
 								>
 									{item.name}
 								</SiteLink>
@@ -161,12 +168,12 @@ export function PublicFileShell({
 					))}
 				</nav>
 				<div
-					css={{
-						display: 'flex',
-						gap: spacing.xs,
-						alignItems: 'center',
-						marginLeft: 'auto',
-					}}
+					{...css({
+						'--display': 'flex',
+						'--gap': spacing.xs,
+						'--align-items': 'center',
+						'--margin-left': 'auto',
+					})}
 				>
 					<PublicShareActions
 						key={file.id}
@@ -179,45 +186,44 @@ export function PublicFileShell({
 			</header>
 			<section
 				aria-label={file.name}
-				css={{
-					flex: 1,
-					minHeight: 0,
-					overflow: 'auto',
-					display: 'flex',
-					flexDirection: 'column',
-				}}
+				{...css({
+					'--flex': 1,
+					'--min-height': '0',
+					'--overflow': 'auto',
+					'--display': 'flex',
+					'--flex-direction': 'column',
+				})}
 			>
 				{directory ? (
 					<div
-						css={{
-							...stackCss('lg'),
-							width: '100%',
-							maxWidth: 1040,
-							boxSizing: 'border-box',
-							marginInline: 'auto',
-							padding: `clamp(${spacing.md}, 4vw, ${spacing.xl}) clamp(${spacing.md}, 4vw, ${spacing.lg})`,
-						}}
+						{...css(stackCss('lg'), {
+							'--width': '100%',
+							'--max-width': '1040px',
+							'--box-sizing': 'border-box',
+							'--margin-inline': 'auto',
+							'--padding': `clamp(${spacing.md}, 4vw, ${spacing.xl}) clamp(${spacing.md}, 4vw, ${spacing.lg})`,
+						})}
 					>
 						<div
-							css={{
-								display: 'flex',
-								gap: spacing.md,
-								alignItems: 'center',
-							}}
+							{...css({
+								'--display': 'flex',
+								'--gap': spacing.md,
+								'--align-items': 'center',
+							})}
 						>
 							<ShareIcon kind="folder" />
 							<h1
-								css={{
-									margin: 0,
-									minWidth: 0,
-									overflowWrap: 'anywhere',
-									fontSize: 26,
-								}}
+								{...css({
+									'--margin': 0,
+									'--min-width': '0',
+									'--overflow-wrap': 'anywhere',
+									'--font-size': '26px',
+								})}
 							>
 								{file.name}
 							</h1>
 						</div>
-						<div css={{ display: 'grid', gap: 0 }}>
+						<div {...css({ '--display': 'grid', '--gap': 0 })}>
 							{items.length === 0 ? (
 								<WorkspaceEmptyFolder />
 							) : (
@@ -225,22 +231,25 @@ export function PublicFileShell({
 									<SiteLink
 										key={item.id}
 										href={href(item.id)}
-										css={{
-											display: 'flex',
-											gap: spacing.md,
-											alignItems: 'center',
-											padding: `${spacing.md} ${spacing.sm}`,
-											borderBottom: `1px solid ${colors.borderSubtle}`,
-											fontSize: 14,
-											color: colors.text,
-											textDecoration: 'none',
-											'&:hover': { background: colors.borderSubtle },
-											'&:focus-visible': {
-												outline: `2px solid ${colors.primary}`,
-											},
-										}}
+										{...css({
+											'--display': 'flex',
+											'--gap': spacing.md,
+											'--align-items': 'center',
+											'--padding': `${spacing.md} ${spacing.sm}`,
+											'--border-bottom': `1px solid ${colors.borderSubtle}`,
+											'--font-size': '14px',
+											'--color': colors.text,
+											'--text-decoration': 'none',
+											'--hover_background': colors.borderSubtle,
+											'--focus-visible_outline': `2px solid ${colors.primary}`,
+										})}
 									>
-										<span css={{ display: 'flex', color: colors.textMuted }}>
+										<span
+											{...css({
+												'--display': 'flex',
+												'--color': colors.textMuted,
+											})}
+										>
 											<ShareIcon
 												kind={
 													item.mediaType === workspaceDirectoryMediaType
@@ -250,7 +259,11 @@ export function PublicFileShell({
 											/>
 										</span>
 										<span
-											css={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}
+											{...css({
+												'--flex': 1,
+												'--min-width': '0',
+												'--overflow-wrap': 'anywhere',
+											})}
 										>
 											{item.name}
 										</span>
@@ -260,11 +273,11 @@ export function PublicFileShell({
 							)}
 						</div>
 						<p
-							css={{
-								color: colors.textMuted,
-								fontSize: 12,
-								margin: 0,
-							}}
+							{...css({
+								'--color': colors.textMuted,
+								'--font-size': '12px',
+								'--margin': 0,
+							})}
 						>
 							Shared by @{scope.orgSlug}
 						</p>
@@ -275,28 +288,27 @@ export function PublicFileShell({
 						{items.length > 0 && (
 							<nav
 								aria-label="Shared contents"
-								css={{
-									maxWidth: 880,
-									width: '100%',
-									boxSizing: 'border-box',
-									padding: `${spacing.md} ${spacing.xl} ${spacing.xl}`,
-									marginInline: 'auto',
-									display: 'grid',
-									gap: spacing.xs,
-								}}
+								{...css({
+									'--max-width': '880px',
+									'--width': '100%',
+									'--box-sizing': 'border-box',
+									'--padding': `${spacing.md} ${spacing.xl} ${spacing.xl}`,
+									'--margin-inline': 'auto',
+									'--display': 'grid',
+									'--gap': spacing.xs,
+								})}
 							>
 								{items.map((item) => (
 									<SiteLink
 										key={item.id}
 										href={href(item.id)}
-										css={{
-											...shareActionCss,
-											justifyContent: 'flex-start',
-											minWidth: 0,
-											whiteSpace: 'normal',
-											overflowWrap: 'anywhere',
-											fontSize: 14,
-										}}
+										{...css(shareActionCss, {
+											'--justify-content': 'flex-start',
+											'--min-width': '0',
+											'--white-space': 'normal',
+											'--overflow-wrap': 'anywhere',
+											'--font-size': '14px',
+										})}
 									>
 										<ShareIcon
 											kind={
@@ -319,40 +331,45 @@ export function PublicFileShell({
 export function SharedFileUnavailable() {
 	return (
 		<div
-			css={{
-				minHeight: 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
-				display: 'grid',
-				placeItems: 'center',
-				background: colors.background,
-				color: colors.text,
-				padding: spacing.lg,
-				boxSizing: 'border-box',
-			}}
+			{...css({
+				'--min-height': 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
+				'--display': 'grid',
+				'--place-items': 'center',
+				'--background': colors.background,
+				'--color': colors.text,
+				'--padding': spacing.lg,
+				'--box-sizing': 'border-box',
+			})}
 		>
 			<div
-				css={{
-					...stackCss('md', 'center'),
-					maxWidth: 360,
-					textAlign: 'center',
-				}}
+				{...css(stackCss('md', 'center'), {
+					'--max-width': '360px',
+					'--text-align': 'center',
+				})}
 			>
 				<span
 					aria-label="Kody"
-					css={{ display: 'inline-block', width: 96, height: 28 }}
+					{...css({
+						'--display': 'inline-block',
+						'--width': '96px',
+						'--height': '28px',
+					})}
 					dangerouslySetInnerHTML={{
 						__html: kodyLogoOutlinedSvgMarkup('currentColor'),
 					}}
 				/>
-				<h1 css={{ fontSize: 22, margin: `${spacing.md} 0 0` }}>
+				<h1
+					{...css({ '--font-size': '22px', '--margin': `${spacing.md} 0 0` })}
+				>
 					This link is unavailable
 				</h1>
 				<p
-					css={{
-						fontSize: 14,
-						lineHeight: 1.6,
-						color: colors.textMuted,
-						margin: 0,
-					}}
+					{...css({
+						'--font-size': '14px',
+						'--line-height': 1.6,
+						'--color': colors.textMuted,
+						'--margin': 0,
+					})}
 				>
 					Ask the sender for a new link or a direct invitation.
 				</p>

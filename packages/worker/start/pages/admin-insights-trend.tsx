@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import type { countTrend } from '#client/routes/admin-insights-signals.ts'
 import { colors, typography } from '#universal/styles/tokens.ts'
@@ -17,11 +17,11 @@ export function Trend({
 	const direction = change > 0 ? '↑' : '↓'
 	return (
 		<p
-			css={{
-				margin: 0,
-				fontSize: typography.fontSize.sm,
-				fontVariantNumeric: 'tabular-nums',
-			}}
+			{...css({
+				'--margin': 0,
+				'--font-size': typography.fontSize.sm,
+				'--font-variant-numeric': 'tabular-nums',
+			})}
 		>
 			{label} {period === 'day' ? 'yesterday' : `last ${period}`}{' '}
 			<strong>{formatIntegerNumber(trend.current)}</strong>
@@ -31,7 +31,7 @@ export function Trend({
 				: `${direction} ${formatIntegerNumber(Math.abs(change))}`}{' '}
 			vs prior {period}
 			{trend.unusual ? (
-				<strong css={{ color: colors.warningText }}> · Unusual</strong>
+				<strong {...css({ '--color': colors.warningText })}> · Unusual</strong>
 			) : null}
 		</p>
 	)

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -54,14 +54,14 @@ const dangerAccentEdge: AccentEdge = {
 	tone: 'danger',
 	width: 'lg',
 }
-const mutedCss = { margin: 0, color: colors.textMuted }
-const listCss = {
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-	display: 'grid',
-	gap: spacing.sm,
-}
+const mutedCss = { '--margin': 0, '--color': colors.textMuted }
+const [listClass] = css.compose({
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+})()
 type ApprovalPath = {
 	username: string
 	kodyId: string
@@ -86,42 +86,41 @@ function renderChange(
 		<li
 			key={index}
 			data-testid={`approval-change-${index}`}
-			css={{
-				...getInsetCardCss({
+			{...css(
+				getInsetCardCss({
 					accentEdge: change.error ? dangerAccentEdge : null,
 				}),
-				display: 'grid',
-				gap: spacing.xs,
-			}}
+				{ '--display': 'grid', '--gap': spacing.xs },
+			)}
 		>
 			<div
-				css={{
-					display: 'flex',
-					flexWrap: 'wrap',
-					gap: spacing.sm,
-					alignItems: 'baseline',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--flex-wrap': 'wrap',
+					'--gap': spacing.sm,
+					'--align-items': 'baseline',
+				})}
 			>
 				<strong>{change.needKey}</strong>
 				{needSummary(change) ? (
-					<span css={{ ...mutedCss, fontSize: typography.fontSize.sm }}>
+					<span {...css(mutedCss, { '--font-size': typography.fontSize.sm })}>
 						{needSummary(change)}
 					</span>
 				) : null}
 			</div>
 			{change.need?.description ? (
-				<p css={mutedCss}>{change.need.description}</p>
+				<p {...css(mutedCss)}>{change.need.description}</p>
 			) : null}
 			<dl
-				css={{
-					margin: 0,
-					display: 'grid',
-					gridTemplateColumns: 'max-content 1fr',
-					columnGap: spacing.sm,
-					rowGap: spacing.xs,
-					'& dt': { color: colors.textMuted },
-					'& dd': { margin: 0 },
-				}}
+				{...css({
+					'--margin': 0,
+					'--display': 'grid',
+					'--grid-template-columns': 'max-content 1fr',
+					'--column-gap': spacing.sm,
+					'--row-gap': spacing.xs,
+					'--{&_dt}_color': colors.textMuted,
+					'--{&_dd}_margin': 0,
+				})}
 			>
 				{approved ? (
 					<>
@@ -137,20 +136,20 @@ function renderChange(
 						<dt>After</dt>
 						<dd>
 							<strong>{approvalAfterLabel(change)}</strong>
-							{noop ? <span css={mutedCss}> (no change)</span> : null}
+							{noop ? <span {...css(mutedCss)}> (no change)</span> : null}
 						</dd>
 					</>
 				)}
 			</dl>
 			{!approved && change.willEnable && change.target.type === 'trigger' ? (
-				<p css={{ margin: 0, color: colors.warningText }}>
+				<p {...css({ '--margin': 0, '--color': colors.warningText })}>
 					Approving turns on {describeTrigger(change.target.trigger)} for you.
 				</p>
 			) : null}
 			{change.error ? (
 				<p
 					data-testid="approval-change-error"
-					css={{ margin: 0, color: colors.danger }}
+					{...css({ '--margin': 0, '--color': colors.danger })}
 				>
 					{change.error.message}
 					{change.error.createUrl ? (
@@ -195,22 +194,21 @@ function renderEnable(
 		<li
 			key={`${entry.trigger.kind}:${entry.trigger.name}`}
 			data-testid={`approval-enable-${index}`}
-			css={{
-				...getInsetCardCss({
+			{...css(
+				getInsetCardCss({
 					accentEdge: entry.error ? dangerAccentEdge : null,
 				}),
-				display: 'grid',
-				gap: spacing.xs,
-			}}
+				{ '--display': 'grid', '--gap': spacing.xs },
+			)}
 		>
 			<strong>{label}</strong>
 			{status ? (
 				<p
-					css={
+					{...css(
 						entry.willEnable || turnedOn
-							? { margin: 0, color: colors.warningText }
-							: mutedCss
-					}
+							? { '--margin': 0, '--color': colors.warningText }
+							: mutedCss,
+					)}
 				>
 					{status}
 				</p>
@@ -218,7 +216,7 @@ function renderEnable(
 			{entry.error ? (
 				<p
 					data-testid="approval-enable-error"
-					css={{ margin: 0, color: colors.danger }}
+					{...css({ '--margin': 0, '--color': colors.danger })}
 				>
 					{entry.error.message}
 				</p>
@@ -234,13 +232,13 @@ function renderGroup(
 		<section
 			key={group.key}
 			aria-label={group.title}
-			css={{ display: 'grid', gap: spacing.sm }}
+			{...css({ '--display': 'grid', '--gap': spacing.sm })}
 		>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2 css={cardTitleCss}>{group.title}</h2>
-				<p css={mutedCss}>{group.description}</p>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+				<h2 {...css(cardTitleCss)}>{group.title}</h2>
+				<p {...css(mutedCss)}>{group.description}</p>
 			</div>
-			<ul css={listCss}>
+			<ul className={listClass}>
 				{group.changes.map(({ change, index }) =>
 					renderChange(change, index, approved),
 				)}
@@ -342,16 +340,16 @@ export function PackageCredentialApprovalRoute({
 	const promptProblems = message ? [message, ...problems] : problems
 	return (
 		<section
-			css={stackedPageCss}
+			{...css(stackedPageCss)}
 			data-testid="credential-approval"
 			aria-busy={snapshot.kind === 'pending' ? 'true' : undefined}
 		>
-			<header css={pageHeaderCss}>
-				<span css={pageEyebrowCss}>Approve credential mappings</span>
-				<h1 css={pageTitleCss}>
+			<header {...css(pageHeaderCss)}>
+				<span {...css(pageEyebrowCss)}>Approve credential mappings</span>
+				<h1 {...css(pageTitleCss)}>
 					Choose credentials for <code>{packageName}</code>
 				</h1>
-				<p css={pageDescriptionCss}>
+				<p {...css(pageDescriptionCss)}>
 					Review which credential each need of this package will use. Nothing
 					changes until you approve, and approving saves every change below at
 					once. Credential values are never shown.
@@ -361,12 +359,11 @@ export function PackageCredentialApprovalRoute({
 			{snapshot.kind === 'error' ? (
 				<section
 					role="alert"
-					css={{
-						...getCardCss({ accentEdge: dangerAccentEdge }),
-						justifyItems: 'start',
-					}}
+					{...css(getCardCss({ accentEdge: dangerAccentEdge }), {
+						'--justify-items': 'start',
+					})}
 				>
-					<p css={{ margin: 0 }}>
+					<p {...css({ '--margin': 0 })}>
 						{snapshot.error?.message ?? 'Kody could not load this approval.'}
 					</p>
 					<CopyTextButton
@@ -391,14 +388,18 @@ export function PackageCredentialApprovalRoute({
 				<section
 					aria-label="Note from your agent"
 					data-testid="credential-approval-reason"
-					css={getCardCss({
-						accentEdge: { side: 'left', tone: 'neutral', width: 'lg' },
-					})}
+					{...css(
+						getCardCss({
+							accentEdge: { side: 'left', tone: 'neutral', width: 'lg' },
+						}),
+					)}
 				>
-					<p css={{ ...mutedCss, fontSize: typography.fontSize.sm }}>
+					<p {...css(mutedCss, { '--font-size': typography.fontSize.sm })}>
 						Note from the agent that made this link (Kody did not write this):
 					</p>
-					<p css={{ margin: 0, whiteSpace: 'pre-wrap' }}>{view.reason}</p>
+					<p {...css({ '--margin': 0, '--white-space': 'pre-wrap' })}>
+						{view.reason}
+					</p>
 				</section>
 			) : null}
 
@@ -406,12 +407,14 @@ export function PackageCredentialApprovalRoute({
 				<section
 					role="status"
 					data-testid="credential-approval-done"
-					css={getCardCss({
-						accentEdge: { side: 'left', tone: 'accent', width: 'lg' },
-					})}
+					{...css(
+						getCardCss({
+							accentEdge: { side: 'left', tone: 'accent', width: 'lg' },
+						}),
+					)}
 				>
-					<h2 css={cardTitleCss}>Approved</h2>
-					<p css={{ margin: 0 }}>
+					<h2 {...css(cardTitleCss)}>Approved</h2>
+					<p {...css({ '--margin': 0 })}>
 						{approvalDoneCopy(reviewed)}
 						{view.changes.length > 0 ? (
 							<>
@@ -430,10 +433,10 @@ export function PackageCredentialApprovalRoute({
 				<section
 					role="alert"
 					data-testid="credential-approval-errors"
-					css={getCardCss({ accentEdge: dangerAccentEdge })}
+					{...css(getCardCss({ accentEdge: dangerAccentEdge }))}
 				>
-					<h2 css={cardTitleCss}>This link has problems</h2>
-					<ul css={{ margin: 0, paddingLeft: spacing.lg }}>
+					<h2 {...css(cardTitleCss)}>This link has problems</h2>
+					<ul {...css({ '--margin': 0, '--padding-left': spacing.lg })}>
 						{view.errors.map((error) => (
 							<li key={error}>{error}</li>
 						))}
@@ -445,8 +448,8 @@ export function PackageCredentialApprovalRoute({
 			view.changes.length === 0 &&
 			view.enable.length === 0 &&
 			view.errors.length === 0 ? (
-				<section css={cardCss}>
-					<p css={{ margin: 0 }}>
+				<section {...css(cardCss)}>
+					<p {...css({ '--margin': 0 })}>
 						This link proposes no mappings or triggers to turn on. Ask your
 						agent for a new link.
 					</p>
@@ -454,7 +457,7 @@ export function PackageCredentialApprovalRoute({
 			) : null}
 
 			{view && view.changes.length > 0 ? (
-				<section css={{ ...cardCss, gap: spacing.lg }}>
+				<section {...css(cardCss, { '--gap': spacing.lg })}>
 					{groupApprovalChanges(view.changes).map((group) =>
 						renderGroup(group, approved),
 					)}
@@ -464,11 +467,11 @@ export function PackageCredentialApprovalRoute({
 			{view && view.enable.length > 0 ? (
 				<section
 					aria-label="Triggers to turn on"
-					css={{ ...cardCss, gap: spacing.sm }}
+					{...css(cardCss, { '--gap': spacing.sm })}
 				>
-					<div css={{ display: 'grid', gap: spacing.xs }}>
-						<h2 css={cardTitleCss}>Turn on</h2>
-						<p css={mutedCss}>
+					<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+						<h2 {...css(cardTitleCss)}>Turn on</h2>
+						<p {...css(mutedCss)}>
 							Triggers this link turns on for you. Their credentials are not
 							changed.
 							{view.sender
@@ -477,14 +480,14 @@ export function PackageCredentialApprovalRoute({
 						</p>
 						{view.sender?.kind === 'member' ? (
 							<details data-testid="credential-approval-sender-details">
-								<summary css={mutedCss}>Details</summary>
-								<p css={mutedCss}>
+								<summary {...css(mutedCss)}>Details</summary>
+								<p {...css(mutedCss)}>
 									Member person id: <code>{view.sender.value}</code>
 								</p>
 							</details>
 						) : null}
 					</div>
-					<ul css={listCss}>
+					<ul className={listClass}>
 						{view.enable.map((entry, index) =>
 							renderEnable(
 								entry,
@@ -510,23 +513,23 @@ export function PackageCredentialApprovalRoute({
 				view.enable.length > 0 ||
 				problems.length > 0) ? (
 				<section
-					css={{
-						display: 'grid',
-						gap: spacing.sm,
-						justifyItems: 'start',
-					}}
+					{...css({
+						'--display': 'grid',
+						'--gap': spacing.sm,
+						'--justify-items': 'start',
+					})}
 				>
 					{message ? (
 						<p
 							role="alert"
 							data-testid="credential-approval-message"
-							css={{ margin: 0, color: colors.danger }}
+							{...css({ '--margin': 0, '--color': colors.danger })}
 						>
 							{message}
 						</p>
 					) : null}
 					{!view.canApprove ? (
-						<p css={mutedCss}>
+						<p {...css(mutedCss)}>
 							Fix the problems above before approving. Your agent can make a
 							corrected link.
 						</p>
@@ -543,7 +546,13 @@ export function PackageCredentialApprovalRoute({
 							idleLabel="Copy prompt for your agent"
 						/>
 					) : null}
-					<div css={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
+					<div
+						{...css({
+							'--display': 'flex',
+							'--flex-wrap': 'wrap',
+							'--gap': spacing.sm,
+						})}
+					>
 						<Button
 							type="button"
 							data-testid="credential-approval-approve"
@@ -558,7 +567,10 @@ export function PackageCredentialApprovalRoute({
 							href={credentialsHref}
 							variant="secondary"
 							size="md"
-							css={{ display: 'inline-flex', textDecoration: 'none' }}
+							{...css({
+								'--display': 'inline-flex',
+								'--text-decoration': 'none',
+							})}
 						>
 							Cancel
 						</Button>

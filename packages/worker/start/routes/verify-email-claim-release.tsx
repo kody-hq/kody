@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { rejectActionPageHead } from '../action-page-method.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { loadVerifyEmailClaimRelease } from '#start/server/action-page'

@@ -671,8 +671,26 @@ const noInlineTypeOnlyImportRule = {
 	},
 }
 
-const pillRadiusValues = new Set(['999px', '9999px'])
+const pillRadiusValues = new Set(['999px', '9999px', 'var(--radius_full)'])
 const buttonLikeTags = new Set(['button', 'a', 'SiteLink'])
+
+function isTypeWrapper(node) {
+	return (
+		node?.type === 'TSAsExpression' ||
+		node?.type === 'TSSatisfiesExpression' ||
+		node?.type === 'TSTypeAssertion'
+	)
+}
+
+function unwrapExpression(node) {
+	while (isTypeWrapper(node)) node = node.expression
+	return node
+}
+
+function outerExpression(node) {
+	while (isTypeWrapper(node.parent)) node = node.parent
+	return node
+}
 
 function isPillRadius(value) {
 	if (value.type === 'Literal') return pillRadiusValues.has(value.value)
@@ -686,38 +704,214 @@ function isPillRadius(value) {
 }
 
 function propertyName(property) {
-	if (property.type !== 'Property') return null
-	if (property.key.type === 'Identifier') return property.key.name
+	if (property?.type !== 'Property') return null
+	if (!property.computed && property.key.type === 'Identifier') {
+		return property.key.name
+	}
 	if (property.key.type === 'Literal') return String(property.key.value)
 	return null
 }
 
-function containsButtonCssCall(node) {
-	if (!node || typeof node !== 'object') return false
+function isStyleAttribute(attribute) {
+	return attribute?.type === 'JSXAttribute' && attribute.name.name === 'style'
+}
+
+// Tokenami flattens responsive rules and selectors into the property key.
+// Keep their scopes distinct, even when a selector itself contains underscores.
+function styleProperty(property) {
+	const key = propertyName(property)
+	if (!key || key.startsWith('---')) return null
+	if (key.startsWith('--')) {
+		const start = Math.max(2, key.lastIndexOf('_') + 1)
+		return { key, name: key.slice(start), scope: key.slice(2, start) }
+	}
+	// Native React styles still accept pixel numbers. Plain option objects
+	// (e.g. shift({ padding: 8 })) have no styling semantics.
+	const container = outerExpression(property.parent).parent
 	if (
-		node.type === 'CallExpression' &&
-		node.callee.type === 'Identifier' &&
-		node.callee.name === 'getButtonCss'
+		container?.type !== 'JSXExpressionContainer' ||
+		!isStyleAttribute(container.parent)
 	) {
-		return true
+		return null
 	}
-	if (node.type === 'ArrayExpression') {
-		return node.elements.some(containsButtonCssCall)
+	return {
+		key,
+		name: key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`),
+		scope: '',
 	}
-	if (node.type === 'ObjectExpression') {
-		return node.properties.some(
-			(property) =>
-				property.type === 'SpreadElement' &&
-				containsButtonCssCall(property.argument),
-		)
+}
+
+function isComposeCall(node) {
+	return (
+		node?.type === 'CallExpression' &&
+		node.callee.type === 'MemberExpression' &&
+		node.callee.object.name === 'css' &&
+		node.callee.property.name === 'compose'
+	)
+}
+
+// Tokenami hashes the complete base at runtime, but its scanner skips
+// declarations it cannot read. One skipped property changes the class name.
+const staticTokenamiBaseRule = {
+	meta: {
+		type: 'problem',
+		docs: { description: 'Make css.compose bases match the extracted class.' },
+		schema: [],
+		messages: {
+			staticBase:
+				'Use literal css.compose declarations. Share styles with includes and pass dynamic overrides to css().',
+		},
+	},
+	createOnce(context) {
+		return {
+			before() {
+				return (
+					/\/packages\/worker\/(start|client|universal)\//.test(
+						context.filename,
+					) && !/\.test\.tsx?$/.test(context.filename)
+				)
+			},
+			CallExpression(node) {
+				if (!isComposeCall(node)) return
+				const base = unwrapExpression(node.arguments[0])
+				if (base?.type !== 'ObjectExpression') {
+					context.report({ node, messageId: 'staticBase' })
+					return
+				}
+				for (const property of base.properties) {
+					const key = propertyName(property)
+					if (key === 'includes' || key === 'variants') continue
+					const value = property.value
+					if (
+						key?.startsWith('--') &&
+						!property.computed &&
+						((value.type === 'Literal' &&
+							['number', 'string'].includes(typeof value.value)) ||
+							(value.type === 'UnaryExpression' &&
+								value.operator === '-' &&
+								typeof value.argument.value === 'number') ||
+							(value.type === 'TemplateLiteral' &&
+								value.expressions.length === 0))
+					)
+						continue
+					context.report({ node: property, messageId: 'staticBase' })
+				}
+			},
+		}
+	},
+}
+
+// A css() argument can override earlier arguments. A css.compose() variant
+// inherits the defaults from its containing composition.
+function baseStyles(node) {
+	const object = outerExpression(node)
+	const call = object.parent
+	if (call?.type === 'CallExpression' && call.callee.name === 'css') {
+		return call.arguments.slice(0, call.arguments.indexOf(object))
 	}
-	if (node.type === 'ConditionalExpression') {
-		return (
-			containsButtonCssCall(node.consequent) ||
-			containsButtonCssCall(node.alternate)
-		)
+	if (object.parent?.type !== 'Property') return []
+	const group = object.parent.parent
+	const variants = group?.parent?.parent
+	if (propertyName(variants?.parent) !== 'variants') return []
+	const base = variants.parent.parent
+	return isComposeCall(outerExpression(base).parent) ? [base] : []
+}
+
+function localStyleInitializer(context, identifier) {
+	for (
+		let scope = context.sourceCode.getScope(identifier);
+		scope;
+		scope = scope.upper
+	) {
+		const variable = scope.set.get(identifier.name)
+		if (!variable) continue
+		const declaration = variable.defs[0]?.node
+		return declaration?.type === 'VariableDeclarator' &&
+			declaration.id.type === 'Identifier'
+			? declaration.init
+			: null
 	}
-	return false
+	return null
+}
+
+// Visit static style inputs in override order. Leave imported identifiers
+// and calls intact so a rule can recognize shared primitives.
+function* styleEntries(context, object) {
+	const active = new Set()
+	function* expand(expression) {
+		const node = unwrapExpression(expression)
+		if (!node || active.has(node)) return
+		active.add(node)
+		if (node.type === 'ObjectExpression') {
+			if (isComposeCall(outerExpression(node).parent)) {
+				const includes = node.properties.find(
+					(property) => propertyName(property) === 'includes',
+				)
+				if (includes?.value.type === 'ArrayExpression') {
+					for (const item of includes.value.elements) yield* expand(item)
+				}
+			}
+			for (const property of node.properties) {
+				if (property.type === 'SpreadElement') yield* expand(property.argument)
+				else yield property
+			}
+		} else if (node.type === 'Identifier') {
+			const initializer = localStyleInitializer(context, node)
+			if (initializer) yield* expand(initializer)
+			else yield node
+		} else if (
+			(node.type === 'CallExpression' && node.callee.name === 'css') ||
+			isComposeCall(node)
+		) {
+			for (const argument of node.arguments) yield* expand(argument)
+		} else {
+			yield node
+		}
+		active.delete(node)
+	}
+	for (const base of baseStyles(object)) yield* expand(base)
+	yield* expand(object)
+}
+
+function buttonProperty(property) {
+	const style = styleProperty(property)
+	return style?.name === 'border-radius' || style?.name === 'cursor'
+		? style
+		: null
+}
+
+function containsButtonCssCall(context, expression) {
+	const seen = new Set()
+	function check(input) {
+		const node = unwrapExpression(input)
+		if (!node || seen.has(node)) return false
+		seen.add(node)
+		if (node.type === 'Identifier') {
+			return check(localStyleInitializer(context, node))
+		}
+		if (node.type === 'CallExpression' && node.callee.type === 'Identifier') {
+			if (node.callee.name === 'getButtonCss') return true
+			return node.callee.name === 'css' && node.arguments.some(check)
+		}
+		if (node.type === 'MemberExpression' && node.property.name === 'style') {
+			return check(node.object)
+		}
+		if (node.type === 'ObjectExpression') {
+			return node.properties.some((property) =>
+				property.type === 'SpreadElement'
+					? check(property.argument)
+					: propertyName(property) === 'style' && check(property.value),
+			)
+		}
+		if (node.type === 'ConditionalExpression') {
+			return check(node.consequent) || check(node.alternate)
+		}
+		if (node.type === 'LogicalExpression') {
+			return check(node.left) || check(node.right)
+		}
+		return false
+	}
+	return check(expression)
 }
 
 const formControlComponentFiles = [
@@ -966,7 +1160,7 @@ const noRawButtonStyleRule = {
 		schema: [],
 		messages: {
 			pillRadius:
-				'Clickable controls use squircle corners: render <Button> (start/components/button.tsx) or spread getSquircleCss() instead of a full-radius pill.',
+				'Use <Button> or include controlCorners from start/components/control-corners.ts for a specialized control.',
 			useButton:
 				'Render <Button> (start/components/button.tsx) instead of putting getButtonCss on a raw <{{tag}}>.',
 		},
@@ -974,23 +1168,28 @@ const noRawButtonStyleRule = {
 	createOnce(context) {
 		return {
 			ObjectExpression(node) {
-				let pill = null
-				let clickable = false
-				for (const property of node.properties) {
-					const name = propertyName(property)
-					if (name === 'borderRadius' && isPillRadius(property.value)) {
-						pill = property
-					}
-					if (
-						name === 'cursor' &&
-						property.value.type === 'Literal' &&
-						property.value.value === 'pointer'
-					) {
-						clickable = true
-					}
+				if (!node.properties.some(buttonProperty)) return
+				const controls = new Map()
+				for (const property of styleEntries(context, node)) {
+					const style = buttonProperty(property)
+					if (!style) continue
+					const control = controls.get(style.scope) ?? {}
+					control[style.name] = property
+					controls.set(style.scope, control)
 				}
-				if (pill && clickable) {
-					context.report({ node: pill, messageId: 'pillRadius' })
+				for (const { 'border-radius': radius, cursor } of controls.values()) {
+					if (!radius || !cursor) continue
+					// Don't repeat diagnostics on a variant that changes neither property.
+					if (radius.parent !== node && cursor.parent !== node) continue
+					if (
+						isPillRadius(unwrapExpression(radius.value)) &&
+						unwrapExpression(cursor.value).value === 'pointer'
+					) {
+						context.report({
+							node: radius.parent === node ? radius : cursor,
+							messageId: 'pillRadius',
+						})
+					}
 				}
 			},
 			JSXOpeningElement(node) {
@@ -999,15 +1198,11 @@ const noRawButtonStyleRule = {
 				if (!buttonLikeTags.has(tag)) return
 				if (context.filename.endsWith('/start/components/button.tsx')) return
 				for (const attribute of node.attributes) {
-					if (
-						attribute.type !== 'JSXAttribute' ||
-						attribute.name.type !== 'JSXIdentifier' ||
-						attribute.name.name !== 'css' ||
-						attribute.value?.type !== 'JSXExpressionContainer'
-					) {
-						continue
-					}
-					if (containsButtonCssCall(attribute.value.expression)) {
+					const expression =
+						attribute.type === 'JSXSpreadAttribute'
+							? attribute.argument
+							: isStyleAttribute(attribute) && attribute.value?.expression
+					if (expression && containsButtonCssCall(context, expression)) {
 						context.report({
 							node: attribute,
 							messageId: 'useButton',
@@ -1021,7 +1216,7 @@ const noRawButtonStyleRule = {
 }
 
 const SPACING_PROPERTY_PATTERN =
-	/^(?:gap|rowGap|columnGap|row-gap|column-gap|margin|padding)(?:[A-Z][A-Za-z]*|-[a-z-]+)?$/
+	/^(?:(?:row-|column-)?gap|(?:margin|padding)(?:-(?:top|right|bottom|left|(?:block|inline)(?:-start|-end)?))?)$/
 const RAW_LENGTH_PATTERN = /(-?\d*\.?\d+)(rem|em|px)\b/g
 // 1px and 2px hairlines (border compensation, focus offsets) sit below the
 // smallest token, so they stay literal.
@@ -1034,46 +1229,27 @@ function isStartOrClientSource(filename) {
 	)
 }
 
-function rawSpacingLengths(text) {
-	const found = []
-	for (const match of text.matchAll(RAW_LENGTH_PATTERN)) {
-		const amount = Math.abs(Number(match[1]))
-		const px = match[2] === 'px' ? amount : amount * 16
-		if (px > HAIRLINE_PX) found.push(match[0])
-	}
-	return found
-}
-
-function rawSpacingValues(value) {
-	if (value.type === 'Literal') {
-		if (typeof value.value === 'number') {
-			return Math.abs(value.value) > HAIRLINE_PX ? [String(value.value)] : []
+function rawSpacingValue(expression, key) {
+	const value = unwrapExpression(expression)
+	// Numbers in Tokenami are grid multiples, even for negative margins.
+	if (!key.startsWith('--')) {
+		const number =
+			value.type === 'UnaryExpression' &&
+			value.operator === '-' &&
+			value.argument.type === 'Literal'
+				? -value.argument.value
+				: value.value
+		if (typeof number === 'number' && Math.abs(number) > HAIRLINE_PX) {
+			return String(number)
 		}
-		return typeof value.value === 'string' ? rawSpacingLengths(value.value) : []
 	}
-	if (
-		value.type === 'UnaryExpression' &&
-		value.operator === '-' &&
-		value.argument.type === 'Literal'
-	) {
-		return rawSpacingValues(value.argument).map((raw) => `-${raw}`)
+	for (const text of staticTexts(value)) {
+		for (const match of text.matchAll(RAW_LENGTH_PATTERN)) {
+			const amount = Math.abs(Number(match[1]))
+			const px = match[2] === 'px' ? amount : amount * 16
+			if (px > HAIRLINE_PX) return match[0]
+		}
 	}
-	if (value.type === 'TemplateLiteral') {
-		return value.quasis.flatMap((quasi) =>
-			rawSpacingLengths(quasi.value.cooked ?? quasi.value.raw),
-		)
-	}
-	return []
-}
-
-// `shift({ padding: 8 })` or `useVirtualizer({ gap: 8 })` take numbers, not
-// CSS. Only `css({ ... })` call arguments are style objects.
-function isOptionsObject(object) {
-	const call = object?.parent
-	if (call?.type !== 'CallExpression' || !call.arguments.includes(object)) {
-		return false
-	}
-	return !(call.callee.type === 'Identifier' && call.callee.name === 'css')
 }
 
 const preferSpacingTokensRule = {
@@ -1081,74 +1257,55 @@ const preferSpacingTokensRule = {
 		type: 'problem',
 		docs: {
 			description:
-				'Spacing in Emotion css objects comes from the spacing tokens or a Stack/Inline gap, not raw rem or px values.',
+				'Use spacing tokens, Tokenami grid multiples or Stack/Inline gaps for spacing.',
 		},
 		schema: [],
 		messages: {
 			useToken:
-				'Use spacing tokens (spacing.xs to spacing["2xl"]) or Stack/Inline gap for spacing between siblings instead of {{value}} on {{property}}. See docs/contributing/ui-components.md.',
+				'Use spacing tokens, Tokenami grid multiples or a Stack/Inline gap instead of {{value}} on {{property}}. See docs/contributing/ui-components.md.',
 		},
 	},
 	createOnce(context) {
 		return {
+			before() {
+				return isStartOrClientSource(context.filename)
+			},
 			Property(node) {
-				const property = propertyName(node)
-				if (!property || !SPACING_PROPERTY_PATTERN.test(property)) return
-				if (!isStartOrClientSource(context.filename)) return
-				if (isOptionsObject(node.parent)) return
-				const [value] = rawSpacingValues(node.value)
+				const style = styleProperty(node)
+				if (!style || !SPACING_PROPERTY_PATTERN.test(style.name)) return
+				const value = rawSpacingValue(node.value, style.key)
 				if (value === undefined) return
 				context.report({
 					node: node.value,
 					messageId: 'useToken',
-					data: { value, property },
+					data: { value, property: style.key },
 				})
 			},
 		}
 	},
 }
 
-const ACCENT_EDGE_SIDE_PROPERTIES = new Set([
-	'borderLeft',
-	'borderRight',
-	'borderTop',
-	'borderBottom',
-	'borderInlineStart',
-	'borderInlineEnd',
-	'borderBlockStart',
-	'borderBlockEnd',
-	'border-left',
-	'border-right',
-	'border-top',
-	'border-bottom',
-	'border-inline-start',
-	'border-inline-end',
-	'border-block-start',
-	'border-block-end',
-])
-const ACCENT_EDGE_WIDTH_PATTERN =
-	/^border(Left|Right|Top|Bottom|InlineStart|InlineEnd|BlockStart|BlockEnd)Width$/
 // The two corners each side border touches, in physical terms.
 const ACCENT_EDGE_SIDE_CORNERS = {
-	left: ['topLeft', 'bottomLeft'],
-	right: ['topRight', 'bottomRight'],
-	top: ['topLeft', 'topRight'],
-	bottom: ['bottomLeft', 'bottomRight'],
-	inlinestart: ['topLeft', 'bottomLeft'],
-	inlineend: ['topRight', 'bottomRight'],
-	blockstart: ['topLeft', 'topRight'],
-	blockend: ['bottomLeft', 'bottomRight'],
+	'border-left': ['topLeft', 'bottomLeft'],
+	'border-right': ['topRight', 'bottomRight'],
+	'border-top': ['topLeft', 'topRight'],
+	'border-bottom': ['bottomLeft', 'bottomRight'],
+	'border-inline-start': ['topLeft', 'bottomLeft'],
+	'border-inline-end': ['topRight', 'bottomRight'],
+	'border-block-start': ['topLeft', 'topRight'],
+	'border-block-end': ['bottomLeft', 'bottomRight'],
 }
 const ACCENT_EDGE_CORNER_RADII = {
-	borderradius: ['topLeft', 'topRight', 'bottomRight', 'bottomLeft'],
-	bordertopleftradius: ['topLeft'],
-	borderstartstartradius: ['topLeft'],
-	bordertoprightradius: ['topRight'],
-	borderstartendradius: ['topRight'],
-	borderbottomrightradius: ['bottomRight'],
-	borderendendradius: ['bottomRight'],
-	borderbottomleftradius: ['bottomLeft'],
-	borderendstartradius: ['bottomLeft'],
+	'border-radius': ['topLeft', 'topRight', 'bottomRight', 'bottomLeft'],
+	'border-top-left-radius': ['topLeft'],
+	'border-start-start-radius': ['topLeft'],
+	'border-top-right-radius': ['topRight'],
+	'border-start-end-radius': ['topRight'],
+	'border-bottom-right-radius': ['bottomRight'],
+	'border-end-end-radius': ['bottomRight'],
+	'border-bottom-left-radius': ['bottomLeft'],
+	'border-end-start-radius': ['bottomLeft'],
 }
 // Shared surfaces that are rounded, so spreading one makes the element round.
 const ROUNDED_SURFACE_NAMES = new Set([
@@ -1163,17 +1320,6 @@ const ROUNDED_SURFACE_NAMES = new Set([
 const ACCENT_EDGE_PRIMITIVE_FILE =
 	/\/packages\/worker\/universal\/styles\/style-primitives\.ts$/
 
-function normalizedCssName(name) {
-	return name.replace(/-/g, '').toLowerCase()
-}
-
-function sideBorderCorners(name) {
-	const side = normalizedCssName(name)
-		.replace(/^border/, '')
-		.replace(/(width|color)$/, '')
-	return ACCENT_EDGE_SIDE_CORNERS[side] ?? null
-}
-
 function isAccentEdgeSource(filename) {
 	return (
 		/\/packages\/worker\/(start|client|universal)\//.test(filename) &&
@@ -1182,7 +1328,8 @@ function isAccentEdgeSource(filename) {
 	)
 }
 
-function staticTexts(node) {
+function staticTexts(expression) {
+	const node = unwrapExpression(expression)
 	if (!node || typeof node !== 'object') return []
 	if (node.type === 'Literal') {
 		return node.value === null || node.value === undefined
@@ -1273,34 +1420,29 @@ function spreadCalleeName(argument) {
 	return null
 }
 
-function unwrapObjectExpression(node) {
-	let current = node
-	while (
-		current &&
-		(current.type === 'TSAsExpression' ||
-			current.type === 'TSSatisfiesExpression' ||
-			current.type === 'TSTypeAssertion')
-	) {
-		current = current.expression
+function roundedCorners(context, object) {
+	const corners = new Map()
+	for (const property of styleEntries(context, object)) {
+		if (ROUNDED_SURFACE_NAMES.has(spreadCalleeName(property))) {
+			for (const corner of ACCENT_EDGE_CORNER_RADII['border-radius']) {
+				corners.set(corner, true)
+			}
+			continue
+		}
+		const style = styleProperty(property)
+		if (!style?.name.startsWith('border-')) continue
+		const targets = ACCENT_EDGE_CORNER_RADII[style.name]
+		if (!targets) continue
+		const tokens = roundedRadiusTokens(unwrapExpression(property.value))
+		if (targets.length === 4) {
+			expandRadiusTokens(tokens).forEach((rounded, index) => {
+				corners.set(style.scope + targets[index], rounded)
+			})
+		} else {
+			corners.set(style.scope + targets[0], tokens.some(Boolean))
+		}
 	}
-	return current?.type === 'ObjectExpression' ? current : null
-}
-
-/** The object a spread `name` refers to, from the nearest enclosing scope. */
-function resolveLocalObject(declarations, name, node) {
-	const candidates = declarations.get(name)
-	if (!candidates) return null
-	for (let scope = node.parent; scope; scope = scope.parent) {
-		const match = candidates.find((candidate) => candidate.scope === scope)
-		if (match) return match.object
-	}
-	return null
-}
-
-function declarationScope(declarator) {
-	let scope = declarator.parent?.parent
-	if (scope?.type === 'ExportNamedDeclaration') scope = scope.parent
-	return scope
+	return corners
 }
 
 const noRoundedAccentEdgeRule = {
@@ -1317,100 +1459,42 @@ const noRoundedAccentEdgeRule = {
 		},
 	},
 	createOnce(context) {
-		let objects = []
-		const declarations = new Map()
 		return {
-			Program() {
-				objects = []
-				declarations.clear()
+			before() {
+				return isAccentEdgeSource(context.filename)
 			},
-			VariableDeclarator(node) {
-				if (node.id.type !== 'Identifier') return
-				const object = unwrapObjectExpression(node.init)
-				if (!object) return
-				const list = declarations.get(node.id.name) ?? []
-				list.push({ object, scope: declarationScope(node) })
-				declarations.set(node.id.name, list)
-			},
-			ObjectExpression(node) {
-				if (!isAccentEdgeSource(context.filename)) return
-				objects.push(node)
-			},
-			'Program:exit'() {
-				const cornerCache = new Map()
-				// Corners an object sets, in source order: true when rounded.
-				const cornersOf = (object, seen = new Set()) => {
-					if (cornerCache.has(object)) return cornerCache.get(object)
-					const corners = new Map()
-					if (seen.has(object)) return corners
-					seen.add(object)
-					for (const property of object.properties) {
-						if (property.type === 'SpreadElement') {
-							const name = spreadCalleeName(property.argument)
-							if (!name) continue
-							if (ROUNDED_SURFACE_NAMES.has(name)) {
-								for (const corner of ACCENT_EDGE_CORNER_RADII.borderradius) {
-									corners.set(corner, true)
-								}
-								continue
-							}
-							if (property.argument.type !== 'Identifier') continue
-							const local = resolveLocalObject(declarations, name, object)
-							if (!local) continue
-							for (const [corner, rounded] of cornersOf(local, seen)) {
-								corners.set(corner, rounded)
-							}
-							continue
+			ObjectExpression(object) {
+				const sideBorders = []
+				const colorNames = new Set()
+				for (const property of object.properties) {
+					const style = styleProperty(property)
+					if (!style?.name.startsWith('border-')) continue
+					const side = style.name.replace(/-(width|color)$/, '')
+					const touched = ACCENT_EDGE_SIDE_CORNERS[side]
+					if (!touched) continue
+					const key = style.scope + side
+					if (style.name.endsWith('-color')) {
+						colorNames.add(key)
+					} else if (style.name.endsWith('-width')) {
+						if (staticTexts(property.value).some(isThickWidthText)) {
+							sideBorders.push({ property, style, touched, needsColor: key })
 						}
-						const name = propertyName(property)
-						const targets =
-							name && ACCENT_EDGE_CORNER_RADII[normalizedCssName(name)]
-						if (!targets) continue
-						const tokens = roundedRadiusTokens(property.value)
-						if (targets.length === 4) {
-							expandRadiusTokens(tokens).forEach((rounded, index) => {
-								corners.set(targets[index], rounded)
-							})
-						} else {
-							corners.set(targets[0], tokens.some(Boolean))
-						}
+					} else if (isThickSideBorder(property)) {
+						sideBorders.push({ property, style, touched })
 					}
-					cornerCache.set(object, corners)
-					return corners
 				}
-				for (const object of objects) {
-					const sideBorders = []
-					const widthProperties = []
-					const colorNames = new Set()
-					for (const property of object.properties) {
-						const name = propertyName(property)
-						if (!name) continue
-						if (ACCENT_EDGE_SIDE_PROPERTIES.has(name)) {
-							if (isThickSideBorder(property)) sideBorders.push(property)
-						} else if (ACCENT_EDGE_WIDTH_PATTERN.test(name)) {
-							if (staticTexts(property.value).some(isThickWidthText)) {
-								widthProperties.push(property)
-							}
-						} else if (/^border\w+Color$/.test(name)) {
-							colorNames.add(name)
-						}
+				if (sideBorders.length === 0) return
+				const corners = roundedCorners(context, object)
+				for (const { property, style, touched, needsColor } of sideBorders) {
+					if (needsColor && !colorNames.has(needsColor)) continue
+					if (!touched.some((corner) => corners.get(style.scope + corner))) {
+						continue
 					}
-					for (const property of widthProperties) {
-						const colorName = propertyName(property).replace(/Width$/, 'Color')
-						if (colorNames.has(colorName)) sideBorders.push(property)
-					}
-					if (sideBorders.length === 0) continue
-					const corners = cornersOf(object)
-					for (const property of sideBorders) {
-						const name = propertyName(property)
-						const touched = sideBorderCorners(name) ?? []
-						if (!touched.some((corner) => corners.get(corner))) continue
-						context.report({
-							node: property,
-							messageId: 'useAccentEdge',
-							data: { property: name },
-						})
-					}
+					context.report({
+						node: property,
+						messageId: 'useAccentEdge',
+						data: { property: style.key },
+					})
 				}
 			},
 		}
@@ -1762,20 +1846,19 @@ const LAYOUT_TOKEN_VALUES = new Map([
 	['43rem', 'articleMeasure'],
 	['clamp(1.25rem, 4vw, 2.5rem)', 'pageGutter'],
 ])
-const LAYOUT_TOKEN_SOURCE =
-	'packages/worker/universal/styles/style-primitives.ts'
+const LAYOUT_TOKEN_SOURCE = 'packages/worker/universal/styles/tokens.ts'
 
 const noHandCopiedLayoutTokenRule = {
 	meta: {
 		type: 'problem',
 		docs: {
 			description:
-				'Require page containers to import layout widths and gutters from style-primitives instead of copying the values.',
+				'Require page containers to import layout widths and gutters from the token module instead of copying the values.',
 		},
 		schema: [],
 		messages: {
 			useLayoutToken:
-				"`{{value}}` is a layout token. Import `{{token}}` from '#universal/styles/style-primitives.ts' so the page stays aligned with the site header.",
+				"`{{value}}` is a layout token. Import `{{token}}` from '#universal/styles/tokens.ts' so the page stays aligned with the site header.",
 		},
 	},
 	createOnce(context) {
@@ -1853,6 +1936,7 @@ const plugin = {
 		'no-raw-button-style': noRawButtonStyleRule,
 		'prefer-shared-button': preferSharedButtonRule,
 		'prefer-spacing-tokens': preferSpacingTokensRule,
+		'static-tokenami-base': staticTokenamiBaseRule,
 		'no-bare-effect': noBareEffectRule,
 		'no-raw-dialog': noRawDialogRule,
 		'no-raw-overlay': noRawOverlayRule,

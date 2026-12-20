@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-/** @jsxRuntime automatic */
+import { css } from '@tokenami/css'
 import { Badge } from '../components/badge.tsx'
 import type { CSSProperties, ReactNode } from 'react'
 import { SiteLink } from './site-link.tsx'
@@ -136,9 +135,8 @@ export function CommunityDetailContent(props: CommunityDetailContentProps) {
 					<div>
 						<p
 							data-rise
-							style={{ '--rise': '3' } as CSSProperties}
 							data-testid="community-detail-topics"
-							css={topicsCss}
+							{...css(topicsCss, { '--rise': '3' } as CSSProperties)}
 						>
 							<SiteLink
 								href={buildCommunityIndexHref({
@@ -146,16 +144,16 @@ export function CommunityDetailContent(props: CommunityDetailContentProps) {
 									installOrg: props.installOrg,
 								})}
 								data-testid="community-listing-category"
-								css={detailCategoryLinkCss}
+								className={detailCategoryLinkClass}
 							>
 								{communityPackageCategoryCopy[listing.category].label}
 							</SiteLink>
 							{listing.tags.length > 0 ? (
 								<>
-									<span aria-hidden="true" css={topicSeparatorCss}>
+									<span aria-hidden="true" {...css(topicSeparatorCss)}>
 										·
 									</span>
-									<span css={visuallyHiddenCss}>Topics: </span>
+									<span {...css(visuallyHiddenCss)}>Topics: </span>
 									<span data-testid="community-detail-tags">
 										{listing.tags.join(', ')}
 									</span>
@@ -163,11 +161,7 @@ export function CommunityDetailContent(props: CommunityDetailContentProps) {
 							) : null}
 						</p>
 
-						<dl
-							data-rise
-							style={{ '--rise': '4' } as CSSProperties}
-							css={metaCss}
-						>
+						<dl data-rise {...css(metaCss, { '--rise': '4' } as CSSProperties)}>
 							{listing.version ? (
 								<div>
 									<dt>Version</dt>
@@ -205,7 +199,7 @@ export function CommunityDetailContent(props: CommunityDetailContentProps) {
 									<SiteLink
 										href={packageForksHref({ username, kodyId })}
 										data-testid="community-detail-forks"
-										css={detailCategoryLinkCss}
+										className={detailCategoryLinkClass}
 									>
 										{listing.forkCount}
 									</SiteLink>
@@ -237,10 +231,9 @@ function renderListingHead(input: {
 	return (
 		<header
 			data-rise
-			style={{ '--rise': '2' } as CSSProperties}
-			css={listingHeadCss}
+			{...css(listingHeadCss, { '--rise': '2' } as CSSProperties)}
 		>
-			<div css={listingBadgeGroupCss}>
+			<div className={listingBadgeGroupClass}>
 				{input.showSourceAheadStatus ? (
 					<Badge
 						data-testid="community-detail-source-ahead-badge"
@@ -263,17 +256,17 @@ function renderListingHead(input: {
 }
 
 const listingHeadCss = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.md,
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': spacing.md,
 }
 
-const listingBadgeGroupCss = {
-	display: 'flex',
-	alignItems: 'center',
-	flexWrap: 'wrap' as const,
-	gap: spacing.xs,
-}
+const [listingBadgeGroupClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_xs)',
+})()
 
 function buildPromoteToPackagePrompt(kodyId: string) {
 	return `Promote my plain Kody repo "${kodyId}" to a saved package. Open search({ entity: "capability:repoPromoteToPackage" }) if needed, then call repoPromoteToPackage({ name: "${kodyId}" }). Root package.json is already at HEAD.`
@@ -291,15 +284,16 @@ function renderPlainRepoOwnerHints(input: {
 	return (
 		<section
 			data-rise
-			style={{ '--rise': '2' } as CSSProperties}
 			data-testid="plain-repo-owner-hints"
-			css={plainRepoHintsCss}
+			{...css(plainRepoHintsCss, { '--rise': '2' } as CSSProperties)}
 		>
 			{input.packageShaped ? (
-				<details css={plainRepoPromoteCss}>
-					<summary css={plainRepoPromoteSummaryCss}>Promote to package</summary>
-					<div css={plainRepoPromptPanelCss}>
-						<p css={plainRepoHintTextCss}>
+				<details className={plainRepoPromoteClass}>
+					<summary className={plainRepoPromoteSummaryClass}>
+						Promote to package
+					</summary>
+					<div className={plainRepoPromptPanelClass}>
+						<p className={plainRepoHintTextClass}>
 							Root <code>package.json</code> is at HEAD. Ask your agent to run{' '}
 							<code>repoPromoteToPackage</code>, or follow the{' '}
 							<SiteLink
@@ -313,7 +307,7 @@ function renderPlainRepoOwnerHints(input: {
 							.
 						</p>
 						<pre
-							css={plainRepoPromptCss}
+							className={plainRepoPromptClass}
 							data-testid="plain-repo-promote-prompt"
 						>
 							<code>{buildPromoteToPackagePrompt(input.kodyId)}</code>
@@ -321,7 +315,10 @@ function renderPlainRepoOwnerHints(input: {
 					</div>
 				</details>
 			) : null}
-			<p data-testid="plain-repo-git-remote-hint" css={plainRepoHintTextCss}>
+			<p
+				data-testid="plain-repo-git-remote-hint"
+				className={plainRepoHintTextClass}
+			>
 				Clone or push with a short-lived remote from{' '}
 				<code>repoGetGitRemote</code> (plain repos are not on public{' '}
 				<code>.git</code> smart HTTP).
@@ -331,113 +328,98 @@ function renderPlainRepoOwnerHints(input: {
 }
 
 const plainRepoHintsCss = {
-	display: 'flex',
-	flexDirection: 'column' as const,
-	gap: spacing.sm,
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': spacing.sm,
 }
 
-const plainRepoPromoteCss = {
-	border: `1px solid ${colors.border}`,
-	borderRadius: '0.55rem',
-	padding: `${spacing.sm} ${spacing.md}`,
-	backgroundColor: colors.surface,
-}
+const [plainRepoPromoteClass] = css.compose({
+	'--border': '1px solid var(--color_border)',
+	'--border-radius': '0.55rem',
+	'--padding': 'var(--space_sm) var(--space_md)',
+	'--background-color': 'var(--color_surface)',
+})()
 
-const plainRepoPromoteSummaryCss = {
-	cursor: 'pointer',
-	fontWeight: 600,
-	fontSize: '0.92rem',
-	color: colors.text,
-	listStyle: 'none' as const,
-	'&::-webkit-details-marker': { display: 'none' },
-}
+const [plainRepoPromoteSummaryClass] = css.compose({
+	'--cursor': 'pointer',
+	'--font-weight': 600,
+	'--font-size': '0.92rem',
+	'--color': 'var(--color_text)',
+	'--list-style': 'none',
+	'--{&::-webkit-details-marker}_display': 'none',
+})()
 
-const plainRepoPromptPanelCss = {
-	marginTop: spacing.sm,
-	display: 'flex',
-	flexDirection: 'column' as const,
-	gap: spacing.sm,
-}
+const [plainRepoPromptPanelClass] = css.compose({
+	'--margin-top': 'var(--space_sm)',
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': 'var(--space_sm)',
+})()
 
-const plainRepoHintTextCss = {
-	margin: 0,
-	fontSize: '0.88rem',
-	lineHeight: 1.45,
-	color: colors.textMuted,
-	'& code': {
-		font: '500 0.84em/1.2 ui-monospace, "SF Mono", Menlo, monospace',
-		color: colors.text,
-	},
-	'& a': {
-		color: colors.primaryText,
-		fontWeight: 550,
-		textDecoration: 'underline',
-		textUnderlineOffset: '0.18em',
-	},
-}
+const [plainRepoHintTextClass] = css.compose({
+	'--margin': 0,
+	'--font-size': '0.88rem',
+	'--line-height': 1.45,
+	'--color': 'var(--color_text-muted)',
+	'--{&_code}_font': '500 0.84em/1.2 ui-monospace, "SF Mono", Menlo, monospace',
+	'--{&_code}_color': 'var(--color_text)',
+	'--{&_a}_color': 'var(--color_primary-text)',
+	'--{&_a}_font-weight': 550,
+	'--{&_a}_text-decoration': 'underline',
+	'--{&_a}_text-underline-offset': '0.18em',
+})()
 
-const plainRepoPromptCss = {
-	margin: 0,
-	padding: `${spacing.sm} ${spacing.md}`,
-	borderRadius: '0.45rem',
-	backgroundColor: colors.background,
-	border: `1px solid ${colors.border}`,
-	overflowX: 'auto' as const,
-	font: '500 0.8rem/1.4 ui-monospace, "SF Mono", Menlo, monospace',
-	color: colors.text,
-	whiteSpace: 'pre-wrap' as const,
-}
+const [plainRepoPromptClass] = css.compose({
+	'--margin': 0,
+	'--padding': 'var(--space_sm) var(--space_md)',
+	'--border-radius': '0.45rem',
+	'--background-color': 'var(--color_background)',
+	'--border': '1px solid var(--color_border)',
+	'--overflow-x': 'auto',
+	'--font': '500 0.8rem/1.4 ui-monospace, "SF Mono", Menlo, monospace',
+	'--color': 'var(--color_text)',
+	'--white-space': 'pre-wrap',
+})()
 
 /* Category and topics read as one line of metadata: only the category is a
    link, and nothing here borrows the pill shape the action group uses. */
 const topicsCss = {
-	margin: 0,
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'baseline',
-	gap: `${spacing.xs} ${spacing.sm}`,
-	fontSize: '0.92rem',
-	lineHeight: 1.5,
-	color: colors.textMuted,
+	'--margin': 0,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'baseline',
+	'--gap': `${spacing.xs} ${spacing.sm}`,
+	'--font-size': '0.92rem',
+	'--line-height': 1.5,
+	'--color': colors.textMuted,
 }
 
-const topicSeparatorCss = {
-	color: colors.textMuted,
-}
+const topicSeparatorCss = { '--color': colors.textMuted }
 
-const detailCategoryLinkCss = {
-	color: colors.primaryText,
-	fontWeight: 550,
-	textDecoration: 'underline',
-	textUnderlineOffset: '0.18em',
-	'&:hover': {
-		color: colors.text,
-	},
-}
+const [detailCategoryLinkClass] = css.compose({
+	'--color': 'var(--color_primary-text)',
+	'--font-weight': 550,
+	'--text-decoration': 'underline',
+	'--text-underline-offset': '0.18em',
+	'--hover_color': 'var(--color_text)',
+})()
 
 const metaCss = {
-	margin: `${spacing.lg} 0 0`,
-	padding: `${spacing.md} 0`,
-	borderBlock: `1px solid ${colors.border}`,
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: `${spacing.sm} ${spacing.xl}`,
-	fontSize: '0.92rem',
-	'& > div': {
-		display: 'flex',
-		gap: spacing.sm,
-		alignItems: 'baseline',
-	},
-	'& dt': {
-		margin: 0,
-		color: colors.textMuted,
-	},
-	'& dd': {
-		margin: 0,
-		color: colors.text,
-		fontWeight: 550,
-	},
-	'& dd code': {
-		font: '500 0.88rem/1.2 ui-monospace, "SF Mono", Menlo, monospace',
-	},
+	'--margin': `${spacing.lg} 0 0`,
+	'--padding': `${spacing.md} 0`,
+	'--border-block': `1px solid ${colors.border}`,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': `${spacing.sm} ${spacing.xl}`,
+	'--font-size': '0.92rem',
+	'--{&>div}_display': 'flex',
+	'--{&>div}_gap': spacing.sm,
+	'--{&>div}_align-items': 'baseline',
+	'--{&_dt}_margin': 0,
+	'--{&_dt}_color': colors.textMuted,
+	'--{&_dd}_margin': 0,
+	'--{&_dd}_color': colors.text,
+	'--{&_dd}_font-weight': 550,
+	'--{&_dd_code}_font':
+		'500 0.88rem/1.2 ui-monospace, "SF Mono", Menlo, monospace',
 }

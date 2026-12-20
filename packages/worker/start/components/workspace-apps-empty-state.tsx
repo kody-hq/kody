@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from './button.tsx'
-import { css } from '@emotion/react'
+
 import {
 	AccountManagementPanel,
 	accountActionsCss,
@@ -25,8 +25,8 @@ export function WorkspaceAppsEmptyState(props: { orgSlug: string }) {
 			title="No apps in this workspace yet"
 			description="Apps are dashboards and tools your agent builds and hosts in Kody. Ask your agent to build one for this workspace. A dashboard is a good first win."
 		>
-			<div css={emptyActionsCss} data-testid="workspace-apps-empty">
-				<div css={accountActionsCss}>
+			<div {...css(emptyActionsCss)} data-testid="workspace-apps-empty">
+				<div {...css(accountActionsCss)}>
 					<CopyTextButton
 						value={prompt}
 						variant="pill"
@@ -48,7 +48,4 @@ export function WorkspaceAppsEmptyState(props: { orgSlug: string }) {
 	)
 }
 
-const emptyActionsCss = css({
-	display: 'grid',
-	gap: spacing.md,
-})
+const emptyActionsCss = { '--display': 'grid', '--gap': spacing.md } as const

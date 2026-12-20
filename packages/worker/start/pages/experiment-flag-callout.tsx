@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import type { ReactNode } from 'react'
@@ -25,14 +25,14 @@ export function renderExperimentFlagCallout(input: {
 		<aside
 			data-testid={`${experiment.id}-flag-callout`}
 			data-flag={experiment.flagKey}
-			css={calloutCss}
+			{...calloutProps}
 		>
 			<p>
 				{input.enabled
 					? `${experiment.title}: this experiment is on for your account. It may change or go away.`
 					: `${experiment.title}: this experiment is off for your account until you turn it on. It may change or go away.`}
 			</p>
-			<p css={noteCss}>
+			<p {...css(noteCss)}>
 				{experiment.stage} Manage every experiment on{' '}
 				<TextLink href={routes.accountExperiments.href()}>Experiments</TextLink>
 				.
@@ -42,7 +42,7 @@ export function renderExperimentFlagCallout(input: {
 					{`Try ${experiment.title}`}
 				</ExperimentOptIn>
 			) : (
-				<p css={actionCss}>
+				<p {...css(actionCss)}>
 					<Button
 						href={loginHref}
 						data-testid={`${experiment.id}-flag-login`}
@@ -56,22 +56,17 @@ export function renderExperimentFlagCallout(input: {
 	)
 }
 
-const calloutCss = {
-	...getAccentCalloutCss(),
-	margin: `0 0 ${spacing.lg}`,
-	maxWidth: '62ch',
-	'& p': {
-		margin: 0,
-		color: colors.text,
-	},
-}
+const calloutProps = css(getAccentCalloutCss(), {
+	'--margin': `0 0 ${spacing.lg}`,
+	'--max-width': '62ch',
+	'--{&_p}_margin': 0,
+	'--{&_p}_color': colors.text,
+})
 
 const noteCss = {
-	marginTop: `${spacing.sm} !important`,
-	color: `${colors.textMuted} !important`,
-	fontSize: '0.9rem',
+	'--margin-top': `${spacing.sm}`,
+	'--color': `${colors.textMuted}`,
+	'--font-size': '0.9rem',
 }
 
-const actionCss = {
-	margin: `${spacing.md} 0 0`,
-}
+const actionCss = { '--margin': `${spacing.md} 0 0` }

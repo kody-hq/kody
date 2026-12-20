@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import type { QueryKey } from '@tanstack/react-query'
 import {
@@ -7,12 +7,7 @@ import {
 	AccountPageHeader,
 } from './account-management-components.tsx'
 import { SiteLink } from '../components/site-link.tsx'
-import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import type {
 	OrgCollaboratorsLoaderData,
 	OrgCollaboratorView,
@@ -63,7 +58,7 @@ export function OrgCollaboratorsPage({
 					ariaLabel="Outside collaborators"
 				>
 					{data.collaborators.length === 0 ? (
-						<p css={mutedCopyCss} data-testid="org-collaborators-empty">
+						<p {...css(mutedCopyCss)} data-testid="org-collaborators-empty">
 							No outside collaborators. Grant package access to someone who is
 							not a member, or review live grants on{' '}
 							<SiteLink href={orgGrantsPath(data.org.slug)}>Grants</SiteLink>.
@@ -75,7 +70,7 @@ export function OrgCollaboratorsPage({
 								label="Search collaborators"
 								noun="collaborators"
 							/>
-							<ul css={listCss} data-testid="org-collaborators">
+							<ul {...css(listCss)} data-testid="org-collaborators">
 								{collaborators.shown.map((person) => {
 									const identity = orgIdentity(
 										{
@@ -90,26 +85,29 @@ export function OrgCollaboratorsPage({
 										<li
 											key={person.userId}
 											data-testid="org-collaborator"
-											css={rowItemCss}
+											{...css(rowItemCss)}
 										>
-											<div css={rowCss}>
+											<div className={rowClass}>
 												<UserAvatar
 													displayName={identity.avatarName}
 													avatarUrl={person.avatarUrl}
 													size={44}
 													variant="well"
 												/>
-												<span css={rowTextCss}>
-													<span css={rowNameCss} title={personLabel(person)}>
+												<span className={rowTextClass}>
+													<span
+														className={rowNameClass}
+														title={personLabel(person)}
+													>
 														{personLabel(person)}
 													</span>
-													<span css={rowDetailCss}>
+													<span className={rowDetailClass}>
 														{person.username ? `@${person.username} · ` : ''}
 														{person.grants.length} grant
 														{person.grants.length === 1 ? '' : 's'}
 													</span>
 													{person.grants.length > 0 ? (
-														<ul css={grantListCss}>
+														<ul className={grantListClass}>
 															{person.grants.map((grant) => (
 																<li key={grant.id}>
 																	{grant.presetLabel ?? 'Custom'} on{' '}
@@ -145,60 +143,58 @@ export function OrgCollaboratorsPage({
 	)
 }
 const mutedCopyCss = {
-	margin: 0,
-	color: colors.textMuted,
-	lineHeight: 1.5,
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--line-height': 1.5,
 }
 
 const listCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.sm,
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.sm,
 }
 
-const grantListCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.xs,
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-}
+const [grantListClass] = css.compose({
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text-muted)',
+})()
 
-const rowItemCss = {
-	minWidth: 0,
-}
+const rowItemCss = { '--min-width': '0' }
 
-const rowCss = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.md,
-	minWidth: 0,
-	padding: `${spacing.md} ${spacing.md}`,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-}
+const [rowClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': 'var(--space_md)',
+	'--min-width': '0',
+	'--padding': 'var(--space_md) var(--space_md)',
+	'--border-radius': 'var(--radius_card)',
+	'--border': '1.5px solid var(--color_border)',
+	'--background-color': 'var(--color_surface)',
+})()
 
-const rowTextCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-	flex: '1 1 auto',
-}
+const [rowTextClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+	'--flex': '1 1 auto',
+})()
 
-const rowNameCss = {
-	fontWeight: 650,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap' as const,
-}
+const [rowNameClass] = css.compose({
+	'--font-weight': 650,
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
+	'--white-space': 'nowrap',
+})()
 
-const rowDetailCss = {
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-	overflowWrap: 'anywhere' as const,
-}
+const [rowDetailClass] = css.compose({
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text-muted)',
+	'--overflow-wrap': 'anywhere',
+})()

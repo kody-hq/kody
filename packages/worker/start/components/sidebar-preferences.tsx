@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createContext, useContext, type ReactNode } from 'react'
 import type { AnyRouter } from '@tanstack/react-router'
 

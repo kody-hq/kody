@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { continueMcpAuthorization } from '#start/server/account-mutations'
 import type { McpServerAuthorizeLoaderData } from '#universal/loader-data.ts'
@@ -39,11 +39,11 @@ function clientModeCopy(mode: McpOAuthClientMode) {
 		}
 	}
 }
-const codeCss = {
-	fontFamily: 'monospace',
-	fontSize: typography.fontSize.sm,
-	overflowWrap: 'anywhere',
-} as const
+const [codeClass] = css.compose({
+	'--font-family': 'monospace',
+	'--font-size': 'var(--size_sm)',
+	'--overflow-wrap': 'anywhere',
+})()
 /**
  * Leave Kody for the provider without a Referer. Providers that allowlist
  * origins on Referer reject Kody's.
@@ -58,9 +58,9 @@ function navigateWithoutReferrer(url: string) {
 	link.remove()
 }
 const noteCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
 } as const
 export function AccountMcpServerAuthorizePage({
 	payload,
@@ -130,12 +130,12 @@ export function AccountMcpServerAuthorizePage({
 							},
 							{
 								label: 'Server URL',
-								value: <code css={codeCss}>{data.serverUrl}</code>,
+								value: <code className={codeClass}>{data.serverUrl}</code>,
 							},
 							{
 								label: 'Authorization server',
 								value: (
-									<code data-testid="mcp-authorize-host" css={codeCss}>
+									<code data-testid="mcp-authorize-host" className={codeClass}>
 										{pending.authorizationServerHost}
 									</code>
 								),
@@ -150,15 +150,15 @@ export function AccountMcpServerAuthorizePage({
 							},
 						]}
 					/>
-					<p css={noteCss}>{mode.detail}</p>
-					<form css={accountActionsCss} onSubmit={submitContinue}>
+					<p {...css(noteCss)}>{mode.detail}</p>
+					<form {...css(accountActionsCss)} onSubmit={submitContinue}>
 						<Button
 							type="submit"
 							disabled={submitting}
 							data-testid="mcp-authorize-continue"
 							variant="primary"
 							mobileFullWidth
-							css={{ overflowWrap: 'anywhere' }}
+							{...css({ '--overflow-wrap': 'anywhere' })}
 						>
 							{submitting
 								? `Opening ${pending.authorizationServerHost}…`
@@ -168,7 +168,7 @@ export function AccountMcpServerAuthorizePage({
 							href={data.serverHref}
 							variant="secondary"
 							mobileFullWidth
-							css={{ textDecoration: 'none' }}
+							{...css({ '--text-decoration': 'none' })}
 						>
 							Cancel
 						</Button>
@@ -176,16 +176,16 @@ export function AccountMcpServerAuthorizePage({
 				</AccountManagementPanel>
 			) : (
 				<AccountManagementPanel title="Nothing to approve">
-					<p css={{ margin: 0, color: colors.text }}>
+					<p {...css({ '--margin': 0, '--color': colors.text })}>
 						{data.serverName} is not waiting for approval. Open the server and
 						click Reconnect to start a new authorization.
 					</p>
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						<Button
 							href={data.serverHref}
 							variant="primary"
 							mobileFullWidth
-							css={{ textDecoration: 'none' }}
+							{...css({ '--text-decoration': 'none' })}
 						>
 							Open {data.serverName}
 						</Button>

@@ -1,5 +1,5 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { controlCorners } from './control-corners.ts'
+import { css } from '@tokenami/css'
 import { useCallback, useId, useRef } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import type { YoutubeWatchLoaderData } from '#universal/loader-data.ts'
@@ -7,13 +7,6 @@ import {
 	parseYoutubeWatchSearch,
 	stripYoutubeWatchSearch,
 } from '#universal/youtube-watch.ts'
-import { hoverMq, getSquircleCss } from '#universal/styles/style-primitives.ts'
-import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
 import { YouTubeLightPlayer } from './youtube-light-player.tsx'
 
 export function YouTubeWatchOverlay({
@@ -55,7 +48,7 @@ export function YouTubeWatchOverlay({
 			aria-labelledby={titleId}
 			data-testid="youtube-watch-overlay"
 			data-video-id={videoId}
-			css={dialogCss}
+			className={dialogClass}
 			onCancel={(event) => {
 				event.preventDefault()
 				closeWatch()
@@ -64,8 +57,8 @@ export function YouTubeWatchOverlay({
 				if (event.target === event.currentTarget) closeWatch()
 			}}
 		>
-			<div css={stageCss}>
-				<h2 id={titleId} css={visuallyHiddenCss}>
+			<div className={stageClass}>
+				<h2 id={titleId} className={visuallyHiddenClass}>
 					Watch video
 				</h2>
 				<YouTubeLightPlayer videoId={videoId} playTestId="youtube-watch-play" />
@@ -74,7 +67,7 @@ export function YouTubeWatchOverlay({
 					type="button"
 					aria-label="Close video"
 					data-testid="youtube-watch-close"
-					css={closeCss}
+					{...css(closeCss)}
 					onClick={closeWatch}
 				>
 					×
@@ -84,55 +77,49 @@ export function YouTubeWatchOverlay({
 	)
 }
 
-const dialogCss = {
-	width: 'min(96vw, 64rem)',
-	maxWidth: '96vw',
-	padding: 0,
-	border: 'none',
-	backgroundColor: 'transparent',
-	'&::backdrop': {
-		backgroundColor: 'rgba(0, 0, 0, 0.82)',
-	},
-} satisfies CSSObject
+const [dialogClass] = css.compose({
+	'--width': 'min(96vw, 64rem)',
+	'--max-width': '96vw',
+	'--padding': 0,
+	'--border': 'none',
+	'--background-color': 'transparent',
+	'--backdrop_background-color': 'rgba(0, 0, 0, 0.82)',
+})()
 
-const stageCss = {
-	position: 'relative' as const,
-	width: '100%',
-	aspectRatio: '16 / 9',
-	backgroundColor: '#000',
-	borderRadius: radius.card,
-	overflow: 'hidden' as const,
-} satisfies CSSObject
+const [stageClass] = css.compose({
+	'--position': 'relative',
+	'--width': '100%',
+	'--aspect-ratio': '16 / 9',
+	'--background-color': '#000',
+	'--border-radius': 'var(--radius_card)',
+	'--overflow': 'hidden',
+})()
 
-const closeCss = {
-	position: 'absolute' as const,
-	top: spacing.sm,
-	right: spacing.sm,
-	width: '2.25rem',
-	height: '2.25rem',
-	border: 'none',
-	...getSquircleCss('sm'),
-	backgroundColor: 'rgba(0, 0, 0, 0.72)',
-	color: colors.onScrim,
-	fontSize: '1.5rem',
-	lineHeight: 1,
-	cursor: 'pointer',
-	[hoverMq]: {
-		'&:hover': {
-			backgroundColor: 'rgba(0, 0, 0, 0.9)',
-		},
-	},
-} satisfies CSSObject
+const [, closeCss] = css.compose({
+	includes: [controlCorners],
+	'--position': 'absolute',
+	'--top': 'var(--space_sm)',
+	'--right': 'var(--space_sm)',
+	'--width': '2.25rem',
+	'--height': '2.25rem',
+	'--border': 'none',
+	'--background-color': 'rgba(0, 0, 0, 0.72)',
+	'--color': 'var(--color_on-scrim)',
+	'--font-size': '1.5rem',
+	'--line-height': 1,
+	'--cursor': 'pointer',
+	'--fine-pointer_hover_background-color': 'rgba(0, 0, 0, 0.9)',
+})()
 
-const visuallyHiddenCss = {
-	position: 'absolute' as const,
-	width: '1px',
-	height: '1px',
-	padding: 0,
-	margin: '-1px',
-	overflow: 'hidden' as const,
-	clip: 'rect(0, 0, 0, 0)',
-	whiteSpace: 'nowrap' as const,
-	border: 0,
-	fontFamily: typography.fontFamily,
-} satisfies CSSObject
+const [visuallyHiddenClass] = css.compose({
+	'--position': 'absolute',
+	'--width': '1px',
+	'--height': '1px',
+	'--padding': 0,
+	'--margin': '-1px',
+	'--overflow': 'hidden',
+	'--clip': 'rect(0, 0, 0, 0)',
+	'--white-space': 'nowrap',
+	'--border': '0',
+	'--font-family': 'var(--font_body)',
+})()

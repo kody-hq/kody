@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { PrimitiveWidgetFrame } from '../components/primitive-widget-parts.tsx'
 import type { CSSProperties } from 'react'
 import { SiteLink } from '../components/site-link.tsx'

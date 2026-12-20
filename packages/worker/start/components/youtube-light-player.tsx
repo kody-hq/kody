@@ -1,13 +1,11 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { publicAsset } from '../public-assets.ts'
-import type { CSSObject } from '@emotion/react'
 
 import { useState } from 'react'
 import {
 	youtubeNocookieEmbedUrl,
 	youtubeThumbPath,
 } from '#universal/youtube-watch.ts'
-import { colors, radius, typography } from '#universal/styles/tokens.ts'
 
 /**
  * First-party lite YouTube player: poster + play, then the privacy-enhanced
@@ -72,7 +70,7 @@ export function YouTubeLightPlayer(props: {
 				})}
 				allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
 				allowFullScreen
-				css={frameCss}
+				className={frameClass}
 			/>
 		)
 	}
@@ -82,7 +80,7 @@ export function YouTubeLightPlayer(props: {
 		<button
 			type="button"
 			data-testid={props.playTestId}
-			css={posterButtonCss}
+			className={posterButtonClass}
 			onClick={() => setState({ renderedVideoId: videoId, playing: true })}
 		>
 			<img
@@ -90,76 +88,74 @@ export function YouTubeLightPlayer(props: {
 				alt=""
 				width={1280}
 				height={720}
-				css={posterImageCss}
+				className={posterImageClass}
 			/>
-			<span css={playBadgeCss} aria-hidden="true">
+			<span className={playBadgeClass} aria-hidden="true">
 				▶
 			</span>
-			<span css={visuallyHiddenCss}>{playLabel}</span>
+			<span className={visuallyHiddenClass}>{playLabel}</span>
 		</button>
 	)
 }
 
-const frameCss = {
-	width: '100%',
-	height: '100%',
-	border: 'none',
-} satisfies CSSObject
+const [frameClass] = css.compose({
+	'--width': '100%',
+	'--height': '100%',
+	'--border': 'none',
+})()
 
-const posterButtonCss = {
-	appearance: 'none',
-	display: 'block',
-	width: '100%',
-	height: '100%',
-	padding: 0,
-	border: 'none',
-	backgroundColor: '#000',
-	cursor: 'pointer',
-	position: 'relative' as const,
-	'&:focus-visible': {
-		outline: 'none',
-		boxShadow: `inset 0 0 0 3px ${colors.primary}`,
-	},
-} satisfies CSSObject
+const [posterButtonClass] = css.compose({
+	'--appearance': 'none',
+	'--display': 'block',
+	'--width': '100%',
+	'--height': '100%',
+	'--padding': 0,
+	'--border': 'none',
+	'--background-color': '#000',
+	'--cursor': 'pointer',
+	'--position': 'relative',
+	'--focus-visible_outline': 'none',
+	'--focus-visible_box-shadow': 'inset 0 0 0 3px var(--color_primary)',
+})()
 
-const posterImageCss = {
+const [posterImageClass] = css.compose({
 	// Fill the stage. Docs prose also styles `img`; the prose override for
 	// `[data-doc-youtube] img` repeats these so a later prose layer cannot
 	// push the poster down with margin and leave a black strip.
-	display: 'block' as const,
-	width: '100%',
-	maxWidth: 'none',
-	height: '100%',
-	margin: 0,
-	border: 'none',
-	borderRadius: 0,
-	objectFit: 'cover' as const,
-} satisfies CSSObject
+	'--display': 'block',
+	'--width': '100%',
+	'--max-width': 'none',
+	'--height': '100%',
+	'--margin': 0,
+	'--border': 'none',
+	'--border-radius': '0',
+	'--object-fit': 'cover',
+})()
 
-const playBadgeCss = {
-	position: 'absolute' as const,
-	inset: 0,
-	margin: 'auto',
-	width: '4.5rem',
-	height: '4.5rem',
-	borderRadius: radius.full,
-	backgroundColor: 'rgba(0, 0, 0, 0.72)',
-	color: colors.onScrim,
-	display: 'grid',
-	placeItems: 'center',
-	fontSize: '1.5rem',
-	lineHeight: 1,
-} satisfies CSSObject
+const [playBadgeClass] = css.compose({
+	'--position': 'absolute',
+	'--inset': '0',
+	'--margin': 'auto',
+	'--width': '4.5rem',
+	'--height': '4.5rem',
+	'--border-radius': 'var(--radius_full)',
+	'--background-color': 'rgba(0, 0, 0, 0.72)',
+	'--color': 'var(--color_on-scrim)',
+	'--display': 'grid',
+	'--place-items': 'center',
+	'--font-size': '1.5rem',
+	'--line-height': 1,
+})()
 
-const visuallyHiddenCss = {
-	position: 'absolute' as const,
-	width: '1px',
-	height: '1px',
-	padding: 0,
-	margin: '-1px',
-	overflow: 'hidden' as const,
-	clip: 'rect(0, 0, 0, 0)',
-	whiteSpace: 'nowrap' as const,
-	border: 0,
-	fontFamily: typography.fontFamily,
-} satisfies CSSObject
+const [visuallyHiddenClass] = css.compose({
+	'--position': 'absolute',
+	'--width': '1px',
+	'--height': '1px',
+	'--padding': 0,
+	'--margin': '-1px',
+	'--overflow': 'hidden',
+	'--clip': 'rect(0, 0, 0, 0)',
+	'--white-space': 'nowrap',
+	'--border': '0',
+	'--font-family': 'var(--font_body)',
+})()

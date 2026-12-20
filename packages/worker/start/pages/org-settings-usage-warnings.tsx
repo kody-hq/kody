@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { updateOrganizationUsageWarnings } from '#start/server/org-settings-mutations'
@@ -78,7 +78,7 @@ export function OrgSettingsUsageWarnings({
 		>
 			{data.canManageDomains ? (
 				<form
-					css={formCss}
+					{...css(formCss)}
 					data-testid="org-settings-usage-warnings"
 					onSubmit={(event) => {
 						event.preventDefault()
@@ -105,29 +105,29 @@ export function OrgSettingsUsageWarnings({
 						)
 					}}
 				>
-					<fieldset css={fieldsetCss} disabled={mutation.isPending}>
-						<legend css={visuallyHiddenCss}>Usage warnings</legend>
-						<label css={checkRowCss}>
+					<fieldset {...css(fieldsetCss)} disabled={mutation.isPending}>
+						<legend {...css(visuallyHiddenCss)}>Usage warnings</legend>
+						<label {...css(checkRowCss)}>
 							<Checkbox
 								name="usageWarnings"
 								data-testid="org-settings-usage-warnings-toggle"
 								checked={draft}
-								css={checkboxCss}
+								{...css(checkboxCss)}
 								onChange={(event) => {
 									const checked = event.currentTarget.checked
 									setMessage(null)
 									setDraft(checked)
 								}}
 							/>
-							<span css={checkTextCss}>
-								<span css={checkLabelCss}>{usageWarningsLabel}</span>
-								<span css={fieldDescriptionCss}>
+							<span {...css(checkTextCss)}>
+								<span {...css(checkLabelCss)}>{usageWarningsLabel}</span>
+								<span {...css(fieldDescriptionCss)}>
 									{usageWarningsDescription}
 								</span>
 							</span>
 						</label>
 					</fieldset>
-					<p css={fieldDescriptionCss}>
+					<p {...css(fieldDescriptionCss)}>
 						Current usage is always on {usageLink}. Agents can change this with{' '}
 						<code>orgUpdate</code> (<code>usage_warnings</code>).
 					</p>
@@ -136,7 +136,7 @@ export function OrgSettingsUsageWarnings({
 							{message.text}
 						</AccountManagementMessage>
 					) : null}
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						<Button
 							type="submit"
 							data-testid="org-settings-usage-warnings-save"
@@ -149,7 +149,10 @@ export function OrgSettingsUsageWarnings({
 					</div>
 				</form>
 			) : (
-				<p css={mutedCopyCss} data-testid="org-settings-usage-warnings-value">
+				<p
+					{...css(mutedCopyCss)}
+					data-testid="org-settings-usage-warnings-value"
+				>
 					{usageWarningsLabel}: {saved ? 'On' : 'Off'}. Only an owner can change
 					this.
 				</p>

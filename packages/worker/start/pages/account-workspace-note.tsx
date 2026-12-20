@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { orgOverviewPath } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 import { getAccentCalloutCss } from '#universal/styles/style-primitives.ts'
@@ -15,22 +15,25 @@ export function AccountWorkspaceNote({ username }: { username: string }) {
 		<aside
 			aria-label="Workspace resources"
 			data-testid="account-workspace-note"
-			css={getAccentCalloutCss()}
+			{...css(getAccentCalloutCss())}
 		>
-			<p css={{ margin: 0, color: colors.text }}>
+			<p {...css({ '--margin': 0, '--color': colors.text })}>
 				MCP servers, secrets, repositories, and jobs live in your workspace, not
 				in account settings.
 			</p>
-			<p css={{ margin: 0, fontSize: typography.fontSize.sm }}>
+			<p {...css({ '--margin': 0, '--font-size': typography.fontSize.sm })}>
 				<SiteLink
 					href={orgOverviewPath(username)}
 					data-testid="account-workspace-note-link"
-					css={linkCss}
+					className={linkClass}
 				>
 					Open the @{username} workspace
 				</SiteLink>
 				{' · '}
-				<SiteLink href={routes.accountOrganizations.href()} css={linkCss}>
+				<SiteLink
+					href={routes.accountOrganizations.href()}
+					className={linkClass}
+				>
 					Team workspaces
 				</SiteLink>
 			</p>
@@ -38,7 +41,7 @@ export function AccountWorkspaceNote({ username }: { username: string }) {
 	)
 }
 
-const linkCss = {
-	color: colors.primaryText,
-	fontWeight: typography.fontWeight.semibold,
-}
+const [linkClass] = css.compose({
+	'--color': 'var(--color_primary-text)',
+	'--font-weight': 'var(--weight_semibold)',
+})()

@@ -1,11 +1,9 @@
-/** @jsxImportSource @emotion/react */
+import { controlCorners } from './control-corners.ts'
+import { css } from '@tokenami/css'
 import { AlertDialog } from '@base-ui/react/alert-dialog'
 import { Dialog as BaseDialog } from '@base-ui/react/dialog'
 import type { ComponentProps, ReactNode } from 'react'
-import { colors, shadows, spacing } from '#universal/styles/tokens.ts'
-import { getSquircleCss } from '#universal/styles/style-primitives.ts'
-
-const dialogWidths = { sm: 448, md: 512, lg: 640 } as const
+import { colors } from '#universal/styles/tokens.ts'
 
 type DialogName =
 	| {
@@ -35,7 +33,7 @@ export type DialogProps = Omit<
 		open: boolean
 		/** Escape, an outside click, or `DialogClose` asked to close. */
 		onClose: () => void
-		size?: keyof typeof dialogWidths
+		size?: 'sm' | 'md' | 'lg'
 		/** `side` slides in from the inline end at full height. */
 		placement?: 'center' | 'side'
 		/** The content draws its own padding (sections, headers, footers). */
@@ -61,7 +59,13 @@ export function Dialog({
 	...props
 }: DialogProps) {
 	const Primitive = role === 'alertdialog' ? AlertDialog : BaseDialog
-	const width = dialogWidths[size]
+	const [className, style] = popup(
+		{ size, placement, flush },
+		{
+			className: props.className,
+			style: props.style,
+		},
+	)
 	return (
 		<Primitive.Root
 			open={open}
@@ -74,51 +78,24 @@ export function Dialog({
 		>
 			<Primitive.Portal>
 				<Primitive.Backdrop
-					css={{
-						position: 'fixed',
-						inset: 0,
-						zIndex: 1000,
-						background:
+					{...css({
+						'--position': 'fixed',
+						'--inset': '0',
+						'--z-index': 1000,
+						'--background':
 							placement === 'side'
 								? 'oklch(0 0 0 / 0.13)'
 								: 'oklch(0 0 0 / 0.27)',
-					}}
+					})}
 				/>
-				<Primitive.Popup
-					css={[
-						popupCss,
-						{
-							width: `min(${width}px, calc(100vw - 32px))`,
-							padding: flush ? 0 : 'clamp(16px, 4vw, 24px)',
-						},
-						placement === 'side' && {
-							inset: '0 0 0 auto',
-							transform: 'none',
-							width: `min(${width}px, 100vw)`,
-							height: '100dvh',
-							maxHeight: '100dvh',
-							display: 'flex',
-							flexDirection: 'column',
-							border: 0,
-							borderInlineStart: `1px solid ${colors.border}`,
-							borderRadius: 0,
-							cornerShape: 'round',
-							transition: 'transform 180ms ease-out',
-							'&[data-starting-style]': { transform: 'translateX(100%)' },
-							'@media (prefers-reduced-motion: reduce)': {
-								transition: 'none',
-							},
-						},
-					]}
-					{...props}
-				>
+				<Primitive.Popup {...props} className={className} style={style}>
 					{title === undefined ? (
 						children
 					) : (
-						<div css={stackCss}>
-							<Primitive.Title css={titleCss}>{title}</Primitive.Title>
+						<div className={stackClass}>
+							<Primitive.Title {...css(titleCss)}>{title}</Primitive.Title>
 							{description ? (
-								<Primitive.Description css={descriptionCss}>
+								<Primitive.Description {...css(descriptionCss)}>
 									{description}
 								</Primitive.Description>
 							) : null}
@@ -133,45 +110,77 @@ export function Dialog({
 
 /** Right-aligned row for a dialog's buttons. */
 export function DialogActions(props: ComponentProps<'div'>) {
-	return <div css={actionsCss} {...props} />
+	const [className, style] = actions(props)
+	return <div {...props} className={className} style={style} />
 }
 
-const popupCss = {
-	position: 'fixed',
-	top: '50%',
-	left: '50%',
-	transform: 'translate(-50%, -50%)',
-	zIndex: 1000,
-	boxSizing: 'border-box',
-	maxHeight: 'calc(100dvh - 32px)',
-	overflowY: 'auto',
-	color: colors.text,
-	background: colors.surface,
-	border: `1px solid ${colors.border}`,
-	...getSquircleCss('lg'),
-	boxShadow: shadows.md,
-	outline: 'none',
-} as const
+const [, center] = css.compose({
+	includes: [controlCorners],
+	'--top': '50%',
+	'--left': '50%',
+	'--transform': 'translate(-50%, -50%)',
+	'--width': 'min(var(---dialog-width), calc(100vw - 32px))',
+	'--max-height': 'calc(100dvh - 32px)',
+	'--border': '1px solid var(--color_border)',
+})()
 
-const stackCss = { display: 'grid', gap: spacing.md, minWidth: 0 } as const
+const [, side] = css.compose({
+	'--inset': '0 0 0 auto',
+	'--width': 'min(var(---dialog-width), 100vw)',
+	'--height': '100dvh',
+	'--max-height': '100dvh',
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--border-inline-start': '1px solid var(--color_border)',
+	'--transition': 'transform 180ms ease-out',
+	'--opening_transform': 'translateX(100%)',
+	'--reduce-motion_transition': 'none',
+})()
+
+const popup = css.compose({
+	'--position': 'fixed',
+	'--z-index': 1000,
+	'--box-sizing': 'border-box',
+	'--overflow-y': 'auto',
+	'--color': 'var(--color_text)',
+	'--background': 'var(--color_surface)',
+	'--box-shadow': 'var(--shadow_md)',
+	'--outline': 'none',
+	'--padding': 'clamp(var(--space_md), 4vw, var(--space_lg))',
+	variants: {
+		placement: { center, side },
+		size: {
+			sm: { '---dialog-width': '448px' },
+			md: { '---dialog-width': '512px' },
+			lg: { '---dialog-width': '640px' },
+		},
+		flush: { true: { '--padding': 0 } },
+	},
+})
+
+const [stackClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_md)',
+	'--min-width': '0',
+})()
 
 const titleCss = {
-	margin: 0,
-	fontSize: '1.2rem',
-	fontWeight: 720,
-	letterSpacing: '-0.014em',
-	lineHeight: 1.2,
+	'--margin': 0,
+	'--font-size': '1.2rem',
+	'--font-weight': 720,
+	'--letter-spacing': '-0.014em',
+	'--line-height': 1.2,
 } as const
 
 const descriptionCss = {
-	margin: 0,
-	fontSize: '0.92rem',
-	color: colors.textMuted,
+	'--margin': 0,
+	'--font-size': '0.92rem',
+	'--color': colors.textMuted,
 } as const
 
-const actionsCss = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	justifyContent: 'flex-end',
-	gap: spacing.sm,
-} as const
+const actions = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--justify-content': 'flex-end',
+	'--gap': 'var(--space_sm)',
+})

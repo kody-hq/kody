@@ -48,6 +48,7 @@ primitives:
       TanStack Start documents, Router navigation, Query server state, and
       Worker-served APIs.
     code:
+      - .tokenami/
       - packages/worker/start/
       - packages/worker/client/
       - packages/worker/src/app/

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Badge, type BadgeTone } from '../components/badge.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
@@ -49,13 +49,13 @@ import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 
 import {
 	colors,
+	layoutMaxWidths,
 	radius,
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
 import {
 	descriptionCss,
-	layoutMaxWidths,
 	visuallyHiddenCss,
 	fieldCss,
 	fieldLabelCss,
@@ -357,7 +357,7 @@ export function AccountBillingPage({
 						</AccountManagementMessage>
 					) : null}
 					{billing.configured && billing.hasStripeCustomer ? (
-						<p css={descriptionCss}>
+						<p {...css(descriptionCss)}>
 							Stripe customer linked. Use Manage subscription for payment
 							methods, invoices, and cancellation.
 						</p>
@@ -383,27 +383,27 @@ export function AccountBillingPage({
 
 					<AccountManagementPanel title="Current plan">
 						<div
-							css={{
-								display: 'flex',
-								flexWrap: 'wrap',
-								alignItems: 'baseline',
-								gap: `${spacing.sm} ${spacing.md}`,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--flex-wrap': 'wrap',
+								'--align-items': 'baseline',
+								'--gap': `${spacing.sm} ${spacing.md}`,
+							})}
 						>
 							<p
-								css={{
-									margin: 0,
-									fontSize: typography.fontSize.lg,
-									fontWeight: typography.fontWeight.semibold,
-									color: colors.text,
-								}}
+								{...css({
+									'--margin': 0,
+									'--font-size': typography.fontSize.lg,
+									'--font-weight': typography.fontWeight.semibold,
+									'--color': colors.text,
+								})}
 							>
 								{formatPlanLabel(billing.effectivePlan, 'Free')}
 							</p>
 							{statusInfo ? (
 								<Badge
 									tone={subscriptionStatusBadgeTone[statusInfo.tone]}
-									css={{ textTransform: 'capitalize' }}
+									{...css({ '--text-transform': 'capitalize' })}
 								>
 									{statusInfo.label}
 								</Badge>
@@ -416,11 +416,11 @@ export function AccountBillingPage({
 							</TextLink>
 						</div>
 						{statusInfo && statusInfo.tone !== 'action' ? (
-							<p css={descriptionCss}>{statusInfo.detail}</p>
+							<p {...css(descriptionCss)}>{statusInfo.detail}</p>
 						) : null}
 						{currentPlanItems.length > 0 ? (
 							<>
-								<p css={descriptionCss}>
+								<p {...css(descriptionCss)}>
 									Your effective plan is the higher of any admin grant and your
 									Stripe subscription.
 								</p>
@@ -428,13 +428,13 @@ export function AccountBillingPage({
 							</>
 						) : null}
 						{billing.cancelAt ? (
-							<p css={descriptionCss}>
+							<p {...css(descriptionCss)}>
 								Your subscription is scheduled to cancel on{' '}
 								{formatCancelDate(billing.cancelAt)}.
 							</p>
 						) : null}
 						{billing.giftTrialCheckout ? (
-							<p css={descriptionCss}>
+							<p {...css(descriptionCss)}>
 								{giftTrialCheckoutCopy(
 									billing.giftTrialCheckout,
 									selectedIntervalByPlan.pro === 'year' ||
@@ -442,20 +442,20 @@ export function AccountBillingPage({
 								)}
 							</p>
 						) : billing.temporaryProEndsAt ? (
-							<p css={descriptionCss}>
+							<p {...css(descriptionCss)}>
 								Your temporary Pro access ends on{' '}
 								{formatCancelDate(billing.temporaryProEndsAt)}. Subscribe below
 								to keep Pro.
 							</p>
 						) : null}
 						{billing.creditsEligible && billing.creditsHref ? (
-							<p css={{ margin: 0 }}>
+							<p {...css({ '--margin': 0 })}>
 								<TextLink href={billing.creditsHref}>Manage credits</TextLink>
 							</p>
 						) : null}
 						{retiredPlan ? (
 							<>
-								<p css={descriptionCss}>Credits are available on Pro.</p>
+								<p {...css(descriptionCss)}>Credits are available on Pro.</p>
 								{canSwitchToPro ? (
 									<div>
 										<Button
@@ -489,7 +489,7 @@ export function AccountBillingPage({
 					>
 						{(referralProgram) =>
 							referralProgram ? (
-								<div css={{ display: 'grid', gap: spacing.md }}>
+								<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 									<AccountManagementPanel
 										title="Refer a friend"
 										description={
@@ -498,34 +498,30 @@ export function AccountBillingPage({
 												: `Share ${orgName}'s link. When someone signs up with it, or an existing Free user adds @${payload.org.slug} under Referred by within 72 hours of signing up and before their first payment, ${orgName} gets one month of Pro and so do they, once they verify their email and pay their first invoice (an owner of ${orgName} also needs a verified email). There is no cap. Rewards from this link go to ${orgName}, not your personal account; your personal link is on your personal billing page.`
 										}
 									>
-										<div
-											css={{
-												display: 'grid',
-												gap: spacing.sm,
-											}}
-										>
-											<div css={fieldCss}>
-												<label htmlFor="referral-share-url" css={fieldLabelCss}>
+										<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+											<div {...css(fieldCss)}>
+												<label
+													htmlFor="referral-share-url"
+													{...css(fieldLabelCss)}
+												>
 													{payload.org.personal
 														? 'Your referral link'
 														: `${orgName}'s referral link`}
 												</label>
 												<div
-													css={{
-														display: 'flex',
-														flexWrap: 'wrap',
-														gap: spacing.sm,
-														alignItems: 'center',
-													}}
+													{...css({
+														'--display': 'flex',
+														'--flex-wrap': 'wrap',
+														'--gap': spacing.sm,
+														'--align-items': 'center',
+													})}
 												>
 													<Input
 														id="referral-share-url"
 														type="url"
 														readOnly
 														value={referralProgram.shareUrl}
-														css={{
-															flex: '1 1 16rem',
-														}}
+														{...css({ '--flex': '1 1 16rem' })}
 													/>
 													<CopyTextButton
 														value={referralProgram.shareUrl}
@@ -558,18 +554,18 @@ export function AccountBillingPage({
 											/>
 											{referralProgram.referrals.length > 0 ? (
 												<ul
-													css={{
-														margin: 0,
-														padding: 0,
-														listStyle: 'none',
-														display: 'grid',
-														gap: spacing.xs,
-													}}
+													{...css({
+														'--margin': 0,
+														'--padding': 0,
+														'--list-style': 'none',
+														'--display': 'grid',
+														'--gap': spacing.xs,
+													})}
 												>
 													{referralProgram.referrals.map((item) => (
 														<li
 															key={`${item.createdAt}:${item.refereeUsername ?? 'unknown'}`}
-															css={descriptionCss}
+															{...css(descriptionCss)}
 														>
 															{item.refereeUsername
 																? `@${item.refereeUsername}`
@@ -590,7 +586,7 @@ export function AccountBillingPage({
 													))}
 												</ul>
 											) : (
-												<p css={descriptionCss}>
+												<p {...css(descriptionCss)}>
 													No one has used this link yet.
 												</p>
 											)}
@@ -613,13 +609,15 @@ export function AccountBillingPage({
 							description="What led you to cancel? A sentence or two goes straight to the operator and shapes what gets fixed."
 						>
 							{cancellationFeedbackSent ? (
-								<p css={descriptionCss}>
+								<p {...css(descriptionCss)}>
 									Thank you. Your feedback is on its way.
 								</p>
 							) : (
-								<div css={{ display: 'grid', gap: spacing.sm }}>
-									<label css={{ display: 'grid', gap: spacing.xs }}>
-										<span css={visuallyHiddenCss}>Cancellation feedback</span>
+								<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+									<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+										<span {...css(visuallyHiddenCss)}>
+											Cancellation feedback
+										</span>
 										<Textarea
 											rows={3}
 											maxLength={8000}
@@ -630,16 +628,15 @@ export function AccountBillingPage({
 													(event.currentTarget as HTMLTextAreaElement).value,
 												)
 											}}
-											css={{
-												padding: spacing.sm,
-												borderRadius: radius.md,
-												border: `1px solid ${colors.border}`,
-												backgroundColor: colors.background,
-												color: colors.text,
-												fontFamily: 'inherit',
-												fontSize: typography.fontSize.sm,
-												resize: 'vertical' as const,
-											}}
+											{...css({
+												'--padding': spacing.sm,
+												'--border-radius': radius.md,
+												'--border': `1px solid ${colors.border}`,
+												'--background-color': colors.background,
+												'--color': colors.text,
+												'--font-size': typography.fontSize.sm,
+												'--resize': 'vertical',
+											})}
 										/>
 									</label>
 									{cancellationFeedbackError ? (
@@ -670,12 +667,12 @@ export function AccountBillingPage({
 							description="Open the Stripe portal for payment methods, invoices, and cancellation."
 						>
 							<div
-								css={{
-									display: 'flex',
-									flexWrap: 'wrap',
-									gap: spacing.sm,
-									alignItems: 'center',
-								}}
+								{...css({
+									'--display': 'flex',
+									'--flex-wrap': 'wrap',
+									'--gap': spacing.sm,
+									'--align-items': 'center',
+								})}
 							>
 								<Button
 									type="button"
@@ -703,11 +700,11 @@ export function AccountBillingPage({
 									variant={
 										statusInfo?.tone === 'action' ? 'primary' : 'secondary'
 									}
-									css={{
-										display: 'inline-block',
-										textDecoration: 'none',
-										textAlign: 'center',
-									}}
+									{...css({
+										'--display': 'inline-block',
+										'--text-decoration': 'none',
+										'--text-align': 'center',
+									})}
 								>
 									Manage subscription
 								</Button>
@@ -750,7 +747,7 @@ export function AccountBillingPage({
 				</>
 			) : null}
 
-			<p css={{ margin: 0 }}>
+			<p {...css({ '--margin': 0 })}>
 				<TextLink
 					href={
 						payload.org.personal

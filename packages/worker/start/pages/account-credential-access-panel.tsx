@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import { toast } from '#client/toast.ts'
@@ -19,23 +19,23 @@ import type { ComboboxOption } from '../components/combobox.tsx'
 import { Inline, Section } from '../components/layout.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 
-const summaryCss = {
-	margin: 0,
-	color: colors.text,
-	fontSize: typography.fontSize.sm,
-}
+const [summaryClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text)',
+	'--font-size': 'var(--size_sm)',
+})()
 
 const errorCss = {
-	margin: 0,
-	color: colors.error,
-	fontSize: typography.fontSize.sm,
+	'--margin': 0,
+	'--color': colors.error,
+	'--font-size': typography.fontSize.sm,
 }
 
-const statusCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
+const [statusClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
 
 function editsAccessInline(kind: CredentialListItem['kind']) {
 	switch (kind) {
@@ -173,7 +173,7 @@ export function CredentialAccessPanel(props: {
 			packagesById.get(credential.packageId)?.kodyId ?? credential.packageId
 		return renderSection(
 			ownerName,
-			<p css={summaryCss} data-testid="credential-access-summary">
+			<p className={summaryClass} data-testid="credential-access-summary">
 				Only {ownerName} can use this credential.
 			</p>,
 		)
@@ -220,7 +220,7 @@ export function CredentialAccessPanel(props: {
 		<>
 			{!editing ? (
 				<Inline gap="sm">
-					<p css={summaryCss} data-testid="credential-access-summary">
+					<p className={summaryClass} data-testid="credential-access-summary">
 						{canEdit && !props.editPinnedOAuth && !committed.length
 							? 'Packages you created or adopted can use this credential. Other community packages need your approval.'
 							: formatAccessSummary(committed.length)}
@@ -242,14 +242,14 @@ export function CredentialAccessPanel(props: {
 				</Inline>
 			) : null}
 			{status ? (
-				<p role="status" css={statusCss}>
+				<p role="status" className={statusClass}>
 					{status}
 				</p>
 			) : null}
 			{canEdit && editing ? (
 				<>
 					{!props.editPinnedOAuth ? (
-						<p css={statusCss}>
+						<p className={statusClass}>
 							Selecting packages blocks all others. A package you select can
 							also change or delete this credential.
 						</p>
@@ -293,7 +293,7 @@ export function CredentialAccessPanel(props: {
 						</Button>
 					</Inline>
 					{error ? (
-						<p role="alert" css={errorCss}>
+						<p role="alert" {...css(errorCss)}>
 							{error}
 						</p>
 					) : null}

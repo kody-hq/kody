@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useMemo } from 'react'
 import { defineChart, facetChart } from '@tanstack/charts'
 import { polar, radialArc, radialText } from '@tanstack/charts/polar'
@@ -99,7 +99,7 @@ export function GaugeChart({
 		})
 	}, [values, min, max, thresholds, columns])
 	return (
-		<div css={{ maxHeight: height, overflow: 'auto' }}>
+		<div {...css({ '--max-height': `${height}px`, '--overflow': 'auto' })}>
 			<Chart
 				definition={definition}
 				ariaLabel={ariaLabel}

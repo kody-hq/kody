@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { Input } from '../components/input.tsx'
 import {
@@ -11,10 +11,10 @@ import {
 	MenuSeparator,
 	MenuTrigger,
 } from '../components/menu.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { useState } from 'react'
 import { workbookColorSchema } from '#universal/workspace-workbook.ts'
-import { getFieldControlCss } from '#universal/styles/style-primitives.ts'
+
 import { ModalDialog } from '../components/modal-dialog.tsx'
 import { spacing, colors } from '#universal/styles/tokens.ts'
 import { ControlTooltip } from '../components/control-tooltip.tsx'
@@ -44,7 +44,7 @@ export function WorkbookColorMenu(props: {
 	kind: 'text' | 'fill' | 'tab'
 	label?: string
 	value: string | undefined
-	buttonCss: CSSObject
+	buttonCss: ReturnType<typeof css>
 	onChange: (value: string | null) => void
 }) {
 	const label =
@@ -73,7 +73,7 @@ export function WorkbookColorMenu(props: {
 			<Menu modal={false}>
 				<ControlTooltip
 					trigger={
-						<MenuTrigger aria-label={label} css={props.buttonCss}>
+						<MenuTrigger aria-label={label} {...props.buttonCss}>
 							{renderIcon(props.kind === 'text' ? 'text-color' : 'fill-color', {
 								size: '16px',
 							})}
@@ -87,9 +87,11 @@ export function WorkbookColorMenu(props: {
 					align="start"
 					sideOffset={4}
 					side={props.kind === 'tab' ? 'top' : undefined}
-
 					aria-label={label}
-					css={{ ...overlayPopupCss, maxHeight: 340, overflowY: 'auto' }}
+					{...css(overlayPopupCss, {
+						'--max-height': '340px',
+						'--overflow-y': 'auto',
+					})}
 				>
 					<MenuRadioGroup
 						value={props.value ?? 'default'}
@@ -97,7 +99,11 @@ export function WorkbookColorMenu(props: {
 							props.onChange(value === 'default' ? null : value)
 						}
 					>
-						<MenuRadioItem closeOnClick value="default" css={overlayItemCss}>
+						<MenuRadioItem
+							closeOnClick
+							value="default"
+							{...css(overlayItemCss)}
+						>
 							Default
 							<MenuRadioItemIndicator>
 								{renderIcon('check', { size: '14px' })}
@@ -108,17 +114,17 @@ export function WorkbookColorMenu(props: {
 								key={value}
 								closeOnClick
 								value={value}
-								css={overlayItemCss}
+								{...css(overlayItemCss)}
 							>
 								<span
 									aria-hidden="true"
-									css={{
-										width: 14,
-										height: 14,
-										borderRadius: 3,
-										border: `1px solid ${colors.border}`,
-										background: value,
-									}}
+									{...css({
+										'--width': '14px',
+										'--height': '14px',
+										'--border-radius': '3px',
+										'--border': `1px solid ${colors.border}`,
+										'--background': value,
+									})}
 								/>
 								{name}
 								<MenuRadioItemIndicator>
@@ -129,7 +135,6 @@ export function WorkbookColorMenu(props: {
 					</MenuRadioGroup>
 					<MenuSeparator />
 					<MenuItem
-						css={overlayItemCss}
 						onClick={() => {
 							setInvalid(false)
 							setCustom(props.value || fallback)
@@ -146,10 +151,10 @@ export function WorkbookColorMenu(props: {
 					onClose={() => setCustom(undefined)}
 				>
 					<h2
-						css={{
-							margin: `0 0 calc(${spacing.xs} * 12 / 4)`,
-							fontSize: '1rem',
-						}}
+						{...css({
+							'--margin': `0 0 calc(${spacing.xs} * 12 / 4)`,
+							'--font-size': '1rem',
+						})}
 					>
 						{dialogLabel}
 					</h2>
@@ -165,21 +170,25 @@ export function WorkbookColorMenu(props: {
 						}}
 					>
 						<div
-							css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': spacing.sm,
+							})}
 						>
 							<input
 								type="color"
 								aria-label="Choose color"
 								value={preview}
-								css={{
-									width: 40,
-									height: 36,
-									padding: 2,
-									background: colors.surface,
-									border: `1px solid ${colors.border}`,
-									borderRadius: 4,
-									cursor: 'pointer',
-								}}
+								{...css({
+									'--width': '40px',
+									'--height': '36px',
+									'--padding': '2px',
+									'--background': colors.surface,
+									'--border': `1px solid ${colors.border}`,
+									'--border-radius': '4px',
+									'--cursor': 'pointer',
+								})}
 								onChange={(event) => {
 									setCustom(event.currentTarget.value)
 									setInvalid(false)
@@ -192,7 +201,10 @@ export function WorkbookColorMenu(props: {
 								value={custom}
 								placeholder="#336699"
 								spellCheck={false}
-								css={{ ...getFieldControlCss(), flex: 1, minWidth: 0 }}
+								{...css({
+									'--flex': 1,
+									'--min-width': '0',
+								})}
 								onChange={(event) => {
 									setCustom(event.currentTarget.value)
 									setInvalid(false)
@@ -203,12 +215,12 @@ export function WorkbookColorMenu(props: {
 							<p role="alert">Enter a six-digit hex color, like #336699.</p>
 						)}
 						<div
-							css={{
-								display: 'flex',
-								justifyContent: 'end',
-								gap: spacing.sm,
-								marginTop: `calc(${spacing.xs} * 12 / 4)`,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--justify-content': 'end',
+								'--gap': spacing.sm,
+								'--margin-top': `calc(${spacing.xs} * 12 / 4)`,
+							})}
 						>
 							<Button
 								type="button"

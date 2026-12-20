@@ -220,11 +220,10 @@ for 7 days), old client code posting to an endpoint the migration had removed,
 and an old tab receiving a new loader data shape and crashing /blog. The old
 Remix entry already had chunk-failure recovery. The new one didn't yet.
 
-The other category was hydration mismatches under Redact: Emotion SSR styles
-(fixed with a small hoist script plus a Redact patch,
-[#4024](https://github.com/kody-hq/kody/pull/4024)), browser extensions mutating
-`theme-color`, and Safari quirks. Tanner added component stacks to error
-reporting, which made these much easier to pin down.
+We also saw hydration mismatches under Redact from server-rendered style tags
+([#4024](https://github.com/kody-hq/kody/pull/4024)), browser extensions
+mutating `theme-color`, and Safari quirks. Tanner added component stacks to
+error reporting, which made these much easier to pin down.
 
 ## The numbers (measured after the fact)
 

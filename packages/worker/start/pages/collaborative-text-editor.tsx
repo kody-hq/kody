@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import {
@@ -233,18 +233,18 @@ export function CollaborativeTextEditor({
 		]),
 	].sort((a, b) => a - b)
 	const textStyle = {
-		fontFamily: typography.fontFamilyMono,
-		fontSize: typography.fontSize.sm,
-		lineHeight: 1.65,
-		letterSpacing: 'normal',
-		tabSize: 4,
-		padding: `${spacing.md} ${spacing.md}`,
-		paddingInlineEnd: threadAnchors.length ? 40 : 16,
-		margin: 0,
-		border: 0,
-		whiteSpace: 'pre-wrap' as const,
-		overflowWrap: 'break-word' as const,
-		boxSizing: 'border-box' as const,
+		'--font-family': typography.fontFamilyMono,
+		'--font-size': typography.fontSize.sm,
+		'--line-height': 1.65,
+		'--letter-spacing': 'normal',
+		'--tab-size': 4,
+		'--padding': `${spacing.md} ${spacing.md}`,
+		'--padding-inline-end': threadAnchors.length ? 10 : 4,
+		'--margin': 0,
+		'--border': '0',
+		'--white-space': 'pre-wrap',
+		'--overflow-wrap': 'break-word',
+		'--box-sizing': 'border-box',
 	}
 	function selection() {
 		const element = input.current
@@ -286,12 +286,12 @@ export function CollaborativeTextEditor({
 	}
 	return (
 		<div
-			css={{
-				position: 'relative',
-				minWidth: 0,
-				width: '100%',
-				overflow: 'hidden',
-			}}
+			{...css({
+				'--position': 'relative',
+				'--min-width': '0',
+				'--width': '100%',
+				'--overflow': 'hidden',
+			})}
 		>
 			<ShortcutContext id="editor" />
 			{selectedAnchor && commentRect && onComment && (
@@ -303,15 +303,14 @@ export function CollaborativeTextEditor({
 			<pre
 				aria-hidden="true"
 				ref={mirror}
-				css={{
-					...textStyle,
-					position: 'absolute',
-					inset: '28px 0 0',
-					width: width ?? '100%',
-					pointerEvents: 'none',
-					color: 'transparent',
-					overflow: 'visible',
-				}}
+				{...css(textStyle, {
+					'--position': 'absolute',
+					'--inset': '28px 0 0',
+					'--width': width === undefined ? '100%' : `${width}px`,
+					'--pointer-events': 'none',
+					'--color': 'transparent',
+					'--overflow': 'visible',
+				})}
 			>
 				{boundaries.map((position, index) => (
 					<span key={position}>
@@ -321,24 +320,24 @@ export function CollaborativeTextEditor({
 								<span
 									key={range.person.sessionId}
 									data-presence-session={range.person.sessionId}
-									css={{
-										position: 'relative',
-										borderLeft: `2px solid ${actorColor(range.person.actor.id)}`,
-										marginInlineStart: -2,
-									}}
+									{...css({
+										'--position': 'relative',
+										'--border-left': `2px solid ${actorColor(range.person.actor.id)}`,
+										'--margin-inline-start': '-2px',
+									})}
 								>
 									<span
-										css={{
-											position: 'absolute',
-											bottom: '100%',
-											insetInlineStart: 0,
-											color: 'white',
-											background: actorColor(range.person.actor.id),
-											font: '10px system-ui',
-											padding: `1px ${spacing.xs}`,
-											borderRadius: '3px 3px 3px 0',
-											whiteSpace: 'nowrap',
-										}}
+										{...css({
+											'--position': 'absolute',
+											'--bottom': '100%',
+											'--inset-inline-start': '0',
+											'--color': 'white',
+											'--background': actorColor(range.person.actor.id),
+											'--font': '10px system-ui',
+											'--padding': `1px ${spacing.xs}`,
+											'--border-radius': '3px 3px 3px 0',
+											'--white-space': 'nowrap',
+										})}
 									>
 										{range.person.actor.name}
 									</span>
@@ -346,8 +345,8 @@ export function CollaborativeTextEditor({
 							))}
 						<span
 							data-text-start={position}
-							css={{
-								background:
+							{...css({
+								'--background':
 									activeRange &&
 									activeRange.from <= position &&
 									activeRange.to > position
@@ -358,7 +357,7 @@ export function CollaborativeTextEditor({
 											  )
 											? `${actorColor(ranges.find((range) => range.from <= position && range.to > position)!.person.actor.id)}30`
 											: undefined,
-							}}
+							})}
 						>
 							{content.slice(position, boundaries[index + 1] ?? position)}
 						</span>
@@ -366,7 +365,7 @@ export function CollaborativeTextEditor({
 				))}
 				{'\u200b'}
 			</pre>
-			<div ref={editLayer} aria-hidden="true" css={agentEditLayerStyle} />
+			<div ref={editLayer} aria-hidden="true" {...css(agentEditLayerStyle)} />
 			{markers.map(({ top, ids }) => {
 				const active = ids.indexOf(activeThreadId ?? '')
 				return (
@@ -386,24 +385,24 @@ export function CollaborativeTextEditor({
 							)
 							if (thread) onSelectThread(thread)
 						}}
-						css={{
-							position: 'absolute',
-							top: 28 + top - scrollTop,
-							insetInlineEnd: 8,
-							zIndex: 2,
-							display: 'inline-flex',
-							alignItems: 'center',
-							gap: spacing.xs,
-							minHeight: 19,
-							padding: `0 ${spacing.xs}`,
-							border: `1px solid ${colors.border}`,
-							borderRadius: 5,
-							background: active >= 0 ? colors.primarySoft : colors.surface,
-							color: active >= 0 ? colors.primary : colors.textMuted,
-							fontSize: 10,
-							cursor: 'pointer',
-							'&:hover': { background: colors.primarySoft },
-						}}
+						{...css({
+							'--position': 'absolute',
+							'--top': `${28 + top - scrollTop}px`,
+							'--inset-inline-end': '8px',
+							'--z-index': 2,
+							'--display': 'inline-flex',
+							'--align-items': 'center',
+							'--gap': spacing.xs,
+							'--min-height': '19px',
+							'--padding': `0 ${spacing.xs}`,
+							'--border': `1px solid ${colors.border}`,
+							'--border-radius': '5px',
+							'--background': active >= 0 ? colors.primarySoft : colors.surface,
+							'--color': active >= 0 ? colors.primary : colors.textMuted,
+							'--font-size': '10px',
+							'--cursor': 'pointer',
+							'--hover_background': colors.primarySoft,
+						})}
 					>
 						<CommentIcon />
 						{ids.length > 1 ? ids.length : null}
@@ -437,19 +436,18 @@ export function CollaborativeTextEditor({
 					if (mirror.current)
 						mirror.current.style.transform = `translate(${-event.currentTarget.scrollLeft}px,${-event.currentTarget.scrollTop}px)`
 				}}
-				css={{
-					...textStyle,
-					display: 'block',
-					position: 'relative',
-					zIndex: 1,
-					width: '100%',
-					minHeight: '60vh',
-					marginTop: spacing.xl,
-					resize: 'vertical',
-					background: 'transparent',
-					color: colors.text,
-					outline: 'none',
-				}}
+				{...css(textStyle, {
+					'--display': 'block',
+					'--position': 'relative',
+					'--z-index': 1,
+					'--width': '100%',
+					'--min-height': '60vh',
+					'--margin-top': spacing.xl,
+					'--resize': 'vertical',
+					'--background': 'transparent',
+					'--color': colors.text,
+					'--outline': 'none',
+				})}
 			/>
 		</div>
 	)

@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import type { CSSProperties } from 'react'
 import { buildAuthLink } from '#client/auth-links.ts'
 import { routes } from '#universal/routes.ts'

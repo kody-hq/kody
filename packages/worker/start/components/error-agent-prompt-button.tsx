@@ -1,10 +1,9 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { CopyTextButton } from './copy-text-button.tsx'
 import {
 	ERROR_AGENT_PROMPT_IDLE_LABEL,
 	ERROR_AGENT_PROMPT_TEST_ID,
 } from '#universal/error-agent-prompt.ts'
-import { spacing } from '#universal/styles/tokens.ts'
 
 type ErrorAgentPromptButtonProps = {
 	prompt: string
@@ -15,19 +14,19 @@ type ErrorAgentPromptButtonProps = {
 	class?: string
 }
 
-const wrapCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	justifyItems: 'start' as const,
-	marginTop: spacing.md,
-}
+const [wrapClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--justify-items': 'start',
+	'--margin-top': 'var(--space_md)',
+})()
 
-const hintCss = {
-	margin: 0,
-	fontSize: '0.92rem',
-	lineHeight: 1.45,
-	maxWidth: '40rem',
-}
+const [hintClass] = css.compose({
+	'--margin': 0,
+	'--font-size': '0.92rem',
+	'--line-height': 1.45,
+	'--max-width': '40rem',
+})()
 
 /**
  * Hydrated “Copy prompt for your agent” control. Always stamps
@@ -38,9 +37,9 @@ export function ErrorAgentPromptButton(props: ErrorAgentPromptButtonProps) {
 		<div
 			data-error-agent-prompt=""
 			data-testid={ERROR_AGENT_PROMPT_TEST_ID}
-			css={wrapCss}
+			className={wrapClass}
 		>
-			{props.hint ? <p css={hintCss}>{props.hint}</p> : null}
+			{props.hint ? <p className={hintClass}>{props.hint}</p> : null}
 			<CopyTextButton
 				value={props.prompt}
 				idleLabel={ERROR_AGENT_PROMPT_IDLE_LABEL}

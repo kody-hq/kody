@@ -9,11 +9,6 @@
 
 import { orgScopedAgentPrompt } from './org-copy.ts'
 import { orgSlugFromOrgOwnedPath } from './org-pages.ts'
-import {
-	getSquircleCss,
-	renderStaticCss,
-} from '#universal/styles/style-primitives.ts'
-
 export const ERROR_AGENT_PROMPT_ATTR = 'data-error-agent-prompt'
 export const ERROR_AGENT_PROMPT_TEST_ID = 'error-agent-prompt'
 export const ERROR_AGENT_PROMPT_IDLE_LABEL = 'Copy prompt for your agent'
@@ -320,8 +315,7 @@ const checkIconSvg = `<svg data-icon="check" viewBox="0 0 24 24" width="16" heig
 
 // Mirrors the small secondary Button + swap-label CopyTextButton look with
 // plain CSS: these documents load no app bundle. Custom properties fall back
-// to currentColor where the page has no Kody stylesheet. The corners come
-// from the shared squircle so this button cannot drift from `<Button>`.
+// to currentColor where the page has no Kody stylesheet.
 const copyButtonStyles = `<style>
 [data-error-agent-prompt-head]{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.5rem 1rem;margin:0.75rem 0 0.5rem}
 [data-error-agent-prompt-copy]{display:inline-grid;align-items:center;justify-items:center;box-sizing:border-box;min-height:2.25rem;padding:0.5rem 0.875rem;border:none;background:transparent;color:var(--color-text,inherit);box-shadow:inset 0 0 0 1.5px var(--color-border,currentColor);font:650 0.875rem/1.25rem var(--font-display,inherit);cursor:pointer;white-space:nowrap;transition:background-color 160ms ease-out,box-shadow 160ms ease-out}
@@ -330,7 +324,8 @@ const copyButtonStyles = `<style>
 [data-error-agent-prompt-copy]>span:not([data-active]){opacity:0;visibility:hidden}
 @media (hover:hover) and (pointer:fine){[data-error-agent-prompt-copy]:hover{background-color:var(--color-surface,transparent);box-shadow:inset 0 0 0 1.5px var(--color-text-muted,currentColor)}}
 @media (any-pointer:coarse){[data-error-agent-prompt-copy]{min-height:2.75rem}}
-${renderStaticCss('[data-error-agent-prompt-copy]', getSquircleCss('sm'))}
+[data-error-agent-prompt-copy]{border-radius:0.625rem}
+@supports (corner-shape:squircle){[data-error-agent-prompt-copy]{border-radius:1.125rem;corner-shape:squircle}}
 [data-error-agent-prompt-status]{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 </style>`
 

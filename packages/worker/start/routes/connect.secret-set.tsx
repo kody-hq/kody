@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { connectSecretsInput } from '../connect-input.ts'
 import { credentialRedirectFor } from '#universal/credential-redirects.ts'
 import { redirect, createFileRoute } from '@tanstack/react-router'

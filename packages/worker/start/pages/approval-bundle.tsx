@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Badge, type BadgeTone } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { Inline, Stack, inlineCss, stackCss } from '../components/layout.tsx'
@@ -12,7 +12,7 @@ import { auditedLabel } from './package-security-audit-field.tsx'
 import { packageSecurityAuditAnchor } from '#universal/package-security-audit-prompt.ts'
 import { packageSecurityAuditVerdictLabels } from '#universal/package-security-audit-rubric.ts'
 import { useState, useRef, type ReactNode } from 'react'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	useMutation,
 	useQueryClient,
@@ -52,22 +52,25 @@ import {
 } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
-	mq,
 	radius,
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
-const smallMutedCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
+const smallMutedCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
 }
-const listCss: CSSObject = { margin: 0, padding: 0, listStyle: 'none' }
+const listCss: TokenamiProperties = {
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+}
 /** Text on the left, actions on the right; actions drop under the text on phones. */
-const rowCss: CSSObject = {
-	...inlineCss('md', 'start', 'between', false),
-	[mq.mobile]: { flexDirection: 'column', alignItems: 'stretch' },
-}
+const rowProps = css(inlineCss('md', 'start', 'between', false), {
+	'--mobile_flex-direction': 'column',
+	'--mobile_align-items': 'stretch',
+})
 
 type BundlePath = { orgSlug: string; bundleId: string }
 
@@ -154,35 +157,39 @@ function renderGrant(grant: ApprovalGrantLine, index: number) {
 		<Stack as="div" key={index} gap="xs" data-testid="approval-bundle-grant">
 			<Inline gap="sm" align="baseline">
 				<span
-					css={{
-						fontSize: typography.fontSize.xs,
-						fontWeight: typography.fontWeight.semibold,
-						textTransform: 'uppercase',
-						letterSpacing: '0.04em',
-						color:
+					{...css({
+						'--font-size': typography.fontSize.xs,
+						'--font-weight': typography.fontWeight.semibold,
+						'--text-transform': 'uppercase',
+						'--letter-spacing': '0.04em',
+						'--color':
 							grant.change === 'removed'
 								? colors.textMuted
 								: colors.warningText,
-					}}
+					})}
 				>
 					{changeLabel(grant.change)}
 				</span>
 				<strong>{grant.label}</strong>
-				{grant.where ? <span css={smallMutedCss}>{grant.where}</span> : null}
+				{grant.where ? (
+					<span {...css(smallMutedCss)}>{grant.where}</span>
+				) : null}
 			</Inline>
-			{facts.length > 0 ? <p css={smallMutedCss}>{facts.join(' · ')}</p> : null}
+			{facts.length > 0 ? (
+				<p {...css(smallMutedCss)}>{facts.join(' · ')}</p>
+			) : null}
 			{grant.before || grant.after ? (
 				<dl
-					css={{
-						margin: 0,
-						display: 'grid',
-						gridTemplateColumns: 'max-content 1fr',
-						columnGap: spacing.sm,
-						rowGap: spacing.xs,
-						fontSize: typography.fontSize.sm,
-						'& dt': { color: colors.textMuted },
-						'& dd': { margin: 0 },
-					}}
+					{...css({
+						'--margin': 0,
+						'--display': 'grid',
+						'--grid-template-columns': 'max-content 1fr',
+						'--column-gap': spacing.sm,
+						'--row-gap': spacing.xs,
+						'--font-size': typography.fontSize.sm,
+						'--{&_dt}_color': colors.textMuted,
+						'--{&_dd}_margin': 0,
+					})}
 				>
 					<dt>Approved before</dt>
 					<dd>{grant.before ?? 'Nothing'}</dd>
@@ -192,7 +199,7 @@ function renderGrant(grant: ApprovalGrantLine, index: number) {
 					</dd>
 				</dl>
 			) : null}
-			{grant.match ? <p css={smallMutedCss}>{grant.match}</p> : null}
+			{grant.match ? <p {...css(smallMutedCss)}>{grant.match}</p> : null}
 		</Stack>
 	)
 }
@@ -408,7 +415,7 @@ export function ApprovalBundleRoute({
 		if (item.status !== 'pending' || (!item.canApprove && !item.canDeny))
 			return null
 		return (
-			<Inline gap="sm" css={{ flex: 'none' }}>
+			<Inline gap="sm" {...css({ '--flex': 'none' })}>
 				{item.canApprove ? (
 					<Button
 						type="button"
@@ -482,21 +489,20 @@ export function ApprovalBundleRoute({
 				data-item={item.key}
 				data-status={item.status}
 				data-progress={batchState ?? undefined}
-				css={{
-					...stackCss('sm'),
-					padding: spacing.md,
-					borderTop: `1px solid ${colors.borderSubtle}`,
-				}}
+				{...css(stackCss('sm'), {
+					'--padding': spacing.md,
+					'--border-top': `1px solid ${colors.borderSubtle}`,
+				})}
 			>
-				<div css={rowCss}>
-					<Stack gap="xs" css={{ flex: 1 }}>
+				<div {...rowProps}>
+					<Stack gap="xs" {...css({ '--flex': 1 })}>
 						<Inline gap="sm">
 							<h3
-								css={{
-									margin: 0,
-									fontSize: typography.fontSize.base,
-									fontWeight: typography.fontWeight.semibold,
-								}}
+								{...css({
+									'--margin': 0,
+									'--font-size': typography.fontSize.base,
+									'--font-weight': typography.fontWeight.semibold,
+								})}
 							>
 								{item.title}
 							</h3>
@@ -511,14 +517,14 @@ export function ApprovalBundleRoute({
 										: approvalItemStatusLabel(item.status)}
 							</Badge>
 						</Inline>
-						<p css={smallMutedCss}>{item.summary}</p>
+						<p {...css(smallMutedCss)}>{item.summary}</p>
 						{item.statusMessage ? (
-							<p css={smallMutedCss}>{item.statusMessage}</p>
+							<p {...css(smallMutedCss)}>{item.statusMessage}</p>
 						) : null}
 						{hasDetails ? (
 							<details
 								data-testid="approval-bundle-item-details"
-								css={accountDisclosureCss}
+								{...css(accountDisclosureCss)}
 							>
 								<summary>{grantDisclosureLabel(item.grants)}</summary>
 								<Stack gap="md">
@@ -542,7 +548,7 @@ export function ApprovalBundleRoute({
 									{item.securityAudit && item.reviewHref ? (
 										<p
 											data-testid="approval-bundle-security-audit"
-											css={smallMutedCss}
+											{...css(smallMutedCss)}
 										>
 											Security audit:{' '}
 											<SiteLink
@@ -578,7 +584,7 @@ export function ApprovalBundleRoute({
 					<p
 						role="alert"
 						data-testid="approval-bundle-item-error"
-						css={{ margin: 0, color: colors.danger }}
+						{...css({ '--margin': 0, '--color': colors.danger })}
 					>
 						{error}
 					</p>
@@ -597,10 +603,14 @@ export function ApprovalBundleRoute({
 				key={group.package?.id ?? `unavailable-${index}`}
 				aria-label={group.package?.name ?? 'Unavailable items'}
 				data-testid="approval-bundle-group"
-				css={{ ...cardCss, gap: 0, padding: 0, overflow: 'hidden' }}
+				{...css(cardCss, {
+					'--gap': 0,
+					'--padding': 0,
+					'--overflow': 'hidden',
+				})}
 			>
-				<Stack gap="xs" css={{ padding: spacing.md }}>
-					<h2 css={{ ...cardTitleCss, margin: 0 }}>
+				<Stack gap="xs" {...css({ '--padding': spacing.md })}>
+					<h2 {...css(cardTitleCss, { '--margin': 0 })}>
 						{group.package ? (
 							<SiteLink href={group.package.href}>
 								<code>{group.package.name}</code>
@@ -609,11 +619,11 @@ export function ApprovalBundleRoute({
 							'No longer available'
 						)}
 					</h2>
-					<p css={smallMutedCss}>
+					<p {...css(smallMutedCss)}>
 						{plural(group.items.length, 'change', 'changes')}
 					</p>
 				</Stack>
-				<ul css={listCss}>
+				<ul {...css(listCss)}>
 					{group.items.map((item) => renderItem(path, item))}
 				</ul>
 			</section>
@@ -623,11 +633,11 @@ export function ApprovalBundleRoute({
 	if (!payload.ok) {
 		if (payload.reason === 'unavailable') {
 			return (
-				<section css={stackedPageCss} data-testid="approval-bundle">
-					<header css={pageHeaderCss}>
-						<span css={pageEyebrowCss}>Review approvals</span>
-						<h1 css={pageTitleCss}>Nothing here for you to approve</h1>
-						<p css={pageDescriptionCss}>
+				<section {...css(stackedPageCss)} data-testid="approval-bundle">
+					<header {...css(pageHeaderCss)}>
+						<span {...css(pageEyebrowCss)}>Review approvals</span>
+						<h1 {...css(pageTitleCss)}>Nothing here for you to approve</h1>
+						<p {...css(pageDescriptionCss)}>
 							This approval link is not waiting on you in @{orgSlug}. It may be
 							meant for someone else, already approved or denied, or withdrawn
 							by the agent. Ask your agent for a new link to review whatever
@@ -639,11 +649,11 @@ export function ApprovalBundleRoute({
 		}
 
 		return (
-			<section css={stackedPageCss} data-testid="approval-bundle">
-				<header css={pageHeaderCss}>
-					<span css={pageEyebrowCss}>Review approvals</span>
-					<h1 css={pageTitleCss}>This link expired</h1>
-					<p css={pageDescriptionCss}>
+			<section {...css(stackedPageCss)} data-testid="approval-bundle">
+				<header {...css(pageHeaderCss)}>
+					<span {...css(pageEyebrowCss)}>Review approvals</span>
+					<h1 {...css(pageTitleCss)}>This link expired</h1>
+					<p {...css(pageDescriptionCss)}>
 						Approval links stop working after 30 days. Anything you already
 						approved or denied from this link stays in effect. Ask your agent
 						for a new link to review whatever still waits.
@@ -663,15 +673,15 @@ export function ApprovalBundleRoute({
 
 	return (
 		<section
-			css={stackedPageCss}
+			{...css(stackedPageCss)}
 			data-testid="approval-bundle"
 			aria-busy={busy.size > 0 || approveAll ? 'true' : undefined}
 		>
-			<header css={pageHeaderCss}>
-				<div css={rowCss}>
-					<Stack gap="sm" css={{ flex: 1 }}>
-						<span css={pageEyebrowCss}>Review approvals</span>
-						<h1 css={{ ...pageTitleCss, margin: 0 }}>
+			<header {...css(pageHeaderCss)}>
+				<div {...rowProps}>
+					<Stack gap="sm" {...css({ '--flex': 1 })}>
+						<span {...css(pageEyebrowCss)}>Review approvals</span>
+						<h1 {...css(pageTitleCss, { '--margin': 0 })}>
 							{remaining > 0
 								? remaining === 1
 									? '1 change waits for you'
@@ -680,7 +690,7 @@ export function ApprovalBundleRoute({
 									? `All ${items.length} ${items.length === 1 ? 'change is' : 'changes are'} decided`
 									: 'Nothing here waits for you'}
 						</h1>
-						<p css={{ ...pageDescriptionCss, margin: 0 }}>
+						<p {...css(pageDescriptionCss, { '--margin': 0 })}>
 							An agent
 							{view.bundle.createdVia
 								? ` using ${view.bundle.createdVia}`
@@ -689,7 +699,7 @@ export function ApprovalBundleRoute({
 							granted until you approve. Credential values are never shown.
 						</p>
 					</Stack>
-					<Stack gap="xs" css={{ flex: 'none', maxWidth: '100%' }}>
+					<Stack gap="xs" {...css({ '--flex': 'none', '--max-width': '100%' })}>
 						<Button
 							type="button"
 							data-testid="approval-bundle-approve-all"
@@ -706,7 +716,7 @@ export function ApprovalBundleRoute({
 							<p
 								role="status"
 								data-testid="approval-bundle-progress"
-								css={smallMutedCss}
+								{...css(smallMutedCss)}
 							>
 								{approveAllProgress(approveAll)}
 							</p>
@@ -715,7 +725,7 @@ export function ApprovalBundleRoute({
 							<p
 								role="status"
 								data-testid="approval-bundle-summary"
-								css={{ ...smallMutedCss, color: colors.text }}
+								{...css(smallMutedCss, { '--color': colors.text })}
 							>
 								{summary}
 							</p>
@@ -728,23 +738,23 @@ export function ApprovalBundleRoute({
 				<aside
 					aria-label="Note from your agent"
 					data-testid="approval-bundle-note"
-					css={{
-						...stackCss('xs'),
-						padding: `${spacing.sm} ${spacing.md}`,
-						borderRadius: radius.md,
-						border: `1px solid ${colors.border}`,
-						background: colors.surface,
-					}}
+					{...css(stackCss('xs'), {
+						'--padding': `${spacing.sm} ${spacing.md}`,
+						'--border-radius': radius.md,
+						'--border': `1px solid ${colors.border}`,
+						'--background': colors.surface,
+					})}
 				>
 					<p
-						css={{
-							...smallMutedCss,
-							fontWeight: typography.fontWeight.semibold,
-						}}
+						{...css(smallMutedCss, {
+							'--font-weight': typography.fontWeight.semibold,
+						})}
 					>
 						Note from the agent (Kody did not write this)
 					</p>
-					<p css={{ margin: 0, whiteSpace: 'pre-wrap' }}>{view.bundle.note}</p>
+					<p {...css({ '--margin': 0, '--white-space': 'pre-wrap' })}>
+						{view.bundle.note}
+					</p>
 				</aside>
 			) : null}
 

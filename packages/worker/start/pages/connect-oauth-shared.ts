@@ -1,3 +1,4 @@
+import { css } from '@tokenami/css'
 import { useServerFn } from '@tanstack/react-start'
 import {
 	readConnectIntegration,
@@ -844,37 +845,32 @@ export async function pollConnectOauthDevice(input: {
 	}
 }
 
-export const connectOauthPageCss = {
-	...stackedPageCss,
-	maxWidth: '32rem',
-	margin: '0 auto',
-}
+export const connectOauthPageCss = css(stackedPageCss, {
+	'--max-width': '32rem',
+	'--margin': '0 auto',
+}).style
 
-export const connectOauthHeaderCss = {
-	...pageHeaderCss,
-	justifyItems: 'center',
-	textAlign: 'center' as const,
-}
+export const connectOauthHeaderCss = css(pageHeaderCss, {
+	'--justify-items': 'center',
+	'--text-align': 'center',
+}).style
 
 export const connectOauthEyebrowCss = pageEyebrowCss
 
-export const connectOauthAdvancedDetailsCss = {
-	...accountDisclosureCss,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
+export const connectOauthAdvancedDetailsCss = css(accountDisclosureCss, {
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
+}).style
 
-export const connectOauthRedirectUriCardCss = {
-	...cardCss,
-	border: `1px solid ${colors.primary}`,
-}
+export const connectOauthRedirectUriCardCss = css(cardCss, {
+	'--border': `1px solid ${colors.primary}`,
+}).style
 
-export const connectOauthRedirectUriValueCss = {
-	...insetCardCss,
-	margin: 0,
-	whiteSpace: 'pre-wrap' as const,
-	wordBreak: 'break-all' as const,
-	fontFamily: 'monospace',
-	fontSize: typography.fontSize.base,
-	fontWeight: typography.fontWeight.medium,
-}
+export const connectOauthRedirectUriValueCss = css(insetCardCss, {
+	'--margin': 0,
+	'--white-space': 'pre-wrap',
+	'--word-break': 'break-all',
+	'--font-family': 'monospace',
+	'--font-size': typography.fontSize.base,
+	'--font-weight': typography.fontWeight.medium,
+}).style

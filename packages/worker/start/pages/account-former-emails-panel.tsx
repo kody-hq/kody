@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { fieldDescriptionCss } from '#universal/styles/style-primitives.ts'
 import { Button } from '../components/button.tsx'
@@ -46,29 +46,26 @@ export function AccountFormerEmailsPanel(props: AccountFormerEmailsPanelProps) {
 		>
 			{formerEmails.length > 0 ? (
 				<ul
-					css={{
-						listStyle: 'none',
-						margin: 0,
-						padding: 0,
-						display: 'grid',
-						gap: spacing.md,
-					}}
+					{...css({
+						'--list-style': 'none',
+						'--margin': 0,
+						'--padding': 0,
+						'--display': 'grid',
+						'--gap': spacing.md,
+					})}
 				>
 					{formerEmails.map((claim) => (
 						<li
 							key={claim.email}
-							css={{
-								display: 'grid',
-								gap: spacing.sm,
-							}}
+							{...css({ '--display': 'grid', '--gap': spacing.sm })}
 						>
-							<p css={{ margin: 0 }}>{claim.email}</p>
+							<p {...css({ '--margin': 0 })}>{claim.email}</p>
 							<div
-								css={{
-									display: 'flex',
-									flexWrap: 'wrap',
-									gap: spacing.sm,
-								}}
+								{...css({
+									'--display': 'flex',
+									'--flex-wrap': 'wrap',
+									'--gap': spacing.sm,
+								})}
 							>
 								<Button
 									type="button"
@@ -95,7 +92,7 @@ export function AccountFormerEmailsPanel(props: AccountFormerEmailsPanelProps) {
 					))}
 				</ul>
 			) : (
-				<p css={fieldDescriptionCss}>
+				<p {...css(fieldDescriptionCss)}>
 					No former addresses are listed yet. If you changed email before this
 					list existed, enter that old verified address below to release it.
 				</p>
@@ -103,14 +100,14 @@ export function AccountFormerEmailsPanel(props: AccountFormerEmailsPanelProps) {
 			<form
 				method="post"
 				{...passwordManagerIgnoreProps}
-				css={{
-					display: 'grid',
-					gap: spacing.md,
-					maxWidth: '26rem',
-				}}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.md,
+					'--max-width': '26rem',
+				})}
 				onSubmit={onReleaseSubmit}
 			>
-				<p css={fieldDescriptionCss}>
+				<p {...css(fieldDescriptionCss)}>
 					We send a confirmation link to the former address. Releasing it does
 					not change this account&apos;s identity.
 				</p>
@@ -148,10 +145,10 @@ export function AccountFormerEmailsPanel(props: AccountFormerEmailsPanelProps) {
 				{releaseMessage ? (
 					<p
 						role="status"
-						css={{
-							color: releaseTone === 'error' ? colors.error : colors.text,
-							margin: 0,
-						}}
+						{...css({
+							'--color': releaseTone === 'error' ? colors.error : colors.text,
+							'--margin': 0,
+						})}
 					>
 						{releaseMessage}
 					</p>

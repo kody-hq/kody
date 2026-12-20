@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { useMemo, useState } from 'react'
 import { SkillReadAcknowledgement } from '../components/skill-read-acknowledgement.tsx'
@@ -111,14 +111,13 @@ export function SkillsPage({
 					description: (
 						<span
 							title={skill.description}
-							css={{
-								display: '-webkit-box',
-								WebkitLineClamp: 2,
-								WebkitBoxOrient: 'vertical',
-								overflow: 'hidden',
-								maxWidth: '30rem',
-								color: colors.textMuted,
-							}}
+							data-clamp-lines="2"
+							{...css({
+								'--display': '-webkit-box',
+								'--overflow': 'hidden',
+								'--max-width': '30rem',
+								'--color': colors.textMuted,
+							})}
 						>
 							{skill.description}
 						</span>
@@ -152,63 +151,77 @@ export function SkillsPage({
 		return (
 			<AccountManagementShell layout="list" currentHref={currentHref}>
 				<div
-					css={{
-						display: 'flex',
-						flexDirection: 'column',
-						gap: spacing.md,
-						minWidth: 0,
-						'@media (min-width: 901px)': {
-							height: 'calc(100dvh - 5rem)',
-							minHeight: '30rem',
-						},
-					}}
+					{...css({
+						'--display': 'flex',
+						'--flex-direction': 'column',
+						'--gap': spacing.md,
+						'--min-width': '0',
+						'--min-901_height': 'calc(100dvh - 5rem)',
+						'--min-901_min-height': '30rem',
+					})}
 				>
 					<header
-						css={{ display: 'flex', alignItems: 'start', gap: spacing.sm }}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'start',
+							'--gap': spacing.sm,
+						})}
 					>
 						<SiteLink
 							href={href({ skill: undefined, file: undefined })}
 							aria-label="Back to skills"
 							title="Back to skills"
-							css={{
-								display: 'inline-flex',
-								padding: spacing.xs,
-								color: colors.text,
-							}}
+							{...css({
+								'--display': 'inline-flex',
+								'--padding': spacing.xs,
+								'--color': colors.text,
+							})}
 						>
 							{renderIcon('arrow-left', { size: '16' })}
 						</SiteLink>
-						<div css={{ minWidth: 0, flex: 1 }}>
+						<div {...css({ '--min-width': '0', '--flex': 1 })}>
 							<div
-								css={{
-									display: 'flex',
-									flexWrap: 'wrap',
-									gap: `${spacing.sm} ${spacing.md}`,
-									alignItems: 'baseline',
-								}}
+								{...css({
+									'--display': 'flex',
+									'--flex-wrap': 'wrap',
+									'--gap': `${spacing.sm} ${spacing.md}`,
+									'--align-items': 'baseline',
+								})}
 							>
-								<h1 css={{ fontSize: '1.15rem', lineHeight: 1.3, margin: 0 }}>
+								<h1
+									{...css({
+										'--font-size': '1.15rem',
+										'--line-height': 1.3,
+										'--margin': 0,
+									})}
+								>
 									{selected.name}
 								</h1>
 								<SiteLink
 									href={`/${selected.packageName}`}
-									css={{ fontSize: '0.8rem', color: colors.textMuted }}
+									{...css({
+										'--font-size': '0.8rem',
+										'--color': colors.textMuted,
+									})}
 								>
 									{selected.packageName}
 								</SiteLink>
 								<span
 									title={selected.commit}
-									css={{ fontSize: '0.75rem', color: colors.textMuted }}
+									{...css({
+										'--font-size': '0.75rem',
+										'--color': colors.textMuted,
+									})}
 								>
 									{selected.commit.slice(0, 8)}
 								</span>
 							</div>
 							<p
-								css={{
-									fontSize: '0.85rem',
-									color: colors.textMuted,
-									margin: `${spacing.xs} 0 0`,
-								}}
+								{...css({
+									'--font-size': '0.85rem',
+									'--color': colors.textMuted,
+									'--margin': `${spacing.xs} 0 0`,
+								})}
 							>
 								{selected.description}
 							</p>
@@ -300,7 +313,7 @@ export function SkillsPage({
 	return (
 		<AccountManagementShell layout="list" currentHref={currentHref}>
 			<AccountPageHeader title="Skills" currentHref={currentHref} />
-			<div css={{ display: 'grid', gap: spacing.md }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 				<SkillMetricsPanel
 					metrics={data.metrics}
 					href={href({ skill: undefined, file: undefined }).split('?')[0]!}

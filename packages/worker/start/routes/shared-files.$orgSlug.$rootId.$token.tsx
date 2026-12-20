@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useResourceLifetime } from '../lib/primitives.ts'
 import {
 	presentationMemberAudienceToken,
@@ -33,7 +33,7 @@ import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { PageSection } from '../components/page-section.tsx'
 import { createPageQuery } from '../page-query.ts'
-import { workspaceProse } from '../pages/workspace-prose.ts'
+import { workspaceColumn, workspacePreview } from '../pages/workspace-prose.ts'
 import { spacing } from '#universal/styles/tokens.ts'
 import { fileDocumentHead } from '#universal/document-head.ts'
 import { documentHead } from '../components/document-head.ts'
@@ -103,6 +103,21 @@ const publicFileEmbedQuery = createPageQuery(
 		}
 	},
 )
+const [pageTitleClass] = css.compose({
+	includes: [workspaceColumn],
+	'--font-size': '32px',
+	'--font-weight': 700,
+	'--letter-spacing': '-0.03em',
+	'--width': '100%',
+	'--box-sizing': 'border-box',
+	'--padding': 'var(--space_xl) var(--space_xl) 0',
+	'--margin-block': '0 var(--space_md)',
+})()
+const [markdownClass] = css.compose({
+	includes: [workspacePreview],
+	'--padding': 'var(--space_lg)',
+})()
+
 function SharedFile() {
 	const result = Route.useLoaderData(),
 		params = Route.useParams()
@@ -117,20 +132,7 @@ function SharedFile() {
 			openUse={search.use}
 		>
 			{result.file.mediaType === workspacePageMediaType && (
-				<h1
-					css={{
-						fontSize: 32,
-						fontWeight: 700,
-						letterSpacing: '-0.03em',
-						maxWidth: workspaceProse.width,
-						width: '100%',
-						boxSizing: 'border-box',
-						padding: `${spacing.xl} ${spacing.xl} 0`,
-						margin: `0 auto ${spacing.md}`,
-					}}
-				>
-					{result.file.name}
-				</h1>
+				<h1 className={pageTitleClass}>{result.file.name}</h1>
 			)}
 			<PublicPreview result={result} depth={0} />
 		</PublicFileShell>
@@ -157,12 +159,12 @@ function PublicEmbed({
 			minBlockSize={240}
 			placeholder={
 				<div
-					css={{
-						minHeight: 240,
-						display: 'flex',
-						alignItems: 'center',
-						justifyContent: 'center',
-					}}
+					{...css({
+						'--min-height': '240px',
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--justify-content': 'center',
+					})}
 					aria-busy="true"
 				>
 					<LoadingIndicator label="Loading file" />
@@ -170,7 +172,13 @@ function PublicEmbed({
 			}
 		>
 			{(result) => (
-				<div css={{ minHeight: 240, display: 'flex', flexDirection: 'column' }}>
+				<div
+					{...css({
+						'--min-height': '240px',
+						'--display': 'flex',
+						'--flex-direction': 'column',
+					})}
+				>
 					{result.ok ? (
 						reference?.sourceBlockId ? (
 							result.file.mediaType === workspacePageMediaType ? (
@@ -406,12 +414,13 @@ function PublicPreview({
 	if (file.mediaType === workspacePageMediaType)
 		return (
 			<div
-				css={{
-					width: '100%',
-					marginInline: 'auto',
-					padding: depth ? 0 : '0 28px 28px',
-					boxSizing: 'border-box',
-				}}
+				{...css({
+					'--width': '100%',
+					'--margin-inline': 'auto',
+					'--padding-inline': depth ? 0 : 7,
+					'--padding-bottom': depth ? 0 : 7,
+					'--box-sizing': 'border-box',
+				})}
 			>
 				<Suspense fallback={<LoadingIndicator label="Loading page" />}>
 					<PageEditor
@@ -445,16 +454,7 @@ function PublicPreview({
 		return <CsvPreview content={file.content} />
 	if (file.mediaType === 'text/markdown')
 		return (
-			<article
-				css={{
-					...workspaceProse.body,
-					maxWidth: workspaceProse.width,
-					width: '100%',
-					marginInline: 'auto',
-					padding: spacing.lg,
-					boxSizing: 'border-box',
-				}}
-			>
+			<article className={markdownClass}>
 				<Suspense fallback={<LoadingIndicator label="Loading document" />}>
 					<Markdown content={file.content} />
 				</Suspense>
@@ -462,18 +462,18 @@ function PublicPreview({
 		)
 	if (file.encoding !== 'base64' && file.mediaType.startsWith('text/'))
 		return (
-			<pre css={{ whiteSpace: 'pre-wrap', padding: spacing.lg }}>
+			<pre {...css({ '--white-space': 'pre-wrap', '--padding': spacing.lg })}>
 				{file.content}
 			</pre>
 		)
 	return (
 		<div
-			css={{
-				flex: 1,
-				minHeight: depth ? 240 : '70vh',
-				display: 'flex',
-				flexDirection: 'column',
-			}}
+			{...css({
+				'--flex': 1,
+				'--min-height': depth ? '240px' : '70vh',
+				'--display': 'flex',
+				'--flex-direction': 'column',
+			})}
 		>
 			<FileViewer
 				orgSlug={params.orgSlug}

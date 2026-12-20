@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { revokePackageAppConnectedPerson } from '#start/server/package-app-connected-people'
@@ -101,7 +101,7 @@ export function PackageAppConnectedPeopleRoute({
 			<li
 				key={person.grantId}
 				data-testid="package-app-connected-person"
-				css={rowCss}
+				{...css(rowCss)}
 			>
 				<UserAvatar
 					displayName={name}
@@ -109,28 +109,28 @@ export function PackageAppConnectedPeopleRoute({
 					size={44}
 					variant="well"
 				/>
-				<span css={personTextCss}>
-					<span css={rowNameCss}>
+				<span {...personTextProps}>
+					<span {...css(rowNameCss)}>
 						{person.profileHref ? (
 							<TextLink href={person.profileHref}>{name}</TextLink>
 						) : (
 							name
 						)}
 					</span>
-					<span css={rowDetailCss}>
+					<span {...css(rowDetailCss)}>
 						{handle && handle !== name ? `${handle} · ` : ''}
 						Last used{' '}
 						<TimestampValue value={person.lastUsedAt} fallback="never" />
 						{' · '}
 						Connected <TimestampValue value={person.connectedAt} />
 					</span>
-					<ul css={allowsCss} aria-label={`What ${name} approved`}>
+					<ul {...css(allowsCss)} aria-label={`What ${name} approved`}>
 						{person.allows.map((allow) => (
 							<li key={allow}>{allow}</li>
 						))}
 					</ul>
 				</span>
-				<span css={rowActionsCss}>
+				<span {...css(rowActionsCss)}>
 					<Button
 						type="button"
 						disabled={busy != null}
@@ -171,7 +171,7 @@ export function PackageAppConnectedPeopleRoute({
 			<nav
 				aria-label="Connected people pages"
 				data-testid="package-app-connected-people-pager"
-				css={pagerCss}
+				{...css(pagerCss)}
 			>
 				{view.page > 1 ? (
 					<Button
@@ -182,7 +182,7 @@ export function PackageAppConnectedPeopleRoute({
 					</Button>
 				) : null}
 				{outOfRange ? null : (
-					<span css={mutedCopyCss}>
+					<span {...css(mutedCopyCss)}>
 						Page {view.page} of {pageCount}
 					</span>
 				)}
@@ -197,7 +197,7 @@ export function PackageAppConnectedPeopleRoute({
 
 	return (
 		<article
-			css={detailArticleCss}
+			{...css(detailArticleCss)}
 			data-testid="package-app-connected-people"
 			aria-busy={busy != null || undefined}
 		>
@@ -214,7 +214,7 @@ export function PackageAppConnectedPeopleRoute({
 				>
 					{people.length === 0 ? (
 						<p
-							css={mutedCopyCss}
+							{...css(mutedCopyCss)}
 							data-testid="package-app-connected-people-empty"
 						>
 							{total === 0
@@ -222,7 +222,10 @@ export function PackageAppConnectedPeopleRoute({
 								: 'Nobody else on this page.'}
 						</p>
 					) : (
-						<ul css={listCss} data-testid="package-app-connected-people-list">
+						<ul
+							{...css(listCss)}
+							data-testid="package-app-connected-people-list"
+						>
 							{people.map(renderPerson)}
 						</ul>
 					)}
@@ -233,23 +236,20 @@ export function PackageAppConnectedPeopleRoute({
 	)
 }
 
-const personTextCss: CSSObject = {
-	...rowTextCss,
-	gap: spacing.xs,
+const personTextProps = css(rowTextCss, { '--gap': spacing.xs })
+
+const allowsCss: TokenamiProperties = {
+	'--margin': 0,
+	'--padding-left': spacing.md,
+	'--display': 'grid',
+	'--gap': '0.1rem',
+	'--font-size': typography.fontSize.sm,
+	'--color': colors.text,
 }
 
-const allowsCss: CSSObject = {
-	margin: 0,
-	paddingLeft: spacing.md,
-	display: 'grid',
-	gap: '0.1rem',
-	fontSize: typography.fontSize.sm,
-	color: colors.text,
-}
-
-const pagerCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: spacing.md,
+const pagerCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--gap': spacing.md,
 }

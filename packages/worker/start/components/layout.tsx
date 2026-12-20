@@ -1,45 +1,60 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import type { ComponentProps, ReactNode } from 'react'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import type { spacing } from '#universal/styles/tokens.ts'
 
 export type SpaceToken = keyof typeof spacing
 
 type Align = 'start' | 'center' | 'end' | 'baseline' | 'stretch'
 type Justify = 'start' | 'center' | 'end' | 'between'
 
-const justifyValues: Record<Justify, CSSObject['justifyContent']> = {
-	start: 'flex-start',
-	center: 'center',
-	end: 'flex-end',
-	between: 'space-between',
-}
+const gapCss = {
+	xs: { '--gap': 'var(--space_xs)' },
+	sm: { '--gap': 'var(--space_sm)' },
+	md: { '--gap': 'var(--space_md)' },
+	lg: { '--gap': 'var(--space_lg)' },
+	xl: { '--gap': 'var(--space_xl)' },
+	'2xl': { '--gap': 'var(--space_2xl)' },
+} satisfies Record<SpaceToken, TokenamiProperties>
 
-const alignValues: Record<Align, CSSObject['alignItems']> = {
-	start: 'flex-start',
-	center: 'center',
-	end: 'flex-end',
-	baseline: 'baseline',
-	stretch: 'stretch',
-}
+const listReset = {
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+} satisfies TokenamiProperties
+
+const stackAlignCss = {
+	start: { '--justify-items': 'flex-start' },
+	center: { '--justify-items': 'center' },
+	end: { '--justify-items': 'flex-end' },
+	baseline: { '--justify-items': 'baseline' },
+	stretch: { '--justify-items': 'stretch' },
+} satisfies Record<Align, TokenamiProperties>
+
+const stack = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr)',
+	'--align-content': 'start',
+	'--gap': 'var(--space_md)',
+	variants: {
+		gap: gapCss,
+		align: stackAlignCss,
+		list: { true: listReset },
+	},
+})
 
 type StackTag = 'div' | 'section' | 'ul' | 'ol' | 'header' | 'footer' | 'form'
 
-type StackProps = Omit<ComponentProps<'div'>, 'ref'> & {
+type StackProps = ComponentProps<'div'> & {
 	as?: StackTag
 	gap?: SpaceToken
 	align?: Align
-	ref?: ComponentProps<'div'>['ref']
 }
 
-export function stackCss(gap: SpaceToken = 'md', align?: Align): CSSObject {
-	return {
-		display: 'grid',
-		gridTemplateColumns: 'minmax(0, 1fr)',
-		alignContent: 'start',
-		gap: spacing[gap],
-		...(align ? { justifyItems: alignValues[align] } : {}),
-	}
+export function stackCss(
+	gap: SpaceToken = 'md',
+	align?: Align,
+): TokenamiProperties {
+	return stack({ gap, align })[1]
 }
 
 /**
@@ -48,25 +63,51 @@ export function stackCss(gap: SpaceToken = 'md', align?: Align): CSSObject {
  */
 export function Stack({ as = 'div', gap, align, ...props }: StackProps) {
 	const Tag = as as 'div'
-	return (
-		<Tag
-			css={[
-				stackCss(gap, align),
-				as === 'ul' || as === 'ol' ? listReset : null,
-			]}
-			{...props}
-		/>
+	const [className, style] = stack(
+		{ gap, align, list: as === 'ul' || as === 'ol' },
+		props,
 	)
+	return <Tag {...props} className={className} style={style} />
 }
 
-type InlineProps = Omit<ComponentProps<'div'>, 'ref'> & {
+const inlineAlignCss = {
+	start: { '--align-items': 'flex-start' },
+	center: { '--align-items': 'center' },
+	end: { '--align-items': 'flex-end' },
+	baseline: { '--align-items': 'baseline' },
+	stretch: { '--align-items': 'stretch' },
+} satisfies Record<Align, TokenamiProperties>
+
+const justifyCss = {
+	start: { '--justify-content': 'flex-start' },
+	center: { '--justify-content': 'center' },
+	end: { '--justify-content': 'flex-end' },
+	between: { '--justify-content': 'space-between' },
+} satisfies Record<Justify, TokenamiProperties>
+
+const inline = css.compose({
+	'--display': 'flex',
+	'--min-width': '0px',
+	'--gap': 'var(--space_sm)',
+	'--align-items': 'center',
+	'--justify-content': 'flex-start',
+	'--flex-wrap': 'wrap',
+	variants: {
+		gap: gapCss,
+		align: inlineAlignCss,
+		justify: justifyCss,
+		wrap: { false: { '--flex-wrap': 'nowrap' } },
+		list: { true: listReset },
+	},
+})
+
+type InlineProps = ComponentProps<'div'> & {
 	as?: 'div' | 'span' | 'ul' | 'header' | 'footer'
 	gap?: SpaceToken
 	align?: Align
 	justify?: Justify
 	/** Defaults to wrapping so narrow widths never push items off screen. */
 	wrap?: boolean
-	ref?: ComponentProps<'div'>['ref']
 }
 
 export function inlineCss(
@@ -74,15 +115,8 @@ export function inlineCss(
 	align: Align = 'center',
 	justify: Justify = 'start',
 	wrap = true,
-): CSSObject {
-	return {
-		display: 'flex',
-		flexWrap: wrap ? 'wrap' : 'nowrap',
-		alignItems: alignValues[align],
-		justifyContent: justifyValues[justify],
-		gap: spacing[gap],
-		minWidth: 0,
-	}
+): TokenamiProperties {
+	return inline({ gap, align, justify, wrap })[1]
 }
 
 /** Horizontal row for button groups, toolbars and meta rows. */
@@ -95,20 +129,14 @@ export function Inline({
 	...props
 }: InlineProps) {
 	const Tag = as as 'div'
-	return (
-		<Tag
-			css={[
-				inlineCss(gap, align, justify, wrap),
-				as === 'ul' ? listReset : null,
-			]}
-			{...props}
-		/>
+	const [className, style] = inline(
+		{ gap, align, justify, wrap, list: as === 'ul' },
+		props,
 	)
+	return <Tag {...props} className={className} style={style} />
 }
 
-const listReset: CSSObject = { margin: 0, padding: 0, listStyle: 'none' }
-
-type SectionProps = Omit<ComponentProps<'section'>, 'title' | 'ref'> & {
+type SectionProps = Omit<ComponentProps<'section'>, 'title'> & {
 	title: ReactNode
 	description?: ReactNode
 	/** Controls on the heading row, aligned to the end. */
@@ -117,25 +145,24 @@ type SectionProps = Omit<ComponentProps<'section'>, 'title' | 'ref'> & {
 	headingLevel?: 3 | 4
 	headingId?: string
 	gap?: SpaceToken
-	ref?: ComponentProps<'section'>['ref']
 }
 
-const subsectionTitleCss: CSSObject = {
-	margin: 0,
-	minWidth: 0,
-	overflowWrap: 'anywhere',
-	fontSize: typography.fontSize.base,
-	fontWeight: typography.fontWeight.semibold,
-	lineHeight: 1.3,
-	color: colors.text,
-}
+const [subsectionTitleClass] = css.compose({
+	'--margin': 0,
+	'--min-width': '0px',
+	'--overflow-wrap': 'anywhere',
+	'--font-size': 'var(--size_base)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--line-height': 1.3,
+	'--color': 'var(--color_text)',
+})()
 
-const subsectionDescriptionCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	maxWidth: '60ch',
-}
+const [subsectionDescriptionClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+	'--max-width': '60ch',
+})()
 
 /**
  * A titled block inside a panel: heading, optional description and actions,
@@ -151,63 +178,70 @@ export function Section({
 	children,
 	...props
 }: SectionProps) {
+	const [className, style] = stack({ gap }, props)
 	const Heading = headingLevel === 3 ? 'h3' : 'h4'
 	const heading = (
-		<Heading id={headingId} css={subsectionTitleCss}>
+		<Heading id={headingId} className={subsectionTitleClass}>
 			{title}
 		</Heading>
 	)
 	return (
-		<section aria-labelledby={headingId} css={stackCss(gap)} {...props}>
-			<div css={stackCss('xs')}>
+		<section
+			aria-labelledby={headingId}
+			{...props}
+			className={className}
+			style={style}
+		>
+			<Stack gap="xs">
 				{actions ? (
-					<Inline justify="between" gap="sm">
+					<Inline justify="between">
 						{heading}
-						<Inline gap="sm">{actions}</Inline>
+						<Inline>{actions}</Inline>
 					</Inline>
 				) : (
 					heading
 				)}
 				{description ? (
-					<p css={subsectionDescriptionCss}>{description}</p>
+					<p className={subsectionDescriptionClass}>{description}</p>
 				) : null}
-			</div>
+			</Stack>
 			{children}
 		</section>
 	)
 }
 
-type ToolbarProps = Omit<ComponentProps<'div'>, 'ref'> & {
+type ToolbarProps = ComponentProps<'div'> & {
 	/** Search or filter control; grows to fill the row. */
 	search?: ReactNode
 	/** Sort toggles and other controls next to the search. */
 	controls?: ReactNode
 	/** Result count line ("Showing 2 of 2"). */
 	count?: ReactNode
-	ref?: ComponentProps<'div'>['ref']
 }
 
 /** Search, sort and count above a list or table. */
 export function Toolbar({ search, controls, count, ...props }: ToolbarProps) {
 	return (
-		<div role="group" css={stackCss('sm')} {...props}>
-			<Inline gap="sm" align="end">
+		<Stack role="group" gap="sm" {...props}>
+			<Inline align="end">
 				{search ? (
-					<div css={{ flex: '1 1 16rem', minWidth: 0 }}>{search}</div>
+					<div {...css({ '--flex': '1 1 16rem', '--min-width': '0px' })}>
+						{search}
+					</div>
 				) : null}
-				{controls ? <Inline gap="sm">{controls}</Inline> : null}
+				{controls ? <Inline>{controls}</Inline> : null}
 			</Inline>
 			{count ? (
 				<p
-					css={{
-						margin: 0,
-						color: colors.textMuted,
-						fontSize: typography.fontSize.sm,
-					}}
+					{...css({
+						'--margin': 0,
+						'--color': 'var(--color_text-muted)',
+						'--font-size': 'var(--size_sm)',
+					})}
 				>
 					{count}
 				</p>
 			) : null}
-		</div>
+		</Stack>
 	)
 }

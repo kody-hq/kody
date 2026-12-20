@@ -1,7 +1,7 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from './field.tsx'
 import { Button } from './button.tsx'
-import { css } from '@emotion/react'
+
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import {
@@ -24,7 +24,7 @@ import {
 	fieldCss,
 	fieldLabelCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors, spacing } from '#universal/styles/tokens.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 import { AccountManagementMessage } from '../pages/account-management-components.tsx'
 import { selectCss } from '../pages/package-collaborators-parts.tsx'
 import { Input, Select } from './input.tsx'
@@ -46,18 +46,18 @@ type Loaded = {
 }
 type Failure = { ok: false; error: string; message?: string }
 
-const sectionCss = css({
-	display: 'grid',
-	gap: spacing.sm,
-	paddingTop: spacing.md,
-	borderTop: `1px solid ${colors.border}`,
-})
-const rowCss = css({
-	display: 'flex',
-	flexWrap: 'wrap',
-	gap: spacing.sm,
-	alignItems: 'center',
-})
+const [sectionClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--padding-top': 'var(--space_md)',
+	'--border-top': '1px solid var(--color_border)',
+})()
+const rowCss = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
+	'--align-items': 'center',
+} as const
 
 /**
  * Where an automation runs. Renders nothing when the execution-contexts flag
@@ -149,11 +149,14 @@ export function AutomationExecutionSettings(props: {
 	))
 
 	return (
-		<section css={sectionCss} aria-labelledby="automation-execution-title">
-			<h3 id="automation-execution-title" css={cardTitleCss}>
+		<section
+			className={sectionClass}
+			aria-labelledby="automation-execution-title"
+		>
+			<h3 id="automation-execution-title" {...css(cardTitleCss)}>
 				Where it runs
 			</h3>
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				Now:{' '}
 				{describeAutomationExecution(
 					setting.effective,
@@ -170,7 +173,7 @@ export function AutomationExecutionSettings(props: {
 			</p>
 			<Field label="Run on">
 				<Select
-					css={selectCss}
+					{...css(selectCss)}
 					value={form.mode}
 					onChange={(event) =>
 						update({
@@ -189,10 +192,10 @@ export function AutomationExecutionSettings(props: {
 				</Select>
 			</Field>
 			{form.mode === 'context' ? (
-				<div css={rowCss}>
+				<div {...css(rowCss)}>
 					<Field label="Context">
 						<Select
-							css={selectCss}
+							{...css(selectCss)}
 							value={form.context}
 							onChange={(event) => update({ context: event.target.value })}
 						>
@@ -200,7 +203,7 @@ export function AutomationExecutionSettings(props: {
 							{contextOptions}
 						</Select>
 					</Field>
-					<label css={rowCss}>
+					<label {...css(rowCss)}>
 						<Checkbox
 							checked={form.fallbackToChain}
 							onChange={(event) =>
@@ -212,7 +215,7 @@ export function AutomationExecutionSettings(props: {
 				</div>
 			) : null}
 			{form.mode === 'chain' ? (
-				<div css={rowCss}>
+				<div {...css(rowCss)}>
 					{Array.from(
 						{
 							length: Math.min(
@@ -221,10 +224,10 @@ export function AutomationExecutionSettings(props: {
 							),
 						},
 						(_, index) => (
-							<label key={index} css={fieldCss}>
-								<span css={fieldLabelCss}>{index + 1}.</span>
+							<label key={index} {...css(fieldCss)}>
+								<span {...css(fieldLabelCss)}>{index + 1}.</span>
 								<Select
-									css={selectCss}
+									{...css(selectCss)}
 									value={form.chain[index] ?? ''}
 									aria-label={`Chain entry ${index + 1}`}
 									onChange={(event) => {
@@ -239,7 +242,7 @@ export function AutomationExecutionSettings(props: {
 							</label>
 						),
 					)}
-					<label css={rowCss}>
+					<label {...css(rowCss)}>
 						<Checkbox
 							checked={form.cloudLast}
 							onChange={(event) => update({ cloudLast: event.target.checked })}
@@ -248,10 +251,12 @@ export function AutomationExecutionSettings(props: {
 					</label>
 				</div>
 			) : null}
-			<fieldset css={[rowCss, { border: 0, padding: 0, margin: 0 }]}>
-				<legend css={fieldLabelCss}>Needs</legend>
+			<fieldset
+				{...css(rowCss, { '--border': '0', '--padding': 0, '--margin': 0 })}
+			>
+				<legend {...css(fieldLabelCss)}>Needs</legend>
 				{(['fs', 'lan'] as const).map((requirement) => (
-					<label key={requirement} css={rowCss}>
+					<label key={requirement} {...css(rowCss)}>
 						<Checkbox
 							checked={form.requires.includes(requirement)}
 							onChange={(event) =>
@@ -267,10 +272,10 @@ export function AutomationExecutionSettings(props: {
 				))}
 			</fieldset>
 			{form.mode !== 'default' || form.requires.length > 0 ? (
-				<div css={rowCss}>
+				<div {...css(rowCss)}>
 					<Field label="When offline">
 						<Select
-							css={selectCss}
+							{...css(selectCss)}
 							value={form.whenOffline}
 							onChange={(event) =>
 								update({
@@ -298,7 +303,7 @@ export function AutomationExecutionSettings(props: {
 					) : null}
 				</div>
 			) : null}
-			<div css={rowCss}>
+			<div {...css(rowCss)}>
 				<Button
 					type="button"
 					variant="primary"

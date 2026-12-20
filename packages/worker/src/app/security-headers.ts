@@ -14,10 +14,9 @@
  *   `script-src`. Start document responses add a request-specific nonce for
  *   framework scripts, including native Router scroll restoration. The base
  *   policy has no static inline-script hash allowance.
- * - `style-src` allows `'unsafe-inline'` because SSR streamed styles arrive as
- *   inline `<style>` tags; style injection is far lower risk than script
- *   injection. Client-side styles use constructable stylesheets, which CSP does
- *   not gate.
+ * - `style-src` allows `'unsafe-inline'` for Tokenami custom properties on
+ *   elements and inline styles in standalone documents. The app loads the
+ *   generated stylesheet from the same origin.
  * - `frame-ancestors 'none'` (plus `X-Frame-Options: DENY`) stops clickjacking
  *   of the OAuth consent screen and account pages.
  * - `base-uri`, `object-src`, and `form-action` are locked to prevent base-tag

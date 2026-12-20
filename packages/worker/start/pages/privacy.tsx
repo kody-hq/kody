@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	cardCss,
@@ -17,21 +17,21 @@ import { privacyLastUpdated } from '#client/routes/legal-last-updated.ts'
 
 export function PrivacyRoute() {
 	return (
-		<section css={pageCss}>
-			<header css={pageHeaderCss}>
-				<h1 css={pageTitleCss}>Privacy</h1>
-				<p css={pageDescriptionCss}>
+		<section {...pageProps}>
+			<header {...css(pageHeaderCss)}>
+				<h1 {...css(pageTitleCss)}>Privacy</h1>
+				<p {...css(pageDescriptionCss)}>
 					What Kody collects, why it is needed, and the choices you have.
 				</p>
-				<p css={lastUpdatedCss}>
+				<p {...css(lastUpdatedCss)}>
 					Last updated:{' '}
 					<time dateTime={privacyLastUpdated}>{privacyLastUpdated}</time>
 				</p>
 			</header>
 
-			<section css={cardCss}>
-				<h2 css={cardTitleCss}>Who is responsible for your data</h2>
-				<p css={descriptionCss}>
+			<section {...css(cardCss)}>
+				<h2 {...css(cardTitleCss)}>Who is responsible for your data</h2>
+				<p {...css(descriptionCss)}>
 					Kent C. Dodds, operator of Kody at kody.codes, is the data controller
 					for the hosted service. You can reach the operator at{' '}
 					<TextLink tone="muted" href="mailto:support@kody.codes">
@@ -40,21 +40,21 @@ export function PrivacyRoute() {
 					. A separately operated Kody deployment has its own operator and data
 					controller.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Kody processes personal data to perform the contract for account and
 					assistant features, on legitimate interests for security, abuse
 					prevention, and analytics, and with consent for product email.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Data is processed in the United States on Cloudflare&apos;s network.
 					If you use Kody from outside the United States, you consent to that
 					transfer.
 				</p>
 			</section>
 
-			<section css={cardCss}>
-				<h2 css={cardTitleCss}>What Kody stores per account</h2>
-				<p css={descriptionCss}>
+			<section {...css(cardCss)}>
+				<h2 {...css(cardTitleCss)}>What Kody stores per account</h2>
+				<p {...css(descriptionCss)}>
 					Each signed-in user gets a fully isolated assistant. Kody stores
 					account profile information (email, username, optional display name
 					and bio, profile visibility, and the experiments opt-in preference at{' '}
@@ -74,7 +74,7 @@ export function PrivacyRoute() {
 					admin review of approved platform feedback, the community activity
 					metadata described below, and the referral details described here.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					The Kody CLI and desktop app send their version, build date (when
 					available), platform (OS and CPU architecture, plus Node major version
 					for the CLI), and an optional random install ID on existing requests.
@@ -86,18 +86,18 @@ export function PrivacyRoute() {
 					install ID. Version and platform are still sent; signed-in activity
 					can still count toward distinct-user totals.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					If an organization refers you, its billing summary can show your
 					username, whether the referral is pending or rewarded, and the reward
 					date when recorded.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					When profile visibility is <strong>public</strong>, display name, bio,
 					public package metadata, and public activity are visible on{' '}
 					<code>/@username</code>. When visibility is <strong>private</strong>,
 					the public profile is not found.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					When you sign in to someone's package app with Sign in with Kody,
 					people who manage that app can see your username, display name,
 					avatar, when you first connected, when you last used the app, and what
@@ -107,9 +107,9 @@ export function PrivacyRoute() {
 				</p>
 			</section>
 
-			<section css={cardCss}>
-				<h2 css={cardTitleCss}>Connected accounts</h2>
-				<p css={descriptionCss}>
+			<section {...css(cardCss)}>
+				<h2 {...css(cardTitleCss)}>Connected accounts</h2>
+				<p {...css(descriptionCss)}>
 					When you connect a third-party service — an OAuth app or API key you
 					register yourself — Kody stores that connection in your account only:
 					tokens, the scopes you granted, and host allowlists. OAuth access and
@@ -120,7 +120,7 @@ export function PrivacyRoute() {
 					boundary and never returns the raw value to chat, search, or
 					capability output.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Kody fetches data from a connected service only to fulfill a request
 					you, or a job you saved, just made. Content a package or job persists
 					(for example a saved summary) stays in your account under the same
@@ -139,7 +139,7 @@ export function PrivacyRoute() {
 					if it was first saved as one of those indexed records or appears on a
 					search candidate card.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					<strong>Share, transfer, and disclose.</strong> Provider data leaves
 					your isolated account only to Cloudflare, which hosts the application,
 					database, object storage, network, and Workers AI embeddings and
@@ -149,15 +149,15 @@ export function PrivacyRoute() {
 					your token; and disclosure required by law. Kody does not hand
 					connected-account data to other customers or advertisers.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					<strong>Protection.</strong> Tokens and OAuth grants are encrypted at
 					rest, isolated per user, and sent only to hosts you approved. The
 					admin role cannot read secret values, secret metadata, or OAuth
 					grants. You can disconnect a connection in Kody and revoke it at the
 					provider.
 				</p>
-				<h3 css={subsectionTitleCss}>Google user data</h3>
-				<p css={descriptionCss}>
+				<h3 {...subsectionTitleProps}>Google user data</h3>
+				<p {...css(descriptionCss)}>
 					When you connect Google, the rules above apply to Google user data —
 					Calendar, Docs, Sheets, Gmail send, Contacts, Tasks, YouTube, and any
 					other Google scopes you grant. Kody uses Google user data only to
@@ -172,9 +172,9 @@ export function PrivacyRoute() {
 				</p>
 			</section>
 
-			<section css={cardCss}>
-				<h2 css={cardTitleCss}>What a deployment admin can see</h2>
-				<p css={descriptionCss}>
+			<section {...css(cardCss)}>
+				<h2 {...css(cardTitleCss)}>What a deployment admin can see</h2>
+				<p {...css(descriptionCss)}>
 					On shared deployments, operators can grant an admin role for account
 					administration. Admins see account metadata: user id, username, email,
 					email-verification state (including the latest verification-mail
@@ -186,7 +186,7 @@ export function PrivacyRoute() {
 					explicitly approve for admin review is a narrow user-content
 					exception.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Admins also moderate public packages in the Community catalog and
 					community reports. Reporting a listing requires a signed-in user;
 					reports are not anonymous — the reporter identity is attached. Admins
@@ -259,16 +259,16 @@ export function PrivacyRoute() {
 				</p>
 			</section>
 
-			<section css={cardCss}>
-				<h2 css={cardTitleCss}>Session analytics (opt-in)</h2>
-				<p css={descriptionCss}>
+			<section {...css(cardCss)}>
+				<h2 {...css(cardTitleCss)}>Session analytics (opt-in)</h2>
+				<p {...css(descriptionCss)}>
 					Session analytics is off for every organization until an Owner or
 					Admin turns it on in Organization settings. Until then Kody collects
 					nothing for it. Everyone in the organization can see whether it is on.
 					For a personal organization only the person can answer; an agent can
 					pass the question along but cannot answer it.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					When it is on, Kody counts, for each agent session in that
 					organization, a general category of work (two to four plain words such
 					as &quot;connect service&quot;), the agent app that connected, how
@@ -283,7 +283,7 @@ export function PrivacyRoute() {
 					which sees only the proposed name, both find no person, company,
 					product, or project name in it.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					A session row exists only while the session is open. When it ends, or
 					after 30 minutes without a call, it is folded into daily counts and
 					deleted. The daily counts are kept for 400 days (about 13 months).
@@ -296,7 +296,7 @@ export function PrivacyRoute() {
 					organization right away, and deleting an account or organization
 					deletes its counts too.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Kody staff, and the publishers of public packages your sessions used,
 					see only combined totals across organizations, and only once a number
 					covers at least 10 sessions from at least 5 organizations. Those
@@ -311,9 +311,9 @@ export function PrivacyRoute() {
 				</p>
 			</section>
 
-			<section css={cardCss}>
-				<h2 css={cardTitleCss}>Platform feedback</h2>
-				<p css={descriptionCss}>
+			<section {...css(cardCss)}>
+				<h2 {...css(cardTitleCss)}>Platform feedback</h2>
+				<p {...css(descriptionCss)}>
 					An agent may briefly describe Kody friction and ask whether you want
 					it submitted. Nothing is submitted unless you explicitly approve.
 					Feedback is attributed to your account and is not anonymous. Once you
@@ -325,7 +325,7 @@ export function PrivacyRoute() {
 					triage only the approved submission, and agents must omit secrets and
 					unrelated private content.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Each account starts with a limit of 20 feedback submissions in a
 					rolling 24-hour period. Each of its last 80 submissions that is in
 					progress or resolved adds one slot, up to 100. Accounts can have up to
@@ -336,7 +336,7 @@ export function PrivacyRoute() {
 					status, but not internal reviewer identity, notes, or timestamps.
 					Account deletion removes any remaining submissions.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					When a notification is still queued, Kody rechecks that the feedback
 					exists immediately before delivery and cancels it after account
 					deletion when possible. Kody cannot recall a copy already delivered
@@ -348,13 +348,13 @@ export function PrivacyRoute() {
 				</p>
 			</section>
 
-			<section css={cardCss}>
-				<h2 css={cardTitleCss}>What an admin can never see</h2>
-				<p css={descriptionCss}>
+			<section {...css(cardCss)}>
+				<h2 {...css(cardTitleCss)}>What an admin can never see</h2>
+				<p {...css(descriptionCss)}>
 					The admin role is not a general data-access role. Approving platform
 					feedback does not let admins browse:
 				</p>
-				<ul css={listCss}>
+				<ul className={listClass}>
 					<li>Secret values or secret metadata (names, scopes, allowlists)</li>
 					<li>Package invocation tokens</li>
 					<li>Memories</li>
@@ -365,7 +365,7 @@ export function PrivacyRoute() {
 					<li>Durable storage contents</li>
 					<li>Connected MCP server configuration and OAuth grants</li>
 				</ul>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					None of this appears in any admin endpoint, page, or API payload — not
 					even in redacted or count form — with one qualified exception:
 					platform maintenance codemods, described next, surface package
@@ -374,9 +374,9 @@ export function PrivacyRoute() {
 				</p>
 			</section>
 
-			<section css={cardCss}>
-				<h2 css={cardTitleCss}>Platform maintenance (package codemods)</h2>
-				<p css={descriptionCss}>
+			<section {...css(cardCss)}>
+				<h2 {...css(cardTitleCss)}>Platform maintenance (package codemods)</h2>
+				<p {...css(descriptionCss)}>
 					When the platform&apos;s package API changes, Kody migrates published
 					package source with package codemods: versioned, deterministic
 					transforms that live in the open-source repository and ship through
@@ -384,7 +384,7 @@ export function PrivacyRoute() {
 					hoc transform through the admin surface — admins only choose when a
 					published, reviewed codemod runs, and can scope it to a dry run first.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					A codemod apply rewrites only what the reviewed transform matches,
 					runs the same checks as a normal publish, records a{' '}
 					<code>codemod(&lt;id&gt;): ...</code> commit in the package&apos;s own
@@ -395,7 +395,7 @@ export function PrivacyRoute() {
 					on HEAD so the owner can review and promote it later; fleet apply does
 					not skip them. Fleet runs are audit-logged.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Running a codemod never shows an admin your source. Scan and run
 					results expose only package identity (ids), affected file paths, and
 					the codemod&apos;s own fixed finding messages — codemods are forbidden
@@ -404,20 +404,20 @@ export function PrivacyRoute() {
 				</p>
 			</section>
 
-			<section css={cardCss}>
-				<h2 css={cardTitleCss}>How long Kody keeps data</h2>
-				<p css={descriptionCss}>
+			<section {...css(cardCss)}>
+				<h2 {...css(cardTitleCss)}>How long Kody keeps data</h2>
+				<p {...css(descriptionCss)}>
 					Account content such as packages, secrets, memories, jobs, and durable
 					storage remains available while your account and that content exist.
 					You can delete individual content or the whole account. Some
 					operational records have fixed cleanup periods:
 				</p>
-				<ul css={listCss}>
+				<ul className={listClass}>
 					{privacyRetentionPeriods.map((period) => (
 						<li key={period}>{period}</li>
 					))}
 				</ul>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Deletion from a subprocessor&apos;s backups or logs follows that
 					subprocessor&apos;s own retention cycle. Records may be kept longer
 					when required by law, needed to resolve a dispute, or necessary to
@@ -425,13 +425,13 @@ export function PrivacyRoute() {
 				</p>
 			</section>
 
-			<section css={cardCss}>
-				<h2 css={cardTitleCss}>Service providers</h2>
-				<p css={descriptionCss}>
+			<section {...css(cardCss)}>
+				<h2 {...css(cardTitleCss)}>Service providers</h2>
+				<p {...css(descriptionCss)}>
 					Kody uses these subprocessors to run the hosted service. They process
 					only the data needed for their role:
 				</p>
-				<ul css={listCss}>
+				<ul className={listClass}>
 					<li>
 						Cloudflare — application hosting, database, object storage, email
 						delivery, security, network infrastructure, and Workers AI
@@ -448,7 +448,7 @@ export function PrivacyRoute() {
 					</li>
 					<li>Fathom — privacy-focused website traffic analytics</li>
 				</ul>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					The only cookies are the session cookie (
 					<code>__Host-kody_session</code>), the one-week last-wins referral
 					cookie (<code>kody_ref</code>) set by share links that add{' '}
@@ -467,9 +467,9 @@ export function PrivacyRoute() {
 				</p>
 			</section>
 
-			<section css={cardCss}>
-				<h2 css={cardTitleCss}>Your choices and rights</h2>
-				<p css={descriptionCss}>
+			<section {...css(cardCss)}>
+				<h2 {...css(cardTitleCss)}>Your choices and rights</h2>
+				<p {...css(descriptionCss)}>
 					Use Account settings to export a copy of your Kody data or delete your
 					account. Deletion asks you to type GOODBYE KODY in a confirmation
 					modal, and to re-enter your password when the account has one. You can
@@ -481,19 +481,19 @@ export function PrivacyRoute() {
 					. Which rights apply depends on where you live. We may need to verify
 					your identity before acting on a request.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					You also have the right to lodge a complaint with a supervisory
 					authority where you live, including in the EEA or the United Kingdom.
 				</p>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					We do not sell or share personal information as defined by the
 					CCPA/CPRA.
 				</p>
 			</section>
 
-			<section css={cardCss}>
-				<h2 css={cardTitleCss}>Deployment operator access</h2>
-				<p css={descriptionCss}>
+			<section {...css(cardCss)}>
+				<h2 {...css(cardTitleCss)}>Deployment operator access</h2>
+				<p {...css(descriptionCss)}>
 					Role-based access controls the application surface. Whoever operates
 					the deployment — holding the Cloudflare account, D1 database access,
 					and <code>SECRET_STORE_KEY</code> — sits outside any application-level
@@ -502,7 +502,7 @@ export function PrivacyRoute() {
 				</p>
 			</section>
 
-			<p css={{ margin: 0 }}>
+			<p {...css({ '--margin': 0 })}>
 				<TextLink tone="muted" href="/pricing">
 					Pricing
 				</TextLink>
@@ -519,29 +519,27 @@ export function PrivacyRoute() {
 	)
 }
 
-const pageCss: CSSObject = {
-	...stackedPageCss,
-	maxWidth: '42rem',
-	margin: '0 auto',
+const pageProps = css(stackedPageCss, {
+	'--max-width': '42rem',
+	'--margin': '0 auto',
+})
+
+const lastUpdatedCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
 }
 
-const lastUpdatedCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
+const [listClass] = css.compose({
+	'--margin': 'var(--space_sm) 0 0',
+	'--padding-left': 'var(--space_lg)',
+	'--color': 'var(--color_text)',
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--font-size': 'var(--size_sm)',
+	'--line-height': 1.6,
+})()
 
-const listCss: CSSObject = {
-	margin: `${spacing.sm} 0 0`,
-	paddingLeft: spacing.lg,
-	color: colors.text,
-	display: 'grid',
-	gap: spacing.xs,
-	fontSize: typography.fontSize.sm,
-	lineHeight: 1.6,
-}
-
-const subsectionTitleCss: CSSObject = {
-	...sectionTitleCss,
-	marginTop: spacing.md,
-}
+const subsectionTitleProps = css(sectionTitleCss, {
+	'--margin-top': spacing.md,
+})

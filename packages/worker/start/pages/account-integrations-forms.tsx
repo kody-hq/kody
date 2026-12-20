@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
@@ -23,7 +23,7 @@ import {
 	fieldLabelCss,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { loadIntegrationUsagePackages } from '#start/server/account-collections'
 import { createPageQuery } from '../page-query.ts'
 import { useMutation, useQuery } from '@tanstack/react-query'
@@ -39,9 +39,9 @@ import {
 import { AccountManagementMessage } from './account-management-components.tsx'
 import { Input } from '../components/input.tsx'
 import { Checkbox, Radio } from '../components/choice-controls.tsx'
-const addAccountLinkCss: CSSObject = {
-	justifySelf: 'start',
-	width: 'fit-content',
+const addAccountLinkCss: TokenamiProperties = {
+	'--justify-self': 'start',
+	'--width': 'fit-content',
 }
 
 export function AddAccountForm(props: {
@@ -80,7 +80,7 @@ export function AddAccountForm(props: {
 				href={props.openHref}
 				data-testid="add-account-open"
 				resetScroll={false}
-				css={addAccountLinkCss}
+				{...css(addAccountLinkCss)}
 			>
 				Add another account
 			</TextLink>
@@ -105,15 +105,15 @@ export function AddAccountForm(props: {
 				setNameError(null)
 				void router.navigate({ href: connectHref(resolved.name) })
 			}}
-			css={{
-				display: 'grid',
-				gap: spacing.sm,
-				justifyItems: 'start',
-				scrollMarginTop: '5.5rem',
-			}}
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.sm,
+				'--justify-items': 'start',
+				'--scroll-margin-top': '5.5rem',
+			})}
 		>
-			<label css={fieldCss}>
-				<span css={fieldLabelCss}>Connection name</span>
+			<label {...css(fieldCss)}>
+				<span {...css(fieldLabelCss)}>Connection name</span>
 				<Input
 					type="text"
 					name="connectionName"
@@ -132,16 +132,17 @@ export function AddAccountForm(props: {
 						id="add-account-name-error"
 						role="alert"
 						data-testid="add-account-name-error"
-						css={{
-							...descriptionCss,
-							color: colors.error,
-						}}
+						{...css(descriptionCss, { '--color': colors.error })}
 					>
 						{nameError}
 					</p>
 				) : null}
 			</label>
-			<Button type="submit" variant="primary" css={{ display: 'inline-flex' }}>
+			<Button
+				type="submit"
+				variant="primary"
+				{...css({ '--display': 'inline-flex' })}
+			>
 				Connect
 			</Button>
 		</form>
@@ -170,24 +171,17 @@ export function ConnectionUsageForm(props: {
 	return (
 		<section
 			data-testid="integration-usage"
-			css={{ display: 'grid', gap: spacing.xs }}
+			{...css({ '--display': 'grid', '--gap': spacing.xs })}
 		>
-			<p
-				css={{
-					...fieldLabelCss,
-					margin: 0,
-				}}
-			>
-				Usage
-			</p>
+			<p {...css(fieldLabelCss, { '--margin': 0 })}>Usage</p>
 			<label
-				css={{
-					display: 'flex',
-					gap: spacing.xs,
-					alignItems: 'flex-start',
-					color: colors.text,
-					fontSize: typography.fontSize.sm,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.xs,
+					'--align-items': 'flex-start',
+					'--color': colors.text,
+					'--font-size': typography.fontSize.sm,
+				})}
 			>
 				<Radio
 					name={`usage-mode-${connection.name}`}
@@ -203,13 +197,13 @@ export function ConnectionUsageForm(props: {
 				<span>Any context (execute and every package)</span>
 			</label>
 			<label
-				css={{
-					display: 'flex',
-					gap: spacing.xs,
-					alignItems: 'flex-start',
-					color: colors.text,
-					fontSize: typography.fontSize.sm,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.xs,
+					'--align-items': 'flex-start',
+					'--color': colors.text,
+					'--font-size': typography.fontSize.sm,
+				})}
 			>
 				<Radio
 					name={`usage-mode-${connection.name}`}
@@ -226,34 +220,34 @@ export function ConnectionUsageForm(props: {
 			</label>
 			{draft.usageMode === 'packages' ? (
 				packages.isError ? (
-					<p role="alert" css={{ ...descriptionCss, margin: 0 }}>
+					<p role="alert" {...css(descriptionCss, { '--margin': 0 })}>
 						Couldn’t load packages.{' '}
 						<Button type="button" onClick={() => void packages.refetch()}>
 							Retry
 						</Button>
 					</p>
 				) : packages.isPending ? (
-					<p role="status" css={{ ...descriptionCss, margin: 0 }}>
+					<p role="status" {...css(descriptionCss, { '--margin': 0 })}>
 						Loading packages…
 					</p>
 				) : savedPackages.length === 0 ? (
-					<p css={{ ...descriptionCss, margin: 0 }}>
+					<p {...css(descriptionCss, { '--margin': 0 })}>
 						Save a package first, then approve it here. Execute cannot use this
 						connection while it is limited to specific packages.
 					</p>
 				) : (
-					<div css={{ display: 'grid', gap: spacing.xs }}>
+					<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 						{savedPackages.map((savedPackage) => {
 							const checked = draft.allowedPackageIds.includes(savedPackage.id)
 							return (
 								<label
 									key={savedPackage.id}
-									css={{
-										display: 'flex',
-										gap: spacing.xs,
-										alignItems: 'center',
-										fontSize: typography.fontSize.sm,
-									}}
+									{...css({
+										'--display': 'flex',
+										'--gap': spacing.xs,
+										'--align-items': 'center',
+										'--font-size': typography.fontSize.sm,
+									})}
 								>
 									<Checkbox
 										checked={checked}
@@ -431,10 +425,7 @@ export function RotateCredentialsForm(props: {
 					event.preventDefault()
 					void submit(app)
 				}}
-				css={{
-					display: 'grid',
-					gap: spacing.md,
-				}}
+				{...css({ '--display': 'grid', '--gap': spacing.md })}
 			>
 				<Field label="Client ID (optional to keep current)">
 					<Input
@@ -459,13 +450,13 @@ export function RotateCredentialsForm(props: {
 					/>
 				</Field>
 				<label
-					css={{
-						display: 'flex',
-						alignItems: 'flex-start',
-						gap: spacing.sm,
-						color: colors.text,
-						fontSize: typography.fontSize.sm,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'flex-start',
+						'--gap': spacing.sm,
+						'--color': colors.text,
+						'--font-size': typography.fontSize.sm,
+					})}
 				>
 					<Checkbox
 						checked={confirmed}

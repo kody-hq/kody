@@ -1,8 +1,7 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
-import type { CSSObject } from '@emotion/react'
 
 import {
 	AccountManagementMessage,
@@ -37,43 +36,43 @@ export type WebhookConfirmation = {
 }
 
 /** Inset block inside the Webhooks panel, so cards never stack on cards. */
-const cardCss = {
-	...insetCardCss,
-	gap: spacing.md,
+const cardProps = css(insetCardCss, {
+	'--gap': spacing.md,
+
 	// The card is a hash target from the account index; give the jump some
 	// breathing room above the heading.
-	scrollMarginTop: spacing.xl,
-} satisfies CSSObject
+	'--scroll-margin-top': spacing.xl,
+})
 
 const cardHeadCss = {
-	display: 'flex',
-	alignItems: 'baseline',
-	justifyContent: 'space-between',
-	gap: spacing.md,
-	flexWrap: 'wrap' as const,
-} satisfies CSSObject
+	'--display': 'flex',
+	'--align-items': 'baseline',
+	'--justify-content': 'space-between',
+	'--gap': spacing.md,
+	'--flex-wrap': 'wrap',
+} satisfies TokenamiProperties
 
 const cardTitleCss = {
-	margin: 0,
-	fontSize: typography.fontSize.lg,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-	fontFamily: typography.fontFamilyMono,
-} satisfies CSSObject
+	'--margin': 0,
+	'--font-size': typography.fontSize.lg,
+	'--font-weight': typography.fontWeight.semibold,
+	'--color': colors.text,
+	'--font-family': typography.fontFamilyMono,
+} satisfies TokenamiProperties
 
 const statusPillCss = {
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-	whiteSpace: 'nowrap' as const,
-} satisfies CSSObject
+	'--font-size': typography.fontSize.sm,
+	'--font-weight': typography.fontWeight.semibold,
+	'--white-space': 'nowrap',
+} satisfies TokenamiProperties
 
 function verificationValue(webhook: PackageWebhookListItem) {
 	const verification = webhook.verification
 	if (!verification) {
 		return (
-			<span css={{ display: 'grid', gap: spacing.xs }}>
+			<span {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 				<span>URL secret only (no HMAC; not declared)</span>
-				<span css={{ color: colors.textMuted }}>
+				<span {...css({ '--color': colors.textMuted })}>
 					Works as is. Optionally declare{' '}
 					<code>{'verification: { "type": "url-secret" }'}</code>, or an HMAC
 					type if the sender signs.
@@ -84,11 +83,11 @@ function verificationValue(webhook: PackageWebhookListItem) {
 	if (verification.type === 'url-secret') return 'URL secret only (no HMAC)'
 	if (verification.type === 'oidc-jwt') {
 		return (
-			<span css={{ display: 'grid', gap: spacing.xs }}>
+			<span {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 				<span>
 					oidc-jwt · <code>{verification.issuer}</code>
 				</span>
-				<span css={{ color: colors.textMuted }}>
+				<span {...css({ '--color': colors.textMuted })}>
 					audience <code>{verification.audience}</code>
 					{verification.sub ? (
 						<>
@@ -107,11 +106,11 @@ function verificationValue(webhook: PackageWebhookListItem) {
 		)
 	}
 	return (
-		<span css={{ display: 'grid', gap: spacing.xs }}>
+		<span {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 			<span>
 				{verification.type} · <code>{verification.header}</code>
 			</span>
-			<span css={{ color: colors.textMuted }}>
+			<span {...css({ '--color': colors.textMuted })}>
 				{verification.secretName ? (
 					<>
 						secret <code>{verification.secretName}</code>
@@ -156,12 +155,12 @@ function challengeValue(webhook: PackageWebhookListItem) {
 	if (!challenge) return 'Not configured'
 	const secretName = challengeSecretName(challenge)
 	return (
-		<span css={{ display: 'grid', gap: spacing.xs }}>
+		<span {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 			<span>
 				<code>{challenge.type}</code>
 			</span>
 			{secretName ? (
-				<span css={{ color: colors.textMuted }}>
+				<span {...css({ '--color': colors.textMuted })}>
 					secret <code>{secretName}</code>
 				</span>
 			) : null}
@@ -217,20 +216,22 @@ export function renderPackageWebhookCard(input: {
 		<article
 			id={cardDomId}
 			aria-labelledby={titleId}
-			css={cardCss}
+			{...cardProps}
 			data-testid="package-webhook-card"
 			data-webhook-id={webhook.id}
 		>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<div css={cardHeadCss}>
-					<h3 id={titleId} css={cardTitleCss}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+				<div {...css(cardHeadCss)}>
+					<h3 id={titleId} {...css(cardTitleCss)}>
 						{titleText}
 					</h3>
-					<span css={{ ...statusPillCss, color: webhookStatusColor(webhook) }}>
+					<span
+						{...css(statusPillCss, { '--color': webhookStatusColor(webhook) })}
+					>
 						{webhookStatusLabel(webhook)}
 					</span>
 				</div>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					{webhook.description ??
 						`Each delivery runs the bound export ${webhook.exportName}.`}
 				</p>
@@ -283,8 +284,8 @@ export function renderPackageWebhookCard(input: {
 				]}
 			/>
 
-			<div css={fieldCss} data-testid="package-webhook-url">
-				<span css={fieldLabelCss}>Webhook URL</span>
+			<div {...css(fieldCss)} data-testid="package-webhook-url">
+				<span {...css(fieldLabelCss)}>Webhook URL</span>
 				{renderUrlSection({
 					webhook,
 					revealedUrl,
@@ -296,12 +297,12 @@ export function renderPackageWebhookCard(input: {
 
 			{webhook.minted ? (
 				<div
-					css={{
-						display: 'flex',
-						gap: spacing.sm,
-						flexWrap: 'wrap',
-						alignItems: 'center',
-					}}
+					{...css({
+						'--display': 'flex',
+						'--gap': spacing.sm,
+						'--flex-wrap': 'wrap',
+						'--align-items': 'center',
+					})}
 				>
 					{!webhook.approved ? (
 						webhook.approvalUrl ? (
@@ -314,7 +315,7 @@ export function renderPackageWebhookCard(input: {
 								Approve
 							</Button>
 						) : (
-							<span css={{ color: colors.textMuted }}>
+							<span {...css({ '--color': colors.textMuted })}>
 								Approve it from this package's Credentials page.
 							</span>
 						)
@@ -367,7 +368,7 @@ export function renderPackageWebhookCard(input: {
 			) : null}
 
 			{webhook.minted ? (
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Turning it off on Triggers makes this URL answer 404. Turn it back on
 					by Approving the same URL, or with enablementEnable while nothing
 					changed since you approved it. Removing the declaration from the
@@ -378,19 +379,19 @@ export function renderPackageWebhookCard(input: {
 
 			{showMintAnother && webhook.minted ? (
 				<details
-					css={{
-						paddingTop: spacing.sm,
-						borderTop: `1px solid ${colors.border}`,
-					}}
+					{...css({
+						'--padding-top': spacing.sm,
+						'--border-top': `1px solid ${colors.border}`,
+					})}
 					data-testid="package-webhook-mint-another"
 				>
 					<summary>Mint another URL</summary>
 					<form
-						css={{
-							display: 'grid',
-							gap: spacing.sm,
-							marginTop: spacing.sm,
-						}}
+						{...css({
+							'--display': 'grid',
+							'--gap': spacing.sm,
+							'--margin-top': spacing.sm,
+						})}
 						onSubmit={(event) => {
 							event.preventDefault()
 							const form = event.currentTarget as HTMLFormElement
@@ -407,7 +408,7 @@ export function renderPackageWebhookCard(input: {
 							form.reset()
 						}}
 					>
-						<p css={{ margin: 0, color: colors.textMuted }}>
+						<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 							Creates another URL under <code>{webhook.name}</code> with its own
 							Approve. Give it a short label so you can tell them apart.
 						</p>
@@ -450,8 +451,8 @@ function renderUrlSection(input: {
 	const { webhook, revealedUrl, isMutating, onIntent, onHideUrl } = input
 	if (!webhook.minted) {
 		return (
-			<div css={{ display: 'grid', gap: spacing.sm }}>
-				<p css={{ margin: 0, color: colors.textMuted }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+				<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 					No URL yet. Minting creates the URL and shows it so you can paste it
 					into the provider, but the webhook only runs after you approve it.
 					Treat the URL as a credential: anyone holding it can POST to this
@@ -474,7 +475,7 @@ function renderUrlSection(input: {
 	}
 	if (revealedUrl) {
 		return (
-			<div css={{ display: 'grid', gap: spacing.sm }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 				<CopyCard
 					label="Webhook URL"
 					value={revealedUrl}
@@ -497,15 +498,15 @@ function renderUrlSection(input: {
 	}
 	if (!webhook.urlRecoverable) {
 		return (
-			<p css={{ margin: 0, color: colors.textMuted }}>
+			<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 				This URL was minted before Kody kept a recoverable copy of the secret,
 				so it cannot be shown here. Rotate it to get a URL you can copy.
 			</p>
 		)
 	}
 	return (
-		<div css={{ display: 'grid', gap: spacing.sm }}>
-			<p css={{ margin: 0, color: colors.textMuted }}>
+		<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+			<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 				Hidden until you reveal it. Only you can see it here; agents connected
 				over MCP never receive this URL. Each reveal is recorded in your account
 				audit log.

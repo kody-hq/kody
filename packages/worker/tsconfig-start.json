@@ -6,7 +6,7 @@
 		"module": "ESNext",
 		"moduleResolution": "Bundler",
 		"jsx": "react-jsx",
-		"jsxImportSource": "@emotion/react",
+		"plugins": [{ "name": "tokenami" }],
 		"types": ["vite/client"],
 		"allowImportingTsExtensions": true,
 		"noEmit": true,
@@ -27,6 +27,7 @@
 		}
 	},
 	"include": [
+		"../../.tokenami/tokenami.env.d.ts",
 		"start/**/*.tsx",
 		"start/start.ts",
 		"start/components/**/*.ts",

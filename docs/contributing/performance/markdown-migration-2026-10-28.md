@@ -92,8 +92,8 @@ describe batched CPU averages, not production request-tail latency.
 The identical minified harness uses production dependency branches, Kody's real
 parser, tokenizer, and JSX renderer, and the same React-to-Redact aliases as the
 production Vite build. It renders through `@tanstack/redact/server` with real
-Router and Emotion contexts. A small root route is reused outside the timed
-operations, rather than timing full router setup for each fragment.
+Router and the styling context in use at the time of this benchmark. The harness
+reuses a small root route outside the timed operations.
 
 ### Highlighting
 

@@ -1,9 +1,9 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Dialog } from '../components/dialog.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
 import { useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	colors,
 	radius,
@@ -44,27 +44,26 @@ import { Checkbox, Switch } from '../components/choice-controls.tsx'
 import { Button } from '../components/button.tsx'
 import { inlineCss, stackCss } from '../components/layout.tsx'
 
-const headingCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-}
-const mutedCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	lineHeight: 1.5,
-	overflowWrap: 'anywhere',
-}
-const groupCss: CSSObject = {
-	...stackCss('sm'),
-	borderTop: `1px solid ${colors.borderSubtle}`,
-	paddingTop: spacing.md,
-}
-const disclosureCss: CSSObject = {
-	fontSize: typography.fontSize.sm,
-	'& > summary': { cursor: 'pointer' },
-	'&[open] > summary': { marginBottom: spacing.sm },
+const [headingClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_sm)',
+	'--font-weight': 'var(--weight_semibold)',
+})()
+const [mutedClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+	'--line-height': 1.5,
+	'--overflow-wrap': 'anywhere',
+})()
+const groupProps = css(stackCss('sm'), {
+	'--border-top': `1px solid ${colors.borderSubtle}`,
+	'--padding-top': spacing.md,
+})
+const disclosureCss: TokenamiProperties = {
+	'--font-size': typography.fontSize.sm,
+	'--{&>summary}_cursor': 'pointer',
+	'--{&[open]>summary}_margin-bottom': spacing.sm,
 }
 /** Combobox input changes that mean the person edited or cleared the text. */
 const recipientEditReasons = new Set([
@@ -72,17 +71,17 @@ const recipientEditReasons = new Set([
 	'input-clear',
 	'clear-press',
 ])
-const rowCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) auto',
-	alignItems: 'center',
-	gap: spacing.sm,
-}
-const linkInputCss: CSSObject = {
-	width: 'auto',
-	flex: '1 1 180px',
-	minWidth: 0,
-	textOverflow: 'ellipsis',
+const [rowClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr) auto',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+})()
+const linkInputCss: TokenamiProperties = {
+	'--width': 'auto',
+	'--flex': '1 1 180px',
+	'--min-width': '0',
+	'--text-overflow': 'ellipsis',
 }
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const presets = [
@@ -136,13 +135,13 @@ function AccessSelect({
 			aria-label={label}
 			value={value}
 			disabled={disabled}
-			css={{
-				width: 'auto',
-				minWidth: 130,
-				maxWidth: '100%',
-				padding: `${spacing.sm} ${spacing.xl} ${spacing.sm} ${spacing.sm}`,
-				fontSize: typography.fontSize.sm,
-			}}
+			{...css({
+				'--width': 'auto',
+				'--min-width': '130px',
+				'--max-width': '100%',
+				'--padding': `${spacing.sm} ${spacing.xl} ${spacing.sm} ${spacing.sm}`,
+				'--font-size': typography.fontSize.sm,
+			})}
 			onChange={(event) => onChange(event.target.value)}
 		>
 			{!presets.some((option) => option.value === value) && (
@@ -177,11 +176,15 @@ function CustomPermissions({
 		<fieldset
 			disabled={disabled}
 			aria-label={`Custom permissions for ${label}`}
-			css={{ ...stackCss('sm'), border: 0, margin: 0, padding: 0 }}
+			{...css(stackCss('sm'), {
+				'--border': '0',
+				'--margin': 0,
+				'--padding': 0,
+			})}
 		>
-			<div css={inlineCss('md')}>
+			<div {...css(inlineCss('md'))}>
 				{filePermissionOptions.map((option) => (
-					<label key={option.permission} css={inlineCss('xs')}>
+					<label key={option.permission} {...css(inlineCss('xs'))}>
 						<Checkbox
 							checked={selected.includes(option.permission)}
 							onChange={(event) =>
@@ -198,7 +201,7 @@ function CustomPermissions({
 					</label>
 				))}
 			</div>
-			<div css={inlineCss('sm')}>
+			<div {...css(inlineCss('sm'))}>
 				<Button
 					type="button"
 					variant="secondary"
@@ -232,12 +235,12 @@ function CopyField({
 	children?: ReactNode
 }) {
 	return (
-		<div css={inlineCss('sm')}>
+		<div {...css(inlineCss('sm'))}>
 			<Input
 				aria-label={label}
 				readOnly
 				value={new URL(value, location.origin).href}
-				css={linkInputCss}
+				{...css(linkInputCss)}
 			/>
 			<Button
 				type="button"
@@ -401,21 +404,21 @@ export default function FilePermissionsPanel({
 			flush
 		>
 			<header
-				css={{
-					display: 'flex',
-					alignItems: 'center',
-					gap: spacing.md,
-					padding: `${spacing.md} ${spacing.lg}`,
-					borderBottom: `1px solid ${colors.border}`,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--gap': spacing.md,
+					'--padding': `${spacing.md} ${spacing.lg}`,
+					'--border-bottom': `1px solid ${colors.border}`,
+				})}
 			>
-				<div css={{ flex: 1, minWidth: 0 }}>
+				<div {...css({ '--flex': 1, '--min-width': '0' })}>
 					<h2
-						css={{
-							margin: 0,
-							fontSize: typography.fontSize.lg,
-							overflowWrap: 'anywhere',
-						}}
+						{...css({
+							'--margin': 0,
+							'--font-size': typography.fontSize.lg,
+							'--overflow-wrap': 'anywhere',
+						})}
 					>
 						{item.name}
 					</h2>
@@ -434,16 +437,16 @@ export default function FilePermissionsPanel({
 				variant="underline"
 				activeTab={tab}
 				onActiveTabChange={(next) => setTab(next as typeof tab)}
-				css={{
-					display: 'flex',
-					flexDirection: 'column',
-					flex: 1,
-					minHeight: 0,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--flex-direction': 'column',
+					'--flex': 1,
+					'--min-height': '0',
+				})}
 			>
 				<TabList
 					aria-label="File settings"
-					css={{ paddingInline: spacing.lg, flexShrink: 0 }}
+					{...css({ '--padding-inline': spacing.lg, '--flex-shrink': 0 })}
 				>
 					<Tab name="sharing">Sharing</Tab>
 					<Tab name="details">Details</Tab>
@@ -451,16 +454,16 @@ export default function FilePermissionsPanel({
 				{/* One panel: both tabs share the loading, error, and saving states. */}
 				<TabPanel
 					name={tab}
-					css={{
-						overflowY: 'auto',
-						minHeight: 0,
-						flex: 1,
-						padding: spacing.md,
-						display: 'grid',
-						alignContent: 'start',
-						gap: spacing.md,
-						fontSize: typography.fontSize.sm,
-					}}
+					{...css({
+						'--overflow-y': 'auto',
+						'--min-height': '0',
+						'--flex': 1,
+						'--padding': spacing.md,
+						'--display': 'grid',
+						'--align-content': 'start',
+						'--gap': spacing.md,
+						'--font-size': typography.fontSize.sm,
+					})}
 				>
 					{query.isPending ? (
 						<LoadingIndicator label="Loading permissions" />
@@ -478,14 +481,15 @@ export default function FilePermissionsPanel({
 					) : !data ? null : tab === 'details' ? (
 						<dl
 							aria-label="File details"
-							css={{
-								margin: 0,
-								display: 'grid',
-								gridTemplateColumns: 'max-content minmax(0, 1fr)',
-								gap: `${spacing.sm} ${spacing.lg}`,
-								'& dt': { color: colors.textMuted },
-								'& dd': { margin: 0, overflowWrap: 'anywhere' },
-							}}
+							{...css({
+								'--margin': 0,
+								'--display': 'grid',
+								'--grid-template-columns': 'max-content minmax(0, 1fr)',
+								'--gap': `${spacing.sm} ${spacing.lg}`,
+								'--{&_dt}_color': colors.textMuted,
+								'--{&_dd}_margin': 0,
+								'--{&_dd}_overflow-wrap': 'anywhere',
+							})}
 						>
 							<dt>Type</dt>
 							<dd>
@@ -515,13 +519,13 @@ export default function FilePermissionsPanel({
 						</dl>
 					) : (
 						<>
-							<section aria-label="Who has access" css={stackCss('sm')}>
-								<h3 css={headingCss}>Who has access</h3>
+							<section aria-label="Who has access" {...css(stackCss('sm'))}>
+								<h3 className={headingClass}>Who has access</h3>
 								<Select
 									aria-label="General access"
 									disabled={busy || !data.access.manage}
 									value={data.file.accessMode ?? 'inherit'}
-									css={{ width: '100%' }}
+									{...css({ '--width': '100%' })}
 									onChange={(event) =>
 										void mutate(async () => {
 											const result = await manageWorkspaceFile({
@@ -549,7 +553,7 @@ export default function FilePermissionsPanel({
 										Only people and teams added here
 									</option>
 								</Select>
-								<p css={mutedCss}>
+								<p className={mutedClass}>
 									{data.file.accessMode === 'restricted'
 										? data.personal
 											? 'Only people and teams added here can access this item and its contents.'
@@ -561,7 +565,7 @@ export default function FilePermissionsPanel({
 											: 'Organization members can view by default. Parent grants also apply.'}
 								</p>
 								{restrictedParent && (
-									<p role="note" css={mutedCss}>
+									<p role="note" className={mutedClass}>
 										Access is also limited by{' '}
 										<SiteLink
 											href={`/@${orgSlug}/-/files?file=${restrictedParent.id}`}
@@ -575,14 +579,13 @@ export default function FilePermissionsPanel({
 								{data.access.manage && collaborators.length > 0 && (
 									<ul
 										aria-label="People and teams"
-										css={{
-											...stackCss('sm'),
-											listStyle: 'none',
-											margin: 0,
-											padding: spacing.sm,
-											border: `1px solid ${colors.borderSubtle}`,
-											borderRadius: radius.md,
-										}}
+										{...css(stackCss('sm'), {
+											'--list-style': 'none',
+											'--margin': 0,
+											'--padding': spacing.sm,
+											'--border': `1px solid ${colors.borderSubtle}`,
+											'--border-radius': radius.md,
+										})}
 									>
 										{(showAllPeople
 											? collaborators
@@ -591,33 +594,33 @@ export default function FilePermissionsPanel({
 											const name = person.displayName || person.label
 											const subjectType = person.subjectType as SubjectType
 											return (
-												<li key={person.grantId} css={stackCss('sm')}>
-													<div css={rowCss}>
+												<li key={person.grantId} {...css(stackCss('sm'))}>
+													<div className={rowClass}>
 														<div
-															css={{
-																display: 'flex',
-																alignItems: 'center',
-																gap: spacing.sm,
-																minWidth: 0,
-															}}
+															{...css({
+																'--display': 'flex',
+																'--align-items': 'center',
+																'--gap': spacing.sm,
+																'--min-width': '0',
+															})}
 														>
 															<UserAvatar
 																displayName={name}
 																avatarUrl={person.avatarUrl}
 																size={32}
 															/>
-															<div css={{ minWidth: 0 }}>
+															<div {...css({ '--min-width': '0' })}>
 																<div
 																	title={name}
-																	css={{
-																		overflow: 'hidden',
-																		textOverflow: 'ellipsis',
-																		whiteSpace: 'nowrap',
-																	}}
+																	{...css({
+																		'--overflow': 'hidden',
+																		'--text-overflow': 'ellipsis',
+																		'--white-space': 'nowrap',
+																	})}
 																>
 																	{name}
 																</div>
-																<div css={mutedCss}>
+																<div className={mutedClass}>
 																	{kindLabel(person.kind)}
 																	{person.expiresAt &&
 																		`, ${new Date(person.expiresAt).getTime() <= Date.now() ? 'expired' : `expires ${new Date(person.expiresAt).toLocaleDateString()}`}`}
@@ -625,11 +628,11 @@ export default function FilePermissionsPanel({
 															</div>
 														</div>
 														<div
-															css={{
-																display: 'flex',
-																alignItems: 'center',
-																gap: spacing.xs,
-															}}
+															{...css({
+																'--display': 'flex',
+																'--align-items': 'center',
+																'--gap': spacing.xs,
+															})}
 														>
 															<AccessSelect
 																label={`Access for ${person.label}`}
@@ -724,38 +727,37 @@ export default function FilePermissionsPanel({
 									data.ancestors
 										.filter((parent) => parent.grants.length)
 										.map((parent) => (
-											<details key={parent.id} css={disclosureCss}>
-												<summary css={{ color: colors.textMuted }}>
+											<details key={parent.id} {...css(disclosureCss)}>
+												<summary {...css({ '--color': colors.textMuted })}>
 													Inherited from {parent.name} (
 													{grantCountLabel(parent.grants)})
 												</summary>
-												<div css={stackCss('sm')}>
+												<div {...css(stackCss('sm'))}>
 													<ul
-														css={{
-															...stackCss('xs'),
-															listStyle: 'none',
-															margin: 0,
-															padding: 0,
-														}}
+														{...css(stackCss('xs'), {
+															'--list-style': 'none',
+															'--margin': 0,
+															'--padding': 0,
+														})}
 													>
 														{parent.grants.map((grant) => (
-															<li key={grant.grantId} css={rowCss}>
+															<li key={grant.grantId} className={rowClass}>
 																<span
-																	css={{
-																		overflow: 'hidden',
-																		textOverflow: 'ellipsis',
-																		whiteSpace: 'nowrap',
-																	}}
+																	{...css({
+																		'--overflow': 'hidden',
+																		'--text-overflow': 'ellipsis',
+																		'--white-space': 'nowrap',
+																	})}
 																>
 																	{grant.displayName || grant.label}
 																</span>
-																<span css={mutedCss}>
+																<span className={mutedClass}>
 																	{presetLabel(grant.preset)}
 																</span>
 															</li>
 														))}
 													</ul>
-													<p css={mutedCss}>
+													<p className={mutedClass}>
 														Change inherited access on{' '}
 														<SiteLink
 															href={`/@${orgSlug}/-/files?file=${parent.id}`}
@@ -771,7 +773,7 @@ export default function FilePermissionsPanel({
 								{data.access.manage && (
 									<form
 										aria-label="Add people"
-										css={inlineCss('sm', 'end')}
+										{...css(inlineCss('sm', 'end'))}
 										onSubmit={(event) => {
 											event.preventDefault()
 											const target = shareTarget
@@ -806,7 +808,9 @@ export default function FilePermissionsPanel({
 											})
 										}}
 									>
-										<div css={{ flex: '1 1 180px', minWidth: 0 }}>
+										<div
+											{...css({ '--flex': '1 1 180px', '--min-width': '0' })}
+										>
 											<Combobox
 												key={recipientKey}
 												id="file-permission-recipient"
@@ -839,7 +843,7 @@ export default function FilePermissionsPanel({
 									</form>
 								)}
 								{inviteLink && (
-									<div css={stackCss('xs')}>
+									<div {...css(stackCss('xs'))}>
 										<CopyField
 											label="Invitation link"
 											value={inviteLink}
@@ -847,7 +851,7 @@ export default function FilePermissionsPanel({
 											copied={copied === inviteLink}
 											onCopy={() => void copy(inviteLink)}
 										/>
-										<p css={mutedCss}>
+										<p className={mutedClass}>
 											Send this link to the invited person. They must accept
 											before receiving access.
 										</p>
@@ -858,8 +862,8 @@ export default function FilePermissionsPanel({
 										const invitee =
 											invite.invitee_email || invite.invitee_username
 										return (
-											<div key={invite.id} css={rowCss}>
-												<span css={mutedCss}>Pending: {invitee}</span>
+											<div key={invite.id} className={rowClass}>
+												<span className={mutedClass}>Pending: {invitee}</span>
 												<Button
 													variant="ghost"
 													size="xs"
@@ -884,16 +888,18 @@ export default function FilePermissionsPanel({
 									})}
 							</section>
 							{data.access.manage && (
-								<section aria-label="Links" css={groupCss}>
-									<h3 css={headingCss}>Links</h3>
-									<div css={rowCss}>
-										<div css={stackCss('xs')}>
+								<section aria-label="Links" {...groupProps}>
+									<h3 className={headingClass}>Links</h3>
+									<div className={rowClass}>
+										<div {...css(stackCss('xs'))}>
 											<span
-												css={{ fontWeight: typography.fontWeight.semibold }}
+												{...css({
+													'--font-weight': typography.fontWeight.semibold,
+												})}
 											>
 												Public link
 											</span>
-											<span css={mutedCss}>
+											<span className={mutedClass}>
 												{!restrictedParent
 													? 'Anyone with the link can view'
 													: publicOn
@@ -909,7 +915,7 @@ export default function FilePermissionsPanel({
 										/>
 									</div>
 									{data.publicVia && (
-										<p css={mutedCss}>
+										<p className={mutedClass}>
 											Also public through{' '}
 											<SiteLink
 												href={`/@${orgSlug}/-/files?file=${data.publicVia.id}`}
@@ -942,8 +948,8 @@ export default function FilePermissionsPanel({
 												</Button>
 											</CopyField>
 										) : (
-											<div css={rowCss}>
-												<p css={mutedCss}>
+											<div className={rowClass}>
+												<p className={mutedClass}>
 													Replace the link to see a new URL. The old link stops
 													working.
 												</p>
@@ -963,15 +969,16 @@ export default function FilePermissionsPanel({
 										<div
 											role="group"
 											aria-label="Replace public link"
-											css={{
-												...stackCss('sm'),
-												padding: spacing.md,
-												background: colors.background,
-												borderRadius: radius.md,
-											}}
+											{...css(stackCss('sm'), {
+												'--padding': spacing.md,
+												'--background': colors.background,
+												'--border-radius': radius.md,
+											})}
 										>
-											<p css={mutedCss}>The current link will stop working.</p>
-											<div css={inlineCss('sm')}>
+											<p className={mutedClass}>
+												The current link will stop working.
+											</p>
+											<div {...css(inlineCss('sm'))}>
 												<Button
 													variant="danger"
 													size="sm"
@@ -996,15 +1003,14 @@ export default function FilePermissionsPanel({
 								item.mediaType !== workspaceDirectoryMediaType &&
 								item.mediaType !== workspacePageMediaType && (
 									<details
-										css={{
-											...disclosureCss,
-											borderTop: `1px solid ${colors.borderSubtle}`,
-											paddingTop: spacing.md,
-										}}
+										{...css(disclosureCss, {
+											'--border-top': `1px solid ${colors.borderSubtle}`,
+											'--padding-top': spacing.md,
+										})}
 									>
 										<summary>Advanced: asset URLs</summary>
-										<div css={stackCss('md')}>
-											<p css={mutedCss}>
+										<div {...css(stackCss('md'))}>
+											<p className={mutedClass}>
 												Create a signed or public asset URL when you need to
 												embed this file.
 												{assetSettings.cacheControl !== 'no-store' &&
@@ -1019,12 +1025,12 @@ export default function FilePermissionsPanel({
 													onCopy={() => void copy(publicAssetLink)}
 												/>
 											) : (
-												<p css={mutedCss}>
+												<p className={mutedClass}>
 													Turn on the public link to get a public asset URL.
 												</p>
 											)}
 											<form
-												css={inlineCss('sm', 'end')}
+												{...css(inlineCss('sm', 'end'))}
 												onSubmit={(event) => {
 													event.preventDefault()
 													void mutate(() =>
@@ -1098,7 +1104,7 @@ export default function FilePermissionsPanel({
 												</Button>
 											</form>
 											<form
-												css={inlineCss('sm', 'end')}
+												{...css(inlineCss('sm', 'end'))}
 												onSubmit={(event) => {
 													event.preventDefault()
 													const minutes = Number(
@@ -1144,11 +1150,11 @@ export default function FilePermissionsPanel({
 					{error && (
 						<p
 							role="alert"
-							css={{
-								color: colors.danger,
-								overflowWrap: 'anywhere',
-								margin: 0,
-							}}
+							{...css({
+								'--color': colors.danger,
+								'--overflow-wrap': 'anywhere',
+								'--margin': 0,
+							})}
 						>
 							{error}
 						</p>
@@ -1157,15 +1163,15 @@ export default function FilePermissionsPanel({
 				</TabPanel>
 			</Tabs>
 			<footer
-				css={{
-					display: 'flex',
-					gap: spacing.sm,
-					justifyContent: 'space-between',
-					alignItems: 'center',
-					padding: `${spacing.md} ${spacing.lg}`,
-					borderTop: `1px solid ${colors.border}`,
-					flexShrink: 0,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.sm,
+					'--justify-content': 'space-between',
+					'--align-items': 'center',
+					'--padding': `${spacing.md} ${spacing.lg}`,
+					'--border-top': `1px solid ${colors.border}`,
+					'--flex-shrink': 0,
+				})}
 			>
 				<Button
 					variant="ghost"

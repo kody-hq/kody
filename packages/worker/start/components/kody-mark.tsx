@@ -1,5 +1,5 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { css } from '@tokenami/css'
+import type { ComponentProps } from 'react'
 import {
 	kodyMarkAspectRatio,
 	kodyMarkOutlinedLeftEyePathD,
@@ -13,7 +13,26 @@ import {
 
 type KodyMarkVariant = 'auto' | 'solid' | 'outlined'
 
-export type KodyMarkProps = {
+const markCss = css.compose({
+	'--display': 'block',
+	'--flex-shrink': 0,
+	'--color': 'currentColor',
+})
+
+const [outlinedClass] = css.compose({
+	'--display': 'inline',
+	'--dark_display': 'none',
+})()
+
+const [solidClass] = css.compose({
+	'--display': 'none',
+	'--dark_display': 'inline',
+})()
+
+export type KodyMarkProps = Pick<
+	ComponentProps<'svg'>,
+	'className' | 'style'
+> & {
 	/** Rendered height in CSS pixels; width follows the natural aspect ratio. */
 	size?: number
 	/**
@@ -23,31 +42,22 @@ export type KodyMarkProps = {
 	variant?: KodyMarkVariant
 	/** Accessible name. Empty string keeps the mark decorative when a nearby label exists. */
 	title?: string
-	className?: string
-	css?: CSSObject
 }
 
 /**
  * Inline Kody mark. Light mode uses the outlined filled-path treatment; dark
  * mode uses the solid fill. Both share the same viewBox and silhouette
  * footprint so theme swaps do not shift layout. Ink follows `currentColor`.
- *
- * Theme switching uses an SVG `<style>` media query (same approach as
- * `favicon.svg`) so `prefers-color-scheme` applies reliably inside SVG.
  */
 export function KodyMark({
 	size = 34,
 	variant = 'auto',
 	title = '',
-	className,
-	css: cssProp,
+	...props
 }: KodyMarkProps) {
+	const [className, style] = markCss(props)
 	const width = Math.round(size * kodyMarkAspectRatio)
 	const labelled = title.trim().length > 0
-	// Every `auto` mark emits the same rules, so shared class names are safe and
-	// keep SSR/client markup identical when a route boundary re-renders.
-	const outlinedClass = 'kody-mark-outlined'
-	const solidClass = 'kody-mark-solid'
 	const showOutlined = variant === 'outlined' || variant === 'auto'
 	const showSolid = variant === 'solid' || variant === 'auto'
 
@@ -58,16 +68,13 @@ export function KodyMark({
 			width={width}
 			height={size}
 			className={className}
-			css={[{ display: 'block', flexShrink: 0, color: 'inherit' }, cssProp]}
+			style={style}
 			role={labelled ? 'img' : undefined}
 			aria-hidden={labelled ? undefined : true}
 			aria-label={labelled ? title : undefined}
 			focusable="false"
 		>
 			{labelled ? <title>{title}</title> : null}
-			{variant === 'auto' ? (
-				<style>{`.${outlinedClass}{display:inline}.${solidClass}{display:none}@media (prefers-color-scheme: dark){.${outlinedClass}{display:none}.${solidClass}{display:inline}}`}</style>
-			) : null}
 			{showOutlined ? (
 				<g className={variant === 'auto' ? outlinedClass : undefined}>
 					<path

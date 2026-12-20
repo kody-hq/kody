@@ -1,3 +1,4 @@
+import { layoutMaxWidths, pageGutter } from '#universal/styles/tokens.ts'
 import { html } from 'remix/html-template'
 import { render } from '#app/render.ts'
 import { DEFAULT_DOCUMENT_TITLE } from '#universal/document-head.ts'
@@ -14,22 +15,6 @@ import {
 	internalErrorPageImageSrc,
 } from '#universal/internal-error-page.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
-import {
-	layoutMaxWidths,
-	pageGutter,
-	renderButtonStylesheet,
-} from '#universal/styles/style-primitives.ts'
-
-const errorPageButtonStyles = renderButtonStylesheet({
-	'.illustrated-error-page a[data-variant="primary"]': {
-		variant: 'primary',
-		size: 'lg',
-	},
-	'.illustrated-error-page a[data-variant="secondary"]': {
-		variant: 'secondary',
-		size: 'lg',
-	},
-})
 
 /**
  * Minimal first-party HTML for uncaught handler failures. The catch that
@@ -91,7 +76,6 @@ export function renderInternalServerErrorPage(retryHref = '/') {
 							gap: 0.7rem;
 							margin-top: 0.6rem;
 						}
-						${html.raw`${errorPageButtonStyles}`}
 					</style>
 				</head>
 				<body>

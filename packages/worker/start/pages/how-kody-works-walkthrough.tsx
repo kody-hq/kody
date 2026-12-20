@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useState } from 'react'
 
 import { CopyCodeBlock } from '../components/copy-code-block.tsx'
@@ -59,34 +59,34 @@ export function HowKodyWorksWalkthrough(props: {
 		hosts,
 		afterActs: (
 			<section
-				css={interactiveGuideActCss}
+				{...css(interactiveGuideActCss)}
 				aria-labelledby="package-files-title"
 			>
-				<p css={interactiveGuideKickerCss}>The package</p>
+				<p {...css(interactiveGuideKickerCss)}>The package</p>
 				<h2
 					id="package-files-title"
 					aria-label={walkthroughPackageTitleLabel(hosts)}
 				>
 					{renderWalkthroughPackageTitle(hosts)}
 				</h2>
-				<p css={interactiveGuideMutedLeadCss}>
+				<p {...css(interactiveGuideMutedLeadCss)}>
 					Same implementation for “ask again” and the morning job. The job calls{' '}
 					<code>emailSend</code> only when the list is not empty.
 				</p>
-				<div css={interactiveGuideToolsCss}>
+				<div {...css(interactiveGuideToolsCss)}>
 					{(
 						Object.entries(howKodyWorksPackageFiles) as Array<
 							[keyof typeof howKodyWorksPackageFiles, string]
 						>
 					).map(([path, code]) => (
-						<details key={path} css={interactiveGuideToolCss}>
+						<details key={path} {...css(interactiveGuideToolCss)}>
 							<summary>
-								<span css={interactiveGuideToolNameCss}>{path}</span>
-								<span css={interactiveGuideToolSummaryCss}>
+								<span {...css(interactiveGuideToolNameCss)}>{path}</span>
+								<span {...css(interactiveGuideToolSummaryCss)}>
 									{packageFileSummary(path)}
 								</span>
 							</summary>
-							<div css={interactiveGuideToolBodyCss}>
+							<div {...css(interactiveGuideToolBodyCss)}>
 								<CopyCodeBlock
 									copy={false}
 									code={code}

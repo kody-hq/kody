@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 
@@ -10,23 +10,27 @@ export function WorkspaceFileStatus({
 	action?: { label: string; href: string } | { label: string; run: () => void }
 }) {
 	const control = {
-		fontSize: 12,
-		minHeight: 28,
-		padding: `${spacing.xs} ${spacing.sm}`,
+		'--font-size': '12px',
+		'--min-height': '28px',
+		'--padding': `${spacing.xs} ${spacing.sm}`,
 	}
 	return (
 		<div
-			css={{
-				display: 'grid',
-				justifyItems: 'center',
-				gap: spacing.md,
-				padding: `${spacing.xl} ${spacing.md}`,
-				textAlign: 'center',
-			}}
+			{...css({
+				'--display': 'grid',
+				'--justify-items': 'center',
+				'--gap': spacing.md,
+				'--padding': `${spacing.xl} ${spacing.md}`,
+				'--text-align': 'center',
+			})}
 		>
 			<p
 				role="status"
-				css={{ margin: 0, color: colors.textMuted, fontSize: 13 }}
+				{...css({
+					'--margin': 0,
+					'--color': colors.textMuted,
+					'--font-size': '13px',
+				})}
 			>
 				{message}
 			</p>
@@ -36,7 +40,7 @@ export function WorkspaceFileStatus({
 						variant="secondary"
 						size="md"
 						reloadDocument
-						css={control}
+						{...css(control)}
 						href={action.href}
 					>
 						{action.label}
@@ -46,7 +50,7 @@ export function WorkspaceFileStatus({
 						type="button"
 						variant="secondary"
 						size="md"
-						css={control}
+						{...css(control)}
 						onClick={action.run}
 					>
 						{action.label}

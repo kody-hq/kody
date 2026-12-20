@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useSyncExternalStore } from 'react'
 import {
 	desktopArchFromClientHints,
@@ -24,7 +24,7 @@ import {
 	sectionTitleCss,
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors, mq, radius, spacing } from '#universal/styles/tokens.ts'
+import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 import { Button } from '../components/button.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import type { DesktopDownloadPageData } from '../server/desktop-download-page.ts'
@@ -58,26 +58,26 @@ export function DesktopDownloadPage({
 			? { platform, arch: resolveDesktopArch({ ...data, platform }, hint.arch) }
 			: null
 	return (
-		<section css={stackedPageCss}>
-			<header css={pageHeaderCss}>
-				<h1 css={pageTitleCss}>Download Kody</h1>
-				<p css={pageDescriptionCss}>
+		<section {...css(stackedPageCss)}>
+			<header {...css(pageHeaderCss)}>
+				<h1 {...css(pageTitleCss)}>Download Kody</h1>
+				<p {...css(pageDescriptionCss)}>
 					The desktop app runs your Kody packages on this computer and keeps
 					itself up to date.
 				</p>
 			</header>
 			{platform ? <Recommendation platform={platform} target={target} /> : null}
 			{platform === 'win' ? <WindowsTrustInstructions /> : null}
-			<section css={{ display: 'grid', gap: spacing.sm }}>
-				<h2 css={sectionTitleCss}>All downloads</h2>
+			<section {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+				<h2 {...css(sectionTitleCss)}>All downloads</h2>
 				<ul
-					css={{
-						margin: 0,
-						padding: 0,
-						listStyle: 'none',
-						display: 'grid',
-						gap: spacing.xs,
-					}}
+					{...css({
+						'--margin': 0,
+						'--padding': 0,
+						'--list-style': 'none',
+						'--display': 'grid',
+						'--gap': spacing.xs,
+					})}
 				>
 					{desktopDownloadTargets.map((item) => (
 						<li key={`${item.platform}-${item.arch}`}>
@@ -87,7 +87,7 @@ export function DesktopDownloadPage({
 						</li>
 					))}
 				</ul>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Every file, checksum, and release note is on the{' '}
 					<TextLink href={desktopReleasesLatestUrl} reloadDocument>
 						latest release
@@ -111,10 +111,10 @@ function Recommendation({
 		arch: target.arch === 'arm64' ? 'x64' : 'arm64',
 	}
 	return (
-		<div css={cardCss} aria-busy={target ? undefined : true}>
-			<h2 css={cardTitleCss}>Kody for {desktopPlatformNames[platform]}</h2>
+		<div {...css(cardCss)} aria-busy={target ? undefined : true}>
+			<h2 {...css(cardTitleCss)}>Kody for {desktopPlatformNames[platform]}</h2>
 			{/* Fixed line boxes keep the card the same size before and after the hint. */}
-			<p css={[descriptionCss, lineCss]}>
+			<p {...css(descriptionCss, lineCss)}>
 				{target ? `${desktopArchName(target)} build` : '\u00a0'}
 			</p>
 			<div>
@@ -135,7 +135,7 @@ function Recommendation({
 					</Button>
 				)}
 			</div>
-			<p css={[descriptionCss, alternativeLineCss]}>
+			<p {...css(descriptionCss, alternativeLineCss)}>
 				{other ? (
 					<>
 						{desktopArchName(other)} {desktopPlatformNames[platform]}?{' '}
@@ -158,20 +158,21 @@ function Recommendation({
 function WindowsTrustInstructions() {
 	return (
 		<section
-			css={[cardCss, { minWidth: 0 }]}
+			{...css(cardCss, { '--min-width': '0' })}
 			data-testid="desktop-download-windows-trust"
 		>
-			<h2 css={cardTitleCss}>Before you install on Windows</h2>
-			<p css={descriptionCss}>
+			<h2 {...css(cardTitleCss)}>Before you install on Windows</h2>
+			<p {...css(descriptionCss)}>
 				Current Windows builds are sideload-signed. Windows requires you to
 				trust the Kody signing certificate once before App Installer enables the
 				Install button.
 			</p>
 			<ol
-				css={[
-					descriptionCss,
-					{ paddingInlineStart: spacing.lg, display: 'grid', gap: spacing.sm },
-				]}
+				{...css(descriptionCss, {
+					'--padding-inline-start': spacing.lg,
+					'--display': 'grid',
+					'--gap': spacing.sm,
+				})}
 			>
 				<li>
 					Download{' '}
@@ -180,18 +181,18 @@ function WindowsTrustInstructions() {
 					</TextLink>{' '}
 					from the official Kody release.
 				</li>
-				<li css={{ minWidth: 0 }}>
+				<li {...css({ '--min-width': '0' })}>
 					Open PowerShell as Administrator, go to your Downloads folder (or
 					where you saved the certificate), and run:
 					<pre
-						css={{
-							margin: `${spacing.xs} 0 0`,
-							padding: spacing.sm,
-							backgroundColor: colors.background,
-							border: `1px solid ${colors.borderSubtle}`,
-							borderRadius: radius.md,
-							overflowX: 'auto',
-						}}
+						{...css({
+							'--margin': `${spacing.xs} 0 0`,
+							'--padding': spacing.sm,
+							'--background-color': colors.background,
+							'--border': `1px solid ${colors.borderSubtle}`,
+							'--border-radius': radius.md,
+							'--overflow-x': 'auto',
+						})}
 					>
 						<code>{desktopWindowsSignerTrustCommand}</code>
 					</pre>
@@ -205,12 +206,12 @@ function WindowsTrustInstructions() {
 	)
 }
 
-const lineCss = { minHeight: '1lh' }
+const lineCss = { '--min-height': '1lh' }
 // The alternative wraps on phones for the longer architecture names, so it
 // always holds two lines there.
 const alternativeLineCss = {
-	minHeight: '1lh',
-	[mq.mobile]: { minHeight: '2lh' },
+	'--min-height': '1lh',
+	'--mobile_min-height': '2lh',
 }
 
 type ArchitectureHint = { arch: DesktopArch | null }

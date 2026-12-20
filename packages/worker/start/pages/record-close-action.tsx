@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { useHotkey } from '@tanstack/react-hotkeys'
 import { useRouter } from '@tanstack/react-router'
 import { appHotkeys } from '../commands/hotkeys.ts'

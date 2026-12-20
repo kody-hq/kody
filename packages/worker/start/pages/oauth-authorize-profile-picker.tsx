@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import type {
 	OAuthAuthorizeConsentOrg,
 	OAuthConsentProfile,
@@ -30,11 +30,15 @@ export function AuthorizeProfileField(props: {
 				.includes(filter),
 	)
 	if (!props.profiles.length)
-		return <p css={descriptionCss}>No active agent profiles are available.</p>
+		return (
+			<p {...css(descriptionCss)}>No active agent profiles are available.</p>
+		)
 	return (
-		<div css={{ display: 'grid', gap: spacing.sm, minWidth: 0 }}>
-			<label css={fieldCss}>
-				<span css={fieldLabelCss}>Find an agent profile</span>
+		<div
+			{...css({ '--display': 'grid', '--gap': spacing.sm, '--min-width': '0' })}
+		>
+			<label {...css(fieldCss)}>
+				<span {...css(fieldLabelCss)}>Find an agent profile</span>
 				<Input
 					type="search"
 					placeholder="Search profiles or workspaces"
@@ -45,18 +49,25 @@ export function AuthorizeProfileField(props: {
 					}}
 				/>
 			</label>
-			<fieldset css={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
-				<legend css={fieldLabelCss}>Connect as</legend>
-				<ul css={consentWorkspaceListCss}>
+			<fieldset
+				{...css({
+					'--border': '0',
+					'--margin': 0,
+					'--padding': 0,
+					'--min-width': '0',
+				})}
+			>
+				<legend {...css(fieldLabelCss)}>Connect as</legend>
+				<ul {...css(consentWorkspaceListCss)}>
 					{filtered.map((profile) => (
 						<li key={profile.id}>
 							<label
-								css={{
-									display: 'flex',
-									alignItems: 'center',
-									flexWrap: 'wrap',
-									gap: spacing.sm,
-								}}
+								{...css({
+									'--display': 'flex',
+									'--align-items': 'center',
+									'--flex-wrap': 'wrap',
+									'--gap': spacing.sm,
+								})}
 							>
 								<Radio
 									name="profile_id"
@@ -67,10 +78,7 @@ export function AuthorizeProfileField(props: {
 								<strong>{profile.name}</strong>
 								{profile.orgSlug ? <Badge>@{profile.orgSlug}</Badge> : null}
 								<span
-									css={{
-										...descriptionCss,
-										'@media (max-width: 30rem)': { display: 'none' },
-									}}
+									{...css(descriptionCss, { '--max-30rem_display': 'none' })}
 								>
 									{profile.grantCount}{' '}
 									{profile.grantCount === 1 ? 'grant' : 'grants'}
@@ -84,7 +92,7 @@ export function AuthorizeProfileField(props: {
 				</ul>
 			</fieldset>
 			{filtered.length === 0 ? (
-				<p css={descriptionCss}>No matching profiles.</p>
+				<p {...css(descriptionCss)}>No matching profiles.</p>
 			) : null}
 		</div>
 	)

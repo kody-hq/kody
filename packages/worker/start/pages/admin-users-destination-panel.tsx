@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
@@ -6,7 +6,7 @@ import { useState, useRef, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { adminDestinationMutationOptions } from '../admin-user-controls-query.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
-import { mq, spacing } from '#universal/styles/tokens.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 import {
 	AccountManagementMessage,
 	AccountManagementPanel,
@@ -74,13 +74,13 @@ export function AdminUserDestinationPanel({
 				noValidate
 				aria-label="Mark email destination verified"
 				onSubmit={onSubmit}
-				css={{
-					display: 'grid',
-					gap: spacing.md,
-					gridTemplateColumns: 'minmax(0, 1fr) auto',
-					alignItems: 'end',
-					[mq.mobile]: { gridTemplateColumns: '1fr' },
-				}}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.md,
+					'--grid-template-columns': 'minmax(0, 1fr) auto',
+					'--align-items': 'end',
+					'--mobile_grid-template-columns': '1fr',
+				})}
 			>
 				<Field label="Destination email">
 					<Input

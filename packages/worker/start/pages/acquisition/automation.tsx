@@ -1,11 +1,12 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
+import * as styles from './automation-styles.ts'
 import { Button } from '../../components/button.tsx'
 import { useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
 import { automation } from '#universal/acquisition/automation.ts'
 import { acquisitionPageMeta } from '#universal/acquisition/metadata.ts'
-import { colors, typography, spacing } from '#universal/styles/tokens.ts'
+
 const examples = [
 	{
 		name: 'Release digest',
@@ -111,16 +112,25 @@ const groups = [
 		keys: ['n8nAlternatives', 'composioAlternatives'] as const,
 	},
 ]
+
 export function AutomationPage() {
 	const [selected, setSelected] = useState(0)
 	const example = examples[selected]!
 	return (
-		<article css={pageCss}>
-			<header className="hero">
-				<h1>{automation.title}</h1>
-				<div className="intro">
-					<p>Build it with an agent. Keep the parts that work.</p>
-					<p>
+		<article className={styles.page}>
+			<header className={styles.hero}>
+				<h1 className={styles.title}>{automation.title}</h1>
+				<div>
+					<p className={styles.introLead}>
+						Build it with an agent. Keep the parts that work.
+					</p>
+					<p
+						{...css({
+							'--margin': 0,
+							'--color': 'var(--color_text-muted)',
+							'--margin-bottom': 'var(--space_lg)',
+						})}
+					>
 						Kody gives your agents a home for saved code, connected accounts,
 						memory, and background work. Decide where each workflow needs
 						judgment and where it just needs to run.
@@ -130,12 +140,21 @@ export function AutomationPage() {
 					</Button>
 				</div>
 			</header>
-			<section className="anatomy" aria-label="Interactive workflow examples">
-				<div className="example-bar">
+			<section
+				className={styles.anatomy}
+				aria-label="Interactive workflow examples"
+			>
+				<div className={styles.exampleBar}>
 					<strong>Example workflow</strong>
-					<span>Illustration only, nothing runs here.</span>
+					<span className={styles.workflowLabel}>
+						Illustration only, nothing runs here.
+					</span>
 				</div>
-				<div className="choices" role="group" aria-label="Choose a workflow">
+				<div
+					className={styles.choices}
+					role="group"
+					aria-label="Choose a workflow"
+				>
 					{examples.map((item, index) => (
 						<Button
 							size="sm"
@@ -151,50 +170,77 @@ export function AutomationPage() {
 						</Button>
 					))}
 				</div>
-				<div className="workbench" aria-live="polite">
-					<div className="request">
-						<h2>{example.request}</h2>
-						<dl>
-							<dt>Input</dt>
-							<dd>{example.input}</dd>
-							<dt>Saved progress</dt>
-							<dd>{example.state}</dd>
+				<div
+					{...css({
+						'--padding': 'var(--space_xl) var(--space_lg) 0',
+						'--max-760_padding': 'var(--space_lg) var(--space_md) 0',
+					})}
+					aria-live="polite"
+				>
+					<div className={styles.request}>
+						<h2 className={styles.requestHeading}>{example.request}</h2>
+						<dl className={styles.inputs}>
+							<dt className={styles.workflowLabel}>Input</dt>
+							<dd className={styles.inputValue}>{example.input}</dd>
+							<dt className={styles.workflowLabel}>Saved progress</dt>
+							<dd className={styles.inputValue}>{example.state}</dd>
 						</dl>
 					</div>
-					<ol className="pipeline">
+					<ol className={styles.pipeline}>
 						{example.steps.map((step, index) => (
-							<li key={step.title} data-kind={step.kind}>
-								<div className="step-top">
-									<span className="sequence" aria-hidden="true">
+							<li
+								className={styles.step}
+								key={step.title}
+								data-kind={step.kind}
+							>
+								<div className={styles.stepTop}>
+									<span className={styles.sequence} aria-hidden="true">
 										0{index + 1}
 									</span>
-									<span className="kind">{step.kind}</span>
+									<span className={styles.kind}>{step.kind}</span>
 								</div>
-								<h3>{step.title}</h3>
-								<p>{step.detail}</p>
+								<h3 className={styles.subheading}>{step.title}</h3>
+								<p className={styles.stepDetail}>{step.detail}</p>
 							</li>
 						))}
 					</ol>
-					<div className="result">
-						<span>Output</span>
+					<div className={styles.result}>
+						<span
+							{...css({
+								'--font-size': '0.8rem',
+								'--color': '#d0ddca',
+								'--dark_color': 'var(--color_text)',
+							})}
+						>
+							Output
+						</span>
 						<strong>{example.output}</strong>
-						<p>{example.review}</p>
+						<p
+							{...css({
+								'--margin': 0,
+								'--font-size': '0.8rem',
+								'--color': '#d0ddca',
+								'--dark_color': 'var(--color_text)',
+							})}
+						>
+							{example.review}
+						</p>
 					</div>
 				</div>
 			</section>
-			<section className="boundary">
-				<h2>
+			<section className={styles.boundary}>
+				<h2 className={styles.sectionHeading}>
 					Spend reasoning
 					<br />
 					where it matters.
 				</h2>
 				<div>
-					<p>
+					<p className={styles.boundaryCopy}>
 						You don’t need a model to fetch releases and format links. Figuring
 						out which changes affect your project is a better use for it. Keep
 						those steps separate so you can check the code and the AI’s answer.
 					</p>
-					<p>
+					<p className={styles.boundaryCopy}>
 						A saved package can run from a job or webhook without a chat
 						session. If your code calls a model, you’ll need to account for that
 						usage and cost, too.
@@ -204,17 +250,23 @@ export function AutomationPage() {
 					</SiteLink>
 				</div>
 			</section>
-			<nav className="directory" aria-label="Workflow guides">
-				<h2>Find your starting point.</h2>
+			<nav
+				{...css({
+					'--border-top': '1px solid var(--color_border)',
+					'--padding-block': 'var(--space_2xl)',
+				})}
+				aria-label="Workflow guides"
+			>
+				<h2 className={styles.directoryHeading}>Find your starting point.</h2>
 				{groups.map((group) => (
-					<div className="directory-group" key={group.title}>
-						<h3>{group.title}</h3>
-						<ul>
+					<div className={styles.directoryGroup} key={group.title}>
+						<h3 className={styles.groupHeading}>{group.title}</h3>
+						<ul className={styles.guideList}>
 							{group.keys.map((key) => {
 								const page = acquisitionPageMeta[key]
 								return (
-									<li key={key}>
-										<SiteLink href={page.path}>
+									<li className={styles.guideItem} key={key}>
+										<SiteLink className={styles.guideLink} href={page.path}>
 											<span>{page.title}</span>
 											<span aria-hidden="true">↗</span>
 										</SiteLink>
@@ -225,14 +277,20 @@ export function AutomationPage() {
 					</div>
 				))}
 			</nav>
-			<section className="start" id="try-it">
+			<section className={styles.start} id="try-it">
 				<div>
-					<h2>
+					<h2 className={styles.sectionHeading}>
 						One useful output.
 						<br />
 						Then build from there.
 					</h2>
-					<p>
+					<p
+						{...css({
+							'--margin': 0,
+							'--margin-block': 'var(--space_lg)',
+							'--color': 'var(--color_text-muted)',
+						})}
+					>
 						Connect the required accounts, try a manual preview, and test
 						failures and repeated runs before adding a schedule.
 					</p>
@@ -240,9 +298,18 @@ export function AutomationPage() {
 						Get started with Kody ↗
 					</Button>
 				</div>
-				<div className="prompt">
-					<h3>Copy this prompt to your agent</h3>
-					<blockquote>{automation.prompt}</blockquote>
+				<div
+					{...css({
+						'--padding-left': 'var(--space_lg)',
+						'--border-left': '3px solid var(--color_primary)',
+					})}
+				>
+					<h3 className={styles.subheading}>Copy this prompt to your agent</h3>
+					<blockquote
+						{...css({ '--margin': 'var(--space_md) 0 var(--space_lg)' })}
+					>
+						{automation.prompt}
+					</blockquote>
 					<CopyTextButton
 						value={automation.prompt}
 						idleLabel="Copy prompt"
@@ -250,7 +317,7 @@ export function AutomationPage() {
 					/>
 				</div>
 			</section>
-			<div className="reading">
+			<div className={styles.reading}>
 				{automation.sources.map((source) => (
 					<SiteLink key={source.href} href={source.href}>
 						{source.label}
@@ -259,215 +326,4 @@ export function AutomationPage() {
 			</div>
 		</article>
 	)
-}
-const pageCss = {
-	maxWidth: '1240px',
-	marginInline: 'auto',
-	padding: `calc(${spacing['2xl']} + ${spacing.md}) ${spacing['2xl']} calc(${spacing['2xl']} + ${spacing.xl})`,
-	color: colors.text,
-	fontFamily: typography.fontFamilyBody,
-	lineHeight: 1.65,
-	'& *': { boxSizing: 'border-box' as const },
-	'& h1, & h2, & h3, & p': { margin: 0 },
-	'& h1, & h2, & h3': {
-		fontFamily: typography.fontFamilyDisplay,
-		fontWeight: 500,
-	},
-	'& h1': { fontSize: '4.4rem', lineHeight: 1.04, maxWidth: '12ch' },
-	'& h2': { fontSize: '2.7rem', lineHeight: 1.15 },
-	'& h3': { fontSize: '1.35rem', lineHeight: 1.3 },
-	'& a:focus-visible, & button:focus-visible': {
-		outline: `3px solid ${colors.primary}`,
-		outlineOffset: '5px',
-	},
-	'& .hero': {
-		display: 'grid',
-		gridTemplateColumns: '1.15fr 1fr',
-		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
-		alignItems: 'end',
-		paddingBottom: `calc(${spacing['2xl']} + ${spacing.sm})`,
-	},
-	'& .intro p:first-child': {
-		fontFamily: typography.fontFamilyDisplay,
-		fontSize: '1.7rem',
-		lineHeight: 1.3,
-		marginBottom: spacing.md,
-	},
-	'& .intro p + p': { color: colors.textMuted, marginBottom: spacing.lg },
-	'& .anatomy': {
-		background: 'light-dark(#edf0e8, var(--color-surface))',
-		color: 'light-dark(#263d33, var(--color-text))',
-		border: '1px solid light-dark(#cbd5c6, var(--color-border))',
-	},
-	'& .example-bar': {
-		display: 'flex',
-		flexWrap: 'wrap' as const,
-		justifyContent: 'space-between',
-		gap: `${spacing.sm} ${spacing.xl}`,
-		padding: `${spacing.md} ${spacing.lg}`,
-		borderBottom: '1px solid light-dark(#cbd5c6, var(--color-border))',
-		fontSize: '0.8rem',
-	},
-	'& .example-bar span': {
-		color: 'light-dark(#526657, var(--color-text-muted))',
-	},
-	'& .choices': {
-		display: 'flex',
-		flexWrap: 'wrap' as const,
-		gap: spacing.sm,
-		padding: `${spacing.lg} ${spacing.lg} 0`,
-	},
-	'& .workbench': { padding: `${spacing.xl} ${spacing.lg} 0` },
-	'& .request': {
-		display: 'grid',
-		gridTemplateColumns: '1.1fr 1fr',
-		gap: spacing['2xl'],
-		paddingBottom: spacing.xl,
-		alignItems: 'start',
-	},
-	'& .request h2': { fontSize: '2.1rem', maxWidth: '20ch' },
-	'& dl': {
-		display: 'grid',
-		gridTemplateColumns: '6rem 1fr',
-		gap: `${spacing.sm} ${spacing.md}`,
-		margin: 0,
-		fontSize: '0.85rem',
-	},
-	'& dt': { color: 'light-dark(#526657, var(--color-text-muted))' },
-	'& dd': { margin: 0 },
-	'& .pipeline': {
-		listStyle: 'none',
-		margin: 0,
-		padding: 0,
-		display: 'grid',
-		gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-		gap: spacing.md,
-	},
-	'& .pipeline li': {
-		borderTop: '3px solid light-dark(#315947, var(--color-border))',
-		padding: `${spacing.md} 0 ${spacing.lg}`,
-	},
-	'& .pipeline li[data-kind="Judgment"]': {
-		borderTopColor: 'light-dark(#a15e2e, var(--color-border))',
-	},
-	'& .step-top': {
-		display: 'flex',
-		justifyContent: 'space-between',
-		alignItems: 'center',
-		marginBottom: spacing.md,
-	},
-	'& .sequence': {
-		fontFamily: typography.fontFamilyMono,
-		color: 'light-dark(#526657, var(--color-text-muted))',
-		fontSize: '0.8rem',
-	},
-	'& .kind': {
-		fontSize: '0.75rem',
-		padding: `${spacing.xs} ${spacing.sm}`,
-		background: 'light-dark(#d8e3d4, var(--color-background))',
-	},
-	'& [data-kind="Judgment"] .kind': {
-		background: 'light-dark(#f1dec4, var(--color-background))',
-		color: 'light-dark(#74401d, var(--color-text-muted))',
-	},
-	'& .pipeline p': {
-		fontSize: '0.85rem',
-		marginTop: spacing.sm,
-		color: 'light-dark(#526657, var(--color-text-muted))',
-	},
-	'& .result': {
-		marginInline: `calc(-1 * ${spacing.lg})`,
-		background: 'light-dark(#263d33, var(--color-surface))',
-		color: 'light-dark(#f6f8ed, var(--color-text))',
-		padding: `${spacing.lg} ${spacing.lg}`,
-		display: 'grid',
-		gridTemplateColumns: '4rem 1fr 1fr',
-		gap: spacing.md,
-		alignItems: 'start',
-	},
-	'& .result span, & .result p': {
-		fontSize: '0.8rem',
-		color: 'light-dark(#d0ddca, var(--color-text))',
-	},
-	'& .boundary': {
-		display: 'grid',
-		gridTemplateColumns: '1fr 1fr',
-		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
-		paddingBlock: `calc(${spacing['2xl']} + ${spacing.xl})`,
-	},
-	'& .boundary p': { color: colors.textMuted, marginBottom: spacing.md },
-	'& .directory': {
-		borderTop: `1px solid ${colors.border}`,
-		paddingBlock: spacing['2xl'],
-	},
-	'& .directory > h2': { marginBottom: spacing['2xl'] },
-	'& .directory-group': {
-		display: 'grid',
-		gridTemplateColumns: '1fr 2fr',
-		gap: spacing['2xl'],
-		paddingBlock: spacing.lg,
-		borderTop: `1px solid ${colors.border}`,
-	},
-	'& .directory-group h3': { maxWidth: '15ch' },
-	'& .directory ul': { padding: 0, margin: 0, listStyle: 'none' },
-	'& .directory li + li': { borderTop: `1px solid ${colors.border}` },
-	'& .directory a': {
-		display: 'flex',
-		gap: spacing.md,
-		justifyContent: 'space-between',
-		padding: `${spacing.md} 0`,
-		textDecoration: 'none',
-	},
-	'& .directory a:hover': { color: colors.primaryText },
-	'& .start': {
-		display: 'grid',
-		gridTemplateColumns: '1fr 1fr',
-		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
-		paddingTop: spacing['2xl'],
-		borderTop: `1px solid ${colors.border}`,
-		scrollMarginTop: '6rem',
-	},
-	'& .start p': {
-		marginBlock: `${spacing.lg} ${spacing.lg}`,
-		color: colors.textMuted,
-	},
-	'& .prompt': {
-		paddingLeft: spacing.lg,
-		borderLeft: `3px solid ${colors.primary}`,
-	},
-	'& blockquote': { margin: `${spacing.md} 0 ${spacing.lg}` },
-	'& .reading': {
-		display: 'flex',
-		flexWrap: 'wrap' as const,
-		gap: `${spacing.md} ${spacing.xl}`,
-		marginTop: spacing['2xl'],
-		fontSize: '0.85rem',
-	},
-	'@media (max-width: 760px)': {
-		padding: `${spacing.xl} ${spacing.lg} ${spacing['2xl']}`,
-		'& h1': { fontSize: '2.9rem', maxWidth: '14ch' },
-		'& h2': { fontSize: '2.15rem' },
-		'& .hero, & .request, & .boundary, & .start': {
-			gridTemplateColumns: '1fr',
-			gap: spacing.lg,
-		},
-		'& .hero': { paddingBottom: spacing.xl },
-		'& .intro p:first-child': { fontSize: '1.4rem' },
-		'& .choices': { padding: `${spacing.md} ${spacing.md} 0`, gap: spacing.sm },
-		'& .workbench': { padding: `${spacing.lg} ${spacing.md} 0` },
-		'& .request h2': { fontSize: '1.8rem' },
-		'& .pipeline': { gridTemplateColumns: '1fr', gap: 0 },
-		'& .pipeline li': { paddingBottom: spacing.lg },
-		'& .step-top': { marginBottom: spacing.sm },
-		'& .result': {
-			marginInline: `calc(-1 * ${spacing.md})`,
-			padding: `${spacing.lg} ${spacing.md}`,
-			gridTemplateColumns: '1fr',
-			gap: spacing.sm,
-		},
-		'& .boundary': { paddingBlock: spacing['2xl'] },
-		'& .directory-group': { gridTemplateColumns: '1fr', gap: spacing.sm },
-		'& .directory-group h3': { maxWidth: 'none' },
-		'& .directory a': { fontSize: '0.9rem' },
-	},
 }

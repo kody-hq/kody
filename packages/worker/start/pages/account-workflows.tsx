@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -347,17 +347,17 @@ export function AccountWorkflowsPage({
 					}),
 					source: sourceLabel(item),
 					status: (
-						<span css={{ color: statusColor(item.status) }}>
+						<span {...css({ '--color': statusColor(item.status) })}>
 							{statusLabel(item.status)}
 						</span>
 					),
 					runAt: (
-						<span css={recordStampCss}>
+						<span {...css(recordStampCss)}>
 							<TimestampValue value={item.runAt} />
 						</span>
 					),
 					updated: (
-						<span css={recordStampCss}>
+						<span {...css(recordStampCss)}>
 							<TimestampValue value={item.updatedAt} />
 						</span>
 					),
@@ -445,14 +445,14 @@ export function AccountWorkflowsPage({
 				rows={rows}
 				record={
 					detail ? (
-						<section css={recordBodyCss}>
-							<div css={{ display: 'grid', gap: spacing.xs }}>
-								<h2 css={cardTitleCss}>{detail.workflowName}</h2>
+						<section {...css(recordBodyCss)}>
+							<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+								<h2 {...css(cardTitleCss)}>{detail.workflowName}</h2>
 								{renderInlineWorkflowNameSubtitle({
 									displayedName: detail.workflowName,
 									idempotencyKey: detail.idempotencyKey,
 								})}
-								<p css={descriptionCss}>
+								<p {...css(descriptionCss)}>
 									{detail.sourceType === 'package'
 										? 'Package workflow run. Cancel stops the underlying Cloudflare Workflow instance when it has not finished yet.'
 										: 'Inline workflow run. Cancel stops the underlying Cloudflare Workflow instance when it has not finished yet.'}
@@ -464,7 +464,7 @@ export function AccountWorkflowsPage({
 									{
 										label: 'Status',
 										value: (
-											<span css={{ color: statusColor(detail.status) }}>
+											<span {...css({ '--color': statusColor(detail.status) })}>
 												{statusLabel(detail.status)}
 											</span>
 										),
@@ -541,11 +541,11 @@ export function AccountWorkflowsPage({
 
 							{canCancel ? (
 								<div
-									css={{
-										display: 'flex',
-										gap: spacing.sm,
-										flexWrap: 'wrap',
-									}}
+									{...css({
+										'--display': 'flex',
+										'--gap': spacing.sm,
+										'--flex-wrap': 'wrap',
+									})}
 								>
 									<Button
 										type="button"
@@ -585,18 +585,18 @@ export function AccountWorkflowsPage({
 							) : null}
 						</section>
 					) : showWorkflowNotFound ? (
-						<div css={{ ...recordBodyCss, gap: spacing.sm }}>
+						<div {...css(recordBodyCss, { '--gap': spacing.sm })}>
 							<h2
-								css={{
-									margin: 0,
-									fontSize: typography.fontSize.lg,
-									fontWeight: typography.fontWeight.semibold,
-									color: colors.text,
-								}}
+								{...css({
+									'--margin': 0,
+									'--font-size': typography.fontSize.lg,
+									'--font-weight': typography.fontWeight.semibold,
+									'--color': colors.text,
+								})}
 							>
 								Workflow not found
 							</h2>
-							<p css={{ margin: 0, color: colors.textMuted }}>
+							<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 								This workflow run does not exist for this account or is
 								unavailable.
 							</p>

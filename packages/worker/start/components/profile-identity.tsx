@@ -1,8 +1,7 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { pageDescriptionCss } from '#universal/styles/style-primitives.ts'
 import { Badge } from '../components/badge.tsx'
 import { Button } from './button.tsx'
-import type { CSSObject } from '@emotion/react'
 
 import { workspaceLandingItem } from '#client/routes/account-rail.ts'
 import { buildAuthLink } from '#client/auth-links.ts'
@@ -27,8 +26,8 @@ export function renderProfileIdentity(
 	const isOrg = shell.ownerKind === 'org'
 	const orgHomeHref = isOrg ? options?.orgHomeHref : null
 	return (
-		<header css={identityCss} data-testid="profile-identity">
-			<div css={avatarWrapCss}>
+		<header className={identityClass} data-testid="profile-identity">
+			<div className={avatarWrapClass}>
 				<UserAvatar
 					displayName={shell.displayName}
 					avatarUrl={shell.avatarUrl}
@@ -37,9 +36,9 @@ export function renderProfileIdentity(
 					testId="profile-avatar"
 				/>
 			</div>
-			<div css={identityCopyCss}>
-				<div css={nameRowCss}>
-					<h1 css={displayNameCss} data-testid="profile-display-name">
+			<div className={identityCopyClass}>
+				<div className={nameRowClass}>
+					<h1 className={displayNameClass} data-testid="profile-display-name">
 						{shell.displayName}
 					</h1>
 					{shell.isSelf && shell.visibility === 'private' ? (
@@ -53,21 +52,24 @@ export function renderProfileIdentity(
 						</Badge>
 					) : null}
 				</div>
-				<p css={usernameCss} data-testid="profile-username">
+				<p {...usernameProps} data-testid="profile-username">
 					@{shell.username}
 				</p>
 				{shell.bio ? (
-					<p css={bioCss} data-testid="profile-bio">
+					<p className={bioClass} data-testid="profile-bio">
 						{shell.bio}
 					</p>
 				) : null}
-				<p css={joinedCss} data-testid="profile-joined">
+				<p className={joinedClass} data-testid="profile-joined">
 					{isOrg ? 'Created' : 'Joined'}{' '}
 					{formatCommunityPublishedDate(shell.joinedAt)}
 				</p>
 				{orgHomeHref ? (
-					<div css={actionsCss} data-testid="profile-org-member-actions">
-						<p css={guestCtaCopyCss}>
+					<div
+						className={actionsClass}
+						data-testid="profile-org-member-actions"
+					>
+						<p className={guestCtaCopyClass}>
 							You're a member. Everyone sees this public page.
 						</p>
 						<Button
@@ -86,7 +88,7 @@ export function renderProfileIdentity(
 					</div>
 				) : null}
 				{shell.isSelf ? (
-					<div css={actionsCss} data-testid="profile-actions">
+					<div className={actionsClass} data-testid="profile-actions">
 						<Button
 							href={workspaceLandingItem(workspaceSlug).href}
 							data-testid="profile-workspace"
@@ -117,8 +119,8 @@ export function renderOrgIdentity(input: {
 	publicPageHref?: string | null
 }) {
 	return (
-		<header css={identityCss} data-testid="org-identity">
-			<div css={avatarWrapCss}>
+		<header className={identityClass} data-testid="org-identity">
+			<div className={avatarWrapClass}>
 				<UserAvatar
 					displayName={input.avatarName}
 					avatarUrl={input.avatarUrl ?? null}
@@ -126,16 +128,16 @@ export function renderOrgIdentity(input: {
 					variant="well"
 				/>
 			</div>
-			<div css={identityCopyCss}>
-				<div css={nameRowCss}>
-					<h1 css={displayNameCss}>{input.name}</h1>
+			<div className={identityCopyClass}>
+				<div className={nameRowClass}>
+					<h1 className={displayNameClass}>{input.name}</h1>
 					<Badge tone="accent" data-testid="org-role">
 						{input.role}
 					</Badge>
 				</div>
-				<p css={usernameCss}>{input.handle}</p>
+				<p {...usernameProps}>{input.handle}</p>
 				{input.publicPageHref ? (
-					<div css={actionsCss}>
+					<div className={actionsClass}>
 						<Button
 							href={input.publicPageHref}
 							data-testid="org-public-page"
@@ -152,9 +154,11 @@ export function renderOrgIdentity(input: {
 
 function renderProfileLoggedOutCtas(returnTo: string) {
 	return (
-		<div css={guestCtaCss} data-testid="profile-guest-cta">
-			<p css={guestCtaCopyCss}>Log in or sign up to fork these packages.</p>
-			<p css={guestCtaActionsCss}>
+		<div {...css(guestCtaCss)} data-testid="profile-guest-cta">
+			<p className={guestCtaCopyClass}>
+				Log in or sign up to fork these packages.
+			</p>
+			<p className={guestCtaActionsClass}>
 				<Button
 					href={buildAuthLink(routes.login.href(), returnTo)}
 					variant="secondary"
@@ -174,88 +178,85 @@ function renderProfileLoggedOutCtas(returnTo: string) {
 	)
 }
 
-const identityCss = {
-	display: 'grid',
-	gap: spacing.md,
-	minWidth: 0,
-} satisfies CSSObject
+const [identityClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_md)',
+	'--min-width': '0',
+})()
 
-const avatarWrapCss = {
-	lineHeight: 0,
-	width: 'fit-content',
-} satisfies CSSObject
+const [avatarWrapClass] = css.compose({
+	'--line-height': 0,
+	'--width': 'fit-content',
+})()
 
-const identityCopyCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	minWidth: 0,
-} satisfies CSSObject
+const [identityCopyClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--min-width': '0',
+})()
 
-const nameRowCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	flexWrap: 'wrap' as const,
-} satisfies CSSObject
+const [nameRowClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--flex-wrap': 'wrap',
+})()
 
-const displayNameCss = {
-	margin: 0,
-	fontFamily: typography.fontFamilyDisplay,
-	fontSize: 'clamp(1.65rem, 3vw, 2.15rem)',
-	fontWeight: 740,
-	letterSpacing: '-0.022em',
-	lineHeight: 1.12,
-	color: colors.text,
-	overflowWrap: 'anywhere' as const,
-} satisfies CSSObject
+const [displayNameClass] = css.compose({
+	'--margin': 0,
+	'--font-family': 'var(--font_display)',
+	'--font-size': 'clamp(1.65rem, 3vw, 2.15rem)',
+	'--font-weight': 740,
+	'--letter-spacing': '-0.022em',
+	'--line-height': 1.12,
+	'--color': 'var(--color_text)',
+	'--overflow-wrap': 'anywhere',
+})()
 
-const usernameCss = {
-	...pageDescriptionCss,
-	fontSize: typography.fontSize.lg,
-	color: colors.textMuted,
-} satisfies CSSObject
+const usernameProps = css(pageDescriptionCss, {
+	'--font-size': typography.fontSize.lg,
+	'--color': colors.textMuted,
+})
 
-const bioCss = {
-	margin: 0,
-	color: colors.text,
-	maxWidth: '42ch',
-	textWrap: 'pretty' as const,
-	overflowWrap: 'anywhere' as const,
-} satisfies CSSObject
+const [bioClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text)',
+	'--max-width': '42ch',
+	'--text-wrap': 'pretty',
+	'--overflow-wrap': 'anywhere',
+})()
 
-const joinedCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-} satisfies CSSObject
+const [joinedClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
 
-const actionsCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	gap: spacing.sm,
-} satisfies CSSObject
+const [actionsClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+})()
 
 const guestCtaCss = {
-	display: 'grid',
-	gap: spacing.sm,
-} satisfies CSSObject
+	'--display': 'grid',
+	'--gap': spacing.sm,
+} satisfies TokenamiProperties
 
-const guestCtaCopyCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	maxWidth: '36ch',
-} satisfies CSSObject
+const [guestCtaCopyClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+	'--max-width': '36ch',
+})()
 
-const guestCtaActionsCss = {
-	margin: 0,
-	display: 'flex',
-	alignItems: 'center',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-	'& a': {
-		textDecoration: 'none',
-		width: 'fit-content',
-	},
-} satisfies CSSObject
+const [guestCtaActionsClass] = css.compose({
+	'--margin': 0,
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_sm)',
+	'--{&_a}_text-decoration': 'none',
+	'--{&_a}_width': 'fit-content',
+})()

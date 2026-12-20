@@ -1,6 +1,5 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { css, type TokenamiProperties } from '@tokenami/css'
+import { spacing } from '#universal/styles/tokens.ts'
 import { Checkbox } from '../components/choice-controls.tsx'
 
 export function AccountConnectedAppDisconnectOptions(props: {
@@ -10,9 +9,9 @@ export function AccountConnectedAppDisconnectOptions(props: {
 }) {
 	if (props.credentials.length === 0) return null
 	return (
-		<div css={disconnectOptionsCss}>
+		<div {...css(disconnectOptionsCss)}>
 			{props.credentials.map((credential) => (
-				<label key={credential.id} css={disconnectOptionCss}>
+				<label key={credential.id} className={disconnectOptionClass}>
 					<Checkbox
 						checked={props.selectedIds.has(credential.id)}
 						onChange={(event) => {
@@ -29,17 +28,17 @@ export function AccountConnectedAppDisconnectOptions(props: {
 	)
 }
 
-const disconnectOptionsCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
+const disconnectOptionsCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.xs,
 }
 
-const disconnectOptionCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	color: colors.text,
-	fontSize: typography.fontSize.sm,
-	whiteSpace: 'nowrap',
-	'& input': { accentColor: colors.primary },
-}
+const [disconnectOptionClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_xs)',
+	'--color': 'var(--color_text)',
+	'--font-size': 'var(--size_sm)',
+	'--white-space': 'nowrap',
+	'--{&_input}_accent-color': 'var(--color_primary)',
+})()

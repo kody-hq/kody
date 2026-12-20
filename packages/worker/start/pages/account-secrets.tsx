@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { connectSecretsInput } from '../connect-input.ts'
 import type { ListDetailSelection } from '#client/list-detail-route.ts'
@@ -13,7 +13,7 @@ import {
 } from '#start/server/account-mutations'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import { relocateAccountHref } from '#universal/org-pages.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { buildAccountSecretPath } from '@kody-internal/shared/account-secret-route.ts'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
@@ -68,10 +68,10 @@ const clampedCellCss = recordCellClamp(26)
  * row. On a narrow container it takes a row of its own: sharing one with the
  * select squeezed both below their labels ("All sco…").
  */
-const packageFilterSlotCss: CSSObject = {
-	flex: '0 1 15rem',
-	minWidth: '9rem',
-	'@container (max-width: 620px)': { flex: '1 1 100%' },
+const packageFilterSlotCss: TokenamiProperties = {
+	'--flex': '0 1 15rem',
+	'--min-width': '9rem',
+	'--container-620_flex': '1 1 100%',
 }
 
 export function AccountSecretsPage({
@@ -530,7 +530,7 @@ export function AccountSecretsPage({
 							<option value="package">Package</option>
 						</RecordTableSelect>
 						{packageOptions.length > 0 ? (
-							<span css={packageFilterSlotCss}>
+							<span {...css(packageFilterSlotCss)}>
 								<Combobox
 									key={`secret-package-filter:${filters.packageId}`}
 									id="secret-package-filter"
@@ -577,20 +577,20 @@ export function AccountSecretsPage({
 							),
 					cells: {
 						name: (
-							<span css={clampedCellCss}>
+							<span {...css(clampedCellCss)}>
 								{secret.name}
 								{secret.disconnected ? ' (disconnected)' : ''}
 							</span>
 						),
 						scope: getScopeLabel(secret.scope),
 						package: (
-							<span css={clampedCellCss}>{secret.packageTitle || '—'}</span>
+							<span {...css(clampedCellCss)}>{secret.packageTitle || '—'}</span>
 						),
 						description: (
-							<span css={clampedCellCss}>{secret.description || '—'}</span>
+							<span {...css(clampedCellCss)}>{secret.description || '—'}</span>
 						),
 						ttl: (
-							<span css={recordStampCss}>
+							<span {...css(recordStampCss)}>
 								{secret.disconnected
 									? 'Disconnected'
 									: formatRelativeTtl(secret.ttlMs)}

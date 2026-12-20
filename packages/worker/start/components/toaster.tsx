@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from './button.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { useSyncExternalStore } from 'react'
 import {
 	listToasts,
@@ -13,13 +13,7 @@ import {
 	getAccentEdgeCss,
 	type AccentEdgeTone,
 } from '#universal/styles/style-primitives.ts'
-import {
-	colors,
-	radius,
-	shadows,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+import { colors, radius, shadows, spacing } from '#universal/styles/tokens.ts'
 
 const emptyToasts: Array<ToastRecord> = []
 function serverSnapshot() {
@@ -35,9 +29,13 @@ export function Toaster() {
 	if (toasts.length === 0) return null
 
 	return (
-		<ol data-testid="toaster" aria-label="Notifications" css={toasterListCss}>
+		<ol
+			data-testid="toaster"
+			aria-label="Notifications"
+			className={toasterListClass}
+		>
 			{toasts.map((item) => (
-				<li key={item.id} css={toastItemCss}>
+				<li key={item.id} {...css(toastItemCss)}>
 					<ToastCard item={item} />
 				</li>
 			))}
@@ -56,12 +54,12 @@ function ToastCard({ item }: { item: ToastRecord }) {
 			aria-atomic="true"
 			data-testid="toast"
 			data-toast-tone={item.tone}
-			css={toastCardCss(item.tone)}
+			{...css(toastCardCss(item.tone))}
 		>
-			<div css={toastCopyCss}>
-				<p css={toastMessageCss}>{item.message}</p>
+			<div className={toastCopyClass}>
+				<p className={toastMessageClass}>{item.message}</p>
 				{item.description ? (
-					<p css={toastDescriptionCss}>{item.description}</p>
+					<p className={toastDescriptionClass}>{item.description}</p>
 				) : null}
 			</div>
 			{item.action ? (
@@ -80,7 +78,7 @@ function ToastCard({ item }: { item: ToastRecord }) {
 					aria-label="Dismiss notification"
 					data-testid="toast-dismiss"
 					variant="secondary"
-					css={toastDismissButtonCss}
+					{...css(toastDismissButtonCss)}
 					onClick={() => toast.dismiss(item.id)}
 				>
 					×
@@ -105,63 +103,63 @@ function toastAccentTone(tone: ToastTone): AccentEdgeTone {
 	}
 }
 
-const toasterListCss: CSSObject = {
-	position: 'fixed' as const,
-	left: '50%',
-	bottom: `max(${spacing.xl}, env(safe-area-inset-bottom))`,
-	transform: 'translateX(-50%)',
-	zIndex: 1100,
-	display: 'grid',
-	gap: spacing.sm,
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-	width: 'min(36rem, calc(100vw - 2rem))',
-	pointerEvents: 'none' as const,
+const [toasterListClass] = css.compose({
+	'--position': 'fixed',
+	'--left': '50%',
+	'--bottom': 'max(var(--space_xl), env(safe-area-inset-bottom))',
+	'--transform': 'translateX(-50%)',
+	'--z-index': 1100,
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+	'--width': 'min(36rem, calc(100vw - 2rem))',
+	'--pointer-events': 'none',
+})()
+
+const toastItemCss: TokenamiProperties = { '--pointer-events': 'auto' }
+
+function toastCardCss(tone: ToastTone): TokenamiProperties {
+	return css(
+		{
+			'--display': 'flex',
+			'--align-items': 'center',
+			'--gap': spacing.md,
+			'--padding': `${spacing.sm} ${spacing.md}`,
+			'--background-color': colors.surface,
+			'--color': colors.text,
+			'--box-shadow': shadows.md,
+			'--border-radius': radius.lg,
+			'--border': `1px solid ${colors.border}`,
+		},
+		getAccentEdgeCss({ side: 'left', tone: toastAccentTone(tone) }),
+	).style
 }
 
-const toastItemCss: CSSObject = {
-	pointerEvents: 'auto' as const,
-}
+const [toastCopyClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+	'--flex': 1,
+})()
 
-function toastCardCss(tone: ToastTone): CSSObject {
-	return {
-		display: 'flex',
-		alignItems: 'center',
-		gap: spacing.md,
-		padding: `${spacing.sm} ${spacing.md}`,
-		backgroundColor: colors.surface,
-		color: colors.text,
-		boxShadow: shadows.md,
-		borderRadius: radius.lg,
-		border: `1px solid ${colors.border}`,
-		...getAccentEdgeCss({ side: 'left', tone: toastAccentTone(tone) }),
-	}
-}
+const [toastMessageClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_sm)',
+	'--font-weight': 'var(--weight_medium)',
+})()
 
-const toastCopyCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-	flex: 1,
-}
+const [toastDescriptionClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text-muted)',
+})()
 
-const toastMessageCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.medium,
-}
-
-const toastDescriptionCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-}
-
-const toastDismissButtonCss: CSSObject = {
-	minWidth: '2.25rem',
-	minHeight: '2.25rem',
-	padding: 0,
-	fontSize: '1.25rem',
-	lineHeight: 1,
+const toastDismissButtonCss: TokenamiProperties = {
+	'--min-width': '2.25rem',
+	'--min-height': '2.25rem',
+	'--padding': 0,
+	'--font-size': '1.25rem',
+	'--line-height': 1,
 }

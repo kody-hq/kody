@@ -1,62 +1,58 @@
-/** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import type { ComponentProps } from 'react'
-import { colors, spacing } from '#universal/styles/tokens.ts'
 
 export type BadgeTone = 'neutral' | 'accent' | 'warning' | 'danger'
 
-/*
- * One flex box for every tone, so badges sitting next to each other (or next
- * to a pill-shaped control built from `getBadgeCss`) line up exactly.
- */
-const badgeBoxCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	gap: spacing.xs,
-	boxSizing: 'border-box',
-	flex: 'none',
-	margin: 0,
-	fontFamily: 'inherit',
-	fontSize: '0.78rem',
-	fontWeight: 650,
-	lineHeight: 1.2,
-	borderRadius: '999px',
-	padding: `${spacing.xs} ${spacing.sm}`,
-	border: '1px solid transparent',
-	whiteSpace: 'nowrap',
-	verticalAlign: 'middle',
-} satisfies CSSObject
-
 const toneCss = {
 	neutral: {
-		color: colors.textMuted,
-		backgroundColor: colors.surface,
-		borderColor: colors.border,
+		'--color': 'var(--color_text-muted)',
+		'--background-color': 'var(--color_surface)',
+		'--border-color': 'var(--color_border)',
 	},
 	accent: {
-		color: colors.primaryText,
-		backgroundColor: colors.primarySoft,
+		'--color': 'var(--color_primary-text)',
+		'--background-color': 'var(--color_primary-soft)',
 	},
 	warning: {
-		color: colors.warningText,
-		backgroundColor:
-			'color-mix(in srgb, var(--color-warning) 18%, transparent)',
+		'--color': 'var(--color_warning-text)',
+		'--background-color':
+			'color-mix(in srgb, var(--color_warning) 18%, transparent)',
 	},
 	danger: {
-		color: colors.danger,
-		backgroundColor: 'color-mix(in srgb, var(--color-danger) 10%, transparent)',
+		'--color': 'var(--color_danger)',
+		'--background-color':
+			'color-mix(in srgb, var(--color_danger) 10%, transparent)',
 	},
-} satisfies Record<BadgeTone, CSSObject>
+} satisfies Record<BadgeTone, TokenamiProperties>
+
+const badge = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--gap': 'var(--space_xs)',
+	'--box-sizing': 'border-box',
+	'--flex': 'none',
+	'--margin': 0,
+	'--font-size': '0.78rem',
+	'--font-weight': 650,
+	'--line-height': 1.2,
+	'--border-radius': 'var(--radius_full)',
+	'--padding': 'var(--space_xs) var(--space_sm)',
+	'--border': '1px solid transparent',
+	'--white-space': 'nowrap',
+	'--vertical-align': 'middle',
+	variants: { tone: toneCss },
+})
 
 /** The badge look, for a pill-shaped control that sits in a row of badges. */
-export function getBadgeCss(tone: BadgeTone = 'neutral'): CSSObject {
-	return { ...badgeBoxCss, ...toneCss[tone] }
+export function getBadgeCss(tone: BadgeTone = 'neutral'): TokenamiProperties {
+	return badge({ tone })[1]
 }
 
 export type BadgeProps = ComponentProps<'span'> & { tone?: BadgeTone }
 
 /** A short, non-interactive status label such as "Verified" or "Pending". */
 export function Badge({ tone = 'neutral', ...props }: BadgeProps) {
-	return <span {...props} css={getBadgeCss(tone)} />
+	const [className, style] = badge({ tone }, props)
+	return <span {...props} className={className} style={style} />
 }

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Badge } from '../components/badge.tsx'
 import { Field } from '../components/field.tsx'
 import {
@@ -25,7 +25,6 @@ import {
 import { routes } from '#universal/routes.ts'
 import {
 	colors,
-	mq,
 	radius,
 	spacing,
 	typography,
@@ -34,7 +33,7 @@ import {
 	orgRoles,
 	type OrgRole,
 } from '@kody-internal/shared/request-context.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { useQuery, type QueryKey } from '@tanstack/react-query'
 import { loadOrgPendingMemberInvites } from '#start/server/org-management'
 import { createPageQuery } from '../page-query.ts'
@@ -172,13 +171,16 @@ function OrgMembersContent({
 				</AccountManagementMessage>
 			) : null}
 			{invitePrompt ? (
-				<pre css={promptCss} data-testid="invite-prompt">
+				<pre {...css(promptCss)} data-testid="invite-prompt">
 					{invitePrompt}
 				</pre>
 			) : null}
 			<AccountManagementPanel title="People" ariaLabel="Organization members">
 				{data.canManage && !viewerIsOwner ? (
-					<p css={fieldDescriptionCss} data-testid="org-members-role-limits">
+					<p
+						{...css(fieldDescriptionCss)}
+						data-testid="org-members-role-limits"
+					>
 						{viewerHasOwnerAuthority
 							? 'As an Admin, you cannot change or remove an Owner, or make anyone an Owner.'
 							: 'Only an Owner or Admin can change or remove an Owner or Admin.'}
@@ -189,7 +191,7 @@ function OrgMembersContent({
 					label="Search members"
 					noun="members"
 				/>
-				<ul css={listCss} data-testid="org-members">
+				<ul className={listClass} data-testid="org-members">
 					{members.shown.map((member) => {
 						const lastOwner = member.lastOwner
 						const targetLocked = member.lockedReason !== null
@@ -207,19 +209,23 @@ function OrgMembersContent({
 							roleMutation.isPending &&
 							roleMutation.variables?.userId === member.userId
 						return (
-							<li key={member.userId} data-testid="org-member" css={rowItemCss}>
-								<div css={rowCss}>
+							<li
+								key={member.userId}
+								data-testid="org-member"
+								className={rowItemClass}
+							>
+								<div className={rowClass}>
 									<UserAvatar
 										displayName={identity.avatarName}
 										avatarUrl={member.avatarUrl}
 										size={44}
 										variant="well"
 									/>
-									<span css={rowTextCss}>
-										<span css={rowNameCss} title={memberName(member)}>
+									<span className={rowTextClass}>
+										<span className={rowNameClass} title={memberName(member)}>
 											{memberName(member)}
 										</span>
-										<span css={rowDetailCss}>
+										<span className={rowDetailClass}>
 											{member.username
 												? `@${member.username} · ${member.roleLabel}`
 												: member.roleLabel}
@@ -237,7 +243,7 @@ function OrgMembersContent({
 										</Button>
 									)}
 									{data.canManage ? (
-										<span css={rowActionsCss}>
+										<span className={rowActionsClass}>
 											<Select
 												aria-label={`Role for ${memberName(member)}`}
 												value={
@@ -247,7 +253,7 @@ function OrgMembersContent({
 												}
 												disabled={lastOwner || targetLocked || pending}
 												title={lockedTitle}
-												css={selectCss}
+												{...css(selectCss)}
 												onChange={(event) =>
 													post(
 														() =>
@@ -300,7 +306,7 @@ function OrgMembersContent({
 											</Button>
 										</span>
 									) : (
-										<span css={rowActionsCss}>
+										<span className={rowActionsClass}>
 											<Badge>{member.roleLabel}</Badge>
 										</span>
 									)}
@@ -319,7 +325,7 @@ function OrgMembersContent({
 					emailTabContent={
 						<form
 							data-testid="org-invite-form"
-							css={formCss}
+							{...css(formCss)}
 							onSubmit={(event) => {
 								event.preventDefault()
 								setInvitePrompt(null)
@@ -353,11 +359,11 @@ function OrgMembersContent({
 									onChange={(event) => setInvitee(event.currentTarget.value)}
 								/>
 							</Field>
-							<label css={fieldCss}>
-								<span css={fieldLabelCss}>Role</span>
+							<label {...css(fieldCss)}>
+								<span {...css(fieldLabelCss)}>Role</span>
 								<Select
 									value={inviteRole}
-									css={selectCss}
+									{...css(selectCss)}
 									onChange={(event) =>
 										setInviteRole(
 											event.currentTarget.value as typeof inviteRole,
@@ -371,14 +377,14 @@ function OrgMembersContent({
 									))}
 								</Select>
 								<p
-									css={fieldDescriptionCss}
+									{...css(fieldDescriptionCss)}
 									data-testid="org-invite-admin-note"
 								>
 									{adminLimitsCopy}
 									{viewerIsOwner ? null : ' Only an Owner can invite an Owner.'}
 								</p>
 							</label>
-							<div css={accountActionsCss}>
+							<div {...css(accountActionsCss)}>
 								<Button
 									type="submit"
 									disabled={pending || invitee.trim().length === 0}
@@ -393,7 +399,7 @@ function OrgMembersContent({
 				/>
 			) : null}
 			{data.canManage ? (
-				<div ref={observeSection} css={{ minBlockSize: 1 }}>
+				<div ref={observeSection} {...css({ '--min-block-size': '1px' })}>
 					{pendingInvites.isError ? (
 						<p role="status">Pending invites could not load.</p>
 					) : null}
@@ -404,21 +410,25 @@ function OrgMembersContent({
 								label="Search invites"
 								noun="invites"
 							/>
-							<ul css={listCss} data-testid="org-invites">
+							<ul className={listClass} data-testid="org-invites">
 								{invites.shown.map((invite) => (
-									<li key={invite.id} css={rowItemCss} data-testid="org-invite">
-										<div css={rowCss}>
-											<span aria-hidden="true" css={inviteIconCss}>
+									<li
+										key={invite.id}
+										className={rowItemClass}
+										data-testid="org-invite"
+									>
+										<div className={rowClass}>
+											<span aria-hidden="true" className={inviteIconClass}>
 												{renderIcon('mail', { size: '1.25rem' })}
 											</span>
-											<span css={rowTextCss}>
-												<span css={rowNameCss}>
+											<span className={rowTextClass}>
+												<span className={rowNameClass}>
 													{invite.inviteeEmail ??
 														(invite.inviteeUsername
 															? `@${invite.inviteeUsername}`
 															: 'Invite')}
 												</span>
-												<span css={rowDetailCss}>
+												<span className={rowDetailClass}>
 													{invite.kind === 'membership'
 														? invite.roleLabel
 														: 'Access grant'}{' '}
@@ -461,113 +471,98 @@ function OrgMembersContent({
 		</AccountManagementShell>
 	)
 }
-const listCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.sm,
-}
+const [listClass] = css.compose({
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+})()
 
-const rowItemCss: CSSObject = {
-	minWidth: 0,
-}
+const [rowItemClass] = css.compose({
+	'--min-width': '0',
+})()
 
-const rowCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
-	minWidth: 0,
-	padding: `${spacing.md} ${spacing.md}`,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.surface,
+const [rowClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_md)',
+	'--min-width': '0',
+	'--padding': 'var(--space_md) var(--space_md)',
+	'--border-radius': 'var(--radius_card)',
+	'--border': '1.5px solid var(--color_border)',
+	'--background-color': 'var(--color_surface)',
 	// A phone row cannot hold the avatar, name, role select, and Remove
 	// button. Stack the actions under the identity so they cannot cover it.
-	[mq.mobile]: {
-		flexWrap: 'wrap',
-		alignItems: 'flex-start',
-	},
-}
+	'--mobile_flex-wrap': 'wrap',
+	'--mobile_align-items': 'flex-start',
+})()
 
-const rowTextCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-	flex: '1 1 auto',
+const [rowTextClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+	'--flex': '1 1 auto',
 	// Zero basis keeps a long detail beside the avatar on a phone row.
-	[mq.mobile]: {
-		flex: '1 1 0%',
-		maxWidth: '100%',
-	},
+	'--mobile_flex': '1 1 0%',
+	'--mobile_max-width': '100%',
+})()
+
+const [rowNameClass] = css.compose({
+	'--font-weight': 650,
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
+	'--white-space': 'nowrap',
+	'--mobile_white-space': 'normal',
+	'--mobile_overflow-wrap': 'anywhere',
+})()
+
+const [rowDetailClass] = css.compose({
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text-muted)',
+	'--min-width': '0',
+	'--mobile_overflow-wrap': 'anywhere',
+})()
+
+const [rowActionsClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_sm)',
+	'--align-items': 'center',
+	'--flex-shrink': 0,
+	'--mobile_flex': '1 0 100%',
+	'--mobile_max-width': '100%',
+	'--mobile_min-width': '0',
+})()
+
+const selectCss: TokenamiProperties = {
+	'--width': 'auto',
+	'--min-width': '8rem',
+	'--mobile_min-width': 'min(100%, 8rem)',
+	'--mobile_max-width': '100%',
 }
 
-const rowNameCss: CSSObject = {
-	fontWeight: 650,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap' as const,
-	[mq.mobile]: {
-		whiteSpace: 'normal',
-		overflowWrap: 'anywhere',
-	},
-}
+const formCss: TokenamiProperties = { '--display': 'grid', '--gap': spacing.lg }
 
-const rowDetailCss: CSSObject = {
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-	minWidth: 0,
-	[mq.mobile]: {
-		overflowWrap: 'anywhere',
-	},
-}
+const [inviteIconClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--width': '2.75rem',
+	'--height': '2.75rem',
+	'--flex-shrink': 0,
+	'--border-radius': 'var(--radius_full)',
+	'--color': 'var(--color_text-muted)',
+	'--background-color': 'var(--color_background)',
+})()
 
-const rowActionsCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-	alignItems: 'center',
-	flexShrink: 0,
-	[mq.mobile]: {
-		flex: '1 0 100%',
-		maxWidth: '100%',
-		minWidth: 0,
-	},
-}
-
-const selectCss: CSSObject = {
-	width: 'auto',
-	minWidth: '8rem',
-	[mq.mobile]: {
-		minWidth: 'min(100%, 8rem)',
-		maxWidth: '100%',
-	},
-}
-
-const formCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.lg,
-}
-
-const inviteIconCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '2.75rem',
-	height: '2.75rem',
-	flexShrink: 0,
-	borderRadius: radius.full,
-	color: colors.textMuted,
-	backgroundColor: colors.background,
-}
-
-const promptCss: CSSObject = {
-	margin: 0,
-	padding: spacing.md,
-	borderRadius: radius.card,
-	backgroundColor: colors.background,
-	color: colors.text,
-	fontSize: typography.fontSize.sm,
-	whiteSpace: 'pre-wrap' as const,
-	overflowWrap: 'anywhere' as const,
+const promptCss: TokenamiProperties = {
+	'--margin': 0,
+	'--padding': spacing.md,
+	'--border-radius': radius.card,
+	'--background-color': colors.background,
+	'--color': colors.text,
+	'--font-size': typography.fontSize.sm,
+	'--white-space': 'pre-wrap',
+	'--overflow-wrap': 'anywhere',
 }

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import type { CredentialListItem } from '#universal/credential-contracts.ts'
 import { credentialStatusLabel } from '#universal/credentials-list.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
@@ -35,22 +35,22 @@ export function CredentialStatus({
 	return (
 		<span
 			title={credential.statusMessage ?? undefined}
-			css={{
-				display: 'inline-flex',
-				alignItems: 'center',
-				gap: spacing.xs,
-				fontSize: typography.fontSize.sm,
-				color: attention ? colors.error : colors.textMuted,
-			}}
+			{...css({
+				'--display': 'inline-flex',
+				'--align-items': 'center',
+				'--gap': spacing.xs,
+				'--font-size': typography.fontSize.sm,
+				'--color': attention ? colors.error : colors.textMuted,
+			})}
 		>
 			{credential.status === 'ok' ? (
 				<span
-					css={{
-						width: 7,
-						height: 7,
-						borderRadius: '50%',
-						background: colors.primary,
-					}}
+					{...css({
+						'--width': '7px',
+						'--height': '7px',
+						'--border-radius': '50%',
+						'--background': colors.primary,
+					})}
 				/>
 			) : null}
 			{credentialStatusLabel(credential.status)}
@@ -106,44 +106,44 @@ export function CredentialSection({
 	return (
 		<details
 			ref={reveal}
-			css={{
-				borderTop: `1px solid ${colors.borderSubtle}`,
-				'&[open] > summary svg': { transform: 'rotate(180deg)' },
-			}}
+			{...css({
+				'--border-top': `1px solid ${colors.borderSubtle}`,
+				'--{&[open]>summary_svg}_transform': 'rotate(180deg)',
+			})}
 		>
 			<summary
-				css={{
-					display: 'flex',
-					alignItems: 'center',
-					cursor: 'pointer',
-					gap: spacing.sm,
-					paddingBlock: spacing.md,
-					listStyle: 'none',
-					'&::-webkit-details-marker': { display: 'none' },
-					'&:hover': { color: colors.primaryText },
-				}}
+				{...css({
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--cursor': 'pointer',
+					'--gap': spacing.sm,
+					'--padding-block': spacing.md,
+					'--list-style': 'none',
+					'--{&::-webkit-details-marker}_display': 'none',
+					'--hover_color': colors.primaryText,
+				})}
 			>
-				<strong css={{ flex: 1 }}>{title}</strong>
+				<strong {...css({ '--flex': 1 })}>{title}</strong>
 				<span
-					css={{
-						color: colors.textMuted,
-						fontSize: typography.fontSize.sm,
-						maxWidth: '48%',
-						textAlign: 'right',
-					}}
+					{...css({
+						'--color': colors.textMuted,
+						'--font-size': typography.fontSize.sm,
+						'--max-width': '48%',
+						'--text-align': 'right',
+					})}
 				>
 					{summary}
 				</span>
 				{renderIcon('chevron-down')}
 			</summary>
 			<div
-				css={{
-					display: 'grid',
-					gap: spacing.lg,
-					paddingBottom: spacing.lg,
-					minWidth: 0,
-					gridTemplateColumns: 'minmax(0,1fr)',
-				}}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.lg,
+					'--padding-bottom': spacing.lg,
+					'--min-width': '0',
+					'--grid-template-columns': 'minmax(0,1fr)',
+				})}
 			>
 				{children}
 			</div>

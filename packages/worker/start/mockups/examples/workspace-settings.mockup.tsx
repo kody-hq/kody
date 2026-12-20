@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Badge } from '../../components/badge.tsx'
 import { Button } from '../../components/button.tsx'
 import { Switch } from '../../components/choice-controls.tsx'
@@ -13,18 +13,20 @@ import type { Mockup } from '../mockup.ts'
 function SettingRow(props: { label: string; hint: string; on: boolean }) {
 	return (
 		<label
-			css={{
-				display: 'flex',
-				justifyContent: 'space-between',
-				alignItems: 'center',
-				gap: spacing.md,
-				padding: `${spacing.sm} 0`,
-				borderTop: `1px solid ${colors.borderSubtle}`,
-			}}
+			{...css({
+				'--display': 'flex',
+				'--justify-content': 'space-between',
+				'--align-items': 'center',
+				'--gap': spacing.md,
+				'--padding': `${spacing.sm} 0`,
+				'--border-top': `1px solid ${colors.borderSubtle}`,
+			})}
 		>
-			<span css={{ display: 'grid', gap: 2 }}>
-				<span css={{ fontWeight: 600 }}>{props.label}</span>
-				<span css={{ color: colors.textMuted, fontSize: '0.9rem' }}>
+			<span {...css({ '--display': 'grid', '--gap': '2px' })}>
+				<span {...css({ '--font-weight': 600 })}>{props.label}</span>
+				<span
+					{...css({ '--color': colors.textMuted, '--font-size': '0.9rem' })}
+				>
 					{props.hint}
 				</span>
 			</span>
@@ -62,12 +64,12 @@ export default {
 						on={false}
 					/>
 					<div
-						css={{
-							display: 'flex',
-							gap: spacing.sm,
-							alignItems: 'center',
-							paddingTop: spacing.sm,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--gap': spacing.sm,
+							'--align-items': 'center',
+							'--padding-top': spacing.sm,
+						})}
 					>
 						<Badge>3 apps allowed</Badge>
 						<Button type="button" variant="secondary" size="sm">

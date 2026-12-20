@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 export function FathomTracker({
 	siteId,
 }: {

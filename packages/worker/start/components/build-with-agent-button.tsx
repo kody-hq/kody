@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { publicAsset } from '../public-assets.ts'
 import { CopyTextButton } from './copy-text-button.tsx'
 import { buildWithAgentPrompt } from '#universal/build-with-agent.ts'
@@ -28,15 +28,15 @@ export function BuildWithAgentButton({
 			idleLabel={
 				icons ? (
 					<span
-						css={{
-							display: 'flex',
-							alignItems: 'center',
-							gap: spacing.sm,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': spacing.sm,
+						})}
 					>
 						<span
 							aria-hidden="true"
-							css={{ display: 'inline-flex', gap: spacing.xs }}
+							{...css({ '--display': 'inline-flex', '--gap': spacing.xs })}
 						>
 							{['claudecode', 'codex', 'cursor'].map((icon) => (
 								<img
@@ -45,12 +45,12 @@ export function BuildWithAgentButton({
 									alt=""
 									width={16}
 									height={16}
-									css={{
-										display: 'block',
-										background: '#fff',
-										borderRadius: '3px',
-										padding: '1.5px',
-									}}
+									{...css({
+										'--display': 'block',
+										'--background': '#fff',
+										'--border-radius': '3px',
+										'--padding': '1.5px',
+									})}
 								/>
 							))}
 						</span>

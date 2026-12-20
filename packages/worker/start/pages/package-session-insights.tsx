@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { sessionStuckKindLabels } from '#universal/session-analytics.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
@@ -12,9 +12,9 @@ type PackageSessionInsightsData = NonNullable<
 >
 
 const mutedCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
 }
 
 /**
@@ -50,7 +50,7 @@ export function PackageSessionInsights({
 					]}
 				/>
 			) : (
-				<p css={mutedCss}>
+				<p {...css(mutedCss)}>
 					Numbers appear once this package has at least {insights.minSessions}{' '}
 					sessions from at least {insights.minOrgs} organizations.
 				</p>
@@ -67,20 +67,18 @@ export function PackageSessionInsightsPlaceholder() {
 			testId="package-session-insights"
 		>
 			<div
-				css={{
-					display: 'grid',
-					gap: spacing.md,
-					minHeight: '4.5rem',
-					'& > span': {
-						height: '0.75rem',
-						borderRadius: '999px',
-						background: colors.borderSubtle,
-					},
-				}}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.md,
+					'--min-height': '4.5rem',
+					'--{&>span}_height': '0.75rem',
+					'--{&>span}_border-radius': '999px',
+					'--{&>span}_background': colors.borderSubtle,
+				})}
 				aria-hidden="true"
 			>
 				<span />
-				<span css={{ width: '70%' }} />
+				<span {...css({ '--width': '70%' })} />
 			</div>
 		</AccountManagementPanel>
 	)

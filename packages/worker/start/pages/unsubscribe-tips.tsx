@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import {
@@ -17,25 +17,25 @@ export function UnsubscribeTipsRoute({
 	data: TipsUnsubscribeOutcome
 }) {
 	return (
-		<section css={pageCss}>
-			<header css={pageHeaderCss}>
-				<h1 css={pageTitleCss}>
+		<section {...pageProps}>
+			<header {...css(pageHeaderCss)}>
+				<h1 {...css(pageTitleCss)}>
 					{data.ok ? 'Unsubscribed from tips' : 'Unsubscribe from tips'}
 				</h1>
-				<p css={pageDescriptionCss}>
+				<p {...css(pageDescriptionCss)}>
 					{data.ok
 						? 'Kody tips are the usage-state campaign nudges. Verification, billing, and error-rate mail is unchanged.'
 						: 'We could not unsubscribe this address from Kody tips.'}
 				</p>
 			</header>
-			<div css={cardCss}>
+			<div {...css(cardCss)}>
 				<p
 					role={data.ok ? 'status' : 'alert'}
-					css={{
-						color: data.ok ? colors.text : colors.error,
-						fontSize: typography.fontSize.base,
-						margin: 0,
-					}}
+					{...css({
+						'--color': data.ok ? colors.text : colors.error,
+						'--font-size': typography.fontSize.base,
+						'--margin': 0,
+					})}
 				>
 					{data.ok ? data.message : data.error}
 				</p>
@@ -44,7 +44,7 @@ export function UnsubscribeTipsRoute({
 						href="/account"
 						variant="primary"
 						size="md"
-						css={ctaButtonCss}
+						{...css(ctaButtonCss)}
 					>
 						Go to account
 					</Button>
@@ -58,14 +58,10 @@ export function UnsubscribeTipsRoute({
 	)
 }
 
-const pageCss = {
-	...stackedPageCss,
-	maxWidth: '36rem',
-	margin: '0 auto',
-	gap: spacing.lg,
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '36rem',
+	'--margin': '0 auto',
+	'--gap': spacing.lg,
+})
 
-const ctaButtonCss = {
-	display: 'inline-flex',
-	textDecoration: 'none',
-}
+const ctaButtonCss = { '--display': 'inline-flex', '--text-decoration': 'none' }

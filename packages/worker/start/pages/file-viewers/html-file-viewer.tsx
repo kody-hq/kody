@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useLayoutMeasure } from '../../lib/primitives.ts'
 import { useCallback, useRef } from 'react'
 import { colors } from '#universal/styles/tokens.ts'
@@ -60,17 +60,17 @@ export function HtmlPreview({
 				title={title}
 				sandbox="allow-scripts"
 				referrerPolicy="no-referrer"
-				css={{
-					width: '100%',
-					display: 'block',
-					minHeight: fill ? 0 : inline ? 230 : '55vh',
-					flex: fill ? 1 : undefined,
-					height: fill ? '100%' : undefined,
-					boxSizing: 'border-box',
-					border: fill ? 0 : `1px solid ${colors.border}`,
-					borderRadius: fill ? 0 : 8,
-					background: backdrop,
-				}}
+				{...css({
+					'--width': '100%',
+					'--display': 'block',
+					'--min-height': fill ? '0' : inline ? '230px' : '55vh',
+					'--flex': fill ? 1 : undefined,
+					'--height': fill ? '100%' : undefined,
+					'--box-sizing': 'border-box',
+					'--border': fill ? '0' : `1px solid ${colors.border}`,
+					'--border-radius': fill ? '0' : '8px',
+					'--background': backdrop,
+				})}
 			/>
 		</>
 	)

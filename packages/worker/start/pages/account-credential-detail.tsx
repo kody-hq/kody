@@ -1,7 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 
-import { css } from '@emotion/react'
 import { useState, type ReactNode } from 'react'
 import { Button } from '../components/button.tsx'
 import { Field } from '../components/field.tsx'
@@ -66,19 +65,22 @@ import {
 	fieldLabelCss,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-const codeCss = css({
-	fontFamily: 'monospace',
-	fontSize: typography.fontSize.sm,
-	overflowWrap: 'anywhere',
-})
-const listCss = css({
-	margin: 0,
-	paddingLeft: spacing.md,
-	display: 'grid',
-	gap: spacing.xs,
-	color: colors.text,
-})
-const mutedCss = css({ margin: 0, color: colors.textMuted })
+const [codeClass] = css.compose({
+	'--font-family': 'monospace',
+	'--font-size': 'var(--size_sm)',
+	'--overflow-wrap': 'anywhere',
+})()
+const [listClass] = css.compose({
+	'--margin': 0,
+	'--padding-left': 'var(--space_md)',
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--color': 'var(--color_text)',
+})()
+const [mutedClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+})()
 
 function CredentialRequestProfileEditor(props: {
 	credentialId: string
@@ -102,7 +104,7 @@ function CredentialRequestProfileEditor(props: {
 		<details>
 			<summary>Approve an exact request</summary>
 			<form
-				css={{ display: 'grid', gap: spacing.sm }}
+				{...css({ '--display': 'grid', '--gap': spacing.sm })}
 				onSubmit={async (event) => {
 					event.preventDefault()
 					const form = event.currentTarget
@@ -126,7 +128,7 @@ function CredentialRequestProfileEditor(props: {
 				<Field label="Request profile (JSON)">
 					<Textarea name="profile" rows={8} maxLength={65000} required />
 				</Field>
-				<p css={mutedCss}>
+				<p className={mutedClass}>
 					Use the package ID, destination, method, and approved locations. A
 					JSON body profile takes one exact HTTPS endpoint in{' '}
 					<code>endpoint</code> or a list of exact HTTPS endpoints in{' '}
@@ -285,14 +287,16 @@ function renderFillPlacementObservation(
 	const filled = formatObservationParts(observation.filledLastSeen)
 	if (!wouldBlock && !filled) return null
 	return (
-		<div css={{ display: 'grid', gap: spacing.xs }}>
+		<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 			{wouldBlock ? (
-				<p css={mutedCss}>
+				<p className={mutedClass}>
 					Recent fills outside this placement: {wouldBlock}. Kody refuses these
 					now; allow a part above if this credential needs it there.
 				</p>
 			) : null}
-			{filled ? <p css={mutedCss}>Recently filled parts: {filled}.</p> : null}
+			{filled ? (
+				<p className={mutedClass}>Recently filled parts: {filled}.</p>
+			) : null}
 		</div>
 	)
 }
@@ -321,12 +325,12 @@ function renderUsageGaps(detail: AccountCredentialDetail) {
 	return (
 		<>
 			{detail.usageTruncated ? (
-				<p css={mutedCss}>
+				<p className={mutedClass}>
 					Only the most recently updated packages are checked.
 				</p>
 			) : null}
 			{detail.usageUnreadable > 0 ? (
-				<p css={mutedCss}>
+				<p className={mutedClass}>
 					{detail.usageUnreadable === 1
 						? '1 package could not be checked.'
 						: `${detail.usageUnreadable} packages could not be checked.`}
@@ -345,10 +349,12 @@ function usageGroups(detail: AccountCredentialDetail) {
 		const items = detail.usage.filter((use) => use.fit === fit)
 		if (!items.length) return null
 		const list = (
-			<ul css={listCss}>
+			<ul className={listClass}>
 				{items.map((use) => (
 					<li key={`${use.packageId}:${use.needKey}`}>
-						<code css={codeCss}>{`${use.kodyId} · ${use.needKey}`}</code>
+						<code
+							className={codeClass}
+						>{`${use.kodyId} · ${use.needKey}`}</code>
 					</li>
 				))}
 			</ul>
@@ -426,8 +432,8 @@ function localReadsIneligibility(
 
 function renderField(label: string, body: ReactNode, id?: string) {
 	return (
-		<div css={fieldCss} id={id}>
-			<span css={fieldLabelCss}>{label}</span>
+		<div {...css(fieldCss)} id={id}>
+			<span {...css(fieldLabelCss)}>{label}</span>
 			{body}
 		</div>
 	)
@@ -487,29 +493,29 @@ export function renderCredentialDetail(input: {
 	return (
 		<section
 			aria-label={`${credential.name} details`}
-			css={{
-				minWidth: 0,
-				'&:has([data-credential-editor]) > details, &:has([data-credential-editor]) [data-credential-overview]':
-					{ display: 'none' },
-			}}
+			{...css({
+				'--min-width': '0',
+				'--{&:has([data-credential-editor])>details,&:has([data-credential-editor])_[data-credential-overview]}_display':
+					'none',
+			})}
 		>
 			<div
-				css={{
-					display: 'grid',
-					gap: spacing.md,
-					marginBottom: spacing.lg,
-					gridTemplateColumns: 'minmax(0,1fr)',
-				}}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.md,
+					'--margin-bottom': spacing.lg,
+					'--grid-template-columns': 'minmax(0,1fr)',
+				})}
 			>
 				<div
-					css={{
-						display: 'flex',
-						gap: spacing.sm,
-						alignItems: 'center',
-						flexWrap: 'wrap',
-						color: colors.textMuted,
-						fontSize: typography.fontSize.sm,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--gap': spacing.sm,
+						'--align-items': 'center',
+						'--flex-wrap': 'wrap',
+						'--color': colors.textMuted,
+						'--font-size': typography.fontSize.sm,
+					})}
 				>
 					<CredentialStatus credential={credential} /> ·{' '}
 					<span>{credentialTypeLabel(credential.kind)}</span>
@@ -536,18 +542,18 @@ export function renderCredentialDetail(input: {
 					) : null}
 				</div>
 				<div
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						gap: spacing.sm,
-						flexWrap: 'wrap',
-					}}
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--gap': spacing.sm,
+						'--flex-wrap': 'wrap',
+					})}
 				>
 					<h1
-						css={[
-							pageTitleCss,
-							{ overflowWrap: 'anywhere', flex: '1 1 12rem' },
-						]}
+						{...css(pageTitleCss, {
+							'--overflow-wrap': 'anywhere',
+							'--flex': '1 1 12rem',
+						})}
 					>
 						{credential.name}
 					</h1>
@@ -566,18 +572,22 @@ export function renderCredentialDetail(input: {
 				</div>
 				<div
 					data-credential-overview=""
-					css={{ display: 'grid', gap: spacing.md, minWidth: 0 }}
+					{...css({
+						'--display': 'grid',
+						'--gap': spacing.md,
+						'--min-width': '0',
+					})}
 				>
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						{credential.description || kindLede(credential.kind)}
 					</p>
 					{credential.statusMessage ? (
 						<p
-							css={{
-								margin: 0,
-								color:
+							{...css({
+								'--margin': 0,
+								'--color':
 									credential.status === 'ok' ? colors.textMuted : colors.error,
-							}}
+							})}
 						>
 							{credential.statusMessage}
 						</p>
@@ -597,23 +607,23 @@ export function renderCredentialDetail(input: {
 					{credential.mcp
 						? renderField(
 								'Server address',
-								<code css={codeCss}>{credential.mcp.url}</code>,
+								<code className={codeClass}>{credential.mcp.url}</code>,
 							)
 						: null}
 
 					{credential.hosts.length || hint || detail?.hostSettings ? (
 						<div
-							css={{
-								display: 'flex',
-								alignItems: 'center',
-								gap: spacing.sm,
-								flexWrap: 'wrap',
-							}}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': spacing.sm,
+								'--flex-wrap': 'wrap',
+							})}
 						>
-							<span css={fieldLabelCss}>Allowed sites</span>
-							<div css={{ flex: '1 1 10rem', minWidth: 0 }}>
+							<span {...css(fieldLabelCss)}>Allowed sites</span>
+							<div {...css({ '--flex': '1 1 10rem', '--min-width': '0' })}>
 								{hint ? (
-									<p css={mutedCss}>{hint}</p>
+									<p className={mutedClass}>{hint}</p>
 								) : (
 									<RecordChips items={credential.hosts} empty="—" />
 								)}
@@ -644,16 +654,16 @@ export function renderCredentialDetail(input: {
 				{detail ? (
 					<>
 						{detail.usage.length > 0 ? (
-							<div css={fieldCss}>
-								<span css={fieldLabelCss}>Matching packages</span>
-								<p css={mutedCss}>
+							<div {...css(fieldCss)}>
+								<span {...css(fieldLabelCss)}>Matching packages</span>
+								<p className={mutedClass}>
 									These packages ask for a matching service. A match doesn’t
 									mean a package has used this credential.
 								</p>
 								{usageGroups(detail)}
 							</div>
 						) : (
-							<p css={mutedCss}>
+							<p className={mutedClass}>
 								Kody found no matching packages
 								{credential.status === 'ok'
 									? '.'
@@ -674,16 +684,16 @@ export function renderCredentialDetail(input: {
 						detail === null ? (
 							<LoadingIndicator label="Loading…" />
 						) : detail.grantsUnavailable ? (
-							<p css={mutedCss} data-testid="shared-with-unavailable">
+							<p className={mutedClass} data-testid="shared-with-unavailable">
 								Kody could not check which teams have access right now. Reload
 								to try again.
 							</p>
 						) : detail.grants.length === 0 ? (
-							<p css={mutedCss}>
+							<p className={mutedClass}>
 								You haven’t shared this credential with any teams.
 							</p>
 						) : (
-							<ul css={listCss}>
+							<ul className={listClass}>
 								{detail.grants.map((grant) => (
 									<li key={grant.orgSlug}>
 										{grant.orgName} (@{grant.orgSlug}) since{' '}
@@ -744,11 +754,12 @@ export function renderCredentialDetail(input: {
 			<CredentialSection title="Advanced settings">
 				{renderField(
 					'Inject',
-					<div css={{ display: 'grid', gap: spacing.xs }}>
-						<code css={codeCss}>{injectSummary(credential)}</code>
-						<p css={mutedCss}>
-							Packages call <code css={codeCss}>credential(key)</code> with the
-							key declared in <code css={codeCss}>kody.credentials</code>.
+					<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+						<code className={codeClass}>{injectSummary(credential)}</code>
+						<p className={mutedClass}>
+							Packages call <code className={codeClass}>credential(key)</code>{' '}
+							with the key declared in{' '}
+							<code className={codeClass}>kody.credentials</code>.
 						</p>
 						{credential.kind === 'secret' &&
 						detail?.canApproveRequestProfile ? (
@@ -769,7 +780,7 @@ export function renderCredentialDetail(input: {
 				{showsFillPlacement(credential.kind)
 					? renderField(
 							'Fill placement',
-							<div css={{ display: 'grid', gap: spacing.xs }}>
+							<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 								{credential.scope === 'org' || detail?.pinned?.canWrite ? (
 									<>
 										<CredentialFillPlacementEditor
@@ -779,7 +790,7 @@ export function renderCredentialDetail(input: {
 											orgSlug={input.orgSlug}
 										/>
 										{credential.packageId ? (
-											<p css={mutedCss}>
+											<p className={mutedClass}>
 												A package can set the initial placement. Disconnecting
 												keeps your settings. Deleting and reconnecting starts
 												over.
@@ -788,17 +799,17 @@ export function renderCredentialDetail(input: {
 									</>
 								) : (
 									<>
-										<code css={codeCss}>
+										<code className={codeClass}>
 											{formatFillPlacementSummary(credential.placement)}
 										</code>
-										<p css={mutedCss}>
+										<p className={mutedClass}>
 											Edit request placement in the personal org that owns the
 											credential.
 										</p>
 									</>
 								)}
 								{placementOriginNote(credential.placementOrigin) ? (
-									<p css={mutedCss}>
+									<p className={mutedClass}>
 										{placementOriginNote(credential.placementOrigin)}
 									</p>
 								) : null}

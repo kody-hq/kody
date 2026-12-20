@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import type { JobDetailForPage } from '../jobs-query.ts'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import type { Command } from '../commands/model.ts'
@@ -356,10 +356,10 @@ export function AccountJobsPage({
 								currentHref,
 							),
 					cells: {
-						name: <span css={clampedCellCss}>{item.name}</span>,
+						name: <span {...css(clampedCellCss)}>{item.name}</span>,
 						status: (
 							<span
-								css={{ color: statusColor(item) }}
+								{...css({ '--color': statusColor(item) })}
 								title={
 									item.enabled ? undefined : (item.disabledReason ?? undefined)
 								}
@@ -367,8 +367,10 @@ export function AccountJobsPage({
 								{statusLabel(item)}
 							</span>
 						),
-						schedule: <span css={clampedCellCss}>{item.scheduleSummary}</span>,
-						package: <span css={clampedCellCss}>{packageLabel(item)}</span>,
+						schedule: (
+							<span {...css(clampedCellCss)}>{item.scheduleSummary}</span>
+						),
+						package: <span {...css(clampedCellCss)}>{packageLabel(item)}</span>,
 						flags: (
 							<RecordChips items={item.expired ? ['Expired'] : []} empty="—" />
 						),
@@ -415,7 +417,7 @@ export function AccountJobsPage({
 				}
 			/>
 			{payload.page > 1 || payload.hasNextPage ? (
-				<nav aria-label="Jobs pages" css={inlineCss('md')}>
+				<nav aria-label="Jobs pages" {...css(inlineCss('md'))}>
 					{payload.page > 1 ? (
 						<SiteLink href={jobsPageHref(currentHref, payload.page - 1)}>
 							Previous {payload.pageSize} jobs

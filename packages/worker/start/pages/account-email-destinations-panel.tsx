@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Badge } from '../components/badge.tsx'
 import { Field } from '../components/field.tsx'
 import { fieldDescriptionCss } from '#universal/styles/style-primitives.ts'
@@ -52,31 +52,28 @@ export function renderAccountEmailDestinationsPanel(
 			description="Addresses emailSend may use. Mail comes from your Kody platform address. The account email is always available. Extra addresses need a verification link first."
 		>
 			<ul
-				css={{
-					listStyle: 'none',
-					margin: 0,
-					padding: 0,
-					display: 'grid',
-					gap: spacing.md,
-				}}
+				{...css({
+					'--list-style': 'none',
+					'--margin': 0,
+					'--padding': 0,
+					'--display': 'grid',
+					'--gap': spacing.md,
+				})}
 			>
 				{destinations.map((destination) => (
 					<li
 						key={destination.id}
-						css={{
-							display: 'grid',
-							gap: spacing.sm,
-						}}
+						{...css({ '--display': 'grid', '--gap': spacing.sm })}
 					>
 						<div
-							css={{
-								display: 'flex',
-								flexWrap: 'wrap',
-								alignItems: 'center',
-								gap: spacing.sm,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--flex-wrap': 'wrap',
+								'--align-items': 'center',
+								'--gap': spacing.sm,
+							})}
 						>
-							<p css={{ margin: 0 }}>{destination.email}</p>
+							<p {...css({ '--margin': 0 })}>{destination.email}</p>
 							{destination.kind === 'identity' ? (
 								<Badge>Account email</Badge>
 							) : null}
@@ -88,11 +85,11 @@ export function renderAccountEmailDestinationsPanel(
 							)}
 						</div>
 						<div
-							css={{
-								display: 'flex',
-								flexWrap: 'wrap',
-								gap: spacing.sm,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--flex-wrap': 'wrap',
+								'--gap': spacing.sm,
+							})}
 						>
 							{destination.verified && !destination.isDefault ? (
 								<Button
@@ -144,10 +141,7 @@ export function renderAccountEmailDestinationsPanel(
 				<form
 					method="post"
 					onSubmit={onAddSubmit}
-					css={{
-						display: 'grid',
-						gap: spacing.md,
-					}}
+					{...css({ '--display': 'grid', '--gap': spacing.md })}
 				>
 					<Field
 						label="Add an address"
@@ -167,7 +161,7 @@ export function renderAccountEmailDestinationsPanel(
 							value={draftEmail}
 							disabled={isSending}
 							onInput={onDraftEmailInput}
-							css={{ maxWidth: '28rem' }}
+							{...css({ '--max-width': '28rem' })}
 						/>
 					</Field>
 					<Button
@@ -175,7 +169,7 @@ export function renderAccountEmailDestinationsPanel(
 						disabled={isSending || draftEmail.trim().length === 0}
 						variant="primary"
 						mobileFullWidth
-						css={{ justifySelf: 'start' }}
+						{...css({ '--justify-self': 'start' })}
 					>
 						{isSending && pendingId === null
 							? 'Sending…'
@@ -183,18 +177,18 @@ export function renderAccountEmailDestinationsPanel(
 					</Button>
 				</form>
 			) : (
-				<p css={fieldDescriptionCss}>
+				<p {...css(fieldDescriptionCss)}>
 					You have reached the {additionalLimit} extra-address limit.
 				</p>
 			)}
 			{message ? (
 				<p
 					role={tone === 'error' ? 'alert' : 'status'}
-					css={{
-						margin: 0,
-						color: tone === 'error' ? colors.error : colors.textMuted,
-						fontSize: typography.fontSize.sm,
-					}}
+					{...css({
+						'--margin': 0,
+						'--color': tone === 'error' ? colors.error : colors.textMuted,
+						'--font-size': typography.fontSize.sm,
+					})}
 				>
 					{message}
 				</p>

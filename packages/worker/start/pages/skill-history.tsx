@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
@@ -121,13 +121,13 @@ function SkillHistoryView({
 		<section
 			aria-label="Skill history"
 			aria-busy={loading || restoring}
-			css={{
-				display: 'flex',
-				flexDirection: 'column',
-				minHeight: 0,
-				flex: 1,
-				gap: spacing.md,
-			}}
+			{...css({
+				'--display': 'flex',
+				'--flex-direction': 'column',
+				'--min-height': '0',
+				'--flex': 1,
+				'--gap': spacing.md,
+			})}
 		>
 			{error ? (
 				<p role="alert">
@@ -171,12 +171,12 @@ function SkillHistoryView({
 					) : null}
 
 					<div
-						css={{
-							display: 'flex',
-							flexWrap: 'wrap',
-							alignItems: 'center',
-							gap: spacing.md,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--flex-wrap': 'wrap',
+							'--align-items': 'center',
+							'--gap': spacing.md,
+						})}
 					>
 						<label>
 							Version{' '}
@@ -300,22 +300,22 @@ function SkillHistoryView({
 					</label>
 					{!error ? (
 						<div
-							css={{
-								overflow: 'auto',
-								minHeight: 0,
-								border: `1px solid ${colors.border}`,
-								borderRadius: '0.5rem',
-								flex: 1,
-							}}
+							{...css({
+								'--overflow': 'auto',
+								'--min-height': '0',
+								'--border': `1px solid ${colors.border}`,
+								'--border-radius': '0.5rem',
+								'--flex': 1,
+							})}
 						>
 							{showChanges ? (
 								result.diffUnavailable ? (
-									<p css={{ padding: spacing.md }}>
+									<p {...css({ '--padding': spacing.md })}>
 										These files have too many changes to compare here. Turn off
 										Show changes to read each version.
 									</p>
 								) : result.binary ? (
-									<p css={{ padding: spacing.md }}>
+									<p {...css({ '--padding': spacing.md })}>
 										Binary file,{' '}
 										{
 											result.files.find((file) => file.path === result.path)
@@ -326,31 +326,34 @@ function SkillHistoryView({
 								) : (
 									<pre
 										aria-label="Skill file changes"
-										css={{
-											margin: 0,
-											padding: spacing.md,
-											whiteSpace: 'pre-wrap',
-											overflowWrap: 'anywhere',
-											fontSize: '0.8rem',
-										}}
+										{...css({
+											'--margin': 0,
+											'--padding': spacing.md,
+											'--white-space': 'pre-wrap',
+											'--overflow-wrap': 'anywhere',
+											'--font-size': '0.8rem',
+										})}
 									>
 										{result.changes.map((change, index) => (
 											<span
 												key={index}
-												css={{
-													display: 'block',
-													background: change.added
+												{...css({
+													'--display': 'block',
+													'--background': change.added
 														? '#167a3430'
 														: change.removed
 															? '#c3282830'
 															: 'transparent',
-												}}
+												})}
 											>
 												{change.value
 													.split('\n')
 													.map((line, lineIndex, lines) =>
 														lineIndex === lines.length - 1 && !line ? null : (
-															<span key={lineIndex} css={{ display: 'block' }}>
+															<span
+																key={lineIndex}
+																{...css({ '--display': 'block' })}
+															>
 																{change.added
 																	? '+ '
 																	: change.removed
@@ -367,18 +370,18 @@ function SkillHistoryView({
 							) : result.content?.text !== null && result.content ? (
 								<pre
 									aria-label="Historical skill file"
-									css={{
-										margin: 0,
-										padding: spacing.md,
-										whiteSpace: 'pre-wrap',
-										overflowWrap: 'anywhere',
-										fontSize: '0.8rem',
-									}}
+									{...css({
+										'--margin': 0,
+										'--padding': spacing.md,
+										'--white-space': 'pre-wrap',
+										'--overflow-wrap': 'anywhere',
+										'--font-size': '0.8rem',
+									})}
 								>
 									{result.content.text}
 								</pre>
 							) : result.content?.blob ? (
-								<p css={{ padding: spacing.md }}>
+								<p {...css({ '--padding': spacing.md })}>
 									<a
 										href={`data:${result.content.mimeType};base64,${result.content.blob}`}
 										download={result.path.split('/').at(-1)}
@@ -387,7 +390,7 @@ function SkillHistoryView({
 									</a>
 								</p>
 							) : (
-								<p css={{ padding: spacing.md }}>
+								<p {...css({ '--padding': spacing.md })}>
 									This file is absent in the selected version.
 								</p>
 							)}

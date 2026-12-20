@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { publicAsset } from '../../public-assets.ts'
 import { SiteLink } from '../../components/site-link.tsx'
 import { FeatureCtaActions } from './feature-cta.tsx'
@@ -52,10 +51,12 @@ export function FeaturesOverview() {
 						key={card.id}
 						className="feature"
 						data-primitive={card.id}
-						css={{
-							'--hue': cardHues[card.id],
-							'--pw-accent': `var(--primitive-${card.id})`,
-						}}
+						style={
+							{
+								'--hue': cardHues[card.id],
+								'--pw-accent': `var(--primitive-${card.id})`,
+							} as React.CSSProperties
+						}
 					>
 						<OverviewWidget id={card.id} />
 						<div className="pitch">

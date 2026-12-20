@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { PageSection } from '../components/page-section.tsx'
 import { useState } from 'react'
 import {
@@ -82,24 +82,24 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 	const classification = selectedMessage.classification
 
 	return (
-		<div css={recordBodyCss}>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
+		<div {...css(recordBodyCss)}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 				<div
-					css={{
-						display: 'flex',
-						flexWrap: 'wrap',
-						gap: spacing.sm,
-						alignItems: 'center',
-					}}
+					{...css({
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.sm,
+						'--align-items': 'center',
+					})}
 				>
 					<h2
-						css={{
-							margin: 0,
-							fontSize: typography.fontSize.lg,
-							fontWeight: typography.fontWeight.semibold,
-							color: colors.text,
-							overflowWrap: 'anywhere',
-						}}
+						{...css({
+							'--margin': 0,
+							'--font-size': typography.fontSize.lg,
+							'--font-weight': typography.fontWeight.semibold,
+							'--color': colors.text,
+							'--overflow-wrap': 'anywhere',
+						})}
 					>
 						{selectedMessage.subject || '(no subject)'}
 					</h2>
@@ -116,28 +116,28 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 						</Badge>
 					) : null}
 				</div>
-				<p css={{ margin: 0, color: colors.textMuted }}>
+				<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 					{directionLabel(selectedMessage.direction)} message
 				</p>
 				{classification !== 'accepted' &&
 				selectedMessage.classification_reason ? (
 					<p
-						css={{
-							margin: 0,
-							color: colors.textMuted,
-							fontSize: typography.fontSize.sm,
-						}}
+						{...css({
+							'--margin': 0,
+							'--color': colors.textMuted,
+							'--font-size': typography.fontSize.sm,
+						})}
 					>
 						{selectedMessage.classification_reason}
 					</p>
 				) : null}
 			</div>
 			<div
-				css={{
-					display: 'flex',
-					flexWrap: 'wrap',
-					gap: spacing.sm,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--flex-wrap': 'wrap',
+					'--gap': spacing.sm,
+				})}
 			>
 				{selectedMessage.direction === 'inbound' &&
 				classification !== 'accepted' ? (
@@ -209,20 +209,20 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 			selectedMessage.from_address ? (
 				<div
 					role="status"
-					css={{
-						display: 'flex',
-						flexWrap: 'wrap',
-						gap: spacing.sm,
-						alignItems: 'center',
-						padding: spacing.sm,
-						border: `1px solid ${colors.border}`,
-						borderRadius: radius.md,
-						background: colors.primarySoftest,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.sm,
+						'--align-items': 'center',
+						'--padding': spacing.sm,
+						'--border': `1px solid ${colors.border}`,
+						'--border-radius': radius.md,
+						'--background': colors.primarySoftest,
+					})}
 				>
 					<span>
 						Also block future mail from{' '}
-						<code css={{ overflowWrap: 'anywhere' }}>
+						<code {...css({ '--overflow-wrap': 'anywhere' })}>
 							{selectedMessage.from_address}
 						</code>
 						?
@@ -256,11 +256,11 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 					'inbound' &&
 			  selectedMessage.sender_classification === 'unverified' ? (
 				<p
-					css={{
-						margin: 0,
-						color: colors.textMuted,
-						fontSize: typography.fontSize.sm,
-					}}
+					{...css({
+						'--margin': 0,
+						'--color': colors.textMuted,
+						'--font-size': typography.fontSize.sm,
+					})}
 				>
 					Packages cannot run for an unverified sender.
 				</p>
@@ -329,22 +329,19 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 				]}
 			/>
 			{selectedMessage.attachments.length > 0 ? (
-				<section css={{ display: 'grid', gap: spacing.sm }}>
+				<section {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 					<h3
-						css={{
-							margin: 0,
-							fontSize: typography.fontSize.base,
-						}}
+						{...css({ '--margin': 0, '--font-size': typography.fontSize.base })}
 					>
 						Attachments
 					</h3>
 					<ul
-						css={{
-							margin: 0,
-							paddingLeft: spacing.lg,
-							display: 'grid',
-							gap: spacing.xs,
-						}}
+						{...css({
+							'--margin': 0,
+							'--padding-left': spacing.lg,
+							'--display': 'grid',
+							'--gap': spacing.xs,
+						})}
 					>
 						{selectedMessage.attachments.map((attachment) => (
 							<li key={attachment.id}>
@@ -356,12 +353,9 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 					</ul>
 				</section>
 			) : null}
-			<section css={{ display: 'grid', gap: spacing.sm }}>
+			<section {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 				<h3
-					css={{
-						margin: 0,
-						fontSize: typography.fontSize.base,
-					}}
+					{...css({ '--margin': 0, '--font-size': typography.fontSize.base })}
 				>
 					Message body
 				</h3>
@@ -389,22 +383,22 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 			>
 				{(events) =>
 					events.length > 0 ? (
-						<section css={{ display: 'grid', gap: spacing.sm }}>
+						<section {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 							<h3
-								css={{
-									margin: 0,
-									fontSize: typography.fontSize.base,
-								}}
+								{...css({
+									'--margin': 0,
+									'--font-size': typography.fontSize.base,
+								})}
 							>
 								Delivery events
 							</h3>
 							<ul
-								css={{
-									margin: 0,
-									paddingLeft: spacing.lg,
-									display: 'grid',
-									gap: spacing.xs,
-								}}
+								{...css({
+									'--margin': 0,
+									'--padding-left': spacing.lg,
+									'--display': 'grid',
+									'--gap': spacing.xs,
+								})}
 							>
 								{events.map((event) => (
 									<li key={event.id}>
@@ -446,11 +440,11 @@ function EmailSenderOptions(
 					{(options) =>
 						options ? (
 							<div
-								css={{
-									display: 'grid',
-									gap: spacing.sm,
-									marginTop: spacing.sm,
-								}}
+								{...css({
+									'--display': 'grid',
+									'--gap': spacing.sm,
+									'--margin-top': spacing.sm,
+								})}
 							>
 								<form
 									onSubmit={(event) => {
@@ -471,12 +465,12 @@ function EmailSenderOptions(
 											}),
 										)
 									}}
-									css={{
-										display: 'flex',
-										flexWrap: 'wrap',
-										gap: spacing.sm,
-										alignItems: 'center',
-									}}
+									{...css({
+										'--display': 'flex',
+										'--flex-wrap': 'wrap',
+										'--gap': spacing.sm,
+										'--align-items': 'center',
+									})}
 								>
 									{options.packages.length > 0 ? (
 										<Select
@@ -504,10 +498,10 @@ function EmailSenderOptions(
 									</Button>
 									<SiteLink
 										href={enableSender.packages_href}
-										css={{
-											color: colors.textMuted,
-											fontSize: typography.fontSize.sm,
-										}}
+										{...css({
+											'--color': colors.textMuted,
+											'--font-size': typography.fontSize.sm,
+										})}
 									>
 										Browse packages
 									</SiteLink>
@@ -515,20 +509,23 @@ function EmailSenderOptions(
 								{options.rules.length > 0 ? (
 									<div
 										data-testid="email-narrow-catch-alls"
-										css={{ display: 'grid', gap: spacing.sm }}
+										{...css({ '--display': 'grid', '--gap': spacing.sm })}
 									>
 										{options.rules.map((rule) => (
 											<div
 												key={rule.enablement_id}
-												css={{
-													display: 'flex',
-													flexWrap: 'wrap',
-													gap: spacing.sm,
-													alignItems: 'center',
-												}}
+												{...css({
+													'--display': 'flex',
+													'--flex-wrap': 'wrap',
+													'--gap': spacing.sm,
+													'--align-items': 'center',
+												})}
 											>
 												<p
-													css={{ margin: 0, fontSize: typography.fontSize.sm }}
+													{...css({
+														'--margin': 0,
+														'--font-size': typography.fontSize.sm,
+													})}
 												>
 													{rule.kody_id} runs for mail from any authenticated
 													sender.
@@ -536,10 +533,10 @@ function EmailSenderOptions(
 												{props.narrowArmedId === rule.enablement_id ? (
 													<>
 														<p
-															css={{
-																margin: 0,
-																fontSize: typography.fontSize.sm,
-															}}
+															{...css({
+																'--margin': 0,
+																'--font-size': typography.fontSize.sm,
+															})}
 														>
 															This rule will stop running for mail from anyone
 															else.
@@ -590,11 +587,11 @@ function EmailSenderOptions(
 										{props.narrowState.error ? (
 											<p
 												role="alert"
-												css={{
-													margin: 0,
-													color: colors.danger,
-													fontSize: typography.fontSize.sm,
-												}}
+												{...css({
+													'--margin': 0,
+													'--color': colors.danger,
+													'--font-size': typography.fontSize.sm,
+												})}
 											>
 												{props.narrowState.error}
 											</p>

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import {
 	useMutation,
 	useQueryClient,
@@ -19,7 +19,7 @@ import {
 	type SessionInsightsScope,
 	type SessionInsightsView,
 } from '#universal/session-analytics.ts'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 import { Button } from '../components/button.tsx'
 import { Dialog, DialogActions } from '../components/dialog.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -36,18 +36,25 @@ import {
 	MetadataGrid,
 } from './account-management-components.tsx'
 
-const mutedCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
+const [mutedClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
+const [numberCellClass] = css.compose({
+	'--text-align': 'end',
+	'--font-variant-numeric': 'tabular-nums',
+	'--white-space': 'nowrap',
+})()
+const [tableScrollClass] = css.compose({
+	'--overflow-x': 'auto',
+	'--min-width': '0',
+})()
+const stackCss = {
+	'--display': 'grid',
+	'--gap': spacing.lg,
+	'--min-width': '0',
 }
-const numberCellCss = {
-	textAlign: 'end' as const,
-	fontVariantNumeric: 'tabular-nums',
-	whiteSpace: 'nowrap' as const,
-}
-const tableScrollCss = { overflowX: 'auto' as const, minWidth: 0 }
-const stackCss = { display: 'grid', gap: spacing.lg, minWidth: 0 }
 
 function percent(part: number, whole: number) {
 	return whole > 0 ? `${Math.round((part / whole) * 100)}%` : 'None yet'
@@ -84,14 +91,14 @@ function ScopeInsights({
 		scope === 'mine' ? 'your agent sessions' : `everyone in ${orgName}`
 	if (summary.sessions === 0) {
 		return (
-			<p css={mutedCss} data-testid={`session-insights-empty-${scope}`}>
+			<p className={mutedClass} data-testid={`session-insights-empty-${scope}`}>
 				Nothing has been counted for {subject} in the last {view.windowDays}{' '}
 				days.
 			</p>
 		)
 	}
 	return (
-		<div css={stackCss} data-testid={`session-insights-${scope}`}>
+		<div {...css(stackCss)} data-testid={`session-insights-${scope}`}>
 			<AccountManagementPanel
 				title={`Last ${view.windowDays} days`}
 				description={`Counts for ${subject}. Kody never stores what agents send, so there is no list of sessions.`}
@@ -138,24 +145,26 @@ function ScopeInsights({
 				title="By kind of work"
 				description="Each row is a general category, how those sessions ended, and where they got stuck. Delete any row; rows cannot be edited."
 			>
-				<div css={tableScrollCss}>
+				<div className={tableScrollClass}>
 					<Table aria-label={`Session insights for ${subject}`}>
 						<thead>
 							<tr>
 								<th scope="col">Category</th>
 								<th scope="col">How it ended</th>
 								<th scope="col">Stuck on</th>
-								<th scope="col" css={numberCellCss}>
+								<th scope="col" className={numberCellClass}>
 									Sessions
 								</th>
-								<th scope="col" css={numberCellCss}>
+								<th scope="col" className={numberCellClass}>
 									Calls
 								</th>
-								<th scope="col" css={numberCellCss}>
+								<th scope="col" className={numberCellClass}>
 									Errors
 								</th>
 								<th scope="col">
-									<span css={{ position: 'absolute', left: '-9999px' }}>
+									<span
+										{...css({ '--position': 'absolute', '--left': '-9999px' })}
+									>
 										Delete
 									</span>
 								</th>
@@ -164,7 +173,10 @@ function ScopeInsights({
 						<tbody>
 							{view.entries.map((entry) => (
 								<tr key={entryKey(entry)} data-testid="session-insights-entry">
-									<th scope="row" css={{ fontWeight: 'inherit' }}>
+									<th
+										scope="row"
+										{...css({ '--font-weight': 'var(--weight_normal)' })}
+									>
 										{entry.categoryName}
 									</th>
 									<td>{sessionOutcomeLabels[entry.outcome]}</td>
@@ -173,10 +185,16 @@ function ScopeInsights({
 											? `${sessionStuckKindLabels[entry.stuckKind]}${entry.stuckTool ? ` (${entry.stuckTool})` : ''}`
 											: ''}
 									</td>
-									<td css={numberCellCss}>{entry.sessions.toLocaleString()}</td>
-									<td css={numberCellCss}>{entry.calls.toLocaleString()}</td>
-									<td css={numberCellCss}>{entry.errors.toLocaleString()}</td>
-									<td css={{ textAlign: 'end' }}>
+									<td className={numberCellClass}>
+										{entry.sessions.toLocaleString()}
+									</td>
+									<td className={numberCellClass}>
+										{entry.calls.toLocaleString()}
+									</td>
+									<td className={numberCellClass}>
+										{entry.errors.toLocaleString()}
+									</td>
+									<td {...css({ '--text-align': 'end' })}>
 										<Button
 											type="button"
 											variant="ghost"
@@ -200,18 +218,18 @@ function ScopeInsights({
 				title="By client"
 				description="Which agent apps the sessions came from."
 			>
-				<div css={tableScrollCss}>
+				<div className={tableScrollClass}>
 					<Table aria-label={`Sessions by client for ${subject}`}>
 						<thead>
 							<tr>
 								<th scope="col">Client</th>
-								<th scope="col" css={numberCellCss}>
+								<th scope="col" className={numberCellClass}>
 									Sessions
 								</th>
-								<th scope="col" css={numberCellCss}>
+								<th scope="col" className={numberCellClass}>
 									Ended without errors
 								</th>
-								<th scope="col" css={numberCellCss}>
+								<th scope="col" className={numberCellClass}>
 									Ended stuck
 								</th>
 							</tr>
@@ -219,16 +237,19 @@ function ScopeInsights({
 						<tbody>
 							{view.clients.map((client) => (
 								<tr key={client.clientName}>
-									<th scope="row" css={{ fontWeight: 'inherit' }}>
+									<th
+										scope="row"
+										{...css({ '--font-weight': 'var(--weight_normal)' })}
+									>
 										{client.clientName}
 									</th>
-									<td css={numberCellCss}>
+									<td className={numberCellClass}>
 										{client.sessions.toLocaleString()}
 									</td>
-									<td css={numberCellCss}>
+									<td className={numberCellClass}>
 										{percent(client.endedWithoutErrors, client.sessions)}
 									</td>
-									<td css={numberCellCss}>
+									<td className={numberCellClass}>
 										{percent(client.stuck, client.sessions)}
 									</td>
 								</tr>
@@ -361,7 +382,7 @@ export function SessionInsightsPage({
 					title="Session analytics is off"
 					testId="session-insights-off"
 				>
-					<p css={mutedCss}>
+					<p className={mutedClass}>
 						Nothing is being counted for {orgName}. An Owner or Admin can turn
 						session analytics on in{' '}
 						<TextLink tone="prose" href={settingsHref}>

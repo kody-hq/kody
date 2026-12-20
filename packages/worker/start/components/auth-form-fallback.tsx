@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { publicAsset } from '../public-assets.ts'
 
 /**
@@ -14,7 +14,7 @@ export function AuthFormFallback(props: {
 	return (
 		<>
 			<noscript>
-				<p data-testid="auth-no-javascript-note" css={noteCss}>
+				<p data-testid="auth-no-javascript-note" className={noteClass}>
 					{props.note}
 				</p>
 			</noscript>
@@ -25,10 +25,10 @@ export function AuthFormFallback(props: {
 	)
 }
 
-const noteCss = {
-	margin: 0,
-	fontSize: '0.9rem',
-	lineHeight: 1.5,
-	color: 'var(--color-text-muted)',
-	textAlign: 'center' as const,
-}
+const [noteClass] = css.compose({
+	'--margin': 0,
+	'--font-size': '0.9rem',
+	'--line-height': 1.5,
+	'--color': 'var(--color_text-muted)',
+	'--text-align': 'center',
+})()

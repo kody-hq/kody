@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Inline } from '../components/layout.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
@@ -19,7 +19,7 @@ import {
 	validateCreditAdminGrantCents,
 } from '#universal/credits.ts'
 import { planNames, type PlanName } from '#universal/plans.ts'
-import { colors, mq, spacing } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { fieldCss } from '#universal/styles/style-primitives.ts'
 import { isWithinSoftDeleteRestoreWindow } from '#worker/soft-delete/window.ts'
 import type {
@@ -52,9 +52,7 @@ import {
 import { Input, Select } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 
-const secondaryButtonCss = {
-	justifySelf: 'start',
-}
+const secondaryButtonCss = { '--justify-self': 'start' }
 
 function AdminOrgSeatSyncPanel(props: { currentHref: string }) {
 	const report = useQuery({
@@ -122,7 +120,7 @@ function AdminOrgSeatSyncPanel(props: { currentHref: string }) {
 			<Button
 				type="button"
 				variant="secondary"
-				css={secondaryButtonCss}
+				{...css(secondaryButtonCss)}
 				disabled={stripe.isPending}
 				onClick={() => stripe.mutate(0)}
 			>
@@ -210,13 +208,13 @@ function AdminOrgPlanForm(props: { orgId: string; manualPlan: PlanName }) {
 				setMessage(null)
 				mutation.mutate()
 			}}
-			css={{
-				display: 'grid',
-				gap: spacing.md,
-				gridTemplateColumns: 'minmax(0, 12rem) minmax(0, 1fr) auto',
-				alignItems: 'end',
-				[mq.mobile]: { gridTemplateColumns: '1fr' },
-			}}
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.md,
+				'--grid-template-columns': 'minmax(0, 12rem) minmax(0, 1fr) auto',
+				'--align-items': 'end',
+				'--mobile_grid-template-columns': '1fr',
+			})}
 		>
 			<Field label="Manual grant">
 				<Select
@@ -243,7 +241,7 @@ function AdminOrgPlanForm(props: { orgId: string; manualPlan: PlanName }) {
 				{mutation.isPending ? 'Saving…' : 'Save'}
 			</Button>
 			{message ? (
-				<div css={{ gridColumn: '1 / -1' }}>
+				<div {...css({ '--grid-column': '1 / -1' })}>
 					<AccountManagementMessage tone={mutation.isError ? 'error' : 'info'}>
 						{message}
 					</AccountManagementMessage>
@@ -301,13 +299,13 @@ function AdminOrgCompedSeatsForm(props: {
 				setMessage(null)
 				mutation.mutate()
 			}}
-			css={{
-				display: 'grid',
-				gap: spacing.md,
-				gridTemplateColumns: 'minmax(0, 12rem) minmax(0, 1fr) auto',
-				alignItems: 'end',
-				[mq.mobile]: { gridTemplateColumns: '1fr' },
-			}}
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.md,
+				'--grid-template-columns': 'minmax(0, 12rem) minmax(0, 1fr) auto',
+				'--align-items': 'end',
+				'--mobile_grid-template-columns': '1fr',
+			})}
 		>
 			<Field label="Comped seats" description="Leave empty for no cap.">
 				<Input
@@ -332,7 +330,7 @@ function AdminOrgCompedSeatsForm(props: {
 				{mutation.isPending ? 'Saving…' : 'Save'}
 			</Button>
 			{message ? (
-				<div css={{ gridColumn: '1 / -1' }}>
+				<div {...css({ '--grid-column': '1 / -1' })}>
 					<AccountManagementMessage tone={mutation.isError ? 'error' : 'info'}>
 						{message}
 					</AccountManagementMessage>
@@ -399,17 +397,17 @@ function AdminOrgCreditsForms(props: {
 		grant.mutate({ amountCents: amount.cents, reason: grantReason })
 	}
 	return (
-		<div css={{ display: 'grid', gap: spacing.lg }}>
+		<div {...css({ '--display': 'grid', '--gap': spacing.lg })}>
 			<form
 				aria-label="Grant organization credits"
 				onSubmit={submitGrant}
-				css={{
-					display: 'grid',
-					gap: spacing.md,
-					gridTemplateColumns: 'minmax(0, 10rem) minmax(0, 1fr) auto',
-					alignItems: 'end',
-					[mq.mobile]: { gridTemplateColumns: '1fr' },
-				}}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.md,
+					'--grid-template-columns': 'minmax(0, 10rem) minmax(0, 1fr) auto',
+					'--align-items': 'end',
+					'--mobile_grid-template-columns': '1fr',
+				})}
 			>
 				<Field label="Amount ($)">
 					<Input
@@ -432,7 +430,7 @@ function AdminOrgCreditsForms(props: {
 					{grant.isPending ? 'Granting…' : 'Grant'}
 				</Button>
 				{grantMessage ? (
-					<div css={{ gridColumn: '1 / -1' }}>
+					<div {...css({ '--grid-column': '1 / -1' })}>
 						<AccountManagementMessage
 							tone={
 								grant.isError || !grantMessage.startsWith('Granted')
@@ -459,15 +457,17 @@ function AdminOrgCreditsForms(props: {
 						reason: eligibilityReason,
 					})
 				}}
-				css={{
-					display: 'grid',
-					gap: spacing.md,
-					gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto',
-					alignItems: 'end',
-					[mq.mobile]: { gridTemplateColumns: '1fr' },
-				}}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.md,
+					'--grid-template-columns': 'minmax(0, 1fr) minmax(0, 1fr) auto',
+					'--align-items': 'end',
+					'--mobile_grid-template-columns': '1fr',
+				})}
 			>
-				<label css={{ ...fieldCss, display: 'flex', alignItems: 'center' }}>
+				<label
+					{...css(fieldCss, { '--display': 'flex', '--align-items': 'center' })}
+				>
 					<Checkbox
 						checked={eligible}
 						onChange={(event) => setEligible(event.currentTarget.checked)}
@@ -493,7 +493,7 @@ function AdminOrgCreditsForms(props: {
 					{eligibility.isPending ? 'Saving…' : 'Save eligibility'}
 				</Button>
 				{eligibilityMessage ? (
-					<div css={{ gridColumn: '1 / -1' }}>
+					<div {...css({ '--grid-column': '1 / -1' })}>
 						<AccountManagementMessage
 							tone={
 								eligibility.isError ||
@@ -601,10 +601,12 @@ export function AdminOrgsPage(props: {
 					href: `/admin/orgs/${encodeURIComponent(org.slug)}`,
 					cells: {
 						organization: (
-							<span css={{ display: 'grid' }}>
+							<span {...css({ '--display': 'grid' })}>
 								<span>{org.displayName || `@${org.slug}`}</span>
 								{org.kind === 'team' ? (
-									<span css={{ color: colors.textMuted }}>@{org.slug}</span>
+									<span {...css({ '--color': colors.textMuted })}>
+										@{org.slug}
+									</span>
 								) : null}
 							</span>
 						),
@@ -626,7 +628,7 @@ export function AdminOrgsPage(props: {
 			{props.payload.total > props.payload.pageSize ? (
 				<Inline
 					justify="between"
-					css={{ color: colors.textMuted, padding: spacing.sm }}
+					{...css({ '--color': colors.textMuted, '--padding': spacing.sm })}
 				>
 					<span>
 						Page {props.payload.page} of{' '}
@@ -799,7 +801,7 @@ export function AdminOrgDetailPage(props: {
 				)}
 			</AccountManagementPanel>
 			<AccountManagementPanel title="Seats & members">
-				<p css={{ margin: 0 }}>
+				<p {...css({ '--margin': 0 })}>
 					{data.seats.live} {data.seats.live === 1 ? 'seat' : 'seats'} (owners
 					and members) · {data.seats.billingOnly} billing-only{' '}
 					{data.seats.billingOnly === 1 ? 'member' : 'members'}
@@ -854,7 +856,7 @@ export function AdminOrgDetailPage(props: {
 				/>
 			</AccountManagementPanel>
 			<AccountManagementPanel title="Credits">
-				<p css={{ margin: 0 }}>
+				<p {...css({ '--margin': 0 })}>
 					Balance: {formatMicroUsd(data.wallet.balanceMicroUsd)} ·{' '}
 					{data.wallet.unlocked ? 'Unlocked' : 'Locked'}
 				</p>

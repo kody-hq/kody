@@ -1,9 +1,9 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { Input } from '../components/input.tsx'
 import { spacing } from '#universal/styles/tokens.ts'
 import { useId, useState } from 'react'
-import { getFieldControlCss } from '#universal/styles/style-primitives.ts'
+
 import { workbookColumnLabel } from '#universal/workbook-display.ts'
 import {
 	resolveWorkbookAddress,
@@ -32,8 +32,15 @@ export function WorkbookNamedRangesDialog({
 
 	return (
 		<ModalDialog label="Manage named ranges" width={420} onClose={onClose}>
-			<div css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}>
-				<h2 css={{ margin: 0, fontSize: '1rem' }}>Manage named ranges</h2>
+			<div
+				{...css({
+					'--display': 'grid',
+					'--gap': `calc(${spacing.xs} * 12 / 4)`,
+				})}
+			>
+				<h2 {...css({ '--margin': 0, '--font-size': '1rem' })}>
+					Manage named ranges
+				</h2>
 				{ranges.length > 0 ? (
 					<Combobox
 						id={id}
@@ -44,7 +51,7 @@ export function WorkbookNamedRangesDialog({
 						onChange={setName}
 					/>
 				) : (
-					<p css={{ margin: 0 }}>No named ranges</p>
+					<p {...css({ '--margin': 0 })}>No named ranges</p>
 				)}
 				{range && (
 					<NamedRangeEditor
@@ -90,7 +97,7 @@ function NamedRangeEditor({
 	}
 	return (
 		<form
-			css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
+			{...css({ '--display': 'grid', '--gap': `calc(${spacing.xs} * 12 / 4)` })}
 			onSubmit={(event) => {
 				event.preventDefault()
 				const sheet = workbook.sheets.find((sheet) => sheet.id === sheetId)
@@ -110,26 +117,25 @@ function NamedRangeEditor({
 				options={workbook.sheets.map(({ id, name }) => ({ id, label: name }))}
 				onChange={setSheetId}
 			/>
-			<label css={{ display: 'grid', gap: spacing.xs }}>
+			<label {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 				Cell range
 				<Input
-					css={getFieldControlCss()}
 					value={address}
 					onChange={(event) => setAddress(event.currentTarget.value)}
 					placeholder="A1:B4"
 				/>
 			</label>
 			{error && (
-				<p role="alert" css={{ margin: 0 }}>
+				<p role="alert" {...css({ '--margin': 0 })}>
 					{error}
 				</p>
 			)}
 			<div
-				css={{
-					display: 'flex',
-					justifyContent: 'space-between',
-					gap: spacing.sm,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--justify-content': 'space-between',
+					'--gap': spacing.sm,
+				})}
 			>
 				<Button
 					type="button"

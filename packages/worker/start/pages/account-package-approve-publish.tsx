@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { parseListingOwnerUsername } from '#universal/community-links.ts'
 import { Button } from '../components/button.tsx'
 import {
@@ -71,16 +71,16 @@ function renderListingBehindPrompt(input: {
 	return (
 		<div
 			data-testid="approve-publish-listing-syncing"
-			css={{
-				display: 'grid',
-				gap: spacing.xs,
-				padding: spacing.sm,
-				borderRadius: '0.55rem',
-				border: `1px solid ${colors.border}`,
-				backgroundColor: colors.surface,
-			}}
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.xs,
+				'--padding': spacing.sm,
+				'--border-radius': '0.55rem',
+				'--border': `1px solid ${colors.border}`,
+				'--background-color': colors.surface,
+			})}
 		>
-			<p css={{ margin: 0, color: colors.text }}>
+			<p {...css({ '--margin': 0, '--color': colors.text })}>
 				The community listing is catching up to this published version. No extra
 				republish step is required.
 			</p>
@@ -245,7 +245,7 @@ export function AccountPackageApprovePublishRoute({
 			{promotedListing ? (
 				<section
 					data-testid="package-approve-publish-success"
-					css={getAccentCalloutCss()}
+					{...css(getAccentCalloutCss())}
 				>
 					<p>
 						{payload.package.name} is published at{' '}
@@ -260,20 +260,20 @@ export function AccountPackageApprovePublishRoute({
 			{payload && !promotedListing ? (
 				<section
 					data-testid="package-approve-publish-card"
-					css={getAccentCalloutCss()}
+					{...css(getAccentCalloutCss())}
 				>
-					<div css={{ display: 'grid', gap: spacing.xs }}>
+					<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 						<h2
-							css={{
-								margin: 0,
-								fontSize: typography.fontSize.lg,
-								fontWeight: typography.fontWeight.semibold,
-								color: colors.text,
-							}}
+							{...css({
+								'--margin': 0,
+								'--font-size': typography.fontSize.lg,
+								'--font-weight': typography.fontWeight.semibold,
+								'--color': colors.text,
+							})}
 						>
 							{payload.package.name}
 						</h2>
-						<p css={{ margin: 0, color: colors.textMuted }}>
+						<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 							{payload.package.lockedAt
 								? 'This package protects its default branch. Review merge requests before changes go live.'
 								: 'This package is not locked. Lock it from the package page if you want later publishes to require approval.'}
@@ -283,13 +283,13 @@ export function AccountPackageApprovePublishRoute({
 					{payload.secretMountCompatNotice ? (
 						<p
 							data-testid="secret-mount-compat-notice"
-							css={{
-								margin: 0,
-								color: colors.text,
-								padding: spacing.sm,
-								borderRadius: '0.55rem',
-								border: `1px solid ${colors.warning}`,
-							}}
+							{...css({
+								'--margin': 0,
+								'--color': colors.text,
+								'--padding': spacing.sm,
+								'--border-radius': '0.55rem',
+								'--border': `1px solid ${colors.warning}`,
+							})}
 						>
 							{payload.secretMountCompatNotice}
 						</p>
@@ -305,14 +305,14 @@ export function AccountPackageApprovePublishRoute({
 							<p
 								key={id}
 								data-testid={id}
-								css={{
-									margin: 0,
-									color: colors.text,
-									padding: spacing.sm,
-									borderRadius: '0.55rem',
-									border: `1px solid ${colors.warning}`,
-									whiteSpace: 'pre-wrap',
-								}}
+								{...css({
+									'--margin': 0,
+									'--color': colors.text,
+									'--padding': spacing.sm,
+									'--border-radius': '0.55rem',
+									'--border': `1px solid ${colors.warning}`,
+									'--white-space': 'pre-wrap',
+								})}
 							>
 								{notice}
 							</p>
@@ -325,7 +325,7 @@ export function AccountPackageApprovePublishRoute({
 					{nothingToPublish && headUpToDate ? (
 						<p
 							data-testid="approve-publish-empty-state"
-							css={{ margin: 0, color: colors.textMuted }}
+							{...css({ '--margin': 0, '--color': colors.textMuted })}
 						>
 							You are all caught up. Come back here when HEAD moves to publish
 							an unlocked package.
@@ -334,24 +334,27 @@ export function AccountPackageApprovePublishRoute({
 					{detailItems.length > 0 ? (
 						<details
 							data-testid="package-approve-publish-details"
-							css={accountDisclosureCss}
+							{...css(accountDisclosureCss)}
 						>
 							<summary>Details</summary>
 							<MetadataGrid items={detailItems} />
 						</details>
 					) : null}
 					<div
-						css={{
-							display: 'flex',
-							flexWrap: 'wrap',
-							gap: spacing.xs,
-						}}
+						{...css({
+							'--display': 'flex',
+							'--flex-wrap': 'wrap',
+							'--gap': spacing.xs,
+						})}
 					>
 						{payload.package.lockedAt ? (
 							<Button
 								href={mergeRequestsHref}
 								variant="primary"
-								css={{ display: 'inline-flex', textDecoration: 'none' }}
+								{...css({
+									'--display': 'inline-flex',
+									'--text-decoration': 'none',
+								})}
 							>
 								Review merge requests
 							</Button>
@@ -359,7 +362,10 @@ export function AccountPackageApprovePublishRoute({
 							<Button
 								href={payload.packageHref}
 								variant="primary"
-								css={{ display: 'inline-flex', textDecoration: 'none' }}
+								{...css({
+									'--display': 'inline-flex',
+									'--text-decoration': 'none',
+								})}
 							>
 								Back to package
 							</Button>
@@ -377,7 +383,10 @@ export function AccountPackageApprovePublishRoute({
 								<Button
 									href={payload.packageHref}
 									variant="secondary"
-									css={{ display: 'inline-flex', textDecoration: 'none' }}
+									{...css({
+										'--display': 'inline-flex',
+										'--text-decoration': 'none',
+									})}
 								>
 									Cancel
 								</Button>
@@ -386,7 +395,10 @@ export function AccountPackageApprovePublishRoute({
 						<Button
 							href={payload.filesHref}
 							variant="secondary"
-							css={{ display: 'inline-flex', textDecoration: 'none' }}
+							{...css({
+								'--display': 'inline-flex',
+								'--text-decoration': 'none',
+							})}
 						>
 							Browse published files
 						</Button>

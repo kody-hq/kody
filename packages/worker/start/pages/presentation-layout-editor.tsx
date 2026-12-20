@@ -1,6 +1,7 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
+import { documentTextStyle } from '../components/field-control-styles.ts'
 import { Textarea } from '../components/input.tsx'
-import { Button } from '../components/button.tsx'
+import { Button, getButtonCss } from '../components/button.tsx'
 import { htmlPreviewMaxBytes } from '#universal/html-preview.ts'
 import {
 	Menu,
@@ -22,11 +23,6 @@ import {
 	type SlideTextSlot,
 } from '#universal/presentation-slide-layouts.ts'
 import { spacing, colors, radius } from '#universal/styles/tokens.ts'
-import { getButtonCss } from '#universal/styles/style-primitives.ts'
-import {
-	overlayItemCss,
-	overlayPopupCss,
-} from '../components/overlay-styles.ts'
 import { Combobox } from '../components/combobox.tsx'
 import { ModalDialog } from '../components/modal-dialog.tsx'
 
@@ -195,53 +191,56 @@ function SlideField({
 			data-slide-object={objectIndex}
 			data-shape={shape?.kind}
 			data-fixed-height={fixedHeight || undefined}
-			css={{
-				position: onRemove ? 'absolute' : 'relative',
-				isolation: onRemove ? 'isolate' : undefined,
-				left: offset.x + 'cqw',
-				top: offset.y + 'cqh',
-				width: offset.width === undefined ? undefined : offset.width + 'cqw',
-				height: fixedHeight ? height + 'cqh' : undefined,
-				background: shape ? (shape.fill ?? slideShapeColor) : undefined,
-				outline: selected ? '1px solid ' + colors.primary : undefined,
-				borderRadius: shape?.kind === 'ellipse' ? '50%' : undefined,
-				'&:hover > button, &:focus-within > button': { opacity: 1 },
-				minWidth: 0,
-				color: title ? 'var(--slide-title-color)' : 'var(--slide-body-color)',
-				fontSize:
+			{...css({
+				'--position': onRemove ? 'absolute' : 'relative',
+				'--isolation': onRemove ? 'isolate' : undefined,
+				'--left': offset.x + 'cqw',
+				'--top': offset.y + 'cqh',
+				'--width':
+					offset.width === undefined ? undefined : offset.width + 'cqw',
+				'--height': fixedHeight ? height + 'cqh' : undefined,
+				'--background': shape ? (shape.fill ?? slideShapeColor) : undefined,
+				'--outline': selected ? '1px solid ' + colors.primary : undefined,
+				'--border-radius': shape?.kind === 'ellipse' ? '50%' : undefined,
+				'--{&:hover>button,&:focus-within>button}_opacity': 1,
+				'--min-width': '0',
+				'--color': title
+					? 'var(---slide-title-color)'
+					: 'var(---slide-body-color)',
+				'--font-size':
 					((title ? style.titleSize : style.bodySize) * (offset.size ?? 100)) /
 						100 +
 					'cqw',
-				textAlign: offset.align,
-				lineHeight: title ? style.titleLineHeight : style.bodyLineHeight,
-				fontWeight: title ? 700 : 400,
-				whiteSpace: 'pre-wrap',
-				overflowWrap: 'anywhere',
-			}}
+				'--text-align': offset.align,
+				'--line-height': title ? style.titleLineHeight : style.bodyLineHeight,
+				'--font-weight': title ? 700 : 400,
+				'--white-space': 'pre-wrap',
+				'--overflow-wrap': 'anywhere',
+			})}
 		>
 			<Button
 				variant="ghost"
 				type="button"
 				aria-label={'Move ' + label}
 				title={'Move ' + label + ' (hold Alt or Option to disable snapping)'}
-				css={{
-					position: 'absolute',
-					right: 0,
-					bottom: '100%',
-					zIndex: 1,
-					opacity: 0,
-					cursor: 'grab',
-					touchAction: 'none',
-					background: style.background,
-					color: style.titleColor,
-					border: '1px solid #ffffff56',
-					borderRadius: radius.sm,
-					fontSize: 13,
-					lineHeight: 1,
-					padding: `calc(${spacing.xs} * 3 / 4)`,
-					'@media (hover: none)': { opacity: 1 },
-					'&:active': { cursor: 'grabbing' },
-				}}
+				{...css({
+					'--position': 'absolute',
+					'--right': '0',
+					'--bottom': '100%',
+					'--z-index': 1,
+					'--opacity': 0,
+					'--cursor': 'grab',
+					'--touch-action': 'none',
+					'--background': style.background,
+					'--color': style.titleColor,
+					'--border': '1px solid #ffffff56',
+					'--border-radius': radius.sm,
+					'--font-size': '13px',
+					'--line-height': 1,
+					'--padding': `calc(${spacing.xs} * 3 / 4)`,
+					'--no-hover_opacity': 1,
+					'--active_cursor': 'grabbing',
+				})}
 				onPointerDown={(event) => {
 					if (event.button !== 0) return
 					const bounds = slideMoveBounds(field.current)
@@ -302,24 +301,24 @@ function SlideField({
 				type="button"
 				aria-label={'Resize ' + label}
 				title={'Resize ' + label}
-				css={{
-					position: 'absolute',
-					left: '100%',
-					top: fixedHeight ? undefined : 0,
-					bottom: fixedHeight ? 0 : undefined,
-					zIndex: 1,
-					opacity: 0,
-					cursor: fixedHeight ? 'nwse-resize' : 'ew-resize',
-					touchAction: 'none',
-					background: style.background,
-					color: style.titleColor,
-					border: '1px solid #ffffff56',
-					borderRadius: radius.sm,
-					fontSize: 13,
-					lineHeight: 1,
-					padding: `calc(${spacing.xs} * 3 / 4)`,
-					'@media (hover: none)': { opacity: 1 },
-				}}
+				{...css({
+					'--position': 'absolute',
+					'--left': '100%',
+					'--top': fixedHeight ? undefined : '0',
+					'--bottom': fixedHeight ? '0' : undefined,
+					'--z-index': 1,
+					'--opacity': 0,
+					'--cursor': fixedHeight ? 'nwse-resize' : 'ew-resize',
+					'--touch-action': 'none',
+					'--background': style.background,
+					'--color': style.titleColor,
+					'--border': '1px solid #ffffff56',
+					'--border-radius': radius.sm,
+					'--font-size': '13px',
+					'--line-height': 1,
+					'--padding': `calc(${spacing.xs} * 3 / 4)`,
+					'--no-hover_opacity': 1,
+				})}
 				onPointerDown={(event) => {
 					if (event.button !== 0) return
 					const dimensions = measureSize()
@@ -362,21 +361,21 @@ function SlideField({
 					type="button"
 					aria-label={'Remove ' + label}
 					title={'Remove ' + label}
-					css={{
-						position: 'absolute',
-						bottom: '100%',
-						left: 0,
-						zIndex: 1,
-						opacity: 0,
-						background: style.background,
-						color: style.titleColor,
-						border: '1px solid #ffffff56',
-						borderRadius: radius.sm,
-						fontSize: 13,
-						lineHeight: 1,
-						padding: `calc(${spacing.xs} * 3 / 4)`,
-						'@media (hover: none)': { opacity: 1 },
-					}}
+					{...css({
+						'--position': 'absolute',
+						'--bottom': '100%',
+						'--left': '0',
+						'--z-index': 1,
+						'--opacity': 0,
+						'--background': style.background,
+						'--color': style.titleColor,
+						'--border': '1px solid #ffffff56',
+						'--border-radius': radius.sm,
+						'--font-size': '13px',
+						'--line-height': 1,
+						'--padding': `calc(${spacing.xs} * 3 / 4)`,
+						'--no-hover_opacity': 1,
+					})}
 					onClick={onRemove}
 				>
 					<span aria-hidden="true">×</span>
@@ -387,12 +386,16 @@ function SlideField({
 					alt={value}
 					src={image.data}
 					draggable={false}
-					css={{ display: 'block', width: '100%', height: '100%' }}
+					{...css({
+						'--display': 'block',
+						'--width': '100%',
+						'--height': '100%',
+					})}
 				/>
 			)}
 			{!fixedHeight && (
 				<>
-					<div aria-hidden="true" css={{ visibility: 'hidden' }}>
+					<div aria-hidden="true" {...css({ '--visibility': 'hidden' })}>
 						{value || label}
 						{'\u200b'}
 					</div>
@@ -409,32 +412,31 @@ function SlideField({
 									: event.target.value,
 							)
 						}
-						css={{
-							position: 'absolute',
-							inset: 0,
-							width: '100%',
-							height: '100%',
-							boxSizing: 'border-box',
-							resize: 'none',
-							border: 0,
-							padding: 0,
-							margin: 0,
-							boxShadow: 'none',
-							borderRadius: radius.sm,
-							outline:
-								'1px dashed color-mix(in srgb, currentColor 35%, transparent)',
-							background: 'transparent',
-							font: 'inherit',
-							color: 'inherit',
-							textAlign: 'inherit',
-							whiteSpace: 'inherit',
-							overflowWrap: 'inherit',
-							'&::placeholder': {
-								color: 'var(--slide-body-color)',
-								opacity: 0.7,
+						{...css(
+							{
+								'--position': 'absolute',
+								'--inset': '0',
+								'--width': '100%',
+								'--height': '100%',
+								'--box-sizing': 'border-box',
+								'--resize': 'none',
+								'--border': '0',
+								'--padding': 0,
+								'--margin': 0,
+								'--box-shadow': 'none',
+								'--border-radius': radius.sm,
+								'--outline':
+									'1px dashed color-mix(in srgb, currentColor 35%, transparent)',
+								'--background': 'transparent',
+								'--color': 'currentColor',
+								'--white-space': 'pre-wrap',
+								'--overflow-wrap': 'anywhere',
+								'--placeholder_color': 'var(---slide-body-color)',
+								'--placeholder_opacity': 0.7,
+								'--focus-visible_outline': '2px solid ' + colors.primary,
 							},
-							'&:focus-visible': { outline: '2px solid ' + colors.primary },
-						}}
+							documentTextStyle,
+						)}
 					/>
 				</>
 			)}
@@ -673,7 +675,10 @@ export function PresentationLayoutEditor({
 	return (
 		<ModalDialog label={label} width={960} onClose={onClose}>
 			<form
-				css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
+				{...css({
+					'--display': 'grid',
+					'--gap': `calc(${spacing.xs} * 12 / 4)`,
+				})}
 				onSubmit={(event) => {
 					event.preventDefault()
 					if (!draft.title.trim() || loadingImage) return
@@ -689,12 +694,12 @@ export function PresentationLayoutEditor({
 				}}
 			>
 				<label
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						justifySelf: 'start',
-						gap: `calc(${spacing.xs} * 6 / 4)`,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--justify-self': 'start',
+						'--gap': `calc(${spacing.xs} * 6 / 4)`,
+					})}
 				>
 					Slide background
 					<input
@@ -715,19 +720,19 @@ export function PresentationLayoutEditor({
 					role="group"
 					aria-label="Slide canvas"
 					data-slide-canvas
-					css={{
-						containerType: 'size',
-						position: 'relative',
-						aspectRatio,
-						width: `min(100%, calc(65dvh * ${aspectRatio}))`,
-						marginInline: 'auto',
-						overflow: 'auto',
-						borderRadius: radius.sm,
-						background: palette.background,
-						'--slide-title-color': palette.titleColor,
-						'--slide-body-color': palette.bodyColor,
-						fontFamily: style.fontFamily,
-					}}
+					{...css({
+						'--container-type': 'size',
+						'--position': 'relative',
+						'--aspect-ratio': aspectRatio,
+						'--width': `min(100%, calc(65dvh * ${aspectRatio}))`,
+						'--margin-inline': 'auto',
+						'--overflow': 'auto',
+						'--border-radius': radius.sm,
+						'--background': palette.background,
+						'---slide-title-color': palette.titleColor,
+						'---slide-body-color': palette.bodyColor,
+						'--font-family': style.fontFamily,
+					})}
 				>
 					{(['x', 'y'] as const).map((axis) => {
 						const position = guides?.[axis]
@@ -737,39 +742,41 @@ export function PresentationLayoutEditor({
 								key={axis}
 								aria-hidden="true"
 								data-slide-guide={axis}
-								css={{
-									position: 'absolute',
-									pointerEvents: 'none',
-									zIndex: 20,
-									background: '#60a5fa',
-									boxShadow: '0 0 0 1px #172554',
-									...(axis === 'x'
+								{...css(
+									{
+										'--position': 'absolute',
+										'--pointer-events': 'none',
+										'--z-index': 20,
+										'--background': '#60a5fa',
+										'--box-shadow': '0 0 0 1px #172554',
+									},
+									axis === 'x'
 										? {
-												left: `min(${position}%, calc(100% - 1px))`,
-												top: 0,
-												bottom: 0,
-												width: 1,
+												'--left': `min(${position}%, calc(100% - 1px))`,
+												'--top': '0',
+												'--bottom': '0',
+												'--width': '1px',
 											}
 										: {
-												top: `min(${position}%, calc(100% - 1px))`,
-												left: 0,
-												right: 0,
-												height: 1,
-											}),
-								}}
+												'--top': `min(${position}%, calc(100% - 1px))`,
+												'--left': '0',
+												'--right': '0',
+												'--height': '1px',
+											},
+								)}
 							/>
 						)
 					})}
 					<div
-						css={{
-							boxSizing: 'border-box',
-							minHeight: '100%',
-							padding: style.padding + 'cqh ' + style.padding + 'cqw',
-							display: 'grid',
-							alignContent: centered ? 'center' : 'start',
-							textAlign: centered ? 'center' : 'start',
-							gap: style.titleGap + 'cqh',
-						}}
+						{...css({
+							'--box-sizing': 'border-box',
+							'--min-height': '100%',
+							'--padding': style.padding + 'cqh ' + style.padding + 'cqw',
+							'--display': 'grid',
+							'--align-content': centered ? 'center' : 'start',
+							'--text-align': centered ? 'center' : 'start',
+							'--gap': style.titleGap + 'cqh',
+						})}
 					>
 						<SlideField
 							label="Slide title"
@@ -786,14 +793,14 @@ export function PresentationLayoutEditor({
 							onChange={(title) => setDraft({ ...draft, title })}
 						/>
 						<div
-							css={{
-								display: 'grid',
-								alignItems: 'start',
-								gridTemplateColumns: columns
+							{...css({
+								'--display': 'grid',
+								'--align-items': 'start',
+								'--grid-template-columns': columns
 									? 'repeat(2, minmax(0, 1fr))'
 									: 'minmax(0, 1fr)',
-								gap: style.columnGap + 'cqw',
-							}}
+								'--gap': style.columnGap + 'cqw',
+							})}
 						>
 							<SlideField
 								label={centered ? 'Subtitle' : columns ? 'Left column' : 'Body'}
@@ -871,12 +878,12 @@ export function PresentationLayoutEditor({
 				<div
 					role="group"
 					aria-label="Selected object"
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						minHeight: 34,
-						gap: spacing.sm,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--min-height': '34px',
+						'--gap': spacing.sm,
+					})}
 				>
 					{selectedText && (
 						<>
@@ -902,7 +909,7 @@ export function PresentationLayoutEditor({
 							<div
 								role="group"
 								aria-label="Text alignment"
-								css={{ display: 'flex', gap: 2 }}
+								{...css({ '--display': 'flex', '--gap': '2px' })}
 							>
 								{slideTextAlignments.map((align) => (
 									<Button
@@ -915,14 +922,9 @@ export function PresentationLayoutEditor({
 											align
 										}
 										onClick={() => formatText({ align })}
-										css={[
-											getButtonCss({ variant: 'ghost', size: 'sm' }),
-											{
-												'&[aria-pressed="true"]': {
-													background: colors.primarySoft,
-												},
-											},
-										]}
+										{...css({
+											'--pressed_background': colors.primarySoft,
+										})}
 									>
 										{align === 'left'
 											? 'Left'
@@ -938,11 +940,11 @@ export function PresentationLayoutEditor({
 						<>
 							{selected.shape && (
 								<label
-									css={{
-										display: 'flex',
-										alignItems: 'center',
-										gap: `calc(${spacing.xs} * 6 / 4)`,
-									}}
+									{...css({
+										'--display': 'flex',
+										'--align-items': 'center',
+										'--gap': `calc(${spacing.xs} * 6 / 4)`,
+									})}
 								>
 									Fill
 									<input
@@ -982,7 +984,7 @@ export function PresentationLayoutEditor({
 					)}
 					{textBoxes.length > 0 && (
 						<Menu>
-							<MenuTrigger css={getButtonCss({ variant: 'ghost', size: 'sm' })}>
+							<MenuTrigger {...getButtonCss({ variant: 'ghost', size: 'sm' })}>
 								Arrange
 							</MenuTrigger>
 							<MenuContent
@@ -991,11 +993,9 @@ export function PresentationLayoutEditor({
 								side="top"
 								sideOffset={4}
 								align="start"
-								css={overlayPopupCss}
 								aria-label="Options"
 							>
 								<MenuItem
-									css={overlayItemCss}
 									disabled={selectedObjects.length === textBoxes.length}
 									onClick={() =>
 										setSelection(
@@ -1021,7 +1021,6 @@ export function PresentationLayoutEditor({
 								).map(([label, axis, alignment]) => (
 									<MenuItem
 										key={label}
-										css={overlayItemCss}
 										disabled={
 											selectedObjects.length === 0 ||
 											(alignment === 'distribute' && selectedObjects.length < 3)
@@ -1036,10 +1035,20 @@ export function PresentationLayoutEditor({
 					)}
 				</div>
 				{error && <p role="alert">{error}</p>}
-				<div css={{ display: 'flex', justifyContent: 'end', gap: spacing.sm }}>
+				<div
+					{...css({
+						'--display': 'flex',
+						'--justify-content': 'end',
+						'--gap': spacing.sm,
+					})}
+				>
 					<div
 						ref={menuContainer}
-						css={{ display: 'flex', gap: spacing.xs, marginInlineEnd: 'auto' }}
+						{...css({
+							'--display': 'flex',
+							'--gap': spacing.xs,
+							'--margin-inline-end': 'auto',
+						})}
 					>
 						<Button
 							type="button"
@@ -1073,7 +1082,7 @@ export function PresentationLayoutEditor({
 						</Button>
 						<Menu>
 							<MenuTrigger
-								css={getButtonCss({ variant: 'ghost' })}
+								{...getButtonCss({ variant: 'ghost' })}
 								disabled={textBoxes.length >= maxSlideTextBoxes}
 							>
 								Add shape
@@ -1084,19 +1093,12 @@ export function PresentationLayoutEditor({
 								side="top"
 								sideOffset={4}
 								align="start"
-								css={overlayPopupCss}
 								aria-label="Options"
 							>
-								<MenuItem
-									css={overlayItemCss}
-									onClick={() => addObject('rectangle')}
-								>
+								<MenuItem onClick={() => addObject('rectangle')}>
 									Rectangle
 								</MenuItem>
-								<MenuItem
-									css={overlayItemCss}
-									onClick={() => addObject('ellipse')}
-								>
+								<MenuItem onClick={() => addObject('ellipse')}>
 									Ellipse
 								</MenuItem>
 							</MenuContent>

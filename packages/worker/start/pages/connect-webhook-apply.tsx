@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { connectWebhookInput } from '../connect-input.ts'
@@ -7,7 +7,7 @@ import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.tsx'
 import { buildHumanApprovalErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
@@ -26,28 +26,26 @@ import {
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
 
-const pageCss: CSSObject = {
-	...stackedPageCss,
-	maxWidth: '36rem',
-	margin: '0 auto',
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '36rem',
+	'--margin': '0 auto',
+})
 
-const headerCss: CSSObject = {
-	...pageHeaderCss,
-	justifyItems: 'center',
-	textAlign: 'center' as const,
-}
+const headerProps = css(pageHeaderCss, {
+	'--justify-items': 'center',
+	'--text-align': 'center',
+})
 
-const metaListCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-	fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-	fontSize: '0.85rem',
-	color: colors.textMuted,
-	overflowWrap: 'anywhere' as const,
+const metaListCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
+	'--font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace',
+	'--font-size': '0.85rem',
+	'--color': colors.textMuted,
+	'--overflow-wrap': 'anywhere',
 }
 
 export function ConnectWebhookApplyRoute({
@@ -123,11 +121,11 @@ export function ConnectWebhookApplyRoute({
 	const payload = data
 
 	return (
-		<section css={pageCss} data-testid="connect-webhook-apply">
-			<header css={headerCss}>
-				<p css={pageEyebrowCss}>Webhook apply approval</p>
-				<h1 css={pageTitleCss}>Approve outbound destination</h1>
-				<p css={pageDescriptionCss}>
+		<section {...pageProps} data-testid="connect-webhook-apply">
+			<header {...headerProps}>
+				<p {...css(pageEyebrowCss)}>Webhook apply approval</p>
+				<h1 {...css(pageTitleCss)}>Approve outbound destination</h1>
+				<p {...css(pageDescriptionCss)}>
 					Same account approval flow as secret host approval
 					(`/connect/secrets`), secret package grants, and locked-package
 					publish approval. Allow only if you trust this exact registration
@@ -138,7 +136,7 @@ export function ConnectWebhookApplyRoute({
 			{message ? (
 				<>
 					<p
-						css={getAccentCalloutCss()}
+						{...css(getAccentCalloutCss())}
 						data-testid="connect-webhook-apply-message"
 					>
 						{message}
@@ -167,8 +165,8 @@ export function ConnectWebhookApplyRoute({
 			{!payload ? (
 				<LoadingIndicator label="Loading approval…" />
 			) : !payload.ok ? (
-				<section css={cardCss} data-testid="connect-webhook-apply-error">
-					<p css={{ margin: 0 }}>{payload.error}</p>
+				<section {...css(cardCss)} data-testid="connect-webhook-apply-error">
+					<p {...css({ '--margin': 0 })}>{payload.error}</p>
 					<ErrorAgentPromptButton
 						prompt={buildHumanApprovalErrorAgentPrompt({
 							activity:
@@ -179,13 +177,13 @@ export function ConnectWebhookApplyRoute({
 					/>
 				</section>
 			) : (
-				<section css={cardCss} data-testid="connect-webhook-apply-card">
-					<p css={{ marginTop: 0 }}>
+				<section {...css(cardCss)} data-testid="connect-webhook-apply-card">
+					<p {...css({ '--margin-top': 0 })}>
 						Package <strong>{payload.packageName}</strong> (
 						<code>{payload.packageKodyId}</code>) wants to register webhook{' '}
 						<code>{payload.webhookName}</code> at this destination.
 					</p>
-					<ul css={metaListCss}>
+					<ul {...css(metaListCss)}>
 						<li>method: {payload.destination.method}</li>
 						<li>url: {payload.destination.url}</li>
 						<li>
@@ -210,18 +208,18 @@ export function ConnectWebhookApplyRoute({
 						<li>fingerprint: {payload.fingerprint}</li>
 					</ul>
 					{payload.alreadyGranted ? (
-						<p css={{ marginBottom: 0 }}>
+						<p {...css({ '--margin-bottom': 0 })}>
 							This exact destination is already approved. Ask your agent to
 							retry <code>webhookUrlApply</code>.
 						</p>
 					) : (
 						<div
-							css={{
-								display: 'flex',
-								gap: spacing.sm,
-								flexWrap: 'wrap',
-								marginTop: spacing.md,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--gap': spacing.sm,
+								'--flex-wrap': 'wrap',
+								'--margin-top': spacing.md,
+							})}
 						>
 							<Button
 								type="button"

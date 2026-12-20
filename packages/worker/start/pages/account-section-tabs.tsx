@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { revealCurrentTab } from '../components/reveal-current-tab.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import {
@@ -21,14 +21,14 @@ export function AccountSectionTabs(props: {
 			aria-label={`${props.label} pages`}
 			data-testid="account-section-tabs"
 			ref={revealCurrentTab}
-			css={underlineLinkTabsCss}
+			{...css(underlineLinkTabsCss)}
 		>
 			{props.tabs.map((tab) => (
 				<SiteLink
 					key={tab.href}
 					href={tab.href}
 					aria-current={tab.active ? 'page' : undefined}
-					css={underlineLinkTabCss}
+					{...css(underlineLinkTabCss)}
 				>
 					{tab.label}
 				</SiteLink>

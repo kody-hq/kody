@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { useQuery } from '@tanstack/react-query'
-import type { CSSObject } from '@emotion/react'
+
 import type { PublishCommitChecksState as CommitChecksState } from '#client/routes/publish-commit-check-state.ts'
 import type { AccountPackagePublishCheckPayload } from '#universal/loader-data.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
@@ -70,7 +70,7 @@ export function PublishChecksPanel(props: {
 			<p
 				data-testid="approve-publish-checks-protected"
 				role="status"
-				css={{ margin: 0, color: colors.textMuted }}
+				{...css({ '--margin': 0, '--color': colors.textMuted })}
 			>
 				Checks run on the merge result when you merge.
 			</p>
@@ -87,7 +87,7 @@ export function PublishChecksPanel(props: {
 					data-testid="approve-publish-checks-running"
 					role="status"
 					aria-live="polite"
-					css={{ margin: 0, color: colors.textMuted }}
+					{...css({ '--margin': 0, '--color': colors.textMuted })}
 				>
 					Running publish checks on this commit.{' '}
 					{action === 'Merge'
@@ -101,7 +101,7 @@ export function PublishChecksPanel(props: {
 					data-testid="approve-publish-checks-passed"
 					role="status"
 					aria-live="polite"
-					css={{ margin: 0, color: colors.textMuted }}
+					{...css({ '--margin': 0, '--color': colors.textMuted })}
 				>
 					Publish checks passed for this commit.
 				</p>
@@ -111,7 +111,7 @@ export function PublishChecksPanel(props: {
 				<p
 					data-testid="approve-publish-checks-unavailable"
 					role="status"
-					css={{ ...noticeCss, borderColor: colors.warning }}
+					{...css(noticeCss, { '--border-color': colors.warning })}
 				>
 					Could not run publish checks here: {state.error} {action} runs them
 					again before anything is published.
@@ -122,19 +122,21 @@ export function PublishChecksPanel(props: {
 				<section
 					data-testid="approve-publish-checks-failed"
 					role="alert"
-					css={{ ...noticeCss, borderColor: colors.error }}
+					{...css(noticeCss, { '--border-color': colors.error })}
 				>
-					<h3 css={failedTitleCss}>Publish checks failed for this commit</h3>
-					<p css={{ margin: 0, color: colors.text }}>
+					<h3 {...css(failedTitleCss)}>
+						Publish checks failed for this commit
+					</h3>
+					<p {...css({ '--margin': 0, '--color': colors.text })}>
 						{action === 'Merge'
 							? 'Merge runs publish checks again on the merge result.'
 							: 'This commit cannot be published, so Publish is off. Fix the package, push a new commit, and approve that one.'}
 					</p>
-					<ul css={failedListCss}>
+					<ul {...css(failedListCss)}>
 						{state.failedChecks.map((check, index) => (
 							<li key={`${check.kind}-${index}`}>
-								<span css={kindCss}>{check.kind}</span>
-								<pre css={messageCss}>{check.message}</pre>
+								<span className={kindClass}>{check.kind}</span>
+								<pre className={messageClass}>{check.message}</pre>
 							</li>
 						))}
 					</ul>
@@ -147,47 +149,47 @@ export function PublishChecksPanel(props: {
 	}
 }
 
-const noticeCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	margin: 0,
-	padding: spacing.sm,
-	borderRadius: '0.55rem',
-	border: `1px solid ${colors.border}`,
-	color: colors.text,
+const noticeCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--margin': 0,
+	'--padding': spacing.sm,
+	'--border-radius': '0.55rem',
+	'--border': `1px solid ${colors.border}`,
+	'--color': colors.text,
 }
 
-const failedTitleCss: CSSObject = {
-	margin: 0,
-	fontSize: typography.fontSize.base,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.error,
+const failedTitleCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-size': typography.fontSize.base,
+	'--font-weight': typography.fontWeight.semibold,
+	'--color': colors.error,
 }
 
-const failedListCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
+const failedListCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--margin': 0,
+	'--padding': 0,
+	'--list-style': 'none',
 }
 
-const kindCss: CSSObject = {
-	fontSize: typography.fontSize.xs,
-	fontWeight: typography.fontWeight.semibold,
-	textTransform: 'uppercase' as const,
-	letterSpacing: '0.04em',
-	color: colors.textMuted,
-}
+const [kindClass] = css.compose({
+	'--font-size': 'var(--size_xs)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--text-transform': 'uppercase',
+	'--letter-spacing': '0.04em',
+	'--color': 'var(--color_text-muted)',
+})()
 
-const messageCss: CSSObject = {
-	margin: 0,
-	padding: spacing.sm,
-	overflowX: 'auto' as const,
-	borderRadius: '0.45rem',
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.background,
-	font: `400 0.78rem/1.45 ${typography.fontFamilyMono}`,
-	whiteSpace: 'pre-wrap' as const,
-	color: colors.text,
-}
+const [messageClass] = css.compose({
+	'--margin': 0,
+	'--padding': 'var(--space_sm)',
+	'--overflow-x': 'auto',
+	'--border-radius': '0.45rem',
+	'--border': '1px solid var(--color_border)',
+	'--background-color': 'var(--color_background)',
+	'--font': '400 0.78rem/1.45 var(--font_mono)',
+	'--white-space': 'pre-wrap',
+	'--color': 'var(--color_text)',
+})()

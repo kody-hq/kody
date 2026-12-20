@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { createPortal } from 'react-dom'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
@@ -12,7 +12,7 @@ import {
 	RecordSelectionCheckbox,
 } from './record-table-data-controls.tsx'
 import { nestedSurfaceDarkCss } from '#universal/styles/surface.ts'
-import { keyframes, type CSSObject } from '@emotion/react'
+
 import {
 	documentDeepLinkFocus,
 	recordHighlightMs,
@@ -38,9 +38,8 @@ import {
 } from '#universal/styles/tokens.ts'
 import {
 	getSurfaceCardCss,
-	hoverMq,
+	visuallyHiddenClass,
 } from '#universal/styles/style-primitives.ts'
-import { visuallyHiddenCss } from './record-table-controls.tsx'
 
 export {
 	RecordChips,
@@ -229,251 +228,234 @@ type RecordTableProps = {
 
 const defaultScrollHeight = '22rem'
 
-const numericCss: CSSObject = {
-	textAlign: 'right',
-	fontVariantNumeric: 'tabular-nums',
+const numericCss: TokenamiProperties = {
+	'--text-align': 'right',
+	'--font-variant-numeric': 'tabular-nums',
 }
 
-const shellCss: CSSObject = {
-	containerType: 'inline-size',
-	display: 'grid',
-	gap: spacing.lg,
-	minWidth: 0,
+const shellCss: TokenamiProperties = {
+	'--container-type': 'inline-size',
+	'--display': 'grid',
+	'--gap': spacing.lg,
+	'--min-width': '0',
 }
 
-const paneCss: CSSObject = {
-	...getSurfaceCardCss(),
-	background: colors.surface,
-	boxShadow: `0 2px 8px color-mix(in srgb, ${colors.text} 3%, transparent)`,
-	'@media (prefers-color-scheme: dark)': {
-		...nestedSurfaceDarkCss,
-		boxShadow: `0 2px 8px color-mix(in srgb, ${colors.background} 25%, transparent)`,
-	},
-	padding: 0,
-	minWidth: 0,
+const paneCss: TokenamiProperties = css(getSurfaceCardCss(), {
+	'--background': colors.surface,
+	'--box-shadow': `0 2px 8px color-mix(in srgb, ${colors.text} 3%, transparent)`,
+	'--dark_background': nestedSurfaceDarkCss['--background'],
+	'--dark_border-color': nestedSurfaceDarkCss['--border-color'],
+	'--dark_box-shadow': `0 2px 8px color-mix(in srgb, ${colors.background} 25%, transparent)`,
+	'--padding': 0,
+	'--min-width': '0',
+
 	// Clip only the corners; the table scroller owns overflow so wide rows
 	// scroll instead of disappearing under the rounded card edge.
-	overflow: 'clip',
+	'--overflow': 'clip',
+}).style
+
+const tableScrollerCss: TokenamiProperties = {
+	'--width': '100%',
+	'--min-width': '0',
+	'--overflow-x': 'auto',
 }
 
-const tableScrollerCss: CSSObject = {
-	width: '100%',
-	minWidth: 0,
-	overflowX: 'auto',
-	WebkitOverflowScrolling: 'touch',
-}
+const toolbarCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--flex-wrap': 'wrap',
+	'--padding': `${spacing.sm} ${spacing.md}`,
+	'--border-bottom': `1px solid ${colors.borderSubtle}`,
 
-const toolbarCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	flexWrap: 'wrap' as const,
-	padding: `${spacing.sm} ${spacing.md}`,
-	borderBottom: `1px solid ${colors.borderSubtle}`,
 	// Conditional actions share field sizing so appearing buttons do not grow the row.
-	'& > button:not([data-stack-toggle])': {
-		borderWidth: '1px',
-		fontSize: 'var(--control-font-size, 1rem)',
-		lineHeight: 'var(--control-line-height, 1.2)',
-		paddingBlock: `var(--control-padding-y, ${spacing.md})`,
-		minHeight: 'var(--control-min-height, auto)',
-	},
-	'@container (max-width: 620px)': {
-		gap: spacing.xs,
-	},
+	'--{&>button:not([data-stack-toggle])}_border-width': '1px',
+	'--{&>button:not([data-stack-toggle])}_font-size':
+		'var(--_control-font-size, 1rem)',
+	'--{&>button:not([data-stack-toggle])}_line-height':
+		'var(--_control-line-height, 1.2)',
+	'--{&>button:not([data-stack-toggle])}_padding-block': `var(--_control-padding-y, ${spacing.md})`,
+	'--{&>button:not([data-stack-toggle])}_min-height':
+		'var(--_control-min-height, auto)',
+	'--container-620_gap': spacing.xs,
 }
 
-const countCss: CSSObject = {
-	margin: `0 0 0 auto`,
-	fontSize: typography.fontSize.xs,
-	color: colors.textMuted,
-	whiteSpace: 'nowrap' as const,
-	fontVariantNumeric: 'tabular-nums',
+const countCss: TokenamiProperties = {
+	'--margin': `0 0 0 auto`,
+	'--font-size': typography.fontSize.xs,
+	'--color': colors.textMuted,
+	'--white-space': 'nowrap',
+	'--font-variant-numeric': 'tabular-nums',
+
 	// A refetch dims the count rather than replacing its text. The search field
 	// beside it is `flex: 1 1 12rem`, so any width change here resizes the box
 	// the reader is typing into.
-	transition: `opacity 120ms ${transitions.easeOut}`,
-	'&[data-busy]': { opacity: 0.45 },
-	'@container (max-width: 620px)': { marginLeft: 0 },
+	'--transition': `opacity 120ms ${transitions.easeOut}`,
+	'--{&[data-busy]}_opacity': 0.45,
+	'--container-620_margin-left': 0,
 }
 
-const tableCss: CSSObject = {
-	width: '100%',
-	tableLayout: 'fixed' as const,
-	borderCollapse: 'collapse' as const,
-	fontSize: typography.fontSize.sm,
+const tableCss: TokenamiProperties = {
+	'--width': '100%',
+	'--table-layout': 'fixed',
+	'--border-collapse': 'collapse',
+	'--font-size': typography.fontSize.sm,
 }
 
-const headCellCss: CSSObject = {
-	position: 'sticky' as const,
-	top: 0,
-	zIndex: 1,
-	textAlign: 'left' as const,
-	fontSize: '0.7rem',
-	fontWeight: 700,
-	letterSpacing: '0.08em',
-	textTransform: 'uppercase' as const,
-	color: colors.textMuted,
-	padding: `${spacing.xs} ${spacing.md}`,
-	borderBottom: `1px solid ${colors.borderSubtle}`,
-	whiteSpace: 'nowrap' as const,
-	backgroundColor: colors.surface,
+const headCellCss: TokenamiProperties = {
+	'--position': 'sticky',
+	'--top': '0',
+	'--z-index': 1,
+	'--text-align': 'left',
+	'--font-size': '0.7rem',
+	'--font-weight': 700,
+	'--letter-spacing': '0.08em',
+	'--text-transform': 'uppercase',
+	'--color': colors.textMuted,
+	'--padding': `${spacing.xs} ${spacing.md}`,
+	'--border-bottom': `1px solid ${colors.borderSubtle}`,
+	'--white-space': 'nowrap',
+	'--background-color': colors.surface,
 }
 
-const cellCss: CSSObject = {
-	padding: `${spacing.sm} ${spacing.md}`,
-	borderBottom: `1px solid ${colors.borderSubtle}`,
-	verticalAlign: 'middle' as const,
-	color: colors.text,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
+const cellCss: TokenamiProperties = {
+	'--padding': `${spacing.sm} ${spacing.md}`,
+	'--border-bottom': `1px solid ${colors.borderSubtle}`,
+	'--vertical-align': 'middle',
+	'--color': colors.text,
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
 }
 
 /** Stacking is an explicit display choice, independent of container width. */
-const cardFallbackCss: CSSObject = {
-	'& thead': { display: 'none' },
-	'& table, & tbody, & tr, & td': { display: 'block', width: 'auto' },
-	'& tbody tr[data-record-row]': { padding: 0 },
-	'& tbody tr:not([data-record-row])': {
-		borderBottom: `1px solid ${colors.borderSubtle}`,
-		padding: `${spacing.sm} ${spacing.md}`,
-	},
-	'& td': {
-		textAlign: 'left',
-		whiteSpace: 'normal',
-		overflowWrap: 'anywhere',
-		borderBottom: 0,
-		padding: '0.1rem 0',
-		display: 'flex',
-		gap: spacing.sm,
-		alignItems: 'baseline',
-	},
-	'& td:not([data-label])::before': { content: 'none' },
-	'& td::before': {
-		content: 'attr(data-label)',
-		flex: 'none',
-		minWidth: '6.5rem',
-		fontSize: '0.68rem',
-		fontWeight: 700,
-		letterSpacing: '0.07em',
-		textTransform: 'uppercase',
-		color: colors.textMuted,
-	},
-	'& td[data-primary]': {
-		display: 'block',
-		fontSize: typography.fontSize.base,
-		marginBottom: spacing.xs,
-	},
-	'& td[data-primary]::before': { content: 'none' },
-	'& tr[data-record-row] > td': { padding: 0 },
-	'& tr[data-record-row] > td::before': { content: 'none' },
+const cardFallbackCss: TokenamiProperties = {
+	'--{&_thead}_display': 'none',
+	'--{&_table,&_tbody,&_tr,&_td}_display': 'block',
+	'--{&_table,&_tbody,&_tr,&_td}_width': 'auto',
+	'--{&_tbody_tr[data-record-row]}_padding': 0,
+	'--{&_tbody_tr:not([data-record-row])}_border-bottom': `1px solid ${colors.borderSubtle}`,
+	'--{&_tbody_tr:not([data-record-row])}_padding': `${spacing.sm} ${spacing.md}`,
+	'--{&_td}_text-align': 'left',
+	'--{&_td}_white-space': 'normal',
+	'--{&_td}_overflow-wrap': 'anywhere',
+	'--{&_td}_border-bottom': '0',
+	'--{&_td}_padding': '0.1rem 0',
+	'--{&_td}_display': 'flex',
+	'--{&_td}_gap': spacing.sm,
+	'--{&_td}_align-items': 'baseline',
+	'--{&_td:not([data-label])::before}_content': 'none',
+	'--{&_td::before}_content': 'attr(data-label)',
+	'--{&_td::before}_flex': 'none',
+	'--{&_td::before}_min-width': '6.5rem',
+	'--{&_td::before}_font-size': '0.68rem',
+	'--{&_td::before}_font-weight': 700,
+	'--{&_td::before}_letter-spacing': '0.07em',
+	'--{&_td::before}_text-transform': 'uppercase',
+	'--{&_td::before}_color': colors.textMuted,
+	'--{&_td[data-primary]}_display': 'block',
+	'--{&_td[data-primary]}_font-size': typography.fontSize.base,
+	'--{&_td[data-primary]}_margin-bottom': spacing.xs,
+	'--{&_td[data-primary]::before}_content': 'none',
+	'--{&_tr[data-record-row]>td}_padding': 0,
+	'--{&_tr[data-record-row]>td::before}_content': 'none',
 }
-
-const recordHighlight = keyframes({
-	from: { backgroundColor: colors.primarySoftStrong },
-	to: { backgroundColor: colors.primarySoftest },
-})
 
 /** The brief flash on a record a deep link opened; static under reduced motion. */
-const recordHighlightCss: CSSObject = {
-	animation: `${recordHighlight} ${recordHighlightMs}ms ease-out`,
-	'@media (prefers-reduced-motion: reduce)': {
-		animation: 'none',
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '-2px',
-	},
+const recordHighlightCss: TokenamiProperties = {
+	'--animation': `var(--anim_record-highlight) ${recordHighlightMs}ms ease-out`,
+	'--reduce-motion_animation': 'none',
+	'--reduce-motion_outline': `2px solid ${colors.primary}`,
+	'--reduce-motion_outline-offset': '-2px',
 }
 
-const rowCss: CSSObject = {
-	'&[data-selected]': {
-		backgroundColor: colors.primarySoftest,
-		boxShadow: `inset 3px 0 0 ${colors.primary}`,
-	},
+const rowCss: TokenamiProperties = {
+	'--selected-row_background-color': colors.primarySoftest,
+	'--selected-row_box-shadow': `inset 3px 0 0 ${colors.primary}`,
+
 	// Same offset as `accountSectionCss`: clear the sticky site header when
 	// scroll restoration lands on this row.
-	'&[data-record-focus]': { scrollMarginTop: '5.5rem' },
-	'&[data-record-highlight]': recordHighlightCss,
-	[hoverMq]: {
-		'&:not([data-selected]):hover': { backgroundColor: colors.background },
-	},
+	'--{&[data-record-focus]}_scroll-margin-top': '5.5rem',
+	'--highlight-row_animation': recordHighlightCss['--animation'],
+	'--reduce-motion_highlight-row_animation':
+		recordHighlightCss['--reduce-motion_animation'],
+	'--reduce-motion_highlight-row_outline':
+		recordHighlightCss['--reduce-motion_outline'],
+	'--reduce-motion_highlight-row_outline-offset':
+		recordHighlightCss['--reduce-motion_outline-offset'],
+	'--fine-pointer_{&:not([data-selected]):hover}_background-color':
+		colors.background,
 }
 
-const primaryCellCss: CSSObject = {
-	...cellCss,
-	fontWeight: 620,
-	whiteSpace: 'nowrap' as const,
-	'@container (max-width: 620px)': {
-		whiteSpace: 'normal',
-		overflow: 'visible',
-		overflowWrap: 'anywhere',
-	},
+const primaryCellCss: TokenamiProperties = css(cellCss, {
+	'--font-weight': 620,
+	'--white-space': 'nowrap',
+	'--container-620_white-space': 'normal',
+	'--container-620_overflow': 'visible',
+	'--container-620_overflow-wrap': 'anywhere',
+}).style
+
+const rowLinkCss: TokenamiProperties = {
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--min-height': '24px',
+	'--color': colors.text,
+	'--text-decoration': 'none',
+	'--hover_text-decoration': 'underline',
 }
 
-const rowLinkCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	minHeight: '24px',
-	color: colors.text,
-	textDecoration: 'none',
-	'&:hover': { textDecoration: 'underline' },
+const [primaryCellContentClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+})()
+
+const [recordRowClass] = css.compose({
+	'--{&>td}_padding': 0,
+	'--{&>td}_background-color': 'var(--color_background)',
+	'--{&>td}_box-shadow': 'inset 3px 0 0 var(--color_primary)',
+	'--{&>td}_border-bottom': '1px solid var(--color_border-subtle)',
+	// The editor (datetime-local, combobox, long help text) must not
+	// contribute min-content width back into the table.
+	'--{&>td}_min-width': '0',
+})()
+
+const emptyCss: TokenamiProperties = {
+	'--margin': 0,
+	'--padding': spacing.lg,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
 }
 
-const primaryCellContentCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	minWidth: 0,
-}
+const emptyStateProps = css(emptyCss, {
+	'--display': 'grid',
+	'--gap': spacing.md,
+	'--justify-items': 'start',
+})
 
-const recordRowCss: CSSObject = {
-	'& > td': {
-		padding: 0,
-		backgroundColor: colors.background,
-		boxShadow: `inset 3px 0 0 ${colors.primary}`,
-		borderBottom: `1px solid ${colors.borderSubtle}`,
-		// The editor (datetime-local, combobox, long help text) must not
-		// contribute min-content width back into the table.
-		minWidth: 0,
-	},
-}
-
-const emptyCss: CSSObject = {
-	margin: 0,
-	padding: spacing.lg,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
-
-const emptyStateCss: CSSObject = {
-	...emptyCss,
-	display: 'grid',
-	gap: spacing.md,
-	justifyItems: 'start',
-}
-
-const emptyActionsCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	gap: spacing.sm,
+const emptyActionsCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
 }
 
 /** Padding and rhythm for whatever a screen renders as its record. */
-export const recordBodyCss: CSSObject = {
-	padding: spacing.lg,
-	display: 'grid',
-	gap: spacing.lg,
-	minWidth: 0,
-	maxWidth: '100%',
+export const recordBodyCss: TokenamiProperties = {
+	'--padding': spacing.lg,
+	'--display': 'grid',
+	'--gap': spacing.lg,
+	'--min-width': '0',
+	'--max-width': '100%',
 }
 
-const footerCss: CSSObject = {
-	display: 'grid',
-	padding: spacing.sm,
-	borderTop: `1px solid ${colors.borderSubtle}`,
+const footerCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--padding': spacing.sm,
+	'--border-top': `1px solid ${colors.borderSubtle}`,
 }
 
 function columnCss(column: RecordTableColumn) {
-	return [column.align === 'end' ? numericCss : null]
+	return column.align === 'end' && numericCss
 }
 
 const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
@@ -515,13 +497,11 @@ const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 			aria-rowindex={virtualIndex === undefined ? undefined : virtualIndex + 2}
 			data-selected={selected ? 'true' : undefined}
 			data-record-focus={selected ? 'true' : undefined}
-			css={[
+			{...css(
 				rowCss,
 				virtualMode &&
-					pointerHover === false && {
-						'&:hover': { background: 'transparent' },
-					},
-			]}
+					pointerHover === false && { '--hover_background': 'transparent' },
+			)}
 		>
 			{selectionCell}
 			{columns.map((column) => {
@@ -540,17 +520,15 @@ const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 								mode === 'expand' ? (expanded ? 'true' : 'false') : undefined
 							}
 							aria-controls={expanded ? recordRowId : undefined}
-							css={[
+							{...css(
 								rowLinkCss,
 								virtualMode && {
-									outline: 'none',
-									boxShadow: 'none',
-									'&:focus-visible': {
-										outline: 'none',
-										boxShadow: 'none',
-									},
+									'--outline': 'none',
+									'--box-shadow': 'none',
+									'--focus-visible_outline': 'none',
+									'--focus-visible_box-shadow': 'none',
 								},
-							]}
+							)}
 							onClick={(event: MouseEvent<HTMLAnchorElement>) => {
 								if (!onNavigate) return
 								if (
@@ -575,13 +553,13 @@ const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 						key={column.key}
 						data-label={column.label}
 						data-primary={column.primary ? 'true' : undefined}
-						css={[
+						{...css(
 							column.primary ? primaryCellCss : cellCss,
-							...columnCss(column),
-						]}
+							columnCss(column),
+						)}
 					>
 						{primaryLink && row.primaryAccessory ? (
-							<span css={primaryCellContentCss}>
+							<span className={primaryCellContentClass}>
 								{primaryLink}
 								{row.primaryAccessory}
 							</span>
@@ -723,15 +701,17 @@ export function RecordTable(props: RecordTableProps) {
 			<table
 				aria-label={props.ariaLabel}
 				aria-rowcount={virtualMode ? rows.length + 1 : undefined}
-				css={[
+				{...css(
 					tableCss,
-					!stacked && { minWidth: `${Math.max(24, columns.length * 10)}rem` },
-				]}
+					!stacked && {
+						'--min-width': `${Math.max(24, columns.length * 10)}rem`,
+					},
+				)}
 			>
 				<thead>
 					<tr>
 						{hasSelection ? (
-							<th css={headCellCss} scope="col">
+							<th {...css(headCellCss)} scope="col">
 								<RecordSelectionCheckbox
 									label="Select this page"
 									checked={
@@ -756,7 +736,7 @@ export function RecordTable(props: RecordTableProps) {
 											? 'descending'
 											: undefined
 								}
-								css={[headCellCss, ...columnCss(column)]}
+								{...css(headCellCss, columnCss(column))}
 							>
 								{model.getColumn(column.key)!.getCanSort() ? (
 									// oxlint-disable-next-line kody-custom/prefer-shared-button -- column header sort control that inherits the header text style
@@ -765,14 +745,13 @@ export function RecordTable(props: RecordTableProps) {
 										onClick={model
 											.getColumn(column.key)!
 											.getToggleSortingHandler()}
-										css={{
-											font: 'inherit',
-											color: 'inherit',
-											background: 'none',
-											border: 0,
-											padding: 0,
-											cursor: 'pointer',
-										}}
+										{...css({
+											'--color': 'currentColor',
+											'--background': 'none',
+											'--border': '0',
+											'--padding': 0,
+											'--cursor': 'pointer',
+										})}
 									>
 										{column.label}{' '}
 										<span aria-hidden="true">
@@ -826,7 +805,7 @@ export function RecordTable(props: RecordTableProps) {
 									<th
 										colSpan={colSpan}
 										scope="rowgroup"
-										css={{ ...headCellCss, position: 'static' }}
+										{...css(headCellCss, { '--position': 'static' })}
 									>
 										{props.rowGroup(row)}
 									</th>
@@ -856,7 +835,7 @@ export function RecordTable(props: RecordTableProps) {
 								onNavigate={onNavigate}
 								selectionCell={
 									hasSelection ? (
-										<td css={cellCss}>
+										<td {...css(cellCss)}>
 											<RecordSelectionCheckbox
 												label={`Select ${row.selectionLabel ?? row.id}`}
 												checked={modelRows[rowIndex]!.getIsSelected()}
@@ -874,7 +853,7 @@ export function RecordTable(props: RecordTableProps) {
 									key={`${row.id}-record`}
 									id={recordRowId}
 									data-record-row="true"
-									css={recordRowCss}
+									className={recordRowClass}
 								>
 									<td colSpan={colSpan}>{props.record}</td>
 								</tr>
@@ -907,16 +886,16 @@ export function RecordTable(props: RecordTableProps) {
 			rows.length > 0 ? (
 				<div
 					key="record-table-toolbar"
-					css={[
+					{...css(
 						toolbarCss,
 						props.compactToolbar && {
-							padding: 0,
-							borderBottom: 0,
-							flex: 1,
-							flexWrap: 'nowrap',
-							minWidth: 0,
+							'--padding': 0,
+							'--border-bottom': '0',
+							'--flex': 1,
+							'--flex-wrap': 'nowrap',
+							'--min-width': '0',
 						},
-					]}
+					)}
 				>
 					{props.toolbar}
 
@@ -929,7 +908,7 @@ export function RecordTable(props: RecordTableProps) {
 						/>
 					) : null}
 					{props.countLabel ? (
-						<p css={countCss} data-busy={props.busy ? 'true' : undefined}>
+						<p {...css(countCss)} data-busy={props.busy ? 'true' : undefined}>
 							{props.countLabel}
 						</p>
 					) : null}
@@ -944,13 +923,11 @@ export function RecordTable(props: RecordTableProps) {
 						aria-pressed={stacked}
 						title={stacked ? 'Show table rows' : 'Stack rows'}
 						onClick={() => setStacked((value) => !value)}
-						css={{
-							marginInlineStart: props.countLabel ? undefined : 'auto',
-							display: virtualMode ? 'none' : undefined,
-							'&[aria-pressed="true"]': {
-								backgroundColor: colors.primarySoftest,
-							},
-						}}
+						{...css({
+							'--margin-inline-start': props.countLabel ? undefined : 'auto',
+							'--display': virtualMode ? 'none' : undefined,
+							'--pressed_background-color': colors.primarySoftest,
+						})}
 					>
 						<svg
 							width="16"
@@ -971,7 +948,7 @@ export function RecordTable(props: RecordTableProps) {
 					 * Polite because this narrates something the reader started;
 					 * assertive would interrupt their own typing.
 					 */}
-					<span css={visuallyHiddenCss} aria-live="polite">
+					<span className={visuallyHiddenClass} aria-live="polite">
 						{props.busy ? 'Updating…' : ''}
 					</span>
 				</div>
@@ -983,75 +960,135 @@ export function RecordTable(props: RecordTableProps) {
 				aria-label={props.ariaLabel}
 				aria-busy={props.busy ? 'true' : undefined}
 				data-record-focus-pending={focusPending ? 'true' : undefined}
-				css={[
+				{...css(
 					shellCss,
 					virtualMode && {
-						display: 'flex',
-						flexDirection: 'column',
-						flex: 1,
-						minHeight: 0,
-						gap: 0,
+						'--display': 'flex',
+						'--flex-direction': 'column',
+						'--flex': 1,
+						'--min-height': '0',
+						'--gap': 0,
 					},
-				]}
+				)}
 			>
 				<div
 					data-joined=""
-					css={[
+					{...css(
 						paneCss,
 						virtualMode && {
-							display: 'flex',
-							flexDirection: 'column',
-							flex: 1,
-							minHeight: 0,
-							border: 0,
-							borderRadius: 0,
-							boxShadow: 'none',
+							'--display': 'flex',
+							'--flex-direction': 'column',
+							'--flex': 1,
+							'--min-height': '0',
+							'--border': '0',
+							'--border-radius': '0',
+							'--box-shadow': 'none',
 						},
 						props.dense && {
-							borderRadius: '0.375rem',
-							boxShadow: 'none',
-							backgroundImage: 'none',
-							'& table': { tableLayout: 'auto', fontSize: '0.8rem' },
-							'& td, & th': { padding: `${spacing.sm} ${spacing.sm}` },
-							'& th': {
-								textTransform: 'none',
-								letterSpacing: 0,
-								fontWeight: 500,
-							},
+							'--border-radius': '0.375rem',
+							'--box-shadow': 'none',
+							'--background-image': 'none',
+							'--{&_table}_table-layout': 'auto',
+							'--{&_table}_font-size': '0.8rem',
+							'--{&_td,&_th}_padding': `${spacing.sm} ${spacing.sm}`,
+							'--{&_th}_text-transform': 'none',
+							'--{&_th}_letter-spacing': '0',
+							'--{&_th}_font-weight': 500,
 						},
 						stacked && cardFallbackCss,
 						props.surface === 'plain' && {
-							background: 'transparent',
-							border: 0,
-							borderRadius: 0,
-							boxShadow: 'none',
-							'& th': { backgroundColor: colors.background },
-							'@media (prefers-color-scheme: dark)': {
-								background: 'transparent',
-								boxShadow: 'none',
-							},
+							'--background': 'transparent',
+							'--border': '0',
+							'--border-radius': '0',
+							'--box-shadow': 'none',
+							'--{&_th}_background-color': colors.background,
+							'--dark_background': 'transparent',
+							'--dark_box-shadow': 'none',
 						},
 						props.stackWhenNarrow &&
 							!stacked && {
-								'@container (max-width: 620px)': {
-									...cardFallbackCss,
-									'& table': { minWidth: 0 },
-									// The selection checkbox sits beside the card, not on a line of its own.
-									'& tbody tr:has(> td[data-primary])': {
-										display: 'grid',
-										gridTemplateColumns: 'auto minmax(0, 1fr)',
-										columnGap: spacing.sm,
-										alignItems: 'center',
-									},
-									'& tbody tr > td': { gridColumn: 2 },
-									'& tbody tr > td:not([data-label])': {
-										gridColumn: 1,
-										gridRow: '1 / span 8',
-										alignSelf: 'start',
-									},
-								},
+								'--container-620_{&_thead}_display':
+									cardFallbackCss['--{&_thead}_display'],
+								'--container-620_{&_table,&_tbody,&_tr,&_td}_display':
+									cardFallbackCss['--{&_table,&_tbody,&_tr,&_td}_display'],
+								'--container-620_{&_table,&_tbody,&_tr,&_td}_width':
+									cardFallbackCss['--{&_table,&_tbody,&_tr,&_td}_width'],
+								'--container-620_{&_tbody_tr[data-record-row]}_padding':
+									cardFallbackCss['--{&_tbody_tr[data-record-row]}_padding'],
+								'--container-620_{&_tbody_tr:not([data-record-row])}_border-bottom':
+									cardFallbackCss[
+										'--{&_tbody_tr:not([data-record-row])}_border-bottom'
+									],
+								'--container-620_{&_tbody_tr:not([data-record-row])}_padding':
+									cardFallbackCss[
+										'--{&_tbody_tr:not([data-record-row])}_padding'
+									],
+								'--container-620_{&_td}_text-align':
+									cardFallbackCss['--{&_td}_text-align'],
+								'--container-620_{&_td}_white-space':
+									cardFallbackCss['--{&_td}_white-space'],
+								'--container-620_{&_td}_overflow-wrap':
+									cardFallbackCss['--{&_td}_overflow-wrap'],
+								'--container-620_{&_td}_border-bottom':
+									cardFallbackCss['--{&_td}_border-bottom'],
+								'--container-620_{&_td}_padding':
+									cardFallbackCss['--{&_td}_padding'],
+								'--container-620_{&_td}_display':
+									cardFallbackCss['--{&_td}_display'],
+								'--container-620_{&_td}_gap': cardFallbackCss['--{&_td}_gap'],
+								'--container-620_{&_td}_align-items':
+									cardFallbackCss['--{&_td}_align-items'],
+								'--container-620_{&_td:not([data-label])::before}_content':
+									cardFallbackCss['--{&_td:not([data-label])::before}_content'],
+								'--container-620_{&_td::before}_content':
+									cardFallbackCss['--{&_td::before}_content'],
+								'--container-620_{&_td::before}_flex':
+									cardFallbackCss['--{&_td::before}_flex'],
+								'--container-620_{&_td::before}_min-width':
+									cardFallbackCss['--{&_td::before}_min-width'],
+								'--container-620_{&_td::before}_font-size':
+									cardFallbackCss['--{&_td::before}_font-size'],
+								'--container-620_{&_td::before}_font-weight':
+									cardFallbackCss['--{&_td::before}_font-weight'],
+								'--container-620_{&_td::before}_letter-spacing':
+									cardFallbackCss['--{&_td::before}_letter-spacing'],
+								'--container-620_{&_td::before}_text-transform':
+									cardFallbackCss['--{&_td::before}_text-transform'],
+								'--container-620_{&_td::before}_color':
+									cardFallbackCss['--{&_td::before}_color'],
+								'--container-620_{&_td[data-primary]}_display':
+									cardFallbackCss['--{&_td[data-primary]}_display'],
+								'--container-620_{&_td[data-primary]}_font-size':
+									cardFallbackCss['--{&_td[data-primary]}_font-size'],
+								'--container-620_{&_td[data-primary]}_margin-bottom':
+									cardFallbackCss['--{&_td[data-primary]}_margin-bottom'],
+								'--container-620_{&_td[data-primary]::before}_content':
+									cardFallbackCss['--{&_td[data-primary]::before}_content'],
+								'--container-620_{&_tr[data-record-row]>td}_padding':
+									cardFallbackCss['--{&_tr[data-record-row]>td}_padding'],
+								'--container-620_{&_tr[data-record-row]>td::before}_content':
+									cardFallbackCss[
+										'--{&_tr[data-record-row]>td::before}_content'
+									],
+								'--container-620_{&_table}_min-width': '0',
+
+								// The selection checkbox sits beside the card, not on a line of its own.
+								'--container-620_{&_tbody_tr:has(>td[data-primary])}_display':
+									'grid',
+								'--container-620_{&_tbody_tr:has(>td[data-primary])}_grid-template-columns':
+									'auto minmax(0, 1fr)',
+								'--container-620_{&_tbody_tr:has(>td[data-primary])}_column-gap':
+									spacing.sm,
+								'--container-620_{&_tbody_tr:has(>td[data-primary])}_align-items':
+									'center',
+								'--container-620_{&_tbody_tr>td}_grid-column': 2,
+								'--container-620_{&_tbody_tr>td:not([data-label])}_grid-column': 1,
+								'--container-620_{&_tbody_tr>td:not([data-label])}_grid-row':
+									'1 / span 8',
+								'--container-620_{&_tbody_tr>td:not([data-label])}_align-self':
+									'start',
 							},
-					]}
+					)}
 				>
 					{props.toolbarContainer
 						? createPortal(controls, props.toolbarContainer)
@@ -1067,28 +1104,28 @@ export function RecordTable(props: RecordTableProps) {
 					 */}
 					<div
 						key="record-table-collection"
-						css={
+						{...css(
 							virtualMode
 								? {
-										flex: 1,
-										minHeight: 0,
-										display: 'flex',
-										flexDirection: 'column',
+										'--flex': 1,
+										'--min-height': '0',
+										'--display': 'flex',
+										'--flex-direction': 'column',
 									}
-								: undefined
-						}
+								: undefined,
+						)}
 					>
 						{rows.length === 0 ? (
 							(props.emptyContent ??
 							(props.emptyAction ? (
-								<div css={emptyStateCss} data-testid="record-table-empty">
-									<p css={{ margin: 0 }}>
+								<div {...emptyStateProps} data-testid="record-table-empty">
+									<p {...css({ '--margin': 0 })}>
 										{props.emptyLabel ?? 'Nothing to show yet.'}
 									</p>
-									<div css={emptyActionsCss}>{props.emptyAction}</div>
+									<div {...css(emptyActionsCss)}>{props.emptyAction}</div>
 								</div>
 							) : (
-								<p css={emptyCss}>
+								<p {...css(emptyCss)}>
 									{props.emptyLabel ?? 'Nothing to show yet.'}
 								</p>
 							)))
@@ -1139,18 +1176,24 @@ export function RecordTable(props: RecordTableProps) {
 									virtual.scrollToIndex(next, { align: 'auto' })
 								}}
 								tabIndex={stacked ? undefined : 0}
-								css={{
-									...tableScrollerCss,
-									...(virtualMode
-										? { flex: 1, minHeight: 0, overflowY: 'auto' as const }
-										: {}),
-									...(capped && !props.dataControls
+								data-table-scroller
+								{...css(
+									tableScrollerCss,
+									virtualMode
 										? {
-												maxHeight: props.scrollHeight ?? defaultScrollHeight,
-												overflowY: 'auto' as const,
+												'--flex': 1,
+												'--min-height': '0',
+												'--overflow-y': 'auto',
 											}
-										: null),
-								}}
+										: {},
+									capped && !props.dataControls
+										? {
+												'--max-height':
+													props.scrollHeight ?? defaultScrollHeight,
+												'--overflow-y': 'auto',
+											}
+										: undefined,
+								)}
 							>
 								{table}
 							</div>
@@ -1159,16 +1202,21 @@ export function RecordTable(props: RecordTableProps) {
 					{props.dataControls && !virtualMode ? (
 						<RecordTablePagination model={model} />
 					) : null}
-					{props.footer ? <div css={footerCss}>{props.footer}</div> : null}
+					{props.footer ? <div {...css(footerCss)}>{props.footer}</div> : null}
 				</div>
 				{(mode === 'pane' || orphanedRecord) && props.record ? (
 					<div
 						data-record-focus={orphanedRecord ? 'true' : undefined}
-						css={{
-							...paneCss,
-							scrollMarginTop: '5.5rem',
-							'&[data-record-highlight]': recordHighlightCss,
-						}}
+						{...css(paneCss, {
+							'--scroll-margin-top': '5.5rem',
+							'--highlight-row_animation': recordHighlightCss['--animation'],
+							'--reduce-motion_highlight-row_animation':
+								recordHighlightCss['--reduce-motion_animation'],
+							'--reduce-motion_highlight-row_outline':
+								recordHighlightCss['--reduce-motion_outline'],
+							'--reduce-motion_highlight-row_outline-offset':
+								recordHighlightCss['--reduce-motion_outline-offset'],
+						})}
 					>
 						{props.record}
 					</div>

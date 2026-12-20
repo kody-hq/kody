@@ -110,14 +110,11 @@ export function captureBrowserException(
 ) {
 	Sentry.captureException(
 		error,
-		context?.componentStack ||
-			context?.documentMeta ||
-			context?.documentHydration
+		context?.componentStack || context?.documentMeta
 			? {
 					extra: {
 						componentStack: context.componentStack,
 						documentMeta: context.documentMeta,
-						documentHydration: context.documentHydration,
 					},
 				}
 			: undefined,

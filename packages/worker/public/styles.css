@@ -321,43 +321,91 @@
 	}
 }
 
-/* Reset and base styles */
-*,
-*::before,
-*::after {
-	box-sizing: border-box;
+/* Let Tokenami components override the base typography and focus ring. */
+@layer global {
+	*,
+	*::before,
+	*::after {
+		box-sizing: border-box;
+	}
+
+	body {
+		margin: 0;
+		padding: 0;
+		font-family: var(--font-family);
+		font-size: 1.0625rem;
+		line-height: var(--line-height-body);
+		color: var(--color-text);
+		background-color: var(--color-background);
+		-webkit-font-smoothing: antialiased;
+		text-rendering: optimizeLegibility;
+		overflow-x: clip;
+	}
+
+	h1,
+	h2,
+	h3 {
+		font-family: var(--font-display);
+		font-optical-sizing: auto;
+		text-wrap: balance;
+	}
+
+	/* Let the outline follow each focused control's own corner radius. */
+	:focus-visible {
+		outline: 2.5px solid var(--color-primary);
+		outline-offset: 3px;
+	}
 }
 
-body {
-	margin: 0;
-	padding: 0;
-	font-family: var(--font-family);
-	font-size: 1.0625rem;
-	line-height: var(--line-height-body);
-	color: var(--color-text);
-	background-color: var(--color-background);
-	-webkit-font-smoothing: antialiased;
-	text-rendering: optimizeLegibility;
-	overflow-x: clip;
+/* The desktop shell mounts its own navigation above the app frame. */
+:root:has([data-desktop-navigation]) {
+	--desktop-toolbar-height: 32px;
+	--app-frame-min-height: 0px;
 }
-
-h1,
-h2,
-h3 {
-	font-family: var(--font-display);
-	font-optical-sizing: auto;
-	text-wrap: balance;
+body:has([data-desktop-navigation]) {
+	display: flex;
+	flex-direction: column;
+	min-height: 100dvh;
 }
-
-/* No `border-radius` here. This rule used to force 4px onto whatever you
-   tabbed to, visibly resquaring pills, cards, and rounded fields at the moment
-   they took focus — and since it is unlayered, no component style could win
-   against it, so it had grown a set of per-component escape hatches whose only
-   job was to put the real radius back. `outline` already follows the element's
-   own `border-radius`, so the declaration was never needed. */
-:focus-visible {
-	outline: 2.5px solid var(--color-primary);
-	outline-offset: 3px;
+body:has([data-desktop-navigation]):has([data-workspace-files]) {
+	height: 100dvh;
+	& [data-workspace-content] {
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+	}
+	& [data-workspace-files] {
+		flex: 1;
+		min-height: 0;
+		grid-template-rows: minmax(0, 1fr);
+		@media (max-width: 600px) {
+			grid-template-rows: auto minmax(0, 1fr);
+		}
+		& > aside {
+			height: auto;
+		}
+		& > [data-workspace-panel] {
+			min-height: 0;
+			flex-direction: column;
+			&::before {
+				max-height: calc(100% + 3rem);
+			}
+		}
+	}
+	& [data-workspace-files-content] {
+		height: auto;
+		min-height: 0;
+		flex: 1;
+	}
+}
+:root:has([data-workspace-breadcrumbs])::view-transition-group(*) {
+	animation-duration: 240ms;
+	animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+	:root:has([data-workspace-breadcrumbs])::view-transition-group(*) {
+		animation-duration: 0s;
+	}
 }
 
 /* The router moves focus to <main> after client-side navigation (and the
@@ -370,8 +418,7 @@ main:focus-visible {
 
 /* Connected pill controls (community search): the container
    shows one focus ring via :focus-within; inner segments must not draw
-   their own. Unlayered on purpose — component styles live in @layer rmx,
-   which the global :focus-visible rule above would otherwise always beat. */
+   their own. These exceptions take precedence over a segment’s own focus styles. */
 [data-focus-container] :focus-visible {
 	outline: none;
 }
@@ -630,8 +677,7 @@ html.is-settled {
 	border: 0;
 }
 
-/* Landing page — static classes so SSR does not emit a <style data-rmx>
-   tag per node. Tokens already live on :root. */
+/* Landing page */
 .landing-section-heading {
 	margin: 0;
 	font-size: clamp(1.9rem, 3.8vw, 2.8rem);
@@ -5237,5 +5283,89 @@ button.pw-slot:hover {
 	}
 	.kody-loading-ring {
 		animation: none;
+	}
+}
+/* These two standalone documents have no app shell or JavaScript entry.
+   Their only stylesheet is /styles.css, served even on package app hosts. */
+.kody-host-page .card {
+	border: 1px solid
+		color-mix(in srgb, var(--color-border) 30%, var(--color-surface));
+	border-radius: 1rem;
+	background-color: var(--color-surface);
+	background-image: linear-gradient(
+		145deg,
+		transparent,
+		color-mix(in srgb, var(--color-background) 15%, transparent)
+	);
+	box-shadow:
+		inset 0 1px 0 color-mix(in srgb, var(--color-surface) 80%, transparent),
+		0 8px 32px color-mix(in srgb, var(--color-text) 4%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+	.kody-host-page .card {
+		box-shadow:
+			inset 0 1px 0 color-mix(in srgb, var(--color-text) 5%, transparent),
+			0 8px 32px color-mix(in srgb, var(--color-background) 40%, transparent);
+	}
+}
+:is(.kody-host-page, .illustrated-error-page) a[data-variant] {
+	display: inline-flex;
+	justify-content: center;
+	align-items: center;
+	min-height: 3rem;
+	padding: 1rem 1.7rem;
+	border-radius: 0.625rem;
+	text-align: center;
+	text-decoration: none;
+	white-space: nowrap;
+	font: 650 1rem/1 var(--font-display);
+	color: var(--color-text);
+	box-shadow: inset 0 0 0 1.5px var(--color-border);
+	transition:
+		background-color var(--transition-fast),
+		box-shadow var(--transition-fast);
+}
+:is(.kody-host-page, .illustrated-error-page) a[data-variant='primary'] {
+	color: var(--color-on-primary);
+	background-color: var(--color-primary);
+	box-shadow: none;
+}
+@supports (corner-shape: squircle) {
+	:is(.kody-host-page, .illustrated-error-page) a[data-variant] {
+		border-radius: 1.125rem;
+		corner-shape: squircle;
+	}
+}
+@media (hover: hover) and (pointer: fine) {
+	:is(.kody-host-page, .illustrated-error-page)
+		a[data-variant='primary']:hover {
+		background-color: var(--color-primary-hover);
+		box-shadow: 0 6px 20px -8px oklch(from var(--color-primary) l c h / 0.6);
+	}
+	:is(.kody-host-page, .illustrated-error-page)
+		a[data-variant='secondary']:hover {
+		background-color: var(--color-surface);
+		box-shadow: inset 0 0 0 1.5px var(--color-text-muted);
+	}
+}
+@media (prefers-reduced-motion: no-preference) {
+	:is(.kody-host-page, .illustrated-error-page) a[data-variant] {
+		transition:
+			background-color var(--transition-fast),
+			box-shadow var(--transition-fast),
+			transform var(--transition-fast);
+	}
+	@media (hover: hover) and (pointer: fine) {
+		:is(.kody-host-page, .illustrated-error-page) a[data-variant]:hover {
+			transform: translateY(-1px);
+		}
+	}
+	:is(.kody-host-page, .illustrated-error-page) a[data-variant]:active {
+		transform: scale(0.97);
+	}
+}
+@media (max-width: 640px) {
+	.kody-host-page a[data-variant] {
+		width: 100%;
 	}
 }

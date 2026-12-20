@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -16,10 +16,14 @@ import {
 	fieldCss,
 	fieldLabelCss,
 	getAccentCalloutCss,
-	layoutMaxWidths,
 } from '#universal/styles/style-primitives.ts'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-import type { CSSObject } from '@emotion/react'
+import {
+	colors,
+	layoutMaxWidths,
+	spacing,
+	typography,
+} from '#universal/styles/tokens.ts'
+
 import { useMutation } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { usePageInvalidation } from '../page-invalidation.ts'
@@ -165,33 +169,30 @@ export function AccountMcpOauthClientsPage({
 
 			{
 				<>
-					<section css={cardCss}>
-						<h2 css={cardTitleCss}>Create a client</h2>
-						<p css={descriptionCss}>
+					<section {...css(cardCss)}>
+						<h2 {...css(cardTitleCss)}>Create a client</h2>
+						<p {...css(descriptionCss)}>
 							Use this for hosts such as Open WebUI that ask for a static Client
 							ID and Client Secret. Prefer OAuth 2.1 dynamic registration when
 							the host can open the authorize window.
 						</p>
-						<p css={descriptionCss}>
+						<p {...css(descriptionCss)}>
 							Open WebUI: MCP URL{' '}
-							<code css={inlineCodeCss}>https://kody.codes/mcp</code>, auth
+							<code {...css(inlineCodeCss)}>https://kody.codes/mcp</code>, auth
 							OAuth 2.1 (Static), OAuth Server URL{' '}
-							<code css={inlineCodeCss}>https://kody.codes</code>. The redirect
-							URI is{' '}
-							<code css={inlineCodeCss}>
+							<code {...css(inlineCodeCss)}>https://kody.codes</code>. The
+							redirect URI is{' '}
+							<code {...css(inlineCodeCss)}>
 								{'{your-open-webui}/oauth/clients/mcp:{connection-id}/callback'}
 							</code>
-							. If the connection id is <code css={inlineCodeCss}>kody</code>,
-							that path ends with{' '}
-							<code css={inlineCodeCss}>mcp:kody/callback</code>.
+							. If the connection id is{' '}
+							<code {...css(inlineCodeCss)}>kody</code>, that path ends with{' '}
+							<code {...css(inlineCodeCss)}>mcp:kody/callback</code>.
 						</p>
 						<form
 							method="post"
 							onSubmit={handleCreate}
-							css={{
-								display: 'grid',
-								gap: spacing.md,
-							}}
+							{...css({ '--display': 'grid', '--gap': spacing.md })}
 						>
 							<Field label="Label">
 								<Input
@@ -217,10 +218,7 @@ export function AccountMcpOauthClientsPage({
 											(event.currentTarget as HTMLTextAreaElement).value,
 										)
 									}}
-									css={{
-										minHeight: '5.5rem',
-										resize: 'vertical',
-									}}
+									{...css({ '--min-height': '5.5rem', '--resize': 'vertical' })}
 								/>
 							</Field>
 							<div>
@@ -233,35 +231,30 @@ export function AccountMcpOauthClientsPage({
 
 					{createdClient ? (
 						<section
-							css={{
-								...cardCss,
-								...getAccentCalloutCss(),
-							}}
+							{...css(cardCss, getAccentCalloutCss())}
 							aria-label="New client credentials"
 						>
-							<h2 css={cardTitleCss}>New client credentials</h2>
-							<p css={descriptionCss}>
+							<h2 {...css(cardTitleCss)}>New client credentials</h2>
+							<p {...css(descriptionCss)}>
 								Paste these into the host, then store the secret yourself. Kody
 								cannot show it again.
 							</p>
-							<label css={fieldCss}>
-								<span css={fieldLabelCss}>Client ID</span>
+							<label {...css(fieldCss)}>
+								<span {...css(fieldLabelCss)}>Client ID</span>
 								<div
-									css={{
-										display: 'flex',
-										gap: spacing.sm,
-										alignItems: 'center',
-										flexWrap: 'wrap',
-									}}
+									{...css({
+										'--display': 'flex',
+										'--gap': spacing.sm,
+										'--align-items': 'center',
+										'--flex-wrap': 'wrap',
+									})}
 								>
 									<Input
 										type="text"
 										value={createdClient.clientId}
 										readOnly
 										{...passwordManagerIgnoreProps}
-										css={{
-											flex: '1 1 16rem',
-										}}
+										{...css({ '--flex': '1 1 16rem' })}
 									/>
 									<Button
 										type="button"
@@ -274,24 +267,22 @@ export function AccountMcpOauthClientsPage({
 									</Button>
 								</div>
 							</label>
-							<label css={fieldCss}>
-								<span css={fieldLabelCss}>Client secret</span>
+							<label {...css(fieldCss)}>
+								<span {...css(fieldLabelCss)}>Client secret</span>
 								<div
-									css={{
-										display: 'flex',
-										gap: spacing.sm,
-										alignItems: 'center',
-										flexWrap: 'wrap',
-									}}
+									{...css({
+										'--display': 'flex',
+										'--gap': spacing.sm,
+										'--align-items': 'center',
+										'--flex-wrap': 'wrap',
+									})}
 								>
 									<Input
 										type="password"
 										value={createdClient.clientSecret}
 										readOnly
 										{...passwordManagerIgnoreProps}
-										css={{
-											flex: '1 1 16rem',
-										}}
+										{...css({ '--flex': '1 1 16rem' })}
 									/>
 									<Button
 										type="button"
@@ -311,71 +302,65 @@ export function AccountMcpOauthClientsPage({
 					) : null}
 
 					{clients.length === 0 ? (
-						<section css={cardCss}>
-							<h2 css={cardTitleCss}>No clients yet</h2>
-							<p css={descriptionCss}>
+						<section {...css(cardCss)}>
+							<h2 {...css(cardTitleCss)}>No clients yet</h2>
+							<p {...css(descriptionCss)}>
 								Created clients appear here. Revoking a client immediately stops
 								it from exchanging tokens.
 							</p>
 						</section>
 					) : (
-						<section css={cardCss} aria-label="MCP OAuth clients">
-							<h2 css={cardTitleCss}>Your clients</h2>
+						<section {...css(cardCss)} aria-label="MCP OAuth clients">
+							<h2 {...css(cardTitleCss)}>Your clients</h2>
 							<ul
-								css={{
-									listStyle: 'none',
-									padding: 0,
-									margin: 0,
-									display: 'grid',
-									gap: spacing.md,
-								}}
+								{...css({
+									'--list-style': 'none',
+									'--padding': 0,
+									'--margin': 0,
+									'--display': 'grid',
+									'--gap': spacing.md,
+								})}
 							>
 								{clients.map((client) => (
 									<li
 										key={client.id}
-										css={{
-											display: 'flex',
-											justifyContent: 'space-between',
-											alignItems: 'flex-start',
-											gap: spacing.md,
-											flexWrap: 'wrap',
-											paddingBottom: spacing.md,
-											borderBottom: `1px solid ${colors.borderSubtle}`,
-										}}
+										{...css({
+											'--display': 'flex',
+											'--justify-content': 'space-between',
+											'--align-items': 'flex-start',
+											'--gap': spacing.md,
+											'--flex-wrap': 'wrap',
+											'--padding-bottom': spacing.md,
+											'--border-bottom': `1px solid ${colors.borderSubtle}`,
+										})}
 									>
 										<div
-											css={{
-												display: 'grid',
-												gap: spacing.xs,
-												flex: '1 1 16rem',
-												minWidth: 0,
-											}}
+											{...css({
+												'--display': 'grid',
+												'--gap': spacing.xs,
+												'--flex': '1 1 16rem',
+												'--min-width': '0',
+											})}
 										>
-											<strong css={{ color: colors.text }}>
+											<strong {...css({ '--color': colors.text })}>
 												{client.label}
 											</strong>
 											<code
-												css={{
-													...inlineCodeCss,
-													overflowWrap: 'anywhere',
-												}}
+												{...css(inlineCodeCss, {
+													'--overflow-wrap': 'anywhere',
+												})}
 											>
 												{client.clientId}
 											</code>
-											<p
-												css={{
-													...descriptionCss,
-													margin: 0,
-												}}
-											>
+											<p {...css(descriptionCss, { '--margin': 0 })}>
 												{client.redirectUris.join(' ')}
 											</p>
 											<p
-												css={{
-													margin: 0,
-													color: colors.textMuted,
-													fontSize: typography.fontSize.sm,
-												}}
+												{...css({
+													'--margin': 0,
+													'--color': colors.textMuted,
+													'--font-size': typography.fontSize.sm,
+												})}
 											>
 												{client.revokedAt ? (
 													<>
@@ -415,10 +400,10 @@ export function AccountMcpOauthClientsPage({
 	)
 }
 
-const inlineCodeCss: CSSObject = {
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.sm,
-	color: colors.text,
+const inlineCodeCss: TokenamiProperties = {
+	'--font-family': typography.fontFamilyMono,
+	'--font-size': typography.fontSize.sm,
+	'--color': colors.text,
 }
 
 const mutationResources = [

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Alert } from '../components/alert.tsx'
 import { Button } from '../components/button.tsx'
 // Top-level `import type` is erased; an inline `{ type X }` would keep a
@@ -34,11 +34,11 @@ export function PackageAppDeviceSignInPage(props: {
 }) {
 	const { data } = props
 	return (
-		<section css={pageCss} data-testid="package-app-device-sign-in">
-			<header css={pageHeaderCss}>
-				<span css={pageEyebrowCss}>Sign in with Kody</span>
-				<h1 css={pageTitleCss}>{titleFor(data)}</h1>
-				<p css={pageDescriptionCss}>{leadFor(data)}</p>
+		<section {...pageProps} data-testid="package-app-device-sign-in">
+			<header {...css(pageHeaderCss)}>
+				<span {...css(pageEyebrowCss)}>Sign in with Kody</span>
+				<h1 {...css(pageTitleCss)}>{titleFor(data)}</h1>
+				<p {...css(pageDescriptionCss)}>{leadFor(data)}</p>
 			</header>
 			{renderBody(data)}
 		</section>
@@ -80,7 +80,7 @@ function renderBody(data: PackageAppDeviceSignInView) {
 		case 'denied':
 		case 'expired':
 			return (
-				<div css={actionsCss}>
+				<div className={actionsClass}>
 					<Button
 						href={data.startAgainUrl}
 						variant="primary"
@@ -107,12 +107,12 @@ function PendingCard(props: {
 	)
 	return (
 		<>
-			<section css={cardCss}>
-				<ol css={stepsCss}>
+			<section {...css(cardCss)}>
+				<ol {...css(stepsCss)}>
 					<li>
 						On your other device, open{' '}
-						<strong css={urlCss}>{displayUrl(data.verificationUri)}</strong> or
-						scan the QR code.
+						<strong {...css(urlCss)}>{displayUrl(data.verificationUri)}</strong>{' '}
+						or scan the QR code.
 					</li>
 					<li>Sign in to Kody there if you are not already.</li>
 					<li>
@@ -120,13 +120,16 @@ function PendingCard(props: {
 						<strong>{data.appName}</strong>.
 					</li>
 				</ol>
-				<div css={codeRowCss}>
-					<div css={codeBlockCss}>
-						<span css={fieldLabelCss}>Your code</span>
-						<code css={bigCodeCss} data-testid="package-app-device-user-code">
+				<div {...css(codeRowCss)}>
+					<div {...css(codeBlockCss)}>
+						<span {...css(fieldLabelCss)}>Your code</span>
+						<code
+							{...css(bigCodeCss)}
+							data-testid="package-app-device-user-code"
+						>
 							{data.userCode}
 						</code>
-						<span css={descriptionCss}>
+						<span {...css(descriptionCss)}>
 							Expires in about {minutes} {minutes === 1 ? 'minute' : 'minutes'}.
 						</span>
 					</div>
@@ -137,7 +140,7 @@ function PendingCard(props: {
 						width="168"
 						height="168"
 						shapeRendering="crispEdges"
-						css={qrCss}
+						{...css(qrCss)}
 						data-testid="package-app-device-qr"
 					>
 						<rect width={data.qr.size} height={data.qr.size} fill="#ffffff" />
@@ -145,12 +148,12 @@ function PendingCard(props: {
 					</svg>
 				</div>
 			</section>
-			<section css={insetCardCss}>
-				<p css={descriptionCss}>
+			<section {...css(insetCardCss)}>
+				<p {...css(descriptionCss)}>
 					This page checks for your approval every {data.refreshSeconds} seconds
 					and continues to the app on its own.
 				</p>
-				<div css={actionsCss}>
+				<div className={actionsClass}>
 					<Button
 						href={packageAppOauthPaths.device}
 						variant="secondary"
@@ -180,48 +183,44 @@ function displayUrl(href: string) {
 	}
 }
 
-const pageCss = {
-	...stackedPageCss,
-	maxWidth: '32rem',
-	margin: '0 auto',
-}
-const actionsCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '32rem',
+	'--margin': '0 auto',
+})
+const [actionsClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_sm)',
+})()
 const stepsCss = {
-	margin: 0,
-	paddingLeft: spacing.lg,
-	display: 'grid',
-	gap: spacing.xs,
-	color: colors.text,
+	'--margin': 0,
+	'--padding-left': spacing.lg,
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--color': colors.text,
 }
 const urlCss = {
-	fontFamily: typography.fontFamilyMono,
-	overflowWrap: 'anywhere' as const,
+	'--font-family': typography.fontFamilyMono,
+	'--overflow-wrap': 'anywhere',
 }
 const codeRowCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: spacing.lg,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--gap': spacing.lg,
 }
-const codeBlockCss = {
-	display: 'grid',
-	gap: spacing.xs,
-}
+const codeBlockCss = { '--display': 'grid', '--gap': spacing.xs }
 const bigCodeCss = {
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.xl,
-	fontWeight: typography.fontWeight.semibold,
-	letterSpacing: '0.12em',
-	color: colors.text,
+	'--font-family': typography.fontFamilyMono,
+	'--font-size': typography.fontSize.xl,
+	'--font-weight': typography.fontWeight.semibold,
+	'--letter-spacing': '0.12em',
+	'--color': colors.text,
 }
 const qrCss = {
-	display: 'block',
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: '#ffffff',
+	'--display': 'block',
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.border}`,
+	'--background-color': 'var(--color_white)',
 }

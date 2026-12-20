@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { connectSecretsHrefInput } from '../connect-input.ts'
@@ -11,7 +11,7 @@ import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.
 import { buildHumanApprovalErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
@@ -44,17 +44,15 @@ import {
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
 
-const connectSecretsPageCss: CSSObject = {
-	...stackedPageCss,
-	maxWidth: '32rem',
-	margin: '0 auto',
-}
+const connectSecretsPageProps = css(stackedPageCss, {
+	'--max-width': '32rem',
+	'--margin': '0 auto',
+})
 
-const connectSecretsHeaderCss: CSSObject = {
-	...pageHeaderCss,
-	justifyItems: 'center',
-	textAlign: 'center' as const,
-}
+const connectSecretsHeaderProps = css(pageHeaderCss, {
+	'--justify-items': 'center',
+	'--text-align': 'center',
+})
 
 export function ConnectSecretsRoute({
 	initialData,
@@ -177,10 +175,10 @@ export function ConnectSecretsRoute({
 	}
 
 	return (
-		<section css={connectSecretsPageCss} data-testid="connect-secrets">
-			<header css={connectSecretsHeaderCss}>
-				<span css={pageEyebrowCss}>Allow secret hosts</span>
-				<h1 css={pageTitleCss}>
+		<section {...connectSecretsPageProps} data-testid="connect-secrets">
+			<header {...connectSecretsHeaderProps}>
+				<span {...css(pageEyebrowCss)}>Allow secret hosts</span>
+				<h1 {...css(pageTitleCss)}>
 					{fullyAllowed
 						? 'Access allowed'
 						: leftoverInvalid
@@ -191,7 +189,7 @@ export function ConnectSecretsRoute({
 									? 'Request rejected'
 									: 'Allow this secret at these hosts'}
 				</h1>
-				<p css={pageDescriptionCss}>
+				<p {...css(pageDescriptionCss)}>
 					{fullyAllowed
 						? 'Kody can send this saved secret to the hosts below.'
 						: leftoverInvalid
@@ -209,7 +207,7 @@ export function ConnectSecretsRoute({
 			{completed ? null : <ConnectSecretsOrg data={data} href={href} />}
 
 			{scopedLinks.length > 0 ? (
-				<section css={cardCss} data-testid="connect-secrets-scoped-matches">
+				<section {...css(cardCss)} data-testid="connect-secrets-scoped-matches">
 					<h2>Found in this organization</h2>
 					<p>
 						This link did not specify a storage scope. Open a scoped link to
@@ -227,7 +225,7 @@ export function ConnectSecretsRoute({
 				</section>
 			) : null}
 			{oauthTargets.length > 0 ? (
-				<section css={cardCss} data-testid="connect-secrets-oauth">
+				<section {...css(cardCss)} data-testid="connect-secrets-oauth">
 					<p>This link approves hosts for Keys, not OAuth connections.</p>
 					<ul>
 						{oauthTargets.map(({ id, href, name, scope }) => (
@@ -252,13 +250,12 @@ export function ConnectSecretsRoute({
 			) : null}
 			{approvalError ? (
 				<section
-					css={{
-						...cardCss,
-						border: `1px solid ${colors.danger}`,
-					}}
+					{...css(cardCss, { '--border': `1px solid ${colors.danger}` })}
 					data-testid="connect-secrets-error"
 				>
-					<p css={{ margin: 0, color: colors.danger }}>{approvalError}</p>
+					<p {...css({ '--margin': 0, '--color': colors.danger })}>
+						{approvalError}
+					</p>
 					<ErrorAgentPromptButton
 						prompt={buildHumanApprovalErrorAgentPrompt({
 							activity:
@@ -272,7 +269,7 @@ export function ConnectSecretsRoute({
 
 			{message ? (
 				<>
-					<p css={{ margin: 0, color: colors.danger }}>{message}</p>
+					<p {...css({ '--margin': 0, '--color': colors.danger })}>{message}</p>
 					{data?.approvalError ? null : (
 						<ErrorAgentPromptButton
 							prompt={buildHumanApprovalErrorAgentPrompt({
@@ -287,8 +284,8 @@ export function ConnectSecretsRoute({
 			) : null}
 
 			{approval && (hosts.length > 0 || rejectedHosts.length > 0) ? (
-				<section css={cardCss} data-testid="connect-secrets-card">
-					<div css={{ display: 'grid', gap: spacing.sm }}>
+				<section {...css(cardCss)} data-testid="connect-secrets-card">
+					<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 						<div data-testid="connect-secrets-storage-scope">
 							{approval.scope === 'user' ? (
 								<>
@@ -317,17 +314,17 @@ export function ConnectSecretsRoute({
 								<>The owning package or session could not be resolved.</>
 							)}
 						</div>
-						<div css={{ display: 'grid', gap: spacing.xs }}>
-							<span css={{ color: colors.textMuted }}>
+						<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+							<span {...css({ '--color': colors.textMuted })}>
 								{names.length === 1 ? 'Secret' : 'Secrets'}
 							</span>
 							<ul
-								css={{
-									margin: 0,
-									paddingLeft: spacing.lg,
-									display: 'grid',
-									gap: spacing.xs,
-								}}
+								{...css({
+									'--margin': 0,
+									'--padding-left': spacing.lg,
+									'--display': 'grid',
+									'--gap': spacing.xs,
+								})}
 							>
 								{names.map((name) => (
 									<li key={name}>
@@ -337,21 +334,23 @@ export function ConnectSecretsRoute({
 							</ul>
 						</div>
 						{hosts.length > 0 ? (
-							<div css={{ display: 'grid', gap: spacing.xs }}>
-								<span css={{ color: colors.textMuted }}>
+							<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+								<span {...css({ '--color': colors.textMuted })}>
 									{hosts.length === 1 ? 'Host' : 'Hosts'}
 								</span>
 								<ul
-									css={{
-										margin: 0,
-										paddingLeft: spacing.lg,
-										display: 'grid',
-										gap: spacing.xs,
-									}}
+									{...css({
+										'--margin': 0,
+										'--padding-left': spacing.lg,
+										'--display': 'grid',
+										'--gap': spacing.xs,
+									})}
 								>
 									{hosts.map((host) => (
 										<li key={host}>
-											<strong css={{ color: colors.text }}>{host}</strong>
+											<strong {...css({ '--color': colors.text })}>
+												{host}
+											</strong>
 										</li>
 									))}
 								</ul>
@@ -359,26 +358,30 @@ export function ConnectSecretsRoute({
 						) : null}
 						{rejectedHosts.length > 0 ? (
 							<div
-								css={getAccentCalloutCss({ accentColor: colors.danger })}
+								{...css(getAccentCalloutCss({ accentColor: colors.danger }))}
 								data-testid="connect-secrets-rejected-hosts"
 							>
-								<span css={{ color: colors.danger, fontWeight: 600 }}>
+								<span
+									{...css({ '--color': colors.danger, '--font-weight': 600 })}
+								>
 									{rejectedHosts.length === 1
 										? 'This host is not valid'
 										: `${rejectedHosts.length} hosts are not valid`}
 								</span>
 								<ul
-									css={{
-										margin: 0,
-										paddingLeft: spacing.lg,
-										display: 'grid',
-										gap: spacing.xs,
-									}}
+									{...css({
+										'--margin': 0,
+										'--padding-left': spacing.lg,
+										'--display': 'grid',
+										'--gap': spacing.xs,
+									})}
 								>
 									{rejectedHosts.map((entry) => (
 										<li key={entry.host}>
-											<strong css={{ color: colors.text }}>{entry.host}</strong>
-											<span css={{ color: colors.textMuted }}>
+											<strong {...css({ '--color': colors.text })}>
+												{entry.host}
+											</strong>
+											<span {...css({ '--color': colors.textMuted })}>
 												: {entry.message}
 											</span>
 										</li>
@@ -397,11 +400,11 @@ export function ConnectSecretsRoute({
 						</Button>
 					) : (
 						<div
-							css={{
-								display: 'flex',
-								gap: spacing.sm,
-								flexWrap: 'wrap',
-							}}
+							{...css({
+								'--display': 'flex',
+								'--gap': spacing.sm,
+								'--flex-wrap': 'wrap',
+							})}
 						>
 							{hasStorageBoundary &&
 							hosts.length > 0 &&

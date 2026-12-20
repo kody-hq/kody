@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { getAccentCalloutCss } from '#universal/styles/style-primitives.ts'
 import { Button } from '../components/button.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
@@ -11,7 +11,7 @@ export function PackageHeldForApprovalCallout(props: {
 	return (
 		<aside
 			data-testid="package-held-for-approval"
-			css={calloutCss}
+			{...calloutProps}
 			aria-labelledby="package-held-for-approval-heading"
 		>
 			<h3 id="package-held-for-approval-heading">
@@ -28,7 +28,7 @@ export function PackageHeldForApprovalCallout(props: {
 				href={props.approvalHref}
 				data-testid="package-held-for-approval-approve"
 				size="sm"
-				css={{ justifySelf: 'start' }}
+				{...css({ '--justify-self': 'start' })}
 			>
 				Approve to update everyone
 			</Button>
@@ -36,20 +36,15 @@ export function PackageHeldForApprovalCallout(props: {
 	)
 }
 
-const calloutCss = {
-	...getAccentCalloutCss(),
-	margin: 0,
-	display: 'grid',
-	gap: spacing.sm,
-	maxWidth: '62ch',
-	'& h3': {
-		margin: 0,
-		fontSize: typography.fontSize.base,
-		fontWeight: typography.fontWeight.semibold,
-		color: colors.text,
-	},
-	'& p': {
-		margin: 0,
-		color: colors.text,
-	},
-}
+const calloutProps = css(getAccentCalloutCss(), {
+	'--margin': 0,
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--max-width': '62ch',
+	'--{&_h3}_margin': 0,
+	'--{&_h3}_font-size': typography.fontSize.base,
+	'--{&_h3}_font-weight': typography.fontWeight.semibold,
+	'--{&_h3}_color': colors.text,
+	'--{&_p}_margin': 0,
+	'--{&_p}_color': colors.text,
+})

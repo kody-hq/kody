@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { stackCss } from '../components/layout.tsx'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -10,7 +10,7 @@ import type {
 } from '#universal/loader-data.ts'
 import { descriptionCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-import { css } from '@emotion/react'
+
 import type { ButtonHTMLAttributes } from 'react'
 import { formatNullableTimestamp } from '../components/local-timestamp.tsx'
 import {
@@ -36,7 +36,7 @@ const codemodItemColumns: Array<RecordTableColumn> = [
 	{ key: 'findings', label: 'findings' },
 	{ key: 'error', label: 'error' },
 ]
-const clampedCellCss = css(recordCellClamp(24))
+const clampedCellCss = recordCellClamp(24)
 type CodemodItemDisplay = {
 	id: string
 	kodyId: string
@@ -76,18 +76,18 @@ export function renderCodemodItemsTable(input: {
 				id: item.id,
 				cells: {
 					kodyId: item.kodyId,
-					userId: <span css={clampedCellCss}>{item.userId}</span>,
+					userId: <span {...css(clampedCellCss)}>{item.userId}</span>,
 					status: item.status,
 					changedPaths: (
 						<span
-							css={clampedCellCss}
+							{...css(clampedCellCss)}
 							title={item.changedPaths.join('\n') || undefined}
 						>
 							{formatChangedPaths(item.changedPaths)}
 						</span>
 					),
 					findings: formatFindings(item.findings),
-					error: <span css={clampedCellCss}>{item.error ?? '—'}</span>,
+					error: <span {...css(clampedCellCss)}>{item.error ?? '—'}</span>,
 				},
 			}))}
 		/>
@@ -102,29 +102,24 @@ export function renderRegisteredCodemodsPanel(
 			description="Transforms available to the package codemod engine."
 		>
 			{codemods.length === 0 ? (
-				<p css={{ margin: 0, color: colors.textMuted }}>
+				<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 					No package codemods are registered.
 				</p>
 			) : (
 				<ul
-					css={{
-						margin: 0,
-						paddingLeft: spacing.lg,
-						display: 'grid',
-						gap: spacing.sm,
-					}}
+					{...css({
+						'--margin': 0,
+						'--padding-left': spacing.lg,
+						'--display': 'grid',
+						'--gap': spacing.sm,
+					})}
 				>
 					{codemods.map((codemod) => (
-						<li key={codemod.id} css={stackCss('xs')}>
-							<code css={{ fontSize: typography.fontSize.sm }}>
+						<li key={codemod.id} {...css(stackCss('xs'))}>
+							<code {...css({ '--font-size': typography.fontSize.sm })}>
 								{codemod.id}
 							</code>
-							<p
-								css={{
-									margin: 0,
-									color: colors.textMuted,
-								}}
-							>
+							<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 								{codemod.description}
 							</p>
 						</li>
@@ -172,7 +167,7 @@ export function RunHistoryPanel(input: {
 			) : null}
 			{runs.length === 0 ? (
 				input.refreshFailed ? null : (
-					<p css={{ margin: 0, color: colors.textMuted }}>
+					<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 						No runs recorded yet.
 					</p>
 				)
@@ -205,36 +200,38 @@ export function RunHistoryPanel(input: {
 								run: (
 									<code
 										title={run.id}
-										css={{ fontSize: typography.fontSize.sm }}
+										{...css({ '--font-size': typography.fontSize.sm })}
 									>
 										{run.id.slice(0, 8)}
 									</code>
 								),
 								created: (
-									<span css={recordStampCss}>
+									<span {...css(recordStampCss)}>
 										{formatNullableTimestamp(run.createdAt)}
 									</span>
 								),
 								codemod: (
-									<code css={{ fontSize: typography.fontSize.sm }}>
+									<code {...css({ '--font-size': typography.fontSize.sm })}>
 										{run.codemodId}
 									</code>
 								),
 								mode: run.mode,
 								status: run.status,
 								scope: (
-									<span css={clampedCellCss}>{run.scopeUserId ?? 'fleet'}</span>
+									<span {...css(clampedCellCss)}>
+										{run.scopeUserId ?? 'fleet'}
+									</span>
 								),
 								initiatedBy: (
-									<span css={clampedCellCss}>{run.initiatedByUserId}</span>
+									<span {...css(clampedCellCss)}>{run.initiatedByUserId}</span>
 								),
 								actions: (
 									<span
-										css={{
-											display: 'flex',
-											gap: spacing.xs,
-											flexWrap: 'wrap',
-										}}
+										{...css({
+											'--display': 'flex',
+											'--gap': spacing.xs,
+											'--flex-wrap': 'wrap',
+										})}
 									>
 										<Button
 											type="button"
@@ -273,8 +270,8 @@ export function RunHistoryPanel(input: {
 					})}
 					record={
 						selectedHistoryRunId ? (
-							<div css={recordBodyCss}>
-								<p css={descriptionCss}>
+							<div {...css(recordBodyCss)}>
+								<p {...css(descriptionCss)}>
 									Details for <code>{selectedHistoryRunId}</code>
 									{historyRun
 										? ` · ${historyRun.mode} · ${historyRun.status}`
@@ -294,12 +291,7 @@ export function RunHistoryPanel(input: {
 										items: historyItems,
 									})
 								) : !historyLoading && !historyError ? (
-									<p
-										css={{
-											margin: 0,
-											color: colors.textMuted,
-										}}
-									>
+									<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 										No items for this run.
 									</p>
 								) : null}

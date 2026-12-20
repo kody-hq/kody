@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -8,7 +8,7 @@ import {
 	saveAdminProviderMark,
 	deleteAdminProviderMark,
 } from '#start/server/admin-mutations'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	useCallback,
 	useRef,
@@ -33,13 +33,12 @@ import type {
 	AdminProviderMark,
 	AdminProviderMarksLoaderData,
 } from '#universal/loader-data.ts'
+import { fieldControlCss } from '../components/field-control-styles.ts'
 import {
 	fieldCss,
 	fieldLabelCss,
 	getLogoWellCss,
-	hoverMq,
 	nativeDisclosureCss,
-	getFieldControlCss,
 } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
@@ -58,48 +57,41 @@ import { Checkbox } from '../components/choice-controls.tsx'
 
 type ActionState = 'idle' | 'saving' | 'deleting'
 
-const markGroupCss = {
-	...nativeDisclosureCss,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	padding: spacing.sm,
-	'& > summary': {
-		...nativeDisclosureCss['& > summary'],
-		width: '100%',
-		display: 'flex',
-		justifyContent: 'space-between',
-		alignItems: 'center',
-		gap: spacing.sm,
-		fontVariantNumeric: 'tabular-nums',
-	},
-	'&[open] > summary': { marginBottom: spacing.sm },
-} satisfies CSSObject
+const markGroupProps = css(nativeDisclosureCss, {
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': radius.md,
+	'--padding': spacing.sm,
+	'--{&>summary}_width': '100%',
+	'--{&>summary}_display': 'flex',
+	'--{&>summary}_justify-content': 'space-between',
+	'--{&>summary}_align-items': 'center',
+	'--{&>summary}_gap': spacing.sm,
+	'--{&>summary}_font-variant-numeric': 'tabular-nums',
+	'--{&[open]>summary}_margin-bottom': spacing.sm,
+})
 
-const markGridCss = {
-	display: 'grid',
-	gridTemplateColumns: 'repeat(auto-fill, minmax(2.25rem, 1fr))',
-	gap: spacing.xs,
-} satisfies CSSObject
+const [markGridClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'repeat(auto-fill, minmax(2.25rem, 1fr))',
+	'--gap': 'var(--space_xs)',
+})()
 
-const markTileCss = {
-	display: 'grid',
-	placeItems: 'center',
-	aspectRatio: '1 / 1',
-	padding: spacing.xs,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.sm,
-	background: 'transparent',
-	color: 'inherit',
-	cursor: 'pointer',
-	minWidth: 0,
-	'&[data-selected]': {
-		borderColor: colors.primary,
-		backgroundColor: colors.primarySoftest,
-	},
-	[hoverMq]: {
-		'&:not([data-selected]):hover': { backgroundColor: colors.background },
-	},
-} satisfies CSSObject
+const [markTileClass] = css.compose({
+	'--display': 'grid',
+	'--place-items': 'center',
+	'--aspect-ratio': '1 / 1',
+	'--padding': 'var(--space_xs)',
+	'--border': '1px solid var(--color_border)',
+	'--border-radius': 'var(--radius_sm)',
+	'--background': 'transparent',
+	'--color': 'currentColor',
+	'--cursor': 'pointer',
+	'--min-width': '0',
+	'--selected-row_border-color': 'var(--color_primary)',
+	'--selected-row_background-color': 'var(--color_primary-softest)',
+	'--fine-pointer_{&:not([data-selected]):hover}_background-color':
+		'var(--color_background)',
+})()
 
 export function AdminProviderMarksRoute({
 	initialData,
@@ -290,19 +282,19 @@ export function AdminProviderMarksRoute({
 		mark: Pick<AdminProviderMark, 'label' | 'logoPath'>,
 	) {
 		return (
-			<span css={getLogoWellCss({ size: '1.75rem', radius: '0' })}>
+			<span {...css(getLogoWellCss({ size: '1.75rem', radius: '0' }))}>
 				{mark.logoPath ? (
 					<img
 						src={publicAsset(mark.logoPath)}
 						alt=""
 						width={20}
 						height={20}
-						css={{
-							display: 'block',
-							width: '70%',
-							height: '70%',
-							objectFit: 'contain',
-						}}
+						{...css({
+							'--display': 'block',
+							'--width': '70%',
+							'--height': '70%',
+							'--object-fit': 'contain',
+						})}
 					/>
 				) : (
 					mark.label.trim().charAt(0).toUpperCase() || '?'
@@ -319,15 +311,15 @@ export function AdminProviderMarksRoute({
 				key={formRevision}
 				data-testid="provider-mark-editor"
 				ref={scrollIntoNearest}
-				css={{
-					display: 'grid',
-					gap: spacing.md,
-					borderBottom: `1px solid ${colors.border}`,
-					paddingBottom: spacing.md,
-				}}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.md,
+					'--border-bottom': `1px solid ${colors.border}`,
+					'--padding-bottom': spacing.md,
+				})}
 				onSubmit={handleSaveFormSubmit}
 			>
-				<h2 css={{ margin: 0, fontSize: typography.fontSize.lg }}>
+				<h2 {...css({ '--margin': 0, '--font-size': typography.fontSize.lg })}>
 					{editingMark ? `Edit ${editingMark.slug}` : 'New provider mark'}
 				</h2>
 				<Field label="Slug">
@@ -347,8 +339,8 @@ export function AdminProviderMarksRoute({
 						placeholder="Google"
 					/>
 				</Field>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>
+				<label {...css(fieldCss)}>
+					<span {...css(fieldLabelCss)}>
 						Aliases (provider keys and authorize hosts)
 					</span>
 					<Input
@@ -358,37 +350,36 @@ export function AdminProviderMarksRoute({
 						placeholder="accounts.google.com, googleapis.com"
 					/>
 					<span
-						css={{
-							color: colors.textMuted,
-							fontSize: typography.fontSize.sm,
-						}}
+						{...css({
+							'--color': colors.textMuted,
+							'--font-size': typography.fontSize.sm,
+						})}
 					>
 						{editingMark?.builtInAliases.length
 							? `Built-in matches (not stored): ${editingMark.builtInAliases.join(', ')}.`
 							: `Also matches this slug as a host label and family keys like ${editingMark?.slug ?? 'slug'}-*.`}
 					</span>
 				</label>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Logo</span>
+				<label {...css(fieldCss)}>
+					<span {...css(fieldLabelCss)}>Logo</span>
 					<input
 						data-field-ring
 						name="logo"
 						type="file"
 						accept="image/svg+xml,image/png,image/jpeg,image/webp"
 						disabled={isMutating}
-						css={getFieldControlCss()}
+						{...css(fieldControlCss)}
 						onChange={handleLogoFileChange}
 					/>
 				</label>
 				{editingMark?.logoPath ? (
 					<label
-						css={{
-							...fieldCss,
-							display: 'flex',
-							flexDirection: 'row',
-							alignItems: 'center',
-							gap: spacing.sm,
-						}}
+						{...css(fieldCss, {
+							'--display': 'flex',
+							'--flex-direction': 'row',
+							'--align-items': 'center',
+							'--gap': spacing.sm,
+						})}
 					>
 						<img
 							src={publicAsset(editingMark.logoPath)}
@@ -406,15 +397,15 @@ export function AdminProviderMarksRoute({
 								setRemoveLogoChecked(checkbox.checked)
 							}}
 						/>
-						<span css={fieldLabelCss}>Remove logo</span>
+						<span {...css(fieldLabelCss)}>Remove logo</span>
 					</label>
 				) : null}
 				<div
-					css={{
-						display: 'flex',
-						gap: spacing.sm,
-						flexWrap: 'wrap',
-					}}
+					{...css({
+						'--display': 'flex',
+						'--gap': spacing.sm,
+						'--flex-wrap': 'wrap',
+					})}
 				>
 					<Button type="submit" disabled={isMutating} variant="primary">
 						{actionState === 'saving' ? 'Saving…' : 'Save mark'}
@@ -489,12 +480,12 @@ export function AdminProviderMarksRoute({
 				}}
 			/>
 			<p
-				css={{
-					margin: 0,
-					color: colors.textMuted,
-					fontSize: typography.fontSize.sm,
-					fontVariantNumeric: 'tabular-nums',
-				}}
+				{...css({
+					'--margin': 0,
+					'--color': colors.textMuted,
+					'--font-size': typography.fontSize.sm,
+					'--font-variant-numeric': 'tabular-nums',
+				})}
 			>
 				{searchActive
 					? `${filteredMarks.length} match${filteredMarks.length === 1 ? '' : 'es'} of ${marks.length} marks`
@@ -503,7 +494,7 @@ export function AdminProviderMarksRoute({
 			<details
 				open={creating}
 				data-testid="add-mark"
-				css={markGroupCss}
+				{...markGroupProps}
 				onToggle={(event) => {
 					if (!(event.currentTarget instanceof HTMLDetailsElement)) return
 					if (event.currentTarget.open && !creating) {
@@ -519,7 +510,7 @@ export function AdminProviderMarksRoute({
 				{creating ? renderEditor(null) : null}
 			</details>
 			{filteredMarks.length === 0 ? (
-				<p css={{ color: colors.textMuted }}>
+				<p {...css({ '--color': colors.textMuted })}>
 					{searchActive
 						? 'No marks match this filter.'
 						: 'No provider marks yet.'}
@@ -527,10 +518,7 @@ export function AdminProviderMarksRoute({
 			) : (
 				<div
 					data-testid="provider-mark-groups"
-					css={{
-						display: 'grid',
-						gap: spacing.sm,
-					}}
+					{...css({ '--display': 'grid', '--gap': spacing.sm })}
 				>
 					{groups.map((group) => {
 						const groupOpen = searchActive || openGroups.has(group.key)
@@ -542,7 +530,7 @@ export function AdminProviderMarksRoute({
 								key={group.key}
 								open={groupOpen}
 								data-testid={`mark-group-${group.key}`}
-								css={markGroupCss}
+								{...markGroupProps}
 								onToggle={(event) => {
 									if (!(event.currentTarget instanceof HTMLDetailsElement)) {
 										return
@@ -565,16 +553,16 @@ export function AdminProviderMarksRoute({
 							>
 								<summary>
 									<span>{group.key}</span>
-									<span css={{ color: colors.textMuted }}>
+									<span {...css({ '--color': colors.textMuted })}>
 										{group.marks.length}
 									</span>
 								</summary>
 								{groupOpen ? (
-									<div css={{ display: 'grid', gap: spacing.md }}>
+									<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 										{groupEditing && editingMark
 											? renderEditor(editingMark)
 											: null}
-										<div css={markGridCss}>
+										<div className={markGridClass}>
 											{group.marks.map((item) => (
 												// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable icon tile in a grid, not an action button
 												<button
@@ -594,7 +582,7 @@ export function AdminProviderMarksRoute({
 															: undefined
 													}
 													disabled={isMutating}
-													css={markTileCss}
+													className={markTileClass}
 													onClick={() => {
 														if (isMutating) return
 														if (selectedSlug === item.slug && !creating) {

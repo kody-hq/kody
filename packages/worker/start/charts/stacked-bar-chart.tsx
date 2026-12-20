@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { xyChartDefaults } from './xy-chart-defaults.ts'
 import { categoryTrendline } from './chart-trendline.ts'
 import { decorative } from '@tanstack/charts/mark/decorative'
@@ -320,20 +320,23 @@ export function StackedBarChart(props: StackedBarChartProps) {
 			<div
 				role="img"
 				aria-label={`${ariaLabel}: no activity`}
-				css={{
-					height: props.height ?? 230,
-					display: 'grid',
-					placeItems: 'center',
-				}}
+				{...css({
+					'--height': `${props.height ?? 230}px`,
+					'--display': 'grid',
+					'--place-items': 'center',
+				})}
 			>
 				No activity in this period.
 			</div>
 		)
 	}
 	return (
-		<div css={chartScrollerNewestFirstCss}>
+		<div {...css(chartScrollerNewestFirstCss)}>
 			<div
-				css={{ minWidth: (props.viewBoxWidth ?? 720) * 0.85, direction: 'ltr' }}
+				{...css({
+					'--min-width': `${(props.viewBoxWidth ?? 720) * 0.85}px`,
+					'--direction': 'ltr',
+				})}
 			>
 				<Chart
 					definition={definition}

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useQuery } from '@tanstack/react-query'
 import { Button } from '../components/button.tsx'
 import { Dialog } from '../components/dialog.tsx'
@@ -94,22 +94,22 @@ export function FileActionDialog({
 							'Could not update this item. Check the workspace message and try again.',
 						)
 				}}
-				css={{
-					display: 'grid',
-					gridTemplateColumns: 'minmax(0, 1fr)',
-					gap: spacing.md,
-				}}
+				{...css({
+					'--display': 'grid',
+					'--grid-template-columns': 'minmax(0, 1fr)',
+					'--gap': spacing.md,
+				})}
 			>
 				<div>
-					<h2 css={{ margin: 0, fontSize: '1.1rem' }}>{title}</h2>
+					<h2 {...css({ '--margin': 0, '--font-size': '1.1rem' })}>{title}</h2>
 					{action === 'move' && (
 						<p
-							css={{
-								margin: `${spacing.xs} 0 0`,
-								color: colors.textMuted,
-								fontSize: 13,
-								overflowWrap: 'anywhere',
-							}}
+							{...css({
+								'--margin': `${spacing.xs} 0 0`,
+								'--color': colors.textMuted,
+								'--font-size': '13px',
+								'--overflow-wrap': 'anywhere',
+							})}
 						>
 							{item.name}
 						</p>
@@ -127,7 +127,7 @@ export function FileActionDialog({
 					<Select
 						autoFocus
 						aria-label="Destination"
-						css={{ minWidth: 0, textOverflow: 'ellipsis' }}
+						{...css({ '--min-width': '0', '--text-overflow': 'ellipsis' })}
 						value={parent}
 						onChange={(event) => {
 							setParent(event.target.value)
@@ -141,16 +141,19 @@ export function FileActionDialog({
 						))}
 					</Select>
 				) : (
-					<p css={{ margin: 0, overflowWrap: 'anywhere' }}>
+					<p {...css({ '--margin': 0, '--overflow-wrap': 'anywhere' })}>
 						Move “{item.name}” and its contents to trash? You can restore them
 						later.
 					</p>
 				)}
 				{action === 'move' && collaborationEnabled && (
-					<div css={{ fontSize: 13, color: colors.textMuted }}>
+					<div {...css({ '--font-size': '13px', '--color': colors.textMuted })}>
 						{previewError ? (
 							<>
-								<p role="status" css={{ margin: 0, color: colors.danger }}>
+								<p
+									role="status"
+									{...css({ '--margin': 0, '--color': colors.danger })}
+								>
 									{previewError}
 								</p>
 								<Button
@@ -165,18 +168,18 @@ export function FileActionDialog({
 								</Button>
 							</>
 						) : !movePreview ? (
-							<p role="status" css={{ margin: 0 }}>
+							<p role="status" {...css({ '--margin': 0 })}>
 								Checking destination access…
 							</p>
 						) : movePreview.changed ? (
 							<p
 								role="status"
-								css={{
-									margin: 0,
-									padding: `${spacing.sm} ${spacing.sm}`,
-									border: `1px solid ${colors.border}`,
-									borderRadius: 6,
-								}}
+								{...css({
+									'--margin': 0,
+									'--padding': `${spacing.sm} ${spacing.sm}`,
+									'--border': `1px solid ${colors.border}`,
+									'--border-radius': '6px',
+								})}
 							>
 								This move changes inherited access. Direct shares stay with this
 								item.
@@ -187,13 +190,21 @@ export function FileActionDialog({
 				{message && (
 					<p
 						role="status"
-						css={{ margin: 0, color: colors.danger, fontSize: 13 }}
+						{...css({
+							'--margin': 0,
+							'--color': colors.danger,
+							'--font-size': '13px',
+						})}
 					>
 						{message}
 					</p>
 				)}
 				<div
-					css={{ display: 'flex', gap: spacing.sm, justifyContent: 'flex-end' }}
+					{...css({
+						'--display': 'flex',
+						'--gap': spacing.sm,
+						'--justify-content': 'flex-end',
+					})}
 				>
 					<Button type="button" variant="secondary" size="lg" onClick={onClose}>
 						Cancel

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { Switch } from '../components/choice-controls.tsx'
@@ -35,12 +35,11 @@ import type {
 import { descriptionCss } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
-	mq,
 	radius,
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { useMutation } from '@tanstack/react-query'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { usePageInvalidation } from '../page-invalidation.ts'
@@ -261,7 +260,7 @@ function CappedList<Item>(props: {
 					size="sm"
 					aria-expanded={showAll}
 					onClick={() => setShowAll((value) => !value)}
-					css={{ justifySelf: 'start' }}
+					{...css({ '--justify-self': 'start' })}
 				>
 					{showAll ? 'Show fewer' : `Show all (${props.items.length})`}
 				</Button>
@@ -270,52 +269,48 @@ function CappedList<Item>(props: {
 	)
 }
 
-const filterChipCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	gap: spacing.xs,
-	alignItems: 'center',
+const [filterChipClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_xs)',
+	'--align-items': 'center',
+})()
+
+const flagsTableCss: TokenamiProperties = {
+	'--{&_table}_table-layout': 'fixed',
+	'--{&_td[data-primary]}_white-space': 'normal',
+	'--{&_td[data-primary]}_overflow': 'hidden',
+	'--{&_td[data-primary]}_overflow-wrap': 'anywhere',
+	'--{&_td[data-primary]_a}_display': 'block',
+	'--{&_td[data-primary]_a}_white-space': 'normal',
 }
 
-const flagsTableCss: CSSObject = {
-	'& table': { tableLayout: 'fixed' },
-	'& td[data-primary]': {
-		whiteSpace: 'normal',
-		overflow: 'hidden',
-		overflowWrap: 'anywhere',
-	},
-	'& td[data-primary] a': {
-		display: 'block',
-		whiteSpace: 'normal',
-	},
-}
+const [overrideRowClass] = css.compose({
+	'--display': 'flex',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_md)',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--border': '1px solid var(--color_border-subtle)',
+	'--border-radius': 'var(--radius_md)',
+	'--padding': 'var(--space_sm)',
+})()
 
-const overrideRowCss: CSSObject = {
-	display: 'flex',
-	justifyContent: 'space-between',
-	gap: spacing.md,
-	flexWrap: 'wrap',
-	alignItems: 'center',
-	border: `1px solid ${colors.borderSubtle}`,
-	borderRadius: radius.md,
-	padding: spacing.sm,
-}
-
-const mutedMetaCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
+const [mutedMetaClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
 
 function RolloutBadge(props: { flag: AdminFeatureFlag }) {
 	const rollout = summarizeRollout(props.flag)
 	return (
 		<span
-			css={{
-				display: 'grid',
-				gap: spacing.xs,
-				justifyItems: 'start',
-			}}
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.xs,
+				'--justify-items': 'start',
+			})}
 		>
 			<Inline as="span" gap="xs">
 				<Badge tone={rollout.tone}>{rollout.label}</Badge>
@@ -323,7 +318,7 @@ function RolloutBadge(props: { flag: AdminFeatureFlag }) {
 					<Badge tone="neutral">{rollout.audienceLabel}</Badge>
 				) : null}
 			</Inline>
-			<span css={{ ...recordStampCss, whiteSpace: 'normal' }}>
+			<span {...css(recordStampCss, { '--white-space': 'normal' })}>
 				{rollout.detail}
 			</span>
 		</span>
@@ -332,29 +327,29 @@ function RolloutBadge(props: { flag: AdminFeatureFlag }) {
 
 function FlagNameCell(props: { flag: AdminFeatureFlag }) {
 	return (
-		<span css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
+		<span
+			{...css({ '--display': 'grid', '--gap': spacing.xs, '--min-width': '0' })}
+		>
 			<code
-				css={{
-					fontSize: typography.fontSize.sm,
-					fontWeight: typography.fontWeight.semibold,
-					display: 'block',
-					whiteSpace: 'normal',
-					overflowWrap: 'anywhere',
-				}}
+				{...css({
+					'--font-size': typography.fontSize.sm,
+					'--font-weight': typography.fontWeight.semibold,
+					'--display': 'block',
+					'--white-space': 'normal',
+					'--overflow-wrap': 'anywhere',
+				})}
 			>
 				{props.flag.key}
 			</code>
 			{props.flag.stale ? null : (
 				<span
-					css={{
-						...recordCellClamp(64),
-						color: colors.textMuted,
-						fontSize: typography.fontSize.sm,
-						whiteSpace: 'normal',
-						display: '-webkit-box',
-						WebkitLineClamp: 2,
-						WebkitBoxOrient: 'vertical',
-					}}
+					data-clamp-lines="2"
+					{...css(recordCellClamp(64), {
+						'--color': colors.textMuted,
+						'--font-size': typography.fontSize.sm,
+						'--white-space': 'normal',
+						'--display': '-webkit-box',
+					})}
 				>
 					{props.flag.description ?? 'No description provided.'}
 				</span>
@@ -366,15 +361,15 @@ function FlagNameCell(props: { flag: AdminFeatureFlag }) {
 function MetricCell(props: { metric: MetricView }) {
 	return (
 		<span
-			css={{
-				display: 'grid',
-				gap: spacing.xs,
-				justifyItems: 'start',
-				minWidth: 0,
-			}}
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.xs,
+				'--justify-items': 'start',
+				'--min-width': '0',
+			})}
 		>
 			<Badge tone={props.metric.tone}>{props.metric.label}</Badge>
-			<span css={{ ...recordStampCss, whiteSpace: 'normal' }}>
+			<span {...css(recordStampCss, { '--white-space': 'normal' })}>
 				{props.metric.detail}
 			</span>
 		</span>
@@ -384,14 +379,16 @@ function MetricCell(props: { metric: MetricView }) {
 function OverrideCell(props: { flag: AdminFeatureFlag }) {
 	const summary = overrideSummary(props.flag)
 	if (!summary.names) {
-		return <span css={recordStampCss}>{summary.label}</span>
+		return <span {...css(recordStampCss)}>{summary.label}</span>
 	}
 	return (
-		<span css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
-			<span css={{ fontWeight: typography.fontWeight.medium }}>
+		<span
+			{...css({ '--display': 'grid', '--gap': spacing.xs, '--min-width': '0' })}
+		>
+			<span {...css({ '--font-weight': typography.fontWeight.medium })}>
 				{summary.label}
 			</span>
-			<span css={{ ...recordStampCss, whiteSpace: 'normal' }}>
+			<span {...css(recordStampCss, { '--white-space': 'normal' })}>
 				{summary.names}
 			</span>
 		</span>
@@ -411,40 +408,44 @@ function CohortCompareBar(props: {
 			? 0
 			: Math.max(4, Math.min(100, (props.value / props.max) * 100))
 	return (
-		<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
+		<div
+			{...css({ '--display': 'grid', '--gap': spacing.xs, '--min-width': '0' })}
+		>
 			<div
-				css={{
-					display: 'flex',
-					justifyContent: 'space-between',
-					gap: spacing.sm,
-					flexWrap: 'wrap',
-					alignItems: 'baseline',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--justify-content': 'space-between',
+					'--gap': spacing.sm,
+					'--flex-wrap': 'wrap',
+					'--align-items': 'baseline',
+				})}
 			>
 				<strong>{props.label}</strong>
-				<span css={{ fontVariantNumeric: 'tabular-nums' }}>
+				<span {...css({ '--font-variant-numeric': 'tabular-nums' })}>
 					{props.display}
 				</span>
 			</div>
 			<div
-				css={{
-					height: '0.5rem',
-					borderRadius: radius.full,
-					backgroundColor: colors.borderSubtle,
-					overflow: 'hidden',
-				}}
+				{...css({
+					'--height': '0.5rem',
+					'--border-radius': radius.full,
+					'--background-color': colors.borderSubtle,
+					'--overflow': 'hidden',
+				})}
 			>
 				<div
-					css={{
-						width: `${width}%`,
-						height: '100%',
-						borderRadius: radius.full,
-						backgroundColor:
+					{...css({
+						'--width': `${width}%`,
+						'--height': '100%',
+						'--border-radius': radius.full,
+						'--background-color':
 							props.tone === 'accent' ? colors.primary : colors.textMuted,
-					}}
+					})}
 				/>
 			</div>
-			{props.sample ? <span css={recordStampCss}>{props.sample}</span> : null}
+			{props.sample ? (
+				<span {...css(recordStampCss)}>{props.sample}</span>
+			) : null}
 		</div>
 	)
 }
@@ -478,57 +479,59 @@ function TargetProgressBar(props: {
 				: colors.textMuted
 
 	return (
-		<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
+		<div
+			{...css({ '--display': 'grid', '--gap': spacing.xs, '--min-width': '0' })}
+		>
 			<div
-				css={{
-					display: 'flex',
-					justifyContent: 'space-between',
-					gap: spacing.sm,
-					flexWrap: 'wrap',
-					alignItems: 'baseline',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--justify-content': 'space-between',
+					'--gap': spacing.sm,
+					'--flex-wrap': 'wrap',
+					'--align-items': 'baseline',
+				})}
 			>
 				<strong>On (fair) vs target</strong>
-				<span css={{ fontVariantNumeric: 'tabular-nums' }}>
+				<span {...css({ '--font-variant-numeric': 'tabular-nums' })}>
 					{metric.onDisplay} / {metric.targetDisplay} target
 				</span>
 			</div>
 			<div
-				css={{
-					position: 'relative',
-					height: '0.5rem',
-					borderRadius: radius.full,
-					backgroundColor: colors.borderSubtle,
-					overflow: 'hidden',
-				}}
+				{...css({
+					'--position': 'relative',
+					'--height': '0.5rem',
+					'--border-radius': radius.full,
+					'--background-color': colors.borderSubtle,
+					'--overflow': 'hidden',
+				})}
 			>
 				<div
-					css={{
-						width: `${width}%`,
-						height: '100%',
-						borderRadius: radius.full,
-						backgroundColor: barColor,
-					}}
+					{...css({
+						'--width': `${width}%`,
+						'--height': '100%',
+						'--border-radius': radius.full,
+						'--background-color': barColor,
+					})}
 				/>
 				{targetMarkerPercent !== null ? (
 					<div
 						aria-hidden="true"
-						css={{
-							position: 'absolute',
-							top: 0,
-							bottom: 0,
-							left: `${targetMarkerPercent}%`,
-							width: '2px',
-							backgroundColor: colors.text,
-						}}
+						{...css({
+							'--position': 'absolute',
+							'--top': '0',
+							'--bottom': '0',
+							'--left': `${targetMarkerPercent}%`,
+							'--width': '2px',
+							'--background-color': colors.text,
+						})}
 					/>
 				) : null}
 			</div>
 			<Inline gap="md" justify="between">
 				{metric.onSample ? (
-					<span css={recordStampCss}>{metric.onSample}</span>
+					<span {...css(recordStampCss)}>{metric.onSample}</span>
 				) : null}
-				<span css={recordStampCss}>
+				<span {...css(recordStampCss)}>
 					Target: {metric.targetDisplay} ({goal})
 				</span>
 			</Inline>
@@ -544,24 +547,24 @@ function MetricPanel(props: { flag: AdminFeatureFlag; metric: MetricView }) {
 	return (
 		<div
 			data-testid={`success-metric-${flag.key}`}
-			css={{
-				border: `1px solid ${colors.borderSubtle}`,
-				borderRadius: radius.md,
-				padding: spacing.md,
-				display: 'grid',
-				gap: spacing.md,
-			}}
+			{...css({
+				'--border': `1px solid ${colors.borderSubtle}`,
+				'--border-radius': radius.md,
+				'--padding': spacing.md,
+				'--display': 'grid',
+				'--gap': spacing.md,
+			})}
 		>
 			<Inline gap="sm">
 				<Badge tone={metric.tone}>{metric.label}</Badge>
 				<h3
-					css={{
-						margin: 0,
-						fontSize: typography.fontSize.base,
-						fontWeight: typography.fontWeight.semibold,
-					}}
+					{...css({
+						'--margin': 0,
+						'--font-size': typography.fontSize.base,
+						'--font-weight': typography.fontWeight.semibold,
+					})}
 				>
-					<code css={{ fontSize: typography.fontSize.sm }}>
+					<code {...css({ '--font-size': typography.fontSize.sm })}>
 						{flag.successMetric.eventType}
 					</code>{' '}
 					{formatMetricMeasureLabel(flag.successMetric.measure)} should{' '}
@@ -569,7 +572,7 @@ function MetricPanel(props: { flag: AdminFeatureFlag; metric: MetricView }) {
 					{metric.targetDisplay ? ` (target: ${metric.targetDisplay})` : ''}
 				</h3>
 			</Inline>
-			<p css={descriptionCss}>{flag.successMetric.hypothesis}</p>
+			<p {...css(descriptionCss)}>{flag.successMetric.hypothesis}</p>
 			{flag.metricReadout?.status === 'ok' ? (
 				<>
 					{metric.mode === 'target' ? (
@@ -579,19 +582,19 @@ function MetricPanel(props: { flag: AdminFeatureFlag; metric: MetricView }) {
 								goal={flag.successMetric.goal}
 							/>
 							{flag.metricReadout.off.users > 0 ? (
-								<p css={{ ...recordStampCss, whiteSpace: 'normal' }}>
+								<p {...css(recordStampCss, { '--white-space': 'normal' })}>
 									Off (fair) context: {metric.offDisplay} ({metric.offSample})
 								</p>
 							) : null}
 						</Stack>
 					) : (
 						<div
-							css={{
-								display: 'grid',
-								gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-								gap: spacing.lg,
-								[mq.mobile]: { gridTemplateColumns: 'minmax(0, 1fr)' },
-							}}
+							{...css({
+								'--display': 'grid',
+								'--grid-template-columns': 'repeat(2, minmax(0, 1fr))',
+								'--gap': spacing.lg,
+								'--mobile_grid-template-columns': 'minmax(0, 1fr)',
+							})}
 						>
 							<CohortCompareBar
 								label="On (fair)"
@@ -611,8 +614,8 @@ function MetricPanel(props: { flag: AdminFeatureFlag; metric: MetricView }) {
 							/>
 						</div>
 					)}
-					<p css={{ ...descriptionCss, margin: 0 }}>{metric.verdict}</p>
-					<p css={{ ...recordStampCss, whiteSpace: 'normal' }}>
+					<p {...css(descriptionCss, { '--margin': 0 })}>{metric.verdict}</p>
+					<p {...css(recordStampCss, { '--white-space': 'normal' })}>
 						{flag.metricReadout.overrideUsers +
 							flag.metricReadout.orgOverrideUsers +
 							flag.metricReadout.mixedUsers >
@@ -624,9 +627,9 @@ function MetricPanel(props: { flag: AdminFeatureFlag; metric: MetricView }) {
 					</p>
 				</>
 			) : flag.metricReadout?.status === 'unavailable' ? (
-				<p css={descriptionCss}>{flag.metricReadout.reason}</p>
+				<p {...css(descriptionCss)}>{flag.metricReadout.reason}</p>
 			) : (
-				<p css={descriptionCss}>{metric.verdict}</p>
+				<p {...css(descriptionCss)}>{metric.verdict}</p>
 			)}
 		</div>
 	)
@@ -652,14 +655,14 @@ function FlagDetail(props: {
 	const [enabled, setEnabled] = useState(flag.global?.enabled ?? false)
 
 	return (
-		<Stack gap="lg" css={recordBodyCss}>
+		<Stack gap="lg" {...css(recordBodyCss)}>
 			{flag.stale ? (
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					This key has database rows but is absent from the code registry.
 					Deleting it removes the global row and every override.
 				</p>
 			) : (
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					{flag.description ?? 'No description provided.'}
 				</p>
 			)}
@@ -669,13 +672,15 @@ function FlagDetail(props: {
 			) : flag.stale ? null : (
 				<details
 					data-testid={`success-metric-notice-${flag.key}`}
-					css={{
-						fontSize: typography.fontSize.sm,
-						color: colors.textMuted,
-					}}
+					{...css({
+						'--font-size': typography.fontSize.sm,
+						'--color': colors.textMuted,
+					})}
 				>
 					<summary>No success metric declared</summary>
-					<p css={{ margin: `${spacing.sm} 0 0`, maxWidth: '60ch' }}>
+					<p
+						{...css({ '--margin': `${spacing.sm} 0 0`, '--max-width': '60ch' })}
+					>
 						{missingSuccessMetricNotice}
 					</p>
 				</details>
@@ -685,23 +690,20 @@ function FlagDetail(props: {
 				<form
 					method="post"
 					onSubmit={(event) => props.onSaveGlobal(event, enabled)}
-					css={{ display: 'grid', gap: spacing.md }}
+					{...css({ '--display': 'grid', '--gap': spacing.md })}
 				>
 					<div
-						css={{
-							display: 'grid',
-							gridTemplateColumns:
+						{...css({
+							'--display': 'grid',
+							'--grid-template-columns':
 								'auto minmax(0, 8rem) minmax(0, 12rem) minmax(0, 1fr) auto',
-							gap: spacing.md,
-							alignItems: 'end',
-							[mq.tablet]: {
-								gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-							},
-							[mq.mobile]: {
-								gridTemplateColumns: 'minmax(0, 1fr)',
-								alignItems: 'stretch',
-							},
-						}}
+							'--gap': spacing.md,
+							'--align-items': 'end',
+							'--between-640-1024_grid-template-columns':
+								'repeat(2, minmax(0, 1fr))',
+							'--mobile_grid-template-columns': 'minmax(0, 1fr)',
+							'--mobile_align-items': 'stretch',
+						})}
 					>
 						<Field label="Enabled">
 							<Switch
@@ -776,7 +778,7 @@ function FlagDetail(props: {
 							]}
 						/>
 					) : (
-						<p css={{ margin: 0, color: colors.textMuted }}>
+						<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 							No global row yet. Saving creates one. Empty rollout means all
 							users when enabled.
 						</p>
@@ -789,7 +791,7 @@ function FlagDetail(props: {
 				description="Turn a flag on or off for every member of an organization while they work in it. Per-user overrides still win."
 			>
 				{flag.orgOverrides.length === 0 ? (
-					<p css={{ margin: 0, color: colors.textMuted }}>
+					<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 						No organization overrides.
 					</p>
 				) : (
@@ -799,9 +801,15 @@ function FlagDetail(props: {
 							render={(orgOverrideRow) => (
 								<div
 									key={`${flag.key}:org:${orgOverrideRow.slug}`}
-									css={overrideRowCss}
+									className={overrideRowClass}
 								>
-									<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
+									<div
+										{...css({
+											'--display': 'grid',
+											'--gap': spacing.xs,
+											'--min-width': '0',
+										})}
+									>
 										<Inline gap="sm">
 											<strong>
 												{orgOverrideRow.displayName ??
@@ -813,13 +821,13 @@ function FlagDetail(props: {
 												{orgOverrideRow.enabled ? 'Forced on' : 'Forced off'}
 											</Badge>
 										</Inline>
-										<p css={mutedMetaCss}>
+										<p className={mutedMetaClass}>
 											@{orgOverrideRow.slug}
 											{orgOverrideRow.personal ? ' · personal' : ' · team'} ·
 											updated {formatTimestampDate(orgOverrideRow.updatedAt)}
 										</p>
 										{orgOverrideRow.note ? (
-											<p css={mutedMetaCss}>{orgOverrideRow.note}</p>
+											<p className={mutedMetaClass}>{orgOverrideRow.note}</p>
 										) : null}
 									</div>
 									{flag.stale ? null : (
@@ -846,17 +854,15 @@ function FlagDetail(props: {
 					<form
 						method="post"
 						onSubmit={props.onAddOrgOverride}
-						css={{
-							display: 'grid',
-							gridTemplateColumns:
+						{...css({
+							'--display': 'grid',
+							'--grid-template-columns':
 								'minmax(0, 1fr) minmax(0, 8rem) minmax(0, 1fr) auto',
-							gap: spacing.md,
-							alignItems: 'end',
-							[mq.mobile]: {
-								gridTemplateColumns: 'minmax(0, 1fr)',
-								alignItems: 'stretch',
-							},
-						}}
+							'--gap': spacing.md,
+							'--align-items': 'end',
+							'--mobile_grid-template-columns': 'minmax(0, 1fr)',
+							'--mobile_align-items': 'stretch',
+						})}
 					>
 						<Field label="Organization handle">
 							<Input
@@ -896,7 +902,9 @@ function FlagDetail(props: {
 				description="Per-user overrides win over organization overrides, global state, and percentage rollouts."
 			>
 				{flag.overrides.length === 0 ? (
-					<p css={{ margin: 0, color: colors.textMuted }}>No user overrides.</p>
+					<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
+						No user overrides.
+					</p>
 				) : (
 					<Stack gap="sm">
 						<CappedList
@@ -904,16 +912,16 @@ function FlagDetail(props: {
 							render={(override) => (
 								<div
 									key={`${flag.key}:${override.stableUserId}`}
-									css={overrideRowCss}
+									className={overrideRowClass}
 								>
-									<div css={{ display: 'grid', gap: spacing.xs }}>
+									<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 										<Inline gap="sm">
 											<strong>{override.username}</strong>
 											<Badge tone={override.enabled ? 'accent' : 'neutral'}>
 												{override.enabled ? 'Forced on' : 'Forced off'}
 											</Badge>
 										</Inline>
-										<p css={mutedMetaCss}>
+										<p className={mutedMetaClass}>
 											updated {formatTimestampDate(override.updatedAt)}
 										</p>
 									</div>
@@ -944,16 +952,14 @@ function FlagDetail(props: {
 					<form
 						method="post"
 						onSubmit={props.onAddUserOverride}
-						css={{
-							display: 'grid',
-							gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 8rem) auto',
-							gap: spacing.md,
-							alignItems: 'end',
-							[mq.mobile]: {
-								gridTemplateColumns: 'minmax(0, 1fr)',
-								alignItems: 'stretch',
-							},
-						}}
+						{...css({
+							'--display': 'grid',
+							'--grid-template-columns': 'minmax(0, 1fr) minmax(0, 8rem) auto',
+							'--gap': spacing.md,
+							'--align-items': 'end',
+							'--mobile_grid-template-columns': 'minmax(0, 1fr)',
+							'--mobile_align-items': 'stretch',
+						})}
 					>
 						<Field label="Username">
 							<Input
@@ -1311,7 +1317,7 @@ export function AdminFeatureFlagsPage({
 				</AccountManagementMessage>
 			) : null}
 
-			<div css={flagsTableCss}>
+			<div {...css(flagsTableCss)}>
 				<RecordTable
 					mode="expand"
 					stackWhenNarrow
@@ -1324,7 +1330,10 @@ export function AdminFeatureFlagsPage({
 					countLabel={`${visibleFlags.length} ${visibleFlags.length === 1 ? 'flag' : 'flags'} · ${statusCounts.overrides} with overrides · ${statusCounts.stale} stale`}
 					emptyLabel="No flags match this search or filter."
 					toolbar={
-						<Stack gap="sm" css={{ flex: '1 1 16rem', minWidth: 0 }}>
+						<Stack
+							gap="sm"
+							{...css({ '--flex': '1 1 16rem', '--min-width': '0' })}
+						>
 							<Inline gap="sm">
 								<RecordTableSearch
 									label="Search flags"
@@ -1335,7 +1344,7 @@ export function AdminFeatureFlagsPage({
 								<div
 									role="toolbar"
 									aria-label="Filter flags"
-									css={filterChipCss}
+									className={filterChipClass}
 								>
 									{rolloutFilterItems.map((item) => {
 										const selected = item.id === rolloutFilter
@@ -1356,18 +1365,18 @@ export function AdminFeatureFlagsPage({
 							</Inline>
 							<Inline gap="xs">
 								<span
-									css={{
-										color: colors.textMuted,
-										fontSize: typography.fontSize.sm,
-										fontWeight: typography.fontWeight.medium,
-									}}
+									{...css({
+										'--color': colors.textMuted,
+										'--font-size': typography.fontSize.sm,
+										'--font-weight': typography.fontWeight.medium,
+									})}
 								>
 									Metric
 								</span>
 								<div
 									role="toolbar"
 									aria-label="Filter by metric"
-									css={filterChipCss}
+									className={filterChipClass}
 								>
 									{metricFilterItems.map((item) => {
 										const selected = item.id === metricFilter
@@ -1415,7 +1424,7 @@ export function AdminFeatureFlagsPage({
 								metric: <MetricCell metric={metric} />,
 								overrides: <OverrideCell flag={flag} />,
 								updated: (
-									<span css={recordStampCss}>
+									<span {...css(recordStampCss)}>
 										{updated ? formatTimestampDate(updated) : 'Never'}
 									</span>
 								),

@@ -9,8 +9,108 @@ something, extend it here instead of building a one-off. Check rendering with
 forms in `packages/worker/start` and `packages/worker/client`.
 
 Every component passes native attributes through. Refs are ordinary props (React
-19), so `ref` reaches the underlying element. Pass `css` to adjust layout
-(width, margin, grid placement), not the look.
+19), so `ref` reaches the underlying element. Use layout overrides for width,
+margins and grid placement. Keep the visual design in the shared component.
+
+## Tokenami
+
+Import `css` from `@tokenami/css` and spread its result onto the element so both
+`className` and `style` reach the DOM. Pass overrides as additional arguments.
+Tokenami resolves shorthand and longhand conflicts in argument order.
+
+```tsx
+import { css } from '@tokenami/css'
+import { cardCss } from '#universal/styles/style-primitives.ts'
+import { Button } from './button.tsx'
+
+export function SaveCard({ save }: { save: () => void }) {
+	return (
+		<section
+			{...css(cardCss, {
+				'--display': 'grid',
+				'--gap': 'var(--space_md)',
+				'--mobile_gap': 2,
+			})}
+		>
+			<Button onClick={save} {...css({ '--justify-self': 'start' })}>
+				Save
+			</Button>
+		</section>
+	)
+}
+```
+
+Use `css.compose` for reusable static styles and variants. Keep the base
+declarations literal so the scanner can extract them. The `static-tokenami-base`
+lint rule checks this because even one dynamic value can change the class name.
+Use `includes` to share a composition. Call it with the component props to
+preserve caller classes, native styles and Tokenami overrides.
+
+```tsx
+import { css, type Variants } from '@tokenami/css'
+import type { ComponentProps } from 'react'
+
+const note = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+	variants: {
+		tone: {
+			quiet: { '--color': 'var(--color_text-muted)' },
+			danger: { '--color': 'var(--color_danger)' },
+		},
+	},
+})
+
+export function Note({
+	tone = 'quiet',
+	...props
+}: ComponentProps<'aside'> & Variants<typeof note>) {
+	const [className, style] = note({ tone }, props)
+	return <aside {...props} className={className} style={style} />
+}
+```
+
+When an element only needs a fixed class, use a module-level declaration.
+
+```tsx
+const [rowClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+})()
+
+export function LabelRow({ label }: { label: string }) {
+	return <div className={rowClass}>{label}</div>
+}
+```
+
+The [Vite build plugin](../../tools/vite-tokenami-classes.ts) asks Tokenami for
+the class during production builds. This keeps the literal declarations out of
+both JavaScript bundles. Tokenami still scans the original source for CSS.
+Variants, includes, styles and calls with arguments run normally.
+
+- Use `TokenamiProperties` for flat style maps. Pass a composed style directly
+  to `css()` or to the receiving component. Copying its properties into a new
+  object loses its association with the extracted class.
+- Use literal keys for responsive and state rules. When a property has two
+  breakpoints, prefer disjoint ranges such as `--between-640-1024_gap` and
+  `--mobile_gap`. The scanner can discover overlapping rules in either order.
+- Numeric spacing uses 0.25rem grid units. Write measured dimensions with a
+  unit, such as `` `${width}px` ``. Use `---name` for local CSS variables.
+- On a custom property, `inherit` inherits the variable itself. Use
+  `currentColor` for inherited text color. For native inheritance, see the field
+  controls' `documentTextStyle` or the config's `globalStyles`.
+
+[The project config](../../.tokenami/tokenami.config.ts) defines the theme,
+breakpoints, selectors and grid. The palette is shared with script-free
+documents through `packages/worker/public/styles.css`. Vite generates a shared
+sheet and a [marketing sheet](../../.tokenami/marketing.config.ts) loaded by the
+business and acquisition routes. Keep shared components and `css()` utilities in
+the shared sheet. Only static compositions belong in the marketing modules.
+
+Run `npm run styles:build` to generate and verify both sheets outside Vite. Run
+`npm run styles:check` for Tokenami diagnostics. Generated CSS stays out of
+source control.
 
 ## Button
 
@@ -23,12 +123,12 @@ Every component passes native attributes through. Refs are ordinary props (React
 ```
 
 - `variant`: `primary` (default) | `secondary` | `ghost` | `danger`
-- `size`: `xs` | `sm` | `md` (default) | `lg`
+- `size`: `xs` | `sm` (default) | `md` | `lg`
 - `iconOnly`: square button; needs `aria-label`
 - `href`: renders a `SiteLink` with the same look
 - `mobileFullWidth`: stretches to the row on narrow screens
-- Pending work: set `disabled` and change the label ("Saving..."). There is no
-  `loading` prop.
+- Use `pending` to disable the button and set `aria-busy`. With `pendingLabel`,
+  both labels reserve space to keep the button width stable.
 
 ## Stack, Inline, Section, Toolbar
 
@@ -50,7 +150,7 @@ collapses its children together, so reach for these instead of a bare `div`.
   table.
 
 Spacing props never take raw values. The `kody-custom/prefer-spacing-tokens`
-lint rule flags raw rem and px spacing in `css` objects.
+lint rule checks spacing in Tokenami maps and compositions.
 
 ## Field
 
@@ -115,7 +215,7 @@ input has no separate border or focus ring; the addon draws a divider.
 `start/components/choice-controls.tsx`
 
 ```tsx
-<label css={rowCss}>
+<label {...css(rowCss)}>
 	<Checkbox name="all" checked={allState} onChange={toggleAll} /> Select all
 </label>
 <Switch aria-label="Enabled" checked={on} onCheckedChange={setOn} />
@@ -405,8 +505,8 @@ depends on timing:
 A native `table` with the shared cell padding, row rules, and muted column
 headers. Compose it from native table elements so screen readers keep row and
 column navigation. Name it with a `caption`, `aria-label`, or `aria-labelledby`,
-and give header cells a `scope`. Wrap a wide table in an `overflowX: 'auto'`
-box. The cell defaults have zero specificity, so a cell's own `css` (numeric
+and give header cells a `scope`. Wrap a wide table in a `'--overflow-x': 'auto'`
+box. The cell defaults have zero specificity, so a cell's own `css()` (numeric
 alignment, a sticky first column) always wins. `RecordTable` stays the sortable,
 paged list for records.
 
@@ -429,7 +529,8 @@ act on the message.
 ## Cards and callouts
 
 Cards and callouts are style primitives, not components, because the element
-underneath varies (`section`, `article`, `li`, `a`). Spread them into `css`:
+underneath varies (`section`, `article`, `li`, `a`). Pass them to `css()` as the
+first argument.
 
 - `cardCss` for a page card, `insetCardCss` for a card inside a card, and
   `cardTitleCss` for its heading. `getSurfaceCardCss({ interactive: true })`
@@ -466,10 +567,12 @@ textarea layered over highlighted text, an inline rename sized to a tree row).
 Keep those raw with a reason:
 
 ```tsx
-{
-	/* oxlint-disable-next-line kody-custom/no-raw-form-control -- borderless source editor surface */
+function SourceEditor() {
+	return (
+		// oxlint-disable-next-line kody-custom/no-raw-form-control -- borderless source editor surface
+		<textarea {...css({ '--border': '0' })} aria-label="Document text" />
+	)
 }
-;<textarea css={sourceCss} aria-label="Document text" />
 ```
 
 Full-screen viewers (image, video), the command palette, and the avatar crop

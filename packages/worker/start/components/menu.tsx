@@ -1,8 +1,13 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Menu as BaseMenu } from '@base-ui/react/menu'
-import { useId, type ComponentProps, type ReactNode } from 'react'
+import {
+	useId,
+	type ComponentProps,
+	type CSSProperties,
+	type ReactNode,
+} from 'react'
 import { HotkeysProvider } from '@tanstack/react-hotkeys'
-import { colors, transitions, spacing } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	overlayItemCss,
 	overlayPopupCss,
@@ -79,11 +84,11 @@ export function MenuContent({
 				side={side}
 				sideOffset={sideOffset}
 				anchor={anchor}
-				css={overlayPositionerCss}
+				{...css(overlayPositionerCss)}
 			>
 				<BaseMenu.Popup
-					css={menuPopupCss}
 					{...props}
+					{...menuPart(menuPopup, props)}
 					render={
 						scopeHotkeys
 							? (elementProps, { open }) => (
@@ -114,17 +119,10 @@ export function MenuItem({
 	tone = 'default',
 	...props
 }: ComponentProps<typeof BaseMenu.Item> & ItemTone) {
-	return (
-		<BaseMenu.Item
-			// A custom `render` row draws its own look.
-			css={
-				props.render
-					? undefined
-					: [menuItemCss, tone === 'danger' && { color: colors.danger }]
-			}
-			{...props}
-		/>
-	)
+	// A custom render row draws its own look.
+	if (props.render) return <BaseMenu.Item {...props} />
+	const item = tone === 'danger' ? dangerItem : menuItem
+	return <BaseMenu.Item {...props} {...menuPart(item, props)} />
 }
 
 /** Navigates. Renders a `SiteLink`, so client routing and `reloadDocument` work. */
@@ -140,11 +138,11 @@ export function MenuLinkItem({
 	return (
 		<BaseMenu.LinkItem
 			// A custom `render` row draws its own look.
-			css={render ? undefined : menuItemCss}
+			{...props}
+			{...(render ? {} : menuPart(menuItem, props))}
 			render={
 				render ?? <SiteLink href={href} reloadDocument={reloadDocument} />
 			}
-			{...props}
 		/>
 	)
 }
@@ -155,8 +153,8 @@ export function MenuCheckboxItem({
 	...props
 }: ComponentProps<typeof BaseMenu.CheckboxItem>) {
 	return (
-		<BaseMenu.CheckboxItem css={menuItemCss} {...props}>
-			<span aria-hidden="true" css={checkSlotCss}>
+		<BaseMenu.CheckboxItem {...props} {...menuPart(menuItem, props)}>
+			<span aria-hidden="true" {...css(checkSlotCss)}>
 				<BaseMenu.CheckboxItemIndicator>✓</BaseMenu.CheckboxItemIndicator>
 			</span>
 			{children}
@@ -167,7 +165,7 @@ export function MenuCheckboxItem({
 export function MenuSeparator(
 	props: ComponentProps<typeof BaseMenu.Separator>,
 ) {
-	return <BaseMenu.Separator css={separatorCss} {...props} />
+	return <BaseMenu.Separator {...props} {...menuPart(separator, props)} />
 }
 
 /** Groups related items with an optional label. */
@@ -179,7 +177,9 @@ export function MenuGroup({
 	return (
 		<BaseMenu.Group {...props}>
 			{label != null && (
-				<BaseMenu.GroupLabel css={groupLabelCss}>{label}</BaseMenu.GroupLabel>
+				<BaseMenu.GroupLabel {...css(groupLabelCss)}>
+					{label}
+				</BaseMenu.GroupLabel>
 			)}
 			{children}
 		</BaseMenu.Group>
@@ -190,35 +190,74 @@ export const MenuRadioGroup = BaseMenu.RadioGroup
 export const MenuRadioItem = BaseMenu.RadioItem
 export const MenuRadioItemIndicator = BaseMenu.RadioItemIndicator
 
-const menuPopupCss = {
-	...overlayPopupCss,
-	minWidth: 170,
-	transition: `opacity 160ms ${transitions.easeOut}, translate 160ms ${transitions.easeOut}`,
-	'&[data-starting-style], &[data-ending-style]': {
-		opacity: 0,
-		translate: '0 -6px',
+// Base UI accepts state callbacks for both props. Resolve the pair together
+// so a Tokenami override can contribute a class as well as inline values.
+function menuPart<State>(
+	compose: (
+		props: Pick<ComponentProps<'div'>, 'className' | 'style'>,
+	) => readonly [string | undefined, CSSProperties],
+	{
+		className,
+		style,
+	}: {
+		className?: string | ((state: State) => string | undefined)
+		style?: CSSProperties | ((state: State) => CSSProperties | undefined)
 	},
-	'@media (prefers-reduced-motion: reduce)': { transition: 'none' },
-} as const
-
-const menuItemCss = {
-	...overlayItemCss,
-	minHeight: 32,
-	'@media (pointer: coarse)': { minHeight: 44 },
-} as const
-
-const checkSlotCss = { display: 'inline-block', width: '1rem' }
-
-const separatorCss = {
-	height: 1,
-	margin: `${spacing.xs} 0`,
-	border: 0,
-	background: colors.border,
+) {
+	if (typeof className !== 'function' && typeof style !== 'function') {
+		const [classes, values] = compose({ className, style })
+		return { className: classes, style: values }
+	}
+	let previous: State
+	let result: ReturnType<typeof compose> | undefined
+	function resolve(state: State) {
+		if (result && state === previous) return result
+		previous = state
+		result = compose({
+			className: typeof className === 'function' ? className(state) : className,
+			style: typeof style === 'function' ? style(state) : style,
+		})
+		return result
+	}
+	return {
+		className: (state: State) => resolve(state)[0],
+		style: (state: State) => resolve(state)[1],
+	}
 }
 
+const menuPopup = css.compose({
+	includes: [css(overlayPopupCss)],
+	'--min-width': '170px',
+	'--transition':
+		'opacity 160ms var(--ease_out), translate 160ms var(--ease_out)',
+	'--{&[data-starting-style],&[data-ending-style]}_opacity': 0,
+	'--{&[data-starting-style],&[data-ending-style]}_translate': '0 -6px',
+	'--reduce-motion_transition': 'none',
+})
+
+const menuItem = css.compose({
+	includes: [css(overlayItemCss)],
+	'--min-height': '32px',
+	'--coarse_min-height': '44px',
+})
+
+const dangerItem = css.compose({
+	includes: [menuItem],
+	'--color': 'var(--color_danger)',
+})
+
+const checkSlotCss = { '--display': 'inline-block', '--width': '1rem' }
+
+const separator = css.compose({
+	'--height': '1px',
+	'--margin': 'var(--space_xs) 0',
+	'--border': '0',
+	'--background': 'var(--color_border)',
+})
+
 const groupLabelCss = {
-	padding: `${spacing.sm} ${spacing.sm} 2px`,
-	fontSize: 12,
-	fontWeight: 600,
-	color: colors.textMuted,
+	'--padding': `${spacing.sm} ${spacing.sm} 2px`,
+	'--font-size': '12px',
+	'--font-weight': 600,
+	'--color': colors.textMuted,
 }

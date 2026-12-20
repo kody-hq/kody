@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { type CSSProperties, useState } from 'react'
 import { SiteLink } from '../components/site-link.tsx'
 
@@ -19,7 +19,6 @@ import {
 	spacing,
 } from '#universal/styles/tokens.ts'
 import {
-	hoverMq,
 	inlineSpinnerCss,
 	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
@@ -119,16 +118,16 @@ export function WizardStepsNav(props: {
 			id="onboarding-steps-nav"
 			aria-label="Onboarding steps"
 			data-testid="onboarding-stepper"
-			css={wizardStepsCss}
+			{...css(wizardStepsCss)}
 		>
 			<p
 				role="status"
 				data-testid="onboarding-steps-progress"
-				css={stepsProgressCss}
+				{...css(stepsProgressCss)}
 			>
 				{stepsRemainingLabel(completeCount, steps.length)}
 			</p>
-			<ol css={stepperListCss}>
+			<ol {...css(stepperListCss)}>
 				{steps.map((step, index) => {
 					const state = stepVisualState(
 						step.complete,
@@ -136,12 +135,12 @@ export function WizardStepsNav(props: {
 					)
 					const previousComplete = steps[index - 1]?.complete === true
 					return (
-						<li key={step.number} css={stepItemCss}>
+						<li key={step.number} className={stepItemClass}>
 							{index > 0 ? (
 								<span
 									aria-hidden="true"
 									data-step-connector={previousComplete ? 'filled' : 'open'}
-									css={stepConnectorCss}
+									className={stepConnectorClass}
 								/>
 							) : null}
 							<SiteLink
@@ -152,23 +151,23 @@ export function WizardStepsNav(props: {
 								data-testid={`onboarding-step-${step.number}`}
 								data-step-state={state}
 								resetScroll={false}
-								css={stepLinkCss}
+								className={stepLinkClass}
 							>
 								<span
 									data-step-marker
 									aria-hidden={step.complete ? 'true' : undefined}
-									css={markerCssFor(state)}
+									{...css(markerCssFor(state))}
 								>
 									{step.complete
 										? renderIcon('check', { size: '14' })
 										: step.number}
 								</span>
 								{step.complete ? (
-									<span css={visuallyHiddenCss}>{step.number}</span>
+									<span {...css(visuallyHiddenCss)}>{step.number}</span>
 								) : null}
 								<span data-step-label>{step.label}</span>
 								{step.complete ? (
-									<span css={visuallyHiddenCss}>Complete</span>
+									<span {...css(visuallyHiddenCss)}>Complete</span>
 								) : null}
 							</SiteLink>
 						</li>
@@ -179,20 +178,17 @@ export function WizardStepsNav(props: {
 				<div
 					aria-hidden="true"
 					data-testid="onboarding-stepper-confetti"
-					css={confettiHostCss}
+					{...css(confettiHostCss)}
 				>
 					{confettiBits.map((bit, index) => (
 						<span
 							key={index}
-							style={
-								{
-									'--confetti-x': bit.x,
-									'--confetti-y': bit.y,
-									'--confetti-delay': bit.delay,
-									'--confetti-color': bit.color,
-								} as CSSProperties
-							}
-							css={confettiBitCss}
+							{...css(confettiBitCss, {
+								'---confetti-x': bit.x,
+								'---confetti-y': bit.y,
+								'---confetti-delay': bit.delay,
+								'---confetti-color': bit.color,
+							} as CSSProperties)}
 						/>
 					))}
 				</div>
@@ -204,114 +200,102 @@ export function WizardStepsNav(props: {
 /* Linear track: equal columns, a connector from one marker's center to the
    next, filled once the earlier step is done. */
 const wizardStepsCss = {
-	position: 'relative' as const,
-	marginTop: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
-	display: 'grid',
-	gap: spacing.md,
-} satisfies CSSObject
+	'--position': 'relative',
+	'--margin-top': `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
+	'--display': 'grid',
+	'--gap': spacing.md,
+} satisfies TokenamiProperties
 
 const stepsProgressCss = {
-	margin: 0,
-	font: `650 0.84rem/1.2 ${typography.fontFamilyBody}`,
-	color: colors.textMuted,
-} satisfies CSSObject
+	'--margin': 0,
+	'--font': `650 0.84rem/1.2 ${typography.fontFamilyBody}`,
+	'--color': colors.textMuted,
+} satisfies TokenamiProperties
 
 const stepperListCss = {
-	display: 'flex',
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-} satisfies CSSObject
+	'--display': 'flex',
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+} satisfies TokenamiProperties
 
-const stepItemCss = {
-	position: 'relative' as const,
-	flex: '1 1 0',
-	minWidth: 0,
-	display: 'flex',
-	justifyContent: 'center',
-} satisfies CSSObject
+const [stepItemClass] = css.compose({
+	'--position': 'relative',
+	'--flex': '1 1 0',
+	'--min-width': '0',
+	'--display': 'flex',
+	'--justify-content': 'center',
+})()
 
-const stepConnectorCss = {
-	position: 'absolute' as const,
-	zIndex: 0,
-	top: 'calc(0.875rem - 1px)',
-	left: '-50%',
-	width: '100%',
-	height: '2px',
-	backgroundColor: colors.border,
-	'&[data-step-connector="filled"]': {
-		backgroundColor: colors.primary,
-	},
-} satisfies CSSObject
+const [stepConnectorClass] = css.compose({
+	'--position': 'absolute',
+	'--z-index': 0,
+	'--top': 'calc(0.875rem - 1px)',
+	'--left': '-50%',
+	'--width': '100%',
+	'--height': '2px',
+	'--background-color': 'var(--color_border)',
+	'--{&[data-step-connector="filled"]}_background-color':
+		'var(--color_primary)',
+})()
 
-const stepLinkCss = {
-	position: 'relative' as const,
-	zIndex: 1,
-	display: 'flex',
-	flexDirection: 'column' as const,
-	alignItems: 'center',
-	gap: spacing.sm,
-	minWidth: 0,
-	maxWidth: '11rem',
-	font: `550 0.82rem/1.25 ${typography.fontFamilyBody}`,
-	textAlign: 'center' as const,
-	textDecoration: 'none',
-	color: colors.textMuted,
-	borderRadius: radius.sm,
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '3px',
-	},
-	'&[data-step-state="current"]': {
-		color: colors.primaryText,
-		fontWeight: 680,
-	},
-	'&[data-step-state="complete"]': {
-		color: colors.text,
-		fontWeight: 650,
-	},
-	'& [data-step-label]': {
-		overflowWrap: 'break-word' as const,
-	},
-	[hoverMq]: {
-		'&:hover': { color: colors.text },
-	},
-} satisfies CSSObject
+const [stepLinkClass] = css.compose({
+	'--position': 'relative',
+	'--z-index': 1,
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--min-width': '0',
+	'--max-width': '11rem',
+	'--font': '550 0.82rem/1.25 var(--font_body)',
+	'--text-align': 'center',
+	'--text-decoration': 'none',
+	'--color': 'var(--color_text-muted)',
+	'--border-radius': 'var(--radius_sm)',
+	'--focus-visible_outline': '2px solid var(--color_primary)',
+	'--focus-visible_outline-offset': '3px',
+	'--{&[data-step-state="current"]}_color': 'var(--color_primary-text)',
+	'--{&[data-step-state="current"]}_font-weight': 680,
+	'--{&[data-step-state="complete"]}_color': 'var(--color_text)',
+	'--{&[data-step-state="complete"]}_font-weight': 650,
+	'--{&_[data-step-label]}_overflow-wrap': 'break-word',
+	'--fine-pointer_hover_color': 'var(--color_text)',
+})()
 
 const stepMarkerCss = {
-	display: 'grid',
-	placeItems: 'center',
-	width: '1.75rem',
-	height: '1.75rem',
-	borderRadius: '50%',
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	color: colors.textMuted,
-	fontWeight: 760,
-	lineHeight: 1,
-} satisfies CSSObject
+	'--display': 'grid',
+	'--place-items': 'center',
+	'--width': '1.75rem',
+	'--height': '1.75rem',
+	'--border-radius': '50%',
+	'--border': `1.5px solid ${colors.border}`,
+	'--background-color': colors.surface,
+	'--color': colors.textMuted,
+	'--font-weight': 760,
+	'--line-height': 1,
+} satisfies TokenamiProperties
 
-const stepMarkerCurrentCss = {
-	...stepMarkerCss,
-	borderColor: colors.primary,
-	backgroundColor: `oklch(from ${colors.primary} l c h / 0.16)`,
-	color: colors.primaryText,
-} satisfies CSSObject
+const stepMarkerCurrentCss = css(stepMarkerCss, {
+	'--border-color': colors.primary,
+	'--background-color': `oklch(from ${colors.primary} l c h / 0.16)`,
+	'--color': colors.primaryText,
+}).style
 
 /* Feedback (the check appearing) borrows the success-in pop. */
 const wizardPopCss = {
-	'@media (prefers-reduced-motion: no-preference)': {
-		animation: `success-in 200ms ${transitions.easeOut} both`,
-	},
-} satisfies CSSObject
+	'--motion_animation': `success-in 200ms ${transitions.easeOut} both`,
+} satisfies TokenamiProperties
 
-const stepMarkerCompleteCss = {
-	...stepMarkerCss,
-	backgroundColor: colors.primary,
-	borderColor: colors.primary,
-	color: colors.onPrimary,
-	...wizardPopCss,
-} satisfies CSSObject
+const stepMarkerCompleteCss = css(
+	stepMarkerCss,
+	{
+		'--background-color': colors.primary,
+		'--border-color': colors.primary,
+		'--color': colors.onPrimary,
+	},
+	wizardPopCss,
+).style
 
 function markerCssFor(state: StepVisualState) {
 	switch (state) {
@@ -345,39 +329,28 @@ const confettiBits: Array<{
 ]
 
 const confettiHostCss = {
-	position: 'absolute' as const,
-	right: '12%',
-	top: '1.6rem',
-	width: 0,
-	height: 0,
-	pointerEvents: 'none' as const,
-} satisfies CSSObject
+	'--position': 'absolute',
+	'--right': '12%',
+	'--top': '1.6rem',
+	'--width': '0',
+	'--height': '0',
+	'--pointer-events': 'none',
+} satisfies TokenamiProperties
 
 const confettiBitCss = {
-	position: 'absolute' as const,
-	left: 0,
-	top: 0,
-	width: '6px',
-	height: '6px',
-	borderRadius: radius.full,
-	backgroundColor: 'var(--confetti-color)',
-	opacity: 0,
-	pointerEvents: 'none' as const,
-	'@media (prefers-reduced-motion: reduce)': {
-		display: 'none',
-	},
-	'@media (prefers-reduced-motion: no-preference)': {
-		'@keyframes onboarding-confetti-burst': {
-			'0%': { opacity: 1, transform: 'translate(0, 0) scale(1)' },
-			'100%': {
-				opacity: 0,
-				transform: 'translate(var(--confetti-x), var(--confetti-y)) scale(0.5)',
-			},
-		},
-		animation: `onboarding-confetti-burst 900ms ${transitions.easeOutValue} forwards`,
-		animationDelay: 'var(--confetti-delay)',
-	},
-} satisfies CSSObject
+	'--position': 'absolute',
+	'--left': '0',
+	'--top': '0',
+	'--width': '6px',
+	'--height': '6px',
+	'--border-radius': radius.full,
+	'--background-color': 'var(---confetti-color)',
+	'--opacity': 0,
+	'--pointer-events': 'none',
+	'--reduce-motion_display': 'none',
+	'--motion_animation': `var(--anim_onboarding-confetti-burst) 900ms ${transitions.easeOutValue} forwards`,
+	'--motion_animation-delay': 'var(---confetti-delay)',
+} satisfies TokenamiProperties
 
 export function WizardNavigation(props: {
 	activeStep: OnboardingWizardStepNumber
@@ -424,13 +397,13 @@ export function WizardNavigation(props: {
 		if (nextStep) props.onSelectStep(nextStep)
 	}
 	return (
-		<footer css={wizardNavCss}>
+		<footer {...css(wizardNavCss)}>
 			<Button
 				type="button"
 				disabled={!onBack && previousStep == null}
 				variant="secondary"
 				size="lg"
-				css={wizardBackButtonCss}
+				{...wizardBackButtonProps}
 				onClick={() => {
 					if (onBack) onBack()
 					else if (previousStep) props.onSelectStep(previousStep)
@@ -438,13 +411,13 @@ export function WizardNavigation(props: {
 			>
 				Back
 			</Button>
-			<div css={wizardNavTrailingCss}>
+			<div {...css(wizardNavTrailingCss)}>
 				{onSkip && skipLabel ? (
 					<Button
 						type="button"
 						variant="secondary"
 						size="lg"
-						css={wizardSkipButtonCss}
+						{...css(wizardSkipButtonCss)}
 						onClick={onSkip}
 						data-testid="onboarding-wizard-skip"
 					>
@@ -455,10 +428,10 @@ export function WizardNavigation(props: {
 					<div
 						role="status"
 						data-testid="onboarding-connect-wait"
-						css={wizardConnectWaitCss}
+						{...css(wizardConnectWaitCss)}
 					>
-						<span css={connectStatusSpinnerCss} aria-hidden="true" />
-						<span css={visuallyHiddenCss}>{connectWaitLabel}</span>
+						<span {...connectStatusSpinnerProps} aria-hidden="true" />
+						<span {...css(visuallyHiddenCss)}>{connectWaitLabel}</span>
 					</div>
 				) : lastStep ? (
 					<Button
@@ -466,7 +439,7 @@ export function WizardNavigation(props: {
 						data-testid="onboarding-wizard-explore-packages"
 						variant="secondary"
 						size="lg"
-						css={wizardExploreLinkCss}
+						{...css(wizardExploreLinkCss)}
 					>
 						{onboardingExplorePackagesLabel}
 					</Button>
@@ -477,7 +450,7 @@ export function WizardNavigation(props: {
 						aria-label={nextLabels.full}
 						variant="primary"
 						size="lg"
-						css={wizardNextButtonCss}
+						{...wizardNextButtonProps}
 						onBlur={() => setConfirmed(false)}
 						onClick={() => {
 							if (requiresConnectionConfirmation && !confirmed)
@@ -489,10 +462,10 @@ export function WizardNavigation(props: {
 						}}
 						data-testid="onboarding-wizard-next"
 					>
-						<span data-next-label="full" css={wizardNextLabelFullCss}>
+						<span data-next-label="full" {...css(wizardNextLabelFullCss)}>
 							{nextLabels.full}
 						</span>
-						<span data-next-label="terse" css={wizardNextLabelTerseCss}>
+						<span data-next-label="terse" {...css(wizardNextLabelTerseCss)}>
 							{nextLabels.terse}
 						</span>
 					</Button>
@@ -511,14 +484,14 @@ export function connectStatusContent(input: {
 	// stays identical across sibling pills.
 	if (input.connected) {
 		return [
-			<span key="check" css={connectCheckCss} aria-hidden="true">
+			<span key="check" {...connectCheckProps} aria-hidden="true">
 				{connectedCheckIcon()}
 			</span>,
 			<strong key="label">{input.connectedLabel}</strong>,
 		]
 	}
 	return [
-		<span key="spinner" css={connectStatusSpinnerCss} aria-hidden="true" />,
+		<span key="spinner" {...connectStatusSpinnerProps} aria-hidden="true" />,
 		<strong key="label">{input.waitingLabel}</strong>,
 	]
 }
@@ -531,125 +504,122 @@ function connectedCheckIcon() {
    solid once the agent lands. Height is locked to the check/spinner so
    sibling pills stay the same size. */
 export const connectStatusCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	width: 'fit-content',
-	maxWidth: '100%',
-	boxSizing: 'border-box' as const,
-	color: colors.primaryText,
-	backgroundColor: `oklch(from ${colors.primary} l c h / 0.08)`,
-	border: `1.5px dashed oklch(from ${colors.primary} l c h / 0.45)`,
-	borderRadius: '999px',
-	padding: `${spacing.xs} ${spacing.md} ${spacing.xs} ${spacing.sm}`,
-	lineHeight: 1,
-	'&[data-connected]': {
-		borderStyle: 'solid',
-	},
-	'& strong': {
-		lineHeight: 1.2,
-		fontWeight: 700,
-	},
-} satisfies CSSObject
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--width': 'fit-content',
+	'--max-width': '100%',
+	'--box-sizing': 'border-box',
+	'--color': colors.primaryText,
+	'--background-color': `oklch(from ${colors.primary} l c h / 0.08)`,
+	'--border': `1.5px dashed oklch(from ${colors.primary} l c h / 0.45)`,
+	'--border-radius': '999px',
+	'--padding': `${spacing.xs} ${spacing.md} ${spacing.xs} ${spacing.sm}`,
+	'--line-height': 1,
+	'--{&[data-connected]}_border-style': 'solid',
+	'--{&_strong}_line-height': 1.2,
+	'--{&_strong}_font-weight': 700,
+} satisfies TokenamiProperties
 
-const connectCheckCss = {
-	flex: 'none',
-	display: 'grid',
-	placeItems: 'center',
-	boxSizing: 'border-box' as const,
-	width: '1.5rem',
-	height: '1.5rem',
-	borderRadius: '50%',
-	backgroundColor: colors.primary,
-	color: colors.onPrimary,
-	fontWeight: 760,
-	lineHeight: 1,
-	...wizardPopCss,
-} satisfies CSSObject
+const connectCheckProps = css(
+	{
+		'--flex': 'none',
+		'--display': 'grid',
+		'--place-items': 'center',
+		'--box-sizing': 'border-box',
+		'--width': '1.5rem',
+		'--height': '1.5rem',
+		'--border-radius': '50%',
+		'--background-color': colors.primary,
+		'--color': colors.onPrimary,
+		'--font-weight': 760,
+		'--line-height': 1,
+	},
+	wizardPopCss,
+)
 
 /** Match the check circle so waiting/connected pills share one height. */
-const connectStatusSpinnerCss = {
-	...inlineSpinnerCss,
-	width: '1.5rem',
-	height: '1.5rem',
-} satisfies CSSObject
+const connectStatusSpinnerProps = css(inlineSpinnerCss, {
+	'--width': '1.5rem',
+	'--height': '1.5rem',
+})
 
 /* The footer is the container. A named query can shorten Next without the
    button measuring its own label. */
 const wizardNavContainerName = 'wizardNav'
-const wizardNavNarrow = `@container ${wizardNavContainerName} (max-width: 36rem)`
 
 /* Back / Next: the wizard's only fixed geography, so it never moves. */
 const wizardNavCss = {
-	display: 'flex',
-	justifyContent: 'space-between',
-	gap: spacing.md,
-	marginTop: spacing.xs,
-	paddingTop: spacing.md,
-	borderTop: `1px solid ${colors.border}`,
-	containerType: 'inline-size' as const,
-	containerName: wizardNavContainerName,
-} satisfies CSSObject
+	'--display': 'flex',
+	'--justify-content': 'space-between',
+	'--gap': spacing.md,
+	'--margin-top': spacing.xs,
+	'--padding-top': spacing.md,
+	'--border-top': `1px solid ${colors.border}`,
+	'--container-type': 'inline-size',
+	'--container-name': wizardNavContainerName,
+} satisfies TokenamiProperties
 
 const wizardNextLabelFullCss = {
-	[wizardNavNarrow]: { display: 'none' },
-} satisfies CSSObject
+	'--wizard-narrow_display': 'none',
+} satisfies TokenamiProperties
 
 const wizardNextLabelTerseCss = {
-	display: 'none',
-	[wizardNavNarrow]: { display: 'inline' },
-} satisfies CSSObject
+	'--display': 'none',
+	'--wizard-narrow_display': 'inline',
+} satisfies TokenamiProperties
 
 const wizardNavTrailingCss = {
-	display: 'flex',
-	justifyContent: 'flex-end',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-} satisfies CSSObject
+	'--display': 'flex',
+	'--justify-content': 'flex-end',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
+} satisfies TokenamiProperties
 
 const wizardSkipButtonCss = {
-	minWidth: '6.5rem',
-} satisfies CSSObject
+	'--min-width': '6.5rem',
+} satisfies TokenamiProperties
 
 const wizardButtonDisabledCss = {
-	'&:disabled': {
-		opacity: 0.45,
-		cursor: 'not-allowed',
-		transform: 'none',
-		boxShadow: 'none',
-	},
-} satisfies CSSObject
+	'--disabled_opacity': 0.45,
+	'--disabled_cursor': 'not-allowed',
+	'--disabled_transform': 'none',
+	'--disabled_box-shadow': 'none',
+} satisfies TokenamiProperties
 
-const wizardNextButtonCss = {
-	minWidth: '6.5rem',
-	...wizardButtonDisabledCss,
-} satisfies CSSObject
+const wizardNextButtonProps = css(
+	{
+		'--min-width': '6.5rem',
+	},
+	wizardButtonDisabledCss,
+)
 
 /* Same slot as Next, but it is a status, not a button. The tinted ring
    keeps it from looking pressable. */
 const wizardConnectWaitCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	boxSizing: 'border-box' as const,
-	minWidth: '6.5rem',
-	padding: `${spacing.md} ${spacing.lg}`,
-	borderRadius: radius.full,
-	backgroundColor: `oklch(from ${colors.primary} l c h / 0.08)`,
-	color: colors.primaryText,
-	boxShadow: `inset 0 0 0 1.5px oklch(from ${colors.primary} l c h / 0.45)`,
-	cursor: 'progress',
-} satisfies CSSObject
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--box-sizing': 'border-box',
+	'--min-width': '6.5rem',
+	'--padding': `${spacing.md} ${spacing.lg}`,
+	'--border-radius': radius.full,
+	'--background-color': `oklch(from ${colors.primary} l c h / 0.08)`,
+	'--color': colors.primaryText,
+	'--box-shadow': `inset 0 0 0 1.5px oklch(from ${colors.primary} l c h / 0.45)`,
+	'--cursor': 'progress',
+} satisfies TokenamiProperties
 
 const wizardExploreLinkCss = {
-	minWidth: '6.5rem',
-} satisfies CSSObject
+	'--min-width': '6.5rem',
+} satisfies TokenamiProperties
 
-const wizardBackButtonCss = {
-	minWidth: '6.5rem',
-	...wizardButtonDisabledCss,
-	'&:disabled': {
-		...wizardButtonDisabledCss['&:disabled'],
-		boxShadow: `inset 0 0 0 1.5px ${colors.border}`,
+const wizardBackButtonProps = css(
+	{
+		'--min-width': '6.5rem',
 	},
-} satisfies CSSObject
+	wizardButtonDisabledCss,
+	{
+		'--disabled_box-shadow': `inset 0 0 0 1.5px ${colors.border}`,
+	},
+)

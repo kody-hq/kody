@@ -1,9 +1,10 @@
-/** @jsxImportSource @emotion/react */
+import { proseCss } from '../components/prose.ts'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { publicAsset } from '../public-assets.ts'
 import { renderExperimentFlagCallout } from './experiment-flag-callout.tsx'
 import { isFeatureFlagEnabled } from '#client/feature-flags.ts'
 import { getSelfServeExperimentForDoc } from '#universal/feature-flags/experiments.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { type CSSProperties, type ReactNode, useMemo } from 'react'
 import type { HighlightedCode } from '#universal/highlighted-code.ts'
 import type { DocDetailLoaderData } from '#universal/loader-data.ts'
@@ -13,12 +14,13 @@ import { routes } from '#universal/routes.ts'
 import { findDocsNavSection } from '#universal/docs-nav.ts'
 import { extractDocWatchMarkdown } from '#universal/doc-youtube.ts'
 import { userHasRole } from '#universal/permissions.ts'
-import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 import {
 	articleMeasure,
-	pageHeadCss,
-	proseCss,
-} from '#universal/styles/style-primitives.ts'
+	colors,
+	radius,
+	spacing,
+} from '#universal/styles/tokens.ts'
+import { pageHeadCss } from '#universal/styles/style-primitives.ts'
 import { renderMarkdownNodes } from '../components/markdown-view.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import {
@@ -97,12 +99,11 @@ export function DocDetailRoute({
 		current: slug,
 		isAdmin,
 		children: (
-			<article css={docPageCss}>
-				<header css={docHeadCss}>
+			<article {...css(docPageCss)}>
+				<header {...css(docHeadCss)}>
 					<p
 						data-rise
-						style={{ '--rise': '0' } as CSSProperties}
-						css={docEyebrowCss}
+						{...css(docEyebrowCss, { '--rise': '0' } as CSSProperties)}
 					>
 						{doc.category === 'provider' ? (
 							<SiteLink href={routes.docsConnect.href()}>
@@ -120,11 +121,7 @@ export function DocDetailRoute({
 					>
 						{doc.title}
 					</h1>
-					<p
-						data-rise
-						style={{ '--rise': '2' } as CSSProperties}
-						css={docMetaCss}
-					>
+					<p data-rise {...css(docMetaCss, { '--rise': '2' } as CSSProperties)}>
 						{describeDoc(doc)}
 					</p>
 				</header>
@@ -139,21 +136,20 @@ export function DocDetailRoute({
 						loading="eager"
 						decoding="async"
 						data-rise
-						style={{ '--rise': '3' } as CSSProperties}
-						css={docImageCss}
+						{...css(docImageCss, { '--rise': '3' } as CSSProperties)}
 					/>
 				) : null}
 
-				{watch.length ? <div css={docProseCss}>{watch}</div> : null}
+				{watch.length ? <div {...css(proseCss)}>{watch}</div> : null}
 
 				{interactiveDocRenderers[doc.slug]?.(
 					doc.walkthroughHighlights,
 					doc.walkthroughHosts,
-				) ?? <div css={docProseCss}>{renderedBody}</div>}
+				) ?? <div {...css(proseCss)}>{renderedBody}</div>}
 
 				{renderDocsPager(doc.slug, isAdmin)}
 
-				<footer css={docFootCss}>
+				<footer {...css(docFootCss)}>
 					<p>
 						Working with an agent? This page is also plain markdown at{' '}
 						<SiteLink
@@ -173,81 +169,70 @@ export function DocDetailRoute({
 
 /* Blog post rhythm on the 43rem measure. */
 
-// Tables scroll inside the article column; the sidebar leaves no room for
-// the blog's viewport-centered breakout.
-const docProseCss = proseCss
-
 const docPageCss = {
-	maxWidth: articleMeasure,
-	minWidth: 0,
-	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) 0 clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
-} satisfies CSSObject
+	'--max-width': articleMeasure,
+	'--min-width': '0',
+	'--padding': `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) 0 clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
+} satisfies TokenamiProperties
 
 const docEyebrowCss = {
-	margin: 0,
-	fontSize: '0.8rem',
-	fontWeight: 650,
-	letterSpacing: '0.08em',
-	textTransform: 'uppercase' as const,
-	color: colors.primaryText,
-	'& a': {
-		color: 'inherit',
-		textDecoration: 'none',
-	},
-} satisfies CSSObject
+	'--margin': 0,
+	'--font-size': '0.8rem',
+	'--font-weight': 650,
+	'--letter-spacing': '0.08em',
+	'--text-transform': 'uppercase',
+	'--color': colors.primaryText,
+	'--{&_a}_color': 'currentColor',
+	'--{&_a}_text-decoration': 'none',
+} satisfies TokenamiProperties
 
 const docHeadCss = {
-	position: 'relative' as const,
-	isolation: 'isolate' as const,
-	'&::before': {
-		...pageHeadCss['&::before'],
-		inset: '-90% -30% -250%',
-		background: `radial-gradient(ellipse 46% 55% at 70% 30%, oklch(from ${colors.text} l c h / 0.05), transparent 72%)`,
-	},
-	'& h1': {
-		margin: `${spacing.sm} 0 0`,
-		fontSize: 'clamp(2.1rem, 5vw, 3rem)',
-		fontWeight: 760,
-		letterSpacing: '-0.028em',
-		lineHeight: 1.06,
-		textWrap: 'balance' as const,
-	},
-	'& > p + p': {
-		marginTop: spacing.md,
-	},
-} satisfies CSSObject
+	'--position': 'relative',
+	'--isolation': 'isolate',
+	'--before_content': pageHeadCss['--before_content'],
+	'--before_position': pageHeadCss['--before_position'],
+	'--before_z-index': pageHeadCss['--before_z-index'],
+	'--before_mask-image': pageHeadCss['--before_mask-image'],
+	'--before_mask-position': pageHeadCss['--before_mask-position'],
+	'--before_mask-size': pageHeadCss['--before_mask-size'],
+	'--before_mask-repeat': pageHeadCss['--before_mask-repeat'],
+	'--before_pointer-events': pageHeadCss['--before_pointer-events'],
+	'--before_inset': '-90% -30% -250%',
+	'--before_background': `radial-gradient(ellipse 46% 55% at 70% 30%, oklch(from ${colors.text} l c h / 0.05), transparent 72%)`,
+	'--{&_h1}_margin': `${spacing.sm} 0 0`,
+	'--{&_h1}_font-size': 'clamp(2.1rem, 5vw, 3rem)',
+	'--{&_h1}_font-weight': 760,
+	'--{&_h1}_letter-spacing': '-0.028em',
+	'--{&_h1}_line-height': 1.06,
+	'--{&_h1}_text-wrap': 'balance',
+	'--{&>p+p}_margin-top': spacing.md,
+} satisfies TokenamiProperties
 
 const docMetaCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: '0.88rem',
-	'& a': {
-		color: colors.primaryText,
-	},
-} satisfies CSSObject
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--font-size': '0.88rem',
+	'--{&_a}_color': colors.primaryText,
+} satisfies TokenamiProperties
 
 const docImageCss = {
-	display: 'block',
-	width: '100%',
-	height: 'auto',
-	margin: `clamp(${spacing.lg}, 4vw, ${spacing.xl}) 0 clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
-	borderRadius: radius.card,
-	border: `1px solid ${colors.border}`,
-} satisfies CSSObject
+	'--display': 'block',
+	'--width': '100%',
+	'--height': 'auto',
+	'--margin': `clamp(${spacing.lg}, 4vw, ${spacing.xl}) 0 clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
+	'--border-radius': radius.card,
+	'--border': `1px solid ${colors.border}`,
+} satisfies TokenamiProperties
 
 const docFootCss = {
-	marginTop: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
-	paddingTop: `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
-	borderTop: `1px solid ${colors.border}`,
-	'& p': {
-		margin: 0,
-		color: colors.textMuted,
-		fontSize: '0.95rem',
-	},
-	'& a': {
-		color: colors.primaryText,
-	},
-} satisfies CSSObject
+	'--margin-top': `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
+	'--padding-top': `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
+	'--border-top': `1px solid ${colors.border}`,
+	'--{&_p}_margin': 0,
+	'--{&_p}_color': colors.textMuted,
+	'--{&_p}_font-size': '0.95rem',
+	'--{&_a}_color': colors.primaryText,
+} satisfies TokenamiProperties
 
 function renderDocExperimentCallout(
 	slug: string,

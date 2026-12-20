@@ -3,7 +3,7 @@ import { build } from 'esbuild'
 import { peleAsset } from './pele-asset.ts'
 import { resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
-import { spacingTokenCss } from './design-token-css.ts'
+import { fixtureCss } from './design-token-css.ts'
 
 let script: string
 test.beforeAll(async () => {
@@ -19,7 +19,6 @@ test.beforeAll(async () => {
 		format: 'iife',
 		platform: 'browser',
 		jsx: 'automatic',
-		jsxImportSource: '@emotion/react',
 		alias: { '#universal': resolve('packages/worker/universal') },
 		define: { 'process.env.NODE_ENV': '"production"' },
 	})
@@ -41,7 +40,7 @@ test.beforeEach(async ({ page }) => {
 							'content-security-policy':
 								"default-src 'self'; script-src 'self' 'nonce-fixture'; frame-src 'self'; style-src 'unsafe-inline'",
 						},
-						body: `<html><head><meta property="csp-nonce" content="fixture"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${spacingTokenCss}:root{--color-border:#cbd5e1;--color-border-subtle:#f1f5f9;--font-size-sm:14px}*,*::before,*::after{box-sizing:border-box}body{font:16px system-ui;margin:0;padding:0 clamp(18px,3vw,32px)}output{display:none}</style></head><body><div id="root"></div><script src="/editor.js"></script></body></html>`,
+						body: `<!doctype html><html><head><meta property="csp-nonce" content="fixture"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${fixtureCss()}*,*::before,*::after{box-sizing:border-box}body{font:16px system-ui;margin:0;padding:0 clamp(18px,3vw,32px)}output{display:none}</style></head><body><div id="root"></div><script src="/editor.js"></script></body></html>`,
 					},
 		),
 	)
@@ -517,7 +516,11 @@ test('wide tables use the page width and scroll within the table on mobile', asy
 	const proseBounds = (await prose.boundingBox())!
 	expect(proseBounds.width).toBe(840)
 	expect(desktopBounds.x).toBeLessThan(proseBounds.x)
-	expect(desktopBounds.width).toBe(1216)
+	// The table should reach both edges inside the page padding, excluding
+	// the space reserved by scrollbar-gutter on platforms with classic scrollbars.
+	const content = (await page.locator('#root').boundingBox())!
+	expect(desktopBounds.x).toBe(content.x)
+	expect(desktopBounds.width).toBe(content.width)
 	expect((await table.boundingBox())!.width).toBeGreaterThan(proseBounds.width)
 	await expect(table.getByRole('columnheader').last()).toBeInViewport()
 	await page.screenshot({
@@ -534,10 +537,12 @@ test('wide tables use the page width and scroll within the table on mobile', asy
 	})
 	await expect(marker).toBeVisible()
 	await page.setViewportSize({ width: 375, height: 800 })
-	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
-		375,
-	)
-	expect((await scroller.boundingBox())!.width).toBeLessThan(375)
+	const { offsetWidth, scrollWidth } = await page.evaluate(() => {
+		const { offsetWidth, scrollWidth } = document.documentElement
+		return { offsetWidth, scrollWidth }
+	})
+	expect(scrollWidth).toBe(offsetWidth)
+	expect((await scroller.boundingBox())!.width).toBeLessThan(offsetWidth)
 	const lastCell = table.getByRole('cell', { name: 'Schedule' })
 	await expect(lastCell).not.toBeInViewport()
 	await scroller.evaluate((element) => {

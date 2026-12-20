@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from './button.tsx'
 import { orgGrantsPath } from '#universal/org-pages.ts'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
@@ -20,28 +20,35 @@ export function RunHistoryAccessNotice({
 		<section
 			data-testid="run-history-access-notice"
 			aria-labelledby="run-history-access-heading"
-			css={{
-				...surfaceCardCss,
-				display: 'grid',
-				gap: spacing.sm,
-				justifyItems: 'start',
-				padding: compact ? spacing.md : spacing.lg,
-				maxWidth: '46rem',
-			}}
+			{...css(surfaceCardCss, {
+				'--display': 'grid',
+				'--gap': spacing.sm,
+				'--justify-items': 'start',
+				'--padding': compact ? spacing.md : spacing.lg,
+				'--max-width': '46rem',
+			})}
 		>
 			<h2
 				id="run-history-access-heading"
-				css={{
-					margin: 0,
-					display: 'flex',
-					alignItems: 'center',
-					gap: spacing.xs,
-					fontSize: compact ? typography.fontSize.base : typography.fontSize.lg,
-				}}
+				{...css({
+					'--margin': 0,
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--gap': spacing.xs,
+					'--font-size': compact
+						? typography.fontSize.base
+						: typography.fontSize.lg,
+				})}
 			>
 				{renderIcon('lock')} Run history needs read access to jobs
 			</h2>
-			<p css={{ margin: 0, color: colors.textMuted, lineHeight: 1.5 }}>
+			<p
+				{...css({
+					'--margin': 0,
+					'--color': colors.textMuted,
+					'--line-height': 1.5,
+				})}
+			>
 				Your role in this organization doesn't include its run history. An org
 				Owner can turn on <strong>Jobs and run history</strong> for you, or for
 				a team you're on, under Organization-wide read access on the Grants

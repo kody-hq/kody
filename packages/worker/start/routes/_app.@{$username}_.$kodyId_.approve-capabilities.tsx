@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { loadCapabilityReview } from '#start/server/package-capability-review'
 import { AccountPackageApproveCapabilitiesRoute } from '../pages/account-package-approve-capabilities.tsx'

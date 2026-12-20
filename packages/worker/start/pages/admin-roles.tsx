@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { spacing, typography } from '#universal/styles/tokens.ts'
 import {
@@ -38,7 +38,7 @@ export function AdminRolesPage({
 					{message}
 				</AccountManagementMessage>
 			) : null}
-			<div css={{ display: 'grid', gap: spacing.lg }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.lg })}>
 				{roles.map((role) => (
 					<AccountManagementPanel
 						key={role.name}
@@ -46,16 +46,16 @@ export function AdminRolesPage({
 						description={role.description || 'No description provided.'}
 					>
 						<ul
-							css={{
-								margin: 0,
-								paddingLeft: spacing.lg,
-								display: 'grid',
-								gap: spacing.xs,
-							}}
+							{...css({
+								'--margin': 0,
+								'--padding-left': spacing.lg,
+								'--display': 'grid',
+								'--gap': spacing.xs,
+							})}
 						>
 							{role.permissions.map((permission) => (
 								<li key={permission}>
-									<code css={{ fontSize: typography.fontSize.sm }}>
+									<code {...css({ '--font-size': typography.fontSize.sm })}>
 										{permission}
 									</code>
 								</li>

@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-
+import { css } from '@tokenami/css'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { tooltipRows } from './tooltip-content.ts'
 import { useMemo } from 'react'
@@ -126,20 +125,20 @@ export function DonutChart(props: DonutChartProps) {
 	}, [slices, total, centerLabel, formatValue, filled, sliceLabel])
 	return (
 		<div
-			css={{
-				display: 'flex',
-				gap: spacing.lg,
-				alignItems: 'center',
-				flexWrap: 'wrap',
-			}}
+			{...css({
+				'--display': 'flex',
+				'--gap': spacing.lg,
+				'--align-items': 'center',
+				'--flex-wrap': 'wrap',
+			})}
 		>
 			<div
-				css={{
-					position: 'relative',
-					width: props.size ?? 180,
-					maxWidth: '100%',
-					flexShrink: 0,
-				}}
+				{...css({
+					'--position': 'relative',
+					'--width': `${props.size ?? 180}px`,
+					'--max-width': '100%',
+					'--flex-shrink': 0,
+				})}
 			>
 				<Chart
 					definition={definition}
@@ -149,26 +148,28 @@ export function DonutChart(props: DonutChartProps) {
 				/>
 				{!filled && (
 					<div
-						css={{
-							position: 'absolute',
-							inset: 0,
-							display: 'flex',
-							flexDirection: 'column',
-							alignItems: 'center',
-							justifyContent: 'center',
-							pointerEvents: 'none',
-						}}
+						{...css({
+							'--position': 'absolute',
+							'--inset': '0',
+							'--display': 'flex',
+							'--flex-direction': 'column',
+							'--align-items': 'center',
+							'--justify-content': 'center',
+							'--pointer-events': 'none',
+						})}
 					>
 						<span
-							css={{
-								color: colors.text,
-								fontSize: '26px',
-								fontWeight: typography.fontWeight.semibold,
-							}}
+							{...css({
+								'--color': colors.text,
+								'--font-size': '26px',
+								'--font-weight': typography.fontWeight.semibold,
+							})}
 						>
 							{formatValue(total)}
 						</span>
-						<span css={{ color: colors.textMuted, fontSize: '11px' }}>
+						<span
+							{...css({ '--color': colors.textMuted, '--font-size': '11px' })}
+						>
 							{centerLabel}
 						</span>
 					</div>
@@ -176,21 +177,21 @@ export function DonutChart(props: DonutChartProps) {
 			</div>
 			{props.showLegend !== false ? (
 				<ul
-					css={{
-						listStyle: 'none',
-						margin: 0,
-						padding: 0,
-						display: 'grid',
-						gap: spacing.xs,
-						minWidth: 0,
-					}}
+					{...css({
+						'--list-style': 'none',
+						'--margin': 0,
+						'--padding': 0,
+						'--display': 'grid',
+						'--gap': spacing.xs,
+						'--min-width': '0',
+					})}
 				>
 					{total <= 0 ? (
 						<li
-							css={{
-								color: colors.textMuted,
-								fontSize: typography.fontSize.sm,
-							}}
+							{...css({
+								'--color': colors.textMuted,
+								'--font-size': typography.fontSize.sm,
+							})}
 						>
 							{props.emptyText ?? 'No data yet.'}
 						</li>
@@ -200,35 +201,40 @@ export function DonutChart(props: DonutChartProps) {
 							.map((slice) => (
 								<li
 									key={slice.id ?? slice.label}
-									css={{
-										display: 'flex',
-										alignItems: 'center',
-										gap: spacing.sm,
-										fontSize: typography.fontSize.sm,
-										color: colors.text,
-									}}
+									{...css({
+										'--display': 'flex',
+										'--align-items': 'center',
+										'--gap': spacing.sm,
+										'--font-size': typography.fontSize.sm,
+										'--color': colors.text,
+									})}
 								>
 									<span
 										aria-hidden="true"
-										css={{
-											width: '0.625rem',
-											height: '0.625rem',
-											borderRadius: '999px',
-											backgroundColor: slice.color,
-											flexShrink: 0,
-										}}
+										{...css({
+											'--width': '0.625rem',
+											'--height': '0.625rem',
+											'--border-radius': '999px',
+											'--background-color': slice.color,
+											'--flex-shrink': 0,
+										})}
 									/>
-									<span css={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+									<span
+										{...css({
+											'--min-width': '0',
+											'--overflow-wrap': 'anywhere',
+										})}
+									>
 										{slice.label}
 									</span>
 									<span
-										css={{
-											color: colors.textMuted,
-											whiteSpace: 'nowrap',
-											marginLeft: 'auto',
-											paddingLeft: spacing.sm,
-											fontVariantNumeric: 'tabular-nums',
-										}}
+										{...css({
+											'--color': colors.textMuted,
+											'--white-space': 'nowrap',
+											'--margin-left': 'auto',
+											'--padding-left': spacing.sm,
+											'--font-variant-numeric': 'tabular-nums',
+										})}
 									>
 										{formatValue(slice.value)} ·{' '}
 										{formatPercentShare(slice.value / total)}

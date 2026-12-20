@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { commentAnchorLabel } from '#universal/comment-anchor-label.ts'
@@ -22,9 +22,8 @@ import {
 } from '#universal/file-collaboration.ts'
 import { UserAvatar } from '../components/user-avatar.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
-import { Button } from '../components/button.tsx'
+import { Button, getButtonCss } from '../components/button.tsx'
 import { Stack } from '../components/layout.tsx'
-import { getButtonCss } from '#universal/styles/style-primitives.ts'
 import {
 	ContextMenuSurface,
 	ContextMenuButton,
@@ -32,27 +31,27 @@ import {
 } from '../components/context-menu-surface.tsx'
 
 const commentButtonCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	gap: spacing.sm,
-	minHeight: 28,
-	padding: `${spacing.xs} ${spacing.sm}`,
-	border: 0,
-	borderRadius: 5,
-	background: 'transparent',
-	color: colors.textMuted,
-	font: 'inherit',
-	fontSize: 12,
-	cursor: 'pointer',
-	boxShadow: 'none',
-	'&:hover': { background: colors.borderSubtle, color: colors.text },
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: 2,
-	},
-	'&:disabled': { opacity: 0.4, cursor: 'default' },
-	'@media(pointer:coarse)': { minHeight: 36, minWidth: 36 },
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--gap': spacing.sm,
+	'--min-height': '28px',
+	'--padding': `${spacing.xs} ${spacing.sm}`,
+	'--border': '0',
+	'--border-radius': '5px',
+	'--background': 'transparent',
+	'--color': colors.textMuted,
+	'--font-size': '12px',
+	'--cursor': 'pointer',
+	'--box-shadow': 'none',
+	'--hover_background': colors.borderSubtle,
+	'--hover_color': colors.text,
+	'--focus-visible_outline': `2px solid ${colors.primary}`,
+	'--focus-visible_outline-offset': '2px',
+	'--disabled_opacity': 0.4,
+	'--disabled_cursor': 'default',
+	'--coarse_min-height': '36px',
+	'--coarse_min-width': '36px',
 } as const
 export function CommentIcon({
 	kind = 'comment',
@@ -115,7 +114,7 @@ function Avatar({ actor }: { actor: CollaborationActor }) {
 	return (
 		<span
 			title={actor.kind === 'agent' ? `${actor.name} · Agent` : actor.name}
-			css={{ flexShrink: 0 }}
+			{...css({ '--flex-shrink': 0 })}
 		>
 			<UserAvatar displayName={actor.name} avatarUrl={null} size={26} />
 		</span>
@@ -124,23 +123,23 @@ function Avatar({ actor }: { actor: CollaborationActor }) {
 function CommentBody({ body }: { body: string }) {
 	return (
 		<div
-			css={{
-				whiteSpace: 'pre-wrap',
-				overflowWrap: 'anywhere',
-				lineHeight: 1.55,
-				fontSize: 13,
-			}}
+			{...css({
+				'--white-space': 'pre-wrap',
+				'--overflow-wrap': 'anywhere',
+				'--line-height': 1.55,
+				'--font-size': '13px',
+			})}
 		>
 			{body.split(/(@[a-zA-Z0-9_-]+|https?:\/\/[^\s]+)/g).map((part, index) =>
 				part.startsWith('@') ? (
 					<span
 						key={index}
-						css={{
-							color: colors.primaryText,
-							background: colors.primarySoft,
-							borderRadius: 3,
-							paddingInline: 2,
-						}}
+						{...css({
+							'--color': colors.primaryText,
+							'--background': colors.primarySoft,
+							'--border-radius': '3px',
+							'--padding-inline': '2px',
+						})}
 					>
 						{part}
 					</span>
@@ -150,7 +149,10 @@ function CommentBody({ body }: { body: string }) {
 						href={part}
 						target="_blank"
 						rel="noopener noreferrer"
-						css={{ color: colors.primaryText, textDecoration: 'underline' }}
+						{...css({
+							'--color': colors.primaryText,
+							'--text-decoration': 'underline',
+						})}
 					>
 						{part}
 					</a>
@@ -336,24 +338,27 @@ function CommentComposer({
 				event.preventDefault()
 				void submit()
 			}}
-			css={{
-				position: 'relative',
-				padding: spacing.sm,
-				border: `1px solid ${colors.border}`,
-				borderRadius: 8,
-				background: colors.surface,
-				'&:focus-within': {
-					borderColor: colors.textMuted,
-					boxShadow: `0 0 0 1px ${colors.borderSubtle}`,
-				},
-			}}
+			{...css({
+				'--position': 'relative',
+				'--padding': spacing.sm,
+				'--border': `1px solid ${colors.border}`,
+				'--border-radius': '8px',
+				'--background': colors.surface,
+				'--focus-within_border-color': colors.textMuted,
+				'--focus-within_box-shadow': `0 0 0 1px ${colors.borderSubtle}`,
+			})}
 		>
-			<div css={{ display: 'flex', gap: spacing.sm, alignItems: 'start' }}>
+			<div
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.sm,
+					'--align-items': 'start',
+				})}
+			>
 				<Avatar actor={actor} />
 				{/* oxlint-disable-next-line kody-custom/no-raw-form-control -- borderless composer inside its own frame */}
 				<textarea
 					ref={inputRef}
-
 					aria-autocomplete="list"
 					aria-haspopup="listbox"
 					aria-label={label}
@@ -364,7 +369,6 @@ function CommentComposer({
 								? 'Edit comment…'
 								: 'Reply…'
 					}
-
 					aria-controls={
 						mention && candidates.length ? `${mentionId}-list` : undefined
 					}
@@ -386,23 +390,23 @@ function CommentComposer({
 								event.currentTarget.selectionStart,
 							)
 					}}
-					css={{
-						display: 'block',
-						minWidth: 0,
-						flex: 1,
-						width: '100%',
-						boxSizing: 'border-box',
-						resize: 'none',
-						border: 0,
-						padding: `${spacing.xs} 0`,
-						background: 'transparent',
-						color: colors.text,
-						font: 'inherit',
-						fontSize: 13,
-						lineHeight: 1.5,
-						outline: 'none',
-						'&:focus-visible': { outline: 'none', boxShadow: 'none' },
-					}}
+					{...css({
+						'--display': 'block',
+						'--min-width': '0',
+						'--flex': 1,
+						'--width': '100%',
+						'--box-sizing': 'border-box',
+						'--resize': 'none',
+						'--border': '0',
+						'--padding': `${spacing.xs} 0`,
+						'--background': 'transparent',
+						'--color': colors.text,
+						'--font-size': '13px',
+						'--line-height': 1.5,
+						'--outline': 'none',
+						'--focus-visible_outline': 'none',
+						'--focus-visible_box-shadow': 'none',
+					})}
 				/>
 			</div>
 			{mention && candidates.length > 0 && (
@@ -410,19 +414,19 @@ function CommentComposer({
 					role="listbox"
 					id={`${mentionId}-list`}
 					aria-label="Mention someone in this file"
-					css={{
-						position: 'absolute',
-						bottom: '100%',
-						left: 0,
-						right: 0,
-						marginBottom: spacing.xs,
-						padding: spacing.xs,
-						borderRadius: 8,
-						border: `1px solid ${colors.border}`,
-						background: colors.surface,
-						boxShadow: '0 6px 20px #0002',
-						zIndex: 5,
-					}}
+					{...css({
+						'--position': 'absolute',
+						'--bottom': '100%',
+						'--left': '0',
+						'--right': '0',
+						'--margin-bottom': spacing.xs,
+						'--padding': spacing.xs,
+						'--border-radius': '8px',
+						'--border': `1px solid ${colors.border}`,
+						'--background': colors.surface,
+						'--box-shadow': '0 6px 20px #0002',
+						'--z-index': 5,
+					})}
 				>
 					{candidates.map(([id, name], index) => (
 						// oxlint-disable-next-line kody-custom/prefer-shared-button -- listbox option row
@@ -435,14 +439,13 @@ function CommentComposer({
 							type="button"
 							onMouseDown={(event) => event.preventDefault()}
 							onClick={() => selectMention(index)}
-							css={{
-								...commentButtonCss,
-								display: 'flex',
-								width: '100%',
-								justifyContent: 'start',
-								background:
+							{...css(commentButtonCss, {
+								'--display': 'flex',
+								'--width': '100%',
+								'--justify-content': 'start',
+								'--background':
 									index === choice ? colors.borderSubtle : 'transparent',
-							}}
+							})}
 						>
 							@{name}
 						</button>
@@ -450,12 +453,12 @@ function CommentComposer({
 				</div>
 			)}
 			<div
-				css={{
-					display: 'flex',
-					alignItems: 'center',
-					gap: spacing.sm,
-					paddingTop: spacing.xs,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--align-items': 'center',
+					'--gap': spacing.sm,
+					'--padding-top': spacing.xs,
+				})}
 			>
 				<Button
 					variant="ghost"
@@ -464,7 +467,6 @@ function CommentComposer({
 					type="button"
 					aria-label="Mention someone"
 					title="Mention someone"
-
 					disabled={sending}
 					onClick={() => {
 						const start = input.current?.selectionStart ?? value.length
@@ -475,16 +477,15 @@ function CommentComposer({
 				>
 					@
 				</Button>
-				<span css={{ fontSize: 10, color: colors.textMuted }}>
+				<span {...css({ '--font-size': '10px', '--color': colors.textMuted })}>
 					{formatForDisplay('Mod+Enter')}
 				</span>
-				<span css={{ flex: 1 }} />
+				<span {...css({ '--flex': 1 })} />
 				{onCancel && (
 					<Button
 						variant="ghost"
 						size="xs"
 						type="button"
-
 						onClick={() => {
 							try {
 								localStorage.removeItem(draftKey)
@@ -543,18 +544,24 @@ function SuggestionComparison({
 	return (
 		<dl
 			aria-label="Suggested change"
-			css={{ display: 'grid', gap: spacing.sm, margin: 0 }}
+			{...css({ '--display': 'grid', '--gap': spacing.sm, '--margin': 0 })}
 		>
 			<div>
-				<dt css={{ color: colors.textMuted, fontSize: 11 }}>Original</dt>
+				<dt {...css({ '--color': colors.textMuted, '--font-size': '11px' })}>
+					Original
+				</dt>
 				<dd
-					css={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 }}
+					{...css({
+						'--white-space': 'pre-wrap',
+						'--overflow-wrap': 'anywhere',
+						'--margin': 0,
+					})}
 				>
 					{prefix}
 					<del
-						css={{
-							background: `color-mix(in srgb, ${colors.danger} 12%, transparent)`,
-						}}
+						{...css({
+							'--background': `color-mix(in srgb, ${colors.danger} 12%, transparent)`,
+						})}
 					>
 						{removed}
 					</del>
@@ -562,14 +569,22 @@ function SuggestionComparison({
 				</dd>
 			</div>
 			<div>
-				<dt css={{ color: colors.textMuted, fontSize: 11 }}>Proposed</dt>
+				<dt {...css({ '--color': colors.textMuted, '--font-size': '11px' })}>
+					Proposed
+				</dt>
 				<dd
-					css={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 }}
+					{...css({
+						'--white-space': 'pre-wrap',
+						'--overflow-wrap': 'anywhere',
+						'--margin': 0,
+					})}
 				>
 					{replacement ? (
 						<>
 							{prefix}
-							<ins css={{ background: colors.primarySoft }}>{added}</ins>
+							<ins {...css({ '--background': colors.primarySoft })}>
+								{added}
+							</ins>
 							{suffix}
 						</>
 					) : (
@@ -917,64 +932,59 @@ export function FileComments({
 			ref={root}
 			tabIndex={-1}
 			aria-label="File comments"
-			css={{
-				minWidth: 0,
-				position: 'relative',
-				paddingInlineStart: spacing.md,
-				borderInlineStart: `1px solid ${colors.border}`,
-				fontSize: 13,
-				outline: 'none',
-				'@media(prefers-reduced-motion:reduce)': {
-					'& *': { transition: 'none !important' },
-				},
-				'@media(max-width:760px)': {
-					position: 'fixed',
-					zIndex: 70,
-					inset: 'auto 0 0',
-					maxHeight: 'min(75dvh, 640px)',
-					overflowY: 'auto',
-					padding: `0 ${spacing.md} max(${spacing.md}, env(safe-area-inset-bottom))`,
-					border: `1px solid ${colors.border}`,
-					borderRadius: '14px 14px 0 0',
-					background: colors.surface,
-					boxShadow: '0 -8px 32px #0002',
-				},
-			}}
+			{...css({
+				'--min-width': '0',
+				'--position': 'relative',
+				'--padding-inline-start': spacing.md,
+				'--border-inline-start': `1px solid ${colors.border}`,
+				'--font-size': '13px',
+				'--outline': 'none',
+				'--reduce-motion_{&_*}_transition': 'none',
+				'--max-760_position': 'fixed',
+				'--max-760_z-index': 70,
+				'--max-760_inset': 'auto 0 0',
+				'--max-760_max-height': 'min(75dvh, 640px)',
+				'--max-760_overflow-y': 'auto',
+				'--max-760_padding': `0 ${spacing.md} max(${spacing.md}, env(safe-area-inset-bottom))`,
+				'--max-760_border': `1px solid ${colors.border}`,
+				'--max-760_border-radius': '14px 14px 0 0',
+				'--max-760_background': colors.surface,
+				'--max-760_box-shadow': '0 -8px 32px #0002',
+			})}
 		>
 			<ShortcutContext id="comments" />
 			<div
-				css={{
-					display: 'flex',
-					gap: spacing.sm,
-					alignItems: 'center',
-					minHeight: 42,
-					position: 'sticky',
-					top: 0,
-					zIndex: 2,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.sm,
+					'--align-items': 'center',
+					'--min-height': '42px',
+					'--position': 'sticky',
+					'--top': '0',
+					'--z-index': 2,
+				})}
 			>
 				{(selected || composing) && (
 					<Button
 						variant="ghost"
 						size="xs"
 						iconOnly
-
 						aria-label="All discussions"
 						onClick={onBack}
 					>
 						<CommentIcon kind="back" />
 					</Button>
 				)}
-				<strong css={{ fontSize: 12, flex: 1 }}>
+				<strong {...css({ '--font-size': '12px', '--flex': 1 })}>
 					Comments
 					{unread.size > 0 && (
 						<span
 							aria-label={`${unread.size} unread discussions`}
-							css={{
-								marginLeft: spacing.sm,
-								color: colors.primary,
-								fontSize: 10,
-							}}
+							{...css({
+								'--margin-left': spacing.sm,
+								'--color': colors.primary,
+								'--font-size': '10px',
+							})}
 						>
 							{unread.size}
 						</span>
@@ -986,7 +996,6 @@ export function FileComments({
 						compact
 						label="Filter discussions"
 						hideLabel
-
 						value={filter}
 						onChange={setFilter}
 						options={[
@@ -1005,7 +1014,6 @@ export function FileComments({
 							variant="ghost"
 							size="xs"
 							iconOnly
-
 							aria-label="Previous discussion"
 							disabled={index <= 0}
 							onClick={() => step(-1)}
@@ -1016,7 +1024,6 @@ export function FileComments({
 							variant="ghost"
 							size="xs"
 							iconOnly
-
 							aria-label="Next discussion"
 							disabled={index < 0 || index >= visible.length - 1}
 							onClick={() => step(1)}
@@ -1029,7 +1036,6 @@ export function FileComments({
 					variant="ghost"
 					size="xs"
 					iconOnly
-
 					aria-label="Close comments"
 					onClick={onClose}
 				>
@@ -1039,20 +1045,19 @@ export function FileComments({
 			{notice && (
 				<div
 					role="status"
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						justifyContent: 'space-between',
-						padding: `${spacing.sm} 0`,
-						fontSize: 12,
-						color: colors.textMuted,
-					}}
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--justify-content': 'space-between',
+						'--padding': `${spacing.sm} 0`,
+						'--font-size': '12px',
+						'--color': colors.textMuted,
+					})}
 				>
 					{notice.name}
 					<Button
 						variant="ghost"
 						size="xs"
-
 						onClick={() => {
 							const thread = threads.find((thread) => thread.id === notice.id)
 							if (thread)
@@ -1075,37 +1080,36 @@ export function FileComments({
 				</div>
 			)}
 			<div
-				css={{
-					marginTop: offset,
-					transition: 'margin-top 140ms ease-out',
-					'@media(max-width:760px)': { marginTop: 0 },
-					'@media(prefers-reduced-motion:reduce)': { transition: 'none' },
-				}}
+				{...css({
+					'--margin-top': `${offset}px`,
+					'--transition': 'margin-top 140ms ease-out',
+					'--max-760_margin-top': 0,
+					'--reduce-motion_transition': 'none',
+				})}
 			>
 				{selected || composing || activeId ? (
 					<div
-						css={{
-							border: `1px solid ${colors.border}`,
-							borderRadius: 9,
-							background: colors.surface,
-							boxShadow: '0 3px 12px #0000000a',
-							overflow: 'visible',
-						}}
+						{...css({
+							'--border': `1px solid ${colors.border}`,
+							'--border-radius': '9px',
+							'--background': colors.surface,
+							'--box-shadow': '0 3px 12px #0000000a',
+							'--overflow': 'visible',
+						})}
 					>
 						{context.kind !== 'file' && (
 							// oxlint-disable-next-line kody-custom/prefer-shared-button -- quoted context block is the hit target
 							<button
-								css={{
-									...commentButtonCss,
-									display: 'block',
-									textAlign: 'left',
-									width: '100%',
-									padding: `${spacing.sm} ${spacing.md}`,
-									borderBottom: `1px solid ${colors.border}`,
-									borderRadius: '8px 8px 0 0',
-									color: colors.textMuted,
-									lineHeight: 1.45,
-								}}
+								{...css(commentButtonCss, {
+									'--display': 'block',
+									'--text-align': 'left',
+									'--width': '100%',
+									'--padding': `${spacing.sm} ${spacing.md}`,
+									'--border-bottom': `1px solid ${colors.border}`,
+									'--border-radius': '8px 8px 0 0',
+									'--color': colors.textMuted,
+									'--line-height': 1.45,
+								})}
 								aria-label={
 									context.kind === 'video' || context.kind === 'audio'
 										? `Go to ${videoTime(context.timeMs, true)}`
@@ -1131,13 +1135,13 @@ export function FileComments({
 								}}
 							>
 								<span
-									css={{
-										display: 'block',
-										paddingLeft: spacing.sm,
-										borderLeft: '2px solid #d3a64a',
-										maxHeight: '3lh',
-										overflow: 'hidden',
-									}}
+									{...css({
+										'--display': 'block',
+										'--padding-left': spacing.sm,
+										'--border-left': '2px solid #d3a64a',
+										'--max-height': '3lh',
+										'--overflow': 'hidden',
+									})}
 								>
 									{selected?.suggestion
 										? 'Jump to original'
@@ -1153,11 +1157,11 @@ export function FileComments({
 									selected.resolvedAt ||
 									selected.suggestion) && (
 									<div
-										css={{
-											padding: `${spacing.sm} ${spacing.md} 0`,
-											color: colors.textMuted,
-											fontSize: 11,
-										}}
+										{...css({
+											'--padding': `${spacing.sm} ${spacing.md} 0`,
+											'--color': colors.textMuted,
+											'--font-size': '11px',
+										})}
 									>
 										{selected.suggestion
 											? selected.suggestion.status === 'pending'
@@ -1174,11 +1178,11 @@ export function FileComments({
 								)}
 								{selected.suggestion && (
 									<div
-										css={{
-											display: 'grid',
-											gap: `calc(${spacing.xs} * 6 / 4)`,
-											padding: `${spacing.sm} calc(${spacing.xs} * 12 / 4)`,
-										}}
+										{...css({
+											'--display': 'grid',
+											'--gap': `calc(${spacing.xs} * 6 / 4)`,
+											'--padding': `${spacing.sm} calc(${spacing.xs} * 12 / 4)`,
+										})}
 									>
 										{selected.anchor.kind === 'text' && (
 											<SuggestionComparison
@@ -1188,13 +1192,15 @@ export function FileComments({
 										)}
 										{canDecideSuggestions &&
 											selected.suggestion.status === 'pending' && (
-												<div css={{ display: 'flex', gap: spacing.sm }}>
+												<div
+													{...css({ '--display': 'flex', '--gap': spacing.sm })}
+												>
 													{[true, false].map((accept) => (
 														<Button
 															variant="ghost"
 															key={String(accept)}
 															type="button"
-															css={commentButtonCss}
+															{...css(commentButtonCss)}
 															disabled={
 																resolving || (accept && selected.outdated)
 															}
@@ -1239,7 +1245,6 @@ export function FileComments({
 									<Button
 										variant="ghost"
 										size="xs"
-
 										disabled={loading}
 										onClick={() => void more(loadComments)}
 									>
@@ -1255,11 +1260,11 @@ export function FileComments({
 						{activeId && !selected && (
 							<div
 								role="status"
-								css={{
-									padding: spacing.md,
-									fontSize: 12,
-									color: colors.textMuted,
-								}}
+								{...css({
+									'--padding': spacing.md,
+									'--font-size': '12px',
+									'--color': colors.textMuted,
+								})}
 							>
 								{status === 'offline' ? (
 									'Comment saved on this device. Waiting for connection.'
@@ -1271,7 +1276,12 @@ export function FileComments({
 						{canComment &&
 							!selected?.resolvedAt &&
 							(!activeId || !!selected) && (
-								<div css={{ padding: selected ? '6px 9px 9px' : 9 }}>
+								<div
+									{...css({
+										'--padding': 2.25,
+										'--padding-top': selected ? 1.5 : 2.25,
+									})}
+								>
 									<CommentComposer
 										key={`${activeId ?? 'new'}:${JSON.stringify(anchor)}`}
 										actor={actor}
@@ -1291,20 +1301,23 @@ export function FileComments({
 							canDecideSuggestions &&
 							(visible.length > 1 || reviewBatch) && (
 								<div
-									css={{ display: 'grid', gap: `calc(${spacing.xs} * 6 / 4)` }}
+									{...css({
+										'--display': 'grid',
+										'--gap': `calc(${spacing.xs} * 6 / 4)`,
+									})}
 								>
 									{visible.length > 1 && (
 										<div
-											css={{
-												display: 'flex',
-												gap: `calc(${spacing.xs} * 6 / 4)`,
-												flexWrap: 'wrap',
-											}}
+											{...css({
+												'--display': 'flex',
+												'--gap': `calc(${spacing.xs} * 6 / 4)`,
+												'--flex-wrap': 'wrap',
+											})}
 										>
 											<Button
 												variant="ghost"
 												type="button"
-												css={commentButtonCss}
+												{...css(commentButtonCss)}
 												disabled={
 													resolving ||
 													!visible.some((thread) => !thread.outdated)
@@ -1317,7 +1330,7 @@ export function FileComments({
 											<Button
 												variant="ghost"
 												type="button"
-												css={commentButtonCss}
+												{...css(commentButtonCss)}
 												disabled={resolving}
 												onClick={() => void decideVisibleSuggestions(false)}
 											>
@@ -1328,7 +1341,11 @@ export function FileComments({
 									{reviewBatch && (
 										<p
 											role="status"
-											css={{ margin: 0, fontSize: 12, color: colors.textMuted }}
+											{...css({
+												'--margin': 0,
+												'--font-size': '12px',
+												'--color': colors.textMuted,
+											})}
 										>
 											{reviewBatch.remaining > 0
 												? reviewBatch.accept
@@ -1348,7 +1365,12 @@ export function FileComments({
 									)}
 								</div>
 							)}
-						<div css={{ display: 'grid', gap: `calc(${spacing.xs} * 3 / 4)` }}>
+						<div
+							{...css({
+								'--display': 'grid',
+								'--gap': `calc(${spacing.xs} * 3 / 4)`,
+							})}
+						>
 							{visible.map((thread) => {
 								const replies = byThread.get(thread.id) ?? [],
 									first = replies[0],
@@ -1359,46 +1381,45 @@ export function FileComments({
 										key={thread.id}
 										aria-label={`Open discussion by ${thread.createdBy.name}${thread.anchor.kind === 'video' || thread.anchor.kind === 'audio' ? ` at ${videoTime(thread.anchor.timeMs, true)}` : ''}${unread.has(thread.id) ? ', unread' : ''}`}
 										onClick={() => onSelect(thread)}
-										css={{
-											...commentButtonCss,
-											display: 'block',
-											textAlign: 'left',
-											width: '100%',
-											padding: `${spacing.sm} ${spacing.sm}`,
-											borderBottom: `1px solid ${colors.border}`,
-											borderRadius: 5,
-											color: colors.text,
-										}}
+										{...css(commentButtonCss, {
+											'--display': 'block',
+											'--text-align': 'left',
+											'--width': '100%',
+											'--padding': `${spacing.sm} ${spacing.sm}`,
+											'--border-bottom': `1px solid ${colors.border}`,
+											'--border-radius': '5px',
+											'--color': colors.text,
+										})}
 									>
 										<div
-											css={{
-												display: 'flex',
-												alignItems: 'center',
-												gap: spacing.sm,
-											}}
+											{...css({
+												'--display': 'flex',
+												'--align-items': 'center',
+												'--gap': spacing.sm,
+											})}
 										>
 											<Avatar actor={thread.createdBy} />
 											<strong
-												css={{
-													flex: 1,
-													minWidth: 0,
-													overflow: 'hidden',
-													textOverflow: 'ellipsis',
-													whiteSpace: 'nowrap',
-													fontSize: 12,
-												}}
+												{...css({
+													'--flex': 1,
+													'--min-width': '0',
+													'--overflow': 'hidden',
+													'--text-overflow': 'ellipsis',
+													'--white-space': 'nowrap',
+													'--font-size': '12px',
+												})}
 											>
 												{thread.createdBy.name}
 											</strong>
 											{unread.has(thread.id) && (
 												<span
 													aria-label="Unread"
-													css={{
-														width: 5,
-														height: 5,
-														borderRadius: '50%',
-														background: colors.primary,
-													}}
+													{...css({
+														'--width': '5px',
+														'--height': '5px',
+														'--border-radius': '50%',
+														'--background': colors.primary,
+													})}
 												/>
 											)}
 											<time
@@ -1406,23 +1427,26 @@ export function FileComments({
 												title={new Date(
 													last?.createdAt ?? thread.createdAt,
 												).toLocaleString()}
-												css={{ color: colors.textMuted, fontSize: 10 }}
+												{...css({
+													'--color': colors.textMuted,
+													'--font-size': '10px',
+												})}
 											>
 												{commentTime(last?.createdAt ?? thread.createdAt)}
 											</time>
 										</div>
 										{thread.anchor.kind !== 'file' && (
 											<div
-												css={{
-													margin: `${spacing.sm} 0 ${spacing.xs} ${spacing.xl}`,
-													paddingLeft: spacing.sm,
-													borderLeft: '2px solid #d3a64a',
-													color: colors.textMuted,
-													fontSize: 11,
-													whiteSpace: 'nowrap',
-													overflow: 'hidden',
-													textOverflow: 'ellipsis',
-												}}
+												{...css({
+													'--margin': `${spacing.sm} 0 ${spacing.xs} ${spacing.xl}`,
+													'--padding-left': spacing.sm,
+													'--border-left': '2px solid #d3a64a',
+													'--color': colors.textMuted,
+													'--font-size': '11px',
+													'--white-space': 'nowrap',
+													'--overflow': 'hidden',
+													'--text-overflow': 'ellipsis',
+												})}
 											>
 												{thread.anchor.kind === 'video' ||
 												thread.anchor.kind === 'audio'
@@ -1431,16 +1455,15 @@ export function FileComments({
 											</div>
 										)}
 										<div
-											css={{
-												paddingLeft: spacing.xl,
-												marginTop: spacing.xs,
-												lineHeight: 1.5,
-												overflow: 'hidden',
-												display: '-webkit-box',
-												WebkitLineClamp: 2,
-												WebkitBoxOrient: 'vertical',
-												fontSize: 12,
-											}}
+											data-clamp-lines="2"
+											{...css({
+												'--padding-left': spacing.xl,
+												'--margin-top': spacing.xs,
+												'--line-height': 1.5,
+												'--overflow': 'hidden',
+												'--display': '-webkit-box',
+												'--font-size': '12px',
+											})}
 										>
 											{first?.deletedAt
 												? 'Comment removed'
@@ -1450,12 +1473,12 @@ export function FileComments({
 											thread.resolvedAt ||
 											thread.outdated) && (
 											<div
-												css={{
-													paddingLeft: spacing.xl,
-													paddingTop: spacing.xs,
-													fontSize: 10,
-													color: colors.textMuted,
-												}}
+												{...css({
+													'--padding-left': spacing.xl,
+													'--padding-top': spacing.xs,
+													'--font-size': '10px',
+													'--color': colors.textMuted,
+												})}
 											>
 												{thread.resolvedAt
 													? 'Resolved'
@@ -1470,17 +1493,20 @@ export function FileComments({
 						</div>
 						{!visible.length && !moreThreads && (
 							<div
-								css={{
-									display: 'grid',
-									justifyItems: 'center',
-									gap: spacing.sm,
-									padding: `${spacing.xl} ${spacing.md}`,
-									textAlign: 'center',
-									color: colors.textMuted,
-								}}
+								{...css({
+									'--display': 'grid',
+									'--justify-items': 'center',
+									'--gap': spacing.sm,
+									'--padding': `${spacing.xl} ${spacing.md}`,
+									'--text-align': 'center',
+									'--color': colors.textMuted,
+								})}
 							>
 								<CommentIcon />
-								<p role="status" css={{ fontSize: 12, margin: 0 }}>
+								<p
+									role="status"
+									{...css({ '--font-size': '12px', '--margin': 0 })}
+								>
 									{filter === 'suggestions'
 										? 'No pending suggestions'
 										: filter === 'unread'
@@ -1497,7 +1523,6 @@ export function FileComments({
 							<Button
 								variant="ghost"
 								size="xs"
-
 								disabled={loading}
 								onClick={() => void more(loadThreads)}
 							>
@@ -1512,7 +1537,7 @@ export function FileComments({
 							<Button
 								variant="secondary"
 								size="sm"
-								css={{ width: '100%' }}
+								{...css({ '--width': '100%' })}
 								onClick={onNew}
 							>
 								<CommentIcon /> Add a comment
@@ -1524,7 +1549,11 @@ export function FileComments({
 			{(error || commandError) && (
 				<p
 					role="alert"
-					css={{ color: colors.danger, fontSize: 12, lineHeight: 1.5 }}
+					{...css({
+						'--color': colors.danger,
+						'--font-size': '12px',
+						'--line-height': 1.5,
+					})}
 				>
 					{commandError || error}
 				</p>
@@ -1628,44 +1657,45 @@ function ThreadComments({
 							key={comment.id}
 							data-comment-id={comment.id}
 							aria-label={`Comment by ${comment.author.name}`}
-							css={{
-								position: 'relative',
-								padding: `${spacing.sm} ${spacing.md}`,
-								'& .comment-actions': {
-									opacity: 0,
-									transition: 'opacity 120ms ease-out',
-								},
-								'&:hover .comment-actions, &:focus-within .comment-actions': {
-									opacity: 1,
-									transition: 'none',
-								},
-								'@media(hover:none)': { '& .comment-actions': { opacity: 1 } },
-							}}
+							{...css({
+								'--position': 'relative',
+								'--padding': `${spacing.sm} ${spacing.md}`,
+								'--{&_.comment-actions}_opacity': 0,
+								'--{&_.comment-actions}_transition': 'opacity 120ms ease-out',
+								'--{&:hover_.comment-actions,&:focus-within_.comment-actions}_opacity': 1,
+								'--{&:hover_.comment-actions,&:focus-within_.comment-actions}_transition':
+									'none',
+								'--no-hover_{&_.comment-actions}_opacity': 1,
+							})}
 						>
 							<div
-								css={{ display: 'flex', gap: spacing.sm, alignItems: 'start' }}
+								{...css({
+									'--display': 'flex',
+									'--gap': spacing.sm,
+									'--align-items': 'start',
+								})}
 							>
 								<Avatar actor={comment.author} />
-								<div css={{ flex: 1, minWidth: 0 }}>
+								<div {...css({ '--flex': 1, '--min-width': '0' })}>
 									<div
-										css={{
-											display: 'flex',
-											gap: spacing.xs,
-											alignItems: 'center',
-											margin: `2px 0 ${spacing.sm}`,
-											fontSize: 11,
-										}}
+										{...css({
+											'--display': 'flex',
+											'--gap': spacing.xs,
+											'--align-items': 'center',
+											'--margin': `2px 0 ${spacing.sm}`,
+											'--font-size': '11px',
+										})}
 									>
 										<strong>{comment.author.name}</strong>
 										{comment.author.kind === 'agent' && (
 											<span
-												css={{
-													color: colors.textMuted,
-													fontSize: 9,
-													border: `1px solid ${colors.border}`,
-													borderRadius: 3,
-													padding: `0 ${spacing.xs}`,
-												}}
+												{...css({
+													'--color': colors.textMuted,
+													'--font-size': '9px',
+													'--border': `1px solid ${colors.border}`,
+													'--border-radius': '3px',
+													'--padding': `0 ${spacing.xs}`,
+												})}
 											>
 												Agent
 											</span>
@@ -1673,25 +1703,30 @@ function ThreadComments({
 										<time
 											dateTime={comment.createdAt}
 											title={new Date(comment.createdAt).toLocaleString()}
-											css={{ color: colors.textMuted, fontSize: 10 }}
+											{...css({
+												'--color': colors.textMuted,
+												'--font-size': '10px',
+											})}
 										>
 											{commentTime(comment.createdAt)}
 										</time>
 										{comment.editedAt && (
 											<span
 												title={new Date(comment.editedAt).toLocaleString()}
-												css={{ color: colors.textMuted, fontSize: 9 }}
+												{...css({
+													'--color': colors.textMuted,
+													'--font-size': '9px',
+												})}
 											>
 												edited
 											</span>
 										)}
-										<span css={{ flex: 1 }} />
+										<span {...css({ '--flex': 1 })} />
 										{index === 0 && canComment && onResolve && (
 											<Button
 												variant="ghost"
 												size="xs"
 												iconOnly
-
 												className="comment-actions"
 												disabled={busy || resolving}
 												aria-label={
@@ -1711,14 +1746,16 @@ function ThreadComments({
 										)}
 										{!comment.deletedAt && (
 											<ContextMenuButton
-												className="comment-actions"
 												label={`Actions for comment by ${comment.author.name}`}
 												disabled={busy || resolving}
-												css={getButtonCss({
-													variant: 'ghost',
-													size: 'xs',
-													iconOnly: true,
-												})}
+												{...getButtonCss(
+													{
+														variant: 'ghost',
+														size: 'xs',
+														iconOnly: true,
+													},
+													{ className: 'comment-actions' },
+												)}
 											>
 												<CommentIcon kind="more" />
 											</ContextMenuButton>
@@ -1747,7 +1784,12 @@ function ThreadComments({
 											}}
 										/>
 									) : comment.deletedAt ? (
-										<span css={{ color: colors.textMuted, fontSize: 12 }}>
+										<span
+											{...css({
+												'--color': colors.textMuted,
+												'--font-size': '12px',
+											})}
+										>
 											Comment removed
 										</span>
 									) : (

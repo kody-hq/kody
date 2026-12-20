@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { routes } from '#universal/routes.ts'
 import { cardCss, descriptionCss } from '#universal/styles/style-primitives.ts'
 import { Stack, stackCss } from '../components/layout.tsx'
@@ -17,7 +17,9 @@ export function OpenMergeRequests({
 	}>
 }) {
 	if (requests.length === 0) {
-		return <p css={descriptionCss}>No open merge requests in this workspace.</p>
+		return (
+			<p {...css(descriptionCss)}>No open merge requests in this workspace.</p>
+		)
 	}
 
 	return (
@@ -25,7 +27,7 @@ export function OpenMergeRequests({
 			{requests.map(({ id, title, kodyId, packageName }) => (
 				<li
 					key={id}
-					css={[cardCss, stackCss('xs'), { overflowWrap: 'anywhere' }]}
+					{...css(cardCss, stackCss('xs'), { '--overflow-wrap': 'anywhere' })}
 				>
 					<TextLink
 						href={routes.communityPackageMergeRequest.href({
@@ -37,7 +39,7 @@ export function OpenMergeRequests({
 					>
 						{title}
 					</TextLink>
-					<p css={descriptionCss}>{packageName}</p>
+					<p {...css(descriptionCss)}>{packageName}</p>
 				</li>
 			))}
 		</Stack>

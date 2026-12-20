@@ -1,9 +1,9 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { Button } from '../components/button.tsx'
-import { css } from '@emotion/react'
+
 import { useRefreshExecutionContextsPage } from '../execution-contexts-query.ts'
 import { useRef, useState } from 'react'
 import {
@@ -38,49 +38,49 @@ import { Select } from '../components/input.tsx'
 
 const saveDelayMs = 600
 
-const listCss = css({
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.sm,
+const listCss = {
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.sm,
+} as const
+const rowCss = {
+	'--display': 'grid',
+	'--grid-template-columns': 'auto auto minmax(0, 1fr) auto',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--padding': spacing.sm,
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': radius.md,
+	'--background': colors.surface,
+	'--container-520_grid-template-columns': 'auto auto minmax(0, 1fr)',
+} as const
+const grabbedRowCss = {
+	'--outline': `2px solid ${colors.primary}`,
+	'--outline-offset': '2px',
+} as const
+const targetCss = { '--min-width': '44px', '--min-height': '44px' } as const
+const handleProps = css(targetCss, {
+	'--cursor': 'grab',
+	'--border': `1px dashed ${colors.border}`,
+	'--border-radius': radius.sm,
+	'--background': 'transparent',
+	'--color': colors.textMuted,
 })
-const rowCss = css({
-	display: 'grid',
-	gridTemplateColumns: 'auto auto minmax(0, 1fr) auto',
-	alignItems: 'center',
-	gap: spacing.sm,
-	padding: spacing.sm,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	background: colors.surface,
-	'@container (max-width: 520px)': {
-		gridTemplateColumns: 'auto auto minmax(0, 1fr)',
-	},
-})
-const grabbedRowCss = css({
-	outline: `2px solid ${colors.primary}`,
-	outlineOffset: 2,
-})
-const targetCss = css({ minWidth: 44, minHeight: 44 })
-const handleCss = css(targetCss, {
-	cursor: 'grab',
-	border: `1px dashed ${colors.border}`,
-	borderRadius: radius.sm,
-	background: 'transparent',
-	color: colors.textMuted,
-})
-const mutedCss = css({ color: colors.textMuted, fontSize: '0.9rem', margin: 0 })
-const actionsCss = css({
-	display: 'flex',
-	flexWrap: 'wrap',
-	gap: spacing.xs,
-	justifyContent: 'end',
-	'@container (max-width: 520px)': {
-		gridColumn: '1 / -1',
-		justifyContent: 'start',
-	},
-})
+const [mutedClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '0.9rem',
+	'--margin': 0,
+})()
+const actionsCss = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.xs,
+	'--justify-content': 'end',
+	'--container-520_grid-column': '1 / -1',
+	'--container-520_justify-content': 'start',
+} as const
 
 type ChainFailure = {
 	ok: false
@@ -313,13 +313,20 @@ export function ExecutionChainPanel(props: {
 		<section
 			aria-labelledby="execution-chain-title"
 			data-testid="execution-chain"
-			css={{ display: 'grid', gap: spacing.md, containerType: 'inline-size' }}
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.md,
+				'--container-type': 'inline-size',
+			})}
 		>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2 id="execution-chain-title" css={{ margin: 0, fontSize: '1.15rem' }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+				<h2
+					id="execution-chain-title"
+					{...css({ '--margin': 0, '--font-size': '1.15rem' })}
+				>
 					Your fallback chain in @{props.orgSlug}
 				</h2>
-				<p css={mutedCss}>
+				<p className={mutedClass}>
 					Kody tries these in order for your execute runs and moves to the next
 					one when a context is offline, busy or not usable. Up to{' '}
 					{maxChainContexts} contexts.
@@ -328,18 +335,18 @@ export function ExecutionChainPanel(props: {
 			<div
 				role="status"
 				aria-live="polite"
-				css={{
-					position: 'absolute',
-					width: 1,
-					height: 1,
-					overflow: 'hidden',
-					clip: 'rect(0 0 0 0)',
-				}}
+				{...css({
+					'--position': 'absolute',
+					'--width': '1px',
+					'--height': '1px',
+					'--overflow': 'hidden',
+					'--clip': 'rect(0 0 0 0)',
+				})}
 			>
 				{announcement}
 			</div>
 			{warning === 'cloud-only' ? (
-				<p css={mutedCss} data-testid="chain-cloud-only">
+				<p className={mutedClass} data-testid="chain-cloud-only">
 					Every run uses Kody cloud. Add a context to run code on your own
 					machine.
 				</p>
@@ -357,12 +364,12 @@ export function ExecutionChainPanel(props: {
 			) : null}
 			{notice ? (
 				<div
-					css={{
-						display: 'flex',
-						flexWrap: 'wrap',
-						gap: spacing.sm,
-						alignItems: 'center',
-					}}
+					{...css({
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.sm,
+						'--align-items': 'center',
+					})}
 				>
 					<AccountManagementMessage tone={notice.tone}>
 						{notice.text}
@@ -378,7 +385,7 @@ export function ExecutionChainPanel(props: {
 					) : null}
 				</div>
 			) : null}
-			<ol ref={listRef} css={listCss} aria-label="Fallback chain">
+			<ol ref={listRef} {...css(listCss)} aria-label="Fallback chain">
 				<ShortcutContext id="chain" />
 				{contextEntries.map((entry, index) => {
 					const context = byId.get(entry.id)
@@ -389,7 +396,10 @@ export function ExecutionChainPanel(props: {
 							key={entry.id}
 							data-testid="chain-entry"
 							data-context-id={entry.id}
-							css={[rowCss, grabbed?.id === entry.id ? grabbedRowCss : null]}
+							{...css(
+								rowCss,
+								grabbed?.id === entry.id ? grabbedRowCss : undefined,
+							)}
 							onDragOver={(event) => {
 								if (dragId) event.preventDefault()
 							}}
@@ -401,7 +411,7 @@ export function ExecutionChainPanel(props: {
 							{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- drag handle with a grab affordance, not an action */}
 							<button
 								type="button"
-								css={handleCss}
+								{...handleProps}
 								draggable
 								data-chain-focus={`${entry.id}|handle`}
 								aria-pressed={grabbed?.id === entry.id}
@@ -415,17 +425,28 @@ export function ExecutionChainPanel(props: {
 							>
 								⠿
 							</button>
-							<span aria-hidden css={{ fontWeight: 600 }}>
+							<span aria-hidden {...css({ '--font-weight': 600 })}>
 								{index + 1}
 							</span>
-							<div css={{ display: 'grid', gap: 2, minWidth: 0 }}>
-								<strong css={{ overflowWrap: 'anywhere' }}>
+							<div
+								{...css({
+									'--display': 'grid',
+									'--gap': '2px',
+									'--min-width': '0',
+								})}
+							>
+								<strong {...css({ '--overflow-wrap': 'anywhere' })}>
 									{nameFor(entry.id)}
 								</strong>
 								{entry.usable ? (
-									<span css={mutedCss}>{displayStatusLabel(status)}</span>
+									<span className={mutedClass}>
+										{displayStatusLabel(status)}
+									</span>
 								) : (
-									<span css={mutedCss} data-testid="chain-entry-unusable">
+									<span
+										className={mutedClass}
+										data-testid="chain-entry-unusable"
+									>
 										{skippedLabel(entry.unusableReason)}
 										{entry.unusableReason && context
 											? `. ${unusableReasonCopy({
@@ -438,7 +459,7 @@ export function ExecutionChainPanel(props: {
 									</span>
 								)}
 							</div>
-							<div css={actionsCss}>
+							<div {...css(actionsCss)}>
 								<Button
 									type="button"
 									variant="secondary"
@@ -480,40 +501,37 @@ export function ExecutionChainPanel(props: {
 					)
 				})}
 				{hasCloud ? (
-					<li css={rowCss} data-testid="chain-cloud">
+					<li {...css(rowCss)} data-testid="chain-cloud">
 						<span
-							css={[
-								targetCss,
-								{
-									display: 'grid',
-									placeContent: 'center',
-									color: colors.textMuted,
-								},
-							]}
+							{...css(targetCss, {
+								'--display': 'grid',
+								'--place-content': 'center',
+								'--color': colors.textMuted,
+							})}
 							aria-hidden
 						>
 							☁
 						</span>
-						<span aria-hidden css={{ fontWeight: 600 }}>
+						<span aria-hidden {...css({ '--font-weight': 600 })}>
 							{contextEntries.length + 1}
 						</span>
-						<div css={{ display: 'grid', gap: 2 }}>
+						<div {...css({ '--display': 'grid', '--gap': '2px' })}>
 							<strong>Kody cloud</strong>
-							<span css={mutedCss}>
+							<span className={mutedClass}>
 								Always last. Used when nothing above can take the run.
 							</span>
 						</div>
 						<div
-							css={[
+							{...css(
 								actionsCss,
 								confirmStrict
-									? { gridColumn: '1 / -1', justifyContent: 'start' }
-									: null,
-							]}
+									? { '--grid-column': '1 / -1', '--justify-content': 'start' }
+									: undefined,
+							)}
 						>
 							{confirmStrict ? (
 								<>
-									<span css={mutedCss}>
+									<span className={mutedClass}>
 										Without Kody cloud, runs fail when no context in your chain
 										can take them.
 									</span>
@@ -557,12 +575,12 @@ export function ExecutionChainPanel(props: {
 				) : null}
 			</ol>
 			<div
-				css={{
-					display: 'flex',
-					flexWrap: 'wrap',
-					gap: spacing.sm,
-					alignItems: 'center',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--flex-wrap': 'wrap',
+					'--gap': spacing.sm,
+					'--align-items': 'center',
+				})}
 			>
 				{hasCloud ? null : (
 					<Button
@@ -581,18 +599,18 @@ export function ExecutionChainPanel(props: {
 				{addable.length > 0 ? (
 					<>
 						<label
-							css={{
-								display: 'inline-flex',
-								gap: spacing.xs,
-								alignItems: 'center',
-							}}
+							{...css({
+								'--display': 'inline-flex',
+								'--gap': spacing.xs,
+								'--align-items': 'center',
+							})}
 						>
 							<span>Add a context</span>
 							<Select
 								value={addId}
 								disabled={full}
 								onChange={(event) => setAddId(event.target.value)}
-								css={[targetCss, selectCss]}
+								{...css(targetCss, selectCss)}
 							>
 								<option value="">Choose…</option>
 								{addable.map((context) => (
@@ -624,7 +642,7 @@ export function ExecutionChainPanel(props: {
 							Add to chain
 						</Button>
 						{full ? (
-							<span css={mutedCss}>
+							<span className={mutedClass}>
 								Your chain is full. Remove a context to add another.
 							</span>
 						) : null}
@@ -632,7 +650,7 @@ export function ExecutionChainPanel(props: {
 				) : null}
 			</div>
 			{chain.updatedAt ? (
-				<p css={mutedCss}>
+				<p className={mutedClass}>
 					Last changed {formatTimestamp(chain.updatedAt)}
 					{chain.updatedBy ? ` by ${chain.updatedBy.label}` : ''}.
 				</p>

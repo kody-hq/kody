@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
 import { AuthLayout } from '../components/auth-layout.tsx'
 import { AccountsPicker } from '../components/account-picker.tsx'

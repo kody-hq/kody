@@ -1,8 +1,8 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { landingArtAttrs, publicAsset } from '../public-assets.ts'
-import type { CSSObject } from '@emotion/react'
+
 import type { CSSProperties, RefCallback } from 'react'
 import type { HighlightedCode } from '#universal/highlighted-code.ts'
 import { routes } from '#universal/routes.ts'
@@ -85,7 +85,7 @@ export function renderConnectAgentPanel(
 			id="onboarding-step-1"
 			aria-labelledby="connect-title"
 			data-testid="onboarding-connect-agent"
-			css={wizardPanelCss}
+			className={wizardPanelClass}
 			ref={props.entrance}
 		>
 			{renderAgentPanelHead({
@@ -141,13 +141,13 @@ export function renderAccessPanel(
 			id="onboarding-step-2"
 			aria-labelledby="connect-mcp-title"
 			data-testid="onboarding-connect-mcp"
-			css={wizardPanelCss}
+			className={wizardPanelClass}
 			ref={props.entrance}
 		>
-			<div css={panelHeadCss}>
+			<div className={panelHeadClass}>
 				<div>
-					<p css={panelKickerCss}>Step 2</p>
-					<h2 id="connect-mcp-title" tabIndex={-1} css={panelTitleCss}>
+					<p className={panelKickerClass}>Step 2</p>
+					<h2 id="connect-mcp-title" tabIndex={-1} className={panelTitleClass}>
 						Make something useful
 					</h2>
 				</div>
@@ -157,13 +157,12 @@ export function renderAccessPanel(
 					width={627}
 					height={627}
 					alt="Kody kneeling beside a stack of parcels, one open and glowing with a eucalyptus sprig"
-					style={{ '--tilt': '1.5deg' } as CSSProperties}
-					css={panelArtCss}
+					{...css(panelArtCss, { '--tilt': '1.5deg' } as CSSProperties)}
 				/>
 			</div>
 			{props.hasMcpClient ? (
 				<div
-					css={connectStatusCss}
+					{...css(connectStatusCss)}
 					role="status"
 					aria-live="polite"
 					data-testid="onboarding-search-status"
@@ -177,14 +176,17 @@ export function renderAccessPanel(
 				</div>
 			) : null}
 			{renderConnectedAgentsLine(props.connectedAgents)}
-			<p css={panelLedeCss} data-testid="onboarding-access-lede">
+			<p {...css(panelLedeCss)} data-testid="onboarding-access-lede">
 				{accessLede}
 			</p>
 			{props.hasMcpClient ? (
 				<OnboardingStep2Prompt orgSlug={props.orgSlug} />
 			) : (
-				<div data-testid="onboarding-unconnected-prompt" css={promptBlockCss}>
-					<p css={unconnectedNoticeCss}>{onboardingUnconnectedNotice}</p>
+				<div
+					data-testid="onboarding-unconnected-prompt"
+					className={promptBlockClass}
+				>
+					<p {...css(unconnectedNoticeCss)}>{onboardingUnconnectedNotice}</p>
 					{props.discoveryPrompt ? (
 						<CopyCard
 							label="Discovery prompt"
@@ -198,9 +200,9 @@ export function renderAccessPanel(
 			props.featuredPlatformIntegrations.length > 0 ? (
 				<div
 					data-testid="onboarding-platform-integrations"
-					css={promptBlockCss}
+					className={promptBlockClass}
 				>
-					<p css={panelLedeCss}>
+					<p {...css(panelLedeCss)}>
 						Or connect a service with Kody's built-in app:
 					</p>
 					{renderPlatformIntegrationCatalog({
@@ -253,7 +255,7 @@ export function renderSecondAgentPanel(
 			id="onboarding-step-3"
 			aria-labelledby="connect-second-title"
 			data-testid="onboarding-connect-second-agent"
-			css={wizardPanelCss}
+			className={wizardPanelClass}
 			ref={props.entrance}
 		>
 			{renderAgentPanelHead({
@@ -269,17 +271,17 @@ export function renderSecondAgentPanel(
 				tilt: '-1.5deg',
 			})}
 			{accessWinMade ? (
-				<p data-testid="onboarding-access-win-made" css={accessWinMadeCss}>
+				<p data-testid="onboarding-access-win-made" {...css(accessWinMadeCss)}>
 					{accessWinMade}
 				</p>
 			) : null}
 			{selectedAgent ? (
-				<p css={panelLedeCss} data-testid="onboarding-second-agent-lede">
+				<p {...css(panelLedeCss)} data-testid="onboarding-second-agent-lede">
 					{onboardingSecondAgentLede}
 				</p>
 			) : null}
 			{sameEcosystemNote ? (
-				<p css={panelLedeCss} data-testid="onboarding-same-ecosystem-note">
+				<p {...css(panelLedeCss)} data-testid="onboarding-same-ecosystem-note">
 					{sameEcosystemNote}
 				</p>
 			) : null}
@@ -313,8 +315,11 @@ export function renderSecondAgentPanel(
 				greyedTitles={greyed.greyedTitles}
 			/>
 			{selectedAgent ? (
-				<div data-testid="onboarding-portability-proof" css={promptBlockCss}>
-					<p css={proofLedeCss}>
+				<div
+					data-testid="onboarding-portability-proof"
+					className={promptBlockClass}
+				>
+					<p {...proofLedeProps}>
 						After it connects, paste this in the new agent. It looks up the
 						portability guide and reuses what you already made: one short proof
 						that Kody travels.
@@ -328,11 +333,11 @@ export function renderSecondAgentPanel(
 						copyLabel={onboardingCopyPortabilityProofLabel}
 					/>
 					<p
-						css={guidePointerCss}
+						{...css(guidePointerCss)}
 						data-testid="onboarding-portability-guide-pointer"
 					>
 						Depth lives in the{' '}
-						<TextLink href={portabilityGuideHref} css={guideLinkCss}>
+						<TextLink href={portabilityGuideHref} {...css(guideLinkCss)}>
 							portability guide
 						</TextLink>
 						. The prompt tells your agent to retrieve it.
@@ -373,11 +378,11 @@ function renderAgentPanelHead(props: {
 	tilt: string
 }) {
 	return (
-		<div css={panelHeadCss}>
+		<div className={panelHeadClass}>
 			<div>
-				<p css={panelKickerCss}>{props.kicker}</p>
-				<div css={panelTitleRowCss}>
-					<h2 id={props.titleId} tabIndex={-1} css={panelTitleCss}>
+				<p className={panelKickerClass}>{props.kicker}</p>
+				<div {...css(panelTitleRowCss)}>
+					<h2 id={props.titleId} tabIndex={-1} className={panelTitleClass}>
 						{props.title}
 					</h2>
 					{props.selectedAgent ? (
@@ -389,16 +394,16 @@ function renderAgentPanelHead(props: {
 				</div>
 				<div
 					data-testid="onboarding-agent-selection-meta"
-					css={agentSelectionMetaCss}
+					{...css(agentSelectionMetaCss)}
 					aria-hidden={props.selectedAgent ? undefined : 'true'}
 				>
-					<div css={changeSelectionSlotCss}>
+					<div {...css(changeSelectionSlotCss)}>
 						{props.selectedAgent ? (
 							<TextLink
 								href={props.changeHref}
 								data-testid="onboarding-agent-change"
 								resetScroll={false}
-								css={changeSelectionCss}
+								{...css(changeSelectionCss)}
 							>
 								Change selection
 							</TextLink>
@@ -413,8 +418,7 @@ function renderAgentPanelHead(props: {
 				height={627}
 				loading="lazy"
 				alt={props.artAlt}
-				style={{ '--tilt': props.tilt } as CSSProperties}
-				css={panelArtCss}
+				{...css(panelArtCss, { '--tilt': props.tilt } as CSSProperties)}
 			/>
 		</div>
 	)
@@ -428,7 +432,7 @@ function renderConnectedAgentsLine(
 	if (connectedItems.length === 0) return null
 	return (
 		<p
-			css={connectedAgentsLineCss}
+			{...connectedAgentsLineProps}
 			data-testid="onboarding-connected-agents"
 			aria-label={connectedLabels ?? undefined}
 		>
@@ -438,7 +442,7 @@ function renderConnectedAgentsLine(
 					<span key={agent.label}>
 						{onboardingConnectedListSeparator(index, connectedItems.length)}
 						<span
-							css={connectedAgentItemCss}
+							{...css(connectedAgentItemCss)}
 							data-testid="onboarding-connected-agent"
 							data-agent-kind={agent.kind ?? 'unknown'}
 						>
@@ -555,7 +559,7 @@ function renderConnectAgentStatus(props: {
 	if (cardShowsConnectedStatus(props)) {
 		return (
 			<div
-				css={connectStatusCss}
+				{...css(connectStatusCss)}
 				role="status"
 				aria-live="polite"
 				data-connected="true"
@@ -582,7 +586,7 @@ function renderConnectAgentStatus(props: {
 				href={buildAuthLink(routes.login.href(), resumeHref)}
 				data-testid="onboarding-agent-login"
 				variant="primary"
-				css={agentLoginCss}
+				{...css(agentLoginCss)}
 			>
 				{props.selectedAgentLabel
 					? `Log in to connect ${props.selectedAgentLabel}`
@@ -593,144 +597,132 @@ function renderConnectAgentStatus(props: {
 	return null
 }
 
-const wizardPanelCss: CSSObject = {
-	marginTop: spacing.md,
-	backgroundColor: colors.surface,
-	border: `1.5px solid ${colors.border}`,
-	borderRadius: radius.card,
-	padding: `clamp(${spacing.lg}, 3.5vw, ${spacing.xl})`,
-	display: 'grid',
-	gap: spacing.md,
-	minWidth: 0,
-	'& > *': { minWidth: 0 },
+const [wizardPanelClass] = css.compose({
+	'--margin-top': 'var(--space_md)',
+	'--background-color': 'var(--color_surface)',
+	'--border': '1.5px solid var(--color_border)',
+	'--border-radius': 'var(--radius_card)',
+	'--padding': 'clamp(var(--space_lg), 3.5vw, var(--space_xl))',
+	'--display': 'grid',
+	'--gap': 'var(--space_md)',
+	'--min-width': '0',
+	'--{&>*}_min-width': '0',
+})()
+
+const [panelHeadClass] = css.compose({
+	'--display': 'flex',
+	'--justify-content': 'space-between',
+	'--align-items': 'center',
+	'--gap': 'var(--space_md)',
+	'--overflow': 'visible',
+	'--max-720_flex-direction': 'column-reverse',
+	'--max-720_align-items': 'flex-start',
+})()
+
+const [panelKickerClass] = css.compose({
+	'--margin': '0 0 var(--space_xs)',
+	'--font': '700 0.78rem/1 var(--font_display)',
+	'--text-transform': 'uppercase',
+	'--letter-spacing': '0.09em',
+	'--color': 'var(--color_primary-text)',
+})()
+
+const panelTitleRowCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--flex-wrap': 'wrap',
 }
 
-const panelHeadCss: CSSObject = {
-	display: 'flex',
-	justifyContent: 'space-between',
-	alignItems: 'center',
-	gap: spacing.md,
-	overflow: 'visible',
-	'@media (max-width: 720px)': {
-		flexDirection: 'column-reverse' as const,
-		alignItems: 'flex-start',
-	},
+const [panelTitleClass] = css.compose({
+	'--margin': 0,
+	'--font-size': 'clamp(1.4rem, 2.4vw, 1.75rem)',
+	'--font-weight': 720,
+	'--letter-spacing': '-0.018em',
+	'--line-height': 1.15,
+})()
+
+const agentSelectionMetaCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--justify-items': 'start',
+	'--width': 'fit-content',
+	'--margin-top': spacing.xs,
+	'--min-height': '1.25rem',
 }
 
-const panelKickerCss: CSSObject = {
-	margin: `0 0 ${spacing.xs}`,
-	font: `700 0.78rem/1 ${typography.fontFamilyDisplay}`,
-	textTransform: 'uppercase' as const,
-	letterSpacing: '0.09em',
-	color: colors.primaryText,
+const changeSelectionSlotCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--align-items': 'center',
+	'--min-height': '1.25rem',
 }
 
-const panelTitleRowCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	flexWrap: 'wrap' as const,
+const changeSelectionCss: TokenamiProperties = {
+	'--display': 'inline-block',
+	'--font-size': typography.fontSize.sm,
 }
 
-const panelTitleCss: CSSObject = {
-	margin: 0,
-	fontSize: 'clamp(1.4rem, 2.4vw, 1.75rem)',
-	fontWeight: 720,
-	letterSpacing: '-0.018em',
-	lineHeight: 1.15,
+const agentLoginCss: TokenamiProperties = { '--width': 'fit-content' }
+
+const panelArtCss: TokenamiProperties = {
+	'--flex': 'none',
+	'--width': 'clamp(90px, 11vw, 130px)',
+	'--height': 'auto',
+	'--rotate': 'var(--tilt, 0deg)',
+	'--margin': `calc(-1 * ${spacing.sm}) 0 calc(-1 * ${spacing.lg})`,
+	'--max-720_width': 'min(34%, 130px)',
+	'--max-720_margin': `calc(-1 * ${spacing.sm}) 0 0`,
+	'--max-720_align-self': 'flex-end',
 }
 
-const agentSelectionMetaCss: CSSObject = {
-	display: 'grid',
-	justifyItems: 'start',
-	width: 'fit-content',
-	marginTop: spacing.xs,
-	minHeight: '1.25rem',
+const panelLedeCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--max-width': '68ch',
 }
 
-const changeSelectionSlotCss: CSSObject = {
-	display: 'grid',
-	alignItems: 'center',
-	minHeight: '1.25rem',
+const connectedAgentsLineProps = css(panelLedeCss, {
+	'--line-height': 1.65,
+})
+
+const connectedAgentItemCss: TokenamiProperties = { '--white-space': 'nowrap' }
+
+const accessWinMadeCss: TokenamiProperties = {
+	'--margin': 0,
+	'--width': 'fit-content',
+	'--max-width': '100%',
+	'--padding': `${spacing.xs} ${spacing.sm}`,
+	'--border-radius': radius.full,
+	'--border': `1px solid ${colors.border}`,
+	'--background-color': colors.primarySoft,
+	'--color': colors.text,
+	'--font-size': typography.fontSize.sm,
+	'--font-weight': typography.fontWeight.semibold,
+	'--line-height': 1.35,
 }
 
-const changeSelectionCss: CSSObject = {
-	display: 'inline-block',
-	fontSize: typography.fontSize.sm,
+const guidePointerCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--font-size': typography.fontSize.sm,
 }
 
-const agentLoginCss: CSSObject = {
-	width: 'fit-content',
-}
+const guideLinkCss: TokenamiProperties = { '--font-weight': 600 }
 
-const panelArtCss: CSSObject = {
-	flex: 'none',
-	width: 'clamp(90px, 11vw, 130px)',
-	height: 'auto',
-	rotate: 'var(--tilt, 0deg)',
-	margin: `calc(-1 * ${spacing.sm}) 0 calc(-1 * ${spacing.lg})`,
-	'@media (max-width: 720px)': {
-		width: 'min(34%, 130px)',
-		margin: `calc(-1 * ${spacing.sm}) 0 0`,
-		alignSelf: 'flex-end',
-	},
-}
+const proofLedeProps = css(panelLedeCss, {
+	'--font-weight': 550,
+	'--color': colors.text,
+})
 
-const panelLedeCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	maxWidth: '68ch',
-}
+const [promptBlockClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_md)',
+	'--width': '100%',
+	'--max-width': '68ch',
+	'--justify-items': 'stretch',
+})()
 
-const connectedAgentsLineCss: CSSObject = {
-	...panelLedeCss,
-	lineHeight: 1.65,
-}
-
-const connectedAgentItemCss: CSSObject = {
-	whiteSpace: 'nowrap' as const,
-}
-
-const accessWinMadeCss: CSSObject = {
-	margin: 0,
-	width: 'fit-content',
-	maxWidth: '100%',
-	padding: `${spacing.xs} ${spacing.sm}`,
-	borderRadius: radius.full,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.primarySoft,
-	color: colors.text,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-	lineHeight: 1.35,
-}
-
-const guidePointerCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
-
-const guideLinkCss: CSSObject = {
-	fontWeight: 600,
-}
-
-const proofLedeCss: CSSObject = {
-	...panelLedeCss,
-	fontWeight: 550,
-	color: colors.text,
-}
-
-const promptBlockCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
-	width: '100%',
-	maxWidth: '68ch',
-	justifyItems: 'stretch',
-}
-
-const unconnectedNoticeCss: CSSObject = {
-	margin: 0,
-	color: colors.text,
-	fontWeight: 650,
+const unconnectedNoticeCss: TokenamiProperties = {
+	'--margin': 0,
+	'--color': colors.text,
+	'--font-weight': 650,
 }

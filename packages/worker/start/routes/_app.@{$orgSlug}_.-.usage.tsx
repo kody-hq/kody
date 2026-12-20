@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
 import { creditTopUpHead } from '../credit-top-up-head.ts'
 import { completeCreditTopUp } from '#start/server/credit-top-up-completion'

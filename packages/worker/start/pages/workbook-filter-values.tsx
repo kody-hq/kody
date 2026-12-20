@@ -1,9 +1,9 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Checkbox } from '../components/choice-controls.tsx'
 import { Button } from '../components/button.tsx'
 import { Input } from '../components/input.tsx'
 import { useState } from 'react'
-import { getFieldControlCss } from '#universal/styles/style-primitives.ts'
+
 import { spacing, colors } from '#universal/styles/tokens.ts'
 
 export function WorkbookFilterValues({
@@ -34,18 +34,21 @@ export function WorkbookFilterValues({
 			<Input
 				aria-label={'Search ' + label + ' values'}
 				type="search"
-				css={{
-					...getFieldControlCss(),
-					width: '100%',
-					marginBottom: spacing.xs,
-				}}
+				{...css({
+					'--width': '100%',
+					'--margin-bottom': spacing.xs,
+				})}
 				placeholder="Search values"
 				value={search}
 				onChange={(event) => setSearch(event.currentTarget.value)}
 			/>
 			{onToggle && (
 				<div
-					css={{ display: 'flex', gap: spacing.xs, marginBottom: spacing.xs }}
+					{...css({
+						'--display': 'flex',
+						'--gap': spacing.xs,
+						'--margin-bottom': spacing.xs,
+					})}
 				>
 					<Button
 						type="button"
@@ -70,20 +73,24 @@ export function WorkbookFilterValues({
 			<div
 				role="group"
 				aria-label={label + ' values'}
-				css={{
-					display: 'grid',
-					gap: spacing.xs,
-					maxHeight: 144,
-					overflow: 'auto',
-				}}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.xs,
+					'--max-height': '144px',
+					'--overflow': 'auto',
+				})}
 			>
 				{visible.map((choice) => (
 					<label
 						key={choice}
-						css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+						{...css({
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': spacing.sm,
+						})}
 					>
 						<Checkbox
-							css={{ accentColor: colors.primary }}
+							{...css({ '--accent-color': colors.primary })}
 							checked={isChecked(choice)}
 							disabled={!onToggle}
 							onChange={(event) =>
@@ -94,7 +101,7 @@ export function WorkbookFilterValues({
 					</label>
 				))}
 				{visible.length === 0 && (
-					<span role="status" css={{ color: colors.textMuted }}>
+					<span role="status" {...css({ '--color': colors.textMuted })}>
 						{query ? 'No matching values' : 'No values'}
 					</span>
 				)}

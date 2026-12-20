@@ -1,9 +1,9 @@
 const { build } = require('esbuild')
-const { mkdirSync, readFileSync } = require('node:fs')
+const { mkdirSync } = require('node:fs')
 const { chromium, expect } = require('@playwright/test')
 const { resolve } = require('node:path')
 
-/** Light/dark screenshots of the disabled org chooser when an org is required. */
+/** Light/dark screenshots of the fixed organization required by a connection. */
 async function smoke() {
 	const root = resolve(__dirname, '../../..')
 	mkdirSync(resolve(root, 'artifacts'), { recursive: true })
@@ -65,17 +65,19 @@ createRoot(document.getElementById('root')).render(
 		const page = await browser.newPage({
 			viewport: { width: 720, height: 560 },
 		})
-		const styles = readFileSync(
-			resolve(root, 'packages/worker/public/styles.css'),
-			'utf8',
-		)
+		const { fixtureCss } = await import('../../../e2e/design-token-css.ts')
+		const styles = fixtureCss()
 		await page.setContent('<div id="root"></div>')
 		await page.addStyleTag({ content: styles })
 		await page.addScriptTag({ content: bundled.outputFiles[0].text })
-		await expect(page.getByTestId('oauth-authorize-org-locked')).toBeVisible()
+		const locked = page.getByTestId('oauth-authorize-org-locked')
+		await expect(locked).toHaveCSS('display', 'grid')
+		await expect(locked).toHaveCSS('gap', '8px')
+		await expect(locked.getByText('Ada (@ada)', { exact: true })).toBeVisible()
+		await expect(locked.getByRole('combobox')).toHaveCount(0)
 		await expect(
-			page.getByTestId('oauth-authorize-org-disabled'),
-		).toBeDisabled()
+			locked.locator('input[type="hidden"][name="org"]'),
+		).toHaveValue('ada')
 		await expect(
 			page.getByTestId('oauth-authorize-org-locked-reason'),
 		).toContainText('started for @ada')

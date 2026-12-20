@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import type { ReactNode } from 'react'
 import { TextLink } from '../components/text-link.tsx'
@@ -8,7 +8,7 @@ import type { AccountIntegrationsLoaderData } from '#universal/loader-data.ts'
 import type { PlatformIntegrationCatalogItem } from '#universal/oauth-connect.ts'
 import { routes } from '#universal/routes.ts'
 import { docHref } from '#universal/docs-nav.ts'
-import type { CSSObject } from '@emotion/react'
+
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { ProviderIcon } from '../components/provider-icons.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -34,10 +34,10 @@ import {
 } from '#universal/styles/style-primitives.ts'
 import { advancedDetailsCss } from './account-integrations-detail.tsx'
 
-const providerCatalogGridCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'repeat(auto-fit, minmax(min(22rem, 100%), 1fr))',
-	gap: spacing.lg,
+const providerCatalogGridCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--grid-template-columns': 'repeat(auto-fit, minmax(min(22rem, 100%), 1fr))',
+	'--gap': spacing.lg,
 }
 
 function PlugIcon() {
@@ -54,31 +54,31 @@ export function renderApprovalCard(props: {
 	return (
 		<section
 			data-testid="integration-approval-card"
-			css={{
-				display: 'grid',
-				gap: spacing.md,
-				padding: spacing.lg,
-				borderRadius: radius.lg,
-				border: `1px solid ${colors.primary}`,
-				backgroundColor: colors.primarySoftest,
-			}}
+			{...css({
+				'--display': 'grid',
+				'--gap': spacing.md,
+				'--padding': spacing.lg,
+				'--border-radius': radius.lg,
+				'--border': `1px solid ${colors.primary}`,
+				'--background-color': colors.primarySoftest,
+			})}
 		>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 				<h2
-					css={{
-						margin: 0,
-						fontSize: typography.fontSize.lg,
-						fontWeight: typography.fontWeight.semibold,
-						color: colors.text,
-					}}
+					{...css({
+						'--margin': 0,
+						'--font-size': typography.fontSize.lg,
+						'--font-weight': typography.fontWeight.semibold,
+						'--color': colors.text,
+					})}
 				>
 					Approve integration access
 				</h2>
-				<p css={{ margin: 0, color: colors.textMuted }}>
+				<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 					{approval.alreadyGranted ? (
 						<>
 							Package{' '}
-							<strong css={{ color: colors.text }}>
+							<strong {...css({ '--color': colors.text })}>
 								{approval.packageKodyId ?? approval.packageId}
 							</strong>{' '}
 							can already use integration <code>{approval.name}</code>
@@ -87,7 +87,7 @@ export function renderApprovalCard(props: {
 					) : (
 						<>
 							Allow package{' '}
-							<strong css={{ color: colors.text }}>
+							<strong {...css({ '--color': colors.text })}>
 								{approval.packageKodyId ?? approval.packageId}
 							</strong>{' '}
 							to use integration <code>{approval.name}</code>.
@@ -96,11 +96,11 @@ export function renderApprovalCard(props: {
 				</p>
 			</div>
 			<div
-				css={{
-					display: 'flex',
-					flexWrap: 'wrap',
-					gap: spacing.xs,
-				}}
+				{...css({
+					'--display': 'flex',
+					'--flex-wrap': 'wrap',
+					'--gap': spacing.xs,
+				})}
 			>
 				{approval.alreadyGranted ? (
 					<Button
@@ -109,7 +109,10 @@ export function renderApprovalCard(props: {
 							props.currentHref,
 						)}
 						variant="primary"
-						css={{ display: 'inline-flex', textDecoration: 'none' }}
+						{...css({
+							'--display': 'inline-flex',
+							'--text-decoration': 'none',
+						})}
 					>
 						Back to integrations
 					</Button>
@@ -130,7 +133,10 @@ export function renderApprovalCard(props: {
 								props.currentHref,
 							)}
 							variant="primary"
-							css={{ display: 'inline-flex', textDecoration: 'none' }}
+							{...css({
+								'--display': 'inline-flex',
+								'--text-decoration': 'none',
+							})}
 						>
 							Cancel
 						</Button>
@@ -144,22 +150,22 @@ export function renderApprovalCard(props: {
 export function renderRecordNotFound(kind: 'connection' | 'integration') {
 	return (
 		<div
-			css={{ ...recordBodyCss, gap: spacing.sm }}
+			{...css(recordBodyCss, { '--gap': spacing.sm })}
 			data-testid={`${kind}-not-found`}
 		>
 			<h2
-				css={{
-					margin: 0,
-					fontSize: typography.fontSize.lg,
-					fontWeight: typography.fontWeight.semibold,
-					color: colors.text,
-				}}
+				{...css({
+					'--margin': 0,
+					'--font-size': typography.fontSize.lg,
+					'--font-weight': typography.fontWeight.semibold,
+					'--color': colors.text,
+				})}
 			>
 				{kind === 'connection'
 					? 'Connection not found'
 					: 'Integration not found'}
 			</h2>
-			<p css={{ margin: 0, color: colors.textMuted }}>
+			<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 				{kind === 'connection'
 					? 'This connection does not exist for this account or is unavailable.'
 					: 'This integration does not exist for this account or is unavailable.'}
@@ -178,42 +184,41 @@ export function renderIntegrationsSetupSections(
 			{platformCatalog}
 
 			<details
-				css={advancedDetailsCss}
+				{...css(advancedDetailsCss)}
 				data-testid="integrations-how-connections-work"
 			>
 				<summary>How connections work</summary>
 				{renderByokExplainer({ image: 'keys' })}
 			</details>
 
-			<section css={{ display: 'grid', gap: spacing.lg }}>
-				<div css={{ display: 'grid', gap: spacing.xs }}>
-					<h2 css={sectionTitleCss}>Set up with your agent</h2>
-					<p css={descriptionCss}>{setupIntro}</p>
+			<section {...css({ '--display': 'grid', '--gap': spacing.lg })}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+					<h2 {...css(sectionTitleCss)}>Set up with your agent</h2>
+					<p {...css(descriptionCss)}>{setupIntro}</p>
 				</div>
 
-				<div css={providerCatalogGridCss}>
+				<div {...css(providerCatalogGridCss)}>
 					{integrationProviderSuggestions.map((provider) => (
-						<article key={provider.id} css={cardCss}>
-							<div css={{ display: 'grid', gap: spacing.md }}>
-								<div css={{ display: 'grid', gap: spacing.xs }}>
+						<article key={provider.id} {...css(cardCss)}>
+							<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
+								<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 									<h3
-										css={{
-											...cardTitleCss,
-											display: 'flex',
-											alignItems: 'center',
-											gap: spacing.sm,
-										}}
+										{...css(cardTitleCss, {
+											'--display': 'flex',
+											'--align-items': 'center',
+											'--gap': spacing.sm,
+										})}
 									>
 										<ProviderIcon providerId={provider.id} />
 										{provider.name}
 									</h3>
-									<p css={descriptionCss}>{provider.tagline}</p>
+									<p {...css(descriptionCss)}>{provider.tagline}</p>
 									{provider.guideSlug ? (
 										<p
-											css={{
-												margin: 0,
-												fontSize: typography.fontSize.sm,
-											}}
+											{...css({
+												'--margin': 0,
+												'--font-size': typography.fontSize.sm,
+											})}
 										>
 											<TextLink href={docHref(provider.guideSlug)}>
 												Setup guide
@@ -236,21 +241,20 @@ export function renderIntegrationsSetupSections(
 						</article>
 					))}
 
-					<article css={cardCss}>
-						<div css={{ display: 'grid', gap: spacing.md }}>
-							<div css={{ display: 'grid', gap: spacing.xs }}>
+					<article {...css(cardCss)}>
+						<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
+							<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 								<h3
-									css={{
-										...cardTitleCss,
-										display: 'flex',
-										alignItems: 'center',
-										gap: spacing.sm,
-									}}
+									{...css(cardTitleCss, {
+										'--display': 'flex',
+										'--align-items': 'center',
+										'--gap': spacing.sm,
+									})}
 								>
 									{PlugIcon()}
 									Something else
 								</h3>
-								<p css={descriptionCss}>
+								<p {...css(descriptionCss)}>
 									If it has an API, your Kody can learn to use it.
 								</p>
 							</div>
@@ -277,10 +281,10 @@ export function renderIntegrationsPlatformCatalog(
 	platformCatalog: ReadonlyArray<PlatformIntegrationCatalogItem>,
 ) {
 	return platformCatalog.length > 0 ? (
-		<section css={{ display: 'grid', gap: spacing.lg }}>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2 css={sectionTitleCss}>Connect with Kody</h2>
-				<p css={descriptionCss}>
+		<section {...css({ '--display': 'grid', '--gap': spacing.lg })}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+				<h2 {...css(sectionTitleCss)}>Connect with Kody</h2>
+				<p {...css(descriptionCss)}>
 					These use Kody's built-in OAuth apps, so there is nothing to set up
 					first.
 				</p>

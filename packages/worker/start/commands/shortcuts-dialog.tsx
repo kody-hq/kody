@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { stackCss } from '../components/layout.tsx'
 import { useState } from 'react'
 import {
@@ -8,12 +8,7 @@ import {
 	useHotkey,
 	useHotkeyScopesState,
 } from '@tanstack/react-hotkeys'
-import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 import { Button } from '../components/button.tsx'
 import { Dialog } from '../components/dialog.tsx'
 import { appHotkeys } from './hotkeys.ts'
@@ -74,8 +69,8 @@ function ShortcutsDialogContent({ onClose }: { onClose: () => void }) {
 				/>
 			) : (
 				<>
-					<section aria-labelledby="shortcuts-global" css={stackCss('xs')}>
-						<h3 id="shortcuts-global" css={sectionTitleCss}>
+					<section aria-labelledby="shortcuts-global" {...css(stackCss('xs'))}>
+						<h3 id="shortcuts-global" {...css(sectionTitleCss)}>
 							Global
 						</h3>
 						<Rows rows={global} columns />
@@ -85,12 +80,12 @@ function ShortcutsDialogContent({ onClose }: { onClose: () => void }) {
 							<ContextSection key={section.id} section={section} />
 						))}
 					</section>
-					<div css={footerCss}>
+					<div {...css(footerCss)}>
 						<span>
 							Shortcuts pause while you type in a text field.{' '}
 							<Combo hotkey="Escape" /> closes.
 						</span>
-						<span css={{ flex: 1 }} />
+						<span {...css({ '--flex': 1 })} />
 						<Button
 							type="button"
 							variant="secondary"
@@ -111,27 +106,30 @@ function ContextSection({ section }: { section: ShortcutSection }) {
 		<details
 			open={section.current}
 			data-current={section.current ? '' : undefined}
-			css={detailsCss}
+			{...css(detailsCss)}
 		>
-			<summary css={summaryCss}>
+			<summary {...css(summaryCss)}>
 				<svg
 					aria-hidden="true"
 					width="12"
 					height="12"
 					viewBox="0 0 16 16"
 					fill="currentColor"
-					css={{ color: colors.textMuted, transition: 'transform 120ms' }}
+					{...css({
+						'--color': colors.textMuted,
+						'--transition': 'transform 120ms',
+					})}
 				>
 					<path d="M5 3l6 5-6 5z" />
 				</svg>
 				{section.title}
-				<span css={countCss}>
+				<span {...css(countCss)}>
 					{section.current ? 'On this page, ' : ''}
 					{section.rows.length}{' '}
 					{section.rows.length === 1 ? 'shortcut' : 'shortcuts'}
 				</span>
 			</summary>
-			<div css={{ paddingBottom: spacing.md }}>
+			<div {...css({ '--padding-bottom': spacing.md })}>
 				<Rows rows={section.rows} />
 			</div>
 		</details>
@@ -147,26 +145,28 @@ function Rows({
 }) {
 	return (
 		<dl
-			css={{
-				margin: 0,
-				display: 'grid',
-				gridTemplateColumns: columns
+			{...css({
+				'--margin': 0,
+				'--display': 'grid',
+				'--grid-template-columns': columns
 					? 'repeat(auto-fill, minmax(min(240px, 100%), 1fr))'
 					: '1fr',
-				columnGap: spacing.lg,
-			}}
+				'--column-gap': spacing.lg,
+			})}
 		>
 			{rows.map((row) => (
-				<div key={row.action} css={rowCss}>
-					<dt css={{ fontSize: 14 }}>{row.action}</dt>
-					<dd css={keysCss}>
+				<div key={row.action} className={rowClass}>
+					<dt {...css({ '--font-size': '14px' })}>{row.action}</dt>
+					<dd className={keysClass}>
 						{(row.range && row.keys.length > 2
 							? [row.keys[0]!, row.keys.at(-1)!]
 							: row.keys
 						).map((hotkey, index) => (
-							<span key={index} css={keyGroupCss}>
+							<span key={index} className={keyGroupClass}>
 								{index > 0 ? (
-									<span css={separatorCss}>{row.range ? 'to' : 'or'}</span>
+									<span className={separatorClass}>
+										{row.range ? 'to' : 'or'}
+									</span>
 								) : null}
 								<Combo hotkey={hotkey} />
 							</span>
@@ -211,22 +211,26 @@ function Combo({ hotkey }: { hotkey: ShortcutRow['keys'][number] }) {
 	})
 	return (
 		<span
-			css={{ display: 'inline-flex', alignItems: 'center', gap: spacing.xs }}
+			{...css({
+				'--display': 'inline-flex',
+				'--align-items': 'center',
+				'--gap': spacing.xs,
+			})}
 		>
-			<span css={visuallyHiddenCss}>{spoken}</span>
+			<span {...css(visuallyHiddenCss)}>{spoken}</span>
 			{steps.map((step, index) => (
 				<span
 					key={index}
 					aria-hidden="true"
-					css={{
-						display: 'inline-flex',
-						alignItems: 'center',
-						gap: spacing.xs,
-					}}
+					{...css({
+						'--display': 'inline-flex',
+						'--align-items': 'center',
+						'--gap': spacing.xs,
+					})}
 				>
-					{index > 0 ? <span css={separatorCss}>then</span> : null}
+					{index > 0 ? <span className={separatorClass}>then</span> : null}
 					{step.map((label, part) => (
-						<kbd key={part} css={kbdCss}>
+						<kbd key={part} className={kbdClass}>
 							{label}
 						</kbd>
 					))}
@@ -237,104 +241,105 @@ function Combo({ hotkey }: { hotkey: ShortcutRow['keys'][number] }) {
 }
 
 const sectionTitleCss = {
-	margin: 0,
-	fontSize: 12,
-	fontWeight: 600,
-	letterSpacing: '0.04em',
-	textTransform: 'uppercase',
-	color: colors.textMuted,
+	'--margin': 0,
+	'--font-size': '12px',
+	'--font-weight': 600,
+	'--letter-spacing': '0.04em',
+	'--text-transform': 'uppercase',
+	'--color': colors.textMuted,
 } as const
 
 const detailsCss = {
-	borderTop: `1px solid ${colors.border}`,
-	'&:last-of-type': { borderBottom: `1px solid ${colors.border}` },
-	'& > summary::-webkit-details-marker': { display: 'none' },
-	'&[open] > summary svg': { transform: 'rotate(90deg)' },
+	'--border-top': `1px solid ${colors.border}`,
+	'--{&:last-of-type}_border-bottom': `1px solid ${colors.border}`,
+	'--{&>summary::-webkit-details-marker}_display': 'none',
+	'--{&[open]>summary_svg}_transform': 'rotate(90deg)',
 } as const
 
 const summaryCss = {
-	listStyle: 'none',
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	minHeight: 44,
-	cursor: 'pointer',
-	fontWeight: 600,
-	fontSize: 14,
-	borderRadius: radius.sm,
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: 2,
-	},
+	'--list-style': 'none',
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--min-height': '44px',
+	'--cursor': 'pointer',
+	'--font-weight': 600,
+	'--font-size': '14px',
+	'--border-radius': radius.sm,
+	'--focus-visible_outline': `2px solid ${colors.primary}`,
+	'--focus-visible_outline-offset': '2px',
 } as const
 
 const countCss = {
-	marginLeft: 'auto',
-	color: colors.textMuted,
-	fontWeight: 400,
-	fontSize: 13,
+	'--margin-left': 'auto',
+	'--color': colors.textMuted,
+	'--font-weight': 400,
+	'--font-size': '13px',
 } as const
 
-const rowCss = {
-	display: 'flex',
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: spacing.md,
-	minHeight: 36,
-	padding: `${spacing.xs} 0`,
-	borderBottom: `1px solid ${colors.borderSubtle}`,
-} as const
+const [rowClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_md)',
+	'--min-height': '36px',
+	'--padding': 'var(--space_xs) 0',
+	'--border-bottom': '1px solid var(--color_border-subtle)',
+})()
 
-const keysCss = {
-	margin: 0,
-	display: 'inline-flex',
-	flexWrap: 'wrap',
-	alignItems: 'center',
-	justifyContent: 'flex-end',
-	gap: spacing.sm,
-} as const
+const [keysClass] = css.compose({
+	'--margin': 0,
+	'--display': 'inline-flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--justify-content': 'flex-end',
+	'--gap': 'var(--space_sm)',
+})()
 
-const keyGroupCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-} as const
+const [keyGroupClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+})()
 
-const separatorCss = { color: colors.textMuted, fontSize: 12 } as const
+const [separatorClass] = css.compose({
+	'--color': 'var(--color_text-muted)',
+	'--font-size': '12px',
+})()
 
 const footerCss = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'center',
-	gap: spacing.md,
-	fontSize: 13,
-	color: colors.textMuted,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': spacing.md,
+	'--font-size': '13px',
+	'--color': colors.textMuted,
 } as const
 
-const kbdCss = {
-	display: 'inline-grid',
-	placeItems: 'center',
-	minWidth: 24,
-	height: 24,
-	boxSizing: 'border-box',
-	padding: `0 ${spacing.sm}`,
-	fontFamily: typography.fontFamily,
-	fontSize: 12,
-	fontWeight: 600,
-	lineHeight: 1,
-	color: colors.text,
-	background: colors.surface,
-	border: `1px solid ${colors.border}`,
-	borderBottomWidth: 2,
-	borderRadius: 6,
-	fontVariantNumeric: 'tabular-nums',
-} as const
+const [kbdClass] = css.compose({
+	'--display': 'inline-grid',
+	'--place-items': 'center',
+	'--min-width': '24px',
+	'--height': '24px',
+	'--box-sizing': 'border-box',
+	'--padding': '0 var(--space_sm)',
+	'--font-family': 'var(--font_body)',
+	'--font-size': '12px',
+	'--font-weight': 600,
+	'--line-height': 1,
+	'--color': 'var(--color_text)',
+	'--background': 'var(--color_surface)',
+	'--border': '1px solid var(--color_border)',
+	'--border-bottom-width': '2px',
+	'--border-radius': '6px',
+	'--font-variant-numeric': 'tabular-nums',
+})()
 
 const visuallyHiddenCss = {
-	position: 'absolute',
-	width: 1,
-	height: 1,
-	overflow: 'hidden',
-	clip: 'rect(0 0 0 0)',
-	whiteSpace: 'nowrap',
+	'--position': 'absolute',
+	'--width': '1px',
+	'--height': '1px',
+	'--overflow': 'hidden',
+	'--clip': 'rect(0 0 0 0)',
+	'--white-space': 'nowrap',
 } as const

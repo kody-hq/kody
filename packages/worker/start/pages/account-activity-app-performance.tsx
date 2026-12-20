@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import { Table } from '../components/table.tsx'
 import { AccountManagementPanel } from './account-management-components.tsx'
@@ -18,24 +18,23 @@ function formatSampleMs(value: number) {
 }
 
 const cellCss = {
-	padding: `${spacing.xs} ${spacing.sm}`,
-	textAlign: 'right' as const,
-	fontVariantNumeric: 'tabular-nums',
-	whiteSpace: 'nowrap' as const,
+	'--padding': `${spacing.xs} ${spacing.sm}`,
+	'--text-align': 'right',
+	'--font-variant-numeric': 'tabular-nums',
+	'--white-space': 'nowrap',
 }
 
-const headCellCss = {
-	...cellCss,
-	color: colors.textMuted,
-	fontWeight: typography.fontWeight.medium,
-	borderBottom: `1px solid ${colors.border}`,
-}
+const headCellCss = css(cellCss, {
+	'--color': colors.textMuted,
+	'--font-weight': typography.fontWeight.medium,
+	'--border-bottom': `1px solid ${colors.border}`,
+}).style
 
-const mutedTextCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
+const [mutedTextClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
 
 export function AccountActivityAppPerformance({
 	performance,
@@ -50,117 +49,118 @@ export function AccountActivityAppPerformance({
 			ariaLabel="App performance"
 		>
 			{performance.apps.length === 0 ? (
-				<p css={mutedTextCss}>
+				<p className={mutedTextClass}>
 					No sampled app requests in the last {performance.retentionDays} days.
 				</p>
 			) : (
-				<div css={{ display: 'grid', gap: spacing.md }}>
-					<div css={{ overflowX: 'auto' }}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
+					<div {...css({ '--overflow-x': 'auto' })}>
 						<Table>
 							<thead>
 								<tr>
-									<th css={{ ...headCellCss, textAlign: 'left' }}>App</th>
-									<th css={headCellCss}>Samples (cold)</th>
-									<th css={headCellCss}>CPU p50</th>
-									<th css={headCellCss}>CPU p95</th>
-									<th css={headCellCss}>Wall p50</th>
-									<th css={headCellCss}>Wall p95</th>
+									<th {...css(headCellCss, { '--text-align': 'left' })}>App</th>
+									<th {...css(headCellCss)}>Samples (cold)</th>
+									<th {...css(headCellCss)}>CPU p50</th>
+									<th {...css(headCellCss)}>CPU p95</th>
+									<th {...css(headCellCss)}>Wall p50</th>
+									<th {...css(headCellCss)}>Wall p95</th>
 								</tr>
 							</thead>
 							<tbody>
 								{performance.apps.map((app) => (
 									<tr key={app.packageId}>
 										<td
-											css={{
-												...cellCss,
-												textAlign: 'left',
-												fontWeight: typography.fontWeight.medium,
-												color: colors.text,
-											}}
+											{...css(cellCss, {
+												'--text-align': 'left',
+												'--font-weight': typography.fontWeight.medium,
+												'--color': colors.text,
+											})}
 										>
 											{app.packageName ?? app.packageId}
 										</td>
-										<td css={cellCss}>
+										<td {...css(cellCss)}>
 											{app.samples} ({app.coldSamples})
 										</td>
-										<td css={cellCss}>{formatSampleMs(app.cpuP50Ms)}</td>
-										<td css={cellCss}>{formatSampleMs(app.cpuP95Ms)}</td>
-										<td css={cellCss}>{formatSampleMs(app.wallP50Ms)}</td>
-										<td css={cellCss}>{formatSampleMs(app.wallP95Ms)}</td>
+										<td {...css(cellCss)}>{formatSampleMs(app.cpuP50Ms)}</td>
+										<td {...css(cellCss)}>{formatSampleMs(app.cpuP95Ms)}</td>
+										<td {...css(cellCss)}>{formatSampleMs(app.wallP50Ms)}</td>
+										<td {...css(cellCss)}>{formatSampleMs(app.wallP95Ms)}</td>
 									</tr>
 								))}
 							</tbody>
 						</Table>
 					</div>
-					<div css={{ display: 'grid', gap: spacing.xs }}>
+					<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 						<h3
-							css={{
-								margin: 0,
-								fontSize: typography.fontSize.base,
-								color: colors.text,
-							}}
+							{...css({
+								'--margin': 0,
+								'--font-size': typography.fontSize.base,
+								'--color': colors.text,
+							})}
 						>
 							Slowest cold requests
 						</h3>
 						{performance.slowColdRequests.length === 0 ? (
-							<p css={mutedTextCss}>No cold requests sampled yet.</p>
+							<p className={mutedTextClass}>No cold requests sampled yet.</p>
 						) : (
 							<ul
-								css={{
-									listStyle: 'none',
-									margin: 0,
-									padding: 0,
-									display: 'grid',
-									gap: spacing.xs,
-								}}
+								{...css({
+									'--list-style': 'none',
+									'--margin': 0,
+									'--padding': 0,
+									'--display': 'grid',
+									'--gap': spacing.xs,
+								})}
 							>
 								{performance.slowColdRequests.map((sample) => (
 									<li
 										key={sample.requestId}
-										css={{
-											display: 'grid',
-											gap: spacing.xs,
-											padding: `${spacing.sm} ${spacing.md}`,
-											border: `1px solid ${colors.border}`,
-											borderRadius: radius.md,
-											backgroundColor: colors.surface,
-										}}
+										{...css({
+											'--display': 'grid',
+											'--gap': spacing.xs,
+											'--padding': `${spacing.sm} ${spacing.md}`,
+											'--border': `1px solid ${colors.border}`,
+											'--border-radius': radius.md,
+											'--background-color': colors.surface,
+										})}
 									>
 										<span
-											css={{
-												display: 'flex',
-												flexWrap: 'wrap',
-												alignItems: 'baseline',
-												gap: spacing.sm,
-												minWidth: 0,
-											}}
+											{...css({
+												'--display': 'flex',
+												'--flex-wrap': 'wrap',
+												'--align-items': 'baseline',
+												'--gap': spacing.sm,
+												'--min-width': '0',
+											})}
 										>
-											<strong css={{ color: colors.text }}>
+											<strong {...css({ '--color': colors.text })}>
 												{sample.packageName ?? sample.packageId}
 											</strong>
 											<span
-												css={{
-													color: colors.textMuted,
-													fontFamily: typography.fontFamilyMono,
-													fontSize: typography.fontSize.sm,
-													overflowWrap: 'anywhere',
-												}}
+												{...css({
+													'--color': colors.textMuted,
+													'--font-family': typography.fontFamilyMono,
+													'--font-size': typography.fontSize.sm,
+													'--overflow-wrap': 'anywhere',
+												})}
 											>
 												{sample.path ?? '/'}
 											</span>
-											<span css={[recordStampCss, { marginLeft: 'auto' }]}>
+											<span
+												{...css(recordStampCss, { '--margin-left': 'auto' })}
+											>
 												{formatTimestamp(sample.occurredAt)}
 											</span>
 										</span>
 										<span
-											css={{
-												display: 'flex',
-												flexWrap: 'wrap',
-												gap: spacing.md,
-												fontSize: typography.fontSize.sm,
-												color: colors.textMuted,
-												fontVariantNumeric: 'tabular-nums',
-											}}
+											{...css({
+												'--display': 'flex',
+												'--flex-wrap': 'wrap',
+												'--gap': spacing.md,
+												'--font-size': typography.fontSize.sm,
+												'--color': colors.textMuted,
+												'--font-variant-numeric': 'tabular-nums',
+											})}
 										>
 											<span>Wall {formatSampleMs(sample.wallMs)}</span>
 											<span>CPU {formatSampleMs(sample.cpuMs)}</span>
@@ -168,10 +168,10 @@ export function AccountActivityAppPerformance({
 												<span>Status {sample.status}</span>
 											) : null}
 											<span
-												css={{
-													fontFamily: typography.fontFamilyMono,
-													overflowWrap: 'anywhere',
-												}}
+												{...css({
+													'--font-family': typography.fontFamilyMono,
+													'--overflow-wrap': 'anywhere',
+												})}
 											>
 												Request {sample.requestId}
 											</span>

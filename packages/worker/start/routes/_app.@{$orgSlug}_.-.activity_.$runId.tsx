@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { loadActivityQuery } from '../activity-query.ts'
 import { activityInput } from '../activity-input.ts'
 import { createFileRoute } from '@tanstack/react-router'

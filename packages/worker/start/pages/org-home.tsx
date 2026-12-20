@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { orgRoleManagesMembers } from '#universal/org-roles.ts'
 import { Button } from '../components/button.tsx'
 import { useContext, type ReactNode } from 'react'
@@ -52,23 +52,23 @@ function renderOrgHomeMain(input: {
 			? [workspaceLandingItem(input.slug), ...manageItems]
 			: []
 	return (
-		<div css={mainCss} data-testid="org-home">
+		<div {...css(mainCss)} data-testid="org-home">
 			{input.showNavigation && homeItems.length > 0 ? (
 				<nav
 					aria-label={`${input.handle} sections`}
 					data-testid="org-home-nav"
-					css={navCss}
+					{...css(navCss)}
 				>
-					<p css={navEyebrowCss}>Organization</p>
-					<ul css={navListCss}>
+					<p {...css(navEyebrowCss)}>Organization</p>
+					<ul {...css(navListCss)}>
 						{homeItems.map((item) => (
 							<li key={item.href}>
 								<SiteLink
 									href={item.href}
 									data-testid={`org-home-nav-${item.label.toLowerCase()}`}
-									css={navLinkCss}
+									className={navLinkClass}
 								>
-									<span aria-hidden="true" css={navIconCss}>
+									<span aria-hidden="true" {...css(navIconCss)}>
 										{renderIcon(item.icon, { size: '1.1rem' })}
 									</span>
 									{item.label}
@@ -78,8 +78,8 @@ function renderOrgHomeMain(input: {
 					</ul>
 				</nav>
 			) : null}
-			<h2 css={headingCss}>Get started</h2>
-			<ul css={stepListCss}>
+			<h2 {...css(headingCss)}>Get started</h2>
+			<ul {...css(stepListCss)}>
 				{collaborator
 					? renderStep({
 							icon: 'key',
@@ -100,7 +100,7 @@ function renderOrgHomeMain(input: {
 								title: 'Invite members and share access',
 								body: `Add people to ${input.handle} and choose their role. You can also update the organization's profile.`,
 								action: (
-									<div css={stepActionsCss}>
+									<div className={stepActionsClass}>
 										<Button
 											href={orgMembersPath(input.slug)}
 											variant="secondary"
@@ -121,7 +121,7 @@ function renderOrgHomeMain(input: {
 								title: 'View members and the organization profile',
 								body: `See who is in ${input.handle} and open the organization's profile. Only an Owner can invite people or edit settings.`,
 								action: (
-									<div css={stepActionsCss}>
+									<div className={stepActionsClass}>
 										<Button
 											href={orgMembersPath(input.slug)}
 											variant="secondary"
@@ -163,7 +163,7 @@ function renderOrgHomeMain(input: {
 							title: 'Repositories, agents, credentials, and jobs',
 							body: `${input.handle} has its own repositories, connected agents, credentials, and jobs, separate from your personal account.`,
 							action: (
-								<div css={stepActionsCss}>
+								<div className={stepActionsClass}>
 									<Button
 										href={orgResourcePath(input.slug, 'repositories')}
 										variant="secondary"
@@ -202,123 +202,114 @@ function renderStep(input: {
 	action: ReactNode | null
 }) {
 	return (
-		<li css={stepCss}>
-			<span aria-hidden="true" css={stepIconCss}>
+		<li {...css(stepCss)}>
+			<span aria-hidden="true" {...css(stepIconCss)}>
 				{renderIcon(input.icon, { size: '1.25rem' })}
 			</span>
-			<div css={stepCopyCss}>
-				<h3 css={stepTitleCss}>{input.title}</h3>
-				<p css={stepBodyCss}>{input.body}</p>
+			<div {...css(stepCopyCss)}>
+				<h3 {...css(stepTitleCss)}>{input.title}</h3>
+				<p {...css(stepBodyCss)}>{input.body}</p>
 				{input.action ? <div>{input.action}</div> : null}
 			</div>
 		</li>
 	)
 }
-const mainCss = {
-	display: 'grid',
-	gap: spacing.lg,
-	minWidth: 0,
-}
+const mainCss = { '--display': 'grid', '--gap': spacing.lg, '--min-width': '0' }
 const navCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	padding: spacing.lg,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.surface,
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--padding': spacing.lg,
+	'--border-radius': radius.card,
+	'--border': `1.5px solid ${colors.border}`,
+	'--background-color': colors.surface,
 }
 const navEyebrowCss = {
-	margin: 0,
-	fontSize: '0.72rem',
-	fontWeight: 650,
-	letterSpacing: '0.08em',
-	textTransform: 'uppercase' as const,
-	color: colors.textMuted,
+	'--margin': 0,
+	'--font-size': '0.72rem',
+	'--font-weight': 650,
+	'--letter-spacing': '0.08em',
+	'--text-transform': 'uppercase',
+	'--color': colors.textMuted,
 }
 const navListCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.sm,
 }
-const navLinkCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	padding: `${spacing.sm} ${spacing.md}`,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.background,
-	color: colors.text,
-	textDecoration: 'none',
-	fontSize: '0.95rem',
-	fontWeight: 600,
-	'&:hover': {
-		borderColor: colors.primary,
-		color: colors.primaryText,
-	},
-}
-const navIconCss = {
-	display: 'inline-flex',
-	color: colors.primaryText,
-}
+const [navLinkClass] = css.compose({
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_xs)',
+	'--padding': 'var(--space_sm) var(--space_md)',
+	'--border-radius': 'var(--radius_md)',
+	'--border': '1px solid var(--color_border)',
+	'--background-color': 'var(--color_background)',
+	'--color': 'var(--color_text)',
+	'--text-decoration': 'none',
+	'--font-size': '0.95rem',
+	'--font-weight': 600,
+	'--hover_border-color': 'var(--color_primary)',
+	'--hover_color': 'var(--color_primary-text)',
+})()
+const navIconCss = { '--display': 'inline-flex', '--color': colors.primaryText }
 const headingCss = {
-	margin: 0,
-	fontFamily: typography.fontFamilyDisplay,
-	fontSize: '1.375rem',
-	fontWeight: 600,
-	letterSpacing: '-0.018em',
-	color: colors.text,
+	'--margin': 0,
+	'--font-family': typography.fontFamilyDisplay,
+	'--font-size': '1.375rem',
+	'--font-weight': 600,
+	'--letter-spacing': '-0.018em',
+	'--color': colors.text,
 }
 const stepListCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.md,
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.md,
 }
 const stepCss = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.md,
-	padding: spacing.lg,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.surface,
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': spacing.md,
+	'--padding': spacing.lg,
+	'--border-radius': radius.card,
+	'--border': `1.5px solid ${colors.border}`,
+	'--background-color': colors.surface,
 }
 const stepIconCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	flexShrink: 0,
-	width: '2.5rem',
-	height: '2.5rem',
-	borderRadius: radius.full,
-	backgroundColor: colors.primarySoftest,
-	color: colors.primaryText,
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--flex-shrink': 0,
+	'--width': '2.5rem',
+	'--height': '2.5rem',
+	'--border-radius': radius.full,
+	'--background-color': colors.primarySoftest,
+	'--color': colors.primaryText,
 }
 const stepCopyCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	minWidth: 0,
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--min-width': '0',
 }
-const stepActionsCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-}
+const [stepActionsClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_sm)',
+})()
 const stepTitleCss = {
-	margin: 0,
-	fontSize: '0.9375rem',
-	fontWeight: 600,
-	color: colors.text,
+	'--margin': 0,
+	'--font-size': '0.9375rem',
+	'--font-weight': 600,
+	'--color': colors.text,
 }
 const stepBodyCss = {
-	margin: 0,
-	color: colors.textMuted,
-	maxWidth: '60ch',
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--max-width': '60ch',
 }
 
 export function OrgHomePage({
@@ -343,12 +334,12 @@ export function OrgHomePage({
 		},
 	)
 	return (
-		<section css={profilePageCss} data-testid="org-page">
+		<section {...css(profilePageCss)} data-testid="org-page">
 			<div
-				css={[
+				{...css(
 					profileLayoutCss,
-					inWorkspace && { gridTemplateColumns: 'minmax(0, 1fr)' },
-				]}
+					inWorkspace && { '--grid-template-columns': 'minmax(0, 1fr)' },
+				)}
 			>
 				{renderOrgIdentity({
 					name: identity.name,

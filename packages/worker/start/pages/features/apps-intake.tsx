@@ -1,6 +1,5 @@
 import { Button } from '../../components/button.tsx'
 import { Input, Select, Textarea } from '../../components/input.tsx'
-/** @jsxImportSource @emotion/react */
 export type Brief = {
 	id: number
 	name: string

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import type { FormEvent } from 'react'
@@ -214,30 +214,30 @@ export function SecretEditor(props: SecretEditorProps) {
 			method="post"
 			{...passwordManagerIgnoreProps}
 			onSubmit={onSave}
-			css={[
+			{...css(
 				recordBodyCss,
 				onCancel && {
-					width: '100%',
-					maxWidth: '36rem',
-					gridTemplateColumns: 'minmax(0, 1fr)',
-					padding: 0,
-					gap: spacing.sm,
+					'--width': '100%',
+					'--max-width': '36rem',
+					'--grid-template-columns': 'minmax(0, 1fr)',
+					'--padding': 0,
+					'--gap': spacing.sm,
 				},
-			]}
+			)}
 		>
 			{!onCancel ? (
-				<div css={{ display: 'grid', gap: spacing.xs }}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 					<h2
-						css={{
-							margin: 0,
-							fontSize: typography.fontSize.lg,
-							fontWeight: typography.fontWeight.semibold,
-							color: colors.text,
-						}}
+						{...css({
+							'--margin': 0,
+							'--font-size': typography.fontSize.lg,
+							'--font-weight': typography.fontWeight.semibold,
+							'--color': colors.text,
+						})}
 					>
 						{isCreating ? 'New secret' : selectedSecret?.name}
 					</h2>
-					<p css={{ margin: 0, color: colors.textMuted }}>
+					<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 						{isCreating
 							? 'Create a new user or package secret.'
 							: disconnected
@@ -315,10 +315,12 @@ export function SecretEditor(props: SecretEditorProps) {
 
 			{onCancel ? (
 				<details
-					css={[accountDisclosureCss, { fontSize: typography.fontSize.sm }]}
+					{...css(accountDisclosureCss, {
+						'--font-size': typography.fontSize.sm,
+					})}
 				>
 					<summary>Storage and package access</summary>
-					<div css={{ display: 'grid', gap: spacing.md }}>
+					<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 						{storageAndAccess}
 					</div>
 				</details>
@@ -345,11 +347,11 @@ export function SecretEditor(props: SecretEditorProps) {
 			) : null}
 
 			<div
-				css={{
-					display: 'flex',
-					gap: spacing.sm,
-					flexWrap: 'wrap',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.sm,
+					'--flex-wrap': 'wrap',
+				})}
 			>
 				<Button
 					type="submit"
@@ -375,14 +377,22 @@ export function SecretEditor(props: SecretEditorProps) {
 			</div>
 			{onCancel && removalActions ? (
 				<details
-					css={[accountDisclosureCss, { fontSize: typography.fontSize.sm }]}
+					{...css(accountDisclosureCss, {
+						'--font-size': typography.fontSize.sm,
+					})}
 				>
 					<summary>Disconnect or delete</summary>
 					<p>
 						Disconnecting clears the saved value and keeps your settings.
 						Deleting permanently removes this credential and its settings.
 					</p>
-					<div css={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
+					<div
+						{...css({
+							'--display': 'flex',
+							'--flex-wrap': 'wrap',
+							'--gap': spacing.sm,
+						})}
+					>
 						{removalActions}
 					</div>
 				</details>

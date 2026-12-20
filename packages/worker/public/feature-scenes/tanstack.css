@@ -1,10 +1,6 @@
 /* /with/tanstack: the TanStack partner page, on the feature-page system
    (`feature-pages.css`) and the shared `.pw` stage look (`styles.css`).
 
-   FeaturePage also injects feature-pages.css through Emotion <Global>, after
-   this sheet, so rules that compete with it are scoped one level deeper
-   (`.feature-detail .tanstack …`).
-
    Layout rules for this page:
    - Alternate states (tabs, statuses, views) share one grid cell, so every
      widget is as tall as its tallest state and switching never moves the
@@ -22,9 +18,13 @@
 /* The shared Button reads --color-primary; keep it in this page's teal. */
 .feature-detail .tanstack {
 	--color-primary: var(--accent);
+	--color_primary: var(--color-primary);
 	--color-primary-hover: color-mix(in oklab, var(--accent) 86%, var(--text));
+	--color_primary-hover: var(--color-primary-hover);
 	--color-primary-active: color-mix(in oklab, var(--accent) 78%, var(--text));
+	--color_primary-active: var(--color-primary-active);
 	--color-on-primary: var(--on-accent);
+	--color_on-primary: var(--color-on-primary);
 	--ts-ok: light-dark(oklch(0.43 0.12 152), oklch(0.8 0.15 152));
 	--ts-bad: light-dark(oklch(0.52 0.18 25), oklch(0.78 0.13 25));
 	--ts-term-bg: light-dark(oklch(0.25 0.02 240), oklch(0.16 0.012 240));

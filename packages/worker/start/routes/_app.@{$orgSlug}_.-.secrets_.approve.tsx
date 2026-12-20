@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { secretsSearch } from '../filter-search.ts'
 import { secretsInput } from '../secrets-input.ts'
 import { createFileRoute } from '@tanstack/react-router'

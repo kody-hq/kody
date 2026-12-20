@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { useState, type FormEvent } from 'react'
@@ -29,7 +29,6 @@ import {
 import { routes } from '#universal/routes.ts'
 import {
 	colors,
-	mq,
 	radius,
 	spacing,
 	typography,
@@ -126,7 +125,7 @@ export function PackageCollaboratorInvites({
 			>
 				<form
 					data-testid="package-collaborators-invite"
-					css={formCss}
+					{...css(formCss)}
 					onSubmit={(event) => void submit(event)}
 				>
 					<Field
@@ -141,25 +140,27 @@ export function PackageCollaboratorInvites({
 							onChange={(event) => setInvitee(event.currentTarget.value)}
 						/>
 					</Field>
-					<fieldset css={fieldsetCss}>
-						<legend css={legendCss}>What they can do</legend>
+					<fieldset {...css(fieldsetCss)}>
+						<legend {...css(legendCss)}>What they can do</legend>
 						{packageCollaboratorPresets.map((option) => (
 							<label
 								key={option}
-								css={option === preset ? presetCardCheckedCss : presetCardCss}
+								{...css(
+									option === preset ? presetCardCheckedCss : presetCardCss,
+								)}
 							>
 								<Radio
 									name="package-invite-preset"
 									value={option}
 									checked={option === preset}
-									css={presetRadioCss}
+									{...css(presetRadioCss)}
 									onChange={() => setPreset(option)}
 								/>
-								<span css={{ display: 'grid', gap: spacing.xs }}>
-									<span css={{ fontWeight: 650 }}>
+								<span {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+									<span {...css({ '--font-weight': 650 })}>
 										{packageCollaboratorPresetLabel(option)}
 									</span>
-									<span css={rowDetailCss}>
+									<span {...css(rowDetailCss)}>
 										{packageCollaboratorInvitePresetExplanation(option)}
 									</span>
 								</span>
@@ -172,7 +173,7 @@ export function PackageCollaboratorInvites({
 						disabled={busy}
 						testId="package-collaborators-advanced-invite"
 					/>
-					<div css={accountActionsCss}>
+					<div {...css(accountActionsCss)}>
 						<Button
 							type="submit"
 							disabled={busy || !invitee.trim()}
@@ -186,12 +187,12 @@ export function PackageCollaboratorInvites({
 				{created ? (
 					<div
 						data-testid="package-collaborators-invite-ready"
-						css={handoffCss}
+						{...css(handoffCss)}
 					>
-						<p css={{ margin: 0, fontWeight: 650 }}>
+						<p {...css({ '--margin': 0, '--font-weight': 650 })}>
 							Invite ready for {created.inviteeLabel}
 						</p>
-						<p css={mutedCopyCss}>
+						<p {...css(mutedCopyCss)}>
 							Send this message to them. They paste it into their own agent
 							connected to Kody to accept{' '}
 							{created.preset
@@ -200,7 +201,7 @@ export function PackageCollaboratorInvites({
 							access. It is shown only once and expires{' '}
 							{formatTimestampDate(created.expiresAt)}.
 						</p>
-						<div css={accountActionsCss}>
+						<div {...css(accountActionsCss)}>
 							<CopyTextButton
 								value={created.prompt}
 								idleLabel="Copy invite message"
@@ -208,9 +209,12 @@ export function PackageCollaboratorInvites({
 								size="sm"
 							/>
 						</div>
-						<details css={accountDisclosureCss}>
+						<details {...css(accountDisclosureCss)}>
 							<summary>Details</summary>
-							<pre css={promptCss} data-testid="package-collaborators-prompt">
+							<pre
+								{...css(promptCss)}
+								data-testid="package-collaborators-prompt"
+							>
 								{created.prompt}
 							</pre>
 						</details>
@@ -219,23 +223,25 @@ export function PackageCollaboratorInvites({
 				<aside
 					data-testid="package-collaborators-team-callout"
 					aria-label="Team organizations"
-					css={calloutCss}
+					{...css(calloutCss)}
 				>
-					<span aria-hidden="true" css={iconWellCss}>
+					<span aria-hidden="true" {...css(iconWellCss)}>
 						{renderIcon('users', { size: '1.25rem' })}
 					</span>
-					<div css={calloutBodyCss}>
-						<p css={{ margin: 0, fontWeight: 650 }}>Working with a group?</p>
-						<p css={calloutCopyCss}>
+					<div {...css(calloutBodyCss)}>
+						<p {...css({ '--margin': 0, '--font-weight': 650 })}>
+							Working with a group?
+						</p>
+						<p {...calloutCopyProps}>
 							A team organization gives you members, teams, and seats, so you
 							share packages with everyone at once instead of one invite at a
 							time.
 						</p>
-						<div css={calloutActionsCss}>
+						<div {...calloutActionsProps}>
 							<Button
 								href={routes.accountOrganizationsNew.href()}
 								variant="secondary"
-								css={calloutButtonCss}
+								{...css(calloutButtonCss)}
 							>
 								{renderIcon('plus', { size: '1.05rem' })}Create a team
 								organization
@@ -252,21 +258,21 @@ export function PackageCollaboratorInvites({
 					title="Pending invites"
 					description="Invites that have not been accepted yet. Revoke one to stop it from working."
 				>
-					<ul css={listCss} data-testid="package-collaborator-invites">
+					<ul {...css(listCss)} data-testid="package-collaborator-invites">
 						{view.invites.map((invite) => (
 							<li
 								key={invite.id}
 								data-testid="package-collaborator-invite"
-								css={rowCss}
+								{...css(rowCss)}
 							>
-								<span aria-hidden="true" css={iconWellCss}>
+								<span aria-hidden="true" {...css(iconWellCss)}>
 									{renderIcon('mail', { size: '1.25rem' })}
 								</span>
-								<span css={rowTextCss}>
-									<span css={rowNameCss}>
+								<span {...css(rowTextCss)}>
+									<span {...css(rowNameCss)}>
 										{packageCollaboratorInviteeLabel(invite)}
 									</span>
-									<span css={rowDetailCss}>
+									<span {...css(rowDetailCss)}>
 										<DetailParts
 											parts={[
 												invite.preset
@@ -277,7 +283,7 @@ export function PackageCollaboratorInvites({
 										/>
 									</span>
 								</span>
-								<span css={rowActionsCss}>
+								<span {...css(rowActionsCss)}>
 									<Button
 										type="button"
 										disabled={busy}
@@ -298,104 +304,99 @@ export function PackageCollaboratorInvites({
 }
 
 const fieldsetCss = {
-	margin: 0,
-	padding: 0,
-	border: 'none',
-	display: 'grid',
-	gap: spacing.sm,
-	minWidth: 0,
+	'--margin': 0,
+	'--padding': 0,
+	'--border': 'none',
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--min-width': '0',
 }
 
 const legendCss = {
-	padding: 0,
-	marginBottom: spacing.xs,
-	fontWeight: 600,
+	'--padding': 0,
+	'--margin-bottom': spacing.xs,
+	'--font-weight': 600,
 }
 
 const presetCardCss = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.sm,
-	padding: `${spacing.md} ${spacing.md}`,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	cursor: 'pointer',
-	minWidth: 0,
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': spacing.sm,
+	'--padding': `${spacing.md} ${spacing.md}`,
+	'--border-radius': radius.card,
+	'--border': `1.5px solid ${colors.border}`,
+	'--background-color': colors.surface,
+	'--cursor': 'pointer',
+	'--min-width': '0',
 }
 
-const presetCardCheckedCss = {
-	...presetCardCss,
-	borderColor: colors.primary,
-}
+const presetCardCheckedCss = css(presetCardCss, {
+	'--border-color': colors.primary,
+}).style
 
 const presetRadioCss = {
-	marginTop: spacing.xs,
-	flexShrink: 0,
-	accentColor: colors.primary,
+	'--margin-top': spacing.xs,
+	'--flex-shrink': 0,
+	'--accent-color': colors.primary,
 }
 
 const handoffCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	padding: spacing.md,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.background,
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--padding': spacing.md,
+	'--border-radius': radius.card,
+	'--border': `1.5px solid ${colors.border}`,
+	'--background-color': colors.background,
 }
 
 const promptCss = {
-	margin: 0,
-	padding: spacing.md,
-	borderRadius: radius.card,
-	backgroundColor: colors.surface,
-	color: colors.text,
-	fontSize: typography.fontSize.sm,
-	whiteSpace: 'pre-wrap' as const,
-	overflowWrap: 'anywhere' as const,
+	'--margin': 0,
+	'--padding': spacing.md,
+	'--border-radius': radius.card,
+	'--background-color': colors.surface,
+	'--color': colors.text,
+	'--font-size': typography.fontSize.sm,
+	'--white-space': 'pre-wrap',
+	'--overflow-wrap': 'anywhere',
 }
 
 const calloutCss = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	gap: spacing.md,
-	padding: spacing.md,
-	borderRadius: radius.card,
-	border: `1.5px dashed ${colors.border}`,
-	boxSizing: 'border-box' as const,
-	minWidth: 0,
-	maxWidth: '100%',
-	[mq.mobile]: {
-		flexDirection: 'column' as const,
-		alignItems: 'stretch',
-		gap: spacing.sm,
-	},
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--gap': spacing.md,
+	'--padding': spacing.md,
+	'--border-radius': radius.card,
+	'--border': `1.5px dashed ${colors.border}`,
+	'--box-sizing': 'border-box',
+	'--min-width': '0',
+	'--max-width': '100%',
+	'--mobile_flex-direction': 'column',
+	'--mobile_align-items': 'stretch',
+	'--mobile_gap': spacing.sm,
 }
 
 const calloutBodyCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	minWidth: 0,
-	flex: '1 1 auto',
-	maxWidth: '100%',
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--min-width': '0',
+	'--flex': '1 1 auto',
+	'--max-width': '100%',
 }
 
-const calloutCopyCss = {
-	...mutedCopyCss,
-	overflowWrap: 'anywhere' as const,
-	maxWidth: '100%',
-}
+const calloutCopyProps = css(mutedCopyCss, {
+	'--overflow-wrap': 'anywhere',
+	'--max-width': '100%',
+})
 
-const calloutActionsCss = {
-	...accountActionsCss,
-	minWidth: 0,
-	maxWidth: '100%',
-}
+const calloutActionsProps = css(accountActionsCss, {
+	'--min-width': '0',
+	'--max-width': '100%',
+})
 
 const calloutButtonCss = {
-	maxWidth: '100%',
-	boxSizing: 'border-box' as const,
-	whiteSpace: 'normal' as const,
-	height: 'auto',
-	textAlign: 'center' as const,
+	'--max-width': '100%',
+	'--box-sizing': 'border-box',
+	'--white-space': 'normal',
+	'--height': 'auto',
+	'--text-align': 'center',
 }

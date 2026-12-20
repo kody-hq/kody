@@ -1,20 +1,12 @@
-/** @jsxImportSource @emotion/react */
-/** @jsxRuntime automatic */
-import type { CSSObject } from '@emotion/react'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { colors, radius, typography } from '#universal/styles/tokens.ts'
 
-/**
- * Single pixel size, or a pair that this component owns in its own `css()`
- * layer. Caller descendant rules cannot shrink the face , every `css()` class
- * gets `@layer rmx.<class>`, and this component registers after its caller.
- */
+/** One size, or a pair that switches at the site header's 821px breakpoint. */
 export type UserAvatarSize =
 	| number
 	| {
 			narrow: number
 			wide: number
-			/** Default 821 matches the site-header hamburger / profile stack. */
-			wideMinWidth?: number
 	  }
 
 export type UserAvatarProps = {
@@ -22,14 +14,7 @@ export type UserAvatarProps = {
 	avatarUrl: string | null
 	size: UserAvatarSize
 	testId?: string
-	/**
-	 * `well` is the redesign's avatar well , page surface behind a hairline
-	 * ring, initials in the display face and the accent colour. It has to be a
-	 * variant rather than something a caller layers on from a wrapper: every
-	 * `css()` class gets its own `@layer rmx.<class>`, and this component's
-	 * class is registered after its caller's, so a caller's descendant rule
-	 * silently loses to whatever is declared here.
-	 */
+	/** The well adds a surface, hairline ring and display-face initials. */
 	variant?: 'plain' | 'well'
 }
 
@@ -40,7 +25,7 @@ function intrinsicUserAvatarSize(size: UserAvatarSize) {
 function avatarFaceSizeCss(input: {
 	size: UserAvatarSize
 	well: boolean
-}): CSSObject {
+}): TokenamiProperties {
 	const fontFactor = input.well ? 0.36 : 0.4
 	const minFont = input.well ? 11 : 12
 	const fontPx = (px: number) =>
@@ -48,22 +33,19 @@ function avatarFaceSizeCss(input: {
 
 	if (typeof input.size === 'number') {
 		return {
-			width: `${input.size}px`,
-			height: `${input.size}px`,
-			fontSize: fontPx(input.size),
+			'--width': `${input.size}px`,
+			'--height': `${input.size}px`,
+			'--font-size': fontPx(input.size),
 		}
 	}
 
-	const minWidth = input.size.wideMinWidth ?? 821
 	return {
-		width: `${input.size.narrow}px`,
-		height: `${input.size.narrow}px`,
-		fontSize: fontPx(input.size.narrow),
-		[`@media (min-width: ${minWidth}px)`]: {
-			width: `${input.size.wide}px`,
-			height: `${input.size.wide}px`,
-			fontSize: fontPx(input.size.wide),
-		},
+		'--width': `${input.size.narrow}px`,
+		'--height': `${input.size.narrow}px`,
+		'--font-size': fontPx(input.size.narrow),
+		'--min-821_width': `${input.size.wide}px`,
+		'--min-821_height': `${input.size.wide}px`,
+		'--min-821_font-size': fontPx(input.size.wide),
 	}
 }
 
@@ -75,13 +57,15 @@ export function UserAvatar(props: UserAvatarProps) {
 	const initial = displayName.trim().charAt(0).toUpperCase() || '?'
 	const well = variant === 'well'
 	const intrinsic = intrinsicUserAvatarSize(size)
-	const sizeStyle = {
-		...avatarFaceSizeCss({ size, well }),
-		borderRadius: radius.full,
-		flexShrink: '0',
-		boxSizing: 'border-box' as const,
-		...(well ? { border: `1px solid ${colors.border}` } : {}),
-	}
+	const sizeStyle = css(
+		avatarFaceSizeCss({ size, well }),
+		{
+			'--border-radius': radius.full,
+			'--flex-shrink': '0',
+			'--box-sizing': 'border-box',
+		},
+		well && { '--border': `1px solid ${colors.border}` },
+	).style
 	const fill = well ? colors.surface : colors.primarySoftest
 
 	return avatarUrl ? (
@@ -91,29 +75,27 @@ export function UserAvatar(props: UserAvatarProps) {
 			width={intrinsic}
 			height={intrinsic}
 			data-testid={testId}
-			css={{
-				...sizeStyle,
-				objectFit: 'cover',
-				display: 'block',
-				backgroundColor: fill,
-			}}
+			{...css(sizeStyle, {
+				'--object-fit': 'cover',
+				'--display': 'block',
+				'--background-color': fill,
+			})}
 		/>
 	) : (
 		<span
 			aria-hidden="true"
 			data-testid={testId}
-			css={{
-				...sizeStyle,
-				display: 'inline-flex',
-				alignItems: 'center',
-				justifyContent: 'center',
-				backgroundColor: fill,
-				color: well ? colors.primaryText : colors.textMuted,
-				fontFamily: well ? typography.fontFamilyDisplay : undefined,
-				fontWeight: well ? 700 : typography.fontWeight.semibold,
-				lineHeight: 1,
-				userSelect: 'none',
-			}}
+			{...css(sizeStyle, {
+				'--display': 'inline-flex',
+				'--align-items': 'center',
+				'--justify-content': 'center',
+				'--background-color': fill,
+				'--color': well ? colors.primaryText : colors.textMuted,
+				'--font-family': well ? typography.fontFamilyDisplay : undefined,
+				'--font-weight': well ? 700 : typography.fontWeight.semibold,
+				'--line-height': 1,
+				'--user-select': 'none',
+			})}
 		>
 			{initial}
 		</span>

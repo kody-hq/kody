@@ -1,16 +1,11 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import type { ReactNode } from 'react'
-import { css } from '@emotion/react'
+
 import { SiteLink } from '../components/site-link.tsx'
 import { shortCommunityCommit } from '#universal/community-display.ts'
 import { routes } from '#universal/routes.ts'
-import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import type { AccountPackageDetail } from '#universal/loader-data.ts'
 import { AccountManagementPanel } from './account-management-components.tsx'
 
@@ -137,9 +132,9 @@ export function PackagePublishingPanel(input: {
 				</span>
 			}
 		>
-			<div css={css({ display: 'grid', gap: spacing.xs })}>
+			<div {...css({ '--display': 'grid', '--gap': spacing.xs })}>
 				<p
-					css={css({ margin: 0, color: colors.text })}
+					{...css({ '--margin': 0, '--color': colors.text })}
 					data-testid="package-publishing-live"
 				>
 					{packageDetail.heldForApproval ? (
@@ -181,7 +176,7 @@ export function PackagePublishingPanel(input: {
 				</p>
 				{newer ? (
 					<p
-						css={css({ margin: 0, color: colors.textMuted })}
+						{...css({ '--margin': 0, '--color': colors.textMuted })}
 						data-testid="package-publishing-newer"
 					>
 						{newer}
@@ -189,7 +184,7 @@ export function PackagePublishingPanel(input: {
 				) : null}
 				{emptyState ? (
 					<p
-						css={css({ margin: 0, color: colors.textMuted })}
+						{...css({ '--margin': 0, '--color': colors.textMuted })}
 						data-testid="package-publishing-empty"
 					>
 						{packageDetail.lockedAt
@@ -199,7 +194,7 @@ export function PackagePublishingPanel(input: {
 				) : null}
 				{packageDetail.listingNeedsRepublish ? (
 					<p
-						css={css({ margin: 0, color: colors.textMuted })}
+						{...css({ '--margin': 0, '--color': colors.textMuted })}
 						data-testid="package-publishing-listing-syncing"
 					>
 						The community listing is catching up to this published version.
@@ -207,11 +202,11 @@ export function PackagePublishingPanel(input: {
 				) : null}
 			</div>
 			<div
-				css={css({
-					display: 'flex',
-					flexWrap: 'wrap',
-					gap: spacing.xs,
-					alignItems: 'center',
+				{...css({
+					'--display': 'flex',
+					'--flex-wrap': 'wrap',
+					'--gap': spacing.xs,
+					'--align-items': 'center',
 				})}
 			>
 				{needsAction ? (
@@ -226,11 +221,11 @@ export function PackagePublishingPanel(input: {
 					<SiteLink
 						href={publishHref}
 						data-testid="account-approve-publish"
-						css={css({
-							color: colors.textMuted,
-							fontSize: typography.fontSize.sm,
-							textDecoration: 'underline',
-							textUnderlineOffset: '0.15em',
+						{...css({
+							'--color': colors.textMuted,
+							'--font-size': typography.fontSize.sm,
+							'--text-decoration': 'underline',
+							'--text-underline-offset': '0.15em',
 						})}
 					>
 						{primaryPublishLabel(packageDetail)}
@@ -238,9 +233,12 @@ export function PackagePublishingPanel(input: {
 				)}
 			</div>
 			{pickerCommits.length > 0 ? (
-				<details data-testid="package-release-commit-picker" css={pickerCss}>
+				<details
+					data-testid="package-release-commit-picker"
+					{...css(pickerCss)}
+				>
 					<summary>Choose a commit to approve</summary>
-					<ol css={pickerListCss}>
+					<ol {...css(pickerListCss)}>
 						{pickerCommits.map((commit, index) => (
 							<li key={commit.commit}>
 								<SiteLink
@@ -251,23 +249,25 @@ export function PackagePublishingPanel(input: {
 									}
 									data-testid="package-release-commit-option"
 									data-commit={commit.commit}
-									css={pickerLinkCss}
+									className={pickerLinkClass}
 								>
 									<code>{shortCommunityCommit(commit.commit)}</code>
-									<span css={pickerSubjectCss}>
+									<span className={pickerSubjectClass}>
 										{commit.subject || '(no message)'}
 									</span>
-									{index === 0 ? <span css={pickerTagCss}>HEAD</span> : null}
+									{index === 0 ? (
+										<span className={pickerTagClass}>HEAD</span>
+									) : null}
 								</SiteLink>
 							</li>
 						))}
 					</ol>
 					{packageDetail.unpublishedCommits?.truncated ? (
 						<p
-							css={css({
-								margin: 0,
-								color: colors.textMuted,
-								fontSize: typography.fontSize.sm,
+							{...css({
+								'--margin': 0,
+								'--color': colors.textMuted,
+								'--font-size': typography.fontSize.sm,
 							})}
 						>
 							Showing the newest {pickerCommits.length}.
@@ -276,10 +276,10 @@ export function PackagePublishingPanel(input: {
 				</details>
 			) : null}
 			<p
-				css={css({
-					margin: 0,
-					color: colors.textMuted,
-					fontSize: typography.fontSize.sm,
+				{...css({
+					'--margin': 0,
+					'--color': colors.textMuted,
+					'--font-size': typography.fontSize.sm,
 				})}
 				data-testid="package-public-release-lock"
 			>
@@ -291,56 +291,55 @@ export function PackagePublishingPanel(input: {
 	)
 }
 
-const pickerCss = css({
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-	'& > summary': {
-		cursor: 'pointer',
-		color: colors.primaryText,
-		fontSize: typography.fontSize.sm,
-		fontWeight: typography.fontWeight.semibold,
-	},
-})
+const pickerCss = {
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--min-width': '0',
+	'--{&>summary}_cursor': 'pointer',
+	'--{&>summary}_color': colors.primaryText,
+	'--{&>summary}_font-size': typography.fontSize.sm,
+	'--{&>summary}_font-weight': typography.fontWeight.semibold,
+} as const
 
-const pickerListCss = css({
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-	maxHeight: '16rem',
-	overflowY: 'auto',
-	'& > li': { minWidth: 0 },
-})
+const pickerListCss = {
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--min-width': '0',
+	'--max-height': '16rem',
+	'--overflow-y': 'auto',
+	'--{&>li}_min-width': '0',
+} as const
 
-const pickerLinkCss = css({
-	display: 'flex',
-	alignItems: 'baseline',
-	gap: spacing.sm,
-	minWidth: 0,
-	padding: `${spacing.xs} ${spacing.sm}`,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	color: colors.text,
-	textDecoration: 'none',
-	'&:hover': { borderColor: colors.primaryText },
-	'& code': { color: colors.primaryText, flexShrink: 0 },
-})
+const [pickerLinkClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'baseline',
+	'--gap': 'var(--space_sm)',
+	'--min-width': '0',
+	'--padding': 'var(--space_xs) var(--space_sm)',
+	'--border-radius': 'var(--radius_md)',
+	'--border': '1px solid var(--color_border)',
+	'--background-color': 'var(--color_surface)',
+	'--color': 'var(--color_text)',
+	'--text-decoration': 'none',
+	'--hover_border-color': 'var(--color_primary-text)',
+	'--{&_code}_color': 'var(--color_primary-text)',
+	'--{&_code}_flex-shrink': 0,
+})()
 
-const pickerSubjectCss = css({
-	minWidth: 0,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap',
-	flex: 1,
-})
+const [pickerSubjectClass] = css.compose({
+	'--min-width': '0',
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
+	'--white-space': 'nowrap',
+	'--flex': 1,
+})()
 
-const pickerTagCss = css({
-	flexShrink: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.xs,
-	fontWeight: typography.fontWeight.semibold,
-})
+const [pickerTagClass] = css.compose({
+	'--flex-shrink': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_xs)',
+	'--font-weight': 'var(--weight_semibold)',
+})()

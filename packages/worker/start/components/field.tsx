@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import {
 	createContext,
 	use,
@@ -19,7 +19,11 @@ type FieldControlContext = {
 }
 
 // In a grid row with a taller sibling, keep the control at its own height.
-const fieldStackCss = { ...fieldCss, alignContent: 'start' } as const
+const fieldStack = css.compose({
+	includes: [css(fieldCss)],
+	'--align-content': 'start',
+})
+const [, fieldStackCss] = fieldStack()
 
 const FieldContext = createContext<FieldControlContext | null>(null)
 
@@ -47,25 +51,26 @@ export function Field({
 	// Redact's useId counts in render order, which streamed boundaries can
 	// reorder between server and client, so ids exist only where ARIA needs them.
 	const id = useId()
+	const [className, style] = fieldStack(props)
 	const descriptionId = description ? `${id}-description` : undefined
 	const errorId = error ? `${id}-error` : undefined
 	const describedBy =
 		[descriptionId, errorId].filter(Boolean).join(' ') || undefined
 	return (
-		<div css={fieldStackCss} {...props}>
-			<label css={fieldStackCss}>
-				<span css={fieldLabelCss}>{label}</span>
+		<div {...props} className={className} style={style}>
+			<label {...css(fieldStackCss)}>
+				<span {...css(fieldLabelCss)}>{label}</span>
 				<FieldContext value={{ describedBy, invalid: Boolean(error) }}>
 					{children}
 				</FieldContext>
 			</label>
 			{description ? (
-				<p id={descriptionId} css={fieldDescriptionCss}>
+				<p id={descriptionId} {...css(fieldDescriptionCss)}>
 					{description}
 				</p>
 			) : null}
 			{error ? (
-				<p id={errorId} css={fieldErrorCss}>
+				<p id={errorId} {...css(fieldErrorCss)}>
 					{error}
 				</p>
 			) : null}

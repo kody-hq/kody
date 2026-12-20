@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { nativeDisclosureCss } from '#universal/styles/style-primitives.ts'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
@@ -172,14 +172,14 @@ export function OrgFollowsPage({
 			<AccountManagementPanel title="Following" ariaLabel="Follows">
 				<FollowUnhandledNotice events={unhandledEvents} where="below" />
 				{data.follows.length === 0 ? (
-					<p css={mutedCopyCss} data-testid="org-follows-empty">
+					<p {...css(mutedCopyCss)} data-testid="org-follows-empty">
 						Not following anything yet. Open a package or repository and choose
 						Follow. Browse{' '}
 						<SiteLink href={routes.community.href()}>Community</SiteLink> to
 						find one.
 					</p>
 				) : (
-					<ul css={listCss} data-testid="org-follows">
+					<ul {...css(listCss)} data-testid="org-follows">
 						{data.follows.map((follow) => (
 							<FollowRow
 								key={follow.id}
@@ -191,7 +191,7 @@ export function OrgFollowsPage({
 						))}
 					</ul>
 				)}
-				<p css={noteCss}>
+				<p {...noteProps}>
 					{followDeliveryNote} {followPausedRetentionNote}
 				</p>
 			</AccountManagementPanel>
@@ -239,22 +239,22 @@ function FollowRow({
 			key={follow.id}
 			data-testid="org-follow"
 			data-follow-status={follow.status}
-			css={rowItemCss}
+			{...css(rowItemCss)}
 		>
-			<div css={rowCss}>
-				<span aria-hidden="true" css={iconCss}>
+			<div {...css(rowCss)}>
+				<span aria-hidden="true" {...css(iconCss)}>
 					{renderIcon(follow.status === 'paused' ? 'pause' : 'eye', {
 						size: '1.25rem',
 					})}
 				</span>
-				<span css={rowTextCss}>
-					<span css={rowNameLineCss}>
+				<span {...css(rowTextCss)}>
+					<span {...css(rowNameLineCss)}>
 						{follow.href ? (
-							<SiteLink href={follow.href} css={rowNameCss}>
+							<SiteLink href={follow.href} className={rowNameClass}>
 								{follow.name}
 							</SiteLink>
 						) : (
-							<span css={rowNameCss}>{follow.name}</span>
+							<span className={rowNameClass}>{follow.name}</span>
 						)}
 						<Badge
 							data-testid="org-follow-status"
@@ -263,12 +263,12 @@ function FollowRow({
 							{follow.status === 'paused' ? 'Paused' : 'Active'}
 						</Badge>
 					</span>
-					<span css={rowDetailCss}>
+					<span {...css(rowDetailCss)}>
 						{follow.kind === 'repo' ? 'Repository' : 'Package'} ·{' '}
 						{describeFollowEvents(follow.events)}
 					</span>
 					{paused ? (
-						<span data-testid="org-follow-paused" css={rowWarningCss}>
+						<span data-testid="org-follow-paused" className={rowWarningClass}>
 							{paused}
 							{follow.deleteAt ? (
 								<>
@@ -282,12 +282,12 @@ function FollowRow({
 						</span>
 					) : null}
 					{skipped ? (
-						<span data-testid="org-follow-skipped" css={rowWarningCss}>
+						<span data-testid="org-follow-skipped" className={rowWarningClass}>
 							{skipped}
 						</span>
 					) : null}
 				</span>
-				<span css={rowActionsCss}>
+				<span {...css(rowActionsCss)}>
 					{follow.status === 'paused' ? (
 						<Button
 							type="button"
@@ -321,11 +321,10 @@ function FollowRow({
 				</span>
 			</div>
 			<details
-				css={{
-					...nativeDisclosureCss,
-					paddingInline: spacing.md,
-					paddingBottom: spacing.xs,
-				}}
+				{...css(nativeDisclosureCss, {
+					'--padding-inline': spacing.md,
+					'--padding-bottom': spacing.xs,
+				})}
 			>
 				<summary>Details</summary>
 				<div>
@@ -374,89 +373,86 @@ function FollowRow({
 }
 
 const mutedCopyCss = {
-	margin: 0,
-	color: colors.textMuted,
-	lineHeight: 1.5,
+	'--margin': 0,
+	'--color': colors.textMuted,
+	'--line-height': 1.5,
 }
 
-const noteCss = {
-	...mutedCopyCss,
-	fontSize: typography.fontSize.sm,
-}
+const noteProps = css(mutedCopyCss, { '--font-size': typography.fontSize.sm })
 
 const listCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.sm,
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.sm,
 }
 
 const rowItemCss = {
-	minWidth: 0,
-	display: 'grid',
-	gap: spacing.xs,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.surface,
+	'--min-width': '0',
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--border-radius': radius.card,
+	'--border': `1.5px solid ${colors.border}`,
+	'--background-color': colors.surface,
 }
 
 const rowCss = {
-	display: 'flex',
-	alignItems: 'center',
-	flexWrap: 'wrap' as const,
-	gap: spacing.md,
-	minWidth: 0,
-	padding: `${spacing.md} ${spacing.md} 0`,
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--flex-wrap': 'wrap',
+	'--gap': spacing.md,
+	'--min-width': '0',
+	'--padding': `${spacing.md} ${spacing.md} 0`,
 }
 
 const rowTextCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-	flex: '1 1 16rem',
+	'--display': 'grid',
+	'--gap': spacing.xs,
+	'--min-width': '0',
+	'--flex': '1 1 16rem',
 }
 
 const rowNameLineCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	minWidth: 0,
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--min-width': '0',
 }
 
-const rowNameCss = {
-	fontWeight: 650,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap' as const,
-	color: colors.text,
-}
+const [rowNameClass] = css.compose({
+	'--font-weight': 650,
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
+	'--white-space': 'nowrap',
+	'--color': 'var(--color_text)',
+})()
 
 const rowDetailCss = {
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
+	'--font-size': typography.fontSize.sm,
+	'--color': colors.textMuted,
 }
 
-const rowWarningCss = {
-	fontSize: typography.fontSize.sm,
-	color: colors.text,
-	lineHeight: 1.45,
-}
+const [rowWarningClass] = css.compose({
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text)',
+	'--line-height': 1.45,
+})()
 
 const rowActionsCss = {
-	display: 'flex',
-	gap: spacing.sm,
-	flexWrap: 'wrap' as const,
+	'--display': 'flex',
+	'--gap': spacing.sm,
+	'--flex-wrap': 'wrap',
 }
 
 const iconCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '2.75rem',
-	height: '2.75rem',
-	borderRadius: radius.full,
-	color: colors.textMuted,
-	backgroundColor: colors.background,
-	flexShrink: 0,
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--width': '2.75rem',
+	'--height': '2.75rem',
+	'--border-radius': radius.full,
+	'--color': colors.textMuted,
+	'--background-color': colors.background,
+	'--flex-shrink': 0,
 }

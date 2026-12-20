@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useDesktopMachine } from './desktop-execution.tsx'
 import { Menu, MenuItem, MenuTrigger, type MenuActions } from './menu.tsx'
 import {
@@ -49,7 +49,6 @@ import {
 	transitions,
 	spacing,
 } from '#universal/styles/tokens.ts'
-import { hoverMq } from '#universal/styles/style-primitives.ts'
 function LogoutRow({ menu = false }: { menu?: boolean }) {
 	const preview = useContext(AccountPickerPreview)
 	const queryClient = useQueryClient()
@@ -70,11 +69,11 @@ function LogoutRow({ menu = false }: { menu?: boolean }) {
 			type="submit"
 			disabled={mutation.isPending}
 			data-testid="org-switcher-logout"
-			css={switcherButtonRowCss}
+			{...css(switcherButtonRowCss)}
 		>
-			<span css={switcherLeadingCss}>{renderIconWell('lock')}</span>
-			<span css={switcherRowTextCss}>
-				<span css={switcherRowLabelCss}>Log out</span>
+			<span {...css(switcherLeadingCss)}>{renderIconWell('lock')}</span>
+			<span {...css(switcherRowTextCss)}>
+				<span {...css(switcherRowLabelCss)}>Log out</span>
 			</span>
 		</button>
 	)
@@ -85,7 +84,7 @@ function LogoutRow({ menu = false }: { menu?: boolean }) {
 				event.preventDefault()
 				if (!preview) mutation.mutate()
 			}}
-			css={{ margin: 0, display: 'grid' }}
+			{...css({ '--margin': 0, '--display': 'grid' })}
 		>
 			{menu ? (
 				<MenuItem
@@ -275,9 +274,9 @@ function renderManageGroup(input: {
 			role="group"
 			aria-label="Organizations"
 			data-testid="account-menu-manage-group"
-			css={input.divided ? switcherActionsCss : switcherAccountListCss}
+			{...css(input.divided ? switcherActionsCss : switcherAccountListCss)}
 		>
-			<p css={switcherEyebrowCss}>Organizations</p>
+			<p {...css(switcherEyebrowCss)}>Organizations</p>
 			{input.links.map((link) =>
 				renderSwitcherRow(
 					{
@@ -309,15 +308,15 @@ function useAccountPicker(menu = false) {
 	return {
 		open: enabled && open,
 		trigger: enabled ? (
-			<div css={switcherActionsCss}>
+			<div {...css(switcherActionsCss)}>
 				<PickerButton
 					menu={menu}
 					buttonRef={trigger}
 					onClick={() => setOpen(true)}
 					testId="switch-account"
 				>
-					<span css={switcherLeadingCss}>{renderIconWell('users')}</span>
-					<span css={switcherRowLabelCss}>Switch account</span>
+					<span {...css(switcherLeadingCss)}>{renderIconWell('users')}</span>
+					<span {...css(switcherRowLabelCss)}>Switch account</span>
 					{renderIcon('chevron-right', { size: '1rem' })}
 				</PickerButton>
 			</div>
@@ -349,9 +348,9 @@ function renderAccountGroup(input: {
 			role="group"
 			aria-label="Your account"
 			data-testid="org-switcher-account-group"
-			css={input.divided ? switcherActionsCss : switcherAccountListCss}
+			{...css(input.divided ? switcherActionsCss : switcherAccountListCss)}
 		>
-			{input.heading ? <p css={switcherEyebrowCss}>Your account</p> : null}
+			{input.heading ? <p {...css(switcherEyebrowCss)}>Your account</p> : null}
 			{accountRows(input).map((row) => renderSwitcherRow(row, input.menu))}
 			<LogoutRow key="logout" menu={input.menu} />
 		</div>
@@ -384,20 +383,21 @@ export function AccountMenu(props: {
 	})
 	const name = props.displayName.trim() || props.username
 	return (
-		<div ref={closeOnNavigation} css={orgSwitcherCss}>
+		<div ref={closeOnNavigation} {...css(orgSwitcherCss)}>
 			<Menu actionsRef={menuActions}>
 				<MenuTrigger
 					id={`account-menu-${props.placement ?? 'header'}`}
 					aria-label={`${name}: your account`}
 					data-testid="account-menu"
-					css={[
+					{...css(
 						accountMenuButtonCss,
 						props.placement === 'sidebar' && {
-							width: '38px',
-							height: '38px',
-							'@media (pointer: coarse)': { width: '44px', height: '44px' },
+							'--width': '38px',
+							'--height': '38px',
+							'--coarse_width': '44px',
+							'--coarse_height': '44px',
 						},
-					]}
+					)}
 				>
 					<UserAvatar
 						displayName={name}
@@ -416,10 +416,12 @@ export function AccountMenu(props: {
 						switcher.picker
 					) : (
 						<>
-							<div css={accountMenuIdentityCss}>
-								<span css={switcherRowLabelCss}>{name}</span>
+							<div className={accountMenuIdentityClass}>
+								<span {...css(switcherRowLabelCss)}>{name}</span>
 								{props.username ? (
-									<span css={switcherRowDetailCss}>{`@${props.username}`}</span>
+									<span
+										{...css(switcherRowDetailCss)}
+									>{`@${props.username}`}</span>
 								) : null}
 							</div>
 							{desktop
@@ -460,50 +462,45 @@ export function AccountMenu(props: {
 	)
 }
 
-const orgSwitcherCss = {
-	position: 'relative' as const,
-}
+const orgSwitcherCss = { '--position': 'relative' }
 
-const switcherButtonRowCss = {
-	...switcherRowCss,
-	width: '100%',
-	border: 'none',
-	background: 'transparent',
-	font: 'inherit',
-	textAlign: 'start' as const,
-	cursor: 'pointer',
-}
+const switcherButtonRowCss = css(switcherRowCss, {
+	'--width': '100%',
+	'--border': 'none',
+	'--background': 'transparent',
+	'--text-align': 'start',
+	'--cursor': 'pointer',
+}).style
 
 const accountMenuButtonCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '44px',
-	height: '44px',
-	padding: 0,
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--width': '44px',
+	'--height': '44px',
+	'--padding': 0,
+
 	// Avatar trigger: the circle frames a round avatar.
 	// oxlint-disable-next-line kody-custom/no-raw-button-style
-	borderRadius: radius.full,
-	border: `1.5px solid ${colors.border}`,
-	background: 'transparent',
-	cursor: 'pointer',
-	transition: `border-color ${transitions.fast}`,
-	'&[data-popup-open]': { borderColor: colors.textMuted },
-	[hoverMq]: {
-		'&:hover': { borderColor: colors.textMuted },
-	},
+	'--border-radius': radius.full,
+	'--border': `1.5px solid ${colors.border}`,
+	'--background': 'transparent',
+	'--cursor': 'pointer',
+	'--transition': `border-color ${transitions.fast}`,
+	'--{&[data-popup-open]}_border-color': colors.textMuted,
+	'--fine-pointer_hover_border-color': colors.textMuted,
 }
 
-const accountMenuIdentityCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	padding: `${spacing.sm} ${spacing.sm} ${spacing.sm}`,
-	borderBottom: `1px solid ${colors.border}`,
-	minWidth: 0,
-}
+const [accountMenuIdentityClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--padding': 'var(--space_sm) var(--space_sm) var(--space_sm)',
+	'--border-bottom': '1px solid var(--color_border)',
+	'--min-width': '0',
+})()
 
 const switcherAccountListCss = {
-	display: 'grid',
-	gap: '0.1rem',
-	paddingTop: spacing.xs,
+	'--display': 'grid',
+	'--gap': '0.1rem',
+	'--padding-top': spacing.xs,
 }

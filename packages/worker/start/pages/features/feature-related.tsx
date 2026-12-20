@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { SiteLink } from '../../components/site-link.tsx'
 export type FeatureRelatedLink = {
 	href: string

@@ -1,5 +1,4 @@
-/** @jsxImportSource @emotion/react */
-import { jsx as emotionJsx, type CSSObject } from '@emotion/react'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { createElement, Fragment, type ReactNode } from 'react'
 import { publicAsset } from '../public-assets.ts'
 import { isBlogImagePath } from '#universal/blog-images.ts'
@@ -728,36 +727,32 @@ function parseSanitizedHtmlTree(
 	return root
 }
 
-const alignCss: Record<MarkdownAlign, CSSObject> = {
-	left: {
-		'&&': { textAlign: 'left' },
-	},
-	center: {
-		'&&': { textAlign: 'center', marginInline: 'auto' },
-		'&& p, && img, && table': { marginInline: 'auto' },
-	},
-	right: {
-		'&&': { textAlign: 'right', marginLeft: 'auto', marginRight: 0 },
-		'&& p, && img': { marginLeft: 'auto', marginRight: 0 },
-	},
-	justify: {
-		'&&': { textAlign: 'justify' },
-	},
-}
+// Only allowlisted alignments can select a class. Keep sanitized HTML free
+// of inline styles and give the alignment precedence over the prose defaults.
+const [, alignLeft] = css.compose({ '--{&&}_text-align': 'left' })()
+const [, alignCenter] = css.compose({
+	'--{&&}_text-align': 'center',
+	'--{&&}_margin-inline': 'auto',
+	'--{&&_p,&&_img,&&_table}_margin-inline': 'auto',
+})()
+const [, alignRight] = css.compose({
+	'--{&&}_text-align': 'right',
+	'--{&&}_margin-left': 'auto',
+	'--{&&}_margin-right': 0,
+	'--{&&_p,&&_img}_margin-left': 'auto',
+	'--{&&_p,&&_img}_margin-right': 0,
+})()
+const [, justify] = css.compose({ '--{&&}_text-align': 'justify' })()
+const alignCss = {
+	left: alignLeft,
+	center: alignCenter,
+	right: alignRight,
+	justify,
+} satisfies Record<MarkdownAlign, TokenamiProperties>
 
-const htmlDetailsCss: CSSObject = {
-	...nativeDisclosureCss,
-	margin: `${spacing.md} 0 0`,
-}
-
-function mergeCssObjects(
-	first: CSSObject | undefined,
-	second: CSSObject | undefined,
-): CSSObject | undefined {
-	if (!first) return second
-	if (!second) return first
-	return { ...first, ...second }
-}
+const htmlDetailsCss: TokenamiProperties = css(nativeDisclosureCss, {
+	'--margin': `${spacing.md} 0 0`,
+}).style
 
 function normalizeTableChildren(
 	children: Array<HtmlAstNode>,
@@ -804,6 +799,7 @@ function renderHtmlNode(
 
 	const { tag, attrs } = node
 	const align = sanitizeAlign(attrs.align)
+	const alignment = align ? alignCss[align] : undefined
 
 	// In inline-only contexts (inside a markdown paragraph), avoid emitting
 	// block-level elements that violate HTML/React <p> nesting.
@@ -816,11 +812,7 @@ function renderHtmlNode(
 		)
 		if (inlineChildren.length === 0) return null
 		return (
-			<span
-				key={key}
-				data-markdown-align={align}
-				css={align ? alignCss[align] : undefined}
-			>
+			<span key={key} data-markdown-align={align} {...css(alignment)}>
 				{inlineChildren}
 			</span>
 		)
@@ -859,16 +851,14 @@ function renderHtmlNode(
 				decoding: 'async' as const,
 				...(align ? { 'data-markdown-align': align } : {}),
 			}
-			return align ? (
+			return (
 				<img
 					key={key}
 					src={publicAsset(rawSrc)}
 					alt={alt}
 					{...imgProps}
-					css={alignCss[align]}
+					{...css(alignment)}
 				/>
-			) : (
-				<img key={key} src={publicAsset(rawSrc)} alt={alt} {...imgProps} />
 			)
 		}
 
@@ -880,20 +870,13 @@ function renderHtmlNode(
 				height,
 				...(align ? { 'data-markdown-align': align } : {}),
 			}
-			return align ? (
+			return (
 				<img
 					key={key}
 					src={publicAsset(resolvedAssetSrc)}
 					alt={alt}
 					{...imgProps}
-					css={alignCss[align]}
-				/>
-			) : (
-				<img
-					key={key}
-					src={publicAsset(resolvedAssetSrc)}
-					alt={alt}
-					{...imgProps}
+					{...css(alignment)}
 				/>
 			)
 		}
@@ -906,16 +889,14 @@ function renderHtmlNode(
 				height,
 				...(align ? { 'data-markdown-align': align } : {}),
 			}
-			return align ? (
+			return (
 				<img
 					key={key}
 					src={safeDataSrc}
 					alt={alt}
 					{...imgProps}
-					css={alignCss[align]}
+					{...css(alignment)}
 				/>
-			) : (
-				<img key={key} src={safeDataSrc} alt={alt} {...imgProps} />
 			)
 		}
 
@@ -958,11 +939,7 @@ function renderHtmlNode(
 		const level = Math.min(Math.max(depth + context.headingOffset, 2), 6)
 		const HeadingTag = `h${level}` as 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
 		return (
-			<HeadingTag
-				key={key}
-				data-markdown-align={align}
-				css={align ? alignCss[align] : undefined}
-			>
+			<HeadingTag key={key} data-markdown-align={align} {...css(alignment)}>
 				{children}
 			</HeadingTag>
 		)
@@ -975,10 +952,7 @@ function renderHtmlNode(
 				key={key}
 				open={open || undefined}
 				data-markdown-align={align}
-				css={mergeCssObjects(
-					htmlDetailsCss,
-					align ? alignCss[align] : undefined,
-				)}
+				{...css(htmlDetailsCss, alignment)}
 			>
 				{children}
 			</details>
@@ -992,7 +966,7 @@ function renderHtmlNode(
 				key={key}
 				data-markdown-table=""
 				data-markdown-align={align}
-				css={align ? alignCss[align] : undefined}
+				{...css(alignment)}
 			>
 				{/* oxlint-disable-next-line kody-custom/no-raw-table -- authored markdown tables use the prose stylesheet. */}
 				<table width={width}>{children}</table>
@@ -1036,32 +1010,13 @@ function renderHtmlNode(
 		(tag === 'td' || tag === 'th' || tag === 'tr') && attrs.valign
 			? attrs.valign.trim().toLowerCase()
 			: undefined
-	const valignCss: CSSObject | undefined =
+	const valignCss: TokenamiProperties | undefined =
 		valign && allowedValignValues.has(valign)
-			? { '&&': { verticalAlign: valign } }
+			? { '--{&&}_vertical-align': valign }
 			: undefined
 
-	const elementCss = mergeCssObjects(
-		align ? alignCss[align] : undefined,
-		valignCss,
-	)
-
 	if (align) props['data-markdown-align'] = align
-
-	if (elementCss) {
-		if (voidTags.has(tag)) {
-			return emotionJsx(tag, { ...props, css: elementCss })
-		}
-		return emotionJsx(
-			tag,
-			{ ...props, css: elementCss },
-			children.length === 1
-				? children[0]
-				: children.length > 1
-					? children
-					: null,
-		)
-	}
+	if (align || valignCss) Object.assign(props, css(alignment, valignCss))
 
 	if (voidTags.has(tag)) {
 		return createElement(tag, props)

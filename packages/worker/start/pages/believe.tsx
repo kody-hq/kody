@@ -1,13 +1,14 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { SiteLink } from '../components/site-link.tsx'
 import { docHref } from '#universal/docs-nav.ts'
 import { routes } from '#universal/routes.ts'
+import { pageHeadCss } from '#universal/styles/style-primitives.ts'
 import {
 	articleMeasure,
+	colors,
 	pageGutter,
-	pageHeadCss,
-} from '#universal/styles/style-primitives.ts'
-import { colors, spacing } from '#universal/styles/tokens.ts'
+	spacing,
+} from '#universal/styles/tokens.ts'
 
 type Belief = {
 	id: string
@@ -76,8 +77,8 @@ const beliefs: ReadonlyArray<Belief> = [
  */
 export function BelieveRoute() {
 	return (
-		<article css={pageCss}>
-			<header css={headCss}>
+		<article {...css(pageCss)}>
+			<header {...headProps}>
 				<h1>What we believe</h1>
 				<p>
 					Kody is the shared cloud behind your team&rsquo;s agents. These are
@@ -86,17 +87,17 @@ export function BelieveRoute() {
 				</p>
 			</header>
 
-			<ol css={listCss}>
+			<ol {...css(listCss)}>
 				{beliefs.map((belief, index) => (
-					<li key={belief.id} css={beliefCss}>
-						<h2 id={belief.id} css={beliefTitleCss}>
-							<span css={numberCss} aria-hidden="true">
+					<li key={belief.id} className={beliefClass}>
+						<h2 id={belief.id} className={beliefTitleClass}>
+							<span className={numberClass} aria-hidden="true">
 								{String(index + 1).padStart(2, '0')}
 							</span>
 							{belief.title}
 						</h2>
-						<p css={bodyCss}>{belief.body}</p>
-						<p css={inProductCss}>
+						<p className={bodyClass}>{belief.body}</p>
+						<p className={inProductClass}>
 							<strong>In the product: </strong>
 							{belief.inProduct}{' '}
 							<SiteLink href={docHref(belief.docSlug)}>
@@ -107,8 +108,8 @@ export function BelieveRoute() {
 				))}
 			</ol>
 
-			<p css={footCss}>
-				<SiteLink href={routes.home.href()} css={backLinkCss}>
+			<p {...css(footCss)}>
+				<SiteLink href={routes.home.href()} {...css(backLinkCss)}>
 					← Home
 				</SiteLink>
 			</p>
@@ -117,107 +118,97 @@ export function BelieveRoute() {
 }
 
 const pageCss = {
-	display: 'grid',
-	gap: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
-	maxWidth: articleMeasure,
-	marginInline: 'auto',
-	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
+	'--display': 'grid',
+	'--gap': `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
+	'--max-width': articleMeasure,
+	'--margin-inline': 'auto',
+	'--padding': `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 }
 
-const headCss = {
-	display: 'grid',
-	gap: spacing.md,
-	...pageHeadCss,
-	'& h1': {
-		margin: 0,
-		fontSize: 'clamp(2.1rem, 5vw, 3rem)',
-		fontWeight: 760,
-		letterSpacing: '-0.028em',
-		lineHeight: 1.06,
-		textWrap: 'balance' as const,
+const headProps = css(
+	{
+		'--display': 'grid',
+		'--gap': spacing.md,
 	},
-	'& > p': {
-		margin: '0 auto',
-		maxWidth: '36rem',
-		fontSize: '1.05rem',
-		lineHeight: 1.55,
-		color: colors.textMuted,
+	pageHeadCss,
+	{
+		'--{&_h1}_margin': 0,
+		'--{&_h1}_font-size': 'clamp(2.1rem, 5vw, 3rem)',
+		'--{&_h1}_font-weight': 760,
+		'--{&_h1}_letter-spacing': '-0.028em',
+		'--{&_h1}_line-height': 1.06,
+		'--{&_h1}_text-wrap': 'balance',
+		'--{&>p}_margin': '0 auto',
+		'--{&>p}_max-width': '36rem',
+		'--{&>p}_font-size': '1.05rem',
+		'--{&>p}_line-height': 1.55,
+		'--{&>p}_color': colors.textMuted,
 	},
-}
+)
 
 const listCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
 }
 
-const beliefCss = {
-	display: 'grid',
-	gap: spacing.md,
-	margin: 0,
-}
+const [beliefClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_md)',
+	'--margin': 0,
+})()
 
-const beliefTitleCss = {
-	display: 'flex',
-	alignItems: 'baseline',
-	gap: spacing.md,
-	margin: `0 0 ${spacing.sm}`,
-	fontSize: '1.5rem',
-	fontWeight: 700,
-	letterSpacing: '-0.02em',
-	lineHeight: 1.2,
-	scrollMarginTop: '5rem',
-}
+const [beliefTitleClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'baseline',
+	'--gap': 'var(--space_md)',
+	'--margin': '0 0 var(--space_sm)',
+	'--font-size': '1.5rem',
+	'--font-weight': 700,
+	'--letter-spacing': '-0.02em',
+	'--line-height': 1.2,
+	'--scroll-margin-top': '5rem',
+})()
 
-const numberCss = {
-	flex: 'none',
-	fontSize: '0.95rem',
-	fontWeight: 650,
-	fontVariantNumeric: 'tabular-nums' as const,
-	color: colors.primaryText,
-}
+const [numberClass] = css.compose({
+	'--flex': 'none',
+	'--font-size': '0.95rem',
+	'--font-weight': 650,
+	'--font-variant-numeric': 'tabular-nums',
+	'--color': 'var(--color_primary-text)',
+})()
 
-const bodyCss = {
-	margin: 0,
-	fontSize: '1.05rem',
-	lineHeight: 1.65,
-	color: colors.text,
-}
+const [bodyClass] = css.compose({
+	'--margin': 0,
+	'--font-size': '1.05rem',
+	'--line-height': 1.65,
+	'--color': 'var(--color_text)',
+})()
 
-const inProductCss = {
-	margin: 0,
-	paddingLeft: spacing.md,
-	borderLeft: `2px solid ${colors.primaryText}`,
-	fontSize: '0.98rem',
-	lineHeight: 1.6,
-	color: colors.textMuted,
-	'& strong': {
-		fontWeight: 650,
-		color: colors.text,
-	},
-	'& a': {
-		color: colors.primaryText,
-		textDecoration: 'none',
-		fontWeight: 550,
-		whiteSpace: 'nowrap' as const,
-		'&:hover': {
-			color: colors.text,
-		},
-	},
-}
+const [inProductClass] = css.compose({
+	'--margin': 0,
+	'--padding-left': 'var(--space_md)',
+	'--border-left': '2px solid var(--color_primary-text)',
+	'--font-size': '0.98rem',
+	'--line-height': 1.6,
+	'--color': 'var(--color_text-muted)',
+	'--{&_strong}_font-weight': 650,
+	'--{&_strong}_color': 'var(--color_text)',
+	'--{&_a}_color': 'var(--color_primary-text)',
+	'--{&_a}_text-decoration': 'none',
+	'--{&_a}_font-weight': 550,
+	'--{&_a}_white-space': 'nowrap',
+	'--{&_a:hover}_color': 'var(--color_text)',
+})()
 
-const footCss = {
-	margin: 0,
-}
+const footCss = { '--margin': 0 }
 
 const backLinkCss = {
-	fontSize: '0.95rem',
-	fontWeight: 550,
-	color: colors.primaryText,
-	textDecoration: 'none',
-	'&:hover': {
-		color: colors.text,
-	},
+	'--font-size': '0.95rem',
+	'--font-weight': 550,
+	'--color': colors.primaryText,
+	'--text-decoration': 'none',
+	'--hover_color': colors.text,
 }

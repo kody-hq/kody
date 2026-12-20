@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useActorRef } from '@xstate/react'
 import { Alert } from '../components/alert.tsx'
 import { TextLink } from '../components/text-link.tsx'
@@ -223,7 +223,7 @@ export function CommunityDetailRoute({
 			follow={header.repoActions?.follow ?? null}
 		>
 			<PackageInstallContext.Provider value={packageInstall.context}>
-				<article css={detailArticleCss}>
+				<article {...css(detailArticleCss)}>
 					<CommunityDetailContent
 						{...header}
 						installOrg={packageInstall.org}

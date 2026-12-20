@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.tsx'
@@ -65,10 +65,10 @@ export function VerifyEmailRoute({
 				: 'Go to account'
 
 	return (
-		<section css={pageCss}>
-			<header css={pageHeaderCss}>
-				<h1 css={pageTitleCss}>{title}</h1>
-				<p css={pageDescriptionCss}>
+		<section {...pageProps}>
+			<header {...css(pageHeaderCss)}>
+				<h1 {...css(pageTitleCss)}>{title}</h1>
+				<p {...css(pageDescriptionCss)}>
 					{data.ok
 						? isEmailChange
 							? 'Your Kody account uses this email address.'
@@ -82,14 +82,14 @@ export function VerifyEmailRoute({
 							: 'We could not verify your email address.'}
 				</p>
 			</header>
-			<div css={cardCss}>
+			<div {...css(cardCss)}>
 				<p
 					role={data.ok ? 'status' : 'alert'}
-					css={{
-						color: data.ok ? colors.text : colors.error,
-						fontSize: typography.fontSize.base,
-						margin: 0,
-					}}
+					{...css({
+						'--color': data.ok ? colors.text : colors.error,
+						'--font-size': typography.fontSize.base,
+						'--margin': 0,
+					})}
 				>
 					{data.ok ? data.message : data.error}
 				</p>
@@ -112,12 +112,12 @@ export function VerifyEmailRoute({
 					/>
 				)}
 				<div
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						gap: spacing.md,
-						flexWrap: 'wrap',
-					}}
+					{...css({
+						'--display': 'flex',
+						'--align-items': 'center',
+						'--gap': spacing.md,
+						'--flex-wrap': 'wrap',
+					})}
 				>
 					{offersResend ? (
 						<Button
@@ -148,9 +148,8 @@ export function VerifyEmailRoute({
 	)
 }
 
-const pageCss = {
-	...stackedPageCss,
-	maxWidth: '36rem',
-	margin: '0 auto',
-	gap: spacing.lg,
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '36rem',
+	'--margin': '0 auto',
+	'--gap': spacing.lg,
+})

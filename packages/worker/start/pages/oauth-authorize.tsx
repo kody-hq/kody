@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Alert } from '../components/alert.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
@@ -179,17 +179,17 @@ function OAuthAuthorizeClientFailureCard(props: {
 	if (failure.kind === 'missing_registration') {
 		return (
 			<section
-				css={cardCss}
+				{...css(cardCss)}
 				data-testid="oauth-authorize-client-failure"
 				data-failure-kind="missing_registration"
 			>
-				<h2 css={sectionTitleCss}>This connection is not registered</h2>
-				<p role="alert" css={descriptionCss}>
+				<h2 {...css(sectionTitleCss)}>This connection is not registered</h2>
+				<p role="alert" {...css(descriptionCss)}>
 					Kody has no registration for the app that sent you here. The app is
 					reusing a saved sign-in that Kody no longer has, so trying again from
 					this page will not help.
 				</p>
-				<ol css={listCss}>
+				<ol {...css(listCss)}>
 					<li>
 						In your app, log out of Kody and sign in again so it registers a new
 						connection.
@@ -199,10 +199,10 @@ function OAuthAuthorizeClientFailureCard(props: {
 						it again.
 					</li>
 				</ol>
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					Using Codex? Run{' '}
-					<code css={codeCss}>codex mcp logout {'<server>'}</code> then{' '}
-					<code css={codeCss}>codex mcp login {'<server>'}</code>.
+					<code className={codeClass}>codex mcp logout {'<server>'}</code> then{' '}
+					<code className={codeClass}>codex mcp login {'<server>'}</code>.
 				</p>
 				<ErrorAgentPromptButton prompt={prompt} />
 			</section>
@@ -212,53 +212,59 @@ function OAuthAuthorizeClientFailureCard(props: {
 	const statusLabel = oauthAuthorizeFetchStatusLabel(failure)
 	return (
 		<section
-			css={cardCss}
+			{...css(cardCss)}
 			data-testid="oauth-authorize-client-failure"
 			data-failure-kind="metadata_fetch"
 		>
-			<h2 css={sectionTitleCss}>
+			<h2 {...css(sectionTitleCss)}>
 				{appName === 'this app'
 					? "Kody couldn't load this app's details"
 					: `Kody couldn't load ${appName}'s details`}
 			</h2>
-			<p role="alert" css={descriptionCss}>
+			<p role="alert" {...css(descriptionCss)}>
 				Before you can approve, Kody downloads a short description of the app
 				from the app's own website. That download failed. This is a problem on
 				the app's side, not with your Kody account, and it is often temporary.
 			</p>
-			<dl css={failureDetailsCss}>
-				<div css={detailItemCss}>
-					<dt css={detailLabelCss}>Host</dt>
-					<dd css={failureValueCss}>{failure.host}</dd>
+			<dl {...css(failureDetailsCss)}>
+				<div {...css(detailItemCss)}>
+					<dt {...css(detailLabelCss)}>Host</dt>
+					<dd className={failureValueClass}>{failure.host}</dd>
 				</div>
-				<div css={detailItemCss}>
-					<dt css={detailLabelCss}>Response</dt>
-					<dd css={failureValueCss}>{statusLabel}</dd>
+				<div {...css(detailItemCss)}>
+					<dt {...css(detailLabelCss)}>Response</dt>
+					<dd className={failureValueClass}>{statusLabel}</dd>
 				</div>
 			</dl>
-			<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
+			<div
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.sm,
+					'--flex-wrap': 'wrap',
+				})}
+			>
 				<Button
 					href={props.retryHref}
 					data-testid="oauth-authorize-retry"
 					variant="primary"
 					size="md"
 					reloadDocument
-					css={retryLinkCss}
+					{...css(retryLinkCss)}
 				>
 					Retry
 				</Button>
 			</div>
 			{failure.client === 'codex' ? (
-				<div css={{ display: 'grid', gap: spacing.sm }}>
-					<p css={descriptionCss}>
+				<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
+					<p {...css(descriptionCss)}>
 						Using the Codex CLI? Sign in with dynamic registration instead.
-						Replace <code css={codeCss}>{'<server>'}</code> with the name from{' '}
-						<code css={codeCss}>codex mcp list</code>:
+						Replace <code className={codeClass}>{'<server>'}</code> with the
+						name from <code className={codeClass}>codex mcp list</code>:
 					</p>
-					<pre css={commandCss}>
+					<pre {...css(commandCss)}>
 						<code>{codexDcrLoginCommand}</code>
 					</pre>
-					<div css={{ justifySelf: 'start' }}>
+					<div {...css({ '--justify-self': 'start' })}>
 						<CopyTextButton
 							value={codexDcrLoginCommand}
 							idleLabel="Copy command"
@@ -266,12 +272,12 @@ function OAuthAuthorizeClientFailureCard(props: {
 							size="sm"
 						/>
 					</div>
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						The Codex app has no such switch. Try again in a few minutes.
 					</p>
 				</div>
 			) : failure.client === 'chatgpt' ? (
-				<p css={descriptionCss}>
+				<p {...css(descriptionCss)}>
 					ChatGPT has no way to sign in differently. Try again in a few minutes.
 				</p>
 			) : null}
@@ -291,14 +297,13 @@ function renderOauthAuthorizeGrant(input: {
 	return (
 		<div
 			data-testid="oauth-authorize-grant"
-			css={{ display: 'grid', gap: spacing.xs }}
+			{...css({ '--display': 'grid', '--gap': spacing.xs })}
 		>
 			<p
-				css={{
-					...descriptionCss,
-					color: colors.text,
-					fontWeight: typography.fontWeight.semibold,
-				}}
+				{...css(descriptionCss, {
+					'--color': colors.text,
+					'--font-weight': typography.fontWeight.semibold,
+				})}
 			>
 				{input.allWorkspaces
 					? `${input.clientLabel} gets full access, at your role in each workspace.`
@@ -315,28 +320,27 @@ function renderOauthAuthorizeGrant(input: {
 			input.selectedCount !== null ? (
 				<details
 					data-testid="oauth-authorize-oidc-scopes"
-					css={consentDisclosureCss}
+					{...css(consentDisclosureCss)}
 				>
 					<summary>Details</summary>
 					<div>
 						{input.allWorkspaces || input.selectedCount !== null ? (
-							<p css={descriptionCss}>Expires after 30 days without use.</p>
+							<p {...css(descriptionCss)}>Expires after 30 days without use.</p>
 						) : null}
 						{input.scopes.length > 0 ? (
-							<p css={descriptionCss}>
+							<p {...css(descriptionCss)}>
 								These OAuth scopes are identity claims. They do not limit what
 								the assistant can do.
 							</p>
 						) : null}
 						<p
-							css={{
-								...descriptionCss,
-								display: 'flex',
-								flexWrap: 'wrap',
-								columnGap: spacing.md,
-								rowGap: spacing.xs,
-								alignItems: 'baseline',
-							}}
+							{...css(descriptionCss, {
+								'--display': 'flex',
+								'--flex-wrap': 'wrap',
+								'--column-gap': spacing.md,
+								'--row-gap': spacing.xs,
+								'--align-items': 'baseline',
+							})}
 						>
 							{input.scopes.map((scope) => (
 								<code key={scope}>{scope}</code>
@@ -953,7 +957,10 @@ export function OAuthAuthorizeRoute({
 		<Alert
 			data-testid="oauth-authorize-client-verification"
 			data-verification={clientVerification.verification}
-			css={{ paddingBlock: spacing.xs, paddingInline: spacing.sm }}
+			{...css({
+				'--padding-block': spacing.xs,
+				'--padding-inline': spacing.sm,
+			})}
 		>
 			{clientVerification.text}
 		</Alert>
@@ -972,7 +979,7 @@ export function OAuthAuthorizeRoute({
 
 	if (guestConnection) {
 		return (
-			<section css={pageCss}>
+			<section {...pageProps}>
 				<OAuthAuthorizeGuestConnected
 					clientLabel={clientLabel}
 					connection={guestConnection}
@@ -983,27 +990,29 @@ export function OAuthAuthorizeRoute({
 	}
 
 	return (
-		<section css={pageCss}>
+		<section {...pageProps}>
 			{showConsentCard ? null : (
 				<OAuthAuthorizeConnectionHeader clientLabel={clientLabel} />
 			)}
 			{showConsentCard ? null : verificationNotice}
 			{accessLead && status !== 'ready' ? (
-				<p css={{ ...pageDescriptionCss, textAlign: 'center' }}>{accessLead}</p>
+				<p {...css(pageDescriptionCss, { '--text-align': 'center' })}>
+					{accessLead}
+				</p>
 			) : null}
 			{showConsentCard ? null : grantSummary}
 			{isLoggedIn && !showConsentCard ? (
-				<section css={insetCardCss}>
+				<section {...css(insetCardCss)}>
 					<p
-						css={{
-							margin: 0,
-							fontWeight: typography.fontWeight.medium,
-							color: colors.text,
-						}}
+						{...css({
+							'--margin': 0,
+							'--font-weight': typography.fontWeight.medium,
+							'--color': colors.text,
+						})}
 					>
 						Signed in as {sessionDisplayName}
 					</p>
-					<p css={descriptionCss}>
+					<p {...css(descriptionCss)}>
 						{resetCompleted
 							? 'Start the connection again from your client to continue with this account.'
 							: needsEmailVerification
@@ -1027,7 +1036,7 @@ export function OAuthAuthorizeRoute({
 				/>
 			) : null}
 			{needsEmailVerification && !resetCompleted ? (
-				<div css={{ marginBottom: spacing.md }}>
+				<div {...css({ '--margin-bottom': spacing.md })}>
 					<Button
 						type="button"
 						data-testid="oauth-authorize-email-verify-deny"
@@ -1070,9 +1079,9 @@ export function OAuthAuthorizeRoute({
 				/>
 			) : null}
 			{showResetClientCard ? (
-				<section css={cardCss}>
-					<p css={sectionTitleCss}>Reset stored connection</p>
-					<p css={descriptionCss}>
+				<section {...css(cardCss)}>
+					<p {...css(sectionTitleCss)}>Reset stored connection</p>
+					<p {...css(descriptionCss)}>
 						Revoke this account&apos;s grants for the client, then start the
 						connection again. Shared client registrations used by other accounts
 						stay in place.
@@ -1088,7 +1097,7 @@ export function OAuthAuthorizeRoute({
 							{resetClientLabel}
 						</Button>
 					) : isSessionReady ? (
-						<p css={descriptionCss}>
+						<p {...css(descriptionCss)}>
 							Sign in first, then reset this connection.
 						</p>
 					) : null}
@@ -1118,29 +1127,28 @@ export function OAuthAuthorizeRoute({
 						interaction.status === 'redirecting' ||
 						interaction.status === 'signing_in'
 					}
-					css={{
-						...cardCss,
-						gap: spacing.sm,
-						opacity: formReady ? 1 : 0.7,
-					}}
+					{...css(cardCss, {
+						'--gap': spacing.sm,
+						'--opacity': formReady ? 1 : 0.7,
+					})}
 					onSubmit={handleSubmit}
 				>
 					{showConsentCard ? (
 						<>
-							<header css={pageHeaderCss}>
-								<span css={pageEyebrowCss}>Kody secure connection</span>
-								<h1 css={pageTitleCss}>Approve this connection?</h1>
+							<header {...css(pageHeaderCss)}>
+								<span {...css(pageEyebrowCss)}>Kody secure connection</span>
+								<h1 {...css(pageTitleCss)}>Approve this connection?</h1>
 							</header>
 							{grantSummary}
 							{verificationNotice}
-							<p css={descriptionCss}>Signed in as {sessionDisplayName}</p>
+							<p {...css(descriptionCss)}>Signed in as {sessionDisplayName}</p>
 							{requiredOrgSlug ? (
 								<LockedConsentWorkspace slug={requiredOrgSlug} />
 							) : null}
 						</>
 					) : null}
 					{hydrated ? null : (
-						<p role="status" css={visuallyHiddenCss}>
+						<p role="status" {...css(visuallyHiddenCss)}>
 							Connection approval is available after the page finishes loading.
 						</p>
 					)}
@@ -1175,7 +1183,7 @@ export function OAuthAuthorizeRoute({
 							/>
 							<TabList
 								aria-label="Workspace access"
-								css={consentWorkspaceTabsCss}
+								{...css(consentWorkspaceTabsCss)}
 							>
 								{workspaceAccess ? (
 									<Tab name="all" disabled={!workspaceAccess.included.length}>
@@ -1271,7 +1279,10 @@ export function OAuthAuthorizeRoute({
 					{!isLoggedIn && isSessionReady ? (
 						<>
 							{!sessionEmail ? (
-								<p css={descriptionCss} data-testid="oauth-authorize-signup">
+								<p
+									{...css(descriptionCss)}
+									data-testid="oauth-authorize-signup"
+								>
 									New to Kody?{' '}
 									<SiteLink
 										href={buildAuthLink('/signup', readOAuthResumeTarget())}
@@ -1291,8 +1302,11 @@ export function OAuthAuthorizeRoute({
 									disabled={actionsDisabled}
 								/>
 							</Field>
-							<div css={fieldCss}>
-								<label htmlFor="oauth-authorize-password" css={fieldLabelCss}>
+							<div {...css(fieldCss)}>
+								<label
+									htmlFor="oauth-authorize-password"
+									{...css(fieldLabelCss)}
+								>
 									Password
 								</label>
 								<PasswordRevealInput
@@ -1314,11 +1328,11 @@ export function OAuthAuthorizeRoute({
 										or continue with
 									</div>
 									<div
-										css={{
-											display: 'flex',
-											gap: spacing.sm,
-											justifyContent: 'center',
-										}}
+										{...css({
+											'--display': 'flex',
+											'--gap': spacing.sm,
+											'--justify-content': 'center',
+										})}
 									>
 										{authProviders.providers.map((provider) => (
 											<Button
@@ -1348,7 +1362,7 @@ export function OAuthAuthorizeRoute({
 								Sign in with a passkey
 							</Button>
 							{!sessionEmail ? (
-								<p css={descriptionCss}>
+								<p {...css(descriptionCss)}>
 									<TextLink
 										tone="muted"
 										href={buildAuthLink('/login', readOAuthResumeTarget())}
@@ -1365,7 +1379,13 @@ export function OAuthAuthorizeRoute({
 							className={turnstileWidgetClassName}
 						></div>
 					) : null}
-					<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
+					<div
+						{...css({
+							'--display': 'flex',
+							'--gap': spacing.sm,
+							'--flex-wrap': 'wrap',
+						})}
+					>
 						<Button
 							type="submit"
 							data-testid="oauth-authorize-approve"
@@ -1397,45 +1417,44 @@ export function OAuthAuthorizeRoute({
 	)
 }
 
-const pageCss = {
-	...stackedPageCss,
-	maxWidth: '36rem',
-	width: '100%',
-	margin: '0 auto',
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '36rem',
+	'--width': '100%',
+	'--margin': '0 auto',
+})
 
-const codeCss = {
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.sm,
-	overflowWrap: 'anywhere' as const,
-}
+const [codeClass] = css.compose({
+	'--font-family': 'var(--font_mono)',
+	'--font-size': 'var(--size_sm)',
+	'--overflow-wrap': 'anywhere',
+})()
 const commandCss = {
-	margin: 0,
-	padding: spacing.sm,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	color: colors.text,
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.sm,
-	whiteSpace: 'pre-wrap' as const,
-	overflowWrap: 'anywhere' as const,
+	'--margin': 0,
+	'--padding': spacing.sm,
+	'--border-radius': radius.md,
+	'--border': `1px solid ${colors.border}`,
+	'--background-color': colors.surface,
+	'--color': colors.text,
+	'--font-family': typography.fontFamilyMono,
+	'--font-size': typography.fontSize.sm,
+	'--white-space': 'pre-wrap',
+	'--overflow-wrap': 'anywhere',
 }
-const failureValueCss = {
-	margin: 0,
-	minWidth: 0,
-	color: colors.text,
-	overflowWrap: 'anywhere' as const,
-}
+const [failureValueClass] = css.compose({
+	'--margin': 0,
+	'--min-width': '0',
+	'--color': 'var(--color_text)',
+	'--overflow-wrap': 'anywhere',
+})()
 const failureDetailsCss = {
-	margin: 0,
-	display: 'grid',
-	gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-	gap: spacing.md,
+	'--margin': 0,
+	'--display': 'grid',
+	'--grid-template-columns': 'repeat(2, minmax(0, 1fr))',
+	'--gap': spacing.md,
 }
 const retryLinkCss = {
-	textDecoration: 'none',
-	'&:hover': { textDecoration: 'none' },
+	'--text-decoration': 'none',
+	'--hover_text-decoration': 'none',
 }
 
 const mutationResources = [

@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Badge } from '../components/badge.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
@@ -23,7 +23,6 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import {
-	hoverMq,
 	visuallyHiddenCss,
 	fieldCss,
 	fieldLabelCss,
@@ -100,17 +99,20 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 			description="Your username is permanent. Display name, bio, avatar, and visibility control your public profile at your @handle."
 		>
 			<form
-				css={{ display: 'grid', gap: spacing.md, maxWidth: '34rem' }}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.md,
+					'--max-width': '34rem',
+				})}
 				onSubmit={onProfileSubmit}
 			>
-				<div css={avatarSectionCss} data-testid="account-avatar">
+				<div {...css(avatarSectionCss)} data-testid="account-avatar">
 					<label
-						css={{
-							...avatarEditCss,
-							cursor:
+						{...css(avatarEditCss, {
+							'--cursor':
 								avatarStatus !== 'idle' || isSaving ? 'not-allowed' : 'pointer',
-							opacity: avatarStatus !== 'idle' || isSaving ? 0.7 : 1,
-						}}
+							'--opacity': avatarStatus !== 'idle' || isSaving ? 0.7 : 1,
+						})}
 					>
 						<UserAvatar
 							displayName={draftDisplayName || username}
@@ -124,15 +126,15 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 							accept="image/*,.heic,.heif"
 							disabled={avatarStatus !== 'idle' || isSaving}
 							data-testid="account-avatar-file"
-							css={visuallyHiddenCss}
+							{...css(visuallyHiddenCss)}
 							onChange={(event) => {
 								void onAvatarSelected(event)
 							}}
 						/>
-						<span data-avatar-edit-affordance css={avatarEditAffordanceCss}>
+						<span data-avatar-edit-affordance {...css(avatarEditAffordanceCss)}>
 							{avatarEditIcon()}
 						</span>
-						<span css={visuallyHiddenCss}>Change avatar</span>
+						<span {...css(visuallyHiddenCss)}>Change avatar</span>
 					</label>
 					{avatarUrl ? (
 						<Button
@@ -147,17 +149,17 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 						</Button>
 					) : null}
 				</div>
-				<div css={fieldCss}>
-					<span css={fieldLabelCss}>Username</span>
+				<div {...css(fieldCss)}>
+					<span {...css(fieldLabelCss)}>Username</span>
 					<p
 						id="account-username"
 						data-testid="account-username"
 						aria-describedby="account-username-note"
-						css={usernameValueCss}
+						{...css(usernameValueCss)}
 					>
 						{handleUrlPreview(username)}
 					</p>
-					<p id="account-username-note" css={fieldDescriptionCss}>
+					<p id="account-username-note" {...css(fieldDescriptionCss)}>
 						{handlePermanentNote} Change your display name below to change how
 						you appear.
 					</p>
@@ -190,17 +192,20 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 					/>
 				</Field>
 				<fieldset
-					css={[{ margin: 0, padding: 0, border: 'none' }, stackCss('xs')]}
+					{...css(
+						{ '--margin': 0, '--padding': 0, '--border': 'none' },
+						stackCss('xs'),
+					)}
 				>
-					<legend css={[fieldLabelCss, { marginBlockEnd: spacing.sm }]}>
+					<legend {...css(fieldLabelCss, { '--margin-block-end': spacing.sm })}>
 						Profile visibility
 					</legend>
 					<label
-						css={{
-							display: 'flex',
-							gap: spacing.sm,
-							alignItems: 'center',
-						}}
+						{...css({
+							'--display': 'flex',
+							'--gap': spacing.sm,
+							'--align-items': 'center',
+						})}
 					>
 						<Radio
 							name="profileVisibility"
@@ -213,11 +218,11 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 						<span>Public</span>
 					</label>
 					<label
-						css={{
-							display: 'flex',
-							gap: spacing.sm,
-							alignItems: 'center',
-						}}
+						{...css({
+							'--display': 'flex',
+							'--gap': spacing.sm,
+							'--align-items': 'center',
+						})}
 					>
 						<Radio
 							name="profileVisibility"
@@ -229,22 +234,22 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 						/>
 						<span>Private</span>
 					</label>
-					<p css={fieldDescriptionCss}>
+					<p {...css(fieldDescriptionCss)}>
 						Private hides your profile, public package list, and activity from
 						others.
 					</p>
 				</fieldset>
-				<p css={fieldDescriptionCss}>
+				<p {...css(fieldDescriptionCss)}>
 					Email: {email}
 					{emailVerified ? (
-						<Badge tone="accent" css={{ marginLeft: spacing.xs }}>
+						<Badge tone="accent" {...css({ '--margin-left': spacing.xs })}>
 							verified
 						</Badge>
 					) : (
 						' (unverified)'
 					)}
 				</p>
-				<p css={{ margin: 0 }}>
+				<p {...css({ '--margin': 0 })}>
 					<TextLink tone="muted" href={routes.profile.href({ username })}>
 						View public profile
 					</TextLink>
@@ -263,24 +268,24 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 				<details
 					open={emailChangeOpen ? true : undefined}
 					data-testid="account-change-email"
-					css={accountDisclosureCss}
+					{...css(accountDisclosureCss)}
 					onToggle={onEmailChangeToggle}
 				>
 					<summary>Change email</summary>
 					<form
 						{...passwordManagerIgnoreProps}
-						css={{
-							display: 'grid',
-							gap: spacing.md,
-							maxWidth: '26rem',
-						}}
+						{...css({
+							'--display': 'grid',
+							'--gap': spacing.md,
+							'--max-width': '26rem',
+						})}
 						onSubmit={onEmailChangeSubmit}
 					>
-						<p css={fieldDescriptionCss}>
+						<p {...css(fieldDescriptionCss)}>
 							Enter your current password. We will send a verification link to
 							the new address before changing your account email.
 						</p>
-						<p css={fieldDescriptionCss}>
+						<p {...css(fieldDescriptionCss)}>
 							After you switch, your current verified address stays tied to this
 							account and cannot open a second account unless you release it
 							from Former addresses.
@@ -297,10 +302,10 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 								onInput={onDraftEmailInput}
 							/>
 						</Field>
-						<div css={fieldCss}>
+						<div {...css(fieldCss)}>
 							<label
 								htmlFor="account-email-change-password"
-								css={fieldLabelCss}
+								{...css(fieldLabelCss)}
 							>
 								Current password
 							</label>
@@ -329,11 +334,11 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 						{emailChangeMessage ? (
 							<p
 								role="status"
-								css={{
-									color:
+								{...css({
+									'--color':
 										emailChangeTone === 'error' ? colors.error : colors.text,
-									margin: 0,
-								}}
+									'--margin': 0,
+								})}
 							>
 								{emailChangeMessage}
 							</p>
@@ -341,7 +346,7 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 					</form>
 				</details>
 			) : (
-				<p css={fieldDescriptionCss}>
+				<p {...css(fieldDescriptionCss)}>
 					Verify your current email address before changing it.
 				</p>
 			)}
@@ -350,48 +355,41 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 }
 const accountAvatarSize = 128
 const avatarSectionCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	justifyItems: 'start' as const,
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--justify-items': 'start',
 }
 const avatarEditCss = {
-	position: 'relative' as const,
-	display: 'inline-block',
-	width: `${accountAvatarSize}px`,
-	height: `${accountAvatarSize}px`,
-	borderRadius: radius.full,
-	[hoverMq]: {
-		'& [data-avatar-edit-affordance]': {
-			opacity: 0,
-		},
-		'&:hover [data-avatar-edit-affordance], &:focus-within [data-avatar-edit-affordance]':
-			{
-				opacity: 1,
-			},
-	},
+	'--position': 'relative',
+	'--display': 'inline-block',
+	'--width': `${accountAvatarSize}px`,
+	'--height': `${accountAvatarSize}px`,
+	'--border-radius': radius.full,
+	'--fine-pointer_{&_[data-avatar-edit-affordance]}_opacity': 0,
+	'--fine-pointer_{&:hover_[data-avatar-edit-affordance],&:focus-within_[data-avatar-edit-affordance]}_opacity': 1,
 }
 const avatarEditAffordanceCss = {
-	position: 'absolute' as const,
-	right: '0.15rem',
-	bottom: '0.15rem',
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '2.25rem',
-	height: '2.25rem',
-	borderRadius: radius.full,
-	backgroundColor: colors.surface,
-	color: colors.text,
-	border: `1px solid ${colors.border}`,
-	boxShadow: shadows.md,
-	opacity: 1,
-	pointerEvents: 'none' as const,
+	'--position': 'absolute',
+	'--right': '0.15rem',
+	'--bottom': '0.15rem',
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--width': '2.25rem',
+	'--height': '2.25rem',
+	'--border-radius': radius.full,
+	'--background-color': colors.surface,
+	'--color': colors.text,
+	'--border': `1px solid ${colors.border}`,
+	'--box-shadow': shadows.md,
+	'--opacity': 1,
+	'--pointer-events': 'none',
 }
 function avatarEditIcon() {
 	return renderIcon('edit', { size: '16' })
 }
 const usernameValueCss = {
-	margin: 0,
-	fontFamily: typography.fontFamilyMono,
-	color: colors.text,
+	'--margin': 0,
+	'--font-family': typography.fontFamilyMono,
+	'--color': colors.text,
 }

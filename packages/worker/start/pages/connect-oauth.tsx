@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { restoreActor } from 'xstate/persist'
 import { useSelector, useActor } from '@xstate/react'
 import {
@@ -879,11 +879,13 @@ export function ConnectOauthRoute({
 	const title = connectOauthHeaderTitle(headerInput)
 	if (pickOrg) {
 		return (
-			<section css={connectOauthPageCss}>
-				<header css={connectOauthHeaderCss}>
-					<span css={connectOauthEyebrowCss}>Connect an account</span>
-					<h1 css={pageTitleCss}>{title}</h1>
-					{description ? <p css={pageDescriptionCss}>{description}</p> : null}
+			<section {...css(connectOauthPageCss)}>
+				<header {...css(connectOauthHeaderCss)}>
+					<span {...css(connectOauthEyebrowCss)}>Connect an account</span>
+					<h1 {...css(pageTitleCss)}>{title}</h1>
+					{description ? (
+						<p {...css(pageDescriptionCss)}>{description}</p>
+					) : null}
 				</header>
 				<ConnectOauthOrgPicker
 					organizations={organizations}
@@ -895,11 +897,13 @@ export function ConnectOauthRoute({
 	}
 	if (!config) {
 		return (
-			<section css={connectOauthPageCss}>
-				<header css={connectOauthHeaderCss}>
-					<span css={connectOauthEyebrowCss}>Connect an account</span>
-					<h1 css={pageTitleCss}>{title}</h1>
-					{description ? <p css={pageDescriptionCss}>{description}</p> : null}
+			<section {...css(connectOauthPageCss)}>
+				<header {...css(connectOauthHeaderCss)}>
+					<span {...css(connectOauthEyebrowCss)}>Connect an account</span>
+					<h1 {...css(pageTitleCss)}>{title}</h1>
+					{description ? (
+						<p {...css(pageDescriptionCss)}>{description}</p>
+					) : null}
 				</header>
 				{orgTarget}
 				{initialData.pinnedConnectError ? (
@@ -941,8 +945,8 @@ export function ConnectOauthRoute({
 		initialData.pinnedConnect?.connectionName ??
 		currentConfig.memberConnectionName
 	return (
-		<section css={connectOauthPageCss}>
-			<header css={connectOauthHeaderCss}>
+		<section {...css(connectOauthPageCss)}>
+			<header {...css(connectOauthHeaderCss)}>
 				<ProviderMark
 					providerKey={currentConfig.providerKey}
 					label={currentConfig.provider}
@@ -951,9 +955,9 @@ export function ConnectOauthRoute({
 					catalogLogoPath={currentConfig.catalogLogoPath}
 					host={currentConfig.authorizeHost}
 				/>
-				<span css={connectOauthEyebrowCss}>Connect an account</span>
-				<h1 css={pageTitleCss}>{title}</h1>
-				{description ? <p css={pageDescriptionCss}>{description}</p> : null}
+				<span {...css(connectOauthEyebrowCss)}>Connect an account</span>
+				<h1 {...css(pageTitleCss)}>{title}</h1>
+				{description ? <p {...css(pageDescriptionCss)}>{description}</p> : null}
 			</header>
 			{orgTarget}
 			{currentConfig.pinnedAppSlug && (initialData.pinnedConnect || flowOrg)

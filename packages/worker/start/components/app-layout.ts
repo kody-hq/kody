@@ -1,37 +1,39 @@
-import type { CSSObject } from '@emotion/react'
+import { css, type TokenamiProperties } from '@tokenami/css'
 import type { AppShell } from '../app-shell.ts'
-import { mq, spacing, typography } from '#universal/styles/tokens.ts'
+import { spacing, typography } from '#universal/styles/tokens.ts'
 
-export const appFrameCss: CSSObject = {
-	width: '100%',
-	minHeight: 'var(--app-frame-min-height, 100vh)',
-	flex: 1,
-	display: 'flex',
-	flexDirection: 'column',
-	fontFamily: typography.fontFamily,
-	boxSizing: 'border-box',
-	overflowX: 'clip',
+export const appFrameCss: TokenamiProperties = {
+	'--width': '100%',
+	'--min-height': 'var(--app-frame-min-height, 100vh)',
+	'--flex': 1,
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--font-family': typography.fontFamily,
+	'--box-sizing': 'border-box',
+	'--overflow-x': 'clip',
 }
 
 export function appMainCss(
 	shell: AppShell,
 	illustratedError: boolean,
-): CSSObject {
+): TokenamiProperties {
 	const auth = shell.mode === 'auth'
-	return {
-		width: '100%',
-		boxSizing: 'border-box',
-		flex: 1,
-		...(auth
-			? { display: 'grid' }
+	return css(
+		{
+			'--width': '100%',
+			'--box-sizing': 'border-box',
+			'--flex': 1,
+		},
+		auth
+			? { '--display': 'grid' }
 			: illustratedError || shell.gutters === 'page'
 				? {}
-				: mainGutterPaddingCss),
-	}
+				: mainGutterPaddingCss,
+	).style
 }
 
-export const mainGutterPaddingCss: CSSObject = {
-	padding: `${spacing.lg} ${spacing.xl} ${spacing.sm}`,
-	[mq.tablet]: { padding: `${spacing.sm} ${spacing.sm} 0` },
-	[mq.mobile]: { padding: `${spacing.md} ${spacing.md} ${spacing.sm}` },
+export const mainGutterPaddingCss: TokenamiProperties = {
+	'--padding': `${spacing.lg} ${spacing.xl} ${spacing.sm}`,
+	'--between-640-1024_padding': `${spacing.sm} ${spacing.sm} 0`,
+	'--mobile_padding': `${spacing.md} ${spacing.md} ${spacing.sm}`,
 }

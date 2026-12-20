@@ -1,19 +1,19 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 
 export function WorkspaceEmptyFolder() {
 	return (
 		<div
-			css={{
-				display: 'grid',
-				justifyItems: 'center',
-				gap: spacing.sm,
-				padding: `${spacing.xl} ${spacing.md}`,
-				textAlign: 'center',
-				color: colors.textMuted,
-				fontSize: 13,
-			}}
+			{...css({
+				'--display': 'grid',
+				'--justify-items': 'center',
+				'--gap': spacing.sm,
+				'--padding': `${spacing.xl} ${spacing.md}`,
+				'--text-align': 'center',
+				'--color': colors.textMuted,
+				'--font-size': '13px',
+			})}
 		>
 			<svg
 				aria-hidden="true"
@@ -27,7 +27,7 @@ export function WorkspaceEmptyFolder() {
 			>
 				<path d="M3 6h7l2 2h9v11H3z" />
 			</svg>
-			<p css={{ margin: 0 }}>This folder is empty</p>
+			<p {...css({ '--margin': 0 })}>This folder is empty</p>
 		</div>
 	)
 }
@@ -40,19 +40,19 @@ export function WorkspaceEmptyPreview({
 }) {
 	return (
 		<div
-			css={{
-				display: 'grid',
-				justifyItems: 'center',
-				alignContent: 'center',
-				gap: spacing.md,
-				flex: 1,
-				padding: `${spacing.xl} ${spacing.md}`,
-				textAlign: 'center',
-				color: colors.textMuted,
-				fontSize: 13,
-			}}
+			{...css({
+				'--display': 'grid',
+				'--justify-items': 'center',
+				'--align-content': 'center',
+				'--gap': spacing.md,
+				'--flex': 1,
+				'--padding': `${spacing.xl} ${spacing.md}`,
+				'--text-align': 'center',
+				'--color': colors.textMuted,
+				'--font-size': '13px',
+			})}
 		>
-			<p css={{ margin: 0 }}>
+			<p {...css({ '--margin': 0 })}>
 				{newFileHref ? 'Pick a file or create one.' : 'Pick a file.'}
 			</p>
 			{newFileHref ? (

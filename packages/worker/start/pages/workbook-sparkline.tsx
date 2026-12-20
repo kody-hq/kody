@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { colors } from '#universal/styles/tokens.ts'
 import {
 	workbookSparklineLabel,
@@ -19,19 +19,21 @@ export function WorkbookSparklineView({
 			aria-label={workbookSparklineLabel(chart.kind)}
 			viewBox="0 0 100 24"
 			preserveAspectRatio="none"
-			css={{
-				position: 'absolute',
-				insetBlock: 3,
-				insetInlineStart: 5,
-				insetInlineEnd: 5 + accessories * 18,
-				width: 'auto',
-				height: 'calc(100% - 6px)',
-				pointerEvents: 'none',
-				overflow: 'hidden',
-			}}
-			style={{
-				width: 'max(0px, calc(100% - ' + (10 + accessories * 18) + 'px))',
-			}}
+			{...css(
+				{
+					'--position': 'absolute',
+					'--inset-block': '3px',
+					'--inset-inline-start': '5px',
+					'--inset-inline-end': `${5 + accessories * 18}px`,
+					'--width': 'auto',
+					'--height': 'calc(100% - 6px)',
+					'--pointer-events': 'none',
+					'--overflow': 'hidden',
+				},
+				{
+					'--width': 'max(0px, calc(100% - ' + (10 + accessories * 18) + 'px))',
+				},
+			)}
 		>
 			{workbookSparklineMarks(chart, colors.primary).map(
 				({ tag: Tag, attributes }, index) => (

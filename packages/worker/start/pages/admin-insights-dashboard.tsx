@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { adminFleetEntitlementSweepUserLimit } from '#universal/usage-event-types.ts'
 
 import { Table } from '../components/table.tsx'
@@ -292,7 +292,7 @@ export function renderDashboard(
 								xLabels={monthLabels}
 								xTickEvery={1}
 							/>
-							<details css={{ minWidth: 0 }}>
+							<details {...css({ '--min-width': '0' })}>
 								<summary>Monthly row reads and CPU usage</summary>
 								<TableScroller>
 									<Table aria-label="Monthly row reads and CPU usage">
@@ -303,7 +303,7 @@ export function renderDashboard(
 													<th
 														scope="col"
 														key={metric}
-														css={tableNumericCellCss}
+														{...css(tableNumericCellCss)}
 													>
 														{label}
 													</th>
@@ -315,7 +315,7 @@ export function renderDashboard(
 												<tr key={month.month}>
 													<th scope="row">{monthLabels[index]}</th>
 													{diagnosticSeries.map(({ metric }) => (
-														<td key={metric} css={tableNumericCellCss}>
+														<td key={metric} {...css(tableNumericCellCss)}>
 															{formatIntegerNumber(month.events[metric] ?? 0)}
 														</td>
 													))}

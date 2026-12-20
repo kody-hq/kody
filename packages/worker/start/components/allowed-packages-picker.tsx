@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Badge } from './badge.tsx'
 import { Button } from './button.tsx'
@@ -16,114 +16,98 @@ import {
 	toggleAllowedPackagePage,
 } from './allowed-packages-state.ts'
 import { fieldLabelCss } from '#universal/styles/style-primitives.ts'
-import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 
-const fieldsetCss = {
-	...stackCss('sm'),
-	border: 'none',
-	margin: 0,
-	padding: 0,
-	minWidth: 0,
-}
+const fieldsetProps = css(stackCss('sm'), {
+	'--border': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--min-width': '0',
+})
 
-const radioRowCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	gap: spacing.sm,
-	paddingBlock: spacing.xs,
-	cursor: 'pointer',
-	minWidth: 0,
-}
+const [radioRowClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--padding-block': 'var(--space_xs)',
+	'--cursor': 'pointer',
+	'--min-width': '0',
+})()
 
-const listFrameCss = {
-	...stackCss('xs'),
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	backgroundColor: colors.surface,
-	overflow: 'hidden',
-	minWidth: 0,
-}
+const listFrameProps = css(stackCss('xs'), {
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': radius.md,
+	'--background-color': colors.surface,
+	'--overflow': 'hidden',
+	'--min-width': '0',
+})
 
-const listHeaderCss = {
-	display: 'grid',
-	gridTemplateColumns: 'auto minmax(0, 1fr)',
-	alignItems: 'center',
-	gap: spacing.sm,
-	padding: `${spacing.sm} ${spacing.md}`,
-	borderBottom: `1px solid ${colors.border}`,
-	backgroundColor: colors.background,
-}
+const [listHeaderClass] = css.compose({
+	'--display': 'grid',
+	'--grid-template-columns': 'auto minmax(0, 1fr)',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--padding': 'var(--space_sm) var(--space_md)',
+	'--border-bottom': '1px solid var(--color_border)',
+	'--background-color': 'var(--color_background)',
+})()
 
-const listHeaderLabelCss = {
-	fontSize: typography.fontSize.xs,
-	fontWeight: typography.fontWeight.semibold,
-	letterSpacing: '0.06em',
-	textTransform: 'uppercase' as const,
-	color: colors.textMuted,
-}
+const [listHeaderLabelClass] = css.compose({
+	'--font-size': 'var(--size_xs)',
+	'--font-weight': 'var(--weight_semibold)',
+	'--letter-spacing': '0.06em',
+	'--text-transform': 'uppercase',
+	'--color': 'var(--color_text-muted)',
+})()
 
-const listCss = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-}
+const [listClass] = css.compose({
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+})()
 
-const rowCss = {
-	borderBottom: `1px solid ${colors.borderSubtle}`,
-	minWidth: 0,
-	'&:last-child': {
-		borderBottom: 'none',
-	},
-}
+const [rowClass] = css.compose({
+	'--border-bottom': '1px solid var(--color_border-subtle)',
+	'--min-width': '0',
+	'--last-child_border-bottom': 'none',
+})()
 
 const rowInnerCss = {
-	display: 'grid',
-	gridTemplateColumns: 'auto minmax(0, 1fr)',
-	alignItems: 'center',
-	gap: spacing.sm,
-	padding: `${spacing.sm} ${spacing.md}`,
-	minWidth: 0,
+	'--display': 'grid',
+	'--grid-template-columns': 'auto minmax(0, 1fr)',
+	'--align-items': 'center',
+	'--gap': spacing.sm,
+	'--padding': `${spacing.sm} ${spacing.md}`,
+	'--min-width': '0',
 }
 
-const rowLabelCss = {
-	...rowInnerCss,
-	cursor: 'pointer',
-}
+const rowLabelCss = css(rowInnerCss, { '--cursor': 'pointer' }).style
 
-const rowIdentityCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-	'& strong': {
-		color: colors.text,
-		fontSize: typography.fontSize.sm,
-		overflowWrap: 'anywhere' as const,
-	},
-	'& code': {
-		color: colors.textMuted,
-		fontSize: typography.fontSize.xs,
-		overflowWrap: 'anywhere' as const,
-	},
-}
+const [rowIdentityClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+	'--{&_strong}_color': 'var(--color_text)',
+	'--{&_strong}_font-size': 'var(--size_sm)',
+	'--{&_strong}_overflow-wrap': 'anywhere',
+	'--{&_code}_color': 'var(--color_text-muted)',
+	'--{&_code}_font-size': 'var(--size_xs)',
+	'--{&_code}_overflow-wrap': 'anywhere',
+})()
 
-const mutedCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
+const [mutedClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
 
-const emptyBoxCss = {
-	margin: 0,
-	padding: spacing.md,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
+const [emptyBoxClass] = css.compose({
+	'--margin': 0,
+	'--padding': 'var(--space_md)',
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+})()
 
 /**
  * Credential package access control: optional "Any package in this org" vs
@@ -207,14 +191,14 @@ export function AllowedPackagesPicker(props: {
 	const listContent = (
 		<Stack gap="sm">
 			{!props.readOnly && props.choicesStatus ? (
-				<div css={mutedCss} role="status">
+				<div className={mutedClass} role="status">
 					{props.choicesStatus}
 				</div>
 			) : null}
 
 			{hasItems ? (
 				<>
-					<div css={{ minWidth: 0 }}>
+					<div {...css({ '--min-width': '0' })}>
 						<Input
 							type="search"
 							size="sm"
@@ -236,11 +220,11 @@ export function AllowedPackagesPicker(props: {
 					props.selected.length === 0 &&
 					!props.choicesStatus &&
 					props.emptyText ? (
-						<p css={mutedCss}>{props.emptyText}</p>
+						<p className={mutedClass}>{props.emptyText}</p>
 					) : null}
 
-					<div css={listFrameCss}>
-						<div css={listHeaderCss}>
+					<div {...listFrameProps}>
+						<div className={listHeaderClass}>
 							{!props.readOnly ? (
 								<Checkbox
 									aria-label="Select all packages on this page"
@@ -255,22 +239,22 @@ export function AllowedPackagesPicker(props: {
 							) : (
 								<span />
 							)}
-							<span css={listHeaderLabelCss}>Package</span>
+							<span className={listHeaderLabelClass}>Package</span>
 						</div>
 						{paged.items.length > 0 ? (
-							<ul aria-label="Allowed packages" css={listCss}>
+							<ul aria-label="Allowed packages" className={listClass}>
 								{paged.items.map((packageId) => {
 									const option = byId.get(packageId)
 									const label = option?.label ?? packageId
 									const isSelected = selectedSet.has(packageId)
 									return (
-										<li key={packageId} css={rowCss}>
+										<li key={packageId} className={rowClass}>
 											{!props.readOnly ? (
 												<label
-													css={[
+													{...css(
 														rowLabelCss,
-														props.disabled && { cursor: 'not-allowed' },
-													]}
+														props.disabled && { '--cursor': 'not-allowed' },
+													)}
 												>
 													<Checkbox
 														aria-label={`Select package ${label}`}
@@ -282,7 +266,7 @@ export function AllowedPackagesPicker(props: {
 															)
 														}
 													/>
-													<span css={rowIdentityCss}>
+													<span className={rowIdentityClass}>
 														<strong>
 															{option ? option.label : props.unknownLabel}
 														</strong>
@@ -290,9 +274,9 @@ export function AllowedPackagesPicker(props: {
 													</span>
 												</label>
 											) : (
-												<div css={rowInnerCss}>
+												<div {...css(rowInnerCss)}>
 													<span />
-													<span css={rowIdentityCss}>
+													<span className={rowIdentityClass}>
 														<strong>
 															{option ? option.label : props.unknownLabel}
 														</strong>
@@ -305,16 +289,18 @@ export function AllowedPackagesPicker(props: {
 								})}
 							</ul>
 						) : (
-							<p css={emptyBoxCss}>No packages match "{query.trim()}".</p>
+							<p className={emptyBoxClass}>
+								No packages match "{query.trim()}".
+							</p>
 						)}
 					</div>
 
 					<Inline justify="between" align="center" gap="sm">
-						<span css={mutedCss} data-testid={`${props.id}-showing`}>
+						<span className={mutedClass} data-testid={`${props.id}-showing`}>
 							Showing {paged.showingCount} of {paged.total}
 						</span>
 						<Inline gap="sm" align="center">
-							<span css={mutedCss} data-testid={`${props.id}-page`}>
+							<span className={mutedClass} data-testid={`${props.id}-page`}>
 								Page {paged.page} of {paged.totalPages}
 							</span>
 							<Button
@@ -339,9 +325,9 @@ export function AllowedPackagesPicker(props: {
 					</Inline>
 				</>
 			) : !props.readOnly && !props.choicesStatus && props.noOptionsText ? (
-				<p css={mutedCss}>{props.noOptionsText}</p>
+				<p className={mutedClass}>{props.noOptionsText}</p>
 			) : props.readOnly && props.emptyText ? (
-				<p css={mutedCss}>{props.emptyText}</p>
+				<p className={mutedClass}>{props.emptyText}</p>
 			) : null}
 		</Stack>
 	)
@@ -352,11 +338,11 @@ export function AllowedPackagesPicker(props: {
 
 	return (
 		<Stack gap="sm">
-			<fieldset css={fieldsetCss}>
+			<fieldset {...fieldsetProps}>
 				{props.scopeLegend ? (
-					<legend css={fieldLabelCss}>{props.scopeLegend}</legend>
+					<legend {...css(fieldLabelCss)}>{props.scopeLegend}</legend>
 				) : null}
-				<label css={radioRowCss}>
+				<label className={radioRowClass}>
 					<Radio
 						name={radioGroupName}
 						checked={!restricted}
@@ -365,7 +351,7 @@ export function AllowedPackagesPicker(props: {
 					/>
 					<span>{props.defaultAccessLabel ?? 'Any package in this org'}</span>
 				</label>
-				<label css={radioRowCss}>
+				<label className={radioRowClass}>
 					<Radio
 						name={radioGroupName}
 						checked={restricted}

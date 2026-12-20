@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useState } from 'react'
 import type { ClientVersionReport } from '#worker/usage/admin-client-version-data.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
@@ -43,7 +43,13 @@ export function AdminClientVersionsPage({
 				currentHref={currentHref}
 			/>
 			<AccountManagementPanel title="Percentage on older builds">
-				<div css={{ display: 'flex', flexWrap: 'wrap', gap: spacing.md }}>
+				<div
+					{...css({
+						'--display': 'flex',
+						'--flex-wrap': 'wrap',
+						'--gap': spacing.md,
+					})}
+				>
 					<label>
 						Count{' '}
 						<Select
@@ -73,7 +79,11 @@ export function AdminClientVersionsPage({
 					viewBox="0 0 660 290"
 					role="img"
 					aria-label="Percentage on older builds by minimum age, from 0 to 180 days. CLI is solid; desktop is dashed."
-					css={{ display: 'block', width: '100%', maxWidth: 800 }}
+					{...css({
+						'--display': 'block',
+						'--width': '100%',
+						'--max-width': '800px',
+					})}
 				>
 					{[0, 25, 50, 75, 100].map((percent) => (
 						<g key={percent}>
@@ -174,7 +184,7 @@ export function AdminClientVersionsPage({
 						})}
 					</tbody>
 				</Table>
-				<p css={{ color: colors.textMuted }}>
+				<p {...css({ '--color': colors.textMuted })}>
 					Percentages exclude observations without a build date. The
 					distinct-user view counts signed-in users once per client using their
 					oldest known active build, including observations without an install

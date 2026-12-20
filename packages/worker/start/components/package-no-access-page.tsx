@@ -1,4 +1,5 @@
-/** @jsxImportSource @emotion/react */
+import { layoutMaxWidths } from '#universal/styles/tokens.ts'
+import { css } from '@tokenami/css'
 import { Button } from './button.tsx'
 import { PublicPackageSecurityAuditSection } from './package-security-audit-report.tsx'
 import type { PackageSecurityAuditView } from '#universal/package-security-audit-rubric.ts'
@@ -7,7 +8,6 @@ import { CopyTextButton } from './copy-text-button.tsx'
 import { ErrorAgentPromptButton } from './error-agent-prompt-button.tsx'
 import { routes } from '#universal/routes.ts'
 import { buildPackageNoAccessErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
 import {
 	illustratedErrorActionsCss,
 	illustratedErrorCopyCss,
@@ -15,7 +15,6 @@ import {
 	illustratedErrorImageCss,
 	illustratedErrorPageCss,
 } from '#client/illustrated-error-page.ts'
-import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
 
 export type PackageNoAccessPageProps = {
 	username: string
@@ -58,22 +57,26 @@ export function PackageNoAccessPage(props: PackageNoAccessPageProps) {
 	})
 
 	return (
-		<section data-testid="package-no-access-page" css={illustratedErrorPageCss}>
+		<section
+			data-testid="package-no-access-page"
+			{...css(illustratedErrorPageCss)}
+		>
 			<img
 				src={publicAsset('/images/kody-404-disappointed.png')}
 				alt="Kody looking disappointed, holding an Ethernet plug and a USB-C cable that do not match"
 				width={1254}
 				height={1254}
-				css={illustratedErrorImageCss}
+				{...css(illustratedErrorImageCss)}
 			/>
-			<h1 css={illustratedErrorHeadingCss}>You don't have access</h1>
-			<p css={illustratedErrorCopyCss}>
-				<code css={packageNameCss}>{packageName}</code> is real, but your
-				account (@{viewerUsername}) cannot open it. Ask the @{username} owner to
-				grant you Use on this package and Use on its hosted app (app:execute).
-				An org invite alone is not enough unless those grants come with it.
+			<h1 {...css(illustratedErrorHeadingCss)}>You don't have access</h1>
+			<p {...css(illustratedErrorCopyCss)}>
+				<code className={packageNameClass}>{packageName}</code> is real, but
+				your account (@{viewerUsername}) cannot open it. Ask the @{username}{' '}
+				owner to grant you Use on this package and Use on its hosted app
+				(app:execute). An org invite alone is not enough unless those grants
+				come with it.
 			</p>
-			<nav aria-label="What to try next" css={illustratedErrorActionsCss}>
+			<nav aria-label="What to try next" {...css(illustratedErrorActionsCss)}>
 				{packageAppHref ? (
 					<Button
 						href={packageAppHref}
@@ -100,7 +103,7 @@ export function PackageNoAccessPage(props: PackageNoAccessPageProps) {
 			</nav>
 			<ErrorAgentPromptButton prompt={prompt} />
 			{securityAudit ? (
-				<div css={securityAuditCss}>
+				<div {...css(securityAuditCss)}>
 					<PublicPackageSecurityAuditSection audit={securityAudit} />
 				</div>
 			) : null}
@@ -108,14 +111,14 @@ export function PackageNoAccessPage(props: PackageNoAccessPageProps) {
 	)
 }
 
-const packageNameCss = {
-	fontFamily: typography.fontFamilyMono,
-	fontSize: '0.95em',
-	color: colors.text,
-}
+const [packageNameClass] = css.compose({
+	'--font-family': 'var(--font_mono)',
+	'--font-size': '0.95em',
+	'--color': 'var(--color_text)',
+})()
 
 const securityAuditCss = {
-	width: '100%',
-	maxWidth: layoutMaxWidths.narrow,
-	textAlign: 'left' as const,
+	'--width': '100%',
+	'--max-width': layoutMaxWidths.narrow,
+	'--text-align': 'left',
 }

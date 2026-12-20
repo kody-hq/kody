@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { useExternalInstanceSync } from '../lib/primitives.ts'
@@ -62,42 +62,56 @@ export function DevMockupsIndexPage() {
 		return search.size ? `${path}?${search}` : path
 	}
 	return (
-		<main css={indexCss} data-mockups-ready={loaded || error ? '' : undefined}>
-			<header css={{ display: 'grid', gap: spacing.xs }}>
-				<h1 css={{ margin: 0, fontFamily: typography.fontFamilyDisplay }}>
+		<main
+			{...css(indexCss)}
+			data-mockups-ready={loaded || error ? '' : undefined}
+		>
+			<header {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+				<h1
+					{...css({
+						'--margin': 0,
+						'--font-family': typography.fontFamilyDisplay,
+					})}
+				>
 					Mockups
 				</h1>
-				<p css={{ margin: 0, color: colors.textMuted }}>
+				<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 					Proposed UI built from real components. Files are{' '}
 					<code>packages/worker/start/mockups/**/*.mockup.tsx</code>. Local dev
 					only.
 				</p>
 			</header>
-			{error ? <pre css={errorCss}>{error}</pre> : null}
+			{error ? <pre className={errorClass}>{error}</pre> : null}
 			{loaded?.length === 0 ? <p>No mockups yet.</p> : null}
 			<ul
-				css={{
-					display: 'grid',
-					gap: spacing.md,
-					padding: 0,
-					listStyle: 'none',
-				}}
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.md,
+					'--padding': 0,
+					'--list-style': 'none',
+				})}
 			>
 				{loaded?.map(({ name, mockup }) => (
-					<li key={name} css={{ display: 'grid', gap: spacing.xs }}>
-						<span css={{ fontWeight: 600 }}>
+					<li key={name} {...css({ '--display': 'grid', '--gap': spacing.xs })}>
+						<span {...css({ '--font-weight': 600 })}>
 							<TextLink href={hrefFor(name, mockup)}>{mockup.title}</TextLink>
 						</span>
 						<span
-							css={{
-								color: colors.textMuted,
-								fontSize: typography.fontSize.sm,
-							}}
+							{...css({
+								'--color': colors.textMuted,
+								'--font-size': typography.fontSize.sm,
+							})}
 						>
 							<code>{name}</code>
 							{mockup.description ? ` · ${mockup.description}` : null}
 						</span>
-						<span css={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
+						<span
+							{...css({
+								'--display': 'flex',
+								'--flex-wrap': 'wrap',
+								'--gap': spacing.sm,
+							})}
+						>
 							{Object.keys(mockup.states).map((state) => (
 								<TextLink key={state} href={hrefFor(name, mockup, state)}>
 									{state}
@@ -132,7 +146,7 @@ export function DevMockupPage({
 	}, [railPending, wantedRail, onRail])
 	if (error)
 		return (
-			<pre css={errorCss} data-mockup-ready="">
+			<pre className={errorClass} data-mockup-ready="">
 				{error}
 			</pre>
 		)
@@ -140,7 +154,7 @@ export function DevMockupPage({
 	const entry = loaded[0]
 	if (!entry)
 		return (
-			<pre css={errorCss} data-mockup-ready="">
+			<pre className={errorClass} data-mockup-ready="">
 				{`No mockup named "${name}". Add packages/worker/start/mockups/${name}.mockup.tsx`}
 			</pre>
 		)
@@ -149,7 +163,7 @@ export function DevMockupPage({
 	const render = entry.mockup.states[stateName]
 	if (!render)
 		return (
-			<pre css={errorCss} data-mockup-ready="">
+			<pre className={errorClass} data-mockup-ready="">
 				{`Unknown state "${stateName}". States: ${states.join(', ')}`}
 			</pre>
 		)
@@ -157,7 +171,7 @@ export function DevMockupPage({
 	if (shell === 'workspace' && !onRail)
 		return (
 			<pre
-				css={errorCss}
+				className={errorClass}
 				data-mockup-ready=""
 				data-mockup-shell={shell}
 				data-mockup-states={states.join(',')}
@@ -171,7 +185,7 @@ export function DevMockupPage({
 				data-mockup-ready=""
 				data-mockup-shell={shell}
 				data-mockup-states={states.join(',')}
-				css={{ display: 'contents' }}
+				{...css({ '--display': 'contents' })}
 			>
 				{render()}
 			</div>
@@ -191,7 +205,11 @@ function MockupShellFrame({
 	if (shell === 'bare' || shell === 'workspace') return <>{children}</>
 	return (
 		<div
-			css={{ display: 'flex', flexDirection: 'column', minHeight: '100dvh' }}
+			{...css({
+				'--display': 'flex',
+				'--flex-direction': 'column',
+				'--min-height': '100dvh',
+			})}
 		>
 			<SiteHeader
 				focused={shell === 'focused'}
@@ -206,10 +224,10 @@ function MockupShellFrame({
 				currentPathname="/dev/mockups"
 			/>
 			<div
-				css={[
-					{ flex: 1, width: '100%', boxSizing: 'border-box' },
+				{...css(
+					{ '--flex': 1, '--width': '100%', '--box-sizing': 'border-box' },
 					mainGutterPaddingCss,
-				]}
+				)}
 			>
 				{children}
 			</div>
@@ -225,18 +243,18 @@ function MockupShellFrame({
 }
 
 const indexCss = {
-	maxWidth: 880,
-	margin: '0 auto',
-	padding: `${spacing['2xl']} ${spacing.lg}`,
-	display: 'grid',
-	gap: spacing.lg,
+	'--max-width': '880px',
+	'--margin': '0 auto',
+	'--padding': `${spacing['2xl']} ${spacing.lg}`,
+	'--display': 'grid',
+	'--gap': spacing.lg,
 }
 
-const errorCss = {
-	margin: spacing.lg,
-	padding: spacing.md,
-	whiteSpace: 'pre-wrap' as const,
-	color: colors.danger,
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.sm,
-}
+const [errorClass] = css.compose({
+	'--margin': 'var(--space_lg)',
+	'--padding': 'var(--space_md)',
+	'--white-space': 'pre-wrap',
+	'--color': 'var(--color_danger)',
+	'--font-family': 'var(--font_mono)',
+	'--font-size': 'var(--size_sm)',
+})()

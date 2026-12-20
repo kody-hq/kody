@@ -1,27 +1,23 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import {
 	closeDetails,
 	closeDetailsOnLinkClick,
 	useCloseOnNavigation,
 } from '../components/close-on-navigation.ts'
-import type { CSSObject } from '@emotion/react'
+
 import type { ReactNode } from 'react'
 import { SiteLink } from '../components/site-link.tsx'
 import { ExperimentBadge } from '../components/experiment-badge.tsx'
 import { renderIcon, type IconName } from '../components/icon.tsx'
-import { colors, transitions, spacing } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	accountRailGapBelowHeader,
-	hoverMq,
 	siteHeaderHeight,
 } from '#universal/styles/style-primitives.ts'
 import {
 	WorkspaceSwitcher,
 	type WorkspaceSwitcherData,
 } from '../components/workspace-switcher.tsx'
-
-/** Account nav collapses to a wrapping row below this width. */
-export const accountManagementNarrowMq = '@media (max-width: 600px)'
 
 type AccountManagementLinkNavItem = {
 	href: string
@@ -59,191 +55,176 @@ type AccountManagementInlineLinkNavProps = {
 }
 
 const railHeadingCss = {
-	display: 'grid',
-	gap: '0.1rem',
-	padding: `0 ${spacing.sm} ${spacing.sm}`,
-	margin: 0,
-	minWidth: 0,
+	'--display': 'grid',
+	'--gap': '0.1rem',
+	'--padding': `0 ${spacing.sm} ${spacing.sm}`,
+	'--margin': 0,
+	'--min-width': '0',
 }
 
 const railEyebrowCss = {
-	fontSize: '0.72rem',
-	fontWeight: 650,
-	letterSpacing: '0.06em',
-	textTransform: 'uppercase' as const,
-	color: colors.textMuted,
+	'--font-size': '0.72rem',
+	'--font-weight': 650,
+	'--letter-spacing': '0.06em',
+	'--text-transform': 'uppercase',
+	'--color': colors.textMuted,
 }
 
 const railNameCss = {
-	fontWeight: 650,
-	fontSize: '0.875rem',
-	color: colors.text,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap' as const,
+	'--font-weight': 650,
+	'--font-size': '0.875rem',
+	'--color': colors.text,
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
+	'--white-space': 'nowrap',
 }
 
-const railGroupLabelCss = {
-	margin: 0,
-	padding: `${spacing.md} ${spacing.sm} ${spacing.xs}`,
-	fontSize: '0.72rem',
-	fontWeight: 650,
-	letterSpacing: '0.06em',
-	textTransform: 'uppercase' as const,
-	color: colors.textMuted,
-}
+const [railGroupLabelClass] = css.compose({
+	'--margin': 0,
+	'--padding': 'var(--space_md) var(--space_sm) var(--space_xs)',
+	'--font-size': '0.72rem',
+	'--font-weight': 650,
+	'--letter-spacing': '0.06em',
+	'--text-transform': 'uppercase',
+	'--color': 'var(--color_text-muted)',
+})()
 
-const railGroupCss = {
-	display: 'flex',
-	flexDirection: 'column' as const,
-	gap: '0.1rem',
-}
+const [railGroupClass] = css.compose({
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--gap': '0.1rem',
+})()
 
 function renderRailHeading(heading: AccountManagementLinkNavProps['heading']) {
 	if (!heading) return null
 	return (
-		<p css={railHeadingCss} data-account-nav-heading>
-			<span css={railEyebrowCss}>{heading.eyebrow}</span>
-			{heading.name ? <span css={railNameCss}>{heading.name}</span> : null}
+		<p {...css(railHeadingCss)} data-account-nav-heading>
+			<span {...css(railEyebrowCss)}>{heading.eyebrow}</span>
+			{heading.name ? <span {...css(railNameCss)}>{heading.name}</span> : null}
 		</p>
 	)
 }
 
 function renderRailGroups(
 	groups: Array<AccountManagementLinkNavGroup>,
-	linkCss: CSSObject,
+	linkClass: string | undefined,
 ) {
 	return groups.map((group, index) => (
 		<div
 			key={group.label ?? `group-${index}`}
 			role={group.label ? 'group' : undefined}
 			aria-label={group.label ?? undefined}
-			css={railGroupCss}
+			className={railGroupClass}
 		>
 			{group.label ? (
-				<p data-rail-section aria-hidden="true" css={railGroupLabelCss}>
+				<p data-rail-section aria-hidden="true" className={railGroupLabelClass}>
 					<span data-rail-label>{group.label}</span>
 				</p>
 			) : null}
 			{group.note ? (
 				<p
-					css={{
-						margin: 0,
-						padding: `${spacing.xs} ${spacing.sm} ${spacing.sm}`,
-						fontSize: '0.8rem',
-						lineHeight: 1.4,
-						color: colors.textMuted,
-					}}
+					{...css({
+						'--margin': 0,
+						'--padding': `${spacing.xs} ${spacing.sm} ${spacing.sm}`,
+						'--font-size': '0.8rem',
+						'--line-height': 1.4,
+						'--color': colors.textMuted,
+					})}
 					data-rail-label
 					data-testid="account-rail-group-note"
 				>
 					{group.note}
 				</p>
 			) : null}
-			{renderAccountNavLinks(group.items, linkCss)}
+			{renderAccountNavLinks(group.items, linkClass)}
 		</div>
 	))
 }
 
-/** `.account-nav a` — quiet link pills; only the current one goes green. */
-const accountNavLinkCss: CSSObject = {
-	position: 'relative',
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	padding: `${spacing.xs} ${spacing.sm}`,
-	borderRadius: '10px',
-	color: colors.textMuted,
-	fontWeight: 400,
-	fontSize: '0.875rem',
-	textDecoration: 'none',
-	transition: `color ${transitions.fast}, background-color ${transitions.fast}`,
-	'& [data-icon]': {
-		flex: 'none',
-	},
-	[hoverMq]: {
-		'&:hover': {
-			color: colors.text,
-			backgroundColor: colors.surface,
-			transition: 'none',
-		},
-	},
-	'&[aria-current]': {
-		fontWeight: 500,
-		color: colors.primaryText,
-		backgroundColor: colors.primarySoft,
-	},
-}
+// Both the desktop rail and the mobile drawer render every link on the server.
+const accountLink = css.compose({
+	'--position': 'relative',
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--color': 'var(--color_text-muted)',
+	'--font-weight': 'var(--weight_normal)',
+	'--font-size': '0.875rem',
+	'--text-decoration': 'none',
+	'--transition':
+		'color var(--transition_fast), background-color var(--transition_fast)',
+	'--{&_[data-icon]}_flex': 'none',
+	'--fine-pointer_hover_color': 'var(--color_text)',
+	'--fine-pointer_hover_background-color': 'var(--color_surface)',
+	'--fine-pointer_hover_transition': 'none',
+	'--current_font-weight': 'var(--weight_medium)',
+	'--current_color': 'var(--color_primary-text)',
+	'--current_background-color': 'var(--color_primary-soft)',
+})
 
-const accountMobileNavLinkCss: CSSObject = {
-	...accountNavLinkCss,
-	display: 'flex',
-	alignItems: 'center',
-	minHeight: '44px',
-	padding: `${spacing.sm} ${spacing.md}`,
-	borderRadius: '0.45rem',
-}
+const [railLinkClass] = css.compose({
+	includes: [accountLink],
+	'--padding': 'var(--space_xs) var(--space_sm)',
+	'--border-radius': '10px',
+})()
 
-const accountMobileMenuCss: CSSObject = {
-	display: 'none',
-	position: 'relative',
-	border: `1px solid ${colors.border}`,
-	borderRadius: '0.75rem',
-	background: colors.surface,
-	'& > summary': {
-		display: 'flex',
-		alignItems: 'center',
-		gap: spacing.sm,
-		minHeight: '44px',
-		padding: `${spacing.sm} ${spacing.md}`,
-		cursor: 'pointer',
-		fontWeight: 650,
-		color: colors.text,
-		listStyle: 'none',
-	},
-	'& > summary::-webkit-details-marker': { display: 'none' },
-	'& > summary::marker': { content: '""' },
-	'& > summary [data-icon]': {
-		flex: 'none',
-		color: colors.textMuted,
-	},
-	'& > div': {
-		position: 'absolute',
-		top: '100%',
-		insetInline: 0,
-		zIndex: 1,
-		maxHeight: '65dvh',
-		overflowY: 'auto',
-		border: `1px solid ${colors.border}`,
-		borderRadius: '0.75rem',
-		background: colors.surface,
-	},
-	'& nav': {
-		display: 'grid',
-		gap: '0.1rem',
-		padding: `${spacing.sm} ${spacing.sm} ${spacing.sm}`,
-	},
-	[accountManagementNarrowMq]: {
-		display: 'block',
-	},
-}
+const [mobileLinkClass] = css.compose({
+	includes: [accountLink],
+	'--min-height': '44px',
+	'--padding': 'var(--space_sm) var(--space_md)',
+	'--border-radius': '0.45rem',
+})()
 
-const accountMobileMenuCurrentCss: CSSObject = {
-	color: colors.textMuted,
-	fontWeight: 500,
-	fontSize: '0.9rem',
+const [accountMobileMenuClass] = css.compose({
+	'--display': 'none',
+	'--position': 'relative',
+	'--border': '1px solid var(--color_border)',
+	'--border-radius': '0.75rem',
+	'--background': 'var(--color_surface)',
+	'--{&>summary}_display': 'flex',
+	'--{&>summary}_align-items': 'center',
+	'--{&>summary}_gap': 'var(--space_sm)',
+	'--{&>summary}_min-height': '44px',
+	'--{&>summary}_padding': 'var(--space_sm) var(--space_md)',
+	'--{&>summary}_cursor': 'pointer',
+	'--{&>summary}_font-weight': 650,
+	'--{&>summary}_color': 'var(--color_text)',
+	'--{&>summary}_list-style': 'none',
+	'--{&>summary::-webkit-details-marker}_display': 'none',
+	'--{&>summary::marker}_content': '""',
+	'--{&>summary_[data-icon]}_flex': 'none',
+	'--{&>summary_[data-icon]}_color': 'var(--color_text-muted)',
+	'--{&>div}_position': 'absolute',
+	'--{&>div}_top': '100%',
+	'--{&>div}_inset-inline': '0',
+	'--{&>div}_z-index': 1,
+	'--{&>div}_max-height': '65dvh',
+	'--{&>div}_overflow-y': 'auto',
+	'--{&>div}_border': '1px solid var(--color_border)',
+	'--{&>div}_border-radius': '0.75rem',
+	'--{&>div}_background': 'var(--color_surface)',
+	'--{&_nav}_display': 'grid',
+	'--{&_nav}_gap': '0.1rem',
+	'--{&_nav}_padding': 'var(--space_sm) var(--space_sm) var(--space_sm)',
+	'--max-600_display': 'block',
+})()
+
+const accountMobileMenuCurrentCss: TokenamiProperties = {
+	'--color': colors.textMuted,
+	'--font-weight': 500,
+	'--font-size': '0.9rem',
 }
 
 function renderAccountNavLinks(
 	items: Array<AccountManagementLinkNavItem>,
-	linkCss: CSSObject,
+	linkClass: string | undefined,
 ) {
 	return items.map((item) => (
 		<SiteLink
 			key={item.href}
 			href={item.href}
 			aria-current={item.active ? 'page' : undefined}
-			css={linkCss}
+			className={linkClass}
 		>
 			{item.icon ? renderIcon(item.icon, { size: '1.05em' }) : null}
 			<span data-rail-label>
@@ -274,28 +255,26 @@ export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
 				<nav
 					aria-label={props.label}
 					data-account-nav
-					css={{
+					{...css({
 						// Normal flow reserves the full rail height in server-rendered HTML.
-						height: '100%',
-						width: '200px',
-						[accountManagementNarrowMq]: {
-							display: 'none',
-						},
-					}}
+						'--height': '100%',
+						'--width': '200px',
+						'--max-600_display': 'none',
+					})}
 				>
 					<div
-						css={{
+						{...css({
 							// Sticks at the header bottom so natural and sticky
 							// tops match (no short-list jump). Padding restores
 							// the established long-list breathing room so the
 							// first rail content lands at `accountRailContentTop`.
-							position: 'sticky',
-							top: siteHeaderHeight,
-							paddingTop: accountRailGapBelowHeader,
-							display: 'flex',
-							flexDirection: 'column',
-							gap: '0.1rem',
-						}}
+							'--position': 'sticky',
+							'--top': siteHeaderHeight,
+							'--padding-top': accountRailGapBelowHeader,
+							'--display': 'flex',
+							'--flex-direction': 'column',
+							'--gap': '0.1rem',
+						})}
 					>
 						{showRailSwitcher && props.workspaceSwitcher ? (
 							<WorkspaceSwitcher
@@ -305,11 +284,11 @@ export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
 						) : (
 							renderRailHeading(props.heading)
 						)}
-						{renderRailGroups(props.groups, accountNavLinkCss)}
+						{renderRailGroups(props.groups, railLinkClass)}
 					</div>
 				</nav>
 				<details
-					css={accountMobileMenuCss}
+					className={accountMobileMenuClass}
 					ref={closeOnNavigation}
 					onClickCapture={closeDetailsOnLinkClick}
 				>
@@ -319,7 +298,7 @@ export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
 							{props.heading?.name ?? props.heading?.eyebrow ?? props.label}
 						</span>
 						{current ? (
-							<span css={accountMobileMenuCurrentCss}>{current.label}</span>
+							<span {...css(accountMobileMenuCurrentCss)}>{current.label}</span>
 						) : null}
 					</summary>
 					<div>
@@ -330,7 +309,7 @@ export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
 									placement="drawer"
 								/>
 							) : null}
-							{renderRailGroups(props.groups, accountMobileNavLinkCss)}
+							{renderRailGroups(props.groups, mobileLinkClass)}
 						</nav>
 						{props.mobileFooter}
 					</div>
@@ -351,19 +330,19 @@ export function AccountManagementInlineLinkNav(
 	return (
 		<nav
 			aria-label={props.label}
-			css={{
-				display: 'flex',
-				flexWrap: 'wrap',
-				alignItems: 'center',
-				gap: spacing.xs,
-			}}
+			{...css({
+				'--display': 'flex',
+				'--flex-wrap': 'wrap',
+				'--align-items': 'center',
+				'--gap': spacing.xs,
+			})}
 		>
 			{props.items.map((item) => (
 				<SiteLink
 					key={item.href}
 					href={item.href}
 					aria-current={item.active ? 'page' : undefined}
-					css={accountMobileNavLinkCss}
+					className={mobileLinkClass}
 				>
 					{item.label}
 					{item.experiment ? (

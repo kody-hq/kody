@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { staticDocumentHead } from '../components/document-head.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { loadAdminIndex } from '#start/server/admin-index'

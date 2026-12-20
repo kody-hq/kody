@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { ShortcutContext } from '../../commands/shortcut-context.tsx'
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
 import { colors } from '#universal/styles/tokens.ts'
@@ -100,15 +100,15 @@ function OfficeViewer({
 					ready.current = true
 					send()
 				}}
-				css={{
-					display: 'block',
-					width: '100%',
-					height: inline ? 460 : '100%',
-					minHeight: inline ? 460 : 0,
-					flex: 1,
-					border: 0,
-					background: colors.background,
-				}}
+				{...css({
+					'--display': 'block',
+					'--width': '100%',
+					'--height': inline ? '460px' : '100%',
+					'--min-height': inline ? '460px' : '0',
+					'--flex': 1,
+					'--border': '0',
+					'--background': colors.background,
+				})}
 			/>
 		</>
 	)

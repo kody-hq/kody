@@ -37,10 +37,10 @@ conditions, and test hooks; its messages say what to do.
 
 ## Page containers
 
-- A page-level container uses the same box as the site header:
-  `maxWidth: layoutMaxWidths.extended`, `marginInline: 'auto'`, and `pageGutter`
-  for its horizontal padding — all from
-  `packages/worker/universal/styles/style-primitives.ts`.
+- A page-level container shares the site header’s width and gutters. Use
+  `'--max-width': layoutMaxWidths.extended`, `'--margin-inline': 'auto'` and
+  `'--padding-inline': pageGutter`. Import the width and gutter from
+  `#universal/styles/tokens.ts`.
 - Do not pick horizontal padding from the spacing tokens (`spacing.lg` and
   friends) for a page container. Those are fixed, `pageGutter` is
   `clamp(1.25rem, 4vw, 2.5rem)`, and on a wide viewport the fixed value is the

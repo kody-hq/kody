@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	profilePageCss,
 	profileLayoutCss,
@@ -80,7 +80,7 @@ export function ProfileRoute({
 						resetScroll: false,
 					})
 				}}
-				css={searchFormCss}
+				{...css(searchFormCss)}
 			>
 				{filters.visibility !== 'all' ? (
 					<input type="hidden" name="visibility" value={filters.visibility} />
@@ -103,15 +103,19 @@ export function ProfileRoute({
 				{filters.dir !== defaultProfilePackageSortDirection(filters.sort) ? (
 					<input type="hidden" name="dir" value={filters.dir} />
 				) : null}
-				<label css={searchFieldCss}>
-					<span css={fieldLabelCss}>Search repositories</span>
+				<label {...searchFieldProps}>
+					<span {...css(fieldLabelCss)}>Search repositories</span>
 					<ProfileRepositorySearchInput
 						username={username}
 						basePath={basePath}
 						filters={filters}
 					/>
 				</label>
-				<Button type="submit" variant="primary" css={{ alignSelf: 'end' }}>
+				<Button
+					type="submit"
+					variant="primary"
+					{...css({ '--align-self': 'end' })}
+				>
 					Search
 				</Button>
 			</form>
@@ -144,13 +148,13 @@ export function ProfileRoute({
 	)
 	if (basePath)
 		return (
-			<div css={mainCss} data-testid="workspace-repositories">
+			<div className={mainClass} data-testid="workspace-repositories">
 				{repositoryList}
 			</div>
 		)
 	return (
-		<section css={profilePageCss} data-testid="profile-page">
-			<div css={profileLayoutCss}>
+		<section {...css(profilePageCss)} data-testid="profile-page">
+			<div {...css(profileLayoutCss)}>
 				{readyShell
 					? renderProfileIdentity(readyShell, {
 							workspaceOrgSlug: session?.organizations.find(
@@ -160,8 +164,8 @@ export function ProfileRoute({
 						})
 					: null}
 
-				<div css={mainCss}>
-					<h2 css={packagesHeadingCss}>Repositories</h2>
+				<div className={mainClass}>
+					<h2 {...css(packagesHeadingCss)}>Repositories</h2>
 					{repositoryList}
 				</div>
 			</div>
@@ -169,44 +173,43 @@ export function ProfileRoute({
 	)
 }
 
-const mainCss = {
-	display: 'grid',
-	gap: spacing.lg,
-	minWidth: 0,
-} satisfies CSSObject
+const [mainClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_lg)',
+	'--min-width': '0',
+})()
 
 const packagesHeadingCss = {
-	margin: 0,
-	fontFamily: typography.fontFamilyDisplay,
-	fontSize: 'clamp(1.35rem, 2.4vw, 1.7rem)',
-	fontWeight: 720,
-	letterSpacing: '-0.018em',
-	color: colors.text,
-} satisfies CSSObject
+	'--margin': 0,
+	'--font-family': typography.fontFamilyDisplay,
+	'--font-size': 'clamp(1.35rem, 2.4vw, 1.7rem)',
+	'--font-weight': 720,
+	'--letter-spacing': '-0.018em',
+	'--color': colors.text,
+} satisfies TokenamiProperties
 
 const unavailableTitleCss = {
-	margin: 0,
-	fontSize: typography.fontSize['2xl'],
-	fontWeight: typography.fontWeight.semibold,
-} satisfies CSSObject
+	'--margin': 0,
+	'--font-size': typography.fontSize['2xl'],
+	'--font-weight': typography.fontWeight.semibold,
+} satisfies TokenamiProperties
 
 const searchFormCss = {
-	display: 'flex',
-	gap: spacing.md,
-	alignItems: 'end',
-	flexWrap: 'wrap' as const,
-} satisfies CSSObject
+	'--display': 'flex',
+	'--gap': spacing.md,
+	'--align-items': 'end',
+	'--flex-wrap': 'wrap',
+} satisfies TokenamiProperties
 
-const searchFieldCss = {
-	...fieldCss,
-	flex: '1 1 16rem',
-	minWidth: '12rem',
-} satisfies CSSObject
+const searchFieldProps = css(fieldCss, {
+	'--flex': '1 1 16rem',
+	'--min-width': '12rem',
+})
 
 export function ProfileUnavailable() {
 	return (
-		<section css={profilePageCss} data-testid="profile-unavailable">
-			<h1 css={unavailableTitleCss}>This profile isn't available.</h1>
+		<section {...css(profilePageCss)} data-testid="profile-unavailable">
+			<h1 {...css(unavailableTitleCss)}>This profile isn't available.</h1>
 		</section>
 	)
 }

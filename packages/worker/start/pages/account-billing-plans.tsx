@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import type {
@@ -12,7 +12,6 @@ import {
 import type { BillingInterval } from '../billing-checkout.ts'
 import {
 	colors,
-	mq,
 	radius,
 	spacing,
 	typography,
@@ -143,14 +142,12 @@ export function renderAccountBillingPlans(input: {
 	return (
 		<AccountManagementPanel title="Plans">
 			<div
-				css={{
-					display: 'grid',
-					gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-					gap: spacing.md,
-					[mq.mobile]: {
-						gridTemplateColumns: '1fr',
-					},
-				}}
+				{...css({
+					'--display': 'grid',
+					'--grid-template-columns': 'repeat(2, minmax(0, 1fr))',
+					'--gap': spacing.md,
+					'--mobile_grid-template-columns': '1fr',
+				})}
 			>
 				{planTiers.map((tier) => {
 					const paidTier: PaidTier | null = tier.id === 'free' ? null : tier.id
@@ -188,48 +185,48 @@ export function renderAccountBillingPlans(input: {
 					return (
 						<div
 							key={tier.id}
-							css={{
-								display: 'grid',
-								gap: spacing.sm,
-								alignContent: 'start',
-								padding: spacing.md,
-								borderRadius: radius.md,
-								border: `1px solid ${colors.border}`,
-								backgroundColor: colors.background,
-							}}
+							{...css({
+								'--display': 'grid',
+								'--gap': spacing.sm,
+								'--align-content': 'start',
+								'--padding': spacing.md,
+								'--border-radius': radius.md,
+								'--border': `1px solid ${colors.border}`,
+								'--background-color': colors.background,
+							})}
 						>
 							<strong
-								css={{
-									fontSize: typography.fontSize.base,
-									fontWeight: typography.fontWeight.semibold,
-									color: colors.text,
-								}}
+								{...css({
+									'--font-size': typography.fontSize.base,
+									'--font-weight': typography.fontWeight.semibold,
+									'--color': colors.text,
+								})}
 							>
 								{tier.name}
 							</strong>
 							<span
-								css={{
-									fontSize: typography.fontSize.lg,
-									fontWeight: typography.fontWeight.semibold,
-									color: colors.text,
-								}}
+								{...css({
+									'--font-size': typography.fontSize.lg,
+									'--font-weight': typography.fontWeight.semibold,
+									'--color': colors.text,
+								})}
 							>
 								{tier.price}
 							</span>
 							{tier.annualPrice ? (
 								<span
-									css={{
-										fontSize: typography.fontSize.sm,
-										color: colors.textMuted,
-									}}
+									{...css({
+										'--font-size': typography.fontSize.sm,
+										'--color': colors.textMuted,
+									})}
 								>
 									{tier.annualPrice}
 								</span>
 							) : null}
-							<p css={descriptionCss}>{tier.description}</p>
+							<p {...css(descriptionCss)}>{tier.description}</p>
 							{paidTier && !personal ? (
 								<p
-									css={{ margin: 0, color: colors.text }}
+									{...css({ '--margin': 0, '--color': colors.text })}
 									data-testid="billing-seat-pricing"
 								>
 									{describeSeatPricing(
@@ -241,7 +238,7 @@ export function renderAccountBillingPlans(input: {
 								</p>
 							) : null}
 							{billing.usageHref ? (
-								<p css={{ margin: 0 }}>
+								<p {...css({ '--margin': 0 })}>
 									<TextLink href={billing.usageHref}>
 										See your current usage
 									</TextLink>
@@ -249,11 +246,11 @@ export function renderAccountBillingPlans(input: {
 							) : null}
 							{intervalSwitch && paidTier ? (
 								<div
-									css={{
-										display: 'flex',
-										flexWrap: 'wrap',
-										gap: spacing.sm,
-									}}
+									{...css({
+										'--display': 'flex',
+										'--flex-wrap': 'wrap',
+										'--gap': spacing.sm,
+									})}
 								>
 									<Button type="button" disabled variant="secondary">
 										{isCurrent ? 'Current plan' : 'Your subscription'}
@@ -281,30 +278,25 @@ export function renderAccountBillingPlans(input: {
 									</Button>
 								</div>
 							) : showSubscribe && paidTier ? (
-								<div
-									css={{
-										display: 'grid',
-										gap: spacing.sm,
-									}}
-								>
+								<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 									<fieldset
-										css={{
-											margin: 0,
-											padding: 0,
-											border: 'none',
-											display: 'grid',
-											gap: spacing.xs,
-										}}
+										{...css({
+											'--margin': 0,
+											'--padding': 0,
+											'--border': 'none',
+											'--display': 'grid',
+											'--gap': spacing.xs,
+										})}
 									>
-										<legend css={visuallyHiddenCss}>
+										<legend {...css(visuallyHiddenCss)}>
 											{tier.name} billing interval
 										</legend>
 										<label
-											css={{
-												display: 'flex',
-												gap: spacing.sm,
-												alignItems: 'center',
-											}}
+											{...css({
+												'--display': 'flex',
+												'--gap': spacing.sm,
+												'--align-items': 'center',
+											})}
 										>
 											<Radio
 												name={`${paidTier}-interval`}
@@ -316,11 +308,11 @@ export function renderAccountBillingPlans(input: {
 											<span>Monthly</span>
 										</label>
 										<label
-											css={{
-												display: 'flex',
-												gap: spacing.sm,
-												alignItems: 'center',
-											}}
+											{...css({
+												'--display': 'flex',
+												'--gap': spacing.sm,
+												'--align-items': 'center',
+											})}
 										>
 											<Radio
 												name={`${paidTier}-interval`}
@@ -333,12 +325,14 @@ export function renderAccountBillingPlans(input: {
 										</label>
 									</fieldset>
 									{activeStripePlan ? null : (
-										<label css={{ display: 'grid', gap: spacing.xs }}>
+										<label
+											{...css({ '--display': 'grid', '--gap': spacing.xs })}
+										>
 											<span
-												css={{
-													fontSize: typography.fontSize.sm,
-													color: colors.text,
-												}}
+												{...css({
+													'--font-size': typography.fontSize.sm,
+													'--color': colors.text,
+												})}
 											>
 												Promo code (optional)
 											</span>
@@ -349,12 +343,12 @@ export function renderAccountBillingPlans(input: {
 												spellCheck={false}
 												maxLength={64}
 												value={input.promoCode}
-												css={promoInputCss}
+												{...css(promoInputCss)}
 												onChange={(event) =>
 													input.onPromoCodeChange(event.currentTarget.value)
 												}
 											/>
-											<span css={descriptionCss}>
+											<span {...css(descriptionCss)}>
 												A Stripe discount on your Pro price. Each code works
 												with monthly or annual billing, not both. Referral links
 												and usernames are not promo codes; a referral goes under
@@ -400,9 +394,9 @@ export function renderAccountBillingPlans(input: {
 				})}
 			</div>
 			{activeStripePlan && !paymentActionNeeded ? (
-				<p css={descriptionCss}>{proratedSwitchNote}</p>
+				<p {...css(descriptionCss)}>{proratedSwitchNote}</p>
 			) : null}
 		</AccountManagementPanel>
 	)
 }
-const promoInputCss = { maxWidth: '16rem' }
+const promoInputCss = { '--max-width': '16rem' }

@@ -1,0 +1,17 @@
+{
+	"compilerOptions": {
+		"types": [],
+		"noResolve": true,
+		"jsx": "react-jsx",
+		"noEmit": true
+	},
+	"include": [
+		"../packages/worker/start/**/*.tsx",
+		"../packages/worker/start/components/**/*.ts",
+		"../packages/worker/start/pages/**/*.ts",
+		"../packages/worker/start/commands/**/*.ts",
+		"../packages/worker/client/**/*",
+		"../packages/worker/universal/**/*.ts"
+	],
+	"exclude": ["**/*.test.*", "**/routeTree.gen.ts"]
+}

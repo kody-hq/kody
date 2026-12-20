@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { SiteLink } from '../../components/site-link.tsx'
 import { IntegrationsSetupScene } from './integrations-scenes.tsx'
 export function IntegrationsSetup() {

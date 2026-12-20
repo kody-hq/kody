@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { VirtualCollection } from '../components/virtual-collection.tsx'
 import {
 	Fragment,
@@ -258,21 +258,21 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 					?.querySelector<HTMLElement>('nav')
 					?.focus({ preventScroll: true })
 			}}
-			css={{
-				marginInline: 'calc(-1 * var(--workspace-panel-gutter, 0px))',
-				backgroundColor: `light-dark(${colors.surface}, color-mix(in srgb, ${colors.surface} 40%, ${colors.background}))`,
-				display: 'flex',
-				overflowX: 'auto',
-				minHeight: 0,
-				flex: 1,
-				minWidth: 0,
-				borderTop: `1px solid ${colors.border}`,
-				borderBottom: `1px solid ${colors.border}`,
-				scrollSnapType: 'x proximity',
-				scrollBehavior: 'smooth',
-				userSelect: drag === null ? undefined : 'none',
-				'@media(prefers-reduced-motion:reduce)': { scrollBehavior: 'auto' },
-			}}
+			{...css({
+				'--margin-inline': 'calc(-1 * var(--_workspace-panel-gutter, 0px))',
+				'--background-color': `light-dark(${colors.surface}, color-mix(in srgb, ${colors.surface} 40%, ${colors.background}))`,
+				'--display': 'flex',
+				'--overflow-x': 'auto',
+				'--min-height': '0',
+				'--flex': 1,
+				'--min-width': '0',
+				'--border-top': `1px solid ${colors.border}`,
+				'--border-bottom': `1px solid ${colors.border}`,
+				'--scroll-snap-type': 'x proximity',
+				'--scroll-behavior': 'smooth',
+				'--user-select': drag === null ? undefined : 'none',
+				'--reduce-motion_scroll-behavior': 'auto',
+			})}
 		>
 			{columns.map((parent, index) => {
 				const children = files
@@ -343,20 +343,20 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 									?.querySelector<HTMLElement>('[aria-current]')
 									?.focus({ preventScroll: true })
 							}}
-							css={{
-								display: 'flex',
-								flexDirection: 'column',
-								flex: `0 0 ${widthOf(index)}px`,
-								minWidth: fileColumnWidth.min,
-								overflowY: 'auto',
-								padding: `${spacing.sm} ${spacing.xs}`,
-								paddingInlineStart:
+							{...css({
+								'--display': 'flex',
+								'--flex-direction': 'column',
+								'--flex': `0 0 ${widthOf(index)}px`,
+								'--min-width': `${fileColumnWidth.min}px`,
+								'--overflow-y': 'auto',
+								'--padding': `${spacing.sm} ${spacing.xs}`,
+								'--padding-inline-start':
 									index === 0
-										? 'calc(var(--workspace-panel-gutter, 18px) - 8px)'
-										: 5,
-								boxSizing: 'border-box',
-								scrollSnapAlign: 'start',
-							}}
+										? 'calc(var(--_workspace-panel-gutter, var(--space_md) + 2px) - var(--space_sm))'
+										: 1.25,
+								'--box-sizing': 'border-box',
+								'--scroll-snap-align': 'start',
+							})}
 						>
 							<VirtualCollection
 								activeKey={path[index]?.id}
@@ -364,7 +364,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 								renderItem={(itemIndex) => {
 									const file = children[itemIndex]!
 									return (
-										<div key={file.id} css={{ position: 'relative' }}>
+										<div key={file.id} {...css({ '--position': 'relative' })}>
 											<SiteLink
 												key={file.id}
 												data-workspace-item={file.id}
@@ -484,30 +484,29 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 															?.focus()
 													}
 												}}
-
-												css={{
-													display: 'flex',
-													alignItems: 'center',
-													gap: spacing.sm,
-													minHeight: 32,
-													boxSizing: 'border-box',
-													padding: `${spacing.xs} ${spacing.sm}`,
-													borderRadius: 5,
-													color: colors.text,
-													textDecoration: 'none',
-													background:
-														path[index]?.id === file.id
-															? index === (activeColumn ?? path.length - 1)
-																? colors.primarySoft
-																: colors.borderSubtle
-															: 'transparent',
-													'&:focus, &:focus-visible': {
-														outline: 'none',
-														boxShadow: 'none',
+												{...css(
+													{
+														'--display': 'flex',
+														'--align-items': 'center',
+														'--gap': spacing.sm,
+														'--min-height': '32px',
+														'--box-sizing': 'border-box',
+														'--padding': `${spacing.xs} ${spacing.sm}`,
+														'--border-radius': '5px',
+														'--color': colors.text,
+														'--text-decoration': 'none',
+														'--background':
+															path[index]?.id === file.id
+																? index === (activeColumn ?? path.length - 1)
+																	? colors.primarySoft
+																	: colors.borderSubtle
+																: 'transparent',
+														'--{&:focus,&:focus-visible}_outline': 'none',
+														'--{&:focus,&:focus-visible}_box-shadow': 'none',
 													},
-													'&:hover': pointerHover
+													pointerHover
 														? {
-																background:
+																'--hover_background':
 																	path[index]?.id === file.id
 																		? index ===
 																			(activeColumn ?? path.length - 1)
@@ -516,17 +515,17 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 																		: colors.borderSubtle,
 															}
 														: {},
-												}}
+												)}
 											>
 												{renderIcon(file)}
 												<span
 													data-browser-name
-													css={{
-														flex: 1,
-														overflow: 'hidden',
-														textOverflow: 'ellipsis',
-														whiteSpace: 'nowrap',
-													}}
+													{...css({
+														'--flex': 1,
+														'--overflow': 'hidden',
+														'--text-overflow': 'ellipsis',
+														'--white-space': 'nowrap',
+													})}
 												>
 													{file.name}
 												</span>
@@ -535,7 +534,10 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 														files.some(
 															(child) => child.parentId === file.id,
 														))) && (
-													<span aria-hidden css={{ color: colors.textMuted }}>
+													<span
+														aria-hidden
+														{...css({ '--color': colors.textMuted })}
+													>
 														›
 													</span>
 												)}
@@ -557,11 +559,11 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 							{parent && parent.id === pendingFolderId && (
 								<p
 									role="status"
-									css={{
-										color: colors.textMuted,
-										padding: `${spacing.sm} ${spacing.sm}`,
-										fontSize: 12,
-									}}
+									{...css({
+										'--color': colors.textMuted,
+										'--padding': `${spacing.sm} ${spacing.sm}`,
+										'--font-size': '12px',
+									})}
 								>
 									Loading…
 								</p>
@@ -585,14 +587,14 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 							onResize={(width, all) =>
 								all ? resizeAllColumns(width) : resizeColumn(index, width)
 							}
-							css={{
+							{...css({
 								// 7px to grab, 1px of layout: it overlaps 3px of each neighbor.
-								flex: '0 0 7px',
-								marginInline: `calc(-1 * ${spacing.xs})`,
-								position: 'relative',
-								zIndex: 1,
-								background: `linear-gradient(${colors.border}, ${colors.border}) center / 1px 100% no-repeat`,
-							}}
+								'--flex': '0 0 7px',
+								'--margin-inline': `calc(-1 * ${spacing.xs})`,
+								'--position': 'relative',
+								'--z-index': 1,
+								'--background': `linear-gradient(${colors.border}, ${colors.border}) center / 1px 100% no-repeat`,
+							})}
 						/>
 					</Fragment>
 				)
@@ -600,14 +602,14 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 			{emptyPreview && !previewsSelected && !pendingFolderId ? (
 				<section
 					aria-label="No file selected"
-					css={{
-						flex: '1 1 0',
-						display: 'flex',
-						flexDirection: 'column',
-						minHeight: 0,
-						minWidth: 0,
-						scrollSnapAlign: 'start',
-					}}
+					{...css({
+						'--flex': '1 1 0',
+						'--display': 'flex',
+						'--flex-direction': 'column',
+						'--min-height': '0',
+						'--min-width': '0',
+						'--scroll-snap-align': 'start',
+					})}
 				>
 					{emptyPreview}
 				</section>
@@ -616,36 +618,36 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 				<section
 					aria-label={`Preview ${selected.name}`}
 					data-workspace-item={selected.id}
-					css={{
-						flex: '1 1 440px',
-						display: 'flex',
-						flexDirection: 'column',
-						gap: spacing.md,
-						minHeight: 0,
-						minWidth: 320,
-						padding: fullPreview ? 0 : 16,
-						overflow: 'auto',
-						scrollSnapAlign: 'start',
-					}}
+					{...css({
+						'--flex': '1 1 440px',
+						'--display': 'flex',
+						'--flex-direction': 'column',
+						'--gap': spacing.md,
+						'--min-height': '0',
+						'--min-width': '320px',
+						'--padding': fullPreview ? 0 : 4,
+						'--overflow': 'auto',
+						'--scroll-snap-align': 'start',
+					})}
 				>
 					{!fullPreview && (
 						<div
-							css={{
-								display: 'flex',
-								alignItems: 'center',
-								gap: spacing.sm,
-								flexShrink: 0,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--align-items': 'center',
+								'--gap': spacing.sm,
+								'--flex-shrink': 0,
+							})}
 						>
 							{!fullPreview && (
 								<>
 									{renderIcon(selected)}
 									<strong
-										css={{
-											flex: 1,
-											overflow: 'hidden',
-											textOverflow: 'ellipsis',
-										}}
+										{...css({
+											'--flex': 1,
+											'--overflow': 'hidden',
+											'--text-overflow': 'ellipsis',
+										})}
 									>
 										{selected.name}
 									</strong>
@@ -653,11 +655,11 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 							)}
 							<SiteLink
 								href={href(selected.id)}
-								css={{
-									color: colors.textMuted,
-									textDecoration: 'none',
-									fontSize: 12,
-								}}
+								{...css({
+									'--color': colors.textMuted,
+									'--text-decoration': 'none',
+									'--font-size': '12px',
+								})}
 							>
 								Open ↗
 							</SiteLink>
@@ -738,28 +740,30 @@ export function WorkspaceIconGrid({
 							tabIndex={active === 'system:packages' ? 0 : -1}
 							onFocus={() => setFocusId('system:packages')}
 							href={`/@${orgSlug}/-/files?collection=packages`}
-							css={{
-								display: 'flex',
-								flexDirection: 'column',
-								alignItems: 'center',
-								gap: spacing.sm,
-								padding: spacing.sm,
-								color: colors.text,
-								textDecoration: 'none',
-								fontSize: 12,
-								borderRadius: 8,
-								'&:hover': pointerHover
-									? { background: colors.borderSubtle }
+							{...css(
+								{
+									'--display': 'flex',
+									'--flex-direction': 'column',
+									'--align-items': 'center',
+									'--gap': spacing.sm,
+									'--padding': spacing.sm,
+									'--color': colors.text,
+									'--text-decoration': 'none',
+									'--font-size': '12px',
+									'--border-radius': '8px',
+								},
+								pointerHover
+									? { '--hover_background': colors.borderSubtle }
 									: {},
-							}}
+							)}
 						>
 							<div
-								css={{
-									height: thumbnailSize - 40,
-									width: '100%',
-									display: 'grid',
-									placeItems: 'center',
-								}}
+								{...css({
+									'--height': `${thumbnailSize - 40}px`,
+									'--width': '100%',
+									'--display': 'grid',
+									'--place-items': 'center',
+								})}
 							>
 								<svg
 									width="40"
@@ -784,62 +788,57 @@ export function WorkspaceIconGrid({
 						tabIndex={active === file.id ? 0 : -1}
 						onFocus={() => setFocusId(file.id)}
 						href={itemHref?.(file.id) ?? `/@${orgSlug}/-/files?file=${file.id}`}
-						css={{
-							display: 'flex',
-							flexDirection: 'column',
-							gap: spacing.sm,
-							padding: spacing.sm,
-							alignItems: 'center',
-							borderRadius: 8,
-							textDecoration: 'none',
-							color: colors.text,
-							'&:focus-visible': {
-								outline: `2px solid ${colors.primary}`,
-								outlineOffset: 2,
+						{...css(
+							{
+								'--display': 'flex',
+								'--flex-direction': 'column',
+								'--gap': spacing.sm,
+								'--padding': spacing.sm,
+								'--align-items': 'center',
+								'--border-radius': '8px',
+								'--text-decoration': 'none',
+								'--color': colors.text,
+								'--focus-visible_outline': `2px solid ${colors.primary}`,
+								'--focus-visible_outline-offset': '2px',
 							},
-							'&:hover': pointerHover
-								? { background: colors.borderSubtle }
-								: {},
-						}}
+							pointerHover ? { '--hover_background': colors.borderSubtle } : {},
+						)}
 					>
 						<div
-							css={{
-								height: thumbnailSize - 40,
-								width: '100%',
-								display: 'grid',
-								placeItems: 'center',
-								'& > svg': {
-									width: Math.max(28, thumbnailSize * 0.3),
-									height: Math.max(28, thumbnailSize * 0.3),
-								},
-							}}
+							{...css({
+								'--height': `${thumbnailSize - 40}px`,
+								'--width': '100%',
+								'--display': 'grid',
+								'--place-items': 'center',
+								'--{&>svg}_width': `${Math.max(28, thumbnailSize * 0.3)}px`,
+								'--{&>svg}_height': `${Math.max(28, thumbnailSize * 0.3)}px`,
+							})}
 						>
 							{!itemHref && file.mediaType.startsWith('image/') ? (
 								<img
 									loading="lazy"
 									src={fileAssetUrl(orgSlug, file.id, file.revisionId)}
 									alt=""
-									css={{
-										maxWidth: '100%',
-										maxHeight: thumbnailSize - 40,
-										objectFit: 'contain',
-									}}
+									{...css({
+										'--max-width': '100%',
+										'--max-height': `${thumbnailSize - 40}px`,
+										'--object-fit': 'contain',
+									})}
 								/>
 							) : (
 								renderIcon(file)
 							)}
 						</div>
 						<span
-							css={{
-								fontSize: 12,
-								textAlign: 'center',
-								overflowWrap: 'anywhere',
-								lineHeight: 1.4,
-								display: '-webkit-box',
-								WebkitLineClamp: 2,
-								WebkitBoxOrient: 'vertical',
-								overflow: 'hidden',
-							}}
+							data-clamp-lines="2"
+							{...css({
+								'--font-size': '12px',
+								'--text-align': 'center',
+								'--overflow-wrap': 'anywhere',
+								'--line-height': 1.4,
+								'--display': '-webkit-box',
+								'--overflow': 'hidden',
+							})}
 						>
 							{file.name}
 						</span>
@@ -892,7 +891,13 @@ function InlineFileRename({
 				event.preventDefault()
 				void save()
 			}}
-			css={{ position: 'absolute', left: 31, right: 7, top: 3, zIndex: 2 }}
+			{...css({
+				'--position': 'absolute',
+				'--left': '31px',
+				'--right': '7px',
+				'--top': '3px',
+				'--z-index': 2,
+			})}
 		>
 			{/* oxlint-disable-next-line kody-custom/no-raw-form-control -- inline rename sized to the 26px tree row */}
 			<input
@@ -922,31 +927,30 @@ function InlineFileRename({
 						onDone()
 					}
 				}}
-				css={{
-					boxSizing: 'border-box',
-					width: '100%',
-					minWidth: 0,
-					height: 26,
-					padding: `2px ${spacing.xs}`,
-					font: 'inherit',
-					fontSize: 13,
-					color: colors.text,
-					background: colors.surface,
-					border: `1px solid ${colors.primary}`,
-					borderRadius: 3,
-					outline: 'none',
-				}}
+				{...css({
+					'--box-sizing': 'border-box',
+					'--width': '100%',
+					'--min-width': '0',
+					'--height': '26px',
+					'--padding': `2px ${spacing.xs}`,
+					'--font-size': '13px',
+					'--color': colors.text,
+					'--background': colors.surface,
+					'--border': `1px solid ${colors.primary}`,
+					'--border-radius': '3px',
+					'--outline': 'none',
+				})}
 			/>
 			{error && (
 				<span
 					role="alert"
-					css={{
-						display: 'block',
-						padding: spacing.xs,
-						background: colors.surface,
-						color: colors.danger,
-						fontSize: 11,
-					}}
+					{...css({
+						'--display': 'block',
+						'--padding': spacing.xs,
+						'--background': colors.surface,
+						'--color': colors.danger,
+						'--font-size': '11px',
+					})}
 				>
 					{error}
 				</span>

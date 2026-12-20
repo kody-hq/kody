@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { SelectCombobox } from '../components/select-combobox.tsx'
 import { createPageQuery } from '../page-query.ts'
 import { loadOrgTeamMemberOptions } from '#start/server/org-management'
@@ -19,13 +19,8 @@ import {
 import type { OrgTeamsLoaderData } from '#universal/loader-data.ts'
 import { orgIdentity } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
-import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
-import type { CSSObject } from '@emotion/react'
+import { spacing } from '#universal/styles/tokens.ts'
+
 import { useQuery, type QueryKey } from '@tanstack/react-query'
 import { useState } from 'react'
 import { renderIcon } from '../components/icon.tsx'
@@ -139,7 +134,7 @@ function OrgTeamsContent({
 			) : null}
 			<AccountManagementPanel title="Teams" ariaLabel="Organization teams">
 				{data.teams.length === 0 ? (
-					<p css={mutedCopyCss} data-testid="org-teams-empty">
+					<p className={mutedCopyClass} data-testid="org-teams-empty">
 						No teams yet.
 					</p>
 				) : (
@@ -149,15 +144,19 @@ function OrgTeamsContent({
 							label="Search teams"
 							noun="teams"
 						/>
-						<ul css={listCss} data-testid="org-teams">
+						<ul {...css(listCss)} data-testid="org-teams">
 							{teams.shown.map((team) => (
-								<li key={team.id} data-testid="org-team" css={teamCardCss}>
-									<div css={teamHeaderCss}>
-										<span css={rowTextCss}>
-											<span css={rowNameCss} title={team.name}>
+								<li
+									key={team.id}
+									data-testid="org-team"
+									className={teamCardClass}
+								>
+									<div className={teamHeaderClass}>
+										<span className={rowTextClass}>
+											<span className={rowNameClass} title={team.name}>
 												{team.name}
 											</span>
-											<span css={rowDetailCss}>
+											<span className={rowDetailClass}>
 												@{team.slug}
 												{team.description?.trim()
 													? ` · ${team.description.trim()}`
@@ -167,7 +166,7 @@ function OrgTeamsContent({
 										</span>
 									</div>
 									{team.members.length > 0 ? (
-										<ul css={memberListCss}>
+										<ul className={memberListClass}>
 											{team.members.map((member) => {
 												const key = `${team.id}:${member.userId}`
 												const identity = orgIdentity(
@@ -180,20 +179,20 @@ function OrgTeamsContent({
 													{ displayName: '', avatarUrl: null },
 												)
 												return (
-													<li key={member.userId} css={rowItemCss}>
-														<div css={rowCss}>
+													<li key={member.userId} {...css(rowItemCss)}>
+														<div className={rowClass}>
 															<UserAvatar
 																displayName={identity.avatarName}
 																avatarUrl={member.avatarUrl}
 																size={36}
 																variant="well"
 															/>
-															<span css={rowTextCss}>
-																<span css={rowNameCss}>
+															<span className={rowTextClass}>
+																<span className={rowNameClass}>
 																	{memberLabel(member)}
 																</span>
 																{member.username ? (
-																	<span css={rowDetailCss}>
+																	<span className={rowDetailClass}>
 																		@{member.username}
 																	</span>
 																) : null}
@@ -235,16 +234,15 @@ function OrgTeamsContent({
 											})}
 										</ul>
 									) : (
-										<p css={mutedCopyCss}>No members on this team.</p>
+										<p className={mutedCopyClass}>No members on this team.</p>
 									)}
 									{data.canManage ? (
-										<div css={addRowCss}>
+										<div className={addRowClass}>
 											<SelectCombobox
 												id={`team-member-${team.id}`}
 												label={`Add member to ${team.name}`}
 												hideLabel
 												placeholder="Add a member…"
-
 												value={addByTeam[team.id] ?? ''}
 												onOpenChange={(open) =>
 													setOpenMemberPicker((current) =>
@@ -323,7 +321,7 @@ function OrgTeamsContent({
 				<AccountManagementPanel title="Create team">
 					<form
 						data-testid="org-team-create-form"
-						css={formCss}
+						{...css(formCss)}
 						onSubmit={(event) => {
 							event.preventDefault()
 							post(
@@ -370,7 +368,7 @@ function OrgTeamsContent({
 								}
 							/>
 						</Field>
-						<div css={accountActionsCss}>
+						<div {...css(accountActionsCss)}>
 							<Button
 								type="submit"
 								disabled={pending || createSlug.trim().length === 0}
@@ -386,83 +384,78 @@ function OrgTeamsContent({
 		</AccountManagementShell>
 	)
 }
-const mutedCopyCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
+const [mutedCopyClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+})()
+
+const listCss: TokenamiProperties = {
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': spacing.md,
 }
 
-const listCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.md,
-}
+const [memberListClass] = css.compose({
+	'--list-style': 'none',
+	'--margin': 0,
+	'--padding': 0,
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+})()
 
-const memberListCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.sm,
-}
+const [teamCardClass] = css.compose({
+	'--min-width': '0',
+	'--padding': 'var(--space_md)',
+	'--border-radius': 'var(--radius_card)',
+	'--border': '1.5px solid var(--color_border)',
+	'--background-color': 'var(--color_surface)',
+	'--display': 'grid',
+	'--gap': 'var(--space_sm)',
+})()
 
-const teamCardCss: CSSObject = {
-	minWidth: 0,
-	padding: spacing.md,
-	borderRadius: radius.card,
-	border: `1.5px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	display: 'grid',
-	gap: spacing.sm,
-}
+const [teamHeaderClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'flex-start',
+	'--justify-content': 'space-between',
+	'--gap': 'var(--space_md)',
+})()
 
-const teamHeaderCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'flex-start',
-	justifyContent: 'space-between',
-	gap: spacing.md,
-}
+const rowItemCss: TokenamiProperties = { '--min-width': '0' }
 
-const rowItemCss: CSSObject = {
-	minWidth: 0,
-}
+const [rowClass] = css.compose({
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--space_md)',
+	'--min-width': '0',
+})()
 
-const rowCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
-	minWidth: 0,
-}
+const [rowTextClass] = css.compose({
+	'--display': 'grid',
+	'--gap': 'var(--space_xs)',
+	'--min-width': '0',
+	'--flex': '1 1 auto',
+})()
 
-const rowTextCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-	flex: '1 1 auto',
-}
+const [rowNameClass] = css.compose({
+	'--font-weight': 650,
+	'--overflow': 'hidden',
+	'--text-overflow': 'ellipsis',
+	'--white-space': 'nowrap',
+})()
 
-const rowNameCss: CSSObject = {
-	fontWeight: 650,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap' as const,
-}
+const [rowDetailClass] = css.compose({
+	'--font-size': 'var(--size_sm)',
+	'--color': 'var(--color_text-muted)',
+	'--overflow-wrap': 'anywhere',
+})()
 
-const rowDetailCss: CSSObject = {
-	fontSize: typography.fontSize.sm,
-	color: colors.textMuted,
-	overflowWrap: 'anywhere',
-}
+const [addRowClass] = css.compose({
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--gap': 'var(--space_sm)',
+	'--align-items': 'center',
+})()
 
-const addRowCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-	alignItems: 'center',
-}
-
-const formCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.lg,
-}
+const formCss: TokenamiProperties = { '--display': 'grid', '--gap': spacing.lg }

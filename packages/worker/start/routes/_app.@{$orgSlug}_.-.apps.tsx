@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
-import { css } from '@emotion/react'
+
 import { useExternalInstanceSync } from '../lib/primitives.ts'
 import { createFileRoute, stripSearchParams } from '@tanstack/react-router'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
@@ -99,8 +99,8 @@ function Page() {
 				currentHref={pageLocation.href}
 			/>
 			{data.apps.length > 0 && (
-				<div css={toolbarCss}>
-					<label css={searchLabelCss}>
+				<div {...css(toolbarCss)}>
+					<label {...searchLabelProps}>
 						<span>Search apps</span>
 						<Input
 							type="search"
@@ -116,7 +116,7 @@ function Page() {
 							placeholder="Search apps"
 						/>
 					</label>
-					<label css={controlLabelCss}>
+					<label {...css(controlLabelCss)}>
 						Package visibility
 						<Select
 							value={visibility}
@@ -136,7 +136,7 @@ function Page() {
 							<option value="private">Private packages</option>
 						</Select>
 					</label>
-					<label css={controlLabelCss}>
+					<label {...css(controlLabelCss)}>
 						Sort by
 						<Select
 							value={sort}
@@ -156,7 +156,7 @@ function Page() {
 							<option value="name">Name</option>
 						</Select>
 					</label>
-					<fieldset css={viewCss}>
+					<fieldset {...css(viewCss)}>
 						<legend>View</legend>
 						{(
 							[
@@ -199,16 +199,20 @@ function Page() {
 				</p>
 			) : (
 				<ul
-					css={
-						view === 'list' ? listCss : view === 'icons' ? iconGridCss : gridCss
-					}
+					{...css(
+						view === 'list'
+							? listCss
+							: view === 'icons'
+								? iconGridCss
+								: gridCss,
+					)}
 					data-testid="workspace-apps"
 				>
 					{apps.map((app) =>
 						view === 'icons' ? (
-							<li key={app.kodyId} css={iconTileCss}>
+							<li key={app.kodyId} {...css(iconTileCss)}>
 								{app.appHref ? (
-									<a href={app.appHref} css={iconTileLinkCss}>
+									<a href={app.appHref} className={iconTileLinkClass}>
 										<IdentityIconMark
 											name={app.name}
 											iconUrl={app.iconUrl}
@@ -222,7 +226,7 @@ function Page() {
 											username: data.username,
 											kodyId: app.kodyId,
 										})}
-										css={iconTileLinkCss}
+										className={iconTileLinkClass}
 									>
 										<IdentityIconMark
 											name={app.name}
@@ -232,7 +236,7 @@ function Page() {
 										<span>{app.name}</span>
 									</SiteLink>
 								) : (
-									<div css={iconTileLinkCss}>
+									<div className={iconTileLinkClass}>
 										<IdentityIconMark
 											name={app.name}
 											iconUrl={app.iconUrl}
@@ -245,21 +249,21 @@ function Page() {
 						) : (
 							<li
 								key={app.kodyId}
-								css={[cardCss, view === 'list' && listCardCss]}
+								{...css(cardCss, view === 'list' && listCardCss)}
 							>
-								<div css={[artCss, view !== 'cards' && compactArtCss]}>
+								<div {...css(artCss, view !== 'cards' && compactArtCss)}>
 									<IdentityIconMark
 										name={app.name}
 										iconUrl={app.iconUrl}
 										size="detail"
 									/>
 								</div>
-								<div css={[bodyCss, view === 'list' && listBodyCss]}>
-									<h2 css={titleCss}>{app.name}</h2>
+								<div {...css(bodyCss, view === 'list' && listBodyCss)}>
+									<h2 {...css(titleCss)}>{app.name}</h2>
 									{app.description && (
-										<p css={descriptionCss}>{app.description}</p>
+										<p {...css(descriptionCss)}>{app.description}</p>
 									)}
-									<div css={linksCss}>
+									<div className={linksClass}>
 										{app.appHref && (
 											<Button
 												href={app.appHref}
@@ -290,98 +294,105 @@ function Page() {
 		</AccountManagementShell>
 	)
 }
-const gridCss = css({
-	display: 'grid',
-	gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',
-	gap: spacing.lg,
-	listStyle: 'none',
-	padding: 0,
-	margin: 0,
-})
-const cardCss = css({
-	border: `1px solid ${colors.border}`,
-	borderRadius: 12,
-	overflow: 'hidden',
-	display: 'flex',
-	flexDirection: 'column',
-})
-const artCss = css({
-	aspectRatio: '16 / 9',
-	display: 'grid',
-	placeItems: 'center',
-	background: colors.primarySoftest,
-})
-const bodyCss = css({
-	padding: spacing.lg,
-	display: 'flex',
-	flexDirection: 'column',
-	flex: 1,
-	gap: spacing.md,
-})
-const titleCss = css({ margin: 0, fontSize: 20 })
-const descriptionCss = css({ margin: 0, lineHeight: 1.5 })
-const linksCss = css({
-	display: 'flex',
-	gap: spacing.lg,
-	marginTop: 'auto',
-	paddingTop: spacing.sm,
-})
+const gridCss = {
+	'--display': 'grid',
+	'--grid-template-columns': 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',
+	'--gap': spacing.lg,
+	'--list-style': 'none',
+	'--padding': 0,
+	'--margin': 0,
+} as const
+const cardCss = {
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': '12px',
+	'--overflow': 'hidden',
+	'--display': 'flex',
+	'--flex-direction': 'column',
+} as const
+const artCss = {
+	'--aspect-ratio': '16 / 9',
+	'--display': 'grid',
+	'--place-items': 'center',
+	'--background': colors.primarySoftest,
+} as const
+const bodyCss = {
+	'--padding': spacing.lg,
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--flex': 1,
+	'--gap': spacing.md,
+} as const
+const titleCss = { '--margin': 0, '--font-size': '20px' } as const
+const descriptionCss = { '--margin': 0, '--line-height': 1.5 } as const
+const [linksClass] = css.compose({
+	'--display': 'flex',
+	'--gap': 'var(--space_lg)',
+	'--margin-top': 'auto',
+	'--padding-top': 'var(--space_sm)',
+})()
 
-const toolbarCss = css({
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'end',
-	gap: spacing.md,
-	marginBottom: spacing.lg,
-})
-const controlLabelCss = css({
-	display: 'grid',
-	gap: spacing.sm,
-	fontSize: 13,
-	fontWeight: 600,
-})
-const searchLabelCss = css(controlLabelCss, { flex: '1 1 220px' })
-const viewCss = css({
-	display: 'flex',
-	gap: spacing.xs,
-	border: 0,
-	margin: 0,
-	padding: 0,
-	legend: {
-		fontSize: 13,
-		fontWeight: 600,
-		padding: 0,
-		marginBottom: spacing.sm,
-	},
-})
-const listCss = css(gridCss, { gridTemplateColumns: '1fr', gap: spacing.sm })
+const toolbarCss = {
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'end',
+	'--gap': spacing.md,
+	'--margin-bottom': spacing.lg,
+} as const
+const controlLabelCss = {
+	'--display': 'grid',
+	'--gap': spacing.sm,
+	'--font-size': '13px',
+	'--font-weight': 600,
+} as const
+const searchLabelProps = css(controlLabelCss, { '--flex': '1 1 220px' })
+const viewCss = {
+	'--display': 'flex',
+	'--gap': spacing.xs,
+	'--border': '0',
+	'--margin': 0,
+	'--padding': 0,
+	'--{&_legend}_font-size': '13px',
+	'--{&_legend}_font-weight': 600,
+	'--{&_legend}_padding': 0,
+	'--{&_legend}_margin-bottom': spacing.sm,
+} as const
+const listCss = css(gridCss, {
+	'--grid-template-columns': '1fr',
+	'--gap': spacing.sm,
+}).style
 const iconGridCss = css(gridCss, {
-	gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 180px), 1fr))',
-	gap: spacing.md,
-})
-const listCardCss = css({ flexDirection: 'row', alignItems: 'center' })
-const compactArtCss = css({ aspectRatio: 'auto', padding: spacing.md })
-const listBodyCss = css({
-	flexDirection: 'row',
-	alignItems: 'center',
-	flexWrap: 'wrap',
-	padding: spacing.md,
-	'& > p': { flex: '1 1 220px' },
-})
-const iconTileCss = css({ listStyle: 'none' })
-const iconTileLinkCss = css({
-	display: 'flex',
-	flexDirection: 'column',
-	alignItems: 'center',
-	gap: spacing.sm,
-	padding: spacing.md,
-	color: colors.text,
-	textAlign: 'center',
-	textDecoration: 'none',
-	fontSize: 14,
-	fontWeight: 600,
-	overflowWrap: 'anywhere',
-	borderRadius: 12,
-	'&:hover': { background: colors.primarySoftest },
-	'&:focus-visible': { outline: `2px solid ${colors.primary}` },
-})
+	'--grid-template-columns': 'repeat(auto-fill, minmax(min(100%, 180px), 1fr))',
+	'--gap': spacing.md,
+}).style
+const listCardCss = {
+	'--flex-direction': 'row',
+	'--align-items': 'center',
+} as const
+const compactArtCss = {
+	'--aspect-ratio': 'auto',
+	'--padding': spacing.md,
+} as const
+const listBodyCss = {
+	'--flex-direction': 'row',
+	'--align-items': 'center',
+	'--flex-wrap': 'wrap',
+	'--padding': spacing.md,
+	'--{&>p}_flex': '1 1 220px',
+} as const
+const iconTileCss = { '--list-style': 'none' } as const
+const [iconTileLinkClass] = css.compose({
+	'--display': 'flex',
+	'--flex-direction': 'column',
+	'--align-items': 'center',
+	'--gap': 'var(--space_sm)',
+	'--padding': 'var(--space_md)',
+	'--color': 'var(--color_text)',
+	'--text-align': 'center',
+	'--text-decoration': 'none',
+	'--font-size': '14px',
+	'--font-weight': 600,
+	'--overflow-wrap': 'anywhere',
+	'--border-radius': '12px',
+	'--hover_background': 'var(--color_primary-softest)',
+	'--focus-visible_outline': '2px solid var(--color_primary)',
+})()

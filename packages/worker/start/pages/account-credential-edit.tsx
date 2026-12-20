@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -86,7 +86,10 @@ export function CredentialEditAction(props: {
 		)
 	}
 	return (
-		<div data-credential-editor="" css={{ flexBasis: '100%', minWidth: 0 }}>
+		<div
+			data-credential-editor=""
+			{...css({ '--flex-basis': '100%', '--min-width': '0' })}
+		>
 			<CredentialSecretEditor {...props} onClose={() => setEditing(false)} />
 		</div>
 	)
@@ -122,11 +125,23 @@ function CredentialSecretEditor(props: {
 	const secret = payload?.selectedSecret ?? null
 	if (!payload || !secret) {
 		return (
-			<div css={{ display: 'grid', gap: spacing.sm, justifyItems: 'start' }}>
+			<div
+				{...css({
+					'--display': 'grid',
+					'--gap': spacing.sm,
+					'--justify-items': 'start',
+				})}
+			>
 				<AccountManagementMessage tone="error">
 					Kody could not load this secret for editing.
 				</AccountManagementMessage>
-				<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
+				<div
+					{...css({
+						'--display': 'flex',
+						'--gap': spacing.sm,
+						'--flex-wrap': 'wrap',
+					})}
+				>
 					<Button href={props.manageHref} variant="secondary">
 						Open it on the Secrets page
 					</Button>
@@ -191,7 +206,7 @@ function LoadedCredentialSecretEditor(props: {
 	})
 	const kodyIds = new Map(payload.packages.map((pkg) => [pkg.id, pkg.kodyId]))
 	return (
-		<div css={{ display: 'grid', gap: spacing.sm }}>
+		<div {...css({ '--display': 'grid', '--gap': spacing.sm })}>
 			{editor.message ? (
 				<AccountManagementMessage tone="info">
 					{editor.message}

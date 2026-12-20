@@ -1,10 +1,10 @@
-/** @jsxImportSource @emotion/react */
+import { css, type TokenamiProperties } from '@tokenami/css'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { Dialog } from '../components/dialog.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import type { CSSObject } from '@emotion/react'
+
 import { useState, type FormEvent } from 'react'
 import {
 	deleteAdminUserAccount,
@@ -95,11 +95,11 @@ export function AdminUserAccountModeration(props: {
 	return (
 		<>
 			<div
-				css={{
-					display: 'flex',
-					gap: spacing.md,
-					flexWrap: 'wrap',
-				}}
+				{...css({
+					'--display': 'flex',
+					'--gap': spacing.md,
+					'--flex-wrap': 'wrap',
+				})}
 			>
 				{props.suspendedAt ? (
 					<Button
@@ -154,17 +154,17 @@ export function AdminUserAccountModeration(props: {
 					onClose={closeDialog}
 				>
 					<form
-						css={deleteDialogFormCss}
+						{...css(deleteDialogFormCss)}
 						onSubmit={(event) => {
 							event.preventDefault()
 							if (!summary || !canDelete) return
 							deletion.mutate({ typedHandle, acknowledged })
 						}}
 					>
-						<h3 id="admin-delete-account-title" css={deleteDialogTitleCss}>
+						<h3 id="admin-delete-account-title" {...css(deleteDialogTitleCss)}>
 							Delete @{props.username}?
 						</h3>
-						<p css={{ margin: 0, color: colors.textMuted }}>
+						<p {...css({ '--margin': 0, '--color': colors.textMuted })}>
 							This permanently deletes the account and frees the handle.
 							Organizations this person does not solely own stay, including
 							their other members.
@@ -173,7 +173,10 @@ export function AdminUserAccountModeration(props: {
 							<LoadingIndicator label="Loading account summary…" />
 						) : null}
 						{summaryQuery.isError ? (
-							<p role="alert" css={{ margin: 0, color: colors.danger }}>
+							<p
+								role="alert"
+								{...css({ '--margin': 0, '--color': colors.danger })}
+							>
 								{summaryQuery.error instanceof Error
 									? summaryQuery.error.message
 									: 'Unable to load the account summary.'}
@@ -183,7 +186,7 @@ export function AdminUserAccountModeration(props: {
 							<AdminAccountDeletionSummaryList summary={summary} />
 						) : null}
 						{summary?.acknowledgementRequired ? (
-							<label css={acknowledgeCss}>
+							<label {...css(acknowledgeCss)}>
 								<Checkbox
 									data-testid="admin-delete-account-acknowledge"
 									checked={acknowledged}
@@ -211,20 +214,23 @@ export function AdminUserAccountModeration(props: {
 								}}
 							/>
 						</Field>
-						<div css={getAccentCalloutCss({ accentColor: colors.danger })}>
-							<p css={{ margin: 0 }}>
+						<div {...css(getAccentCalloutCss({ accentColor: colors.danger }))}>
+							<p {...css({ '--margin': 0 })}>
 								This cannot be undone. The handle can be registered again after
 								the account is deleted.
 							</p>
 						</div>
 						{deletion.error ? (
-							<p role="alert" css={{ margin: 0, color: colors.danger }}>
+							<p
+								role="alert"
+								{...css({ '--margin': 0, '--color': colors.danger })}
+							>
 								{deletion.error instanceof Error
 									? deletion.error.message
 									: 'Unable to delete the account.'}
 							</p>
 						) : null}
-						<div css={accountActionsCss}>
+						<div {...css(accountActionsCss)}>
 							<Button
 								type="button"
 								disabled={deletion.isPending}
@@ -249,23 +255,23 @@ export function AdminUserAccountModeration(props: {
 	)
 }
 
-const acknowledgeCss: CSSObject = {
-	display: 'flex',
-	gap: spacing.sm,
-	alignItems: 'flex-start',
-	color: colors.text,
+const acknowledgeCss: TokenamiProperties = {
+	'--display': 'flex',
+	'--gap': spacing.sm,
+	'--align-items': 'flex-start',
+	'--color': colors.text,
 }
 
-const deleteDialogFormCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
-	padding: spacing.lg,
+const deleteDialogFormCss: TokenamiProperties = {
+	'--display': 'grid',
+	'--gap': spacing.md,
+	'--padding': spacing.lg,
 }
 
-const deleteDialogTitleCss: CSSObject = {
-	margin: 0,
-	fontSize: '1.2rem',
-	fontWeight: 720,
-	letterSpacing: '-0.014em',
-	lineHeight: 1.2,
+const deleteDialogTitleCss: TokenamiProperties = {
+	'--margin': 0,
+	'--font-size': '1.2rem',
+	'--font-weight': 720,
+	'--letter-spacing': '-0.014em',
+	'--line-height': 1.2,
 }

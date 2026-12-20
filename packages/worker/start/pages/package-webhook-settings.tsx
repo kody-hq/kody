@@ -1,4 +1,4 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { Button } from '../components/button.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { removeOrphanedPackageWebhookEndpoint } from '#start/server/package-webhooks'
@@ -181,11 +181,13 @@ export function PackageWebhookSettings({
 			},
 		}
 	}
-	const mutedCss = { margin: 0, color: colors.textMuted }
+	const mutedCss = { '--margin': 0, '--color': colors.textMuted }
 	return (
 		<div
 			ref={observeSection}
-			css={{ minBlockSize: 'clamp(20rem, calc(49rem - 36vw), 40rem)' }}
+			{...css({
+				'--min-block-size': 'clamp(20rem, calc(49rem - 36vw), 40rem)',
+			})}
 		>
 			<AccountManagementPanel
 				id={packageWebhooksSectionId}
@@ -220,7 +222,7 @@ export function PackageWebhookSettings({
 					</AccountManagementMessage>
 				) : null}
 				{status === 'ready' && !webhooks.length ? (
-					<p css={mutedCss} data-testid="package-webhook-settings-empty">
+					<p {...css(mutedCss)} data-testid="package-webhook-settings-empty">
 						This package declares no webhooks yet. Add a{' '}
 						<code>kody.webhooks</code> entry to its <code>package.json</code>{' '}
 						and publish it.{' '}
@@ -231,11 +233,11 @@ export function PackageWebhookSettings({
 				) : null}
 				{status === 'ready' && webhooks.length ? (
 					<>
-						<p css={mutedCss} data-testid="package-webhook-settings-count">
+						<p {...css(mutedCss)} data-testid="package-webhook-settings-count">
 							{webhookDeclaredCount(webhooks)} declared ·{' '}
 							{webhooks.filter((x) => x.minted).length} minted
 						</p>
-						<div css={{ display: 'grid', gap: spacing.md }}>
+						<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 							{(showAllWebhooks
 								? webhooks
 								: webhooks.slice(0, webhookPreviewCount)
@@ -273,7 +275,7 @@ export function PackageWebhookSettings({
 									type="button"
 									variant="ghost"
 									size="sm"
-									css={{ justifySelf: 'start' }}
+									{...css({ '--justify-self': 'start' })}
 									data-testid="package-webhook-settings-show-all"
 									onClick={() => setShowAllWebhooks(true)}
 								>
@@ -285,10 +287,10 @@ export function PackageWebhookSettings({
 				) : null}
 				{status === 'ready' && orphanedEndpoints.length ? (
 					<div
-						css={{ display: 'grid', gap: spacing.sm }}
+						{...css({ '--display': 'grid', '--gap': spacing.sm })}
 						data-testid="package-webhook-orphaned"
 					>
-						<p css={mutedCss}>
+						<p {...css(mutedCss)}>
 							No longer declared. These URLs were minted for webhooks this
 							package has since removed from <code>package.json</code>. They
 							cannot run.
@@ -304,17 +306,22 @@ export function PackageWebhookSettings({
 							return (
 								<div
 									key={endpoint.endpointId}
-									css={{
-										display: 'flex',
-										flexWrap: 'wrap',
-										alignItems: 'center',
-										justifyContent: 'space-between',
-										gap: spacing.sm,
-									}}
+									{...css({
+										'--display': 'flex',
+										'--flex-wrap': 'wrap',
+										'--align-items': 'center',
+										'--justify-content': 'space-between',
+										'--gap': spacing.sm,
+									})}
 								>
-									<span css={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+									<span
+										{...css({
+											'--min-width': '0',
+											'--overflow-wrap': 'anywhere',
+										})}
+									>
 										<code>{label}</code>{' '}
-										<span css={{ color: colors.textMuted }}>
+										<span {...css({ '--color': colors.textMuted })}>
 											{endpoint.handle}
 											{endpoint.approved ? ' · still approved' : ''}
 										</span>
@@ -343,7 +350,7 @@ export function PackageWebhookSettings({
 								type="button"
 								variant="ghost"
 								size="sm"
-								css={{ justifySelf: 'start' }}
+								{...css({ '--justify-self': 'start' })}
 								data-testid="package-webhook-orphaned-show-all"
 								onClick={() => setShowAllOrphaned(true)}
 							>

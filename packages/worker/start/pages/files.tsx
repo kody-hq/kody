@@ -1,4 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { compactCorners } from '../components/control-corners.ts'
+import { css } from '@tokenami/css'
+import { documentTextStyle } from '../components/field-control-styles.ts'
 import { toast } from '#client/toast.ts'
 import { PageBacklinks } from './workspace-page-backlinks.tsx'
 import { WorkspacePageTemplateDialog } from './workspace-page-template-dialog.tsx'
@@ -19,7 +21,12 @@ import { Button } from '../components/button.tsx'
 import { FileGlyph } from '../components/file-glyph.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { WorkspaceFileStatus } from './workspace-file-status.tsx'
-import { workspaceProse, workspaceMarkdownCss } from './workspace-prose.ts'
+import {
+	workspaceColumn,
+	workspaceColumnClass,
+	workspaceMarkdown,
+	workspacePreview,
+} from './workspace-prose.ts'
 import {
 	RecordTable,
 	RecordTableSearch,
@@ -118,7 +125,6 @@ import {
 	type FileMetadata,
 } from '#universal/files.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-import { getSquircleCss } from '#universal/styles/style-primitives.ts'
 import {
 	workspaceDirectoryMediaType,
 	isWorkspaceContainer,
@@ -170,26 +176,20 @@ const fileDate = new Intl.DateTimeFormat('en-US', {
 })
 
 // Dense explorer rows are a fixed 28px, so touch keeps the same height.
-const compactHeight = {
-	minHeight: 28,
-	'@media (any-pointer: coarse)': { minHeight: 28 },
-}
-const compactControl = {
-	...compactHeight,
-	padding: `${spacing.xs} ${spacing.sm}`,
-	...getSquircleCss('xs'),
-	fontSize: typography.fontSize.xs,
-}
-const button = {
-	...compactControl,
-	boxShadow: 'none',
-	'@media (hover: hover)': {
-		'&:not(:disabled):hover': {
-			background: 'color-mix(in srgb, currentColor 7%, transparent)',
-		},
-	},
-}
-const primary = { ...compactControl }
+const compactControl = css.compose({
+	includes: [compactCorners],
+	'--min-height': '28px',
+	'--touch_min-height': '28px',
+	'--padding': 'var(--space_xs) var(--space_sm)',
+	'--font-size': 'var(--size_xs)',
+})
+const [, primary] = compactControl()
+const [, button] = css.compose({
+	includes: [compactControl],
+	'--box-shadow': 'none',
+	'--can-hover_enabled-hover_background':
+		'color-mix(in srgb, currentColor 7%, transparent)',
+})()
 const hover = `color-mix(in srgb, ${colors.text} 7%, transparent)`
 
 const iconPaths = {
@@ -216,57 +216,69 @@ function WorkspaceIcon({ name }: { name: keyof typeof iconPaths }) {
 }
 
 const iconButton = {
-	display: 'inline-grid',
-	placeItems: 'center',
-	width: 28,
-	...compactHeight,
-	padding: 0,
+	'--display': 'inline-grid',
+	'--place-items': 'center',
+	'--width': '28px',
+	'--padding': 0,
 }
 
 const menuCss = {
-	position: 'absolute' as const,
-	insetInlineEnd: 0,
-	top: 'calc(100% + 5px)',
-	zIndex: 3,
-	minWidth: 156,
-	background: colors.surface,
-	border: `1px solid ${colors.border}`,
-	borderRadius: 7,
-	padding: spacing.xs,
-	boxShadow: '0 8px 24px #0002',
-	display: 'grid',
-	'& > button, & > a': {
-		textAlign: 'start' as const,
-		justifyContent: 'start',
-		textDecoration: 'none',
-	},
+	'--position': 'absolute',
+	'--inset-inline-end': '0',
+	'--top': 'calc(100% + 5px)',
+	'--z-index': 3,
+	'--min-width': '156px',
+	'--background': colors.surface,
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': '7px',
+	'--padding': spacing.xs,
+	'--box-shadow': '0 8px 24px #0002',
+	'--display': 'grid',
+	'--{&>button,&>a}_text-align': 'start',
+	'--{&>button,&>a}_justify-content': 'start',
+	'--{&>button,&>a}_text-decoration': 'none',
 }
 
 const row = {
-	display: 'flex',
-	gap: spacing.sm,
-	alignItems: 'center',
-	flexWrap: 'wrap' as const,
+	'--display': 'flex',
+	'--gap': spacing.sm,
+	'--align-items': 'center',
+	'--flex-wrap': 'wrap',
 }
 const panel = {
-	border: `1px solid ${colors.border}`,
-	borderRadius: 12,
-	padding: spacing.lg,
-	minWidth: 0,
+	'--border': `1px solid ${colors.border}`,
+	'--border-radius': '12px',
+	'--padding': spacing.lg,
+	'--min-width': '0',
 }
+const fileTitle = css.compose({
+	'--margin-block-start': 5,
+	'--margin-block-end': 0,
+	'--overflow-wrap': 'anywhere',
+	'--flex-basis': '100%',
+	'--font-size': 'clamp(1.5rem, 3.3vw, 2.3rem)',
+	'--line-height': 1.12,
+	'--letter-spacing': '-0.04em',
+	'--font-weight': 720,
+})
+const [fileTitleClass] = fileTitle()
+const [proseTitleClass] = css.compose({
+	includes: [fileTitle, workspaceColumn],
+})()
+
 const sourceCss = {
-	width: '100%',
-	minHeight: '55vh',
-	resize: 'vertical' as const,
-	padding: `${spacing.md} ${spacing.md}`,
-	border: 0,
-	borderRadius: 5,
-	background: colors.surface,
-	color: colors.text,
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.sm,
-	lineHeight: 1.65,
-	boxSizing: 'border-box' as const,
+	'--width': '100%',
+	'--min-height': '55vh',
+	'--resize': 'vertical',
+	'--padding': `${spacing.md} ${spacing.md}`,
+	'--border': '0',
+	'--border-radius': '5px',
+	'--background': colors.surface,
+	'--color': colors.text,
+	'--font-family': typography.fontFamilyMono,
+	'--font-size': typography.fontSize.sm,
+	'--line-height': 1.65,
+	'--box-sizing': 'border-box',
 }
 
 export function FilesPage({
@@ -1336,7 +1348,9 @@ export function FilesPage({
 	) {
 		const metadata = assetFiles.find((file) => file.id === id)
 		if (!metadata)
-			return <span css={{ color: colors.textMuted }}>File unavailable</span>
+			return (
+				<span {...css({ '--color': colors.textMuted })}>File unavailable</span>
+			)
 		return (
 			<FileEmbed
 				orgSlug={data.orgSlug}
@@ -1689,31 +1703,21 @@ export function FilesPage({
 		((currentType === 'text/markdown' || currentType === 'text/csv') &&
 			(preview || historical)) ? null : (
 			<h2
-				css={{
-					margin:
-						isPage || currentType === 'text/markdown'
-							? '20px auto 0'
-							: '20px 0 0',
-					maxWidth:
-						isPage || currentType === 'text/markdown'
-							? workspaceProse.width
-							: undefined,
-					overflowWrap: 'anywhere',
-					flexBasis: '100%',
-					fontSize: 'clamp(1.5rem, 3.3vw, 2.3rem)',
-					lineHeight: 1.12,
-					letterSpacing: '-0.04em',
-					fontWeight: 720,
-				}}
+				className={
+					isPage || currentType === 'text/markdown'
+						? proseTitleClass
+						: fileTitleClass
+				}
 			>
 				{isDirectory && (
 					<span
-						css={{
-							display: 'inline-flex',
-							marginInlineEnd: spacing.sm,
-							verticalAlign: 'middle',
-							'& svg': { width: 25, height: 25 },
-						}}
+						{...css({
+							'--display': 'inline-flex',
+							'--margin-inline-end': spacing.sm,
+							'--vertical-align': 'middle',
+							'--{&_svg}_width': '25px',
+							'--{&_svg}_height': '25px',
+						})}
 					>
 						<FileGlyph mediaType={workspaceDirectoryMediaType} />
 					</span>
@@ -1748,20 +1752,20 @@ export function FilesPage({
 								event.preventDefault()
 							}
 						}}
-						css={{
-							width: '100%',
-							padding: 0,
-							margin: 0,
-							border: 0,
-							borderRadius: 0,
-							outline: 'none',
-							background: 'transparent',
-							color: 'inherit',
-							font: 'inherit',
-							letterSpacing: 'inherit',
-							lineHeight: 'inherit',
-							'&::placeholder': { color: colors.textMuted },
-						}}
+						{...css(
+							{
+								'--width': '100%',
+								'--padding': 0,
+								'--margin': 0,
+								'--border': '0',
+								'--border-radius': '0',
+								'--outline': 'none',
+								'--background': 'transparent',
+								'--color': 'currentColor',
+								'--placeholder_color': colors.textMuted,
+							},
+							documentTextStyle,
+						)}
 					/>
 				) : (
 					selected?.file.name
@@ -1822,57 +1826,55 @@ export function FilesPage({
 						destination,
 					)
 				}}
-				css={{
-					'& [data-upload-over]': {
-						outline: `2px solid ${colors.primary}`,
-						outlineOffset: -2,
-						backgroundColor: colors.primarySoftest,
-					},
-					width: '100%',
-					minWidth: 0,
-					minHeight: embedded
-						? 0
+				{...css({
+					'--{&_[data-upload-over]}_outline': `2px solid ${colors.primary}`,
+					'--{&_[data-upload-over]}_outline-offset': '-2px',
+					'--{&_[data-upload-over]}_background-color': colors.primarySoftest,
+					'--width': '100%',
+					'--min-width': '0',
+					'--min-height': embedded
+						? '0'
 						: 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
-					height: embedded ? '100%' : undefined,
-					flex: embedded ? 1 : undefined,
-					'@media (min-width: 961px)': {
-						height: embedded
-							? '100%'
-							: 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
-					},
-					display: 'flex',
-					flexDirection: 'column',
-				}}
+					'--height': embedded ? '100%' : undefined,
+					'--flex': embedded ? 1 : undefined,
+					'--min-961_height': embedded
+						? '100%'
+						: 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
+					'--display': 'flex',
+					'--flex-direction': 'column',
+				})}
 			>
 				<ShortcutContext id="files" />
 				{dropTarget !== null && (
 					<div
 						role="status"
-						css={{
-							position: 'fixed',
-							bottom: 'max(24px, env(safe-area-inset-bottom))',
-							left: '50%',
-							transform: 'translateX(-50%)',
-							zIndex: 70,
-							pointerEvents: 'none',
-							maxWidth: 'calc(100vw - 32px)',
-							boxSizing: 'border-box',
-							border: `1px solid ${dropTarget ? colors.primary : colors.border}`,
-							borderRadius: 8,
-							padding: `${spacing.sm} ${spacing.md}`,
-							display: 'flex',
-							alignItems: 'center',
-							gap: spacing.sm,
-							background: colors.surface,
-							color: dropTarget ? colors.text : colors.textMuted,
-							boxShadow: '0 4px 16px #0002',
-							fontSize: 13,
-							fontWeight: 600,
-							'& > svg': { flexShrink: 0 },
-						}}
+						{...css({
+							'--position': 'fixed',
+							'--bottom': 'max(24px, env(safe-area-inset-bottom))',
+							'--left': '50%',
+							'--transform': 'translateX(-50%)',
+							'--z-index': 70,
+							'--pointer-events': 'none',
+							'--max-width': 'calc(100vw - 32px)',
+							'--box-sizing': 'border-box',
+							'--border': `1px solid ${dropTarget ? colors.primary : colors.border}`,
+							'--border-radius': '8px',
+							'--padding': `${spacing.sm} ${spacing.md}`,
+							'--display': 'flex',
+							'--align-items': 'center',
+							'--gap': spacing.sm,
+							'--background': colors.surface,
+							'--color': dropTarget ? colors.text : colors.textMuted,
+							'--box-shadow': '0 4px 16px #0002',
+							'--font-size': '13px',
+							'--font-weight': 600,
+							'--{&>svg}_flex-shrink': 0,
+						})}
 					>
 						{dropTarget && <WorkspaceIcon name="upload" />}
-						<span css={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+						<span
+							{...css({ '--min-width': '0', '--overflow-wrap': 'anywhere' })}
+						>
 							{dropTarget ? `Upload to ${dropTarget}` : 'Cannot upload here'}
 						</span>
 					</div>
@@ -1905,12 +1907,11 @@ export function FilesPage({
 					sidebar={
 						<>
 							<div
-								css={{
-									...row,
-									justifyContent: 'space-between',
-									marginBottom: spacing.sm,
-									padding: '2px 1px',
-								}}
+								{...css(row, {
+									'--justify-content': 'space-between',
+									'--margin-bottom': spacing.sm,
+									'--padding': '2px 1px',
+								})}
 							>
 								<Button
 									href={`/@${data.orgSlug}/-/files`}
@@ -1918,20 +1919,16 @@ export function FilesPage({
 									title="Open root finder"
 									variant="secondary"
 									size="lg"
-									css={[
-										button,
-										iconButton,
-										{
-											display: 'inline-flex',
-											alignItems: 'center',
-											whiteSpace: 'nowrap',
-											width: 'auto',
-											gap: spacing.sm,
-											paddingInline: spacing.sm,
-											fontSize: 13,
-											textDecoration: 'none',
-										},
-									]}
+									{...css(button, iconButton, {
+										'--display': 'inline-flex',
+										'--align-items': 'center',
+										'--white-space': 'nowrap',
+										'--width': 'auto',
+										'--gap': spacing.sm,
+										'--padding-inline': spacing.sm,
+										'--font-size': '13px',
+										'--text-decoration': 'none',
+									})}
 								>
 									<FileGlyph mediaType={workspaceDirectoryMediaType} />
 									Files
@@ -1957,31 +1954,29 @@ export function FilesPage({
 								)}
 							</div>
 							<div
-								css={{
-									position: 'relative',
-									color: colors.textMuted,
-									'& > svg': {
-										position: 'absolute',
-										left: 7,
-										top: 6,
-										pointerEvents: 'none',
-										width: 14,
-										height: 14,
-									},
-								}}
+								{...css({
+									'--position': 'relative',
+									'--color': colors.textMuted,
+									'--{&>svg}_position': 'absolute',
+									'--{&>svg}_left': '7px',
+									'--{&>svg}_top': '6px',
+									'--{&>svg}_pointer-events': 'none',
+									'--{&>svg}_width': '14px',
+									'--{&>svg}_height': '14px',
+								})}
 							>
 								{renderIcon('search', { size: '16px' })}
 								<Input
 									ref={explorerSearch}
 									role="searchbox"
 									inputMode="search"
-									css={{
-										minHeight: 28,
-										fontSize: typography.fontSize.xs,
-										padding: `${spacing.xs} ${spacing.xl} ${spacing.xs} ${spacing.lg}`,
-										borderColor: 'transparent',
-										background: hover,
-									}}
+									{...css({
+										'--min-height': '28px',
+										'--font-size': typography.fontSize.xs,
+										'--padding': `${spacing.xs} ${spacing.xl} ${spacing.xs} ${spacing.lg}`,
+										'--border-color': 'transparent',
+										'--background': hover,
+									})}
 									aria-label="Find pages and files"
 									placeholder="Search"
 									value={search}
@@ -1994,19 +1989,16 @@ export function FilesPage({
 										title="Clear file search"
 										variant="secondary"
 										size="lg"
-										css={[
-											button,
-											{
-												position: 'absolute',
-												insetInlineEnd: 3,
-												top: 2,
-												padding: 0,
-												minHeight: 24,
-												width: 24,
-												display: 'grid',
-												placeItems: 'center',
-											},
-										]}
+										{...css(button, {
+											'--position': 'absolute',
+											'--inset-inline-end': '3px',
+											'--top': '2px',
+											'--padding': 0,
+											'--min-height': '24px',
+											'--width': '24px',
+											'--display': 'grid',
+											'--place-items': 'center',
+										})}
 										onClick={() => {
 											setSearch('')
 											explorerSearch.current?.focus()
@@ -2016,27 +2008,40 @@ export function FilesPage({
 									</Button>
 								)}
 							</div>
-							<div css={{ minHeight: 0, flex: 1, overflowY: 'auto' }}>
+							<div
+								{...css({
+									'--min-height': '0',
+									'--flex': 1,
+									'--overflow-y': 'auto',
+								})}
+							>
 								<nav
 									aria-label="Pages and files"
 									data-upload-directory=""
 									ref={explorer}
-									css={{ display: 'grid', gap: 2, marginTop: spacing.sm }}
+									{...css({
+										'--display': 'grid',
+										'--gap': '2px',
+										'--margin-top': spacing.sm,
+									})}
 								>
 									<div
 										data-system-directory="packages"
-										css={{
-											display: 'flex',
-											alignItems: 'center',
-											borderRadius: 5,
-											background: showPackages ? hover : 'transparent',
-											'&:hover': { background: hover },
-										}}
+										{...css({
+											'--display': 'flex',
+											'--align-items': 'center',
+											'--border-radius': '5px',
+											'--background': showPackages ? hover : 'transparent',
+											'--hover_background': hover,
+										})}
 									>
 										<Button
 											variant="secondary"
 											size="lg"
-											css={[button, iconButton, { width: 20, flexShrink: 0 }]}
+											{...css(button, iconButton, {
+												'--width': '20px',
+												'--flex-shrink': 0,
+											})}
 											aria-label={`${packagesExpanded ? 'Collapse' : 'Expand'} Apps & Packages`}
 											aria-expanded={packagesExpanded}
 											onClick={() => setPackagesExpanded(!packagesExpanded)}
@@ -2072,17 +2077,17 @@ export function FilesPage({
 													setPackagesExpanded(!packagesExpanded)
 												}
 											}}
-											css={{
-												display: 'flex',
-												alignItems: 'center',
-												gap: spacing.sm,
-												flex: 1,
-												padding: `${spacing.xs} ${spacing.xs} ${spacing.xs} 0`,
-												fontSize: 12,
-												color: colors.text,
-												textDecoration: 'none',
-												fontWeight: showPackages ? 650 : 450,
-											}}
+											{...css({
+												'--display': 'flex',
+												'--align-items': 'center',
+												'--gap': spacing.sm,
+												'--flex': 1,
+												'--padding': `${spacing.xs} ${spacing.xs} ${spacing.xs} 0`,
+												'--font-size': '12px',
+												'--color': colors.text,
+												'--text-decoration': 'none',
+												'--font-weight': showPackages ? 650 : 450,
+											})}
 										>
 											<FileGlyph mediaType={workspaceDirectoryMediaType} />
 											Apps &amp; Packages
@@ -2100,30 +2105,29 @@ export function FilesPage({
 										<div
 											key={file.id}
 											data-workspace-item={file.id}
-											css={{
-												display: 'flex',
-												height: 28,
-												minHeight: 28,
-												boxSizing: 'border-box',
-												alignItems: 'center',
-												minWidth: 0,
-												paddingInlineStart: depth * 12,
-												borderRadius: 5,
-												background:
+											{...css({
+												'--display': 'flex',
+												'--height': '28px',
+												'--min-height': '28px',
+												'--box-sizing': 'border-box',
+												'--align-items': 'center',
+												'--min-width': '0',
+												'--padding-inline-start': `${depth * 12}px`,
+												'--border-radius': '5px',
+												'--background':
 													file.id === selected?.file.id ? hover : 'transparent',
-												'&:hover': { background: hover },
-											}}
+												'--hover_background': hover,
+											})}
 										>
 											{hasChildren ||
 											file.mediaType === workspaceDirectoryMediaType ? (
 												<Button
 													variant="secondary"
 													size="lg"
-													css={[
-														button,
-														iconButton,
-														{ width: 20, flexShrink: 0 },
-													]}
+													{...css(button, iconButton, {
+														'--width': '20px',
+														'--flex-shrink': 0,
+													})}
 													aria-label={`${collapsed.has(file.id) ? 'Expand' : 'Collapse'} ${file.name}`}
 													aria-expanded={!collapsed.has(file.id)}
 													onClick={() => onToggleBranch(file.id)}
@@ -2136,7 +2140,9 @@ export function FilesPage({
 													)}
 												</Button>
 											) : (
-												<span css={{ width: 20, flexShrink: 0 }} />
+												<span
+													{...css({ '--width': '20px', '--flex-shrink': 0 })}
+												/>
 											)}
 											<SiteLink
 												href={fileHref(file.id)}
@@ -2170,22 +2176,23 @@ export function FilesPage({
 												aria-current={
 													file.id === selected?.file.id ? 'page' : undefined
 												}
-												css={{
-													display: 'flex',
-													alignItems: 'center',
-													gap: spacing.sm,
-													minWidth: 0,
-													padding: `${spacing.xs} ${spacing.xs} ${spacing.xs} 0`,
-													flex: 1,
-													borderRadius: 5,
-													fontSize: typography.fontSize.xs,
-													lineHeight: 1.4,
-													color: colors.text,
-
-													fontWeight: file.id === selected?.file.id ? 650 : 450,
-													textDecoration: 'none',
-													'& svg': { flexShrink: 0, color: colors.textMuted },
-												}}
+												{...css({
+													'--display': 'flex',
+													'--align-items': 'center',
+													'--gap': spacing.sm,
+													'--min-width': '0',
+													'--padding': `${spacing.xs} ${spacing.xs} ${spacing.xs} 0`,
+													'--flex': 1,
+													'--border-radius': '5px',
+													'--font-size': typography.fontSize.xs,
+													'--line-height': 1.4,
+													'--color': colors.text,
+													'--font-weight':
+														file.id === selected?.file.id ? 650 : 450,
+													'--text-decoration': 'none',
+													'--{&_svg}_flex-shrink': 0,
+													'--{&_svg}_color': colors.textMuted,
+												})}
 											>
 												<FileGlyph
 													mediaType={file.mediaType}
@@ -2193,11 +2200,11 @@ export function FilesPage({
 												/>
 												<span
 													title={file.name}
-													css={{
-														overflow: 'hidden',
-														textOverflow: 'ellipsis',
-														whiteSpace: 'nowrap',
-													}}
+													{...css({
+														'--overflow': 'hidden',
+														'--text-overflow': 'ellipsis',
+														'--white-space': 'nowrap',
+													})}
 												>
 													{file.name}
 												</span>
@@ -2209,17 +2216,11 @@ export function FilesPage({
 													<Button
 														variant="secondary"
 														size="lg"
-														css={[
-															button,
-															iconButton,
-															{
-																flexShrink: 0,
-																opacity: 0,
-																'div:hover > &, &:focus-visible': {
-																	opacity: 1,
-																},
-															},
-														]}
+														{...css(button, iconButton, {
+															'--flex-shrink': 0,
+															'--opacity': 0,
+															'--{div:hover>&,&:focus-visible}_opacity': 1,
+														})}
 														aria-label={`New subpage in ${file.name}`}
 														title="New subpage"
 														href={`/@${data.orgSlug}/-/files?new=page&parent=${file.id}`}
@@ -2242,17 +2243,14 @@ export function FilesPage({
 									aria-current={showTrash ? 'page' : undefined}
 									variant="secondary"
 									size="lg"
-									css={[
-										button,
-										{
-											display: 'flex',
-											alignItems: 'center',
-											gap: spacing.sm,
-											textDecoration: 'none',
-											marginTop: spacing.md,
-											background: showTrash ? hover : 'transparent',
-										},
-									]}
+									{...css(button, {
+										'--display': 'flex',
+										'--align-items': 'center',
+										'--gap': spacing.sm,
+										'--text-decoration': 'none',
+										'--margin-top': spacing.md,
+										'--background': showTrash ? hover : 'transparent',
+									})}
 								>
 									<svg
 										aria-hidden="true"
@@ -2283,30 +2281,36 @@ export function FilesPage({
 							}
 							data-workspace-background=""
 							data-workspace-media={fullMediaPreview || undefined}
-							css={{
-								minWidth: 0,
-								minHeight: 0,
-								display:
-									!creating && (!selected || isDirectory) ? 'flex' : undefined,
-								flexDirection: 'column',
-								overflow: 'auto',
-								background: embedded ? colors.background : undefined,
-								'--workspace-panel-gutter': fullMediaPreview
-									? '12px'
-									: 'clamp(18px, 3vw, 32px)',
-								padding: fullMediaPreview
-									? 0
-									: '10px clamp(18px, 3vw, 32px) 24px',
-								...(fullMediaPreview
+							{...css(
+								{
+									'--min-width': '0',
+									'--min-height': '0',
+									'--display':
+										!creating && (!selected || isDirectory)
+											? 'flex'
+											: undefined,
+									'--flex-direction': 'column',
+									'--overflow': 'auto',
+									'--background': embedded ? colors.background : undefined,
+									'--workspace-panel-gutter': fullMediaPreview
+										? '12px'
+										: 'clamp(18px, 3vw, 32px)',
+									'--padding-top': fullMediaPreview ? 0 : 2.5,
+									'--padding-inline': fullMediaPreview
+										? 0
+										: 'var(--_workspace-panel-gutter)',
+									'--padding-bottom': fullMediaPreview ? 0 : spacing.lg,
+								},
+								fullMediaPreview
 									? {
-											display: 'flex',
-											flexDirection: 'column' as const,
-											minHeight: 0,
-											overflow: 'hidden',
-											'@media (max-width: 760px)': { minHeight: '70dvh' },
+											'--display': 'flex',
+											'--flex-direction': 'column',
+											'--min-height': '0',
+											'--overflow': 'hidden',
+											'--max-760_min-height': '70dvh',
 										}
-									: {}),
-							}}
+									: {},
+							)}
 						>
 							{(!selected || isDirectory) && !creating ? (
 								showPackages ? (
@@ -2358,38 +2362,40 @@ export function FilesPage({
 							) : (
 								<>
 									<div
-										css={{
-											...row,
-											justifyContent: 'space-between',
-											marginBottom: fullMediaPreview ? 0 : spacing.md,
-											...(fullMediaPreview
+										{...css(
+											row,
+											{
+												'--justify-content': 'space-between',
+												'--margin-bottom': fullMediaPreview ? 0 : spacing.md,
+											},
+											fullMediaPreview
 												? {
-														padding: `${spacing.sm} ${spacing.md} 0`,
-														flexShrink: 0,
+														'--padding': `${spacing.sm} ${spacing.md} 0`,
+														'--flex-shrink': 0,
 													}
-												: {}),
-										}}
+												: {},
+										)}
 									>
 										{creating && !isPage ? (
 											<div
-												css={{
-													display: 'flex',
-													flexWrap: 'wrap',
-													alignItems: 'end',
-													gap: spacing.md,
-													width: '100%',
-													minWidth: 0,
-												}}
+												{...css({
+													'--display': 'flex',
+													'--flex-wrap': 'wrap',
+													'--align-items': 'end',
+													'--gap': spacing.md,
+													'--width': '100%',
+													'--min-width': '0',
+												})}
 											>
 												<label
-													css={{
-														display: 'grid',
-														gap: spacing.xs,
-														flex: '1 1 220px',
-														minWidth: 0,
-														fontSize: 12,
-														color: colors.textMuted,
-													}}
+													{...css({
+														'--display': 'grid',
+														'--gap': spacing.xs,
+														'--flex': '1 1 220px',
+														'--min-width': '0',
+														'--font-size': '12px',
+														'--color': colors.textMuted,
+													})}
 												>
 													{isDirectory ? 'Folder name' : 'File name'}
 													<Input
@@ -2403,14 +2409,14 @@ export function FilesPage({
 												</label>
 												{!isDirectory && (
 													<label
-														css={{
-															display: 'grid',
-															gap: spacing.xs,
-															flex: '0 1 160px',
-															minWidth: 0,
-															fontSize: 12,
-															color: colors.textMuted,
-														}}
+														{...css({
+															'--display': 'grid',
+															'--gap': spacing.xs,
+															'--flex': '0 1 160px',
+															'--min-width': '0',
+															'--font-size': '12px',
+															'--color': colors.textMuted,
+														})}
 													>
 														File type
 														<Select
@@ -2476,7 +2482,7 @@ export function FilesPage({
 														)}
 												</>
 											)}
-											<span css={{ flex: 1 }} />
+											<span {...css({ '--flex': 1 })} />
 											{collaboration && (
 												<div
 													data-collaboration-toolbar=""
@@ -2494,7 +2500,7 @@ export function FilesPage({
 													<Button
 														variant="secondary"
 														size="lg"
-														css={button}
+														{...css(button)}
 														aria-pressed={preview}
 														onClick={() => setPreview(!preview)}
 													>
@@ -2512,10 +2518,10 @@ export function FilesPage({
 												(!creating || dirty) && (
 													<span
 														role="status"
-														css={{
-															color: colors.textMuted,
-															fontSize: typography.fontSize.xs,
-														}}
+														{...css({
+															'--color': colors.textMuted,
+															'--font-size': typography.fontSize.xs,
+														})}
 													>
 														{conflict || message
 															? 'Not saved'
@@ -2528,7 +2534,7 @@ export function FilesPage({
 												)}
 											{selected && (
 												<div
-													css={{ position: 'relative' }}
+													{...css({ '--position': 'relative' })}
 													onKeyDown={(event) => {
 														if (event.key === 'Escape') setActionsOpen(false)
 													}}
@@ -2536,7 +2542,7 @@ export function FilesPage({
 													<Button
 														variant="secondary"
 														size="lg"
-														css={[button, iconButton]}
+														{...css(button, iconButton)}
 														aria-label="More actions"
 														title="More actions"
 														aria-expanded={actionsOpen}
@@ -2545,11 +2551,11 @@ export function FilesPage({
 														{renderIcon('dots-horizontal', { size: '16px' })}
 													</Button>
 													{actionsOpen && (
-														<div css={menuCss}>
+														<div {...css(menuCss)}>
 															{canImportAsPage(selected.file) && (
 																<Button
 																	variant="ghost"
-																	css={button}
+																	{...css(button)}
 																	disabled={busy || dirty}
 																	onClick={() => {
 																		setActionsOpen(false)
@@ -2565,7 +2571,7 @@ export function FilesPage({
 															{canImportPowerPoint(selected.file) && (
 																<Button
 																	variant="ghost"
-																	css={button}
+																	{...css(button)}
 																	disabled={busy}
 																	onClick={() => {
 																		setActionsOpen(false)
@@ -2582,7 +2588,7 @@ export function FilesPage({
 																<Button
 																	variant="secondary"
 																	size="lg"
-																	css={button}
+																	{...css(button)}
 																	disabled={busy}
 																	onClick={() => {
 																		setActionsOpen(false)
@@ -2597,7 +2603,7 @@ export function FilesPage({
 																	<Button
 																		variant="secondary"
 																		size="lg"
-																		css={button}
+																		{...css(button)}
 																		disabled={busy || dirty}
 																		onClick={() => {
 																			setActionsOpen(false)
@@ -2615,7 +2621,7 @@ export function FilesPage({
 																	<Button
 																		variant="secondary"
 																		size="lg"
-																		css={button}
+																		{...css(button)}
 																		disabled={busy || dirty}
 																		onClick={() => {
 																			setActionsOpen(false)
@@ -2635,7 +2641,7 @@ export function FilesPage({
 															<Button
 																variant="secondary"
 																size="lg"
-																css={button}
+																{...css(button)}
 																onClick={() => {
 																	setActionsOpen(false)
 																	setHistoryOpen(!historyOpen)
@@ -2646,7 +2652,7 @@ export function FilesPage({
 															<Button
 																variant="secondary"
 																size="lg"
-																css={button}
+																{...css(button)}
 																onClick={() => {
 																	setActionsOpen(false)
 																	setContextAction({
@@ -2663,7 +2669,7 @@ export function FilesPage({
 															{canDuplicatePage(selected.file) && (
 																<Button
 																	variant="ghost"
-																	css={button}
+																	{...css(button)}
 																	disabled={busy || dirty}
 																	onClick={() => {
 																		setActionsOpen(false)
@@ -2680,7 +2686,7 @@ export function FilesPage({
 																<Button
 																	variant="secondary"
 																	size="lg"
-																	css={button}
+																	{...css(button)}
 																	onClick={() => {
 																		setActionsOpen(false)
 																		exportMarkdown({
@@ -2695,7 +2701,7 @@ export function FilesPage({
 															{isPage && (
 																<Button
 																	variant="ghost"
-																	css={button}
+																	{...css(button)}
 																	onClick={() => {
 																		setActionsOpen(false)
 																		void exportWord({
@@ -2710,7 +2716,7 @@ export function FilesPage({
 															{isPage && (
 																<Button
 																	variant="ghost"
-																	css={button}
+																	{...css(button)}
 																	onClick={() => {
 																		setActionsOpen(false)
 																		printPage({
@@ -2725,7 +2731,7 @@ export function FilesPage({
 															<Button
 																variant="secondary"
 																size="lg"
-																css={button}
+																{...css(button)}
 																onClick={() => {
 																	setActionsOpen(false)
 																	download()
@@ -2737,7 +2743,7 @@ export function FilesPage({
 																<Button
 																	variant="secondary"
 																	size="lg"
-																	css={[button, { color: colors.danger }]}
+																	{...css(button, { '--color': colors.danger })}
 																	disabled={busy || dirty}
 																	onClick={() => {
 																		setActionsOpen(false)
@@ -2777,7 +2783,7 @@ export function FilesPage({
 													<Button
 														variant="primary"
 														size="lg"
-														css={primary}
+														{...css(primary)}
 														disabled={busy || (!dirty && !historical)}
 														onClick={() =>
 															void save(historical?.content ?? draft)
@@ -2796,32 +2802,31 @@ export function FilesPage({
 									{historyOpen && selected && (
 										<section
 											aria-label="Version history"
-											css={{
-												...panel,
-												marginBottom: spacing.md,
-												display: 'flex',
-												flexWrap: 'wrap',
-												alignItems: 'end',
-												gap: spacing.sm,
-											}}
+											{...css(panel, {
+												'--margin-bottom': spacing.md,
+												'--display': 'flex',
+												'--flex-wrap': 'wrap',
+												'--align-items': 'end',
+												'--gap': spacing.sm,
+											})}
 										>
 											<label
-												css={{
-													display: 'grid',
-													gap: spacing.xs,
-													flex: '1 1 230px',
-													minWidth: 0,
-													maxWidth: 440,
-													fontSize: 12,
-													color: colors.textMuted,
-												}}
+												{...css({
+													'--display': 'grid',
+													'--gap': spacing.xs,
+													'--flex': '1 1 230px',
+													'--min-width': '0',
+													'--max-width': '440px',
+													'--font-size': '12px',
+													'--color': colors.textMuted,
+												})}
 											>
 												Version
 												<Select
-													css={{
-														minWidth: 0,
-														textOverflow: 'ellipsis',
-													}}
+													{...css({
+														'--min-width': '0',
+														'--text-overflow': 'ellipsis',
+													})}
 													aria-label="Version"
 													disabled={busy}
 													value={historical?.id ?? ''}
@@ -2867,7 +2872,7 @@ export function FilesPage({
 												<Button
 													variant="secondary"
 													size="lg"
-													css={button}
+													{...css(button)}
 													disabled={busy}
 													onClick={async () => {
 														if (!selected) return
@@ -2906,24 +2911,23 @@ export function FilesPage({
 									{conflict && (
 										<section
 											aria-label="Save conflict"
-											css={{
-												...panel,
-												display: 'grid',
-												gap: spacing.sm,
-												marginBottom: spacing.md,
-												background: colors.surface,
-											}}
+											{...css(panel, {
+												'--display': 'grid',
+												'--gap': spacing.sm,
+												'--margin-bottom': spacing.md,
+												'--background': colors.surface,
+											})}
 										>
-											<h3 css={{ margin: 0, fontSize: 15 }}>
+											<h3 {...css({ '--margin': 0, '--font-size': '15px' })}>
 												Someone saved a newer version
 											</h3>
 											<p
 												role="status"
-												css={{
-													margin: 0,
-													color: colors.textMuted,
-													fontSize: 13,
-												}}
+												{...css({
+													'--margin': 0,
+													'--color': colors.textMuted,
+													'--font-size': '13px',
+												})}
 											>
 												Your draft is still here. Choose which version to keep.
 											</p>
@@ -2932,10 +2936,10 @@ export function FilesPage({
 													variant="secondary"
 													size="lg"
 													reloadDocument
-													css={[
-														button,
-														{ justifySelf: 'start', textDecoration: 'none' },
-													]}
+													{...css(button, {
+														'--justify-self': 'start',
+														'--text-decoration': 'none',
+													})}
 													href={fileAssetUrl(
 														data.orgSlug,
 														fileId,
@@ -2951,26 +2955,26 @@ export function FilesPage({
 													aria-label="Latest version"
 													// oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users need to scroll long revisions.
 													tabIndex={0}
-													css={{
-														margin: 0,
-														padding: `${spacing.sm} ${spacing.md}`,
-														background: colors.background,
-														border: `1px solid ${colors.borderSubtle}`,
-														borderRadius: 6,
-														whiteSpace: 'pre-wrap',
-														overflowWrap: 'anywhere',
-														maxHeight: '25vh',
-														overflow: 'auto',
-													}}
+													{...css({
+														'--margin': 0,
+														'--padding': `${spacing.sm} ${spacing.md}`,
+														'--background': colors.background,
+														'--border': `1px solid ${colors.borderSubtle}`,
+														'--border-radius': '6px',
+														'--white-space': 'pre-wrap',
+														'--overflow-wrap': 'anywhere',
+														'--max-height': '25vh',
+														'--overflow': 'auto',
+													})}
 												>
 													{conflict.content}
 												</pre>
 											)}
-											<div css={row}>
+											<div {...css(row)}>
 												<Button
 													variant="secondary"
 													size="lg"
-													css={button}
+													{...css(button)}
 													onClick={() => {
 														setDraft(binary ? '' : conflict.content)
 														setSaved(binary ? '' : conflict.content)
@@ -2985,7 +2989,7 @@ export function FilesPage({
 												<Button
 													variant="primary"
 													size="lg"
-													css={primary}
+													{...css(primary)}
 													disabled={busy}
 													onClick={() =>
 														void save(
@@ -3002,11 +3006,11 @@ export function FilesPage({
 									{historical && (
 										<p
 											role="status"
-											css={{
-												color: colors.textMuted,
-												fontSize: 12,
-												margin: `0 0 ${spacing.md}`,
-											}}
+											{...css({
+												'--color': colors.textMuted,
+												'--font-size': '12px',
+												'--margin': `0 0 ${spacing.md}`,
+											})}
 										>
 											Viewing a saved version. Restoring creates a new revision.
 										</p>
@@ -3085,12 +3089,12 @@ export function FilesPage({
 																	key={file.id}
 																	data-workspace-item={file.id}
 																	href={fileHref(file.id)}
-																	css={{
-																		display: 'flex',
-																		gap: spacing.sm,
-																		alignItems: 'center',
-																		padding: `calc(${spacing.xs} * 5 / 4) 0`,
-																	}}
+																	{...css({
+																		'--display': 'flex',
+																		'--gap': spacing.sm,
+																		'--align-items': 'center',
+																		'--padding': `calc(${spacing.xs} * 5 / 4) 0`,
+																	})}
 																>
 																	<FileGlyph
 																		mediaType={file.mediaType}
@@ -3163,11 +3167,7 @@ export function FilesPage({
 											content={historical?.content ?? draft}
 										/>
 									) : isPage ? (
-										<div
-											css={{
-												padding: `0 0 ${spacing.xl}`,
-											}}
-										>
+										<div {...css({ '--padding': `0 0 ${spacing.xl}` })}>
 											<Suspense
 												fallback={<LoadingIndicator label="Loading page" />}
 											>
@@ -3188,12 +3188,7 @@ export function FilesPage({
 													loadLinkTitle={loadLinkTitle}
 												/>
 											</Suspense>
-											<div
-												css={{
-													maxWidth: workspaceProse.width,
-													marginInline: 'auto',
-												}}
-											>
+											<div className={workspaceColumnClass}>
 												{selected &&
 													data.files
 														.filter(
@@ -3206,12 +3201,12 @@ export function FilesPage({
 																key={file.id}
 																data-workspace-item={file.id}
 																href={fileHref(file.id)}
-																css={{
-																	display: 'flex',
-																	gap: spacing.sm,
-																	alignItems: 'center',
-																	padding: `${spacing.xs} 0`,
-																}}
+																{...css({
+																	'--display': 'flex',
+																	'--gap': spacing.sm,
+																	'--align-items': 'center',
+																	'--padding': `${spacing.xs} 0`,
+																})}
 															>
 																<FileGlyph
 																	mediaType={file.mediaType}
@@ -3245,7 +3240,7 @@ export function FilesPage({
 											<ShortcutContext id="editor" />
 											{/* oxlint-disable-next-line kody-custom/no-raw-form-control -- borderless source editor surface */}
 											<textarea
-												css={sourceCss}
+												{...css(sourceCss)}
 												aria-label="Document text"
 												spellCheck={false}
 												readOnly={!editable || busy}
@@ -3258,15 +3253,14 @@ export function FilesPage({
 										</>
 									)}
 									<div
-										css={{
-											...row,
-											justifyContent: 'space-between',
-											marginTop: fullMediaPreview ? 0 : spacing.sm,
-											display: fullMediaPreview && !dirty ? 'none' : 'flex',
-											flexShrink: 0,
-											color: colors.textMuted,
-											fontSize: typography.fontSize.xs,
-										}}
+										{...css(row, {
+											'--justify-content': 'space-between',
+											'--margin-top': fullMediaPreview ? 0 : spacing.sm,
+											'--display': fullMediaPreview && !dirty ? 'none' : 'flex',
+											'--flex-shrink': 0,
+											'--color': colors.textMuted,
+											'--font-size': typography.fontSize.xs,
+										})}
 									>
 										<span>{dirty && !isPage && 'Unsaved changes'}</span>
 									</div>
@@ -3399,7 +3393,7 @@ function TrashView({
 			file.name.toLowerCase().includes(search.toLowerCase()),
 	)
 	return (
-		<div css={{ width: '100%', margin: `${spacing.sm} auto 0` }}>
+		<div {...css({ '--width': '100%', '--margin': `${spacing.sm} auto 0` })}>
 			<WorkspaceHeader>
 				<WorkspaceBreadcrumbs
 					files={[]}
@@ -3407,28 +3401,27 @@ function TrashView({
 					collection={{ name: 'Trash', href: `/@${orgSlug}/-/files?trash=1` }}
 				/>
 			</WorkspaceHeader>
-			<ul css={{ listStyle: 'none', margin: 0, padding: 0 }}>
+			<ul {...css({ '--list-style': 'none', '--margin': 0, '--padding': 0 })}>
 				{visible.map((file) => (
 					<li
 						key={file.id}
 						data-workspace-item={file.id}
-						css={{
-							...row,
-							padding: `${spacing.sm} ${spacing.sm}`,
-							minHeight: 36,
-							borderBottom: `1px solid ${colors.borderSubtle}`,
-						}}
+						{...css(row, {
+							'--padding': `${spacing.sm} ${spacing.sm}`,
+							'--min-height': '36px',
+							'--border-bottom': `1px solid ${colors.borderSubtle}`,
+						})}
 					>
 						<FileGlyph mediaType={file.mediaType} name={file.name} />
 						<span
 							title={file.name}
-							css={{
-								flex: 1,
-								minWidth: 0,
-								overflow: 'hidden',
-								textOverflow: 'ellipsis',
-								whiteSpace: 'nowrap',
-							}}
+							{...css({
+								'--flex': 1,
+								'--min-width': '0',
+								'--overflow': 'hidden',
+								'--text-overflow': 'ellipsis',
+								'--white-space': 'nowrap',
+							})}
 						>
 							{file.name}
 						</span>
@@ -3436,7 +3429,7 @@ function TrashView({
 							<Button
 								variant="secondary"
 								size="lg"
-								css={button}
+								{...css(button)}
 								aria-label={`Restore ${file.name}`}
 								disabled={busy}
 								onClick={() => onRestore(file)}
@@ -3678,7 +3671,7 @@ function WorkspaceRepoBrowser({
 								<Button
 									variant="secondary"
 									size="lg"
-									css={button}
+									{...css(button)}
 									reloadDocument
 									href={buildPackageAppOpenPath({
 										username: owner,
@@ -3691,7 +3684,7 @@ function WorkspaceRepoBrowser({
 							<Button
 								variant="secondary"
 								size="lg"
-								css={button}
+								{...css(button)}
 								href={routes.communityPackage.href({
 									username: owner,
 									kodyId: selectedRepo.kodyId,
@@ -3732,15 +3725,12 @@ function WorkspaceOpenFile({ href }: { href: string }) {
 			href={href}
 			variant="secondary"
 			size="lg"
-			css={[
-				button,
-				{
-					display: 'inline-flex',
-					alignItems: 'center',
-					gap: spacing.sm,
-					textDecoration: 'none',
-				},
-			]}
+			{...css(button, {
+				'--display': 'inline-flex',
+				'--align-items': 'center',
+				'--gap': spacing.sm,
+				'--text-decoration': 'none',
+			})}
 		>
 			<WorkspaceIcon name="open" />
 			Open
@@ -3757,16 +3747,18 @@ function WorkspaceRepoPreview(
 	const { header, inline, ...preview } = props
 	return (
 		<div
-			css={{
-				display: 'flex',
-				flexDirection: 'column',
-				flex: 1,
-				minHeight: 0,
-				'& > [data-workspace-toolbar]': {
-					'--workspace-panel-gutter': inline ? '0px' : undefined,
-					paddingBlock: inline ? 7 : undefined,
-				},
-			}}
+			{...css({
+				'--display': 'flex',
+				'--flex-direction': 'column',
+				'--flex': 1,
+				'--min-height': '0',
+				'--{&>[data-workspace-toolbar]}_workspace-panel-gutter': inline
+					? '0px'
+					: undefined,
+				'--{&>[data-workspace-toolbar]}_padding-block': inline
+					? 1.75
+					: undefined,
+			})}
 		>
 			<WorkspaceHeader document>{header}</WorkspaceHeader>
 			<WorkspaceRepoPreviewContent {...preview} />
@@ -4052,23 +4044,36 @@ function WorkspaceHome({
 			onPointerMoveCapture={(event) => {
 				if (event.pointerType === 'mouse') setPointerHover(true)
 			}}
-			css={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}
+			{...css({
+				'--display': 'flex',
+				'--flex-direction': 'column',
+				'--min-height': '0',
+				'--flex': 1,
+			})}
 		>
 			<ShortcutContext id="files" />
 			<div
-				css={{
-					margin: `${spacing.sm} auto 0`,
-					display: 'flex',
-					flexDirection: 'column',
-					minHeight: 0,
-					flex: 1,
-					width: '100%',
-					maxWidth: undefined,
-				}}
+				{...css({
+					'--margin': `${spacing.sm} auto 0`,
+					'--display': 'flex',
+					'--flex-direction': 'column',
+					'--min-height': '0',
+					'--flex': 1,
+					'--width': '100%',
+					'--max-width': undefined,
+				})}
 			>
 				<WorkspaceHeader>
 					{view === 'columns' ? (
-						<h1 css={{ margin: 0, fontSize: 16, fontWeight: 650 }}>Files</h1>
+						<h1
+							{...css({
+								'--margin': 0,
+								'--font-size': '16px',
+								'--font-weight': 650,
+							})}
+						>
+							Files
+						</h1>
 					) : (
 						<WorkspaceBreadcrumbs
 							files={files}
@@ -4110,15 +4115,15 @@ function WorkspaceHome({
 					{view === 'list' ? (
 						<div
 							ref={setTableToolbar}
-							css={{
-								display: 'flex',
-								flex: 1,
-								minWidth: 160,
-								marginLeft: spacing.sm,
-							}}
+							{...css({
+								'--display': 'flex',
+								'--flex': 1,
+								'--min-width': '160px',
+								'--margin-left': spacing.sm,
+							})}
 						/>
 					) : (
-						<span css={{ flex: 1 }} />
+						<span {...css({ '--flex': 1 })} />
 					)}
 					{view !== 'list' && (
 						<SelectCombobox
@@ -4335,11 +4340,11 @@ function WorkspaceHome({
 											cells: {
 												name: (
 													<span
-														css={{
-															display: 'flex',
-															alignItems: 'center',
-															gap: spacing.sm,
-														}}
+														{...css({
+															'--display': 'flex',
+															'--align-items': 'center',
+															'--gap': spacing.sm,
+														})}
 													>
 														<FileGlyph
 															mediaType={workspaceDirectoryMediaType}
@@ -4382,23 +4387,23 @@ function WorkspaceHome({
 									cells: {
 										name: (
 											<span
-												css={{
-													display: 'flex',
-													alignItems: 'center',
-													gap: spacing.sm,
-													minWidth: 0,
-												}}
+												{...css({
+													'--display': 'flex',
+													'--align-items': 'center',
+													'--gap': spacing.sm,
+													'--min-width': '0',
+												})}
 											>
 												<FileGlyph
 													mediaType={file.mediaType}
 													name={file.name}
 												/>
 												<span
-													css={{
-														overflow: 'hidden',
-														textOverflow: 'ellipsis',
-														whiteSpace: 'nowrap',
-													}}
+													{...css({
+														'--overflow': 'hidden',
+														'--text-overflow': 'ellipsis',
+														'--white-space': 'nowrap',
+													})}
 												>
 													{file.name}
 												</span>
@@ -4487,29 +4492,29 @@ function WorkspaceDocumentPanel({
 	const stale = query.data.file.id !== metadata.id
 	const keptCss = stale
 		? ({
-				display: 'flex',
-				flexDirection: 'column',
-				flex: 1,
-				minWidth: 0,
-				minHeight: 0,
+				'--display': 'flex',
+				'--flex-direction': 'column',
+				'--flex': 1,
+				'--min-width': '0',
+				'--min-height': '0',
 			} as const)
-		: ({ display: 'contents' } as const)
+		: ({ '--display': 'contents' } as const)
 	return (
 		<div
 			aria-busy={stale ? 'true' : undefined}
 			data-stale-preview={stale ? '' : undefined}
-			css={{
-				...keptCss,
-				...(stale && {
-					animation: 'stale-preview-dim 0.2s ease 300ms forwards',
-					'@media (prefers-reduced-motion: reduce)': {
-						animationDuration: '0s',
-					},
-				}),
-			}}
+			{...css(
+				keptCss,
+				stale
+					? {
+							'--animation': 'stale-preview-dim 0.2s ease 300ms forwards',
+							'--reduce-motion_animation-duration': '0s',
+						}
+					: {},
+			)}
 		>
 			{/* Inert, because its buttons would act on a file the reader has left. */}
-			<div inert={stale} css={keptCss}>
+			<div inert={stale} {...css(keptCss)}>
 				<FilesPage
 					key={query.data.file.id}
 					embedded
@@ -4615,47 +4620,47 @@ function FileEmbed({
 		<figure
 			ref={element}
 			data-workspace-item={metadata.id}
-			css={{
-				margin: chrome ? '2px 0 8px' : 0,
-				border: chrome ? `1px solid ${colors.border}` : 0,
-				borderRadius: 7,
-				overflow: chrome ? 'hidden' : 'auto',
-				display: chrome ? undefined : 'flex',
-				flexDirection: 'column',
-				flex: chrome ? undefined : 1,
-				minHeight: 0,
-			}}
+			{...css({
+				'--margin': chrome ? '2px 0 var(--space_sm)' : 0,
+				'--border': chrome ? `1px solid ${colors.border}` : '0',
+				'--border-radius': '7px',
+				'--overflow': chrome ? 'hidden' : 'auto',
+				'--display': chrome ? undefined : 'flex',
+				'--flex-direction': 'column',
+				'--flex': chrome ? undefined : 1,
+				'--min-height': '0',
+			})}
 		>
 			{chrome && (
 				<figcaption
-					css={{
-						padding: `${spacing.sm} ${spacing.sm}`,
-						background: colors.background,
-						borderBottom: `1px solid ${colors.borderSubtle}`,
-					}}
+					{...css({
+						'--padding': `${spacing.sm} ${spacing.sm}`,
+						'--background': colors.background,
+						'--border-bottom': `1px solid ${colors.borderSubtle}`,
+					})}
 				>
 					<SiteLink
 						href={pageFileLink(href, reference)}
-						css={{
-							display: 'inline-flex',
-							alignItems: 'center',
-							gap: spacing.sm,
-							maxWidth: '100%',
-							'& > svg': { flexShrink: 0 },
-							fontWeight: 600,
-							color: colors.text,
-							textDecoration: 'none',
-						}}
+						{...css({
+							'--display': 'inline-flex',
+							'--align-items': 'center',
+							'--gap': spacing.sm,
+							'--max-width': '100%',
+							'--{&>svg}_flex-shrink': 0,
+							'--font-weight': 600,
+							'--color': colors.text,
+							'--text-decoration': 'none',
+						})}
 					>
 						<FileGlyph mediaType={metadata.mediaType} name={metadata.name} />
 						<span
 							title={metadata.name}
-							css={{
-								minWidth: 0,
-								overflow: 'hidden',
-								textOverflow: 'ellipsis',
-								whiteSpace: 'nowrap',
-							}}
+							{...css({
+								'--min-width': '0',
+								'--overflow': 'hidden',
+								'--text-overflow': 'ellipsis',
+								'--white-space': 'nowrap',
+							})}
 						>
 							{metadata.name}
 						</span>
@@ -4808,39 +4813,32 @@ function FilePreview({
 				fill={fill}
 			/>
 		)
+	const markdown = mediaType === 'text/markdown'
+	const preview = markdown ? workspaceMarkdown : workspacePreview
+	const [className, style] = preview({
+		style: {
+			'--min-height': inline ? undefined : '38vh',
+			'--padding-block': markdown ? 5 : inline ? 2.5 : spacing.md,
+			'--padding-inline': markdown
+				? 'clamp(var(--space_md), 4vw, var(--space_xl))'
+				: inline
+					? 3.5
+					: 5,
+		},
+	})
 	return (
-		<article
-			css={{
-				minHeight: inline ? undefined : '38vh',
-				padding:
-					mediaType === 'text/markdown'
-						? '20px clamp(16px, 4vw, 32px)'
-						: inline
-							? '10px 14px'
-							: '16px 20px',
-				maxWidth: workspaceProse.width,
-				marginInline: 'auto',
-				width: '100%',
-				boxSizing: 'border-box',
-				fontSize: typography.fontSize.sm,
-				lineHeight: 1.65,
-				'& h1, & h2, & h3': { lineHeight: 1.25, letterSpacing: '-0.02em' },
-				overflowWrap: 'anywhere',
-				'& pre': { whiteSpace: 'pre-wrap' },
-				...(mediaType === 'text/markdown' ? workspaceMarkdownCss : {}),
-			}}
-		>
-			{mediaType === 'text/markdown' ? (
+		<article className={className} style={style}>
+			{markdown ? (
 				<Suspense fallback={<LoadingIndicator label="Loading preview…" />}>
 					<MarkdownPreview content={content} />
 				</Suspense>
 			) : (
 				<pre
-					css={{
-						margin: 0,
-						whiteSpace: 'pre-wrap',
-						fontFamily: typography.fontFamilyMono,
-					}}
+					{...css({
+						'--margin': 0,
+						'--white-space': 'pre-wrap',
+						'--font-family': typography.fontFamilyMono,
+					})}
 				>
 					{content}
 				</pre>

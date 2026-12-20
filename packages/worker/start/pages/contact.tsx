@@ -1,6 +1,6 @@
-/** @jsxImportSource @emotion/react */
+import { css } from '@tokenami/css'
 import { TextLink } from '../components/text-link.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import {
 	descriptionCss,
 	pageDescriptionCss,
@@ -15,15 +15,15 @@ import {
  */
 export function ContactRoute() {
 	return (
-		<section css={pageCss}>
-			<header css={pageHeaderCss}>
-				<h1 css={pageTitleCss}>Contact Kody</h1>
-				<p css={pageDescriptionCss}>
+		<section {...pageProps}>
+			<header {...css(pageHeaderCss)}>
+				<h1 {...css(pageTitleCss)}>Contact Kody</h1>
+				<p {...css(pageDescriptionCss)}>
 					How to reach the people who run the hosted Kody service at kody.codes.
 				</p>
 			</header>
 
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				For help with your account, billing, connections, packages, or anything
 				else on the hosted service, email{' '}
 				<TextLink tone="muted" href="mailto:support@kody.codes">
@@ -35,7 +35,7 @@ export function ContactRoute() {
 				and memory.
 			</p>
 
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				For teams and sales questions about plans beyond Free, email{' '}
 				<TextLink tone="muted" href="mailto:kody@kody.codes">
 					kody@kody.codes
@@ -47,7 +47,7 @@ export function ContactRoute() {
 				.
 			</p>
 
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				Security reports for the hosted product go to{' '}
 				<TextLink tone="muted" href="mailto:me@kentcdodds.com">
 					me@kentcdodds.com
@@ -56,7 +56,6 @@ export function ContactRoute() {
 				<TextLink
 					tone="muted"
 					href="https://github.com/kody-hq/kody/security/advisories/new"
-
 					target="_blank"
 					rel="noreferrer noopener"
 				>
@@ -66,7 +65,6 @@ export function ContactRoute() {
 				<TextLink
 					tone="muted"
 					href="https://github.com/kody-hq/kody/blob/main/SECURITY.md"
-
 					target="_blank"
 					rel="noreferrer noopener"
 				>
@@ -79,7 +77,7 @@ export function ContactRoute() {
 				lists the same contacts.
 			</p>
 
-			<p css={descriptionCss}>
+			<p {...css(descriptionCss)}>
 				Community chat is on the official Discord (
 				<TextLink tone="muted" href="/discord">
 					join via /discord
@@ -88,7 +86,6 @@ export function ContactRoute() {
 				<TextLink
 					tone="muted"
 					href="https://github.com/kody-hq/kody"
-
 					target="_blank"
 					rel="noreferrer noopener"
 				>
@@ -116,8 +113,7 @@ export function ContactRoute() {
 	)
 }
 
-const pageCss: CSSObject = {
-	...stackedPageCss,
-	maxWidth: '42rem',
-	margin: '0 auto',
-}
+const pageProps = css(stackedPageCss, {
+	'--max-width': '42rem',
+	'--margin': '0 auto',
+})

@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { searchText, textSearch } from '../filter-search.ts'
 import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
 import { createFileRoute } from '@tanstack/react-router'

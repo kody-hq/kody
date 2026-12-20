@@ -1,4 +1,5 @@
-/** @jsxImportSource @emotion/react */
+import { compactCorners } from '../components/control-corners.ts'
+import { css } from '@tokenami/css'
 import {
 	loadUsageAttribution,
 	loadUsageLimits,
@@ -19,7 +20,7 @@ import {
 } from '../components/overlay-styles.ts'
 import type { QueryKey } from '@tanstack/react-query'
 import { WhereItWentPanel } from './account-usage-where-it-went.tsx'
-import type { CSSObject } from '@emotion/react'
+
 import { renderIcon } from '../components/icon.tsx'
 import { adminGrantDiffersFromSubscription } from '#universal/account-plan-display.ts'
 import type {
@@ -41,11 +42,7 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
-import {
-	descriptionCss,
-	hoverMq,
-	getSquircleCss,
-} from '#universal/styles/style-primitives.ts'
+import { descriptionCss } from '#universal/styles/style-primitives.ts'
 import { warningOffersCredits } from '#universal/compute-overage.ts'
 import { formatCappedPercent } from '#universal/usage-presentation.ts'
 import { creditsActionForWallet } from '#client/routes/account-usage-shared.ts'
@@ -212,27 +209,28 @@ function UsageResourceName({
 }: UsageResourceNameProps) {
 	return (
 		<span
-			css={{
-				display: 'flex',
-				alignItems: 'center',
-				gap: spacing.xs,
-				minWidth: 0,
-				width: '100%',
-			}}
+			{...css({
+				'--display': 'flex',
+				'--align-items': 'center',
+				'--gap': spacing.xs,
+				'--min-width': '0',
+				'--width': '100%',
+			})}
 		>
 			<span
-				css={{
-					fontWeight: typography.fontWeight.medium,
-					color: colors.text,
+				{...css({
+					'--font-weight': typography.fontWeight.medium,
+					'--color': colors.text,
+
 					// The cell is nowrap and the table columns are fixed, so a
 					// long name would paint over the info button. Shrink the
 					// label and keep the button in the row.
-					flex: '0 1 auto',
-					minWidth: 0,
-					overflow: 'hidden',
-					textOverflow: 'ellipsis',
-					whiteSpace: 'nowrap',
-				}}
+					'--flex': '0 1 auto',
+					'--min-width': '0',
+					'--overflow': 'hidden',
+					'--text-overflow': 'ellipsis',
+					'--white-space': 'nowrap',
+				})}
 			>
 				{label}
 			</span>
@@ -240,7 +238,7 @@ function UsageResourceName({
 				<Popover.Trigger
 					aria-label={`What counts toward ${label}`}
 					data-usage-resource-tip={id}
-					css={usageTipButtonCss}
+					{...css(usageTipButtonCss)}
 				>
 					{renderIcon('information', { size: '1.05rem' })}
 				</Popover.Trigger>
@@ -248,22 +246,21 @@ function UsageResourceName({
 					<Popover.Positioner
 						align="start"
 						sideOffset={6}
-						css={overlayPositionerCss}
+						{...css(overlayPositionerCss)}
 					>
 						<Popover.Popup
 							aria-label={label}
 							data-usage-resource-panel={id}
-							css={{
-								...overlayPopupCss,
-								display: 'grid',
-								width: '24rem',
-								gap: spacing.sm,
-								padding: `${spacing.md} ${spacing.md}`,
-							}}
+							{...css(overlayPopupCss, {
+								'--display': 'grid',
+								'--width': '24rem',
+								'--gap': spacing.sm,
+								'--padding': `${spacing.md} ${spacing.md}`,
+							})}
 						>
-							<p css={usageTipBodyCss}>{whatCounts}</p>
-							<p css={usageTipBodyCss}>{howToReduce}</p>
-							{note ? <p css={usageTipBodyCss}>{note}</p> : null}
+							<p className={usageTipBodyClass}>{whatCounts}</p>
+							<p className={usageTipBodyClass}>{howToReduce}</p>
+							{note ? <p className={usageTipBodyClass}>{note}</p> : null}
 						</Popover.Popup>
 					</Popover.Positioner>
 				</Popover.Portal>
@@ -272,38 +269,32 @@ function UsageResourceName({
 	)
 }
 
-const usageTipButtonCss: CSSObject = {
-	display: 'inline-flex',
-	flex: 'none',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '1.75rem',
-	height: '1.75rem',
-	padding: 0,
-	border: 'none',
-	...getSquircleCss('xs'),
-	background: 'transparent',
-	color: colors.textMuted,
-	cursor: 'pointer',
-	[hoverMq]: {
-		'&:hover': {
-			color: colors.text,
-			backgroundColor: colors.primarySoft,
-		},
-	},
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
-}
+const [, usageTipButtonCss] = css.compose({
+	includes: [compactCorners],
+	'--display': 'inline-flex',
+	'--flex': 'none',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--width': '1.75rem',
+	'--height': '1.75rem',
+	'--padding': 0,
+	'--border': 'none',
+	'--background': 'transparent',
+	'--color': 'var(--color_text-muted)',
+	'--cursor': 'pointer',
+	'--fine-pointer_hover_color': 'var(--color_text)',
+	'--fine-pointer_hover_background-color': 'var(--color_primary-soft)',
+	'--focus-visible_outline': '2px solid var(--color_primary)',
+	'--focus-visible_outline-offset': '2px',
+})()
 
-const usageTipBodyCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	lineHeight: 1.45,
-	textWrap: 'pretty' as const,
-}
+const [usageTipBodyClass] = css.compose({
+	'--margin': 0,
+	'--color': 'var(--color_text-muted)',
+	'--font-size': 'var(--size_sm)',
+	'--line-height': 1.45,
+	'--text-wrap': 'pretty',
+})()
 
 const weeklyUsageNote =
 	'High daily headroom for bursts; the weekly total keeps it sustainable.'
@@ -316,20 +307,20 @@ function renderUsageProgressBar(item: AccountUsageEntitlementConsumption) {
 		<div
 			role="img"
 			aria-label={`${item.label}: ${formatEntitlementUsedPercent(item)} of plan limit`}
-			css={{
-				height: '8px',
-				borderRadius: radius.md,
-				background: colors.border,
-				overflow: 'hidden',
-				minWidth: '4rem',
-			}}
+			{...css({
+				'--height': '8px',
+				'--border-radius': radius.md,
+				'--background': colors.border,
+				'--overflow': 'hidden',
+				'--min-width': '4rem',
+			})}
 		>
 			<div
-				css={{
-					height: '100%',
-					width: `${percent}%`,
-					background: barColor,
-				}}
+				{...css({
+					'--height': '100%',
+					'--width': `${percent}%`,
+					'--background': barColor,
+				})}
 			/>
 		</div>
 	)
@@ -409,12 +400,12 @@ export function AccountUsagePage({
 				<>
 					<AccountManagementPanel title="Plan">
 						<p
-							css={{
-								margin: 0,
-								fontSize: typography.fontSize.lg,
-								fontWeight: typography.fontWeight.semibold,
-								color: colors.text,
-							}}
+							{...css({
+								'--margin': 0,
+								'--font-size': typography.fontSize.lg,
+								'--font-weight': typography.fontWeight.semibold,
+								'--color': colors.text,
+							})}
 						>
 							Current plan: {formatPlanLabel(usage.plan)}
 						</p>
@@ -423,7 +414,7 @@ export function AccountUsagePage({
 							usage.stripePlan,
 						) ? (
 							<>
-								<p css={descriptionCss}>
+								<p {...css(descriptionCss)}>
 									Your effective plan is the higher of any admin grant and your
 									Stripe subscription.
 								</p>
@@ -443,19 +434,19 @@ export function AccountUsagePage({
 								/>
 							</>
 						) : null}
-						<p css={descriptionCss}>
+						<p {...css(descriptionCss)}>
 							Usage day (UTC): {usage.today}
 							{usage.weekStart
 								? ` · Week starts (UTC Monday): ${usage.weekStart}`
 								: ''}
 						</p>
 						<p
-							css={{
-								margin: 0,
-								display: 'flex',
-								flexWrap: 'wrap',
-								gap: spacing.md,
-							}}
+							{...css({
+								'--margin': 0,
+								'--display': 'flex',
+								'--flex-wrap': 'wrap',
+								'--gap': spacing.md,
+							})}
 						>
 							<TextLink href={billingPath}>Manage billing</TextLink>
 							{usage.computeOverage.creditWallet !== 'none' ? (
@@ -524,7 +515,7 @@ function UsageLimitsPanels({
 }) {
 	const groupedRows = groupEntitlementRows(limits.entitlementConsumption)
 	return (
-		<div css={{ display: 'grid', gap: spacing.md }}>
+		<div {...css({ '--display': 'grid', '--gap': spacing.md })}>
 			{limits.warnings.length > 0 ? (
 				<AccountManagementPanel
 					title={accountUsageWarningsPanelTitle(limits.warnings)}
@@ -535,13 +526,13 @@ function UsageLimitsPanels({
 					}
 				>
 					<ul
-						css={{
-							margin: 0,
-							paddingLeft: spacing.lg,
-							display: 'grid',
-							gap: spacing.sm,
-							color: colors.text,
-						}}
+						{...css({
+							'--margin': 0,
+							'--padding-left': spacing.lg,
+							'--display': 'grid',
+							'--gap': spacing.sm,
+							'--color': colors.text,
+						})}
 					>
 						{limits.warnings.map((item) => (
 							<li key={item.resource}>
@@ -606,14 +597,14 @@ function UsageLimitsPanels({
 									: formatLimitValue(item),
 								used: (
 									<span
-										css={
+										{...css(
 											item.overEightyPercent
 												? {
-														color: chartColor.amber,
-														fontWeight: typography.fontWeight.semibold,
+														'--color': chartColor.amber,
+														'--font-weight': typography.fontWeight.semibold,
 													}
-												: {}
-										}
+												: {},
+										)}
 									>
 										{formatEntitlementUsedPercent(item)}
 									</span>

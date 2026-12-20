@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { staticDocumentHead } from '../components/document-head.ts'
 import { BrandGuideRoute } from '../pages/brand-guide.tsx'

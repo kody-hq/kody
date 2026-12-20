@@ -1,4 +1,3 @@
-/** @jsxImportSource @emotion/react */
 import { connectSecretsInput } from '../connect-input.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { connectSecretsQuery } from '../connect-approval-queries.ts'
