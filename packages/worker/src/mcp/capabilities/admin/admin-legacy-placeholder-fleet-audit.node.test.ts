@@ -64,7 +64,7 @@ test('fleet audit pages without hiding executable uses, bad parses, or missing b
 				kody: { id: 'test', description: 'Test package' },
 			}),
 			'index.js':
-				"// {{secret:commentFixture}}\nexport default () => fetch('https://example.com', { headers: { authorization: '{{secret:liveFixture}}' } })",
+				"// {{secret:commentFixture}}\nexport default () => fetch('https://example.com/%7B%7Bsecret%3ApathFixture%7D%7D?key=%7B%7Bsecret%3AqueryFixture%7D%7D', { headers: { authorization: '{{secret:liveFixture}}' } })",
 			'README.md': '{{secret:<name>}}',
 		},
 	} as unknown as NonNullable<
@@ -101,7 +101,7 @@ test('fleet audit pages without hiding executable uses, bad parses, or missing b
 				revisions: [
 					{
 						commitSha: 'a'.repeat(40),
-						source: { executable: 1, inert: 2 },
+						source: { executable: 3, inert: 2 },
 						artifacts: { executable: 0, inert: 2 },
 					},
 				],
@@ -112,7 +112,7 @@ test('fleet audit pages without hiding executable uses, bad parses, or missing b
 		clean: false,
 	})
 	expect(JSON.stringify(first)).not.toMatch(
-		/liveFixture|commentFixture|bundleComment|example\.com/,
+		/liveFixture|pathFixture|queryFixture|commentFixture|bundleComment|example\.com/,
 	)
 	const second = await audit(first.nextCursor!)
 	expect(second).toMatchObject({
