@@ -42,6 +42,7 @@ import type * as ExecuteTransportBudgetModule from '#mcp/execute-transport-budge
 import type { RunRecordHandle } from '#worker/run-records/types.ts'
 import type * as AuthorizationModule from '#worker/authorization/authorize.ts'
 import { testExecuteTasks } from './execute-task-test-cases.ts'
+import { testExecuteFollowEvidence } from './execute-follow-evidence-test-cases.ts'
 
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof AuthorizationModule>()),
@@ -1936,42 +1937,13 @@ test('execute omits an unconfirmed idempotency key from the follow response', as
 	expect(mockModule.abandonRunRecord).not.toHaveBeenCalled()
 })
 
-test('execute finishes the run when setup fails after the follow response', async () => {
-	transportBudgetMock.remainingMs = 0
-	onTestFinished(() => {
-		transportBudgetMock.remainingMs = null
-	})
-	consoleWarn.mockImplementation(() => {})
-	const handle = transportFollowHandle('run-setup-failed', 'execute:setup-key')
-	const handler = await getExecuteHandler(transportCaller)
-	mockModule.beginRunRecord.mockReturnValueOnce(handle)
-	let rejectMemories: (error: Error) => void = () => {}
-	mockModule.surfaceToolMemories.mockImplementationOnce(
-		() =>
-			new Promise((_resolve, reject) => {
-				rejectMemories = reject
-			}),
-	)
-	const response = await handler({
-		code: okCode,
-		conversationId: 'conv-setup-failed',
-	})
-	expect(response.structuredContent).toMatchObject({
-		runId: 'run-setup-failed',
-		inProgress: true,
-	})
-	expect(mockModule.runModuleWithRegistry).not.toHaveBeenCalled()
-	rejectMemories(new Error('memory failed'))
-	await vi.waitFor(() => {
-		expect(mockModule.finishRunRecord).toHaveBeenCalled()
-	})
-	expect(mockModule.finishRunRecord).toHaveBeenCalledWith(
-		expect.objectContaining({
-			handle,
-			status: 'error',
-			error: expect.objectContaining({ message: 'memory failed' }),
-		}),
-	)
+testExecuteFollowEvidence({
+	getExecuteHandler: () => getExecuteHandler(transportCaller),
+	mockModule,
+	transportFollowHandle,
+	transportBudgetMock,
+	heartbeatMock,
+	okCode,
 })
 
 test('execute returns the run id when the caller cancels after the transport budget', async () => {

@@ -1007,6 +1007,8 @@ async function runExecuteToolCallUnobserved(input: {
 		const credentialCallMapWarnings: Array<string> = []
 		transportSignal = createDetachableAbortSignal(getInboundRequestSignal())
 		const activeTransportSignal = transportSignal
+		let transportBudgetFollow = false
+		const followingRun = () => transportDetached || transportBudgetFollow
 		const trackDetachedPlatformFailure = async (cause: unknown) => {
 			if (!evidenceSource) return
 			const kind = classifyExecuteFailure(startEvidence.started, cause)?.kind
@@ -1374,12 +1376,12 @@ async function runExecuteToolCallUnobserved(input: {
 						)
 						const settled = execution.then(
 							async (value) => {
-								if (transportDetached && value.error) {
+								if (followingRun() && value.error) {
 									await trackDetachedPlatformFailure(value.error)
 								}
 								if (
 									evidenceSource === 'live' &&
-									transportDetached &&
+									followingRun() &&
 									!value.error
 								) {
 									const { extractMcpPassthrough } =
@@ -1395,7 +1397,7 @@ async function runExecuteToolCallUnobserved(input: {
 								return value
 							},
 							async (cause: unknown) => {
-								if (transportDetached) {
+								if (followingRun()) {
 									await recordDetachedExecuteFailure(cause)
 								}
 								throw cause
@@ -1403,7 +1405,7 @@ async function runExecuteToolCallUnobserved(input: {
 						)
 						return await settled
 					} catch (cause) {
-						if (transportDetached && claimedRunHandle) {
+						if (followingRun() && claimedRunHandle) {
 							const idempotencyKey = runRowOwned
 								? (claimedRunHandle.context.idempotencyKey?.trim() ?? '')
 								: ''
@@ -1463,7 +1465,6 @@ async function runExecuteToolCallUnobserved(input: {
 				},
 			)
 		})()
-		let transportBudgetFollow = false
 		const observedAdmittedWork = admittedWork.then(
 			() => undefined,
 			async (cause: unknown) => {
@@ -1471,7 +1472,7 @@ async function runExecuteToolCallUnobserved(input: {
 				// response and before the sandbox promise exists. Record
 				// that on the run the caller is polling. `transportDetached`
 				// flips only after the usage read, which is too late.
-				if (!transportDetached && !transportBudgetFollow) return
+				if (!followingRun()) return
 				await recordDetachedExecuteFailure(cause)
 			},
 		)
