@@ -6,6 +6,7 @@ import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
 import { deleteKvKeysByPrefix } from '#worker/kv-delete.ts'
 import { getRequestContext } from '#worker/request-context.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
+import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { observeCredentialNeedsD1 } from '#worker/credentials/credential-needs-d1-telemetry.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
@@ -385,8 +386,9 @@ export async function readPublishedCredentialNeedsRevision(input: {
 }) {
 	const row = await observeCredentialNeedsD1('writer-read', () =>
 		runOnD1Primary(() =>
-			input.env.APP_DB.prepare(
-				`SELECT needs.revision, needs.payload_json, needs.complete,
+			runD1WithRetry(() =>
+				input.env.APP_DB.prepare(
+					`SELECT needs.revision, needs.payload_json, needs.complete,
 				(needs.complete = 1 AND needs.epoch = rollout.epoch) AS current
 			FROM package_app_credential_needs needs
 			JOIN entity_sources source ON source.id = needs.source_id
@@ -396,14 +398,15 @@ export async function readPublishedCredentialNeedsRevision(input: {
 				AND package.user_id = needs.org_id AND package.source_id = source.id${andLiveDeletedAtSql('package')}
 			JOIN package_app_credential_needs_rollout rollout ON rollout.id = 1
 			WHERE needs.org_id = ? AND needs.source_id = ? AND needs.published_commit = ?`,
-			)
-				.bind(input.userId, input.sourceId, input.publishedCommit)
-				.first<{
-					revision: string
-					payload_json: string
-					complete: number
-					current: number
-				}>(),
+				)
+					.bind(input.userId, input.sourceId, input.publishedCommit)
+					.first<{
+						revision: string
+						payload_json: string
+						complete: number
+						current: number
+					}>(),
+			),
 		),
 	)
 	return row
@@ -599,15 +602,17 @@ async function writeCredentialNeedsRevision(
 							'Credential-needs revision changed. Retry the write.',
 						)
 					const bootstrapSource = await runOnD1Primary(() =>
-						db
-							.prepare(
-								`SELECT 1 FROM entity_sources source
+						runD1WithRetry(() =>
+							db
+								.prepare(
+									`SELECT 1 FROM entity_sources source
 								WHERE source.user_id = ?1 AND source.id = ?2 AND source.entity_kind = 'package'
 									${andLiveDeletedAtSql('source')}
 									AND NOT EXISTS (SELECT 1 FROM saved_packages WHERE id = source.entity_id)`,
-							)
-							.bind(input.userId, input.sourceId)
-							.first(),
+								)
+								.bind(input.userId, input.sourceId)
+								.first(),
+						),
 					)
 					if (!bootstrapSource)
 						throw new Error(
@@ -655,9 +660,11 @@ async function hasLiveCredentialNeedsLease(
 ) {
 	return await observeCredentialNeedsD1('writer-read', () =>
 		runOnD1Primary(() =>
-			input.env.APP_DB.prepare(liveCredentialNeedsLease('?1', '?2', '?3'))
-				.bind(input.sourceId, input.publishedCommit, token)
-				.first(),
+			runD1WithRetry(() =>
+				input.env.APP_DB.prepare(liveCredentialNeedsLease('?1', '?2', '?3'))
+					.bind(input.sourceId, input.publishedCommit, token)
+					.first(),
+			),
 		),
 	)
 }

@@ -1,5 +1,6 @@
 import type { PackageAppOrgOwner } from '#app/package-app-owner.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
+import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { reportCredentialNeedsD1Failure } from '#worker/credentials/credential-needs-d1-telemetry.ts'
 import type { PackageAppArtifactProjection } from '#worker/package-runtime/package-app-colo-artifacts.ts'
 import { deferWork } from '#worker/deferred-work.ts'
@@ -69,7 +70,7 @@ export async function readPackageAppAdmission(input: {
 	const slug = input.slug.trim().toLowerCase()
 	const read = (
 		includeRevision: boolean,
-		record?: { key: string; now: number; projectArtifacts?: boolean },
+		record?: { key: string; projectArtifacts?: boolean },
 	) => {
 		const live = `SELECT package.*, target.id AS owner_id, target.handle AS owner_handle,
 			target.slug AS owner_slug, target.display_name AS owner_display_name,
@@ -157,15 +158,17 @@ export async function readPackageAppAdmission(input: {
 			) AS live_artifacts FROM admitted`
 			: `${statement} ${admission}`
 		return runOnD1Primary(() =>
-			input.db
-				.prepare(sql)
-				.bind(
-					handle,
-					kodyPackageIdPattern.test(slug) ? slug : null,
-					input.boundPackageId ?? null,
-					...(record ? [record.key, slug, record.now] : []),
-				)
-				.first<Record<string, unknown>>(),
+			runD1WithRetry(() =>
+				input.db
+					.prepare(sql)
+					.bind(
+						handle,
+						kodyPackageIdPattern.test(slug) ? slug : null,
+						input.boundPackageId ?? null,
+						...(record ? [record.key, slug, Date.now()] : []),
+					)
+					.first<Record<string, unknown>>(),
+			),
 		)
 	}
 	const load = (includeRevision: boolean): ReturnType<typeof read> =>
@@ -186,7 +189,7 @@ export async function readPackageAppAdmission(input: {
 	) {
 		const key = packageAppAdmissionRecordKey(handle, slug)
 		const readStartedAt = Date.now()
-		const record = { key, now: readStartedAt }
+		const record = { key }
 		const row = await read(true, { ...record, projectArtifacts: true })
 			.catch((error: unknown) => {
 				if (
@@ -194,7 +197,7 @@ export async function readPackageAppAdmission(input: {
 						String(error),
 					)
 				)
-					reportCredentialNeedsD1Failure('admission-projection')
+					reportCredentialNeedsD1Failure('admission-projection', error)
 				if (
 					!/no such table: package_app_credential_needs(?:_rollout)?\b/.test(
 						String(error),
