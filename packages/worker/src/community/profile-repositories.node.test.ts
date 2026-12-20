@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
+	countProfileInventory,
 	listPublicProfilePackages,
 	listPublicProfileRepos,
 } from './profile-repo.ts'
@@ -10,7 +11,7 @@ import {
 const ownerId = 'person-owner'
 const now = '2026-01-01T00:00:00.000Z'
 
-function createDb() {
+function createDb(queries?: Array<string>) {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	sqlite
@@ -41,8 +42,39 @@ function createDb() {
 			) VALUES (?, ?, 'public-docs', 'public plain', 0, ?, ?)`,
 		)
 		.run('repo-2', ownerId, now, '2026-01-15T00:00:00.000Z')
-	return createD1FromSqlite(sqlite)
+	return createD1FromSqlite(sqlite, { queries })
 }
+
+test('profile inventory counts in one query, including active listings outside the rendered inventory', async () => {
+	const queries: Array<string> = []
+	const db = createDb(queries)
+	await db
+		.prepare(
+			`INSERT INTO community_listings
+		 (id, owner_user_id, package_id, source_id, kody_id, name, description, license, pinned_commit)
+		 VALUES ('listing', ?, 'not-in-inventory', 'source', 'helper', 'Helper', '', 'MIT', 'commit')`,
+		)
+		.bind(ownerId)
+		.run()
+	await db
+		.prepare(
+			`INSERT INTO community_listings
+		 (id, owner_user_id, package_id, source_id, kody_id, name, description, license, pinned_commit, status)
+		 VALUES ('delisted', ?, 'old-package', 'old-source', 'old', 'Old', '', 'MIT', 'commit', 'delisted')`,
+		)
+		.bind(ownerId)
+		.run()
+	queries.length = 0
+	await expect(countProfileInventory(db, ownerId)).resolves.toEqual({
+		publicPackageCount: 1,
+		listingCount: 1,
+	})
+	expect(queries).toHaveLength(1)
+	await expect(countProfileInventory(db, 'empty-owner')).resolves.toEqual({
+		publicPackageCount: 0,
+		listingCount: 0,
+	})
+})
 
 test('listPublicProfileRepos returns plain repos with hasPackage false', async () => {
 	const db = createDb()

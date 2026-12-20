@@ -123,6 +123,7 @@ function renderProfileFilterNav<Filter extends string>(input: {
 				<SiteLink
 					key={choice.value}
 					href={input.hrefFor(choice.value)}
+					rel="nofollow"
 					aria-current={input.selected === choice.value ? 'page' : undefined}
 					title={choice.title}
 					resetScroll={false}

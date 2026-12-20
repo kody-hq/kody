@@ -1,4 +1,3 @@
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	readAuthenticatedAppUser,
 	type ReadAuthenticatedAppUserOptions,
@@ -24,9 +23,7 @@ import {
 	listProfileRepositories,
 } from '#worker/community/profile-service.ts'
 import type { PublicProfilePackage } from '#worker/community/types.ts'
-import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts'
 import { getUsernameFormatValidationError } from '#worker/identity/username.ts'
-import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { buildOrgAvatarUrl } from '#worker/orgs/org-avatar.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
@@ -56,27 +53,6 @@ export function loadProfileData(
 		byUsername.set(cacheKey, pending)
 	}
 	return pending
-}
-
-/**
- * Packages and plain repos are keyed by the profile's personal org id
- * (`handles.org_id` / `users.personal_org_id`), not the person id. Listing by
- * person id returns an empty inventory for post-#3053 signups.
- */
-async function resolveProfileOwnerOrgId(input: {
-	env: Env
-	username: string
-	personId: string
-}) {
-	const identity = await findPublicOwnerIdentityByHandle({
-		db: input.env.APP_DB,
-		handle: input.username,
-	})
-	if (identity) return identity.ownerId
-	return await loadPersonalOrgIdForPerson(
-		input.env.APP_DB,
-		personIdFromStored(input.personId),
-	)
 }
 
 function isPublicProfileRepository(pkg: PublicProfilePackage) {
@@ -198,11 +174,12 @@ async function loadProfileDataUncached(
 	if (profile.visibility === 'private' && !isSelf) {
 		return null
 	}
+	const { ownerOrgId } = profile
 
 	const [
 		profileDetails,
 		activity,
-		{ ownerOrgId, binding, packageLimit, includePrivate, repositories, access },
+		{ binding, packageLimit, includePrivate, repositories, access },
 	] = await Promise.all([
 		profile.loadDetails(),
 		getProfileActivity({
@@ -212,11 +189,6 @@ async function loadProfileDataUncached(
 			isSelf,
 		}),
 		(async () => {
-			const ownerOrgId = await resolveProfileOwnerOrgId({
-				env,
-				username: profile.username,
-				personId: profile.userId,
-			})
 			const binding = user
 				? await loadOrgBindingForOrg(
 						env.APP_DB,
@@ -257,7 +229,6 @@ async function loadProfileDataUncached(
 			])
 
 			return {
-				ownerOrgId,
 				binding,
 				packageLimit,
 				includePrivate,

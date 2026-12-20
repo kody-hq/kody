@@ -282,6 +282,46 @@ test('profile filters and identity are independent of the RPC URL', async () => 
 		{ query: 'private', limit: 10 },
 	)
 })
+test.each([
+	['', null],
+	['?view=home&otherapp=yes', null],
+	...[
+		'q',
+		'visibility',
+		'listing',
+		'hidden',
+		'app',
+		'package',
+		'sort',
+		'dir',
+	].map((param): [string, string] => [
+		`?source=test&${param}=`,
+		'noindex, follow',
+	]),
+])(
+	'profile request %s sets the expected indexing policy',
+	async (search, expected) => {
+		mocks.request = new Request(`https://kody.test/@owner${search}`)
+		mocks.profileRead.mockResolvedValueOnce({
+			ok: true,
+			profile: { username: 'owner' },
+			packages: [],
+			activity: [],
+		} as never)
+		try {
+			await expect(
+				loadProfile({ data: { username: 'owner', query: '' } }),
+			).resolves.toMatchObject({
+				data: { ok: true },
+			})
+			expect(mocks.headers.get('X-Robots-Tag')).toBe(expected)
+		} finally {
+			mocks.request = new Request('https://kody.test/_server/test', {
+				headers: { Cookie: 'kody_session=test' },
+			})
+		}
+	},
+)
 test('a grant-only collaborator cannot open a hidden personal profile as an org home', async () => {
 	mocks.viewer = { mcpUser: { userId: 'collaborator' } }
 	mocks.organizations = [{ slug: 'owner', personal: false }]

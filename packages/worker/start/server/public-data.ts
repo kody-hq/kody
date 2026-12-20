@@ -1,3 +1,4 @@
+import { profilePackageClientFilterParams } from '#universal/profile-search.ts'
 import type { CommunityDetailApiPayload } from '../community-types.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound } from '@tanstack/react-router'
@@ -73,6 +74,12 @@ export const loadProfile = createServerFn({ method: 'GET' })
 		setAuthSessionSecret(bindings.COOKIE_SECRET)
 		const request = getRequest()
 		const path = `/@${encodeURIComponent(data.username)}`
+		const searchParams = new URL(request.url).searchParams
+		if (
+			profilePackageClientFilterParams.some((param) => searchParams.has(param))
+		) {
+			setResponseHeader('X-Robots-Tag', 'noindex, follow')
+		}
 		const profile = await loadProfileData(
 			bindings,
 			request,

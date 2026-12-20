@@ -23,7 +23,7 @@ const defaultProfilePackageFilters = {
 	dir: 'desc',
 } as const satisfies ProfilePackageFilters
 
-const profilePackageClientFilterParams = [
+export const profilePackageClientFilterParams = [
 	'q',
 	'visibility',
 	'listing',
