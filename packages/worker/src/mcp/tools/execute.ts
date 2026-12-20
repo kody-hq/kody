@@ -17,6 +17,7 @@ import {
 	guestResultOutputSchemaFields,
 } from '#worker/guest/guest-result-block.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import { looksLikePackageCanary } from '@kody-internal/shared/package-execution-canary.ts'
 import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
 import { planLimitAgentHeadsUpEnabled } from '#worker/notifications/plan-limit-heads-up.ts'
 import {
@@ -495,8 +496,9 @@ function fleetEvidenceSource(input: {
 	args: ExecuteToolCallArgs
 }) {
 	if (!input.mcpAgent) return input.fleetEvidenceSource
-	return input.args.code === syntheticMcpExecuteHealthCode
-		? 'synthetic'
+	if (input.args.code === syntheticMcpExecuteHealthCode) return 'synthetic'
+	return looksLikePackageCanary(input.args.code ?? '', input.args.params)
+		? 'unverified-canary'
 		: 'live'
 }
 

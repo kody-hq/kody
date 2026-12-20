@@ -1267,6 +1267,29 @@ test('execute tool releases a keyed claim when a usage denial stops the load', a
 	}
 })
 
+test('MCP package canary requests omit success evidence but retain platform failures', async () => {
+	const handler = await getExecuteHandler()
+	const args = {
+		code: 'import check from "kody:@example/canary/check"; export default check;',
+		params: {
+			nonce: 'a'.repeat(32),
+			verifierUrl:
+				'https://status.example.com/__maintenance/package-canary-verify',
+		},
+		conversationId: 'conv-package-canary',
+	}
+	moduleReturns({ ok: true })
+	expect((await handler(args)).isError).toBe(false)
+	expect(heartbeatMock.scheduleFleetExecuteLastSuccess).not.toHaveBeenCalled()
+	moduleThrows(new Error('D1_ERROR: D1 DB is overloaded.'))
+	expect((await handler(args)).isError).toBe(true)
+	expect(
+		heartbeatMock.scheduleFleetExecuteLastPlatformFailure,
+	).toHaveBeenCalledWith(
+		expect.objectContaining({ kind: 'd1_transient', synthetic: false }),
+	)
+})
+
 test('successful background execute does not update fleet execute evidence', async () => {
 	await getExecuteHandler()
 	moduleReturns({ ok: true })
