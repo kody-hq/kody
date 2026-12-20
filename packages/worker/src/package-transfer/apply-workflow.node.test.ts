@@ -314,7 +314,7 @@ test.each(['branch mismatch', 'snapshot-only remote', 'transient Git error'])(
 				idFromName: (name: string) => name,
 				get: () => ({ isEmptyForTransfer: async () => true }),
 			},
-		} as Env
+		} as unknown as Env
 		await writePublishedSourceSnapshot({
 			env,
 			source: (await getEntitySourceById(db, sourceId))!,
