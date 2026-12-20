@@ -29,6 +29,7 @@ import {
 	prepareBodyPlacement,
 	type PrepareBodyPlacement,
 } from './body-placement.ts'
+import { prepareFormPlacement } from './form-placement.ts'
 import { preparePathPlacement } from './path-placement.ts'
 import { prepareVaultItemRead } from './vault-item-credential.ts'
 import { loginCredentialResolver } from './login-resolver.ts'
@@ -81,7 +82,7 @@ function describeInjectShape(inject: CredentialInject) {
 		case 'query':
 			return `query ${inject.param}`
 		case 'body':
-			return 'JSON body'
+			return inject.mediaType === 'application/json' ? 'JSON body' : 'form body'
 		case 'path':
 			return 'URL path'
 		case 'composition':
@@ -169,7 +170,10 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 		const { credential } = call
 		const lookup = await findStoredCredential(call, credential.credentialId)
 		let inject: CredentialInject | null = null
-		let placeBody: PrepareBodyPlacement | null = null
+		let placeBody:
+			| PrepareBodyPlacement
+			| Awaited<ReturnType<typeof prepareFormPlacement>>
+			| null = null
 		let placePath: ReturnType<typeof preparePathPlacement> | null = null
 		let compose: Awaited<
 			ReturnType<typeof prepareCredentialComposition>
@@ -382,10 +386,10 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 					approved,
 				)
 				if (inject.kind === 'body') {
-					placeBody = await prepareBodyPlacement(
-						inject,
-						credential.outboundRequest!,
-					)
+					placeBody =
+						inject.mediaType === 'application/json'
+							? await prepareBodyPlacement(inject, credential.outboundRequest!)
+							: await prepareFormPlacement(inject, credential.outboundRequest!)
 				} else if (inject.kind === 'path') {
 					placePath = preparePathPlacement(inject, credential.outboundRequest!)
 				}
@@ -424,7 +428,7 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 				return {
 					placement: { kind: 'body', body, sealed },
 					substitutedValues,
-					shape: 'JSON body',
+					shape: describeInjectShape(inject!),
 				}
 			},
 		}

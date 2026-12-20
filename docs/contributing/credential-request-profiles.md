@@ -5,8 +5,8 @@ specific request. See
 [Approve an exact request](../guides/credentials.md#approve-an-exact-request)
 for the website flow. The profile JSON describes locations, not secret values.
 
-- **Body:** Pin the package, method, and JSON fields. Set `endpoint` to one
-  canonical HTTPS URL, or set `endpoints` to a list of 1 to 16 distinct
+- **Body:** Pin the package, method, media type, and fields. Set `endpoint` to
+  one canonical HTTPS URL, or set `endpoints` to a list of 1 to 16 distinct
   canonical HTTPS URLs, not both. Kody matches the whole URL exactly, not a
   prefix or wildcard pattern. Do not include user info, queries, fragments, or
   encoded or double-slash path segments. All listed URLs share the same method
@@ -15,7 +15,15 @@ for the website flow. The profile JSON describes locations, not secret values.
   check the caller's JSON and any resource selectors before resolving values. A
   GraphQL profile supplies the operation document and name; the caller supplies
   variables. A sealed-box profile supplies a recipient public key, key ID, and
-  key ID field.
+  key ID field. For `application/x-www-form-urlencoded` or
+  `multipart/form-data`, use flat field names in `fields` and optional
+  `selectors: [{ "field": "resource", "value": "approved" }]`. Pass a
+  `URLSearchParams` or `FormData` body, respectively, and omit the protected
+  fields. A selector must occur exactly once as a text field. Multipart files in
+  other fields are preserved, and the gateway generates its own boundary. Form
+  bodies must be uncompressed and at most 256 KiB; multipart credential values
+  must be single-line. GraphQL, sealed-box output, and composition body sites
+  are JSON-only.
 - **Path:** Pin the package, HTTPS origin, method, and a path template with one
   credential segment. The
   [path schema](../../packages/worker/src/credentials/path-placement.ts) also

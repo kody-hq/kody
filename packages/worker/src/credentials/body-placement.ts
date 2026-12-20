@@ -3,16 +3,16 @@ import { z } from 'zod'
 import { CredentialRequestRefusedError } from './credential-request.ts'
 import { sealToRecipientPublicKey } from './sealed-box.ts'
 
-const maxBodyBytes = 256 * 1024
+export const maxCredentialBodyBytes = 256 * 1024
 const maxBodyPlacementEndpoints = 16
 const forbiddenKeys = new Set(['__proto__', 'constructor', 'prototype'])
-const fieldName = z
+export const bodyFieldNameSchema = z
 	.string()
 	.min(1)
 	.max(100)
 	.refine((key) => !forbiddenKeys.has(key), 'This field name is reserved.')
 const fieldPath = z
-	.array(z.union([fieldName, z.int().min(0).max(999)]))
+	.array(z.union([bodyFieldNameSchema, z.int().min(0).max(999)]))
 	.min(1)
 	.max(12)
 type FieldPath = z.infer<typeof fieldPath>
@@ -48,24 +48,28 @@ function overlaps(left: FieldPath, right: FieldPath): boolean {
 		: overlaps(right, left)
 }
 
+export const bodyPlacementTarget = {
+	packageId: z.string().min(1).max(100),
+	endpoint: canonicalEndpoint
+		.optional()
+		.describe('One approved HTTPS endpoint. Omit when using endpoints.'),
+	endpoints: z
+		.array(canonicalEndpoint)
+		.min(1)
+		.max(maxBodyPlacementEndpoints)
+		.refine(
+			(endpoints) => new Set(endpoints).size === endpoints.length,
+			'Use distinct approved endpoints.',
+		)
+		.optional()
+		.describe('Exact approved HTTPS endpoints. Omit when using endpoint.'),
+	method: z.enum(['POST', 'PUT', 'PATCH', 'DELETE']),
+}
+
 export const bodyPlacementSchema = z
 	.strictObject({
 		kind: z.literal('body'),
-		packageId: z.string().min(1).max(100),
-		endpoint: canonicalEndpoint
-			.optional()
-			.describe('One approved HTTPS endpoint. Omit when using endpoints.'),
-		endpoints: z
-			.array(canonicalEndpoint)
-			.min(1)
-			.max(maxBodyPlacementEndpoints)
-			.refine(
-				(endpoints) => new Set(endpoints).size === endpoints.length,
-				'Use distinct approved endpoints.',
-			)
-			.optional()
-			.describe('Exact approved HTTPS endpoints. Omit when using endpoint.'),
-		method: z.enum(['POST', 'PUT', 'PATCH', 'DELETE']),
+		...bodyPlacementTarget,
 		mediaType: z.literal('application/json'),
 		fields: z.array(fieldPath).min(1).max(16),
 		selectors: z
@@ -147,7 +151,7 @@ export const bodyPlacementSchema = z
 export type BodyPlacement = z.infer<typeof bodyPlacementSchema>
 
 export function approvedBodyEndpoints(
-	placement: BodyPlacement,
+	placement: Pick<BodyPlacement, 'endpoint' | 'endpoints'>,
 ): ReadonlyArray<string> {
 	if (placement.endpoint === undefined) return placement.endpoints ?? []
 	return placement.endpoints === undefined ? [placement.endpoint] : []
@@ -185,7 +189,7 @@ export async function readJsonPlacementBody(request: Request) {
 			const { done, value } = await reader.read()
 			if (done) break
 			bytes += value.byteLength
-			if (bytes > maxBodyBytes) {
+			if (bytes > maxCredentialBodyBytes) {
 				// Cancel is cleanup; the refusal below is thrown.
 				void reader.cancel().catch(() => {})
 				refuse('The credential placement request body is too large.')

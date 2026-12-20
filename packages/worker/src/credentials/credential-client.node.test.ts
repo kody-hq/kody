@@ -629,6 +629,144 @@ test('the gateway composes a secret path segment and a Bearer header', async () 
 	expect(result.headers.has('x-kody-legacy-credential-warning')).toBe(false)
 })
 
+test.each([
+	'application/x-www-form-urlencoded',
+	'multipart/form-data',
+] as const)(
+	'the gateway fills only omitted approved fields in %s bodies',
+	async (mediaType) => {
+		const t = await setup()
+		const id = await t.storeKey({ name: 'form-key', placement: { body: true } })
+		const endpoint = 'https://api.resend.com/settings'
+		const packageId = 'approved-package'
+		const profile = {
+			kind: 'body',
+			packageId,
+			endpoints: [endpoint],
+			method: 'POST',
+			mediaType,
+			fields: ['credential'],
+			selectors: [{ field: 'resource', value: 'approved' }],
+		}
+		await t.db
+			.prepare('UPDATE secret_entries SET inject_json = ? WHERE id = ?')
+			.bind(JSON.stringify(profile), id)
+			.run()
+		const request = t.requestAs('bea', 'owner')
+		const opened = await openCredentialClient(t.contextFor({ request }), {
+			key: 'resend',
+		})
+		const literal = '{{secret:example-unknown}}'
+		const multipart = mediaType === 'multipart/form-data'
+		const form = (resource = 'approved') => {
+			const data = multipart ? new FormData() : new URLSearchParams()
+			data.append('resource', resource)
+			data.append('note', literal)
+			data.append('note', 'second')
+			if (data instanceof FormData)
+				data.append(
+					'attachment',
+					new Blob([new Uint8Array([0, 255])]),
+					'test.bin',
+				)
+			return data
+		}
+		const forward = vi.fn(async (wire: Request) => {
+			expect(wire.redirect).toBe('manual')
+			expect(wire.headers.has(credentialClientHeaderName)).toBe(false)
+			expect(wire.headers.has('x-http-method-override')).toBe(false)
+			expect(wire.headers.has('content-length')).toBe(false)
+			expect(wire.headers.get('content-type')).toContain(mediaType)
+			const data = await wire.formData()
+			expect(data.getAll('resource')).toEqual(['approved'])
+			expect(data.getAll('note')).toEqual([literal, 'second'])
+			expect(data.getAll('credential')).toEqual([resendKey])
+			if (multipart) {
+				const attachment = data.get('attachment')
+				expect(attachment).toBeInstanceOf(Blob)
+				expect(
+					new Uint8Array(await (attachment as Blob).arrayBuffer()),
+				).toEqual(new Uint8Array([0, 255]))
+			}
+			return Response.json({ echo: resendKey })
+		})
+		const send = ({
+			body = form(),
+			url = endpoint,
+			method = 'POST',
+			boundPackageId = packageId,
+			headers = {},
+			upstream = forward,
+		}: {
+			body?: BodyInit
+			url?: string
+			method?: string
+			boundPackageId?: string
+			headers?: Record<string, string>
+			upstream?: (wire: Request) => Promise<Response>
+		} = {}) =>
+			executeGatewayFetch({
+				env: t.env,
+				props: {
+					baseUrl: 'https://example.com',
+					userId: t.acmeId,
+					email: null,
+					request,
+					storageContext: {
+						packageId,
+						storageId: packageId,
+						appId: packageId,
+						sessionId: null,
+					},
+					boundPackageId,
+					grantedSecretAuthorityPackageIds: [packageId, 'other-package'],
+					credentialClientBinding: 'run:test',
+				},
+				request: new Request(url, {
+					method,
+					headers: {
+						[credentialClientHeaderName]: opened.handle,
+						'x-http-method-override': 'DELETE',
+						...headers,
+					},
+					body,
+				}),
+				globalFetch: upstream as unknown as typeof fetch,
+			})
+		const duplicateSelector = form()
+		duplicateSelector.append('resource', 'other')
+		const callerCredential = form()
+		callerCredential.append('credential', 'caller value')
+		const tooLarge = form()
+		tooLarge.append('large', 'a'.repeat(256 * 1024))
+		for (const options of [
+			{ url: endpoint + '?query=1' },
+			{ method: 'PUT' },
+			{ boundPackageId: 'other-package' },
+			{ body: form('other') },
+			{ body: duplicateSelector },
+			{ body: callerCredential },
+			{ body: tooLarge },
+			{ body: '{}' },
+			{ headers: { 'content-encoding': 'gzip' } },
+		]) {
+			await expect(send(options)).rejects.toMatchObject({
+				body: { code: 'invalid_request' },
+			})
+		}
+		expect(forward).not.toHaveBeenCalled()
+		expect(await (await send()).json()).toEqual({ echo: '[REDACTED SECRET]' })
+		expect(forward).toHaveBeenCalledTimes(1)
+		const redirect = vi.fn(async () =>
+			Response.redirect('https://other.example/'),
+		)
+		await expect(send({ upstream: redirect })).rejects.toMatchObject({
+			body: { code: 'invalid_request' },
+		})
+		expect(redirect).toHaveBeenCalledTimes(1)
+	},
+)
+
 test('the gateway sends only the exact composition every credential approved by ID', async () => {
 	const t = await setup()
 	const entryId = await t.storeKey({ name: 'entry' })

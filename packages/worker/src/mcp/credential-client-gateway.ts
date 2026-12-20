@@ -159,7 +159,9 @@ export function applyCredentialClientPlacement(
 				method: stripped.method,
 				body: placement.body,
 				headers: {
-					'content-type': 'application/json',
+					...(typeof placement.body === 'string'
+						? { 'content-type': 'application/json' }
+						: {}),
 					'user-agent': 'kody-agent/1.0',
 				},
 				redirect: 'manual',
