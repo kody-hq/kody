@@ -74,7 +74,15 @@ test('fleet audit pages without hiding executable uses, bad parses, or missing b
 		async ({ sourceId, kind }) => {
 			if (sourceId === 'pkg-1') {
 				return {
-					artifact: { modules: { 'index.js': '// {{secret:bundleComment}}' } },
+					artifact: {
+						modules: {
+							'dist/index.js':
+								"// {{secret:bundleComment}}\nimport { token } from './lib/constants.test.js'; export default () => fetch('https://example.com', { headers: { authorization: token } });",
+							'dist/lib/constants.test.js': {
+								js: "export const token = '{{secret:bundleCredential}}'",
+							},
+						},
+					},
 				} as unknown as NonNullable<
 					Awaited<ReturnType<typeof loadPublishedBundleArtifactByIdentity>>
 				>
@@ -102,7 +110,7 @@ test('fleet audit pages without hiding executable uses, bad parses, or missing b
 					{
 						commitSha: 'a'.repeat(40),
 						source: { executable: 3, inert: 2 },
-						artifacts: { executable: 0, inert: 2 },
+						artifacts: { executable: 2, inert: 2 },
 					},
 				],
 			},
@@ -112,7 +120,7 @@ test('fleet audit pages without hiding executable uses, bad parses, or missing b
 		clean: false,
 	})
 	expect(JSON.stringify(first)).not.toMatch(
-		/liveFixture|pathFixture|queryFixture|commentFixture|bundleComment|example\.com/,
+		/liveFixture|pathFixture|queryFixture|commentFixture|bundleComment|bundleCredential|example\.com/,
 	)
 	const second = await audit(first.nextCursor!)
 	expect(second).toMatchObject({

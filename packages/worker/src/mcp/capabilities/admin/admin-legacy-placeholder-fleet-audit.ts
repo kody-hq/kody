@@ -4,7 +4,10 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { getCommunityListingByOwnerAndPackage } from '#worker/community/repo.ts'
 import { scanPackageCredentials } from '#worker/credentials/credential-inventory-scan.ts'
 import { packageSourceFiles } from '#worker/credentials/credential-needs-closure.ts'
-import { findPlaceholderMatches } from '#worker/credentials/module-placeholder-scan.ts'
+import {
+	findPlaceholderMatches,
+	scannableModuleFilePattern,
+} from '#worker/credentials/module-placeholder-scan.ts'
 import { getServedPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { listSavedPackagesPage } from '#worker/package-registry/repo.ts'
@@ -59,14 +62,25 @@ async function scanFiles(files: Record<string, string>) {
 }
 
 async function scanArtifact(modules: WorkerLoaderModules) {
-	const files: Record<string, string> = {}
+	const files: Record<string, string> = Object.create(null)
 	let dataHits = 0
 	let unscanned = false
-	for (const [index, module] of Object.values(modules).entries()) {
-		if (typeof module === 'string') {
-			files[`module-${index}.js`] = module
-		} else if (module.js !== undefined || module.cjs !== undefined) {
-			files[`module-${index}.js`] = module.js ?? module.cjs!
+	for (const [name, module] of Object.entries(modules)) {
+		const path = name.replace(/^\.\//, '')
+		if (
+			typeof module === 'string' ||
+			module.js !== undefined ||
+			module.cjs !== undefined
+		) {
+			if (
+				scannableModuleFilePattern.test(path) &&
+				!Object.hasOwn(files, path)
+			) {
+				files[path] =
+					typeof module === 'string' ? module : (module.js ?? module.cjs!)
+			} else {
+				unscanned = true
+			}
 		} else if (module.text !== undefined || module.json !== undefined) {
 			dataHits += findPlaceholderMatches(
 				module.text ?? JSON.stringify(module.json),
@@ -75,6 +89,15 @@ async function scanArtifact(modules: WorkerLoaderModules) {
 			unscanned = true
 		}
 	}
+	// In a published bundle, even test-named modules are runtime modules.
+	files['package.json'] = JSON.stringify({
+		exports: Object.fromEntries(
+			Object.keys(files).map((path, index) => [
+				`./module-${index}`,
+				`./${path}`,
+			]),
+		),
+	})
 	const counts = await scanFiles(files)
 	counts.executable += dataHits
 	counts.unscannedArtifacts = unscanned || !Object.keys(modules).length ? 1 : 0
