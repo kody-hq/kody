@@ -34,10 +34,14 @@ import type { PackagePreviewRuntimeIdentity } from '#worker/package-previews/run
 import {
 	loadOrgBindingForOrg,
 	loadOrgBindingForPerson,
+	orgBindingForOrgFromRows,
 } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { loadPackageAppProfile } from './package-app-profile.ts'
-import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	andActiveOrgSql,
+	andLiveDeletedAtSql,
+} from '#worker/soft-delete/live-sql.ts'
 
 export class PackageAppCapabilityNotDeclaredError extends Error {
 	readonly capabilityName: string
@@ -248,27 +252,56 @@ export async function readPackageAppRunsAs(
 	const row = await db
 		.prepare(
 			`SELECT a.published_by_person_id,
+			        a.profile_id,
 			        u.stable_user_id,
 			        u.personal_org_id,
 			        u.username,
 			        u.email,
-			        u.display_name
+			        u.display_name,
+			        o.id AS binding_org_id,
+			        o.slug AS binding_org_slug,
+			        m.role AS binding_role,
+			        p.id AS profile_row_id,
+			        p.parent_profile_id AS profile_parent_id,
+			        p.package_app_id AS profile_package_app_id,
+			        p.acting_user_id AS profile_acting_user_id,
+			        p.revoked_at AS profile_revoked_at,
+			        p.expires_at AS profile_expires_at
 			 FROM package_app_authority a
 			 LEFT JOIN users u
 			   ON u.stable_user_id = a.published_by_person_id
 			  AND u.suspended_at IS NULL
 			  AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
+			 LEFT JOIN org_memberships m
+			   ON m.user_id = u.stable_user_id
+			  AND m.org_id = a.owner_id
+			  AND m.deleted_at IS NULL
+			 LEFT JOIN orgs o
+			   ON o.id = m.org_id${andActiveOrgSql('o')}
+			 LEFT JOIN profiles p
+			   ON p.id = a.profile_id
+			  AND p.org_id = a.owner_id
 			 WHERE a.package_id = ? AND a.owner_id = ?
 			 LIMIT 1`,
 		)
 		.bind(scope.packageId, scope.orgId)
 		.first<{
 			published_by_person_id: string | null
+			profile_id: string | null
 			stable_user_id: string | null
 			personal_org_id: string | null
 			username: string | null
 			email: string | null
 			display_name: string | null
+			binding_org_id: string | null
+			binding_org_slug: string | null
+			binding_role: OrgRole | null
+			profile_row_id: string | null
+			profile_parent_id: string | null
+			profile_package_app_id: string | null
+			profile_acting_user_id: string | null
+			profile_revoked_at: string | null
+			profile_expires_at: string | null
 		}>()
 	const publisher = row?.published_by_person_id?.trim() || null
 	if (!publisher) {
@@ -285,19 +318,17 @@ export async function readPackageAppRunsAs(
 			message: packageAppRunsAsUnavailableMessages['person-unavailable'],
 		}
 	}
-	const [bindingResult, profileResult] = await Promise.allSettled([
-		loadOrgBindingForOrg(db, row.stable_user_id, scope.orgId),
-		loadPackageAppProfile({
-			db,
-			orgId: scope.orgId,
-			packageId: scope.packageId,
-			publisherId: row.stable_user_id,
-		}),
-	])
-	if (bindingResult.status === 'rejected') {
-		throw bindingResult.reason
-	}
-	const binding = bindingResult.value
+	const binding =
+		row.binding_org_id && row.binding_org_slug && row.binding_role
+			? orgBindingForOrgFromRows({
+					membership: {
+						org_id: row.binding_org_id,
+						org_slug: row.binding_org_slug,
+						role: row.binding_role,
+					},
+					grant: null,
+				})
+			: null
 	if (!binding?.role) {
 		return {
 			status: 'unavailable',
@@ -305,10 +336,26 @@ export async function readPackageAppRunsAs(
 			message: packageAppRunsAsUnavailableMessages['person-unavailable'],
 		}
 	}
-	if (profileResult.status === 'rejected') {
-		throw profileResult.reason
-	}
-	const profile = profileResult.value
+	const profile = await loadPackageAppProfile({
+		db,
+		orgId: scope.orgId,
+		packageId: scope.packageId,
+		publisherId: row.stable_user_id,
+		prefetched: {
+			profileId: row.profile_id,
+			profile:
+				row.profile_row_id && row.profile_acting_user_id
+					? {
+							id: row.profile_row_id,
+							parent_profile_id: row.profile_parent_id,
+							package_app_id: row.profile_package_app_id,
+							acting_user_id: row.profile_acting_user_id,
+							revoked_at: row.profile_revoked_at,
+							expires_at: row.profile_expires_at,
+						}
+					: null,
+		},
+	})
 	const personId = personIdFromStored(row.stable_user_id)
 	const username = row.username ?? ''
 	if (profile.status !== 'ready') {

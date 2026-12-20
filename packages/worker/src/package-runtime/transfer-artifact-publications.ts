@@ -1,18 +1,46 @@
 // soft-delete-read-filter: opt-out (account exports inventory retained sources)
+import { isolateState } from '@kody-internal/shared/isolate-state.ts'
+
+const inFlightTransferArtifactPublications = isolateState(
+	() => new WeakMap<D1Database, Map<string, Promise<string | undefined>>>(),
+)
+
+function publicationCacheKey(input: {
+	sourceId: string
+	publishedCommit: string
+}) {
+	return `${input.sourceId}\0${input.publishedCommit}`
+}
 
 export async function readTransferArtifactPublication(
 	db: D1Database | undefined,
 	input: { sourceId: string; publishedCommit: string },
 ) {
 	if (!db) return undefined
-	const row = await db
+	let byKey = inFlightTransferArtifactPublications.current.get(db)
+	if (!byKey) {
+		byKey = new Map()
+		inFlightTransferArtifactPublications.current.set(db, byKey)
+	}
+	const key = publicationCacheKey(input)
+	const existing = byKey.get(key)
+	if (existing) return existing
+	const pending = db
 		.prepare(
 			`SELECT transfer_id FROM committed_org_transfer_artifact_publications
-		 WHERE source_id = ? AND published_commit = ?`,
+			 WHERE source_id = ? AND published_commit = ?`,
 		)
 		.bind(input.sourceId, input.publishedCommit)
 		.first<{ transfer_id: string }>()
-	return row?.transfer_id
+		.then((row) => row?.transfer_id)
+	byKey.set(key, pending)
+	try {
+		return await pending
+	} finally {
+		if (byKey.get(key) === pending) {
+			byKey.delete(key)
+		}
+	}
 }
 
 export async function listRetainedTransferArtifactPublications(
