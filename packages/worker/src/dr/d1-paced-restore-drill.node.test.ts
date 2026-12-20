@@ -368,7 +368,7 @@ test(
 	},
 )
 
-test('resumes delta and base parts, replaying only the interrupted part', async () => {
+test('resumes delta and base parts after a killed tick leaves an expired lease', async () => {
 	consoleError.mockImplementation(() => {})
 	const expectedRows = [
 		[1, 3],
@@ -399,6 +399,7 @@ test('resumes delta and base parts, replaying only the interrupted part', async 
 		],
 	}
 	const now = new Date(`${tipDay}T07:05:00.000Z`)
+	let clock = now.getTime()
 	const appDb = createProgressDb()
 	const env = drillEnv(appDb)
 	const { client, readParts } = await createProceduralS3(fixture)
@@ -412,6 +413,7 @@ test('resumes delta and base parts, replaying only the interrupted part', async 
 			day: tipDay,
 			budgetBytes: 1,
 			budgetRows: 1,
+			clock: () => clock,
 		})
 
 	expect(await run()).toMatchObject({ complete: false })
@@ -447,10 +449,20 @@ test('resumes delta and base parts, replaying only the interrupted part', async 
 		})
 	await expect(run()).rejects.toThrow('interrupted before part checkpoint')
 	interrupt.mockRestore()
+	const leaseUntil = clock + 6 * 60_000
+	await appDb
+		.prepare(
+			`UPDATE dr_paced_restore_drill_runs SET lease_token = ?, lease_until = ? WHERE day = ?`,
+		)
+		.bind('killed-tick', leaseUntil, tipDay)
+		.run()
 	expect(await readSource()).toMatchObject({
 		activePhase: 'base',
 		tableCursor: { table, part: 1 },
 	})
+	expect(await run()).toMatchObject({ skipped: true, reason: 'lease-held' })
+	expect(consoleError).not.toHaveBeenCalled()
+	clock = leaseUntil + 1
 	expect(await run()).toMatchObject({ complete: false })
 	expect(consoleError).toHaveBeenCalledWith(
 		'dr_d1_paced_restore_drill_interrupted',
