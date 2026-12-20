@@ -7,7 +7,7 @@ import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 export type PublishCommitChecksState = CommitChecksState
 
 type CheckPublishCommit = (input: {
-	data: { packageId: string; commit: string }
+	data: { packageId: string; commit: string; mergeRequestId?: string }
 }) => Promise<AccountPackagePublishCheckPayload>
 
 /**
@@ -18,16 +18,19 @@ export function usePublishCommitChecks(input: {
 	packageId: string
 	commit: string | null
 	check: CheckPublishCommit
+	mergeRequestId?: string
+	observeOnly?: boolean
 }): PublishCommitChecksState {
-	const { packageId, commit, check } = input
-	const key = commit ? `${packageId}:${commit}` : null
+	const { packageId, commit, check, mergeRequestId, observeOnly } = input
 	const attempt = useQuery({
 		queryKey: ['publish-commit-checks', packageId, commit],
 		queryFn: async (): Promise<
 			Exclude<PublishCommitChecksState, { status: 'idle' | 'running' }>
 		> => {
 			try {
-				const result = await check({ data: { packageId, commit: commit! } })
+				const result = await check({
+					data: { packageId, commit: commit!, mergeRequestId },
+				})
 				if (!result.ok) return { status: 'unavailable', error: result.error }
 				if (result.checksOk) return { status: 'passed' }
 				return { status: 'failed', failedChecks: result.failedChecks }
@@ -38,13 +41,18 @@ export function usePublishCommitChecks(input: {
 				}
 			}
 		},
-		enabled: key !== null,
+		enabled: Boolean(commit) && !observeOnly,
 		staleTime: Infinity,
-		gcTime: 0,
+		gcTime: 5 * 60_000,
 		retry: false,
+		refetchOnMount: 'always',
 		refetchOnWindowFocus: false,
 	})
-	if (!key) return { status: 'idle' }
+	if (!commit) return { status: 'idle' }
+	if (attempt.fetchStatus === 'fetching') return { status: 'running' }
+	if (observeOnly && attempt.fetchStatus === 'idle' && !attempt.data) {
+		return { status: 'idle' }
+	}
 	return attempt.data ?? { status: 'running' }
 }
 

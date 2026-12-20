@@ -3,6 +3,7 @@ import {
 	loadPackageMergeRequestDiff,
 	loadPackageMergeRequestReview,
 } from '#start/server/package-merge-request-review'
+import type { PackageMergeRequestReviewData } from '#universal/loader-data.ts'
 import { createPageQuery } from './page-query.ts'
 import { invalidateRestartablePageQueries } from './page-invalidation-cache.ts'
 
@@ -15,6 +16,27 @@ export const packageMergeRequestDiffQuery = createPageQuery(
 	'loadPackageMergeRequestDiff',
 	loadPackageMergeRequestDiff,
 )
+
+export function mergeMutationKey(
+	...scope: [] | [packageId: string, requestId: string]
+) {
+	return ['package-merge-request-merge', ...scope] as const
+}
+
+export function mergeRequestListRefetchInterval(
+	packageId: string,
+	requests: ReadonlyArray<
+		Pick<PackageMergeRequestReviewData, 'merging' | 'checkStatus'>
+	>,
+	pendingMergePackageIds: ReadonlyArray<unknown>,
+) {
+	return pendingMergePackageIds.includes(packageId) ||
+		requests.some(
+			(request) => request.merging || request.checkStatus === 'running',
+		)
+		? 5_000
+		: false
+}
 
 export function invalidateWorkspaceOpenMergeRequests(
 	queryClient: QueryClient,

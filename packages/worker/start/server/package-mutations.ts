@@ -68,12 +68,15 @@ export const approvePackagePublish = createServerFn({ method: 'POST' })
 	})
 
 /**
- * Read-only: authoring publish checks for the commit the approve-publish page
- * would promote. The page calls this before it enables Promote.
+ * Authoring publish checks for the commit under review.
  */
 export const checkPackagePublishCommit = createServerFn({ method: 'POST' })
 	.validator(
-		z.object({ packageId: z.string().trim().min(1), commit: z.string() }),
+		z.object({
+			packageId: z.string().trim().min(1),
+			commit: z.string(),
+			mergeRequestId: z.string().trim().min(1).optional(),
+		}),
 	)
 	.handler(async ({ data }) => {
 		const [
@@ -87,9 +90,7 @@ export const checkPackagePublishCommit = createServerFn({ method: 'POST' })
 			import('@tanstack/react-start/server'),
 			import('../../src/d1-replica-reads.ts'),
 		])
-		// Only reads, and the page decides nothing from it without a later
-		// mutation that rereads the primary.
-		allowReplicaReads()
+		if (!data.mergeRequestId) allowReplicaReads()
 		return withWebsiteRead({}, async (context) => {
 			const result = await checkAccountPackagePublishCommit({
 				...context,

@@ -9,6 +9,7 @@ import {
 } from '#worker/credentials/credential-needs-closure.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { startMergeRequestActivity } from '#worker/package-capabilities/merge-request-activity.ts'
 import {
 	readRootPackage,
 	type StagedCredentialImport,
@@ -5721,7 +5722,8 @@ class RepoSessionBase extends DurableObject<Env> {
 	}
 
 	private async publishFromExternalRefUnlocked(
-		input: RepoExternalRefPublishInput,
+		input: RepoExternalRefPublishInput &
+			Pick<Parameters<typeof publishExternalRefSource>[0], 'onChecksStatus'>,
 	): Promise<RepoExternalPublishResult> {
 		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
 		if (!source || source.user_id !== input.userId) {
@@ -5787,6 +5789,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				publisherRequest: input.publisherRequest ?? null,
 				phaseTimings,
 				...(recordCheckStep ? { onCheckStep: recordCheckStep } : {}),
+				onChecksStatus: input.onChecksStatus,
 				...(input.deferBundleCheckToRebuild
 					? { deferBundleCheckToRebuild: true }
 					: {}),
@@ -5893,9 +5896,22 @@ class RepoSessionBase extends DurableObject<Env> {
 	async mergePackageRequest(
 		input: PackageMergeEngineInput & { enforceAppCapabilities?: false },
 	): Promise<PackageMergeRequestResult> {
-		return await this.withPackageMergeLock(
-			async () =>
-				await runPackageMergeEngine({
+		return await this.withPackageMergeLock(async () => {
+			const activity = {
+				id: input.requestId,
+				packageId: input.packageId,
+				ownerUserId: input.ownerUserId,
+				headCommit: input.expectedHeadCommit,
+			}
+			const finishMerge = await startMergeRequestActivity(this.env.APP_DB, {
+				...activity,
+				column: 'merge_activity',
+			})
+			let finishChecks:
+				| Awaited<ReturnType<typeof startMergeRequestActivity>>
+				| undefined
+			try {
+				return await runPackageMergeEngine({
 					env: this.env,
 					request: input,
 					publish: async ({ commit, branch, beforeFinalize }) =>
@@ -5911,9 +5927,27 @@ class RepoSessionBase extends DurableObject<Env> {
 							enforceAppCapabilities: input.enforceAppCapabilities,
 							requestedByUserId: input.mergerUserId,
 							beforeFinalize,
+							onChecksStatus: async (status) => {
+								if (status === 'running') {
+									finishChecks = await startMergeRequestActivity(
+										this.env.APP_DB,
+										{
+											...activity,
+											column: 'merge_check_activity',
+											baseCommit: input.expectedBaseCommit,
+										},
+									)
+								} else {
+									await finishChecks?.(status)
+									finishChecks = undefined
+								}
+							},
 						}),
-				}),
-		)
+				})
+			} finally {
+				await Promise.all([finishMerge(), finishChecks?.()])
+			}
+		})
 	}
 
 	async promotePackagePreview(

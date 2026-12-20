@@ -308,6 +308,7 @@ const {
 	isPackageMergeRequestNotFound,
 	getPackageMergeRequestForPackage,
 	listPackageMergeRequestsForPackage,
+	listPackageMergeRequestsForReview,
 	mergePackageMergeRequest,
 	openPackageMergeRequest,
 	rejectPackageMergeRequest,
@@ -601,6 +602,48 @@ test.each([
 			expect(served).toEqual(['replica:SELECT role'])
 			expect(consoleWarn).not.toHaveBeenCalled()
 		}
+	},
+)
+
+test.each([true, false])(
+	'overview shares the current base and refs across open requests (branches visible: %s)',
+	async (includeBranches) => {
+		const second = { ...mockModule.request, id: 'mr-2', branch: 'agent/second' }
+		mockModule.listPackageMergeRequests.mockResolvedValueOnce([
+			mockModule.request,
+			second,
+		])
+		mockModule.getPackageMergeRequest.mockResolvedValueOnce(mockModule.request)
+		mockModule.getPackageMergeRequest.mockResolvedValueOnce(second)
+		mockModule.listArtifactServerRefs.mockResolvedValueOnce([
+			{ ref: 'refs/heads/main', oid: 'base-2' },
+			{ ref: 'refs/heads/agent/change', oid: 'head-1' },
+			{ ref: 'refs/heads/agent/second', oid: 'head-1' },
+		])
+		const review = await listPackageMergeRequestsForReview(
+			{
+				env: testEnv(),
+				ownerUserId: 'owner-1',
+				packageId: 'package-1',
+				actorUserId: 'owner-1',
+			},
+			includeBranches,
+		)
+		expect(review.currentBaseCommit).toBe('base-2')
+		expect(review.requests).toMatchObject([
+			{ id: 'mr-1', baseCommit: 'base-1', headCommit: 'head-1' },
+			{ id: 'mr-2', baseCommit: 'base-1', headCommit: 'head-1' },
+		])
+		if (includeBranches) {
+			expect(review.branches).toContainEqual({
+				branch: 'main',
+				commit: 'base-2',
+				default: true,
+			})
+		} else {
+			expect(review.branches).toEqual([])
+		}
+		expect(mockModule.listArtifactServerRefs).toHaveBeenCalledOnce()
 	},
 )
 

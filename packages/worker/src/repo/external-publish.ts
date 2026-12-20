@@ -458,6 +458,7 @@ export async function publishFromExternalRef(input: {
 	phaseTimings?: PublishPhaseTimings
 	/** Records each check step so a resource reset can name it. */
 	onCheckStep?: (step: RepoCheckStep) => Promise<void>
+	onChecksStatus?: (status: 'running' | 'passed' | 'failed') => Promise<void>
 	deferBundleCheckToRebuild?: boolean
 	reconciledPush?: boolean
 	/** Verified build whose typecheck ran before the upload. */
@@ -619,6 +620,7 @@ export async function publishFromExternalRef(input: {
 		input.deferBundleCheckToRebuild === true && lockedPackage == null
 	// Checks run before the locked answer and before any approval request, so
 	// no approval link is ever issued for a commit that cannot publish.
+	await input.onChecksStatus?.('running')
 	const checks = input.work
 		? await input.work.runChecks({
 				mode: 'authoring',
@@ -662,6 +664,7 @@ export async function publishFromExternalRef(input: {
 	if (input.work && input.phaseTimings && 'phaseTimings' in checks) {
 		Object.assign(input.phaseTimings, checks.phaseTimings)
 	}
+	await input.onChecksStatus?.(checks.ok ? 'passed' : 'failed')
 	await input.onCheckStep?.('finalize')
 	const runId = input.runId ?? crypto.randomUUID()
 	if (!checks.ok) {

@@ -956,14 +956,25 @@ export async function openPackageMergeRequest(input: {
 	return request
 }
 
-export async function listPackageMergeRequestsForPackage(input: {
+type PackageMergeRequestListInput = {
 	env: Env
 	ownerUserId: string
 	packageId: string
 	actorUserId: string
 	status?: PackageMergeRequestStatus
-}) {
-	await loadPackageAccess({
+}
+
+export async function listPackageMergeRequestsForPackage(
+	input: PackageMergeRequestListInput,
+) {
+	return (await listPackageMergeRequestsForReview(input, false)).requests
+}
+
+export async function listPackageMergeRequestsForReview(
+	input: PackageMergeRequestListInput,
+	includeBranches: boolean,
+) {
+	const { savedPackage } = await loadPackageAccess({
 		...input,
 		permission: 'package:read',
 	})
@@ -972,15 +983,35 @@ export async function listPackageMergeRequestsForPackage(input: {
 		ownerUserId: input.ownerUserId,
 		status: input.status,
 	})
-	const live = await Promise.all(
-		requests.map((request) => liveRequest({ env: input.env, request })),
-	)
-	return await Promise.all(
-		live.map(async (request) => ({
-			...request,
-			kody_migration: await kodyMigrationLabel(input.env, request),
-		})),
-	)
+	const hasOpenRequests = requests.some((request) => request.status === 'open')
+	const snapshot =
+		hasOpenRequests || includeBranches
+			? await loadPackageBranches(input.env, savedPackage).catch((error) => {
+					if (hasOpenRequests) throw error
+					reportHandledError('load-package-merge-request-branches', error)
+					return null
+				})
+			: null
+	return {
+		currentBaseCommit: snapshot?.defaultBranchCommit ?? null,
+		branches: snapshot && includeBranches ? packageBranches(snapshot) : [],
+		requests: await Promise.all(
+			requests.map(async (request) => {
+				const live = snapshot
+					? await liveRequestWithRefs({
+							...snapshot,
+							env: input.env,
+							request,
+							savedPackage,
+						})
+					: request
+				return {
+					...live,
+					kody_migration: await kodyMigrationLabel(input.env, live),
+				}
+			}),
+		),
+	}
 }
 
 export async function getPackageMergeRequestForPackage(input: {
@@ -1299,18 +1330,35 @@ export async function packageBranchList(input: {
 		...input,
 		permission: 'package:read',
 	})
-	const git = await sourceGit({ env: input.env, package: savedPackage })
+	return packageBranches(await loadPackageBranches(input.env, savedPackage))
+}
+
+async function loadPackageBranches(env: Env, savedPackage: SavedPackageRecord) {
+	const git = await sourceGit({ env, package: savedPackage })
 	const refs = await listArtifactServerRefs({
 		remote: git.info.remote,
 		token: git.token,
 		prefix: 'refs/heads/',
 	})
+	const defaultRef = `refs/heads/${git.head.defaultBranch}`
+	return {
+		refs,
+		defaultRef,
+		defaultBranchCommit:
+			refs.find((ref) => ref.ref === defaultRef)?.oid ?? git.head.commit,
+	}
+}
+
+function packageBranches({
+	refs,
+	defaultRef,
+}: Awaited<ReturnType<typeof loadPackageBranches>>) {
 	return refs
 		.filter((ref) => ref.ref.startsWith('refs/heads/'))
 		.map((ref) => ({
 			branch: ref.ref.slice('refs/heads/'.length),
 			commit: ref.oid,
-			default: ref.ref === `refs/heads/${git.head.defaultBranch}`,
+			default: ref.ref === defaultRef,
 		}))
 }
 

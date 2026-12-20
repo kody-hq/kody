@@ -1,8 +1,11 @@
 /** @jsxImportSource @emotion/react */
+import { useMutationState } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import {
 	packageMergeRequestQuery,
 	invalidateWorkspaceOpenMergeRequests,
+	mergeMutationKey,
+	mergeRequestListRefetchInterval,
 } from '../package-merge-request-query.ts'
 import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { PackageMergeRequestListRoute } from '../pages/package-merge-request.tsx'
@@ -30,7 +33,21 @@ function Page() {
 	const params = Route.useParams()
 	const { actorKey, queryClient } = Route.useRouteContext()
 	const query = packageMergeRequestQuery(actorKey, params)
-	const { data } = usePageQuery(query)
+	const pendingMergePackageIds = useMutationState({
+		filters: { mutationKey: mergeMutationKey(), status: 'pending' },
+		select: (mutation) => mutation.options.mutationKey?.[1],
+	})
+	const { data } = usePageQuery({
+		...query,
+		refetchInterval: ({ state }) =>
+			state.data?.kind === 'list'
+				? mergeRequestListRefetchInterval(
+						state.data.data.package.id,
+						state.data.data.requests,
+						pendingMergePackageIds,
+					)
+				: false,
+	})
 	if (data.kind !== 'list') return null
 	return (
 		<PackageMergeRequestListRoute
