@@ -266,6 +266,52 @@ test('a shadowed OAuth token field is discarded before the grant leaves origin',
 	expect(await response.text()).toBe('{"access_token":null}')
 })
 
+test('a skipped body reference seals a redirected token for the landing domain', async () => {
+	const broker = 'https://broker.example.com'
+	const issuer = 'https://issuer.example.net'
+	const body = String.raw`{"text":"\u007b\u007bsecret:quoted\u007d\u007d"}`
+	const globalFetch = vi.fn(async (outbound: Request) => {
+		switch (outbound.url) {
+			case `${broker}/start`:
+				expect(await outbound.text()).toBe(body)
+				return new Response(null, {
+					status: 303,
+					headers: { Location: `${issuer}/token` },
+				})
+			case `${issuer}/token`:
+				expect(outbound.method).toBe('GET')
+				return Response.json({ access_token: 'fixture-opaque-token' })
+			default:
+				expect(outbound.url).toBe(`${issuer}/use`)
+				expect(outbound.headers.get('authorization')).toBe(
+					'Bearer fixture-opaque-token',
+				)
+				return new Response(null, { status: 204 })
+		}
+	}) as unknown as typeof fetch
+	const send = (request: Request) =>
+		executeGatewayFetch({ env, props, request, globalFetch })
+	const response = await send(
+		new Request(`${broker}/start`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body,
+		}),
+	)
+	expect(response.url).toBe(`${issuer}/token`)
+	expect(response.redirected).toBe(true)
+	const grant = await response.text()
+	expect(grant).not.toContain('fixture-opaque-token')
+	const { access_token } = JSON.parse(grant)
+	const headers = { authorization: `Bearer ${access_token}` }
+	expect((await send(new Request(`${issuer}/use`, { headers }))).status).toBe(
+		204,
+	)
+	await expect(send(new Request(`${broker}/use`, { headers }))).rejects.toThrow(
+		/A sealed token may only be sent to example.net, not broker.example.com/,
+	)
+})
+
 test('fetch gateway seals token fields of a credential-filled response and fills them on egress', async () => {
 	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
 		userSecret('client-secret-value', ['auth.example.com']),

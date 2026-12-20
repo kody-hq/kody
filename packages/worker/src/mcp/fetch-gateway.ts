@@ -579,8 +579,9 @@ async function fetchThroughGateway(
 				})
 			}
 			response = deadline.track(upstream)
-			// A token response still needs sealing when a legacy credential
-			// reference was forwarded unchanged (ADR 0068).
+			// Seal token responses from the issuing host (ADR 0068). An unchanged
+			// legacy body reference allows redirect follow, so the issuer can be
+			// the landing host rather than the original request host.
 			// Remove when: the legacy placeholder gateway is retired.
 			if (
 				(substitutedValues.length > 0 ||
@@ -590,7 +591,7 @@ async function fetchThroughGateway(
 				response = await sealTokenResponse({
 					env: input.env,
 					response,
-					requestUrl: transformed.url,
+					requestUrl: response.url || transformed.url,
 					mintedWith: expanded.mintedWith,
 					filledValues: substitutedValues,
 					org: input.props.userId,
