@@ -1,3 +1,4 @@
+import type { ExecuteRequestTrace } from '#worker/usage/execute-request-trace.ts'
 import type { EcpGrant } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
@@ -94,6 +95,7 @@ export type ApiInvocationContext = {
 	loopbackExports?: Cloudflare.Exports
 	/** Request-scoped Server-Timing entries emitted on the HTTP response. */
 	serverTiming?: Array<ServerTimingEntry>
+	executeTrace?: ExecuteRequestTrace
 	/** Memoized per invocation; resolves on first flag-gated check. */
 	getFeatureFlags: () => Promise<CallerFeatureFlags>
 }

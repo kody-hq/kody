@@ -1,3 +1,7 @@
+import {
+	startExecuteRequest,
+	type ExecuteRequestTrace,
+} from '#worker/usage/execute-request-trace.ts'
 import { EncodedProxyResult } from '../org-host/loader.ts'
 import {
 	gateCapabilityProxyCpuBudget,
@@ -286,6 +290,7 @@ async function readOperationParams(input: {
 	url: URL
 	match: Extract<ReturnType<typeof matchApiRoute>, { kind: 'match' }>
 	inputSchema: Record<string, unknown>
+	executeTrace?: ExecuteRequestTrace
 }) {
 	if (apiOperationUsesQueryInputs(input.match.operation.method)) {
 		return mergeApiParams(
@@ -294,7 +299,12 @@ async function readOperationParams(input: {
 		)
 	}
 	const maxBytes = maxApiRequestBodyBytes
-	const body = await readJsonBody(input.request, maxBytes)
+	input.executeTrace?.phase('body')
+	const body = await readJsonBody(
+		input.request,
+		maxBytes,
+		input.executeTrace?.parse,
+	)
 	switch (body.kind) {
 		case 'too_large':
 			throw new ApiError({
@@ -317,17 +327,20 @@ async function readOperationParams(input: {
 	}
 }
 
-async function handleOperation(input: {
-	request: Request
-	url: URL
-	env: Env
-	appOrigin: string
-	waitUntil: (promise: Promise<unknown>) => void
-	loopbackExports?: Cloudflare.Exports
-	serverTiming: Array<ServerTimingEntry>
-	onHopDiagnostic: (binding: HopDiagnosticBinding) => void
-}) {
-	const match = matchApiRoute(input.request.method, input.url.pathname)
+async function handleOperation(
+	input: {
+		request: Request
+		url: URL
+		env: Env
+		appOrigin: string
+		waitUntil: (promise: Promise<unknown>) => void
+		loopbackExports?: Cloudflare.Exports
+		serverTiming: Array<ServerTimingEntry>
+		onHopDiagnostic: (binding: HopDiagnosticBinding) => void
+	},
+	match: ReturnType<typeof matchApiRoute>,
+	executeTrace?: ExecuteRequestTrace,
+) {
 	switch (match.kind) {
 		case 'not_found':
 			throw notFound(
@@ -516,6 +529,7 @@ async function handleOperation(input: {
 	}
 	if (input.loopbackExports) ctx.loopbackExports = input.loopbackExports
 	ctx.serverTiming = serverTiming
+	if (executeTrace) ctx.executeTrace = executeTrace
 	ctx.clientIp = getRequestIp(input.request)
 	ctx.clientCapabilities = readClientCapabilities(input.request.headers)
 	const resolved = await resolveHttpOperation(matchedOperation)
@@ -599,7 +613,9 @@ async function handleOperation(input: {
 		url: input.url,
 		match,
 		inputSchema: resolved.inputSchema,
+		executeTrace,
 	})
+	executeTrace?.phase('prepare')
 	const userId = personalOrgIdForPerson(ctx.callerContext.user)
 	const run = () =>
 		pushServerTiming(serverTiming, 'operation', () =>
@@ -631,6 +647,7 @@ async function handleOperation(input: {
 			response.headers.set('Cache-Control', 'no-store')
 			return response
 		}
+		executeTrace?.serialize()
 		return json(result, { headers })
 	}
 	const writes =
@@ -783,7 +800,9 @@ export async function handleOpenApiRequest(input: {
 	const onHopDiagnostic = (binding: HopDiagnosticBinding) => {
 		hop = { binding, hopId: newHopDiagnosticId(binding.owner.runId) }
 	}
+	let executeTrace: ExecuteRequestTrace | undefined
 	const finishHop = (response: Response) => {
+		executeTrace?.finish(true)
 		if (!hop) return response
 		const { binding, hopId } = hop
 		const correlated = new Response(response.body, response)
@@ -842,12 +861,20 @@ export async function handleOpenApiRequest(input: {
 		if (isLocalExecutePackageWasmRoute(url.pathname)) {
 			return await handleLocalExecutePackageWasmRoute({ ...input, url })
 		}
-		const response = await handleOperation({
-			...input,
-			url,
-			serverTiming,
-			onHopDiagnostic,
-		})
+		const match = matchApiRoute(input.request.method, url.pathname)
+		if (match.kind === 'match' && match.operation.operationId === 'execute') {
+			executeTrace = startExecuteRequest(input.request)
+		}
+		const response = await handleOperation(
+			{
+				...input,
+				url,
+				serverTiming,
+				onHopDiagnostic,
+			},
+			match,
+			executeTrace,
+		)
 		return finishHop(response)
 	} catch (error) {
 		const apiError = toApiError(error)
@@ -874,5 +901,7 @@ export async function handleOpenApiRequest(input: {
 			apiError.headers[header] = formatServerTimingHeader(serverTiming)
 		}
 		return finishHop(apiErrorResponse(apiError))
+	} finally {
+		executeTrace?.finish(false)
 	}
 }

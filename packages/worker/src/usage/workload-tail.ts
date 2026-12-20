@@ -11,6 +11,7 @@ const start = z.object({
 	attemptId: id,
 	isolateId: id,
 	workload: z.enum([
+		'api_execute',
 		'mcp_listen',
 		'mcp_session_get',
 		'mcp_tool',
@@ -85,6 +86,57 @@ const fileUpdate = z.object({
 })
 export type FileProgress = z.infer<typeof fileUpdate>['fileProgress']
 
+const executeCount = count.max(2_147_483_647)
+const executeUpdate = z.object({
+	attemptId: id,
+	executeProgress: z.object({
+		executePhase: z.enum([
+			'access',
+			'body',
+			'parse',
+			'prepare',
+			'preflight',
+			'registry_start',
+			'admission',
+			'run_record',
+			'route',
+			'registry',
+			'memories',
+			'classify',
+			'bundle',
+			'hydrate',
+			'provider-assembly',
+			'sandbox',
+			'dispatch',
+			'result',
+			'format',
+			'limit',
+			'limited',
+		]),
+		executePhaseMs: executeCount,
+		executeActiveStart: executeCount,
+		executeActiveMax: executeCount,
+		requestBytes: executeCount.optional(),
+		executeRun: z.enum(['existing', 'claimed', 'handle']).optional(),
+		executeRunMs: executeCount.optional(),
+		executeRecorded: z.enum(['success', 'error']).optional(),
+		executeRecordedMs: executeCount.optional(),
+		sourceChars: executeCount.optional(),
+		moduleChars: executeCount.optional(),
+		paramsChars: executeCount.optional(),
+		executeDispatchMs: executeCount.optional(),
+		executeReply: z.enum(['error', 'follow', 'replay', 'result']).optional(),
+		executeLimitBytes: executeCount.optional(),
+		executeContentLimitBytes: executeCount.optional(),
+		executeStringChars: executeCount.optional(),
+		executeResultBytes: executeCount.optional(),
+		executeTruncated: z.boolean().optional(),
+		executeSerializeMs: executeCount.optional(),
+		executeResponseMs: executeCount.optional(),
+	}),
+})
+export type ExecuteProgress = z.infer<typeof executeUpdate>['executeProgress']
+
 const outcome = z.enum([
 	'ok',
 	'canceled',
@@ -111,6 +163,8 @@ type Attempt = {
 	identity: z.infer<typeof start>
 	read?: z.infer<typeof update>
 	file?: FileProgress
+	execute?: ExecuteProgress
+	executeAtMs?: Partial<Record<ExecuteProgress['executePhase'], number>>
 }
 
 function duration(ms: number) {
@@ -127,11 +181,29 @@ function logTrace(event: OriginTrace) {
 		if ('isolateId' in message) {
 			const parsed = start.safeParse(message)
 			if (!parsed.success) continue
+			if (
+				parsed.data.workload === 'api_execute' &&
+				(parsed.data.workspaceId ||
+					parsed.data.resourceOwnerId ||
+					parsed.data.lane)
+			)
+				continue
 			attempts ??= new Map()
 			if (attempts.has(parsed.data.attemptId)) continue
 			if (attempts.size < 8)
 				attempts.set(parsed.data.attemptId, { identity: parsed.data })
 			else omittedAttempts++
+		} else if (attempts && 'executeProgress' in message) {
+			const parsed = executeUpdate.safeParse(message)
+			if (!parsed.success) continue
+			const attempt = attempts.get(parsed.data.attemptId)
+			if (attempt?.identity.workload === 'api_execute') {
+				const progress = parsed.data.executeProgress
+				attempt.execute = progress
+				// Preserve first phase offsets without repeating a history in every marker.
+				attempt.executeAtMs ??= {}
+				attempt.executeAtMs[progress.executePhase] ??= progress.executePhaseMs
+			}
 		} else if (attempts && 'fileProgress' in message) {
 			const parsed = fileUpdate.safeParse(message)
 			if (!parsed.success) continue
@@ -157,7 +229,13 @@ function logTrace(event: OriginTrace) {
 			? event.event.response?.status
 			: undefined
 	const invocationId = attempts.keys().next().value
-	for (const { identity, read, file } of attempts.values()) {
+	for (const {
+		identity,
+		read,
+		file,
+		execute,
+		executeAtMs,
+	} of attempts.values()) {
 		// CPU belongs to the invocation. Several reads can share a page load.
 		const first = invocationId === identity.attemptId
 		console.info({
@@ -165,6 +243,8 @@ function logTrace(event: OriginTrace) {
 			...identity,
 			...read,
 			...file,
+			...execute,
+			...(executeAtMs && { executeAtMs }),
 			invocationId,
 			startedAt: event.eventTimestamp,
 			version: id.safeParse(event.scriptVersion?.id).data ?? null,

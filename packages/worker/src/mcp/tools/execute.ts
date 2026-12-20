@@ -1,3 +1,4 @@
+import type { ExecuteRequestTrace } from '#worker/usage/execute-request-trace.ts'
 import {
 	type PreparedExecuteTaskModule,
 	runModuleWithRegistry,
@@ -457,6 +458,7 @@ export type ExecuteToolCallArgs = {
 export async function runExecuteToolCall(
 	input: Parameters<typeof runExecuteToolCallUnobserved>[0],
 ) {
+	input.executeTrace?.preflight(input.args.code?.length ?? 0)
 	const result = await observeSessionToolCall({
 		env: input.env,
 		callerContext: input.callerContext,
@@ -516,6 +518,7 @@ function fleetEvidenceSource(input: {
 }
 
 async function runExecuteToolCallUnobserved(input: {
+	executeTrace?: ExecuteRequestTrace
 	env: Env
 	callerContext: ReturnType<McpRegistrationAgent['getCallerContext']>
 	loopbackExports: Cloudflare.Exports
@@ -741,6 +744,7 @@ async function runExecuteToolCallUnobserved(input: {
 				recordExecuteFailure(claimedHandle, executionFailure)
 				await finishRunRecord({
 					env,
+					onPersisted: input.executeTrace?.recorded,
 					handle: claimedHandle,
 					status: 'error',
 					error: cause,
@@ -832,6 +836,7 @@ async function runExecuteToolCallUnobserved(input: {
 				surface: 'execute',
 			})
 			if (existing) {
+				input.executeTrace?.run('existing')
 				const timing = finishToolTiming(timingStart)
 				return buildKeyedExecuteLookupResponse({
 					run: existing,
@@ -870,6 +875,7 @@ async function runExecuteToolCallUnobserved(input: {
 		// Registry assembly starts before quota to overlap the quota check.
 		// It is awaited only after quota and a fresh idempotency claim, so a
 		// denied call does not run bundled package code.
+		input.executeTrace?.phase('registry_start')
 		const registryPromise = getCapabilityRegistryForContext({
 			env,
 			callerContext,
@@ -918,26 +924,27 @@ async function runExecuteToolCallUnobserved(input: {
 		// when routing is possible admission waits until routing picks cloud.
 		const deferAdmission =
 			Boolean(claimWorkerDay) && liveFlags[executionContextsFlagKey] === true
-		const startAdmission = async () =>
-			claimWorkerDay && storageOwnerId
-				? admitHostedExecuteCall({
-						env,
-						ownerId: storageOwnerId,
-						email: entitlementEmail,
-						actorUserId: walletGuardActorUserId(callerContext.request),
-						repeatKey: await executeRepeatKey({
-							credential: callerContext.request?.credential ?? null,
-							actorUserId:
-								callerContext.request?.actor?.userId ??
-								callerContext.user?.userId ??
-								null,
-							conversationId,
-							code: moduleCode,
-							params,
-							credentials: normalizedCallMap,
-						}),
-					})
-				: null
+		const startAdmission = async () => {
+			if (!claimWorkerDay || !storageOwnerId) return null
+			input.executeTrace?.phase('admission')
+			return admitHostedExecuteCall({
+				env,
+				ownerId: storageOwnerId,
+				email: entitlementEmail,
+				actorUserId: walletGuardActorUserId(callerContext.request),
+				repeatKey: await executeRepeatKey({
+					credential: callerContext.request?.credential ?? null,
+					actorUserId:
+						callerContext.request?.actor?.userId ??
+						callerContext.user?.userId ??
+						null,
+					conversationId,
+					code: moduleCode,
+					params,
+					credentials: normalizedCallMap,
+				}),
+			})
+		}
 		let admissionPromise = deferAdmission ? null : startAdmission()
 		// Marks the early start handled; admissionPromise is awaited before the run.
 		void admissionPromise?.catch(() => {})
@@ -950,6 +957,7 @@ async function runExecuteToolCallUnobserved(input: {
 			// cannot record one.
 			await admissionPromise
 		}
+		input.executeTrace?.phase('run_record')
 		const executeStartedByLabel = input.startedByLabel?.trim() || null
 		if (taskDispatch) {
 			// The workflow owns the run claimed by tools/call.
@@ -973,6 +981,7 @@ async function runExecuteToolCallUnobserved(input: {
 				)
 			}
 			if (!claim.claimed) {
+				input.executeTrace?.run('existing')
 				const timing = finishToolTiming(timingStart)
 				return buildKeyedExecuteLookupResponse({
 					run: claim.run,
@@ -1002,6 +1011,7 @@ async function runExecuteToolCallUnobserved(input: {
 			})
 		}
 		if (claimedRunHandle) {
+			input.executeTrace?.run(runRowOwned ? 'claimed' : 'handle')
 			// Over the Open API, if this isolate dies while the run goes on
 			// (a run on an execution context keeps going), the edge's 503 can
 			// still name the run. A generated key is not named: its running
@@ -1071,6 +1081,7 @@ async function runExecuteToolCallUnobserved(input: {
 				// readable yet. finish upserts the terminal row.
 				await finishRunRecord({
 					env,
+					onPersisted: input.executeTrace?.recorded,
 					handle: claimedRunHandle,
 					status: 'error',
 					error: cause,
@@ -1131,6 +1142,7 @@ async function runExecuteToolCallUnobserved(input: {
 			callerContext.request?.actor &&
 			claimedRunHandle
 		if (mayDispatchToContext) startEvidence.started = null
+		input.executeTrace?.phase('route')
 		const routed = taskDispatch
 			? null
 			: await routeExecuteForCaller({
@@ -1206,6 +1218,7 @@ async function runExecuteToolCallUnobserved(input: {
 			})
 		}
 		if (routed?.kind === 'ran') {
+			input.executeTrace?.phase('format')
 			transportDetached = true
 			const timing = finishToolTiming(timingStart)
 			const ranOnContext = ranOnParts(routed.metadata)
@@ -1334,10 +1347,12 @@ async function runExecuteToolCallUnobserved(input: {
 				throw new Error('The execute module could not be prepared.')
 		}
 		const admittedWork = (async () => {
+			input.executeTrace?.phase('registry')
 			const [registry] = await Promise.all([registryPromise, admissionPromise])
 			registeredCapabilityCount = Object.keys(
 				registry.capabilityHandlers,
 			).length
+			input.executeTrace?.phase('memories')
 			surfacedMemories = await surfaceToolMemories({
 				env,
 				callerContext,
@@ -1370,6 +1385,7 @@ async function runExecuteToolCallUnobserved(input: {
 									executorExports: input.loopbackExports,
 									capabilityRegistry: registry,
 									rawFetchHostSink: rawFetchHosts.sink,
+									executeTrace: input.executeTrace,
 									conversationId: resolvedConversationId,
 									runRecordHandle: claimedRunHandle,
 									claimWorkerDay,
@@ -1468,6 +1484,7 @@ async function runExecuteToolCallUnobserved(input: {
 								)
 								await finishRunRecord({
 									env,
+									onPersisted: input.executeTrace?.recorded,
 									handle: claimedRunHandle,
 									status: 'error',
 									error: cause,
@@ -1593,6 +1610,7 @@ async function runExecuteToolCallUnobserved(input: {
 				detachedWorkLimitMs: input.detachedWorkLimitMs,
 			})
 		}
+		input.executeTrace?.phase('format')
 		return await finalizeHostedResult(spanned)
 
 		async function finalizeHostedResult(
@@ -1738,6 +1756,10 @@ async function runExecuteToolCallUnobserved(input: {
 			})
 			const responseLimitBytes =
 				responseLimit ?? defaultExecutionResponseLimitBytes
+			input.executeTrace?.limit(
+				responseLimitBytes,
+				typeof result.result === 'string' ? result.result.length : undefined,
+			)
 			const {
 				defaultMcpContentLimitBytes,
 				extractMcpPassthrough,
@@ -1785,6 +1807,11 @@ async function runExecuteToolCallUnobserved(input: {
 					defaultMcpContentLimitBytes,
 				)
 				if (!contentLimited.ok) {
+					input.executeTrace?.limited(
+						contentLimited.returnedBytes,
+						true,
+						defaultMcpContentLimitBytes,
+					)
 					return {
 						content: prependToolMetadataContent(resolvedConversationId, [
 							{
@@ -1818,6 +1845,13 @@ async function runExecuteToolCallUnobserved(input: {
 								passthrough.structuredResult,
 								responseLimitBytes,
 							)
+				const returnedBytes =
+					contentLimited.returnedBytes + (companionLimited?.returnedBytes ?? 0)
+				input.executeTrace?.limited(
+					returnedBytes,
+					contentLimited.truncated || !!companionLimited?.truncated,
+					defaultMcpContentLimitBytes,
+				)
 				const isError = passthrough?.isError ?? false
 				const truncationNote =
 					contentLimited.truncated && companionLimited?.truncated
@@ -1845,9 +1879,7 @@ async function runExecuteToolCallUnobserved(input: {
 						conversationId: resolvedConversationId,
 						timing,
 						...follow,
-						returnedBytes:
-							contentLimited.returnedBytes +
-							(companionLimited?.returnedBytes ?? 0),
+						returnedBytes,
 						...(truncationNote
 							? {
 									truncated: true,
@@ -1883,6 +1915,10 @@ async function runExecuteToolCallUnobserved(input: {
 						responseLimitBytes,
 					)
 				: limitedResult
+			input.executeTrace?.limited(
+				structuredResultValue.returnedBytes,
+				structuredResultValue.truncated,
+			)
 			const isError = markerOnlyPassthrough?.isError ?? false
 			if (evidenceSource === 'live' && !isError) {
 				await scheduleFleetExecuteLastSuccess({

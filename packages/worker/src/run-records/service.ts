@@ -52,6 +52,7 @@ import type {
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	type RunErrorTriage,
+	type RunPersistence,
 	type RunRecord,
 	type RunRecordContext,
 	type RunRecordFilter,
@@ -778,6 +779,11 @@ export async function finishRunRecord(input: {
 	env: Env
 	handle: RunRecordHandle | null
 	status: RunTerminalStatus
+	/** Synchronous local diagnostic after a confirmed write, before subscriptions. */
+	onPersisted?: (
+		status: RunTerminalStatus,
+		persistence: RunPersistence,
+	) => undefined
 	/** Actual terminal time for a delayed write, as an ISO timestamp. */
 	finishedAt?: string
 	logs?: Array<RunRecordLogInput>
@@ -864,6 +870,11 @@ export async function finishRunRecord(input: {
 	}
 
 	if (!persistedRun) return false
+	try {
+		input.onPersisted?.(input.status, handle.persistence)
+	} catch {
+		// Diagnostics cannot undo the write or prevent subscriber delivery.
+	}
 	if (input.skipErrorSubscriptions === true) return true
 	const sideEffects = dispatchTerminalRunRecordSideEffects({
 		env: input.env,
