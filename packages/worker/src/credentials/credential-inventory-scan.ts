@@ -944,6 +944,7 @@ function scanParsedModule(
 					ancestors,
 					node,
 					referencedDisplayNames,
+					scan.placeholderUse !== undefined,
 				)
 				recordPlaceholders(
 					templateElementText(node),
@@ -1079,7 +1080,10 @@ function thisMemberDisplayNames(
 	return displayReturnFunctionNames
 }
 
-function enclosingFunctionName(ancestors: ReadonlyArray<AstNode>) {
+function enclosingFunctionName(
+	ancestors: ReadonlyArray<AstNode>,
+	countUnresolvedMembersAsExecutable: boolean,
+) {
 	for (let index = ancestors.length - 1; index >= 0; index -= 1) {
 		const ancestor = ancestors[index]!
 		if (
@@ -1087,11 +1091,18 @@ function enclosingFunctionName(ancestors: ReadonlyArray<AstNode>) {
 			ancestor.type === 'FunctionExpression' ||
 			ancestor.type === 'ArrowFunctionExpression'
 		) {
+			const holder = ancestors[index - 1]
+			if (
+				countUnresolvedMembersAsExecutable &&
+				holder?.type === 'ObjectProperty' &&
+				holder.value === ancestor
+			) {
+				return null
+			}
 			const own = getNodeName(ancestor.id) ?? getNodeName(ancestor.key) ?? null
 			if (own) return own
 			// `const status = () => …` / `status: () => …` — the name sits on
 			// the enclosing declarator or object property, not the function.
-			const holder = ancestors[index - 1]
 			if (holder?.type === 'VariableDeclarator' && holder.init === ancestor) {
 				return getNodeName(holder.id)
 			}
@@ -1107,6 +1118,7 @@ function enclosingFunctionName(ancestors: ReadonlyArray<AstNode>) {
 			ancestor.type === 'ClassMethod' ||
 			ancestor.type === 'ClassPrivateMethod'
 		) {
+			if (countUnresolvedMembersAsExecutable) return null
 			return getNodeName(ancestor.key) ?? getNodeName(ancestor.id) ?? null
 		}
 	}
@@ -1125,6 +1137,7 @@ function displayOnlyPlacement(
 	ancestors: ReadonlyArray<AstNode>,
 	node: AstNode,
 	referencedDisplayNames: ReadonlySet<string>,
+	countUnresolvedMembersAsExecutable: boolean,
 ): CredentialPlacement | null {
 	for (const ancestor of ancestors) {
 		if (
@@ -1143,7 +1156,11 @@ function displayOnlyPlacement(
 				ancestor.body === (ancestors[index + 1] ?? node),
 		)
 	if (!inReturn) return null
-	const functionName = enclosingFunctionName(ancestors)?.toLowerCase() ?? null
+	const functionName =
+		enclosingFunctionName(
+			ancestors,
+			countUnresolvedMembersAsExecutable,
+		)?.toLowerCase() ?? null
 	if (
 		!functionName ||
 		!displayReturnFunctionNames.has(functionName) ||
@@ -1176,6 +1193,7 @@ function classifyPlacement(
 		ancestors,
 		node,
 		context.referencedDisplayNames,
+		context.classifyPlaceholderUse,
 	)
 	if (displayOnly) return displayOnly
 	if (match.kind === 'secret-basic') return { type: 'basic' }

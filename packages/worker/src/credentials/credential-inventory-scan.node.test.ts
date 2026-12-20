@@ -123,6 +123,27 @@ test('the audit counts Basic Auth help as inert only when its return is display-
 	)
 })
 
+test('the fleet audit counts help methods on unresolved receivers as executable', async () => {
+	const basic = '{{secret-basic:username=reader,password=writer}}'
+	const audit = await scanPackageCredentials({
+		files: {
+			'index.ts': `
+			const helpers = {
+				usage() { return '${basic}' },
+				docs: (host) => \`For \${host}: ${basic}\`,
+			}
+			const receiver = helpers
+			export const run = (key) => fetch('https://example.com', {
+				headers: { Authorization: receiver.usage() || receiver[key]('test') },
+			})
+		`,
+		},
+		slots: undefined,
+		classifyPlaceholderUse: true,
+	})
+	expect(audit.placeholderUse).toEqual({ executable: 2, inert: 0 })
+})
+
 test('status returns the module itself reads or calls are not display-only', async () => {
 	const vault =
 		'{{secret/bwvault:i/a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d/password}}'
