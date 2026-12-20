@@ -1,6 +1,6 @@
 import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	accessFixture,
 	seedPackageAppAccessFixture,
@@ -10,6 +10,38 @@ import { createPackageAppColoArtifacts } from '#worker/package-runtime/package-a
 import { writePublishedCredentialNeeds } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
+
+test('admission projection retries a transient D1 overload', async () => {
+	const db = env.APP_DB
+	const { orgSlug, publicApp } = accessFixture
+	const { TEST_MIGRATIONS } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(db, TEST_MIGRATIONS)
+	await seedPackageAppAccessFixture()
+	const prepare = vi.fn((sql: string) => db.prepare(sql))
+	prepare.mockImplementationOnce(() => {
+		throw new Error(
+			'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.',
+		)
+	})
+	const writes: Array<Promise<unknown>> = []
+	const admission = await runWithDeferredWork(
+		(write) => writes.push(write),
+		() =>
+			readPackageAppAdmission({
+				db: { prepare } as unknown as D1Database,
+				handle: orgSlug,
+				slug: publicApp.slug,
+				preferAdmissionRecord: true,
+			}),
+	)
+	await Promise.all(writes)
+	expect(admission).toMatchObject({ approvedCommit: publicApp.approvedCommit })
+	expect(
+		prepare.mock.calls.filter(([sql]) => sql.includes('AS live_artifacts')),
+	).toHaveLength(2)
+})
 
 test('fast-path artifacts follow the live revision and hostname, not the admission snapshot', async () => {
 	const db = env.APP_DB
