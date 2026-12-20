@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { promiseLruCacheInFlightWaitMs } from '#worker/package-registry/published-package-cache.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { readPublishedPayloadStream } from './published-payload-kv.ts'
@@ -514,6 +515,46 @@ test('manifest reads do not pin the old value across a same-commit repair', asyn
 		[expect.stringContaining('commit-2'), 'json'],
 		[expect.stringContaining('commit-2'), 'json'],
 	])
+})
+
+test('a manifest read takes over an orphaned transfer publication lookup', async () => {
+	const { env } = fakeKvEnv()
+	const source = {
+		id: 'source-app',
+		published_commit: 'commit-2',
+		manifest_path: 'package.json',
+		source_root: '/',
+	} as EntitySourceRow
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: { 'package.json': '{}' },
+	})
+	const first = vi
+		.fn()
+		.mockImplementationOnce(() => new Promise(() => {}))
+		.mockResolvedValueOnce(null)
+	const db = {
+		prepare: () => ({ bind: () => ({ first }) }),
+	} as unknown as D1Database
+	const read = () =>
+		readPublishedSourceManifestSnapshot({
+			env: { ...env, APP_DB: db },
+			sourceId: source.id,
+			publishedCommit: source.published_commit,
+		})
+
+	vi.useFakeTimers()
+	try {
+		void read()
+		const waiting = read()
+		expect(first).toHaveBeenCalledTimes(1)
+		await vi.advanceTimersByTimeAsync(promiseLruCacheInFlightWaitMs)
+		await expect(waiting).resolves.toMatchObject({ manifestContent: '{}' })
+		expect(first).toHaveBeenCalledTimes(2)
+	} finally {
+		vi.useRealTimers()
+	}
 })
 
 const linkedDependencyPrefix = `.__kody_linked__/artifacts/${'ab'.repeat(48)}/cd12`
