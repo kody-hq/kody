@@ -2215,6 +2215,7 @@ export async function deleteJobRunObservability(input: {
 	userId: OwnerId
 	jobId: string
 	expectedUpdatedAt?: string
+	expectedRunCount?: number
 }): Promise<{ deleted: boolean }> {
 	if (!runLogBinding(input.env)) {
 		throw new Error('RUN_LOG Durable Object binding is not configured.')
@@ -2232,6 +2233,9 @@ export async function deleteJobRunObservability(input: {
 				jobId: input.jobId,
 				...(input.expectedUpdatedAt !== undefined
 					? { expectedUpdatedAt: input.expectedUpdatedAt }
+					: {}),
+				...(input.expectedRunCount !== undefined
+					? { expectedRunCount: input.expectedRunCount }
 					: {}),
 			}),
 	)

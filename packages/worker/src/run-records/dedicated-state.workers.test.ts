@@ -884,7 +884,8 @@ test('job run observability upserts terminal outcomes and supports batch reads',
 			env,
 			userId,
 			jobId: 'job-a',
-			expectedUpdatedAt: '1999-01-01T00:00:00.000Z',
+			expectedUpdatedAt: obsA?.updatedAt,
+			expectedRunCount: (obsA?.runCount ?? 0) + 1,
 		}),
 	).toEqual({ deleted: false })
 	expect(
@@ -893,6 +894,7 @@ test('job run observability upserts terminal outcomes and supports batch reads',
 			userId,
 			jobId: 'job-a',
 			expectedUpdatedAt: obsA?.updatedAt,
+			expectedRunCount: obsA?.runCount,
 		}),
 	).toEqual({ deleted: true })
 	expect(

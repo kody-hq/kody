@@ -1067,7 +1067,7 @@
 				"(input: { since: string; until: string; }): Promise<{ buckets: Array<WorkspaceRunBucket>; countsSince: string | null; }> /* resolves: packages/worker/universal/workspace-charts.ts:WorkspaceRunBucket */"
 			],
 			"deleteJobRunObservability": [
-				"(input: { jobId: string; expectedUpdatedAt?: string; }): Promise<{ deleted: boolean; }>"
+				"(input: { jobId: string; expectedUpdatedAt?: string; expectedRunCount?: number; }): Promise<{ deleted: boolean; }>"
 			],
 			"deleteRunIfRunning": [
 				"(input: { runId: string; }): Promise<{ deleted: boolean; }>"

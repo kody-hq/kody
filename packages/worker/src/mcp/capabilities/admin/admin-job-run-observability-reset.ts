@@ -162,6 +162,7 @@ export const adminJobRunObservabilityResetCapability = defineDomainCapability(
 									userId,
 									jobId: job.id,
 									expectedUpdatedAt: observability.updatedAt,
+									expectedRunCount: observability.runCount,
 								})
 							).deleted
 						: false

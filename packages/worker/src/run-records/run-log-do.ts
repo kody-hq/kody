@@ -4596,20 +4596,24 @@ class RunLogBase extends DurableObject<Env> {
 	async deleteJobRunObservability(input: {
 		jobId: string
 		expectedUpdatedAt?: string
+		expectedRunCount?: number
 	}): Promise<{ deleted: boolean }> {
 		const jobId = input.jobId.trim()
 		if (!jobId) return { deleted: false }
-		const deleted =
-			input.expectedUpdatedAt !== undefined
-				? this.sql.exec(
-						`DELETE FROM job_run_observability WHERE job_id = ? AND updated_at = ?`,
-						jobId,
-						input.expectedUpdatedAt,
-					).rowsWritten
-				: this.sql.exec(
-						`DELETE FROM job_run_observability WHERE job_id = ?`,
-						jobId,
-					).rowsWritten
+		const conditions = ['job_id = ?']
+		const params: Array<string | number> = [jobId]
+		if (input.expectedUpdatedAt !== undefined) {
+			conditions.push('updated_at = ?')
+			params.push(input.expectedUpdatedAt)
+		}
+		if (input.expectedRunCount !== undefined) {
+			conditions.push('run_count = ?')
+			params.push(input.expectedRunCount)
+		}
+		const deleted = this.sql.exec(
+			`DELETE FROM job_run_observability WHERE ${conditions.join(' AND ')}`,
+			...params,
+		).rowsWritten
 		return { deleted: deleted > 0 }
 	}
 
@@ -6281,6 +6285,7 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 	deleteJobRunObservability: (input: {
 		jobId: string
 		expectedUpdatedAt?: string
+		expectedRunCount?: number
 	}) => Promise<{ deleted: boolean }>
 	getJobRunObservability: (input: {
 		jobId: string

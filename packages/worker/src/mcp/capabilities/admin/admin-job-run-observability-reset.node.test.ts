@@ -176,6 +176,7 @@ test('dry_run false deletes RunLog observability and clears D1 last_run fields',
 			userId: ownerId,
 			jobId,
 			expectedUpdatedAt: '2026-12-19T12:00:00.000Z',
+			expectedRunCount: 50,
 		}),
 	)
 	expect(mocks.clearJobRowLastRunStatus).toHaveBeenCalledWith(
