@@ -168,6 +168,15 @@ export function applyDrillProgressMigration(sqlite: DatabaseSync) {
 			'utf8',
 		),
 	)
+	sqlite.exec(
+		readFileSync(
+			new URL(
+				'../../migrations/0484-dr-paced-restore-drill-parts.sql',
+				import.meta.url,
+			),
+			'utf8',
+		),
+	)
 }
 
 export function gate() {

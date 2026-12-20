@@ -11,10 +11,8 @@ import {
 	type PacedRestoreDrillFailureKind,
 } from '@kody-internal/shared/backup-d1-paced-drill-alert.ts'
 import {
-	comparePacedD1Key,
 	pacedD1ArtifactKey,
 	parsePacedD1DataLine,
-	type PacedD1EncodedCell,
 } from '@kody-internal/shared/backup-d1-paced-encode.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { quoteSqlIdentifier } from '@kody-internal/shared/sql-literals.ts'
@@ -40,11 +38,15 @@ import {
 } from '@kody-internal/shared/backup-d1-paced-read.ts'
 import {
 	checkpointD1PacedRestoreDrillSource,
+	checkpointD1PacedRestoreDrillPart,
 	claimD1PacedRestoreDrillLease,
+	clearD1PacedRestoreDrillSourceActive,
 	D1PacedRestoreDrillLeaseLostError,
 	ensureD1PacedRestoreDrillRun,
 	finishD1PacedRestoreDrillRun,
 	finishD1PacedRestoreDrillSource,
+	pruneD1PacedRestoreDrillKeys,
+	readD1PacedRestoreDrillChecksumPage,
 	readD1PacedRestoreDrillRun,
 	readD1PacedRestoreDrillSources,
 	recordD1PacedRestoreDrillInterruption,
@@ -52,6 +54,7 @@ import {
 	renewD1PacedRestoreDrillLease,
 	setD1PacedRestoreDrillSourceActive,
 	type D1PacedRestoreDrillSourceRow,
+	type D1PacedRestoreDrillTableCursor,
 } from '#worker/dr/d1-paced-restore-drill-progress.ts'
 
 type D1PacedRestoreDrillTableResult = {
@@ -124,91 +127,104 @@ async function countLiveTable(
 }
 
 const checksumMask = 0xffffffffffffffffn
+const defaultTickBytes = 64 * 1024 * 1024
+const defaultTickRows = 150_000
+const keyBatchMaxChars = 250_000
 
-/**
- * Keep only the key and 64-bit hash prefix from each data line.
- * Keeping `parsed.h` would keep a V8 sliced string that pins the whole part
- * body in memory, which is how the first drill held every APP_DB part at once.
- */
-function readCompactLine(line: string, primaryKey?: Array<string>) {
-	const parsed = parsePacedD1DataLine(line)
-	return {
-		key: pacedD1ArtifactKey(parsed.k, primaryKey),
-		cells: parsed.k,
-		hash: parsed.kind === 'D' ? null : BigInt(`0x${parsed.h.slice(0, 16)}`),
-	}
-}
+type D1PacedRestoreDrillPhase =
+	| 'chain'
+	| 'deltas'
+	| 'base'
+	| 'checksum'
+	| 'live-count'
 
-type D1PacedRestoreDrillPhase = 'chain' | 'deltas' | 'base' | 'live-count'
-
-/**
- * Verify one table's tip checksum with memory bounded by one part body plus
- * the rows touched by deltas since the last `full` base:
- * 1) stream delta nights into rowid -> hash (null = deleted),
- * 2) stream the base, summing hashes of rows the deltas did not touch,
- * 3) add surviving delta hashes.
- * Same result as replaying the chain into a rowid map, without the map.
- */
 async function drillOneTable(input: {
 	s3: DrBackupS3Client
 	source: PacedD1SourceConfig
 	db: D1Database
+	progressDb: D1Database
+	lease: { day: string; token: string; databaseId: string }
 	chain: Array<SealedPacedD1Night>
 	table: string
+	startCursor: D1PacedRestoreDrillTableCursor | null
 	onPhase: (phase: D1PacedRestoreDrillPhase) => Promise<void>
-	onPart?: () => Promise<void>
-}): Promise<D1PacedRestoreDrillTableResult> {
+	renewLease: () => Promise<void>
+	nowIso: () => string
+	hasBudget: (bytes?: number, rows?: number) => boolean
+}): Promise<D1PacedRestoreDrillTableResult | null> {
 	const tip = input.chain[input.chain.length - 1]!
-	const tipManifest = tip.manifest.tables[input.table]
-	if (!tipManifest) {
-		return {
-			table: input.table,
-			manifestCount: 0,
-			restoredCount: 0,
-			liveCount: null,
-			ok: false,
-			error: 'missing-from-tip-manifest',
-		}
-	}
-
-	// Progress-store failures (D1 busy, lease renew) are not table verdicts:
-	// rethrow them so the tick fails and the marker is retried next tick.
+	const tipManifest = tip.manifest.tables[input.table]!
 	const progressFailure: { error?: unknown } = {}
 	const trackProgress =
-		<Args extends Array<unknown>>(write: (...args: Args) => Promise<void>) =>
+		<Args extends Array<unknown>, Result>(
+			work: (...args: Args) => Promise<Result>,
+		) =>
 		async (...args: Args) => {
 			try {
-				await write(...args)
+				return await work(...args)
 			} catch (error) {
 				progressFailure.error = error
 				throw error
 			}
 		}
 	const onPhase = trackProgress(input.onPhase)
-	const onPart = input.onPart ? trackProgress(input.onPart) : undefined
+	const checkpoint = trackProgress(
+		async (
+			cursor: D1PacedRestoreDrillTableCursor,
+			options: Pick<
+				Parameters<typeof checkpointD1PacedRestoreDrillPart>[1],
+				'keys' | 'continuePhase' | 'drainPage'
+			>,
+		) => {
+			await input.renewLease()
+			await checkpointD1PacedRestoreDrillPart(input.progressDb, {
+				...input.lease,
+				cursor,
+				nowIso: input.nowIso(),
+				...options,
+			})
+		},
+	)
+	const readPage = trackProgress(() =>
+		readD1PacedRestoreDrillChecksumPage(input.progressDb, {
+			...input.lease,
+			table: input.table,
+		}),
+	)
 
 	try {
-		// A night that omits the table drops it, so only the trailing run of
-		// nights that include it matters; its last `full` night is the base.
-		let segmentStart = 0
-		input.chain.forEach((night, index) => {
-			if (!night.manifest.tables[input.table]) segmentStart = index + 1
-		})
-		let baseIndex = -1
-		for (let index = segmentStart; index < input.chain.length; index += 1) {
-			if (input.chain[index]!.manifest.tables[input.table]!.mode === 'full') {
-				baseIndex = index
-			}
+		// Only the nights since the last full base (or table recreation) apply.
+		let base: SealedPacedD1Night | null = null
+		const deltas: Array<SealedPacedD1Night> = []
+		for (const night of input.chain) {
+			const manifest = night.manifest.tables[input.table]
+			if (!manifest || manifest.mode === 'full') {
+				base = manifest ? night : null
+				deltas.length = 0
+			} else deltas.push(night)
 		}
-
-		await onPhase('deltas')
-		const touched = new Map<number | string, bigint | null>()
-		const deltaStart = baseIndex >= 0 ? baseIndex + 1 : segmentStart
-		for (let index = deltaStart; index < input.chain.length; index += 1) {
-			const night = input.chain[index]!
+		const nights = base ? [...deltas, base] : deltas
+		let cursor = input.startCursor ?? {
+			table: input.table,
+			night: 0,
+			part: 0,
+			tail: '',
+			sum: '0',
+			count: 0,
+		}
+		while (cursor.night < nights.length) {
+			const night = nights[cursor.night]!
+			const kind = night === base ? 'base' : 'delta'
+			const phase = kind === 'base' ? 'base' : 'deltas'
+			await onPhase(phase)
 			const manifest = night.manifest.tables[input.table]!
 			const primaryKey =
 				manifest.keyKind === 'primary' ? manifest.pk : undefined
+			const nightIndex = cursor.night
+			let batches: Array<string> = []
+			let batch = ''
+			let rows = 0
+			let paused = false
 			await streamSealedPacedD1TableLines({
 				reader: input.s3,
 				source: input.source,
@@ -216,72 +232,74 @@ async function drillOneTable(input: {
 				table: input.table,
 				tableManifest: manifest,
 				onLine: (line) => {
-					const { key, hash } = readCompactLine(line, primaryKey)
-					touched.set(key, hash)
+					const parsed = parsePacedD1DataLine(line, { omitRow: true })
+					if (kind === 'base' && parsed.kind === 'D') {
+						throw new Error(
+							`paced D1 unexpected delete line in full base for ${input.source.name}.${input.table}`,
+						)
+					}
+					const key = JSON.stringify(pacedD1ArtifactKey(parsed.k, primaryKey))
+					const hash =
+						parsed.kind === 'D'
+							? null
+							: BigInt(`0x${parsed.h.slice(0, 16)}`).toString(16)
+					const entry = JSON.stringify([key, hash])
+					if (
+						batch.length > 0 &&
+						batch.length + entry.length > keyBatchMaxChars
+					) {
+						batches.push(`[${batch}]`)
+						batch = ''
+					}
+					batch += (batch ? ',' : '') + entry
+					rows += 1
 				},
-				onPart,
+				resume: {
+					start: cursor.part,
+					tail: cursor.tail,
+					onPart: async (next, tail, done, bytes) => {
+						if (batch) batches.push(`[${batch}]`)
+						cursor = {
+							...cursor,
+							night: done ? nightIndex + 1 : nightIndex,
+							part: done ? 0 : next,
+							tail,
+						}
+						paused = !input.hasBudget(bytes, rows)
+						await checkpoint(cursor, {
+							keys: { kind, batches },
+							continuePhase: paused ? undefined : phase,
+						})
+						batches = []
+						batch = ''
+						rows = 0
+						return !paused
+					},
+				},
 			})
+			if (paused) return null
+			if (cursor.night === nightIndex)
+				cursor = { ...cursor, night: nightIndex + 1 }
 		}
 
-		await onPhase('base')
-		let sum = 0n
-		let restoredCount = 0
-		if (baseIndex >= 0) {
-			const base = input.chain[baseIndex]!
-			const manifest = base.manifest.tables[input.table]!
-			const primaryKey =
-				manifest.keyKind === 'primary' ? manifest.pk : undefined
-			// A restore replays lines into a rowid map, so a rowid the base
-			// carries twice restores once with its last line. Bases are written
-			// in rowid order, so the first pass only notes rowids that arrive
-			// out of order; a base with any is streamed again to settle them.
-			const streamBase = async (
-				repeated: ReadonlySet<number | string> | null,
-			) => {
-				const lastLine = new Map<number | string, bigint>()
-				const outOfOrder = new Set<number | string>()
-				let maxKey: Array<PacedD1EncodedCell> | null = null
-				sum = 0n
-				restoredCount = 0
-				await streamSealedPacedD1TableLines({
-					reader: input.s3,
-					source: input.source,
-					day: base.manifest.day,
-					table: input.table,
-					tableManifest: manifest,
-					onLine: (line) => {
-						const { key, cells, hash } = readCompactLine(line, primaryKey)
-						if (hash === null) {
-							throw new Error(
-								`paced D1 unexpected delete line in full base for ${input.source.name}.${input.table}`,
-							)
-						}
-						if (maxKey && comparePacedD1Key(cells, maxKey) <= 0)
-							outOfOrder.add(key)
-						else maxKey = cells
-						if (touched.has(key)) return
-						if (repeated?.has(key)) {
-							lastLine.set(key, hash)
-							return
-						}
-						sum = (sum + hash) & checksumMask
-						restoredCount += 1
-					},
-					onPart,
-				})
-				for (const hash of lastLine.values()) {
-					sum = (sum + hash) & checksumMask
-					restoredCount += 1
-				}
-				return outOfOrder
+		await onPhase('checksum')
+		let sum = BigInt(`0x${cursor.sum}`)
+		let restoredCount = cursor.count
+		for (;;) {
+			const keys = await readPage()
+			if (keys.length === 0) break
+			for (const { hash } of keys) {
+				if (hash === null) continue
+				sum = (sum + BigInt(`0x${hash}`)) & checksumMask
+				restoredCount += 1
 			}
-			const outOfOrder = await streamBase(null)
-			if (outOfOrder.size > 0) await streamBase(outOfOrder)
-		}
-		for (const hash of touched.values()) {
-			if (hash === null) continue
-			sum = (sum + hash) & checksumMask
-			restoredCount += 1
+			cursor = { ...cursor, sum: sum.toString(16), count: restoredCount }
+			const more = input.hasBudget(0, keys.length)
+			await checkpoint(cursor, {
+				drainPage: true,
+				continuePhase: more ? 'checksum' : undefined,
+			})
+			if (!more) return null
 		}
 		const checksum = sum.toString(16).padStart(16, '0')
 		const tableOk =
@@ -400,8 +418,7 @@ function isTerminal(row: D1PacedRestoreDrillSourceRow | undefined) {
 }
 
 /**
- * Drill one source for at most one tick budget, checkpointing after every
- * table. Returns when the source finishes or the budget runs out.
+ * Drill one source, yielding at a durable checkpoint when out of budget.
  */
 async function drillSourceSlice(input: {
 	s3: DrBackupS3Client
@@ -412,7 +429,7 @@ async function drillSourceSlice(input: {
 	token: string
 	row: D1PacedRestoreDrillSourceRow
 	clock: () => number
-	deadlineMs: number
+	hasBudget: (bytes?: number, rows?: number) => boolean
 	renewLease: () => Promise<void>
 }) {
 	const nowIso = () => new Date(input.clock()).toISOString()
@@ -486,10 +503,9 @@ async function drillSourceSlice(input: {
 	const done = new Set(tables.map((table) => table.table))
 	for (const table of Object.keys(tip.manifest.tables)) {
 		if (done.has(table)) continue
-		if (input.clock() >= input.deadlineMs) {
-			await checkpointD1PacedRestoreDrillSource(input.progressDb, {
+		if (!input.hasBudget()) {
+			await clearD1PacedRestoreDrillSourceActive(input.progressDb, {
 				...lease,
-				tables,
 				nowIso: nowIso(),
 			})
 			return
@@ -498,11 +514,18 @@ async function drillSourceSlice(input: {
 			s3: input.s3,
 			source: input.source,
 			db: input.db,
+			progressDb: input.progressDb,
+			lease,
 			chain,
 			table,
+			startCursor:
+				input.row.tableCursor?.table === table ? input.row.tableCursor : null,
 			onPhase: (phase) => setPhase(table, phase),
-			onPart: input.renewLease,
+			renewLease: input.renewLease,
+			nowIso,
+			hasBudget: input.hasBudget,
 		})
+		if (!result) return
 		tables.push(result)
 		await checkpointD1PacedRestoreDrillSource(input.progressDb, {
 			...lease,
@@ -529,7 +552,7 @@ async function drillSourceSlice(input: {
 /**
  * Weekly drill, resumable across cron ticks. Each tick takes a D1 lease,
  * reports any tick that died mid-table (OOM/timeout) to Sentry with source and
- * phase, drills the next unfinished source for one budget with per-table
+ * phase, drills the next unfinished source for one budget with per-part
  * checkpoints in APP_DB, and once every source is done writes the R2 report
  * and throws on mismatch so the lane alerts.
  */
@@ -541,6 +564,8 @@ export async function runD1PacedRestoreDrillTick(input: {
 	day?: string
 	/** Wall-clock budget for this tick (defaults to 4 minutes). */
 	budgetMs?: number
+	budgetBytes?: number
+	budgetRows?: number
 	clock?: () => number
 }): Promise<D1PacedRestoreDrillResult> {
 	const today = formatUtcDay(input.now)
@@ -548,6 +573,14 @@ export async function runD1PacedRestoreDrillTick(input: {
 	// A delayed cron message can be older than the entire lease. Its scheduled
 	// time selects the drill day, but ownership starts when the worker runs.
 	const clock = input.clock ?? Date.now
+	const deadlineMs = clock() + (input.budgetMs ?? defaultTickBudgetMs)
+	let remainingBytes = input.budgetBytes ?? defaultTickBytes
+	let remainingRows = input.budgetRows ?? defaultTickRows
+	const hasBudget = (bytes = 0, rows = 0) => {
+		remainingBytes -= bytes
+		remainingRows -= rows
+		return remainingBytes > 0 && remainingRows > 0 && clock() < deadlineMs
+	}
 	const empty = (reason: string): D1PacedRestoreDrillResult => ({
 		day,
 		skipped: true,
@@ -652,6 +685,7 @@ export async function runD1PacedRestoreDrillTick(input: {
 	}
 
 	try {
+		await pruneD1PacedRestoreDrillKeys(progressDb, day)
 		let rows = await readD1PacedRestoreDrillSources(progressDb, day)
 		// An active marker under an expired lease means the previous tick died
 		// mid-phase (isolate OOM / CPU / wall limit). Report it with source and
@@ -704,7 +738,7 @@ export async function runD1PacedRestoreDrillTick(input: {
 				token,
 				row,
 				clock,
-				deadlineMs: clock() + (input.budgetMs ?? defaultTickBudgetMs),
+				hasBudget,
 				renewLease,
 			})
 		}

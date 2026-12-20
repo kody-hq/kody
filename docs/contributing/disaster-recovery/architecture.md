@@ -120,13 +120,15 @@ Contract: `packages/shared/src/backup-staging.ts`.
      `sealPacedD1SourceNight` resumes staged nights that use the source-level
      seal cursor instead.
    - **Weekly drill** (Sunday 07:00–08:59 UTC) verifies each table's tip
-     checksum from the sealed chain, streaming one part at a time and keeping
-     only keys touched since the last `full` base. Resumable: each tick holds a
-     lease, drills the next source up to 4 minutes and checkpoints every table
-     (`dr_paced_restore_drill_runs` / `dr_paced_restore_drill_sources`). A dead
-     tick leaves an active marker that the next reports and retries; a second
-     death fails the table; from 08:50 unfinished sources fail
-     (`deadline-exceeded`). Failures use Sentry fingerprint
+     checksum from the sealed chain, streaming one part at a time. Each tick
+     holds a lease and yields between parts or checksum pages when its byte,
+     row, or wall-time budget is exhausted. APP_DB stores the cursor and scratch
+     key/hash pairs and any unfinished line at a part boundary. Deltas take
+     precedence over the base, and the last line for each key within either
+     phase wins. Checksum pages are deleted as they are summed. A dead tick
+     leaves an active marker that the next reports and retries; a second death
+     fails the table; from 08:50 unfinished sources fail (`deadline-exceeded`).
+     Failures use Sentry fingerprint
      `dr-d1-paced-restore-drill / <kind> / <source>` (`oom`, `timeout`,
      `interrupted`, `deadline`, `mismatch`, `error`) at `fatal` with
      `dr.drill.source` / `dr.drill.phase`, so resets never fold into a generic

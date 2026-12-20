@@ -48,6 +48,7 @@ const appTablesWithSeparateLifecycles = [
 	'credit_debit_cursor',
 	'd1_storage_reconcile_cursor',
 	'dead_letter_messages',
+	'dr_paced_restore_drill_keys',
 	'dr_paced_restore_drill_runs',
 	'dr_paced_restore_drill_sources',
 	'durable_object_duration_coverage_daily',

@@ -208,6 +208,16 @@ export async function streamSealedPacedD1TableLines(input: {
 	tableManifest: PacedD1TableManifest
 	onLine: (line: string) => void
 	onPart?: () => Promise<void>
+	resume?: {
+		start: number
+		tail: string
+		onPart: (
+			next: number,
+			tail: string,
+			done: boolean,
+			bytes: number,
+		) => Promise<boolean>
+	}
 	/** Only stream parts in [start, end). Each part ends at a line boundary. */
 	parts?: { start: number; end: number }
 }): Promise<void> {
@@ -264,6 +274,12 @@ export async function streamSealedPacedD1TableLines(input: {
 			}
 			input.onLine(line)
 		}
+		await input.resume?.onPart(
+			1,
+			'',
+			true,
+			dataObj.text.length + indexObj.text.length,
+		)
 		return
 	}
 
@@ -300,13 +316,13 @@ export async function streamSealedPacedD1TableLines(input: {
 		)
 	}
 
-	let residual = ''
+	let residual = input.resume?.tail ?? ''
 	const end = Math.min(
 		input.parts?.end ?? dataPointer.partCount,
 		dataPointer.partCount,
 	)
 	for (
-		let partIndex = input.parts?.start ?? 0;
+		let partIndex = input.resume?.start ?? input.parts?.start ?? 0;
 		partIndex < end;
 		partIndex += 1
 	) {
@@ -351,6 +367,22 @@ export async function streamSealedPacedD1TableLines(input: {
 			residual + new TextDecoder().decode(dataBytes),
 			input.onLine,
 		)
+		if (input.resume) {
+			const done = partIndex + 1 === end
+			if (done && residual.length > 0) {
+				input.onLine(residual)
+				residual = ''
+			}
+			if (
+				!(await input.resume.onPart(
+					partIndex + 1,
+					residual,
+					done,
+					dataBytes.byteLength + indexBytes.byteLength,
+				))
+			)
+				return
+		}
 		await input.onPart?.()
 	}
 	if (residual.length > 0) {

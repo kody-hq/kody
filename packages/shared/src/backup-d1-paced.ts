@@ -25,6 +25,7 @@ export const pacedD1BackupSkipTables: ReadonlySet<string> = new Set([
 	'_rate_limits',
 	'_cf_KV',
 	'_cf_METADATA',
+	'dr_paced_restore_drill_keys',
 	'sqlite_sequence',
 ])
 
