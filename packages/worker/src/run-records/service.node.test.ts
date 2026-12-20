@@ -427,11 +427,13 @@ test('finishRunRecord awaits the terminal Durable Object write before scheduling
 		context: { surface: 'export', name: './slow-export' },
 	}
 
+	const onPersisted = vi.fn(() => undefined)
 	let settled = false
 	const finishing = finishRunRecord({
 		env,
 		handle,
 		status: 'success',
+		onPersisted,
 		waitUntil,
 	}).then(() => {
 		settled = true
@@ -439,11 +441,71 @@ test('finishRunRecord awaits the terminal Durable Object write before scheduling
 	await Promise.resolve()
 	expect(settled).toBe(false)
 	expect(waitUntil).not.toHaveBeenCalled()
+	expect(onPersisted).not.toHaveBeenCalled()
 
 	releaseFinish()
 	await finishing
 	expect(finishRun).toHaveBeenCalledTimes(1)
 	expect(waitUntil).toHaveBeenCalledTimes(1)
+	expect(onPersisted).toHaveBeenCalledExactlyOnceWith('success', 'eager')
+	expect(onPersisted).toHaveBeenCalledBefore(waitUntil)
+})
+
+test('a confirmed write is observed before subscribers run, without changing the wait for delivery', async () => {
+	const env = createEnv()
+	const handle = beginRunRecord({
+		env,
+		userId: ownerIdFromStored('user-1'),
+		context: { surface: 'execute' },
+	})
+	const notifying = Promise.withResolvers<void>()
+	const delivery = Promise.withResolvers<void>()
+	mocks.dispatchRunErrorSubscriptionEvents.mockImplementationOnce(async () => {
+		notifying.resolve()
+		await delivery.promise
+		return []
+	})
+	const onPersisted = vi.fn(() => {
+		throw new Error('diagnostics unavailable')
+	})
+	let settled = false
+	const finishing = finishRunRecord({
+		env,
+		handle,
+		status: 'error',
+		onPersisted,
+	}).then((saved) => {
+		settled = true
+		return saved
+	})
+	try {
+		await Promise.race([notifying.promise, finishing])
+		expect(onPersisted).toHaveBeenCalledExactlyOnceWith('error', 'eager')
+		expect(onPersisted).toHaveBeenCalledBefore(
+			mocks.dispatchRunErrorSubscriptionEvents,
+		)
+		expect(settled).toBe(false)
+	} finally {
+		delivery.resolve()
+		await expect(finishing).resolves.toBe(true)
+	}
+	expect(mocks.finishRun).toHaveBeenCalledTimes(1)
+	expect(mocks.dispatchRunErrorSubscriptionEvents).toHaveBeenCalledTimes(1)
+})
+
+test('a skipped success does not publish a terminal write', async () => {
+	const env = createEnv()
+	const handle = beginRunRecord({
+		env,
+		userId: ownerIdFromStored('user-1'),
+		context: { surface: 'export' },
+	})
+	const onPersisted = vi.fn()
+	await expect(
+		finishRunRecord({ env, handle, status: 'success', onPersisted }),
+	).resolves.toBe(true)
+	expect(mocks.finishRun).not.toHaveBeenCalled()
+	expect(onPersisted).not.toHaveBeenCalled()
 })
 
 test('activation reads never throw when RunLog is missing or RPC fails', async () => {

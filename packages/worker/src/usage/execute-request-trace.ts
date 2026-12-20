@@ -70,17 +70,9 @@ export function startExecuteRequest(request: Request) {
 		},
 		recorded(
 			status: NonNullable<ExecuteProgress['executeRecorded']>,
-			wrote: boolean,
-			persistence: RunPersistence | undefined,
-		) {
-			// An on-failure run can return true without writing on success.
-			if (
-				!wrote ||
-				persistence !== 'eager' ||
-				finished ||
-				progress.executeReply
-			)
-				return
+			persistence: RunPersistence,
+		): undefined {
+			if (persistence !== 'eager' || finished || progress.executeReply) return
 			progress.executeRecorded = status
 			progress.executeRecordedMs = elapsed()
 			// Errors can exit before formatting. Success uses the next checkpoint

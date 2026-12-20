@@ -616,10 +616,9 @@ test('a memory interruption retains only valid execute checkpoints under the sam
 test('a confirmed error survives interruption before the next phase', () => {
 	const entries = capture(() => {
 		const execute = startExecuteRequest(request)!
-		execute.recorded('success', true, 'on-failure')
-		execute.recorded('error', false, 'eager')
+		execute.recorded('success', 'on-failure')
 		execute.phase('bundle')
-		execute.recorded('error', true, 'eager')
+		execute.recorded('error', 'eager')
 	})
 	resetIsolateState()
 	expect(entries).toHaveLength(4)
@@ -642,8 +641,8 @@ test('overlapping handlers keep separate sizes and a follow response freezes the
 		first.dispatch(1300, 100)
 		first.reply('follow', undefined)
 		first.phase('result')
-		first.recorded('error', true, 'eager')
-		first.recorded('success', true, 'eager')
+		first.recorded('error', 'eager')
+		first.recorded('success', 'eager')
 		first.limit(500, 150)
 		first.limited(150, false)
 		first.serialize()
@@ -754,7 +753,7 @@ test('dispatch retries preserve the first sizes and leave room for output checkp
 		execute.dispatch(150, 20)
 		for (let i = 0; i < 3; i++) execute.dispatch(170, 40)
 		execute.phase('result')
-		execute.recorded('success', true, 'eager')
+		execute.recorded('success', 'eager')
 		execute.phase('format')
 		execute.limit(100, 150)
 		execute.limited(250, true)

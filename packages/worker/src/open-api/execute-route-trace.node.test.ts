@@ -1,6 +1,9 @@
 import { channel } from 'node:diagnostics_channel'
 import { expect, test, vi } from 'vitest'
+import type * as RegistryModule from '#mcp/run-kody-registry.ts'
 import * as memories from '#mcp/tools/memory-tool-context.ts'
+import * as bundles from '#worker/package-runtime/isolated-execute-bundle.ts'
+import * as subscriptions from '#worker/run-records/package-subscriptions.ts'
 import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
 import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
 import { workloadChannelName } from '#worker/usage/workload-trace.ts'
@@ -47,6 +50,15 @@ async function call(finishRun?: () => Promise<{ wrote: boolean }>) {
 	const token = await api.mint(['org:execute'])
 	const phases: Array<string> = []
 	let last: unknown
+	let atSubscription: unknown
+	const dispatch = finishRun
+		? vi
+				.spyOn(subscriptions, 'dispatchRunErrorSubscriptionEvents')
+				.mockImplementation(async () => {
+					atSubscription = last
+					return []
+				})
+		: undefined
 	const record = (message: unknown) => {
 		last = message
 		const phase = (message as { executeProgress?: { executePhase: string } })
@@ -61,9 +73,10 @@ async function call(finishRun?: () => Promise<{ wrote: boolean }>) {
 			body: { code: 'export default () => 42', responseLimit: 4 },
 		})
 		expect(response.status).toBe(200)
-		return { body: response.body, phases, last }
+		return { body: response.body, phases, last, atSubscription }
 	} finally {
 		markers.unsubscribe(record)
+		dispatch?.mockRestore()
 	}
 }
 
@@ -139,6 +152,7 @@ test.each([false, true])(
 
 test.each([
 	{ failure: 'setup', write: 'saved' },
+	{ failure: 'bundle', write: 'saved' },
 	{ failure: 'execute', write: 'saved' },
 	{ failure: 'execute', write: 'fenced' },
 	{ failure: 'execute', write: 'unavailable' },
@@ -153,15 +167,22 @@ test.each([
 		if (write === 'unavailable')
 			silenceExpectedConsoleWarns(['run-record-finish-failed'])
 		const surface = vi.spyOn(memories, 'surfaceToolMemories')
+		const bundle = vi.spyOn(bundles, 'buildExecuteModuleBundle')
 		if (failure === 'setup') {
 			surface.mockRejectedValueOnce(
 				new Error('Durable Object reset because its code was updated.'),
 			)
+		} else if (failure === 'bundle') {
+			const registry = await vi.importActual<typeof RegistryModule>(
+				'#mcp/run-kody-registry.ts',
+			)
+			run.mockImplementationOnce(registry.runModuleWithRegistry)
+			bundle.mockRejectedValueOnce(new Error('fixture-bundle'))
 		} else {
 			run.mockRejectedValueOnce(new Error('fixture-execution'))
 		}
 		try {
-			const { body, last } = await call(finishRun)
+			const { body, last, atSubscription } = await call(finishRun)
 			expect(body).toMatchObject({
 				isError: true,
 				structuredContent: { runId: expect.any(String) },
@@ -175,6 +196,16 @@ test.each([
 				executeProgress: { executeRun: 'handle', executeReply: 'error' },
 			})
 			if (write === 'saved') {
+				expect(atSubscription).toMatchObject({
+					executeProgress: {
+						executeRecorded: 'error',
+						executeRecordedMs: expect.any(Number),
+					},
+				})
+				expect(atSubscription).not.toHaveProperty(
+					'executeProgress.executeReply',
+				)
+				if (failure === 'bundle') expect(bundle).toHaveBeenCalledTimes(1)
 				expect(last).toMatchObject({
 					executeProgress: {
 						executeRecorded: 'error',
@@ -182,11 +213,13 @@ test.each([
 					},
 				})
 			} else {
+				expect(atSubscription).toBeUndefined()
 				expect(last).not.toHaveProperty('executeProgress.executeRecorded')
 				expect(last).not.toHaveProperty('executeProgress.executeRecordedMs')
 			}
 		} finally {
 			surface.mockRestore()
+			bundle.mockRestore()
 		}
 	},
 )
