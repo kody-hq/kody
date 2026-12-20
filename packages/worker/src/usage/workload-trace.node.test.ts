@@ -1,7 +1,8 @@
+import { startExecuteRequest } from './execute-request-trace.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
 import { startFileRequest } from './file-request-trace.ts'
 import { channel } from 'node:diagnostics_channel'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { consoleInfo } from '#worker/test-support/console-spies.ts'
@@ -542,4 +543,142 @@ test('older completions cannot mark later file reads or previews complete', () =
 	})
 	expect(end.highlightMs).toBeUndefined()
 	expect(end.viewBytes).toBeUndefined()
+})
+
+test('a memory interruption retains only valid execute checkpoints under the same anonymous isolate as MCP', () => {
+	const mcp = capture(() =>
+		markMcpWorkload(request, workspace, {
+			lane: 'modern',
+			method: 'subscriptions/listen',
+		}),
+	)
+	const entries = capture(() => {
+		const execute = startExecuteRequest(request)!
+		execute.parse(1000)
+		execute.preflight(400)
+		execute.run('handle')
+		execute.phase('bundle')
+		execute.phase('hydrate')
+		execute.finish(false)
+	})
+	expect(entries[1]!.message.executeProgress).not.toHaveProperty('requestBytes')
+	expect(entries[0]!.message.isolateId).toBe(mcp[0]!.message.isolateId)
+	const last = entries.at(-1)!
+	last.message.executeProgress.extra = 'private-field'
+	const malformed = (fields: Record<string, unknown>) => ({
+		...last,
+		message: {
+			attemptId: last.message.attemptId,
+			executeProgress: {
+				...last.message.executeProgress,
+				executePhase: 'result',
+				...fields,
+			},
+		},
+	})
+	const other = malformed({})
+	other.message.attemptId = mcp[0]!.message.attemptId
+	consoleInfo.mockClear()
+	logWorkloadTails([
+		trace(
+			[
+				...entries,
+				malformed({ requestBytes: -1 }),
+				malformed({ executePhase: 'private-phase' }),
+				malformed({ paramsChars: Infinity }),
+			],
+			{ outcome: 'exceededMemory', truncated: true },
+		),
+		trace([...mcp, other]),
+	])
+	const [interrupted, listener] = consoleInfo.mock.calls.map(([row]) => row)
+	expect(interrupted).toMatchObject({
+		workload: 'api_execute',
+		workspaceId: null,
+		resourceOwnerId: null,
+		lane: null,
+		httpStatus: 200,
+		outcome: 'exceededMemory',
+		truncated: true,
+		requestBytes: 1000,
+		sourceChars: 400,
+		executePhase: 'hydrate',
+		executeRun: 'handle',
+		executeAtMs: { bundle: expect.any(Number), hydrate: expect.any(Number) },
+	})
+	expect(interrupted).not.toHaveProperty('executeDispatchMs')
+	expect(interrupted).not.toHaveProperty('executeResponseMs')
+	expect(listener).not.toHaveProperty('executePhase')
+	expect(JSON.stringify(consoleInfo.mock.calls)).not.toContain('private-')
+})
+
+test('overlapping handlers keep separate sizes and a follow response freezes the last phase', () => {
+	const entries = capture(() => {
+		const first = startExecuteRequest(request)!
+		const second = startExecuteRequest(request)!
+		first.parse(10)
+		second.parse(20)
+		first.dispatch(1300, 100)
+		first.reply('follow', undefined)
+		first.phase('result')
+		first.serialize()
+		first.finish(true)
+		first.finish(false)
+		first.dispatch(2400, 30)
+		second.run('existing')
+		second.reply('replay', 0)
+		second.finish(true)
+		startExecuteRequest(request)!.finish(false)
+	})
+	consoleInfo.mockClear()
+	logWorkloadTails([trace(entries)])
+	const [first, second, next] = consoleInfo.mock.calls.map(([row]) => row)
+	expect(first).toMatchObject({
+		executeActiveStart: 1,
+		executeActiveMax: 2,
+		executePhase: 'dispatch',
+		executeReply: 'follow',
+		requestBytes: 10,
+		moduleChars: 1300,
+		paramsChars: 100,
+		executeResponseMs: expect.any(Number),
+		executeSerializeMs: expect.any(Number),
+	})
+	expect(second).toMatchObject({
+		executeActiveStart: 2,
+		executeRun: 'existing',
+		executeReply: 'replay',
+		requestBytes: 20,
+	})
+	expect(second).not.toHaveProperty('moduleChars')
+	expect(next).toMatchObject({ executeActiveStart: 1 })
+})
+
+test('execute updates are bounded and a failing sink does not strand a handler', () => {
+	const entries = capture(() => {
+		const publish = vi.spyOn(channelForWorkload, 'publish')
+		try {
+			const execute = startExecuteRequest(request)!
+			publish.mockImplementationOnce(() => {
+				throw new Error('closed')
+			})
+			execute.phase('body')
+			for (let i = 0; i < 1000; i++) execute.dispatch(3_000_000_000, NaN)
+			execute.reply('result', 'private-value')
+			execute.finish(true)
+			execute.phase('format')
+			expect(publish).toHaveBeenCalledTimes(26)
+		} finally {
+			publish.mockRestore()
+		}
+	})
+	expect(entries).toHaveLength(25)
+	expect(entries.at(-1)!.message.executeProgress).toMatchObject({
+		executeReply: 'result',
+		executeResponseMs: expect.any(Number),
+		moduleChars: 2_147_483_647,
+	})
+	expect(JSON.stringify(entries)).not.toContain('private-')
+	const next = capture(() => startExecuteRequest(request)!.finish(true))
+	expect(next.at(-1)!.message.executeProgress.executeActiveStart).toBe(1)
 })

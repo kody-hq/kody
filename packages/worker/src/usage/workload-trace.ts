@@ -1,5 +1,5 @@
 import { channel } from 'node:diagnostics_channel'
-import type { FileProgress } from './workload-tail.ts'
+import type { ExecuteProgress, FileProgress } from './workload-tail.ts'
 import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpProtocolClassification } from '#mcp/protocol-metrics.ts'
@@ -44,7 +44,10 @@ function start(
 				lane: McpProtocolClassification['lane']
 		  }
 		| { resourceOwnerId: OwnerId; workload: RepoWorkload }
-		| { resourceOwnerId: null; workload: 'file_browse' | 'file_raw' },
+		| {
+				resourceOwnerId: null
+				workload: 'file_browse' | 'file_raw' | 'api_execute'
+		  },
 ) {
 	try {
 		const colo = request.cf?.colo
@@ -72,6 +75,21 @@ function start(
 	} catch {
 		// Best effort, including when diagnostics are unavailable.
 		return null
+	}
+}
+
+export function startExecuteWorkload(request: Request) {
+	const attemptId = start(request, {
+		resourceOwnerId: null,
+		workload: 'api_execute',
+	})
+	if (!attemptId) return
+	return (executeProgress: ExecuteProgress) => {
+		try {
+			markers.publish({ attemptId, executeProgress })
+		} catch {
+			// A missing diagnostic must not fail or retry the operation.
+		}
 	}
 }
 

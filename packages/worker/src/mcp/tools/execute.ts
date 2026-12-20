@@ -1,3 +1,4 @@
+import type { ExecuteRequestTrace } from '#worker/usage/execute-request-trace.ts'
 import {
 	type PreparedExecuteTaskModule,
 	runModuleWithRegistry,
@@ -457,6 +458,7 @@ export type ExecuteToolCallArgs = {
 export async function runExecuteToolCall(
 	input: Parameters<typeof runExecuteToolCallUnobserved>[0],
 ) {
+	input.executeTrace?.preflight(input.args.code?.length ?? 0)
 	const result = await observeSessionToolCall({
 		env: input.env,
 		callerContext: input.callerContext,
@@ -516,6 +518,7 @@ function fleetEvidenceSource(input: {
 }
 
 async function runExecuteToolCallUnobserved(input: {
+	executeTrace?: ExecuteRequestTrace
 	env: Env
 	callerContext: ReturnType<McpRegistrationAgent['getCallerContext']>
 	loopbackExports: Cloudflare.Exports
@@ -832,6 +835,7 @@ async function runExecuteToolCallUnobserved(input: {
 				surface: 'execute',
 			})
 			if (existing) {
+				input.executeTrace?.run('existing')
 				const timing = finishToolTiming(timingStart)
 				return buildKeyedExecuteLookupResponse({
 					run: existing,
@@ -870,6 +874,7 @@ async function runExecuteToolCallUnobserved(input: {
 		// Registry assembly starts before quota to overlap the quota check.
 		// It is awaited only after quota and a fresh idempotency claim, so a
 		// denied call does not run bundled package code.
+		input.executeTrace?.phase('admission')
 		const registryPromise = getCapabilityRegistryForContext({
 			env,
 			callerContext,
@@ -950,6 +955,7 @@ async function runExecuteToolCallUnobserved(input: {
 			// cannot record one.
 			await admissionPromise
 		}
+		input.executeTrace?.phase('run_record')
 		const executeStartedByLabel = input.startedByLabel?.trim() || null
 		if (taskDispatch) {
 			// The workflow owns the run claimed by tools/call.
@@ -973,6 +979,7 @@ async function runExecuteToolCallUnobserved(input: {
 				)
 			}
 			if (!claim.claimed) {
+				input.executeTrace?.run('existing')
 				const timing = finishToolTiming(timingStart)
 				return buildKeyedExecuteLookupResponse({
 					run: claim.run,
@@ -1002,6 +1009,7 @@ async function runExecuteToolCallUnobserved(input: {
 			})
 		}
 		if (claimedRunHandle) {
+			input.executeTrace?.run(runRowOwned ? 'claimed' : 'handle')
 			// Over the Open API, if this isolate dies while the run goes on
 			// (a run on an execution context keeps going), the edge's 503 can
 			// still name the run. A generated key is not named: its running
@@ -1131,6 +1139,7 @@ async function runExecuteToolCallUnobserved(input: {
 			callerContext.request?.actor &&
 			claimedRunHandle
 		if (mayDispatchToContext) startEvidence.started = null
+		input.executeTrace?.phase('route')
 		const routed = taskDispatch
 			? null
 			: await routeExecuteForCaller({
@@ -1206,6 +1215,7 @@ async function runExecuteToolCallUnobserved(input: {
 			})
 		}
 		if (routed?.kind === 'ran') {
+			input.executeTrace?.phase('format')
 			transportDetached = true
 			const timing = finishToolTiming(timingStart)
 			const ranOnContext = ranOnParts(routed.metadata)
@@ -1235,6 +1245,7 @@ async function runExecuteToolCallUnobserved(input: {
 			}
 		}
 		if (deferAdmission) {
+			input.executeTrace?.phase('admission')
 			admissionPromise = startAdmission()
 			await admissionPromise
 		}
@@ -1334,10 +1345,12 @@ async function runExecuteToolCallUnobserved(input: {
 				throw new Error('The execute module could not be prepared.')
 		}
 		const admittedWork = (async () => {
+			input.executeTrace?.phase('registry')
 			const [registry] = await Promise.all([registryPromise, admissionPromise])
 			registeredCapabilityCount = Object.keys(
 				registry.capabilityHandlers,
 			).length
+			input.executeTrace?.phase('memories')
 			surfacedMemories = await surfaceToolMemories({
 				env,
 				callerContext,
@@ -1370,6 +1383,7 @@ async function runExecuteToolCallUnobserved(input: {
 									executorExports: input.loopbackExports,
 									capabilityRegistry: registry,
 									rawFetchHostSink: rawFetchHosts.sink,
+									executeTrace: input.executeTrace,
 									conversationId: resolvedConversationId,
 									runRecordHandle: claimedRunHandle,
 									claimWorkerDay,
@@ -1593,6 +1607,7 @@ async function runExecuteToolCallUnobserved(input: {
 				detachedWorkLimitMs: input.detachedWorkLimitMs,
 			})
 		}
+		input.executeTrace?.phase('format')
 		return await finalizeHostedResult(spanned)
 
 		async function finalizeHostedResult(

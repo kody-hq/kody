@@ -693,9 +693,9 @@ ORDER BY executes DESC
 
 Use Workers Logs to compare memory outcomes on the same origin isolate. These
 traces stay outside Analytics Engine, credit calculations and admission. They
-cover authenticated MCP requests, canonical file GETs that enter document
-dispatch and plain repository reads after ref resolution. Other traffic can
-still share an isolate.
+cover authenticated MCP requests, matched HTTP execute operations, canonical
+file GETs that enter document dispatch and plain repository reads after ref
+resolution. Other traffic can still share an isolate.
 
 1. Match `kody_workload_start` on origin to `kody_workload_end` on the platform
    tail by `attemptId`. Allow time for open streams to end. Count unmatched
@@ -750,6 +750,37 @@ still share an isolate.
    time for the full invocation. A request publishes up to twelve progress
    updates plus the response checkpoint. A missing final checkpoint can leave
    partial counts.
+9. `api_execute` starts when the origin matches `POST /v1/execute`, before
+   authentication and body parsing. It carries no actor or workspace labels.
+   Service-binding calls can lack `colo`. Join to MCP by origin version and
+   isolate id even when only MCP has a location. Use independent origin and edge
+   totals to check coverage. An edge rejection or an interruption before routing
+   can leave no start. Overlap alone cannot identify the allocator.
+10. `executePhase` is the last work checkpoint. `executeAtMs` records the first
+    observed offset of each phase, `executePhaseMs` the latest phase offset.
+    Times are milliseconds since route match. Some work overlaps. Registry
+    assembly begins during admission and `registry` marks the wait for it.
+    `executeActiveStart` and `executeActiveMax` estimate local execute handlers
+    including this one at entry and at the busiest observed checkpoint. Slots
+    end at handler exit, exclude detached work, cap at 256 and age out after
+    three minutes on a new start. Cancellations can leave stale slots.
+11. `executeRun` and `executeRunMs` distinguish a new local handle (`handle`), a
+    successful keyed claim (`claimed`) and reuse (`existing`). A local handle
+    can precede persistence. `executeDispatchMs` marks the first call into the
+    hosted sandbox, before code is known to have run. Routed execution contexts
+    and replays can skip that step. `executeReply` records the tool result
+    category, including a follow response while work continues.
+    `executeSerializeMs` marks normal JSON preparation and `executeResponseMs`
+    includes HTTP error responses. Consult the run log for terminal state. A
+    missing checkpoint never makes replaying a mutation safe.
+12. `requestBytes` measures a fully read body before decoding. `sourceChars`
+    measures the submitted code. Dispatch reuses `moduleChars` and `paramsChars`
+    from Dynamic Worker accounting (text modules including the harness, and
+    canonical parameters, in UTF-16 code units). `executeResultBytes` uses the
+    result limiter's byte count before truncation when available on a fresh
+    success. These sizes exclude HTTP framing and do not measure heap use or
+    delivery. A maximum of 24 progress updates and one exit checkpoint are
+    published per handler.
 
 Use stable workload and outcome categories for aggregate charts. Keep request
 and isolate labels in short-lived operational logs. Never attach names, paths,

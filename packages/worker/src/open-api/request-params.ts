@@ -93,11 +93,13 @@ export function readQueryParams(
 export async function readJsonBody(
 	request: Request,
 	maxBytes = maxApiRequestBodyBytes,
+	onRead?: (bytes: number) => void,
 ) {
 	const read = await readRequestBodyUpTo(request, maxBytes)
 	if (!read.ok) {
 		return { kind: 'too_large' as const, byteLength: read.byteLength }
 	}
+	onRead?.(read.bytes.byteLength)
 	const text = new TextDecoder().decode(read.bytes)
 	if (!text.trim()) return { kind: 'ok' as const, body: {} }
 	const contentType = request.headers.get('Content-Type') ?? ''

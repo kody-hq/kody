@@ -302,7 +302,7 @@ type DynamicWorkerExecutorInput = {
 	 * meters). Use to stamp run metadata before evaluate finishes.
 	 */
 	onWorkerId?: (workerId: string) => void
-	onEvaluateDispatched?: () => void
+	onEvaluateDispatched?: (moduleChars: number, paramsChars: number) => void
 	/**
 	 * Capped unique-worker-day claim. Awaited before the worker loads, so a
 	 * throw (plan limit) stops the run without a load. Must record the
@@ -779,7 +779,7 @@ export function createExecuteExecutor(input: {
 	 * meters). Use to stamp run metadata before evaluate finishes.
 	 */
 	onWorkerId?: (workerId: string) => void
-	onEvaluateDispatched?: () => void
+	onEvaluateDispatched?: (moduleChars: number, paramsChars: number) => void
 	/** Capped unique-worker-day claim awaited before load (hosted execute). */
 	claimWorkerDay?: ClaimWorkerDay
 	/**
@@ -1019,7 +1019,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 								})
 								const evaluate = () => {
 									const runFetcher = input.createRunFetcher?.() ?? null
-									input.onEvaluateDispatched?.()
+									input.onEvaluateDispatched?.(codeChars, paramsChars)
 									return entrypoint.evaluate(
 										dispatchers,
 										evaluateInvocation,
