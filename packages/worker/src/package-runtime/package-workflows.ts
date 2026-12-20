@@ -2452,6 +2452,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 								callerContext: invocation.callerContext,
 								loopbackExports: this.ctx.exports,
 								args: invocation.args,
+								fleetEvidenceSource: invocation.fleetEvidenceSource,
 								taskDispatch: {
 									prepared,
 									runRecord: invocation.runRecord,

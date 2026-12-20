@@ -475,20 +475,33 @@ export async function runExecuteToolCall(
 		| undefined
 	const source = fleetEvidenceSource(input)
 	if (source && result.isError && !content?.['replayed']) {
-		const kind = readExecuteFailure(content)?.kind
-		if (kind) {
-			await scheduleFleetExecuteLastPlatformFailure({
-				kind,
-				synthetic: source === 'synthetic',
-				waitUntil: input.waitUntil,
-				kv: input.env.BUNDLE_ARTIFACTS_KV,
-			})
-		}
+		await trackExecutePlatformFailure(
+			input,
+			source,
+			readExecuteFailure(content),
+		)
 	}
 	return result
 }
 
-type FleetEvidenceSource = 'live' | 'synthetic' | 'unverified-canary'
+export type FleetEvidenceSource = 'live' | 'synthetic' | 'unverified-canary'
+
+async function trackExecutePlatformFailure(
+	input: Pick<
+		Parameters<typeof runExecuteToolCallUnobserved>[0],
+		'env' | 'waitUntil'
+	>,
+	source: FleetEvidenceSource | undefined,
+	failure: ReturnType<typeof classifyExecuteFailure>,
+) {
+	if (!source || !failure?.kind) return
+	await scheduleFleetExecuteLastPlatformFailure({
+		kind: failure.kind,
+		synthetic: source === 'synthetic',
+		waitUntil: input.waitUntil,
+		kv: input.env.BUNDLE_ARTIFACTS_KV,
+	})
+}
 
 function fleetEvidenceSource(input: {
 	mcpAgent?: McpRegistrationAgent
@@ -745,6 +758,11 @@ async function runExecuteToolCallUnobserved(input: {
 				await abandonRunRecord({ env, handle: claimedHandle })
 			}
 			if (claimedHandle && taskDispatch) {
+				await trackExecutePlatformFailure(
+					input,
+					evidenceSource,
+					executionFailure,
+				)
 				recordExecuteFailure(claimedHandle, executionFailure)
 				await finishRunRecord({
 					env,
@@ -1018,18 +1036,12 @@ async function runExecuteToolCallUnobserved(input: {
 				cause,
 				startEvidence.preparingArtifact,
 			)
-		const trackDetachedPlatformFailure = async (cause: unknown) => {
-			if (!evidenceSource) return
-			const kind = detachedExecutionFailure(cause)?.kind
-			if (kind) {
-				await scheduleFleetExecuteLastPlatformFailure({
-					kind,
-					synthetic: evidenceSource === 'synthetic',
-					waitUntil,
-					kv: env.BUNDLE_ARTIFACTS_KV,
-				})
-			}
-		}
+		const trackDetachedPlatformFailure = (cause: unknown) =>
+			trackExecutePlatformFailure(
+				input,
+				evidenceSource,
+				detachedExecutionFailure(cause),
+			)
 		const recordDetachedExecuteFailure = async (cause: unknown) => {
 			await trackDetachedPlatformFailure(cause)
 			if (!claimedRunHandle) return
@@ -1296,6 +1308,7 @@ async function runExecuteToolCallUnobserved(input: {
 				await startExecuteTask({
 					invocation: {
 						callerContext,
+						fleetEvidenceSource: evidenceSource,
 						args: { ...input.args, conversationId: resolvedConversationId },
 						runRecord: claimedRunHandle,
 					},
