@@ -28,6 +28,9 @@ vi.mock(
 )
 
 const now = '2026-12-20T05:00:00.000Z'
+const endedRequestError = new Error(
+	'This promise was created by a request that has since ended, so it can never settle.',
+)
 
 function createMigratedDb() {
 	const sqlite = new DatabaseSync(':memory:')
@@ -256,9 +259,24 @@ test('readTransferArtifactPublication coalesces concurrent bursts and observes c
 	expect(queries).toHaveLength(2)
 })
 
-test('prefetchPackageAppBuild coalesces concurrent cold build reads for the same worker cache key', async () => {
+test('cold app prefetches coalesce D1 reads but recover when the first request ends', async () => {
 	const { db } = createMigratedDb()
 	const { db: countedDb, queries } = wrapCountingDb(db)
+	const endedRead = Promise.withResolvers<never>()
+	const prepare = countedDb.prepare
+	let profileReads = 0
+	countedDb.prepare = (sql) => {
+		const statement = prepare(sql)
+		if (
+			sql.includes('SELECT profile_grants_commit, profile_grants_json') &&
+			++profileReads === 1
+		) {
+			const bind = statement.bind.bind(statement)
+			statement.bind = (...params) =>
+				Object.assign(bind(...params), { first: () => endedRead.promise })
+		}
+		return statement
+	}
 	const env = {
 		APP_DB: countedDb,
 		LOADER: {},
@@ -315,17 +333,83 @@ test('prefetchPackageAppBuild coalesces concurrent cold build reads for the same
 	const others = Array.from({ length: 9 }, () => prefetchPackageAppBuild(input))
 	expect(first).toBeDefined()
 	for (const other of others) {
-		expect(other).toBe(first)
+		expect(other).toBeDefined()
+		expect(other).not.toBe(first)
 	}
+	expect(profileReads).toBe(1)
+	endedRead.reject(endedRequestError)
+	await expect(first?.reads.readOnlyStorageIds).rejects.toThrow(
+		endedRequestError,
+	)
+	await expect(
+		Promise.all(others.map((other) => other?.reads.readOnlyStorageIds)),
+	).resolves.toEqual(Array.from({ length: 9 }, () => []))
+	expect(profileReads).toBe(2)
 	await Promise.all([
 		first?.reads.capabilityAllowance,
-		first?.reads.readOnlyStorageIds,
+		...others.map((other) => other?.reads.capabilityAllowance),
 	])
 	expect(
 		queries.filter((sql) =>
 			sql.includes('FROM package_app_capability_allowances'),
 		),
 	).toHaveLength(1)
+})
+
+test('front admission retries when a coalesced request ends', async () => {
+	const endedRead = Promise.withResolvers<never>()
+	const first = vi
+		.fn()
+		.mockReturnValueOnce(endedRead.promise)
+		.mockResolvedValueOnce(null)
+	const db = {
+		prepare: () => ({ bind: () => ({ first }) }),
+	} as unknown as D1Database
+	const input = {
+		db,
+		handle: 'demo-org',
+		slug: 'demo-app',
+		preferAdmissionRecord: true,
+	}
+
+	const original = readPackageAppAdmission(input)
+	const waiting = readPackageAppAdmission(input)
+	expect(first).toHaveBeenCalledTimes(1)
+	endedRead.reject(endedRequestError)
+	await expect(original).rejects.toThrow(endedRequestError)
+	await expect(waiting).resolves.toBeNull()
+	expect(first).toHaveBeenCalledTimes(2)
+})
+
+test('front admission propagates a shared D1 failure without starting more queries', async () => {
+	const pending = Promise.withResolvers<never>()
+	const error = new Error('D1_ERROR: no such table: handles')
+	const first = vi
+		.fn()
+		.mockReturnValueOnce(pending.promise)
+		.mockRejectedValue(error)
+	const db = {
+		prepare: () => ({ bind: () => ({ first }) }),
+	} as unknown as D1Database
+	const input = {
+		db,
+		handle: 'demo-org',
+		slug: 'demo-app',
+		preferAdmissionRecord: true,
+	}
+
+	const reads = Promise.allSettled(
+		Array.from({ length: 10 }, () => readPackageAppAdmission(input)),
+	)
+	pending.reject(error)
+	expect(await reads).toEqual(
+		Array.from({ length: 10 }, () => ({ status: 'rejected', reason: error })),
+	)
+	expect(first).toHaveBeenCalledTimes(1)
+
+	first.mockResolvedValueOnce(null)
+	await expect(readPackageAppAdmission(input)).resolves.toBeNull()
+	expect(first).toHaveBeenCalledTimes(2)
 })
 
 test('storageGet with a lazy anonymous visit ticket skips package_app_visits D1 primary verification', async () => {

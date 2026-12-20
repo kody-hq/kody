@@ -1,3 +1,4 @@
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 type PublishedPackageCacheSource = {
 	id: string
@@ -36,7 +37,7 @@ export function createPublishedPackageCacheKey(input: {
  * hangs the waiter ("error code: 1101") or, with the runtime's
  * `handle_cross_request_promise_resolution` behavior, rejects it with "This
  * promise was created by a request that has since ended". The timer covers
- * the hang; a rejection makes the waiter rebuild in its own request.
+ * the hang; an ended-request rejection also makes the waiter rebuild.
  */
 export const promiseLruCacheInFlightWaitMs = 5_000
 
@@ -173,6 +174,8 @@ export class PromiseLruCache<T> {
 		limit?: number
 		/** `Infinity` never takes over a slow owner, only a rejected one. */
 		inFlightWaitMs?: number
+		/** Limit rejection-triggered takeovers to workerd's ended-request error. */
+		retryInFlightRejection?: 'any' | 'ended-request'
 		/**
 		 * Bound retained bytes, not just entries. Settled values are sized with
 		 * `sizeOf` (default {@link estimateRetainedBytes}); a value bigger than
@@ -189,6 +192,7 @@ export class PromiseLruCache<T> {
 		this.ttlMs = input?.ttlMs ?? publishedPackageCacheTtlMs
 		this.limit = input?.limit ?? publishedPackageCacheLimit
 		this.inFlightWaitMs = input?.inFlightWaitMs ?? promiseLruCacheInFlightWaitMs
+		this.retryInFlightRejection = input?.retryInFlightRejection ?? 'any'
 		this.byteBudget = input?.byteBudget ?? null
 		this.sizeOf = input?.sizeOf ?? estimateRetainedBytes
 		this.retainSettled = input?.retainSettled ?? true
@@ -198,6 +202,7 @@ export class PromiseLruCache<T> {
 	private readonly ttlMs: number
 	private readonly limit: number
 	private readonly inFlightWaitMs: number
+	private readonly retryInFlightRejection: 'any' | 'ended-request'
 	private readonly byteBudget: RetainedByteBudget | null
 	private readonly sizeOf: (value: T) => number
 	private readonly retainSettled: boolean
@@ -368,19 +373,16 @@ export class PromiseLruCache<T> {
 
 	/**
 	 * Await an entry another request may own. If it has not settled within
-	 * `inFlightWaitMs`, or it rejects, treat it as orphaned: replace it (when
-	 * it is still the cached entry) and run `create()` in this request. The
-	 * owner may have ended, and its failure is not this request's. A waiter
-	 * shares at most one other rebuild; if that one also fails or stalls, it
-	 * runs its own `create()`, so the only rejection a caller sees is one
-	 * from a `create()` it ran.
+	 * `inFlightWaitMs`, or it rejects with a retryable error, replace it (when
+	 * it is still the cached entry) and run `create()` in this request. A waiter
+	 * shares at most one other rebuild before running its own `create()`.
 	 */
 	private waitForInFlight(
 		entry: PromiseLruCacheEntry<T>,
 		input: { cacheKey: string; create: () => Promise<T> },
 		options: { retried: boolean },
 	) {
-		return new Promise<T>((resolve) => {
+		return new Promise<T>((resolve, reject) => {
 			let done = false
 			const takeOver = () => {
 				if (this.cache.get(input.cacheKey) === entry) {
@@ -414,6 +416,15 @@ export class PromiseLruCache<T> {
 					if (done) return
 					done = true
 					clearTimeout(timer)
+					if (
+						this.retryInFlightRejection === 'ended-request' &&
+						!getErrorMessage(error).startsWith(
+							'This promise was created by a request that has since ended',
+						)
+					) {
+						reject(error)
+						return
+					}
 					reportHandledError('wait-for-published-package-in-flight', error)
 					takeOver()
 				},

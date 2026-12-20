@@ -98,7 +98,10 @@ import {
 	persistPublishedBundleArtifact,
 	prefetchPublishedPackageAppTemplateIndex,
 } from './published-bundle-artifacts.ts'
-import { createPublishedPackagePromiseCache } from '#worker/package-registry/published-package-cache.ts'
+import {
+	createPromiseLruCacheByBinding,
+	createPublishedPackagePromiseCache,
+} from '#worker/package-registry/published-package-cache.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import type { FetchGatewayProps } from '#worker/fetch-gateway-props.ts'
 import type { PackagePreviewRuntimeIdentity } from '#worker/package-previews/runtime-identity.ts'
@@ -880,25 +883,55 @@ async function loadPackageAppReadOnlyStorageIds(input: {
 	}
 }
 
+const inFlightPackageAppBuildReads = isolateState(() =>
+	createPromiseLruCacheByBinding<Array<string>>({
+		retainSettled: false,
+		retryInFlightRejection: 'ended-request',
+	}),
+)
+
 function startPackageAppBuildReads(input: {
 	env: Env
 	userId: OwnerId
 	savedPackage: { id: string; publishedCommit: string | null }
 }) {
 	const { env, savedPackage } = input
-	const capabilityAllowance =
-		typeof env.APP_DB?.prepare === 'function'
-			? loadPackageAppCapabilityAllowance(env.APP_DB, {
-					packageId: savedPackage.id,
-					publishedCommit: savedPackage.publishedCommit,
-				})
-			: Promise.resolve([] as Array<string>)
-	const readOnlyStorageIds = loadPackageAppReadOnlyStorageIds({
-		env,
-		orgId: input.userId,
-		packageId: savedPackage.id,
-		publishedCommit: savedPackage.publishedCommit,
-	})
+	const db = env.APP_DB
+	const cache =
+		typeof db?.prepare === 'function'
+			? inFlightPackageAppBuildReads.current.for(db)
+			: undefined
+	const capabilityAllowance = cache
+		? cache.getOrCreate({
+				cacheKey: JSON.stringify([
+					'allowance',
+					savedPackage.id,
+					savedPackage.publishedCommit,
+				]),
+				create: () =>
+					loadPackageAppCapabilityAllowance(db, {
+						packageId: savedPackage.id,
+						publishedCommit: savedPackage.publishedCommit,
+					}),
+			})
+		: Promise.resolve([] as Array<string>)
+	const readOnlyStorageIds = cache
+		? cache.getOrCreate({
+				cacheKey: JSON.stringify([
+					'storage',
+					input.userId,
+					savedPackage.id,
+					savedPackage.publishedCommit,
+				]),
+				create: () =>
+					loadPackageAppReadOnlyStorageIds({
+						env,
+						orgId: input.userId,
+						packageId: savedPackage.id,
+						publishedCommit: savedPackage.publishedCommit,
+					}),
+			})
+		: Promise.resolve([] as Array<string>)
 	capabilityAllowance.catch(() => {}) // Observed by the build if admitted.
 	readOnlyStorageIds.catch(() => {}) // Observed by the build if admitted.
 	return { capabilityAllowance, readOnlyStorageIds }
@@ -940,11 +973,7 @@ function loadPackageAppRootLocation(input: {
 	)
 }
 
-const inFlightPackageAppBuildPrefetches = isolateState(
-	() => new Map<string, PackageAppBuildRead>(),
-)
-
-/** Start request-independent package-app build reads before manifest work. */
+/** Start package-app build reads before manifest work completes. */
 export function prefetchPackageAppBuild(input: {
 	env: Env
 	baseUrl: string
@@ -980,26 +1009,7 @@ export function prefetchPackageAppBuild(input: {
 		baseUrl: input.baseUrl,
 	})
 	if (!cacheKey || packageAppWorkerOptionsCache.get(cacheKey)) return
-	const inFlight = inFlightPackageAppBuildPrefetches.current.get(cacheKey)
-	if (inFlight) return inFlight
-	const buildRead = startPrefetchPackageAppBuild(input, cacheKey)
-	inFlightPackageAppBuildPrefetches.current.set(cacheKey, buildRead)
-	const settle = Promise.allSettled([
-		buildRead.reads.capabilityAllowance,
-		buildRead.reads.readOnlyStorageIds,
-		...(buildRead.rootLocation ? [buildRead.rootLocation.pending] : []),
-	])
-	settle
-		.finally(() => {
-			if (
-				inFlightPackageAppBuildPrefetches.current.get(cacheKey) === buildRead
-			) {
-				inFlightPackageAppBuildPrefetches.current.delete(cacheKey)
-			}
-		})
-		// Cleanup only; callers observe the individual read promises.
-		.catch(() => {})
-	return buildRead
+	return startPrefetchPackageAppBuild(input, cacheKey)
 }
 
 function startPrefetchPackageAppBuild(

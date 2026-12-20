@@ -1,8 +1,12 @@
 // soft-delete-read-filter: opt-out (account exports inventory retained sources)
 import { isolateState } from '@kody-internal/shared/isolate-state.ts'
+import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 
-const inFlightTransferArtifactPublications = isolateState(
-	() => new WeakMap<D1Database, Map<string, Promise<string | undefined>>>(),
+const inFlightTransferArtifactPublications = isolateState(() =>
+	createPromiseLruCacheByBinding<string | undefined>({
+		retainSettled: false,
+		retryInFlightRejection: 'ended-request',
+	}),
 )
 
 function publicationCacheKey(input: {
@@ -17,30 +21,21 @@ export async function readTransferArtifactPublication(
 	input: { sourceId: string; publishedCommit: string },
 ) {
 	if (!db) return undefined
-	let byKey = inFlightTransferArtifactPublications.current.get(db)
-	if (!byKey) {
-		byKey = new Map()
-		inFlightTransferArtifactPublications.current.set(db, byKey)
-	}
-	const key = publicationCacheKey(input)
-	const existing = byKey.get(key)
-	if (existing) return existing
-	const pending = db
-		.prepare(
-			`SELECT transfer_id FROM committed_org_transfer_artifact_publications
+	return await inFlightTransferArtifactPublications.current
+		.for(db)
+		.getOrCreate({
+			cacheKey: publicationCacheKey(input),
+			create: async () => {
+				const row = await db
+					.prepare(
+						`SELECT transfer_id FROM committed_org_transfer_artifact_publications
 			 WHERE source_id = ? AND published_commit = ?`,
-		)
-		.bind(input.sourceId, input.publishedCommit)
-		.first<{ transfer_id: string }>()
-		.then((row) => row?.transfer_id)
-	byKey.set(key, pending)
-	try {
-		return await pending
-	} finally {
-		if (byKey.get(key) === pending) {
-			byKey.delete(key)
-		}
-	}
+					)
+					.bind(input.sourceId, input.publishedCommit)
+					.first<{ transfer_id: string }>()
+				return row?.transfer_id
+			},
+		})
 }
 
 export async function listRetainedTransferArtifactPublications(

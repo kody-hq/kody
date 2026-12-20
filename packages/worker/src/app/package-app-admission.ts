@@ -15,6 +15,7 @@ import {
 } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import type { PackageAppSlugLookup } from '#worker/package-invocations/invoke-contract-cache.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
+import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import {
 	mapSavedPackageRow,
 	packageAppSlugRedirectTargetSql,
@@ -58,8 +59,11 @@ const sourceJsonFields = Object.keys(entitySourceRowSchema.shape)
 const packageOwnerRedirectTargetSql = `SELECT package_id FROM package_owner_redirects
 	WHERE old_owner_id = owner.id AND old_slug = ?2`
 
-const inFlightAdmissionReads = isolateState(
-	() => new Map<string, Promise<PackageAppAdmission | null>>(),
+const inFlightAdmissionReads = isolateState(() =>
+	createPromiseLruCacheByBinding<PackageAppAdmission | null>({
+		retainSettled: false,
+		retryInFlightRejection: 'ended-request',
+	}),
 )
 
 export async function readPackageAppAdmission(input: {
@@ -81,17 +85,10 @@ export async function readPackageAppAdmission(input: {
 		Boolean(input.preferAdmissionRecord),
 		Boolean(input.snapshotKv),
 	])
-	const inFlight = inFlightAdmissionReads.current.get(coalescingKey)
-	if (inFlight) return inFlight
-	const pending = readPackageAppAdmissionUncoalesced(input, handle, slug)
-	inFlightAdmissionReads.current.set(coalescingKey, pending)
-	try {
-		return await pending
-	} finally {
-		if (inFlightAdmissionReads.current.get(coalescingKey) === pending) {
-			inFlightAdmissionReads.current.delete(coalescingKey)
-		}
-	}
+	return await inFlightAdmissionReads.current.for(input.db).getOrCreate({
+		cacheKey: coalescingKey,
+		create: () => readPackageAppAdmissionUncoalesced(input, handle, slug),
+	})
 }
 
 async function readPackageAppAdmissionUncoalesced(
