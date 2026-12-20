@@ -294,8 +294,6 @@ test('prefetchPackageAppBuild coalesces concurrent cold build reads for the same
 		published_commit: 'commit-build-1',
 		publish_attempt_seq: 1,
 		published_attempt: 1,
-		pending_assets_digest: null,
-		assets_manifest_digest: null,
 		serving_commit: 'commit-build-1',
 		held_commit: null,
 		indexed_commit: 'commit-build-1',
