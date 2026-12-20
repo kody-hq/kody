@@ -114,7 +114,7 @@ test('fleet audit pages without hiding executable uses, bad parses, or missing b
 					{
 						commitSha: 'a'.repeat(40),
 						source: { executable: 3, inert: 2 },
-						artifacts: { executable: 3, inert: 6 },
+						artifacts: { executable: 4, inert: 6 },
 					},
 				],
 			},
