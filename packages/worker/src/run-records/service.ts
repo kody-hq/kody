@@ -2203,6 +2203,27 @@ export async function getJobRunObservability(input: {
 	}
 }
 
+export async function deleteJobRunObservability(input: {
+	env: Env
+	userId: OwnerId
+	jobId: string
+}): Promise<{ deleted: boolean }> {
+	if (!runLogBinding(input.env)) {
+		throw new Error('RUN_LOG Durable Object binding is not configured.')
+	}
+	return await withDeadline(
+		{
+			label: 'run_log.delete_job_run_observability',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).deleteJobRunObservability({ jobId: input.jobId }),
+	)
+}
+
 /**
  * Content-free per-user RunLog snapshot for post-D1 admin insights readers.
  * Propagates binding/RPC errors. Never returns user-authored content.

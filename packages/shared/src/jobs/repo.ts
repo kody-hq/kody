@@ -977,6 +977,30 @@ export async function recordDeferredJobTerminalStatusRow(input: {
 }
 
 /**
+ * Clear D1 `last_run_at` / `last_run_status` for one live job row (used by
+ * `adminJobRunObservabilityReset` alongside deleting the RunLog
+ * `job_run_observability` row). Does not touch enabled, schedule, params,
+ * claims, retries, or next_run_at.
+ */
+export async function clearJobRowLastRunStatus(input: {
+	db: D1Database
+	userId: string
+	jobId: string
+	updatedAt: string
+}) {
+	const result = await input.db
+		.prepare(
+			`UPDATE jobs SET
+				last_run_at = NULL, last_run_status = NULL, updated_at = MAX(updated_at, ?)
+			WHERE id = ? AND user_id = ? AND deleted_at IS NULL
+				AND (last_run_at IS NOT NULL OR last_run_status IS NOT NULL)`,
+		)
+		.bind(input.updatedAt, input.jobId, input.userId)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+/**
  * Admin attribution repair: replace only `published_commit` (and
  * `updated_at`) when the row still records `expectedPublishedCommit` for
  * `sourceId`. Does not touch enabled, schedule, params, caller context,

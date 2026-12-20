@@ -4593,6 +4593,18 @@ class RunLogBase extends DurableObject<Env> {
 		return this.writeJobRunObservabilityOutcome(input, 'slot')
 	}
 
+	async deleteJobRunObservability(input: {
+		jobId: string
+	}): Promise<{ deleted: boolean }> {
+		const jobId = input.jobId.trim()
+		if (!jobId) return { deleted: false }
+		const deleted = this.sql.exec(
+			`DELETE FROM job_run_observability WHERE job_id = ?`,
+			jobId,
+		).rowsWritten
+		return { deleted: deleted > 0 }
+	}
+
 	/**
 	 * Content-free admin-insights point-read. Workflow statuses, job outcome
 	 * counts, and activation milestone timestamps/ids needed for aggregate
@@ -6258,6 +6270,9 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 	upsertJobRunObservability: (
 		input: JobRunObservabilityUpsertInput,
 	) => Promise<JobRunObservabilityRecord>
+	deleteJobRunObservability: (input: {
+		jobId: string
+	}) => Promise<{ deleted: boolean }>
 	getJobRunObservability: (input: {
 		jobId: string
 	}) => Promise<JobRunObservabilityRecord | null>

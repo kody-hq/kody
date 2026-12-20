@@ -168,6 +168,7 @@ import { adminUnmappableCredentialLockReportCapability } from './admin-unmappabl
 import { adminCredentialBackfillCapability } from './admin-credential-backfill.ts'
 import { adminJobOwnerEnablementBackfillCapability } from './admin-job-owner-enablement-backfill.ts'
 import { adminJobCallerContextPackageIdBackfillCapability } from './admin-job-caller-context-package-id-backfill.ts'
+import { adminJobRunObservabilityResetCapability } from './admin-job-run-observability-reset.ts'
 import { adminMemoryPersonalizeCopyCapability } from './admin-memory-personalize-copy.ts'
 import { adminMemoryPersonalizePurgeCapability } from './admin-memory-personalize-purge.ts'
 
@@ -317,6 +318,7 @@ export const adminDomain = defineDomain({
 		adminCredentialBackfillCapability,
 		adminJobOwnerEnablementBackfillCapability,
 		adminJobCallerContextPackageIdBackfillCapability,
+		adminJobRunObservabilityResetCapability,
 		adminMemoryPersonalizeCopyCapability,
 		adminMemoryPersonalizePurgeCapability,
 		adminAuditLogQueryCapability,
