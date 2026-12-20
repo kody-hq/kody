@@ -1223,6 +1223,13 @@ test.each([
 		}),
 	],
 	[
+		'with a platform failure close enough to hide a newer coalesced failure',
+		() => ({
+			lastSuccessAt: new Date(Date.now() - 10_000).toISOString(),
+			lastPlatformFailureAt: new Date(Date.now() - 30_000).toISOString(),
+		}),
+	],
+	[
 		'without a platform failure reading',
 		() => ({ lastSuccessAt: new Date().toISOString() }),
 	],
@@ -1272,7 +1279,7 @@ test('live successes break a failure streak but never recover an open package in
 		live
 			? {
 					lastSuccessAt: new Date(Date.now() - 5_000).toISOString(),
-					lastPlatformFailureAt: new Date(Date.now() - 10_000).toISOString(),
+					lastPlatformFailureAt: new Date(Date.now() - 50_000).toISOString(),
 				}
 			: undefined,
 	)

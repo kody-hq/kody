@@ -1,5 +1,6 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { classifyExecuteFailure } from '#mcp/execute-failure.ts'
+import { fleetExecuteHeartbeatCoalesceMs } from '@kody-internal/shared/execute-evidence.ts'
 /**
  * Best-effort coalesced fleet evidence for live execute.
  *
@@ -11,7 +12,6 @@ import type { classifyExecuteFailure } from '#mcp/execute-failure.ts'
 export const fleetExecuteLastSuccessKvKey = 'fleet-execute-last-success:v1'
 export const fleetExecuteLastPlatformFailureKvKey =
 	'fleet-execute-last-platform-failure:v1'
-export const fleetExecuteHeartbeatCoalesceMs = 45_000
 export const syntheticMcpExecuteHealthCode =
 	'/* Kody MCP execute health probe */ export default async () => 1'
 

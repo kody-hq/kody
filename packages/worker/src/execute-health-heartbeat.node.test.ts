@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { fleetExecuteHeartbeatCoalesceMs } from '@kody-internal/shared/execute-evidence.ts'
 import {
-	fleetExecuteHeartbeatCoalesceMs,
 	fleetExecuteLastSuccessKvKey,
 	readFleetExecuteLastPlatformFailure,
 	readFleetExecuteLastSuccess,

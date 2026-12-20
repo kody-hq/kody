@@ -27,13 +27,14 @@ deploys, code, or database are broken (see decision record 0004).
     original 30-second execute deadline. When the canary still fails, a fresh
     `/health/components` read can corroborate working execution. A successful
     live MCP or `/v1/execute` run must have finished between two minutes before
-    the check started and the end of the check, with no platform failure as new
-    as that success. The coalesced fleet evidence excludes both status probes
-    and contains no caller or run data. The contradicted sample is stored as
-    failed, with its reason and an evidence note, but does not count toward
-    downtime or paging. It breaks the failure and recovery streaks without
-    changing the component state. Missing, stale, or unreadable evidence leaves
-    normal canary accounting in place. An open incident still needs two
+    the check started and the end of the check, at least 45 seconds after the
+    latest recorded live platform failure, if any. This accounts for subsequent
+    failures that may coalesce into that record. The live evidence excludes both
+    status probes and contains no caller or run data. The contradicted sample is
+    stored as failed, with its reason and an evidence note, but does not count
+    toward downtime or paging. It breaks the failure and recovery streaks
+    without changing the component state. Missing, stale, or unreadable evidence
+    leaves normal canary accounting in place. An open incident still needs two
     successful canary checks to recover.
   - Execute health: a successful live execute completion in the previous minute
     (read from `/health/components`) skips the hourly MCP synthetic. Otherwise

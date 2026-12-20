@@ -1,3 +1,4 @@
+import { fleetExecuteHeartbeatCoalesceMs } from '@kody-internal/shared/execute-evidence.ts'
 import {
 	statusComponentIds,
 	type ProbeOutcome,
@@ -405,9 +406,11 @@ async function probePackageExecutionWithEvidence(
 		return outcome
 
 	const failureAt = parseExecuteLastSuccessAt(evidence?.lastPlatformFailureAt)
+	// A later failure may have coalesced into the last recorded failure.
 	if (
 		evidence?.lastPlatformFailureAt !== null &&
-		(failureAt === null || failureAt >= successAt)
+		(failureAt === null ||
+			failureAt + fleetExecuteHeartbeatCoalesceMs > successAt)
 	)
 		return outcome
 
