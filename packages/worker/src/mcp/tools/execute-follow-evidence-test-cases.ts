@@ -1,5 +1,6 @@
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import type { RunRecordHandle } from '#worker/run-records/types.ts'
 
 export function testExecuteFollowEvidence({
 	getExecuteHandler,
@@ -22,7 +23,7 @@ export function testExecuteFollowEvidence({
 		| 'surfaceToolMemories',
 		ReturnType<typeof vi.fn>
 	>
-	transportFollowHandle: (id: string, key: string) => object
+	transportFollowHandle: (id: string, key: string) => RunRecordHandle
 	transportBudgetMock: { remainingMs: number | null }
 	heartbeatMock: {
 		scheduleFleetExecuteLastPlatformFailure: ReturnType<typeof vi.fn>
@@ -111,5 +112,49 @@ export function testExecuteFollowEvidence({
 			confirmRun.resolve(true)
 			await response
 		}
+	})
+
+	test('uses retained artifact preparation failure after detachment', async () => {
+		transportBudgetMock.remainingMs = 0
+		onTestFinished(() => {
+			transportBudgetMock.remainingMs = null
+		})
+		const handler = await getExecuteHandler()
+		const handle = transportFollowHandle(
+			'run-artifact-failure',
+			'execute:artifact-failure',
+		)
+		mockModule.beginRunRecord.mockReturnValueOnce(handle)
+		const failure = Promise.withResolvers<{
+			error: string
+			logs: Array<string>
+		}>()
+		mockModule.runModuleWithRegistry.mockReturnValueOnce(failure.promise)
+		expect(
+			await handler({ code: okCode, conversationId: 'conv-artifact-failure' }),
+		).toMatchObject({ structuredContent: { inProgress: true } })
+		handle.context.metadata = {
+			...handle.context.metadata,
+			executionFailure: {
+				started: false,
+				safe_to_retry: true,
+				kind: 'artifact_preparation_failed',
+				message: 'Artifact preparation failed.',
+			},
+		}
+		failure.resolve({
+			error: 'The package source could not be read after retries.',
+			logs: [],
+		})
+		await vi.waitFor(() => {
+			expect(
+				heartbeatMock.scheduleFleetExecuteLastPlatformFailure,
+			).toHaveBeenCalledWith(
+				expect.objectContaining({
+					kind: 'artifact_preparation_failed',
+					synthetic: false,
+				}),
+			)
+		})
 	})
 }

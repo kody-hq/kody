@@ -1009,9 +1009,16 @@ async function runExecuteToolCallUnobserved(input: {
 		const activeTransportSignal = transportSignal
 		let transportBudgetFollow = false
 		const followingRun = () => transportDetached || transportBudgetFollow
+		const detachedExecutionFailure = (cause: unknown) =>
+			readExecuteFailure(claimedRunHandle?.context.metadata) ??
+			classifyExecuteFailure(
+				startEvidence.started,
+				cause,
+				startEvidence.preparingArtifact,
+			)
 		const trackDetachedPlatformFailure = async (cause: unknown) => {
 			if (!evidenceSource) return
-			const kind = classifyExecuteFailure(startEvidence.started, cause)?.kind
+			const kind = detachedExecutionFailure(cause)?.kind
 			if (kind) {
 				await scheduleFleetExecuteLastPlatformFailure({
 					kind,
@@ -1044,10 +1051,7 @@ async function runExecuteToolCallUnobserved(input: {
 					return null
 				})
 				if (current && current.run.status !== 'running') return
-				recordExecuteFailure(
-					claimedRunHandle,
-					classifyExecuteFailure(startEvidence.started, cause),
-				)
+				recordExecuteFailure(claimedRunHandle, detachedExecutionFailure(cause))
 				// The caller already left with this run id. Persist the
 				// failure for runGet even if the running row is not
 				// readable yet. finish upserts the terminal row.
