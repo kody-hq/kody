@@ -142,3 +142,28 @@ test('reports a rolled-back placeholder at its original line', async () => {
 		message: expect.stringContaining('Line 3:'),
 	})
 })
+
+test('reports retained findings at their returned source lines', async () => {
+	const files = {
+		'package.json': JSON.stringify({
+			...packageManifest,
+			kody: {
+				...packageManifest.kody,
+				credentials: { MAIL: { kind: 'secret', description: 'Mail' } },
+			},
+		}),
+		'index.ts': [
+			'import { packageSecrets as secrets } from "kody:runtime"',
+			'export const key = secrets.get("pat")',
+			'export async function run() {',
+			'  return fetch("https://example.test", { headers: { "X-Key": "{{secret:MAIL}}" } })',
+			'}',
+		].join('\n'),
+	}
+	const result = await codemod.transform(files, context)
+	expect(result.changed).toBe(true)
+	expect(result.needsManual).toContainEqual({
+		path: 'index.ts',
+		message: expect.stringContaining('Line 3:'),
+	})
+})

@@ -272,6 +272,7 @@ async function transform(
 		summaries.set(path, summarizeModuleNames(ast, constants))
 	})
 	const findings = new Map<string, Set<number | null>>()
+	const retainedLocations = new Map<string, Map<number, number>>()
 	const unresolved = (path: string, line: number | null) => {
 		const lines = findings.get(path) ?? new Set()
 		lines.add(line)
@@ -481,6 +482,24 @@ async function transform(
 		for (const edit of edits.sort((left, right) => right.start - left.start)) {
 			next = next.slice(0, edit.start) + edit.text + next.slice(edit.end)
 		}
+		const locations = new Map<number, number>()
+		for (const line of findings.get(path) ?? []) {
+			if (line === null) continue
+			const offset =
+				source
+					.split('\n')
+					.slice(0, line - 1)
+					.join('\n').length + (line > 1 ? 1 : 0)
+			const shifted = edits.reduce(
+				(position, edit) =>
+					edit.end <= offset
+						? position + edit.text.length - (edit.end - edit.start)
+						: position,
+				offset,
+			)
+			locations.set(line, lineAt(next, shifted))
+		}
+		retainedLocations.set(path, locations)
 		changes[path] = next
 	}
 	const after = { ...owned, ...changes }
@@ -514,6 +533,20 @@ async function transform(
 			inventory.unparsedModules > 0 ||
 			findings.size > 0)
 	const returnedInventory = rollback ? await scanInventory(owned) : inventory
+	if (!rollback) {
+		for (const [path, locations] of retainedLocations) {
+			const lines = findings.get(path)
+			if (lines)
+				findings.set(
+					path,
+					new Set(
+						[...lines].map((line) =>
+							line === null ? null : (locations.get(line) ?? line),
+						),
+					),
+				)
+		}
+	}
 	for (const reference of returnedInventory.references) {
 		if (reference.site && isVaultCredentialUsePlacement(reference.placement))
 			unresolved(reference.site.path, reference.site.line)
