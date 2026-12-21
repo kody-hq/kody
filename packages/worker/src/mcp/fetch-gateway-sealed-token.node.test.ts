@@ -330,10 +330,10 @@ test('a skipped body reference seals a redirected token for the landing domain',
 const structuredToken = 'fixture.header.signature'
 const structuredProps = { ...props, credentialClientBinding: 'run:structured' }
 
-function structuredHandle() {
+function structuredHandle(value = structuredToken) {
 	return sealTokenHandle({
 		env,
-		value: structuredToken,
+		value,
 		to: {
 			org: structuredProps.userId,
 			binding: structuredProps.credentialClientBinding,
@@ -515,41 +515,49 @@ test.each([
 	},
 )
 
-test('a direct token exchange opts into structured output with the gateway marker', async () => {
-	const handle = await structuredHandle()
-	const response = await executeGatewayFetch({
-		env,
-		props: structuredProps,
-		request: new Request('https://auth.example.com/token', {
-			method: 'POST',
-			body: new URLSearchParams({ grant_type: 'example' }),
-			headers: {
-				[oauthGrantHeaderName]: oauthGrantStructuredMode,
-				[credentialClientHeaderName]: JSON.stringify({
-					handle,
-					placement: { kind: 'form', field: 'assertion' },
-				}),
+test.each([structuredToken, 'token'])(
+	'a direct token exchange preserves structured handles and redacts provider echoes (%s)',
+	async (value) => {
+		const handle = await structuredHandle(value)
+		const response = await executeGatewayFetch({
+			env,
+			props: structuredProps,
+			request: new Request('https://auth.example.com/token', {
+				method: 'POST',
+				body: new URLSearchParams({ grant_type: 'example' }),
+				headers: {
+					[oauthGrantHeaderName]: oauthGrantStructuredMode,
+					[credentialClientHeaderName]: JSON.stringify({
+						handle,
+						placement: { kind: 'form', field: 'assertion' },
+					}),
+				},
+			}),
+			globalFetch: async (resource) => {
+				const outbound = new Request(resource)
+				expect(outbound.headers.has(oauthGrantHeaderName)).toBe(false)
+				expect(
+					new URLSearchParams(await outbound.text()).get('assertion'),
+				).toBe(value)
+				return Response.json(
+					{ access_token: 'fixture-exchanged-token', echoed: value },
+					{ headers: { 'x-provider-echo': value } },
+				)
 			},
-		}),
-		globalFetch: async (resource) => {
-			const outbound = new Request(resource)
-			expect(outbound.headers.has(oauthGrantHeaderName)).toBe(false)
-			expect(new URLSearchParams(await outbound.text()).get('assertion')).toBe(
-				structuredToken,
-			)
-			return new Response('{"access_token":"fixture-exchanged-token"}')
-		},
-	})
-	expect(response.headers.get(oauthGrantHeaderName)).toBe(
-		oauthGrantStructuredMode,
-	)
-	expect(await response.json()).toEqual({
-		access_token: {
-			kind: 'sealed-token',
-			token: expect.stringMatching(/^kody-sealed\./),
-		},
-	})
-})
+		})
+		expect(response.headers.get(oauthGrantHeaderName)).toBe(
+			oauthGrantStructuredMode,
+		)
+		expect(await response.json()).toEqual({
+			echoed: '[REDACTED SECRET]',
+			access_token: {
+				kind: 'sealed-token',
+				token: expect.stringMatching(/^kody-sealed\./),
+			},
+		})
+		expect(response.headers.get('x-provider-echo')).toBe('[REDACTED SECRET]')
+	},
+)
 
 test.each(['available', 'unavailable', 'absent', 'oversized'])(
 	'a streamed body-only grant requires a bounded, credential-filled body before dispatch (%s)',

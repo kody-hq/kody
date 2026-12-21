@@ -461,6 +461,10 @@ async function fetchThroughGateway(
 		const { bodyFillDone, deferRedirectFollow } = expanded
 		let transformed = expanded.request
 		let substitutedValues = expanded.substitutedValues
+		const redactResponse = (response: Response) =>
+			input.orgHost && substitutedValues.length > 0
+				? input.orgHost.redact(response, substitutedValues)
+				: redactEchoedSecrets(response, substitutedValues)
 		const pathSegmentEncodedNames = expanded.pathSegmentEncodedNames
 		if (credentialClient) {
 			transformed = applyCredentialClientPlacement(
@@ -648,6 +652,7 @@ async function fetchThroughGateway(
 					binding: input.props.credentialClientBinding ?? null,
 					requireSealing: oauthGrant !== null,
 					structured: oauthGrant === oauthGrantStructuredMode,
+					redactStructuredResponse: redactResponse,
 				})
 			}
 		} catch (error) {
@@ -657,9 +662,9 @@ async function fetchThroughGateway(
 			)
 		}
 		let redacted = withPathSegmentEncodingWarning(
-			input.orgHost && substitutedValues.length > 0
-				? await input.orgHost.redact(response, substitutedValues)
-				: redactEchoedSecrets(response, substitutedValues),
+			oauthGrant === oauthGrantStructuredMode
+				? response
+				: await redactResponse(response),
 			pathSegmentEncodedNames,
 		)
 		if (oauthGrant) {

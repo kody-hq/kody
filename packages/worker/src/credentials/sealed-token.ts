@@ -529,6 +529,9 @@ export async function sealTokenResponse(input: {
 	binding: string | null
 	requireSealing?: boolean
 	structured?: boolean
+	redactStructuredResponse?: (
+		response: Response,
+	) => Response | Promise<Response>
 }) {
 	const { response, requireSealing } = input
 	const contentType = response.headers.get('content-type') ?? ''
@@ -544,18 +547,18 @@ export async function sealTokenResponse(input: {
 		}
 		return response
 	}
-	const rebuilt = (body: BodyInit) => {
-		const headers = new Headers(response.headers)
+	const rebuilt = (body: BodyInit, source = response) => {
+		const headers = new Headers(source.headers)
 		headers.delete('content-length')
 		headers.delete('content-encoding')
 		if (requireSealing) headers.set('content-type', 'application/json')
 		return withLanding(
 			new Response(body, {
-				status: response.status,
-				statusText: response.statusText,
+				status: source.status,
+				statusText: source.statusText,
 				headers,
 			}),
-			{ url: response.url, redirected: response.redirected },
+			{ url: source.url, redirected: source.redirected },
 		)
 	}
 	const length = Number(response.headers.get('content-length'))
@@ -606,6 +609,27 @@ export async function sealTokenResponse(input: {
 		filledValues: input.filledValues,
 		structured: input.structured,
 	})
+	if (requireSealing && input.structured && input.redactStructuredResponse) {
+		const providerFields = parsed as Record<string, unknown>
+		const handles: Record<string, unknown> = {}
+		for (const field of sealedTokenFields) {
+			const value = providerFields[field]
+			if (sealed && typeof value === 'string' && value) {
+				handles[field] = sealed[field]
+				delete providerFields[field]
+			}
+		}
+		const redacted = await input.redactStructuredResponse(
+			rebuilt(JSON.stringify(providerFields)),
+		)
+		return rebuilt(
+			JSON.stringify({
+				...((await redacted.json()) as Record<string, unknown>),
+				...handles,
+			}),
+			redacted,
+		)
+	}
 	return rebuilt(
 		requireSealing || sealed ? JSON.stringify(sealed ?? parsed) : text,
 	)
