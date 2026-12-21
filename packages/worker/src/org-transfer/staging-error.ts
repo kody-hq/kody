@@ -17,7 +17,7 @@ const stagingCauses = {
 	],
 	staged_git_ref_unavailable: [
 		'The reviewed Git ref could not be verified.',
-		'Check Artifacts Git availability, then run a fresh dry run to restage the package.',
+		'Check Artifacts Git availability. If the source default branch differs from the published commit, publish or reconcile the source branch. Then run a fresh dry run.',
 	],
 	staged_credential_needs_unavailable: [
 		'The staged package credential requirements could not be read.',

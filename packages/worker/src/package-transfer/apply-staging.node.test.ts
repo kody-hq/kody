@@ -8,6 +8,7 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import type { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
+import { RemoteRefNotConfirmedError } from '#worker/repo/remote-ref-not-confirmed-error.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import {
 	fakeStep,
@@ -81,6 +82,7 @@ test.each([
 	'clean',
 	'expired staging journal',
 	'release verification failed',
+	'staged Git ref unavailable',
 ] as const)('combined reviewed workflow apply: %s', async (scenario) => {
 	const { db, sqlite, credentialId } = await seedCredential()
 	const { kv } = createMemoryKvNamespace()
@@ -222,6 +224,14 @@ test.each([
 			before(name) {
 				if (name === 'apply' && scenario === 'release verification failed')
 					git.verify.mockRejectedValueOnce(new Error('internal Git error'))
+				if (name === snapshot && scenario === 'staged Git ref unavailable')
+					git.verify.mockRejectedValueOnce(
+						new RemoteRefNotConfirmedError({
+							ref: 'refs/kody/staged/reviewed',
+							expectedCommit: 'reviewed-commit',
+							observedCommit: null,
+						}),
+					)
 				if (name === snapshot && scenario === 'expired staging journal')
 					sqlite
 						.prepare(
@@ -284,6 +294,20 @@ test.each([
 			})
 			expect(apply.names.filter((name) => name === snapshot)).toHaveLength(4)
 			expect(apply.names).not.toContain('apply')
+		} else if (scenario === 'staged Git ref unavailable') {
+			expect(status.result).toMatchObject({
+				outcome: 'refused',
+				applied: false,
+				refusals: [{ code: 'plan_drifted' }],
+				failure: {
+					failed_step: snapshot,
+					code: 'staged_git_ref_unavailable',
+					message: 'The reviewed Git ref could not be verified.',
+					recovery: expect.stringContaining(
+						'publish or reconcile the source branch. Then run a fresh dry run.',
+					),
+				},
+			})
 		} else {
 			expect(status.result).toMatchObject({
 				outcome: 'refused',

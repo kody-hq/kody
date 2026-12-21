@@ -313,10 +313,12 @@ export async function reviewTransferReleases(input: {
 							}
 						: {
 								failure: release.failure,
-								...((release.failure === 'pinned_dependency_stays_in_source' ||
-									release.failure === 'transfer_dependency_cycle' ||
-									release.failure === 'target_review_unavailable') &&
-									release.message && { message: release.message }),
+								...(release.stagingMessage
+									? { message: release.stagingMessage }
+									: (release.failure === 'pinned_dependency_stays_in_source' ||
+											release.failure === 'transfer_dependency_cycle' ||
+											release.failure === 'target_review_unavailable') &&
+										release.message && { message: release.message }),
 								...(release.build_diagnostic && {
 									build_diagnostic: release.build_diagnostic,
 								}),
