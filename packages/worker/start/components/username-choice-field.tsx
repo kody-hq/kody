@@ -382,11 +382,13 @@ const tipBodyCss: CSSObject = {
 const feedbackSlotCss: CSSObject = {
 	display: 'grid',
 	alignItems: 'start',
+	minWidth: 0,
 	fontSize: typography.fontSize.sm,
 	lineHeight: 1.4,
 	minBlockSize: '2lh',
 	'& > *': {
 		gridArea: '1 / 1',
+		minWidth: 0,
 	},
 }
 
@@ -409,6 +411,7 @@ const availabilityCss: CSSObject = {
 	color: colors.textMuted,
 	flex: '1 1 8rem',
 	minWidth: 0,
+	overflowWrap: 'anywhere',
 	'&[data-status="available"]': { color: colors.primaryText },
 	'&[data-status="taken"], &[data-status="reserved"], &[data-status="invalid"]':
 		{
@@ -436,5 +439,6 @@ const confirmCss: CSSObject = {
 	fontSize: typography.fontSize.sm,
 	lineHeight: 1.4,
 	color: colors.textMuted,
+	overflowWrap: 'anywhere',
 	'&:empty': { pointerEvents: 'none' },
 }

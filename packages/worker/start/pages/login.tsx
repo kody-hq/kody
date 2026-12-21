@@ -128,7 +128,6 @@ export function LoginPage({
 		[flowActor],
 	)
 	const status = flow.status === 'confirming' ? 'idle' : flow.status
-	const message = 'message' in flow ? flow.message : null
 	// The `formError` query from a plain HTML post stays until the next edit.
 	const [formErrorDismissed, setFormErrorDismissed] = useState(false)
 	const [providerError, setProviderError] = useState<string | null>(null)
@@ -140,6 +139,22 @@ export function LoginPage({
 	const [confirmedUsername, setConfirmedUsername] = useState<string | null>(
 		null,
 	)
+	const signupUsernameUnavailable =
+		mode === 'signup' &&
+		(usernameAvailability.status === 'taken' ||
+			usernameAvailability.status === 'reserved' ||
+			usernameAvailability.status === 'invalid')
+	const isConfirmingSignup =
+		mode === 'signup' &&
+		!signupUsernameUnavailable &&
+		confirmedUsername !== null &&
+		confirmedUsername === signupUsername.trim().toLowerCase()
+	const message =
+		flow.status === 'confirming' && signupUsernameUnavailable
+			? null
+			: 'message' in flow
+				? flow.message
+				: null
 	const handleId = useId()
 	const lifecycle = useRef<AbortController | null>(null)
 	const signupStartedTracked = useRef(false)
@@ -549,7 +564,7 @@ export function LoginPage({
 		? 'Create an account and start building automations you own.'
 		: 'Sign in to pick up where you left off.'
 	const submitLabel = isSignup
-		? confirmedUsername
+		? isConfirmingSignup
 			? 'Yes, create account'
 			: 'Create account'
 		: 'Sign in'
@@ -609,10 +624,7 @@ export function LoginPage({
 				isSignup={isSignup}
 				signupUsername={signupUsername}
 				signupEmail={signupEmail}
-				usernameConfirming={
-					confirmedUsername !== null &&
-					confirmedUsername === signupUsername.trim().toLowerCase()
-				}
+				usernameConfirming={isConfirmingSignup}
 				onSignupEmailInput={setSignupEmail}
 				onSignupUsernameInput={(value) => {
 					setSignupUsername(value)
