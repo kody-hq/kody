@@ -1,5 +1,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
+import { OrgTransferStagingError } from './staging-error.ts'
 import {
 	orgTransferStagingAbortSources,
 	orgTransferStagingCommitSources,
@@ -229,7 +230,7 @@ export async function startOrgTransferStaging(
 		)
 		.bind(transferId, from, to, fingerprint, manifest)
 		.first<{ expiresAt: number }>()
-	if (!row) throw new Error('Org transfer staging is no longer active.')
+	if (!row) throw new OrgTransferStagingError('staging_journal_inactive')
 	return row
 }
 

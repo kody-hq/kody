@@ -590,6 +590,12 @@ export async function verifyStagedPackageTransferCommit(input: {
 
 export class PackageTransferGitPreconditionError extends Error {}
 
+export class PackageTransferSourceBranchMismatchError extends PackageTransferGitPreconditionError {
+	constructor() {
+		super('Publish or reconcile the source branch before staging a transfer.')
+	}
+}
+
 export async function stagePackageTransferCommit(input: {
 	env: Env
 	repoId: string
@@ -630,9 +636,7 @@ export async function stagePackageTransferCommit(input: {
 		prefix: mainRef,
 	})
 	if (refs.find((ref) => ref.ref === mainRef)?.oid !== input.publishedCommit) {
-		throw new PackageTransferGitPreconditionError(
-			'Publish or reconcile the source branch before staging a transfer.',
-		)
+		throw new PackageTransferSourceBranchMismatchError()
 	}
 	const { git, http, workspace, onAuth } =
 		await materializePublishedCommitWorkspace({

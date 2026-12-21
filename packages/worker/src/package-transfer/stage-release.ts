@@ -60,6 +60,7 @@ import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 import { listPublishedBundleArtifactsBySourceId } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import {
 	PackageTransferGitPreconditionError,
+	PackageTransferSourceBranchMismatchError,
 	stagePackageTransferCommit,
 } from '#worker/repo/published-source-sync.ts'
 import type { VerifiedDependencyRewrite } from './dependency-rewrites.ts'
@@ -108,6 +109,7 @@ export type TransferStage = {
 export type TransferStageFailure = {
 	failure: TransferStagingFailure
 	message?: string
+	stagingMessage?: string
 	build_diagnostic?: {
 		code: 'target_dependency_unavailable' | 'artifact_build_error'
 		message: string
@@ -848,6 +850,12 @@ async function stageRelease(
 						.run()
 				},
 			}).catch((error: unknown): TransferStageFailure => {
+				if (error instanceof PackageTransferSourceBranchMismatchError)
+					return {
+						failure: 'staged_git_ref_unavailable',
+						stagingMessage:
+							'The source default branch does not match the published commit. Publish or reconcile the source branch, then run a fresh dry run.',
+					}
 				if (error instanceof PackageTransferGitPreconditionError)
 					return { failure: 'staged_git_ref_unavailable' }
 				if (error instanceof UnresolvedStagedCredentialDependencyError)

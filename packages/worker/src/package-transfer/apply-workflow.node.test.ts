@@ -382,9 +382,16 @@ test.each(['branch mismatch', 'snapshot-only remote', 'transient Git error'])(
 				return
 			}
 			const failure = 'staged_git_ref_unavailable'
+			const stagingMessage =
+				'The source default branch does not match the published commit. Publish or reconcile the source branch, then run a fresh dry run.'
 			expect(releaseErrors).toEqual([])
 			expect(releaseResults).toEqual([
-				{ completed: JSON.stringify({ failure }) },
+				{
+					completed: JSON.stringify({
+						failure,
+						...(scenario === 'branch mismatch' && { stagingMessage }),
+					}),
+				},
 			])
 			expect(refs).toHaveBeenCalledTimes(scenario === 'branch mismatch' ? 1 : 0)
 			expect(result).toMatchObject({
@@ -393,7 +400,12 @@ test.each(['branch mismatch', 'snapshot-only remote', 'transient Git error'])(
 						package_releases: [
 							{
 								id: pkgA,
-								staging: { failure },
+								staging: {
+									failure,
+									...(scenario === 'branch mismatch' && {
+										message: stagingMessage,
+									}),
+								},
 								approvals: expect.arrayContaining([
 									expect.objectContaining({
 										kind: 'internet_visibility',

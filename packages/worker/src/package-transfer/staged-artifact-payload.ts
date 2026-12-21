@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { OrgTransferStagingError } from '#worker/org-transfer/staging-error.ts'
 import {
 	putPublishedPayload,
 	readPublishedPayloadStream,
@@ -34,7 +35,7 @@ async function hashStoredPayload(kv: KVNamespace, key: string) {
 export function transferPayloadWriter(env: Env, transferId: string) {
 	return async (key: string, payload: Payload) => {
 		if (transferIdFromArtifactKey(key) !== transferId)
-			throw new Error('Staged artifact key is not transfer-owned.')
+			throw new OrgTransferStagingError('staged_artifact_integrity_failed')
 		const sha256 = hashPayload(payload)
 		const kv = env.BUNDLE_ARTIFACTS_KV
 		await registerOrgTransferArtifactKey({
@@ -46,7 +47,7 @@ export function transferPayloadWriter(env: Env, transferId: string) {
 		const found = await hashStoredPayload(kv, key)
 		if (found === sha256) return
 		if (found !== null)
-			throw new Error('Staged artifact payload failed integrity verification.')
+			throw new OrgTransferStagingError('staged_artifact_integrity_failed')
 		await putPublishedPayload(kv, key, payload)
 	}
 }

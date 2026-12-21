@@ -12,6 +12,7 @@ import type {
 } from '#worker/mcp-client/hub-transfer.ts'
 import { buildOrgTransferBackup, orgTransferBackupKey } from './backup.ts'
 import { logOrgTransferPhase } from './diagnostics.ts'
+import { OrgTransferStagingError } from './staging-error.ts'
 import { buildOrgTransferStatements, pendingOAuthSourcesSql } from './batch.ts'
 import {
 	orgTransferCleanupWarning,
@@ -243,6 +244,8 @@ type OrgTransferFailure = {
 	failed_undo?: Array<string>
 	backup_key: string | null
 	message: string
+	code?: string
+	recovery?: string
 }
 
 export type OrgTransferResult = {
@@ -255,6 +258,12 @@ export type OrgTransferResult = {
 	/** Why apply refuses (or, on dry-run, would refuse) this plan. */
 	refusals: Array<OrgTransferFinding>
 	failure: OrgTransferFailure | null
+	stagingFailure?: {
+		failed_step: string
+		code: string
+		message: string
+		recovery: string
+	}
 	backupKey: string | null
 	storage: Array<StorageCopyResult>
 	leftovers: Record<string, number>
@@ -722,6 +731,7 @@ async function applyUnderLease(input: {
 	let cutover:
 		| Awaited<ReturnType<typeof prepareTransferReleaseCutover>>
 		| undefined
+	let stagingFailure: OrgTransferResult['stagingFailure']
 	if (
 		refusals.length === 0 &&
 		review?.reviewed.some((pkg) => 'stage' in pkg.release)
@@ -746,23 +756,48 @@ async function applyUnderLease(input: {
 			})
 		} catch (error) {
 			reportHandledError('verify-staged-transfer-release', error)
+			const cause =
+				error instanceof StagedTransferCredentialNeedsUnavailable
+					? new OrgTransferStagingError('staged_credential_needs_unavailable')
+					: error
+			if (stagedStorage) {
+				stagingFailure = {
+					failed_step: 'verify_staged_release',
+					...(cause instanceof OrgTransferStagingError
+						? {
+								code: cause.code,
+								message: cause.message,
+								recovery: cause.recovery,
+							}
+						: {
+								code: 'staging_checkpoint_failed',
+								message: 'The staged release could not be verified.',
+								recovery:
+									'Check workflow logs for this step before retrying with a fresh dry run.',
+							}),
+				}
+			}
 			refusals.push({
 				code: 'plan_drifted',
-				message:
-					error instanceof StagedTransferCredentialNeedsUnavailable
+				message: stagingFailure
+					? `${stagingFailure.message} Nothing moved. ${stagingFailure.recovery}`
+					: error instanceof StagedTransferCredentialNeedsUnavailable
 						? error.message
 						: 'The staged release expired or no longer matches the reviewed plan. Run a fresh dry run.',
 			})
 		}
 	}
 	if (refusals.length > 0) {
-		return notApplied({
-			mode: 'apply',
-			outcome: 'refused',
-			summary,
-			fingerprint,
-			refusals,
-		})
+		return {
+			...notApplied({
+				mode: 'apply',
+				outcome: 'refused',
+				summary,
+				fingerprint,
+				refusals,
+			}),
+			...(stagingFailure ? { stagingFailure } : {}),
+		}
 	}
 
 	let step: OrgTransferStep = 'reseal'
@@ -1092,7 +1127,15 @@ async function applyUnderLease(input: {
 				failed_step: step,
 				...(failedUndo.length > 0 ? { failed_undo: failedUndo } : {}),
 				backup_key: backupKey,
-				message: error instanceof Error ? error.message : String(error),
+				...(error instanceof OrgTransferStagingError
+					? {
+							code: error.code,
+							message: error.message,
+							recovery: error.recovery,
+						}
+					: {
+							message: error instanceof Error ? error.message : String(error),
+						}),
 			},
 		})
 	}
