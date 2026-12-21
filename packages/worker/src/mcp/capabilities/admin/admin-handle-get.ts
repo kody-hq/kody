@@ -98,7 +98,8 @@ export const adminHandleGetCapability = defineDomainCapability(
 			return auditAdminCapabilityInvocation(
 				ctx,
 				'adminHandleGet',
-				async () => loadAdminHandleHolders(ctx.env.APP_DB, args.handle),
+				async () =>
+					loadAdminHandleHolders(ctx.env.APP_DB, args.handle, ctx.env.AUDIT_DB),
 				{
 					successReason: (result) =>
 						`compact=${result.compact};returned=${String(result.holders.length)};total=${String(result.total)};truncated=${String(result.truncated)}`,

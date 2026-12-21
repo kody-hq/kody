@@ -10,7 +10,10 @@ import {
 	compactReservedUsername,
 	reservedUsernameSeparatorCharacters,
 } from '#worker/identity/reserved-usernames.ts'
-import { adminCleanupStartedSql } from './account-deletion-status.ts'
+import {
+	adminCleanupStartedSql,
+	hasLegacyAdminCleanup,
+} from './account-deletion-status.ts'
 
 const handleHolderLimit = 50
 
@@ -113,6 +116,7 @@ function holderFromRow(row: HandleHolderRow): AdminHandleHolder {
 export async function loadAdminHandleHolders(
 	db: D1Database,
 	handle: string,
+	auditDb?: D1Database,
 ): Promise<AdminHandleLookup> {
 	const compact = compactReservedUsername(handle)
 	if (!compact) {
@@ -121,25 +125,7 @@ export async function loadAdminHandleHolders(
 	const handleCompact = compactStoredHandleSql('h.handle')
 	const slugCompact = compactStoredHandleSql('slug')
 	const usernameCompact = compactStoredHandleSql('username')
-	const rows = await db
-		.prepare(
-			`SELECT
-			   source, owner_kind, owner_id, stored_handle, created_at, deleted_at,
-			   COUNT(*) OVER () AS total_matches,
-			   MAX(EXISTS (
-			     SELECT 1 FROM users person
-			     WHERE person.deleted_at IS NOT NULL
-			       AND ${adminCleanupStartedSql('person')}
-			       AND (
-			         (matched.owner_kind = 'user' AND person.stable_user_id = matched.owner_id)
-			         OR (matched.owner_kind = 'org' AND (
-			           person.personal_org_id = matched.owner_id
-			           OR (person.stable_user_id = matched.owner_id
-			               AND NULLIF(TRIM(person.personal_org_id), '') IS NULL)
-			         ))
-			       )
-			   )) OVER () AS cleanup_incomplete
-			 FROM (
+	const matchedSql = `WITH matched AS (
 			   SELECT
 			     'handle' AS source,
 			     CASE
@@ -179,7 +165,28 @@ export async function loadAdminHandleHolders(
 			     deleted_at
 			   FROM users
 			   WHERE ${usernameCompact} = ?
-			 ) AS matched
+			 )`
+	const matchesPerson = `(
+		(matched.owner_kind = 'user' AND person.stable_user_id = matched.owner_id)
+		OR (matched.owner_kind = 'org' AND (
+			person.personal_org_id = matched.owner_id
+			OR (person.stable_user_id = matched.owner_id
+			    AND NULLIF(TRIM(person.personal_org_id), '') IS NULL)
+		))
+	)`
+	const rows = await db
+		.prepare(
+			`${matchedSql}
+			 SELECT
+			   source, owner_kind, owner_id, stored_handle, created_at, deleted_at,
+			   COUNT(*) OVER () AS total_matches,
+			   MAX(EXISTS (
+			     SELECT 1 FROM users person
+			     WHERE person.deleted_at IS NOT NULL
+			       AND ${adminCleanupStartedSql('person')}
+			       AND ${matchesPerson}
+			   )) OVER () AS cleanup_incomplete
+			 FROM matched
 			 ORDER BY
 			   CASE source WHEN 'handle' THEN 0 WHEN 'org' THEN 1 ELSE 2 END,
 			   stored_handle
@@ -189,12 +196,34 @@ export async function loadAdminHandleHolders(
 		.all<HandleHolderRow>()
 	const matched = rows.results ?? []
 	const total = matched[0]?.total_matches ?? 0
+	let cleanupIncomplete = Boolean(matched[0]?.cleanup_incomplete)
+	if (!cleanupIncomplete && auditDb && total > 0) {
+		const tombstones = await db
+			.prepare(
+				`${matchedSql}
+				 SELECT DISTINCT person.stable_user_id, person.personal_org_id, person.deleted_at
+				 FROM matched JOIN users person ON ${matchesPerson}
+				 WHERE person.deleted_at IS NOT NULL`,
+			)
+			.bind(compact, compact, compact)
+			.all<{
+				stable_user_id: string
+				personal_org_id: string | null
+				deleted_at: string
+			}>()
+		for (const tombstone of tombstones.results ?? []) {
+			if (await hasLegacyAdminCleanup(auditDb, tombstone)) {
+				cleanupIncomplete = true
+				break
+			}
+		}
+	}
 	return {
 		compact,
 		holders: matched.map(holderFromRow),
 		total,
 		truncated: total > handleHolderLimit,
 		handleStatus: total > 0 ? 'held' : 'unclaimed',
-		cleanupIncomplete: Boolean(matched[0]?.cleanup_incomplete),
+		cleanupIncomplete,
 	}
 }

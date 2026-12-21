@@ -76,7 +76,11 @@ export const adminUserGetCapability = defineDomainCapability(
 				if (!user) {
 					return {
 						user: null,
-						deletion: await loadAdminDeletedAccountStatus(ctx.env.APP_DB, args),
+						deletion: await loadAdminDeletedAccountStatus(
+							ctx.env.APP_DB,
+							args,
+							ctx.env.AUDIT_DB,
+						),
 					}
 				}
 				const orgs = await listAdminUserOrgMemberships(

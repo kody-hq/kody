@@ -67,6 +67,7 @@ import { adminOperationResult } from './operation-result.ts'
 import {
 	adminCleanupReceiptStatement,
 	adminCleanupStartedSql,
+	hasLegacyAdminCleanup,
 	loadAdminDeletedAccountStatus,
 } from './account-deletion-status.ts'
 
@@ -420,16 +421,15 @@ async function auditDeletion(input: {
 }
 
 async function loadTombstonedDeletionTarget(
-	db: D1Database,
+	env: Env,
 	stableUserId: string,
 ): Promise<DeletionTarget | null> {
-	const row = await db
-		.prepare(
-			`SELECT id, stable_user_id, username, email, personal_org_id, created_at
+	const row = await env.APP_DB.prepare(
+		`SELECT id, stable_user_id, username, email, personal_org_id, created_at, deleted_at,
+			        ${adminCleanupStartedSql('u')} AS cleanup_started
 			 FROM users u
-			 WHERE stable_user_id = ? AND deleted_at IS NOT NULL
-			   AND ${adminCleanupStartedSql('u')}`,
-		)
+			 WHERE stable_user_id = ? AND deleted_at IS NOT NULL`,
+	)
 		.bind(stableUserId)
 		.first<{
 			id: number
@@ -438,8 +438,14 @@ async function loadTombstonedDeletionTarget(
 			email: string
 			personal_org_id: string | null
 			created_at: string
+			deleted_at: string
+			cleanup_started: number
 		}>()
-	if (!row) return null
+	if (
+		!row ||
+		(!row.cleanup_started && !(await hasLegacyAdminCleanup(env.AUDIT_DB, row)))
+	)
+		return null
 	const stable = ownerIdFromStored(row.stable_user_id)
 	return {
 		dbUserId: row.id,
@@ -490,7 +496,7 @@ export async function executeAdminAccountHardDelete(input: {
 	const resuming = !target
 	if (!target) {
 		target = await loadTombstonedDeletionTarget(
-			input.env.APP_DB,
+			input.env,
 			input.targetStableUserId,
 		)
 	}
@@ -557,9 +563,11 @@ export async function executeAdminAccountHardDelete(input: {
 					deletedAt,
 				}),
 			assertCanResume: async (deletedAt) => {
-				const deletion = await loadAdminDeletedAccountStatus(input.env.APP_DB, {
-					stableUserId: target.stableUserId,
-				})
+				const deletion = await loadAdminDeletedAccountStatus(
+					input.env.APP_DB,
+					{ stableUserId: target.stableUserId },
+					input.env.AUDIT_DB,
+				)
 				if (
 					deletion?.cleanupStatus !== 'cleanup_incomplete' ||
 					deletion.deletedAt !== deletedAt
@@ -681,10 +689,11 @@ export async function createAdminAccountDeletionApproval(input: {
 		const deletion = await loadAdminDeletedAccountStatus(
 			input.env.APP_DB,
 			input.target,
+			input.env.AUDIT_DB,
 		)
 		if (deletion?.cleanupStatus === 'cleanup_incomplete') {
 			loaded = await loadTombstonedDeletionTarget(
-				input.env.APP_DB,
+				input.env,
 				deletion.stableUserId,
 			)
 		}
@@ -752,7 +761,7 @@ export async function readAdminAccountDeletionApproval(input: {
 	})
 	if (live) return { status: 'pending', summary: live, resuming: false }
 	const tombstone = await loadTombstonedDeletionTarget(
-		input.env.APP_DB,
+		input.env,
 		row.target_stable_user_id,
 	)
 	if (!tombstone) return { status: 'missing' }
@@ -908,16 +917,14 @@ export async function deleteAdminUserAccount(input: {
 		(await loadAdminAccountDeletionSummary(input.env, {
 			stableUserId: input.stableUserId,
 		})) ??
-		(await loadTombstonedDeletionTarget(
-			input.env.APP_DB,
-			input.stableUserId,
-		).then((tombstone) =>
-			tombstone
-				? {
-						handle: tombstone.handle,
-						email: tombstone.email,
-					}
-				: null,
+		(await loadTombstonedDeletionTarget(input.env, input.stableUserId).then(
+			(tombstone) =>
+				tombstone
+					? {
+							handle: tombstone.handle,
+							email: tombstone.email,
+						}
+					: null,
 		))
 	if (!summary) {
 		return adminOperationResult(

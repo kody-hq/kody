@@ -695,6 +695,65 @@ test('a partial delete resumes from the tombstone and the last admin is kept', a
 	expect(await userCount(appDb, 'only-admin')).toBe(1)
 })
 
+test('recovers a legacy tombstone stamped by an admin without a receipt', async () => {
+	const { env, appDb } = createEnv()
+	const adminId = await seedPerson(appDb, {
+		id: 1,
+		username: 'ops-admin',
+		email: 'admin@example.com',
+		admin: true,
+	})
+	const username = 'legacy-deletion'
+	const targetId = await seedPerson(appDb, {
+		id: 2,
+		username,
+		email: 'original@example.com',
+	})
+	const actor = {
+		stableUserId: adminId,
+		email: 'admin@example.com',
+		username: 'ops-admin',
+	}
+	await softDeleteUserAccount({
+		env,
+		userId: targetId as never,
+		actorUserId: adminId,
+		actorUsername: actor.username,
+	})
+
+	const ctx = caller(env, adminId, ['admin'])
+	expect(await adminUserGetCapability.handler({ username }, ctx)).toMatchObject(
+		{
+			user: null,
+			deletion: { cleanupStatus: 'cleanup_incomplete', handleReleased: false },
+		},
+	)
+	expect(
+		await adminHandleGetCapability.handler({ handle: username }, ctx),
+	).toMatchObject({
+		handleStatus: 'held',
+		cleanupIncomplete: true,
+	})
+	const fresh = await createAdminAccountDeletionApproval({
+		env,
+		actor,
+		target: { stableUserId: targetId },
+	})
+	expect(fresh.resuming).toBe(true)
+	await expect(
+		approveAdminAccountDeletion({
+			env,
+			actor,
+			approvalId: fresh.approvalId,
+			acknowledge: true,
+		}),
+	).resolves.toEqual({
+		handle: username,
+		cleanupStatus: 'complete',
+		handleReleased: true,
+	})
+})
+
 test('never-approved links cannot turn a self-deletion into admin cleanup', async () => {
 	const { env, appDb } = createEnv()
 	const adminId = await seedPerson(appDb, {
@@ -726,6 +785,12 @@ test('never-approved links cannot turn a self-deletion into admin cleanup', asyn
 		userId: targetId as never,
 		actorUserId: targetId,
 		actorUsername: username,
+	})
+	await softDeleteUserAccount({
+		env,
+		userId: targetId as never,
+		actorUserId: adminId,
+		actorUsername: actor.username,
 	})
 	const ctx = caller(env, adminId, ['admin'])
 	expect(
