@@ -55,7 +55,7 @@ test('the approval page shows the summary and the acknowledgement checkbox', asy
 			approvalId: '00000000-0000-4000-8000-000000000001',
 			currentHref:
 				'/admin/account-deletions/00000000-0000-4000-8000-000000000001',
-			approval: { status: 'pending', summary },
+			approval: { status: 'pending', summary, resuming: false },
 		}),
 		'/admin/account-deletions/00000000-0000-4000-8000-000000000001',
 	)

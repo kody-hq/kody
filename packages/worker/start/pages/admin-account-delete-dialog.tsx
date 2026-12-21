@@ -27,7 +27,7 @@ export function AdminUserAccountModeration(props: {
 	onSubmitModerationAction: (
 		action: 'suspend_user' | 'unsuspend_user' | 'resume_email_outbound',
 	) => void
-	onDeleted: (handle: string) => void
+	onDeleted: (handle: string, handleReleased: boolean) => void
 }) {
 	const [open, setOpen] = useState(false)
 	const [typedHandle, setTypedHandle] = useState('')
@@ -57,11 +57,11 @@ export function AdminUserAccountModeration(props: {
 					acknowledge: input.acknowledged,
 				},
 			})
-			return payload.handle
+			return payload
 		},
-		onSuccess: (handle) => {
+		onSuccess: ({ handle, handleReleased }) => {
 			closeDialog()
-			props.onDeleted(handle)
+			props.onDeleted(handle, handleReleased)
 		},
 	})
 

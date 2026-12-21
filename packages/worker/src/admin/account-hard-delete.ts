@@ -31,6 +31,8 @@ import {
 	redactEmailRecipient,
 } from '#worker/audit-log.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { runD1WithRetry } from '#worker/d1-retry.ts'
+import { isUsernameClaimedInIdentity } from '#worker/identity/generated-username.ts'
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import {
 	AccountDeletionCleanupError,
@@ -62,6 +64,12 @@ import {
 	type AdminAccountDeletionSummary,
 } from '#universal/admin-account-deletion.ts'
 import { adminOperationResult } from './operation-result.ts'
+import {
+	adminCleanupReceiptStatement,
+	adminCleanupStartedSql,
+	hasLegacyAdminCleanup,
+	loadAdminDeletedAccountStatus,
+} from './account-deletion-status.ts'
 
 export class AdminAccountHardDeleteError extends Error {
 	readonly status: number
@@ -388,17 +396,6 @@ export async function loadAdminAccountDeletionSummary(
 	return summarize(env, loaded)
 }
 
-async function loadApprovalSummary(
-	env: Env,
-	stableUserId: string,
-): Promise<AdminAccountDeletionSummary | null> {
-	const live = await loadAdminAccountDeletionSummary(env, { stableUserId })
-	if (live) return live
-	const tombstone = await loadTombstonedDeletionTarget(env.APP_DB, stableUserId)
-	if (!tombstone) return null
-	return summarize(env, tombstone)
-}
-
 async function auditDeletion(input: {
 	env: Env
 	actor: Actor
@@ -424,15 +421,15 @@ async function auditDeletion(input: {
 }
 
 async function loadTombstonedDeletionTarget(
-	db: D1Database,
+	env: Env,
 	stableUserId: string,
 ): Promise<DeletionTarget | null> {
-	const row = await db
-		.prepare(
-			`SELECT id, stable_user_id, username, email, personal_org_id, created_at
-			 FROM users
+	const row = await env.APP_DB.prepare(
+		`SELECT id, stable_user_id, username, email, personal_org_id, created_at, deleted_at,
+			        ${adminCleanupStartedSql('u')} AS cleanup_started
+			 FROM users u
 			 WHERE stable_user_id = ? AND deleted_at IS NOT NULL`,
-		)
+	)
 		.bind(stableUserId)
 		.first<{
 			id: number
@@ -441,8 +438,14 @@ async function loadTombstonedDeletionTarget(
 			email: string
 			personal_org_id: string | null
 			created_at: string
+			deleted_at: string
+			cleanup_started: number
 		}>()
-	if (!row) return null
+	if (
+		!row ||
+		(!row.cleanup_started && !(await hasLegacyAdminCleanup(env.AUDIT_DB, row)))
+	)
+		return null
 	const stable = ownerIdFromStored(row.stable_user_id)
 	return {
 		dbUserId: row.id,
@@ -486,14 +489,14 @@ export async function executeAdminAccountHardDelete(input: {
 	targetStableUserId: string
 	acknowledge: boolean
 	path: string
-}): Promise<{ handle: string }> {
+}) {
 	let target = await loadDeletionTarget(input.env.APP_DB, {
 		stableUserId: input.targetStableUserId,
 	})
 	const resuming = !target
 	if (!target) {
 		target = await loadTombstonedDeletionTarget(
-			input.env.APP_DB,
+			input.env,
 			input.targetStableUserId,
 		)
 	}
@@ -553,6 +556,28 @@ export async function executeAdminAccountHardDelete(input: {
 			userId: target.stableUserId,
 			actorUserId: input.actor.stableUserId,
 			actorUsername: input.actor.username,
+			tombstoneReceipt: (deletedAt) =>
+				adminCleanupReceiptStatement(input.env.APP_DB, {
+					targetStableUserId: target.stableUserId,
+					deletedAt,
+				}),
+			assertCanResume: async (deletedAt) => {
+				const deletion = await loadAdminDeletedAccountStatus(
+					input.env.APP_DB,
+					{ stableUserId: target.stableUserId },
+					input.env.AUDIT_DB,
+				)
+				if (
+					deletion?.cleanupStatus !== 'cleanup_incomplete' ||
+					deletion.deletedAt !== deletedAt
+				) {
+					throw new AdminAccountHardDeleteError(
+						'User not found.',
+						404,
+						'not_found',
+					)
+				}
+			},
 		})
 		const tombstonedSoleOwned = await listTombstonedSoleOwnedOrgIds(
 			input.env.APP_DB,
@@ -573,6 +598,7 @@ export async function executeAdminAccountHardDelete(input: {
 			env: input.env,
 			dbUserId: target.dbUserId,
 			stableUserId: target.stableUserId,
+			expectedDeletedAt: softDeleted.deletedAt,
 		})
 	} catch (error) {
 		if (demotedAdmin) {
@@ -615,7 +641,7 @@ export async function executeAdminAccountHardDelete(input: {
 		throw new AdminAccountHardDeleteError(
 			error instanceof UserDeleteBlockedSoleOwnerError
 				? message
-				: `Account deletion did not finish. Retry the same confirmation to finish freeing @${target.handle}. ${message}`,
+				: `Account cleanup did not finish for @${target.handle}. Check adminHandleGet for the current reservation. Retry this confirmation, or request a new approval with adminUserAccountDelete if the link expired. ${message}`,
 			error instanceof UserDeleteBlockedSoleOwnerError ? 409 : 500,
 			error instanceof UserDeleteBlockedSoleOwnerError
 				? 'acknowledgement_required'
@@ -641,7 +667,13 @@ export async function executeAdminAccountHardDelete(input: {
 		// Loaded with the target before the users row was purged.
 		createdAt: target.createdAt,
 	})
-	return { handle: target.handle }
+	return {
+		handle: target.handle,
+		cleanupStatus: 'complete' as const,
+		handleReleased: !(await runD1WithRetry(() =>
+			isUsernameClaimedInIdentity(input.env.APP_DB, target.handle),
+		)),
+	}
 }
 
 export async function createAdminAccountDeletionApproval(input: {
@@ -650,7 +682,21 @@ export async function createAdminAccountDeletionApproval(input: {
 	target: AdminUserTarget
 	now?: Date
 }) {
-	const loaded = await loadDeletionTarget(input.env.APP_DB, input.target)
+	let loaded = await loadDeletionTarget(input.env.APP_DB, input.target)
+	const resuming = !loaded
+	if (resuming) {
+		const deletion = await loadAdminDeletedAccountStatus(
+			input.env.APP_DB,
+			input.target,
+			input.env.AUDIT_DB,
+		)
+		if (deletion?.cleanupStatus === 'cleanup_incomplete') {
+			loaded = await loadTombstonedDeletionTarget(
+				input.env,
+				deletion.stableUserId,
+			)
+		}
+	}
 	if (!loaded) {
 		throw new AdminAccountHardDeleteError('User not found.', 404, 'not_found')
 	}
@@ -680,7 +726,7 @@ export async function createAdminAccountDeletionApproval(input: {
 			expiresAt,
 		)
 		.run()
-	return { approvalId, expiresAt, summary }
+	return { approvalId, expiresAt, summary, resuming }
 }
 
 type ApprovalRow = {
@@ -709,18 +755,27 @@ export async function readAdminAccountDeletionApproval(input: {
 		nextState(accountDeletionApprovalState, 'pending', { type: 'EXPIRE' })
 		return { status: 'expired' }
 	}
-	const summary = await loadApprovalSummary(
+	const live = await loadAdminAccountDeletionSummary(input.env, {
+		stableUserId: row.target_stable_user_id,
+	})
+	if (live) return { status: 'pending', summary: live, resuming: false }
+	const tombstone = await loadTombstonedDeletionTarget(
 		input.env,
 		row.target_stable_user_id,
 	)
-	if (!summary) return { status: 'missing' }
-	return { status: 'pending', summary }
+	if (!tombstone) return { status: 'missing' }
+	return {
+		status: 'pending',
+		summary: await summarize(input.env, tombstone),
+		resuming: true,
+	}
 }
 
 async function claimApproval(input: {
 	db: D1Database
 	approvalId: string
 	nowIso: string
+	staleClaimBefore: string
 }) {
 	nextState(accountDeletionApprovalState, 'pending', { type: 'CONSUME' })
 	const claim = await input.db
@@ -729,9 +784,15 @@ async function claimApproval(input: {
 			 SET consumed_at = ?
 			 WHERE id = ?
 			   AND consumed_at IS NULL
-			   AND expires_at > ?`,
+			   AND expires_at > ?
+			   AND NOT EXISTS (
+			     SELECT 1 FROM admin_account_deletion_approvals other
+			     WHERE other.target_stable_user_id = admin_account_deletion_approvals.target_stable_user_id
+			       AND other.consumed_at > ?
+			       AND other.expires_at > other.created_at
+			   )`,
 		)
-		.bind(input.nowIso, input.approvalId, input.nowIso)
+		.bind(input.nowIso, input.approvalId, input.nowIso, input.staleClaimBefore)
 		.run()
 	return (claim.meta.changes ?? 0) === 1
 }
@@ -742,14 +803,16 @@ async function releaseApproval(input: {
 	consumedAt: string
 }) {
 	nextState(accountDeletionApprovalState, 'consumed', { type: 'ROLLBACK' })
-	await input.db
-		.prepare(
-			`UPDATE admin_account_deletion_approvals
-			 SET consumed_at = NULL
-			 WHERE id = ? AND consumed_at = ?`,
-		)
-		.bind(input.approvalId, input.consumedAt)
-		.run()
+	await runD1WithRetry(() =>
+		input.db
+			.prepare(
+				`UPDATE admin_account_deletion_approvals
+				 SET consumed_at = NULL
+				 WHERE id = ? AND consumed_at = ?`,
+			)
+			.bind(input.approvalId, input.consumedAt)
+			.run(),
+	)
 }
 
 export async function approveAdminAccountDeletion(input: {
@@ -758,6 +821,7 @@ export async function approveAdminAccountDeletion(input: {
 	approvalId: string
 	acknowledge: boolean
 	now?: Date
+	path?: '/admin/users' | '/admin/account-deletions'
 }) {
 	const now = input.now ?? new Date()
 	const nowIso = now.toISOString()
@@ -779,6 +843,9 @@ export async function approveAdminAccountDeletion(input: {
 		db: input.env.APP_DB,
 		approvalId: input.approvalId,
 		nowIso,
+		staleClaimBefore: new Date(
+			now.getTime() - adminAccountDeletionApprovalTtlMs,
+		).toISOString(),
 	})
 	if (!claimed) {
 		throw new AdminAccountHardDeleteError(
@@ -793,7 +860,7 @@ export async function approveAdminAccountDeletion(input: {
 			actor: input.actor,
 			targetStableUserId: row.target_stable_user_id,
 			acknowledge: input.acknowledge,
-			path: '/admin/account-deletions',
+			path: input.path ?? '/admin/account-deletions',
 		})
 	} catch (error) {
 		await releaseApproval({
@@ -849,16 +916,14 @@ export async function deleteAdminUserAccount(input: {
 		(await loadAdminAccountDeletionSummary(input.env, {
 			stableUserId: input.stableUserId,
 		})) ??
-		(await loadTombstonedDeletionTarget(
-			input.env.APP_DB,
-			input.stableUserId,
-		).then((tombstone) =>
-			tombstone
-				? {
-						handle: tombstone.handle,
-						email: tombstone.email,
-					}
-				: null,
+		(await loadTombstonedDeletionTarget(input.env, input.stableUserId).then(
+			(tombstone) =>
+				tombstone
+					? {
+							handle: tombstone.handle,
+							email: tombstone.email,
+						}
+					: null,
 		))
 	if (!summary) {
 		return adminOperationResult(
@@ -886,18 +951,26 @@ export async function deleteAdminUserAccount(input: {
 		)
 	}
 	try {
-		const deleted = await executeAdminAccountHardDelete({
+		const now = new Date()
+		const { approvalId } = await createAdminAccountDeletionApproval({
 			env: input.env,
 			actor: input.actor,
-			targetStableUserId: input.stableUserId,
+			target: { stableUserId: input.stableUserId },
+			now,
+		})
+		const deleted = await approveAdminAccountDeletion({
+			env: input.env,
+			actor: input.actor,
+			approvalId,
 			acknowledge: input.acknowledge,
+			now,
 			path: '/admin/users',
 		})
-		return { ok: true as const, handle: deleted.handle }
+		return { ok: true as const, ...deleted }
 	} catch (error) {
 		if (error instanceof AdminAccountHardDeleteError) {
 			return adminOperationResult(
-				{ ok: false as const, error: error.message },
+				{ ok: false as const, error: error.message, code: error.code },
 				error.status,
 			)
 		}
@@ -920,11 +993,11 @@ export async function approveAdminAccountDeletionForActor(input: {
 			approvalId: input.approvalId,
 			acknowledge: input.acknowledge,
 		})
-		return { ok: true as const, handle: deleted.handle }
+		return { ok: true as const, ...deleted }
 	} catch (error) {
 		if (error instanceof AdminAccountHardDeleteError) {
 			return adminOperationResult(
-				{ ok: false as const, error: error.message },
+				{ ok: false as const, error: error.message, code: error.code },
 				error.status,
 			)
 		}

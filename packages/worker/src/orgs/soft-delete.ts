@@ -988,6 +988,8 @@ export async function softDeleteUserAccount(input: {
 	actorUserId?: string | null
 	actorUsername?: string | null
 	now?: Date
+	tombstoneReceipt?: (deletedAt: string) => D1PreparedStatement
+	assertCanResume?: (deletedAt: string) => Promise<void>
 }) {
 	await assertUserDeleteNotBlockedAsSoleOwner({
 		db: input.env.APP_DB,
@@ -1012,17 +1014,20 @@ export async function softDeleteUserAccount(input: {
 		nowIso: (input.now ?? new Date()).toISOString(),
 		missingError: 'user_not_found_or_already_deleted',
 		stamp: async (stampAt) => {
-			const userUpdate = await appDb
+			const stamp = appDb
 				.prepare(
 					`UPDATE users
 					 SET deleted_at = ?, updated_at = ?
 					 WHERE stable_user_id = ? AND deleted_at IS NULL`,
 				)
 				.bind(stampAt, stampAt, input.userId)
-				.run()
-			return userUpdate.meta.changes ?? 0
+			const userUpdate = input.tombstoneReceipt
+				? (await appDb.batch([stamp, input.tombstoneReceipt(stampAt)]))[0]
+				: await stamp.run()
+			return userUpdate?.meta.changes ?? 0
 		},
 	})
+	if (resumed) await input.assertCanResume?.(deletedAt)
 	const fenceAt = new Date(deletedAt)
 
 	// A shared org is sole-owned only while this membership is still live and

@@ -35,10 +35,11 @@ export function AdminAccountDeletionApprovalPage(props: {
 					acknowledge: acknowledged,
 				},
 			})
-			return payload.handle
+			return payload
 		},
 	})
 	const summary = approval.status === 'pending' ? approval.summary : null
+	const resuming = approval.status === 'pending' && approval.resuming
 	const canApprove = summary
 		? canApproveAdminAccountDeletion({
 				acknowledgementRequired: summary.acknowledgementRequired,
@@ -68,12 +69,16 @@ export function AdminAccountDeletionApprovalPage(props: {
 				) : null}
 				{approval.status === 'consumed' ? (
 					<AccountManagementMessage>
-						This deletion was already approved.
+						A cleanup attempt already claimed this approval. Check
+						adminHandleGet for the current reservation.
 					</AccountManagementMessage>
 				) : null}
 				{mutation.isSuccess ? (
 					<AccountManagementMessage>
-						Deleted @{mutation.data}. The handle can be registered again.
+						Cleanup complete for @{mutation.data.handle}.
+						{mutation.data.handleReleased
+							? ' The handle was released.'
+							: ' The handle is still reserved. Check adminHandleGet for its holder.'}
 					</AccountManagementMessage>
 				) : null}
 				{summary && !mutation.isSuccess ? (
@@ -86,6 +91,11 @@ export function AdminAccountDeletionApprovalPage(props: {
 						}}
 					>
 						<AdminAccountDeletionSummaryList summary={summary} />
+						{resuming ? (
+							<AccountManagementMessage>
+								Account cleanup is incomplete and the handle is still reserved.
+							</AccountManagementMessage>
+						) : null}
 						<p css={{ margin: 0, color: colors.textMuted }}>
 							Deleting removes this person, their personal organization, and the
 							handle. Organizations they do not solely own stay, including other
@@ -126,7 +136,11 @@ export function AdminAccountDeletionApprovalPage(props: {
 								data-testid="admin-account-deletion-approve"
 								variant="danger"
 							>
-								{mutation.isPending ? 'Deleting…' : 'Approve'}
+								{mutation.isPending
+									? 'Deleting…'
+									: resuming
+										? 'Resume cleanup'
+										: 'Approve'}
 							</Button>
 						</div>
 					</form>
