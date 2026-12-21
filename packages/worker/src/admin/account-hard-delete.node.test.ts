@@ -5,6 +5,10 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { adminUserAccountDeleteCapability } from '#mcp/capabilities/admin/admin-user-account-delete.ts'
+import { adminHandleGetCapability } from '#mcp/capabilities/admin/admin-handle-get.ts'
+import { adminUserGetCapability } from '#mcp/capabilities/admin/admin-user-get.ts'
+import { adminUserCreateCapability } from '#mcp/capabilities/admin/admin-user-create.ts'
+import { d1LockRetryMaxAttempts } from '#worker/d1-retry.ts'
 import { isUsernameClaimedInIdentity } from '#worker/identity/generated-username.ts'
 import { getOrgHandleClaimError } from '#worker/orgs/org-handle-claim.ts'
 import { createSuccessfulDeletionEnv } from '#worker/test-support/account-deletion.ts'
@@ -15,9 +19,13 @@ import {
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
-import { softDeleteUserAccount } from '#worker/orgs/soft-delete.ts'
+import {
+	restoreUserAccount,
+	softDeleteUserAccount,
+} from '#worker/orgs/soft-delete.ts'
 import {
 	approveAdminAccountDeletion,
+	approveAdminAccountDeletionForActor,
 	deleteAdminUserAccount,
 	createAdminAccountDeletionApproval,
 	executeAdminAccountHardDelete,
@@ -215,6 +223,29 @@ async function userCount(db: D1Database, username: string) {
 		.bind(username)
 		.first<{ count: number }>()
 	return Number(row?.count ?? 0)
+}
+
+function interruptFinalPurge(
+	db: D1Database,
+	beforeFailure?: () => Promise<void>,
+) {
+	const batch = db.batch.bind(db)
+	return vi
+		.spyOn(db, 'batch')
+		.mockImplementation(async <T>(statements: Array<D1PreparedStatement>) => {
+			if (
+				statements.some(
+					(statement) =>
+						'query' in statement &&
+						typeof statement.query === 'string' &&
+						statement.query.startsWith('DELETE FROM users WHERE id = ?'),
+				)
+			) {
+				await beforeFailure?.()
+				throw new Error('Cleanup interrupted.')
+			}
+			return batch<T>(statements)
+		})
 }
 
 test('adminUserAccountDelete returns an approval URL and deletes only after approve', async () => {
@@ -577,7 +608,12 @@ test('sole ownership of a non-personal org and paid billing require acknowledgem
 		handleConfirmation: 'paid-user',
 		acknowledge: true,
 	})
-	expect(removed).toEqual({ ok: true, handle: 'paid-user' })
+	expect(removed).toEqual({
+		ok: true,
+		handle: 'paid-user',
+		cleanupStatus: 'complete',
+		handleReleased: true,
+	})
 	expect(await userCount(appDb, 'paid-user')).toBe(0)
 	expect(await isUsernameClaimedInIdentity(appDb, 'paid-user')).toBe(false)
 })
@@ -624,12 +660,19 @@ test('a partial delete resumes from the tombstone and the last admin is kept', a
 		actor,
 		target: { stableUserId: targetId },
 	})
-	await softDeleteUserAccount({
-		env,
-		userId: targetId as never,
-		actorUserId: adminId,
-		actorUsername: 'only-admin',
-	})
+	const interrupted = interruptFinalPurge(appDb)
+	try {
+		await expect(
+			approveAdminAccountDeletion({
+				env,
+				actor,
+				approvalId: approval.approvalId,
+				acknowledge: true,
+			}),
+		).rejects.toMatchObject({ code: 'cleanup_failed' })
+	} finally {
+		interrupted.mockRestore()
+	}
 	const page = await readAdminAccountDeletionApproval({
 		env,
 		approvalId: approval.approvalId,
@@ -650,4 +693,582 @@ test('a partial delete resumes from the tombstone and the last admin is kept', a
 	expect(await userCount(appDb, 'half-deleted')).toBe(0)
 	expect(await isUsernameClaimedInIdentity(appDb, 'half-deleted')).toBe(false)
 	expect(await userCount(appDb, 'only-admin')).toBe(1)
+})
+
+test('recovers a legacy tombstone stamped by an admin without a receipt', async () => {
+	const { env, appDb } = createEnv()
+	const adminId = await seedPerson(appDb, {
+		id: 1,
+		username: 'ops-admin',
+		email: 'admin@example.com',
+		admin: true,
+	})
+	const username = 'legacy-deletion'
+	const targetId = await seedPerson(appDb, {
+		id: 2,
+		username,
+		email: 'original@example.com',
+	})
+	const actor = {
+		stableUserId: adminId,
+		email: 'admin@example.com',
+		username: 'ops-admin',
+	}
+	await softDeleteUserAccount({
+		env,
+		userId: targetId as never,
+		actorUserId: adminId,
+		actorUsername: actor.username,
+	})
+
+	const ctx = caller(env, adminId, ['admin'])
+	expect(await adminUserGetCapability.handler({ username }, ctx)).toMatchObject(
+		{
+			user: null,
+			deletion: { cleanupStatus: 'cleanup_incomplete', handleReleased: false },
+		},
+	)
+	expect(
+		await adminHandleGetCapability.handler({ handle: username }, ctx),
+	).toMatchObject({
+		handleStatus: 'held',
+		cleanupIncomplete: true,
+	})
+	const fresh = await createAdminAccountDeletionApproval({
+		env,
+		actor,
+		target: { stableUserId: targetId },
+	})
+	expect(fresh.resuming).toBe(true)
+	await expect(
+		approveAdminAccountDeletion({
+			env,
+			actor,
+			approvalId: fresh.approvalId,
+			acknowledge: true,
+		}),
+	).resolves.toEqual({
+		handle: username,
+		cleanupStatus: 'complete',
+		handleReleased: true,
+	})
+})
+
+test('never-approved links cannot turn a self-deletion into admin cleanup', async () => {
+	const { env, appDb } = createEnv()
+	const adminId = await seedPerson(appDb, {
+		id: 1,
+		username: 'ops-admin',
+		email: 'admin@example.com',
+		admin: true,
+	})
+	const username = 'self-deleted'
+	const targetId = await seedPerson(appDb, {
+		id: 2,
+		username,
+		email: 'self@example.com',
+	})
+	const actor = {
+		stableUserId: adminId,
+		email: 'admin@example.com',
+		username: 'ops-admin',
+	}
+	const target = { stableUserId: targetId }
+	const expired = await createAdminAccountDeletionApproval({
+		env,
+		actor,
+		target,
+		now: new Date(Date.now() - 48 * 60 * 60 * 1000),
+	})
+	await softDeleteUserAccount({
+		env,
+		userId: targetId as never,
+		actorUserId: targetId,
+		actorUsername: username,
+	})
+	await softDeleteUserAccount({
+		env,
+		userId: targetId as never,
+		actorUserId: adminId,
+		actorUsername: actor.username,
+	})
+	const ctx = caller(env, adminId, ['admin'])
+	expect(
+		await readAdminAccountDeletionApproval({
+			env,
+			approvalId: expired.approvalId,
+		}),
+	).toEqual({ status: 'expired' })
+	expect(await adminUserGetCapability.handler({ username }, ctx)).toMatchObject(
+		{
+			user: null,
+			deletion: { cleanupStatus: 'soft_deleted', handleReleased: false },
+		},
+	)
+	expect(
+		await adminHandleGetCapability.handler({ handle: username }, ctx),
+	).toMatchObject({
+		handleStatus: 'held',
+		cleanupIncomplete: false,
+	})
+	await expect(
+		createAdminAccountDeletionApproval({ env, actor, target }),
+	).rejects.toMatchObject({ code: 'not_found' })
+
+	await restoreUserAccount({ env, userId: targetId as never })
+	const pending = await createAdminAccountDeletionApproval({
+		env,
+		actor,
+		target,
+	})
+	await softDeleteUserAccount({
+		env,
+		userId: targetId as never,
+		actorUserId: targetId,
+		actorUsername: username,
+	})
+	expect(
+		await readAdminAccountDeletionApproval({
+			env,
+			approvalId: pending.approvalId,
+		}),
+	).toEqual({ status: 'missing' })
+	await expect(
+		approveAdminAccountDeletion({
+			env,
+			actor,
+			approvalId: pending.approvalId,
+			acknowledge: true,
+		}),
+	).rejects.toMatchObject({ code: 'not_found' })
+	await restoreUserAccount({ env, userId: targetId as never })
+	expect(await userCount(appDb, username)).toBe(1)
+})
+
+test('resumes approved hard deletion after D1 overload and allows username reuse', async () => {
+	const { env, appDb } = createEnv()
+	const adminId = await seedPerson(appDb, {
+		id: 1,
+		username: 'ops-admin',
+		email: 'admin@example.com',
+		admin: true,
+	})
+	const username = 'reusable-user'
+	const targetId = await seedPerson(appDb, {
+		id: 2,
+		username,
+		email: 'original@example.com',
+	})
+	const actor = {
+		stableUserId: adminId,
+		email: 'admin@example.com',
+		username: 'ops-admin',
+		roles: ['admin'],
+	}
+	const ctx = caller(env, adminId, actor.roles)
+	const initialTime = new Date(Date.now() - 48 * 60 * 60 * 1000)
+	const { approvalId } = await createAdminAccountDeletionApproval({
+		env,
+		actor,
+		target: { stableUserId: targetId },
+		now: initialTime,
+	})
+	let overloadsLeft = d1LockRetryMaxAttempts
+	const prepare = appDb.prepare.bind(appDb)
+	const overloaded = vi.fn(async () => {
+		throw new Error('D1_ERROR: D1 DB is overloaded. Too many requests queued.')
+	})
+	const injected = vi.spyOn(appDb, 'prepare').mockImplementation((sql) => {
+		const statement = prepare(sql)
+		if (!/^DELETE FROM orgs WHERE id = \?/i.test(sql)) return statement
+		const bind = statement.bind.bind(statement)
+		statement.bind = (...params) => {
+			const bound = bind(...params)
+			const run = bound.run.bind(bound)
+			bound.run = async <T>() => {
+				if (overloadsLeft > 0) {
+					overloadsLeft--
+					return overloaded()
+				}
+				return run<T>()
+			}
+			return bound
+		}
+		return statement
+	})
+	await expect(
+		approveAdminAccountDeletion({
+			env,
+			actor,
+			approvalId,
+			acknowledge: true,
+			now: initialTime,
+		}),
+	).rejects.toMatchObject({ code: 'cleanup_failed' })
+	expect(overloaded).toHaveBeenCalledTimes(d1LockRetryMaxAttempts)
+
+	const user = await adminUserGetCapability.handler({ username }, ctx)
+	expect(user).toMatchObject({
+		user: null,
+		deletion: {
+			stableUserId: targetId,
+			handle: username,
+			cleanupStatus: 'cleanup_incomplete',
+			handleReleased: false,
+		},
+	})
+	const handle = await adminHandleGetCapability.handler(
+		{ handle: username },
+		ctx,
+	)
+	expect(handle).toMatchObject({
+		handleStatus: 'held',
+		cleanupIncomplete: true,
+		total: 3,
+	})
+	expect(handle.holders.every((holder) => holder.deletedAt !== null)).toBe(true)
+	await expect(
+		adminUserCreateCapability.handler(
+			{ username, email: 'replacement@example.com' },
+			ctx,
+		),
+	).rejects.toThrow('Username already registered.')
+	expect(
+		await readAdminAccountDeletionApproval({
+			env,
+			approvalId,
+			now: initialTime,
+		}),
+	).toMatchObject({ status: 'pending', resuming: true })
+	expect(
+		await readAdminAccountDeletionApproval({ env, approvalId }),
+	).toMatchObject({ status: 'expired' })
+
+	const fresh = await adminUserAccountDeleteCapability.handler(
+		{ stableUserId: targetId },
+		ctx,
+	)
+	expect(fresh).toMatchObject({ status: 'approval_required', resuming: true })
+	const freshId = new URL(fresh.approvalUrl).pathname.split('/').at(-1) ?? ''
+	await expect(
+		approveAdminAccountDeletionForActor({
+			env,
+			actor: { ...actor, roles: ['user'] },
+			approvalId: freshId,
+			acknowledge: true,
+		}),
+	).rejects.toThrow('Admin role is required.')
+	overloadsLeft = 1
+	await expect(
+		approveAdminAccountDeletionForActor({
+			env,
+			actor,
+			approvalId: freshId,
+			acknowledge: true,
+		}),
+	).resolves.toEqual({
+		ok: true,
+		handle: username,
+		cleanupStatus: 'complete',
+		handleReleased: true,
+	})
+	expect(overloaded).toHaveBeenCalledTimes(d1LockRetryMaxAttempts + 1)
+	injected.mockRestore()
+	expect(
+		await adminUserGetCapability.handler({ stableUserId: targetId }, ctx),
+	).toEqual({ user: null, deletion: null })
+	expect(
+		await adminHandleGetCapability.handler({ handle: username }, ctx),
+	).toMatchObject({
+		handleStatus: 'unclaimed',
+		cleanupIncomplete: false,
+		total: 0,
+	})
+	const replacement = await adminUserCreateCapability.handler(
+		{ username, email: 'replacement@example.com' },
+		ctx,
+	)
+	expect(replacement.createdUser).toMatchObject({
+		username,
+		email: 'replacement@example.com',
+	})
+	expect(replacement.createdUser.stableUserId).not.toBe(targetId)
+	await expect(
+		approveAdminAccountDeletionForActor({
+			env,
+			actor,
+			approvalId: freshId,
+			acknowledge: true,
+		}),
+	).rejects.toMatchObject({ data: { code: 'approval_invalid' } })
+	expect(await adminUserGetCapability.handler({ username }, ctx)).toMatchObject(
+		{
+			user: { stableUserId: replacement.createdUser.stableUserId },
+			deletion: null,
+		},
+	)
+}, 15_000)
+
+test('retains the restored account graph when restore wins before the final purge batch', async () => {
+	const { env, appDb } = createEnv()
+	const username = 'restored-user'
+	const targetId = await seedPerson(appDb, {
+		id: 2,
+		username,
+		email: 'restore@example.com',
+	})
+	const actor = {
+		stableUserId: 'admin',
+		email: 'admin@example.com',
+		username: 'ops-admin',
+	}
+	const batch = appDb.batch.bind(appDb)
+	let restored = false
+	const pause = vi
+		.spyOn(appDb, 'batch')
+		.mockImplementation(async <T>(statements: Array<D1PreparedStatement>) => {
+			if (
+				!restored &&
+				statements.some(
+					(statement) =>
+						'query' in statement &&
+						typeof statement.query === 'string' &&
+						statement.query.startsWith('DELETE FROM users WHERE id = ?'),
+				)
+			) {
+				restored = true
+				await restoreUserAccount({ env, userId: targetId as never })
+			}
+			return batch<T>(statements)
+		})
+	try {
+		await expect(
+			executeAdminAccountHardDelete({
+				env,
+				actor,
+				targetStableUserId: targetId,
+				acknowledge: true,
+				path: '/admin/users',
+			}),
+		).rejects.toMatchObject({ code: 'cleanup_failed' })
+		expect(restored).toBe(true)
+		expect(
+			await appDb
+				.prepare('SELECT deleted_at FROM users WHERE stable_user_id = ?')
+				.bind(targetId)
+				.first(),
+		).toEqual({ deleted_at: null })
+		expect(
+			await appDb
+				.prepare(
+					'SELECT role, deleted_at FROM org_memberships WHERE org_id = ? AND user_id = ?',
+				)
+				.bind(targetId, targetId)
+				.first(),
+		).toEqual({ role: 'owner', deleted_at: null })
+		expect(
+			await appDb
+				.prepare('SELECT org_id FROM handles WHERE handle = ?')
+				.bind(username)
+				.first(),
+		).toEqual({ org_id: targetId })
+	} finally {
+		pause.mockRestore()
+	}
+})
+
+test('claims the website confirmation before cleanup and recovers it with a fresh approval', async () => {
+	const { env, appDb } = createEnv()
+	const adminId = await seedPerson(appDb, {
+		id: 1,
+		username: 'ops-admin',
+		email: 'admin@example.com',
+		admin: true,
+	})
+	const username = 'website-deletion'
+	const targetId = await seedPerson(appDb, {
+		id: 2,
+		username,
+		email: 'original@example.com',
+	})
+	const actor = {
+		stableUserId: adminId,
+		email: 'admin@example.com',
+		username: 'ops-admin',
+		roles: ['admin'],
+	}
+	const websiteApproval = vi.fn(async () =>
+		appDb
+			.prepare(
+				`SELECT requested_by_stable_user_id, consumed_at
+			 FROM admin_account_deletion_approvals
+			 WHERE target_stable_user_id = ? AND expires_at > created_at`,
+			)
+			.bind(targetId)
+			.first(),
+	)
+	const interrupted = interruptFinalPurge(appDb, async () => {
+		await websiteApproval()
+	})
+	try {
+		await expect(
+			deleteAdminUserAccount({
+				env,
+				actor,
+				stableUserId: targetId,
+				handleConfirmation: username,
+				acknowledge: true,
+			}),
+		).rejects.toThrow('Account cleanup did not finish')
+	} finally {
+		interrupted.mockRestore()
+	}
+	expect(websiteApproval).toHaveBeenCalledTimes(1)
+	await expect(websiteApproval.mock.results[0]?.value).resolves.toEqual({
+		requested_by_stable_user_id: adminId,
+		consumed_at: expect.any(String),
+	})
+	const ctx = caller(env, adminId, actor.roles)
+	expect(
+		await adminHandleGetCapability.handler({ handle: username }, ctx),
+	).toMatchObject({
+		handleStatus: 'held',
+		cleanupIncomplete: true,
+	})
+	const fresh = await createAdminAccountDeletionApproval({
+		env,
+		actor,
+		target: { stableUserId: targetId },
+	})
+	expect(fresh.resuming).toBe(true)
+	await expect(
+		approveAdminAccountDeletion({
+			env,
+			actor,
+			approvalId: fresh.approvalId,
+			acknowledge: true,
+		}),
+	).resolves.toEqual({
+		handle: username,
+		cleanupStatus: 'complete',
+		handleReleased: true,
+	})
+})
+
+test('reports a held handle when the live personal org still reserves its slug', async () => {
+	const { env, appDb } = createEnv()
+	const username = 'held-by-org'
+	const targetId = await seedPerson(appDb, {
+		id: 2,
+		username,
+		email: 'original@example.com',
+	})
+	await appDb
+		.prepare('DELETE FROM org_memberships WHERE org_id = ? AND user_id = ?')
+		.bind(targetId, targetId)
+		.run()
+	const result = await executeAdminAccountHardDelete({
+		env,
+		actor: {
+			stableUserId: 'admin',
+			email: 'admin@example.com',
+			username: 'ops-admin',
+		},
+		targetStableUserId: targetId,
+		acknowledge: true,
+		path: '/admin/users',
+	})
+	expect(await userCount(appDb, username)).toBe(0)
+	expect(await isUsernameClaimedInIdentity(appDb, username)).toBe(true)
+	expect(result).toEqual({
+		handle: username,
+		cleanupStatus: 'complete',
+		handleReleased: false,
+	})
+})
+
+test('another admin can resume cleanup after the confirming admin is purged', async () => {
+	const { env, appDb } = createEnv()
+	const approverId = await seedPerson(appDb, {
+		id: 1,
+		username: 'first-admin',
+		email: 'first-admin@example.com',
+		admin: true,
+	})
+	const recoveryAdminId = await seedPerson(appDb, {
+		id: 2,
+		username: 'recovery-admin',
+		email: 'recovery-admin@example.com',
+		admin: true,
+	})
+	const username = 'interrupted-deletion'
+	const targetId = await seedPerson(appDb, {
+		id: 3,
+		username,
+		email: 'original@example.com',
+	})
+	const approver = {
+		stableUserId: approverId,
+		email: 'first-admin@example.com',
+		username: 'first-admin',
+		roles: ['admin'],
+	}
+	const recoveryAdmin = {
+		stableUserId: recoveryAdminId,
+		email: 'recovery-admin@example.com',
+		username: 'recovery-admin',
+		roles: ['admin'],
+	}
+	const interrupted = interruptFinalPurge(appDb)
+	try {
+		await expect(
+			deleteAdminUserAccount({
+				env,
+				actor: approver,
+				stableUserId: targetId,
+				handleConfirmation: username,
+				acknowledge: true,
+			}),
+		).rejects.toThrow('Account cleanup did not finish')
+	} finally {
+		interrupted.mockRestore()
+	}
+	await expect(
+		deleteAdminUserAccount({
+			env,
+			actor: recoveryAdmin,
+			stableUserId: approverId,
+			handleConfirmation: approver.username,
+			acknowledge: true,
+		}),
+	).resolves.toMatchObject({ cleanupStatus: 'complete' })
+	expect(await userCount(appDb, approver.username)).toBe(0)
+	expect(
+		await appDb
+			.prepare(
+				`SELECT requested_by_stable_user_id FROM admin_account_deletion_approvals
+		 WHERE target_stable_user_id = ?`,
+			)
+			.bind(targetId)
+			.all()
+			.then((result) => result.results),
+	).toEqual([{ requested_by_stable_user_id: targetId }])
+	const fresh = await createAdminAccountDeletionApproval({
+		env,
+		actor: recoveryAdmin,
+		target: { stableUserId: targetId },
+	})
+	expect(fresh.resuming).toBe(true)
+	await expect(
+		approveAdminAccountDeletion({
+			env,
+			actor: recoveryAdmin,
+			approvalId: fresh.approvalId,
+			acknowledge: true,
+		}),
+	).resolves.toEqual({
+		handle: username,
+		cleanupStatus: 'complete',
+		handleReleased: true,
+	})
 })

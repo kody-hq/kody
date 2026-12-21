@@ -639,9 +639,11 @@ export function AdminUsersPage(props: {
 									void submitVerificationAction(action),
 								onSubmitModerationAction: (action) =>
 									void submitModerationAction(action),
-								onAccountDeleted: (handle) => {
+								onAccountDeleted: (handle, handleReleased) => {
 									setMessage(
-										`Deleted @${handle}. The handle can be registered again.`,
+										handleReleased
+											? `Deleted @${handle}. The handle was released.`
+											: `Deleted @${handle}. The handle is still reserved.`,
 									)
 									void invalidatePages()
 									void router.navigate({

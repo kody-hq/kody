@@ -47,6 +47,11 @@ const outputSchema = z.object({
 			'Open this page, review the account, and click Approve. Nothing is deleted until then.',
 		),
 	expiresAt: z.string(),
+	resuming: z
+		.boolean()
+		.describe(
+			'True when the approval page will resume cleanup for a tombstoned account.',
+		),
 	acknowledgementRequired: z.boolean(),
 	acknowledgementReasons: z.array(
 		z.enum(adminAccountDeletionAcknowledgementReasons),
@@ -61,7 +66,7 @@ export const adminUserAccountDeleteCapability = defineDomainCapability(
 		name: 'adminUserAccountDelete',
 		contextRuns: 'deny',
 		description:
-			'Admin only. Start hard deletion of one account; returns a 24h approval URL without deleting anything. Open it, verify identity, plan and resource counts, then click Approve. Packages, sole ownership of a team org or paid billing require extra acknowledgement. Approval frees the handle, removes the personal org and preserves orgs the person does not solely own.',
+			'Admin only. Start hard deletion or obtain a new approval for incomplete cleanup of one account. Returns a 24h approval URL without deleting anything. Open it, verify identity, plan and resource counts, then approve. Packages, sole ownership of a team org or paid billing require extra acknowledgement for a live account. Cleanup frees the handle, removes the personal org and preserves orgs the person does not solely own.',
 		keywords: [
 			'admin',
 			'user',
@@ -115,9 +120,12 @@ export const adminUserAccountDeleteCapability = defineDomainCapability(
 						status: 'approval_required' as const,
 						approvalUrl,
 						expiresAt: created.expiresAt,
+						resuming: created.resuming,
 						acknowledgementRequired: created.summary.acknowledgementRequired,
 						acknowledgementReasons: created.summary.acknowledgementReasons,
-						message: `Nothing was deleted. Send the admin to ${approvalUrl} to review @${created.summary.handle} and click Approve.${acknowledgement}`,
+						message: created.resuming
+							? `Cleanup is incomplete. Send the admin to ${approvalUrl} to review @${created.summary.handle} and click Resume cleanup.${acknowledgement}`
+							: `Nothing was deleted. Send the admin to ${approvalUrl} to review @${created.summary.handle} and click Approve.${acknowledgement}`,
 					}
 				},
 				{

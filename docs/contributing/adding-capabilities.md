@@ -192,7 +192,15 @@ storage, OAuth grants, remote connectors).
 - **`adminHandleGet`:** who holds a handle across `handles`, `orgs.slug`,
   `users.username` including soft-deleted rows, case-insensitive with
   reserved-name hyphen and underscore compaction; returns owner kind, id,
-  `created_at`, stored spelling and `deleted_at`. Not a public search path.
+  `created_at`, stored spelling, `deleted_at`, whether any matching holder
+  remains, and whether account cleanup is incomplete. Not a public search path.
+- **Hard-delete recovery:** `adminUserGet` returns deletion metadata separately
+  from the live account record. If an admin hard delete started cleanup for that
+  tombstone, use the same approval page to resume cleanup or call
+  `adminUserAccountDelete` with its stable user id for a fresh approval. The
+  approval response confirms whether cleanup completed and the account released
+  its handle. `adminHandleGet` checks whether any matching holder currently
+  remains.
 - **Package diagnostics** (ids, SHAs, hashes and counts only, never contents,
   logs, errors, tokens or secrets; see run records):
   `adminPackagePlacementFailures`

@@ -63,6 +63,16 @@ const outputSchema = z.object({
 	truncated: z
 		.boolean()
 		.describe('True when total is greater than the 50 holders returned.'),
+	handleStatus: z
+		.enum(['held', 'unclaimed'])
+		.describe(
+			'Whether any stored holder matches the compact lookup. This does not check reserved-name policy.',
+		),
+	cleanupIncomplete: z
+		.boolean()
+		.describe(
+			'A matching tombstoned person or personal org still has an admin hard-delete approval record. Use adminUserAccountDelete to obtain a new approval if needed.',
+		),
 })
 
 export const adminHandleGetCapability = defineDomainCapability(
@@ -72,7 +82,7 @@ export const adminHandleGetCapability = defineDomainCapability(
 		name: 'adminHandleGet',
 		contextRuns: 'deny',
 		description:
-			'Resolve one handle across handles, org slugs, and usernames, including soft-deleted rows. Match is case-insensitive and strips hyphens and underscores the same way reserved-name checks do. Returns owner kind, id, and created_at only. Admin-only; never a public search or profile lookup.',
+			'Resolve one handle across handles, org slugs, and usernames, including soft-deleted rows. Reports whether a handle is held and whether account cleanup is incomplete. Match is case-insensitive and strips hyphens and underscores the same way reserved-name checks do. Admin-only; never a public search or profile lookup.',
 		keywords: [
 			'admin',
 			'handle',
@@ -88,7 +98,8 @@ export const adminHandleGetCapability = defineDomainCapability(
 			return auditAdminCapabilityInvocation(
 				ctx,
 				'adminHandleGet',
-				async () => loadAdminHandleHolders(ctx.env.APP_DB, args.handle),
+				async () =>
+					loadAdminHandleHolders(ctx.env.APP_DB, args.handle, ctx.env.AUDIT_DB),
 				{
 					successReason: (result) =>
 						`compact=${result.compact};returned=${String(result.holders.length)};total=${String(result.total)};truncated=${String(result.truncated)}`,
