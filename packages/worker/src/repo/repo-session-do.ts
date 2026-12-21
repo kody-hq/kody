@@ -2469,7 +2469,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			await checkLegacyPlaceholderPublish({
 				env: this.env,
 				source,
-				files: snapshotFiles,
+				files: omitKodyIgnoredFiles(snapshotFiles, source.source_root),
 				nextCommit: publishedCommit,
 			}),
 		)
@@ -5346,6 +5346,9 @@ class RepoSessionBase extends DurableObject<Env> {
 					message: approval.message,
 					approval,
 					credentialNotice,
+					...(legacyNotice
+						? { legacyPlaceholderPublishNotice: legacyNotice }
+						: {}),
 				}
 			}
 			if (lockedPackage) {

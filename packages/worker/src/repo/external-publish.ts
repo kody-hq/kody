@@ -7,7 +7,10 @@ import {
 	credentialSupplierAliasPublishNotice,
 } from '#worker/package-registry/manifest.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import { legacyPlaceholderPublishNotice } from '#worker/credentials/legacy-placeholder-publish-gate.ts'
+import {
+	checkLegacyPlaceholderPublish,
+	legacyPlaceholderPublishNotice,
+} from '#worker/credentials/legacy-placeholder-publish-gate.ts'
 import { ApiError } from '#worker/open-api/errors.ts'
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
 import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
@@ -26,11 +29,13 @@ import {
 } from '#worker/package-registry/package-publish-lock.ts'
 import {
 	hasPublishedRuntimeArtifacts,
+	loadPublishedSourceSnapshot,
 	publishedPublishChecksAreCurrent,
 	writePublishedPublishChecksVersion,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { repoRelativeSourceFiles } from './published-source-files.ts'
 import { loadPublishedEntityManifest } from './published-source.ts'
+import { toPinnedSourceView } from './serving-commit.ts'
 import { buildOidcWebhookPublishNotice } from '#worker/package-registry/oidc-webhook-publish.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
@@ -553,11 +558,48 @@ export async function publishFromExternalRef(input: {
 				published && buildOidcWebhookPublishNotice(published.manifest)
 			const supplierAliasNotice =
 				published && credentialSupplierAliasPublishNotice(published.manifest)
+			let legacyNotice: string | null = null
+			if (source.entity_kind === 'package' && input.work) {
+				const notices = await input.work.loadNotices({
+					source,
+					nextCommit: input.newCommit,
+					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
+				})
+				legacyNotice = legacyPlaceholderPublishNotice(
+					notices.legacyPlaceholderPublish ?? null,
+				)
+			} else if (source.entity_kind === 'package') {
+				const snapshot = await loadPublishedSourceSnapshot({
+					env: input.env,
+					userId: input.userId,
+					source: toPinnedSourceView(source, input.newCommit),
+				}).catch((error: unknown) => {
+					reportHandledError(
+						'load-external-publish-retry-legacy-snapshot',
+						error,
+					)
+					return null
+				})
+				legacyNotice = legacyPlaceholderPublishNotice(
+					await checkLegacyPlaceholderPublish({
+						env: input.env,
+						source,
+						files:
+							snapshot && !snapshot.recoveredFromArtifacts
+								? snapshot.files
+								: {},
+						nextCommit: input.newCommit,
+					}),
+				)
+			}
 			await input.beforeFinalize?.()
 			await input.releaseCloneGitObjects?.()
 			return {
 				status: 'already_published',
 				published_commit: source.published_commit,
+				...(legacyNotice
+					? { legacy_placeholder_publish_notice: legacyNotice }
+					: {}),
 				...(oidcNotice ? { oidc_webhook_publish_notice: oidcNotice } : {}),
 				...(supplierAliasNotice
 					? { credential_supplier_alias_notice: supplierAliasNotice }

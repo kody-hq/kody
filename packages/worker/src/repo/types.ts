@@ -304,6 +304,7 @@ export type RepoSessionPublishResult =
 			currentPublishedCommit: string | null
 			approval: CredentialNeedsApprovalRequired
 			credentialNotice: string | null
+			legacyPlaceholderPublishNotice?: string
 	  }
 
 export type RepoExternalPublishResult =

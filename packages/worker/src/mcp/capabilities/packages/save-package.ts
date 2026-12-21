@@ -545,9 +545,13 @@ export const savePackageCapability = defineDomainCapability(
 						ownerUserId: owner.ownerUserId,
 					})
 					throw new McpCallerError(
-						bundle
-							? `${message} ${pausedPublishBundleMessage(bundle)}`
-							: message,
+						[
+							message,
+							bundle ? pausedPublishBundleMessage(bundle) : null,
+							legacyPlaceholderPublishNotice,
+						]
+							.filter(Boolean)
+							.join(' '),
 						{ cause: error },
 					)
 				}

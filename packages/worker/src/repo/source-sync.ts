@@ -548,6 +548,10 @@ export async function syncArtifactSourceSnapshot(
 				})
 			case 'approval_required':
 				keepSession = true
+				if (publishResult.legacyPlaceholderPublishNotice)
+					input.onLegacyPlaceholderPublishNotice?.(
+						publishResult.legacyPlaceholderPublishNotice,
+					)
 				throw new PackageCredentialNeedsApprovalError(publishResult.approval)
 			case 'checks_outdated':
 			case 'base_moved':

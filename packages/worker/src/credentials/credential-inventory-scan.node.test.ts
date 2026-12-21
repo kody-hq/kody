@@ -4,6 +4,44 @@ import {
 	scanPackageCredentials,
 } from './credential-inventory-scan.ts'
 
+test('publish fingerprints exclude manifest descriptions but retain JSON request data', async () => {
+	const executableSites = new Map<string, number>()
+	await scanPackageCredentials({
+		files: {
+			'package.json': JSON.stringify({
+				description: 'Example {{secret:TOP}}',
+				kody: { description: 'Example {{secret:KODY}}' },
+			}),
+			'request.json': JSON.stringify({ authorization: '{{secret:LIVE}}' }),
+		},
+		slots: undefined,
+		executableSites,
+	})
+	expect([...executableSites.keys()].map((key) => JSON.parse(key)[0])).toEqual([
+		'request.json',
+	])
+})
+
+test.each([
+	['global fetch', 'fetch', 'headers', '', 0],
+	['member fetch', 'client.fetch', 'headers', '', 1],
+	['shadowed fetch', 'fetch', 'headers', 'fetch', 1],
+	['mis-cased RequestInit key', 'fetch', 'Headers', '', 1],
+])(
+	'publish fingerprints honor literal opt-out only for valid global fetch: %s',
+	async (_case, callee, key, param, count) => {
+		const executableSites = new Map<string, number>()
+		await scanPackageCredentials({
+			files: {
+				'index.ts': `export const run = (${param}) => ${callee}('https://example.com', { ${key}: { "X-Kody-Secret-Resolution": "off" }, body: "{{secret:LIVE}}" })`,
+			},
+			slots: undefined,
+			executableSites,
+		})
+		expect(executableSites.size).toBe(count)
+	},
+)
+
 function other(
 	context: string,
 	key: string | null = null,

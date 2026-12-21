@@ -820,18 +820,20 @@ test('workspace-path publish stores check files keyed from the repo root', async
 
 test('returns no-op when commit is already current', async () => {
 	setupPublish()
+	mockModule.loadPublishedSourceSnapshot.mockResolvedValue({
+		files: { 'package.json': '{"key":"{{secret:LIVE}}"}' },
+	})
 	const alreadyPublished = {
 		status: 'already_published',
 		published_commit: 'commit-old',
+		legacy_placeholder_publish_notice: expect.stringContaining(
+			'adminPackageCodemodDryRun',
+		),
 	}
 
 	await expect(
 		publish({ newCommit: 'commit-old', files: {} }),
 	).resolves.toEqual(alreadyPublished)
-	// Re-invoking after a partial/timed-out publish whose D1 published_commit
-	// already matches the pushed HEAD must stay a no-op. This is what makes
-	// overlapping inline + durable escalation safe: the second attempt cannot
-	// double-apply checks or D1 writes.
 	await expect(
 		publish({
 			newCommit: 'commit-old',

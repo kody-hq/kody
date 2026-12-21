@@ -11,6 +11,7 @@
  * not followed either. Placeholder counts are source occurrences: following a
  * binding adds references, not occurrences.
  */
+import { parseJsonText } from '#worker/outbound/typed-failure.ts'
 import type {
 	PackageCredentialSlot,
 	PackageCredentialSlotKind,
@@ -471,8 +472,30 @@ export async function scanPackageCredentials(input: {
 					scan.placeholderUse,
 					text,
 					/\.json$/i.test(path),
-					recordSiteForPath(path),
+					path === 'package.json' ? undefined : recordSiteForPath(path),
 				)
+			}
+		}
+		const manifest = input.files['package.json']
+		const recordManifestSite = recordSiteForPath('package.json')
+		if (manifest && recordManifestSite) {
+			const parsed = parseJsonText(manifest)
+			let text = manifest
+			if (
+				parsed.kind === 'ok' &&
+				parsed.value &&
+				typeof parsed.value === 'object' &&
+				!Array.isArray(parsed.value)
+			) {
+				const value = parsed.value as Record<string, unknown>
+				delete value.description
+				if (value.kody && typeof value.kody === 'object') {
+					delete (value.kody as Record<string, unknown>).description
+				}
+				text = JSON.stringify(value)
+			}
+			for (const match of findPlaceholderMatches(text)) {
+				recordManifestSite(text, match, null, [])
 			}
 		}
 	}
@@ -977,6 +1000,10 @@ function scanParsedModule(
 				constants: constantsIn(ancestors),
 				referencedDisplayNames,
 				classifyPlaceholderUse: scan.placeholderUse !== undefined,
+				isGlobalFetch: (call, scopesBeforeCall) =>
+					call.callee?.type === 'Identifier' &&
+					getNodeName(call.callee) === 'fetch' &&
+					declaringScope(scopes, 'fetch', scopesBeforeCall) == null,
 				binding: (declarator) => {
 					const name = getNodeName(declarator.id)
 					const binding = bindingInScope(scopes, name, [
@@ -1150,6 +1177,7 @@ type ClassifyContext = {
 	constants: ReadonlyMap<string, string>
 	referencedDisplayNames: ReadonlySet<string>
 	classifyPlaceholderUse: boolean
+	isGlobalFetch: (call: AstNode, ancestors: ReadonlyArray<AstNode>) => boolean
 	/** Whether the variable a declarator binds is read, reassigned, or unused. */
 	binding: (declarator: AstNode) => 'read' | 'reassigned' | 'unused'
 }
@@ -1313,7 +1341,7 @@ function classifyPlacement(
 		return { type: 'basic' }
 	if (
 		context.classifyPlaceholderUse &&
-		isLiteralRequestPlaceholder(node, ancestors)
+		isLiteralRequestPlaceholder(node, ancestors, context.isGlobalFetch)
 	)
 		return otherPlacement('display')
 	const displayOnly = displayOnlyPlacement(
@@ -1395,28 +1423,30 @@ function classifyPlacement(
 function isLiteralRequestPlaceholder(
 	node: AstNode,
 	ancestors: ReadonlyArray<AstNode>,
+	isGlobalFetch: ClassifyContext['isGlobalFetch'],
 ) {
 	const index = ancestors.findLastIndex(
-		(entry) =>
+		(entry, index) =>
 			entry.type === 'CallExpression' &&
-			getCalleeName(entry.callee) === 'fetch',
+			isGlobalFetch(entry, ancestors.slice(0, index)),
 	)
 	if (index === -1) return false
 	const args = ancestors[index]!.arguments ?? []
 	const options = args[1]
 	if (options?.type !== 'ObjectExpression') return false
-	const field = (obj: AstNode, name: string) => {
+	const field = (obj: AstNode, name: string, ignoreCase = false) => {
 		const properties = obj.properties ?? []
 		if (properties.some((entry) => propertyKey(entry) == null)) return null
-		const matches = properties.filter(
-			(entry) => propertyKey(entry)?.toLowerCase() === name,
-		)
+		const matches = properties.filter((entry) => {
+			const key = propertyKey(entry)
+			return (ignoreCase ? key?.toLowerCase() : key) === name
+		})
 		return matches.length === 1 ? matches[0]! : null
 	}
 	const headers = field(options, 'headers')
 	const headerObject = headers?.value as AstNode | undefined
 	if (headerObject?.type !== 'ObjectExpression') return false
-	const resolution = field(headerObject, 'x-kody-secret-resolution')
+	const resolution = field(headerObject, 'x-kody-secret-resolution', true)
 	const value = resolution?.value as AstNode | undefined
 	const mode =
 		value?.type === 'StringLiteral' && getNodeName(value)?.trim().toLowerCase()
