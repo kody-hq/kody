@@ -571,7 +571,7 @@ test('a bare create page leads with the agent prompt, and links open the form di
 		access.getByTestId('connect-credential-allowed-package-count-badge'),
 	).toHaveText('0')
 
-	// A lock the org does not have stays listed and removable.
+	// Without prefilled hosts, show the empty field. Unknown locks stay removable.
 	await page.goto(
 		`/@${user.username}/-/credentials/new?name=LOCKED_KEY&allowedPackages=pkg_missing`,
 	)
@@ -579,7 +579,12 @@ test('a bare create page leads with the agent prompt, and links open the form di
 	await expect(page.getByTestId('connect-credential-agent-first')).toHaveCount(
 		0,
 	)
-	await page.getByText('Advanced configuration', { exact: true }).click()
+	await expect(
+		page.getByText('Advanced configuration', { exact: true }),
+	).toHaveCount(0)
+	const hosts = page.getByRole('textbox', { name: 'Allowed hosts' })
+	await expect(hosts).toBeVisible()
+	await expect(hosts).toHaveValue('')
 	await expect(page.getByLabel('Name')).toHaveValue('LOCKED_KEY')
 	await expect(page.getByLabel('Only selected packages')).toBeChecked()
 	const missing = page.getByRole('list', { name: 'Allowed packages' })
@@ -593,7 +598,7 @@ test('a bare create page leads with the agent prompt, and links open the form di
 
 	// A link that names a package keeps the package key flow.
 	await page.goto(
-		`/@${user.username}/-/credentials/new?kind=secret&name=PKG_KEY&scope=package&packageId=${created.packageId}`,
+		`/@${user.username}/-/credentials/new?kind=secret&name=PKG_KEY&scope=package&packageId=${created.packageId}&allowedHosts=api.example.com`,
 	)
 	await waitForClientHydration(page)
 	await expect(page.getByTestId('connect-credential-agent-first')).toHaveCount(

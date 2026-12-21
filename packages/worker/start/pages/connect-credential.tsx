@@ -609,11 +609,13 @@ export function ConnectCredentialRoute({
 	)
 	const orgSlug = data?.orgSlug ?? ''
 	const selected = query.kind ?? 'secret'
+	const prefilledKeyHosts = parseKeyHosts(query.allowedHosts.join('\n'), [])
 	const collapseKeyConfiguration =
 		selected === 'secret' &&
 		query.name !== null &&
 		validKeyName.test(query.name) &&
-		parseKeyHosts(query.allowedHosts.join('\n'), []).ok
+		prefilledKeyHosts.ok &&
+		prefilledKeyHosts.hosts.length > 0
 	const agentFirst = !manual && credentialCreateShowsAgentFirst(search)
 	const matches = data ? findMatchingCredentials(data.credentials, query) : []
 	const packages = data?.packages ?? []
