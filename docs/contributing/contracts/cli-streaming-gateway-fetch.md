@@ -234,11 +234,12 @@ Multipart parts **are** filled when they contain literal `{{…}}` placeholders,
 matching hosted. A multipart upload with no placeholders still uses native
 `fetch`.
 
-## Encoded placeholder refusal
+## Encoded placeholders
 
-The gateway **hard-refuses** a percent-encoded or base64-encoded placeholder
-form it will not fill. The error is clear and actionable (names the form). There
-is no deprecation window.
+The
+[gateway body scanner](../../../packages/worker/src/secrets/placeholder-stream-fill.ts)
+refuses detected base64-encoded legacy placeholder openers when scanning the
+body for credentials.
 
 The gateway fills:
 
@@ -248,8 +249,10 @@ The gateway fills:
 - percent-encoded forms inside `application/x-www-form-urlencoded` components
   the gateway already fills
 
-A body that hides a placeholder only as percent-encoding or base64, in a site
-the gateway does not fill that way, is refused rather than forwarded unfilled.
+Outside form-urlencoded components, the
+[legacy gateway](../../../packages/worker/src/secrets/legacy-placeholder-gateway.ts)
+leaves percent-encoded body placeholders unfilled, subject to the
+[streaming inspection limits](../../use/secrets-and-values.md#mentioning-placeholders-without-resolving-them).
 
 ## Out of scope for the CLI agent
 

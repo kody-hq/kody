@@ -533,6 +533,12 @@ When using the `oauthClientCredentials` runtime helper, pass
 you. The helper defaults to sealed placeholder strings
 (`x-kody-oauth-grant: 1`).
 
+In structured mode, the
+[gateway redacts echoes of substituted credentials](../../packages/worker/src/mcp/fetch-gateway-sealed-token.node.test.ts)
+in the provider's JSON fields and response headers without redacting the
+generated handles. The echo-matching rules above still apply, including
+standalone matching for weak values.
+
 For APIs that want a signed JWT, an HMAC, or an RSA-signed HTTP request. Code
 gets the signature, never the key. Declare `kind: "signing"` for JWT key
 material. HMAC also works through `sign({ type: "hmac", ... })` on an ordinary

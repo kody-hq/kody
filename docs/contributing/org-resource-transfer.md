@@ -266,6 +266,11 @@ the result. The
 rechecks site-admin status under the write leases and reconciles staged branches
 after the move; it does not run the selective credential scan.
 
+Apply status reports the failing checkpoint as `failed_step` when available.
+[Recognized staging failures](../../packages/worker/src/org-transfer/staging-error.ts)
+include a `code` and `recovery` guidance, such as reviewing a fresh dry run
+after staging expires.
+
 Apply holds the account write lease on both orgs (taken in id order) for the
 whole run, re-plans under the lease, and refuses on anything the dry-run would
 refuse. Then, in order:

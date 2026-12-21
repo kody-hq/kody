@@ -209,11 +209,13 @@ pruning. Activation counters live in `package_run_successes` and
 from history.
 
 [`adminJobRunObservabilityReset`](../../../packages/worker/src/mcp/capabilities/admin/admin-job-run-observability-reset.ts)
-defaults to an audited dry run. Apply checks that the job is unclaimed and that
-its D1 last-run state still matches the inspected snapshot, then clears the D1
-anchors and conditionally deletes the RunLog observability row. These are
-separate writes: if RunLog changes before its delete, re-inspect before retrying
-because the D1 anchors may already be clear.
+defaults to an audited dry run. Its strict RunLog read surfaces binding and RPC
+failures instead of treating them as an absent row. Apply checks that the job is
+unclaimed and its D1 last-run state still matches the inspected snapshot, then
+clears the D1 anchors. If a RunLog row was present, apply deletes it only if its
+update time and run count still match. The writes are separate; if the RunLog
+delete fails, re-inspect both stores before retrying because the D1 anchors may
+already be clear.
 
 ## Recipe: instrumenting a new surface
 

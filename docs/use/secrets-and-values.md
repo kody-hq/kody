@@ -96,6 +96,11 @@ inspection window or is still unclosed at the end of the body. JSON-escaped
 openers do not trigger those checks. JSON-escaped closing braces do not close a
 literal opener for these checks, so mixed encodings can still be refused.
 
+For example, if a vault provider binding, backing package, or door secret is
+[missing](../../packages/worker/src/secrets/secret-providers/service.ts), the
+[gateway](../../packages/worker/src/secrets/legacy-placeholder-gateway.ts) can
+leave a body-only reference unfilled rather than failing the request.
+
 Over plain HTTP, the gateway refuses references in scanned URLs and headers, and
 body references it would otherwise try to resolve: literal references and
 percent-encoded references in URL-encoded forms. Subject to the streaming checks

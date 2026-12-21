@@ -231,12 +231,15 @@ Two D1 reporting projections deliberately remain:
   [Published JSON payloads](../../../../packages/worker/src/package-runtime/published-payload-kv.ts)
   may be stored inline or split across KV keys. The chunk writer writes a
   generation's parts before publishing its manifest at the logical key.
-  `readPublishedPayloadStream` opens chunk parts as the stream is pulled.
-  Callers can pass an optional byte budget to `readPublishedPayloadJson`;
-  exceeding it raises `PublishedPayloadLimitError` instead of parsing the
-  payload. Scheduled retention uses `pruneOrphanedPublishedPayloadChunks` to
-  reclaim unreferenced generations, with a default one-hour grace window
-  measured from when retention first observes a generation as unreferenced.
+  `readPublishedPayloadStream` opens chunk parts as the stream is pulled. The
+  stream reader's optional byte budget rejects an oversized chunk manifest
+  before opening any parts; it does not cap inline streams. The JSON reader also
+  checks inline payload sizes before parsing and can report byte charges with
+  `onReadBytes` so callers can share a budget across reads. A payload that
+  exceeds the limit raises `PublishedPayloadLimitError`. Scheduled retention
+  uses `pruneOrphanedPublishedPayloadChunks` to reclaim unreferenced
+  generations, with a default one-hour grace window measured from when retention
+  first observes a generation as unreferenced.
 
 ## R2 (`COMMUNITY_ASSETS`, `EMAIL_BLOBS`, `FILE_BLOBS`, `REPO_SESSION_BLOBS`)
 

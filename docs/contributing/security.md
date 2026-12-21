@@ -579,10 +579,17 @@ the SPA shell with `200`. Known handlers compare a bearer secret.
   - Allowed spots: headers, URL path or query, text bodies (JSON-escaped,
     form-encoded), literal `{{…}}` in `multipart/*` parts; streamed bodies fill
     chunk by chunk. Percent-encoded placeholders in path, query and filled form
-    components work; other percent- or base64-encoded forms are refused.
-  - Plain HTTP, URL host or user info, or disallowed hosts are refused before
-    resolution (`secrets/secret-placement.ts`, credential door), so nothing is
-    sent unfilled.
+    components can fill. Outside those body components, the
+    [legacy gateway](../../packages/worker/src/secrets/legacy-placeholder-gateway.ts)
+    leaves percent-encoded body references unfilled, subject to the streaming
+    scanner's limits. The
+    [body scanner](../../packages/worker/src/secrets/placeholder-stream-fill.ts)
+    refuses detected base64-encoded legacy placeholder openers.
+  - The [placement check](../../packages/worker/src/secrets/secret-placement.ts)
+    refuses placeholders in the URL host or user info and rejects plaintext HTTP
+    for sites it attempts to fill. See
+    [inert body references](../use/secrets-and-values.md#mentioning-placeholders-without-resolving-them)
+    for text that can pass through untouched.
   - Values are redacted from response echoes (also URL-, form-, JSON-encoded)
     and fetch errors.
   - `x-kody-secret-resolution: headers-only` fills only headers; `off` skips

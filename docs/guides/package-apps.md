@@ -239,10 +239,11 @@ export default {
 
 The same identity arrives in the
 [platform-set `X-Kody-Visitor` header](../../packages/worker/src/package-runtime/package-app-visitor-header.ts)
-(JSON `userId`, `username`, `role`, `profile`; absent for anonymous). The OAuth
-helper's `getUser`, `requireUser` and `resolveUser` read it. Browser requests to
-`/-/auth/me` use the visit cookie and also return `profile` (`null` for
-non-profile sessions), with avatar and email when available and permitted.
+(JSON `userId`, `username`, `role`, `profile`, `scopes`; absent for anonymous).
+Identity-only visits preserve the acting profile, if present, with `role: null`.
+The OAuth helper's `getUser`, `requireUser` and `resolveUser` read it. Browser
+requests to `/-/auth/me` use the visit cookie and also return `profile` (`null`
+for non-profile sessions), with avatar and email when available and permitted.
 Visitors share one isolate per commit per mount; the
 [host binds identity and authority per request](../../packages/worker/src/package-runtime/package-app.ts)
 using a visitor header and a signed visit ticket rather than putting visitor
@@ -1428,10 +1429,13 @@ origin. Platform-served files live under `packageContext.assetBasePath`.
 
 A handler can proxy its own assets, for example a prerendered site that answers
 `/blog/` with `fetch(new URL(assetBasePath + '/blog/index.html', request.url))`.
-A `GET` or `HEAD` of the app's own `<assetBasePath>/…` on the host the request
-arrived on is served inside Kody, with the same access checks as a visitor's
-request. It does not count as an outbound fetch and does not make a second
-public request.
+A plain `GET` or `HEAD` of a decodable path under the app's own
+`<assetBasePath>/…` on the same origin can be served inside Kody. The
+[in-process path](../../packages/worker/src/app/package-app-origin.workers.test.ts)
+uses the visitor-facing handler's access checks and
+[skips outbound quota and the public network hop](../../packages/worker/src/package-runtime/package-app-self-fetch.node.test.ts).
+Requests with gateway credential instructions fall back to outbound fetch, as do
+requests that the in-process handler cannot answer or answers with a 3xx.
 
 ## Browser client and static assets
 
