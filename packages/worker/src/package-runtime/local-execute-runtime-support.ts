@@ -18,6 +18,7 @@ import {
 import { maxGatewayFetchJsonHopBodyBytes } from '#worker/open-api/api-body-limits.ts'
 import { createCredentialClientRuntimeSource } from '#worker/mcp/execute-modules/credential-client-source.ts'
 import type { PackageAppRunLocation } from '#worker/package-app-public-url.ts'
+import { packageSecretGetWarningSource } from './package-secret-get-warning.ts'
 import {
 	createRelativeImportSpecifier,
 	normalizeWorkspaceModulePath,
@@ -1390,6 +1391,7 @@ export function __kodyCreatePackageBoundPackageContext(packageId) {
 }
 
 export function __kodyCreatePackageBoundSecrets(packageId) {
+	const warn = ${packageSecretGetWarningSource};
 	const binding = __kodyPackageBinding(packageId);
 	const call = async (method, alias) => {
 		const normalizedAlias = typeof alias === "string" ? alias.trim() : "";
@@ -1402,6 +1404,7 @@ export function __kodyCreatePackageBoundSecrets(packageId) {
 		};
 		if (method === "get") {
 			const result = await kody.packageSecretGet(args);
+			warn();
 			return typeof result?.value === "string" ? result.value : "";
 		}
 		const result = await kody.packageSecretHas(args);

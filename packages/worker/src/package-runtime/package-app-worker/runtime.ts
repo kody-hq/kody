@@ -10,6 +10,7 @@ import {
 	unwrapGatewayResponse,
 } from './fragments.ts'
 import { reflectApplyCaptured, stringTrimCaptured } from './intrinsics.ts'
+import { createPackageSecretGetWarning } from '../package-secret-get-warning.ts'
 import { createKodyProxy, type McpServerNamesOrLoader } from './kody-proxy.ts'
 import {
 	currentVisitTicket,
@@ -47,6 +48,7 @@ function createRealtimeProxy(runtimeBridge: SettledBridge) {
 }
 
 function createPackageSecretsProxy(runtimeBridge: SettledBridge) {
+	const warn = createPackageSecretGetWarning()
 	// Run-identity secrets only; package-bound secrets go through the
 	// trusted per-package binding. Alias trimmed with a captured intrinsic.
 	const secretArgs = async (alias: string) => ({
@@ -73,6 +75,7 @@ function createPackageSecretsProxy(runtimeBridge: SettledBridge) {
 						'".',
 				)
 			}
+			warn()
 			return result.value
 		},
 		has: async (alias: unknown) => {

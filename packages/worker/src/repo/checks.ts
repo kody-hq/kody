@@ -782,6 +782,7 @@ declare module "kody:runtime" {
          * Opaque \`{{secret:name|scope=…}}\` placeholder after mount + grant
          * checks. Never decrypted plaintext — put the string in secret-aware
          * fetch / secretHeaders / secretJwtSign so the host resolves it.
+         * @deprecated Declare a need in kody.credentials and use credential(key).
          */
         get(alias: string): Promise<string>;
         has(alias: string): Promise<boolean>;

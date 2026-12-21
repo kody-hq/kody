@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { expect, test } from 'vitest'
 import { createKodyRemoteProxy } from '#mcp/executor.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	createRuntimeModuleReexportSource,
 	createRuntimeModuleSource,
@@ -695,6 +696,7 @@ test('kody.mcp tool calls stay callable when the current run throws on Get', asy
 })
 
 test('trusted package bindings are shared across hydrated runtime.js copies and scoped to the wrapper run (GHSA-5fv3)', async () => {
+	consoleWarn.mockImplementation(() => {})
 	await withRuntimeIsolationCleanup(async ({ writeTempFiles }) => {
 		const siblingPath =
 			'.__kody_packages__/pkg/.__published_bundle__/2e/.__kody_virtual__/runtime.js'
@@ -785,6 +787,9 @@ test('trusted package bindings are shared across hydrated runtime.js copies and 
 			])
 			// None of them reached the run's own fetch.
 			expect(globalCalls).toEqual([])
+			expect(consoleWarn).toHaveBeenCalledExactlyOnceWith(
+				'packageSecrets.get() is deprecated. Declare a need in kody.credentials and use credential(key) from kody:runtime instead.',
+			)
 			delete globals[Symbol.for('kody.getSecretAuthority')]
 		} finally {
 			globalThis.fetch = originalFetch
