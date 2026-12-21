@@ -12,6 +12,8 @@ import {
 /** Response header naming path-segment encoding on a 4xx (never a value). */
 export const pathSegmentEncodingWarningHeaderName =
 	'x-kody-path-segment-warning'
+export const legacyCredentialWarningHeaderName =
+	'x-kody-legacy-credential-warning'
 
 /** Gateway warning headers that sandboxed fetches also write to the run log. */
 export const gatewayRunLogWarningHeaderNames = [

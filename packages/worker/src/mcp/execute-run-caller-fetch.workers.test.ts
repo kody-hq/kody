@@ -259,8 +259,11 @@ test('fresh worker: a member fills their own personal secret', async () => {
 	await savePersonalSecret(ann, 'dummy-ann-value', team.id)
 	await savePersonalSecret(bea, 'dummy-bea-value', team.id)
 	const seen = installFakeUpstream()
-	await run(caller(bea, team), await buildProbe(), [])
+	const result = await run(caller(bea, team), await buildProbe(), [])
 	expect(authorizations(seen)).toEqual(['Bearer dummy-bea-value'])
+	expect(result.logs).toContain(
+		'[warn] Credential placeholders are deprecated. Declare a need and use credential(key).',
+	)
 })
 
 test("reused worker: a member without the secret gets no other member's value", async () => {

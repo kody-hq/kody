@@ -20,11 +20,11 @@ test('legacy usage separates skipped fills from denials and successful fills', a
 			{ result: 'denied', details: { counts: { body: 2 } } },
 			{
 				result: 'denied',
-				details: { counts: { body: 3 }, outcome: 'skipped' },
+				details: { counts: { body: 3 }, outcome: 'skipped', scope: 'none' },
 			},
 			{
 				result: 'denied',
-				details: { counts: { body: 4 }, outcome: 'skipped' },
+				details: { counts: { body: 4 }, outcome: 'skipped', scope: 'session' },
 			},
 			{ result: 'success', details: { counts: { body: 5 } } },
 		].map(({ result, details }, index) =>
@@ -109,6 +109,19 @@ test('legacy usage separates skipped fills from denials and successful fills', a
 			orgId: row.result === 'success' ? 'org-2' : 'org-1',
 		})),
 	)
+	expect(
+		(
+			await adminLegacyCredentialUsageCapability.handler(
+				{ ...window, groupBy: 'scope', includeSkipped: true },
+				ctx,
+			)
+		).fills,
+	).toEqual([
+		{ ...report.fills[0], scope: null },
+		{ ...report.fills[1], scope: 'none', count: 3 },
+		{ ...report.fills[1], scope: 'session', count: 4 },
+		{ ...report.fills[2], scope: null },
+	])
 	await expect(
 		adminLegacyCredentialUsageCapability.handler(
 			{ ...window, to: '2026-11-11T00:00:00.001Z', includeSkipped: true },

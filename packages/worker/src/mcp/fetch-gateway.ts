@@ -44,7 +44,10 @@ import {
 	oauthGrantStructuredMode,
 } from '#mcp/oauth-grant-response.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import { withPathSegmentEncodingWarning } from '#worker/secrets/path-segment-encoding-warning.ts'
+import {
+	legacyCredentialWarningHeaderName,
+	withPathSegmentEncodingWarning,
+} from '#worker/secrets/path-segment-encoding-warning.ts'
 import {
 	applyCredentialClientPlacement,
 	resolveCredentialClientPlacement,
@@ -718,16 +721,15 @@ async function fetchThroughGateway(
 			headers.set(oauthGrantHeaderName, oauthGrant)
 			redacted = withResponseHeaders(redacted, headers)
 		}
-		const legacyWarningHeader = 'x-kody-legacy-credential-warning'
 		if (
 			expanded.usedLegacyPlaceholders() ||
-			redacted.headers.has(legacyWarningHeader)
+			redacted.headers.has(legacyCredentialWarningHeaderName)
 		) {
 			const headers = new Headers(redacted.headers)
-			headers.delete(legacyWarningHeader)
+			headers.delete(legacyCredentialWarningHeaderName)
 			if (expanded.usedLegacyPlaceholders()) {
 				headers.set(
-					legacyWarningHeader,
+					legacyCredentialWarningHeaderName,
 					'Credential placeholders are deprecated. Declare a need and use credential(key).',
 				)
 			}
