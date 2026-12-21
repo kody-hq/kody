@@ -78,7 +78,11 @@ import {
 	buildUserScopedTargetMatch,
 	getAccountD1UserColumnCoverage,
 } from '#worker/account/data-targets.ts'
-import { hardPurgeDataTargets } from '#worker/orgs/data-targets.ts'
+import {
+	hardPurgeDataTargets,
+	hardPurgeOrgDataTargets,
+} from '#worker/orgs/data-targets.ts'
+import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { assertPersonHardDeleteLeavesNoTeamOrgBehind } from '#worker/orgs/soft-delete.ts'
 import {
 	accountUserOwnedVectorizeSurfaces,
@@ -1510,6 +1514,7 @@ async function deleteUserScopedRowsAndUser(input: {
 	personUserId?: string
 	/** When true, delete a soft-deleted users row (purge lane). */
 	allowSoftDeletedUser?: boolean
+	softDeletedPersonalOrgId?: OwnerId
 }): Promise<{
 	deletedRowCounts: Record<string, number>
 	updatedRowCounts: Record<string, number>
@@ -1524,6 +1529,7 @@ async function deleteUserScopedRowsAndUser(input: {
 		updatedRowCounts[tableName] =
 			(updatedRowCounts[tableName] ?? 0) + (changes ?? 0)
 	}
+	const db = input.env.APP_DB
 	const operations = hardPurgeDataTargets('person').map((target) => {
 		const match = buildUserScopedTargetMatch({
 			target,
@@ -1534,18 +1540,42 @@ async function deleteUserScopedRowsAndUser(input: {
 		const { sql, params } = buildUserScopedDeleteOrUpdateSql(match)
 		return {
 			match,
-			statement: input.env.APP_DB.prepare(sql).bind(...params),
+			statement: db.prepare(sql).bind(...params),
 		}
 	})
-	const userStatement = input.env.APP_DB.prepare(
-		input.allowSoftDeletedUser
-			? `DELETE FROM users WHERE id = ? AND deleted_at IS NOT NULL`
-			: `DELETE FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
-	).bind(input.dbUserId)
-	const results = await input.env.APP_DB.batch([
+	const userStatement = db
+		.prepare(
+			input.allowSoftDeletedUser
+				? `DELETE FROM users WHERE id = ? AND deleted_at IS NOT NULL`
+				: `DELETE FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(input.dbUserId)
+	const personalOrgId = input.softDeletedPersonalOrgId
+	const orgStatements = personalOrgId
+		? [
+				...hardPurgeOrgDataTargets('personal').map((target) => {
+					const { sql, params } = buildUserScopedDeleteOrUpdateSql(
+						buildUserScopedTargetMatch({
+							target,
+							mcpUserId: personalOrgId,
+							dbUserId: -1,
+						}),
+					)
+					return db.prepare(sql).bind(...params)
+				}),
+				db
+					.prepare('DELETE FROM orgs WHERE id = ? AND deleted_at IS NOT NULL')
+					.bind(personalOrgId),
+			]
+		: []
+	const statements = [
 		...operations.map((operation) => operation.statement),
 		userStatement,
-	])
+		...orgStatements,
+	]
+	const results = input.allowSoftDeletedUser
+		? await runD1WithRetry(() => db.batch(statements))
+		: await db.batch(statements)
 	for (const [index, operation] of operations.entries()) {
 		const changes = results[index]?.meta.changes
 		if (operation.match.mutation.kind === 'delete') {
@@ -1554,7 +1584,7 @@ async function deleteUserScopedRowsAndUser(input: {
 			recordUpdated(operation.match.table, changes)
 		}
 	}
-	deletedRowCounts.users = results.at(-1)?.meta.changes ?? 0
+	deletedRowCounts.users = results[operations.length]?.meta.changes ?? 0
 	invalidatePackageAppOwnerCache({ stableUserId: input.mcpUserId })
 	return { deletedRowCounts, updatedRowCounts }
 }
@@ -1841,6 +1871,7 @@ export async function deleteUserAccount(input: {
 	 * users row.
 	 */
 	purgeSoftDeleted?: boolean
+	softDeletedPersonalOrgId?: OwnerId
 	/**
 	 * Guest merge: the claiming person inherits this account's OAuth grants
 	 * through the guest alias, so they must survive the deletion.
@@ -2278,13 +2309,22 @@ export async function deleteUserAccount(input: {
 			dbUserId: input.dbUserId,
 			personUserId,
 			allowSoftDeletedUser: purgeSoftDeleted,
+			softDeletedPersonalOrgId: input.softDeletedPersonalOrgId,
 		})
 		result.deletedRowCounts = {
 			...result.deletedRowCounts,
 			...d1Cleanup.deletedRowCounts,
 		}
 		result.updatedRowCounts = d1Cleanup.updatedRowCounts
-		if (purgeSoftDeleted && (d1Cleanup.deletedRowCounts.users ?? 0) === 0) {
+		if (
+			purgeSoftDeleted &&
+			(d1Cleanup.deletedRowCounts.users ?? 0) === 0 &&
+			(await runD1WithRetry(() =>
+				input.env.APP_DB.prepare('SELECT 1 FROM users WHERE id = ?')
+					.bind(input.dbUserId)
+					.first(),
+			))
+		) {
 			throw new Error(
 				`Soft-deleted user row was not removed for ${input.mcpUserId}.`,
 			)

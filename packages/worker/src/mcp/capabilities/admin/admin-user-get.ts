@@ -2,6 +2,10 @@ import { orgRoles } from '@kody-internal/shared/request-context.ts'
 import { z } from 'zod'
 import { loadAdminUserByTarget } from '#worker/admin/users-data.ts'
 import { listAdminUserOrgMemberships } from '#worker/admin/orgs-data.ts'
+import {
+	adminAccountDeletionStatuses,
+	loadAdminDeletedAccountStatus,
+} from '#worker/admin/account-deletion-status.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -41,6 +45,18 @@ const outputSchema = z.object({
 			),
 		})
 		.nullable(),
+	deletion: z
+		.object({
+			stableUserId: stableUserIdSchema,
+			handle: z.string(),
+			deletedAt: z.string(),
+			cleanupStatus: z.enum(adminAccountDeletionStatuses),
+			handleReleased: z.literal(false),
+		})
+		.nullable()
+		.describe(
+			'Deletion metadata for a tombstoned account. Null when no tombstone matches.',
+		),
 })
 
 export const adminUserGetCapability = defineDomainCapability(
@@ -50,19 +66,25 @@ export const adminUserGetCapability = defineDomainCapability(
 		name: 'adminUserGet',
 		contextRuns: 'deny',
 		description:
-			'Get one user account metadata record and roles by stable user id, email, or username. Admin-only; never returns user content.',
+			'Get one user account metadata record and roles, or deletion and handle state for a tombstoned account, by stable user id, email, or username. Admin-only; never returns user content.',
 		keywords: ['admin', 'user', 'account', 'roles', 'lookup', 'rbac'],
 		inputSchema,
 		outputSchema,
 		async handler(args, ctx) {
 			return auditAdminCapabilityInvocation(ctx, 'adminUserGet', async () => {
 				const user = await loadAdminUserByTarget(ctx.env.APP_DB, args)
-				if (!user) return { user: null }
+				if (!user) {
+					return {
+						user: null,
+						deletion: await loadAdminDeletedAccountStatus(ctx.env.APP_DB, args),
+					}
+				}
 				const orgs = await listAdminUserOrgMemberships(
 					ctx.env.APP_DB,
 					user.stableUserId,
 				)
 				return {
+					deletion: null,
 					user: {
 						...user,
 						orgs: orgs.map((org) => ({

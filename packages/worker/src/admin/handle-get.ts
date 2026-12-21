@@ -30,6 +30,8 @@ type AdminHandleLookup = {
 	holders: Array<AdminHandleHolder>
 	total: number
 	truncated: boolean
+	handleStatus: 'held' | 'unclaimed'
+	cleanupIncomplete: boolean
 }
 
 type HandleHolderRow = {
@@ -40,6 +42,7 @@ type HandleHolderRow = {
 	created_at: string
 	deleted_at: string | null
 	total_matches: number
+	cleanup_incomplete: number
 }
 
 function compactStoredHandleSql(column: string) {
@@ -121,7 +124,21 @@ export async function loadAdminHandleHolders(
 		.prepare(
 			`SELECT
 			   source, owner_kind, owner_id, stored_handle, created_at, deleted_at,
-			   COUNT(*) OVER () AS total_matches
+			   COUNT(*) OVER () AS total_matches,
+			   MAX(EXISTS (
+			     SELECT 1 FROM users person
+			     JOIN admin_account_deletion_approvals approval
+			       ON approval.target_stable_user_id = person.stable_user_id
+			     WHERE person.deleted_at IS NOT NULL
+			       AND (
+			         (matched.owner_kind = 'user' AND person.stable_user_id = matched.owner_id)
+			         OR (matched.owner_kind = 'org' AND (
+			           person.personal_org_id = matched.owner_id
+			           OR (person.stable_user_id = matched.owner_id
+			               AND NULLIF(TRIM(person.personal_org_id), '') IS NULL)
+			         ))
+			       )
+			   )) OVER () AS cleanup_incomplete
 			 FROM (
 			   SELECT
 			     'handle' AS source,
@@ -177,5 +194,7 @@ export async function loadAdminHandleHolders(
 		holders: matched.map(holderFromRow),
 		total,
 		truncated: total > handleHolderLimit,
+		handleStatus: total > 0 ? 'held' : 'unclaimed',
+		cleanupIncomplete: Boolean(matched[0]?.cleanup_incomplete),
 	}
 }

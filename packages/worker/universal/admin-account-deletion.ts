@@ -55,6 +55,7 @@ export type AdminAccountDeletionApprovalState =
 	| {
 			status: Extract<AccountDeletionApprovalStatus, 'pending'>
 			summary: AdminAccountDeletionSummary
+			resuming: boolean
 	  }
 
 export function adminAccountDeletionHandleMatches(

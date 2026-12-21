@@ -311,13 +311,27 @@ async function purgePersonAndPersonalOrg(input: {
 		mcpUserId: input.storageOwnerId,
 		personUserId: input.personUserId,
 		purgeSoftDeleted: input.purgeSoftDeleted,
+		softDeletedPersonalOrgId: input.purgeSoftDeleted
+			? (input.personalOrgId ?? undefined)
+			: undefined,
 	})
 	if (input.personalOrgId) {
-		await deleteOrgRows({
-			env: input.env,
-			orgId: input.personalOrgId,
-			mode: 'personal',
-		})
+		if (input.purgeSoftDeleted) {
+			await logOrgAuditEvent({
+				env: input.env,
+				orgId: input.personalOrgId,
+				action: 'org.purged',
+				result: 'success',
+				resourceType: 'org',
+				resourceId: input.personalOrgId,
+			})
+		} else {
+			await deleteOrgRows({
+				env: input.env,
+				orgId: input.personalOrgId,
+				mode: 'personal',
+			})
+		}
 	}
 	return result
 }

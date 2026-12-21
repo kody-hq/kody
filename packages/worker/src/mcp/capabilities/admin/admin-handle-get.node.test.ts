@@ -166,6 +166,8 @@ test('adminHandleGet resolves user, org, soft-deleted, case, and separator-strip
 		compact: 'pat',
 		total: 3,
 		truncated: false,
+		handleStatus: 'held',
+		cleanupIncomplete: false,
 		holders: [
 			{
 				source: 'handle',
@@ -296,6 +298,8 @@ test('adminHandleGet resolves user, org, soft-deleted, case, and separator-strip
 		holders: [],
 		total: 0,
 		truncated: false,
+		handleStatus: 'unclaimed',
+		cleanupIncomplete: false,
 	})
 
 	await expect(

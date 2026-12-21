@@ -5,6 +5,10 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { adminUserAccountDeleteCapability } from '#mcp/capabilities/admin/admin-user-account-delete.ts'
+import { adminHandleGetCapability } from '#mcp/capabilities/admin/admin-handle-get.ts'
+import { adminUserGetCapability } from '#mcp/capabilities/admin/admin-user-get.ts'
+import { adminUserCreateCapability } from '#mcp/capabilities/admin/admin-user-create.ts'
+import { d1LockRetryMaxAttempts } from '#worker/d1-retry.ts'
 import { isUsernameClaimedInIdentity } from '#worker/identity/generated-username.ts'
 import { getOrgHandleClaimError } from '#worker/orgs/org-handle-claim.ts'
 import { createSuccessfulDeletionEnv } from '#worker/test-support/account-deletion.ts'
@@ -18,6 +22,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { softDeleteUserAccount } from '#worker/orgs/soft-delete.ts'
 import {
 	approveAdminAccountDeletion,
+	approveAdminAccountDeletionForActor,
 	deleteAdminUserAccount,
 	createAdminAccountDeletionApproval,
 	executeAdminAccountHardDelete,
@@ -577,7 +582,12 @@ test('sole ownership of a non-personal org and paid billing require acknowledgem
 		handleConfirmation: 'paid-user',
 		acknowledge: true,
 	})
-	expect(removed).toEqual({ ok: true, handle: 'paid-user' })
+	expect(removed).toEqual({
+		ok: true,
+		handle: 'paid-user',
+		cleanupStatus: 'complete',
+		handleReleased: true,
+	})
 	expect(await userCount(appDb, 'paid-user')).toBe(0)
 	expect(await isUsernameClaimedInIdentity(appDb, 'paid-user')).toBe(false)
 })
@@ -651,3 +661,167 @@ test('a partial delete resumes from the tombstone and the last admin is kept', a
 	expect(await isUsernameClaimedInIdentity(appDb, 'half-deleted')).toBe(false)
 	expect(await userCount(appDb, 'only-admin')).toBe(1)
 })
+
+test('resumes approved hard deletion after D1 overload and allows username reuse', async () => {
+	const { env, appDb } = createEnv()
+	const adminId = await seedPerson(appDb, {
+		id: 1,
+		username: 'ops-admin',
+		email: 'admin@example.com',
+		admin: true,
+	})
+	const username = 'reusable-user'
+	const targetId = await seedPerson(appDb, {
+		id: 2,
+		username,
+		email: 'original@example.com',
+	})
+	const actor = {
+		stableUserId: adminId,
+		email: 'admin@example.com',
+		username: 'ops-admin',
+		roles: ['admin'],
+	}
+	const ctx = caller(env, adminId, actor.roles)
+	const initialTime = new Date(Date.now() - 48 * 60 * 60 * 1000)
+	const { approvalId } = await createAdminAccountDeletionApproval({
+		env,
+		actor,
+		target: { stableUserId: targetId },
+		now: initialTime,
+	})
+	let overloadsLeft = d1LockRetryMaxAttempts
+	const prepare = appDb.prepare.bind(appDb)
+	const overloaded = vi.fn(async () => {
+		throw new Error('D1_ERROR: D1 DB is overloaded. Too many requests queued.')
+	})
+	const injected = vi.spyOn(appDb, 'prepare').mockImplementation((sql) => {
+		const statement = prepare(sql)
+		if (!/^DELETE FROM orgs WHERE id = \?/i.test(sql)) return statement
+		const bind = statement.bind.bind(statement)
+		statement.bind = (...params) => {
+			const bound = bind(...params)
+			const run = bound.run.bind(bound)
+			bound.run = async <T>() => {
+				if (overloadsLeft > 0) {
+					overloadsLeft--
+					return overloaded()
+				}
+				return run<T>()
+			}
+			return bound
+		}
+		return statement
+	})
+	await expect(
+		approveAdminAccountDeletion({
+			env,
+			actor,
+			approvalId,
+			acknowledge: true,
+			now: initialTime,
+		}),
+	).rejects.toMatchObject({ code: 'cleanup_failed' })
+	expect(overloaded).toHaveBeenCalledTimes(d1LockRetryMaxAttempts)
+
+	const user = await adminUserGetCapability.handler({ username }, ctx)
+	expect(user).toMatchObject({
+		user: null,
+		deletion: {
+			stableUserId: targetId,
+			handle: username,
+			cleanupStatus: 'cleanup_incomplete',
+			handleReleased: false,
+		},
+	})
+	const handle = await adminHandleGetCapability.handler(
+		{ handle: username },
+		ctx,
+	)
+	expect(handle).toMatchObject({
+		handleStatus: 'held',
+		cleanupIncomplete: true,
+		total: 3,
+	})
+	expect(handle.holders.every((holder) => holder.deletedAt !== null)).toBe(true)
+	await expect(
+		adminUserCreateCapability.handler(
+			{ username, email: 'replacement@example.com' },
+			ctx,
+		),
+	).rejects.toThrow('Username already registered.')
+	expect(
+		await readAdminAccountDeletionApproval({
+			env,
+			approvalId,
+			now: initialTime,
+		}),
+	).toMatchObject({ status: 'pending', resuming: true })
+	expect(
+		await readAdminAccountDeletionApproval({ env, approvalId }),
+	).toMatchObject({ status: 'expired' })
+
+	const fresh = await adminUserAccountDeleteCapability.handler(
+		{ stableUserId: targetId },
+		ctx,
+	)
+	expect(fresh).toMatchObject({ status: 'approval_required', resuming: true })
+	const freshId = new URL(fresh.approvalUrl).pathname.split('/').at(-1) ?? ''
+	await expect(
+		approveAdminAccountDeletionForActor({
+			env,
+			actor: { ...actor, roles: ['user'] },
+			approvalId: freshId,
+			acknowledge: true,
+		}),
+	).rejects.toThrow('Admin role is required.')
+	overloadsLeft = 1
+	await expect(
+		approveAdminAccountDeletionForActor({
+			env,
+			actor,
+			approvalId: freshId,
+			acknowledge: true,
+		}),
+	).resolves.toEqual({
+		ok: true,
+		handle: username,
+		cleanupStatus: 'complete',
+		handleReleased: true,
+	})
+	expect(overloaded).toHaveBeenCalledTimes(d1LockRetryMaxAttempts + 1)
+	injected.mockRestore()
+	expect(
+		await adminUserGetCapability.handler({ stableUserId: targetId }, ctx),
+	).toEqual({ user: null, deletion: null })
+	expect(
+		await adminHandleGetCapability.handler({ handle: username }, ctx),
+	).toMatchObject({
+		handleStatus: 'unclaimed',
+		cleanupIncomplete: false,
+		total: 0,
+	})
+	const replacement = await adminUserCreateCapability.handler(
+		{ username, email: 'replacement@example.com' },
+		ctx,
+	)
+	expect(replacement.createdUser).toMatchObject({
+		username,
+		email: 'replacement@example.com',
+	})
+	expect(replacement.createdUser.stableUserId).not.toBe(targetId)
+	await expect(
+		approveAdminAccountDeletionForActor({
+			env,
+			actor,
+			approvalId: freshId,
+			acknowledge: true,
+		}),
+	).rejects.toMatchObject({ data: { code: 'approval_invalid' } })
+	expect(await adminUserGetCapability.handler({ username }, ctx)).toMatchObject(
+		{
+			user: { stableUserId: replacement.createdUser.stableUserId },
+			deletion: null,
+		},
+	)
+}, 15_000)
