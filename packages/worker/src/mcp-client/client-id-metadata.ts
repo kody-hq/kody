@@ -232,6 +232,16 @@ function installMcpOAuthIssuerEndpointGuard(
 	}
 }
 
+export class McpOAuthReauthorizationRequiredError extends Error {
+	constructor(serverName?: string | null) {
+		const server = serverName ? `MCP server "${serverName}"` : 'This MCP server'
+		super(
+			`${server} needs OAuth authorization again. Reconnect at /account/mcp-servers or with mcpServerReconnect.`,
+		)
+		this.name = 'McpOAuthReauthorizationRequiredError'
+	}
+}
+
 /**
  * Bind an in-flight authorization to the server row and client that minted
  * it. Callback `checkState` and grant `saveTokens` re-load the live row and
@@ -260,16 +270,13 @@ function installMcpOAuthAttemptBinding(
 			const clientId =
 				authUrl.searchParams.get('client_id') ||
 				readProviderString(provider, 'clientId')
-			if (
-				!serverId ||
-				!live ||
-				!clientId ||
-				!live.ownerOrgId ||
-				!live.personId
-			) {
+			if (!serverId || !live || !clientId) {
 				throw new McpOAuthAttemptIdentityError(
 					mcpOAuthAttemptIdentityInvalidMessage(live?.name),
 				)
+			}
+			if (!live.ownerOrgId || !live.personId) {
+				throw new McpOAuthReauthorizationRequiredError(live.name)
 			}
 			const discovery =
 				typeof provider.discoveryState === 'function'

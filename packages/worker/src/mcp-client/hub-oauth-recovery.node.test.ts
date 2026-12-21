@@ -1,6 +1,12 @@
 import { mcpReadSnapshotStorageKey } from './read-snapshot.ts'
 import { outboundMcpVersionNegotiation } from './reconnect.ts'
 import { expect, test, vi } from 'vitest'
+import {
+	StreamableHTTPClientTransport,
+	UnauthorizedError,
+} from '@modelcontextprotocol/client'
+import type { DurableObjectOAuthClientProvider } from 'agents/mcp/do-oauth-client-provider'
+import { McpOAuthReauthorizationRequiredError } from './client-id-metadata.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	openMcpOAuthStorageValue,
@@ -76,6 +82,7 @@ type FakeManager = {
 		authSuccess: boolean
 		authError?: string
 	}
+	callTool: (input: { serverId: string; name: string }) => Promise<unknown>
 }
 
 const mockModule = vi.hoisted(() => ({
@@ -105,22 +112,24 @@ vi.mock('cloudflare:workers', async (importOriginal) => {
 	}
 })
 
-vi.mock('agents/mcp/do-oauth-client-provider', () => ({
-	DurableObjectOAuthClientProvider: class {
-		serverId = ''
-		clientId: string | undefined
-		authUrl: string | undefined
-		readonly redirectUrl: string
+vi.mock('agents/mcp/do-oauth-client-provider', async (importOriginal) => {
+	const actual = await importOriginal<{
+		DurableObjectOAuthClientProvider: typeof DurableObjectOAuthClientProvider
+	}>()
+	return {
+		DurableObjectOAuthClientProvider: class
+			extends actual.DurableObjectOAuthClientProvider
+		{
+			override get authUrl() {
+				return super.authUrl
+			}
 
-		constructor(
-			_storage: DurableObjectStorage,
-			_clientName: string,
-			redirectUrl: string,
-		) {
-			this.redirectUrl = redirectUrl
-		}
-	},
-}))
+			set authUrl(value: string | undefined) {
+				Reflect.set(this, '_authUrl_', value)
+			}
+		},
+	}
+})
 
 vi.mock('agents/lifecycle', () => ({
 	Lifecycle: class {
@@ -172,6 +181,8 @@ vi.mock('agents/mcp/client', () => ({
 		saveServerToStorage() {}
 
 		async waitForConnections() {}
+
+		callTool = vi.fn<FakeManager['callTool']>()
 
 		listServers() {
 			return this.rows
@@ -278,11 +289,11 @@ vi.mock('agents/mcp/client', () => ({
 				return { state: 'authenticating' }
 			}
 			if (provider.storedTokens) provider.storedTokens = null
-			provider.clientId ??= `client-${this.connectCount}`
-			provider.authUrl = `https://auth.example/authorize?state=fresh-${this.connectCount}.${serverId}&redirect_uri=${encodeURIComponent(provider.redirectUrl)}`
-			connection.connectionState = 'authenticating'
 			const row = this.rows.find((item) => item.id === serverId)
 			if (!row) throw new Error('Missing fake server row.')
+			provider.clientId = row.client_id ?? `client-${this.connectCount}`
+			provider.authUrl = `https://auth.example/authorize?state=fresh-${this.connectCount}.${serverId}&redirect_uri=${encodeURIComponent(provider.redirectUrl)}`
+			connection.connectionState = 'authenticating'
 			row.client_id = provider.clientId
 			row.auth_url = provider.authUrl
 			return {
@@ -1732,4 +1743,206 @@ test('refresh of a server the hub has no record of reports a disconnected state'
 		error:
 			'Kody has this MCP server saved, but its connection is missing. Remove the server and add it again.',
 	})
+})
+
+test.each([
+	{ response: 'success', retainsRefreshToken: true },
+	{ response: 'server_error', retainsRefreshToken: true },
+	{ response: 'invalid_grant', retainsRefreshToken: false },
+	{ response: 'insufficient_scope', retainsRefreshToken: true },
+])(
+	'tool refresh after re-adding the same OAuth endpoint: $response',
+	async ({ response, retainsRefreshToken }) => {
+		consoleWarn.mockImplementation(() => {})
+		const { hub, manager, values } = createHub()
+		const url = 'https://mcp.example/mcp'
+		const server = { name: 'docs', url, callbackUrl }
+		const client = {
+			client_id: 'client-1',
+			redirect_uris: [callbackUrl],
+			token_endpoint_auth_method: 'none',
+		}
+		const discovery = {
+			authorizationServerUrl: 'https://auth.example',
+			authorizationServerMetadata: {
+				issuer: 'https://auth.example',
+				authorization_endpoint: 'https://auth.example/authorize',
+				token_endpoint: 'https://auth.example/token',
+				response_types_supported: ['code'],
+				code_challenge_methods_supported: ['S256'],
+			},
+			resourceMetadata: {
+				resource: url,
+				authorization_servers: ['https://auth.example'],
+			},
+		}
+		manager.connectBehavior = 'ready'
+		await hub.addServer({ ...server, serverId: 'server-1' })
+		const providerFor = (serverId: string) =>
+			manager.mcpConnections[serverId]!.options.transport
+				.authProvider as unknown as DurableObjectOAuthClientProvider
+		const original = providerFor('server-1')
+		await original.saveClientInformation(client)
+		await original.saveTokens({
+			access_token: 'old-access',
+			refresh_token: 'old-refresh',
+			token_type: 'bearer',
+		})
+		await hub.removeServer({ serverId: 'server-1' })
+
+		const serverId = 'server-2'
+		await hub.addServer({ ...server, serverId })
+		const provider = providerFor(serverId)
+		expect(await provider.tokens()).toBeUndefined()
+		await provider.saveClientInformation(client)
+		await provider.saveDiscoveryState(discovery)
+		const accessToken =
+			response === 'insufficient_scope' ? 'current-access' : 'expired-access'
+		await provider.saveTokens({
+			access_token: accessToken,
+			refresh_token: 'current-refresh',
+			token_type: 'bearer',
+			issuer: 'https://auth.example',
+			scope: 'read',
+		})
+		expect((await hub.getSnapshot()).servers).toMatchObject([
+			{ serverId, state: 'ready', hasRefreshToken: true },
+		])
+
+		const refreshTokens: Array<string | null> = []
+		const requestTokens: Array<string | null> = []
+		const fetchMcp: typeof fetch = async (input, init) => {
+			if (String(input) === 'https://auth.example/token') {
+				const form = new URLSearchParams(String(init?.body))
+				expect(form.get('grant_type')).toBe('refresh_token')
+				refreshTokens.push(form.get('refresh_token'))
+				return response === 'success'
+					? Response.json({
+							access_token: 'renewed-access',
+							token_type: 'bearer',
+						})
+					: Response.json(
+							{ error: response },
+							{ status: response === 'server_error' ? 503 : 400 },
+						)
+			}
+			expect(String(input)).toBe(url)
+			const token = new Headers(init?.headers).get('Authorization')
+			requestTokens.push(token)
+			if (response === 'insufficient_scope') {
+				const body = JSON.parse(String(init?.body)) as {
+					params: { name: string }
+				}
+				return body.params.name === 'write'
+					? new Response(null, {
+							status: 403,
+							headers: {
+								'WWW-Authenticate':
+									'Bearer error="insufficient_scope", scope="write"',
+							},
+						})
+					: new Response(null, { status: 202 })
+			}
+			return new Response(null, {
+				status: token === 'Bearer renewed-access' ? 202 : 401,
+			})
+		}
+		const transport = new StreamableHTTPClientTransport(new URL(url), {
+			authProvider: provider,
+			fetch: fetchMcp,
+		})
+		await transport.start()
+		const result = { content: [] }
+		vi.mocked(manager.callTool).mockImplementation(async ({ name }) => {
+			await transport.send({
+				jsonrpc: '2.0',
+				id: 1,
+				method: 'tools/call',
+				params: { name },
+			})
+			return result
+		})
+		const toolCall = { serverId, toolName: 'read', args: {} }
+		if (response === 'success') {
+			await expect(hub.callTool(toolCall)).resolves.toEqual(result)
+			expect(requestTokens).toEqual([
+				'Bearer expired-access',
+				'Bearer renewed-access',
+			])
+			expect((await hub.getSnapshot()).servers).toMatchObject([
+				{ serverId, state: 'ready', error: null, hasRefreshToken: true },
+			])
+		} else if (response === 'insufficient_scope') {
+			await expect(
+				hub.callTool({ ...toolCall, toolName: 'write' }),
+			).rejects.toBeInstanceOf(McpOAuthReauthorizationRequiredError)
+			await expect(hub.callTool(toolCall)).resolves.toEqual(result)
+			expect(requestTokens).toEqual([
+				'Bearer current-access',
+				'Bearer current-access',
+			])
+		} else if (response === 'server_error') {
+			await expect(hub.callTool(toolCall)).rejects.toBeInstanceOf(
+				McpOAuthReauthorizationRequiredError,
+			)
+			expect(requestTokens).toEqual(['Bearer expired-access'])
+		} else {
+			const error =
+				'needs OAuth authorization again. Reconnect at /account/mcp-servers or with mcpServerReconnect.'
+			await expect(hub.callTool(toolCall)).rejects.toThrow(error)
+			await expect(hub.callTool(toolCall)).rejects.toThrow(error)
+			expect(requestTokens).toEqual(['Bearer expired-access'])
+			expect((await hub.getSnapshot()).servers).toMatchObject([
+				{
+					serverId,
+					state: 'authenticating',
+					hasRefreshToken: retainsRefreshToken,
+					authUrl: null,
+					tools: [],
+					lastError: { phase: 'token exchange' },
+				},
+			])
+			expect((await hub.readSnapshot()).servers).toMatchObject([
+				{ serverId, state: 'authenticating', authorizationPending: false },
+			])
+			expect(
+				await opened(values, `mcp-oauth-token-recovery/${serverId}`),
+			).toMatchObject({
+				phase: 'token exchange',
+			})
+			expect(await hub.peekConnectionEvents()).toMatchObject([
+				{ serverId, topic: 'mcp.server.disconnected' },
+			])
+		}
+		if (response === 'insufficient_scope' || response === 'server_error') {
+			expect((await hub.getSnapshot()).servers).toMatchObject([
+				{ serverId, state: 'ready', error: null, hasRefreshToken: true },
+			])
+			expect(await hub.peekConnectionEvents()).toEqual([])
+		}
+		expect(refreshTokens).toEqual(
+			response === 'insufficient_scope' ? [] : ['current-refresh'],
+		)
+		expect(await provider.tokens()).toEqual(
+			retainsRefreshToken
+				? expect.objectContaining({ refresh_token: 'current-refresh' })
+				: undefined,
+		)
+		await transport.close()
+	},
+)
+
+test('callTool parks on SDK UnauthorizedError but not on an unrelated tool error', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const { hub, manager } = createHub()
+	await seedReadyHomeServer(hub, manager)
+	const toolCall = { serverId: 'server-1', toolName: 'read', args: {} }
+	const toolError = new Error('Tool failed')
+	vi.mocked(manager.callTool)
+		.mockRejectedValueOnce(toolError)
+		.mockRejectedValueOnce(new UnauthorizedError())
+	await expect(hub.callTool(toolCall)).rejects.toBe(toolError)
+	expect((await hub.readSnapshot()).servers[0]?.state).toBe('ready')
+	await expect(hub.callTool(toolCall)).rejects.toThrow(/Reconnect at/)
+	expect((await hub.readSnapshot()).servers[0]?.state).toBe('authenticating')
 })

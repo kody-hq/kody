@@ -249,7 +249,7 @@ export function describeMcpOAuthTokenRecovery(input: {
 		return 'Stored OAuth tokens could not be refreshed. The authorization server rejected or consumed the refresh token, so Kody discarded it and needs a new authorization'
 	}
 	if (input.hadRefreshToken) {
-		return 'Stored OAuth tokens could not keep this MCP server ready. Refresh did not restore the connection, so Kody started a new authorization'
+		return 'Stored OAuth tokens could not keep this MCP server ready. Refresh did not restore the connection. Reconnect at /account/mcp-servers or with mcpServerReconnect'
 	}
 	return "This MCP server's stored access token is no longer usable and Kody has no refresh token to renew it"
 }
