@@ -1025,6 +1025,95 @@ test('published artifact rebuild rejects when a concurrent publish moves the com
 	).not.toHaveBeenCalled()
 })
 
+test('stagePublishedPackageArtifactRebuild writes a lightweight pointer when the published snapshot already exists in KV', async () => {
+	const { buildPublishedSourceSnapshotKvKey } =
+		await import('#worker/package-runtime/published-runtime-artifacts.ts')
+	const commit = 'commit-snapshot-pointer'
+	const files = {
+		'package.json': demoPackageJson,
+		'index.ts': 'export const value = 42\n',
+	}
+	const target = {
+		kind: 'module' as const,
+		artifactName: '.',
+		entryPoint: 'index.ts',
+		bundleKind: 'module' as const,
+	}
+
+	restoreRepoSessionMockBaseline()
+	mockModule.getEntitySourceById.mockResolvedValue(
+		sourceRow({ published_commit: commit }),
+	)
+	mockModule.getSavedPackageById.mockResolvedValue({
+		id: 'package-1',
+		name: '@user/demo',
+		kodyId: 'demo',
+	} as never)
+	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
+		publishedSnapshot(files, { publishedCommit: commit }),
+	)
+	mockModule.persistPublishedPackageArtifactTarget.mockResolvedValue({
+		kvKey: 'bundle:commit-snapshot-pointer',
+	})
+
+	const snapshotKey = buildPublishedSourceSnapshotKvKey({
+		sourceId: 'source-1',
+		publishedCommit: commit,
+	})
+	const { kv: staging } = createMemoryKvNamespace({
+		[snapshotKey]: JSON.stringify(
+			publishedSnapshot(files, { publishedCommit: commit }),
+		),
+	})
+
+	const staged = await repoSession(
+		kvEnv(staging),
+	).stagePublishedPackageArtifactRebuild({
+		sourceId: 'source-1',
+		userId: ownerIdFromStored('user-1'),
+		publishedCommit: commit,
+	})
+	expect(mockModule.loadPublishedSourceSnapshot).not.toHaveBeenCalled()
+	await expect(
+		getStagedJson({ kv: staging, key: staged.stagingKey }),
+	).resolves.toEqual({
+		source: 'published-snapshot',
+		publishedCommit: commit,
+	})
+
+	const outcome = await repoSession(kvEnv(staging)).runIsolatedArtifactRebuild({
+		stagingKey: staged.stagingKey,
+		sourceId: 'source-1',
+		userId: ownerIdFromStored('user-1'),
+		publishedCommit: commit,
+		targets: [target],
+		baseUrl: 'https://kody.test',
+	})
+	expect(outcome.ok).toBe(true)
+	expect(mockModule.loadPublishedSourceSnapshot).toHaveBeenCalledTimes(1)
+	expect(mockModule.persistPublishedPackageArtifactTarget).toHaveBeenCalledWith(
+		expect.objectContaining({
+			source: expect.objectContaining({ published_commit: commit }),
+			target,
+		}),
+	)
+
+	// Missing snapshot on the throwaway isolate returns a clean failure.
+	mockModule.loadPublishedSourceSnapshot.mockResolvedValueOnce(null)
+	const missingOutcome = await repoSession(
+		kvEnv(staging),
+	).runIsolatedArtifactRebuild({
+		stagingKey: staged.stagingKey,
+		sourceId: 'source-1',
+		userId: ownerIdFromStored('user-1'),
+		publishedCommit: commit,
+		targets: [target],
+		baseUrl: 'https://kody.test',
+	})
+	expect(missingOutcome.ok).toBe(false)
+	expect(missingOutcome.message).toMatch(/Published source snapshot is missing/)
+})
+
 test('a publish paused for credential needs keeps the source branch and records the session for approval', async () => {
 	setCommonSessionFixtures()
 	const packageFile = { 'package.json': userPackageJson }

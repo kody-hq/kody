@@ -9,10 +9,16 @@ export async function putKvChunks(input: {
 }) {
 	const count = Math.max(1, Math.ceil(input.bytes.byteLength / kvChunkMaxBytes))
 	for (let index = 0; index < count; index += 1) {
-		const chunk = input.bytes.slice(
-			index * kvChunkMaxBytes,
-			(index + 1) * kvChunkMaxBytes,
-		)
-		await input.kv.put(input.chunkKey(index), chunk.buffer, input.options)
+		const buffer: ArrayBuffer =
+			count === 1 &&
+			input.bytes.buffer instanceof ArrayBuffer &&
+			input.bytes.byteOffset === 0 &&
+			input.bytes.byteLength === input.bytes.buffer.byteLength
+				? input.bytes.buffer
+				: input.bytes.slice(
+						index * kvChunkMaxBytes,
+						(index + 1) * kvChunkMaxBytes,
+					).buffer
+		await input.kv.put(input.chunkKey(index), buffer, input.options)
 	}
 }

@@ -177,6 +177,38 @@ test('a reconciled push over the build limits keeps the whole next step in its f
 	expect(result.failed_checks).toEqual([{ kind: 'bundle', ok: false, message }])
 })
 
+test('a reconciled publish whose staging rebuild hits the isolate memory limit on a clean isolate backs off as checks_failed', async () => {
+	mockModule.publishFromExternalRef.mockReset()
+	mockModule.rebuildPublishedPackageArtifactsViaRepoSession.mockReset()
+	mockModule.settleFailedPublishRebuild.mockClear()
+	mockModule.publishFromExternalRef.mockResolvedValueOnce({
+		status: 'published',
+		previous_commit: 'commit-old',
+		published_commit: 'commit-new',
+	})
+	const { UserCodeError } = await import('#worker/user-code-error.ts')
+	const { publishComputeLimitMessage } =
+		await import('#worker/repo/isolated-runner-limit-message.ts')
+	const reset = new Error(
+		"Durable Object's isolate exceeded its memory limit and was reset.",
+	)
+	const message = publishComputeLimitMessage('staging')
+	mockModule.rebuildPublishedPackageArtifactsViaRepoSession.mockRejectedValueOnce(
+		new UserCodeError(message, { cause: reset }),
+	)
+	const updates: Array<Array<unknown>> = []
+	const result = await publishReconciledPush({
+		env: createEnv(updates),
+		userId,
+		params,
+		now,
+	})
+	expect(mockModule.settleFailedPublishRebuild).toHaveBeenCalledTimes(1)
+	expect(result.status).toBe('checks_failed')
+	expect(result.failed_checks).toEqual([{ kind: 'bundle', ok: false, message }])
+	expect(String(updates[0]?.[0])).toContain('external_check_failed_commit = ?')
+})
+
 test('a reconciled publish whose checks fail records the failed head and keeps every possible pusher', async () => {
 	mockModule.publishFromExternalRef.mockReset()
 	mockModule.clearExpiredPackageGitWriteMinters.mockClear()

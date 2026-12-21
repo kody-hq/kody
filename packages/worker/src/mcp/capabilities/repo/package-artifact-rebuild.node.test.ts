@@ -619,18 +619,51 @@ test('does not retry non-transient rebuild failures', async () => {
 		1,
 	)
 
-	// Memory/CPU isolate resets are deterministic for the same targets — do
-	// not burn the transient platform-error retry budget on them (including
-	// the D1-backed DO reset matcher that otherwise treats them as retryable).
-	setup({ targets: [sampleTargets[0]!], stageKey: null })
-	mockModule.stagePublishedPackageArtifactRebuild.mockRejectedValue(
-		new Error(
-			"Durable Object's isolate exceeded its memory limit and was reset.",
-		),
+	// Memory/CPU isolate resets during staging retry once on a fresh post-reset
+	// DO stub (to clear residual heap pressure from publishFromExternalRef),
+	// then fail closed as a UserCodeError without entering the transient
+	// platform-error retry loop.
+	const { UserCodeError, isUserCodeError } =
+		await import('#worker/user-code-error.ts')
+	const { filterUserCodeErrorSentryEvent } =
+		await import('#worker/sentry-options.ts')
+	const { publishComputeLimitMessage } =
+		await import('#worker/repo/isolated-runner-limit-message.ts')
+	const memoryReset = new Error(
+		"Durable Object's isolate exceeded its memory limit and was reset.",
 	)
-	await expect(rebuild()).rejects.toThrow(/bundle artifact rebuild failed/i)
+	const recovered = setup({ targets: [sampleTargets[0]!], stageKey: null })
+	mockModule.stagePublishedPackageArtifactRebuild
+		.mockRejectedValueOnce(memoryReset)
+		.mockResolvedValueOnce({
+			stagingKey: 'repo-artifact-rebuild-staging:v1:user-1:clean-isolate',
+		})
+	await rebuild()
 	expect(mockModule.stagePublishedPackageArtifactRebuild).toHaveBeenCalledTimes(
-		1,
+		2,
+	)
+	expect(recovered.run).toHaveBeenCalledTimes(1)
+	expect(consoleWarn).not.toHaveBeenCalled()
+
+	setup({ targets: [sampleTargets[0]!], stageKey: null })
+	mockModule.stagePublishedPackageArtifactRebuild.mockRejectedValue(memoryReset)
+	await expect(rebuild()).rejects.toSatisfy((error: unknown) => {
+		expect(error).toBeInstanceOf(UserCodeError)
+		expect(isUserCodeError(error)).toBe(true)
+		expect(String(error)).toContain(publishComputeLimitMessage('staging'))
+		expect(String(error)).not.toContain(
+			'Re-run the publish capability to repair artifacts.',
+		)
+		expect(
+			filterUserCodeErrorSentryEvent(
+				{ type: undefined },
+				{ originalException: error },
+			),
+		).toBeNull()
+		return true
+	})
+	expect(mockModule.stagePublishedPackageArtifactRebuild).toHaveBeenCalledTimes(
+		2,
 	)
 	expect(consoleWarn).not.toHaveBeenCalled()
 

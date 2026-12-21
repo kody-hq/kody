@@ -48,6 +48,8 @@ import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { finishPublishBuild } from '#worker/publish-offload/store.ts'
 import {
 	hasPublishOutsideCloudAdvice,
+	isPublishComputeLimitMessage,
+	publishComputeLimitMessage,
 	uploadedBuildPersistLimitMessage,
 } from '#worker/repo/isolated-runner-limit-message.ts'
 import {
@@ -189,8 +191,10 @@ function buildRebuildFailureMessage(input: {
 		.join('; ')
 	// A package over the build limits gets the same limit on a re-run; its
 	// cause already says how to build it instead.
-	const nextStep = causes.every(({ message }) =>
-		hasPublishOutsideCloudAdvice(message),
+	const nextStep = causes.every(
+		({ message }) =>
+			hasPublishOutsideCloudAdvice(message) ||
+			isPublishComputeLimitMessage(message),
 	)
 		? ''
 		: ' Re-run the publish capability to repair artifacts.'
@@ -583,6 +587,56 @@ async function resolveRebuildTargets(input: {
 	})
 }
 
+async function stageRebuildWithCleanIsolateRetry(input: {
+	env: Env
+	rpcSessionId: string
+	repoSessionId?: string
+	sourceId: string
+	userId: OwnerId
+	publishedCommit: string
+	signal?: AbortSignal
+}) {
+	const callStage = () =>
+		withDeadline(
+			{
+				label: 'session.stage_published_package_artifact_rebuild',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				repoSessionRpc(
+					input.env,
+					input.rpcSessionId,
+				).stagePublishedPackageArtifactRebuild({
+					sessionId: input.repoSessionId,
+					sourceId: input.sourceId,
+					userId: input.userId,
+					publishedCommit: input.publishedCommit,
+				}),
+		)
+	try {
+		return await callStage()
+	} catch (error) {
+		if (!isDurableObjectIsolateResourceLimitResetError(error)) {
+			throw error
+		}
+		// Residual heap from the immediately preceding publish RPC on the same
+		// session DO can push staging over the isolate limit. A fresh stub
+		// reaches the clean post-reset isolate; retry once before classifying
+		// as a user-package staging limit.
+		input.signal?.throwIfAborted()
+		try {
+			return await callStage()
+		} catch (retryError) {
+			if (isDurableObjectIsolateResourceLimitResetError(retryError)) {
+				throw new UserCodeError(publishComputeLimitMessage('staging'), {
+					cause: retryError,
+				})
+			}
+			throw retryError
+		}
+	}
+}
+
 async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 	build?: RoutedBuild
 	env: Env
@@ -634,19 +688,15 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 	input.signal?.throwIfAborted()
 	let stagingKey: string
 	try {
-		;({ stagingKey } = await withDeadline(
-			{
-				label: 'session.stage_published_package_artifact_rebuild',
-				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
-			},
-			() =>
-				session.stagePublishedPackageArtifactRebuild({
-					sessionId: input.repoSessionId,
-					sourceId: input.sourceId,
-					userId: input.userId,
-					publishedCommit: input.publishedCommit,
-				}),
-		))
+		;({ stagingKey } = await stageRebuildWithCleanIsolateRetry({
+			env: input.env,
+			rpcSessionId: input.rpcSessionId,
+			repoSessionId: input.repoSessionId,
+			sourceId: input.sourceId,
+			userId: input.userId,
+			publishedCommit: input.publishedCommit,
+			signal: input.signal,
+		}))
 	} catch (error) {
 		throwRebuildFailure({
 			sourceId: input.sourceId,
