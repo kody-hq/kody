@@ -6,6 +6,7 @@ import {
 	UnauthorizedError,
 } from '@modelcontextprotocol/client'
 import type { DurableObjectOAuthClientProvider } from 'agents/mcp/do-oauth-client-provider'
+import { McpOAuthReauthorizationRequiredError } from './client-id-metadata.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	openMcpOAuthStorageValue,
@@ -81,7 +82,7 @@ type FakeManager = {
 		authSuccess: boolean
 		authError?: string
 	}
-	callTool: (input: { serverId: string }) => Promise<unknown>
+	callTool: (input: { serverId: string; name: string }) => Promise<unknown>
 }
 
 const mockModule = vi.hoisted(() => ({
@@ -1748,6 +1749,7 @@ test.each([
 	{ response: 'success', retainsRefreshToken: true },
 	{ response: 'server_error', retainsRefreshToken: true },
 	{ response: 'invalid_grant', retainsRefreshToken: false },
+	{ response: 'insufficient_scope', retainsRefreshToken: true },
 ])(
 	'tool refresh after re-adding the same OAuth endpoint: $response',
 	async ({ response, retainsRefreshToken }) => {
@@ -1794,11 +1796,14 @@ test.each([
 		expect(await provider.tokens()).toBeUndefined()
 		await provider.saveClientInformation(client)
 		await provider.saveDiscoveryState(discovery)
+		const accessToken =
+			response === 'insufficient_scope' ? 'current-access' : 'expired-access'
 		await provider.saveTokens({
-			access_token: 'expired-access',
+			access_token: accessToken,
 			refresh_token: 'current-refresh',
 			token_type: 'bearer',
 			issuer: 'https://auth.example',
+			scope: 'read',
 		})
 		expect((await hub.getSnapshot()).servers).toMatchObject([
 			{ serverId, state: 'ready', hasRefreshToken: true },
@@ -1824,6 +1829,20 @@ test.each([
 			expect(String(input)).toBe(url)
 			const token = new Headers(init?.headers).get('Authorization')
 			requestTokens.push(token)
+			if (response === 'insufficient_scope') {
+				const body = JSON.parse(String(init?.body)) as {
+					params: { name: string }
+				}
+				return body.params.name === 'write'
+					? new Response(null, {
+							status: 403,
+							headers: {
+								'WWW-Authenticate':
+									'Bearer error="insufficient_scope", scope="write"',
+							},
+						})
+					: new Response(null, { status: 202 })
+			}
 			return new Response(null, {
 				status: token === 'Bearer renewed-access' ? 202 : 401,
 			})
@@ -1834,8 +1853,13 @@ test.each([
 		})
 		await transport.start()
 		const result = { content: [] }
-		vi.mocked(manager.callTool).mockImplementation(async () => {
-			await transport.send({ jsonrpc: '2.0', id: 1, method: 'tools/call' })
+		vi.mocked(manager.callTool).mockImplementation(async ({ name }) => {
+			await transport.send({
+				jsonrpc: '2.0',
+				id: 1,
+				method: 'tools/call',
+				params: { name },
+			})
 			return result
 		})
 		const toolCall = { serverId, toolName: 'read', args: {} }
@@ -1848,6 +1872,20 @@ test.each([
 			expect((await hub.getSnapshot()).servers).toMatchObject([
 				{ serverId, state: 'ready', error: null, hasRefreshToken: true },
 			])
+		} else if (response === 'insufficient_scope') {
+			await expect(
+				hub.callTool({ ...toolCall, toolName: 'write' }),
+			).rejects.toBeInstanceOf(McpOAuthReauthorizationRequiredError)
+			await expect(hub.callTool(toolCall)).resolves.toEqual(result)
+			expect(requestTokens).toEqual([
+				'Bearer current-access',
+				'Bearer current-access',
+			])
+		} else if (response === 'server_error') {
+			await expect(hub.callTool(toolCall)).rejects.toBeInstanceOf(
+				McpOAuthReauthorizationRequiredError,
+			)
+			expect(requestTokens).toEqual(['Bearer expired-access'])
 		} else {
 			const error =
 				'needs OAuth authorization again. Reconnect at /account/mcp-servers or with mcpServerReconnect.'
@@ -1876,7 +1914,15 @@ test.each([
 				{ serverId, topic: 'mcp.server.disconnected' },
 			])
 		}
-		expect(refreshTokens).toEqual(['current-refresh'])
+		if (response === 'insufficient_scope' || response === 'server_error') {
+			expect((await hub.getSnapshot()).servers).toMatchObject([
+				{ serverId, state: 'ready', error: null, hasRefreshToken: true },
+			])
+			expect(await hub.peekConnectionEvents()).toEqual([])
+		}
+		expect(refreshTokens).toEqual(
+			response === 'insufficient_scope' ? [] : ['current-refresh'],
+		)
 		expect(await provider.tokens()).toEqual(
 			retainsRefreshToken
 				? expect.objectContaining({ refresh_token: 'current-refresh' })

@@ -2113,6 +2113,8 @@ class McpClientHubBase extends DurableObject<Env> {
 				) {
 					return
 				}
+				const afterTokens = await this.readTokenPresence(input.serverId)
+				if (afterTokens.hasRefreshToken) return
 				connection.connectionState = 'authenticating'
 				await this.stampTokenRecoveryIfAuthenticating(
 					input.serverId,
