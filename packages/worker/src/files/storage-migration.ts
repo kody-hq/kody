@@ -63,6 +63,8 @@ async function verifyObject(
 
 export class FileStorageMigration {
 	active = false
+	startDelayMs = 50
+	stepDelayMs = 100
 	private readonly storage: DurableObjectStorage
 	private readonly env: Env
 	private readonly catalog: FileCatalog<FileMetadata>
@@ -164,7 +166,7 @@ export class FileStorageMigration {
 		}
 		await this.storage.transaction(async (tx) => {
 			await tx.put(migrationKey, migration)
-			if (running) await scheduleFileAlarm(tx, Date.now() + 50)
+			if (running) await scheduleFileAlarm(tx, Date.now() + this.startDelayMs)
 		})
 		return this.publicStatus(migration)
 	}
@@ -259,7 +261,7 @@ export class FileStorageMigration {
 							totalBytes: current.migratedBytes + remaining.bytes,
 							updatedAt: now,
 						} satisfies Migration)
-						await scheduleFileAlarm(tx, Date.now() + 100)
+						await scheduleFileAlarm(tx, Date.now() + this.stepDelayMs)
 					})
 				} else if (
 					!(await this.storage.list({ prefix: cleanupPrefix, limit: 1 })).size
@@ -295,7 +297,7 @@ export class FileStorageMigration {
 				settlesAt: Date.now() + copyGraceMs,
 			}
 			const stageKey = `${copyPrefix}${storageId}:${staged.key}`
-			await scheduleFileAlarm(this.storage, Date.now() + 100)
+			await scheduleFileAlarm(this.storage, Date.now() + retryMs)
 			let hasStagedCopy = false
 			let failure: string | undefined
 			try {
@@ -358,7 +360,7 @@ export class FileStorageMigration {
 							? [...current.failures, { ...cursor, error: failure }].slice(-20)
 							: current.failures,
 					} satisfies Migration)
-					await scheduleFileAlarm(tx, Date.now() + 100)
+					await scheduleFileAlarm(tx, Date.now() + this.stepDelayMs)
 				})
 			})
 		}
@@ -390,7 +392,7 @@ export class FileStorageMigration {
 			)
 			await this.storage.transaction(async (tx) => {
 				await tx.delete(ready.map(([key]) => key))
-				await scheduleFileAlarm(tx, Date.now() + 100)
+				await scheduleFileAlarm(tx, Date.now() + this.stepDelayMs)
 			})
 		} catch (error) {
 			await this.serial(async () => {
@@ -443,7 +445,7 @@ export class FileStorageMigration {
 		if (page.size > batchSize) {
 			await this.storage.transaction(async (tx) => {
 				await tx.put(cursorKey, rows.at(-1)![0])
-				await scheduleFileAlarm(tx, Date.now() + 100)
+				await scheduleFileAlarm(tx, Date.now() + this.stepDelayMs)
 			})
 		} else if (cursor) {
 			await this.storage.transaction(async (tx) => {
