@@ -22,12 +22,16 @@ export async function readBoundedBodyBytes(
 	maxBytes: number,
 	signal?: AbortSignal,
 ): Promise<Uint8Array> {
+	if (signal?.aborted) {
+		// Cancellation is cleanup; the read throws the abort reason.
+		void response.body?.cancel(signal.reason).catch(() => {})
+		signal.throwIfAborted()
+	}
 	const contentLength = parseContentLength(response)
 	if (contentLength != null && contentLength > maxBytes) {
 		throw new BoundedBodyTooLargeError(maxBytes)
 	}
 
-	signal?.throwIfAborted()
 	if (response.body == null) {
 		const bytes = new Uint8Array(await response.arrayBuffer())
 		if (bytes.byteLength > maxBytes) {
