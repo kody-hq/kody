@@ -133,6 +133,8 @@ function createSavedPackage(hidden = false) {
 test.each([
 	['Get me set up with kody.codes', null],
 	['getting started setup onboarding', null],
+	['How do I get started?', null],
+	['How can I set up?', null],
 	['How do I connect my assistant to Kody?', null],
 	['How can I set up Kody?', null],
 	['How do I set up Kody on ChatGPT?', '/with/chatgpt'],
@@ -169,6 +171,7 @@ test.each([
 	'connect Kody to Slack',
 	'employee onboarding',
 	'Slack setup',
+	'How do I get started with Slack?',
 	'Kody secret setup link',
 	'Slack setup in Codex',
 	'Set up Notion in Kody',

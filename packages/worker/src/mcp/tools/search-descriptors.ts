@@ -45,6 +45,16 @@ function containsSearchPhrase(query: string, phrase: string) {
 	return ` ${query} `.includes(` ${phrase} `)
 }
 
+function isBareOnboardingQuery(query: string) {
+	const topic = query.replace(
+		/^(?:how (?:do|can|should) i|help me|please) /,
+		'',
+	)
+	return /^(?:(?:get(?:ting)? (?:me )?started|set up|setup|onboard(?:ing)?)(?: |$))+$/.test(
+		topic,
+	)
+}
+
 function buildOnboardingGuidance(input: SearchGuidanceContext) {
 	const request = input.intent.normalizedQuery
 		.replace(/^(?:after using|instead of) [^,]+,\s*/, '')
@@ -62,8 +72,8 @@ function buildOnboardingGuidance(input: SearchGuidanceContext) {
 	)
 	if (
 		!host &&
-		!/\bkody\b/.test(query) &&
-		!/^(?:(?:getting started|setup|onboarding)(?: |$))+$/.test(query)
+		!containsSearchPhrase(query, 'kody') &&
+		!isBareOnboardingQuery(query)
 	) {
 		return undefined
 	}
