@@ -289,6 +289,12 @@ export function UsernameChoiceField(props: {
 						</ul>
 					) : null}
 				</div>
+				{!props.confirming && preview ? (
+					<p aria-hidden="true" css={[confirmCss, hiddenSlotCss]}>
+						You're choosing <strong>{preview}</strong>.{' '}
+						{signupUsernamePermanentNote}
+					</p>
+				) : null}
 				<p
 					role="status"
 					css={confirmCss}
