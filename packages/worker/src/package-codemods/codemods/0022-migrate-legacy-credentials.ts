@@ -256,10 +256,19 @@ function literalRequest(
 		return true
 	}
 	collectString(urlNode)
-	for (const field of headerFields) collectString(field.value as AstNode)
-	if (bodyNode) {
+	const collectStrings = (root: AstNode) => {
 		const resolved = new Set<AstNode>()
-		walkAst(bodyNode, (value, parents) => {
+		walkAst(root, (value, parents) => {
+			const parent = parents.at(-1)
+			if (
+				value.type === 'Identifier' &&
+				parent?.computed !== true &&
+				(parent?.key === value ||
+					((parent?.type === 'MemberExpression' ||
+						parent?.type === 'OptionalMemberExpression') &&
+						parent.property === value))
+			)
+				return
 			if (
 				!parents.some((parent) => resolved.has(parent)) &&
 				collectString(value)
@@ -267,6 +276,8 @@ function literalRequest(
 				resolved.add(value)
 		})
 	}
+	for (const field of headerFields) collectStrings(field.value as AstNode)
+	if (bodyNode) collectStrings(bodyNode)
 	const callStart = node.start as number
 	let matchSource = slice(node)
 	for (const { start, end, text } of [...staticStrings.values()].sort(

@@ -127,6 +127,47 @@ test.each([
 	},
 )
 
+test('leaves a path credential alone when a computed header uses a second credential', async () => {
+	const files = {
+		'package.json': JSON.stringify({
+			...packageManifest,
+			kody: {
+				...packageManifest.kody,
+				credentials: {
+					KEY: { kind: 'secret', description: 'Key' },
+					OTHER: { kind: 'secret', description: 'Other key' },
+				},
+			},
+		}),
+		'index.ts': [
+			"const endpoint = 'https://example.test/tenant/{{secret:KEY}}/upload'",
+			"const token = '{{secret:OTHER}}'",
+			'export async function upload() {',
+			"  return fetch(endpoint, { method: 'POST', headers: { 'X-Token': token.trim() } })",
+			'}',
+		].join('\n'),
+	}
+	expect((await codemod.transform(files, context)).files).toEqual(files)
+})
+
+test.each(["{ key: 'public' }", 'input.key'])(
+	'does not count noncomputed property names in a request body: %s',
+	async (body) => {
+		const files = {
+			'package.json': JSON.stringify(packageManifest),
+			'index.ts': [
+				"const key = '{{secret:KEY}}'",
+				'export async function upload(input: { key: string }) {',
+				`  return fetch('https://example.test/v1', { method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: JSON.stringify(${body}) })`,
+				'}',
+			].join('\n'),
+		}
+		const result = await codemod.transform(files, context)
+		expect(result.files['index.ts']).toContain('migrationCredential("KEY")')
+		expect(result.files['index.ts']).toContain(`JSON.stringify(${body})`)
+	},
+)
+
 test.each([
 	[
 		'fetch("https://example.test/v1", { method: "POST", headers: { Authorization: "Bearer {{secret:MAIL}}", Accept: "application/json" } })',
