@@ -133,6 +133,7 @@ function createSavedPackage(hidden = false) {
 test.each([
 	['Get me set up with kody.codes', null],
 	['getting started setup onboarding', null],
+	['How do I connect my assistant to Kody?', null],
 	['ChatGPT setup onboarding', '/with/chatgpt'],
 	['Connect Kody to claude.ai', '/with/claude'],
 	['Claude Code onboarding', '/with/claude-code'],

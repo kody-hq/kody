@@ -35,7 +35,7 @@ const onboardingHostAliases = [
 ].sort((a, b) => b.alias.length - a.alias.length)
 
 const genericOnboardingWords = new Set(
-	'a add agent an codes connect connecting connection do doc docs documentation for get getting guide help host how i in instructions kody mcp me my onboard onboarding please set setup start started steps the to up with'.split(
+	'a add agent ai an assistant codes connect connecting connection do doc docs documentation for get getting guide help host how i in instructions kody mcp me my onboard onboarding please set setup start started steps the to up with'.split(
 		' ',
 	),
 )
