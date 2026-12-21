@@ -149,7 +149,7 @@ export async function readStoredPublishedCredentialNeeds(input: {
 	const stored = readStoredCredentialNeeds(
 		await (input.readNeeds
 			? input.readNeeds()
-			: readPublishedCredentialNeeds(input)),
+			: readPublishedCredentialNeeds({ ...input, fallbackToD1: true })),
 	)
 	if (!stored) throw new PublishedCredentialNeedsMissingError()
 	const manifest = await input.loadManifest()

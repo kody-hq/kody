@@ -670,23 +670,106 @@ async function hasLiveCredentialNeedsLease(
 	)
 }
 
+export function prepareTransferCredentialNeedsCutoverStatement(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+	sourceId: string
+	publishedCommit: string
+	needs: unknown
+}): D1PreparedStatement | null {
+	const payload = JSON.stringify(input.needs)
+	if (new TextEncoder().encode(payload).byteLength > 1_048_576) return null
+	return input.db
+		.prepare(
+			`INSERT INTO package_app_credential_needs
+				(org_id, package_id, source_id, published_commit, epoch, revision, payload_json, complete)
+			SELECT ?1, ?2, ?3, ?4, rollout.epoch, ?5, ?6, 1
+			FROM package_app_credential_needs_rollout rollout
+			WHERE rollout.id = 1
+			ON CONFLICT (org_id, package_id, source_id, published_commit) DO UPDATE
+			SET epoch = excluded.epoch,
+				revision = excluded.revision,
+				payload_json = excluded.payload_json,
+				complete = 1`,
+		)
+		.bind(
+			input.orgId,
+			input.packageId,
+			input.sourceId,
+			input.publishedCommit,
+			crypto.randomUUID(),
+			payload,
+		)
+}
+
+async function readCompletePublishedCredentialNeedsFromD1(input: {
+	env: Env
+	sourceId: string
+	publishedCommit: string
+}): Promise<unknown> {
+	if (!input.env.APP_DB) return null
+	const row = await observeCredentialNeedsD1('revision-read', async () => {
+		try {
+			return await runOnD1Primary(() =>
+				runD1WithRetry(() =>
+					input.env.APP_DB.prepare(
+						`SELECT needs.payload_json
+						FROM package_app_credential_needs needs
+						JOIN entity_sources source ON source.id = needs.source_id
+							AND source.user_id = needs.org_id
+							AND source.entity_id = needs.package_id
+							AND source.entity_kind = 'package'${andLiveDeletedAtSql('source')}
+						JOIN saved_packages package ON package.id = needs.package_id
+							AND package.user_id = needs.org_id
+							AND package.source_id = source.id${andLiveDeletedAtSql('package')}
+						WHERE needs.source_id = ? AND needs.published_commit = ?
+							AND needs.complete = 1
+						LIMIT 1`,
+					)
+						.bind(input.sourceId, input.publishedCommit)
+						.first<{ payload_json: string }>(),
+				),
+			)
+		} catch (error) {
+			if (
+				error instanceof Error &&
+				/no such table: package_app_credential_needs\b/.test(error.message)
+			) {
+				return null
+			}
+			throw error
+		}
+	})
+	return row ? JSON.parse(row.payload_json) : null
+}
+
 /** The stored closure as written, or null when that publish stored none. */
 export async function readPublishedCredentialNeeds(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
 	packageAppCache?: boolean
+	fallbackToD1?: boolean
 }): Promise<unknown> {
 	const kv = getBundleArtifactsKv(input.env)
 	const key = buildPublishedCredentialNeedsKvKey(input)
-	if (!input.packageAppCache) return await readPublishedPayloadJson(kv, key)
+	const read = async () => {
+		const fromKv = await readPublishedPayloadJson(
+			kv,
+			key,
+			input.packageAppCache
+				? { cacheTtl: publishedCommitCacheTtlSeconds }
+				: undefined,
+		)
+		if (fromKv !== null || !input.fallbackToD1) return fromKv
+		return await readCompletePublishedCredentialNeedsFromD1(input)
+	}
+	if (!input.packageAppCache) return await read()
 	const cache = packageAppCredentialNeedsCache.for(kv)
 	const needs = await cache.getOrCreate({
 		cacheKey: key,
-		create: () =>
-			readPublishedPayloadJson(kv, key, {
-				cacheTtl: publishedCommitCacheTtlSeconds,
-			}),
+		create: read,
 	})
 	if (needs === null) cache.delete(key)
 	return needs
