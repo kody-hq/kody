@@ -6,6 +6,7 @@ import { expect, test, vi } from 'vitest'
 import { toSlimStructuredMatches } from './search-format-slim.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { buildCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
+import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import type { Capability } from '#mcp/capabilities/types.ts'
 import {
 	CAPABILITY_EMBEDDING_DIMENSIONS,
@@ -300,6 +301,41 @@ test('searchUnified ranks mixed search rows through one shared pipeline', async 
 			expect.objectContaining({ type: 'secret', name: 'alpha-secret' }),
 		]),
 	)
+})
+
+test.each([
+	'secret prefill',
+	'prefill secret form',
+	'prefill secret link',
+	'prefilled secret',
+	'secret setup link',
+])('searching %s ranks the secret setup guide first', async (query) => {
+	const { matches } = await search({
+		query,
+		registry: await getStaticRegistry(),
+		optionalRows: rows({
+			packageRows: [
+				leanPackage(
+					'pkg-1',
+					'user-1',
+					'vault',
+					'Deploy and configure an external secret provider.',
+				),
+			],
+		}),
+	})
+	expect(matches[0]).toMatchObject({ type: 'guide', id: 'connect_secret' })
+})
+
+test('searching for a credential placement approval link ranks the capability first', async () => {
+	const { matches } = await search({
+		query: 'credential placement approval link',
+		registry: await getStaticRegistry(),
+	})
+	expect(matches[0]).toMatchObject({
+		type: 'capability',
+		name: 'credentialPlacementApprovalLink',
+	})
 })
 
 test('searchUnified matches integrations by name, scope, and host, keeps shared-app connections distinct, and stays caller-scoped', async () => {

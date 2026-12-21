@@ -9,12 +9,10 @@ import {
 import {
 	legacyFillModes,
 	legacyFillPlacements,
+	legacyFillResults,
 	legacyFillSurfaces,
 } from '#worker/credentials/legacy-fill-audit.ts'
-import {
-	auditDatabaseFromEnvOrThrow,
-	orgAuditEventResults,
-} from '#worker/orgs/org-audit.ts'
+import { auditDatabaseFromEnvOrThrow } from '#worker/orgs/org-audit.ts'
 import {
 	adminCapabilityAccess,
 	auditAdminCapabilityInvocation,
@@ -25,7 +23,9 @@ const usageRow = z.object({
 	placement: z.enum(legacyFillPlacements),
 	surface: z.enum(legacyFillSurfaces),
 	mode: z.enum(legacyFillModes),
-	result: z.enum(orgAuditEventResults),
+	result: z.enum(legacyFillResults),
+	packageId: z.string().nullable().optional(),
+	orgId: z.string().optional(),
 	count: z.int().nonnegative(),
 })
 const inputSchema = z.object({
@@ -33,6 +33,8 @@ const inputSchema = z.object({
 	to: z.iso.datetime(),
 	orgId: z.string().trim().min(1).optional(),
 	packageId: z.string().trim().min(1).optional(),
+	groupBy: z.enum(['package', 'org']).optional(),
+	includeSkipped: z.boolean().default(false),
 })
 const outputSchema = z.object({
 	fills: z.array(usageRow),
@@ -49,7 +51,7 @@ export const adminLegacyCredentialUsageCapability = defineDomainCapability(
 		name: 'adminLegacyCredentialUsage',
 		contextRuns: 'deny',
 		description:
-			'Count legacy credential fill attempts by placement, surface, resolution mode and outcome. Optional owner and package filters. Includes current name-stored settings counts. Returns aggregate counts only.',
+			'Count legacy credential fill attempts in a window of up to 31 days by placement, surface, resolution mode and outcome. Optionally group or filter by org or package, and opt in to skipped fills. Includes current name-stored settings counts.',
 		keywords: ['admin', 'credentials', 'legacy', 'usage', 'deprecation'],
 		inputSchema,
 		outputSchema,
@@ -58,9 +60,9 @@ export const adminLegacyCredentialUsageCapability = defineDomainCapability(
 			const from = new Date(args.from)
 			const to = new Date(args.to)
 			const interval = to.getTime() - from.getTime()
-			if (interval <= 0 || interval > 7 * 24 * 60 * 60 * 1000) {
+			if (interval <= 0 || interval > 31 * 24 * 60 * 60 * 1000) {
 				throw new McpCallerError(
-					'Choose a positive interval of no more than seven days.',
+					'Choose a positive interval of no more than 31 days.',
 				)
 			}
 			return await auditAdminCapabilityInvocation(
@@ -70,6 +72,16 @@ export const adminLegacyCredentialUsageCapability = defineDomainCapability(
 					const auditDb = auditDatabaseFromEnvOrThrow(ctx.env)
 					const orgClause = args.orgId ? ' AND org_id = ?' : ''
 					const packageClause = args.packageId ? ' AND resource_id = ?' : ''
+					const skipClause = args.includeSkipped
+						? ''
+						: " AND json_extract(details_json, '$.outcome') IS NOT 'skipped'"
+					const group =
+						args.groupBy === 'package'
+							? ', resource_id AS packageId'
+							: args.groupBy === 'org'
+								? ', org_id AS orgId'
+								: ''
+					const groupPosition = group ? ', 6' : ''
 					const settingsFilter = `${args.orgId ? ' AND user_id = ?' : ''}${args.packageId ? ' AND package_id = ?' : ''}`
 					const filters = [
 						...(args.orgId ? [args.orgId] : []),
@@ -81,12 +93,14 @@ export const adminLegacyCredentialUsageCapability = defineDomainCapability(
 								`SELECT site.key AS placement,
 							json_extract(details_json, '$.surface') AS surface,
 							json_extract(details_json, '$.mode') AS mode,
-							result, sum(site.value) AS count
+							CASE WHEN json_extract(details_json, '$.outcome') = 'skipped'
+								THEN 'skipped' ELSE result END AS result,
+							sum(site.value) AS count${group}
 						FROM org_audit_events, json_each(details_json, '$.counts') AS site
 						WHERE action = 'credential.legacy_fill' AND created_at >= ? AND created_at < ?
-							${orgClause}${packageClause}
-						GROUP BY placement, surface, mode, result
-						ORDER BY placement, surface, mode, result`,
+							${orgClause}${packageClause}${skipClause}
+						GROUP BY 1, 2, 3, 4${groupPosition}
+						ORDER BY 1, 2, 3, 4${groupPosition}`,
 							)
 							.bind(from.toISOString(), to.toISOString(), ...filters)
 							.all<z.infer<typeof usageRow>>(),
@@ -97,19 +111,19 @@ export const adminLegacyCredentialUsageCapability = defineDomainCapability(
 							AND (${webhookLegacyHmacIdSql}) IS NULL${settingsFilter}`,
 						)
 							.bind(...filters)
-							.first<number>('count'),
+							.first<{ count: number }>(),
 						ctx.env.APP_DB.prepare(
 							`SELECT count(*) AS count FROM secret_provider_bindings
 						WHERE deleted_at IS NULL AND door_credential_id IS NULL${settingsFilter}`,
 						)
 							.bind(...filters)
-							.first<number>('count'),
+							.first<{ count: number }>(),
 					])
 					return {
 						fills: rows.results,
 						nameStoredSettings: {
-							webhookEndpoints: webhooks ?? 0,
-							providerBindings: providers ?? 0,
+							webhookEndpoints: webhooks?.count ?? 0,
+							providerBindings: providers?.count ?? 0,
 						},
 					}
 				},

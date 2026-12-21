@@ -8,7 +8,8 @@ import {
 import { oauthGrantHeaderName } from '#mcp/oauth-grant-response.ts'
 import { createGatewayResponseUnwrapSource } from '#mcp/sandbox-rpc-outcome.ts'
 import { buildSecretPlaceholder } from '#worker/secrets/placeholders.ts'
-import { sealToken } from '#worker/credentials/sealed-token.ts'
+import { credentialClientHeaderName } from '#worker/credentials/credential-client-header.ts'
+import { sealToken, sealTokenHandle } from '#worker/credentials/sealed-token.ts'
 import * as secretService from '#worker/secrets/service.ts'
 import {
 	isActiveOrgQuery,
@@ -264,6 +265,225 @@ test('a shadowed OAuth token field is discarded before the grant leaves origin',
 			new Response('{"access_token":"shadowed-token","access_token":null}'),
 	})
 	expect(await response.text()).toBe('{"access_token":null}')
+})
+
+test('a skipped body reference seals a redirected token for the landing domain', async () => {
+	const broker = 'https://broker.example.com'
+	const issuer = 'https://issuer.example.net'
+	const body = String.raw`{"text":"\u007b\u007bsecret:quoted\u007d\u007d"}`
+	const globalFetch = vi.fn(async (outbound: Request) => {
+		switch (outbound.url) {
+			case `${broker}/start`:
+				expect(await outbound.text()).toBe(body)
+				return new Response(null, {
+					status: 303,
+					headers: { Location: `${issuer}/token` },
+				})
+			case `${issuer}/token`:
+				expect(outbound.method).toBe('GET')
+				return Response.json({ access_token: 'fixture-opaque-token' })
+			default:
+				expect(outbound.url).toBe(`${issuer}/use`)
+				expect(outbound.headers.get('authorization')).toBe(
+					'Bearer fixture-opaque-token',
+				)
+				return new Response(null, { status: 204 })
+		}
+	}) as unknown as typeof fetch
+	const send = (request: Request) =>
+		executeGatewayFetch({ env, props, request, globalFetch })
+	const response = await send(
+		new Request(`${broker}/start`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body,
+		}),
+	)
+	expect(response.url).toBe(`${issuer}/token`)
+	expect(response.redirected).toBe(true)
+	const grant = await response.text()
+	expect(grant).not.toContain('fixture-opaque-token')
+	const { access_token } = JSON.parse(grant)
+	const headers = { authorization: `Bearer ${access_token}` }
+	expect((await send(new Request(`${issuer}/use`, { headers }))).status).toBe(
+		204,
+	)
+	await expect(send(new Request(`${broker}/use`, { headers }))).rejects.toThrow(
+		/A sealed token may only be sent to example.net, not broker.example.com/,
+	)
+})
+
+const structuredToken = 'fixture.header.signature'
+const structuredProps = { ...props, credentialClientBinding: 'run:structured' }
+
+function structuredHandle() {
+	return sealTokenHandle({
+		env,
+		value: structuredToken,
+		to: {
+			org: structuredProps.userId,
+			binding: structuredProps.credentialClientBinding,
+			domains: ['example.com'],
+			source: 'jwt-sign',
+		},
+	})
+}
+
+test('structured handles fill a bearer header without scanning or replaying a redirect', async () => {
+	const handle = await structuredHandle()
+	const literal = buildSecretPlaceholder({
+		name: 'literal-example',
+		scope: null,
+	})
+	const globalFetch = vi.fn(async (request: Request) => {
+		expect(request.headers.get('authorization')).toBe(
+			`Bearer ${structuredToken}`,
+		)
+		expect(request.headers.get('x-example')).toBe(literal)
+		expect(request.headers.has(credentialClientHeaderName)).toBe(false)
+		expect(await request.text()).toBe(literal)
+		expect(request.redirect).toBe('manual')
+		return new Response(structuredToken, {
+			status: 307,
+			headers: { Location: 'https://elsewhere.example.net' },
+		})
+	})
+	const response = await executeGatewayFetch({
+		env,
+		props: structuredProps,
+		globalFetch: globalFetch as typeof fetch,
+		request: new Request('https://auth.example.com/', {
+			method: 'POST',
+			headers: {
+				[credentialClientHeaderName]: JSON.stringify({
+					handle,
+					placement: { kind: 'bearer' },
+				}),
+				authorization: 'replaced',
+				'x-example': literal,
+			},
+			body: literal,
+		}),
+	})
+	expect(response.status).toBe(307)
+	expect(await response.text()).not.toContain(structuredToken)
+	expect(globalFetch).toHaveBeenCalledTimes(1)
+})
+
+test('structured handles replace only the named form field and seal the exchanged token', async () => {
+	const handle = await structuredHandle()
+	const globalFetch = vi.fn(async (request: Request) => {
+		expect(request.headers.has(credentialClientHeaderName)).toBe(false)
+		const form = new URLSearchParams(await request.text())
+		expect(form.getAll('assertion')).toEqual([structuredToken])
+		expect(form.getAll('option')).toEqual(['1', '2'])
+		return Response.json({ access_token: 'fixture-exchanged-token' })
+	})
+	const response = await executeGatewayFetch({
+		env,
+		props: structuredProps,
+		globalFetch: globalFetch as typeof fetch,
+		request: new Request('https://auth.example.com/token', {
+			method: 'POST',
+			headers: {
+				[credentialClientHeaderName]: JSON.stringify({
+					handle,
+					placement: { kind: 'form', field: 'assertion' },
+				}),
+			},
+			body: new URLSearchParams(
+				'option=1&assertion=first&assertion=second&option=2',
+			),
+		}),
+	})
+	const { access_token } = (await response.json()) as { access_token: string }
+	expect(access_token).toMatch(/^\{\{integration-token:kody-sealed\./)
+	expect(access_token).not.toContain('fixture-exchanged-token')
+})
+
+test.each([
+	['deadline', 'TimeoutError'],
+	['caller abort', 'AbortError'],
+] as const)(
+	'a stalled sealed form stops on %s before egress',
+	async (trigger, name) => {
+		const handle = await structuredHandle()
+		const globalFetch = vi.fn<typeof fetch>()
+		const controller = new AbortController()
+		const cancelled = vi.fn()
+		let sentChunk = false
+		const streamRequestOptions = { duplex: 'half' as const }
+		const execution = executeGatewayFetch({
+			env,
+			props: structuredProps,
+			globalFetch,
+			timeoutMs: trigger === 'deadline' ? 100 : 1000,
+			request: new Request('https://auth.example.com/token', {
+				method: 'POST',
+				signal: controller.signal,
+				headers: {
+					'content-type': 'application/x-www-form-urlencoded',
+					[credentialClientHeaderName]: JSON.stringify({
+						handle,
+						placement: {
+							kind: 'form',
+							field: 'assertion',
+						},
+					}),
+				},
+				...streamRequestOptions,
+				body: new ReadableStream<Uint8Array>(
+					{
+						pull(stream) {
+							if (sentChunk) {
+								if (trigger === 'caller abort') controller.abort()
+								return
+							}
+							sentChunk = true
+							stream.enqueue(new TextEncoder().encode('option=1'))
+						},
+						cancel: cancelled,
+					},
+					{ highWaterMark: 0 },
+				),
+			}),
+		})
+		await expect(execution).rejects.toMatchObject({ name })
+		expect(cancelled).toHaveBeenCalledWith(expect.objectContaining({ name }))
+		expect(globalFetch).not.toHaveBeenCalled()
+	},
+)
+
+test('structured handles refuse plain HTTP, another host, or another run before egress', async () => {
+	const handle = await structuredHandle()
+	const globalFetch = vi.fn<typeof fetch>()
+	const send = (
+		url: string,
+		binding = structuredProps.credentialClientBinding,
+	) =>
+		executeGatewayFetch({
+			env,
+			props: { ...structuredProps, credentialClientBinding: binding },
+			globalFetch,
+			request: new Request(url, {
+				headers: {
+					[credentialClientHeaderName]: JSON.stringify({
+						handle,
+						placement: { kind: 'bearer' },
+					}),
+				},
+			}),
+		})
+	await expect(send('http://auth.example.com/')).rejects.toThrow(
+		/requires authentication and HTTPS/,
+	)
+	await expect(send('https://elsewhere.example.net/')).rejects.toThrow(
+		/may only be sent/,
+	)
+	await expect(send('https://auth.example.com/', 'run:other')).rejects.toThrow(
+		/belongs to another run/,
+	)
+	expect(globalFetch).not.toHaveBeenCalled()
 })
 
 test('fetch gateway seals token fields of a credential-filled response and fills them on egress', async () => {

@@ -9,11 +9,15 @@ import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { createUnresolvedSecretMessage } from '#worker/secrets/unresolved-secret.ts'
 import { secretPageOrgSlugFromCaller } from '#worker/secrets/package-approval-url.ts'
-import { parseSecretNameOrPlaceholder } from '#worker/secrets/placeholders.ts'
+import {
+	buildIntegrationTokenPlaceholder,
+	parseSecretNameOrPlaceholder,
+} from '#worker/secrets/placeholders.ts'
 import { attestedPackageStampFromCaller } from '#worker/credentials/package-stamp.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import {
-	sealToken,
+	sealTokenHandle,
+	sealedTokenHandleSchema,
 	sealedTokenMinter,
 	sealedTokenDomainForUrl,
 } from '#worker/credentials/sealed-token.ts'
@@ -107,7 +111,10 @@ export const jwtSignCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: jwtSignInputSchema,
 		outputSchema: z.object({
-			jwt: z.string(),
+			jwt: z.string().describe('Legacy sealed JWT placeholder.'),
+			jwt_handle: sealedTokenHandleSchema.describe(
+				'Opaque JWT handle. In scoped fetch, JSON-encode { handle: jwt_handle, placement: { kind: "bearer" } } as the x-kody-credential-client header. For a URL-encoded form use placement: { kind: "form", field: "<field>" } instead.',
+			),
 			algorithm: jwtAlgorithmSchema,
 			warning: z
 				.string()
@@ -176,27 +183,29 @@ export const jwtSignCapability = defineDomainCapability(
 				claims: args.claims,
 			})
 			const exp = typeof args.claims.exp === 'number' ? args.claims.exp : null
+			const handle = await sealTokenHandle({
+				env: ctx.env,
+				value: jwt,
+				to: {
+					org: secretUserId,
+					binding: ctx.credentialClientBinding ?? null,
+					domains: binding.domains,
+					source: 'jwt-sign',
+					mintedWith: [
+						sealedTokenMinter({
+							secret: secretName,
+							scope: resolved.scope ?? secretScope ?? 'user',
+							hosts: resolved.allowedHosts,
+							storageContext,
+						}),
+					],
+				},
+				expiresInSeconds:
+					exp === null ? null : exp - Math.floor(Date.now() / 1000),
+			})
 			return {
-				jwt: await sealToken({
-					env: ctx.env,
-					value: jwt,
-					to: {
-						org: secretUserId,
-						binding: ctx.credentialClientBinding ?? null,
-						domains: binding.domains,
-						source: 'jwt-sign',
-						mintedWith: [
-							sealedTokenMinter({
-								secret: secretName,
-								scope: resolved.scope ?? secretScope ?? 'user',
-								hosts: resolved.allowedHosts,
-								storageContext,
-							}),
-						],
-					},
-					expiresInSeconds:
-						exp === null ? null : exp - Math.floor(Date.now() / 1000),
-				}),
+				jwt: buildIntegrationTokenPlaceholder(handle.token),
+				jwt_handle: handle,
 				algorithm: args.algorithm,
 				...(binding.warning ? { warning: binding.warning } : {}),
 			}

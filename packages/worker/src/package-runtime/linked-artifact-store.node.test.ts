@@ -5,6 +5,7 @@ import {
 	restoreLinkedArtifactGroups,
 	storeLinkedArtifactGroups,
 } from './linked-artifact-store.ts'
+import { PublishedPayloadLimitError } from './published-payload-kv.ts'
 
 function chunkedGroupFixture(sourceId: string) {
 	const { kv, store } = createMemoryKvNamespace()
@@ -66,4 +67,40 @@ test('rebuilding repairs a linked group whose manifest outlived a chunk', async 
 	expect(store.get(manifestKey)).not.toBe(previousManifest)
 	expect(rebuilt).toEqual(artifact)
 	expect(await restore(rebuilt)).toMatchObject({ modules: input.modules })
+})
+
+test('linked groups share a byte budget and stop reading after it is exceeded', async () => {
+	const { kv, store } = createMemoryKvNamespace()
+	const input = {
+		kv,
+		sourceId: 'source-bounded-linked',
+		publishedCommit: 'commit-1',
+		modules: {
+			'.__kody_shared__/first/dep.js': 'a'.repeat(100),
+			'.__kody_shared__/second/dep.js': 'b'.repeat(100),
+			'.__kody_shared__/third/dep.js': 'c'.repeat(100),
+		},
+	}
+	const artifact = await storeLinkedArtifactGroups(input)
+	const get = vi.fn(async (key: string) => {
+		const value = store.get(key)
+		if (value === undefined) return null
+		return (typeof value === 'string' ? new TextEncoder().encode(value) : value)
+			.buffer
+	})
+	let remaining = 150
+	await expect(
+		restoreLinkedArtifactGroups({
+			kv: { get } as unknown as KVNamespace,
+			stored: { ...input, ...artifact },
+			payloadBudget: () => ({
+				maxBytes: remaining,
+				onReadBytes: (size) => {
+					remaining -= size
+				},
+			}),
+		}),
+	).rejects.toThrow(PublishedPayloadLimitError)
+	expect(get).toHaveBeenCalledTimes(2)
+	expect(remaining).toBe(0)
 })

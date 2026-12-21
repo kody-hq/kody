@@ -323,16 +323,23 @@ async function openChunks(
 	)
 }
 
+export type PublishedPayloadReadBudget = {
+	maxBytes: number
+	onReadBytes: (bytes: number) => void
+}
+
 /** Read inline or chunked JSON, with an optional byte limit before parsing the payload. */
 export async function readPublishedPayloadJson<T = unknown>(
 	kv: KVNamespace,
 	key: string,
 	{
 		maxBytes,
+		onReadBytes,
 		cacheTtl,
 		onChunked,
 	}: {
 		maxBytes?: number
+		onReadBytes?: (bytes: number) => void
 		cacheTtl?: number
 		/** For the unbounded JSON read, report manifest sizes before opening any chunks. */
 		onChunked?: (bytes: number, parts: number) => void
@@ -344,22 +351,28 @@ export async function readPublishedPayloadJson<T = unknown>(
 				? kv.get(key, 'arrayBuffer')
 				: kv.get(key, { type: 'arrayBuffer', cacheTtl }))
 			if (!inline) return null
-			if (inline.byteLength > maxBytes)
+			if (inline.byteLength > maxBytes) {
+				onReadBytes?.(maxBytes)
 				throw new PublishedPayloadLimitError(
 					'Published payload exceeds the read budget.',
 				)
+			}
 			const stored = JSON.parse(new TextDecoder().decode(inline))
 			const manifest = chunkManifest(stored)
-			if (!manifest) return stored as T
+			if (!manifest) {
+				onReadBytes?.(inline.byteLength)
+				return stored as T
+			}
 			if (manifest.byteLength > maxBytes)
 				throw new PublishedPayloadLimitError(
 					'Published payload exceeds the read budget.',
 				)
+			onReadBytes?.(manifest.byteLength)
 			return (await new Response(
 				await openChunks(kv, key, manifest, cacheTtl),
 			).json()) as T
 		}
-		const stream = await readPublishedPayloadStream(kv, key, cacheTtl)
+		const stream = await readPublishedPayloadStream(kv, key, cacheTtl, maxBytes)
 		if (!stream) return null
 		const reader = stream.getReader()
 		const decoder = new TextDecoder()
@@ -382,6 +395,7 @@ export async function readPublishedPayloadJson<T = unknown>(
 			return JSON.parse(parts.join('')) as T
 		} finally {
 			reader.releaseLock()
+			onReadBytes?.(Math.min(bytes, maxBytes))
 		}
 	}
 	const stored = await (cacheTtl === undefined
@@ -415,6 +429,7 @@ export async function readPublishedPayloadStream(
 	kv: KVNamespace,
 	key: string,
 	cacheTtl?: number,
+	maxBytes?: number,
 ) {
 	if (typeof kv.getWithMetadata !== 'function')
 		return await (cacheTtl === undefined
@@ -426,6 +441,10 @@ export async function readPublishedPayloadStream(
 	const manifest = chunkManifest(metadata)
 	if (!manifest) return value
 	await value?.cancel()
+	if (maxBytes !== undefined && manifest.byteLength > maxBytes)
+		throw new PublishedPayloadLimitError(
+			'Published payload exceeds the read budget.',
+		)
 	return await openChunks(kv, key, manifest, cacheTtl)
 }
 

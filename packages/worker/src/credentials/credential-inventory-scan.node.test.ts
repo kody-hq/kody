@@ -99,6 +99,126 @@ test('interpolated status help text with a vault ref stays display-only', async 
 	expect(result.vaultPlacements).toEqual([other('display')])
 })
 
+test('the fleet audit treats concrete JSON references as potential runtime uses', async () => {
+	const audit = await scanPackageCredentials({
+		files: {
+			'index.ts':
+				"import data from './data.json'; export const run = () => fetch(data.url)",
+			'data.json':
+				'{"url":"https://example.com/?token={{secret:fixture}}","help":"{{secret/provider:ref}}"}',
+			'README.md': '{{secret:fixture}}',
+		},
+		slots: undefined,
+		classifyPlaceholderUse: true,
+	})
+	expect(audit.placeholderUse).toMatchObject({ executable: 1, inert: 2 })
+})
+
+test('the fleet audit counts placeholder bindings whose cross-module reads are unresolved', async () => {
+	const audit = await scanPackageCredentials({
+		files: {
+			'tokens.js': "export const token = '{{secret:fixture}}'",
+			'index.js': `
+				import * as credentials from './tokens.js'
+				export const run = () => fetch('https://example.com', {
+					headers: { Authorization: credentials.token },
+				})
+			`,
+		},
+		slots: undefined,
+		classifyPlaceholderUse: true,
+	})
+	expect(audit.placeholderUse).toMatchObject({ executable: 1, inert: 0 })
+})
+
+test('the audit counts Basic Auth help as inert only when its return is display-only', async () => {
+	const basic = '{{secret-basic:username=reader,password=writer}}'
+	const source = `
+		export function help() { return 'Try ${basic}' }
+		export function docs(host) { return \`For \${host}, try ${basic}\` }
+		function status() { return '${basic}' }
+		export const run = () => fetch('https://example.com', {
+			headers: { authorization: status() },
+		})
+		export function usage() {
+			return fetch('https://example.com', { headers: { authorization: '${basic}' } })
+		}
+	`
+	const audit = await scanPackageCredentials({
+		files: { 'index.ts': source },
+		slots: undefined,
+		classifyPlaceholderUse: true,
+	})
+	expect(audit.placeholderUse).toMatchObject({ executable: 4, inert: 0 })
+	expect((await scan(source)).references.map((ref) => ref.placement)).toEqual(
+		Array.from({ length: 8 }, () => ({ type: 'basic' })),
+	)
+})
+
+test('the fleet audit classifies function expressions by their callable binding', async () => {
+	const basic = '{{secret-basic:username=reader,password=writer}}'
+	const audit = await scanPackageCredentials({
+		files: {
+			'index.ts': `
+				const getHeader = function help() { return '${basic}' }
+				const docs = function examples() { return 'Try ${basic}' }
+				export const run = () => fetch('https://example.com', {
+					headers: { Authorization: getHeader() },
+				})
+			`,
+		},
+		slots: undefined,
+		classifyPlaceholderUse: true,
+	})
+	expect(audit.placeholderUse).toMatchObject({ executable: 1, inert: 1 })
+})
+
+test.each([
+	['export const help = function makeHeader() { return token }', 'help'],
+	['export function help() { return token }', 'help'],
+	['const help = () => token; export { help as makeHeader }', 'makeHeader'],
+	['export default function help() { return token }', 'default'],
+])(
+	'the fleet audit counts exported help returns (%s)',
+	async (source, name) => {
+		const audit = await scanPackageCredentials({
+			files: {
+				'helpers.ts': source.replace('token', "'{{secret:fixture}}'"),
+				'index.ts': `
+				import { ${name} as makeHeader } from './helpers'
+				export const run = () => fetch('https://example.com', {
+					headers: { Authorization: makeHeader() },
+				})
+			`,
+			},
+			slots: undefined,
+			classifyPlaceholderUse: true,
+		})
+		expect(audit.placeholderUse).toMatchObject({ executable: 1, inert: 0 })
+	},
+)
+
+test('the fleet audit counts help methods on unresolved receivers as executable', async () => {
+	const basic = '{{secret-basic:username=reader,password=writer}}'
+	const audit = await scanPackageCredentials({
+		files: {
+			'index.ts': `
+			const helpers = {
+				usage() { return '${basic}' },
+				docs: (host) => \`For \${host}: ${basic}\`,
+			}
+			const receiver = helpers
+			export const run = (key) => fetch('https://example.com', {
+				headers: { Authorization: receiver.usage() || receiver[key]('test') },
+			})
+		`,
+		},
+		slots: undefined,
+		classifyPlaceholderUse: true,
+	})
+	expect(audit.placeholderUse).toMatchObject({ executable: 2, inert: 0 })
+})
+
 test('status returns the module itself reads or calls are not display-only', async () => {
 	const vault =
 		'{{secret/bwvault:i/a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d/password}}'

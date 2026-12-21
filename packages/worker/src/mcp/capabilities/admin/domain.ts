@@ -150,6 +150,7 @@ import {
 } from './admin-publish-finalize-resume.ts'
 import { adminCredentialInventoryScanCapability } from './admin-credential-inventory-scan.ts'
 import { adminLegacyCredentialUsageCapability } from './admin-legacy-credential-usage.ts'
+import { adminLegacyPlaceholderFleetAuditCapability } from './admin-legacy-placeholder-fleet-audit.ts'
 import { adminCredentialPathSegmentImpactCapability } from './admin-credential-path-segment-impact.ts'
 import { adminCredentialAllowedPackagesWouldBlockReportCapability } from './admin-credential-allowed-packages-would-block-report.ts'
 import { adminCreatorAccessBackfillCapability } from './admin-creator-access-backfill.ts'
@@ -168,6 +169,7 @@ import { adminUnmappableCredentialLockReportCapability } from './admin-unmappabl
 import { adminCredentialBackfillCapability } from './admin-credential-backfill.ts'
 import { adminJobOwnerEnablementBackfillCapability } from './admin-job-owner-enablement-backfill.ts'
 import { adminJobCallerContextPackageIdBackfillCapability } from './admin-job-caller-context-package-id-backfill.ts'
+import { adminJobRunObservabilityResetCapability } from './admin-job-run-observability-reset.ts'
 import { adminMemoryPersonalizeCopyCapability } from './admin-memory-personalize-copy.ts'
 import { adminMemoryPersonalizePurgeCapability } from './admin-memory-personalize-purge.ts'
 
@@ -304,6 +306,7 @@ export const adminDomain = defineDomain({
 		adminProtectedMainMigrateCapability,
 		adminCredentialInventoryScanCapability,
 		adminLegacyCredentialUsageCapability,
+		adminLegacyPlaceholderFleetAuditCapability,
 		adminCredentialPathSegmentImpactCapability,
 		adminCredentialAllowedPackagesWouldBlockReportCapability,
 		adminCreatorAccessBackfillCapability,
@@ -317,6 +320,7 @@ export const adminDomain = defineDomain({
 		adminCredentialBackfillCapability,
 		adminJobOwnerEnablementBackfillCapability,
 		adminJobCallerContextPackageIdBackfillCapability,
+		adminJobRunObservabilityResetCapability,
 		adminMemoryPersonalizeCopyCapability,
 		adminMemoryPersonalizePurgeCapability,
 		adminAuditLogQueryCapability,

@@ -80,6 +80,7 @@ export const executeOperationDefinition: NativeApiOperationDefinition = {
 			loopbackExports: ctx.loopbackExports ?? ({} as Cloudflare.Exports),
 			waitUntil: ctx.waitUntil,
 			args,
+			executeTrace: ctx.executeTrace,
 			startedByLabel,
 			fleetEvidenceSource: synthetic
 				? 'synthetic'
@@ -89,6 +90,18 @@ export const executeOperationDefinition: NativeApiOperationDefinition = {
 			transportBudgetMs: openApiExecuteTransportBudgetMs,
 			detachedWorkLimitMs: detachedExecuteWorkLimitMs,
 		})
+		const content: Record<string, unknown> | undefined =
+			result.structuredContent
+		ctx.executeTrace?.reply(
+			content?.['inProgress'] === true
+				? 'follow'
+				: content?.['replayed'] === true
+					? 'replay'
+					: result.isError
+						? 'error'
+						: 'result',
+			content?.['returnedBytes'],
+		)
 		// A denial-of-wallet ceiling refused the call before any module ran,
 		// so it is a 429 with Retry-After, not a module failure.
 		const rateLimit = (

@@ -87,7 +87,7 @@ async function signWith(
 	context: Parameters<typeof jwtSignCapability.handler>[1] = ctx,
 ) {
 	stubSecret(value)
-	const seal = vi.spyOn(sealedToken, 'sealToken')
+	const seal = vi.spyOn(sealedToken, 'sealTokenHandle')
 	const result = await jwtSignCapability.handler(input, context)
 	const sealedInput = seal.mock.calls.at(-1)?.[0]
 	seal.mockRestore()
@@ -96,6 +96,10 @@ async function signWith(
 	expect(result.jwt).toMatch(
 		/^\{\{integration-token:kody-sealed\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\}\}$/,
 	)
+	expect(result.jwt_handle).toEqual({
+		kind: 'sealed-token',
+		token: sealedToken.sealedTokenNameFromInput(result.jwt),
+	})
 	return {
 		...result,
 		handle: result.jwt,
@@ -729,7 +733,7 @@ test('secretJwtSign records the signing secret and its approved hosts on the sea
 		allowedPackages: [],
 		placement: null,
 	})
-	const seal = vi.spyOn(sealedToken, 'sealToken')
+	const seal = vi.spyOn(sealedToken, 'sealTokenHandle')
 	await jwtSignCapability.handler(
 		{
 			private_key_secret_name: 'gcpReadonlyServiceAccount',
@@ -816,7 +820,7 @@ test('secretJwtSign refuses a caller without an inferred destination and still s
 	const infer = vi
 		.spyOn(anyHostCallers, 'inferJwtSignSendToHost')
 		.mockResolvedValue(null)
-	const seal = vi.spyOn(sealedToken, 'sealToken')
+	const seal = vi.spyOn(sealedToken, 'sealTokenHandle')
 	stubSecret(privateKey)
 	await expect(
 		jwtSignCapability.handler(anyHostInput, context),

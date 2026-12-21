@@ -58,10 +58,12 @@ original run and keeps its credential's fill-placement rules.
 
 ## Name secrets in the manifest
 
-For a stamped package, a legacy Key placeholder whose resolved name falls
-outside the `kody.credentials` closure fails with `credential_need_undeclared`
+For a stamped package, a legacy Key placeholder in a request header or URL whose
+resolved name falls outside the `kody.credentials` closure fails with
+`credential_need_undeclared`
 ([runtime enforcement test](../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts)).
-Use caller mappings, `multiple: true`, or a passed client.
+An undeclared placeholder in the request body is sent unchanged. Use caller
+mappings, `multiple: true`, or a passed client.
 
 ## Related
 

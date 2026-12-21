@@ -13,16 +13,16 @@ const freshMs = 15_000
 
 /** Rows to show from one resource-search observer.
  *
- * A background refetch sets `isFetching` while `isSuccess` and `data` stay
- * from the last good answer. Dropping those rows makes keyboard Open a no-op
- * (the selected command is gone). A new query key starts unsuccessful, so a
- * different search string cannot keep the previous hits. */
+ * A background refetch keeps `data` from the last good answer even after it
+ * fails (`isSuccess` becomes false). Dropping those rows makes keyboard Open
+ * a no-op (the selected command is gone). A new query key starts with no
+ * `data`, so a different search string cannot keep the previous hits. */
 export function visibleResourceSearchHits<T>(search: {
 	isEnabled: boolean
-	isSuccess: boolean
+	isSuccess?: boolean
 	data: Array<T> | undefined
 }): Array<T> {
-	return search.isEnabled && search.isSuccess && search.data ? search.data : []
+	return search.isEnabled && search.data ? search.data : []
 }
 
 /** The picker ranks again using current text, history and favorites. Only an

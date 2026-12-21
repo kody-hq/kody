@@ -7,6 +7,7 @@ import {
 } from '#worker/soft-delete/test-schema.ts'
 import {
 	claimJobRow,
+	clearJobRowLastRunStatus,
 	disableExpiredJobRowsForUser,
 	finalizeClaimedJobRow,
 	getJobRowById,
@@ -718,5 +719,77 @@ test('a Run now outcome leaves a scheduled claim taken during the run in place',
 		claim_token: 'claim-scheduled',
 		claimed_scheduled_for: claimed?.claimed_scheduled_for,
 		last_run_status: 'success',
+	})
+})
+
+test('clearJobRowLastRunStatus clears only last_run_at and last_run_status on the target job', async () => {
+	await ensureJobsSchema()
+	const userId = ownerIdFromStored('user-clear-last-run')
+	await insertJob({
+		id: 'clear-target',
+		userId,
+		nextRunAt: '2026-04-20T11:00:00.000Z',
+	})
+	await insertJob({
+		id: 'clear-other',
+		userId,
+		nextRunAt: '2026-04-20T11:00:00.000Z',
+	})
+	for (const jobId of ['clear-target', 'clear-other']) {
+		await recordDeferredJobTerminalStatusRow({
+			db: env.APP_DB,
+			userId,
+			jobId,
+			lastRunAt: '2026-04-20T10:00:00.000Z',
+			lastRunStatus: 'error',
+			updatedAt: '2026-04-20T10:00:00.000Z',
+		})
+	}
+
+	// Mismatched expectedLastRunAt does not clear.
+	expect(
+		await clearJobRowLastRunStatus({
+			db: env.APP_DB,
+			userId,
+			jobId: 'clear-target',
+			updatedAt: '2026-04-20T12:00:00.000Z',
+			expectedLastRunAt: '2026-04-20T09:00:00.000Z',
+			expectedLastRunStatus: 'error',
+		}),
+	).toEqual({ matched: false, cleared: false })
+
+	expect(
+		await clearJobRowLastRunStatus({
+			db: env.APP_DB,
+			userId,
+			jobId: 'clear-target',
+			updatedAt: '2026-04-20T12:00:00.000Z',
+			expectedLastRunAt: '2026-04-20T10:00:00.000Z',
+			expectedLastRunStatus: 'error',
+		}),
+	).toEqual({ matched: true, cleared: true })
+	// Already clear: null/null expectation matches without writing.
+	expect(
+		await clearJobRowLastRunStatus({
+			db: env.APP_DB,
+			userId,
+			jobId: 'clear-target',
+			updatedAt: '2026-04-20T12:01:00.000Z',
+			expectedLastRunAt: null,
+			expectedLastRunStatus: null,
+		}),
+	).toEqual({ matched: true, cleared: false })
+
+	expect(await getJobRowById(env.APP_DB, userId, 'clear-target')).toMatchObject(
+		{
+			last_run_at: null,
+			last_run_status: null,
+			next_run_at: '2026-04-20T11:00:00.000Z',
+			enabled: 1,
+		},
+	)
+	expect(await getJobRowById(env.APP_DB, userId, 'clear-other')).toMatchObject({
+		last_run_at: '2026-04-20T10:00:00.000Z',
+		last_run_status: 'error',
 	})
 })

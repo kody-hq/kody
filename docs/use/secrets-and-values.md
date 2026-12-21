@@ -87,9 +87,22 @@ applies without a mapping.
 
 Without `x-kody-secret-resolution`, scoped fetch defaults to `on` and scans the
 serialized headers, URL, and body for placeholders, including tokens assembled
-by concatenation. An unknown name throws an error such as
-`Secret "foo" was not found.` A saved secret fills only where its placement
-allows; other placements are refused. New secrets allow only headers by default.
+by concatenation. An unknown name in a header or URL throws an error such as
+`Secret "foo" was not found.` Over HTTPS, body references without a matching
+credential are sent as written. Where declarations are enforced, undeclared body
+references are also sent as written. The streaming scanner can refuse a
+reference with a literal or percent-encoded opener if it exceeds the 4096-byte
+inspection window or is still unclosed at the end of the body. JSON-escaped
+openers do not trigger those checks. JSON-escaped closing braces do not close a
+literal opener for these checks, so mixed encodings can still be refused.
+
+Over plain HTTP, the gateway refuses references in scanned URLs and headers, and
+body references it would otherwise try to resolve: literal references and
+percent-encoded references in URL-encoded forms. Subject to the streaming checks
+above, JSON-escaped body references and percent-encoded references outside
+URL-encoded forms are forwarded as written without resolving a credential. A
+saved secret fills only where its placement allows; other placements are
+refused. New secrets allow only headers by default.
 
 - Write `<name>` for inert documentation.
 - When sending user-authored text in the URL or body, set
@@ -99,13 +112,16 @@ allows; other placements are refused. New secrets allow only headers by default.
 
 ## Signing JWTs with saved secrets
 
-`kody.secretJwtSign(...)` returns `{ jwt, algorithm }`; `jwt` is a sealed
-handle. Put it in a fetch header or body, never URL. It fills on the registrable
-domain of HTTPS `aud` or `send_to_host` and expires at `exp` (maximum one hour).
-Pass `send_to_host` if `aud` is not an HTTPS URL. If neither specifies a
-destination, Kody infers the host only when the caller's historical fills went
-to one registrable domain and returns a `warning` asking for an explicit host.
-Otherwise, Kody refuses the call. Sealed JWTs cannot fill on arbitrary hosts.
+`kody.secretJwtSign(...)` returns `{ jwt_handle, jwt, algorithm }`. Use
+`jwt_handle` with [scoped fetch](../guides/credentials.md#signing) to place the
+JWT without scanning for placeholders. Existing callers can use the sealed `jwt`
+placeholder in a fetch header or body, never in the URL. Both forms bind to the
+registrable domain of HTTPS `aud` or `send_to_host` and expire at `exp` (maximum
+one hour). Pass `send_to_host` if `aud` is not an HTTPS URL. If neither
+specifies a destination, Kody infers the host only when the caller's historical
+fills went to one registrable domain and returns a `warning` asking for an
+explicit host. Otherwise, Kody refuses the call. Sealed JWTs cannot fill on
+arbitrary hosts.
 
 A token endpoint's `access_token`, `refresh_token`, and `id_token` are sealed
 too. They fill on the endpoint's registrable domain and exact hosts approved on

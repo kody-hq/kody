@@ -21,6 +21,7 @@ import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { DrBackupS3Client } from '#worker/dr/backup-s3.ts'
 import { runD1PacedRestoreDrillTick } from '#worker/dr/d1-paced-restore-drill.ts'
 import {
+	pruneD1PacedRestoreDrillKeys,
 	readD1PacedRestoreDrillSources,
 	readLatestD1PacedRestoreDrill,
 } from '#worker/dr/d1-paced-restore-drill-progress.ts'
@@ -305,6 +306,41 @@ function createProgressDb(queries?: Array<string>) {
 	applyDrillProgressMigration(sqlite)
 	return createD1FromSqlite(sqlite, { queries })
 }
+
+test('scratch sweep seeks by primary key and retirement seeks by lease expiry', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	applyDrillProgressMigration(sqlite)
+	const queries: Array<string> = []
+	const day = '2026-11-07'
+	const nowMs = Date.parse('2026-11-08T07:00:00Z')
+	const nowIso = new Date(nowMs).toISOString()
+	await pruneD1PacedRestoreDrillKeys(createD1FromSqlite(sqlite, { queries }), {
+		day,
+		expiredBefore: day,
+		nowMs,
+		nowIso,
+	})
+
+	const [retireSources, retireRun, sweep] = queries
+	const explain = (sql: string, args: Array<string | number>) =>
+		sqlite
+			.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+			.all(...args)
+			.map((row) => String(row['detail']))
+	for (const query of [retireSources!, retireRun!]) {
+		const plan = explain(query, [nowIso, nowIso, day, nowMs]).join('\n')
+		expect(plan).toContain(
+			'SEARCH dr_paced_restore_drill_runs USING INDEX dr_paced_restore_drill_running_expiry (<expr><?)',
+		)
+		expect(plan).not.toMatch(/SCAN dr_paced_restore_drill_runs\b/)
+	}
+	const plan = explain(sweep!, [day, 2_000]).join('\n')
+	expect(plan).toContain(
+		'SEARCH dr_paced_restore_drill_keys USING PRIMARY KEY (day=? AND database_id=? AND table_name=? AND key=?)',
+	)
+	expect(plan).not.toMatch(/SCAN (?:dr_paced_restore_drill_keys|k)\b/)
+	expect(plan).not.toMatch(/SCAN (?:dr_paced_restore_drill_runs|r)\b/)
+})
 
 async function scratchCount(db: D1Database) {
 	const row = await db

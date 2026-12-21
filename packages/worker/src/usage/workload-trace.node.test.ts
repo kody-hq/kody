@@ -1,7 +1,8 @@
+import { startExecuteRequest } from './execute-request-trace.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
 import { startFileRequest } from './file-request-trace.ts'
 import { channel } from 'node:diagnostics_channel'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { consoleInfo } from '#worker/test-support/console-spies.ts'
@@ -542,4 +543,252 @@ test('older completions cannot mark later file reads or previews complete', () =
 	})
 	expect(end.highlightMs).toBeUndefined()
 	expect(end.viewBytes).toBeUndefined()
+})
+
+test('a memory interruption retains only valid execute checkpoints under the same anonymous isolate as MCP', () => {
+	const mcp = capture(() =>
+		markMcpWorkload(request, workspace, {
+			lane: 'modern',
+			method: 'subscriptions/listen',
+		}),
+	)
+	const entries = capture(() => {
+		const execute = startExecuteRequest(request)!
+		execute.parse(1000)
+		execute.preflight(400)
+		execute.run('handle')
+		execute.phase('bundle')
+		execute.phase('hydrate')
+		// A lost isolate never reaches handler cleanup.
+	})
+	resetIsolateState()
+	expect(entries[1]!.message.executeProgress).not.toHaveProperty('requestBytes')
+	expect(entries[0]!.message.isolateId).toBe(mcp[0]!.message.isolateId)
+	const last = entries.at(-1)!
+	last.message.executeProgress.extra = 'private-field'
+	const malformed = (fields: Record<string, unknown>) => ({
+		...last,
+		message: {
+			attemptId: last.message.attemptId,
+			executeProgress: {
+				...last.message.executeProgress,
+				executePhase: 'result',
+				...fields,
+			},
+		},
+	})
+	const other = malformed({})
+	other.message.attemptId = mcp[0]!.message.attemptId
+	consoleInfo.mockClear()
+	logWorkloadTails([
+		trace(
+			[
+				...entries,
+				malformed({ requestBytes: -1 }),
+				malformed({ executePhase: 'private-phase' }),
+				malformed({ paramsChars: Infinity }),
+			],
+			{ outcome: 'exceededMemory', truncated: true },
+		),
+		trace([...mcp, other]),
+	])
+	const [interrupted, listener] = consoleInfo.mock.calls.map(([row]) => row)
+	expect(interrupted).toMatchObject({
+		workload: 'api_execute',
+		workspaceId: null,
+		resourceOwnerId: null,
+		lane: null,
+		httpStatus: 200,
+		outcome: 'exceededMemory',
+		truncated: true,
+		requestBytes: 1000,
+		sourceChars: 400,
+		executePhase: 'hydrate',
+		executeRun: 'handle',
+		executeAtMs: { bundle: expect.any(Number), hydrate: expect.any(Number) },
+	})
+	expect(interrupted).not.toHaveProperty('executeDispatchMs')
+	expect(interrupted).not.toHaveProperty('executeResponseMs')
+	expect(listener).not.toHaveProperty('executePhase')
+	expect(JSON.stringify(consoleInfo.mock.calls)).not.toContain('private-')
+})
+
+test('a confirmed error survives interruption before the next phase', () => {
+	const entries = capture(() => {
+		const execute = startExecuteRequest(request)!
+		execute.recorded('success', 'on-failure')
+		execute.phase('bundle')
+		execute.recorded('error', 'eager')
+	})
+	resetIsolateState()
+	expect(entries).toHaveLength(4)
+	expect(entries.at(-2)!.message.executeProgress).not.toHaveProperty(
+		'executeRecorded',
+	)
+	expect(entries.at(-1)!.message.executeProgress).toMatchObject({
+		executePhase: 'bundle',
+		executeRecorded: 'error',
+		executeRecordedMs: expect.any(Number),
+	})
+})
+
+test('overlapping handlers keep separate sizes and a follow response freezes the last phase', () => {
+	const entries = capture(() => {
+		const first = startExecuteRequest(request)!
+		const second = startExecuteRequest(request)!
+		first.parse(10)
+		second.parse(20)
+		first.dispatch(1300, 100)
+		first.reply('follow', undefined)
+		first.phase('result')
+		first.recorded('error', 'eager')
+		first.recorded('success', 'eager')
+		first.limit(500, 150)
+		first.limited(150, false)
+		first.serialize()
+		first.finish(true)
+		first.finish(false)
+		first.dispatch(2400, 30)
+		second.run('existing')
+		second.reply('replay', 0)
+		second.finish(true)
+		startExecuteRequest(request)!.finish(false)
+	})
+	consoleInfo.mockClear()
+	logWorkloadTails([trace(entries)])
+	const [first, second, next] = consoleInfo.mock.calls.map(([row]) => row)
+	expect(first).toMatchObject({
+		executeActiveStart: 1,
+		executeActiveMax: 2,
+		executePhase: 'dispatch',
+		executeReply: 'follow',
+		requestBytes: 10,
+		moduleChars: 1300,
+		paramsChars: 100,
+		executeResponseMs: expect.any(Number),
+		executeSerializeMs: expect.any(Number),
+	})
+	expect(first).not.toHaveProperty('executeRecorded')
+	expect(first).not.toHaveProperty('executeLimitBytes')
+	expect(first).not.toHaveProperty('executeResultBytes')
+	expect(second).toMatchObject({
+		executeActiveStart: 2,
+		executeRun: 'existing',
+		executeReply: 'replay',
+		requestBytes: 20,
+	})
+	expect(second).not.toHaveProperty('moduleChars')
+	expect(next).toMatchObject({ executeActiveStart: 1 })
+})
+
+test('execute updates are bounded and a failing sink does not strand a handler', () => {
+	const entries = capture(() => {
+		const publish = vi.spyOn(channelForWorkload, 'publish')
+		try {
+			const execute = startExecuteRequest(request)!
+			publish.mockImplementationOnce(() => {
+				throw new Error('closed')
+			})
+			execute.phase('body')
+			execute.dispatch(3_000_000_000, NaN)
+			for (let i = 0; i < 1000; i++) execute.phase('bundle')
+			execute.reply('result', 'private-value')
+			execute.finish(true)
+			execute.phase('format')
+			expect(publish).toHaveBeenCalledTimes(26)
+		} finally {
+			publish.mockRestore()
+		}
+	})
+	expect(entries).toHaveLength(25)
+	expect(entries.at(-1)!.message.executeProgress).toMatchObject({
+		executeReply: 'result',
+		executeResponseMs: expect.any(Number),
+		moduleChars: 2_147_483_647,
+	})
+	expect(JSON.stringify(entries)).not.toContain('private-')
+	const next = capture(() => startExecuteRequest(request)!.finish(true))
+	expect(next.at(-1)!.message.executeProgress.executeActiveStart).toBe(1)
+})
+
+test('abandoned execute slots age out and late cleanup cannot remove another request', () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const abandoned = startExecuteRequest(request)!
+		vi.setSystemTime(Date.now() + 180_001)
+		const entries = capture(() => {
+			const current = startExecuteRequest(request)!
+			abandoned.finish(false)
+			const overlapping = startExecuteRequest(request)!
+			current.finish(true)
+			overlapping.finish(true)
+		})
+		expect(entries[1]!.message.executeProgress.executeActiveStart).toBe(1)
+		expect(entries.at(-1)!.message.executeProgress.executeActiveStart).toBe(2)
+	} finally {
+		vi.useRealTimers()
+		resetIsolateState()
+	}
+})
+
+test('dispatch retries preserve the first sizes and leave room for output checkpoints through serialization', () => {
+	const entries = capture(() => {
+		const execute = startExecuteRequest(request)!
+		execute.phase('body')
+		execute.parse(80)
+		execute.phase('prepare')
+		execute.preflight(40)
+		execute.phase('registry_start')
+		execute.phase('admission')
+		execute.phase('run_record')
+		execute.run('claimed')
+		execute.phase('route')
+		execute.phase('registry')
+		execute.phase('memories')
+		execute.phase('classify')
+		execute.phase('bundle')
+		execute.phase('hydrate')
+		execute.phase('provider-assembly')
+		execute.phase('sandbox')
+		execute.dispatch(150, 20)
+		for (let i = 0; i < 3; i++) execute.dispatch(170, 40)
+		execute.phase('result')
+		execute.recorded('success', 'eager')
+		execute.phase('format')
+		execute.limit(100, 150)
+		execute.limited(250, true)
+		execute.reply('result', 250)
+		execute.serialize()
+		execute.finish(true)
+	})
+	expect(entries).toHaveLength(26)
+	const pending = entries.slice(0, -1)
+	expect(pending.at(-1)?.message.executeProgress).toMatchObject({
+		executeSerializeMs: expect.any(Number),
+		moduleChars: 150,
+		paramsChars: 20,
+	})
+	const limiting = entries.findIndex(
+		(e) => e.message.executeProgress?.executePhase === 'limit',
+	)
+	expect(limiting).toBeGreaterThan(0)
+	consoleInfo.mockClear()
+	logWorkloadTails([
+		trace(entries.slice(0, limiting + 1), { outcome: 'exceededMemory' }),
+		trace(entries),
+	])
+	const [interruption, done] = consoleInfo.mock.calls.map(([row]) => row)
+	expect(interruption).toMatchObject({
+		executePhase: 'limit',
+		executeRecorded: 'success',
+		executeLimitBytes: 100,
+		executeStringChars: 150,
+	})
+	expect(interruption).not.toHaveProperty('executeResultBytes')
+	expect(done).toMatchObject({
+		executePhase: 'limited',
+		executeResultBytes: 250,
+		executeTruncated: true,
+		executeAtMs: { limit: expect.any(Number), limited: expect.any(Number) },
+	})
 })

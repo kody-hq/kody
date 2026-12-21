@@ -55,6 +55,51 @@ test('stream fill joins a placeholder split across chunks', async () => {
 	expect(fill.substitutedValues).toContain('s3cret')
 })
 
+test('JSON escape skips are counted once across chunk boundaries without changing bytes', async () => {
+	const body =
+		String.raw`{"body":"\u007b\u007bsecret:ignored ` +
+		String.raw`\u007b\u007bsecret:quoted\u007d\u007d"}`
+	for (const parts of [[body], [...body]]) {
+		let skips = 0
+		const fill = createPlaceholderFillStream({
+			source: chunkedStream(parts),
+			format: 'json',
+			replacements: new Map(),
+			resolve: async () => [],
+			onEncodedPlaceholderSkipped: () => skips++,
+		})
+		expect(decode(await readAll(fill.stream))).toBe(body)
+		await fill.done
+		expect(skips).toBe(1)
+	}
+})
+
+test('long escaped JSON placeholders count only after closing, without holding back body bytes', async () => {
+	const name = 'x'.repeat(5000)
+	const prefix = String.raw`{"body":"\u007b\u007bsecret:${name}`
+	const parts = [prefix, String.raw`\u007d\u0`, '07d"}']
+	let skips = 0
+	const fill = createPlaceholderFillStream({
+		source: chunkedStream(parts),
+		format: 'json',
+		replacements: new Map(),
+		resolve: async () => [],
+		onEncodedPlaceholderSkipped: () => skips++,
+	})
+	const reader = fill.stream.getReader()
+	expect(decode((await reader.read()).value!)).toBe(prefix)
+	expect(skips).toBe(0)
+	let suffix = ''
+	for (;;) {
+		const { done, value } = await reader.read()
+		if (done) break
+		suffix += decode(value)
+	}
+	await fill.done
+	expect(suffix).toBe(parts.slice(1).join(''))
+	expect(skips).toBe(1)
+})
+
 test('stream fill holds a later literal opener after an earlier percent fragment', async () => {
 	const replacements = new Map([['{{secret:token}}', 'ok']])
 	const fill = createPlaceholderFillStream({
@@ -66,6 +111,35 @@ test('stream fill holds a later literal opener after an earlier percent fragment
 	expect(decode(await readAll(fill.stream))).toBe('price=100% ok')
 	await fill.done
 })
+
+test.each([
+	['secret:' + 'x'.repeat(5000) + '!', 0],
+	['secret:x|ref=' + 'a'.repeat(5000) + '.', 0],
+	['secret/provider:' + 'ref/'.repeat(1100) + 'field', 0],
+	['secret/provider:' + 'ref/'.repeat(1100) + 'actual-id', 1],
+	['secret/vault:' + 'x'.repeat(5000) + '%3Cfield%3E', 0],
+	['secret/vault:' + 'x'.repeat(5000), 1],
+] as const)(
+	'validates an oversized escaped JSON reference before counting it',
+	async (reference, expected) => {
+		const parts = [
+			String.raw`{"body":"\u007b\u007b`,
+			...reference.match(/.{1,256}/g)!,
+			String.raw`\u007d\u007d"}`,
+		]
+		let skips = 0
+		const fill = createPlaceholderFillStream({
+			source: chunkedStream(parts),
+			format: 'json',
+			replacements: new Map(),
+			resolve: async () => [],
+			onEncodedPlaceholderSkipped: () => skips++,
+		})
+		expect(decode(await readAll(fill.stream))).toBe(parts.join(''))
+		await fill.done
+		expect(skips).toBe(expected)
+	},
+)
 
 test('stream fill fills a multipart text part', async () => {
 	const boundary = '----Bound'

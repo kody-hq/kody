@@ -12,6 +12,7 @@ import {
 import {
 	putPublishedPayload,
 	readPublishedPayloadJson,
+	type PublishedPayloadReadBudget,
 } from './published-payload-kv.ts'
 
 /**
@@ -234,6 +235,7 @@ export async function restoreLinkedArtifactGroups(input: {
 	diagnostics?: Pick<Console, 'warn' | 'info'>
 	transferId?: string
 	kvKey?: string
+	payloadBudget?: () => PublishedPayloadReadBudget
 }): Promise<unknown> {
 	const { stored } = input
 	if (!stored || typeof stored !== 'object') return stored
@@ -254,11 +256,19 @@ export async function restoreLinkedArtifactGroups(input: {
 		{ sourceId, publishedCommit },
 		input.transferId ?? transferIdFromArtifactKey(input.kvKey),
 	)
-	const groups = await Promise.all(
-		references.map((reference) =>
-			readPublishedPayloadJson(input.kv, `${keyPrefix}${reference.sha256}`),
-		),
-	)
+	const readGroup = (reference: StoredLinkedArtifactReference) =>
+		readPublishedPayloadJson(
+			input.kv,
+			`${keyPrefix}${reference.sha256}`,
+			input.payloadBudget?.(),
+		)
+	let groups
+	if (input.payloadBudget) {
+		groups = []
+		for (const reference of references) groups.push(await readGroup(reference))
+	} else {
+		groups = await Promise.all(references.map(readGroup))
+	}
 	const restored: StoredModules = { ...(modules as StoredModules) }
 	for (const [index, group] of groups.entries()) {
 		const reference = references[index]!

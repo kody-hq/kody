@@ -458,10 +458,10 @@ export async function pruneD1PacedRestoreDrillKeys(
 	db: D1Database,
 	input: { day: string; expiredBefore: string; nowMs: number; nowIso: string },
 ) {
-	const abandonedDay = `SELECT day FROM dr_paced_restore_drill_runs
+	const abandonedDay = `SELECT MIN(day) FROM dr_paced_restore_drill_runs
+		INDEXED BY dr_paced_restore_drill_running_expiry
 		WHERE day < ? AND status = 'running'
-		  AND (lease_until IS NULL OR lease_until < ?)
-		ORDER BY day LIMIT 1`
+		  AND COALESCE(lease_until, -1) < ?`
 	await db.batch([
 		db
 			.prepare(
@@ -481,7 +481,7 @@ export async function pruneD1PacedRestoreDrillKeys(
 			.bind(input.nowIso, input.nowIso, input.expiredBefore, input.nowMs),
 		db
 			.prepare(
-				`DELETE FROM dr_paced_restore_drill_keys WHERE (day, database_id, table_name, key) IN (
+				`WITH candidates AS MATERIALIZED (
 				WITH sources AS (
 					SELECT s.day, s.database_id,
 						CASE WHEN r.status = 'running' AND s.status = 'running'
@@ -502,6 +502,9 @@ export async function pruneD1PacedRestoreDrillKeys(
 				FROM sources AS s CROSS JOIN dr_paced_restore_drill_keys AS k
 				WHERE k.day = s.day AND k.database_id = s.database_id AND k.table_name > s.active
 				LIMIT ?
+			)
+			DELETE FROM dr_paced_restore_drill_keys WHERE (day, database_id, table_name, key) IN (
+				SELECT day, database_id, table_name, key FROM candidates
 			)`,
 			)
 			.bind(input.day, d1PacedRestoreDrillChecksumPage),

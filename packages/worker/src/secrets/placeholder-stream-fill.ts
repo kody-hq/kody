@@ -20,6 +20,7 @@ import {
 } from './encoded-placeholder.ts'
 import {
 	decodeSecretPlaceholderPunctuation,
+	isInertExamplePlaceholder,
 	parseBasicAuthSecretPlaceholders,
 	parseIntegrationTokenPlaceholders,
 	parseProviderSecretPlaceholders,
@@ -41,6 +42,160 @@ export type PlaceholderStreamBodyFormat = 'text' | 'json' | 'form' | 'multipart'
  * past this an unclosed `{{secret…` prefix fails closed.
  */
 const placeholderStreamHoldLimitBytes = 4096
+
+function escapedPlaceholderCandidate() {
+	let token = '{{'
+	let identifierRun = 0
+	let identifierHasDot = false
+	let tooLong = false
+	let providerRef: ReturnType<typeof escapedProviderReference> | undefined
+	return {
+		push(char: string) {
+			if (providerRef) {
+				providerRef.push(char)
+				return
+			}
+			if (tooLong) return
+			if (/^[A-Za-z0-9._-]$/.test(char)) {
+				identifierRun = Math.min(identifierRun + 1, 33)
+				// Preserve a dot even in a compacted run: refs do not allow dots.
+				if (identifierRun > 32 && (char !== '.' || identifierHasDot)) return
+				identifierHasDot ||= char === '.'
+			} else {
+				identifierRun = 0
+				identifierHasDot = false
+			}
+			token += char
+			tooLong = token.length > placeholderStreamHoldLimitBytes
+			if (char === ':') {
+				const provider = /^\{\{secret\/([A-Za-z0-9._-]+):$/.exec(token)?.[1]
+				if (provider) providerRef = escapedProviderReference(provider)
+			}
+		},
+		isReference: () =>
+			providerRef
+				? providerRef.isReference()
+				: !tooLong &&
+					batchHasPlaceholders(
+						collectLiteralPlaceholderReferences(token + '}}'),
+					),
+	}
+}
+
+function escapedProviderReference(provider: string) {
+	let hasRef = false
+	let concreteSegment = false
+	let hasSegment = false
+	let segment = ''
+	let trailingWhitespace = false
+	let angle = 0
+	let inertMarker = false
+	let percent = ''
+	const scanAngles = (char: string) => {
+		if (char === '<') angle = angle === 0 ? 1 : 2
+		else if (char === '>') {
+			inertMarker ||= angle === 2
+			angle = 0
+		} else if (angle) angle = 2
+	}
+	const finishSegment = () => {
+		if (segment) {
+			hasSegment = true
+			concreteSegment ||= !isInertExamplePlaceholder(
+				`{{secret/provider:${segment}}}`,
+			)
+		}
+		segment = ''
+		trailingWhitespace = false
+	}
+	return {
+		push(char: string) {
+			if (percent || char === '%') {
+				percent += char
+				const lowered = percent.toLowerCase()
+				if (lowered === '%3c' || lowered === '%3e') {
+					scanAngles(lowered === '%3c' ? '<' : '>')
+					percent = ''
+				} else if (lowered !== '%' && lowered !== '%3') {
+					for (const item of percent.slice(0, -1)) scanAngles(item)
+					percent = char === '%' ? '%' : ''
+					if (!percent) scanAngles(char)
+				}
+			} else scanAngles(char)
+			if (char === '/') {
+				// Only the whole reference is trimmed by the parser.
+				if (trailingWhitespace && hasRef) concreteSegment = true
+				finishSegment()
+			} else if (char.trim() === '') {
+				trailingWhitespace = true
+			} else {
+				if (trailingWhitespace && hasRef) concreteSegment = true
+				trailingWhitespace = false
+				if (segment.length < 32) segment += char
+			}
+			hasRef ||= char.trim().length > 0
+		},
+		isReference() {
+			finishSegment()
+			return (
+				hasRef &&
+				!inertMarker &&
+				(provider.toLowerCase() !== 'provider' ||
+					concreteSegment ||
+					!hasSegment)
+			)
+		},
+	}
+}
+
+function scanEscapedJsonPlaceholders(onSkipped: () => void) {
+	let carry = ''
+	let escaped = false
+	let candidate: ReturnType<typeof escapedPlaceholderCandidate> | undefined
+	let previous = ''
+	let previousEscapedBrace = false
+	return (chunk: string) => {
+		const text = carry + chunk
+		carry = ''
+		for (let index = 0; index < text.length; index++) {
+			let char = text[index]!
+			let escapedBrace = false
+			if (char === '\\') {
+				if (
+					index + 1 === text.length ||
+					(index + 6 > text.length &&
+						'\\u007'.startsWith(text.slice(index).toLowerCase()))
+				) {
+					carry = text.slice(index)
+					break
+				}
+				const escape = text.slice(index, index + 6).toLowerCase()
+				if (escape === '\\u007b' || escape === '\\u007d') {
+					char = escape.endsWith('b') ? '{' : '}'
+					escapedBrace = true
+					index += 5
+				} else {
+					index++
+				}
+			}
+			if (char === '"') {
+				candidate = undefined
+			} else if (char === '{' && previous === '{') {
+				candidate = escapedPlaceholderCandidate()
+				escaped = previousEscapedBrace || escapedBrace
+			} else if (candidate) {
+				escaped ||= escapedBrace
+				if (char === '}' && previous === '}') {
+					if (escaped && candidate.isReference()) onSkipped()
+					candidate = undefined
+				} else if (previous === '}') candidate = undefined
+				else if (char !== '}') candidate.push(char)
+			}
+			previous = char
+			previousEscapedBrace = escapedBrace
+		}
+	}
+}
 
 const literalSecretStarters = [
 	'{{secret:',
@@ -347,6 +502,7 @@ export function createPlaceholderFillStream(input: {
 	 * encoded forms are refused.
 	 */
 	allowPercentEncoded?: boolean
+	onEncodedPlaceholderSkipped?: () => void
 }): PlaceholderStreamFill {
 	const substitutedValues: Array<string> = []
 	const recorded = new Set<string>()
@@ -389,8 +545,12 @@ export function createPlaceholderFillStream(input: {
 			assertNoUnfilledBase64Placeholder(text)
 			return
 		}
-		assertNoUnfilledEncodedPlaceholder(text)
+		assertNoUnfilledEncodedPlaceholder(text, input.onEncodedPlaceholderSkipped)
 	}
+	const scanEscaped =
+		input.format === 'json' && input.onEncodedPlaceholderSkipped
+			? scanEscapedJsonPlaceholders(input.onEncodedPlaceholderSkipped)
+			: null
 
 	const fillCompletePlaceholders = async (text: string) => {
 		refuseEncoded(text)
@@ -447,8 +607,8 @@ export function createPlaceholderFillStream(input: {
 					const { done: sourceDone, value } = await reader.read()
 					if (sourceDone) {
 						if (carry.length > 0) {
-							refuseEncoded(carry)
 							if (eofHasUnresolvedSecret(carry)) {
+								refuseEncoded(carry)
 								throw new Error(
 									'The request body ends with an unclosed credential placeholder. Close the {{…}} form or remove it.',
 								)
@@ -468,7 +628,9 @@ export function createPlaceholderFillStream(input: {
 					// holdback would re-scan credential text on the next chunk
 					// when a value ends with an unclosed `{{secret…` opener.
 					sourceBytes += value.byteLength
-					const text = carry + bytesToBinary(value)
+					const chunk = bytesToBinary(value)
+					scanEscaped?.(chunk)
+					const text = carry + chunk
 					carry = ''
 					const hold = streamingHoldBytes(text)
 					if (hold.reject === 'window') {

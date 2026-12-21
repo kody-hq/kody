@@ -1,3 +1,4 @@
+import type { ExecuteRequestTrace } from '#worker/usage/execute-request-trace.ts'
 import { proxyOrgHost, type OrgHostClient } from '../org-host/loader.ts'
 import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
 import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
@@ -984,6 +985,7 @@ export async function runModuleWithRegistry(
 		/** Capped unique-worker-day claim for the top-level hosted execute worker. */
 		claimWorkerDay?: ClaimWorkerDay
 		startEvidence?: ExecuteStartEvidence
+		executeTrace?: ExecuteRequestTrace
 		/**
 		 * When set (MCP public `execute` tool), static/dynamic `kody:@…`
 		 * package deps are credited toward agent-facing package popularity.
@@ -1045,12 +1047,14 @@ export async function runModuleWithRegistry(
 		})
 	let enteredBundledRun = false
 	try {
+		options?.executeTrace?.phase('classify')
 		const executeShape = isAdHocExecute
 			? await classifyExecuteThinGlue(code)
 			: null
 		if (isAdHocExecute && !options?.packageContext) {
 			await recordExecuteInterpretableEvent(env, { source: code })
 		}
+		options?.executeTrace?.phase('bundle')
 		await reportExecutePhaseProgress(reportProgress, 'bundle')
 		const bundleStartedAtMs = Date.now()
 		const taskModule = options?.taskModule
@@ -1154,6 +1158,7 @@ export async function runModuleWithRegistry(
 			}
 			await finishRunRecord({
 				env,
+				onPersisted: options?.executeTrace?.recorded,
 				handle: runRecordHandle,
 				status: 'error',
 				error: recordedError,
@@ -1482,6 +1487,7 @@ export async function runBundledModuleWithRegistry(
 		executeShape?: ExecuteThinGlueClass | null
 		claimWorkerDay?: ClaimWorkerDay
 		startEvidence?: ExecuteStartEvidence
+		executeTrace?: ExecuteRequestTrace
 		credentialCallMap?: RunCredentialCallMap | null
 		taskModule?: ExecuteTaskModuleMode
 		/** The package a computed-import library load runs. */
@@ -1598,6 +1604,7 @@ export async function runBundledModuleWithRegistry(
 		}
 		await finishRunRecord({
 			env,
+			onPersisted: options?.executeTrace?.recorded,
 			handle: runRecordHandle,
 			status: input.status,
 			logs: input.logs,
@@ -1870,6 +1877,7 @@ export async function runBundledModuleWithRegistry(
 		// Hydration can install additional published-package sources (literal
 		// dynamic `import("kody:@...")` targets); keep a reference so error
 		// rewriting below scans the same module graph the sandbox executed.
+		options?.executeTrace?.phase('hydrate')
 		await reportExecutePhaseProgress(reportProgress, 'hydrate')
 		const hydrateStartedAtMs = Date.now()
 		const taskDispatch =
@@ -1934,6 +1942,7 @@ export async function runBundledModuleWithRegistry(
 				waitUntil,
 			)
 		}
+		options?.executeTrace?.phase('provider-assembly')
 		await reportExecutePhaseProgress(reportProgress, 'provider-assembly')
 		const providerAssemblyStartedAtMs = Date.now()
 		const grantedPackageStorageIds = collectPackageStorageGrantIds({
@@ -2103,7 +2112,8 @@ export async function runBundledModuleWithRegistry(
 					}
 				: options?.claimWorkerDay,
 			onEvaluateDispatched: startEvidence
-				? () => {
+				? (moduleChars, paramsChars) => {
+						options?.executeTrace?.dispatch(moduleChars, paramsChars)
 						if (startEvidence.started === false) startEvidence.started = null
 					}
 				: undefined,
@@ -2388,6 +2398,7 @@ ${runtimeHelperRuntimePropertySource}
 				provider,
 				...createRuntimeHelperExtraProviders(runtimeHelperContext),
 			]
+			options?.executeTrace?.phase('sandbox')
 			await reportExecutePhaseProgress(reportProgress, 'sandbox')
 			const sandboxStartedAtMs = Date.now()
 			let result: KodyExecuteResult
@@ -2437,6 +2448,7 @@ ${runtimeHelperRuntimePropertySource}
 					}
 				}
 			}
+			options?.executeTrace?.phase('result')
 			const sanitizedResult = sanitizeExecuteResult(result, secretRedactor)
 			capturedLogs = sanitizedResult.logs
 			if (startEvidence && !result.error) {

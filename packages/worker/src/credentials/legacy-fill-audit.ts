@@ -1,12 +1,17 @@
 import { waitUntil } from 'cloudflare:workers'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
-import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
+import {
+	logOrgAuditEvent,
+	orgAuditEventResults,
+} from '#worker/orgs/org-audit.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
 import type { CredentialFillSite } from './fill-placement.ts'
 import type { PackageStamp } from './package-stamp.ts'
 import { reportOrgAuditWriteFailure } from './report-org-audit-write-failure.ts'
 
 const legacyFillAuditAction = 'credential.legacy_fill'
+export const legacyFillResults = [...orgAuditEventResults, 'skipped'] as const
 export const legacyFillPlacements = [
 	'header',
 	'query',
@@ -35,6 +40,29 @@ export const legacyFillSurfaces = [
 type LegacyFillPlacement = (typeof legacyFillPlacements)[number]
 export type LegacyFillMode = (typeof legacyFillModes)[number]
 
+export function legacyFillCommitSha(input: {
+	packageStamp: PackageStamp | null
+	appRevision?: { packageId: string; publishedCommit: string | null } | null
+	executedPackages?: Readonly<
+		Record<string, { packageId: string; publishedCommit: string }>
+	>
+}) {
+	const stamp = input.packageStamp
+	if (!stamp || stamp.kind === 'claimed') return null
+	const revisions = new Set<string>()
+	if (
+		input.appRevision?.packageId === stamp.packageId &&
+		input.appRevision.publishedCommit
+	) {
+		revisions.add(input.appRevision.publishedCommit)
+	}
+	for (const pkg of Object.values(input.executedPackages ?? {})) {
+		if (pkg.packageId === stamp.packageId) revisions.add(pkg.publishedCommit)
+	}
+	const [sha] = revisions
+	return revisions.size === 1 && sha && /^[a-f0-9]{40}$/i.test(sha) ? sha : null
+}
+
 export function recordLegacyFill(input: {
 	env: Env
 	orgId: string | null
@@ -45,8 +73,11 @@ export function recordLegacyFill(input: {
 		Pick<CredentialFillSite, 'part'> | { part: 'url-authority' }
 	>
 	mode: LegacyFillMode
+	scope?: SecretScope | 'none'
 	surface?: (typeof legacyFillSurfaces)[number]
-	result: 'success' | 'failure' | 'denied'
+	commitSha?: string | null
+	workflowStep?: boolean
+	result: (typeof legacyFillResults)[number]
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const { orgId } = input
@@ -67,12 +98,29 @@ export function recordLegacyFill(input: {
 					: input.packageStamp
 						? 'package'
 						: 'execute')
-	const event = { orgId, action: legacyFillAuditAction, result: input.result }
+	const skipped = input.result === 'skipped'
+	const event = {
+		orgId,
+		action: legacyFillAuditAction,
+		result: input.result === 'skipped' ? ('denied' as const) : input.result,
+	}
 	const work = logOrgAuditEvent({
 		...event,
 		db,
 		resourceId: input.packageStamp?.packageId ?? null,
-		details: { surface, mode: input.mode, counts },
+		details: {
+			surface,
+			mode: input.mode,
+			...(input.scope !== undefined && { scope: input.scope }),
+			counts,
+			commitSha: input.commitSha ?? null,
+			runKind: input.workflowStep
+				? 'workflow-step'
+				: input.request?.credential.kind === 'execution-context-run'
+					? 'execution-context-run'
+					: surface,
+			...(skipped && { outcome: 'skipped' }),
+		},
 	}).catch((error: unknown) => {
 		reportOrgAuditWriteFailure(
 			'Failed to record legacy credential placement:',
