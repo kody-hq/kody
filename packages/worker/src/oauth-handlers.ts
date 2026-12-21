@@ -2576,7 +2576,7 @@ export async function decideOAuthAuthorization({
 					)
 				bindingFields = grantBindingFields({
 					orgId: org.orgId,
-					orgSlug: requestedOrgSlug ?? (formSlug ? org.slug : null),
+					orgSlug: requestedOrgSlug,
 					personId: userId,
 					profileId,
 				})

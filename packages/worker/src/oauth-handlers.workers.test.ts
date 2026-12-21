@@ -1379,9 +1379,14 @@ test('MCP discovery locks OAuth consent and token exchange to the requested org'
 	})
 })
 
-test.each(['workspace', 'workspace slug', 'profile'] as const)(
-	'MCP refresh and replay require reconnect after losing the %s',
-	async (connection) => {
+test.each([
+	['workspace', 'require reconnect'],
+	['workspace slug', 'require reconnect'],
+	['profile', 'require reconnect'],
+	['unscoped workspace slug', 'stay usable'],
+] as const)(
+	'MCP refresh and replay for a changed %s %s',
+	async (connection, outcome) => {
 		const email = `stale-oauth-${crypto.randomUUID()}@example.com`
 		await seedWorkerUser(email)
 		try {
@@ -1469,7 +1474,9 @@ test.each(['workspace', 'workspace slug', 'profile'] as const)(
 							? '203.0.113.81'
 							: connection === 'profile'
 								? '203.0.113.82'
-								: '203.0.113.83',
+								: connection === 'workspace slug'
+									? '203.0.113.83'
+									: '203.0.113.84',
 				},
 				authorizeUrl,
 			),
@@ -1517,7 +1524,7 @@ test.each(['workspace', 'workspace slug', 'profile'] as const)(
 			await env.APP_DB.prepare('UPDATE orgs SET suspended_at = ? WHERE id = ?')
 				.bind(now, personId)
 				.run()
-		} else if (connection === 'workspace slug') {
+		} else if (connection.endsWith('workspace slug')) {
 			await env.APP_DB.prepare('UPDATE orgs SET slug = ? WHERE id = ?')
 				.bind(`renamed-${slug}`, personId)
 				.run()
@@ -1527,6 +1534,13 @@ test.each(['workspace', 'workspace slug', 'profile'] as const)(
 			)
 				.bind(now, profileId)
 				.run()
+		}
+		if (outcome === 'stay usable') {
+			const renamedReplay = await refresh(initialRefresh)
+			expect(renamedReplay.status).toBe(200)
+			await expect(renamedReplay.json()).resolves.toMatchObject(rotated)
+			expect((await refresh(rotated.refresh_token)).status).toBe(200)
+			return
 		}
 		const rejected = await workerFetch(
 			new Request(scopedResource, {
