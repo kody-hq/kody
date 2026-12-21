@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { kvValueMaxBytes, kvChunkMaxBytes } from '#worker/chunked-kv.ts'
 import {
 	pruneOrphanedPublishedPayloadChunks,
@@ -335,4 +335,33 @@ test('bounded payload reads report UTF-8 bytes and refuse oversized JSON before 
 		PublishedPayloadLimitError,
 	)
 	expect(charges).toEqual([4, 8])
+})
+
+test('an oversized chunk manifest leaves the byte budget for the next payload', async () => {
+	const { kv } = createMemoryKv()
+	const key = 'published-bundle:chunked'
+	const manifest = {
+		publishedPayloadChunks: 1,
+		hash: 'a'.repeat(64),
+		byteLength: kvValueMaxBytes + 1,
+	}
+	await kv.put(key, JSON.stringify(manifest), { metadata: manifest })
+	await kv.put('published-bundle:small', '{"ok":true}')
+	const chunkLookup = vi.spyOn(kv, 'get')
+	let remaining = 16
+	const budget = () => ({
+		maxBytes: remaining,
+		onReadBytes: (bytes: number) => {
+			remaining -= bytes
+		},
+	})
+	await expect(readPublishedPayloadJson(kv, key, budget())).rejects.toThrow(
+		PublishedPayloadLimitError,
+	)
+	expect(chunkLookup).not.toHaveBeenCalled()
+	expect(remaining).toBe(16)
+	expect(
+		await readPublishedPayloadJson(kv, 'published-bundle:small', budget()),
+	).toEqual({ ok: true })
+	expect(remaining).toBe(5)
 })

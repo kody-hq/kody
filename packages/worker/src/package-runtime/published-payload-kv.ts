@@ -372,7 +372,7 @@ export async function readPublishedPayloadJson<T = unknown>(
 				await openChunks(kv, key, manifest, cacheTtl),
 			).json()) as T
 		}
-		const stream = await readPublishedPayloadStream(kv, key, cacheTtl)
+		const stream = await readPublishedPayloadStream(kv, key, cacheTtl, maxBytes)
 		if (!stream) return null
 		const reader = stream.getReader()
 		const decoder = new TextDecoder()
@@ -430,6 +430,7 @@ export async function readPublishedPayloadStream(
 	kv: KVNamespace,
 	key: string,
 	cacheTtl?: number,
+	maxBytes?: number,
 ) {
 	if (typeof kv.getWithMetadata !== 'function')
 		return await (cacheTtl === undefined
@@ -441,6 +442,10 @@ export async function readPublishedPayloadStream(
 	const manifest = chunkManifest(metadata)
 	if (!manifest) return value
 	await value?.cancel()
+	if (maxBytes !== undefined && manifest.byteLength > maxBytes)
+		throw new PublishedPayloadLimitError(
+			'Published payload exceeds the read budget.',
+		)
 	return await openChunks(kv, key, manifest, cacheTtl)
 }
 
