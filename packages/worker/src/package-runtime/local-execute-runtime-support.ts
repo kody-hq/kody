@@ -28,6 +28,7 @@ import {
 	createPackageBoundRuntimeExportLines,
 	packageBoundRuntimeCreatorNames,
 	packageBoundRuntimeExportNames,
+	packageBoundWorkflowsSource,
 	sharedRuntimeExportReasons,
 } from './package-bound-runtime-exports.ts'
 
@@ -134,6 +135,8 @@ export {
 	packages,
 	events,
 };
+
+${packageBoundWorkflowsSource}
 
 // Shared visitor-consent helpers (same header as package apps). Facades
 // re-export these from sharedRuntimeExportReasons; without them here,

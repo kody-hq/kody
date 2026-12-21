@@ -10,6 +10,7 @@ import {
 	createPackageBoundRuntimeExportLines,
 	packageBoundRuntimeCreatorNames,
 	packageBoundRuntimeExportNames,
+	packageBoundWorkflowsSource,
 } from './package-bound-runtime-exports.ts'
 import { gatewayRunLogWarningHeaderNames } from '#worker/secrets/path-segment-encoding-warning.ts'
 import { packageSecretGetWarningSource } from './package-secret-get-warning.ts'
@@ -1164,6 +1165,7 @@ export const packageContext = __kodyCreateRuntimeRecordExport('packageContext');
 export const packageSecrets = __kodyCreateRuntimeObjectProxy('packageSecrets');
 export const email = __kodyOptionalRuntimeObjectExport('email', null);
 export const workflows = __kodyOptionalRuntimeObjectExport('workflows', null);
+${packageBoundWorkflowsSource}
 export const packages = __kodyOptionalRuntimeObjectExport('packages', null);
 export const events = __kodyOptionalRuntimeObjectExport('events', null);
 

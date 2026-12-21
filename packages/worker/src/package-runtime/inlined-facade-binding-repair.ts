@@ -3,7 +3,7 @@ import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 /**
  * Published bundles inline each package's `kody:runtime` facade (only the
  * shared runtime module stays external). Facades built before
- * `createAuthenticatedFetch`, `oauthClientCredentials`, and `packageContext`
+ * `createAuthenticatedFetch`, `oauthClientCredentials`, `packageContext`, and `workflows`
  * joined `packageBoundRuntimeExports` take them straight from the shared
  * runtime, so package code calls the run's own helper and acts as the caller
  * (an integration locked to the package refuses it as "execute"), and reads
@@ -91,6 +91,7 @@ const facadeRepairCreators: Record<string, string> = {
 	createAuthenticatedFetch: '__kodyCreatePackageBoundAuthenticatedFetch',
 	oauthClientCredentials: '__kodyCreatePackageBoundOauthClientCredentials',
 	packageContext: '__kodyCreatePackageBoundPackageContext',
+	workflows: '__kodyCreatePackageBoundWorkflows',
 }
 
 function moduleSource(module: WorkerLoaderModules[string]) {
@@ -362,8 +363,7 @@ export function repairInlinedFacadeBindings(input: {
 }
 
 /**
- * Bind `createAuthenticatedFetch`, `oauthClientCredentials`, and
- * `packageContext` in every inlined
+ * Bind package-scoped runtime exports in every inlined
  * package facade of a stored bundle (see file comment). Returns the artifact
  * unchanged when no module needs it.
  */

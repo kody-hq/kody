@@ -117,6 +117,7 @@ async function loadHostedPackageRuntime(
 	await writeFile(runtimePath, createRuntimeModuleSource())
 	await writeFile(packagePath, createPackageRuntimeModuleSource(packageId))
 	return await storage.run(runtime, async () => ({
+		root,
 		shared: (await import(pathToFileURL(runtimePath).href)) as {
 			__kodyRunWithPackageBindings: <T>(
 				bindings: Map<string, unknown>,
@@ -130,6 +131,52 @@ async function loadHostedPackageRuntime(
 		run: <T>(callback: () => Promise<T>) => storage.run(runtime, callback),
 	}))
 }
+
+test('a workflow exported by a dependency defaults to its package, not the caller', async () => {
+	const calls: Array<unknown> = []
+	const { root, run } = await loadHostedPackageRuntime('pkg-dependency', {
+		packageContext: { packageId: 'pkg-caller' },
+		workflows: {
+			async create(input: unknown) {
+				calls.push(input)
+			},
+		},
+	})
+	await writeFile(
+		path.join(root, 'dependency.mjs'),
+		`import runtime, * as kodyRuntime from './${buildPackageRuntimeModulePath('pkg-dependency')}'
+export async function enqueue(input, useDefault) {
+	return (useDefault ? runtime : kodyRuntime).workflows.create(input)
+}`,
+	)
+	const callerPath = path.join(root, 'caller.mjs')
+	await writeFile(
+		callerPath,
+		`import { enqueue } from './dependency.mjs'
+export default enqueue`,
+	)
+
+	const { default: enqueue } = (await import(
+		pathToFileURL(callerPath).href
+	)) as { default: (input: unknown, useDefault?: boolean) => Promise<void> }
+	const tick = Object.freeze({ exportName: './wakes/tick' })
+	const inline = { code: 'export default () => true' }
+	await run(async () => {
+		await enqueue(tick)
+		await enqueue(tick, true)
+		await enqueue({ ...tick, packageId: 'pkg-explicit' }, true)
+		await enqueue(inline)
+	})
+	expect(calls).toEqual([
+		{ ...tick, packageId: 'pkg-dependency' },
+		{ ...tick, packageId: 'pkg-dependency' },
+		{ ...tick, packageId: 'pkg-explicit' },
+		inline,
+	])
+	const unavailable = await loadHostedPackageRuntime('pkg-dependency', {})
+	expect(unavailable.module.workflows).toBeNull()
+	expect(unavailable.module.default.workflows).toBeNull()
+})
 
 test("an imported package's packageContext names that package, not the run", async () => {
 	type Context = Record<string, unknown>

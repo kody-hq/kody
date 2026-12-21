@@ -219,6 +219,7 @@ type PackageBoundBindingKind =
 	| 'packageSecrets'
 	| 'createAuthenticatedFetch'
 	| 'oauthClientCredentials'
+	| 'workflows'
 
 type PackageBoundBinding = {
 	kind: PackageBoundBindingKind
@@ -243,6 +244,7 @@ const packageBoundFactoryPatterns: ReadonlyArray<{
 		kind: 'oauthClientCredentials',
 		rhs: /__kodyCreatePackageBoundOauthClientCredentials\d*\s*\(/,
 	},
+	{ kind: 'workflows', rhs: /__kodyCreatePackageBoundWorkflows\d*\s*\(/ },
 ]
 
 /**
@@ -792,6 +794,7 @@ const shimPackageBoundFactoryNames = [
 	'__kodyCreatePackageBoundStorage',
 	'__kodyCreatePackageBoundSecrets',
 	'__kodyCreatePackageBoundOauthClientCredentials',
+	'__kodyCreatePackageBoundWorkflows',
 	'__kodyCreatePackageBoundGatewayFetch',
 ] as const
 
@@ -870,6 +873,10 @@ function createInlinedRuntimeReplacementPreamble(input: {
 			? realtimeFactoryName
 			: { name: realtimeFactoryName, as: realtimeFactory }
 
+	const boundWorkflows = lastBindingNameForKind(
+		input.packageBoundBindings,
+		'workflows',
+	)
 	const facadeDefaultObject = `{
 	createAuthenticatedFetch: ${createAuthenticatedFetch},
 	oauthClientCredentials: ${oauthClientCredentials},
@@ -879,7 +886,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 	kody,
 	packageContext,
 	email,
-	workflows,
+	${boundWorkflows && boundWorkflows !== 'workflows' ? `workflows: ${boundWorkflows}` : 'workflows'},
 	packages,
 	events,
 	realtime: ${realtimeFactory}(${JSON.stringify(input.realtimePackageId)})(),
@@ -982,6 +989,11 @@ function createInlinedRuntimeReplacementPreamble(input: {
 						`var ${binding.name} = ${factory.__kodyCreatePackageBoundOauthClientCredentials}(${idLiteral});`,
 					)
 					break
+				case 'workflows':
+					packageBoundLines.push(
+						`var ${binding.name} = ${factory.__kodyCreatePackageBoundWorkflows}(${idLiteral});`,
+					)
+					break
 				default: {
 					const _exhaustive: never = binding.kind
 					throw new Error(`Unexpected package-bound kind: ${_exhaustive}`)
@@ -1061,7 +1073,9 @@ function createInlinedRuntimeReplacementPreamble(input: {
 					'secretHeaders',
 					'packageContext',
 					'email',
-					'workflows',
+					...(emittedBindingNames.has('workflows')
+						? []
+						: ['workflows' as const]),
 					'packages',
 					'events',
 					...(facadeLines.length ? [realtimeImport] : []),

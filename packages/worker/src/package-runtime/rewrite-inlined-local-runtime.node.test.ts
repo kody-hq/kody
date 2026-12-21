@@ -71,6 +71,30 @@ export async function smokeTest() {
 `
 }
 
+test('the local inlined runtime rewrite retains a dependency’s workflow binding', async () => {
+	const source = inlinedDropboxStyleBundle()
+		.replace(
+			'var __kodyPackageRuntimeDefault',
+			`var workflows2 = __kodyCreatePackageBoundWorkflows("${dependencyPackageId}");
+var __kodyPackageRuntimeDefault`,
+		)
+		.replace(
+			'return typeof fetchFn;',
+			'return workflows2.create({ exportName: "./wakes/tick" });',
+		)
+	const rewritten = await rewriteInlinedLocalExecuteBundleSource({
+		modulePath: 'published/bundle.js',
+		source,
+		primaryRuntimePath: runtimeModulePath,
+	})
+	expect(rewritten.packageId).toBe(packageId)
+	expect(rewritten.source).toContain(
+		`var workflows2 = __kodyCreatePackageBoundWorkflows("${dependencyPackageId}");`,
+	)
+	expect(rewritten.source).toContain('workflows: workflows2,')
+	expect(rewritten.source).toContain('return workflows2.create(')
+})
+
 test('moduleSourceHasInlinedKodyRuntime detects virtual banner and optional CAF export', () => {
 	expect(moduleSourceHasInlinedKodyRuntime(inlinedDropboxStyleBundle())).toBe(
 		true,

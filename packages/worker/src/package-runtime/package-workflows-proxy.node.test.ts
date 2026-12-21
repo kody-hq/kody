@@ -24,6 +24,51 @@ vi.mock('#worker/run-records/service.ts', () => ({
 	) => runRecordMocks.upsertWorkflowProjection(input),
 }))
 const runAt = '2026-05-03T12:34:56.000Z'
+
+test('an export target from a dependency sets the queued package and revision instead of the caller', async () => {
+	runRecordMocks.resetProjections()
+	const binding = createStatefulWorkflowBinding()
+	const enqueuedCommit = 'dependency-published-commit'
+	const env = {
+		APP_DB: createWorkflowRunsDatabase({
+			savedPackage: {
+				id: 'pkg-dependency',
+				kody_id: 'dependency',
+				source_id: 'source-dependency',
+			},
+			publishedCommit: enqueuedCommit,
+		}),
+		DYNAMIC_CALLABLE_WORKFLOWS: binding.workflow,
+		APP_BASE_URL: 'https://app.example.com',
+		RUN_LOG: {},
+	} as unknown as Env
+	const created = await createDynamicCallableWorkflow({
+		env,
+		userId: ownerIdFromStored('user-1'),
+		lineage: sessionRequestLineage('user-1'),
+		packageContext: {
+			packageId: 'pkg-caller',
+			kodyId: 'caller',
+			sourceId: 'source-caller',
+		},
+		body: { packageId: 'pkg-dependency', exportName: './wakes/tick' },
+	})
+
+	const target = {
+		packageId: 'pkg-dependency',
+		kodyId: 'dependency',
+		sourceId: 'source-dependency',
+		enqueuedCommit,
+	}
+	expect(binding.instances.get(created.id)?.params).toMatchObject({
+		...target,
+		exportName: './wakes/tick',
+	})
+	expect(
+		runRecordMocks.listForUser('user-1').find((row) => row.id === created.id),
+	).toMatchObject(target)
+})
+
 test('proxy workflow inspection precedes the only commit and never runs on idempotent replay', async () => {
 	runRecordMocks.resetProjections()
 	const binding = createStatefulWorkflowBinding()
