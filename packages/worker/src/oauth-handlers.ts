@@ -1784,6 +1784,7 @@ export async function tryHandleSilentOidcAuthorize(
 	}
 	const bindingFields = grantBindingFields({
 		orgId: authorizeOrg.orgId,
+		orgSlug: resolution.requestedOrgSlug,
 		personId: approvedUserId,
 		profileId,
 	})
@@ -2575,6 +2576,7 @@ export async function decideOAuthAuthorization({
 					)
 				bindingFields = grantBindingFields({
 					orgId: org.orgId,
+					orgSlug: requestedOrgSlug ?? (formSlug ? org.slug : null),
 					personId: userId,
 					profileId,
 				})

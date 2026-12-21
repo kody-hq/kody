@@ -20,6 +20,7 @@ import { oauthErrorResponse } from '#worker/oauth-device/oauth-errors.ts'
 import { parseScopedMcpResource } from '#worker/orgs/oauth-authorize.ts'
 import {
 	grantAccessAuditReason,
+	readGrantOrgSlug,
 	readGrantProfileId,
 	readOrgAccessClaim,
 } from '#worker/orgs/oauth-grant.ts'
@@ -116,6 +117,7 @@ type TokenResponseBody = {
 
 type RefreshWorkspaceMetadata = {
 	orgAccess: { mode: 'single'; orgId: string }
+	orgSlug?: string
 	profileId?: string
 }
 
@@ -134,8 +136,10 @@ export async function validateMcpOAuthRefresh(
 	const claim = readOrgAccessClaim(props)
 	if (refresh && claim?.mode === 'single') {
 		const profileId = readGrantProfileId(props)
+		const orgSlug = readGrantOrgSlug(props)
 		refresh.metadata = {
 			orgAccess: claim,
+			...(orgSlug ? { orgSlug } : {}),
 			...(profileId !== null ? { profileId } : {}),
 		}
 	}

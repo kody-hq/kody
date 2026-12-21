@@ -1,7 +1,7 @@
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { resolveGuestAliasedGrantProps } from '#worker/mcp-auth-user-context.ts'
 import { resolveOAuthGrantProfile } from '#worker/profiles/oauth-binding.ts'
-import { readOrgAccessClaim } from './oauth-grant.ts'
+import { readGrantOrgSlug, readOrgAccessClaim } from './oauth-grant.ts'
 import { loadLiveOrgBindingForOrg, type OrgBinding } from './repo.ts'
 import { callOrgErrorMessages } from './resolve-call-org.ts'
 
@@ -16,7 +16,9 @@ export async function checkSingleWorkspaceConnection(input: {
 	requestedOrgSlug?: string | null
 }) {
 	const { binding, db, personId, grantProps, requestedOrgSlug } = input
-	if (!binding) return { kind: 'workspace_unavailable' } as const
+	const grantOrgSlug = readGrantOrgSlug(grantProps)
+	if (!binding || (grantOrgSlug && grantOrgSlug !== binding.org.slug))
+		return { kind: 'workspace_unavailable' } as const
 	if (requestedOrgSlug && requestedOrgSlug !== binding.org.slug)
 		return { kind: 'workspace_mismatch' } as const
 	const profile = await resolveOAuthGrantProfile(db, {

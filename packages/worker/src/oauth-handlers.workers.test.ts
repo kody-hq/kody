@@ -1379,7 +1379,7 @@ test('MCP discovery locks OAuth consent and token exchange to the requested org'
 	})
 })
 
-test.each(['workspace', 'profile'] as const)(
+test.each(['workspace', 'workspace slug', 'profile'] as const)(
 	'MCP refresh and replay require reconnect after losing the %s',
 	async (connection) => {
 		const email = `stale-oauth-${crypto.randomUUID()}@example.com`
@@ -1447,6 +1447,8 @@ test.each(['workspace', 'profile'] as const)(
 			.bind(personId)
 			.first<string>('slug'))!
 		const scopedResource = `${mcpResource}?org=${slug}`
+		if (connection === 'workspace slug')
+			authorizeUrl.searchParams.set('resource', scopedResource)
 		setAuthSessionSecret(env.COOKIE_SECRET)
 		const cookie = await createAuthCookie(
 			{ stableUserId: personId, email, rememberMe: false },
@@ -1463,7 +1465,11 @@ test.each(['workspace', 'profile'] as const)(
 					...jsonAccept,
 					Cookie: cookie,
 					'CF-Connecting-IP':
-						connection === 'workspace' ? '203.0.113.81' : '203.0.113.82',
+						connection === 'workspace'
+							? '203.0.113.81'
+							: connection === 'profile'
+								? '203.0.113.82'
+								: '203.0.113.83',
 				},
 				authorizeUrl,
 			),
@@ -1511,6 +1517,10 @@ test.each(['workspace', 'profile'] as const)(
 			await env.APP_DB.prepare('UPDATE orgs SET suspended_at = ? WHERE id = ?')
 				.bind(now, personId)
 				.run()
+		} else if (connection === 'workspace slug') {
+			await env.APP_DB.prepare('UPDATE orgs SET slug = ? WHERE id = ?')
+				.bind(`renamed-${slug}`, personId)
+				.run()
 		} else {
 			await env.APP_DB.prepare(
 				'UPDATE profiles SET expires_at = ? WHERE id = ?',
@@ -1527,8 +1537,11 @@ test.each(['workspace', 'profile'] as const)(
 		expect(rejected.headers.get('WWW-Authenticate')).toContain(
 			'error="invalid_token"',
 		)
-		for (const token of [initialRefresh, rotated.refresh_token]) {
-			const failure = await refresh(token, scopedResource)
+		for (const [token, resource] of [
+			[initialRefresh, scopedResource],
+			[rotated.refresh_token, undefined],
+		] as const) {
+			const failure = await refresh(token, resource)
 			expect(failure.status).toBe(400)
 			await expect(failure.json()).resolves.toMatchObject({
 				error: 'invalid_grant',
