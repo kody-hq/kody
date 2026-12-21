@@ -188,6 +188,12 @@ export function UsernameChoiceField(props: {
 		.filter(Boolean)
 		.join(' ')
 
+	const isUnavailable =
+		availability.status === 'taken' ||
+		availability.status === 'reserved' ||
+		availability.status === 'invalid'
+	const showConfirm = Boolean(props.confirming) && !isUnavailable
+
 	function applySuggestion(suggestion: string) {
 		inputRef.current?.focus()
 		props.onChange(suggestion)
@@ -249,8 +255,8 @@ export function UsernameChoiceField(props: {
 			/>
 			<div css={feedbackSlotCss}>
 				<div
-					css={[statusRowCss, props.confirming && hiddenSlotCss]}
-					aria-hidden={props.confirming ? 'true' : undefined}
+					css={[statusRowCss, showConfirm && hiddenSlotCss]}
+					aria-hidden={showConfirm ? 'true' : undefined}
 				>
 					<p
 						id={availabilityId}
@@ -289,7 +295,7 @@ export function UsernameChoiceField(props: {
 						</ul>
 					) : null}
 				</div>
-				{!props.confirming && preview ? (
+				{!showConfirm && preview ? (
 					<p aria-hidden="true" css={[confirmCss, hiddenSlotCss]}>
 						You're choosing <strong>{preview}</strong>.{' '}
 						{signupUsernamePermanentNote}
@@ -300,7 +306,7 @@ export function UsernameChoiceField(props: {
 					css={confirmCss}
 					data-testid="username-permanence-confirm"
 				>
-					{props.confirming ? (
+					{showConfirm ? (
 						<>
 							You're choosing <strong>{preview}</strong>.{' '}
 							{signupUsernamePermanentNote}

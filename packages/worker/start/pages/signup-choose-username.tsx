@@ -77,19 +77,27 @@ export function SignupChooseUsernamePage(props: {
 		() => uiState<UsernameSignupState>(flowActor.getSnapshot()),
 		[flowActor],
 	)
+	const isUnavailable =
+		availability.status === 'taken' ||
+		availability.status === 'reserved' ||
+		availability.status === 'invalid'
 	const status = flow.status === 'confirming' ? 'idle' : flow.status
-	const message = 'message' in flow ? flow.message : null
+	const message =
+		flow.status === 'confirming' && isUnavailable
+			? null
+			: 'message' in flow
+				? flow.message
+				: null
 
 	const confirming =
+		!isUnavailable &&
 		confirmedUsername !== null &&
 		confirmedUsername === username.trim().toLowerCase()
 	const isSubmitting = status === 'submitting'
 	const submitLabel = confirming ? 'Yes, create account' : 'Continue'
 	const canSubmit =
 		availability.status !== 'idle' &&
-		availability.status !== 'taken' &&
-		availability.status !== 'reserved' &&
-		availability.status !== 'invalid' &&
+		!isUnavailable &&
 		(!confirming || availability.status !== 'checking')
 
 	async function handleSubmit(event: FormEvent<HTMLFormElement>) {
