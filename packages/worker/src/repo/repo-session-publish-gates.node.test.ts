@@ -1052,9 +1052,9 @@ test('stagePublishedPackageArtifactRebuild writes a lightweight pointer when the
 	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
 		publishedSnapshot(files, { publishedCommit: commit }),
 	)
-	mockModule.persistPublishedPackageArtifactTarget.mockResolvedValue({
-		kvKey: 'bundle:commit-snapshot-pointer',
-	})
+	mockModule.persistPublishedPackageArtifactTarget.mockResolvedValue(
+		'bundle:commit-snapshot-pointer',
+	)
 
 	const snapshotKey = buildPublishedSourceSnapshotKvKey({
 		sourceId: 'source-1',
