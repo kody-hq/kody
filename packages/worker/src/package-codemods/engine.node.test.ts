@@ -62,6 +62,26 @@ test('only an opted-in operator dry-run returns credential migration review deta
 		}),
 	)
 	mockChecksByIndex(() => checkResult(true))
+	await env.APP_DB.prepare(
+		"INSERT INTO secret_buckets (id, user_id, scope, binding_key) VALUES ('bucket', ?, 'user', '')",
+	)
+		.bind(pkg.userId)
+		.run()
+	await env.APP_DB.prepare(
+		`INSERT INTO secret_entries (id, bucket_id, name, encrypted_value, allowed_hosts, kind, inject_json)
+		VALUES ('key', 'bucket', 'DEMO', 'test-ciphertext', '["example.test"]', 'secret',
+			'{"kind":"header","name":"X-Key","format":"{value}"}')`,
+	).run()
+	await buildWriteCredentialMappingStatement({
+		db: env.APP_DB,
+		orgId: pkg.userId,
+		packageId: pkg.id,
+		needKey: 'DEMO',
+		target: { target: 'org' },
+		credentialIds: ['key'],
+		updatedByUserId: pkg.userId,
+		now: new Date().toISOString(),
+	}).run()
 	const input = {
 		codemodId: '0022-migrate-legacy-credentials',
 		mode: 'dry-run' as const,
