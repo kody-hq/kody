@@ -70,6 +70,25 @@ test('matches only GET/HEAD reads of this mount’s own _assets on its own origi
 	expect(match('https://site.example/_assets/')).toBe(false)
 	expect(match('https://other.example/_assets/index.html')).toBe(false)
 	expect(match('http://site.example/_assets/index.html')).toBe(false)
+	// The asset route cannot decode it, so it would not be served as an asset.
+	expect(match('https://site.example/_assets/%ZZ')).toBe(false)
+	// Credential instructions need the gateway's placement and refusals.
+	expect(
+		isPackageAppSelfFetch(
+			site,
+			new Request('https://site.example/_assets/a.json', {
+				headers: { 'x-kody-credential-client': '{}' },
+			}),
+		),
+	).toBe(false)
+	expect(
+		isPackageAppSelfFetch(
+			site,
+			new Request('https://site.example/_assets/a.json', {
+				headers: { 'x-kody-oauth-grant': '1' },
+			}),
+		),
+	).toBe(false)
 	const mounted = { origin: 'https://acme.kody.run', appBasePath: '/website' }
 	expect(
 		match('https://acme.kody.run/website/_assets/a.css', 'GET', mounted),
@@ -90,7 +109,6 @@ test('an app reading its own assets goes to the HTTP handler in process, without
 				headers: {
 					Accept: 'text/html',
 					'X-Kody-Visit-Ticket': 'ticket',
-					'x-kody-credential-client': 'client',
 				},
 			}),
 		),
@@ -106,7 +124,6 @@ test('an app reading its own assets goes to the HTTP handler in process, without
 	// The handler sees what the app host would have received over the network.
 	expect(forwarded?.headers.get('Accept')).toBe('text/html')
 	expect(forwarded?.headers.has('X-Kody-Visit-Ticket')).toBe(false)
-	expect(forwarded?.headers.has('x-kody-credential-client')).toBe(false)
 	expect(prepare).not.toHaveBeenCalled()
 	expect(upstream).not.toHaveBeenCalled()
 })
@@ -145,9 +162,22 @@ test('other hosts, writes, scripts without the handler and handler failures keep
 	)
 	expect(prepare).toHaveBeenCalledTimes(4)
 
-	registerPackageAppSelfFetchHandler(null)
+	// A redirect goes back through the outbound path, so the app's own
+	// redirect mode decides whether it is followed.
+	handler.mockResolvedValueOnce(
+		new Response(null, {
+			status: 308,
+			headers: { Location: 'https://site.example/_assets/new.html' },
+		}),
+	)
 	expect(
 		(await gatewayFetch('https://site.example/_assets/index.html')).status,
 	).toBeGreaterThanOrEqual(400)
 	expect(prepare).toHaveBeenCalledTimes(5)
+
+	registerPackageAppSelfFetchHandler(null)
+	expect(
+		(await gatewayFetch('https://site.example/_assets/index.html')).status,
+	).toBeGreaterThanOrEqual(400)
+	expect(prepare).toHaveBeenCalledTimes(6)
 })

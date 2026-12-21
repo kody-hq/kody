@@ -288,7 +288,11 @@ function withoutGatewayControlHeaders(request: Request) {
 		oauthGrantHeaderName,
 	])
 		headers.delete(name)
-	return new Request(request.url, { method: request.method, headers })
+	return new Request(request.url, {
+		method: request.method,
+		headers,
+		signal: request.signal,
+	})
 }
 
 export class KodyFetchGateway extends WorkerEntrypoint<Env, FetchGatewayProps> {

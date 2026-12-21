@@ -535,6 +535,8 @@ test('a confirmed public release skips D1 for 15 s and keeps serving while D1 is
 		const stale = await serve()
 		expect(stale.status).toBe(200)
 		await expect(stale.text()).resolves.toBe('page')
+		// Served without D1's answer: no cache may keep it past a withdrawal.
+		expect(stale.headers.get('Cache-Control')).toBe('no-store')
 		expect(first).toHaveBeenCalledTimes(2)
 		expect(consoleWarn).toHaveBeenCalledWith(
 			'package-app-asset-audience-stale',

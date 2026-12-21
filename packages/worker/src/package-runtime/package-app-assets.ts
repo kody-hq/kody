@@ -436,7 +436,7 @@ const assetAudienceMaxEntries = 2_000
 const assetAudienceConfirmedAt = new Map<string, number>()
 // In-flight reads only; settled answers live in `assetAudienceConfirmedAt`.
 const assetAudienceReads = isolateCollection(
-	new PromiseLruCache<boolean>({
+	new PromiseLruCache<AssetAudience>({
 		retainSettled: false,
 		limit: assetAudienceMaxEntries,
 		// Joiners share the owner's answer, including its overload error. A
@@ -453,6 +453,13 @@ const assetAudienceReads = isolateCollection(
  */
 const assetAudienceNewestRead = new Map<string, symbol>()
 
+/**
+ * `stale`: D1 could not answer and an earlier confirmation is reused. The
+ * asset still serves, but never with a long-lived public cache policy that
+ * would outlast a withdrawal.
+ */
+type AssetAudience = 'current' | 'stale' | 'denied'
+
 async function isCurrentPublicAssetRelease(input: {
 	db: D1Database
 	packageId: string
@@ -460,7 +467,7 @@ async function isCurrentPublicAssetRelease(input: {
 	sourceId: string
 	publishedCommit: string | null
 	digest: string
-}): Promise<boolean> {
+}): Promise<AssetAudience> {
 	const key = [
 		input.packageId,
 		input.ownerId,
@@ -473,7 +480,7 @@ async function isCurrentPublicAssetRelease(input: {
 		confirmedAt !== undefined &&
 		Date.now() - confirmedAt < assetAudienceFreshMs
 	)
-		return true
+		return 'current'
 	return await assetAudienceReads.getOrCreate({
 		cacheKey: key,
 		create: () => readAssetAudience(input, key),
@@ -483,7 +490,7 @@ async function isCurrentPublicAssetRelease(input: {
 async function readAssetAudience(
 	input: Parameters<typeof isCurrentPublicAssetRelease>[0],
 	key: string,
-) {
+): Promise<AssetAudience> {
 	const startedAt = Date.now()
 	const read = Symbol('asset-audience-read')
 	assetAudienceNewestRead.set(key, read)
@@ -519,7 +526,7 @@ async function readAssetAudience(
 				packageId: input.packageId,
 				error: error instanceof Error ? error.message : String(error),
 			})
-			return true
+			return 'stale'
 		}
 		throw error
 	}
@@ -527,18 +534,21 @@ async function readAssetAudience(
 	if (newest) assetAudienceNewestRead.delete(key)
 	if (!current) {
 		// A denial always applies, even from an older read: it only narrows.
+		// It also ends the newest read's right to record a confirmation it
+		// may have captured before the withdrawal.
+		assetAudienceNewestRead.delete(key)
 		assetAudienceConfirmedAt.delete(key)
-		return false
+		return 'denied'
 	}
 	// A handed-over read answers its own caller but records nothing.
-	if (!newest) return true
+	if (!newest) return 'current'
 	assetAudienceConfirmedAt.delete(key)
 	assetAudienceConfirmedAt.set(key, startedAt)
 	if (assetAudienceConfirmedAt.size > assetAudienceMaxEntries) {
 		const oldest = assetAudienceConfirmedAt.keys().next().value
 		if (oldest !== undefined) assetAudienceConfirmedAt.delete(oldest)
 	}
-	return true
+	return 'current'
 }
 
 /**
@@ -653,8 +663,9 @@ export async function servePackageAppAssetRequest(input: {
 		input.relativePath,
 		assets.immutablePrefixes,
 	)
-	const publicAsset =
+	let publicAsset =
 		immutable && input.publicImmutableAssets && publishedCommit !== null
+	let audienceStale = false
 	const digest = input.savedPackage.assetsDigest
 	// Check the live audience before even looking in the shared cache. An
 	// earlier approval or another asset release can refer to the same commit.
@@ -667,16 +678,22 @@ export async function servePackageAppAssetRequest(input: {
 			publishedCommit,
 			digest,
 		})
-		if (!current) return assetNotFound()
+		if (current === 'denied') return assetNotFound()
+		if (current === 'stale') {
+			// Served without D1's answer: nothing downstream may keep it.
+			audienceStale = true
+			publicAsset = false
+		}
 	}
 	let currentObject = false
-	const cacheControl = !publishedCommit
-		? 'no-store'
-		: publicAsset
-			? publicImmutableAssetCacheControl
-			: immutable
-				? clientModuleCacheControl
-				: staticAssetCacheControl
+	const cacheControl =
+		!publishedCommit || audienceStale
+			? 'no-store'
+			: publicAsset
+				? publicImmutableAssetCacheControl
+				: immutable
+					? clientModuleCacheControl
+					: staticAssetCacheControl
 	const serve = async () => {
 		if (digest) {
 			const response = await serveExternalAsset({
