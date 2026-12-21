@@ -1,4 +1,5 @@
 import type { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
+import { onboardingAgentHref } from '#universal/onboarding-process.ts'
 import { withAgentHref, withAgents } from '#universal/with-agents.ts'
 import { buildPackageImportSpecifier } from '#worker/package-registry/package-import-specifier.ts'
 
@@ -19,14 +20,19 @@ import {
 	normalizeSearchText,
 } from './understand-search-query.ts'
 
-const onboardingHostAliases = withAgents
-	.flatMap(({ slug, name }) => {
+const onboardingHostAliases = [
+	...withAgents.flatMap(({ slug, name }) => {
 		const aliases = [slug, name]
 		if (slug === 'claude') aliases.push('claude.ai')
 		if (slug === 'chatgpt' || slug === 'grok') aliases.push(`${slug}.com`)
-		return aliases.map((alias) => ({ slug, alias: normalizeSearchText(alias) }))
-	})
-	.sort((a, b) => b.alias.length - a.alias.length)
+		if (slug === 'codex') aliases.push('Codex CLI')
+		return aliases.map((alias) => ({
+			href: withAgentHref(slug),
+			alias: normalizeSearchText(alias),
+		}))
+	}),
+	{ alias: 'grok cli', href: onboardingAgentHref('grok-cli') },
+].sort((a, b) => b.alias.length - a.alias.length)
 
 const genericOnboardingWords = new Set(
 	'a add agent an codes connect connecting connection do doc docs documentation for get getting guide help host how i in instructions kody mcp me my onboard onboarding please set setup start started steps the to up with'.split(
@@ -35,8 +41,11 @@ const genericOnboardingWords = new Set(
 )
 
 function buildOnboardingGuidance(input: SearchGuidanceContext) {
-	const words = input.intent.normalizedQuery.match(/[a-z0-9]+/g) ?? []
-	const query = words.join(' ')
+	const query = (input.intent.normalizedQuery.match(/[a-z0-9]+/g) ?? [])
+		.join(' ')
+		.replace(/\b(?:after using|instead of) .+$/, '')
+		.trim()
+	const words = query.split(' ')
 	const host = onboardingHostAliases.find(({ alias }) =>
 		` ${query} `.includes(` ${alias} `),
 	)
@@ -54,7 +63,7 @@ function buildOnboardingGuidance(input: SearchGuidanceContext) {
 		return undefined
 	}
 	const hostGuide = host
-		? ` For this host, follow https://kody.codes${withAgentHref(host.slug)}.`
+		? ` For this host, follow https://kody.codes${host.href}.`
 		: ''
 	return `To connect an assistant to Kody, start with https://kody.codes/docs/connect-your-agent.md.${hostGuide} Use the official setup steps rather than package actions for this request.`
 }

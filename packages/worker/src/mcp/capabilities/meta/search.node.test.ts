@@ -133,13 +133,16 @@ function createSavedPackage(hidden = false) {
 test.each([
 	['Get me set up with kody.codes', null],
 	['getting started setup onboarding', null],
-	['ChatGPT setup onboarding', 'chatgpt'],
-	['Connect Kody to claude.ai', 'claude'],
-	['Claude Code onboarding', 'claude-code'],
-	['Codex setup', 'codex'],
+	['ChatGPT setup onboarding', '/with/chatgpt'],
+	['Connect Kody to claude.ai', '/with/claude'],
+	['Claude Code onboarding', '/with/claude-code'],
+	['Codex setup', '/with/codex'],
+	['set up Kody in Codex after using ChatGPT', '/with/codex'],
+	['Grok CLI setup', '/onboarding/step-1/grok-cli'],
+	['Grok.com setup', '/with/grok'],
 ])(
 	'meta search points "%s" to official connection guidance',
-	async (query, host) => {
+	async (query, hostPath) => {
 		const result = await searchCapability.handler(
 			{ query },
 			createContext({ userId: 'user-1', username: 'user' }),
@@ -147,8 +150,8 @@ test.each([
 		expect(result.guidance).toContain(
 			'https://kody.codes/docs/connect-your-agent.md',
 		)
-		if (host) {
-			expect(result.guidance).toContain(`https://kody.codes/with/${host}.`)
+		if (hostPath) {
+			expect(result.guidance).toContain(`https://kody.codes${hostPath}.`)
 		} else {
 			expect(result.guidance).not.toContain('/with/')
 		}
