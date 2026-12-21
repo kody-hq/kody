@@ -2,10 +2,14 @@ import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { getCommunityListingByOwnerAndPackage } from '#worker/community/repo.ts'
-import { scanPackageCredentials } from '#worker/credentials/credential-inventory-scan.ts'
+import {
+	countPlaceholderText,
+	emptyPlaceholderUse,
+	scanPackageCredentials,
+} from '#worker/credentials/credential-inventory-scan.ts'
 import { packageSourceFiles } from '#worker/credentials/credential-needs-closure.ts'
 import {
-	findPlaceholderMatches,
+	legacyKeyScopes,
 	scannableModuleFilePattern,
 } from '#worker/credentials/module-placeholder-scan.ts'
 import { getServedPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
@@ -14,6 +18,7 @@ import { listSavedPackagesPage } from '#worker/package-registry/repo.ts'
 import { loadPackageSourceRowForUser } from '#worker/package-registry/source.ts'
 import { collectPublishedPackageArtifactTargets } from '#worker/package-runtime/package-artifact-targets.ts'
 import { loadPublishedBundleArtifactByIdentity } from '#worker/package-runtime/published-bundle-artifacts.ts'
+import { PublishedPayloadLimitError } from '#worker/package-runtime/published-payload-kv.ts'
 import { loadPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { toPinnedSourceView } from '#worker/repo/serving-commit.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
@@ -23,9 +28,17 @@ import {
 	resolveActingAdminPerson,
 } from './admin-shared.ts'
 
+const keyScopeCountsSchema = z.record(
+	z.enum(legacyKeyScopes),
+	z.int().nonnegative(),
+)
 const countsSchema = z.object({
 	executable: z.int().nonnegative(),
 	inert: z.int().nonnegative(),
+	keyScopes: z.object({
+		executable: keyScopeCountsSchema,
+		inert: keyScopeCountsSchema,
+	}),
 	unparsedModules: z.int().nonnegative(),
 	unscannedArtifacts: z.int().nonnegative(),
 })
@@ -36,8 +49,47 @@ const revisionSchema = z.object({
 	artifacts: countsSchema,
 })
 
+const maxPagePayloadBytes = 2 * 1024 * 1024
+const maxArtifactBytes = 512 * 1024
+const maxPagePayloadReads = 40
+const maxFilesPerScan = 512
+
+function createPageBudget() {
+	let bytesRemaining = maxPagePayloadBytes
+	let readsRemaining = maxPagePayloadReads
+	return {
+		hasCapacity: () => bytesRemaining > 0 && readsRemaining > 0,
+		forArtifact() {
+			let artifactBytesRemaining = maxArtifactBytes
+			const reserveRead = () => {
+				const maxBytes = Math.min(bytesRemaining, artifactBytesRemaining)
+				if (readsRemaining <= 0 || maxBytes <= 0) {
+					throw new PublishedPayloadLimitError(
+						'Fleet audit read budget exhausted.',
+					)
+				}
+				readsRemaining -= 1
+				return {
+					maxBytes,
+					onReadBytes(bytes: number) {
+						bytesRemaining -= bytes
+						artifactBytesRemaining -= bytes
+					},
+				}
+			}
+			let first = true
+			const reservation = reserveRead()
+			return () => {
+				if (!first) return reserveRead()
+				first = false
+				return reservation
+			}
+		},
+	}
+}
+
 function emptyCounts(): z.infer<typeof countsSchema> {
-	return { executable: 0, inert: 0, unparsedModules: 0, unscannedArtifacts: 0 }
+	return { ...emptyPlaceholderUse(), unparsedModules: 0, unscannedArtifacts: 0 }
 }
 
 async function readForAudit<T>(read: () => Promise<T>) {
@@ -49,6 +101,9 @@ async function readForAudit<T>(read: () => Promise<T>) {
 }
 
 async function scanFiles(files: Record<string, string>) {
+	if (Object.keys(files).length > maxFilesPerScan) {
+		return { ...emptyCounts(), unscannedArtifacts: 1 }
+	}
 	const scan = await scanPackageCredentials({
 		files,
 		slots: undefined,
@@ -62,6 +117,9 @@ async function scanFiles(files: Record<string, string>) {
 }
 
 async function scanArtifact(modules: WorkerLoaderModules) {
+	if (Object.keys(modules).length >= maxFilesPerScan) {
+		return { ...emptyCounts(), unscannedArtifacts: 1 }
+	}
 	const files: Record<string, string> = Object.create(null)
 	const dataCounts = emptyCounts()
 	let unscanned = false
@@ -83,9 +141,7 @@ async function scanArtifact(modules: WorkerLoaderModules) {
 			}
 		} else if (module.text !== undefined || module.json !== undefined) {
 			const text = module.text ?? JSON.stringify(module.json)
-			const executable = findPlaceholderMatches(text).length
-			dataCounts.executable += executable
-			dataCounts.inert += findPlaceholderMatches(text, true).length - executable
+			countPlaceholderText(dataCounts, text, true)
 		} else {
 			unscanned = true
 		}
@@ -111,6 +167,10 @@ function mergeCounts(
 ) {
 	into.executable += from.executable
 	into.inert += from.inert
+	for (const scope of legacyKeyScopes) {
+		into.keyScopes.executable[scope] += from.keyScopes.executable[scope]
+		into.keyScopes.inert[scope] += from.keyScopes.inert[scope]
+	}
 	into.unparsedModules += from.unparsedModules
 	into.unscannedArtifacts += from.unscannedArtifacts
 }
@@ -118,8 +178,18 @@ function mergeCounts(
 async function auditPackage(
 	env: Env,
 	pkg: Awaited<ReturnType<typeof listSavedPackagesPage>>[number],
+	budget: ReturnType<typeof createPageBudget>,
 ) {
 	const revisions: Array<z.infer<typeof revisionSchema>> = []
+	if (!budget.hasCapacity()) {
+		return [
+			{
+				commitSha: null,
+				source: { ...emptyCounts(), unscannedArtifacts: 1 },
+				artifacts: emptyCounts(),
+			},
+		]
+	}
 	const source = await readForAudit(async () => {
 		const row = await loadPackageSourceRowForUser({
 			env,
@@ -174,6 +244,7 @@ async function auditPackage(
 				env,
 				userId: pkg.userId,
 				source: pinned,
+				payloadBudget: budget.forArtifact()(),
 			})
 			if (!snapshot || snapshot.recoveredFromArtifacts) return null
 			const { files, manifestContent } = packageSourceFiles({
@@ -196,7 +267,11 @@ async function auditPackage(
 			revision.artifacts.unscannedArtifacts += 1
 			continue
 		}
-		for (const target of scan.value) {
+		for (const [index, target] of scan.value.entries()) {
+			if (!budget.hasCapacity()) {
+				revision.artifacts.unscannedArtifacts += scan.value.length - index
+				break
+			}
 			const result = await readForAudit(async () => {
 				const loaded = await loadPublishedBundleArtifactByIdentity({
 					env,
@@ -206,6 +281,8 @@ async function auditPackage(
 					artifactName: target.artifactName,
 					entryPoint: target.entryPoint,
 					commit: commitSha,
+					payloadBudget: budget.forArtifact(),
+					maxModules: maxFilesPerScan - 1,
 				})
 				return loaded?.artifact
 					? await scanArtifact(loaded.artifact.modules)
@@ -255,8 +332,9 @@ export const adminLegacyPlaceholderFleetAuditCapability =
 					const page = rows.slice(0, args.limit)
 					const packages = []
 					const totals = emptyCounts()
+					const budget = createPageBudget()
 					for (const pkg of page) {
-						const revisions = await auditPackage(ctx.env, pkg)
+						const revisions = await auditPackage(ctx.env, pkg, budget)
 						for (const { source, artifacts } of revisions) {
 							mergeCounts(totals, source)
 							mergeCounts(totals, artifacts)

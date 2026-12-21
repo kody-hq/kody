@@ -684,6 +684,7 @@ test.each(['package', 'local'] as const)(
 					details: {
 						surface,
 						mode: 'unknown',
+						scope: 'none',
 						counts: { body: 1 },
 						...attribution,
 						outcome: 'skipped',
@@ -694,6 +695,7 @@ test.each(['package', 'local'] as const)(
 					details: {
 						surface,
 						mode: 'name',
+						scope: 'none',
 						counts: { body: 1 },
 						...attribution,
 						outcome: 'skipped',
@@ -706,6 +708,7 @@ test.each(['package', 'local'] as const)(
 			details_json: JSON.stringify({
 				surface,
 				mode: 'name',
+				scope: 'none',
 				counts: { body: 1 },
 				...attribution,
 			}),
@@ -828,6 +831,7 @@ test.each(['user', 'package'] as const)(
 				details: {
 					surface: 'package',
 					mode: 'need',
+					scope: scope === 'package' ? 'package' : 'none',
 					counts: { header: 1 },
 					commitSha: 'a'.repeat(40),
 					runKind: 'package',

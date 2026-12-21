@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { kvValueMaxBytes, kvChunkMaxBytes } from '#worker/chunked-kv.ts'
 import {
 	pruneOrphanedPublishedPayloadChunks,
@@ -8,6 +8,7 @@ import {
 	readPublishedPayloadText,
 	readPublishedPayloadJson,
 	PublishedPayloadIncompleteError,
+	PublishedPayloadLimitError,
 } from './published-payload-kv.ts'
 
 type Entry = {
@@ -317,4 +318,80 @@ test('snapshot diagnostics report manifest sizes before missing chunks and leave
 		readPublishedPayloadJson(kv, key, { onChunked }),
 	).rejects.toThrow(PublishedPayloadIncompleteError)
 	expect(observed).toEqual([[bytes, Math.ceil(bytes / kvChunkMaxBytes)]])
+})
+
+test('bounded payload reads report UTF-8 bytes and refuse oversized JSON before parsing it', async () => {
+	const { kv } = createMemoryKv()
+	const key = 'published-bundle:test'
+	const charges: Array<number> = []
+	const budget = {
+		maxBytes: 8,
+		onReadBytes: (bytes: number) => charges.push(bytes),
+	}
+	await kv.put(key, '"é"')
+	expect(await readPublishedPayloadJson(kv, key, budget)).toBe('é')
+	await kv.put(key, 'not JSON and over budget')
+	await expect(readPublishedPayloadJson(kv, key, budget)).rejects.toThrow(
+		PublishedPayloadLimitError,
+	)
+	expect(charges).toEqual([4, 8])
+})
+
+test('an oversized chunk manifest leaves the byte budget for the next payload', async () => {
+	const { kv } = createMemoryKv()
+	const key = 'published-bundle:chunked'
+	const manifest = {
+		publishedPayloadChunks: 1,
+		hash: 'a'.repeat(64),
+		byteLength: kvValueMaxBytes + 1,
+	}
+	await kv.put(key, JSON.stringify(manifest), { metadata: manifest })
+	await kv.put('published-bundle:small', '{"ok":true}')
+	const chunkLookup = vi.spyOn(kv, 'get')
+	let remaining = 16
+	const budget = () => ({
+		maxBytes: remaining,
+		onReadBytes: (bytes: number) => {
+			remaining -= bytes
+		},
+	})
+	await expect(readPublishedPayloadJson(kv, key, budget())).rejects.toThrow(
+		PublishedPayloadLimitError,
+	)
+	expect(chunkLookup).not.toHaveBeenCalled()
+	expect(remaining).toBe(16)
+	expect(
+		await readPublishedPayloadJson(kv, 'published-bundle:small', budget()),
+	).toEqual({ ok: true })
+	expect(remaining).toBe(5)
+})
+
+test('a failed payload stream charges only the bytes it delivered', async () => {
+	const { kv } = createMemoryKv()
+	const failure = new Error('KV read failed')
+	const readBytes = vi.fn()
+	let first = true
+	const stream = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			if (first) {
+				first = false
+				controller.enqueue(new TextEncoder().encode('{"é"'))
+			} else controller.error(failure)
+		},
+	})
+	const brokenKv = {
+		...kv,
+		async getWithMetadata() {
+			return { value: stream, metadata: null, cacheStatus: null }
+		},
+	} as unknown as KVNamespace
+	await expect(
+		readPublishedPayloadJson(brokenKv, 'published-bundle:broken', {
+			maxBytes: 16,
+			onReadBytes: readBytes,
+		}),
+	).rejects.toBe(failure)
+	expect(readBytes).toHaveBeenCalledTimes(1)
+	expect(readBytes).toHaveBeenCalledWith(5)
+	expect(stream.locked).toBe(false)
 })

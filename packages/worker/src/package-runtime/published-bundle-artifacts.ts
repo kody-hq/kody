@@ -52,6 +52,7 @@ import {
 	type PublishedPackageArtifactBuildTarget,
 } from './package-artifact-targets.ts'
 import type { ModuleImportNodesCache } from './import-specifiers.ts'
+import type { PublishedPayloadReadBudget } from './published-payload-kv.ts'
 import { publishedPackageArtifactTargetInputsChanged } from './published-bundle-artifact-inputs.ts'
 import {
 	matchesPublishedBundleArtifactIdentity,
@@ -117,6 +118,8 @@ async function hydratePublishedBundleArtifactRow(input: {
 	entryPoint: string
 	commit?: string | null
 	diagnostics?: Pick<Console, 'warn' | 'info'>
+	payloadBudget?: () => PublishedPayloadReadBudget
+	maxModules?: number
 }): Promise<LoadedPublishedBundleArtifact> {
 	// The identity row tracks the newest saved build. A runtime reader pinned
 	// to an older serving commit reads that commit's payload instead: payloads
@@ -138,6 +141,8 @@ async function hydratePublishedBundleArtifactRow(input: {
 	const artifact = await readPublishedBundleArtifact({
 		env: input.env,
 		kvKey: row.kvKey,
+		payloadBudget: input.payloadBudget,
+		maxModules: input.maxModules,
 		diagnostics: input.diagnostics,
 		verify: async (artifact) =>
 			matchesPublishedBundleArtifactIdentity({
@@ -167,6 +172,8 @@ export async function loadPublishedBundleArtifactByIdentity(input: {
 	 * even when the identity row already names a newer build.
 	 */
 	commit?: string | null
+	payloadBudget?: () => PublishedPayloadReadBudget
+	maxModules?: number
 }): Promise<LoadedPublishedBundleArtifact | null> {
 	const artifactName = normalizeArtifactName(input.artifactName)
 	const entryPoint = normalizeEntryPoint(input.entryPoint)
@@ -189,6 +196,8 @@ export async function loadPublishedBundleArtifactByIdentity(input: {
 		artifactName,
 		entryPoint,
 		commit: input.commit,
+		payloadBudget: input.payloadBudget,
+		maxModules: input.maxModules,
 	})
 }
 
