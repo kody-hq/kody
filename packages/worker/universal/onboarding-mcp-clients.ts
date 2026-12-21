@@ -448,7 +448,7 @@ export const chatGptWebMcpSteps = [
 
 /** Who can add a custom MCP server on ChatGPT.com, per OpenAI's help. */
 export const chatGptWebMcpAvailabilityNote =
-	'ChatGPT.com custom MCP servers need a Business, Enterprise, or Edu workspace, and an admin may need to allow Create plugins with MCPs. You cannot add one from the mobile app.'
+	'Custom MCP servers on ChatGPT.com require a Business, Enterprise, or Edu workspace. On Business, only admins and owners can create custom MCP connectors. On Enterprise and Edu, admins can grant selected members permission to create them. You cannot add one from the mobile app.'
 
 /** The desktop app, Codex CLI, and IDE extension read the same config. */
 export const codexSharedConfigNote =
