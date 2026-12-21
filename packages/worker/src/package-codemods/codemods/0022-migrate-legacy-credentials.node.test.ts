@@ -1,0 +1,105 @@
+import { expect, test } from 'vitest'
+import { getPackageCodemodById } from '../registry.ts'
+
+const codemod = getPackageCodemodById('0022-migrate-legacy-credentials')!
+const context = { packageName: '@scope/demo' }
+const packageManifest = {
+	name: context.packageName,
+	kody: { id: 'demo', description: 'Example' },
+}
+
+test.each([
+	[
+		'fetch("https://example.test/v1", { method: "POST", headers: { Authorization: "Bearer {{secret:MAIL}}", Accept: "application/json" } })',
+		'fetch("https://example.test/v1", { method: "POST", headers: { Accept: "application/json" } })',
+		'MAIL',
+	],
+	[
+		'fetch("https://example.test/v1?key=%7B%7Bsecret%3AMAIL%7D%7D&size=1")',
+		'fetch("https://example.test/v1?size=1")',
+		'MAIL',
+	],
+	[
+		'fetch("https://example.test/v1", { headers: { Authorization: "{{secret-basic:username=USER,password=PASS}}" } })',
+		'fetch("https://example.test/v1")',
+		'USER',
+	],
+	[
+		'fetch("https://example.test/v1", { headers: { Authorization: "Bearer {{integration-token:mail}}" } })',
+		'fetch("https://example.test/v1")',
+		'mail',
+	],
+])(
+	'migrates request %s and leaves inert text unchanged',
+	async (before, after, key) => {
+		const inert = 'const example = "Try {{secret:EXAMPLE}}"'
+		const files = {
+			'package.json': JSON.stringify(packageManifest),
+			'index.ts': `${inert}\nexport async function run() { return ${before} }`,
+		}
+		const result = await codemod.transform(files, context)
+		expect(result.needsManual).toEqual([])
+		expect(result.files['index.ts']).toContain(inert)
+		expect(result.files['index.ts']).toContain(
+			`(await migrationCredential("${key}")).${after}`,
+		)
+		expect(result.ownerDetail).toHaveProperty('review')
+		expect(await codemod.transform(result.files, context)).toMatchObject({
+			files: result.files,
+			changed: false,
+		})
+	},
+)
+
+test('switches an existing OAuth need and a directly consumed package mount', async () => {
+	const manifest = {
+		...packageManifest,
+		kody: {
+			...packageManifest.kody,
+			credentials: {
+				mail: { kind: 'oauth', description: 'Mail' },
+				PAT: { kind: 'secret', description: 'Key' },
+			},
+			secretMounts: { pat: { name: 'PAT', scope: 'package' } },
+		},
+	}
+	const files = {
+		'package.json': JSON.stringify(manifest),
+		'index.ts': `
+			import { createAuthenticatedFetch as open, packageSecrets } from 'kody:runtime'
+			export async function run() {
+				const request = await open('mail')
+				await request('/v1')
+				return fetch('https://example.test', { headers: { 'X-Key': packageSecrets.get('pat') } })
+			}
+		`,
+	}
+	const result = await codemod.transform(files, context)
+	expect(result.needsManual).toEqual([])
+	expect(result.files['package.json']).toBe(files['package.json'])
+	expect(result.files['index.ts']).toContain(
+		'const request = (await migrationCredential("mail")).fetch',
+	)
+	expect(result.files['index.ts']).toContain(
+		'(await migrationCredential("PAT")).fetch("https://example.test")',
+	)
+	expect((await codemod.transform(result.files, context)).changed).toBe(false)
+})
+
+test('reports a shadowed request and does not convert a partial name-mode package', async () => {
+	const files = {
+		'package.json': JSON.stringify(packageManifest),
+		'index.ts': [
+			'export async function run(fetch) {',
+			'  return fetch("https://example.test", { headers: { "X-Key": "{{secret:MAIL}}" } })',
+			'}',
+		].join('\n'),
+	}
+	expect(await codemod.transform(files, context)).toMatchObject({
+		changed: false,
+		files,
+		needsManual: [
+			{ path: 'index.ts', message: expect.stringContaining('Line 2:') },
+		],
+	})
+})
