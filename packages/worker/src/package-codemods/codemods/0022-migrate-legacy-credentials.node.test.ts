@@ -112,6 +112,7 @@ test('reports a shadowed request and does not convert a partial name-mode packag
 })
 
 test.each([
+	'export async function run() { return fetch("https://example.test/v1", { headers: { Authorization: "{{secret-basic:username=USER,password=PASS}}", "X-Tenant": "acme" } }) }',
 	'export async function run(arg = fetch("https://example.test", { headers: { "X-Key": "{{secret:MAIL}}" } })) {}',
 	'export class Request { request = fetch("https://example.test", { headers: { "X-Key": "{{secret:MAIL}}" } }) }',
 	'import { packageSecrets as secrets } from "kody:runtime"; export const key = secrets.get("pat")',

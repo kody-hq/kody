@@ -181,6 +181,10 @@ function literalRequest(
 				!verb ||
 				!/^(GET|HEAD|POST|PUT|PATCH|DELETE)$/i.test(verb) ||
 				!isCanonicalEndpoint(url.href) ||
+				headerFields.some(
+					(header) =>
+						header !== field && property(header)?.toLowerCase() !== 'accept',
+				) ||
 				init.some((entry) => property(entry) === 'body')
 			)
 				return null
