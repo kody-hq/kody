@@ -137,6 +137,34 @@ function redactText(
 	})
 }
 
+export function redactEchoedJsonFields(
+	fields: Record<string, unknown>,
+	values: Iterable<string>,
+) {
+	const forms = echoedForms(values)
+	if (forms.length === 0) return fields
+	const strongForms = forms.filter((form) => !form.standaloneOnly)
+	const redact = (value: unknown): unknown => {
+		if (typeof value === 'string') return redactText(value, forms)
+		if (typeof value === 'number') {
+			const text = String(value)
+			const redacted = redactText(text, strongForms)
+			return redacted === text ? value : redacted
+		}
+		if (Array.isArray(value)) return value.map(redact)
+		if (value && typeof value === 'object') {
+			return Object.fromEntries(
+				Object.entries(value).map(([key, field]) => [
+					redactText(key, forms),
+					redact(field),
+				]),
+			)
+		}
+		return value
+	}
+	return redact(fields) as Record<string, unknown>
+}
+
 /** Errors are never parsed, so every form is redacted wherever it appears. */
 function redactEverywhere(text: string, forms: ReadonlyArray<RedactionForm>) {
 	return redactText(

@@ -24,7 +24,10 @@ import {
 import { getDomain } from 'tldts'
 import { z } from 'zod'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import { withLanding } from '#worker/secrets/echo-redaction.ts'
+import {
+	redactEchoedJsonFields,
+	withLanding,
+} from '#worker/secrets/echo-redaction.ts'
 import { SecretPlacementError } from '#worker/secrets/secret-placement.ts'
 import { buildIntegrationTokenPlaceholder } from '#worker/secrets/placeholders.ts'
 import { credentialHostsAllow } from '#worker/credentials/credential-request.ts'
@@ -547,7 +550,7 @@ export async function sealTokenResponse(input: {
 		}
 		return response
 	}
-	const rebuilt = (body: BodyInit, source = response) => {
+	const rebuilt = (body: BodyInit | null, source = response) => {
 		const headers = new Headers(source.headers)
 		headers.delete('content-length')
 		headers.delete('content-encoding')
@@ -619,12 +622,10 @@ export async function sealTokenResponse(input: {
 				delete providerFields[field]
 			}
 		}
-		const redacted = await input.redactStructuredResponse(
-			rebuilt(JSON.stringify(providerFields)),
-		)
+		const redacted = await input.redactStructuredResponse(rebuilt(null))
 		return rebuilt(
 			JSON.stringify({
-				...((await redacted.json()) as Record<string, unknown>),
+				...redactEchoedJsonFields(providerFields, input.filledValues ?? []),
 				...handles,
 			}),
 			redacted,

@@ -515,9 +515,10 @@ test.each([
 	},
 )
 
-test.each([structuredToken, 'token'])(
+test.each([structuredToken, 'token', '123456789012'])(
 	'a direct token exchange preserves structured handles and redacts provider echoes (%s)',
 	async (value) => {
+		const numeric = value === '123456789012'
 		const handle = await structuredHandle(value)
 		const response = await executeGatewayFetch({
 			env,
@@ -540,14 +541,21 @@ test.each([structuredToken, 'token'])(
 					new URLSearchParams(await outbound.text()).get('assertion'),
 				).toBe(value)
 				return Response.json(
-					{ access_token: 'fixture-exchanged-token', echoed: value },
-					{ headers: { 'x-provider-echo': value } },
+					{
+						access_token: 'fixture-exchanged-token',
+						echoed: numeric ? Number(value) : value,
+					},
+					{
+						status: numeric ? 401 : 200,
+						headers: { 'x-provider-echo': value },
+					},
 				)
 			},
 		})
 		expect(response.headers.get(oauthGrantHeaderName)).toBe(
 			oauthGrantStructuredMode,
 		)
+		expect(response.status).toBe(numeric ? 401 : 200)
 		expect(await response.json()).toEqual({
 			echoed: '[REDACTED SECRET]',
 			access_token: {
