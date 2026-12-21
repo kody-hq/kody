@@ -10,8 +10,8 @@ export type PackageCodemodTransformResult = {
 	needsManual: Array<PackageCodemodFinding>
 	/**
 	 * Private per-package detail for the package owner (for example the exact
-	 * names a fix adds). Stored on the run item, admin-only, never returned in
-	 * step results or findings.
+	 * names a fix adds). Stored on the run item and returned only by the
+	 * operator dry-run capability, never in findings.
 	 */
 	ownerDetail?: Record<string, unknown>
 }

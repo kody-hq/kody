@@ -2,7 +2,12 @@ import {
 	scanPackageCredentials,
 	isVaultCredentialUsePlacement,
 } from '#worker/credentials/credential-inventory-scan.ts'
-import { isCanonicalEndpoint } from '#worker/credentials/body-placement.ts'
+import {
+	bodyPlacementSchema,
+	isCanonicalEndpoint,
+} from '#worker/credentials/body-placement.ts'
+import { formPlacementSchema } from '#worker/credentials/form-placement.ts'
+import { pathPlacementSchema } from '#worker/credentials/path-placement.ts'
 import {
 	type AstNode,
 	findPlaceholderMatches,
@@ -19,7 +24,7 @@ import {
 } from './0013-infer-credential-names.ts'
 
 type Edit = { start: number; end: number; text: string }
-type NeedKind = 'secret' | 'oauth'
+type NeedKind = 'secret' | 'oauth' | 'url'
 type Mapping = { key: string; kind: NeedKind }
 type RequestMigration = {
 	mappings: Array<Mapping>
@@ -46,6 +51,17 @@ function literal(node?: AstNode) {
 	return node?.type === 'StringLiteral' ? getNodeName(node) : null
 }
 
+function wholeKey(text: string | null) {
+	if (!text || text.includes('|ref=')) return null
+	const match = findPlaceholderMatches(text)[0]
+	return match?.kind === 'secret' &&
+		!match.scope &&
+		match.start === 0 &&
+		match.end === text.length
+		? match.names[0]!
+		: null
+}
+
 function member(
 	node: AstNode | undefined,
 	object: string | undefined,
@@ -61,18 +77,155 @@ function member(
 	)
 }
 
+function bearerHandleMigration(input: {
+	ast: AstNode
+	source: string
+	calls: ReadonlyMap<AstNode, ReadonlyArray<AstNode>>
+	identifiers: ReadonlyMap<string, number>
+	kody: string | undefined
+	oauth: string | undefined
+}) {
+	const proposals: Array<{
+		edits: Array<Edit>
+		approval: Record<string, unknown>
+		offset: number
+	}> = []
+	const { ast, source, calls, identifiers, kody, oauth } = input
+	const edit = (node: AstNode, text: string): Edit => ({
+		start: node.start as number,
+		end: node.end as number,
+		text,
+	})
+	walkAst(ast, (node, ancestors) => {
+		if (
+			node.type !== 'VariableDeclarator' ||
+			node.id?.type !== 'ObjectPattern' ||
+			node.init?.type !== 'AwaitExpression'
+		)
+			return
+		const block = ancestors.at(-2)
+		if (block?.type !== 'BlockStatement' || ancestors.at(-1)?.kind !== 'const')
+			return
+		const [field, ...rest] = node.id.properties ?? []
+		const producer = node.init.argument
+		if (
+			!field ||
+			rest.length ||
+			producer?.type !== 'CallExpression' ||
+			producer.arguments?.length !== 1
+		)
+			return
+		const jwt = member(producer.callee, kody, 'secretJwtSign')
+		const structured =
+			oauth !== undefined &&
+			producer.callee?.type === 'Identifier' &&
+			getNodeName(producer.callee) === oauth
+		const fieldName = jwt ? 'jwt' : structured ? 'access_token' : null
+		const local = field.value as AstNode | undefined
+		const localName = local?.type === 'Identifier' ? getNodeName(local) : null
+		if (
+			!fieldName ||
+			property(field) !== fieldName ||
+			!localName ||
+			identifiers.get(localName) !== (localName === fieldName ? 3 : 2)
+		)
+			return
+		const options = properties(producer.arguments[0])
+		if (
+			!options ||
+			options.some((option) => property(option) === 'tokenFormat')
+		)
+			return
+		for (const [request, requestAncestors] of calls) {
+			if (!requestAncestors.includes(block)) continue
+			if (
+				request.callee?.type !== 'Identifier' ||
+				getNodeName(request.callee) !== 'fetch' ||
+				request.arguments?.length !== 2
+			)
+				continue
+			const endpoint = literal(request.arguments[0])
+			const init = properties(request.arguments[1])
+			const headers = properties(
+				init?.find((entry) => property(entry) === 'headers')?.value as
+					| AstNode
+					| undefined,
+			)
+			if (
+				!endpoint ||
+				!isCanonicalEndpoint(endpoint) ||
+				!headers ||
+				new Set(headers.map((entry) => property(entry)?.toLowerCase())).size !==
+					headers.length ||
+				headers.some((entry) =>
+					property(entry)?.toLowerCase().startsWith('x-kody-'),
+				)
+			)
+				continue
+			const auth = headers.find(
+				(entry) => property(entry)?.toLowerCase() === 'authorization',
+			)
+			const value = auth?.value as AstNode | undefined
+			if (
+				!auth ||
+				value?.type !== 'TemplateLiteral' ||
+				value.expressions?.length !== 1 ||
+				value.expressions[0]?.type !== 'Identifier' ||
+				getNodeName(value.expressions[0]) !== localName ||
+				source.slice(value.start as number, value.end as number) !==
+					'`Bearer ${' + localName + '}`' ||
+				(value.start as number) < (producer.end as number) ||
+				findPlaceholderMatches(
+					source.slice(request.start as number, request.end as number),
+					true,
+				).length !== 0
+			)
+				continue
+			const edits = [
+				edit(
+					auth,
+					`'x-kody-credential-client': JSON.stringify({ handle: ${localName}, placement: { kind: 'bearer' } })`,
+				),
+			]
+			if (jwt) edits.push(edit(field, `jwt_handle: ${localName}`))
+			else {
+				const arg = producer.arguments[0]!
+				edits.push(
+					edit(
+						arg,
+						`{ ${options.map((entry) => source.slice(entry.start as number, entry.end as number)).join(', ')}${options.length ? ', ' : ''}tokenFormat: 'structured' }`,
+					),
+				)
+			}
+			proposals.push({
+				edits,
+				offset: request.start as number,
+				approval: {
+					kind: jwt ? 'jwt-handle' : 'structured-token-response',
+					endpoint,
+					placement: { kind: 'bearer' },
+					reviewDestination: true,
+				},
+			})
+		}
+	})
+	return proposals
+}
+
 function literalRequest(
 	node: AstNode,
 	source: string,
 	mounts: Record<string, unknown>,
 	packageSecrets: string | undefined,
+	unshadowed: (name: string) => boolean,
 ): RequestMigration | null {
 	const [urlNode, initNode] = node.arguments ?? []
 	const urlText = literal(urlNode)
 	if (!urlText || (node.arguments?.length ?? 0) > 2) return null
+	const wholeUrl = wholeKey(urlText)
 	let url: URL
 	try {
-		url = new URL(urlText)
+		url = new URL(wholeUrl ? 'https://migration.invalid' : urlText)
 	} catch {
 		return null
 	}
@@ -94,8 +247,14 @@ function literalRequest(
 		)
 	})
 	if (allMatches.length + mountedReads.length !== 1) return null
-	const asArguments = (nextUrl: string, removeHeader?: AstNode) => {
+	const asArguments = (
+		nextUrl: string,
+		removeHeader?: AstNode,
+		nextBody?: string,
+	) => {
 		const rest = init.flatMap((field) => {
+			if (property(field) === 'body' && nextBody !== undefined)
+				return [`body: ${nextBody}`]
 			if (field !== headers || !removeHeader) return [slice(field)]
 			const retained = headerFields.filter((entry) => entry !== removeHeader)
 			return retained.length
@@ -119,6 +278,172 @@ function literalRequest(
 	)
 		return null
 	const host = url.hostname
+	if (wholeUrl)
+		return {
+			mappings: [{ key: wholeUrl, kind: 'url' }],
+			arguments: asArguments('/'),
+			approval: { kind: 'url', requireReviewedDestination: true },
+		}
+	const methodField = init.find((field) => property(field) === 'method')
+	const method = methodField
+		? literal(methodField.value as AstNode)?.toUpperCase()
+		: 'GET'
+	if (!url.search) {
+		const segments = urlText
+			.slice(urlText.indexOf('/', url.origin.length) + 1)
+			.split('/')
+		const keys = segments.map(wholeKey)
+		const key = keys.find((name) => name !== null)
+		if (key && urlText.startsWith(url.origin + '/')) {
+			const { success } = pathPlacementSchema.safeParse({
+				kind: 'path',
+				packageId: 'review',
+				origin: url.origin,
+				method,
+				segments: segments.map((segment, index) =>
+					keys[index] ? { credential: true } : segment,
+				),
+			})
+			if (success)
+				return {
+					mappings: [{ key, kind: 'secret' }],
+					arguments: asArguments(
+						url.origin +
+							'/' +
+							segments.filter((_, index) => !keys[index]).join('/'),
+					),
+					approval: {
+						kind: 'path',
+						origin: url.origin,
+						method,
+						segments: segments.map((segment, index) =>
+							keys[index] ? { credential: true } : segment,
+						),
+					},
+				}
+		}
+	}
+	const bodyNode = init.find((field) => property(field) === 'body')?.value as
+		| AstNode
+		| undefined
+	const contentTypeField = headerFields.find(
+		(field) => property(field)?.toLowerCase() === 'content-type',
+	)
+	const contentType = literal(contentTypeField?.value as AstNode | undefined)
+	if (
+		bodyNode &&
+		isCanonicalEndpoint(urlText) &&
+		!headerFields.some(
+			(field) => property(field)?.toLowerCase() === 'content-encoding',
+		)
+	) {
+		const bodyCall =
+			bodyNode.type === 'CallExpression' &&
+			member(bodyNode.callee, 'JSON', 'stringify') &&
+			unshadowed('JSON') &&
+			contentType === 'application/json'
+				? 'json'
+				: bodyNode.type === 'NewExpression' &&
+					  bodyNode.callee?.type === 'Identifier' &&
+					  getNodeName(bodyNode.callee) === 'URLSearchParams' &&
+					  unshadowed('URLSearchParams') &&
+					  (!contentTypeField ||
+							contentType === 'application/x-www-form-urlencoded')
+					? 'form'
+					: null
+		const fields =
+			bodyCall && bodyNode.arguments?.length === 1
+				? properties(bodyNode.arguments[0])
+				: null
+		if (
+			bodyCall === 'json' &&
+			fields?.some((field) => property(field) === 'toJSON')
+		)
+			return null
+		for (const field of fields ?? []) {
+			const key = wholeKey(literal(field.value as AstNode))
+			if (!key) continue
+			const name = property(field)!
+			const placement = {
+				kind: 'body',
+				endpoint: urlText,
+				method,
+				mediaType:
+					bodyCall === 'json'
+						? 'application/json'
+						: 'application/x-www-form-urlencoded',
+				fields: bodyCall === 'json' ? [[name]] : [name],
+			}
+			const schema =
+				bodyCall === 'json' ? bodyPlacementSchema : formPlacementSchema
+			if (!schema.safeParse({ ...placement, packageId: 'review' }).success)
+				return null
+			const object = `{ ${fields!
+				.filter((entry) => entry !== field)
+				.map(slice)
+				.join(', ')} }`
+			return {
+				mappings: [{ key, kind: 'secret' }],
+				arguments: asArguments(
+					urlText,
+					undefined,
+					`${bodyCall === 'json' ? 'JSON.stringify' : 'new URLSearchParams'}(${object})`,
+				),
+				approval: placement,
+			}
+		}
+		const multipart = literal(bodyNode)
+		const boundary =
+			/^multipart\/form-data;\s*boundary=([a-zA-Z0-9'+_.-]{1,70})$/i.exec(
+				contentType ?? '',
+			)?.[1]
+		if (multipart && boundary) {
+			const marker = `--${boundary}`
+			const parts = multipart.split(marker)
+			if (parts[0] === '' && parts.at(-1) === '--\r\n') {
+				const fields = parts
+					.slice(1, -1)
+					.map((part) =>
+						/^\r\nContent-Disposition: form-data; name="([^"\r\n]+)"\r\n\r\n([^\r\n]*)\r\n$/i.exec(
+							part,
+						),
+					)
+				if (
+					fields.every((field) => field !== null) &&
+					new Set(fields.map((field) => field[1])).size === fields.length
+				) {
+					const index = fields.findIndex((field) => wholeKey(field[2]!))
+					if (index !== -1) {
+						const [, name, value] = fields[index]!
+						const placement = {
+							kind: 'body',
+							endpoint: urlText,
+							method,
+							mediaType: 'multipart/form-data',
+							fields: [name],
+						}
+						if (
+							formPlacementSchema.safeParse({
+								...placement,
+								packageId: 'review',
+							}).success
+						) {
+							parts.splice(index + 1, 1)
+							return {
+								mappings: [{ key: wholeKey(value!)!, kind: 'secret' }],
+								arguments: asArguments(
+									urlText,
+									undefined,
+									JSON.stringify(parts.join(marker)),
+								),
+								approval: placement,
+							}
+						}
+					}
+				}
+			}
+		}
+	}
 	for (const field of headerFields) {
 		const name = property(field)!
 		const value = field.value as AstNode
@@ -321,8 +646,23 @@ async function transform(
 		const authenticated = imports.get('createAuthenticatedFetch')
 		const mounted = imports.get('packageSecrets')
 		const helperCalls = new Map<AstNode, ReadonlyArray<AstNode>>()
+		const bodyBuiltins = new Map<string, number>()
 		walkAst(ast, (node, ancestors) => {
 			if (node.type === 'CallExpression') helperCalls.set(node, [...ancestors])
+			if (
+				node.type === 'CallExpression' &&
+				member(node.callee, 'JSON', 'stringify')
+			)
+				bodyBuiltins.set('JSON', (bodyBuiltins.get('JSON') ?? 0) + 1)
+			if (
+				node.type === 'NewExpression' &&
+				node.callee?.type === 'Identifier' &&
+				getNodeName(node.callee) === 'URLSearchParams'
+			)
+				bodyBuiltins.set(
+					'URLSearchParams',
+					(bodyBuiltins.get('URLSearchParams') ?? 0) + 1,
+				)
 		})
 		// Require the runtime binding to account for every use of its local name.
 		const directUses = (local: string | undefined, name: string) =>
@@ -344,6 +684,25 @@ async function transform(
 		const plainFetch =
 			![...imports.values()].includes('fetch') &&
 			identifiers.get('fetch') === fetchCalls.length
+		const kody = imports.get('kody')
+		const oauth = imports.get('oauthClientCredentials')
+		if (plainFetch && !manifest.kody.app && !identifiers.has('JSON')) {
+			for (const proposal of bearerHandleMigration({
+				ast,
+				source,
+				calls: helperCalls,
+				identifiers,
+				kody: unshadowedHelper(kody, 'secretJwtSign') ? kody : undefined,
+				oauth: unshadowedHelper(oauth, 'call') ? oauth : undefined,
+			})) {
+				edits.push(...proposal.edits)
+				reviews.push({
+					path: prefix + path,
+					line: lineAt(source, proposal.offset),
+					approval: proposal.approval,
+				})
+			}
+		}
 		const inferred =
 			summaries
 				.get(path)
@@ -396,9 +755,14 @@ async function transform(
 					source,
 					manifest.kody.secretMounts ?? {},
 					unshadowedHelper(mounted, 'get') ? mounted : undefined,
+					(name) => identifiers.get(name) === bodyBuiltins.get(name),
 				)
 			}
 			if (!request) continue
+			if (edits.some((edit) => edit.start < end && start < edit.end)) {
+				unresolved(path, start)
+				continue
+			}
 			if (!permitAwait || manifest.kody.app) {
 				unresolved(path, start)
 				continue
@@ -459,11 +823,12 @@ async function transform(
 		}
 		if (!edits.length) continue
 		const insertion = source.startsWith('#!') ? source.indexOf('\n') + 1 : 0
-		edits.push({
-			start: insertion,
-			end: insertion,
-			text: `import { credential as ${binding} } from 'kody:runtime'\n`,
-		})
+		if (edits.some((edit) => edit.text.startsWith(`(await ${binding}(`)))
+			edits.push({
+				start: insertion,
+				end: insertion,
+				text: `import { credential as ${binding} } from 'kody:runtime'\n`,
+			})
 		let next = source
 		for (const edit of edits.sort((left, right) => right.start - left.start)) {
 			next = next.slice(0, edit.start) + edit.text + next.slice(edit.end)

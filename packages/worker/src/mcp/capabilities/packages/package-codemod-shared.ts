@@ -92,6 +92,20 @@ export const packageCodemodStepResultSchema = z.object({
 		),
 })
 
+export const packageCodemodDryRunResultSchema =
+	packageCodemodStepResultSchema.extend({
+		items: z.array(
+			packageCodemodRunItemSchema.extend({
+				ownerDetail: z
+					.record(z.string(), z.unknown())
+					.optional()
+					.describe(
+						'Operator-private migration review details, including proposed mappings and approvals.',
+					),
+			}),
+		),
+	})
+
 const packageCodemodStepInputSchema = z.object({
 	codemodId: z.string().min(1).describe('Registered package codemod id.'),
 	packageIds: z
@@ -242,6 +256,7 @@ export async function runFleetPackageCodemodStep(
 		codemodId: input.codemodId,
 		mode: input.mode,
 		scope: { kind: 'fleet' },
+		...(input.mode === 'dry-run' ? { includeOperatorOwnerDetail: true } : {}),
 		filters,
 		runId: input.runId,
 		cursor: input.cursor,
