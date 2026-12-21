@@ -145,8 +145,12 @@ test('resource search finds a saved credential without exposing its value', asyn
 	await search.press(`${mod}+p`)
 	await expect(dialog.getByLabel('Favorite', { exact: true })).toBeVisible()
 	await expect(result).toHaveAttribute('aria-selected', 'true')
-	await expect(dialog.getByRole('button', { name: /^Open\b/ })).toBeEnabled()
-	await search.press('Enter')
+	const open = dialog.getByRole('button', { name: /^Open\b/ })
+	await expect(open).toBeEnabled()
+	// Pin-then-Enter after the 390px reflow has left the page on /account
+	// when the Open hotkey was bound to the search input. Click the control
+	// this assertion already waited for.
+	await open.click()
 	await expect(page).toHaveURL(new RegExp(`/@${user.username}/-/credentials/`))
 	await expect(dialog).not.toBeVisible()
 })

@@ -88,6 +88,10 @@ export function CommandDialog({
 	const [confirmation, setConfirmation] = useState<Command | null>(null)
 	const [busy, setBusy] = useState(false)
 	const busyRef = useRef(false)
+	const pendingRef = useRef<{
+		confirmation: Command | null
+		active: Command | undefined
+	}>({ confirmation: null, active: undefined })
 	const [error, setError] = useState<string | null>(null)
 	const historyKey = `kody:commands:v1:${session?.username ?? 'public'}`
 	const [history, setHistory] = useState(() => readCommandHistory(historyKey))
@@ -305,6 +309,10 @@ export function CommandDialog({
 		: rows[Math.min(index, Math.max(0, rows.length - 1))]
 	const activeId = active?.id
 	if (selectionId === null && activeId) setSelectionId(activeId)
+	// Enter/Open must read the selection at keypress time. Binding the Open
+	// hotkey to the search input leaves it on a detached node after a mobile
+	// reflow, and a closed-over `active` can be empty while the row is visible.
+	pendingRef.current = { confirmation, active }
 	function selectIndex(next: number) {
 		setIndex(next)
 		setSelectionId(rows[next]?.id ?? null)
@@ -377,6 +385,13 @@ export function CommandDialog({
 			setBusy(false)
 		}
 	}
+	function submitPending(confirmed?: boolean) {
+		const pending = pendingRef.current
+		return execute(
+			pending.confirmation ?? pending.active,
+			confirmed ?? Boolean(pending.confirmation),
+		)
+	}
 	function back() {
 		if (busyRef.current) return
 		if (confirmation) {
@@ -424,16 +439,16 @@ export function CommandDialog({
 			},
 			{
 				hotkey: appHotkeys['menu.open'],
-				callback: () => void execute(active),
+				callback: () => void submitPending(false),
 				options: {
-					target: input,
 					enabled: !confirmation && !busy,
+					// Let the form submit Open if this listener misses after a reflow.
+					preventDefault: false,
 				},
 			},
 			{
 				hotkey: appHotkeys['menu.confirm'],
-				callback: () =>
-					void execute(confirmation ?? active, Boolean(confirmation)),
+				callback: () => void submitPending(),
 				options: { enabled: !busy },
 			},
 			{
@@ -522,7 +537,7 @@ export function CommandDialog({
 			<form
 				onSubmit={(event) => {
 					event.preventDefault()
-					void execute(confirmation ?? active, Boolean(confirmation))
+					void submitPending()
 				}}
 				css={{ display: 'contents' }}
 			>
@@ -828,6 +843,7 @@ export function CommandDialog({
 								variant="secondary"
 								size="xs"
 								disabled={!active || busy}
+								onClick={() => void submitPending(false)}
 							>
 								{busy ? 'Working…' : 'Open'} {shortcutLabel('menu.open')}
 							</Button>
