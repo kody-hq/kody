@@ -5,11 +5,9 @@ import {
 import { isCanonicalEndpoint } from '#worker/credentials/body-placement.ts'
 import {
 	type AstNode,
-	constantsWithoutShadows,
 	findPlaceholderMatches,
 	forEachScannableModule,
 	getNodeName,
-	resolveStringExpression,
 	walkAst,
 } from '#worker/credentials/module-placeholder-scan.ts'
 import { packageCredentialSlotNamePattern } from '#worker/package-registry/types.ts'
@@ -264,11 +262,9 @@ async function transform(
 	const reviews: Array<Record<string, unknown>> = []
 	const summaries = new Map<string, ReturnType<typeof summarizeModuleNames>>()
 	const modules = new Map<string, AstNode>()
-	const moduleConstants = new Map<string, ReadonlyMap<string, string>>()
 	await forEachScannableModule(owned, (path, ast, constants) => {
 		if (!ast) return
 		modules.set(path, ast)
-		moduleConstants.set(path, constants)
 		summaries.set(path, summarizeModuleNames(ast, constants))
 	})
 	const findings = new Map<string, Set<number | null>>()
@@ -356,7 +352,6 @@ async function transform(
 				edits.some((edit) => edit.start <= start && edit.end >= end)
 			)
 				continue
-			const parent = ancestors.at(-1)
 			const line = lineAt(source, start)
 			const functionIndex = ancestors.findLastIndex((entry) =>
 				/Function|Method/.test(entry.type),
@@ -374,44 +369,18 @@ async function transform(
 					(enclosing['async'] === true &&
 						enclosing.body === (ancestors[functionIndex + 1] ?? call)))
 			let request: RequestMigration | null = null
-			let old = call
-			let asFunction = false
 			if (
 				authenticated &&
 				call.callee?.type === 'Identifier' &&
 				getNodeName(call.callee) === authenticated
 			) {
-				const arg = call.arguments?.[0]
-				const exact =
-					literal(arg) ??
-					(arg?.type === 'Identifier'
-						? resolveStringExpression(
-								arg,
-								constantsWithoutShadows(moduleConstants.get(path)!, ancestors),
-							)
-						: null)
-				if (
-					exact &&
-					parent?.type === 'AwaitExpression' &&
-					call.arguments?.length === 1 &&
-					enclosing &&
-					unshadowedHelper(authenticated, 'call')
-				) {
-					old = parent
-					asFunction = true
-					request = {
-						mappings: [{ key: exact, kind: 'oauth' }],
-						arguments: '',
-						approval: { kind: 'existing OAuth placement' },
-					}
-				} else {
-					unresolved(path, line)
-					const known = [
-						...new Set(inferredKeys.flatMap((site) => [...site.exact])),
-					]
-					if (known.length)
-						reviews.push({ path: prefix + path, line, possibleNeeds: known })
-				}
+				unresolved(path, line)
+				const exact = literal(call.arguments?.[0])
+				const known = exact
+					? [exact]
+					: [...new Set(inferredKeys.flatMap((site) => [...site.exact]))]
+				if (known.length)
+					reviews.push({ path: prefix + path, line, possibleNeeds: known })
 			} else if (plainFetch && fetchCalls.includes(call)) {
 				request = literalRequest(
 					call,
@@ -421,12 +390,7 @@ async function transform(
 				)
 			}
 			if (!request) continue
-			if (
-				!permitAwait ||
-				manifest.kody.app ||
-				typeof old.start !== 'number' ||
-				typeof old.end !== 'number'
-			) {
+			if (!permitAwait || manifest.kody.app) {
 				unresolved(path, line)
 				continue
 			}
@@ -449,9 +413,9 @@ async function transform(
 			}
 			const client = `(await ${binding}(${JSON.stringify(request.mappings[0]!.key)})).fetch`
 			edits.push({
-				start: old.start,
-				end: old.end,
-				text: asFunction ? client : `${client}(${request.arguments})`,
+				start,
+				end,
+				text: `${client}(${request.arguments})`,
 			})
 			reviews.push({
 				path: prefix + path,

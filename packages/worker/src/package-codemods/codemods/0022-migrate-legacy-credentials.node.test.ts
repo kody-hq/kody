@@ -51,7 +51,7 @@ test.each([
 	},
 )
 
-test('switches an existing OAuth need and a directly consumed package mount', async () => {
+test('reports an OAuth helper and switches a directly consumed package mount', async () => {
 	const manifest = {
 		...packageManifest,
 		kody: {
@@ -75,10 +75,13 @@ test('switches an existing OAuth need and a directly consumed package mount', as
 		`,
 	}
 	const result = await codemod.transform(files, context)
-	expect(result.needsManual).toEqual([])
+	expect(result.needsManual).toContainEqual({
+		path: 'index.ts',
+		message: expect.stringContaining('Line 5:'),
+	})
 	expect(result.files['package.json']).toBe(files['package.json'])
 	expect(result.files['index.ts']).toContain(
-		'const request = (await migrationCredential("mail")).fetch',
+		"const request = await open('mail')",
 	)
 	expect(result.files['index.ts']).toContain(
 		'(await migrationCredential("PAT")).fetch("https://example.test")',
