@@ -510,12 +510,13 @@ if (
 const { access_token } = await grantResponse.json()
 ```
 
-For an Authorization header, use `placement: { kind: 'bearer' }`. Kody replaces
-that header or the named form field, does not scan the request for placeholders,
-and does not follow redirects. Use an uncompressed URL-encoded form of up to 64
-KiB. The handle is for the Kody gateway only. Use HTTPS and a destination
-allowed by the JWT's seal. Existing callers can continue to use the legacy `jwt`
-field.
+For an Authorization header, use `placement: { kind: 'bearer' }`. The
+[sealed-token gateway](../../packages/worker/src/mcp/fetch-gateway-sealed-token.node.test.ts)
+replaces that header or the named form field, does not scan the request for
+placeholders, and does not follow redirects. Use an uncompressed URL-encoded
+form of up to 64 KiB. The handle is for the Kody gateway only. Use HTTPS and a
+destination allowed by the JWT's seal. Existing callers can continue to use the
+legacy `jwt` field.
 
 For a credential-bearing token exchange, set `x-kody-oauth-grant: structured`
 and check that the response echoes that header before consuming it. The gateway
