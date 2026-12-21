@@ -66,7 +66,10 @@ test('only an opted-in operator dry-run returns credential migration review deta
 			review: [
 				{
 					mappings: [{ key: 'DEMO', kind: 'secret' }],
-					approval: { host: 'example.test' },
+					approval: {
+						host: 'example.test',
+						inject: { kind: 'header', name: 'X-Key', format: '{value}' },
+					},
 				},
 			],
 		},
