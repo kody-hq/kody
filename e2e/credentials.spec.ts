@@ -1,4 +1,5 @@
 import { buildCredentialApprovalHref } from '../packages/worker/universal/credential-contracts.ts'
+import { credentialHostsMax } from '../packages/worker/universal/credential-host-input.ts'
 import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
 import { saveKeyThroughUi } from './account-fixtures.ts'
 import { createPreviewPackage } from '../tools/control-kody/package-create.ts'
@@ -42,6 +43,28 @@ test('both credential setup links let you review and edit a Key allowlist', asyn
 	await expect(
 		pane.getByText('kent-c-dodds-tech-llc.sentry.io', { exact: true }),
 	).toBeVisible()
+
+	const prefilledHosts = Array.from(
+		{ length: credentialHostsMax - 1 },
+		(_, index) => `host-${index}.example.com`,
+	).join(',')
+	await page.goto(
+		`/connect/credential?kind=secret&kindMode=required&name=sentryApiToken&org=${user.username}&allowedHosts=${prefilledHosts}`,
+	)
+	await waitForClientHydration(page)
+	await expect(hosts).toBeHidden()
+	await page.getByTestId('connect-credential-replace').check()
+	await expect(hosts).toBeVisible()
+	await expect(hosts).toHaveAttribute('aria-invalid', 'true')
+	await expect(
+		page.getByText(
+			`A credential can allow at most ${credentialHostsMax} hosts.`,
+		),
+	).toBeVisible()
+	await expect(save).toBeDisabled()
+	await hosts.fill('api.example.com')
+	await expect(hosts).toBeVisible()
+	await expect(save).toBeEnabled()
 
 	await page.goto(
 		`/connect/secret-set?kindMode=required&org=${user.username}&name=sentryApiToken&allowedHosts=api.example.com&allowed-host=broken.example.com%2Fpath`,

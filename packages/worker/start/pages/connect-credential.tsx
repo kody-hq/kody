@@ -147,6 +147,7 @@ export function ConnectCredentialRoute({
 		createKeyFormState(query),
 	)
 	const [showValue, setShowValue] = useState(false)
+	const [advancedOpen, setAdvancedOpen] = useState(false)
 	const [editedKeyHosts, setEditedKeyHosts] = useState<string | null>(null)
 	const [saving, setSaving] = useState(false)
 	const [savedWarning, setSavedWarning] = useState<string | null>(null)
@@ -538,8 +539,18 @@ export function ConnectCredentialRoute({
 						<>
 							{valueFields}
 							{existingCredentialNotice}
-							<details css={accountDisclosureCss}>
-								<summary>Advanced configuration</summary>
+							<details
+								css={accountDisclosureCss}
+								open={advancedOpen || hostError !== null}
+								onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+							>
+								<summary
+									onClick={(event) => {
+										if (hostError) event.preventDefault()
+									}}
+								>
+									Advanced configuration
+								</summary>
 								<Stack>
 									{renderKindChooser({ query, href })}
 									{nameField}
