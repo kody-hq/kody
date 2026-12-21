@@ -6,6 +6,7 @@ import { OrgTransferStagingError } from '#worker/org-transfer/staging-error.ts'
 import { orgTransferStagingStartedAt } from '#worker/org-transfer/staging-journal.ts'
 import { preparePublishedBundleArtifactPersist } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import {
+	prepareTransferCredentialNeedsCutoverStatement,
 	writePublishedBundleArtifact,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -43,7 +44,11 @@ async function verifyCutoverSource(input: {
 	const { env, from, to, stage } = input
 	if (stage.expiresAt <= Date.now())
 		throw new OrgTransferStagingError('staged_release_expired')
-	await requireStagedTransferCredentialNeeds({ env, ...stage })
+	const needs = await requireStagedTransferCredentialNeeds({
+		env,
+		...stage,
+		raw: true,
+	})
 	const [source, files] = await Promise.all([
 		readEntitySourceById(env.APP_DB, stage.sourceId),
 		getStagedJson<Record<string, string>>({
@@ -84,6 +89,7 @@ async function verifyCutoverSource(input: {
 	return {
 		published: { ...source, user_id: to, published_commit: stage.commit },
 		files,
+		needs,
 	}
 }
 
@@ -299,15 +305,17 @@ export async function prepareTransferReleaseCutover(input: {
 				)
 				.bind(stage.sourceId, to),
 		)
+		let cutoverNeeds: unknown
 		if (input.stagedArtifacts) {
-			await Promise.all([
-				requireStagedTransferCredentialNeeds({ env, ...stage }),
+			const [needs] = await Promise.all([
+				requireStagedTransferCredentialNeeds({ env, ...stage, raw: true }),
 				verifyStagedPackageTransferCommit({
 					env,
 					...stage,
 					contentHash: stage.refHash,
 				}),
 			])
+			cutoverNeeds = needs
 			statements.push(
 				...publishOrgTransferArtifactsStatements({
 					db,
@@ -319,12 +327,13 @@ export async function prepareTransferReleaseCutover(input: {
 				}),
 			)
 		} else {
-			const { published, files } = await verifyCutoverSource({
+			const { published, files, needs } = await verifyCutoverSource({
 				env,
 				from,
 				to,
 				stage,
 			})
+			cutoverNeeds = needs
 			await writePublishedSourceSnapshot({ env, source: published, files })
 			logOrgTransferPhase('cutover source snapshot complete', {
 				packageIndex,
@@ -381,6 +390,16 @@ export async function prepareTransferReleaseCutover(input: {
 				dependencyMetadataBytes,
 			})
 		}
+		const credentialNeedsStatement =
+			prepareTransferCredentialNeedsCutoverStatement({
+				db,
+				orgId: to,
+				packageId: pkg.id,
+				sourceId: stage.sourceId,
+				publishedCommit: stage.commit,
+				needs: cutoverNeeds,
+			})
+		if (credentialNeedsStatement) statements.push(credentialNeedsStatement)
 		for (const previous of pkg.approvals.carried) {
 			const approval = cutover.approval
 			if (!approval)

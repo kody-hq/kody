@@ -39,7 +39,7 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 		'Serving history is scoped to the package owner. The package ownership update clears it, so the destination starts with a fresh history.',
 	),
 	package_app_credential_needs: keep(
-		'The package or source ownership update invalidates the old closure. The destination uses the legacy artifact until its own writer records a revision.',
+		'The package or source ownership update invalidates the old closure. Staged release cutovers publish the new owner closure atomically in the cutover batch; unstaged transfers use the legacy artifact until a writer records a revision.',
 	),
 	package_app_credential_needs_write_leases: keep(
 		'An active lease belongs to its writer and expires automatically. A transfer must not move or release it.',

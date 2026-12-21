@@ -1,3 +1,4 @@
+import type { CredentialNeed } from '#worker/credentials/credential-needs.ts'
 import { readStoredPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 
 export class StagedTransferCredentialNeedsUnavailable extends Error {
@@ -13,16 +14,27 @@ export async function requireStagedTransferCredentialNeeds(input: {
 	env: Env
 	sourceId: string
 	commit: string
+}): Promise<Array<CredentialNeed>>
+export async function requireStagedTransferCredentialNeeds(input: {
+	env: Env
+	sourceId: string
+	commit: string
+	raw: true
+}): Promise<unknown>
+export async function requireStagedTransferCredentialNeeds(input: {
+	env: Env
+	sourceId: string
+	commit: string
+	raw?: true
 }) {
 	try {
-		return (
-			await readStoredPublishedCredentialNeeds({
-				...input,
-				publishedCommit: input.commit,
+		const result = await readStoredPublishedCredentialNeeds({
+			...input,
+			publishedCommit: input.commit,
 
-				loadManifest: async () => null,
-			})
-		).needs
+			loadManifest: async () => null,
+		})
+		return input.raw ? result.raw : result.needs
 	} catch (error) {
 		throw new StagedTransferCredentialNeedsUnavailable(
 			input.sourceId,
