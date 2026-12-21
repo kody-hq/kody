@@ -71,6 +71,7 @@ import {
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { externalWriteFor } from '#worker/run-records/external-writes.ts'
 import { recordRunExternalWrite } from '#worker/run-records/service.ts'
+import { placeSealedToken } from './sealed-token-gateway.ts'
 export {
 	expandSecretPlaceholders,
 	GatewayCredentialUnavailableError,
@@ -390,12 +391,27 @@ async function fetchThroughGateway(
 		const credentialClientToken = input.request.headers.get(
 			credentialClientHeaderName,
 		)
+		const startDeadline = (callerSignal: AbortSignal) =>
+			createOutboundFetchDeadline({
+				totalMs: input.timeoutMs ?? outboundFetchTimeoutMs,
+				idleMs: input.idleTimeoutMs ?? outboundFetchIdleTimeoutMs,
+				callerSignal,
+			})
+		const sealedToken = credentialClientToken?.startsWith('{')
+			? await placeSealedToken({
+					env: input.env,
+					props: input.props,
+					request: input.request,
+					options: credentialClientToken,
+					signal: (deadline = startDeadline(input.request.signal)).signal,
+				})
+			: null
 		const packageStamp =
-			credentialClientToken === null
+			credentialClientToken === null || sealedToken
 				? null
 				: resolveGatewayPackageStamp(input.props)
 		let credentialClient =
-			credentialClientToken === null
+			credentialClientToken === null || sealedToken
 				? null
 				: await resolveCredentialClientPlacement({
 						env: input.env,
@@ -417,23 +433,24 @@ async function fetchThroughGateway(
 			credentialClient?.placement.kind === 'path' ||
 			credentialClient?.placement.kind === 'composition' ||
 			credentialClient?.placement.kind === 'single-request-login'
-		const expanded = isApprovedRequestPlacement
-			? {
-					request: codeRequest,
-					substitutedValues: [],
-					bodyFillDone: Promise.resolve(),
-					deferRedirectFollow: false,
-					pathSegmentEncodedNames: [],
-					mintedWith: [],
-					usedLegacyPlaceholders: () => false,
-					skippedLegacyBodyCredential: () => false,
-				}
-			: await expandAsPackageAppAuthority({
-					request: codeRequest,
-					props: input.props,
-					env: input.env,
-					waitUntil: input.waitUntil,
-				})
+		const expanded =
+			sealedToken || isApprovedRequestPlacement
+				? {
+						request: sealedToken?.request ?? codeRequest,
+						substitutedValues: sealedToken ? [sealedToken.value] : [],
+						bodyFillDone: Promise.resolve(),
+						deferRedirectFollow: false,
+						pathSegmentEncodedNames: [],
+						mintedWith: sealedToken?.mintedWith ?? [],
+						usedLegacyPlaceholders: () => false,
+						skippedLegacyBodyCredential: () => false,
+					}
+				: await expandAsPackageAppAuthority({
+						request: codeRequest,
+						props: input.props,
+						env: input.env,
+						waitUntil: input.waitUntil,
+					})
 		const { bodyFillDone, deferRedirectFollow } = expanded
 		let transformed = expanded.request
 		let substitutedValues = expanded.substitutedValues
@@ -453,11 +470,7 @@ async function fetchThroughGateway(
 			input.request.url,
 			transformed.url,
 		)
-		deadline = createOutboundFetchDeadline({
-			totalMs: input.timeoutMs ?? outboundFetchTimeoutMs,
-			idleMs: input.idleTimeoutMs ?? outboundFetchIdleTimeoutMs,
-			callerSignal: transformed.signal,
-		})
+		deadline ??= startDeadline(transformed.signal)
 		try {
 			if (
 				oauthGrant &&

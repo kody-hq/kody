@@ -85,6 +85,7 @@ export async function readBoundedBodyBytes(
 export async function readBoundedBody(
 	response: Response,
 	maxBytes: number,
+	signal?: AbortSignal,
 ): Promise<string> {
 	const contentLength = parseContentLength(response)
 	if (contentLength != null && contentLength > maxBytes) {
@@ -92,6 +93,7 @@ export async function readBoundedBody(
 	}
 
 	if (response.body == null) {
+		signal?.throwIfAborted()
 		const body = await response.text()
 		if (new TextEncoder().encode(body).byteLength > maxBytes) {
 			throw new BoundedBodyTooLargeError(maxBytes)
@@ -100,6 +102,12 @@ export async function readBoundedBody(
 	}
 
 	const reader = response.body.getReader()
+	const cancelOnAbort = () => {
+		// Cancellation is cleanup; the read throws the abort reason.
+		void reader.cancel(signal?.reason).catch(() => {})
+	}
+	if (signal?.aborted) cancelOnAbort()
+	else signal?.addEventListener('abort', cancelOnAbort, { once: true })
 	const decoder = new TextDecoder()
 	let body = ''
 	let totalBytes = 0
@@ -107,6 +115,7 @@ export async function readBoundedBody(
 	try {
 		while (true) {
 			const { done, value } = await reader.read()
+			signal?.throwIfAborted()
 			if (done) {
 				break
 			}
@@ -133,5 +142,8 @@ export async function readBoundedBody(
 		// A failed cancel only means the upstream is already gone.
 		void reader.cancel().catch(() => {})
 		throw error
+	} finally {
+		signal?.removeEventListener('abort', cancelOnAbort)
+		reader.releaseLock()
 	}
 }
