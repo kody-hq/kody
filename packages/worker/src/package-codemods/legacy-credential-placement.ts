@@ -118,7 +118,6 @@ export function createLegacyCredentialPlacementCheck(input: {
 			if (!found) return 'unverifiable'
 			const inject = readCredentialInject(found.inject_json)
 			if (!inject) return 'unverifiable'
-			const wanted = expected.data
 			const matches =
 				expected.data.kind === 'header' && inject.kind === 'header'
 					? expected.data.name.toLowerCase() === inject.name.toLowerCase() &&
