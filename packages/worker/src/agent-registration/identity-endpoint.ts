@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { decodeJsonRequestBody } from '#worker/decode-request-body.ts'
+import { RequestBodyClientDisconnectedError } from '#worker/read-request-body-up-to.ts'
 import { cliCredentialBootstrapNarrowScopes } from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import { resolveApiTokenLifetime } from '#worker/api-tokens/service.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -80,18 +81,23 @@ async function readJsonObject(
 ): Promise<Record<string, unknown> | Response> {
 	const contentType = mediaType(request.headers.get('Content-Type'))
 	if (contentType !== 'application/json') return invalidJsonBody()
-	const decoded = await decodeJsonRequestBody(request, {
-		schema: jsonObjectBodySchema,
-		maxBytes: maxAgentIdentityBodyBytes,
-	})
-	if (decoded.kind === 'body_too_large') {
-		return agentError(
-			'invalid_request',
-			`Request body must be at most ${maxAgentIdentityBodyBytes} bytes.`,
-			413,
-		)
+	try {
+		const decoded = await decodeJsonRequestBody(request, {
+			schema: jsonObjectBodySchema,
+			maxBytes: maxAgentIdentityBodyBytes,
+		})
+		if (decoded.kind === 'body_too_large') {
+			return agentError(
+				'invalid_request',
+				`Request body must be at most ${maxAgentIdentityBodyBytes} bytes.`,
+				413,
+			)
+		}
+		return decoded.kind === 'ok' ? decoded.value : invalidJsonBody()
+	} catch (error) {
+		if (!(error instanceof RequestBodyClientDisconnectedError)) throw error
+		return agentError(error.code, error.message, error.status)
 	}
-	return decoded.kind === 'ok' ? decoded.value : invalidJsonBody()
 }
 
 function invalidJsonBody() {

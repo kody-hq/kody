@@ -25,6 +25,7 @@ import {
 	isExecutionContextError,
 } from '#worker/execution-contexts/errors.ts'
 import { EncodedPlaceholderError } from '#worker/secrets/encoded-placeholder.ts'
+import { RequestBodyClientDisconnectedError } from '#worker/read-request-body-up-to.ts'
 import { AppConsentRequiredError } from '#worker/app-visit/consent-required.ts'
 import {
 	AuthorizationError,
@@ -148,6 +149,7 @@ const platformApiErrorCodes = [
 	'account_writes_active',
 	'payload_too_large',
 	'unsupported_media_type',
+	'client_disconnected',
 	'rate_limited',
 	'org_cpu_budget_exceeded',
 	'entitlement_limit',
@@ -298,6 +300,13 @@ export function toApiError(
 	},
 ): ApiError {
 	if (error instanceof ApiError) return error
+	if (error instanceof RequestBodyClientDisconnectedError) {
+		return new ApiError({
+			status: error.status,
+			code: error.code,
+			message: error.message,
+		})
+	}
 	if (
 		error instanceof Error &&
 		error.message.startsWith('Repo path "') &&

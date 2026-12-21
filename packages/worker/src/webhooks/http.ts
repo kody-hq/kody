@@ -1,7 +1,10 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
-import { readRequestBodyUpTo } from '#worker/read-request-body-up-to.ts'
+import {
+	readRequestBodyUpTo,
+	RequestBodyClientDisconnectedError,
+} from '#worker/read-request-body-up-to.ts'
 import {
 	AccountDeletionInProgressError,
 	assertAccountWritable,
@@ -590,7 +593,16 @@ export async function handleWebhookIngressRequest(
 		)
 	}
 
-	const bodyResult = await readBodyWithCap(request, webhookMaxPayloadBytes)
+	let bodyResult: Awaited<ReturnType<typeof readBodyWithCap>>
+	try {
+		bodyResult = await readBodyWithCap(request, webhookMaxPayloadBytes)
+	} catch (error) {
+		if (!(error instanceof RequestBodyClientDisconnectedError)) throw error
+		return jsonResponse(
+			{ ok: false, error: { code: error.code, message: error.message } },
+			{ status: error.status },
+		)
+	}
 	if (!bodyResult.ok) {
 		await recordWebhookDelivery({
 			env,

@@ -1126,6 +1126,66 @@ test('capability proxy returns 400 for malformed bodies when authorized', async 
 	expect(response.body.error?.code).toBe('invalid_request')
 })
 
+test.each([
+	{
+		error: new TypeError(
+			"Can't read from request stream because client disconnected.",
+		),
+		status: 499,
+		code: 'client_disconnected',
+	},
+	{
+		error: new TypeError('Unexpected request stream failure.'),
+		status: 500,
+		code: 'internal_error',
+	},
+])(
+	'capability proxy returns $status when a body read fails with $code',
+	async ({ error, status, code }) => {
+		consoleError.mockImplementation(() => {})
+		const captureException = vi.spyOn(Sentry, 'captureException')
+		const api = await createApi()
+		const token = await mintWithLocalExecute(api)
+		const body = new ReadableStream({
+			pull(controller) {
+				controller.error(error)
+			},
+		})
+		const init = {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${token}`,
+				'Content-Type': 'application/json',
+				'X-Kody-Client': 'cli',
+			},
+			body,
+			duplex: 'half',
+		}
+		const response = await handleOpenApiRequest({
+			request: new Request(
+				'https://api.kody.test/v1/capability-proxy/call?org=api-user',
+				init,
+			),
+			env: api.env,
+			appOrigin,
+			waitUntil: () => {},
+		})
+
+		expect(response.status).toBe(status)
+		expect(await response.json()).toMatchObject({ error: { code } })
+		const failureLog = expect.stringContaining(
+			'"event":"open-api-request-failed"',
+		)
+		if (status === 499) {
+			expect(captureException).not.toHaveBeenCalled()
+			expect(consoleError).not.toHaveBeenCalled()
+		} else {
+			expect(captureException).toHaveBeenCalledExactlyOnceWith(error)
+			expect(consoleError).toHaveBeenCalledWith(failureLog, error)
+		}
+	},
+)
+
 test('incorrect CapabilityProxy secrets do not attribute api_call usage to the owner', async () => {
 	const points: Array<{
 		blobs: Array<string | null | undefined>

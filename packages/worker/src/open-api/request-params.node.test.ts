@@ -14,6 +14,19 @@ test('readQueryParams skips auth-reserved org so GET/DELETE keep strict schemas'
 	expect(params).not.toHaveProperty('org')
 })
 
+test('readJsonBody parses a complete JSON body', async () => {
+	const request = new Request('https://example.test/v1/x', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: '{"name":"example"}',
+	})
+
+	expect(await readJsonBody(request)).toEqual({
+		kind: 'ok',
+		body: { name: 'example' },
+	})
+})
+
 test('readJsonBody rejects an oversized chunked body without a Content-Length', async () => {
 	const chunk = new Uint8Array(1024 * 1024).fill(0x20)
 	let pulled = 0
