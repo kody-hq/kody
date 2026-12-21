@@ -95,28 +95,37 @@ test('migrates a fixed upload URL and Bearer header assembled from module consta
 	expect((await codemod.transform(multiple, context)).files).toEqual(multiple)
 })
 
-test('does not rewrite a module-constant path with a second credential in a constant body', async () => {
-	const files = {
-		'package.json': JSON.stringify({
-			...packageManifest,
-			kody: {
-				...packageManifest.kody,
-				credentials: {
-					KEY: { kind: 'secret', description: 'Key' },
-					OTHER: { kind: 'secret', description: 'Other key' },
+test.each([
+	["const payload = '{{secret:OTHER}}'", 'payload'],
+	["const payload = '{{secret:OTHER}}' + ''", 'payload'],
+	["const payload = '{{secret:OTHER}}'", 'JSON.stringify({ token: payload })'],
+	["const payload = '{{secret:OTHER}}'", 'JSON.stringify({ payload })'],
+	['', String.raw`'\u007b{secret:OTHER}}'`],
+])(
+	'does not rewrite a module-constant path with a second credential in body: %s / %s',
+	async (declaration, body) => {
+		const files = {
+			'package.json': JSON.stringify({
+				...packageManifest,
+				kody: {
+					...packageManifest.kody,
+					credentials: {
+						KEY: { kind: 'secret', description: 'Key' },
+						OTHER: { kind: 'secret', description: 'Other key' },
+					},
 				},
-			},
-		}),
-		'index.ts': [
-			"const endpoint = 'https://example.test/tenant/{{secret:KEY}}/upload'",
-			"const payload = '{{secret:OTHER}}'",
-			'export async function upload() {',
-			"  return fetch(endpoint, { method: 'POST', body: payload })",
-			'}',
-		].join('\n'),
-	}
-	expect((await codemod.transform(files, context)).files).toEqual(files)
-})
+			}),
+			'index.ts': [
+				"const endpoint = 'https://example.test/tenant/{{secret:KEY}}/upload'",
+				declaration,
+				'export async function upload() {',
+				`  return fetch(endpoint, { method: 'POST', body: ${body} })`,
+				'}',
+			].join('\n'),
+		}
+		expect((await codemod.transform(files, context)).files).toEqual(files)
+	},
+)
 
 test.each([
 	[

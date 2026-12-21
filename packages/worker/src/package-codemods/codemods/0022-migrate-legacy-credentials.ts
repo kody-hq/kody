@@ -244,25 +244,37 @@ function literalRequest(
 	const bodyNode = init.find((field) => property(field) === 'body')?.value as
 		| AstNode
 		| undefined
-	const staticStrings = [
-		urlNode,
-		...headerFields.map((field) => field.value as AstNode),
-		bodyNode,
-	]
-		.flatMap((value) => {
-			if (!value || value.type === 'StringLiteral') return []
-			const text = resolveStringExpression(value, constants)
-			return text === null
-				? []
-				: [{ start: value.start as number, end: value.end as number, text }]
+	const staticStrings = new Map<number, Edit>()
+	const collectString = (value: AstNode | undefined) => {
+		const text = resolveStringExpression(value, constants)
+		if (!value || text === null) return false
+		staticStrings.set(value.start as number, {
+			start: value.start as number,
+			end: value.end as number,
+			text: JSON.stringify(text),
 		})
-		.sort((left, right) => right.start - left.start)
+		return true
+	}
+	collectString(urlNode)
+	for (const field of headerFields) collectString(field.value as AstNode)
+	if (bodyNode) {
+		const resolved = new Set<AstNode>()
+		walkAst(bodyNode, (value, parents) => {
+			if (
+				!parents.some((parent) => resolved.has(parent)) &&
+				collectString(value)
+			)
+				resolved.add(value)
+		})
+	}
 	const callStart = node.start as number
 	let matchSource = slice(node)
-	for (const { start, end, text } of staticStrings) {
+	for (const { start, end, text } of [...staticStrings.values()].sort(
+		(left, right) => right.start - left.start,
+	)) {
 		matchSource =
 			matchSource.slice(0, start - callStart) +
-			JSON.stringify(text) +
+			text +
 			matchSource.slice(end - callStart)
 	}
 	const allMatches = findPlaceholderMatches(matchSource)
@@ -647,7 +659,7 @@ async function transform(
 				continue
 			for (const declaration of statement.declarations ?? []) {
 				const name = getNodeName(declaration.id)
-				const value = literal(declaration.init)
+				const value = resolveStringExpression(declaration.init, moduleStrings)
 				if (declaration.id?.type === 'Identifier' && name && value !== null)
 					moduleStrings.set(name, value)
 			}
