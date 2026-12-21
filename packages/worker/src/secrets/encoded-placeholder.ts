@@ -1,11 +1,9 @@
 /**
- * Detects percent-encoded and base64-encoded secret placeholder forms the
- * gateway will not fill, so it can refuse them instead of forwarding a
- * usable credential reference.
+ * Detects percent-encoded and base64-encoded credential placeholder openers at
+ * sites that do not fill them.
  *
- * Literal `{{…}}` placeholders stay filled. Percent-encoded punctuation in
- * the URL path/query and in form-urlencoded components is still filled by
- * the existing decode-and-replace path; those sites never call
+ * The URL path/query and form-urlencoded components support percent-encoded
+ * punctuation through the decode-and-replace path; those sites do not call
  * {@link assertNoUnfilledEncodedPlaceholder}.
  */
 
@@ -54,7 +52,7 @@ export function encodedPlaceholderRefusalMessage(kind: 'percent' | 'base64') {
 
 /**
  * Throws {@link EncodedPlaceholderError} when `text` holds a base64-encoded
- * placeholder opener. Form bodies still call this while allowing percent fill.
+ * placeholder opener. Form bodies call this while allowing percent fill.
  */
 export function assertNoUnfilledBase64Placeholder(text: string) {
 	for (const opener of base64PlaceholderOpeners) {
@@ -69,7 +67,8 @@ export function assertNoUnfilledBase64Placeholder(text: string) {
 /**
  * Throws {@link EncodedPlaceholderError} when `text` (latin1 / binary-as-text)
  * holds a percent-encoded or base64-encoded placeholder opener the caller
- * will not fill.
+ * will not fill. With a callback, percent matches are reported instead of
+ * throwing; base64 matches still throw.
  */
 export function assertNoUnfilledEncodedPlaceholder(
 	text: string,

@@ -302,6 +302,14 @@ and source reads:
 and
 [`mapEntitySourceRow`](../../../../packages/worker/src/repo/entity-sources.ts).
 
+On the app-front Worker, eligible custom-hostname reads use a D1 admission
+record keyed by the
+[handle, app slug and optional bound package ID](../../../../packages/worker/src/package-runtime/package-app-admission-invalidation.ts).
+The [primary read](../../../../packages/worker/src/app/package-app-admission.ts)
+can reuse a valid record for saved-package and source metadata and projects live
+artifact data from the source tables. Invalidated D1 records are skipped on
+reads and pruned on expiry; the KV invalidation flush handles only KV snapshots.
+
 Saved package imports in user code use `kody:@scope/name/export` specifiers:
 
 1. `packages/worker/src/package-runtime/package-import-resolution.ts` parses the

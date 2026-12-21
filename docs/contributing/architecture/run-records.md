@@ -208,6 +208,13 @@ pruning. Activation counters live in `package_run_successes` and
 `activation_milestones`. Never make entitlements or UI infer "is it running?"
 from history.
 
+[`adminJobRunObservabilityReset`](../../../packages/worker/src/mcp/capabilities/admin/admin-job-run-observability-reset.ts)
+uses a strict RunLog read, which surfaces binding and RPC failures instead of
+treating them as an absent row. Apply clears the D1 anchors first and then, if a
+RunLog row was present, deletes it conditional on the observed update time and
+run count. The writes are separate; if the RunLog delete fails after the D1
+update, re-inspect both stores before retrying.
+
 ## Recipe: instrumenting a new surface
 
 Same shape as the

@@ -8,10 +8,10 @@ import type {
  * platform sets it after authenticating the visitor's session, and only after
  * `createPackageCodeRequest` has stripped every inbound `X-Kody-*` header, so
  * a browser or upstream cannot forge it. It carries `userId`, `username`,
- * `role` (the visitor's role in the owning org, null for anyone who is not a
- * member), `profile` (the agent profile acting for that person, null for
- * the person themselves), and a snapshot of the live
- * consent scopes. It grants no authority:
+ * `role` (the visitor's role in the owning org, null for non-members and
+ * identity-only visitors), `profile` (the agent profile acting for that person,
+ * null for the person themselves), and `scopes` (default `['profile']`).
+ * It grants no authority:
  * credential consumers recheck the current grant before use.
  */
 export const packageAppVisitorHeaderName = 'X-Kody-Visitor'
