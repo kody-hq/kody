@@ -26,8 +26,9 @@ secret-collection step only.
 ## Prefill the secret form with a setup link
 
 In-app "New secret" from `/@<slug>/-/secrets` opens `/@<slug>/-/secrets/new`
-without query params. Prefill links that include `name` redirect to
-`/connect/secret-set` so agent links do not land on the general secrets list.
+without query params. Prefill links to `/@<slug>/-/secrets/new` that include
+`name` redirect to `/@<slug>/-/credentials/new?kind=secret&...` so agent links
+do not land on the general secrets list.
 
 ## When to use `/connect/secret-set`
 
