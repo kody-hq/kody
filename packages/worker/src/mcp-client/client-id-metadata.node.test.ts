@@ -5,6 +5,7 @@ import {
 	handleMcpClientIdMetadataRequest,
 	mcpClientIdMetadataPath,
 	mcpClientName,
+	McpOAuthReauthorizationRequiredError,
 	resolveMcpClientMetadataUrl,
 	resolveMcpOAuthClientMode,
 } from './client-id-metadata.ts'
@@ -951,11 +952,21 @@ test('redirectToAuthorization validates, commits SDK state, then stamps identity
 	})
 	providerAgain.serverId = 'server-home'
 	providerAgain.clientId = 'client-1'
+	await providerAgain.saveTokens(bearer('expired-at', 'recoverable-rt'))
+	await expect(
+		providerAgain.redirectToAuthorization(authUrl),
+	).rejects.toBeInstanceOf(McpOAuthReauthorizationRequiredError)
+	expect(providerAgain.authUrl).toBeUndefined()
+	expect(values.get(mcpOAuthAttemptStorageKey('server-home'))).toBeUndefined()
+	expect(values.get(tokenKey)).toEqual(bearer('expired-at', 'recoverable-rt'))
+	expect(values.get(refreshKey)).toEqual({ refresh_token: 'recoverable-rt' })
+
+	currentLive = null
 	await expect(
 		providerAgain.redirectToAuthorization(authUrl),
 	).rejects.toBeInstanceOf(McpOAuthAttemptIdentityError)
-	expect(providerAgain.authUrl).toBeUndefined()
-	expect(values.get(mcpOAuthAttemptStorageKey('server-home'))).toBeUndefined()
+	expect(values.get(tokenKey)).toEqual(bearer('expired-at', 'recoverable-rt'))
+	expect(values.get(refreshKey)).toEqual({ refresh_token: 'recoverable-rt' })
 
 	// Storage failure after SDK commit must clear authUrl so callers do not
 	// send the person through consent for an unwired attempt.

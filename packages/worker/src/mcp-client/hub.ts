@@ -8,6 +8,8 @@ import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
 import { Lifecycle } from 'agents/lifecycle'
 import { MCPClientManager } from 'agents/mcp/client'
+import { UnauthorizedError } from '@modelcontextprotocol/client'
+import { UnauthorizedError as LegacyUnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import {
 	decryptMcpServerOAuthClientSecret,
@@ -17,6 +19,7 @@ import { buildSentryOptions } from '#worker/sentry-options.ts'
 import {
 	createMcpClientOAuthProvider,
 	mcpClientName,
+	McpOAuthReauthorizationRequiredError,
 	resolveMcpOAuthClientMode,
 } from './client-id-metadata.ts'
 import {
@@ -2068,17 +2071,58 @@ class McpClientHubBase extends DurableObject<Env> {
 				serverName: row.name,
 			})
 		}
-		const state = this.connectionStateFor(input.serverId)
-		if (state !== 'ready') {
+		const beforeTokens = row
+			? await this.readTokenPresence(input.serverId)
+			: undefined
+		const connection = this.manager.mcpConnections[input.serverId]
+		if (connection?.connectionState !== 'ready') {
+			if (
+				row &&
+				connection?.connectionState === 'authenticating' &&
+				isMcpOAuthTokenRecoveryLastError(
+					this.lastDiscoverErrors.get(input.serverId) ?? null,
+				)
+			) {
+				throw new McpOAuthReauthorizationRequiredError(row.name)
+			}
 			throw new Error(
-				`MCP server "${input.serverId}" is not ready (state: ${state}).`,
+				`MCP server "${input.serverId}" is not ready (state: ${this.connectionStateFor(input.serverId)}).`,
 			)
 		}
-		return (await this.manager.callTool({
-			serverId: input.serverId,
-			name: input.toolName,
-			arguments: input.args,
-		})) as CallToolResult
+		try {
+			return (await this.manager.callTool({
+				serverId: input.serverId,
+				name: input.toolName,
+				arguments: input.args,
+			})) as CallToolResult
+		} catch (error) {
+			if (
+				!row ||
+				!(
+					error instanceof McpOAuthReauthorizationRequiredError ||
+					error instanceof UnauthorizedError ||
+					error instanceof LegacyUnauthorizedError
+				)
+			) {
+				throw error
+			}
+			await this.serializeServerOperation(input.serverId, async () => {
+				if (
+					this.manager.mcpConnections[input.serverId] !== connection ||
+					connection.connectionState !== 'ready'
+				) {
+					return
+				}
+				connection.connectionState = 'authenticating'
+				await this.stampTokenRecoveryIfAuthenticating(
+					input.serverId,
+					beforeTokens,
+				)
+			})
+			throw error instanceof McpOAuthReauthorizationRequiredError
+				? error
+				: new McpOAuthReauthorizationRequiredError(row.name)
+		}
 	}
 
 	async peekConnectionEvents(): Promise<Array<McpServerConnectionEvent>> {
