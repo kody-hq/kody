@@ -18,6 +18,7 @@ import {
 import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
 import { fileStoreName, fileStoreRpc } from './client.ts'
 import { fileBlobKey } from './object-keys.ts'
+import type { FileStorageMigration } from './storage-migration.ts'
 import type { FileStore } from './store.ts'
 
 beforeAll(async () => {
@@ -27,7 +28,17 @@ beforeAll(async () => {
 	)
 })
 
-afterEach(() => vi.unstubAllGlobals())
+const stubs: Array<DurableObjectStub<FileStore>> = []
+
+afterEach(async () => {
+	while (stubs.length) {
+		const stub = stubs.pop()!
+		await runInDurableObject(stub, async (_instance, { storage }) => {
+			await storage.deleteAlarm()
+		})
+	}
+	vi.unstubAllGlobals()
+})
 
 async function fixture() {
 	const person = personIdFromStored(`user_${crypto.randomUUID()}`)
@@ -43,6 +54,7 @@ async function fixture() {
 	const stub = env.FILE_STORE.get(
 		env.FILE_STORE.idFromName(fileStoreName(owner)),
 	)
+	stubs.push(stub)
 	const endpoint = 'https://s3.amazonaws.com'
 	const keySecret = 'fixture-storage-key'
 	const bucketId = crypto.randomUUID()
@@ -72,6 +84,11 @@ async function fixture() {
 		.run()
 	await runInDurableObject(stub, async (instance: FileStore) => {
 		;(instance as unknown as { env: Env }).env.SECRET_STORE_KEY = keySecret
+		const migration = (
+			instance as unknown as { migration(): FileStorageMigration }
+		).migration()
+		migration.startDelayMs = 60_000
+		migration.stepDelayMs = 60_000
 	})
 	const config = {
 		id: crypto.randomUUID(),
@@ -335,7 +352,6 @@ test('restarts from durable batch progress without touching a concurrent externa
 		await storage.deleteAlarm()
 		await instance.alarm()
 		expect(await storage.getAlarm()).not.toBeNull()
-		await storage.setAlarm(Date.now() + 60_000)
 	})
 	const partial = await f.store.storageMigrationStatus(f.owner)
 	expect(partial).toMatchObject({
