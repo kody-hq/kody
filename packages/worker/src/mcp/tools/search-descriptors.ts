@@ -20,13 +20,16 @@ import {
 } from './understand-search-query.ts'
 
 const onboardingHostAliases = withAgents
-	.flatMap(({ slug, name }) =>
-		[slug, name].map((alias) => ({ slug, alias: normalizeSearchText(alias) })),
-	)
+	.flatMap(({ slug, name }) => {
+		const aliases = [slug, name]
+		if (slug === 'claude') aliases.push('claude.ai')
+		if (slug === 'chatgpt' || slug === 'grok') aliases.push(`${slug}.com`)
+		return aliases.map((alias) => ({ slug, alias: normalizeSearchText(alias) }))
+	})
 	.sort((a, b) => b.alias.length - a.alias.length)
 
 const genericOnboardingWords = new Set(
-	'add agent codes connect connecting connection do doc docs documentation for get getting guide help host how i instructions kody mcp me my onboard onboarding please set setup start started steps the to up with'.split(
+	'a add agent an codes connect connecting connection do doc docs documentation for get getting guide help host how i in instructions kody mcp me my onboard onboarding please set setup start started steps the to up with'.split(
 		' ',
 	),
 )
@@ -47,11 +50,7 @@ function buildOnboardingGuidance(input: SearchGuidanceContext) {
 			query,
 		)
 	const connect = /\b(?:add|connect|connecting|connection)\b/.test(query)
-	const connectsKody = /\b(?:add|connect|connecting) (?:to )?kody\b/.test(query)
-	if (
-		!(setup && (host || /\bkody\b/.test(query) || genericQuery)) &&
-		!(connect && (connectsKody || genericQuery))
-	) {
+	if (!genericQuery || !(setup || connect)) {
 		return undefined
 	}
 	const hostGuide = host

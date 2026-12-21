@@ -155,16 +155,20 @@ test.each([
 	},
 )
 
-test.each(['connect Slack to Kody', 'employee onboarding', 'Slack setup'])(
-	'meta search does not treat "%s" as host onboarding',
-	async (query) => {
-		const result = await searchCapability.handler(
-			{ query },
-			createContext({ userId: 'user-1', username: 'user' }),
-		)
-		expect(result.guidance ?? '').not.toContain('/docs/connect-your-agent.md')
-	},
-)
+test.each([
+	'connect Slack to Kody',
+	'connect Kody to Slack',
+	'employee onboarding',
+	'Slack setup',
+	'Kody secret setup link',
+	'Slack setup in Codex',
+])('meta search does not treat "%s" as host onboarding', async (query) => {
+	const result = await searchCapability.handler(
+		{ query },
+		createContext({ userId: 'user-1', username: 'user' }),
+	)
+	expect(result.guidance ?? '').not.toContain('/docs/connect-your-agent.md')
+})
 
 test('meta search wires exact package identity, hidden gating, and natural-language discovery', async () => {
 	mockModule.getSavedPackageById
