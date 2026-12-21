@@ -1,8 +1,12 @@
 import { expect, test } from 'vitest'
 import { getPackageCodemodById } from '../registry.ts'
+import type { PackageCodemodContext } from '../types.ts'
 
 const codemod = getPackageCodemodById('0022-migrate-legacy-credentials')!
-const context = { packageName: '@scope/demo' }
+const context: PackageCodemodContext = {
+	packageName: '@scope/demo',
+	checkLegacyCredentialPlacement: async () => 'match',
+}
 const packageManifest = {
 	name: context.packageName,
 	kody: { id: 'demo', description: 'Example' },
@@ -159,14 +163,27 @@ test('reports retained findings at their returned source lines', async () => {
 			'import { packageSecrets as secrets } from "kody:runtime"',
 			'export const key = secrets.get("pat")',
 			'export async function run() {',
-			'  return fetch("https://example.test", { headers: { "X-Key": "{{secret:MAIL}}" } })',
+			'  await fetch("https://example.test", { headers: { "X-Key": "{{secret:MAIL}}" } })',
+			'  return fetch("https://example.test", { headers: { "Other-Key": "{{secret:MAIL}}" } })',
 			'}',
 		].join('\n'),
 	}
-	const result = await codemod.transform(files, context)
+	const result = await codemod.transform(files, {
+		...context,
+		checkLegacyCredentialPlacement: async ({ approval }) =>
+			(approval.inject as { name: string }).name === 'X-Key'
+				? 'match'
+				: 'placement mismatch',
+	})
 	expect(result.changed).toBe(true)
 	expect(result.needsManual).toContainEqual({
 		path: 'index.ts',
 		message: expect.stringContaining('Line 3:'),
+	})
+	expect(result.files['index.ts']).toContain('Other-Key')
+	expect(result.needsManual).toContainEqual({
+		path: 'index.ts',
+		message:
+			'Line 6: Legacy credential use requires manual review: placement mismatch.',
 	})
 })

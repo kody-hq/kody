@@ -366,6 +366,7 @@ export async function loadAllCredentialMappingsForPackage(input: {
 	db: D1Database
 	orgId: string
 	packageId: string
+	includeInvalid?: boolean
 }): Promise<Array<CredentialMappingRow>> {
 	const result = await input.db
 		.prepare(
@@ -380,12 +381,13 @@ export async function loadAllCredentialMappingsForPackage(input: {
 	return (result.results ?? []).flatMap((row): Array<CredentialMappingRow> => {
 		const target = toTarget(row)
 		const credentialIds = parseCredentialMappingIds(row.credential_ids_json)
-		if (!target || !credentialIds) return []
+		if (!target || (!credentialIds && !input.includeInvalid)) return []
 		return [
 			{
 				needKey: row.need_key,
 				target,
-				credentialIds,
+				credentialIds: credentialIds ?? [],
+				...(credentialIds ? {} : { invalidIds: true as const }),
 				updatedByUserId: row.updated_by_user_id,
 				updatedAt: row.updated_at,
 			},

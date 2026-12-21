@@ -62,6 +62,7 @@ import {
 	packageCodemodRevertedTopic,
 } from './subscription-events.ts'
 import { computePackageAppCapabilityHostFacts } from './package-app-capability-closure.ts'
+import { createLegacyCredentialPlacementCheck } from './legacy-credential-placement.ts'
 import { isRepoCheckResourceLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
 import type {
 	PackageCodemod,
@@ -754,6 +755,15 @@ async function buildCodemodContext(input: {
 		packageName: `@${ownerScope}/${leaf}`,
 		manifestPath: input.manifestPath,
 		sourceRoot: input.sourceRoot,
+		...(input.codemod.hostFacts?.includes('legacy-credential-placement')
+			? {
+					checkLegacyCredentialPlacement: createLegacyCredentialPlacementCheck({
+						db: input.env.APP_DB,
+						orgId: input.savedPackage.userId,
+						packageId: input.savedPackage.id,
+					}),
+				}
+			: {}),
 		...(input.codemod.hostFacts?.includes('package-app-capabilities')
 			? {
 					packageAppCapabilities: await computePackageAppCapabilityHostFacts({

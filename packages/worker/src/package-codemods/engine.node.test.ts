@@ -28,6 +28,7 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { explicitWebhookUrlSecretVerificationCodemodId } from './codemods/0012-explicit-webhook-url-secret-verification.ts'
+import { buildWriteCredentialMappingStatement } from '#worker/credentials/credential-mappings.ts'
 import {
 	createPackageCodemodRun,
 	getPackageCodemodRunById,
@@ -540,6 +541,83 @@ test('codemod context takes the scope from the owner, not the saved package name
 	])
 	expect(scan.items[0]?.findings[0]?.message).toContain('@user-1/moved')
 })
+
+test.each(['match', 'placement mismatch', 'unverifiable'] as const)(
+	'legacy credential placement: dry run and apply agree on %s',
+	async (verdict) => {
+		setupMocks()
+		const { env } = createEnv()
+		const pkg = savedPackage('pkg-legacy')
+		const source =
+			'export async function run() { return fetch("https://api.example.com", { headers: { "X-Key": "{{secret:MAIL}}" } }) }'
+		mockSinglePackage(pkg)
+		mockSourcesByIdWith(() => ({ ...ambientFiles(), 'index.ts': source }))
+		const db = env.APP_DB
+		if (verdict !== 'unverifiable') {
+			await db
+				.prepare(
+					"INSERT INTO secret_buckets (id, user_id, scope, binding_key) VALUES ('bucket', ?, 'user', '')",
+				)
+				.bind(pkg.userId)
+				.run()
+			await db
+				.prepare(
+					`INSERT INTO secret_entries (id, bucket_id, name, encrypted_value, allowed_hosts, kind, inject_json)
+				VALUES ('key', 'bucket', 'MAIL', 'test-ciphertext', '["api.example.com"]', 'secret', ?)`,
+				)
+				.bind(
+					JSON.stringify(
+						verdict === 'match'
+							? { kind: 'header', name: 'x-key', format: '{value}' }
+							: {
+									kind: 'header',
+									name: 'Authorization',
+									format: 'Bearer {value}',
+								},
+					),
+				)
+				.run()
+			await buildWriteCredentialMappingStatement({
+				db,
+				orgId: pkg.userId,
+				packageId: pkg.id,
+				needKey: 'MAIL',
+				target: { target: 'org' },
+				credentialIds: ['key'],
+				updatedByUserId: pkg.userId,
+				now: new Date().toISOString(),
+			}).run()
+		}
+		const codemodId = '0022-migrate-legacy-credentials'
+		const dryRun = await step(env, { mode: 'dry-run', codemodId })
+		expect(mocks.writePackageCodemodBranch).not.toHaveBeenCalled()
+		const apply = await step(env, { mode: 'apply', codemodId })
+		if (verdict === 'match') {
+			expect(dryRun.items[0]).toMatchObject({
+				status: 'dry_run_ok',
+				findings: [],
+			})
+			expect(apply.items[0]).toMatchObject({ status: 'applied', findings: [] })
+			expect(mocks.writePackageCodemodBranch).toHaveBeenCalledWith(
+				expect.objectContaining({
+					files: expect.objectContaining({
+						'index.ts': expect.stringContaining('migrationCredential("MAIL")'),
+					}),
+				}),
+			)
+		} else {
+			expect(dryRun.items[0]).toMatchObject({ status: 'needs_manual' })
+			expect(apply.items[0]).toMatchObject({ status: 'needs_manual' })
+			expect(apply.items[0]?.findings).toEqual(dryRun.items[0]?.findings)
+			expect(apply.items[0]?.findings).toContainEqual({
+				path: 'index.ts',
+				message: `Line 1: Legacy credential use requires manual review: ${verdict}.`,
+			})
+			expect(mocks.writePackageCodemodBranch).not.toHaveBeenCalled()
+			expect(mocks.publishFromExternalRef).not.toHaveBeenCalled()
+		}
+	},
+)
 
 test('fleet apply on a locked package opens a Kody migration request', async () => {
 	setupMocks()

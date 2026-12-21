@@ -243,7 +243,12 @@ async function transform(
 		kody?: {
 			credentials?: Record<
 				string,
-				{ kind?: string; multiple?: boolean; supplier?: string }
+				{
+					kind?: string
+					multiple?: boolean
+					provider?: string
+					supplier?: string
+				}
 			>
 			secretMounts?: Record<string, unknown>
 			app?: unknown
@@ -267,11 +272,11 @@ async function transform(
 		modules.set(path, ast)
 		summaries.set(path, summarizeModuleNames(ast, constants))
 	})
-	const findings = new Map<string, Set<number | null>>()
+	const findings = new Map<string, Map<number | null, string>>()
 	const retainedLocations = new Map<string, Map<number, number>>()
-	const unresolved = (path: string, line: number | null) => {
-		const lines = findings.get(path) ?? new Set()
-		lines.add(line)
+	const unresolved = (path: string, line: number | null, reason?: string) => {
+		const lines = findings.get(path) ?? new Map()
+		if (reason || !lines.has(line)) lines.set(line, reason ?? '')
 		findings.set(path, lines)
 	}
 	const lineAt = (source: string, offset: number) =>
@@ -408,6 +413,19 @@ async function transform(
 				unresolved(path, line)
 				continue
 			}
+			const placement =
+				(await context.checkLegacyCredentialPlacement?.({
+					mappings: request.mappings.map((mapping) => ({
+						...mapping,
+						provider: slots[mapping.key]?.provider,
+						supplier: slots[mapping.key]?.supplier,
+					})),
+					approval: request.approval,
+				})) ?? 'unverifiable'
+			if (placement !== 'match') {
+				unresolved(path, line, placement)
+				continue
+			}
 			for (const { key, kind } of request.mappings) {
 				if (!Object.hasOwn(slots, key)) additions.set(key, kind)
 			}
@@ -447,7 +465,7 @@ async function transform(
 			next = next.slice(0, edit.start) + edit.text + next.slice(edit.end)
 		}
 		const locations = new Map<number, number>()
-		for (const line of findings.get(path) ?? []) {
+		for (const line of findings.get(path)?.keys() ?? []) {
 			if (line === null) continue
 			const offset =
 				source
@@ -503,10 +521,11 @@ async function transform(
 			if (lines)
 				findings.set(
 					path,
-					new Set(
-						[...lines].map((line) =>
+					new Map(
+						[...lines].map(([line, reason]) => [
 							line === null ? null : (locations.get(line) ?? line),
-						),
+							reason,
+						]),
 					),
 				)
 		}
@@ -517,10 +536,10 @@ async function transform(
 	}
 	if (rollback) await scanRemainingCalls(owned)
 	for (const [path, lines] of findings) {
-		for (const line of lines)
+		for (const [line, reason] of lines)
 			needsManual.push({
 				path: prefix + path,
-				message: `${line === null ? '' : `Line ${line}: `}Legacy credential use requires manual review.`,
+				message: `${line === null ? '' : `Line ${line}: `}Legacy credential use requires manual review${reason ? `: ${reason}` : ''}.`,
 			})
 	}
 	if (rollback) {
@@ -563,6 +582,7 @@ async function transform(
 
 export const migrateLegacyCredentialsCodemod: PackageCodemod = {
 	id: '0022-migrate-legacy-credentials',
+	hostFacts: ['legacy-credential-placement'],
 	description:
 		'Migrate direct legacy credential requests. Dry-run first and review required mappings and placements before applying.',
 	async detect(files, context) {
