@@ -8,6 +8,7 @@ import {
 	readPublishedPayloadText,
 	readPublishedPayloadJson,
 	PublishedPayloadIncompleteError,
+	PublishedPayloadLimitError,
 } from './published-payload-kv.ts'
 
 type Entry = {
@@ -317,4 +318,21 @@ test('snapshot diagnostics report manifest sizes before missing chunks and leave
 		readPublishedPayloadJson(kv, key, { onChunked }),
 	).rejects.toThrow(PublishedPayloadIncompleteError)
 	expect(observed).toEqual([[bytes, Math.ceil(bytes / kvChunkMaxBytes)]])
+})
+
+test('bounded payload reads report UTF-8 bytes and refuse oversized JSON before parsing it', async () => {
+	const { kv } = createMemoryKv()
+	const key = 'published-bundle:test'
+	const charges: Array<number> = []
+	const budget = {
+		maxBytes: 8,
+		onReadBytes: (bytes: number) => charges.push(bytes),
+	}
+	await kv.put(key, '"é"')
+	expect(await readPublishedPayloadJson(kv, key, budget)).toBe('é')
+	await kv.put(key, 'not JSON and over budget')
+	await expect(readPublishedPayloadJson(kv, key, budget)).rejects.toThrow(
+		PublishedPayloadLimitError,
+	)
+	expect(charges).toEqual([4, 8])
 })

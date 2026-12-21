@@ -323,16 +323,23 @@ async function openChunks(
 	)
 }
 
+export type PublishedPayloadReadBudget = {
+	maxBytes: number
+	onReadBytes: (bytes: number) => void
+}
+
 /** Read inline or chunked JSON, with an optional byte limit before parsing the payload. */
 export async function readPublishedPayloadJson<T = unknown>(
 	kv: KVNamespace,
 	key: string,
 	{
 		maxBytes,
+		onReadBytes,
 		cacheTtl,
 		onChunked,
 	}: {
 		maxBytes?: number
+		onReadBytes?: (bytes: number) => void
 		cacheTtl?: number
 		/** For the unbounded JSON read, report manifest sizes before opening any chunks. */
 		onChunked?: (bytes: number, parts: number) => void
@@ -344,17 +351,23 @@ export async function readPublishedPayloadJson<T = unknown>(
 				? kv.get(key, 'arrayBuffer')
 				: kv.get(key, { type: 'arrayBuffer', cacheTtl }))
 			if (!inline) return null
-			if (inline.byteLength > maxBytes)
+			if (inline.byteLength > maxBytes) {
+				onReadBytes?.(maxBytes)
 				throw new PublishedPayloadLimitError(
 					'Published payload exceeds the read budget.',
 				)
+			}
 			const stored = JSON.parse(new TextDecoder().decode(inline))
 			const manifest = chunkManifest(stored)
-			if (!manifest) return stored as T
+			if (!manifest) {
+				onReadBytes?.(inline.byteLength)
+				return stored as T
+			}
 			if (manifest.byteLength > maxBytes)
 				throw new PublishedPayloadLimitError(
 					'Published payload exceeds the read budget.',
 				)
+			onReadBytes?.(manifest.byteLength)
 			return (await new Response(
 				await openChunks(kv, key, manifest, cacheTtl),
 			).json()) as T
@@ -371,6 +384,7 @@ export async function readPublishedPayloadJson<T = unknown>(
 				if (part.done) break
 				bytes += part.value.byteLength
 				if (bytes > maxBytes) {
+					onReadBytes?.(maxBytes)
 					await reader.cancel()
 					throw new PublishedPayloadLimitError(
 						'Published payload exceeds the read budget.',
@@ -379,6 +393,7 @@ export async function readPublishedPayloadJson<T = unknown>(
 				parts.push(decoder.decode(part.value, { stream: true }))
 			}
 			parts.push(decoder.decode())
+			onReadBytes?.(bytes)
 			return JSON.parse(parts.join('')) as T
 		} finally {
 			reader.releaseLock()

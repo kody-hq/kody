@@ -24,6 +24,7 @@ import {
 import {
 	type AstNode,
 	findPlaceholderMatches,
+	legacyKeyScope,
 	forEachScannableModule,
 	listScannableModulePaths,
 	getCalleeName,
@@ -208,7 +209,7 @@ type VaultPlaceholderUse = {
 }
 
 export type PackageCredentialScan = {
-	placeholderUse?: { executable: number; inert: number }
+	placeholderUse?: ReturnType<typeof emptyPlaceholderUse>
 	/** Every placeholder occurrence, by kind, slot or no slot. */
 	placeholders: Record<PlaceholderMatchKind, number>
 	references: Array<CredentialReference>
@@ -229,6 +230,27 @@ export type PackageCredentialScan = {
 	slots: Array<CredentialSlotDeclaration>
 	/** Modules that did not parse and were read as plain text. */
 	unparsedModules: number
+}
+
+export function emptyPlaceholderUse() {
+	return {
+		executable: 0,
+		inert: 0,
+		keyScopes: {
+			executable: { session: 0, package: 0, user: 0, none: 0 },
+			inert: { session: 0, package: 0, user: 0, none: 0 },
+		},
+	}
+}
+
+function countPlaceholderUse(
+	counts: ReturnType<typeof emptyPlaceholderUse>,
+	match: PlaceholderMatch,
+	use: 'executable' | 'inert',
+) {
+	counts[use] += 1
+	const scope = legacyKeyScope(match)
+	if (scope !== null) counts.keyScopes[use][scope] += 1
 }
 
 const headerNamePattern = /^[A-Za-z0-9-]{1,64}$/
@@ -362,7 +384,7 @@ export async function scanPackageCredentials(input: {
 }): Promise<PackageCredentialScan> {
 	const scan: PackageCredentialScan = {
 		...(input.classifyPlaceholderUse && {
-			placeholderUse: { executable: 0, inert: 0 },
+			placeholderUse: emptyPlaceholderUse(),
 		}),
 		placeholders: emptyPlaceholderCounts(),
 		references: [],
@@ -423,16 +445,29 @@ export async function scanPackageCredentials(input: {
 		const runtimePaths = new Set(await listScannableModulePaths(input.files))
 		for (const [path, text] of Object.entries(input.files)) {
 			if (!runtimePaths.has(path)) {
-				const total = findPlaceholderMatches(text, true).length
-				const executable = /\.json$/i.test(path)
-					? findPlaceholderMatches(text).length
-					: 0
-				scan.placeholderUse.executable += executable
-				scan.placeholderUse.inert += total - executable
+				countPlaceholderText(scan.placeholderUse, text, /\.json$/i.test(path))
 			}
 		}
 	}
 	return scan
+}
+
+export function countPlaceholderText(
+	counts: ReturnType<typeof emptyPlaceholderUse>,
+	text: string,
+	executable: boolean,
+) {
+	const matches = findPlaceholderMatches(text, true)
+	const live = executable
+		? new Set(findPlaceholderMatches(text).map((match) => match.start))
+		: null
+	for (const match of matches) {
+		countPlaceholderUse(
+			counts,
+			match,
+			live?.has(match.start) ? 'executable' : 'inert',
+		)
+	}
 }
 
 function moduleNodeLine(source: string) {
@@ -500,8 +535,8 @@ function recordPlaceholders(
 				sitePlacement.type === 'binding' ||
 				isVaultCredentialUsePlacement(sitePlacement)
 			)
-				scan.placeholderUse.executable += 1
-			else scan.placeholderUse.inert += 1
+				countPlaceholderUse(scan.placeholderUse, match, 'executable')
+			else countPlaceholderUse(scan.placeholderUse, match, 'inert')
 		}
 		if (match.kind === 'vault') {
 			const placement = sitePlacement
@@ -820,10 +855,7 @@ function scanParsedModule(
 	if (scan.placeholderUse && Array.isArray(comments)) {
 		for (const comment of comments) {
 			if (typeof comment?.value === 'string') {
-				scan.placeholderUse.inert += findPlaceholderMatches(
-					comment.value,
-					true,
-				).length
+				countPlaceholderText(scan.placeholderUse, comment.value, false)
 			}
 		}
 	}
