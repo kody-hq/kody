@@ -25,7 +25,7 @@ export function createLegacyCredentialPlacementCheck(input: {
 	const loadKeyPlacement = (id: string) =>
 		db
 			.prepare(
-				'SELECT inject_json, placement_json FROM secret_entries WHERE id = ?',
+				'SELECT inject_json, placement_json FROM secret_entries WHERE id = ? AND deleted_at IS NULL',
 			)
 			.bind(id)
 			.first<{ inject_json: string; placement_json: string | null }>()
