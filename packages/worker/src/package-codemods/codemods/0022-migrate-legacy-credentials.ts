@@ -241,9 +241,13 @@ function literalRequest(
 	const headers = init.find((field) => property(field) === 'headers')
 	const headerFields = headers ? properties(headers.value as AstNode) : []
 	if (!headerFields) return null
+	const bodyNode = init.find((field) => property(field) === 'body')?.value as
+		| AstNode
+		| undefined
 	const staticStrings = [
 		urlNode,
 		...headerFields.map((field) => field.value as AstNode),
+		bodyNode,
 	]
 		.flatMap((value) => {
 			if (!value || value.type === 'StringLiteral') return []
@@ -346,9 +350,6 @@ function literalRequest(
 				}
 		}
 	}
-	const bodyNode = init.find((field) => property(field) === 'body')?.value as
-		| AstNode
-		| undefined
 	const contentTypeField = headerFields.find(
 		(field) => property(field)?.toLowerCase() === 'content-type',
 	)

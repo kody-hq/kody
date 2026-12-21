@@ -95,6 +95,29 @@ test('migrates a fixed upload URL and Bearer header assembled from module consta
 	expect((await codemod.transform(multiple, context)).files).toEqual(multiple)
 })
 
+test('does not rewrite a module-constant path with a second credential in a constant body', async () => {
+	const files = {
+		'package.json': JSON.stringify({
+			...packageManifest,
+			kody: {
+				...packageManifest.kody,
+				credentials: {
+					KEY: { kind: 'secret', description: 'Key' },
+					OTHER: { kind: 'secret', description: 'Other key' },
+				},
+			},
+		}),
+		'index.ts': [
+			"const endpoint = 'https://example.test/tenant/{{secret:KEY}}/upload'",
+			"const payload = '{{secret:OTHER}}'",
+			'export async function upload() {',
+			"  return fetch(endpoint, { method: 'POST', body: payload })",
+			'}',
+		].join('\n'),
+	}
+	expect((await codemod.transform(files, context)).files).toEqual(files)
+})
+
 test.each([
 	[
 		'fetch("https://example.test/v1", { method: "POST", headers: { Authorization: "Bearer {{secret:MAIL}}", Accept: "application/json" } })',
