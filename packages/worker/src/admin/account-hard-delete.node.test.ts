@@ -225,6 +225,29 @@ async function userCount(db: D1Database, username: string) {
 	return Number(row?.count ?? 0)
 }
 
+function interruptFinalPurge(
+	db: D1Database,
+	beforeFailure?: () => Promise<void>,
+) {
+	const batch = db.batch.bind(db)
+	return vi
+		.spyOn(db, 'batch')
+		.mockImplementation(async <T>(statements: Array<D1PreparedStatement>) => {
+			if (
+				statements.some(
+					(statement) =>
+						'query' in statement &&
+						typeof statement.query === 'string' &&
+						statement.query.startsWith('DELETE FROM users WHERE id = ?'),
+				)
+			) {
+				await beforeFailure?.()
+				throw new Error('Cleanup interrupted.')
+			}
+			return batch<T>(statements)
+		})
+}
+
 test('adminUserAccountDelete returns an approval URL and deletes only after approve', async () => {
 	const { env, appDb } = createEnv()
 	const adminId = await seedPerson(appDb, {
@@ -637,22 +660,7 @@ test('a partial delete resumes from the tombstone and the last admin is kept', a
 		actor,
 		target: { stableUserId: targetId },
 	})
-	const batch = appDb.batch.bind(appDb)
-	const interrupted = vi
-		.spyOn(appDb, 'batch')
-		.mockImplementation(async <T>(statements: Array<D1PreparedStatement>) => {
-			if (
-				statements.some(
-					(statement) =>
-						'query' in statement &&
-						typeof statement.query === 'string' &&
-						statement.query.startsWith('DELETE FROM users WHERE id = ?'),
-				)
-			) {
-				throw new Error('Cleanup interrupted.')
-			}
-			return batch<T>(statements)
-		})
+	const interrupted = interruptFinalPurge(appDb)
 	try {
 		await expect(
 			approveAdminAccountDeletion({
@@ -1002,6 +1010,84 @@ test('retains the restored account graph when restore wins before the final purg
 	} finally {
 		pause.mockRestore()
 	}
+})
+
+test('claims the website confirmation before cleanup and recovers it with a fresh approval', async () => {
+	const { env, appDb } = createEnv()
+	const adminId = await seedPerson(appDb, {
+		id: 1,
+		username: 'ops-admin',
+		email: 'admin@example.com',
+		admin: true,
+	})
+	const username = 'website-deletion'
+	const targetId = await seedPerson(appDb, {
+		id: 2,
+		username,
+		email: 'original@example.com',
+	})
+	const actor = {
+		stableUserId: adminId,
+		email: 'admin@example.com',
+		username: 'ops-admin',
+		roles: ['admin'],
+	}
+	const websiteApproval = vi.fn(async () =>
+		appDb
+			.prepare(
+				`SELECT requested_by_stable_user_id, consumed_at
+			 FROM admin_account_deletion_approvals
+			 WHERE target_stable_user_id = ? AND expires_at > created_at`,
+			)
+			.bind(targetId)
+			.first(),
+	)
+	const interrupted = interruptFinalPurge(appDb, async () => {
+		await websiteApproval()
+	})
+	try {
+		await expect(
+			deleteAdminUserAccount({
+				env,
+				actor,
+				stableUserId: targetId,
+				handleConfirmation: username,
+				acknowledge: true,
+			}),
+		).rejects.toThrow('Account cleanup did not finish')
+	} finally {
+		interrupted.mockRestore()
+	}
+	expect(websiteApproval).toHaveBeenCalledTimes(1)
+	await expect(websiteApproval.mock.results[0]?.value).resolves.toEqual({
+		requested_by_stable_user_id: adminId,
+		consumed_at: expect.any(String),
+	})
+	const ctx = caller(env, adminId, actor.roles)
+	expect(
+		await adminHandleGetCapability.handler({ handle: username }, ctx),
+	).toMatchObject({
+		handleStatus: 'held',
+		cleanupIncomplete: true,
+	})
+	const fresh = await createAdminAccountDeletionApproval({
+		env,
+		actor,
+		target: { stableUserId: targetId },
+	})
+	expect(fresh.resuming).toBe(true)
+	await expect(
+		approveAdminAccountDeletion({
+			env,
+			actor,
+			approvalId: fresh.approvalId,
+			acknowledge: true,
+		}),
+	).resolves.toEqual({
+		handle: username,
+		cleanupStatus: 'complete',
+		handleReleased: true,
+	})
 })
 
 test('reports a held handle when the live personal org still reserves its slug', async () => {

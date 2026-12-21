@@ -813,6 +813,7 @@ export async function approveAdminAccountDeletion(input: {
 	approvalId: string
 	acknowledge: boolean
 	now?: Date
+	path?: '/admin/users' | '/admin/account-deletions'
 }) {
 	const now = input.now ?? new Date()
 	const nowIso = now.toISOString()
@@ -851,7 +852,7 @@ export async function approveAdminAccountDeletion(input: {
 			actor: input.actor,
 			targetStableUserId: row.target_stable_user_id,
 			acknowledge: input.acknowledge,
-			path: '/admin/account-deletions',
+			path: input.path ?? '/admin/account-deletions',
 		})
 	} catch (error) {
 		await releaseApproval({
@@ -944,11 +945,19 @@ export async function deleteAdminUserAccount(input: {
 		)
 	}
 	try {
-		const deleted = await executeAdminAccountHardDelete({
+		const now = new Date()
+		const { approvalId } = await createAdminAccountDeletionApproval({
 			env: input.env,
 			actor: input.actor,
-			targetStableUserId: input.stableUserId,
+			target: { stableUserId: input.stableUserId },
+			now,
+		})
+		const deleted = await approveAdminAccountDeletion({
+			env: input.env,
+			actor: input.actor,
+			approvalId,
 			acknowledge: input.acknowledge,
+			now,
 			path: '/admin/users',
 		})
 		return { ok: true as const, ...deleted }
