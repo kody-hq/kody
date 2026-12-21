@@ -756,8 +756,10 @@ resolution. Other traffic can still share an isolate.
    isolate id even when only MCP has a location. Use independent origin and edge
    totals to check coverage. An edge rejection or an interruption before routing
    can leave no start. Overlap alone cannot identify the allocator.
-10. `executePhase` is the last work checkpoint. `executeAtMs` records the first
-    observed offset of each phase, `executePhaseMs` the latest phase offset.
+10. `executePhase` is the last reported work checkpoint. The
+    [tail](../../../packages/worker/src/usage/workload-tail.ts) records the
+    first marker it receives for each reported phase in `executeAtMs` and the
+    latest phase offset in `executePhaseMs`. Unreported phases have no entry.
     Times are milliseconds since route match. Some work overlaps.
     `registry_start` marks the start of registry assembly, `registry` the wait
     for it. Only hosted requests that start admission have an `admission`
@@ -794,8 +796,10 @@ resolution. Other traffic can still share an isolate.
     sum can exceed the JSON budget without truncation. Rejected oversized blocks
     report their measured bytes and an error reply. A fresh reply from another
     execution context can supply this count without hosted limiting. These sizes
-    exclude HTTP framing and do not measure heap use or delivery. A maximum of
-    24 progress updates and one exit checkpoint are published per handler.
+    exclude HTTP framing and do not measure heap use or delivery. The
+    [request trace](../../../packages/worker/src/usage/execute-request-trace.ts)
+    publishes at most 24 progress markers (including the initial `access`
+    marker) and one exit checkpoint per handler.
 
 Use stable workload and outcome categories for aggregate charts. Keep request
 and isolate labels in short-lived operational logs. Never attach names, paths,

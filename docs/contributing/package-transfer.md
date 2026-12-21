@@ -230,7 +230,10 @@ or record the staged credential needs, it reports
 `staged_credential_needs_unavailable`. The
 [Git stager](../../packages/worker/src/repo/published-source-sync.ts) requires
 the default branch tip to match the published commit and pushes to a staging ref
-instead of advancing the default branch.
+instead of advancing the default branch. The release stager reports a Git
+precondition failure as `staged_git_ref_unavailable` without retrying it. If the
+source branch tip differs, publish or reconcile it before running a fresh dry
+run.
 
 Packages that import other packages in the same batch stage in dependency order
 ([co-moving order](../../packages/worker/src/package-transfer/co-moving-order.ts)).

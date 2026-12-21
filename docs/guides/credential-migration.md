@@ -81,6 +81,11 @@ before rolling back to code that uses placeholders.
 The gateway rules that existing legacy code still relies on are in
 [Legacy placeholders](../use/secrets-and-values.md#legacy-placeholders).
 
+The runtime logs a
+[deprecation warning](../../packages/worker/src/package-runtime/package-secret-get-warning.ts)
+at most once per `packageSecrets` helper instance for `get()`, not `has()`. Use
+a declared need and `credential(key)` instead.
+
 ## Legacy runtime names
 
 For legacy runtime names, `prefix: true` on `google` covers `google` and

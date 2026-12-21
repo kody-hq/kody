@@ -1,18 +1,7 @@
 /**
- * A package app that serves its pages with
- * `fetch(new URL(assetBasePath + '/…', request.url))` reads its own
- * platform-served files. Through the outbound gateway each such read spent a
- * daily outbound-fetch unit (uncached D1 quota reads) and then re-entered Kody
- * over the public network as a second request. A burst of page views (and of
- * scanner 404s, which can take three such reads each) multiplied both on the
- * shared APP_DB.
- *
- * The script that serves package apps registers its own HTTP handler here, and
- * the gateway hands a matching read straight to it. Every access decision is
- * the handler's, exactly as for the public request: only the outbound quota
- * and the network hop are skipped. A decodable `/_assets/<path>` never reaches
- * author code, so this cannot loop back into the app; anything else stays on
- * the outbound path.
+ * The gateway can send matching reads of an app's own platform-served assets
+ * to the package-app HTTP handler in process. The handler makes the access
+ * decision without charging outbound fetch quota or making a network hop.
  */
 import { credentialClientHeaderName } from '#worker/credentials/credential-client-header.ts'
 import { oauthGrantHeaderName } from '#mcp/oauth-grant-response.ts'
@@ -79,8 +68,8 @@ export function isPackageAppSelfFetch(
 
 /**
  * The app host's answer to `request`, served in process. `null` when this
- * script does not serve package apps, or when the answer is a redirect: the
- * caller then fetches it as before, so the app's `redirect` mode applies.
+ * script does not serve package apps, or when the answer has a 3xx status:
+ * the caller uses the outbound path so the request's `redirect` mode applies.
  */
 export async function dispatchPackageAppSelfFetch(input: {
 	env: Env
