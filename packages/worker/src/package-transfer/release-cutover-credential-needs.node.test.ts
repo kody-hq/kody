@@ -179,6 +179,26 @@ test('staged cutover atomically publishes credential needs in D1 so readers see 
 			supplier: 'publisher',
 		},
 	])
+
+	// An explicit KV "null" payload must stay missing rather than falling back to D1.
+	await writePublishedCredentialNeeds({
+		env,
+		sourceId,
+		publishedCommit: stagedCommit,
+		needs: null,
+	})
+	await expect(
+		loadPublishedCredentialNeeds({
+			env,
+			userId: dst,
+			sourceId,
+			loadManifest: async () => ({
+				name: '@dst/alpha',
+				exports: {},
+				kody: { id: 'alpha', description: 'Alpha' },
+			}),
+		}),
+	).rejects.toThrow(/Published credential needs are missing/)
 })
 
 test('prepareTransferCredentialNeedsCutoverStatement skips payloads over 1 MiB', async () => {
