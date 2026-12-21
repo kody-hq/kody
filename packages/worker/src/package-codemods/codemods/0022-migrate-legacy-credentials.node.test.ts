@@ -12,6 +12,89 @@ const packageManifest = {
 	kody: { id: 'demo', description: 'Example' },
 }
 
+test('migrates a fixed upload URL and Bearer header assembled from module constants only after a placement match', async () => {
+	const files = {
+		'package.json': JSON.stringify({
+			...packageManifest,
+			kody: {
+				...packageManifest.kody,
+				credentials: { KEY: { kind: 'secret', description: 'Key' } },
+			},
+		}),
+		'index.ts': [
+			"const filesBase = 'https://files.example.test'",
+			"const key = '{{secret:KEY}}'",
+			'export async function upload(form: FormData) {',
+			"  return fetch(filesBase + '/v1/files', { method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: form })",
+			'}',
+		].join('\n'),
+	}
+	const checkLegacyCredentialPlacement = async (
+		input: Parameters<
+			NonNullable<PackageCodemodContext['checkLegacyCredentialPlacement']>
+		>[0],
+	) => {
+		expect(input.approval).toEqual({
+			host: 'files.example.test',
+			inject: {
+				kind: 'header',
+				name: 'Authorization',
+				format: 'Bearer {value}',
+			},
+		})
+		expect(input.mappings).toMatchObject([{ key: 'KEY', kind: 'secret' }])
+		return 'match' as const
+	}
+	const result = await codemod.transform(files, {
+		...context,
+		checkLegacyCredentialPlacement,
+	})
+	expect(result.files['index.ts']).toContain(
+		'(await migrationCredential("KEY")).fetch("https://files.example.test/v1/files", { method: \'POST\', body: form })',
+	)
+	expect((await codemod.transform(result.files, context)).changed).toBe(false)
+	const denied = await codemod.transform(files, {
+		...context,
+		checkLegacyCredentialPlacement: async () => 'unverifiable',
+	})
+	expect(denied.files).toEqual(files)
+	expect(denied.needsManual).toContainEqual({
+		path: 'index.ts',
+		message: expect.stringContaining('unverifiable'),
+	})
+	const shadowed = {
+		...files,
+		'index.ts': files['index.ts'].replace(
+			'form: FormData',
+			'form: FormData, filesBase: string',
+		),
+	}
+	expect((await codemod.transform(shadowed, context)).files).toEqual(shadowed)
+	const switchShadowed = {
+		...files,
+		'index.ts': [
+			"const key = '{{secret:KEY}}'",
+			'export async function upload(mode: number) {',
+			'  switch (mode) {',
+			'    case 1: return fetch("https://files.example.test/v1/files", { headers: { Authorization: key } })',
+			'    case 2: const key = "public"; return key',
+			'  }',
+			'}',
+		].join('\n'),
+	}
+	expect((await codemod.transform(switchShadowed, context)).files).toEqual(
+		switchShadowed,
+	)
+	const multiple = {
+		...files,
+		'index.ts': files['index.ts'].replace(
+			"'Bearer ' + key",
+			"'Bearer ' + key, 'X-Key': key",
+		),
+	}
+	expect((await codemod.transform(multiple, context)).files).toEqual(multiple)
+})
+
 test.each([
 	[
 		'fetch("https://example.test/v1", { method: "POST", headers: { Authorization: "Bearer {{secret:MAIL}}", Accept: "application/json" } })',

@@ -13,6 +13,8 @@ import {
 	findPlaceholderMatches,
 	forEachScannableModule,
 	getNodeName,
+	resolveStringExpression,
+	shadowedConstantNames,
 	walkAst,
 } from '#worker/credentials/module-placeholder-scan.ts'
 import { packageCredentialSlotNamePattern } from '#worker/package-registry/types.ts'
@@ -218,9 +220,10 @@ function literalRequest(
 	mounts: Record<string, unknown>,
 	packageSecrets: string | undefined,
 	unshadowed: (name: string) => boolean,
+	constants: ReadonlyMap<string, string>,
 ): RequestMigration | null {
 	const [urlNode, initNode] = node.arguments ?? []
-	const urlText = literal(urlNode)
+	const urlText = resolveStringExpression(urlNode, constants)
 	if (!urlText || (node.arguments?.length ?? 0) > 2) return null
 	const wholeUrl = wholeKey(urlText)
 	let url: URL
@@ -238,7 +241,27 @@ function literalRequest(
 	const headers = init.find((field) => property(field) === 'headers')
 	const headerFields = headers ? properties(headers.value as AstNode) : []
 	if (!headerFields) return null
-	const allMatches = findPlaceholderMatches(slice(node))
+	const staticStrings = [
+		urlNode,
+		...headerFields.map((field) => field.value as AstNode),
+	]
+		.flatMap((value) => {
+			if (!value || value.type === 'StringLiteral') return []
+			const text = resolveStringExpression(value, constants)
+			return text === null
+				? []
+				: [{ start: value.start as number, end: value.end as number, text }]
+		})
+		.sort((left, right) => right.start - left.start)
+	const callStart = node.start as number
+	let matchSource = slice(node)
+	for (const { start, end, text } of staticStrings) {
+		matchSource =
+			matchSource.slice(0, start - callStart) +
+			JSON.stringify(text) +
+			matchSource.slice(end - callStart)
+	}
+	const allMatches = findPlaceholderMatches(matchSource)
 	const mountedReads = headerFields.filter((field) => {
 		const value = field.value as AstNode
 		return (
@@ -447,7 +470,7 @@ function literalRequest(
 	for (const field of headerFields) {
 		const name = property(field)!
 		const value = field.value as AstNode
-		const text = literal(value)
+		const text = resolveStringExpression(value, constants)
 		const match = text == null ? undefined : findPlaceholderMatches(text)[0]
 		let key: string | null = null
 		if (mountedReads.includes(field)) {
@@ -613,6 +636,21 @@ async function transform(
 	for (const [path, ast] of modules) {
 		const source = owned[path]!
 		const edits: Array<Edit> = []
+		const moduleStrings = new Map<string, string>()
+		for (const statement of ast.program?.body ??
+			(Array.isArray(ast.body) ? ast.body : [])) {
+			if (
+				statement.type !== 'VariableDeclaration' ||
+				statement.kind !== 'const'
+			)
+				continue
+			for (const declaration of statement.declarations ?? []) {
+				const name = getNodeName(declaration.id)
+				const value = literal(declaration.init)
+				if (declaration.id?.type === 'Identifier' && name && value !== null)
+					moduleStrings.set(name, value)
+			}
+		}
 		const identifiers = new Map<string, number>()
 		const imports = new Map<string, string>()
 		const importUses = new Map<string, number>()
@@ -742,7 +780,7 @@ async function transform(
 				call.callee?.type === 'Identifier' &&
 				getNodeName(call.callee) === authenticated
 			) {
-				unresolved(path, start)
+				unresolved(path, start, 'authenticated fetch wrapper')
 				const exact = literal(call.arguments?.[0])
 				const known = exact
 					? [exact]
@@ -750,13 +788,32 @@ async function transform(
 				if (known.length)
 					reviews.push({ path: prefix + path, line, possibleNeeds: known })
 			} else if (plainFetch && fetchCalls.includes(call)) {
+				const constants = new Map<string, string>()
+				if (
+					moduleStrings.size &&
+					!ancestors.some(
+						({ type }) => type === 'SwitchCase' || type === 'TSModuleBlock',
+					)
+				) {
+					const shadowed = shadowedConstantNames(ancestors, call)
+					for (const [name, value] of moduleStrings) {
+						if (!shadowed.has(name)) constants.set(name, value)
+					}
+				}
 				request = literalRequest(
 					call,
 					source,
 					manifest.kody.secretMounts ?? {},
 					unshadowedHelper(mounted, 'get') ? mounted : undefined,
 					(name) => identifiers.get(name) === bodyBuiltins.get(name),
+					constants,
 				)
+				if (
+					!request &&
+					findPlaceholderMatches(source.slice(start, end)).length > 0 &&
+					resolveStringExpression(call.arguments?.[0], constants) === null
+				)
+					unresolved(path, start, 'dynamic request URL')
 			}
 			if (!request) continue
 			if (edits.some((edit) => edit.start < end && start < edit.end)) {
