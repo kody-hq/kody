@@ -42,7 +42,19 @@ export type PackageAppCapabilityHostFacts = {
 	platformCapabilityNames: Array<string>
 }
 
-type PackageCodemodHostFactKind = 'package-app-capabilities'
+type PackageCodemodHostFactKind =
+	| 'package-app-capabilities'
+	| 'legacy-credential-placement'
+
+export type LegacyCredentialPlacementCheck = (input: {
+	mappings: ReadonlyArray<{
+		key: string
+		kind: string
+		provider?: string
+		supplier?: string
+	}>
+	approval: Record<string, unknown>
+}) => Promise<'match' | 'placement mismatch' | 'unverifiable'>
 
 /** Host facts about the package being repaired, never read from its files. */
 export type PackageCodemodContext = {
@@ -59,6 +71,7 @@ export type PackageCodemodContext = {
 	 * codemods that request them through `hostFacts`.
 	 */
 	packageAppCapabilities?: PackageAppCapabilityHostFacts
+	checkLegacyCredentialPlacement?: LegacyCredentialPlacementCheck
 }
 
 export type PackageCodemod = {

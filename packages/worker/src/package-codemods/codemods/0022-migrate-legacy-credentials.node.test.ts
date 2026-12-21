@@ -1,0 +1,197 @@
+import { expect, test } from 'vitest'
+import { getPackageCodemodById } from '../registry.ts'
+import type { PackageCodemodContext } from '../types.ts'
+
+const codemod = getPackageCodemodById('0022-migrate-legacy-credentials')!
+const context: PackageCodemodContext = {
+	packageName: '@scope/demo',
+	checkLegacyCredentialPlacement: async () => 'match',
+}
+const packageManifest = {
+	name: context.packageName,
+	kody: { id: 'demo', description: 'Example' },
+}
+
+test.each([
+	[
+		'fetch("https://example.test/v1", { method: "POST", headers: { Authorization: "Bearer {{secret:MAIL}}", Accept: "application/json" } })',
+		'fetch("https://example.test/v1", { method: "POST", headers: { Accept: "application/json" } })',
+		'MAIL',
+	],
+	[
+		'fetch("https://example.test/v1?key=%7B%7Bsecret%3AMAIL%7D%7D&size=1")',
+		'fetch("https://example.test/v1?size=1")',
+		'MAIL',
+	],
+	[
+		'fetch("https://example.test/v1", { headers: { Authorization: "{{secret-basic:username=USER,password=PASS}}" } })',
+		'fetch("https://example.test/v1")',
+		'USER',
+	],
+	[
+		'fetch("https://example.test/v1", { headers: { Authorization: "Bearer {{integration-token:mail}}" } })',
+		'fetch("https://example.test/v1")',
+		'mail',
+	],
+])(
+	'migrates request %s and leaves inert text unchanged',
+	async (before, after, key) => {
+		const inert = 'const example = "Try {{secret:EXAMPLE}}"'
+		const files = {
+			'package.json': JSON.stringify(packageManifest),
+			'index.ts': `${inert}\nexport async function run() { return ${before} }`,
+		}
+		const result = await codemod.transform(files, context)
+		expect(result.needsManual).toEqual([])
+		expect(result.files['index.ts']).toContain(inert)
+		expect(result.files['index.ts']).toContain(
+			`(await migrationCredential("${key}")).${after}`,
+		)
+		expect(result.ownerDetail).toHaveProperty('review')
+		expect(await codemod.transform(result.files, context)).toMatchObject({
+			files: result.files,
+			changed: false,
+		})
+	},
+)
+
+test('reports an OAuth helper and switches a directly consumed package mount', async () => {
+	const manifest = {
+		...packageManifest,
+		kody: {
+			...packageManifest.kody,
+			credentials: {
+				mail: { kind: 'oauth', description: 'Mail' },
+				PAT: { kind: 'secret', description: 'Key' },
+			},
+			secretMounts: { pat: { name: 'PAT', scope: 'package' } },
+		},
+	}
+	const files = {
+		'package.json': JSON.stringify(manifest),
+		'index.ts': `
+			import { createAuthenticatedFetch as open, packageSecrets } from 'kody:runtime'
+			export async function run() {
+				const request = await open('mail')
+				await request('/v1')
+				return fetch('https://example.test', { headers: { 'X-Key': packageSecrets.get('pat') } })
+			}
+		`,
+	}
+	const result = await codemod.transform(files, context)
+	expect(result.needsManual).toContainEqual({
+		path: 'index.ts',
+		message: expect.stringContaining('Line 5:'),
+	})
+	expect(result.files['package.json']).toBe(files['package.json'])
+	expect(result.files['index.ts']).toContain(
+		"const request = await open('mail')",
+	)
+	expect(result.files['index.ts']).toContain(
+		'(await migrationCredential("PAT")).fetch("https://example.test")',
+	)
+	expect((await codemod.transform(result.files, context)).changed).toBe(false)
+})
+
+test('reports a shadowed request and does not convert a partial name-mode package', async () => {
+	const files = {
+		'package.json': JSON.stringify(packageManifest),
+		'index.ts': [
+			'export async function run(fetch) {',
+			'  return fetch("https://example.test", { headers: { "X-Key": "{{secret:MAIL}}" } })',
+			'}',
+		].join('\n'),
+	}
+	expect(await codemod.transform(files, context)).toMatchObject({
+		changed: false,
+		files,
+		needsManual: [
+			{ path: 'index.ts', message: expect.stringContaining('Line 2:') },
+		],
+	})
+})
+
+test.each([
+	'export async function run() { return fetch("https://example.test/v1", { headers: { Authorization: "{{secret-basic:username=USER,password=PASS}}", "X-Tenant": "acme" } }) }',
+	'export async function run(arg = fetch("https://example.test", { headers: { "X-Key": "{{secret:MAIL}}" } })) {}',
+	'export class Request { request = fetch("https://example.test", { headers: { "X-Key": "{{secret:MAIL}}" } }) }',
+	'import { packageSecrets as secrets } from "kody:runtime"; export const key = secrets.get("pat")',
+	'import { createAuthenticatedFetch as open } from "kody:runtime"; export const request = await open("mail")',
+])(
+	'leaves unsupported calls intact with a line finding: %s',
+	async (source) => {
+		const files = {
+			'package.json': JSON.stringify(packageManifest),
+			'index.ts': source,
+		}
+		const result = await codemod.transform(files, context)
+		expect(result.files).toEqual(files)
+		expect(result.needsManual).toContainEqual({
+			path: 'index.ts',
+			message: expect.stringContaining('Line 1:'),
+		})
+	},
+)
+
+test('reports a rolled-back placeholder at its original line', async () => {
+	const files = {
+		'package.json': JSON.stringify(packageManifest),
+		'index.ts': [
+			'export async function run() {',
+			'  await fetch("https://example.test", { headers: { "X-Key": "{{secret:MAIL}}" } })',
+			'  return fetch("https://example.test", { body: "{{secret:OTHER}}" })',
+			'}',
+		].join('\n'),
+	}
+	const result = await codemod.transform(files, context)
+	expect(result.files).toEqual(files)
+	expect(result.needsManual).toContainEqual({
+		path: 'index.ts',
+		message: expect.stringContaining('Line 3:'),
+	})
+})
+
+test('reports retained findings at their returned source lines', async () => {
+	const files = {
+		'package.json': JSON.stringify({
+			...packageManifest,
+			kody: {
+				...packageManifest.kody,
+				credentials: { MAIL: { kind: 'secret', description: 'Mail' } },
+			},
+		}),
+		'index.ts': [
+			'import { packageSecrets as secrets } from "kody:runtime"',
+			'export const key = secrets.get("pat")',
+			'export async function run() {',
+			'  await fetch(',
+			'    "https://example.test",',
+			'    { headers: { "X-Key": "{{secret:MAIL}}" } },',
+			'  ); secrets.get("pat")',
+			'  return fetch("https://example.test", { headers: { "Other-Key": "{{secret:MAIL}}" } })',
+			'}',
+		].join('\n'),
+	}
+	const result = await codemod.transform(files, {
+		...context,
+		checkLegacyCredentialPlacement: async ({ approval }) =>
+			(approval.inject as { name: string }).name === 'X-Key'
+				? 'match'
+				: 'placement mismatch',
+	})
+	expect(result.changed).toBe(true)
+	expect(result.needsManual).toContainEqual({
+		path: 'index.ts',
+		message: expect.stringContaining('Line 3:'),
+	})
+	expect(result.files['index.ts']).toContain('Other-Key')
+	expect(result.needsManual).toContainEqual({
+		path: 'index.ts',
+		message: 'Line 5: Legacy credential use requires manual review.',
+	})
+	expect(result.needsManual).toContainEqual({
+		path: 'index.ts',
+		message:
+			'Line 6: Legacy credential use requires manual review: placement mismatch.',
+	})
+})
