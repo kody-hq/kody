@@ -216,6 +216,25 @@ test('toApiError remaps exhausted artifact-rebuild D1 export wrappers to 503 (KO
 	expect(apiError.cause).toBe(exhausted)
 })
 
+test.each([
+	['a plain Error', (message: string) => new Error(message)],
+	[
+		'a wrapped cause',
+		(message: string) => new Error('rpc failed', { cause: new Error(message) }),
+	],
+])(
+	'toApiError maps a disallowed repo path from %s to 400 invalid_request',
+	(_label, build) => {
+		const message =
+			'Repo path ".git" is not allowed for repo session paths: paths cannot contain ".git" segments.'
+		expect(toApiError(build(message))).toMatchObject({
+			status: 400,
+			code: 'invalid_request',
+			message,
+		})
+	},
+)
+
 test('toApiError keeps non-transient internal failures as generic 500', () => {
 	const original = new Error('unexpected storage corruption')
 	const apiError = toApiError(original)

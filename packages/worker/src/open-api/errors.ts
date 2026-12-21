@@ -298,14 +298,14 @@ export function toApiError(
 	},
 ): ApiError {
 	if (error instanceof ApiError) return error
-	if (
-		error instanceof Error &&
-		error.message.startsWith('Repo path "') &&
-		isRepoDisallowedPathMessage(error.message) &&
-		isMcpCallerError(error)
-	) {
-		return invalidRequest(error.message)
-	}
+	// Match on message only: McpCallerError identity is lost across DO RPC.
+	const disallowedPathError = getErrorCauseChain(error).find(
+		(entry): entry is Error =>
+			entry instanceof Error &&
+			entry.message.startsWith('Repo path "') &&
+			isRepoDisallowedPathMessage(entry.message),
+	)
+	if (disallowedPathError) return invalidRequest(disallowedPathError.message)
 	const packageNameError = getErrorCauseChain(error).find(
 		(entry) => entry instanceof PackageNameInputError,
 	)
