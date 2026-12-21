@@ -1,12 +1,34 @@
 import { expect, test } from 'vitest'
 import {
 	createEchoRedactionStream,
+	redactEchoedJsonFields,
 	redactEchoedSecrets,
 	redactEchoedSecretsInError,
 	secretRedactionWarningHeaderName,
 } from './echo-redaction.ts'
 
 const encoder = new TextEncoder()
+
+test('provider JSON redaction handles deeply nested arrays and objects', () => {
+	const depth = 10_000
+	const input = JSON.parse(
+		'{"nested":'.repeat(depth) + '{"echo":"credential"}' + '}'.repeat(depth),
+	) as Record<string, unknown>
+	const nestedArrays = JSON.parse(
+		'['.repeat(depth) + '"credential"' + ']'.repeat(depth),
+	) as Array<unknown>
+	const redacted = redactEchoedJsonFields({ input, nestedArrays }, [
+		'credential',
+	])
+	let object = redacted.input as Record<string, unknown>
+	let array: unknown = redacted.nestedArrays
+	for (let i = 0; i < depth; i++) {
+		object = object.nested as Record<string, unknown>
+		array = (array as Array<unknown>)[0]
+	}
+	expect(object.echo).toBe('[REDACTED SECRET]')
+	expect(array).toBe('[REDACTED SECRET]')
+})
 
 async function redactChunks(
 	chunks: Array<Uint8Array>,
