@@ -45,6 +45,12 @@ function containsSearchPhrase(query: string, phrase: string) {
 	return ` ${query} `.includes(` ${phrase} `)
 }
 
+function findOnboardingHost(query: string) {
+	return onboardingHostAliases.find(({ alias }) =>
+		containsSearchPhrase(query, alias),
+	)
+}
+
 function isBareOnboardingQuery(query: string) {
 	const topic = query.replace(
 		/^(?:how (?:do|can|should) i|help me|please) /,
@@ -67,9 +73,21 @@ function buildOnboardingGuidance(input: SearchGuidanceContext) {
 	) {
 		return undefined
 	}
-	const host = onboardingHostAliases.find(({ alias }) =>
-		containsSearchPhrase(query, alias),
-	)
+	const kodyConnectionTarget =
+		/\b(?:add|connect(?:ing)?) (.+?) (?:to|into|with|in) kody\b/.exec(
+			query,
+		)?.[1]
+	const targetHost = kodyConnectionTarget
+		? findOnboardingHost(kodyConnectionTarget)
+		: undefined
+	if (
+		kodyConnectionTarget &&
+		(/\b(?:mcp servers?|tools?)$/.test(kodyConnectionTarget) ||
+			(!targetHost && /\bapps?$/.test(kodyConnectionTarget)))
+	) {
+		return undefined
+	}
+	const host = targetHost ?? findOnboardingHost(query)
 	if (
 		!host &&
 		!containsSearchPhrase(query, 'kody') &&
@@ -81,9 +99,6 @@ function buildOnboardingGuidance(input: SearchGuidanceContext) {
 		? ` ${query} `.replace(` ${host.alias} `, ' ').trim()
 		: query
 	if (
-		/\b(?:add|connect(?:ing)?)\b.*\b(?:mcp servers?|apps?|tools?) (?:to|into|with|in) kody\b/.test(
-			query,
-		) ||
 		/\b(?:api keys?|credentials?|employees?|integrations?|kody cli|packages?|repositor(?:y|ies)|secrets?|tokens?)\b/.test(
 			otherTargets,
 		) ||
