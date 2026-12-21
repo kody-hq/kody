@@ -1,4 +1,7 @@
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { saveSecret } from '#worker/secrets/service.ts'
@@ -13,6 +16,8 @@ import {
 } from '#app/package-app-session.ts'
 import { handlePackageAppRequest } from '#app/handlers/package-app.ts'
 import { authorizePackageAppVisitorForOrg } from '#app/package-app-visit-authorization.ts'
+import { sessionRequestFor } from '#worker/authorization/package-viewer-access.ts'
+import { createProfile } from '#worker/profiles/service.ts'
 import { packageAppVisitorHeaderName } from './package-app-visitor-header.ts'
 
 /**
@@ -121,6 +126,77 @@ test(
 			scopes: ['profile'],
 		})
 		expect(body.cookie).toBeNull()
+	},
+)
+
+test(
+	'a profile visit has the same verified profile in the app header and capability',
+	{ timeout: 120_000 },
+	async () => {
+		const t = await setup()
+		const userId = personIdFromStored(t.ownerId)
+		const profileOrgId = ownerIdFromStored(t.appOwnerId)
+		const { id, name } = await createProfile(
+			{
+				env,
+				request: sessionRequestFor({
+					userId,
+					username: t.username,
+					personalOrgId: profileOrgId,
+				}),
+				orgId: profileOrgId,
+				actor: { userId, profileId: null, isOwner: true },
+				holds: () => true,
+			},
+			{
+				name: 'display',
+				grants: [
+					{
+						resourceType: 'app',
+						resourceId: t.packageId,
+						permissions: ['app:execute'],
+					},
+				],
+			},
+		)
+		const [setCookie] = await createPackageAppSessionCookie({
+			env,
+			session: {
+				stableUserId: userId,
+				username: t.username,
+				host: 'kody.dev',
+				credential: {
+					kind: 'mcp-oauth',
+					id: null,
+					scopes: ['app:execute'],
+					profileId: id,
+					profileChain: [id],
+					profileOrgId,
+				},
+			},
+			slug: 'visitor-app',
+			secure: true,
+			expiresAt: Date.now() + 60_000,
+		})
+		const request = new Request(
+			`https://kody.dev/@${t.username}/packages/visitor-app`,
+			{
+				headers: {
+					Cookie: setCookie?.split(';')[0] ?? '',
+					[packageAppVisitorHeaderName]: JSON.stringify({
+						profile: { id: 'forged', name: 'forged' },
+					}),
+				},
+			},
+		)
+		const response = await handlePackageAppRequest(request, env)
+		expect(response.status).toBe(200)
+		const body = (await response.json()) as { header: string; me: unknown }
+		expect(JSON.parse(body.header)).toMatchObject({
+			userId,
+			profile: { id, name },
+		})
+		expect(body.me).toMatchObject({ user_id: userId, profile: { id, name } })
 	},
 )
 

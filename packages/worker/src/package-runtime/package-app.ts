@@ -36,7 +36,6 @@ import {
 	readRawPackageAppWorkerTemplate,
 } from './published-runtime-artifacts.ts'
 import { readTransferArtifactPublication } from './transfer-artifact-publications.ts'
-import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { packageAppCookieNameDroppedLabel } from '@kody-internal/shared/package-app-cookie-name.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -467,8 +466,12 @@ export function createPackageAppWorkerCacheKey(input: {
 	])
 }
 
+type PackageAppCallerContext = ReturnType<typeof createMcpCallerContext> & {
+	visitorProfile?: RuntimePackageAppVisitor['profile']
+}
+
 function packageAppVisitorOf(
-	callerContext: McpCallerContext,
+	callerContext: PackageAppCallerContext,
 	servingUsername?: string,
 ): { orgSlug: string | null; visitor: RuntimePackageAppVisitor | null } {
 	const request = callerContext.request
@@ -484,6 +487,9 @@ function packageAppVisitorOf(
 			userId: request.actor.userId,
 			username: request.actor.username ?? '',
 			role: request.membership?.role ?? null,
+			...(callerContext.visitorProfile
+				? { profile: callerContext.visitorProfile }
+				: {}),
 		},
 	}
 }
@@ -1702,7 +1708,7 @@ export async function buildPackageAppWorker(input: {
 	preview?: SealedPackageAppPreview
 	anonymousPreviewShare?: boolean
 	runtime: {
-		callerContext: ReturnType<typeof createMcpCallerContext>
+		callerContext: PackageAppCallerContext
 		servingUsername?: string
 		hostedOrigin?: string
 		mount?: PackageAppMount
@@ -2172,5 +2178,11 @@ export async function createPackageAppCallerContext(input: {
 		},
 		source: { kind: 'package-app' },
 	})
-	return withRequestBilling(callerContext, input.billing)
+	return withRequestBilling(
+		{
+			...callerContext,
+			...(visitor?.profile ? { visitorProfile: visitor.profile } : {}),
+		},
+		input.billing,
+	)
 }

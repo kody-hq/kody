@@ -1347,11 +1347,7 @@ async function servePreviewPackageApp(
 						withPackageAppVisitTicket(
 							!anonymousShare && visitor
 								? withPackageAppVisitorHeader(codeRequest, {
-										visitor: {
-											userId: visitor.userId,
-											username: visitor.username,
-											role: visitor.role,
-										},
+										visitor,
 										scopes: [],
 									})
 								: codeRequest,

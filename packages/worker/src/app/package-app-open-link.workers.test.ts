@@ -1,4 +1,5 @@
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env, exports } from 'cloudflare:workers'
 import { beforeEach, expect, test } from 'vitest'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
@@ -23,6 +24,7 @@ import {
 } from '#worker/test-support/package-app-access-fixture.ts'
 import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/package-app-custom-hostnames-test-schema.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 
 /**
  * Open links on the package-app origin, through the real Worker: the
@@ -52,6 +54,7 @@ beforeEach(async () => {
 	mutableEnv.SENTRY_ENVIRONMENT = 'production'
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	await seedPackageAppAccessFixture()
+	await ensureUsersTestSchema({ db: env.APP_DB, columns: ['avatar_key'] })
 	for (const person of Object.values(accessFixture.people)) {
 		invalidatePackageAppOwnerCache({
 			stableUserId: testStableUserIdFromEmail(person.email),
@@ -298,6 +301,9 @@ test('revoking the API token ends the visit its link opened', async () => {
 	const live = await open(`${privateOrigin}/`, cookie)
 	expect(live.openLink).toBeNull()
 	expect(live.status).toBe(500)
+	const nonProfile = await open(`${privateOrigin}/-/auth/me`, cookie)
+	expect(nonProfile.status).toBe(200)
+	expect(JSON.parse(nonProfile.body)).toHaveProperty('profile', null)
 
 	await revokeApiToken({ db: env.APP_DB, userId, tokenId: token.id })
 
@@ -306,6 +312,64 @@ test('revoking the API token ends the visit its link opened', async () => {
 	expect(visit.status).not.toBe(500)
 	const me = await open(`${privateOrigin}/-/auth/me`, cookie)
 	expect(me.status).toBe(401)
+})
+
+test('an app-execute-only profile visit identifies the profile in auth/me', async () => {
+	const userId = testStableUserIdFromEmail(accessFixture.people.owner.email)
+	const profile = { id: 'prf_display', name: 'display' }
+	const now = new Date().toISOString()
+	await env.APP_DB.batch([
+		env.APP_DB.prepare(
+			`INSERT INTO profiles (
+				id, org_id, acting_user_id, name, depth, expires_at,
+				created_by_user_id, created_at, updated_at
+			) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+		).bind(
+			profile.id,
+			accessFixture.orgId,
+			userId,
+			profile.name,
+			new Date(Date.now() + 10 * 60_000).toISOString(),
+			userId,
+			now,
+			now,
+		),
+		env.APP_DB.prepare(
+			`INSERT INTO grants (
+				id, org_id, resource_type, resource_id, subject_type, subject_id,
+				preset, created_by_user_id, created_at, updated_at
+			) VALUES ('grant-display', ?, 'app', ?, 'profile', ?, 'use', ?, ?, ?)`,
+		).bind(accessFixture.orgId, privateApp.id, profile.id, userId, now, now),
+		env.APP_DB.prepare(
+			`INSERT INTO grant_permissions (grant_id, permission)
+			 VALUES ('grant-display', 'app:execute')`,
+		),
+	])
+	const opened = await open(
+		await mintLink({
+			person: 'owner',
+			credential: {
+				kind: 'mcp-oauth',
+				id: null,
+				scopes: ['app:execute'],
+				profileId: profile.id,
+				profileChain: [profile.id],
+				profileOrgId: ownerIdFromStored(accessFixture.orgId),
+			},
+		}),
+	)
+	expect(opened.status).toBe(302)
+	const cookie = opened.session ?? ''
+	const me = await open(`${privateOrigin}/-/auth/me`, cookie)
+	expect(me.status).toBe(200)
+	expect(JSON.parse(me.body)).toMatchObject({ userId, role: 'owner', profile })
+
+	await env.APP_DB.prepare('UPDATE profiles SET expires_at = ? WHERE id = ?')
+		.bind(now, profile.id)
+		.run()
+	const expired = await open(`${privateOrigin}/-/auth/me`, cookie)
+	expect(expired.status).toBe(403)
+	expect(JSON.parse(expired.body)).toEqual({ error: 'forbidden' })
 })
 
 test('a refused agent credential never falls back to the person on a public app', async () => {

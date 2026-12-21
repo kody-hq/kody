@@ -9,8 +9,8 @@ import type {
  * `createPackageCodeRequest` has stripped every inbound `X-Kody-*` header, so
  * a browser or upstream cannot forge it. It carries `userId`, `username`,
  * `role` (the visitor's role in the owning org, null for anyone who is not a
- * member), `profile` (the agent profile acting for that person through
- * `appFetch`, null for the person themselves), and a snapshot of the live
+ * member), `profile` (the agent profile acting for that person, null for
+ * the person themselves), and a snapshot of the live
  * consent scopes. It grants no authority:
  * credential consumers recheck the current grant before use.
  */
@@ -24,11 +24,17 @@ type PackageAppVisitorHeaderValue = {
 	scopes: ReadonlyArray<string>
 }
 
-export function packageAppVisitorHeaderValue(input: {
+type PackageAppVisitorHeaderInput = {
 	visitor: RuntimePackageAppVisitor | null
-	identity?: RuntimePackageAppIdentity | null
+	identity?:
+		| (RuntimePackageAppIdentity & Pick<RuntimePackageAppVisitor, 'profile'>)
+		| null
 	scopes?: ReadonlyArray<string>
-}): string | null {
+}
+
+export function packageAppVisitorHeaderValue(
+	input: PackageAppVisitorHeaderInput,
+): string | null {
 	const value: PackageAppVisitorHeaderValue | null = input.visitor
 		? {
 				userId: input.visitor.userId,
@@ -44,7 +50,12 @@ export function packageAppVisitorHeaderValue(input: {
 					userId: input.identity.userId,
 					username: input.identity.username,
 					role: null,
-					profile: null,
+					profile: input.identity.profile
+						? {
+								id: input.identity.profile.id,
+								name: input.identity.profile.name,
+							}
+						: null,
 					scopes: [...(input.scopes ?? ['profile'])],
 				}
 			: null
@@ -59,11 +70,7 @@ export function packageAppVisitorHeaderValue(input: {
 /** Set (or clear) the visitor header on a request bound for package code. */
 export function withPackageAppVisitorHeader(
 	request: Request,
-	input: {
-		visitor: RuntimePackageAppVisitor | null
-		identity?: RuntimePackageAppIdentity | null
-		scopes?: ReadonlyArray<string>
-	},
+	input: PackageAppVisitorHeaderInput,
 ) {
 	const value = packageAppVisitorHeaderValue(input)
 	const next = new Request(request)

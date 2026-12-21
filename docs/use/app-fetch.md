@@ -114,11 +114,14 @@ isolate, so no `app_fetch` run error exists.
 
 ## Identity
 
-`metaGetCurrentUser()` and `X-Kody-Visitor` carry the person's `user_id`, plus
-`profile: { id, name }` for profile tokens (else `null`); the run record and
-Visitors list show the profile. [Open links](#open-link) identify the same way.
-Visitor-need credentials (`credential.visitor()`, `visitorNeed`) use the
-caller's narrowing; a profile reaches one only if its chain has Use on it.
+`metaGetCurrentUser()` returns the person's stable `user_id` (`userId` in the
+platform-set `X-Kody-Visitor` header), plus `profile: { id, name }` for a
+profile credential or `profile: null` otherwise. Use `profile.id` to distinguish
+the acting profile from the person behind it. The run record and Visitors list
+show the profile. [Open links](#open-link) preserve the same identity, and the
+browser's `GET /-/auth/me` returns `userId` and `profile` from the visit
+session. Visitor-need credentials (`credential.visitor()`, `visitorNeed`) use
+the caller's narrowing; a profile reaches one only if its chain has Use on it.
 
 ## Consent
 
