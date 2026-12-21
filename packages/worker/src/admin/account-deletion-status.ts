@@ -7,6 +7,41 @@ export const adminAccountDeletionStatuses = [
 	'cleanup_incomplete',
 ] as const
 
+// A zero-lifetime approval is a receipt, not a link. Its consumption
+// timestamp identifies the exact tombstone written in the same batch.
+export function adminCleanupStartedSql(user: 'u' | 'person') {
+	return `EXISTS (
+		SELECT 1 FROM admin_account_deletion_approvals a
+		WHERE a.target_stable_user_id = ${user}.stable_user_id
+		  AND a.consumed_at = ${user}.deleted_at
+		  AND a.expires_at = a.created_at
+	)`
+}
+
+export function adminCleanupReceiptStatement(
+	db: D1Database,
+	input: {
+		targetStableUserId: string
+		actorStableUserId: string
+		deletedAt: string
+	},
+) {
+	return db
+		.prepare(
+			`INSERT INTO admin_account_deletion_approvals (
+				id, target_stable_user_id, requested_by_stable_user_id, created_at, expires_at, consumed_at
+			) SELECT ?, ?, ?, ?, ?, ? WHERE changes() = 1`,
+		)
+		.bind(
+			crypto.randomUUID(),
+			input.targetStableUserId,
+			input.actorStableUserId,
+			input.deletedAt,
+			input.deletedAt,
+			input.deletedAt,
+		)
+}
+
 export async function loadAdminDeletedAccountStatus(
 	db: D1Database,
 	target: AdminUserTarget,
@@ -25,10 +60,7 @@ export async function loadAdminDeletedAccountStatus(
 		db
 			.prepare(
 				`SELECT u.stable_user_id, u.username, u.deleted_at,
-			        EXISTS (
-			            SELECT 1 FROM admin_account_deletion_approvals a
-			            WHERE a.target_stable_user_id = u.stable_user_id
-			        ) AS has_approval
+			        ${adminCleanupStartedSql('u')} AS cleanup_started
 			 FROM users u
 			 WHERE ${match.column} = ? AND u.deleted_at IS NOT NULL`,
 			)
@@ -37,7 +69,7 @@ export async function loadAdminDeletedAccountStatus(
 				stable_user_id: string
 				username: string
 				deleted_at: string
-				has_approval: number
+				cleanup_started: number
 			}>(),
 	)
 	if (!row) return null
@@ -45,7 +77,7 @@ export async function loadAdminDeletedAccountStatus(
 		stableUserId: row.stable_user_id,
 		handle: row.username,
 		deletedAt: row.deleted_at,
-		cleanupStatus: row.has_approval
+		cleanupStatus: row.cleanup_started
 			? ('cleanup_incomplete' as const)
 			: ('soft_deleted' as const),
 		handleReleased: false as const,

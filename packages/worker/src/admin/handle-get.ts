@@ -10,6 +10,7 @@ import {
 	compactReservedUsername,
 	reservedUsernameSeparatorCharacters,
 } from '#worker/identity/reserved-usernames.ts'
+import { adminCleanupStartedSql } from './account-deletion-status.ts'
 
 const handleHolderLimit = 50
 
@@ -127,9 +128,8 @@ export async function loadAdminHandleHolders(
 			   COUNT(*) OVER () AS total_matches,
 			   MAX(EXISTS (
 			     SELECT 1 FROM users person
-			     JOIN admin_account_deletion_approvals approval
-			       ON approval.target_stable_user_id = person.stable_user_id
 			     WHERE person.deleted_at IS NOT NULL
+			       AND ${adminCleanupStartedSql('person')}
 			       AND (
 			         (matched.owner_kind = 'user' AND person.stable_user_id = matched.owner_id)
 			         OR (matched.owner_kind = 'org' AND (

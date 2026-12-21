@@ -195,8 +195,8 @@ storage, OAuth grants, remote connectors).
   `created_at`, stored spelling, `deleted_at`, whether any matching holder
   remains, and whether account cleanup is incomplete. Not a public search path.
 - **Hard-delete recovery:** `adminUserGet` returns deletion metadata separately
-  from the live account record. If a tombstoned account still has a hard-delete
-  approval record, use the same approval page to resume cleanup or call
+  from the live account record. If an admin hard delete started cleanup for that
+  tombstone, use the same approval page to resume cleanup or call
   `adminUserAccountDelete` with its stable user id for a fresh approval. The
   approval response confirms whether cleanup completed and the account released
   its handle. `adminHandleGet` checks whether any matching holder currently

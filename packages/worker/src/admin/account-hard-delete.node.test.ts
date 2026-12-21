@@ -637,12 +637,34 @@ test('a partial delete resumes from the tombstone and the last admin is kept', a
 		actor,
 		target: { stableUserId: targetId },
 	})
-	await softDeleteUserAccount({
-		env,
-		userId: targetId as never,
-		actorUserId: adminId,
-		actorUsername: 'only-admin',
-	})
+	const batch = appDb.batch.bind(appDb)
+	const interrupted = vi
+		.spyOn(appDb, 'batch')
+		.mockImplementation(async <T>(statements: Array<D1PreparedStatement>) => {
+			if (
+				statements.some(
+					(statement) =>
+						'query' in statement &&
+						typeof statement.query === 'string' &&
+						statement.query.startsWith('DELETE FROM users WHERE id = ?'),
+				)
+			) {
+				throw new Error('Cleanup interrupted.')
+			}
+			return batch<T>(statements)
+		})
+	try {
+		await expect(
+			approveAdminAccountDeletion({
+				env,
+				actor,
+				approvalId: approval.approvalId,
+				acknowledge: true,
+			}),
+		).rejects.toMatchObject({ code: 'cleanup_failed' })
+	} finally {
+		interrupted.mockRestore()
+	}
 	const page = await readAdminAccountDeletionApproval({
 		env,
 		approvalId: approval.approvalId,
@@ -663,6 +685,91 @@ test('a partial delete resumes from the tombstone and the last admin is kept', a
 	expect(await userCount(appDb, 'half-deleted')).toBe(0)
 	expect(await isUsernameClaimedInIdentity(appDb, 'half-deleted')).toBe(false)
 	expect(await userCount(appDb, 'only-admin')).toBe(1)
+})
+
+test('never-approved links cannot turn a self-deletion into admin cleanup', async () => {
+	const { env, appDb } = createEnv()
+	const adminId = await seedPerson(appDb, {
+		id: 1,
+		username: 'ops-admin',
+		email: 'admin@example.com',
+		admin: true,
+	})
+	const username = 'self-deleted'
+	const targetId = await seedPerson(appDb, {
+		id: 2,
+		username,
+		email: 'self@example.com',
+	})
+	const actor = {
+		stableUserId: adminId,
+		email: 'admin@example.com',
+		username: 'ops-admin',
+	}
+	const target = { stableUserId: targetId }
+	const expired = await createAdminAccountDeletionApproval({
+		env,
+		actor,
+		target,
+		now: new Date(Date.now() - 48 * 60 * 60 * 1000),
+	})
+	await softDeleteUserAccount({
+		env,
+		userId: targetId as never,
+		actorUserId: targetId,
+		actorUsername: username,
+	})
+	const ctx = caller(env, adminId, ['admin'])
+	expect(
+		await readAdminAccountDeletionApproval({
+			env,
+			approvalId: expired.approvalId,
+		}),
+	).toEqual({ status: 'expired' })
+	expect(await adminUserGetCapability.handler({ username }, ctx)).toMatchObject(
+		{
+			user: null,
+			deletion: { cleanupStatus: 'soft_deleted', handleReleased: false },
+		},
+	)
+	expect(
+		await adminHandleGetCapability.handler({ handle: username }, ctx),
+	).toMatchObject({
+		handleStatus: 'held',
+		cleanupIncomplete: false,
+	})
+	await expect(
+		createAdminAccountDeletionApproval({ env, actor, target }),
+	).rejects.toMatchObject({ code: 'not_found' })
+
+	await restoreUserAccount({ env, userId: targetId as never })
+	const pending = await createAdminAccountDeletionApproval({
+		env,
+		actor,
+		target,
+	})
+	await softDeleteUserAccount({
+		env,
+		userId: targetId as never,
+		actorUserId: targetId,
+		actorUsername: username,
+	})
+	expect(
+		await readAdminAccountDeletionApproval({
+			env,
+			approvalId: pending.approvalId,
+		}),
+	).toEqual({ status: 'missing' })
+	await expect(
+		approveAdminAccountDeletion({
+			env,
+			actor,
+			approvalId: pending.approvalId,
+			acknowledge: true,
+		}),
+	).rejects.toMatchObject({ code: 'not_found' })
+	await restoreUserAccount({ env, userId: targetId as never })
+	expect(await userCount(appDb, username)).toBe(1)
 })
 
 test('resumes approved hard deletion after D1 overload and allows username reuse', async () => {

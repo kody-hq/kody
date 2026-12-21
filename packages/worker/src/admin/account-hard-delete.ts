@@ -64,7 +64,11 @@ import {
 	type AdminAccountDeletionSummary,
 } from '#universal/admin-account-deletion.ts'
 import { adminOperationResult } from './operation-result.ts'
-import { loadAdminDeletedAccountStatus } from './account-deletion-status.ts'
+import {
+	adminCleanupReceiptStatement,
+	adminCleanupStartedSql,
+	loadAdminDeletedAccountStatus,
+} from './account-deletion-status.ts'
 
 export class AdminAccountHardDeleteError extends Error {
 	readonly status: number
@@ -422,8 +426,9 @@ async function loadTombstonedDeletionTarget(
 	const row = await db
 		.prepare(
 			`SELECT id, stable_user_id, username, email, personal_org_id, created_at
-			 FROM users
-			 WHERE stable_user_id = ? AND deleted_at IS NOT NULL`,
+			 FROM users u
+			 WHERE stable_user_id = ? AND deleted_at IS NOT NULL
+			   AND ${adminCleanupStartedSql('u')}`,
 		)
 		.bind(stableUserId)
 		.first<{
@@ -545,6 +550,27 @@ export async function executeAdminAccountHardDelete(input: {
 			userId: target.stableUserId,
 			actorUserId: input.actor.stableUserId,
 			actorUsername: input.actor.username,
+			tombstoneReceipt: (deletedAt) =>
+				adminCleanupReceiptStatement(input.env.APP_DB, {
+					targetStableUserId: target.stableUserId,
+					actorStableUserId: input.actor.stableUserId,
+					deletedAt,
+				}),
+			assertCanResume: async (deletedAt) => {
+				const deletion = await loadAdminDeletedAccountStatus(input.env.APP_DB, {
+					stableUserId: target.stableUserId,
+				})
+				if (
+					deletion?.cleanupStatus !== 'cleanup_incomplete' ||
+					deletion.deletedAt !== deletedAt
+				) {
+					throw new AdminAccountHardDeleteError(
+						'User not found.',
+						404,
+						'not_found',
+					)
+				}
+			},
 		})
 		const tombstonedSoleOwned = await listTombstonedSoleOwnedOrgIds(
 			input.env.APP_DB,
@@ -565,6 +591,7 @@ export async function executeAdminAccountHardDelete(input: {
 			env: input.env,
 			dbUserId: target.dbUserId,
 			stableUserId: target.stableUserId,
+			expectedDeletedAt: softDeleted.deletedAt,
 		})
 	} catch (error) {
 		if (demotedAdmin) {
@@ -754,6 +781,7 @@ async function claimApproval(input: {
 			     SELECT 1 FROM admin_account_deletion_approvals other
 			     WHERE other.target_stable_user_id = admin_account_deletion_approvals.target_stable_user_id
 			       AND other.consumed_at > ?
+			       AND other.expires_at > other.created_at
 			   )`,
 		)
 		.bind(input.nowIso, input.approvalId, input.nowIso, input.staleClaimBefore)

@@ -1890,6 +1890,7 @@ export async function deleteUserAccount(input: {
 	 * users row.
 	 */
 	purgeSoftDeleted?: boolean
+	expectedDeletedAt?: string
 	softDeletedPersonalOrgId?: OwnerId
 	/**
 	 * Guest merge: the claiming person inherits this account's OAuth grants
@@ -1914,7 +1915,11 @@ export async function deleteUserAccount(input: {
 		)
 			.bind(input.dbUserId)
 			.first<{ deleted_at: string; deleting_at: string | null }>()
-		if (!tombstone) {
+		if (
+			!tombstone ||
+			(input.expectedDeletedAt !== undefined &&
+				tombstone.deleted_at !== input.expectedDeletedAt)
+		) {
 			throw new Error(
 				`Account ${input.mcpUserId} is not soft-deleted for purge.`,
 			)

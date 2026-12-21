@@ -297,6 +297,7 @@ async function purgePersonAndPersonalOrg(input: {
 	personUserId: string
 	personalOrgId: OwnerId | null
 	purgeSoftDeleted?: boolean
+	expectedDeletedAt?: string
 }) {
 	if (input.personalOrgId) {
 		await wipeOrgPinnedConnections(input.env, input.personalOrgId)
@@ -311,6 +312,7 @@ async function purgePersonAndPersonalOrg(input: {
 		mcpUserId: input.storageOwnerId,
 		personUserId: input.personUserId,
 		purgeSoftDeleted: input.purgeSoftDeleted,
+		expectedDeletedAt: input.expectedDeletedAt,
 		softDeletedPersonalOrgId: input.purgeSoftDeleted
 			? (input.personalOrgId ?? undefined)
 			: undefined,
@@ -409,14 +411,27 @@ export async function hardPurgeSoftDeletedUser(input: {
 	env: Env
 	dbUserId: number
 	stableUserId: OwnerId
+	expectedDeletedAt?: string
 }): Promise<void> {
 	const personalOrgRow = await runD1WithRetry(() =>
 		input.env.APP_DB.prepare(
-			`SELECT personal_org_id, stable_user_id FROM users WHERE id = ?`,
+			`SELECT personal_org_id, stable_user_id, deleted_at FROM users WHERE id = ?`,
 		)
 			.bind(input.dbUserId)
-			.first<{ personal_org_id: string | null; stable_user_id: string }>(),
+			.first<{
+				personal_org_id: string | null
+				stable_user_id: string
+				deleted_at: string | null
+			}>(),
 	)
+	if (
+		input.expectedDeletedAt !== undefined &&
+		personalOrgRow?.deleted_at !== input.expectedDeletedAt
+	) {
+		throw new Error(
+			`Account ${input.stableUserId} is not soft-deleted for purge.`,
+		)
+	}
 	const storageOwnerId = personalOrgRow
 		? personalOrgIdFromUserRow(personalOrgRow)
 		: input.stableUserId
@@ -430,6 +445,7 @@ export async function hardPurgeSoftDeletedUser(input: {
 		personUserId,
 		personalOrgId: await softDeletedOrgId(input.env.APP_DB, storageOwnerId),
 		purgeSoftDeleted: true,
+		expectedDeletedAt: input.expectedDeletedAt,
 	})
 	await logOrgAuditEvent({
 		env: input.env,
