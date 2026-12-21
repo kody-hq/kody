@@ -14,19 +14,27 @@ function control(tagName: string, type?: string) {
 }
 
 test('Enter opens from the search field and the Open submit button', () => {
-	expect(shouldOpenOnEnter(null)).toBe(true)
+	expect(shouldOpenOnEnter(null, 'Enter')).toBe(true)
 	expect(
-		shouldOpenOnEnter({
-			closest() {
-				return null
-			},
-		} as unknown as EventTarget),
+		shouldOpenOnEnter(
+			{
+				closest() {
+					return null
+				},
+			} as unknown as EventTarget,
+			'Enter',
+		),
 	).toBe(true)
-	expect(shouldOpenOnEnter(control('BUTTON', 'submit'))).toBe(true)
+	expect(shouldOpenOnEnter(control('BUTTON', 'submit'), 'Enter')).toBe(true)
 })
 
 test('Enter leaves Actions, Favorites, Close, and the workspace select alone', () => {
-	expect(shouldOpenOnEnter(control('BUTTON', 'button'))).toBe(false)
-	expect(shouldOpenOnEnter(control('SELECT'))).toBe(false)
-	expect(shouldOpenOnEnter(control('TEXTAREA'))).toBe(false)
+	expect(shouldOpenOnEnter(control('BUTTON', 'button'), 'Enter')).toBe(false)
+	expect(shouldOpenOnEnter(control('SELECT'), 'Enter')).toBe(false)
+	expect(shouldOpenOnEnter(control('TEXTAREA'), 'Enter')).toBe(false)
+})
+
+test('a rebound Open shortcut still opens while a control is focused', () => {
+	expect(shouldOpenOnEnter(control('BUTTON', 'button'), 'o')).toBe(true)
+	expect(shouldOpenOnEnter(control('SELECT'), 'o')).toBe(true)
 })

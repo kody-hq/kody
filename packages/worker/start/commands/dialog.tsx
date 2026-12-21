@@ -441,7 +441,7 @@ export function CommandDialog({
 			{
 				hotkey: appHotkeys['menu.open'],
 				callback: (event: KeyboardEvent) => {
-					if (!shouldOpenOnEnter(event.target)) return
+					if (!shouldOpenOnEnter(event.target, event.key)) return
 					event.preventDefault()
 					void submitPending(false)
 				},
