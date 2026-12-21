@@ -58,5 +58,20 @@ test('package app visitor header replaces untrusted incoming metadata', () => {
 	).toMatchObject({
 		userId: personIdFromStored('visitor-2'),
 		scopes: ['profile'],
+		profile: null,
+	})
+})
+
+test('package app visitor header preserves profile attribution on identity-only visits', () => {
+	const identity = {
+		userId: personIdFromStored('visitor-3'),
+		username: 'visitor',
+		profile: { id: 'prf_1', name: 'display' },
+	}
+	const header = packageAppVisitorHeaderValue({ visitor: null, identity })
+	expect(JSON.parse(header ?? 'null')).toEqual({
+		...identity,
+		role: null,
+		scopes: ['profile'],
 	})
 })

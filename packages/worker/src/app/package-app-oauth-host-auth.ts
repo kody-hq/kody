@@ -47,7 +47,10 @@ import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	packageAppSessionCredentialIsLive,
 	viewerCanExecutePackageApp,
+	visitSessionRequestFor,
 } from '#worker/authorization/package-viewer-access.ts'
+import { checkAppVisitAccess } from '#worker/app-visit/authorize.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import {
 	isPackageAppOauthHostAuthPathname,
@@ -651,6 +654,7 @@ async function handleMe(input: { request: Request; env: Env; url: URL }) {
 	}
 
 	let role: string | null = null
+	let profile: { id: string; name: string } | null = null
 	const ticket = sessionCredential
 		? null
 		: await readPackageAppTicket({
@@ -684,22 +688,28 @@ async function handleMe(input: { request: Request; env: Env; url: URL }) {
 			userId: org.userId,
 			slug,
 		})
-		const canExecute = await viewerCanExecutePackageApp({
+		const userId = personIdFromStored(parsedSession.session.stableUserId)
+		const personalOrgId = await loadPersonalOrgIdForPerson(
+			input.env.APP_DB,
+			userId,
+		)
+		const access = await checkAppVisitAccess({
 			env: input.env,
-			viewer: {
-				userId: personIdFromStored(parsedSession.session.stableUserId),
-				username: person.username,
-			},
+			callerRequest: visitSessionRequestFor(
+				{ userId, username: person.username, personalOrgId },
+				sessionCredential,
+			),
 			ownerId: org.userId,
 			appId: lookup?.savedPackage.id ?? null,
-			credential: sessionCredential,
 		})
-		if (!canExecute) {
+		if (!access.allowed) {
 			return Response.json(
 				{ error: 'forbidden' },
 				{ status: 403, headers: { 'Cache-Control': 'no-store' } },
 			)
 		}
+		role = access.role
+		profile = access.profile
 	}
 
 	const avatarKey = await readAvatarKeyForPerson({
@@ -738,6 +748,7 @@ async function handleMe(input: { request: Request; env: Env; url: URL }) {
 			...(avatarUrl ? { avatarUrl } : {}),
 			...(emailClaim ? { email: emailClaim } : {}),
 			role,
+			profile,
 		},
 		{ headers: { 'Cache-Control': 'no-store' } },
 	)

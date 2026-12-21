@@ -9,8 +9,8 @@ import type {
  * `createPackageCodeRequest` has stripped every inbound `X-Kody-*` header, so
  * a browser or upstream cannot forge it. It carries `userId`, `username`,
  * `role` (the visitor's role in the owning org, null for anyone who is not a
- * member), `profile` (the agent profile acting for that person through
- * `appFetch`, null for the person themselves), and a snapshot of the live
+ * member), `profile` (the agent profile acting for that person, null for
+ * the person themselves), and a snapshot of the live
  * consent scopes. It grants no authority:
  * credential consumers recheck the current grant before use.
  */
@@ -44,7 +44,12 @@ export function packageAppVisitorHeaderValue(input: {
 					userId: input.identity.userId,
 					username: input.identity.username,
 					role: null,
-					profile: null,
+					profile: input.identity.profile
+						? {
+								id: input.identity.profile.id,
+								name: input.identity.profile.name,
+							}
+						: null,
 					scopes: [...(input.scopes ?? ['profile'])],
 				}
 			: null

@@ -220,7 +220,11 @@ export default {
 }
 ```
 
-- `user_id` (stable per-visitor key) and `username` are verified.
+- `user_id` (the person's stable key) and `username` are verified.
+- `profile` is `{ id, name }` when a profile credential is acting for that
+  person, including through `appFetch` and `appOpenLink`; otherwise it is
+  `null`. Use `profile.id` when you need to distinguish the profile from the
+  person.
 - `role` is the visitor's role in the owning org, `null` for non-members.
 - `org.slug` is the app's org, not the visitor's.
 - `display_name` and `email` are the visitor's. `email` is set only with the
@@ -235,9 +239,11 @@ export default {
 
 The same identity arrives in the
 [platform-set `X-Kody-Visitor` header](../../packages/worker/src/package-runtime/package-app-visitor-header.ts)
-(JSON `userId`, `username`, `role`; absent for anonymous). The OAuth helper's
-`getUser`, `requireUser` and `resolveUser` read it; `/-/auth/me` adds avatar and
-consented email. Visitors share one isolate per commit per mount; the
+(JSON `userId`, `username`, `role`, `profile`; absent for anonymous). The OAuth
+helper's `getUser`, `requireUser` and `resolveUser` read it. Browser requests to
+`/-/auth/me` use the visit cookie and also return `profile` (`null` for
+non-profile sessions), with avatar and email when available and permitted.
+Visitors share one isolate per commit per mount; the
 [host binds identity and authority per request](../../packages/worker/src/package-runtime/package-app.ts)
 using a visitor header and a signed visit ticket rather than putting visitor
 identity in the cached build. The
