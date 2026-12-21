@@ -195,3 +195,80 @@ test('reports retained findings at their returned source lines', async () => {
 			'Line 6: Legacy credential use requires manual review: placement mismatch.',
 	})
 })
+
+test.each([
+	[
+		'fetch("{{secret:WEBHOOK}}", { method: "POST" })',
+		'fetch("/", { method: "POST" })',
+		'url',
+	],
+	[
+		'fetch("https://api.test/tenant/{{secret:KEY}}/status")',
+		'fetch("https://api.test/tenant/status")',
+		'path',
+	],
+	[
+		'fetch("https://api.test/token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: "{{secret:KEY}}", title: "Public" }) })',
+		'JSON.stringify({ title: "Public" })',
+		'body',
+	],
+	[
+		'fetch("https://api.test/token", { method: "POST", body: new URLSearchParams({ key: "{{secret:KEY}}", title: "Public" }) })',
+		'new URLSearchParams({ title: "Public" })',
+		'body',
+	],
+	[
+		`fetch("https://api.test/token", { method: "POST", headers: { "Content-Type": "multipart/form-data; boundary=test" }, body: ${JSON.stringify('--test\r\nContent-Disposition: form-data; name="key"\r\n\r\n{{secret:KEY}}\r\n--test\r\nContent-Disposition: form-data; name="public"\r\n\r\nhello\r\n--test--\r\n')} })`,
+		'name=\\"public\\"',
+		'body',
+	],
+])('proposes approved placement for %s', async (before, after, kind) => {
+	const files = {
+		'package.json': JSON.stringify(packageManifest),
+		'index.ts': `export async function run() { return ${before} }`,
+	}
+	const result = await codemod.transform(files, context)
+	expect(result.needsManual).toEqual([])
+	expect(result.files['index.ts']).toContain(after)
+	expect(result.files['index.ts']).not.toContain('{{secret:')
+	expect(result.ownerDetail).toHaveProperty('review.0.approval.kind', kind)
+	expect((await codemod.transform(result.files, context)).changed).toBe(false)
+})
+
+test.each([
+	[
+		'kody',
+		'jwt',
+		'kody.secretJwtSign({ private_key_secret_name: "SIGNING", claims: { aud: "https://api.test" } })',
+		'jwt_handle: token',
+		'jwt-handle',
+	],
+	[
+		'oauthClientCredentials',
+		'access_token',
+		'oauthClientCredentials({ tokenUrl: "https://api.test/token", clientIdSecret: "CLIENT", clientSecretSecret: "SECRET" })',
+		"tokenFormat: 'structured'",
+		'structured-token-response',
+	],
+])(
+	'migrates a solely consumed %s bearer handle',
+	async (helper, field, call, change, kind) => {
+		const files = {
+			'package.json': JSON.stringify(packageManifest),
+			'index.ts': [
+				`import { ${helper} } from 'kody:runtime'`,
+				'export async function run() {',
+				`  const { ${field}: token } = await ${call}`,
+				'  return fetch("https://api.test/resource", { headers: { Authorization: `Bearer ${token}` } })',
+				'}',
+			].join('\n'),
+		}
+		const result = await codemod.transform(files, context)
+		expect(result.files['index.ts']).toContain(change)
+		expect(result.files['index.ts']).toContain(
+			"'x-kody-credential-client': JSON.stringify({ handle: token, placement: { kind: 'bearer' } })",
+		)
+		expect(result.ownerDetail).toHaveProperty('review.0.approval.kind', kind)
+		expect((await codemod.transform(result.files, context)).changed).toBe(false)
+	},
+)

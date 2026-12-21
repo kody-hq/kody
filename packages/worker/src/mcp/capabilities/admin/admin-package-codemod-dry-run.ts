@@ -3,7 +3,7 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
 	adminPackageCodemodStepInputSchema,
 	packageCodemodHeavyPagingHint,
-	packageCodemodStepResultSchema,
+	packageCodemodDryRunResultSchema,
 	runFleetPackageCodemodStep,
 } from '#mcp/capabilities/packages/package-codemod-shared.ts'
 import {
@@ -30,7 +30,7 @@ export const adminPackageCodemodDryRunCapability = defineDomainCapability(
 		],
 		tags: ['codemod'],
 		inputSchema: adminPackageCodemodStepInputSchema,
-		outputSchema: packageCodemodStepResultSchema,
+		outputSchema: packageCodemodDryRunResultSchema,
 		async handler(args, ctx) {
 			return await auditAdminCapabilityInvocation(
 				ctx,

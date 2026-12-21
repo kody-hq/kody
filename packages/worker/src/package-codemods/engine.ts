@@ -123,6 +123,7 @@ type PackageCodemodRunItemResult = {
 	proposedCommit?: string | null
 	checkSummary: { ok: boolean; newFailures: Array<string> } | null
 	error: string | null
+	ownerDetail?: Record<string, unknown>
 }
 
 export type PackageCodemodRunStepResult = {
@@ -140,9 +141,9 @@ export type PackageCodemodRunStepResult = {
 
 type PackageCodemodPageResult = Omit<PackageCodemodRunStepResult, 'runSummary'>
 
-type PersistedItemResult = PackageCodemodRunItemResult & {
+type PersistedItemResult = Omit<PackageCodemodRunItemResult, 'ownerDetail'> & {
 	revertSnapshotKey?: string | null
-	/** Owner-private detail; persisted, never returned in step results. */
+	/** Owner-private detail, exposed only in operator dry runs. */
 	ownerDetail?: Record<string, unknown> | null
 }
 
@@ -326,7 +327,12 @@ function sourceByteLength(files: Record<string, string>) {
 
 function recordedItemToPublicItem(
 	record: PackageCodemodRunItemRecord,
+	includeOwnerDetail = false,
 ): PackageCodemodRunItemResult {
+	const detail =
+		includeOwnerDetail && record.ownerDetailJson != null
+			? parseJsonText(record.ownerDetailJson)
+			: null
 	return {
 		itemId: record.id,
 		userId: record.userId,
@@ -342,6 +348,12 @@ function recordedItemToPublicItem(
 			: {}),
 		checkSummary: parseRecordedCheckSummary(record.checkSummaryJson),
 		error: record.error,
+		...(detail?.kind === 'ok' &&
+		detail.value != null &&
+		typeof detail.value === 'object' &&
+		!Array.isArray(detail.value)
+			? { ownerDetail: detail.value as Record<string, unknown> }
+			: {}),
 	}
 }
 
@@ -358,7 +370,10 @@ function parseRecordedCheckSummary(
 	return null
 }
 
-function toPublicItem(item: PersistedItemResult): PackageCodemodRunItemResult {
+function toPublicItem(
+	item: PersistedItemResult,
+	includeOwnerDetail = false,
+): PackageCodemodRunItemResult {
 	return {
 		itemId: item.itemId,
 		userId: item.userId,
@@ -374,6 +389,9 @@ function toPublicItem(item: PersistedItemResult): PackageCodemodRunItemResult {
 			: {}),
 		checkSummary: item.checkSummary,
 		error: item.error,
+		...(includeOwnerDetail && item.ownerDetail != null
+			? { ownerDetail: item.ownerDetail }
+			: {}),
 	}
 }
 
@@ -2177,6 +2195,7 @@ type PackageCodemodStepInput = {
 	initiatedByUserId: string
 	codemodId: string
 	mode: PackageCodemodRunMode
+	includeOperatorOwnerDetail?: boolean
 	scope: PackageCodemodRunScope
 	filters?: PackageCodemodRunFilters
 	runId?: string
@@ -2200,6 +2219,8 @@ export async function runPackageCodemodStep(
 async function runPackageCodemodPage(
 	input: PackageCodemodStepInput,
 ): Promise<PackageCodemodPageResult> {
+	const includeOwnerDetail =
+		input.mode === 'dry-run' && input.includeOperatorOwnerDetail === true
 	const codemod = getPackageCodemodById(input.codemodId)
 	if (!codemod) {
 		throw new McpCallerError(`Unknown package codemod "${input.codemodId}".`)
@@ -2321,7 +2342,7 @@ async function runPackageCodemodPage(
 			if (recorded != null) {
 				// A retried page returns what an earlier attempt recorded, so a
 				// pager that counts items still sees every package once.
-				const item = recordedItemToPublicItem(recorded)
+				const item = recordedItemToPublicItem(recorded, includeOwnerDetail)
 				items.push(item)
 				incrementSummary(summary, item.status)
 				continue
@@ -2393,7 +2414,7 @@ async function runPackageCodemodPage(
 					await input.env.BUNDLE_ARTIFACTS_KV.delete(attemptKey)
 				}
 			}
-			items.push(toPublicItem(result))
+			items.push(toPublicItem(result, includeOwnerDetail))
 			incrementSummary(summary, result.status)
 		}
 		if (input.mode === 'apply') {

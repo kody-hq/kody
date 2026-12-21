@@ -43,6 +43,49 @@ import {
 
 const mocks = getMocks()
 
+test('only an opted-in operator dry-run returns credential migration review details', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	const pkg = savedPackage('pkg-demo')
+	mockSinglePackage(pkg)
+	mocks.loadPackageSourceBySourceId.mockResolvedValue(
+		loadedSource({
+			files: {
+				...cleanFiles(),
+				'index.ts':
+					'export async function run() { return fetch("https://example.test", { headers: { "X-Key": "{{secret:DEMO}}" } }) }',
+			},
+			publishedCommit: 'commit-repo-demo',
+			repoId: 'repo-demo',
+			sourceId: pkg.sourceId,
+			userId: pkg.userId,
+		}),
+	)
+	mockChecksByIndex(() => checkResult(true))
+	const input = {
+		codemodId: '0022-migrate-legacy-credentials',
+		mode: 'dry-run' as const,
+	}
+	const operator = await step(env, {
+		...input,
+		includeOperatorOwnerDetail: true,
+	})
+	expect(operator.items[0]).toMatchObject({
+		status: 'dry_run_ok',
+		ownerDetail: {
+			review: [
+				{
+					mappings: [{ key: 'DEMO', kind: 'secret' }],
+					approval: { host: 'example.test' },
+				},
+			],
+		},
+	})
+	const regular = await step(env, input)
+	expect(regular.items[0]?.status).toBe('dry_run_ok')
+	expect(regular.items[0]).not.toHaveProperty('ownerDetail')
+})
+
 test('package codemod engine covers lifecycle, drift, isolation, snapshot keys, and gates', async () => {
 	setupMocks()
 	const { env, kv } = createEnv()
