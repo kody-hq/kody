@@ -74,6 +74,7 @@ test('reads a legacy stored body placement without changing its endpoint', async
 		output: { format: 'plaintext' },
 	})
 	if (stored?.kind !== 'body') throw new Error('Expected a body placement.')
+	if (stored.mediaType !== 'application/json') throw new Error('Expected JSON.')
 	expect(approvedBodyEndpoints(stored)).toEqual([endpoint])
 	const apply = await prepareBodyPlacement(stored, outbound('{}'))
 	expect(JSON.parse(apply('synthetic').body)).toEqual({ token: 'synthetic' })
@@ -88,6 +89,7 @@ test('fills the same JSON field at each exact approved endpoint and nowhere else
 		JSON.stringify({ ...jsonProfile, endpoints }),
 	)
 	if (stored?.kind !== 'body') throw new Error('Expected a body placement.')
+	if (stored.mediaType !== 'application/json') throw new Error('Expected JSON.')
 	expect(approvedBodyEndpoints(stored)).toEqual(endpoints)
 	for (const url of endpoints) {
 		const apply = await prepareBodyPlacement(stored, outbound('{}', url))

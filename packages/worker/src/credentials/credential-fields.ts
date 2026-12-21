@@ -23,6 +23,7 @@ import {
 import { getOrgCredential, type OrgCredential } from './credential-ids.ts'
 import { assertCredentialManagedInOrg } from './personal-credentials.ts'
 import { bodyPlacementSchema } from './body-placement.ts'
+import { formPlacementSchema } from './form-placement.ts'
 import { pathPlacementSchema } from './path-placement.ts'
 import { credentialCompositionSchema } from './credential-composition.ts'
 import { credentialHostsAllow } from './credential-request.ts'
@@ -81,7 +82,7 @@ export const credentialInjectSchema = z.discriminatedUnion('kind', [
 		kind: z.literal('query'),
 		param: z.string().min(1).max(100),
 	}),
-	bodyPlacementSchema,
+	z.discriminatedUnion('mediaType', [bodyPlacementSchema, formPlacementSchema]),
 	pathPlacementSchema,
 	credentialCompositionSchema,
 ])

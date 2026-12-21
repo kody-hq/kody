@@ -38,7 +38,7 @@ import type { ResolvedCredentialUrl } from './url-resolver.ts'
 export type ClientPlacement =
 	| { kind: 'header'; name: string; value: string }
 	| { kind: 'query'; param: string; value: string }
-	| { kind: 'body'; body: string; sealed: boolean }
+	| { kind: 'body'; body: string | FormData | URLSearchParams; sealed: boolean }
 	| { kind: 'path'; url: URL }
 	| {
 			kind: 'composition'
