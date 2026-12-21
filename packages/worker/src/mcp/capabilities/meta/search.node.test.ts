@@ -134,11 +134,16 @@ test.each([
 	['Get me set up with kody.codes', null],
 	['getting started setup onboarding', null],
 	['How do I connect my assistant to Kody?', null],
+	['How can I set up Kody?', null],
+	['How do I set up Kody on ChatGPT?', '/with/chatgpt'],
+	['ChatGPT.com setup', '/with/chatgpt'],
 	['ChatGPT setup onboarding', '/with/chatgpt'],
+	['Install Kody in GitHub Copilot', '/with/copilot'],
 	['Connect Kody to claude.ai', '/with/claude'],
 	['Claude Code onboarding', '/with/claude-code'],
 	['Codex setup', '/with/codex'],
 	['set up Kody in Codex after using ChatGPT', '/with/codex'],
+	['After using ChatGPT, set up Kody in Claude Code', '/with/claude-code'],
 	['Grok CLI setup', '/onboarding/step-1/grok-cli'],
 	['Grok.com setup', '/with/grok'],
 ])(
@@ -166,6 +171,8 @@ test.each([
 	'Slack setup',
 	'Kody secret setup link',
 	'Slack setup in Codex',
+	'Set up Notion in Kody',
+	'Set up a Kody package in Codex',
 ])('meta search does not treat "%s" as host onboarding', async (query) => {
 	const result = await searchCapability.handler(
 		{ query },

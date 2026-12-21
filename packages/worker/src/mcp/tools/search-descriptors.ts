@@ -1,6 +1,7 @@
 import type { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
 import { onboardingAgentHref } from '#universal/onboarding-process.ts'
 import { withAgentHref, withAgents } from '#universal/with-agents.ts'
+import { defaultProviderMarkAliases } from '#worker/integrations/default-provider-mark-aliases.ts'
 import { buildPackageImportSpecifier } from '#worker/package-registry/package-import-specifier.ts'
 
 import { searchEntityPlugins } from './search-entity-registry.ts'
@@ -24,7 +25,9 @@ const onboardingHostAliases = [
 	...withAgents.flatMap(({ slug, name }) => {
 		const aliases = [slug, name]
 		if (slug === 'claude') aliases.push('claude.ai')
-		if (slug === 'chatgpt' || slug === 'grok') aliases.push(`${slug}.com`)
+		if (slug === 'chatgpt' || slug === 'grok') {
+			aliases.push(`${slug}.com`, `${name}.com`)
+		}
 		if (slug === 'codex') aliases.push('Codex CLI')
 		return aliases.map((alias) => ({
 			href: withAgentHref(slug),
@@ -34,32 +37,52 @@ const onboardingHostAliases = [
 	{ alias: 'grok cli', href: onboardingAgentHref('grok-cli') },
 ].sort((a, b) => b.alias.length - a.alias.length)
 
-const genericOnboardingWords = new Set(
-	'a add agent ai an assistant codes connect connecting connection do doc docs documentation for get getting guide help host how i in instructions kody mcp me my onboard onboarding please set setup start started steps the to up with'.split(
-		' ',
-	),
+const integrationProviderNames = Object.keys(defaultProviderMarkAliases).map(
+	normalizeSearchText,
 )
 
+function containsSearchPhrase(query: string, phrase: string) {
+	return ` ${query} `.includes(` ${phrase} `)
+}
+
 function buildOnboardingGuidance(input: SearchGuidanceContext) {
-	const query = (input.intent.normalizedQuery.match(/[a-z0-9]+/g) ?? [])
-		.join(' ')
+	const request = input.intent.normalizedQuery
+		.replace(/^(?:after using|instead of) [^,]+,\s*/, '')
 		.replace(/\b(?:after using|instead of) .+$/, '')
-		.trim()
-	const words = query.split(' ')
-	const host = onboardingHostAliases.find(({ alias }) =>
-		` ${query} `.includes(` ${alias} `),
-	)
-	const genericQuery = (
-		host
-			? ` ${query} `.replace(` ${host.alias} `, ' ').trim().split(' ')
-			: words
-	).every((word) => genericOnboardingWords.has(word))
-	const setup =
-		/\b(?:set up|setup|onboard(?:ing)?|(?:get|getting) (?:me )?started)\b/.test(
+	const query = (request.match(/[a-z0-9]+/g) ?? []).join(' ')
+	if (
+		!/\b(?:set up|setup|onboard(?:ing)?|(?:get|getting) (?:me )?started|add|connect(?:ing|ion)?|install(?:ing|ation)?)\b/.test(
 			query,
 		)
-	const connect = /\b(?:add|connect|connecting|connection)\b/.test(query)
-	if (!genericQuery || !(setup || connect)) {
+	) {
+		return undefined
+	}
+	const host = onboardingHostAliases.find(({ alias }) =>
+		containsSearchPhrase(query, alias),
+	)
+	if (
+		!host &&
+		!/\bkody\b/.test(query) &&
+		!/^(?:(?:getting started|setup|onboarding)(?: |$))+$/.test(query)
+	) {
+		return undefined
+	}
+	const otherTargets = host
+		? ` ${query} `.replace(` ${host.alias} `, ' ').trim()
+		: query
+	if (
+		/\b(?:api keys?|credentials?|employees?|integrations?|kody cli|packages?|repositor(?:y|ies)|secrets?|tokens?)\b/.test(
+			otherTargets,
+		) ||
+		integrationProviderNames.some((name) =>
+			containsSearchPhrase(otherTargets, name),
+		) ||
+		input.intent.entities.some(
+			({ type, id }) =>
+				(type === 'integration' || type === 'secret') &&
+				containsSearchPhrase(otherTargets, normalizeSearchText(id)),
+		)
+	) {
 		return undefined
 	}
 	const hostGuide = host
