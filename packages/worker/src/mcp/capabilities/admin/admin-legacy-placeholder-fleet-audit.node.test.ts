@@ -183,7 +183,9 @@ test('fleet audit pages without hiding executable uses, bad parses, or missing b
 	}
 	vi.mocked(loadPublishedSourceSnapshot).mockResolvedValueOnce({
 		files,
-	} as NonNullable<Awaited<ReturnType<typeof loadPublishedSourceSnapshot>>>)
+	} as unknown as NonNullable<
+		Awaited<ReturnType<typeof loadPublishedSourceSnapshot>>
+	>)
 	const artifactLoad = vi.mocked(loadPublishedBundleArtifactByIdentity)
 	const callsBefore = artifactLoad.mock.calls.length
 	const exhausted = await audit()

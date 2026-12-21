@@ -84,7 +84,9 @@ test('linked groups share a byte budget and stop reading after it is exceeded', 
 	const artifact = await storeLinkedArtifactGroups(input)
 	const get = vi.fn(async (key: string) => {
 		const value = store.get(key)
-		return value === undefined ? null : new TextEncoder().encode(value).buffer
+		if (value === undefined) return null
+		return (typeof value === 'string' ? new TextEncoder().encode(value) : value)
+			.buffer
 	})
 	let remaining = 150
 	await expect(
