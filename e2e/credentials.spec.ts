@@ -1,4 +1,5 @@
 import { buildCredentialApprovalHref } from '../packages/worker/universal/credential-contracts.ts'
+import { credentialHostsMax } from '../packages/worker/universal/credential-host-input.ts'
 import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
 import { saveKeyThroughUi } from './account-fixtures.ts'
 import { createPreviewPackage } from '../tools/control-kody/package-create.ts'
@@ -25,7 +26,14 @@ test('both credential setup links let you review and edit a Key allowlist', asyn
 	const hosts = page.getByRole('textbox', { name: 'Allowed hosts' })
 	const value = page.getByLabel('Value', { exact: true })
 	const save = page.getByTestId('connect-credential-save')
-	await expect(hosts).toBeInViewport()
+	const advanced = page.getByText('Advanced configuration', { exact: true })
+	await expect(value).toBeVisible()
+	await expect(save).toBeVisible()
+	await expect(hosts).toBeHidden()
+	await expect(page.getByLabel('Name', { exact: true })).toBeHidden()
+	await advanced.focus()
+	await page.keyboard.press('Enter')
+	await expect(hosts).toBeVisible()
 	await expect(hosts).toHaveValue('SENTRY.io\nkent-c-dodds-tech-llc.sentry.io')
 	await value.fill('first-test-key')
 	await save.click()
@@ -35,6 +43,28 @@ test('both credential setup links let you review and edit a Key allowlist', asyn
 	await expect(
 		pane.getByText('kent-c-dodds-tech-llc.sentry.io', { exact: true }),
 	).toBeVisible()
+
+	const prefilledHosts = Array.from(
+		{ length: credentialHostsMax - 1 },
+		(_, index) => `host-${index}.example.com`,
+	).join(',')
+	await page.goto(
+		`/connect/credential?kind=secret&kindMode=required&name=sentryApiToken&org=${user.username}&allowedHosts=${prefilledHosts}`,
+	)
+	await waitForClientHydration(page)
+	await expect(hosts).toBeHidden()
+	await page.getByTestId('connect-credential-replace').check()
+	await expect(hosts).toBeVisible()
+	await expect(hosts).toHaveAttribute('aria-invalid', 'true')
+	await expect(
+		page.getByText(
+			`A credential can allow at most ${credentialHostsMax} hosts.`,
+		),
+	).toBeVisible()
+	await expect(save).toBeDisabled()
+	await hosts.fill('api.example.com')
+	await expect(hosts).toBeVisible()
+	await expect(save).toBeEnabled()
 
 	await page.goto(
 		`/connect/secret-set?kindMode=required&org=${user.username}&name=sentryApiToken&allowedHosts=api.example.com&allowed-host=broken.example.com%2Fpath`,
@@ -327,12 +357,19 @@ test('the creation link saves Key, URL, and login credentials from their prefill
 		),
 	)
 	await expect(page.getByRole('heading', { name: 'Add a key' })).toBeVisible()
+	const advancedConfiguration = page.getByText('Advanced configuration', {
+		exact: true,
+	})
+	await expect(page.getByLabel('Value', { exact: true })).toBeVisible()
+	await expect(page.getByLabel('Name', { exact: true })).toBeHidden()
+	await advancedConfiguration.click()
 	await expect(
 		page.getByText('This link asks for a Key credential.'),
 	).toBeVisible()
 	await expect(page.getByTestId('credential-kind-oauth')).toHaveCount(0)
 	await expect(page.getByLabel('Name')).toHaveValue('DIGEST_KEY')
 	await expect(page.getByLabel(/Allowed hosts/)).toHaveValue('api.resend.com')
+	await advancedConfiguration.click()
 	await page.getByRole('textbox', { name: 'Value' }).fill(value)
 	await page.getByTestId('connect-credential-save').click()
 	await expect(page.getByTestId('connect-credential-saved')).toContainText(
@@ -366,6 +403,7 @@ test('the creation link saves Key, URL, and login credentials from their prefill
 	// A hinted kind can change; OAuth hands the prefill to /connect/oauth.
 	await page.goto('/connect/credential?kind=secret&provider=github')
 	await waitForClientHydration(page)
+	await expect(advancedConfiguration).toHaveCount(0)
 	const otherKinds = page.getByTestId('connect-credential-other-kinds')
 	await expect(page.getByTestId('credential-kind-secret')).toBeVisible()
 	await expect(page.getByTestId('credential-kind-oauth')).toBeHidden()
@@ -556,7 +594,7 @@ test('a bare create page leads with the agent prompt, and links open the form di
 		access.getByTestId('connect-credential-allowed-package-count-badge'),
 	).toHaveText('0')
 
-	// A lock the org does not have stays listed and removable.
+	// Without prefilled hosts, show the empty field. Unknown locks stay removable.
 	await page.goto(
 		`/@${user.username}/-/credentials/new?name=LOCKED_KEY&allowedPackages=pkg_missing`,
 	)
@@ -564,6 +602,12 @@ test('a bare create page leads with the agent prompt, and links open the form di
 	await expect(page.getByTestId('connect-credential-agent-first')).toHaveCount(
 		0,
 	)
+	await expect(
+		page.getByText('Advanced configuration', { exact: true }),
+	).toHaveCount(0)
+	const hosts = page.getByRole('textbox', { name: 'Allowed hosts' })
+	await expect(hosts).toBeVisible()
+	await expect(hosts).toHaveValue('')
 	await expect(page.getByLabel('Name')).toHaveValue('LOCKED_KEY')
 	await expect(page.getByLabel('Only selected packages')).toBeChecked()
 	const missing = page.getByRole('list', { name: 'Allowed packages' })
@@ -577,12 +621,13 @@ test('a bare create page leads with the agent prompt, and links open the form di
 
 	// A link that names a package keeps the package key flow.
 	await page.goto(
-		`/@${user.username}/-/credentials/new?kind=secret&name=PKG_KEY&scope=package&packageId=${created.packageId}`,
+		`/@${user.username}/-/credentials/new?kind=secret&name=PKG_KEY&scope=package&packageId=${created.packageId}&allowedHosts=api.example.com`,
 	)
 	await waitForClientHydration(page)
 	await expect(page.getByTestId('connect-credential-agent-first')).toHaveCount(
 		0,
 	)
+	await page.getByText('Advanced configuration', { exact: true }).click()
 	await expect(
 		page.getByTestId('connect-credential-package-key'),
 	).toContainText('can read this key')
