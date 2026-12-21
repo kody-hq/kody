@@ -1512,13 +1512,14 @@ test.each([
 			)
 		const healthy = await refresh(initialRefresh)
 		expect(healthy.status).toBe(200)
-		const rotated = (await healthy.json()) as {
+		const { access_token, refresh_token } = (await healthy.json()) as {
 			access_token: string
 			refresh_token: string
 		}
+		const rotatedTokens = { access_token, refresh_token }
 		const replay = await refresh(initialRefresh)
 		expect(replay.status).toBe(200)
-		await expect(replay.json()).resolves.toMatchObject(rotated)
+		await expect(replay.json()).resolves.toMatchObject(rotatedTokens)
 
 		if (connection === 'workspace') {
 			await env.APP_DB.prepare('UPDATE orgs SET suspended_at = ? WHERE id = ?')
@@ -1538,13 +1539,13 @@ test.each([
 		if (outcome === 'stay usable') {
 			const renamedReplay = await refresh(initialRefresh)
 			expect(renamedReplay.status).toBe(200)
-			await expect(renamedReplay.json()).resolves.toMatchObject(rotated)
-			expect((await refresh(rotated.refresh_token)).status).toBe(200)
+			await expect(renamedReplay.json()).resolves.toMatchObject(rotatedTokens)
+			expect((await refresh(refresh_token)).status).toBe(200)
 			return
 		}
 		const rejected = await workerFetch(
 			new Request(scopedResource, {
-				headers: { Authorization: `Bearer ${rotated.access_token}` },
+				headers: { Authorization: `Bearer ${access_token}` },
 			}),
 		)
 		expect(rejected.status).toBe(401)
@@ -1553,7 +1554,7 @@ test.each([
 		)
 		for (const [token, resource] of [
 			[initialRefresh, scopedResource],
-			[rotated.refresh_token, undefined],
+			[refresh_token, undefined],
 		] as const) {
 			const failure = await refresh(token, resource)
 			expect(failure.status).toBe(400)
