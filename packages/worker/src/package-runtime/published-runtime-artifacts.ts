@@ -763,7 +763,7 @@ export async function readPublishedCredentialNeeds(input: {
 				: undefined,
 		)
 		if (fromKv !== null || !input.fallbackToD1) return fromKv
-		if ((await kv.get(key, 'text')) !== null) return null
+		if ((await kv.get(key, 'text'))?.trim() === 'null') return null
 		return await readCompletePublishedCredentialNeedsFromD1(input)
 	}
 	if (!input.packageAppCache) return await read()
