@@ -13,6 +13,7 @@ import {
 	legacyFillSurfaces,
 } from '#worker/credentials/legacy-fill-audit.ts'
 import { auditDatabaseFromEnvOrThrow } from '#worker/orgs/org-audit.ts'
+import { secretScopeValues } from '#worker/secrets/types.ts'
 import {
 	adminCapabilityAccess,
 	auditAdminCapabilityInvocation,
@@ -26,6 +27,10 @@ const usageRow = z.object({
 	result: z.enum(legacyFillResults),
 	packageId: z.string().nullable().optional(),
 	orgId: z.string().optional(),
+	scope: z
+		.enum([...secretScopeValues, 'none'])
+		.nullable()
+		.optional(),
 	count: z.int().nonnegative(),
 })
 const inputSchema = z.object({
@@ -33,7 +38,7 @@ const inputSchema = z.object({
 	to: z.iso.datetime(),
 	orgId: z.string().trim().min(1).optional(),
 	packageId: z.string().trim().min(1).optional(),
-	groupBy: z.enum(['package', 'org']).optional(),
+	groupBy: z.enum(['package', 'org', 'scope']).optional(),
 	includeSkipped: z.boolean().default(false),
 })
 const outputSchema = z.object({
@@ -51,7 +56,7 @@ export const adminLegacyCredentialUsageCapability = defineDomainCapability(
 		name: 'adminLegacyCredentialUsage',
 		contextRuns: 'deny',
 		description:
-			'Count legacy credential fill attempts in a window of up to 31 days by placement, surface, resolution mode and outcome. Optionally group or filter by org or package, and opt in to skipped fills. Includes current name-stored settings counts.',
+			'Count legacy credential fill attempts in a window of up to 31 days by placement, surface, resolution mode and outcome. Optionally group by org, package or declared Key scope, filter by org or package, and opt in to skipped fills. Null scope means not recorded. Includes current name-stored settings counts.',
 		keywords: ['admin', 'credentials', 'legacy', 'usage', 'deprecation'],
 		inputSchema,
 		outputSchema,
@@ -80,7 +85,9 @@ export const adminLegacyCredentialUsageCapability = defineDomainCapability(
 							? ', resource_id AS packageId'
 							: args.groupBy === 'org'
 								? ', org_id AS orgId'
-								: ''
+								: args.groupBy === 'scope'
+									? ", json_extract(details_json, '$.scope') AS scope"
+									: ''
 					const groupPosition = group ? ', 6' : ''
 					const settingsFilter = `${args.orgId ? ' AND user_id = ?' : ''}${args.packageId ? ' AND package_id = ?' : ''}`
 					const filters = [

@@ -50,7 +50,10 @@ import {
 	publishLocalBuildCommand,
 } from '#worker/repo/isolated-runner-limit-message.ts'
 import type { FetchGatewayProps } from '#worker/fetch-gateway-props.ts'
-import { gatewayRunLogWarningHeaderNames } from '#worker/secrets/path-segment-encoding-warning.ts'
+import {
+	gatewayRunLogWarningHeaderNames,
+	legacyCredentialWarningHeaderName,
+} from '#worker/secrets/path-segment-encoding-warning.ts'
 import {
 	readBaseUrlHostname,
 	type RawFetchHostSink,
@@ -1243,6 +1246,10 @@ function validateProviders(providers: Array<ResolvedProvider>) {
 
 function createSandboxRunFetchSource() {
 	return [
+		'    function __kodyLogLegacyCredentialWarning(response) {',
+		`      const warning = response.headers.get(${JSON.stringify(legacyCredentialWarningHeaderName)});`,
+		'      if (warning) console.warn(warning);',
+		'    }',
 		'    // Generic (unbound) fetch: never carries package secret authority.',
 		'    // Package identity travels only on the per-package gateway binding',
 		'    // used by module-bound fetch (GHSA-5fv3).',
@@ -1279,6 +1286,7 @@ function createSandboxRunFetchSource() {
 		'          const __kodyWarning = __kodyResponse.headers.get(__kodyWarningHeader);',
 		'          if (__kodyWarning) console.warn(__kodyWarning);',
 		'        }',
+		'        __kodyLogLegacyCredentialWarning(__kodyResponse);',
 		'        return __kodyResponse;',
 		'      })().then(__kodyUnwrapGatewayResponse);',
 		'    };',
@@ -1320,7 +1328,7 @@ function createPackageBindingSandboxSource() {
 	return [
 		runtimeCallErrorFromWireSource,
 		createSandboxRecordFetchAttemptSource(),
-		'function __kodyCreateSandboxPackageBindings(stubs, hostSideEffects, mcpFactoryRef, fetchRecordFailures) {',
+		'function __kodyCreateSandboxPackageBindings(stubs, hostSideEffects, mcpFactoryRef, fetchRecordFailures, logLegacyCredentialWarning) {',
 		'  const map = new __kodyMapCaptured();',
 		'  if (stubs == null || typeof stubs !== "object") return map;',
 		'  const recordFetch = () => __kodyRecordFetchAttempt(hostSideEffects, fetchRecordFailures);',
@@ -1350,10 +1358,11 @@ function createPackageBindingSandboxSource() {
 		'        if (!fetcher) throw new __kodyErrorCaptured("Outbound fetch is unavailable for this package.");',
 		'        await recordFetch();',
 		'        const changed = __kodyChangedIntrinsics();',
-		'        if (changed.length > 0) {',
-		'          return await __kodyUnwrapGatewayResponse(await fetcher.fetchWithChangedIntrinsics(new __kodyRequestCaptured(input, init), changed));',
-		'        }',
-		'        return await __kodyUnwrapGatewayResponse(await fetcher.fetch(input, init));',
+		'        const response = await __kodyUnwrapGatewayResponse(changed.length > 0',
+		'          ? await fetcher.fetchWithChangedIntrinsics(new __kodyRequestCaptured(input, init), changed)',
+		'          : await fetcher.fetch(input, init));',
+		'        logLegacyCredentialWarning(response);',
+		'        return response;',
 		'      },',
 		'      kodyCall: (dispatchName, args) => kodyCall(dispatchName, args),',
 		// packageStorage() for this package only: the host bound dispatcher
@@ -1498,7 +1507,7 @@ function createExecutorModule(input: {
 		`    const __kodyExcludedFetchHost = typeof __invocation.excludedHostname === "string" ? __invocation.excludedHostname : ${excludedHostname};`,
 		...createSandboxRunFetchSource(),
 		'    const __kodyPackageMcpFactoryRef = { create: null };',
-		`    const __kodyPackageBindings = __kodyCreateSandboxPackageBindings(__kodyPackageBindingStubs, __dispatchers.${hostSideEffectProviderName} ?? null, __kodyPackageMcpFactoryRef, __kodyFetchRecordFailures);`,
+		`    const __kodyPackageBindings = __kodyCreateSandboxPackageBindings(__kodyPackageBindingStubs, __dispatchers.${hostSideEffectProviderName} ?? null, __kodyPackageMcpFactoryRef, __kodyFetchRecordFailures, __kodyLogLegacyCredentialWarning);`,
 		'    const __kodyConsoleContext = { logs: __logs, active: true };',
 		'    globalThis.console = __kodyCreateCaptureConsole();',
 		'    return __kodyEvaluateConsoleStorage.run(__kodyConsoleContext, () => __kodyEvaluateFetchStorage.run({ fetch: __kodyRunFetch, dispatchers: __dispatchers }, async () => {',
