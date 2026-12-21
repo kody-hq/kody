@@ -103,3 +103,42 @@ test('reports a shadowed request and does not convert a partial name-mode packag
 		],
 	})
 })
+
+test.each([
+	'export async function run(arg = fetch("https://example.test", { headers: { "X-Key": "{{secret:MAIL}}" } })) {}',
+	'export class Request { request = fetch("https://example.test", { headers: { "X-Key": "{{secret:MAIL}}" } }) }',
+	'import { packageSecrets as secrets } from "kody:runtime"; export const key = secrets.get("pat")',
+	'import { createAuthenticatedFetch as open } from "kody:runtime"; export const request = await open("mail")',
+])(
+	'leaves unsupported calls intact with a line finding: %s',
+	async (source) => {
+		const files = {
+			'package.json': JSON.stringify(packageManifest),
+			'index.ts': source,
+		}
+		const result = await codemod.transform(files, context)
+		expect(result.files).toEqual(files)
+		expect(result.needsManual).toContainEqual({
+			path: 'index.ts',
+			message: expect.stringContaining('Line 1:'),
+		})
+	},
+)
+
+test('reports a rolled-back placeholder at its original line', async () => {
+	const files = {
+		'package.json': JSON.stringify(packageManifest),
+		'index.ts': [
+			'export async function run() {',
+			'  await fetch("https://example.test", { headers: { "X-Key": "{{secret:MAIL}}" } })',
+			'  return fetch("https://example.test", { body: "{{secret:OTHER}}" })',
+			'}',
+		].join('\n'),
+	}
+	const result = await codemod.transform(files, context)
+	expect(result.files).toEqual(files)
+	expect(result.needsManual).toContainEqual({
+		path: 'index.ts',
+		message: expect.stringContaining('Line 3:'),
+	})
+})

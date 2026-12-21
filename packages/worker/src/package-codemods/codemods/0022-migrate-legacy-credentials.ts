@@ -357,11 +357,21 @@ async function transform(
 				continue
 			const parent = ancestors.at(-1)
 			const line = lineAt(source, start)
-			const enclosing = ancestors.findLast((entry) =>
+			const functionIndex = ancestors.findLastIndex((entry) =>
 				/Function|Method/.test(entry.type),
 			)
-			// Don't change sync function signatures or select visitor authority for an app.
-			const permitAwait = !enclosing || enclosing['async'] === true
+			const enclosing = ancestors[functionIndex]
+			const permitAwait =
+				!ancestors
+					.slice(functionIndex + 1)
+					.some((entry) =>
+						/^(ClassProperty|ClassPrivateProperty|ClassAccessorProperty|StaticBlock)$/.test(
+							entry.type,
+						),
+					) &&
+				(!enclosing ||
+					(enclosing['async'] === true &&
+						enclosing.body === (ancestors[functionIndex + 1] ?? call)))
 			let request: RequestMigration | null = null
 			let old = call
 			let asFunction = false
@@ -383,6 +393,7 @@ async function transform(
 					exact &&
 					parent?.type === 'AwaitExpression' &&
 					call.arguments?.length === 1 &&
+					enclosing &&
 					unshadowedHelper(authenticated, 'call')
 				) {
 					old = parent
@@ -408,14 +419,16 @@ async function transform(
 					unshadowedHelper(mounted, 'get') ? mounted : undefined,
 				)
 			}
+			if (!request) continue
 			if (
-				!request ||
 				!permitAwait ||
 				manifest.kody.app ||
 				typeof old.start !== 'number' ||
 				typeof old.end !== 'number'
-			)
+			) {
+				unresolved(path, line)
 				continue
+			}
 			if (
 				request.mappings.some(({ key, kind }) => {
 					const slot = Object.hasOwn(slots, key) ? slots[key] : undefined
@@ -446,6 +459,19 @@ async function transform(
 				approval: request.approval,
 			})
 		}
+		for (const call of helperCalls.keys()) {
+			if (
+				!member(call.callee, mounted, 'get') ||
+				typeof call.start !== 'number'
+			)
+				continue
+			if (
+				!edits.some(
+					(edit) => edit.start <= call.start! && edit.end >= call.end!,
+				)
+			)
+				unresolved(path, lineAt(source, call.start))
+		}
 		if (!edits.length) continue
 		const insertion = source.startsWith('#!') ? source.indexOf('\n') + 1 : 0
 		edits.push({
@@ -460,29 +486,41 @@ async function transform(
 		changes[path] = next
 	}
 	const after = { ...owned, ...changes }
-	const inventory = await scanPackageCredentials({
-		files: after,
-		slots: undefined,
-		sites: true,
-		classifyPlaceholderUse: true,
-	})
-	for (const reference of inventory.references) {
+	const scanInventory = (sourceFiles: Record<string, string>) =>
+		scanPackageCredentials({
+			files: sourceFiles,
+			slots: undefined,
+			sites: true,
+			classifyPlaceholderUse: true,
+		})
+	const inventory = await scanInventory(after)
+	const scanRemainingCalls = (sourceFiles: Record<string, string>) =>
+		scanModuleCredentialReferences(sourceFiles, (path, parsed) => ({
+			add() {},
+			named(_name, _kind, via) {
+				if (via !== 'placeholder' && via !== 'packageSecretHas')
+					unresolved(path, null)
+			},
+			computed(_kind, via) {
+				if (via !== 'placeholder' || !parsed) unresolved(path, null)
+			},
+			unnamed(via) {
+				if (via !== 'placeholder' || !parsed) unresolved(path, null)
+			},
+		}))
+	await scanRemainingCalls(after)
+	const rollback =
+		additions.size > 0 &&
+		!Object.keys(slots).length &&
+		(Boolean(inventory.placeholderUse?.executable) ||
+			inventory.unparsedModules > 0 ||
+			findings.size > 0)
+	const returnedInventory = rollback ? await scanInventory(owned) : inventory
+	for (const reference of returnedInventory.references) {
 		if (reference.site && isVaultCredentialUsePlacement(reference.placement))
 			unresolved(reference.site.path, reference.site.line)
 	}
-	await scanModuleCredentialReferences(after, (path, parsed) => ({
-		add() {},
-		named(_name, _kind, via) {
-			if (via !== 'placeholder' && via !== 'packageSecretHas')
-				unresolved(path, null)
-		},
-		computed(_kind, via) {
-			if (via !== 'placeholder' || !parsed) unresolved(path, null)
-		},
-		unnamed(via) {
-			if (via !== 'placeholder' || !parsed) unresolved(path, null)
-		},
-	}))
+	if (rollback) await scanRemainingCalls(owned)
 	for (const [path, lines] of findings) {
 		for (const line of lines)
 			needsManual.push({
@@ -490,13 +528,7 @@ async function transform(
 				message: `${line === null ? '' : `Line ${line}: `}Legacy credential use requires manual review.`,
 			})
 	}
-	if (
-		additions.size &&
-		!Object.keys(slots).length &&
-		(inventory.placeholderUse?.executable ||
-			inventory.unparsedModules ||
-			needsManual.length)
-	) {
+	if (rollback) {
 		needsManual.push({
 			path: manifestPath,
 			message:
