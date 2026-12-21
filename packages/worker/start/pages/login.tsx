@@ -602,7 +602,7 @@ export function LoginPage({
 				}}
 				status={restartError || formErrorMessage ? 'error' : status}
 				message={restartError ?? message ?? formErrorMessage}
-				reserveMessage={isAdding}
+				reserveMessageLines={isAdding ? 3 : isSignup ? 1 : 0}
 				isSubmitting={isSubmitting}
 				requiresRestart={requiresRestart}
 				isInteractive={hydrated}
@@ -619,7 +619,7 @@ export function LoginPage({
 					setConfirmedUsername(null)
 					// Format errors stay in UsernameChoiceField; keep the form
 					// message for submit / confirm copy only.
-					sendFormEvent({ type: 'CANCEL', data: {} })
+					sendFormEvent({ type: 'RESET', data: {} })
 				}}
 				submitLabel={submitLabel}
 				submitBusyLabel={submitBusyLabel}

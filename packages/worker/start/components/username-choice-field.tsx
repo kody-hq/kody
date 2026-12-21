@@ -247,53 +247,61 @@ export function UsernameChoiceField(props: {
 				}
 				background="canvas"
 			/>
-			<div css={statusRowCss}>
-				<p
-					id={availabilityId}
-					role="status"
-					aria-live="polite"
-					css={availabilityCss}
-					data-status={availability.status}
+			<div css={feedbackSlotCss}>
+				<div
+					css={[statusRowCss, props.confirming && hiddenSlotCss]}
+					aria-hidden={props.confirming ? 'true' : undefined}
 				>
-					{availabilityMessage(availability)}
-					{formatProblem && availability.status === 'invalid' ? (
-						<HandleSuggestion
-							suggestion={formatSuggestion}
-							onApply={applySuggestion}
-							disabled={props.disabled}
-						/>
+					<p
+						id={availabilityId}
+						role="status"
+						aria-live="polite"
+						css={availabilityCss}
+						data-status={availability.status}
+					>
+						{availabilityMessage(availability)}
+						{formatProblem && availability.status === 'invalid' ? (
+							<HandleSuggestion
+								suggestion={formatSuggestion}
+								onApply={applySuggestion}
+								disabled={props.disabled}
+							/>
+						) : null}
+					</p>
+					{suggestions.length > 0 ? (
+						<ul
+							css={suggestionsCss}
+							aria-label="Available username suggestions"
+						>
+							{suggestions.map((suggestion) => (
+								<li key={suggestion}>
+									<Button
+										type="button"
+										variant="secondary"
+										size="xs"
+										disabled={props.disabled}
+										onClick={() => applySuggestion(suggestion)}
+									>
+										{suggestion}
+									</Button>
+								</li>
+							))}
+						</ul>
+					) : null}
+				</div>
+				<p
+					role="status"
+					css={confirmCss}
+					data-testid="username-permanence-confirm"
+				>
+					{props.confirming ? (
+						<>
+							You're choosing <strong>{preview}</strong>.{' '}
+							{signupUsernamePermanentNote}
+						</>
 					) : null}
 				</p>
-				{suggestions.length > 0 ? (
-					<ul css={suggestionsCss} aria-label="Available username suggestions">
-						{suggestions.map((suggestion) => (
-							<li key={suggestion}>
-								<Button
-									type="button"
-									variant="secondary"
-									size="xs"
-									disabled={props.disabled}
-									onClick={() => applySuggestion(suggestion)}
-								>
-									{suggestion}
-								</Button>
-							</li>
-						))}
-					</ul>
-				) : null}
 			</div>
-			<p
-				role="status"
-				css={confirmCss}
-				data-testid="username-permanence-confirm"
-			>
-				{props.confirming ? (
-					<>
-						You're choosing <strong>{preview}</strong>.{' '}
-						{signupUsernamePermanentNote}
-					</>
-				) : null}
-			</p>
 		</div>
 	)
 }
@@ -357,12 +365,29 @@ const tipBodyCss: CSSObject = {
 	textWrap: 'pretty' as const,
 }
 
+// Share one reserved slot for availability and permanence confirmation so the
+// first signup submit swaps copy in place instead of shifting the form down.
+const feedbackSlotCss: CSSObject = {
+	display: 'grid',
+	alignItems: 'start',
+	fontSize: typography.fontSize.sm,
+	lineHeight: 1.4,
+	minBlockSize: '2lh',
+	'& > *': {
+		gridArea: '1 / 1',
+	},
+}
+
+const hiddenSlotCss: CSSObject = {
+	visibility: 'hidden',
+	pointerEvents: 'none',
+}
+
 const statusRowCss: CSSObject = {
 	display: 'flex',
 	flexWrap: 'wrap',
 	alignItems: 'center',
 	gap: `${spacing.sm} ${spacing.sm}`,
-	minHeight: '1.7rem',
 }
 
 const availabilityCss: CSSObject = {
@@ -393,11 +418,11 @@ const suggestionsCss: CSSObject = {
 }
 
 // The live region stays mounted so screen readers announce the confirm
-// line; while empty it leaves the grid so it adds no gap.
+// line; while empty it ignores pointer events so suggestion buttons stay clickable.
 const confirmCss: CSSObject = {
 	margin: 0,
-	'&:empty': { position: 'absolute' },
 	fontSize: typography.fontSize.sm,
 	lineHeight: 1.4,
 	color: colors.textMuted,
+	'&:empty': { pointerEvents: 'none' },
 }

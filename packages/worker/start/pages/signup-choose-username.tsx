@@ -259,15 +259,14 @@ export function SignupChooseUsernamePage(props: {
 							invalid={status === 'error'}
 						/>
 
-						{message ? (
-							<p
-								aria-live="polite"
-								data-tone={status === 'error' ? 'error' : 'info'}
-								css={formMessageCss}
-							>
-								{message}
-							</p>
-						) : null}
+						<p
+							role={status === 'error' ? 'alert' : 'status'}
+							aria-live="polite"
+							data-tone={status === 'error' ? 'error' : 'info'}
+							css={[formMessageCss, reservedStatusCss]}
+						>
+							{message ?? ''}
+						</p>
 						{restartAddTo ? (
 							<SiteLink href={restartAddTo}>Restart Add account</SiteLink>
 						) : null}
@@ -371,6 +370,10 @@ const formCss: CSSObject = {
 	display: 'flex',
 	flexDirection: 'column',
 	gap: spacing.md,
+}
+
+const reservedStatusCss: CSSObject = {
+	minBlockSize: '1lh',
 }
 
 const authSubmitCss = [

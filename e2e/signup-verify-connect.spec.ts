@@ -1,3 +1,4 @@
+import { getElementLayoutBox } from './complete-username-choice.ts'
 import { requestHasDataFields } from './server-function-requests.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 import {
@@ -62,13 +63,18 @@ test('a new user signs up, verifies email from the message, and reaches MCP conn
 		await expect(
 			page.getByRole('status').filter({ hasText: `${username} is available` }),
 		).toBeVisible()
-		// Handles are permanent: the first submit shows the final URL and asks once.
-		await page
-			.getByRole('button', { name: 'Create account', exact: true })
-			.click()
-		await expect(
-			page.getByRole('button', { name: 'Yes, create account' }),
-		).toBeVisible()
+		// Handles are permanent: the first submit shows the final URL and asks once
+		// without shifting the submit button out from under the cursor.
+		const createButton = page.getByRole('button', {
+			name: 'Create account',
+			exact: true,
+		})
+		const buttonBoxBefore = await getElementLayoutBox(createButton)
+		await createButton.click()
+		const confirmButton = page.getByRole('button', {
+			name: 'Yes, create account',
+		})
+		await expect(confirmButton).toBeVisible()
 		await expect(page.getByTestId('username-permanence-confirm')).toContainText(
 			`You're choosing ${username}`,
 		)
@@ -88,7 +94,9 @@ test('a new user signs up, verifies email from the message, and reaches MCP conn
 				.getByRole('status')
 				.filter({ hasText: /^Submit again to create your account\.$/ }),
 		).toHaveCount(1)
-		await page.getByRole('button', { name: 'Yes, create account' }).click()
+		const buttonBoxAfter = await getElementLayoutBox(confirmButton)
+		expect(buttonBoxAfter).toEqual(buttonBoxBefore)
+		await confirmButton.click()
 
 		await expect(page).toHaveURL(
 			/\/pending-verification(?:\?accountCreated=1)?$/,

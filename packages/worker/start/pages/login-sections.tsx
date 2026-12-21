@@ -110,8 +110,9 @@ function renderStatusMessage(
 	handleId: string,
 	status: AuthStatus,
 	message: string | null,
-	reserve = false,
+	reserveLines = 0,
 ) {
+	const reserve = reserveLines > 0
 	return (
 		<>
 			{/*
@@ -130,14 +131,14 @@ function renderStatusMessage(
 			</p>
 			{/*
 			 * The visible copy is hidden from assistive tech so the same
-			 * sentence is not announced twice, and stays conditional so an
-			 * empty message adds no gap to the form.
+			 * sentence is not announced twice, and stays conditional unless
+			 * the form reserves lines to keep the submit button from shifting.
 			 */}
 			<p
 				aria-hidden="true"
 				data-tone={status === 'error' ? 'error' : 'info'}
 				hidden={message || reserve ? undefined : true}
-				css={[formMessageCss, reserve && { minBlockSize: '3lh' }]}
+				css={[formMessageCss, reserve && { minBlockSize: `${reserveLines}lh` }]}
 			>
 				{message ?? ''}
 			</p>
@@ -168,7 +169,7 @@ export function AuthForm({
 	submitLabel: string
 	submitBusyLabel: string
 	requiresRestart?: boolean
-	reserveMessage?: boolean
+	reserveMessageLines?: number
 	onSubmit: (event: FormEvent<HTMLFormElement>) => void
 	onPasskeySignIn: () => void
 	onTurnstileMount?: (node: HTMLDivElement | null) => (() => void) | undefined
@@ -297,7 +298,7 @@ export function AuthForm({
 						className={turnstileWidgetClassName}
 						data-sitekey={props.turnstileSiteKey}
 					/>
-					<p role="status" css={formMessageCss}>
+					<p role="status" css={[formMessageCss, turnstileStatusCss]}>
 						{props.isInteractive && props.turnstileStatus === 'loading'
 							? 'Loading the human check…'
 							: props.isInteractive && props.turnstileStatus === 'pending'
@@ -341,7 +342,7 @@ export function AuthForm({
 				props.handleId,
 				props.status,
 				props.message,
-				props.reserveMessage,
+				props.reserveMessageLines,
 			)}
 			{/*
 			 * Sign-in submit works before (or without) hydration: the form posts
@@ -574,6 +575,10 @@ export const formMessageCss: CSSObject = {
 			animation: `success-in 250ms ${transitions.easeOut} both`,
 		},
 	},
+}
+
+const turnstileStatusCss: CSSObject = {
+	minBlockSize: '1lh',
 }
 
 const authSubmitCss = [
