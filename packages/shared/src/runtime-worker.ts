@@ -93,7 +93,6 @@ export type RuntimePackageAppVisitorCredential = Pick<
 export type RuntimePackageAppIdentity = {
 	userId: PersonId
 	username: string
-	profile?: RuntimePackageAppVisitorProfile | null
 }
 
 /**

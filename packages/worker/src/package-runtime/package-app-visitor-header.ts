@@ -24,11 +24,17 @@ type PackageAppVisitorHeaderValue = {
 	scopes: ReadonlyArray<string>
 }
 
-export function packageAppVisitorHeaderValue(input: {
+type PackageAppVisitorHeaderInput = {
 	visitor: RuntimePackageAppVisitor | null
-	identity?: RuntimePackageAppIdentity | null
+	identity?:
+		| (RuntimePackageAppIdentity & Pick<RuntimePackageAppVisitor, 'profile'>)
+		| null
 	scopes?: ReadonlyArray<string>
-}): string | null {
+}
+
+export function packageAppVisitorHeaderValue(
+	input: PackageAppVisitorHeaderInput,
+): string | null {
 	const value: PackageAppVisitorHeaderValue | null = input.visitor
 		? {
 				userId: input.visitor.userId,
@@ -64,11 +70,7 @@ export function packageAppVisitorHeaderValue(input: {
 /** Set (or clear) the visitor header on a request bound for package code. */
 export function withPackageAppVisitorHeader(
 	request: Request,
-	input: {
-		visitor: RuntimePackageAppVisitor | null
-		identity?: RuntimePackageAppIdentity | null
-		scopes?: ReadonlyArray<string>
-	},
+	input: PackageAppVisitorHeaderInput,
 ) {
 	const value = packageAppVisitorHeaderValue(input)
 	const next = new Request(request)
