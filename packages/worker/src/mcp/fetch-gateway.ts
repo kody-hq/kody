@@ -391,12 +391,19 @@ async function fetchThroughGateway(
 		const credentialClientToken = input.request.headers.get(
 			credentialClientHeaderName,
 		)
+		const startDeadline = (callerSignal: AbortSignal) =>
+			createOutboundFetchDeadline({
+				totalMs: input.timeoutMs ?? outboundFetchTimeoutMs,
+				idleMs: input.idleTimeoutMs ?? outboundFetchIdleTimeoutMs,
+				callerSignal,
+			})
 		const sealedToken = credentialClientToken?.startsWith('{')
 			? await placeSealedToken({
 					env: input.env,
 					props: input.props,
 					request: input.request,
 					options: credentialClientToken,
+					signal: (deadline = startDeadline(input.request.signal)).signal,
 				})
 			: null
 		const packageStamp =
@@ -463,11 +470,7 @@ async function fetchThroughGateway(
 			input.request.url,
 			transformed.url,
 		)
-		deadline = createOutboundFetchDeadline({
-			totalMs: input.timeoutMs ?? outboundFetchTimeoutMs,
-			idleMs: input.idleTimeoutMs ?? outboundFetchIdleTimeoutMs,
-			callerSignal: transformed.signal,
-		})
+		deadline ??= startDeadline(transformed.signal)
 		try {
 			if (
 				oauthGrant &&

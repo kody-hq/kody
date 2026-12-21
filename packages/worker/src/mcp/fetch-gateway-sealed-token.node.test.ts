@@ -401,6 +401,59 @@ test('structured handles replace only the named form field and seal the exchange
 	expect(access_token).not.toContain('fixture-exchanged-token')
 })
 
+test.each([
+	['deadline', 'TimeoutError'],
+	['caller abort', 'AbortError'],
+] as const)(
+	'a stalled sealed form stops on %s before egress',
+	async (trigger, name) => {
+		const handle = await structuredHandle()
+		const globalFetch = vi.fn<typeof fetch>()
+		const controller = new AbortController()
+		const cancelled = vi.fn()
+		let sentChunk = false
+		const streamRequestOptions = { duplex: 'half' as const }
+		const execution = executeGatewayFetch({
+			env,
+			props: structuredProps,
+			globalFetch,
+			timeoutMs: trigger === 'deadline' ? 100 : 1000,
+			request: new Request('https://auth.example.com/token', {
+				method: 'POST',
+				signal: controller.signal,
+				headers: {
+					'content-type': 'application/x-www-form-urlencoded',
+					[credentialClientHeaderName]: JSON.stringify({
+						handle,
+						placement: {
+							kind: 'form',
+							field: 'assertion',
+						},
+					}),
+				},
+				...streamRequestOptions,
+				body: new ReadableStream<Uint8Array>(
+					{
+						pull(stream) {
+							if (sentChunk) {
+								if (trigger === 'caller abort') controller.abort()
+								return
+							}
+							sentChunk = true
+							stream.enqueue(new TextEncoder().encode('option=1'))
+						},
+						cancel: cancelled,
+					},
+					{ highWaterMark: 0 },
+				),
+			}),
+		})
+		await expect(execution).rejects.toMatchObject({ name })
+		expect(cancelled).toHaveBeenCalledWith(expect.objectContaining({ name }))
+		expect(globalFetch).not.toHaveBeenCalled()
+	},
+)
+
 test('structured handles refuse plain HTTP, another host, or another run before egress', async () => {
 	const handle = await structuredHandle()
 	const globalFetch = vi.fn<typeof fetch>()

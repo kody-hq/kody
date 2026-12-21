@@ -45,6 +45,7 @@ export async function placeSealedToken(input: {
 	props: FetchGatewayProps
 	request: Request
 	options: string
+	signal: AbortSignal
 }) {
 	const { handle, placement } = parseSealedTokenRequest(input.options)
 	const { request, props } = input
@@ -92,6 +93,7 @@ export async function placeSealedToken(input: {
 	const text = await readBoundedBody(
 		new Response(request.body),
 		maxFormBytes,
+		input.signal,
 	).catch((error: unknown) => {
 		if (error instanceof BoundedBodyTooLargeError) {
 			throw new McpCallerError(
