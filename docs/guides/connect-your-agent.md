@@ -33,6 +33,18 @@ Any MCP host can run an existing package. A coding agent is easier for editing
 package source. If your agent has a shell, see
 [Local CLI execute](./local-execute.md).
 
+Stay in chat to use tools and packages that are already connected. Switch to a
+coding agent to move or edit a website, work with local files or a Git repo, or
+run terminal commands:
+
+- From [ChatGPT.com](/with/chatgpt), switch to [Codex](/with/codex) and connect
+  and authorize Kody there. The web connection does not carry over. The ChatGPT
+  desktop app, Codex CLI, and Codex IDE extension share local MCP configuration,
+  so you only add the Kody server once across those local clients.
+- From [Claude chat](/with/claude), switch to [Claude Code](/with/claude-code)
+  and connect and authorize Kody separately. The Claude chat connector does not
+  carry over.
+
 ## Make something useful
 
 Paste the prompt from `/onboarding/step-2` into that agent. It loads

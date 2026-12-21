@@ -130,6 +130,42 @@ function createSavedPackage(hidden = false) {
 	}
 }
 
+test.each([
+	['Get me set up with kody.codes', null],
+	['getting started setup onboarding', null],
+	['ChatGPT setup onboarding', 'chatgpt'],
+	['Connect Kody to claude.ai', 'claude'],
+	['Claude Code onboarding', 'claude-code'],
+	['Codex setup', 'codex'],
+])(
+	'meta search points "%s" to official connection guidance',
+	async (query, host) => {
+		const result = await searchCapability.handler(
+			{ query },
+			createContext({ userId: 'user-1', username: 'user' }),
+		)
+		expect(result.guidance).toContain(
+			'https://kody.codes/docs/connect-your-agent.md',
+		)
+		if (host) {
+			expect(result.guidance).toContain(`https://kody.codes/with/${host}.`)
+		} else {
+			expect(result.guidance).not.toContain('/with/')
+		}
+	},
+)
+
+test.each(['connect Slack to Kody', 'employee onboarding', 'Slack setup'])(
+	'meta search does not treat "%s" as host onboarding',
+	async (query) => {
+		const result = await searchCapability.handler(
+			{ query },
+			createContext({ userId: 'user-1', username: 'user' }),
+		)
+		expect(result.guidance ?? '').not.toContain('/docs/connect-your-agent.md')
+	},
+)
+
 test('meta search wires exact package identity, hidden gating, and natural-language discovery', async () => {
 	mockModule.getSavedPackageById
 		.mockResolvedValueOnce(createSavedPackage())

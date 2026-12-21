@@ -1,4 +1,5 @@
 import type { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
+import { withAgentHref, withAgents } from '#universal/with-agents.ts'
 import { buildPackageImportSpecifier } from '#worker/package-registry/package-import-specifier.ts'
 
 import { searchEntityPlugins } from './search-entity-registry.ts'
@@ -15,7 +16,49 @@ import type {
 import {
 	type SearchableEntityDescriptor,
 	extractSearchTokens,
+	normalizeSearchText,
 } from './understand-search-query.ts'
+
+const onboardingHostAliases = withAgents
+	.flatMap(({ slug, name }) =>
+		[slug, name].map((alias) => ({ slug, alias: normalizeSearchText(alias) })),
+	)
+	.sort((a, b) => b.alias.length - a.alias.length)
+
+const genericOnboardingWords = new Set(
+	'add agent codes connect connecting connection do doc docs documentation for get getting guide help host how i instructions kody mcp me my onboard onboarding please set setup start started steps the to up with'.split(
+		' ',
+	),
+)
+
+function buildOnboardingGuidance(input: SearchGuidanceContext) {
+	const words = input.intent.normalizedQuery.match(/[a-z0-9]+/g) ?? []
+	const query = words.join(' ')
+	const host = onboardingHostAliases.find(({ alias }) =>
+		` ${query} `.includes(` ${alias} `),
+	)
+	const genericQuery = (
+		host
+			? ` ${query} `.replace(` ${host.alias} `, ' ').trim().split(' ')
+			: words
+	).every((word) => genericOnboardingWords.has(word))
+	const setup =
+		/\b(?:set up|setup|onboard(?:ing)?|(?:get|getting) (?:me )?started)\b/.test(
+			query,
+		)
+	const connect = /\b(?:add|connect|connecting|connection)\b/.test(query)
+	const connectsKody = /\b(?:add|connect|connecting) (?:to )?kody\b/.test(query)
+	if (
+		!(setup && (host || /\bkody\b/.test(query) || genericQuery)) &&
+		!(connect && (connectsKody || genericQuery))
+	) {
+		return undefined
+	}
+	const hostGuide = host
+		? ` For this host, follow https://kody.codes${withAgentHref(host.slug)}.`
+		: ''
+	return `To connect an assistant to Kody, start with https://kody.codes/docs/connect-your-agent.md.${hostGuide} Use the official setup steps rather than package actions for this request.`
+}
 
 function buildPackageRelationTokens(
 	match: Extract<SearchMatch, { type: 'package' }>,
@@ -32,6 +75,8 @@ function buildPackageRelationTokens(
 export function buildRecommendedNextStep(
 	input: SearchGuidanceContext,
 ): string | undefined {
+	const onboarding = buildOnboardingGuidance(input)
+	if (onboarding) return onboarding
 	const [topMatch] = input.matches
 	if (topMatch?.type === 'domain') {
 		return `Broad query answered with a domain overview. Rerun with a task query scoped to one domain, e.g. \`search({ query: "<task>", domain: "${topMatch.name}" })\`, or list a full domain with \`search({ domain: "${topMatch.name}" })\`.`

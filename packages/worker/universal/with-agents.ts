@@ -10,7 +10,8 @@ import {
 	chatGptCustomMcpGuideUrl,
 	chatGptDesktopMcpSteps,
 	chatGptDirectoryListingNote,
-	chatGptWebMcpSummary,
+	chatGptWebMcpAvailabilityNote,
+	chatGptWebMcpSteps,
 	codexMcpLoginHint,
 	codexSharedConfigNote,
 	defaultKodyMcpUrl,
@@ -70,6 +71,13 @@ export type WithAgent = {
 		alternativeTitle: string
 	}
 	steps: ReadonlyArray<WithAgentStep>
+	setupTitle?: string
+	alternateSetup?: {
+		title: string
+		note: string
+		steps: ReadonlyArray<WithAgentStep>
+	}
+	codingHandoff?: { text: string; link: { label: string; href: string } }
 }
 
 const mcpUrl = defaultKodyMcpUrl
@@ -98,10 +106,11 @@ function genericAgent<const Slug extends string>(
 	} satisfies WithAgent
 }
 
-/** ChatGPT desktop app: Settings, MCP servers, Add server. */
-const chatGptDesktopWithSteps = chatGptDesktopMcpSteps.map((text, index) =>
-	index === 1 ? { text, code: mcpUrl } : { text },
-) satisfies ReadonlyArray<WithAgentStep>
+function chatGptWithSteps(steps: ReadonlyArray<string>): Array<WithAgentStep> {
+	return steps.map((text, index) =>
+		index === 1 ? { text, code: mcpUrl } : { text },
+	)
+}
 
 export const withAgents = [
 	{
@@ -167,17 +176,26 @@ export const withAgents = [
 		pitch:
 			'Use your team\u2019s packages and connected accounts from a ChatGPT conversation, on the web or on your phone.',
 		youtubeVideoId: 'XhEOHp-xAvI',
-		steps: [
-			...chatGptDesktopWithSteps,
-			{
-				text: chatGptWebMcpSummary,
-				link: {
-					label: 'OpenAI custom MCP help',
-					href: chatGptCustomMcpGuideUrl,
+		setupTitle: 'ChatGPT desktop app',
+		steps: chatGptWithSteps(chatGptDesktopMcpSteps),
+		alternateSetup: {
+			title: 'ChatGPT.com',
+			note: chatGptWebMcpAvailabilityNote,
+			steps: [
+				...chatGptWithSteps(chatGptWebMcpSteps),
+				{
+					text: chatGptDirectoryListingNote,
+					link: {
+						label: 'OpenAI custom MCP help',
+						href: chatGptCustomMcpGuideUrl,
+					},
 				},
-			},
-			{ text: chatGptDirectoryListingNote },
-		],
+			],
+		},
+		codingHandoff: {
+			text: `Use Codex when you need to move or edit a website, work with local files or a Git repo, or run terminal commands. A ChatGPT.com connection does not carry over: connect and authorize Kody in Codex. ${codexSharedConfigNote}`,
+			link: { label: 'Connect Codex', href: '/with/codex' },
+		},
 	},
 	{
 		slug: 'claude',
@@ -189,13 +207,17 @@ export const withAgents = [
 		youtubeVideoId: 'hIoyopd7K0s',
 		steps: [
 			{
-				text: 'In Claude, open Settings, then Connectors, and add a custom connector with this URL:',
+				text: 'In claude.ai or Claude Desktop, open Settings, then Connectors, and add a custom connector with this URL:',
 				code: mcpUrl,
 			},
 			{
 				text: 'Approve access, then start a new chat and ask Claude to list its Kody tools.',
 			},
 		],
+		codingHandoff: {
+			text: 'Use Claude Code when you need to move or edit a website, work with local files or a Git repo, or run terminal commands. The Claude chat connector does not carry over: connect and authorize Kody separately in Claude Code.',
+			link: { label: 'Connect Claude Code', href: '/with/claude-code' },
+		},
 	},
 	{
 		slug: 'copilot',

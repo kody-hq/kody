@@ -450,10 +450,6 @@ export const chatGptWebMcpSteps = [
 export const chatGptWebMcpAvailabilityNote =
 	'ChatGPT.com custom MCP servers need a Business, Enterprise, or Edu workspace, and an admin may need to allow Create plugins with MCPs. You cannot add one from the mobile app.'
 
-/** One-line ChatGPT.com path for /with/chatgpt. */
-export const chatGptWebMcpSummary =
-	'On ChatGPT.com with a Business, Enterprise, or Edu workspace? Open Plugins, select the plus button, then Add custom MCP server. Name it Kody, paste the MCP URL under Connection, choose OAuth, and select Create as a plugin. Install it and sign in to Kody.'
-
 /** The desktop app, Codex CLI, and IDE extension read the same config. */
 export const codexSharedConfigNote =
 	'The ChatGPT desktop app, Codex CLI, and Codex IDE extension share ~/.codex/config.toml, so you only add Kody once.'
