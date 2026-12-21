@@ -94,6 +94,17 @@ export async function rewriteInlinedLocalExecuteBundleSource(input: {
 		)?.packageId ??
 		packageBoundBindings.at(-1)?.packageId ??
 		null
+	const legacyWorkflows =
+		packageId !== null &&
+		packageBoundBindings.every(
+			(binding) =>
+				binding.packageId === packageId && binding.kind !== 'workflows',
+		) &&
+		/__kodyOptionalRuntimeObjectExport\d*\s*\(\s*["']workflows["']/.test(
+			preambleSource,
+		)
+			? pickCollisionFreeLocalName('workflows', authorBindings)
+			: null
 	const bindingNames = readInlinedBindingNames(preambleSource)
 	const removableInitNames = readRemovableEsmInitNames(preambleSource).filter(
 		(name) => retained.includes(name),
@@ -120,7 +131,14 @@ export async function rewriteInlinedLocalExecuteBundleSource(input: {
 	const preamble = createInlinedRuntimeReplacementPreamble({
 		relativeShimSpecifier: relativeShim,
 		packageId,
-		packageBoundBindings,
+		packageBoundBindings:
+			legacyWorkflows && packageId
+				? [
+						...packageBoundBindings,
+						{ kind: 'workflows', name: legacyWorkflows, packageId },
+					]
+				: packageBoundBindings,
+		legacyWorkflows,
 		bindingNames,
 		authorBindings,
 		removableInitNames,
@@ -848,6 +866,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 	relativeShimSpecifier: string
 	packageId: string | null
 	packageBoundBindings: ReadonlyArray<PackageBoundBinding>
+	legacyWorkflows?: string | null
 	bindingNames: ReturnType<typeof readInlinedBindingNames>
 	authorBindings: ReadonlySet<string>
 	removableInitNames?: ReadonlyArray<string>
@@ -939,7 +958,8 @@ function createInlinedRuntimeReplacementPreamble(input: {
 		if (sharedShimLocals.has(alias.canonical)) continue
 		sharedShimLocals.set(
 			alias.canonical,
-			pickCollisionFreeShimLocalName(alias.canonical, input.authorBindings),
+			(alias.canonical === 'workflows' && input.legacyWorkflows) ||
+				pickCollisionFreeShimLocalName(alias.canonical, input.authorBindings),
 		)
 	}
 	const sharedAliasBlock = activeSharedAliases
@@ -951,9 +971,13 @@ function createInlinedRuntimeReplacementPreamble(input: {
 		.join('\n')
 	const sharedShimImportBindings: Array<ShimImportBinding> = [
 		...sharedShimLocals.entries(),
-	].map(([canonical, local]) =>
-		local === canonical ? canonical : { name: canonical, as: local },
-	)
+	]
+		.filter(
+			([canonical]) => canonical !== 'workflows' || !input.legacyWorkflows,
+		)
+		.map(([canonical, local]) =>
+			local === canonical ? canonical : { name: canonical, as: local },
+		)
 	const facadeBlock = [...facadeLines, ...initStubLines]
 		.filter(Boolean)
 		.join('\n')
