@@ -492,15 +492,12 @@ async function fetchThroughGateway(
 					!credentialClient?.substitutedValues.length &&
 					transformed.body
 				) {
-					const body = transformed.body.pipeThrough(
-						new TransformStream<Uint8Array, Uint8Array>(),
-						{ signal: deadline.signal },
-					)
 					// Verify the filled upload before the issuer can consume a one-time grant.
 					const maxGrantBodyBytes = 256 * 1024
 					const bytes = await readBoundedBodyBytes(
-						new Response(body),
+						new Response(transformed.body),
 						maxGrantBodyBytes,
+						deadline.signal,
 					).catch((error: unknown) => {
 						if (!(error instanceof BoundedBodyTooLargeError)) throw error
 						throw new McpCallerError(

@@ -20,59 +20,49 @@ function parseContentLength(response: Response): number | null {
 export async function readBoundedBodyBytes(
 	response: Response,
 	maxBytes: number,
+	signal?: AbortSignal,
 ): Promise<Uint8Array> {
 	const contentLength = parseContentLength(response)
 	if (contentLength != null && contentLength > maxBytes) {
 		throw new BoundedBodyTooLargeError(maxBytes)
 	}
 
+	signal?.throwIfAborted()
 	if (response.body == null) {
-		const body = new Uint8Array(await response.arrayBuffer())
-		if (body.byteLength > maxBytes) {
+		const bytes = new Uint8Array(await response.arrayBuffer())
+		if (bytes.byteLength > maxBytes) {
 			throw new BoundedBodyTooLargeError(maxBytes)
 		}
-		return body
+		return bytes
 	}
 
 	const reader = response.body.getReader()
+	const cancelOnAbort = () => {
+		// Cancellation is cleanup; the read throws the abort reason.
+		void reader.cancel(signal?.reason).catch(() => {})
+	}
+	signal?.addEventListener('abort', cancelOnAbort, { once: true })
 	const chunks: Array<Uint8Array> = []
 	let totalBytes = 0
-
 	try {
-		while (true) {
+		for (;;) {
 			const { done, value } = await reader.read()
-			if (done) {
-				break
-			}
-			if (value.byteLength === 0) {
-				continue
-			}
-
+			signal?.throwIfAborted()
+			if (done) break
 			totalBytes += value.byteLength
-			if (totalBytes > maxBytes) {
-				// A failed cancel only means the upstream is already gone.
-				void reader.cancel().catch(() => {})
-				throw new BoundedBodyTooLargeError(maxBytes)
-			}
-
-			chunks.push(value)
+			if (totalBytes > maxBytes) throw new BoundedBodyTooLargeError(maxBytes)
+			if (value.byteLength > 0) chunks.push(value)
 		}
 	} catch (error) {
-		if (error instanceof BoundedBodyTooLargeError) {
-			throw error
-		}
 		// A failed cancel only means the upstream is already gone.
-		void reader.cancel().catch(() => {})
+		if (!signal?.aborted) void reader.cancel().catch(() => {})
 		throw error
+	} finally {
+		signal?.removeEventListener('abort', cancelOnAbort)
+		reader.releaseLock()
 	}
 
-	if (chunks.length === 0) {
-		return new Uint8Array(0)
-	}
-	if (chunks.length === 1) {
-		return chunks[0]!
-	}
-
+	if (chunks.length === 1) return chunks[0]!
 	const bytes = new Uint8Array(totalBytes)
 	let offset = 0
 	for (const chunk of chunks) {
@@ -87,63 +77,7 @@ export async function readBoundedBody(
 	maxBytes: number,
 	signal?: AbortSignal,
 ): Promise<string> {
-	const contentLength = parseContentLength(response)
-	if (contentLength != null && contentLength > maxBytes) {
-		throw new BoundedBodyTooLargeError(maxBytes)
-	}
-
-	if (response.body == null) {
-		signal?.throwIfAborted()
-		const body = await response.text()
-		if (new TextEncoder().encode(body).byteLength > maxBytes) {
-			throw new BoundedBodyTooLargeError(maxBytes)
-		}
-		return body
-	}
-
-	const reader = response.body.getReader()
-	const cancelOnAbort = () => {
-		// Cancellation is cleanup; the read throws the abort reason.
-		void reader.cancel(signal?.reason).catch(() => {})
-	}
-	if (signal?.aborted) cancelOnAbort()
-	else signal?.addEventListener('abort', cancelOnAbort, { once: true })
-	const decoder = new TextDecoder()
-	let body = ''
-	let totalBytes = 0
-
-	try {
-		while (true) {
-			const { done, value } = await reader.read()
-			signal?.throwIfAborted()
-			if (done) {
-				break
-			}
-			if (value.byteLength === 0) {
-				continue
-			}
-
-			totalBytes += value.byteLength
-			if (totalBytes > maxBytes) {
-				// A failed cancel only means the upstream is already gone.
-				void reader.cancel().catch(() => {})
-				throw new BoundedBodyTooLargeError(maxBytes)
-			}
-
-			body += decoder.decode(value, { stream: true })
-		}
-
-		body += decoder.decode()
-		return body
-	} catch (error) {
-		if (error instanceof BoundedBodyTooLargeError) {
-			throw error
-		}
-		// A failed cancel only means the upstream is already gone.
-		void reader.cancel().catch(() => {})
-		throw error
-	} finally {
-		signal?.removeEventListener('abort', cancelOnAbort)
-		reader.releaseLock()
-	}
+	return new TextDecoder().decode(
+		await readBoundedBodyBytes(response, maxBytes, signal),
+	)
 }
