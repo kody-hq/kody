@@ -44,7 +44,11 @@ async function verifyCutoverSource(input: {
 	const { env, from, to, stage } = input
 	if (stage.expiresAt <= Date.now())
 		throw new OrgTransferStagingError('staged_release_expired')
-	const needs = await requireStagedTransferCredentialNeeds({ env, ...stage })
+	const needs = await requireStagedTransferCredentialNeeds({
+		env,
+		...stage,
+		raw: true,
+	})
 	const [source, files] = await Promise.all([
 		readEntitySourceById(env.APP_DB, stage.sourceId),
 		getStagedJson<Record<string, string>>({
@@ -304,7 +308,7 @@ export async function prepareTransferReleaseCutover(input: {
 		let cutoverNeeds: unknown
 		if (input.stagedArtifacts) {
 			const [needs] = await Promise.all([
-				requireStagedTransferCredentialNeeds({ env, ...stage }),
+				requireStagedTransferCredentialNeeds({ env, ...stage, raw: true }),
 				verifyStagedPackageTransferCommit({
 					env,
 					...stage,

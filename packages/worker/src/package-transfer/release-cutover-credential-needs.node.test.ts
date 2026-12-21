@@ -38,6 +38,7 @@ test('staged cutover atomically publishes credential needs in D1 so readers see 
 			provider: 'fixture',
 			description: 'Fixture secret',
 			multiple: false,
+			ownerCredentialForVisitors: true as const,
 		},
 	]
 	const closureKey = buildPublishedCredentialNeedsKvKey({
@@ -150,7 +151,7 @@ test('staged cutover atomically publishes credential needs in D1 so readers see 
 		published_commit: stagedCommit,
 		complete: 1,
 	})
-	expect(JSON.parse(row!.payload_json)).toEqual(closure)
+	expect(row!.payload_json).toBe(JSON.stringify(closure))
 
 	// Simulate cross-region KV lag: the KV key is missing after D1 pointers advance.
 	await kv.delete(closureKey)
@@ -172,7 +173,12 @@ test('staged cutover atomically publishes credential needs in D1 so readers see 
 			kody: { id: 'alpha', description: 'Alpha' },
 		}),
 	})
-	expect(needs).toEqual(closure)
+	expect(needs).toEqual([
+		{
+			...closure[0],
+			supplier: 'publisher',
+		},
+	])
 })
 
 test('prepareTransferCredentialNeedsCutoverStatement skips payloads over 1 MiB', async () => {

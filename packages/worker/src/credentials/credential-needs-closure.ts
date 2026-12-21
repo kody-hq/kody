@@ -146,14 +146,13 @@ export async function readStoredPublishedCredentialNeeds(input: {
 	readNeeds?: () => Promise<unknown>
 	loadManifest: () => Promise<AuthoredPackageJson | null>
 }) {
-	const stored = readStoredCredentialNeeds(
-		await (input.readNeeds
-			? input.readNeeds()
-			: readPublishedCredentialNeeds({ ...input, fallbackToD1: true })),
-	)
+	const raw = await (input.readNeeds
+		? input.readNeeds()
+		: readPublishedCredentialNeeds({ ...input, fallbackToD1: true }))
+	const stored = readStoredCredentialNeeds(raw)
 	if (!stored) throw new PublishedCredentialNeedsMissingError()
 	const manifest = await input.loadManifest()
-	if (!manifest) return { needs: stored, hasManifest: false }
+	if (!manifest) return { needs: stored, raw, hasManifest: false }
 	const byKey = new Map(stored.map((need) => [need.key, need]))
 	for (const need of implicitWebhookCredentialNeeds(manifest)) {
 		if (!byKey.has(need.key) || byKey.get(need.key)?.from)
@@ -163,6 +162,7 @@ export async function readStoredPublishedCredentialNeeds(input: {
 		needs: [...byKey.values()].sort((left, right) =>
 			left.key.localeCompare(right.key),
 		),
+		raw,
 		hasManifest: true,
 	}
 }
