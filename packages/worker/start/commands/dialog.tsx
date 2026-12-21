@@ -24,6 +24,7 @@ import { toast } from '#client/toast.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { appHotkeys, menuResultDigits } from './hotkeys.ts'
+import { shouldOpenOnEnter } from './should-open-on-enter.ts'
 import { commandCatalog } from './catalog.ts'
 import { rankCommands, parseCommandQuery, type Command } from './model.ts'
 import {
@@ -439,10 +440,16 @@ export function CommandDialog({
 			},
 			{
 				hotkey: appHotkeys['menu.open'],
-				callback: () => void submitPending(false),
+				callback: (event: KeyboardEvent) => {
+					if (!shouldOpenOnEnter(event.target)) return
+					event.preventDefault()
+					void submitPending(false)
+				},
 				options: {
 					enabled: !confirmation && !busy,
-					// Let the form submit Open if this listener misses after a reflow.
+					// Skip preventDefault until we know this Enter should Open, so
+					// Favorites/Close/select keep their native action. The form still
+					// submits Open if this listener misses after a reflow.
 					preventDefault: false,
 				},
 			},

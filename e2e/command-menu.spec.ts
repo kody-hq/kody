@@ -134,6 +134,16 @@ test('resource search finds a saved credential without exposing its value', asyn
 		.filter({ hasText: 'COMMAND_SEARCH_KEY' })
 	await expect(result).toBeVisible()
 	await expect(dialog).not.toContainText(value)
+	const favorites = dialog.getByRole('button', {
+		name: 'Favorites',
+		exact: true,
+	})
+	await favorites.focus()
+	await page.keyboard.press('Enter')
+	await expect(dialog).toBeVisible()
+	await expect(page).toHaveURL(/\/account$/)
+	await expect(favorites).toHaveAttribute('aria-pressed', 'true')
+	await favorites.click()
 	await page.setViewportSize({ width: 390, height: 844 })
 	await expect(result).toBeVisible()
 	expect(
