@@ -12,6 +12,184 @@ const packageManifest = {
 	kody: { id: 'demo', description: 'Example' },
 }
 
+test('migrates a fixed upload URL and Bearer header assembled from module constants only after a placement match', async () => {
+	const files = {
+		'package.json': JSON.stringify({
+			...packageManifest,
+			kody: {
+				...packageManifest.kody,
+				credentials: { KEY: { kind: 'secret', description: 'Key' } },
+			},
+		}),
+		'index.ts': [
+			"const filesBase = 'https://files.example.test'",
+			"const key = '{{secret:KEY}}'",
+			'export async function upload(form: FormData) {',
+			"  return fetch(filesBase + '/v1/files', { method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: form })",
+			'}',
+		].join('\n'),
+	}
+	const checkLegacyCredentialPlacement = async (
+		input: Parameters<
+			NonNullable<PackageCodemodContext['checkLegacyCredentialPlacement']>
+		>[0],
+	) => {
+		expect(input.approval).toEqual({
+			host: 'files.example.test',
+			inject: {
+				kind: 'header',
+				name: 'Authorization',
+				format: 'Bearer {value}',
+			},
+		})
+		expect(input.mappings).toMatchObject([{ key: 'KEY', kind: 'secret' }])
+		return 'match' as const
+	}
+	const result = await codemod.transform(files, {
+		...context,
+		checkLegacyCredentialPlacement,
+	})
+	expect(result.files['index.ts']).toContain(
+		'(await migrationCredential("KEY")).fetch("https://files.example.test/v1/files", { method: \'POST\', body: form })',
+	)
+	expect((await codemod.transform(result.files, context)).changed).toBe(false)
+	const denied = await codemod.transform(files, {
+		...context,
+		checkLegacyCredentialPlacement: async () => 'unverifiable',
+	})
+	expect(denied.files).toEqual(files)
+	expect(denied.needsManual).toContainEqual({
+		path: 'index.ts',
+		message: expect.stringContaining('unverifiable'),
+	})
+	const shadowed = {
+		...files,
+		'index.ts': files['index.ts'].replace(
+			'form: FormData',
+			'form: FormData, filesBase: string',
+		),
+	}
+	expect((await codemod.transform(shadowed, context)).files).toEqual(shadowed)
+	const switchShadowed = {
+		...files,
+		'index.ts': [
+			"const key = '{{secret:KEY}}'",
+			'export async function upload(mode: number) {',
+			'  switch (mode) {',
+			'    case 1: return fetch("https://files.example.test/v1/files", { headers: { Authorization: key } })',
+			'    case 2: const key = "public"; return key',
+			'  }',
+			'}',
+		].join('\n'),
+	}
+	expect((await codemod.transform(switchShadowed, context)).files).toEqual(
+		switchShadowed,
+	)
+	const multiple = {
+		...files,
+		'index.ts': files['index.ts'].replace(
+			"'Bearer ' + key",
+			"'Bearer ' + key, 'X-Key': key",
+		),
+	}
+	expect((await codemod.transform(multiple, context)).files).toEqual(multiple)
+})
+
+test.each([
+	["const payload = '{{secret:OTHER}}'", 'payload'],
+	["const payload = '{{secret:OTHER}}' + ''", 'payload'],
+	["const payload = '{{secret:OTHER}}'", 'JSON.stringify({ token: payload })'],
+	["const payload = '{{secret:OTHER}}'", 'JSON.stringify({ payload })'],
+	['', String.raw`'\u007b{secret:OTHER}}'`],
+])(
+	'does not rewrite a module-constant path with a second credential in body: %s / %s',
+	async (declaration, body) => {
+		const files = {
+			'package.json': JSON.stringify({
+				...packageManifest,
+				kody: {
+					...packageManifest.kody,
+					credentials: {
+						KEY: { kind: 'secret', description: 'Key' },
+						OTHER: { kind: 'secret', description: 'Other key' },
+					},
+				},
+			}),
+			'index.ts': [
+				"const endpoint = 'https://example.test/tenant/{{secret:KEY}}/upload'",
+				declaration,
+				'export async function upload() {',
+				`  return fetch(endpoint, { method: 'POST', body: ${body} })`,
+				'}',
+			].join('\n'),
+		}
+		expect((await codemod.transform(files, context)).files).toEqual(files)
+	},
+)
+
+test('leaves a path credential alone when a computed header uses a second credential', async () => {
+	const files = {
+		'package.json': JSON.stringify({
+			...packageManifest,
+			kody: {
+				...packageManifest.kody,
+				credentials: {
+					KEY: { kind: 'secret', description: 'Key' },
+					OTHER: { kind: 'secret', description: 'Other key' },
+				},
+			},
+		}),
+		'index.ts': [
+			"const endpoint = 'https://example.test/tenant/{{secret:KEY}}/upload'",
+			"const token = '{{secret:OTHER}}'",
+			'export async function upload() {',
+			"  return fetch(endpoint, { method: 'POST', headers: { 'X-Token': token.trim() } })",
+			'}',
+		].join('\n'),
+	}
+	expect((await codemod.transform(files, context)).files).toEqual(files)
+})
+
+test.each([
+	"headers: { 'X-Token': ((part: string) => part)('public') }",
+	"body: JSON.stringify((() => { const part = '{{secret:'; return part + 'OTHER}}' })())",
+])('reports requests with nested bindings: %s', async (init) => {
+	const files = {
+		'package.json': JSON.stringify(packageManifest),
+		'index.ts': [
+			"const endpoint = 'https://example.test/tenant/{{secret:KEY}}/upload'",
+			"const part = 'public'",
+			'export async function upload() {',
+			`  return fetch(endpoint, { method: 'POST', ${init} })`,
+			'}',
+		].join('\n'),
+	}
+	const result = await codemod.transform(files, context)
+	expect(result.files).toEqual(files)
+	expect(result.needsManual).toContainEqual({
+		path: 'index.ts',
+		message: expect.stringMatching(/Line 4:.*nested binding/),
+	})
+})
+
+test.each(["{ key: 'public' }", 'input.key'])(
+	'does not count noncomputed property names in a request body: %s',
+	async (body) => {
+		const files = {
+			'package.json': JSON.stringify(packageManifest),
+			'index.ts': [
+				"const key = '{{secret:KEY}}'",
+				'export async function upload(input: { key: string }) {',
+				`  return fetch('https://example.test/v1', { method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: JSON.stringify(${body}) })`,
+				'}',
+			].join('\n'),
+		}
+		const result = await codemod.transform(files, context)
+		expect(result.files['index.ts']).toContain('migrationCredential("KEY")')
+		expect(result.files['index.ts']).toContain(`JSON.stringify(${body})`)
+	},
+)
+
 test.each([
 	[
 		'fetch("https://example.test/v1", { method: "POST", headers: { Authorization: "Bearer {{secret:MAIL}}", Accept: "application/json" } })',
