@@ -9,6 +9,7 @@
  */
 
 import { credentialClientHeaderName } from '#worker/credentials/credential-client-header.ts'
+import { oauthGrantHeaderName } from '#mcp/oauth-grant-response.ts'
 import {
 	createPackageRealtimeRuntimeSource,
 	packageRunRealtimeToolName,
@@ -553,7 +554,11 @@ function __kodyRequestHasSecretPlaceholders(url, headers) {
 	if (
 		headers &&
 		Object.keys(headers).some(
-			(name) => name.toLowerCase() === ${JSON.stringify(credentialClientHeaderName)},
+			(name) => {
+				const lower = name.toLowerCase();
+				return lower === ${JSON.stringify(credentialClientHeaderName)} ||
+					lower === ${JSON.stringify(oauthGrantHeaderName)};
+			},
 		)
 	) {
 		return true;

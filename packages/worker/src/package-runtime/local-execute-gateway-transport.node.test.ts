@@ -1,6 +1,10 @@
 import { expect, test, vi } from 'vitest'
 import { credentialClientHeaderName } from '#worker/credentials/credential-client-header.ts'
 import {
+	oauthGrantHeaderName,
+	oauthGrantStructuredMode,
+} from '#mcp/oauth-grant-response.ts'
+import {
 	gatewayFetchJsonEnvelopeHeadroomBytes,
 	maxApiRequestBodyBytes,
 	maxGatewayFetchJsonHopBodyBytes,
@@ -138,6 +142,18 @@ function patterned(size: number) {
 		bytes[index] = (index * 31) & 0xff
 	return bytes
 }
+
+test('structured token negotiation goes through origin even without a credential placeholder', async () => {
+	const shim = loadShim()
+	await shim.__kodyGatewayFetch('https://example.com/token', {
+		method: 'POST',
+		headers: { [oauthGrantHeaderName]: oauthGrantStructuredMode },
+	})
+	expect(shim.nativeCalls).toHaveLength(0)
+	expect(shim.jsonHops[0]?.request.headers[oauthGrantHeaderName]).toBe(
+		oauthGrantStructuredMode,
+	)
+})
 
 test('the JSON-hop threshold is derived from the API body limit with envelope headroom', () => {
 	expect(maxApiRequestBodyBytes).toBe(5 * mib)

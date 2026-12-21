@@ -15,7 +15,9 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { builtInOAuthHostsGuidance } from '#universal/credential-host-link.ts'
 import {
 	oauthGrantHeaderName,
+	oauthGrantLegacyMode,
 	oauthGrantSealingUnavailable,
+	oauthGrantStructuredMode,
 } from '#mcp/oauth-grant-response.ts'
 
 export {
@@ -65,6 +67,7 @@ export type OAuthClientCredentialsInput = {
 	clientSecretSecret: string
 	scope?: SecretScope | null
 	authStyle?: 'basic'
+	tokenFormat?: 'legacy' | 'structured'
 	body?: Record<string, string>
 	headers?: Record<string, string>
 }
@@ -260,6 +263,15 @@ export async function oauthClientCredentials(
 			`Unsupported OAuth client_credentials authStyle "${authStyle}".`,
 		)
 	}
+	if (
+		input.tokenFormat !== undefined &&
+		input.tokenFormat !== 'legacy' &&
+		input.tokenFormat !== 'structured'
+	) {
+		throw new Error(
+			'OAuth client_credentials tokenFormat must be "legacy" or "structured".',
+		)
+	}
 	const body = new URLSearchParams(input.body ?? {})
 	body.set('grant_type', 'client_credentials')
 	const headers = new Headers(input.headers)
@@ -267,7 +279,11 @@ export async function oauthClientCredentials(
 		headers.set('Accept', 'application/json')
 	}
 	headers.set('Content-Type', 'application/x-www-form-urlencoded')
-	headers.set(oauthGrantHeaderName, '1')
+	const grantMode =
+		input.tokenFormat === 'structured'
+			? oauthGrantStructuredMode
+			: oauthGrantLegacyMode
+	headers.set(oauthGrantHeaderName, grantMode)
 	headers.set(
 		'Authorization',
 		secretHeaders.basic({
@@ -287,7 +303,7 @@ export async function oauthClientCredentials(
 			`OAuth client_credentials request failed with HTTP ${response.status}.`,
 		)
 	}
-	if (response.headers.get(oauthGrantHeaderName) !== '1') {
+	if (response.headers.get(oauthGrantHeaderName) !== grantMode) {
 		throw new Error(oauthGrantSealingUnavailable)
 	}
 	const payload = (await response.json()) as unknown
@@ -745,6 +761,9 @@ const __kodyOauthClientCredentials = async (input) => {
   if (authStyle !== 'basic') {
     throw new Error(\`Unsupported OAuth client_credentials authStyle "\${authStyle}".\`);
   }
+  if (input.tokenFormat !== undefined && input.tokenFormat !== 'legacy' && input.tokenFormat !== 'structured') {
+    throw new Error('OAuth client_credentials tokenFormat must be "legacy" or "structured".');
+  }
   const body = new URLSearchParams(input.body ?? {});
   body.set('grant_type', 'client_credentials');
   const headers = new Headers(input.headers);
@@ -752,7 +771,10 @@ const __kodyOauthClientCredentials = async (input) => {
     headers.set('Accept', 'application/json');
   }
   headers.set('Content-Type', 'application/x-www-form-urlencoded');
-  headers.set(${JSON.stringify(oauthGrantHeaderName)}, '1');
+  const grantMode = input.tokenFormat === 'structured'
+    ? ${JSON.stringify(oauthGrantStructuredMode)}
+    : ${JSON.stringify(oauthGrantLegacyMode)};
+  headers.set(${JSON.stringify(oauthGrantHeaderName)}, grantMode);
   headers.set(
     'Authorization',
     secretHeaders.basic({
@@ -771,7 +793,7 @@ const __kodyOauthClientCredentials = async (input) => {
       \`OAuth client_credentials request failed with HTTP \${response.status}.\`,
     );
   }
-  if (response.headers.get(${JSON.stringify(oauthGrantHeaderName)}) !== '1') {
+  if (response.headers.get(${JSON.stringify(oauthGrantHeaderName)}) !== grantMode) {
     throw new Error(${JSON.stringify(oauthGrantSealingUnavailable)});
   }
   const payload = await response.json();

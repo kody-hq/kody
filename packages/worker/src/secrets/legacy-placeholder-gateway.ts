@@ -176,7 +176,8 @@ export async function expandSecretPlaceholders(input: {
 }): Promise<{
 	request: Request
 	substitutedValues: Array<string>
-	bodyFillDone: Promise<void>
+	bodyFillDone: Promise<boolean>
+	bodyFillNeedsPreflight: boolean
 	/**
 	 * True when the caller asked for `redirect: 'follow'` but the expanded
 	 * request uses `manual` so a mid-stream body credential can keep redirects
@@ -244,7 +245,8 @@ export async function expandSecretPlaceholders(input: {
 				...(sourceBody ? { duplex: 'half' as const } : {}),
 			}),
 			substitutedValues: [],
-			bodyFillDone: Promise.resolve(),
+			bodyFillDone: Promise.resolve(false),
+			bodyFillNeedsPreflight: false,
 			deferRedirectFollow: false,
 			pathSegmentEncodedNames: [],
 			mintedWith: [],
@@ -1055,8 +1057,11 @@ export async function expandSecretPlaceholders(input: {
 		: requestUrl
 
 	let nextBody: ReadableStream<Uint8Array> | null = sourceBody
-	let bodyFillDone: Promise<void> = Promise.resolve()
+	let bodyFillDone = Promise.resolve(false)
 	let bodyFillActive = false
+	const bodyFillNeedsPreflight = Boolean(
+		fillsUrlAndBody && sourceBody && substitutedValues.length === 0,
+	)
 
 	if (fillsUrlAndBody && sourceBody) {
 		bodyFillActive = true
@@ -1111,6 +1116,7 @@ export async function expandSecretPlaceholders(input: {
 					substitutedValues.push(value)
 				}
 			}
+			return fill.didFill()
 		})
 		// A body-fill denial also errors the request stream, so the upstream
 		// fetch rejects before the caller reaches `await bodyFillDone`. Mark the
@@ -1145,6 +1151,7 @@ export async function expandSecretPlaceholders(input: {
 		}),
 		substitutedValues,
 		bodyFillDone,
+		bodyFillNeedsPreflight,
 		deferRedirectFollow,
 		pathSegmentEncodedNames,
 		mintedWith,

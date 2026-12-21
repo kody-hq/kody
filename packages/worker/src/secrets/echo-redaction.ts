@@ -137,6 +137,44 @@ function redactText(
 	})
 }
 
+export function redactEchoedJsonFields(
+	fields: Record<string, unknown>,
+	values: Iterable<string>,
+) {
+	const forms = echoedForms(values)
+	if (forms.length === 0) return fields
+	const strongForms = forms.filter((form) => !form.standaloneOnly)
+	type Container = Record<string, unknown> | Array<unknown>
+	const pending: Array<{ source: Container; target: Container }> = []
+	const redact = (value: unknown): unknown => {
+		if (typeof value === 'string') return redactText(value, forms)
+		if (typeof value === 'number') {
+			const text = String(value)
+			const redacted = redactText(text, strongForms)
+			return redacted === text ? value : redacted
+		}
+		if (value && typeof value === 'object') {
+			const target: Container = Array.isArray(value) ? [] : Object.create(null)
+			pending.push({ source: value as Container, target })
+			return target
+		}
+		return value
+	}
+	const result = redact(fields) as Record<string, unknown>
+	for (let item = pending.pop(); item; item = pending.pop()) {
+		const { source, target } = item
+		if (Array.isArray(source) && Array.isArray(target)) {
+			for (const value of source) target.push(redact(value))
+		} else {
+			const fields = target as Record<string, unknown>
+			for (const [key, value] of Object.entries(source)) {
+				fields[redactText(key, forms)] = redact(value)
+			}
+		}
+	}
+	return result
+}
+
 /** Errors are never parsed, so every form is redacted wherever it appears. */
 function redactEverywhere(text: string, forms: ReadonlyArray<RedactionForm>) {
 	return redactText(

@@ -26,7 +26,10 @@ import { loadPackageAppWorkerSource } from '#worker/package-app-worker-source-lo
 import type { PackageAppWorkerConfig } from './package-app-worker/contract.ts'
 import { collectQueryParamNames } from './package-app-worker/run-records.ts'
 import { createCredentialRuntime as createSandboxCredentialRuntime } from './package-app-worker/runtime.ts'
-import { oauthGrantHeaderName } from '#mcp/oauth-grant-response.ts'
+import {
+	oauthGrantHeaderName,
+	oauthGrantStructuredMode,
+} from '#mcp/oauth-grant-response.ts'
 import { gatewayErrorHeaderName } from '#mcp/sandbox-rpc-outcome.ts'
 import { recordDynamicWorkerCpu } from '#worker/usage/dynamic-worker-cpu.ts'
 import {
@@ -288,35 +291,38 @@ function createPackageAppRuntimeBridgeForTest(input?: {
 	return { bridge, waitUntilTasks }
 }
 
-test('package app OAuth requests cannot fall back to a fetch without the sealing gateway', async () => {
-	const { bridge } = createPackageAppRuntimeBridgeForTest()
-	const fetch = vi.fn<typeof globalThis.fetch>(async () =>
-		Response.json({ access_token: 'unsealed-fixture-token' }),
-	)
-	vi.stubGlobal('fetch', fetch)
-	try {
-		const request = new Request('https://example.com/token', {
-			method: 'POST',
-			headers: { [oauthGrantHeaderName]: '1' },
-		})
-		for (const response of [
-			await bridge.packageBoundFetch(
-				'binding-token-for-test',
-				'package-1',
-				request,
-			),
-			await bridge.fetchPreviewMock(request),
-		]) {
-			expect(response.headers.get(gatewayErrorHeaderName)).toBe('1')
-			expect(await response.json()).toMatchObject({
-				message: 'OAuth client_credentials response sealing is unavailable.',
+test.each(['1', oauthGrantStructuredMode])(
+	'package app OAuth requests (%s) cannot fall back to a fetch without the sealing gateway',
+	async (mode) => {
+		const { bridge } = createPackageAppRuntimeBridgeForTest()
+		const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+			Response.json({ access_token: 'unsealed-fixture-token' }),
+		)
+		vi.stubGlobal('fetch', fetch)
+		try {
+			const request = new Request('https://example.com/token', {
+				method: 'POST',
+				headers: { [oauthGrantHeaderName]: mode },
 			})
+			for (const response of [
+				await bridge.packageBoundFetch(
+					'binding-token-for-test',
+					'package-1',
+					request,
+				),
+				await bridge.fetchPreviewMock(request),
+			]) {
+				expect(response.headers.get(gatewayErrorHeaderName)).toBe('1')
+				expect(await response.json()).toMatchObject({
+					message: 'OAuth client_credentials response sealing is unavailable.',
+				})
+			}
+			expect(fetch).not.toHaveBeenCalled()
+		} finally {
+			vi.unstubAllGlobals()
 		}
-		expect(fetch).not.toHaveBeenCalled()
-	} finally {
-		vi.unstubAllGlobals()
-	}
-})
+	},
+)
 
 test('anonymous worker preparation loads the cold template while the credential visit is registering', async () => {
 	const { env, loader } = createPackageAppTestEnv()

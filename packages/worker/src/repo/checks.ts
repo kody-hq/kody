@@ -614,6 +614,7 @@ type KodyOauthClientCredentialsInput = {
   clientSecretSecret: string;
   scope?: KodySecretScope | null;
   authStyle?: 'basic';
+  tokenFormat?: 'legacy' | 'structured';
   body?: Record<string, string>;
   headers?: Record<string, string>;
 };

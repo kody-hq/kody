@@ -34,8 +34,14 @@ import { runInFeatureFlagExecution } from '#worker/feature-flags/execution-scope
 import { credentialClientHeaderName } from '#worker/credentials/credential-client-header.ts'
 import { sealTokenResponse } from '#worker/credentials/sealed-token.ts'
 import {
+	BoundedBodyTooLargeError,
+	readBoundedBodyBytes,
+} from '#mcp/capabilities/integrations/read-bounded-body.ts'
+import {
 	oauthGrantHeaderName,
+	oauthGrantResponseMode,
 	oauthGrantSealingUnavailable,
+	oauthGrantStructuredMode,
 } from '#mcp/oauth-grant-response.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { withPathSegmentEncodingWarning } from '#worker/secrets/path-segment-encoding-warning.ts'
@@ -360,7 +366,7 @@ async function fetchThroughGateway(
 	let streamingResponse = false
 	let meteredEntityId = readMeteredRequestHostname(resolved.request.url, null)
 	input = resolved
-	const oauthGrant = input.request.headers.get(oauthGrantHeaderName) === '1'
+	const oauthGrant = oauthGrantResponseMode(input.request.headers)
 	if (oauthGrant) {
 		const headers = new Headers(input.request.headers)
 		headers.delete(oauthGrantHeaderName)
@@ -438,7 +444,8 @@ async function fetchThroughGateway(
 				? {
 						request: sealedToken?.request ?? codeRequest,
 						substitutedValues: sealedToken ? [sealedToken.value] : [],
-						bodyFillDone: Promise.resolve(),
+						bodyFillDone: Promise.resolve(false),
+						bodyFillNeedsPreflight: false,
 						deferRedirectFollow: false,
 						pathSegmentEncodedNames: [],
 						mintedWith: sealedToken?.mintedWith ?? [],
@@ -454,6 +461,10 @@ async function fetchThroughGateway(
 		const { bodyFillDone, deferRedirectFollow } = expanded
 		let transformed = expanded.request
 		let substitutedValues = expanded.substitutedValues
+		const redactResponse = (response: Response) =>
+			input.orgHost && substitutedValues.length > 0
+				? input.orgHost.redact(response, substitutedValues)
+				: redactEchoedSecrets(response, substitutedValues)
 		const pathSegmentEncodedNames = expanded.pathSegmentEncodedNames
 		if (credentialClient) {
 			transformed = applyCredentialClientPlacement(
@@ -472,13 +483,40 @@ async function fetchThroughGateway(
 		)
 		deadline ??= startDeadline(transformed.signal)
 		try {
-			if (
-				oauthGrant &&
-				(!input.props.userId ||
-					substitutedValues.length === 0 ||
-					!input.env.SECRET_STORE_KEY)
-			) {
-				throw new McpCallerError(oauthGrantSealingUnavailable)
+			if (oauthGrant) {
+				if (!input.props.userId || !input.env.SECRET_STORE_KEY) {
+					throw new McpCallerError(oauthGrantSealingUnavailable)
+				}
+				if (
+					expanded.bodyFillNeedsPreflight &&
+					!credentialClient?.substitutedValues.length &&
+					transformed.body
+				) {
+					// Verify the filled upload before the issuer can consume a one-time grant.
+					const maxGrantBodyBytes = 256 * 1024
+					const bytes = await readBoundedBodyBytes(
+						new Response(transformed.body),
+						maxGrantBodyBytes,
+						deadline.signal,
+					).catch((error: unknown) => {
+						if (!(error instanceof BoundedBodyTooLargeError)) throw error
+						throw new McpCallerError(
+							'OAuth grants authenticated only by body credentials are limited to 256 KiB.',
+						)
+					})
+					if (
+						!(await bodyFillDone) ||
+						expanded.substitutedValues.length === 0
+					) {
+						throw new McpCallerError(oauthGrantSealingUnavailable)
+					}
+					substitutedValues = expanded.substitutedValues
+					transformed = new Request(transformed, {
+						body: new Uint8Array(bytes),
+					})
+				} else if (substitutedValues.length === 0) {
+					throw new McpCallerError(oauthGrantSealingUnavailable)
+				}
 			}
 			// Do not track until after optional redirect follow: cancelling a
 			// tracked 3xx body would settle the outbound deadline and leave
@@ -609,7 +647,9 @@ async function fetchThroughGateway(
 					filledValues: substitutedValues,
 					org: input.props.userId,
 					binding: input.props.credentialClientBinding ?? null,
-					requireSealing: oauthGrant,
+					requireSealing: oauthGrant !== null,
+					structured: oauthGrant === oauthGrantStructuredMode,
+					redactStructuredResponse: redactResponse,
 				})
 			}
 		} catch (error) {
@@ -619,14 +659,14 @@ async function fetchThroughGateway(
 			)
 		}
 		let redacted = withPathSegmentEncodingWarning(
-			input.orgHost && substitutedValues.length > 0
-				? await input.orgHost.redact(response, substitutedValues)
-				: redactEchoedSecrets(response, substitutedValues),
+			oauthGrant === oauthGrantStructuredMode
+				? response
+				: await redactResponse(response),
 			pathSegmentEncodedNames,
 		)
 		if (oauthGrant) {
 			const headers = new Headers(redacted.headers)
-			headers.set(oauthGrantHeaderName, '1')
+			headers.set(oauthGrantHeaderName, oauthGrant)
 			redacted = withResponseHeaders(redacted, headers)
 		}
 		const legacyWarningHeader = 'x-kody-legacy-credential-warning'

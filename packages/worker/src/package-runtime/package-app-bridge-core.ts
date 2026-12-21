@@ -37,7 +37,7 @@ import { fetchPackagePreviewMock } from '#worker/package-previews/mock-outbound.
 import { createPackageStorageAccessDeniedMessage } from '#worker/storage-runner.ts'
 import { gatewayErrorResponse } from '#mcp/sandbox-rpc-outcome.ts'
 import {
-	oauthGrantHeaderName,
+	oauthGrantResponseMode,
 	oauthGrantSealingUnavailable,
 } from '#mcp/oauth-grant-response.ts'
 import { withPackageAppAdmissionWrites } from './package-app-admission-writes.ts'
@@ -374,7 +374,7 @@ export class PackageAppBridgeCore {
 	async fetchPreviewMock(request: Request) {
 		const { preview, previewMocks } = this.ctx.props
 		try {
-			if (request.headers.get(oauthGrantHeaderName) === '1')
+			if (oauthGrantResponseMode(request.headers))
 				throw new Error(oauthGrantSealingUnavailable)
 			if (
 				this.ctx.props.anonymousPreviewShare ||

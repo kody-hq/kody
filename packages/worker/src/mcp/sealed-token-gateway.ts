@@ -77,6 +77,11 @@ export async function placeSealedToken(input: {
 	if (!headers.has('user-agent')) headers.set('user-agent', 'kody-agent/1.0')
 	const init = { headers, redirect: 'manual' as const }
 	if (placement.kind === 'bearer') {
+		if (!/^[A-Za-z0-9._~+/-]+=*$/.test(value)) {
+			throw new McpCallerError(
+				'The sealed token is not valid for Bearer authorization.',
+			)
+		}
 		headers.set('authorization', `Bearer ${value}`)
 		return { request: new Request(request, init), value, mintedWith }
 	}
