@@ -1,8 +1,32 @@
+import type { Locator } from '@playwright/test'
 import {
 	type Page,
 	expect,
 	waitForClientHydration,
 } from './playwright-utils.ts'
+
+/**
+ * Document layout box unaffected by CSS hover/active transforms (e.g.
+ * button `:hover { transform: translateY(-1px) }`).
+ */
+export async function getElementLayoutBox(locator: Locator) {
+	return locator.evaluate((el: HTMLElement) => {
+		let top = 0
+		let left = 0
+		let cur: HTMLElement | null = el
+		while (cur) {
+			top += cur.offsetTop
+			left += cur.offsetLeft
+			cur = cur.offsetParent as HTMLElement | null
+		}
+		return {
+			top,
+			left,
+			width: el.offsetWidth,
+			height: el.offsetHeight,
+		}
+	})
+}
 
 /** Finish the shared OAuth/password username chooser after social parking. */
 export async function completeUsernameChoice(page: Page, username?: string) {
@@ -14,11 +38,18 @@ export async function completeUsernameChoice(page: Page, username?: string) {
 	await expect(page.locator('[data-status="available"]')).toContainText(
 		`${value} is available`,
 	)
-	await page.getByRole('button', { name: 'Continue', exact: true }).click()
-	await expect(
-		page.getByRole('button', { name: 'Yes, create account', exact: true }),
-	).toBeVisible()
-	await page
-		.getByRole('button', { name: 'Yes, create account', exact: true })
-		.click()
+	const continueButton = page.getByRole('button', {
+		name: 'Continue',
+		exact: true,
+	})
+	const buttonBoxBefore = await getElementLayoutBox(continueButton)
+	await continueButton.click()
+	const confirmButton = page.getByRole('button', {
+		name: 'Yes, create account',
+		exact: true,
+	})
+	await expect(confirmButton).toBeVisible()
+	const buttonBoxAfter = await getElementLayoutBox(confirmButton)
+	expect(buttonBoxAfter).toEqual(buttonBoxBefore)
+	await confirmButton.click()
 }

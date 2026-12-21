@@ -84,3 +84,59 @@ test.each([true, false])(
 		}
 	},
 )
+
+test('AuthForm keeps the visible status slot in flow when reserveMessageLines is set', async () => {
+	const reservedHtml = await renderStartPage(
+		createElement(AuthForm, {
+			handleId: 'auth',
+			turnstileSiteKey: null,
+			status: 'idle',
+			message: null,
+			reserveMessageLines: 1,
+			isSubmitting: false,
+			isInteractive: true,
+			onFieldEdit: vi.fn(),
+			isSignup: true,
+			signupUsername: '',
+			signupEmail: '',
+			usernameConfirming: false,
+			onSignupUsernameInput: vi.fn(),
+			onSignupEmailInput: vi.fn(),
+			submitLabel: 'Create account',
+			submitBusyLabel: 'Creating account…',
+			onSubmit: vi.fn(),
+			onPasskeySignIn: vi.fn(),
+		}),
+	)
+	const unreservedHtml = await renderStartPage(
+		createElement(AuthForm, {
+			handleId: 'auth',
+			turnstileSiteKey: null,
+			status: 'idle',
+			message: null,
+			reserveMessageLines: 0,
+			isSubmitting: false,
+			isInteractive: true,
+			onFieldEdit: vi.fn(),
+			isSignup: false,
+			signupUsername: '',
+			signupEmail: '',
+			usernameConfirming: false,
+			onSignupUsernameInput: vi.fn(),
+			onSignupEmailInput: vi.fn(),
+			submitLabel: 'Sign in',
+			submitBusyLabel: 'Signing in…',
+			onSubmit: vi.fn(),
+			onPasskeySignIn: vi.fn(),
+		}),
+	)
+	const visibleMessagePattern =
+		/<p[^>]*aria-hidden="true"[^>]*data-tone="info"[^>]*>/
+	const hiddenAttrPattern = /\shidden(?:=""|\s|>)/
+	const reservedTag = reservedHtml.match(visibleMessagePattern)?.[0]
+	const unreservedTag = unreservedHtml.match(visibleMessagePattern)?.[0]
+	expect(reservedTag).toBeDefined()
+	expect(reservedTag).not.toMatch(hiddenAttrPattern)
+	expect(unreservedTag).toBeDefined()
+	expect(unreservedTag).toMatch(hiddenAttrPattern)
+})
