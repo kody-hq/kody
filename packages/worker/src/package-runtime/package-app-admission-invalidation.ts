@@ -4,8 +4,16 @@ import {
 	purgePackageAppAdmissionSnapshots,
 } from './package-app-admission-snapshot.ts'
 
-export function packageAppAdmissionRecordKey(handle: string, slug: string) {
-	return `package-app-admission-d1:v1:${JSON.stringify([handle, slug])}`
+export function packageAppAdmissionRecordKey(
+	handle: string,
+	slug: string,
+	boundPackageId?: string,
+) {
+	return `package-app-admission-d1:v1:${JSON.stringify([
+		handle,
+		slug,
+		...(boundPackageId ? [boundPackageId] : []),
+	])}`
 }
 
 export async function registerPackageAppAdmissionSnapshot(input: {

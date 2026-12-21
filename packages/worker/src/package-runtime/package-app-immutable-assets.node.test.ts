@@ -439,6 +439,10 @@ test('external releases check audience, approval and digest before the shared ca
 			appBasePath: '/app',
 			hostedUrl: 'https://example.test/app',
 		})
+	// A confirmed release is trusted for 15 s per isolate; step past it
+	// after each change so the live check runs again.
+	vi.useFakeTimers({ toFake: ['Date'] })
+	const later = () => vi.setSystemTime(Date.now() + 16_000)
 	try {
 		const first = await serve('first')
 		expect(first.headers.get('Cache-Control')).toBe(publicImmutable)
@@ -448,21 +452,186 @@ test('external releases check audience, approval and digest before the shared ca
 		expect(await (await serve('first', 'old.js')).text()).toBe('old')
 		expect(get.mock.calls.some(([key]) => key.endsWith('/secret'))).toBe(false)
 		db.exec("UPDATE entity_sources SET assets_manifest_digest='second'")
+		later()
 		expect((await serve('first')).status).toBe(404)
 		expect(await (await serve('second')).text()).toBe('second')
 		db.exec("UPDATE entity_sources SET assets_manifest_digest='first'")
+		later()
 		expect(await (await serve('first')).text()).toBe('first')
 		match.mockClear()
 		db.exec('UPDATE saved_packages SET is_internet_visible=0')
+		later()
 		expect((await serve('first')).status).toBe(404)
 		const member = await serve('first', 'current.js', false)
 		expect(member.headers.get('Cache-Control')).toBe(privateImmutable)
 		db.exec(
 			'UPDATE saved_packages SET is_internet_visible=1; DELETE FROM package_capability_approvals',
 		)
+		later()
 		expect((await serve('first')).status).toBe(404)
 		expect(match).not.toHaveBeenCalled()
 	} finally {
+		vi.useRealTimers()
 		db.close()
+	}
+})
+
+test('a confirmed public release skips D1 for 15 s and keeps serving while D1 is overloaded', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	const { consoleWarn } = await import('#worker/test-support/console-spies.ts')
+	consoleWarn.mockImplementation(() => {})
+	let overloaded = false
+	const first = vi.fn(async () => {
+		if (overloaded)
+			throw new Error(
+				'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.',
+			)
+		return { 1: 1 }
+	})
+	const prepare = vi.fn(() => ({ bind: () => ({ first }) }))
+	const get = vi.fn(async (key: string) =>
+		key.includes('/manifests/')
+			? {
+					json: async () => ({
+						immutable: [],
+						files: [
+							{ path: 'page.html', sha256: 'sha', bytes: 4, type: 'text/html' },
+						],
+					}),
+				}
+			: { body: new Response('page').body },
+	)
+	const serve = () =>
+		servePackageAppAssetRequest({
+			request: new Request('https://site.example/_assets/page.html'),
+			env: {
+				APP_DB: { prepare },
+				REPO_SESSION_BLOBS: { get },
+			} as unknown as Env,
+			userId: 'stale-owner',
+			manifest: manifest(),
+			savedPackage: {
+				id: 'stale-app',
+				sourceId: 'stale-src',
+				kodyId: 'stale-app',
+				assetsDigest: 'stale-digest',
+				publishedCommit: 'head',
+				manifestPath: 'package.json',
+				sourceRoot: '/',
+			},
+			loadSourceFiles: async () => ({}),
+			publicHistoryOnly: true,
+			publicImmutableAssets: false,
+			relativePath: 'page.html',
+			appBasePath: '',
+			hostedUrl: 'https://site.example',
+		})
+	try {
+		expect((await serve()).status).toBe(200)
+		expect((await serve()).status).toBe(200)
+		expect(first).toHaveBeenCalledTimes(1)
+		overloaded = true
+		vi.setSystemTime(Date.now() + 60_000)
+		const stale = await serve()
+		expect(stale.status).toBe(200)
+		await expect(stale.text()).resolves.toBe('page')
+		// Served without D1's answer: no cache may keep it past a withdrawal.
+		expect(stale.headers.get('Cache-Control')).toBe('no-store')
+		expect(first).toHaveBeenCalledTimes(2)
+		expect(consoleWarn).toHaveBeenCalledWith(
+			'package-app-asset-audience-stale',
+			expect.objectContaining({ packageId: 'stale-app' }),
+		)
+		// Past the stale window the D1 failure surfaces again.
+		vi.setSystemTime(Date.now() + 11 * 60_000)
+		await expect(serve()).rejects.toThrow(/overloaded/)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+function audienceFixture(id: string) {
+	const answers: Array<() => Promise<unknown>> = []
+	const first = vi.fn(() => {
+		const next = answers.shift()
+		if (!next) throw new Error('unexpected D1 read')
+		return next()
+	})
+	const prepare = vi.fn(() => ({ bind: () => ({ first }) }))
+	const get = vi.fn(async (key: string) =>
+		key.includes('/manifests/')
+			? {
+					json: async () => ({
+						immutable: [],
+						files: [
+							{ path: 'page.html', sha256: 'sha', bytes: 4, type: 'text/html' },
+						],
+					}),
+				}
+			: { body: new Response('page').body },
+	)
+	const serve = () =>
+		servePackageAppAssetRequest({
+			request: new Request('https://site.example/_assets/page.html'),
+			env: {
+				APP_DB: { prepare },
+				REPO_SESSION_BLOBS: { get },
+			} as unknown as Env,
+			userId: `${id}-owner`,
+			manifest: manifest(),
+			savedPackage: {
+				id: `${id}-app`,
+				sourceId: `${id}-src`,
+				kodyId: `${id}-app`,
+				assetsDigest: `${id}-digest`,
+				publishedCommit: 'head',
+				manifestPath: 'package.json',
+				sourceRoot: '/',
+			},
+			loadSourceFiles: async () => ({}),
+			publicHistoryOnly: true,
+			publicImmutableAssets: false,
+			relativePath: 'page.html',
+			appBasePath: '',
+			hostedUrl: 'https://site.example',
+		})
+	return { answers, first, serve }
+}
+
+test('a burst on a cold isolate shares one audience query and its answer', async () => {
+	const { answers, first, serve } = audienceFixture('burst')
+	let answer!: (row: unknown) => void
+	answers.push(
+		() =>
+			new Promise((resolve) => {
+				answer = resolve
+			}),
+	)
+	const burst = Array.from({ length: 50 }, () => serve())
+	answer(null)
+	const statuses = (await Promise.all(burst)).map((response) => response.status)
+	expect(new Set(statuses)).toEqual(new Set([404]))
+	expect(first).toHaveBeenCalledTimes(1)
+	// A denial is not cached: the next request asks D1 again.
+	answers.push(async () => ({ 1: 1 }))
+	expect((await serve()).status).toBe(200)
+	expect(first).toHaveBeenCalledTimes(2)
+})
+
+test('a denial clears the confirmation that would otherwise serve through D1 overload', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	const { answers, serve } = audienceFixture('denied')
+	try {
+		answers.push(async () => ({ 1: 1 }))
+		expect((await serve()).status).toBe(200)
+		vi.setSystemTime(Date.now() + 60_000)
+		answers.push(async () => null)
+		expect((await serve()).status).toBe(404)
+		answers.push(async () => {
+			throw new Error('D1_ERROR: D1 DB is overloaded.')
+		})
+		await expect(serve()).rejects.toThrow(/overloaded/)
+	} finally {
+		vi.useRealTimers()
 	}
 })

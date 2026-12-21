@@ -10,9 +10,11 @@ import {
 import {
 	createPublishedPackageCacheKey,
 	createPublishedPackagePromiseCache,
+	PromiseLruCache,
 } from '#worker/package-registry/published-package-cache.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { buildKodyAppClientBundle } from './module-graph-client-bundle.ts'
@@ -229,6 +231,12 @@ async function resolvePackageAppClientArtifactUncached(input: {
 			userId: input.userId,
 			sourceId: input.savedPackage.sourceId,
 		})
+		// A warm app pinned to an older commit can rebuild that commit's
+		// client; it must not be stored as the newer release's artifact.
+		if (
+			persistableSource.published_commit !== input.savedPackage.publishedCommit
+		)
+			return { mainModule: compiled.mainModule, modules: compiled.modules }
 		await persistPublishedBundleArtifact({
 			env: input.env,
 			userId: input.userId,
@@ -412,6 +420,138 @@ async function findPreviouslyServedAsset(input: {
 }
 
 /**
+ * Positive live-audience checks, per isolate. Every anonymous `/_assets`
+ * read used to run this four-table join on APP_DB, so a burst of public
+ * page loads became a burst of D1 reads. A confirmed release is trusted for
+ * the same 15 s freshness tier the admission, slug and approval caches use;
+ * a denial is never cached. Concurrent reads of one release share a single
+ * query, so a burst on a cold isolate costs one read, and no older answer
+ * can land after a newer one. While D1 cannot answer (overload), a release
+ * confirmed in the last 10 minutes keeps serving instead of a 5xx; a denial
+ * clears that confirmation.
+ */
+const assetAudienceFreshMs = 15_000
+const assetAudienceStaleIfErrorMs = 10 * 60_000
+const assetAudienceMaxEntries = 2_000
+const assetAudienceConfirmedAt = new Map<string, number>()
+// In-flight reads only; settled answers live in `assetAudienceConfirmedAt`.
+const assetAudienceReads = isolateCollection(
+	new PromiseLruCache<AssetAudience>({
+		retainSettled: false,
+		limit: assetAudienceMaxEntries,
+		// Joiners share the owner's answer, including its overload error. A
+		// slow owner is never taken over; only an ended owner request hands
+		// the read to a new one.
+		inFlightWaitMs: Number.POSITIVE_INFINITY,
+		retryInFlightRejection: 'ended-request',
+	}),
+)
+/**
+ * The newest read per release. A read that was handed over may still finish
+ * later; only the newest one may record a confirmation, so a stale success
+ * cannot restore access after a newer read saw a denial.
+ */
+const assetAudienceNewestRead = new Map<string, symbol>()
+
+/**
+ * `stale`: D1 could not answer and an earlier confirmation is reused. The
+ * asset still serves, but never with a long-lived public cache policy that
+ * would outlast a withdrawal.
+ */
+type AssetAudience = 'current' | 'stale' | 'denied'
+
+async function isCurrentPublicAssetRelease(input: {
+	db: D1Database
+	packageId: string
+	ownerId: string
+	sourceId: string
+	publishedCommit: string | null
+	digest: string
+}): Promise<AssetAudience> {
+	const key = [
+		input.packageId,
+		input.ownerId,
+		input.sourceId,
+		input.publishedCommit ?? '',
+		input.digest,
+	].join('\n')
+	const confirmedAt = assetAudienceConfirmedAt.get(key)
+	if (
+		confirmedAt !== undefined &&
+		Date.now() - confirmedAt < assetAudienceFreshMs
+	)
+		return 'current'
+	return await assetAudienceReads.getOrCreate({
+		cacheKey: key,
+		create: () => readAssetAudience(input, key),
+	})
+}
+
+async function readAssetAudience(
+	input: Parameters<typeof isCurrentPublicAssetRelease>[0],
+	key: string,
+): Promise<AssetAudience> {
+	const startedAt = Date.now()
+	const read = Symbol('asset-audience-read')
+	assetAudienceNewestRead.set(key, read)
+	const isNewest = () => assetAudienceNewestRead.get(key) === read
+	let current: unknown
+	try {
+		current = await input.db
+			.prepare(
+				`
+ SELECT 1 FROM saved_packages p
+ JOIN entity_sources s ON s.id=p.source_id AND s.entity_id=p.id AND s.user_id=p.user_id
+ JOIN package_capability_approvals a ON a.package_id=p.id AND a.owner_user_id=p.user_id AND a.published_commit=s.serving_commit
+ WHERE p.id=? AND p.user_id=? AND p.source_id=? AND p.deleted_at IS NULL
+ AND p.is_internet_visible=1 AND p.has_app=1 AND s.deleted_at IS NULL AND s.entity_kind='package'
+ AND s.serving_commit=? AND s.assets_manifest_digest=?`,
+			)
+			.bind(
+				input.packageId,
+				input.ownerId,
+				input.sourceId,
+				input.publishedCommit,
+				input.digest,
+			)
+			.first()
+	} catch (error) {
+		if (isNewest()) assetAudienceNewestRead.delete(key)
+		const confirmedAt = assetAudienceConfirmedAt.get(key)
+		if (
+			confirmedAt !== undefined &&
+			Date.now() - confirmedAt < assetAudienceStaleIfErrorMs
+		) {
+			console.warn('package-app-asset-audience-stale', {
+				packageId: input.packageId,
+				error: error instanceof Error ? error.message : String(error),
+			})
+			return 'stale'
+		}
+		throw error
+	}
+	const newest = isNewest()
+	if (newest) assetAudienceNewestRead.delete(key)
+	if (!current) {
+		// A denial always applies, even from an older read: it only narrows.
+		// It also ends the newest read's right to record a confirmation it
+		// may have captured before the withdrawal.
+		assetAudienceNewestRead.delete(key)
+		assetAudienceConfirmedAt.delete(key)
+		return 'denied'
+	}
+	// A handed-over read answers its own caller but records nothing.
+	if (!newest) return 'current'
+	assetAudienceConfirmedAt.delete(key)
+	assetAudienceConfirmedAt.set(key, startedAt)
+	if (assetAudienceConfirmedAt.size > assetAudienceMaxEntries) {
+		const oldest = assetAudienceConfirmedAt.keys().next().value
+		if (oldest !== undefined) assetAudienceConfirmedAt.delete(oldest)
+	}
+	return 'current'
+}
+
+/**
  * Answer one `/_assets/<relativePath>` request for the owner's hosted app.
  * The caller has already authenticated the owner and resolved the saved
  * package; this only decides between the client bundle, a static asset, and
@@ -523,37 +663,37 @@ export async function servePackageAppAssetRequest(input: {
 		input.relativePath,
 		assets.immutablePrefixes,
 	)
-	const publicAsset =
+	let publicAsset =
 		immutable && input.publicImmutableAssets && publishedCommit !== null
+	let audienceStale = false
 	const digest = input.savedPackage.assetsDigest
 	// Check the live audience before even looking in the shared cache. An
 	// earlier approval or another asset release can refer to the same commit.
 	if (digest && (input.publicHistoryOnly || input.publicImmutableAssets)) {
-		const current = await input.env.APP_DB.prepare(`
- SELECT 1 FROM saved_packages p
- JOIN entity_sources s ON s.id=p.source_id AND s.entity_id=p.id AND s.user_id=p.user_id
- JOIN package_capability_approvals a ON a.package_id=p.id AND a.owner_user_id=p.user_id AND a.published_commit=s.serving_commit
- WHERE p.id=? AND p.user_id=? AND p.source_id=? AND p.deleted_at IS NULL
- AND p.is_internet_visible=1 AND p.has_app=1 AND s.deleted_at IS NULL AND s.entity_kind='package'
- AND s.serving_commit=? AND s.assets_manifest_digest=?`)
-			.bind(
-				input.savedPackage.id,
-				input.userId,
-				input.savedPackage.sourceId,
-				publishedCommit,
-				digest,
-			)
-			.first()
-		if (!current) return assetNotFound()
+		const current = await isCurrentPublicAssetRelease({
+			db: input.env.APP_DB,
+			packageId: input.savedPackage.id,
+			ownerId: input.userId,
+			sourceId: input.savedPackage.sourceId,
+			publishedCommit,
+			digest,
+		})
+		if (current === 'denied') return assetNotFound()
+		if (current === 'stale') {
+			// Served without D1's answer: nothing downstream may keep it.
+			audienceStale = true
+			publicAsset = false
+		}
 	}
 	let currentObject = false
-	const cacheControl = !publishedCommit
-		? 'no-store'
-		: publicAsset
-			? publicImmutableAssetCacheControl
-			: immutable
-				? clientModuleCacheControl
-				: staticAssetCacheControl
+	const cacheControl =
+		!publishedCommit || audienceStale
+			? 'no-store'
+			: publicAsset
+				? publicImmutableAssetCacheControl
+				: immutable
+					? clientModuleCacheControl
+					: staticAssetCacheControl
 	const serve = async () => {
 		if (digest) {
 			const response = await serveExternalAsset({

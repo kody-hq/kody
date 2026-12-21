@@ -68,6 +68,10 @@ import {
 } from '#worker/package-runtime/package-app-visit-ticket.ts'
 import { normalizeChangedIntrinsicNames } from '#worker/package-runtime/intrinsic-change-detector-source.ts'
 import { kodyDevOutboundFetch } from '#worker/package-runtime/kody-dev-simulation.ts'
+import {
+	dispatchPackageAppSelfFetch,
+	isPackageAppSelfFetch,
+} from '#worker/package-runtime/package-app-self-fetch.ts'
 import { isPublicFetchHostname } from '#mcp/events/ssrf.ts'
 import { resolveGatewayPackageStamp } from '#worker/credentials/package-stamp.ts'
 import {
@@ -221,6 +225,32 @@ export async function runKodyGatewayFetch(input: {
 			headers.delete(reportedCallerHeader)
 			request = new Request(request, { headers })
 		}
+		// An app reading its own platform assets is answered by this script's
+		// package-app HTTP handler in process: the same access decisions as
+		// the public request, without the outbound quota or a network hop.
+		const selfFetch = props?.packageAppSelfFetch
+		if (
+			selfFetch &&
+			hasRunContext(props) &&
+			isPackageAppSelfFetch(selfFetch, request)
+		) {
+			try {
+				const response = await dispatchPackageAppSelfFetch({
+					env,
+					request: withoutGatewayControlHeaders(request),
+					waitUntil:
+						waitUntil ??
+						((promise) =>
+							void promise.catch((error: unknown) =>
+								console.warn('package-app-self-fetch-deferred-failed', error),
+							)),
+				})
+				if (response) return response
+			} catch (error) {
+				// Fall back to the outbound path below, as before.
+				console.warn('package-app-self-fetch-failed', error)
+			}
+		}
 		// Run code reaches this entrypoint. Only the per-package binding
 		// says which package's code is fetching.
 		const unboundCall: UnboundSandboxCall | null = boundPackageId
@@ -250,6 +280,25 @@ export async function runKodyGatewayFetch(input: {
 	} catch (error) {
 		return gatewayErrorResponse(error)
 	}
+}
+
+/**
+ * The request the app host would have received over the network: gateway
+ * control headers are consumed by the gateway and never sent upstream.
+ */
+function withoutGatewayControlHeaders(request: Request) {
+	const headers = new Headers(request.headers)
+	for (const name of [
+		packageAppVisitTicketHeaderName,
+		credentialClientHeaderName,
+		oauthGrantHeaderName,
+	])
+		headers.delete(name)
+	return new Request(request.url, {
+		method: request.method,
+		headers,
+		signal: request.signal,
+	})
 }
 
 export class KodyFetchGateway extends WorkerEntrypoint<Env, FetchGatewayProps> {

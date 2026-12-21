@@ -36,6 +36,16 @@ settings change to 36_750_000, retaining room for the additional panel.
 [CI measured](https://github.com/kody-hq/kody/actions/runs/50402236688/job/155507786977)
 36_394_937 bytes across 1,936 modules with the shared guide catalog.
 
+`originTotalServerBytes` raised to 36_850_000 for the package-app D1 overload
+fix (#6574). With main at `ac608371e`, origin
+[measured](https://github.com/kody-hq/kody/actions/runs/50731065500/job/156544952329)
+36_751_189 bytes across 1,948 modules, 1_189 bytes over the old ceiling. The
+increase comes from in-process self-asset serving for package apps
+(`package-app-self-assets.ts`), the cached audience check and the bound-package
+admission keys. This is incident-fix serving code with no dependency to defer.
+Main had grown to within a few KB of the old ceiling, so the new one leaves
+about 100 KB, still under the earlier 37_100_000.
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,

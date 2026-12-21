@@ -76,6 +76,7 @@ import {
 	parseAuthoredPackageJson,
 } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import type { PackageAppSelfFetch } from './package-app-self-fetch.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { collectPackageStorageGrantIds } from './package-storage-grants.ts'
 import {
@@ -1382,6 +1383,11 @@ async function buildPackageAppWorkerOptionsUncached(
 		grantedSecretAuthorityPackageIds: packageStorageGrantIds,
 		packageSecretRefKey,
 		visitAudience,
+		packageAppSelfFetch: packageAppSelfFetchFor({
+			input,
+			hostedUrl: publicContext.hostedUrl,
+			appBasePath: publicContext.appBasePath,
+		}),
 		packageAppAuthority: {
 			scope: {
 				orgId: input.userId,
@@ -1469,6 +1475,28 @@ async function buildPackageAppWorkerOptionsUncached(
 		gatewayProps,
 		billingWorkerId,
 	}
+}
+
+/**
+ * Hosted builds send the app's own `<assetBasePath>/…` reads to this script's
+ * package-app HTTP handler in process (see package-app-self-fetch.ts). The
+ * handler makes every access decision, so this only names the app's origin.
+ * Previews keep the outbound path.
+ */
+function packageAppSelfFetchFor(args: {
+	input: { preview?: unknown; anonymousPreviewShare?: boolean }
+	hostedUrl: string
+	appBasePath: string
+}): PackageAppSelfFetch | null {
+	if (args.input.preview || args.input.anonymousPreviewShare) return null
+	let origin: string
+	try {
+		origin = new URL(args.hostedUrl).origin
+	} catch {
+		return null
+	}
+	if (origin === 'null') return null
+	return { origin, appBasePath: args.appBasePath }
 }
 
 /** Route literal cloudflare:workers imports through the visit-aware waitUntil shim. */

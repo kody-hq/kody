@@ -6,6 +6,7 @@ import type {
 	PackageAppAuthorityScope,
 	PackageAppVisitorGrantScope,
 } from '#worker/package-runtime/package-app-authority.ts'
+import type { PackageAppSelfFetch } from '#worker/package-runtime/package-app-self-fetch.ts'
 import type { StorageContext } from '#worker/storage-context.ts'
 
 export type FetchGatewayProps = {
@@ -98,4 +99,10 @@ export type FetchGatewayProps = {
 		sourceId: string
 		publishedCommit: string | null
 	} | null
+	/**
+	 * Package-app runs only: the app's own `<assetBasePath>/…` reads go to
+	 * this script's package-app HTTP handler in process instead of leaving
+	 * through the outbound path. See `package-app-self-fetch.ts`.
+	 */
+	packageAppSelfFetch?: PackageAppSelfFetch | null
 }

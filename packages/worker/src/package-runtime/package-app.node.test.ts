@@ -158,6 +158,7 @@ vi.mock('cloudflare:workers', async (importOriginal) => {
 		exports: {
 			...actual.exports,
 			DynamicWorkerUsageTail: (options: unknown) => options,
+			KodyFetchGateway: (options: unknown) => options,
 			PackageAppRuntimeBridge: packageAppRuntimeMock.packageAppRuntimeBridge,
 		},
 	}
@@ -1936,5 +1937,35 @@ test('package app on its own host reads that host as hostedUrl with an empty app
 		hostedUrl: 'https://doom--kody.kody.run',
 		appBasePath: '',
 		assetBasePath: '/_assets',
+	})
+})
+
+test('a hosted build sends its own asset reads to the package-app HTTP handler', async () => {
+	const { env, loader } = createPackageAppTestEnv()
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
+		makeArtifact(),
+	)
+	await buildPackageAppWorker(
+		makeBuildInput(env, 'self-fetch', {
+			baseUrl: 'https://app.kody.test',
+			savedPackage: { kodyId: 'self-fetch', name: '@current-owner/self-fetch' },
+			runtime: {
+				callerContext: {
+					user: { email: 'owner@example.com', displayName: 'Owner' },
+					request: appVisitorRequest('owner'),
+				} as never,
+				servingUsername: 'serving-owner',
+				hostedOrigin: 'https://serving-owner.kody.run',
+				mount: 'user-subdomain',
+			},
+		}),
+	)
+	const options = loaderWorkerOptions(loader) as
+		| { globalOutbound?: { props?: { packageAppSelfFetch?: unknown } } }
+		| undefined
+	// Only the app's origin and mount: the handler makes every access decision.
+	expect(options?.globalOutbound?.props?.packageAppSelfFetch).toEqual({
+		origin: 'https://serving-owner.kody.run',
+		appBasePath: '/self-fetch',
 	})
 })
