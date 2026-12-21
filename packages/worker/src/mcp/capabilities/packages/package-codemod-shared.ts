@@ -256,7 +256,7 @@ export async function runFleetPackageCodemodStep(
 		codemodId: input.codemodId,
 		mode: input.mode,
 		scope: { kind: 'fleet' },
-		includeOperatorOwnerDetail: input.mode === 'dry-run',
+		...(input.mode === 'dry-run' ? { includeOperatorOwnerDetail: true } : {}),
 		filters,
 		runId: input.runId,
 		cursor: input.cursor,
