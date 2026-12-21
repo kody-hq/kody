@@ -1186,3 +1186,89 @@ test('reports a held handle when the live personal org still reserves its slug',
 		handleReleased: false,
 	})
 })
+
+test('another admin can resume cleanup after the confirming admin is purged', async () => {
+	const { env, appDb } = createEnv()
+	const approverId = await seedPerson(appDb, {
+		id: 1,
+		username: 'first-admin',
+		email: 'first-admin@example.com',
+		admin: true,
+	})
+	const recoveryAdminId = await seedPerson(appDb, {
+		id: 2,
+		username: 'recovery-admin',
+		email: 'recovery-admin@example.com',
+		admin: true,
+	})
+	const username = 'interrupted-deletion'
+	const targetId = await seedPerson(appDb, {
+		id: 3,
+		username,
+		email: 'original@example.com',
+	})
+	const approver = {
+		stableUserId: approverId,
+		email: 'first-admin@example.com',
+		username: 'first-admin',
+		roles: ['admin'],
+	}
+	const recoveryAdmin = {
+		stableUserId: recoveryAdminId,
+		email: 'recovery-admin@example.com',
+		username: 'recovery-admin',
+		roles: ['admin'],
+	}
+	const interrupted = interruptFinalPurge(appDb)
+	try {
+		await expect(
+			deleteAdminUserAccount({
+				env,
+				actor: approver,
+				stableUserId: targetId,
+				handleConfirmation: username,
+				acknowledge: true,
+			}),
+		).rejects.toThrow('Account cleanup did not finish')
+	} finally {
+		interrupted.mockRestore()
+	}
+	await expect(
+		deleteAdminUserAccount({
+			env,
+			actor: recoveryAdmin,
+			stableUserId: approverId,
+			handleConfirmation: approver.username,
+			acknowledge: true,
+		}),
+	).resolves.toMatchObject({ cleanupStatus: 'complete' })
+	expect(await userCount(appDb, approver.username)).toBe(0)
+	expect(
+		await appDb
+			.prepare(
+				`SELECT requested_by_stable_user_id FROM admin_account_deletion_approvals
+		 WHERE target_stable_user_id = ?`,
+			)
+			.bind(targetId)
+			.all()
+			.then((result) => result.results),
+	).toEqual([{ requested_by_stable_user_id: targetId }])
+	const fresh = await createAdminAccountDeletionApproval({
+		env,
+		actor: recoveryAdmin,
+		target: { stableUserId: targetId },
+	})
+	expect(fresh.resuming).toBe(true)
+	await expect(
+		approveAdminAccountDeletion({
+			env,
+			actor: recoveryAdmin,
+			approvalId: fresh.approvalId,
+			acknowledge: true,
+		}),
+	).resolves.toEqual({
+		handle: username,
+		cleanupStatus: 'complete',
+		handleReleased: true,
+	})
+})

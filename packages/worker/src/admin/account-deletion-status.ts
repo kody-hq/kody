@@ -22,7 +22,6 @@ export function adminCleanupReceiptStatement(
 	db: D1Database,
 	input: {
 		targetStableUserId: string
-		actorStableUserId: string
 		deletedAt: string
 	},
 ) {
@@ -35,7 +34,7 @@ export function adminCleanupReceiptStatement(
 		.bind(
 			crypto.randomUUID(),
 			input.targetStableUserId,
-			input.actorStableUserId,
+			input.targetStableUserId,
 			input.deletedAt,
 			input.deletedAt,
 			input.deletedAt,

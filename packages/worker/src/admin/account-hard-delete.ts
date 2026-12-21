@@ -559,7 +559,6 @@ export async function executeAdminAccountHardDelete(input: {
 			tombstoneReceipt: (deletedAt) =>
 				adminCleanupReceiptStatement(input.env.APP_DB, {
 					targetStableUserId: target.stableUserId,
-					actorStableUserId: input.actor.stableUserId,
 					deletedAt,
 				}),
 			assertCanResume: async (deletedAt) => {
