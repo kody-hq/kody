@@ -150,6 +150,28 @@ test('leaves a path credential alone when a computed header uses a second creden
 	expect((await codemod.transform(files, context)).files).toEqual(files)
 })
 
+test.each([
+	"headers: { 'X-Token': ((part: string) => part)('public') }",
+	"body: JSON.stringify((() => { const part = '{{secret:'; return part + 'OTHER}}' })())",
+])('reports requests with nested bindings: %s', async (init) => {
+	const files = {
+		'package.json': JSON.stringify(packageManifest),
+		'index.ts': [
+			"const endpoint = 'https://example.test/tenant/{{secret:KEY}}/upload'",
+			"const part = 'public'",
+			'export async function upload() {',
+			`  return fetch(endpoint, { method: 'POST', ${init} })`,
+			'}',
+		].join('\n'),
+	}
+	const result = await codemod.transform(files, context)
+	expect(result.files).toEqual(files)
+	expect(result.needsManual).toContainEqual({
+		path: 'index.ts',
+		message: expect.stringMatching(/Line 4:.*nested binding/),
+	})
+})
+
 test.each(["{ key: 'public' }", 'input.key'])(
 	'does not count noncomputed property names in a request body: %s',
 	async (body) => {

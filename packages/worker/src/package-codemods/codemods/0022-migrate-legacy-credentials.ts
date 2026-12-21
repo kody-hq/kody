@@ -221,6 +221,7 @@ function literalRequest(
 	packageSecrets: string | undefined,
 	unshadowed: (name: string) => boolean,
 	constants: ReadonlyMap<string, string>,
+	reportUnresolved: (reason: string) => void,
 ): RequestMigration | null {
 	const [urlNode, initNode] = node.arguments ?? []
 	const urlText = resolveStringExpression(urlNode, constants)
@@ -256,9 +257,15 @@ function literalRequest(
 		return true
 	}
 	collectString(urlNode)
+	let hasNestedBinding = false
 	const collectStrings = (root: AstNode) => {
 		const resolved = new Set<AstNode>()
 		walkAst(root, (value, parents) => {
+			if (
+				value.type === 'VariableDeclaration' ||
+				shadowedConstantNames(parents, value).size > 0
+			)
+				hasNestedBinding = true
 			const parent = parents.at(-1)
 			if (
 				value.type === 'Identifier' &&
@@ -296,6 +303,10 @@ function literalRequest(
 			member(value.callee, packageSecrets, 'get')
 		)
 	})
+	if (hasNestedBinding && (allMatches.length || mountedReads.length)) {
+		reportUnresolved('nested binding in request headers or body')
+		return null
+	}
 	if (allMatches.length + mountedReads.length !== 1) return null
 	const asArguments = (
 		nextUrl: string,
@@ -831,6 +842,7 @@ async function transform(
 					unshadowedHelper(mounted, 'get') ? mounted : undefined,
 					(name) => identifiers.get(name) === bodyBuiltins.get(name),
 					constants,
+					(reason) => unresolved(path, start, reason),
 				)
 				if (
 					!request &&
