@@ -460,17 +460,15 @@ async function transform(
 			})
 		}
 		for (const call of helperCalls.keys()) {
+			const { start, end } = call
 			if (
 				!member(call.callee, mounted, 'get') ||
-				typeof call.start !== 'number'
+				typeof start !== 'number' ||
+				typeof end !== 'number'
 			)
 				continue
-			if (
-				!edits.some(
-					(edit) => edit.start <= call.start! && edit.end >= call.end!,
-				)
-			)
-				unresolved(path, lineAt(source, call.start))
+			if (!edits.some((edit) => edit.start <= start && edit.end >= end))
+				unresolved(path, lineAt(source, start))
 		}
 		if (!edits.length) continue
 		const insertion = source.startsWith('#!') ? source.indexOf('\n') + 1 : 0
