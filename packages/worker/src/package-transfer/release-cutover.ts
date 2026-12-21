@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgTransferAuditEvent } from '#worker/org-transfer/apply.ts'
 import { logOrgTransferPhase } from '#worker/org-transfer/diagnostics.ts'
+import { OrgTransferStagingError } from '#worker/org-transfer/staging-error.ts'
 import { orgTransferStagingStartedAt } from '#worker/org-transfer/staging-journal.ts'
 import { preparePublishedBundleArtifactPersist } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import {
@@ -12,6 +13,7 @@ import { getStagedJson } from '#worker/repo/chunked-kv-staging.ts'
 import { readEntitySourceById } from '#worker/repo/entity-sources.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { verifyStagedPackageTransferCommit } from '#worker/repo/published-source-sync.ts'
+import { RemoteRefNotConfirmedError } from '#worker/repo/remote-ref-not-confirmed-error.ts'
 import { readStagedCheckBundle } from '#worker/repo/staged-check-bundle.ts'
 import type { TransferReleaseReview } from './release-plan.ts'
 import {
@@ -40,7 +42,7 @@ async function verifyCutoverSource(input: {
 }) {
 	const { env, from, to, stage } = input
 	if (stage.expiresAt <= Date.now())
-		throw new Error('The staged release expired.')
+		throw new OrgTransferStagingError('staged_release_expired')
 	await requireStagedTransferCredentialNeeds({ env, ...stage })
 	const [source, files] = await Promise.all([
 		readEntitySourceById(env.APP_DB, stage.sourceId),
@@ -48,11 +50,20 @@ async function verifyCutoverSource(input: {
 			kv: env.BUNDLE_ARTIFACTS_KV,
 			key: stage.filesKey,
 		}),
-		verifyStagedPackageTransferCommit({
-			env,
-			...stage,
-			contentHash: stage.refHash,
-		}),
+		(async () => {
+			try {
+				await verifyStagedPackageTransferCommit({
+					env,
+					...stage,
+					contentHash: stage.refHash,
+				})
+			} catch (error) {
+				if (!(error instanceof RemoteRefNotConfirmedError)) throw error
+				throw new OrgTransferStagingError('staged_git_ref_unavailable', {
+					cause: error,
+				})
+			}
+		})(),
 	])
 	if (
 		!source ||
@@ -69,9 +80,7 @@ async function verifyCutoverSource(input: {
 			stage.bundles,
 		)) !== stage.contentHash
 	)
-		throw new Error(
-			'The staged release no longer matches the reviewed content.',
-		)
+		throw new OrgTransferStagingError('staged_release_changed')
 	return {
 		published: { ...source, user_id: to, published_commit: stage.commit },
 		files,
@@ -91,7 +100,7 @@ async function prepareCutoverBundle(input: {
 		kv: env.BUNDLE_ARTIFACTS_KV,
 		...entry,
 	})
-	if (!bundle) throw new Error('A staged bundle expired or changed.')
+	if (!bundle) throw new OrgTransferStagingError('staged_bundle_unavailable')
 	const artifact = await preparePublishedBundleArtifactPersist({
 		env,
 		userId: to,
@@ -100,7 +109,7 @@ async function prepareCutoverBundle(input: {
 		...bundle,
 		packageContext: { packageId, kodyId, sourceId: published.id },
 	})
-	if (!artifact) throw new Error('A staged bundle could not be prepared.')
+	if (!artifact) throw new OrgTransferStagingError('staged_bundle_unavailable')
 	return artifact
 }
 
@@ -146,7 +155,7 @@ async function stageTransferArtifactBatch(input: {
 		(stage.requireServingHead &&
 			(source.serving_commit ?? source.published_commit) !== stage.expectedHead)
 	) {
-		throw new Error('The staged release source changed.')
+		throw new OrgTransferStagingError('staged_release_changed')
 	}
 	const published = { ...source, user_id: to, published_commit: stage.commit }
 	const first = batchIndex * transferArtifactBatchSize

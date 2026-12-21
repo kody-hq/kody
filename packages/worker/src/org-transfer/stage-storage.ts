@@ -10,6 +10,7 @@ import {
 	type StorageCopyResult,
 } from './storage-copy.ts'
 import type { OrgTransferJobUndo } from './staging-journal.ts'
+import { OrgTransferStagingError } from './staging-error.ts'
 import {
 	orgTransferSqlRowsPerPage,
 	type StorageSqlCursor,
@@ -109,14 +110,14 @@ export async function stageOrgTransferStorage(
 					do {
 						const advanced = await stageOrgTransferBucketPage(bucket, next)
 						if (advanced.page <= next.page)
-							throw new Error('Storage transfer page did not advance.')
+							throw new OrgTransferStagingError('staged_storage_changed')
 						next = advanced
 					} while (next.next !== null && next.page < endPage)
 					return next
 				},
 			)
 			if (!cursor || cursor.page <= page.page)
-				throw new Error('Storage transfer page did not advance.')
+				throw new OrgTransferStagingError('staged_storage_changed')
 		}
 	}
 }
@@ -248,7 +249,7 @@ async function stageOrgTransferBucketPage(
 	})
 	if (cursor.page < current.page) return current
 	if (cursor.page !== current.page || cursor.next !== current.next)
-		throw new Error('Storage transfer cursor does not match the destination.')
+		throw new OrgTransferStagingError('staged_storage_changed')
 	if (cursor.page > 0 && cursor.next === null) return current
 
 	const request =
@@ -280,7 +281,7 @@ async function stageOrgTransferBucketPage(
 		if (request.phase === 'sql') {
 			const table = tables[request.tableIndex]?.name
 			if (table === undefined)
-				throw new Error('Storage transfer schema changed.')
+				throw new OrgTransferStagingError('staged_storage_changed')
 			const page = await source.readOrgTransferPage({
 				transferId,
 				request: { kind: 'sql', table, cursor: request.cursor },

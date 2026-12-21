@@ -286,7 +286,7 @@ export function fakeStep(
 		do: async (
 			name: string,
 			configOrFn: StepConfig | (() => Promise<unknown>),
-			maybeFn?: () => Promise<unknown>,
+			maybeFn?: (context: { attempt: number }) => Promise<unknown>,
 		) => {
 			const config = typeof configOrFn === 'function' ? {} : configOrFn
 			const fn = typeof configOrFn === 'function' ? configOrFn : maybeFn!
@@ -295,7 +295,7 @@ export function fakeStep(
 				names.push(name)
 				try {
 					await hooks.before?.(name, attempt)
-					const output = JSON.stringify((await fn()) ?? null)
+					const output = JSON.stringify((await fn({ attempt })) ?? null)
 					outputs.push(output)
 					return JSON.parse(output)
 				} catch (error) {

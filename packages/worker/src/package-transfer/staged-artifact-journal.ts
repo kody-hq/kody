@@ -1,4 +1,5 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { OrgTransferStagingError } from '#worker/org-transfer/staging-error.ts'
 import type { PublishedBundleArtifactUpsertInput } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import type { TransferReleaseReview } from './release-plan.ts'
 import type { TransferStage } from './stage-release.ts'
@@ -43,7 +44,7 @@ export async function saveOrgTransferArtifactPlans(input: {
 		),
 	)
 	if (results.some((result) => result.meta.changes !== 1))
-		throw new Error('Staged artifact plan is no longer active.')
+		throw new OrgTransferStagingError('staging_inactive')
 	return plans.map(({ stage }) => ({
 		sourceId: stage.sourceId,
 		bundleCount: stage.bundles.length,
@@ -69,7 +70,7 @@ export async function readActiveOrgTransferArtifactPlan(input: {
 			target_owner_id: OwnerId
 			expires_at_ms: number
 		}>()
-	if (!row) throw new Error('Staged artifact plan is no longer active.')
+	if (!row) throw new OrgTransferStagingError('staging_inactive')
 	return {
 		...(JSON.parse(row.plan_json) as ArtifactPlan),
 		from: row.source_owner_id,
@@ -96,7 +97,7 @@ export async function registerOrgTransferArtifactKey(input: {
 		.bind(key, sha256, transferId)
 		.run()
 	if (result.meta.changes !== 1)
-		throw new Error('Staged artifact plan expired.')
+		throw new OrgTransferStagingError('staging_inactive')
 }
 
 export async function saveOrgTransferArtifactBatch(input: {
@@ -124,7 +125,7 @@ export async function saveOrgTransferArtifactBatch(input: {
 		)
 		.run()
 	if (result.meta.changes !== 1)
-		throw new Error('Staged artifact plan expired.')
+		throw new OrgTransferStagingError('staging_inactive')
 }
 
 export function publishOrgTransferArtifactsStatements(input: {
