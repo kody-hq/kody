@@ -301,7 +301,9 @@ export function PackageAppOauthConsentPage({
 									<span>
 										<strong>{recommended.name}</strong>
 										<span css={mutedCss}>
-											{' '}
+											{recommended.teamSlug
+												? ` in ${recommended.teamSlug}.`
+												: null}{' '}
 											Used by {recommended.usedByApps} apps
 										</span>
 									</span>
@@ -334,7 +336,9 @@ export function PackageAppOauthConsentPage({
 											<span>
 												<strong>{credential.name}</strong>
 												<span css={mutedCss}>
-													{' '}
+													{credential.teamSlug
+														? ` in ${credential.teamSlug}.`
+														: null}{' '}
 													Used by {credential.usedByApps} apps
 												</span>
 											</span>

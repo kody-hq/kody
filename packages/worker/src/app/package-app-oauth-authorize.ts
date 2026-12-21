@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import {
 	buildPackageAppOpenPath,
@@ -78,11 +79,11 @@ import {
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { getPkceValidationError } from '#worker/oauth-pkce.ts'
+import { resolveNeedCandidates } from '#worker/credentials/credential-candidates.ts'
 import {
-	liveUsableCredentials,
-	listUsableCredentials,
-	resolveNeedCandidates,
-} from '#worker/credentials/credential-candidates.ts'
+	listAppVisitorCredentialPicks,
+	loadAppVisitorCredentialRequests,
+} from '#worker/credentials/app-visitor-credentials.ts'
 import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { buildNeedCreateUrl } from '#worker/credentials/need-create-url.ts'
 import {
@@ -623,6 +624,7 @@ async function loadExecutorNeedConsentData(input: {
 	needs: ReadonlyArray<SavedCredentialNeed>
 	scopes: ReadonlyArray<PackageAppOauthScope>
 	kodyId: string
+	appOrgId: OwnerId
 	grantId: string | null
 }) {
 	const needs = input.scopes.flatMap((scope) => {
@@ -634,11 +636,18 @@ async function loadExecutorNeedConsentData(input: {
 		return need ? [{ need, scope }] : []
 	})
 	if (needs.length === 0) return []
-	const usable = liveUsableCredentials(
-		await listUsableCredentials({
-			env: input.env,
-			request: input.user.request,
-		}),
+	const requests = await loadAppVisitorCredentialRequests({
+		db: input.env.APP_DB,
+		visitor: input.user.request,
+		appOrgId: input.appOrgId,
+	})
+	const picks = await listAppVisitorCredentialPicks({
+		env: input.env,
+		requests,
+	})
+	const usable = picks.map(({ credential }) => credential)
+	const teamById = new Map(
+		picks.map(({ credential, teamSlug }) => [credential.id, teamSlug]),
 	)
 	const candidateIds = new Set(
 		needs.flatMap(({ need }) =>
@@ -737,6 +746,7 @@ async function loadExecutorNeedConsentData(input: {
 					id: credential.id,
 					name: credential.name,
 					usedByApps: usage.get(credential.id)?.usedByApps ?? 0,
+					teamSlug: teamById.get(credential.id) ?? null,
 				})),
 				recommendedCredentialId: recommended?.id ?? null,
 				createUrl,
@@ -1035,6 +1045,7 @@ export async function handlePackageAppOauthAuthorizeRequest(
 			needs: validated.credentialNeeds,
 			scopes: validated.scopes,
 			kodyId: validated.client.kodyId,
+			appOrgId: validated.org.userId,
 			grantId: null,
 		})
 		const selectedScopes = new Set<PackageAppOauthScope>([
@@ -1204,6 +1215,7 @@ export async function handlePackageAppOauthAuthorizeRequest(
 		needs: validated.credentialNeeds,
 		scopes: validated.scopes,
 		kodyId: validated.client.kodyId,
+		appOrgId: validated.org.userId,
 		grantId: grant?.id ?? null,
 	})
 	const billing = await loadConsentBilling({

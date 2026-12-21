@@ -8,7 +8,19 @@ import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
 import { http, HttpResponse } from 'msw'
 import { beforeAll, expect, test } from 'vitest'
+import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
+import { handlePackageAppOauthAuthorizeRequest } from '#app/package-app-oauth-authorize.ts'
+import { createS256CodeChallenge } from '#app/package-app-oauth-pkce-cookie.ts'
+import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
+import { persistIntegrationTokens } from '#worker/integrations/credentials.ts'
+import {
+	resolvePinnedConnectTarget,
+	savePinnedConnection,
+} from '#worker/integrations/pinned-connect.ts'
+import { upsertOauthApp } from '#worker/integrations/repo.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
+import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { saveSecret } from '#worker/secrets/service.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
 import {
@@ -194,12 +206,13 @@ async function storeStubCredential(input: {
 
 async function setup(input: {
 	credentials: Record<string, unknown>
+	appSource?: string
 	approved?: boolean
 	publisherCredential?: boolean
 	visitorCredential?: boolean
 }) {
 	const t = await setupServedPackageApp({
-		appSource,
+		appSource: input.appSource ?? appSource,
 		teamOrg: true,
 		credentials: input.credentials,
 	})
@@ -348,6 +361,206 @@ const executorNeed = (required: boolean) => ({
 		required,
 	},
 })
+
+test(
+	'a member can consent to and use their team connection only in that team, or pick their personal connection in either team',
+	{ timeout: 120_000 },
+	async () => {
+		const provider = 'fixture-oauth'
+		const credentials = {
+			service: {
+				description: 'Fixture service access.',
+				provider,
+				kind: 'oauth',
+				supplier: 'executor',
+				required: true,
+			},
+		}
+		const executorSource = `import { credential } from 'kody:runtime'
+			export default {
+				async fetch() {
+					const client = await credential.visitor('service')
+					return await client.fetch('https://${stubHost}/check')
+				}
+			}`
+		const app = await setup({
+			credentials,
+			appSource: executorSource,
+			publisherCredential: false,
+		})
+		const other = await setup({ credentials, publisherCredential: false })
+		const memberId = personIdFromStored(app.outsiderId)
+		const member = await env.APP_DB.prepare(
+			'SELECT username, email FROM users WHERE stable_user_id = ?',
+		)
+			.bind(memberId)
+			.first<{ username: string; email: string }>()
+		if (!member) throw new Error('Expected the seeded member')
+		const teamId = ownerIdFromStored(app.t.appOwnerId)
+		const personalId = await loadPersonalOrgIdForPerson(env.APP_DB, memberId)
+		for (const id of [teamId, other.t.appOwnerId]) {
+			await env.APP_DB.prepare(
+				`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+				 VALUES (?, ?, 'member', ?)`,
+			)
+				.bind(id, memberId, new Date().toISOString())
+				.run()
+		}
+		for (const id of [teamId, personalId]) {
+			await upsertOauthApp({
+				db: env.APP_DB,
+				row: {
+					user_id: id,
+					slug: provider,
+					provider,
+					label: 'Fixture service',
+					client_id: 'fixture-client',
+					token_url: `https://${stubHost}/token`,
+					authorize_url: `https://${stubHost}/authorize`,
+					device_authorization_url: null,
+					api_base_url: `https://${stubHost}`,
+					flow: 'pkce',
+					use_pkce: 1,
+					token_exchange_style: null,
+					scope_separator: null,
+					extra_authorize_params_json: '{}',
+				},
+			})
+		}
+		const request = deriveRequestContext({
+			user: { userId: memberId, username: member.username },
+			source: { kind: 'session' },
+			orgBinding: { org: { id: teamId, slug: app.t.appSlug }, role: 'member' },
+		})
+		const target = await resolvePinnedConnectTarget({
+			env,
+			request,
+			mcpUser: { ...member, userId: memberId, displayName: member.username },
+			appSlug: provider,
+		})
+		if (!target.ok) throw new Error(target.error)
+		const connected = await savePinnedConnection({
+			env,
+			request,
+			target,
+			scopes: [],
+			allowedHosts: [stubHost],
+			tokenRecord: { access_token: visitorSecret },
+		})
+		if (!connected.ok) throw new Error(connected.error)
+		const personalCredentialId = crypto.randomUUID()
+		await env.APP_DB.prepare(
+			`INSERT INTO user_integrations (id, user_id, name, app_slug, provider, required_hosts_json)
+			 VALUES (?, ?, 'personal-service', ?, ?, ?)`,
+		)
+			.bind(
+				personalCredentialId,
+				personalId,
+				provider,
+				provider,
+				JSON.stringify([stubHost]),
+			)
+			.run()
+		await persistIntegrationTokens({
+			env,
+			userId: personalId,
+			name: 'personal-service',
+			accessToken: 'synthetic-personal-value',
+			refreshPolicy: 'not_applicable',
+			audit: null,
+		})
+
+		setAuthSessionSecret(env.COOKIE_SECRET)
+		const consent = async (
+			fixture: typeof app,
+			personId: string,
+			email: string,
+		) => {
+			const appOrigin = 'https://app.kody.test:8788'
+			const cookie = (
+				await createAuthCookie(
+					{ stableUserId: personId, email, rememberMe: false },
+					true,
+				)
+			).split(';')[0]!
+			const url = new URL(packageAppOauthPaths.authorize, appOrigin)
+			url.search = new URLSearchParams({
+				response_type: 'code',
+				client_id: `${fixture.t.appSlug}/${fixture.t.savedPackage.kodyId}`,
+				redirect_uri: `https://${fixture.t.appSlug}.packages.isolated.test${packageAppOauthPaths.callback}`,
+				code_challenge: await createS256CodeChallenge(
+					'fixture-pkce-verifier-with-at-least-43-characters',
+				),
+				code_challenge_method: 'S256',
+				scope: 'profile need:service',
+			}).toString()
+			const result = await handlePackageAppOauthAuthorizeRequest(
+				new Request(url, { headers: { Cookie: cookie } }),
+				env,
+				{ allowConsentSkip: false },
+			)
+			if (result instanceof Response)
+				throw new Error(
+					`Expected consent, received ${result.status}: ${result.headers.get('Location') ?? (await result.text())}`,
+				)
+			const approve = async (credentialId: string) => {
+				const form = new URLSearchParams(result.consent.hiddenFields)
+				form.append('selected_scopes', 'profile')
+				form.append('selected_scopes', 'need:service')
+				form.set('credential_need:service', credentialId)
+				form.set('decision', 'approve')
+				const response = await handlePackageAppOauthAuthorizeRequest(
+					new Request(url, {
+						method: 'POST',
+						headers: { Cookie: cookie, Origin: appOrigin },
+						body: form,
+					}),
+					env,
+					{ allowConsentSkip: false },
+				)
+				if (!(response instanceof Response))
+					throw new Error('Expected approval response')
+				return response
+			}
+			return {
+				candidates: result.consent.executorNeeds[0]?.credentials,
+				approve,
+			}
+		}
+		const outsideTeam = await consent(other, memberId, member.email)
+		expect(outsideTeam.candidates?.map(({ id }) => id)).toEqual([
+			personalCredentialId,
+		])
+		expect((await outsideTeam.approve(connected.credentialId)).status).toBe(400)
+		expect((await outsideTeam.approve(personalCredentialId)).status).toBe(302)
+
+		const teamOwner = await env.APP_DB.prepare(
+			'SELECT email FROM users WHERE stable_user_id = ?',
+		)
+			.bind(app.t.ownerId)
+			.first<{ email: string }>()
+		const differentVisitor = await consent(app, app.t.ownerId, teamOwner!.email)
+		expect(differentVisitor.candidates).toEqual([])
+		expect(
+			(await differentVisitor.approve(connected.credentialId)).status,
+		).toBe(400)
+
+		const inTeam = await consent(app, memberId, member.email)
+		expect(inTeam.candidates).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ id: personalCredentialId, teamSlug: null }),
+				expect.objectContaining({
+					id: connected.credentialId,
+					teamSlug: app.t.appSlug,
+				}),
+			]),
+		)
+		expect((await inTeam.approve(connected.credentialId)).status).toBe(302)
+		const { response } = await app.open()
+		expect(response.status).toBe(200)
+		expect(app.seen).toEqual(['visitor'])
+	},
+)
 
 test('anonymous native fetch does not activate an unused credential visit and activates a used one', async () => {
 	const s = await setup({ credentials: publisherNeed })

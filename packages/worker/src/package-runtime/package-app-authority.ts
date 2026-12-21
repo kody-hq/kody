@@ -23,6 +23,7 @@ import {
 } from '#app/package-app-oauth-grants.ts'
 import { packageAppVisitorNeedScope } from '#app/package-app-oauth-scopes.ts'
 import type { PackageAppCredentialAuthority } from '#worker/credentials/credential-client.ts'
+import { loadAppVisitorCredentialRequests } from '#worker/credentials/app-visitor-credentials.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
@@ -803,6 +804,12 @@ export function createPackageAppCredentialAuthority(input: {
 			return grant?.request ?? null
 		},
 		visitorNeedGrant: async (needKey) => await visitorNeedGrant(needKey),
+		executorCredentialRequests: (visitor) =>
+			loadAppVisitorCredentialRequests({
+				db: input.env.APP_DB,
+				visitor,
+				appOrgId: input.scope.orgId,
+			}),
 	}
 
 	async function visitorNeedGrant(needKey: string) {

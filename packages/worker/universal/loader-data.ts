@@ -3586,7 +3586,12 @@ export type PackageAppOauthConsentLoaderData = {
 		description: string
 		required: boolean
 		scope: string
-		credentials: Array<{ id: string; name: string; usedByApps: number }>
+		credentials: Array<{
+			id: string
+			name: string
+			usedByApps: number
+			teamSlug: string | null
+		}>
 		recommendedCredentialId: string | null
 		createUrl: string
 		/** Provider slug the need matches, e.g. `github`. */
