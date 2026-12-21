@@ -75,7 +75,7 @@ export const adminJobRunObservabilityResetCapability = defineDomainCapability(
 				.boolean()
 				.default(true)
 				.describe(
-					'true returns current observability without writing; false clears RunLog job_run_observability and D1 last_run_at/last_run_status.',
+					'true inspects current observability without changing the job or RunLog; false clears D1 last_run_at/last_run_status and deletes the RunLog job_run_observability row. Both modes are audit-logged.',
 				),
 			reason: z
 				.string()

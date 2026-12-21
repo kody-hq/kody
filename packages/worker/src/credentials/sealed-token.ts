@@ -1,9 +1,10 @@
 /**
  * Sealed tokens (ADR 0068, 2026-10-27 amendment): a token Kody derived for
  * code (an OAuth access or refresh token, an id token, a signed JWT) comes
- * back as an integration-token placeholder whose name is the token encrypted
- * by the host. Code can pass it into a fetch header or body; the gateway
- * opens it there and fills the value. Code never holds the value.
+ * back as a structured handle or an integration-token placeholder
+ * carrying a host-encrypted token. The gateway opens structured handles for
+ * explicit Bearer or URL-encoded form placement and placeholders for
+ * header or body fills.
  *
  * A sealed token is bound to its org, the run that received it (when the
  * run has a binding), the registrable domains it may be sent to, and an

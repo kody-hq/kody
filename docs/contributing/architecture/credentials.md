@@ -488,6 +488,10 @@ For a legacy placeholder, prefer the declared need and its credential mapping.
 Use the legacy name only where no eligible mapping exists; a denied, invalid,
 ambiguous, or intentionally cleared mapping must stay closed. Publish and
 runtime diagnostics warn about legacy use.
+[The legacy gateway](../../../packages/worker/src/secrets/legacy-placeholder-gateway.ts)
+can leave an unavailable reference literal in a body-only batch, including an
+expired mapped Key or an unavailable integration token. It records the skip
+instead of falling back to a different credential.
 [Aggregate counts](../credential-request-profiles.md#tracking-legacy-fills)
 guide the removal.
 
@@ -496,8 +500,19 @@ body, path, or composed placement at egress.
 
 The deletion gate requires zero measured legacy usage, a fresh scan of every
 published package with zero placeholder occurrences, and a credential path or an
-explicit product exclusion for every valid use. Package migrations and deletion
-are separate from this compatibility change.
+explicit product exclusion for every valid use. The
+[`adminLegacyPlaceholderFleetAudit` capability](../../../packages/worker/src/mcp/capabilities/admin/admin-legacy-placeholder-fleet-audit.ts)
+pages through live saved packages and checks serving and published revisions,
+including expected runtime bundles. Follow `nextCursor` through every page:
+`complete` means the page has no unparsed modules or unscanned artifacts, and
+`clean` additionally means it has no executable occurrences. The
+[inventory scanner](../../../packages/worker/src/credentials/credential-inventory-scan.ts)
+can classify executable and inert uses separately, with Key counts by explicit
+scope or no scope. The
+[matcher](../../../packages/worker/src/credentials/module-placeholder-scan.ts)
+also recognizes percent-encoded placeholder text and reports offsets in the
+original source. Package migrations and deletion are separate from this
+compatibility change.
 
 A request that uses one secret as a URL path segment and a separate Key as an
 `Authorization: Bearer` token uses a composition profile with a `path` site and
@@ -1005,11 +1020,12 @@ JWT, and a manual token request returned whatever the token endpoint sent.
 
 - **Sealed tokens.** `access_token`, `refresh_token`, and `id_token` in a JSON
   response to a request the fetch gateway filled a credential into, and the
-  `secretJwtSign` JWT, come back as an integration-token placeholder whose name
-  is the token encrypted by the host (AES-GCM, key derived from
-  `SECRET_STORE_KEY`). Code passes it into a fetch header or body
-  (`Authorization: Bearer ...` keeps working) and the gateway opens it on
-  egress.
+  `secretJwtSign` JWT, have sealed representations
+  ([sealing implementation](../../../packages/worker/src/credentials/sealed-token.ts)).
+  Legacy strings are integration-token placeholders. For explicit placement, use
+  `secretJwtSign.jwt_handle` or request a structured OAuth grant and pass the
+  handle to the gateway as shown in the
+  [Signing guide](../../guides/credentials.md#signing).
 - **Bound.** A sealed token fills only for its org, in the run that received it
   (the run's credential-client binding, or the CapabilityProxy credential for
   `--local`), on the registrable domain of the token URL or of any approved host
@@ -1036,8 +1052,8 @@ JWT, and a manual token request returned whatever the token endpoint sent.
 - **Refresh tokens.** A sealed `refresh_token` shares the one-run, one-hour cap.
   Kody holding refresh tokens server side is tracked in kody-hq/kody#4457.
 - **Server-side.** `oauthClientCredentials` runs its token request through the
-  gateway, hosted and `--local`. The `__kodyTrackRunSecret` redactor hop is
-  gone; nothing derived reaches code to redact.
+  gateway, hosted and `--local`. The gateway seals the top-level token fields;
+  it does not assign token semantics to arbitrary provider fields.
 - **Unchanged.** Kody-managed integration refresh (`integrations/token-refresh`)
   already runs on the host and does not go through the gateway.
 

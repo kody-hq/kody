@@ -480,8 +480,10 @@ cannot save a sealed access token; without Login, mint and use it per run.
 
 ### Signing
 
-When the signed JWT itself must stay hidden from package code, call
-`secretJwtSign` and pass its `jwt_handle` to scoped `fetch`:
+For a
+[sealed JWT](../../packages/worker/src/mcp/capabilities/secrets/jwt-sign.ts) in
+place of a plaintext signature, call `secretJwtSign` and pass its `jwt_handle`
+to scoped `fetch`:
 
 ```ts
 const { jwt_handle } = await kody.secretJwtSign({
@@ -510,21 +512,25 @@ if (
 const { access_token } = await grantResponse.json()
 ```
 
-For an Authorization header, use `placement: { kind: 'bearer' }`. Kody replaces
-that header or the named form field, does not scan the request for placeholders,
-and does not follow redirects. Use an uncompressed URL-encoded form of up to 64
-KiB. The handle is for the Kody gateway only. Use HTTPS and a destination
-allowed by the JWT's seal. Existing callers can continue to use the legacy `jwt`
-field.
+For an Authorization header, use `placement: { kind: 'bearer' }`. The
+[gateway](../../packages/worker/src/mcp/fetch-gateway.ts) bypasses legacy
+placeholder scanning on this path. The
+[sealed-token placement code](../../packages/worker/src/mcp/sealed-token-gateway.ts)
+replaces that header or the named form field, requires HTTPS and a destination
+allowed by the seal, and uses manual redirects. For form placement use an
+uncompressed URL-encoded form of up to 64 KiB. The legacy `jwt` field is a
+sealed placeholder string.
 
 For a credential-bearing token exchange, set `x-kody-oauth-grant: structured`
 and check that the response echoes that header before consuming it. The gateway
-replaces non-empty `access_token`, `refresh_token`, and `id_token` fields with
-opaque handles. Pass one back to scoped fetch in the same
-`x-kody-credential-client` envelope. When using the `oauthClientCredentials`
-runtime helper, pass `tokenFormat: 'structured'`; the helper checks the gateway
-acknowledgment for you. Existing callers without the opt-in still receive the
-sealed strings.
+replaces non-empty top-level `access_token`, `refresh_token`, and `id_token`
+strings with opaque handles
+([gateway contract tests](../../packages/worker/src/mcp/fetch-gateway-sealed-token.node.test.ts)).
+Pass one back to scoped fetch in the same `x-kody-credential-client` envelope.
+When using the `oauthClientCredentials` runtime helper, pass
+`tokenFormat: 'structured'`; the helper checks the gateway acknowledgment for
+you. The helper defaults to sealed placeholder strings
+(`x-kody-oauth-grant: 1`).
 
 For APIs that want a signed JWT, an HMAC, or an RSA-signed HTTP request. Code
 gets the signature, never the key. Declare `kind: "signing"` for JWT key

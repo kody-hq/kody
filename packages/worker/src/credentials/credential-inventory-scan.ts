@@ -1,9 +1,7 @@
 /**
- * Reads every credential placeholder out of a package's published modules,
- * with where each one is placed on a request, plus the package's declared
- * `kody.credentials` slots. Unlike codemod 0010, a placeholder that matches a
- * declared slot still counts: rescans use these counts to certify that the
- * old placeholder lane is gone.
+ * Inventories placeholder references and declared `kody.credentials` slots.
+ * References count even when they match a slot. Fleet classification also
+ * counts inert examples and reports parse gaps separately.
  *
  * A placeholder bound to a variable is followed to each place the variable is
  * used, so `const key = '{{secret:x}}'` then `headers: { 'x-api-key': key }`
@@ -210,7 +208,7 @@ type VaultPlaceholderUse = {
 
 export type PackageCredentialScan = {
 	placeholderUse?: ReturnType<typeof emptyPlaceholderUse>
-	/** Every placeholder occurrence, by kind, slot or no slot. */
+	/** Counted placeholder occurrences by kind, including declared slots. */
 	placeholders: Record<PlaceholderMatchKind, number>
 	references: Array<CredentialReference>
 	/** Where each `{{secret/provider:ref}}` vault placeholder sits. */
@@ -228,7 +226,7 @@ export type PackageCredentialScan = {
 	 */
 	jwtSignSecretNames: Array<string>
 	slots: Array<CredentialSlotDeclaration>
-	/** Modules that did not parse and were read as plain text. */
+	/** Modules that did not parse; read as plain text outside fleet classification. */
 	unparsedModules: number
 }
 

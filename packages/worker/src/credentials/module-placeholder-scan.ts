@@ -120,9 +120,8 @@ export type PlaceholderMatch = {
 const vaultProviderPattern = /^\{\{secret\/([a-zA-Z0-9._-]+):/
 
 /**
- * Every placeholder in `text` with its position. Prose that names nothing is
- * skipped; anything else that opens a placeholder but does not complete one
- * is `computed`.
+ * Finds literal and percent-encoded placeholders at offsets in the original
+ * text. Inert examples are opt-in; incomplete placeholders count as computed.
  */
 export function findPlaceholderMatches(text: string, includeExamples = false) {
 	const literal = findLiteralPlaceholderMatches(text, includeExamples)

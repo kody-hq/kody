@@ -139,6 +139,15 @@ hard-delete a person must settle their orgs with the rules
   package counts); `dryRun: false` soft-deletes and hard-purges them. Nothing
   runs it automatically.
 
+## Admin lookup of a deleted account
+
+[`adminUserGet`](../../../../packages/worker/src/mcp/capabilities/admin/admin-user-get.ts)
+reports a surviving tombstone as `cleanup_incomplete` if
+[the status lookup](../../../../packages/worker/src/admin/account-deletion-status.ts)
+finds a cleanup receipt for its deletion timestamp or a matching original admin
+deletion audit event. Otherwise it reports `soft_deleted`. The lookup returns
+`handleReleased: false` for either status.
+
 ## Account export inventory
 
 `packages/worker/src/account/export.ts` mirrors the deletion inventory.

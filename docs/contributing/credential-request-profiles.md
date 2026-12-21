@@ -11,12 +11,14 @@ for the website flow. The profile JSON describes locations, not secret values.
   prefix or wildcard pattern. Do not include user info, queries, fragments, or
   encoded or double-slash path segments. All listed URLs share the same method
   and body settings, and each host still needs to be allowed on the Key. The
-  [body schema and request preparation](../../packages/worker/src/credentials/body-placement.ts)
+  [JSON body schema and preparation](../../packages/worker/src/credentials/body-placement.ts)
   check the caller's JSON and any resource selectors before resolving values. A
   GraphQL profile supplies the operation document and name; the caller supplies
   variables. A sealed-box profile supplies a recipient public key, key ID, and
   key ID field. For `application/x-www-form-urlencoded` or
-  `multipart/form-data`, use flat field names in `fields` and optional
+  `multipart/form-data`, the
+  [form profile](../../packages/worker/src/credentials/form-placement.ts) uses
+  flat field names in `fields` and optional
   `selectors: [{ "field": "resource", "value": "approved" }]`. Pass a
   `URLSearchParams` or `FormData` body, respectively, and omit the protected
   fields. A selector must occur exactly once as a text field. Multipart files in
@@ -59,4 +61,7 @@ window of up to seven days. Webhook signing requires a credential mapping. The
 capability can still report historical webhook fills and count stored legacy
 webhook settings and active name-based provider settings. The
 [`credential.legacy_fill` audit writer](../../packages/worker/src/credentials/legacy-fill-audit.ts)
-records site counts, not credential values.
+records site counts, not credential values. It also records scope when known,
+run kind, and a published commit SHA when the package revision can be attributed
+unambiguously. A skipped fill is stored as a denied audit event with
+`details.outcome: 'skipped'`.

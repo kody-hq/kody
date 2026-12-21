@@ -208,6 +208,13 @@ pruning. Activation counters live in `package_run_successes` and
 `activation_milestones`. Never make entitlements or UI infer "is it running?"
 from history.
 
+[`adminJobRunObservabilityReset`](../../../packages/worker/src/mcp/capabilities/admin/admin-job-run-observability-reset.ts)
+defaults to an audited dry run. Apply checks that the job is unclaimed and that
+its D1 last-run state still matches the inspected snapshot, then clears the D1
+anchors and conditionally deletes the RunLog observability row. These are
+separate writes: if RunLog changes before its delete, re-inspect before retrying
+because the D1 anchors may already be clear.
+
 ## Recipe: instrumenting a new surface
 
 Same shape as the

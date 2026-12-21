@@ -1,4 +1,4 @@
-/** A request opts into strict sealing; only the gateway acknowledges it. */
+/** Requests strict sealing: `1` for placeholder strings or `structured` for handles. */
 export const oauthGrantHeaderName = 'x-kody-oauth-grant'
 export const oauthGrantLegacyMode = '1'
 export const oauthGrantStructuredMode = 'structured'
