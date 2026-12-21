@@ -384,7 +384,6 @@ export async function readPublishedPayloadJson<T = unknown>(
 				if (part.done) break
 				bytes += part.value.byteLength
 				if (bytes > maxBytes) {
-					onReadBytes?.(maxBytes)
 					await reader.cancel()
 					throw new PublishedPayloadLimitError(
 						'Published payload exceeds the read budget.',
@@ -393,10 +392,10 @@ export async function readPublishedPayloadJson<T = unknown>(
 				parts.push(decoder.decode(part.value, { stream: true }))
 			}
 			parts.push(decoder.decode())
-			onReadBytes?.(bytes)
 			return JSON.parse(parts.join('')) as T
 		} finally {
 			reader.releaseLock()
+			onReadBytes?.(Math.min(bytes, maxBytes))
 		}
 	}
 	const stored = await (cacheTtl === undefined

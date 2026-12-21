@@ -31,12 +31,12 @@ const completePlaceholderPatterns: Record<
 > = {
 	'secret:': {
 		pattern:
-			/\{\{secret:([a-zA-Z0-9._-]+)(?:\|scope=[a-z]+)?(?:\|ref=[A-Za-z0-9_-]+)?\}\}/y,
+			/\{\{secret:([a-zA-Z0-9._-]+)(?:\|scope=(?:session|package|user))?(?:\|ref=[A-Za-z0-9_-]+)?\}\}/y,
 		kind: 'secret',
 	},
 	'secret-basic:': {
 		pattern:
-			/\{\{secret-basic:username=([a-zA-Z0-9._-]+),password=([a-zA-Z0-9._-]+)(?:\|scope=[a-z]+)?\}\}/y,
+			/\{\{secret-basic:username=([a-zA-Z0-9._-]+),password=([a-zA-Z0-9._-]+)(?:\|scope=(?:session|package|user))?\}\}/y,
 		kind: 'secret',
 	},
 	'secret/': { pattern: /\{\{secret\/[a-zA-Z0-9._-]+:[^}]+\}\}/y, kind: null },

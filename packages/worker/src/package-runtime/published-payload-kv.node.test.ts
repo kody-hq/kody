@@ -365,3 +365,33 @@ test('an oversized chunk manifest leaves the byte budget for the next payload', 
 	).toEqual({ ok: true })
 	expect(remaining).toBe(5)
 })
+
+test('a failed payload stream charges only the bytes it delivered', async () => {
+	const { kv } = createMemoryKv()
+	const failure = new Error('KV read failed')
+	const readBytes = vi.fn()
+	let first = true
+	const stream = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			if (first) {
+				first = false
+				controller.enqueue(new TextEncoder().encode('{"é"'))
+			} else controller.error(failure)
+		},
+	})
+	const brokenKv = {
+		...kv,
+		async getWithMetadata() {
+			return { value: stream, metadata: null, cacheStatus: null }
+		},
+	} as unknown as KVNamespace
+	await expect(
+		readPublishedPayloadJson(brokenKv, 'published-bundle:broken', {
+			maxBytes: 16,
+			onReadBytes: readBytes,
+		}),
+	).rejects.toBe(failure)
+	expect(readBytes).toHaveBeenCalledTimes(1)
+	expect(readBytes).toHaveBeenCalledWith(5)
+	expect(stream.locked).toBe(false)
+})

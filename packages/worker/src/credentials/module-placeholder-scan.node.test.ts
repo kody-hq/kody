@@ -1,8 +1,30 @@
 import { expect, test } from 'vitest'
 import {
 	findPlaceholderMatches,
+	findPlaceholders,
 	forEachScannableModule,
 } from './module-placeholder-scan.ts'
+
+test('only runtime-supported scopes count as concrete Key placeholders', () => {
+	const text = [
+		'{{secret:invalid|scope=foo|ref=abc}}',
+		'{{secret:invalid|scope=foo}}',
+		'{{secret-basic:username=invalid,password=invalid|scope=foo}}',
+		'{{secret:valid|scope=session|ref=abc}}',
+		'{{secret-basic:username=user,password=password|scope=package}}',
+	].join(' ')
+	expect(
+		findPlaceholderMatches(text).map(({ names, scope }) => ({ names, scope })),
+	).toEqual([
+		{ names: ['valid'], scope: 'session' },
+		{ names: ['user', 'password'], scope: 'package' },
+	])
+	expect(
+		findPlaceholders(text).map((match) =>
+			'names' in match ? match.names : [],
+		),
+	).toEqual([['valid'], ['user', 'password']])
+})
 
 test('placeholder matches use original offsets for percent-encoded URL tokens', () => {
 	const path = '%7b{secret%3Apath_key}%7D'
