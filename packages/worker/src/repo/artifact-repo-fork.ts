@@ -9,6 +9,10 @@ import {
 import type { LeftoverOriginReference } from '#worker/community/types.ts'
 import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { storePublishedCredentialStamp } from '#worker/credentials/credential-stamp-store.ts'
+import {
+	checkLegacyPlaceholderPublish,
+	legacyPlaceholderPublishNotice,
+} from '#worker/credentials/legacy-placeholder-publish-gate.ts'
 import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	readArtifactFileAtCommit,
@@ -110,6 +114,13 @@ export async function persistForkedArtifactRepoContents(input: {
 			input.serverTiming,
 			'fork-loopback-snapshot',
 			async () => {
+				legacyPlaceholderPublishNotice(
+					await checkLegacyPlaceholderPublish({
+						env: input.env,
+						source: input.source,
+						files: input.files,
+					}),
+				)
 				const attempt = await claimEntitySourcePublishAttempt(
 					input.env.APP_DB,
 					{ id: input.source.id, userId: input.source.user_id },
@@ -190,11 +201,6 @@ export async function persistForkedArtifactRepoContents(input: {
 		// published_commit must still have a matching KV snapshot. Writing
 		// the tip without a snapshot leaves package loads permanently broken
 		// in production (#3497).
-		const attempt = await claimEntitySourcePublishAttempt(input.env.APP_DB, {
-			id: input.source.id,
-			userId: input.source.user_id,
-		})
-		if (attempt === null) throw new PublishSupersededError()
 		const treeFiles = await readArtifactTreeAtCommit({
 			env: input.env,
 			repoId: input.source.repo_id,
@@ -207,6 +213,19 @@ export async function persistForkedArtifactRepoContents(input: {
 				`Forked source "${input.source.id}" has no rewrite diff at dest HEAD ${destHead.commit}, but the artifact tree could not be read to build a published snapshot.`,
 			)
 		}
+		legacyPlaceholderPublishNotice(
+			await checkLegacyPlaceholderPublish({
+				env: input.env,
+				source: input.source,
+				files,
+				nextCommit: destHead.commit,
+			}),
+		)
+		const attempt = await claimEntitySourcePublishAttempt(input.env.APP_DB, {
+			id: input.source.id,
+			userId: input.source.user_id,
+		})
+		if (attempt === null) throw new PublishSupersededError()
 		await storePublishedCredentialNeeds({
 			env: input.env,
 			source: input.source,

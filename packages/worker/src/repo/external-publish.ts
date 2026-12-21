@@ -7,6 +7,7 @@ import {
 	credentialSupplierAliasPublishNotice,
 } from '#worker/package-registry/manifest.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { legacyPlaceholderPublishNotice } from '#worker/credentials/legacy-placeholder-publish-gate.ts'
 import { ApiError } from '#worker/open-api/errors.ts'
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
 import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
@@ -741,6 +742,7 @@ export async function publishFromExternalRef(input: {
 		secretMountCompat,
 		allowedPackagesPublishNotice,
 		allowedPackagesPublishNoticeEvaluated,
+		legacyPlaceholderPublish,
 	} = await work.loadNotices({
 		source,
 		nextCommit: input.newCommit,
@@ -749,10 +751,16 @@ export async function publishFromExternalRef(input: {
 			? { slots: checks.manifest.kody.credentials }
 			: {}),
 	})
+	const legacyNotice = legacyPlaceholderPublishNotice(
+		legacyPlaceholderPublish ?? null,
+	)
 	const oidcNotice = buildOidcWebhookPublishNotice(checkedManifest)
 	const supplierAliasNotice =
 		credentialSupplierAliasPublishNotice(checkedManifest)
 	const publishNotices = {
+		...(legacyNotice
+			? { legacy_placeholder_publish_notice: legacyNotice }
+			: {}),
 		...(oidcNotice ? { oidc_webhook_publish_notice: oidcNotice } : {}),
 		...(supplierAliasNotice
 			? { credential_supplier_alias_notice: supplierAliasNotice }

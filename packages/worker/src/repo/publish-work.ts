@@ -15,6 +15,7 @@ import {
 import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { storePublishedCredentialStamp } from '#worker/credentials/credential-stamp-store.ts'
 import { loadCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
+import { checkLegacyPlaceholderPublish } from '#worker/credentials/legacy-placeholder-publish-gate.ts'
 import { loadSecretMountCompatNotice } from '#worker/package-runtime/secret-mount-compat.ts'
 import {
 	hasPublishedRuntimeArtifacts,
@@ -375,12 +376,16 @@ type PublishWorkNoticesInput = {
 	nextCommit: string
 	baseUrl: string
 	slots?: Record<string, PackageCredentialSlot>
+	skipLegacyPlaceholderGate?: boolean
 }
 
 type PublishWorkNotices = {
 	secretMountCompat: string | null
 	allowedPackagesPublishNotice: string | null
 	allowedPackagesPublishNoticeEvaluated?: boolean
+	legacyPlaceholderPublish?: Awaited<
+		ReturnType<typeof checkLegacyPlaceholderPublish>
+	>
 }
 
 type PublishWorkApprovalInput = {
@@ -614,6 +619,20 @@ export function createInlinePublishHeavyWork(input: {
 					allowedPackagesPublishNotice: null,
 				}
 			}
+			const legacyPlaceholderPublish = noticesInput.skipLegacyPlaceholderGate
+				? null
+				: await checkLegacyPlaceholderPublish({
+						env,
+						source,
+						files: publishedFiles,
+						nextCommit: noticesInput.nextCommit,
+					})
+			if (legacyPlaceholderPublish?.block)
+				return {
+					secretMountCompat: null,
+					allowedPackagesPublishNotice: null,
+					legacyPlaceholderPublish,
+				}
 			const secretMountCompat = await loadSecretMountCompatNotice({
 				env,
 				userId: source.user_id,
@@ -637,6 +656,7 @@ export function createInlinePublishHeavyWork(input: {
 				})
 			return {
 				secretMountCompat,
+				legacyPlaceholderPublish,
 				allowedPackagesPublishNotice: allowedPackagesPublishNotice ?? null,
 				...(allowedPackagesPublishNotice === undefined
 					? {}
