@@ -2,6 +2,16 @@ export type RequestBodyUpTo =
 	| { ok: true; bytes: Uint8Array }
 	| { ok: false; byteLength: number }
 
+export class RequestBodyClientDisconnectedError extends Error {
+	readonly status = 499
+	readonly code = 'client_disconnected'
+
+	constructor(cause: TypeError) {
+		super('The client disconnected while sending the request body.', { cause })
+		this.name = 'RequestBodyClientDisconnectedError'
+	}
+}
+
 /**
  * Reads a request body without buffering more than `maxBytes`. A declared
  * `Content-Length` over the cap is refused before reading; otherwise the
@@ -36,8 +46,15 @@ export async function readRequestBodyUpTo(
 			chunks.push(value)
 		}
 	} catch (error) {
-		// Cancel is best-effort cleanup; the read error below is rethrown.
+		// Cancel is best-effort cleanup; keep the original failure.
 		void reader.cancel().catch(() => {})
+		if (
+			error instanceof TypeError &&
+			error.message ===
+				"Can't read from request stream because client disconnected."
+		) {
+			throw new RequestBodyClientDisconnectedError(error)
+		}
 		throw error
 	}
 
