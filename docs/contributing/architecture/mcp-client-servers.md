@@ -133,6 +133,12 @@ Providers that allowlist origins or redirect URIs must allow the canonical app
 origin and callback path; the CIMD document's `client_id` equals its URL and
 lists the same redirect URI.
 
+If a server's live identity lacks the owner org or authorizing person, the
+[OAuth provider](../../../packages/worker/src/mcp-client/client-id-metadata.ts)
+asks the user to reconnect instead of returning a new authorization URL. A
+[provider test](../../../packages/worker/src/mcp-client/client-id-metadata.node.test.ts)
+checks that this path leaves the stored grant intact.
+
 ### Pre-registered OAuth clients
 
 An owner can set one server's OAuth client ID and secret, only from its settings

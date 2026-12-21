@@ -280,7 +280,7 @@ export type PrepareBodyPlacement = Awaited<
 	ReturnType<typeof prepareBodyPlacement>
 >
 
-/** Checks the owner-approved target and caller data before the resolver reads the value. */
+/** Checks the approved target and caller's JSON before credential resolution. */
 export async function prepareBodyPlacement(
 	placement: BodyPlacement,
 	request: Request,

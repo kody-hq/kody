@@ -340,18 +340,20 @@ the worked example in [Secrets and host approval](./secrets-and-values.md).
 Kody resolves both saved secrets server-side, requires the token endpoint host
 to be approved for both secrets, and only sends the derived Basic header in the
 outbound request. The token request runs on Kody, for both hosted and local
-runs, and its `access_token` and `refresh_token` come back as sealed handles:
-use `Authorization: Bearer ${token.access_token}` in a fetch to the token host's
-registrable domain, to any host approved for the client secrets, or to the exact
-host of the access token's https `aud` claim (an Azure token for
-`https://management.azure.com/.default` fills on `management.azure.com`), and
-Kody fills the token on egress. Code never sees the token. Any JSON response to
-a request Kody filled a credential into has its nonempty `access_token`,
-`refresh_token`, and `id_token` string fields sealed the same way; other fields
-stay readable. To keep one, pass it to
+runs. By default the helper returns sealed placeholder strings: pass an access
+token as `Authorization: Bearer ${token.access_token}`. With
+`tokenFormat: 'structured'`, use the
+[explicit sealed-handle fetch](../guides/credentials.md#signing). The
+[gateway tests](../../packages/worker/src/mcp/fetch-gateway-sealed-token.node.test.ts)
+show the gateway opening a token at its issuer domain, on a client credential's
+approved host, or on an approved exact HTTPS audience host (for example,
+`management.azure.com` for an Azure token). Token response sealing recognizes
+nonempty top-level `access_token`, `refresh_token`, and `id_token` strings; it
+does not identify tokens in arbitrary fields. To keep a handle, pass it to
 `secretSet({ name, scope: 'user', sealed_token })` in the same run. That works
 from ad hoc execute (hosted, local CLI, or Open API with a run), not from
-package code; a package that holds a refresh token uses a
+[package code](../../packages/worker/src/mcp/capabilities/secrets/secret-set.ts);
+a package that holds a refresh token uses a
 [login credential](../guides/credentials.md#login).
 
 For new calls, open a scoped client with `credential(key)`. Use a declared need
