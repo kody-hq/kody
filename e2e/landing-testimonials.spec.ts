@@ -49,6 +49,9 @@ test('tabbing through the moving testimonials brings every original link into vi
 	await expect(resume).toBeVisible()
 
 	await resume.click()
+	// Focus can scroll the quotes under the pointer after the click. Hover
+	// intentionally pauses playback, so move off the strip before measuring.
+	await page.mouse.move(0, 0)
 	await expect(pause).toBeVisible()
 	const last = cards.last()
 	const transform = () => last.evaluate((card) => card.style.transform)
@@ -353,7 +356,7 @@ test.describe('without JavaScript', () => {
 	}) => {
 		await page.goto('/')
 		const section = page.getByRole('region', {
-			name: 'What early builders say',
+			name: 'Developers using Kody.',
 		})
 		await expect(section.getByRole('button')).toHaveCount(0)
 		await expect(section.getByRole('article')).toHaveCount(8)
