@@ -1512,8 +1512,7 @@ async function deleteUserScopedRowsAndUser(input: {
 	dbUserId: number
 	/** Person id when it may differ from the personal org / storage owner. */
 	personUserId?: string
-	/** When true, delete a soft-deleted users row (purge lane). */
-	allowSoftDeletedUser?: boolean
+	softDeletedAt?: string
 	softDeletedPersonalOrgId?: OwnerId
 }): Promise<{
 	deletedRowCounts: Record<string, number>
@@ -1530,6 +1529,23 @@ async function deleteUserScopedRowsAndUser(input: {
 			(updatedRowCounts[tableName] ?? 0) + (changes ?? 0)
 	}
 	const db = input.env.APP_DB
+	const { softDeletedAt } = input
+	const tombstoneExists =
+		'EXISTS (SELECT 1 FROM users WHERE id = ? AND deleted_at = ?)'
+	function prepareMutation(
+		match: ReturnType<typeof buildUserScopedTargetMatch>,
+	) {
+		const { sql, params } = buildUserScopedDeleteOrUpdateSql(
+			softDeletedAt === undefined
+				? match
+				: {
+						...match,
+						whereSql: `(${match.whereSql}) AND ${tombstoneExists}`,
+						params: [...match.params, input.dbUserId, softDeletedAt],
+					},
+		)
+		return db.prepare(sql).bind(...params)
+	}
 	const operations = hardPurgeDataTargets('person').map((target) => {
 		const match = buildUserScopedTargetMatch({
 			target,
@@ -1537,45 +1553,48 @@ async function deleteUserScopedRowsAndUser(input: {
 			dbUserId: input.dbUserId,
 			personUserId: input.personUserId,
 		})
-		const { sql, params } = buildUserScopedDeleteOrUpdateSql(match)
 		return {
 			match,
-			statement: db.prepare(sql).bind(...params),
+			statement: prepareMutation(match),
 		}
 	})
-	const userStatement = db
-		.prepare(
-			input.allowSoftDeletedUser
-				? `DELETE FROM users WHERE id = ? AND deleted_at IS NOT NULL`
-				: `DELETE FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.dbUserId)
+	const userStatement =
+		softDeletedAt === undefined
+			? db
+					.prepare(`DELETE FROM users WHERE id = ?${andLiveDeletedAtSql()}`)
+					.bind(input.dbUserId)
+			: db
+					.prepare('DELETE FROM users WHERE id = ? AND deleted_at = ?')
+					.bind(input.dbUserId, softDeletedAt)
 	const personalOrgId = input.softDeletedPersonalOrgId
-	const orgStatements = personalOrgId
-		? [
-				...hardPurgeOrgDataTargets('personal').map((target) => {
-					const { sql, params } = buildUserScopedDeleteOrUpdateSql(
-						buildUserScopedTargetMatch({
-							target,
-							mcpUserId: personalOrgId,
-							dbUserId: -1,
-						}),
-					)
-					return db.prepare(sql).bind(...params)
-				}),
-				db
-					.prepare('DELETE FROM orgs WHERE id = ? AND deleted_at IS NOT NULL')
-					.bind(personalOrgId),
-			]
-		: []
+	const orgStatements =
+		personalOrgId && softDeletedAt !== undefined
+			? [
+					...hardPurgeOrgDataTargets('personal').map((target) =>
+						prepareMutation(
+							buildUserScopedTargetMatch({
+								target,
+								mcpUserId: personalOrgId,
+								dbUserId: -1,
+							}),
+						),
+					),
+					db
+						.prepare(
+							`DELETE FROM orgs WHERE id = ? AND deleted_at IS NOT NULL AND ${tombstoneExists}`,
+						)
+						.bind(personalOrgId, input.dbUserId, softDeletedAt),
+				]
+			: []
 	const statements = [
 		...operations.map((operation) => operation.statement),
-		userStatement,
 		...orgStatements,
+		userStatement,
 	]
-	const results = input.allowSoftDeletedUser
-		? await runD1WithRetry(() => db.batch(statements))
-		: await db.batch(statements)
+	const results =
+		softDeletedAt !== undefined
+			? await runD1WithRetry(() => db.batch(statements))
+			: await db.batch(statements)
 	for (const [index, operation] of operations.entries()) {
 		const changes = results[index]?.meta.changes
 		if (operation.match.mutation.kind === 'delete') {
@@ -1584,7 +1603,7 @@ async function deleteUserScopedRowsAndUser(input: {
 			recordUpdated(operation.match.table, changes)
 		}
 	}
-	deletedRowCounts.users = results[operations.length]?.meta.changes ?? 0
+	deletedRowCounts.users = results.at(-1)?.meta.changes ?? 0
 	invalidatePackageAppOwnerCache({ stableUserId: input.mcpUserId })
 	return { deletedRowCounts, updatedRowCounts }
 }
@@ -1880,6 +1899,7 @@ export async function deleteUserAccount(input: {
 }): Promise<AccountDeletionResult> {
 	const personUserId = input.personUserId ?? input.mcpUserId
 	const purgeSoftDeleted = input.purgeSoftDeleted === true
+	let softDeletedAt: string | undefined
 	let marked: {
 		leaseCount: number
 		blockingLeases?: ReadonlyArray<BlockingAccountWriteLease>
@@ -1888,17 +1908,18 @@ export async function deleteUserAccount(input: {
 	}
 	if (purgeSoftDeleted) {
 		const tombstone = await input.env.APP_DB.prepare(
-			`SELECT deleting_at
+			`SELECT deleted_at, deleting_at
 			 FROM users
 			 WHERE id = ? AND deleted_at IS NOT NULL`,
 		)
 			.bind(input.dbUserId)
-			.first<{ deleting_at: string | null }>()
+			.first<{ deleted_at: string; deleting_at: string | null }>()
 		if (!tombstone) {
 			throw new Error(
 				`Account ${input.mcpUserId} is not soft-deleted for purge.`,
 			)
 		}
+		softDeletedAt = tombstone.deleted_at
 		marked = {
 			leaseCount: 0,
 			created: false,
@@ -2308,7 +2329,7 @@ export async function deleteUserAccount(input: {
 			mcpUserId: input.mcpUserId,
 			dbUserId: input.dbUserId,
 			personUserId,
-			allowSoftDeletedUser: purgeSoftDeleted,
+			softDeletedAt,
 			softDeletedPersonalOrgId: input.softDeletedPersonalOrgId,
 		})
 		result.deletedRowCounts = {

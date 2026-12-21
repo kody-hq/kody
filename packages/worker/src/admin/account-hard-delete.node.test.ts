@@ -19,7 +19,10 @@ import {
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
-import { softDeleteUserAccount } from '#worker/orgs/soft-delete.ts'
+import {
+	restoreUserAccount,
+	softDeleteUserAccount,
+} from '#worker/orgs/soft-delete.ts'
 import {
 	approveAdminAccountDeletion,
 	approveAdminAccountDeletionForActor,
@@ -825,3 +828,71 @@ test('resumes approved hard deletion after D1 overload and allows username reuse
 		},
 	)
 }, 15_000)
+
+test('retains the restored account graph when restore wins before the final purge batch', async () => {
+	const { env, appDb } = createEnv()
+	const username = 'restored-user'
+	const targetId = await seedPerson(appDb, {
+		id: 2,
+		username,
+		email: 'restore@example.com',
+	})
+	const actor = {
+		stableUserId: 'admin',
+		email: 'admin@example.com',
+		username: 'ops-admin',
+	}
+	const batch = appDb.batch.bind(appDb)
+	let restored = false
+	const pause = vi
+		.spyOn(appDb, 'batch')
+		.mockImplementation(async <T>(statements: Array<D1PreparedStatement>) => {
+			if (
+				!restored &&
+				statements.some(
+					(statement) =>
+						'query' in statement &&
+						typeof statement.query === 'string' &&
+						statement.query.startsWith('DELETE FROM users WHERE id = ?'),
+				)
+			) {
+				restored = true
+				await restoreUserAccount({ env, userId: targetId as never })
+			}
+			return batch<T>(statements)
+		})
+	try {
+		await expect(
+			executeAdminAccountHardDelete({
+				env,
+				actor,
+				targetStableUserId: targetId,
+				acknowledge: true,
+				path: '/admin/users',
+			}),
+		).rejects.toMatchObject({ code: 'cleanup_failed' })
+		expect(restored).toBe(true)
+		expect(
+			await appDb
+				.prepare('SELECT deleted_at FROM users WHERE stable_user_id = ?')
+				.bind(targetId)
+				.first(),
+		).toEqual({ deleted_at: null })
+		expect(
+			await appDb
+				.prepare(
+					'SELECT role, deleted_at FROM org_memberships WHERE org_id = ? AND user_id = ?',
+				)
+				.bind(targetId, targetId)
+				.first(),
+		).toEqual({ role: 'owner', deleted_at: null })
+		expect(
+			await appDb
+				.prepare('SELECT org_id FROM handles WHERE handle = ?')
+				.bind(username)
+				.first(),
+		).toEqual({ org_id: targetId })
+	} finally {
+		pause.mockRestore()
+	}
+})
