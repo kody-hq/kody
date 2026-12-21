@@ -1429,8 +1429,9 @@ origin. Platform-served files live under `packageContext.assetBasePath`.
 A handler can proxy its own assets, for example a prerendered site that answers
 `/blog/` with `fetch(new URL(assetBasePath + '/blog/index.html', request.url))`.
 A `GET` or `HEAD` of the app's own `<assetBasePath>/…` on the host the request
-arrived on is answered inside Kody: it does not count as an outbound fetch and
-does not make a second public request.
+arrived on is served inside Kody, with the same access checks as a visitor's
+request. It does not count as an outbound fetch and does not make a second
+public request.
 
 ## Browser client and static assets
 

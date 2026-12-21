@@ -63,9 +63,9 @@ import {
 import { normalizeChangedIntrinsicNames } from '#worker/package-runtime/intrinsic-change-detector-source.ts'
 import { kodyDevOutboundFetch } from '#worker/package-runtime/kody-dev-simulation.ts'
 import {
-	matchPackageAppSelfAssetRequest,
-	servePackageAppSelfAssetRequest,
-} from '#worker/package-runtime/package-app-self-assets.ts'
+	dispatchPackageAppSelfFetch,
+	isPackageAppSelfFetch,
+} from '#worker/package-runtime/package-app-self-fetch.ts'
 import { isPublicFetchHostname } from '#mcp/events/ssrf.ts'
 import { resolveGatewayPackageStamp } from '#worker/credentials/package-stamp.ts'
 import {
@@ -219,23 +219,30 @@ export async function runKodyGatewayFetch(input: {
 			headers.delete(reportedCallerHeader)
 			request = new Request(request, { headers })
 		}
-		// An app reading its own platform assets never leaves Kody: no
-		// outbound quota, and no second public request back into app serving.
-		const selfAssets = props?.packageAppSelfAssets
-		const selfAssetPath = selfAssets
-			? matchPackageAppSelfAssetRequest(selfAssets, request)
-			: null
-		if (selfAssets && selfAssetPath !== null) {
+		// An app reading its own platform assets is answered by this script's
+		// package-app HTTP handler in process: the same access decisions as
+		// the public request, without the outbound quota or a network hop.
+		const selfFetch = props?.packageAppSelfFetch
+		if (
+			selfFetch &&
+			hasRunContext(props) &&
+			isPackageAppSelfFetch(selfFetch, request)
+		) {
 			try {
-				return await servePackageAppSelfAssetRequest({
+				const response = await dispatchPackageAppSelfFetch({
 					env,
-					selfAssets,
-					request,
-					relativePath: selfAssetPath,
+					request: withoutGatewayControlHeaders(request),
+					waitUntil:
+						waitUntil ??
+						((promise) =>
+							void promise.catch((error: unknown) =>
+								console.warn('package-app-self-fetch-deferred-failed', error),
+							)),
 				})
+				if (response) return response
 			} catch (error) {
-				// Fall back to the public path below, as before this shortcut.
-				console.warn('package-app-self-asset-failed', error)
+				// Fall back to the outbound path below, as before.
+				console.warn('package-app-self-fetch-failed', error)
 			}
 		}
 		// Run code reaches this entrypoint. Only the per-package binding
@@ -267,6 +274,21 @@ export async function runKodyGatewayFetch(input: {
 	} catch (error) {
 		return gatewayErrorResponse(error)
 	}
+}
+
+/**
+ * The request the app host would have received over the network: gateway
+ * control headers are consumed by the gateway and never sent upstream.
+ */
+function withoutGatewayControlHeaders(request: Request) {
+	const headers = new Headers(request.headers)
+	for (const name of [
+		packageAppVisitTicketHeaderName,
+		credentialClientHeaderName,
+		oauthGrantHeaderName,
+	])
+		headers.delete(name)
+	return new Request(request.url, { method: request.method, headers })
 }
 
 export class KodyFetchGateway extends WorkerEntrypoint<Env, FetchGatewayProps> {

@@ -16,7 +16,10 @@ import {
 	listPackageAppRunApprovals,
 	removePackageAppRunApproval,
 } from '#app/package-app-run-consent.ts'
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	personIdFromStored,
+	ownerIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
 import { buildUnmatchedPackageAppOriginPathMessage } from '#worker/package-runtime/package-app-synthetic.ts'
 import {
@@ -49,6 +52,9 @@ import { runWithDeferredWork } from '#worker/deferred-work.ts'
 import { packageAppAdmissionRecordKey } from '#worker/package-runtime/package-app-admission-invalidation.ts'
 import { readPackageAppAdmission } from './package-app-admission.ts'
 import { handlePackageAppOriginRequest } from './package-app-origin.ts'
+import { runKodyGatewayFetch } from '#mcp/fetch-gateway.ts'
+// Registers the runtime handler for in-process self-fetches, as in production.
+import '#worker/package-app-http.ts'
 import {
 	packageAppAdmissionSnapshotKey,
 	packageAppAdmissionSnapshotMaxAgeMs,
@@ -1679,6 +1685,78 @@ test('anonymous custom-hostname routing reuses an admission snapshot keyed by it
 		await db
 			.prepare(
 				"DELETE FROM package_app_custom_hostnames WHERE id = 'bound-snapshot-host'",
+			)
+			.run()
+		fixture.invalidate()
+	}
+})
+
+test('an app reading its own assets on a custom hostname is served by the runtime handler in process', async () => {
+	await seedPackageAppAccessFixture()
+	await applyAdmissionMigration()
+	const fixture = await seedAdmissionRefreshFixture()
+	const { db, orgId, publicApp, asset } = fixture
+	const commit = await publishAdmissionRefreshFixture(fixture)
+	const customHostname = 'self-fetch.customer-test.example'
+	await db
+		.prepare(
+			`INSERT INTO package_app_custom_hostnames (
+				id, hostname, binding_kind, package_id, hostname_status, ssl_status,
+				created_at, updated_at
+			) VALUES ('self-fetch-host', ?, 'app', ?, 'active', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		)
+		.bind(customHostname, publicApp.id)
+		.run()
+	const network = vi.spyOn(globalThis, 'fetch')
+	const work: Array<Promise<unknown>> = []
+	const selfFetch = (bindings: Env) =>
+		runKodyGatewayFetch({
+			env: bindings,
+			props: {
+				baseUrl: 'https://kody.example',
+				userId: ownerIdFromStored(orgId),
+				email: null,
+				request: null,
+				storageContext: null,
+				packageAppSelfFetch: {
+					origin: `https://${customHostname}`,
+					appBasePath: '',
+				},
+			},
+			request: new Request(`https://${customHostname}${asset}`),
+			waitUntil: (promise) => work.push(promise),
+		})
+	try {
+		const served = await selfFetch(env)
+		expect(served.status).toBe(200)
+		await expect(served.json()).resolves.toMatchObject({
+			publishedCommit: commit,
+		})
+		// The real handler made the access decision: a revoked approval
+		// refuses the same self-fetch, as it would over the network.
+		await db
+			.prepare('DELETE FROM package_capability_approvals WHERE package_id = ?')
+			.bind(publicApp.id)
+			.run()
+		fixture.invalidate()
+		await Promise.all(work)
+		await env.BUNDLE_ARTIFACTS_KV.delete(
+			packageAppAdmissionSnapshotKey({
+				handle: fixture.orgSlug,
+				slug: publicApp.slug,
+				boundPackageId: publicApp.id,
+			}),
+		)
+		const refused = await selfFetch(env)
+		expect(refused.status).toBeGreaterThanOrEqual(400)
+		expect(refused.status).toBeLessThan(500)
+		expect(network).not.toHaveBeenCalled()
+	} finally {
+		network.mockRestore()
+		await Promise.all(work)
+		await db
+			.prepare(
+				"DELETE FROM package_app_custom_hostnames WHERE id = 'self-fetch-host'",
 			)
 			.run()
 		fixture.invalidate()

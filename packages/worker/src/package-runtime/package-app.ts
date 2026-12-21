@@ -76,7 +76,7 @@ import {
 	parseAuthoredPackageJson,
 } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
-import type { PackageAppSelfAssets } from './package-app-self-assets.ts'
+import type { PackageAppSelfFetch } from './package-app-self-fetch.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { collectPackageStorageGrantIds } from './package-storage-grants.ts'
 import {
@@ -448,8 +448,6 @@ export function createPackageAppWorkerCacheKey(input: {
 	hostedUrl: string
 	preview?: PackagePreviewRuntimeIdentity
 	anonymousPreviewShare?: boolean
-	/** Visibility decides whether the worker reads its own assets in process. */
-	internetVisible?: boolean
 }) {
 	if (!input.publishedCommit) {
 		return null
@@ -466,7 +464,6 @@ export function createPackageAppWorkerCacheKey(input: {
 		input.hostedUrl,
 		...(input.preview ? [input.preview.id, input.preview.artifactDigest] : []),
 		...(input.anonymousPreviewShare ? ['anonymous-preview-share'] : []),
-		...(input.internetVisible ? ['internet-visible'] : []),
 	])
 }
 
@@ -988,13 +985,7 @@ export function prefetchPackageAppBuild(input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId
-	savedPackage: {
-		id: string
-		kodyId: string
-		name: string
-		sourceId: string
-		isInternetVisible?: boolean
-	}
+	savedPackage: { id: string; kodyId: string; name: string; sourceId: string }
 	publishedCommit: string
 	sourceRead?: Promise<EntitySourceRow>
 	manifest: Promise<{ manifest: AuthoredPackageJson; source: EntitySourceRow }>
@@ -1023,7 +1014,6 @@ export function prefetchPackageAppBuild(input: {
 		sourceId: input.savedPackage.sourceId,
 		publishedCommit: input.publishedCommit,
 		baseUrl: input.baseUrl,
-		internetVisible: input.savedPackage.isInternetVisible === true,
 	})
 	if (!cacheKey || packageAppWorkerOptionsCache.get(cacheKey)) return
 	return startPrefetchPackageAppBuild(input, cacheKey)
@@ -1159,8 +1149,6 @@ async function buildPackageAppWorkerOptionsUncached(
 			publishedCommit: string | null
 			manifestPath: string
 			sourceRoot: string
-			/** Public apps answer their own asset reads in process. */
-			isInternetVisible?: boolean
 		}
 		source?: EntitySourceRow
 		manifest?: AuthoredPackageJson
@@ -1395,9 +1383,8 @@ async function buildPackageAppWorkerOptionsUncached(
 		grantedSecretAuthorityPackageIds: packageStorageGrantIds,
 		packageSecretRefKey,
 		visitAudience,
-		packageAppSelfAssets: packageAppSelfAssetsFor({
+		packageAppSelfFetch: packageAppSelfFetchFor({
 			input,
-			manifest,
 			hostedUrl: publicContext.hostedUrl,
 			appBasePath: publicContext.appBasePath,
 		}),
@@ -1491,28 +1478,17 @@ async function buildPackageAppWorkerOptionsUncached(
 }
 
 /**
- * Published, hosted builds answer the app's own `<assetBasePath>/…` reads in
- * process (see package-app-self-assets.ts). Previews keep the outbound path.
+ * Hosted builds send the app's own `<assetBasePath>/…` reads to this script's
+ * package-app HTTP handler in process (see package-app-self-fetch.ts). The
+ * handler makes every access decision, so this only names the app's origin.
+ * Previews keep the outbound path.
  */
-function packageAppSelfAssetsFor(args: {
-	input: Parameters<typeof buildPackageAppWorkerOptionsUncached>[0]
-	manifest: AuthoredPackageJson
+function packageAppSelfFetchFor(args: {
+	input: { preview?: unknown; anonymousPreviewShare?: boolean }
 	hostedUrl: string
 	appBasePath: string
-}): PackageAppSelfAssets | null {
-	const { input } = args
-	const publishedCommit = input.savedPackage.publishedCommit
-	if (
-		input.preview ||
-		input.anonymousPreviewShare ||
-		// Private apps keep their asset reads behind the HTTP access gate:
-		// code imported into the app must not inherit the host's access.
-		input.savedPackage.isInternetVisible !== true ||
-		!publishedCommit ||
-		!input.source ||
-		input.source.published_commit !== publishedCommit
-	)
-		return null
+}): PackageAppSelfFetch | null {
+	if (args.input.preview || args.input.anonymousPreviewShare) return null
 	let origin: string
 	try {
 		origin = new URL(args.hostedUrl).origin
@@ -1520,22 +1496,7 @@ function packageAppSelfAssetsFor(args: {
 		return null
 	}
 	if (origin === 'null') return null
-	return {
-		origin,
-		appBasePath: args.appBasePath,
-		ownerId: input.userId,
-		baseUrl: input.baseUrl,
-		savedPackage: {
-			id: input.savedPackage.id,
-			kodyId: input.savedPackage.kodyId,
-			sourceId: input.savedPackage.sourceId,
-			publishedCommit,
-			manifestPath: input.savedPackage.manifestPath,
-			sourceRoot: input.savedPackage.sourceRoot,
-			assetsDigest: input.source.assets_manifest_digest ?? null,
-		},
-		manifest: args.manifest,
-	}
+	return { origin, appBasePath: args.appBasePath }
 }
 
 /** Route literal cloudflare:workers imports through the visit-aware waitUntil shim. */
@@ -1762,8 +1723,6 @@ export async function buildPackageAppWorker(input: {
 		publishedCommit: string | null
 		manifestPath: string
 		sourceRoot: string
-		/** Public apps answer their own asset reads in process. */
-		isInternetVisible?: boolean
 	}
 	source?: EntitySourceRow
 	manifest?: AuthoredPackageJson
@@ -1943,7 +1902,6 @@ export async function buildPackageAppWorker(input: {
 			baseUrl: input.baseUrl,
 			preview: input.preview,
 			anonymousPreviewShare: input.anonymousPreviewShare,
-			internetVisible: input.savedPackage.isInternetVisible === true,
 			...publicContext,
 		})
 		const surface = input.surface ?? 'app_fetch'

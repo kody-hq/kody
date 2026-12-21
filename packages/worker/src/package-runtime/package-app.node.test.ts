@@ -1934,34 +1934,32 @@ test('package app on its own host reads that host as hostedUrl with an empty app
 	})
 })
 
-test('only an internet-visible published app answers its own asset reads in process', async () => {
-	const selfAssetsFor = async (isInternetVisible: boolean) => {
-		const { env, loader } = createPackageAppTestEnv()
-		packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-			makeArtifact(),
-		)
-		const source = createPackageAppTestSource()
-		await buildPackageAppWorker(
-			makeBuildInput(env, `self-assets-${isInternetVisible}`, {
-				savedPackage: {
-					isInternetVisible,
-					publishedCommit: source.published_commit,
-				},
-				source,
-			}),
-		)
-		const options = loaderWorkerOptions(loader) as
-			| { globalOutbound?: { props?: { packageAppSelfAssets?: unknown } } }
-			| undefined
-		const outbound = options?.globalOutbound
-		return outbound?.props?.packageAppSelfAssets ?? null
-	}
-	expect(await selfAssetsFor(true)).toMatchObject({
-		savedPackage: {
-			publishedCommit: createPackageAppTestSource().published_commit,
-		},
+test('a hosted build sends its own asset reads to the package-app HTTP handler', async () => {
+	const { env, loader } = createPackageAppTestEnv()
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
+		makeArtifact(),
+	)
+	await buildPackageAppWorker(
+		makeBuildInput(env, 'self-fetch', {
+			baseUrl: 'https://app.kody.test',
+			savedPackage: { kodyId: 'self-fetch', name: '@current-owner/self-fetch' },
+			runtime: {
+				callerContext: {
+					user: { email: 'owner@example.com', displayName: 'Owner' },
+					request: appVisitorRequest('owner'),
+				} as never,
+				servingUsername: 'serving-owner',
+				hostedOrigin: 'https://serving-owner.kody.run',
+				mount: 'user-subdomain',
+			},
+		}),
+	)
+	const options = loaderWorkerOptions(loader) as
+		| { globalOutbound?: { props?: { packageAppSelfFetch?: unknown } } }
+		| undefined
+	// Only the app's origin and mount: the handler makes every access decision.
+	expect(options?.globalOutbound?.props?.packageAppSelfFetch).toEqual({
+		origin: 'https://serving-owner.kody.run',
+		appBasePath: '/self-fetch',
 	})
-	// Code imported into a private app must not inherit the host's asset
-	// access; its reads go back through the HTTP access gate.
-	expect(await selfAssetsFor(false)).toBeNull()
 })

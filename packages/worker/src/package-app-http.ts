@@ -26,6 +26,7 @@ import {
 } from '#app/canonical-host.ts'
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
 import { respondToRuntimeStorageUnavailable } from '#worker/runtime-worker-storage-unavailable.ts'
+import { registerPackageAppSelfFetchHandler } from '#worker/package-runtime/package-app-self-fetch.ts'
 
 const runtimeWorkerHandler = {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
@@ -67,6 +68,10 @@ export function fetchRuntimeWorkerRequest(
 			),
 	})
 }
+
+// An app's own `<assetBasePath>/…` reads, handed over by the fetch gateway,
+// take this same handler in process (see package-app-self-fetch.ts).
+registerPackageAppSelfFetchHandler(fetchRuntimeWorkerRequest)
 
 async function dispatchRuntimeWorkerRequest(
 	request: Request,

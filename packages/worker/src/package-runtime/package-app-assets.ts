@@ -439,11 +439,19 @@ const assetAudienceReads = isolateCollection(
 	new PromiseLruCache<boolean>({
 		retainSettled: false,
 		limit: assetAudienceMaxEntries,
-		// Joiners share the owner's answer, including its overload error;
-		// only an ended owner request hands the read over.
+		// Joiners share the owner's answer, including its overload error. A
+		// slow owner is never taken over; only an ended owner request hands
+		// the read to a new one.
+		inFlightWaitMs: Number.POSITIVE_INFINITY,
 		retryInFlightRejection: 'ended-request',
 	}),
 )
+/**
+ * The newest read per release. A read that was handed over may still finish
+ * later; only the newest one may record a confirmation, so a stale success
+ * cannot restore access after a newer read saw a denial.
+ */
+const assetAudienceNewestRead = new Map<string, symbol>()
 
 async function isCurrentPublicAssetRelease(input: {
 	db: D1Database
@@ -477,6 +485,9 @@ async function readAssetAudience(
 	key: string,
 ) {
 	const startedAt = Date.now()
+	const read = Symbol('asset-audience-read')
+	assetAudienceNewestRead.set(key, read)
+	const isNewest = () => assetAudienceNewestRead.get(key) === read
 	let current: unknown
 	try {
 		current = await input.db
@@ -498,6 +509,7 @@ async function readAssetAudience(
 			)
 			.first()
 	} catch (error) {
+		if (isNewest()) assetAudienceNewestRead.delete(key)
 		const confirmedAt = assetAudienceConfirmedAt.get(key)
 		if (
 			confirmedAt !== undefined &&
@@ -511,8 +523,16 @@ async function readAssetAudience(
 		}
 		throw error
 	}
+	const newest = isNewest()
+	if (newest) assetAudienceNewestRead.delete(key)
+	if (!current) {
+		// A denial always applies, even from an older read: it only narrows.
+		assetAudienceConfirmedAt.delete(key)
+		return false
+	}
+	// A handed-over read answers its own caller but records nothing.
+	if (!newest) return true
 	assetAudienceConfirmedAt.delete(key)
-	if (!current) return false
 	assetAudienceConfirmedAt.set(key, startedAt)
 	if (assetAudienceConfirmedAt.size > assetAudienceMaxEntries) {
 		const oldest = assetAudienceConfirmedAt.keys().next().value
