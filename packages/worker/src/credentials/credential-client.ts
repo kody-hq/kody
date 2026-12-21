@@ -36,6 +36,11 @@ import {
 } from '#universal/credential-contracts.ts'
 import { buildNeedCreateUrl } from './need-create-url.ts'
 import {
+	appVisitorOwnsPinnedConnection,
+	listAppVisitorCredentialPicks,
+	type loadAppVisitorCredentialRequests,
+} from './app-visitor-credentials.ts'
+import {
 	assertCredentialUsesDeclared,
 	CredentialNeedUndeclaredError,
 	type credentialNeedUndeclaredCode,
@@ -290,6 +295,9 @@ export type PackageAppCredentialAuthority = {
 	visitorNeedGrant: (
 		needKey: string,
 	) => Promise<{ request: RequestContext; grantId: string } | null>
+	executorCredentialRequests?: (
+		request: RequestContext,
+	) => Promise<Awaited<ReturnType<typeof loadAppVisitorCredentialRequests>>>
 	/** The org that owns the app: checks declarations with no acting request. */
 	orgId?: string
 }
@@ -684,14 +692,14 @@ async function resolveExecutorNeedPicks(
 	mode: 'one' | 'many',
 ): Promise<Array<Picked>> {
 	const grant = await ctx.packageAppAuthority?.visitorNeedGrant(key)
-	const visitorUsable = grant
-		? liveUsableCredentials(
-				await listUsableCredentials({
-					env: ctx.env,
-					request: grant.request,
-					packageId: ctx.packageId,
-				}),
-			)
+	const picks = grant
+		? await listAppVisitorCredentialPicks({
+				env: ctx.env,
+				requests: (await ctx.packageAppAuthority?.executorCredentialRequests?.(
+					grant.request,
+				)) ?? { personal: grant.request, team: null },
+				packageId: ctx.packageId,
+			})
 		: []
 	const credentialIds = grant
 		? await findPackageAppGrantCredentialMapping({
@@ -701,11 +709,11 @@ async function resolveExecutorNeedPicks(
 			})
 		: []
 	const mapped = credentialIds
-		.map((id) => visitorUsable.find((credential) => credential.id === id))
+		.map((id) => picks.find(({ credential }) => credential.id === id))
 		.filter(
-			(credential): credential is UsableCredential =>
-				credential !== undefined &&
-				mappedCredentialFits(credential, needTarget(key, need)),
+			(pick): pick is (typeof picks)[number] =>
+				pick !== undefined &&
+				mappedCredentialFits(pick.credential, needTarget(key, need)),
 		)
 	if (mapped.length === 0) {
 		throw refusal(
@@ -713,11 +721,13 @@ async function resolveExecutorNeedPicks(
 			`Credential need "${key}" is not connected. Sign in with Kody and allow need:${key} to choose credentials.`,
 		)
 	}
-	return (mode === 'one' ? mapped.slice(0, 1) : mapped).map((credential) => ({
-		credential,
-		hint: null,
-		packageAppRequest: grant!.request,
-	}))
+	return (mode === 'one' ? mapped.slice(0, 1) : mapped).map(
+		({ credential, request }) => ({
+			credential,
+			hint: null,
+			packageAppRequest: request,
+		}),
+	)
 }
 
 async function resolveKey(
@@ -1345,6 +1355,7 @@ async function readHandle(
 	operation: string,
 ): Promise<HandleUse> {
 	let appRequest: RequestContext | null = null
+	let executorGrantId: string | null = null
 	const handle = await verifyCredentialClientHandle({
 		env: ctx.env,
 		token: typeof token === 'string' ? token : '',
@@ -1357,15 +1368,35 @@ async function readHandle(
 		},
 		visitorNeedRequest: async (needKey) => {
 			const request =
-				(await ctx.packageAppAuthority?.visitorNeedRequest(needKey)) ?? null
+				(await ctx.packageAppAuthority?.visitorNeedGrant(needKey))?.request ??
+				(await ctx.packageAppAuthority?.visitorNeedRequest(needKey)) ??
+				null
 			appRequest = request
 			return request
 		},
-		visitorNeedGrant: async (needKey) => {
+		executorNeedRequest: async ({ executorNeed, org, id }) => {
 			const grant =
-				(await ctx.packageAppAuthority?.visitorNeedGrant(needKey)) ?? null
-			appRequest = grant?.request ?? null
-			return grant
+				await ctx.packageAppAuthority?.visitorNeedGrant(executorNeed)
+			if (!grant) return null
+			const requests =
+				await ctx.packageAppAuthority?.executorCredentialRequests?.(
+					grant.request,
+				)
+			const personal = requests?.personal ?? grant.request
+			if (org === personal.org.id) {
+				appRequest = personal
+			} else if (
+				requests?.team?.org.id === org &&
+				(await appVisitorOwnsPinnedConnection({
+					db: ctx.env.APP_DB,
+					team: requests.team,
+					credentialId: id,
+				}))
+			) {
+				appRequest = requests.team
+			}
+			executorGrantId = grant.grantId
+			return appRequest
 		},
 	})
 	if (!kinds.includes(handle.kind)) {
@@ -1375,13 +1406,10 @@ async function readHandle(
 		)
 	}
 	if (handle.executorNeed) {
-		const grant =
-			(await ctx.packageAppAuthority?.visitorNeedGrant(handle.executorNeed)) ??
-			null
-		const credentialIds = grant
+		const credentialIds = executorGrantId
 			? await findPackageAppGrantCredentialMapping({
 					db: ctx.env.APP_DB,
-					grantId: grant.grantId,
+					grantId: executorGrantId,
 					needKey: handle.executorNeed,
 				})
 			: []

@@ -139,10 +139,10 @@ export async function verifyCredentialClientHandle(input: {
 	runsAsRequest?: () => Promise<RequestContext | null>
 	/** Package apps: the visitor, while their consent covers this need. */
 	visitorNeedRequest?: (needKey: string) => Promise<RequestContext | null>
-	/** Package apps: the visitor grant authorizing this need. */
-	visitorNeedGrant?: (
-		needKey: string,
-	) => Promise<{ request: RequestContext; grantId: string } | null>
+	/** Package apps: the live visitor authority for the verified executor pick. */
+	executorNeedRequest?: (
+		handle: CredentialClientHandle & { executorNeed: string },
+	) => Promise<RequestContext | null>
 	now?: number
 }): Promise<CredentialClientHandle> {
 	const fail = () => new CredentialClientHandleError()
@@ -181,12 +181,12 @@ export async function verifyCredentialClientHandle(input: {
 	const request = handle.data.runsAs
 		? ((await input.runsAsRequest?.()) ?? null)
 		: handle.data.executorNeed
-			? ((await input.visitorNeedGrant?.(handle.data.executorNeed))?.request ??
-				null)
+			? ((await input.executorNeedRequest?.({
+					...handle.data,
+					executorNeed: handle.data.executorNeed,
+				})) ?? null)
 			: handle.data.visitorNeed
-				? ((await input.visitorNeedGrant?.(handle.data.visitorNeed))?.request ??
-					(await input.visitorNeedRequest?.(handle.data.visitorNeed)) ??
-					null)
+				? ((await input.visitorNeedRequest?.(handle.data.visitorNeed)) ?? null)
 				: input.request
 	if (
 		!request?.actor ||

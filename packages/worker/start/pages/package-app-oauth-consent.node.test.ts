@@ -129,16 +129,19 @@ test('package-app OAuth consent recommends one credential and hides alternates i
 								id: 'credential-one',
 								name: 'Calendar credentials',
 								usedByApps: 2,
+								teamSlug: null,
 							},
 							{
 								id: 'credential-two',
 								name: 'Work calendar credentials',
 								usedByApps: 1,
+								teamSlug: 'example-team',
 							},
 							{
 								id: 'credential-three',
 								name: 'Personal calendar credentials',
 								usedByApps: 0,
+								teamSlug: null,
 							},
 						],
 						recommendedCredentialId: 'credential-one',
@@ -157,7 +160,9 @@ test('package-app OAuth consent recommends one credential and hides alternates i
 	expect(html).toContain('Calendar access for this app')
 	const text = html.replace(/<!--[\s\S]*?-->|<[^>]*>/g, '')
 	expect(text).toContain('Calendar credentials Used by 2 apps')
-	expect(text).toMatch(/Work calendar credentials Used by 1 app/)
+	expect(text).toMatch(
+		/Work calendar credentials in example-team\. Used by 1 app/,
+	)
 	expect(text).toContain('Personal calendar credentials Used by 0 apps')
 	// Alternates sit in a closed native <details> (works without JavaScript).
 	expect(html).toMatch(
