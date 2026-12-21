@@ -32,6 +32,7 @@ import {
 } from '#worker/audit-log.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
+import { isUsernameClaimedInIdentity } from '#worker/identity/generated-username.ts'
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import {
 	AccountDeletionCleanupError,
@@ -635,7 +636,9 @@ export async function executeAdminAccountHardDelete(input: {
 	return {
 		handle: target.handle,
 		cleanupStatus: 'complete' as const,
-		handleReleased: true as const,
+		handleReleased: !(await runD1WithRetry(() =>
+			isUsernameClaimedInIdentity(input.env.APP_DB, target.handle),
+		)),
 	}
 }
 

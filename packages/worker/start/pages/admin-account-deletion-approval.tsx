@@ -77,8 +77,8 @@ export function AdminAccountDeletionApprovalPage(props: {
 					<AccountManagementMessage>
 						Cleanup complete for @{mutation.data.handle}.
 						{mutation.data.handleReleased
-							? ' The account released its handle.'
-							: ''}
+							? ' The handle was released.'
+							: ' The handle is still reserved. Check adminHandleGet for its holder.'}
 					</AccountManagementMessage>
 				) : null}
 				{summary && !mutation.isSuccess ? (

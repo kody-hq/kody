@@ -83,7 +83,7 @@ export type AdminUserDetailProps = {
 	onSubmitModerationAction: (
 		action: 'suspend_user' | 'unsuspend_user' | 'resume_email_outbound',
 	) => void
-	onAccountDeleted: (handle: string) => void
+	onAccountDeleted: (handle: string, handleReleased: boolean) => void
 }
 function AdminUserOrganizationsPanel({
 	orgs,

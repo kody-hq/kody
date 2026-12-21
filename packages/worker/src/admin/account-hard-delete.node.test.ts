@@ -896,3 +896,35 @@ test('retains the restored account graph when restore wins before the final purg
 		pause.mockRestore()
 	}
 })
+
+test('reports a held handle when the live personal org still reserves its slug', async () => {
+	const { env, appDb } = createEnv()
+	const username = 'held-by-org'
+	const targetId = await seedPerson(appDb, {
+		id: 2,
+		username,
+		email: 'original@example.com',
+	})
+	await appDb
+		.prepare('DELETE FROM org_memberships WHERE org_id = ? AND user_id = ?')
+		.bind(targetId, targetId)
+		.run()
+	const result = await executeAdminAccountHardDelete({
+		env,
+		actor: {
+			stableUserId: 'admin',
+			email: 'admin@example.com',
+			username: 'ops-admin',
+		},
+		targetStableUserId: targetId,
+		acknowledge: true,
+		path: '/admin/users',
+	})
+	expect(await userCount(appDb, username)).toBe(0)
+	expect(await isUsernameClaimedInIdentity(appDb, username)).toBe(true)
+	expect(result).toEqual({
+		handle: username,
+		cleanupStatus: 'complete',
+		handleReleased: false,
+	})
+})
