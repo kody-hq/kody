@@ -88,7 +88,32 @@ export function WithAgentRoute({ agent }: { agent: WithAgent }) {
 						{agent.primaryAction.alternativeTitle}
 					</h3>
 				) : null}
+				{agent.setupTitle ? (
+					<h3 css={alternativeTitleCss}>{agent.setupTitle}</h3>
+				) : null}
 				<ol>{agent.steps.map((step, index) => renderStep(step, index))}</ol>
+				{agent.alternateSetup ? (
+					<>
+						<h3 css={alternativeTitleCss}>{agent.alternateSetup.title}</h3>
+						<p>{agent.alternateSetup.note}</p>
+						<ol>
+							{agent.alternateSetup.steps.map((step, index) =>
+								renderStep(step, index),
+							)}
+						</ol>
+					</>
+				) : null}
+				{agent.codingHandoff ? (
+					<>
+						<h3 css={alternativeTitleCss}>When to switch to a coding agent</h3>
+						<p>{agent.codingHandoff.text}</p>
+						<p>
+							<SiteLink href={agent.codingHandoff.link.href}>
+								{agent.codingHandoff.link.label}
+							</SiteLink>
+						</p>
+					</>
+				) : null}
 				{agent.official ? (
 					<div css={promptCss}>
 						<p>Rather let {agent.name} handle it? Paste this setup prompt.</p>

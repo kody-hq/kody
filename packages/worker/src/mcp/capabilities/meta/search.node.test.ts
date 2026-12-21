@@ -130,6 +130,67 @@ function createSavedPackage(hidden = false) {
 	}
 }
 
+test.each([
+	['Get me set up with kody.codes', null],
+	['getting started setup onboarding', null],
+	['How do I get started?', null],
+	['How can I set up?', null],
+	['How do I connect my assistant to Kody?', null],
+	['How can I set up Kody?', null],
+	['How do I set up Kody on ChatGPT?', '/with/chatgpt'],
+	['Connect the ChatGPT desktop app to Kody', '/with/chatgpt'],
+	['Add Kody as an MCP server in Codex', '/with/codex'],
+	['ChatGPT.com setup', '/with/chatgpt'],
+	['ChatGPT setup onboarding', '/with/chatgpt'],
+	['Install Kody in GitHub Copilot', '/with/copilot'],
+	['Connect Kody to claude.ai', '/with/claude'],
+	['Claude Code onboarding', '/with/claude-code'],
+	['Codex setup', '/with/codex'],
+	['set up Kody in Codex after using ChatGPT', '/with/codex'],
+	['After using ChatGPT, set up Kody in Claude Code', '/with/claude-code'],
+	['Grok CLI setup', '/onboarding/step-1/grok-cli'],
+	['Grok.com setup', '/with/grok'],
+])(
+	'meta search points "%s" to official connection guidance',
+	async (query, hostPath) => {
+		const result = await searchCapability.handler(
+			{ query },
+			createContext({ userId: 'user-1', username: 'user' }),
+		)
+		expect(result.guidance).toContain(
+			'https://kody.codes/docs/connect-your-agent.md',
+		)
+		if (hostPath) {
+			expect(result.guidance).toContain(`https://kody.codes${hostPath}.`)
+		} else {
+			expect(result.guidance).not.toContain('/with/')
+		}
+	},
+)
+
+test.each([
+	'connect Slack to Kody',
+	'connect Kody to Slack',
+	'employee onboarding',
+	'Slack setup',
+	'How do I get started with Slack?',
+	'Kody secret setup link',
+	'How do I add a remote MCP server to Kody?',
+	'Connect an app to Kody',
+	'Add an app to Kody from ChatGPT',
+	'Connect the ChatGPT MCP server to Kody',
+	'Add a tool to Kody',
+	'Slack setup in Codex',
+	'Set up Notion in Kody',
+	'Set up a Kody package in Codex',
+])('meta search does not treat "%s" as host onboarding', async (query) => {
+	const result = await searchCapability.handler(
+		{ query },
+		createContext({ userId: 'user-1', username: 'user' }),
+	)
+	expect(result.guidance ?? '').not.toContain('/docs/connect-your-agent.md')
+})
+
 test('meta search wires exact package identity, hidden gating, and natural-language discovery', async () => {
 	mockModule.getSavedPackageById
 		.mockResolvedValueOnce(createSavedPackage())

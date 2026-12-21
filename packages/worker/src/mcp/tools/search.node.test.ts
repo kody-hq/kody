@@ -338,6 +338,27 @@ test('searching for a credential placement approval link ranks the capability fi
 	})
 })
 
+test('host onboarding guidance takes priority over a matching personal package', async () => {
+	const result = await search({
+		query: 'ChatGPT setup onboarding',
+		limit: 1,
+		optionalRows: rows({
+			packageRows: [
+				leanPackage(
+					'chatgpt-setup-status',
+					'user-1',
+					'@user/chatgpt-setup-status',
+					'ChatGPT setup onboarding status for a personal project.',
+				),
+			],
+		}),
+	})
+	expect(result.matches[0]).toMatchObject({ type: 'package' })
+	expect(result.guidance).toContain('/docs/connect-your-agent.md')
+	expect(result.guidance).toContain('/with/chatgpt')
+	expect(result.guidance).not.toContain('@user/chatgpt-setup-status')
+})
+
 test('searchUnified matches integrations by name, scope, and host, keeps shared-app connections distinct, and stays caller-scoped', async () => {
 	const optionalRows = rows({
 		userIntegrationRows: [
