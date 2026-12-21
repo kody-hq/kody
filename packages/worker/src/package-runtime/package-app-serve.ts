@@ -2258,6 +2258,7 @@ async function servePackageAppRequestWithId(input: {
 					publishedCommit: packageManifest.source.published_commit,
 					manifestPath: packageManifest.source.manifest_path,
 					sourceRoot: packageManifest.source.source_root,
+					isInternetVisible: savedPackage.isInternetVisible,
 				},
 				source: packageManifest.source,
 				manifest: packageManifest.manifest,

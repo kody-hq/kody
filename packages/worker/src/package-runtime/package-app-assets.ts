@@ -10,9 +10,11 @@ import {
 import {
 	createPublishedPackageCacheKey,
 	createPublishedPackagePromiseCache,
+	PromiseLruCache,
 } from '#worker/package-registry/published-package-cache.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { buildKodyAppClientBundle } from './module-graph-client-bundle.ts'
@@ -422,13 +424,26 @@ async function findPreviouslyServedAsset(input: {
  * read used to run this four-table join on APP_DB, so a burst of public
  * page loads became a burst of D1 reads. A confirmed release is trusted for
  * the same 15 s freshness tier the admission, slug and approval caches use;
- * a denial is never cached. While D1 cannot answer (overload), a release
- * confirmed in the last 10 minutes keeps serving instead of a 5xx.
+ * a denial is never cached. Concurrent reads of one release share a single
+ * query, so a burst on a cold isolate costs one read, and no older answer
+ * can land after a newer one. While D1 cannot answer (overload), a release
+ * confirmed in the last 10 minutes keeps serving instead of a 5xx; a denial
+ * clears that confirmation.
  */
 const assetAudienceFreshMs = 15_000
 const assetAudienceStaleIfErrorMs = 10 * 60_000
 const assetAudienceMaxEntries = 2_000
 const assetAudienceConfirmedAt = new Map<string, number>()
+// In-flight reads only; settled answers live in `assetAudienceConfirmedAt`.
+const assetAudienceReads = isolateCollection(
+	new PromiseLruCache<boolean>({
+		retainSettled: false,
+		limit: assetAudienceMaxEntries,
+		// Joiners share the owner's answer, including its overload error;
+		// only an ended owner request hands the read over.
+		retryInFlightRejection: 'ended-request',
+	}),
+)
 
 async function isCurrentPublicAssetRelease(input: {
 	db: D1Database
@@ -445,10 +460,23 @@ async function isCurrentPublicAssetRelease(input: {
 		input.publishedCommit ?? '',
 		input.digest,
 	].join('\n')
-	const now = Date.now()
 	const confirmedAt = assetAudienceConfirmedAt.get(key)
-	if (confirmedAt !== undefined && now - confirmedAt < assetAudienceFreshMs)
+	if (
+		confirmedAt !== undefined &&
+		Date.now() - confirmedAt < assetAudienceFreshMs
+	)
 		return true
+	return await assetAudienceReads.getOrCreate({
+		cacheKey: key,
+		create: () => readAssetAudience(input, key),
+	})
+}
+
+async function readAssetAudience(
+	input: Parameters<typeof isCurrentPublicAssetRelease>[0],
+	key: string,
+) {
+	const startedAt = Date.now()
 	let current: unknown
 	try {
 		current = await input.db
@@ -470,12 +498,10 @@ async function isCurrentPublicAssetRelease(input: {
 			)
 			.first()
 	} catch (error) {
-		// Re-read: a denial learned by a concurrent read deletes the entry
-		// and must win over this read's earlier confirmation.
-		const stillConfirmedAt = assetAudienceConfirmedAt.get(key)
+		const confirmedAt = assetAudienceConfirmedAt.get(key)
 		if (
-			stillConfirmedAt !== undefined &&
-			Date.now() - stillConfirmedAt < assetAudienceStaleIfErrorMs
+			confirmedAt !== undefined &&
+			Date.now() - confirmedAt < assetAudienceStaleIfErrorMs
 		) {
 			console.warn('package-app-asset-audience-stale', {
 				packageId: input.packageId,
@@ -487,7 +513,7 @@ async function isCurrentPublicAssetRelease(input: {
 	}
 	assetAudienceConfirmedAt.delete(key)
 	if (!current) return false
-	assetAudienceConfirmedAt.set(key, now)
+	assetAudienceConfirmedAt.set(key, startedAt)
 	if (assetAudienceConfirmedAt.size > assetAudienceMaxEntries) {
 		const oldest = assetAudienceConfirmedAt.keys().next().value
 		if (oldest !== undefined) assetAudienceConfirmedAt.delete(oldest)
@@ -510,12 +536,6 @@ export async function servePackageAppAssetRequest(input: {
 	loadSourceFiles: () => Promise<Record<string, string>>
 	publicHistoryOnly: boolean
 	publicImmutableAssets: boolean
-	/**
-	 * The caller already holds the live release (an app reading its own
-	 * assets at the commit it runs), so the D1 audience check is skipped.
-	 * History lookups keep `publicHistoryOnly`.
-	 */
-	audienceConfirmed?: boolean
 	sealedClient?: { artifact: PackageAppClientArtifact | null }
 	relativePath: string
 	/**
@@ -618,11 +638,7 @@ export async function servePackageAppAssetRequest(input: {
 	const digest = input.savedPackage.assetsDigest
 	// Check the live audience before even looking in the shared cache. An
 	// earlier approval or another asset release can refer to the same commit.
-	if (
-		digest &&
-		!input.audienceConfirmed &&
-		(input.publicHistoryOnly || input.publicImmutableAssets)
-	) {
+	if (digest && (input.publicHistoryOnly || input.publicImmutableAssets)) {
 		const current = await isCurrentPublicAssetRelease({
 			db: input.env.APP_DB,
 			packageId: input.savedPackage.id,

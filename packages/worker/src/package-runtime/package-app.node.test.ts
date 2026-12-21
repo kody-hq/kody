@@ -155,6 +155,7 @@ vi.mock('cloudflare:workers', async (importOriginal) => {
 		exports: {
 			...actual.exports,
 			DynamicWorkerUsageTail: (options: unknown) => options,
+			KodyFetchGateway: (options: unknown) => options,
 			PackageAppRuntimeBridge: packageAppRuntimeMock.packageAppRuntimeBridge,
 		},
 	}
@@ -1931,4 +1932,36 @@ test('package app on its own host reads that host as hostedUrl with an empty app
 		appBasePath: '',
 		assetBasePath: '/_assets',
 	})
+})
+
+test('only an internet-visible published app answers its own asset reads in process', async () => {
+	const selfAssetsFor = async (isInternetVisible: boolean) => {
+		const { env, loader } = createPackageAppTestEnv()
+		packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
+			makeArtifact(),
+		)
+		const source = createPackageAppTestSource()
+		await buildPackageAppWorker(
+			makeBuildInput(env, `self-assets-${isInternetVisible}`, {
+				savedPackage: {
+					isInternetVisible,
+					publishedCommit: source.published_commit,
+				},
+				source,
+			}),
+		)
+		const options = loaderWorkerOptions(loader) as
+			| { globalOutbound?: { props?: { packageAppSelfAssets?: unknown } } }
+			| undefined
+		const outbound = options?.globalOutbound
+		return outbound?.props?.packageAppSelfAssets ?? null
+	}
+	expect(await selfAssetsFor(true)).toMatchObject({
+		savedPackage: {
+			publishedCommit: createPackageAppTestSource().published_commit,
+		},
+	})
+	// Code imported into a private app must not inherit the host's asset
+	// access; its reads go back through the HTTP access gate.
+	expect(await selfAssetsFor(false)).toBeNull()
 })

@@ -448,6 +448,8 @@ export function createPackageAppWorkerCacheKey(input: {
 	hostedUrl: string
 	preview?: PackagePreviewRuntimeIdentity
 	anonymousPreviewShare?: boolean
+	/** Visibility decides whether the worker reads its own assets in process. */
+	internetVisible?: boolean
 }) {
 	if (!input.publishedCommit) {
 		return null
@@ -464,6 +466,7 @@ export function createPackageAppWorkerCacheKey(input: {
 		input.hostedUrl,
 		...(input.preview ? [input.preview.id, input.preview.artifactDigest] : []),
 		...(input.anonymousPreviewShare ? ['anonymous-preview-share'] : []),
+		...(input.internetVisible ? ['internet-visible'] : []),
 	])
 }
 
@@ -985,7 +988,13 @@ export function prefetchPackageAppBuild(input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId
-	savedPackage: { id: string; kodyId: string; name: string; sourceId: string }
+	savedPackage: {
+		id: string
+		kodyId: string
+		name: string
+		sourceId: string
+		isInternetVisible?: boolean
+	}
 	publishedCommit: string
 	sourceRead?: Promise<EntitySourceRow>
 	manifest: Promise<{ manifest: AuthoredPackageJson; source: EntitySourceRow }>
@@ -1014,6 +1023,7 @@ export function prefetchPackageAppBuild(input: {
 		sourceId: input.savedPackage.sourceId,
 		publishedCommit: input.publishedCommit,
 		baseUrl: input.baseUrl,
+		internetVisible: input.savedPackage.isInternetVisible === true,
 	})
 	if (!cacheKey || packageAppWorkerOptionsCache.get(cacheKey)) return
 	return startPrefetchPackageAppBuild(input, cacheKey)
@@ -1149,6 +1159,8 @@ async function buildPackageAppWorkerOptionsUncached(
 			publishedCommit: string | null
 			manifestPath: string
 			sourceRoot: string
+			/** Public apps answer their own asset reads in process. */
+			isInternetVisible?: boolean
 		}
 		source?: EntitySourceRow
 		manifest?: AuthoredPackageJson
@@ -1493,6 +1505,9 @@ function packageAppSelfAssetsFor(args: {
 	if (
 		input.preview ||
 		input.anonymousPreviewShare ||
+		// Private apps keep their asset reads behind the HTTP access gate:
+		// code imported into the app must not inherit the host's access.
+		input.savedPackage.isInternetVisible !== true ||
 		!publishedCommit ||
 		!input.source ||
 		input.source.published_commit !== publishedCommit
@@ -1747,6 +1762,8 @@ export async function buildPackageAppWorker(input: {
 		publishedCommit: string | null
 		manifestPath: string
 		sourceRoot: string
+		/** Public apps answer their own asset reads in process. */
+		isInternetVisible?: boolean
 	}
 	source?: EntitySourceRow
 	manifest?: AuthoredPackageJson
@@ -1926,6 +1943,7 @@ export async function buildPackageAppWorker(input: {
 			baseUrl: input.baseUrl,
 			preview: input.preview,
 			anonymousPreviewShare: input.anonymousPreviewShare,
+			internetVisible: input.savedPackage.isInternetVisible === true,
 			...publicContext,
 		})
 		const surface = input.surface ?? 'app_fetch'

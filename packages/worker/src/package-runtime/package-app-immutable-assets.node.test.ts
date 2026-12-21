@@ -548,10 +548,7 @@ test('a confirmed public release skips D1 for 15 s and keeps serving while D1 is
 	}
 })
 
-test('a denial learned by one read wins over a pending read that then hits D1 overload', async () => {
-	vi.useFakeTimers({ toFake: ['Date'] })
-	const { consoleWarn } = await import('#worker/test-support/console-spies.ts')
-	consoleWarn.mockImplementation(() => {})
+function audienceFixture(id: string) {
 	const answers: Array<() => Promise<unknown>> = []
 	const first = vi.fn(() => {
 		const next = answers.shift()
@@ -578,13 +575,13 @@ test('a denial learned by one read wins over a pending read that then hits D1 ov
 				APP_DB: { prepare },
 				REPO_SESSION_BLOBS: { get },
 			} as unknown as Env,
-			userId: 'denied-owner',
+			userId: `${id}-owner`,
 			manifest: manifest(),
 			savedPackage: {
-				id: 'denied-app',
-				sourceId: 'denied-src',
-				kodyId: 'denied-app',
-				assetsDigest: 'denied-digest',
+				id: `${id}-app`,
+				sourceId: `${id}-src`,
+				kodyId: `${id}-app`,
+				assetsDigest: `${id}-digest`,
 				publishedCommit: 'head',
 				manifestPath: 'package.json',
 				sourceRoot: '/',
@@ -596,22 +593,42 @@ test('a denial learned by one read wins over a pending read that then hits D1 ov
 			appBasePath: '',
 			hostedUrl: 'https://site.example',
 		})
+	return { answers, first, serve }
+}
+
+test('a burst on a cold isolate shares one audience query and its answer', async () => {
+	const { answers, first, serve } = audienceFixture('burst')
+	let answer!: (row: unknown) => void
+	answers.push(
+		() =>
+			new Promise((resolve) => {
+				answer = resolve
+			}),
+	)
+	const burst = Array.from({ length: 50 }, () => serve())
+	answer(null)
+	const statuses = (await Promise.all(burst)).map((response) => response.status)
+	expect(new Set(statuses)).toEqual(new Set([404]))
+	expect(first).toHaveBeenCalledTimes(1)
+	// A denial is not cached: the next request asks D1 again.
+	answers.push(async () => ({ 1: 1 }))
+	expect((await serve()).status).toBe(200)
+	expect(first).toHaveBeenCalledTimes(2)
+})
+
+test('a denial clears the confirmation that would otherwise serve through D1 overload', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	const { answers, serve } = audienceFixture('denied')
 	try {
 		answers.push(async () => ({ 1: 1 }))
 		expect((await serve()).status).toBe(200)
 		vi.setSystemTime(Date.now() + 60_000)
-		let failPending!: (error: Error) => void
-		answers.push(
-			() =>
-				new Promise((_, reject) => {
-					failPending = reject
-				}),
-		)
 		answers.push(async () => null)
-		const pending = serve()
 		expect((await serve()).status).toBe(404)
-		failPending(new Error('D1_ERROR: D1 DB is overloaded.'))
-		await expect(pending).rejects.toThrow(/overloaded/)
+		answers.push(async () => {
+			throw new Error('D1_ERROR: D1 DB is overloaded.')
+		})
+		await expect(serve()).rejects.toThrow(/overloaded/)
 	} finally {
 		vi.useRealTimers()
 	}

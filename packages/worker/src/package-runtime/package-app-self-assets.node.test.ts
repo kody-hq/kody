@@ -64,7 +64,10 @@ function selfAssets(
 	}
 }
 
-/** R2 with one asset release per digest; D1 that is always overloaded. */
+/**
+ * R2 with one asset release per digest. D1 answers only the cached
+ * public-release check; every other query fails as overloaded.
+ */
 function fixture() {
 	const files: Record<string, Record<string, string>> = {
 		'digest-1': { 'index.html': '<h1>home</h1>', 'images/a.jpg': 'jpeg-1' },
@@ -99,8 +102,9 @@ function fixture() {
 		}
 		return null
 	})
-	const prepare = vi.fn(() => {
-		throw overloaded()
+	const prepare = vi.fn((sql: string) => {
+		if (!sql.includes('s.assets_manifest_digest=?')) throw overloaded()
+		return { bind: () => ({ first: async () => ({ 1: 1 }) }) }
 	})
 	const upstream = vi.fn(async () => new Response('from network'))
 	vi.stubGlobal('fetch', upstream)
@@ -162,7 +166,7 @@ test('matches only GET/HEAD reads of this mount’s own _assets on its own origi
 	).toBeNull()
 })
 
-test('an app reading its own assets never touches D1 or the network, even while D1 is overloaded', async () => {
+test('an app reading its own assets stays off the network and takes one cached release check while D1 is overloaded', async () => {
 	const { env, props, prepare, upstream } = fixture()
 	const fetchAsset = (path: string, init?: RequestInit) =>
 		runKodyGatewayFetch({
@@ -180,11 +184,12 @@ test('an app reading its own assets never touches D1 or the network, even while 
 	// A scanner probe the app turns into a 404 stays in process too.
 	expect((await fetchAsset('.env/index.html')).status).toBe(404)
 	expect((await fetchAsset('wp-login.php')).status).toBe(404)
-	expect(prepare).not.toHaveBeenCalled()
+	// One release check for every read above: it is cached per isolate.
+	expect(prepare).toHaveBeenCalledTimes(1)
 	expect(upstream).not.toHaveBeenCalled()
 })
 
-test('a burst of self-asset reads costs no D1 queries', async () => {
+test('a burst of self-asset reads costs at most one D1 query', async () => {
 	const { env, props, prepare, upstream } = fixture()
 	const paths = ['index.html', 'images/a.jpg', 'missing.html', '@vite/env']
 	const responses = await Promise.all(
@@ -199,7 +204,7 @@ test('a burst of self-asset reads costs no D1 queries', async () => {
 		),
 	)
 	expect(responses.filter((response) => response.status >= 500)).toEqual([])
-	expect(prepare).not.toHaveBeenCalled()
+	expect(prepare.mock.calls.length).toBeLessThanOrEqual(1)
 	expect(upstream).not.toHaveBeenCalled()
 })
 
