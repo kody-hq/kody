@@ -8,7 +8,7 @@ import { heroBaseImage } from '#universal/landing-images.ts'
  * Layered mascot stage from the 2026 landing redesign: Kody stands still
  * holding the lantern while each prop drifts on its own clock, and the whole
  * field responds to the pointer with depth-weighted parallax. Used by the
- * landing hero and the login brand panel. Coordinates come straight from the
+ * login brand panel. Coordinates come straight from the
  * prototype markup (`landing/landing.html` / `landing/login.html`).
  *
  * Motion is enhance-only: prop entrances/drift are gated on `:root.js` and
@@ -162,7 +162,7 @@ const stageProps = [
 
 /** Pointer parallax over the stage. Drift animations own `translate`;
  *  parallax composes through `transform`, so the two never fight. */
-export const stageParallaxRef: RefCallback<HTMLDivElement> = (node) => {
+const stageParallaxRef: RefCallback<HTMLDivElement> = (node) => {
 	if (!node) return
 	const controller = new AbortController()
 	const { signal } = controller

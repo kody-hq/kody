@@ -5,8 +5,7 @@ import {
 
 /**
  * One card per primitive. `/features` shows the full card with its
- * interactive widget; the homepage shows `name` and `title` beside a small,
- * decorative copy of the same widget. Keep the order of `landingPrimitiveIds`.
+ * interactive widget. Keep the order of `landingPrimitiveIds`.
  * Secrets fold into the credentials card (id `integrations`), so they have no
  * card of their own.
  */

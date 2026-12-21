@@ -23,7 +23,9 @@ export function BuildWithAgentButton({
 		<CopyTextButton
 			variant={variant}
 			value={buildWithAgentPrompt({ business, onboardingPage })}
-			ariaLabel={`${label}, copy setup prompt`}
+			ariaLabel={
+				label === 'Copy setup prompt' ? label : `${label}, copy setup prompt`
+			}
 			copiedLabel="Copied! Paste into your agent"
 			idleLabel={
 				icons ? (

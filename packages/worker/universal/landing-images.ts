@@ -1,3 +1,5 @@
+export const hubImage = '/images/hero/kody-hub.webp'
+
 /**
  * Responsive marketing art. Variants live next to the full-size originals
  * under `packages/worker/public/images/`. Intrinsic `width`/`height` stay

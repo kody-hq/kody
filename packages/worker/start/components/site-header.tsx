@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { publicAsset } from '../public-assets.ts'
 import { Button } from './button.tsx'
 import { CommandTrigger } from '../commands/provider.tsx'
 import { DemoIndicator } from './demo-indicator.tsx'
@@ -141,11 +142,14 @@ export function SiteHeader(props: SiteHeaderProps) {
 			<nav aria-label="Main" css={navCss}>
 				<BrandContextMenu>
 					<SiteLink href="/" css={brandCss}>
-						<KodyMark size={34} />
+						<KodyMark
+							size={34}
+							variant={props.currentPathname === '/' ? 'solid' : 'auto'}
+						/>
 						<span>Kody</span>
 					</SiteLink>
 				</BrandContextMenu>
-				<div css={navLinksCss}>
+				<div className="site-links" css={navLinksCss}>
 					<FeaturesMenu currentPathname={props.currentPathname} />
 					{marketingLinks.map((link) => (
 						<SiteLink
@@ -166,6 +170,20 @@ export function SiteHeader(props: SiteHeaderProps) {
 					) : null}
 				</div>
 				<div css={navActionsCss}>
+					{props.currentPathname === '/' && !props.loggedIn ? (
+						<a
+							href="https://github.com/kody-hq/kody"
+							className="landing-github"
+							aria-label="Kody on GitHub"
+						>
+							<img
+								src={publicAsset('/images/icons/github.svg')}
+								width={23}
+								height={23}
+								alt=""
+							/>
+						</a>
+					) : null}
 					{props.loggedIn ? (
 						<>
 							<div
@@ -190,7 +208,11 @@ export function SiteHeader(props: SiteHeaderProps) {
 							{props.showDemoIndicator ? <DemoIndicator /> : null}
 						</>
 					) : (
-						<SiteLink href={props.loginHref} css={navLoginCss}>
+						<SiteLink
+							className="site-login"
+							href={props.loginHref}
+							css={navLoginCss}
+						>
 							Log in
 						</SiteLink>
 					)}

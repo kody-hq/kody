@@ -156,8 +156,8 @@ export const uiVerifyTargets: Array<UiVerifyTarget> = [
 		id: 'home',
 		path: '/',
 		session: 'anonymous',
-		// The loader shuffles the agent marquee and walkthrough hosts per request.
-		visual: { kind: 'page', mask: ['.landing-agents-row', '.landing-proof'] },
+		// The loader shuffles the agent marquee per request. The walkthrough starts collapsed.
+		visual: { kind: 'page', mask: ['.landing-agents-row'] },
 		ready: async (page) => {
 			await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
 		},

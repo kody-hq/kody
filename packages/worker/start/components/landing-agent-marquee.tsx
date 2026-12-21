@@ -28,7 +28,18 @@ export function LandingAgentMarquee({
 }: {
 	order?: ReadonlyArray<string> | null
 }) {
-	const [initialOrder] = useState(() => resolveWithAgentOrder(order))
+	const [initialOrder] = useState(() =>
+		resolveWithAgentOrder([
+			'claude-code',
+			'codex',
+			'cursor',
+			'chatgpt',
+			'gemini',
+			'copilot',
+			'opencode',
+			...(order ?? []),
+		]),
+	)
 	return (
 		<nav
 			ref={attachMarqueeMotion}
@@ -82,8 +93,6 @@ function renderAgent(agent: WithAgent, loopCopy: 'before' | 'after' | null) {
 const idleAfterUseMs = 2500
 /** Pointer travel before a press on a mark becomes a drag instead of a click. */
 const dragThreshold = 6
-/** How many marks away from the pointer the magnification reaches. */
-const magnifyReach = 2.5
 
 function attachAgentMarqueeMotion(node: HTMLElement, signal: AbortSignal) {
 	const list = node.querySelector<HTMLElement>('.landing-agents-track')
@@ -191,92 +200,10 @@ function attachAgentMarqueeMotion(node: HTMLElement, signal: AbortSignal) {
 		scheduleResume()
 	}
 
-	// Dock-style magnification: every mark scales by its distance to the
-	// mouse, not by whether the mouse is over it, and the marks around
-	// the pointer make room. Centers come from layout (offsetLeft plus the
-	// track's drawn position), so the per-mark transforms written here
-	// never feed back into the measurement.
-	const style = getComputedStyle(node)
-	const iconSize = parseFloat(style.getPropertyValue('--agent-size')) || 64
-	const maxZoom = parseFloat(style.getPropertyValue('--agent-zoom')) || 1.25
-	let pointerX: number | null = null
-	let magnifyRaf: number | null = null
-	const magnify = () => {
-		magnifyRaf = null
-		const px = pointerX
-		if (px == null) {
-			for (const item of items) {
-				item.style.removeProperty('--agent-scale')
-				item.style.removeProperty('--agent-x')
-				item.classList.remove('is-nearest')
-			}
-			return
-		}
-		const start = trackStart()
-		const trackLeft =
-			list.getBoundingClientRect().left - node.getBoundingClientRect().left
-		const pitch =
-			(items[1]?.offsetLeft ?? 0) - (items[0]?.offsetLeft ?? 0) || 90
-		const radius = pitch * magnifyReach
-		let nearest = -1
-		let nearestDistance = Infinity
-		const extras = items.map((item, index) => {
-			const center = trackLeft + item.offsetLeft - start + item.offsetWidth / 2
-			const distance = Math.abs(center - px)
-			if (distance < nearestDistance) {
-				nearestDistance = distance
-				nearest = index
-			}
-			const t =
-				distance < radius
-					? (1 + Math.cos((Math.PI * distance) / radius)) / 2
-					: 0
-			const scale = 1 + (maxZoom - 1) * t
-			item.style.setProperty('--agent-scale', scale.toFixed(4))
-			return iconSize * (scale - 1)
-		})
-		const total = extras.reduce((sum, extra) => sum + extra, 0)
-		let before = 0
-		extras.forEach((extra, index) => {
-			const item = items[index]
-			if (!item) return
-			item.style.setProperty(
-				'--agent-x',
-				`${(before + extra / 2 - total / 2).toFixed(2)}px`,
-			)
-			before += extra
-			item.classList.toggle(
-				'is-nearest',
-				index === nearest && nearestDistance < pitch / 2,
-			)
-		})
-	}
-	const scheduleMagnify = () => {
-		if (magnifyRaf == null) magnifyRaf = requestAnimationFrame(magnify)
-	}
-	node.addEventListener(
-		'pointermove',
-		(event) => {
-			if (!(event instanceof PointerEvent) || event.pointerType !== 'mouse')
-				return
-			if (!motionOk.matches) return
-			pointerX = event.clientX - node.getBoundingClientRect().left
-			node.classList.add('is-magnifying')
-			scheduleMagnify()
-		},
-		{ signal, passive: true },
-	)
-	const stopMagnifying = () => {
-		pointerX = null
-		node.classList.remove('is-magnifying')
-		scheduleMagnify()
-	}
-	node.addEventListener('pointerleave', stopMagnifying, { signal })
 	motionOk.addEventListener(
 		'change',
 		() => {
 			if (motionOk.matches) scheduleResume()
-			else stopMagnifying()
 		},
 		{ signal },
 	)
@@ -284,7 +211,6 @@ function attachAgentMarqueeMotion(node: HTMLElement, signal: AbortSignal) {
 	node.addEventListener(
 		'scroll',
 		() => {
-			if (pointerX != null) scheduleMagnify()
 			if (Math.abs(node.scrollLeft - pos) < 1) return
 			if (!manual) {
 				markUsed()
@@ -490,22 +416,11 @@ function attachAgentMarqueeMotion(node: HTMLElement, signal: AbortSignal) {
 		if (drag && node.hasPointerCapture(drag.id))
 			node.releasePointerCapture(drag.id)
 		resize.disconnect()
-		if (magnifyRaf != null) cancelAnimationFrame(magnifyRaf)
-		node.classList.remove(
-			'is-looping',
-			'is-manual',
-			'is-dragging',
-			'is-magnifying',
-		)
+		node.classList.remove('is-looping', 'is-manual', 'is-dragging')
 		list.style.removeProperty('--agent-drift-from')
 		for (const link of links) {
 			link.removeAttribute('aria-describedby')
 			link.removeAttribute('tabindex')
-		}
-		for (const item of items) {
-			item.style.removeProperty('--agent-scale')
-			item.style.removeProperty('--agent-x')
-			item.classList.remove('is-nearest')
 		}
 	})
 }

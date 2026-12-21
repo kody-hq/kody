@@ -1,8 +1,8 @@
 /** @jsxImportSource @emotion/react */
-import { publicAsset, publicAssetSrcSet } from '../public-assets.ts'
+import { publicAsset } from '../public-assets.ts'
 import { homeMarkdown } from '#start/server/markdown'
 import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
-import { heroBaseImage } from '#universal/landing-images.ts'
+import { hubImage } from '#universal/landing-images.ts'
 import { negotiatedDocument } from '../document-negotiation.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { loadHome } from '#start/server/home'
@@ -42,10 +42,8 @@ export const Route = createFileRoute('/')({
 					rel: 'preload',
 					as: 'image',
 					type: 'image/webp',
-					href: publicAsset(heroBaseImage.src),
+					href: publicAsset(hubImage),
 					fetchPriority: 'high',
-					imageSrcSet: publicAssetSrcSet(heroBaseImage.srcSet),
-					imageSizes: heroBaseImage.sizes,
 				},
 			],
 		}

@@ -143,12 +143,6 @@ export function landingPrimitiveColorVar(id: LandingPrimitiveId) {
 	return `var(--primitive-${id})`
 }
 
-/** Palette tone for the nth orbit light; cycles through the five colors. */
-export function landingOrbitLightTone(index: number): LandingPrimitiveId {
-	const count = landingPrimitiveIds.length
-	return landingPrimitiveIds[((index % count) + count) % count]!
-}
-
 export type LandingLeaderPoint = { x: number; y: number }
 
 /**

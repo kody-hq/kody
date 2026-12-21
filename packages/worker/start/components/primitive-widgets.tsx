@@ -1,6 +1,5 @@
 /** @jsxImportSource @emotion/react */
 import type { ReactNode, CSSProperties } from 'react'
-import type { LandingPrimitiveId } from '#universal/landing-lantern.ts'
 import { at, icon, wires, wire, choice } from './primitive-widget-parts.tsx'
 // Memory: one saved preference, recalled by whichever agent asks.
 
@@ -601,24 +600,4 @@ export function appsScene(state: { prompt: AppPromptId; shot?: number }) {
 			</div>
 		</div>
 	)
-}
-
-/** Each scene at rest, for the homepage cards. */
-export function primitiveRestScene(id: LandingPrimitiveId): ReactNode {
-	switch (id) {
-		case 'memory':
-			return memoryScene({ agent: 'cursor' })
-		case 'packages':
-			return packagesScene({ version: 0 })
-		case 'triggers':
-			return triggersScene({ runs: 12 })
-		case 'integrations':
-			return integrationsScene({})
-		case 'apps':
-			return appsScene({ prompt: 'intake' })
-		default: {
-			const unknown: never = id
-			throw new Error(`Unknown primitive: ${String(unknown)}`)
-		}
-	}
 }

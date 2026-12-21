@@ -38,14 +38,19 @@ export function WalkthroughHostIntro(props: {
 	const hosts = props.hosts
 	if (props.variant === 'picker') {
 		return (
-			<div translate="no" className="notranslate" css={pickerCss}>
-				<p css={pickerLeadCss}>Choose three agents you use:</p>
-				<p css={pickerSentenceCss}>
-					I use {renderHostSelect(hosts, 'coding', changeSlot)} for daily
-					coding, {renderHostSelect(hosts, 'invoke', changeSlot)} for phone
-					chat, and sometimes {renderHostSelect(hosts, 'notify', changeSlot)}{' '}
-					for coding too.
-				</p>
+			<div translate="no" className="notranslate landing-host-picker">
+				{(
+					[
+						['coding', 'Build with'],
+						['invoke', 'Check with'],
+						['notify', 'Schedule with'],
+					] as const
+				).map(([slot, label]) => (
+					<label key={slot}>
+						{label}
+						{renderHostSelect(hosts, slot, changeSlot, label)}
+					</label>
+				))}
 			</div>
 		)
 	}
@@ -113,22 +118,6 @@ function renderHostSelect(
 		</span>
 	)
 }
-
-const pickerCss = {
-	display: 'grid',
-	gap: spacing.sm,
-} satisfies CSSObject
-
-const pickerLeadCss = {
-	margin: 0,
-	color: colors.text,
-	fontWeight: 650,
-} satisfies CSSObject
-
-const pickerSentenceCss = {
-	margin: 0,
-	lineHeight: 1.7,
-} satisfies CSSObject
 
 const nativeSelectCss = {
 	appearance: 'none' as const,

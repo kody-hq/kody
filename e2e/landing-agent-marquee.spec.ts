@@ -12,6 +12,7 @@ test('clicking a drifting agent mark navigates to its page', async ({
 		name: 'Agents that work with Kody',
 	})
 	await expect(marquee).toHaveClass(/is-looping/)
+	await marquee.scrollIntoViewIfNeeded()
 	const box = await marquee.boundingBox()
 	if (!box) throw new Error('marquee has no box')
 	const x = box.x + box.width / 2
@@ -53,6 +54,7 @@ test('dragging the agent marks scrolls the row without navigating', async ({
 		name: 'Agents that work with Kody',
 	})
 	await expect(marquee).toHaveClass(/is-looping/)
+	await marquee.scrollIntoViewIfNeeded()
 	const box = await marquee.boundingBox()
 	if (!box) throw new Error('marquee has no box')
 	const y = box.y + box.height / 2

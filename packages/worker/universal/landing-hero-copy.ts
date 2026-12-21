@@ -39,8 +39,8 @@ export function presentLandingHeroVideos(
  */
 export const landingHeroSourcePlaylistId = 'PLBPBUA8boGLA'
 
-export const landingHeroChooserLabelLead = 'Watch Some '
-export const landingHeroChooserLabelEmphasis = 'Demos'
+export const landingHeroChooserLabelLead = 'See Kody '
+export const landingHeroChooserLabelEmphasis = 'in action.'
 export const landingHeroChooserLabel = `${landingHeroChooserLabelLead}${landingHeroChooserLabelEmphasis}`
 
 export function isLandingHeroVideo(value: unknown): value is LandingHeroVideo {
