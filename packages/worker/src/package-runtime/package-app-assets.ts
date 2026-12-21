@@ -229,6 +229,12 @@ async function resolvePackageAppClientArtifactUncached(input: {
 			userId: input.userId,
 			sourceId: input.savedPackage.sourceId,
 		})
+		// A warm app pinned to an older commit can rebuild that commit's
+		// client; it must not be stored as the newer release's artifact.
+		if (
+			persistableSource.published_commit !== input.savedPackage.publishedCommit
+		)
+			return { mainModule: compiled.mainModule, modules: compiled.modules }
 		await persistPublishedBundleArtifact({
 			env: input.env,
 			userId: input.userId,
@@ -464,9 +470,12 @@ async function isCurrentPublicAssetRelease(input: {
 			)
 			.first()
 	} catch (error) {
+		// Re-read: a denial learned by a concurrent read deletes the entry
+		// and must win over this read's earlier confirmation.
+		const stillConfirmedAt = assetAudienceConfirmedAt.get(key)
 		if (
-			confirmedAt !== undefined &&
-			now - confirmedAt < assetAudienceStaleIfErrorMs
+			stillConfirmedAt !== undefined &&
+			Date.now() - stillConfirmedAt < assetAudienceStaleIfErrorMs
 		) {
 			console.warn('package-app-asset-audience-stale', {
 				packageId: input.packageId,
@@ -501,6 +510,12 @@ export async function servePackageAppAssetRequest(input: {
 	loadSourceFiles: () => Promise<Record<string, string>>
 	publicHistoryOnly: boolean
 	publicImmutableAssets: boolean
+	/**
+	 * The caller already holds the live release (an app reading its own
+	 * assets at the commit it runs), so the D1 audience check is skipped.
+	 * History lookups keep `publicHistoryOnly`.
+	 */
+	audienceConfirmed?: boolean
 	sealedClient?: { artifact: PackageAppClientArtifact | null }
 	relativePath: string
 	/**
@@ -603,7 +618,11 @@ export async function servePackageAppAssetRequest(input: {
 	const digest = input.savedPackage.assetsDigest
 	// Check the live audience before even looking in the shared cache. An
 	// earlier approval or another asset release can refer to the same commit.
-	if (digest && (input.publicHistoryOnly || input.publicImmutableAssets)) {
+	if (
+		digest &&
+		!input.audienceConfirmed &&
+		(input.publicHistoryOnly || input.publicImmutableAssets)
+	) {
 		const current = await isCurrentPublicAssetRelease({
 			db: input.env.APP_DB,
 			packageId: input.savedPackage.id,

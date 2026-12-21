@@ -50,6 +50,21 @@ const bursts = Number(values.bursts)
 const gapMs = Number(values['gap-ms'])
 const scannerShare = Number(values['scanner-share'])
 const pagePaths = values.path?.length ? values.path : defaultPagePaths
+for (const [name, value, min] of [
+	['requests', requests, 1],
+	['concurrency', concurrency, 1],
+	['bursts', bursts, 1],
+	['gap-ms', gapMs, 0],
+] as const) {
+	if (!Number.isInteger(value) || value < min) {
+		console.error(`--${name} must be an integer >= ${min}, got ${value}`)
+		process.exit(2)
+	}
+}
+if (!(scannerShare >= 0 && scannerShare <= 1)) {
+	console.error(`--scanner-share must be between 0 and 1, got ${scannerShare}`)
+	process.exit(2)
+}
 
 type Result = { path: string; status: number; ms: number; ray: string | null }
 

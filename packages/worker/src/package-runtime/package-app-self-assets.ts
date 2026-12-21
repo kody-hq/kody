@@ -116,8 +116,12 @@ export async function servePackageAppSelfAssetRequest(input: {
 					commit: savedPackage.publishedCommit,
 				})
 			).files,
-		publicHistoryOnly: false,
+		// The self-fetch this replaces was an anonymous public request, so
+		// history stays limited to public releases. The audience check is not
+		// needed: the app runs the release whose assets it reads.
+		publicHistoryOnly: true,
 		publicImmutableAssets: false,
+		audienceConfirmed: true,
 		relativePath: input.relativePath,
 		appBasePath: base,
 		hostedUrl: `${selfAssets.origin}${base}`,

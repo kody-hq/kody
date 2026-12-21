@@ -547,3 +547,72 @@ test('a confirmed public release skips D1 for 15 s and keeps serving while D1 is
 		vi.useRealTimers()
 	}
 })
+
+test('a denial learned by one read wins over a pending read that then hits D1 overload', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	const { consoleWarn } = await import('#worker/test-support/console-spies.ts')
+	consoleWarn.mockImplementation(() => {})
+	const answers: Array<() => Promise<unknown>> = []
+	const first = vi.fn(() => {
+		const next = answers.shift()
+		if (!next) throw new Error('unexpected D1 read')
+		return next()
+	})
+	const prepare = vi.fn(() => ({ bind: () => ({ first }) }))
+	const get = vi.fn(async (key: string) =>
+		key.includes('/manifests/')
+			? {
+					json: async () => ({
+						immutable: [],
+						files: [
+							{ path: 'page.html', sha256: 'sha', bytes: 4, type: 'text/html' },
+						],
+					}),
+				}
+			: { body: new Response('page').body },
+	)
+	const serve = () =>
+		servePackageAppAssetRequest({
+			request: new Request('https://site.example/_assets/page.html'),
+			env: {
+				APP_DB: { prepare },
+				REPO_SESSION_BLOBS: { get },
+			} as unknown as Env,
+			userId: 'denied-owner',
+			manifest: manifest(),
+			savedPackage: {
+				id: 'denied-app',
+				sourceId: 'denied-src',
+				kodyId: 'denied-app',
+				assetsDigest: 'denied-digest',
+				publishedCommit: 'head',
+				manifestPath: 'package.json',
+				sourceRoot: '/',
+			},
+			loadSourceFiles: async () => ({}),
+			publicHistoryOnly: true,
+			publicImmutableAssets: false,
+			relativePath: 'page.html',
+			appBasePath: '',
+			hostedUrl: 'https://site.example',
+		})
+	try {
+		answers.push(async () => ({ 1: 1 }))
+		expect((await serve()).status).toBe(200)
+		vi.setSystemTime(Date.now() + 60_000)
+		let failPending!: (error: Error) => void
+		answers.push(
+			() =>
+				new Promise((_, reject) => {
+					failPending = reject
+				}),
+		)
+		answers.push(async () => null)
+		const pending = serve()
+		expect((await serve()).status).toBe(404)
+		failPending(new Error('D1_ERROR: D1 DB is overloaded.'))
+		await expect(pending).rejects.toThrow(/overloaded/)
+	} finally {
+		vi.useRealTimers()
+	}
+})
