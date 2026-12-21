@@ -69,7 +69,51 @@ test('command menu supports keyboard navigation, favorites, confirmation, and fo
 	await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
 	await expect(search).toBeFocused()
 	await expect(dialog.getByRole('heading')).toHaveCount(0)
+	const open = dialog.getByRole('button', { name: /^Open\b/ })
+	await open.evaluate((button) => {
+		button.addEventListener('click', (event) => event.preventDefault(), {
+			once: true,
+		})
+	})
+	await open.click()
+	await expect(search).toBeVisible()
+	await open.click()
+	await expect(
+		dialog.getByRole('heading', {
+			name: 'Clear command history and favorites',
+		}),
+	).toBeVisible()
+	await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
 	await page.keyboard.press('Escape')
+	await expect(dialog).not.toBeVisible()
+})
+
+test('Enter opens the selected command after the command menu reflows on mobile', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(90_000)
+	const user = await seedE2eUser({
+		email: `commands-mobile-${Date.now()}@example.com`,
+	})
+	await login({ ...user, mode: 'login' })
+	await page.goto('/account')
+	await waitForClientHydration(page)
+	await page.getByRole('button', { name: 'Search and commands' }).click()
+	const dialog = page.getByRole('dialog', { name: 'Search and commands' })
+	const search = dialog.getByRole('combobox', { name: 'Search Kody' })
+	await search.fill('page: security')
+	const result = dialog.getByRole('option', { name: /Security/ })
+	await expect(result).toBeVisible()
+	await page.setViewportSize({ width: 390, height: 844 })
+	await expect(result).toBeVisible()
+	await search.focus()
+	await search.press(`${mod}+p`)
+	await expect(dialog.getByLabel('Favorite', { exact: true })).toBeVisible()
+	await expect(result).toHaveAttribute('aria-selected', 'true')
+	await search.press('Enter')
+	await expect(page).toHaveURL(/\/account\/security$/)
 	await expect(dialog).not.toBeVisible()
 })
 

@@ -754,26 +754,25 @@ export async function readPublishedCredentialNeeds(input: {
 }): Promise<unknown> {
 	const kv = getBundleArtifactsKv(input.env)
 	const key = buildPublishedCredentialNeedsKvKey(input)
-	const read = async () => {
-		const fromKv = await readPublishedPayloadJson(
+	const readKv = () =>
+		readPublishedPayloadJson(
 			kv,
 			key,
 			input.packageAppCache
 				? { cacheTtl: publishedCommitCacheTtlSeconds }
 				: undefined,
 		)
-		if (fromKv !== null || !input.fallbackToD1) return fromKv
-		if ((await kv.get(key, 'text'))?.trim() === 'null') return null
-		return await readCompletePublishedCredentialNeedsFromD1(input)
+	let fromKv: unknown
+	if (input.packageAppCache) {
+		const cache = packageAppCredentialNeedsCache.for(kv)
+		fromKv = await cache.getOrCreate({ cacheKey: key, create: readKv })
+		if (fromKv === null) cache.delete(key)
+	} else {
+		fromKv = await readKv()
 	}
-	if (!input.packageAppCache) return await read()
-	const cache = packageAppCredentialNeedsCache.for(kv)
-	const needs = await cache.getOrCreate({
-		cacheKey: key,
-		create: read,
-	})
-	if (needs === null) cache.delete(key)
-	return needs
+	if (fromKv !== null || !input.fallbackToD1) return fromKv
+	if ((await kv.get(key, 'text'))?.trim() === 'null') return null
+	return await readCompletePublishedCredentialNeedsFromD1(input)
 }
 
 /** A package's sealed credential stamp at one publish (issue #3836). */

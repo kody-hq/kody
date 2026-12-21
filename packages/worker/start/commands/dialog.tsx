@@ -850,7 +850,6 @@ export function CommandDialog({
 								variant="secondary"
 								size="xs"
 								disabled={!active || busy}
-								onClick={() => void submitPending(false)}
 							>
 								{busy ? 'Working…' : 'Open'} {shortcutLabel('menu.open')}
 							</Button>
