@@ -272,3 +272,68 @@ test.each([
 		expect((await codemod.transform(result.files, context)).changed).toBe(false)
 	},
 )
+
+test('leaves custom JSON serialization unchanged', async () => {
+	const files = {
+		'package.json': JSON.stringify(packageManifest),
+		'index.ts': [
+			'export async function run() {',
+			'  return fetch("https://api.test/token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ toJSON: function () { return this.key }, key: "{{secret:KEY}}" }) })',
+			'}',
+		].join('\n'),
+	}
+	const result = await codemod.transform(files, context)
+	expect(result.files).toEqual(files)
+	expect(result.needsManual).toContainEqual({
+		path: 'index.ts',
+		message: expect.stringContaining('Line 2:'),
+	})
+})
+
+test('reports an opaque URL when its destination cannot be verified', async () => {
+	const files = {
+		'package.json': JSON.stringify(packageManifest),
+		'index.ts':
+			'export async function run() { return fetch("{{secret:WEBHOOK}}", { method: "POST" }) }',
+	}
+	const result = await codemod.transform(files, {
+		...context,
+		checkLegacyCredentialPlacement: async () => 'unverifiable',
+	})
+	expect(result.files).toEqual(files)
+	expect(result.needsManual).toContainEqual({
+		path: 'index.ts',
+		message: expect.stringContaining('unverifiable'),
+	})
+})
+
+test('defers an outer replacement that overlaps a bearer handle rewrite', async () => {
+	const files = {
+		'package.json': JSON.stringify({
+			...packageManifest,
+			kody: {
+				...packageManifest.kody,
+				credentials: { KEY: { kind: 'secret', description: 'Key' } },
+			},
+		}),
+		'index.ts': [
+			"import { oauthClientCredentials } from 'kody:runtime'",
+			'export async function run() {',
+			'  const { access_token: token } = await oauthClientCredentials({ tokenUrl: "https://api.test/token", clientIdSecret: "CLIENT", clientSecretSecret: "SECRET" })',
+			'  return fetch("https://api.test/outer", { method: "POST", headers: { "X-Key": "{{secret:KEY}}" },',
+			'    body: await (await fetch("https://api.test/inner", { headers: { Authorization: `Bearer ${token}` } })).text() })',
+			'}',
+		].join('\n'),
+	}
+	const result = await codemod.transform(files, context)
+	expect(result.files['index.ts']).toContain(
+		'return fetch("https://api.test/outer", { method: "POST", headers: { "X-Key": "{{secret:KEY}}" },',
+	)
+	expect(result.files['index.ts']).toContain(
+		"'x-kody-credential-client': JSON.stringify({ handle: token, placement: { kind: 'bearer' } })",
+	)
+	expect(result.needsManual).toContainEqual({
+		path: 'index.ts',
+		message: expect.stringContaining('Line 4:'),
+	})
+})

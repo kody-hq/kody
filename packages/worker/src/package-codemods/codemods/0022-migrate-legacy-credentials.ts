@@ -355,6 +355,11 @@ function literalRequest(
 			bodyCall && bodyNode.arguments?.length === 1
 				? properties(bodyNode.arguments[0])
 				: null
+		if (
+			bodyCall === 'json' &&
+			fields?.some((field) => property(field) === 'toJSON')
+		)
+			return null
 		for (const field of fields ?? []) {
 			const key = wholeKey(literal(field.value as AstNode))
 			if (!key) continue
@@ -754,6 +759,10 @@ async function transform(
 				)
 			}
 			if (!request) continue
+			if (edits.some((edit) => edit.start < end && start < edit.end)) {
+				unresolved(path, start)
+				continue
+			}
 			if (!permitAwait || manifest.kody.app) {
 				unresolved(path, start)
 				continue
