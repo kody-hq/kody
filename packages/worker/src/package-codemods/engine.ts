@@ -123,6 +123,9 @@ type PackageCodemodRunItemResult = {
 	proposedCommit?: string | null
 	checkSummary: { ok: boolean; newFailures: Array<string> } | null
 	error: string | null
+}
+
+type OperatorPackageCodemodRunItemResult = PackageCodemodRunItemResult & {
 	ownerDetail?: Record<string, unknown>
 }
 
@@ -139,9 +142,17 @@ export type PackageCodemodRunStepResult = {
 	runSummary: Partial<Record<PackageCodemodItemStatus, number>>
 }
 
-type PackageCodemodPageResult = Omit<PackageCodemodRunStepResult, 'runSummary'>
+type OperatorPackageCodemodRunStepResult = Omit<
+	PackageCodemodRunStepResult,
+	'items'
+> & { items: Array<OperatorPackageCodemodRunItemResult> }
 
-type PersistedItemResult = Omit<PackageCodemodRunItemResult, 'ownerDetail'> & {
+type PackageCodemodPageResult = Omit<
+	OperatorPackageCodemodRunStepResult,
+	'runSummary'
+>
+
+type PersistedItemResult = PackageCodemodRunItemResult & {
 	revertSnapshotKey?: string | null
 	/** Owner-private detail, exposed only in operator dry runs. */
 	ownerDetail?: Record<string, unknown> | null
@@ -328,7 +339,7 @@ function sourceByteLength(files: Record<string, string>) {
 function recordedItemToPublicItem(
 	record: PackageCodemodRunItemRecord,
 	includeOwnerDetail = false,
-): PackageCodemodRunItemResult {
+): OperatorPackageCodemodRunItemResult {
 	const detail =
 		includeOwnerDetail && record.ownerDetailJson != null
 			? parseJsonText(record.ownerDetailJson)
@@ -373,7 +384,7 @@ function parseRecordedCheckSummary(
 function toPublicItem(
 	item: PersistedItemResult,
 	includeOwnerDetail = false,
-): PackageCodemodRunItemResult {
+): OperatorPackageCodemodRunItemResult {
 	return {
 		itemId: item.itemId,
 		userId: item.userId,
@@ -2205,9 +2216,15 @@ type PackageCodemodStepInput = {
 	waitUntil?: (promise: Promise<unknown>) => void
 }
 
+export function runPackageCodemodStep(
+	input: PackageCodemodStepInput & { includeOperatorOwnerDetail?: false },
+): Promise<PackageCodemodRunStepResult>
+export function runPackageCodemodStep(
+	input: PackageCodemodStepInput,
+): Promise<OperatorPackageCodemodRunStepResult>
 export async function runPackageCodemodStep(
 	input: PackageCodemodStepInput,
-): Promise<PackageCodemodRunStepResult> {
+): Promise<OperatorPackageCodemodRunStepResult> {
 	const page = await runPackageCodemodPage(input)
 	const runSummary = (await countPackageCodemodRunItemsByStatus(
 		input.env.APP_DB,
@@ -2301,7 +2318,7 @@ async function runPackageCodemodPage(
 				cursor: input.cursor ?? null,
 				limit: stepLimit,
 			})
-		const items: Array<PackageCodemodRunItemResult> = []
+		const items: Array<OperatorPackageCodemodRunItemResult> = []
 		const summary: Partial<Record<PackageCodemodItemStatus, number>> = {}
 		const startedAt = Date.now()
 		let sourceBytes = 0
