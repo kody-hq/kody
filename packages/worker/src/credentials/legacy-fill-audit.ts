@@ -5,6 +5,7 @@ import {
 	logOrgAuditEvent,
 	orgAuditEventResults,
 } from '#worker/orgs/org-audit.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
 import type { CredentialFillSite } from './fill-placement.ts'
 import type { PackageStamp } from './package-stamp.ts'
 import { reportOrgAuditWriteFailure } from './report-org-audit-write-failure.ts'
@@ -72,6 +73,7 @@ export function recordLegacyFill(input: {
 		Pick<CredentialFillSite, 'part'> | { part: 'url-authority' }
 	>
 	mode: LegacyFillMode
+	scope?: SecretScope | 'none'
 	surface?: (typeof legacyFillSurfaces)[number]
 	commitSha?: string | null
 	workflowStep?: boolean
@@ -109,6 +111,7 @@ export function recordLegacyFill(input: {
 		details: {
 			surface,
 			mode: input.mode,
+			...(input.scope !== undefined && { scope: input.scope }),
 			counts,
 			commitSha: input.commitSha ?? null,
 			runKind: input.workflowStep

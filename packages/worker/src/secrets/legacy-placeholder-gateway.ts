@@ -271,6 +271,7 @@ export async function expandSecretPlaceholders(input: {
 		sites: Parameters<typeof recordLegacyFill>[0]['sites'],
 		mode: LegacyFillMode,
 		result: Parameters<typeof recordLegacyFill>[0]['result'],
+		scope?: Parameters<typeof recordLegacyFill>[0]['scope'],
 	) =>
 		recordLegacyFill({
 			env: input.env as Env,
@@ -283,6 +284,7 @@ export async function expandSecretPlaceholders(input: {
 			sites,
 			mode,
 			result,
+			scope,
 			waitUntil: input.waitUntil,
 		})
 	const checkPlacement = (
@@ -413,10 +415,11 @@ export async function expandSecretPlaceholders(input: {
 			placeholder: string,
 			sites: ReadonlyArray<CredentialFillSite>,
 			mode: LegacyFillMode,
+			scope?: Parameters<typeof recordLegacyFill>[0]['scope'],
 		) => {
 			if (!bodyOnly) return false
 			skippedLegacyBodyCredential = true
-			metric(batchProps, sites, mode, 'skipped')
+			metric(batchProps, sites, mode, 'skipped', scope)
 			replacements.delete(placeholder)
 			resolvedValues.delete(placeholder)
 			return true
@@ -728,7 +731,12 @@ export async function expandSecretPlaceholders(input: {
 			reference: CredentialNeedReference,
 		) =>
 			!undeclared.has(declarationKey(reference)) ||
-			!skipMissing(entry.placeholder, entry.credential.fillSites, 'unknown')
+			!skipMissing(
+				entry.placeholder,
+				entry.credential.fillSites,
+				'unknown',
+				reference.use === 'secret' ? (reference.scope ?? 'none') : undefined,
+			)
 		const secretsToResolve = entriesToResolve(
 			referencedSecrets.filter((entry) =>
 				declared(entry, secretReference(entry)),
@@ -796,7 +804,12 @@ export async function expandSecretPlaceholders(input: {
 							}).catch((error: unknown): typeof unavailable => {
 								if (
 									isUnavailableCredential(error) &&
-									skipMissing(placeholder, credential.fillSites, 'need')
+									skipMissing(
+										placeholder,
+										credential.fillSites,
+										'need',
+										referenced.scope ?? 'none',
+									)
 								)
 									return unavailable
 								metric(
@@ -804,6 +817,7 @@ export async function expandSecretPlaceholders(input: {
 									credential.fillSites,
 									'need',
 									credentialResolutionOutcomeForError(error).result,
+									referenced.scope ?? 'none',
 								)
 								throw error
 							})
@@ -823,12 +837,27 @@ export async function expandSecretPlaceholders(input: {
 						credential.fillSites,
 						mode,
 						credentialResolutionOutcomeForError(error).result,
+						referenced.scope ?? 'none',
 					)
 					throw error
 				})
 				if (!resolved.found || typeof resolved.value !== 'string') {
-					if (skipMissing(placeholder, credential.fillSites, mode)) return null
-					metric(batchProps, credential.fillSites, mode, 'failure')
+					if (
+						skipMissing(
+							placeholder,
+							credential.fillSites,
+							mode,
+							referenced.scope ?? 'none',
+						)
+					)
+						return null
+					metric(
+						batchProps,
+						credential.fillSites,
+						mode,
+						'failure',
+						referenced.scope ?? 'none',
+					)
 					throw new McpCallerError(
 						await createUnresolvedSecretMessage({
 							env: input.env,
@@ -840,7 +869,13 @@ export async function expandSecretPlaceholders(input: {
 						}),
 					)
 				}
-				metric(batchProps, credential.fillSites, mode, 'success')
+				metric(
+					batchProps,
+					credential.fillSites,
+					mode,
+					'success',
+					referenced.scope ?? 'none',
+				)
 				return { referenced, resolved, value: resolved.value }
 			}),
 		)

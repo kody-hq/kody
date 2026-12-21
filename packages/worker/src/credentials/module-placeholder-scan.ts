@@ -5,6 +5,7 @@
  */
 import { readPackageAppAssetsDirectoryValue } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import { isInertExamplePlaceholder } from '#worker/secrets/placeholders.ts'
+import { secretScopeValues } from '#worker/secrets/types.ts'
 import {
 	isPlainJavaScriptModule,
 	parseModuleSourceAllowingTypeAssertions,
@@ -29,12 +30,13 @@ const completePlaceholderPatterns: Record<
 	{ pattern: RegExp; kind: NameKind | null }
 > = {
 	'secret:': {
-		pattern: /\{\{secret:([a-zA-Z0-9._-]+)(?:\|scope=[a-z]+)?\}\}/y,
+		pattern:
+			/\{\{secret:([a-zA-Z0-9._-]+)(?:\|scope=(?:session|package|user))?(?:\|ref=[A-Za-z0-9_-]+)?\}\}/y,
 		kind: 'secret',
 	},
 	'secret-basic:': {
 		pattern:
-			/\{\{secret-basic:username=([a-zA-Z0-9._-]+),password=([a-zA-Z0-9._-]+)(?:\|scope=[a-z]+)?\}\}/y,
+			/\{\{secret-basic:username=([a-zA-Z0-9._-]+),password=([a-zA-Z0-9._-]+)(?:\|scope=(?:session|package|user))?\}\}/y,
 		kind: 'secret',
 	},
 	'secret/': { pattern: /\{\{secret\/[a-zA-Z0-9._-]+:[^}]+\}\}/y, kind: null },
@@ -173,7 +175,10 @@ function findLiteralPlaceholderMatches(text: string, includeExamples: boolean) {
 			matches.push({
 				kind: placeholderMatchKindByOpener[opener]!,
 				names: complete.kind ? found.slice(1) : [],
-				scope: /\|scope=([a-z]+)\}\}$/.exec(found[0])?.[1] ?? null,
+				scope:
+					/\|scope=([a-z]+)(?:\|ref=[A-Za-z0-9_-]+)?\}\}$/.exec(
+						found[0],
+					)?.[1] ?? null,
 				provider:
 					opener === 'secret/'
 						? (vaultProviderPattern.exec(found[0])?.[1] ?? null)
@@ -207,6 +212,15 @@ function findLiteralPlaceholderMatches(text: string, includeExamples: boolean) {
 		})
 	}
 	return matches
+}
+
+export const legacyKeyScopes = [...secretScopeValues, 'none'] as const
+
+export function legacyKeyScope(match: PlaceholderMatch) {
+	if (match.kind !== 'secret' && match.kind !== 'secret-basic') return null
+	const { scope } = match
+	if (scope === null) return 'none'
+	return secretScopeValues.find((keyScope) => keyScope === scope) ?? null
 }
 
 export type AstNode = ModuleAstNode & {

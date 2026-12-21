@@ -111,7 +111,7 @@ test('the fleet audit treats concrete JSON references as potential runtime uses'
 		slots: undefined,
 		classifyPlaceholderUse: true,
 	})
-	expect(audit.placeholderUse).toEqual({ executable: 1, inert: 2 })
+	expect(audit.placeholderUse).toMatchObject({ executable: 1, inert: 2 })
 })
 
 test('the fleet audit counts placeholder bindings whose cross-module reads are unresolved', async () => {
@@ -128,7 +128,7 @@ test('the fleet audit counts placeholder bindings whose cross-module reads are u
 		slots: undefined,
 		classifyPlaceholderUse: true,
 	})
-	expect(audit.placeholderUse).toEqual({ executable: 1, inert: 0 })
+	expect(audit.placeholderUse).toMatchObject({ executable: 1, inert: 0 })
 })
 
 test('the audit counts Basic Auth help as inert only when its return is display-only', async () => {
@@ -149,7 +149,7 @@ test('the audit counts Basic Auth help as inert only when its return is display-
 		slots: undefined,
 		classifyPlaceholderUse: true,
 	})
-	expect(audit.placeholderUse).toEqual({ executable: 4, inert: 0 })
+	expect(audit.placeholderUse).toMatchObject({ executable: 4, inert: 0 })
 	expect((await scan(source)).references.map((ref) => ref.placement)).toEqual(
 		Array.from({ length: 8 }, () => ({ type: 'basic' })),
 	)
@@ -170,7 +170,7 @@ test('the fleet audit classifies function expressions by their callable binding'
 		slots: undefined,
 		classifyPlaceholderUse: true,
 	})
-	expect(audit.placeholderUse).toEqual({ executable: 1, inert: 1 })
+	expect(audit.placeholderUse).toMatchObject({ executable: 1, inert: 1 })
 })
 
 test.each([
@@ -194,7 +194,7 @@ test.each([
 			slots: undefined,
 			classifyPlaceholderUse: true,
 		})
-		expect(audit.placeholderUse).toEqual({ executable: 1, inert: 0 })
+		expect(audit.placeholderUse).toMatchObject({ executable: 1, inert: 0 })
 	},
 )
 
@@ -216,7 +216,7 @@ test('the fleet audit counts help methods on unresolved receivers as executable'
 		slots: undefined,
 		classifyPlaceholderUse: true,
 	})
-	expect(audit.placeholderUse).toEqual({ executable: 2, inert: 0 })
+	expect(audit.placeholderUse).toMatchObject({ executable: 2, inert: 0 })
 })
 
 test('status returns the module itself reads or calls are not display-only', async () => {

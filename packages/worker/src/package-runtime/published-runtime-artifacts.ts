@@ -37,6 +37,7 @@ import {
 	publishedPayloadChunkPrefix,
 	putPublishedPayload,
 	readPublishedPayloadJson,
+	type PublishedPayloadReadBudget,
 } from './published-payload-kv.ts'
 import {
 	isRepairableArtifactKind,
@@ -1027,6 +1028,7 @@ export async function readPublishedSourceSnapshot(input: {
 	sourceId: string
 	publishedCommit: string | null
 	maxBytes?: number
+	payloadBudget?: PublishedPayloadReadBudget
 	transferId?: string | null
 	/** A committed publication already read from D1, or null for a known miss. */
 	publication?: Awaited<
@@ -1053,6 +1055,7 @@ export async function readPublishedSourceSnapshot(input: {
 		key,
 		{
 			maxBytes: input.maxBytes,
+			...input.payloadBudget,
 			onChunked: getRequestContext()?.fileRequest?.chunked,
 		},
 	)
@@ -1081,6 +1084,7 @@ export async function loadPublishedSourceSnapshot(input: {
 	env: Env
 	userId: string
 	source: EntitySourceRow
+	payloadBudget?: PublishedPayloadReadBudget
 }) {
 	void input.userId
 	return await readPublishedSourceSnapshot({
@@ -1088,6 +1092,7 @@ export async function loadPublishedSourceSnapshot(input: {
 		sourceId: input.source.id,
 		publishedCommit: input.source.published_commit,
 		transferId: sourceArtifactTransferId(input.source),
+		payloadBudget: input.payloadBudget,
 	})
 }
 
@@ -1639,16 +1644,41 @@ export async function readPublishedBundleArtifact(input: {
 	kvKey: string
 	verify?: VerifyStoredBundleArtifact
 	diagnostics?: Pick<Console, 'warn' | 'info'>
+	payloadBudget?: () => PublishedPayloadReadBudget
+	maxModules?: number
 }) {
 	const kv = getBundleArtifactsKv(input.env)
+	const stored = await restoreLinkedArtifactGroups({
+		kv,
+		stored: await readPublishedPayloadJson(
+			kv,
+			input.kvKey,
+			input.payloadBudget?.(),
+		),
+		diagnostics: input.diagnostics,
+		kvKey: input.kvKey,
+		payloadBudget: input.payloadBudget,
+	})
+	if (
+		(input.maxModules !== undefined || input.payloadBudget) &&
+		stored &&
+		typeof stored === 'object'
+	) {
+		const artifact = stored as StoredPublishedBundleArtifact
+		if (
+			artifact.modules &&
+			((input.maxModules !== undefined &&
+				Object.keys(artifact.modules).length > input.maxModules) ||
+				(input.payloadBudget &&
+					Object.values(artifact.modules).some(
+						(module) => typeof module !== 'string' && module.wasm,
+					)))
+		)
+			return null
+	}
 	return await parseStoredPublishedBundleArtifact(
 		input.env,
-		await restoreLinkedArtifactGroups({
-			kv,
-			stored: await readPublishedPayloadJson(kv, input.kvKey),
-			diagnostics: input.diagnostics,
-			kvKey: input.kvKey,
-		}),
+		stored,
 		input.verify,
 		input.diagnostics,
 	)
