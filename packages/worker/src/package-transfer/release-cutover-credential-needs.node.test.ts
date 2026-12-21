@@ -167,6 +167,7 @@ test('staged cutover atomically publishes credential needs in D1 so readers see 
 		env,
 		userId: dst,
 		sourceId,
+		packageAppCache: true,
 		loadManifest: async () => ({
 			name: '@dst/alpha',
 			exports: {},
@@ -179,6 +180,15 @@ test('staged cutover atomically publishes credential needs in D1 so readers see 
 			supplier: 'publisher',
 		},
 	])
+
+	await expect(
+		readPublishedCredentialNeeds({
+			env,
+			sourceId,
+			publishedCommit: stagedCommit,
+			packageAppCache: true,
+		}),
+	).resolves.toBeNull()
 
 	// An explicit KV "null" payload must stay missing rather than falling back to D1.
 	await writePublishedCredentialNeeds({
