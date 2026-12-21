@@ -1164,6 +1164,34 @@ export async function readPublishedSourceSnapshot(input: {
 		: snapshot
 }
 
+export async function hasPublishedSourceSnapshot(input: {
+	env: Env
+	source: EntitySourceRow
+}): Promise<boolean> {
+	if (!input.source.published_commit) return false
+	const identity = {
+		sourceId: input.source.id,
+		publishedCommit: input.source.published_commit,
+	}
+	const transferId = sourceArtifactTransferId(input.source)
+	const resolvedTransferId =
+		transferId === undefined && typeof input.env.APP_DB?.prepare === 'function'
+			? await readTransferArtifactPublication(input.env.APP_DB, identity)
+			: transferId
+	const key = transferArtifactKey(
+		buildPublishedSourceSnapshotKvKey(identity),
+		resolvedTransferId,
+	)
+	const kv = getBundleArtifactsKv(input.env)
+	if (typeof kv?.get !== 'function') return false
+	const stream = await kv.get(key, 'stream')
+	if (!stream) return false
+	if (typeof stream.cancel === 'function') {
+		await stream.cancel()
+	}
+	return true
+}
+
 export async function loadPublishedSourceSnapshot(input: {
 	env: Env
 	userId: string

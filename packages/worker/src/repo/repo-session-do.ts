@@ -122,6 +122,7 @@ import {
 import {
 	type BundleArtifactDependency,
 	hasPublishedRuntimeArtifacts,
+	hasPublishedSourceSnapshot,
 	loadPublishedSourceManifestSnapshot,
 	loadPublishedSourceSnapshot,
 	writePublishedSourceSnapshot,
@@ -3659,12 +3660,33 @@ class RepoSessionBase extends DurableObject<Env> {
 				'BUNDLE_ARTIFACTS_KV binding is required to stage published package artifact rebuilds.',
 			)
 		}
+		const stagingKey = isolatedArtifactRebuildStagingKeyForUser(input.userId)
+		const sourceAtPublishedCommit = {
+			...source,
+			published_commit: input.publishedCommit,
+		}
+		if (
+			await hasPublishedSourceSnapshot({
+				env: this.env,
+				source: sourceAtPublishedCommit,
+			})
+		) {
+			await putStagedJson({
+				kv: stagingKv,
+				key: stagingKey,
+				value: {
+					source: 'published-snapshot' as const,
+					publishedCommit: input.publishedCommit,
+				},
+				expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+			})
+			return { stagingKey }
+		}
 		const sourceFiles =
 			await this.collectSourceFilesForPublishedArtifactRebuild(
 				source,
 				input.publishedCommit,
 			)
-		const stagingKey = isolatedArtifactRebuildStagingKeyForUser(input.userId)
 		await putStagedJson({
 			kv: stagingKv,
 			key: stagingKey,
@@ -3773,14 +3795,15 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 		}
 		const staged = await getStagedJson<{
+			source?: 'published-snapshot'
 			sourceFiles?: Record<string, string>
 			publishedCommit?: string
 		}>({
 			kv: this.env.BUNDLE_ARTIFACTS_KV,
 			key: input.stagingKey,
 		})
-		const sourceFiles = staged?.sourceFiles
-		if (!sourceFiles) {
+		const usesPublishedSnapshot = staged?.source === 'published-snapshot'
+		if (!staged || (!usesPublishedSnapshot && !staged.sourceFiles)) {
 			const message =
 				'Isolated artifact rebuild staging data expired or is missing; re-run the publish capability to repair artifacts.'
 			results.push(...failTargets(remaining, message))
@@ -3811,6 +3834,27 @@ class RepoSessionBase extends DurableObject<Env> {
 				source,
 				publishedCommit: input.publishedCommit,
 			})
+			let sourceFiles = staged.sourceFiles
+			if (!sourceFiles) {
+				const snapshot = await loadPublishedSourceSnapshot({
+					env: this.env,
+					userId: source.user_id,
+					source: {
+						...source,
+						published_commit: input.publishedCommit,
+					},
+				})
+				if (
+					!snapshot ||
+					typeof snapshot.files[source.manifest_path] !== 'string'
+				) {
+					const message =
+						'Published source snapshot is missing for this commit; re-run the publish capability to repair artifacts.'
+					results.push(...failTargets(remaining, message))
+					return { ok: false, message, results }
+				}
+				sourceFiles = snapshot.files
+			}
 			const savedPackage = await getSavedPackageById(this.env.APP_DB, {
 				userId: input.userId,
 				packageId: source.entity_id,
