@@ -379,7 +379,7 @@ async function transform(
 				call.callee?.type === 'Identifier' &&
 				getNodeName(call.callee) === authenticated
 			) {
-				unresolved(path, line)
+				unresolved(path, start)
 				const exact = literal(call.arguments?.[0])
 				const known = exact
 					? [exact]
@@ -396,7 +396,7 @@ async function transform(
 			}
 			if (!request) continue
 			if (!permitAwait || manifest.kody.app) {
-				unresolved(path, line)
+				unresolved(path, start)
 				continue
 			}
 			if (
@@ -410,7 +410,7 @@ async function transform(
 					)
 				})
 			) {
-				unresolved(path, line)
+				unresolved(path, start)
 				continue
 			}
 			const placement =
@@ -423,7 +423,7 @@ async function transform(
 					approval: request.approval,
 				})) ?? 'unverifiable'
 			if (placement !== 'match') {
-				unresolved(path, line, placement)
+				unresolved(path, start, placement)
 				continue
 			}
 			for (const { key, kind } of request.mappings) {
@@ -451,7 +451,7 @@ async function transform(
 			)
 				continue
 			if (!edits.some((edit) => edit.start <= start && edit.end >= end))
-				unresolved(path, lineAt(source, start))
+				unresolved(path, start)
 		}
 		if (!edits.length) continue
 		const insertion = source.startsWith('#!') ? source.indexOf('\n') + 1 : 0
@@ -465,13 +465,8 @@ async function transform(
 			next = next.slice(0, edit.start) + edit.text + next.slice(edit.end)
 		}
 		const locations = new Map<number, number>()
-		for (const line of findings.get(path)?.keys() ?? []) {
-			if (line === null) continue
-			const offset =
-				source
-					.split('\n')
-					.slice(0, line - 1)
-					.join('\n').length + (line > 1 ? 1 : 0)
+		for (const offset of findings.get(path)?.keys() ?? []) {
+			if (offset === null) continue
 			const shifted = edits.reduce(
 				(position, edit) =>
 					edit.end <= offset
@@ -479,7 +474,7 @@ async function transform(
 						: position,
 				offset,
 			)
-			locations.set(line, lineAt(next, shifted))
+			locations.set(offset, lineAt(next, shifted))
 		}
 		retainedLocations.set(path, locations)
 		changes[path] = next
@@ -515,19 +510,15 @@ async function transform(
 			inventory.unparsedModules > 0 ||
 			findings.size > 0)
 	const returnedInventory = rollback ? await scanInventory(owned) : inventory
-	if (!rollback) {
-		for (const [path, locations] of retainedLocations) {
-			const lines = findings.get(path)
-			if (lines)
-				findings.set(
-					path,
-					new Map(
-						[...lines].map(([line, reason]) => [
-							line === null ? null : (locations.get(line) ?? line),
-							reason,
-						]),
-					),
-				)
+	for (const [path, offsets] of findings) {
+		const locations = rollback ? undefined : retainedLocations.get(path)
+		findings.set(path, new Map())
+		for (const [offset, reason] of offsets) {
+			const line =
+				offset === null
+					? null
+					: (locations?.get(offset) ?? lineAt(owned[path]!, offset))
+			unresolved(path, line, reason)
 		}
 	}
 	for (const reference of returnedInventory.references) {
