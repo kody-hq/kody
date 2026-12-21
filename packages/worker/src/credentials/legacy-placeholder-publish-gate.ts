@@ -1,0 +1,95 @@
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { loadPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	servingCommitForSource,
+	toPinnedSourceView,
+} from '#worker/repo/serving-commit.ts'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
+import { scanPackageCredentials } from './credential-inventory-scan.ts'
+import { packageSourceFiles } from './credential-needs-closure.ts'
+
+type SiteScan = { sites: Map<string, number>; complete: boolean }
+type LegacyPlaceholderPolicy = { incompleteBaseline: 'warn' | 'block' }
+
+const migrationHint =
+	'Use credential(key) instead. Run adminPackageCodemodDryRun to review a migration.'
+
+function decideLegacyPlaceholderPublish(
+	next: SiteScan,
+	serving: SiteScan | null,
+	policy: LegacyPlaceholderPolicy = { incompleteBaseline: 'warn' },
+) {
+	if (next.complete && next.sites.size === 0) return null
+	if (serving && !serving.complete) {
+		return {
+			block: policy.incompleteBaseline === 'block',
+			message: `The serving commit could not be fully scanned for legacy credential placeholders. ${migrationHint}`,
+		}
+	}
+	let added = 0
+	for (const [site, count] of next.sites) {
+		added += Math.max(0, count - (serving?.sites.get(site) ?? 0))
+	}
+	if (added > 0) {
+		return {
+			block: true,
+			message: `Publish adds ${added} executable legacy credential placeholder site(s). ${migrationHint}`,
+		}
+	}
+	return {
+		block: false,
+		message: `${next.complete ? 'This publish retains executable legacy credential placeholders.' : 'The proposed commit could not be fully scanned for legacy credential placeholders.'} ${migrationHint}`,
+	}
+}
+
+export async function checkLegacyPlaceholderPublish(input: {
+	env: Env
+	source: EntitySourceRow
+	files: Record<string, string>
+	nextCommit?: string
+}) {
+	const { source } = input
+	if (source.entity_kind !== 'package') return null
+	const servingCommit = servingCommitForSource(source)
+	const scan = async (allFiles: Record<string, string>): Promise<SiteScan> => {
+		const { files, manifestContent } = packageSourceFiles({
+			source,
+			files: allFiles,
+		})
+		const sites = new Map<string, number>()
+		const { unparsedModules } = await scanPackageCredentials({
+			files,
+			slots: undefined,
+			executableSites: sites,
+		})
+		return { sites, complete: manifestContent != null && unparsedModules === 0 }
+	}
+	const next = await scan(input.files)
+	if (next.complete && next.sites.size === 0) return null
+	if (servingCommit && servingCommit === input.nextCommit)
+		return decideLegacyPlaceholderPublish(next, next)
+	let serving: SiteScan | null = null
+	if (servingCommit) {
+		serving = { sites: new Map(), complete: false }
+		try {
+			const snapshot = await loadPublishedSourceSnapshot({
+				env: input.env,
+				userId: source.user_id,
+				source: toPinnedSourceView(source, servingCommit),
+			})
+			if (snapshot && !snapshot.recoveredFromArtifacts)
+				serving = await scan(snapshot.files)
+		} catch (error) {
+			reportHandledError('legacy-placeholder-publish-baseline', error)
+		}
+	}
+	return decideLegacyPlaceholderPublish(next, serving)
+}
+
+export function legacyPlaceholderPublishNotice(
+	result: Awaited<ReturnType<typeof checkLegacyPlaceholderPublish>>,
+) {
+	if (result?.block) throw new McpCallerError(result.message)
+	return result?.message ?? null
+}

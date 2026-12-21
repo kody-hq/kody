@@ -27,6 +27,10 @@ import {
 import { PackageCredentialNeedsApprovalError } from '#worker/credentials/credential-needs-approval.ts'
 import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { storePublishedCredentialStamp } from '#worker/credentials/credential-stamp-store.ts'
+import {
+	checkLegacyPlaceholderPublish,
+	legacyPlaceholderPublishNotice,
+} from '#worker/credentials/legacy-placeholder-publish-gate.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { loadLockedSavedPackage } from '#worker/package-registry/package-publish-lock.ts'
 import { recordPackageAppPublish } from '#worker/package-runtime/package-app-authority.ts'
@@ -78,6 +82,7 @@ type SyncArtifactSourceInput = {
 	commitMessage?: string
 	/** Request-scoped phase timings; omitted when the caller does not collect. */
 	serverTiming?: Array<ServerTimingEntry>
+	onLegacyPlaceholderPublishNotice?: (notice: string) => void
 	/** Platform-owned rewrites skip the credential needs approval pause. */
 	credentialNeedsApproved?: boolean
 	requestedByUserId?: string | null
@@ -224,11 +229,6 @@ export async function syncArtifactSourceSnapshot(
 	// session on, so every publish (first or update) writes a mock snapshot.
 	const publishThroughLoopbackSnapshot = () =>
 		pushServerTiming(input.serverTiming, 'mock-artifact-snapshot', async () => {
-			const attempt = await claimEntitySourcePublishAttempt(input.env.APP_DB, {
-				id: source.id,
-				userId: source.user_id,
-			})
-			if (attempt === null) throw new PublishSupersededError()
 			// The local-dev mock lane skips the RepoSession applyEdits gate, so
 			// enforce the per-file limit here for dev/prod parity.
 			const oversizedFile = findOversizedRepoSourceFile(
@@ -278,6 +278,18 @@ export async function syncArtifactSourceSnapshot(
 					throw createRepoChecksError(checks.results)
 				}
 			}
+			const legacyNotice = legacyPlaceholderPublishNotice(
+				await checkLegacyPlaceholderPublish({
+					env: input.env,
+					source,
+					files: input.files,
+				}),
+			)
+			const attempt = await claimEntitySourcePublishAttempt(input.env.APP_DB, {
+				id: source.id,
+				userId: source.user_id,
+			})
+			if (attempt === null) throw new PublishSupersededError()
 			const snapshot = await writeArtifactSourceSnapshot({
 				env: input.env,
 				repoId: source.repo_id,
@@ -331,6 +343,7 @@ export async function syncArtifactSourceSnapshot(
 				publishedCommit: snapshot.published_commit,
 				actorUserId: input.requestedByUserId,
 			})
+			if (legacyNotice) input.onLegacyPlaceholderPublishNotice?.(legacyNotice)
 			return snapshot.published_commit
 		})
 	// A publish paused for credential needs approval keeps its session: the
@@ -403,6 +416,10 @@ export async function syncArtifactSourceSnapshot(
 					`Source "${source.id}" first-publish from dest HEAD produced no workspace snapshot.`,
 				)
 			}
+			if (bootstrapResult.legacyPlaceholderPublishNotice)
+				input.onLegacyPlaceholderPublishNotice?.(
+					bootstrapResult.legacyPlaceholderPublishNotice,
+				)
 			return bootstrapResult.publishedCommit
 		}
 		if (
@@ -531,6 +548,10 @@ export async function syncArtifactSourceSnapshot(
 				})
 			case 'approval_required':
 				keepSession = true
+				if (publishResult.legacyPlaceholderPublishNotice)
+					input.onLegacyPlaceholderPublishNotice?.(
+						publishResult.legacyPlaceholderPublishNotice,
+					)
 				throw new PackageCredentialNeedsApprovalError(publishResult.approval)
 			case 'checks_outdated':
 			case 'base_moved':
@@ -550,6 +571,10 @@ export async function syncArtifactSourceSnapshot(
 		// status: 'published' with the new base_commit. See
 		// repo-session-do.ts publishSession for the internal snapshot
 		// persistence and rollback.
+		if (publishResult.legacyPlaceholderPublishNotice)
+			input.onLegacyPlaceholderPublishNotice?.(
+				publishResult.legacyPlaceholderPublishNotice,
+			)
 		return publishResult.publishedCommit
 	} finally {
 		if (!keepSession) {

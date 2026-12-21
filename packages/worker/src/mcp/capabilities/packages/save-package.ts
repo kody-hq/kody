@@ -215,6 +215,7 @@ function buildPackageSaveNextSteps(input: {
 	mergeRequestUrl?: string | null
 	pendingSecretApprovalsGuidance?: string | null
 	allowedPackagesPublishNotice?: string | null
+	legacyPlaceholderPublishNotice?: string | null
 	oidcWebhookPublishNotice?: string | null
 	credentialSupplierAliasNotice?: string | null
 	redirectEndedNotice?: string | null
@@ -232,6 +233,7 @@ function buildPackageSaveNextSteps(input: {
 	}
 	const notices = [
 		input.allowedPackagesPublishNotice,
+		input.legacyPlaceholderPublishNotice,
 		input.oidcWebhookPublishNotice,
 		input.credentialSupplierAliasNotice,
 		input.redirectEndedNotice,
@@ -510,6 +512,7 @@ export const savePackageCapability = defineDomainCapability(
 				url: string
 				credentialNotice: string | null
 			} | null = null
+			let legacyPlaceholderPublishNotice: string | null = null
 			try {
 				await syncArtifactSourceSnapshot({
 					env: ctx.env,
@@ -518,6 +521,9 @@ export const savePackageCapability = defineDomainCapability(
 					sourceId: ensuredSource.id,
 					bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
 					files,
+					onLegacyPlaceholderPublishNotice(notice) {
+						legacyPlaceholderPublishNotice = notice
+					},
 					destructiveOverwriteConfirmed: args.confirm_destructive_overwrite,
 					privateVisibilityChangeConfirmed:
 						args.confirm_private_visibility_change,
@@ -539,9 +545,13 @@ export const savePackageCapability = defineDomainCapability(
 						ownerUserId: owner.ownerUserId,
 					})
 					throw new McpCallerError(
-						bundle
-							? `${message} ${pausedPublishBundleMessage(bundle)}`
-							: message,
+						[
+							message,
+							bundle ? pausedPublishBundleMessage(bundle) : null,
+							legacyPlaceholderPublishNotice,
+						]
+							.filter(Boolean)
+							.join(' '),
 						{ cause: error },
 					)
 				}
@@ -798,6 +808,7 @@ export const savePackageCapability = defineDomainCapability(
 							)
 						: null,
 					allowedPackagesPublishNotice,
+					legacyPlaceholderPublishNotice,
 					oidcWebhookPublishNotice: buildOidcWebhookPublishNotice(manifest),
 					credentialSupplierAliasNotice:
 						credentialSupplierAliasPublishNotice(manifest),

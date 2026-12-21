@@ -267,6 +267,7 @@ export type RepoSessionPublishResult =
 			sessionId: string
 			publishedCommit: string
 			message: string
+			legacyPlaceholderPublishNotice?: string
 	  }
 	| {
 			status: 'checks_outdated'
@@ -303,6 +304,7 @@ export type RepoSessionPublishResult =
 			currentPublishedCommit: string | null
 			approval: CredentialNeedsApprovalRequired
 			credentialNotice: string | null
+			legacyPlaceholderPublishNotice?: string
 	  }
 
 export type RepoExternalPublishResult =
@@ -332,6 +334,7 @@ export type RepoExternalPublishResult =
 			allowed_packages_publish_notice?: string | null
 			oidc_webhook_publish_notice?: string
 			credential_supplier_alias_notice?: string
+			legacy_placeholder_publish_notice?: string
 	  }
 	| {
 			status: 'not_fast_forward'
@@ -362,6 +365,7 @@ export type RepoExternalPublishResult =
 			allowed_packages_publish_notice?: string | null
 			oidc_webhook_publish_notice?: string
 			credential_supplier_alias_notice?: string
+			legacy_placeholder_publish_notice?: string
 	  }
 	| {
 			status: 'protected'
@@ -375,6 +379,7 @@ export type RepoExternalPublishResult =
 			allowed_packages_publish_notice?: string | null
 			oidc_webhook_publish_notice?: string
 			credential_supplier_alias_notice?: string
+			legacy_placeholder_publish_notice?: string
 	  }
 	| {
 			status: 'approval_required'
@@ -386,12 +391,14 @@ export type RepoExternalPublishResult =
 			allowed_packages_publish_notice?: string | null
 			oidc_webhook_publish_notice?: string
 			credential_supplier_alias_notice?: string
+			legacy_placeholder_publish_notice?: string
 	  }
 
 export type RepoSourceBootstrapResult = {
 	sessionId: string
 	publishedCommit: string
 	message: string
+	legacyPlaceholderPublishNotice?: string
 	/**
 	 * Workspace tree after bootstrap. Required for dest-HEAD first publish so
 	 * the published snapshot is the forked repo plus overlays, not just the

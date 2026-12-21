@@ -608,6 +608,7 @@ const outputSchema = z.discriminatedUnion('status', [
 		allowed_packages_publish_notice: allowedPackagesPublishNoticeSchema,
 		oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
 		credential_supplier_alias_notice: z.string().optional(),
+		legacy_placeholder_publish_notice: z.string().optional(),
 		app_access_approval_notice: appAccessApprovalNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
@@ -680,6 +681,7 @@ const outputSchema = z.discriminatedUnion('status', [
 		allowed_packages_publish_notice: allowedPackagesPublishNoticeSchema,
 		oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
 		credential_supplier_alias_notice: z.string().optional(),
+		legacy_placeholder_publish_notice: z.string().optional(),
 		app_access_approval_notice: appAccessApprovalNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
@@ -701,6 +703,7 @@ const outputSchema = z.discriminatedUnion('status', [
 			allowed_packages_publish_notice: allowedPackagesPublishNoticeSchema,
 			oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
 			credential_supplier_alias_notice: z.string().optional(),
+			legacy_placeholder_publish_notice: z.string().optional(),
 			app_access_approval_notice: appAccessApprovalNoticeSchema,
 			listing: communityListingBehindHintSchema.optional(),
 			phase_timings: publishPhaseTimingsSchema,
@@ -771,6 +774,7 @@ function publishRecordedFields(input: {
 		allowed_packages_publish_notice: PublishedResult['allowed_packages_publish_notice']
 		oidc_webhook_publish_notice?: string | null
 		credential_supplier_alias_notice?: string
+		legacy_placeholder_publish_notice?: string
 		app_access_approval_notice: string | null
 		held: HeldForApprovalPublishStatus | null
 		listing?: PublishedResult['listing'] | null
@@ -786,6 +790,7 @@ function publishRecordedFields(input: {
 		static_dependents: extras.static_dependents,
 		pending_secret_package_approvals: extras.pending_secret_package_approvals,
 		allowed_packages_publish_notice: extras.allowed_packages_publish_notice,
+		legacy_placeholder_publish_notice: extras.legacy_placeholder_publish_notice,
 		...(extras.oidc_webhook_publish_notice
 			? { oidc_webhook_publish_notice: extras.oidc_webhook_publish_notice }
 			: {}),
@@ -1491,6 +1496,8 @@ async function runExternalPublishAttempt(input: {
 								oidc_webhook_publish_notice: result.oidc_webhook_publish_notice,
 								credential_supplier_alias_notice:
 									result.credential_supplier_alias_notice,
+								legacy_placeholder_publish_notice:
+									result.legacy_placeholder_publish_notice,
 							}
 						},
 					)
@@ -1567,6 +1574,7 @@ async function runExternalPublishAttempt(input: {
 						[
 							result.oidc_webhook_publish_notice,
 							result.credential_supplier_alias_notice,
+							result.legacy_placeholder_publish_notice,
 						]
 							.filter(Boolean)
 							.join('\n\n'),
@@ -1605,6 +1613,7 @@ async function runExternalPublishAttempt(input: {
 								[
 									result.oidc_webhook_publish_notice,
 									result.credential_supplier_alias_notice,
+									result.legacy_placeholder_publish_notice,
 								]
 									.filter(Boolean)
 									.join('\n\n'),
@@ -1805,6 +1814,8 @@ async function runExternalPublishAttempt(input: {
 							oidc_webhook_publish_notice: result.oidc_webhook_publish_notice,
 							credential_supplier_alias_notice:
 								result.credential_supplier_alias_notice,
+							legacy_placeholder_publish_notice:
+								result.legacy_placeholder_publish_notice,
 						}
 					},
 				)

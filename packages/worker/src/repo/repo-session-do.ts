@@ -8,6 +8,10 @@ import {
 	storePublishedCredentialNeeds,
 } from '#worker/credentials/credential-needs-closure.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import {
+	checkLegacyPlaceholderPublish,
+	legacyPlaceholderPublishNotice,
+} from '#worker/credentials/legacy-placeholder-publish-gate.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { startMergeRequestActivity } from '#worker/package-capabilities/merge-request-activity.ts'
 import {
@@ -2313,11 +2317,6 @@ class RepoSessionBase extends DurableObject<Env> {
 				`Source "${source.id}" already has a published commit. Use repo sessions for later edits.`,
 			)
 		}
-		const attempt = await claimEntitySourcePublishAttempt(this.env.APP_DB, {
-			id: source.id,
-			userId: source.user_id,
-		})
-		if (attempt === null) throw new PublishSupersededError()
 		const remoteSetup = await pushServerTiming(
 			serverTiming,
 			'bootstrap-artifact-remote',
@@ -2466,6 +2465,19 @@ class RepoSessionBase extends DurableObject<Env> {
 				`Source "${source.id}" first-publish from dest HEAD produced an empty workspace snapshot.`,
 			)
 		}
+		const legacyNotice = legacyPlaceholderPublishNotice(
+			await checkLegacyPlaceholderPublish({
+				env: this.env,
+				source,
+				files: omitKodyIgnoredFiles(snapshotFiles, source.source_root),
+				nextCommit: publishedCommit,
+			}),
+		)
+		const attempt = await claimEntitySourcePublishAttempt(this.env.APP_DB, {
+			id: source.id,
+			userId: source.user_id,
+		})
+		if (attempt === null) throw new PublishSupersededError()
 		await pushServerTiming(serverTiming, 'bootstrap-credential-needs', () =>
 			storePublishedCredentialNeeds({
 				env: this.env,
@@ -2543,7 +2555,8 @@ class RepoSessionBase extends DurableObject<Env> {
 		return {
 			sessionId: input.sessionId,
 			publishedCommit,
-			message: `Bootstrapped source ${source.id} in ${source.repo_id}.`,
+			message: `Bootstrapped source ${source.id} in ${source.repo_id}.${legacyNotice ? `\n\n${legacyNotice}` : ''}`,
+			...(legacyNotice ? { legacyPlaceholderPublishNotice: legacyNotice } : {}),
 			files: snapshotFiles,
 			serverTiming,
 		}
@@ -5236,15 +5249,6 @@ class RepoSessionBase extends DurableObject<Env> {
 			packageName: sessionManifest.name,
 			dependencies: sessionManifest.kody?.dependencies,
 		})
-		await (
-			await this.ensureGit()
-		).push({
-			dir: repoSessionWorkspacePrefix,
-			remote: 'origin',
-			ref: sessionBranch,
-			force: true,
-			...buildArtifactsGitAuth({ token: sessionAccess.token }),
-		})
 		// Commit/push do not rewrite workspace file bytes, so reuse the
 		// snapshot collected once above. It is staged once; the credential
 		// scans, approval gate, and finalize each run in their own throwaway
@@ -5266,16 +5270,25 @@ class RepoSessionBase extends DurableObject<Env> {
 				stagingKey: publishStagingKey,
 				userId: input.userId,
 			})
-			const { secretMountCompat, allowedPackagesPublishNotice } =
-				await work.loadNotices({
-					source,
-					nextCommit: publishedCommit,
-					baseUrl: getAppBaseUrl({ env: this.env }),
-				})
+			const {
+				secretMountCompat,
+				allowedPackagesPublishNotice,
+				legacyPlaceholderPublish,
+			} = await work.loadNotices({
+				source,
+				nextCommit: publishedCommit,
+				baseUrl: getAppBaseUrl({ env: this.env }),
+				skipLegacyPlaceholderGate:
+					input.promotePublished === false || Boolean(lockedPackage),
+			})
+			const legacyNotice = legacyPlaceholderPublishNotice(
+				legacyPlaceholderPublish ?? null,
+			)
 			const credentialNotice =
 				[
 					secretMountCompat,
 					allowedPackagesPublishNotice,
+					legacyNotice,
 					oidc?.notice,
 					credentialSupplierAliasPublishNotice(sessionManifest),
 				]
@@ -5283,6 +5296,15 @@ class RepoSessionBase extends DurableObject<Env> {
 					.join('\n\n') || null
 			const withCredentialNotice = (message: string) =>
 				credentialNotice ? `${message}\n\n${credentialNotice}` : message
+			await (
+				await this.ensureGit()
+			).push({
+				dir: repoSessionWorkspacePrefix,
+				remote: 'origin',
+				ref: sessionBranch,
+				force: true,
+				...buildArtifactsGitAuth({ token: sessionAccess.token }),
+			})
 			// The pause runs before the source branch moves, so the published commit
 			// stays at HEAD and new sessions open as usual. The session (and its
 			// pushed branch) holds the paused commit until approval re-runs it. A
@@ -5324,6 +5346,9 @@ class RepoSessionBase extends DurableObject<Env> {
 					message: approval.message,
 					approval,
 					credentialNotice,
+					...(legacyNotice
+						? { legacyPlaceholderPublishNotice: legacyNotice }
+						: {}),
 				}
 			}
 			if (lockedPackage) {
@@ -5485,6 +5510,9 @@ class RepoSessionBase extends DurableObject<Env> {
 				message: withCredentialNotice(
 					`Published session ${sessionRow.id} to ${source.repo_id}. ${publishedSessionScratchReleasedNotice}`,
 				),
+				...(legacyNotice
+					? { legacyPlaceholderPublishNotice: legacyNotice }
+					: {}),
 			}
 		} finally {
 			await publishWork.discard(publishStagingKey)

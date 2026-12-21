@@ -11,6 +11,7 @@
  * not followed either. Placeholder counts are source occurrences: following a
  * binding adds references, not occurrences.
  */
+import { parseJsonText } from '#worker/outbound/typed-failure.ts'
 import type {
 	PackageCredentialSlot,
 	PackageCredentialSlotKind,
@@ -194,6 +195,13 @@ export type CredentialReference = {
 
 /** Module path and 1-based line, or null when the module did not parse. */
 type CredentialReferenceSite = { path: string; line: number | null }
+
+type RecordExecutableSite = (
+	text: string,
+	match: PlaceholderMatch,
+	placement: CredentialPlacement | null,
+	context: ReadonlyArray<string | null>,
+) => void
 
 type CredentialSlotDeclaration = {
 	name: string
@@ -379,9 +387,10 @@ export async function scanPackageCredentials(input: {
 	/** Record each reference's module path and line. */
 	sites?: boolean
 	classifyPlaceholderUse?: boolean
+	executableSites?: Map<string, number>
 }): Promise<PackageCredentialScan> {
 	const scan: PackageCredentialScan = {
-		...(input.classifyPlaceholderUse && {
+		...((input.classifyPlaceholderUse || input.executableSites) && {
 			placeholderUse: emptyPlaceholderUse(),
 		}),
 		placeholders: emptyPlaceholderCounts(),
@@ -396,6 +405,21 @@ export async function scanPackageCredentials(input: {
 			provider: slot.provider ?? name,
 		})),
 		unparsedModules: 0,
+	}
+	const recordSiteForPath = (
+		path: string,
+	): RecordExecutableSite | undefined => {
+		const sites = input.executableSites
+		if (!sites) return
+		return (text, match, placement, context) => {
+			const key = JSON.stringify([
+				path,
+				text.slice(match.start, match.end),
+				placement,
+				context,
+			])
+			sites.set(key, (sites.get(key) ?? 0) + 1)
+		}
 	}
 	await forEachScannableModule(
 		input.files,
@@ -424,6 +448,7 @@ export async function scanPackageCredentials(input: {
 					scan,
 					nodeLine ? (node) => ({ path, line: nodeLine(node) }) : null,
 					comments,
+					recordSiteForPath(path),
 				)
 			} else {
 				scan.unparsedModules += 1
@@ -443,7 +468,34 @@ export async function scanPackageCredentials(input: {
 		const runtimePaths = new Set(await listScannableModulePaths(input.files))
 		for (const [path, text] of Object.entries(input.files)) {
 			if (!runtimePaths.has(path)) {
-				countPlaceholderText(scan.placeholderUse, text, /\.json$/i.test(path))
+				countPlaceholderText(
+					scan.placeholderUse,
+					text,
+					/\.json$/i.test(path),
+					path === 'package.json' ? undefined : recordSiteForPath(path),
+				)
+			}
+		}
+		const manifest = input.files['package.json']
+		const recordManifestSite = recordSiteForPath('package.json')
+		if (manifest && recordManifestSite) {
+			const parsed = parseJsonText(manifest)
+			let text = manifest
+			if (
+				parsed.kind === 'ok' &&
+				parsed.value &&
+				typeof parsed.value === 'object' &&
+				!Array.isArray(parsed.value)
+			) {
+				const value = parsed.value as Record<string, unknown>
+				delete value.description
+				if (value.kody && typeof value.kody === 'object') {
+					delete (value.kody as Record<string, unknown>).description
+				}
+				text = JSON.stringify(value)
+			}
+			for (const match of findPlaceholderMatches(text)) {
+				recordManifestSite(text, match, null, [])
 			}
 		}
 	}
@@ -454,12 +506,14 @@ export function countPlaceholderText(
 	counts: ReturnType<typeof emptyPlaceholderUse>,
 	text: string,
 	executable: boolean,
+	recordSite?: RecordExecutableSite,
 ) {
 	const matches = findPlaceholderMatches(text, true)
 	const live = executable
 		? new Set(findPlaceholderMatches(text).map((match) => match.start))
 		: null
 	for (const match of matches) {
+		if (live?.has(match.start)) recordSite?.(text, match, null, [])
 		countPlaceholderUse(
 			counts,
 			match,
@@ -517,6 +571,8 @@ function recordPlaceholders(
 	scan: PackageCredentialScan,
 	counted: Record<PlaceholderMatchKind, number> = emptyPlaceholderCounts(),
 	site?: CredentialReferenceSite,
+	recordSite?: RecordExecutableSite,
+	context: ReadonlyArray<string | null> = [],
 ) {
 	if (scan.placeholderUse) {
 		scan.placeholderUse.inert +=
@@ -532,9 +588,10 @@ function recordPlaceholders(
 			if (
 				sitePlacement.type === 'binding' ||
 				isVaultCredentialUsePlacement(sitePlacement)
-			)
+			) {
 				countPlaceholderUse(scan.placeholderUse, match, 'executable')
-			else countPlaceholderUse(scan.placeholderUse, match, 'inert')
+				recordSite?.(text, match, sitePlacement, context)
+			} else countPlaceholderUse(scan.placeholderUse, match, 'inert')
 		}
 		if (match.kind === 'vault') {
 			const placement = sitePlacement
@@ -849,6 +906,7 @@ function scanParsedModule(
 	scan: PackageCredentialScan,
 	siteOf: ((node: AstNode) => CredentialReferenceSite) | null,
 	comments: unknown,
+	recordSite?: RecordExecutableSite,
 ) {
 	if (scan.placeholderUse && Array.isArray(comments)) {
 		for (const comment of comments) {
@@ -942,6 +1000,10 @@ function scanParsedModule(
 				constants: constantsIn(ancestors),
 				referencedDisplayNames,
 				classifyPlaceholderUse: scan.placeholderUse !== undefined,
+				isGlobalFetch: (call, scopesBeforeCall) =>
+					call.callee?.type === 'Identifier' &&
+					getNodeName(call.callee) === 'fetch' &&
+					declaringScope(scopes, 'fetch', scopesBeforeCall) == null,
 				binding: (declarator) => {
 					const name = getNodeName(declarator.id)
 					const binding = bindingInScope(scopes, name, [
@@ -957,6 +1019,29 @@ function scanParsedModule(
 						: 'unused'
 				},
 			})
+		const siteContext = () => {
+			if (!recordSite) return []
+			const context = ancestors.flatMap((ancestor) => {
+				const key = propertyKey(ancestor)
+				return key == null ? [] : [key]
+			})
+			const request = ancestors.findLast(
+				(ancestor) =>
+					(ancestor.type === 'CallExpression' ||
+						ancestor.type === 'OptionalCallExpression' ||
+						ancestor.type === 'NewExpression') &&
+					isUrlTaker(ancestor),
+			)
+			return request
+				? [
+						...context,
+						resolveStringExpression(
+							request.arguments?.[0],
+							constantsIn(ancestors),
+						),
+					]
+				: context
+		}
 		if (isCompositeString(node)) {
 			const inScope = constantsIn(ancestors)
 			const resolved = resolveStringExpression(node, inScope)
@@ -973,6 +1058,8 @@ function scanParsedModule(
 					scan,
 					countPlaceholders(substituted),
 					siteOf?.(node),
+					recordSite,
+					resolved.includes('{') || resolved.includes('%') ? siteContext() : [],
 				)
 				return
 			}
@@ -987,6 +1074,8 @@ function scanParsedModule(
 					scan,
 					undefined,
 					siteOf?.(node),
+					recordSite,
+					value.includes('{') || value.includes('%') ? siteContext() : [],
 				)
 				return
 			}
@@ -1008,6 +1097,8 @@ function scanParsedModule(
 					scan,
 					undefined,
 					siteOf?.(node),
+					recordSite,
+					siteContext(),
 				)
 				return
 			}
@@ -1021,6 +1112,10 @@ function scanParsedModule(
 					scan,
 					countPlaceholders([binding.text]),
 					siteOf?.(node),
+					recordSite,
+					binding.text.includes('{') || binding.text.includes('%')
+						? siteContext()
+						: [],
 				)
 				return
 			}
@@ -1082,6 +1177,7 @@ type ClassifyContext = {
 	constants: ReadonlyMap<string, string>
 	referencedDisplayNames: ReadonlySet<string>
 	classifyPlaceholderUse: boolean
+	isGlobalFetch: (call: AstNode, ancestors: ReadonlyArray<AstNode>) => boolean
 	/** Whether the variable a declarator binds is read, reassigned, or unused. */
 	binding: (declarator: AstNode) => 'read' | 'reassigned' | 'unused'
 }
@@ -1243,6 +1339,11 @@ function classifyPlacement(
 ): CredentialPlacement {
 	if (match.kind === 'secret-basic' && !context.classifyPlaceholderUse)
 		return { type: 'basic' }
+	if (
+		context.classifyPlaceholderUse &&
+		isLiteralRequestPlaceholder(node, ancestors, context.isGlobalFetch)
+	)
+		return otherPlacement('display')
 	const displayOnly = displayOnlyPlacement(
 		ancestors,
 		node,
@@ -1317,6 +1418,47 @@ function classifyPlacement(
 		return { type: 'url' }
 	}
 	return otherContext(ancestors, node, call, argumentIndex)
+}
+
+function isLiteralRequestPlaceholder(
+	node: AstNode,
+	ancestors: ReadonlyArray<AstNode>,
+	isGlobalFetch: ClassifyContext['isGlobalFetch'],
+) {
+	const index = ancestors.findLastIndex(
+		(entry, index) =>
+			entry.type === 'CallExpression' &&
+			isGlobalFetch(entry, ancestors.slice(0, index)),
+	)
+	if (index === -1) return false
+	const args = ancestors[index]!.arguments ?? []
+	const options = args[1]
+	if (options?.type !== 'ObjectExpression') return false
+	const field = (obj: AstNode, name: string, ignoreCase = false) => {
+		const properties = obj.properties ?? []
+		if (properties.some((entry) => propertyKey(entry) == null)) return null
+		const matches = properties.filter((entry) => {
+			const key = propertyKey(entry)
+			return (ignoreCase ? key?.toLowerCase() : key) === name
+		})
+		return matches.length === 1 ? matches[0]! : null
+	}
+	const headers = field(options, 'headers')
+	const headerObject = headers?.value as AstNode | undefined
+	if (headerObject?.type !== 'ObjectExpression') return false
+	const resolution = field(headerObject, 'x-kody-secret-resolution', true)
+	const value = resolution?.value as AstNode | undefined
+	const mode =
+		value?.type === 'StringLiteral' && getNodeName(value)?.trim().toLowerCase()
+	if (mode !== 'off' && mode !== 'headers-only') return false
+	const argument = ancestors[index + 1] ?? node
+	if (argument === args[0]) return argument === node
+	if (argument !== options) return false
+	const requestField = ancestors[index + 2]
+	if (requestField == null) return false
+	if (propertyKey(requestField) === 'body') return requestField.value === node
+	if (mode !== 'off' || requestField !== headers) return false
+	return ancestors[index + 4]?.value === node
 }
 
 /** Whether the placeholder is inside the key argument of a signing call. */

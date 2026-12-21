@@ -50,9 +50,15 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
 		mockModule.writePublishedSourceSnapshot(...args),
 }))
 
-vi.mock('#worker/credentials/credential-needs-closure.ts', () => ({
-	storePublishedCredentialNeeds: mockModule.storePublishedCredentialNeeds,
-}))
+vi.mock(
+	'#worker/credentials/credential-needs-closure.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import('#worker/credentials/credential-needs-closure.ts')
+		>()),
+		storePublishedCredentialNeeds: mockModule.storePublishedCredentialNeeds,
+	}),
+)
 
 vi.mock('#worker/credentials/credential-stamp-store.ts', () => ({
 	storePublishedCredentialStamp: vi.fn(async () => {}),
@@ -130,6 +136,34 @@ function persist(
 		...overrides,
 	})
 }
+
+test.each(['http://127.0.0.1/fork', productionRemote])(
+	'refuses a first publish from a fork with executable legacy placeholders',
+	async (remote) => {
+		mockDestRemote(remote, 'commit-origin')
+		const files = {
+			'package.json': janeManifest,
+			'index.ts':
+				'export const run = () => fetch("https://example.test", { headers: { "X-Key": "{{secret:legacy}}" } })',
+		}
+		mockModule.readArtifactTreeAtCommit.mockResolvedValueOnce(files)
+		const writes = mockModule.writePublishedSourceSnapshot.mock.calls.length
+		const moves = mockModule.moveEntitySourcePublishedCommit.mock.calls.length
+		const claims = mockModule.claimEntitySourcePublishAttempt.mock.calls.length
+		await expect(persist({ files, changedFiles: {} })).rejects.toThrow(
+			/Publish adds 1 executable legacy credential placeholder site/,
+		)
+		expect(mockModule.writePublishedSourceSnapshot).toHaveBeenCalledTimes(
+			writes,
+		)
+		expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledTimes(
+			moves,
+		)
+		expect(mockModule.claimEntitySourcePublishAttempt).toHaveBeenCalledTimes(
+			claims,
+		)
+	},
+)
 
 test('forkArtifactRepo delegates to the Artifacts binding fork', async () => {
 	const fork = vi.fn(async () => ({

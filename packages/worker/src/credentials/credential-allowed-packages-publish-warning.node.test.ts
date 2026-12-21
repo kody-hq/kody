@@ -277,6 +277,7 @@ test.each([
 				source,
 				nextCommit: 'commit-new',
 				baseUrl,
+				skipLegacyPlaceholderGate: true,
 			})
 			expect(notices.allowedPackagesPublishNoticeEvaluated).toBe(true)
 			if (warns) {

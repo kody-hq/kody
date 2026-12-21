@@ -363,6 +363,78 @@ function publish(
 	})
 }
 
+test.each<[string, string | null, string | null, boolean]>([
+	['first publish', null, 'SECOND', true],
+	['unchanged', 'FIRST', 'FIRST', false],
+	['replaced', 'FIRST', 'SECOND', true],
+	[
+		'duplicate added while another site is removed',
+		'FIRST,SECOND',
+		'FIRST,FIRST',
+		true,
+	],
+	['inert text', null, null, false],
+	['explicit literal opt-out', null, 'OFF', false],
+	['unreadable baseline', '', 'SECOND', false],
+])(
+	'legacy placeholder gate: %s',
+	async (_scenario, previous, next, blocked) => {
+		setupPublish({
+			published_commit: previous === null ? null : 'commit-not-serving',
+			serving_commit: previous === null ? null : 'commit-serving',
+		})
+		mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+		const files = (key: string | null) => ({
+			'package.json': JSON.stringify(manifest),
+			'src/index.ts':
+				key === 'OFF'
+					? 'export const run = () => fetch("https://example.test", { headers: { "x-kody-secret-resolution": "off", Authorization: "Bearer {{secret:FIRST}}" } })'
+					: key
+						? key
+								.split(',')
+								.map(
+									(name, index) =>
+										`export const send${index} = () => fetch("https://example.test", { headers: { Authorization: "Bearer {{secret:${name}}}" } })`,
+								)
+								.join('\n')
+						: 'const example = "Example: {{secret:FIRST}}"; export const help = () => "Help"',
+		})
+		mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
+			previous ? { files: files(previous) } : null,
+		)
+		const beforeFinalize = vi.fn(async () => {})
+		const pending = publish({ files: files(next), beforeFinalize })
+		if (blocked) {
+			await expect(pending).rejects.toThrow(
+				/Publish adds 1 executable legacy credential placeholder site.*adminPackageCodemodDryRun/,
+			)
+			expect(beforeFinalize).not.toHaveBeenCalled()
+			expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
+			expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+		} else {
+			const result = await pending
+			expect(result.status).toBe('published')
+			if (next && next !== 'OFF') {
+				expect(result).toHaveProperty(
+					'legacy_placeholder_publish_notice',
+					expect.stringContaining('adminPackageCodemodDryRun'),
+				)
+			} else {
+				expect(result).not.toHaveProperty('legacy_placeholder_publish_notice')
+			}
+		}
+		if (previous !== null) {
+			expect(mockModule.loadPublishedSourceSnapshot).toHaveBeenCalledWith(
+				expect.objectContaining({
+					source: expect.objectContaining({
+						published_commit: 'commit-serving',
+					}),
+				}),
+			)
+		}
+	},
+)
+
 const assetAppManifest = {
 	...manifest,
 	kody: {
@@ -748,18 +820,20 @@ test('workspace-path publish stores check files keyed from the repo root', async
 
 test('returns no-op when commit is already current', async () => {
 	setupPublish()
+	mockModule.loadPublishedSourceSnapshot.mockResolvedValue({
+		files: { 'package.json': '{"key":"{{secret:LIVE}}"}' },
+	})
 	const alreadyPublished = {
 		status: 'already_published',
 		published_commit: 'commit-old',
+		legacy_placeholder_publish_notice: expect.stringContaining(
+			'adminPackageCodemodDryRun',
+		),
 	}
 
 	await expect(
 		publish({ newCommit: 'commit-old', files: {} }),
 	).resolves.toEqual(alreadyPublished)
-	// Re-invoking after a partial/timed-out publish whose D1 published_commit
-	// already matches the pushed HEAD must stay a no-op. This is what makes
-	// overlapping inline + durable escalation safe: the second attempt cannot
-	// double-apply checks or D1 writes.
 	await expect(
 		publish({
 			newCommit: 'commit-old',
