@@ -81,6 +81,9 @@ function buildOnboardingGuidance(input: SearchGuidanceContext) {
 		? ` ${query} `.replace(` ${host.alias} `, ' ').trim()
 		: query
 	if (
+		/\b(?:add|connect(?:ing)?)\b.*\b(?:mcp servers?|apps?|tools?) (?:to|into|with|in) kody\b/.test(
+			query,
+		) ||
 		/\b(?:api keys?|credentials?|employees?|integrations?|kody cli|packages?|repositor(?:y|ies)|secrets?|tokens?)\b/.test(
 			otherTargets,
 		) ||
