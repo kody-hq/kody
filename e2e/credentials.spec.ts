@@ -25,7 +25,14 @@ test('both credential setup links let you review and edit a Key allowlist', asyn
 	const hosts = page.getByRole('textbox', { name: 'Allowed hosts' })
 	const value = page.getByLabel('Value', { exact: true })
 	const save = page.getByTestId('connect-credential-save')
-	await expect(hosts).toBeInViewport()
+	const advanced = page.getByText('Advanced configuration', { exact: true })
+	await expect(value).toBeVisible()
+	await expect(save).toBeVisible()
+	await expect(hosts).toBeHidden()
+	await expect(page.getByLabel('Name', { exact: true })).toBeHidden()
+	await advanced.focus()
+	await page.keyboard.press('Enter')
+	await expect(hosts).toBeVisible()
 	await expect(hosts).toHaveValue('SENTRY.io\nkent-c-dodds-tech-llc.sentry.io')
 	await value.fill('first-test-key')
 	await save.click()
@@ -327,12 +334,19 @@ test('the creation link saves Key, URL, and login credentials from their prefill
 		),
 	)
 	await expect(page.getByRole('heading', { name: 'Add a key' })).toBeVisible()
+	const advancedConfiguration = page.getByText('Advanced configuration', {
+		exact: true,
+	})
+	await expect(page.getByLabel('Value', { exact: true })).toBeVisible()
+	await expect(page.getByLabel('Name', { exact: true })).toBeHidden()
+	await advancedConfiguration.click()
 	await expect(
 		page.getByText('This link asks for a Key credential.'),
 	).toBeVisible()
 	await expect(page.getByTestId('credential-kind-oauth')).toHaveCount(0)
 	await expect(page.getByLabel('Name')).toHaveValue('DIGEST_KEY')
 	await expect(page.getByLabel(/Allowed hosts/)).toHaveValue('api.resend.com')
+	await advancedConfiguration.click()
 	await page.getByRole('textbox', { name: 'Value' }).fill(value)
 	await page.getByTestId('connect-credential-save').click()
 	await expect(page.getByTestId('connect-credential-saved')).toContainText(
@@ -366,6 +380,7 @@ test('the creation link saves Key, URL, and login credentials from their prefill
 	// A hinted kind can change; OAuth hands the prefill to /connect/oauth.
 	await page.goto('/connect/credential?kind=secret&provider=github')
 	await waitForClientHydration(page)
+	await expect(advancedConfiguration).toHaveCount(0)
 	const otherKinds = page.getByTestId('connect-credential-other-kinds')
 	await expect(page.getByTestId('credential-kind-secret')).toBeVisible()
 	await expect(page.getByTestId('credential-kind-oauth')).toBeHidden()
@@ -564,6 +579,7 @@ test('a bare create page leads with the agent prompt, and links open the form di
 	await expect(page.getByTestId('connect-credential-agent-first')).toHaveCount(
 		0,
 	)
+	await page.getByText('Advanced configuration', { exact: true }).click()
 	await expect(page.getByLabel('Name')).toHaveValue('LOCKED_KEY')
 	await expect(page.getByLabel('Only selected packages')).toBeChecked()
 	const missing = page.getByRole('list', { name: 'Allowed packages' })
@@ -583,6 +599,7 @@ test('a bare create page leads with the agent prompt, and links open the form di
 	await expect(page.getByTestId('connect-credential-agent-first')).toHaveCount(
 		0,
 	)
+	await page.getByText('Advanced configuration', { exact: true }).click()
 	await expect(
 		page.getByTestId('connect-credential-package-key'),
 	).toContainText('can read this key')

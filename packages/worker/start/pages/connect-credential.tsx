@@ -21,7 +21,11 @@ import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
 import { PasswordRevealInput } from '../components/password-reveal-input.tsx'
 
 import { WorkspaceScopeNotice } from '../components/workspace-scope-notice.tsx'
-import { AccountManagementShell } from './account-management-components.tsx'
+import {
+	accountDisclosureCss,
+	AccountManagementShell,
+} from './account-management-components.tsx'
+import { Stack } from '../components/layout.tsx'
 import {
 	credentialCreateHandoffHref,
 	credentialCreateMode,
@@ -76,6 +80,8 @@ import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { Input, Textarea } from '../components/input.tsx'
 import { Field } from '../components/field.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
+const keyNamePattern = String.raw`[a-zA-Z0-9._\-]+`
+const validKeyName = new RegExp(`^${keyNamePattern}$`)
 const primaryButtonCss = {
 	justifySelf: 'start',
 }
@@ -307,6 +313,218 @@ export function ConnectCredentialRoute({
 				</section>
 			)
 		}
+		const nameField = (
+			<div css={fieldCss}>
+				<label htmlFor="connect-credential-name" css={fieldLabelCss}>
+					Name
+				</label>
+				<Input
+					id="connect-credential-name"
+					required
+					pattern={keyNamePattern}
+					onInvalid={(event) => {
+						const details = event.currentTarget.closest('details')
+						if (details) details.open = true
+					}}
+					value={state.name}
+					placeholder="OPENAI_API_KEY"
+					onChange={(event) => {
+						setSeededReplaceLocksForId(null)
+						update({
+							name: event.currentTarget.value,
+							replaceExisting: false,
+						})
+					}}
+				/>
+				<span css={mutedCss}>
+					{isKey ? (
+						<>
+							Packages declare a need and use it through{' '}
+							<code>credential(key)</code>. They never see the value.
+						</>
+					) : (
+						'Packages ask Kody to use it by name. They never see the value.'
+					)}
+				</span>
+			</div>
+		)
+		const existingCredentialNotice = kindConflict ? (
+			<p css={errorCss} data-testid="connect-credential-kind-conflict">
+				{kindConflict}
+			</p>
+		) : existing ? (
+			<label
+				css={{
+					display: 'flex',
+					gap: spacing.sm,
+					alignItems: 'center',
+				}}
+			>
+				<Checkbox
+					checked={state.replaceExisting}
+					data-testid="connect-credential-replace"
+					onChange={(event) => {
+						const replaceExisting = event.currentTarget.checked
+						const seedLocks =
+							replaceExisting && seededReplaceLocksForId !== existing.id
+						if (seedLocks) setSeededReplaceLocksForId(existing.id)
+						update({
+							replaceExisting,
+							allowedPackages: seedLocks
+								? [
+										...new Set([
+											...(existing.lockedToPackageIds ?? []),
+											...state.allowedPackages,
+										]),
+									]
+								: state.allowedPackages,
+							provider:
+								replaceExisting && !state.provider.trim()
+									? (existing.provider ?? '')
+									: state.provider,
+						})
+					}}
+				/>
+				<span>
+					{isKey ? (
+						<>
+							A credential named <code>{existing.name}</code> already exists.
+							Replace it using the allowed hosts and package access below.
+						</>
+					) : (
+						<>
+							A credential named <code>{existing.name}</code> already exists.
+							Replace it (edit package locks below; its hosts become the ones
+							below).
+						</>
+					)}
+				</span>
+			</label>
+		) : null
+		const keyHostsField = isKey ? (
+			<Field
+				label="Allowed hosts"
+				description={
+					<>
+						{hostsHint(kind)} Enter one host per line or separate hosts with
+						commas.
+						{state.replaceExisting
+							? ' Leave blank to keep the current hosts.'
+							: ' With no hosts, Kody won’t send the value to any host.'}
+					</>
+				}
+				error={hostError}
+			>
+				<Textarea
+					id="connect-credential-hosts"
+					rows={2}
+					value={hosts}
+					placeholder="api.example.com"
+					onChange={(event) => setEditedKeyHosts(event.currentTarget.value)}
+				/>
+			</Field>
+		) : null
+		const valueFields =
+			kind === 'login' ? (
+				renderLoginFields({ state, update })
+			) : (
+				<div css={fieldCss}>
+					<label htmlFor="connect-credential-value" css={fieldLabelCss}>
+						Value
+					</label>
+					<PasswordRevealInput
+						id="connect-credential-value"
+						required
+						autoFocus={!isKey && Boolean(state.name)}
+						{...passwordManagerIgnoreProps}
+						value={state.value}
+						placeholder={valuePlaceholder(kind)}
+						revealNoun="value"
+						revealed={showValue}
+						onRevealedChange={(next) => {
+							setShowValue(next)
+						}}
+						onChange={(event) => update({ value: event.currentTarget.value })}
+					/>
+					<span css={mutedCss}>
+						Only Kody sees the value. Agents and package code never do.
+					</span>
+				</div>
+			)
+		const configurationFields = (
+			<>
+				{isKey ? null : (
+					<div css={fieldCss}>
+						<label htmlFor="connect-credential-hosts" css={fieldLabelCss}>
+							Hosts <span css={labelHintCss}>(one per line)</span>
+						</label>
+						<Textarea
+							id="connect-credential-hosts"
+							rows={2}
+							required
+							value={state.hosts}
+							placeholder="api.example.com or *.example.com"
+							onChange={(event) => update({ hosts: event.currentTarget.value })}
+						/>
+						<span css={mutedCss}>{hostsHint(kind)}</span>
+					</div>
+				)}
+				{kind === 'login' ? renderLoginExchange({ state, update }) : null}
+				<div css={fieldCss}>
+					<label htmlFor="connect-credential-provider" css={fieldLabelCss}>
+						Provider <span css={labelHintCss}>(optional)</span>
+					</label>
+					<Input
+						id="connect-credential-provider"
+						value={state.provider}
+						placeholder="openai"
+						onChange={(event) =>
+							update({ provider: event.currentTarget.value })
+						}
+					/>
+				</div>
+				<div css={fieldCss}>
+					<label htmlFor="connect-credential-description" css={fieldLabelCss}>
+						Description <span css={labelHintCss}>(optional)</span>
+					</label>
+					<Input
+						id="connect-credential-description"
+						value={state.description}
+						onChange={(event) =>
+							update({ description: event.currentTarget.value })
+						}
+					/>
+				</div>
+				<PackageAccessField
+					state={state}
+					packages={input.packages}
+					orgSlug={input.orgSlug}
+					packageKeys={isKey}
+					update={update}
+				/>
+				<div css={fieldCss}>
+					<label htmlFor="connect-credential-expires" css={fieldLabelCss}>
+						Expires <span css={labelHintCss}>(optional)</span>
+					</label>
+					<Input
+						id="connect-credential-expires"
+						type="date"
+						value={expiresAtDateValue(state.expiresAt)}
+						onChange={(event) =>
+							update({ expiresAt: event.currentTarget.value })
+						}
+					/>
+					{expiresAtHasTime(state.expiresAt) ? (
+						<span css={mutedCss} data-testid="connect-credential-expires-time">
+							The link sets {state.expiresAt} (UTC). Pick a date to change it.
+						</span>
+					) : null}
+					{existing?.expiresAt && state.replaceExisting && !state.expiresAt ? (
+						<span css={mutedCss}>Leave empty to keep its current expiry.</span>
+					) : null}
+				</div>
+			</>
+		)
 		return (
 			<section css={cardCss} data-testid="connect-credential-key-form">
 				<form
@@ -316,221 +534,29 @@ export function ConnectCredentialRoute({
 						void saveKey(event, kind, { ...state, hosts })
 					}}
 				>
-					<div css={fieldCss}>
-						<label htmlFor="connect-credential-name" css={fieldLabelCss}>
-							Name
-						</label>
-						<Input
-							id="connect-credential-name"
-							required
-							pattern="[a-zA-Z0-9._\-]+"
-							value={state.name}
-							placeholder="OPENAI_API_KEY"
-							onChange={(event) => {
-								setSeededReplaceLocksForId(null)
-								update({
-									name: event.currentTarget.value,
-									replaceExisting: false,
-								})
-							}}
-						/>
-						<span css={mutedCss}>
-							{isKey ? (
-								<>
-									Packages declare a need and use it through{' '}
-									<code>credential(key)</code>. They never see the value.
-								</>
-							) : (
-								'Packages ask Kody to use it by name. They never see the value.'
-							)}
-						</span>
-					</div>
-					{kindConflict ? (
-						<p css={errorCss} data-testid="connect-credential-kind-conflict">
-							{kindConflict}
-						</p>
-					) : existing ? (
-						<label
-							css={{
-								display: 'flex',
-								gap: spacing.sm,
-								alignItems: 'center',
-							}}
-						>
-							<Checkbox
-								checked={state.replaceExisting}
-								data-testid="connect-credential-replace"
-								onChange={(event) => {
-									const replaceExisting = event.currentTarget.checked
-									const seedLocks =
-										replaceExisting && seededReplaceLocksForId !== existing.id
-									if (seedLocks) setSeededReplaceLocksForId(existing.id)
-									update({
-										replaceExisting,
-										allowedPackages: seedLocks
-											? [
-													...new Set([
-														...(existing.lockedToPackageIds ?? []),
-														...state.allowedPackages,
-													]),
-												]
-											: state.allowedPackages,
-										provider:
-											replaceExisting && !state.provider.trim()
-												? (existing.provider ?? '')
-												: state.provider,
-									})
-								}}
-							/>
-							<span>
-								{isKey ? (
-									<>
-										A credential named <code>{existing.name}</code> already
-										exists. Replace it using the allowed hosts and package
-										access below.
-									</>
-								) : (
-									<>
-										A credential named <code>{existing.name}</code> already
-										exists. Replace it (edit package locks below; its hosts
-										become the ones below).
-									</>
-								)}
-							</span>
-						</label>
-					) : null}
-					{isKey ? (
-						<Field
-							label="Allowed hosts"
-							description={
-								<>
-									{hostsHint(kind)} Enter one host per line or separate hosts
-									with commas.
-									{state.replaceExisting
-										? ' Leave blank to keep the current hosts.'
-										: ' With no hosts, Kody won’t send the value to any host.'}
-								</>
-							}
-							error={hostError}
-						>
-							<Textarea
-								id="connect-credential-hosts"
-								rows={2}
-								value={hosts}
-								placeholder="api.example.com"
-								onChange={(event) =>
-									setEditedKeyHosts(event.currentTarget.value)
-								}
-							/>
-						</Field>
-					) : null}
-					{kind === 'login' ? (
-						renderLoginFields({ state, update })
+					{collapseKeyConfiguration ? (
+						<>
+							{valueFields}
+							{existingCredentialNotice}
+							<details css={accountDisclosureCss}>
+								<summary>Advanced configuration</summary>
+								<Stack>
+									{renderKindChooser({ query, href })}
+									{nameField}
+									{keyHostsField}
+									{configurationFields}
+								</Stack>
+							</details>
+						</>
 					) : (
-						<div css={fieldCss}>
-							<label htmlFor="connect-credential-value" css={fieldLabelCss}>
-								Value
-							</label>
-							<PasswordRevealInput
-								id="connect-credential-value"
-								required
-								autoFocus={!isKey && Boolean(state.name)}
-								{...passwordManagerIgnoreProps}
-								value={state.value}
-								placeholder={valuePlaceholder(kind)}
-								revealNoun="value"
-								revealed={showValue}
-								onRevealedChange={(next) => {
-									setShowValue(next)
-								}}
-								onChange={(event) =>
-									update({ value: event.currentTarget.value })
-								}
-							/>
-							<span css={mutedCss}>
-								Only Kody sees the value. Agents and package code never do.
-							</span>
-						</div>
+						<>
+							{nameField}
+							{existingCredentialNotice}
+							{keyHostsField}
+							{valueFields}
+							{configurationFields}
+						</>
 					)}
-					{isKey ? null : (
-						<div css={fieldCss}>
-							<label htmlFor="connect-credential-hosts" css={fieldLabelCss}>
-								Hosts <span css={labelHintCss}>(one per line)</span>
-							</label>
-							<Textarea
-								id="connect-credential-hosts"
-								rows={2}
-								required
-								value={state.hosts}
-								placeholder="api.example.com or *.example.com"
-								onChange={(event) =>
-									update({ hosts: event.currentTarget.value })
-								}
-							/>
-							<span css={mutedCss}>{hostsHint(kind)}</span>
-						</div>
-					)}
-					{kind === 'login' ? renderLoginExchange({ state, update }) : null}
-					<div css={fieldCss}>
-						<label htmlFor="connect-credential-provider" css={fieldLabelCss}>
-							Provider <span css={labelHintCss}>(optional)</span>
-						</label>
-						<Input
-							id="connect-credential-provider"
-							value={state.provider}
-							placeholder="openai"
-							onChange={(event) =>
-								update({ provider: event.currentTarget.value })
-							}
-						/>
-					</div>
-					<div css={fieldCss}>
-						<label htmlFor="connect-credential-description" css={fieldLabelCss}>
-							Description <span css={labelHintCss}>(optional)</span>
-						</label>
-						<Input
-							id="connect-credential-description"
-							value={state.description}
-							onChange={(event) =>
-								update({ description: event.currentTarget.value })
-							}
-						/>
-					</div>
-					<PackageAccessField
-						state={state}
-						packages={input.packages}
-						orgSlug={input.orgSlug}
-						packageKeys={isKey}
-						update={update}
-					/>
-					<div css={fieldCss}>
-						<label htmlFor="connect-credential-expires" css={fieldLabelCss}>
-							Expires <span css={labelHintCss}>(optional)</span>
-						</label>
-						<Input
-							id="connect-credential-expires"
-							type="date"
-							value={expiresAtDateValue(state.expiresAt)}
-							onChange={(event) =>
-								update({ expiresAt: event.currentTarget.value })
-							}
-						/>
-						{expiresAtHasTime(state.expiresAt) ? (
-							<span
-								css={mutedCss}
-								data-testid="connect-credential-expires-time"
-							>
-								The link sets {state.expiresAt} (UTC). Pick a date to change it.
-							</span>
-						) : null}
-						{existing?.expiresAt &&
-						state.replaceExisting &&
-						!state.expiresAt ? (
-							<span css={mutedCss}>
-								Leave empty to keep its current expiry.
-							</span>
-						) : null}
-					</div>
 					{input.linkProblem ? (
 						<p css={errorCss} data-testid="connect-credential-link-problem">
 							{input.linkProblem}
@@ -583,6 +609,11 @@ export function ConnectCredentialRoute({
 	)
 	const orgSlug = data?.orgSlug ?? ''
 	const selected = query.kind ?? 'secret'
+	const collapseKeyConfiguration =
+		selected === 'secret' &&
+		query.name !== null &&
+		validKeyName.test(query.name) &&
+		parseKeyHosts(query.allowedHosts.join('\n'), []).ok
 	const agentFirst = !manual && credentialCreateShowsAgentFirst(search)
 	const matches = data ? findMatchingCredentials(data.credentials, query) : []
 	const packages = data?.packages ?? []
@@ -682,14 +713,16 @@ export function ConnectCredentialRoute({
 					</section>
 				) : (
 					<>
-						<section
-							ref={manualFormFocusRef}
-							tabIndex={-1}
-							aria-label="Credential kind"
-							css={{ display: 'grid', gap: spacing.sm, outline: 'none' }}
-						>
-							{renderKindChooser({ query, href })}
-						</section>
+						{collapseKeyConfiguration ? null : (
+							<section
+								ref={manualFormFocusRef}
+								tabIndex={-1}
+								aria-label="Credential kind"
+								css={{ display: 'grid', gap: spacing.sm, outline: 'none' }}
+							>
+								{renderKindChooser({ query, href })}
+							</section>
+						)}
 
 						{renderKindBody({
 							kind: selected,
