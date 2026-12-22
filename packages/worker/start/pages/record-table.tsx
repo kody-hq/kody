@@ -273,14 +273,8 @@ const toolbarCss: CSSObject = {
 	flexWrap: 'wrap' as const,
 	padding: `${spacing.sm} ${spacing.md}`,
 	borderBottom: `1px solid ${colors.borderSubtle}`,
-	// Conditional actions share field sizing so appearing buttons do not grow the row.
-	'& > button:not([data-stack-toggle])': {
-		borderWidth: '1px',
-		fontSize: 'var(--control-font-size, 1rem)',
-		lineHeight: 'var(--control-line-height, 1.2)',
-		paddingBlock: `var(--control-padding-y, ${spacing.md})`,
-		minHeight: 'var(--control-min-height, auto)',
-	},
+	// Toolbar buttons are `size="sm"`, the height of the dense fields beside
+	// them, so a conditional action appearing never grows the row.
 	'@container (max-width: 620px)': {
 		gap: spacing.xs,
 	},
@@ -963,7 +957,7 @@ export function RecordTable(props: RecordTableProps) {
 						hidden={virtualMode}
 						type="button"
 						variant="secondary"
-						size="xs"
+						size="sm"
 						iconOnly
 						data-stack-toggle=""
 						aria-label="Stack rows"
