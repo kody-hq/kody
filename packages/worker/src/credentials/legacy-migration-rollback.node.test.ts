@@ -28,6 +28,21 @@ test('a non-app package can restore its previous serving snapshot without inheri
 		APP_DB: db,
 		BUNDLE_ARTIFACTS_KV: createMemoryKvNamespace().kv,
 	} as Env
+	const unreadableHistory = {
+		...env,
+		APP_DB: new Proxy(db, {
+			get(target, key, receiver) {
+				if (key === 'prepare') {
+					return (sql: string) => {
+						if (sql.includes('SELECT previous_serving_commit'))
+							throw new Error('Serving history unavailable')
+						return target.prepare(sql)
+					}
+				}
+				return Reflect.get(target, key, receiver)
+			},
+		}),
+	}
 	await db
 		.prepare(`INSERT INTO entity_sources (id,user_id,entity_kind,entity_id,repo_id,published_commit,serving_commit,manifest_path,source_root,created_at,updated_at)
 		VALUES (?,?,'package',?,'repo-site','commit-a','commit-a','package.json','/',?,?)`)
@@ -67,10 +82,10 @@ test('a non-app package can restore its previous serving snapshot without inheri
 			source: { ...(await readSource()), published_commit },
 			files,
 		})
-	const advance = async (commit: string) => {
+	const advance = async (commit: string, advanceEnv = env) => {
 		const source = await readSource()
 		const statements = await planServingLegacyMigrationApprovals({
-			env,
+			env: advanceEnv,
 			source,
 			commit,
 		})
@@ -109,11 +124,19 @@ test('a non-app package can restore its previous serving snapshot without inheri
 			'import { credential } from "kody:runtime"; export const run = async () => (await credential("mail")).fetch("https://mail.example")',
 	})
 	expect(previousServingCommit()).toBeNull()
-	await expect(advance('commit-b')).resolves.toBe(true)
+	await expect(advance('commit-b', unreadableHistory)).resolves.toBe(true)
 	await expect(pending()).resolves.toEqual(new Set(['mail', 'other']))
 
 	const source = await readSource()
 	expect(previousServingCommit()).toBe('commit-a')
+	await expect(
+		checkLegacyPlaceholderPublish({
+			env: unreadableHistory,
+			source,
+			files: original,
+			nextCommit: 'commit-c',
+		}),
+	).resolves.toMatchObject({ block: true })
 	await expect(
 		checkLegacyPlaceholderPublish({
 			env,

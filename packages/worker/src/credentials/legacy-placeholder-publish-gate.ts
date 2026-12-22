@@ -114,16 +114,14 @@ export async function checkLegacyPlaceholderPublish(input: {
 		}
 	}
 	const decision = decideLegacyPlaceholderPublish(next, serving)
-	if (decision?.block && next.complete) {
-		try {
-			if (await findExactServingRollback(input)) {
-				return {
-					block: false,
-					message: `This publish restores a previously serving source snapshot. ${migrationHint}`,
-				}
-			}
-		} catch (error) {
-			reportHandledError('legacy-placeholder-publish-rollback', error)
+	if (
+		decision?.block &&
+		next.complete &&
+		(await findExactServingRollback(input))
+	) {
+		return {
+			block: false,
+			message: `This publish restores a previously serving source snapshot. ${migrationHint}`,
 		}
 	}
 	return decision

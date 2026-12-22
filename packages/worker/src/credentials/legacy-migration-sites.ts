@@ -57,34 +57,39 @@ export async function findExactServingRollback(input: {
 }) {
 	const { source } = input
 	if (!source.serving_commit) return null
-	const history = await input.env.APP_DB.prepare(
-		`SELECT previous_serving_commit FROM entity_sources
+	try {
+		const history = await input.env.APP_DB.prepare(
+			`SELECT previous_serving_commit FROM entity_sources
 		WHERE id = ? AND user_id = ? AND entity_id = ? AND repo_id = ?
 			AND serving_commit = ? AND previous_serving_commit IS NOT NULL
 			AND deleted_at IS NULL`,
-	)
-		.bind(
-			source.id,
-			source.user_id,
-			source.entity_id,
-			source.repo_id,
-			source.serving_commit,
 		)
-		.first<{ previous_serving_commit: string }>()
-	if (!history) return null
-	const prior = await readLegacyPlaceholderBaseline({
-		...input,
-		servingCommit: history.previous_serving_commit,
-	})
-	if (
-		prior?.repoId !== source.repo_id ||
-		prior.entityId !== source.entity_id ||
-		prior.manifestPath !== source.manifest_path ||
-		prior.sourceRoot !== source.source_root ||
-		!publishedSourceSnapshotFilesMatch(prior, input.files)
-	)
+			.bind(
+				source.id,
+				source.user_id,
+				source.entity_id,
+				source.repo_id,
+				source.serving_commit,
+			)
+			.first<{ previous_serving_commit: string }>()
+		if (!history) return null
+		const prior = await readLegacyPlaceholderBaseline({
+			...input,
+			servingCommit: history.previous_serving_commit,
+		})
+		if (
+			prior?.repoId !== source.repo_id ||
+			prior.entityId !== source.entity_id ||
+			prior.manifestPath !== source.manifest_path ||
+			prior.sourceRoot !== source.source_root ||
+			!publishedSourceSnapshotFilesMatch(prior, input.files)
+		)
+			return null
+		return history.previous_serving_commit
+	} catch (error) {
+		reportHandledError('legacy-placeholder-publish-rollback', error)
 		return null
-	return history.previous_serving_commit
+	}
 }
 
 export async function scanLegacyMigrationSites(files: Record<string, string>) {
