@@ -906,6 +906,16 @@ export function RecordTable(props: RecordTableProps) {
 			</table>
 		)
 
+		/*
+		 * With no rows there is nothing to export, hide, or stack. Without a
+		 * page toolbar the controls go; beside a page's own search they keep
+		 * their space, so a search with no matches does not widen the box
+		 * being typed into.
+		 */
+		const gridEmpty = !virtualMode && resolved.rows.length === 0
+		const emptyControlsCss = gridEmpty
+			? { visibility: 'hidden' as const }
+			: undefined
 		const controls =
 			props.toolbar ||
 			props.countLabel ||
@@ -940,13 +950,18 @@ export function RecordTable(props: RecordTableProps) {
 						/>
 					) : null}
 
-					{props.dataControls ? (
-						<RecordTableDataControls
-							model={model}
-							iconOnly={props.compactToolbar}
-							columns={props.columns}
-							options={props.dataControls}
-						/>
+					{props.dataControls && !(gridEmpty && !props.toolbar) ? (
+						<div
+							inert={gridEmpty}
+							css={[{ display: 'contents' }, emptyControlsCss]}
+						>
+							<RecordTableDataControls
+								model={model}
+								iconOnly={props.compactToolbar}
+								columns={props.columns}
+								options={props.dataControls}
+							/>
+						</div>
 					) : null}
 					{props.countLabel ? (
 						<p css={countCss} data-busy={props.busy ? 'true' : undefined}>
@@ -954,7 +969,8 @@ export function RecordTable(props: RecordTableProps) {
 						</p>
 					) : null}
 					<Button
-						hidden={virtualMode}
+						hidden={virtualMode || (gridEmpty && !props.toolbar)}
+						inert={gridEmpty}
 						type="button"
 						variant="secondary"
 						size="sm"
@@ -966,7 +982,11 @@ export function RecordTable(props: RecordTableProps) {
 						onClick={() => setStacked((value) => !value)}
 						css={{
 							marginInlineStart: props.countLabel ? undefined : 'auto',
-							display: virtualMode ? 'none' : undefined,
+							display:
+								virtualMode || (gridEmpty && !props.toolbar)
+									? 'none'
+									: undefined,
+							...emptyControlsCss,
 							'&[aria-pressed="true"]': {
 								backgroundColor: colors.primarySoftest,
 							},
@@ -1187,6 +1207,7 @@ export function RecordTable(props: RecordTableProps) {
 								!props.dataControls.manual &&
 								!props.dataControls.state?.pagination
 							}
+							hideWhenEmpty={!props.toolbar}
 						/>
 					) : null}
 					{props.footer ? <div css={footerCss}>{props.footer}</div> : null}
