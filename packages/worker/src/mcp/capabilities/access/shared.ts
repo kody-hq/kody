@@ -17,6 +17,9 @@ import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { z } from 'zod'
 import { inviteState } from '#worker/orgs/invite-state.ts'
+import { chatGrantTargets } from '#worker/orgs/chat-grant-targets.ts'
+import { requireChatEnabled } from '#worker/chat/feature.ts'
+import { isChatPermission } from '#universal/chat-permissions.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { getMachineCapability } from '#worker/execution-contexts/machine-capabilities.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
@@ -238,6 +241,8 @@ export function manageAccessPermission(
 	resourceType: OrgResourceType,
 ): OrgPermission {
 	switch (resourceType) {
+		case 'chat':
+			return 'chat:manage_access'
 		case 'file':
 			return 'file:manage_access'
 		case 'package':
@@ -383,6 +388,25 @@ async function grantTargetCheck(
 				family,
 				permission: manageAccessPermission(family),
 				resource: credentialResource(orgId, credential),
+			}
+		}
+		case 'chat': {
+			if (purpose === 'grant')
+				await requireChatEnabled(
+					ctx.env.APP_DB,
+					requireMcpRequest(ctx.callerContext),
+				)
+			const rooms = await chatGrantTargets(ctx.env.APP_DB, orgId, [resourceId])
+			const label = rooms.get(resourceId)
+			if (label === undefined) {
+				throw new McpCallerError(
+					'Chat room was not found in this organization.',
+				)
+			}
+			return {
+				family: resourceType,
+				permission: manageAccessPermission(resourceType),
+				resource: { type: resourceType, id: resourceId, orgId, label },
 			}
 		}
 		case 'file': {
@@ -609,6 +633,18 @@ export async function resolveAuthorizedGrantPermissions(
 		)
 	}
 	if (input.family !== 'org') return permissions
+	if (
+		permissions.some(
+			(permission) =>
+				isChatPermission(permission) &&
+				!input.alreadyHeld?.includes(permission),
+		)
+	) {
+		await requireChatEnabled(
+			ctx.env.APP_DB,
+			requireMcpRequest(ctx.callerContext),
+		)
+	}
 	const restricted = permissions.filter(
 		(permission) =>
 			restrictedOrgGrantPermissions.has(permission) &&

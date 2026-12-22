@@ -176,6 +176,7 @@ export async function applyCreditTopUpFromCheckoutSession(input: {
 	}
 	const result = await applyCreditPayment({
 		db: input.env.APP_DB,
+		env: input.env,
 		userId: orgId,
 		kind: 'top_up',
 		amountCents,

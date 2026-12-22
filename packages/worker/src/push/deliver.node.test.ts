@@ -168,3 +168,22 @@ test('a browser that signs in to another account moves its subscription', async 
 	).toBe(true)
 	expect(await listBrowserPushDevices(db, 'user-other')).toEqual([])
 })
+
+test('a late push response cannot remove or mark another account’s device as used', async () => {
+	const { db, deliver, fetchImpl } = await setup()
+	const nextOwner = 'user-other'
+	for (const status of [410, 201]) {
+		fetchImpl.mockImplementationOnce(async (url) => {
+			await saveBrowserPushSubscription(db, {
+				userId: nextOwner,
+				endpoint: String(url),
+				...(await browserKeys()),
+				label: 'New owner',
+			})
+			return new Response(null, { status })
+		})
+	}
+	expect(await deliver('device_sign_in')).toEqual({ sent: 1, removed: 0 })
+	const devices = await listBrowserPushDevices(db, nextOwner)
+	expect(devices.map(({ lastUsedAt }) => lastUsedAt)).toEqual([null, null])
+})

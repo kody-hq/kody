@@ -75,6 +75,7 @@ import { adminPackagePlacementFailuresCapability } from './admin-package-placeme
 import { adminPackageArtifactEvidenceCapability } from './admin-package-artifact-evidence.ts'
 import { adminPackageJobAttributionRepairCapability } from './admin-package-job-attribution-repair.ts'
 import { adminPackageProvenanceCapability } from './admin-package-provenance.ts'
+import { adminPlatformExecutionCountsCapability } from './admin-platform-execution-counts.ts'
 import { adminPlatformOauthAppDeleteCapability } from './admin-platform-oauth-app-delete.ts'
 import { adminPlatformOauthAppListCapability } from './admin-platform-oauth-app-list.ts'
 import { adminPlatformOauthAppSaveCapability } from './admin-platform-oauth-app-save.ts'
@@ -150,6 +151,7 @@ import {
 } from './admin-publish-finalize-resume.ts'
 import { adminCredentialInventoryScanCapability } from './admin-credential-inventory-scan.ts'
 import { adminLegacyCredentialUsageCapability } from './admin-legacy-credential-usage.ts'
+import { adminLegacyCredentialMigrationPreviewCapability } from './admin-legacy-credential-migration-preview.ts'
 import { adminLegacyPlaceholderFleetAuditCapability } from './admin-legacy-placeholder-fleet-audit.ts'
 import { adminCredentialPathSegmentImpactCapability } from './admin-credential-path-segment-impact.ts'
 import { adminCredentialAllowedPackagesWouldBlockReportCapability } from './admin-credential-allowed-packages-would-block-report.ts'
@@ -167,6 +169,7 @@ import { adminPackageScopedSecretReportCapability } from './admin-package-scoped
 import { adminPackageAppUnknownPublisherReportCapability } from './admin-package-app-unknown-publisher-report.ts'
 import { adminUnmappableCredentialLockReportCapability } from './admin-unmappable-credential-lock-report.ts'
 import { adminCredentialBackfillCapability } from './admin-credential-backfill.ts'
+import { adminCredentialMappingHistoryBackfillCapability } from './admin-credential-mapping-history-backfill.ts'
 import { adminJobOwnerEnablementBackfillCapability } from './admin-job-owner-enablement-backfill.ts'
 import { adminJobCallerContextPackageIdBackfillCapability } from './admin-job-caller-context-package-id-backfill.ts'
 import { adminJobRunObservabilityResetCapability } from './admin-job-run-observability-reset.ts'
@@ -306,6 +309,7 @@ export const adminDomain = defineDomain({
 		adminProtectedMainMigrateCapability,
 		adminCredentialInventoryScanCapability,
 		adminLegacyCredentialUsageCapability,
+		adminLegacyCredentialMigrationPreviewCapability,
 		adminLegacyPlaceholderFleetAuditCapability,
 		adminCredentialPathSegmentImpactCapability,
 		adminCredentialAllowedPackagesWouldBlockReportCapability,
@@ -318,6 +322,7 @@ export const adminDomain = defineDomain({
 		adminPackageAppUnknownPublisherReportCapability,
 		adminUnmappableCredentialLockReportCapability,
 		adminCredentialBackfillCapability,
+		adminCredentialMappingHistoryBackfillCapability,
 		adminJobOwnerEnablementBackfillCapability,
 		adminJobCallerContextPackageIdBackfillCapability,
 		adminJobRunObservabilityResetCapability,
@@ -403,5 +408,6 @@ export const adminDomain = defineDomain({
 		adminOrgRestoreCapability,
 		adminPackageAppCustomHostnameRemoveCapability,
 		adminPreviewWorkerLogsQueryCapability,
+		adminPlatformExecutionCountsCapability,
 	],
 })

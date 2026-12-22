@@ -116,6 +116,12 @@ test('preview lists member jobs and own-login integrations', async () => {
 
 test('offboarding soft-deletes membership, disconnects integrations, applies job cancel', async () => {
 	const db = await createDb()
+	await db
+		.prepare(`INSERT INTO chat_grants (id,org_id,resource_type,resource_id,subject_type,subject_id,created_by_user_id,created_at,updated_at) VALUES
+		('room-member','org-1','chat','room-a','user','member-1','owner-1','now','now'),
+		('other-org','org-2','chat','room-b','user','member-1','owner-1','now','now'),
+		('other-person','org-1','chat','room-a','user','member-2','owner-1','now','now')`)
+		.run()
 	const previousGrant = {
 		orgAccess: { mode: 'selected', orgIds: ['org-1', 'org-2'] },
 		orgAccessVersion: await readOrgAccessLifecycleVersion(db),
@@ -130,6 +136,14 @@ test('offboarding soft-deletes membership, disconnects integrations, applies job
 		now: new Date('2026-10-01T12:00:00.000Z'),
 	})
 	expect(result.membershipSoftDeleted).toBe(true)
+	expect(result.grantsSoftDeleted).toBe(1)
+	expect(
+		(
+			await db
+				.prepare('SELECT id FROM chat_grants WHERE deleted_at IS NOT NULL')
+				.all()
+		).results,
+	).toEqual([{ id: 'room-member' }])
 	expect(result.disconnectedIntegrations).toEqual(['github'])
 	expect(result.jobDispositions).toEqual([
 		{ jobId: 'job-1', disposition: 'cancel' },

@@ -26,6 +26,7 @@ export const committedGeneratedEsModuleNames = [
 	'domain-account.generated.mjs',
 	'domain-admin.generated.mjs',
 	'domain-apps.generated.mjs',
+	'domain-chat.generated.mjs',
 	'domain-community.generated.mjs',
 	'domain-coding.generated.mjs',
 	'domain-email.generated.mjs',

@@ -92,9 +92,20 @@ async function seedOrg(db: D1Database, orgId: string, slug: string) {
 }
 
 test('soft delete and restore org within the restore window', async () => {
-	const { env, appDb, auditDb } = await createHarness()
+	const { env, appDb, auditDb, sqlite } = await createHarness()
 	const orgId = ownerIdFromStored('org-team-alpha')
 	await seedOrg(appDb, orgId, 'team-alpha')
+	const previousDeletion = '2026-09-30T11:00:00.000Z'
+	sqlite
+		.prepare(
+			`INSERT INTO chat_rooms (org_id, id, name, kind, created_by, created_at, deleted_at) VALUES
+		 (?, 'live', 'Ongoing', 'room', 'actor-1', '2026-01-01', NULL),
+		 (?, 'old', 'Closed', 'room', 'actor-1', '2026-01-01', ?)`,
+		)
+		.run(orgId, orgId, previousDeletion)
+	const rooms = sqlite.prepare(
+		'SELECT id, deleted_at FROM chat_rooms ORDER BY id',
+	)
 	const deleted = await softDeleteOrg({
 		env,
 		orgId,
@@ -107,6 +118,10 @@ test('soft delete and restore org within the restore window', async () => {
 		.bind(orgId)
 		.first<{ deleted_at: string | null }>()
 	expect(tombstoned?.deleted_at).toBe(deleted.deletedAt)
+	expect(rooms.all()).toEqual([
+		{ id: 'live', deleted_at: deleted.deletedAt },
+		{ id: 'old', deleted_at: previousDeletion },
+	])
 	const restoreNow = new Date(now.getTime() + 60_000)
 	await restoreOrg({
 		env,
@@ -119,6 +134,10 @@ test('soft delete and restore org within the restore window', async () => {
 		.bind(orgId)
 		.first<{ deleted_at: string | null }>()
 	expect(live?.deleted_at).toBeNull()
+	expect(rooms.all()).toEqual([
+		{ id: 'live', deleted_at: null },
+		{ id: 'old', deleted_at: previousDeletion },
+	])
 	const audits = await auditDb
 		.prepare(
 			`SELECT action FROM org_audit_events WHERE org_id = ? ORDER BY created_at ASC`,

@@ -4,7 +4,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
-import { expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -14,9 +14,21 @@ import { createInMemoryRunLogUsageEnv } from '#worker/test-support/run-log-usage
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { usageByPackageGetCapability } from './usage-by-package-get.ts'
+import type { CreditAttributionMeter } from '#universal/credit-attribution.ts'
 
 const email = 'usage-by-package-get@example.com'
 const username = 'usage-by-pkg'
+
+beforeEach(() => {
+	vi.useFakeTimers({
+		now: new Date('2026-07-15T12:00:00.000Z'),
+		toFake: ['Date'],
+	})
+})
+
+afterEach(() => {
+	vi.useRealTimers()
+})
 
 function createAttributionEnv() {
 	const stableUserId = testStableUserIdFromEmail(email)
@@ -83,7 +95,7 @@ function seedAttributionUnits(input: {
 	stableUserId: string
 	day: string
 	packageId: string
-	meter: 'unique_worker_days' | 'durable_object_rows_read'
+	meter: CreditAttributionMeter
 	units: number
 }) {
 	input.sqlite
@@ -179,6 +191,91 @@ test('usageByPackageGet attributes past-include Unique worker-days credits by pa
 		),
 	).toBe(true)
 })
+
+test('usageByPackageGet ranks packages and reports all meter units inside the include', async () => {
+	const month = utcMonthKey(new Date())
+	const { env, stableUserId, sqlite } = createAttributionEnv()
+	const day = `${month}-01`
+	const seed = (
+		packageId: string,
+		meter: CreditAttributionMeter,
+		units: number,
+	) =>
+		seedAttributionUnits({ sqlite, stableUserId, day, packageId, meter, units })
+
+	seed('pkg-alpha', 'unique_worker_days', 10)
+	seed('pkg-alpha', 'durable_object_rows_read', 300)
+	seed('pkg-alpha', 'customer_code_cpu_ms', 250)
+	seed('pkg-beta', 'unique_worker_days', 20)
+	seed('pkg-beta', 'durable_object_rows_read', 100)
+	seed('', 'unique_worker_days', 2)
+
+	const context = { env, callerContext: callerContext(stableUserId) }
+	const result = await usageByPackageGetCapability.handler({}, context)
+	expect(result.totalCreditsMicroUsd).toBe(0)
+	expect(result.rows.map((row) => row.packageId)).toEqual([
+		'pkg-beta',
+		'pkg-alpha',
+		'',
+	])
+	expect(result.rows[1]).toMatchObject({
+		name: 'Alpha Bot',
+		creditsMicroUsd: 0,
+		share: 0,
+		meters: [
+			{ meter: 'unique_worker_days', units: 10, creditsMicroUsd: 0 },
+			{ meter: 'durable_object_rows_read', units: 300, creditsMicroUsd: 0 },
+			{ meter: 'customer_code_cpu_ms', units: 250, creditsMicroUsd: 0 },
+		],
+	})
+	expect(result.rows[2]?.meters).toMatchObject([
+		{ meter: 'unique_worker_days', units: 2, creditsMicroUsd: 0 },
+	])
+	const sliced = await usageByPackageGetCapability.handler(
+		{ packageId: 'pkg-alpha' },
+		context,
+	)
+	expect(sliced.rows).toEqual([result.rows[1]])
+})
+
+test.each([
+	{ meter: 'rows read', betaRows: 400, betaCpu: 100 },
+	{ meter: 'CPU time', betaRows: 300, betaCpu: 500 },
+])(
+	'usageByPackageGet breaks included-usage ties by $meter',
+	async ({ betaRows, betaCpu }) => {
+		const { env, stableUserId, sqlite } = createAttributionEnv()
+		const day = `${utcMonthKey(new Date())}-01`
+		for (const { packageId, rows, cpu } of [
+			{ packageId: 'pkg-alpha', rows: 300, cpu: 250 },
+			{ packageId: 'pkg-beta', rows: betaRows, cpu: betaCpu },
+		]) {
+			for (const [meter, units] of [
+				['unique_worker_days', 10],
+				['durable_object_rows_read', rows],
+				['customer_code_cpu_ms', cpu],
+			] as const) {
+				seedAttributionUnits({
+					sqlite,
+					stableUserId,
+					day,
+					packageId,
+					meter,
+					units,
+				})
+			}
+		}
+
+		const result = await usageByPackageGetCapability.handler(
+			{},
+			{ env, callerContext: callerContext(stableUserId) },
+		)
+		expect(result.rows).toMatchObject([
+			{ packageId: 'pkg-beta', creditsMicroUsd: 0 },
+			{ packageId: 'pkg-alpha', creditsMicroUsd: 0 },
+		])
+	},
+)
 
 test('usageByPackageGet includes combined anonymous and named visitor spend', async () => {
 	const now = new Date()

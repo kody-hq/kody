@@ -1,3 +1,4 @@
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { registerSkillRestoreTests } from '#worker/test-support/repo-session-skill-restore.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -1010,18 +1011,18 @@ function lastWorkspaceBackend() {
 test('applyEdits rejects a write over the unified-diff line limit before applyEditPlan', async () => {
 	setCommonSessionFixtures()
 
-	await expect(
-		repoSession().applyEdits({
-			...session,
-			edits: [
-				{
-					kind: 'write',
-					path: 'assets/extracted.txt',
-					content: `${'line\n'.repeat(maxRepoSourceFileDiffLines)}last`,
-				},
-			],
-		}),
-	).rejects.toThrow(
+	const rejection = repoSession().applyEdits({
+		...session,
+		edits: [
+			{
+				kind: 'write',
+				path: 'assets/extracted.txt',
+				content: `${'line\n'.repeat(maxRepoSourceFileDiffLines)}last`,
+			},
+		],
+	})
+	await expect(rejection).rejects.toBeInstanceOf(McpCallerError)
+	await expect(rejection).rejects.toThrow(
 		/"assets\/extracted\.txt".*line limit for repo session unified diffs/s,
 	)
 	expect(lastWorkspaceBackend().applyEditPlan).not.toHaveBeenCalled()
@@ -1036,19 +1037,19 @@ test('applyEdits rejects replace on an existing file over the unified-diff line 
 		{ glob: false },
 	)
 
-	await expect(
-		repoSession().applyEdits({
-			...session,
-			edits: [
-				{
-					kind: 'replace',
-					path: 'assets/huge.txt',
-					search: 'tail',
-					replacement: 'next',
-				},
-			],
-		}),
-	).rejects.toThrow(
+	const rejection = repoSession().applyEdits({
+		...session,
+		edits: [
+			{
+				kind: 'replace',
+				path: 'assets/huge.txt',
+				search: 'tail',
+				replacement: 'next',
+			},
+		],
+	})
+	await expect(rejection).rejects.toBeInstanceOf(McpCallerError)
+	await expect(rejection).rejects.toThrow(
 		/"assets\/huge\.txt".*line limit for repo session unified diffs/s,
 	)
 	expect(lastWorkspaceBackend().applyEditPlan).not.toHaveBeenCalled()
@@ -1067,18 +1068,18 @@ test('applyEdits remaps raw Cloudflare shell EFBIG from applyEditPlan', async ()
 			}) as unknown as ReturnType<typeof createWorkspaceStateBackend>,
 	)
 
-	await expect(
-		repoSession().applyEdits({
-			...session,
-			edits: [
-				{
-					kind: 'write',
-					path: 'src/small.ts',
-					content: 'export const ok = true\n',
-				},
-			],
-		}),
-	).rejects.toThrow(
+	const rejection = repoSession().applyEdits({
+		...session,
+		edits: [
+			{
+				kind: 'write',
+				path: 'src/small.ts',
+				content: 'export const ok = true\n',
+			},
+		],
+	})
+	await expect(rejection).rejects.toBeInstanceOf(McpCallerError)
+	await expect(rejection).rejects.toThrow(
 		/"src\/small\.ts".*line limit for repo session unified diffs/s,
 	)
 })

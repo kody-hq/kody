@@ -1,3 +1,7 @@
+import {
+	roomState as chatRoomState,
+	participantState as chatParticipantState,
+} from './chat/state.ts'
 import { deviceAuthorizationState } from './oauth-device/device-authorization-state.ts'
 import { newsletterSignupState } from './newsletter/signup-state.ts'
 import { agentRegistrationState } from './agent-registration/agent-registration-state.ts'
@@ -36,6 +40,8 @@ import { orgTransferStagingState } from './org-transfer/staging-state.ts'
 
 /** Event-driven XState machines registered for graph docs and tests. */
 export const stateMachines = [
+	{ machine: chatRoomState, file: 'packages/worker/src/chat/state.ts' },
+	{ machine: chatParticipantState, file: 'packages/worker/src/chat/state.ts' },
 	{
 		machine: deviceAuthorizationState,
 		file: 'packages/worker/src/oauth-device/device-authorization-state.ts',

@@ -4,6 +4,7 @@ import type { PublishedSourceSnapshot } from '#worker/package-runtime/published-
 import { readEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { backfillCredentialMappingHistory } from './credential-mapping-history-backfill.ts'
 import { readLegacyMigrationEvidence } from './legacy-migration-sites.ts'
 import { proveLegacyMigrationBindings } from './prove-legacy-migration-bindings.ts'
 
@@ -17,6 +18,8 @@ test('OAuth migration refuses post-snapshot policy audit events but not descript
 		AUDIT_DB: createD1FromSqlite(audit),
 	} as Env
 	sqlite.exec(`
+		INSERT INTO orgs (id, slug, created_at, updated_at)
+		VALUES ('org', 'org', '2025-01-01', '2025-01-01');
 		INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, serving_commit, manifest_path, source_root, created_at, updated_at)
 		VALUES ('source', 'org', 'package', 'pkg', 'repo', 'commit-b', 'commit-a', 'package.json', '/', '2025-01-01', '2025-01-01');
 		INSERT INTO user_oauth_apps (user_id, slug, provider, client_id, token_url, api_base_url, flow)
@@ -70,6 +73,15 @@ test('OAuth migration refuses post-snapshot policy audit events but not descript
 	expect(evidence.complete).toBe(true)
 	const prove = () =>
 		proveLegacyMigrationBindings({ env, source, baseline, next, evidence })
+	const backfill = async () => {
+		for (let page = 0; page < 20; page++) {
+			sqlite.exec(
+				"UPDATE credential_mapping_history_coverage SET next_batch_at = ''",
+			)
+			if ((await backfillCredentialMappingHistory(env, 'org')).complete) return
+		}
+		throw new Error('Backfill did not complete')
+	}
 	const delivered = audit.prepare(`INSERT INTO org_audit_events
 		(id, org_id, action, resource_type, resource_id, result, details_json, created_at)
 		VALUES (?, 'org', ?, 'credential', 'oauth', 'success', ?, ?)`)
@@ -77,14 +89,29 @@ test('OAuth migration refuses post-snapshot policy audit events but not descript
 		'description',
 		'credential.details_updated',
 		'{"fields":["description"]}',
-		'2025-04-01',
+		'2025-04-01T00:00:00Z',
 	)
-	delivered.run('early-rename', 'credential.renamed', '{}', '2025-02-01')
+	delivered.run(
+		'early-rename',
+		'credential.renamed',
+		'{}',
+		'2025-02-01T00:00:00Z',
+	)
+	delivered.run(
+		'exact-baseline',
+		'credential.hosts_updated',
+		'{}',
+		'2025-03-01 00:00:00',
+	)
+	await backfill()
 	await expect(prove()).resolves.toMatchObject([{ credentialId: 'oauth' }])
 
-	delivered.run('rename', 'credential.renamed', '{}', '2025-04-01')
+	delivered.run('rename', 'credential.renamed', '{}', '2025-04-01T00:00:00Z')
+	sqlite.exec('DELETE FROM credential_mapping_history_coverage')
 	await expect(prove()).resolves.toEqual([])
-	audit.exec("DELETE FROM org_audit_events WHERE id = 'rename'")
+	await backfill()
+	await expect(prove()).resolves.toEqual([])
+	sqlite.exec('DELETE FROM credential_policy_history')
 	sqlite
 		.prepare(`INSERT INTO org_audit_outbox (id, org_id, payload_json, created_at)
 		VALUES ('pending-host-edit', 'org', ?, '2025-04-01')`)
@@ -99,6 +126,12 @@ test('OAuth migration refuses post-snapshot policy audit events but not descript
 	await expect(prove()).resolves.toEqual([])
 
 	sqlite.exec("DELETE FROM org_audit_outbox WHERE id = 'pending-host-edit'")
+	await expect(prove()).resolves.toEqual([])
+	sqlite.exec('DELETE FROM credential_policy_history')
+	audit.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 513)
+		INSERT INTO org_audit_events (id, org_id, action, result, created_at)
+		SELECT 'unrelated-' || i, 'org', 'credential.resolve', 'success', '2025-04-02' FROM n`)
+	await expect(prove()).resolves.toMatchObject([{ credentialId: 'oauth' }])
 	audit.exec('DROP TABLE org_audit_events')
-	await expect(prove()).rejects.toThrow('no such table: org_audit_events')
+	await expect(prove()).resolves.toMatchObject([{ credentialId: 'oauth' }])
 })

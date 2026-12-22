@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
+import { parse } from 'yaml'
 import {
 	assertCheckoutSatisfiesDeployWorkflowContract,
 	expectedContractEnvName,
@@ -7,6 +8,50 @@ import {
 	parseExpectedContractFromEnv,
 	parseExpectedContractFromWorkflowSource,
 } from './deploy-workflow-contract.ts'
+
+function deploySteps(workflow: 'deploy' | 'preview') {
+	const source = readFileSync(
+		new URL(`../../.github/workflows/${workflow}.yml`, import.meta.url),
+		'utf8',
+	)
+	type Step = { env?: Record<string, string>; run?: string }
+	const { jobs } = parse(source) as { jobs: { deploy: { steps: Array<Step> } } }
+	return jobs.deploy.steps
+}
+
+test('Chat pushes use the same optional VAPID settings as browser registration on origin', () => {
+	const steps = deploySteps('deploy')
+	const sync = (target: string) =>
+		steps.find((step) => step.env?.DEPLOY_SECRET_SYNC_TARGET === target)
+	for (const target of ['kody-production', 'kody-platform']) {
+		const step = sync(target)
+		for (const key of ['VAPID_PRIVATE_KEY', 'VAPID_SUBJECT']) {
+			expect(step?.env?.[key]).toBe(`\${{ secrets.${key} }}`)
+			expect(step?.run).toContain(`--set-from-env-optional ${key}`)
+		}
+	}
+	for (const target of ['kody-runtime', 'kody-jobs']) {
+		expect(sync(target)?.run).not.toContain('VAPID_PRIVATE_KEY')
+		expect(sync(target)?.env).not.toHaveProperty('VAPID_PRIVATE_KEY')
+	}
+})
+
+test('preview shares its own VAPID key between origin and platform', () => {
+	const step = deploySteps('preview').find((step) =>
+		step.run?.includes('PREVIEW_VAPID_PRIVATE_KEY='),
+	)
+	expect(step?.env).not.toHaveProperty('VAPID_PRIVATE_KEY')
+	expect(step?.run).toContain(
+		'extra_args+=(--set "VAPID_PRIVATE_KEY=$PREVIEW_VAPID_PRIVATE_KEY")',
+	)
+	expect(step?.run).toContain('app_extra_args=("${extra_args[@]}"')
+	expect(step?.run).toMatch(
+		/--name "\$APP_WORKER_NAME".*"\$\{app_extra_args\[@\]\}"/,
+	)
+	expect(step?.run).toMatch(
+		/--name "\$PLATFORM_WORKER_NAME".*"\$\{extra_args\[@\]\}"/,
+	)
+})
 
 test('archives live origin assets before the optional package-app release', () => {
 	const workflow = readFileSync(

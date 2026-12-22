@@ -135,7 +135,7 @@ export async function readOrgTransferGrants(
 			        (SELECT json_group_array(permission) FROM (
 			          SELECT permission FROM grant_permissions WHERE grant_id = g.id ORDER BY permission
 			        )) AS permissions_json
-			 FROM grants g
+			 FROM all_grants g
 			 LEFT JOIN profiles p ON g.subject_type = 'profile' AND p.id = g.subject_id AND p.org_id = g.org_id
 			 LEFT JOIN users u ON u.stable_user_id = p.acting_user_id AND u.deleted_at IS NULL
 			 LEFT JOIN saved_packages sp ON g.resource_type IN ('package', 'app') AND sp.id = g.resource_id AND sp.user_id = g.org_id

@@ -19,6 +19,7 @@ import type {
 
 /** Grantable resources a transfer leaves in the source org. */
 const resourceTypesThatStay = new Set([
+	'chat',
 	'memory',
 	'email',
 	'execution_context',
@@ -848,7 +849,9 @@ export function planOrgTransfer(
 			})
 			continue
 		}
-		if (resourceType === 'org') continue
+		// Room invitations and creator grants stay with the room. A moving
+		// app profile lost its grant above because the room never moves.
+		if (resourceType === 'org' || resourceType === 'chat') continue
 		// A creator's own grant follows them into the target when they are a
 		// member there; otherwise the target's grants decide who reaches it.
 		if (row['origin'] === 'created' && text(row, 'subject_type') === 'user') {

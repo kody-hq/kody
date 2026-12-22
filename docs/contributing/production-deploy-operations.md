@@ -18,6 +18,26 @@ candidate API edge to the candidate origin's `KodyApi` entrypoint. Each run
 seeds the synthetic org and packages, then mints an MCP OAuth credential and a
 short-lived API credential scoped to executing the saved packages.
 
+### Add a platform Durable Object to an existing candidate
+
+A regular Deploy stops at the candidate gate if its platform has a pending
+Durable Object migration. After a successful Validate on current main, a
+maintainer or admin can run [Deploy](../../.github/workflows/deploy.yml)
+manually with `candidate_platform_tag` set to the exact new tag, for example
+`chat-rooms-v1`. Review the migration and the tested release first. This input
+allows one pending additive platform tag on the fixed CI candidate. A retry
+after it was applied skips the migration. Unknown history, multiple pending
+tags, removals, transfers and renames fail closed.
+
+Deploy then runs the usual probes and proceeds toward production. Production
+still has its own migration gate. For Chat, confirm the production APP_DB step
+applied `0496-chat.sql` before using the
+[approved Worker operation](#approved-worker-operations) `migrate-platform`.
+Then rerun Deploy with the candidate input empty and verify the recorded tuple
+and health.
+
+### Rehearsal credentials and probes
+
 PR previews, candidates, and rehearsals require the repository Actions secret
 `CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN` for Artifacts REST. The token needs
 Artifacts Read and Artifacts Write on the CI account. Do not put the preview

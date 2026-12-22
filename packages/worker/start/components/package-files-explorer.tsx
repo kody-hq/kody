@@ -386,20 +386,22 @@ function PackageFilesExplorerContent({
 						>
 							<div css={treeHeadCss}>
 								<h2 css={treeHeadingCss}>Files</h2>
-								<div css={filterFieldCss}>
-									<span css={filterIconCss}>{searchIcon()}</span>
-									<Input
-										type="text"
-										role="searchbox"
-										inputMode="search"
-										autoComplete="off"
-										placeholder="Go to file"
-										aria-label="Filter files"
-										css={filterInputCss}
-										value={query}
-										onChange={(event) => setQuery(event.currentTarget.value)}
-									/>
-								</div>
+								{entries.length > 0 && (
+									<div css={filterFieldCss}>
+										<span css={filterIconCss}>{searchIcon()}</span>
+										<Input
+											type="text"
+											role="searchbox"
+											inputMode="search"
+											autoComplete="off"
+											placeholder="Go to file"
+											aria-label="Filter files"
+											css={filterInputCss}
+											value={query}
+											onChange={(event) => setQuery(event.currentTarget.value)}
+										/>
+									</div>
+								)}
 							</div>
 							{query.trim() ? (
 								<div css={treeScrollCss}>
@@ -1330,7 +1332,7 @@ const binaryCss = {
 } satisfies CSSObject
 
 const emptyCss = {
-	margin: `${spacing.sm} ${spacing.sm}`,
+	margin: `0 ${spacing.md} ${spacing.md}`,
 	color: colors.textMuted,
 	fontSize: typography.fontSize.sm,
 } satisfies CSSObject

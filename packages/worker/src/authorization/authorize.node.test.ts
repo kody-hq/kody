@@ -313,6 +313,39 @@ test('a resource grant lets a member act on that resource only', () => {
 	).toBe(false)
 })
 
+test('only effective room read or sharing permissions reveal room names in denials', () => {
+	const member = access({
+		isOwner: false,
+		permissions: new Set(['chat:create', 'chat:dm']),
+	})
+	const room = {
+		type: 'chat',
+		orgId: member.orgId,
+		id: 'room-a',
+		label: 'Budget',
+	} as const
+	const nameInDenial = (viewer: EffectivePermissions) =>
+		denial(checkPermission(viewer, 'chat:delete', room)).message
+	expect(nameInDenial(member)).not.toContain('Budget')
+	expect(
+		nameInDenial({
+			...member,
+			resourcePermissions: new Map([['chat:room-a', new Set(['chat:react'])]]),
+		}),
+	).not.toContain('Budget')
+	expect(
+		nameInDenial(access({ credentialScopes: new Set(['chat:react']) })),
+	).not.toContain('Budget')
+	for (const permission of ['chat:read', 'chat:manage_access'] as const) {
+		expect(
+			nameInDenial({
+				...member,
+				resourcePermissions: new Map([['chat:room-a', new Set([permission])]]),
+			}),
+		).toContain('Budget')
+	}
+})
+
 test('a credential denial names the credential by family and name, not by id, only to someone who can see it', () => {
 	const memberAccess = access({
 		isOwner: false,

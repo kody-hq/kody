@@ -26,6 +26,7 @@ export const builtinDomainModuleLoaders: Readonly<
 	account: () => import('./account/domain.ts').then((m) => m.accountDomain),
 	admin: () => import('./admin/domain.ts').then((m) => m.adminDomain),
 	apps: () => import('./apps/domain.ts').then((m) => m.appsDomain),
+	chat: () => import('./chat/domain.ts').then((m) => m.chatDomain),
 	community: () =>
 		import('./community/domain.ts').then((m) => m.communityDomain),
 	coding: () => import('./coding/domain.ts').then((m) => m.codingDomain),

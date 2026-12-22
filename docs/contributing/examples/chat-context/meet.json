@@ -1,0 +1,27 @@
+{
+	"stream_id": "f577d0ed-e90e-4afa-b95d-9800dd87e5c7",
+	"index": 0,
+	"final": true,
+	"origin": "2026-12-21T17:00:00Z",
+	"entries": [
+		{
+			"startTime": "2026-12-21T17:00:01.700Z",
+			"endTime": "2026-12-21T17:00:04Z",
+			"text": "Are we ready to playtest?",
+			"participant": "conferenceRecords/demo/participants/abc"
+		},
+		{
+			"startTime": "2026-12-21T17:00:03.500Z",
+			"endTime": "2026-12-21T17:00:05Z",
+			"text": "Ready."
+		}
+	],
+	"participants": [
+		{
+			"name": "conferenceRecords/demo/participants/abc",
+			"signedinUser": {
+				"displayName": "River"
+			}
+		}
+	]
+}
