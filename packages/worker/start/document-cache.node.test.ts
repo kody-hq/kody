@@ -24,6 +24,7 @@ test('native routes explicitly own anonymous cache eligibility and visibility TT
 		'/believe',
 		'/case-studies',
 		'/for/business',
+		'/for/landscapers',
 		'/with/claude',
 		'/use-cases/mcp-gateway',
 		'/blog',

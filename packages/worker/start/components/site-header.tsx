@@ -6,6 +6,7 @@ import { dismissOpenPopoverPanel } from '#client/popover-open.ts'
 import type { CSSObject } from '@emotion/react'
 import { BrandContextMenu } from './brand-context-menu.tsx'
 import { FeaturesMenu } from './features-menu.tsx'
+import { ForMenu } from './for-menu.tsx'
 import { KodyMark } from './kody-mark.tsx'
 import { SiteLink } from './site-link.tsx'
 import { lazy, Suspense, useRef, useState } from 'react'
@@ -45,7 +46,7 @@ export type SiteHeaderProps = {
 
 /**
  * Sticky site header from the 2026 landing redesign: brand, marketing nav
- * (Features · Community · Docs · Pricing · Blog), and the organization and account menu. The bottom hairline is a static CSS border so
+ * (Features · For · Community · Docs · Pricing · Blog), and the organization and account menu. The bottom hairline is a static CSS border so
  * it paints before JS.
  */
 const marketingLinks = [
@@ -147,6 +148,7 @@ export function SiteHeader(props: SiteHeaderProps) {
 				</BrandContextMenu>
 				<div css={navLinksCss}>
 					<FeaturesMenu currentPathname={props.currentPathname} />
+					<ForMenu currentPathname={props.currentPathname} />
 					{marketingLinks.map((link) => (
 						<SiteLink
 							key={link.href}
@@ -232,6 +234,7 @@ export function SiteHeader(props: SiteHeaderProps) {
 				>
 					<div css={menuGroupCss}>
 						<FeaturesMenu currentPathname={props.currentPathname} mobile />
+						<ForMenu currentPathname={props.currentPathname} mobile />
 						{marketingLinks.map((link) => (
 							<SiteLink
 								key={link.href}

@@ -97,6 +97,7 @@ import { Route as FeaturesPackagesRouteImport } from './routes/features_.package
 import { Route as FeaturesSecretsRouteImport } from './routes/features_.secrets'
 import { Route as FeaturesSkillsRouteImport } from './routes/features_.skills'
 import { Route as FeaturesTriggersRouteImport } from './routes/features_.triggers'
+import { Route as ForAudienceRouteImport } from './routes/for.$audience'
 import { Route as ForBusinessRouteImport } from './routes/for.business'
 import { Route as ForInternalToolsRouteImport } from './routes/for.internal-tools'
 import { Route as GuidesSplatRouteImport } from './routes/guides_.$'
@@ -782,6 +783,11 @@ const FeaturesSkillsRoute = FeaturesSkillsRouteImport.update({
 const FeaturesTriggersRoute = FeaturesTriggersRouteImport.update({
   id: '/features_/triggers',
   path: '/features/triggers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ForAudienceRoute = ForAudienceRouteImport.update({
+  id: '/for/$audience',
+  path: '/for/$audience',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ForBusinessRoute = ForBusinessRouteImport.update({
@@ -2229,6 +2235,7 @@ export interface FileRoutesByFullPath {
   '/features/secrets': typeof FeaturesSecretsRoute
   '/features/skills': typeof FeaturesSkillsRoute
   '/features/triggers': typeof FeaturesTriggersRoute
+  '/for/$audience': typeof ForAudienceRoute
   '/for/business': typeof ForBusinessRoute
   '/for/internal-tools': typeof ForInternalToolsRoute
   '/guides/$': typeof GuidesSplatRoute
@@ -2556,6 +2563,7 @@ export interface FileRoutesByTo {
   '/features/secrets': typeof FeaturesSecretsRoute
   '/features/skills': typeof FeaturesSkillsRoute
   '/features/triggers': typeof FeaturesTriggersRoute
+  '/for/$audience': typeof ForAudienceRoute
   '/for/business': typeof ForBusinessRoute
   '/for/internal-tools': typeof ForInternalToolsRoute
   '/guides/$': typeof GuidesSplatRoute
@@ -2886,6 +2894,7 @@ export interface FileRoutesById {
   '/features_/secrets': typeof FeaturesSecretsRoute
   '/features_/skills': typeof FeaturesSkillsRoute
   '/features_/triggers': typeof FeaturesTriggersRoute
+  '/for/$audience': typeof ForAudienceRoute
   '/for/business': typeof ForBusinessRoute
   '/for/internal-tools': typeof ForInternalToolsRoute
   '/guides_/$': typeof GuidesSplatRoute
@@ -3216,6 +3225,7 @@ export interface FileRouteTypes {
     | '/features/secrets'
     | '/features/skills'
     | '/features/triggers'
+    | '/for/$audience'
     | '/for/business'
     | '/for/internal-tools'
     | '/guides/$'
@@ -3543,6 +3553,7 @@ export interface FileRouteTypes {
     | '/features/secrets'
     | '/features/skills'
     | '/features/triggers'
+    | '/for/$audience'
     | '/for/business'
     | '/for/internal-tools'
     | '/guides/$'
@@ -3872,6 +3883,7 @@ export interface FileRouteTypes {
     | '/features_/secrets'
     | '/features_/skills'
     | '/features_/triggers'
+    | '/for/$audience'
     | '/for/business'
     | '/for/internal-tools'
     | '/guides_/$'
@@ -4200,6 +4212,7 @@ export interface RootRouteChildren {
   FeaturesSecretsRoute: typeof FeaturesSecretsRoute
   FeaturesSkillsRoute: typeof FeaturesSkillsRoute
   FeaturesTriggersRoute: typeof FeaturesTriggersRoute
+  ForAudienceRoute: typeof ForAudienceRoute
   ForBusinessRoute: typeof ForBusinessRoute
   ForInternalToolsRoute: typeof ForInternalToolsRoute
   GuidesSplatRoute: typeof GuidesSplatRoute
@@ -4888,6 +4901,13 @@ declare module '@tanstack/react-router' {
       path: '/features/triggers'
       fullPath: '/features/triggers'
       preLoaderRoute: typeof FeaturesTriggersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/for/$audience': {
+      id: '/for/$audience'
+      path: '/for/$audience'
+      fullPath: '/for/$audience'
+      preLoaderRoute: typeof ForAudienceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/for/business': {
@@ -7118,6 +7138,7 @@ const rootRouteChildren: RootRouteChildren = {
   FeaturesSecretsRoute: FeaturesSecretsRoute,
   FeaturesSkillsRoute: FeaturesSkillsRoute,
   FeaturesTriggersRoute: FeaturesTriggersRoute,
+  ForAudienceRoute: ForAudienceRoute,
   ForBusinessRoute: ForBusinessRoute,
   ForInternalToolsRoute: ForInternalToolsRoute,
   GuidesSplatRoute: GuidesSplatRoute,

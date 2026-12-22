@@ -1,3 +1,4 @@
+import { findForAudience, forAudienceHref } from '#universal/for-audiences.ts'
 import { stripOgEmphasis } from '#universal/og-emphasis.ts'
 
 const homeOgImageTitle = 'The **cloud** for\nyour team\u2019s agents'
@@ -327,6 +328,18 @@ export type PublicOgPageId = keyof typeof publicOgPages
 export function getPublicOgPage(pageId: string): PublicOgPage | null {
 	if (Object.hasOwn(publicOgPages, pageId)) {
 		return publicOgPages[pageId as PublicOgPageId]
+	}
+	const audience = pageId.startsWith('for-')
+		? findForAudience(pageId.slice('for-'.length))
+		: null
+	if (audience) {
+		return {
+			imageTitle: audience.headline,
+			imageSubtitle: audience.description,
+			ogTitle: `Kody for ${audience.name} | Kody`,
+			ogDescription: audience.description,
+			path: forAudienceHref(audience.slug),
+		}
 	}
 	return null
 }

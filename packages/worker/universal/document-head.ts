@@ -14,6 +14,7 @@ import {
 	readHomeOgVariant,
 	applyHomeOgVariant,
 } from '#universal/home-og-variants.ts'
+import { findForAudience, forAudienceHref } from '#universal/for-audiences.ts'
 import { publicOgPages, type PublicOgPageId } from '#universal/og-pages.ts'
 import {
 	findWithAgentByPathname,
@@ -592,6 +593,7 @@ const routeDocumentHeads = {
 	caseStudies: publicPageHead('case-studies', 'Case studies'),
 	believe: publicPageHead('believe', 'What we believe'),
 	withAgent: withAgentHead,
+	forAudience: forAudienceHead,
 	support: publicPageHead('support', 'Support'),
 	about: publicPageHead('about', 'About Kody'),
 	newsletter: publicPageHead('newsletter', "What's New in Kody newsletter"),
@@ -759,6 +761,26 @@ function withAgentHead({
 		description: agent.pitch,
 		canonicalPath: withAgentHref(agent.slug),
 		og: { title, description: agent.pitch, imagePath: '/og/home.png' },
+	}
+}
+
+function forAudienceHead({
+	pathname,
+}: {
+	pathname: string
+}): DocumentHeadDescriptor {
+	const audience = findForAudience(pathname.replace(/^\/for\//, ''))
+	if (!audience) return { title: NOT_FOUND_DOCUMENT_TITLE }
+	const title = `Kody for ${audience.name}`
+	return {
+		title: `${title} | Kody`,
+		description: audience.description,
+		canonicalPath: forAudienceHref(audience.slug),
+		og: {
+			title: `${audience.headline} | ${title}`,
+			description: audience.description,
+			imagePath: `/og/for-${audience.slug}.png`,
+		},
 	}
 }
 
