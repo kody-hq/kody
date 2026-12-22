@@ -321,9 +321,21 @@ jobs:
             npm ci --prefer-offline
           )
           build_previous() (
+            cd "$old" || exit 1
+            # This build only feeds the skew comparison. The size ceiling is
+            # judged on the change itself above; holding the base to it too
+            # would stop any PR from bringing an over-budget main back under.
+            node --input-type=module -e '
+              import { readFileSync, writeFileSync } from "node:fs"
+              const path = "tools/worker-startup-bundle-budget.json"
+              const budget = JSON.parse(readFileSync(path, "utf8"))
+              if ("originTotalServerBytes" in budget) {
+                budget.originTotalServerBytes = Number.MAX_SAFE_INTEGER
+                writeFileSync(path, JSON.stringify(budget))
+              }
+            ' || exit 1
             # Checkout path length otherwise changes the route manifest size.
-            cd "$old" &&
-              KODY_APP_COMMIT_SHA="$previous_tree" \
+            KODY_APP_COMMIT_SHA="$previous_tree" \
               KODY_DEV_RUNTIME_BUILD=1 \
               node tools/check-worker-startup-bundles.ts --keep-outdir .tmp/worker-release
           )
