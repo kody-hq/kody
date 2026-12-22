@@ -4,9 +4,8 @@ title: Ask the user to save a secret, API key, or token
 summary:
   Send the user a prefilled secret setup link when they must type a secret value
   such as an API key, PAT, or token into Kody themselves. Covers the
-  /connect/secret-set URL and its parameters (name, description, allowed hosts,
-  expiry as expiresAt, scope), approval policy, and post-hoc package approval
-  URLs including bulk approve.
+  /connect/secret-set URL and its parameters, including provider matching and
+  links for package needs, plus host and package approvals.
 category: platform
 ---
 
@@ -50,15 +49,36 @@ Provide the user a URL like:
 
 ## Query params
 
-| Param             | Required | Description                                                                                                                                                                                                                                                           |
-| ----------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`            | yes      | Secret name (for example `exampleApiKey`).                                                                                                                                                                                                                            |
-| `description`     | no       | Human-readable description shown in the UI.                                                                                                                                                                                                                           |
-| `expiresAt`       | no       | Optional. Kody’s cutoff for sending the secret, separate from the provider token’s own expiration. UTC ISO (`2026-12-01T00:00:00.000Z`) or a `YYYY-MM-DD` date stored as midnight UTC. Prefills Expires. Leave omitted and Kody keeps the secret until it is deleted. |
-| `allowedHosts`    | no       | Comma-separated public host names. Prefills the editable **Allowed hosts** field. Repeated parameters also work.                                                                                                                                                      |
-| `allowedPackages` | no       | Comma-separated saved package ids to review for approval.                                                                                                                                                                                                             |
-| `scope`           | no       | `user` (default) or `package`.                                                                                                                                                                                                                                        |
-| `packageId`       | no       | Required when `scope=package`. Use the saved package id that owns the secret.                                                                                                                                                                                         |
+| Param             | Description                                                                                                                                                                                                                 |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`            | Credential kind: `secret` (Key, the default), `url`, `login`, `signing`, `oauth`, or `mcp`.                                                                                                                                 |
+| `kindMode`        | `hint` (default) preselects the kind but allows changes. `required` locks a specified kind.                                                                                                                                 |
+| `name`            | Prefills the credential name (for example `exampleApiKey`). The Key form requires a name to save.                                                                                                                           |
+| `provider`        | Prefills the provider slug (lowercase letters, digits, and hyphens). Use the provider declared by the package need, which defaults to the need key.                                                                         |
+| `description`     | Prefills the human-readable description.                                                                                                                                                                                    |
+| `expiresAt`       | Prefills Kody's cutoff for sending the secret, separate from the provider token's expiration. Use UTC ISO (`2026-12-01T00:00:00.000Z`) or a `YYYY-MM-DD` date stored as midnight UTC. Omit it for a new Key with no expiry. |
+| `allowedHosts`    | Prefills the editable **Allowed hosts** field. For Keys, use comma-separated public host names or repeat the parameter.                                                                                                     |
+| `allowedPackages` | Comma-separated saved package IDs to review for approval. Repeated parameters also work. Ignored for package-scoped Keys.                                                                                                   |
+| `scope`           | For Keys, `user` (org-wide by default) or `package`.                                                                                                                                                                        |
+| `packageId`       | Saved ID of the package that owns the Key. Required with `scope=package`. If supplied without `scope`, selects package scope.                                                                                               |
+| `forPackage`      | Kody ID of the package declaring the need. Use with `need` to offer a link after saving that makes the credential your default for that need.                                                                               |
+| `need`            | Need key declared by `forPackage`.                                                                                                                                                                                          |
+| `loginExchange`   | For `kind=login`, prefills the [login exchange](../contributing/contracts/credential-mappings-api.md#credential-creation-link) from JSON.                                                                                   |
+| `url`             | For `kind=mcp`, passed with `name` to the add-server form.                                                                                                                                                                  |
+| `org`             | On `/connect/credential` and `/connect/secret-set`, selects the workspace by slug. The workspace-scoped URL uses the slug in its path.                                                                                      |
+
+Package needs match by provider and kind, not by the Key's name. If you leave
+`provider` blank, an org-wide Key is not automatically matched to the need, even
+if the names agree. The `forPackage` and `need` parameters identify the need for
+the approval link; they do not set the provider.
+
+The link has no parameter for a Key's header name or format. If the service
+needs something other than the default Bearer header, save the Key first, then
+[configure its `inject` setting](./credentials.md#key).
+
+With the legacy `/connect/secret-set` URL, `allowed-host` maps to
+`allowedHosts`, and `package` and `package_id` map to `allowedPackages`.
+OAuth-specific parameters pass through to the OAuth flow.
 
 ## Approval policy reminders
 
