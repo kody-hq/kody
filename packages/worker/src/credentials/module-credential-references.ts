@@ -204,6 +204,23 @@ function isConcatenatedIdentifier(
 }
 
 function detectInParsedModule(parsed: AstNode, scan: Scan) {
+	const oauthAliases = new Map<string, string>()
+	for (const declaration of parsed.program?.body ?? []) {
+		if (
+			declaration.type !== 'ImportDeclaration' ||
+			getNodeName(declaration.source) !== 'kody:runtime'
+		)
+			continue
+		for (const specifier of declaration.specifiers ?? []) {
+			if (
+				specifier.type !== 'ImportSpecifier' ||
+				getNodeName(specifier.imported) !== 'createAuthenticatedFetch'
+			)
+				continue
+			const local = getNodeName(specifier.local)
+			if (local) oauthAliases.set(local, 'integration')
+		}
+	}
 	const resolvedPieces = new WeakSet<AstNode>()
 	walkAst(parsed, (node, ancestors) => {
 		if (resolvedPieces.has(node)) return
@@ -243,7 +260,13 @@ function detectInParsedModule(parsed: AstNode, scan: Scan) {
 				const calleeName = getCalleeName(node.callee)
 				if (calleeName == null) return
 				const firstArgument = node.arguments?.[0]
-				const nameKind = ownEntry(nameArgumentCallees, calleeName)
+				const isOAuthAlias =
+					unwrapExpression(node.callee)?.type === 'Identifier' &&
+					oauthAliases.has(calleeName) &&
+					constantsWithoutShadows(oauthAliases, ancestors).has(calleeName)
+				const nameKind = isOAuthAlias
+					? 'integration'
+					: ownEntry(nameArgumentCallees, calleeName)
 				if (nameKind) {
 					if (firstArgument) {
 						classifyNameExpression(

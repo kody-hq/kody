@@ -6,7 +6,13 @@ import {
 import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { updateEntitySource } from '#worker/repo/entity-sources.ts'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import {
+	readEntitySourceById,
+	updateEntitySource,
+} from '#worker/repo/entity-sources.ts'
+import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { loadLegacyMigrationApprovalKeys } from '#worker/credentials/legacy-migration-approvals.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
 import {
@@ -214,6 +220,7 @@ async function setUp(input: { approvedEntries?: Array<CapabilitySetEntry> }) {
 	const queue = new PackageServingUpdateQueue()
 	const env = {
 		APP_DB: db,
+		BUNDLE_ARTIFACTS_KV: createMemoryKvNamespace().kv,
 		REPO_SESSION: {
 			idFromName: (name: string) => name,
 			get: () => ({
@@ -419,6 +426,70 @@ test('a narrower republish is carried forward too', async () => {
 	await expect(site.publicCommit()).resolves.toBe('commit-b')
 	// Publish already projected commit-b; nothing needs settling.
 	expect(projection.refreshSavedPackageProjection).not.toHaveBeenCalled()
+})
+
+test('records migration approvals only when the held revision becomes serving', async () => {
+	const site = await setUp({ approvedEntries: [storage] })
+	compute.entriesByCommit.set('commit-b', [storage, mailCredential])
+	const source = (await readEntitySourceById(site.db, sourceId))!
+	const write = (commit: string, sourceText: string, credentials = {}) =>
+		writePublishedSourceSnapshot({
+			env: site.env,
+			source: { ...source, published_commit: commit },
+			files: {
+				'package.json': JSON.stringify({
+					name: '@owner/site',
+					kody: { description: 'A public site', credentials },
+				}),
+				'index.ts': sourceText,
+			},
+		})
+	await write(
+		'commit-a',
+		`export const run = () => fetch('https://api.mail.example', {
+		headers: { 'x-key': '{{secret:mail}}' },
+	})`,
+	)
+	await write('commit-b', `export const run = () => credential('mail')`, {
+		mail: { kind: 'secret', description: 'Mail API Key' },
+	})
+	const keysAt = (commit: string) =>
+		loadLegacyMigrationApprovalKeys({
+			db: site.db,
+			orgId: ownerId,
+			packageId,
+			commit,
+		})
+	const advance = () =>
+		advanceServingCommit({
+			env: site.env,
+			sourceId,
+			userId: ownerId,
+			commit: 'commit-b',
+		})
+	await site.publish('commit-b')
+	await expect(advance()).resolves.toBe(false)
+	await expect(keysAt('commit-b')).resolves.toEqual(new Set())
+	await site.approveLive()
+	await site.expectEveryoneOn('commit-b')
+	await expect(keysAt('commit-b')).resolves.toEqual(new Set(['mail']))
+	await expect(advance()).resolves.toBe(true)
+	await expect(keysAt('commit-b')).resolves.toEqual(new Set(['mail']))
+	await expect(keysAt('commit-a')).resolves.toEqual(new Set())
+	await write('commit-c', `export const run = () => credential('mail')`, {
+		mail: { kind: 'secret', description: 'Updated description' },
+	})
+	compute.entriesByCommit.set('commit-c', [storage, mailCredential])
+	await site.publish('commit-c')
+	await expect(
+		advanceServingCommit({
+			env: site.env,
+			sourceId,
+			userId: ownerId,
+			commit: 'commit-c',
+		}),
+	).resolves.toBe(true)
+	await expect(keysAt('commit-c')).resolves.toEqual(new Set(['mail']))
 })
 
 test('a wider republish holds everyone on the approved version until it is approved', async () => {

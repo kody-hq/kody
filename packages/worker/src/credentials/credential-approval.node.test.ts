@@ -42,6 +42,176 @@ const setup = () =>
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
 
+test.each([
+	['migration', 'none'],
+	['held', 'none'],
+	['other', 'before write'],
+	['migration', 'after scope loads'],
+	['migration', 'during backfill'],
+] as const)(
+	'owner approval only clears the reviewed serving migration need when published is %s (serving changes: %s)',
+	async (published, changeTiming) => {
+		const t = await setup()
+		await t.storeKey('resend-prod', 'resend')
+		const { savedPackage, db } = t
+		await db
+			.prepare(
+				`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id,
+			published_commit, serving_commit, manifest_path, source_root, created_at, updated_at)
+		VALUES (?, ?, 'package', ?, 'repo', ?, 'migration', 'package.json', '/', '', '')`,
+			)
+			.bind(
+				savedPackage.sourceId,
+				savedPackage.userId,
+				savedPackage.id,
+				published,
+			)
+			.run()
+		await db
+			.prepare(
+				`INSERT INTO legacy_credential_migration_approvals
+			(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
+		VALUES (?1, ?2, ?3, 'migration', 'mail', 'legacy'),
+			(?1, ?2, ?3, 'migration', 'chat', 'legacy'),
+			(?1, ?2, ?3, 'other', 'mail', 'legacy')`,
+			)
+			.bind(savedPackage.userId, savedPackage.id, savedPackage.sourceId)
+			.run()
+		const proposal = proposalOf([
+			{
+				target: orgDefault,
+				needKey: 'mail',
+				credentials: [{ name: 'resend-prod', scope: 'org' }],
+			},
+		])
+		const scope = await t.scopeFor('bea', 'owner')
+		const mail = (await buildPackageCredentialsView(scope)).needs.find(
+			(need) => need.key === 'mail',
+		)
+		expect(mail?.effective).toMatchObject({ status: 'unbound', source: 'auto' })
+		if (changeTiming === 'during backfill') {
+			await db
+				.prepare(
+					`INSERT INTO package_app_credential_needs
+					(org_id, package_id, source_id, published_commit, epoch, revision, payload_json, complete)
+				VALUES (?, ?, ?, 'migration', 1, 'reviewed', ?, 1)`,
+				)
+				.bind(
+					savedPackage.userId,
+					savedPackage.id,
+					savedPackage.sourceId,
+					JSON.stringify(scope.needs),
+				)
+				.run()
+		}
+		const { view } = await resolveCredentialApproval(scope, proposal)
+		if (changeTiming === 'after scope loads') {
+			await db
+				.prepare(
+					"UPDATE entity_sources SET published_commit = 'other', serving_commit = 'other' WHERE id = ?",
+				)
+				.bind(savedPackage.sourceId)
+				.run()
+			vi.mocked(needsClosure.loadPublishedCredentialNeeds).mockImplementation(
+				async () =>
+					scope.needs.map((need) =>
+						need.key === 'mail' ? { ...need, multiple: true } : need,
+					),
+			)
+			await expect(
+				resolveCredentialApproval(scope, proposal),
+			).resolves.toMatchObject({
+				migration: null,
+			})
+			await expect(
+				approveCredentialProposal({
+					scope,
+					proposal,
+					fingerprint: view.fingerprint,
+				}),
+			).resolves.toMatchObject({ status: 'stale' })
+			await expect(
+				db.prepare('SELECT id FROM credential_mappings').all(),
+			).resolves.toMatchObject({ results: [] })
+			return
+		}
+		if (changeTiming === 'before write' || changeTiming === 'during backfill') {
+			const batch = db.batch.bind(db)
+			using race = vi
+				.spyOn(db, 'batch')
+				.mockImplementationOnce(async (writes) => {
+					if (changeTiming === 'during backfill') {
+						await db
+							.prepare(
+								"UPDATE package_app_credential_needs SET revision = 'backfilled', payload_json = ? WHERE source_id = ?",
+							)
+							.bind(
+								JSON.stringify(
+									scope.needs.map((need) =>
+										need.key === 'mail' ? { ...need, multiple: true } : need,
+									),
+								),
+								savedPackage.sourceId,
+							)
+							.run()
+					} else
+						await db
+							.prepare(
+								'UPDATE entity_sources SET serving_commit = ? WHERE id = ?',
+							)
+							.bind(published, savedPackage.sourceId)
+							.run()
+					return batch(writes)
+				})
+			await expect(
+				approveCredentialProposal({
+					scope,
+					proposal,
+					fingerprint: view.fingerprint,
+				}),
+			).resolves.toMatchObject({ status: 'stale' })
+			expect(race).toHaveBeenCalledOnce()
+			await expect(
+				db.prepare('SELECT id FROM credential_mappings').all(),
+			).resolves.toMatchObject({ results: [] })
+			await expect(
+				db
+					.prepare(
+						'SELECT need_key FROM legacy_credential_migration_approvals WHERE approved = 1',
+					)
+					.all(),
+			).resolves.toMatchObject({ results: [] })
+			return
+		}
+		await expect(
+			approveCredentialProposal({
+				scope,
+				proposal,
+				fingerprint: view.fingerprint,
+			}),
+		).resolves.toMatchObject({ status: 'approved' })
+		await expect(
+			db
+				.prepare(
+					`SELECT commit_sha, need_key FROM legacy_credential_migration_approvals
+		WHERE approved = 1`,
+				)
+				.all(),
+		).resolves.toMatchObject({
+			results: [{ commit_sha: 'migration', need_key: 'mail' }],
+		})
+		const after = await buildPackageCredentialsView(
+			await t.scopeFor('bea', 'owner'),
+		)
+		expect(
+			after.needs.find((need) => need.key === 'mail')?.effective,
+		).toMatchObject({
+			status: 'ready',
+			source: 'org',
+		})
+	},
+)
+
 /** Round-trips through the link codec, as the approval page reads it. */
 function proposalOf(
 	changes: Array<CredentialMappingProposalChange>,
