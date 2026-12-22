@@ -393,8 +393,8 @@ function Clients() {
 					<h3>Acme hires a developer</h3>
 					<p aria-live="polite">
 						{handedOff
-							? 'Acme’s team can change the tool. Northline’s access to Acme is gone. The billing schedule, connections and run history stayed with Acme.'
-							: 'Alex can give the new hire access and remove Northline from Acme’s organization. Northline can keep looking after Fieldwork.'}
+							? 'Jo turns off the schedule. Acme’s developer turns it back on under their own account and checks the next batch of drafts. Then Alex removes Northline’s access to Acme.'
+							: 'Alex gives the new developer access to the billing tool and Acme’s QuickBooks connection. Scheduled runs still use Jo’s account.'}
 					</p>
 				</div>
 				<Button
