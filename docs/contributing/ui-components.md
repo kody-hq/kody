@@ -445,6 +445,9 @@ Every admin table and account record list uses it. `mode` picks where a selected
 record renders (`expand`, `pane`, `none`). `dataControls` turns the table into a
 datagrid: sortable headers, a Columns menu, paging, and the options below.
 
+Columns share the width evenly. Give a column with long text a `width` (for
+example `'32%'`), and the rest split what is left.
+
 - State is partly controlled. Pass a piece in `dataControls.state` when the
   screen owns it (a URL search param, a server query) and report changes with
   `onStateChange`; the table owns every piece you leave out. `dataControls={{}}`

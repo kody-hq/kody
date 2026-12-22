@@ -98,7 +98,15 @@ export function WhereItWentPanel({
 }) {
 	const [showAll, setShowAll] = useState(false)
 	const packageRows = breakdown.rows.filter((row) => !row.isAdHoc)
-	const adHocRow = breakdown.rows.find((row) => row.isAdHoc) ?? null
+	const adHocCandidate = breakdown.rows.find((row) => row.isAdHoc) ?? null
+	// A zero Ad hoc row with no connections to show says nothing the
+	// description does not already say.
+	const adHocRow =
+		adHocCandidate &&
+		(adHocCandidate.creditsMicroUsd > 0 ||
+			(breakdown.adHocConnections?.rows.length ?? 0) > 0)
+			? adHocCandidate
+			: null
 	const visiblePackages = showAll
 		? packageRows
 		: packageRows.slice(0, creditAttributionDefaultVisiblePackages)
@@ -111,13 +119,11 @@ export function WhereItWentPanel({
 			description={
 				breakdown.totalCreditsMicroUsd > 0
 					? `Credits beyond this month's included amount, by package. Total ${formatOnCreditsMicroUsd(breakdown.totalCreditsMicroUsd)}.`
-					: "Credits beyond this month's included amount, by package. Nothing on credits yet."
+					: "Credits beyond this month's included amount, by package."
 			}
 		>
 			{rows.length === 0 ? (
-				<p css={descriptionCss}>
-					No credits beyond your included amount this period.
-				</p>
+				<p css={descriptionCss}>Nothing on credits yet.</p>
 			) : (
 				<ul data-where-it-went css={listCss}>
 					{rows.map((row) => (
