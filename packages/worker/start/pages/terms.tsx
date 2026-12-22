@@ -9,7 +9,7 @@ import {
 	pageDescriptionCss,
 	pageHeaderCss,
 	pageTitleCss,
-	stackedPageCss,
+	readingPageCss,
 } from '#universal/styles/style-primitives.ts'
 import { termsLastUpdated } from '#client/routes/legal-last-updated.ts'
 
@@ -263,11 +263,7 @@ export function TermsRoute() {
 	)
 }
 
-const pageCss: CSSObject = {
-	...stackedPageCss,
-	maxWidth: '42rem',
-	margin: '0 auto',
-}
+const pageCss: CSSObject = readingPageCss
 
 const lastUpdatedCss: CSSObject = {
 	margin: 0,
