@@ -3,7 +3,7 @@ import type { ComponentProps } from 'react'
 import { colors, radius, typography } from '#universal/styles/tokens.ts'
 import { SiteLink } from './site-link.tsx'
 
-type TextLinkTone = 'primary' | 'muted' | 'prose'
+type TextLinkTone = 'primary' | 'muted' | 'prose' | 'inherit'
 
 export type TextLinkProps = ComponentProps<typeof SiteLink> & {
 	tone?: TextLinkTone
@@ -34,6 +34,10 @@ const toneCss = {
 		textDecorationThickness: '1.5px',
 		textUnderlineOffset: '3px',
 		'&:hover': { color: colors.text },
+	},
+	/** Takes the surrounding color and weight, for links that are headings. */
+	inherit: {
+		color: 'inherit',
 	},
 } satisfies Record<TextLinkTone, object>
 

@@ -9,8 +9,8 @@ import type {
 import { Badge } from '../components/badge.tsx'
 import { Inline, Stack } from '../components/layout.tsx'
 import { renderMarkdownNodes } from '../components/markdown-view.tsx'
-import { SiteLink } from '../components/site-link.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import {
 	accountActionsCss,
 	AccountManagementPanel,
@@ -100,14 +100,15 @@ export function AccountFeedbackList({
 							<li key={feedback.id}>
 								<AccountManagementPanel
 									title={
-										<SiteLink
+										<TextLink
+											tone="inherit"
 											href={routes.accountFeedbackDetail.href({
 												feedbackId: feedback.id,
 											})}
 											css={{ overflowWrap: 'anywhere' }}
 										>
 											{feedback.summary}
-										</SiteLink>
+										</TextLink>
 									}
 								>
 									<FeedbackMetadata feedback={feedback} />
@@ -119,17 +120,17 @@ export function AccountFeedbackList({
 						<nav aria-label="Feedback pages">
 							<Inline gap="md">
 								{page > 1 ? (
-									<SiteLink href={feedbackListHref(page - 1)}>
+									<TextLink href={feedbackListHref(page - 1)}>
 										Previous page
-									</SiteLink>
+									</TextLink>
 								) : null}
 								<span>
 									Page {page} of {pageCount}
 								</span>
 								{page < pageCount ? (
-									<SiteLink href={feedbackListHref(page + 1)}>
+									<TextLink href={feedbackListHref(page + 1)}>
 										Next page
-									</SiteLink>
+									</TextLink>
 								) : null}
 							</Inline>
 						</nav>
@@ -165,7 +166,7 @@ export function AccountFeedbackDetail({
 			</div>
 			<Stack gap="lg">
 				<div>
-					<SiteLink href={routes.accountFeedback.href()}>All feedback</SiteLink>
+					<TextLink href={routes.accountFeedback.href()}>All feedback</TextLink>
 				</div>
 				<FeedbackMetadata feedback={feedback} />
 				<AccountManagementPanel title="Details" headingId="feedback-details">
