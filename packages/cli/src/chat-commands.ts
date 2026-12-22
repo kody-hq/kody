@@ -70,7 +70,6 @@ function formatEvent(event: ChatEvent) {
 	const details = [
 		`#${event.sequence}`,
 		event.at,
-		'[untrusted]',
 		formatActor(event.actor),
 		event.type,
 	]
@@ -79,6 +78,8 @@ function formatEvent(event: ChatEvent) {
 	switch (event.type) {
 		case 'message':
 			if (event.replyTo) details.push(`↪ #${event.replyTo}`)
+			for (const bot of event.botMentions ?? [])
+				details.push(`[mentions bot @${bot.handle} (${bot.participant_id})]`)
 			if (event.text) details.push(event.text)
 			for (const file of event.attachments ?? [])
 				details.push(formatAttachment(file))
@@ -107,6 +108,8 @@ function formatEvent(event: ChatEvent) {
 			if (event.username) details.push(`@${event.username}`)
 			break
 		case 'media':
+			for (const bot of event.botMentions ?? [])
+				details.push(`[spoken call to @${bot.handle} (${bot.participant_id})]`)
 			if (event.title) details.push(event.title)
 			if (event.archive)
 				details.push(
@@ -155,10 +158,11 @@ function formatActivity({
 
 function formatPage(page: ChatPage) {
 	const participants = (page.participants ?? []).map(
-		({ actor, online, stopped, activity }) =>
+		({ actor, botHandle, online, stopped, activity }) =>
 			[
 				stopped ? 'stopped' : online ? 'online' : 'offline',
 				formatActor(actor),
+				botHandle && `[bot @${botHandle}]`,
 				activity && formatActivity(activity),
 			]
 				.filter(Boolean)
@@ -171,6 +175,9 @@ function formatPage(page: ChatPage) {
 			: []),
 		...participants,
 		...(page.threadRoot ? ['Thread on ' + formatEvent(page.threadRoot)] : []),
+		...(page.threadTranscripts ?? [])
+			.filter((part) => part.sequence !== page.threadRoot?.sequence)
+			.map(formatEvent),
 		...page.events.map(formatEvent),
 		`Cursor ${page.cursor}${page.hasMore ? ' · more events available' : ''}`,
 	]

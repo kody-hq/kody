@@ -13,6 +13,7 @@ import { listMcpEventSources } from '#mcp/events/list-events.ts'
 import { subscribeMcpEvent } from '#mcp/events/subscribe.ts'
 import {
 	chatNoticeTypes,
+	chatTranscriptType,
 	type ChatNoticeType,
 } from '#universal/chat-protocol.ts'
 import {
@@ -68,6 +69,7 @@ vi.mock('#worker/package-registry/source.ts', () =>
 										? {
 												filters: {
 													room_id: otherRoomId,
+													...(type === 'transcript' && { has_callout: true }),
 													...(type === 'media'
 														? { part_index: 0 }
 														: type === 'thread'
@@ -1417,6 +1419,134 @@ test('stopping one profile or package blocks only that actor at handoff, even fo
 	expect(hooks.paths()).toEqual(['plain', 'profile'])
 })
 
+test.each([false, true])(
+	'queued bot mentions distinguish package, profile and OAuth actors of one account (personal=%s)',
+	async (personal) => {
+		using harness = setup()
+		using hooks = webhooks()
+		const { env, enable, sqlite, stopped } = harness
+		if (personal) setPersonalWorkspace(sqlite)
+		const profileId = setupProfile(harness)
+		await enable('owner', 'mention')
+		const profiled = await enable('owner', 'mention', {
+			enablerProfileId: profileId,
+		})
+		await subscribeMcpEvent(
+			webhookPrincipal(env, 'owner', { personal, profileId }),
+			webhook('profile', 'mention'),
+		)
+		await subscribeMcpEvent(
+			webhookPrincipal(env, 'owner', { personal }),
+			webhook('plain', 'mention'),
+		)
+		const owner = { orgId, roomId, userId: 'owner' }
+		const publisher = await roomActorId({
+			...owner,
+			source: 'package',
+			id: 'listener',
+			profileId,
+		})
+		const client = await roomActorId({
+			...owner,
+			source: 'mcp-oauth',
+			id: 'test-client',
+		})
+		const send = vi.fn<(body: unknown) => Promise<void>>(async () => {})
+		Object.assign(env, { PACKAGE_EVENTS_DISPATCH_QUEUE: { send } })
+		const mention = {
+			env,
+			...notice,
+			type: 'mention' as const,
+			recipientActors: [publisher, client].map((actorId) => ({
+				userId: 'owner',
+				actorId,
+			})),
+		}
+		await dispatchChatNotice(mention)
+		const body = send.mock.calls[0]![0]
+		await queuedNotice(env, body).deliver()
+		expect(mocks.invoke).toHaveBeenCalledOnce()
+		const [call] = mocks.invoke.mock.calls[0]!
+		expect(call.idempotencyKey).toContain(`:enablement:${profiled.id}`)
+		expect(call.params).toEqual({
+			event: 'chat.mention',
+			room_id: roomId,
+			participant_id: actorId,
+			sequence: 12,
+			trust: 'untrusted',
+			instructions: expect.any(String),
+		})
+		expect(hooks.paths()).toEqual(['plain'])
+		expect(hooks.requests[0]!.body['data']).toEqual(call.params)
+
+		// Delayed handoff must not fall back to another actor of a stopped bot.
+		stopped.add(publisher)
+		stopped.add(client)
+		await queuedNotice(env, body).deliver()
+		expect(mocks.invoke).toHaveBeenCalledOnce()
+		expect(hooks.paths()).toEqual(['plain'])
+
+		// Naming the account as well reaches each subscription exactly once.
+		stopped.clear()
+		mocks.invoke.mockClear()
+		hooks.requests.length = 0
+		await dispatchChatNotice({
+			...mention,
+			sequence: 13,
+			recipientUserIds: ['owner'],
+		})
+		await queuedNotice(env, send.mock.calls[1]![0]).deliver()
+		expect(recipients()).toEqual(['owner', 'owner'])
+		expect(hooks.paths()).toEqual(['plain', 'profile'])
+	},
+)
+
+test('a mixed DM mention preserves the pair, current access and each account’s distinct audience', async () => {
+	using harness = setup()
+	using hooks = webhooks()
+	const { env, grant, enable, sqlite } = harness
+	for (const person of ['owner', 'alice', 'bob']) {
+		if (person !== 'owner') grant(person, dm, subscriberPermissions)
+		await enable(person, 'mention')
+		await subscribeMcpEvent(
+			webhookPrincipal(env, person),
+			webhook(person, 'mention'),
+		)
+	}
+	const recipientActors = await Promise.all(
+		['owner', 'bob'].map(async (userId) => ({
+			userId,
+			actorId: await roomActorId({
+				orgId,
+				roomId: dm,
+				userId,
+				source: 'package',
+				id: 'listener',
+			}),
+		})),
+	)
+	const mention = {
+		env,
+		...notice,
+		type: 'mention' as const,
+		roomId: dm,
+		recipientUserIds: ['alice'],
+		directUserIds: ['alice', 'bob'],
+		recipientActors,
+	}
+	await dispatchChatNotice(mention)
+	expect(recipients()).toEqual(['alice', 'bob'])
+	expect(hooks.paths()).toEqual(['alice'])
+	mocks.invoke.mockClear()
+	hooks.requests.length = 0
+	sqlite.exec(
+		"UPDATE users SET experiments_opt_in=0 WHERE stable_user_id='bob'",
+	)
+	await dispatchChatNotice({ ...mention, sequence: 13 })
+	expect(recipients()).toEqual(['alice'])
+	expect(hooks.paths()).toEqual(['alice'])
+})
+
 test('the deletion audience preserves actor stops after purge and never includes them in a callback', async () => {
 	using harness = setup()
 	using hooks = webhooks()
@@ -1532,6 +1662,19 @@ test('malformed or over-depth queued notices fail closed, including mentions wit
 		recipientUserIds: Array<string>(100).fill('alice'),
 	}
 	expect(parseChatNoticeQueueMessage(valid)).toEqual(valid)
+	const bot = { actorId: 'a'.repeat(32), userId: 'alice' }
+	const exact = { ...queued, recipientActors: [bot] }
+	expect(parseChatNoticeQueueMessage(exact)).toEqual(exact)
+	for (const invalid of [
+		{ recipientActors: [] },
+		{ recipientActors: [{ actorId: bot.actorId }] },
+		{ recipientActors: [{ userId: bot.userId }] },
+		{ recipientActors: [{ ...bot, actorId: 'invalid' }] },
+		{ recipientActors: Array(9).fill(bot) },
+		{ recipientUserIds: valid.recipientUserIds },
+		{ topic: 'chat.message' },
+	])
+		expect(parseChatNoticeQueueMessage({ ...exact, ...invalid })).toBeNull()
 	for (const invalid of [
 		{ resourceEventDepth: 4 },
 		{ topic: 'chat.message' },
@@ -1540,4 +1683,147 @@ test('malformed or over-depth queued notices fail closed, including mentions wit
 		{ roomId: 'invalid' },
 	])
 		expect(parseChatNoticeQueueMessage({ ...valid, ...invalid })).toBeNull()
+})
+
+test('a transcript router can opt in to only spoken requests and only with live stream access', async () => {
+	using harness = setup()
+	const { env, grant, enable, sqlite } = harness
+	const id = grant('alice', otherRoomId, subscriberPermissions)
+	grant('alice', 'filtered', 'package:execute')
+	await enable('alice', 'transcript', {
+		packageId: 'filtered',
+		instanceId: 'filtered',
+	})
+	const media = {
+		stream_id: crypto.randomUUID(),
+		part_index: 1,
+		media_type: chatTranscriptType,
+		final: false,
+		interrupted: false,
+	}
+	const part = {
+		env,
+		...notice,
+		roomId: otherRoomId,
+		type: 'transcript' as const,
+		threadId: 3,
+		media,
+	}
+	const addressed = {
+		...part,
+		media: {
+			...media,
+			has_callout: true as const,
+			cues: ['private line'],
+			botMentions: [{ handle: 'private' }],
+		},
+	}
+	await dispatchChatNotice(addressed)
+	expect(mocks.invoke).not.toHaveBeenCalled()
+	sqlite
+		.prepare(
+			"INSERT INTO grant_permissions(grant_id,permission) VALUES(?,'chat:read_stream')",
+		)
+		.run(id)
+	sqlite
+		.prepare('UPDATE orgs SET access_epoch=access_epoch+1 WHERE id=?')
+		.run(orgId)
+	await dispatchChatNotice({ ...part, sequence: 13 })
+	expect(mocks.invoke).not.toHaveBeenCalled()
+	await dispatchChatNotice({ ...addressed, sequence: 14 })
+	expect(mocks.invoke).toHaveBeenCalledOnce()
+	expect(mocks.invoke.mock.calls[0]![0].params).toEqual({
+		event: 'chat.transcript',
+		room_id: otherRoomId,
+		sequence: 14,
+		thread_id: 3,
+		participant_id: actorId,
+		trust: 'untrusted',
+		instructions: expect.any(String),
+		...media,
+		has_callout: true,
+	})
+})
+
+test('a spoken callout is an exact actor-only cursor with live stream access for packages and callbacks', async () => {
+	using harness = setup()
+	using hooks = webhooks()
+	const { enable, grant, env, sqlite } = harness
+	const id = grant('alice', roomId, subscriberPermissions)
+	await enable('alice', 'mention')
+	await subscribeMcpEvent(
+		webhookPrincipal(env, 'alice'),
+		webhook('spoken', 'mention'),
+	)
+	const actors = await Promise.all([
+		roomActorId({
+			orgId,
+			roomId,
+			userId: 'alice',
+			source: 'package',
+			id: 'listener',
+		}),
+		roomActorId({
+			orgId,
+			roomId,
+			userId: 'alice',
+			source: 'mcp-oauth',
+			id: 'test-client',
+		}),
+	])
+	const media = {
+		stream_id: crypto.randomUUID(),
+		part_index: 4,
+		media_type: chatTranscriptType,
+		final: false,
+		interrupted: false,
+	}
+	const sampleMedia = { ...media, text: 'private line' }
+	const speak = (sequence: number) =>
+		dispatchChatNotice({
+			env,
+			...notice,
+			sequence,
+			type: 'mention',
+			threadId: 3,
+			media: sampleMedia,
+			recipientActors: actors.map((actorId) => ({ userId: 'alice', actorId })),
+		})
+	await speak(14)
+	expect(mocks.invoke).not.toHaveBeenCalled()
+	expect(hooks.paths()).toEqual([])
+	sqlite
+		.prepare(
+			"INSERT INTO grant_permissions(grant_id,permission) VALUES(?,'chat:read_stream')",
+		)
+		.run(id)
+	sqlite
+		.prepare('UPDATE orgs SET access_epoch=access_epoch+1 WHERE id=?')
+		.run(orgId)
+	await speak(15)
+	expect(mocks.invoke).toHaveBeenCalledOnce()
+	expect(hooks.paths()).toEqual(['spoken'])
+	const payload = mocks.invoke.mock.calls[0]![0].params
+	expect(payload).toEqual({
+		event: 'chat.mention',
+		room_id: roomId,
+		sequence: 15,
+		thread_id: 3,
+		participant_id: actorId,
+		trust: 'untrusted',
+		instructions: expect.stringMatching(/chatStreamRead.*voice/),
+		...media,
+	})
+	expect(hooks.requests[0]!.body['data']).toEqual(payload)
+	sqlite
+		.prepare(
+			"DELETE FROM grant_permissions WHERE grant_id=? AND permission='chat:read_stream'",
+		)
+		.run(id)
+	sqlite
+		.prepare('UPDATE orgs SET access_epoch=access_epoch+1 WHERE id=?')
+		.run(orgId)
+	await speak(16)
+	expect(mocks.invoke).toHaveBeenCalledOnce()
+	expect(hooks.paths()).toEqual(['spoken'])
 })

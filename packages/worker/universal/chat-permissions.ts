@@ -23,7 +23,8 @@ export const chatPermissionDescriptions = {
 	'chat:stream': 'Publish context streams without captions.',
 	'chat:transcribe': 'Publish live caption cues.',
 	'chat:read_stream': 'Read context streams and live captions.',
-	'chat:trust': 'Set your personal trust preferences on the website.',
+	'chat:trust':
+		'Choose whose requests your agents can act on from the website.',
 	'chat:pause': 'Put a conversation on hold.',
 	'chat:moderate': 'Control other people’s bots.',
 	'chat:import': 'Import historical context.',

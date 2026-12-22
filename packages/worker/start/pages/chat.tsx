@@ -12,6 +12,7 @@ import { useResourceLifetime } from '../lib/primitives.ts'
 import { readChat } from '#start/server/chat'
 import type { ChatRoomSummary, ChatSnapshot } from '#universal/kody-chat.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
+import { accountManagementNarrowMq } from './account-management-link-nav.tsx'
 import { Conversation } from './chat/conversation.tsx'
 import { ConversationList, RoomDialog } from './chat/rooms.tsx'
 import {
@@ -64,6 +65,33 @@ type ChatPageProps = {
 
 export function ChatPage(props: ChatPageProps) {
 	return <ChatWorkspace key={props.orgSlug} {...props} />
+}
+
+// The keyboard can resize or pan the visible part of the page independently
+// of 100dvh. Let the workspace grid allocate the space above Chat as usual.
+function trackChatViewport(chat: HTMLElement | null) {
+	const workspace = chat?.closest<HTMLElement>('[data-workspace-content]')
+	const viewport = window.visualViewport
+	if (!workspace || !viewport) return
+	const update = () => {
+		// During a pinch zoom, leave the page at its normal layout size.
+		workspace.style.setProperty(
+			'--chat-viewport-bottom',
+			viewport.scale === 1 && viewport.height > 0
+				? `${viewport.offsetTop + viewport.height}px`
+				: null,
+		)
+	}
+	update()
+	viewport.addEventListener('resize', update)
+	viewport.addEventListener('scroll', update)
+	window.addEventListener('resize', update)
+	return () => {
+		viewport.removeEventListener('resize', update)
+		viewport.removeEventListener('scroll', update)
+		window.removeEventListener('resize', update)
+		workspace.style.removeProperty('--chat-viewport-bottom')
+	}
 }
 
 function ChatWorkspace({
@@ -128,6 +156,7 @@ function ChatWorkspace({
 	const hasRooms = listing.rooms.length > 0
 	return (
 		<section
+			ref={trackChatViewport}
 			aria-label="Kody Chat"
 			css={{
 				containerName: 'chat',
@@ -138,11 +167,35 @@ function ChatWorkspace({
 				minWidth: 0,
 				minHeight: 0,
 				height: 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
-				// The workspace grid already subtracts mobile navigation and desktop chrome.
-				'[data-workspace-panel]:not(:has(> [data-guest-banner])) > &': {
-					position: 'absolute',
-					inset: 0,
+				// Give the guest banner its natural height and let the room fill
+				// the remaining panel without making the page grow with the log.
+				'[data-workspace-panel]:has(> &)': {
+					flexDirection: 'column',
+					'& > [data-guest-banner]': { flexShrink: 0, marginBottom: 0 },
+				},
+				'[data-workspace-panel] > &': {
 					height: 'auto',
+					flex: '1 1 0px',
+				},
+				[accountManagementNarrowMq]: {
+					// Focus can scroll the document. Anchor the workspace at the
+					// visible bottom and allow scrolling up to navigation when the
+					// keyboard and a tall draft leave too little room.
+					'[data-workspace-content]:has([data-workspace-panel] > &)': {
+						position: 'fixed',
+						top: 'var(--desktop-toolbar-height, 0px)',
+						height:
+							'calc(var(--chat-viewport-bottom, 100dvh) - var(--desktop-toolbar-height, 0px))',
+						display: 'flex',
+						flexDirection: 'column-reverse',
+						overflowY: 'auto',
+						'& [data-workspace-layout]': { minHeight: '100%', flexShrink: 0 },
+						// The decorative texture can extend below a short panel.
+						'& [data-workspace-panel]::before': { display: 'none' },
+					},
+					// Leave room for the header and composer as the log grows.
+					'&:has([role="log"])': { minHeight: 'min-content' },
+					'& [role="log"]': { contain: 'size', minHeight: '3rem' },
 				},
 				display: 'flex',
 				background: colors.surface,

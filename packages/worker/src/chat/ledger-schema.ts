@@ -5,6 +5,10 @@ export const transcriptFilter = `kind='control' OR (kind='message' AND json_extr
 
 export const threadFilter = `kind IN ('message', 'reaction', 'answer') AND json_extract(event,'$.threadId') IS NOT NULL`
 
+// One row per finished caption stream, including an empty interruption marker.
+export const finishedCaptions = `kind='media' AND json_extract(event,'$.final')=1
+	AND json_extract(event,'$.sourceStreamId') IS NOT NULL`
+
 /** All keys below live inside one org + room Durable Object. */
 export function initializeChatLedger(sql: SqlStorage) {
 	sql.exec(`
@@ -35,6 +39,7 @@ export function initializeChatLedger(sql: SqlStorage) {
 		);
 		CREATE INDEX IF NOT EXISTS main_transcript ON events(sequence) WHERE ${transcriptFilter};
 		CREATE INDEX IF NOT EXISTS stream_attachment ON events(json_extract(event,'$.attachment.id')) WHERE kind='media';
+		CREATE INDEX IF NOT EXISTS finished_captions ON events(json_extract(event,'$.sourceStreamId'),sequence) WHERE ${finishedCaptions};
  CREATE INDEX IF NOT EXISTS thread_events ON events(json_extract(event,'$.threadId'),sequence) WHERE ${threadFilter};
  CREATE TABLE IF NOT EXISTS threads (
  root INTEGER PRIMARY KEY, replies INTEGER NOT NULL, latest INTEGER NOT NULL UNIQUE
@@ -67,6 +72,15 @@ export function initializeChatLedger(sql: SqlStorage) {
 		);
 		CREATE TABLE IF NOT EXISTS alerts (
 			person TEXT NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY(person,sequence)
+		);
+		CREATE TABLE IF NOT EXISTS voice_targets (
+			stream TEXT PRIMARY KEY, targets TEXT NOT NULL, origin INTEGER NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS voice_calls (
+			actor TEXT PRIMARY KEY, at INTEGER NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS actor_alerts (
+			actor TEXT NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY(actor,sequence)
 		);
 		CREATE TABLE IF NOT EXISTS presence (
 			actor TEXT PRIMARY KEY, routing TEXT NOT NULL

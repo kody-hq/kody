@@ -14,6 +14,7 @@ import {
 	type ChatSession,
 } from './access.ts'
 import { archiveChat } from './archive.ts'
+import { attachChatAvatars } from './avatars.ts'
 import { ChatHistory, visibleChatEvent, type RoomRead } from './history.ts'
 import { ChatMembers } from './participants.ts'
 import { orphanedChatHolds } from './hold-recovery.ts'
@@ -380,10 +381,10 @@ export class ChatRoom extends DurableObject<Env> {
 					if (root.type === 'media') page.threadRoot = root
 				}
 			}
-			return {
+			const snapshot: ChatSnapshot = {
 				...page,
 				room: viewer.room,
-				self: viewer.actor,
+				self: this.members.actor(viewer.actor),
 				teamSlugs: [],
 				paused: this.members.state === 'paused',
 				canResume: this.members.canResume(viewer),
@@ -399,6 +400,14 @@ export class ChatRoom extends DurableObject<Env> {
 				notificationMode: this.history.inbox.preference(viewer).mode,
 				unreadCount: this.history.inbox.unread(viewer),
 			}
+			if (input.transcript && viewer.actor.kind === 'human')
+				await attachChatAvatars(
+					this.env.APP_DB,
+					this.history.sql,
+					viewer.userId,
+					snapshot,
+				)
+			return snapshot
 		})
 	}
 

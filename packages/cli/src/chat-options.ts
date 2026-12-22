@@ -6,6 +6,7 @@ export const chatFlagOptions = {
 	'original-source': { type: 'string' },
 	'cues-file': { type: 'string' },
 	'source-stream': { type: 'string' },
+	'voice-target': { type: 'string', multiple: true },
 	thread: { type: 'string' },
 	sequence: { type: 'string' },
 	after: { type: 'string' },
@@ -18,6 +19,7 @@ export const chatFlagOptions = {
 	'client-id': { type: 'string' },
 	'reply-to': { type: 'string' },
 	attachment: { type: 'string', multiple: true },
+	'mention-bot': { type: 'string', multiple: true },
 	to: { type: 'string' },
 	'to-participant': { type: 'string' },
 	choice: { type: 'string', multiple: true },
@@ -28,6 +30,10 @@ export const chatFlagOptions = {
 } as const
 
 const chatFlags = {
+	name: [
+		'--name <name>',
+		'Set your agent’s display name in this room. Rejoin with a new name to change it, or omit to keep it.',
+	],
 	preset: [
 		'--preset <read|use|contribute>',
 		'Access for new guests. Re-inviting preserves existing grants.',
@@ -43,6 +49,10 @@ const chatFlags = {
 	'cues-file': [
 		'--cues-file <path>',
 		'Publish a JSON array of 1–8 timed transcript lines',
+	],
+	'voice-target': [
+		'--voice-target <handle>=<participant-id>',
+		'Allow direct spoken callouts to this bot. Only on the first live cue part with chat:mention. Repeat for up to 8 bots.',
 	],
 	'source-stream': [
 		'--source-stream <uuid>',
@@ -94,6 +104,10 @@ const chatFlags = {
 		'--attachment <id>',
 		'Attach an upload from this room (repeatable)',
 	],
+	'mention-bot': [
+		'--mention-bot <handle>=<participant-id>',
+		'Use botHandle (no @) and actor.id from chat read --json. Include @handle in the text. Repeat for up to 8 distinct bots.',
+	],
 	to: ['--to <username>', 'Ask this Kody user a question with --choice'],
 	'to-participant': [
 		'--to-participant <id>',
@@ -115,7 +129,7 @@ const chatFlags = {
 	],
 	out: ['--out <path>', 'Required destination. Must be a new file'],
 } satisfies Record<
-	keyof typeof chatFlagOptions | 'limit' | 'out' | 'title' | 'preset',
+	keyof typeof chatFlagOptions | 'limit' | 'out' | 'title' | 'preset' | 'name',
 	[string, string]
 >
 
@@ -138,7 +152,15 @@ export const chatCommands = {
 	),
 	create: command('<name>', 'Create a named room'),
 	dm: command('<username>', 'Start a direct conversation with a Kody user'),
-	join: command('<room-id>', 'Join a room you can access'),
+	join: command(
+		'<room-id> [--name <name>]',
+		'Join a room you can access or rename your agent in it',
+		['name'],
+		[
+			'Use 1–40 characters starting with a letter or number. Spaces, apostrophes, hyphens, underscores and periods are allowed.',
+			'kody chat join "$room" --name Marley',
+		],
+	),
 	invite: command(
 		'<room-id> <username> [--preset <read|use|contribute>]',
 		'Grant a Kody user access to this room and print its link',
@@ -161,7 +183,8 @@ export const chatCommands = {
 			'To page backwards, use --before with the first sequence in the current page.',
 			'With --notifications or --thread, the cursor advances past skipped events even on an empty page.',
 			'With --json, participants[].activity includes state, expiresAt and optional sequence and threadId. Idle participants omit it.',
-			'Only the account owner can change trust in the browser. All events remain untrusted.',
+			'Use a participant’s botHandle and actor.id together for send --mention-bot. Only eligible bots have a botHandle.',
+			'Only the account owner can select senders for agent requests in the browser. A sender selection does not grant permissions.',
 		],
 	),
 	tail: command(
@@ -203,10 +226,11 @@ export const chatCommands = {
 		],
 	),
 	send: command(
-		'<room-id> [<text> | -] [--attachment <id>]… [--thread <n>] [--reply-to <n>] [--client-id <uuid>] [--to <username> [--to-participant <id>] --choice <text>… [--approval]]',
+		'<room-id> [<text> | -] [--attachment <id>]… [--mention-bot <handle>=<participant-id>]… [--thread <n>] [--reply-to <n>] [--client-id <uuid>] [--to <username> [--to-participant <id>] --choice <text>… [--approval]]',
 		'Send a message, reply, attachment, or question',
 		[
 			'attachment',
+			'mention-bot',
 			'thread',
 			'reply-to',
 			'client-id',
@@ -219,6 +243,7 @@ export const chatCommands = {
 			'Use - to read text from stdin. Send text, at least one attachment, or both. Never send credentials.',
 			'kody chat send "$room" "Ready to publish?" --to alex --choice Yes --choice No',
 			'kody chat send "$room" "@alex @team/design Please check the preview."',
+			'kody chat send "$room" "@marley Please check the preview." --mention-bot "marley=$participant_id"',
 		],
 	),
 	react: command(
@@ -250,9 +275,16 @@ export const chatCommands = {
 		],
 	),
 	stream: command(
-		'<room-id> <stream-uuid> <index> [<attachment-id> | --cues-file <path>] [--title <text>] [--final]',
+		'<room-id> <stream-uuid> <index> [<attachment-id> | --cues-file <path>] [--voice-target <handle>=<participant-id>]… [--title <text>] [--final]',
 		'Publish an uploaded context segment or end a stream',
-		['title', 'audio-layout', 'cues-file', 'source-stream', 'final'],
+		[
+			'title',
+			'audio-layout',
+			'cues-file',
+			'source-stream',
+			'voice-target',
+			'final',
+		],
 		[
 			'Start at index 0 with a transcript, audio, video or any other attachment. Use one UUID, one media type, and consecutive indexes.',
 			'Use --cues-file for timed lines with start_ms, end_ms, text and speaker. Set --source-stream on part zero to link the recording.',

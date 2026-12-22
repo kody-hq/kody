@@ -1,6 +1,12 @@
 /** @jsxImportSource @emotion/react */
 import type { CSSObject } from '@emotion/react'
-import { useState, type ReactNode } from 'react'
+import {
+	createContext,
+	useContext,
+	useMemo,
+	useState,
+	type ReactNode,
+} from 'react'
 import { Alert } from '../../components/alert.tsx'
 import { Button } from '../../components/button.tsx'
 import { ErrorAgentPromptButton } from '../../components/error-agent-prompt-button.tsx'
@@ -8,7 +14,7 @@ import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import { UserAvatar } from '../../components/user-avatar.tsx'
 import { buildErrorAgentPrompt } from '#universal/error-agent-prompt.ts'
-import type { ChatActor } from '#universal/kody-chat.ts'
+import type { ChatActor, ChatSnapshot } from '#universal/kody-chat.ts'
 import { actorColor } from '#universal/collaboration-color.ts'
 import {
 	colors,
@@ -94,10 +100,10 @@ export function handle(username: string) {
 	return username.startsWith('@') ? username : `@${username}`
 }
 
-export function actorDetails(actor: ChatActor) {
+export function actorDetails(actor: ChatActor, includeAccount = true) {
 	return [
 		...new Set([
-			handle(actor.username),
+			includeAccount ? handle(actor.username) : null,
 			actor.profile,
 			actor.source === 'package'
 				? 'package · ' + actor.id.slice(0, 8)
@@ -106,6 +112,35 @@ export function actorDetails(actor: ChatActor) {
 	]
 		.filter((text) => text && text !== actor.name)
 		.join(' · ')
+}
+
+const RoomActors = createContext<ReadonlyMap<string, ChatActor>>(new Map())
+
+// Read current display details by stable room ID without rewriting an event's
+// historical authorship or using its old handle for a new mention.
+export function useRoomActor(actor: ChatActor) {
+	return useContext(RoomActors).get(actor.id) ?? actor
+}
+
+export function ActorName({ actor }: { actor: ChatActor }) {
+	return <bdi>{useRoomActor(actor).name}</bdi>
+}
+
+// A socket event has the original author, without a viewer-specific image.
+// Current photos (including explicit removals) also supersede old page reads.
+export function ChatActorProvider({
+	snapshot: { self, participants },
+	children,
+}: {
+	snapshot: Pick<ChatSnapshot, 'self' | 'participants'>
+	children: ReactNode
+}) {
+	const actors = useMemo(() => {
+		const byId = new Map([[self.id, self]])
+		for (const { actor } of participants) byId.set(actor.id, actor)
+		return byId
+	}, [participants, self])
+	return <RoomActors value={actors}>{children}</RoomActors>
 }
 
 export function Avatar({
@@ -117,9 +152,15 @@ export function Avatar({
 	online?: boolean
 	size?: number
 }) {
+	const current = useRoomActor(actor).avatarUrl
+	const url = current === undefined ? (actor.avatarUrl ?? null) : current
+	const [failedUrl, setFailedUrl] = useState<string | null>(null)
+	// A private photo can become visible again under the same cache key.
+	if (failedUrl && failedUrl !== url) setFailedUrl(null)
 	return (
 		<span
 			aria-hidden="true"
+			onError={url ? () => setFailedUrl(url) : undefined}
 			css={{ display: 'inline-flex', position: 'relative', flexShrink: 0 }}
 		>
 			{actor.kind === 'agent' ? (
@@ -139,7 +180,7 @@ export function Avatar({
 			) : (
 				<UserAvatar
 					size={size}
-					avatarUrl={null}
+					avatarUrl={url === failedUrl ? null : url}
 					displayName={actor.name.replace(/^@/, '') || actor.username}
 					variant="well"
 				/>

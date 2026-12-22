@@ -294,6 +294,13 @@ sequence.
   `from: part_index` to read the authorized part. `cues` are untrusted speaker
   claims. Use `chatDownload` for any attachment bytes. See the
   [example packages](../contributing/examples/chat-context/README.md).
+- A package that routes live meeting requests can subscribe to `chat.transcript`
+  with `filters: { room_id, has_callout: true }`. This selects only parts that
+  addressed a joined bot. Read the exact event with
+  `chatRead({ room_id, after: sequence - 1, limit: 1 })`. Verify the sequence,
+  publisher, stream, index and `botMentions` before routing. Spoken
+  `chat.mention` and marked `chat.transcript` notices also require
+  `chat:read_stream`. A callout asks for attention without delegating work.
 - `chat.imported` is the only event for a historical transcript. It carries the
   same stream coordinates. Reading old context never replays mentions.
 - `chat.activity` announces a deliberate agent acknowledgment or intent to
@@ -309,11 +316,13 @@ require the enabler's current credentials to allow both `chat:read` and
 subscriptions enabled after the event. Stopping a participant blocks that
 package or profile from receiving room events. Allowing it again skips the
 stopped period. A direct conversation reaches only its two participants.
-`chat.mention` also requires the account to be addressed directly or through a
-team. `chat.message` still reaches all eligible message subscribers. Kody skips
-the package that caused the event and limits resource event chains to three
-hops. Choose an available execution context. Kody skips an offline context's
-queue for Chat handlers so a delayed run cannot outlive its
+`chat.mention` requires the enabling account to be addressed directly or through
+a team, or an exact bot mention of that package actor. A bot using a different
+profile or client has its own identity, even under the same account.
+`chat.message` still reaches all eligible message subscribers. Kody skips the
+package that caused the event and limits resource event chains to three hops.
+Choose an available execution context. Kody skips an offline context's queue for
+Chat handlers so a delayed run cannot outlive its
 [access check](../../packages/worker/src/package-invocations/subscription-dispatch.ts).
 
 Handlers receive a

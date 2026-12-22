@@ -1,3 +1,8 @@
+import {
+	isDeadlineExceededError,
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 import { chatAction, readChat } from '#start/server/chat'
 import {
 	chatEventSchema,
@@ -7,6 +12,7 @@ import {
 	type ChatEvent,
 	type ChatFrame,
 	type ChatMessage,
+	type ChatParticipant,
 	type ChatSnapshot,
 } from '#universal/kody-chat.ts'
 
@@ -117,13 +123,52 @@ function appendEvents(events: Array<ChatEvent>, additions: Array<ChatEvent>) {
 
 type RoomState = {
 	snapshot: ChatSnapshot
-	connection: 'connecting' | 'live' | 'reconnecting' | 'ended'
+	connection: 'connecting' | 'live' | 'polling' | 'reconnecting' | 'ended'
 }
+
+// Presence carries the latest activity. Photos come from a website read,
+// which can arrive on either side of that presence frame.
+function mergePresence(
+	participants: Array<ChatParticipant>,
+	source: Array<ChatParticipant>,
+	atReadStart?: Array<ChatParticipant>,
+) {
+	const known = new Map(source.map(({ actor }) => [actor.id, actor]))
+	const before =
+		atReadStart &&
+		new Map(atReadStart.map(({ actor }) => [actor.id, actor.avatarUrl]))
+	let joined = false
+	const roster = participants.map((participant) => {
+		const { actor } = participant
+		const previous = known.get(actor.id)
+		if (!previous && actor.kind === 'human') joined = true
+		// An in-flight read may replace a photo carried through a heartbeat.
+		// Preserve a newer socket value, including an explicit removal.
+		if (
+			previous?.avatarUrl === undefined ||
+			(actor.avatarUrl !== undefined &&
+				actor.avatarUrl !== before?.get(actor.id))
+		)
+			return participant
+		return {
+			...participant,
+			actor: { ...actor, avatarUrl: previous.avatarUrl },
+		}
+	})
+	return { participants: roster, joined }
+}
+
+const handshakeMs = 10_000
+// ChatRoom.alarm broadcasts presence every minute, even in an idle room.
+const silenceMs = 90_000
+const replayMs = 15_000
+const pollMs = 5_000
 
 type PendingText = {
 	id: string
 	text: string
 	replyTo?: number
+	botMentions?: ChatMessage['botMentions']
 	error?: string
 }
 
@@ -161,11 +206,13 @@ export class ChatSession {
 	private pendingTexts = new Map<number | undefined, PendingText>()
 	private target: number
 	private socket?: WebSocket
-	private retry?: ReturnType<typeof setTimeout>
+	private receiving = false
+	private socketTimer?: ReturnType<typeof setTimeout>
+	private readTimer?: ReturnType<typeof setTimeout>
 	private failures = 0
 	private active = false
 	private following = true
-	private reading = false
+	private reading?: AbortController
 	private dirty = false
 	private seenThrough: number
 	private unreadRevision = 0
@@ -246,7 +293,7 @@ export class ChatSession {
 		const activeStreams = new Map(
 			snapshot.activeStreams?.map((stream) => [stream.streamId, stream]),
 		)
-		for (const event of additions) {
+		for (const [index, event] of additions.entries()) {
 			if (event.type === 'message' && event.threadId && event.threadPosition) {
 				for (const [key, stream] of activeStreams)
 					if (
@@ -260,8 +307,19 @@ export class ChatSession {
 			}
 			if (event.type !== 'media') continue
 			const stream = activeStreams.get(event.streamId)
-			if (event.final) activeStreams.delete(event.streamId)
-			else
+			if (event.final) {
+				activeStreams.delete(event.streamId)
+				const last = stream?.cues?.at(-1)
+				if (
+					!event.cues &&
+					last &&
+					snapshot.room.actions.includes('read_stream')
+				)
+					additions[index] = {
+						...event,
+						captionPreview: [...last.text].slice(0, 180).join(''),
+					}
+			} else
 				activeStreams.set(
 					event.streamId,
 					stream?.threadCount
@@ -304,6 +362,22 @@ export class ChatSession {
 	}
 
 	submit = async (action: ChatAction) => {
+		if (action.type !== 'send' || !action.client_id) return this.perform(action)
+		// The message may already be committed. Bound the composer's wait,
+		// but let a late acknowledgement reconcile the same client receipt.
+		try {
+			return await withDeadline(
+				{ label: 'chat.send', timeoutMs: outboundTimeoutMs.http },
+				() => this.perform(action),
+			)
+		} catch (error) {
+			if (!isDeadlineExceededError(error)) throw error
+			void this.refresh()
+			throw new Error('Message delivery is unconfirmed. You can retry safely.')
+		}
+	}
+
+	private async perform(action: ChatAction) {
 		const before = this.state.snapshot.cursor
 		const result = await performChatAction(this.orgSlug, action)
 		if ('event' in result) this.event(result.event)
@@ -337,8 +411,8 @@ export class ChatSession {
 	async sendText(draft: PendingText, threadId?: number) {
 		const previous = this.pendingTexts.get(threadId)
 		if (previous && (previous !== draft || !previous.error)) return
-		const { id, text, replyTo } = draft
-		const pending = { id, text, replyTo }
+		const { id, text, replyTo, botMentions } = draft
+		const pending = { id, text, replyTo, ...(botMentions && { botMentions }) }
 		this.pendingTexts.set(threadId, pending)
 		this.publish({})
 		try {
@@ -349,6 +423,7 @@ export class ChatSession {
 				thread_id: threadId,
 				text,
 				reply_to: replyTo,
+				...(botMentions && { bot_mentions: botMentions }),
 			})
 			if (this.pendingTexts.get(threadId) !== pending) return
 			this.pendingTexts.delete(threadId)
@@ -433,20 +508,45 @@ export class ChatSession {
 		})
 	}
 
+	private cancelRead() {
+		clearTimeout(this.readTimer)
+		this.readTimer = undefined
+		this.reading?.abort()
+		this.reading = undefined
+	}
+
+	private poll() {
+		if (!this.active || document.hidden) return
+		this.readTimer = setTimeout(() => void this.refresh(), pollMs)
+	}
+
+	// A network change can strand a fetch as well as a socket. Bound each
+	// page independently so a long, progressing replay can still finish.
 	private async refresh() {
-		if (!this.active) return
+		if (!this.active || document.hidden) return
 		if (this.reading) {
 			this.dirty = true
 			return
 		}
-		this.reading = true
+		clearTimeout(this.readTimer)
+		this.reading = new AbortController()
+		const { signal } = this.reading
+		const failed = () => {
+			if (signal.aborted) return
+			this.cancelRead()
+			this.publish({}, 'reconnecting')
+			this.poll()
+		}
 		try {
 			do {
 				this.dirty = false
 				const previous = this.state.snapshot
 				const unreadRevision = this.unreadRevision
 				const after = previous.cursor
+				const target = this.target
+				this.readTimer = setTimeout(failed, replayMs)
 				const page: ChatSnapshot = await readChat({
+					signal,
 					data: {
 						orgSlug: this.orgSlug,
 						room_id: this.roomId,
@@ -454,15 +554,31 @@ export class ChatSession {
 						limit: 100,
 					},
 				})
-				if (!this.active) return
+				if (signal.aborted) return
+				clearTimeout(this.readTimer)
+				this.readTimer = undefined
 				this.receive(page.events)
 				const current = this.state.snapshot
 				this.target = Math.max(this.target, page.cursor)
-				if (current.cursor < this.target && current.cursor === after) {
+				// A newer send or sync can reveal a gap after this request
+				// started. Only a gap already known then implies a missing page.
+				if (current.cursor < target && current.cursor === after) {
 					throw new Error('Chat history is missing an update.')
 				}
-				if (page.cursor >= current.cursor) {
-					this.publish({
+				// A chat event can overtake the read without invalidating its
+				// photos. Keep the newer roster and sequence-dependent metadata.
+				const fresh = page.cursor >= current.cursor
+				this.publish({
+					self: page.self,
+					participants:
+						fresh && current.participants === previous.participants
+							? page.participants
+							: mergePresence(
+									current.participants,
+									page.participants,
+									previous.participants,
+								).participants,
+					...(fresh && {
 						room: page.room,
 						paused: page.paused,
 						canResume: page.canResume,
@@ -472,58 +588,78 @@ export class ChatSession {
 							unreadCount: page.unreadCount,
 							notificationMode: page.notificationMode,
 						}),
-						participants:
-							current.participants === previous.participants
-								? page.participants
-								: current.participants,
 						trustedActorIds:
 							current.trustedActorIds === previous.trustedActorIds
 								? page.trustedActorIds
 								: current.trustedActorIds,
-					})
-				}
+					}),
+				})
 				if (page.hasMore && current.cursor > after) this.dirty = true
 			} while (this.dirty || this.state.snapshot.cursor < this.target)
-			if (this.socket?.readyState === WebSocket.OPEN) {
-				this.failures = 0
-				this.publish({}, 'live')
+			this.reading = undefined
+			if (this.receiving && this.socket?.readyState === WebSocket.OPEN)
+				this.live()
+			else {
+				this.publish({}, 'polling')
+				this.poll()
 			}
 		} catch {
-			this.scheduleRetry()
-		} finally {
-			this.reading = false
+			failed()
 		}
 	}
 
-	private scheduleRetry() {
-		if (!this.active || this.retry) return
-		this.socket?.close()
+	private live() {
+		clearTimeout(this.readTimer)
+		this.readTimer = undefined
+		this.failures = 0
+		this.publish({}, 'live')
+	}
+
+	private closeSocket() {
+		clearTimeout(this.socketTimer)
+		this.receiving = false
+		const socket = this.socket
 		this.socket = undefined
-		this.publish({}, 'reconnecting')
-		this.retry = setTimeout(
-			this.reconnect,
+		socket?.close()
+	}
+
+	private scheduleRetry = () => {
+		if (!this.active) return
+		this.closeSocket()
+		if (this.state.connection !== 'polling') this.publish({}, 'reconnecting')
+		if (document.hidden) return
+		// HTTP keeps up with the room independently of upgrade backoff. An
+		// unsuccessful upgrade must not interrupt a working poll.
+		if (this.readTimer === undefined && !this.reading) void this.refresh()
+		this.socketTimer = setTimeout(
+			this.connect,
 			Math.min(15_000, 750 * 2 ** this.failures++),
 		)
 	}
 
-	reconnect = () => {
-		if (!this.active) return
-		clearTimeout(this.retry)
-		this.retry = undefined
-		this.socket?.close()
+	private watchSocket(ms: number) {
+		clearTimeout(this.socketTimer)
+		this.socketTimer = setTimeout(this.scheduleRetry, ms)
+	}
+
+	private connect = () => {
+		if (!this.active || document.hidden) return
 		const url = new URL(
 			`/chat-session/${encodeURIComponent(this.orgSlug)}/${encodeURIComponent(this.roomId)}`,
 			location.origin,
 		)
 		url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
 		url.searchParams.set('after', String(this.state.snapshot.cursor))
-		// HTTP replay also keeps a conversation usable on networks blocking WS.
-		if (this.failures) void this.refresh()
 		try {
 			const socket = new WebSocket(url)
 			this.socket = socket
+			this.watchSocket(handshakeMs)
 			socket.onopen = () => {
-				if (socket === this.socket) void this.refresh()
+				if (socket !== this.socket) return
+				// The room sends sync immediately. An accepted upgrade alone
+				// doesn't prove this network can deliver frames.
+				this.watchSocket(handshakeMs)
+				void this.refresh()
 			}
 			socket.onmessage = (message) => {
 				if (socket !== this.socket) return
@@ -532,17 +668,25 @@ export class ChatSession {
 					if (frame.type === 'event')
 						this.event(chatEventSchema.parse(frame.event))
 					else if (frame.type === 'presence') {
-						this.publish({
-							participants: chatParticipantSchema
-								.array()
-								.parse(frame.participants),
-						})
+						const { participants, joined } = mergePresence(
+							chatParticipantSchema.array().parse(frame.participants),
+							this.state.snapshot.participants,
+						)
+						this.publish({ participants })
+						if (joined) void this.refresh()
 					} else if (
 						frame.type === 'sync' &&
-						Number.isSafeInteger(frame.cursor)
+						Number.isSafeInteger(frame.cursor) &&
+						frame.cursor >= 0
 					) {
 						this.target = Math.max(frame.cursor, this.target)
 						if (this.target > this.state.snapshot.cursor) void this.refresh()
+					} else return
+					this.watchSocket(silenceMs)
+					if (!this.receiving) {
+						this.receiving = true
+						if (this.state.connection === 'polling' && !this.reading)
+							this.live()
 					}
 				} catch {
 					this.scheduleRetry()
@@ -554,7 +698,8 @@ export class ChatSession {
 				// explicitly ended session. Retrying cannot refresh those grants.
 				if (event.code === 4003) {
 					this.active = false
-					this.socket = undefined
+					this.closeSocket()
+					this.cancelRead()
 					this.publish({}, 'ended')
 				} else this.scheduleRetry()
 			}
@@ -566,23 +711,45 @@ export class ChatSession {
 		}
 	}
 
+	reconnect = () => {
+		if (!this.active) return
+		this.closeSocket()
+		this.cancelRead()
+		if (this.state.connection === 'live') this.publish({}, 'connecting')
+		void this.refresh()
+		this.connect()
+	}
+
 	start = () => {
 		this.active = true
-		this.reconnect()
-		const resume = () => {
-			if (document.hidden) return
-			if (this.socket?.readyState === WebSocket.OPEN) void this.refresh()
-			else this.reconnect()
+		this.connect()
+		const offline = () => {
+			if (!this.active) return
+			this.closeSocket()
+			this.cancelRead()
+			this.publish({}, 'reconnecting')
+			// The browser may miss the matching online event during sleep.
+			this.socketTimer = setTimeout(this.reconnect, pollMs)
 		}
+		const resume = () => {
+			// Mobile browsers can retain OPEN across a network switch or sleep.
+			if (!document.hidden) this.reconnect()
+		}
+		const restore = (event: PageTransitionEvent) => {
+			if (event.persisted) resume()
+		}
+		window.addEventListener('offline', offline)
 		window.addEventListener('online', resume)
+		window.addEventListener('pageshow', restore)
 		document.addEventListener('visibilitychange', resume)
 		return () => {
 			this.active = false
+			window.removeEventListener('offline', offline)
 			window.removeEventListener('online', resume)
+			window.removeEventListener('pageshow', restore)
 			document.removeEventListener('visibilitychange', resume)
-			clearTimeout(this.retry)
-			this.socket?.close()
-			this.socket = undefined
+			this.closeSocket()
+			this.cancelRead()
 		}
 	}
 }

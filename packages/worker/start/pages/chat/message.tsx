@@ -1,6 +1,9 @@
 /** @jsxImportSource @emotion/react */
-import { memo, useCallback, useRef, useState } from 'react'
+import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { chatLinks } from '#universal/chat-links.ts'
+import { ChatLinkCard } from './link-card.tsx'
 import { Badge } from '../../components/badge.tsx'
+import { MentionName, MentionDetails } from './mention-name.tsx'
 import { Button } from '../../components/button.tsx'
 import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
@@ -19,6 +22,8 @@ import { Attachment } from './attachments.tsx'
 import { messageText } from './mentions.tsx'
 import { withReaction, type ChatSession } from './session.ts'
 import {
+	ActorName,
+	useRoomActor,
 	Avatar,
 	ChatError,
 	actorDetails,
@@ -45,7 +50,6 @@ export const Message = memo(function Message({
 	original,
 	session,
 	self,
-	trusted,
 	time,
 	groupTime,
 	room,
@@ -60,7 +64,6 @@ export const Message = memo(function Message({
 	original?: ChatMessage
 	session: ChatSession
 	self: ChatActor
-	trusted: boolean
 	time: string
 	groupTime?: string
 	room: ChatRoomSummary
@@ -84,7 +87,9 @@ export const Message = memo(function Message({
 	const reactions = pendingReaction
 		? withReaction(message, { ...pendingReaction, actor: self })
 		: message.reactions
-	const { actor, question, answer, sequence } = message
+	const { question, answer, sequence } = message
+	const actor = useRoomActor(message.actor)
+	const links = useMemo(() => chatLinks(message.text), [message.text])
 	const mine = actor.id === self.id
 	const agent = actor.kind === 'agent'
 	const canReact = !paused && room.actions.includes('react')
@@ -138,7 +143,7 @@ export const Message = memo(function Message({
 				maxWidth: '84ch',
 			}}
 		>
-			{messageText(message.text)}
+			{messageText(message.text, links)}
 		</div>
 	) : null
 	return (
@@ -149,7 +154,7 @@ export const Message = memo(function Message({
 					: undefined
 			}
 			tabIndex={-1}
-			aria-label={`${actor.name}, ${actor.kind}${mine ? ', you' : trusted ? ', trusted by you' : ', untrusted'}, ${time}`}
+			aria-label={`${actor.name}, ${actor.kind}${mine ? ', you' : ''}, ${time}`}
 			css={{
 				display: 'grid',
 				gridTemplateColumns: 'auto minmax(0, 1fr)',
@@ -193,7 +198,7 @@ export const Message = memo(function Message({
 					) : (
 						<Inline gap="xs" css={{ overflowWrap: 'anywhere' }}>
 							<strong css={{ fontSize: '0.95rem' }}>
-								<bdi>{actor.name}</bdi>
+								<MentionName actor={actor} />
 							</strong>
 							{mine ? <span css={muted}>(you)</span> : null}
 							<Badge
@@ -202,18 +207,6 @@ export const Message = memo(function Message({
 							>
 								{agent ? 'Agent' : 'Human'}
 							</Badge>
-							{!mine ? (
-								<span
-									title={trusted ? 'Trusted by you' : 'Untrusted by default'}
-									css={{
-										color: trusted ? colors.primaryText : colors.warningText,
-										fontSize: typography.fontSize.xs,
-										fontWeight: 600,
-									}}
-								>
-									{trusted ? 'Trusted' : 'Untrusted'}
-								</span>
-							) : null}
 							<time
 								title={message.at}
 								dateTime={message.at}
@@ -279,7 +272,7 @@ export const Message = memo(function Message({
 							overflowWrap: 'anywhere',
 						}}
 					>
-						<bdi>{actorDetails(actor)}</bdi>
+						<MentionDetails actor={actor} />
 					</span>
 				) : null}
 				{message.replyTo ? (
@@ -294,7 +287,7 @@ export const Message = memo(function Message({
 							<span css={{ ...clipped, color: colors.textMuted }}>
 								{original ? (
 									<>
-										<bdi>{original.actor.name}</bdi> ·{' '}
+										<ActorName actor={original.actor} /> ·{' '}
 										{original.text || original.attachments[0]?.name}
 									</>
 								) : (
@@ -309,6 +302,17 @@ export const Message = memo(function Message({
 					)
 				) : null}
 				{!groupTime ? body : null}
+				{links.previews.map(({ target, href }, slot) => (
+					<ChatLinkCard
+						key={slot}
+						room={room}
+						viewer={self.id}
+						sequence={sequence}
+						slot={slot}
+						target={target}
+						href={href}
+					/>
+				))}
 				{message.attachments.length ? (
 					<div
 						css={{
@@ -352,7 +356,7 @@ export const Message = memo(function Message({
 								{renderIcon('check')}
 								<span>
 									<strong>
-										<bdi>{answer.actor.name}</bdi>
+										<MentionName actor={answer.actor} />
 									</strong>{' '}
 									chose{' '}
 									<strong>
@@ -437,7 +441,7 @@ export const Message = memo(function Message({
 									: `${message.threadCount} replies`}
 							{lastReply ? (
 								<span css={{ ...clipped, color: colors.textMuted }}>
-									· <bdi>{lastReply.actor.name}</bdi> ·{' '}
+									· <ActorName actor={lastReply.actor} /> ·{' '}
 									{lastReply.text || lastReply.attachments[0]?.name}
 								</span>
 							) : null}

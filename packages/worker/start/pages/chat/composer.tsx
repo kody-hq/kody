@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
+import { maxBotMentions } from '@kody-internal/shared/chat-mentions.ts'
 import { Button } from '../../components/button.tsx'
 import { Checkbox } from '../../components/choice-controls.tsx'
 import { Dialog, DialogActions } from '../../components/dialog.tsx'
@@ -8,7 +9,11 @@ import { renderIcon } from '../../components/icon.tsx'
 import { Input, Textarea } from '../../components/input.tsx'
 import { Inline, Stack, stackCss } from '../../components/layout.tsx'
 import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
-import type { ChatMessage, ChatSnapshot } from '#universal/kody-chat.ts'
+import type {
+	ChatBotMention,
+	ChatMessage,
+	ChatSnapshot,
+} from '#universal/kody-chat.ts'
 import {
 	colors,
 	radius,
@@ -22,6 +27,9 @@ import {
 	type LocalFile,
 } from './attachments.tsx'
 import {
+	bindBotMentions,
+	joinedBots,
+	mentionEdit,
 	mentionSuggestions,
 	messageText,
 	restrictedMention,
@@ -29,6 +37,7 @@ import {
 import { ActivityLine, typingSignal } from './activity.tsx'
 import type { ChatSession } from './session.ts'
 import {
+	ActorName,
 	ChatError,
 	chatIcon,
 	clipped,
@@ -210,6 +219,7 @@ function QuestionDialog({
 }
 
 export type ComposerHandle = {
+	mention: (tag: string) => void
 	reply: (message: ChatMessage) => void
 	attach: (files: Array<File>) => void
 }
@@ -229,6 +239,15 @@ export function Composer({
 }) {
 	const prefix = threadId ? 'chat-thread' : 'chat'
 	const [text, setText] = useState('')
+	const bots = useMemo(
+		() => joinedBots(snapshot.participants),
+		[snapshot.participants],
+	)
+	const [pinned, setPinned] = useState<Array<ChatBotMention>>([])
+	const botMentions = pinned.length ? pinned : undefined
+	const changedBot = pinned.find(
+		({ handle, participant_id }) => bots.get(handle)?.id !== participant_id,
+	)
 	const [caret, setCaret] = useState<number | null>(null)
 	const [choice, setChoice] = useState(0)
 	const [reply, setReply] = useState<ChatMessage | null>(null)
@@ -238,6 +257,7 @@ export function Composer({
 	const [recording, setRecording] = useState(false)
 	const [progress, setProgress] = useState<number | null>(null)
 	const input = useRef<HTMLTextAreaElement>(null)
+	const insertedCaret = useRef<number | null>(null)
 	const picker = useRef<HTMLInputElement>(null)
 	const sending = useRef<AbortController | null>(null)
 	const clientId = useRef<string | null>(null)
@@ -253,8 +273,8 @@ export function Composer({
 	const canMentionTeam = room.actions.includes('mention_team')
 	const mentionLabel = canMention
 		? canMentionTeam
-			? 'Mention a person or team'
-			: 'Mention a person'
+			? 'Mention a person, bot or team'
+			: 'Mention a person or bot'
 		: 'Mention a team'
 	const locked = snapshot.paused || !canCompose
 	const busy = locked || task.pending
@@ -263,13 +283,17 @@ export function Composer({
 	const blockedQuestion = question && !(question.approval ? canRequest : canAsk)
 	// Keep the draft intact if access changes, especially an approval request.
 	const restriction =
-		files.length && !canUpload
-			? 'File uploads are restricted. Remove the attachments to send.'
-			: blockedQuestion
-				? 'You no longer have permission to send this question. Remove it to continue.'
-				: blockedMention
-					? `You can’t notify ${blockedMention} here. Remove the @ to send as plain text.`
-					: null
+		pinned.length > maxBotMentions
+			? 'Mention up to eight bots in a message.'
+			: changedBot
+				? `@${changedBot.handle} no longer matches the selected bot. Remove the mention or choose the bot again.`
+				: files.length && !canUpload
+					? 'File uploads are restricted. Remove the attachments to send.'
+					: blockedQuestion
+						? 'You no longer have permission to send this question. Remove it to continue.'
+						: blockedMention
+							? `You can’t notify ${blockedMention} here. Remove the @ to send as plain text.`
+							: null
 	const allowed = !locked && !restriction
 	if (recording && (locked || !canUpload)) setRecording(false)
 	if (editingQuestion && (locked || blockedQuestion || !(canAsk || canRequest)))
@@ -306,31 +330,51 @@ export function Composer({
 	)
 	useLayoutMeasure(() => {
 		const node = input.current
+		const position = insertedCaret.current
+		insertedCaret.current = null
 		if (!node) return
 		node.style.height = 'auto'
 		node.style.height = `${node.scrollHeight + 2}px`
-	}, [text, canCompose])
+		if (position !== null) {
+			node.focus({ preventScroll: true })
+			node.setSelectionRange(position, position)
+		}
+	}, [text, pinned, canCompose])
 
-	function change(value: string, position: number | null = null) {
+	function change(
+		value: string,
+		position: number | null = null,
+		selectedTag?: string,
+	) {
 		typing?.(!busy && !!value.trim())
 		clientId.current = null
 		setText(value)
+		setPinned(bindBotMentions(bots, value, pinned, selectedTag, text))
 		setCaret(position)
 		setChoice(0)
 	}
-	function insert(value: string, start: number, end: number) {
-		const next = text.slice(0, start) + value + text.slice(end)
+	function insert(next: string, position: number, selectedTag?: string) {
 		if (next.length > 16_000) {
 			setCaret(null)
 			task.setError('Trim this message before adding a mention.')
 			return
 		}
-		const position = start + value.length
-		change(next, position)
-		requestAnimationFrame(() => {
-			input.current?.focus()
-			input.current?.setSelectionRange(position, position)
-		})
+		// Focus within the gesture for mobile keyboards. Set the caret in
+		// the same commit so a later frame can't rewind the next keystroke.
+		insertedCaret.current = position
+		input.current?.focus({ preventScroll: true })
+		change(next, position, selectedTag)
+	}
+	function pick(tag: string, from?: number, to?: number) {
+		if (busy || !input.current) return
+		const { value, position } = mentionEdit(
+			text,
+			tag,
+			from ?? input.current.selectionStart,
+			to ?? input.current.selectionEnd,
+			from !== undefined,
+		)
+		insert(value, position, tag)
 	}
 	function attach(incoming: Array<File>) {
 		if (!canUpload || busy || recording || !incoming.length) return
@@ -356,6 +400,7 @@ export function Composer({
 
 	useImperativeHandle(ref, () => ({
 		attach,
+		mention: pick,
 		reply(message) {
 			if (busy) return
 			clientId.current = null
@@ -370,7 +415,12 @@ export function Composer({
 		if (files.length || question) return void task.run(sendWithDetails)
 		task.setError(null)
 		void session.sendText(
-			{ id: crypto.randomUUID(), text: text.trim(), replyTo: reply?.sequence },
+			{
+				id: crypto.randomUUID(),
+				text: text.trim(),
+				replyTo: reply?.sequence,
+				botMentions,
+			},
 			threadId,
 		)
 		change('')
@@ -414,6 +464,7 @@ export function Composer({
 				client_id: id,
 				thread_id: threadId,
 				text: text.trim(),
+				bot_mentions: botMentions,
 				reply_to: reply?.sequence,
 				question: question ?? undefined,
 				attachments: attachments.length ? attachments : undefined,
@@ -533,7 +584,7 @@ export function Composer({
 					<span css={{ ...clipped, flex: 1 }}>
 						Replying to{' '}
 						<strong>
-							<bdi>{reply.actor.name}</bdi>
+							<ActorName actor={reply.actor} />
 						</strong>{' '}
 						· {reply.text || reply.attachments[0]?.name}
 					</span>
@@ -621,6 +672,24 @@ export function Composer({
 					</Button>
 				</Inline>
 			) : null}
+			{botMentions && !restriction ? (
+				<Inline
+					gap="sm"
+					css={{ ...muted, fontSize: typography.fontSize.xs }}
+					role="status"
+				>
+					{renderIcon('robot', { size: '14px' })}
+					{botMentions.map(({ handle: tag }) => {
+						const actor = bots.get(tag)!
+						return (
+							<span key={tag} css={clipped}>
+								<bdi>{handle(tag)}</bdi> · <bdi>{handle(actor.username)}</bdi>
+								{actor.profile ? ' / ' + actor.profile : ''}
+							</span>
+						)
+					})}
+				</Inline>
+			) : null}
 			{mentions ? (
 				<Inline
 					gap="xs"
@@ -633,22 +702,44 @@ export function Composer({
 						borderRadius: radius.md,
 					}}
 				>
-					{mentions.options.map((option, index) => (
-						<Button
-							key={option}
-							type="button"
-							size="xs"
-							id={`${prefix}-mention-${index}`}
-							role="option"
-							tabIndex={-1}
-							aria-selected={index === selected}
-							variant={index === selected ? 'primary' : 'ghost'}
-							onMouseDown={(event) => event.preventDefault()}
-							onClick={() => insert(option + ' ', mentions.start, mentions.end)}
-						>
-							{option}
-						</Button>
-					))}
+					{mentions.options.map((option, index) => {
+						const actor = bots.get(option.slice(1))
+						return (
+							<Button
+								key={option}
+								type="button"
+								size="xs"
+								id={`${prefix}-mention-${index}`}
+								role="option"
+								tabIndex={-1}
+								aria-selected={index === selected}
+								variant={index === selected ? 'primary' : 'ghost'}
+								onMouseDown={(event) => event.preventDefault()}
+								title={
+									actor
+										? actor.name +
+											' · ' +
+											handle(actor.username) +
+											(actor.profile ? ' · ' + actor.profile : '')
+										: undefined
+								}
+								css={{ maxWidth: '100%', minWidth: 0 }}
+								onClick={() => pick(option, mentions.start, mentions.end)}
+							>
+								{actor ? (
+									<>
+										{renderIcon('robot', { size: '14px' })}
+										<span css={clipped}>
+											<bdi>{actor.name}</bdi> · {option} ·{' '}
+											{handle(actor.username)}
+										</span>
+									</>
+								) : (
+									option
+								)}
+							</Button>
+						)
+					})}
 				</Inline>
 			) : null}
 			{/* Keep focus and the live recorder mounted when Redact inserts
@@ -715,11 +806,7 @@ export function Composer({
 							!event.shiftKey
 						) {
 							event.preventDefault()
-							insert(
-								mentions.options[selected] + ' ',
-								mentions.start,
-								mentions.end,
-							)
+							pick(mentions.options[selected]!, mentions.start, mentions.end)
 							return
 						}
 						if (event.key === 'Escape') {
@@ -792,17 +879,19 @@ export function Composer({
 									aria-label={mentionLabel}
 									title={
 										canMention && canMentionTeam
-											? 'Mention @username or @team/slug'
+											? 'Mention @username, @bot or @team/slug'
 											: mentionLabel
 									}
 									disabled={busy}
 									onClick={() => {
 										const start = input.current?.selectionStart ?? text.length
-										insert(
+										const prefix =
+											text.slice(0, start) +
 											(start && !/\s/.test(text[start - 1]!) ? ' ' : '') +
-												(canMention ? '@' : '@team/'),
-											start,
-											input.current?.selectionEnd ?? start,
+											(canMention ? '@' : '@team/')
+										insert(
+											prefix + text.slice(input.current?.selectionEnd ?? start),
+											prefix.length,
 										)
 									}}
 								>

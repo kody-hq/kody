@@ -42,6 +42,7 @@ export type ChatEvent = {
 	| {
 			type: 'message'
 			text: string
+			botMentions?: Array<{ handle: string; participant_id: string }>
 			replyTo: number | null
 			attachments: Array<ChatAttachment>
 			question: {
@@ -62,6 +63,7 @@ export type ChatEvent = {
 	  }
 	| {
 			type: 'media'
+			botMentions?: Array<{ handle: string; participant_id: string }>
 			streamId: string
 			archive?: {
 				source: string
@@ -88,6 +90,7 @@ export type ChatActivity = {
 export type ChatPage = {
 	room: ChatRoom
 	threadRoot?: ChatEvent
+	threadTranscripts?: Array<Extract<ChatEvent, { type: 'media' }>>
 	events: Array<ChatEvent>
 	cursor: number
 	hasMore: boolean
@@ -96,6 +99,7 @@ export type ChatPage = {
 	unreadCount?: number
 	participants?: Array<{
 		actor: Actor
+		botHandle?: string
 		online: boolean
 		stopped: boolean
 		activity?: ChatActivity

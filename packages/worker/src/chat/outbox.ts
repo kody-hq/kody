@@ -134,7 +134,11 @@ export class ChatOutbox {
 		type: ChatNoticeType,
 		routing: Pick<
 			Parameters<typeof dispatchChatNotice>[0],
-			'recipientUserIds' | 'media' | 'threadId' | 'emittedAt'
+			| 'recipientUserIds'
+			| 'recipientActors'
+			| 'media'
+			| 'threadId'
+			| 'emittedAt'
 		> = {},
 	) {
 		const { orgId, room, actor, packageId, resourceEventDepth, directUserIds } =
@@ -188,17 +192,48 @@ export class ChatOutbox {
 				: undefined
 		for (const type of chatTopics(event))
 			this.queue(viewer, event.sequence, type, {
-				media,
+				// One router may serve multiple separately signed-in agents.
+				// A cursor filter avoids starting that package for every cue.
+				media:
+					type === 'transcript' &&
+					event.type === 'media' &&
+					event.botMentions?.length &&
+					media
+						? { ...media, has_callout: true }
+						: media,
 				threadId,
 				emittedAt: event.at,
 			})
-		if (event.type === 'message') {
-			for (const recipients of chunkArray(targets, 100))
+		if (
+			event.type === 'message' ||
+			(event.type === 'media' && event.botMentions)
+		) {
+			// Account mentions already reach that person's subscriptions. Keep
+			// bot-only recipients scoped to the resolved actor, even across chunks.
+			const people = new Set(targets)
+			const bots = event.botMentions?.length
+				? this.sql
+						.exec<{ actorId: string; userId: string }>(
+							`SELECT id AS actorId,user_id AS userId FROM participants
+							 WHERE id IN (SELECT value FROM json_each(?))`,
+							JSON.stringify(
+								event.botMentions.map((bot) => bot.participant_id),
+							),
+						)
+						.toArray()
+						.filter(({ userId }) => !people.has(userId))
+				: []
+			for (const recipients of chunkArray([...people, ...bots], 100)) {
+				const users = recipients.filter((r) => typeof r === 'string')
+				const actors = recipients.filter((r) => typeof r !== 'string')
 				this.queue(viewer, event.sequence, 'mention', {
-					recipientUserIds: recipients,
+					media,
+					recipientUserIds: users.length ? users : undefined,
+					recipientActors: actors.length ? actors : undefined,
 					emittedAt: event.at,
 					threadId,
 				})
+			}
 		}
 		// A question can also mention other people. Only the account recorded
 		// by the room can answer, even if the original handle changes owners.

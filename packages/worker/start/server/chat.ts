@@ -1,6 +1,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { notFound } from '@tanstack/react-router'
 import { z } from 'zod'
+import { maxChatPreviews } from '#universal/chat-links.ts'
 import { chatFocus, chatRoomInput } from '#universal/chat-protocol.ts'
 import {
 	chatActionSchema,
@@ -90,6 +91,35 @@ export const readChat = createServerFn({ method: 'GET' })
 					data.wait_ms
 						? await chatBrowserSession(context.request, context.user.request)
 						: undefined,
+				),
+		)
+	})
+
+export const readChatLinkPreview = createServerFn({ method: 'POST' })
+	.validator(
+		chatRoomInput.extend({
+			orgSlug,
+			sequence: z.int().positive().lt(Number.MAX_SAFE_INTEGER),
+			slot: z.int().min(0).lt(maxChatPreviews),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [
+			{ withWebsiteRead },
+			{ websiteCapabilityContext },
+			{ readMessagePreview },
+		] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('../../src/app/website-capability.ts'),
+			import('../../src/chat/message-preview.ts'),
+		])
+		return withWebsiteRead(
+			{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
+			(context) =>
+				readMessagePreview(
+					websiteCapabilityContext(context),
+					context.user.mcpUser.userId,
+					data,
 				),
 		)
 	})

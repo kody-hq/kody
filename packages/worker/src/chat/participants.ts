@@ -1,8 +1,11 @@
 import type {
 	ChatActivity,
 	ChatActor,
+	ChatBotMention,
 	ChatParticipant,
 } from '#universal/kody-chat.ts'
+import { chatMentions } from '@kody-internal/shared/chat-mentions.ts'
+import { botHandles, displayActor, type RosterActor } from './agent-names.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { ChatViewer } from './access.ts'
 import {
@@ -166,9 +169,38 @@ export class ChatMembers {
 		return member
 	}
 
-	join(viewer: ChatViewer) {
+	private roomName(member: Member | undefined) {
+		return member
+			? (JSON.parse(member.actor) as RosterActor).roomName
+			: undefined
+	}
+
+	actor(actor: ChatActor) {
+		if (actor.kind !== 'agent' || actor.source === 'system') return actor
+		return displayActor({
+			...actor,
+			roomName: this.roomName(this.get(actor.id)),
+		})
+	}
+
+	join(viewer: ChatViewer, name?: string) {
 		const current = this.check(viewer)
-		const actor = JSON.stringify(viewer.actor)
+		if (
+			name !== undefined &&
+			(viewer.actor.kind !== 'agent' ||
+				!viewer.room.actions.includes('presence'))
+		)
+			throw new McpCallerError(
+				'Only an agent with chat:presence can choose a room name.',
+			)
+		const actor = JSON.stringify(
+			viewer.actor.kind === 'human'
+				? viewer.actor
+				: {
+						...viewer.actor,
+						roomName: name ?? this.roomName(current),
+					},
+		)
 		const joining = current?.state !== 'joined'
 		if (!joining && current.actor === actor) return
 		if (
@@ -220,6 +252,35 @@ export class ChatMembers {
 			throw new McpCallerError(
 				'That username no longer matches the selected participant. Refresh the room and choose the recipient again.',
 			)
+	}
+
+	joinedBots() {
+		return botHandles(
+			this.sql
+				.exec<{ actor: string }>(
+					"SELECT actor FROM participants WHERE state='joined' ORDER BY rowid",
+				)
+				.toArray()
+				.map((row) => ({
+					actor: displayActor(JSON.parse(row.actor) as RosterActor),
+					joined: true,
+				})),
+		)
+	}
+
+	/** Resolve after checking receipts, in the message transaction. A rename,
+	 * departure or colliding handle cannot redirect a queued draft. */
+	verifyBots(text: string, bots: Array<ChatBotMention>) {
+		const handles = this.joinedBots()
+		const named = new Set<string>()
+		for (const token of chatMentions(text))
+			if (!token.team) named.add(token.handle)
+		for (const { handle, participant_id } of bots) {
+			if (!named.delete(handle) || handles.get(participant_id) !== handle)
+				throw new McpCallerError(
+					'That bot mention no longer matches a joined participant. Choose the bot again.',
+				)
+		}
 	}
 
 	leave(viewer: ChatViewer) {
@@ -432,8 +493,15 @@ export class ChatMembers {
 				.toArray()
 				.map((row) => row.subject),
 		)
-		return members.toArray().map((member) => ({
-			actor: JSON.parse(member.actor) as ChatActor,
+		const roster = members.toArray().map((member) => ({
+			member,
+			actor: displayActor(JSON.parse(member.actor) as RosterActor),
+			joined: member.state === 'joined',
+		}))
+		const handles = botHandles(roster)
+		return roster.map(({ member, actor }) => ({
+			actor,
+			...(handles.has(member.id) && { botHandle: handles.get(member.id) }),
 			...(member.activity && {
 				activity: JSON.parse(member.activity) as ChatActivity,
 			}),

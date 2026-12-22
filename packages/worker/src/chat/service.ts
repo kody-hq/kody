@@ -51,6 +51,7 @@ import {
 	resolveChatMentions,
 } from './mentions.ts'
 import { chatRoomRpc } from './room-client.ts'
+import { roomActorId } from './actor-id.ts'
 import { chatEnabled, requireChatEnabled } from './feature.ts'
 
 export async function listChat(ctx: CapabilityContext, includeUnread = false) {
@@ -213,7 +214,17 @@ async function readRoom(
 			? chatTeamSlugs(ctx.env, request)
 			: [],
 	])
-	const result = { ...snapshot, teamSlugs }
+	const accountActorId =
+		viewer.actor.kind === 'human'
+			? viewer.actor.id
+			: await roomActorId({
+					orgId: viewer.orgId,
+					roomId: viewer.room.id,
+					userId: viewer.userId,
+					source: 'website',
+					id: null,
+				})
+	const result = { ...snapshot, teamSlugs, accountActorId }
 	return ctx.openApiPrincipal?.kind === 'mcp'
 		? mcpHistory(result, input.after !== undefined)
 		: result
@@ -237,16 +248,33 @@ function mcpHistory(snapshot: ChatSnapshot, forward: boolean) {
 	// trust and the reader's identity intact, and name everything omitted.
 	const extras = [
 		'activeStreams',
+		'threadTranscripts',
 		'participants',
 		'teamSlugs',
 		'threadRoot',
 	] as const
 	const bySize = extras
-		.map((key) => ({ key, bytes: size(result[key]) }))
+		.map((key) => ({
+			key,
+			// Protect the newest caption until the other extras are exhausted.
+			bytes: size(
+				key === 'threadTranscripts' ? result[key]?.slice(0, -1) : result[key],
+			),
+		}))
 		.sort((a, b) => b.bytes - a.bytes)
 	for (const { key } of bySize) {
 		if (size(result) + first <= cap) break
-		if (key === 'threadRoot') {
+		if (key === 'threadTranscripts') {
+			const parts = result.threadTranscripts
+			if (!parts || parts.length < 2) continue
+			omitted.push(key)
+			let excess = size(result) + first - cap
+			let start = 0
+			while (excess > 0 && start < parts.length - 1)
+				excess -= size(parts[start++]) + 1
+			result.threadTranscripts = parts.slice(start)
+			continue
+		} else if (key === 'threadRoot') {
 			if (!result.threadRoot) continue
 			delete result.threadRoot
 		} else {
@@ -254,6 +282,11 @@ function mcpHistory(snapshot: ChatSnapshot, forward: boolean) {
 			result[key] = []
 		}
 		omitted.push(key)
+	}
+	if (size(result) + first > cap && result.threadTranscripts?.length) {
+		result.threadTranscripts = []
+		if (!omitted.includes('threadTranscripts'))
+			omitted.push('threadTranscripts')
 	}
 	let remaining = cap - size(result)
 	if (remaining < first)
@@ -350,6 +383,7 @@ function requiredPermissions(
 		case 'stream':
 			// The room also checks the stored stream type on an empty final part.
 			if (action.archive) return ['chat:import', 'chat:upload']
+			if (action.voice_targets) return ['chat:transcribe', 'chat:mention']
 			if (action.cues) return ['chat:transcribe']
 			return action.attachment_id ? ['chat:stream', 'chat:upload'] : []
 		case 'send': {
@@ -361,9 +395,9 @@ function requiredPermissions(
 				needed.push(
 					action.question.approval ? 'chat:request_approval' : 'chat:ask',
 				)
-			if (action.text?.includes('@')) {
-				const { usernames, teams } = mentionTargets(action.text)
-				if (usernames.size) needed.push('chat:mention')
+			if (action.text?.includes('@') || action.bot_mentions) {
+				const { usernames, teams } = mentionTargets(action.text ?? '')
+				if (usernames.size || action.bot_mentions) needed.push('chat:mention')
 				if (teams.size) needed.push('chat:mention_team')
 			}
 			return needed
@@ -391,6 +425,7 @@ async function messageTargets(
 			request,
 			roomId: viewer.room.id,
 			text: action.text ?? '',
+			botHandles: new Set(action.bot_mentions?.map((bot) => bot.handle)),
 			directUserIds: viewer.directUserIds,
 			questionTo: action.question?.to,
 		}),

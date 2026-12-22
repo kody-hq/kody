@@ -86,13 +86,18 @@ export class ChatInbox {
 	filter(viewer: ChatViewer, preference = this.preference(viewer)) {
 		const { mode, since, allSince } = preference
 		if (mode === 'muted') return { sql: '0', args: [] }
-		const targeted = 'sequence IN (SELECT sequence FROM alerts WHERE person=?)'
+		// A person and one of their bots can both be named. Match the event once.
+		const targeted = `sequence IN (
+			SELECT sequence FROM alerts WHERE person=?
+			UNION ALL SELECT sequence FROM actor_alerts WHERE actor=?
+		)`
 		return {
-			sql: `author<>? AND sequence>? AND (${targeted} ${mode === 'all' ? "OR (kind='message' AND sequence>?)" : ''})`,
+			sql: `author<>? AND sequence>? ${viewer.room.actions.includes('read_stream') ? '' : "AND kind<>'media'"} AND (${targeted} ${mode === 'all' ? "OR (kind='message' AND sequence>?)" : ''})`,
 			args: [
 				viewer.actor.id,
 				since,
 				viewer.userId,
+				viewer.actor.id,
 				...(mode === 'all' ? [allSince] : []),
 			],
 		}
@@ -128,6 +133,15 @@ export class ChatInbox {
 				event.sequence,
 			)
 		const broadcast = new Set<string>()
+		if (event.type === 'message' || event.type === 'media') {
+			// Bot mentions never add a person to the browser audience.
+			for (const bot of event.botMentions ?? [])
+				this.sql.exec(
+					'INSERT OR IGNORE INTO actor_alerts(actor,sequence) VALUES(?,?)',
+					bot.participant_id,
+					event.sequence,
+				)
+		}
 		if (event.type === 'message') {
 			for (const row of this.sql.exec<{ person: string }>(
 				`SELECT person FROM subscriptions WHERE human=1 AND mode='all'`,

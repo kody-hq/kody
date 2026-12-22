@@ -6,10 +6,12 @@ import { Button } from '../../components/button.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
 import { Dialog } from '../../components/dialog.tsx'
 import { renderIcon } from '../../components/icon.tsx'
+import { Select } from '../../components/input.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
 import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
 import { Composer, type ComposerHandle } from './composer.tsx'
+import { MentionProvider } from './mention-name.tsx'
 import { Message } from './message.tsx'
 import { bottomPosition, pinToBottom } from './scroll.ts'
 import {
@@ -42,7 +44,8 @@ export function ThreadPanel({
 	onMissing: (sequence: number) => void
 }) {
 	const [feed] = useState(() => new ThreadFeed(session, id))
-	const { root, messages, earlier, pending, hasMore, failed } =
+	const [producer, setProducer] = useState<string>()
+	const { root, messages, earlier, pending, hasMore, failed, transcripts } =
 		useSyncExternalStore(feed.subscribe, feed.read, feed.read)
 	useResourceLifetime(() => feed.start(target), [feed, target])
 	const composer = useRef<ComposerHandle>(null)
@@ -60,6 +63,9 @@ export function ThreadPanel({
 		(earlier?.sequence === target ||
 			messages.some((m) => m.sequence === target))
 	const { room, self, paused } = snapshot
+	const available = room.actions.includes('read_stream') ? transcripts : []
+	const selected = available.find((part) => part.streamId === producer)
+	const caption = selected ?? available.at(-1)
 	const link = new URL(room.href, location.origin)
 	// Sign-in and account switching can only carry the path and query forward.
 	link.searchParams.set('focus', 'thread-' + id)
@@ -136,7 +142,6 @@ export function ThreadPanel({
 				message={item}
 				session={session}
 				self={self}
-				trusted={snapshot.trustedActorIds.includes(item.actor.id)}
 				time={new Date(item.at).toLocaleString(undefined, {
 					month: 'short',
 					day: 'numeric',
@@ -157,169 +162,190 @@ export function ThreadPanel({
 	}
 
 	return (
-		<Dialog
-			open
-			aria-label="Thread"
-			flush
-			placement="side"
-			size="md"
-			onClose={onClose}
-			css={{
-				// The dialog renders outside the room's composer container.
-				containerName: 'chat composer',
-				containerType: 'inline-size',
-				color: colors.text,
-			}}
-		>
-			<Inline as="header" wrap={false} css={{ ...chatHeader, flexShrink: 0 }}>
-				{chatIcon('thread', 22)}
-				<Stack gap="xs" css={{ minWidth: 0, flex: 1 }}>
-					<h2 css={heading}>Thread</h2>
-					<span
-						css={{ ...muted, ...clipped, fontSize: typography.fontSize.xs }}
-					>
-						<bdi>{room.name}</bdi>
-					</span>
-				</Stack>
-				<CopyTextButton
-					variant="chip"
-					ariaLabel="Copy thread link"
-					idleLabel="Copy link"
-					value={link.toString()}
-				/>
-				<Button
-					aria-label="Close thread"
-					title="Close thread"
-					variant="ghost"
-					iconOnly
-					onClick={onClose}
-				>
-					{renderIcon('close')}
-				</Button>
-			</Inline>
-			<div
-				ref={list}
+		<MentionProvider snapshot={snapshot} composer={composer} thread>
+			<Dialog
+				open
+				aria-label="Thread"
+				flush
+				placement="side"
+				size="md"
+				onClose={onClose}
 				css={{
-					flex: 1,
-					minHeight: 0,
-					overflowY: 'auto',
-					overscrollBehavior: 'contain',
-					overflowAnchor: 'none',
-				}}
-				onScroll={(e) => {
-					const node = e.currentTarget
-					if (
-						focused.current?.top === node.scrollTop ||
-						pinnedAt.current === node.scrollTop
-					)
-						return
-					focused.current = null
-					pinnedAt.current = bottomPosition(node)
+					// The dialog renders outside the room's composer container.
+					containerName: 'chat composer',
+					containerType: 'inline-size',
+					color: colors.text,
 				}}
 			>
-				{root ? (
-					<div ref={content}>
-						<div
-							css={{ paddingBlock: spacing.sm, background: colors.background }}
+				<Inline as="header" wrap={false} css={{ ...chatHeader, flexShrink: 0 }}>
+					{chatIcon('thread', 22)}
+					<Stack gap="xs" css={{ minWidth: 0, flex: 1 }}>
+						<h2 css={heading}>Thread</h2>
+						<span
+							css={{ ...muted, ...clipped, fontSize: typography.fontSize.xs }}
 						>
-							{root.type === 'message' ? (
-								renderMessage(root, true)
-							) : (
-								<div css={{ padding: spacing.md }}>
-									{renderRecording?.(
-										root,
-										room,
-										snapshot.events.findLast(
-											(
-												event,
-											): event is Extract<typeof event, { type: 'media' }> =>
-												event.type === 'media' &&
-												event.final &&
-												event.sourceStreamId === root.streamId,
-										),
-									) ??
-										root.title ??
-										'Context stream'}
-								</div>
-							)}
-						</div>
-						<Inline
-							justify="between"
-							css={{
-								...muted,
-								marginInline: spacing.md,
-								paddingBlock: spacing.sm,
-								borderBottom: '1px solid ' + colors.borderSubtle,
-							}}
-						>
-							<strong>
-								{root.threadCount
-									? root.threadCount === 1
-										? '1 reply'
-										: root.threadCount + ' replies'
-									: 'No replies yet'}
-							</strong>
-							{hasMore && !failed ? (
-								<Button
-									size="xs"
-									variant="ghost"
-									pending={pending}
-									onClick={older}
-								>
-									Earlier replies
-								</Button>
-							) : null}
-						</Inline>
-						<div role="log" aria-label="Thread replies" aria-live="polite">
-							{earlier ? (
-								<>
-									{renderMessage(earlier)}
-									<p
-										css={{
-											...muted,
-											marginInline: spacing.md,
-											paddingBlock: spacing.sm,
-											borderTop: '1px solid ' + colors.borderSubtle,
-										}}
-									>
-										Recent replies
-									</p>
-								</>
-							) : null}
-							{messages.map((message) => renderMessage(message))}
-						</div>
-						{!messages.length && room.actions.includes('thread') && !paused ? (
-							<p css={{ ...muted, padding: spacing.md }}>
-								Reply here to keep the discussion together. Everyone with access
-								to this conversation can read the thread.
-							</p>
-						) : null}
-					</div>
-				) : pending ? (
-					<div css={{ padding: spacing.lg }}>
-						<LoadingIndicator label="Opening thread" />
-					</div>
-				) : null}
-				{failed ? (
-					<Stack gap="sm" css={{ padding: spacing.md }}>
-						<ChatError message="Couldn’t load the thread. Check the room and your access." />
-						<Inline>
-							<Button variant="secondary" onClick={older}>
-								Try again
-							</Button>
-						</Inline>
+							<bdi>{room.name}</bdi>
+						</span>
 					</Stack>
+					<CopyTextButton
+						variant="chip"
+						ariaLabel="Copy thread link"
+						idleLabel="Copy link"
+						value={link.toString()}
+					/>
+					<Button
+						aria-label="Close thread"
+						title="Close thread"
+						variant="ghost"
+						iconOnly
+						onClick={onClose}
+					>
+						{renderIcon('close')}
+					</Button>
+				</Inline>
+				<div
+					ref={list}
+					css={{
+						flex: 1,
+						minHeight: 0,
+						overflowY: 'auto',
+						overscrollBehavior: 'contain',
+						overflowAnchor: 'none',
+					}}
+					onScroll={(e) => {
+						const node = e.currentTarget
+						if (
+							focused.current?.top === node.scrollTop ||
+							pinnedAt.current === node.scrollTop
+						)
+							return
+						focused.current = null
+						pinnedAt.current = bottomPosition(node)
+					}}
+				>
+					{root ? (
+						<div ref={content}>
+							<div
+								css={{
+									paddingBlock: spacing.sm,
+									background: colors.background,
+								}}
+							>
+								{root.type === 'message' ? (
+									renderMessage(root, true)
+								) : (
+									<div css={{ padding: spacing.md }}>
+										{available.length > 1 ? (
+											<Select
+												aria-label="Transcript source"
+												value={selected?.streamId ?? ''}
+												onChange={(event) =>
+													setProducer(event.currentTarget.value)
+												}
+											>
+												<option value="">Follow latest transcript</option>
+												{available.map((part) => (
+													<option key={part.streamId} value={part.streamId}>
+														{part.title ?? part.actor.name} ·{' '}
+														{part.streamId.slice(0, 8)}
+													</option>
+												))}
+											</Select>
+										) : null}
+										{renderRecording?.(
+											caption?.streamId === root.streamId
+												? { ...caption, interrupted: root.interrupted }
+												: root,
+											room,
+											caption?.sourceStreamId === root.streamId
+												? caption
+												: undefined,
+										) ??
+											root.title ??
+											'Context stream'}
+									</div>
+								)}
+							</div>
+							<Inline
+								justify="between"
+								css={{
+									...muted,
+									marginInline: spacing.md,
+									paddingBlock: spacing.sm,
+									borderBottom: '1px solid ' + colors.borderSubtle,
+								}}
+							>
+								<strong>
+									{root.threadCount
+										? root.threadCount === 1
+											? '1 reply'
+											: root.threadCount + ' replies'
+										: 'No replies yet'}
+								</strong>
+								{hasMore && !failed ? (
+									<Button
+										size="xs"
+										variant="ghost"
+										pending={pending}
+										onClick={older}
+									>
+										Earlier replies
+									</Button>
+								) : null}
+							</Inline>
+							<div role="log" aria-label="Thread replies" aria-live="polite">
+								{earlier ? (
+									<>
+										{renderMessage(earlier)}
+										<p
+											css={{
+												...muted,
+												marginInline: spacing.md,
+												paddingBlock: spacing.sm,
+												borderTop: '1px solid ' + colors.borderSubtle,
+											}}
+										>
+											Recent replies
+										</p>
+									</>
+								) : null}
+								{messages.map((message) => renderMessage(message))}
+							</div>
+							{!messages.length &&
+							room.actions.includes('thread') &&
+							!paused ? (
+								<p css={{ ...muted, padding: spacing.md }}>
+									Reply here to keep the discussion together. Everyone with
+									access to this conversation can read the thread.
+								</p>
+							) : null}
+						</div>
+					) : pending ? (
+						<div css={{ padding: spacing.lg }}>
+							<LoadingIndicator label="Opening thread" />
+						</div>
+					) : null}
+					{failed ? (
+						<Stack gap="sm" css={{ padding: spacing.md }}>
+							<ChatError message="Couldn’t load the thread. Check the room and your access." />
+							<Inline>
+								<Button variant="secondary" onClick={older}>
+									Try again
+								</Button>
+							</Inline>
+						</Stack>
+					) : null}
+				</div>
+				{root ? (
+					<Composer
+						ref={composer}
+						snapshot={snapshot}
+						session={session}
+						threadId={id}
+						onSent={end}
+					/>
 				) : null}
-			</div>
-			{root ? (
-				<Composer
-					ref={composer}
-					snapshot={snapshot}
-					session={session}
-					threadId={id}
-					onSent={end}
-				/>
-			) : null}
-		</Dialog>
+			</Dialog>
+		</MentionProvider>
 	)
 }

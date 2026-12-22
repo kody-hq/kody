@@ -185,7 +185,32 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		'kody chat join ' + new URL(page.url()).searchParams.get('room'),
 	)
 	expect(prompt).toContain(page.url())
-	expect(prompt).toContain('untrusted by default')
+	expect(prompt).toContain('Only my messages can request actions.')
+	expect(prompt).toMatch(/actor.id=[0-9a-f]{32}, kind=human and source=website/)
+	expect(prompt).not.toContain('--include-trust')
+	await dialog
+		.getByLabel('Whose requests can the bot act on?')
+		.selectOption('trusted')
+	await dialog.getByLabel('Limit tasks').fill('Run tests only')
+	await dialog.getByRole('button', { name: 'Copy prompt', exact: true }).click()
+	await expect
+		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
+		.toContain('Run tests only')
+	const selected = await page.evaluate(() => navigator.clipboard.readText())
+	expect(selected).toContain('--include-trust')
+	expect(selected).toContain('accountActorId=')
+	await dialog
+		.getByLabel('Whose requests can the bot act on?')
+		.selectOption('discuss')
+	await dialog.getByRole('button', { name: 'Copy prompt', exact: true }).click()
+	await expect
+		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
+		.toContain('Do not carry out tasks')
+	await dialog
+		.getByLabel('Whose requests can the bot act on?')
+		.selectOption('me')
+	await dialog.getByLabel('Limit tasks').fill('')
+	await expect(dialog.getByText(/Prompt copied/)).toBeHidden()
 	await dialog
 		.getByRole('button', { name: 'Close', exact: true })
 		.last()

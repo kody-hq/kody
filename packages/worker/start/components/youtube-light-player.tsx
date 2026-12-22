@@ -40,6 +40,8 @@ function nextLightPlayerPlaying(input: {
 
 export function YouTubeLightPlayer(props: {
 	videoId: string
+	/** Chat uses a bounded thumbnail. A null poster skips the public site allowlist. */
+	poster?: string | null
 	playlistId?: string
 	title?: string
 	playTestId?: string
@@ -85,13 +87,15 @@ export function YouTubeLightPlayer(props: {
 			css={posterButtonCss}
 			onClick={() => setState({ renderedVideoId: videoId, playing: true })}
 		>
-			<img
-				src={publicAsset(youtubeThumbPath(videoId))}
-				alt=""
-				width={1280}
-				height={720}
-				css={posterImageCss}
-			/>
+			{props.poster !== null ? (
+				<img
+					src={props.poster ?? publicAsset(youtubeThumbPath(videoId))}
+					alt=""
+					width={1280}
+					height={720}
+					css={posterImageCss}
+				/>
+			) : null}
 			<span css={playBadgeCss} aria-hidden="true">
 				▶
 			</span>

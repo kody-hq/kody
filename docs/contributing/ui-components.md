@@ -529,6 +529,20 @@ underneath varies (`section`, `article`, `li`, `a`). Spread them into `css`:
   callout is not a live region; use `Alert` with a role when the message appears
   after an action.
 
+## MediaPlayer
+
+`start/components/media-player.tsx` shares audio and video controls between Chat
+and Files. Set `audio` for sound only and `live` for streams without seeking.
+Inline players request no metadata until playback and handle shortcuts only
+while focused. Set `primary` for the page's main media to preload metadata and
+handle keys when focus is on the page body. Give each player a descriptive
+`name` and key it by source when replacing media.
+
+```tsx
+<MediaPlayer src={url} name="Design review" />
+<MediaPlayer audio live src={url} name="Studio broadcast" />
+```
+
 ## Keyboard shortcuts
 
 Declare rebindable app shortcuts in

@@ -1,0 +1,511 @@
+import { expect, onTestFinished, test, vi } from 'vitest'
+import type {
+	ChatAction,
+	ChatActionResult,
+	ChatActor,
+	ChatFrame,
+	ChatMessage,
+	ChatSnapshot,
+} from '#universal/kody-chat.ts'
+import { ChatSession } from './session.ts'
+
+const { readChat, chatAction } = vi.hoisted(() => ({
+	readChat:
+		vi.fn<
+			(input: {
+				data: { after: number }
+				signal?: AbortSignal
+			}) => Promise<ChatSnapshot>
+		>(),
+	chatAction:
+		vi.fn<
+			(input: {
+				data: { orgSlug: string; action: ChatAction }
+			}) => Promise<ChatActionResult>
+		>(),
+}))
+vi.mock('#start/server/chat', () => ({ readChat, chatAction }))
+
+const self: ChatActor = {
+	id: 'one',
+	kind: 'human',
+	name: 'Alex',
+	username: 'alex',
+	source: 'website',
+	profile: null,
+}
+const peer = { ...self, id: 'two', name: 'Sam', username: 'sam' }
+const at = '2026-07-01T12:00:00.000Z'
+
+function message(sequence: number, text: string): ChatMessage {
+	return {
+		type: 'message',
+		sequence,
+		actor: peer,
+		at,
+		text,
+		trust: 'untrusted',
+		attachments: [],
+		replyTo: null,
+		answer: null,
+		question: null,
+		reactions: [],
+		clientId: null,
+	}
+}
+
+function participant(actor: ChatActor) {
+	return { actor, online: true, stopped: false, canControl: false }
+}
+
+function deferred<T>() {
+	let resolve!: (value: T) => void
+	let reject!: (reason: Error) => void
+	const promise = new Promise<T>((done, fail) => {
+		resolve = done
+		reject = fail
+	})
+	return { promise, resolve, reject }
+}
+
+function page(...events: Array<ChatMessage>): ChatSnapshot {
+	return {
+		room: {
+			id: 'ad23dbb7-3e6f-4650-9af0-65d74b235c52',
+			name: 'Local',
+			kind: 'room',
+			orgSlug: 'studio',
+			createdAt: at,
+			href: '/chat',
+			actions: ['read', 'presence', 'write'],
+			canManage: false,
+			canWrite: true,
+		},
+		self,
+		participants: [participant(self)],
+		events,
+		cursor: events.at(-1)?.sequence ?? 0,
+		hasMore: false,
+		paused: false,
+		canResume: false,
+		trustedActorIds: [],
+		teamSlugs: [],
+		notificationMode: 'mentions',
+		unreadCount: 0,
+	}
+}
+
+function connect(initial = page()) {
+	vi.useFakeTimers()
+	const sockets: Array<Socket> = []
+	class Socket {
+		static OPEN = 1
+		readyState = 0
+		onopen?: () => void
+		onclose?: (event: { code: number }) => void
+		onmessage?: (event: { data: string }) => void
+		constructor(readonly url: URL) {
+			sockets.push(this)
+		}
+		open(sync = true) {
+			this.readyState = 1
+			this.onopen?.()
+			if (sync)
+				this.frame({
+					type: 'sync',
+					cursor: Number(this.url.searchParams.get('after')),
+				})
+		}
+		frame(frame: ChatFrame) {
+			this.onmessage?.({ data: JSON.stringify(frame) })
+		}
+		close() {
+			this.readyState = 3
+		}
+		drop(code = 1006) {
+			this.close()
+			this.onclose?.({ code })
+		}
+	}
+	const tab = Object.assign(new EventTarget(), { hidden: false })
+	vi.stubGlobal('WebSocket', Socket)
+	vi.stubGlobal('window', new EventTarget())
+	vi.stubGlobal('document', tab)
+	vi.stubGlobal('location', new URL('https://kody.local'))
+	const session = new ChatSession(initial)
+	const stop = session.start()
+	onTestFinished(() => {
+		stop()
+		vi.unstubAllGlobals()
+		vi.useRealTimers()
+	})
+	return { session, sockets, tab, stop }
+}
+
+test('after posting, a stalled replacement socket keeps polling from the contiguous cursor until live delivery returns', async () => {
+	const { session, sockets } = connect()
+	const first = sockets[0]!
+	const history: Array<ChatMessage> = []
+	readChat.mockImplementation(async ({ data }) => ({
+		...page(...history.slice(data.after)),
+		cursor: history.length,
+	}))
+	first.open()
+	await vi.advanceTimersByTimeAsync(0)
+	const draft = { id: crypto.randomUUID(), text: 'Posted' }
+	const sent = { ...message(1, draft.text), actor: self, clientId: draft.id }
+	history.push(sent)
+	chatAction.mockResolvedValueOnce({ event: sent })
+	await session.sendText(draft)
+	first.drop()
+	await vi.advanceTimersByTimeAsync(1_000)
+	expect(session.read().connection).toBe('polling')
+	const stalled = sockets[1]!
+	history.push(message(2, 'During outage'))
+	await vi.advanceTimersByTimeAsync(6_000)
+	expect(session.read().snapshot.events).toEqual(history)
+	await vi.advanceTimersByTimeAsync(6_000)
+	expect(stalled.readyState).toBe(3)
+	const replacement = sockets.at(-1)!
+	expect(replacement.url.searchParams.get('after')).toBe('2')
+	replacement.open()
+	await vi.advanceTimersByTimeAsync(0)
+	stalled.drop(4003)
+	replacement.frame({ type: 'event', event: sent })
+	const current = message(3, 'Back online')
+	replacement.frame({ type: 'event', event: current })
+	const reads = readChat.mock.calls.length
+	await vi.advanceTimersByTimeAsync(10_000)
+	expect(readChat).toHaveBeenCalledTimes(reads)
+	expect(session.read().connection).toBe('live')
+	expect(session.read().snapshot.events).toEqual([...history, current])
+	expect(chatAction).toHaveBeenCalledOnce()
+})
+
+test('a hung history request times out without dropping a responsive socket or losing a pending draft', async () => {
+	const { session, sockets } = connect()
+	const first = sockets[0]!
+	const stale = deferred<ChatSnapshot>()
+	const lost = deferred<ChatActionResult>()
+	const draft = { id: crypto.randomUUID(), text: 'I have a question' }
+	const incoming = message(1, 'While we were away')
+	const own = { ...message(2, draft.text), actor: self, clientId: draft.id }
+	readChat
+		.mockReturnValueOnce(stale.promise)
+		.mockResolvedValue(page(incoming, own))
+	chatAction.mockReturnValueOnce(lost.promise)
+	first.open()
+	const send = session.sendText(draft)
+	first.frame({ type: 'event', event: own })
+	expect(session.pendingText()).toMatchObject(draft)
+	const signal = readChat.mock.calls[0]![0].signal
+	await vi.advanceTimersByTimeAsync(25_000)
+	expect(signal?.aborted).toBe(true)
+	expect(session.read().connection).toBe('live')
+	expect(session.pendingText()).toBeUndefined()
+	stale.resolve({ ...page(), paused: true })
+	lost.reject(new Error('Network failed'))
+	await send
+	await vi.advanceTimersByTimeAsync(0)
+	expect(session.read().snapshot).toMatchObject({
+		events: [incoming, own],
+		paused: false,
+	})
+	expect(session.pendingText()).toBeUndefined()
+	expect(sockets).toHaveLength(1)
+	expect(chatAction).toHaveBeenCalledOnce()
+})
+
+test('presence renews a quiet socket until the room heartbeat goes silent', async () => {
+	const { session, sockets } = connect()
+	const first = sockets[0]!
+	readChat.mockResolvedValue(page())
+	first.open()
+	for (let minute = 1; minute <= 3; minute++) {
+		await vi.advanceTimersByTimeAsync(60_000)
+		first.frame({ type: 'presence', participants: [participant(self)] })
+	}
+	expect(sockets).toHaveLength(1)
+	expect(readChat).toHaveBeenCalledOnce()
+	readChat.mockResolvedValue(page(message(1, 'Missed silently')))
+	await vi.advanceTimersByTimeAsync(95_000)
+	expect(first.readyState).toBe(3)
+	expect(session.read().snapshot.events).toEqual([
+		message(1, 'Missed silently'),
+	])
+	expect(sockets).toHaveLength(2)
+})
+
+test('an accepted upgrade without the room’s initial sync keeps reading history and retries the socket', async () => {
+	const { session, sockets } = connect()
+	const first = sockets[0]!
+	readChat
+		.mockResolvedValueOnce(page())
+		.mockResolvedValue(page(message(1, 'Over HTTP')))
+	first.open(false)
+	await vi.advanceTimersByTimeAsync(6_000)
+	expect(session.read().connection).toBe('polling')
+	expect(session.read().snapshot.events).toEqual([message(1, 'Over HTTP')])
+	await vi.advanceTimersByTimeAsync(6_000)
+	expect(first.readyState).toBe(3)
+	sockets[1]!.open()
+	await vi.advanceTimersByTimeAsync(0)
+	expect(session.read().connection).toBe('live')
+})
+
+test('returning to a mobile tab replaces stale reads and an apparently open socket, and ignores obsolete callbacks', async () => {
+	const { session, sockets, tab, stop } = connect()
+	const stale = deferred<ChatSnapshot>()
+	const current = message(1, 'Fresh')
+	readChat.mockReturnValueOnce(stale.promise).mockResolvedValue(page(current))
+	const old = sockets[0]!
+	old.open()
+	tab.hidden = true
+	tab.dispatchEvent(new Event('visibilitychange'))
+	window.dispatchEvent(new Event('online'))
+	expect(sockets).toHaveLength(1)
+	tab.hidden = false
+	tab.dispatchEvent(new Event('visibilitychange'))
+	expect(old.readyState).toBe(3)
+	const fresh = sockets.at(-1)!
+	fresh.open()
+	await vi.advanceTimersByTimeAsync(0)
+	expect(session.read().connection).toBe('live')
+	stale.reject(new Error('Failed on the old network'))
+	old.frame({ type: 'event', event: message(2, 'Stale') })
+	await vi.advanceTimersByTimeAsync(0)
+	expect(session.read().snapshot.events).toEqual([current])
+	expect(fresh.readyState).toBe(1)
+	stop()
+	window.dispatchEvent(new Event('online'))
+	await vi.advanceTimersByTimeAsync(120_000)
+	expect(sockets).toHaveLength(2)
+	expect(fresh.readyState).toBe(3)
+})
+
+test('presence keeps known photos, respects explicit removals and hydrates a newcomer once despite more heartbeats', async () => {
+	const { session, sockets } = connect()
+	const first = sockets[0]!
+	const me = { ...self, avatarUrl: '/me.png' }
+	const newcomer = { ...peer, avatarUrl: '/sam.png' }
+	const other = { ...peer, id: 'three', username: 'jo', name: 'Jo' }
+	const updated = { ...other, avatarUrl: '/new.png' }
+	readChat.mockResolvedValueOnce({
+		...page(),
+		self: me,
+		participants: [
+			participant(me),
+			participant({ ...other, avatarUrl: '/old.png' }),
+		],
+	})
+	first.open()
+	await vi.advanceTimersByTimeAsync(0)
+	expect(session.read().snapshot.self).toEqual(me)
+	const joining = deferred<ChatSnapshot>()
+	readChat.mockReturnValueOnce(joining.promise)
+	const presence = (actor: ChatActor) =>
+		first.frame({
+			type: 'presence',
+			participants: [
+				participant(peer),
+				participant(actor),
+				{ ...participant(other), online: false },
+			],
+		})
+	presence(self)
+	expect(session.read().snapshot.participants[1]?.actor).toEqual(me)
+	presence({ ...self, avatarUrl: null })
+	first.frame({ type: 'event', event: message(1, 'Hi') })
+	joining.resolve({
+		...page(),
+		paused: true,
+		self: me,
+		participants: [
+			participant(me),
+			participant(newcomer),
+			participant(updated),
+		],
+	})
+	await vi.advanceTimersByTimeAsync(0)
+	presence(self)
+	expect(session.read().snapshot.paused).toBe(false)
+	expect(session.read().snapshot.participants).toEqual([
+		participant(newcomer),
+		participant({ ...self, avatarUrl: null }),
+		{ ...participant(updated), online: false },
+	])
+	expect(readChat).toHaveBeenCalledTimes(2)
+})
+
+test('an acknowledgement ahead of a stale empty replay catches up immediately without interrupting live delivery', async () => {
+	const { session, sockets } = connect()
+	const pending = deferred<ChatSnapshot>()
+	const earlier = message(1, 'In transit')
+	const sent = {
+		...message(2, 'Posted'),
+		actor: self,
+		clientId: crypto.randomUUID(),
+	}
+	readChat
+		.mockReturnValueOnce(pending.promise)
+		.mockResolvedValueOnce(page(earlier, sent))
+	sockets[0]!.open()
+	chatAction.mockResolvedValueOnce({ event: sent })
+	await session.sendText({ id: sent.clientId, text: sent.text })
+	pending.resolve(page())
+	await vi.advanceTimersByTimeAsync(0)
+	expect(session.read().snapshot.events).toEqual([earlier, sent])
+	expect(session.read().connection).toBe('live')
+	expect(readChat).toHaveBeenCalledTimes(2)
+	expect(sockets).toHaveLength(1)
+	expect(chatAction).toHaveBeenCalledOnce()
+})
+
+test('a blocked WebSocket does not interrupt HTTP recovery, and a hidden tab pauses polling until it returns', async () => {
+	const { session, sockets, tab } = connect()
+	const original = WebSocket
+	vi.stubGlobal('WebSocket', undefined)
+	const incoming = message(1, 'Over HTTP')
+	readChat
+		.mockRejectedValueOnce(new Error('Offline'))
+		.mockResolvedValue(page(incoming))
+	sockets[0]!.drop()
+	await vi.advanceTimersByTimeAsync(1_000)
+	expect(session.read().connection).toBe('reconnecting')
+	await vi.advanceTimersByTimeAsync(8_000)
+	expect(session.read().connection).toBe('polling')
+	expect(session.read().snapshot.events).toEqual([incoming])
+	const reads = readChat.mock.calls.length
+	tab.hidden = true
+	tab.dispatchEvent(new Event('visibilitychange'))
+	await vi.advanceTimersByTimeAsync(60_000)
+	expect(readChat).toHaveBeenCalledTimes(reads)
+	vi.stubGlobal('WebSocket', original)
+	tab.hidden = false
+	tab.dispatchEvent(new Event('visibilitychange'))
+	sockets.at(-1)!.open()
+	await vi.advanceTimersByTimeAsync(0)
+	expect(session.read().connection).toBe('live')
+	expect(sockets.at(-1)!.url.searchParams.get('after')).toBe('1')
+})
+
+test('going offline releases an open socket, then returning online and restoring a cached page renew the connection', async () => {
+	const { session, sockets } = connect()
+	readChat.mockResolvedValue(page())
+	const first = sockets[0]!
+	first.open()
+	await vi.advanceTimersByTimeAsync(0)
+	window.dispatchEvent(new Event('offline'))
+	expect(first.readyState).toBe(3)
+	expect(session.read().connection).toBe('reconnecting')
+	window.dispatchEvent(new Event('online'))
+	sockets[1]!.open()
+	await vi.advanceTimersByTimeAsync(0)
+	expect(session.read().connection).toBe('live')
+	window.dispatchEvent(
+		Object.assign(new Event('pageshow'), { persisted: false }),
+	)
+	expect(sockets).toHaveLength(2)
+	window.dispatchEvent(
+		Object.assign(new Event('pageshow'), { persisted: true }),
+	)
+	expect(sockets[1]!.readyState).toBe(3)
+	sockets[2]!.open()
+	await vi.advanceTimersByTimeAsync(1_000)
+	expect(sockets).toHaveLength(3)
+	expect(session.read().connection).toBe('live')
+})
+
+test('a missed online event cannot strand the room after the network returns', async () => {
+	const { session, sockets } = connect()
+	readChat.mockResolvedValue(page())
+	sockets[0]!.open()
+	await vi.advanceTimersByTimeAsync(0)
+	window.dispatchEvent(new Event('offline'))
+	readChat.mockResolvedValue(page(message(1, 'Reconnected')))
+	await vi.advanceTimersByTimeAsync(6_000)
+	expect(sockets).toHaveLength(2)
+	sockets[1]!.open()
+	await vi.advanceTimersByTimeAsync(0)
+	expect(session.read().connection).toBe('live')
+	expect(session.read().snapshot.events).toEqual([message(1, 'Reconnected')])
+})
+
+test('an unconfirmed POST unlocks an explicit retry with the same receipt and still accepts a late original acknowledgement', async () => {
+	const { session, sockets } = connect()
+	readChat.mockResolvedValue(page())
+	const socket = sockets[0]!
+	socket.open()
+	socket.frame({ type: 'sync', cursor: 0 })
+	await vi.advanceTimersByTimeAsync(0)
+	const draft = { id: crypto.randomUUID(), text: 'Can you hear me?' }
+	const sent = { ...message(1, draft.text), actor: self, clientId: draft.id }
+	const lost = deferred<ChatActionResult>()
+	const retry = deferred<ChatActionResult>()
+	chatAction
+		.mockReturnValueOnce(lost.promise)
+		.mockReturnValueOnce(retry.promise)
+	const posting = session.sendText(draft)
+	await vi.advanceTimersByTimeAsync(35_000)
+	expect(session.pendingText()?.error).toBeTruthy()
+	expect(session.pendingText()).toMatchObject(draft)
+	expect(chatAction).toHaveBeenCalledOnce()
+	await posting
+	const trying = session.sendText(session.pendingText()!)
+	expect(chatAction.mock.calls).toHaveLength(2)
+	expect(chatAction.mock.calls[0]![0].data.action).toMatchObject({
+		type: 'send',
+		client_id: draft.id,
+		text: draft.text,
+	})
+	expect(chatAction.mock.calls[1]).toEqual(chatAction.mock.calls[0])
+	lost.resolve({ event: sent })
+	await vi.advanceTimersByTimeAsync(0)
+	expect(session.pendingText()).toBeUndefined()
+	retry.reject(new Error('Connection lost'))
+	await trying
+	expect(session.pendingText()).toBeUndefined()
+	expect(session.read().snapshot.events).toEqual([sent])
+})
+
+test('a multi-page outage catches up in order when the replacement socket and an acknowledgement jump ahead', async () => {
+	const { session, sockets } = connect()
+	const first = sockets[0]!
+	const middle = deferred<ChatSnapshot>()
+	const draft = { id: crypto.randomUUID(), text: 'All caught up?' }
+	const sent = { ...message(251, draft.text), actor: self, clientId: draft.id }
+	const history = Array.from({ length: 250 }, (_, i) =>
+		message(i + 1, String(i + 1)),
+	)
+	history.push(sent)
+	const delivered: Array<number> = []
+	session.onEvents((events) =>
+		delivered.push(...events.map(({ sequence }) => sequence)),
+	)
+	readChat
+		.mockResolvedValueOnce(page())
+		.mockResolvedValueOnce({ ...page(...history.slice(0, 100)), hasMore: true })
+		.mockReturnValueOnce(middle.promise)
+		.mockResolvedValueOnce(page(...history.slice(200)))
+	first.open()
+	await vi.advanceTimersByTimeAsync(0)
+	first.drop()
+	await vi.advanceTimersByTimeAsync(1_000)
+	const next = sockets[1]!
+	expect(next.url.searchParams.get('after')).toBe('100')
+	next.open()
+	next.frame({ type: 'sync', cursor: 251 })
+	chatAction.mockResolvedValueOnce({ event: sent })
+	await session.sendText(draft)
+	next.frame({ type: 'event', event: sent })
+	expect(session.read().snapshot.cursor).toBe(100)
+	middle.resolve({ ...page(...history.slice(100, 200)), hasMore: true })
+	await vi.advanceTimersByTimeAsync(0)
+	expect(readChat.mock.calls.map(([request]) => request.data.after)).toEqual([
+		0, 0, 100, 200,
+	])
+	expect(session.read().snapshot.events).toEqual(history)
+	expect(delivered).toEqual(history.map(({ sequence }) => sequence))
+	expect(session.read().connection).toBe('live')
+	expect(chatAction).toHaveBeenCalledOnce()
+})

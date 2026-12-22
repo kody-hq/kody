@@ -9,6 +9,11 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { ChatPublisher, ChatViewer } from './access.ts'
 import type { ChatHistory } from './history.ts'
 import type { ChatMembers } from './participants.ts'
+import {
+	sameBotMentions,
+	sameVoiceTargets,
+	voiceMentions,
+} from './voice-mentions.ts'
 import { transitionRoom } from './state.ts'
 import type { ChatMediaStore } from './media.ts'
 
@@ -50,7 +55,7 @@ export class ChatCommands {
 		return {
 			sequence: this.history.head + 1,
 			at: new Date().toISOString(),
-			actor: viewer.actor,
+			actor: this.members.actor(viewer.actor),
 			trust: 'untrusted' as const,
 		}
 	}
@@ -86,10 +91,10 @@ export class ChatCommands {
 		}
 	}
 
-	join(viewer: ChatViewer) {
+	join(viewer: ChatViewer, name?: string) {
 		// Every publisher is identifiable and stoppable. A profile without
 		// presence rights never emits a separate arrival or a heartbeat.
-		const change = this.members.join(viewer)
+		const change = this.members.join(viewer, name)
 		this.rosterChanged = !!change
 		if (change === 'joined' && viewer.room.actions.includes('presence'))
 			this.control(viewer, 'join', viewer.actor.id)
@@ -114,7 +119,7 @@ export class ChatCommands {
 					)
 				)
 					throw new McpCallerError('Joining a room requires chat:presence.')
-				this.join(viewer)
+				this.join(viewer, command.name)
 				return { room: viewer.room }
 			case 'create':
 				if (!this.history.head) {
@@ -244,6 +249,7 @@ export class ChatCommands {
 			prior.text !== (command.text ?? '') ||
 			prior.replyTo !== (command.reply_to ?? null) ||
 			prior.threadId !== command.thread_id ||
+			!sameBotMentions(prior.botMentions, command.bot_mentions) ||
 			prior.question?.to !== question?.to ||
 			prior.question?.participant_id !== question?.participant_id ||
 			prior.question?.approval !== question?.approval ||
@@ -275,6 +281,8 @@ export class ChatCommands {
 		if (prior) return prior
 		if (!text && !attachments.length)
 			throw new McpCallerError('Write a message or attach a file.')
+		if (command.bot_mentions)
+			this.members.verifyBots(text, command.bot_mentions)
 		if (
 			question &&
 			(!text ||
@@ -303,6 +311,7 @@ export class ChatCommands {
 			}),
 			type: 'message',
 			text,
+			...(command.bot_mentions && { botMentions: command.bot_mentions }),
 			replyTo,
 			question,
 			answer: null,
@@ -455,8 +464,13 @@ export class ChatCommands {
 			audio_layout,
 			source_stream_id,
 			cues,
+			voice_targets,
 			archive,
 		} = command
+		if (voice_targets && (index !== 0 || !cues || final || archive))
+			throw new McpCallerError(
+				'Choose bots on the first live transcript part only.',
+			)
 		if (
 			archive &&
 			(index !== 0 ||
@@ -511,6 +525,7 @@ export class ChatCommands {
 				(!index &&
 					(prior.title !== title ||
 						prior.sourceStreamId !== source_stream_id ||
+						(cues && !sameVoiceTargets(sql, streamId, voice_targets)) ||
 						(!source_stream_id && prior.audioLayout !== audio_layout))) ||
 				JSON.stringify(prior.archive) !== JSON.stringify(archive) ||
 				JSON.stringify(prior.cues) !== JSON.stringify(cues) ||
@@ -626,11 +641,24 @@ export class ChatCommands {
 			final ? null : Date.now() + 90_000,
 			final ? null : JSON.stringify(viewer),
 		)
+		const botMentions =
+			cues &&
+			voiceMentions({
+				members: this.members,
+				stream: streamId,
+				cues,
+				targets: voice_targets,
+				canMention: viewer.room.actions.includes('mention'),
+				publisher: viewer.actor.id,
+				source: sourceStreamId ?? undefined,
+				now: Date.parse(base.at),
+			})
 		const event = this.history.append(
 			viewer,
 			{
 				...base,
 				type: 'media',
+				...(botMentions && { botMentions }),
 				threadId: root,
 				...(audioLayout && { audioLayout }),
 				...(sourceStreamId && { sourceStreamId }),
