@@ -79,6 +79,8 @@ test('bot mentions stay bound during a rename or collision until explicitly chan
 	const pinned = bindBotMentions(first, text, draft)
 	expect(pinned).toEqual([{ handle: 'marley', participant_id: 'id-one' }])
 	expect(bindBotMentions(next, text + '!', draft)).toEqual(pinned)
+	expect(bindBotMentions(next, '', draft)).toEqual([])
+	expect(bindBotMentions(next, '@marley', draft)).toEqual(pinned)
 	expect(bindBotMentions(next, '@marleyrecap', draft)).toEqual([])
 	expect(bindBotMentions(next, '@marley recap', draft)).toEqual(pinned)
 	expect(
@@ -92,7 +94,7 @@ test('bot mentions stay bound during a rename or collision until explicitly chan
 		),
 	).toEqual([])
 	expect(joinedBots([{ ...bot, stopped: true }]).size).toBe(0)
-	bindBotMentions(first, '', draft)
+	draft.clear()
 	expect(bindBotMentions(new Map(), '@marley,', draft)).toEqual([])
 	expect(bindBotMentions(next, '@marley, can you help?', draft)).toEqual([])
 	expect(
@@ -105,7 +107,9 @@ test('bot mentions stay bound during a rename or collision until explicitly chan
 		bindBotMentions(next, '@marley', draft, { tag: '@marley', botId: null }),
 	).toEqual([])
 	expect(bindBotMentions(next, '@marley recap', draft)).toEqual([])
-	bindBotMentions(next, '', draft)
+	expect(bindBotMentions(next, '', draft)).toEqual([])
+	expect(bindBotMentions(next, '@marley', draft)).toEqual([])
+	draft.clear()
 	expect(bindBotMentions(next, '@marley', draft)).toEqual([
 		{ handle: 'marley', participant_id: 'id-two' },
 	])

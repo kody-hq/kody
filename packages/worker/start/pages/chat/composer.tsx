@@ -584,6 +584,12 @@ export function Composer({
 		},
 	}))
 
+	function resetSentDraft() {
+		bindings.current.clear()
+		change('')
+		setReply(null)
+	}
+
 	function send() {
 		if (import.meta.env.SSR || !canSend || sending.current) return
 		typing?.(false)
@@ -598,8 +604,7 @@ export function Composer({
 			},
 			threadId,
 		)
-		change('')
-		setReply(null)
+		resetSentDraft()
 		onSent()
 		input.current?.focus()
 	}
@@ -645,9 +650,8 @@ export function Composer({
 				attachments: attachments.length ? attachments : undefined,
 			})
 			if (controller.signal.aborted) return
-			change('')
+			resetSentDraft()
 			setQuestion(null)
-			setReply(null)
 			setFiles([])
 			offsets.current.clear()
 			onSent()

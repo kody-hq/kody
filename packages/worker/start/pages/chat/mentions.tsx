@@ -95,7 +95,8 @@ export function joinedBots(participants: ChatSnapshot['participants']) {
 }
 
 // A draft remembers who each handle meant even while editing temporarily
-// removes a token boundary. Only an explicit pick may switch recipients.
+// removes a token boundary or Undo restores the entire draft. Only an
+// explicit pick may switch recipients before the draft is sent.
 // Null records a person, so a later bot can never take over their mention.
 export function bindBotMentions(
 	bots: ReturnType<typeof joinedBots>,
@@ -103,7 +104,6 @@ export function bindBotMentions(
 	bindings: Map<string, string | null>,
 	selected?: { tag: string; botId: string | null },
 ) {
-	if (!text) bindings.clear()
 	const result: Array<ChatBotMention> = []
 	if (!text.includes('@')) return result
 	const seen = new Set<string>()

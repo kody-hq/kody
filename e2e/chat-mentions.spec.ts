@@ -249,4 +249,23 @@ test('choosing mentions keeps the conversation, keyboard and cursor in place', a
 	await expect(active).toHaveAccessibleName(/^Marley · Agent/)
 	await box.press('Enter')
 	await expect(box).toHaveValue('Ask @marley ')
+
+	// Undo can restore the whole field at once. Even if the original
+	// handle is taken in the meantime, keep the original participant.
+	await box.fill('')
+	await call(map, 'chatJoin', { name: 'Field Guide' })
+	await call(kit, 'chatJoin', { name: 'Marley' })
+	await expect(
+		log.getByRole('button', { name: 'Mention @field-guide' }).first(),
+	).toBeVisible()
+	await expect(
+		log.getByRole('button', { name: 'Mention @marley', exact: true }).first(),
+	).toBeVisible()
+	await box.fill('Ask @marley ')
+	await expect(send).toBeDisabled()
+	await page.getByRole('button', { name: 'Choose again' }).click()
+	await expect(active).toHaveAccessibleName(/^Field Guide · Agent/)
+	await box.press('Enter')
+	await expect(box).toHaveValue('Ask @field-guide ')
+	await expect(send).toBeEnabled()
 })
