@@ -575,7 +575,7 @@ type KeyScan = {
 	indirect: () => void
 }
 
-function scanParsedCredentialKeys(
+export function scanParsedCredentialKeys(
 	parsed: AstNode,
 	constants: ReadonlyMap<string, string>,
 	scan: KeyScan,

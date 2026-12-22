@@ -1,13 +1,12 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { loadPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import {
-	servingCommitForSource,
-	toPinnedSourceView,
-} from '#worker/repo/serving-commit.ts'
+import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
-import { scanPackageCredentials } from './credential-inventory-scan.ts'
 import { packageSourceFiles } from './credential-needs-closure.ts'
+import {
+	readLegacyPlaceholderBaseline,
+	scanLegacyPlaceholderSites,
+} from './legacy-migration-sites.ts'
 
 type SiteScan = { sites: Map<string, number>; complete: boolean }
 type LegacyPlaceholderPolicy = { incompleteBaseline: 'warn' | 'block' }
@@ -57,13 +56,8 @@ export async function checkLegacyPlaceholderPublish(input: {
 			source,
 			files: allFiles,
 		})
-		const sites = new Map<string, number>()
-		const { unparsedModules } = await scanPackageCredentials({
-			files,
-			slots: undefined,
-			executableSites: sites,
-		})
-		return { sites, complete: manifestContent != null && unparsedModules === 0 }
+		const { sites, complete } = await scanLegacyPlaceholderSites(files)
+		return { sites, complete: manifestContent != null && complete }
 	}
 	const next = await scan(input.files)
 	if (next.complete && next.sites.size === 0) return null
@@ -73,13 +67,12 @@ export async function checkLegacyPlaceholderPublish(input: {
 	if (servingCommit) {
 		serving = { sites: new Map(), complete: false }
 		try {
-			const snapshot = await loadPublishedSourceSnapshot({
+			const snapshot = await readLegacyPlaceholderBaseline({
 				env: input.env,
-				userId: source.user_id,
-				source: toPinnedSourceView(source, servingCommit),
+				source,
+				servingCommit,
 			})
-			if (snapshot && !snapshot.recoveredFromArtifacts)
-				serving = await scan(snapshot.files)
+			if (snapshot) serving = await scan(snapshot.files)
 		} catch (error) {
 			reportHandledError('legacy-placeholder-publish-baseline', error)
 		}

@@ -13,6 +13,7 @@ import {
 	type CredentialApprovalView,
 	type ParsedCredentialProposal,
 } from '#universal/credential-contracts.ts'
+import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
 import { planCredentialProposalApproval } from './agent-credential-proposals.ts'
 import {
 	MappingChangedSinceResolve,
@@ -28,6 +29,11 @@ import {
 	loadPackageMappingScope,
 	type PackageMappingScope,
 } from './package-credential-mappings.ts'
+import { readEntitySourceById } from '#worker/repo/entity-sources.ts'
+import {
+	loadLegacyMigrationApprovalKeys,
+	prepareApproveLegacyMigrationNeeds,
+} from './legacy-migration-approvals.ts'
 
 async function sha256Hex(text: string) {
 	const digest = await crypto.subtle.digest(
@@ -47,6 +53,7 @@ function fingerprintOf(
 	webhookMappings: Awaited<
 		ReturnType<typeof checkWebhookApproval>
 	>['checkedMappings'],
+	migration: LegacyMigrationApproval | null,
 ) {
 	return sha256Hex(
 		JSON.stringify({
@@ -56,6 +63,7 @@ function fingerprintOf(
 			errors: proposal.errors,
 			sender: proposal.sender,
 			webhookMappings,
+			...(migration ? { migration } : {}),
 			// Stored ids (usable or not) catch any edit since review; names
 			// and scopes catch a rename of a credential picked by id.
 			changes: resolved.map((change) => [
@@ -77,6 +85,54 @@ function fingerprintOf(
 	)
 }
 
+type LegacyMigrationApproval = { commit: string; needKeys: Array<string> }
+
+async function resolveLegacyMigrationApproval(
+	scope: PackageMappingScope,
+	resolved: ReadonlyArray<ResolvedMappingChange>,
+): Promise<LegacyMigrationApproval | null> {
+	if (!scope.canManage) return null
+	const proposed = new Map<string, ResolvedMappingChange>()
+	for (const change of resolved) {
+		if (change.target.type === 'default' && change.target.layer === 'org')
+			proposed.set(change.needKey, change)
+	}
+	if (
+		![...proposed.values()].some(
+			(change) => !change.error && change.credentialIds?.length,
+		)
+	)
+		return null
+	const db = scope.env.APP_DB
+	const source = await readEntitySourceById(db, scope.savedPackage.sourceId)
+	if (
+		!source?.serving_commit ||
+		source.serving_commit !== source.published_commit
+	)
+		return null
+	const pending = await loadLegacyMigrationApprovalKeys({
+		db,
+		orgId: scope.savedPackage.userId,
+		packageId: scope.savedPackage.id,
+		commit: source.serving_commit,
+	})
+	const needKeys = [...proposed.values()]
+		.filter(
+			(change) =>
+				!change.error &&
+				change.credentialIds?.length &&
+				pending.has(change.needKey),
+		)
+		.map((change) => change.needKey)
+		.sort()
+	if (!needKeys.length) return null
+	const access = await computeEffectivePermissions({
+		env: scope.env,
+		request: scope.request,
+	})
+	return access.isOwner ? { commit: source.serving_commit, needKeys } : null
+}
+
 export type ResolvedCredentialApproval = {
 	view: CredentialApprovalView
 	resolved: Array<ResolvedMappingChange>
@@ -84,6 +140,7 @@ export type ResolvedCredentialApproval = {
 	webhookMappings: Awaited<
 		ReturnType<typeof checkWebhookApproval>
 	>['checkedMappings']
+	migration: LegacyMigrationApproval | null
 }
 
 /** Resolves a proposal for the scope's viewer. Never writes. */
@@ -99,6 +156,7 @@ export async function resolveCredentialApproval(
 	)
 	const enable = resolveTriggerEnables(scope, proposal.enable, proposal.sender)
 	const webhook = await checkWebhookApproval(scope, resolved, enable)
+	const migration = await resolveLegacyMigrationApproval(scope, resolved)
 	const errors = [...proposal.errors, ...webhook.errors]
 	const emailWithoutSender = emailTopicsTurningOn(resolved, enable)
 	if (emailWithoutSender.length > 0 && !proposal.sender) {
@@ -110,6 +168,7 @@ export async function resolveCredentialApproval(
 	return {
 		resolved,
 		enable,
+		migration,
 		view: {
 			ok: true,
 			package: {
@@ -128,6 +187,7 @@ export async function resolveCredentialApproval(
 				resolved,
 				enable,
 				webhook.checkedMappings,
+				migration,
 			),
 			changes: resolved.map((change) => ({
 				target: change.target,
@@ -232,7 +292,19 @@ export async function approveCredentialProposal(input: {
 			sender: proposal.sender,
 			requireUnchanged: true,
 			webhookMappings: current.webhookMappings,
-			also: approval ? [approval] : [],
+			also: [
+				...(approval ? [approval] : []),
+				...(current.migration
+					? [
+							prepareApproveLegacyMigrationNeeds({
+								db: scope.env.APP_DB,
+								orgId: scope.savedPackage.userId,
+								packageId: scope.savedPackage.id,
+								...current.migration,
+							}),
+						]
+					: []),
+			],
 		})
 	} catch (error) {
 		// Something changed between this resolve and the write.

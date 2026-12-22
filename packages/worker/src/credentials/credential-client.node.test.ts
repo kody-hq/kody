@@ -1189,6 +1189,49 @@ test('a stored mapping stops applying when the need changes or is removed, and a
 	).toBe(1)
 })
 
+test('a serving migration refusal overrides the sole automatic candidate', async () => {
+	const t = await setup()
+	await t.storeKey({ name: 'resend-a' })
+	const packageId = await t.savePackage({
+		ownerId: t.acmeId,
+		name: '@acme-clients/digest',
+	})
+	const sourceId = `source-${packageId}`
+	await t.db
+		.prepare(
+			`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id,
+			published_commit, serving_commit, manifest_path, source_root, created_at, updated_at)
+		VALUES (?, ?, 'package', ?, 'repo', 'migration', 'migration', 'package.json', '/', ?, ?)`,
+		)
+		.bind(sourceId, t.acmeId, packageId, now, now)
+		.run()
+	mockNeeds([{ key: 'resend' }])
+	const open = () =>
+		openCredentialClient(
+			t.contextFor({ request: t.requestAs('bea', 'owner'), packageId }),
+			{ key: 'resend' },
+		)
+	await expect(open()).resolves.toMatchObject({ name: 'resend-a' })
+	await t.db
+		.prepare(
+			`INSERT INTO legacy_credential_migration_approvals
+			(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
+		VALUES (?, ?, ?, 'migration', 'resend', 'legacy')`,
+		)
+		.bind(t.acmeId, packageId, sourceId)
+		.run()
+	await expect(open()).rejects.toMatchObject({
+		body: { code: 'credential_unbound' },
+	})
+	await t.db
+		.prepare(
+			`UPDATE entity_sources SET serving_commit = 'other', published_commit = 'other' WHERE id = ?`,
+		)
+		.bind(sourceId)
+		.run()
+	await expect(open()).resolves.toMatchObject({ name: 'resend-a' })
+})
+
 test('a call map pick wins over a stored mapping, and credentials() opens every mapped credential', async () => {
 	const t = await setup()
 	const keyA = await t.storeKey({ name: 'resend-a' })

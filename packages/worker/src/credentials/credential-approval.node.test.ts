@@ -42,6 +42,56 @@ const setup = () =>
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
 
+test('owner approval of an org default clears just the reviewed serving migration need', async () => {
+	const t = await setup()
+	await t.storeKey('resend-prod', 'resend')
+	const { savedPackage, db } = t
+	await db
+		.prepare(
+			`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id,
+			published_commit, serving_commit, manifest_path, source_root, created_at, updated_at)
+		VALUES (?, ?, 'package', ?, 'repo', 'migration', 'migration', 'package.json', '/', '', '')`,
+		)
+		.bind(savedPackage.sourceId, savedPackage.userId, savedPackage.id)
+		.run()
+	await db
+		.prepare(
+			`INSERT INTO legacy_credential_migration_approvals
+			(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
+		VALUES (?1, ?2, ?3, 'migration', 'mail', 'legacy'),
+			(?1, ?2, ?3, 'migration', 'chat', 'legacy'),
+			(?1, ?2, ?3, 'other', 'mail', 'legacy')`,
+		)
+		.bind(savedPackage.userId, savedPackage.id, savedPackage.sourceId)
+		.run()
+	const proposal = proposalOf([
+		{
+			target: orgDefault,
+			needKey: 'mail',
+			credentials: [{ name: 'resend-prod', scope: 'org' }],
+		},
+	])
+	const scope = await t.scopeFor('bea', 'owner')
+	const { view } = await resolveCredentialApproval(scope, proposal)
+	await expect(
+		approveCredentialProposal({
+			scope,
+			proposal,
+			fingerprint: view.fingerprint,
+		}),
+	).resolves.toMatchObject({ status: 'approved' })
+	await expect(
+		db
+			.prepare(
+				`SELECT commit_sha, need_key FROM legacy_credential_migration_approvals
+		WHERE approved = 1`,
+			)
+			.all(),
+	).resolves.toMatchObject({
+		results: [{ commit_sha: 'migration', need_key: 'mail' }],
+	})
+})
+
 /** Round-trips through the link codec, as the approval page reads it. */
 function proposalOf(
 	changes: Array<CredentialMappingProposalChange>,
