@@ -148,8 +148,9 @@ function EnabledPage(props: { payload: EnabledData; currentHref: string }) {
 				title={pageTitle}
 				description={pageDescription}
 				currentHref={currentHref}
+				// An empty list shows its own create button in the empty state.
 				actions={
-					payload.listError ? null : (
+					payload.listError || tree.length === 0 ? null : (
 						<Button
 							type="button"
 							variant="primary"
