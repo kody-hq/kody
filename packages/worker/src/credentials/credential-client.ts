@@ -860,18 +860,23 @@ async function resolveKey(
 		}
 		if (need) {
 			const request = requireActorRequest(ctx)
-			const packageId = await mappingPackageIdFor(ctx, key)
-			if (
-				packageId &&
-				(
-					await loadLegacyMigrationApprovalKeys({
-						db: ctx.env.APP_DB,
-						orgId: request.org.id,
-						packageId,
-						needKey: key,
-					})
-				).has(key)
-			) {
+			const mappingPackageId = await mappingPackageIdFor(ctx, key)
+			const packageIds = new Set([mappingPackageId, ctx.packageId])
+			const pending = await Promise.all(
+				[...packageIds].flatMap((packageId) =>
+					packageId
+						? [
+								loadLegacyMigrationApprovalKeys({
+									db: ctx.env.APP_DB,
+									orgId: request.org.id,
+									packageId,
+									needKey: key,
+								}),
+							]
+						: [],
+				),
+			)
+			if (pending.some((keys) => keys.has(key))) {
 				throw refusal(
 					'credential_unbound',
 					`Credential need "${key}" requires the package owner's approval after a legacy credential migration.`,

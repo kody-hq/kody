@@ -34,15 +34,23 @@ export async function planServingLegacyMigrationApprovals(input: {
 		nextCommit: commit,
 		files: next.files,
 	})
-	if (evidence.status !== 'compared' || !evidence.needKeys.length) return []
+	if (
+		evidence.status !== 'compared' ||
+		!evidence.complete ||
+		!evidence.declaredNeedKeys.length
+	)
+		return []
 	return [
 		env.APP_DB.prepare(
 			`INSERT INTO legacy_credential_migration_approvals
 				(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
-			SELECT ?2, ?1, ?3, ?4, keys.value, ?5
-			FROM json_each(?6) keys
-			WHERE EXISTS (SELECT 1 ${livePackageSource}
-				AND s.id = ?3 AND s.published_commit = ?4 AND s.serving_commit = ?4)
+			SELECT ?2, ?1, ?3, ?4, a.need_key, a.baseline_commit_sha
+			FROM legacy_credential_migration_approvals a
+			WHERE a.package_id = ?1 AND a.org_id = ?2 AND a.source_id = ?3
+				AND a.commit_sha = ?5 AND a.approved = 0
+				AND a.need_key IN (SELECT value FROM json_each(?6))
+				AND EXISTS (SELECT 1 ${livePackageSource}
+					AND s.id = ?3 AND s.published_commit = ?4 AND s.serving_commit = ?4)
 			ON CONFLICT DO NOTHING`,
 		).bind(
 			source.entity_id,
@@ -50,8 +58,28 @@ export async function planServingLegacyMigrationApprovals(input: {
 			source.id,
 			commit,
 			evidence.servingCommit,
-			JSON.stringify(evidence.needKeys),
+			JSON.stringify(evidence.declaredNeedKeys),
 		),
+		...(evidence.needKeys.length
+			? [
+					env.APP_DB.prepare(
+						`INSERT INTO legacy_credential_migration_approvals
+				(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
+			SELECT ?2, ?1, ?3, ?4, keys.value, ?5
+			FROM json_each(?6) keys
+			WHERE EXISTS (SELECT 1 ${livePackageSource}
+				AND s.id = ?3 AND s.published_commit = ?4 AND s.serving_commit = ?4)
+			ON CONFLICT DO NOTHING`,
+					).bind(
+						source.entity_id,
+						source.user_id,
+						source.id,
+						commit,
+						evidence.servingCommit,
+						JSON.stringify(evidence.needKeys),
+					),
+				]
+			: []),
 	]
 }
 

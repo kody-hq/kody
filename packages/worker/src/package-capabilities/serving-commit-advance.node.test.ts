@@ -476,6 +476,20 @@ test('records migration approvals only when the held revision becomes serving', 
 	await expect(advance()).resolves.toBe(true)
 	await expect(keysAt('commit-b')).resolves.toEqual(new Set(['mail']))
 	await expect(keysAt('commit-a')).resolves.toEqual(new Set())
+	await write('commit-c', `export const run = () => credential('mail')`, {
+		mail: { kind: 'secret', description: 'Updated description' },
+	})
+	compute.entriesByCommit.set('commit-c', [storage, mailCredential])
+	await site.publish('commit-c')
+	await expect(
+		advanceServingCommit({
+			env: site.env,
+			sourceId,
+			userId: ownerId,
+			commit: 'commit-c',
+		}),
+	).resolves.toBe(true)
+	await expect(keysAt('commit-c')).resolves.toEqual(new Set(['mail']))
 })
 
 test('a wider republish holds everyone on the approved version until it is approved', async () => {

@@ -1,4 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { checkLegacyPlaceholderPublish } from './legacy-placeholder-publish-gate.ts'
 import { expect, test, vi } from 'vitest'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
@@ -69,6 +70,21 @@ test('marks comparison incomplete when either revision has unreadable modules', 
 	expect(findRemovedLegacyMigrationSites(after, before).complete).toBe(false)
 })
 
+test('tracks literal and computed OAuth aliases but not shadowed aliases', async () => {
+	const scan = await scanLegacyMigrationSites({
+		'index.ts': `
+			import { createAuthenticatedFetch as open } from 'kody:runtime'
+			export const selected = (name) => open(name)
+			export const fixed = () => open('mail')
+			export const shadowed = (open) => open('other')
+		`,
+	})
+	expect([...scan.oauthHelperSites]).toEqual([
+		[JSON.stringify(['index.ts', null]), 1],
+		[JSON.stringify(['index.ts', 'mail']), 1],
+	])
+})
+
 const source: EntitySourceRow = {
 	id: 'source',
 	user_id: ownerIdFromStored('org'),
@@ -87,6 +103,32 @@ const source: EntitySourceRow = {
 	updated_at: '2026-01-01T00:00:00Z',
 }
 const env = {} as Env
+
+test('warns without blocking a clean credential publish when the serving snapshot is unavailable', async () => {
+	loadPublishedSourceSnapshot.mockResolvedValueOnce(null)
+	await expect(
+		checkLegacyPlaceholderPublish({
+			env,
+			source,
+			nextCommit: 'next',
+			files: {
+				'package.json': JSON.stringify({
+					name: '@example/package',
+					kody: {
+						description: 'Migration fixture',
+						credentials: { mail: { kind: 'secret', description: 'Mail' } },
+					},
+				}),
+				'index.ts': "export const run = () => credential('mail')",
+			},
+		}),
+	).resolves.toMatchObject({
+		block: false,
+		message: expect.stringContaining(
+			'Existing credential resolution is unchanged',
+		),
+	})
+})
 
 function manifest(enabled: boolean) {
 	return JSON.stringify({

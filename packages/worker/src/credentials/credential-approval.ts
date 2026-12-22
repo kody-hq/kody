@@ -8,6 +8,7 @@
  * for this viewer, so a rename, a replaced credential, or a mapping edited
  * since review fails Approve.
  */
+import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import {
 	isInboundEmailApprovalTopic,
 	type CredentialApprovalView,
@@ -30,6 +31,9 @@ import {
 	type PackageMappingScope,
 } from './package-credential-mappings.ts'
 import { readEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { toPinnedSourceView } from '#worker/repo/serving-commit.ts'
+import { loadPublishedCredentialNeeds } from './credential-needs-closure.ts'
+import { savedCredentialNeeds } from './credential-needs.ts'
 import {
 	loadLegacyMigrationApprovalKeys,
 	prepareApproveLegacyMigrationNeeds,
@@ -105,18 +109,14 @@ async function resolveLegacyMigrationApproval(
 		return null
 	const db = scope.env.APP_DB
 	const source = await readEntitySourceById(db, scope.savedPackage.sourceId)
-	if (
-		!source?.serving_commit ||
-		source.serving_commit !== source.published_commit
-	)
-		return null
+	if (!source?.serving_commit) return null
 	const pending = await loadLegacyMigrationApprovalKeys({
 		db,
 		orgId: scope.savedPackage.userId,
 		packageId: scope.savedPackage.id,
 		commit: source.serving_commit,
 	})
-	const needKeys = [...proposed.values()]
+	let needKeys = [...proposed.values()]
 		.filter(
 			(change) =>
 				!change.error &&
@@ -130,7 +130,28 @@ async function resolveLegacyMigrationApproval(
 		env: scope.env,
 		request: scope.request,
 	})
-	return access.isOwner ? { commit: source.serving_commit, needKeys } : null
+	if (!access.isOwner) return null
+	if (source.serving_commit !== source.published_commit) {
+		const servingNeeds = savedCredentialNeeds(
+			await loadPublishedCredentialNeeds({
+				env: scope.env,
+				userId: scope.savedPackage.userId,
+				sourceId: source.id,
+				source: toPinnedSourceView(source, source.serving_commit),
+				request: scope.request,
+			}),
+		)
+		needKeys = needKeys.filter((key) => {
+			const serving = servingNeeds.find((need) => need.key === key)
+			const reviewed = scope.needs.find((need) => need.key === key)
+			return (
+				serving != null &&
+				reviewed != null &&
+				canonicalJsonStringify(serving) === canonicalJsonStringify(reviewed)
+			)
+		})
+	}
+	return needKeys.length ? { commit: source.serving_commit, needKeys } : null
 }
 
 export type ResolvedCredentialApproval = {

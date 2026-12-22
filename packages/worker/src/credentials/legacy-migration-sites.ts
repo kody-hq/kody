@@ -200,6 +200,9 @@ export async function readLegacyMigrationEvidence(input: {
 		scanLegacyMigrationSites(after.files),
 	])
 	const removed = findRemovedLegacyMigrationSites(beforeScan, afterScan)
+	const nextNeeds = savedCredentialNeeds(
+		ownCredentialNeeds(afterManifest.kody.credentials),
+	)
 	const addsCredentialCall = (key: string | null) =>
 		(afterScan.credentialCalls.get(key) ?? 0) >
 		(beforeScan.credentialCalls.get(key) ?? 0)
@@ -215,7 +218,7 @@ export async function readLegacyMigrationEvidence(input: {
 	)
 	const needKeys =
 		removed.placeholders.length || removed.oauthHelpers.length
-			? savedCredentialNeeds(ownCredentialNeeds(afterManifest.kody.credentials))
+			? nextNeeds
 					.filter(
 						(need) =>
 							names.has(need.key) ||
@@ -233,6 +236,7 @@ export async function readLegacyMigrationEvidence(input: {
 		triggerChanged:
 			triggerFingerprint(beforeManifest) !== triggerFingerprint(afterManifest),
 		needKeys,
+		declaredNeedKeys: nextNeeds.map(({ key }) => key),
 		...removed,
 	} as const
 }

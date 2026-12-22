@@ -1,9 +1,11 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { packageSourceFiles } from './credential-needs-closure.ts'
 import {
+	readLegacyMigrationEvidence,
 	readLegacyPlaceholderBaseline,
 	scanLegacyPlaceholderSites,
 } from './legacy-migration-sites.ts'
@@ -60,7 +62,40 @@ export async function checkLegacyPlaceholderPublish(input: {
 		return { sites, complete: manifestContent != null && complete }
 	}
 	const next = await scan(input.files)
-	if (next.complete && next.sites.size === 0) return null
+	if (next.complete && next.sites.size === 0) {
+		if (
+			!servingCommit ||
+			!input.nextCommit ||
+			servingCommit === input.nextCommit
+		)
+			return null
+		const { manifestContent } = packageSourceFiles(input)
+		if (!manifestContent) return null
+		try {
+			const manifest = parseAuthoredPackageJson({
+				content: manifestContent,
+				mode: 'published',
+			})
+			if (!Object.keys(manifest.kody.credentials ?? {}).length) return null
+		} catch {
+			return null
+		}
+		const evidence = await readLegacyMigrationEvidence({
+			...input,
+			nextCommit: input.nextCommit,
+		})
+		if (
+			evidence.status === 'unverifiable_baseline' ||
+			(evidence.status === 'compared' && !evidence.complete)
+		) {
+			return {
+				block: false,
+				message:
+					'The serving commit could not be verified for legacy credential migration. Existing credential resolution is unchanged.',
+			}
+		}
+		return null
+	}
 	if (servingCommit && servingCommit === input.nextCommit)
 		return decideLegacyPlaceholderPublish(next, next)
 	let serving: SiteScan | null = null
