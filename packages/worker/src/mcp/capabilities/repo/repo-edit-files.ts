@@ -8,6 +8,10 @@ import {
 	requireMcpRequest,
 } from '#mcp/capabilities/meta/require-user.ts'
 import {
+	isRepoDiffTooLargeMessage,
+	isRepoLargeFileMessage,
+} from '#worker/repo/large-file-policy.ts'
+import {
 	isRepoSessionDirectoryTargetCallerMessage,
 	isRepoSessionStructuralEditCallerMessage,
 } from '#worker/repo/repo-session-caller-error.ts'
@@ -158,7 +162,9 @@ function getRepoSessionEditCallerMessage(error: unknown) {
 		(entry) =>
 			entry instanceof Error &&
 			(isRepoSessionStructuralEditCallerMessage(entry.message) ||
-				isRepoSessionDirectoryTargetCallerMessage(entry.message)),
+				isRepoSessionDirectoryTargetCallerMessage(entry.message) ||
+				isRepoDiffTooLargeMessage(entry.message) ||
+				isRepoLargeFileMessage(entry.message)),
 	)
 	return match instanceof Error ? match.message : null
 }
