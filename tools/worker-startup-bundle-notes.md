@@ -53,14 +53,14 @@ server so the story is readable without JavaScript. The illustrations ship as
 static WebP assets. The new `originTotalServerBytes` ceiling of 38_150_000
 leaves about 152 KB of room. The startup entry budget stays the same.
 
-`originTotalServerBytes` raised from 38_150_000 to 38_450_000 for Kody Chat
-([#6597](https://github.com/kody-hq/kody/pull/6597)). The combined server build
-with main at `5d7e82d9c` measured 38_344_332 bytes across 2,065 modules. Source
-maps on the initial Chat build attributed about 86 KB to the Chat pages, 55 KB
-to the capabilities and generated API schema, and 24 KB to the room client and
-services. The transcript renders on the server, while camera capture stays in
-the browser. The SQLite room implementation runs on platform. The aggregate
-ceiling leaves about 106 KB of room. Startup entry and CPU limits stay the same.
+Kody Chat ([#6597](https://github.com/kody-hq/kody/pull/6597)) keeps the
+38_150_000-byte ceiling. With main at `aa2a3cb90`, the combined build measured
+38_460_309 bytes across 2,074 modules. Reusing the manifest generator's schema
+factories for domains with at least 32,768 characters of savings reduced that to
+38_093_270 bytes across the same modules. Chat, admin, files, packages and
+secrets qualify. Each use constructs a separate object. The manifest tests
+compare the result with the original schemas and check object independence.
+Startup entry and CPU limits stay the same.
 
 On the combined branch the homepage initially preloaded 602,531 gzip bytes. The
 route and platform now load only the shared Chat protocol on startup. Chat

@@ -209,10 +209,14 @@ kody chat tail "$room" --thread 42 --after 42 --json
 Pass `thread_id` to `chatSend` or `chatRead`. Use the top-level message
 sequence, or the `threadId` returned on a stream event. A transcript linked to a
 recording uses the recording's discussion. The result includes `threadRoot`,
-replies, reactions and answers. Replies have a `threadPosition`. Quoting with
-`reply_to` stays within a conversation or its thread. Threads cannot be nested.
-Save the returned cursor even on an empty page, since unrelated room events may
-have advanced it. Thread and notification filters have independent checkpoints.
+replies, reactions and answers. For a stream, `threadRoot` shows the latest
+part. Its `sequence` changes as parts arrive. Keep using its original `threadId`
+to read or reply, even after the stream ends.
+
+Replies have a `threadPosition`. Quoting with `reply_to` stays within a
+conversation or its thread. Threads cannot be nested. Save the returned cursor
+even on an empty page, since unrelated room events may have advanced it. Thread
+and notification filters have independent checkpoints.
 
 ## Choose what gets your attention
 
