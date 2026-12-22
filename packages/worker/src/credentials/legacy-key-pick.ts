@@ -76,8 +76,15 @@ export async function pickLegacyMappedKey(input: {
 		)
 	}
 	const picks = need?.supplier === 'publisher' ? undefined : callPicks
-	const layer = (target: 'enablement' | 'mine' | 'org') =>
-		rows.find((row) => row.target.target === target)?.credentialIds
+	const layer = (target: 'enablement' | 'mine' | 'org') => {
+		const row = rows.find((row) => row.target.target === target)
+		if (row?.grandfatheredJson !== undefined)
+			throw new CredentialRequestRefusedError(
+				'invalid_request',
+				'This grandfathered credential mapping only permits credential(key).fetch.',
+			)
+		return row?.credentialIds
+	}
 	const ids = picks
 		? picks.map((pick) => ('id' in pick ? pick.id : null))
 		: (layer('enablement') ??

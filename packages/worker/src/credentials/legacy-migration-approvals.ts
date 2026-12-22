@@ -1,6 +1,10 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
+	orgAuditOutboxInsertStatement,
+	planOrgAuditOutbox,
+} from '#worker/orgs/org-audit-outbox.ts'
+import {
 	readLegacyMigrationEvidence,
 	readLegacyPlaceholderBaseline,
 } from './legacy-migration-sites.ts'
@@ -18,12 +22,19 @@ export async function planServingLegacyMigrationApprovals(input: {
 }) {
 	const { env, source, commit } = input
 	if (!source.serving_commit || source.serving_commit === commit) return []
-	const next = await readLegacyPlaceholderBaseline({
-		env,
-		source,
-		servingCommit: commit,
-	})
-	if (!next) return []
+	const [next, baseline] = await Promise.all([
+		readLegacyPlaceholderBaseline({
+			env,
+			source,
+			servingCommit: commit,
+		}),
+		readLegacyPlaceholderBaseline({
+			env,
+			source,
+			servingCommit: source.serving_commit,
+		}),
+	])
+	if (!next || !baseline) return []
 	const evidence = await readLegacyMigrationEvidence({
 		env,
 		source: {
@@ -33,6 +44,7 @@ export async function planServingLegacyMigrationApprovals(input: {
 		},
 		nextCommit: commit,
 		files: next.files,
+		baseline,
 	})
 	if (
 		evidence.status !== 'compared' ||
@@ -40,46 +52,136 @@ export async function planServingLegacyMigrationApprovals(input: {
 		!evidence.declaredNeedKeys.length
 	)
 		return []
+	const proof = evidence.needKeys.length
+		? await import('./prove-legacy-migration-bindings.ts')
+				.then(({ proveLegacyMigrationBindings }) =>
+					proveLegacyMigrationBindings({
+						env,
+						source,
+						baseline,
+						next,
+						evidence,
+					}),
+				)
+				.then(
+					(bindings) => ({ ok: true as const, bindings }),
+					() => ({ ok: false as const }),
+				)
+		: { ok: false as const }
+	const proofs = proof.ok ? proof.bindings : []
+	const db = env.APP_DB
+	const guarded = `EXISTS (SELECT 1 ${livePackageSource}
+		AND s.id = ?3 AND s.published_commit = ?4 AND s.serving_commit = ?4)`
 	return [
-		env.APP_DB.prepare(
-			`INSERT INTO legacy_credential_migration_approvals
+		db
+			.prepare(
+				`INSERT INTO legacy_credential_migration_approvals
 				(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
 			SELECT ?2, ?1, ?3, ?4, a.need_key, a.baseline_commit_sha
 			FROM legacy_credential_migration_approvals a
 			WHERE a.package_id = ?1 AND a.org_id = ?2 AND a.source_id = ?3
 				AND a.commit_sha = ?5 AND a.approved = 0
 				AND a.need_key IN (SELECT value FROM json_each(?6))
-				AND EXISTS (SELECT 1 ${livePackageSource}
-					AND s.id = ?3 AND s.published_commit = ?4 AND s.serving_commit = ?4)
+				AND ${guarded}
 			ON CONFLICT DO NOTHING`,
-		).bind(
-			source.entity_id,
-			source.user_id,
-			source.id,
-			commit,
-			evidence.servingCommit,
-			JSON.stringify(evidence.declaredNeedKeys),
-		),
-		...(evidence.needKeys.length
-			? [
-					env.APP_DB.prepare(
-						`INSERT INTO legacy_credential_migration_approvals
+			)
+			.bind(
+				source.entity_id,
+				source.user_id,
+				source.id,
+				commit,
+				evidence.servingCommit,
+				JSON.stringify(evidence.declaredNeedKeys),
+			),
+		db
+			.prepare(
+				`INSERT INTO legacy_credential_migration_approvals
 				(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
 			SELECT ?2, ?1, ?3, ?4, keys.value, ?5
 			FROM json_each(?6) keys
-			WHERE EXISTS (SELECT 1 ${livePackageSource}
-				AND s.id = ?3 AND s.published_commit = ?4 AND s.serving_commit = ?4)
+			WHERE ${guarded}
 			ON CONFLICT DO NOTHING`,
-					).bind(
-						source.entity_id,
-						source.user_id,
-						source.id,
-						commit,
-						evidence.servingCommit,
-						JSON.stringify(evidence.needKeys),
-					),
+			)
+			.bind(
+				source.entity_id,
+				source.user_id,
+				source.id,
+				commit,
+				evidence.servingCommit,
+				JSON.stringify(evidence.needKeys),
+			),
+		...proofs.flatMap(
+			({
+				needKey,
+				credentialId,
+				credentialName,
+				credentialUpdatedAt,
+				kind,
+				restriction,
+			}) => {
+				const audit = planOrgAuditOutbox(
+					{
+						appDb: db,
+						db: env.AUDIT_DB,
+						actorUserId: null,
+						actorUsername: null,
+						credentialId: null,
+						credentialKind: null,
+					},
+					{
+						orgId: source.user_id,
+						action: 'credential.mapping.update',
+						resourceType: 'package',
+						resourceId: source.entity_id,
+						details: {
+							reason: 'legacy_migration_grandfathered',
+							baselineCommit: evidence.servingCommit,
+							servingCommit: commit,
+						},
+					},
+				)
+				return [
+					db
+						.prepare(
+							`INSERT INTO credential_mappings (
+						id, org_id, package_id, need_key, target, person_user_id, enablement_id,
+						credential_ids_json, grandfathered_json, created_at, updated_at
+					)
+					SELECT ?5, ?2, ?1, ?6, 'org', '', '', ?7, ?8, ?9, ?9
+					WHERE ${guarded}
+						AND NOT EXISTS (SELECT 1 FROM credential_mappings
+							WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?6)
+						AND NOT EXISTS (SELECT 1 FROM legacy_credential_migration_approvals a
+							WHERE a.package_id = ?1 AND a.org_id = ?2 AND a.source_id = ?3
+								AND a.commit_sha = ?14 AND a.need_key = ?6 AND a.approved = 0)
+						AND EXISTS (SELECT 1 FROM credentials
+							WHERE id = ?10 AND org_id = ?2 AND name = ?11 AND kind = ?12 AND deleted_at IS NULL)
+						AND (SELECT COUNT(*) FROM credentials
+							WHERE org_id = ?2 AND name = ?11 AND kind = ?12 AND deleted_at IS NULL) = 1
+						AND EXISTS (SELECT 1 FROM ${kind === 'secret' ? 'secret_entries' : 'user_integrations'}
+							WHERE id = ?10 AND updated_at = ?13)
+					ON CONFLICT DO NOTHING`,
+						)
+						.bind(
+							source.entity_id,
+							source.user_id,
+							source.id,
+							commit,
+							crypto.randomUUID(),
+							needKey,
+							JSON.stringify([credentialId]),
+							JSON.stringify(restriction),
+							audit.payload.createdAt,
+							credentialId,
+							credentialName,
+							kind === 'oauth' ? 'integration' : 'secret',
+							credentialUpdatedAt,
+							evidence.servingCommit,
+						),
+					orgAuditOutboxInsertStatement(db, audit, { onlyIfChanged: true }),
 				]
-			: []),
+			},
+		),
 	]
 }
 

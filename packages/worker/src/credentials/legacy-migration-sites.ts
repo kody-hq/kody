@@ -154,6 +154,7 @@ export async function readLegacyMigrationEvidence(input: {
 	source: EntitySourceRow
 	nextCommit: string
 	files: Record<string, string>
+	baseline?: Awaited<ReturnType<typeof readLegacyPlaceholderBaseline>>
 }) {
 	const { source, nextCommit } = input
 	if (source.entity_kind !== 'package')
@@ -162,11 +163,14 @@ export async function readLegacyMigrationEvidence(input: {
 	if (!servingCommit) return { status: 'no_baseline' } as const
 	if (servingCommit === nextCommit) return { status: 'not_applicable' } as const
 
-	const baseline = await readLegacyPlaceholderBaseline({
-		env: input.env,
-		source,
-		servingCommit,
-	})
+	const baseline =
+		input.baseline === undefined
+			? await readLegacyPlaceholderBaseline({
+					env: input.env,
+					source,
+					servingCommit,
+				})
+			: input.baseline
 	const unverifiable = {
 		status: 'unverifiable_baseline',
 		servingCommit,

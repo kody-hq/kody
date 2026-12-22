@@ -570,8 +570,10 @@ async function ensureCredentialColumns() {
 	}
 	await applyD1Migrations(
 		env.APP_DB,
-		TEST_MIGRATIONS.filter(({ name }) =>
-			name.endsWith('-legacy-credential-migration-approvals.sql'),
+		TEST_MIGRATIONS.filter(
+			({ name }) =>
+				name.endsWith('-legacy-credential-migration-approvals.sql') ||
+				name.endsWith('-restricted-credential-mappings.sql'),
 		),
 	)
 }

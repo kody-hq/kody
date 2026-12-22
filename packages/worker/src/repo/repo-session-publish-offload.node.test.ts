@@ -2,11 +2,17 @@
 // Durable Object (kody-hq/kody#4078): every heavy step runs on a throwaway
 // isolate. Mock setup mirrors repo-session-do.node.test.ts.
 
+import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type { Workspace } from '@cloudflare/shell'
 import type git from 'isomorphic-git'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { loadLegacyMigrationApprovalKeys } from '#worker/credentials/legacy-migration-approvals.ts'
+import { migrateLegacyCredentialsCodemod } from '#worker/package-codemods/codemods/0022-migrate-legacy-credentials.ts'
 import {
 	recordPackageAppPublisher,
 	recordPackageAppPublisherUnknown,
@@ -17,6 +23,7 @@ import type * as Checks from './checks.ts'
 import type * as EntitySources from './entity-sources.ts'
 import type * as ExternalPublishClone from './external-publish-clone.ts'
 import type * as PublishGitNotes from './publish-git-notes.ts'
+import type * as Jobs from '#worker/jobs/service.ts'
 import type * as RepoSessions from './repo-sessions.ts'
 import type * as PublishedRuntimeArtifacts from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type * as PublishedBundleArtifactsModule from '#worker/package-runtime/published-bundle-artifacts.ts'
@@ -209,8 +216,13 @@ vi.mock('./repo-sessions.ts', () => ({
 	deleteRepoSession: vi.fn(async () => undefined),
 }))
 
-vi.mock('./entity-sources.ts', () => ({
-	readEntitySourceById: async () => null,
+const publishSource = vi.hoisted(() => ({
+	read: vi.fn<typeof EntitySources.readEntitySourceById>(async () => null),
+}))
+
+vi.mock('./entity-sources.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof EntitySources>()),
+	readEntitySourceById: publishSource.read,
 	getEntitySourceByIdForUser: recovery.source,
 	getEntitySourceById: (
 		...args: Parameters<typeof EntitySources.getEntitySourceById>
@@ -348,6 +360,13 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts')
+vi.mock('#worker/jobs/service.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof Jobs>()),
+	syncPublishedPackageJobs: vi.fn(async () => false),
+}))
+vi.mock('./prune-published-credential-mappings.ts', () => ({
+	pruneCredentialMappingsAfterPublish: vi.fn(async () => undefined),
+}))
 vi.mock('#worker/package-registry/service.ts', () => ({
 	refreshSavedPackageProjection: vi.fn(async () => undefined),
 }))
@@ -507,13 +526,13 @@ function createFakeKv() {
  * depth every heavy mock ran at (0 means the coordinating Durable Object).
  */
 function createIsolateEnv(
-	options: { failOnce?: { op: string; error: Error } } = {},
+	options: { failOnce?: { op: string; error: Error }; db?: D1Database } = {},
 ) {
 	const kv = createFakeKv()
 	const isolateRuns: Array<{ name: string; op: string }> = []
 	let failOnce = options.failOnce
 	const env = {
-		APP_DB: {},
+		APP_DB: options.db ?? {},
 		REPO_SESSION_BLOBS: createFakeRepoSessionBlobs().bucket,
 		BUNDLE_ARTIFACTS_KV: kv,
 	} as unknown as { REPO_SESSION?: unknown }
@@ -979,6 +998,166 @@ test('packagePublishExternalPush clones, checks, and finalizes a large package o
 	expectAllHeavyWorkInIsolates(['clone', 'checks'])
 	expectStagingCleared(kv)
 })
+
+test.each([
+	{ entry: 'session', eligible: true },
+	{ entry: 'session', eligible: false },
+	{ entry: 'external', eligible: true },
+	{ entry: 'external', eligible: false },
+] as const)(
+	'$entry publish applies restricted legacy migration (eligible: $eligible)',
+	async ({ entry, eligible }) => {
+		setCommonSessionFixtures()
+		using sqlite = new DatabaseSync(':memory:')
+		applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+		const db = createD1FromSqlite(sqlite)
+		const { env, isolateRuns } = createIsolateEnv({ db })
+		env.BUNDLE_ARTIFACTS_KV = createMemoryKvNamespace().kv
+		const sourceId = 'source-1'
+		const packageId = 'package-1'
+		const priorCommit = 'commit-base'
+		const commit = entry === 'session' ? 'commit-head' : 'commit-new'
+		const host = 'api.mail.example'
+		const inject = { kind: 'header', name: 'x-key', format: '{value}' }
+		sqlite.exec(`
+		INSERT INTO entity_sources
+		(id, user_id, entity_kind, entity_id, repo_id, published_commit, serving_commit, manifest_path, source_root, created_at, updated_at)
+		VALUES ('source-1', 'user-1', 'package', 'package-1', 'source-repo', 'commit-base', 'commit-base', 'package.json', '/', '2026-01-01', '2026-01-01');
+		INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, created_at, updated_at)
+		VALUES ('package-1', 'user-1', '@user/demo', 'demo', 'Demo', 'source-1', '2026-01-01', '2026-01-01');
+		INSERT INTO secret_buckets (id, user_id, scope, binding_key, created_at, updated_at)
+		VALUES ('org-keys', 'user-1', 'user', '', '2026-01-01', '2026-01-01');
+	`)
+		sqlite
+			.prepare(`INSERT INTO secret_entries
+		(id, bucket_id, name, encrypted_value, provider, allowed_hosts, allowed_packages, inject_json, created_at, updated_at)
+		VALUES ('legacy-mail', 'org-keys', 'mail', 'test-value', 'mail', ?, ?, ?, '2026-01-01', '2026-01-01')`)
+			.run(
+				JSON.stringify([eligible ? host : 'other.example']),
+				JSON.stringify([packageId]),
+				JSON.stringify(inject),
+			)
+		const sources = await vi.importActual<typeof EntitySources>(
+			'./entity-sources.ts',
+		)
+		const snapshots = await vi.importActual<typeof PublishedRuntimeArtifacts>(
+			'#worker/package-runtime/published-runtime-artifacts.ts',
+		)
+		const { advancePackageServingCommit } =
+			await import('#worker/package-capabilities/serving-commit-advance.ts')
+		const legacy = largePackageFiles()
+		legacy['src/index.ts'] = `export async function run() {
+		return fetch('https://${host}/email', { headers: { 'x-key': '{{secret:mail}}' } })
+	}`
+		const migrated = await migrateLegacyCredentialsCodemod.transform(legacy, {
+			packageName: '@user/demo',
+			checkLegacyCredentialPlacement: async () => 'match',
+		})
+		expect(migrated.changed).toBe(true)
+		const read = () => sources.readEntitySourceById(db, sourceId)
+		await snapshots.writePublishedSourceSnapshot({
+			env,
+			source: (await read())!,
+			files: legacy,
+		})
+		const mappings = () =>
+			sqlite
+				.prepare(
+					'SELECT credential_ids_json, grandfathered_json FROM credential_mappings',
+				)
+				.all()
+		publishSource.read.mockImplementation(sources.readEntitySourceById)
+		mockModule.getEntitySourceById.mockImplementation(
+			sources.getEntitySourceById,
+		)
+		mockModule.claimEntitySourcePublishAttempt.mockImplementation(
+			sources.claimEntitySourcePublishAttempt,
+		)
+		mockModule.moveEntitySourcePublishedCommit.mockImplementation(
+			sources.moveEntitySourcePublishedCommit,
+		)
+		mockModule.writePublishedSourceSnapshot.mockImplementation(
+			snapshots.writePublishedSourceSnapshot,
+		)
+		mockModule.loadPublishedSourceSnapshot.mockImplementation(
+			snapshots.loadPublishedSourceSnapshot,
+		)
+		vi.mocked(refreshSavedPackageProjection).mockImplementationOnce(
+			async () => {
+				expect(await read()).toMatchObject({
+					published_commit: commit,
+					serving_commit: priorCommit,
+				})
+				expect(mappings()).toEqual([])
+				expect(
+					await advancePackageServingCommit({
+						env,
+						sourceId,
+						userId: session.userId,
+						commit,
+					}),
+				).toMatchObject({ advanced: true })
+				return undefined as never
+			},
+		)
+		try {
+			if (entry === 'session') {
+				seedSessionWorkspace(migrated.files)
+				const state = await checkedPublishState(migrated.files)
+				await expect(
+					repoSession(env, state).publishSession(session),
+				).resolves.toMatchObject({
+					status: 'ok',
+					publishedCommit: commit,
+				})
+			} else {
+				mockModule.cloneExternalPublishWorkspace.mockResolvedValue({
+					...createExternalClone(commit),
+					collectFiles: vi.fn(async () => ({
+						files: migrated.files,
+						ignoredPaths: [],
+					})),
+					isAncestorCommit: vi.fn(async () => true),
+				} as never)
+				await expect(
+					repoSession(env).publishFromExternalRef({
+						...session,
+						sourceId,
+						newCommit: commit,
+						deferBundleCheckToRebuild: true,
+					}),
+				).resolves.toMatchObject({ status: 'published' })
+				expect(isolateRuns.map(({ op }) => op)).toContain('clone')
+			}
+			expect(isolateRuns.map(({ op }) => op)).toContain('refresh-projection')
+			expect(await read()).toMatchObject({ serving_commit: commit })
+			expect(mappings()).toEqual(
+				eligible
+					? [
+							{
+								credential_ids_json: '["legacy-mail"]',
+								grandfathered_json: JSON.stringify({ hosts: [host], inject }),
+							},
+						]
+					: [],
+			)
+			if (!eligible) {
+				expect(
+					await loadLegacyMigrationApprovalKeys({
+						db,
+						packageId,
+						orgId: session.userId,
+						commit,
+					}),
+				).toEqual(new Set(['mail']))
+			}
+		} finally {
+			publishSource.read.mockReset()
+			publishSource.read.mockResolvedValue(null)
+			setCommonSessionFixtures()
+		}
+	},
+)
 
 test('a publish whose HEAD left the session branch reattaches it before pushing, and last_publish records the result', async () => {
 	consoleWarn.mockImplementation(() => {})

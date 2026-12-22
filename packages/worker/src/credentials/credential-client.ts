@@ -37,6 +37,10 @@ import {
 import { buildNeedCreateUrl } from './need-create-url.ts'
 import { loadLegacyMigrationApprovalKeys } from './legacy-migration-approvals.ts'
 import {
+	readGrandfatheredBinding,
+	type GrandfatheredCredentialBinding,
+} from './grandfathered-credential-binding.ts'
+import {
 	appVisitorOwnsPinnedConnection,
 	listAppVisitorCredentialPicks,
 	type loadAppVisitorCredentialRequests,
@@ -317,6 +321,7 @@ export type OpenedCredentialClient = {
 type Picked = {
 	credential: UsableCredential
 	hint: string | null
+	grandfathered?: GrandfatheredCredentialBinding
 	packageAppIssue?: PackageAppCredentialHandleIssue | null
 	packageAppRequest?: RequestContext
 }
@@ -531,7 +536,7 @@ function pickOne(input: {
 async function loadNeedMappingLayers(
 	ctx: CredentialClientContext,
 	input: { request: RequestContext; key: string; packageId: string | null },
-): Promise<CredentialNeedMappingLayers> {
+): Promise<CredentialNeedMappingLayers & { grandfatheredJson?: string }> {
 	const { packageId } = input
 	if (!packageId) return {}
 	const enablementId = enablementIdOf(input.request)
@@ -550,6 +555,8 @@ async function loadNeedMappingLayers(
 		trigger: layer('enablement'),
 		mine: layer('mine'),
 		org: layer('org'),
+		grandfatheredJson: rows.find((row) => row.target.target === 'org')
+			?.grandfatheredJson,
 	}
 }
 
@@ -842,10 +849,23 @@ async function resolveKey(
 							throw profileCredentialDenied(ctx, key)
 						}
 					}
-					return resolution
+					return { ...resolution, grandfatheredJson: layers.grandfatheredJson }
 				})()
 			: null
 		if (resolution?.mapping) {
+			const restricted =
+				resolution.mapping.source === 'org'
+					? resolution.grandfatheredJson
+					: undefined
+			const grandfathered =
+				restricted === undefined
+					? undefined
+					: readGrandfatheredBinding(restricted)
+			if (grandfathered === null)
+				throw refusal(
+					'credential_unbound',
+					'This credential mapping needs owner review.',
+				)
 			const mapped = await readMappedNeed(resolution.mapping, {
 				key,
 				createUrl: () =>
@@ -855,6 +875,7 @@ async function resolveKey(
 				(mode === 'one' ? mapped.slice(0, 1) : mapped).map((credential) => ({
 					credential,
 					hint: null,
+					...(grandfathered ? { grandfathered } : {}),
 				})),
 			)
 		}
@@ -1031,7 +1052,7 @@ async function resolveKeyThroughProfile(
 async function issueClient(
 	ctx: CredentialClientContext,
 	key: string | null,
-	{ credential: picked, hint, packageAppRequest }: Picked,
+	{ credential: picked, hint, packageAppRequest, grandfathered }: Picked,
 	options: {
 		packageAppIssue?: PackageAppCredentialHandleIssue | null
 	} = {},
@@ -1059,6 +1080,7 @@ async function issueClient(
 			org: request.org.id,
 			actor: request.actor!.userId,
 			binding: ctx.binding,
+			...(grandfathered ? { grandfathered } : {}),
 			...('packageAppIssue' in options
 				? (options.packageAppIssue ?? {})
 				: (ctx.packageAppAuthority?.issue ?? {})),
@@ -1431,6 +1453,11 @@ async function readHandle(
 			`A ${handle.kind} credential has no ${operation}.`,
 		)
 	}
+	if (handle.grandfathered && operation !== 'fetch')
+		throw refusal(
+			'credential_denied',
+			'This grandfathered credential mapping only permits fetch.',
+		)
 	if (handle.executorNeed) {
 		const credentialIds = executorGrantId
 			? await findPackageAppGrantCredentialMapping({
@@ -1768,6 +1795,14 @@ export async function applyCredentialClient(input: {
 		)
 		const { handle } = use
 		const { requestUrl } = input
+		if (
+			handle.grandfathered &&
+			!handle.grandfathered.hosts.includes(requestUrl.hostname)
+		)
+			throw refusal(
+				'host_not_allowed',
+				'This host was not approved by the grandfathered credential mapping.',
+			)
 		const providerLabel = providerLabelFromHandleName(handle.name)
 		switch (handle.kind) {
 			case 'secret':
@@ -1777,6 +1812,7 @@ export async function applyCredentialClient(input: {
 							use: 'client-key',
 							credentialId: handle.id,
 							requestUrl,
+							grandfathered: handle.grandfathered,
 							...(input.outboundRequest
 								? { outboundRequest: input.outboundRequest }
 								: {}),
@@ -1794,6 +1830,7 @@ export async function applyCredentialClient(input: {
 							use: 'client-oauth',
 							credentialId: handle.id,
 							requestUrl,
+							grandfathered: handle.grandfathered,
 						}),
 					),
 					providerLabel,
