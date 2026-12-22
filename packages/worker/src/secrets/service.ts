@@ -1610,8 +1610,6 @@ export async function findSecretUseMetadata(input: ResolveSecretInput) {
 	if (!found) return null
 	return {
 		credentialId: found.entry.id,
-		createdAt: found.entry.created_at,
-		policyChangedAt: found.entry.policy_changed_at,
 		scope: found.scope,
 		allowedHosts: parseAllowedHosts(found.entry.allowed_hosts),
 		allowedPackages: parseAllowedPackages(found.entry.allowed_packages),

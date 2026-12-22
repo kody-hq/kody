@@ -69,6 +69,21 @@ function policyAuditAction(action: string, details: string) {
 	)))`
 }
 
+function readPolicyVersion(
+	db: D1Database,
+	kind: 'secret' | 'oauth',
+	credentialId: string,
+) {
+	const table = kind === 'secret' ? 'secret_entries' : 'user_integrations'
+	return db
+		.prepare(
+			`SELECT created_at AS createdAt, policy_changed_at AS policyChangedAt
+		FROM ${table} WHERE id = ? AND deleted_at IS NULL`,
+		)
+		.bind(credentialId)
+		.first<{ createdAt: string; policyChangedAt: string | null }>()
+}
+
 async function hasLaterPolicyAudit(
 	env: Env,
 	orgId: string,
@@ -204,20 +219,25 @@ export async function proveLegacyMigrationBindings(input: {
 			sessionId: null,
 		}
 		let credentialId: string | null
-		let identity: { createdAt: string; policyChangedAt: string | null }
+		let identity: Awaited<ReturnType<typeof readPolicyVersion>>
 		let legacyHosts: Array<string>
 		let inject: unknown
 		let storedPlacement: Awaited<ReturnType<typeof getIntegrationFillPlacement>>
 		if (kind === 'secret') {
-			const found = await findSecretUseMetadata({
+			const lookup = {
 				env,
 				userId: owner,
 				name: key,
 				...(legacyMapped ? { credentialId: legacyRow!.credentialIds[0] } : {}),
 				storageContext,
-			})
+			}
+			credentialId = (await findSecretUseMetadata(lookup))?.credentialId ?? null
+			if (!credentialId) continue
+			identity = await readPolicyVersion(db, kind, credentialId)
+			const found = await findSecretUseMetadata(lookup)
 			if (
 				!found ||
+				found.credentialId !== credentialId ||
 				(found.scope !== 'package' &&
 					!found.allowedPackages.includes(source.entity_id) &&
 					!(
@@ -231,8 +251,6 @@ export async function proveLegacyMigrationBindings(input: {
 					))
 			)
 				continue
-			credentialId = found.credentialId
-			identity = found
 			legacyHosts = found.allowedHosts
 			inject = readCredentialInject(found.injectJson)
 			storedPlacement = found.placement
@@ -245,14 +263,7 @@ export async function proveLegacyMigrationBindings(input: {
 			})
 			credentialId = lookup.credentialId
 			if (!credentialId) continue
-			const version = await db
-				.prepare(
-					'SELECT created_at AS createdAt, policy_changed_at AS policyChangedAt FROM user_integrations WHERE id = ? AND deleted_at IS NULL',
-				)
-				.bind(credentialId)
-				.first<typeof identity>()
-			if (!version) continue
-			identity = version
+			identity = await readPolicyVersion(db, kind, credentialId)
 			try {
 				await assertCanUseIntegration({
 					env,
@@ -284,7 +295,7 @@ export async function proveLegacyMigrationBindings(input: {
 		}
 		if (
 			!credentialId ||
-			!identity.policyChangedAt ||
+			!identity?.policyChangedAt ||
 			!(Date.parse(identity.createdAt) <= Date.parse(baseline.createdAt)) ||
 			!(Date.parse(identity.policyChangedAt) <= Date.parse(baseline.createdAt))
 		)
