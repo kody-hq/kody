@@ -1,12 +1,12 @@
 {
-	"commit": "4ec3ff48af99ef5bd8e70e2e4bcd74ee192e5243",
+	"commit": "499bf80c4d8d5867d2f096cca2461b67c650c530",
 	"versions": {
-		"platform": "1b06777c-765e-4933-9789-48b997116c78",
-		"runtime": "e790abd4-3a6c-499c-b0de-b80f8453bbda",
-		"origin": "c7b929ed-2515-476a-9b8f-8e7a80916833"
+		"platform": "fc4f817e-e922-4967-816b-c7e9f678b8d2",
+		"runtime": "833508ce-a19d-4343-b461-e5261a049749",
+		"origin": "c3962f1f-a06f-44ad-bb84-7f759b2a95d5"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "9b319ffe23eaa96810cd4ae80c0e5343c61fa97b:0496-chat.sql",
+		"packages/worker/migrations": "aa18a6cfe896d95f56bc3e556e7370e7b9dc8d14:0498-credential-mapping-decision-history.sql",
 		"packages/jobs-worker/migrations": "04255dae2991d3fe66efbfc28dee02effa32226b:0012-job-search-pages.sql",
 		"packages/worker/audit-migrations": "97982b2104f12b77d2ae406d15b79f2b38423d8a:0004-legacy-credential-fill-usage.sql"
 	}
