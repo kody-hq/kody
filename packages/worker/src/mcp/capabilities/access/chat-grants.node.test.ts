@@ -682,7 +682,7 @@ test('invite acceptance rechecks the room and current sharing authority before w
 
 test('the chat migration retains existing grants and the package mirror and deletion triggers', () => {
 	const db = new DatabaseSync(':memory:')
-	const before = '0489-chat.sql'
+	const before = '0491-chat.sql'
 	applyAllMigrations(db, migrations, { before })
 	db.exec(`
 		INSERT INTO grants (rowid, id, org_id, resource_type, resource_id, subject_type, subject_id, preset, created_by_user_id, created_at, updated_at, backfill_source, deleted_at, origin, expires_at, allow_unmappable_credential_changes)
@@ -700,6 +700,21 @@ test('the chat migration retains existing grants and the package mirror and dele
 			.all(),
 	]
 	const previous = snapshot()
-	db.exec(readFileSync(new URL(before, migrations), 'utf8'))
+	const migration = readFileSync(new URL(before, migrations), 'utf8')
+	db.exec(migration)
 	expect(snapshot()).toEqual(previous)
+	// The PR preview may already have applied this schema under an older prefix.
+	db.exec(`INSERT INTO chat_rooms (org_id, id, name, kind, created_by, created_at)
+		VALUES ('org-a','room-a','Studio','room','person-1','now');
+		INSERT INTO chat_grants (id,org_id,resource_type,resource_id,subject_type,subject_id,created_by_user_id,created_at,updated_at)
+		VALUES ('grant-a','org-a','chat','room-a','user','person-1','person-1','now','now');
+		INSERT INTO grant_permissions VALUES ('grant-a','chat:read');`)
+	db.exec(migration)
+	expect(
+		db
+			.prepare(
+				"SELECT r.name, p.permission FROM chat_rooms r JOIN all_grants g ON g.org_id=r.org_id AND g.resource_type='chat' AND g.resource_id=r.id JOIN grant_permissions p ON p.grant_id=g.id WHERE r.id='room-a'",
+			)
+			.all(),
+	).toEqual([{ name: 'Studio', permission: 'chat:read' }])
 })
