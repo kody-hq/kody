@@ -1344,6 +1344,22 @@ export const underlineLinkTabsCss: CSSObject = {
 	// A visible thin bar, so a mouse without a sideways wheel can reach
 	// overflowed tabs.
 	scrollbarWidth: 'thin',
+	// Fade whichever edge has more tabs past it, so a cut-off tab reads as
+	// "scroll for more" on a phone. A scroll timeline only runs while the row
+	// overflows, so a row that fits keeps crisp edges.
+	'@keyframes underline-tabs-edge-fade': {
+		'0%': { maskImage: tabEdgeFade('0px', '2rem') },
+		'4%, 96%': { maskImage: tabEdgeFade('2rem', '2rem') },
+		'100%': { maskImage: tabEdgeFade('2rem', '0px') },
+	},
+	'@supports (animation-timeline: scroll())': {
+		animation: 'underline-tabs-edge-fade linear both',
+		animationTimeline: 'scroll(self inline)',
+	},
+}
+
+function tabEdgeFade(start: string, end: string) {
+	return `linear-gradient(to right, transparent, #000 ${start}, #000 calc(100% - ${end}), transparent)`
 }
 
 /** One underline link tab; `aria-current="page"` marks the current tab. */
