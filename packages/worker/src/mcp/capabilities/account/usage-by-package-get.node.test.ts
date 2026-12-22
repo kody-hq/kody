@@ -4,7 +4,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
-import { expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -18,6 +18,17 @@ import type { CreditAttributionMeter } from '#universal/credit-attribution.ts'
 
 const email = 'usage-by-package-get@example.com'
 const username = 'usage-by-pkg'
+
+beforeEach(() => {
+	vi.useFakeTimers({
+		now: new Date('2026-07-15T12:00:00.000Z'),
+		toFake: ['Date'],
+	})
+})
+
+afterEach(() => {
+	vi.useRealTimers()
+})
 
 function createAttributionEnv() {
 	const stableUserId = testStableUserIdFromEmail(email)
