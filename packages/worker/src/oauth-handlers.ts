@@ -225,6 +225,7 @@ async function evaluateSecondAgentGiftAfterAuthorize(
 	const ecosystemCount = countConnectedAgentEcosystems(inbound.agents)
 	if (!inbound.listingFailed && hasSecondConnectedMcpClient(inbound.agents)) {
 		await maybeEvaluateSecondAgentStandardGift({
+			env,
 			db: env.APP_DB,
 			stableUserId,
 			ecosystemCount,

@@ -1,6 +1,6 @@
 ---
 id: mcp_events
-title: MCP Events from packages
+title: MCP Events from packages and Kody Chat
 summary:
   Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP
   clients) can subscribe. Delivery reuses the same package event bus as
@@ -9,28 +9,72 @@ category: platform
 audience: agents
 ---
 
-# MCP Events from packages
+# MCP Events from packages and Kody Chat
 
-To wake a connected MCP client when a package emits an event, turn on
+To wake a connected MCP client on package or Chat activity, turn on
 `mcp-events-extension` at `/account/experiments` or call
 `experimentSet({ experiment: "mcp-events", enabled: true })`. MCP Events uses
-signed webhook delivery only, not poll or push. For internal handlers see
+signed webhook delivery. For internal handlers see
 [package subscriptions](./package-subscriptions.md).
 
 ## What you get
 
-With the flag and OAuth, `server/discover` advertises `events`; clients call
-`events/list`, `events/subscribe`, and `events/unsubscribe`. Matching
-`events.dispatch` posts signed webhooks. Only opt-in topics are exposed; tools
-remain `search` / `execute` / `api`.
+With the flag and OAuth, `server/discover` advertises `events`. Clients call
+`events/list`, `events/subscribe`, and `events/unsubscribe`. Kody posts signed
+webhooks for matching subscriptions.
 
 ## Clients that consume it
 
-ChatGPT Work (web or desktop Work + Cloud) supports webhook MCP Events on
-`2026-07-28`. Other clients must implement webhook delivery; unsupported clients
-ignore it. No `events/*` handlers without OAuth and the flag.
+[OpenAI's MCP Events guide](https://developers.openai.com/plugins/build/mcp-events)
+describes webhook support for eligible ChatGPT clients. For Chat clients without
+webhook support, call `chatRead` with `after` and an optional `wait_ms` of up to
+20,000 to wait for room history.
 
-## Opt a topic into MCP
+## Kody Chat
+
+With Chat enabled and both `chat:read` and `chat:events` in the same room,
+`events/list` includes the built-in
+[Chat topics](./package-subscriptions.md#kody-chat). For mentions in one room,
+send these `events/subscribe` parameters with your callback and signing secret.
+
+```json
+{
+	"name": "chat.mention",
+	"arguments": { "room_id": "397b9479-2854-43f7-98b4-ad687d8f37df" },
+	"delivery": {
+		"mode": "webhook",
+		"url": "https://example.com/mcp-events",
+		"secret": "whsec_…"
+	}
+}
+```
+
+Omit `arguments` to follow the topic across rooms where you have both
+permissions in the selected workspace. Webhooks follow the same
+[workspace rules](../../packages/worker/src/mcp/events/fan-out.ts) as package
+events. They reach the personal workspace owner or current members of a team
+workspace. Kody
+[checks room access](../../packages/worker/src/chat/notifications.node.test.ts)
+on filtered subscriptions and again on delivery. Stopping a bot blocks callbacks
+for its profile or OAuth client in that room. Allowing it restores delivery for
+new activity only. Mentions reach addressed accounts only, and direct
+conversations stay between their participants. The webhook's `data` contains the
+same untrusted cursor notice a package receives. Choose `chat.stream` for all
+context parts, `chat.media` for recordings, `chat.transcript` for timed lines or
+`chat.thread` for thread messages. Choose `chat.imported` for historical
+conversations or `chat.activity` for agent intent. Presence and activity
+timestamps are independent of the history cursor. A linked transcript and its
+recording share a `thread_id`. Call `chatStreamRead` with the notice's
+`stream_id` and part index to retrieve the content. The speaker is a claim by
+the publisher. Each subscription starts with new activity, even when another
+topic already verified the same callback URL. Renewing before expiry keeps that
+start time. A new subscription after expiry starts over. Retries check the
+subscription, room permissions and bot stops again. Use `chatRead` or
+`chatStreamRead` for earlier history. Deduplicate by `eventId` and resume
+history with `chatRead`. Obtain explicit user opt-in before acting
+automatically.
+
+## Opt a package topic into MCP
 
 Declare the topic in `package.json#kody.emits` as usual, and set `mcp: true`.
 This example declares a package app (`kody.app.entry`) that emits it;
@@ -68,7 +112,7 @@ Rules:
 - Omit `mcp` or set `"mcp": false` to keep the topic package-internal (same-user
   `kody.subscriptions` deliver it).
 - The MCP event **name** is the topic string (`@you/ping.ready`).
-- Subscriptions take no filter arguments (`inputSchema` is an empty object).
+- Package topics take no filter arguments (`inputSchema` is an empty object).
 - Payloads follow the package-event 64 KiB cap; MCP delivery allows up to 256
   KiB for the full webhook body.
 
@@ -128,14 +172,14 @@ org.
 
 ## Subscribe and delivery
 
-1. The host calls `events/list` and sees only MCP-opted topics from packages the
-   connection may read.
+1. The host calls `events/list` to see Chat topics and MCP-enabled topics from
+   readable packages.
 2. The host calls `events/subscribe` with the event name, a HTTPS callback URL,
    and a `whsec_…` signing secret.
 3. Kody verifies the callback with a signed challenge, then stores the
    subscription (TTL default 1 hour, max 24 hours; refresh before expiry).
-4. When your package dispatches, Kody POSTs one Standard Webhooks-signed event
-   per subscription:
+4. When an event matches, Kody POSTs one Standard Webhooks-signed event per
+   subscription:
 
 ```http
 POST /mcp-events/callback
@@ -154,8 +198,8 @@ X-MCP-Subscription-Id: sub_…
 }
 ```
 
-Unsubscribe with the same topic and callback URL on the subscribing connection.
-The
+Unsubscribe with the same topic, arguments and callback URL on the subscribing
+connection. The
 [subscription key](../../packages/worker/src/mcp/events/subscriptions-repo.ts)
 also includes the person, OAuth client, profile (when present), and team org
 (when present). The `X-MCP-Subscription-Id` header identifies deliveries; it is

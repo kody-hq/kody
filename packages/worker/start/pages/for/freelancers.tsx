@@ -23,10 +23,14 @@ const ink = 'oklch(0.25 0.035 272)'
 const softInk = 'oklch(0.45 0.03 272)'
 const pencil = 'oklch(0.45 0.18 268)'
 const sheet = {
-	white: 'light-dark(oklch(.99 .004 270), oklch(.937 .014 267))',
 	canary: 'oklch(0.93 0.095 98)',
 	pink: 'oklch(0.86 0.075 358)',
 }
+/** Plain white paper turns dark with the page; colored stock does not. */
+const invoicePaper = 'light-dark(oklch(.99 .004 270), oklch(0.3 0.04 272))'
+const paperInk = `light-dark(${ink}, oklch(0.95 0.01 270))`
+const paperSoftInk = `light-dark(${softInk}, oklch(0.79 0.03 270))`
+const paperPencil = `light-dark(${pencil}, oklch(0.82 0.11 268))`
 const setAside = 'oklch(0.84 0.15 90)'
 
 /** What the client reads, and the unpaid chore folded inside each line. */
@@ -360,7 +364,8 @@ function ScopeShelf() {
 
 const reminders = [
 	{
-		tone: sheet.white,
+		tone: invoicePaper,
+		night: true,
 		when: 'Two days late',
 		note: 'Hi Petra, 047 was due Tuesday. Here’s the link again in case it got buried under the trade show. Hope the booth was mobbed.',
 		why: 'Petra’s last email mentioned the show, so yours does too.',
@@ -496,7 +501,10 @@ export function Page() {
 					<ol css={remindersCss}>
 						{reminders.map((reminder) => (
 							<li key={reminder.when}>
-								<div css={noteCss} style={{ background: reminder.tone }}>
+								<div
+									css={[noteCss, 'night' in reminder && nightNoteCss]}
+									style={{ background: reminder.tone }}
+								>
 									<h3>{reminder.when}</h3>
 									<p>{reminder.note}</p>
 									<p className="sign">Nell</p>
@@ -581,16 +589,16 @@ const invoiceCss: CSSObject = {
 	display: 'grid',
 	gap: spacing.lg,
 	padding: `clamp(${spacing.lg}, 4vw, calc(${spacing.xl} * 1.25))`,
-	background: `linear-gradient(175deg, transparent 74%, oklch(.95 .015 270 / .63)), ${sheet.white}`,
+	background: `linear-gradient(175deg, transparent 74%, light-dark(oklch(.95 .015 270 / .63), oklch(.22 .035 272 / .5))), ${invoicePaper}`,
 	'&::before': {
 		content: '""',
 		position: 'absolute',
 		inset: '10px 0 auto',
 		height: '1px',
 		background:
-			'repeating-linear-gradient(90deg, rgb(20 36 56 / .26) 0 3px, transparent 3px 7px)',
+			'repeating-linear-gradient(90deg, color-mix(in oklch, currentColor 26%, transparent) 0 3px, transparent 3px 7px)',
 	},
-	color: ink,
+	color: paperInk,
 	boxShadow: '0 1px 2px rgb(0 0 0 / .14), 0 24px 40px -28px rgb(0 0 0 / .5)',
 }
 const invoiceHeadCss: CSSObject = {
@@ -607,19 +615,20 @@ const invoiceHeadCss: CSSObject = {
 		fontSize: '.88rem',
 		fontWeight: 450,
 		letterSpacing: 0,
-		color: softInk,
+		color: paperSoftInk,
 	},
 }
 const billToCss: CSSObject = {
 	fontWeight: 600,
 	lineHeight: 1.45,
-	'& span': { display: 'block', fontWeight: 400, color: softInk },
+	'& span': { display: 'block', fontWeight: 400, color: paperSoftInk },
 }
 const linesCss: CSSObject = {
-	borderTop: `2px solid ${ink}`,
+	borderTop: `2px solid ${paperInk}`,
 	'& li': {
 		paddingBlock: spacing.sm,
-		borderBottom: '1px solid oklch(0.86 0.02 272)',
+		borderBottom:
+			'1px solid light-dark(oklch(0.86 0.02 272), oklch(0.42 0.03 272))',
 	},
 	'& .billed': {
 		display: 'flex',
@@ -635,11 +644,11 @@ const choreCss: CSSObject = {
 	gap: spacing.md,
 	fontSize: '.95rem',
 	lineHeight: 1.5,
-	color: pencil,
+	color: paperPencil,
 	'& s': {
 		fontStyle: 'italic',
 		textDecoration: 'none',
-		backgroundImage: `linear-gradient(${pencil}, ${pencil})`,
+		backgroundImage: `linear-gradient(${paperPencil}, ${paperPencil})`,
 		backgroundRepeat: 'no-repeat',
 		backgroundPosition: '0 58%',
 		backgroundSize: '100% 1.5px',
@@ -810,6 +819,11 @@ const noteCss: CSSObject = {
 	'& h3': { fontSize: '1.35rem', fontWeight: 680, lineHeight: 1.2 },
 	'& .sign': { fontStyle: 'italic', color: pencil },
 	'@media (max-width: 860px)': { minHeight: 0, padding: spacing.lg },
+}
+/** The plain-paper note dims with the invoice it sits beside. */
+const nightNoteCss: CSSObject = {
+	color: paperInk,
+	'& .sign': { color: paperPencil },
 }
 const whyCss: CSSObject = {
 	paddingInline: spacing.xl,

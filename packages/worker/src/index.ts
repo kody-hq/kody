@@ -1,3 +1,4 @@
+import { ChatRoom } from '#worker/chat/room.ts'
 import { FileRoom } from '#worker/files/room.ts'
 import { FileStore } from '#worker/files/store.ts'
 import { McpClientHub } from './mcp-client/hub.ts'
@@ -44,6 +45,7 @@ import { originWorkerHandler } from './origin-handler.ts'
  * See `tools/ci/origin-production-deploy-state.ts`.
  */
 export {
+	ChatRoom,
 	FileStore,
 	FileRoom,
 	RepoSession,

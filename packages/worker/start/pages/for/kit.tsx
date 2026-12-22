@@ -71,6 +71,7 @@ type HeroProps = {
 	slug: ForAudienceSlug
 	lead: string
 	action: string
+	onboardingHref?: string
 } & (
 	| {
 			layout: 'cinema' | 'tableau' | 'landscape'
@@ -100,7 +101,10 @@ export function ForHero(props: HeroProps) {
 			<div css={heroIntroCss}>
 				<p css={heroLeadCss}>{props.lead}</p>
 				<div css={actionsCss}>
-					<Button size="lg" href={onboardingHref(props.slug)}>
+					<Button
+						size="lg"
+						href={props.onboardingHref ?? onboardingHref(props.slug)}
+					>
 						{props.action}
 					</Button>
 				</div>
@@ -162,6 +166,7 @@ export function ForHero(props: HeroProps) {
 
 /** A titled band. Pass `wide` children freely; the band owns the gutters. */
 export function ForSection(props: {
+	id?: string
 	title: ReactNode
 	lead?: ReactNode
 	/** `panel` fills the band with the panel color, edge to edge. */
@@ -169,7 +174,13 @@ export function ForSection(props: {
 	children: ReactNode
 }) {
 	return (
-		<section css={props.tone === 'panel' ? panelBandCss : undefined}>
+		<section
+			id={props.id}
+			css={[
+				props.tone === 'panel' && panelBandCss,
+				props.id && { scrollMarginTop: '4.5rem' },
+			]}
+		>
 			<div css={[wrapCss, sectionCss]}>
 				<div css={sectionHeadCss}>
 					<h2 css={sectionTitleCss}>{props.title}</h2>
@@ -262,7 +273,7 @@ export function ForClose(props: Solution['close'] & { slug: ForAudienceSlug }) {
 					<Button
 						size="lg"
 						variant="secondary"
-						href={onboardingHref(props.slug)}
+						href={props.onboardingHref ?? onboardingHref(props.slug)}
 					>
 						Get started with Kody
 					</Button>
@@ -528,6 +539,8 @@ const heroLeadCss: CSSObject = {
 const actionsCss: CSSObject = {
 	alignItems: 'center',
 	'& > [data-button]:first-child': {
+		maxWidth: '100%',
+		'& [data-swap-label]': { whiteSpace: 'normal' },
 		background: 'var(--action-bg,var(--for-accent))',
 		borderColor: 'transparent',
 		color: 'var(--action-fg,var(--for-paper))',

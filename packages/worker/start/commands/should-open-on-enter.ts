@@ -1,7 +1,6 @@
 /**
- * Dialog-scoped Open: Enter from the search field or the Open submit button
- * runs the selection. Other focused controls keep native Enter. Rebound Open
- * shortcuts that are not Enter always run, even when a control is focused.
+ * Dialog-scoped Open leaves Enter to non-submit buttons, selects, and
+ * textareas. Open shortcuts using another key bypass this focus check.
  */
 export function shouldOpenOnEnter(target: EventTarget | null, key: string) {
 	if (key !== 'Enter') return true

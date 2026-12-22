@@ -808,6 +808,9 @@ export function CommandDialog({
 													fontSize: 11,
 													color: colors.textMuted,
 													minWidth: 24,
+													'@media (hover: none) and (pointer: coarse)': {
+														display: 'none',
+													},
 												}}
 											>
 												{resultShortcutLabels[i]}
@@ -841,9 +844,11 @@ export function CommandDialog({
 								</Button>
 							</span>
 							<span css={{ marginLeft: 'auto' }}>
-								{[shortcutLabel('menu.previous'), shortcutLabel('menu.next')]
-									.filter(Boolean)
-									.join(' ')}
+								<span css={keyboardOnlyCss}>
+									{[shortcutLabel('menu.previous'), shortcutLabel('menu.next')]
+										.filter(Boolean)
+										.join(' ')}
+								</span>
 							</span>
 							<Button
 								type="submit"
@@ -851,7 +856,8 @@ export function CommandDialog({
 								size="xs"
 								disabled={!active || busy}
 							>
-								{busy ? 'Working…' : 'Open'} {shortcutLabel('menu.open')}
+								{busy ? 'Working…' : 'Open'}{' '}
+								<span css={keyboardOnlyCss}>{shortcutLabel('menu.open')}</span>
 							</Button>
 							{!actions ? (
 								<Button
@@ -866,7 +872,10 @@ export function CommandDialog({
 										}
 									}}
 								>
-									Actions {shortcutLabel('menu.actions')}
+									Actions{' '}
+									<span css={keyboardOnlyCss}>
+										{shortcutLabel('menu.actions')}
+									</span>
 								</Button>
 							) : null}
 						</div>

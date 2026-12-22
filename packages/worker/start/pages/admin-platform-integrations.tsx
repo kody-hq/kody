@@ -461,6 +461,7 @@ export function AdminPlatformIntegrationsPage(props: {
 								disabled={isMutating}
 								onClick={startCreateIntegration}
 								variant="primary"
+								size="sm"
 							>
 								Create integration
 							</Button>

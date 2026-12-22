@@ -124,6 +124,7 @@ export async function refreshStripePlanForUser(input: {
 	if (previous) {
 		await forgiveCreditUsageBeforeUnlock({
 			db: input.env.APP_DB,
+			env: input.env,
 			userId: previous.org_id,
 			current: previous,
 			next: {
@@ -793,6 +794,7 @@ export async function refreshStripePlanForOrg(input: {
 	})
 	await forgiveCreditUsageBeforeUnlock({
 		db: input.env.APP_DB,
+		env: input.env,
 		userId: orgId,
 		current: previous,
 		next: {

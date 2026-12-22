@@ -3,7 +3,7 @@ import { Table } from '../components/table.tsx'
 import { Button } from '../components/button.tsx'
 import { css } from '@emotion/react'
 import { useState } from 'react'
-import { SiteLink } from '../components/site-link.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import { TimestampValue } from './account-management-components.tsx'
 import { useCredentialMutation } from '../credential-mutation.ts'
 import { saveCredentialLocalReads } from '#start/server/credential-local-reads'
@@ -73,9 +73,9 @@ function useLocalReadsSwitch(input: {
 /** The credential page's link to its Local reads field, showing the state. */
 export function LocalReadsStateLink(props: { state: string }) {
 	return (
-		<SiteLink href={`#${localReadsAnchor}`} data-testid="local-reads-entry">
+		<TextLink href={`#${localReadsAnchor}`} data-testid="local-reads-entry">
 			{props.state}
-		</SiteLink>
+		</TextLink>
 	)
 }
 
@@ -165,9 +165,9 @@ export function CredentialLocalReadsSection(props: {
 				) : view.manageHref ? (
 					<p css={mutedCss}>
 						This is your personal secret.{' '}
-						<SiteLink href={view.manageHref}>
+						<TextLink tone="prose" href={view.manageHref}>
 							Change local reads on your own credentials page
-						</SiteLink>
+						</TextLink>
 						.
 					</p>
 				) : (

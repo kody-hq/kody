@@ -744,7 +744,7 @@ async function readCompletePublishedCredentialNeedsFromD1(input: {
 	return row ? JSON.parse(row.payload_json) : null
 }
 
-/** The stored closure as written, or null when that publish stored none. */
+/** Reads the stored closure, optionally checking D1 on a KV miss. */
 export async function readPublishedCredentialNeeds(input: {
 	env: Env
 	sourceId: string

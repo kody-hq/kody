@@ -1885,7 +1885,7 @@ class RepoSessionBase extends DurableObject<Env> {
 						previousLineCount > maxRepoSourceFileDiffLines ||
 						nextLineCount > maxRepoSourceFileDiffLines
 					) {
-						throw new Error(
+						throw new McpCallerError(
 							buildRepoDiffTooLargeMessage({
 								path: externalPath,
 								lineCount: Math.max(previousLineCount, nextLineCount),
@@ -1894,7 +1894,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					}
 					const byteLength = measureRepoSourceFileBytes(plannedEdit.content)
 					if (byteLength > maxRepoSourceFileBytes) {
-						throw new Error(
+						throw new McpCallerError(
 							buildRepoLargeFileMessage({
 								path: externalPath,
 								byteLength,
@@ -1942,7 +1942,9 @@ class RepoSessionBase extends DurableObject<Env> {
 					const lineCount = oversized
 						? measureRepoSourceFileLines(oversized.content)
 						: maxRepoSourceFileDiffLines + 1
-					throw new Error(buildRepoDiffTooLargeMessage({ path, lineCount }))
+					throw new McpCallerError(
+						buildRepoDiffTooLargeMessage({ path, lineCount }),
+					)
 				}
 				// Same for EISDIR: map to a stable caller-correctable phrase
 				// when preflight missed (race, or wrapped batch error). KODY-A6.
@@ -2831,7 +2833,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		)
 		const byteLength = measureRepoSourceFileBytes(input.content)
 		if (byteLength > maxRepoSourceFileBytes) {
-			throw new Error(
+			throw new McpCallerError(
 				buildRepoLargeFileMessage({ path: input.path, byteLength }),
 			)
 		}
@@ -2986,7 +2988,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 			const patchedByteLength = measureRepoSourceFileBytes(nextContent)
 			if (patchedByteLength > maxRepoSourceFileBytes) {
-				throw new Error(
+				throw new McpCallerError(
 					buildRepoLargeFileMessage({
 						path: targetPath,
 						byteLength: patchedByteLength,

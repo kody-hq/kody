@@ -6,24 +6,44 @@
  * Presets are keyed by permission family. A credential grant uses the family
  * of its credential's kind (`secret` or `integration`).
  */
-import type { OrgPermission, OrgResourceType } from './org-permissions.ts'
+import {
+	chatCreationPermissions,
+	isResourceCreationPermission,
+	type ChatRoomPermission,
+	type OrgPermission,
+	type OrgResourceType,
+} from './org-permissions.ts'
 
 export const grantPresets = ['read', 'use', 'contribute', 'manage'] as const
 
 export type GrantPreset = (typeof grantPresets)[number]
 
+const chatRead = [
+	'chat:read',
+	'chat:read_stream',
+	'chat:download',
+] as const satisfies ReadonlyArray<ChatRoomPermission>
+
 /**
- * Read is a package preset: read and fork the source without running it.
- * Other families keep Use as their smallest preset.
+ * Read allows reading a package without running it. Files and chat rooms
+ * also accept Read as a read-only preset.
  */
 const readByType: Partial<
 	Record<OrgResourceType, ReadonlyArray<OrgPermission>>
 > = {
 	package: ['package:read'],
 	file: ['file:read'],
+	chat: chatRead,
 }
 
 const useByType: Record<OrgResourceType, ReadonlyArray<OrgPermission>> = {
+	chat: [
+		...chatRead,
+		'chat:presence',
+		'chat:subscribe',
+		'chat:trust',
+		'chat:events',
+	],
 	file: ['file:read'],
 	package: ['package:read', 'package:execute'],
 	app: ['app:read', 'app:execute'],
@@ -40,6 +60,22 @@ const contributeExtraByType: Record<
 	OrgResourceType,
 	ReadonlyArray<OrgPermission>
 > = {
+	chat: [
+		'chat:activity',
+		'chat:write',
+		'chat:thread',
+		'chat:react',
+		'chat:mention',
+		'chat:mention_team',
+		'chat:ask',
+		'chat:request_approval',
+		'chat:answer',
+		'chat:approve',
+		'chat:upload',
+		'chat:stream',
+		'chat:transcribe',
+		'chat:pause',
+	],
 	file: ['file:write', 'file:comment'],
 	package: ['package:write'],
 	app: [],
@@ -56,6 +92,7 @@ const manageExtraByType: Record<
 	OrgResourceType,
 	ReadonlyArray<OrgPermission>
 > = {
+	chat: ['chat:moderate', 'chat:import', 'chat:manage_access', 'chat:delete'],
 	file: ['file:delete', 'file:manage_access'],
 	package: ['package:delete', 'package:manage_access', 'package:publish'],
 	app: ['app:manage_access'],
@@ -75,6 +112,7 @@ const manageExtraByType: Record<
  * Read-only resource permissions an `org` grant may carry, so a Member can read
  * every resource of that type without Owner. None of them writes, runs, or
  * reveals a secret value. Left out: `secret:read` (reveals values),
+ * `chat:read` (rooms are shared individually),
  * `memory:read` (memories are personal, ADR 0072), and `execution_context:read`
  * (machines are listed per share, not org-wide).
  */
@@ -130,6 +168,7 @@ const orgResourceGrantable: ReadonlyArray<OrgPermission> = [
 	'org:delete',
 	'org:execute',
 	'package:create',
+	...chatCreationPermissions,
 	'file:create',
 	'secret:create',
 	'integration:create',
@@ -188,10 +227,10 @@ export function isGrantablePermission(
 	if (family === 'org') {
 		return orgResourceGrantable.includes(permission)
 	}
-	const prefix = `${family}:`
-	if (!permission.startsWith(prefix)) return false
-	const action = permission.slice(prefix.length)
-	return action !== 'create'
+	return (
+		permission.startsWith(`${family}:`) &&
+		!isResourceCreationPermission(permission)
+	)
 }
 
 export function resolveGrantPermissions(input: {

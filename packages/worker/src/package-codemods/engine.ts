@@ -154,7 +154,7 @@ type PackageCodemodPageResult = Omit<
 
 type PersistedItemResult = PackageCodemodRunItemResult & {
 	revertSnapshotKey?: string | null
-	/** Owner-private detail, exposed only in operator dry runs. */
+	/** Owner-private detail; ordinary step results omit it. */
 	ownerDetail?: Record<string, unknown> | null
 }
 

@@ -5,7 +5,7 @@ import {
 	pageDescriptionCss,
 	pageHeaderCss,
 	pageTitleCss,
-	stackedPageCss,
+	readingPageCss,
 } from '#universal/styles/style-primitives.ts'
 
 export function SupportRoute() {
@@ -56,8 +56,4 @@ export function SupportRoute() {
 	)
 }
 
-const pageCss: CSSObject = {
-	...stackedPageCss,
-	maxWidth: '42rem',
-	margin: '0 auto',
-}
+const pageCss: CSSObject = readingPageCss

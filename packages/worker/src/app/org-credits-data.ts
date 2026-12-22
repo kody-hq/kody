@@ -1,6 +1,7 @@
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { BillingPageOrg } from '#app/account-billing-data.ts'
+import { chatDebitLabel, chatDebitMeter } from '#universal/chat-pricing.ts'
 import {
 	computeOverageUnitLabels,
 	computeOverageWarningResourceLabels,
@@ -142,6 +143,15 @@ export function describeOrgCreditsLedgerEntry(
 			const meter =
 				entry.meter && isDebitMeter(entry.meter) ? entry.meter : null
 			const month = entry.month ? formatLedgerMonth(entry.month) : null
+			if (entry.meter === chatDebitMeter) {
+				return {
+					typeLabel: 'Usage',
+					description: chatDebitLabel,
+					detail: month
+						? `Storage and requests for ${month}`
+						: 'Storage and requests',
+				}
+			}
 			const units =
 				meter && entry.units != null
 					? `${entry.units.toLocaleString('en-US')} ${computeOverageUnitLabels[meter]}`
