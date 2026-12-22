@@ -141,10 +141,10 @@ export function mentionEdit(
 	tag: string,
 	start: number,
 	end: number,
-	suggestion = false,
+	source: 'name' | 'suggestion' | 'trigger' = 'name',
 ) {
 	const range =
-		!suggestion && start === end ? mentionRange(text, start) : undefined
+		source === 'name' && start === end ? mentionRange(text, start) : undefined
 	if (range && tag.toLowerCase().startsWith(range.query)) {
 		start = range.start
 		end = range.end
@@ -152,11 +152,23 @@ export function mentionEdit(
 	const before = text.slice(0, start)
 	const after = text.slice(end)
 	const left = before && !/(?:^|[\s,])[([{"'“‘]*$/.test(before) ? ' ' : ''
-	const right = /^[\s,!?;:)}\]"'”’…]|^\.(?![\w-])/.test(after) ? '' : ' '
-	const prefix = before + left + tag + right
+	const trigger = source === 'trigger'
+	const separate = trigger
+		? /^[\p{L}\p{N}@_-]/u.test(after)
+		: !/^[\s,!?;:)}\]"'”’…]|^\.(?![\w-])/.test(after)
+	const replacement = left + tag + (separate ? ' ' : '')
+	// Leave the caret immediately after a trigger to continue the search.
+	// For a finished mention, advance through a single existing space too.
 	return {
-		value: prefix + after,
-		position: prefix.length + Number(after.startsWith(' ')),
+		start,
+		end,
+		replacement,
+		value: before + replacement + after,
+		position:
+			start +
+			left.length +
+			tag.length +
+			Number(!trigger && (separate || after.startsWith(' '))),
 	}
 }
 

@@ -146,6 +146,14 @@ test('choosing mentions keeps the conversation, keyboard and cursor in place', a
 	expect(await positions()).toEqual(baseline)
 	expect(await mentionShifts()).toEqual([])
 	await expect(send).toBeEnabled()
+	// WebKit groups a completion with preceding typing. Redo must always
+	// restore the exact draft, including the prefix and the single space.
+	await box.press('ControlOrMeta+z')
+	await expect(box).not.toHaveValue('Ask @marley ')
+	await box.press('ControlOrMeta+Shift+z')
+	await expect(box).toHaveValue('Ask @marley ')
+	await expect(box).toBeFocused()
+	expect(await positions()).toEqual(baseline)
 	await box.fill('Check  first')
 	await box.evaluate((node: HTMLTextAreaElement) =>
 		node.setSelectionRange(6, 6),

@@ -433,8 +433,13 @@ export function Composer({
 		else suggest(value, position)
 	}
 	function insert(
-		next: string,
-		position: number,
+		{
+			start,
+			end,
+			replacement,
+			value: next,
+			position,
+		}: ReturnType<typeof mentionEdit>,
 		selection?: { tag: string; botId: string | null },
 	) {
 		if (next.length > 16_000) {
@@ -444,8 +449,21 @@ export function Composer({
 		}
 		// Focus within the gesture for mobile keyboards. Set the caret in
 		// the same commit so a later frame can't rewind the next keystroke.
+		const field = input.current
+		field?.focus({ preventScroll: true })
+		// A controlled value change alone can discard the textarea's undo
+		// history. Use the native text edit where supported. The controlled
+		// update below still applies the edit if the browser declines it.
+		if (
+			field &&
+			field === document.activeElement &&
+			field.value === text &&
+			next !== text
+		) {
+			field.setSelectionRange(start, end)
+			document.execCommand?.('insertText', false, replacement)
+		}
 		insertedCaret.current = position
-		input.current?.focus({ preventScroll: true })
 		change(next, position, selection)
 	}
 	function pick(
@@ -455,14 +473,14 @@ export function Composer({
 		botId: string | null = null,
 	) {
 		if (busy || !input.current) return
-		const { value, position } = mentionEdit(
+		const edit = mentionEdit(
 			text,
 			tag,
 			from ?? input.current.selectionStart,
 			to ?? input.current.selectionEnd,
-			from !== undefined,
+			from === undefined ? 'name' : 'suggestion',
 		)
-		insert(value, position, { tag, botId })
+		insert(edit, { tag, botId })
 	}
 	function accept(option: MentionOption) {
 		if (!mentions || option.unavailable) return
@@ -483,14 +501,8 @@ export function Composer({
 			else suggest(text, start)
 			return
 		}
-		const prefix =
-			text.slice(0, start) +
-			(start && !/[\s,([{"'“‘]/.test(text[start - 1]!) ? ' ' : '') +
-			(canMention ? '@' : '@team/')
-		const after = text.slice(end)
 		insert(
-			prefix + (/^[\p{L}\p{N}@_-]/u.test(after) ? ' ' : '') + after,
-			prefix.length,
+			mentionEdit(text, canMention ? '@' : '@team/', start, end, 'trigger'),
 		)
 	}
 	function reviewMention() {

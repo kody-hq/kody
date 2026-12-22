@@ -24,29 +24,49 @@ const bot: ChatParticipant = {
 }
 
 test('tapping a name inserts at the selection with a clean word boundary and no duplicate @', () => {
-	expect(mentionEdit('Please check', '@marley', 7, 7)).toEqual({
+	expect(mentionEdit('Please check', '@marley', 7, 7)).toMatchObject({
 		value: 'Please @marley check',
 		position: 15,
 	})
-	expect(mentionEdit('Please check', '@marley', 6, 6)).toEqual({
+	expect(mentionEdit('Please check', '@marley', 6, 6)).toMatchObject({
 		value: 'Please @marley check',
 		position: 15,
 	})
-	expect(mentionEdit('Hello you!', '@marley', 6, 9)).toEqual({
+	expect(mentionEdit('Hello you!', '@marley', 6, 9)).toMatchObject({
 		value: 'Hello @marley!',
 		position: 13,
 	})
 	expect(mentionEdit('Hi @ma', '@marley', 6, 6)).toEqual({
+		start: 3,
+		end: 6,
+		replacement: '@marley ',
 		value: 'Hi @marley ',
 		position: 11,
 	})
-	expect(mentionEdit('Pick (@ma).', '@marley', 9, 9)).toEqual({
+	expect(mentionEdit('Pick (@ma).', '@marley', 9, 9)).toMatchObject({
 		value: 'Pick (@marley).',
 		position: 13,
 	})
-	expect(mentionEdit('hello', '@marley', 0, 0)).toEqual({
+	expect(mentionEdit('hello', '@marley', 0, 0)).toMatchObject({
 		value: '@marley hello',
 		position: 8,
+	})
+})
+
+test('an @ trigger opens a search at the caret and preserves the rest of the draft', () => {
+	expect(mentionEdit('Hello there', '@', 6, 6, 'trigger')).toEqual({
+		start: 6,
+		end: 6,
+		replacement: '@ ',
+		value: 'Hello @ there',
+		position: 7,
+	})
+	expect(mentionEdit('Ask them!', '@team/', 4, 8, 'trigger')).toEqual({
+		start: 4,
+		end: 8,
+		replacement: '@team/',
+		value: 'Ask @team/!',
+		position: 10,
 	})
 })
 
@@ -211,12 +231,15 @@ test('a mention can search a surname, a profile, a team slug or an exact handle 
 test('replacing a partial mention preserves closing punctuation and following words', () => {
 	for (const punctuation of ['!', ')', '”', '’', "'", '.']) {
 		const draft = 'Hey @ma' + punctuation
-		expect(mentionEdit(draft, '@marley', 7, 7)).toEqual({
+		expect(mentionEdit(draft, '@marley', 7, 7)).toMatchObject({
 			value: 'Hey @marley' + punctuation,
 			position: 11,
 		})
 	}
 	expect(mentionEdit('Review @ma-old now', '@marley', 10, 10)).toEqual({
+		start: 7,
+		end: 14,
+		replacement: '@marley',
 		value: 'Review @marley now',
 		position: 15,
 	})
