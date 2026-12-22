@@ -15,14 +15,20 @@ const livePackageSource = `
 	WHERE p.id = ?1 AND p.user_id = ?2 AND p.deleted_at IS NULL AND s.deleted_at IS NULL
 		AND s.entity_kind = 'package'`
 
-const pendingMappingHistory = `SELECT 1 FROM org_audit_outbox o
+const mappingHistoryNeed = `json_extract(json_extract(o.payload_json, '$.detailsJson'), '$.needKey')`
+const mappingHistoryRows = `FROM org_audit_outbox o
 	WHERE o.org_id = ?2
 		AND json_extract(o.payload_json, '$.resourceId') = ?1
-		AND json_extract(o.payload_json, '$.action') = 'credential.mapping.update'
-		AND (json_extract(json_extract(o.payload_json, '$.detailsJson'), '$.needKey') IS NULL
-			OR json_extract(json_extract(o.payload_json, '$.detailsJson'), '$.needKey') IN (?6, ?15))`
+		AND json_extract(o.payload_json, '$.action') = 'credential.mapping.update'`
+const pendingMappingHistory = `SELECT 1 ${mappingHistoryRows}
+		AND (${mappingHistoryNeed} IS NULL OR ${mappingHistoryNeed} IN (?6, ?15))`
 
 async function loadAuditedMappingHistory(env: Env, source: EntitySourceRow) {
+	const pending = await env.APP_DB.prepare(
+		`SELECT ${mappingHistoryNeed} AS need_key ${mappingHistoryRows}`,
+	)
+		.bind(source.entity_id, source.user_id)
+		.all<{ need_key: string | null }>()
 	const { results } = await env.AUDIT_DB.prepare(
 		`SELECT json_extract(details_json, '$.needKey') AS need_key
 		FROM org_audit_events WHERE org_id = ? AND resource_type = 'package'
@@ -30,7 +36,10 @@ async function loadAuditedMappingHistory(env: Env, source: EntitySourceRow) {
 	)
 		.bind(source.user_id, source.entity_id)
 		.all<{ need_key: string | null }>()
-	return new Set(results.map(({ need_key }) => need_key))
+	return {
+		pending: new Set(pending.results.map(({ need_key }) => need_key)),
+		delivered: new Set(results.map(({ need_key }) => need_key)),
+	}
 }
 
 export async function planServingLegacyMigrationApprovals(input: {
@@ -86,9 +95,12 @@ export async function planServingLegacyMigrationApprovals(input: {
 					const history = await loadAuditedMappingHistory(env, source)
 					return bindings.filter(
 						({ needKey, legacyNeed, legacyMapped }) =>
-							!history.has(null) &&
-							!history.has(needKey) &&
-							(legacyMapped || !history.has(legacyNeed)),
+							!history.pending.has(null) &&
+							!history.pending.has(needKey) &&
+							!history.pending.has(legacyNeed) &&
+							!history.delivered.has(null) &&
+							!history.delivered.has(needKey) &&
+							(legacyMapped || !history.delivered.has(legacyNeed)),
 					)
 				})
 				.then(
