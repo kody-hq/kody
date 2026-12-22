@@ -8,7 +8,7 @@ export const shortcutLimits = { pinned: 6, recent: 3 }
 
 type LibraryInput = {
 	slug: string
-	shortcuts?: { pinned: Array<string>; recent: Array<string> }
+	shortcuts?: { pinned: Array<string>; recent: Array<string>; pathname: string }
 }
 
 async function readLibrary({

@@ -1,0 +1,79 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import {
+	clearCommandHistory,
+	historyKeyFor,
+	readCommandHistory,
+	updateCommandHistory,
+} from './preferences.ts'
+
+afterEach(() => {
+	vi.unstubAllGlobals()
+})
+
+function browser() {
+	const saved = new Map<string, string>()
+	vi.stubGlobal('window', new EventTarget())
+	vi.stubGlobal('localStorage', {
+		getItem: (key: string) => saved.get(key) ?? null,
+		setItem: vi.fn((key: string, value: string) => saved.set(key, value)),
+	})
+	return saved
+}
+
+test('when writes fail, edits belong to one actor and persist with the next successful write', async () => {
+	const saved = browser()
+	const key = historyKeyFor('one')
+	vi.stubGlobal('navigator', {})
+	vi.mocked(localStorage.setItem).mockImplementationOnce(() => {
+		throw new DOMException('full', 'QuotaExceededError')
+	})
+	await updateCommandHistory(key, 'work', 'togglePin')
+	expect(saved.has(key)).toBe(false)
+	expect(readCommandHistory(key).work?.pinned).toBe(true)
+	expect(readCommandHistory(historyKeyFor('two'))).toEqual({})
+	await updateCommandHistory(key, 'work', 'visit')
+	expect(JSON.parse(saved.get(key)!).work).toMatchObject({
+		pinned: true,
+		count: 1,
+	})
+	saved.delete(key)
+	expect(readCommandHistory(key)).toEqual({})
+})
+
+test('a browser that blocks storage and locks can pin, visit and clear in memory', async () => {
+	browser()
+	const key = historyKeyFor('restricted')
+	const deny = () => {
+		throw new DOMException('blocked', 'SecurityError')
+	}
+	vi.stubGlobal('navigator', { locks: { request: deny } })
+	vi.stubGlobal('localStorage', { getItem: deny, setItem: deny })
+	await updateCommandHistory(key, 'work', 'togglePin')
+	await updateCommandHistory(key, 'work', 'visit')
+	expect(readCommandHistory(key).work).toMatchObject({ pinned: true, count: 1 })
+	await clearCommandHistory(key)
+	expect(readCommandHistory(key)).toEqual({})
+})
+
+test('a queued visit reads after the other tab writes and a clear uses the same lock', async () => {
+	const saved = browser()
+	const key = historyKeyFor('other')
+	const request = vi.fn(async (_name: string, write: () => void) => {
+		await Promise.resolve()
+		write()
+	})
+	vi.stubGlobal('navigator', { locks: { request } })
+	const pending = updateCommandHistory(key, 'visited', 'visit')
+	saved.set(
+		key,
+		JSON.stringify({ pin: { pinned: true, count: 0, lastUsed: 0 } }),
+	)
+	await pending
+	expect(readCommandHistory(key)).toMatchObject({
+		pin: { pinned: true },
+		visited: { count: 1 },
+	})
+	await clearCommandHistory(key)
+	expect(request.mock.calls.map(([name]) => name)).toEqual([key, key])
+	expect(readCommandHistory(key)).toEqual({})
+})

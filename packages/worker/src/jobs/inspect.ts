@@ -9,6 +9,7 @@ import {
 	getJobManagerDebugState,
 	type JobManagerDebugState,
 } from './manager-client.ts'
+import { packageIdFromJobId } from './package-job-id.ts'
 import { jobsData } from './jobs-data.ts'
 import { toJobView } from './schedule.ts'
 import type { JobSourceInspection, JobView } from './types.ts'
@@ -29,14 +30,15 @@ export async function listJobs(
 	} & JobRowsForUserOptions,
 ) {
 	const { env: _env, userId, visibleJobIds, ...options } = input
-	const rows = visibleJobIds
-		? await listVisibleJobRows({
-				env: input.env,
-				userId,
-				visibleJobIds,
-				options,
-			})
-		: await jobsData(input.env).listJobsForUser({ userId, ...options })
+	const rows =
+		visibleJobIds || options.packageId !== undefined
+			? await listVisibleJobRows({
+					env: input.env,
+					userId,
+					visibleJobIds,
+					options,
+				})
+			: await jobsData(input.env).listJobsForUser({ userId, ...options })
 	return hydrateJobViewsFromRunLog({
 		env: input.env,
 		userId: input.userId,
@@ -47,7 +49,7 @@ export async function listJobs(
 async function listVisibleJobRows(input: {
 	env: Env
 	userId: OwnerId
-	visibleJobIds: ReadonlySet<string>
+	visibleJobIds?: ReadonlySet<string>
 	options: JobRowsForUserOptions
 }) {
 	const { limit, offset = 0, ...options } = input.options
@@ -55,7 +57,14 @@ async function listVisibleJobRows(input: {
 		userId: input.userId,
 		...options,
 	})
-	const visible = rows.filter((row) => input.visibleJobIds.has(row.record.id))
+	// A Jobs worker from before the package filter will ignore packageId.
+	// Apply both restrictions here before slicing or reading any run logs.
+	const visible = rows.filter(
+		({ record }) =>
+			(options.packageId === undefined ||
+				packageIdFromJobId(record.id) === options.packageId) &&
+			(!input.visibleJobIds || input.visibleJobIds.has(record.id)),
+	)
 	return visible.slice(offset, limit === undefined ? undefined : offset + limit)
 }
 

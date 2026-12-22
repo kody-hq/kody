@@ -191,7 +191,7 @@ export const loadJobsPage = createServerFn({ method: 'GET' })
 	.validator(
 		jobsOrgInput.extend({
 			page: z.number().int().positive().optional(),
-			work: z.string().min(1).max(256).optional(),
+			work: z.string().min(1).optional(),
 			jobId: z.string().trim().min(1).optional(),
 		}),
 	)

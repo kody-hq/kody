@@ -117,6 +117,41 @@ test('Enter opens the selected command after the command menu reflows on mobile'
 	await expect(dialog).not.toBeVisible()
 })
 
+test('favorites still update in this tab if the browser rejects storage writes', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const user = await seedE2eUser()
+	await login({ ...user, mode: 'login' })
+	await page.goto('/account')
+	await waitForClientHydration(page)
+	await page.evaluate(() => {
+		const setItem = Storage.prototype.setItem
+		Storage.prototype.setItem = function (key, value) {
+			if (key.startsWith('kody:commands:v1:'))
+				throw new DOMException('Storage full', 'QuotaExceededError')
+			setItem.call(this, key, value)
+		}
+	})
+	const trigger = page.getByRole('button', { name: 'Search and commands' })
+	const dialog = page.getByRole('dialog', { name: 'Search and commands' })
+	const search = dialog.getByRole('combobox', { name: 'Search Kody' })
+	await trigger.click()
+	await search.fill('page: security')
+	await expect(dialog.getByRole('option', { name: /Security/ })).toBeVisible()
+	await search.press(`${mod}+p`)
+	const favorite = dialog.getByLabel('Favorite', { exact: true })
+	await expect(favorite).toBeVisible()
+	await search.press('Escape')
+	await trigger.click()
+	await dialog.getByRole('button', { name: 'Favorites', exact: true }).click()
+	const security = dialog.getByRole('option', { name: /Security/ })
+	await expect(security).toBeVisible()
+	await search.press(`${mod}+p`)
+	await expect(security).toHaveCount(0)
+})
+
 test('an open Search respects pins and clears from another tab', async ({
 	page,
 	seedE2eUser,

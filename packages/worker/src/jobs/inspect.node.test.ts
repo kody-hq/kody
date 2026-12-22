@@ -20,6 +20,37 @@ vi.mock('./manager-client.ts', () => ({ getJobManagerDebugState: vi.fn() }))
 
 const { listJobs } = await import('./inspect.ts')
 
+test('a Jobs worker that ignores packageId still yields a package-scoped page', async () => {
+	const userId = ownerIdFromStored('org-1')
+	const env = {} as Env
+	const ids = [
+		'package-job:pkg-10:a',
+		'package-job:pkg-1:b',
+		'package-job:pkg-1:c',
+	]
+	mocks.listJobsForUser.mockResolvedValue(ids.map((id) => ({ record: { id } })))
+	mocks.hydrateJobViewsFromRunLog.mockImplementation(
+		async (input: { jobs: Array<unknown> }) => input.jobs,
+	)
+	const input = { userId, env, packageId: 'pkg-1', limit: 1 }
+	expect(await listJobs({ ...input, offset: 1 })).toEqual([{ id: ids[2] }])
+	expect(mocks.listJobsForUser).toHaveBeenCalledWith({
+		userId,
+		packageId: 'pkg-1',
+	})
+	expect(
+		await listJobs({
+			...input,
+			visibleJobIds: new Set(['package-job:pkg-10:a', 'package-job:pkg-1:c']),
+		}),
+	).toEqual([{ id: ids[2] }])
+	expect(mocks.hydrateJobViewsFromRunLog).toHaveBeenLastCalledWith({
+		env,
+		userId,
+		jobs: [{ id: ids[2] }],
+	})
+})
+
 test('visible jobs are paged and hydrated before the rest are read', async () => {
 	const rows = Array.from({ length: 150 }, (_, index) => ({
 		record: { id: `job-${index}` },

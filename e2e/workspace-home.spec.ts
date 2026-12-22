@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { executeE2eD1Command } from './d1-utils.ts'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { createPreviewPackage } from '../tools/control-kody/package-create.ts'
-import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+import {
+	createRequestGate,
+	expect,
+	test,
+	waitForClientHydration,
+} from './playwright-utils.ts'
 
 for (const width of [390, 1280]) {
 	test(
@@ -146,7 +151,14 @@ test('a scoped Jobs URL keeps the work ID separate from text search', async ({
 		username: 'jobs-' + randomUUID().slice(0, 5),
 	})
 	await login({ ...user, mode: 'login' })
-	await page.goto('/@' + user.username + '/-/jobs?view=all&work=1e3')
+	const jobs = '/@' + user.username + '/-/jobs?view=all&work='
+	const longName = 'a'.repeat(257)
+	await page.goto(jobs + longName)
+	await waitForClientHydration(page)
+	const heading = page.getByRole('heading', { name: 'Jobs for ' + longName })
+	await expect(heading).toBeVisible()
+	await expect(heading).toBeInViewport({ ratio: 1 })
+	await page.goto(jobs + '1e3')
 	await waitForClientHydration(page)
 	const main = page.locator('main#main')
 	await expect(
@@ -297,6 +309,29 @@ test('a first project leads into a real library, including tools without apps', 
 	await workflows.press('Enter')
 	await expect(page).toHaveURL(base + 'workflows')
 	await sidebar.getByRole('button', { name: 'Automatic sidebar' }).click()
+	await expect(mark).toBeVisible()
+	// The mounted rail must hide the previous page's name and icon while a
+	// new page checks whether this person still has access.
+	const gate = createRequestGate()
+	let checkingAccess = false
+	await page.route('**/_serverFn/**', async (route) => {
+		if (decodeURIComponent(route.request().url()).includes('packageSlugs')) {
+			checkingAccess = true
+			await gate.promise
+		}
+		await route.continue()
+	})
+	try {
+		await rail.locator('a[href="' + base + 'jobs"]').click()
+		await expect(page).toHaveURL(base + 'jobs')
+		await expect.poll(() => checkingAccess).toBe(true)
+		await expect(mark).toHaveCount(0)
+		await expect(rail.getByText('Receipt matching')).toHaveCount(0)
+	} finally {
+		gate.resolve()
+	}
+	await expect(mark).toBeVisible()
+	await page.unrouteAll({ behavior: 'wait' })
 	await rail.getByRole('link', { name: 'Home' }).click()
 	await expect(main.getByRole('heading', { name: 'Pinned' })).toBeVisible()
 	await page.reload()

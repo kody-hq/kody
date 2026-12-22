@@ -483,7 +483,7 @@ export const loadOrgInvite = createServerFn({ method: 'GET' })
 export const loadWorkspaceLibrary = createServerFn({ method: 'GET' })
 	.validator(
 		slugInput.extend({
-			packageSlugs: z.array(z.string().min(1).max(256)).max(50).optional(),
+			packageSlugs: z.array(z.string().min(1)).max(50).optional(),
 		}),
 	)
 	.handler(async ({ data }) => {

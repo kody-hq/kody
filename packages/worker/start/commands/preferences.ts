@@ -14,21 +14,39 @@ const schema = z.record(
 export const historyKeyFor = (username: string | undefined) =>
 	'kody:commands:v1:' + (username ?? 'public')
 const eventName = 'kody:commands:changed'
+
+// When a browser denies writes, keep this tab usable until the saved value
+// changes elsewhere or this tab can persist its next edit.
+const localEdits = new Map<string, { base: string | null; value: string }>()
+
 function subscribeCommandHistory(refresh: () => void) {
+	function storageChanged(event: StorageEvent) {
+		if (event.key === null) localEdits.clear()
+		else localEdits.delete(event.key)
+		refresh()
+	}
 	window.addEventListener(eventName, refresh)
-	window.addEventListener('storage', refresh)
+	window.addEventListener('storage', storageChanged)
 	return () => {
 		window.removeEventListener(eventName, refresh)
-		window.removeEventListener('storage', refresh)
+		window.removeEventListener('storage', storageChanged)
+	}
+}
+
+function storedHistory(key: string) {
+	try {
+		return localStorage.getItem(key)
+	} catch {
+		return undefined
 	}
 }
 
 function commandHistorySnapshot(key: string) {
-	try {
-		return localStorage.getItem(key)
-	} catch {
-		return null
-	}
+	const stored = storedHistory(key)
+	const local = localEdits.get(key)
+	if (local && (stored === undefined || stored === local.base))
+		return local.value
+	return stored ?? null
 }
 
 function parseCommandHistory(value: string | null): CommandHistory {
@@ -54,24 +72,47 @@ export function useCommandHistory(key: string) {
 	return useMemo(() => parseCommandHistory(raw), [raw])
 }
 
-// A dialog can stay open across visits, pin changes or a clear in another tab.
 export function updateCommandHistory(
 	key: string,
 	id: string,
 	action: 'togglePin' | 'visit',
 ) {
-	const current = readCommandHistory(key)
-	const usage = current[id] ?? { count: 0, lastUsed: 0 }
-	saveCommandHistory(key, {
-		...current,
-		[id]:
-			action === 'togglePin'
-				? { ...usage, pinned: !usage.pinned }
-				: { ...usage, count: usage.count + 1, lastUsed: Date.now() },
+	return editCommandHistory(key, (current) => {
+		const usage = current[id] ?? { count: 0, lastUsed: 0 }
+		return {
+			...current,
+			[id]:
+				action === 'togglePin'
+					? { ...usage, pinned: !usage.pinned }
+					: { ...usage, count: usage.count + 1, lastUsed: Date.now() },
+		}
 	})
 }
 
-export function saveCommandHistory(key: string, history: CommandHistory) {
+export function clearCommandHistory(key: string) {
+	return editCommandHistory(key, () => ({}))
+}
+
+// Search, Library, and visits in other tabs all update the same record.
+async function editCommandHistory(
+	key: string,
+	edit: (current: CommandHistory) => CommandHistory,
+) {
+	const commit = () => saveCommandHistory(key, edit(readCommandHistory(key)))
+	try {
+		if (navigator.locks) {
+			await navigator.locks.request(key, commit)
+			return
+		}
+	} catch (error) {
+		// Some browser policies deny Web Locks as well as storage.
+		if (!(error instanceof DOMException && error.name === 'SecurityError'))
+			throw error
+	}
+	commit()
+}
+
+function saveCommandHistory(key: string, history: CommandHistory) {
 	// Only identifiers and usage counts are stored, never resource labels or content.
 	const entries = Object.entries(history)
 		.sort(
@@ -80,12 +121,14 @@ export function saveCommandHistory(key: string, history: CommandHistory) {
 				b[1].lastUsed - a[1].lastUsed,
 		)
 		.slice(0, historyLimit)
+	const value = JSON.stringify(Object.fromEntries(entries))
 	try {
-		localStorage.setItem(key, JSON.stringify(Object.fromEntries(entries)))
-		window.dispatchEvent(new Event(eventName))
+		localStorage.setItem(key, value)
+		localEdits.delete(key)
 	} catch {
-		/* The menu still works when browser storage is unavailable. */
+		localEdits.set(key, { base: storedHistory(key) ?? null, value })
 	}
+	window.dispatchEvent(new Event(eventName))
 }
 
 export function readIncludeCommunityPackages(username: string) {

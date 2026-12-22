@@ -33,7 +33,7 @@ import {
 	updateCommandHistory,
 	readCommandHistory,
 	readIncludeCommunityPackages,
-	saveCommandHistory,
+	clearCommandHistory,
 	saveIncludeCommunityPackages,
 } from './preferences.ts'
 import {
@@ -222,8 +222,8 @@ export function CommandDialog({
 		kind: 'action',
 		icon: 'refresh',
 		confirm: 'Clear your command history and favorites on this browser?',
-		run: () => {
-			saveCommandHistory(historyKey, {})
+		run: async () => {
+			await clearCommandHistory(historyKey)
 			setSearchHistory({})
 		},
 	}
@@ -335,7 +335,7 @@ export function CommandDialog({
 	}
 	function togglePin(command: Command) {
 		setSelectionId(command.id)
-		updateCommandHistory(historyKey, command.id, 'togglePin')
+		void updateCommandHistory(historyKey, command.id, 'togglePin')
 	}
 
 	async function execute(command: Command | undefined, confirmed = false) {
@@ -351,7 +351,7 @@ export function CommandDialog({
 			if (command.run) await command.run()
 			else if (command.href) await router.navigate({ href: command.href })
 			if (command.id !== 'clear-history' && command.id !== 'pin') {
-				updateCommandHistory(historyKey, command.id, 'visit')
+				await updateCommandHistory(historyKey, command.id, 'visit')
 			}
 			if (command.id !== 'pin') onClose()
 		} catch (failure) {

@@ -30,7 +30,7 @@ test('unavailable shortcuts are skipped in bounded batches without fetching more
 	const result = await client.fetchQuery(
 		workspaceLibraryQuery('actor', {
 			slug: 'acme',
-			shortcuts: { pinned, recent },
+			shortcuts: { pinned, recent, pathname: '/@acme/-/jobs' },
 		}),
 	)
 	expect(load.mock.calls.map(([{ data }]) => data.packageSlugs)).toEqual([

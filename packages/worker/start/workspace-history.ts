@@ -31,19 +31,14 @@ export function useWorkHistory(slug: string) {
 export function useWorkVisit(slug: string, id: string | undefined) {
 	const key = historyKeyFor(useShellData().session?.username)
 	useExternalInstanceSync(() => {
-		if (id) updateCommandHistory(key, repoId(slug, id), 'visit')
+		if (id) void updateCommandHistory(key, repoId(slug, id), 'visit')
 	}, [key, slug, id])
 }
 
 export function workspaceHistoryIds(history: CommandHistory, slug: string) {
 	const prefix = repoId(slug, '')
 	const entries = Object.entries(history)
-		.filter(
-			([id]) =>
-				id.startsWith(prefix) &&
-				id.length > prefix.length &&
-				id.length <= prefix.length + 256,
-		)
+		.filter(([id]) => id.startsWith(prefix) && id.length > prefix.length)
 		.sort(([, a], [, b]) => b.lastUsed - a.lastUsed)
 		.slice(0, historyLimit)
 	const ids = (pinned: boolean) =>
@@ -60,19 +55,23 @@ export function useWorkspaceShortcuts(
 	actorKey: string | null,
 	slug: string | undefined,
 	current: string | undefined,
-	showLibrary: boolean,
+	shortcutPath: string | null,
 ) {
 	const { history } = useWorkHistory(slug ?? '')
 	const { pinned, recent } = workspaceHistoryIds(history, slug ?? '')
-	const { data, isError } = useQuery({
+	// Home and Library wait on their authorized page loader. Other pages keep
+	// the rail mounted, so each new path needs its own access check.
+	const { data, isSuccess, fetchStatus } = useQuery({
 		...workspaceLibraryQuery(actorKey, {
 			slug: slug ?? '',
-			...(showLibrary ? {} : { shortcuts: { pinned, recent } }),
+			...(shortcutPath === null
+				? {}
+				: { shortcuts: { pinned, recent, pathname: shortcutPath } }),
 		}),
 		enabled: Boolean(slug && (pinned.length || recent.length)),
-		refetchOnWindowFocus: true,
+		...(shortcutPath === null ? {} : { staleTime: 0, gcTime: 0 }),
 	})
-	if (!slug || isError || !data) return []
+	if (!slug || !isSuccess || fetchStatus !== 'idle') return []
 	const index = new Map(data.items.map((item) => [item.kodyId, item]))
 	const links = (ids: Array<string>, limit: number) =>
 		ids

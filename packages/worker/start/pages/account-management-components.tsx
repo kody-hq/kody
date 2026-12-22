@@ -286,7 +286,9 @@ export function ShellNavigation({
 		context.actorKey ?? null,
 		isMember ? rail.workspaceSwitcher?.currentSlug : undefined,
 		work,
-		pageNavigation?.item === 'library' || pageNavigation?.item === 'home',
+		pageNavigation?.item === 'library' || pageNavigation?.item === 'home'
+			? null
+			: (context.pageLocation?.pathname ?? ''),
 	)
 	const workSelected = shortcuts.some((g) =>
 		g.items.some((item) => item.active),
@@ -363,6 +365,7 @@ export function AccountManagementHeader(props: AccountManagementHeaderProps) {
 							fontSize: 'clamp(1.75rem, 3vw, 2rem)',
 							fontWeight: 650,
 							letterSpacing: '-0.026em',
+							overflowWrap: 'anywhere',
 							lineHeight: 1.08,
 							color: colors.text,
 							margin: 0,

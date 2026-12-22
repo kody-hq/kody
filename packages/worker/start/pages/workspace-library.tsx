@@ -39,7 +39,7 @@ export function LibraryUnavailable({
 }) {
 	return (
 		<AccountManagementMessage tone="error">
-			<Inline>
+			<Inline as="span">
 				Couldn’t load saved work.{' '}
 				<TextLink reloadDocument href={retryHref}>
 					Try again
