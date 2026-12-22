@@ -163,24 +163,10 @@ export function AccountExperimentsPage({
 								maxWidth: '60ch',
 							}}
 						>
-							You are in the experiments audience. Individual flags still need
-							to be enabled (globally, by percentage, or by override) before you
-							see them.
+							You are in. You see an experiment once Kody rolls it out to this
+							audience.
 						</p>
-					) : (
-						<p
-							css={{
-								margin: 0,
-								color: colors.textMuted,
-								fontSize: typography.fontSize.sm,
-								maxWidth: '60ch',
-							}}
-						>
-							No experiments are targeted at you while this is off. When
-							something is ready for a wider dogfood, it can use this audience.
-							You will only see it after you opt in and the flag is on for you.
-						</p>
-					)}
+					) : null}
 					{saving ? (
 						<p
 							css={{
