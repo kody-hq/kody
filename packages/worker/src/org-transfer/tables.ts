@@ -294,6 +294,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	incident_email_deliveries: keep(incidentEmailStays),
 	invites: keep(orgMembershipShape),
 	mcp_agent_sessions: keep('Live MCP sessions belong to the connecting owner.'),
+	mcp_cli_execute_nudge_claims: keep(
+		'CLI execute hint delivery is keyed by person and conversation, not by org.',
+	),
 	mcp_memories: keep(memoriesStay),
 	mcp_memory_conversation_suppressions: keep(memoriesStay),
 	mcp_event_subscriptions: keep(
