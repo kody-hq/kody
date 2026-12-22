@@ -319,12 +319,16 @@ export function viewPlatformExecutionCountsSnapshot(
 	const sinceKey = filter.since
 		? granularity === 'month'
 			? filter.since.slice(0, 7)
-			: filter.since.slice(0, 10)
+			: filter.since.length === 7
+				? `${filter.since}-01`
+				: filter.since.slice(0, 10)
 		: null
 	const untilKey = filter.until
 		? granularity === 'month'
 			? filter.until.slice(0, 7)
-			: filter.until.slice(0, 10)
+			: filter.until.length === 7
+				? `${filter.until}-31`
+				: filter.until.slice(0, 10)
 		: null
 
 	const buckets = sourceBuckets.filter((bucket) => {

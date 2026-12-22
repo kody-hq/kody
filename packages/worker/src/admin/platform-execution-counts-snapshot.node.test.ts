@@ -174,6 +174,14 @@ test('refreshPlatformExecutionCountsSnapshot aggregates across orgs into a conte
 	expect(dayView.window.totals.total).toBe(5)
 	expect(dayView.window.buckets).toHaveLength(1)
 
+	const monthBoundDayView = viewPlatformExecutionCountsSnapshot(snapshot, {
+		granularity: 'day',
+		since: '2026-09',
+		until: '2026-09',
+	})
+	expect(monthBoundDayView.window.totals.total).toBe(5)
+	expect(monthBoundDayView.window.buckets).toHaveLength(1)
+
 	const monthView = viewPlatformExecutionCountsSnapshot(snapshot, {
 		granularity: 'month',
 		since: '2026-09',
