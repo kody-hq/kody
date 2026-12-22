@@ -599,6 +599,7 @@ html.is-settled {
 		--workspace-nav-row: 28px;
 		--workspace-control-padding: 0.25rem;
 		--field-text-size: var(--font-size-sm);
+		--page-title-size: var(--font-size-2xl);
 		--button-radius: 0.375rem;
 		--button-lift: 0px;
 		--button-hover-shadow: none;
