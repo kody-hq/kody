@@ -298,6 +298,18 @@ export class ChatRoom extends DurableObject<Env> {
 		})
 	}
 
+	async noticeRecipients(
+		scope: Scope,
+		actorIds: Array<string>,
+		cursor: number,
+		presence: boolean,
+	) {
+		if (!this.scope || this.purging || this.members.state === 'deleted')
+			return []
+		this.bind(scope)
+		return this.members.noticeRecipients(actorIds, cursor, presence)
+	}
+
 	async unread(viewer: ChatViewer) {
 		if (!this.scope || this.purging || this.members.state === 'deleted')
 			return 0

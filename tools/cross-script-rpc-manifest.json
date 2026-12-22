@@ -1855,6 +1855,9 @@
 			"issueTicket": [
 				"(viewer: ChatViewer, session: ChatSession): Promise<{ ok: true; value: `${string}-${string}-${string}-${string}-${string}`; message?: undefined; } | { ok: false; message: string; value?: undefined; }> /* resolves: packages/worker/src/chat/access.ts:ChatViewer, packages/worker/src/chat/access.ts:ChatSession */"
 			],
+			"noticeRecipients": [
+				"(scope: Scope, actorIds: Array<string>, cursor: number, presence: boolean): Promise<string[]> /* resolves: packages/worker/src/chat/room.ts:Scope */"
+			],
 			"purge": [
 				"(scope: Scope): Promise<void> /* resolves: packages/worker/src/chat/room.ts:Scope */"
 			],

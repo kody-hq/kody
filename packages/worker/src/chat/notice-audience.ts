@@ -1,4 +1,8 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	checkPermission,
@@ -10,7 +14,12 @@ import {
 	andLiveDeletedAtSql,
 } from '#worker/soft-delete/live-sql.ts'
 
+import { roomActorId } from './actor-id.ts'
+import { chatRoomRpc } from './room-client.ts'
+
 export type ChatNoticeRoom = {
+	/** Only for a deleted room. The final held identities survive object purge. */
+	stoppedActorIds?: Array<string>
 	resource: { type: 'chat'; id: string; orgId: OwnerId }
 	/** Narrow to the DM participants, mention recipients or their intersection. */
 	userIds?: Array<string>
@@ -49,6 +58,55 @@ export async function loadChatNoticeRoom(input: {
 	if (row.kind !== 'direct' || !row.created_by || !row.direct_user_id)
 		return null
 	return { resource, userIds: [row.created_by, row.direct_user_id] }
+}
+
+/** Called only after topic, recipient, credential and exact resource checks.
+ * Recheck actor holds at handoff. Group webhook deliveries into one room RPC. */
+export async function activeChatRecipients<
+	T extends { userId: string; profileId?: string | null } & (
+		| { packageId: string }
+		| { oauthClientId: string }
+	),
+>(
+	env: Env,
+	room: ChatNoticeRoom,
+	notice: { event: string; sequence: number },
+	recipients: Array<T>,
+) {
+	if (!recipients.length) return []
+	const { orgId, id: roomId } = room.resource
+	const actors = await Promise.all(
+		recipients.map((recipient) =>
+			roomActorId({
+				orgId,
+				roomId,
+				userId: recipient.userId,
+				profileId: recipient.profileId,
+				...('packageId' in recipient
+					? { source: 'package', id: recipient.packageId }
+					: { source: 'mcp-oauth', id: recipient.oauthClientId }),
+			}),
+		),
+	)
+	if (notice.event === 'chat.deleted') {
+		const stopped = new Set(room.stoppedActorIds)
+		return recipients.filter((_, index) => !stopped.has(actors[index]!))
+	}
+	const active = new Set(
+		await withDeadline(
+			{
+				label: 'chat_room.notice_recipients',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				chatRoomRpc(env, orgId, roomId).noticeRecipients(
+					actors,
+					notice.sequence,
+					notice.event === 'chat.presence',
+				),
+		),
+	)
+	return recipients.filter((_, index) => active.has(actors[index]!))
 }
 
 /** The OAuth principal must be able to make the corresponding room read. */

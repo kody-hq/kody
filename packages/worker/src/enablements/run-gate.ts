@@ -115,7 +115,10 @@ export type EnablementAudience =
 			/** Do not backfill queued events into a newly enabled subscription. */
 			enabledBy?: string
 			/** Recheck the resource and its audience just before each invocation. */
-			resourceIsLiveFor?: (personId: PersonId) => Promise<boolean>
+			resourceIsLiveFor?: (
+				personId: PersonId,
+				profileId: string | null,
+			) => Promise<boolean>
 			orgPermission?: never
 	  }
 
@@ -578,7 +581,7 @@ export async function planEnablementRuns(input: {
 				access.set(run.id, fresh.access)
 			}
 			return audience.resourceIsLiveFor
-				? audience.resourceIsLiveFor(run.enabler.userId)
+				? audience.resourceIsLiveFor(run.enabler.userId, run.profileId ?? null)
 				: true
 		},
 	}

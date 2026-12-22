@@ -262,6 +262,48 @@ test('package senders have separate trust, stop and subscription identities on a
 	expect((await sender(undefined, 'rotated')).id).toBe(solo.id)
 })
 
+test('room stop blocks subscription delivery until release, with no backlog on allow', async () => {
+	const { room, as, command, event, read, room_id } = await setup()
+	const viewer = await chatAccess(as('bot'), room_id)
+	const subject = viewer.actor.id
+	const ids = [subject, 'separate-subscription']
+	const recipients = (sequence: number) =>
+		room.noticeRecipients(ids, sequence, false)
+	await command('bot', { type: 'join' })
+	expect(await recipients(1)).toEqual(ids)
+	await command('host', {
+		type: 'control',
+		action: 'stop',
+		participant_id: subject,
+	})
+	const during = await event('host', {
+		type: 'send',
+		text: 'An update while the reader is stopped.',
+	})
+	expect(await recipients(during.sequence)).toEqual(['separate-subscription'])
+	const presence = Date.now() - 1
+	expect(await room.noticeRecipients(ids, presence, true)).toEqual([
+		'separate-subscription',
+	])
+	const allowed = await event('host', {
+		type: 'control',
+		action: 'allow',
+		participant_id: subject,
+	})
+	expect(await recipients(during.sequence)).toEqual(['separate-subscription'])
+	expect(await room.noticeRecipients(ids, presence, true)).toEqual([
+		'separate-subscription',
+	])
+	expect(await recipients(allowed.sequence)).toEqual(ids)
+	expect(await room.noticeRecipients(ids, Date.now() + 1, true)).toEqual(ids)
+	await command('bot', { type: 'join' })
+	expect(
+		(await read('bot')).events.some((e) => e.sequence === during.sequence),
+	).toBe(true)
+	await command('host', { type: 'delete' })
+	expect(await recipients(allowed.sequence)).toEqual([])
+})
+
 test('a host-bound publisher has its own identity, while a local package claim confers none', async () => {
 	const { as, room_id } = await setup()
 	const caller = as('bot')
@@ -1460,5 +1502,52 @@ test('approval notices share a cursor, survive a failed handoff and include a ra
 			{ topic: 'chat.answer', sequence: answer.sequence },
 		])
 		expect(outbox.pending()).toBe(false)
+	})
+})
+
+test('the deletion outbox keeps the final stop list even after room cleanup', async () => {
+	const { as, room_id } = await setup()
+	const host = await chatAccess(as('host'), room_id)
+	const bot = await chatAccess(as('bot'), room_id)
+	const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.newUniqueId())
+	await runInDurableObject(stub, async (_, { storage }) => {
+		const outbox = new ChatOutbox(storage.sql)
+		for (const viewer of [host, bot]) {
+			storage.sql.exec(
+				'INSERT INTO participants(id,user_id,actor,state) VALUES(?,?,?,?)',
+				viewer.actor.id,
+				viewer.userId,
+				JSON.stringify(viewer.actor),
+				viewer === bot ? 'stopped' : 'joined',
+			)
+		}
+		outbox.post(
+			host,
+			{
+				actor: host.actor,
+				at: new Date().toISOString(),
+				sequence: 19,
+				type: 'control',
+				action: 'delete',
+				trust: 'untrusted',
+				paused: false,
+				participantId: null,
+				username: null,
+			},
+			[],
+			{ targeted: [], all: [] },
+		)
+		storage.sql.exec('DELETE FROM participants')
+		const notices: Array<unknown> = []
+		await outbox.flush({
+			PACKAGE_EVENTS_DISPATCH_QUEUE: {
+				async send(body: unknown) {
+					notices.push(body)
+				},
+			},
+		} as unknown as Env)
+		expect(notices).toMatchObject([
+			{ topic: 'chat.deleted', stoppedActorIds: [bot.actor.id] },
+		])
 	})
 })

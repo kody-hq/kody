@@ -40,6 +40,7 @@ const queueMessage = z
 		packageId: storedId.nullish(),
 		resourceEventDepth: z.number().int().min(1).max(maxResourceEventDepth),
 		directUserIds: z.array(storedId).max(2).optional(),
+		stoppedActorIds: z.array(storedId).max(512).optional(),
 		recipientUserIds: z.array(storedId).min(1).max(100).optional(),
 		media: mediaCursor.optional(),
 		threadId: z.number().int().positive().safe().optional(),
@@ -83,6 +84,7 @@ export async function dispatchChatNotice(input: {
 	packageId?: string | null
 	resourceEventDepth?: number | null
 	directUserIds?: Array<string>
+	stoppedActorIds?: Array<string>
 	recipientUserIds?: Array<string>
 	media?: z.infer<typeof mediaCursor>
 	threadId?: number
@@ -102,6 +104,8 @@ export async function dispatchChatNotice(input: {
 		packageId: input.packageId,
 		resourceEventDepth: depth,
 		directUserIds: input.directUserIds,
+		stoppedActorIds:
+			input.type === 'deleted' ? input.stoppedActorIds : undefined,
 		recipientUserIds:
 			input.type === 'mention' ? input.recipientUserIds : undefined,
 		media:

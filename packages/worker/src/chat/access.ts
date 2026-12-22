@@ -1,4 +1,3 @@
-import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type {
 	OwnerId,
 	PersonId,
@@ -26,6 +25,8 @@ import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { orgAuditCauseFromCaller } from '#worker/orgs/org-audit.ts'
 import { attestedPackageStampFromCaller } from '#worker/credentials/package-stamp.ts'
+
+import { roomActorId } from './actor-id.ts'
 
 export type RoomRow = {
 	id: string
@@ -148,23 +149,14 @@ export async function chatActor(
 		!credential.profileId &&
 		request.attribution.kind === 'user'
 	const source = human ? 'website' : packageId ? 'package' : credential.kind
-	// A package running on a profile must not inherit the profile's sender
-	// identity or that of another package. Token rotation preserves identity.
-	// No cross-room tracking, raw credential ids or public account keys on the wire.
-	const identity = human
-		? 'human'
-		: packageId
-			? [
-					'package',
-					packageId,
-					...(credential.profileId ? [credential.profileId] : []),
-				]
-			: credential.profileId
-				? ['profile', credential.profileId]
-				: [source, credential.id]
-	const id = (
-		await sha256Hex(JSON.stringify([request.org.id, roomId, userId, identity]))
-	).slice(0, 32)
+	const id = await roomActorId({
+		orgId: request.org.id,
+		roomId,
+		userId,
+		source,
+		id: packageId ?? credential.id,
+		profileId: credential.profileId,
+	})
 	return {
 		id,
 		username,

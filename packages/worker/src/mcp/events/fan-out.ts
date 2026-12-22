@@ -11,6 +11,7 @@ import {
 } from '#worker/authorization/authorize.ts'
 import {
 	canReadChatNotice,
+	activeChatRecipients,
 	loadChatNoticeRoom,
 	type ChatNoticeRoom,
 } from '#worker/chat/notice-audience.ts'
@@ -69,9 +70,9 @@ type McpDelivery = {
 	canRead: (
 		request: ReturnType<typeof deriveRequestContext>,
 	) => Promise<boolean>
-	isCurrent?: (
+	currentRecipients?: (
 		chunk: Array<DeliverableMcpEventSubscription>,
-	) => Promise<boolean>
+	) => Promise<Array<DeliverableMcpEventSubscription> | null>
 	now?: Date
 }
 
@@ -311,18 +312,21 @@ export async function fanOutChatNoticeToMcpSubscriptions(input: {
 		verifiedBy: emittedAt,
 		recipientUserIds: room.userIds,
 		canRead: (request) => canReadChatNotice(env, request, room),
-		async isCurrent(chunk) {
+		async currentRecipients(chunk) {
 			const live = await loadChatNoticeRoom({
 				db: env.APP_DB,
 				orgId: room.resource.orgId,
 				roomId: room.resource.id,
 				deleted: payload.event === 'chat.deleted',
 			})
-			return (
-				!!live &&
-				chunk.every(
+			if (!live) return null
+			return activeChatRecipients(
+				env,
+				room,
+				payload,
+				chunk.filter(
 					({ userId }) => !live.userIds || live.userIds.includes(userId),
-				)
+				),
 			)
 		},
 	})
@@ -348,11 +352,13 @@ async function fanOutMcpEvent(
 		? personalDeliveryChunks({ ...input, result, subscriber })
 		: teamDeliveryChunks({ ...input, result })
 	let event: { occurrence: McpEventOccurrence; body: string } | undefined
-	for await (const chunk of chunks) {
-		if (input.isCurrent && !(await input.isCurrent(chunk))) {
-			result.denied += chunk.length
-			break
-		}
+	for await (const candidates of chunks) {
+		const chunk = input.currentRecipients
+			? await input.currentRecipients(candidates)
+			: candidates
+		result.denied += candidates.length - (chunk?.length ?? 0)
+		if (!chunk) break
+		if (!chunk.length) continue
 		if (!event) {
 			const occurrence: McpEventOccurrence = {
 				eventId: await buildMcpEventId({

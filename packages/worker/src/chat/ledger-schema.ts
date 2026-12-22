@@ -16,6 +16,9 @@ export function initializeChatLedger(sql: SqlStorage) {
 			id TEXT PRIMARY KEY, user_id TEXT NOT NULL, actor TEXT NOT NULL,
 			state TEXT NOT NULL, online_until INTEGER NOT NULL DEFAULT 0
 		);
+		CREATE TABLE IF NOT EXISTS notice_cutoffs (
+			actor TEXT PRIMARY KEY, sequence INTEGER NOT NULL, presence_ms INTEGER NOT NULL
+		);
 		CREATE TABLE IF NOT EXISTS holds (
 			subject TEXT NOT NULL, person TEXT NOT NULL, actor TEXT NOT NULL,
 			PRIMARY KEY (subject,person)

@@ -14,7 +14,11 @@ import {
 import { mapSettledInChunks } from '#worker/package-invocations/saved-package-manifest-discovery.ts'
 import { invokePackageSubscription } from '#worker/package-invocations/service.ts'
 import { packageEventFiltersMatchPayload } from '#worker/package-invocations/subscription-dispatch.ts'
-import { loadChatNoticeRoom, type ChatNoticeRoom } from './notice-audience.ts'
+import {
+	activeChatRecipients,
+	loadChatNoticeRoom,
+	type ChatNoticeRoom,
+} from './notice-audience.ts'
 import type { ChatNoticeQueueMessage } from './notifications.ts'
 
 type ChatNoticeDelivery = {
@@ -57,6 +61,8 @@ async function loadDeliveryRoom(input: ChatNoticeDelivery) {
 		deleted: message.topic === 'chat.deleted',
 	})
 	if (!room) return null
+	if (message.topic === 'chat.deleted')
+		room.stoppedActorIds = message.stoppedActorIds
 	if (room.userIds) {
 		// Neither the queued audience nor a grant alone can widen a DM.
 		room.userIds = room.userIds.filter((id) =>
@@ -154,9 +160,14 @@ async function deliverToPackages(
 					resource: room.resource,
 					resourcePermission: 'chat:read',
 					enabledBy: message.emittedAt,
-					async resourceIsLiveFor(personId) {
+					async resourceIsLiveFor(personId, profileId) {
 						const live = await loadDeliveryRoom(input)
-						return !!live && (!live.userIds || live.userIds.includes(personId))
+						if (!live || (live.userIds && !live.userIds.includes(personId)))
+							return false
+						const allowed = await activeChatRecipients(env, live, payload, [
+							{ userId: personId, profileId, packageId: savedPackage.id },
+						])
+						return allowed.length === 1
 					},
 				},
 				enablerIds: room.userIds,

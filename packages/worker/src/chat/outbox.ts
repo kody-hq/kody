@@ -142,6 +142,16 @@ export class ChatOutbox {
 				packageId,
 				resourceEventDepth,
 				directUserIds,
+				// The object may be purged before the queue delivers the tombstone.
+				// Its final exclusion list stays internal, just like the DM audience.
+				...(type === 'deleted' && {
+					stoppedActorIds: this.sql
+						.exec<{ id: string }>(
+							"SELECT id FROM participants WHERE state='stopped'",
+						)
+						.toArray()
+						.map((row) => row.id),
+				}),
 				...routing,
 			},
 		})

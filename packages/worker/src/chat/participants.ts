@@ -205,11 +205,40 @@ export class ChatMembers {
 		this.hold(viewer, id, stop)
 		if ((stop && member.state === 'stopped') || (!stop && this.held(id))) return
 		const next = transitionParticipant(member.state, stop ? 'stop' : 'allow')
+		// Allow restores future notifications. Do not wake the bot for notices
+		// queued before this release, including presence (a separate clock).
+		if (!stop) {
+			this.sql.exec(
+				`INSERT OR REPLACE INTO notice_cutoffs(actor, sequence, presence_ms)
+				 VALUES(?,(SELECT coalesce(max(sequence),0) FROM events),?)`,
+				id,
+				Date.now(),
+			)
+		}
 		this.sql.exec(
 			'UPDATE participants SET state=?,online_until=0 WHERE id=?',
 			next,
 			id,
 		)
+	}
+
+	noticeRecipients(ids: Array<string>, cursor: number, presence: boolean) {
+		// A package need not have posted in order to subscribe. Unknown actors
+		// have no stop or cutoff, and still pass through the live grant check.
+		const blocked = new Set(
+			this.sql
+				.exec<{ id: string }>(
+					`SELECT p.id FROM participants p
+				 LEFT JOIN notice_cutoffs c ON c.actor=p.id
+				 WHERE p.id IN (SELECT value FROM json_each(?))
+				 AND (p.state='stopped' OR ? <= ${presence ? 'c.presence_ms' : 'c.sequence'})`,
+					JSON.stringify(ids),
+					cursor,
+				)
+				.toArray()
+				.map((row) => row.id),
+		)
+		return ids.filter((id) => !blocked.has(id))
 	}
 
 	trust(viewer: ChatViewer, id: string, trusted: boolean) {

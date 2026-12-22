@@ -1,3 +1,4 @@
+import { roomActorId } from './actor-id.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { http, HttpResponse } from 'msw'
 import { expect, test, vi } from 'vitest'
@@ -102,11 +103,24 @@ const notice = {
 function setup() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const stopped = new Set<string>()
+	const checkRoom = vi.fn(
+		async (
+			_scope: unknown,
+			ids: Array<string>,
+			_cursor: number,
+			_presence: boolean,
+		) => ids.filter((id) => !stopped.has(id)),
+	)
 	const env = {
+		CHAT_ROOM: {
+			idFromName: (id: string) => id,
+			get: () => ({ noticeRecipients: checkRoom }),
+		},
 		APP_DB: createD1FromSqlite(sqlite),
 		APP_BASE_URL: 'https://kody.example',
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
-	} as Env
+	} as unknown as Env
 	const now = new Date().toISOString()
 	sqlite
 		.prepare(
@@ -198,7 +212,15 @@ function setup() {
 		.prepare(`INSERT INTO feature_flag_org_overrides (flag_key, org_id, enabled)
 			VALUES ('mcp-events-extension', ?, 1)`)
 		.run(orgId)
-	return { sqlite, env, grant, enable, [Symbol.dispose]: () => sqlite.close() }
+	return {
+		sqlite,
+		env,
+		grant,
+		enable,
+		stopped,
+		checkRoom,
+		[Symbol.dispose]: () => sqlite.close(),
+	}
 }
 
 function recipients() {
@@ -991,6 +1013,101 @@ test.each(['profile', 'client', 'expiry'])(
 		expect(hooks.paths()).toHaveLength(5)
 	},
 )
+
+test('stopping one profile or package blocks only that actor at handoff, even for delayed notices', async () => {
+	using harness = setup()
+	using hooks = webhooks()
+	const { env, enable, stopped, checkRoom } = harness
+	const profileId = setupProfile(harness)
+	await enable('owner', 'message', { enablerProfileId: profileId })
+	const first = webhookPrincipal(env, 'owner', { profileId })
+	const second = webhookPrincipal(env, 'owner')
+	await subscribeMcpEvent(first, webhook('profile', 'message'))
+	await subscribeMcpEvent(second, webhook('plain', 'message'))
+	const sender = { orgId, roomId, userId: 'owner', profileId }
+	const publisher = await roomActorId({
+		...sender,
+		source: 'package',
+		id: 'listener',
+	})
+	const profile = await roomActorId({
+		...sender,
+		source: 'mcp-oauth',
+		id: 'test-client',
+	})
+	const plain = await roomActorId({
+		...sender,
+		profileId: null,
+		source: 'mcp-oauth',
+		id: 'test-client',
+	})
+	expect(new Set([publisher, profile, plain]).size).toBe(3)
+	const send = vi.fn<(body: unknown) => Promise<void>>(async () => {})
+	Object.assign(env, { PACKAGE_EVENTS_DISPATCH_QUEUE: { send } })
+	await dispatchChatNotice({ env, ...notice })
+	stopped.add(profile)
+	stopped.add(publisher)
+	await queuedNotice(env, send.mock.calls[0]![0]).deliver()
+	expect(recipients()).toEqual([])
+	expect(hooks.paths()).toEqual(['plain'])
+	expect(checkRoom).toHaveBeenCalledWith(
+		{ orgId, roomId },
+		expect.arrayContaining([profile, plain]),
+		notice.sequence,
+		false,
+	)
+	expect(checkRoom).toHaveBeenCalledWith(
+		{ orgId, roomId },
+		[publisher],
+		notice.sequence,
+		false,
+	)
+	stopped.clear()
+	stopped.add(plain)
+	await dispatchChatNotice({ env, ...notice, sequence: 13 })
+	await queuedNotice(env, send.mock.calls[1]![0]).deliver()
+	expect(recipients()).toEqual(['owner'])
+	expect(hooks.paths()).toEqual(['plain', 'profile'])
+})
+
+test('the deletion audience preserves actor stops after purge and never includes them in a callback', async () => {
+	using harness = setup()
+	using hooks = webhooks()
+	const { env, sqlite, enable, checkRoom } = harness
+	await enable('owner', 'deleted')
+	await subscribeMcpEvent(
+		webhookPrincipal(env, 'owner'),
+		webhook('deleted', 'deleted'),
+	)
+	const publisher = await roomActorId({
+		orgId,
+		roomId,
+		userId: 'owner',
+		source: 'package',
+		id: 'listener',
+	})
+	const mcp = await roomActorId({
+		orgId,
+		roomId,
+		userId: 'owner',
+		source: 'mcp-oauth',
+		id: 'test-client',
+	})
+	sqlite
+		.prepare('UPDATE chat_rooms SET deleted_at=? WHERE id=?')
+		.run(new Date().toISOString(), roomId)
+	const data = { env, ...notice, type: 'deleted' as const }
+	await dispatchChatNotice({ ...data, stoppedActorIds: [publisher] })
+	expect(recipients()).toEqual([])
+	expect(hooks.paths()).toEqual(['deleted'])
+	await dispatchChatNotice({ ...data, sequence: 13, stoppedActorIds: [mcp] })
+	expect(recipients()).toEqual(['owner'])
+	expect(hooks.paths()).toEqual(['deleted'])
+	expect(mocks.invoke.mock.calls[0]![0].params).not.toHaveProperty(
+		'stoppedActorIds',
+	)
+	expect(checkRoom).not.toHaveBeenCalled()
+})
 
 test('a profile limits both an owner enablement and an OAuth subscriber, including after revocation', async () => {
 	using harness = setup()
