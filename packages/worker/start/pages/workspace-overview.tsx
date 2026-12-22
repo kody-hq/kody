@@ -31,7 +31,7 @@ import {
 	dashboardLinkCss,
 	dashboardIconCss,
 } from './workspace-dashboard-styles.ts'
-import { colors, spacing } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 
 type OverviewData = {
 	/** Null when the viewer lacks org-wide job:read. */
@@ -173,12 +173,8 @@ export function WorkspaceOverview({
 										{renderIcon(item.icon, { size: '1.15rem' })}
 									</span>
 									<span css={metricCopyCss}>
-										<span css={mutedCss}>
-											{item.label}
-											{'hint' in item && item.hint ? (
-												<span css={hintCss}> · {item.hint}</span>
-											) : null}
-										</span>
+										{/* Labels stay one line so the numbers line up across cards. */}
+										<span css={mutedCss}>{item.label}</span>
 										<strong
 											css={{
 												fontSize: '1.9rem',
@@ -190,6 +186,9 @@ export function WorkspaceOverview({
 										>
 											{item.value.toLocaleString('en-US')}
 										</strong>
+										{'hint' in item && item.hint ? (
+											<span css={hintCss}>{item.hint}</span>
+										) : null}
 									</span>
 								</SiteLink>
 							))}
@@ -287,8 +286,8 @@ const mutedCss: CSSObject = {
 	color: colors.textMuted,
 }
 const hintCss: CSSObject = {
-	fontWeight: 400,
-	opacity: 0.85,
+	color: colors.textMuted,
+	fontSize: typography.fontSize.xs,
 }
 const summaryCss: CSSObject = {
 	display: 'grid',
@@ -304,7 +303,9 @@ const metricCopyCss: CSSObject = {
 const metricCss: CSSObject = {
 	...dashboardPanelCss,
 	display: 'flex',
-	alignItems: 'center',
+	// Top-aligned, so a card with a hint keeps its label and number level
+	// with its neighbours.
+	alignItems: 'flex-start',
 	gap: spacing.md,
 	padding: spacing.lg,
 	color: colors.text,
