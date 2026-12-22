@@ -38,6 +38,12 @@ const toneCss = {
 	/** Takes the surrounding color and weight, for links that are headings. */
 	inherit: {
 		color: 'inherit',
+		// A faint line keeps it recognizable as a link without the color.
+		textDecoration: 'underline',
+		textDecorationColor: colors.border,
+		textDecorationThickness: '1px',
+		textUnderlineOffset: '3px',
+		'&:hover': { textDecorationColor: 'currentColor' },
 	},
 } satisfies Record<TextLinkTone, object>
 
