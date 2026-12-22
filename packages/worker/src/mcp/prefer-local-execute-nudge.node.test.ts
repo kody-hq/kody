@@ -25,6 +25,7 @@ function setup(clientName: string, db: DatabaseSync) {
 			},
 		}),
 		conversationId: 'conversation',
+		callerSuppliedConversationId: true,
 		durationMs: 1,
 	}
 }

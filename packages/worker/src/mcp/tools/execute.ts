@@ -608,6 +608,7 @@ async function runExecuteToolCallUnobserved(input: {
 					env,
 					callerContext,
 					conversationId: resolvedConversationId,
+					callerSuppliedConversationId: Boolean(conversationId?.trim()),
 					lane,
 					durationMs: finishToolTiming(timingStart).durationMs,
 				})

@@ -34,6 +34,7 @@ function createRetentionDb() {
 	for (const file of [
 		'0457-org-transfer-staging.sql',
 		'0458-org-transfer-artifacts.sql',
+		'0488-mcp-cli-execute-nudge-claims.sql',
 	]) {
 		sqlite.exec(
 			readFileSync(
@@ -1070,6 +1071,33 @@ test('retention run gives every table one batch and stops when the budget is exh
 	expect(result.batchesPerTable['platform_feedback']).toBe(1)
 	expect(result.timeBudgetExhausted).toBe(true)
 	expect(selectColumn(sqlite, 'platform_feedback', 'id')).toHaveLength(50)
+})
+
+test('retention expires CLI hint claims in bounded batches and keeps recent claims', async () => {
+	const { sqlite, db } = createRetentionDb()
+	insertRows(
+		sqlite,
+		'mcp_cli_execute_nudge_claims',
+		['person_id', 'conversation_id', 'created_at'],
+		[
+			...Array.from({ length: 251 }, (_, index) => [
+				'person',
+				`old-${index}`,
+				daysAgo(31),
+			]),
+			['person', 'boundary', daysAgo(30)],
+			['person', 'recent', daysAgo(29)],
+		],
+	)
+	const env = retentionEnv(db)
+	const first = await pruneRetention({ env, now, timeBudgetMs: 0 })
+	expect(first.cliExecuteNudgeClaims).toBe(250)
+	expect(first.batchesPerTable['mcp_cli_execute_nudge_claims']).toBe(1)
+	const second = await pruneRetention({ env, now })
+	expect(second.cliExecuteNudgeClaims).toBe(1)
+	expect(
+		selectColumn(sqlite, 'mcp_cli_execute_nudge_claims', 'conversation_id'),
+	).toEqual(['boundary', 'recent'])
 })
 
 test('retention coverage includes every live growth-pattern table or documented exemption', () => {

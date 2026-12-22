@@ -79,6 +79,7 @@ const publishedBundleArtifactRetentionBatchSize = 100
 const retentionRunTimeBudgetMs = 20_000
 
 export const memorySuppressionRetentionDays = 90
+const cliExecuteNudgeClaimRetentionDays = 30
 export const platformFeedbackRetentionDays = 365
 export const publishedBundleArtifactRetentionDays = 30
 const usageRollupRetentionMonths = 24
@@ -106,6 +107,13 @@ const millisecondsPerDay = 24 * 60 * 60 * 1000
  * in `retention.node.test.ts` remains a second net for discovering new tables.
  */
 const retentionPolicies: ReadonlyArray<RetentionPolicy> = [
+	{
+		table: 'mcp_cli_execute_nudge_claims',
+		scope: 'per-user',
+		retentionDays: cliExecuteNudgeClaimRetentionDays,
+		batchSize: retentionDefaultBatchSize,
+		description: 'MCP CLI hint delivery markers are pruned after 30 days.',
+	},
 	{
 		table: 'mcp_tasks',
 		scope: 'per-user',
@@ -235,6 +243,7 @@ const retentionPolicyExemptions: ReadonlyArray<RetentionPolicyExemption> =
 
 export type RetentionPruneResult = {
 	memorySuppressions: number
+	cliExecuteNudgeClaims: number
 	platformFeedback: number
 	publishedBundleArtifacts: {
 		deletedRows: number
@@ -831,6 +840,7 @@ export async function pruneRetention(input: {
 	const auditDb = input.env.AUDIT_DB
 	const result: RetentionPruneResult = {
 		memorySuppressions: 0,
+		cliExecuteNudgeClaims: 0,
 		platformFeedback: 0,
 		publishedBundleArtifacts: {
 			deletedRows: 0,
@@ -925,6 +935,32 @@ export async function pruneRetention(input: {
 					retentionDefaultBatchSize,
 				)) >= retentionDefaultBatchSize,
 		})),
+		{
+			table: 'mcp_cli_execute_nudge_claims',
+			done: false,
+			run: async () => {
+				const batch = await runD1WithRetry(() =>
+					db
+						.prepare(
+							`DELETE FROM mcp_cli_execute_nudge_claims
+							 WHERE (person_id, conversation_id) IN (
+							   SELECT person_id, conversation_id
+							   FROM mcp_cli_execute_nudge_claims
+							   WHERE created_at < ?
+							   ORDER BY created_at
+							   LIMIT ?
+							 )`,
+						)
+						.bind(
+							cutoffIso(now, cliExecuteNudgeClaimRetentionDays),
+							retentionDefaultBatchSize,
+						)
+						.run(),
+				)
+				result.cliExecuteNudgeClaims += batch.meta.changes
+				return batch.meta.changes >= retentionDefaultBatchSize
+			},
+		},
 		countTask(
 			'mcp_memory_conversation_suppressions',
 			() => pruneMemorySuppressionsForRetention({ db, now }),
