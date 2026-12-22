@@ -225,6 +225,8 @@ export function RecordTablePagination({
 }) {
 	const { pageIndex, pageSize } = model.state.pagination
 	const total = model.getRowCount()
+	// An empty first page has nothing to page through.
+	if (pageIndex === 0 && total === 0) return null
 	if (
 		hideWhenShort &&
 		pageIndex === 0 &&
