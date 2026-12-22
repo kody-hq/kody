@@ -26,7 +26,6 @@ import {
 import { plainHighlightedCode } from '#universal/highlighted-code.ts'
 import type { AccountJobDetail } from '#universal/loader-data.ts'
 import { relocateAccountHref } from '#universal/org-pages.ts'
-import { routes } from '#universal/routes.ts'
 import {
 	cardTitleCss,
 	descriptionCss,
@@ -84,6 +83,7 @@ export function renderAccountJobDetail(input: {
 	actorKey: string | null
 	username: string
 	orgSlug?: string | null
+	work?: string
 	currentHref: string
 	detail: JobDetailForPage
 	isMutating: boolean
@@ -92,16 +92,9 @@ export function renderAccountJobDetail(input: {
 		id: string
 		killSwitchEnabled: boolean
 	}>
-	navigateToList: () => void
 }) {
-	const {
-		username,
-		detail,
-		isMutating,
-		runJobAction,
-		setKillSwitchAction,
-		navigateToList,
-	} = input
+	const { username, detail, isMutating, runJobAction, setKillSwitchAction } =
+		input
 	return (
 		<section css={recordBodyCss}>
 			<div css={{ display: 'grid', gap: spacing.xs }}>
@@ -220,6 +213,7 @@ export function renderAccountJobDetail(input: {
 					query={jobRecentRunsQuery(input.actorKey, {
 						orgSlug: input.orgSlug,
 						jobId: detail.id,
+						work: input.work,
 					})}
 					label="Recent runs"
 					loadWhenVisible
@@ -238,6 +232,7 @@ export function renderAccountJobDetail(input: {
 					query={jobParamsQuery(input.actorKey, {
 						orgSlug: input.orgSlug,
 						jobId: detail.id,
+						work: input.work,
 					})}
 					label="Params"
 					loadWhenVisible

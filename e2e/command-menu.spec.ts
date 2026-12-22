@@ -200,7 +200,16 @@ test('an open Search respects pins and clears from another tab', async ({
 	const read = () =>
 		other.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}'), key)
 	expect((await read())[id]?.pinned).toBe(true)
-	await other.evaluate((key) => localStorage.removeItem(key), key)
+	// A history clear is an empty record. The original key stays readable
+	// by an older client without taking precedence over the current one.
+	const legacyKey = 'kody:commands:v1:' + user.username
+	expect(
+		await other.evaluate(
+			(key) => JSON.parse(localStorage.getItem(key)!),
+			legacyKey,
+		),
+	).toEqual(await read())
+	await other.evaluate((key) => localStorage.setItem(key, '{}'), key)
 	await expect(favorite).toHaveCount(0)
 	await search.press('Enter')
 	await expect(page).toHaveURL(/\/account\/security$/)
@@ -210,6 +219,44 @@ test('an open Search respects pins and clears from another tab', async ({
 		expect.objectContaining({ count: 1 }),
 	])
 	expect(history[id]).toBeUndefined()
+	await other.close()
+})
+
+test('two tabs keep both favorites when Web Locks are unavailable', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const user = await seedE2eUser()
+	await login({ ...user, mode: 'login' })
+	await page.context().addInitScript(() => {
+		Object.defineProperty(navigator, 'locks', { value: undefined })
+	})
+	const other = await page.context().newPage()
+	const searches = await Promise.all(
+		[page, other].map(async (tab, index) => {
+			await tab.goto('/account')
+			await waitForClientHydration(tab)
+			await tab.getByRole('button', { name: 'Search and commands' }).click()
+			const dialog = tab.getByRole('dialog', { name: 'Search and commands' })
+			const search = dialog.getByRole('combobox', { name: 'Search Kody' })
+			const label = index ? 'Jobs' : 'Security'
+			await search.fill('page: ' + label)
+			await expect(
+				dialog.getByRole('option', { name: new RegExp(label) }).first(),
+			).toBeVisible()
+			return search
+		}),
+	)
+	await Promise.all(searches.map((search) => search.press(`${mod}+p`)))
+	await expect
+		.poll(() =>
+			page.evaluate((key) => {
+				const history = JSON.parse(localStorage.getItem(key) ?? '{}')
+				return Object.keys(history).filter((id) => history[id].pinned).length
+			}, 'kody:commands:v2:' + user.username),
+		)
+		.toBe(2)
 	await other.close()
 })
 

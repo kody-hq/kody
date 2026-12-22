@@ -45,9 +45,9 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/jobs')({
 })
 function Page() {
 	const { actorKey, pageLocation, pageQueryInput } = Route.useRouteContext()
-	const { orgSlug, jobId } = pageQueryInput
+	const { jobId } = pageQueryInput
 	const payload = useJobsList(actorKey, pageQueryInput)
-	const selectedJob = useJobDetail(actorKey, orgSlug, jobId)
+	const selectedJob = useJobDetail(actorKey, pageQueryInput)
 	return (
 		<AccountJobsPage
 			selectedId={jobId}

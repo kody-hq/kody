@@ -27,6 +27,7 @@ import { capabilityGrantLines, loadApprovalItemView } from './item-views.ts'
 import {
 	approvalBundleClaimLeaseMs,
 	listApprovalLinksForPerson,
+	planApprovalBundleInsert,
 	deleteApprovalBundlesForMember,
 } from './repo.ts'
 import { createApprovalBundle, loadApprovalBundleView } from './service.ts'
@@ -663,7 +664,8 @@ test('Waiting shows only unexpired approval links for the current person and wor
 		t.agent('bea'),
 	)
 	const scope = { orgId: t.acmeId, personUserId: t.people.bea.personId }
-	const links = await listApprovalLinksForPerson(t.db, scope)
+	const { links, nextCursor } = await listApprovalLinksForPerson(t.db, scope)
+	expect(nextCursor).toBeNull()
 	expect(links).toEqual([
 		{
 			id: created.bundleId,
@@ -676,13 +678,48 @@ test('Waiting shows only unexpired approval links for the current person and wor
 			...scope,
 			personUserId: t.people.ann.personId,
 		}),
-	).resolves.toEqual([])
+	).resolves.toEqual({ links: [], nextCursor: null })
 	await expect(
 		listApprovalLinksForPerson(t.db, { ...scope, orgId: 'other' }),
-	).resolves.toEqual([])
+	).resolves.toEqual({ links: [], nextCursor: null })
 	await expect(
 		listApprovalLinksForPerson(t.db, { ...scope, now: new Date('2100-01-01') }),
-	).resolves.toEqual([])
+	).resolves.toEqual({ links: [], nextCursor: null })
+})
+
+test('Waiting pages through all matching requests with the same creation time', async () => {
+	const t = await setup()
+	const scope = { orgId: t.acmeId, personUserId: t.people.bea.personId }
+	const createdAt = new Date().toISOString()
+	const ids = Array.from(
+		{ length: 12 },
+		(_, index) => 'request-' + (100 + index),
+	)
+	await t.db.batch(
+		ids.map(
+			(id) =>
+				planApprovalBundleInsert(t.db, {
+					...scope,
+					id,
+					createdAt,
+					agentCredentialKind: null,
+					agentCredentialId: null,
+					note: null,
+					items: [],
+				}).statement,
+		),
+	)
+	const first = await listApprovalLinksForPerson(t.db, scope)
+	expect(first.links).toHaveLength(10)
+	expect(first.nextCursor).toEqual({ createdAt, id: 'request-102' })
+	const second = await listApprovalLinksForPerson(t.db, {
+		...scope,
+		before: first.nextCursor,
+	})
+	expect(second.nextCursor).toBeNull()
+	expect([...first.links, ...second.links].map((link) => link.id)).toEqual(
+		ids.reverse(),
+	)
 })
 
 test('an agent bundles pending approvals, and approving from the bundle applies the proposal', async () => {

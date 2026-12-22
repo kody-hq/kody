@@ -154,7 +154,20 @@ export const loadMemoriesPage = createServerFn({ method: 'GET' })
 			),
 		}
 	})
-const jobsOrgInput = z.object({ orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/) })
+const jobDetailInput = z.object({
+	orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
+	work: z.string().min(1).optional(),
+	jobId: z.string().trim().min(1),
+})
+const jobsPageInput = jobDetailInput.partial({ jobId: true }).extend({
+	page: z.number().int().positive().optional(),
+})
+
+function jobsReturnTo({ orgSlug, jobId, work }: z.infer<typeof jobsPageInput>) {
+	const pathname = routes.orgJobs.href({ orgSlug })
+	const target = jobId ? pathname + '/' + encodeURIComponent(jobId) : pathname
+	return work ? target + '?' + new URLSearchParams({ work }) : target
+}
 
 async function jobsScope(orgSlug: string, returnTo: string) {
 	const { loadScopedCollection } = await import('./collection-context.ts')
@@ -179,37 +192,23 @@ async function authorizeJobRead(scope: JobsScope, jobId: string) {
 	)
 }
 
-async function scopedJobsFor(orgSlug: string, jobId: string) {
-	const pathname =
-		routes.orgJobs.href({ orgSlug }) + `/${encodeURIComponent(jobId)}`
-	const scope = await jobsScope(orgSlug, pathname)
-	await authorizeJobRead(scope, jobId)
+async function scopedJobsFor(data: z.infer<typeof jobDetailInput>) {
+	const scope = await jobsScope(data.orgSlug, jobsReturnTo(data))
+	await authorizeJobRead(scope, data.jobId)
 	return scope
 }
 
 export const loadJobsPage = createServerFn({ method: 'GET' })
-	.validator(
-		jobsOrgInput.extend({
-			page: z.number().int().positive().optional(),
-			work: z.string().min(1).optional(),
-			jobId: z.string().trim().min(1).optional(),
-		}),
-	)
+	.validator(jobsPageInput)
 	.handler(async ({ data }) => {
 		const pathname = routes.orgJobs.href({ orgSlug: data.orgSlug })
-		const target = data.jobId
-			? pathname + `/${encodeURIComponent(data.jobId)}`
-			: pathname
-		const returnTo = data.work
-			? target + '?' + new URLSearchParams({ work: data.work })
-			: target
 		const [
 			scope,
 			{ loadAccountJobList },
 			{ loadDocumentHead },
 			{ loadResourceListScope },
 		] = await Promise.all([
-			jobsScope(data.orgSlug, returnTo),
+			jobsScope(data.orgSlug, jobsReturnTo(data)),
 			import('../../src/app/account-jobs-data.ts'),
 			import('./document-head.ts'),
 			import('#worker/authorization/authorize.ts'),
@@ -236,30 +235,30 @@ export const loadJobsPage = createServerFn({ method: 'GET' })
 	})
 
 export const loadJobDetail = createServerFn({ method: 'GET' })
-	.validator(jobsOrgInput.extend({ jobId: z.string().trim().min(1) }))
+	.validator(jobDetailInput)
 	.handler(async ({ data }) => {
 		const [scope, { loadAccountJobDetail }] = await Promise.all([
-			scopedJobsFor(data.orgSlug, data.jobId),
+			scopedJobsFor(data),
 			import('../../src/app/account-jobs-data.ts'),
 		])
 		return loadAccountJobDetail({ ...scope, jobId: data.jobId })
 	})
 
 export const loadJobRecentRuns = createServerFn({ method: 'GET' })
-	.validator(jobsOrgInput.extend({ jobId: z.string().trim().min(1) }))
+	.validator(jobDetailInput)
 	.handler(async ({ data }) => {
 		const [scope, { loadAccountJobRecentRuns }] = await Promise.all([
-			scopedJobsFor(data.orgSlug, data.jobId),
+			scopedJobsFor(data),
 			import('../../src/app/account-jobs-data.ts'),
 		])
 		return loadAccountJobRecentRuns({ ...scope, jobId: data.jobId })
 	})
 
 export const loadJobParams = createServerFn({ method: 'GET' })
-	.validator(jobsOrgInput.extend({ jobId: z.string().trim().min(1) }))
+	.validator(jobDetailInput)
 	.handler(async ({ data }) => {
 		const [scope, { loadAccountJobParams }] = await Promise.all([
-			scopedJobsFor(data.orgSlug, data.jobId),
+			scopedJobsFor(data),
 			import('../../src/app/account-jobs-data.ts'),
 		])
 		const result = await loadAccountJobParams({ ...scope, jobId: data.jobId })
@@ -361,6 +360,38 @@ export const loadWaitingPage = createServerFn({ method: 'GET' })
 				accountWaiting: payload,
 			}),
 		}
+	})
+
+export const loadWaitingApprovals = createServerFn({ method: 'GET' })
+	.validator(
+		z.object({
+			orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
+			before: z
+				.object({
+					createdAt: z.string().datetime(),
+					id: z.string().min(1).max(128),
+				})
+				.nullable(),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [{ loadScopedCollection }, { listApprovalLinksForPerson }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('#worker/approval-bundles/repo.ts'),
+			])
+		const { bindings, user } = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'waiting',
+			returnTo: routes.orgWaiting.href({ orgSlug: data.orgSlug }),
+		})
+		const { actor, org } = user.request
+		if (!actor) return { links: [], nextCursor: null }
+		return listApprovalLinksForPerson(bindings.APP_DB, {
+			orgId: org.id,
+			personUserId: actor.userId,
+			before: data.before,
+		})
 	})
 
 export const loadWaitingStatus = createServerFn({ method: 'GET' })

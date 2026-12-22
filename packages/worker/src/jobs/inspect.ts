@@ -68,27 +68,13 @@ async function listJobRows(input: JobListInput) {
 			throw error
 	}
 
-	// During a Jobs-only rollback, page through the older API and count
-	// only matching rows. Stop as soon as the requested page is full.
-	const batchSize = 101
-	const result: Array<JobRow> = []
-	let matched = 0
-	for (let start = 0; ; start += batchSize) {
-		const rows = await store.listJobsForUser({
-			userId,
-			...filters,
-			limit: batchSize,
-			offset: start,
-		})
-		for (const row of rows) {
-			if (!visible(row)) continue
-			if (matched >= offset) result.push(row)
-			matched++
-			if (result.length === limit || matched === visibleJobIds?.size)
-				return result
-		}
-		if (rows.length < batchSize) return result
-	}
+	// Remove when: every supported Jobs rollback target has listScopedJobsForUser.
+	// A legacy worker orders jobs by a mutable next_run_at. Two OFFSET
+	// reads can skip or repeat a job if it completes between requests.
+	const rows = await store.listJobsForUser({ userId, ...filters })
+	return rows
+		.filter(visible)
+		.slice(offset, limit === undefined ? undefined : offset + limit)
 }
 
 export async function getJob(input: {

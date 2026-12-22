@@ -11,8 +11,8 @@ const schema = z.record(
 		pinned: z.boolean().optional(),
 	}),
 )
-// Older Search tabs write whole snapshots. Import their history until the
-// first edit, then keep those writers separate, even after a clear.
+// Older Search tabs replace whole snapshots. Import once, then read only the
+// current version so an older writer can't undo a pin or a clear.
 const historyPrefix = 'kody:commands:v2:'
 export const historyKeyFor = (username: string | undefined) =>
 	historyPrefix + (username ?? 'public')
@@ -119,7 +119,43 @@ async function editCommandHistory(
 		if (!(error instanceof DOMException && error.name === 'SecurityError'))
 			throw error
 	}
-	commit()
+	// IndexedDB also serializes overlapping read/write transactions across tabs.
+	// Keep the snapshot in localStorage so Search can still read synchronously.
+	let started = false
+	try {
+		await withHistoryTransaction(key, () => {
+			started = true
+			commit()
+		})
+	} catch (error) {
+		if (started) throw error
+		// Both coordination APIs can be blocked in restricted browsing contexts.
+		commit()
+	}
+}
+
+function withHistoryTransaction(key: string, commit: () => void) {
+	return new Promise<void>((resolve, reject) => {
+		const open = indexedDB.open('kody-command-edits', 1)
+		open.onupgradeneeded = () => open.result.createObjectStore('history')
+		open.onerror = () => reject(open.error)
+		open.onsuccess = () => {
+			const db = open.result
+			try {
+				const tx = db.transaction('history', 'readwrite')
+				tx.onabort = () => reject(tx.error)
+				// The request fires only once this transaction has exclusive access.
+				tx.objectStore('history').getKey(key).onsuccess = () => {
+					commit()
+					resolve()
+				}
+			} catch (error) {
+				reject(error)
+			} finally {
+				db.close()
+			}
+		}
+	})
 }
 
 function saveCommandHistory(key: string, history: CommandHistory) {
@@ -136,9 +172,11 @@ function saveCommandHistory(key: string, history: CommandHistory) {
 		localStorage.setItem(key, value)
 		localEdits.delete(key)
 		try {
-			localStorage.removeItem(previousHistoryKey(key))
+			// Remove when: all supported rollback versions of Search read v2.
+			// Mirror writes and clears without letting v1 overwrite current edits.
+			localStorage.setItem(previousHistoryKey(key), value)
 		} catch {
-			// The new record already takes precedence.
+			// The current record was saved successfully.
 		}
 	} catch {
 		localEdits.set(key, { base: storedHistory(key) ?? null, value })

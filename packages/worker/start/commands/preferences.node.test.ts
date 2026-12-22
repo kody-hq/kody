@@ -15,13 +15,12 @@ function browser() {
 	vi.stubGlobal('window', new EventTarget())
 	vi.stubGlobal('localStorage', {
 		getItem: (key: string) => saved.get(key) ?? null,
-		removeItem: (key: string) => saved.delete(key),
 		setItem: vi.fn((key: string, value: string) => saved.set(key, value)),
 	})
 	return saved
 }
 
-test('an old Search tab cannot replace migrated favorites or undo a clear', async () => {
+test('a rolled-back Search can read favorites and clears without overwriting the current version', async () => {
 	const saved = browser()
 	vi.stubGlobal('navigator', {})
 	const previousKey = 'kody:commands:v1:migration'
@@ -32,14 +31,17 @@ test('an old Search tab cannot replace migrated favorites or undo a clear', asyn
 	saved.set(previousKey, previous)
 	expect(readCommandHistory(key).old?.pinned).toBe(true)
 	await updateCommandHistory(key, 'new', 'togglePin')
-	expect(saved.has(previousKey)).toBe(false)
+	expect(JSON.parse(saved.get(previousKey)!)).toMatchObject({
+		old: { pinned: true },
+		new: { pinned: true },
+	})
 	saved.set(previousKey, previous)
 	expect(readCommandHistory(key)).toMatchObject({
 		old: { pinned: true },
 		new: { pinned: true },
 	})
 	await clearCommandHistory(key)
-	expect(saved.has(previousKey)).toBe(false)
+	expect(JSON.parse(saved.get(previousKey)!)).toEqual({})
 	saved.set(previousKey, previous)
 	expect(readCommandHistory(key)).toEqual({})
 })
@@ -60,7 +62,7 @@ test('when writes fail, edits belong to one actor and persist with the next succ
 		pinned: true,
 		count: 1,
 	})
-	saved.delete(key)
+	saved.clear()
 	expect(readCommandHistory(key)).toEqual({})
 })
 

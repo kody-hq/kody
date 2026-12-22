@@ -172,6 +172,26 @@ test.each([
 	},
 )
 
+test('each detail-only read keeps the work filter when a cached Jobs list outlives the session', async () => {
+	for (const read of [loadJobDetail, loadJobParams, loadJobRecentRuns]) {
+		mocks.readAuthenticatedAppUser.mockResolvedValueOnce(null)
+		await expect(
+			read({ data: { orgSlug: 'acme', jobId: otherJob, work: 'a&view=all' } }),
+		).rejects.toMatchObject({
+			options: {
+				href:
+					'https://kody.test/login?' +
+					new URLSearchParams({
+						redirectTo:
+							'/@acme/-/jobs/' +
+							encodeURIComponent(otherJob) +
+							'?work=a%26view%3Dall',
+					}),
+			},
+		})
+	}
+})
+
 test('an Owner reads every job and workflow', async () => {
 	await createEnv('owner')
 	await loadJobsPage({ data: { orgSlug: 'acme' } })

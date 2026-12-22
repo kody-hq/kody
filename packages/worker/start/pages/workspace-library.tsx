@@ -160,6 +160,8 @@ export function WorkList({
 							href={item.appHref}
 							onClick={async (event) => {
 								if (event.defaultPrevented) return
+								const from = window.location.href
+								const destination = event.currentTarget.href
 								const recorded = visit(item.kodyId)
 								if (
 									event.button !== 0 ||
@@ -171,11 +173,12 @@ export function WorkList({
 									return
 								// A full navigation cancels a queued Web Lock request.
 								event.preventDefault()
-								const link = event.currentTarget
 								try {
 									await recorded
 								} finally {
-									if (link.isConnected) window.location.assign(link.href)
+									// On Home, recording a visit can move the link to Recently used.
+									if (window.location.href === from)
+										window.location.assign(destination)
 								}
 							}}
 							reloadDocument

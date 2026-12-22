@@ -125,8 +125,14 @@ test('an approval request can be reopened from the sidebar without the original 
 	const user = await seedE2eUser()
 	const id = seedStableUserIdFromEmail(user.email)
 	const bundleId = randomUUID()
+	const newer = Array.from(
+		{ length: 10 },
+		() =>
+			`('${randomUUID()}','${id}','${id}',NULL,'[]','${new Date().toISOString()}')`,
+	)
 	executeE2eD1Command(`INSERT INTO approval_bundles (id,org_id,person_user_id,note,items_json,created_at) VALUES
-		('${bundleId}','${id}','${id}','Review calendar access','[]','${new Date().toISOString()}')`)
+		${newer.join(',')},
+		('${bundleId}','${id}','${id}','Review calendar access','[]','${new Date(Date.now() - 60_000).toISOString()}')`)
 	await login({ ...user, mode: 'login' })
 	const base = '/@' + user.username + '/-/'
 	await page.goto(base + 'home')
@@ -134,9 +140,15 @@ test('an approval request can be reopened from the sidebar without the original 
 	const rail = page.getByRole('navigation', { name: 'Workspace sections' })
 	await rail.locator('summary').filter({ hasText: 'Runs & activity' }).click()
 	await rail.getByRole('link', { name: 'Waiting', exact: true }).click()
-	const link = page.getByRole('link', { name: /Review approvals from/ })
-	await expect(link).toHaveAttribute('href', base + 'approvals/' + bundleId)
-	await link.click()
+	const links = page.getByRole('link', { name: /Review approvals from/ })
+	await expect(links).toHaveCount(10)
+	await page.getByRole('button', { name: 'Show older requests' }).click()
+	await expect(links).toHaveCount(11)
+	await expect(links.last()).toHaveAttribute(
+		'href',
+		base + 'approvals/' + bundleId,
+	)
+	await links.last().click()
 	await expect(page.getByTestId('approval-bundle-note')).toContainText(
 		'Review calendar access',
 	)
@@ -186,7 +198,7 @@ test('a scoped Jobs URL keeps the work ID separate from text search', async ({
 	)
 })
 
-test('Open app records a queued visit and Recent rechecks access on an idle page', async ({
+test('Open app from Home records a queued first visit and Recent rechecks access on an idle page', async ({
 	page,
 	login,
 	seedE2eUser,
@@ -201,8 +213,11 @@ test('Open app records a queued visit and Recent rechecks access on an idle page
 			'team-calendar', '', 'source-${id}', 1, 1)`)
 	await login({ ...user, mode: 'login' })
 	const base = '/@' + user.username + '/-/'
-	await page.goto(base + 'library')
+	await page.goto(base + 'home')
 	await waitForClientHydration(page)
+	await expect(
+		page.getByRole('heading', { name: 'Recently updated' }),
+	).toBeVisible()
 	const open = page.locator('main#main').getByRole('link', { name: 'Open app' })
 	const app = new URL((await open.getAttribute('href'))!, page.url()).href
 	await page.route(app, (route) =>
@@ -226,7 +241,7 @@ test('Open app records a queued visit and Recent rechecks access on an idle page
 		'kody:commands:v2:' + user.username,
 	)
 	await open.click()
-	await expect(page).toHaveURL(base + 'library', { timeout: 1000 })
+	await expect(page).toHaveURL(base + 'home', { timeout: 1000 })
 	await page.evaluate(() => window.dispatchEvent(new Event('release-history')))
 	await expect(page).toHaveURL(app)
 	await page.clock.install()

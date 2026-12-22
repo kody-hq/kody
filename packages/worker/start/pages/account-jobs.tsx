@@ -101,8 +101,6 @@ export function AccountJobsPage({
 	const messageTone = feedback?.tone ?? 'info'
 
 	const router = useRouter()
-	const navigate = (href: string) =>
-		void router.navigate({ to: href, resetScroll: false })
 
 	function getCurrentHref() {
 		return currentHref
@@ -403,6 +401,7 @@ export function AccountJobsPage({
 				record={
 					detail
 						? renderAccountJobDetail({
+								work: filters.work,
 								actorKey,
 								username,
 								orgSlug,
@@ -425,11 +424,6 @@ export function AccountJobsPage({
 												orgSlug,
 											}),
 									}),
-								navigateToList: () => {
-									navigate(
-										jobsRoute.buildListHref(getCurrentSearch(), currentHref),
-									)
-								},
 							})
 						: showJobNotFound
 							? renderJobDetailPlaceholder(

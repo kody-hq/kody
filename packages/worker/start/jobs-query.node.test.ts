@@ -59,6 +59,19 @@ it('reuses the current list page when selecting and revisiting jobs', async () =
 		page: 2,
 		work: '123',
 	})
+	await loadJobsQuery(
+		client,
+		'actor',
+		{ ...input, work, jobId: 'filtered' },
+		false,
+	)
+	expect(detail.mock.lastCall?.[0].data).toEqual({
+		orgSlug: 'team',
+		jobId: 'filtered',
+		work: '123',
+	})
+	await loadJobsQuery(client, 'actor', { ...input, jobId: 'filtered' }, false)
+	expect(detail).toHaveBeenCalledTimes(3)
 	client.clear()
 
 	const cold = new QueryClient()
@@ -75,7 +88,7 @@ it('reuses the current list page when selecting and revisiting jobs', async () =
 		page: 2,
 		jobId: 'direct',
 	})
-	expect(detail).toHaveBeenCalledTimes(2)
+	expect(detail).toHaveBeenCalledTimes(3)
 	expect(
 		cold.getQueryData([
 			'page',

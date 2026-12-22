@@ -85,24 +85,47 @@ export function planApprovalBundleInsert(
 	return { record, statement }
 }
 
-/** Same person, workspace, and expiry checks as opening a bundle. Decisions stay on the review page. */
+const approvalLinksPageSize = 10
+
+/** Recent review links for the same person, workspace, and expiry window as the bundle. */
 export async function listApprovalLinksForPerson(
 	db: D1Database,
-	input: { orgId: string; personUserId: string; now?: Date },
+	input: {
+		orgId: string
+		personUserId: string
+		now?: Date
+		before?: { createdAt: string; id: string } | null
+	},
 ) {
 	const cutoff = new Date(
 		(input.now?.getTime() ?? Date.now()) - approvalBundleTtlMs,
 	)
+	const { before } = input
 	const { results } = await db
 		.prepare(
 			`SELECT id, note, created_at AS createdAt
-		FROM approval_bundles
-		WHERE org_id = ? AND person_user_id = ? AND created_at > ?
-		ORDER BY created_at DESC, id`,
+			FROM approval_bundles
+			WHERE org_id = ? AND person_user_id = ? AND created_at > ?
+				${before ? 'AND (created_at, id) < (?, ?)' : ''}
+			ORDER BY created_at DESC, id DESC LIMIT ?`,
 		)
-		.bind(input.orgId, input.personUserId, cutoff.toISOString())
+		.bind(
+			input.orgId,
+			input.personUserId,
+			cutoff.toISOString(),
+			...(before ? [before.createdAt, before.id] : []),
+			approvalLinksPageSize + 1,
+		)
 		.all<{ id: string; note: string | null; createdAt: string }>()
-	return results
+	const links = results.slice(0, approvalLinksPageSize)
+	const last = links.at(-1)
+	return {
+		links,
+		nextCursor:
+			last && results.length > links.length
+				? { createdAt: last.createdAt, id: last.id }
+				: null,
+	}
 }
 
 /** The bundle when it belongs to this person in this org; null otherwise. */
