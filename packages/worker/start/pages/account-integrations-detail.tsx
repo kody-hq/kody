@@ -318,33 +318,6 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 					<p css={descriptionCss}>
 						{accountsConnectedCopy(selectedApp.connections.length)}
 					</p>
-					{!canWriteShared || isBuiltInApp(selectedApp) ? null : (
-						<Button
-							type="button"
-							data-testid="delete-integration"
-							aria-label={
-								deleteAppConfirmation.armed
-									? `Confirm delete integration "${oauthAppTitle(selectedApp)}"`
-									: `Delete integration "${oauthAppTitle(selectedApp)}"`
-							}
-							title={
-								deleteAppConfirmation.armed
-									? `Click again to delete "${oauthAppTitle(selectedApp)}" and every connected account`
-									: `Delete "${oauthAppTitle(selectedApp)}" and every connected account`
-							}
-							variant="danger"
-							onBlur={deleteAppConfirmation.reset}
-							onClick={() => {
-								if (deleteAppConfirmation.armed)
-									void startDeleteApp(selectedApp)
-								else deleteAppConfirmation.arm()
-							}}
-						>
-							{deleteAppConfirmation.armed
-								? 'Confirm delete'
-								: 'Delete integration'}
-						</Button>
-					)}
 				</div>
 			</header>
 
@@ -744,6 +717,33 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 						)}
 					</>,
 				)}
+			{!canWriteShared || isBuiltInApp(selectedApp) ? null : (
+				<Button
+					type="button"
+					data-testid="delete-integration"
+					aria-label={
+						deleteAppConfirmation.armed
+							? `Confirm delete integration "${oauthAppTitle(selectedApp)}"`
+							: `Delete integration "${oauthAppTitle(selectedApp)}"`
+					}
+					title={
+						deleteAppConfirmation.armed
+							? `Click again to delete "${oauthAppTitle(selectedApp)}" and every connected account`
+							: `Delete "${oauthAppTitle(selectedApp)}" and every connected account`
+					}
+					variant="danger"
+					css={{ justifySelf: 'start' }}
+					onBlur={deleteAppConfirmation.reset}
+					onClick={() => {
+						if (deleteAppConfirmation.armed) void startDeleteApp(selectedApp)
+						else deleteAppConfirmation.arm()
+					}}
+				>
+					{deleteAppConfirmation.armed
+						? 'Confirm delete'
+						: 'Delete integration'}
+				</Button>
+			)}
 		</section>
 	)
 }
