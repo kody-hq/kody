@@ -714,7 +714,8 @@ test.each([
 		nextFiles['package.json'] = JSON.stringify(manifest)
 	}
 	if (scenario === 'unchanged need') {
-		const call = 'export const open = () => credential("mail")'
+		const call =
+			'import { credential } from "kody:runtime"\nexport const open = () => credential("mail")'
 		await write('commit-a', {
 			...files,
 			'index.ts': files['index.ts'] + '\n' + call,
