@@ -149,6 +149,7 @@ exports[`contextRuns allow list snapshot 1`] = `
   "repoStatus",
   "repoTree",
   "repoUpdate",
+  "runExecutionCounts",
   "runGet",
   "runList",
   "runSummary",
