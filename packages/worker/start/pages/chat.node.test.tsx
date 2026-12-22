@@ -109,9 +109,9 @@ function snapshot(patch: Partial<ChatSnapshot> = {}): ChatSnapshot {
 	}
 }
 
-function pendingPage() {
-	let resolve!: (value: ChatSnapshot) => void
-	const promise = new Promise<ChatSnapshot>((done) => {
+function pendingPage<T = ChatSnapshot>() {
+	let resolve!: (value: T) => void
+	const promise = new Promise<T>((done) => {
 		resolve = done
 	})
 	return { promise, resolve }
@@ -153,6 +153,83 @@ function connect(initial: ChatSnapshot) {
 	})
 	return { sockets, session }
 }
+
+test('a matching socket receipt clears only our pending text even if HTTP fails after the next send', async () => {
+	const { session, sockets } = connect(snapshot())
+	const first = { id: crypto.randomUUID(), text: 'Pier' }
+	const second = { id: crypto.randomUUID(), text: 'Lanterns' }
+	const lost = pendingPage<ChatActionResult>()
+	const next = pendingPage<ChatActionResult>()
+	action.mockReturnValueOnce(lost.promise).mockReturnValueOnce(next.promise)
+	const oldRequest = session.sendText(first)
+	expect(session.pendingText()).toMatchObject(first)
+	expect(session.read().snapshot.cursor).toBe(1)
+	expect(session.read().snapshot.events).toHaveLength(1)
+	// An unrelated participant cannot acknowledge the sender's draft.
+	sockets[0]!.sendFrame({
+		type: 'event',
+		event: { ...message(2, first.text), clientId: first.id },
+	})
+	expect(session.pendingText()).toMatchObject(first)
+	sockets[0]!.sendFrame({
+		type: 'event',
+		event: { ...message(3, first.text), actor: person, clientId: first.id },
+	})
+	expect(session.pendingText()).toBeUndefined()
+	const newer = session.sendText(second)
+	lost.resolve({ error: 'Lost connection' })
+	await oldRequest
+	expect(session.pendingText()).toMatchObject(second)
+	expect(session.pendingText()?.error).toBeUndefined()
+	next.resolve({
+		event: { ...message(4, second.text), actor: person, clientId: second.id },
+	})
+	await newer
+	expect(session.pendingText()).toBeUndefined()
+	expect(session.read().snapshot.cursor).toBe(4)
+})
+
+test('failed thread text retries with its original id and reply target independently of the room draft', async () => {
+	const session = new ChatSession(snapshot())
+	const draft = { id: crypto.randomUUID(), text: 'Dusk', replyTo: 1 }
+	const root = { id: crypto.randomUUID(), text: 'Other discussion' }
+	action.mockResolvedValueOnce({ error: 'Retry later' })
+	await session.sendText(draft, 1)
+	const retry = session.pendingText(1)!
+	expect(retry).toMatchObject({ ...draft, error: 'Retry later' })
+	expect(session.pendingText()).toBeUndefined()
+	action.mockRejectedValueOnce(new Error('Room disconnected'))
+	await session.sendText(root)
+	expect(session.pendingText()?.error).toBe('Room disconnected')
+	action.mockResolvedValueOnce({
+		event: {
+			...message(2, draft.text),
+			clientId: draft.id,
+			actor: person,
+			threadId: 1,
+			replyTo: 1,
+		},
+	})
+	await session.sendText(retry, 1)
+	expect(action).toHaveBeenLastCalledWith({
+		data: {
+			orgSlug: 'studio',
+			action: {
+				type: 'send',
+				room_id: roomId,
+				thread_id: 1,
+				reply_to: 1,
+				client_id: draft.id,
+				text: draft.text,
+			},
+		},
+	})
+	expect(session.pendingText(1)).toBeUndefined()
+	expect(session.pendingText()).toMatchObject(root)
+	session.discardText()
+	expect(session.pendingText()).toBeUndefined()
+	expect(session.read().snapshot.cursor).toBe(2)
+})
 
 test('a later send acknowledgement cannot skip an earlier page of reactions or duplicate an echoed message', async () => {
 	const question = {

@@ -13,7 +13,7 @@ import {
 } from '#universal/styles/tokens.ts'
 import { Attachment } from './attachments.tsx'
 import { messageText } from './mentions.tsx'
-import type { ChatSession } from './session.ts'
+import { withReaction, type ChatSession } from './session.ts'
 import {
 	Avatar,
 	ChatError,
@@ -71,6 +71,13 @@ export const Message = memo(function Message({
 		button?.focus()
 	}, [])
 	const [choosing, setChoosing] = useState(false)
+	const [pendingReaction, setPendingReaction] = useState<{
+		emoji: string
+		active: boolean
+	} | null>(null)
+	const reactions = pendingReaction
+		? withReaction(message, { ...pendingReaction, actor: self })
+		: message.reactions
 	const { actor, question, answer, sequence } = message
 	const mine = actor.id === self.id
 	const agent = actor.kind === 'agent'
@@ -81,19 +88,25 @@ export const Message = memo(function Message({
 		(!question.approval || self.kind === 'human')
 
 	function react(emoji: string) {
+		if (task.pending) return
 		const active = !message.reactions
 			.find((item) => item.emoji === emoji)
 			?.by.includes(self.id)
 		setChoosing(false)
-		void task.run(() =>
-			session.submit({
-				type: 'react',
-				room_id: session.roomId,
-				sequence,
-				emoji,
-				active,
-			}),
-		)
+		setPendingReaction({ emoji, active })
+		void task.run(async () => {
+			try {
+				await session.submit({
+					type: 'react',
+					room_id: session.roomId,
+					sequence,
+					emoji,
+					active,
+				})
+			} finally {
+				setPendingReaction(null)
+			}
+		})
 	}
 	const body = message.text ? (
 		<div
@@ -353,9 +366,9 @@ export const Message = memo(function Message({
 						) : null}
 					</Stack>
 				) : null}
-				{message.reactions.length ? (
+				{reactions.length ? (
 					<Inline gap="xs" role="group" aria-label="Reactions">
-						{message.reactions.map(({ emoji, by }) => {
+						{reactions.map(({ emoji, by }) => {
 							const pressed = by.includes(self.id)
 							return (
 								<Button
@@ -417,7 +430,7 @@ export const Message = memo(function Message({
 								variant="ghost"
 								title={label}
 								aria-label={label}
-								aria-pressed={message.reactions.some(
+								aria-pressed={reactions.some(
 									(item) => item.emoji === emoji && item.by.includes(self.id),
 								)}
 								disabled={task.pending}

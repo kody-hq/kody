@@ -195,6 +195,83 @@ test('a partner in another workspace reviews a file, answers in real time and re
 	}
 })
 
+test('a delayed send leaves the next draft editable and a failed reaction rolls back', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = 'author-' + randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	await login({ ...owner, mode: 'login' })
+	await page.goto('/@' + username + '/-/chat')
+	await waitForClientHydration(page)
+	await page.getByRole('button', { name: 'Create room', exact: true }).click()
+	const dialog = page.getByRole('dialog')
+	await dialog.getByLabel('Room name').fill('Lighting checks')
+	await dialog.getByRole('button', { name: 'Create room' }).click()
+	await expect(page).toHaveURL(/\?room=/)
+
+	let failSend!: () => void
+	let failReaction!: () => void
+	const first = new Promise<void>((resolve) => {
+		failSend = resolve
+	})
+	const reaction = new Promise<void>((resolve) => {
+		failReaction = resolve
+	})
+	let sends = 0
+	const sent = 'Light the lanterns'
+	const draft = 'Keep the pier dark'
+	await page.route('**/_serverFn/**', async (route) => {
+		const body = route.request().postData() ?? ''
+		if (body.includes(sent) && !sends++) {
+			await first
+			return route.abort('failed')
+		}
+		if (body.includes('emoji')) {
+			await reaction
+			return route.abort('failed')
+		}
+		return route.fallback()
+	})
+	try {
+		const message = page.getByRole('textbox', { name: 'Message', exact: true })
+		const history = page.getByRole('log')
+		await message.fill(sent)
+		await page.getByRole('button', { name: 'Send message' }).click()
+		await expect(
+			page.getByRole('status').filter({ hasText: sent }),
+		).toContainText('Sending')
+		await expect(history).not.toContainText(sent)
+		await expect(message).toHaveValue('')
+		await message.pressSequentially(draft)
+		failSend()
+		const failure = page.getByRole('alert').filter({ hasText: sent })
+		await expect(failure).toContainText('Send unconfirmed')
+		await failure.getByRole('button', { name: 'Retry' }).click()
+		await expect(history.getByText(sent, { exact: true })).toHaveCount(1)
+		await expect(failure).toHaveCount(0)
+		await expect(message).toHaveValue(draft)
+		expect(sends).toBe(2)
+		const posted = history.getByRole('article').filter({ hasText: sent })
+		await posted.hover()
+		await posted.getByRole('button', { name: 'Add reaction' }).click()
+		await posted.getByRole('button', { name: 'Thumbs up' }).click()
+		const reactions = posted.getByRole('group', { name: 'Reactions' })
+		await expect(reactions).toContainText('👍')
+		failReaction()
+		await expect(reactions).toHaveCount(0)
+		await expect(posted.getByRole('alert')).toBeVisible()
+		await expect(message).toHaveValue(draft)
+	} finally {
+		failSend()
+		failReaction()
+	}
+})
+
 test('a browser tab stays private until confirmation and its thread survives the live stream', async ({
 	page,
 	seedE2eUser,

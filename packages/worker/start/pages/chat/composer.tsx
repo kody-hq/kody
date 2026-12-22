@@ -21,7 +21,7 @@ import {
 	uploadChatFile,
 	type LocalFile,
 } from './attachments.tsx'
-import { mentionSuggestions } from './mentions.tsx'
+import { mentionSuggestions, messageText } from './mentions.tsx'
 import type { ChatSession } from './session.ts'
 import {
 	ChatError,
@@ -199,8 +199,12 @@ export function Composer({
 	const task = useChatTask()
 	const locked = snapshot.paused || !snapshot.room.canWrite
 	const busy = locked || task.pending
+	const pending = session.pendingText(threadId)
 	const canSend =
-		!busy && !recording && (!!text.trim() || (files.length > 0 && !question))
+		!busy &&
+		!pending &&
+		!recording &&
+		(!!text.trim() || (files.length > 0 && !question))
 	const mentions = mentionSuggestions(snapshot, text, caret)
 	const selected = mentions ? choice % mentions.options.length : 0
 	const room = snapshot.room
@@ -265,8 +269,21 @@ export function Composer({
 		},
 	}))
 
-	async function send() {
+	function send() {
 		if (!canSend || sending.current) return
+		if (files.length || question) return void task.run(sendWithDetails)
+		task.setError(null)
+		void session.sendText(
+			{ id: crypto.randomUUID(), text: text.trim(), replyTo: reply?.sequence },
+			threadId,
+		)
+		change('')
+		setReply(null)
+		onSent()
+		input.current?.focus()
+	}
+
+	async function sendWithDetails() {
 		const controller = new AbortController()
 		sending.current = controller
 		const id = (clientId.current ??= crypto.randomUUID())
@@ -331,7 +348,7 @@ export function Composer({
 		<form
 			onSubmit={(event) => {
 				event.preventDefault()
-				void task.run(send)
+				send()
 			}}
 			css={{
 				...stackCss('sm'),
@@ -345,6 +362,58 @@ export function Composer({
 				},
 			}}
 		>
+			{!import.meta.env.SSR && pending ? (
+				<Stack gap="xs" role={pending.error ? 'alert' : 'status'}>
+					<Inline gap="sm" css={muted}>
+						<strong>
+							<bdi>{snapshot.self.name}</bdi>
+						</strong>
+						{pending.replyTo ? chatIcon('reply', 15) : null}
+						{pending.error ? (
+							<>
+								<span css={{ color: colors.warningText }}>
+									Send unconfirmed
+								</span>
+								<Button
+									type="button"
+									size="xs"
+									variant="secondary"
+									disabled={locked}
+									onClick={() => void session.sendText(pending, threadId)}
+								>
+									Retry
+								</Button>
+								<Button
+									type="button"
+									size="xs"
+									variant="ghost"
+									onClick={() => session.discardText(threadId)}
+								>
+									Discard
+								</Button>
+							</>
+						) : (
+							'Sending…'
+						)}
+					</Inline>
+					<div
+						dir="auto"
+						css={{
+							whiteSpace: 'pre-wrap',
+							overflowWrap: 'anywhere',
+							maxHeight: '12dvh',
+							overflowY: 'auto',
+						}}
+					>
+						{messageText(pending.text)}
+					</div>
+					{pending.error ? (
+						<span css={{ ...muted, overflowWrap: 'anywhere' }}>
+							{pending.error}
+						</span>
+					) : null}
+				</Stack>
+			) : null}
 			{task.error ? (
 				<ChatError message={task.error} dismiss={() => task.setError(null)} />
 			) : null}
@@ -557,7 +626,7 @@ export function Composer({
 							!matchMedia('(pointer: coarse)').matches)
 					) {
 						event.preventDefault()
-						if (canSend) void task.run(send)
+						send()
 					}
 				}}
 				css={{

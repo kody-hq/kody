@@ -26,7 +26,20 @@ function updateMessage(
 		const { actor, choice, at } = event
 		return { ...message, answer: { actor, choice, at } }
 	}
-	const { emoji, actor, active } = event
+	return { ...message, reactions: withReaction(message, event) }
+}
+
+export function withReaction(
+	message: ChatMessage,
+	{
+		emoji,
+		actor,
+		active,
+	}: Pick<
+		Extract<ChatEvent, { type: 'reaction' }>,
+		'emoji' | 'actor' | 'active'
+	>,
+) {
 	const reactions = message.reactions.slice()
 	const index = reactions.findIndex((reaction) => reaction.emoji === emoji)
 	const by = new Set(reactions[index]?.by)
@@ -35,7 +48,7 @@ function updateMessage(
 	if (by.size)
 		reactions[index < 0 ? reactions.length : index] = { emoji, by: [...by] }
 	else if (index >= 0) reactions.splice(index, 1)
-	return { ...message, reactions }
+	return reactions
 }
 
 export function withLiveChanges(
@@ -107,6 +120,13 @@ type RoomState = {
 	connection: 'connecting' | 'live' | 'reconnecting' | 'ended'
 }
 
+type PendingText = {
+	id: string
+	text: string
+	replyTo?: number
+	error?: string
+}
+
 // Only the server knows each team's membership. A team mention can therefore
 // require a receipt even when the current viewer cannot list that team.
 function mayNotify(event: ChatEvent, snapshot: ChatSnapshot) {
@@ -135,6 +155,9 @@ export class ChatSession {
 	private listeners = new Set<() => void>()
 	private threadListeners = new Set<(additions: Array<ChatEvent>) => void>()
 	private queued = new Map<number, ChatEvent>()
+	// One unconfirmed text per composer. Drafts, failed requests and retries
+	// stay out of history, read receipts, and the durable sequence.
+	private pendingTexts = new Map<number | undefined, PendingText>()
 	private target: number
 	private socket?: WebSocket
 	private retry?: ReturnType<typeof setTimeout>
@@ -210,6 +233,15 @@ export class ChatSession {
 			this.queued.delete(cursor)
 		}
 		if (!additions.length) return
+		for (const event of additions) {
+			if (
+				event.type === 'message' &&
+				event.clientId &&
+				event.actor.id === snapshot.self.id &&
+				this.pendingTexts.get(event.threadId)?.id === event.clientId
+			)
+				this.pendingTexts.delete(event.threadId)
+		}
 		const activeStreams = new Map(
 			snapshot.activeStreams?.map((stream) => [stream.streamId, stream]),
 		)
@@ -284,6 +316,49 @@ export class ChatSession {
 			})
 		}
 		return result
+	}
+
+	pendingText(threadId?: number) {
+		return this.pendingTexts.get(threadId)
+	}
+
+	discardText(threadId?: number) {
+		if (!this.pendingTexts.get(threadId)?.error) return
+		this.pendingTexts.delete(threadId)
+		this.publish({})
+	}
+
+	async sendText(draft: PendingText, threadId?: number) {
+		const previous = this.pendingTexts.get(threadId)
+		if (previous && (previous !== draft || !previous.error)) return
+		const { id, text, replyTo } = draft
+		const pending = { id, text, replyTo }
+		this.pendingTexts.set(threadId, pending)
+		this.publish({})
+		try {
+			await this.submit({
+				type: 'send',
+				room_id: this.roomId,
+				client_id: id,
+				thread_id: threadId,
+				text,
+				reply_to: replyTo,
+			})
+			if (this.pendingTexts.get(threadId) !== pending) return
+			this.pendingTexts.delete(threadId)
+		} catch (error) {
+			// The socket can acknowledge a send before HTTP fails. An old
+			// response must never replace a subsequent message or its draft.
+			if (this.pendingTexts.get(threadId) !== pending) return
+			this.pendingTexts.set(threadId, {
+				...pending,
+				error:
+					error instanceof Error && error.message
+						? error.message
+						: 'Check your connection and try again.',
+			})
+		}
+		this.publish({})
 	}
 
 	// Only the visible, bottom-pinned transcript calls this. Neither a background
