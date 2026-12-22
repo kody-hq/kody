@@ -1,10 +1,11 @@
-import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
-import { assertCanUseIntegration } from '#worker/integrations/package-access.ts'
+import {
+	assertCanUseIntegration,
+	IntegrationPackageAccessDeniedError,
+} from '#worker/integrations/package-access.ts'
 import { getIntegrationFillPlacement } from '#worker/integrations/repo.ts'
 import { getJoinedIntegration } from '#worker/integrations/service.ts'
 import { getIntegrationAllowedHosts } from '#worker/integrations/integration-host-allowlist.ts'
-import { migrateLegacyCredentialsCodemod } from '#worker/package-codemods/codemods/0022-migrate-legacy-credentials.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import {
 	parseIntegrationTokenPlaceholders,
@@ -25,14 +26,17 @@ import {
 import { resolveEffectiveFillPlacement } from './fill-placement-enforcement.ts'
 import {
 	grandfatheredCredentialBindingSchema,
-	grandfatheredInjectionMatches,
 	type GrandfatheredCredentialBinding,
 } from './grandfathered-credential-binding.ts'
-import type {
-	readLegacyMigrationEvidence,
-	readLegacyPlaceholderBaseline,
+import {
+	scanLiteralLegacyOAuthNames,
+	scanProvenMigrationOperations,
+} from './legacy-migration-operations.ts'
+import {
+	scanLegacyPlaceholderSites,
+	type readLegacyMigrationEvidence,
+	type readLegacyPlaceholderBaseline,
 } from './legacy-migration-sites.ts'
-import { matchLegacyMigrationSiteRewrites } from './legacy-migration-site-rewrites.ts'
 import { findIntegrationLookupByName } from './oauth-resolvers.ts'
 
 type Snapshot = NonNullable<
@@ -59,12 +63,6 @@ const bearer = {
 	format: 'Bearer {value}',
 } as const
 
-function manifestWithoutNeeds(content: string) {
-	const manifest = JSON.parse(content)
-	delete manifest.kody.credentials
-	return canonicalJsonStringify(manifest)
-}
-
 export async function proveLegacyMigrationBindings(input: {
 	env: Env
 	source: EntitySourceRow
@@ -76,19 +74,12 @@ export async function proveLegacyMigrationBindings(input: {
 	if (
 		!evidence.complete ||
 		evidence.triggerChanged ||
-		evidence.oauthHelpers.length ||
-		baseline.manifestPath !== next.manifestPath ||
-		baseline.sourceRoot !== next.sourceRoot
+		!evidence.needKeys.length
 	)
 		return []
 	const beforeManifest = baseline.files[baseline.manifestPath]
 	const afterManifest = next.files[next.manifestPath]
-	if (
-		!beforeManifest ||
-		!afterManifest ||
-		manifestWithoutNeeds(beforeManifest) !== manifestWithoutNeeds(afterManifest)
-	)
-		return []
+	if (!beforeManifest || !afterManifest) return []
 	const beforeNeeds = new Map(
 		savedCredentialNeeds(
 			ownCredentialNeeds(
@@ -105,99 +96,30 @@ export async function proveLegacyMigrationBindings(input: {
 			),
 		).map((need) => [need.key, need]),
 	)
-	const removed = new Map<string, number>()
-	for (const { site, count } of evidence.placeholders) {
-		const [, token] = JSON.parse(site) as [string, string]
-		const [secret] = parseSecretPlaceholders(token)
-		const [oauth] = parseIntegrationTokenPlaceholders(token)
-		if ((!secret && !oauth) || secret?.scope || token.includes('|ref='))
-			return []
-		const name = secret?.name ?? oauth!
-		const key = JSON.stringify([name, secret ? 'secret' : 'oauth'])
-		removed.set(key, (removed.get(key) ?? 0) + count)
-	}
-	const sites = new Map<
-		string,
-		{
-			kind: Proof['kind']
-			restriction: GrandfatheredCredentialBinding
-		}
-	>()
-	const result = await migrateLegacyCredentialsCodemod.transform(
-		baseline.files,
-		{
-			packageName: source.entity_id,
-			manifestPath: baseline.manifestPath,
-			sourceRoot: baseline.sourceRoot,
-			async checkLegacyCredentialPlacement({ mappings, approval }) {
-				const [mapping] = mappings
-				if (
-					mappings.length !== 1 ||
-					!mapping ||
-					(mapping.kind !== 'secret' && mapping.kind !== 'oauth')
-				)
-					return 'unverifiable'
-				const { key, kind } = mapping
-				const token = JSON.stringify([key, kind])
-				const count = removed.get(token) ?? 0
-				if (!count) return 'unverifiable'
-				const profile = grandfatheredCredentialBindingSchema.safeParse({
-					hosts: [approval.host],
-					inject: kind === 'oauth' ? bearer : approval.inject,
-				})
-				if (!profile.success) return 'unverifiable'
-				const prior = sites.get(key)
-				if (
-					prior &&
-					(prior.kind !== kind ||
-						!grandfatheredInjectionMatches(
-							prior.restriction.inject,
-							profile.data.inject,
-						))
-				)
-					return 'unverifiable'
-				if (prior) {
-					for (const host of profile.data.hosts) {
-						if (!prior.restriction.hosts.includes(host))
-							prior.restriction.hosts.push(host)
-					}
-				} else {
-					sites.set(key, { kind, restriction: profile.data })
-				}
-				removed.set(token, count - 1)
-				return 'match'
-			},
-		},
-	)
-	if (
-		!result.changed ||
-		result.needsManual.length ||
-		[...removed.values()].some(Boolean)
-	)
-		return []
-	const normalFiles = (snapshot: Snapshot, files = snapshot.files) =>
+	const snapshotFiles = (snapshot: Snapshot) =>
 		packageSourceFiles({
 			source: {
 				manifest_path: snapshot.manifestPath,
 				source_root: snapshot.sourceRoot,
 			},
-			files,
+			files: snapshot.files,
 		}).files
-	const expected = normalFiles(baseline, result.files)
-	const original = normalFiles(baseline)
-	const keys = await matchLegacyMigrationSiteRewrites({
-		expected,
-		actual: normalFiles(next),
-		rewrittenPaths: new Set(
-			Object.keys(expected).filter((path) => expected[path] !== original[path]),
-		),
-	})
-	if (
-		!keys ||
-		keys.size !== sites.size ||
-		new Set(keys.values()).size !== keys.size
-	)
-		return []
+	const baselineFiles = snapshotFiles(baseline)
+	const [{ sites }, oauthNames, operations] = await Promise.all([
+		scanLegacyPlaceholderSites(baselineFiles),
+		scanLiteralLegacyOAuthNames(baselineFiles),
+		scanProvenMigrationOperations(snapshotFiles(next)),
+	])
+	const secretNames = new Set<string>()
+	for (const site of sites.keys()) {
+		const [, token] = JSON.parse(site) as [string, string]
+		const [secret] = parseSecretPlaceholders(token)
+		if (secret && !secret.scope && !token.includes('|ref='))
+			secretNames.add(secret.name)
+		const [oauth] = parseIntegrationTokenPlaceholders(token)
+		if (oauth) oauthNames.add(oauth)
+	}
+	if (!secretNames.size && !oauthNames.size) return []
 	const db = env.APP_DB
 	const rows = await loadAllCredentialMappingsForPackage({
 		db,
@@ -205,21 +127,14 @@ export async function proveLegacyMigrationBindings(input: {
 		packageId: source.entity_id,
 		includeInvalid: true,
 	})
-	const proofs: Array<Proof> = []
-	for (const [key, { kind, restriction }] of sites) {
-		const needKey = keys.get(key)
-		const need = needKey && nextNeeds.get(needKey)
-		if (
-			!needKey ||
-			!need ||
-			!evidence.needKeys.includes(needKey) ||
-			need.multiple ||
-			need.prefix ||
-			need.supplier === 'executor' ||
-			need.kind !== kind ||
-			rows.some((row) => row.needKey === needKey)
-		)
-			continue
+	const candidates: Array<
+		Omit<Proof, 'needKey'> & { provider: string | null }
+	> = []
+	const references = [
+		...[...secretNames].map((key) => ({ key, kind: 'secret' as const })),
+		...[...oauthNames].map((key) => ({ key, kind: 'oauth' as const })),
+	]
+	for (const { key, kind } of references) {
 		const oldNeed = beforeNeeds.get(key)
 		const legacyRows = rows.filter((row) => row.needKey === key)
 		const [legacyRow] = legacyRows
@@ -237,7 +152,6 @@ export async function proveLegacyMigrationBindings(input: {
 				legacyRow.credentialIds.length !== 1)
 		)
 			continue
-		const site = fillSiteFromCredentialInject(restriction.inject)
 		const owner = source.user_id
 		const storageContext = {
 			packageId: source.entity_id,
@@ -245,6 +159,9 @@ export async function proveLegacyMigrationBindings(input: {
 			sessionId: null,
 		}
 		let credentialId: string | null
+		let legacyHosts: Array<string>
+		let inject: unknown
+		let storedPlacement: Awaited<ReturnType<typeof getIntegrationFillPlacement>>
 		if (kind === 'secret') {
 			const found = await findSecretUseMetadata({
 				env,
@@ -255,23 +172,14 @@ export async function proveLegacyMigrationBindings(input: {
 			})
 			if (
 				!found ||
-				!restriction.hosts.every((host) => found.allowedHosts.includes(host)) ||
-				// Require an explicit package binding, not a caller-dependent grant.
 				(found.scope !== 'package' &&
-					!found.allowedPackages.includes(source.entity_id)) ||
-				!grandfatheredInjectionMatches(
-					restriction.inject,
-					readCredentialInject(found.injectJson),
-				)
+					!found.allowedPackages.includes(source.entity_id))
 			)
 				continue
 			credentialId = found.credentialId
-			const placement = await resolveEffectiveFillPlacement({
-				db,
-				credentialId,
-				stored: found.placement,
-			})
-			if (!fillPlacementAllows(placement, site)) continue
+			legacyHosts = found.allowedHosts
+			inject = readCredentialInject(found.injectJson)
+			storedPlacement = found.placement
 		} else {
 			const lookup = await findIntegrationLookupByName({
 				env,
@@ -281,40 +189,34 @@ export async function proveLegacyMigrationBindings(input: {
 			})
 			credentialId = lookup.credentialId
 			if (!credentialId) continue
-			await assertCanUseIntegration({
-				env,
-				userId: owner,
-				name: key,
-				packageId: source.entity_id,
-				baseUrl: getAppBaseUrl({ env }),
-			})
+			try {
+				await assertCanUseIntegration({
+					env,
+					userId: owner,
+					name: key,
+					packageId: source.entity_id,
+					baseUrl: getAppBaseUrl({ env }),
+				})
+			} catch (error) {
+				if (error instanceof IntegrationPackageAccessDeniedError) continue
+				throw error
+			}
 			const joined = await getJoinedIntegration({
 				env,
 				userId: owner,
 				name: key,
 			})
-			if (
-				!joined ||
-				joined.connection.credentialId !== credentialId ||
-				!restriction.hosts.every((host) =>
-					getIntegrationAllowedHosts({
-						requiredHosts: joined.connection.requiredHosts,
-						apiBaseUrl: joined.app.apiBaseUrl,
-					}).includes(host),
-				)
-			)
-				continue
-			const stored = await getIntegrationFillPlacement({
+			if (!joined || joined.connection.credentialId !== credentialId) continue
+			legacyHosts = getIntegrationAllowedHosts({
+				requiredHosts: joined.connection.requiredHosts,
+				apiBaseUrl: joined.app.apiBaseUrl,
+			})
+			inject = bearer
+			storedPlacement = await getIntegrationFillPlacement({
 				db,
 				userId: owner,
 				name: key,
 			})
-			const placement = await resolveEffectiveFillPlacement({
-				db,
-				credentialId,
-				stored,
-			})
-			if (!fillPlacementAllows(placement, site)) continue
 		}
 		if (!credentialId) continue
 		const candidate = await findCredentialById({
@@ -330,10 +232,27 @@ export async function proveLegacyMigrationBindings(input: {
 			(legacyMapped &&
 				(!oldNeed || !mappedCredentialFitsNeed(candidate, oldNeed))) ||
 			candidate.expired ||
-			candidate.kind !== kind ||
-			candidate.provider !== need.provider ||
-			!restriction.hosts.every((host) => candidate.hosts.includes(host)) ||
-			candidate.hosts.some((value) => value.includes('*'))
+			candidate.kind !== kind
+		)
+			continue
+		const profile = grandfatheredCredentialBindingSchema.safeParse({
+			hosts: [...new Set(legacyHosts)].filter(
+				(host) => /^[a-z0-9.-]+$/.test(host) && candidate.hosts.includes(host),
+			),
+			inject,
+		})
+		if (!profile.success) continue
+		const restriction = profile.data
+		const placement = await resolveEffectiveFillPlacement({
+			db,
+			credentialId,
+			stored: storedPlacement,
+		})
+		if (
+			!fillPlacementAllows(
+				placement,
+				fillSiteFromCredentialInject(restriction.inject),
+			)
 		)
 			continue
 		const matches = await db
@@ -351,8 +270,8 @@ export async function proveLegacyMigrationBindings(input: {
 		const stamp = version?.updated_at
 		if (!stamp || !(Date.parse(stamp) <= Date.parse(baseline.createdAt)))
 			continue
-		proofs.push({
-			needKey,
+		candidates.push({
+			provider: candidate.provider,
 			kind,
 			legacyNeed: key,
 			legacyMapped,
@@ -361,6 +280,37 @@ export async function proveLegacyMigrationBindings(input: {
 			credentialUpdatedAt: stamp,
 			restriction,
 		})
+	}
+	const proofs: Array<Proof> = []
+	for (const needKey of evidence.needKeys) {
+		const need = nextNeeds.get(needKey)
+		if (
+			!need ||
+			need.multiple ||
+			need.prefix ||
+			need.supplier === 'executor' ||
+			rows.some((row) => row.needKey === needKey)
+		)
+			continue
+		const compatible = candidates.filter(
+			(candidate) =>
+				candidate.kind === need.kind && candidate.provider === need.provider,
+		)
+		const exact = compatible.filter(
+			(candidate) => candidate.credentialName === needKey,
+		)
+		const matches = exact.length ? exact : compatible
+		const [candidate] = matches
+		if (!candidate || matches.length !== 1) continue
+		const operation = operations.get(needKey)
+		if (
+			operation?.unsupported ||
+			[...(operation?.hosts ?? [])].some(
+				(host) => !candidate.restriction.hosts.includes(host),
+			)
+		)
+			continue
+		proofs.push({ ...candidate, needKey })
 	}
 	return proofs
 }

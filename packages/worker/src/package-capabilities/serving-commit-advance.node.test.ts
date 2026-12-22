@@ -502,11 +502,16 @@ test('records migration approvals only when the held revision becomes serving', 
 test.each([
 	'positive',
 	'literal integration token',
+	'literal integration helper',
+	'computed integration helper',
+	'lookalike integration helper',
 	'already declared',
 	'renamed need',
 	'unchanged need',
 	'unique need mode',
 	'ambiguous need mode',
+	'ambiguous compatible references',
+	'exact name among compatible references',
 	'removed mapping',
 	'previously removed mapping',
 	'declined mapping',
@@ -519,6 +524,7 @@ test.each([
 	'blank baseline',
 	'incomplete',
 	'wider host',
+	'new literal destination',
 	'wildcard',
 	'different placement',
 	'signing',
@@ -529,7 +535,10 @@ test.each([
 	const site = await setUp({ approvedEntries: [storage] })
 	const { db } = site
 	const host = 'api.mail.example'
-	const oauth = scenario === 'literal integration token'
+	const oauth =
+		scenario === 'literal integration token' ||
+		scenario.endsWith('integration helper')
+	const helper = scenario.endsWith('integration helper')
 	const inject = oauth
 		? { kind: 'header', name: 'Authorization', format: 'Bearer {value}' }
 		: { kind: 'header', name: 'x-key', format: '{value}' }
@@ -537,13 +546,14 @@ test.each([
 		scenario === 'wider host'
 			? ['other.example']
 			: scenario === 'wildcard'
-				? [host, '*.example.com']
+				? ['*.mail.example']
 				: [host]
 	const makeKey = async (
 		bucket: string,
 		scope: string,
 		binding: string,
 		id: string,
+		name = 'mail',
 	) => {
 		await db
 			.prepare(`INSERT INTO secret_buckets
@@ -553,17 +563,14 @@ test.each([
 		await db
 			.prepare(`INSERT INTO secret_entries
 			(id, bucket_id, name, encrypted_value, provider, allowed_hosts, allowed_packages, inject_json, created_at, updated_at)
-			VALUES (?, ?, 'mail', 'test-value', 'mail', ?, ?, ?, ?, ?)`)
+			VALUES (?, ?, ?, 'test-value', 'mail', ?, ?, ?, ?, ?)`)
 			.bind(
 				id,
 				bucket,
+				name,
 				JSON.stringify(hosts),
 				JSON.stringify([packageId]),
-				JSON.stringify(
-					scenario === 'different placement'
-						? { ...inject, name: 'x-other' }
-						: inject,
-				),
+				JSON.stringify(inject),
 				now,
 				scenario === 'new credential' ? '2999-01-01T00:00:00Z' : now,
 			)
@@ -584,8 +591,25 @@ test.each([
 	} else {
 		await makeKey('org-keys', 'user', '', 'legacy-mail')
 	}
+	if (scenario === 'different placement')
+		await db
+			.prepare(
+				'UPDATE secret_entries SET placement_json = \'{"headers":["x-other"]}\' WHERE id = \'legacy-mail\'',
+			)
+			.run()
 	if (scenario === 'ambiguous')
 		await makeKey('package-keys', 'package', packageId, 'also-mail')
+	const twoCompatible =
+		scenario === 'ambiguous compatible references' ||
+		scenario === 'exact name among compatible references'
+	if (twoCompatible)
+		await makeKey(
+			'alternate-package-keys',
+			'package',
+			packageId,
+			'other-mail',
+			'backup',
+		)
 	const picks =
 		scenario === 'unique need mode' || scenario === 'removed mapping'
 			? ['legacy-mail']
@@ -668,7 +692,14 @@ test.each([
 					: {}),
 			},
 		}),
-		'index.ts': `export async function run() {
+		'index.ts': helper
+			? `${scenario === 'lookalike integration helper' ? 'const createAuthenticatedFetch = async (_name: string) => fetch' : 'import { createAuthenticatedFetch } from "kody:runtime"'}
+				const connection = 'mail'
+				export async function run(url: string) {
+					const send = await createAuthenticatedFetch(${scenario === 'computed integration helper' ? 'connection' : '"mail"'})
+					return send(url)
+				}`
+			: `export async function run() {
 			return fetch('https://${host}/email', { headers: {
 				${oauth ? "'Authorization': 'Bearer {{integration-token:mail}}'" : "'x-key': '{{secret:mail}}'"}
 			} })
@@ -680,10 +711,23 @@ test.each([
 			source: { ...source, published_commit: commit },
 			files,
 		})
-	const migrated = await migrateLegacyCredentialsCodemod.transform(files, {
-		packageName: '@owner/site',
-		checkLegacyCredentialPlacement: async () => 'match',
-	})
+	const migrated = helper
+		? {
+				changed: true,
+				files: {
+					...files,
+					'index.ts': `import { credential } from "kody:runtime"
+			export async function run(url: string) {
+				const client = await credential("mail")
+				const send = client.fetch
+				return send(url)
+			}`,
+				},
+			}
+		: await migrateLegacyCredentialsCodemod.transform(files, {
+				packageName: '@owner/site',
+				checkLegacyCredentialPlacement: async () => 'match',
+			})
 	expect(migrated.changed).toBe(true)
 	if (scenario !== 'blank baseline')
 		await write(
@@ -697,11 +741,19 @@ test.each([
 			.prepare('UPDATE entity_sources SET serving_commit = NULL WHERE id = ?')
 			.bind(sourceId)
 			.run()
+	if (twoCompatible)
+		await write('commit-a', {
+			...files,
+			'backup.ts': `export const backup = () => fetch("https://${host}/backup", { headers: { "x-key": "{{secret:backup}}" } })`,
+		})
 	const nextFiles = { ...migrated.files }
 	if (
-		['renamed need', 'unique need mode', 'ambiguous need mode'].includes(
-			scenario,
-		)
+		[
+			'renamed need',
+			'unique need mode',
+			'ambiguous need mode',
+			'ambiguous compatible references',
+		].includes(scenario)
 	) {
 		nextFiles['index.ts'] = nextFiles['index.ts']!.replace(
 			'("mail")',
@@ -724,7 +776,15 @@ test.each([
 	}
 	if (scenario === 'signing')
 		nextFiles['index.ts'] +=
-			'\nexport const sign = async () => (await credential("mail")).sign()'
+			'\nimport { credential } from "kody:runtime"\nexport const sign = async () => (await credential("mail")).sign()'
+	if (scenario === 'new literal destination')
+		nextFiles['index.ts'] += `
+			import { credential } from "kody:runtime"
+			export async function elsewhere(path: string) {
+				const client = await credential("mail")
+				const send = client.fetch
+				return send(\`https://other.example/\${path}\`)
+			}`
 	if (scenario === 'trigger change') {
 		const manifest = JSON.parse(nextFiles['package.json']!)
 		manifest.kody.jobs = { later: { cron: '0 0 * * *', tool: 'run' } }
@@ -801,6 +861,8 @@ test.each([
 		[
 			'positive',
 			'literal integration token',
+			'literal integration helper',
+			'exact name among compatible references',
 			'already declared',
 			'renamed need',
 			'unique need mode',
