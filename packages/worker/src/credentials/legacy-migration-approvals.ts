@@ -108,6 +108,22 @@ export async function loadLegacyMigrationApprovalKeys(input: {
 	return new Set(rows.results.map(({ need_key }) => need_key))
 }
 
+export function prepareAssertLegacyMigrationServingCommit(input: {
+	db: D1Database
+	orgId: OwnerId
+	packageId: string
+	sourceId: string
+	commit: string
+}) {
+	return input.db
+		.prepare(
+			`SELECT CASE WHEN EXISTS (SELECT 1 ${livePackageSource}
+				AND s.id = ?3 AND s.serving_commit = ?4)
+				THEN 1 ELSE json('legacy migration serving commit changed') END AS unchanged`,
+		)
+		.bind(input.packageId, input.orgId, input.sourceId, input.commit)
+}
+
 export function prepareApproveLegacyMigrationNeeds(input: {
 	db: D1Database
 	orgId: OwnerId

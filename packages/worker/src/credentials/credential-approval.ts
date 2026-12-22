@@ -37,6 +37,7 @@ import { savedCredentialNeeds } from './credential-needs.ts'
 import {
 	loadLegacyMigrationApprovalKeys,
 	prepareApproveLegacyMigrationNeeds,
+	prepareAssertLegacyMigrationServingCommit,
 } from './legacy-migration-approvals.ts'
 
 async function sha256Hex(text: string) {
@@ -313,6 +314,17 @@ export async function approveCredentialProposal(input: {
 			sender: proposal.sender,
 			requireUnchanged: true,
 			webhookMappings: current.webhookMappings,
+			guards: current.migration
+				? [
+						prepareAssertLegacyMigrationServingCommit({
+							db: scope.env.APP_DB,
+							orgId: scope.savedPackage.userId,
+							packageId: scope.savedPackage.id,
+							sourceId: scope.savedPackage.sourceId,
+							commit: current.migration.commit,
+						}),
+					]
+				: [],
 			also: [
 				...(approval ? [approval] : []),
 				...(current.migration

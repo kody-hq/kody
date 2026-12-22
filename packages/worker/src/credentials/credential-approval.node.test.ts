@@ -42,9 +42,13 @@ const setup = () =>
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
 
-test.each(['migration', 'held'])(
-	'owner approval only clears the reviewed serving migration need when published is %s',
-	async (published) => {
+test.each([
+	['migration', false],
+	['held', false],
+	['other', true],
+] as const)(
+	'owner approval only clears the reviewed serving migration need when published is %s (serving changes: %s)',
+	async (published, advanceBeforeWrite) => {
 		const t = await setup()
 		await t.storeKey('resend-prod', 'resend')
 		const { savedPackage, db } = t
@@ -84,6 +88,39 @@ test.each(['migration', 'held'])(
 		)
 		expect(mail?.effective).toMatchObject({ status: 'unbound', source: 'auto' })
 		const { view } = await resolveCredentialApproval(scope, proposal)
+		if (advanceBeforeWrite) {
+			const batch = db.batch.bind(db)
+			using race = vi
+				.spyOn(db, 'batch')
+				.mockImplementationOnce(async (writes) => {
+					await db
+						.prepare(
+							'UPDATE entity_sources SET serving_commit = ? WHERE id = ?',
+						)
+						.bind(published, savedPackage.sourceId)
+						.run()
+					return batch(writes)
+				})
+			await expect(
+				approveCredentialProposal({
+					scope,
+					proposal,
+					fingerprint: view.fingerprint,
+				}),
+			).resolves.toMatchObject({ status: 'stale' })
+			expect(race).toHaveBeenCalledOnce()
+			await expect(
+				db.prepare('SELECT id FROM credential_mappings').all(),
+			).resolves.toMatchObject({ results: [] })
+			await expect(
+				db
+					.prepare(
+						'SELECT need_key FROM legacy_credential_migration_approvals WHERE approved = 1',
+					)
+					.all(),
+			).resolves.toMatchObject({ results: [] })
+			return
+		}
 		await expect(
 			approveCredentialProposal({
 				scope,
