@@ -140,8 +140,21 @@ async function readPreview(
 		if (metadata) return { metadata, thumbnail }
 	}
 
-	const page = await fetchWebsiteMetadata(url, signal)
-	if (!page) return null
+	// The video ID already tells us which poster to request. Leave time for it
+	// even when the provider has no title or the watch page is unavailable.
+	const page = thumbnail
+		? await fetchWebsiteMetadata(
+				url,
+				AbortSignal.any([signal, AbortSignal.timeout(1000)]),
+			).catch(() => {
+				reportHandledError(
+					'chat-link-video-title',
+					'Video metadata unavailable',
+				)
+				return null
+			})
+		: await fetchWebsiteMetadata(url, signal)
+	if (!page) return thumbnail ? { metadata: null, thumbnail } : null
 	const { meta } = page
 	thumbnail ??=
 		meta.get('og:image:secure_url') ??
@@ -182,6 +195,7 @@ async function fetchThumbnail(
 	images: ImagesBinding,
 	signal: AbortSignal,
 ) {
+	if (url.port) return null
 	url.hash = ''
 	const source = await fetchPreviewBytes(
 		url,
@@ -226,6 +240,9 @@ export async function fetchChatLinkPreview(
 			{ label: 'chat.link-preview', timeoutMs: 4000 },
 			async (signal) => {
 				const url = new URL(target.url)
+				// Files also supports explicit title lookups on custom HTTPS ports.
+				// Automatic Chat requests use the default HTTPS port for both assets.
+				if (url.port) return null
 				const preview = await readPreview(target, url, signal)
 				if (!preview) return null
 				metadata = preview.metadata
@@ -235,7 +252,11 @@ export async function fetchChatLinkPreview(
 						images,
 						signal,
 					)
-					if (image) return { ...metadata, image }
+					if (image)
+						return {
+							...(metadata ?? { title: 'YouTube video', site: 'YouTube' }),
+							image,
+						}
 				}
 				return metadata
 			},

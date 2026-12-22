@@ -29,6 +29,8 @@ import { HumanCheckHelp } from '../components/device-sign-in-option.tsx'
 import { HandleSuggestion } from '../components/handle-suggestion.tsx'
 import { Inline, Section, Stack, Toolbar } from '../components/layout.tsx'
 import { MediaPlayer } from '../components/media-player.tsx'
+import { YouTubeLightPlayer } from '../components/youtube-light-player.tsx'
+import samplePoster from '../../../../e2e/fixtures/files/mark.svg?url&no-inline'
 import sampleAudio from '../../../../e2e/fixtures/files/tone.wav?url&no-inline'
 import sampleVideo from '../../../../e2e/fixtures/files/launch.webm?url&no-inline'
 import {
@@ -934,6 +936,34 @@ const uiGallerySections: ReadonlyArray<{
 				<GalleryRow label="Primary">
 					<MediaPlayer primary audio src={sampleAudio} name="Audio review" />
 				</GalleryRow>
+			</Stack>
+		),
+	},
+	{
+		id: 'youtube-light-player',
+		title: 'YouTube preview',
+		render: () => (
+			<Stack>
+				{[samplePoster, null].map((poster) => (
+					<GalleryRow
+						key={poster ?? 'empty'}
+						label={poster ? 'With poster' : 'No poster'}
+					>
+						<div
+							css={{
+								width: 'min(16rem, 100%)',
+								aspectRatio: '16 / 9',
+								overflow: 'hidden',
+							}}
+						>
+							<YouTubeLightPlayer
+								videoId="QA0xYMAMjEg"
+								title={poster ? 'Launch' : 'Video without poster'}
+								poster={poster}
+							/>
+						</div>
+					</GalleryRow>
+				))}
 			</Stack>
 		),
 	},

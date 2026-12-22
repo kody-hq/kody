@@ -43,6 +43,7 @@ export function YouTubeLightPlayer(props: {
 	/** Chat uses a bounded thumbnail. A null poster skips the public site allowlist. */
 	poster?: string | null
 	playlistId?: string
+	startSeconds?: number
 	title?: string
 	playTestId?: string
 	autoplay?: boolean
@@ -71,6 +72,7 @@ export function YouTubeLightPlayer(props: {
 				title={title}
 				src={youtubeNocookieEmbedUrl(videoId, {
 					playlistId: props.playlistId,
+					startSeconds: props.startSeconds,
 				})}
 				allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
 				allowFullScreen
@@ -105,6 +107,7 @@ export function YouTubeLightPlayer(props: {
 }
 
 const frameCss = {
+	display: 'block',
 	width: '100%',
 	height: '100%',
 	border: 'none',

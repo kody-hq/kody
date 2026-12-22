@@ -111,10 +111,20 @@ function trimLink(raw: string) {
 	while (end) {
 		const char = raw[end - 1]!
 		if (char === ')' && excess > 0) excess--
-		else if (!/[.,!?:;\]}…。，！？]/.test(char)) break
+		else if (!/[.,!?:;'’\]}…。，！？]/.test(char)) break
 		end--
 	}
 	return raw.slice(0, end)
+}
+
+// Status IDs are global across author spellings, Twitter and /i/status links.
+function samePreview(a: ChatPreviewTarget, b: ChatPreviewTarget) {
+	if (a.kind === 'x' && b.kind === 'x')
+		return (
+			new URL(a.url).pathname.split('/').at(-1) ===
+			new URL(b.url).pathname.split('/').at(-1)
+		)
+	return a.url === b.url
 }
 
 /** One tokenizer for web rendering and authorized server-side unfurling. */
@@ -122,7 +132,7 @@ export function chatLinks(text: string) {
 	const links: Array<ChatLink> = []
 	const previews: Array<{ href: string; target: ChatPreviewTarget }> = []
 	if (!/https?:\/\//i.test(text)) return { links, previews }
-	for (const match of text.matchAll(/https?:\/\/[^\s<>"'“”‘’\x60]+/gi)) {
+	for (const match of text.matchAll(/https?:\/\/[^\s<>"“”‘\x60]+/gi)) {
 		if (match.index && /[\w@/]/.test(text[match.index - 1]!)) continue
 		const href = trimLink(match[0])
 		if (href.length > 2048 || /[\\\p{Cc}\p{Cf}]/u.test(href)) continue
@@ -137,7 +147,7 @@ export function chatLinks(text: string) {
 			// Malformed percent escapes are left as ordinary links.
 			continue
 		}
-		if (target && !previews.some((item) => item.target.url === target.url))
+		if (target && !previews.some((item) => samePreview(item.target, target)))
 			previews.push({ href, target })
 	}
 	return { links, previews }

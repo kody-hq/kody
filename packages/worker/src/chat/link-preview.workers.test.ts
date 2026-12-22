@@ -218,6 +218,25 @@ test('YouTube ignores provider-supplied image URLs and scales the known thumbnai
 	])
 })
 
+test('a YouTube poster remains available when the provider cannot supply text', async () => {
+	using upstream = mockFetch()
+		.mockResolvedValueOnce(new Response(null, { status: 503 }))
+		.mockResolvedValueOnce(new Response(null, { status: 503 }))
+		.mockResolvedValueOnce(
+			new Response(tinyPngBytes, { headers: { 'content-type': 'image/png' } }),
+		)
+	await expect(
+		fetchChatLinkPreview(video, createFakeImagesBinding()),
+	).resolves.toMatchObject({
+		title: 'YouTube video',
+		site: 'YouTube',
+		image: expect.stringMatching(/^data:image\/webp;base64,/),
+	})
+	expect(String(upstream.mock.calls[2]?.[0])).toBe(
+		'https://i.ytimg.com/vi/12345abcde_/hqdefault.jpg',
+	)
+})
+
 test('an animated WebP becomes a still before it reaches Chat', async () => {
 	// Two solid-colour 1px frames.
 	const animated =

@@ -33,8 +33,8 @@ test('mobile Chat unfurls only posted links without shifting the thread or conta
 	const log = page.getByRole('log', { name: 'Conversation history' })
 	const box = page.getByRole('textbox', { name: 'Message', exact: true })
 	const send = page.getByRole('button', { name: 'Send message' })
-	const post = 'https://x.com/RoomReader/status/123456789?a=share&s=19'
-	const video = 'https://youtu.be/QA0xYMAMjEg?si=share'
+	const post = 'https://twitter.com/RoomReader/status/123456789/photo/2?s=19'
+	const video = 'https://youtu.be/QA0xYMAMjEg?si=share&t=1m30s'
 	const images =
 		'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 	const requests: Array<string> = []
@@ -71,6 +71,8 @@ test('mobile Chat unfurls only posted links without shifting the thread or conta
 					description: 'A short guide to working together.',
 				},
 				{ title: 'Recording demo', site: 'YouTube', image: images },
+				null,
+				{ title: 'Fix the print margin', site: 'GitHub' },
 			][index] ?? null
 		return route.fulfill({
 			headers: {
@@ -93,7 +95,10 @@ test('mobile Chat unfurls only posted links without shifting the thread or conta
 	expect(await card.boundingBox()).toEqual(before)
 	await expect(card.getByRole('link')).toHaveAttribute('href', post)
 	await expect(card.getByRole('link')).toHaveAttribute('rel', /noreferrer/)
-	expect(requests[0]).not.toContain('x.com')
+	await expect(log.getByRole('link', { name: post, exact: true })).toHaveText(
+		post,
+	)
+	expect(requests[0]).not.toContain('twitter.com')
 	await box.fill(
 		'https://example.com/guide. https://example.com/sign-in?token=skip',
 	)
@@ -109,12 +114,20 @@ test('mobile Chat unfurls only posted links without shifting the thread or conta
 	await expect(play).toBeVisible()
 	expect(embeds).toBe(0)
 	await expect(youtube.locator('iframe')).toHaveCount(0)
+	const posterHeight = await youtube.evaluate(
+		(node) => node.getBoundingClientRect().height,
+	)
 	await play.press('Enter')
 	await expect(youtube.locator('iframe')).toHaveAttribute(
 		'src',
 		/^https:\/\/www\.youtube-nocookie\.com\/embed\/QA0xYMAMjEg\?/,
 	)
 	await expect.poll(() => embeds).toBe(1)
+	const frame = await youtube.locator('iframe').getAttribute('src')
+	expect(new URL(frame!).searchParams.get('start')).toBe('90')
+	expect(
+		await youtube.evaluate((node) => node.getBoundingClientRect().height),
+	).toBe(posterHeight)
 	const pull = 'https://github.com/org/example/pull/12'
 	await box.fill(pull)
 	await send.click()
@@ -123,6 +136,13 @@ test('mobile Chat unfurls only posted links without shifting the thread or conta
 	await expect(github.getByRole('link')).toHaveAttribute('href', pull)
 	await expect.poll(() => requests.length).toBe(4)
 	await expect(github).not.toHaveAttribute('aria-busy', 'true')
+	// A missing preview expires before its successful neighbors. Activation
+	// refreshes the visible page after checking the signed-in identity.
+	await page.clock.setFixedTime(new Date(Date.now() + 65000))
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+	await expect(github).toContainText('Fix the print margin')
+	expect(requests).toHaveLength(5)
+	await page.clock.setFixedTime(new Date())
 	expect(
 		await log.evaluate((el) => el.scrollWidth - el.clientWidth),
 	).toBeLessThanOrEqual(1)

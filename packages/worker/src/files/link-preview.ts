@@ -29,7 +29,6 @@ async function fetchPreviewResponse(
 	if (
 		!Cloudflare.compatibilityFlags.global_fetch_strictly_public ||
 		signal.aborted ||
-		url.port ||
 		url.href.length > 4096
 	)
 		return null

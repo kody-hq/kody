@@ -28,6 +28,33 @@ test('a shared status or video only sends the public canonical ID to its provide
 	])
 })
 
+test('apostrophes inside a path survive while quotation marks stay outside', () => {
+	const urls = [
+		"https://en.wikipedia.org/wiki/O'Brien",
+		'https://example.com/O’Brien',
+	]
+	const { links, previews } = chatLinks(
+		"'" + urls[0] + "' and ‘" + urls[1] + '’.',
+	)
+	expect(links.map((link) => link.href)).toEqual(urls)
+	expect(previews.map((item) => item.href)).toEqual(urls)
+})
+
+test('one status ID has one preview even with different authors, cases and share paths', () => {
+	const first = 'https://twitter.com/RoomReader/status/123456/photo/2?s=20'
+	const next = 'https://github.com/team/project'
+	const { links, previews } = chatLinks(
+		[
+			first,
+			'https://x.com/roomreader/status/123456',
+			'https://x.com/i/status/123456',
+			next,
+		].join(' '),
+	)
+	expect(links).toHaveLength(4)
+	expect(previews.map((item) => item.href)).toEqual([first, next])
+})
+
 test('balanced brackets, multiple links, query policy and ordinary mentions retain their positions', () => {
 	const text =
 		'@mira read (https://en.wikipedia.org/wiki/Meeting_(work))! See https://github.com/org/repo/pull/12#diff-x, https://example.com/.'

@@ -40,6 +40,20 @@ test('fetches a public page title without credentials or redirects', async () =>
 	}
 })
 
+test('an explicit Files lookup still supports a public custom HTTPS port', async () => {
+	const url = 'https://example.com:8443/guide'
+	using upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+		new Response('<title>Guide 101</title>', {
+			headers: { 'content-type': 'text/html' },
+		}),
+	)
+	await expect(fetchLinkPreviewTitle(url)).resolves.toBe('Guide 101')
+	expect(upstream).toHaveBeenCalledExactlyOnceWith(
+		new URL(url),
+		expect.objectContaining({ redirect: 'manual' }),
+	)
+})
+
 test('Files keeps the HTML title fallback and stops reading long pages before later metadata', async () => {
 	const cancel = vi.fn()
 	const body = new ReadableStream<Uint8Array>({

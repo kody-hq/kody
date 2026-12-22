@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { useQuery } from '@tanstack/react-query'
+import { youtubeStartSeconds } from '#universal/youtube-watch.ts'
 import { readChatLinkPreview } from '#start/server/chat'
 import type { ChatPreviewTarget } from '#universal/chat-links.ts'
 import type { ChatRoomSummary } from '#universal/kody-chat.ts'
@@ -13,6 +14,7 @@ import { renderIcon } from '../../components/icon.tsx'
 import { ProviderIcon } from '../../components/provider-icons.tsx'
 import { usePageSectionVisibility } from '../../components/page-section.tsx'
 import { YouTubeLightPlayer } from '../../components/youtube-light-player.tsx'
+import { useMatchedPageScope } from '../../use-matched-page-scope.ts'
 import { clipped, muted } from './shared.tsx'
 
 const clamp = (lines: number) => ({
@@ -89,10 +91,12 @@ export function ChatLinkCard({
 	href: string
 	target: ChatPreviewTarget
 }) {
+	const { actorKey } = useMatchedPageScope()
 	const { observeSection, shouldLoad } = usePageSectionVisibility()
 	const { data, isPending } = useQuery({
 		queryKey: [
 			'chat-link-preview',
+			actorKey,
 			viewer,
 			room.orgSlug,
 			room.id,
@@ -105,7 +109,8 @@ export function ChatLinkCard({
 				signal,
 			),
 		enabled: shouldLoad,
-		staleTime: 15 * 60_000,
+		meta: { actorKey },
+		staleTime: (query) => (query.state.data ? 15 * 60_000 : 60_000),
 		gcTime: 60_000,
 		retry: false,
 		retryOnMount: false,
@@ -127,8 +132,11 @@ export function ChatLinkCard({
 				: target.kind === 'github'
 					? 'GitHub · ' + label
 					: label
+	const author = url.pathname.split('/')[1]
 	const fallback = post
-		? '@' + url.pathname.split('/')[1]
+		? author?.toLowerCase() === 'i'
+			? 'View post on X'
+			: '@' + author
 		: video
 			? 'Play on YouTube'
 			: url.pathname === '/'
@@ -167,6 +175,7 @@ export function ChatLinkCard({
 				>
 					<YouTubeLightPlayer
 						videoId={video}
+						startSeconds={youtubeStartSeconds(href)}
 						title={data?.title || 'YouTube video'}
 						poster={image ?? null}
 					/>
