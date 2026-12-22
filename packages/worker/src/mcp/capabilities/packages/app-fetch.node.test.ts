@@ -1,8 +1,10 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { AppConsentRequiredError } from '#worker/app-visit/consent-required.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import type * as AppBaseUrl from '#worker/app-base-url.ts'
+import { toApiError } from '#worker/open-api/errors.ts'
 
 const mockModule = vi.hoisted(() => ({
 	authorizeAppVisit: vi.fn(),
@@ -146,6 +148,66 @@ test('appFetch marks a smoke test only when synthetic is true', async () => {
 	allowVisit()
 	await fetchApp({ app: '@acme/demo-app', synthetic: true })
 	expect(lastServe().dispatch).toEqual({ agent: true, synthetic: true })
+})
+
+test.each(['X-Bad\nName', ' X-Request-Id ', '', ' ', 'not found'])(
+	'appFetch rejects invalid header name %j before resolving the target',
+	async (name) => {
+		const error = await fetchApp({
+			app: '@acme/demo-app',
+			headers: { [name]: 'example' },
+		}).catch((error: unknown) => error)
+
+		expect(error).toBeInstanceOf(McpCallerError)
+		const apiError = toApiError(error)
+		expect(apiError).toMatchObject({ status: 400, code: 'invalid_request' })
+		expect(apiError.message).toContain(
+			'Use an HTTP token such as "X-Request-Id"',
+		)
+		expect(apiError.message).toContain(JSON.stringify(name))
+		expect(apiError.message).not.toContain('\n')
+		expect(mockModule.authorizeAppVisit).not.toHaveBeenCalled()
+		expect(mockModule.servePackageAppRequest).not.toHaveBeenCalled()
+	},
+)
+
+test.each(['\r', '\n', '\0'])(
+	'appFetch rejects a header value containing %j without exposing it',
+	async (invalidCharacter) => {
+		const error = await fetchApp({
+			app: '@acme/demo-app',
+			headers: {
+				'X-Example-Token': `example-secret${invalidCharacter}suffix`,
+			},
+		}).catch((error: unknown) => error)
+
+		expect(error).toBeInstanceOf(McpCallerError)
+		const apiError = toApiError(error)
+		expect(apiError).toMatchObject({ status: 400, code: 'invalid_request' })
+		expect(apiError.message).toContain(
+			'Invalid value for request header "X-Example-Token". Remove line breaks and NUL',
+		)
+		expect(apiError.message).not.toContain('example-secret')
+		expect(mockModule.authorizeAppVisit).not.toHaveBeenCalled()
+		expect(mockModule.servePackageAppRequest).not.toHaveBeenCalled()
+	},
+)
+
+test('appFetch forwards valid headers and strips blocked headers with surrounding whitespace', async () => {
+	allowVisit()
+	await fetchApp({
+		app: '@acme/demo-app',
+		headers: {
+			'X-Request-Id': '\r\n  request-123\t',
+			' \tAuThOrIzAtIoN ': 'example-secret',
+			' X-Forwarded-Host ': 'example.com',
+		},
+	})
+
+	const headers = lastServedRequest().headers
+	expect(headers.get('X-Request-Id')).toBe('request-123')
+	expect(headers.has('Authorization')).toBe(false)
+	expect(headers.has('X-Forwarded-Host')).toBe(false)
 })
 
 test('appFetch passes the acting profile to the app with the person user id', async () => {
