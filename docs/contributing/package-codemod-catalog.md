@@ -196,14 +196,19 @@ at zero
 
 ### `0022-migrate-legacy-credentials`
 
-Rewrites supported, statically recognized legacy requests to
-`credential(key).fetch` and adds missing declared needs. The engine supplies
-`checkLegacyCredentialPlacement` for
-`hostFacts: ['legacy-credential-placement']`. The
-[placement check](../../packages/worker/src/package-codemods/legacy-credential-placement.ts)
-reads stored mappings and credential metadata to compare the request's host and
-placement. A mismatch or unverified request stays unchanged and gets a manual
-finding, as covered by the
-[transform tests](../../packages/worker/src/package-codemods/codemods/0022-migrate-legacy-credentials.node.test.ts).
-Operator dry runs include review details such as file locations, need keys, and
-the proposed request placement.
+[Codemod 0022](../../packages/worker/src/package-codemods/codemods/0022-migrate-legacy-credentials.ts)
+rewrites supported direct requests in non-app packages. For scoped
+`credential(key).fetch` rewrites, it adds missing `kody.credentials`
+declarations. The `legacy-credential-placement` host fact supplies
+[`checkLegacyCredentialPlacement`](../../packages/worker/src/package-codemods/legacy-credential-placement.ts),
+which checks the proposed mappings and the request's host and placement against
+saved credentials. It also proposes sealed bearer handles for supported JWT
+signing and OAuth token exchange patterns. Unsupported or unverifiable uses
+produce manual findings. If adding the first needs would leave unresolved legacy
+uses, the transform returns the original files for manual review
+([transform tests](../../packages/worker/src/package-codemods/codemods/0022-migrate-legacy-credentials.node.test.ts)).
+
+Run `adminPackageCodemodDryRun` with this codemod ID and review the findings and
+any `items[].ownerDetail`, such as file locations, need keys, and proposed
+request placement, before applying. For manual changes, see
+[Migrate legacy credential references](../guides/credential-migration.md).

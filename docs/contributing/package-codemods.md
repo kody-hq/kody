@@ -249,6 +249,12 @@ Admin-only (`requiredRole: 'admin'`,
   repair merge per package as a `history-repair` run;
   [community packages](./community-packages.md))
 
+The
+[fleet dry-run result](../../packages/worker/src/mcp/capabilities/admin/admin-package-codemod-dry-run.ts)
+includes optional `items[].ownerDetail` for operator review, such as proposed
+mapping and placement checks for
+[codemod 0022](./package-codemod-catalog.md#0022-migrate-legacy-credentials).
+
 `filters`: `userIds`, `packageIds`, `excludePackageIds` (recorded `needs_manual`
 with a fixed "excluded by the operator" finding).
 
