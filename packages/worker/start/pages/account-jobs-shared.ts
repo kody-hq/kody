@@ -64,6 +64,7 @@ export function runNowSuccessTone(
 }
 
 export function emptyJobsMessage(input: {
+	work?: string
 	totalCount: number
 	filteredCount: number
 	view: AccountJobsViewFilter
@@ -74,6 +75,7 @@ export function emptyJobsMessage(input: {
 		return 'No jobs on this page. Go back to the previous page.'
 	}
 	if (input.totalCount === 0) {
+		if (input.work) return 'No jobs to show for this package.'
 		return 'No scheduled jobs yet. Ask Kody to add one on a saved package.'
 	}
 	if (input.filteredCount > 0) return null

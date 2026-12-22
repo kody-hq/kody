@@ -156,9 +156,9 @@ test('an Owner reads every job and workflow', async () => {
 
 test('a Member without job:read reads no jobs or workflows', async () => {
 	await createEnv('member')
-	await loadJobsPage({ data: { orgSlug: 'acme' } })
+	await loadJobsPage({ data: { orgSlug: 'acme', work: 'report' } })
 	expect(mocks.loadAccountJobList).toHaveBeenCalledWith(
-		expect.objectContaining({ visibleJobIds: new Set() }),
+		expect.objectContaining({ work: 'report', visibleJobIds: new Set() }),
 	)
 	for (const read of [loadJobDetail, loadJobParams, loadJobRecentRuns]) {
 		await expect(read(jobInput)).rejects.toMatchObject({

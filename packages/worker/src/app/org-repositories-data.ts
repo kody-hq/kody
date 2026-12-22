@@ -102,7 +102,7 @@ export async function loadWorkspaceWork(
 		if (!canRun && !canSeeResource(access, resource)) return []
 		const item = orgPackageItem(pkg, access, orgId, slug)
 		const readable = checkPermission(access, 'package:read', resource).allowed
-		if (!canRun && !readable && !item.canOpenDetail) return []
+		if (!canRun && !readable && item.canOpenDetail === false) return []
 		return [
 			{
 				name: workspaceWorkName(item.name),

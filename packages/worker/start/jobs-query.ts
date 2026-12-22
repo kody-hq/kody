@@ -34,6 +34,7 @@ export type JobDetailForPage = NonNullable<
 type JobsInput = {
 	orgSlug: string
 	page?: number
+	work?: string
 	jobId: string | null
 }
 
@@ -41,6 +42,8 @@ export function jobsSearch(search: Record<string, unknown>) {
 	const page = Number(search.page)
 	return {
 		...collectionSearch(search),
+		work:
+			typeof search.work === 'string' && search.work ? search.work : undefined,
 		page: Number.isInteger(page) && page > 1 ? page : undefined,
 	}
 }
@@ -51,8 +54,9 @@ export async function loadJobsQuery(
 	input: JobsInput,
 	preload: boolean,
 ) {
-	const { orgSlug, page, jobId } = input
-	const list = jobsQuery(actorKey, { orgSlug, page })
+	const { orgSlug, page, work, jobId } = input
+	const listInput = { orgSlug, page, work }
+	const list = jobsQuery(actorKey, listInput)
 	const detail = jobId ? detailQuery(actorKey, { orgSlug, jobId }) : null
 	const combine =
 		detail &&
@@ -65,7 +69,7 @@ export async function loadJobsQuery(
 					...list,
 					queryFn: ({ signal }) =>
 						loadJobsPage({
-							data: { orgSlug, page, jobId: jobId ?? undefined },
+							data: { ...listInput, jobId: jobId ?? undefined },
 							signal,
 						}),
 				}
@@ -94,7 +98,11 @@ export async function loadJobsQuery(
 
 export function useJobsList(actorKey: string | null, input: JobsInput) {
 	return usePageQuery(
-		jobsQuery(actorKey, { orgSlug: input.orgSlug, page: input.page }),
+		jobsQuery(actorKey, {
+			orgSlug: input.orgSlug,
+			page: input.page,
+			work: input.work,
+		}),
 	).data.payload
 }
 

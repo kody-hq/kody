@@ -302,9 +302,20 @@ test('repository badges include only requested packages visible to the member', 
 	})
 	const shortcuts = await loadWorkspaceWork({
 		...input,
-		packageSlugs: ['shared', 'secret', 'no-such-package'],
+		packageSlugs: ['shared', 'secret', 'listed', 'run', 'no-such-package'],
 	})
-	expect(shortcuts.map((item) => item.kodyId)).toEqual(['shared'])
+	expect(shortcuts.map((item) => item.kodyId).sort()).toEqual([
+		'listed',
+		'shared',
+	])
+	expect(shortcuts.find((item) => item.kodyId === 'listed')).toMatchObject({
+		canOpenDetail: true,
+		readable: false,
+		canShare: false,
+		description: '',
+		tags: [],
+		appHref: null,
+	})
 	expect(countJobsBySourceId).not.toHaveBeenCalled()
 	await expect(
 		loadOrgRepositoryCounts({

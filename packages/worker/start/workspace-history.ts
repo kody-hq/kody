@@ -1,65 +1,37 @@
-import { useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { workspaceLibraryPath } from '#universal/org-pages.ts'
 import {
-	commandHistorySnapshot,
 	historyKeyFor,
-	parseCommandHistory,
-	readCommandHistory,
-	saveCommandHistory,
-	subscribeCommandHistory,
+	historyLimit,
+	useCommandHistory,
+	updateCommandHistory,
 } from './commands/preferences.ts'
 import type { CommandHistory } from './commands/model.ts'
-import { workspaceLibraryQuery } from './workspace-library-query.ts'
+import {
+	workspaceLibraryQuery,
+	shortcutLimits,
+} from './workspace-library-query.ts'
 import { useShellData } from './routes/__root.tsx'
 import { useExternalInstanceSync } from './lib/primitives.ts'
 
 const repoId = (slug: string, id: string) => 'repository:' + slug + ':' + id
-const serverSnapshot = () => null
 
 export function useWorkHistory(slug: string) {
 	const key = historyKeyFor(useShellData().session?.username)
-	const history = parseCommandHistory(
-		useSyncExternalStore(
-			subscribeCommandHistory,
-			() => commandHistorySnapshot(key),
-			serverSnapshot,
-		),
-	)
+	const history = useCommandHistory(key)
 	return {
 		history,
-		visit: (id: string) => recordWorkVisit(key, slug, id),
+		visit: (id: string) => updateCommandHistory(key, repoId(slug, id), 'visit'),
 		isPinned: (id: string) => Boolean(history[repoId(slug, id)]?.pinned),
-		toggle: (id: string) => {
-			const current = readCommandHistory(key)
-			const name = repoId(slug, id)
-			const usage = current[name] ?? { count: 0, lastUsed: 0 }
-			saveCommandHistory(key, {
-				...current,
-				[name]: { ...usage, pinned: !usage.pinned },
-			})
-		},
+		toggle: (id: string) =>
+			updateCommandHistory(key, repoId(slug, id), 'togglePin'),
 	}
-}
-
-function recordWorkVisit(key: string, slug: string, id: string) {
-	const current = readCommandHistory(key)
-	const name = repoId(slug, id)
-	const usage = current[name]
-	saveCommandHistory(key, {
-		...current,
-		[name]: {
-			...usage,
-			count: (usage?.count ?? 0) + 1,
-			lastUsed: Date.now(),
-		},
-	})
 }
 
 export function useWorkVisit(slug: string, id: string | undefined) {
 	const key = historyKeyFor(useShellData().session?.username)
 	useExternalInstanceSync(() => {
-		if (id) recordWorkVisit(key, slug, id)
+		if (id) updateCommandHistory(key, repoId(slug, id), 'visit')
 	}, [key, slug, id])
 }
 
@@ -73,6 +45,7 @@ export function workspaceHistoryIds(history: CommandHistory, slug: string) {
 				id.length <= prefix.length + 256,
 		)
 		.sort(([, a], [, b]) => b.lastUsed - a.lastUsed)
+		.slice(0, historyLimit)
 	const ids = (pinned: boolean) =>
 		entries
 			.filter(([, usage]) =>
@@ -91,13 +64,12 @@ export function useWorkspaceShortcuts(
 ) {
 	const { history } = useWorkHistory(slug ?? '')
 	const { pinned, recent } = workspaceHistoryIds(history, slug ?? '')
-	const packageSlugs = [...pinned.slice(0, 32), ...recent.slice(0, 12)].sort()
 	const { data, isError } = useQuery({
 		...workspaceLibraryQuery(actorKey, {
 			slug: slug ?? '',
-			...(showLibrary ? {} : { packageSlugs }),
+			...(showLibrary ? {} : { shortcuts: { pinned, recent } }),
 		}),
-		enabled: Boolean(slug && packageSlugs.length),
+		enabled: Boolean(slug && (pinned.length || recent.length)),
 		refetchOnWindowFocus: true,
 	})
 	if (!slug || isError || !data) return []
@@ -116,7 +88,7 @@ export function useWorkspaceShortcuts(
 				}
 			})
 	return [
-		{ label: 'Pinned', items: links(pinned, 6) },
-		{ label: 'Recent', items: links(recent, 3) },
+		{ label: 'Pinned', items: links(pinned, shortcutLimits.pinned) },
+		{ label: 'Recent', items: links(recent, shortcutLimits.recent) },
 	].filter((group) => group.items.length)
 }

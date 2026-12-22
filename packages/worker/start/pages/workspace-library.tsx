@@ -3,6 +3,7 @@ import { useState } from 'react'
 import {
 	workspaceLibraryPath,
 	workspaceStartPath,
+	orgOverviewPath,
 	orgResourcePath,
 } from '#universal/org-pages.ts'
 import { buildCommunityIndexHref } from '#universal/community-search.ts'
@@ -24,9 +25,30 @@ import { TextLink } from '../components/text-link.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import {
 	AccountManagementShell,
+	AccountManagementMessage,
 	AccountPageHeader,
 	AccountManagementPanel,
 } from './account-management-components.tsx'
+
+export function LibraryUnavailable({
+	slug,
+	retryHref,
+}: {
+	slug: string
+	retryHref: string
+}) {
+	return (
+		<AccountManagementMessage tone="error">
+			<Inline>
+				Couldn’t load saved work.{' '}
+				<TextLink reloadDocument href={retryHref}>
+					Try again
+				</TextLink>
+				<TextLink href={orgOverviewPath(slug)}>Open overview</TextLink>
+			</Inline>
+		</AccountManagementMessage>
+	)
+}
 
 function PinButton({
 	name,
@@ -240,7 +262,7 @@ function WorkDetail({ slug, item }: { slug: string; item: SavedWork }) {
 						href={
 							orgResourcePath(slug, 'jobs') +
 							'?' +
-							new URLSearchParams({ view: 'all', q: item.kodyId })
+							new URLSearchParams({ view: 'all', work: item.kodyId })
 						}
 					>
 						{renderIcon('clock')}Schedules
@@ -304,7 +326,12 @@ export function WorkspaceLibrary({
 	)
 	return (
 		<AccountManagementShell layout="detail" currentHref={href}>
-			{selected ? (
+			{data.inventoryUnavailable ? (
+				<LibraryUnavailable
+					slug={slug}
+					retryHref={workspaceLibraryPath(slug, selected)}
+				/>
+			) : selected ? (
 				item ? (
 					<WorkDetail slug={slug} item={item} />
 				) : (

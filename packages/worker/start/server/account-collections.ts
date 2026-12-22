@@ -191,6 +191,7 @@ export const loadJobsPage = createServerFn({ method: 'GET' })
 	.validator(
 		jobsOrgInput.extend({
 			page: z.number().int().positive().optional(),
+			work: z.string().min(1).max(256).optional(),
 			jobId: z.string().trim().min(1).optional(),
 		}),
 	)
@@ -220,6 +221,7 @@ export const loadJobsPage = createServerFn({ method: 'GET' })
 		])
 		const payload = await loadAccountJobList({
 			...scope,
+			work: data.work,
 			page: data.page,
 			jobId: data.jobId,
 			...(listScope.kind === 'granted' ? { visibleJobIds: listScope.ids } : {}),

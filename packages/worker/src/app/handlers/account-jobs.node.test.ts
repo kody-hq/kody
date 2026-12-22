@@ -3,6 +3,7 @@ import type * as HighlightCodeModule from '#app/highlight-code.ts'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type * as appBaseUrl from '#worker/app-base-url.ts'
 import type { JobRecord } from '@kody-internal/shared/jobs/types.ts'
+import { packageIdFromJobId } from '#worker/jobs/package-job-id.ts'
 import type { JobRow } from '@kody-internal/shared/jobs/repo.ts'
 import {
 	ownerIdFromStored,
@@ -231,13 +232,13 @@ function createHarness(options?: {
 	const packages = options?.packages ?? [
 		{
 			id: 'pkg-1',
-			name: 'State Store',
+			name: '@acme/state-store',
 			kodyId: 'state-store',
 			sourceId: 'source-pkg-1',
 		},
 		{
 			id: 'pkg-2',
-			name: 'Archive Runner',
+			name: '@acme/archive-runner',
 			kodyId: 'archive-runner',
 			sourceId: 'source-pkg-2',
 		},
@@ -329,8 +330,18 @@ function createHarness(options?: {
 
 	const jobsDouble = {
 		listJobsForUser: vi.fn(
-			async (input: { userId: string; limit?: number; offset?: number }) => {
-				const matching = jobRows.filter((row) => row.user_id === input.userId)
+			async (input: {
+				userId: string
+				packageId?: string
+				limit?: number
+				offset?: number
+			}) => {
+				const matching = jobRows.filter(
+					(row) =>
+						row.user_id === input.userId &&
+						(!input.packageId ||
+							packageIdFromJobId(row.id) === input.packageId),
+				)
 				const offset = input.offset ?? 0
 				const limit = input.limit
 				return matching.slice(
@@ -466,7 +477,7 @@ test('loadAccountJobList lists package jobs with hydrated observability and shar
 			expect.objectContaining({
 				id: packageJobRecord.id,
 				packageId: 'pkg-1',
-				packageName: 'State Store',
+				packageName: '@acme/state-store',
 				packageKodyId: 'state-store',
 				scheduleType: 'cron',
 				enabled: true,
@@ -494,7 +505,7 @@ test('loadAccountJobList lists package jobs with hydrated observability and shar
 			jobId: packageJobRecord.id,
 			detail: expect.objectContaining({
 				id: packageJobRecord.id,
-				packageName: 'State Store',
+				packageName: '@acme/state-store',
 				hasParams: true,
 				recentRuns: [],
 				lastDurationMs: 120,
@@ -537,7 +548,7 @@ test('loadAccountJobList resolves off-page and missing selected jobs via storage
 		detail: {
 			id: offPageJobRecord.id,
 			packageId: 'pkg-2',
-			packageName: 'Archive Runner',
+			packageName: '@acme/archive-runner',
 			packageKodyId: 'archive-runner',
 			hasParams: true,
 			recentRuns: [],
@@ -557,6 +568,32 @@ test('loadAccountJobList resolves off-page and missing selected jobs via storage
 		jobId: 'package-job:pkg-1:does-not-exist',
 		detail: null,
 	})
+})
+
+test('a Library link scopes jobs before pagination and still respects job grants', async () => {
+	const { env, user } = createHarness({
+		jobs: [
+			...Array.from({ length: 101 }, (_, i) =>
+				makeJobRecord({ id: 'package-job:pkg-1:' + i }),
+			),
+			offPageJobRecord,
+		],
+	})
+	const input = { env, user, work: 'archive-runner' }
+	const page = await loadAccountJobList(input)
+	expect(page.jobs.map((job) => job.id)).toEqual([offPageJobRecord.id])
+	expect(page.hasNextPage).toBe(false)
+	expect(
+		(await loadAccountJobList({ ...input, work: 'missing' })).jobs,
+	).toEqual([])
+	expect(
+		(
+			await loadAccountJobList({
+				...input,
+				visibleJobIds: new Set([packageJobRecord.id]),
+			})
+		).jobs,
+	).toEqual([])
 })
 
 test('loadAccountJobList filters and paginates to visibleJobIds for job-scoped readers', async () => {
@@ -590,7 +627,7 @@ test('loadAccountJobDetail loads existing jobs, missing packages, and returns nu
 	expect(detail).toMatchObject({
 		id: packageJobRecord.id,
 		packageId: 'pkg-1',
-		packageName: 'State Store',
+		packageName: '@acme/state-store',
 		packageKodyId: 'state-store',
 		hasParams: true,
 		schedule: { type: 'cron', expression: '0 9 * * *' },

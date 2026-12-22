@@ -43,6 +43,28 @@ function createService(db: D1Database) {
 	return new JobsService({ props: {} } as never, env)
 }
 
+test('job pages filter by the exact package before applying the limit and offset', async () => {
+	const { sqlite, db } = createJobsDb()
+	try {
+		const userId = 'owner'
+		for (const id of [
+			'package-job:pkg-10:a',
+			'package-job:pkg-1:b',
+			'package-job:pkg-1:c',
+		])
+			insertJob(sqlite, { id, userId })
+		const rows = await createService(db).listJobsForUser({
+			userId,
+			packageId: 'pkg-1',
+			offset: 1,
+			limit: 1,
+		})
+		expect(rows.map((row) => row.id)).toEqual(['package-job:pkg-1:c'])
+	} finally {
+		sqlite.close()
+	}
+})
+
 test('the previous origin can edit, refresh, transfer and remove jobs across a Jobs rollout', async () => {
 	const { sqlite, db } = createJobsDb()
 	try {

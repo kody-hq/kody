@@ -494,14 +494,19 @@ export const loadWorkspaceLibrary = createServerFn({ method: 'GET' })
 				import('#worker/orgs/personal-org-id.ts'),
 			])
 		if (input.binding.role === null) throw notFound()
-		const items = await loadWorkspaceWork({
-			...input,
-			packageSlugs: data.packageSlugs,
-		})
 		const personal =
 			input.binding.org.id === personalOrgIdForPerson(input.user.mcpUser)
-		let hasAgent = false
-		if (!data.packageSlugs && items.length === 0) {
+		const loadItems = () =>
+			loadWorkspaceWork({ ...input, packageSlugs: data.packageSlugs })
+		if (data.packageSlugs)
+			return {
+				items: await loadItems(),
+				personal,
+				inventoryUnavailable: false,
+				hasAgent: null,
+			}
+		const { readWorkspaceLibrary } = await import('./workspace-library-data.ts')
+		const library = await readWorkspaceLibrary(loadItems, async () => {
 			const { loadAccountConnectedAgentsData } =
 				await import('../../src/app/handlers/account-connected-agents.ts')
 			const { agents, agentTokens } = await loadAccountConnectedAgentsData({
@@ -509,9 +514,9 @@ export const loadWorkspaceLibrary = createServerFn({ method: 'GET' })
 				user: input.user,
 				requestUrl: input.request.url,
 			})
-			hasAgent = agents.length > 0 || agentTokens.length > 0
-		}
-		return { items, personal, hasAgent }
+			return agents.length > 0 || agentTokens.length > 0
+		})
+		return { ...library, personal }
 	})
 
 async function overviewContext(slug: string) {

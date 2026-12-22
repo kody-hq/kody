@@ -117,6 +117,54 @@ test('Enter opens the selected command after the command menu reflows on mobile'
 	await expect(dialog).not.toBeVisible()
 })
 
+test('an open Search respects pins and clears from another tab', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const user = await seedE2eUser({
+		username: 'pins-' + Date.now(),
+		email: 'pins-' + Date.now() + '@example.com',
+	})
+	await login({ ...user, mode: 'login' })
+	await page.goto('/account')
+	await waitForClientHydration(page)
+	const other = await page.context().newPage()
+	await other.goto('/account')
+	const key = 'kody:commands:v1:' + user.username
+	const id = 'repository:' + user.username + ':receipts'
+	await page.getByRole('button', { name: 'Search and commands' }).click()
+	const dialog = page.getByRole('dialog', { name: 'Search and commands' })
+	const search = dialog.getByRole('combobox', { name: 'Search Kody' })
+	await search.fill('page: security')
+	await expect(dialog.getByRole('option', { name: /Security/ })).toBeVisible()
+	await other.evaluate(
+		({ key, id }) =>
+			localStorage.setItem(
+				key,
+				JSON.stringify({ [id]: { pinned: true, count: 1, lastUsed: 1 } }),
+			),
+		{ key, id },
+	)
+	await search.press(`${mod}+p`)
+	const favorite = dialog.getByLabel('Favorite', { exact: true })
+	await expect(favorite).toBeVisible()
+	const read = () =>
+		other.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}'), key)
+	expect((await read())[id]?.pinned).toBe(true)
+	await other.evaluate((key) => localStorage.removeItem(key), key)
+	await expect(favorite).toHaveCount(0)
+	await search.press('Enter')
+	await expect(page).toHaveURL(/\/account\/security$/)
+	await expect(dialog).not.toBeVisible()
+	const history = await read()
+	expect(Object.values(history)).toEqual([
+		expect.objectContaining({ count: 1 }),
+	])
+	expect(history[id]).toBeUndefined()
+	await other.close()
+})
+
 test('resource search finds a saved credential without exposing its value', async ({
 	page,
 	seedE2eUser,

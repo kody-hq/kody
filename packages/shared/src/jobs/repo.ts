@@ -1,6 +1,9 @@
 import { parseJsonWithFallback } from '../json-parsing.ts'
 import type { OwnerId } from '../owner-person-ids.ts'
-import { requirePackageIdFromJobId } from './package-job-id.ts'
+import {
+	buildPackageJobId,
+	requirePackageIdFromJobId,
+} from './package-job-id.ts'
 import { jobExpiredDisabledReason } from './disabled-reason.ts'
 import { computeNextRunAt } from './schedule.ts'
 import { createJobStorageId } from './storage-id.ts'
@@ -471,6 +474,7 @@ export async function listJobSearchPage(
 }
 
 export type JobRowsForUserOptions = {
+	packageId?: string
 	/** Only jobs that will run: enabled, kill switch off, not expired at this ISO time. */
 	runnableAt?: string
 	limit?: number
@@ -484,6 +488,10 @@ export async function listJobRowsByUserId(
 ): Promise<Array<JobRow>> {
 	const conditions = ['user_id = ?', 'deleted_at IS NULL']
 	const bindings: Array<unknown> = [userId]
+	if (options.packageId !== undefined) {
+		conditions.push('instr(id, ?) = 1')
+		bindings.push(buildPackageJobId(options.packageId, ''))
+	}
 	if (options.runnableAt !== undefined) {
 		conditions.push(
 			'enabled = 1',

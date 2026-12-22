@@ -58,6 +58,8 @@ import {
 	PackageAppHandoffDialog,
 	PackageAppInstallDialog,
 } from '../components/package-app-install.tsx'
+import { ControlTooltip } from '../components/control-tooltip.tsx'
+import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { Tooltip } from '../components/tooltip.tsx'
 import { ExperimentBadge } from '../components/experiment-badge.tsx'
 import {
@@ -647,6 +649,20 @@ const uiGallerySections: ReadonlyArray<{
 		),
 	},
 	{
+		id: 'identity-icon-mark',
+		title: 'Identity icon',
+		render: () => (
+			<GalleryRow label="sidebar">
+				<IdentityIconMark
+					name="Kody"
+					size="rail"
+					iconUrl="/images/kody-app-icon.png"
+				/>
+				<IdentityIconMark name="@gallery/recipes" size="rail" iconUrl={null} />
+			</GalleryRow>
+		),
+	},
+	{
 		id: 'tooltip',
 		title: 'Tooltip',
 		render: () => (
@@ -671,6 +687,23 @@ const uiGallerySections: ReadonlyArray<{
 						Escape hides it until focus leaves.
 					</Tooltip>
 				</Button>
+			</GalleryRow>
+		),
+	},
+	{
+		id: 'control-tooltip',
+		title: 'Control tooltip',
+		render: () => (
+			<GalleryRow label="hover or focus">
+				<ControlTooltip
+					trigger={
+						<Button type="button" variant="secondary">
+							Editor control
+						</Button>
+					}
+				>
+					This hint can extend outside a scrolling panel.
+				</ControlTooltip>
 			</GalleryRow>
 		),
 	},

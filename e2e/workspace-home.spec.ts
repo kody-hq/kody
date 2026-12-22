@@ -137,6 +137,43 @@ test('an approval request can be reopened from the sidebar without the original 
 	)
 })
 
+test('a scoped Jobs URL keeps the work ID separate from text search', async ({
+	page,
+	login,
+	seedE2eUser,
+}, testInfo) => {
+	const user = await seedE2eUser({
+		username: 'jobs-' + randomUUID().slice(0, 5),
+	})
+	await login({ ...user, mode: 'login' })
+	await page.goto('/@' + user.username + '/-/jobs?view=all&work=1e3')
+	await waitForClientHydration(page)
+	const main = page.locator('main#main')
+	await expect(
+		main.getByRole('heading', { name: 'Jobs for 1e3' }),
+	).toBeVisible()
+	await expect(
+		main.getByText('No jobs to show for this package.'),
+	).toBeVisible()
+	const search = main.getByRole('searchbox', { name: 'Search jobs' })
+	await expect(search).toHaveValue('')
+	await search.fill('receipts')
+	await expect(page).toHaveURL(
+		(url) =>
+			url.searchParams.get('q') === 'receipts' &&
+			url.searchParams.get('work') === '1e3',
+	)
+	await page.screenshot({ path: testInfo.outputPath('scoped-jobs.png') })
+	await main.getByRole('link', { name: 'View all jobs' }).click()
+	await expect(
+		main.getByRole('heading', { name: 'Jobs', exact: true }),
+	).toBeVisible()
+	await expect(page).toHaveURL(
+		(url) =>
+			!url.searchParams.has('work') && url.searchParams.get('view') === 'all',
+	)
+})
+
 test('a first project leads into a real library, including tools without apps', async ({
 	page,
 	login,
@@ -237,6 +274,31 @@ test('a first project leads into a real library, including tools without apps', 
 	).toHaveCount(0)
 	await page.mouse.move(1000, 730)
 	await page.screenshot({ path: testInfo.outputPath('populated.png') })
+	const sidebar = page.getByRole('complementary', {
+		name: 'Workspace navigation',
+	})
+	const mark = rail
+		.getByRole('group', { name: 'Pinned' })
+		.getByTestId('identity-icon-mark-rail')
+	await expect(mark).toBeVisible()
+	await sidebar.getByRole('button', { name: 'Hide sidebar' }).click()
+	await page.mouse.move(1000, 730)
+	await expect(sidebar).toHaveAttribute('data-rail-compact', 'true')
+	await expect(sidebar).not.toHaveAttribute('data-rail-expanded', 'true')
+	await expect(mark).toBeInViewport()
+	await page.screenshot({ path: testInfo.outputPath('compact.png') })
+	await page.keyboard.press('Tab')
+	await runs.focus()
+	await expect(sidebar).toHaveAttribute('data-rail-expanded', 'true')
+	await runs.press('Enter')
+	const workflows = rail.locator('a[href="' + base + 'workflows"]')
+	await expect(workflows).toBeVisible()
+	await page.screenshot({ path: testInfo.outputPath('expanded.png') })
+	await workflows.press('Enter')
+	await expect(page).toHaveURL(base + 'workflows')
+	await sidebar.getByRole('button', { name: 'Automatic sidebar' }).click()
+	await rail.getByRole('link', { name: 'Home' }).click()
+	await expect(main.getByRole('heading', { name: 'Pinned' })).toBeVisible()
 	await page.reload()
 	await waitForClientHydration(page)
 	await rail

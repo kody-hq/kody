@@ -22,12 +22,14 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/jobs')({
 	loaderDeps: ({ search }) => ({
 		selected: search.selected,
 		page: search.page,
+		work: search.work,
 	}),
 	beforeLoad: ({ params, search }) => ({
 		pageQueryInput: {
 			orgSlug: params.orgSlug,
 			jobId: search.selected?.trim() || null,
 			page: search.page,
+			work: search.work,
 		},
 	}),
 	shouldReload: ({ context }) => !context.inPlaceNavigation,

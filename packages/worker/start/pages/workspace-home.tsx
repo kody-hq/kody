@@ -24,7 +24,7 @@ import {
 	AccountManagementHeader,
 	AccountManagementShell,
 } from './account-management-components.tsx'
-import { WorkList } from './workspace-library.tsx'
+import { WorkList, LibraryUnavailable } from './workspace-library.tsx'
 import { WorkspaceUpcomingJobs } from './workspace-overview.tsx'
 
 const jobsQuery = createPageQuery(
@@ -63,7 +63,7 @@ function FirstProject({
 }) {
 	const [choice, setChoice] = useState(0)
 	const project = starters[choice]!
-	const connected = data.hasAgent === true
+	const connected = data.hasAgent
 	const connect = data.personal
 		? routes.onboardingStep1.href()
 		: orgResourcePath(slug, 'agents', 'new')
@@ -118,7 +118,7 @@ function FirstProject({
 							textWrap: 'balance',
 						}}
 					>
-						{connected
+						{connected !== false
 							? 'What would you like to make?'
 							: 'Start with your AI agent'}
 					</h1>
@@ -130,13 +130,15 @@ function FirstProject({
 							maxWidth: '38ch',
 						}}
 					>
-						{connected
-							? 'Copy a prompt into your connected agent. You’ll find the work it saves in your library.'
-							: 'Connect ChatGPT, Claude or another agent. You can use what you save in Kody with any of them.'}
+						{connected === null
+							? 'Kody couldn’t check your agent connections. You can still copy a prompt to try in your agent.'
+							: connected
+								? 'Copy a prompt into your connected agent. You’ll find the work it saves in your library.'
+								: 'Connect ChatGPT, Claude or another agent. You can use what you save in Kody with any of them.'}
 					</p>
-					{connected ? (
+					{connected !== false ? (
 						<TextLink href={orgResourcePath(slug, 'agents')}>
-							View connected agents
+							{connected ? 'View connected agents' : 'Check agent connections'}
 						</TextLink>
 					) : (
 						<Button href={connect}>
@@ -159,7 +161,11 @@ function FirstProject({
 			</div>
 			<Stack gap="md">
 				<Inline justify="between">
-					<h2 css={sectionTitle}>Try a first project</h2>
+					<h2 css={sectionTitle}>
+						{data.inventoryUnavailable
+							? 'Try a project'
+							: 'Try a first project'}
+					</h2>
 					<TextLink href={buildCommunityIndexHref({ installOrg: slug })}>
 						Browse community
 					</TextLink>
@@ -247,6 +253,9 @@ export function WorkspaceHome({
 			currentHref={workspaceStartPath(slug)}
 			layout="dashboard"
 		>
+			{data.inventoryUnavailable ? (
+				<LibraryUnavailable slug={slug} retryHref={workspaceStartPath(slug)} />
+			) : null}
 			{!data.items.length ? (
 				<FirstProject slug={slug} data={data} />
 			) : (
