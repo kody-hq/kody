@@ -30,7 +30,8 @@ export function WorkspaceLayout() {
 	const fullPanel = matches.some(
 		(match) =>
 			match.staticData.navigation?.item === 'files' ||
-			match.staticData.navigation?.item === 'chat',
+			(match.staticData.navigation?.item === 'chat' &&
+				match.staticData.navigation.rail === 'workspace'),
 	)
 	if (!navigation || !session) return <Outlet />
 	const resources = (

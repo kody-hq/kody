@@ -2,7 +2,6 @@ import AuthenticationServices
 import Capacitor
 import CryptoKit
 import UIKit
-import WebKit
 
 // Signs the WebView in through the system auth session, the mobile twin of
 // packages/desktop/browser-login.cjs. The website approves at /desktop/login and
@@ -22,29 +21,6 @@ public class KodyAuthPlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPre
     static let callback = "codes.kody.mobile://auth/callback"
 
     private var session: ASWebAuthenticationSession?
-
-    // Defines window.kodyMobile on the app's own main frame only, the way
-    // packages/desktop/preload.cjs scopes window.kodyDesktop.
-    static func bridgeScript(origin: String) -> WKUserScript {
-        let originLiteral = String(data: try! JSONEncoder().encode(origin), encoding: .utf8)!
-        let source = """
-        (() => {
-            if (window.top !== window || location.origin !== \(originLiteral)) return
-            const call = (method, options) => window.Capacitor.nativePromise('KodyAuth', method, options)
-            Object.defineProperty(window, 'kodyMobile', {
-                value: Object.freeze({
-                    version: 1,
-                    authentication: Object.freeze({
-                        signIn: (mode, adding) => call('signIn', { mode, adding: adding === true }),
-                        cancel: () => call('cancel', {}),
-                        supportsCliLogin: false,
-                    }),
-                }),
-            })
-        })()
-        """
-        return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
-    }
 
     @objc func signIn(_ call: CAPPluginCall) {
         DispatchQueue.main.async { self.start(call) }
@@ -114,7 +90,7 @@ public class KodyAuthPlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPre
                 guard let webView = self.bridge?.webView else { throw URLError(.cancelled) }
                 let store = webView.configuration.websiteDataStore.httpCookieStore
                 for cookie in cookies { await store.setCookie(cookie) }
-                webView.load(URLRequest(url: origin.appendingPathComponent("account")))
+                webView.load(URLRequest(url: origin.appendingPathComponent("account/chat")))
                 call.resolve()
             } catch {
                 call.reject("Could not complete sign-in. Please try again.")

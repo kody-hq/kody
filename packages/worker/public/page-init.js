@@ -7,6 +7,15 @@
 ;(function () {
 	document.documentElement.classList.add('js')
 
+	// The phone app (packages/mobile) names itself in the user agent. Marking
+	// it here lets CSS lay out the app frame before first paint.
+	if (/ KodyMobile\//.test(navigator.userAgent)) {
+		document.documentElement.setAttribute(
+			'data-kody-app',
+			/Android/.test(navigator.userAgent) ? 'android' : 'ios',
+		)
+	}
+
 	// `<form data-save-on-change>` (the device sign-in code screen's "Keep
 	// this browser signed in"): post the form in the background whenever a
 	// field changes, so the visible Save button is only needed without

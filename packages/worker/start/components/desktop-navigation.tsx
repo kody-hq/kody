@@ -4,6 +4,7 @@ import { useState, useSyncExternalStore } from 'react'
 import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { toast } from '#client/toast.ts'
 import type { DesktopNavigationState, DesktopShell } from '../desktop-shell.ts'
+import { appChromeFrame } from './app-chrome-frame.ts'
 import { renderIcon } from './icon.tsx'
 import { Input } from './input.tsx'
 import { Button } from './button.tsx'
@@ -39,38 +40,7 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 						'--desktop-toolbar-height': `${toolbarHeight}px`,
 						'--app-frame-min-height': '0px',
 					},
-					body: {
-						display: 'flex',
-						flexDirection: 'column',
-						minHeight: '100dvh',
-					},
-					'body:has([data-workspace-files])': {
-						height: '100dvh',
-						'& [data-workspace-content]': {
-							display: 'flex',
-							flexDirection: 'column',
-							minHeight: 0,
-						},
-						'& [data-workspace-files]': {
-							flex: 1,
-							minHeight: 0,
-							gridTemplateRows: 'minmax(0, 1fr)',
-							'@media (max-width: 600px)': {
-								gridTemplateRows: 'auto minmax(0, 1fr)',
-							},
-							'& > aside': { height: 'auto' },
-							'& > [data-workspace-panel]': {
-								minHeight: 0,
-								flexDirection: 'column',
-								'&::before': { maxHeight: 'calc(100% + 3rem)' },
-							},
-						},
-						'& [data-workspace-files-content]': {
-							height: 'auto',
-							minHeight: 0,
-							flex: 1,
-						},
-					},
+					...appChromeFrame(),
 				}}
 			/>
 			<nav

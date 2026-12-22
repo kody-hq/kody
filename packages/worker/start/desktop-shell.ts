@@ -1,3 +1,4 @@
+import type { MobileShell } from './mobile-shell.ts'
 import type { PackageAppInstallTarget } from '#universal/package-repo-actions.ts'
 
 export type DesktopExecutionState = {
@@ -117,9 +118,6 @@ declare global {
 	interface Window {
 		kodyDesktop?: DesktopShell
 		/** The Kody iOS and Android shell (packages/mobile). */
-		kodyMobile?: {
-			version: 1
-			authentication?: DesktopShell['authentication']
-		}
+		kodyMobile?: MobileShell
 	}
 }

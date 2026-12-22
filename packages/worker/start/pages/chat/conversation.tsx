@@ -339,12 +339,12 @@ export function Conversation({
 					<Button
 						variant="ghost"
 						iconOnly
-						aria-label="Show conversations"
-						title="Show conversations"
+						aria-label="Back to conversations"
+						title="Back to conversations"
 						onClick={onShowRooms}
 						css={{ display: 'none', [narrowChat]: { display: 'inline-flex' } }}
 					>
-						{renderIcon('menu')}
+						{renderIcon('arrow-left', { size: '20px' })}
 					</Button>
 					<span
 						css={{

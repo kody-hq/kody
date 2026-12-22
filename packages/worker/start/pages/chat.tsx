@@ -4,7 +4,6 @@ import { Button } from '../components/button.tsx'
 import { ExperimentOptIn } from '../components/experiment-opt-in.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { routes } from '#universal/routes.ts'
-import { Dialog } from '../components/dialog.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Inline, Stack } from '../components/layout.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -79,7 +78,6 @@ function ChatWorkspace({
 	renderRecording,
 }: ChatPageProps) {
 	const [listing, setListing] = useState({ initialRooms, rooms: initialRooms })
-	const [showRooms, setShowRooms] = useState(false)
 	const [creating, setCreating] = useState<ChatRoomSummary['kind'] | null>(null)
 	if (creating && !(creating === 'direct' ? canDirect : canCreate))
 		setCreating(null)
@@ -115,20 +113,15 @@ function ChatWorkspace({
 		roomId: room,
 		onRefresh: (rooms: Array<ChatRoomSummary>) =>
 			setListing({ initialRooms, rooms }),
-		onCreate: (kind: ChatRoomSummary['kind']) => {
-			setShowRooms(false)
-			setCreating(kind)
-		},
-		onSelect: (id: string) => {
-			setShowRooms(false)
-			selectRoom(id)
-		},
+		onCreate: setCreating,
+		onSelect: selectRoom,
 	}
-	const showConversations = () => setShowRooms(true)
+	const showConversations = () => selectRoom(undefined)
 	const hasRooms = listing.rooms.length > 0
 	return (
 		<section
 			aria-label="Kody Chat"
+			data-app-immersive={room ? 'room' : undefined}
 			css={{
 				containerName: 'chat',
 				containerType: 'inline-size',
@@ -239,21 +232,6 @@ function ChatWorkspace({
 					</ChatEmpty>
 				</div>
 			)}
-			{!import.meta.env.SSR && showRooms ? (
-				<Dialog
-					open
-					onClose={() => setShowRooms(false)}
-					aria-label="Conversations"
-					placement="side"
-					dismissOnOutsideClick
-					flush
-				>
-					<ConversationList
-						{...navigation}
-						onClose={() => setShowRooms(false)}
-					/>
-				</Dialog>
-			) : null}
 			{!import.meta.env.SSR && creating ? (
 				<RoomDialog
 					orgSlug={orgSlug}

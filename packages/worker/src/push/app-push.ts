@@ -182,6 +182,8 @@ async function sendApns(
 			aps: {
 				alert: { title: message.title, body: message.body },
 				sound: 'default',
+				// Lets the app's notification service count it on the icon.
+				'mutable-content': 1,
 				...(message.threadId && { 'thread-id': message.threadId }),
 			},
 			url: message.url,

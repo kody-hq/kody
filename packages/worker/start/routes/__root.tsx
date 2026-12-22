@@ -89,6 +89,12 @@ import {
 	mainGutterPaddingCss,
 } from '../components/app-layout.ts'
 import { AppBrowserEffects } from '../components/app-browser-effects.tsx'
+import {
+	AppPurchaseGate,
+	MobileAppFrame,
+	MobileAppTabs,
+	useMobileApp,
+} from '../components/mobile-app.tsx'
 import 'tw-fade/dist/tw-fade.css'
 import '../../public/styles.css'
 
@@ -296,6 +302,7 @@ function LoadedAppLayout() {
 			}),
 		[actorKey, queryClient, router],
 	)
+	useMobileApp(actorKey)
 	const illustratedError = useRouterState({
 		select: (state) =>
 			state.matches.some(
@@ -364,7 +371,9 @@ function LoadedAppLayout() {
 								: appMainCss(appShell, illustratedError)
 						}
 					>
-						<Outlet />
+						<AppPurchaseGate pathname={pathname}>
+							<Outlet />
+						</AppPurchaseGate>
 					</Content>
 					{authShell || standalone || focused || workspace ? null : (
 						<SiteFooter
@@ -373,6 +382,13 @@ function LoadedAppLayout() {
 							signupHref={signupHref}
 						/>
 					)}
+					{session && !authShell && !standalone ? (
+						<MobileAppTabs
+							session={session}
+							person={actorKey}
+							pathname={pathname}
+						/>
+					) : null}
 					<YouTubeWatchOverlay
 						snapshot={youtubeWatch}
 						location={shellLocation}
@@ -538,6 +554,7 @@ function DocumentShell({ children }: { children: ReactNode }) {
 				<DesktopNavigation
 					homeHref={loaded?.desktopHomeHref ?? '/account/organizations'}
 				/>
+				<MobileAppFrame />
 				<DesktopArchitectureBanner />
 				<AppBrowserEffects />
 				{children}

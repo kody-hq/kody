@@ -14,12 +14,15 @@ class KodyBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(KodyAuthPlugin())
+        bridge?.registerPluginInstance(KodyShellPlugin())
+        // Swiping from the edge goes back, as everywhere else on iOS.
+        webView?.allowsBackForwardNavigationGestures = true
         // Capacitor replaces the configuration's content controller after
         // webViewConfiguration(for:), so the script is added here, before the
         // first load.
         if let url = bridge?.config.serverURL, let scheme = url.scheme, let host = url.host {
             let origin = "\(scheme)://\(host)" + (url.port.map { ":\($0)" } ?? "")
-            webView?.configuration.userContentController.addUserScript(KodyAuthPlugin.bridgeScript(origin: origin))
+            webView?.configuration.userContentController.addUserScript(KodyShellPlugin.bridgeScript(origin: origin))
             if let webView { widgetSync = KodyWidgetSync(origin: origin, webView: webView) }
         }
         #if DEBUG

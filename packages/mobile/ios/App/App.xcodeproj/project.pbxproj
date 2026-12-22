@@ -10,6 +10,7 @@
 		0D3F9173C8CE2F0B2D0871D0 /* KodyWidgetSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD3ED9E9D869BD6AD87810E5 /* KodyWidgetSync.swift */; };
 		0D6781B3CB925DA6652185C3 /* KodyWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84AF887E20D2EE656D041D96 /* KodyWidget.swift */; };
 		0DF369012B461E117BF9E8E0 /* KodyBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 448AE4EFF353349D54330470 /* KodyBridgeViewController.swift */; };
+		2CA481F6A11EC1A2E9C2BD89 /* KodyBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = D371D6D1A1AA6A3FE17FADB6 /* KodyBadge.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
@@ -19,10 +20,15 @@
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		5AC0EC79F3F2AD880F2CBA26 /* KodyWidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC2ED53B7371DF5485865233 /* KodyWidgetStore.swift */; };
 		67F77EA615CF3127A08C6655 /* KodyWidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC2ED53B7371DF5485865233 /* KodyWidgetStore.swift */; };
+		685FFBB3462801E8F6BDC505 /* KodyShellPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E3813735FFA3B35A3A7861D /* KodyShellPlugin.swift */; };
 		6B02A319504549F9682D612E /* KodyAuthPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ED3DA60C14CBA337BB2AA76 /* KodyAuthPlugin.swift */; };
+		7C9A159FBF230BE4399BF759 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 743C50EAFC68FB793390F27D /* NotificationService.swift */; };
 		9575E845302683A8004C1ED7 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E844302683A6004C1ED7 /* App.swift */; };
 		9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E846302683BC004C1ED7 /* CapacitorView.swift */; };
 		9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E848302683D5004C1ED7 /* SceneDelegate.swift */; };
+		A6FB95EE62DF0DC4D6DF4014 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AEA4C3F31653EB7D04D6E6F2 /* Foundation.framework */; };
+		B33B7B09571E43241D13E16B /* KodyNotifications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 9C6470EBC2DEFFA7B474873A /* KodyNotifications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		BE4A7DDCEACCCBB33F9F0F6C /* KodyBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = D371D6D1A1AA6A3FE17FADB6 /* KodyBadge.swift */; };
 		C08D0CF60B0699ACB41AF100 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AEA4C3F31653EB7D04D6E6F2 /* Foundation.framework */; };
 		DCD1FF2641AF3A3906685737 /* KodyWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C5F06273035EA651ECCA0E /* KodyWidgetViews.swift */; };
 		E27A8A0D06D33F1CC3A6E20A /* KodyWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7F3723FD60A46BC34705420C /* KodyWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -37,6 +43,13 @@
 			remoteGlobalIDString = DF67F62F49097427AD3C31F9;
 			remoteInfo = KodyWidget;
 		};
+		829CF055526A630B2FD57A05 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 8B65130E0EEF18A9308517A2;
+			remoteInfo = KodyNotifications;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -47,6 +60,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				E27A8A0D06D33F1CC3A6E20A /* KodyWidget.appex in Embed Foundation Extensions */,
+				B33B7B09571E43241D13E16B /* KodyNotifications.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -54,8 +68,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		1E3813735FFA3B35A3A7861D /* KodyShellPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyShellPlugin.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		3ECFAB7B4564906859088B3C /* App.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
+		407C937FE28727AAF50BA391 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		448AE4EFF353349D54330470 /* KodyBridgeViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyBridgeViewController.swift; sourceTree = "<group>"; };
 		4ED3DA60C14CBA337BB2AA76 /* KodyAuthPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyAuthPlugin.swift; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
@@ -65,20 +81,32 @@
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
+		65E67B754B599230F22ECE78 /* KodyNotifications.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = KodyNotifications.entitlements; sourceTree = "<group>"; };
+		743C50EAFC68FB793390F27D /* NotificationService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		7835E60D1AEDAEDC8A046F5B /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		7F3723FD60A46BC34705420C /* KodyWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KodyWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		84AF887E20D2EE656D041D96 /* KodyWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyWidget.swift; sourceTree = "<group>"; };
 		9575E844302683A6004C1ED7 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		9575E846302683BC004C1ED7 /* CapacitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapacitorView.swift; sourceTree = "<group>"; };
 		9575E848302683D5004C1ED7 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		9C6470EBC2DEFFA7B474873A /* KodyNotifications.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KodyNotifications.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A0D777E73EB68DC9C1A4C9B7 /* KodyWidget.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = KodyWidget.entitlements; sourceTree = "<group>"; };
 		AEA4C3F31653EB7D04D6E6F2 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		D371D6D1A1AA6A3FE17FADB6 /* KodyBadge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyBadge.swift; sourceTree = "<group>"; };
 		DC2ED53B7371DF5485865233 /* KodyWidgetStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyWidgetStore.swift; sourceTree = "<group>"; };
 		F2C5F06273035EA651ECCA0E /* KodyWidgetViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyWidgetViews.swift; sourceTree = "<group>"; };
 		FD3ED9E9D869BD6AD87810E5 /* KodyWidgetSync.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyWidgetSync.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		055132E612F66170B101A416 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A6FB95EE62DF0DC4D6DF4014 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		504EC3011FED79650016851F /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -103,6 +131,7 @@
 			children = (
 				DC2ED53B7371DF5485865233 /* KodyWidgetStore.swift */,
 				F2C5F06273035EA651ECCA0E /* KodyWidgetViews.swift */,
+				D371D6D1A1AA6A3FE17FADB6 /* KodyBadge.swift */,
 			);
 			name = Shared;
 			path = Shared;
@@ -124,6 +153,7 @@
 				2FE6F6D0F9E897C27F2D1FDE /* Frameworks */,
 				A6E052EE3269B1EE9710DB4E /* KodyWidget */,
 				01CA9B7FA55130ED322D19C6 /* Shared */,
+				FB0BA02B1692451BB691FD06 /* KodyNotifications */,
 			);
 			sourceTree = "<group>";
 		};
@@ -132,6 +162,7 @@
 			children = (
 				504EC3041FED79650016851F /* App.app */,
 				7F3723FD60A46BC34705420C /* KodyWidget.appex */,
+				9C6470EBC2DEFFA7B474873A /* KodyNotifications.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -153,6 +184,7 @@
 				4ED3DA60C14CBA337BB2AA76 /* KodyAuthPlugin.swift */,
 				FD3ED9E9D869BD6AD87810E5 /* KodyWidgetSync.swift */,
 				3ECFAB7B4564906859088B3C /* App.entitlements */,
+				1E3813735FFA3B35A3A7861D /* KodyShellPlugin.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -176,6 +208,17 @@
 			path = KodyWidget;
 			sourceTree = "<group>";
 		};
+		FB0BA02B1692451BB691FD06 /* KodyNotifications */ = {
+			isa = PBXGroup;
+			children = (
+				743C50EAFC68FB793390F27D /* NotificationService.swift */,
+				407C937FE28727AAF50BA391 /* Info.plist */,
+				65E67B754B599230F22ECE78 /* KodyNotifications.entitlements */,
+			);
+			name = KodyNotifications;
+			path = KodyNotifications;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -192,6 +235,7 @@
 			);
 			dependencies = (
 				392CE9B60E33DBF6B016B99A /* PBXTargetDependency */,
+				5C0A98F06E10E8E4AB86584C /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -200,6 +244,23 @@
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
+		};
+		8B65130E0EEF18A9308517A2 /* KodyNotifications */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 83947A3AF5B59326ECF4123B /* Build configuration list for PBXNativeTarget "KodyNotifications" */;
+			buildPhases = (
+				C71996BA7A47AA1DE598C292 /* Sources */,
+				055132E612F66170B101A416 /* Frameworks */,
+				5970A9B19AF67C589B534607 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KodyNotifications;
+			productName = KodyNotifications;
+			productReference = 9C6470EBC2DEFFA7B474873A /* KodyNotifications.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 		DF67F62F49097427AD3C31F9 /* KodyWidget */ = {
 			isa = PBXNativeTarget;
@@ -252,6 +313,7 @@
 			targets = (
 				504EC3031FED79650016851F /* App */,
 				DF67F62F49097427AD3C31F9 /* KodyWidget */,
+				8B65130E0EEF18A9308517A2 /* KodyNotifications */,
 			);
 		};
 /* End PBXProject section */
@@ -266,6 +328,13 @@
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5970A9B19AF67C589B534607 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -292,6 +361,8 @@
 				5AC0EC79F3F2AD880F2CBA26 /* KodyWidgetStore.swift in Sources */,
 				0D3F9173C8CE2F0B2D0871D0 /* KodyWidgetSync.swift in Sources */,
 				DCD1FF2641AF3A3906685737 /* KodyWidgetViews.swift in Sources */,
+				685FFBB3462801E8F6BDC505 /* KodyShellPlugin.swift in Sources */,
+				BE4A7DDCEACCCBB33F9F0F6C /* KodyBadge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -305,6 +376,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C71996BA7A47AA1DE598C292 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7C9A159FBF230BE4399BF759 /* NotificationService.swift in Sources */,
+				2CA481F6A11EC1A2E9C2BD89 /* KodyBadge.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -313,6 +393,12 @@
 			name = KodyWidget;
 			target = DF67F62F49097427AD3C31F9 /* KodyWidget */;
 			targetProxy = 05E9221CF94FAA804022EC00 /* PBXContainerItemProxy */;
+		};
+		5C0A98F06E10E8E4AB86584C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = KodyNotifications;
+			target = 8B65130E0EEF18A9308517A2 /* KodyNotifications */;
+			targetProxy = 829CF055526A630B2FD57A05 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -352,6 +438,30 @@
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;
+		};
+		22B441B2ACBD830EFC8478D6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = KodyNotifications/KodyNotifications.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KodyNotifications/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = codes.kody.mobile.notifications;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
 		};
 		504EC3141FED79650016851F /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -401,7 +511,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -452,7 +562,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -464,12 +574,13 @@
 		504EC3171FED79650016851F /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				APS_ENVIRONMENT = development;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				INFOPLIST_FILE = App/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -487,12 +598,13 @@
 		504EC3181FED79650016851F /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				APS_ENVIRONMENT = production;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				INFOPLIST_FILE = App/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -530,6 +642,31 @@
 			};
 			name = Debug;
 		};
+		D0BBB81067FCC8EEC9BB88BA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = KodyNotifications/KodyNotifications.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KodyNotifications/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = codes.kody.mobile.notifications;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -547,6 +684,15 @@
 			buildConfigurations = (
 				504EC3171FED79650016851F /* Debug */,
 				504EC3181FED79650016851F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		83947A3AF5B59326ECF4123B /* Build configuration list for PBXNativeTarget "KodyNotifications" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D0BBB81067FCC8EEC9BB88BA /* Release */,
+				22B441B2ACBD830EFC8478D6 /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

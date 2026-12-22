@@ -139,6 +139,7 @@ import { Route as AppAtChar123usernameChar125KodyIdRouteImport } from './routes/
 import { Route as AppAccountActivityRouteImport } from './routes/_app.account_.activity'
 import { Route as AppAccountAgentsRouteImport } from './routes/_app.account_.agents'
 import { Route as AppAccountBillingRouteImport } from './routes/_app.account_.billing'
+import { Route as AppAccountChatRouteImport } from './routes/_app.account_.chat'
 import { Route as AppAccountConnectedAppsRouteImport } from './routes/_app.account_.connected-apps'
 import { Route as AppAccountConnectionsRouteImport } from './routes/_app.account_.connections'
 import { Route as AppAccountCredentialsRouteImport } from './routes/_app.account_.credentials'
@@ -1010,6 +1011,11 @@ const AppAccountAgentsRoute = AppAccountAgentsRouteImport.update({
 const AppAccountBillingRoute = AppAccountBillingRouteImport.update({
   id: '/account_/billing',
   path: '/account/billing',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccountChatRoute = AppAccountChatRouteImport.update({
+  id: '/account_/chat',
+  path: '/account/chat',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAccountConnectedAppsRoute = AppAccountConnectedAppsRouteImport.update({
@@ -2325,6 +2331,7 @@ export interface FileRoutesByFullPath {
   '/account/activity': typeof AppAccountActivityRoute
   '/account/agents': typeof AppAccountAgentsRoute
   '/account/billing': typeof AppAccountBillingRoute
+  '/account/chat': typeof AppAccountChatRoute
   '/account/connected-apps': typeof AppAccountConnectedAppsRoute
   '/account/connections': typeof AppAccountConnectionsRoute
   '/account/credentials': typeof AppAccountCredentialsRoute
@@ -2660,6 +2667,7 @@ export interface FileRoutesByTo {
   '/account/activity': typeof AppAccountActivityRoute
   '/account/agents': typeof AppAccountAgentsRoute
   '/account/billing': typeof AppAccountBillingRoute
+  '/account/chat': typeof AppAccountChatRoute
   '/account/connected-apps': typeof AppAccountConnectedAppsRoute
   '/account/connections': typeof AppAccountConnectionsRoute
   '/account/credentials': typeof AppAccountCredentialsRoute
@@ -2998,6 +3006,7 @@ export interface FileRoutesById {
   '/_app/account_/activity': typeof AppAccountActivityRoute
   '/_app/account_/agents': typeof AppAccountAgentsRoute
   '/_app/account_/billing': typeof AppAccountBillingRoute
+  '/_app/account_/chat': typeof AppAccountChatRoute
   '/_app/account_/connected-apps': typeof AppAccountConnectedAppsRoute
   '/_app/account_/connections': typeof AppAccountConnectionsRoute
   '/_app/account_/credentials': typeof AppAccountCredentialsRoute
@@ -3336,6 +3345,7 @@ export interface FileRouteTypes {
     | '/account/activity'
     | '/account/agents'
     | '/account/billing'
+    | '/account/chat'
     | '/account/connected-apps'
     | '/account/connections'
     | '/account/credentials'
@@ -3671,6 +3681,7 @@ export interface FileRouteTypes {
     | '/account/activity'
     | '/account/agents'
     | '/account/billing'
+    | '/account/chat'
     | '/account/connected-apps'
     | '/account/connections'
     | '/account/credentials'
@@ -4008,6 +4019,7 @@ export interface FileRouteTypes {
     | '/_app/account_/activity'
     | '/_app/account_/agents'
     | '/_app/account_/billing'
+    | '/_app/account_/chat'
     | '/_app/account_/connected-apps'
     | '/_app/account_/connections'
     | '/_app/account_/credentials'
@@ -5289,6 +5301,13 @@ declare module '@tanstack/react-router' {
       path: '/account/billing'
       fullPath: '/account/billing'
       preLoaderRoute: typeof AppAccountBillingRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/account_/chat': {
+      id: '/_app/account_/chat'
+      path: '/account/chat'
+      fullPath: '/account/chat'
+      preLoaderRoute: typeof AppAccountChatRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/account_/connected-apps': {
@@ -6751,6 +6770,7 @@ interface AppRouteChildren {
   AppAccountActivityRoute: typeof AppAccountActivityRoute
   AppAccountAgentsRoute: typeof AppAccountAgentsRoute
   AppAccountBillingRoute: typeof AppAccountBillingRoute
+  AppAccountChatRoute: typeof AppAccountChatRoute
   AppAccountConnectedAppsRoute: typeof AppAccountConnectedAppsRoute
   AppAccountConnectionsRoute: typeof AppAccountConnectionsRoute
   AppAccountCredentialsRoute: typeof AppAccountCredentialsRoute
@@ -6920,6 +6940,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountActivityRoute: AppAccountActivityRoute,
   AppAccountAgentsRoute: AppAccountAgentsRoute,
   AppAccountBillingRoute: AppAccountBillingRoute,
+  AppAccountChatRoute: AppAccountChatRoute,
   AppAccountConnectedAppsRoute: AppAccountConnectedAppsRoute,
   AppAccountConnectionsRoute: AppAccountConnectionsRoute,
   AppAccountCredentialsRoute: AppAccountCredentialsRoute,

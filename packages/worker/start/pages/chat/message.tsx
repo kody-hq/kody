@@ -15,8 +15,15 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
+import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
 import { Attachment } from './attachments.tsx'
 import { messageText } from './mentions.tsx'
+import {
+	emojiChoices,
+	MessageSheet,
+	touchOnly,
+	useLongPress,
+} from './message-sheet.tsx'
 import { withReaction, type ChatSession } from './session.ts'
 import {
 	Avatar,
@@ -29,16 +36,6 @@ import {
 	narrowChat,
 	useChatTask,
 } from './shared.tsx'
-
-const emojiChoices = [
-	['👍', 'Thumbs up'],
-	['❤️', 'Heart'],
-	['🎉', 'Celebrate'],
-	['👀', 'Looking'],
-	['✅', 'Done'],
-	['😂', 'Laugh'],
-	['🙏', 'Thanks'],
-] as const
 
 export const Message = memo(function Message({
 	message,
@@ -77,6 +74,8 @@ export const Message = memo(function Message({
 		button?.focus()
 	}, [])
 	const [choosing, setChoosing] = useState(false)
+	const [sheet, setSheet] = useState(false)
+	const longPress = useLongPress(() => setSheet(true))
 	const [pendingReaction, setPendingReaction] = useState<{
 		emoji: string
 		active: boolean
@@ -149,6 +148,7 @@ export const Message = memo(function Message({
 					: undefined
 			}
 			tabIndex={-1}
+			{...longPress}
 			aria-label={`${actor.name}, ${actor.kind}${mine ? ', you' : trusted ? ', trusted by you' : ', untrusted'}, ${time}`}
 			css={{
 				display: 'grid',
@@ -156,8 +156,16 @@ export const Message = memo(function Message({
 				gap: spacing.md,
 				padding: `${groupTime ? spacing.xs : spacing.sm} ${spacing.lg}`,
 				minWidth: 0,
-				'&:hover, &:focus-within, &:target': {
-					background: colors.primarySoftest,
+				'&:focus-within, &:target': { background: colors.primarySoftest },
+				'@media (hover: hover)': {
+					'&:hover': { background: colors.primarySoftest },
+				},
+				[touchOnly]: {
+					// A long press opens the message sheet, which can copy the text.
+					WebkitTouchCallout: 'none',
+					WebkitUserSelect: 'none',
+					userSelect: 'none',
+					'& [data-message-tools]': { display: 'none' },
 				},
 				'&:focus-visible': { outlineOffset: -2 },
 				'@media (hover: hover) and (pointer: fine)': {
@@ -481,6 +489,30 @@ export const Message = memo(function Message({
 				) : null}
 				{task.error ? (
 					<ChatError message={task.error} dismiss={() => task.setError(null)} />
+				) : null}
+				{/* A long press is invisible to a screen reader. */}
+				<Button
+					variant="ghost"
+					size="xs"
+					aria-haspopup="dialog"
+					tabIndex={-1}
+					css={{ display: 'none', [touchOnly]: visuallyHiddenCss }}
+					onClick={() => setSheet(true)}
+				>
+					Message actions
+				</Button>
+				{!import.meta.env.SSR && sheet ? (
+					<MessageSheet
+						author={actor.name}
+						text={message.text}
+						mine={reactions.flatMap(({ emoji, by }) =>
+							by.includes(self.id) ? [emoji] : [],
+						)}
+						onReact={canReact ? react : undefined}
+						onReply={canReply ? () => onReply(message) : undefined}
+						onThread={canStartThread ? () => onThread(sequence) : undefined}
+						onClose={() => setSheet(false)}
+					/>
 				) : null}
 			</Stack>
 		</article>

@@ -2,6 +2,7 @@ import { createFileRoute, notFound } from '@tanstack/react-router'
 import { chatFocus, chatRoomInput } from '#universal/chat-protocol.ts'
 import { loadChatPage, listChat } from '#start/server/chat'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
+import { isInMobileApp } from '../mobile-shell.ts'
 import { staticDocumentHead } from '../components/document-head.ts'
 import { ChatPage, ChatExperiment } from '../pages/chat.tsx'
 import { BroadcastControls, Recording } from '../pages/chat-recordings.tsx'
@@ -90,7 +91,10 @@ function EnabledChat({
 			canDirect={data.canDirect}
 			initialSnapshot={data.snapshot}
 			selectRoom={(room) =>
-				void navigate({ search: { room }, resetScroll: false })
+				// The phone app has one list, over every workspace.
+				!room && isInMobileApp()
+					? void navigate({ to: '/account/chat' })
+					: void navigate({ search: { room }, resetScroll: false })
 			}
 			liveControls={(snapshot) => <BroadcastControls snapshot={snapshot} />}
 			renderRecording={(event, room, transcript) => (

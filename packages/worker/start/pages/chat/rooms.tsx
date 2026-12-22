@@ -34,7 +34,6 @@ export function ConversationList({
 	onRefresh,
 	onCreate,
 	onSelect,
-	onClose,
 }: {
 	orgSlug: string
 	rooms: Array<ChatRoomSummary>
@@ -44,7 +43,6 @@ export function ConversationList({
 	onRefresh: (rooms: Array<ChatRoomSummary>) => void
 	onCreate: (kind: Kind) => void
 	onSelect: (id: string) => void
-	onClose?: () => void
 }) {
 	const [filter, setFilter] = useState('')
 	const task = useChatTask()
@@ -83,16 +81,6 @@ export function ConversationList({
 					>
 						{renderIcon('refresh', { size: '14px' })}
 					</Button>
-					{onClose ? (
-						<Button
-							iconOnly
-							variant="ghost"
-							aria-label="Close conversations"
-							onClick={onClose}
-						>
-							{renderIcon('close')}
-						</Button>
-					) : null}
 				</Inline>
 			</Inline>
 			<Stack
