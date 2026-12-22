@@ -345,6 +345,7 @@ export function AccountMemoriesPage({
 									href={buildMemoriesExportHref(includeDeleted, orgSlug)}
 									download={buildMemoriesExportFilename()}
 									variant="secondary"
+									size="xs"
 								>
 									Export
 								</Button>
