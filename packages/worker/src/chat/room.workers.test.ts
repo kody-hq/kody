@@ -9,7 +9,8 @@ import {
 } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
-import { createMcpCallerContext } from '#mcp/context.ts'
+import { createMcpCallerContext, toMcpCallerContextWire } from '#mcp/context.ts'
+import { revokeAuthSessions } from '#app/auth-session-revocation.ts'
 import { accessRevokeCapability } from '#mcp/capabilities/access/access-grants.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import {
@@ -20,6 +21,10 @@ import {
 	chatStreamInput,
 } from '#universal/kody-chat.ts'
 import { mintApiToken, revokeApiToken } from '#worker/api-tokens/service.ts'
+import {
+	runWithCurrentSecretAuthority,
+	runWithSecretAuthorityScope,
+} from '#worker/secrets/secret-authority.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
@@ -180,6 +185,59 @@ test('an invitation grants one shared room, without a join, a trusted sender or 
 	await expect(read('visitor')).rejects.toThrow(/chat:read|access/i)
 })
 
+test('stop and an in-flight grant are ordered, and a stopped manager cannot invite', async () => {
+	const { as, room_id, room, partner, visitor, command, read } = await setup()
+	await command('bot', { type: 'join' })
+	const manager = await chatAccess(as('bot'), room_id)
+	const owner = await chatAccess(as('host'), room_id)
+	const started = Promise.withResolvers<void>()
+	const release = Promise.withResolvers<void>()
+	const pending = room.command(
+		manager,
+		{ type: 'invite', room_id, username: partner.username },
+		async () => {
+			started.resolve()
+			await release.promise
+			return { invitee: partner.userId }
+		},
+	)
+	await started.promise
+	const stop = room.command(owner, {
+		type: 'control',
+		action: 'stop',
+		room_id,
+		participant_id: manager.actor.id,
+	})
+	// A read can complete while the grant is pending, but a stop cannot
+	// commit between that grant and the corresponding room event.
+	try {
+		const snapshot = await room.read(owner, { room_id })
+		expect(
+			snapshot.participants.find((p) => p.actor.id === manager.actor.id)
+				?.stopped,
+		).toBe(false)
+	} finally {
+		release.resolve()
+	}
+	await Promise.all([pending, stop])
+	const events = (await read('host')).events
+	expect(events.slice(-2)).toMatchObject([
+		{ action: 'invite' },
+		{ action: 'stop' },
+	])
+	await expect(
+		command('bot', { type: 'invite', username: visitor.username }),
+	).rejects.toThrow(/stopped/i)
+	await expect(read('visitor')).rejects.toThrow(/chat:read|access/i)
+	await command('host', {
+		type: 'control',
+		action: 'allow',
+		participant_id: manager.actor.id,
+	})
+	await command('host', { type: 'invite', username: visitor.username })
+	expect((await read('visitor')).room.canWrite).toBe(true)
+})
+
 test('package senders have separate trust, stop and subscription identities on a shared profile', async () => {
 	const { as, room_id } = await setup()
 	const request = requireMcpRequest(as('bot').callerContext)
@@ -202,6 +260,52 @@ test('package senders have separate trust, stop and subscription identities on a
 	expect(new Set([a.id, b.id, solo.id, other.id]).size).toBe(4)
 	expect((await sender('audio', 'rotated')).id).toBe(a.id)
 	expect((await sender(undefined, 'rotated')).id).toBe(solo.id)
+})
+
+test('a host-bound publisher has its own identity, while a local package claim confers none', async () => {
+	const { as, room_id } = await setup()
+	const caller = as('bot')
+	const agent = await chatAccess(caller, room_id)
+	const from = (ctx: CapabilityContext, name: string) =>
+		runWithSecretAuthorityScope(new Set(['publisher']), () =>
+			runWithCurrentSecretAuthority(name, () => chatAccess(ctx, room_id)),
+		)
+	const publisher = await from(caller, 'publisher')
+	expect(publisher.packageId).toBe('publisher')
+	expect(publisher.actor.source).toBe('package')
+	expect(publisher.actor.id).not.toBe(agent.actor.id)
+	expect((await from(caller, 'unrelated')).actor).toEqual(agent.actor)
+	expect(
+		(
+			await from(
+				{
+					...caller,
+					localExecuteHop: true,
+					localPackageStamp: { kind: 'claimed', packageId: 'publisher' },
+				},
+				'publisher',
+			)
+		).actor,
+	).toEqual(agent.actor)
+	const run = await from(
+		{
+			...caller,
+			callerContext: {
+				...caller.callerContext,
+				resourceEventDepth: 1,
+				storageContext: {
+					sessionId: null,
+					appId: null,
+					storageId: null,
+					packageId: 'subscriber',
+				},
+			},
+		},
+		'publisher',
+	)
+	expect(run.packageId).toBe('subscriber')
+	expect(run.resourceEventDepth).toBe(1)
+	expect(run.actor.id).not.toBe(publisher.actor.id)
 })
 
 test('MCP history fits whole UTF-8 events and resumes in both directions, including large thread roots', async () => {
@@ -455,6 +559,7 @@ test('stale room sessions and waiting reads fail closed on grant revocation', as
 	const viewer = await chatAccess(ctx, room_id)
 	const session = {
 		request: ctx.callerContext.request!,
+		sessionId: crypto.randomUUID(),
 		issuedAt: Date.now(),
 		expiresAt: Date.now() + 60_000,
 	}
@@ -566,13 +671,22 @@ test('a context stream can become a thread before it ends and keep the same disc
 	await expect(
 		downloadChat(as('host'), { room_id, attachment_id: invalid }),
 	).rejects.toThrow(/not found/i)
-	const waiting = readChatStream(as('partner'), {
-		room_id,
-		stream_id,
-		from: 1,
-		limit: 1,
-		wait_ms: 2_000,
-	})
+	const waiting = readChatStream(
+		as('partner'),
+		{
+			room_id,
+			stream_id,
+			from: 1,
+			limit: 1,
+			wait_ms: 2_000,
+		},
+		{
+			request: as('partner').callerContext.request!,
+			sessionId: crypto.randomUUID(),
+			issuedAt: Date.now(),
+			expiresAt: Date.now() + 60_000,
+		},
+	)
 	const reply = await event('host', {
 		type: 'send',
 		text: 'Who is taking notes?',
@@ -1159,53 +1273,144 @@ test('API token polls reject a revoked token even if its account still owns the 
 	expect(await canReceiveChat(env, proof, room_id)).toBe(false)
 })
 
-test('a live browser receives committed events and loses its socket before delivery after revocation', async () => {
-	const { invite, as, partner, org, room_id, room, event } = await setup()
-	await invite()
-	const ctx = as('partner')
-	const viewer = await chatAccess(ctx, room_id)
-	const request = ctx.callerContext.request!
-	const session = {
-		request,
-		issuedAt: Date.now(),
-		expiresAt: Date.now() + 60_000,
-	}
-	await expect(
-		room.openSession(await chatAccess(as('bot'), room_id), session),
-	).rejects.toThrow(/browser session/)
-	const response = await room.openSession(viewer, session)
-	expect(response.status).toBe(101)
-	const socket = response.webSocket!
-	const messages: Array<unknown> = []
-	const received = new Promise<void>((resolve) => {
-		socket.addEventListener('message', ({ data }) => {
-			if (typeof data !== 'string') return
-			const frame = JSON.parse(data)
-			messages.push(frame)
-			if (frame.type === 'event' && frame.event.type === 'message') resolve()
+test.each(['room grant', 'browser session'])(
+	'a live browser loses its socket before delivery after revocation of the %s',
+	async (revoked) => {
+		const { invite, as, partner, org, room_id, room, event } = await setup()
+		await invite()
+		const ctx = as('partner')
+		const viewer = await chatAccess(ctx, room_id)
+		const request = ctx.callerContext.request!
+		const session = {
+			request,
+			sessionId: crypto.randomUUID(),
+			issuedAt: Date.now(),
+			expiresAt: Date.now() + 60_000,
+		}
+		await expect(
+			room.openSession(await chatAccess(as('bot'), room_id), session),
+		).rejects.toThrow(/browser session/)
+		const response = await room.openSession(viewer, session)
+		expect(response.status).toBe(101)
+		const socket = response.webSocket!
+		const messages: Array<unknown> = []
+		const received = new Promise<void>((resolve) => {
+			socket.addEventListener('message', ({ data }) => {
+				if (typeof data !== 'string') return
+				const frame = JSON.parse(data)
+				messages.push(frame)
+				if (frame.type === 'event' && frame.event.type === 'message') resolve()
+			})
 		})
-	})
-	const closed = new Promise<number>((resolve) =>
-		socket.addEventListener('close', (e) => resolve(e.code), { once: true }),
-	)
-	socket.accept()
-	try {
-		const sent = await event('host', { type: 'send', text: 'Shared' })
-		await received
-		expect(messages).toContainEqual({ type: 'event', event: sent })
-		const grant = await env.APP_DB.prepare(
-			"SELECT id FROM chat_grants WHERE org_id=? AND resource_type='chat' AND resource_id=? AND subject_id=? AND deleted_at IS NULL",
+		const closed = new Promise<number>((resolve) =>
+			socket.addEventListener('close', (e) => resolve(e.code), { once: true }),
 		)
-			.bind(org.id, room_id, partner.userId)
-			.first<{ id: string }>()
-		await accessRevokeCapability.handler({ grant_id: grant!.id }, as('host'))
-		const hidden = await event('host', { type: 'send', text: 'Private' })
-		expect(await closed).toBe(4003)
-		expect(messages).not.toContainEqual({ type: 'event', event: hidden })
-	} finally {
-		socket.close()
-	}
-})
+		socket.accept()
+		try {
+			const sent = await event('host', { type: 'send', text: 'Shared' })
+			await received
+			expect(messages).toContainEqual({ type: 'event', event: sent })
+			if (revoked === 'browser session') {
+				await revokeAuthSessions(env.APP_DB, [
+					{ personId: partner.userId, sessionId: session.sessionId },
+				])
+				expect(await canReceiveChat(env, session, room_id)).toBe(false)
+				expect(
+					await canReceiveChat(
+						env,
+						{ ...session, sessionId: crypto.randomUUID() },
+						room_id,
+					),
+				).toBe(true)
+				expect(
+					await canReceiveChat(
+						env,
+						{ ...session, sessionId: undefined },
+						room_id,
+					),
+				).toBe(false)
+			} else {
+				const grant = await env.APP_DB.prepare(
+					"SELECT id FROM chat_grants WHERE org_id=? AND resource_type='chat' AND resource_id=? AND subject_id=? AND deleted_at IS NULL",
+				)
+					.bind(org.id, room_id, partner.userId)
+					.first<{ id: string }>()
+				await accessRevokeCapability.handler(
+					{ grant_id: grant!.id },
+					as('host'),
+				)
+			}
+			const hidden = await event('host', { type: 'send', text: 'Private' })
+			expect(await closed).toBe(4003)
+			expect(messages).not.toContainEqual({ type: 'event', event: hidden })
+		} finally {
+			socket.close()
+		}
+	},
+)
+
+test.each(['mcp-oauth', 'cli'] as const)(
+	'%s delayed reads require the exact live grant and client',
+	async (kind) => {
+		const { host, org, room_id, event } = await setup()
+		const clientId = 'chat-test-' + crypto.randomUUID()
+		const grant = {
+			id: crypto.randomUUID(),
+			userId: host.userId,
+			clientId,
+			issuedAt: Date.now(),
+			expiresAt: Date.now() + 60_000,
+		}
+		const callerContext = createMcpCallerContext({
+			baseUrl: 'https://kody.test',
+			user: host,
+			source: { kind },
+			oauthClientId: clientId,
+			orgBinding: { org, role: 'owner' },
+		})
+		const ctx = {
+			env,
+			callerContext: { ...callerContext, liveOAuthGrant: grant },
+		}
+		expect(toMcpCallerContextWire(ctx.callerContext)).not.toHaveProperty(
+			'liveOAuthGrant',
+		)
+		const proof = {
+			request: callerContext.request!,
+			oauthGrantId: grant.id,
+			issuedAt: grant.issuedAt,
+			expiresAt: grant.expiresAt,
+		}
+		const key = `grant:${host.userId}:${grant.id}`
+		await env.OAUTH_KV.put(key, '{}')
+		expect(await canReceiveChat(env, proof, room_id)).toBe(true)
+		expect(
+			await canReceiveChat(env, { ...proof, oauthGrantId: undefined }, room_id),
+		).toBe(false)
+		const { cursor } = await readChat(ctx, { room_id })
+		const pending = readChat(ctx, {
+			room_id,
+			after: cursor,
+			wait_ms: 250,
+		}).then(
+			() => 'unexpected delivery',
+			(error: Error) => error.message,
+		)
+		await env.OAUTH_KV.delete(key)
+		expect(await pending).toMatch(/expired/i)
+		expect(await canReceiveChat(env, proof, room_id)).toBe(false)
+		await env.OAUTH_KV.put(key, '{}')
+		await env.APP_DB.prepare(`INSERT INTO user_mcp_oauth_clients
+		(id,user_id,client_id,label,redirect_uris_json,created_at,revoked_at)
+		SELECT ?,id,?,'Test','[]',datetime('now'),datetime('now') FROM users
+		WHERE stable_user_id=? AND deleted_at IS NULL`)
+			.bind(crypto.randomUUID(), clientId, host.userId)
+			.run()
+		expect(await canReceiveChat(env, proof, room_id)).toBe(false)
+		await event('host', { type: 'send', text: 'After disconnect' })
+		await env.OAUTH_KV.delete(key)
+	},
+)
 
 test('approval notices share a cursor, survive a failed handoff and include a racing answer', async () => {
 	const { as, room_id, host, event } = await setup()

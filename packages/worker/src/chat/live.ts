@@ -53,6 +53,8 @@ export class ChatLive {
 		this.members.check(viewer)
 		if (
 			viewer.actor.kind !== 'human' ||
+			session.request.credential.kind !== 'session' ||
+			!session.sessionId ||
 			viewer.userId !== session.request.actor?.userId ||
 			viewer.orgId !== session.request.org.id
 		)

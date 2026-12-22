@@ -3,10 +3,7 @@ import { z } from 'zod'
 import { chatTranscriptType } from '#universal/kody-chat.ts'
 import { chatAssetBody } from './chat-asset-body.ts'
 import { parseFileRange } from '#universal/file-assets.ts'
-import {
-	getAuthSessionExpiresAtMs,
-	readParsedAuthSession,
-} from '../../src/app/auth-session.ts'
+import { chatBrowserSession } from '../../src/chat/browser-session.ts'
 import { websiteCapabilityContext } from '../../src/app/website-capability.ts'
 import { canReceiveChat, chatAccess } from '../../src/chat/access.ts'
 import { chatRoomRpc } from '../../src/chat/room-client.ts'
@@ -30,19 +27,10 @@ async function browserRoom(
 	return withWebsiteRead(
 		{ scope: { orgSlug, requireMembership: false } },
 		async (context) => {
-			const [viewer, auth] = await Promise.all([
+			const [viewer, session] = await Promise.all([
 				chatAccess(websiteCapabilityContext(context), roomId),
-				readParsedAuthSession(request),
+				chatBrowserSession(request, context.user.request),
 			])
-			if (!auth?.issuedAt) throw new Error('Session expired.')
-			const session = {
-				request: context.user.request,
-				issuedAt: auth.issuedAt,
-				expiresAt: getAuthSessionExpiresAtMs({
-					rememberMe: auth.session.rememberMe,
-					issuedAt: auth.issuedAt,
-				}),
-			}
 			return {
 				env: context.env,
 				session,

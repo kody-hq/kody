@@ -295,6 +295,9 @@ try {
 	assert.equal(recording.parts.length, 1)
 	const { cues, actor } = recording.parts[0]
 	assert.equal(actor.id, receipt.participant_id)
+	assert.equal(actor.source, 'package')
+	assert.notEqual(actor.id, self.id)
+	assert.notEqual(actor.id, first.actor.id)
 	assert.equal(cues[0].start_ms, 1700)
 	assert.equal(cues[0].end_ms, 4000)
 	assert.equal(cues[0].speaker.kind, 'provider')

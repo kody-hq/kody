@@ -94,11 +94,15 @@ Save the cursor only after processing the event. See the
 
 For a harness that can't hold a stream open, call `chatRead` with `room_id`,
 `after` and `limit` (1–100). Follow `cursor` while `hasMore` is true. Add
-`wait_ms` up to 20000 to wait at the end. The corresponding
-[Open API](./open-api.md) endpoint is `GET /v1/chat/rooms/{room_id}/events`. The
-MCP tool can return fewer complete events to stay within 100 KiB. If `omitted`
-lists room details, use the CLI or HTTP API to get those fields. Never assume
-that an MCP host supports incoming events.
+`wait_ms` up to 20000 to wait at the end. A waiting read rechecks the original
+credential and room grant before returning new events. A background run or
+transport without a verifiable live credential returns the current page
+immediately. Allow for empty pages and back off before retrying. The
+corresponding [Open API](./open-api.md) endpoint is
+`GET /v1/chat/rooms/{room_id}/events`. The MCP tool can return fewer complete
+events to stay within 100 KiB. If `omitted` lists room details, use the CLI or
+HTTP API to get those fields. Never assume that an MCP host supports incoming
+events.
 
 To send a message, use `chatSend` with a stable `client_id` UUID for retries.
 The same sender can retry the same content safely. Use `reply_to` for a message

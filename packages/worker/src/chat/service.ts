@@ -23,14 +23,18 @@ import {
 } from '#worker/authorization/authorize.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
-import { McpCallerError } from '#worker/errors/caller-error.ts'
-import { orgAuditCauseFromCaller } from '#worker/orgs/org-audit.ts'
+import {
+	isMcpCallerError,
+	McpCallerError,
+} from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	chatAccess,
 	chatActor,
+	chatCause,
 	listChatRooms,
 	requireActor,
+	type ChatSession,
 	type ChatViewer,
 } from './access.ts'
 import type { Recipients } from './commands.ts'
@@ -51,7 +55,7 @@ export async function listChat(ctx: CapabilityContext, includeUnread = false) {
 	if (includeUnread) {
 		const { userId } = requireActor(request)
 		const orgId = request.org.id
-		const cause = orgAuditCauseFromCaller(callerContext)
+		const cause = chatCause(ctx)
 		// Only the visible part of a large directory needs live badges. Opening
 		// any room always returns its full current count and preference.
 		await mapWithConcurrency(rooms.slice(0, 32), 6, async (room) => {
@@ -103,14 +107,50 @@ export async function loadChatWorkspace(
 	return { rooms, canCreate, snapshot }
 }
 
-export async function readChat(ctx: CapabilityContext, input: RoomRead) {
+export async function readChat(
+	ctx: CapabilityContext,
+	input: RoomRead,
+	browser?: ChatSession,
+) {
 	const viewer = await chatAccess(ctx, input.room_id)
-	return readRoom(ctx, viewer, input)
+	return readRoom(ctx, viewer, input, browser)
 }
 
-function sessionProof(ctx: CapabilityContext, waitMs: number) {
+// Only hold a request open when the original credential can be checked at
+// delivery time. Other callers can still read a current snapshot.
+function sessionProof(
+	ctx: CapabilityContext,
+	waitMs: number,
+	browser?: ChatSession,
+): ChatSession | undefined {
+	const request = requireMcpRequest(ctx.callerContext)
+	const { credential } = request
+	if (credential.kind === 'session') {
+		if (
+			browser?.sessionId &&
+			browser.request.actor?.userId === request.actor?.userId
+		)
+			return { ...browser, request }
+		return undefined
+	}
+	const grant = ctx.callerContext.liveOAuthGrant
+	if (credential.kind === 'cli' || credential.kind === 'mcp-oauth') {
+		if (
+			!grant?.id ||
+			grant.userId !== request.actor?.userId ||
+			grant.clientId !== credential.id
+		)
+			return undefined
+		return {
+			request,
+			issuedAt: grant.issuedAt,
+			expiresAt: grant.expiresAt,
+			oauthGrantId: grant.id,
+		}
+	}
+	if (credential.kind !== 'api-token' || !credential.id) return undefined
 	return {
-		request: requireMcpRequest(ctx.callerContext),
+		request,
 		issuedAt:
 			ctx.openApiPrincipal?.kind === 'token'
 				? getApiTokenIssuedAtMs(ctx.openApiPrincipal.token)
@@ -123,21 +163,20 @@ async function readRoom(
 	ctx: CapabilityContext,
 	viewer: ChatViewer,
 	input: RoomRead,
+	browser?: ChatSession,
 ) {
 	const request = requireMcpRequest(ctx.callerContext)
 	const room = chatRoomRpc(ctx.env, viewer.orgId, viewer.room.id)
+	const proof = input.wait_ms
+		? sessionProof(ctx, input.wait_ms, browser)
+		: undefined
 	const [snapshot, teamSlugs] = await Promise.all([
 		withDeadline(
 			{
 				label: 'chat_room.read',
 				timeoutMs: outboundTimeoutMs.http + (input.wait_ms ?? 0),
 			},
-			() =>
-				room.read(
-					viewer,
-					input,
-					input.wait_ms ? sessionProof(ctx, input.wait_ms) : undefined,
-				),
+			() => room.read(viewer, input, proof),
 		),
 		viewer.room.kind === 'room' && !input.wait_ms && !input.before
 			? chatTeamSlugs(ctx.env, request)
@@ -229,8 +268,12 @@ export async function downloadChat(
 export async function readChatStream(
 	ctx: CapabilityContext,
 	input: z.infer<typeof chatStreamReadInput>,
+	browser?: ChatSession,
 ) {
 	const viewer = await chatAccess(ctx, input.room_id)
+	const proof = input.wait_ms
+		? sessionProof(ctx, input.wait_ms, browser)
+		: undefined
 	return withDeadline(
 		{
 			label: 'chat_room.stream_parts',
@@ -242,9 +285,7 @@ export async function readChatStream(
 				input.stream_id,
 				input.from ?? 0,
 				input.limit ?? 50,
-				input.wait_ms
-					? { ms: input.wait_ms, proof: sessionProof(ctx, input.wait_ms) }
-					: false,
+				input.wait_ms && proof ? { ms: input.wait_ms, proof } : false,
 			),
 	)
 }
@@ -315,11 +356,18 @@ async function apply(
 				case 'upload':
 					return room.upload(viewer, action)
 				case 'invite': {
-					// A stopped manager must be refused before an invitation can grant access.
-					await room.read(viewer, { room_id: viewer.room.id, limit: 1 })
 					const username = chatUsername(action.username)
-					const invitee = await inviteChatPerson(ctx, viewer, username)
-					return room.command(viewer, { ...action, username }, { invitee })
+					// The room orders this single-use RPC callback against stop and delete.
+					// Keep the caller's authority and the standard grant writer here.
+					return room.command(viewer, { ...action, username }, async () => {
+						try {
+							return { invitee: await inviteChatPerson(ctx, viewer, username) }
+						} catch (error) {
+							if (isMcpCallerError(error) && error instanceof Error)
+								return { error: error.message }
+							throw error
+						}
+					})
 				}
 				case 'send': {
 					const question = action.question

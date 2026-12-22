@@ -91,6 +91,8 @@ type McpOauthGrantProps = {
 }
 
 type McpOauthTokenSummary = {
+	grantId?: string
+	userId?: string
 	createdAt: number
 	expiresAt: number
 	audience?: string | Array<string>
@@ -595,6 +597,18 @@ async function authenticateWithMcpOauth(input: {
 				...profile,
 			}),
 			user: authContext.user,
+			...(tokenSummary.grantId &&
+			tokenSummary.userId === authContext.user.userId
+				? {
+						liveOAuthGrant: {
+							id: tokenSummary.grantId,
+							userId: authContext.user.userId,
+							clientId: tokenSummary.grant.clientId,
+							issuedAt: tokenSummary.createdAt * 1000,
+							expiresAt: tokenSummary.expiresAt * 1000,
+						},
+					}
+				: {}),
 		},
 		principal: {
 			kind: 'mcp-oauth',

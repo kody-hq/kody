@@ -19,10 +19,13 @@ import {
 	getApiTokenStatus,
 } from '#worker/api-tokens/service.ts'
 import { loadLiveOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import { oauthGrantExists } from '#worker/oauth-grants.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { orgAuditCauseFromCaller } from '#worker/orgs/org-audit.ts'
+import { attestedPackageStampFromCaller } from '#worker/credentials/package-stamp.ts'
 
 export type RoomRow = {
 	id: string
@@ -46,6 +49,9 @@ export type ChatSession = {
 	request: RequestContext
 	issuedAt: number
 	expiresAt: number
+	/** Revocation identifiers only. Never retain a signed cookie or bearer. */
+	sessionId?: string
+	oauthGrantId?: string
 }
 function chatResource(orgId: OwnerId, id: string) {
 	return { type: 'chat' as const, id, orgId }
@@ -169,6 +175,21 @@ export async function chatActor(
 	}
 }
 
+/** A package run owns its activity (including imports) for subscription loop
+ * protection. In an ad-hoc hosted execute the bound module can instead be
+ * the publisher. A client-supplied package name never establishes identity. */
+export function chatCause(ctx: CapabilityContext) {
+	const cause = orgAuditCauseFromCaller(ctx.callerContext)
+	if (cause?.packageId || ctx.localExecuteHop) return cause
+	const { packageStamp } = attestedPackageStampFromCaller(ctx.callerContext)
+	return packageStamp?.kind === 'attested'
+		? {
+				packageId: packageStamp.packageId,
+				resourceEventDepth: cause?.resourceEventDepth ?? 0,
+			}
+		: cause
+}
+
 export async function chatAccess(
 	ctx: CapabilityContext,
 	roomId: string,
@@ -196,7 +217,7 @@ export async function chatAccess(
 		throw new McpCallerError(
 			'Chat room unavailable. Check the workspace and your room grant.',
 		)
-	const cause = orgAuditCauseFromCaller(ctx.callerContext)
+	const cause = chatCause(ctx)
 	return {
 		orgId,
 		userId,
@@ -213,8 +234,12 @@ async function canContinuePolling(
 	userId: PersonId,
 ) {
 	const { credential } = session.request
-	if (credential.kind !== 'api-token') return true
-	if (!credential.id) return false
+	if (credential.kind === 'session') return Boolean(session.sessionId)
+	if (credential.kind === 'mcp-oauth' || credential.kind === 'cli') {
+		if (!credential.id || !session.oauthGrantId) return false
+		return oauthGrantExists(env, userId, session.oauthGrantId)
+	}
+	if (credential.kind !== 'api-token' || !credential.id) return false
 	const token = await getApiTokenRecord({
 		db: env.APP_DB,
 		userId,
@@ -229,22 +254,38 @@ async function canContinuePolling(
 }
 
 /** A socket or a waiting cursor must not retain the role, grant or credential that opened it. */
-export async function canReceiveChat(
-	env: Env,
-	session: ChatSession,
-	roomId: string,
-) {
+export function canReceiveChat(env: Env, session: ChatSession, roomId: string) {
+	return runOnD1Primary(() => checkDelivery(env, session, roomId))
+}
+
+async function checkDelivery(env: Env, session: ChatSession, roomId: string) {
 	const { request, issuedAt, expiresAt } = session
-	if (!request.actor || !Number.isFinite(expiresAt) || expiresAt <= Date.now())
+	if (
+		!request.actor ||
+		!Number.isFinite(issuedAt) ||
+		issuedAt <= 0 ||
+		!Number.isFinite(expiresAt) ||
+		expiresAt <= Date.now()
+	)
 		return false
 	const { userId } = request.actor
+	const { credential } = request
+	const oauth = credential.kind === 'mcp-oauth' || credential.kind === 'cli'
 	const [binding, person, valid] = await Promise.all([
 		loadLiveOrgBindingForOrg(env.APP_DB, userId, request.org.id),
 		env.APP_DB.prepare(`SELECT u.password_changed_at FROM users u
 			JOIN chat_rooms r ON r.org_id=? AND r.id=? AND r.deleted_at IS NULL
 			WHERE u.stable_user_id=? AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.deleting_at IS NULL
-			AND (r.kind='room' OR u.stable_user_id=r.created_by OR u.stable_user_id=r.direct_user_id)`)
-			.bind(request.org.id, roomId, userId)
+			AND (r.kind='room' OR u.stable_user_id=r.created_by OR u.stable_user_id=r.direct_user_id)
+			AND NOT EXISTS (SELECT 1 FROM revoked_auth_sessions s WHERE s.person_id=u.stable_user_id AND s.session_id=?)
+			AND NOT EXISTS (SELECT 1 FROM user_mcp_oauth_clients c WHERE c.client_id=? AND c.revoked_at IS NOT NULL)`)
+			.bind(
+				request.org.id,
+				roomId,
+				userId,
+				session.sessionId ?? null,
+				oauth ? credential.id : null,
+			)
 			.first<{ password_changed_at: string | null }>(),
 		canContinuePolling(env, session, userId),
 	])

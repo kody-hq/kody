@@ -66,19 +66,30 @@ export const chatAction = createServerFn({ method: 'POST' })
 export const readChat = createServerFn({ method: 'GET' })
 	.validator(chatReadInput.omit({ presence: true }).extend({ orgSlug }))
 	.handler(async ({ data }) => {
-		const [{ withWebsiteRead }, { websiteCapabilityContext }, chat] =
-			await Promise.all([
-				import('./mutation-context.ts'),
-				import('../../src/app/website-capability.ts'),
-				import('../../src/chat/service.ts'),
-			])
+		const [
+			{ withWebsiteRead },
+			{ websiteCapabilityContext },
+			chat,
+			{ chatBrowserSession },
+		] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('../../src/app/website-capability.ts'),
+			import('../../src/chat/service.ts'),
+			import('../../src/chat/browser-session.ts'),
+		])
 		return withWebsiteRead(
 			{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
-			(context) =>
-				chat.readChat(websiteCapabilityContext(context), {
-					...data,
-					transcript: true,
-				}),
+			async (context) =>
+				chat.readChat(
+					websiteCapabilityContext(context),
+					{
+						...data,
+						transcript: true,
+					},
+					data.wait_ms
+						? await chatBrowserSession(context.request, context.user.request)
+						: undefined,
+				),
 		)
 	})
 

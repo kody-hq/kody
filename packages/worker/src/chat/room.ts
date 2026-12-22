@@ -19,6 +19,7 @@ import { ChatMediaStore } from './media.ts'
 import { ChatLive } from './live.ts'
 
 type Scope = { orgId: OwnerId; roomId: string }
+type GrantInvite = () => Promise<{ invitee: string } | { error: string }>
 const retryMs = 5_000
 
 /** Preserve caller-correctable refusals across the Durable Object RPC boundary. */
@@ -40,6 +41,7 @@ export class ChatRoom extends DurableObject<Env> {
 	private media?: ChatMediaStore
 	private scope?: Scope
 	private mediaQueue: Promise<unknown> = Promise.resolve()
+	private accessQueue: Promise<unknown> = Promise.resolve()
 	private delivering?: Promise<void>
 	private purging?: Promise<void>
 	private waiters = new Map<() => void, string | undefined>()
@@ -87,6 +89,15 @@ export class ChatRoom extends DurableObject<Env> {
 		const next = this.mediaQueue.then(run)
 		// The caller awaits next and receives its failure. Keep only the queue usable for the following operation.
 		this.mediaQueue = next.catch(() => {})
+		return next
+	}
+
+	// Only access changes queue behind a cross-store grant. Messages and reads
+	// stay independent. A stopped manager never gets to start the grant callback.
+	private serializeAccess<T>(run: () => Promise<T>) {
+		const next = this.accessQueue.then(run)
+		// The caller receives next's failure. Keep later controls usable after a refusal.
+		this.accessQueue = next.catch(() => {})
 		return next
 	}
 
@@ -162,42 +173,73 @@ export class ChatRoom extends DurableObject<Env> {
 	async command(
 		viewer: ChatViewer,
 		input: RoomCommand,
-		recipients: Recipients = {},
+		targets: Recipients | GrantInvite = {},
 	) {
-		return callerResult(async () => {
-			const files = this.files(viewer)
-			const commands = new ChatCommands(this.history, this.members, files)
-			// This alarm also runs if the object is evicted after commit and before delivery.
-			if (input.type !== 'subscribe' && input.type !== 'seen')
-				await this.schedule()
-			const before = this.history.head
-			const result = this.ctx.storage.transactionSync(() =>
-				commands.apply(viewer, input, recipients),
-			)
-			if (input.type === 'delete') {
-				this.wake()
-				this.live.close()
-				await this.archive()
-				this.deliver()
-			} else {
-				if (
-					input.type === 'control' &&
-					(input.action === 'stop' || input.action === 'leave')
-				) {
-					const id =
-						input.action === 'leave' ? viewer.actor.id : input.participant_id!
-					this.live.close(id)
-					this.history.outbox.offline(id)
+		const run = () =>
+			callerResult(async () => {
+				const files = this.files(viewer)
+				const commands = new ChatCommands(this.history, this.members, files)
+				let recipients: Recipients
+				if (input.type === 'invite') {
+					this.members.check(viewer)
+					if (
+						!viewer.room.canManage ||
+						viewer.room.kind !== 'room' ||
+						typeof targets !== 'function'
+					)
+						throw new McpCallerError(
+							'Only a room manager can invite people to a shared room.',
+						)
+					const result = await targets()
+					if ('error' in result) throw new McpCallerError(result.error)
+					recipients = result
+				} else {
+					if (typeof targets === 'function')
+						throw new Error('Unexpected invitation callback.')
+					recipients = targets
 				}
-				if (this.history.head !== before) this.publish(before)
-			}
-			return result
-		})
+				// Arm after any grant I/O, immediately before the transaction, so
+				// eviction between commit and notice delivery cannot lose the retry.
+				if (input.type !== 'subscribe' && input.type !== 'seen')
+					await this.schedule()
+				const before = this.history.head
+				const result = this.ctx.storage.transactionSync(() =>
+					commands.apply(viewer, input, recipients),
+				)
+				if (input.type === 'delete') {
+					this.wake()
+					this.live.close()
+					await this.archive()
+					this.deliver()
+				} else {
+					if (
+						input.type === 'control' &&
+						(input.action === 'stop' || input.action === 'leave')
+					) {
+						const id =
+							input.action === 'leave' ? viewer.actor.id : input.participant_id!
+						this.live.close(id)
+						this.history.outbox.offline(id)
+					}
+					if (this.history.head !== before) this.publish(before)
+				}
+				return result
+			})
+		if (
+			input.type === 'invite' ||
+			input.type === 'delete' ||
+			(input.type === 'control' &&
+				(input.action === 'stop' || input.action === 'allow'))
+		)
+			return this.serializeAccess(run)
+		return run()
 	}
 
 	private async reauthorize(viewer: ChatViewer, proof?: ChatSession) {
 		if (
 			!proof ||
+			proof.request.actor?.userId !== viewer.userId ||
+			proof.request.org.id !== viewer.orgId ||
 			!this.scope ||
 			this.purging ||
 			!(await canReceiveChat(this.env, proof, viewer.room.id))
@@ -231,7 +273,7 @@ export class ChatRoom extends DurableObject<Env> {
 				})
 				if (changed) this.publish(before, true)
 			}
-			if (input.wait_ms && input.after === this.history.head) {
+			if (proof && input.wait_ms && input.after === this.history.head) {
 				await this.wait(input.wait_ms)
 				await this.reauthorize(viewer, proof)
 			}
@@ -453,6 +495,10 @@ export class ChatRoom extends DurableObject<Env> {
 	}
 
 	async purge(scope: Scope) {
+		return this.serializeAccess(() => this.purgeRoom(scope))
+	}
+
+	private async purgeRoom(scope: Scope) {
 		if (!this.scope || this.purging) return this.purging
 		const files = this.bind(scope)
 		this.history.sql.exec('UPDATE room SET deleted=1')
