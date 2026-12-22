@@ -96,6 +96,10 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 	await expect(workspaceNav.getByTestId('org-switcher')).toHaveAccessibleName(
 		`@${primaryTestUser.username}: switch organization`,
 	)
+	await workspaceRail
+		.locator('summary')
+		.filter({ hasText: 'Connections' })
+		.click()
 	await expect(
 		workspaceRail.getByRole('link', { name: 'Credentials', exact: true }),
 	).toBeVisible()

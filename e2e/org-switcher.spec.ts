@@ -48,7 +48,26 @@ test('switching orgs from Credentials loads the destination org, not the one you
 		.getByRole('button', { name: 'Create organization', exact: true })
 		.click()
 	await page.getByRole('button', { name: 'Yes, create organization' }).click()
-	await expect(page).toHaveURL(new RegExp(`/@switch-${runId}/-/overview$`))
+	await expect(page).toHaveURL(new RegExp(`/@switch-${runId}/-/home$`))
+	const teamNav = page.getByRole('navigation', { name: 'Workspace sections' })
+	await teamNav.locator('summary').filter({ hasText: 'Workspace' }).click()
+	for (const section of [
+		'members',
+		'teams',
+		'collaborators',
+		'grants',
+		'settings',
+		'billing',
+		'credits',
+		'usage',
+	])
+		await expect(
+			teamNav.locator(`a[href="/@switch-${runId}/-/${section}"]`),
+		).toBeVisible()
+	await expect(teamNav.getByRole('link', { name: 'Memory' })).toHaveCount(0)
+	await expect(
+		page.getByRole('link', { name: 'Connect an agent', exact: true }),
+	).toHaveAttribute('href', `/@switch-${runId}/-/agents/new`)
 
 	await page.goto(`/@${user.username}/-/credentials`)
 	await waitForClientHydration(page)

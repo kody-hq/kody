@@ -181,11 +181,17 @@ export function WorkspaceLayout() {
 									},
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-section]':
 									{ maxHeight: 0, paddingTop: 0, paddingBottom: 0, opacity: 0 },
-								'&[data-rail-compact]:not([data-rail-expanded]) [data-account-nav] a':
+								'&[data-rail-compact]:not([data-rail-expanded]) [data-account-nav] :is(a, summary)':
 									{
 										width: 36,
 										boxSizing: 'border-box',
 										padding: `${spacing.sm} ${spacing.sm}`,
+									},
+								'&[data-rail-compact]:not([data-rail-expanded]) [data-account-nav] details > div':
+									{
+										marginLeft: 0,
+										paddingLeft: 0,
+										borderLeft: 0,
 									},
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-mark] > svg':
 									{
@@ -219,7 +225,7 @@ export function WorkspaceLayout() {
 								transition:
 									'width 240ms cubic-bezier(.22,1,.36,1), min-height 240ms cubic-bezier(.22,1,.36,1), padding 240ms cubic-bezier(.22,1,.36,1), border-radius 240ms ease',
 							},
-							'& [data-account-nav] a': {
+							'& [data-account-nav] :is(a, summary)': {
 								paddingInline: spacing.sm,
 								'& [data-icon]': { width: 16, height: 16 },
 								whiteSpace: 'nowrap',
@@ -246,7 +252,7 @@ export function WorkspaceLayout() {
 								},
 							'@media(prefers-reduced-motion:reduce)': {
 								transition: 'none',
-								'& [data-rail-header], & [data-rail-switcher], & [data-account-nav-heading] button > :first-child, & [data-rail-label], & [data-rail-section], & [data-account-nav] a, & [data-account-nav] a:hover, & [data-account-nav-heading] button, & > div, & [data-rail-mark] > svg':
+								'& [data-rail-header], & [data-rail-switcher], & [data-account-nav-heading] button > :first-child, & [data-rail-label], & [data-rail-section], & [data-account-nav] :is(a, summary), & [data-account-nav] :is(a, summary):hover, & [data-account-nav-heading] button, & > div, & [data-rail-mark] > svg':
 									{ transition: 'none' },
 							},
 							top: 'var(--desktop-toolbar-height, 0px)',

@@ -1,5 +1,6 @@
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
+	approvalBundleTtlMs,
 	approvalItemKey,
 	parseApprovalItemKey,
 	type ApprovalItemRef,
@@ -82,6 +83,26 @@ export function planApprovalBundleInsert(
 			record.createdAt,
 		)
 	return { record, statement }
+}
+
+/** Same person, workspace, and expiry checks as opening a bundle. Decisions stay on the review page. */
+export async function listApprovalLinksForPerson(
+	db: D1Database,
+	input: { orgId: string; personUserId: string; now?: Date },
+) {
+	const cutoff = new Date(
+		(input.now?.getTime() ?? Date.now()) - approvalBundleTtlMs,
+	)
+	const { results } = await db
+		.prepare(
+			`SELECT id, note, created_at AS createdAt
+		FROM approval_bundles
+		WHERE org_id = ? AND person_user_id = ? AND created_at > ?
+		ORDER BY created_at DESC, id`,
+		)
+		.bind(input.orgId, input.personUserId, cutoff.toISOString())
+		.all<{ id: string; note: string | null; createdAt: string }>()
+	return results
 }
 
 /** The bundle when it belongs to this person in this org; null otherwise. */

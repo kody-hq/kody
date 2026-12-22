@@ -38,12 +38,13 @@ beforeEach(() => {
 	vi.clearAllMocks()
 	state.authorize.mockResolvedValue({
 		bindings: { APP_DB: 'db' },
-		user: { id: 1 },
+		user: { id: 1, mcpUser: { userId: 'signed-in-admin' } },
 	})
 	state.read.mockResolvedValue({ users: [] })
 })
 test('user read uses typed selection and filters, not the auth return URL', async () => {
-	await loadAdminUsers({ data: input })
+	const data = { ...input, deletionRequesterId: 'ignored' }
+	await loadAdminUsers({ data })
 	expect(state.authorize).toHaveBeenCalledWith(input.returnTo)
 	expect(state.read).toHaveBeenCalledWith(
 		{ APP_DB: 'db' },
@@ -54,6 +55,7 @@ test('user read uses typed selection and filters, not the auth return URL', asyn
 			status: 'live',
 			pageSize: input.pageSize,
 			selectedStableUserId: input.selectedStableUserId,
+			deletionRequesterId: 'signed-in-admin',
 			page: 1,
 		},
 	)

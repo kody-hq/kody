@@ -218,8 +218,10 @@ import { Route as AppAtChar123orgSlugChar125ExecutionContextsRouteImport } from 
 import { Route as AppAtChar123orgSlugChar125FilesRouteImport } from './routes/_app.@{$orgSlug}_.-.files'
 import { Route as AppAtChar123orgSlugChar125FollowsRouteImport } from './routes/_app.@{$orgSlug}_.-.follows'
 import { Route as AppAtChar123orgSlugChar125GrantsRouteImport } from './routes/_app.@{$orgSlug}_.-.grants'
+import { Route as AppAtChar123orgSlugChar125HomeRouteImport } from './routes/_app.@{$orgSlug}_.-.home'
 import { Route as AppAtChar123orgSlugChar125IntegrationsRouteImport } from './routes/_app.@{$orgSlug}_.-.integrations'
 import { Route as AppAtChar123orgSlugChar125JobsRouteImport } from './routes/_app.@{$orgSlug}_.-.jobs'
+import { Route as AppAtChar123orgSlugChar125LibraryRouteImport } from './routes/_app.@{$orgSlug}_.-.library'
 import { Route as AppAtChar123orgSlugChar125McpServersRouteImport } from './routes/_app.@{$orgSlug}_.-.mcp-servers'
 import { Route as AppAtChar123orgSlugChar125MembersRouteImport } from './routes/_app.@{$orgSlug}_.-.members'
 import { Route as AppAtChar123orgSlugChar125MemoriesRouteImport } from './routes/_app.@{$orgSlug}_.-.memories'
@@ -1435,6 +1437,12 @@ const AppAtChar123orgSlugChar125GrantsRoute =
     path: '/@{$orgSlug}/-/grants',
     getParentRoute: () => AppRoute,
   } as any)
+const AppAtChar123orgSlugChar125HomeRoute =
+  AppAtChar123orgSlugChar125HomeRouteImport.update({
+    id: '/@{$orgSlug}_/-/home',
+    path: '/@{$orgSlug}/-/home',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppAtChar123orgSlugChar125IntegrationsRoute =
   AppAtChar123orgSlugChar125IntegrationsRouteImport.update({
     id: '/@{$orgSlug}_/-/integrations',
@@ -1445,6 +1453,12 @@ const AppAtChar123orgSlugChar125JobsRoute =
   AppAtChar123orgSlugChar125JobsRouteImport.update({
     id: '/@{$orgSlug}_/-/jobs',
     path: '/@{$orgSlug}/-/jobs',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppAtChar123orgSlugChar125LibraryRoute =
+  AppAtChar123orgSlugChar125LibraryRouteImport.update({
+    id: '/@{$orgSlug}_/-/library',
+    path: '/@{$orgSlug}/-/library',
     getParentRoute: () => AppRoute,
   } as any)
 const AppAtChar123orgSlugChar125McpServersRoute =
@@ -2371,8 +2385,10 @@ export interface FileRoutesByFullPath {
   '/@{$orgSlug}/-/files': typeof AppAtChar123orgSlugChar125FilesRoute
   '/@{$orgSlug}/-/follows': typeof AppAtChar123orgSlugChar125FollowsRoute
   '/@{$orgSlug}/-/grants': typeof AppAtChar123orgSlugChar125GrantsRoute
+  '/@{$orgSlug}/-/home': typeof AppAtChar123orgSlugChar125HomeRoute
   '/@{$orgSlug}/-/integrations': typeof AppAtChar123orgSlugChar125IntegrationsRoute
   '/@{$orgSlug}/-/jobs': typeof AppAtChar123orgSlugChar125JobsRoute
+  '/@{$orgSlug}/-/library': typeof AppAtChar123orgSlugChar125LibraryRoute
   '/@{$orgSlug}/-/mcp-servers': typeof AppAtChar123orgSlugChar125McpServersRoute
   '/@{$orgSlug}/-/members': typeof AppAtChar123orgSlugChar125MembersRoute
   '/@{$orgSlug}/-/memories': typeof AppAtChar123orgSlugChar125MemoriesRoute
@@ -2701,8 +2717,10 @@ export interface FileRoutesByTo {
   '/@{$orgSlug}/-/files': typeof AppAtChar123orgSlugChar125FilesRoute
   '/@{$orgSlug}/-/follows': typeof AppAtChar123orgSlugChar125FollowsRoute
   '/@{$orgSlug}/-/grants': typeof AppAtChar123orgSlugChar125GrantsRoute
+  '/@{$orgSlug}/-/home': typeof AppAtChar123orgSlugChar125HomeRoute
   '/@{$orgSlug}/-/integrations': typeof AppAtChar123orgSlugChar125IntegrationsRoute
   '/@{$orgSlug}/-/jobs': typeof AppAtChar123orgSlugChar125JobsRoute
+  '/@{$orgSlug}/-/library': typeof AppAtChar123orgSlugChar125LibraryRoute
   '/@{$orgSlug}/-/mcp-servers': typeof AppAtChar123orgSlugChar125McpServersRoute
   '/@{$orgSlug}/-/members': typeof AppAtChar123orgSlugChar125MembersRoute
   '/@{$orgSlug}/-/memories': typeof AppAtChar123orgSlugChar125MemoriesRoute
@@ -3034,8 +3052,10 @@ export interface FileRoutesById {
   '/_app/@{$orgSlug}_/-/files': typeof AppAtChar123orgSlugChar125FilesRoute
   '/_app/@{$orgSlug}_/-/follows': typeof AppAtChar123orgSlugChar125FollowsRoute
   '/_app/@{$orgSlug}_/-/grants': typeof AppAtChar123orgSlugChar125GrantsRoute
+  '/_app/@{$orgSlug}_/-/home': typeof AppAtChar123orgSlugChar125HomeRoute
   '/_app/@{$orgSlug}_/-/integrations': typeof AppAtChar123orgSlugChar125IntegrationsRoute
   '/_app/@{$orgSlug}_/-/jobs': typeof AppAtChar123orgSlugChar125JobsRoute
+  '/_app/@{$orgSlug}_/-/library': typeof AppAtChar123orgSlugChar125LibraryRoute
   '/_app/@{$orgSlug}_/-/mcp-servers': typeof AppAtChar123orgSlugChar125McpServersRoute
   '/_app/@{$orgSlug}_/-/members': typeof AppAtChar123orgSlugChar125MembersRoute
   '/_app/@{$orgSlug}_/-/memories': typeof AppAtChar123orgSlugChar125MemoriesRoute
@@ -3367,8 +3387,10 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/files'
     | '/@{$orgSlug}/-/follows'
     | '/@{$orgSlug}/-/grants'
+    | '/@{$orgSlug}/-/home'
     | '/@{$orgSlug}/-/integrations'
     | '/@{$orgSlug}/-/jobs'
+    | '/@{$orgSlug}/-/library'
     | '/@{$orgSlug}/-/mcp-servers'
     | '/@{$orgSlug}/-/members'
     | '/@{$orgSlug}/-/memories'
@@ -3697,8 +3719,10 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/files'
     | '/@{$orgSlug}/-/follows'
     | '/@{$orgSlug}/-/grants'
+    | '/@{$orgSlug}/-/home'
     | '/@{$orgSlug}/-/integrations'
     | '/@{$orgSlug}/-/jobs'
+    | '/@{$orgSlug}/-/library'
     | '/@{$orgSlug}/-/mcp-servers'
     | '/@{$orgSlug}/-/members'
     | '/@{$orgSlug}/-/memories'
@@ -4029,8 +4053,10 @@ export interface FileRouteTypes {
     | '/_app/@{$orgSlug}_/-/files'
     | '/_app/@{$orgSlug}_/-/follows'
     | '/_app/@{$orgSlug}_/-/grants'
+    | '/_app/@{$orgSlug}_/-/home'
     | '/_app/@{$orgSlug}_/-/integrations'
     | '/_app/@{$orgSlug}_/-/jobs'
+    | '/_app/@{$orgSlug}_/-/library'
     | '/_app/@{$orgSlug}_/-/mcp-servers'
     | '/_app/@{$orgSlug}_/-/members'
     | '/_app/@{$orgSlug}_/-/memories'
@@ -5777,6 +5803,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAtChar123orgSlugChar125GrantsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/@{$orgSlug}_/-/home': {
+      id: '/_app/@{$orgSlug}_/-/home'
+      path: '/@{$orgSlug}/-/home'
+      fullPath: '/@{$orgSlug}/-/home'
+      preLoaderRoute: typeof AppAtChar123orgSlugChar125HomeRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/@{$orgSlug}_/-/integrations': {
       id: '/_app/@{$orgSlug}_/-/integrations'
       path: '/@{$orgSlug}/-/integrations'
@@ -5789,6 +5822,13 @@ declare module '@tanstack/react-router' {
       path: '/@{$orgSlug}/-/jobs'
       fullPath: '/@{$orgSlug}/-/jobs'
       preLoaderRoute: typeof AppAtChar123orgSlugChar125JobsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/@{$orgSlug}_/-/library': {
+      id: '/_app/@{$orgSlug}_/-/library'
+      path: '/@{$orgSlug}/-/library'
+      fullPath: '/@{$orgSlug}/-/library'
+      preLoaderRoute: typeof AppAtChar123orgSlugChar125LibraryRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/@{$orgSlug}_/-/mcp-servers': {
@@ -6702,8 +6742,10 @@ interface AppRouteChildren {
   AppAtChar123orgSlugChar125FilesRoute: typeof AppAtChar123orgSlugChar125FilesRoute
   AppAtChar123orgSlugChar125FollowsRoute: typeof AppAtChar123orgSlugChar125FollowsRoute
   AppAtChar123orgSlugChar125GrantsRoute: typeof AppAtChar123orgSlugChar125GrantsRoute
+  AppAtChar123orgSlugChar125HomeRoute: typeof AppAtChar123orgSlugChar125HomeRoute
   AppAtChar123orgSlugChar125IntegrationsRoute: typeof AppAtChar123orgSlugChar125IntegrationsRoute
   AppAtChar123orgSlugChar125JobsRoute: typeof AppAtChar123orgSlugChar125JobsRoute
+  AppAtChar123orgSlugChar125LibraryRoute: typeof AppAtChar123orgSlugChar125LibraryRoute
   AppAtChar123orgSlugChar125McpServersRoute: typeof AppAtChar123orgSlugChar125McpServersRoute
   AppAtChar123orgSlugChar125MembersRoute: typeof AppAtChar123orgSlugChar125MembersRoute
   AppAtChar123orgSlugChar125MemoriesRoute: typeof AppAtChar123orgSlugChar125MemoriesRoute
@@ -6877,9 +6919,12 @@ const AppRouteChildren: AppRouteChildren = {
   AppAtChar123orgSlugChar125FollowsRoute:
     AppAtChar123orgSlugChar125FollowsRoute,
   AppAtChar123orgSlugChar125GrantsRoute: AppAtChar123orgSlugChar125GrantsRoute,
+  AppAtChar123orgSlugChar125HomeRoute: AppAtChar123orgSlugChar125HomeRoute,
   AppAtChar123orgSlugChar125IntegrationsRoute:
     AppAtChar123orgSlugChar125IntegrationsRoute,
   AppAtChar123orgSlugChar125JobsRoute: AppAtChar123orgSlugChar125JobsRoute,
+  AppAtChar123orgSlugChar125LibraryRoute:
+    AppAtChar123orgSlugChar125LibraryRoute,
   AppAtChar123orgSlugChar125McpServersRoute:
     AppAtChar123orgSlugChar125McpServersRoute,
   AppAtChar123orgSlugChar125MembersRoute:

@@ -51,6 +51,7 @@ export function commandCatalog(
 					role: org.role,
 					profileUsername: session.username,
 					executionContexts: session.featureFlags['execution-contexts'],
+					files: session.featureFlags['files-workspace'],
 				})
 			: []),
 	]

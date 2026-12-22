@@ -38,6 +38,7 @@ export const loadAdminUsers = createServerFn({ method: 'GET' })
 				pageSize: data.pageSize,
 				sort: data.sort,
 				selectedStableUserId: data.selectedStableUserId,
+				deletionRequesterId: user.mcpUser.userId,
 				page: 1,
 			}),
 			head,

@@ -8,13 +8,37 @@ const schema = z.record(
 		pinned: z.boolean().optional(),
 	}),
 )
-export function readCommandHistory(key: string): CommandHistory {
+export const historyKeyFor = (username: string | undefined) =>
+	'kody:commands:v1:' + (username ?? 'public')
+const eventName = 'kody:commands:changed'
+export function subscribeCommandHistory(refresh: () => void) {
+	window.addEventListener(eventName, refresh)
+	window.addEventListener('storage', refresh)
+	return () => {
+		window.removeEventListener(eventName, refresh)
+		window.removeEventListener('storage', refresh)
+	}
+}
+
+export function commandHistorySnapshot(key: string) {
 	try {
-		return schema.parse(JSON.parse(localStorage.getItem(key) ?? '{}'))
+		return localStorage.getItem(key)
+	} catch {
+		return null
+	}
+}
+
+export function parseCommandHistory(value: string | null): CommandHistory {
+	try {
+		return schema.parse(JSON.parse(value ?? '{}'))
 	} catch {
 		return {}
 	}
 }
+export function readCommandHistory(key: string) {
+	return parseCommandHistory(commandHistorySnapshot(key))
+}
+
 export function saveCommandHistory(key: string, history: CommandHistory) {
 	// Only identifiers and usage counts are stored, never resource labels or content.
 	const entries = Object.entries(history)
@@ -26,6 +50,7 @@ export function saveCommandHistory(key: string, history: CommandHistory) {
 		.slice(0, 200)
 	try {
 		localStorage.setItem(key, JSON.stringify(Object.fromEntries(entries)))
+		window.dispatchEvent(new Event(eventName))
 	} catch {
 		/* The menu still works when browser storage is unavailable. */
 	}

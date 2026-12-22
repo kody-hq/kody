@@ -1,3 +1,5 @@
+import { identityIconLeafName } from '#universal/identity-icon-leaf.ts'
+import { resolvePackageAppLinks } from '#app/package-repo-actions.ts'
 import { isOwnerRole } from '#worker/orgs/admin-role-rules.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { toPublicProfilePackageItem } from '#app/community-public.ts'
@@ -66,6 +68,79 @@ function orgPackageItem(
 		: item
 }
 
+function workspaceWorkName(name: string) {
+	const leaf = identityIconLeafName(name)
+	if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(leaf)) return leaf
+	return leaf.charAt(0).toUpperCase() + leaf.slice(1).replaceAll('-', ' ')
+}
+
+/** The sidebar resolves only its saved IDs and never trusts a stored title or URL. */
+export async function loadWorkspaceWork(
+	input: OrgInventoryScope & {
+		packageSlugs?: Array<string>
+	},
+) {
+	const orgId = input.binding.org.id
+	const slug = input.binding.org.slug ?? ''
+	const [access, packages] = await Promise.all([
+		loadOrgInventoryAccess(input),
+		listPublicProfilePackages({
+			env: input.env,
+			ownerStableUserId: orgId,
+			includePrivate: true,
+			packageSlugs: input.packageSlugs,
+			includeSignifierCounts: !input.packageSlugs,
+		}),
+	])
+	const visible = packages.flatMap((pkg) => {
+		const resource = packageResource({
+			id: pkg.packageId,
+			userId: orgId,
+			label: pkg.name,
+		})
+		const canRun = canRunApp(access, orgId, pkg)
+		if (!canRun && !canSeeResource(access, resource)) return []
+		const item = orgPackageItem(pkg, access, orgId, slug)
+		const readable = checkPermission(access, 'package:read', resource).allowed
+		if (!canRun && !readable && !item.canOpenDetail) return []
+		return [
+			{
+				name: workspaceWorkName(item.name),
+				kodyId: item.kodyId,
+				iconUrl: item.iconUrl,
+				description: readable ? item.description : '',
+				tags: readable ? item.tags : [],
+				jobCount: readable ? item.jobCount : 0,
+				webhookCount: readable ? item.webhookCount : 0,
+				updatedAt: item.updatedAt,
+				canRun,
+				readable,
+				canOpenDetail: item.canOpenDetail !== false,
+				canShare:
+					readable &&
+					checkPermission(access, 'package:manage_access', resource).allowed,
+			},
+		]
+	})
+	return Promise.all(
+		visible.map(async ({ canRun, ...work }) => {
+			const links =
+				canRun && !input.packageSlugs
+					? await resolvePackageAppLinks({
+							env: input.env,
+							username: slug,
+							kodyId: work.kodyId,
+							hasApp: true,
+							hasPackage: true,
+							viewerMayRun: true,
+							ownerUserId: orgId,
+						})
+					: null
+			return { ...work, appHref: links?.packageAppHref ?? null }
+		}),
+	)
+}
+
 export async function loadOrgRepositoryCounts(
 	input: OrgInventoryScope & { packageSlugs: Array<string> },
 ) {
@@ -95,6 +170,22 @@ export async function loadOrgRepositoryCounts(
 	}))
 }
 
+/** Permission checks for both the app launcher and the workspace library. */
+function canRunApp(
+	access: Awaited<ReturnType<typeof loadOrgInventoryAccess>>,
+	orgId: OrgBinding['org']['id'],
+	pkg: OrgInventoryPackage,
+) {
+	return (
+		pkg.hasApp &&
+		checkPermission(access, 'app:execute', {
+			type: 'app',
+			id: pkg.packageId,
+			orgId,
+		}).allowed
+	)
+}
+
 export async function loadOrgAppListData(input: OrgInventoryScope) {
 	const orgId = input.binding.org.id
 	const username = input.binding.org.slug ?? ''
@@ -115,11 +206,7 @@ export async function loadOrgAppListData(input: OrgInventoryScope) {
 		if (seen.has(leaf)) continue
 		seen.add(leaf)
 		if (!pkg.hasApp) continue
-		const mayRun = checkPermission(access, 'app:execute', {
-			type: 'app',
-			id: pkg.packageId,
-			orgId,
-		}).allowed
+		const mayRun = canRunApp(access, orgId, pkg)
 		if (
 			!mayRun &&
 			!canSeeResource(

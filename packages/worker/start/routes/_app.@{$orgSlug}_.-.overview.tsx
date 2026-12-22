@@ -67,6 +67,7 @@ const upcomingJobsQuery = createPageQuery(
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/overview')({
 	staticData: {
 		sessionVerification: 'page-data',
+		workspaceSwitch: { section: 'overview' },
 		navigation: { rail: 'workspace', item: 'overview' },
 		orgScope: {},
 	},

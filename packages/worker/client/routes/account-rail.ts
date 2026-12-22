@@ -7,6 +7,8 @@ import {
 	orgGrantsPath,
 	orgMembersPath,
 	orgOverviewPath,
+	workspaceStartPath,
+	workspaceLibraryPath,
 	orgResourcePath,
 	orgRoleManagesBilling,
 	orgSettingsPath,
@@ -54,6 +56,7 @@ export function accountRailOrgSlug(input: {
 /** One page of a rail item that has several (Activity → Workflows). */
 export type AccountRailTab = {
 	id: string
+	icon?: IconName
 	href: string
 	label: string
 }
@@ -75,6 +78,7 @@ export type AccountRailItem = {
 }
 
 export type AccountRailGroup = {
+	disclosureIcon?: IconName
 	label: string | null
 	items: Array<AccountRailItem>
 	/**
@@ -84,6 +88,92 @@ export type AccountRailGroup = {
 	 */
 	note?: string
 }
+
+export const adminNavItems = [
+	{
+		href: '/admin/orgs',
+		label: 'Organizations',
+		icon: 'users',
+		id: 'orgs',
+	},
+	{
+		href: '/admin/users',
+		label: 'Users',
+		icon: 'users',
+		id: 'users',
+	},
+	{
+		href: '/admin/insights',
+		label: 'Insights',
+		icon: 'pie-chart',
+		id: 'insights',
+	},
+	{
+		href: '/admin/reserved-usernames',
+		label: 'Reserved usernames',
+		icon: 'user-cross',
+		id: 'reserved-usernames',
+	},
+	{
+		href: '/admin/feature-flags',
+		label: 'Feature flags',
+		icon: 'flag',
+		id: 'feature-flags',
+	},
+	{
+		href: '/admin/platform-integrations',
+		label: 'Platform integrations',
+		icon: 'globe',
+		id: 'platform-integrations',
+	},
+	{
+		href: '/admin/starter-templates',
+		label: 'Starter templates',
+		icon: 'box',
+		id: 'starter-templates',
+	},
+	{
+		href: '/admin/provider-marks',
+		label: 'Provider marks',
+		icon: 'photo',
+		id: 'provider-marks',
+	},
+	{
+		href: '/admin/codemods',
+		label: 'Codemods',
+		icon: 'code',
+		id: 'codemods',
+	},
+	{
+		href: '/admin/roles',
+		label: 'Roles',
+		icon: 'shield',
+		id: 'roles',
+	},
+	{
+		href: '/admin/community-reports',
+		label: 'Community reports',
+		icon: 'warning-triangle',
+		id: 'community-reports',
+	},
+	{
+		href: routes.adminPlatformFeedback.href(),
+		label: 'Platform feedback',
+		icon: 'message',
+		id: 'platform-feedback',
+	},
+	{
+		href: '/admin/system-email',
+		label: 'System email',
+		icon: 'inbox',
+		id: 'system-email',
+	},
+] as const satisfies ReadonlyArray<{
+	href: string
+	label: string
+	icon: IconName
+	id: string
+}>
 
 /** Settings that belong to the person, whichever organization they are in. */
 const accountRailItems: Array<AccountRailItem> = [
@@ -137,7 +227,7 @@ const accountRailItems: Array<AccountRailItem> = [
 	},
 ]
 
-/** Members open the workspace dashboard; collaborators open the org home. */
+/** Members open Home; collaborators open the org home. */
 export function workspaceHomeHref(org: {
 	slug: string
 	personal: boolean
@@ -145,7 +235,7 @@ export function workspaceHomeHref(org: {
 }) {
 	return org.role === null
 		? routes.profile.href({ username: org.slug })
-		: orgOverviewPath(org.slug)
+		: workspaceStartPath(org.slug)
 }
 
 /**
@@ -168,7 +258,7 @@ export function ownerWorkspaceHref(input: {
 			? input.organizations.find((entry) => entry.personal)
 			: undefined)
 	return org
-		? orgOverviewPath(org.slug)
+		? workspaceStartPath(org.slug)
 		: routes.profile.href({ username: input.ownerHandle })
 }
 
@@ -216,8 +306,8 @@ function overviewRailItem(orgSlug: string | null | undefined): AccountRailItem {
 			href: routes.account.href(),
 			id: 'overview',
 			label: 'Overview',
-			icon: 'home',
-			description: 'Every section this workspace owns, one click away.',
+			icon: 'chart',
+			description: 'Run history, upcoming jobs and workspace usage.',
 		}
 	}
 
@@ -225,8 +315,8 @@ function overviewRailItem(orgSlug: string | null | undefined): AccountRailItem {
 		href: orgOverviewPath(orgSlug),
 		id: 'overview',
 		label: 'Overview',
-		icon: 'home',
-		description: 'Every section this workspace owns, one click away.',
+		icon: 'chart',
+		description: 'Run history, upcoming jobs and workspace usage.',
 	}
 }
 
@@ -260,8 +350,7 @@ function creditsRailItem(orgSlug: string): AccountRailItem {
 /**
  * The public face of a workspace at `/@slug`: a person's profile, or a team
  * org's public page (members open its home from there; private orgs show the
- * home only). Listed under Overview so that page has its own rail item instead
- * of borrowing Overview's highlight.
+ * home only). Listed under Workspace for members.
  */
 function publicProfileRailItem(
 	orgSlug: string,
@@ -279,15 +368,13 @@ function publicProfileRailItem(
 }
 
 /**
- * Entry into an organization's workspace rail. Lands on Overview, the top of
- * the existing `/@slug/-/<section>` rail, so every section stays one click
- * away. Without a slug yet it opens the person hub.
+ * Entry into Home for a member, or account settings without a slug.
  */
 export function workspaceLandingItem(
 	orgSlug: string | null | undefined,
 ): AccountRailItem {
 	return {
-		href: orgSlug ? orgOverviewPath(orgSlug) : routes.account.href(),
+		href: orgSlug ? workspaceStartPath(orgSlug) : routes.account.href(),
 		id: 'workspace',
 		label: 'Workspace',
 		icon: 'box',
@@ -386,7 +473,7 @@ function jobsRailItem(orgSlug: string | null | undefined): AccountRailItem {
  */
 function executionContextsRailItem(
 	orgSlug: string | null | undefined,
-	enabled: boolean,
+	_enabled: boolean,
 ): AccountRailItem {
 	return {
 		experiment: true,
@@ -456,7 +543,7 @@ function memoriesRailItem(orgSlug: string | null | undefined): AccountRailItem {
 	return {
 		href: orgSectionHref(orgSlug, 'memories'),
 		id: 'memories',
-		label: 'Memories',
+		label: 'Memory',
 		icon: 'book',
 		description: 'Personal long-term memories for this account.',
 	}
@@ -468,16 +555,19 @@ function activityRailItem(orgSlug: string | null | undefined): AccountRailItem {
 			href: orgSectionHref(orgSlug, 'activity'),
 			id: 'activity',
 			label: 'Activity',
+			icon: 'view-list',
 		},
 		{
 			href: orgSectionHref(orgSlug, 'workflows'),
 			id: 'workflows',
 			label: 'Workflows',
+			icon: 'git-fork',
 		},
 		{
 			href: orgSectionHref(orgSlug, 'waiting'),
 			id: 'waiting',
 			label: 'Waiting',
+			icon: 'inbox',
 		},
 	]
 	return {
@@ -507,7 +597,12 @@ function grantsRailItem(orgSlug: string | null | undefined): AccountRailItem {
  */
 function membersRailItem(orgSlug: string, role: OrgRole): AccountRailItem {
 	const tabs: Array<AccountRailTab> = [
-		{ href: orgMembersPath(orgSlug), id: 'members', label: 'Members' },
+		{
+			href: orgMembersPath(orgSlug),
+			id: 'members',
+			label: 'Members',
+			icon: 'user',
+		},
 		...(orgRoleReadsTeams(role)
 			? [{ href: orgTeamsPath(orgSlug), id: 'teams', label: 'Teams' }]
 			: []),
@@ -515,8 +610,14 @@ function membersRailItem(orgSlug: string, role: OrgRole): AccountRailItem {
 			href: orgCollaboratorsPath(orgSlug),
 			id: 'collaborators',
 			label: 'Collaborators',
+			icon: 'share',
 		},
-		{ href: orgGrantsPath(orgSlug), id: 'grants', label: 'Grants' },
+		{
+			href: orgGrantsPath(orgSlug),
+			id: 'grants',
+			label: 'Grants',
+			icon: 'key',
+		},
 	]
 	return {
 		href: orgMembersPath(orgSlug),
@@ -528,13 +629,23 @@ function membersRailItem(orgSlug: string, role: OrgRole): AccountRailItem {
 	}
 }
 
-/**
- * Workspace sections shared by personal and team orgs, except Memories
- * (personal-only after ADR 0072). The server opens each of them for member
- * roles (`orgSectionDenial` only closes grant-only collaborators). Credentials
- * are one group: the kinds of thing Kody uses on your behalf, plus the vaults
- * they can come from.
- */
+function libraryRailItem(slug: string): AccountRailItem {
+	const href = workspaceLibraryPath(slug)
+	return {
+		id: 'library',
+		label: 'Library',
+		href,
+		icon: 'apps',
+		description: 'Find your saved work, apps and skills.',
+		tabs: [
+			{ id: 'library', label: 'All work', href },
+			{ id: 'apps', label: 'Apps', href: orgResourcePath(slug, 'apps') },
+			{ id: 'skills', label: 'Skills', href: orgResourcePath(slug, 'skills') },
+		],
+	}
+}
+
+/** Keep the primary choices stable. Permissions and experiments still decide which leaves exist. */
 function workspaceResourceGroups(
 	orgSlug: string | null | undefined,
 	personal: boolean,
@@ -543,97 +654,81 @@ function workspaceResourceGroups(
 ): Array<AccountRailGroup> {
 	return [
 		{
-			label: 'Build',
+			label: null,
 			items: [
+				...(files
+					? [
+							{
+								id: 'files',
+								href: orgSectionHref(orgSlug, 'files'),
+								label: 'Files',
+								icon: 'file' as const,
+								experiment: true,
+							},
+						]
+					: []),
 				{
-					href: orgSectionHref(orgSlug, 'apps'),
-					id: 'apps',
-					label: 'Apps',
-					icon: 'apps',
-					description: 'Apps hosted in this workspace.',
+					id: 'email',
+					label: 'Inbox',
+					href: orgSectionHref(orgSlug, 'email'),
+					icon: 'mail',
+					description: 'Workspace email, sent messages and addresses.',
 				},
-				repositoriesRailItem(orgSlug),
+				...(personal ? [memoriesRailItem(orgSlug)] : []),
+			],
+		},
+		{
+			label: 'Connections',
+			disclosureIcon: 'plug',
+			items: [
+				agentsRailItem(orgSlug),
+				integrationsRailItem(orgSlug),
+				credentialsRailItem(orgSlug),
+				profilesRailItem(orgSlug),
+				{
+					href: orgSectionHref(orgSlug, 'secret-providers'),
+					id: 'secret-providers',
+					label: 'Secret providers',
+					icon: 'lock',
+					description: 'Use credentials stored in a vault.',
+				},
+			],
+		},
+		{
+			label: 'Runs & activity',
+			disclosureIcon: 'trending-up',
+			items: [
 				jobsRailItem(orgSlug),
+				activityRailItem(orgSlug),
+				overviewRailItem(orgSlug),
+			],
+		},
+		{
+			label: 'Developer tools',
+			disclosureIcon: 'code',
+			items: [
+				repositoriesRailItem(orgSlug),
 				executionContextsRailItem(orgSlug, executionContexts),
 				{
 					href: orgSectionHref(orgSlug, 'webhooks'),
 					id: 'webhooks',
 					label: 'Webhooks',
 					icon: 'cloud',
-					description: 'Every inbound webhook your packages declare.',
+					description: 'Incoming requests that start work.',
 				},
 				{
 					href: orgSectionHref(orgSlug, 'follows'),
 					id: 'follows',
 					label: 'Follows',
 					icon: 'eye',
-					description:
-						'Packages and repositories this workspace gets new versions and pushes from.',
+					description: 'Repositories and packages this workspace follows.',
 				},
 			],
 		},
-		{
-			label: 'Credentials',
-			items: [
-				credentialsRailItem(orgSlug),
-				integrationsRailItem(orgSlug),
-				{
-					href: orgSectionHref(orgSlug, 'secret-providers'),
-					id: 'secret-providers',
-					label: 'Secret providers',
-					icon: 'lock',
-					description: 'Bind a package to a provider such as 1password.',
-				},
-			],
-		},
-		{
-			label: 'Agents & data',
-			items: [
-				...(files
-					? [
-							{
-								id: 'files',
-								label: 'Files',
-								experiment: true,
-								icon: 'file' as const,
-								href: orgSectionHref(orgSlug, 'files'),
-							},
-						]
-					: []),
-				agentsRailItem(orgSlug),
-				profilesRailItem(orgSlug),
-				{
-					href: orgSectionHref(orgSlug, 'skills'),
-					id: 'skills',
-					label: 'Skills',
-					icon: 'book',
-				},
-				...(personal ? [memoriesRailItem(orgSlug)] : []),
-				{
-					href: orgSectionHref(orgSlug, 'email'),
-					id: 'email',
-					label: 'Email',
-					icon: 'mail',
-					description:
-						'This workspace inbox and the addresses Kody may send from.',
-				},
-			],
-		},
-		{ label: 'Activity', items: [activityRailItem(orgSlug)] },
 	]
 }
 
-/**
- * The workspace rail: everything the organization owns, grouped by job.
- * Personal and team orgs share Build, Credentials, Agents & data (without
- * Memories on team orgs), and Activity above Organization. A team org's
- * Organization group holds Members (with Teams, Collaborators, and Grants as
- * tabs), Settings, Credits, and Usage and Billing for roles that manage it. A
- * personal org has no members or settings of its own (its name and photo are
- * the person's profile), so it lists Grants, Credits, and Usage and Billing.
- * Grant-only collaborators (`role` null) get Agents and their Credits budget,
- * with a note.
- */
+/** Members get the workspace pages. Outside collaborators keep their limited navigation. */
 export function workspaceRailGroups(input: {
 	orgSlug: string | null | undefined
 	/** True when `orgSlug` is the signup (personal) organization. */
@@ -719,8 +814,14 @@ export function workspaceRailGroups(input: {
 					{
 						label: null,
 						items: [
-							overviewRailItem(orgSlug),
-							publicProfileRailItem(orgSlug, profileUsername),
+							{
+								href: workspaceStartPath(orgSlug),
+								id: 'home',
+								label: 'Home',
+								icon: 'home' as const,
+								description: 'Get started or pick up where you left off.',
+							},
+							libraryRailItem(orgSlug),
 						],
 					},
 				]
@@ -731,7 +832,14 @@ export function workspaceRailGroups(input: {
 			input.executionContexts,
 			input.files,
 		),
-		{ label: 'Organization', items: organizationItems },
+		{
+			label: 'Workspace',
+			disclosureIcon: 'settings',
+			items: [
+				...(orgSlug ? [publicProfileRailItem(orgSlug, profileUsername)] : []),
+				...organizationItems,
+			],
+		},
 	]
 }
 

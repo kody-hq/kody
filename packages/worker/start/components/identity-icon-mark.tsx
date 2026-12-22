@@ -4,7 +4,7 @@ import { publicAsset } from '../public-assets.ts'
 import { identityIconMonogramLetter } from '#universal/identity-icon-leaf.ts'
 import { colors } from '#universal/styles/tokens.ts'
 
-type IdentityIconMarkSize = 'card' | 'starter' | 'detail' | 'app'
+type IdentityIconMarkSize = 'rail' | 'card' | 'starter' | 'detail' | 'app'
 
 type IdentityIconMarkProps = {
 	name: string
@@ -14,6 +14,7 @@ type IdentityIconMarkProps = {
 }
 
 const iconWellBySize = {
+	rail: { size: '1.125rem', radius: '5px' },
 	card: { size: '2.4rem', radius: '10px' },
 	starter: { size: '3.2rem', radius: '12px' },
 	detail: { size: '3.6rem', radius: '14px' },
@@ -85,7 +86,8 @@ export function IdentityIconMark(props: IdentityIconMarkProps) {
 						height: '100%',
 						color: colors.text,
 						fontWeight: 700,
-						fontSize: isDetail ? '1.35rem' : '1rem',
+						fontSize:
+							size === 'rail' ? '0.7rem' : isDetail ? '1.35rem' : '1rem',
 						lineHeight: 1,
 					}}
 					aria-hidden="true"

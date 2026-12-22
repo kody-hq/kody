@@ -91,21 +91,21 @@ test.each(Object.entries(rails))(
 	},
 )
 
-test('workspace home links open Overview for members, the org home for collaborators', () => {
+test('workspace home links open Home for members, the org home for collaborators', () => {
 	expect(workspaceLandingItem(null).href).toBe('/account')
-	expect(workspaceLandingItem('jane').href).toBe('/@jane/-/overview')
+	expect(workspaceLandingItem('jane').href).toBe('/@jane/-/home')
 	expect(
 		workspaceHomeHref({ slug: 'jane', personal: true, role: 'owner' }),
-	).toBe('/@jane/-/overview')
+	).toBe('/@jane/-/home')
 	expect(
 		workspaceHomeHref({ slug: 'acme', personal: false, role: 'billing' }),
-	).toBe('/@acme/-/overview')
+	).toBe('/@acme/-/home')
 	expect(workspaceHomeHref({ slug: 'acme', personal: false, role: null })).toBe(
 		'/@acme',
 	)
 })
 
-test('leaving an owner page opens that workspace Overview by org slug', () => {
+test('leaving an owner page opens workspace Home by org slug', () => {
 	const organizations = [
 		{ slug: 'jane', personal: true, role: 'owner' as const },
 		{ slug: 'acme', personal: false, role: 'member' as const },
@@ -117,7 +117,7 @@ test('leaving an owner page opens that workspace Overview by org slug', () => {
 			ownerIsPersonal: false,
 			organizations,
 		}),
-	).toBe('/@acme/-/overview')
+	).toBe('/@acme/-/home')
 	// A renamed person's handle differs from the personal org slug.
 	expect(
 		ownerWorkspaceHref({
@@ -125,7 +125,7 @@ test('leaving an owner page opens that workspace Overview by org slug', () => {
 			ownerIsPersonal: true,
 			organizations,
 		}),
-	).toBe('/@jane/-/overview')
+	).toBe('/@jane/-/home')
 	expect(
 		ownerWorkspaceHref({
 			ownerHandle: 'shared-co',
@@ -188,7 +188,7 @@ test('member rails expose workspace resources under the organization slug', () =
 		[rails.team, 'acme'],
 	] as const) {
 		const links = items(groups)
-		for (const id of ['profiles', 'apps', 'integrations', 'credentials']) {
+		for (const id of ['profiles', 'library', 'integrations', 'credentials']) {
 			expect(links.find((item) => item.id === id)?.href).toBe(
 				`/@${slug}/-/${id}`,
 			)

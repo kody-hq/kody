@@ -261,6 +261,11 @@ it until the pointer or focus leaves.
   never show it.
 - `CopyTextButton` takes `tooltip={{ id, text }}` instead.
 
+For editor controls inside a scrolling panel, use `ControlTooltip` from
+`start/components/control-tooltip.tsx`. It renders the hint outside the panel so
+it stays visible at the edge. Keeping it separate lets pages with simple hints
+skip the popup code.
+
 ## Tabs
 
 `start/components/tabs.tsx`

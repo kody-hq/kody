@@ -301,6 +301,21 @@ export async function loadAdminUsersData(
 	})
 }
 
+/** Reviews started by this admin, including cleanup retries for a deleted user. */
+async function pendingDeletionReviews(db: D1Database, requestedBy: string) {
+	const { results } = await db
+		.prepare(
+			`SELECT a.id, u.username, a.created_at AS createdAt
+		 FROM admin_account_deletion_approvals a
+		 JOIN users u ON u.stable_user_id = a.target_stable_user_id
+		 WHERE a.requested_by_stable_user_id = ? AND a.consumed_at IS NULL AND a.expires_at > ?
+		 ORDER BY a.created_at DESC, a.id`,
+		)
+		.bind(requestedBy, new Date().toISOString())
+		.all<{ id: string; username: string; createdAt: string }>()
+	return results
+}
+
 /** The domain read accepts data, independent of page URLs or HTTP transport. */
 export async function readAdminUsersData(
 	env: Env,
@@ -314,6 +329,8 @@ export async function readAdminUsersData(
 		page: number
 		pageSize: number
 		selectedStableUserId?: string | null
+		/** Only set from the authenticated admin on the initial page load. */
+		deletionRequesterId?: string
 	},
 ): Promise<AdminUsersLoaderData> {
 	const page = Math.max(1, Math.floor(input.page))
@@ -350,21 +367,25 @@ export async function readAdminUsersData(
 				})
 		: Promise.resolve(null)
 
-	const [totalResult, userRows, selectedUser] = await Promise.all([
-		env.APP_DB.prepare(`SELECT COUNT(*) AS total FROM users u ${whereClause}`)
-			.bind(...params)
-			.first<{ total: number }>(),
-		env.APP_DB.prepare(
-			`SELECT ${adminUserRowSelectSql}
+	const [totalResult, userRows, selectedUser, deletionReviews] =
+		await Promise.all([
+			env.APP_DB.prepare(`SELECT COUNT(*) AS total FROM users u ${whereClause}`)
+				.bind(...params)
+				.first<{ total: number }>(),
+			env.APP_DB.prepare(
+				`SELECT ${adminUserRowSelectSql}
 			 FROM ${adminUsersFromSql}
 			 ${whereClause}
 			 ORDER BY ${input.sort ? `${adminUserSortSql[input.sort.id]} ${input.sort.desc ? 'DESC' : 'ASC'} NULLS LAST, ` : ''}u.id ASC
 			 LIMIT ? OFFSET ?`,
-		)
-			.bind(...params, pageSize, offset)
-			.all<AdminUserRow>(),
-		selectedUserRead,
-	])
+			)
+				.bind(...params, pageSize, offset)
+				.all<AdminUserRow>(),
+			selectedUserRead,
+			input.deletionRequesterId
+				? pendingDeletionReviews(env.APP_DB, input.deletionRequesterId)
+				: undefined,
+		])
 	const total = totalResult?.total ?? 0
 
 	const userIds = (userRows.results ?? []).map((row) => row.id)
@@ -380,6 +401,7 @@ export async function readAdminUsersData(
 		),
 		selectedUser,
 		selectedUserOrgs,
+		...(deletionReviews?.length ? { deletionReviews } : {}),
 		page,
 		pageSize,
 		total,

@@ -13,8 +13,12 @@ vi.mock('#app/authenticated-user.ts', () => ({
 		mocks.readAuthenticatedAppUser(...args),
 }))
 
-const { loadOrgAppListData, loadOrgRepositoriesData, loadOrgRepositoryCounts } =
-	await import('../org-repositories-data.ts')
+const {
+	loadWorkspaceWork,
+	loadOrgAppListData,
+	loadOrgRepositoriesData,
+	loadOrgRepositoryCounts,
+} = await import('../org-repositories-data.ts')
 const { resolvePackageAppLinks } = await import('../package-repo-actions.ts')
 const { loadOrgBindingForSlug } = await import('#worker/orgs/repo.ts')
 
@@ -296,6 +300,11 @@ test('repository badges include only requested packages visible to the member', 
 		query: '',
 		includeSignifierCounts: false,
 	})
+	const shortcuts = await loadWorkspaceWork({
+		...input,
+		packageSlugs: ['shared', 'secret', 'no-such-package'],
+	})
+	expect(shortcuts.map((item) => item.kodyId)).toEqual(['shared'])
 	expect(countJobsBySourceId).not.toHaveBeenCalled()
 	await expect(
 		loadOrgRepositoryCounts({
@@ -474,6 +483,23 @@ test('app inventory includes an app-only grant without exposing the package link
 		PACKAGE_APP_BASE_URL: 'https://packages.isolated.test',
 		APP_BASE_URL: 'https://kody.test',
 	} as unknown as Env
+	const library = await loadWorkspaceWork({
+		env: envWithAppOrigin,
+		user,
+		binding,
+	})
+	expect(library.find((item) => item.kodyId === 'secret')).toMatchObject({
+		name: 'Secret',
+		readable: false,
+		canOpenDetail: false,
+		canShare: false,
+		description: '',
+		tags: [],
+		iconUrl: null,
+		jobCount: 0,
+		webhookCount: 0,
+		appHref: '/@acme/packages/secret/open',
+	})
 	await expect(
 		resolvePackageAppLinks({
 			env: envWithAppOrigin,

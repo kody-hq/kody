@@ -1,0 +1,253 @@
+import { randomUUID } from 'node:crypto'
+import { executeE2eD1Command } from './d1-utils.ts'
+import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
+import { createPreviewPackage } from '../tools/control-kody/package-create.ts'
+import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+
+for (const width of [390, 1280]) {
+	test(
+		'workspace destinations can be reached without search at width ' + width,
+		async ({ page, login, seedE2eUser }, testInfo) => {
+			test.setTimeout(90_000)
+			const user = await seedE2eUser({
+				username: 'sam-' + randomUUID().slice(0, 5),
+			})
+			await login({ ...user, mode: 'login' })
+			const base = '/@' + user.username + '/-/'
+			await page.setViewportSize({ width, height: 844 })
+			await page.goto(base + 'home')
+			await waitForClientHydration(page)
+			const mobile = page.locator('[data-account-navigation] > details')
+			if (width === 390) {
+				await page.screenshot({
+					path: testInfo.outputPath('phone.png'),
+					fullPage: true,
+				})
+				await mobile.locator(':scope > summary').click()
+			}
+			const rail = page.getByRole('navigation', { name: 'Workspace sections' })
+			const reveal = async (label: string) =>
+				rail.locator('summary').filter({ hasText: label }).click()
+			await reveal('Runs & activity')
+			if (width === 390)
+				await page.screenshot({ path: testInfo.outputPath('menu.png') })
+			for (const path of [
+				'jobs',
+				'activity',
+				'workflows',
+				'waiting',
+				'overview',
+			])
+				await expect(
+					rail.locator('a[href="' + base + path + '"]'),
+				).toBeVisible()
+			await reveal('Developer tools')
+			for (const path of [
+				'repositories',
+				'webhooks',
+				'follows',
+				'execution-contexts',
+			])
+				await expect(
+					rail.locator('a[href="' + base + path + '"]'),
+				).toBeVisible()
+			await reveal('Workspace')
+			for (const path of ['credits', 'billing', 'grants', 'usage'])
+				await expect(
+					rail.locator('a[href="' + base + path + '"]'),
+				).toBeVisible()
+			await reveal('Connections')
+			for (const path of [
+				'agents',
+				'integrations',
+				'credentials',
+				'profiles',
+				'secret-providers',
+			])
+				await expect(
+					rail.locator('a[href="' + base + path + '"]'),
+				).toBeVisible()
+			await rail.getByRole('link', { name: 'Credentials', exact: true }).click()
+			await expect(page).toHaveURL(new RegExp(base + 'credentials$'))
+			if (width === 390) {
+				await expect(mobile).toHaveJSProperty('open', false)
+				await mobile.locator(':scope > summary').click()
+			}
+			await expect(
+				rail.getByRole('link', { name: 'Credentials', exact: true }),
+			).toHaveAttribute('aria-current', 'page')
+		},
+	)
+}
+
+test('an empty workspace with an agent goes straight to the starter prompts', async ({
+	page,
+	login,
+	seedE2eUser,
+}, testInfo) => {
+	const user = await seedE2eUser({
+		username: 'casey-' + randomUUID().slice(0, 5),
+	})
+	const id = seedStableUserIdFromEmail(user.email)
+	const now = new Date().toISOString()
+	const expires = new Date(Date.now() + 3_600_000).toISOString()
+	executeE2eD1Command(`INSERT INTO api_tokens
+		(id, user_id, org_id, name, token_hash, scopes_json, idle_ttl_seconds, expires_at, max_expires_at, created_via, created_at, updated_at)
+		VALUES ('agent-${id}','${id}','${id}','My agent','test-${id}','["org:read"]',3600,'${expires}','${expires}','agent-registration','${now}','${now}')`)
+	await login({ ...user, mode: 'login' })
+	const base = '/@' + user.username + '/-/'
+	await page.setViewportSize({ width: 1120, height: 780 })
+	await page.goto(base + 'home')
+	await waitForClientHydration(page)
+	const main = page.locator('main#main')
+	await expect(
+		main.getByRole('heading', { name: 'What would you like to make?' }),
+	).toBeVisible()
+	await expect(
+		main.getByRole('link', { name: 'View connected agents' }),
+	).toHaveAttribute('href', base + 'agents')
+	await expect(
+		main.getByRole('link', { name: 'Connect an agent' }),
+	).toHaveCount(0)
+	await page.screenshot({ path: testInfo.outputPath('connected.png') })
+})
+
+test('an approval request can be reopened from the sidebar without the original link', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const user = await seedE2eUser()
+	const id = seedStableUserIdFromEmail(user.email)
+	const bundleId = randomUUID()
+	executeE2eD1Command(`INSERT INTO approval_bundles (id,org_id,person_user_id,note,items_json,created_at) VALUES
+		('${bundleId}','${id}','${id}','Review calendar access','[]','${new Date().toISOString()}')`)
+	await login({ ...user, mode: 'login' })
+	const base = '/@' + user.username + '/-/'
+	await page.goto(base + 'home')
+	await waitForClientHydration(page)
+	const rail = page.getByRole('navigation', { name: 'Workspace sections' })
+	await rail.locator('summary').filter({ hasText: 'Runs & activity' }).click()
+	await rail.getByRole('link', { name: 'Waiting', exact: true }).click()
+	const link = page.getByRole('link', { name: /Review approvals from/ })
+	await expect(link).toHaveAttribute('href', base + 'approvals/' + bundleId)
+	await link.click()
+	await expect(page.getByTestId('approval-bundle-note')).toContainText(
+		'Review calendar access',
+	)
+})
+
+test('a first project leads into a real library, including tools without apps', async ({
+	page,
+	login,
+	seedE2eUser,
+	baseURL,
+}, testInfo) => {
+	test.setTimeout(180_000)
+	const user = await seedE2eUser({
+		username: 'alex-' + randomUUID().slice(0, 5),
+	})
+	await login({ ...user, mode: 'login' })
+	const base = '/@' + user.username + '/-/'
+	await page.setViewportSize({ width: 1120, height: 780 })
+	await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+	await page.goto(base + 'home')
+	await waitForClientHydration(page)
+	const rail = page.getByRole('navigation', { name: 'Workspace sections' })
+	const main = page.locator('main#main')
+	await expect(
+		main.getByRole('heading', { name: 'Start with your AI agent' }),
+	).toBeVisible()
+	await expect(rail.getByText('Pinned')).toHaveCount(0)
+	await expect(rail.getByText('Recent')).toHaveCount(0)
+	await expect(
+		main.getByRole('link', { name: 'Connect an agent' }),
+	).toHaveAttribute('href', '/onboarding/step-1')
+	await page.evaluate(() => document.fonts.ready.then(() => true))
+	await page.mouse.move(1000, 730)
+	await page.screenshot({ path: testInfo.outputPath('new-user.png') })
+	const runs = rail.locator('summary').filter({ hasText: 'Runs & activity' })
+	await runs.click()
+	await expect(
+		rail.getByRole('link', { name: 'Overview', exact: true }),
+	).toBeVisible()
+	await page.mouse.move(1000, 730)
+	await page.screenshot({ path: testInfo.outputPath('navigation.png') })
+	await runs.click()
+	await main.getByRole('button', { name: 'Receipt matching' }).click()
+	await expect(main.getByText(/Help me match receipts/)).toBeVisible()
+	await rail.getByRole('link', { name: 'Library' }).click()
+	await expect(
+		main.getByRole('link', { name: 'Choose a first project' }),
+	).toBeVisible()
+	await expect(
+		main.getByRole('link', { name: 'Browse community' }),
+	).toHaveAttribute('href', '/community?org=' + user.username)
+	await page.mouse.move(1000, 730)
+	await page.screenshot({ path: testInfo.outputPath('library.png') })
+	const tabs = main.getByRole('navigation', { name: 'Library pages' })
+	for (const label of ['Apps', 'Skills'])
+		await expect(tabs.getByRole('link', { name: label })).toHaveAttribute(
+			'href',
+			base + label.toLowerCase(),
+		)
+	for (const label of ['Apps', 'Skills', 'All work']) {
+		await tabs.getByRole('link', { name: label, exact: true }).click()
+		await expect(
+			tabs.getByRole('link', { name: label, exact: true }),
+		).toHaveAttribute('aria-current', 'page')
+	}
+	const cookieHeader = (await page.context().cookies(baseURL))
+		.map((c) => c.name + '=' + c.value)
+		.join('; ')
+	const item = await createPreviewPackage({
+		origin: baseURL!,
+		email: user.email,
+		password: user.password,
+		kodyId: 'receipt-matching',
+		description: 'Match receipts to charges.',
+		headAhead: false,
+		cookieHeader,
+	})
+	await page.reload()
+	await waitForClientHydration(page)
+	const search = main.getByRole('searchbox', { name: 'Search your library' })
+	await search.fill('calendar')
+	await expect(main.getByText('No matching items.')).toBeVisible()
+	await search.fill('charges')
+	await main
+		.getByRole('link', { name: /receipt matching/i })
+		.first()
+		.click()
+	await expect(page).toHaveURL(base + 'library?work=receipt-matching')
+	await expect(
+		main.getByRole('heading', { name: 'Receipt matching', exact: true }),
+	).toBeVisible()
+	await expect(main.getByRole('button', { name: 'Copy prompt' })).toBeVisible()
+	await expect(
+		rail
+			.getByRole('group', { name: 'Recent' })
+			.getByRole('link', { name: 'Receipt matching' }),
+	).toBeVisible()
+	await main.getByRole('button', { name: 'Pin Receipt matching' }).click()
+	await rail.getByRole('link', { name: 'Home' }).click()
+	await expect(main.getByRole('heading', { name: 'Pinned' })).toBeVisible()
+	await expect(
+		main.getByRole('link', { name: 'Connect an agent' }),
+	).toHaveCount(0)
+	await page.mouse.move(1000, 730)
+	await page.screenshot({ path: testInfo.outputPath('populated.png') })
+	await page.reload()
+	await waitForClientHydration(page)
+	await rail
+		.getByRole('group', { name: 'Pinned' })
+		.getByRole('link', { name: 'Receipt matching' })
+		.click()
+	await expect(main.getByRole('link', { name: 'Share' })).toHaveAttribute(
+		'href',
+		item.packagePagePath + '/collaborators',
+	)
+	await page.screenshot({ path: testInfo.outputPath('saved-work.png') })
+	await main.getByRole('button', { name: 'Unpin Receipt matching' }).click()
+	await expect(rail.getByRole('group', { name: 'Pinned' })).toHaveCount(0)
+})

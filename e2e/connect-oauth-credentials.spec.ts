@@ -181,7 +181,7 @@ test('connect page names the destination org and asks multi-org users to pick on
 		.getByRole('button', { name: 'Create organization', exact: true })
 		.click()
 	await page.getByRole('button', { name: 'Yes, create organization' }).click()
-	await expect(page).toHaveURL(new RegExp(`/@${team}/-/overview$`))
+	await expect(page).toHaveURL(new RegExp(`/@${team}/-/home$`))
 
 	// Multi-org, no org param: picker first (personal default), no setup form.
 	await page.goto(`/connect/oauth?${configuration}`)

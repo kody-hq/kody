@@ -22,6 +22,7 @@ import { pinnedBrowserEndpoint } from './pinned-browser.ts'
 import {
 	themes,
 	uiVerifyTargets,
+	newWorkspaceUser,
 	viewports,
 	type Theme,
 	type UiVerifyTarget,
@@ -61,6 +62,10 @@ for (const target of uiVerifyTargets) {
 			if (target.session === 'user') {
 				await ensurePrimaryUserExists()
 				await login({ mode: 'login' })
+			}
+			if (target.session === 'new-user') {
+				await seedE2eUser(newWorkspaceUser)
+				await login({ ...newWorkspaceUser, mode: 'login' })
 			}
 			if (target.session === 'admin') {
 				await seedE2eUser({ ...admin, admin: true })

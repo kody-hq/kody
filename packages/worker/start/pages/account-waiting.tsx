@@ -9,7 +9,11 @@ import {
 	renderPendingInviteActions,
 	type PendingInviteActions,
 } from './pending-invite-actions.tsx'
-import { formatTimestampDate } from '../components/local-timestamp.tsx'
+import { approvalBundlePath } from '#universal/approval-bundles.ts'
+import {
+	formatTimestamp,
+	formatTimestampDate,
+} from '../components/local-timestamp.tsx'
 import { recordWaitingClick } from '#start/server/account-mutations'
 import { SiteLink } from '../components/site-link.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
@@ -81,6 +85,31 @@ export function AccountWaitingPage({
 					{inviteActions.message}
 				</AccountManagementMessage>
 			) : null}
+			{orgSlug && data.approvalLinks.length ? (
+				<AccountManagementPanel title="Recent approval requests">
+					{data.approvalLinks.map((link) => (
+						<div
+							key={link.id}
+							css={{
+								display: 'grid',
+								gap: spacing.xs,
+								overflowWrap: 'anywhere',
+							}}
+						>
+							<SiteLink
+								href={approvalBundlePath({ orgSlug, bundleId: link.id })}
+							>
+								Review approvals from {formatTimestamp(link.createdAt)}
+							</SiteLink>
+							{link.note ? (
+								<span css={{ color: colors.textMuted }}>
+									Agent note “{link.note}”
+								</span>
+							) : null}
+						</div>
+					))}
+				</AccountManagementPanel>
+			) : null}
 			{renderWaitingBody(
 				data,
 				currentHref,
@@ -112,7 +141,7 @@ function renderWaitingBody(
 ) {
 	const items = data.items
 	if (items.length === 0 && data.invites.length === 0) {
-		if (!checkedStatus) return null
+		if (!checkedStatus || data.approvalLinks.length) return null
 		return (
 			<AccountManagementPanel
 				title="Nothing is waiting on you"

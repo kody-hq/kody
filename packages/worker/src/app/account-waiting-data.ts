@@ -1,3 +1,4 @@
+import { listApprovalLinksForPerson } from '#worker/approval-bundles/repo.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { buildWaitingStatusItems } from '#universal/waiting.ts'
 import type { AccountWaitingLoaderData } from '#universal/loader-data.ts'
@@ -65,7 +66,8 @@ export async function loadAccountWaitingData(input: {
 	includeOnboarding?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Promise<AccountWaitingLoaderData> {
-	const [items, invites] = await Promise.all([
+	const { actor, org } = input.user.request
+	const [items, invites, approvalLinks] = await Promise.all([
 		deriveWaitingItems({
 			env: input.env,
 			user: waitingActor(input.user),
@@ -76,10 +78,18 @@ export async function loadAccountWaitingData(input: {
 			waitUntil: input.waitUntil,
 		}),
 		listPendingInvitesForViewer(input.env, input.user),
+		actor
+			? listApprovalLinksForPerson(input.env.APP_DB, {
+					orgId: org.id,
+					personUserId: actor.userId,
+					now: input.now,
+				})
+			: [],
 	])
 	return {
 		ok: true,
 		items,
 		invites,
+		approvalLinks,
 	}
 }

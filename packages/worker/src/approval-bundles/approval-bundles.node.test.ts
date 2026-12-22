@@ -26,6 +26,7 @@ import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.t
 import { capabilityGrantLines, loadApprovalItemView } from './item-views.ts'
 import {
 	approvalBundleClaimLeaseMs,
+	listApprovalLinksForPerson,
 	deleteApprovalBundlesForMember,
 } from './repo.ts'
 import { createApprovalBundle, loadApprovalBundleView } from './service.ts'
@@ -652,6 +653,36 @@ test('the self-publish guard links an existing go-public decision without resolv
 	expect(waiting.items).toEqual([
 		expect.objectContaining({ key: `publish:${pending.id}` }),
 	])
+})
+
+test('Waiting shows only unexpired approval links for the current person and workspace', async () => {
+	const t = await setup()
+	await t.proposeDailyChat()
+	const created = await approvalBundleCreateCapability.handler(
+		{ note: 'Review chat access' },
+		t.agent('bea'),
+	)
+	const scope = { orgId: t.acmeId, personUserId: t.people.bea.personId }
+	const links = await listApprovalLinksForPerson(t.db, scope)
+	expect(links).toEqual([
+		{
+			id: created.bundleId,
+			note: 'Review chat access',
+			createdAt: expect.any(String),
+		},
+	])
+	await expect(
+		listApprovalLinksForPerson(t.db, {
+			...scope,
+			personUserId: t.people.ann.personId,
+		}),
+	).resolves.toEqual([])
+	await expect(
+		listApprovalLinksForPerson(t.db, { ...scope, orgId: 'other' }),
+	).resolves.toEqual([])
+	await expect(
+		listApprovalLinksForPerson(t.db, { ...scope, now: new Date('2100-01-01') }),
+	).resolves.toEqual([])
 })
 
 test('an agent bundles pending approvals, and approving from the bundle applies the proposal', async () => {

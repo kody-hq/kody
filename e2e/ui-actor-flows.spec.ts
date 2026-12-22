@@ -162,7 +162,7 @@ test('organization creation submits once per confirmation and retries a taken ha
 	await handle.fill(slug)
 	await create.click()
 	await confirm.click()
-	await expect(page).toHaveURL(new RegExp(`/@${slug}/-/overview$`))
+	await expect(page).toHaveURL(new RegExp(`/@${slug}/-/home$`))
 	expect(submissions).toBe(2)
 })
 

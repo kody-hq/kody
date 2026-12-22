@@ -349,7 +349,7 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 		page.getByTestId('waiting-item-onboarding').first(),
 	).toBeVisible()
 	await Promise.all([
-		page.waitForURL(new RegExp(`/@${orgSlug}/-/overview$`)),
+		page.waitForURL(new RegExp(`/@${orgSlug}/-/home$`)),
 		card.getByTestId('pending-invite-accept').click(),
 	])
 	await page.goto(`/@${recipient.username}/-/waiting`)

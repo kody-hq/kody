@@ -28,6 +28,7 @@ import { shouldOpenOnEnter } from './should-open-on-enter.ts'
 import { commandCatalog } from './catalog.ts'
 import { rankCommands, parseCommandQuery, type Command } from './model.ts'
 import {
+	historyKeyFor,
 	readCommandHistory,
 	readIncludeCommunityPackages,
 	saveCommandHistory,
@@ -94,7 +95,7 @@ export function CommandDialog({
 		active: Command | undefined
 	}>({ confirmation: null, active: undefined })
 	const [error, setError] = useState<string | null>(null)
-	const historyKey = `kody:commands:v1:${session?.username ?? 'public'}`
+	const historyKey = historyKeyFor(session?.username)
 	const [history, setHistory] = useState(() => readCommandHistory(historyKey))
 	// Pinning re-ranks the visible rows locally. Only change server preferences
 	// on the next search so pinning then pressing Enter keeps the active row.

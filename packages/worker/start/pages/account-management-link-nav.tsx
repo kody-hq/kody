@@ -6,6 +6,7 @@ import {
 } from '../components/close-on-navigation.ts'
 import type { CSSObject } from '@emotion/react'
 import type { ReactNode } from 'react'
+import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { ExperimentBadge } from '../components/experiment-badge.tsx'
 import { renderIcon, type IconName } from '../components/icon.tsx'
@@ -28,11 +29,13 @@ type AccountManagementLinkNavItem = {
 	label: string
 	active: boolean
 	icon?: IconName
+	mark?: { name: string; iconUrl: string | null }
 	/** Marks a feature that is still an experiment. */
 	experiment?: boolean
 }
 
 type AccountManagementLinkNavGroup = {
+	disclosureIcon?: IconName
 	note?: string
 	label: string | null
 	items: Array<AccountManagementLinkNavItem>
@@ -113,36 +116,80 @@ function renderRailGroups(
 	groups: Array<AccountManagementLinkNavGroup>,
 	linkCss: CSSObject,
 ) {
-	return groups.map((group, index) => (
-		<div
-			key={group.label ?? `group-${index}`}
-			role={group.label ? 'group' : undefined}
-			aria-label={group.label ?? undefined}
-			css={railGroupCss}
-		>
-			{group.label ? (
-				<p data-rail-section aria-hidden="true" css={railGroupLabelCss}>
+	return groups.map((group, index) =>
+		group.disclosureIcon ? (
+			<details
+				key={group.label}
+				open={group.items.some((item) => item.active)}
+				css={{
+					'& > summary': {
+						...linkCss,
+						listStyle: 'none',
+						cursor: 'pointer',
+						'&::-webkit-details-marker': { display: 'none' },
+					},
+					'& > summary > span:last-child': {
+						marginLeft: 'auto',
+						display: 'flex',
+					},
+					'&[open] > summary > span:last-child': { transform: 'rotate(90deg)' },
+					'&[open] > summary': { color: colors.text },
+					'& > div': {
+						...railGroupCss,
+						marginLeft: spacing.sm,
+						borderLeft: '1px solid ' + colors.border,
+						paddingLeft: spacing.xs,
+					},
+				}}
+			>
+				<summary title={group.label ?? undefined}>
+					{renderIcon(group.disclosureIcon, { size: '1.05em' })}
 					<span data-rail-label>{group.label}</span>
-				</p>
-			) : null}
-			{group.note ? (
-				<p
-					css={{
-						margin: 0,
-						padding: `${spacing.xs} ${spacing.sm} ${spacing.sm}`,
-						fontSize: '0.8rem',
-						lineHeight: 1.4,
-						color: colors.textMuted,
-					}}
-					data-rail-label
-					data-testid="account-rail-group-note"
-				>
-					{group.note}
-				</p>
-			) : null}
-			{renderAccountNavLinks(group.items, linkCss)}
-		</div>
-	))
+					<span data-rail-label aria-hidden="true">
+						{renderIcon('chevron-right', { size: '0.8rem' })}
+					</span>
+				</summary>
+				<div>{renderAccountNavLinks(group.items, linkCss)}</div>
+			</details>
+		) : (
+			<div
+				key={group.label ?? `group-${index}`}
+				role={group.label ? 'group' : undefined}
+				aria-label={group.label ?? undefined}
+				css={[
+					railGroupCss,
+					index > 0 &&
+						!group.label && {
+							marginTop: spacing.sm,
+							borderTop: '1px solid ' + colors.border,
+							paddingTop: spacing.sm,
+						},
+				]}
+			>
+				{group.label ? (
+					<p data-rail-section aria-hidden="true" css={railGroupLabelCss}>
+						<span data-rail-label>{group.label}</span>
+					</p>
+				) : null}
+				{group.note ? (
+					<p
+						css={{
+							margin: 0,
+							padding: `${spacing.xs} ${spacing.sm} ${spacing.sm}`,
+							fontSize: '0.8rem',
+							lineHeight: 1.4,
+							color: colors.textMuted,
+						}}
+						data-rail-label
+						data-testid="account-rail-group-note"
+					>
+						{group.note}
+					</p>
+				) : null}
+				{renderAccountNavLinks(group.items, linkCss)}
+			</div>
+		),
+	)
 }
 
 /** `.account-nav a` — quiet link pills; only the current one goes green. */
@@ -242,11 +289,32 @@ function renderAccountNavLinks(
 		<SiteLink
 			key={item.href}
 			href={item.href}
+			resetScroll={item.mark ? true : undefined}
 			aria-current={item.active ? 'page' : undefined}
 			css={linkCss}
 		>
-			{item.icon ? renderIcon(item.icon, { size: '1.05em' }) : null}
-			<span data-rail-label>
+			{item.mark ? (
+				<IdentityIconMark
+					name={item.mark.name}
+					iconUrl={item.mark.iconUrl}
+					size="rail"
+				/>
+			) : item.icon ? (
+				renderIcon(item.icon, { size: '1.05em' })
+			) : null}
+			<span
+				data-rail-label
+				css={
+					item.mark
+						? {
+								overflow: 'hidden',
+								textOverflow: 'ellipsis',
+								whiteSpace: 'nowrap',
+							}
+						: undefined
+				}
+				title={item.mark?.name}
+			>
 				{item.label}
 				{item.experiment ? (
 					<ExperimentBadge id={`experiment-rail-${item.href}`} superscript />

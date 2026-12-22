@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { routes } from '#universal/routes.ts'
+import { SiteLink } from '../components/site-link.tsx'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { useActorRef } from '@xstate/react'
@@ -47,6 +49,7 @@ import type {
 import type { RoleName } from '#universal/permissions.ts'
 import {
 	AccountManagementMessage,
+	AccountManagementPanel,
 	AccountManagementShell,
 	AdminPageHeader,
 	TimestampValue,
@@ -538,6 +541,23 @@ export function AdminUsersPage(props: {
 				<AccountManagementMessage tone="info">
 					{message}
 				</AccountManagementMessage>
+			) : null}
+			{props.payload.deletionReviews?.length ? (
+				<AccountManagementPanel title="Your pending deletion requests">
+					{props.payload.deletionReviews.map((request) => (
+						<div key={request.id}>
+							<SiteLink
+								href={routes.adminAccountDeletion.href({
+									approvalId: request.id,
+								})}
+							>
+								Review deletion of @{request.username}
+							</SiteLink>
+							{' · '}
+							<TimestampValue value={request.createdAt} />
+						</div>
+					))}
+				</AccountManagementPanel>
 			) : null}
 			{usersSnapshot.error ? (
 				<AccountManagementMessage tone="error">

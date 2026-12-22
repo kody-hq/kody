@@ -517,6 +517,7 @@ export type AdminUserListItem = {
 
 export type AdminUsersLoaderData = {
 	ok: true
+	deletionReviews?: Array<{ id: string; username: string; createdAt: string }>
 	users: Array<AdminUserListItem>
 	/**
 	 * Resolved independently of the filtered/paginated list so a deep link
@@ -4117,6 +4118,7 @@ export type AccountUsageLoaderData = AccountUsageStoryData & {
 
 export type AccountWaitingLoaderData = {
 	ok: true
+	approvalLinks: Array<{ id: string; note: string | null; createdAt: string }>
 	items: Array<WaitingItem>
 	/** Invites to accept or decline, shown above the other items. */
 	invites: Array<AccountPendingInvite>

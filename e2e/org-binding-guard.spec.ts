@@ -51,7 +51,7 @@ test('an org the person cannot use is a 404 on every section, never their own da
 		.getByRole('button', { name: 'Create organization', exact: true })
 		.click()
 	await page.getByRole('button', { name: 'Yes, create organization' }).click()
-	await expect(page).toHaveURL(new RegExp(`/@${vault}/-/overview$`))
+	await expect(page).toHaveURL(new RegExp(`/@${vault}/-/home$`))
 	await clearBrowserSession(page)
 
 	await login({
@@ -106,7 +106,14 @@ test('an org the person cannot use is a 404 on every section, never their own da
 	).toBeVisible()
 	await page.unrouteAll({ behavior: 'wait' })
 
-	for (const section of ['memories', 'workflows', 'webhooks', 'mcp-servers']) {
+	for (const section of [
+		'home',
+		'library',
+		'memories',
+		'workflows',
+		'webhooks',
+		'mcp-servers',
+	]) {
 		const response = await page.goto(`/@${vault}/-/${section}`)
 		expect(response?.status(), section).toBe(404)
 		await expect(page).toHaveURL(`${origin}/@${vault}/-/${section}`)

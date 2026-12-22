@@ -227,6 +227,7 @@ export async function getProfileActivity(input: {
 }
 
 export async function listPublicProfilePackages(input: {
+	packageSlugs?: Array<string>
 	env: Env
 	ownerStableUserId: string
 	query?: string
@@ -235,6 +236,7 @@ export async function listPublicProfilePackages(input: {
 	includeSignifierCounts?: boolean
 }): Promise<Array<PublicProfilePackage>> {
 	const packages = await listPublicProfilePackagesFromDb(input.env.APP_DB, {
+		packageSlugs: input.packageSlugs,
 		ownerStableUserId: input.ownerStableUserId,
 		query: input.query,
 		limit: input.limit,

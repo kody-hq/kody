@@ -106,6 +106,8 @@ export const featureCatalog: ReadonlyArray<Feature> = [
 			'/account/data',
 			'/account/organizations',
 			'/account/export.json',
+			'/@{$orgSlug}/-/home',
+			'/@{$orgSlug}/-/library',
 			'/@{$orgSlug}/-/overview',
 			'/@{$orgSlug}/-/settings',
 			'/@{$orgSlug}/-/members',

@@ -480,6 +480,40 @@ export const loadOrgInvite = createServerFn({ method: 'GET' })
 		})
 	})
 
+export const loadWorkspaceLibrary = createServerFn({ method: 'GET' })
+	.validator(
+		slugInput.extend({
+			packageSlugs: z.array(z.string().min(1).max(256)).max(50).optional(),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [input, { loadWorkspaceWork }, { personalOrgIdForPerson }] =
+			await Promise.all([
+				orgContext(data.slug, 'library'),
+				import('#app/org-repositories-data.ts'),
+				import('#worker/orgs/personal-org-id.ts'),
+			])
+		if (input.binding.role === null) throw notFound()
+		const items = await loadWorkspaceWork({
+			...input,
+			packageSlugs: data.packageSlugs,
+		})
+		const personal =
+			input.binding.org.id === personalOrgIdForPerson(input.user.mcpUser)
+		let hasAgent = false
+		if (!data.packageSlugs && items.length === 0) {
+			const { loadAccountConnectedAgentsData } =
+				await import('../../src/app/handlers/account-connected-agents.ts')
+			const { agents, agentTokens } = await loadAccountConnectedAgentsData({
+				env: input.env,
+				user: input.user,
+				requestUrl: input.request.url,
+			})
+			hasAgent = agents.length > 0 || agentTokens.length > 0
+		}
+		return { items, personal, hasAgent }
+	})
+
 async function overviewContext(slug: string) {
 	const input = await orgContext(slug, 'overview')
 	if (input.binding.role === null) throw notFound()
