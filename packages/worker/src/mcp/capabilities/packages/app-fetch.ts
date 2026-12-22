@@ -8,6 +8,7 @@ import {
 	assertAppVisitConsent,
 	resolveAppVisitTarget,
 } from '#mcp/capabilities/packages/app-visit-target.ts'
+import { assertValidRequestHeader } from '#worker/outbound/request-header-validation.ts'
 import { servePackageAppRequest } from '#worker/package-runtime/package-app-serve.ts'
 import {
 	appFetchCapabilityName,
@@ -83,7 +84,7 @@ export function collectSafeRequestHeaders(
 	if (!headers) return collected
 	for (const [name, value] of Object.entries(headers)) {
 		const normalized = name.trim().toLowerCase()
-		if (!normalized || blockedRequestHeaderNames.has(normalized)) {
+		if (blockedRequestHeaderNames.has(normalized)) {
 			continue
 		}
 		if (
@@ -93,6 +94,7 @@ export function collectSafeRequestHeaders(
 		) {
 			continue
 		}
+		assertValidRequestHeader(name, value)
 		collected.set(name, value)
 	}
 	return collected
@@ -448,6 +450,7 @@ export const appFetchCapability = defineDomainCapability(
 				)
 			}
 			assertRequestBodyWithinLimit(args.body)
+			const requestHeaders = collectSafeRequestHeaders(args.headers)
 
 			const target = await resolveAppVisitTarget(
 				ctx,
@@ -456,7 +459,6 @@ export const appFetchCapability = defineDomainCapability(
 				runtimeCallerErrorMessage,
 			)
 
-			const requestHeaders = collectSafeRequestHeaders(args.headers)
 			if (!requestHeaders.has('accept')) {
 				requestHeaders.set('Accept', 'application/json')
 			}

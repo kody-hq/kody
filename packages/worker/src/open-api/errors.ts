@@ -12,6 +12,7 @@ import {
 import {
 	McpCallerError,
 	isMcpCallerError,
+	serializeMcpCallerError,
 } from '#worker/errors/caller-error.ts'
 import { PackageNameInputError } from '#worker/package-registry/package-name.ts'
 import { PersonalApiTokenCapError } from '#worker/api-tokens/service.ts'
@@ -679,7 +680,12 @@ export function toApiError(
 	}
 	if (isMcpCallerError(error) || isJobIntervalFloorError(error)) {
 		const message = getErrorMessage(error)
-		if (/\bnot found\b/i.test(message)) return notFound(message)
+		const explicitlyInvalidRequest = getErrorCauseChain(error).some(
+			(entry) => serializeMcpCallerError(entry)?.code === 'invalid_request',
+		)
+		if (!explicitlyInvalidRequest && /\bnot found\b/i.test(message)) {
+			return notFound(message)
+		}
 		// A trigger refusal keeps its reason, so a client can tell "needs
 		// approval" from a bad request without parsing the message.
 		return invalidRequest(
