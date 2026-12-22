@@ -1,24 +1,31 @@
 import { expect, test } from 'vitest'
 import { readEveryPage } from './record-table-export-pages.ts'
 
-test('reads until the total is reached and keeps a moved row once', async () => {
-	const pages = [['a', 'b'], ['b', 'c'], ['d']]
-	const asked: Array<number> = []
-	const rows = await readEveryPage(
-		async (page) => {
-			asked.push(page)
-			return { rows: pages[page - 1] ?? [], total: 5 }
-		},
-		(row) => row,
-	)
-	expect(rows).toEqual(['a', 'b', 'c', 'd'])
-	expect(asked).toEqual([1, 2, 3])
+function pagedReads(...walks: Array<Array<Array<string>>>) {
+	let walk = -1
+	return async (page: number) => {
+		if (page === 1) walk++
+		return { rows: walks[walk]?.[page - 1] ?? [], total: 3 }
+	}
+}
+
+test('reads pages until every row is found', async () => {
+	expect(
+		await readEveryPage(pagedReads([['a', 'b'], ['c']]), (row) => row),
+	).toEqual(['a', 'b', 'c'])
 })
 
-test('stops at an empty page when rows were removed during the export', async () => {
-	const rows = await readEveryPage(
-		async (page) => ({ rows: page === 1 ? ['a'] : [], total: 3 }),
-		(row) => row,
-	)
-	expect(rows).toEqual(['a'])
+test('reads again when a row changed pages and hid another', async () => {
+	expect(
+		await readEveryPage(
+			pagedReads([['a', 'b'], ['b']], [['b', 'a'], ['c']]),
+			(row) => row,
+		),
+	).toEqual(['b', 'a', 'c'])
+})
+
+test('refuses to export a list that stays incomplete', async () => {
+	await expect(
+		readEveryPage(pagedReads([['a', 'b'], ['b']], [['a']]), (row) => row),
+	).rejects.toThrow('The list changed during the export.')
 })

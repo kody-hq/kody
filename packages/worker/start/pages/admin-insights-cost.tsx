@@ -143,7 +143,7 @@ function renderCostVsPayTable(input: {
 				},
 				values: {
 					cost: row.estimatedGrossUsd,
-					paid: row.estimatedPaidUsdCents,
+					paid: row.estimatedPaidUsdCents / 100,
 					margin: row.estimatedMarginUsd,
 				},
 			}))}

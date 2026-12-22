@@ -22,9 +22,12 @@ test('admin users and organizations sort on the server and export every match', 
 		})
 	await login({ email: admin.email, password, mode: 'login' })
 	const names = page.locator('tbody td[data-primary]')
-	const exportCsv = async () => {
+	const exportCsv = async (table: string) => {
 		const pending = page.waitForEvent('download')
-		await page.getByRole('button', { name: 'Export CSV' }).click()
+		await page
+			.getByRole('region', { name: table, exact: true })
+			.getByRole('button', { name: 'Export CSV' })
+			.click()
 		return (await readFile(await (await pending).path(), 'utf8')).split('\r\n')
 	}
 
@@ -38,7 +41,7 @@ test('admin users and organizations sort on the server and export every match', 
 	await users.getByRole('button', { name: 'Username' }).click()
 	await expect(page).toHaveURL(/desc=true/)
 	await expect(names.first()).toHaveText(`${prefix}-g`)
-	const userLines = await exportCsv()
+	const userLines = await exportCsv('User accounts')
 	expect(userLines).toHaveLength(9)
 	expect(userLines[1]).toContain(`g-${prefix}@example.com`)
 
@@ -53,5 +56,5 @@ test('admin users and organizations sort on the server and export every match', 
 	await orgs.getByRole('button', { name: 'Organization' }).click()
 	await expect(page).toHaveURL(/desc=true/)
 	await expect(names.first()).toContainText(`${prefix}-g`)
-	expect(await exportCsv()).toHaveLength(9)
+	expect(await exportCsv('Organizations')).toHaveLength(9)
 })

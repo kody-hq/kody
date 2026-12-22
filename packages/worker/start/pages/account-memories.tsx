@@ -361,6 +361,8 @@ export function AccountMemoriesPage({
 							// The expanded record must stay on screen, so the list never pages.
 							// The toolbar's Export already covers every memory in full.
 							pageSize: false,
+							// The server sends the newest 100; sorting part of them misleads.
+							sorting: memories.length < 100,
 							visibilityKey: 'memories',
 						}}
 						rows={filteredMemories.map((item) => ({

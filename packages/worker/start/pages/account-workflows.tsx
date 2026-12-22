@@ -451,6 +451,9 @@ export function AccountWorkflowsPage({
 				dataControls={{
 					// The expanded record must stay on screen, so the list never pages.
 					pageSize: false,
+					// The server sends the newest 100 runs; sorting part of the
+					// history would mislead.
+					sorting: workflows.length < 100,
 					visibilityKey: 'workflows',
 					exportName: 'workflows',
 				}}

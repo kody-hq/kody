@@ -214,6 +214,9 @@ export function RunHistoryPanel(input: {
 						search: { label: 'Search runs' },
 						// Paging could hide the expanded run.
 						pageSize: false,
+						// The server sends the newest 50 runs; sorting part of the
+						// history would mislead.
+						sorting: runs.length < 50,
 						exportName: 'codemod-runs',
 						visibilityKey: 'admin-codemod-runs',
 					}}

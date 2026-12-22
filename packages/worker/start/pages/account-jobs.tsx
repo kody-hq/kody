@@ -347,6 +347,8 @@ export function AccountJobsPage({
 				dataControls={{
 					// The expanded record must stay on screen, so the list never pages.
 					pageSize: false,
+					// Sorting one page of many would mislead.
+					sorting: payload.page === 1 && !payload.hasNextPage,
 					visibilityKey: 'jobs',
 					exportName: 'jobs',
 				}}
